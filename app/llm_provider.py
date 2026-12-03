@@ -1,0 +1,846 @@
+"""Server-side DeepSeek (and optional Gemini fallback) LLM provider for Design Line Smart Bridge.
+
+Loads credentials strictly on the server from:
+  1. Process environment variables (DEEPSEEK_API_KEY / DEEPSEEK_MODEL / DEEPSEEK_BASE_URL)
+  2. Project-local .env (if present)
+  3. Sibling boxdraw/webapp/.env on this workstation (if present)
+
+NEVER logs, returns, or exposes raw API keys to the browser or files.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from app import user_settings
+from app.app_paths import BUNDLE_ROOT, DATA_ROOT, is_frozen_runtime
+
+PROJECT_ROOT = BUNDLE_ROOT
+_ENV_CANDIDATES = [
+    DATA_ROOT / ".env",
+    BUNDLE_ROOT / ".env",
+    *([] if is_frozen_runtime() else [BUNDLE_ROOT.parent / "boxdraw" / "webapp" / ".env"]),
+]
+
+# DeepSeek V3.2 official API pricing (USD per 1M tokens) -> INR @ 86.0
+_USD_TO_INR = 86.0
+_PRICE_CACHE_HIT_PER_M = 0.028
+_PRICE_CACHE_MISS_PER_M = 0.28
+_PRICE_COMPLETION_PER_M = 0.42
+
+SESSION_ECONOMY_STATS: dict[str, Any] = {
+    "llm_calls": 0,
+    "zero_cost_calls": 0,
+    "response_cache_hits": 0,
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "cache_hit_tokens": 0,
+    "cache_miss_tokens": 0,
+    "spent_inr": 0.0,
+    "saved_inr": 0.0,
+}
+
+
+def compute_usage_cost_inr(usage: dict[str, Any]) -> tuple[float, float]:
+    """Return (actual_cost_inr, saved_by_kv_cache_inr) for a single LLM call."""
+    hit = int(usage.get("prompt_cache_hit_tokens") or 0)
+    miss = int(usage.get("prompt_cache_miss_tokens") or 0)
+    comp = int(usage.get("completion_tokens") or 0)
+    cost_usd = (
+        (hit / 1_000_000.0) * _PRICE_CACHE_HIT_PER_M
+        + (miss / 1_000_000.0) * _PRICE_CACHE_MISS_PER_M
+        + (comp / 1_000_000.0) * _PRICE_COMPLETION_PER_M
+    )
+    saved_usd = (hit / 1_000_000.0) * (_PRICE_CACHE_MISS_PER_M - _PRICE_CACHE_HIT_PER_M)
+    return round(cost_usd * _USD_TO_INR, 5), round(saved_usd * _USD_TO_INR, 5)
+
+
+def record_zero_cost_turn(is_cache_hit: bool = False) -> None:
+    SESSION_ECONOMY_STATS["zero_cost_calls"] += 1
+    if is_cache_hit:
+        SESSION_ECONOMY_STATS["response_cache_hits"] += 1
+    # Typical un-optimized multi-hop LLM turn (~6k prompt + ~800 completion) would cost ~₹0.18
+    SESSION_ECONOMY_STATS["saved_inr"] = round(float(SESSION_ECONOMY_STATS["saved_inr"]) + 0.18, 4)
+
+
+def _record_llm_usage(usage: dict[str, int]) -> None:
+    cost_inr, kv_saved_inr = compute_usage_cost_inr(usage)
+    SESSION_ECONOMY_STATS["llm_calls"] += 1
+    SESSION_ECONOMY_STATS["prompt_tokens"] += int(usage.get("prompt_tokens") or 0)
+    SESSION_ECONOMY_STATS["completion_tokens"] += int(usage.get("completion_tokens") or 0)
+    SESSION_ECONOMY_STATS["cache_hit_tokens"] += int(usage.get("prompt_cache_hit_tokens") or 0)
+    SESSION_ECONOMY_STATS["cache_miss_tokens"] += int(usage.get("prompt_cache_miss_tokens") or 0)
+    SESSION_ECONOMY_STATS["spent_inr"] = round(float(SESSION_ECONOMY_STATS["spent_inr"]) + cost_inr, 4)
+    SESSION_ECONOMY_STATS["saved_inr"] = round(float(SESSION_ECONOMY_STATS["saved_inr"]) + kv_saved_inr, 4)
+
+
+def get_economy_summary() -> dict[str, Any]:
+    tot_p = int(SESSION_ECONOMY_STATS["prompt_tokens"])
+    hit_p = int(SESSION_ECONOMY_STATS["cache_hit_tokens"])
+    return {
+        **SESSION_ECONOMY_STATS,
+        "spent_inr": round(float(SESSION_ECONOMY_STATS["spent_inr"]), 3),
+        "saved_inr": round(float(SESSION_ECONOMY_STATS["saved_inr"]), 2),
+        "kv_cache_hit_pct": round((100.0 * hit_p / tot_p), 1) if tot_p > 0 else 0.0,
+    }
+
+
+def _read_env_file(path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not path.is_file():
+        return out
+    try:
+        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if not s or s.startswith("#") or "=" not in s:
+                continue
+            k, v = s.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k:
+                out[k] = v
+    except Exception:
+        pass
+    return out
+
+
+def _get_config() -> dict[str, str]:
+    merged: dict[str, str] = {}
+    # Load lowest-priority first: sibling/bundle/data .env -> process env -> explicit in-app Settings UI
+    for p in reversed(_ENV_CANDIDATES):
+        merged.update(_read_env_file(p))
+    for k in ("DEEPSEEK_API_KEY", "DEEPSEEK_MODEL", "DEEPSEEK_BASE_URL", "GEMINI_API_KEY"):
+        ev = os.environ.get(k)
+        if ev and ev.strip():
+            merged[k] = ev.strip()
+    ui_cfg = user_settings.load_raw_settings()
+    if ui_cfg.get("deepseek_api_key"):
+        merged["DEEPSEEK_API_KEY"] = ui_cfg["deepseek_api_key"]
+    if ui_cfg.get("deepseek_model") and (ui_cfg.get("deepseek_api_key") or not merged.get("DEEPSEEK_MODEL")):
+        merged["DEEPSEEK_MODEL"] = ui_cfg["deepseek_model"]
+    if ui_cfg.get("deepseek_base_url") and (ui_cfg.get("deepseek_api_key") or not merged.get("DEEPSEEK_BASE_URL")):
+        merged["DEEPSEEK_BASE_URL"] = ui_cfg["deepseek_base_url"]
+    if ui_cfg.get("gemini_api_key"):
+        merged["GEMINI_API_KEY"] = ui_cfg["gemini_api_key"]
+    return {
+        "deepseek_key": (merged.get("DEEPSEEK_API_KEY") or "").strip(),
+        "deepseek_model": (merged.get("DEEPSEEK_MODEL") or "deepseek-chat").strip() or "deepseek-chat",
+        "deepseek_base": (merged.get("DEEPSEEK_BASE_URL") or "https://api.deepseek.com").strip() or "https://api.deepseek.com",
+        "gemini_key": (merged.get("GEMINI_API_KEY") or "").strip(),
+    }
+
+
+def get_llm_status() -> dict[str, Any]:
+    """Return safe LLM availability metadata + session economy stats (never includes secrets)."""
+    cfg = _get_config()
+    ds_ok = bool(cfg["deepseek_key"])
+    gm_ok = bool(cfg["gemini_key"])
+    return {
+        "provider": "deepseek" if ds_ok else ("gemini" if gm_ok else "offline_kb"),
+        "configured": ds_ok or gm_ok,
+        "deepseek_configured": ds_ok,
+        "gemini_configured": gm_ok,
+        "model": cfg["deepseek_model"] if ds_ok else ("gemini-2.5-flash" if gm_ok else "deterministic_kb"),
+        "base_url": cfg["deepseek_base"] if ds_ok else "",
+        "economy": get_economy_summary(),
+    }
+
+
+def _extract_json_object(raw: str) -> dict[str, Any] | None:
+    if not raw:
+        return None
+    s = raw.strip()
+    try:
+        obj = json.loads(s)
+        if isinstance(obj, dict):
+            return obj
+    except Exception:
+        pass
+    i0 = s.find("{")
+    i1 = s.rfind("}")
+    if i0 >= 0 and i1 > i0:
+        try:
+            obj = json.loads(s[i0 : i1 + 1])
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+    return None
+
+
+def call_deepseek_json(
+    system_prompt: str,
+    messages: list[dict[str, Any]],
+    *,
+    max_tokens: int = 16384,
+    reasoning_effort: str = "low",
+    timeout_s: float = 75.0,
+) -> tuple[dict[str, Any] | None, str]:
+    """Call DeepSeek OpenAI-compatible chat completions expecting a JSON object."""
+    cfg = _get_config()
+    key = cfg["deepseek_key"]
+    if not key:
+        return None, "no_deepseek_key"
+
+    model = cfg["deepseek_model"]
+    base = cfg["deepseek_base"].rstrip("/")
+    url = f"{base}/chat/completions"
+    full_msgs = [{"role": "system", "content": system_prompt}, *messages]
+
+    attempts: list[dict[str, Any]] = [
+        {
+            "model": model,
+            "messages": full_msgs,
+            "temperature": 0.1,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+            **({"reasoning_effort": reasoning_effort} if reasoning_effort in ("low", "medium", "high") else {}),
+        },
+        # Fallback if a specific model variant rejects reasoning_effort or response_format
+        {
+            "model": model,
+            "messages": full_msgs,
+            "temperature": 0.1,
+            "max_tokens": max_tokens,
+        },
+        {
+            "model": "deepseek-chat",
+            "messages": full_msgs,
+            "temperature": 0.1,
+            "max_tokens": min(max_tokens, 8192),
+            "response_format": {"type": "json_object"},
+        },
+    ]
+
+    last_err = "deepseek_failed"
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    for idx, payload in enumerate(attempts):
+        try:
+            resp = httpx.post(url, headers=headers, json=payload, timeout=timeout_s)
+            if resp.status_code == 400 and idx + 1 < len(attempts):
+                last_err = f"http_400"
+                continue
+            if resp.status_code in (401, 402, 403):
+                return None, f"auth_or_quota_{resp.status_code}"
+            resp.raise_for_status()
+            data = resp.json()
+            choice = (data.get("choices") or [{}])[0]
+            content = (choice.get("message") or {}).get("content") or ""
+            parsed = _extract_json_object(content)
+            if parsed is not None:
+                return parsed, f"deepseek_{payload['model']}"
+            if content.strip():
+                return {"reply": content.strip(), "actions": [], "suggested_next_steps": []}, f"deepseek_{payload['model']}_text"
+            last_err = "empty_response"
+        except httpx.TimeoutException:
+            last_err = "timeout"
+        except Exception as exc:
+            last_err = f"error:{type(exc).__name__}"
+            if idx + 1 >= len(attempts):
+                break
+    return None, last_err
+
+
+def call_deepseek_text(
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    max_tokens: int = 8192,
+    timeout_s: float = 55.0,
+) -> str | None:
+    """Call DeepSeek for freeform technical review text."""
+    cfg = _get_config()
+    key = cfg["deepseek_key"]
+    if not key:
+        return None
+    url = f"{cfg['deepseek_base'].rstrip('/')}/chat/completions"
+    payload: dict[str, Any] = {
+        "model": cfg["deepseek_model"],
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": 0.15,
+        "max_tokens": max_tokens,
+    }
+    try:
+        resp = httpx.post(
+            url,
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=timeout_s,
+        )
+        if resp.status_code >= 400:
+            payload["model"] = "deepseek-chat"
+            payload["max_tokens"] = min(max_tokens, 8192)
+            resp = httpx.post(
+                url,
+                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                json=payload,
+                timeout=timeout_s,
+            )
+        resp.raise_for_status()
+        data = resp.json()
+        txt = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        return re.sub(r"\n{3,}", "\n\n", txt).strip() or None
+    except Exception:
+        return None
+
+
+def _extract_usage_stats(data: dict[str, Any]) -> dict[str, int]:
+    usage = data.get("usage") or {}
+    details = usage.get("prompt_tokens_details") or {}
+    prompt_tok = int(usage.get("prompt_tokens") or 0)
+    comp_tok = int(usage.get("completion_tokens") or 0)
+    cache_hit = int(usage.get("prompt_cache_hit_tokens") or details.get("cached_tokens") or 0)
+    cache_miss = int(usage.get("prompt_cache_miss_tokens") or max(0, prompt_tok - cache_hit))
+    return {
+        "prompt_tokens": prompt_tok,
+        "completion_tokens": comp_tok,
+        "prompt_cache_hit_tokens": cache_hit,
+        "prompt_cache_miss_tokens": cache_miss,
+    }
+
+
+def call_deepseek_agent_turn(
+    system_prompt: str,
+    messages: list[dict[str, Any]],
+    *,
+    max_tokens: int = 1600,
+    reasoning_effort: str = "low",
+    prefer_fast_chat: bool = True,
+    timeout_s: float = 55.0,
+) -> tuple[dict[str, Any] | None, str, dict[str, int]]:
+    """Call DeepSeek with frozen system prefix + compact messages, returning (json, mode, usage)."""
+    cfg = _get_config()
+    key = cfg["deepseek_key"]
+    empty_usage = {"prompt_tokens": 0, "completion_tokens": 0, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 0}
+    if not key:
+        return None, "no_deepseek_key", empty_usage
+
+    cfg_model = cfg["deepseek_model"]
+    # In Smart Eco mode (`prefer_fast_chat=True`), always prefer non-thinking `deepseek-chat` first (~5x cheaper & 3x faster!)
+    primary_model = "deepseek-chat" if (prefer_fast_chat and "reasoner" in cfg_model.lower()) else cfg_model
+    is_reasoner = "reasoner" in primary_model.lower()
+    base = cfg["deepseek_base"].rstrip("/")
+    url = f"{base}/chat/completions"
+    full_msgs = [{"role": "system", "content": system_prompt}, *messages]
+
+    attempts: list[dict[str, Any]] = [
+        {
+            "model": primary_model,
+            "messages": full_msgs,
+            "temperature": 0.1,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+            **({"reasoning_effort": reasoning_effort} if is_reasoner and reasoning_effort in ("low", "medium", "high") else {}),
+        },
+        {
+            "model": "deepseek-chat",
+            "messages": full_msgs,
+            "temperature": 0.1,
+            "max_tokens": min(max_tokens, 4096),
+            "response_format": {"type": "json_object"},
+        },
+        {
+            "model": "deepseek-chat",
+            "messages": full_msgs,
+            "temperature": 0.1,
+            "max_tokens": min(max_tokens, 4096),
+        },
+    ]
+
+    last_err = "deepseek_failed"
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    for idx, payload in enumerate(attempts):
+        try:
+            resp = httpx.post(url, headers=headers, json=payload, timeout=timeout_s)
+            if resp.status_code == 400 and idx + 1 < len(attempts):
+                last_err = "http_400"
+                continue
+            if resp.status_code in (401, 402, 403):
+                return None, f"auth_or_quota_{resp.status_code}", empty_usage
+            resp.raise_for_status()
+            data = resp.json()
+            u_stats = _extract_usage_stats(data)
+            _record_llm_usage(u_stats)
+            choice = (data.get("choices") or [{}])[0]
+            content = (choice.get("message") or {}).get("content") or ""
+            parsed = _extract_json_object(content)
+            if parsed is not None:
+                return parsed, f"deepseek_{payload['model']}", u_stats
+            if content.strip():
+                return {"status": "final", "reply": salvage_clean_prose(content), "suggested_next_steps": []}, f"deepseek_{payload['model']}_text", u_stats
+            last_err = "empty_response"
+        except httpx.TimeoutException:
+            last_err = "timeout"
+        except Exception as exc:
+            last_err = f"error:{type(exc).__name__}"
+            if idx + 1 >= len(attempts):
+                break
+    return None, last_err, empty_usage
+
+
+_INTERNAL_NOTE_RE = re.compile(
+    r"(?im)^\s*[_*]*\s*(?:नोट|note)\s*:\s*.*KAPIL_SIR_INSTRUCTIONS.*$"
+)
+
+
+def salvage_clean_prose(raw: str) -> str:
+    """Guarantee zero raw JSON wrappers (even truncated) and zero internal meta-notes in chat bubbles."""
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if s.startswith("```"):
+        s_unfence = re.sub(r"^```(?:json|markdown|md)?\s*", "", s, flags=re.I)
+        s_unfence = re.sub(r"\s*```$", "", s_unfence).strip()
+        if s_unfence.startswith("{"):
+            s = s_unfence
+
+    if s.startswith("{") and ('"reply"' in s or '"status"' in s):
+        parsed = _extract_json_object(s)
+        if isinstance(parsed, dict):
+            rep = str(parsed.get("reply") or parsed.get("thought") or "").strip()
+            if rep:
+                s = rep
+        else:
+            # Truncated JSON recovery: extract `"reply": "..."` even when cut off before closing `"}`!
+            m_rep = re.search(r'"reply"\s*:\s*"((?:\\.|[^"\\])*)', s, flags=re.S)
+            if m_rep:
+                frag = m_rep.group(1)
+                frag = re.sub(r"\\+$", "", frag)
+                try:
+                    s = json.loads(f'"{frag}"')
+                except Exception:
+                    s = (
+                        frag.replace("\\n", "\n")
+                        .replace('\\"', '"')
+                        .replace("\\t", " ")
+                        .replace("\\\\", "\\")
+                    )
+                s = s.strip()
+
+    # Strip any leaked internal meta-directive lines referencing KAPIL_SIR_INSTRUCTIONS.md
+    s = _INTERNAL_NOTE_RE.sub("", s)
+    s = re.sub(r"KAPIL_SIR_INSTRUCTIONS\.md[^\n]*", "", s)
+    s = re.sub(r"\n{3,}", "\n\n", s).strip()
+    return s
+
+
+def _parse_tool_calls_list(raw_tcs: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not isinstance(raw_tcs, list):
+        return out
+    for idx, tc in enumerate(raw_tcs):
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get("function") or {}
+        name = str(fn.get("name") or "").strip()
+        if not name:
+            continue
+        raw_args = fn.get("arguments")
+        args_dict: dict[str, Any] = {}
+        if isinstance(raw_args, dict):
+            args_dict = raw_args
+            raw_args_str = json.dumps(raw_args, separators=(",", ":"), ensure_ascii=False)
+        else:
+            raw_args_str = str(raw_args or "{}").strip() or "{}"
+            try:
+                loaded = json.loads(raw_args_str)
+                if isinstance(loaded, dict):
+                    args_dict = loaded
+            except Exception:
+                ext = _extract_json_object(raw_args_str)
+                if isinstance(ext, dict):
+                    args_dict = ext
+        tc_id = str(tc.get("id") or f"call_{idx}_{name}")
+        out.append({
+            "id": tc_id,
+            "name": name,
+            "args": args_dict,
+            "raw": {
+                "id": tc_id,
+                "type": "function",
+                "function": {"name": name, "arguments": raw_args_str},
+            },
+        })
+    return out
+
+
+THINKING_LEVEL_PROFILES: dict[str, dict[str, Any]] = {
+    "fast": {
+        "level": "fast",
+        "label": "Fast",
+        "model": "deepseek-chat",
+        "is_reasoner": False,
+        "temperature": 0.15,
+        "max_tokens": 2200,
+        "max_hops": 2,
+        "timeout_s": 45.0,
+    },
+    "standard": {
+        "level": "standard",
+        "label": "Standard",
+        "model": "deepseek-chat",
+        "is_reasoner": False,
+        "temperature": 0.20,
+        "max_tokens": 4096,
+        "max_hops": 4,
+        "timeout_s": 60.0,
+    },
+    "high": {
+        "level": "high",
+        "label": "High",
+        "model": "deepseek-reasoner",
+        "is_reasoner": True,
+        "temperature": None,
+        "max_tokens": 6144,
+        "max_hops": 5,
+        "timeout_s": 90.0,
+    },
+    "max": {
+        "level": "max",
+        "label": "Max Deep",
+        "model": "deepseek-reasoner",
+        "is_reasoner": True,
+        "temperature": None,
+        "max_tokens": 8192,
+        "max_hops": 6,
+        "timeout_s": 110.0,
+    },
+}
+
+
+def resolve_thinking_profile(thinking_level: str | None = None) -> dict[str, Any]:
+    """Normalize user thinking_level ('fast' | 'standard' | 'high' | 'max') to canonical LLM execution parameters."""
+    raw = str(thinking_level or "standard").strip().lower()
+    aliases = {
+        "low": "fast",
+        "quick": "fast",
+        "eco": "standard",
+        "normal": "standard",
+        "medium": "standard",
+        "balanced": "standard",
+        "deep": "high",
+        "reasoner": "high",
+        "max_deep": "max",
+        "ultra": "max",
+    }
+    norm = aliases.get(raw, raw)
+    if norm not in THINKING_LEVEL_PROFILES:
+        norm = "standard"
+    return dict(THINKING_LEVEL_PROFILES[norm])
+
+
+def _strip_reasoning_for_chat_fallback(msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for m in msgs:
+        if isinstance(m, dict) and "reasoning_content" in m:
+            mc = dict(m)
+            mc.pop("reasoning_content", None)
+            out.append(mc)
+        else:
+            out.append(m)
+    return out
+
+
+def call_deepseek_tools_turn(
+    system_prompt: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    *,
+    thinking_level: str = "standard",
+    max_tokens: int | None = None,
+    temperature: float | None = 0.2,
+    prefer_fast_chat: bool = True,
+    timeout_s: float | None = None,
+) -> tuple[dict[str, Any] | None, str, dict[str, int]]:
+    """Native DeepSeek Function/Tool-Calling turn supporting Fast/Standard (`deepseek-chat`) & High/Max (`deepseek-reasoner`) with KV Prefix Caching."""
+    cfg = _get_config()
+    key = cfg["deepseek_key"]
+    empty_usage = {"prompt_tokens": 0, "completion_tokens": 0, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 0}
+    if not key:
+        return None, "no_deepseek_key", empty_usage
+
+    prof = resolve_thinking_profile(thinking_level)
+    is_reasoner = bool(prof["is_reasoner"])
+    model_name = prof["model"] if is_reasoner else ("deepseek-chat" if prefer_fast_chat else cfg["deepseek_model"])
+    eff_max_tokens = min(int(max_tokens or prof["max_tokens"]), 8192)
+    eff_timeout = float(timeout_s or prof["timeout_s"])
+
+    url = f"{cfg['deepseek_base'].rstrip('/')}/chat/completions"
+    full_msgs = [{"role": "system", "content": system_prompt}, *messages]
+
+    payload: dict[str, Any] = {
+        "model": model_name,
+        "messages": full_msgs,
+        "max_tokens": eff_max_tokens,
+    }
+    if is_reasoner or "reasoner" in model_name.lower():
+        payload["thinking"] = {"type": "enabled"}
+        if prof["level"] == "max":
+            payload["reasoning_effort"] = "high"
+    else:
+        payload["temperature"] = float(prof["temperature"] if temperature is None else temperature)
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    try:
+        resp = httpx.post(url, headers=headers, json=payload, timeout=eff_timeout)
+        if resp.status_code in (401, 402, 403):
+            return None, f"auth_or_quota_{resp.status_code}", empty_usage
+        if resp.status_code >= 400 and payload["model"] != "deepseek-chat":
+            fallback_payload = dict(payload)
+            fallback_payload.pop("thinking", None)
+            fallback_payload.pop("reasoning_effort", None)
+            fallback_payload["model"] = "deepseek-chat"
+            fallback_payload["messages"] = _strip_reasoning_for_chat_fallback(full_msgs)
+            fallback_payload["temperature"] = 0.2
+            fallback_payload["max_tokens"] = min(eff_max_tokens, 4096)
+            resp = httpx.post(url, headers=headers, json=fallback_payload, timeout=eff_timeout)
+            payload = fallback_payload
+        resp.raise_for_status()
+        data = resp.json()
+        u_stats = _extract_usage_stats(data)
+        _record_llm_usage(u_stats)
+        choice = (data.get("choices") or [{}])[0]
+        msg_obj = choice.get("message") or {}
+        raw_content = str(msg_obj.get("content") or "")
+        raw_reasoning = str(msg_obj.get("reasoning_content") or "")
+        clean_content = salvage_clean_prose(raw_content)
+        tool_calls = _parse_tool_calls_list(msg_obj.get("tool_calls"))
+
+        raw_assistant_msg: dict[str, Any] = {"role": "assistant", "content": raw_content or ""}
+        if "reasoner" in str(payload["model"]).lower():
+            # DeepSeek reasoner requires `reasoning_content` on intra-turn assistant tool_calls messages
+            raw_assistant_msg["reasoning_content"] = raw_reasoning
+        if tool_calls:
+            raw_assistant_msg["tool_calls"] = [tc["raw"] for tc in tool_calls]
+
+        return (
+            {
+                "content": clean_content,
+                "reasoning": raw_reasoning.strip(),
+                "tool_calls": tool_calls,
+                "finish_reason": choice.get("finish_reason") or "stop",
+                "raw_assistant_msg": raw_assistant_msg,
+                "thinking_level": prof["level"],
+            },
+            f"deepseek_{payload['model']}",
+            u_stats,
+        )
+    except httpx.TimeoutException:
+        return None, "timeout", empty_usage
+    except Exception as exc:
+        return None, f"error:{type(exc).__name__}", empty_usage
+
+
+def stream_deepseek_tools_turn(
+    system_prompt: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    *,
+    thinking_level: str = "standard",
+    max_tokens: int | None = None,
+    temperature: float | None = 0.2,
+    timeout_s: float | None = None,
+):
+    """Stream live reasoning (`deepseek-reasoner`), tokens, and native tool_calls from DeepSeek with KV prefix-cache accounting."""
+    cfg = _get_config()
+    key = cfg["deepseek_key"]
+    empty_usage = {"prompt_tokens": 0, "completion_tokens": 0, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 0}
+    if not key:
+        yield ("error", {"reason": "no_deepseek_key", "usage": empty_usage})
+        return
+
+    prof = resolve_thinking_profile(thinking_level)
+    is_reasoner = bool(prof["is_reasoner"])
+    model_name = prof["model"]
+    eff_max_tokens = min(int(max_tokens or prof["max_tokens"]), 8192)
+    eff_timeout = float(timeout_s or prof["timeout_s"])
+
+    url = f"{cfg['deepseek_base'].rstrip('/')}/chat/completions"
+    full_msgs = [{"role": "system", "content": system_prompt}, *messages]
+    payload: dict[str, Any] = {
+        "model": model_name,
+        "messages": full_msgs,
+        "max_tokens": eff_max_tokens,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+    }
+    if is_reasoner:
+        payload["thinking"] = {"type": "enabled"}
+        if prof["level"] == "max":
+            payload["reasoning_effort"] = "high"
+    else:
+        payload["temperature"] = float(prof["temperature"] if temperature is None else temperature)
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    content_parts: list[str] = []
+    reasoning_parts: list[str] = []
+    tc_accum: dict[int, dict[str, str]] = {}
+    u_stats = dict(empty_usage)
+    finish_reason = "stop"
+
+    def _consume_stream(req_payload: dict[str, Any]) -> int:
+        nonlocal u_stats, finish_reason
+        with httpx.stream("POST", url, headers=headers, json=req_payload, timeout=eff_timeout) as resp:
+            if resp.status_code >= 400:
+                return resp.status_code
+            for raw_line in resp.iter_lines():
+                if not raw_line:
+                    continue
+                line = raw_line.strip()
+                if not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data_str)
+                except Exception:
+                    continue
+                if chunk.get("usage"):
+                    u_stats = _extract_usage_stats(chunk)
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                c0 = choices[0]
+                if c0.get("finish_reason"):
+                    finish_reason = str(c0["finish_reason"])
+                delta = c0.get("delta") or {}
+                r_piece = delta.get("reasoning_content")
+                if r_piece:
+                    reasoning_parts.append(r_piece)
+                    yield ("reasoning", r_piece)
+                txt_piece = delta.get("content")
+                if txt_piece:
+                    content_parts.append(txt_piece)
+                    yield ("delta", txt_piece)
+                for tc_d in delta.get("tool_calls") or []:
+                    idx = int(tc_d.get("index", 0))
+                    slot = tc_accum.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                    if tc_d.get("id"):
+                        slot["id"] = str(tc_d["id"])
+                    fn_d = tc_d.get("function") or {}
+                    if fn_d.get("name"):
+                        slot["name"] += str(fn_d["name"])
+                    if fn_d.get("arguments"):
+                        slot["arguments"] += str(fn_d["arguments"])
+            return 200
+
+    try:
+        gen = _consume_stream(payload)
+        http_code = 200
+        try:
+            while True:
+                ev = next(gen)
+                yield ev
+        except StopIteration as stop_ex:
+            http_code = int(stop_ex.value or 200)
+
+        # Seamless fallback to deepseek-chat if deepseek-reasoner returned 4xx/5xx
+        if http_code >= 400 and model_name != "deepseek-chat" and http_code not in (401, 402, 403):
+            model_name = "deepseek-chat"
+            fb_payload = dict(payload)
+            fb_payload.pop("thinking", None)
+            fb_payload.pop("reasoning_effort", None)
+            fb_payload["model"] = "deepseek-chat"
+            fb_payload["messages"] = _strip_reasoning_for_chat_fallback(full_msgs)
+            fb_payload["temperature"] = 0.2
+            fb_payload["max_tokens"] = min(eff_max_tokens, 4096)
+            gen2 = _consume_stream(fb_payload)
+            try:
+                while True:
+                    ev2 = next(gen2)
+                    yield ev2
+            except StopIteration as stop_ex2:
+                http_code = int(stop_ex2.value or 200)
+
+        if http_code >= 400:
+            yield ("error", {"reason": f"http_{http_code}", "usage": empty_usage})
+            return
+
+        if u_stats.get("prompt_tokens", 0) > 0 or u_stats.get("completion_tokens", 0) > 0:
+            _record_llm_usage(u_stats)
+
+        raw_content = "".join(content_parts)
+        raw_reasoning = "".join(reasoning_parts)
+        clean_content = salvage_clean_prose(raw_content)
+        raw_tc_list = [
+            {
+                "id": slot["id"] or f"call_{idx}_{slot['name']}",
+                "type": "function",
+                "function": {"name": slot["name"], "arguments": slot["arguments"] or "{}"},
+            }
+            for idx, slot in sorted(tc_accum.items())
+            if slot["name"]
+        ]
+        tool_calls = _parse_tool_calls_list(raw_tc_list)
+        raw_assistant_msg: dict[str, Any] = {"role": "assistant", "content": raw_content or ""}
+        if "reasoner" in model_name.lower():
+            raw_assistant_msg["reasoning_content"] = raw_reasoning
+        if tool_calls:
+            raw_assistant_msg["tool_calls"] = [tc["raw"] for tc in tool_calls]
+
+        yield (
+            "turn_end",
+            {
+                "content": clean_content,
+                "reasoning": raw_reasoning.strip(),
+                "tool_calls": tool_calls,
+                "finish_reason": finish_reason,
+                "raw_assistant_msg": raw_assistant_msg,
+                "mode": f"deepseek_{model_name}",
+                "thinking_level": prof["level"],
+                "usage": u_stats,
+            },
+        )
+    except Exception as exc:
+        yield ("error", {"reason": f"error:{type(exc).__name__}", "usage": u_stats})
+
+
+def analyze_diagram_vision(
+    png_b64: str,
+    prompt: str,
+    gemini_api_key: str | None = None,
+) -> str | None:
+    """Inspect a PNG bridge diagram visually when Gemini multimodal key is available (never throws)."""
+    if not png_b64:
+        return None
+    raw_b64 = png_b64.split(",", 1)[1] if "," in png_b64 else png_b64
+    try:
+        img_bytes = base64.b64decode(raw_b64)
+        if len(img_bytes) < 100:
+            return None
+    except Exception:
+        return None
+
+    cfg = _get_config()
+    g_key = (gemini_api_key or cfg.get("gemini_key") or "").strip()
+    if not g_key:
+        return None
+    try:
+        from google import genai
+        from google.genai import types
+        client = genai.Client(api_key=g_key)
+        part = types.Part.from_bytes(data=img_bytes, mime_type="image/png")
+        resp = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=[prompt, part],
+        )
+        return (resp.text or "").strip() or None
+    except Exception:
+        return None

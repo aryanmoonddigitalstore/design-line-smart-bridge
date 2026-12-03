@@ -1,0 +1,1829 @@
+"""FastAPI Local Server for Design Line Smart Bridge — MIDAS Civil NX + CIM V210 Suite."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import socket
+import threading
+import time
+import uuid
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from app import ai_voice, cloud_auth, file_intake_and_doc_studio as file_studio, kb_index, llm_provider, rebar_template_store, sor_rate_engine, survey_intake, user_settings
+from app.app_paths import (
+    APP_VERSION,
+    BUNDLE_ROOT,
+    DATA_ROOT,
+    FRONTEND_DIR,
+    GENERATED_GFC_DIR,
+    RUNS_DIR,
+    ensure_runtime_dirs,
+    is_frozen_runtime,
+)
+from app.ai_closed_loop import execute_stage2_pipeline
+from app.ai_copilot import handle_copilot_chat, stream_copilot_chat
+from app.bridge_schema import (
+    PRESETS,
+    CopilotChatRequest,
+    KBGapStatusRequest,
+    KBNoteRequest,
+    ReportAIChatRequest,
+    Stage1Payload,
+    SuperInstructionUpdateRequest,
+    SystemPathRequest,
+)
+from app.cim_connector import get_cim_cad_status, launch_desktop_app, open_project_subpath
+from app.civil_nx_builders.common import open_connector
+from app.html_wrapper import build_wrapped_html
+from app.parametric_gfc_dxf_engine import (
+    SHEET_CATALOG as GFC_SHEET_CATALOG,
+    generate_complete_5sheet_gfc_pack,
+    generate_single_gfc_sheet,
+)
+from app.rebar_ai_architect import handle_rebar_ai_suggest, stream_rebar_ai_suggest
+from app.report_ai_architect import handle_report_ai_chat, stream_report_ai_chat
+from app.rebar_studio_engine import (
+    ALL_COMPONENTS as REBAR_STUDIO_COMPONENTS,
+    build_component_gfc_and_3d,
+    export_3d_wireframe_dxf,
+    export_all_8_components_zip,
+)
+
+PROJECT_ROOT = BUNDLE_ROOT
+ensure_runtime_dirs()
+kb_index.ensure_seeded(False)
+sor_rate_engine.ensure_sor_schema_and_seed()
+if cloud_auth.is_cloud_mode():
+    cloud_auth.init_auth_db()
+
+app = FastAPI(title="Design Line Smart Bridge — Professional Bridge Studio", version=APP_VERSION)
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+_CLOUD_PUBLIC_EXACT = {"/", "/favicon.ico", "/api/health", "/api/auth/me", "/api/auth/login", "/api/auth/firebase", "/api/auth/logout"}
+_CLOUD_AI_QUOTA_PATHS = {
+    "/api/copilot/chat",
+    "/api/copilot/stream",
+    "/api/rebar-ai/suggest",
+    "/api/rebar-ai/stream",
+    "/api/report-ai/chat",
+    "/api/report-ai/stream",
+}
+
+
+@app.middleware("http")
+async def cloud_multi_user_gate(request: Request, call_next: Any) -> Response:
+    """Enforce subscription authentication & per-user AI quota ONLY when `DL_CLOUD_MODE=1`."""
+    if not cloud_auth.is_cloud_mode():
+        return await call_next(request)
+    path = request.url.path
+    if path in _CLOUD_PUBLIC_EXACT or path.startswith("/static/"):
+        return await call_next(request)
+    if path.startswith("/api/"):
+        try:
+            user = cloud_auth.require_cloud_user(request)
+            request.state.cloud_user = user
+            if request.method.upper() == "POST" and path in _CLOUD_AI_QUOTA_PATHS:
+                cloud_auth.check_and_consume_ai_quota(user)
+        except HTTPException as exc:
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    return await call_next(request)
+app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+app.mount("/runs", StaticFiles(directory=str(RUNS_DIR)), name="runs")
+app.mount("/gfc-sheets", StaticFiles(directory=str(GENERATED_GFC_DIR)), name="gfc_sheets")
+
+JOBS_LOCK = threading.Lock()
+JOBS: dict[str, dict[str, Any]] = {}
+JOBS_DIR = DATA_ROOT / "jobs"
+JOBS_DIR.mkdir(parents=True, exist_ok=True)
+_MAX_JOBS_KEPT = 80
+_STALE_JOB_SECONDS = 360.0
+_SERVER_INSTANCE_ID = f"{socket.gethostname()}:{os.getppid()}"
+_SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
+_SAFE_JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,40}$")
+
+
+def _job_file_path(job_id: str) -> Path | None:
+    jid = str(job_id or "").strip()
+    if not _SAFE_JOB_ID_RE.match(jid):
+        return None
+    JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    return JOBS_DIR / f"{jid}.json"
+
+
+def _persist_job_state(job_id: str, job_data: dict[str, Any]) -> None:
+    """Atomically save Stage-2 job state to shared disk so ALL Uvicorn workers read identical state (K-75)."""
+    p = _job_file_path(job_id)
+    if p is None:
+        return
+    snap = dict(job_data)
+    snap.setdefault("instance_id", _SERVER_INSTANCE_ID)
+    snap["updated_at"] = time.time()
+    tmp = p.parent / f".{job_id}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        tmp.write_text(json.dumps(snap, ensure_ascii=False, default=str), encoding="utf-8")
+        os.replace(tmp, p)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def _load_job_state(job_id: str) -> dict[str, Any] | None:
+    """Read fresh job state from shared disk first (multi-worker safe!), clearing orphaned/stale jobs cleanly."""
+    p = _job_file_path(job_id)
+    job: dict[str, Any] | None = None
+    if p is not None and p.is_file():
+        try:
+            job = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            job = None
+    if job is None:
+        with JOBS_LOCK:
+            j = JOBS.get(job_id)
+            job = dict(j) if j is not None else None
+    if job is None:
+        return None
+
+    # Guard against zombie "running" jobs left behind after a container update/restart or silent Civil NX freeze!
+    st = str(job.get("state") or job.get("status") or "").lower()
+    if st in ("queued", "running"):
+        inst = str(job.get("instance_id") or "")
+        upd = float(job.get("updated_at") or (p.stat().st_mtime if (p and p.is_file()) else time.time()))
+        age = time.time() - upd
+        stale_reason: str | None = None
+        if inst and inst != _SERVER_INSTANCE_ID:
+            stale_reason = (
+                "The server briefly updated/restarted while this check was running, so the previous job was cleared cleanly. "
+                "Please click 'Verify Exact Bridge in MIDAS Civil NX' again (takes ~30 seconds)."
+            )
+        elif not inst and job_id not in JOBS and age > 90:
+            stale_reason = (
+                "Previous MIDAS job was interrupted by a server update and has been cleared cleanly. "
+                "Please click 'Verify Exact Bridge in MIDAS Civil NX' again."
+            )
+        elif age > _STALE_JOB_SECONDS:
+            stale_reason = (
+                "MIDAS Civil NX did not respond for 6 minutes — check if Civil NX has a popup dialog open "
+                "(or was closed), then click Run again."
+            )
+        if stale_reason:
+            job["state"] = "failed"
+            job["progress_pct"] = 100
+            job["message"] = stale_reason
+            job["error"] = stale_reason
+            job["instance_id"] = _SERVER_INSTANCE_ID
+            with JOBS_LOCK:
+                if job_id in JOBS:
+                    JOBS[job_id].update(job)
+            _persist_job_state(job_id, job)
+    return job
+
+
+def _prune_old_jobs_unlocked() -> None:
+    if len(JOBS) > _MAX_JOBS_KEPT:
+        finished = [jid for jid, j in JOBS.items() if j.get("state") in ("completed", "failed")]
+        for jid in finished[: max(0, len(JOBS) - _MAX_JOBS_KEPT)]:
+            JOBS.pop(jid, None)
+    try:
+        files = sorted(JOBS_DIR.glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
+        for old in files[_MAX_JOBS_KEPT:]:
+            old.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _sanitize_run_id(project_name: str, job_id: str) -> str:
+    """Produce a guaranteed Windows/POSIX-safe run folder name with zero illegal characters."""
+    clean = re.sub(r"[^A-Za-z0-9_-]+", "_", str(project_name or "Bridge")).strip("_-")
+    if not clean:
+        clean = "Bridge"
+    return f"{clean[:28]}_{job_id}"
+
+
+def _safe_run_dir(run_id: str) -> Path:
+    """Resolve `RUNS_DIR / run_id` strictly inside `RUNS_DIR` to prevent path traversal."""
+    rid = str(run_id or "").strip()
+    if not rid or ".." in rid or not _SAFE_RUN_ID_RE.match(rid):
+        raise HTTPException(status_code=400, detail="Invalid run_id format.")
+    rdir = (RUNS_DIR / rid).resolve()
+    root_res = RUNS_DIR.resolve()
+    if root_res not in rdir.parents:
+        raise HTTPException(status_code=400, detail="Invalid run_id path.")
+    return rdir
+
+
+def _prune_old_jobs_unlocked() -> None:
+    if len(JOBS) <= _MAX_JOBS_KEPT:
+        return
+    finished = [jid for jid, j in JOBS.items() if j.get("state") in ("completed", "failed")]
+    for jid in finished[: max(0, len(JOBS) - _MAX_JOBS_KEPT)]:
+        JOBS.pop(jid, None)
+
+
+@app.get("/", response_class=HTMLResponse)
+def serve_index(request: Request) -> HTMLResponse:
+    if cloud_auth.is_cloud_mode() and cloud_auth.get_optional_cloud_user(request) is None:
+        return HTMLResponse(
+            content=cloud_auth.render_cloud_login_page(),
+            media_type="text/html",
+            headers={"Cache-Control": "no-store, no-cache"},
+        )
+    return HTMLResponse(
+        content=build_wrapped_html(),
+        media_type="text/html",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def serve_favicon() -> Response:
+    ico = BUNDLE_ROOT / "assets" / "app_icon.ico"
+    if ico.is_file():
+        return Response(content=ico.read_bytes(), media_type="image/x-icon", headers={"Cache-Control": "public, max-age=86400"})
+    return Response(status_code=204)
+
+
+@app.get("/api/health")
+def health() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "service": "Design Line Smart Bridge MIDAS App",
+        "version": "3.0.0",
+        "app_version": APP_VERSION,
+        "api_revision": "6.0",
+        "app_mode": "cloud" if cloud_auth.is_cloud_mode() else ("installed" if is_frozen_runtime() else "development"),
+        "cloud_mode": cloud_auth.is_cloud_mode(),
+        "data_dir": "" if cloud_auth.is_cloud_mode() else str(DATA_ROOT),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Cloud Multi-User Auth, Per-User MIDAS Vault & Admin Subscription Endpoints
+# ---------------------------------------------------------------------------
+@app.get("/api/auth/me")
+def api_auth_me(request: Request) -> dict[str, Any]:
+    cm = cloud_auth.is_cloud_mode()
+    fb = cloud_auth.get_firebase_public_config() if cm else {"enabled": False}
+    if not cm:
+        return {"ok": True, "cloud_mode": False, "authenticated": True, "user": None, "firebase": fb}
+    u = cloud_auth.get_optional_cloud_user(request)
+    return {"ok": True, "cloud_mode": True, "authenticated": bool(u), "user": u, "firebase": fb}
+
+
+@app.post("/api/auth/firebase")
+def api_auth_firebase(payload: dict[str, Any], request: Request) -> JSONResponse:
+    if not cloud_auth.is_cloud_mode():
+        return JSONResponse({"ok": True, "cloud_mode": False, "authenticated": True, "user": None})
+    user = cloud_auth.authenticate_firebase_id_token(str(payload.get("id_token") or ""))
+    tok = cloud_auth.create_session_token(user["id"], user["role"], user["email"])
+    is_https = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower() == "https"
+    resp = JSONResponse({"ok": True, "cloud_mode": True, "authenticated": True, "user": user})
+    resp.set_cookie(
+        key=cloud_auth.SESSION_COOKIE_NAME,
+        value=tok,
+        max_age=cloud_auth.SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        path="/",
+    )
+    return resp
+
+
+@app.post("/api/auth/login")
+def api_auth_login(payload: dict[str, Any], request: Request) -> JSONResponse:
+    if not cloud_auth.is_cloud_mode():
+        return JSONResponse({"ok": True, "cloud_mode": False, "authenticated": True, "user": None})
+    user = cloud_auth.authenticate_user(str(payload.get("email") or ""), str(payload.get("password") or ""))
+    tok = cloud_auth.create_session_token(user["id"], user["role"], user["email"])
+    is_https = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower() == "https"
+    resp = JSONResponse({"ok": True, "cloud_mode": True, "authenticated": True, "user": user})
+    resp.set_cookie(
+        key=cloud_auth.SESSION_COOKIE_NAME,
+        value=tok,
+        max_age=cloud_auth.SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        path="/",
+    )
+    return resp
+
+
+@app.post("/api/auth/logout")
+def api_auth_logout() -> JSONResponse:
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(key=cloud_auth.SESSION_COOKIE_NAME, path="/")
+    return resp
+
+
+@app.get("/api/user/midas")
+def api_user_get_midas(request: Request) -> dict[str, Any]:
+    u = cloud_auth.require_cloud_user(request)
+    if u is None:
+        cfg = user_settings.get_public_settings()
+        return {
+            "ok": True,
+            "cloud_mode": False,
+            "midas_base_url": cfg.get("midas_base_url") or cloud_auth.DEFAULT_MIDAS_CLOUD_URL,
+            "midas_key_configured": bool(cfg.get("midas_key_configured")),
+            "midas_key_masked": cfg.get("midas_key_masked") or "",
+        }
+    return {
+        "ok": True,
+        "cloud_mode": True,
+        "midas_base_url": u["midas_base_url"],
+        "midas_key_configured": u["midas_key_configured"],
+        "midas_key_masked": u["midas_key_masked"],
+    }
+
+
+@app.post("/api/user/midas")
+def api_user_save_midas(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    u = cloud_auth.require_cloud_user(request)
+    if u is None:
+        raise HTTPException(status_code=400, detail="Per-user MIDAS vault is used in Cloud VPS mode; use Settings on Local PC.")
+    upd = cloud_auth.update_user_midas_credentials(
+        int(u["id"]),
+        base_url=payload.get("midas_base_url"),
+        mapi_key=payload.get("midas_mapi_key"),
+        clear_key=bool(payload.get("clear_midas_key")),
+    )
+    return {"ok": True, "user": upd}
+
+
+@app.post("/api/user/midas/test")
+def api_user_test_midas(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    from backend.midas_connector import MidasConnector
+    u = cloud_auth.require_cloud_user(request)
+    url = str(payload.get("midas_base_url") or "").strip()
+    key = str(payload.get("midas_mapi_key") or "").strip()
+    if u is not None and not key:
+        saved_url, saved_key = cloud_auth.get_user_midas_credentials(int(u["id"]))
+        url = url or saved_url
+        key = saved_key
+    url = url or cloud_auth.DEFAULT_MIDAS_CLOUD_URL
+    if not key:
+        return {"ok": False, "detail": "Please paste your personal MIDAS Civil NX MAPI-Key first (Apps → API → API Settings → Connect)."}
+    try:
+        mc = MidasConnector(base_url=url, mapi_key=key)
+        v = mc.verify(timeout=5)
+        if not v.get("ok"):
+            if v.get("keyVerified"):
+                return {
+                    "ok": False,
+                    "key_verified": True,
+                    "status": str(v.get("status") or "disconnected"),
+                    "detail": "✓ Your MAPI-Key is VALID! Now open MIDAS Civil NX on your Windows PC → File → New Project → Apps → API → API Settings → click Connect, then click Test again.",
+                }
+            return {
+                "ok": False,
+                "key_verified": False,
+                "status": str(v.get("status") or "invalid"),
+                "detail": "Invalid MAPI-Key — please copy your active MAPI-Key from MIDAS Civil NX (Apps → API → API Settings).",
+            }
+        ver_str = "MIDAS Civil NX"
+        try:
+            ver = mc.version(timeout=(3.0, 4.0)).get("VER", {})
+            ver_str = f"{ver.get('NAME', 'MIDAS CIVIL NX')} ({ver.get('VERSION', '')})"
+        except Exception:
+            ver_str = "MIDAS CIVIL NX (Connected — close any popup & open New Project)"
+        return {"ok": True, "key_verified": True, "status": "connected", "version": ver_str, "detail": f"Connected live to your MIDAS Civil NX! ({ver_str})"}
+    except Exception as exc:
+        return {"ok": False, "detail": f"Could not reach MIDAS Cloud Gateway: {exc}"}
+
+
+@app.get("/api/admin/users")
+def api_admin_list_users(request: Request) -> dict[str, Any]:
+    cloud_auth.require_cloud_admin(request)
+    return {"ok": True, "users": cloud_auth.admin_list_users()}
+
+
+@app.post("/api/admin/users")
+def api_admin_create_user(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    cloud_auth.require_cloud_admin(request)
+    try:
+        u = cloud_auth.admin_create_user(payload)
+        return {"ok": True, "user": u}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.put("/api/admin/users/{uid}")
+def api_admin_update_user(uid: int, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    cloud_auth.require_cloud_admin(request)
+    try:
+        u = cloud_auth.admin_update_user(uid, payload)
+        return {"ok": True, "user": u}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/admin/users/{uid}")
+def api_admin_delete_user(uid: int, request: Request) -> dict[str, Any]:
+    adm = cloud_auth.require_cloud_admin(request)
+    try:
+        return cloud_auth.admin_delete_user(uid, int(adm["id"]))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/settings")
+def api_get_settings(request: Request) -> dict[str, Any]:
+    is_local = True
+    try:
+        _require_local_desktop_client(request)
+    except HTTPException:
+        is_local = False
+    return {
+        "ok": True,
+        "is_local_desktop": is_local,
+        "app_version": APP_VERSION,
+        "app_mode": "installed" if is_frozen_runtime() else "development",
+        "data_dir": str(DATA_ROOT) if is_local else "",
+        "settings": user_settings.get_public_settings(),
+        "ai_status": llm_provider.get_llm_status(),
+    }
+
+
+@app.post("/api/settings")
+def api_update_settings(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    _require_local_desktop_client(request)
+    try:
+        updated = user_settings.update_settings(payload)
+        return {
+            "ok": True,
+            "settings": updated,
+            "ai_status": llm_provider.get_llm_status(),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/settings/test-ai")
+def api_test_ai_connection(request: Request) -> dict[str, Any]:
+    _require_local_desktop_client(request)
+    st = llm_provider.get_llm_status()
+    if not st.get("configured"):
+        return {
+            "ok": False,
+            "detail": "No DeepSeek or Gemini API key configured yet. Paste your key above and click Save.",
+            "ai_status": st,
+        }
+    try:
+        cfg = llm_provider._get_config()
+        if cfg.get("deepseek_key"):
+            import httpx
+            url = f"{cfg['deepseek_base'].rstrip('/')}/v1/models"
+            r = httpx.get(url, headers={"Authorization": f"Bearer {cfg['deepseek_key']}"}, timeout=10.0)
+            if r.status_code == 200:
+                return {"ok": True, "provider": "DeepSeek", "model": cfg["deepseek_model"], "detail": "Connected to DeepSeek API successfully!"}
+            return {"ok": False, "provider": "DeepSeek", "detail": f"DeepSeek returned HTTP {r.status_code} — verify your API key."}
+        if cfg.get("gemini_key"):
+            import httpx
+            url = f"https://generativelanguage.googleapis.com/v1beta/models?key={cfg['gemini_key']}"
+            r = httpx.get(url, timeout=10.0)
+            if r.status_code == 200:
+                return {"ok": True, "provider": "Gemini", "model": "gemini-2.5-flash", "detail": "Connected to Gemini API successfully!"}
+            return {"ok": False, "provider": "Gemini", "detail": f"Gemini returned HTTP {r.status_code} — verify your API key."}
+        return {"ok": False, "detail": "No API key configured."}
+    except Exception as exc:
+        return {"ok": False, "detail": f"Connection error: {exc}"}
+
+
+@app.post("/api/settings/open-data-folder")
+def api_open_data_folder(request: Request) -> dict[str, Any]:
+    _require_local_desktop_client(request)
+    try:
+        ensure_runtime_dirs()
+        return open_project_subpath(str(DATA_ROOT))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/ai/status")
+def ai_status() -> dict[str, Any]:
+    return llm_provider.get_llm_status()
+
+
+@app.get("/api/ai/voice/status")
+def api_ai_voice_status() -> dict[str, Any]:
+    return ai_voice.get_voice_status()
+
+
+@app.post("/api/ai/tts")
+async def api_ai_tts(payload: dict[str, Any]) -> Response:
+    text = str(payload.get("text") or "").strip()
+    lang = str(payload.get("lang") or "auto").strip()
+    voice = str(payload.get("voice") or "").strip()
+    rate = str(payload.get("rate") or "+4%").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Text is required for speech synthesis.")
+    try:
+        audio_bytes, used_voice, cleaned = await ai_voice.synthesize_speech_mp3(
+            text=text, lang=lang, voice=voice, rate=rate
+        )
+        return Response(
+            content=audio_bytes,
+            media_type="audio/mpeg",
+            headers={
+                "X-Voice-Used": used_voice,
+                "X-Spoken-Chars": str(len(cleaned)),
+                "Cache-Control": "no-store",
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Neural TTS unavailable: {exc}")
+
+
+@app.post("/api/ai/stt")
+async def api_ai_stt(
+    audio: UploadFile = File(...),
+    lang: str = Form("auto"),
+) -> dict[str, Any]:
+    raw = await audio.read()
+    try:
+        return ai_voice.transcribe_audio_bytes(raw, filename=audio.filename or "voice.webm", lang=lang)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Speech transcription failed: {exc}")
+
+
+@app.get("/api/input/sample-xlsx")
+def download_sample_xlsx() -> StreamingResponse:
+    data = survey_intake.build_sample_workbook_bytes()
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Design_Line_Bridge_Sample_Input.xlsx"'},
+    )
+
+
+@app.get("/api/input/sample-csv")
+def download_sample_csv() -> StreamingResponse:
+    data = survey_intake.build_sample_csv_bytes()
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="Design_Line_River_Survey_Sample.csv"'},
+    )
+
+
+@app.post("/api/input/parse")
+async def api_input_parse(
+    file: UploadFile = File(...),
+    use_ai: bool = Form(False),
+    user_hint: str = Form(""),
+) -> dict[str, Any]:
+    raw = await file.read()
+    if len(raw) > 35 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File exceeds 35 MB limit")
+    fname = file.filename or "survey.xlsx"
+    ext = Path(fname).suffix.lower()
+    try:
+        # Support DXF / TSV / MCT and non-standard Excel workbooks deterministically without auto-AI!
+        if not use_ai and ext in (".dxf", ".tsv", ".mct"):
+            meta = file_studio.stage_uploaded_file(fname, raw)
+            ex = file_studio.extract_bridge_inputs_from_files([meta["file_id"]])
+            return ex["intake"]
+        return survey_intake.extract_file_with_ai(
+            fname,
+            raw,
+            user_hint=user_hint,
+            use_ai=use_ai,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/copilot/stage-file")
+async def api_copilot_stage_file(
+    files: list[UploadFile] = File(default=[]),
+    file: UploadFile | None = File(default=None),
+) -> dict[str, Any]:
+    """Upload and deterministically stage one or more files WITHOUT running AI automatically (K-101)."""
+    upload_list = list(files or [])
+    if file is not None:
+        upload_list.append(file)
+    if not upload_list:
+        raise HTTPException(status_code=400, detail="No file uploaded.")
+    staged: list[dict[str, Any]] = []
+    for uf in upload_list[:12]:
+        raw = await uf.read()
+        try:
+            meta = file_studio.stage_uploaded_file(uf.filename or "upload.bin", raw)
+            staged.append(meta)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"{uf.filename or 'file'}: {exc}")
+    return {"ok": True, "ai_auto_ran": False, "staged": staged, "file": staged[0]}
+
+
+@app.get("/api/copilot/staged-files")
+def api_copilot_list_staged_files() -> dict[str, Any]:
+    return {"ok": True, "files": file_studio.list_staged_files(limit=30)}
+
+
+@app.delete("/api/copilot/staged-files/{file_id}")
+def api_copilot_delete_staged_file(file_id: str) -> dict[str, Any]:
+    try:
+        deleted = file_studio.delete_staged_file(file_id)
+        return {"ok": True, "deleted": deleted, "file_id": file_id}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/copilot/extract-excel")
+def api_copilot_extract_excel(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        fid = str(payload.get("file_id") or "").strip()
+        if not fid:
+            raise ValueError("file_id is required.")
+        return file_studio.extract_excel_data(
+            fid,
+            sheet_name=str(payload.get("sheet_name") or ""),
+            start_row=int(payload.get("start_row") or 1),
+            max_rows=int(payload.get("max_rows") or 120),
+            search_query=str(payload.get("search_query") or ""),
+            include_formulas=bool(payload.get("include_formulas", True)),
+            detect_tables=bool(payload.get("detect_tables", True)),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/copilot/extract-bridge-inputs")
+def api_copilot_extract_bridge_inputs(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        fids = [str(x).strip() for x in (payload.get("file_ids") or []) if str(x).strip()]
+        if not fids:
+            raise ValueError("file_ids list is required.")
+        return file_studio.extract_bridge_inputs_from_files(
+            fids,
+            current_bridge_params=payload.get("current_bridge_params") if isinstance(payload.get("current_bridge_params"), dict) else None,
+            extra_overrides=payload.get("extra_overrides") if isinstance(payload.get("extra_overrides"), dict) else None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/copilot/generate-input-file")
+def api_copilot_generate_input_file(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return file_studio.generate_bridge_input_file(dict(payload or {}))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/copilot/create-document")
+def api_copilot_create_document(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return file_studio.create_any_document(dict(payload or {}))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/copilot/artifacts")
+def api_copilot_list_artifacts() -> dict[str, Any]:
+    return {"ok": True, "artifacts": file_studio.list_generated_artifacts(limit=40)}
+
+
+@app.get("/api/copilot/artifacts/{filename}")
+def api_copilot_download_artifact(filename: str) -> FileResponse:
+    try:
+        fpath, mime = file_studio.resolve_artifact_path(filename)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return FileResponse(
+        path=str(fpath),
+        media_type=mime,
+        filename=fpath.name,
+        headers={"Content-Disposition": f'attachment; filename="{fpath.name}"', "Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/copilot/upload-and-analyze")
+async def api_copilot_upload_and_analyze(
+    file: UploadFile = File(...),
+    message: str = Form(""),
+    index_to_kb: bool = Form(True),
+) -> dict[str, Any]:
+    raw = await file.read()
+    if len(raw) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File exceeds 25 MB limit")
+    fname = file.filename or "upload.txt"
+    try:
+        intake = survey_intake.extract_file_with_ai(fname, raw, user_hint=message, use_ai=True)
+        kb_stats = kb_index.get_stats()
+        if index_to_kb and Path(fname).suffix.lower() in (".pdf", ".docx", ".xlsx", ".xlsm", ".csv", ".md", ".txt"):
+            try:
+                up = kb_index.ingest_uploaded_file(
+                    filename=fname,
+                    raw=raw,
+                    title=f"Uploaded Project Input — {fname}",
+                    category="Project Data",
+                    code_ref=fname,
+                )
+                kb_stats = up.get("stats") or kb_stats
+            except Exception:
+                pass
+
+        patch = intake.get("P_patch") or {}
+        der = intake.get("derived") or {}
+        prov = intake.get("provenance") or {}
+        n_pts = len(intake.get("survey_pts") or [])
+        n_bh = len(intake.get("borehole_layers") or [])
+        mode = intake.get("parse_mode", "deterministic")
+
+        summary_lines = [
+            f"**Uploaded & Parsed `{fname}`** (`{mode}`):",
+            f"- **Mapped Fields:** `{len(patch)}` parameters ({sum(1 for v in prov.values() if v == 'document')} from file, {sum(1 for v in prov.values() if v == 'derived')} IRC-derived).",
+        ]
+        if n_pts:
+            summary_lines.append(f"- **Survey Profile:** `{n_pts}` Chainage–RL points loaded (IRC:5 Req VC `{der.get('vc_required_irc5_m')} m`, Scour `{der.get('scour_below_bed_m')} m`).")
+        if n_bh:
+            geo = der.get("geotech") or {}
+            summary_lines.append(f"- **Borehole Log:** `{n_bh}` strata loaded (SBC `{geo.get('sbc_kpa')} kPa`, Seismic Class `{geo.get('seis_soil_class')}`, Liq risk: `{geo.get('liquefaction_risk')}`).")
+        if intake.get("notes"):
+            summary_lines.append("- **Notes:** " + "; ".join(str(x) for x in intake["notes"][:3]))
+        if intake.get("missing_items"):
+            summary_lines.append("- **Using Safe IRC Defaults For:** " + "; ".join(str(x) for x in intake["missing_items"][:4]))
+
+        actions: list[dict[str, Any]] = [
+            {"type": "apply_parsed_intake", "label": f"Load {fname} into Stage 1", "params": {"intake": intake}},
+            {"type": "switch_tab", "label": "Inspect Checks & Profile", "params": {"tab": "checks"}},
+        ]
+        if any(k in (message or "").lower() for k in ("best", "recommend", "research", "optimize", "optimal")):
+            actions.append({"type": "run_expert_research", "label": "Find Best Bridge & Dimensions", "params": {"goal": "cost", "apply_best": True}})
+
+        return {
+            "ok": True,
+            "reply": "\n".join(summary_lines),
+            "mode": mode,
+            "intake": intake,
+            "actions": actions,
+            "citations": [],
+            "kb_stats": kb_stats,
+            "suggested_next_steps": [
+                "Find best bridge type and dimensions for this site",
+                "Open Design summary Support Levels Schedule",
+                "Run live MIDAS Civil NX Stage 2 verification",
+            ],
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/midas/status")
+def midas_status(request: Request) -> dict[str, Any]:
+    st = get_cim_cad_status()
+    civil_api: dict[str, Any] = {"ok": False, "status": "disconnected", "version": ""}
+    try:
+        if cloud_auth.is_cloud_mode():
+            u = getattr(request.state, "cloud_user", None) or cloud_auth.get_optional_cloud_user(request)
+            if not u:
+                civil_api["error"] = "Sign in and enter your personal MIDAS MAPI-Key in 'My MIDAS'."
+                st["civil_api"] = civil_api
+                return st
+            u_url, u_key = cloud_auth.get_user_midas_credentials(int(u["id"]))
+            if not u_key:
+                civil_api["error"] = "Paste your personal MIDAS Civil NX MAPI-Key in '🔌 My MIDAS' (top bar) to connect."
+                st["civil_api"] = civil_api
+                return st
+            from backend.midas_connector import MidasConnector
+            mc = MidasConnector(base_url=u_url, mapi_key=u_key)
+        else:
+            mc = open_connector()
+        v = mc.verify(timeout=3)
+        civil_api["ok"] = bool(v.get("ok"))
+        civil_api["status"] = str(v.get("status") or "disconnected")
+        if civil_api["ok"]:
+            try:
+                ver = mc.version(timeout=(2.0, 2.5)).get("VER", {})
+                civil_api["version"] = f"{ver.get('NAME', 'MIDAS CIVIL NX')} ({ver.get('VERSION', '')})"
+            except Exception:
+                civil_api["version"] = "MIDAS CIVIL NX (Connected — Close popup / open New Project)"
+                civil_api["ui_blocked"] = True
+    except Exception as exc:
+        civil_api["error"] = str(exc)
+    st["civil_api"] = civil_api
+    return st
+
+
+@app.get("/api/presets")
+def get_presets() -> dict[str, Any]:
+    return {"presets": list(PRESETS.values())}
+
+
+@app.post("/api/stage2/run")
+def start_stage2_run(payload: Stage1Payload, request: Request) -> dict[str, Any]:
+    job_id = uuid.uuid4().hex[:10]
+    cloud_u = getattr(request.state, "cloud_user", None) if cloud_auth.is_cloud_mode() else None
+    if cloud_auth.is_cloud_mode():
+        if not cloud_u:
+            raise HTTPException(status_code=401, detail="Sign in required.")
+        u_url, u_key = cloud_auth.get_user_midas_credentials(int(cloud_u["id"]))
+        if not payload.options.mapi_key_override:
+            if not u_key:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Please paste your own MIDAS Civil NX MAPI-Key in '🔌 My MIDAS' (top bar) before running Stage 2.",
+                )
+            payload.options.base_url_override = u_url
+            payload.options.mapi_key_override = u_key
+        run_id = _sanitize_run_id(f"u{cloud_u['id']}_{payload.project_name}", job_id)
+    else:
+        run_id = _sanitize_run_id(payload.project_name, job_id)
+    init_job = {
+        "job_id": job_id,
+        "run_id": run_id,
+        "owner_uid": int(cloud_u["id"]) if cloud_u else None,
+        "state": "queued",
+        "progress_pct": 0,
+        "message": "Queued Stage 2 Civil NX job...",
+        "logs": [],
+        "result": None,
+        "error": None,
+    }
+    with JOBS_LOCK:
+        _prune_old_jobs_unlocked()
+        JOBS[job_id] = init_job
+        _persist_job_state(job_id, init_job)
+
+    def worker() -> None:
+        def on_prog(upd: dict[str, Any]) -> None:
+            with JOBS_LOCK:
+                if job_id in JOBS:
+                    JOBS[job_id]["state"] = "running"
+                    JOBS[job_id]["progress_pct"] = upd.get("progress_pct", 0)
+                    JOBS[job_id]["message"] = upd.get("message", "")
+                    JOBS[job_id]["logs"] = upd.get("logs", [])
+                    _persist_job_state(job_id, JOBS[job_id])
+
+        try:
+            res = execute_stage2_pipeline(payload, run_id=run_id, progress_cb=on_prog)
+            with JOBS_LOCK:
+                JOBS[job_id].update({"state": "completed", "progress_pct": 100, "message": "Completed", "result": res, "logs": res.get("api_logs", [])[-25:]})
+                _persist_job_state(job_id, JOBS[job_id])
+        except Exception as exc:
+            with JOBS_LOCK:
+                JOBS[job_id].update({"state": "failed", "progress_pct": 100, "message": str(exc), "error": str(exc)})
+                _persist_job_state(job_id, JOBS[job_id])
+
+    threading.Thread(target=worker, daemon=True).start()
+    return {"ok": True, "job_id": job_id, "run_id": run_id}
+
+
+@app.get("/api/stage2/job/{job_id}")
+def get_job_status(job_id: str, request: Request) -> dict[str, Any]:
+    job = _load_job_state(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if cloud_auth.is_cloud_mode():
+        u = getattr(request.state, "cloud_user", None)
+        owner = job.get("owner_uid")
+        if u and u.get("role") != "admin" and owner is not None and int(owner) != int(u["id"]):
+            raise HTTPException(status_code=403, detail="Access denied to another user's MIDAS job.")
+    return job
+
+
+@app.post("/api/stage2/job/{job_id}/cancel")
+def cancel_job_status(job_id: str, request: Request) -> dict[str, Any]:
+    job = _load_job_state(job_id)
+    if not job:
+        return {"ok": True, "state": "cancelled"}
+    if cloud_auth.is_cloud_mode():
+        u = getattr(request.state, "cloud_user", None)
+        owner = job.get("owner_uid")
+        if u and u.get("role") != "admin" and owner is not None and int(owner) != int(u["id"]):
+            raise HTTPException(status_code=403, detail="Access denied to another user's MIDAS job.")
+    if job.get("state") in ("queued", "running"):
+        job["state"] = "failed"
+        job["progress_pct"] = 100
+        job["message"] = "Cancelled by user."
+        job["error"] = "Cancelled by user."
+        with JOBS_LOCK:
+            if job_id in JOBS:
+                JOBS[job_id].update(job)
+        _persist_job_state(job_id, job)
+    return {"ok": True, "state": job.get("state")}
+
+
+def _check_run_access(run_id: str, request: Request) -> None:
+    if not cloud_auth.is_cloud_mode():
+        return
+    u = getattr(request.state, "cloud_user", None)
+    if not u:
+        raise HTTPException(status_code=401, detail="Sign in required.")
+    if u.get("role") == "admin":
+        return
+    if not str(run_id).startswith(f"u{u['id']}_"):
+        raise HTTPException(status_code=403, detail="Access denied to another user's MIDAS run.")
+
+
+@app.get("/api/runs")
+def list_runs(request: Request) -> dict[str, Any]:
+    cloud_u = getattr(request.state, "cloud_user", None) if cloud_auth.is_cloud_mode() else None
+    uid_prefix = f"u{cloud_u['id']}_" if (cloud_u and cloud_u.get("role") != "admin") else ""
+    items: list[dict[str, Any]] = []
+    for d in sorted(RUNS_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        if not d.is_dir():
+            continue
+        if uid_prefix and not d.name.startswith(uid_prefix):
+            continue
+        sp = d / "run_summary.json"
+        if not sp.exists():
+            continue
+        try:
+            data = json.loads(sp.read_text(encoding="utf-8"))
+            fs = data.get("final_spec", {})
+            sm = data.get("final_summary", {})
+            items.append({
+                "run_id": data.get("run_id", d.name),
+                "timestamp": data.get("timestamp", ""),
+                "project_name": fs.get("project_name", d.name),
+                "bridge_type": fs.get("bridge_type", ""),
+                "L_eff_m": fs.get("L_eff_m", 0),
+                "all_pass": sm.get("all_pass", False),
+                "worst_dc": sm.get("worst_dc", 0),
+            })
+        except Exception:
+            continue
+    return {"runs": items[:30]}
+
+
+@app.get("/api/runs/{run_id}")
+def get_run_detail(run_id: str, request: Request) -> dict[str, Any]:
+    _check_run_access(run_id, request)
+    sp = _safe_run_dir(run_id) / "run_summary.json"
+    if not sp.exists():
+        raise HTTPException(status_code=404, detail="Run not found")
+    return json.loads(sp.read_text(encoding="utf-8"))
+
+
+@app.get("/api/runs/{run_id}/download-cim-zip")
+def download_cim_zip(run_id: str, request: Request) -> StreamingResponse:
+    _check_run_access(run_id, request)
+    rdir = _safe_run_dir(run_id)
+    pdir = rdir / "cim_v210_pack"
+    if not pdir.exists():
+        raise HTTPException(status_code=404, detail="CIM V210 pack not found")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for f in sorted(pdir.rglob("*")):
+            if f.is_file():
+                zf.write(f, arcname=f"cim_v210_pack/{f.relative_to(pdir)}")
+        rep = rdir / "IRC_Verification_Report.html"
+        if rep.exists():
+            zf.write(rep, arcname=rep.name)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{run_id}_MIDAS_CIM_V210_Pack.zip"'},
+    )
+
+
+def _require_local_desktop_client(request: Request) -> None:
+    """Lock local Windows desktop actions (Explorer / CIM / CAD-ID launch) for remote/cloud browsers (K-58/K-72)."""
+    if cloud_auth.is_cloud_mode():
+        raise HTTPException(
+            status_code=403,
+            detail="Server system settings are protected in Cloud VPS mode. Use '🔌 My MIDAS' for your MIDAS key.",
+        )
+    client_host = (request.client.host if request.client else "") or ""
+    host_hdr = (request.headers.get("host") or "").lower().split(":")[0].strip("[]")
+    forwarded = bool(
+        request.headers.get("cf-connecting-ip")
+        or request.headers.get("cf-ray")
+        or request.headers.get("x-forwarded-for")
+    )
+    local_client = client_host in ("127.0.0.1", "::1", "localhost", "testclient")
+    local_host = host_hdr in ("127.0.0.1", "::1", "localhost", "testserver", "")
+    if forwarded or not local_client or not local_host:
+        raise HTTPException(
+            status_code=403,
+            detail="Local desktop action is locked for remote browser sessions. Please use the browser Download buttons instead.",
+        )
+
+
+@app.post("/api/system/open-folder")
+def api_open_folder(req: SystemPathRequest, request: Request) -> dict[str, Any]:
+    _require_local_desktop_client(request)
+    try:
+        return open_project_subpath(req.path)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/system/launch-cim")
+def api_launch_cim(request: Request) -> dict[str, Any]:
+    _require_local_desktop_client(request)
+    return launch_desktop_app("cim_v210")
+
+
+@app.post("/api/system/launch-cad-id")
+def api_launch_cad_id(request: Request) -> dict[str, Any]:
+    _require_local_desktop_client(request)
+    return launch_desktop_app("cad_infra_design")
+
+
+@app.post("/api/copilot/chat")
+def api_copilot_chat(req: CopilotChatRequest) -> dict[str, Any]:
+    try:
+        return handle_copilot_chat(req)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/copilot/stream")
+def api_copilot_stream(req: CopilotChatRequest) -> StreamingResponse:
+    return StreamingResponse(
+        stream_copilot_chat(req),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/api/ai/super-instructions")
+def api_get_super_instructions() -> dict[str, Any]:
+    return kb_index.get_super_instructions()
+
+
+@app.post("/api/ai/super-instructions")
+def api_save_super_instructions(req: SuperInstructionUpdateRequest) -> dict[str, Any]:
+    try:
+        return kb_index.save_super_instruction(req.scope, req.content)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/kb/stats")
+def api_kb_stats() -> dict[str, Any]:
+    return kb_index.get_stats()
+
+
+@app.get("/api/kb/documents")
+def api_kb_documents(category: str | None = None) -> dict[str, Any]:
+    return {"documents": kb_index.list_documents(category=category)}
+
+
+@app.get("/api/kb/documents/{doc_id}")
+def api_kb_document_detail(doc_id: str) -> dict[str, Any]:
+    doc = kb_index.get_document(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Knowledge document not found")
+    return doc
+
+
+@app.delete("/api/kb/documents/{doc_id}")
+def api_kb_document_delete(doc_id: str) -> dict[str, Any]:
+    try:
+        return kb_index.delete_document(doc_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/kb/search")
+def api_kb_search(q: str = "", top_k: int = 8, category: str | None = None) -> dict[str, Any]:
+    return {"query": q, "hits": kb_index.search(q, top_k=top_k, category=category)}
+
+
+@app.post("/api/kb/add-note")
+def api_kb_add_note(req: KBNoteRequest) -> dict[str, Any]:
+    try:
+        return kb_index.ingest_note(
+            title=req.title,
+            content=req.content,
+            category=req.category,
+            code_ref=req.code_ref,
+            tags=req.tags,
+            added_by="user",
+            request_id=req.request_id,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/kb/upload")
+async def api_kb_upload(
+    file: UploadFile = File(...),
+    title: str = Form(""),
+    category: str = Form("User Reference"),
+    code_ref: str = Form(""),
+    tags: str = Form(""),
+    request_id: str = Form(""),
+) -> dict[str, Any]:
+    raw = await file.read()
+    if len(raw) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File exceeds 20 MB limit")
+    try:
+        return kb_index.ingest_uploaded_file(
+            filename=file.filename or "document.txt",
+            raw=raw,
+            title=title,
+            category=category,
+            code_ref=code_ref,
+            tags=tags,
+            request_id=request_id or None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/kb/reindex")
+def api_kb_reindex() -> dict[str, Any]:
+    return kb_index.ensure_seeded(force_reindex=True)
+
+
+@app.get("/api/kb/requests")
+def api_kb_requests(status: str | None = None) -> dict[str, Any]:
+    return {"requests": kb_index.list_requests(status=status)}
+
+
+@app.post("/api/kb/requests/{req_id}/status")
+def api_kb_request_status(req_id: str, req: KBGapStatusRequest) -> dict[str, Any]:
+    try:
+        return kb_index.update_request_status(req_id, status=req.status, resolved_doc_id=req.resolved_doc_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+# =============================================================================
+# 3D REBAR TEMPLATE STUDIO, SEPARATE AI REBAR ARCHITECT & 2D AUTOCAD R2018 DXF
+# =============================================================================
+@app.get("/api/rebar-studio/catalog")
+def api_rebar_studio_catalog() -> dict[str, Any]:
+    return {"ok": True, "components": REBAR_STUDIO_COMPONENTS}
+
+
+@app.get("/api/rebar-studio/builtin-catalog")
+def api_rebar_studio_builtin_catalog(studio_comp: str = "", bridge_comp: str = "") -> dict[str, Any]:
+    from app.rebar_builtin_catalog import (
+        LEGACY_TEMPLATE_ALIASES,
+        get_all_builtin_templates,
+        get_builtins_for_bridge_comp,
+        get_builtins_for_studio_comp,
+    )
+    if studio_comp:
+        items = get_builtins_for_studio_comp(studio_comp)
+    elif bridge_comp:
+        items = get_builtins_for_bridge_comp(bridge_comp)
+    else:
+        items = get_all_builtin_templates()
+    return {"ok": True, "count": len(items), "templates": items, "legacy_aliases": LEGACY_TEMPLATE_ALIASES}
+
+
+@app.get("/api/rebar-studio/templates")
+def api_get_rebar_templates() -> dict[str, Any]:
+    return rebar_template_store.get_store_snapshot()
+
+
+@app.post("/api/rebar-studio/templates")
+def api_save_rebar_template(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        tpl = payload.get("template") if isinstance(payload.get("template"), dict) else payload
+        set_def = bool(payload.get("set_as_default", False))
+        return rebar_template_store.upsert_custom_template(tpl, set_as_default=set_def)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/rebar-studio/templates/{tpl_id}")
+def api_delete_rebar_template(tpl_id: str) -> dict[str, Any]:
+    try:
+        return rebar_template_store.delete_custom_template(tpl_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/defaults")
+def api_set_rebar_default_template(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        comp = str(payload.get("component") or "").strip()
+        tid = str(payload.get("template_id") or "").strip()
+        return rebar_template_store.set_default_template(comp, tid)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/compute")
+def api_rebar_studio_compute(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        res = build_component_gfc_and_3d(payload)
+        return {k: v for k, v in res.items() if k not in ("dxf_text", "groups_3d")}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/segment-ast-check")
+def api_rebar_studio_segment_ast_check(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from app.segment_ast_checker import evaluate_studio_segment_ast
+        return evaluate_studio_segment_ast(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/auto-optimize")
+def api_rebar_studio_auto_optimize(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return reviewable Template / Bar-Dia / Spacing options from MIDAS NX segments (proposal-only by default!)."""
+    try:
+        from app.rebar_auto_optimizer import optimize_component_economical_rebar
+        return optimize_component_economical_rebar(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/apply-option")
+def api_rebar_studio_apply_option(payload: dict[str, Any]) -> dict[str, Any]:
+    """Explicitly apply an engineer-chosen Template / Bar-Dia / Spacing option (53 standard templates stay untouched!)."""
+    try:
+        from app.rebar_auto_optimizer import apply_rebar_option
+        return apply_rebar_option(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/auto-optimize-bridge")
+def api_rebar_studio_auto_optimize_bridge(payload: dict[str, Any]) -> dict[str, Any]:
+    """Auto-optimize all applicable bridge RCC components from active MIDAS Civil NX run (standard templates untouched!)."""
+    try:
+        from app.rebar_auto_optimizer import optimize_bridge_rebar_from_midas
+        return optimize_bridge_rebar_from_midas(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/rebar-studio/auto-optimized/{component}")
+def api_rebar_studio_clear_auto_optimized(component: str) -> dict[str, Any]:
+    """Revert auto-optimized overlay for one component (or 'all') back to pure standard built-in template."""
+    try:
+        from app.rebar_template_store import clear_auto_optimized_template
+        return clear_auto_optimized_template(component)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/export-dxf")
+def api_rebar_studio_export_dxf(payload: dict[str, Any]) -> StreamingResponse:
+    try:
+        from app.rebar_2d_gfc_dxf import build_synced_2d_multiview_dxf
+        res = build_synced_2d_multiview_dxf(payload)
+        cid = res["component"]
+        raw = res["dxf_text"].encode("utf-8")
+        return StreamingResponse(
+            io.BytesIO(raw),
+            media_type="application/dxf",
+            headers={"Content-Disposition": f'attachment; filename="{cid}_2d_multiview_gfc_rebar_and_bbs.dxf"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/export-3d-dxf")
+def api_rebar_studio_export_3d_dxf(payload: dict[str, Any]) -> StreamingResponse:
+    try:
+        res = build_component_gfc_and_3d(payload)
+        cid = res["component"]
+        raw = export_3d_wireframe_dxf(res).encode("utf-8")
+        return StreamingResponse(
+            io.BytesIO(raw),
+            media_type="application/dxf",
+            headers={"Content-Disposition": f'attachment; filename="{cid}_3d_wireframe_rebar.dxf"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/export-all-zip")
+def api_rebar_studio_export_all_zip(payload: dict[str, Any] | None = None) -> StreamingResponse:
+    try:
+        raw_zip = export_all_8_components_zip((payload or {}).get("overrides"))
+        return StreamingResponse(
+            io.BytesIO(raw_zip),
+            media_type="application/zip",
+            headers={"Content-Disposition": 'attachment; filename="Smart_Bridge_All_13_Components_GFC_DXF_and_BBS.zip"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-ai/suggest")
+def api_rebar_ai_suggest(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return handle_rebar_ai_suggest(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-ai/stream")
+def api_rebar_ai_stream(payload: dict[str, Any]) -> StreamingResponse:
+    return StreamingResponse(
+        stream_rebar_ai_suggest(payload),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/api/stage3/gfc-catalog")
+def api_stage3_gfc_catalog() -> dict[str, Any]:
+    return {"ok": True, "sheets": GFC_SHEET_CATALOG}
+
+
+@app.get("/api/stage3/cad-settings")
+def api_get_stage3_cad_settings() -> dict[str, Any]:
+    from app.cad_2d_settings import CAD_2D_PRESETS, DEFAULT_CAD_2D_SETTINGS
+    from app.user_settings import load_cad_2d_settings
+
+    return {
+        "ok": True,
+        "settings": load_cad_2d_settings(),
+        "defaults": DEFAULT_CAD_2D_SETTINGS,
+        "presets": {
+            k: {"label": v["label"], "desc": v["desc"], "overrides": v["overrides"]}
+            for k, v in CAD_2D_PRESETS.items()
+        },
+    }
+
+
+@app.post("/api/stage3/cad-settings")
+def api_save_stage3_cad_settings(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from app.user_settings import save_cad_2d_settings
+
+        patch = payload.get("settings") if isinstance(payload.get("settings"), dict) else payload
+        replace_all = bool(payload.get("reset_defaults", False))
+        saved = save_cad_2d_settings({} if replace_all else patch, replace_all=replace_all)
+        return {"ok": True, "settings": saved}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/stage3/slicer-catalog")
+def api_stage3_slicer_catalog() -> dict[str, Any]:
+    from app.rebar_section_slicer_dxf import get_slicer_catalog
+    return get_slicer_catalog()
+
+
+@app.get("/api/stage3/section-cuts")
+def api_get_stage3_section_cuts(scope_key: str | None = None) -> dict[str, Any]:
+    from app.user_settings import load_section_cuts
+    return {"ok": True, "cuts": load_section_cuts(scope_key=scope_key)}
+
+
+@app.post("/api/stage3/section-cuts")
+def api_save_stage3_section_cut(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from app.user_settings import save_section_cut
+        cut_obj = payload.get("cut") if isinstance(payload.get("cut"), dict) else payload
+        cuts = save_section_cut(cut_obj)
+        return {"ok": True, "cuts": cuts}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/stage3/section-cuts/{cut_id}")
+def api_delete_stage3_section_cut(cut_id: str, scope_key: str | None = None) -> dict[str, Any]:
+    try:
+        from app.user_settings import delete_section_cut
+        cuts = delete_section_cut(cut_id, scope_key=scope_key)
+        return {"ok": True, "cuts": cuts}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/stage3/slice-dxf")
+def api_stage3_slice_dxf(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from app.rebar_section_slicer_dxf import generate_on_demand_section_or_view_dxf
+        res = generate_on_demand_section_or_view_dxf(payload, out_dir=GENERATED_GFC_DIR, dpi=200)
+        ts = int(time.time() * 1000)
+        res["preview_url"] = f"/gfc-sheets/{res['png_filename']}?t={ts}"
+        res["dxf_url"] = f"/gfc-sheets/{res['dxf_filename']}?t={ts}"
+        if res.get("pdf_filename"):
+            res["pdf_url"] = f"/gfc-sheets/{res['pdf_filename']}?t={ts}"
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/stage3/gfc-preview")
+def api_stage3_gfc_preview(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        sid = str(payload.get("sheet_id") or "SH01").upper().strip()
+        res = generate_single_gfc_sheet(payload, sheet_id=sid, out_dir=GENERATED_GFC_DIR, dpi=175)
+        ts = int(time.time() * 1000)
+        p_name = Path(res["png_path"]).name
+        d_name = Path(res["dxf_path"]).name
+        f_name = Path(res["pdf_path"]).name
+        res["preview_url"] = f"/gfc-sheets/{p_name}?t={ts}"
+        res["dxf_url"] = f"/gfc-sheets/{d_name}?t={ts}"
+        res["pdf_url"] = f"/gfc-sheets/{f_name}?t={ts}"
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/stage3/export-gfc-pack")
+def api_stage3_export_gfc_pack(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        sub = f"Pack_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        pdir = GENERATED_GFC_DIR / sub
+        res = generate_complete_5sheet_gfc_pack(payload, out_dir=pdir, dpi=180)
+        res["zip_url"] = f"/gfc-sheets/{sub}/{res['zip_filename']}"
+        res["csv_url"] = f"/gfc-sheets/{sub}/{Path(res['csv_path']).name}"
+        for s_item in res["sheets"]:
+            s_item["dxf_url"] = f"/gfc-sheets/{sub}/{s_item['dxf_filename']}"
+            s_item["png_url"] = f"/gfc-sheets/{sub}/{s_item['png_filename']}"
+            s_item["pdf_url"] = f"/gfc-sheets/{sub}/{Path(s_item['pdf_path']).name}"
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/stage3/export-3d-bridge-dxf")
+def api_stage3_export_3d_bridge_dxf(payload: dict[str, Any]) -> dict[str, Any]:
+    """Export Pure 3D Bridge AutoCAD R2018 `.dxf` (`Concrete-Only` OR `Concrete + Active Rebar`) + helper `.lsp`."""
+    try:
+        from app.bridge_3d_pure_dxf_exporter import export_pure_3d_bridge_dxf
+        res = export_pure_3d_bridge_dxf(payload, out_dir=GENERATED_GFC_DIR)
+        ts = int(time.time() * 1000)
+        res["dxf_url"] = f"/gfc-sheets/{res['dxf_filename']}?t={ts}"
+        res["preview_url"] = f"/gfc-sheets/{res['preview_png_filename']}?t={ts}"
+        if res.get("lisp_filename"):
+            res["lisp_url"] = f"/gfc-sheets/{res['lisp_filename']}?t={ts}"
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/stage3/generate-design-report")
+def api_stage3_generate_design_report(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    """Generate Submission-Grade Bridge Design Report (.docx + .pdf + .xlsx + .zip + MIDAS Civil NX outputs)."""
+    try:
+        from app.design_report_generator import generate_bridge_design_report_pack
+        req_payload = dict(payload or {})
+        if cloud_auth.is_cloud_mode():
+            u = getattr(request.state, "cloud_user", None)
+            if req_payload.get("run_id"):
+                _check_run_access(str(req_payload["run_id"]), request)
+            elif u and u.get("role") != "admin":
+                # Never auto-attach another subscriber's MIDAS run in Cloud Mode
+                req_payload["auto_attach_latest_midas"] = False
+        sub = f"Report_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        rdir = GENERATED_GFC_DIR / sub
+        res = generate_bridge_design_report_pack(req_payload, out_dir=rdir)
+        ts = int(time.time() * 1000)
+        res["docx_url"] = f"/gfc-sheets/{sub}/{res['docx_filename']}?t={ts}"
+        res["pdf_url"] = f"/gfc-sheets/{sub}/{res['pdf_filename']}?t={ts}"
+        res["xlsx_url"] = f"/gfc-sheets/{sub}/{res['xlsx_filename']}?t={ts}"
+        res["zip_url"] = f"/gfc-sheets/{sub}/{res['zip_filename']}?t={ts}"
+        res["preview_urls"] = [f"/gfc-sheets/{sub}/{fn}?t={ts}" for fn in (res.get("preview_pngs") or [])]
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# =============================================================================
+# JAMMU / MULTI-STATE KB SOR ENGINE, DETAILED BRIDGE ESTIMATE & DEDICATED REPORT AI (v6.31.0 — K-102)
+# =============================================================================
+@app.get("/api/sor/schedules")
+def api_sor_schedules() -> dict[str, Any]:
+    sor_rate_engine.ensure_sor_schema_and_seed()
+    scheds = sor_rate_engine.list_sor_schedules()
+    return {
+        "ok": True,
+        "default_sor_id": "jk_jammu_sor_2022_24",
+        "count": len(scheds),
+        "schedules": scheds,
+    }
+
+
+@app.get("/api/sor/lookup")
+def api_sor_lookup(
+    q: str = "",
+    sor_id: str = "jk_jammu_sor_2022_24",
+    bridge_key: str = "",
+    top_k: int = 12,
+) -> dict[str, Any]:
+    sor_rate_engine.ensure_sor_schema_and_seed()
+    return sor_rate_engine.lookup_sor_rate(
+        query=q,
+        sor_id=sor_id,
+        bridge_key=bridge_key,
+        top_k=max(1, min(50, int(top_k))),
+    )
+
+
+@app.post("/api/sor/upload")
+async def api_sor_upload(
+    file: UploadFile = File(...),
+    sor_name: str = Form(""),
+    state: str = Form("Jammu & Kashmir"),
+    edition: str = Form("Official Uploaded SOR"),
+) -> dict[str, Any]:
+    """Upload ANY official State SOR (.xlsx/.xlsm/.csv/.docx/.pdf/.md) directly into KB + structured kb_sor_items."""
+    try:
+        raw = await file.read()
+        if not raw:
+            raise ValueError("Uploaded SOR file is empty.")
+        fname = file.filename or "official_sor.xlsx"
+        title_use = (sor_name or Path(fname).stem.replace("_", " ").title()).strip()
+        kb_doc = kb_index.ingest_uploaded_file(
+            filename=fname,
+            raw=raw,
+            title=title_use,
+            category="Schedule of Rates (SOR)",
+            code_ref=edition or "Official SOR",
+            tags=f"sor,{state},jammu,rates,estimate",
+        )
+        # Ensure structured SOR items are parsed cleanly with explicit metadata even if filename didn't contain 'sor'
+        imp = sor_rate_engine.import_sor_file_to_kb(
+            fname,
+            raw,
+            sor_name=title_use,
+            state=state or "Jammu & Kashmir",
+            edition=edition or "Official Uploaded SOR",
+            source_doc_id=str(kb_doc.get("doc_id") or ""),
+        )
+        return {
+            "ok": True,
+            "kb_doc_id": kb_doc.get("doc_id"),
+            "sor_id": imp.get("sor_id"),
+            "sor_name": imp.get("sor_name") or title_use,
+            "items_imported": int(imp.get("items_imported") or 0),
+            "schedules": sor_rate_engine.list_sor_schedules(),
+            "kb_stats": kb_index.get_stats(),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/stage3/generate-detailed-estimate")
+def api_stage3_generate_detailed_estimate(payload: dict[str, Any]) -> dict[str, Any]:
+    """Generate 7-Sheet Live-Formula PWD/Jammu SOR Bridge Estimate (.xlsx + .pdf + .docx)."""
+    try:
+        from app.bridge_estimate_engine import generate_detailed_estimate_pack
+        req = dict(payload or {})
+        sor_id = str(req.get("sor_id") or "jk_jammu_sor_2022_24").strip()
+        return generate_detailed_estimate_pack(
+            req,
+            sor_id=sor_id,
+            gst_pct=float(req.get("gst_pct") if req.get("gst_pct") is not None else 18.0),
+            contingency_pct=float(req.get("contingency_pct") if req.get("contingency_pct") is not None else 3.0),
+            qc_pct=float(req.get("qc_pct") if req.get("qc_pct") is not None else 1.0),
+            carriage_lead_pct=float(req.get("carriage_lead_pct") if req.get("carriage_lead_pct") is not None else 0.0),
+            rate_overrides=req.get("rate_overrides") if isinstance(req.get("rate_overrides"), dict) else None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/report-ai/chat")
+def api_report_ai_chat(req: ReportAIChatRequest, request: Request) -> dict[str, Any]:
+    try:
+        if cloud_auth.is_cloud_mode():
+            u = getattr(request.state, "cloud_user", None)
+            if u and u.get("role") != "admin":
+                req.cloud_non_admin = True
+        return handle_report_ai_chat(req)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/report-ai/stream")
+def api_report_ai_stream(req: ReportAIChatRequest, request: Request) -> StreamingResponse:
+    if cloud_auth.is_cloud_mode():
+        u = getattr(request.state, "cloud_user", None)
+        if u and u.get("role") != "admin":
+            req.cloud_non_admin = True
+    return StreamingResponse(
+        stream_report_ai_chat(req),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+# =============================================================================
+# CUSTOM DRAWING SHEET STUDIO & SHEET GROUPS API (v6.29.0 — K-100)
+# =============================================================================
+@app.get("/api/stage3/custom-sheets")
+def api_list_custom_sheets(bridge_type: str = "psci") -> dict[str, Any]:
+    from app.custom_sheet_store import (
+        BRIDGE_TYPES_META,
+        PAPER_SIZES_MM,
+        get_other_bridge_types_catalog,
+        list_groups_for_bridge_type,
+        list_sheets_for_bridge_type,
+        normalize_bridge_type,
+    )
+
+    bt = normalize_bridge_type(bridge_type)
+    return {
+        "ok": True,
+        "bridge_type": bt,
+        "bridge_meta": BRIDGE_TYPES_META[bt],
+        "bridge_types_meta": BRIDGE_TYPES_META,
+        "paper_sizes": {k: {"w": v[0], "h": v[1]} for k, v in PAPER_SIZES_MM.items()},
+        "sheets": list_sheets_for_bridge_type(bt),
+        "groups": list_groups_for_bridge_type(bt),
+        "other_bridge_catalog": get_other_bridge_types_catalog(exclude_bt=bt),
+    }
+
+
+@app.post("/api/stage3/custom-sheets/save")
+def api_save_custom_sheet(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from app.custom_sheet_store import list_sheets_for_bridge_type, save_sheet
+
+        sh_raw = payload.get("sheet") if isinstance(payload.get("sheet"), dict) else payload
+        saved = save_sheet(sh_raw)
+        return {
+            "ok": True,
+            "sheet": saved,
+            "sheets": list_sheets_for_bridge_type(saved["bridge_type"]),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/stage3/custom-sheets/reset-builtin")
+def api_reset_builtin_sheet(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from app.custom_sheet_store import list_sheets_for_bridge_type, reset_builtin_sheet
+
+        sid = str(payload.get("sheet_id") or "").strip()
+        restored = reset_builtin_sheet(sid)
+        return {
+            "ok": True,
+            "sheet": restored,
+            "sheets": list_sheets_for_bridge_type(restored["bridge_type"]),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/stage3/custom-sheets/{sheet_id}")
+def api_delete_custom_sheet(sheet_id: str, bridge_type: str = "psci") -> dict[str, Any]:
+    try:
+        from app.custom_sheet_store import (
+            delete_custom_sheet,
+            list_groups_for_bridge_type,
+            list_sheets_for_bridge_type,
+            normalize_bridge_type,
+        )
+
+        bt = normalize_bridge_type(bridge_type)
+        res = delete_custom_sheet(sheet_id)
+        res["sheets"] = list_sheets_for_bridge_type(bt)
+        res["groups"] = list_groups_for_bridge_type(bt)
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/stage3/custom-sheets/clone-to-bridge")
+def api_clone_sheet_or_group_to_bridge(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from app.custom_sheet_store import (
+            clone_group_to_bridge_type,
+            clone_sheet_to_bridge_type,
+            list_groups_for_bridge_type,
+            list_sheets_for_bridge_type,
+            normalize_bridge_type,
+        )
+
+        target_bt = normalize_bridge_type(payload.get("target_bridge_type") or "psci")
+        if payload.get("source_group_id"):
+            grp = clone_group_to_bridge_type(
+                str(payload["source_group_id"]),
+                target_bt,
+                new_name=payload.get("new_name"),
+            )
+            return {
+                "ok": True,
+                "kind": "group",
+                "target_bridge_type": target_bt,
+                "group": grp,
+                "sheets": list_sheets_for_bridge_type(target_bt),
+                "groups": list_groups_for_bridge_type(target_bt),
+            }
+        sh = clone_sheet_to_bridge_type(
+            str(payload.get("source_sheet_id") or ""),
+            target_bt,
+            new_name=payload.get("new_name"),
+            new_sheet_no=payload.get("new_sheet_no"),
+        )
+        return {
+            "ok": True,
+            "kind": "sheet",
+            "target_bridge_type": target_bt,
+            "sheet": sh,
+            "sheets": list_sheets_for_bridge_type(target_bt),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/stage3/custom-sheets/groups/save")
+def api_save_sheet_group(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from app.custom_sheet_store import list_groups_for_bridge_type, save_group
+
+        g_raw = payload.get("group") if isinstance(payload.get("group"), dict) else payload
+        saved = save_group(g_raw)
+        return {
+            "ok": True,
+            "group": saved,
+            "groups": list_groups_for_bridge_type(saved["bridge_type"]),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/stage3/custom-sheets/groups/{group_id}")
+def api_delete_sheet_group(group_id: str, bridge_type: str = "psci") -> dict[str, Any]:
+    try:
+        from app.custom_sheet_store import delete_custom_group, list_groups_for_bridge_type, normalize_bridge_type
+
+        bt = normalize_bridge_type(bridge_type)
+        res = delete_custom_group(group_id)
+        res["groups"] = list_groups_for_bridge_type(bt)
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/stage3/custom-sheets/render")
+def api_render_custom_sheet(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from app.custom_sheet_composer import compose_custom_sheet_dxf
+        from app.user_settings import load_cad_2d_settings, load_section_cuts
+
+        req = dict(payload or {})
+        if not isinstance(req.get("cad_settings"), dict):
+            req["cad_settings"] = load_cad_2d_settings()
+        if not isinstance(req.get("saved_cuts"), list):
+            req["saved_cuts"] = load_section_cuts()
+        dpi = int(req.get("dpi") or 185)
+        dpi = max(110, min(260, dpi))
+        res = compose_custom_sheet_dxf(req, out_dir=GENERATED_GFC_DIR, dpi=dpi)
+        ts = int(time.time() * 1000)
+        res["preview_url"] = f"/gfc-sheets/{res['png_filename']}?t={ts}"
+        res["dxf_url"] = f"/gfc-sheets/{res['dxf_filename']}?t={ts}"
+        res["pdf_url"] = f"/gfc-sheets/{res['pdf_filename']}?t={ts}"
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/stage3/custom-sheets/render-group")
+def api_render_sheet_group(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from app.custom_sheet_composer import compose_sheet_group_pack
+        from app.user_settings import load_cad_2d_settings, load_section_cuts
+
+        req = dict(payload or {})
+        if not isinstance(req.get("cad_settings"), dict):
+            req["cad_settings"] = load_cad_2d_settings()
+        if not isinstance(req.get("saved_cuts"), list):
+            req["saved_cuts"] = load_section_cuts()
+        sub = f"SheetGroup_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+        gdir = GENERATED_GFC_DIR / sub
+        res = compose_sheet_group_pack(req, out_dir=gdir, dpi=170)
+        ts = int(time.time() * 1000)
+        res["combined_pdf_url"] = f"/gfc-sheets/{sub}/{res['combined_pdf_filename']}?t={ts}"
+        res["zip_url"] = f"/gfc-sheets/{sub}/{res['zip_filename']}?t={ts}"
+        res["csv_url"] = f"/gfc-sheets/{sub}/{res['csv_filename']}?t={ts}"
+        for sh in res["sheets"]:
+            sh["dxf_url"] = f"/gfc-sheets/{sub}/{sh['dxf_filename']}?t={ts}"
+            sh["pdf_url"] = f"/gfc-sheets/{sub}/{sh['pdf_filename']}?t={ts}"
+            sh["png_url"] = f"/gfc-sheets/{sub}/{sh['png_filename']}?t={ts}"
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+

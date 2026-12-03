@@ -1,0 +1,2441 @@
+"""100% Parametric 5-Sheet Formal 2D AutoCAD R2018 (`.dxf`) Final Output Engine (`SH01..SH05`).
+
+Generates NHAI / MoRTH / State PWD / ASTRA-grade Good-For-Construction (GFC) sheets for ANY bridge in
+Design Line Smart Bridge:
+  • SH01 (`GAD-1`): Longitudinal Sectional Elevation A-A, True-Skew Split Plan, 3-Row Datum Band & Hydraulic/Support Tables
+  • SH02 (`GAD-2`): Typical Deck Cross-Section (All 6 Bridge Families), Transverse Pier View, Member/Splice Detail & IRC:83 Bearings
+  • SH03 (`RC-201`): Superstructure & Deck Slab Detailing (Rebar / PT Cable Profile / Steel Shear Studs) + IS:2502 Vector BBS
+  • SH04 (`RC-202`): Pier, Pier-Cap & Pedestal Reinforcement (or Approach Slab & Diaphragm R/F for 1-Span) + IS:2502 Vector BBS
+  • SH05 (`RC-203`): Concentric Abutment, Corbel-Safe Dirt-Wall, Return-Wall Corner, Foundation & Pile R/F + Master Steel Summary
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import math
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from gfc_engine.formal_cad import FormalCadSheet
+
+from .gfc_live_rebar_overlay import slice_live_rebar_section_into_vp
+from .parametric_gfc_context import (
+    UnifiedBridgeGFCContext,
+    ViewPort2D,
+    auto_deoverlap_sheet_texts,
+    choose_clean_scale,
+    extract_unified_gfc_context,
+    format_scale_ratio,
+    summarize_context_steel,
+)
+from .parametric_gfc_sheets_ext import (
+    build_parametric_sh06_foundation,
+    build_parametric_sh07_deck_cross_girder,
+    build_parametric_sh08_misc_master_bbs,
+    build_parametric_sh09_specialist_super,
+)
+
+SHEET_CATALOG: list[dict[str, str]] = [
+    {"id": "SH01", "code": "GAD-101", "short": "SH01 · GAD-1 (Elevation & Plan)", "title": "GENERAL ARRANGEMENT DRAWING (SHEET 1 OF 2) - ELEVATION & PLAN"},
+    {"id": "SH02", "code": "GAD-102", "short": "SH02 · GAD-2 (Sections & Bearings)", "title": "GENERAL ARRANGEMENT DRAWING (SHEET 2 OF 2) - CROSS-SECTIONS & BEARINGS"},
+    {"id": "SH03", "code": "RC-201", "short": "SH03 · Superstructure R/F + BBS", "title": "SUPERSTRUCTURE & DECK SLAB DETAILING + SCHEDULE OF REINFORCEMENT"},
+    {"id": "SH04", "code": "RC-202", "short": "SH04 · Pier & Cap R/F + BBS", "title": "PIER, PIER-CAP & ARTICULATION REINFORCEMENT + BBS SCHEDULE"},
+    {"id": "SH05", "code": "RC-203", "short": "SH05 · Abutment & Return-Wall R/F", "title": "ABUTMENT, DIRT-WALL & RETURN-WALL REINFORCEMENT + BBS"},
+    {"id": "SH06", "code": "RC-204", "short": "SH06 · Foundation Setting-Out & R/F", "title": "FOUNDATION SETTING-OUT PLAN, PILE/OPEN/WELL R/F & K-89 LEVELS + BBS"},
+    {"id": "SH07", "code": "RC-205", "short": "SH07 · Deck Split Plan & Cross-Girder", "title": "DECK SLAB (HALF TOP/BOT PLAN) & END CROSS-GIRDER (100T JACKING) R/F + BBS"},
+    {"id": "SH08", "code": "RC-206", "short": "SH08 · Misc Details & Master BBS", "title": "CRASH BARRIER, APPROACH SLAB, PEDESTAL MESH, EXP. JOINT & MASTER BBS"},
+    {"id": "SH09", "code": "ST-207", "short": "SH09 · PT Cables / Steel / Truss / Ld", "title": "SPECIALIST SUPERSTRUCTURE SHEET (PT CABLES / STEEL SPLICE / TRUSS / CURTAILMENT)"},
+]
+
+
+# =============================================================================
+# SHARED SUB-DRAWING HELPERS (FOUNDATION, SUPERSTRUCTURE SPAN, TABLES)
+# =============================================================================
+def _draw_foundation_elev(vp: ViewPort2D, cx_u: float, cap_top_v: float, cap_w: float, cap_h: float,
+                          pile_dia: float, n_long: int, trunc_pile_h: float, kind: str, well_d: float = 5500.0) -> float:
+    """Draw Pile-Cap + Bored Piles (with 150mm PCC & break lines), Open Raft, or Well Foundation in Elevation.
+    Returns bottom-most local `v` coordinate.
+    """
+    cap_bot_v = cap_top_v - cap_h
+    if kind == "well":
+        w_cap = max(cap_w, well_d + 600.0)
+        vp.rect(cx_u - 0.5 * w_cap, cap_bot_v, cx_u + 0.5 * w_cap, cap_top_v, layer="FOUNDATION")
+        well_bot = cap_bot_v - max(3800.0, trunc_pile_h)
+        st_t = max(650.0, 0.14 * well_d)
+        vp.rect(cx_u - 0.5 * well_d, well_bot, cx_u + 0.5 * well_d, cap_bot_v, layer="FOUNDATION")
+        vp.rect(cx_u - 0.5 * well_d + st_t, well_bot + 700.0, cx_u + 0.5 * well_d - st_t, cap_bot_v - 450.0, layer="CONC_HIDDEN")
+        # Curb & cutting edge bevel at well bottom
+        vp.line((cx_u - 0.5 * well_d, well_bot), (cx_u - 0.5 * well_d + st_t, well_bot + 700.0), layer="FOUNDATION")
+        vp.line((cx_u + 0.5 * well_d, well_bot), (cx_u + 0.5 * well_d - st_t, well_bot + 700.0), layer="FOUNDATION")
+        vp.line((cx_u, well_bot - 300.0), (cx_u, cap_top_v + 300.0), layer="CENTERLINE")
+        return well_bot - 300.0
+
+    vp.rect(cx_u - 0.5 * cap_w, cap_bot_v, cx_u + 0.5 * cap_w, cap_top_v, layer="FOUNDATION")
+    vp.pcc_stipple_rect(cx_u - 0.5 * cap_w - 150.0, cap_bot_v - 150.0, cx_u + 0.5 * cap_w + 150.0, cap_bot_v)
+    if kind in ("open", "raft"):
+        return cap_bot_v - 200.0
+
+    # Bored Cast-in-Situ Piles with 150mm embedment into cap & horizontal break symbol
+    pitch = (cap_w - pile_dia - 800.0) / max(1, n_long - 1) if n_long > 1 else 0.0
+    xs = [cx_u - 0.5 * (n_long - 1) * pitch + k * pitch for k in range(n_long)] if n_long > 1 else [cx_u]
+    p_bot = cap_bot_v - trunc_pile_h
+    r_p = 0.5 * pile_dia
+    for px in xs:
+        vp.line((px - r_p, p_bot), (px - r_p, cap_bot_v + 150.0), layer="PILE_OUTLINE")
+        vp.line((px + r_p, p_bot), (px + r_p, cap_bot_v + 150.0), layer="PILE_OUTLINE")
+        vp.line((px - r_p, cap_bot_v + 150.0), (px + r_p, cap_bot_v + 150.0), layer="CONC_HIDDEN")
+        vp.line((px, p_bot - 220.0), (px, cap_bot_v + 320.0), layer="CENTERLINE")
+        vp.break_line_h(px, p_bot, r_p)
+    return p_bot - 250.0
+
+
+def _draw_table(sh: FormalCadSheet, x0_p: float, y_top_p: float, title: str,
+                col_widths_p: list[float], rows: list[list[str]], row_h_p: float = 4.6, header_first: bool = False) -> float:
+    """Render crisp consultant schedule table in paper coordinates; returns next free `y_paper`."""
+    x0 = sh.p(x0_p)
+    yc = sh.p(y_top_p)
+    tot_w = sh.p(sum(col_widths_p))
+    sh.text((x0, yc), title, height_paper=1.65, layer="DIM_LINE")
+    sh.line((x0, yc - sh.p(0.55)), (x0 + tot_w, yc - sh.p(0.55)), layer="DIM_LINE")
+    yc -= sh.p(1.7)
+    rh = sh.p(row_h_p)
+    for r_i, r_vals in enumerate(rows):
+        sh.rect(x0, yc - rh, x0 + tot_w, yc, layer="BBS_FRAME")
+        cx = x0
+        is_hdr = header_first and (r_i == 0)
+        for c_i, (wp, val) in enumerate(zip(col_widths_p, r_vals)):
+            cw = sh.p(wp)
+            if c_i > 0:
+                sh.line((cx, yc - rh), (cx, yc), layer="BBS_FRAME")
+            max_ch = max(4, int(wp / 1.02))
+            s_val = str(val)[:max_ch]
+            if is_hdr or len(col_widths_p) > 2:
+                sh.text((cx + 0.5 * cw, yc - 0.5 * rh), s_val, height_paper=1.18 if len(col_widths_p) > 2 else 1.24,
+                        layer="DIM_LINE" if is_hdr else "TEXT_NOTE", align="MIDDLE")
+            else:
+                sh.text((cx + sh.p(1.1), yc - 0.5 * rh), s_val, height_paper=1.22,
+                        layer="TEXT_MAIN" if c_i == 0 else "TEXT_NOTE", align="MIDDLE_LEFT")
+            cx += cw
+        yc -= rh
+    return yc / sh.S
+
+
+# =============================================================================
+# SHEET SH01: GAD-1 — LONGITUDINAL SECTIONAL ELEVATION, SKEW PLAN & SCHEDULES
+# =============================================================================
+def build_parametric_sh01_gad1(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
+    ap_ext = max(1400.0, ctx.approach_slab_len_mm) + (2400.0 if ctx.family == "box_culvert" else 1400.0)
+    trunc_pile_h = min(4200.0, 0.32 * max(ctx.pier_pile_len_mm, ctx.abut_pile_len_mm))
+    brg_stack = float(ctx.ped_thk_mm + ctx.brg_thk_mm)
+    has_above_truss = (ctx.bridge_type == "truss" and bool(ctx.truss_spec_mm.get("through", True)))
+    if has_above_truss:
+        v_top_super = float(ctx.truss_spec_mm.get("height_mm") or 7000.0)
+    elif ctx.bridge_type == "arch":
+        v_top_super = float(ctx.longspan_spec_mm.get("sag_mm") or 18000.0) + float(ctx.longspan_spec_mm.get("arch_rib_b_mm") or 1150.0)
+    elif ctx.bridge_type in ("cs", "extra", "susp"):
+        v_top_super = float(ctx.longspan_spec_mm.get("hp_above_deck_mm") or 18000.0)
+    else:
+        v_top_super = ctx.barrier_h_mm
+
+    if ctx.family == "box_culvert":
+        v_fnd_bot = -(ctx.super_depth_mm + 2000.0)
+    else:
+        v_pier_fnd_d = (ctx.frl_m - ctx.pier_fnd_top_rl_m) * 1000.0 if ctx.geometry_3d_synced else (ctx.frl_m - ctx.lowest_bed_rl_m) * 1000.0
+        v_abut_fnd_d = (ctx.frl_m - ctx.abut_fnd_top_rl_m) * 1000.0 if ctx.geometry_3d_synced else (ctx.frl_m - ctx.bank_gl_m) * 1000.0 + 1200.0
+        v_sc_d = ((ctx.frl_m - ctx.pier_scour_rl_m) * 1000.0 + 600.0) if ctx.is_river else 0.0
+        v_fnd_bot = -max(
+            v_pier_fnd_d + ctx.pier_cap_fnd_h_mm + (trunc_pile_h if ctx.pier_found_kind in ("pile", "well") else 450.0),
+            v_abut_fnd_d + ctx.abut_cap_fnd_h_mm + (trunc_pile_h if ctx.abut_found_kind in ("pile", "well") else 450.0),
+            v_sc_d,
+        )
+    elev_h_mm = (v_top_super + 900.0) - v_fnd_bot
+    plan_h_mm = ctx.deck_w_mm + abs(ctx.tan_skew) * ctx.total_len_mm * 0.35 + 4800.0
+
+    s_raw = max(
+        (ctx.total_len_mm + 2.0 * ap_ext) / 212.0,
+        elev_h_mm / 84.0,
+        plan_h_mm / 66.0,
+    )
+    S = choose_clean_scale(s_raw, min_scale=50.0, max_scale=2000.0)
+    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-GAD-101", sheet_no="01 OF 09", cad_settings=ctx.cad_settings)
+    sh.draw_formal_border_and_bottom_strip(
+        ctx.title_meta,
+        "GENERAL ARRANGEMENT DRAWING (SHEET 1 OF 2) - ELEVATION, SKEW PLAN & SCHEDULES",
+        scale_label=f"1 : {int(round(S))}",
+    )
+    sh.line((sh.p(295.0), sh.p(28.5)), (sh.p(295.0), sh.p(289.0)), layer="TITLEBLOCK")
+
+    # ---- VIEW 1: LONGITUDINAL SECTIONAL ELEVATION A-A ----
+    cx_paper = 152.0
+    above_extra_p = max(0.0, (v_top_super - ctx.barrier_h_mm) / S)
+    oy_frl_paper = max(210.0, 250.0 - min(38.0, above_extra_p))
+    vp1 = ViewPort2D(sh, cx_paper=cx_paper, oy_paper=oy_frl_paper, view_scale=S)
+    u0 = -0.5 * ctx.total_len_mm  # Bridge starts at u0, ends at +0.5*total_len_mm
+    v_dim_top = max(ctx.barrier_h_mm, v_top_super)
+
+    if ctx.family == "box_culvert":
+        bc = ctx.box_culvert_mm
+        ts, tb, tw, hc, fill_h, hn = bc["ts_mm"], bc["tb_mm"], bc["tw_mm"], bc["cell_h_mm"], bc["fill_mm"], bc["haunch_mm"]
+        w_barrel = ctx.total_len_mm + 2.0 * tw
+        ub0, ub1 = -0.5 * w_barrel, +0.5 * w_barrel
+        v_top_slab = -fill_h
+        v_soffit = v_top_slab - ts
+        v_invert = v_soffit - hc
+        v_raft_bot = v_invert - tb
+
+        # Outer Box Barrel + Cells + 45-deg Corner Haunches
+        vp1.rect(ub0, v_raft_bot, ub1, v_top_slab, layer="CONC_SECTION")
+        vp1.pcc_stipple_rect(ub0 - 150.0, v_raft_bot - 150.0, ub1 + 150.0, v_raft_bot)
+        if fill_h > 20.0:
+            vp1.rect(ub0, v_top_slab, ub1, 0.0, layer="FILTER_MEDIA")
+        vp1.rect(ub0, 0.0, ub1, ctx.wc_thk_mm, layer="WEARING_COAT")
+        vp1.rect(ub0, ctx.wc_thk_mm, ub1, ctx.barrier_h_mm, layer="CRASH_BARRIER")
+
+        cur_u = ub0 + tw
+        for c_i in range(ctx.n_spans):
+            cw_c = ctx.spans_mm[c_i]
+            cell_pts = [
+                (cur_u, v_invert + hn), (cur_u + hn, v_invert),
+                (cur_u + cw_c - hn, v_invert), (cur_u + cw_c, v_invert + hn),
+                (cur_u + cw_c, v_soffit - hn), (cur_u + cw_c - hn, v_soffit),
+                (cur_u + hn, v_soffit), (cur_u, v_soffit - hn),
+            ]
+            vp1.poly(cell_pts, layer="CONC_OUTLINE", closed=True)
+            vp1.text(cur_u + 0.5 * cw_c, 0.5 * (v_invert + v_soffit), f"CELL-{c_i+1}", height_paper=1.35, align="MIDDLE")
+            cur_u += cw_c + tw
+
+        # Approach Slabs + Stepped Curtain Walls + Aprons on Both Sides (EXPERIENCE.md #11!)
+        for sgn in (-1.0, +1.0):
+            ue = ub1 if sgn > 0 else ub0
+            ua_end = ue + sgn * max(2500.0, ctx.approach_slab_len_mm)
+            vp1.rect(min(ue, ua_end), -ctx.approach_slab_thk_mm, max(ue, ua_end), 0.0, layer="APPROACH_SLAB")
+            vp1.pcc_stipple_rect(min(ue, ua_end), -ctx.approach_slab_thk_mm - 100.0, max(ue, ua_end), -ctx.approach_slab_thk_mm)
+            u_apron = ue + sgn * 2200.0
+            vp1.rect(min(ue, u_apron), v_raft_bot, max(ue, u_apron), v_invert, layer="FOUNDATION")
+            cw_pts = [
+                (u_apron, v_invert),
+                (u_apron + sgn * 450.0, v_invert),
+                (u_apron + sgn * 450.0, v_raft_bot - 1650.0),
+                (u_apron - sgn * 350.0, v_raft_bot - 1650.0),
+                (u_apron - sgn * 350.0, v_raft_bot - 950.0),
+                (u_apron, v_raft_bot - 950.0),
+            ]
+            vp1.poly(cw_pts, layer="FOUNDATION", closed=True)
+        v_bot_drawn = v_raft_bot - 1850.0
+    else:
+        # Girder / Slab / PSC Box / Steel Composite / Truss / Arch / Long-Span Bridge
+        v_soffit = -ctx.super_depth_mm
+        v_cap_top = v_soffit - brg_stack
+        v_abut_cap_bot = v_cap_top - ctx.abut_cap_h_mm
+        v_abut_fnd_top = v_abut_cap_bot - ctx.abut_stem_h_mm
+        ped_h_half = 0.5 * ctx.ped_size_mm
+        brg_h_half = 0.5 * ctx.brg_size_mm
+
+        # Abutments A1 & A2 (1:1 Concentric with exact 3D stem thickness, dirt-wall & foundation kind!)
+        v_bot_drawn = v_abut_fnd_top - ctx.abut_cap_fnd_h_mm - 500.0
+        for ab_lbl, u_sup, sgn in [("A1", u0, -1.0), ("A2", u0 + ctx.total_len_mm, +1.0)]:
+            u_brg = u_sup  # Exact 3D chainage station (`A1` at `0`, `A2` at `total_len` with girder end overhang!)
+            vp1.line((u_brg, v_fnd_bot - 400.0), (u_brg, v_dim_top + sh.p(16.0) / vp1.zoom), layer="CENTERLINE")
+            gx, _ = vp1.pt(u_brg, 0.0)
+            sh.grid_bubble(gx, sh.p(281.5), ab_lbl, radius_paper=2.35)
+
+            f_bot = _draw_foundation_elev(
+                vp1, u_brg, v_abut_fnd_top, ctx.abut_cap_fnd_w_mm, ctx.abut_cap_fnd_h_mm,
+                ctx.abut_pile_dia_mm, ctx.abut_pile_n_long, trunc_pile_h, ctx.abut_found_kind, ctx.well_outer_d_mm,
+            )
+            v_bot_drawn = min(v_bot_drawn, f_bot)
+
+            hs = 0.5 * ctx.abut_stem_t_mm
+            back_ext = max(hs + ctx.dirt_wall_t_mm, ctx.abut_cap_back_proj_mm)
+            front_ext = max(hs + 120.0, ctx.abut_cap_front_proj_mm)
+            vp1.rect(u_brg - hs, v_abut_fnd_top, u_brg + hs, v_abut_cap_bot, layer="SUBSTRUCTURE")
+            u_earth = u_brg + sgn * back_ext
+            u_river = u_brg - sgn * front_ext
+            vp1.poly([
+                (u_brg + sgn * hs, v_abut_cap_bot),
+                (u_earth, v_abut_cap_bot + 0.48 * ctx.abut_cap_h_mm),
+                (u_earth, v_cap_top),
+                (u_river, v_cap_top),
+                (u_river, v_abut_cap_bot + 0.48 * ctx.abut_cap_h_mm),
+                (u_brg - sgn * hs, v_abut_cap_bot),
+            ], layer="SUBSTRUCTURE", closed=True)
+
+            dw_out = u_earth
+            dw_in = u_earth - sgn * ctx.dirt_wall_t_mm
+            vp1.rect(min(dw_in, dw_out), v_cap_top, max(dw_in, dw_out), ctx.wc_thk_mm, layer="SUBSTRUCTURE")
+            vp1.poly([
+                (dw_out, -ctx.approach_slab_thk_mm + ctx.wc_thk_mm),
+                (dw_out + sgn * 320.0, -ctx.approach_slab_thk_mm + ctx.wc_thk_mm),
+                (dw_out + sgn * 320.0, -450.0),
+                (dw_out, -750.0),
+            ], layer="SUBSTRUCTURE", closed=True)
+
+            if ctx.approach_slab_len_mm > 500.0:
+                ap_a, ap_b = sorted([dw_out, dw_out + sgn * ctx.approach_slab_len_mm])
+                vp1.rect(ap_a, -ctx.approach_slab_thk_mm + ctx.wc_thk_mm, ap_b, ctx.wc_thk_mm, layer="APPROACH_SLAB")
+                vp1.pcc_stipple_rect(ap_a, -ctx.approach_slab_thk_mm - 100.0 + ctx.wc_thk_mm, ap_b, -ctx.approach_slab_thk_mm + ctx.wc_thk_mm)
+            fm_a, fm_b = sorted([dw_out, dw_out + sgn * 600.0])
+            vp1.rect(fm_a, v_abut_fnd_top, fm_b, -750.0, layer="FILTER_MEDIA")
+            rw_a, rw_b = sorted([dw_out, dw_out + sgn * ctx.return_wall_len_mm])
+            vp1.rect(rw_a, v_abut_fnd_top + 900.0, rw_b, ctx.barrier_h_mm, layer="CONC_HIDDEN")
+
+            vp1.rect(u_brg - ped_h_half, v_cap_top, u_brg + ped_h_half, v_soffit - ctx.brg_thk_mm, layer="PEDESTAL")
+            vp1.hatch_rect(u_brg - brg_h_half, v_soffit - ctx.brg_thk_mm, u_brg + brg_h_half, v_soffit, pattern="SOLID", layer="BEARING")
+
+        # Intermediate Piers / H-Pylon Towers P1 .. P(N-1)
+        v_pier_cap_bot = v_cap_top - ctx.pier_cap_h_mm
+        v_pier_fnd_top = v_pier_cap_bot - ctx.pier_shaft_h_mm
+        pylon_tops: list[tuple[float, float]] = []
+        for p_idx in range(1, ctx.n_spans):
+            up = u0 + ctx.support_x_mm[p_idx]
+            vp1.line((up, v_fnd_bot - 400.0), (up, v_dim_top + sh.p(16.0) / vp1.zoom), layer="CENTERLINE")
+            gx, _ = vp1.pt(up, 0.0)
+            sh.grid_bubble(gx, sh.p(281.5), f"P{p_idx}", radius_paper=2.35)
+
+            hs_p = 0.5 * (ctx.pier_wall_t_mm if ctx.pier_type in ("wall", "pylon") else ctx.pier_col_dia_mm)
+            hc_p = 0.5 * ctx.pier_cap_w_long_mm
+            vp1.poly([
+                (up - hs_p, v_pier_cap_bot), (up - hc_p, v_pier_cap_bot + 420.0),
+                (up - hc_p, v_cap_top), (up + hc_p, v_cap_top),
+                (up + hc_p, v_pier_cap_bot + 420.0), (up + hs_p, v_pier_cap_bot),
+            ], layer="SUBSTRUCTURE", closed=True)
+            vp1.rect(up - hs_p, v_pier_fnd_top, up + hs_p, v_pier_cap_bot, layer="SUBSTRUCTURE")
+
+            # Above-deck H-Pylon Tower Shaft for Cable-Stayed / Extradosed / Suspension Bridges!
+            if ctx.bridge_type in ("cs", "extra", "susp"):
+                hp_top = float(ctx.longspan_spec_mm.get("hp_above_deck_mm") or 18000.0)
+                vp1.poly([
+                    (up - hs_p, 0.0), (up - 0.72 * hs_p, hp_top),
+                    (up + 0.72 * hs_p, hp_top), (up + hs_p, 0.0),
+                ], layer="SUBSTRUCTURE", closed=True)
+                pylon_tops.append((up, hp_top))
+
+            brg_offs = [0.0] if (ctx.is_continuous or ctx.pier_twin_offset_mm < 50.0) else [-ctx.pier_twin_offset_mm, +ctx.pier_twin_offset_mm]
+            for bo in brg_offs:
+                vp1.rect(up + bo - ped_h_half, v_cap_top, up + bo + ped_h_half, v_soffit - ctx.brg_thk_mm, layer="PEDESTAL")
+                vp1.hatch_rect(up + bo - brg_h_half, v_soffit - ctx.brg_thk_mm, up + bo + brg_h_half, v_soffit, pattern="SOLID", layer="BEARING")
+
+            f_bot = _draw_foundation_elev(
+                vp1, up, v_pier_fnd_top, ctx.pier_cap_fnd_w_mm, ctx.pier_cap_fnd_h_mm,
+                ctx.pier_pile_dia_mm, ctx.pier_pile_n_long, trunc_pile_h, ctx.pier_found_kind, ctx.well_outer_d_mm,
+            )
+            v_bot_drawn = min(v_bot_drawn, f_bot)
+
+        # Superstructure Spans (Authentic Profile for ALL 12 Bridge Types!)
+        for s_i in range(ctx.n_spans):
+            us0 = u0 + ctx.support_x_mm[s_i] + (-420.0 if s_i == 0 else (0.0 if ctx.is_continuous else 0.5 * ctx.exp_gap_mm))
+            us1 = u0 + ctx.support_x_mm[s_i + 1] + (420.0 if s_i == ctx.n_spans - 1 else (0.0 if ctx.is_continuous else -0.5 * ctx.exp_gap_mm))
+            vp1.rect(us0, ctx.wc_thk_mm, us1, ctx.barrier_h_mm, layer="CRASH_BARRIER")
+            vp1.line((us0, ctx.barrier_h_mm - 170.0), (us1, ctx.barrier_h_mm - 170.0), layer="CRASH_BARRIER")
+            vp1.rect(us0, 0.0, us1, ctx.wc_thk_mm, layer="WEARING_COAT")
+            vp1.rect(us0, -ctx.slab_thk_mm, us1, 0.0, layer="CONC_OUTLINE")
+            if ctx.family != "rcc_slab":
+                vp1.rect(us0, v_soffit, us1, -ctx.slab_thk_mm, layer="CONC_OUTLINE")
+                if ctx.bridge_type == "truss":
+                    th_mm = float(ctx.truss_spec_mm.get("height_mm") or 7000.0)
+                    n_pan = max(4, int(ctx.truss_spec_mm.get("panels") or 8))
+                    is_thr = bool(ctx.truss_spec_mm.get("through", True))
+                    v_bot_ch = v_soffit + 180.0 if is_thr else (v_soffit - th_mm + 200.0)
+                    v_top_ch = (v_bot_ch + th_mm) if is_thr else (-ctx.slab_thk_mm - 150.0)
+                    vp1.line((us0, v_top_ch), (us1, v_top_ch), layer="BEARING")
+                    vp1.line((us0, v_bot_ch), (us1, v_bot_ch), layer="BEARING")
+                    pan_w = (us1 - us0) / n_pan
+                    for kp in range(n_pan + 1):
+                        up_k = us0 + kp * pan_w
+                        vp1.line((up_k, v_bot_ch), (up_k, v_top_ch), layer="SECTION_MARK")
+                        if kp < n_pan:
+                            up_nx = us0 + (kp + 1) * pan_w
+                            if kp % 2 == 0:
+                                vp1.line((up_k, v_bot_ch), (up_nx, v_top_ch), layer="BEARING")
+                            else:
+                                vp1.line((up_k, v_top_ch), (up_nx, v_bot_ch), layer="BEARING")
+                elif ctx.bridge_type == "arch":
+                    sag_a = float(ctx.longspan_spec_mm.get("sag_mm") or (us1 - us0) / 6.0)
+                    rib_d = float(ctx.longspan_spec_mm.get("arch_rib_b_mm") or 1150.0)
+                    h_sp = max(3500.0, float(ctx.longspan_spec_mm.get("hanger_sp_mm") or 10000.0))
+                    pts_in, pts_out = [], []
+                    for ka in range(29):
+                        t_a = ka / 28.0
+                        ua = us0 + t_a * (us1 - us0)
+                        za = 4.0 * sag_a * t_a * (1.0 - t_a)
+                        pts_in.append((ua, za))
+                        pts_out.append((ua, za + rib_d))
+                    vp1.poly(pts_in, layer="BEARING", closed=False)
+                    vp1.poly(pts_out, layer="BEARING", closed=False)
+                    n_hang = max(4, int((us1 - us0) / h_sp))
+                    for kh in range(1, n_hang):
+                        t_h = kh / float(n_hang)
+                        uh = us0 + t_h * (us1 - us0)
+                        zh = 4.0 * sag_a * t_h * (1.0 - t_h)
+                        vp1.line((uh, 0.0), (uh, zh), layer="SECTION_MARK")
+                elif ctx.family == "steel_composite" and ctx.bridge_type not in ("susp",):
+                    tfb = ctx.steel_spec_mm["tfb_mm"]
+                    tft = ctx.steel_spec_mm["tft_mm"]
+                    vp1.line((us0, v_soffit + tfb), (us1, v_soffit + tfb), layer="BEARING")
+                    vp1.line((us0, -ctx.slab_thk_mm - tft), (us1, -ctx.slab_thk_mm - tft), layer="BEARING")
+                    n_stf = max(4, int((us1 - us0) / 1800.0))
+                    for k_st in range(1, n_stf):
+                        ust = us0 + k_st * (us1 - us0) / n_stf
+                        vp1.line((ust, v_soffit + tfb), (ust, -ctx.slab_thk_mm - tft), layer="HATCH_FINE")
+                elif ctx.family in ("rcc_tbeam", "psc_igirder"):
+                    vp1.line((us0 + 1400.0, v_soffit + ctx.bulb_h_mm), (us1 - 1400.0, v_soffit + ctx.bulb_h_mm), layer="CONC_OUTLINE")
+                    vp1.line((us0 + 1000.0, -ctx.slab_thk_mm), (us0 + 1400.0, v_soffit + ctx.bulb_h_mm), layer="CONC_OUTLINE")
+                    vp1.line((us1 - 1000.0, -ctx.slab_thk_mm), (us1 - 1400.0, v_soffit + ctx.bulb_h_mm), layer="CONC_OUTLINE")
+
+        # Stay Cables (CS / Extradosed) or Main Suspension Cable + Suspenders (SUSP)
+        if ctx.bridge_type in ("cs", "extra") and pylon_tops:
+            n_st_side = 5 if ctx.bridge_type == "extra" else 8
+            for idx_p, (up_t, hp_t) in enumerate(pylon_tops):
+                sp_l_u = ctx.spans_mm[idx_p]
+                sp_r_u = ctx.spans_mm[idx_p + 1] if (idx_p + 1) < len(ctx.spans_mm) else sp_l_u
+                for ks in range(1, n_st_side + 1):
+                    frac = ks / float(n_st_side + 1)
+                    z_anc = hp_t * (0.62 + 0.34 * frac)
+                    u_left_c = max(u0 + 1500.0, up_t - frac * 0.46 * sp_l_u)
+                    u_right_c = min(u0 + ctx.total_len_mm - 1500.0, up_t + frac * 0.46 * sp_r_u)
+                    vp1.line((up_t, z_anc), (u_left_c, 0.0), layer="SECTION_MARK")
+                    vp1.line((up_t, z_anc), (u_right_c, 0.0), layer="SECTION_MARK")
+        elif ctx.bridge_type == "susp" and len(pylon_tops) >= 2:
+            (up1, hp1), (up2, hp2) = pylon_tops[0], pylon_tops[-1]
+            sag_s = float(ctx.longspan_spec_mm.get("sag_mm") or max(8000.0, 0.10 * (up2 - up1)))
+            z_low = max(1200.0, min(hp1, hp2) - sag_s)
+            pts_mc = []
+            for km in range(29):
+                tm = km / 28.0
+                um = up1 + tm * (up2 - up1)
+                zm = z_low + (hp1 - z_low) * ((2.0 * tm - 1.0) ** 2)
+                pts_mc.append((um, zm))
+            vp1.poly(pts_mc, layer="BEARING", closed=False)
+            vp1.line((u0, 0.0), (up1, hp1), layer="BEARING")
+            vp1.line((up2, hp2), (u0 + ctx.total_len_mm, 0.0), layer="BEARING")
+            for kh in range(2, 27, 2):
+                um, zm = pts_mc[kh]
+                vp1.line((um, 0.0), (um, zm), layer="SECTION_MARK")
+
+        # Ground / River Bed Profile, HFL & Exact 3D IRC:78 Connected Slope Scour Envelope (River Only!)
+        v_bed = -(ctx.frl_m - ctx.lowest_bed_rl_m) * 1000.0
+        v_bank = -(ctx.frl_m - ctx.bank_gl_m) * 1000.0
+        run_slope = max(2200.0, 2.0 * abs(v_bank - v_bed))
+        if ctx.is_river:
+            vp1.poly([
+                (u0 - ap_ext, v_bank),
+                (u0 + 800.0, v_bank),
+                (u0 + 800.0 + run_slope, v_bed),
+                (u0 + ctx.total_len_mm - 800.0 - run_slope, v_bed),
+                (u0 + ctx.total_len_mm - 800.0, v_bank),
+                (u0 + ctx.total_len_mm + ap_ext, v_bank),
+            ], layer="EARTH_SLOPE", closed=False)
+            v_hfl = -(ctx.frl_m - ctx.hfl_m) * 1000.0
+            v_scour_p = -(ctx.frl_m - ctx.pier_scour_rl_m) * 1000.0
+            v_scour_a = -(ctx.frl_m - ctx.abut_scour_rl_m) * 1000.0
+            vp1.line((u0 + 600.0, v_hfl), (u0 + ctx.total_len_mm - 600.0, v_hfl), layer="WATER_LEVEL")
+            vp1.text(u0 + 0.26 * ctx.total_len_mm, v_hfl + sh.p(1.0) / vp1.zoom,
+                     f"H.F.L. RL {ctx.hfl_m:+.2f}m (FB={ctx.freeboard_m:.2f}m)", height_paper=1.26, layer="WATER_LEVEL", align="CENTER")
+            # Exact IRC:78 Connected Slope Scour Profile (1.27 dsm Abut -> 2H:1V Slope -> 2.00 dsm Pier) matching live 3D!
+            if ctx.n_spans >= 2 and abs(v_scour_a - v_scour_p) > 150.0:
+                if len(ctx.scour_breaks_m) == 4:
+                    cbL, ctL, ctR, cbR = [u0 + (ch_b - ctx.base_chainage_m) * 1000.0 for ch_b in ctx.scour_breaks_m]
+                else:
+                    run_sc = max(2500.0, 2.0 * abs(v_scour_a - v_scour_p))
+                    cbL = u0 + 1800.0
+                    cbR = u0 + ctx.total_len_mm - 1800.0
+                    ctL = min(0.0 - 1200.0, cbL + run_sc)
+                    ctR = max(0.0 + 1200.0, cbR - run_sc)
+                vp1.poly([
+                    (u0 - 1200.0, v_scour_a), (cbL, v_scour_a), (ctL, v_scour_p),
+                    (ctR, v_scour_p), (cbR, v_scour_a), (u0 + ctx.total_len_mm + 1200.0, v_scour_a),
+                ], layer="SCOUR_LINE", closed=False)
+            else:
+                vp1.line((u0 + 1200.0, v_scour_p), (u0 + ctx.total_len_mm - 1200.0, v_scour_p), layer="SCOUR_LINE")
+            vp1.text(u0 + 0.26 * ctx.total_len_mm, v_scour_p + sh.p(1.0) / vp1.zoom,
+                     f"IRC:78 MAX. SCOUR RL {ctx.pier_scour_rl_m:+.2f}m (ABUT {ctx.abut_scour_rl_m:+.2f}m)", height_paper=1.22, layer="DIM_LINE", align="CENTER")
+        else:
+            # Dry Crossing (ROB / Flyover / Valley): clean Natural Ground Line only, NO HFL/Scour!
+            vp1.line((u0 - ap_ext, v_bed), (u0 + ctx.total_len_mm + ap_ext, v_bed), layer="EARTH_SLOPE")
+            vp1.text(0.0, v_bed + sh.p(1.1) / vp1.zoom, f"NATURAL GROUND LEVEL (NGL RL {ctx.lowest_bed_rl_m:+.2f}m — DRY CROSSING)",
+                     height_paper=1.22, layer="EARTH_SLOPE", align="CENTER")
+
+    # Section Cut B-B & Right/Left RL Flags inside [12..291 mm] paper (auto-stagger on long-span scales so ZERO flag overlap!)
+    vp1.sh.section_cut_v(vp1.pt(u0 + 0.31 * ctx.spans_mm[0], 0.0)[0], vp1.pt(0.0, -ctx.super_depth_mm - 900.0)[1],
+                         vp1.pt(0.0, ctx.barrier_h_mm + 400.0)[1], "B", look_dir="left")
+    rx_flag = min(sh.p(271.5), vp1.pt(u0 + ctx.total_len_mm + ap_ext + sh.p(1.5) / vp1.zoom, 0.0)[0])
+    lx_flag = max(sh.p(33.5), vp1.pt(u0 - ap_ext - sh.p(1.5) / vp1.zoom, 0.0)[0])
+    y_frl_m = vp1.pt(0.0, 0.0)[1]
+    sh.level_flag(rx_flag, y_frl_m, "F.R.L.", ctx.frl_m, side="right")
+    if ctx.family == "box_culvert":
+        bc_f = ctx.box_culvert_mm
+        v_inv_f = -(bc_f["fill_mm"] + bc_f["ts_mm"] + bc_f["cell_h_mm"])
+        v_rft_f = v_inv_f - bc_f["tb_mm"]
+        sh.level_flag(lx_flag, vp1.pt(0.0, v_inv_f)[1], "INVERT LVL", round(ctx.frl_m + v_inv_f / 1000.0, 3), side="left")
+        sh.level_flag(rx_flag, vp1.pt(0.0, v_rft_f)[1], "RAFT BOT", round(ctx.frl_m + v_rft_f / 1000.0, 3), side="right")
+    else:
+        min_flag_gap = sh.p(4.4)
+        right_ys = [y_frl_m]
+        left_ys: list[float] = []
+        cand_flags = [
+            ("SOFFIT", vp1.pt(0.0, -ctx.super_depth_mm)[1], ctx.soffit_rl_m),
+            ("BED LVL" if ctx.is_river else "N.G.L.", vp1.pt(0.0, -(ctx.frl_m - ctx.lowest_bed_rl_m) * 1000.0)[1], ctx.lowest_bed_rl_m),
+        ]
+        if ctx.is_river:
+            cand_flags.append(("M.S.L.", vp1.pt(0.0, -(ctx.frl_m - ctx.pier_scour_rl_m) * 1000.0)[1], ctx.pier_scour_rl_m))
+        for flbl, fy, frl_v in cand_flags:
+            if all(abs(fy - ry) >= min_flag_gap for ry in right_ys):
+                sh.level_flag(rx_flag, fy, flbl, frl_v, side="right")
+                right_ys.append(fy)
+            elif all(abs(fy - ly) >= min_flag_gap for ly in left_ys):
+                sh.level_flag(lx_flag, fy, flbl, frl_v, side="left")
+                left_ys.append(fy)
+
+    # Top 2-Tier Associative Dimension Chain (Spans + Overall Length) + Vertical Clearance / Girder Depth Dims
+    dv1 = v_dim_top + sh.p(5.8) / vp1.zoom
+    dv2 = v_dim_top + sh.p(10.8) / vp1.zoom
+    for s_i in range(ctx.n_spans):
+        vp1.dim_h(u0 + ctx.support_x_mm[s_i], v_dim_top, u0 + ctx.support_x_mm[s_i + 1], v_dim_top, dv1, height_paper=1.38)
+    if ctx.n_spans > 1:
+        vp1.dim_h(u0, v_dim_top, u0 + ctx.total_len_mm, v_dim_top, dv2, height_paper=1.42)
+    if ctx.family != "box_culvert":
+        # Vertical Clearance (HFL -> Soffit on River, or NGL -> Soffit on Dry Crossing) cleanly clear of H.F.L. label!
+        u_vc = (u0 + ctx.spans_mm[0] + 0.50 * ctx.spans_mm[1]) if ctx.n_spans >= 2 else (u0 + 0.74 * ctx.spans_mm[0])
+        v_ref_vc = (-(ctx.frl_m - ctx.hfl_m) * 1000.0) if ctx.is_river else (-(ctx.frl_m - ctx.lowest_bed_rl_m) * 1000.0)
+        if (-ctx.super_depth_mm - v_ref_vc) >= 450.0:
+            vc_lbl = f"V.C.={int(round(-ctx.super_depth_mm - v_ref_vc))}" if ctx.is_river else f"CLR={int(round(-ctx.super_depth_mm - v_ref_vc))}"
+            vp1.dim_v(u_vc, v_ref_vc, u_vc, -ctx.super_depth_mm, u_vc + sh.p(2.2) / vp1.zoom, text_override=vc_lbl, height_paper=1.18)
+
+    # 3-Row Formal Datum Band (`PROPOSED FRL | BED LEVEL | CHAINAGE`) below Elevation
+    y_band_top_p = max(154.0, (vp1.oy + v_bot_drawn * vp1.zoom) / sh.S - 2.5)
+    rh_b = sh.p(3.0)
+    yb_top = sh.p(y_band_top_p)
+    bx0 = sh.p(13.0)
+    bdiv = sh.p(36.0)
+    bx1 = min(sh.p(288.0), max(sh.p(220.0), vp1.pt(u0 + ctx.total_len_mm + ap_ext, 0.0)[0]))
+    sh.rect(bx0, yb_top - 3.0 * rh_b, bx1, yb_top, layer="TITLEBLOCK")
+    sh.line((bdiv, yb_top - 3.0 * rh_b), (bdiv, yb_top), layer="TITLEBLOCK")
+    for k_r in (1, 2):
+        sh.line((bx0, yb_top - k_r * rh_b), (bx1, yb_top - k_r * rh_b), layer="CONC_OUTLINE")
+    for r_i, lb in enumerate(("PROP. FRL (m)", "BED RL (m)" if ctx.is_river else "N.G.L. (m)", "CHAINAGE (m)")):
+        sh.text((bx0 + sh.p(0.9), yb_top - (r_i + 0.5) * rh_b), lb, height_paper=1.18, layer="DIM_LINE", align="MIDDLE_LEFT")
+
+    n_st_pts = min(7, max(3, ctx.n_spans + 1))
+    for k_st in range(n_st_pts):
+        frac = k_st / float(n_st_pts - 1)
+        u_st = u0 + frac * ctx.total_len_mm
+        xm = vp1.pt(u_st, 0.0)[0]
+        if xm <= bdiv + sh.p(4.0) or xm >= bx1 - sh.p(3.0):
+            continue
+        brl = ctx.bank_gl_m if k_st in (0, n_st_pts - 1) else ctx.lowest_bed_rl_m
+        ch_m = ctx.base_chainage_m + (frac * ctx.total_len_mm) / 1000.0
+        sh.line((xm, yb_top), (xm, yb_top + sh.p(1.4)), layer="DIM_LINE")
+        for ri, vs in enumerate((f"{ctx.frl_m:.2f}", f"{brl:.2f}", f"{int(ch_m // 1000)}+{int(round(ch_m % 1000)):03d}")):
+            sh.text((xm, yb_top - (ri + 0.5) * rh_b), vs, height_paper=1.12, layer="TEXT_NOTE", align="MIDDLE")
+
+    vp1.title_below_paper(y_band_top_p - 14.2, "LONGITUDINAL SECTIONAL ELEVATION A-A", x_paper_override=152.0)
+
+    # ---- VIEW 2: SPLIT PLAN — TOP HALF DECK & CONE PITCHING / BOTTOM HALF FRAMING & FOUNDATION (WITH TRUE SKEW θ!) ----
+    vp2 = ViewPort2D(sh, cx_paper=cx_paper, oy_paper=86.0, view_scale=S)
+    hw = 0.5 * ctx.deck_w_mm
+
+    def sk_pt(x_road: float, y_trans: float) -> tuple[float, float]:
+        return (x_road + y_trans * ctx.tan_skew, y_trans)
+
+    vp2.line((u0 - ap_ext - 1200.0, 0.0), (u0 + ctx.total_len_mm + ap_ext + 1200.0, 0.0), layer="CENTERLINE")
+    vp2.text(u0 + ctx.total_len_mm + ap_ext + 1400.0, 180.0, "C/L BRIDGE", height_paper=1.18, layer="CENTERLINE")
+
+    # Top Half (y = 0 .. +hw): Skewed Deck, Crash Barrier, Footpath (if present), Approach Slabs & Outward Quarter-Cone Pitching!
+    vp2.poly([sk_pt(u0, 0.0), sk_pt(u0 + ctx.total_len_mm, 0.0), sk_pt(u0 + ctx.total_len_mm, hw), sk_pt(u0, hw)],
+             layer="CONC_OUTLINE", closed=True)
+    vp2.poly([sk_pt(u0, hw - ctx.barrier_w_mm), sk_pt(u0 + ctx.total_len_mm, hw - ctx.barrier_w_mm),
+              sk_pt(u0 + ctx.total_len_mm, hw), sk_pt(u0, hw)], layer="CRASH_BARRIER", closed=True)
+    if ctx.foot_count >= 1 and ctx.foot_w_mm > 100.0:
+        fp_in = hw - ctx.barrier_w_mm - ctx.foot_w_mm
+        vp2.poly([sk_pt(u0, fp_in), sk_pt(u0 + ctx.total_len_mm, fp_in),
+                  sk_pt(u0 + ctx.total_len_mm, hw - ctx.barrier_w_mm), sk_pt(u0, hw - ctx.barrier_w_mm)],
+                 layer="APPROACH_SLAB", closed=True)
+    skew_lbl = f" | SKEW {ctx.skew_deg:+.1f} DEG" if abs(ctx.skew_deg) >= 0.5 else ""
+    vp2.text(0.0, 0.46 * hw, f"TOP HALF DECK PLAN (C/W {int(ctx.cway_w_mm)}, 2.5% CAMBER{skew_lbl})", height_paper=1.22, align="MIDDLE")
+    vp2.text(u0 + 0.14 * ctx.total_len_mm, hw + sh.p(2.4) / vp2.zoom,
+             f"{int(ctx.barrier_w_mm)} M40 CRASH BARRIER", height_paper=1.08, layer="CRASH_BARRIER", align="LEFT")
+    if ctx.approach_slab_len_mm > 500.0:
+        vp2.text(u0 - 0.5 * ctx.approach_slab_len_mm, 0.48 * (hw - ctx.barrier_w_mm),
+                 "APPROACH", height_paper=1.02, layer="APPROACH_SLAB", align="MIDDLE")
+    vp2.leader_note(sk_pt(u0, 0.85 * hw), (u0 - sh.p(5.0) / vp2.zoom, hw + sh.p(4.2) / vp2.zoom),
+                    [f"{int(max(40, ctx.exp_gap_mm))}mm EXP. JOINT"], side="left", height_paper=1.08)
+
+    for u_end, sgn in [(u0, -1.0), (u0 + ctx.total_len_mm, +1.0)]:
+        if ctx.approach_slab_len_mm > 500.0:
+            vp2.poly([
+                sk_pt(u_end, 0.0), sk_pt(u_end + sgn * ctx.approach_slab_len_mm, 0.0),
+                sk_pt(u_end + sgn * ctx.approach_slab_len_mm, hw - ctx.barrier_w_mm),
+                sk_pt(u_end, hw - ctx.barrier_w_mm),
+            ], layer="APPROACH_SLAB", closed=True)
+        # Outward Quarter-Cone Stone Pitching Arcs (EXPERIENCE.md #12!)
+        c_cone = sk_pt(u_end, hw)
+        a0, a1 = (0.0, 90.0) if sgn < 0 else (90.0, 180.0)
+        vp2.arc(c_cone, 2400.0, a0, a1, layer="EARTH_SLOPE")
+        vp2.arc(c_cone, 2850.0, a0, a1, layer="EARTH_SLOPE")
+
+    # Bottom Half (y = -hw .. 0): Girders / Box Spine, Diaphragms, Bearings & Foundations
+    vp2.poly([sk_pt(u0, -hw), sk_pt(u0 + ctx.total_len_mm, -hw), sk_pt(u0 + ctx.total_len_mm, 0.0), sk_pt(u0, 0.0)],
+             layer="CONC_HIDDEN", closed=True)
+    for yg in ctx.girder_y_mm:
+        if yg <= 50.0:
+            w_g = ctx.psc_box_mm["w_bot_box_mm"] if ctx.family == "psc_box" else ctx.web_thk_mm
+            yb_top_g = min(0.0, yg + 0.5 * w_g)
+            yb_bot_g = max(-hw, yg - 0.5 * w_g)
+            vp2.poly([sk_pt(u0, yb_bot_g), sk_pt(u0 + ctx.total_len_mm, yb_bot_g),
+                      sk_pt(u0 + ctx.total_len_mm, yb_top_g), sk_pt(u0, yb_top_g)], layer="CONC_SECTION", closed=True)
+
+    # Support Foundations in Bottom Half Plan — EXACT 3D Foundation Kind & Full Pile Grid (n_long x n_trans)!
+    if ctx.family != "box_culvert":
+        for s_idx, u_sup in enumerate([u0 + sx for sx in ctx.support_x_mm]):
+            is_ab = (s_idx == 0 or s_idx == ctx.n_spans)
+            fk = ctx.abut_found_kind if is_ab else ctx.pier_found_kind
+            fw = ctx.abut_cap_fnd_w_mm if is_ab else ctx.pier_cap_fnd_w_mm
+            fl_half = 0.5 * (ctx.abut_cap_fnd_l_mm if is_ab else ctx.pier_cap_fnd_l_mm)
+            pdia = ctx.abut_pile_dia_mm if is_ab else ctx.pier_pile_dia_mm
+            n_lo = ctx.abut_pile_n_long if is_ab else ctx.pier_pile_n_long
+            n_tr = ctx.abut_pile_n_trans if is_ab else ctx.pier_pile_n_trans
+            vp2.poly([sk_pt(u_sup - 0.5 * fw, -fl_half), sk_pt(u_sup + 0.5 * fw, -fl_half),
+                      sk_pt(u_sup + 0.5 * fw, 0.0), sk_pt(u_sup - 0.5 * fw, 0.0)], layer="FOUNDATION", closed=True)
+            if fk == "pile":
+                px_sp = (fw - pdia - 800.0) / max(1, n_lo - 1) if n_lo > 1 else 0.0
+                py_sp = (2.0 * fl_half - pdia - 800.0) / max(1, n_tr - 1) if n_tr > 1 else 0.0
+                for il in range(n_lo):
+                    px_o = (-0.5 * (n_lo - 1) + il) * px_sp if n_lo > 1 else 0.0
+                    for it in range(n_tr):
+                        py_o = (-0.5 * (n_tr - 1) + it) * py_sp if n_tr > 1 else 0.0
+                        if py_o < -50.0:
+                            vp2.circle(sk_pt(u_sup + px_o, py_o), 0.5 * pdia, layer="PILE_OUTLINE")
+                        elif abs(py_o) <= 50.0:
+                            vp2.arc(sk_pt(u_sup + px_o, 0.0), 0.5 * pdia, 180.0, 360.0, layer="PILE_OUTLINE")
+            elif fk == "well":
+                vp2.arc(sk_pt(u_sup, 0.0), 0.5 * ctx.well_outer_d_mm, 180.0, 360.0, layer="FOUNDATION")
+
+    # Flow Arrow (River crossings only!) & Transverse Deck Width Dimension
+    if ctx.is_river:
+        u_flw = u0 + 0.72 * ctx.total_len_mm
+        vp2.line((u_flw, hw + 2800.0), (u_flw, hw + 900.0), layer="WATER_LEVEL")
+        vp2.hatch_poly([(u_flw, hw + 900.0), (u_flw - 280.0, hw + 1550.0), (u_flw + 280.0, hw + 1550.0)], pattern="SOLID", layer="WATER_LEVEL")
+        vp2.text(u_flw + 420.0, hw + 1850.0, "FLOW (U/S -> D/S)", height_paper=1.22, layer="WATER_LEVEL")
+    vp2.dim_v(u0 - ap_ext, -hw, u0 - ap_ext, +hw, u0 - ap_ext - sh.p(6.0) / vp2.zoom, height_paper=1.35)
+    vp2.title_below_paper(36.5, "SPLIT PLAN - TOP HALF DECK & PITCHING / BOTTOM HALF FRAMING & FOUNDATION", x_paper_override=152.0)
+
+    # ---- RIGHT CONSULTANT COLUMN [297 .. 409 mm]: HYDRAULIC SUMMARY + SUPPORT SCHEDULE + NOTES ----
+    fnd_summary_str = (
+        f"P:{ctx.pier_found_kind.upper()} ({ctx.pier_founding_rl_m:+.1f}m) / A:{ctx.abut_found_kind.upper()} ({ctx.abut_founding_rl_m:+.1f}m)"
+        if (ctx.n_spans >= 2 and ctx.family != "box_culvert")
+        else f"{ctx.abut_found_kind.upper()} (TOE RL {ctx.abut_founding_rl_m:+.2f}m)"
+    )
+    hyd_rows = [
+        ["Bridge Family / Type", f"{ctx.bridge_type.upper()} ({ctx.family.replace('_', ' ').upper()})"],
+        ["Span Arrangement", f"{ctx.n_spans} x {ctx.spans_mm[0]/1000.0:.2f}m = {ctx.total_len_mm/1000.0:.2f}m"],
+        ["Carriageway / Overall", f"{ctx.cway_w_mm/1000.0:.2f}m / {ctx.deck_w_mm/1000.0:.2f}m (FP:{ctx.foot_count})"],
+        ["Skew Angle / Artic.", f"{ctx.skew_deg:.1f} deg / {'Continuous' if ctx.is_continuous else 'Simply Supp.'}"],
+        ["Crossing / Hydraulics", (f"River Q={ctx.discharge_m3s:.0f} m3/s | V={ctx.velocity_ms:.2f} m/s" if ctx.is_river else "Dry Crossing / Overpass (No River)")],
+        ["F.R.L. / Soffit RL", f"RL {ctx.frl_m:+.2f}m / RL {ctx.soffit_rl_m:+.2f}m"],
+        ["H.F.L. / Freeboard" if ctx.is_river else "N.G.L. / Clear Ht", (f"RL {ctx.hfl_m:+.2f}m / FB={ctx.freeboard_m:.2f}m" if ctx.is_river else f"RL {ctx.lowest_bed_rl_m:+.2f}m / {ctx.soffit_rl_m - ctx.lowest_bed_rl_m:.2f}m")],
+        ["Pier / Abut Scour MSL" if ctx.is_river else "Site Scour Status", (f"RL {ctx.pier_scour_rl_m:+.2f}m / RL {ctx.abut_scour_rl_m:+.2f}m" if ctx.is_river else "Not Applicable (Dry Site)")],
+        ["Foundation System", fnd_summary_str],
+        ["Materials (Conc/Steel)", f"M{ctx.fck_super}/M{ctx.fck_sub} | {ctx.rebar_grade}"],
+        [
+            "3D Sync / Rebar Opt.",
+            (
+                f"MIDAS AUTO-OPT (D/C={max((c.worst_segment_dc for c in ctx.rebar_cfgs.values() if c.is_auto_optimized), default=ctx.midas_worst_dc):.2f})"
+                if any(c.is_auto_optimized for c in ctx.rebar_cfgs.values())
+                else (f"VERIFIED (D/C={ctx.midas_worst_dc:.3f})" if (ctx.midas_verified and 0.0 < ctx.midas_worst_dc <= 1.0)
+                      else ("1:1 3D GEOMETRY SYNCED" if ctx.geometry_3d_synced else "IRC:6 + IRC:112 GFC"))
+            ),
+        ],
+    ]
+    y_next = _draw_table(sh, 297.0, 284.0, "HYDRAULIC & DESIGN PARTICULARS:-", [44.0, 68.0], hyd_rows, row_h_p=4.5)
+
+    sup_rows = [["SUPP", "CH.(m)", "CAP RL", "FND RL", "FOUNDATION / SITE"]]
+    cap_rl_num = ctx.soffit_rl_m - brg_stack / 1000.0
+    for idx, s_nm in enumerate(ctx.support_names[:6]):
+        ch_v = ctx.base_chainage_m + ctx.support_x_mm[idx] / 1000.0
+        is_ab = (idx == 0 or idx == ctx.n_spans)
+        fk = ctx.abut_found_kind if is_ab else ctx.pier_found_kind
+        am = ctx.abut_site_meta.get(s_nm) if is_ab else None
+        fl_rl = float(am["founding_rl_m"]) if (am and am.get("founding_rl_m") is not None) else (ctx.abut_founding_rl_m if is_ab else ctx.pier_founding_rl_m)
+        site_tag = (" [OUT]" if am.get("abut_outside_river") else " [IN]") if (am and ctx.is_river) else ""
+        f_txt = (
+            f"{(ctx.abut_pile_n_long*ctx.abut_pile_n_trans if is_ab else ctx.pier_pile_n_long*ctx.pier_pile_n_trans)}x DIA {int(ctx.abut_pile_dia_mm if is_ab else ctx.pier_pile_dia_mm)}{site_tag}"
+            if fk == "pile"
+            else (f"Well DIA {ctx.well_outer_d_mm/1000.0:.1f}m{site_tag}" if fk == "well" else f"{fk.title()} {(ctx.abut_cap_fnd_w_mm if is_ab else ctx.pier_cap_fnd_w_mm)/1000.0:.1f}m{site_tag}")
+        )
+        sup_rows.append([s_nm, f"{ch_v:.1f}", f"{cap_rl_num:+.2f}", f"{fl_rl:+.2f}", f_txt])
+    y_next2 = _draw_table(sh, 297.0, y_next - 3.5, "SUPPORT & FOUNDING SCHEDULE (K-89):-", [14.0, 19.0, 21.0, 21.0, 37.0], sup_rows, row_h_p=4.4, header_first=True)
+
+    notes_gad1 = [
+        "ALL DIMENSIONS ARE IN MILLIMETERS AND REDUCED LEVELS (RL) ARE IN METERS. DO NOT SCALE DRAWING.",
+        "DESIGN CONFORMS TO IRC:5, IRC:6 (CLASS 70R + CLASS A + SV), IRC:78, IRC:83, IRC:112-2020 & IRC:SP:114.",
+        "LEGEND: F.R.L=FINISHED ROAD LVL | H.F.L=HIGH FLOOD LVL | M.S.L=MAX SCOUR LVL | FDN=FOUNDING LVL | FX=FIXED | LG/TG=GUIDED | FR=FREE.",
+        f"EXPOSURE: SEVERE (IRC:112 TBL 14.1) | CLEAR COVERS: SUPER 45mm, SUB EARTH FACE 75mm / NON-EARTH 50mm, FDN 75mm | 100mm M15 PCC BED.",
+        "65mm WEARING COAT (40mm AC + 25mm MASTIC ASPHALT), 2.5% CROSS-CAMBER, 600mm FILTER MEDIA & 1:1.5 BOULDER PITCHING.",
+        "SOIL RESISTANCE ABOVE IRC:78 MAXIMUM SCOUR LEVEL (M.S.L.) IS STRICTLY NEGLECTED." if ctx.is_river else "FOUNDATION BEARING VERIFIED PER IRC:78 SAFE BEARING CAPACITY AT FOUNDING LEVEL.",
+    ]
+    sh.draw_notes_and_legend_box(297.0, y_next2 - 3.5, 112.0, notes_gad1, include_rebar_legend=False)
+    auto_deoverlap_sheet_texts(sh)
+    return sh
+
+
+# =============================================================================
+# SHEET SH02: GAD-2 — CROSS-SECTIONS, TRANSVERSE PIER & ARTICULATION DETAILS
+# =============================================================================
+def build_parametric_sh02_gad2(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
+    S = 100.0
+    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-GAD-102", sheet_no="02 OF 09", cad_settings=ctx.cad_settings)
+    sh.draw_formal_border_and_bottom_strip(
+        ctx.title_meta,
+        "GENERAL ARRANGEMENT DRAWING (SHEET 2 OF 2) - DECK CROSS-SECTIONS, PIER & BEARINGS",
+        scale_label="AS SHOWN",
+    )
+    sh.line((sh.p(295.0), sh.p(28.5)), (sh.p(295.0), sh.p(289.0)), layer="TITLEBLOCK")
+
+    hw = 0.5 * ctx.deck_w_mm
+    hcw = 0.5 * ctx.cway_w_mm
+    camber_mm = round(0.025 * hcw)
+
+    # ---- VIEW 1 (Top-Left [14..194] x [180..285] mm): TYPICAL SUPERSTRUCTURE CROSS-SECTION B-B ----
+    s_v1 = choose_clean_scale(max((ctx.deck_w_mm + 2400.0) / 150.0, (ctx.super_depth_mm + 2800.0) / 72.0), min_scale=30.0, max_scale=200.0)
+    vp1 = ViewPort2D(sh, cx_paper=104.0, oy_paper=246.0, view_scale=s_v1)
+
+    # Deck Slab + 2.5% Camber + Wearing Coat + Footpaths (if present) + M40 Crash Barriers + Soffit Drip Grooves
+    vp1.poly([(-hw, 0.0), (0.0, camber_mm), (hw, 0.0), (hw, -ctx.slab_thk_mm), (-hw, -ctx.slab_thk_mm)], layer="CONC_SECTION", closed=True)
+    # Footpath layout: 1 footpath on right (+hw side), 2 footpaths symmetric on both sides
+    fp_l_w = ctx.foot_w_mm if ctx.foot_count >= 2 else 0.0
+    fp_r_w = ctx.foot_w_mm if ctx.foot_count >= 1 else 0.0
+    cw_u0 = -hw + ctx.barrier_w_mm + fp_l_w
+    cw_u1 = hw - ctx.barrier_w_mm - fp_r_w
+    if cw_u1 <= cw_u0 + 500.0:
+        cw_u0, cw_u1 = -hcw, hcw
+    cw_mid = 0.5 * (cw_u0 + cw_u1)
+    vp1.poly([(cw_u0, 0.0), (cw_mid, camber_mm), (cw_u1, 0.0), (cw_u1, ctx.wc_thk_mm), (cw_mid, camber_mm + ctx.wc_thk_mm), (cw_u0, ctx.wc_thk_mm)],
+             layer="WEARING_COAT", closed=True)
+    if fp_l_w > 100.0:
+        vp1.rect(-hw + ctx.barrier_w_mm, 0.0, cw_u0, 225.0, layer="APPROACH_SLAB")
+    if fp_r_w > 100.0:
+        vp1.rect(cw_u1, 0.0, hw - ctx.barrier_w_mm, 225.0, layer="APPROACH_SLAB")
+    for sgn in (-1.0, +1.0):
+        cb_pts = [
+            (sgn * hw, 0.0), (sgn * (hw - ctx.barrier_w_mm), 12.0),
+            (sgn * (hw - ctx.barrier_w_mm), 185.0), (sgn * (hw - 180.0), 460.0),
+            (sgn * (hw - 120.0), ctx.barrier_h_mm), (sgn * hw, ctx.barrier_h_mm),
+        ]
+        vp1.poly(cb_pts, layer="CRASH_BARRIER", closed=True)
+        vp1.arc((sgn * (hw - 90.0), -ctx.slab_thk_mm), 25.0, 0.0, 180.0, layer="CONC_OUTLINE")
+
+    if ctx.family == "psc_box":
+        pb = ctx.psc_box_mm
+        wt, wb, ts_b, tb_b, tw_b = 0.5 * pb["w_top_box_mm"], 0.5 * pb["w_bot_box_mm"], pb["top_slab_mm"], pb["bot_slab_mm"], pb["web_thk_mm"]
+        vp1.poly([(-wt, -ctx.slab_thk_mm), (-wb, -ctx.super_depth_mm), (wb, -ctx.super_depth_mm), (wt, -ctx.slab_thk_mm)],
+                 layer="CONC_SECTION", closed=True)
+        # Hollow internal cell(s) with corner fillets
+        n_c = int(pb["cells"])
+        cell_tot_top = 2.0 * wt - (n_c + 1) * tw_b
+        cell_tot_bot = 2.0 * wb - (n_c + 1) * tw_b
+        for c_i in range(n_c):
+            ut0 = -wt + tw_b + c_i * (cell_tot_top / n_c + tw_b)
+            ut1 = ut0 + cell_tot_top / n_c
+            ub0 = -wb + tw_b + c_i * (cell_tot_bot / n_c + tw_b)
+            ub1 = ub0 + cell_tot_bot / n_c
+            vp1.poly([(ut0, -ts_b), (ub0, -ctx.super_depth_mm + tb_b), (ub1, -ctx.super_depth_mm + tb_b), (ut1, -ts_b)],
+                     layer="CONC_OUTLINE", closed=True)
+    elif ctx.family == "steel_composite":
+        st = ctx.steel_spec_mm
+        tft, tfb, tw_s, bft, bfb = st["tft_mm"], st["tfb_mm"], st["tw_mm"], st["bft_mm"], st["bfb_mm"]
+        v_top_fl = -ctx.slab_thk_mm - st["haunch_mm"]
+        v_bot_fl = -ctx.super_depth_mm
+        for idx_g, yg in enumerate(ctx.girder_y_mm):
+            # Concrete haunch + Real-thickness Top Flange, Web & Bottom Flange (EXPERIENCE.md #16!)
+            vp1.poly([(yg - 0.5 * bft - 60.0, -ctx.slab_thk_mm), (yg + 0.5 * bft + 60.0, -ctx.slab_thk_mm),
+                      (yg + 0.5 * bft, v_top_fl), (yg - 0.5 * bft, v_top_fl)], layer="CONC_OUTLINE", closed=True)
+            vp1.hatch_rect(yg - 0.5 * bft, v_top_fl - tft, yg + 0.5 * bft, v_top_fl, pattern="SOLID", layer="BEARING")
+            vp1.hatch_rect(yg - 0.5 * tw_s, v_bot_fl + tfb, yg + 0.5 * tw_s, v_top_fl - tft, pattern="SOLID", layer="BEARING")
+            vp1.hatch_rect(yg - 0.5 * bfb, v_bot_fl, yg + 0.5 * bfb, v_bot_fl + tfb, pattern="SOLID", layer="BEARING")
+            vp1.line((yg, v_bot_fl - 220.0), (yg, 250.0), layer="CENTERLINE")
+            if idx_g < len(ctx.girder_y_mm) - 1:
+                yg_nx = ctx.girder_y_mm[idx_g + 1]
+                ym = 0.5 * (yg + yg_nx)
+                # K-Frame Cross Bracing
+                vp1.line((yg, v_top_fl - 120.0), (ym, v_bot_fl + 140.0), layer="SECTION_MARK")
+                vp1.line((yg_nx, v_top_fl - 120.0), (ym, v_bot_fl + 140.0), layer="SECTION_MARK")
+                vp1.line((yg, v_bot_fl + 140.0), (yg_nx, v_bot_fl + 140.0), layer="SECTION_MARK")
+    elif ctx.family == "box_culvert":
+        bc = ctx.box_culvert_mm
+        vp1.rect(-hw, -ctx.super_depth_mm, hw, -ctx.slab_thk_mm, layer="CONC_SECTION")
+        vp1.rect(-hw + bc["tw_mm"], -ctx.super_depth_mm + bc["tb_mm"], hw - bc["tw_mm"], -ctx.slab_thk_mm, layer="CONC_OUTLINE")
+    elif ctx.family != "rcc_slab":
+        # RCC Bulb T-Beam or PSC Bulb I-Girder (Left half @ Support End-Block, Right half @ Midspan Bulb)
+        for idx_g, yg in enumerate(ctx.girder_y_mm):
+            if yg < -50.0:
+                hw_eb = 0.5 * ctx.end_block_w_mm
+                vp1.rect(yg - hw_eb, -ctx.super_depth_mm, yg + hw_eb, -ctx.slab_thk_mm, layer="CONC_SECTION")
+            else:
+                hw_w, hw_b = 0.5 * ctx.web_thk_mm, 0.5 * ctx.bulb_w_mm
+                v_blb = -ctx.super_depth_mm + ctx.bulb_h_mm
+                vp1.poly([
+                    (yg - hw_w - 200.0, -ctx.slab_thk_mm), (yg + hw_w + 200.0, -ctx.slab_thk_mm),
+                    (yg + hw_w, -ctx.slab_thk_mm - 120.0), (yg + hw_w, v_blb + 100.0),
+                    (yg + hw_b, v_blb), (yg + hw_b, -ctx.super_depth_mm),
+                    (yg - hw_b, -ctx.super_depth_mm), (yg - hw_b, v_blb),
+                    (yg - hw_w, v_blb + 100.0), (yg - hw_w, -ctx.slab_thk_mm - 120.0),
+                ], layer="CONC_SECTION", closed=True)
+            vp1.line((yg, -ctx.super_depth_mm - 200.0), (yg, 250.0), layer="CENTERLINE")
+            if idx_g < len(ctx.girder_y_mm) - 1:
+                vp1.rect(yg + 0.5 * ctx.web_thk_mm, -ctx.super_depth_mm + 250.0,
+                         ctx.girder_y_mm[idx_g + 1] - 0.5 * ctx.web_thk_mm, -ctx.slab_thk_mm, layer="CONC_OUTLINE")
+
+    # C/L BRIDGE + Top 2-Tier Width Dims + Bottom Girder c/c Spacing Chain + Left Slab/Barrier & Right Depth Dims!
+    vp1.line((0.0, -ctx.super_depth_mm - sh.p(3.5) / vp1.zoom), (0.0, ctx.barrier_h_mm + sh.p(9.8) / vp1.zoom), layer="CENTERLINE")
+    vp1.text(0.0, ctx.barrier_h_mm + sh.p(10.5) / vp1.zoom, "C/L BRIDGE", height_paper=1.18, layer="CENTERLINE", align="CENTER")
+    if ctx.family in ("rcc_tbeam", "psc_igirder"):
+        vp1.text(-0.52 * hw, -ctx.super_depth_mm - sh.p(8.2) / vp1.zoom, "HALF SECTION AT SUPPORT / END DIAPHRAGM", height_paper=1.02, layer="DIM_LINE", align="CENTER")
+        vp1.text(+0.52 * hw, -ctx.super_depth_mm - sh.p(8.2) / vp1.zoom, "HALF SECTION AT MID-SPAN", height_paper=1.02, layer="DIM_LINE", align="CENTER")
+    vp1.text(0.5 * cw_u1, camber_mm + ctx.wc_thk_mm + sh.p(1.4) / vp1.zoom, f"2.5% SLOPE | {int(ctx.wc_thk_mm)}mm W.C.", height_paper=0.96, layer="TEXT_MAIN", align="CENTER")
+    vp1.dim_h(-hw, ctx.barrier_h_mm, hw, ctx.barrier_h_mm, ctx.barrier_h_mm + sh.p(6.8) / vp1.zoom, height_paper=1.35)
+    vp1.dim_h(cw_u0, ctx.barrier_h_mm, cw_u1, ctx.barrier_h_mm, ctx.barrier_h_mm + sh.p(3.2) / vp1.zoom, height_paper=1.30)
+    if len(ctx.girder_y_mm) >= 2 and ctx.family in ("rcc_tbeam", "psc_igirder", "steel_composite"):
+        for idx_g in range(len(ctx.girder_y_mm) - 1):
+            vp1.dim_h(ctx.girder_y_mm[idx_g], -ctx.super_depth_mm, ctx.girder_y_mm[idx_g + 1], -ctx.super_depth_mm,
+                      -ctx.super_depth_mm - sh.p(4.4) / vp1.zoom, height_paper=1.22)
+    vp1.dim_v(hw, -ctx.super_depth_mm, hw, 0.0, hw + sh.p(4.8) / vp1.zoom, height_paper=1.35)
+    vp1.dim_v(-hw, -ctx.slab_thk_mm, -hw, 0.0, -hw - sh.p(4.6) / vp1.zoom, height_paper=1.18)
+    vp1.dim_v(-hw, 0.0, -hw, ctx.barrier_h_mm, -hw - sh.p(4.6) / vp1.zoom, height_paper=1.18)
+    vp1.title_below_paper(184.0, "SECTION B-B - TYPICAL SUPERSTRUCTURE CROSS-SECTION", x_paper_override=104.0)
+
+    # ---- VIEW 2 (Bottom-Left [14..194] x [34..174] mm): TRANSVERSE ELEVATION AT PIER / SUPPORT ----
+    brg_stack2 = float(ctx.ped_thk_mm + ctx.brg_thk_mm)
+    tot_pier_v = ctx.super_depth_mm + brg_stack2 + ctx.pier_cap_h_mm + ctx.pier_shaft_h_mm + ctx.pier_cap_fnd_h_mm + (3200.0 if ctx.pier_found_kind in ("pile", "well") else 800.0)
+    tot_pier_w = max(ctx.deck_w_mm, ctx.pier_cap_fnd_l_mm) + 2400.0
+    s_v2 = choose_clean_scale(max(tot_pier_w / 150.0, tot_pier_v / 102.0), min_scale=50.0, max_scale=250.0)
+    vp2 = ViewPort2D(sh, cx_paper=104.0, oy_paper=164.0, view_scale=s_v2)
+
+    vp2.rect(-hw, -ctx.super_depth_mm, hw, 0.0, layer="CONC_OUTLINE")
+    vp2.rect(-hw, 0.0, -hw + ctx.barrier_w_mm, ctx.barrier_h_mm, layer="CRASH_BARRIER")
+    vp2.rect(hw - ctx.barrier_w_mm, 0.0, hw, ctx.barrier_h_mm, layer="CRASH_BARRIER")
+
+    v_ct = -ctx.super_depth_mm - brg_stack2
+    v_cb = v_ct - ctx.pier_cap_h_mm
+    v_ft = v_cb - ctx.pier_shaft_h_mm
+    hcl = 0.5 * ctx.pier_cap_l_trans_mm
+
+    # Bearings, Pedestals & Seismic Stoppers (1:1 Exact 3D `bearing_y_mm` & `ped/brg` sizes!)
+    brg_ys = ctx.bearing_y_mm if len(ctx.bearing_y_mm) >= 1 else (ctx.girder_y_mm if len(ctx.girder_y_mm) > 1 else [-0.32 * ctx.deck_w_mm, +0.32 * ctx.deck_w_mm])
+    ped_hw = 0.5 * ctx.ped_size_mm
+    brg_hw = 0.5 * ctx.brg_size_mm
+    for yb in brg_ys:
+        vp2.rect(yb - ped_hw, v_ct, yb + ped_hw, v_ct + ctx.ped_thk_mm, layer="PEDESTAL")
+        vp2.hatch_rect(yb - brg_hw, v_ct + ctx.ped_thk_mm, yb + brg_hw, -ctx.super_depth_mm, pattern="SOLID", layer="BEARING")
+    for sgn in (-1.0, +1.0):
+        vp2.rect(sgn * (hcl - 450.0), v_ct, sgn * hcl, v_ct + 650.0, layer="BEARING")
+
+    # Pier Cap + Shaft (Wall Pier parallel to channel flow Y per K-43 / Exact 3D `pier_col_y_mm` Multi-Col / Single / Pylon!)
+    vp2.poly([
+        (-hcl + 650.0, v_cb), (-hcl, v_cb + 420.0), (-hcl, v_ct),
+        (hcl, v_ct), (hcl, v_cb + 420.0), (hcl - 650.0, v_cb),
+    ], layer="SUBSTRUCTURE", closed=True)
+
+    if ctx.pier_type == "wall":
+        hw_wall = 0.5 * ctx.pier_wall_w_mm
+        vp2.rect(-hw_wall, v_ft, hw_wall, v_cb, layer="SUBSTRUCTURE")
+        vp2.text(0.0, 0.5 * (v_ft + v_cb), f"WALL PIER ({int(ctx.pier_wall_w_mm)}x{int(ctx.pier_wall_t_mm)})", height_paper=1.22, align="MIDDLE")
+    elif ctx.pier_type in ("multi", "pylon") and (len(ctx.pier_col_y_mm) >= 2 or ctx.pier_n_cols >= 2):
+        col_ys2 = list(ctx.pier_col_y_mm) if len(ctx.pier_col_y_mm) >= 2 else [
+            -0.5 * (ctx.pier_n_cols - 1) * ((ctx.pier_cap_l_trans_mm - 2.4 * ctx.pier_col_dia_mm) / max(1, ctx.pier_n_cols - 1)) + k * ((ctx.pier_cap_l_trans_mm - 2.4 * ctx.pier_col_dia_mm) / max(1, ctx.pier_n_cols - 1))
+            for k in range(ctx.pier_n_cols)
+        ]
+        rc = 0.5 * (float(ctx.longspan_spec_mm.get("pylon_bt_mm") or ctx.pier_col_dia_mm) if ctx.pier_type == "pylon" else ctx.pier_col_dia_mm)
+        for yc in col_ys2:
+            vp2.rect(yc - rc, v_ft, yc + rc, v_cb, layer="SUBSTRUCTURE")
+            vp2.line((yc, v_ft - 300.0), (yc, v_ct + 200.0), layer="CENTERLINE")
+    else:
+        rc = 0.5 * ctx.pier_col_dia_mm
+        vp2.rect(-rc, v_ft, rc, v_cb, layer="SUBSTRUCTURE")
+        vp2.line((0.0, v_ft - 300.0), (0.0, v_ct + 200.0), layer="CENTERLINE")
+
+    f_bot2 = _draw_foundation_elev(
+        vp2, 0.0, v_ft, ctx.pier_cap_fnd_l_mm, ctx.pier_cap_fnd_h_mm,
+        ctx.pier_pile_dia_mm, ctx.pier_pile_n_trans, 2400.0, ctx.pier_found_kind, ctx.well_outer_d_mm,
+    )
+    vp2.dim_h(-hcl, v_ct, hcl, v_ct, v_cb - sh.p(3.5) / vp2.zoom, height_paper=1.32)
+    vp2.dim_h(-0.5 * ctx.pier_cap_fnd_l_mm, v_ft - ctx.pier_cap_fnd_h_mm, 0.5 * ctx.pier_cap_fnd_l_mm, v_ft - ctx.pier_cap_fnd_h_mm,
+              f_bot2 - sh.p(3.5) / vp2.zoom, height_paper=1.32)
+    vp2.dim_v(-hcl, v_ft, -hcl, v_cb, -0.5 * ctx.pier_cap_fnd_l_mm - sh.p(5.0) / vp2.zoom, height_paper=1.32)
+    # Right-side Pier Cap Depth + Pile Cap Thickness Dimensions + Pier Column Size Callout
+    u_rdim2 = max(hcl, 0.5 * ctx.pier_cap_fnd_l_mm) + sh.p(4.6) / vp2.zoom
+    vp2.dim_v(hcl, v_cb, hcl, v_ct, u_rdim2, height_paper=1.22)
+    vp2.dim_v(0.5 * ctx.pier_cap_fnd_l_mm, v_ft - ctx.pier_cap_fnd_h_mm, 0.5 * ctx.pier_cap_fnd_l_mm, v_ft, u_rdim2, height_paper=1.22)
+    if ctx.pier_type != "wall":
+        col_tag = f"{ctx.pier_n_cols}xDIA {int(ctx.pier_col_dia_mm)} PIER" if ctx.pier_n_cols >= 2 else f"DIA {int(ctx.pier_col_dia_mm)} PIER"
+        vp2.text(0.0, 0.5 * (v_ft + v_cb), col_tag, height_paper=1.18, layer="DIM_LINE", align="MIDDLE")
+    vp2.title_below_paper(36.5, "SECTION C-C - TRANSVERSE SUBSTRUCTURE & FOUNDATION VIEW", x_paper_override=104.0)
+
+    # ---- VIEW 3 (Top-Middle [202..291] x [182..285] mm): ENLARGED MEMBER / SPLICE DETAIL ----
+    vp3 = ViewPort2D(sh, cx_paper=247.0, oy_paper=252.0, view_scale=40.0)
+    if ctx.family == "steel_composite":
+        # Bolted Field Splice Detail (EXPERIENCE.md #16 real thicknesses!)
+        hw_s = min(1600.0, ctx.steel_spec_mm["hw_mm"])
+        tf_s = ctx.steel_spec_mm["tfb_mm"]
+        vp3.rect(-950.0, -hw_s, -8.0, 0.0, layer="CONC_OUTLINE")
+        vp3.rect(8.0, -hw_s, 950.0, 0.0, layer="CONC_OUTLINE")
+        vp3.hatch_rect(-950.0, -tf_s, 950.0, 0.0, pattern="SOLID", layer="BEARING")
+        vp3.hatch_rect(-950.0, -hw_s, 950.0, -hw_s + tf_s, pattern="SOLID", layer="BEARING")
+        # Web splice cover plate + M24 HSFG bolt grid
+        vp3.rect(-320.0, -hw_s + tf_s + 60.0, 320.0, -tf_s - 60.0, layer="PEDESTAL")
+        for bx in (-220.0, -100.0, 100.0, 220.0):
+            for by in range(int(-hw_s + tf_s + 140.0), int(-tf_s - 100.0), 160):
+                vp3.circle((bx, float(by)), 18.0, layer="BAR_MARK", solid_fill=True)
+        vp3.dim_h(-320.0, 0.0, 320.0, 0.0, 240.0, height_paper=1.32)
+        vp3.title_below_paper(184.0, "BOLTED HSFG FIELD SPLICE DETAIL", x_paper_override=247.0)
+    elif ctx.family == "psc_box":
+        # Enlarged PSC Box Inclined Web, Cantilever Fillet & PT Duct Detail
+        vp3 = ViewPort2D(sh, cx_paper=247.0, oy_paper=252.0, view_scale=45.0)
+        d_det = min(2000.0, ctx.super_depth_mm)
+        ts_b = ctx.psc_box_mm["top_slab_mm"]
+        tb_b = ctx.psc_box_mm["bot_slab_mm"]
+        tw_b = ctx.psc_box_mm["web_thk_mm"]
+        vp3.poly([(-1250.0, 0.0), (950.0, 0.0), (950.0, -ts_b), (320.0, -ts_b), (120.0, -ts_b - 180.0),
+                  (-120.0, -d_det + tb_b + 160.0), (850.0, -d_det + tb_b), (850.0, -d_det),
+                  (-620.0, -d_det), (-280.0, -ts_b), (-1250.0, -ts_b)], layer="CONC_SECTION", closed=True)
+        for vd in (-0.42 * d_det, -0.68 * d_det, -d_det + 0.5 * tb_b):
+            vp3.circle((-180.0 if vd > -d_det + tb_b else 240.0, vd), 45.0, layer="BAR_MARK")
+        vp3.dim_v(950.0, -d_det, 950.0, 0.0, 1180.0, height_paper=1.32)
+        vp3.title_below_paper(184.0, "PSC BOX WEB, FILLET & PT DUCT DETAIL", x_paper_override=247.0)
+    else:
+        # Enlarged Girder/Spine Midspan vs Support Detail (exact true depth, zero 1850mm truncation!)
+        d_det = min(2400.0, ctx.super_depth_mm)
+        s_v3_d = choose_clean_scale(max(1300.0 / 56.0, (d_det + 560.0) / 56.0), min_scale=35.0, max_scale=65.0)
+        vp3 = ViewPort2D(sh, cx_paper=247.0, oy_paper=252.0, view_scale=s_v3_d)
+        bw_m = 0.5 * ctx.web_thk_mm
+        bw_b = 0.5 * ctx.bulb_w_mm
+        vp3.poly([(-480.0, 0.0), (480.0, 0.0), (480.0, -ctx.slab_thk_mm), (bw_m, -ctx.slab_thk_mm - 100.0), (bw_m, -d_det + ctx.bulb_h_mm),
+                  (bw_b, -d_det + 0.65 * ctx.bulb_h_mm), (bw_b, -d_det), (-bw_b, -d_det), (-bw_b, -d_det + 0.65 * ctx.bulb_h_mm),
+                  (-bw_m, -d_det + ctx.bulb_h_mm), (-bw_m, -ctx.slab_thk_mm - 100.0), (-480.0, -ctx.slab_thk_mm)], layer="CONC_SECTION", closed=True)
+        vp3.dim_h(-bw_b, -d_det, bw_b, -d_det, -d_det - 260.0, height_paper=1.32)
+        vp3.dim_v(480.0, -d_det, 480.0, 0.0, 680.0, height_paper=1.32)
+        vp3.title_below_paper(184.0, "ENLARGED SUPERSTRUCTURE MEMBER PROFILE", x_paper_override=247.0)
+
+    # ---- VIEW 4 (Bottom-Middle [202..291] x [34..174] mm): ZOOMED ABUTMENT CAP, CORBEL & EXP. JOINT ----
+    d_v4 = min(2000.0, ctx.super_depth_mm)
+    hs_4 = 0.5 * ctx.abut_stem_t_mm
+    back_4 = max(hs_4 + ctx.dirt_wall_t_mm, ctx.abut_cap_back_proj_mm)
+    front_4 = max(hs_4 + 120.0, ctx.abut_cap_front_proj_mm)
+    dw_in4 = -back_4 + ctx.dirt_wall_t_mm
+    dw_out4 = -back_4
+    v_ct4 = -d_v4 - brg_stack2
+    v_cb4 = v_ct4 - ctx.abut_cap_h_mm
+    s_v4_d = choose_clean_scale(max((back_4 + 2600.0) / 80.0, (abs(v_cb4) + 1200.0) / 96.0), min_scale=50.0, max_scale=80.0)
+    vp4 = ViewPort2D(sh, cx_paper=249.0, oy_paper=152.0, view_scale=s_v4_d)
+    vp4.rect(-hs_4, v_cb4 - 550.0, hs_4, v_cb4, layer="SUBSTRUCTURE")
+    vp4.break_line_h(0.0, v_cb4 - 550.0, hs_4)
+    vp4.poly([(-hs_4, v_cb4), (dw_out4, v_cb4 + 0.48 * ctx.abut_cap_h_mm), (dw_out4, v_ct4),
+              (front_4, v_ct4), (front_4, v_cb4 + 0.48 * ctx.abut_cap_h_mm), (hs_4, v_cb4)], layer="SUBSTRUCTURE", closed=True)
+    vp4.rect(dw_out4, v_ct4, dw_in4, ctx.wc_thk_mm, layer="SUBSTRUCTURE")
+    vp4.poly([(dw_out4, -ctx.approach_slab_thk_mm + ctx.wc_thk_mm), (dw_out4 - 320.0, -ctx.approach_slab_thk_mm + ctx.wc_thk_mm),
+              (dw_out4 - 320.0, -420.0), (dw_out4, -720.0)], layer="SUBSTRUCTURE", closed=True)
+    vp4.rect(dw_out4 - 1150.0, -ctx.approach_slab_thk_mm + ctx.wc_thk_mm, dw_out4, ctx.wc_thk_mm, layer="APPROACH_SLAB")
+    # 150mm PCC levelling course under Approach Slab & 600mm Graded Filter Media behind Abutment (45m D&D DETAIL-'A' standard!)
+    vp4.rect(dw_out4 - 1150.0, -ctx.approach_slab_thk_mm + ctx.wc_thk_mm - 150.0, dw_out4 - 320.0, -ctx.approach_slab_thk_mm + ctx.wc_thk_mm, layer="PCC_BED")
+    vp4.hatch_rect(dw_out4 - 600.0, v_cb4 - 450.0, dw_out4, -ctx.approach_slab_thk_mm + ctx.wc_thk_mm - 150.0, pattern="ANSI31", scale=22.0, layer="HATCH_SOIL")
+    vp4.rect(dw_out4 - 600.0, v_cb4 - 450.0, dw_out4, -ctx.approach_slab_thk_mm + ctx.wc_thk_mm - 150.0, layer="SUBSTRUCTURE")
+    vp4.break_line_v(dw_out4 - 1150.0, -85.0, 180.0)
+    vp4.rect(dw_in4 + max(40.0, ctx.exp_gap_mm), -d_v4, 1550.0, ctx.wc_thk_mm, layer="CONC_OUTLINE")
+    vp4.break_line_v(1550.0, -0.5 * d_v4, 0.5 * d_v4)
+    vp4.rect(-ped_hw, v_ct4, ped_hw, -d_v4 - ctx.brg_thk_mm, layer="PEDESTAL")
+    vp4.hatch_rect(-brg_hw, -d_v4 - ctx.brg_thk_mm, brg_hw, -d_v4, pattern="SOLID", layer="BEARING")
+    vp4.line((0.0, v_cb4 - 700.0), (0.0, 320.0), layer="CENTERLINE")
+    vp4.dim_h(dw_out4, ctx.wc_thk_mm, dw_in4, ctx.wc_thk_mm, 360.0, height_paper=1.30)
+    vp4.leader_note((dw_in4 + 25.0, ctx.wc_thk_mm), (150.0, 520.0), [f"{int(max(40, ctx.exp_gap_mm))}mm STRIP SEAL JOINT"], side="right", height_paper=1.18)
+    vp4.leader_note((dw_out4 - 550.0, -0.5 * ctx.approach_slab_thk_mm), (dw_out4 - 950.0, 460.0), [f"{int(ctx.approach_slab_thk_mm)} APPROACH SLAB + 150 PCC"], side="left", height_paper=1.08)
+    vp4.leader_note((dw_out4 - 300.0, v_ct4 - 220.0), (dw_out4 - 980.0, v_ct4 - 480.0), ["600mm FILTER MEDIA"], side="left", height_paper=1.08)
+    vp4.leader_note((brg_hw, -d_v4 - 0.5 * ctx.brg_thk_mm), (front_4 + 420.0, -d_v4 - 120.0), ["IRC:83 BEARING (FX/LG/TG/FR)"], side="right", height_paper=1.08)
+    vp4.leader_note((ped_hw, v_ct4 + 0.5 * ctx.ped_thk_mm), (front_4 + 420.0, v_ct4 - 380.0), ["M40 PEDESTAL + 8ø MESH 'm1'"], side="right", height_paper=1.08)
+    vp4.text(0.0, v_cb4 - 900.0, "C/L STEM & BEARING (e=0)", height_paper=1.08, layer="CENTERLINE", align="CENTER")
+    vp4.title_below_paper(36.5, "DETAIL 'A' - SEAT CAP, APPROACH SLAB, FILTER MEDIA & EXP. JOINT", x_paper_override=247.0)
+
+    # ---- RIGHT COLUMN [298 .. 409 mm]: BEARING SECTION + IRC:83 BEARING SCHEDULE + NOTES ----
+    b_sc = choose_clean_scale(max((ctx.brg_size_mm + 200.0) / 56.0, (ctx.brg_thk_mm + 120.0) / 24.0), min_scale=10.0, max_scale=25.0)
+    vpb = ViewPort2D(sh, cx_paper=353.0, oy_paper=252.0, view_scale=b_sc)
+    vpb.rect(-brg_hw, 0.0, brg_hw, float(ctx.brg_thk_mm), layer="BEARING")
+    for k_p in (1, 2, 3, 4):
+        yk = k_p * (float(ctx.brg_thk_mm) / 5.0)
+        vpb.hatch_rect(-brg_hw + 13.0, yk - 2.0, brg_hw - 13.0, yk + 2.0, pattern="SOLID", layer="TITLEBLOCK")
+    vpb.dim_h(-brg_hw, float(ctx.brg_thk_mm), brg_hw, float(ctx.brg_thk_mm), float(ctx.brg_thk_mm) + sh.p(5.0) / vpb.zoom, height_paper=1.35)
+    vpb.dim_v(brg_hw, 0.0, brg_hw, float(ctx.brg_thk_mm), brg_hw + sh.p(5.5) / vpb.zoom, height_paper=1.35)
+    vpb.title_below_paper(235.0, "ELASTOMERIC / POT-PTFE BEARING", x_paper_override=353.0)
+
+    vm = int(round(ctx.brg_vmax_kn))
+    hm = int(round(ctx.brg_hmax_kn))
+    n_brg_line = max(2, len(brg_ys))
+    b_sz_lbl = f"{ctx.brg_size_mm}x{ctx.brg_size_mm}"
+    brg_rows = [["LOC.", "NOS", "TYPE", "Vmax", "Hmax", "SIZE"]]
+    if ctx.bearings_by_support:
+        for s_lbl, binfo in list(ctx.bearings_by_support.items())[:5]:
+            is_p = str(s_lbl).upper().startswith("P")
+            brg_rows.append([
+                str(s_lbl),
+                str(binfo.get("n_bearings", n_brg_line)),
+                "Fixed/Guided" if is_p else "Free/Guided",
+                f"{int(round(float(binfo.get('max_uls_V_kN') or vm)))}kN",
+                f"{int(round(float(binfo.get('max_uls_H_kN') or (hm if is_p else hm * 0.45))))}kN",
+                b_sz_lbl,
+            ])
+    else:
+        brg_rows.append(["A1 End", str(n_brg_line), "Free/Guided", f"{vm}kN", f"{int(hm*0.45)}kN", b_sz_lbl])
+        if ctx.n_spans >= 2 and ctx.family != "box_culvert":
+            pier_mult = 1 if (ctx.is_continuous or ctx.pier_twin_offset_mm < 50.0) else 2
+            brg_rows.append(["Pier P1", str(n_brg_line * pier_mult), "Fixed/Guided", f"{int(vm*1.12)}kN", f"{hm}kN", b_sz_lbl])
+        brg_rows.append(["A2 End", str(n_brg_line), "Free/Guided", f"{vm}kN", f"{int(hm*0.45)}kN", b_sz_lbl])
+    brg_title = "IRC:83 BEARING SCHEDULE (LIVE MIDAS):-" if ctx.bearings_by_support else "IRC:83 BEARING SCHEDULE:-"
+    y_b_after = _draw_table(sh, 298.0, 222.0, brg_title, [20.0, 11.0, 24.0, 18.0, 18.0, 20.0], brg_rows, row_h_p=5.0, header_first=True)
+    notes_gad2 = [
+        "BEARINGS PER IRC:83 (PART-II ELASTOMERIC / PART-III POT-PTFE / SPHERICAL) — FIXED, LONG. GUIDED, TRANS. GUIDED & FREE.",
+        f"M40 PEDESTALS ({ctx.ped_size_mm}x{ctx.ped_size_mm}x{ctx.ped_thk_mm}) WITH 2 LAYERS Ø8 MESH 'm1' @ 75 C/C & C/L JACKING CLEARANCE.",
+        "CROSS-CAMBER 2.5% BOTH SIDES | Ø100 DRAINAGE SPOUTS @ 6.0m C/C | Ø100 PVC WEEP HOLES @ 1000 C/C (1V:20H SLOPE).",
+        "REBAR LAPS STAGGERED PER IRC:112 CL. 15.2.2 (MAX 50% BARS AT ANY SECTION, LAP LENGTH >= 60d, STAGGER Lp/3).",
+        "SEISMIC STOPPER BLOCKS WITH 40mm FREE SLIDING GAP + 25mm ELASTOMERIC BUFFER PAD PER IRC:SP:114 CL. 7.3.",
+    ]
+    sh.draw_notes_and_legend_box(298.0, y_b_after - 4.0, 111.0, notes_gad2, include_rebar_legend=False)
+    auto_deoverlap_sheet_texts(sh)
+    return sh
+
+
+# =============================================================================
+# SHEET SH03: SUPERSTRUCTURE & DECK DETAILING + IS:2502 VECTOR BBS
+# =============================================================================
+def build_parametric_sh03_superstructure(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
+    S = 75.0
+    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-201", sheet_no="03 OF 09", cad_settings=ctx.cad_settings)
+    sh.draw_formal_border_and_bottom_strip(
+        ctx.title_meta,
+        f"SUPERSTRUCTURE & DECK SLAB DETAILING ({ctx.bridge_type.upper()}) + SCHEDULE OF REINFORCEMENT",
+        scale_label="AS SHOWN",
+    )
+    sh.line((sh.p(295.0), sh.p(28.5)), (sh.p(295.0), sh.p(289.0)), layer="TITLEBLOCK")
+
+    g_cfg = ctx.rebar_cfgs["rcc_girder"]
+    d_cfg = ctx.rebar_cfgs["deck_slab"]
+    bx_cfg = ctx.rebar_cfgs["box_culvert"]
+    L_sp = ctx.spans_mm[0]
+    L_g = L_sp - ctx.exp_gap_mm
+
+    # ---- VIEW 1 (Top-Left [14..290] x [182..285] mm): LONGITUDINAL / BOX SUPERSTRUCTURE DETAILING ----
+    if ctx.family == "box_culvert":
+        bc = ctx.box_culvert_mm
+        w_tot = ctx.total_len_mm + 2.0 * bc["tw_mm"]
+        h_tot = bc["ts_mm"] + bc["cell_h_mm"] + bc["tb_mm"]
+        s_v1 = choose_clean_scale(max((w_tot + 2000.0) / 235.0, (h_tot + 2200.0) / 72.0), min_scale=25.0, max_scale=150.0)
+        vp1 = ViewPort2D(sh, cx_paper=152.0, oy_paper=258.0, view_scale=s_v1)
+        ub0, ub1 = -0.5 * w_tot, 0.5 * w_tot
+        vp1.rect(ub0, -h_tot, ub1, 0.0, layer="CONC_SECTION")
+        cur_u = ub0 + bc["tw_mm"]
+        for c_i in range(ctx.n_spans):
+            cw_c = ctx.spans_mm[c_i]
+            hn = bc["haunch_mm"]
+            vp1.poly([
+                (cur_u, -h_tot + bc["tb_mm"] + hn), (cur_u + hn, -h_tot + bc["tb_mm"]),
+                (cur_u + cw_c - hn, -h_tot + bc["tb_mm"]), (cur_u + cw_c, -h_tot + bc["tb_mm"] + hn),
+                (cur_u + cw_c, -bc["ts_mm"] - hn), (cur_u + cw_c - hn, -bc["ts_mm"]),
+                (cur_u + hn, -bc["ts_mm"]), (cur_u, -bc["ts_mm"] - hn),
+            ], layer="CONC_OUTLINE", closed=True)
+            # 45-deg Corner Haunch Bars H1 (SP:34 inward!)
+            vp1.line((cur_u - 120.0, -bc["ts_mm"] - hn - 160.0), (cur_u + hn + 160.0, -bc["ts_mm"] + 120.0), layer="REBAR_SEC")
+            vp1.line((cur_u - 120.0, -h_tot + bc["tb_mm"] + hn + 160.0), (cur_u + hn + 160.0, -h_tot + bc["tb_mm"] - 120.0), layer="REBAR_SEC")
+            cur_u += cw_c + bc["tw_mm"]
+        # Outer & Inner Top/Bottom Hooked Mats (B1, B2) + Wall Verticals (W1)
+        vp1.rect(ub0 + 55.0, -h_tot + 55.0, ub1 - 55.0, -55.0, layer="REBAR_MAIN")
+        vp1.line((ub0 + 110.0, -bc["ts_mm"] + 55.0), (ub1 - 110.0, -bc["ts_mm"] + 55.0), layer="REBAR_TOP_DASH")
+        vp1.line((ub0 + 110.0, -h_tot + bc["tb_mm"] - 55.0), (ub1 - 110.0, -h_tot + bc["tb_mm"] - 55.0), layer="REBAR_TOP_DASH")
+        vp1.dim_h(ub0, 0.0, ub1, 0.0, sh.p(5.5) / vp1.zoom, height_paper=1.35)
+        vp1.bar_callout((0.0, -55.0), (0.0, sh.p(11.0) / vp1.zoom), "B1", f"{bx_cfg.main_dia_mm}ø@{int(bx_cfg.main_spacing_mm)}", "right")
+        vp1.bar_callout((ub1 - 55.0, -0.5 * h_tot), (ub1 + sh.p(7.5) / vp1.zoom, -0.5 * h_tot), "W1", f"{bx_cfg.main_dia_mm}ø@{int(bx_cfg.main_spacing_mm)}", "right")
+        vp1.title_below_paper(184.0, f"MONOLITHIC {ctx.n_spans}-CELL RCC BOX REINFORCEMENT SECTION (SP:34)", x_paper_override=152.0)
+    elif ctx.family == "psc_igirder":
+        # ---------------------------------------------------------------------
+        # AUTHENTIC CONSULTANT PSC I-GIRDER (Matches Kapil Sir's 05 Cable Profiles + 06 Coords + 07 Anchorage DXFs!)
+        # Top-Left: HALF-SPAN SYMMETRY ELEVATION (2x Larger Scale!) with 4 Parabolic PT Cables (C1..C4) + End-Block Bursting Spirals
+        # ---------------------------------------------------------------------
+        L_half = 0.5 * L_g
+        D_g = ctx.super_depth_mm
+        ds_g = ctx.slab_thk_mm
+        eb_len = min(1800.0, max(1200.0, 0.06 * L_g))
+        s_v1 = choose_clean_scale(max((L_half + 2400.0) / 230.0, (D_g + 1800.0) / 68.0), min_scale=35.0, max_scale=125.0)
+        vp1 = ViewPort2D(sh, cx_paper=152.0, oy_paper=258.0, view_scale=s_v1)
+        ug0, ug1 = -0.5 * L_half, +0.5 * L_half  # Left = Girder End, Right = C/L Symmetry (Mid-Span)
+
+        # Deck Slab + Precast PSC I-Girder Web + End-Block Solid Zone + Bearing
+        vp1.rect(ug0, -ds_g, ug1, 0.0, layer="CONC_OUTLINE")
+        vp1.rect(ug0, -D_g, ug1, -ds_g, layer="CONC_OUTLINE")
+        vp1.rect(ug0, -D_g, ug0 + eb_len, -ds_g, layer="CONC_SECTION")
+        vp1.hatch_rect(ug0 + 400.0 - 225.0, -D_g - 150.0, ug0 + 400.0 + 225.0, -D_g, pattern="SOLID", layer="BEARING")
+        vp1.line((ug0 + 400.0, -D_g - sh.p(5.2) / vp1.zoom), (ug0 + 400.0, 180.0), layer="CENTERLINE")
+        vp1.text(ug0 + 400.0, -D_g - sh.p(6.8) / vp1.zoom, "C/L BRG", height_paper=1.00, layer="CENTERLINE", align="CENTER")
+
+        # Right-Edge C/L SYMMETRY Butterfly Line
+        vp1.line((ug1, -D_g - sh.p(5.0) / vp1.zoom), (ug1, sh.p(9.5) / vp1.zoom), layer="CENTERLINE")
+        vp1.text(ug1, sh.p(10.8) / vp1.zoom, "C/L SYMMETRY (MID-SPAN)", height_paper=1.02, layer="CENTERLINE", align="CENTER")
+        # Symmetry double-ticks on right edge
+        for vy_s in (-0.30 * D_g, -0.70 * D_g):
+            vp1.line((ug1 - sh.p(1.4) / vp1.zoom, vy_s - sh.p(0.6) / vp1.zoom), (ug1 + sh.p(1.4) / vp1.zoom, vy_s + sh.p(0.6) / vp1.zoom), layer="SECTION_MARK")
+
+        # 4 Parabolic Post-Tensioning Cables (C1..C4: 19T15.2 / 12T15.2 HDPE Ø90mm)
+        # Anchor heights from soffit: stacked @ ~350-400mm c/c; Mid-span heights: bottom bulb (120, 120, 120, 290mm)
+        web_h = max(900.0, D_g - ds_g)
+        anc_step = min(400.0, max(240.0, (web_h - 460.0) / 3.0))
+        y_anc_list = [280.0 + k * anc_step for k in range(4)]   # height above soffit at support end (mm)
+        y_mid_list = [120.0, 130.0, 145.0, 300.0]               # height above soffit at mid-span (mm)
+        cable_coords_rows = [["CABLE", "0.00L", "0.125L", "0.25L", "0.375L", "0.50L"]]
+
+        for ci in range(4):
+            ya, ym = y_anc_list[ci], y_mid_list[ci]
+            pts_c = []
+            for kp in range(21):
+                s_frac = kp / 20.0  # 0 at end -> 1 at mid-span (0.50L)
+                u_p = ug0 + 60.0 + s_frac * (L_half - 60.0)
+                y_soff = ym + (ya - ym) * ((1.0 - s_frac) ** 2)
+                pts_c.append((u_p, -D_g + y_soff))
+            vp1.poly(pts_c, layer="REBAR_MAIN" if ci in (0, 3) else "REBAR_SEC", closed=False)
+            # Anchorage cone block at left end + bursting spiral zigzag inside end-block!
+            vp1.rect(ug0 - 60.0, -D_g + ya - 75.0, ug0 + 95.0, -D_g + ya + 75.0, layer="BAR_MARK")
+            z_zig = [(ug0 + 115.0 + k_z * 58.0, -D_g + ya + (55.0 if k_z % 2 == 0 else -55.0)) for k_z in range(8)]
+            vp1.poly(z_zig, layer="REBAR_STIRRUP", closed=False)
+            # Populate exact Cable Coordinate Table row (Y mm from soffit at 0.00L .. 0.50L)
+            row_vals = [f"C{ci+1} (Y)"]
+            for sf in (0.0, 0.25, 0.50, 0.75, 1.0):
+                row_vals.append(str(int(round(ym + (ya - ym) * ((1.0 - sf) ** 2)))))
+            cable_coords_rows.append(row_vals)
+
+        # Untensioned Bulb Bars (P1) & Top Hangers (P2) + Zoned Web Stirrups (PS1 / PS2)
+        vp1.line((ug0 + 60.0, -D_g + 55.0), (ug1, -D_g + 55.0), layer="REBAR_TOP_DASH")
+        vp1.line((ug0 + 60.0, -ds_g - 55.0), (ug1, -ds_g - 55.0), layer="REBAR_TOP_DASH")
+        u_z1 = ug0 + 0.50 * L_half  # = 0.25L of full span!
+        for kz in range(9):
+            us_e = ug0 + eb_len + 80.0 + kz * max(120.0, (u_z1 - ug0 - eb_len - 120.0) / 8.0)
+            if us_e < u_z1:
+                vp1.line((us_e, -D_g + 55.0), (us_e, -60.0), layer="REBAR_STIRRUP")
+        for km in range(1, 8):
+            us_m = u_z1 + km * (ug1 - u_z1) / 8.0
+            vp1.line((us_m, -D_g + 55.0), (us_m, -60.0), layer="REBAR_STIRRUP")
+
+        # 3-Zone Top Bracket Chain + End-Block Dim + Callouts
+        vp1.dim_h(ug0, 0.0, ug0 + eb_len, 0.0, sh.p(3.6) / vp1.zoom, text_override=f"EB={int(eb_len)}", height_paper=1.05)
+        vp1.dim_h(ug0 + eb_len, 0.0, u_z1, 0.0, sh.p(3.6) / vp1.zoom, text_override=f"PS1 @{int(g_cfg.stirrup_spc_end_mm)}", height_paper=1.08)
+        vp1.dim_h(u_z1, 0.0, ug1, 0.0, sh.p(3.6) / vp1.zoom, text_override=f"PS2 @{int(g_cfg.stirrup_spc_mid_mm)}", height_paper=1.08)
+        vp1.dim_h(ug0, 0.0, ug1, 0.0, sh.p(7.8) / vp1.zoom, text_override=f"HALF SPAN = {int(round(L_half))} (FULL L={int(round(L_g))})", height_paper=1.22)
+        vp1.dim_v(ug0, -D_g, ug0, 0.0, ug0 - sh.p(5.2) / vp1.zoom, height_paper=1.20)
+        vp1.bar_callout((ug0 + 0.62 * L_half, -D_g + 150.0), (ug0 + 0.68 * L_half, -D_g - sh.p(6.4) / vp1.zoom), "C1", "4x19T15.2 PT CABLES", "right", radius_paper=1.50)
+        vp1.bar_callout((ug0 + 300.0, -D_g + y_anc_list[2]), (ug0 - sh.p(12.2) / vp1.zoom, -D_g + y_anc_list[2]), "EB1", "T16 SPIRAL", "left", radius_paper=1.45)
+        vp1.title_below_paper(184.0, "HALF-SPAN SYMMETRY PSC I-GIRDER PT CABLE PROFILE & END-BLOCK", x_paper_override=152.0)
+
+        # ---- BOTTOM ZONE FOR PSC I-GIRDER (3 CONSULTANT PANELS: VIEW 1-1 + SEC 2-2 + COORD TABLE & CHAIR DETAIL) ----
+        d_sec = min(2100.0, D_g)
+        s_psc_sec = choose_clean_scale(max(1350.0 / 54.0, (d_sec + 520.0) / 88.0), min_scale=25.0, max_scale=45.0)
+        # Panel A (cx=46): VIEW 1-1 — END BLOCK FACE & 4 STACKED ANCHORAGE POCKETS (Matches 05/07 DXF!)
+        vp2a = ViewPort2D(sh, cx_paper=46.0, oy_paper=152.0, view_scale=s_psc_sec)
+        hw_eb = 0.5 * max(ctx.bulb_w_mm, ctx.end_block_w_mm, 620.0)
+        vp2a.rect(-hw_eb, -d_sec, hw_eb, -ds_g, layer="CONC_SECTION")
+        vp2a.rect(-hw_eb - 180.0, -ds_g, hw_eb + 180.0, 0.0, layer="CONC_OUTLINE")
+        vp2a.line((0.0, -d_sec - 180.0), (0.0, 160.0), layer="CENTERLINE")
+        for ci, ya in enumerate(y_anc_list):
+            v_pkt = -d_sec + min(d_sec - ds_g - 180.0, ya)
+            vp2a.rect(-135.0, v_pkt - 115.0, 135.0, v_pkt + 115.0, layer="BAR_MARK")
+            vp2a.circle((0.0, v_pkt), 85.0, layer="REBAR_STIRRUP")
+            vp2a.text(0.0, v_pkt, str(ci + 1), height_paper=1.08, layer="BAR_MARK", align="MIDDLE")
+        vp2a.dim_h(-hw_eb, -d_sec, hw_eb, -d_sec, -d_sec - 230.0, height_paper=1.12)
+        vp2a.dim_v(-hw_eb, -d_sec + y_anc_list[0], -hw_eb, -d_sec + y_anc_list[1], -hw_eb - 260.0, height_paper=1.05)
+        vp2a.dim_v(-hw_eb, -d_sec + y_anc_list[1], -hw_eb, -d_sec + y_anc_list[2], -hw_eb - 260.0, height_paper=1.05)
+        vp2a.title_below_paper(36.5, "VIEW 1-1: END ANCHORAGE BLOCK", x_paper_override=46.0)
+
+        # Panel B (cx=124): SECTION 2-2 — MID-SPAN BULB, 4 HDPE PT DUCTS (1,3,2 + 4) & UNTENSIONED CAGE!
+        vp2b = ViewPort2D(sh, cx_paper=124.0, oy_paper=152.0, view_scale=s_psc_sec)
+        hw_b = 0.5 * max(600.0, ctx.bulb_w_mm)
+        hw_w = 0.5 * max(240.0, ctx.web_thk_mm)
+        vp2b.poly([
+            (-620.0, 0.0), (620.0, 0.0), (620.0, -ds_g), (hw_w + 140.0, -ds_g),
+            (hw_w, -ds_g - 110.0), (hw_w, -d_sec + 320.0), (hw_b, -d_sec + 220.0),
+            (hw_b, -d_sec), (-hw_b, -d_sec), (-hw_b, -d_sec + 220.0),
+            (-hw_w, -d_sec + 320.0), (-hw_w, -ds_g - 110.0), (-hw_w - 140.0, -ds_g), (-620.0, -ds_g),
+        ], layer="CONC_SECTION", closed=True)
+        # Live 1:1 Active-Template Sliced Rebar for PSC Mid-Span Section 2-2 (falls back to schematic if unavailable)
+        le_psc = ctx.live_rebar_eval.get("rcc_girder")
+        psc_live_ok = False
+        if le_psc:
+            g_ys_p = list((le_psc.get("params_mm") or {}).get("girderYmm") or ctx.girder_y_mm or [0.0])
+            x_g0_p = min(g_ys_p, key=lambda v: abs(float(v))) if g_ys_p else 0.0
+            d_live_p = max(400.0, float((le_psc.get("params_mm") or {}).get("girderD") or D_g))
+            psc_sl = slice_live_rebar_section_into_vp(
+                vp2b,
+                le_psc,
+                cut_axis="y",
+                cut_val=0.0,
+                u_axis="x",
+                v_axis="z",
+                map_uv_fn=lambda ru, rv: (ru - x_g0_p, (rv / d_live_p) * d_sec - d_sec),
+                filter_pt_fn=lambda pt: abs(pt[0] - x_g0_p) <= max(680.0, hw_b + 360.0),
+                exclude_subdomains={"crash_barrier"},
+                bounds_uv=(-630.0, 630.0, -d_sec - 10.0, 10.0),
+            )
+            psc_live_ok = bool(psc_sl.get("drawn"))
+        if not psc_live_ok:
+            vp2b.rect(-hw_w + 40.0, -d_sec + 45.0, hw_w - 40.0, -45.0, layer="REBAR_STIRRUP")
+            vp2b.rect(-hw_b + 45.0, -d_sec + 45.0, hw_b - 45.0, -d_sec + 235.0, layer="REBAR_STIRRUP")
+            for ux_p in (-hw_b + 75.0, -0.35 * hw_b, +0.35 * hw_b, hw_b - 75.0):
+                vp2b.circle((ux_p, -d_sec + 60.0), 11.0, layer="REBAR_DOT", solid_fill=True)
+        # 4 HDPE PT Ducts (1, 3, 2 on lower row @ y=125mm + 4 centered above @ y=285mm)
+        for d_lbl, ux_d, vy_d in [("1", -165.0, -d_sec + 125.0), ("3", 0.0, -d_sec + 125.0), ("2", +165.0, -d_sec + 125.0), ("4", 0.0, -d_sec + 275.0)]:
+            vp2b.circle((ux_d, vy_d), 44.0, layer="BAR_MARK")
+            vp2b.text(ux_d, vy_d, d_lbl, height_paper=0.90, layer="BAR_MARK", align="MIDDLE")
+        vp2b.line((-590.0, -45.0), (590.0, -45.0), layer="REBAR_TOP_DASH")
+        vp2b.line((-590.0, -ds_g + 45.0), (590.0, -ds_g + 45.0), layer="REBAR_MAIN")
+        vp2b.dim_h(-hw_b, -d_sec, hw_b, -d_sec, -d_sec - 230.0, height_paper=1.15)
+        vp2b.dim_v(-620.0, -d_sec, -620.0, 0.0, -790.0, height_paper=1.15)
+        vp2b.bar_callout((hw_w - 40.0, -0.52 * d_sec), (660.0, -0.52 * d_sec), "PS1", f"2L-{max(12, g_cfg.stirrup_dia_mm)}ø", "right", radius_paper=1.40)
+        vp2b.bar_callout((-hw_b + 75.0, -d_sec + 60.0), (-640.0, -d_sec + 60.0), "P1", f"{g_cfg.main_count}-T{g_cfg.main_dia_mm} BULB", "left", radius_paper=1.40)
+        vp2b.title_below_paper(36.5, "SECTION 2-2: MID-SPAN DUCTS & CAGE", x_paper_override=124.0)
+
+        # Panel C-Top (x=176..291, y=126..175): PT CABLE COORDINATES TABLE (Directly from Kapil Sir's 06 Cable Coordinates.dxf!)
+        y_ct_end = _draw_table(sh, 176.0, 172.0, "PT CABLE ORDINATES Y (mm FROM SOFFIT):-", [21.0, 18.0, 19.0, 19.0, 19.0, 18.0], cable_coords_rows, row_h_p=5.6, header_first=True)
+        sh.text((sh.p(176.0), sh.p(y_ct_end - 3.5)), "NOTE: STRESS FROM BOTH ENDS SIMULTANEOUSLY (MULTIPULL JACK).", height_paper=1.02, layer="BAR_MARK")
+
+        # Panel C-Bottom-Left (cx=205): DETAIL 'A' — CABLE SUPPORT CHAIR (1:10) (Matches 05 Cable Profiles.dxf!)
+        vp_ch = ViewPort2D(sh, cx_paper=204.0, oy_paper=74.0, view_scale=12.0)
+        vp_ch.line((-130.0, -210.0), (-130.0, 210.0), layer="CONC_OUTLINE")
+        vp_ch.line((+130.0, -210.0), (+130.0, 210.0), layer="CONC_OUTLINE")
+        vp_ch.line((-85.0, -195.0), (-85.0, 195.0), layer="REBAR_STIRRUP")
+        vp_ch.line((+85.0, -195.0), (+85.0, 195.0), layer="REBAR_STIRRUP")
+        vp_ch.circle((0.0, 0.0), 45.0, layer="BAR_MARK")
+        vp_ch.poly([(-85.0, 60.0), (-50.0, -52.0), (50.0, -52.0), (85.0, 60.0)], layer="REBAR_MAIN", closed=False)
+        vp_ch.text(0.0, -245.0, "T10 CHAIR @1000 C/C", height_paper=0.95, layer="TEXT_MAIN", align="CENTER")
+        vp_ch.title_below_paper(36.5, "DETAIL 'A': CABLE CHAIR", x_paper_override=204.0)
+
+        # Panel C-Bottom-Right (cx=263): M40 CRASH BARRIER R/F (1:30)
+        vp4 = ViewPort2D(sh, cx_paper=266.0, oy_paper=62.0, view_scale=30.0)
+        vp4.poly([(-760.0, 0.0), (-500.0, 0.0), (-500.0, 185.0), (-330.0, 460.0), (-270.0, 950.0),
+                  (0.0, 950.0), (0.0, -220.0), (-760.0, -220.0)], layer="CONC_SECTION", closed=True)
+        vp4.poly([(-580.0, -175.0), (-45.0, -175.0), (-45.0, 905.0), (-235.0, 905.0), (-290.0, 450.0), (-455.0, 175.0), (-455.0, -130.0)],
+                 layer="REBAR_MAIN", closed=False)
+        for ub, vb in [(-80, 850), (-205, 850), (-80, 580), (-250, 580), (-80, 280), (-390, 200)]:
+            vp4.circle((float(ub), float(vb)), 8.0, layer="REBAR_DOT", solid_fill=True)
+        vp4.bar_callout((-290.0, 450.0), (-590.0, 560.0), "CB1", "16ø@150", "left", radius_paper=1.45)
+        vp4.title_below_paper(36.5, "M40 CRASH BARRIER", x_paper_override=262.0)
+
+        # Right Column BBS & PSC Notes
+        y_after = sh.draw_vector_bbs_schedule(297.0, 283.0, ctx.bbs_sh03, row_h_p=6.5)
+        notes_psc = [
+            f"POST-TENSIONING: 4 CABLES/GIRDER (19T15.2 LOW-RELAX STRANDS, fpu=1860 MPa, HDPE Ø90 DUCTS).",
+            f"CONCRETE M{max(40, ctx.fck_super)} PRECAST GIRDER / M40 DECK & CRASH BARRIER; TMT {ctx.rebar_grade}.",
+            "PROVIDE T16 BURSTING SPIRALS @ 50 PITCH + T8 MESH TYPE-A BEHIND EACH ANCHORAGE CONE.",
+            "CABLE SUPPORT CHAIRS (T10 U-BARS) TACK-WELDED TO WEB STIRRUPS @ 1000 C/C MAX.",
+        ]
+        sh.draw_notes_and_legend_box(297.0, y_after - 3.0, 112.0, notes_psc, include_rebar_legend=True)
+        auto_deoverlap_sheet_texts(sh)
+        return sh
+
+    elif ctx.family == "rcc_tbeam":
+        # ---------------------------------------------------------------------
+        # AUTHENTIC CONSULTANT RCC T-GIRDER (Matches Kapil Sir's 003 Reinf + 005 Cross Girder + 006 Deck Slab DXFs!)
+        # Top: HALF-SPAN SYMMETRY ELEVATION (2x Larger Scale!) + 3 Progressive Sections (A-A, B-B, D-D) + Full Deck Plan
+        # ---------------------------------------------------------------------
+        L_half = 0.5 * L_g
+        D_g = ctx.super_depth_mm
+        ds_g = ctx.slab_thk_mm
+        s_v1 = choose_clean_scale(max((L_half + 2200.0) / 230.0, (D_g + 1800.0) / 68.0), min_scale=30.0, max_scale=125.0)
+        vp1 = ViewPort2D(sh, cx_paper=152.0, oy_paper=258.0, view_scale=s_v1)
+        ug0, ug1 = -0.5 * L_half, +0.5 * L_half  # Left = Support End, Right = C/L Symmetry (Mid-Span)
+
+        # Concrete Elevation (Deck + Girder Web + End-Block Flare Zone + Bearing)
+        eb_len = min(1500.0, max(900.0, 0.14 * L_half))
+        vp1.rect(ug0, -ds_g, ug1, 0.0, layer="CONC_OUTLINE")
+        vp1.rect(ug0, -D_g, ug1, -ds_g, layer="CONC_OUTLINE")
+        vp1.rect(ug0, -D_g, ug0 + eb_len, -ds_g, layer="CONC_SECTION")
+        vp1.hatch_rect(ug0 + 400.0 - 225.0, -D_g - 150.0, ug0 + 400.0 + 225.0, -D_g, pattern="SOLID", layer="BEARING")
+        vp1.line((ug0 + 400.0, -D_g - sh.p(5.2) / vp1.zoom), (ug0 + 400.0, 180.0), layer="CENTERLINE")
+        vp1.text(ug0 + 400.0, -D_g - sh.p(6.8) / vp1.zoom, "C/L BRG", height_paper=1.02, layer="CENTERLINE", align="CENTER")
+
+        # Right-Edge C/L SYMMETRY Butterfly Line
+        vp1.line((ug1, -D_g - sh.p(5.0) / vp1.zoom), (ug1, sh.p(9.5) / vp1.zoom), layer="CENTERLINE")
+        vp1.text(ug1, sh.p(10.8) / vp1.zoom, "C/L SYMMETRY (MID-SPAN)", height_paper=1.02, layer="CENTERLINE", align="CENTER")
+        for vy_s in (-0.30 * D_g, -0.70 * D_g):
+            vp1.line((ug1 - sh.p(1.4) / vp1.zoom, vy_s - sh.p(0.6) / vp1.zoom), (ug1 + sh.p(1.4) / vp1.zoom, vy_s + sh.p(0.6) / vp1.zoom), layer="SECTION_MARK")
+
+        # Main Thru Bar G1 + Curtailed Bar G2 @ exact `g_cfg.cut_ratio` + Top Hanger + Web Face Skin Bar
+        vb1 = -D_g + 60.0
+        vb2 = vb1 + 72.0
+        cut_r = max(0.10, min(0.32, float(g_cfg.cut_ratio or 0.20)))
+        cut_len = cut_r * L_g
+        u_cut = min(ug1 - 0.18 * L_half, ug0 + cut_len)
+        vp1.poly([(ug0 + 55.0, vb1 + 360.0), (ug0 + 55.0, vb1), (ug1, vb1)], layer="REBAR_MAIN", closed=False)
+        vp1.poly([(u_cut - 350.0, -140.0), (u_cut, vb2), (ug1, vb2)], layer="REBAR_SEC", closed=False)
+        vp1.line((ug0 + 55.0, -60.0), (ug1, -60.0), layer="REBAR_TOP_DASH")
+        vp1.line((ug0 + 55.0, -0.52 * D_g), (ug1, -0.52 * D_g), layer="REBAR_SEC")
+
+        # Zoned Stirrups (0.25L End Zone GS1 + 0.25L Mid Zone GS2 in half-span)
+        u_z1 = ug0 + 0.50 * L_half
+        for kz in range(9):
+            us_e = ug0 + 180.0 + kz * (u_z1 - ug0 - 220.0) / 8.0
+            vp1.line((us_e, -D_g + 60.0), (us_e, -55.0), layer="REBAR_STIRRUP")
+        for km in range(1, 7):
+            us_m = u_z1 + km * (ug1 - u_z1) / 7.0
+            vp1.line((us_m, -D_g + 60.0), (us_m, -55.0), layer="REBAR_STIRRUP")
+
+        # Section Cut Markers (D-D End, B-B Quarter, A-A Mid-Span)
+        for slbl, ux_s in [("D", ug0 + 620.0), ("B", ug0 + 0.48 * L_half), ("A", ug1 - 380.0)]:
+            vp1.text(ux_s, sh.p(1.8) / vp1.zoom, slbl, height_paper=1.08, layer="SECTION_MARK", align="CENTER")
+
+        # Exact Top Bracket Chain + Curtailment Dim + Bar Bubbles
+        vp1.dim_h(ug0, 0.0, u_z1, 0.0, sh.p(4.4) / vp1.zoom, text_override=f"0.25L (GS1 @{int(g_cfg.stirrup_spc_end_mm)})", height_paper=1.10)
+        vp1.dim_h(u_z1, 0.0, ug1, 0.0, sh.p(4.4) / vp1.zoom, text_override=f"0.25L (GS2 @{int(g_cfg.stirrup_spc_mid_mm)})", height_paper=1.10)
+        vp1.dim_h(ug0, 0.0, ug1, 0.0, sh.p(8.4) / vp1.zoom, text_override=f"HALF SPAN = {int(round(L_half))} (FULL L={int(round(L_g))})", height_paper=1.22)
+        vp1.dim_h(ug0 + 400.0, -D_g, u_cut, -D_g, -D_g - sh.p(3.6) / vp1.zoom, text_override=f"CUT={int(round(cut_len))} ({int(round(cut_r*100))}%L)", height_paper=1.08)
+        vp1.dim_v(ug0, -D_g, ug0, 0.0, ug0 - sh.p(5.2) / vp1.zoom, height_paper=1.20)
+        vp1.bar_callout((ug0 + 0.56 * L_half, vb1), (ug0 + 0.50 * L_half, -D_g - sh.p(6.8) / vp1.zoom), "G1", f"{g_cfg.main_count}-{g_cfg.main_dia_mm}ø THRU", "left", radius_paper=1.50)
+        vp1.bar_callout((ug0 + 0.78 * L_half, vb2), (ug0 + 0.82 * L_half, -D_g - sh.p(6.8) / vp1.zoom), "G2", f"{g_cfg.sec_count}-{g_cfg.sec_dia_mm}ø CURT.", "right", radius_paper=1.50)
+        vp1.bar_callout((ug0 + 0.22 * L_half, -0.5 * D_g), (ug0 - sh.p(12.0) / vp1.zoom, -0.5 * D_g), "GS1", f"{g_cfg.stirrup_legs}L-{g_cfg.stirrup_dia_mm}ø@{int(g_cfg.stirrup_spc_end_mm)}", "left", radius_paper=1.45)
+        vp1.title_below_paper(184.0, f"HALF-SPAN SYMMETRY RCC T-GIRDER ELEVATION ({g_cfg.template_name[:28].upper()})", x_paper_override=152.0)
+
+        # ---- BOTTOM-LEFT (3 PROGRESSIVE SECTIONS: A-A MID-SPAN, B-B QUARTER, D-D SUPPORT END-BLOCK! Matches 003 Reinf DXF!) ----
+        d_sec = min(1950.0, D_g)
+        s_tb_sec = choose_clean_scale(max(1350.0 / 48.0, (d_sec + 520.0) / 88.0), min_scale=25.0, max_scale=45.0)
+        hw_w = 0.5 * max(320.0, ctx.web_thk_mm)
+        hw_eb = 0.5 * max(ctx.web_thk_mm + 160.0, ctx.end_block_w_mm)
+
+        le_tb = ctx.live_rebar_eval.get("rcc_girder")
+
+        def _draw_rcc_tbeam_sec(cx_p: float, hw_use: float, n_bars_bot: int, sec_title: str, show_left_dims: bool, is_end_block: bool, y_cut_frac: float = 0.0) -> None:
+            vp_s = ViewPort2D(sh, cx_paper=cx_p, oy_paper=152.0, view_scale=s_tb_sec)
+            fl_w = max(560.0, hw_use + 320.0)
+            # Authentic Rectangular RCC T-Beam Web + 45-deg Deck-Web Haunches (NO fake PSC bulb!)
+            vp_s.poly([
+                (-fl_w, 0.0), (fl_w, 0.0), (fl_w, -ds_g), (hw_use + 130.0, -ds_g),
+                (hw_use, -ds_g - 130.0), (hw_use, -d_sec), (-hw_use, -d_sec),
+                (-hw_use, -ds_g - 130.0), (-hw_use - 130.0, -ds_g), (-fl_w, -ds_g),
+            ], layer="CONC_SECTION", closed=True)
+            # Live 1:1 Active-Template Sliced Rebar (dots + stirrups + custom mouse bars/hooks/auto-stirrups!)
+            live_ok_tb = False
+            if le_tb:
+                p_tb = le_tb.get("params_mm") or {}
+                g_ys_tb = list(p_tb.get("girderYmm") or ctx.girder_y_mm or [0.0])
+                x_g0_tb = min(g_ys_tb, key=lambda v: abs(float(v))) if g_ys_tb else 0.0
+                d_live_tb = max(400.0, float(p_tb.get("girderD") or D_g))
+                sp_live_tb = float(p_tb.get("span") or L_g)
+                y_cut_mm = y_cut_frac * sp_live_tb
+                sl_tb = slice_live_rebar_section_into_vp(
+                    vp_s,
+                    le_tb,
+                    cut_axis="y",
+                    cut_val=y_cut_mm,
+                    u_axis="x",
+                    v_axis="z",
+                    map_uv_fn=lambda ru, rv: (ru - x_g0_tb, (rv / d_live_tb) * d_sec - d_sec),
+                    filter_pt_fn=lambda pt: abs(pt[0] - x_g0_tb) <= fl_w + 40.0,
+                    exclude_subdomains={"crash_barrier", "deck_slab"},
+                    bounds_uv=(-fl_w + 15.0, fl_w - 15.0, -d_sec - 10.0, 10.0),
+                )
+                live_ok_tb = bool(sl_tb.get("drawn"))
+            if not live_ok_tb:
+                # Fallback Closed 4L Stirrup + Side Skin Bars + Multi-row stacked flexural bars
+                vp_s.rect(-hw_use + 45.0, -d_sec + 48.0, hw_use - 45.0, -48.0, layer="REBAR_STIRRUP")
+                if g_cfg.stirrup_legs >= 4 and hw_use >= 170.0:
+                    vp_s.rect(-0.42 * hw_use, -d_sec + 52.0, 0.42 * hw_use, -52.0, layer="REBAR_STIRRUP")
+                for vy_sk in (-0.42 * d_sec, -0.64 * d_sec):
+                    vp_s.circle((-hw_use + 58.0, vy_sk), 8.0, layer="REBAR_DOT", solid_fill=True)
+                    vp_s.circle((+hw_use - 58.0, vy_sk), 8.0, layer="REBAR_DOT", solid_fill=True)
+                max_pr = max(2, int((2.0 * hw_use - 120.0) / max(60.0, g_cfg.main_dia_mm + 40.0)) + 1)
+                n_rows = max(1, min(3, int(math.ceil(n_bars_bot / float(max_pr)))))
+                rem = n_bars_bot
+                for r_i in range(n_rows):
+                    c_r = min(max_pr, rem) if r_i < n_rows - 1 else max(1, rem)
+                    rem -= c_r
+                    vy_b = -d_sec + 64.0 + r_i * 62.0
+                    for k_b in range(c_r):
+                        ux_b = 0.0 if c_r == 1 else ((-hw_use + 65.0) + k_b * (2.0 * (hw_use - 65.0)) / (c_r - 1))
+                        vp_s.circle((ux_b, vy_b), 0.42 * g_cfg.main_dia_mm, layer="REBAR_DOT", solid_fill=True)
+                    if r_i == 0 and n_rows >= 2:
+                        vp_s.line((-hw_use + 52.0, vy_b + 31.0), (hw_use - 52.0, vy_b + 31.0), layer="BAR_MARK")
+            vp_s.line((-fl_w + 35.0, -45.0), (fl_w - 35.0, -45.0), layer="REBAR_TOP_DASH")
+            vp_s.line((-fl_w + 35.0, -ds_g + 45.0), (fl_w - 35.0, -ds_g + 45.0), layer="REBAR_MAIN")
+            if is_end_block:
+                # 100T Jacking Pad & T8 Mesh (2 Layers) at Support End-Block (Matches 003/005 DXF!)
+                vp_s.hatch_rect(-180.0, -d_sec - 120.0, 180.0, -d_sec, pattern="ANSI31", layer="BEARING")
+                vp_s.text(0.0, -d_sec - 210.0, "100T JACK + T8 MESH", height_paper=0.92, layer="BAR_MARK", align="CENTER")
+            else:
+                vp_s.dim_h(-hw_use, -d_sec, hw_use, -d_sec, -d_sec - 230.0, height_paper=1.10)
+            if show_left_dims:
+                vp_s.dim_v(-fl_w, -ds_g, -fl_w, 0.0, -fl_w - 200.0, height_paper=1.05)
+                vp_s.dim_v(-fl_w, -d_sec, -fl_w, 0.0, -fl_w - 440.0, height_paper=1.12)
+            vp_s.title_below_paper(36.5, sec_title, x_paper_override=cx_p)
+
+        _draw_rcc_tbeam_sec(50.0, hw_w, max(4, g_cfg.main_count), "SEC A-A (MID-SPAN)", True, False, y_cut_frac=0.0)
+        _draw_rcc_tbeam_sec(106.0, hw_w, max(3, int(math.ceil(g_cfg.main_count * 0.60))), "SEC B-B (QUARTER)", False, False, y_cut_frac=-0.25)
+        _draw_rcc_tbeam_sec(162.0, hw_eb, max(3, int(math.ceil(g_cfg.main_count * 0.55))), "SEC D-D (END-BLOCK)", False, True, y_cut_frac=-0.43)
+
+        # ---- BOTTOM-RIGHT-OF-MAIN ([192..291]): FULL HALF-TOP/HALF-BOT DECK PLAN + M40 CRASH BARRIER ----
+        vp3 = ViewPort2D(sh, cx_paper=241.0, oy_paper=142.0, view_scale=choose_clean_scale(ctx.deck_w_mm / 44.0, min_scale=75.0, max_scale=250.0))
+        lp_vis = min(ctx.spans_mm[0], ctx.deck_w_mm * 1.45)
+        hp_vis = 0.5 * ctx.deck_w_mm
+        vp3.rect(-0.5 * lp_vis, -hp_vis, 0.5 * lp_vis, hp_vis, layer="CONC_OUTLINE")
+        vp3.line((0.0, -hp_vis - 300.0), (0.0, hp_vis + 300.0), layer="CENTERLINE")
+        # Actual Girder Centerlines across Deck Plan (Matches 006 Deck Slab.dxf!)
+        for yg_p in (ctx.girder_y_mm or [-2400.0, 0.0, 2400.0]):
+            if abs(yg_p) < hp_vis - 100.0:
+                vp3.line((-0.5 * lp_vis, yg_p), (0.5 * lp_vis, yg_p), layer="CENTERLINE")
+        for k_m in range(5):
+            um_l = -0.44 * lp_vis + k_m * (0.09 * lp_vis)
+            um_r = 0.08 * lp_vis + k_m * (0.09 * lp_vis)
+            vp3.line((um_l, -hp_vis + 80.0), (um_l, hp_vis - 80.0), layer="REBAR_TOP_DASH")
+            vp3.line((um_r, -hp_vis + 80.0), (um_r, hp_vis - 80.0), layer="REBAR_MAIN")
+        vp3.dim_v(0.5 * lp_vis, -hp_vis, 0.5 * lp_vis, hp_vis, 0.5 * lp_vis + sh.p(4.4) / vp3.zoom, height_paper=1.15)
+        vp3.bar_callout((-0.26 * lp_vis, 0.35 * hp_vis), (-0.28 * lp_vis, hp_vis + sh.p(3.5) / vp3.zoom), "D1", f"{d_cfg.main_dia_mm}ø@{int(d_cfg.main_spacing_mm)} TOP", "left", radius_paper=1.45)
+        vp3.bar_callout((0.26 * lp_vis, 0.35 * hp_vis), (0.28 * lp_vis, hp_vis + sh.p(3.5) / vp3.zoom), "D2", f"{d_cfg.sec_dia_mm}ø@{int(d_cfg.sec_spacing_mm)} BOT", "right", radius_paper=1.45)
+        vp3.title_below_paper(104.0, "HALF TOP (DASH) / HALF BOT (SOLID) DECK PLAN", x_paper_override=241.0)
+
+        vp4 = ViewPort2D(sh, cx_paper=246.0, oy_paper=58.0, view_scale=25.0)
+        vp4.poly([(-820.0, 0.0), (-500.0, 0.0), (-500.0, 185.0), (-330.0, 460.0), (-270.0, 950.0),
+                  (0.0, 950.0), (0.0, -220.0), (-820.0, -220.0)], layer="CONC_SECTION", closed=True)
+        vp4.break_line_v(-820.0, -110.0, 110.0)
+        vp4.poly([(-620.0, -175.0), (-45.0, -175.0), (-45.0, 905.0), (-235.0, 905.0), (-290.0, 450.0), (-455.0, 175.0), (-455.0, -130.0)],
+                 layer="REBAR_MAIN", closed=False)
+        for ub, vb in [(-80, 850), (-205, 850), (-80, 580), (-250, 580), (-80, 280), (-390, 200)]:
+            vp4.circle((float(ub), float(vb)), 8.0, layer="REBAR_DOT", solid_fill=True)
+        vp4.dim_v(0.0, 0.0, 0.0, 950.0, 185.0, height_paper=1.18)
+        vp4.dim_h(-500.0, -220.0, 0.0, -220.0, -370.0, height_paper=1.18)
+        vp4.bar_callout((-290.0, 450.0), (-640.0, 560.0), "CB1", "16ø@150", "left", radius_paper=1.60)
+        vp4.title_below_paper(36.5, "M40 CRASH BARRIER & EDGE R/F", x_paper_override=241.0)
+
+        y_after = sh.draw_vector_bbs_schedule(297.0, 283.0, ctx.bbs_sh03, row_h_p=7.0)
+        notes_tb = [
+            f"ACTIVE REBAR TEMPLATES: {g_cfg.template_name} & {d_cfg.template_name}.",
+            f"CONCRETE M{ctx.fck_super} (M40 CRASH BARRIERS); TMT {ctx.rebar_grade} PER IS:1786 / IRC:112-2020.",
+            f"CLEAR COVER = {int(g_cfg.cover_mm)}mm IN GIRDERS; {int(d_cfg.cover_mm)}mm IN DECK SLAB.",
+            "PROVIDE T32 SPACER BARS @ 1000 C/C BETWEEN MULTI-LAYER BARS & T8 MESH (2L) AT 100T JACKS.",
+        ]
+        sh.draw_notes_and_legend_box(297.0, y_after - 3.2, 112.0, notes_tb, include_rebar_legend=True)
+        auto_deoverlap_sheet_texts(sh)
+        return sh
+
+    elif ctx.family == "steel_composite":
+        # ---------------------------------------------------------------------
+        # AUTHENTIC CONSULTANT COMPOSITE STEEL PLATE GIRDER (Matches Kapil Sir's 01 ASTRA GA + 02 SECTION1 DXFs!)
+        # Top: HALF-SPAN SYMMETRY STEEL PLATE GIRDER ELEVATION with Web Stiffeners, Bearing Stiffeners, Splice & Shear Studs!
+        # Bottom-Left: MULTI-GIRDER COMPOSITE CROSS-SECTION with K-Bracing, Haunches, Studs, Bearings & 100T Jacks!
+        # ---------------------------------------------------------------------
+        st = ctx.steel_spec_mm
+        L_half = 0.5 * L_g
+        D_g = ctx.super_depth_mm
+        ds_g = ctx.slab_thk_mm
+        tft, tfb, tw_s, bft, bfb = st["tft_mm"], st["tfb_mm"], st["tw_mm"], st["bft_mm"], st["bfb_mm"]
+        v_tfl = -ds_g - st["haunch_mm"]
+        s_v1 = choose_clean_scale(max((L_half + 2200.0) / 230.0, (D_g + 1800.0) / 68.0), min_scale=35.0, max_scale=125.0)
+        vp1 = ViewPort2D(sh, cx_paper=152.0, oy_paper=258.0, view_scale=s_v1)
+        ug0, ug1 = -0.5 * L_half, +0.5 * L_half
+
+        # RCC Deck Slab + Concrete Haunch + Real-Thickness Steel Top Flange, Web & Bottom Flange
+        vp1.rect(ug0, -ds_g, ug1, 0.0, layer="CONC_OUTLINE")
+        vp1.rect(ug0, v_tfl, ug1, -ds_g, layer="CONC_OUTLINE")
+        vp1.hatch_rect(ug0, v_tfl - max(24.0, tft), ug1, v_tfl, pattern="SOLID", layer="BEARING")
+        vp1.rect(ug0, -D_g + max(28.0, tfb), ug1, v_tfl - max(24.0, tft), layer="CONC_SECTION")
+        vp1.hatch_rect(ug0, -D_g, ug1, -D_g + max(28.0, tfb), pattern="SOLID", layer="BEARING")
+
+        # Double Bearing Stiffeners over Support + Regular Vertical Intermediate Web Stiffeners (@ ~1.8m panels)
+        u_brg = ug0 + 400.0
+        vp1.hatch_rect(u_brg - 225.0, -D_g - 150.0, u_brg + 225.0, -D_g, pattern="SOLID", layer="BEARING")
+        vp1.line((u_brg, -D_g - sh.p(5.2) / vp1.zoom), (u_brg, 180.0), layer="CENTERLINE")
+        vp1.text(u_brg, -D_g - sh.p(6.8) / vp1.zoom, "C/L BRG", height_paper=1.00, layer="CENTERLINE", align="CENTER")
+        for dx_bs in (-90.0, 0.0, +90.0):
+            vp1.line((u_brg + dx_bs, -D_g + tfb), (u_brg + dx_bs, v_tfl - tft), layer="BAR_MARK")
+        n_panels = max(4, min(10, int(round(L_half / 1800.0))))
+        p_step = (L_half - 450.0) / float(n_panels)
+        for ip in range(1, n_panels + 1):
+            u_st = u_brg + ip * p_step
+            if u_st < ug1 - 120.0:
+                vp1.line((u_st - 16.0, -D_g + tfb), (u_st - 16.0, v_tfl - tft), layer="SECTION_MARK")
+                vp1.line((u_st + 16.0, -D_g + tfb), (u_st + 16.0, v_tfl - tft), layer="SECTION_MARK")
+
+        # Bolted HSFG Field Splice Zone near Quarter-Span (0.50 * L_half)
+        u_spl = ug0 + 0.52 * L_half
+        vp1.rect(u_spl - 280.0, -D_g + tfb + 80.0, u_spl + 280.0, v_tfl - tft - 80.0, layer="PEDESTAL")
+        for bx_s in (-180.0, -60.0, +60.0, +180.0):
+            for k_by in range(4):
+                vy_b = (-D_g + tfb + 200.0) + k_by * max(140.0, (v_tfl - tft - (-D_g + tfb) - 400.0) / 3.0)
+                vp1.circle((u_spl + bx_s, vy_b), 22.0, layer="BAR_MARK", solid_fill=True)
+
+        # Ø22 Headed Shear Connector Studs along Top Flange + Deck Slab Longitudinal Steel
+        for k_st in range(25):
+            us = ug0 + 180.0 + k_st * (L_half - 240.0) / 24.0
+            vp1.line((us, v_tfl), (us, v_tfl + 150.0), layer="BAR_MARK")
+        vp1.line((ug0 + 60.0, -55.0), (ug1, -55.0), layer="REBAR_TOP_DASH")
+        vp1.line((ug0 + 60.0, -ds_g + 50.0), (ug1, -ds_g + 50.0), layer="REBAR_MAIN")
+
+        # C/L SYMMETRY on right edge + Callouts + Dims
+        vp1.line((ug1, -D_g - sh.p(5.0) / vp1.zoom), (ug1, sh.p(9.5) / vp1.zoom), layer="CENTERLINE")
+        vp1.text(ug1, sh.p(10.8) / vp1.zoom, "C/L SYMMETRY (MID-SPAN)", height_paper=1.02, layer="CENTERLINE", align="CENTER")
+        vp1.dim_h(ug0, 0.0, ug1, 0.0, sh.p(7.5) / vp1.zoom, text_override=f"HALF SPAN = {int(round(L_half))} (IS:2062 {ctx.steel_grade})", height_paper=1.20)
+        vp1.dim_v(ug0, -D_g, ug0, 0.0, ug0 - sh.p(5.2) / vp1.zoom, height_paper=1.20)
+        vp1.bar_callout((ug0 + 0.25 * L_half, v_tfl + 120.0), (ug0 + 0.25 * L_half, sh.p(4.0) / vp1.zoom), "SC1", "DIA 22 STUDS @150/225", "right", radius_paper=1.55)
+        vp1.leader_note((u_spl, -0.5 * D_g), (u_spl + 750.0, -D_g - sh.p(6.0) / vp1.zoom), ["HSFG M24 BOLTED FIELD SPLICE"], side="right", height_paper=1.05)
+        vp1.leader_note((u_brg + 2.0 * p_step, -0.5 * D_g), (u_brg + 1.6 * p_step, -D_g - sh.p(6.0) / vp1.zoom), [f"VERT. WEB STIFFENERS @{int(round(p_step))}"], side="left", height_paper=1.02)
+        vp1.title_below_paper(184.0, "HALF-SPAN STEEL PLATE GIRDER ELEVATION (STIFFENERS, SPLICE & STUDS)", x_paper_override=152.0)
+
+        # ---- BOTTOM-LEFT ([14..186] x [34..174]): MULTI-GIRDER COMPOSITE CROSS-SECTION WITH K-BRACING & JACKS ----
+        g_sp = max(2000.0, min(3200.0, float(ctx.girder_spacing_mm or 2500.0)))
+        s_cs = choose_clean_scale(max((g_sp + 2000.0) / 145.0, (D_g + 1300.0) / 88.0), min_scale=30.0, max_scale=60.0)
+        vp2 = ViewPort2D(sh, cx_paper=98.0, oy_paper=148.0, view_scale=s_cs)
+        u_gL, u_gR = -0.5 * g_sp, +0.5 * g_sp
+        u_d0, u_d1 = u_gL - 820.0, u_gR + 820.0
+        # RCC Deck Slab + Top/Bot Rebar + Haunches + 2 Adjacent Steel Plate I-Girders + Ø22 Studs + K-Bracing + Bearings/Jacks!
+        vp2.rect(u_d0, -ds_g, u_d1, 0.0, layer="CONC_SECTION")
+        vp2.line((u_d0 + 40.0, -45.0), (u_d1 - 40.0, -45.0), layer="REBAR_TOP_DASH")
+        vp2.line((u_d0 + 40.0, -ds_g + 45.0), (u_d1 - 40.0, -ds_g + 45.0), layer="REBAR_MAIN")
+        for ug_i in (u_gL, u_gR):
+            vp2.poly([(ug_i - 0.5 * bft - 60.0, -ds_g), (ug_i + 0.5 * bft + 60.0, -ds_g),
+                      (ug_i + 0.5 * bft, v_tfl), (ug_i - 0.5 * bft, v_tfl)], layer="CONC_OUTLINE", closed=True)
+            vp2.hatch_rect(ug_i - 0.5 * bft, v_tfl - max(24.0, tft), ug_i + 0.5 * bft, v_tfl, pattern="SOLID", layer="BEARING")
+            vp2.hatch_rect(ug_i - 0.5 * max(18.0, tw_s), -D_g + max(28.0, tfb), ug_i + 0.5 * max(18.0, tw_s), v_tfl - max(24.0, tft), pattern="SOLID", layer="BEARING")
+            vp2.hatch_rect(ug_i - 0.5 * bfb, -D_g, ug_i + 0.5 * bfb, -D_g + max(28.0, tfb), pattern="SOLID", layer="BEARING")
+            # Pair of Ø22 Headed Studs
+            for sx_o in (-85.0, +85.0):
+                vp2.rect(ug_i + sx_o - 11.0, v_tfl, ug_i + sx_o + 11.0, v_tfl + 150.0, layer="BAR_MARK")
+                vp2.rect(ug_i + sx_o - 20.0, v_tfl + 150.0, ug_i + sx_o + 20.0, v_tfl + 162.0, layer="BAR_MARK")
+            # Bearing Pedestal & C/L Girder
+            vp2.hatch_rect(ug_i - 220.0, -D_g - 150.0, ug_i + 220.0, -D_g, pattern="SOLID", layer="PEDESTAL")
+            vp2.line((ug_i, -D_g - 320.0), (ug_i, 220.0), layer="CENTERLINE")
+        # K-Bracing Cross-Frame (Double-Line Angle Struts + Bottom Tie + Gusset Plates — Matches 02 ASTRA SECTION1.dxf!)
+        v_kb_top = v_tfl - 140.0
+        v_kb_bot = -D_g + 160.0
+        for dy_k in (-22.0, +22.0):
+            vp2.line((u_gL + 20.0, v_kb_top + dy_k), (0.0, v_kb_bot + dy_k), layer="SECTION_MARK")
+            vp2.line((u_gR - 20.0, v_kb_top + dy_k), (0.0, v_kb_bot + dy_k), layer="SECTION_MARK")
+            vp2.line((u_gL + 20.0, v_kb_bot + dy_k), (u_gR - 20.0, v_kb_bot + dy_k), layer="SECTION_MARK")
+        vp2.rect(-140.0, v_kb_bot - 65.0, 140.0, v_kb_bot + 105.0, layer="PEDESTAL")
+        # 100T Jacking Points beside bearings
+        vp2.text(0.0, v_kb_bot - 140.0, "K-BRACING CROSS FRAME (ISA 100x100x10)", height_paper=1.00, layer="SECTION_MARK", align="CENTER")
+        vp2.text(u_gL + 420.0, -D_g - 190.0, "C JACK (100T)", height_paper=0.95, layer="BAR_MARK", align="LEFT")
+        vp2.dim_h(u_gL, -D_g, u_gR, -D_g, -D_g - 380.0, height_paper=1.18)
+        vp2.dim_v(u_d1, -D_g, u_d1, 0.0, u_d1 + 260.0, height_paper=1.18)
+        vp2.dim_v(u_d0, -ds_g, u_d0, 0.0, u_d0 - 240.0, height_paper=1.08)
+        vp2.title_below_paper(36.5, "COMPOSITE MULTI-GIRDER SECTION, K-BRACING & JACKS", x_paper_override=98.0)
+
+        # Bottom-Right-of-Main ([192..291]): Split Deck Plan + M40 Crash Barrier
+        vp3 = ViewPort2D(sh, cx_paper=241.0, oy_paper=142.0, view_scale=choose_clean_scale(ctx.deck_w_mm / 44.0, min_scale=75.0, max_scale=250.0))
+        lp_vis = min(ctx.spans_mm[0], ctx.deck_w_mm * 1.45)
+        hp_vis = 0.5 * ctx.deck_w_mm
+        vp3.rect(-0.5 * lp_vis, -hp_vis, 0.5 * lp_vis, hp_vis, layer="CONC_OUTLINE")
+        vp3.line((0.0, -hp_vis - 300.0), (0.0, hp_vis + 300.0), layer="CENTERLINE")
+        for yg_p in (ctx.girder_y_mm or [-2400.0, 0.0, 2400.0]):
+            if abs(yg_p) < hp_vis - 100.0:
+                vp3.line((-0.5 * lp_vis, yg_p), (0.5 * lp_vis, yg_p), layer="CENTERLINE")
+        for k_m in range(5):
+            um_l = -0.44 * lp_vis + k_m * (0.09 * lp_vis)
+            um_r = 0.08 * lp_vis + k_m * (0.09 * lp_vis)
+            vp3.line((um_l, -hp_vis + 80.0), (um_l, hp_vis - 80.0), layer="REBAR_TOP_DASH")
+            vp3.line((um_r, -hp_vis + 80.0), (um_r, hp_vis - 80.0), layer="REBAR_MAIN")
+        vp3.dim_v(0.5 * lp_vis, -hp_vis, 0.5 * lp_vis, hp_vis, 0.5 * lp_vis + sh.p(4.4) / vp3.zoom, height_paper=1.15)
+        vp3.bar_callout((-0.26 * lp_vis, 0.35 * hp_vis), (-0.28 * lp_vis, hp_vis + sh.p(3.5) / vp3.zoom), "D1", f"{d_cfg.main_dia_mm}ø@{int(d_cfg.main_spacing_mm)} TOP", "left", radius_paper=1.45)
+        vp3.bar_callout((0.26 * lp_vis, 0.35 * hp_vis), (0.28 * lp_vis, hp_vis + sh.p(3.5) / vp3.zoom), "D2", f"{d_cfg.sec_dia_mm}ø@{int(d_cfg.sec_spacing_mm)} BOT", "right", radius_paper=1.45)
+        vp3.title_below_paper(104.0, "HALF TOP (DASH) / HALF BOT (SOLID) DECK PLAN", x_paper_override=241.0)
+
+        vp4 = ViewPort2D(sh, cx_paper=246.0, oy_paper=58.0, view_scale=25.0)
+        vp4.poly([(-820.0, 0.0), (-500.0, 0.0), (-500.0, 185.0), (-330.0, 460.0), (-270.0, 950.0),
+                  (0.0, 950.0), (0.0, -220.0), (-820.0, -220.0)], layer="CONC_SECTION", closed=True)
+        vp4.break_line_v(-820.0, -110.0, 110.0)
+        vp4.poly([(-620.0, -175.0), (-45.0, -175.0), (-45.0, 905.0), (-235.0, 905.0), (-290.0, 450.0), (-455.0, 175.0), (-455.0, -130.0)],
+                 layer="REBAR_MAIN", closed=False)
+        for ub, vb in [(-80, 850), (-205, 850), (-80, 580), (-250, 580), (-80, 280), (-390, 200)]:
+            vp4.circle((float(ub), float(vb)), 8.0, layer="REBAR_DOT", solid_fill=True)
+        vp4.dim_v(0.0, 0.0, 0.0, 950.0, 185.0, height_paper=1.18)
+        vp4.dim_h(-500.0, -220.0, 0.0, -220.0, -370.0, height_paper=1.18)
+        vp4.bar_callout((-290.0, 450.0), (-640.0, 560.0), "CB1", "16ø@150", "left", radius_paper=1.60)
+        vp4.title_below_paper(36.5, "M40 CRASH BARRIER & EDGE R/F", x_paper_override=241.0)
+
+        y_after = sh.draw_vector_bbs_schedule(297.0, 283.0, ctx.bbs_sh03, row_h_p=7.0)
+        notes_sc = [
+            f"STRUCTURAL STEEL: IS:2062 {ctx.steel_grade} PLATES — TOP FLG {int(bft)}x{int(tft)}, WEB {int(st['hw_mm'])}x{int(tw_s)}, BOT FLG {int(bfb)}x{int(tfb)}mm.",
+            "SHEAR CONNECTORS: DIA 22x150mm HEADED NELSON STUDS (IS:11384 / IRC:22), 2-3 ROWS @ 150 END / 225 MID.",
+            "ALL FIELD SPLICES WITH M24 10.9 HSFG BOLTS; VERTICAL STIFFENERS WELDED BOTH SIDES OF WEB.",
+            f"DECK SLAB M{ctx.fck_super} & M40 CRASH BARRIER; TMT {ctx.rebar_grade}, CLEAR COVER {int(d_cfg.cover_mm)}mm.",
+        ]
+        sh.draw_notes_and_legend_box(297.0, y_after - 3.2, 112.0, notes_sc, include_rebar_legend=True)
+        auto_deoverlap_sheet_texts(sh)
+        return sh
+
+    else:
+        s_v1 = choose_clean_scale(max((L_g + 2400.0) / 245.0, (ctx.super_depth_mm + 2400.0) / 68.0), min_scale=40.0, max_scale=250.0)
+        vp1 = ViewPort2D(sh, cx_paper=152.0, oy_paper=258.0, view_scale=s_v1)
+        ug0, ug1 = -0.5 * L_g, +0.5 * L_g
+        vp1.rect(ug0, -ctx.slab_thk_mm, ug1, 0.0, layer="CONC_OUTLINE")
+        if ctx.family != "rcc_slab":
+            vp1.rect(ug0, -ctx.super_depth_mm, ug1, -ctx.slab_thk_mm, layer="CONC_OUTLINE")
+        for ub in (ug0 + 400.0, ug1 - 400.0):
+            vp1.hatch_rect(ub - 225.0, -ctx.super_depth_mm - 150.0, ub + 225.0, -ctx.super_depth_mm, pattern="SOLID", layer="BEARING")
+
+        if ctx.family in ("psc_box", "psc_igirder"):
+            # Parabolic Post-Tensioning Cable Profile (C1, C2) + End Bursting Spirals + Shear Stirrups!
+            for idx_c, (v_anc, v_mid_c) in enumerate([
+                (-0.42 * ctx.super_depth_mm, -ctx.super_depth_mm + 165.0),
+                (-0.62 * ctx.super_depth_mm, -ctx.super_depth_mm + 260.0),
+            ]):
+                pts_pt = []
+                for k_pt in range(25):
+                    xi = -1.0 + 2.0 * k_pt / 24.0
+                    u_p = xi * (0.5 * L_g - 80.0)
+                    v_p = v_mid_c + (v_anc - v_mid_c) * (xi ** 2)
+                    pts_pt.append((u_p, v_p))
+                vp1.poly(pts_pt, layer="REBAR_MAIN" if idx_c == 0 else "REBAR_SEC", closed=False)
+            # Untensioned Bottom Bar G1 & Stirrups GS1/GS2
+            vp1.line((ug0 + 60.0, -ctx.super_depth_mm + 65.0), (ug1 - 60.0, -ctx.super_depth_mm + 65.0), layer="REBAR_TOP_DASH")
+            vp1.bar_callout((0.0, -ctx.super_depth_mm + 165.0), (0.0, -ctx.super_depth_mm - sh.p(6.5) / vp1.zoom), "C1", "19T15.2 PT CABLES", "right")
+        elif ctx.family == "steel_composite":
+            # Composite Steel Girder + Ø22 Shear Connector Studs along Top Flange + Deck Long. Rebar!
+            n_stud_vis = 36
+            for k_st in range(n_stud_vis + 1):
+                us = ug0 + 180.0 + k_st * (L_g - 360.0) / n_stud_vis
+                vp1.line((us, -ctx.slab_thk_mm), (us, -ctx.slab_thk_mm + 135.0), layer="BAR_MARK")
+            vp1.line((ug0 + 60.0, -65.0), (ug1 - 60.0, -65.0), layer="REBAR_TOP_DASH")
+            vp1.line((ug0 + 60.0, -ctx.slab_thk_mm + 55.0), (ug1 - 60.0, -ctx.slab_thk_mm + 55.0), layer="REBAR_MAIN")
+            vp1.bar_callout((0.20 * L_g, -ctx.slab_thk_mm + 110.0), (0.24 * L_g, sh.p(11.0) / vp1.zoom), "SC1", "ø22 STUDS @ 150/225", "right", radius_paper=1.85)
+        else:
+            # RCC T-Beam / Solid Slab: G1 Thru + G2 Curtailed/Cranked @ exact `g_cfg.cut_ratio` + G3 Top + 3-Zone Stirrups GS1/GS2!
+            vb1 = -ctx.super_depth_mm + 65.0
+            vb2 = vb1 + 75.0
+            vp1.poly([(ug0 + 60.0, vb1 + 380.0), (ug0 + 60.0, vb1), (ug1 - 60.0, vb1), (ug1 - 60.0, vb1 + 380.0)], layer="REBAR_MAIN")
+            cut_r = max(0.10, min(0.32, float(g_cfg.cut_ratio or 0.20)))
+            cut_len = cut_r * L_g
+            uc = max(0.18 * L_g, 0.5 * L_g - cut_len)
+            vp1.poly([(-uc - 650.0, -140.0), (-uc, vb2), (uc, vb2), (uc + 650.0, -140.0)], layer="REBAR_SEC")
+            vp1.line((ug0 + 60.0, -65.0), (ug1 - 60.0, -65.0), layer="REBAR_TOP_DASH")
+            vp1.bar_callout((-0.24 * L_g, vb1), (-0.28 * L_g, -ctx.super_depth_mm - sh.p(6.8) / vp1.zoom),
+                            "G1", f"{g_cfg.main_count}-{g_cfg.main_dia_mm}ø THRU", "left", radius_paper=1.60)
+            vp1.bar_callout((0.12 * L_g, vb2), (0.16 * L_g, -ctx.super_depth_mm - sh.p(6.8) / vp1.zoom),
+                            "G2", f"{g_cfg.sec_count}-{g_cfg.sec_dia_mm}ø CURT.", "right", radius_paper=1.60)
+            # Explicit Curtailment Cut-Off Dimension on right end (terminates cleanly at C/L bearing)!
+            vp1.dim_h(uc, -ctx.super_depth_mm, ug1 - 400.0, -ctx.super_depth_mm, -ctx.super_depth_mm - sh.p(3.8) / vp1.zoom,
+                      text_override=f"CUT={int(round(cut_len))} ({int(round(cut_r*100))}%L)", height_paper=1.12)
+
+        # True Variable 3-Zone Stirrup Spacing Visuals + Explicit 3-Zone Top Bracket Chain + C/L Bearing Markers
+        for ub in (ug0 + 400.0, ug1 - 400.0):
+            vp1.line((ub, -ctx.super_depth_mm - sh.p(5.2) / vp1.zoom), (ub, 180.0), layer="CENTERLINE")
+        vp1.text(ug0 + 400.0, -ctx.super_depth_mm - sh.p(6.8) / vp1.zoom, "C/L BRG", height_paper=1.02, layer="CENTERLINE", align="CENTER")
+        vp1.text(ug1 - 400.0, -ctx.super_depth_mm - sh.p(6.8) / vp1.zoom, "C/L BRG", height_paper=1.02, layer="CENTERLINE", align="CENTER")
+
+        if ctx.family != "steel_composite":
+            u_z1 = ug0 + 0.25 * L_g
+            u_z2 = ug1 - 0.25 * L_g
+            # Dense end-zone stirrups (left & right 0.25L) + wider mid-span stirrups (0.50L)
+            for kz in range(9):
+                us_l = ug0 + 180.0 + kz * (u_z1 - ug0 - 220.0) / 8.0
+                us_r = u_z2 + 40.0 + kz * (ug1 - u_z2 - 220.0) / 8.0
+                vp1.line((us_l, -ctx.super_depth_mm + 65.0), (us_l, -60.0), layer="REBAR_STIRRUP")
+                vp1.line((us_r, -ctx.super_depth_mm + 65.0), (us_r, -60.0), layer="REBAR_STIRRUP")
+            for km in range(1, 10):
+                us_m = u_z1 + km * (u_z2 - u_z1) / 10.0
+                vp1.line((us_m, -ctx.super_depth_mm + 65.0), (us_m, -60.0), layer="REBAR_STIRRUP")
+            vp1.dim_h(ug0, 0.0, u_z1, 0.0, sh.p(4.4) / vp1.zoom,
+                      text_override=f"0.25L (GS1 @{int(g_cfg.stirrup_spc_end_mm)})", height_paper=1.12)
+            vp1.dim_h(u_z1, 0.0, u_z2, 0.0, sh.p(4.4) / vp1.zoom,
+                      text_override=f"0.50L (GS2 @{int(g_cfg.stirrup_spc_mid_mm)})", height_paper=1.12)
+            vp1.dim_h(u_z2, 0.0, ug1, 0.0, sh.p(4.4) / vp1.zoom,
+                      text_override=f"0.25L (GS1 @{int(g_cfg.stirrup_spc_end_mm)})", height_paper=1.12)
+            vp1.dim_h(ug0, 0.0, ug1, 0.0, sh.p(9.2) / vp1.zoom, height_paper=1.35)
+            vp1.bar_callout((ug0 + 0.12 * L_g, -0.5 * ctx.super_depth_mm), (ug0 - sh.p(3.0) / vp1.zoom, -0.5 * ctx.super_depth_mm),
+                            "GS1", f"{g_cfg.stirrup_legs}L-{g_cfg.stirrup_dia_mm}ø@{int(g_cfg.stirrup_spc_end_mm)}", "left", radius_paper=1.55)
+        else:
+            vp1.dim_h(ug0, 0.0, ug1, 0.0, sh.p(5.5) / vp1.zoom, height_paper=1.35)
+        vp1.dim_v(ug1, -ctx.super_depth_mm, ug1, 0.0, ug1 + sh.p(4.8) / vp1.zoom, height_paper=1.25)
+        sh03_v1_title = (
+            "COMPOSITE STEEL GIRDER, DIA 22 SHEAR STUDS & RCC DECK R/F"
+            if ctx.family == "steel_composite" else
+            "PSC BOX GIRDER LONGITUDINAL PT CABLES & WEB CAGE"
+            if ctx.family == "psc_box" else
+            "PSC I-GIRDER LONGITUDINAL PT CABLES & ZONED SHEAR CAGE"
+            if ctx.family == "psc_igirder" else
+            "RCC SOLID SLAB LONGITUDINAL & CRANKED MAT DETAILING"
+            if ctx.family == "rcc_slab" else
+            f"LONGITUDINAL SUPERSTRUCTURE DETAILING ({g_cfg.template_name[:34].upper()})"
+        )
+        vp1.title_below_paper(184.0, sh03_v1_title, x_paper_override=152.0)
+
+    # ---- VIEW 2 (Bottom-Left [14..146] x [34..172] mm): ZOOMED MEMBER REBAR CROSS-SECTION ----
+    d_sec = min(1950.0, ctx.super_depth_mm)
+    s_v2 = choose_clean_scale(max(1900.0 / 92.0, (d_sec + 600.0) / 92.0), min_scale=20.0, max_scale=50.0)
+    vp2 = ViewPort2D(sh, cx_paper=80.0, oy_paper=152.0, view_scale=s_v2)
+    if ctx.family == "psc_box":
+        ts_b = ctx.psc_box_mm["top_slab_mm"]
+        tb_b = ctx.psc_box_mm["bot_slab_mm"]
+        vp2.poly([(-900.0, 0.0), (850.0, 0.0), (850.0, -ts_b), (240.0, -ts_b), (-80.0, -d_sec + tb_b),
+                  (800.0, -d_sec + tb_b), (800.0, -d_sec), (-500.0, -d_sec), (-180.0, -ts_b), (-900.0, -ts_b)],
+                 layer="CONC_SECTION", closed=True)
+        vp2.poly([(-130.0, -ts_b - 40.0), (190.0, -ts_b - 40.0), (-120.0, -d_sec + 55.0), (-440.0, -d_sec + 55.0)],
+                 layer="REBAR_STIRRUP", closed=True)
+        for vd in (-0.42 * d_sec, -0.68 * d_sec):
+            vp2.circle((-95.0, vd), 45.0, layer="BAR_MARK")
+            vp2.circle((-95.0, vd), 24.0, layer="REBAR_DOT", solid_fill=True)
+        vp2.line((-860.0, -50.0), (810.0, -50.0), layer="REBAR_TOP_DASH")
+        vp2.line((-860.0, -ts_b + 50.0), (810.0, -ts_b + 50.0), layer="REBAR_MAIN")
+        vp2.line((-450.0, -d_sec + 55.0), (760.0, -d_sec + 55.0), layer="REBAR_MAIN")
+        vp2.dim_v(850.0, -d_sec, 850.0, 0.0, 1020.0, height_paper=1.32)
+        vp2.title_below_paper(36.5, "PSC BOX INCLINED WEB & PT DUCT R/F", x_paper_override=80.0)
+    elif ctx.family == "steel_composite":
+        st = ctx.steel_spec_mm
+        tft, tfb, tw_s, bft, bfb = st["tft_mm"], st["tfb_mm"], st["tw_mm"], st["bft_mm"], st["bfb_mm"]
+        v_tfl = -ctx.slab_thk_mm - st["haunch_mm"]
+        vp2.rect(-750.0, -ctx.slab_thk_mm, 750.0, 0.0, layer="CONC_SECTION")
+        vp2.poly([(-0.5 * bft - 60.0, -ctx.slab_thk_mm), (0.5 * bft + 60.0, -ctx.slab_thk_mm),
+                  (0.5 * bft, v_tfl), (-0.5 * bft, v_tfl)], layer="CONC_OUTLINE", closed=True)
+        vp2.hatch_rect(-0.5 * bft, v_tfl - tft, 0.5 * bft, v_tfl, pattern="SOLID", layer="BEARING")
+        vp2.hatch_rect(-0.5 * tw_s, -d_sec + tfb, 0.5 * tw_s, v_tfl - tft, pattern="SOLID", layer="BEARING")
+        vp2.hatch_rect(-0.5 * bfb, -d_sec, 0.5 * bfb, -d_sec + tfb, pattern="SOLID", layer="BEARING")
+        for sx in (-95.0, 95.0):
+            vp2.rect(sx - 11.0, v_tfl, sx + 11.0, v_tfl + 150.0, layer="BAR_MARK")
+            vp2.rect(sx - 20.0, v_tfl + 150.0, sx + 20.0, v_tfl + 162.0, layer="BAR_MARK")
+        vp2.line((-710.0, -50.0), (710.0, -50.0), layer="REBAR_TOP_DASH")
+        vp2.line((-710.0, -ctx.slab_thk_mm + 50.0), (710.0, -ctx.slab_thk_mm + 50.0), layer="REBAR_MAIN")
+        vp2.dim_h(-0.5 * bfb, -d_sec, 0.5 * bfb, -d_sec, -d_sec - 220.0, height_paper=1.32)
+        vp2.dim_v(750.0, -d_sec, 750.0, 0.0, 920.0, height_paper=1.32)
+        vp2.title_below_paper(36.5, "COMPOSITE GIRDER, ø22 STUDS & DECK R/F", x_paper_override=80.0)
+    else:
+        hw_b = 0.5 * ctx.bulb_w_mm
+        hw_w = 0.5 * ctx.web_thk_mm
+        vp2.poly([(-650.0, 0.0), (650.0, 0.0), (650.0, -ctx.slab_thk_mm), (hw_w, -ctx.slab_thk_mm - 100.0),
+                  (hw_w, -d_sec + 260.0), (hw_b, -d_sec + 180.0), (hw_b, -d_sec), (-hw_b, -d_sec),
+                  (-hw_b, -d_sec + 180.0), (-hw_w, -d_sec + 260.0), (-hw_w, -ctx.slab_thk_mm - 100.0), (-650.0, -ctx.slab_thk_mm)],
+                 layer="CONC_SECTION", closed=True)
+        vp2.rect(-hw_w + 48.0, -d_sec + 52.0, hw_w - 48.0, -55.0, layer="REBAR_STIRRUP")
+        vp2.line((hw_w - 48.0, -55.0), (hw_w - 105.0, -112.0), layer="REBAR_STIRRUP")
+        vp2.rect(-hw_b + 52.0, -d_sec + 52.0, hw_b - 52.0, -d_sec + 220.0, layer="REBAR_STIRRUP")
+        # Exact bar count dots matching g_cfg.main_count distributed symmetrically across bulb rows!
+        rem_bars = max(4, int(g_cfg.main_count))
+        n_rows_use = 3 if rem_bars > 10 else 2
+        row_counts: list[int] = []
+        base_r = rem_bars // n_rows_use
+        extra_r = rem_bars % n_rows_use
+        for r_l in range(n_rows_use):
+            row_counts.append(min(6, base_r + (1 if r_l < extra_r else 0)))
+        row_step = min(64.0, (160.0) / max(1, n_rows_use - 1))
+        for r_l, cnt_r in enumerate(row_counts):
+            vy = -d_sec + 68.0 + r_l * row_step
+            for k_b in range(cnt_r):
+                ux = 0.0 if cnt_r == 1 else ((-hw_b + 74.0) + k_b * (2.0 * (hw_b - 74.0)) / (cnt_r - 1))
+                vp2.circle((ux, vy), 0.45 * g_cfg.main_dia_mm, layer="REBAR_DOT", solid_fill=True)
+            if r_l == 0:
+                vp2.line((-hw_b + 62.0, vy + 0.5 * row_step), (hw_b - 62.0, vy + 0.5 * row_step), layer="BAR_MARK")
+        vp2.line((-620.0, -50.0), (620.0, -50.0), layer="REBAR_TOP_DASH")
+        vp2.line((-620.0, -ctx.slab_thk_mm + 50.0), (620.0, -ctx.slab_thk_mm + 50.0), layer="REBAR_MAIN")
+        # Full Consultant Dimensions (Left 2-tier vertical dims + Bottom bulb/web width) + Right/Left Clear Bar Bubbles!
+        vp2.dim_h(-hw_b, -d_sec, hw_b, -d_sec, -d_sec - 240.0, height_paper=1.30)
+        vp2.dim_h(-hw_w, -0.52 * d_sec, hw_w, -0.52 * d_sec, -0.52 * d_sec, height_paper=1.18)
+        vp2.dim_v(-650.0, -ctx.slab_thk_mm, -650.0, 0.0, -780.0, height_paper=1.18)
+        vp2.dim_v(-650.0, -d_sec, -650.0, 0.0, -1080.0, height_paper=1.28)
+        vp2.bar_callout((-500.0, -50.0), (-640.0, sh.p(4.5) / vp2.zoom), "D1", f"{d_cfg.main_dia_mm}ø@{int(d_cfg.main_spacing_mm)}", "left", radius_paper=1.50)
+        vp2.bar_callout((hw_w - 48.0, -0.45 * d_sec), (720.0, -0.45 * d_sec), "GS1", f"{g_cfg.stirrup_legs}L-{g_cfg.stirrup_dia_mm}ø", "right", radius_paper=1.50)
+        vp2.bar_callout((-hw_b + 74.0, -d_sec + 70.0), (-680.0, -d_sec + 70.0), "G1", f"{g_cfg.main_count}-{g_cfg.main_dia_mm}ø", "left", radius_paper=1.50)
+        vp2.bar_callout((hw_b - 74.0, -d_sec + 145.0), (720.0, -d_sec + 145.0), "G2", f"{g_cfg.sec_count}-{g_cfg.sec_dia_mm}ø", "right", radius_paper=1.50)
+        vp2.title_below_paper(36.5, "MIDSPAN REBAR SECTION & 32ø SPACER", x_paper_override=80.0)
+
+    # ---- VIEW 3 (Bottom-Middle [150..290] x [98..172] mm): SPLIT HALF-TOP / HALF-BOTTOM DECK SLAB PLAN ----
+    vp3 = ViewPort2D(sh, cx_paper=220.0, oy_paper=142.0, view_scale=choose_clean_scale(ctx.deck_w_mm / 42.0, min_scale=75.0, max_scale=250.0))
+    lp_vis = min(ctx.spans_mm[0], ctx.deck_w_mm * 1.35)
+    hp_vis = 0.5 * ctx.deck_w_mm
+    vp3.rect(-0.5 * lp_vis, -hp_vis, 0.5 * lp_vis, hp_vis, layer="CONC_OUTLINE")
+    vp3.line((0.0, -hp_vis - 300.0), (0.0, hp_vis + 300.0), layer="CENTERLINE")
+    for k_m in range(5):
+        um_l = -0.44 * lp_vis + k_m * (0.09 * lp_vis)
+        um_r = 0.08 * lp_vis + k_m * (0.09 * lp_vis)
+        vp3.line((um_l, -hp_vis + 80.0), (um_l, hp_vis - 80.0), layer="REBAR_TOP_DASH")
+        vp3.line((um_r, -hp_vis + 80.0), (um_r, hp_vis - 80.0), layer="REBAR_MAIN")
+    # Longitudinal distribution bars D3
+    for y_d3 in (-0.55 * hp_vis, 0.0, 0.55 * hp_vis):
+        vp3.line((-0.46 * lp_vis, y_d3), (0.46 * lp_vis, y_d3), layer="REBAR_SEC")
+    vp3.dim_v(0.5 * lp_vis, -hp_vis, 0.5 * lp_vis, hp_vis, 0.5 * lp_vis + sh.p(4.4) / vp3.zoom, height_paper=1.22)
+    vp3.bar_callout((-0.26 * lp_vis, 0.3 * hp_vis), (-0.28 * lp_vis, hp_vis + sh.p(3.5) / vp3.zoom),
+                    "D1", f"{d_cfg.main_dia_mm}ø@{int(d_cfg.main_spacing_mm)} TOP", "left", radius_paper=1.55)
+    vp3.bar_callout((0.26 * lp_vis, 0.3 * hp_vis), (0.28 * lp_vis, hp_vis + sh.p(3.5) / vp3.zoom),
+                    "D2", f"{d_cfg.sec_dia_mm}ø@{int(d_cfg.sec_spacing_mm)} BOT", "right", radius_paper=1.55)
+    vp3.bar_callout((0.0, -0.55 * hp_vis), (0.0, -hp_vis - sh.p(3.2) / vp3.zoom),
+                    "D3", "12ø@150 DIST.", "right", radius_paper=1.45)
+    vp3.title_below_paper(104.0, "SPLIT TOP (DASHED) / BOT (SOLID) DECK PLAN", x_paper_override=220.0)
+
+    # ---- VIEW 4 (Bottom-Middle Lower [150..290] x [34..96] mm): M40 CRASH BARRIER R/F DETAIL (1:25) ----
+    vp4 = ViewPort2D(sh, cx_paper=228.0, oy_paper=58.0, view_scale=25.0)
+    vp4.poly([(-850.0, 0.0), (-500.0, 0.0), (-500.0, 185.0), (-330.0, 460.0), (-270.0, 950.0),
+              (0.0, 950.0), (0.0, -220.0), (-850.0, -220.0)], layer="CONC_SECTION", closed=True)
+    vp4.break_line_v(-850.0, -110.0, 110.0)
+    vp4.poly([(-640.0, -175.0), (-45.0, -175.0), (-45.0, 905.0), (-235.0, 905.0), (-290.0, 450.0), (-455.0, 175.0), (-455.0, -130.0)],
+             layer="REBAR_MAIN", closed=False)
+    for ub, vb in [(-80, 850), (-205, 850), (-80, 580), (-250, 580), (-80, 280), (-390, 200)]:
+        vp4.circle((float(ub), float(vb)), 8.0, layer="REBAR_DOT", solid_fill=True)
+    vp4.dim_v(0.0, 0.0, 0.0, 950.0, 185.0, height_paper=1.22)
+    vp4.dim_h(-500.0, -220.0, 0.0, -220.0, -370.0, height_paper=1.22)
+    vp4.bar_callout((-290.0, 450.0), (-680.0, 560.0), "CB1", "16ø@150", "left", radius_paper=1.80)
+    vp4.title_below_paper(36.5, "M40 CRASH BARRIER & EDGE R/F", x_paper_override=220.0)
+
+    # ---- RIGHT COLUMN [297 .. 409 mm]: VECTOR IS:2502 BBS + LEGEND + NOTES ----
+    y_after = sh.draw_vector_bbs_schedule(297.0, 283.0, ctx.bbs_sh03, row_h_p=7.0)
+    opt_note_sh03 = (
+        f"MIDAS NX AUTO-OPT: BASE {g_cfg.base_template_id or g_cfg.template_id} (WORST D/C={g_cfg.worst_segment_dc:.2f}, PASS)."
+        if g_cfg.is_auto_optimized
+        else f"ACTIVE REBAR TEMPLATES: {g_cfg.template_name} & {d_cfg.template_name}."
+    )
+    notes_sh03 = [
+        opt_note_sh03,
+        f"CONCRETE M{ctx.fck_super} (M40 CRASH BARRIERS); TMT {ctx.rebar_grade} PER IS:1786 / IRC:112-2020.",
+        f"CLEAR COVER = {int(g_cfg.cover_mm)}mm IN GIRDERS/BOX WEBS; {int(d_cfg.cover_mm)}mm IN DECK SLAB.",
+        "PROVIDE 32ø SPACER BARS @ 1000 C/C BETWEEN MULTI-LAYER GIRDERS & STAGGER 52d LAPS.",
+    ]
+    sh.draw_notes_and_legend_box(297.0, y_after - 3.2, 112.0, notes_sh03, include_rebar_legend=True)
+    auto_deoverlap_sheet_texts(sh)
+    return sh
+
+
+# =============================================================================
+# SHEET SH04: PIER, PIER-CAP & ARTICULATION REINFORCEMENT + IS:2502 VECTOR BBS
+# =============================================================================
+def build_parametric_sh04_pier_or_deck(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
+    S = 75.0
+    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-202", sheet_no="04 OF 09", cad_settings=ctx.cad_settings)
+    pc_cfg = ctx.rebar_cfgs["pier_cap"]
+    ps_cfg = ctx.rebar_cfgs["pier_stem"]
+
+    has_pier = (ctx.n_spans >= 2 and ctx.family != "box_culvert")
+    ttl = (
+        f"REINFORCEMENT DETAILS OF PIER ({ctx.pier_type.upper()}), PIER-CAP & PEDESTALS + BBS"
+        if has_pier
+        else "REINFORCEMENT DETAILS OF 3.5m APPROACH SLABS, END DIAPHRAGMS & CURTAIN WALLS + BBS"
+    )
+    sh.draw_formal_border_and_bottom_strip(ctx.title_meta, ttl, scale_label="AS SHOWN")
+    sh.line((sh.p(295.0), sh.p(28.5)), (sh.p(295.0), sh.p(289.0)), layer="TITLEBLOCK")
+
+    if has_pier:
+        # ---- VIEW 1 (Left [14..110] x [34..285] mm): LONGITUDINAL PIER, CAP & PILE-CAP R/F ----
+        tot_h = ctx.pier_cap_h_mm + ctx.pier_shaft_h_mm + ctx.pier_cap_fnd_h_mm + 2600.0
+        s_v1 = choose_clean_scale(max((ctx.pier_cap_fnd_w_mm + 1600.0) / 76.0, tot_h / 195.0), min_scale=50.0, max_scale=150.0)
+        vp1 = ViewPort2D(sh, cx_paper=62.0, oy_paper=268.0, view_scale=s_v1)
+
+        hc_w = 0.5 * ctx.pier_cap_w_long_mm
+        hs_t = 0.5 * (ctx.pier_wall_t_mm if ctx.pier_type == "wall" else ctx.pier_col_dia_mm)
+        hf_w = 0.5 * ctx.pier_cap_fnd_w_mm
+        v_cb = -ctx.pier_cap_h_mm
+        v_ft = v_cb - ctx.pier_shaft_h_mm
+        v_fb = v_ft - ctx.pier_cap_fnd_h_mm
+
+        vp1.poly([(-hs_t, v_cb), (-hc_w, v_cb + 400.0), (-hc_w, 0.0), (hc_w, 0.0), (hc_w, v_cb + 400.0), (hs_t, v_cb)],
+                 layer="SUBSTRUCTURE", closed=True)
+        vp1.rect(-hs_t, v_ft, hs_t, v_cb, layer="SUBSTRUCTURE")
+        vp1.rect(-hf_w, v_fb, hf_w, v_ft, layer="FOUNDATION")
+        vp1.pcc_stipple_rect(-hf_w - 150.0, v_fb - 150.0, hf_w + 150.0, v_fb)
+
+        # Pier Cap Cage + Pier Verticals with Inward 90° Joint Hooks (IRC:SP:114!) + Plastic-Hinge Ties
+        vp1.rect(-hc_w + 55.0, v_cb + 55.0, hc_w - 55.0, -55.0, layer="REBAR_MAIN")
+        for xcb in (-hs_t + 65.0, 0.0, hs_t - 65.0):
+            top_hk = -320.0 if xcb > 0 else 320.0
+            bot_hk = 340.0 if xcb >= 0 else -340.0
+            vp1.poly([(xcb + bot_hk, v_fb + 85.0), (xcb, v_fb + 85.0), (xcb, -135.0), (xcb + top_hk, -135.0)], layer="REBAR_MAIN")
+        n_ties = 22
+        for kt in range(n_ties + 1):
+            zt = v_ft + 100.0 + kt * (ctx.pier_shaft_h_mm - 200.0) / n_ties
+            vp1.line((-hs_t + 60.0, zt), (hs_t - 60.0, zt), layer="REBAR_STIRRUP")
+        # Pile Cap 2-Way Hooked Mats
+        vp1.poly([(-hf_w + 75.0, v_fb + 520.0), (-hf_w + 75.0, v_fb + 75.0), (hf_w - 75.0, v_fb + 75.0), (hf_w - 75.0, v_fb + 520.0)], layer="REBAR_MAIN")
+        vp1.poly([(-hf_w + 75.0, v_ft - 520.0), (-hf_w + 75.0, v_ft - 75.0), (hf_w - 75.0, v_ft - 75.0), (hf_w - 75.0, v_ft - 520.0)], layer="REBAR_TOP_DASH")
+
+        vp1.dim_h(-hc_w, 0.0, hc_w, 0.0, sh.p(4.5) / vp1.zoom, height_paper=1.32)
+        vp1.dim_h(-hc_w, 0.0, hc_w, 0.0, sh.p(4.5) / vp1.zoom, height_paper=1.30)
+        vp1.dim_h(-hf_w, v_fb, hf_w, v_fb, v_fb - sh.p(5.0) / vp1.zoom, height_paper=1.30)
+        # Left 3-tier vertical dimension chain (Pier Cap, Pier Shaft, Pile Cap) + C/L PIER
+        u_ld1 = -hf_w - sh.p(4.4) / vp1.zoom
+        vp1.dim_v(-hc_w, v_cb, -hc_w, 0.0, u_ld1, height_paper=1.18)
+        vp1.dim_v(-hs_t, v_ft, -hs_t, v_cb, u_ld1, height_paper=1.18)
+        vp1.dim_v(-hf_w, v_fb, -hf_w, v_ft, u_ld1, height_paper=1.18)
+        vp1.line((0.0, v_fb - 220.0), (0.0, 280.0), layer="CENTERLINE")
+        vp1.bar_callout((hs_t - 65.0, 0.42 * (v_cb + v_ft)), (hs_t + sh.p(6.8) / vp1.zoom, 0.42 * (v_cb + v_ft)),
+                        "P1", f"{ps_cfg.main_dia_mm}ø ({ps_cfg.main_count})", "right", radius_paper=1.55)
+        vp1.bar_callout((hs_t - 65.0, 0.64 * (v_cb + v_ft)), (hs_t + sh.p(6.8) / vp1.zoom, 0.64 * (v_cb + v_ft)),
+                        "P2", f"{ps_cfg.stirrup_dia_mm}ø@{int(ps_cfg.stirrup_spc_end_mm)}", "right", radius_paper=1.55)
+        vp1.bar_callout((hf_w - 75.0, v_fb + 120.0), (hf_w + sh.p(4.8) / vp1.zoom, v_fb + 120.0),
+                        "FC1", "20ø@125 MAT", "right", radius_paper=1.50)
+        y_v1_bot_p = (vp1.oy + v_fb * vp1.zoom) / sh.S
+        vp1.title_below_paper(max(36.5, min(140.0, y_v1_bot_p - 12.5)), "LONGITUDINAL PIER & CAP R/F", x_paper_override=62.0)
+
+        # ---- VIEW 2 (Center [114..214] x [34..285] mm): TRANSVERSE PIER-CAP HOGGING & SHAFT R/F ----
+        s_v2 = choose_clean_scale(max((ctx.pier_cap_l_trans_mm + 1600.0) / 84.0, tot_h / 195.0), min_scale=60.0, max_scale=175.0)
+        vp2 = ViewPort2D(sh, cx_paper=164.0, oy_paper=264.0, view_scale=s_v2)
+        hcl = 0.5 * ctx.pier_cap_l_trans_mm
+        vp2.poly([(-hcl + 600.0, v_cb), (-hcl, v_cb + 400.0), (-hcl, 0.0), (hcl, 0.0), (hcl, v_cb + 400.0), (hcl - 600.0, v_cb)],
+                 layer="SUBSTRUCTURE", closed=True)
+        # Cantilever Top Hogging U-Bar PC1 + Bot Bar PC2 + Shear Stirrups PCS1
+        vp2.poly([(-hcl + 60.0, -0.65 * ctx.pier_cap_h_mm), (-hcl + 60.0, -55.0), (hcl - 60.0, -55.0), (hcl - 60.0, -0.65 * ctx.pier_cap_h_mm)],
+                 layer="REBAR_TOP_DASH")
+        vp2.poly([(-hcl + 650.0, -180.0), (-hcl + 650.0, v_cb + 55.0), (hcl - 650.0, v_cb + 55.0), (hcl - 650.0, -180.0)],
+                 layer="REBAR_MAIN")
+        for us_c in range(int(-hcl + 180.0), int(hcl - 150.0), max(220, int(ctx.pier_cap_l_trans_mm / 18.0))):
+            vp2.line((float(us_c), v_cb + 60.0), (float(us_c), -55.0), layer="REBAR_STIRRUP")
+
+        ys_c_draw: list[float] = []
+        if ctx.pier_type == "wall":
+            hw_w = 0.5 * ctx.pier_wall_w_mm
+            vp2.rect(-hw_w, v_ft, hw_w, v_cb, layer="SUBSTRUCTURE")
+            for uw_b in range(int(-hw_w + 120.0), int(hw_w - 80.0), 380):
+                vp2.line((float(uw_b), v_ft), (float(uw_b), v_cb), layer="REBAR_MAIN")
+        else:
+            rc = 0.5 * (float(ctx.longspan_spec_mm.get("pylon_bt_mm") or ctx.pier_col_dia_mm) if ctx.pier_type == "pylon" else ctx.pier_col_dia_mm)
+            ys_c_draw = (
+                list(ctx.pier_col_y_mm)
+                if len(ctx.pier_col_y_mm) >= 1
+                else ([-0.28 * ctx.pier_cap_l_trans_mm, +0.28 * ctx.pier_cap_l_trans_mm] if (ctx.pier_type in ("multi", "pylon") and ctx.pier_n_cols >= 2) else [0.0])
+            )
+            for yc in ys_c_draw:
+                vp2.rect(yc - rc, v_ft, yc + rc, v_cb, layer="SUBSTRUCTURE")
+                vp2.rect(yc - rc + 60.0, v_ft, yc + rc - 60.0, v_cb, layer="REBAR_MAIN")
+                vp2.line((yc, v_ft - 220.0), (yc, 150.0), layer="CENTERLINE")
+            if len(ys_c_draw) >= 2:
+                vp2.dim_h(ys_c_draw[0], v_ft, ys_c_draw[-1], v_ft, v_ft - sh.p(4.6) / vp2.zoom, height_paper=1.22)
+
+        vp2.dim_h(-hcl, 0.0, hcl, 0.0, sh.p(4.5) / vp2.zoom, height_paper=1.30)
+        vp2.dim_v(-hcl, v_cb, -hcl, 0.0, -hcl - sh.p(4.4) / vp2.zoom, height_paper=1.18)
+        vp2.bar_callout((0.0, -55.0), (0.0, sh.p(10.5) / vp2.zoom), "PC1", f"{pc_cfg.main_count}-{pc_cfg.main_dia_mm}ø HOGGING", "right", radius_paper=1.70)
+        vp2.bar_callout((0.0, v_cb + 55.0), (-0.42 * hcl, v_cb - sh.p(5.0) / vp2.zoom), "PC2", f"{pc_cfg.sec_count}-{pc_cfg.sec_dia_mm}ø SOFFIT", "left", radius_paper=1.55)
+        vp2.bar_callout((0.72 * hcl, v_cb + 220.0), (hcl + sh.p(3.8) / vp2.zoom, v_cb - sh.p(4.0) / vp2.zoom), "PC3", f"{pc_cfg.stirrup_legs}L-{pc_cfg.stirrup_dia_mm}ø@{int(pc_cfg.stirrup_spc_end_mm)}", "right", radius_paper=1.65)
+        y_v2_bot_p = (vp2.oy + v_ft * vp2.zoom) / sh.S
+        vp2.title_below_paper(max(36.5, min(145.0, y_v2_bot_p - 12.0)), "TRANSVERSE CANTILEVER CAP & SHAFT R/F", x_paper_override=164.0)
+
+        # ---- VIEW 3 & 4 (Middle-Right [218..291] x [34..285] mm): SHAFT CAGE SECTION + CAP SECTION + PEDESTAL ----
+        le_ps = ctx.live_rebar_eval.get("pier_stem")
+        le_pc = ctx.live_rebar_eval.get("pier_cap")
+        if ctx.pier_type == "wall":
+            s_v3 = choose_clean_scale((ctx.pier_wall_w_mm + 800.0) / 56.0, min_scale=50.0, max_scale=200.0)
+            vp3 = ViewPort2D(sh, cx_paper=255.0, oy_paper=242.0, view_scale=s_v3)
+            hw_l = 0.5 * (ctx.pier_wall_w_mm - ctx.pier_wall_t_mm)
+            rt = 0.5 * ctx.pier_wall_t_mm
+            # Wall Pier with semicircular cutwaters at ends!
+            vp3.line((-hw_l, -rt), (hw_l, -rt), layer="SUBSTRUCTURE")
+            vp3.line((-hw_l, rt), (hw_l, rt), layer="SUBSTRUCTURE")
+            vp3.arc((-hw_l, 0.0), rt, 90.0, 270.0, layer="SUBSTRUCTURE")
+            vp3.arc((hw_l, 0.0), rt, -90.0, 90.0, layer="SUBSTRUCTURE")
+            live_wall_ok = False
+            if le_ps and le_ps.get("studio_comp") == "pier_rect":
+                hz_w = float((le_ps.get("params_mm") or {}).get("hz") or ctx.pier_shaft_h_mm or 6000.0)
+                sl_w = slice_live_rebar_section_into_vp(
+                    vp3, le_ps, cut_axis="z", cut_val=0.18 * hz_w, u_axis="x", v_axis="y",
+                    map_uv_fn=lambda ru, rv: (ru, rv),
+                    bounds_uv=(-hw_l - rt, hw_l + rt, -rt, rt),
+                )
+                live_wall_ok = bool(sl_w.get("drawn"))
+            if not live_wall_ok:
+                vp3.rect(-hw_l, -rt + 60.0, hw_l, rt - 60.0, layer="REBAR_STIRRUP")
+                for ux in range(int(-hw_l), int(hw_l + 50.0), max(220, int(ctx.pier_wall_w_mm / 14.0))):
+                    vp3.circle((float(ux), rt - 80.0), 22.0, layer="REBAR_DOT", solid_fill=True)
+                    vp3.circle((float(ux), -rt + 80.0), 22.0, layer="REBAR_DOT", solid_fill=True)
+                    vp3.line((float(ux), -rt + 60.0), (float(ux), rt - 60.0), layer="REBAR_STIRRUP")
+            vp3.dim_h(-hw_l - rt, -rt, hw_l + rt, -rt, -rt - sh.p(4.5) / vp3.zoom, height_paper=1.28)
+            vp3.title_below_paper(208.0, "WALL PIER CUTWATER CAGE PLAN", x_paper_override=255.0)
+        else:
+            s_v3 = choose_clean_scale((ctx.pier_col_dia_mm + 500.0) / 42.0, min_scale=25.0, max_scale=75.0)
+            vp3 = ViewPort2D(sh, cx_paper=255.0, oy_paper=242.0, view_scale=s_v3)
+            ro = 0.5 * ctx.pier_col_dia_mm
+            rsp = ro - ps_cfg.cover_mm
+            rb = rsp - 0.5 * ps_cfg.main_dia_mm - ps_cfg.stirrup_dia_mm
+            vp3.circle((0.0, 0.0), ro, layer="SUBSTRUCTURE")
+            live_circ_ok = False
+            nb_drawn = max(12, ps_cfg.main_count)
+            if le_ps and le_ps.get("studio_comp") == "pier_circ":
+                p_pc = le_ps.get("params_mm") or {}
+                hz_c = float(p_pc.get("hz") or ctx.pier_shaft_h_mm or 6000.0)
+                col_xs = list(p_pc.get("colYmm") or [0.0])
+                x_c0 = min(col_xs, key=lambda v: abs(float(v))) if col_xs else 0.0
+                sl_c = slice_live_rebar_section_into_vp(
+                    vp3, le_ps, cut_axis="z", cut_val=0.18 * hz_c, u_axis="x", v_axis="y",
+                    map_uv_fn=lambda ru, rv: (ru - x_c0, rv),
+                    filter_pt_fn=lambda pt: abs(pt[0] - x_c0) <= ro + 60.0,
+                    bounds_uv=(-ro, ro, -ro, ro),
+                )
+                live_circ_ok = bool(sl_c.get("drawn"))
+                if sl_c.get("dots", 0) >= 4:
+                    nb_drawn = int(sl_c["dots"])
+            if not live_circ_ok:
+                vp3.circle((0.0, 0.0), rsp, layer="REBAR_STIRRUP")
+                if ps_cfg.has_diamond_tie:
+                    vp3.poly([(0.0, rsp), (rsp, 0.0), (0.0, -rsp), (-rsp, 0.0)], layer="REBAR_STIRRUP", closed=True)
+                for k_b in range(nb_drawn):
+                    ang = 2.0 * math.pi * k_b / nb_drawn
+                    vp3.circle((rb * math.cos(ang), rb * math.sin(ang)), 0.6 * ps_cfg.main_dia_mm, layer="REBAR_DOT", solid_fill=True)
+            vp3.dim_h(-ro, -ro, ro, -ro, -ro - sh.p(4.2) / vp3.zoom, height_paper=1.28)
+            vp3.bar_callout((rb * 0.707, rb * 0.707), (ro + sh.p(4.5) / vp3.zoom, 0.55 * ro), "P1", f"{nb_drawn}-{ps_cfg.main_dia_mm}ø", "right", radius_paper=1.45)
+            vp3.bar_callout((-rsp * 0.707, rsp * 0.707), (-ro - sh.p(4.5) / vp3.zoom, 0.55 * ro), "P2", f"{ps_cfg.stirrup_dia_mm}ø@{int(ps_cfg.stirrup_spc_end_mm)}", "left", radius_paper=1.45)
+            vp3.title_below_paper(206.0, f"PIER COL ø{int(ctx.pier_col_dia_mm)} CAGE ({int(ps_cfg.cover_mm)}mm COV)", x_paper_override=255.0)
+
+        # Pier-Cap Beam Cross-Section (Middle-Right Center) — 1:1 Live Active-Template Sliced!
+        s_v4 = choose_clean_scale(max(ctx.pier_cap_w_long_mm / 44.0, ctx.pier_cap_h_mm / 36.0), min_scale=30.0, max_scale=75.0)
+        vp4 = ViewPort2D(sh, cx_paper=255.0, oy_paper=174.0, view_scale=s_v4)
+        hcw = 0.5 * ctx.pier_cap_w_long_mm
+        vp4.rect(-hcw, -ctx.pier_cap_h_mm, hcw, 0.0, layer="SUBSTRUCTURE")
+        live_pcap_ok = False
+        if le_pc:
+            sl_pc = slice_live_rebar_section_into_vp(
+                vp4, le_pc, cut_axis="x", cut_val=0.0, u_axis="y", v_axis="z",
+                map_uv_fn=lambda ru, rv: (ru, rv - ctx.pier_cap_h_mm),
+                bounds_uv=(-hcw, hcw, -ctx.pier_cap_h_mm, 0.0),
+            )
+            live_pcap_ok = bool(sl_pc.get("drawn"))
+        if not live_pcap_ok:
+            vp4.rect(-hcw + 55.0, -ctx.pier_cap_h_mm + 55.0, hcw - 55.0, -55.0, layer="REBAR_STIRRUP")
+            vp4.rect(-0.42 * hcw, -ctx.pier_cap_h_mm + 55.0, 0.42 * hcw, -55.0, layer="REBAR_STIRRUP")
+            n_top_c = min(8, max(4, pc_cfg.main_count // max(1, pc_cfg.layers_count)))
+            for k_c in range(n_top_c):
+                ux = (-hcw + 85.0) + k_c * (2.0 * (hcw - 85.0)) / max(1, n_top_c - 1)
+                vp4.circle((ux, -80.0), 0.6 * pc_cfg.main_dia_mm, layer="REBAR_DOT", solid_fill=True)
+                vp4.circle((ux, -ctx.pier_cap_h_mm + 80.0), 0.6 * pc_cfg.sec_dia_mm, layer="REBAR_DOT", solid_fill=True)
+        vp4.dim_h(-hcw, -ctx.pier_cap_h_mm, hcw, -ctx.pier_cap_h_mm, -ctx.pier_cap_h_mm - sh.p(4.0) / vp4.zoom, height_paper=1.26)
+        vp4.dim_v(hcw, -ctx.pier_cap_h_mm, hcw, 0.0, hcw + sh.p(4.2) / vp4.zoom, height_paper=1.22)
+        vp4.bar_callout((-hcw + 85.0, -80.0), (-hcw - sh.p(4.6) / vp4.zoom, -80.0), "PC1", f"{pc_cfg.main_dia_mm}ø", "left", radius_paper=1.42)
+        vp4.bar_callout((-hcw + 55.0, -0.5 * ctx.pier_cap_h_mm), (-hcw - sh.p(4.6) / vp4.zoom, -0.5 * ctx.pier_cap_h_mm), "PC3", f"{pc_cfg.stirrup_legs}L", "left", radius_paper=1.42)
+        vp4.title_below_paper(116.0, "PIER CAP CROSS-SECTION (4L STIRRUPS)", x_paper_override=255.0)
+
+        # Pedestal 10ø Bursting Mesh Plan (Bottom Middle-Right)
+        vpp = ViewPort2D(sh, cx_paper=255.0, oy_paper=70.0, view_scale=25.0)
+        hp = 0.5 * ctx.ped_size_mm
+        vpp.rect(-hp, -hp, hp, hp, layer="PEDESTAL")
+        for gm in range(-240, 260, 100):
+            vpp.line((-hp + 45.0, float(gm)), (hp - 45.0, float(gm)), layer="REBAR_STIRRUP")
+            vpp.line((float(gm), -hp + 45.0), (float(gm), hp - 45.0), layer="REBAR_STIRRUP")
+        vpp.dim_h(-hp, hp, hp, hp, hp + 120.0, height_paper=1.26)
+        vpp.dim_v(hp, -hp, hp, hp, hp + 120.0, height_paper=1.22)
+        vpp.bar_callout((-hp + 85.0, 0.0), (-hp - 160.0, 0.0), "PD1", "10ø@100", "left", radius_paper=1.45)
+        vpp.title_below_paper(36.5, "PEDESTAL 10ø@100 BURSTING MESH", x_paper_override=255.0)
+    else:
+        # 1-Span / Box Culvert: Approach Slab R/F Plan & Section + End Cross-Girder / Stepped Curtain Wall R/F
+        hw_ap = 0.5 * min(7500.0, ctx.cway_w_mm)
+        s_ap = choose_clean_scale((2.0 * hw_ap + 1800.0) / 86.0, min_scale=60.0, max_scale=125.0)
+        vp1 = ViewPort2D(sh, cx_paper=152.0, oy_paper=200.0, view_scale=s_ap)
+        vp1.rect(-1750.0, -hw_ap, 1750.0, hw_ap, layer="APPROACH_SLAB")
+        for ux in range(-1550, 1600, 350):
+            vp1.line((float(ux), -hw_ap + 60.0), (float(ux), hw_ap - 60.0), layer="REBAR_TOP_DASH" if ux < 0 else "REBAR_MAIN")
+        for vy in range(int(-hw_ap + 300), int(hw_ap - 200), 550):
+            vp1.line((-1680.0, float(vy)), (1680.0, float(vy)), layer="REBAR_SEC")
+        vp1.dim_h(-1750.0, hw_ap, 1750.0, hw_ap, hw_ap + 320.0, height_paper=1.35)
+        vp1.bar_callout((700.0, 0.0), (950.0, hw_ap + 650.0), "AP1", "16ø@150 BOT", "right")
+        vp1.title_below_paper(130.0, "3500x300 RCC APPROACH SLAB DOUBLE-MESH R/F PLAN", x_paper_override=152.0)
+
+        vp2 = ViewPort2D(sh, cx_paper=152.0, oy_paper=92.0, view_scale=30.0)
+        vp2.rect(-1750.0, -300.0, 1750.0, 0.0, layer="APPROACH_SLAB")
+        vp2.pcc_stipple_rect(-1850.0, -400.0, 1850.0, -300.0)
+        vp2.poly([(-1695.0, -240.0), (-1695.0, -55.0), (1695.0, -55.0), (1695.0, -240.0)], layer="REBAR_TOP_DASH")
+        vp2.poly([(-1695.0, -65.0), (-1695.0, -245.0), (1695.0, -245.0), (1695.0, -65.0)], layer="REBAR_MAIN")
+        vp2.dim_v(1750.0, -300.0, 1750.0, 0.0, 1980.0, height_paper=1.35)
+        vp2.title_below_paper(36.5, "APPROACH SLAB LONGITUDINAL SECTION", x_paper_override=152.0)
+
+    # ---- RIGHT COLUMN [297 .. 409 mm]: VECTOR IS:2502 BBS + LEGEND + NOTES ----
+    y_after = sh.draw_vector_bbs_schedule(297.0, 283.0, ctx.bbs_sh04, row_h_p=7.4)
+    notes_sh04 = [
+        f"ACTIVE TEMPLATES: {pc_cfg.template_name} & {ps_cfg.template_name}.",
+        f"CONCRETE GRADE M{ctx.fck_sub}; TMT REINFORCEMENT {ctx.rebar_grade} CONFORMING TO IS:1786.",
+        "ANCHOR PIER VERTICALS INWARD 90-DEG INTO CONFINED PIER-CAP JOINT CORE PER IRC:SP:114.",
+        f"CONFINE PLASTIC HINGE ZONES WITH {ps_cfg.stirrup_dia_mm}ø SPIRAL/TIES @ {int(ps_cfg.stirrup_spc_end_mm)} C/C.",
+    ]
+    sh.draw_notes_and_legend_box(297.0, y_after - 3.2, 112.0, notes_sh04, include_rebar_legend=True)
+    auto_deoverlap_sheet_texts(sh)
+    return sh
+
+
+# =============================================================================
+# SHEET SH05: ABUTMENT, DIRT-WALL, RETURN-WALL & FOUNDATION R/F + MASTER BBS
+# =============================================================================
+def build_parametric_sh05_abutment_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
+    S = 75.0
+    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-203", sheet_no="05 OF 09", cad_settings=ctx.cad_settings)
+    sh.draw_formal_border_and_bottom_strip(
+        ctx.title_meta,
+        "ABUTMENT, CORBEL-SAFE DIRT-WALL, RETURN-WALL & FOUNDATION R/F + MASTER BBS",
+        scale_label="AS SHOWN",
+    )
+    sh.line((sh.p(295.0), sh.p(28.5)), (sh.p(295.0), sh.p(289.0)), layer="TITLEBLOCK")
+
+    ab_cfg = ctx.rebar_cfgs["abutment"]
+    fn_cfg = ctx.rebar_cfgs["foundation"]
+
+    # ---- VIEW 1 (Left [14..116] x [34..285] mm): CONCENTRIC ABUTMENT & FOUNDATION R/F ELEVATION ----
+    brg_stack5 = float(ctx.ped_thk_mm + ctx.brg_thk_mm)
+    dw_vis_h = min(2600.0, max(1200.0, ctx.dirt_wall_h_mm if ctx.geometry_3d_synced else (ctx.super_depth_mm + brg_stack5)))
+    pile_vis_h = 3500.0 if ctx.abut_found_kind == "pile" else (3200.0 if ctx.abut_found_kind == "well" else 400.0)
+    tot_ab_h = dw_vis_h + ctx.abut_cap_h_mm + ctx.abut_stem_h_mm + ctx.abut_cap_fnd_h_mm + pile_vis_h + 700.0
+    s_v1 = choose_clean_scale(max((ctx.abut_cap_fnd_w_mm + 1800.0) / 82.0, tot_ab_h / 195.0), min_scale=50.0, max_scale=150.0)
+    vp1 = ViewPort2D(sh, cx_paper=65.0, oy_paper=268.0, view_scale=s_v1)
+
+    hs = 0.5 * ctx.abut_stem_t_mm
+    hf = 0.5 * ctx.abut_cap_fnd_w_mm
+    back_5 = max(hs + ctx.dirt_wall_t_mm, ctx.abut_cap_back_proj_mm)
+    front_5 = max(hs + 120.0, ctx.abut_cap_front_proj_mm)
+    dw_out5 = -back_5
+    dw_in5 = -back_5 + ctx.dirt_wall_t_mm
+    v_ct = -dw_vis_h
+    v_cb = v_ct - ctx.abut_cap_h_mm
+    v_ft = v_cb - ctx.abut_stem_h_mm
+    v_fb = v_ft - ctx.abut_cap_fnd_h_mm
+
+    vp1.rect(dw_out5, v_ct, dw_in5, ctx.wc_thk_mm, layer="SUBSTRUCTURE")
+    vp1.poly([(dw_out5, -ctx.approach_slab_thk_mm + ctx.wc_thk_mm), (dw_out5 - 320.0, -ctx.approach_slab_thk_mm + ctx.wc_thk_mm),
+              (dw_out5 - 320.0, -420.0), (dw_out5, -720.0)], layer="SUBSTRUCTURE", closed=True)
+    vp1.poly([(-hs, v_cb), (dw_out5, v_cb + 0.48 * ctx.abut_cap_h_mm), (dw_out5, v_ct), (front_5, v_ct),
+              (front_5, v_cb + 0.48 * ctx.abut_cap_h_mm), (hs, v_cb)], layer="SUBSTRUCTURE", closed=True)
+    vp1.rect(-hs, v_ft, hs, v_cb, layer="SUBSTRUCTURE")
+    vp1.rect(-hf, v_fb, hf, v_ft, layer="FOUNDATION")
+    vp1.pcc_stipple_rect(-hf - 150.0, v_fb - 150.0, hf + 150.0, v_fb)
+    vp1.line((0.0, v_fb - pile_vis_h - 300.0), (0.0, 350.0), layer="CENTERLINE")
+
+    # Earth-face AS1, River-face AS2, Corbel-Safe Dirt-Wall U-Bar DW1 (anchored above chamfer!) & Bracket loop
+    vp1.poly([(-hf + 280.0, v_fb + 85.0), (-hs + 75.0, v_fb + 85.0), (-hs + 75.0, v_ct - 65.0), (hs - 120.0, v_ct - 65.0)], layer="REBAR_MAIN")
+    vp1.poly([(hf - 280.0, v_fb + 85.0), (hs - 55.0, v_fb + 85.0), (hs - 55.0, v_ct - 85.0), (-hs + 120.0, v_ct - 85.0)], layer="REBAR_SEC")
+    v_dw_anc = v_cb + 0.54 * ctx.abut_cap_h_mm  # Strictly above 45-deg corbel chamfer so zero concrete exit!
+    vp1.poly([(dw_in5 + 160.0, v_dw_anc), (dw_out5 + 60.0, v_dw_anc), (dw_out5 + 60.0, 10.0), (dw_in5 - 55.0, 10.0), (dw_in5 - 55.0, v_dw_anc), (0.0, v_dw_anc)],
+             layer="REBAR_SEC")
+    vp1.poly([(dw_in5 - 55.0, -285.0), (dw_out5 - 265.0, -285.0), (dw_out5 - 265.0, -385.0), (dw_in5 - 55.0, -675.0)], layer="REBAR_MAIN")
+
+    # Cap/Raft 2-Way Hooked Mats + Bored Pile / Well Cages matching `abut_found_kind`!
+    vp1.poly([(-hf + 75.0, v_fb + 480.0), (-hf + 75.0, v_fb + 75.0), (hf - 75.0, v_fb + 75.0), (hf - 75.0, v_fb + 480.0)], layer="REBAR_MAIN")
+    vp1.poly([(-hf + 75.0, v_ft - 480.0), (-hf + 75.0, v_ft - 75.0), (hf - 75.0, v_ft - 75.0), (hf - 75.0, v_ft - 480.0)], layer="REBAR_TOP_DASH")
+    if ctx.abut_found_kind == "pile":
+        rp = 0.5 * ctx.abut_pile_dia_mm
+        px_sp5 = (ctx.abut_cap_fnd_w_mm - ctx.abut_pile_dia_mm - 800.0) / max(1, ctx.abut_pile_n_long - 1) if ctx.abut_pile_n_long > 1 else 0.0
+        pxs5 = [(-0.5 * (ctx.abut_pile_n_long - 1) + k) * px_sp5 for k in range(ctx.abut_pile_n_long)] if ctx.abut_pile_n_long > 1 else [0.0]
+        for px in pxs5:
+            vp1.rect(px - rp, v_fb - 3500.0, px + rp, v_fb + 150.0, layer="PILE_OUTLINE")
+            vp1.break_line_h(px, v_fb - 3500.0, rp)
+            for sb in (-rp + 80.0, rp - 80.0):
+                hk = -220.0 if sb > 0 else 220.0
+                vp1.poly([(px + sb, v_fb - 3400.0), (px + sb, v_ft - 240.0), (px + sb + hk, v_ft - 240.0)], layer="REBAR_MAIN")
+            for zs in range(int(v_fb - 3300.0), int(v_fb), 320):
+                vp1.line((px - rp + 80.0, float(zs)), (px + rp - 80.0, float(zs)), layer="REBAR_STIRRUP")
+    elif ctx.abut_found_kind == "well":
+        rw_o = 0.5 * ctx.well_outer_d_mm
+        rw_i = 0.5 * ctx.well_inner_d_mm
+        vp1.rect(-rw_o, v_fb - 3200.0, rw_o, v_fb, layer="FOUNDATION")
+        vp1.rect(-rw_i, v_fb - 2800.0, rw_i, v_fb - 300.0, layer="CONC_HIDDEN")
+        vp1.break_line_h(0.0, v_fb - 3200.0, rw_o)
+
+    vp1.dim_h(-hf, v_fb - 150.0, hf, v_fb - 150.0, v_fb - 150.0 - sh.p(5.2) / vp1.zoom, height_paper=1.28)
+    # Left vertical dimension chain (Dirt Wall, Seat Cap, Stem, Pile Cap) + Full Bar Callouts!
+    u_ld5 = -hf - sh.p(4.4) / vp1.zoom
+    vp1.dim_v(dw_out5, v_ct, dw_out5, 0.0, u_ld5, height_paper=1.15)
+    vp1.dim_v(dw_out5, v_cb, dw_out5, v_ct, u_ld5, height_paper=1.15)
+    vp1.dim_v(-hs, v_ft, -hs, v_cb, u_ld5, height_paper=1.15)
+    vp1.dim_v(-hf, v_fb, -hf, v_ft, u_ld5, height_paper=1.15)
+    vp1.bar_callout((dw_in5 - 55.0, 0.5 * v_ct), (front_5 + sh.p(5.2) / vp1.zoom, 0.5 * v_ct),
+                    "DW1", "16ø@150 U-BAR", "right", radius_paper=1.55)
+    vp1.bar_callout((-hs + 75.0, 0.5 * (v_cb + v_ft)), (-hs - sh.p(8.5) / vp1.zoom, 0.5 * (v_cb + v_ft)),
+                    "AS1", f"{ab_cfg.main_dia_mm}ø@{int(ab_cfg.main_spacing_mm)}", "left", radius_paper=1.65)
+    vp1.bar_callout((hs - 55.0, 0.45 * (v_cb + v_ft)), (front_5 + sh.p(5.2) / vp1.zoom, 0.45 * (v_cb + v_ft)),
+                    "AS2", f"{ab_cfg.sec_dia_mm}ø@{int(ab_cfg.sec_spacing_mm)}", "right", radius_paper=1.55)
+    vp1.bar_callout((hf - 75.0, v_fb + 220.0), (hf + sh.p(5.2) / vp1.zoom, v_fb + 220.0),
+                    "FC1", f"{fn_cfg.main_dia_mm}ø@{int(fn_cfg.main_spacing_mm)}", "right", radius_paper=1.65)
+    if ctx.abut_found_kind == "pile":
+        vp1.bar_callout((pxs5[-1] + rp - 80.0, v_fb - 1800.0), (hf + sh.p(5.2) / vp1.zoom, v_fb - 1800.0),
+                        "PL1", f"{fn_cfg.main_count}-{fn_cfg.main_dia_mm}ø", "right", radius_paper=1.50)
+    y_ab_bot_p = (vp1.oy + (v_fb - (3500.0 if ctx.abut_found_kind == "pile" else 600.0)) * vp1.zoom) / sh.S
+    vp1.title_below_paper(max(36.5, min(112.0, y_ab_bot_p - 10.0)), "CONCENTRIC ABUTMENT & FOUNDATION R/F", x_paper_override=65.0)
+
+    # ---- VIEW 2 (Center [120..216] x [112..285] mm): FOUNDATION 2-WAY MAT & PILE/WELL LAYOUT PLAN ----
+    s_v2 = choose_clean_scale(max((ctx.abut_cap_fnd_w_mm + 1200.0) / 76.0, (ctx.abut_cap_fnd_l_mm + 1400.0) / 135.0), min_scale=60.0, max_scale=200.0)
+    vp2 = ViewPort2D(sh, cx_paper=168.0, oy_paper=205.0, view_scale=s_v2)
+    hfw = 0.5 * ctx.abut_cap_fnd_w_mm
+    hfl = 0.5 * ctx.abut_cap_fnd_l_mm
+    vp2.rect(-hfw, -hfl, hfw, hfl, layer="FOUNDATION")
+    vp2.rect(-hs, -hfl + 200.0, hs, hfl - 200.0, layer="CONC_HIDDEN")
+    # Split Top Dashed (y > 0) / Bottom Solid (y < 0) Mat
+    vp2.line((-hfw - 250.0, 0.0), (hfw + 250.0, 0.0), layer="CENTERLINE")
+    for vy in range(250, int(hfl - 150.0), max(350, int(hfl / 5.0))):
+        vp2.line((-hfw + 80.0, float(vy)), (hfw - 80.0, float(vy)), layer="REBAR_TOP_DASH")
+        vp2.line((-hfw + 80.0, float(-vy)), (hfw - 80.0, float(-vy)), layer="REBAR_MAIN")
+    if ctx.abut_found_kind == "pile":
+        rp = 0.5 * ctx.abut_pile_dia_mm
+        px_sp2 = (ctx.abut_cap_fnd_w_mm - ctx.abut_pile_dia_mm - 800.0) / max(1, ctx.abut_pile_n_long - 1) if ctx.abut_pile_n_long > 1 else 0.0
+        py_sp2 = (ctx.abut_cap_fnd_l_mm - ctx.abut_pile_dia_mm - 800.0) / max(1, ctx.abut_pile_n_trans - 1) if ctx.abut_pile_n_trans > 1 else 0.0
+        for il in range(ctx.abut_pile_n_long):
+            kx = (-0.5 * (ctx.abut_pile_n_long - 1) + il) * px_sp2 if ctx.abut_pile_n_long > 1 else 0.0
+            for ky in range(ctx.abut_pile_n_trans):
+                yp = (-0.5 * (ctx.abut_pile_n_trans - 1) + ky) * py_sp2 if ctx.abut_pile_n_trans > 1 else 0.0
+                vp2.circle((kx, yp), rp, layer="PILE_OUTLINE")
+        if ctx.abut_pile_n_long >= 2:
+            vp2.dim_h(-0.5 * px_sp2, hfl, 0.5 * px_sp2, hfl, hfl + sh.p(4.2) / vp2.zoom, height_paper=1.20)
+    elif ctx.abut_found_kind == "well":
+        vp2.circle((0.0, 0.0), 0.5 * ctx.well_outer_d_mm, layer="FOUNDATION")
+        vp2.circle((0.0, 0.0), 0.5 * ctx.well_inner_d_mm, layer="CONC_HIDDEN")
+    vp2.dim_h(-hfw, -hfl, hfw, -hfl, -hfl - sh.p(4.5) / vp2.zoom, height_paper=1.28)
+    vp2.dim_v(hfw, -hfl, hfw, hfl, hfw + sh.p(4.5) / vp2.zoom, height_paper=1.22)
+    vp2.text(0.54 * hfw, 0.34 * hfl, "TOP MAT (DASH)", height_paper=0.98, layer="REBAR_TOP_DASH", align="MIDDLE")
+    vp2.text(0.54 * hfw, -0.34 * hfl, "BOT MAT (SOLID)", height_paper=0.98, layer="REBAR_MAIN", align="MIDDLE")
+    vp2_ttl = (
+        f"PILE CAP MAT & {ctx.abut_pile_n_long*ctx.abut_pile_n_trans}xø{int(ctx.abut_pile_dia_mm)} PILE PLAN"
+        if ctx.abut_found_kind == "pile"
+        else ("WELL CAP & STEINING PLAN" if ctx.abut_found_kind == "well" else "OPEN / RAFT FOOTING 2-WAY MAT PLAN")
+    )
+    vp2.title_below_paper(116.0, vp2_ttl, x_paper_override=168.0)
+
+    # ---- VIEW 3 (Center-Bottom [120..216] x [34..108] mm): ABUTMENT & RETURN-WALL 90° CORNER L-BAR DETAIL ----
+    vp3 = ViewPort2D(sh, cx_paper=165.0, oy_paper=94.0, view_scale=40.0)
+    vp3.poly([(-400.0, 0.0), (1400.0, 0.0), (1400.0, -900.0), (0.0, -900.0), (0.0, -1600.0), (-400.0, -1600.0)],
+             layer="SUBSTRUCTURE", closed=True)
+    vp3.break_line_v(1400.0, -450.0, 450.0)
+    vp3.break_line_h(-200.0, -1600.0, 200.0)
+    vp3.poly([(1300.0, -75.0), (-325.0, -75.0), (-325.0, -1500.0)], layer="REBAR_MAIN")
+    vp3.poly([(1300.0, -825.0), (-75.0, -825.0), (-75.0, -1500.0)], layer="REBAR_SEC")
+    for ux in range(-260, 1250, 240):
+        vp3.circle((float(ux), -105.0), 12.0, layer="REBAR_DOT", solid_fill=True)
+    vp3.bar_callout((-325.0, -500.0), (-680.0, -500.0), "RW1", "16ø@150 L-BAR", "left", radius_paper=1.50)
+    vp3.title_below_paper(36.5, "STEM & RETURN-WALL CORNER JUNCTION", x_paper_override=168.0)
+
+    # ---- VIEW 4 (Middle-Right Top [220..291] x [188..285] mm): PILE / WELL / OPEN FOOTING SECTION ----
+    if ctx.abut_found_kind == "pile" or ctx.pier_found_kind == "pile":
+        p_dia_v4 = ctx.abut_pile_dia_mm if ctx.abut_found_kind == "pile" else ctx.pier_pile_dia_mm
+        s_v4 = choose_clean_scale((p_dia_v4 + 500.0) / 42.0, min_scale=25.0, max_scale=60.0)
+        vp4 = ViewPort2D(sh, cx_paper=255.0, oy_paper=245.0, view_scale=s_v4)
+        ro_p = 0.5 * p_dia_v4
+        rsp_p = ro_p - max(75.0, fn_cfg.cover_mm)
+        rb_p = rsp_p - 22.0
+        vp4.circle((0.0, 0.0), ro_p, layer="PILE_OUTLINE")
+        le_fn5 = ctx.live_rebar_eval.get("foundation")
+        live_p5_ok = False
+        nb_p = max(10, fn_cfg.main_count)
+        if le_fn5 and le_fn5.get("studio_comp") == "pile_cap":
+            p_f5 = le_fn5.get("params_mm") or {}
+            p_ctrs = p_f5.get("pileCentersMm") or [[0.0, 0.0]]
+            pc0 = p_ctrs[0] if p_ctrs else [0.0, 0.0]
+            px0, py0 = float(pc0[0]), float(pc0[1])
+            pl_len5 = float(p_f5.get("pileLen") or 12000.0)
+            sl_p5 = slice_live_rebar_section_into_vp(
+                vp4, le_fn5, cut_axis="z", cut_val=-0.22 * pl_len5, u_axis="x", v_axis="y",
+                map_uv_fn=lambda ru, rv: (ru - px0, rv - py0),
+                filter_pt_fn=lambda pt: ((pt[0] - px0) ** 2 + (pt[1] - py0) ** 2) <= (ro_p + 120.0) ** 2,
+                only_subdomains={"pile_shaft"},
+                bounds_uv=(-ro_p, ro_p, -ro_p, ro_p),
+            )
+            live_p5_ok = bool(sl_p5.get("drawn"))
+            if sl_p5.get("dots", 0) >= 4:
+                nb_p = int(sl_p5["dots"])
+        if not live_p5_ok:
+            vp4.circle((0.0, 0.0), rsp_p, layer="REBAR_STIRRUP")
+            for kb in range(nb_p):
+                ang = 2.0 * math.pi * kb / nb_p
+                vp4.circle((rb_p * math.cos(ang), rb_p * math.sin(ang)), 0.6 * fn_cfg.main_dia_mm, layer="REBAR_DOT", solid_fill=True)
+        vp4.dim_h(-ro_p, -ro_p, ro_p, -ro_p, -ro_p - sh.p(4.2) / vp4.zoom, height_paper=1.28)
+        vp4.bar_callout((rb_p * 0.707, rb_p * 0.707), (ro_p + sh.p(4.2) / vp4.zoom, 0.55 * ro_p), "PL1", f"{nb_p}-{fn_cfg.main_dia_mm}ø", "right", radius_paper=1.42)
+        vp4.bar_callout((-rsp_p * 0.707, rsp_p * 0.707), (-ro_p - sh.p(4.2) / vp4.zoom, 0.55 * ro_p), "PL2", f"{fn_cfg.stirrup_dia_mm}ø@{int(fn_cfg.stirrup_spc_end_mm)}", "left", radius_paper=1.42)
+        vp4.title_below_paper(204.0, f"PILE ø{int(p_dia_v4)} CAGE (75mm COV)", x_paper_override=255.0)
+    elif ctx.abut_found_kind == "well" or ctx.pier_found_kind == "well":
+        s_v4 = choose_clean_scale((ctx.well_outer_d_mm + 900.0) / 42.0, min_scale=100.0, max_scale=250.0)
+        vp4 = ViewPort2D(sh, cx_paper=255.0, oy_paper=245.0, view_scale=s_v4)
+        ro_w = 0.5 * ctx.well_outer_d_mm
+        ri_w = 0.5 * ctx.well_inner_d_mm
+        vp4.circle((0.0, 0.0), ro_w, layer="FOUNDATION")
+        vp4.circle((0.0, 0.0), ri_w, layer="CONC_OUTLINE")
+        vp4.circle((0.0, 0.0), ro_w - 75.0, layer="REBAR_STIRRUP")
+        vp4.circle((0.0, 0.0), ri_w + 75.0, layer="REBAR_STIRRUP")
+        vp4.dim_h(-ro_w, -ro_w, ro_w, -ro_w, -ro_w - sh.p(4.2) / vp4.zoom, height_paper=1.28)
+        vp4.title_below_paper(204.0, f"WELL STEINING ø{ctx.well_outer_d_mm/1000.0:.1f}m / ø{ctx.well_inner_d_mm/1000.0:.1f}m", x_paper_override=255.0)
+    else:
+        # Open / Raft Footing Edge U-Bar & 150mm PCC Detail (Zero Phantom Piles!)
+        s_v4 = choose_clean_scale(max(2400.0 / 48.0, (ctx.abut_cap_fnd_h_mm + 500.0) / 36.0), min_scale=30.0, max_scale=75.0)
+        vp4 = ViewPort2D(sh, cx_paper=255.0, oy_paper=255.0, view_scale=s_v4)
+        ft_h = ctx.abut_cap_fnd_h_mm
+        vp4.rect(-900.0, -ft_h, 900.0, 0.0, layer="FOUNDATION")
+        vp4.pcc_stipple_rect(-1050.0, -ft_h - 150.0, 1050.0, -ft_h)
+        vp4.poly([(-825.0, -ft_h + 75.0), (825.0, -ft_h + 75.0), (825.0, -75.0), (-825.0, -75.0)], layer="REBAR_MAIN")
+        vp4.dim_v(900.0, -ft_h, 900.0, 0.0, 1080.0, height_paper=1.28)
+        vp4.title_below_paper(204.0, f"OPEN/RAFT FOOTING ({int(ft_h)} THK, 75mm COV)", x_paper_override=255.0)
+
+    # ---- VIEW 5 (Middle-Right Lower [220..291] x [44..186] mm): MASTER BRIDGE STEEL SUMMARY TABLE ----
+    st_sum = summarize_context_steel(ctx)
+    sum_rows = [
+        ["SHEET / GROUP", "TONNAGE (MT)"],
+        ["SH03 Superstructure", f"{st_sum['sh03_mt']:.3f} MT"],
+        ["SH04 Pier / Approach", f"{st_sum['sh04_mt']:.3f} MT"],
+        ["SH05 Abut. & Found.", f"{st_sum['sh05_mt']:.3f} MT"],
+        [f"TOTAL ({ctx.rebar_grade})", f"{st_sum['total_mt']:.3f} MT"],
+    ]
+    y_st_after = _draw_table(sh, 220.0, 184.0, "TOTAL BRIDGE REBAR:-", [44.0, 27.0], sum_rows, row_h_p=5.2, header_first=True)
+    dia_rows = [["DIA", "WEIGHT (kg)"]] + [[k, f"{v:,.1f}"] for k, v in sorted(st_sum["by_diameter_kg"].items(), key=lambda x: int(x[0].replace("Ø", "").replace("ø", "")))]
+    _draw_table(sh, 220.0, y_st_after - 4.0, "BY DIAMETER (IS:2502):-", [28.0, 43.0], dia_rows[:8], row_h_p=4.6, header_first=True)
+
+    # ---- RIGHT COLUMN [297 .. 409 mm]: VECTOR IS:2502 BBS + LEGEND + MANDATORY SITE NOTES ----
+    y_after = sh.draw_vector_bbs_schedule(297.0, 283.0, ctx.bbs_sh05, row_h_p=6.8)
+    notes_sh05 = [
+        f"ACTIVE TEMPLATES: {ab_cfg.template_name} & {fn_cfg.template_name}.",
+        "CLEAR COVER: 75mm FOR PILES, CAPS/RAFTS & EARTH FACES; 50mm FOR FRONT FACES.",
+        "SITE NOTE: CHIP PILE HEAD OVER 150mm EMBEDMENT CAREFULLY & ANCHOR Ld ABOVE BOT MAT.",
+        "TREMMIE CONCRETE IN BORED PILES SHALL HAVE +10% EXTRA CEMENT OVER M35 MIX (IRC:78).",
+    ]
+    sh.draw_notes_and_legend_box(297.0, y_after - 3.0, 108.0, notes_sh05, include_rebar_legend=True)
+    auto_deoverlap_sheet_texts(sh)
+    return sh
+
+
+# =============================================================================
+# HIGH-LEVEL ORCHESTRATION: SINGLE SHEET PREVIEW/DXF & COMPLETE 5-SHEET ZIP PACK
+# =============================================================================
+SHEET_BUILDERS = {
+    "SH01": build_parametric_sh01_gad1,
+    "SH02": build_parametric_sh02_gad2,
+    "SH03": build_parametric_sh03_superstructure,
+    "SH04": build_parametric_sh04_pier_or_deck,
+    "SH05": build_parametric_sh05_abutment_foundation,
+    "SH06": build_parametric_sh06_foundation,
+    "SH07": build_parametric_sh07_deck_cross_girder,
+    "SH08": build_parametric_sh08_misc_master_bbs,
+    "SH09": build_parametric_sh09_specialist_super,
+}
+
+
+def generate_single_gfc_sheet(
+    payload: dict[str, Any] | None,
+    sheet_id: str = "SH01",
+    out_dir: Path | str | None = None,
+    dpi: int = 190,
+) -> dict[str, Any]:
+    sid = str(sheet_id or "SH01").upper().strip()
+    if sid not in SHEET_BUILDERS:
+        sid = "SH01"
+
+    ctx = extract_unified_gfc_context(payload)
+    sh = SHEET_BUILDERS[sid](ctx)
+
+    base_dir = Path(out_dir) if out_dir else (Path(__file__).resolve().parent.parent / "generated_gfc_sheets")
+    base_dir.mkdir(parents=True, exist_ok=True)
+
+    safe_btype = ctx.bridge_type.upper()
+    len_tag = f"{int(round(ctx.total_len_mm / 1000.0))}m"
+    stem = f"{sid}_{safe_btype}_{len_tag}"
+    dxf_path = base_dir / f"{stem}.dxf"
+    pdf_path = base_dir / f"{stem}.pdf"
+    png_path = base_dir / f"{stem}.png"
+
+    audit = sh.save_and_render(dxf_path, pdf_path, png_path, dpi=dpi)
+    steel_sum = summarize_context_steel(ctx)
+    cat_meta = next((c for c in SHEET_CATALOG if c["id"] == sid), SHEET_CATALOG[0])
+
+    return {
+        "ok": True,
+        "sheet_id": sid,
+        "sheet_code": cat_meta["code"],
+        "sheet_short": cat_meta["short"],
+        "sheet_title": cat_meta["title"],
+        "sheet_scale": sh.S,
+        "bridge_type": ctx.bridge_type,
+        "family": ctx.family,
+        "n_spans": ctx.n_spans,
+        "total_len_m": round(ctx.total_len_mm / 1000.0, 2),
+        "deck_w_m": round(ctx.deck_w_mm / 1000.0, 2),
+        "skew_deg": ctx.skew_deg,
+        "midas_verified": ctx.midas_verified,
+        "midas_run_id": ctx.midas_run_id,
+        "dxf_path": str(dxf_path),
+        "pdf_path": str(pdf_path),
+        "png_path": str(png_path),
+        "png_filename": png_path.name,
+        "dxf_filename": dxf_path.name,
+        "audit": audit,
+        "steel_summary": steel_sum,
+        "cad_settings_applied": ctx.cad_settings,
+        "active_templates": {
+            k: {
+                "id": v.template_id,
+                "name": v.template_name,
+                "main_dia_mm": v.main_dia_mm,
+                "main_spacing_mm": v.main_spacing_mm,
+                "stirrup_spc_end_mm": v.stirrup_spc_end_mm,
+                "stirrup_spc_mid_mm": v.stirrup_spc_mid_mm,
+                "live_synced": k in (ctx.live_rebar_eval or {}),
+                "custom_marks": list(((ctx.live_rebar_eval or {}).get(k) or {}).get("custom_marks") or []),
+            }
+            for k, v in ctx.rebar_cfgs.items()
+        },
+    }
+
+
+def generate_complete_5sheet_gfc_pack(
+    payload: dict[str, Any] | None,
+    out_dir: Path | str | None = None,
+    dpi: int = 190,
+) -> dict[str, Any]:
+    """Generate all 5 Formal AutoCAD R2018 `.dxf` + `.pdf` + `.png` sheets + Master IS:2502 BBS `.csv`/`.json` + `.zip`."""
+    ctx = extract_unified_gfc_context(payload)
+    safe_btype = ctx.bridge_type.upper()
+    len_tag = f"{int(round(ctx.total_len_mm / 1000.0))}m"
+
+    base_dir = Path(out_dir) if out_dir else (Path(__file__).resolve().parent.parent / "generated_gfc_sheets" / f"Pack_{safe_btype}_{len_tag}")
+    base_dir.mkdir(parents=True, exist_ok=True)
+
+    sheets_out: list[dict[str, Any]] = []
+    for cat in SHEET_CATALOG:
+        sid = cat["id"]
+        sh = SHEET_BUILDERS[sid](ctx)
+        stem = f"{sid}_{cat['code']}_{safe_btype}_{len_tag}"
+        dxf_p = base_dir / f"{stem}.dxf"
+        pdf_p = base_dir / f"{stem}.pdf"
+        png_p = base_dir / f"{stem}.png"
+        audit = sh.save_and_render(dxf_p, pdf_p, png_p, dpi=dpi)
+        sheets_out.append({
+            "sheet_id": sid,
+            "code": cat["code"],
+            "title": cat["title"],
+            "scale": sh.S,
+            "dxf_path": str(dxf_p),
+            "pdf_path": str(pdf_p),
+            "png_path": str(png_p),
+            "dxf_filename": dxf_p.name,
+            "png_filename": png_p.name,
+            "audit": audit,
+        })
+
+    # Write Master IS:2502 BBS CSV + Context JSON (All Reinforcement Sheets SH03..SH08)
+    all_bbs = (
+        [("SH03", r) for r in ctx.bbs_sh03]
+        + [("SH04", r) for r in ctx.bbs_sh04]
+        + [("SH05", r) for r in ctx.bbs_sh05]
+        + [("SH06", r) for r in ctx.bbs_sh06]
+        + [("SH07", r) for r in ctx.bbs_sh07]
+        + [("SH08", r) for r in ctx.bbs_sh08]
+    )
+    csv_path = base_dir / f"MASTER_IS2502_BBS_{safe_btype}_{len_tag}.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as cf:
+        wr = csv.writer(cf)
+        wr.writerow(["Sheet", "Group", "Bar_Mark", "Location", "Dia_mm", "Spacing_mm", "Members", "Bars_per_Member", "Total_Bars", "Cut_Length_mm", "Unit_Wt_kg_m", "Total_Wt_kg"])
+        for s_id, r in all_bbs:
+            wr.writerow([s_id, r.sheet_group, r.bar_mark, r.member_location, r.dia_mm, r.spacing_mm or "", r.num_members, r.bars_per_member, r.total_bars, int(r.cut_length_mm), r.unit_wt_kg_m, r.total_wt_kg])
+
+    steel_sum = summarize_context_steel(ctx)
+    manifest = {
+        "bridge_type": ctx.bridge_type,
+        "family": ctx.family,
+        "spans_mm": ctx.spans_mm,
+        "total_len_mm": ctx.total_len_mm,
+        "deck_w_mm": ctx.deck_w_mm,
+        "skew_deg": ctx.skew_deg,
+        "midas_verified": ctx.midas_verified,
+        "midas_run_id": ctx.midas_run_id,
+        "steel_summary": steel_sum,
+        "sheets": sheets_out,
+    }
+    json_path = base_dir / f"GFC_PACK_MANIFEST_{safe_btype}_{len_tag}.json"
+    json_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    zip_path = base_dir / f"Formal_GFC_Drawings_{safe_btype}_{len_tag}_{len(sheets_out)}Sheets_DXF_PDF_BBS.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for s_info in sheets_out:
+            zf.write(s_info["dxf_path"], arcname=Path(s_info["dxf_path"]).name)
+            zf.write(s_info["pdf_path"], arcname=Path(s_info["pdf_path"]).name)
+        zf.write(csv_path, arcname=csv_path.name)
+        zf.write(json_path, arcname=json_path.name)
+
+    return {
+        "ok": True,
+        "bridge_type": ctx.bridge_type,
+        "family": ctx.family,
+        "zip_path": str(zip_path),
+        "zip_filename": zip_path.name,
+        "csv_path": str(csv_path),
+        "manifest_path": str(json_path),
+        "steel_summary": steel_sum,
+        "sheets": sheets_out,
+    }
+
+
+generate_complete_gfc_pack = generate_complete_5sheet_gfc_pack

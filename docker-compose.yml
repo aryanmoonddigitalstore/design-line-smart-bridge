@@ -1,0 +1,30 @@
+services:
+  bridge-app:
+    build: .
+    container_name: design_line_smart_bridge
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - DL_CLOUD_MODE=1
+      - DL_DATA_DIR=/data
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:8769:8769"
+    deploy:
+      resources:
+        limits:
+          memory: 6G
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: design_line_tunnel
+    restart: unless-stopped
+    network_mode: "host"
+    command: tunnel --no-autoupdate run --token-file /etc/cloudflared/tunnel.token
+    volumes:
+      - ./cloudflared.token:/etc/cloudflared/tunnel.token:ro
+    depends_on:
+      bridge-app:
+        condition: service_healthy

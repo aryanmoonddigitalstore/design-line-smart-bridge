@@ -1,0 +1,689 @@
+"""Live 3D-to-2D Active-Template Rebar Overlay & IS:2502 BBS Sync for Formal 9-Sheet GFC (`v6.23.0` / K-93).
+
+Guarantees a SINGLE SOURCE OF TRUTH across:
+  1. Pure 3D Bridge DXF (`bridge_3d_pure_dxf_exporter.py`)
+  2. Stage-3 1:1 3D-Synced 2D Slicer (`rebar_section_slicer_dxf.py`)
+  3. Stage-3 Formal 9-Sheet Consultant GFC Pack (`SH03..SH08`)
+
+Every change to an active rebar template (switching template, editing bar dia/count/spacing,
+or drawing custom bars, hooks `90°/135°/180°/Z`, dots, or auto-stirrups in the Full-Screen
+Mouse Designer) automatically flows through `_resolve_active_spray_groups_for_component()` ->
+`evaluate_spray_groups_3d()` into BOTH the 2D GFC viewports AND the IS:2502 BBS schedules!
+"""
+from __future__ import annotations
+
+import math
+import re
+from typing import Any, Callable
+
+from gfc_engine.bbs_calculator import rebar_unit_weight_kg_m, round_cut_mm
+from gfc_engine.master_schema import BBSRow
+
+from .rebar_spray_engine import evaluate_spray_groups_3d
+from .segment_ast_checker import _resolve_active_spray_groups_for_component
+
+_AX_IDX = {"x": 0, "y": 1, "z": 2}
+
+
+def _is_custom_group(ge: dict[str, Any]) -> bool:
+    gid = str(ge.get("id") or "").lower()
+    sp = ge.get("spray_spec") if isinstance(ge.get("spray_spec"), dict) else {}
+    orig = str(ge.get("origin") or sp.get("origin") or "").lower()
+    mk = str(ge.get("mark") or "").upper()
+    if orig in ("mouse_2d", "auto_stirrup", "custom", "user_drawn"):
+        return True
+    if gid.startswith(("usr_", "custom_", "md_", "st_auto_", "as_")):
+        return True
+    if re.match(r"^(U|M|AS)\d+", mk):
+        return True
+    return False
+
+
+def _layer_for_role(role: str, is_custom: bool = False, color_role: str = "") -> str:
+    cr = str(color_role or "").lower().strip()
+    if cr == "stirrup":
+        return "REBAR_STIRRUP"
+    if cr == "top_dash":
+        return "REBAR_TOP_DASH"
+    if cr == "sec":
+        return "REBAR_SEC"
+    if cr == "skin":
+        return "REBAR_SKIN"
+    if cr == "main":
+        return "REBAR_MAIN"
+    r = str(role or "main").lower()
+    if r in ("tie", "diamond_tie", "link", "stirrup", "spiral"):
+        return "REBAR_STIRRUP"
+    if r in ("top_bar", "deck_cont"):
+        return "REBAR_TOP_DASH"
+    if r in ("curtailed", "inner_ring", "sec", "dist"):
+        return "REBAR_SEC"
+    if r in ("skin", "haunch", "cb_loop"):
+        return "REBAR_SKIN"
+    if is_custom:
+        return "REBAR_MAIN"
+    return "REBAR_MAIN"
+
+
+def _parse_spacing_mm(gap_label: str) -> float | None:
+    m = re.search(r"@\s*(\d+(?:\.\d+)?)", str(gap_label or ""))
+    if m:
+        try:
+            v = float(m.group(1))
+            if 35.0 <= v <= 1000.0:
+                return round(v, 0)
+        except Exception:
+            pass
+    return None
+
+
+def _shape_poly_for_group(ge: dict[str, Any]) -> tuple[str, list[tuple[float, float]]]:
+    """Return `(shape_code, normalized_2d_polyline)` for the IS:2502 BBS shape sketch."""
+    sh = str(ge.get("shape") or "00").upper().strip()
+    role = str(ge.get("role") or "main").lower()
+    desc = str(ge.get("desc") or "").lower()
+
+    if "octag" in desc:
+        return "SH_51_CLOSED_STIRRUP_135", [
+            (0.32, 0.85), (0.68, 0.85), (0.86, 0.66), (0.86, 0.34),
+            (0.68, 0.15), (0.32, 0.15), (0.14, 0.34), (0.14, 0.66), (0.32, 0.85),
+        ]
+    if "diamond" in desc or role == "diamond_tie":
+        return "SH_51_CLOSED_STIRRUP_135", [(0.50, 0.86), (0.86, 0.50), (0.50, 0.14), (0.14, 0.50), (0.50, 0.86)]
+    if "crosstie" in desc or "90/135" in desc or sh == "99":
+        return "SH_99_CHAIR_BAR", [(0.22, 0.66), (0.12, 0.48), (0.88, 0.48), (0.88, 0.24)]
+    if "spiral" in desc or "helix" in desc or sh in ("67", "77"):
+        return "SH_77_HELICAL_SPIRAL", [
+            (0.10, 0.28), (0.24, 0.78), (0.38, 0.22), (0.52, 0.78),
+            (0.66, 0.22), (0.80, 0.78), (0.90, 0.45),
+        ]
+    if "z-bend" in desc or "z_bend" in desc or sh in ("34", "41"):
+        return "SH_26_CRANKED_CURTAIL", [(0.10, 0.22), (0.28, 0.22), (0.28, 0.50), (0.72, 0.50), (0.72, 0.78), (0.90, 0.78)]
+    if "180" in desc or sh in ("12", "13"):
+        return "SH_12_DOUBLE_L_U", [
+            (0.24, 0.72), (0.12, 0.72), (0.12, 0.44), (0.88, 0.44), (0.88, 0.72), (0.76, 0.72),
+        ]
+    if role in ("tie", "stirrup", "link") or sh in ("51", "52", "56"):
+        return "SH_51_CLOSED_STIRRUP_135", [
+            (0.28, 0.68), (0.18, 0.82), (0.82, 0.82), (0.82, 0.18),
+            (0.18, 0.18), (0.18, 0.82), (0.32, 0.72),
+        ]
+    if sh in ("21", "26", "31") or "u-bar" in desc or "u bar" in desc or "double" in desc or "hook" in desc:
+        return "SH_21_DEEP_U_CAP", [(0.14, 0.74), (0.14, 0.26), (0.86, 0.26), (0.86, 0.74)]
+    if sh in ("11", "15") or "l-bar" in desc or "l bar" in desc:
+        return "SH_11_L_BEND", [(0.18, 0.82), (0.18, 0.24), (0.84, 0.24)]
+    if "crank" in desc or "bent" in desc:
+        return "SH_26_CRANKED_CURTAIL", [(0.08, 0.26), (0.28, 0.26), (0.38, 0.74), (0.62, 0.74), (0.72, 0.26), (0.92, 0.26)]
+    return "SH_00_STRAIGHT", [(0.10, 0.50), (0.90, 0.50)]
+
+
+def build_live_bbs_rows_from_eval(
+    live_entry: dict[str, Any] | None,
+    sheet_group: str,
+    num_members: int = 1,
+    steel_grade: str = "Fe500D",
+    exclude_subdomains: set[str] | None = None,
+    only_subdomains: set[str] | None = None,
+    max_rows: int = 8,
+    mark_prefix: str = "",
+) -> list[BBSRow]:
+    """Convert evaluated `groups_eval` from the active template into formal IS:2502 `BBSRow` items."""
+    if not isinstance(live_entry, dict):
+        return []
+    ev = live_entry.get("eval")
+    if not isinstance(ev, dict):
+        return []
+    ge_list = ev.get("groups_eval") or []
+    if not ge_list:
+        return []
+
+    excl = {s.lower() for s in (exclude_subdomains or set())}
+    only = {s.lower() for s in (only_subdomains or set())} if only_subdomains else None
+
+    filtered: list[dict[str, Any]] = []
+    for ge in ge_list:
+        if not isinstance(ge, dict):
+            continue
+        is_c = _is_custom_group(ge)
+        sd = str(((ge.get("spray_spec") or {}).get("sub_domain")) or "").lower()
+        if excl and sd in excl and not is_c:
+            continue
+        if only is not None and sd not in only and not is_c:
+            continue
+        if int(ge.get("sprayed_count") or 0) <= 0:
+            continue
+        filtered.append(ge)
+
+    if not filtered:
+        return []
+
+    # Prioritize custom/user-drawn groups so they are NEVER dropped by max_rows!
+    custom_ge = [g for g in filtered if _is_custom_group(g)]
+    std_ge = [g for g in filtered if not _is_custom_group(g)]
+    ordered = (std_ge[: max(1, max_rows - len(custom_ge))] + custom_ge)[:max_rows]
+
+    rows: list[BBSRow] = []
+    used_marks: set[str] = set()
+    n_mem = max(1, int(num_members))
+    for idx, ge in enumerate(ordered):
+        raw_mk = str(ge.get("mark") or f"B{idx + 1}").strip().upper()[:5]
+        mk = f"{mark_prefix}{raw_mk}" if (mark_prefix and not raw_mk.startswith(mark_prefix) and not _is_custom_group(ge)) else raw_mk
+        mk = mk[:5]
+        if mk in used_marks:
+            mk = f"{mk[:3]}{idx + 1}"[:5]
+        used_marks.add(mk)
+
+        dia = max(8, min(40, int(round(float(ge.get("dia_mm") or 16)))))
+        cnt_one = max(1, int(ge.get("sprayed_count") or 1))
+        tot_bars = cnt_one * n_mem
+        cut_mm = round_cut_mm(max(300.0, float(ge.get("cut_length_m") or 1.0) * 1000.0))
+        tot_len_m = round(tot_bars * cut_mm / 1000.0, 3)
+        uw = rebar_unit_weight_kg_m(dia)
+        tot_wt = round(tot_len_m * uw, 2)
+        spc_mm = _parse_spacing_mm(str(ge.get("gap_label") or ""))
+        sh_code, sh_poly = _shape_poly_for_group(ge)
+        desc = str(ge.get("desc") or "Active Template Bar").strip()
+        if len(desc) > 28:
+            desc = desc[:27].rstrip(" -/,(")
+
+        rows.append(
+            BBSRow(
+                sheet_group=sheet_group,  # type: ignore[arg-type]
+                bar_mark=mk,
+                member_location=desc,
+                shape_code=sh_code,  # type: ignore[arg-type]
+                dia_mm=dia,
+                spacing_mm=spc_mm,
+                num_members=n_mem,
+                bars_per_member=cnt_one,
+                total_bars=tot_bars,
+                leg_dims_mm={"L": round(cut_mm, 0)},
+                bend_deduction_mm=0.0,
+                lap_allowance_mm=0.0,
+                cut_length_mm=cut_mm,
+                total_length_m=tot_len_m,
+                unit_wt_kg_m=uw,
+                total_wt_kg=tot_wt,
+                steel_grade=steel_grade,
+                shape_poly_norm=sh_poly,
+                shape_label_text=f"L={int(round(cut_mm))}",
+            )
+        )
+    return rows
+
+
+def evaluate_bridge_active_rebar_for_gfc(
+    ctx: Any,
+    user_tpl_cfg: dict[str, Any] | None = None,
+    payload_tpls: dict[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Evaluate real 3D sprayed rebar cages for EVERY active bridge concrete component (1:1 with Pure 3D DXF)."""
+    out: dict[str, dict[str, Any]] = {}
+    btype = str(ctx.bridge_type or "tbeam").lower()
+    W = float(ctx.deck_w_mm)
+    ds = float(ctx.slab_thk_mm)
+    D_sup = max(450.0, float(ctx.super_depth_mm - ctx.wc_thk_mm))
+    L_sp = max(3000.0, float(ctx.spans_mm[0]) - float(ctx.exp_gap_mm or 0.0))
+
+    def _eval_one(comp_key: str, studio_comp: str, params_mm: dict[str, Any], max_vis: int = 180) -> None:
+        try:
+            prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
+                studio_comp,
+                comp_key,
+                params_mm,
+                user_tpl_cfg=user_tpl_cfg,
+                payload_rebar_templates=payload_tpls,
+            )
+            if not sgroups:
+                return
+            ev = evaluate_spray_groups_3d(studio_comp, prms, cov, sgroups, max_vis_per_instance=max_vis)
+            ge_list = ev.get("groups_eval") or []
+            custom_marks = [str(g.get("mark") or "") for g in ge_list if _is_custom_group(g) and g.get("mark")]
+            out[comp_key] = {
+                "comp_key": comp_key,
+                "studio_comp": studio_comp,
+                "params_mm": prms,
+                "cover_mm": cov,
+                "tpl_label": str(tpl_lbl or studio_comp),
+                "spray_groups": sgroups,
+                "eval": ev,
+                "custom_marks": custom_marks,
+                "total_steel_kg": float(ev.get("total_steel_kg") or 0.0),
+            }
+        except Exception:
+            pass
+
+    # 1. Superstructure / Box Culvert
+    if btype == "boxb":
+        bc = ctx.box_culvert_mm or {}
+        n_cells = max(1, int(round(bc.get("n_cells", ctx.n_spans or 2))))
+        tw = float(bc.get("tw_mm", 400.0))
+        Hc = float(bc.get("cell_h_mm", 3500.0))
+        cell_w = max(1500.0, float(bc.get("cell_w_mm", ctx.spans_mm[0])))
+        _eval_one("box_culvert", "box_2cell", {"nCells": n_cells, "cellW": cell_w, "cellH": Hc, "wallT": tw, "barrel": W})
+    elif btype == "slab":
+        _eval_one("rcc_girder", "solid_slab", {"slW": W, "slD": D_sup, "slL": L_sp})
+        _eval_one("deck_slab", "solid_slab", {"slW": W, "slD": D_sup, "slL": L_sp})
+    elif btype in ("box", "extra"):
+        pb = ctx.psc_box_mm or {}
+        _eval_one(
+            "rcc_girder",
+            "psc_box_1cell",
+            {
+                "deckW": W,
+                "boxD": D_sup,
+                "botW": max(W * 0.44, float(pb.get("w_bot_box_mm", W - 3800.0))),
+                "webT": max(320.0, float(pb.get("web_thk_mm", 400.0))),
+                "topT": max(240.0, float(pb.get("top_slab_mm", ds))),
+                "botT": max(220.0, float(pb.get("bot_slab_mm", 260.0))),
+                "span": L_sp,
+            },
+        )
+        _eval_one("deck_slab", "solid_slab", {"slW": W, "slD": ds, "slL": L_sp})
+    elif btype == "psci":
+        _eval_one(
+            "rcc_girder",
+            "psci_girder",
+            {
+                "deckW": W,
+                "girderD": D_sup,
+                "webB": float(ctx.web_thk_mm or 280.0),
+                "bulbW": float(ctx.bulb_w_mm or 650.0),
+                "slabT": ds,
+                "span": L_sp,
+                "nGirders": int(ctx.n_girders or 4),
+                "girderYmm": list(ctx.girder_y_mm or []),
+            },
+        )
+        _eval_one("deck_slab", "solid_slab", {"slW": W, "slD": ds, "slL": L_sp})
+    else:
+        if ctx.family != "steel_composite":
+            _eval_one(
+                "rcc_girder",
+                "tbeam_3g",
+                {
+                    "deckW": W,
+                    "girderD": D_sup,
+                    "webB": float(ctx.web_thk_mm or 400.0),
+                    "slabT": ds,
+                    "span": L_sp,
+                    "nGirders": int(ctx.n_girders or 3),
+                    "girderYmm": list(ctx.girder_y_mm or []),
+                },
+            )
+        _eval_one("deck_slab", "solid_slab", {"slW": W, "slD": ds, "slL": L_sp})
+
+    # 2. Cross-Girder / End Diaphragm
+    if btype in ("tbeam", "psci"):
+        cg_l = max(4200.0, W - 900.0)
+        cg_d = max(1050.0, ctx.super_depth_mm - 200.0)
+        _eval_one("cross_girder", "cross_girder", {"cgL": cg_l, "cgD": cg_d, "cgW": 350.0})
+
+    # 3. Pier Cap & Pier Shaft
+    if ctx.n_spans >= 2 and btype != "boxb":
+        _eval_one(
+            "pier_cap",
+            "pier_cap",
+            {
+                "capL": float(ctx.pier_cap_l_trans_mm or (W - 600.0)),
+                "capW": float(ctx.pier_cap_w_long_mm or 2100.0),
+                "capD": float(ctx.pier_cap_h_mm or 1350.0),
+            },
+        )
+        if str(ctx.pier_type).lower() in ("wall", "hammer", "pylon"):
+            _eval_one(
+                "pier_stem",
+                "pier_rect",
+                {
+                    "bx": float(ctx.pier_wall_w_mm or 4500.0),
+                    "by": float(ctx.pier_wall_t_mm or 1200.0),
+                    "hz": float(ctx.pier_shaft_h_mm or 6000.0),
+                },
+            )
+        else:
+            col_ys = list(ctx.pier_col_y_mm) if ctx.pier_col_y_mm else [0.0]
+            _eval_one(
+                "pier_stem",
+                "pier_circ",
+                {
+                    "dia": float(ctx.pier_col_dia_mm or 1200.0),
+                    "hz": float(ctx.pier_shaft_h_mm or 6000.0),
+                    "colYmm": col_ys,
+                },
+            )
+
+    # 4. Abutment & Foundation
+    if btype != "boxb":
+        _eval_one(
+            "abutment",
+            "abutment",
+            {
+                "abL": W,
+                "abH": max(1800.0, float(ctx.abut_stem_h_mm or 3800.0)),
+                "abT": float(ctx.abut_stem_t_mm or 900.0),
+                "capH": float(ctx.abut_cap_h_mm or 900.0),
+            },
+        )
+        fkind = str(ctx.pier_found_kind if ctx.n_spans >= 2 else ctx.abut_found_kind).lower()
+        fw = float(ctx.pier_cap_fnd_w_mm if ctx.n_spans >= 2 else ctx.abut_cap_fnd_w_mm)
+        fl = float(ctx.pier_cap_fnd_l_mm if ctx.n_spans >= 2 else ctx.abut_cap_fnd_l_mm)
+        fh = float(ctx.pier_cap_fnd_h_mm if ctx.n_spans >= 2 else ctx.abut_cap_fnd_h_mm)
+        if "well" in fkind:
+            wd = float(ctx.well_outer_d_mm or 6000.0)
+            _eval_one("foundation", "well_caisson", {"wellDia": wd, "steinT": round(wd * 0.16), "wellH": float(ctx.pier_pile_len_mm or 12000.0), "capD": fh}, max_vis=90)
+        elif "open" in fkind or "raft" in fkind:
+            _eval_one("foundation", "open_footing", {"ftX": fw, "ftY": fl, "ftD": fh}, max_vis=90)
+        else:
+            pdia = float(ctx.pier_pile_dia_mm if ctx.n_spans >= 2 else ctx.abut_pile_dia_mm)
+            plen = float(ctx.pier_pile_len_mm if ctx.n_spans >= 2 else ctx.abut_pile_len_mm)
+            nx = max(1, int(ctx.pier_pile_n_long if ctx.n_spans >= 2 else ctx.abut_pile_n_long))
+            ny = max(1, int(ctx.pier_pile_n_trans if ctx.n_spans >= 2 else ctx.abut_pile_n_trans))
+            px_s = max(0.0, fw - 2.0 * pdia)
+            py_s = max(0.0, fl - 2.0 * pdia)
+            xs_p = [0.0] if nx == 1 else [-0.5 * px_s + i * (px_s / (nx - 1)) for i in range(nx)]
+            ys_p = [0.0] if ny == 1 else [-0.5 * py_s + j * (py_s / (ny - 1)) for j in range(ny)]
+            p_centers = [[dxp, dyp] for dxp in xs_p for dyp in ys_p]
+            _eval_one(
+                "foundation",
+                "pile_cap",
+                {"pcX": fw, "pcY": fl, "pcD": fh, "pileDia": pdia, "pileLen": plen, "pileCentersMm": p_centers},
+                max_vis=90,
+            )
+
+    return out
+
+
+# =============================================================================
+# 2D VIEWPORT LIVE REBAR SLICER & ELEVATION PROJECTOR (FOR SH03..SH08)
+# =============================================================================
+def slice_live_rebar_section_into_vp(
+    vp: Any,
+    live_entry: dict[str, Any] | None,
+    *,
+    cut_axis: str,
+    cut_val: float,
+    u_axis: str,
+    v_axis: str,
+    map_uv_fn: Callable[[float, float], tuple[float, float]],
+    filter_pt_fn: Callable[[tuple[float, float, float]], bool] | None = None,
+    only_subdomains: set[str] | None = None,
+    exclude_subdomains: set[str] | None = None,
+    slice_tol_mm: float = 340.0,
+    dot_radius_scale: float = 0.50,
+    bounds_uv: tuple[float, float, float, float] | None = None,
+) -> dict[str, Any]:
+    """Slice active-template 3D `groups_eval` at `cut_axis = cut_val` and render crisp 2D dots & in-plane stirrups/bars into `vp`."""
+    res_meta = {"drawn": False, "dots": 0, "polys": 0, "marks": [], "custom_marks": []}
+    if not isinstance(live_entry, dict) or not isinstance(live_entry.get("eval"), dict):
+        return res_meta
+
+    c_i = _AX_IDX[cut_axis.lower()]
+    u_i = _AX_IDX[u_axis.lower()]
+    v_i = _AX_IDX[v_axis.lower()]
+    only = {s.lower() for s in only_subdomains} if only_subdomains else None
+    excl = {s.lower() for s in (exclude_subdomains or set())}
+
+    drawn_dots: list[tuple[float, float]] = []
+    seen_marks: list[str] = []
+    seen_custom: list[str] = []
+
+    def _in_bounds(uu: float, vv: float) -> bool:
+        if bounds_uv is None:
+            return True
+        return (bounds_uv[0] <= uu <= bounds_uv[1]) and (bounds_uv[2] <= vv <= bounds_uv[3])
+
+    def _add_dot(uu: float, vv: float, dia_v: float, role_lyr: str = "REBAR_MAIN") -> None:
+        if not _in_bounds(uu, vv):
+            return
+        for dx, dy in drawn_dots:
+            if (uu - dx) ** 2 + (vv - dy) ** 2 < 25.0:
+                return
+        drawn_dots.append((uu, vv))
+        if hasattr(vp, "rebar_dot"):
+            vp.rebar_dot((uu, vv), dia_mm=float(dia_v), role_layer=role_lyr)
+        else:
+            vp.circle((uu, vv), max(7.0, min(22.0, float(dia_v) * dot_radius_scale)), layer="REBAR_DOT", solid_fill=True)
+        res_meta["dots"] += 1
+
+    cad_cfg = getattr(getattr(vp, "sh", None), "cad_cfg", {}) or {}
+    use_d2d = bool(cad_cfg.get("use_template_drafting_2d", True))
+    d2d_vkey = "cross_section" if cut_axis.lower() == "y" else ("plan" if cut_axis.lower() == "z" else "elevation")
+
+    for ge in (live_entry["eval"].get("groups_eval") or []):
+        if not isinstance(ge, dict):
+            continue
+        sd = str(((ge.get("spray_spec") or {}).get("sub_domain")) or "").lower()
+        if excl and sd in excl:
+            continue
+        if only is not None and sd not in only:
+            continue
+        polys = ge.get("polylines_3d_mm") or []
+        if not polys:
+            continue
+
+        d2d = ge.get("drafting_2d") if isinstance(ge.get("drafting_2d"), dict) else {}
+        d2d_v = ((d2d.get("views") or {}).get(d2d_vkey) or {}) if use_d2d else {}
+        d2d_repr = str(d2d_v.get("repr") or "").lower()
+        if use_d2d and d2d_repr == "hidden":
+            continue
+
+        is_cust = _is_custom_group(ge)
+        role = str(ge.get("role") or "main").lower()
+        lyr = _layer_for_role(role, is_custom=is_cust, color_role=str(d2d.get("color_role") or ""))
+        dia = float(ge.get("dia_mm") or 16.0)
+        mk = str(ge.get("mark") or "").upper()
+        grp_hit = False
+
+        # Candidate in-plane polylines near `cut_val`: collect `(dist_to_cut, pts_2d)`
+        inplane_cands: list[tuple[float, list[tuple[float, float]]]] = []
+
+        for poly in polys:
+            if not poly or len(poly) < 2:
+                continue
+            if filter_pt_fn is not None:
+                mid_pt = poly[len(poly) // 2]
+                if not filter_pt_fn((float(mid_pt[0]), float(mid_pt[1]), float(mid_pt[2]))):
+                    continue
+
+            cs = [float(p[c_i]) for p in poly]
+            us = [float(p[u_i]) for p in poly]
+            vs = [float(p[v_i]) for p in poly]
+            c_span = max(cs) - min(cs)
+            uv_span = max(max(us) - min(us), max(vs) - min(vs))
+
+            # Case 1: Bar runs predominantly along `cut_axis` (or template marks it as `dot` in this view) -> DOT!
+            if (not (use_d2d and d2d_repr == "profile")) and (c_span > max(120.0, uv_span * 1.15) or (use_d2d and d2d_repr == "dot")):
+                for k in range(len(poly) - 1):
+                    c0, c1 = cs[k], cs[k + 1]
+                    if (c0 - cut_val) * (c1 - cut_val) <= 0.0 and abs(c1 - c0) > 1e-4:
+                        t = (cut_val - c0) / (c1 - c0)
+                        ru = us[k] + t * (us[k + 1] - us[k])
+                        rv = vs[k] + t * (vs[k + 1] - vs[k])
+                        uu, vv = map_uv_fn(ru, rv)
+                        _add_dot(uu, vv, dia, role_lyr=lyr)
+                        grp_hit = True
+            elif not (use_d2d and d2d_repr == "dot"):
+                # Case 2: In-plane stirrup / tie / loop / hook / crosstie lying in the `(u, v)` plane!
+                c_mid = 0.5 * (min(cs) + max(cs))
+                dist_c = abs(c_mid - cut_val)
+                if dist_c <= max(slice_tol_mm, 1200.0):
+                    pts_2d: list[tuple[float, float]] = []
+                    for pt in poly:
+                        uu, vv = map_uv_fn(float(pt[u_i]), float(pt[v_i]))
+                        pts_2d.append((uu, vv))
+                    if len(pts_2d) >= 2 and any(_in_bounds(px, py) for px, py in pts_2d):
+                        inplane_cands.append((dist_c, pts_2d))
+
+        if inplane_cands:
+            inplane_cands.sort(key=lambda x: x[0])
+            best_d = inplane_cands[0][0]
+            # Keep ALL shapes sitting in the exact nearest plane (so multi-bar custom crossties in one plane all appear!),
+            # while skipping duplicate copies at other stations along `cut_axis`!
+            plane_tol = 35.0
+            chosen_polys = [p2 for d, p2 in inplane_cands if d <= best_d + plane_tol]
+            # Cap identical copies on huge slabs/spirals
+            for p2 in chosen_polys[:10]:
+                vp.poly(p2, layer=lyr, closed=False)
+                res_meta["polys"] += 1
+                grp_hit = True
+
+        if grp_hit and mk:
+            if mk not in seen_marks:
+                seen_marks.append(mk)
+            if is_cust and mk not in seen_custom:
+                seen_custom.append(mk)
+
+    res_meta["drawn"] = (res_meta["dots"] + res_meta["polys"]) > 0
+    res_meta["marks"] = seen_marks
+    res_meta["custom_marks"] = seen_custom
+    return res_meta
+
+
+def project_live_rebar_elevation_into_vp(
+    vp: Any,
+    live_entry: dict[str, Any] | None,
+    *,
+    u_axis: str,
+    v_axis: str,
+    depth_axis: str,
+    map_uv_fn: Callable[[float, float], tuple[float, float]],
+    filter_pt_fn: Callable[[tuple[float, float, float]], bool] | None = None,
+    only_subdomains: set[str] | None = None,
+    exclude_subdomains: set[str] | None = None,
+    u_clip_raw: tuple[float, float] | None = None,
+    max_stirrups: int = 16,
+) -> dict[str, Any]:
+    """Project active-template longitudinal bars, curtailed/hooked profiles & clean representative stirrups into an elevation `ViewPort2D`."""
+    res_meta = {"drawn": False, "bars": 0, "stirrups": 0, "marks": [], "custom_marks": []}
+    if not isinstance(live_entry, dict) or not isinstance(live_entry.get("eval"), dict):
+        return res_meta
+
+    u_i = _AX_IDX[u_axis.lower()]
+    v_i = _AX_IDX[v_axis.lower()]
+    d_i = _AX_IDX[depth_axis.lower()]
+    only = {s.lower() for s in only_subdomains} if only_subdomains else None
+    excl = {s.lower() for s in (exclude_subdomains or set())}
+
+    seen_marks: list[str] = []
+    seen_custom: list[str] = []
+
+    def _clip_seg_u(p0: tuple[float, float], p1: tuple[float, float]) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        if u_clip_raw is None:
+            return p0, p1
+        lo, hi = u_clip_raw
+        u0, v0 = p0
+        u1, v1 = p1
+        if (u0 < lo and u1 < lo) or (u0 > hi and u1 > hi):
+            return None
+        if abs(u1 - u0) < 1e-6:
+            return (p0, p1) if (lo <= u0 <= hi) else None
+        t0, t1 = 0.0, 1.0
+        for bound, is_lo in ((lo, True), (hi, False)):
+            if is_lo:
+                if u0 < bound and u1 >= bound:
+                    t0 = max(t0, (bound - u0) / (u1 - u0))
+                elif u1 < bound and u0 >= bound:
+                    t1 = min(t1, (bound - u0) / (u1 - u0))
+            else:
+                if u0 > bound and u1 <= bound:
+                    t0 = max(t0, (bound - u0) / (u1 - u0))
+                elif u1 > bound and u0 <= bound:
+                    t1 = min(t1, (bound - u0) / (u1 - u0))
+        if t1 <= t0 + 1e-6:
+            return None
+        return (u0 + t0 * (u1 - u0), v0 + t0 * (v1 - v0)), (u0 + t1 * (u1 - u0), v0 + t1 * (v1 - v0))
+
+    for ge in (live_entry["eval"].get("groups_eval") or []):
+        if not isinstance(ge, dict):
+            continue
+        sd = str(((ge.get("spray_spec") or {}).get("sub_domain")) or "").lower()
+        if excl and sd in excl:
+            continue
+        if only is not None and sd not in only:
+            continue
+        polys = ge.get("polylines_3d_mm") or []
+        if not polys:
+            continue
+
+        d2d = ge.get("drafting_2d") if isinstance(ge.get("drafting_2d"), dict) else {}
+        cad_cfg_e = getattr(getattr(vp, "sh", None), "cad_cfg", {}) or {}
+        use_d2d_e = bool(cad_cfg_e.get("use_template_drafting_2d", True))
+        d2d_ve = ((d2d.get("views") or {}).get("elevation") or {}) if use_d2d_e else {}
+        if use_d2d_e and str(d2d_ve.get("repr") or "").lower() == "hidden":
+            continue
+
+        is_cust = _is_custom_group(ge)
+        role = str(ge.get("role") or "main").lower()
+        lyr = _layer_for_role(role, is_custom=is_cust, color_role=str(d2d.get("color_role") or ""))
+        mk = str(ge.get("mark") or "").upper()
+        is_tie = role in ("tie", "diamond_tie", "link", "stirrup", "spiral") or (use_d2d_e and str(d2d_ve.get("repr") or "").lower() == "zone_range")
+
+        # Filter polylines to the target member slice (e.g. one girder web)
+        valid_polys: list[list[Any]] = []
+        for poly in polys:
+            if not poly or len(poly) < 2:
+                continue
+            if filter_pt_fn is not None:
+                mp = poly[len(poly) // 2]
+                if not filter_pt_fn((float(mp[0]), float(mp[1]), float(mp[2]))):
+                    continue
+            valid_polys.append(poly)
+        if not valid_polys:
+            continue
+
+        if is_tie:
+            # Sample crisp representative stirrup lines (avoid unreadable solid ink blobs!)
+            tie_locs: list[tuple[float, float, float]] = []
+            for poly in valid_polys:
+                us = [float(p[u_i]) for p in poly]
+                vs = [float(p[v_i]) for p in poly]
+                u_mid = 0.5 * (min(us) + max(us))
+                if u_clip_raw is not None and not (u_clip_raw[0] <= u_mid <= u_clip_raw[1]):
+                    continue
+                tie_locs.append((u_mid, min(vs), max(vs)))
+            tie_locs.sort(key=lambda x: x[0])
+            if len(tie_locs) > max_stirrups:
+                step = (len(tie_locs) - 1) / float(max(1, max_stirrups - 1))
+                tie_locs = [tie_locs[int(round(i * step))] for i in range(max_stirrups)]
+            for u_m, v_lo, v_hi in tie_locs:
+                p_a = map_uv_fn(u_m, v_lo)
+                p_b = map_uv_fn(u_m, v_hi)
+                vp.line(p_a, p_b, layer="REBAR_STIRRUP")
+                res_meta["stirrups"] += 1
+        else:
+            # Deduplicate identical projected `(u, v)` elevation profiles across depth (`d_i`) so stacked layers remain crisp!
+            seen_prof: set[tuple[int, int, int, int]] = set()
+            for poly in valid_polys:
+                clipped_pts: list[tuple[float, float]] = []
+                for k in range(len(poly) - 1):
+                    seg = _clip_seg_u((float(poly[k][u_i]), float(poly[k][v_i])), (float(poly[k + 1][u_i]), float(poly[k + 1][v_i])))
+                    if seg is None:
+                        continue
+                    if not clipped_pts:
+                        clipped_pts.append(seg[0])
+                    clipped_pts.append(seg[1])
+                if len(clipped_pts) < 2:
+                    continue
+                sig = (
+                    int(round(clipped_pts[0][0] / 30.0)),
+                    int(round(clipped_pts[0][1] / 18.0)),
+                    int(round(clipped_pts[-1][0] / 30.0)),
+                    int(round(clipped_pts[-1][1] / 18.0)),
+                )
+                if sig in seen_prof:
+                    continue
+                seen_prof.add(sig)
+                mapped = [map_uv_fn(pu, pv) for pu, pv in clipped_pts]
+                vp.poly(mapped, layer=lyr, closed=False)
+                res_meta["bars"] += 1
+
+        if mk and (res_meta["bars"] + res_meta["stirrups"]) > 0:
+            if mk not in seen_marks:
+                seen_marks.append(mk)
+            if is_cust and mk not in seen_custom:
+                seen_custom.append(mk)
+
+    res_meta["drawn"] = (res_meta["bars"] + res_meta["stirrups"]) > 0
+    res_meta["marks"] = seen_marks
+    res_meta["custom_marks"] = seen_custom
+    return res_meta

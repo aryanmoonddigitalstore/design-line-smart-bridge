@@ -1,0 +1,887 @@
+"""MIDAS-NX-Driven Economical Rebar Option Recommender (v6.2 — K-68).
+
+Strict Professional Detailing Charter (Kapil Sir — K-67 & K-68):
+  1. PROPOSAL / OPTION ONLY BY DEFAULT — NEVER silently alters the live 3D bridge,
+     2D drawings, custom templates, user `★ Default`, or any of the 53 built-in
+     standard templates! Returns clean ranked options for the engineer to review
+     and explicitly Apply (or keep Pure Standard).
+  2. ONLY 3 ALLOWED LEVERS — NEVER invents ugly bar counts (e.g., 2-T32 or 10 bars
+     crammed in 1 row), NEVER changes stirrup leg geometry, NEVER alters curtailment
+     ratios, and NEVER mixes random alternating diameters:
+       (a) Change Template (`template`): pick a cleaner standard template from the 53-catalog
+       (b) Change Bar Diameter (`dia`): practical IRC:112 / MoRTH diameters only
+       (c) Change Spacing (`spacing`): standard Indian site pitches ONLY (100/125/150/175/200 mm;
+           75 mm allowed only when heavy seismic shear exceeds 100 mm capacity)
+  3. Standard-First Discipline: if the pure standard template already passes safely
+     with economical utilization (0.65 <= D/C <= 0.98), clearly flag it as
+     `standard_already_optimal = True` while still offering clean alternatives!
+"""
+
+from __future__ import annotations
+
+import copy
+import math
+from typing import Any
+
+from app.rebar_ai_architect import _point_concrete_defect_mm
+from app.rebar_builtin_catalog import get_builtin_by_id, get_builtins_for_studio_comp
+from app.rebar_spray_engine import compile_layers_to_spray_groups, evaluate_spray_groups_3d
+from app.rebar_studio_engine import default_spec_for_component
+from app.rebar_template_store import set_auto_optimized_template
+from app.segment_ast_checker import evaluate_studio_segment_ast
+
+PI = math.pi
+STEEL_RATE_INR_PER_KG = 78.0
+
+# Practical Indian Highway Bridge (IRC:112 / MoRTH / PWD) Site Standards ONLY!
+SITE_SPACINGS_MM = (100, 125, 150, 175, 200)
+SITE_STIRRUP_PITCHES_MM = (75, 100, 125, 150, 175, 200)
+
+HEAVY_FLEX_DIAS = (20, 25, 28, 32)       # Girders, Pier Caps, Piers, Wells (no T16 main in highway girders!)
+SLAB_WALL_DIAS = (12, 16, 20, 25)        # Slabs, Box Culverts, Footings, Abutments, Cross-Girders
+GIRDER_STIRRUP_DIAS = (12, 16)           # Highway bridge girders/caps: min T12 stirrups (no T10!)
+PIER_TIE_DIAS = (10, 12, 16)             # Pier/pile confining spirals & ties
+
+STUDIO_TO_BRIDGE_COMP: dict[str, str] = {
+    "tbeam_3g": "rcc_girder",
+    "psci_girder": "rcc_girder",
+    "psc_box_1cell": "rcc_girder",
+    "solid_slab": "rcc_girder",
+    "cross_girder": "cross_girder",
+    "box_2cell": "box_culvert",
+    "pier_cap": "pier_cap",
+    "pier_rect": "pier_stem",
+    "pier_circ": "pier_stem",
+    "pile_cap": "foundation",
+    "open_footing": "foundation",
+    "well_caisson": "foundation",
+    "abutment": "abutment",
+}
+
+
+def _bar_area(dia: float, alt_dia: float = 0.0) -> float:
+    if alt_dia and alt_dia > 0:
+        return 0.5 * (PI * dia * dia / 4.0 + PI * alt_dia * alt_dia / 4.0)
+    return PI * dia * dia / 4.0
+
+
+def _effective_d_mm(studio_comp: str, prms: dict[str, Any], cov: float) -> float:
+    if studio_comp in ("tbeam_3g", "psci_girder"):
+        return max(300.0, float(prms.get("girderD", 1600)) - cov - 28.0)
+    if studio_comp == "psc_box_1cell":
+        return max(400.0, float(prms.get("boxD", 2100)) - cov - 28.0)
+    if studio_comp == "solid_slab":
+        return max(150.0, float(prms.get("slD", 750)) - cov - 14.0)
+    if studio_comp == "box_2cell":
+        return max(180.0, float(prms.get("wallT", 450)) - cov - 12.0)
+    if studio_comp == "pier_cap":
+        return max(400.0, float(prms.get("capD", 1600)) - cov - 25.0)
+    if studio_comp == "cross_girder":
+        return max(300.0, float(prms.get("cgD", 1350)) - cov - 22.0)
+    if studio_comp == "abutment":
+        return max(300.0, float(prms.get("abT", 1000)) - cov - 16.0)
+    if studio_comp == "pile_cap":
+        return max(400.0, float(prms.get("pcD", 1600)) - cov - 16.0)
+    if studio_comp == "open_footing":
+        return max(300.0, float(prms.get("ftD", 1200)) - cov - 16.0)
+    if studio_comp == "pier_rect":
+        return 0.85 * float(prms.get("bx", 1400))
+    if studio_comp == "well_caisson":
+        return 0.85 * float(prms.get("wellDia", 7000))
+    return 0.85 * float(prms.get("dia", 1400))
+
+
+def _summarize_station_demands(stations_ref: list[dict[str, Any]]) -> dict[str, float]:
+    bot_all = [float(s.get("ast_req_bot", 0.0)) for s in stations_ref]
+    top_all = [float(s.get("ast_req_top", 0.0)) for s in stations_ref]
+    sh_all = [float(s.get("asv_req_mm2_m", 0.0)) for s in stations_ref]
+    sh_end = [float(s.get("asv_req_mm2_m", 0.0)) for s in stations_ref if float(s.get("ratio", 0.5)) <= 0.26 or float(s.get("ratio", 0.5)) >= 0.74]
+    sh_mid = [float(s.get("asv_req_mm2_m", 0.0)) for s in stations_ref if 0.26 < float(s.get("ratio", 0.5)) < 0.74]
+    return {
+        "ast_bot_peak": max(bot_all, default=1200.0),
+        "ast_top_peak": max(top_all, default=0.0),
+        "asv_end_peak": max(sh_end, default=max(sh_all, default=0.0)),
+        "asv_mid_peak": max(sh_mid, default=0.55 * max(sh_all, default=0.0)),
+    }
+
+
+def _tune_stirrup_dia_and_spacing_only(
+    layer: dict[str, Any],
+    studio_comp: str,
+    demands: dict[str, float],
+    d_eff: float,
+    seismic_zone: int,
+    stirrup_zone: str,
+) -> tuple[dict[str, Any], list[str], set[str]]:
+    """Adjust ONLY stirrup/tie `dia` and `endPitchMm`/`midPitchMm` spacing (NEVER alters legs or geometry!)."""
+    ly = copy.deepcopy(layer)
+    asv_end = float(demands.get("asv_end_peak", 0.0))
+    asv_mid = float(demands.get("asv_mid_peak", 0.0))
+    if asv_end <= 1.0 and asv_mid <= 1.0:
+        return ly, [], set()
+
+    # Keep the template's EXACT leg count untouched!
+    legs = max(2, int(ly.get("legs") or 2))
+    is_pier_or_pile = studio_comp in ("pier_rect", "pier_circ", "well_caisson", "pile_cap")
+    cand_dias = PIER_TIE_DIAS if is_pier_or_pile else GIRDER_STIRRUP_DIAS
+
+    max_s_code = min(200, int(0.75 * d_eff))
+    max_end_s = min(125 if seismic_zone >= 4 else 150, max_s_code)
+    max_mid_s = min(200, max_s_code)
+
+    old_dia = int(ly.get("dia", 12))
+    old_end = int(ly.get("endPitchMm") or ly.get("qty") or 125)
+    old_mid = int(ly.get("midPitchMm") or ly.get("qty") or 175)
+
+    best_score = 1e18
+    best_cfg: tuple[int, int, int] | None = None
+
+    for dia in cand_dias:
+        a_leg = _bar_area(dia)
+        end_s = None
+        for sp in reversed(SITE_STIRRUP_PITCHES_MM):
+            if sp > max_end_s:
+                continue
+            if sp == 75 and seismic_zone < 4 and dia < cand_dias[-1]:
+                continue
+            if legs * a_leg * (1000.0 / sp) >= asv_end * 1.04:
+                end_s = sp
+                break
+        if end_s is None:
+            continue
+
+        mid_s = None
+        if stirrup_zone == "uniform":
+            if legs * a_leg * (1000.0 / end_s) >= asv_mid * 1.04:
+                mid_s = end_s
+        else:
+            for sp in reversed(SITE_STIRRUP_PITCHES_MM):
+                if sp > max_mid_s:
+                    continue
+                if asv_mid <= asv_end and sp < end_s:
+                    continue
+                if legs * a_leg * (1000.0 / sp) >= asv_mid * 1.04:
+                    mid_s = sp
+                    break
+        if mid_s is None:
+            continue
+        if mid_s < end_s:
+            end_s = mid_s
+
+        wt_proxy = a_leg * (0.50 * (1000.0 / end_s) + 0.50 * (1000.0 / mid_s))
+        if wt_proxy < best_score:
+            best_score = wt_proxy
+            best_cfg = (dia, end_s, mid_s)
+
+    if best_cfg is None:
+        return ly, [], set()
+
+    dia, end_s, mid_s = best_cfg
+    ly["dia"] = dia
+    ly["altDia"] = 0
+    ly["qty"] = end_s
+    ly["endPitchMm"] = end_s
+    ly["midPitchMm"] = mid_s
+
+    notes: list[str] = []
+    levers: set[str] = set()
+    if dia != old_dia:
+        levers.add("dia")
+        notes.append(f"{ly['mark']} Dia: T{old_dia} -> T{dia}")
+    if end_s != old_end or mid_s != old_mid:
+        levers.add("spacing")
+        notes.append(f"{ly['mark']} Spacing: @{old_end}/{old_mid} -> @{end_s}/{mid_s} c/c")
+    return ly, notes, levers
+
+
+def _generate_dia_spacing_variants(
+    studio_comp: str,
+    base_layers: list[dict[str, Any]],
+    demands: dict[str, float],
+) -> list[tuple[list[dict[str, Any]], list[str], set[str]]]:
+    """Generate ONLY clean Bar-Dia and/or Spacing options (NEVER mutates count-mode bar counts, legs, or cutRatio!)."""
+    idx_main = next((i for i, l in enumerate(base_layers) if l.get("role") == "main"), -1)
+    idx_curt = next((i for i, l in enumerate(base_layers) if l.get("role") == "curtailed"), -1)
+    idx_top = next((i for i, l in enumerate(base_layers) if l.get("role") == "top_bar"), -1)
+    if idx_main < 0:
+        return []
+
+    main_ly = base_layers[idx_main]
+    main_mode = str(main_ly.get("mode") or "count").lower()
+    old_m_dia = int(main_ly.get("dia", 25))
+    old_m_qty = int(main_ly.get("qty", 4))
+
+    ast_bot_pk = float(demands["ast_bot_peak"])
+    ast_top_pk = float(demands["ast_top_peak"])
+    variants: list[tuple[list[dict[str, Any]], list[str], set[str]]] = []
+
+    is_heavy = studio_comp in ("tbeam_3g", "psci_girder", "pier_cap", "pier_circ", "pier_rect", "well_caisson")
+    dia_pool = list(HEAVY_FLEX_DIAS) if is_heavy else list(SLAB_WALL_DIAS)
+    if studio_comp in ("tbeam_3g", "psci_girder", "pier_cap", "pier_circ", "pier_rect") and ast_bot_pk > 7500.0:
+        dia_pool.append(36)
+
+    # A. COUNT-MODE COMPONENTS (Girders, Pier Cap, Piers, Wells, Cross-Girder):
+    #    STRICT K-68 RULE: KEEP EXACT SYMMETRIC BAR COUNT (`qty`) OF THE TEMPLATE — ONLY CHANGE BAR DIAMETER!
+    if main_mode == "count":
+        n_main = max(2, old_m_qty)
+        n_curt = max(0, int(base_layers[idx_curt].get("qty", 0))) if (idx_curt >= 0 and str(base_layers[idx_curt].get("mode", "")).lower() == "count") else 0
+        old_c_dia = int(base_layers[idx_curt].get("dia", old_m_dia)) if idx_curt >= 0 else 0
+        old_t_dia = int(base_layers[idx_top].get("dia", 16)) if idx_top >= 0 else 0
+
+        for d_m in dia_pool:
+            curt_dias = [d_m]
+            if idx_curt >= 0 and n_curt > 0:
+                prev_d = max([x for x in dia_pool if x < d_m], default=d_m)
+                if prev_d != d_m:
+                    curt_dias.append(prev_d)
+
+            for d_c in curt_dias:
+                # Quick flexural screen so we only test feasible diameters
+                cap_pk = n_main * _bar_area(d_m) + (n_curt * _bar_area(d_c) if (idx_curt >= 0 and studio_comp != "pier_cap") else 0.0)
+                if studio_comp == "pier_cap":
+                    cap_pk = n_main * _bar_area(d_m) + (int(base_layers[idx_top].get("qty", 0)) * _bar_area(min(d_m, max(20, old_t_dia))) if idx_top >= 0 else 0.0)
+                if cap_pk < ast_bot_pk * 0.80:
+                    continue
+
+                lys = copy.deepcopy(base_layers)
+                notes: list[str] = []
+                levers: set[str] = set()
+
+                lys[idx_main]["dia"] = d_m
+                lys[idx_main]["altDia"] = 0
+                if d_m != old_m_dia:
+                    levers.add("dia")
+                    notes.append(f"{lys[idx_main]['mark']} Dia: T{old_m_dia} -> T{d_m} ({n_main} Nos kept)")
+
+                if idx_curt >= 0 and n_curt > 0:
+                    lys[idx_curt]["dia"] = d_c
+                    lys[idx_curt]["altDia"] = 0
+                    if d_c != old_c_dia:
+                        levers.add("dia")
+                        notes.append(f"{lys[idx_curt]['mark']} Dia: T{old_c_dia} -> T{d_c} ({n_curt} Nos kept)")
+
+                # Top bar dia adjustment ONLY if live MIDAS hogging requires upsizing (never changes top bar count!)
+                if idx_top >= 0 and ast_top_pk > 100.0 and str(lys[idx_top].get("mode", "")).lower() == "count":
+                    n_top = max(2, int(lys[idx_top].get("qty", 4)))
+                    need_t_dia = old_t_dia
+                    for dt_cand in (16, 20, 25, 28, 32, 36):
+                        if n_top * _bar_area(dt_cand) >= ast_top_pk * 1.03:
+                            need_t_dia = dt_cand
+                            break
+                    else:
+                        need_t_dia = 36
+                    if need_t_dia != old_t_dia:
+                        lys[idx_top]["dia"] = need_t_dia
+                        lys[idx_top]["altDia"] = 0
+                        levers.add("dia")
+                        notes.append(f"{lys[idx_top]['mark']} Top Dia: T{old_t_dia} -> T{need_t_dia} ({n_top} Nos kept)")
+
+                variants.append((lys, notes, levers))
+        return variants[:10]
+
+    # B. SPACING-MODE COMPONENTS (Solid Slab, PSC Box, Box Culvert, Pile Cap, Open Footing, Abutment):
+    #    STRICT K-68 RULE: ONLY CHANGE UNIFORM BAR DIA AND/OR STANDARD SITE SPACING (100/125/150/175/200 mm)!
+    for d_m in dia_pool:
+        a_m = _bar_area(d_m)
+        chosen_sp = None
+        for sp in reversed(SITE_SPACINGS_MM):
+            if a_m * (1000.0 / sp) >= ast_bot_pk * 1.03:
+                chosen_sp = sp
+                break
+        if chosen_sp is None:
+            continue
+
+        lys = copy.deepcopy(base_layers)
+        notes = []
+        levers = set()
+
+        lys[idx_main]["dia"] = d_m
+        lys[idx_main]["altDia"] = 0
+        lys[idx_main]["qty"] = chosen_sp
+        if d_m != old_m_dia:
+            levers.add("dia")
+            notes.append(f"{lys[idx_main]['mark']} Dia: T{old_m_dia} -> T{d_m}")
+        if chosen_sp != old_m_qty:
+            levers.add("spacing")
+            notes.append(f"{lys[idx_main]['mark']} Spacing: @{old_m_qty} -> @{chosen_sp} c/c")
+
+        # Keep orthogonal bottom mat synced cleanly on 2-way pile caps & open footings
+        if studio_comp in ("pile_cap", "open_footing"):
+            for l_j in lys:
+                if l_j.get("role") == "deck_tr" and str(l_j.get("mode", "")).lower() == "spacing":
+                    l_j["dia"], l_j["altDia"], l_j["qty"] = d_m, 0, chosen_sp
+
+        # Top hogging mat spacing/dia adjustment if needed
+        if idx_top >= 0 and ast_top_pk > 50.0 and str(lys[idx_top].get("mode", "")).lower() == "spacing":
+            old_td = int(lys[idx_top].get("dia", 16))
+            old_ts = int(lys[idx_top].get("qty", 150))
+            d_t = min(d_m, old_td)
+            for sp_t in reversed(SITE_SPACINGS_MM):
+                if _bar_area(d_t) * (1000.0 / sp_t) >= ast_top_pk * 1.03:
+                    lys[idx_top]["dia"] = d_t
+                    lys[idx_top]["altDia"] = 0
+                    lys[idx_top]["qty"] = sp_t
+                    if sp_t != old_ts:
+                        levers.add("spacing")
+                    break
+
+        variants.append((lys, notes, levers))
+    return variants[:10]
+
+
+def _has_cover_defect(studio_comp: str, params: dict[str, Any], cov: float, ev_3d: dict[str, Any]) -> bool:
+    for ge in ev_3d.get("groups_eval") or []:
+        polys = ge.get("polylines_3d_mm") or []
+        step = max(1, len(polys) // 6)
+        for poly in polys[::step]:
+            for pt in poly:
+                if _point_concrete_defect_mm(studio_comp, params, cov, pt) is not None:
+                    return True
+    return False
+
+
+def _change_scope_label(is_same_tpl: bool, levers: set[str]) -> str:
+    parts: list[str] = []
+    if not is_same_tpl:
+        parts.append("Template")
+    if "dia" in levers:
+        parts.append("Bar Dia")
+    if "spacing" in levers:
+        parts.append("Spacing")
+    return " + ".join(parts) if parts else "Pure Standard"
+
+
+def _build_overlay_record(
+    studio_comp: str,
+    bridge_comp: str,
+    prms: dict[str, Any],
+    source_lbl: str,
+    opt: dict[str, Any],
+) -> dict[str, Any]:
+    opt_id = f"AUTO_OPT_{studio_comp.upper()}"
+    return {
+        "id": opt_id,
+        "base_template_id": opt["base_template_id"],
+        "base_template_name": opt["base_template_name"],
+        "name": opt["name"],
+        "component": bridge_comp,
+        "studioComp": studio_comp,
+        "arrangementTag": f"MIDAS Option ({opt.get('change_scope', 'Standard')})",
+        "codeRef": f"{opt['code_ref']} · {opt.get('change_scope', 'Standard')} ({source_lbl})",
+        "pattern": opt["pattern"],
+        "cutRatio": opt["cutRatio"],
+        "stirrupZone": opt["stirrupZone"],
+        "cover": opt["cover"],
+        "totalSteelKg": opt["total_steel_kg"],
+        "steelRatioKgM3": opt["steel_ratio_kg_m3"],
+        "concreteM3": opt["concrete_m3"],
+        "irc112Pass": opt["all_pass"],
+        "isAutoOptimized": True,
+        "midasOptimized": True,
+        "source": source_lbl,
+        "worstSegmentDc": opt["worst_dc"],
+        "tunedChanges": opt["tuned_changes"],
+        "changeScope": opt.get("change_scope", "Standard"),
+        "specVersion": 3,
+        "defaultParams": prms,
+        "studioState": {
+            "activeComp": studio_comp,
+            "activeBridgeComp": bridge_comp,
+            "concreteGrade": opt["concreteGrade"],
+            "steelGrade": opt["steelGrade"],
+            "cover": opt["cover"],
+            "params": prms,
+            "layers": opt["layers"],
+            "activePattern": opt["pattern"],
+            "cutRatio": opt["cutRatio"],
+            "stirrupZone": opt["stirrupZone"],
+            "customSprayGroups": [],
+            "customGroups3D": [],
+        },
+        "sprayGroups": opt["spray_groups"],
+    }
+
+
+def apply_rebar_option(payload: dict[str, Any]) -> dict[str, Any]:
+    """Explicitly apply a user-selected Template / Bar Dia / Spacing option into the non-destructive `auto_optimized` slot.
+
+    NEVER modifies any of the 53 standard templates!
+    """
+    studio_comp = str(payload.get("component") or "tbeam_3g").strip()
+    bridge_comp = str(payload.get("bridge_component") or STUDIO_TO_BRIDGE_COMP.get(studio_comp, "rcc_girder")).strip()
+    base_tpl_id = str(payload.get("base_template_id") or "").strip()
+    base_tpl = get_builtin_by_id(base_tpl_id) if base_tpl_id else None
+    base_spec = default_spec_for_component(studio_comp)
+
+    prms = dict(base_spec["params"])
+    if isinstance(payload.get("params"), dict):
+        for k, v in payload["params"].items():
+            if v is not None:
+                prms[k] = v
+
+    st_base = (base_tpl.get("studioState") if isinstance(base_tpl, dict) else None) or {}
+    cov = float(payload.get("cover_mm") if payload.get("cover_mm") is not None else st_base.get("cover", base_spec.get("cover", 45.0)))
+    layers = copy.deepcopy(payload.get("layers") if isinstance(payload.get("layers"), list) and payload["layers"] else (st_base.get("layers") or base_spec["layers"]))
+    pattern = str(payload.get("pattern") or st_base.get("activePattern") or (base_tpl or {}).get("pattern") or base_spec.get("activePattern", "uniform_straight"))
+    cut_ratio = float(payload.get("cutRatio") if payload.get("cutRatio") is not None else st_base.get("cutRatio", (base_tpl or {}).get("cutRatio", base_spec.get("cutRatio", 0.20))))
+    stirrup_zone = str(payload.get("stirrupZone") or st_base.get("stirrupZone") or (base_tpl or {}).get("stirrupZone") or base_spec.get("stirrupZone", "zoned_3"))
+
+    sgs = compile_layers_to_spray_groups(studio_comp, prms, cov, layers, pattern, cut_ratio, stirrup_zone)
+    ev3 = evaluate_spray_groups_3d(studio_comp, prms, cov, sgs, max_vis_per_instance=96)
+    wt_kg = round(float(ev3["total_steel_kg"]), 1)
+    vol_m3 = max(0.01, float(ev3.get("concrete_m3") or 1.0))
+
+    opt_obj = {
+        "base_template_id": base_tpl_id or str(base_spec.get("templateId") or studio_comp),
+        "base_template_name": str(payload.get("base_template_name") or (base_tpl or {}).get("name") or studio_comp),
+        "name": str(payload.get("name") or f"Applied Option ({base_tpl_id or studio_comp})"),
+        "code_ref": str(payload.get("code_ref") or (base_tpl or {}).get("codeRef") or "IRC:112-2020"),
+        "change_scope": str(payload.get("change_scope") or "Template / Dia / Spacing"),
+        "pattern": pattern,
+        "cutRatio": round(cut_ratio, 3),
+        "stirrupZone": stirrup_zone,
+        "cover": cov,
+        "concreteGrade": str(payload.get("concreteGrade") or st_base.get("concreteGrade") or base_spec.get("concreteGrade", "M35")),
+        "steelGrade": str(payload.get("steelGrade") or st_base.get("steelGrade") or base_spec.get("steelGrade", "Fe500D")),
+        "layers": layers,
+        "spray_groups": sgs,
+        "total_steel_kg": wt_kg,
+        "steel_ratio_kg_m3": round(wt_kg / vol_m3, 1),
+        "concrete_m3": round(vol_m3, 2),
+        "worst_dc": float(payload.get("worst_dc") or 0.0),
+        "all_pass": bool(payload.get("all_pass", True)),
+        "tuned_changes": list(payload.get("tuned_changes") or []),
+    }
+    rec = _build_overlay_record(studio_comp, bridge_comp, prms, str(payload.get("source") or "user_selected_option"), opt_obj)
+    saved = set_auto_optimized_template(
+        bridge_comp, rec, overwrite_manual_default=bool(payload.get("overwrite_manual_default", False))
+    )
+    return {
+        "ok": True,
+        "standard_templates_untouched": True,
+        "component": studio_comp,
+        "bridge_component": bridge_comp,
+        "applied_template": saved["template"],
+        "active_immediately": saved["active_immediately"],
+        "manual_default_preserved": saved["manual_default_preserved"],
+    }
+
+
+def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, Any]:
+    """Recommend clean Template / Bar-Dia / Spacing options for checked MIDAS NX segments (PROPOSAL-ONLY by default!)."""
+    studio_comp = str(payload.get("component") or "tbeam_3g").strip()
+    bridge_comp = str(payload.get("bridge_component") or STUDIO_TO_BRIDGE_COMP.get(studio_comp, "rcc_girder")).strip()
+    base_spec = default_spec_for_component(studio_comp)
+    base_default_id = str(base_spec.get("templateId") or "")
+
+    prms = dict(base_spec["params"])
+    if isinstance(payload.get("params"), dict):
+        for k, v in payload["params"].items():
+            if v is not None:
+                prms[k] = v
+
+    cov = float(payload.get("cover_mm") if payload.get("cover_mm") is not None else base_spec.get("cover", 45.0))
+    fck = max(25.0, float(payload.get("fck_mpa") or str(base_spec.get("concreteGrade", "M35")).replace("M", "") or 35.0))
+    fy = max(415.0, float(payload.get("fy_mpa") or (550.0 if "550" in str(base_spec.get("steelGrade", "")) else 500.0)))
+    continuous = bool(payload.get("continuous", False))
+    seismic_zone = int(payload.get("seismic_zone") or 3)
+    # K-68: PROPOSAL-ONLY BY DEFAULT! Only saves if caller explicitly passes save_auto_optimized=True.
+    save_auto = bool(payload.get("save_auto_optimized", False))
+    overwrite_manual = bool(payload.get("overwrite_manual_default", False))
+    station_forces = payload.get("station_forces") if isinstance(payload.get("station_forces"), list) else None
+    mu_peak = float(payload.get("mu_peak_knm") or 0.0)
+    vu_peak = float(payload.get("vu_peak_kn") or 0.0)
+    pu_peak = float(payload.get("pu_peak_kn") or 0.0)
+
+    # 1. Pure Standard Baseline Audit
+    base_sgs = compile_layers_to_spray_groups(
+        studio_comp, prms, cov, base_spec["layers"],
+        str(base_spec.get("activePattern", "uniform_straight")),
+        float(base_spec.get("cutRatio", 0.20)),
+        str(base_spec.get("stirrupZone", "zoned_3")),
+    )
+    base_3d = evaluate_spray_groups_3d(studio_comp, prms, cov, base_sgs, max_vis_per_instance=64)
+    baseline_kg = round(float(base_3d["total_steel_kg"]), 1)
+
+    base_eval = evaluate_studio_segment_ast({
+        "component": studio_comp,
+        "bridge_component": bridge_comp,
+        "params": prms,
+        "cover_mm": cov,
+        "fck_mpa": fck,
+        "fy_mpa": fy,
+        "continuous": continuous,
+        "spray_groups": base_sgs,
+        "station_forces": station_forces,
+        "mu_peak_knm": mu_peak,
+        "vu_peak_kn": vu_peak,
+        "pu_peak_kn": pu_peak,
+    })
+    ref_stations = base_eval["stations"]
+    source_lbl = base_eval["source"]
+    canonical_forces = [
+        {
+            "ratio": float(s["ratio"]),
+            "mu_pos": float(s.get("Mu_pos_kNm", 0.0)),
+            "mu_neg": float(s.get("Mu_neg_kNm", 0.0)),
+            "vu": float(s.get("Vu_kN", 0.0)),
+            "pu": float(s.get("Pu_kN", 0.0)),
+        }
+        for s in ref_stations
+    ]
+
+    d_eff = _effective_d_mm(studio_comp, prms, cov)
+    demands = _summarize_station_demands(ref_stations)
+    standard_already_optimal = bool(base_eval["all_pass"] and 0.65 <= float(base_eval["worst_dc"]) <= 0.98)
+
+    # 2. Evaluate ALL untouched standard templates + clean Bar-Dia / Spacing options ONLY!
+    builtins = get_builtins_for_studio_comp(studio_comp)
+    evaluated_candidates: list[dict[str, Any]] = []
+    seen_fps: set[str] = set()
+
+    def _eval_and_record(
+        tpl_meta: dict[str, Any],
+        layers_cand: list[dict[str, Any]],
+        pat_cand: str,
+        cut_cand: float,
+        sz_cand: str,
+        change_notes: list[str],
+        levers: set[str],
+    ) -> None:
+        fp = f"{tpl_meta['id']}|" + ";".join(
+            f"{l.get('mark')}:{l.get('dia')}:{l.get('qty')}:{l.get('endPitchMm',0)}:{l.get('midPitchMm',0)}"
+            for l in layers_cand
+        )
+        if fp in seen_fps:
+            return
+        seen_fps.add(fp)
+
+        sgs = compile_layers_to_spray_groups(studio_comp, prms, cov, layers_cand, pat_cand, cut_cand, sz_cand)
+        ev3 = evaluate_spray_groups_3d(studio_comp, prms, cov, sgs, max_vis_per_instance=96)
+        if _has_cover_defect(studio_comp, prms, cov, ev3):
+            return
+
+        ast_chk = evaluate_studio_segment_ast({
+            "component": studio_comp,
+            "bridge_component": bridge_comp,
+            "params": prms,
+            "cover_mm": cov,
+            "fck_mpa": fck,
+            "fy_mpa": fy,
+            "continuous": continuous,
+            "spray_groups": sgs,
+            "station_forces": canonical_forces,
+        })
+        wt_kg = round(float(ev3["total_steel_kg"]), 1)
+        vol_m3 = max(0.01, float(ev3.get("concrete_m3") or 1.0))
+        is_same_tpl = (tpl_meta["id"] == base_default_id)
+        scope_lbl = _change_scope_label(is_same_tpl, levers)
+        is_tuned = bool(levers)
+        sav_kg_c = round(max(0.0, baseline_kg - wt_kg), 1)
+        sav_pct_c = round((sav_kg_c / max(1.0, baseline_kg)) * 100.0, 1)
+
+        evaluated_candidates.append({
+            "template_id": f"OPT_{tpl_meta['id']}",
+            "base_template_id": tpl_meta["id"],
+            "base_template_name": tpl_meta["name"],
+            "name": (
+                f"{tpl_meta['id']} + {scope_lbl}"
+                if is_tuned
+                else f"Standard {tpl_meta['id']} ({tpl_meta.get('arrangementTag') or tpl_meta['name'][:36]})"
+            ),
+            "arrangement_tag": tpl_meta.get("arrangementTag", ""),
+            "code_ref": tpl_meta.get("codeRef", "IRC:112-2020 / IS:2502"),
+            "is_tuned": is_tuned,
+            "change_scope": scope_lbl,
+            "allowed_levers_used": sorted(levers),
+            "pattern": pat_cand,
+            "cutRatio": round(cut_cand, 3),
+            "stirrupZone": sz_cand,
+            "cover": cov,
+            "concreteGrade": f"M{int(round(fck))}",
+            "steelGrade": "Fe550D" if fy >= 540 else "Fe500D",
+            "layers": layers_cand,
+            "spray_groups": sgs,
+            "total_steel_kg": wt_kg,
+            "steel_ratio_kg_m3": round(wt_kg / vol_m3, 1),
+            "concrete_m3": round(vol_m3, 2),
+            "steel_saved_kg": sav_kg_c,
+            "steel_saved_pct": sav_pct_c,
+            "cost_saved_inr": round(sav_kg_c * STEEL_RATE_INR_PER_KG, 0),
+            "worst_dc": round(float(ast_chk["worst_dc"]), 3),
+            "all_pass": bool(ast_chk["all_pass"]),
+            "failed_segments": int(ast_chk["failed_segments"]),
+            "total_segments_checked": int(ast_chk["total_segments_checked"]),
+            "stations": ast_chk["stations"],
+            "tuned_changes": change_notes,
+        })
+
+    for tpl in builtins:
+        st = tpl.get("studioState") or {}
+        t_layers = copy.deepcopy(st.get("layers") or base_spec["layers"])
+        t_pat = str(st.get("activePattern") or tpl.get("pattern") or "uniform_straight")
+        t_cut = float(st.get("cutRatio") if st.get("cutRatio") is not None else tpl.get("cutRatio", 0.20))
+        t_sz = str(st.get("stirrupZone") or tpl.get("stirrupZone") or "zoned_3")
+
+        # (a) Pure Untouched Standard Template Option (Template-only option!)
+        _eval_and_record(tpl, t_layers, t_pat, t_cut, t_sz, [], set())
+
+        # (b) Pure Stirrup Dia/Spacing option on this standard template (keeps flexural bars untouched!)
+        tie_only_layers = copy.deepcopy(t_layers)
+        tie_notes: list[str] = []
+        tie_levers: set[str] = set()
+        for idx_l, ly_item in enumerate(tie_only_layers):
+            if ly_item.get("role") == "tie":
+                t_ly, sn, slv = _tune_stirrup_dia_and_spacing_only(ly_item, studio_comp, demands, d_eff, seismic_zone, t_sz)
+                tie_only_layers[idx_l] = t_ly
+                tie_notes.extend(sn)
+                tie_levers.update(slv)
+                break
+        if tie_levers:
+            _eval_and_record(tpl, tie_only_layers, t_pat, t_cut, t_sz, tie_notes, tie_levers)
+
+        # (c) Clean Bar-Dia / Spacing options (exact template bar counts, legs & cutRatio preserved!)
+        for v_layers, v_notes, v_levers in _generate_dia_spacing_variants(studio_comp, t_layers, demands):
+            cand_l = copy.deepcopy(v_layers)
+            all_n = list(v_notes)
+            all_lv = set(v_levers)
+            for idx_l, ly_item in enumerate(cand_l):
+                if ly_item.get("role") == "tie":
+                    t_ly, sn, slv = _tune_stirrup_dia_and_spacing_only(ly_item, studio_comp, demands, d_eff, seismic_zone, t_sz)
+                    cand_l[idx_l] = t_ly
+                    all_n.extend(sn)
+                    all_lv.update(slv)
+                    break
+            _eval_and_record(tpl, cand_l, t_pat, t_cut, t_sz, all_n, all_lv)
+
+    # 3. Rank: PASS first -> prefer pure standard template if within 3% weight of tuned -> lowest steel kg
+    evaluated_candidates.sort(
+        key=lambda c: (
+            0 if c["all_pass"] else 1,
+            c["failed_segments"],
+            round(c["total_steel_kg"] * (1.00 if not c["is_tuned"] else 1.025), 1) if c["all_pass"] else c["worst_dc"] * 1e6,
+            0 if not c["is_tuned"] else 1,
+            abs(0.88 - c["worst_dc"]),
+        )
+    )
+    if not evaluated_candidates:
+        raise RuntimeError(f"No valid rebar option could be evaluated for component '{studio_comp}'")
+
+    winner = evaluated_candidates[0]
+    saved_kg = winner["steel_saved_kg"]
+    saved_pct = winner["steel_saved_pct"]
+    cost_saved_inr = winner["cost_saved_inr"]
+
+    saved_tpl_obj = None
+    if save_auto:
+        rec = _build_overlay_record(studio_comp, bridge_comp, prms, source_lbl, winner)
+        saved_tpl_obj = set_auto_optimized_template(bridge_comp, rec, overwrite_manual_default=overwrite_manual)
+
+    # Curate top 5 distinct, clean, clickable options (always including best pure standard template if different from #1)
+    top_options: list[dict[str, Any]] = []
+    seen_opt_keys: set[str] = set()
+    for c in evaluated_candidates:
+        okey = f"{c['base_template_id']}|{c['change_scope']}|{round(c['total_steel_kg'], 0)}"
+        if okey in seen_opt_keys:
+            continue
+        seen_opt_keys.add(okey)
+        top_options.append({
+            "rank": len(top_options) + 1,
+            "base_template_id": c["base_template_id"],
+            "base_template_name": c["base_template_name"],
+            "name": c["name"],
+            "arrangement_tag": c["arrangement_tag"],
+            "code_ref": c["code_ref"],
+            "is_tuned": c["is_tuned"],
+            "change_scope": c["change_scope"],
+            "pattern": c["pattern"],
+            "cutRatio": c["cutRatio"],
+            "stirrupZone": c["stirrupZone"],
+            "cover": c["cover"],
+            "concreteGrade": c["concreteGrade"],
+            "steelGrade": c["steelGrade"],
+            "layers": c["layers"],
+            "total_steel_kg": c["total_steel_kg"],
+            "steel_ratio_kg_m3": c["steel_ratio_kg_m3"],
+            "steel_saved_kg": c["steel_saved_kg"],
+            "steel_saved_pct": c["steel_saved_pct"],
+            "cost_saved_inr": c["cost_saved_inr"],
+            "worst_dc": c["worst_dc"],
+            "all_pass": c["all_pass"],
+            "tuned_changes": c["tuned_changes"],
+        })
+        if len(top_options) >= 5:
+            break
+
+    return {
+        "ok": True,
+        "proposal_only": not save_auto,
+        "allowed_changes": ["template", "bar_dia", "spacing"],
+        "standard_templates_untouched": True,
+        "standard_already_optimal": standard_already_optimal,
+        "source": source_lbl,
+        "component": studio_comp,
+        "bridge_component": bridge_comp,
+        "candidates_tested": len(evaluated_candidates),
+        "baseline": {
+            "template_id": base_default_id,
+            "template_name": f"Standard Built-in ({base_default_id or studio_comp})",
+            "total_steel_kg": baseline_kg,
+            "worst_dc": base_eval["worst_dc"],
+            "all_pass": base_eval["all_pass"],
+        },
+        "winner": winner,
+        "options": top_options,
+        "candidates_ranked": top_options,
+        "savings": {
+            "steel_saved_kg": saved_kg,
+            "steel_saved_pct": saved_pct,
+            "cost_saved_inr": cost_saved_inr,
+        },
+        "saved_auto_optimized": bool(saved_tpl_obj is not None),
+        "active_immediately": bool((saved_tpl_obj or {}).get("active_immediately", False)),
+        "manual_default_preserved": bool((saved_tpl_obj or {}).get("manual_default_preserved", False)),
+        "saved_template_id": f"AUTO_OPT_{studio_comp.upper()}" if saved_tpl_obj is not None else None,
+    }
+
+
+def optimize_bridge_rebar_from_midas(payload: dict[str, Any]) -> dict[str, Any]:
+    """Recommend Template / Bar-Dia / Spacing options for ALL applicable bridge components (PROPOSAL-ONLY by default!)."""
+    P = payload.get("P") if isinstance(payload.get("P"), dict) else {}
+    active_run = payload.get("active_run") if isinstance(payload.get("active_run"), dict) else {}
+    fs_summary = active_run.get("final_summary") if isinstance(active_run.get("final_summary"), dict) else (
+        payload.get("final_summary") if isinstance(payload.get("final_summary"), dict) else {}
+    )
+    seg_audit = fs_summary.get("segment_ast_audit") if isinstance(fs_summary.get("segment_ast_audit"), dict) else {}
+    audit_by_key = {
+        (str(c.get("studio_comp")), str(c.get("component_key") or "")): c
+        for c in (seg_audit.get("components") or [])
+        if isinstance(c, dict) and c.get("studio_comp")
+    }
+    audit_by_studio = {
+        str(c.get("studio_comp")): c
+        for c in (seg_audit.get("components") or [])
+        if isinstance(c, dict) and c.get("studio_comp")
+    }
+
+    bt = str(P.get("type") or active_run.get("resolved_model", {}).get("bridge_type") or "tbeam").lower()
+    n_spans = max(1, int(P.get("spans") or active_run.get("resolved_model", {}).get("n_spans") or 2))
+    total_len = float(P.get("total") or active_run.get("resolved_model", {}).get("total_length_m") or 36.0)
+    span_m = max(4.0, total_len / n_spans)
+    deck_w = float(P.get("W") or active_run.get("resolved_model", {}).get("deck_width_m") or 8.5)
+    fck_g = float(P.get("fckG") or 35.0)
+    fck_s = float(P.get("fckS") or 35.0)
+    zone = int(P.get("zone") or 3)
+    continuous = bool(P.get("cont", False))
+    pier_type = str(P.get("pier") or "circ").lower()
+    found_kind = str(P.get("found") or "pile").lower()
+    # K-68: PROPOSAL-ONLY BY DEFAULT!
+    save_auto = bool(payload.get("save_auto_optimized", False))
+    overwrite_manual = bool(payload.get("overwrite_manual_default", False))
+
+    targets: list[tuple[str, str, dict[str, Any], float]] = []
+    ds_mm_p = round(max(180.0, float(P.get("ds") or 0.22) * 1000.0))
+    fck_d = float(P.get("fckD") or fck_g)
+    if bt == "tbeam":
+        targets.append(("tbeam_3g", "rcc_girder", {"span": round(span_m * 1000), "deckW": round(deck_w * 1000)}, fck_g))
+        targets.append(("solid_slab", "deck_slab", {"slL": round(max(1800, (deck_w / max(2, int(P.get("nG") or 3))) * 1000)), "slW": round(deck_w * 1000), "slD": ds_mm_p}, fck_d))
+        targets.append(("cross_girder", "cross_girder", {"cgL": round(max(3500, (deck_w - 1.6) * 1000))}, fck_g))
+    elif bt == "psci":
+        targets.append(("psci_girder", "rcc_girder", {"span": round(span_m * 1000), "deckW": round(deck_w * 1000)}, fck_g))
+        targets.append(("solid_slab", "deck_slab", {"slL": round(max(1800, (deck_w / max(2, int(P.get("nG") or 4))) * 1000)), "slW": round(deck_w * 1000), "slD": ds_mm_p}, fck_d))
+        targets.append(("cross_girder", "cross_girder", {"cgL": round(max(3500, (deck_w - 1.6) * 1000))}, fck_g))
+    elif bt in ("box", "extra"):
+        targets.append(("psc_box_1cell", "rcc_girder", {"span": round(span_m * 1000), "deckW": round(deck_w * 1000)}, fck_g))
+    elif bt == "slab":
+        targets.append(("solid_slab", "rcc_girder", {"slL": round(span_m * 1000), "slW": round(deck_w * 1000)}, fck_g))
+    elif bt == "boxb":
+        targets.append(("box_2cell", "box_culvert", {"barrel": round(deck_w * 1000)}, fck_g))
+    elif bt in ("splate", "sbox", "truss", "arch", "cs", "susp"):
+        targets.append(("solid_slab", "deck_slab", {"slL": round(max(1800, (deck_w / max(2, int(P.get("nG") or 3))) * 1000)), "slW": round(deck_w * 1000), "slD": ds_mm_p}, fck_d))
+
+    if bt != "boxb":
+        if n_spans > 1:
+            targets.append(("pier_cap", "pier_cap", {"capL": round(deck_w * 1000)}, fck_s))
+            p_sc = "pier_rect" if pier_type in ("wall", "hammer") else "pier_circ"
+            targets.append((p_sc, "pier_stem", {}, fck_s))
+        f_sc = "well_caisson" if "well" in found_kind else ("open_footing" if "open" in found_kind or "raft" in found_kind else "pile_cap")
+        targets.append((f_sc, "foundation", {}, fck_s))
+        targets.append(("abutment", "abutment", {"abL": round(deck_w * 1000)}, fck_s))
+
+    results_by_comp: list[dict[str, Any]] = []
+    tot_before = 0.0
+    tot_after = 0.0
+    midas_driven_count = 0
+
+    for sc, bk, p_ov, fck_c in targets:
+        aud = audit_by_key.get((sc, bk)) or audit_by_studio.get(sc)
+        st_forces = None
+        if aud and isinstance(aud.get("stations"), list) and aud["stations"]:
+            st_forces = [
+                {
+                    "ratio": float(s.get("ratio", 0.5)),
+                    "mu_pos": float(s.get("Mu_pos_kNm", 0.0)),
+                    "mu_neg": float(s.get("Mu_neg_kNm", 0.0)),
+                    "vu": float(s.get("Vu_kN", 0.0)),
+                    "pu": float(s.get("Pu_kN", 0.0)),
+                }
+                for s in aud["stations"]
+            ]
+            midas_driven_count += 1
+        eff_params = dict(p_ov)
+        if aud and isinstance(aud.get("params_used"), dict):
+            eff_params.update(aud["params_used"])
+
+        opt_res = optimize_component_economical_rebar({
+            "component": sc,
+            "bridge_component": bk,
+            "params": eff_params,
+            "fck_mpa": fck_c,
+            "fy_mpa": 500.0,
+            "continuous": continuous,
+            "seismic_zone": zone,
+            "station_forces": st_forces,
+            "save_auto_optimized": save_auto,
+            "overwrite_manual_default": overwrite_manual,
+        })
+        tot_before += float(opt_res["baseline"]["total_steel_kg"])
+        tot_after += float(opt_res["winner"]["total_steel_kg"])
+        results_by_comp.append({
+            "component": sc,
+            "bridge_component": bk,
+            "source": opt_res["source"],
+            "standard_already_optimal": opt_res["standard_already_optimal"],
+            "winner_template_id": opt_res["winner"]["template_id"],
+            "base_template_id": opt_res["winner"]["base_template_id"],
+            "winner_name": opt_res["winner"]["name"],
+            "change_scope": opt_res["winner"]["change_scope"],
+            "baseline_kg": opt_res["baseline"]["total_steel_kg"],
+            "optimized_kg": opt_res["winner"]["total_steel_kg"],
+            "steel_ratio_kg_m3": opt_res["winner"]["steel_ratio_kg_m3"],
+            "steel_saved_kg": opt_res["savings"]["steel_saved_kg"],
+            "steel_saved_pct": opt_res["savings"]["steel_saved_pct"],
+            "worst_dc": opt_res["winner"]["worst_dc"],
+            "all_pass": opt_res["winner"]["all_pass"],
+            "tuned_changes": opt_res["winner"]["tuned_changes"],
+            "recommended_option": opt_res["options"][0] if opt_res["options"] else None,
+            "saved_auto_optimized": opt_res["saved_auto_optimized"],
+        })
+
+    tot_saved = round(max(0.0, tot_before - tot_after), 1)
+    tot_pct = round((tot_saved / max(1.0, tot_before)) * 100.0, 1)
+    return {
+        "ok": True,
+        "proposal_only": not save_auto,
+        "allowed_changes": ["template", "bar_dia", "spacing"],
+        "standard_templates_untouched": True,
+        "bridge_type": bt,
+        "components_optimized": len(results_by_comp),
+        "midas_driven_components": midas_driven_count,
+        "all_pass": all(r["all_pass"] for r in results_by_comp),
+        "total_baseline_kg": round(tot_before, 1),
+        "total_optimized_kg": round(tot_after, 1),
+        "total_saved_kg": tot_saved,
+        "total_saved_pct": tot_pct,
+        "estimated_cost_saved_inr": round(tot_saved * STEEL_RATE_INR_PER_KG, 0),
+        "components": results_by_comp,
+    }

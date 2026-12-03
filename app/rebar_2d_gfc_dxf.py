@@ -1,0 +1,1861 @@
+"""3D-Synced 2D Multi-View GFC AutoCAD R2018 DXF Engine (`v6.11.0` — Directive K-78).
+
+1:1 Python mirror of `frontend/rebar_2d_gfc_engine.js`, driven directly by the live 3D
+`RebarSprayGroup` engine (`app/rebar_spray_engine.py`):
+  • ZERO hardcoded dummy bars — every edit to bar dia, count, spacing, multi-row stacking,
+    curtailment/crank, stirrup zoning, hiding/deleting layers (down to 0 bars), or custom
+    `Bar Line + Array Path + Gap` updates ALL 2D DXF views automatically.
+  • ALL 13 Bridge Components (`tbeam_3g`, `psci_girder`, `psc_box_1cell`, `solid_slab`,
+    `box_2cell`, `cross_girder`, `pier_cap`, `pier_rect`, `pier_circ`, `pile_cap`,
+    `open_footing`, `well_caisson`, `abutment`).
+  • 4 Synchronized Views + Full Dimensions (mm):
+      1. PLAN VIEW       — Concrete outline + hidden dashed webs/piles/walls + full dimensions
+                           + IS:2502/SP:34 Single Representative Bar + Dimensioned Array Path
+                           + Section Cut-Lines A-A (& B-B when arrangement changes).
+      2. ELEVATION VIEW  — Longitudinal profile + overall/sub-height dimensions + automatic
+                           3-Zone Stirrup Dimension Chain + Single Bar + Array Path + Cut-Lines.
+      3. SECTION A-A     — Exact analytic plane intersection (`Pi_A ∩ 3D`) with scaled cut rebar
+                           circles, in-plane bent polylines (90°/135° hooks), full cross-section
+                           dimensions, and non-overlapping circular Bar-Mark callouts.
+      4. SECTION B-B     — Automatically triggered & drawn whenever bar arrangement, bar count,
+                           vertical position (crank/taper), spacing zone (`zoned_gap`), or
+                           concrete cross-section changes vs Section A-A.
+  • Reusable `emit_component_2d_views_to_msp(...)` helper so Stage-3 Final 2D Bridge Drawings
+    can directly compose these live 3D-synced views into full bridge drawing packs.
+  • Strict AutoCAD R2018 (`$INSUNITS=4`, `$MEASUREMENT=1`, `$LWDISPLAY=0`, ISO thin lineweights,
+    0 `ezdxf.audit()` errors).
+"""
+from __future__ import annotations
+
+import io
+import math
+from typing import Any
+
+import ezdxf
+from ezdxf.enums import TextEntityAlignment
+
+from app.rebar_spray_engine import (
+    compile_layers_to_spray_groups,
+    evaluate_spray_groups_3d,
+    normalize_raw_spray_group,
+)
+from app.rebar_spec_v2 import MIN_COVER_BY_STUDIO_COMP
+
+PI = math.pi
+
+
+def _clamp(v: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, float(v)))
+
+
+def _fmt_mm(v: float) -> str:
+    return str(int(round(float(v))))
+
+
+def _rect_poly(x0: float, y0: float, x1: float, y1: float) -> list[tuple[float, float]]:
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+def _circle_poly(cx: float, cy: float, r: float, segs: int = 48) -> list[tuple[float, float]]:
+    return [
+        (cx + r * math.cos(2.0 * PI * i / segs), cy + r * math.sin(2.0 * PI * i / segs))
+        for i in range(segs)
+    ]
+
+
+def _girder_xs(deck_w: float, n_g: int, web_b: float, p: dict[str, Any] | None = None) -> list[float]:
+    if isinstance(p, dict):
+        ym = p.get("girderYmm")
+        if isinstance(ym, list) and len(ym) >= 2:
+            return [float(v) for v in ym]
+        n = max(2, int(round(n_g)))
+        sp_g = float(p["girderSp"]) if p.get("girderSp") else (deck_w - 1600.0) / max(1, n - 1)
+        return [-0.5 * (n - 1) * sp_g + i * sp_g for i in range(n)]
+    n = max(1, int(round(n_g)))
+    if n == 1:
+        return [0.0]
+    edge = max(0.95 * web_b, 0.12 * deck_w)
+    usable = max(400.0, deck_w - 2.0 * edge)
+    return [-0.5 * usable + (i * usable) / (n - 1) for i in range(n)]
+
+
+# =============================================================================
+# 1. EXACT 13-COMPONENT CONCRETE VIEW GEOMETRY & DIMENSIONS (1:1 PARITY WITH JS)
+# =============================================================================
+def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
+    cid = str(cid or "tbeam_3g")
+
+    if cid == "tbeam_3g":
+        W = float(p.get("deckW", 8500))
+        D = float(p.get("girderD", 1550))
+        sT = float(p.get("slabT", 225))
+        wB = float(p.get("webB", 350))
+        L = float(p.get("span", 18000))
+        nG = int(_clamp(round(float(p.get("nGirders", 3))), 2, 6))
+        hw, hl = 0.5 * W, 0.5 * L
+        gxs = _girder_xs(W, nG, wB, p)
+        hh = min(150.0, max(80.0, round(0.40 * wB)))
+        cbW, cbH = 450.0, 950.0
+        topCbW, kneeCbW = round(0.38 * cbW), round(0.52 * cbW)
+        sec_poly: list[tuple[float, float]] = [
+            (-hw, D + cbH), (-hw + topCbW, D + cbH), (-hw + kneeCbW, D + 330.0), (-hw + cbW, D + 75.0), (-hw + cbW, D),
+            (hw - cbW, D), (hw - cbW, D + 75.0), (hw - kneeCbW, D + 330.0), (hw - topCbW, D + cbH), (hw, D + cbH),
+            (hw, D - sT),
+        ]
+        for gx in reversed(gxs):
+            sec_poly.extend([
+                (gx + 0.5 * wB + hh, D - sT),
+                (gx + 0.5 * wB, D - sT - hh),
+                (gx + 0.5 * wB, 0.0),
+                (gx - 0.5 * wB, 0.0),
+                (gx - 0.5 * wB, D - sT - hh),
+                (gx - 0.5 * wB - hh, D - sT),
+            ])
+        sec_poly.append((-hw, D - sT))
+        dH_sec = [{"a": -hw, "b": hw, "v": D + cbH, "side": "top", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}]
+        if len(gxs) >= 2:
+            dH_sec.append({"a": gxs[0], "b": gxs[1], "v": 0.0, "side": "bot", "tier": 1, "lbl": f"S = {_fmt_mm(gxs[1] - gxs[0])}"})
+        dH_sec.append({"a": gxs[0] - 0.5 * wB, "b": gxs[0] + 0.5 * wB, "v": 0.0, "side": "bot", "tier": 2, "lbl": f"bw={_fmt_mm(wB)}"})
+        dV_sec = [
+            {"a": 0.0, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
+            {"a": D - sT, "b": D, "u": hw, "side": "right", "tier": 1, "lbl": f"ts={_fmt_mm(sT)}"},
+        ]
+        return {
+            "title": f"MULTI-GIRDER RCC T-BEAM DECK ({nG} GIRDERS)",
+            "plan": {
+                "title": "PLAN VIEW (DECK & GIRDERS)",
+                "uAxis": 1, "vAxis": 0,
+                "outlines": [_rect_poly(-hl, -hw, hl, hw)],
+                "dashed": [_rect_poly(-hl, gx - 0.5 * wB, hl, gx + 0.5 * wB) for gx in gxs],
+                "dimsH": [{"a": -hl, "b": hl, "v": hw, "side": "top", "tier": 1, "lbl": f"SPAN L = {_fmt_mm(L)}"}],
+                "dimsV": [{"a": -hw, "b": hw, "u": -hl, "side": "left", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
+                "cutA": {"u": 0.0, "lbl": "A"},
+                "cutB": {"u": -0.43 * L, "lbl": "B"},
+            },
+            "elevation": {
+                "title": "LONGITUDINAL ELEVATION (ALONG SPAN)",
+                "uAxis": 1, "vAxis": 2,
+                "outlines": [_rect_poly(-hl, 0.0, hl, D)],
+                "dashed": [[(-hl, D - sT), (hl, D - sT)]],
+                "dimsH": [{"a": -hl, "b": hl, "v": D, "side": "top", "tier": 1, "lbl": f"SPAN L = {_fmt_mm(L)}"}],
+                "dimsV": [
+                    {"a": 0.0, "b": D, "u": -hl, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
+                    {"a": D - sT, "b": D, "u": hl, "side": "right", "tier": 1, "lbl": f"ts={_fmt_mm(sT)}"},
+                ],
+                "cutA": {"u": 0.0, "lbl": "A"},
+                "cutB": {"u": -0.43 * L, "lbl": "B"},
+                "zonedAxisLen": L, "zonedU0": -hl,
+            },
+            "secA": {
+                "title": "SECTION A-A (AT MID-SPAN)",
+                "normalAxis": 1, "coordMm": 0.0, "bandMm": 240.0, "uAxis": 0, "vAxis": 2,
+                "outlines": [sec_poly], "voids": [], "dimsH": dH_sec, "dimsV": dV_sec,
+            },
+            "secB": {
+                "title": "SECTION B-B (AT SUPPORT / END ZONE)",
+                "normalAxis": 1, "coordMm": -0.43 * L, "bandMm": 240.0, "uAxis": 0, "vAxis": 2,
+                "outlines": [sec_poly], "voids": [], "dimsH": dH_sec, "dimsV": dV_sec,
+            },
+        }
+
+    if cid == "psci_girder":
+        W = float(p.get("deckW", 8500))
+        D = float(p.get("girderD", 1850))
+        sT = float(p.get("slabT", 225))
+        wB = float(p.get("webB", 220))
+        bulbW = float(p.get("bulbW", 680))
+        L = float(p.get("span", 30000))
+        nG = int(_clamp(round(float(p.get("nGirders", 4))), 2, 6))
+        hw, hl = 0.5 * W, 0.5 * L
+        gxs = _girder_xs(W, nG, bulbW, p)
+        top_fw = max(bulbW * 0.92, wB + 320.0)
+        h_beam = max(600.0, D - sT)
+        z_bot = min(260.0, round(0.16 * h_beam))
+        z_bot_h = z_bot + 160.0
+        z_top_f = h_beam - 140.0
+        z_top_h = z_top_f - 120.0
+
+        cbW, cbH = 450.0, 950.0
+        topCbW, kneeCbW = round(0.38 * cbW), round(0.52 * cbW)
+        deck_cb = [
+            (-hw, D - sT), (hw, D - sT), (hw, D + cbH), (hw - topCbW, D + cbH), (hw - kneeCbW, D + 330.0), (hw - cbW, D + 75.0), (hw - cbW, D),
+            (-hw + cbW, D), (-hw + cbW, D + 75.0), (-hw + kneeCbW, D + 330.0), (-hw + topCbW, D + cbH), (-hw, D + cbH),
+        ]
+        mid_out = [deck_cb]
+        for gx in gxs:
+            mid_out.append([
+                (gx - 0.5 * top_fw, h_beam), (gx + 0.5 * top_fw, h_beam),
+                (gx + 0.5 * top_fw, z_top_f), (gx + 0.5 * wB, z_top_h),
+                (gx + 0.5 * wB, z_bot_h), (gx + 0.5 * bulbW, z_bot),
+                (gx + 0.5 * bulbW, 0.0), (gx - 0.5 * bulbW, 0.0),
+                (gx - 0.5 * bulbW, z_bot), (gx - 0.5 * wB, z_bot_h),
+                (gx - 0.5 * wB, z_top_h), (gx - 0.5 * top_fw, z_top_f),
+            ])
+        end_out = [deck_cb] + [
+            _rect_poly(gx - 0.5 * bulbW, 0.0, gx + 0.5 * bulbW, h_beam) for gx in gxs
+        ]
+        dH_sec = [
+            {"a": -hw, "b": hw, "v": D + cbH, "side": "top", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"},
+            {"a": gxs[0] - 0.5 * bulbW, "b": gxs[0] + 0.5 * bulbW, "v": 0.0, "side": "bot", "tier": 2, "lbl": f"bulb={_fmt_mm(bulbW)}"},
+        ]
+        if len(gxs) >= 2:
+            dH_sec.append({"a": gxs[0], "b": gxs[1], "v": 0.0, "side": "bot", "tier": 1, "lbl": f"S = {_fmt_mm(gxs[1] - gxs[0])}"})
+        dV_sec = [
+            {"a": 0.0, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
+            {"a": D - sT, "b": D, "u": hw, "side": "right", "tier": 1, "lbl": f"ts={_fmt_mm(sT)}"},
+        ]
+        return {
+            "title": f"PRECAST PSC I-GIRDER / BULB-T + DECK ({nG} GIRDERS)",
+            "plan": {
+                "title": "PLAN VIEW (DECK & PSC GIRDERS)",
+                "uAxis": 1, "vAxis": 0,
+                "outlines": [_rect_poly(-hl, -hw, hl, hw)],
+                "dashed": [_rect_poly(-hl, gx - 0.5 * bulbW, hl, gx + 0.5 * bulbW) for gx in gxs],
+                "dimsH": [{"a": -hl, "b": hl, "v": hw, "side": "top", "tier": 1, "lbl": f"SPAN L = {_fmt_mm(L)}"}],
+                "dimsV": [{"a": -hw, "b": hw, "u": -hl, "side": "left", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
+                "cutA": {"u": 0.0, "lbl": "A"},
+                "cutB": {"u": -0.46 * L, "lbl": "B"},
+            },
+            "elevation": {
+                "title": "LONGITUDINAL ELEVATION (WEB, BULB & END-BLOCK)",
+                "uAxis": 1, "vAxis": 2,
+                "outlines": [_rect_poly(-hl, 0.0, hl, D)],
+                "dashed": [
+                    [(-hl, D - sT), (hl, D - sT)],
+                    [(-hl, z_bot), (hl, z_bot)],
+                    [(-hl + 0.08 * L, 0.0), (-hl + 0.08 * L, h_beam)],
+                    [(hl - 0.08 * L, 0.0), (hl - 0.08 * L, h_beam)],
+                ],
+                "dimsH": [{"a": -hl, "b": hl, "v": D, "side": "top", "tier": 1, "lbl": f"SPAN L = {_fmt_mm(L)}"}],
+                "dimsV": [
+                    {"a": 0.0, "b": D, "u": -hl, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
+                    {"a": D - sT, "b": D, "u": hl, "side": "right", "tier": 1, "lbl": f"ts={_fmt_mm(sT)}"},
+                ],
+                "cutA": {"u": 0.0, "lbl": "A"},
+                "cutB": {"u": -0.46 * L, "lbl": "B"},
+                "zonedAxisLen": L, "zonedU0": -hl,
+            },
+            "secA": {
+                "title": "SECTION A-A (AT MID-SPAN — I-SECTION)",
+                "normalAxis": 1, "coordMm": 0.0, "bandMm": 240.0, "uAxis": 0, "vAxis": 2,
+                "outlines": mid_out, "voids": [], "dimsH": dH_sec, "dimsV": dV_sec,
+            },
+            "secB": {
+                "title": "SECTION B-B (AT END-BLOCK — ANCHORAGE ZONE)",
+                "normalAxis": 1, "coordMm": -0.46 * L, "bandMm": 240.0, "uAxis": 0, "vAxis": 2,
+                "outlines": end_out, "voids": [], "dimsH": dH_sec, "dimsV": dV_sec,
+                "forceChangeReason": f"Solid End-Block width {_fmt_mm(bulbW)} mm (vs web {_fmt_mm(wB)} mm) + Anchorage Bursting Cage",
+            },
+        }
+
+    if cid == "psc_box_1cell":
+        W = float(p.get("deckW", 10500))
+        D = float(p.get("boxD", 2100))
+        botW = float(p.get("botW", 5200))
+        webT = float(p.get("webT", 420))
+        topT = float(p.get("topT", 260))
+        botT = float(p.get("botT", 260))
+        L = float(p.get("span", 35000))
+        hw, hb, hl = 0.5 * W, 0.5 * botW, 0.5 * L
+        h_top_box = hb + 0.16 * (hw - hb)
+        htT, htB = 280.0, 200.0
+        cbW, cbH = 450.0, 950.0
+        topCbW, kneeCbW = round(0.38 * cbW), round(0.52 * cbW)
+        outer = [
+            (-hw, D + cbH), (-hw + topCbW, D + cbH), (-hw + kneeCbW, D + 330.0), (-hw + cbW, D + 75.0), (-hw + cbW, D),
+            (hw - cbW, D), (hw - cbW, D + 75.0), (hw - kneeCbW, D + 330.0), (hw - topCbW, D + cbH), (hw, D + cbH),
+            (hw, D - 0.72 * topT), (h_top_box, D - topT), (hb, 0.0), (-hb, 0.0), (-h_top_box, D - topT), (-hw, D - 0.72 * topT),
+        ]
+        void_p = [
+            (-hb + webT + htB, botT), (hb - webT - htB, botT), (hb - webT, botT + htB),
+            (h_top_box - webT, D - topT - htT), (h_top_box - webT - htT, D - topT),
+            (-h_top_box + webT + htT, D - topT), (-h_top_box + webT, D - topT - htT), (-hb + webT, botT + htB),
+        ]
+        dH_sec = [
+            {"a": -hw, "b": hw, "v": D + cbH, "side": "top", "tier": 1, "lbl": f"TOP W = {_fmt_mm(W)}"},
+            {"a": -hb, "b": hb, "v": 0.0, "side": "bot", "tier": 1, "lbl": f"BOT W = {_fmt_mm(botW)}"},
+        ]
+        dV_sec = [
+            {"a": 0.0, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
+            {"a": D - topT, "b": D, "u": hw, "side": "right", "tier": 1, "lbl": f"top={_fmt_mm(topT)}"},
+        ]
+        return {
+            "title": "SINGLE-CELL HOLLOW PSC BOX GIRDER",
+            "plan": {
+                "title": "PLAN VIEW (BOX DECK & TWIN WEBS)",
+                "uAxis": 1, "vAxis": 0,
+                "outlines": [_rect_poly(-hl, -hw, hl, hw)],
+                "dashed": [_rect_poly(-hl, -hb, hl, -hb + webT), _rect_poly(-hl, hb - webT, hl, hb)],
+                "dimsH": [{"a": -hl, "b": hl, "v": hw, "side": "top", "tier": 1, "lbl": f"SPAN L = {_fmt_mm(L)}"}],
+                "dimsV": [{"a": -hw, "b": hw, "u": -hl, "side": "left", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
+                "cutA": {"u": 0.0, "lbl": "A"},
+                "cutB": {"u": -0.43 * L, "lbl": "B"},
+            },
+            "elevation": {
+                "title": "LONGITUDINAL ELEVATION (BOX GIRDER)",
+                "uAxis": 1, "vAxis": 2,
+                "outlines": [_rect_poly(-hl, 0.0, hl, D)],
+                "dashed": [[(-hl, D - topT), (hl, D - topT)], [(-hl, botT), (hl, botT)]],
+                "dimsH": [{"a": -hl, "b": hl, "v": D, "side": "top", "tier": 1, "lbl": f"SPAN L = {_fmt_mm(L)}"}],
+                "dimsV": [{"a": 0.0, "b": D, "u": -hl, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"}],
+                "cutA": {"u": 0.0, "lbl": "A"},
+                "cutB": {"u": -0.43 * L, "lbl": "B"},
+                "zonedAxisLen": L, "zonedU0": -hl,
+            },
+            "secA": {
+                "title": "SECTION A-A (MID-SPAN BOX SECTION)",
+                "normalAxis": 1, "coordMm": 0.0, "bandMm": 260.0, "uAxis": 0, "vAxis": 2,
+                "outlines": [outer], "voids": [void_p], "dimsH": dH_sec, "dimsV": dV_sec,
+            },
+            "secB": {
+                "title": "SECTION B-B (SUPPORT / END ZONE)",
+                "normalAxis": 1, "coordMm": -0.43 * L, "bandMm": 260.0, "uAxis": 0, "vAxis": 2,
+                "outlines": [outer], "voids": [void_p], "dimsH": dH_sec, "dimsV": dV_sec,
+            },
+        }
+
+    if cid == "solid_slab":
+        W = float(p.get("slW", 8500))
+        D = float(p.get("slD", 750))
+        L = float(p.get("slL") or p.get("span") or 10000)
+        cbW = float(p.get("cbW", 450))
+        cbH = float(p.get("cbH", 950))
+        topW = round(0.38 * cbW)
+        kneeW = round(0.52 * cbW)
+        hw, hl = 0.5 * W, 0.5 * L
+        sec_poly = [
+            (-hw, 0.0), (hw, 0.0), (hw, D + cbH), (hw - topW, D + cbH), (hw - kneeW, D + 330.0), (hw - cbW, D + 75.0), (hw - cbW, D),
+            (-hw + cbW, D), (-hw + cbW, D + 75.0), (-hw + kneeW, D + 330.0), (-hw + topW, D + cbH), (-hw, D + cbH),
+        ]
+        dH_sec = [
+            {"a": -hw, "b": hw, "v": D + cbH, "side": "top", "tier": 1, "lbl": f"OVERALL W = {_fmt_mm(W)}"},
+            {"a": -hw + cbW, "b": hw - cbW, "v": D + cbH, "side": "top", "tier": 2, "lbl": f"CW = {_fmt_mm(W - 2 * cbW)}"},
+            {"a": -hw, "b": -hw + cbW, "v": 0.0, "side": "bot", "tier": 1, "lbl": f"CB={_fmt_mm(cbW)}"},
+        ]
+        dV_sec = [
+            {"a": 0.0, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"SLAB={_fmt_mm(D)}"},
+            {"a": D, "b": D + cbH, "u": hw, "side": "right", "tier": 1, "lbl": f"CB H={_fmt_mm(cbH)}"},
+        ]
+        return {
+            "title": "RCC SOLID SLAB DECK + M40 NEW JERSEY CRASH BARRIER (IRC:5)",
+            "plan": {
+                "title": "PLAN VIEW (SLAB DECK & CRASH BARRIERS)",
+                "uAxis": 1, "vAxis": 0,
+                "outlines": [_rect_poly(-hl, -hw, hl, hw)],
+                "dashed": [_rect_poly(-hl, -hw, hl, -hw + cbW), _rect_poly(-hl, hw - cbW, hl, hw)],
+                "dimsH": [{"a": -hl, "b": hl, "v": hw, "side": "top", "tier": 1, "lbl": f"SPAN L = {_fmt_mm(L)}"}],
+                "dimsV": [{"a": -hw, "b": hw, "u": -hl, "side": "left", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
+                "cutA": {"u": 0.0, "lbl": "A"},
+                "cutB": {"u": -0.42 * L, "lbl": "B"},
+            },
+            "elevation": {
+                "title": "LONGITUDINAL ELEVATION (SLAB & CRASH BARRIER)",
+                "uAxis": 1, "vAxis": 2,
+                "outlines": [_rect_poly(-hl, 0.0, hl, D + cbH)],
+                "dashed": [[(-hl, D), (hl, D)], [(-hl, D + 330.0), (hl, D + 330.0)]],
+                "dimsH": [{"a": -hl, "b": hl, "v": D + cbH, "side": "top", "tier": 1, "lbl": f"SPAN L = {_fmt_mm(L)}"}],
+                "dimsV": [
+                    {"a": 0.0, "b": D, "u": -hl, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
+                    {"a": D, "b": D + cbH, "u": hl, "side": "right", "tier": 1, "lbl": f"CB={_fmt_mm(cbH)}"},
+                ],
+                "cutA": {"u": 0.0, "lbl": "A"},
+                "cutB": {"u": -0.42 * L, "lbl": "B"},
+            },
+            "secA": {
+                "title": "SECTION A-A (AT MID-SPAN)",
+                "normalAxis": 1, "coordMm": 0.0, "bandMm": 220.0, "uAxis": 0, "vAxis": 2,
+                "outlines": [sec_poly], "voids": [], "dimsH": dH_sec, "dimsV": dV_sec,
+            },
+            "secB": {
+                "title": "SECTION B-B (AT SUPPORT / CRANKED END ZONE)",
+                "normalAxis": 1, "coordMm": -0.42 * L, "bandMm": 220.0, "uAxis": 0, "vAxis": 2,
+                "outlines": [sec_poly], "voids": [], "dimsH": dH_sec, "dimsV": dV_sec,
+            },
+        }
+
+    if cid == "box_2cell":
+        cW = float(p.get("cellW", 4000))
+        cH = float(p.get("cellH", 3000))
+        wT = float(p.get("wallT", 450))
+        bL = float(p.get("barrel") or p.get("barrelL") or 12000)
+        nC = int(_clamp(round(float(p.get("nCells", 2))), 1, 4))
+        totW = nC * cW + (nC + 1) * wT
+        totH = cH + 2.0 * wT
+        hw, hl, hh = 0.5 * totW, 0.5 * bL, min(300.0, 0.12 * cW)
+        voids = []
+        wall_dashes = []
+        for c in range(nC):
+            vx0 = -hw + wT + c * (cW + wT)
+            vx1 = vx0 + cW
+            voids.append([
+                (vx0 + hh, wT), (vx1 - hh, wT), (vx1, wT + hh), (vx1, wT + cH - hh),
+                (vx1 - hh, wT + cH), (vx0 + hh, wT + cH), (vx0, wT + cH - hh), (vx0, wT + hh),
+            ])
+        for w_idx in range(nC + 1):
+            wx0 = -hw + w_idx * (cW + wT)
+            wall_dashes.append(_rect_poly(wx0, -hl, wx0 + wT, hl))
+        dH_sec = [
+            {"a": -hw, "b": hw, "v": totH, "side": "top", "tier": 1, "lbl": f"TOT W = {_fmt_mm(totW)}"},
+            {"a": -hw + wT, "b": -hw + wT + cW, "v": 0.0, "side": "bot", "tier": 1, "lbl": f"CELL={_fmt_mm(cW)}"},
+        ]
+        dV_sec = [
+            {"a": 0.0, "b": totH, "u": -hw, "side": "left", "tier": 1, "lbl": f"H={_fmt_mm(totH)}"},
+            {"a": wT, "b": wT + cH, "u": hw, "side": "right", "tier": 1, "lbl": f"CLR={_fmt_mm(cH)}"},
+        ]
+        return {
+            "title": f"{nC}-CELL RCC BOX CULVERT (WITH 45° HAUNCHES)",
+            "plan": {
+                "title": "PLAN VIEW (BOX ROOF & WALLS)",
+                "uAxis": 0, "vAxis": 1,
+                "outlines": [_rect_poly(-hw, -hl, hw, hl)],
+                "dashed": wall_dashes,
+                "dimsH": [{"a": -hw, "b": hw, "v": hl, "side": "top", "tier": 1, "lbl": f"TOT W = {_fmt_mm(totW)}"}],
+                "dimsV": [{"a": -hl, "b": hl, "u": -hw, "side": "left", "tier": 1, "lbl": f"BARREL L = {_fmt_mm(bL)}"}],
+                "cutA": {"v": 0.0, "horiz": True, "lbl": "A"},
+                "cutB": {"v": -0.42 * bL, "horiz": True, "lbl": "B"},
+            },
+            "elevation": {
+                "title": "LONGITUDINAL SECTION ALONG BARREL",
+                "uAxis": 1, "vAxis": 2,
+                "outlines": [_rect_poly(-hl, 0.0, hl, totH)],
+                "dashed": [[(-hl, wT), (hl, wT)], [(-hl, totH - wT), (hl, totH - wT)]],
+                "dimsH": [{"a": -hl, "b": hl, "v": totH, "side": "top", "tier": 1, "lbl": f"BARREL L = {_fmt_mm(bL)}"}],
+                "dimsV": [{"a": 0.0, "b": totH, "u": -hl, "side": "left", "tier": 1, "lbl": f"H={_fmt_mm(totH)}"}],
+                "cutA": {"u": 0.0, "lbl": "A"},
+                "cutB": {"u": -0.42 * bL, "lbl": "B"},
+            },
+            "secA": {
+                "title": "SECTION A-A (MID-BARREL CROSS-SECTION)",
+                "normalAxis": 1, "coordMm": 0.0, "bandMm": 240.0, "uAxis": 0, "vAxis": 2,
+                "outlines": [_rect_poly(-hw, 0.0, hw, totH)], "voids": voids, "dimsH": dH_sec, "dimsV": dV_sec,
+            },
+            "secB": {
+                "title": "SECTION B-B (EDGE / SUPPORT SHEAR ZONE)",
+                "normalAxis": 1, "coordMm": -0.42 * bL, "bandMm": 240.0, "uAxis": 0, "vAxis": 2,
+                "outlines": [_rect_poly(-hw, 0.0, hw, totH)], "voids": voids, "dimsH": dH_sec, "dimsV": dV_sec,
+            },
+        }
+
+    if cid == "cross_girder":
+        L = float(p.get("cgL", 6200))
+        D = float(p.get("cgD", 1350))
+        W = float(p.get("cgW", 350))
+        hl, hw = 0.5 * L, 0.5 * W
+        slabT = min(240.0, max(200.0, round(0.17 * D)))
+        ovh = 600.0
+        hl_tot = hl + ovh
+        cbW, cbH = 450.0, 950.0
+        topCbW, kneeCbW = round(0.38 * cbW), round(0.52 * cbW)
+        ext_span_y, ext_out_y, ej_w, ej_h, jack_h = 550.0, 320.0, 120.0, 100.0, 100.0
+        nG = 4 if L >= 7000.0 else 3
+        spG = (L - 700.0) / max(1, nG - 1)
+        gxs = [-0.5 * (nG - 1) * spG + i * spG for i in range(nG)]
+        deck_cb_elev = [
+            (-hl_tot, D - slabT), (-hl, D - slabT), (-hl, 0.0), (hl, 0.0), (hl, D - slabT), (hl_tot, D - slabT),
+            (hl_tot, D + cbH), (hl_tot - topCbW, D + cbH), (hl_tot - kneeCbW, D + 330.0), (hl_tot - cbW, D + 75.0), (hl_tot - cbW, D),
+            (-hl_tot + cbW, D), (-hl_tot + cbW, D + 75.0), (-hl_tot + kneeCbW, D + 330.0), (-hl_tot + topCbW, D + cbH), (-hl_tot, D + cbH),
+        ]
+        jack_pads = []
+        for gi in range(nG - 1):
+            jack_pads.append(_rect_poly(gxs[gi] + 280.0, -jack_h, gxs[gi] + 760.0, 0.0))
+            jack_pads.append(_rect_poly(gxs[gi + 1] - 760.0, -jack_h, gxs[gi + 1] - 280.0, 0.0))
+        girder_dash_elev = [_rect_poly(gx - 210.0, -250.0, gx + 210.0, D - slabT) for gx in gxs]
+        girder_dash_plan = [_rect_poly(gx - 210.0, -hw - ext_out_y, gx + 210.0, hw + ext_span_y) for gx in gxs]
+        sec_poly_a = [
+            (-hw, 0.0), (hw, 0.0), (hw, D - slabT - 80.0), (hw + ext_span_y, D - slabT), (hw + ext_span_y, D),
+            (-hw - ext_out_y + ej_w, D), (-hw - ext_out_y + ej_w, D - ej_h), (-hw - ext_out_y, D - ej_h),
+            (-hw - ext_out_y, D - slabT), (-hw, D - slabT),
+        ]
+        sec_poly_b = [
+            (-hw, -jack_h), (hw, -jack_h), (hw, D - slabT - 80.0), (hw + ext_span_y, D - slabT), (hw + ext_span_y, D),
+            (-hw - ext_out_y + ej_w, D), (-hw - ext_out_y + ej_w, D - ej_h), (-hw - ext_out_y, D - ej_h),
+            (-hw - ext_out_y, D - slabT), (-hw, D - slabT),
+        ]
+        dHS = [
+            {"a": -hw, "b": hw, "v": 0.0, "side": "bot", "tier": 1, "lbl": f"bw={_fmt_mm(W)}"},
+            {"a": -hw - ext_out_y, "b": hw + ext_span_y, "v": D, "side": "top", "tier": 1, "lbl": f"FLG={_fmt_mm(W + ext_span_y + ext_out_y)}"},
+        ]
+        dVS = [
+            {"a": 0.0, "b": D, "u": -hw - ext_out_y, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
+            {"a": D - slabT, "b": D, "u": hw + ext_span_y, "side": "right", "tier": 1, "lbl": f"ts={_fmt_mm(slabT)}"},
+        ]
+        jack_x_cut = round(gxs[0] + 520.0)
+        return {
+            "title": "RCC END DIAPHRAGM / CROSS-GIRDER (005 DXF — 100T JACK PADS & EXP. RECESS)",
+            "plan": {
+                "title": "PLAN VIEW (END DIAPHRAGM, DECK & MAIN GIRDERS)",
+                "uAxis": 0, "vAxis": 1,
+                "outlines": [_rect_poly(-hl_tot, -hw - ext_out_y, hl_tot, hw + ext_span_y)],
+                "dashed": [_rect_poly(-hl, -hw, hl, hw)] + girder_dash_plan,
+                "dimsH": [
+                    {"a": -hl_tot, "b": hl_tot, "v": hw + ext_span_y, "side": "top", "tier": 1, "lbl": f"DECK W = {_fmt_mm(2 * hl_tot)}"},
+                    {"a": -hl, "b": hl, "v": -hw - ext_out_y, "side": "bot", "tier": 1, "lbl": f"DIAPH L = {_fmt_mm(L)}"},
+                ],
+                "dimsV": [{"a": -hw, "b": hw, "u": -hl_tot, "side": "left", "tier": 1, "lbl": f"bw={_fmt_mm(W)}"}],
+                "cutA": {"u": 0.0, "lbl": "A"}, "cutB": {"u": float(jack_x_cut), "lbl": "B"},
+            },
+            "elevation": {
+                "title": "ELEVATION VIEW (END DIAPHRAGM, 100T JACK PADS & GIRDER CLEARANCE)",
+                "uAxis": 0, "vAxis": 2,
+                "outlines": [deck_cb_elev] + jack_pads,
+                "dashed": [[(-hl_tot, D - slabT), (hl_tot, D - slabT)]] + girder_dash_elev,
+                "dimsH": [
+                    {"a": -hl_tot, "b": hl_tot, "v": D + cbH, "side": "top", "tier": 1, "lbl": f"DECK W = {_fmt_mm(2 * hl_tot)}"},
+                    {"a": -hl, "b": hl, "v": -250.0, "side": "bot", "tier": 1, "lbl": f"DIAPH L = {_fmt_mm(L)}"},
+                ],
+                "dimsV": [
+                    {"a": 0.0, "b": D, "u": -hl_tot, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
+                    {"a": -250.0, "b": 0.0, "u": hl_tot, "side": "right", "tier": 1, "lbl": "CLR=250"},
+                ],
+                "cutA": {"u": 0.0, "lbl": "A"}, "cutB": {"u": float(jack_x_cut), "lbl": "B"},
+                "zonedAxisLen": L, "zonedU0": -hl,
+            },
+            "secA": {
+                "title": "SECTION A-A (MID-BAY — DIAPHRAGM, DECK & EXP. JOINT RECESS)",
+                "normalAxis": 0, "coordMm": 0.0, "bandMm": 180.0, "uAxis": 1, "vAxis": 2,
+                "outlines": [sec_poly_a], "voids": [], "dimsH": dHS, "dimsV": dVS,
+            },
+            "secB": {
+                "title": "SECTION B-B (AT 100T HYDRAULIC JACKING SEAT)",
+                "normalAxis": 0, "coordMm": float(jack_x_cut), "bandMm": 180.0, "uAxis": 1, "vAxis": 2,
+                "outlines": [sec_poly_b], "voids": [], "dimsH": dHS,
+                "dimsV": dVS + [{"a": -jack_h, "b": 0.0, "u": hw + ext_span_y, "side": "right", "tier": 1, "lbl": f"JACK={int(jack_h)}"}],
+                "forceChangeReason": "100T Bearing-Replacement Hydraulic Jacking Seat (+100 mm step) inboard of Main Girder",
+            },
+        }
+
+    if cid == "pier_cap":
+        L = float(p.get("capL", 8500))
+        W = float(p.get("capW", 2100))
+        D = float(p.get("capD", 1600))
+        hl, hw = 0.5 * L, 0.5 * W
+        dTip = max(750.0, round(0.52 * D))
+        rHalf = 0.22 * L
+        xTipSec = -0.38 * L
+        fracT = _clamp((abs(xTipSec) - rHalf) / max(1.0, hl - rHalf), 0.0, 1.0)
+        zSofTip = round(fracT * (D - dTip))
+        dAtTip = D - zSofTip
+        elev_poly = [(-hl, D), (hl, D), (hl, D - dTip), (rHalf, 0.0), (-rHalf, 0.0), (-hl, D - dTip)]
+        nPed = 4 if L >= 7500.0 else 3
+        pedH, pedW, pedL = 250.0, 650.0, min(650.0, round(W * 0.34))
+        spPed = (L - 1500.0) / max(1, nPed - 1)
+        pedXs = [-0.5 * (nPed - 1) * spPed + i * spPed for i in range(nPed)]
+        ped_elev = [_rect_poly(px - 0.5 * pedW, D, px + 0.5 * pedW, D + pedH) for px in pedXs]
+        ped_plan = [_rect_poly(px - 0.5 * pedW, -0.5 * pedL, px + 0.5 * pedW, 0.5 * pedL) for px in pedXs]
+        return {
+            "title": "TAPERED HAMMERHEAD PIER CAP + BEARING PEDESTALS",
+            "plan": {
+                "title": "PLAN VIEW (PIER CAP TOP & BEARING PEDESTALS)",
+                "uAxis": 0, "vAxis": 1,
+                "outlines": [_rect_poly(-hl, -hw, hl, hw)],
+                "dashed": [_rect_poly(-rHalf, -0.4 * W, rHalf, 0.4 * W)] + ped_plan,
+                "dimsH": [
+                    {"a": -hl, "b": hl, "v": hw, "side": "top", "tier": 1, "lbl": f"CAP L = {_fmt_mm(L)}"},
+                    {"a": -rHalf, "b": rHalf, "v": -hw, "side": "bot", "tier": 1, "lbl": f"ROOT={_fmt_mm(2 * rHalf)}"},
+                ],
+                "dimsV": [{"a": -hw, "b": hw, "u": -hl, "side": "left", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
+                "cutA": {"u": 0.0, "lbl": "A"}, "cutB": {"u": xTipSec, "lbl": "B"},
+            },
+            "elevation": {
+                "title": "ELEVATION VIEW (TAPERED HAMMERHEAD & PEDESTALS)",
+                "uAxis": 0, "vAxis": 2,
+                "outlines": [elev_poly] + ped_elev, "dashed": [],
+                "dimsH": [{"a": -hl, "b": hl, "v": D + pedH, "side": "top", "tier": 1, "lbl": f"CAP L = {_fmt_mm(L)}"}],
+                "dimsV": [
+                    {"a": 0.0, "b": D, "u": -hl, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
+                    {"a": D - dTip, "b": D, "u": hl, "side": "right", "tier": 1, "lbl": f"TIP={_fmt_mm(dTip)}"},
+                    {"a": D, "b": D + pedH, "u": hl, "side": "right", "tier": 1, "lbl": f"PED={int(pedH)}"},
+                ],
+                "cutA": {"u": 0.0, "lbl": "A"}, "cutB": {"u": xTipSec, "lbl": "B"},
+                "zonedAxisLen": L, "zonedU0": -hl,
+            },
+            "secA": {
+                "title": "SECTION A-A (AT PIER SUPPORT ROOT)",
+                "normalAxis": 0, "coordMm": 0.0, "bandMm": 220.0, "uAxis": 1, "vAxis": 2,
+                "outlines": [_rect_poly(-hw, 0.0, hw, D), _rect_poly(-0.5 * pedL, D, 0.5 * pedL, D + pedH)], "voids": [],
+                "dimsH": [{"a": -hw, "b": hw, "v": D + pedH, "side": "top", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
+                "dimsV": [{"a": 0.0, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"D = {_fmt_mm(D)}"}],
+            },
+            "secB": {
+                "title": "SECTION B-B (AT CANTILEVER TAPER)",
+                "normalAxis": 0, "coordMm": xTipSec, "bandMm": 220.0, "uAxis": 1, "vAxis": 2,
+                "outlines": [_rect_poly(-hw, zSofTip, hw, D)], "voids": [],
+                "dimsH": [{"a": -hw, "b": hw, "v": D, "side": "top", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
+                "dimsV": [{"a": zSofTip, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"d = {_fmt_mm(dAtTip)}"}],
+                "forceChangeReason": f"Tapered cantilever depth reduces from {_fmt_mm(D)} mm (root) to {_fmt_mm(dAtTip)} mm",
+            },
+        }
+
+    if cid == "pier_rect":
+        bx = float(p.get("bx", 1400))
+        by = float(p.get("by", 1000))
+        hz = float(p.get("hz", 6000))
+        hx, hy = 0.5 * bx, 0.5 * by
+        dHS = [{"a": -hx, "b": hx, "v": hy, "side": "top", "tier": 1, "lbl": f"bx = {_fmt_mm(bx)}"}]
+        dVS = [{"a": -hy, "b": hy, "u": -hx, "side": "left", "tier": 1, "lbl": f"by = {_fmt_mm(by)}"}]
+        return {
+            "title": "RECTANGULAR / WALL PIER SHAFT",
+            "plan": {
+                "title": "PLAN VIEW (PIER FOOTPRINT)",
+                "uAxis": 0, "vAxis": 1,
+                "outlines": [_rect_poly(-hx, -hy, hx, hy)], "dashed": [], "dimsH": dHS, "dimsV": dVS,
+            },
+            "elevation": {
+                "title": "FRONT ELEVATION (HEIGHT & HINGE ZONES)",
+                "uAxis": 0, "vAxis": 2,
+                "outlines": [_rect_poly(-hx, 0.0, hx, hz)],
+                "dashed": [[(-hx, 0.22 * hz), (hx, 0.22 * hz)], [(-hx, 0.78 * hz), (hx, 0.78 * hz)]],
+                "dimsH": [{"a": -hx, "b": hx, "v": hz, "side": "top", "tier": 1, "lbl": f"bx = {_fmt_mm(bx)}"}],
+                "dimsV": [
+                    {"a": 0.0, "b": hz, "u": -hx, "side": "left", "tier": 1, "lbl": f"H = {_fmt_mm(hz)}"},
+                    {"a": 0.0, "b": 0.22 * hz, "u": hx, "side": "right", "tier": 1, "lbl": f"HINGE={_fmt_mm(0.22 * hz)}"},
+                ],
+                "cutA": {"v": 0.50 * hz, "horiz": True, "lbl": "A"},
+                "cutB": {"v": 0.10 * hz, "horiz": True, "lbl": "B"},
+            },
+            "secA": {
+                "title": "SECTION A-A (MID-HEIGHT CROSS-SECTION)",
+                "normalAxis": 2, "coordMm": 0.50 * hz, "bandMm": 220.0, "uAxis": 0, "vAxis": 1,
+                "outlines": [_rect_poly(-hx, -hy, hx, hy)], "voids": [], "dimsH": dHS, "dimsV": dVS,
+            },
+            "secB": {
+                "title": "SECTION B-B (BASE PLASTIC-HINGE ZONE)",
+                "normalAxis": 2, "coordMm": 0.10 * hz, "bandMm": 220.0, "uAxis": 0, "vAxis": 1,
+                "outlines": [_rect_poly(-hx, -hy, hx, hy)], "voids": [], "dimsH": dHS, "dimsV": dVS,
+            },
+        }
+
+    if cid == "pier_circ":
+        dia = float(p.get("dia", 1400))
+        hz = float(p.get("hz", 6500))
+        r = 0.5 * dia
+        circ = _circle_poly(0.0, 0.0, r)
+        dHS = [{"a": -r, "b": r, "v": r, "side": "top", "tier": 1, "lbl": f"DIA {_fmt_mm(dia)}"}]
+        dVS = [{"a": -r, "b": r, "u": -r, "side": "left", "tier": 1, "lbl": f"DIA {_fmt_mm(dia)}"}]
+        return {
+            "title": "CIRCULAR RCC PIER COLUMN",
+            "plan": {
+                "title": "PLAN VIEW (CIRCULAR COLUMN)",
+                "uAxis": 0, "vAxis": 1, "outlines": [circ], "dashed": [], "dimsH": dHS, "dimsV": dVS,
+            },
+            "elevation": {
+                "title": "ELEVATION VIEW (COLUMN & SPIRAL CONFINEMENT)",
+                "uAxis": 0, "vAxis": 2,
+                "outlines": [_rect_poly(-r, 0.0, r, hz)],
+                "dashed": [[(-r, 0.22 * hz), (r, 0.22 * hz)], [(-r, 0.78 * hz), (r, 0.78 * hz)]],
+                "dimsH": [{"a": -r, "b": r, "v": hz, "side": "top", "tier": 1, "lbl": f"DIA {_fmt_mm(dia)}"}],
+                "dimsV": [
+                    {"a": 0.0, "b": hz, "u": -r, "side": "left", "tier": 1, "lbl": f"H = {_fmt_mm(hz)}"},
+                    {"a": 0.0, "b": 0.22 * hz, "u": r, "side": "right", "tier": 1, "lbl": f"HINGE={_fmt_mm(0.22 * hz)}"},
+                ],
+                "cutA": {"v": 0.50 * hz, "horiz": True, "lbl": "A"},
+                "cutB": {"v": 0.10 * hz, "horiz": True, "lbl": "B"},
+            },
+            "secA": {
+                "title": "SECTION A-A (MID-HEIGHT COLUMN SECTION)",
+                "normalAxis": 2, "coordMm": 0.50 * hz, "bandMm": 220.0, "uAxis": 0, "vAxis": 1,
+                "outlines": [circ], "voids": [], "dimsH": dHS, "dimsV": dVS,
+            },
+            "secB": {
+                "title": "SECTION B-B (BASE PLASTIC-HINGE SECTION)",
+                "normalAxis": 2, "coordMm": 0.10 * hz, "bandMm": 220.0, "uAxis": 0, "vAxis": 1,
+                "outlines": [circ], "voids": [], "dimsH": dHS, "dimsV": dVS,
+            },
+        }
+
+    if cid == "pile_cap":
+        pcX = float(p.get("pcX", 5400))
+        pcY = float(p.get("pcY", 5400))
+        pcD = float(p.get("pcD", 1600))
+        pDia = float(p.get("pileDia", 1200))
+        pLen = min(3800.0, float(p.get("pileLen", 3200)))
+        hx, hy, pr = 0.5 * pcX, 0.5 * pcY, 0.5 * pDia
+        poX = min(1.25 * pDia, hx - 0.85 * pDia)
+        poY = min(1.25 * pDia, hy - 0.85 * pDia)
+        raw_c = p.get("pileCentersMm")
+        centers = [(float(c[0]), float(c[1])) for c in raw_c] if isinstance(raw_c, list) and raw_c else [
+            (-poX, -poY), (poX, -poY), (-poX, poY), (poX, poY)
+        ]
+        uniqX = sorted({round(c[0]) for c in centers})
+        elev_out = [_rect_poly(-hx, 0.0, hx, pcD)] + [_rect_poly(cx - pr, -pLen, cx + pr, 0.0) for cx in uniqX]
+        pile_cut_y = centers[0][1] if centers else 0.0
+        pile_cut_x = centers[0][0] if centers else 0.0
+        dimsH_plan = [{"a": -hx, "b": hx, "v": hy, "side": "top", "tier": 1, "lbl": f"pcX = {_fmt_mm(pcX)}"}]
+        if len(uniqX) >= 2:
+            dimsH_plan.append({"a": uniqX[0], "b": uniqX[1], "v": -hy, "side": "bot", "tier": 1, "lbl": f"PITCH={_fmt_mm(uniqX[1] - uniqX[0])}"})
+        return {
+            "title": "RCC PILE CAP + BORED PILE CAGES",
+            "plan": {
+                "title": "PLAN VIEW (PILE CAP & PILE LAYOUT)",
+                "uAxis": 0, "vAxis": 1,
+                "outlines": [_rect_poly(-hx, -hy, hx, hy)],
+                "dashed": [_circle_poly(cx, cy, pr, 28) for cx, cy in centers],
+                "dimsH": dimsH_plan,
+                "dimsV": [{"a": -hy, "b": hy, "u": -hx, "side": "left", "tier": 1, "lbl": f"pcY = {_fmt_mm(pcY)}"}],
+                "cutA": {"v": 0.0, "horiz": True, "lbl": "A"},
+                "cutB": {"u": pile_cut_x, "lbl": "B"},
+            },
+            "elevation": {
+                "title": "ELEVATION VIEW (PILE CAP & PILE ANCHORAGE)",
+                "uAxis": 0, "vAxis": 2,
+                "outlines": elev_out, "dashed": [],
+                "dimsH": [{"a": -hx, "b": hx, "v": pcD, "side": "top", "tier": 1, "lbl": f"pcX = {_fmt_mm(pcX)}"}],
+                "dimsV": [
+                    {"a": 0.0, "b": pcD, "u": -hx, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(pcD)}"},
+                    {"a": -pLen, "b": 0.0, "u": -hx, "side": "left", "tier": 1, "lbl": f"PILE={_fmt_mm(pLen)}"},
+                ],
+                "cutA": {"v": 0.5 * pcD, "horiz": True, "lbl": "A"},
+                "cutB": {"v": -0.45 * pLen, "horiz": True, "lbl": "B"},
+            },
+            "secA": {
+                "title": "SECTION A-A (PILE CAP ELEVATION SECTION)",
+                "normalAxis": 1, "coordMm": pile_cut_y, "bandMm": 280.0, "uAxis": 0, "vAxis": 2,
+                "outlines": elev_out, "voids": [],
+                "dimsH": [{"a": -hx, "b": hx, "v": pcD, "side": "top", "tier": 1, "lbl": f"pcX = {_fmt_mm(pcX)}"}],
+                "dimsV": [{"a": 0.0, "b": pcD, "u": -hx, "side": "left", "tier": 1, "lbl": f"pcD = {_fmt_mm(pcD)}"}],
+            },
+            "secB": {
+                "title": "SECTION B-B (BORED PILE SHAFT CROSS-SECTION)",
+                "normalAxis": 2, "coordMm": -0.45 * pLen, "bandMm": 260.0, "uAxis": 0, "vAxis": 1,
+                "outlines": [_circle_poly(cx, cy, pr, 28) for cx, cy in centers], "voids": [],
+                "dimsH": [{"a": pile_cut_x - pr, "b": pile_cut_x + pr, "v": hy, "side": "top", "tier": 1, "lbl": f"PILE DIA {_fmt_mm(pDia)}"}],
+                "dimsV": [{"a": -hy, "b": hy, "u": -hx, "side": "left", "tier": 1, "lbl": f"pcY = {_fmt_mm(pcY)}"}],
+                "forceChangeReason": f"Pile Cap 2-way mat (depth {_fmt_mm(pcD)} mm) vs Circular Pile Shaft cages (DIA {_fmt_mm(pDia)} mm)",
+            },
+        }
+
+    if cid == "open_footing":
+        fx = float(p.get("ftX", 4800))
+        fy = float(p.get("ftY", 8200))
+        fd = float(p.get("ftD", 1200))
+        pedW = float(p.get("pedW", 1600))
+        hx, hy, hp, pedY, pedH = 0.5 * fx, 0.5 * fy, 0.5 * pedW, 0.325 * fy, 550.0
+        sec_center = [_rect_poly(-hx, 0.0, hx, fd), _rect_poly(-hp, fd, hp, fd + pedH)]
+        return {
+            "title": "OPEN SPREAD FOOTING + PIER/ABUTMENT PEDESTAL",
+            "plan": {
+                "title": "PLAN VIEW (FOOTING MAT & PEDESTAL)",
+                "uAxis": 0, "vAxis": 1,
+                "outlines": [_rect_poly(-hx, -hy, hx, hy)],
+                "dashed": [_rect_poly(-hp, -pedY, hp, pedY)],
+                "dimsH": [
+                    {"a": -hx, "b": hx, "v": hy, "side": "top", "tier": 1, "lbl": f"ftX = {_fmt_mm(fx)}"},
+                    {"a": -hp, "b": hp, "v": -hy, "side": "bot", "tier": 1, "lbl": f"PED={_fmt_mm(pedW)}"},
+                ],
+                "dimsV": [{"a": -hy, "b": hy, "u": -hx, "side": "left", "tier": 1, "lbl": f"ftY = {_fmt_mm(fy)}"}],
+                "cutA": {"v": 0.0, "horiz": True, "lbl": "A"},
+                "cutB": {"v": -0.42 * fy, "horiz": True, "lbl": "B"},
+            },
+            "elevation": {
+                "title": "LONGITUDINAL ELEVATION (ALONG FOOTING LENGTH)",
+                "uAxis": 1, "vAxis": 2,
+                "outlines": [_rect_poly(-hy, 0.0, hy, fd), _rect_poly(-pedY, fd, pedY, fd + pedH)], "dashed": [],
+                "dimsH": [{"a": -hy, "b": hy, "v": fd + pedH, "side": "top", "tier": 1, "lbl": f"ftY = {_fmt_mm(fy)}"}],
+                "dimsV": [
+                    {"a": 0.0, "b": fd, "u": -hy, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(fd)}"},
+                    {"a": fd, "b": fd + pedH, "u": hy, "side": "right", "tier": 1, "lbl": f"PED={_fmt_mm(pedH)}"},
+                ],
+                "cutA": {"u": 0.0, "lbl": "A"}, "cutB": {"u": -0.42 * fy, "lbl": "B"},
+            },
+            "secA": {
+                "title": "SECTION A-A (THROUGH PEDESTAL & STARTERS)",
+                "normalAxis": 1, "coordMm": 0.0, "bandMm": 220.0, "uAxis": 0, "vAxis": 2,
+                "outlines": sec_center, "voids": [],
+                "dimsH": [
+                    {"a": -hx, "b": hx, "v": fd + pedH, "side": "top", "tier": 1, "lbl": f"ftX = {_fmt_mm(fx)}"},
+                    {"a": -hp, "b": hp, "v": fd + pedH, "side": "top", "tier": 2, "lbl": f"PED={_fmt_mm(pedW)}"},
+                ],
+                "dimsV": [{"a": 0.0, "b": fd, "u": -hx, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(fd)}"}],
+            },
+            "secB": {
+                "title": "SECTION B-B (OUTER FOOTING EDGE — PURE MAT)",
+                "normalAxis": 1, "coordMm": -0.42 * fy, "bandMm": 220.0, "uAxis": 0, "vAxis": 2,
+                "outlines": [_rect_poly(-hx, 0.0, hx, fd)], "voids": [],
+                "dimsH": [{"a": -hx, "b": hx, "v": fd, "side": "top", "tier": 1, "lbl": f"ftX = {_fmt_mm(fx)}"}],
+                "dimsV": [{"a": 0.0, "b": fd, "u": -hx, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(fd)}"}],
+                "forceChangeReason": "Center section carries pedestal + starter dowels; outer edge carries bottom/top mats only",
+            },
+        }
+
+    if cid == "well_caisson":
+        wd = float(p.get("wellDia", 7000))
+        stT = float(p.get("steinT", 1100))
+        wh = float(p.get("wellH", 14000))
+        cd = float(p.get("capD", 1800))
+        rO = 0.5 * wd
+        rI = max(500.0, rO - stT)
+        curbH = min(2000.0, round(0.22 * wh))
+        rCut = max(rI + 200.0, rO - 180.0)
+        cOut = _circle_poly(0.0, 0.0, rO)
+        cIn = _circle_poly(0.0, 0.0, rI)
+        return {
+            "title": "CIRCULAR WELL CAISSON (STEINING, TAPERED WELL CURB & CAP)",
+            "plan": {
+                "title": "PLAN VIEW (WELL CAP & HOLLOW STEINING)",
+                "uAxis": 0, "vAxis": 1, "outlines": [cOut], "dashed": [cIn],
+                "dimsH": [
+                    {"a": -rO, "b": rO, "v": rO, "side": "top", "tier": 1, "lbl": f"WELL DIA {_fmt_mm(wd)}"},
+                    {"a": rI, "b": rO, "v": -rO, "side": "bot", "tier": 1, "lbl": f"t={_fmt_mm(stT)}"},
+                ],
+                "dimsV": [{"a": -rO, "b": rO, "u": -rO, "side": "left", "tier": 1, "lbl": f"DIA {_fmt_mm(wd)}"}],
+            },
+            "elevation": {
+                "title": "VERTICAL ELEVATION (STEINING, 37° WELL CURB & CAP)",
+                "uAxis": 0, "vAxis": 2,
+                "outlines": [_rect_poly(-rO, 0.0, rO, wh + cd)],
+                "dashed": [
+                    [(-rCut, 0.0), (-rI, curbH), (-rI, wh)],
+                    [(rCut, 0.0), (rI, curbH), (rI, wh)],
+                    [(-rO, curbH), (rO, curbH)],
+                    [(-rO, wh), (rO, wh)],
+                ],
+                "dimsH": [{"a": -rO, "b": rO, "v": wh + cd, "side": "top", "tier": 1, "lbl": f"DIA {_fmt_mm(wd)}"}],
+                "dimsV": [
+                    {"a": 0.0, "b": curbH, "u": rO, "side": "right", "tier": 1, "lbl": f"CURB={_fmt_mm(curbH)}"},
+                    {"a": 0.0, "b": wh, "u": -rO, "side": "left", "tier": 1, "lbl": f"H={_fmt_mm(wh)}"},
+                    {"a": wh, "b": wh + cd, "u": -rO, "side": "left", "tier": 1, "lbl": f"CAP={_fmt_mm(cd)}"},
+                ],
+                "cutA": {"v": 0.50 * wh, "horiz": True, "lbl": "A"},
+                "cutB": {"v": wh + 0.50 * cd, "horiz": True, "lbl": "B"},
+            },
+            "secA": {
+                "title": "SECTION A-A (HOLLOW STEINING SECTION)",
+                "normalAxis": 2, "coordMm": 0.50 * wh, "bandMm": 350.0, "uAxis": 0, "vAxis": 1,
+                "outlines": [cOut], "voids": [cIn],
+                "dimsH": [
+                    {"a": -rO, "b": rO, "v": rO, "side": "top", "tier": 1, "lbl": f"DIA {_fmt_mm(wd)}"},
+                    {"a": rI, "b": rO, "v": -rO, "side": "bot", "tier": 1, "lbl": f"t={_fmt_mm(stT)}"},
+                ],
+                "dimsV": [{"a": -rO, "b": rO, "u": -rO, "side": "left", "tier": 1, "lbl": f"DIA {_fmt_mm(wd)}"}],
+            },
+            "secB": {
+                "title": "SECTION B-B (SOLID WELL CAP MAT)",
+                "normalAxis": 2, "coordMm": wh + 0.50 * cd, "bandMm": 300.0, "uAxis": 0, "vAxis": 1,
+                "outlines": [cOut], "voids": [],
+                "dimsH": [{"a": -rO, "b": rO, "v": rO, "side": "top", "tier": 1, "lbl": f"CAP DIA {_fmt_mm(wd)}"}],
+                "dimsV": [{"a": -rO, "b": rO, "u": -rO, "side": "left", "tier": 1, "lbl": f"DIA {_fmt_mm(wd)}"}],
+                "forceChangeReason": f"Hollow steining ring (t={_fmt_mm(stT)} mm) transitions to solid Well Cap 2-way mat (D={_fmt_mm(cd)} mm)",
+            },
+        }
+
+    # Default / `abutment`
+    L = float(p.get("abL", 8500))
+    H = float(p.get("abH", 5000))
+    T = float(p.get("abT", 1000))
+    capH = float(p.get("capH", 900))
+    dwH = float(p.get("dirtWallH", 1800))
+    dwT = float(p.get("dirtWallT", 350))
+    corbB = float(p.get("corbB", 420))
+    hl, ht = 0.5 * L, 0.5 * T
+    zCapTop, zTot, yCapMid = H + capH, H + capH + dwH, H + 0.5 * capH
+    sec_prof = [
+        (-ht, 0.0), (ht, 0.0), (ht, H), (ht + 150.0, yCapMid), (ht + 150.0, zCapTop),
+        (-ht - corbB + dwT, zCapTop), (-ht - corbB + dwT, zTot), (-ht - corbB, zTot),
+        (-ht - corbB, zTot - 300.0), (-ht - corbB - 320.0, zTot - 300.0), (-ht - corbB - 320.0, zTot - 520.0),
+        (-ht - corbB, zTot - 780.0), (-ht - corbB, yCapMid), (-ht, H),
+    ]
+    return {
+        "title": "ABUTMENT STEM + CAP + DIRT WALL + CORBEL",
+        "plan": {
+            "title": "PLAN VIEW (ABUTMENT STEM & DIRT WALL)",
+            "uAxis": 1, "vAxis": 0,
+            "outlines": [_rect_poly(-hl, -ht - corbB, hl, ht + 150.0)],
+            "dashed": [_rect_poly(-hl, -ht, hl, ht), _rect_poly(-hl, -ht - corbB, hl, -ht - corbB + dwT)],
+            "dimsH": [{"a": -hl, "b": hl, "v": ht + 150.0, "side": "top", "tier": 1, "lbl": f"ABUT L = {_fmt_mm(L)}"}],
+            "dimsV": [{"a": -ht, "b": ht, "u": -hl, "side": "left", "tier": 1, "lbl": f"t={_fmt_mm(T)}"}],
+            "cutA": {"u": 0.0, "lbl": "A"}, "cutB": {"u": -0.35 * L, "lbl": "B"},
+        },
+        "elevation": {
+            "title": "FRONT ELEVATION (STEM, CAP & DIRT WALL)",
+            "uAxis": 1, "vAxis": 2,
+            "outlines": [_rect_poly(-hl, 0.0, hl, zTot)],
+            "dashed": [[(-hl, H), (hl, H)], [(-hl, zCapTop), (hl, zCapTop)]],
+            "dimsH": [{"a": -hl, "b": hl, "v": zTot, "side": "top", "tier": 1, "lbl": f"ABUT L = {_fmt_mm(L)}"}],
+            "dimsV": [
+                {"a": 0.0, "b": H, "u": -hl, "side": "left", "tier": 1, "lbl": f"STEM={_fmt_mm(H)}"},
+                {"a": H, "b": zCapTop, "u": -hl, "side": "left", "tier": 1, "lbl": f"CAP={_fmt_mm(capH)}"},
+                {"a": zCapTop, "b": zTot, "u": -hl, "side": "left", "tier": 1, "lbl": f"DW={_fmt_mm(dwH)}"},
+            ],
+            "cutA": {"u": 0.0, "lbl": "A"}, "cutB": {"v": 0.20 * H, "horiz": True, "lbl": "B"},
+        },
+        "secA": {
+            "title": "SECTION A-A (TYPICAL ABUTMENT CROSS-SECTION)",
+            "normalAxis": 1, "coordMm": 0.0, "bandMm": 220.0, "uAxis": 0, "vAxis": 2,
+            "outlines": [sec_prof], "voids": [],
+            "dimsH": [
+                {"a": -ht, "b": ht, "v": 0.0, "side": "bot", "tier": 1, "lbl": f"t = {_fmt_mm(T)}"},
+                {"a": -ht - corbB, "b": ht + 150.0, "v": zTot, "side": "top", "tier": 1, "lbl": f"CAP W={_fmt_mm(T + corbB + 150)}"},
+            ],
+            "dimsV": [
+                {"a": 0.0, "b": H, "u": ht + 150.0, "side": "right", "tier": 1, "lbl": f"H={_fmt_mm(H)}"},
+                {"a": H, "b": zCapTop, "u": ht + 150.0, "side": "right", "tier": 1, "lbl": f"{_fmt_mm(capH)}"},
+                {"a": zCapTop, "b": zTot, "u": ht + 150.0, "side": "right", "tier": 1, "lbl": f"DW={_fmt_mm(dwH)}"},
+            ],
+        },
+        "secB": {
+            "title": "SECTION B-B (HORIZONTAL PLAN SECTION THROUGH STEM)",
+            "normalAxis": 2, "coordMm": 0.20 * H, "bandMm": 240.0, "uAxis": 1, "vAxis": 0,
+            "outlines": [_rect_poly(-hl, -ht, hl, ht)], "voids": [],
+            "dimsH": [{"a": -hl, "b": hl, "v": ht, "side": "top", "tier": 1, "lbl": f"ABUT L = {_fmt_mm(L)}"}],
+            "dimsV": [{"a": -ht, "b": ht, "u": -hl, "side": "left", "tier": 1, "lbl": f"t = {_fmt_mm(T)}"}],
+            "forceChangeReason": "Vertical elevation profile vs horizontal stem bar layout (both faces + distribution)",
+        },
+    }
+
+
+# =============================================================================
+# 2. ANALYTIC 3D -> 2D PLANE SLICER + CHANGE DETECTOR + SINGLE-BAR PROJECTOR
+# =============================================================================
+def slice_groups_at_plane(groups_eval: list[dict[str, Any]], sec_spec: dict[str, Any]) -> dict[str, Any]:
+    n_ax = int(sec_spec["normalAxis"])
+    u_ax = int(sec_spec["uAxis"])
+    v_ax = int(sec_spec["vAxis"])
+    c_mm = float(sec_spec.get("coordMm", 0.0))
+    band = float(sec_spec.get("bandMm", 220.0))
+
+    dots: list[dict[str, Any]] = []
+    lines: list[dict[str, Any]] = []
+    by_mark: dict[str, dict[str, Any]] = {}
+
+    for ge in groups_eval or []:
+        polys = ge.get("polylines_3d_mm") or []
+        if not polys:
+            continue
+        mark = str(ge.get("mark") or "B")
+        dia = float(ge.get("dia_mm") or 16.0)
+        role = str(ge.get("role") or "main")
+        mark_dots: list[dict[str, Any]] = []
+        best_dist = float("inf")
+        in_plane_cands: list[tuple[float, list[tuple[float, float]]]] = []
+
+        for poly in polys:
+            if not poly or len(poly) < 2:
+                continue
+            n_vals = [float(pt[n_ax]) for pt in poly]
+            min_n, max_n = min(n_vals), max(n_vals)
+            if (max_n - min_n) > 45.0:
+                if min_n <= c_mm + 1.0 and max_n >= c_mm - 1.0:
+                    for k in range(len(poly) - 1):
+                        p0, p1 = poly[k], poly[k + 1]
+                        a0, a1 = float(p0[n_ax]), float(p1[n_ax])
+                        if (a0 <= c_mm <= a1) or (a1 <= c_mm <= a0):
+                            denom = a1 - a0
+                            t = _clamp((c_mm - a0) / denom, 0.0, 1.0) if abs(denom) > 1e-6 else 0.5
+                            u = float(p0[u_ax]) + t * (float(p1[u_ax]) - float(p0[u_ax]))
+                            v = float(p0[v_ax]) + t * (float(p1[v_ax]) - float(p0[v_ax]))
+                            if not any(math.hypot(d["u"] - u, d["v"] - v) < 6.0 for d in mark_dots):
+                                mark_dots.append({"u": u, "v": v, "dia": dia, "mark": mark, "role": role})
+            else:
+                mid_n = 0.5 * (min_n + max_n)
+                dist = abs(mid_n - c_mm)
+                if dist <= band:
+                    pts_2d = [(float(pt[u_ax]), float(pt[v_ax])) for pt in poly]
+                    in_plane_cands.append((dist, pts_2d))
+                    if dist < best_dist:
+                        best_dist = dist
+
+        kept_lines = [
+            {"pts": pts_2d, "dia": dia, "mark": mark, "role": role}
+            for dist, pts_2d in in_plane_cands
+            if abs(dist - best_dist) <= 18.0
+        ]
+
+        if mark_dots or kept_lines:
+            dots.extend(mark_dots)
+            lines.extend(kept_lines)
+            all_pts = [(d["u"], d["v"]) for d in mark_dots] + [pt for ln in kept_lines for pt in ln["pts"]]
+            avg_u = sum(pt[0] for pt in all_pts) / len(all_pts)
+            avg_v = sum(pt[1] for pt in all_pts) / len(all_pts)
+            # Pick RIGHT-MOST bar point as callout anchor so AutoCAD LEADER lines never cross spaghetti-style over the concrete section!
+            anchor_pool = [(d["u"], d["v"]) for d in mark_dots] if mark_dots else all_pts
+            anchor = max(anchor_pool, key=lambda pt: pt[0]) if anchor_pool else (avg_u, avg_v)
+            by_mark[mark] = {
+                "mark": mark,
+                "desc": str(ge.get("desc") or mark),
+                "dia_mm": dia,
+                "alt_dia_mm": float(ge.get("alt_dia_mm") or 0.0),
+                "pt_spec_label": str(ge.get("pt_spec_label") or ""),
+                "role": role,
+                "gap_label": str(ge.get("gap_label") or ""),
+                "sprayed_count": int(ge.get("sprayed_count") or 0),
+                "dotCount": len(mark_dots),
+                "lineCount": len(kept_lines),
+                "avgU": avg_u,
+                "avgV": avg_v,
+                "anchor": anchor,
+            }
+
+    return {"dots": dots, "lines": lines, "byMark": by_mark}
+
+
+def detect_arrangement_changes(
+    sec_a: dict[str, Any],
+    sec_b: dict[str, Any],
+    groups_eval: list[dict[str, Any]],
+    view_specs: dict[str, Any],
+) -> dict[str, Any]:
+    reasons: list[str] = []
+    sec_b_spec = view_specs.get("secB") or {}
+    if sec_b_spec.get("forceChangeReason"):
+        reasons.append(str(sec_b_spec["forceChangeReason"]))
+
+    by_a = sec_a.get("byMark") or {}
+    by_b = sec_b.get("byMark") or {}
+    only_a = [m for m in by_a if m not in by_b]
+    only_b = [m for m in by_b if m not in by_a]
+    if only_a:
+        reasons.append(f"Curtailed / absent at B-B: {', '.join(only_a)}")
+    if only_b:
+        reasons.append(f"Added at B-B zone: {', '.join(only_b)}")
+
+    for m, a in by_a.items():
+        b = by_b.get(m)
+        if not b:
+            continue
+        if a["dotCount"] != b["dotCount"]:
+            reasons.append(f"{m} bar count changes ({a['dotCount']} at A-A -> {b['dotCount']} at B-B)")
+        elif a["dotCount"] >= 2 and b["dotCount"] >= 2 and a.get("role") not in ("tie", "diamond_tie", "link") and abs(a["avgV"] - b["avgV"]) > 30.0:
+            reasons.append(f"{m} shifts vertically by {int(round(abs(a['avgV'] - b['avgV'])))} mm (crank/taper)")
+
+    for ge in groups_eval or []:
+        gp = ((ge.get("spray_spec") or {}).get("gap") or {})
+        if gp.get("mode") == "zoned_gap":
+            eg = float(gp.get("end_gap_mm") or 0)
+            mg = float(gp.get("mid_gap_mm") or 0)
+            if eg > 0 and mg > 0 and abs(eg - mg) >= 10.0:
+                reasons.append(f"{ge.get('mark', 'ST')} zoned spacing: @ {int(eg)} c/c (end/hinge) vs @ {int(mg)} c/c (mid)")
+
+    return {"hasChange": len(reasons) > 0, "reasons": reasons[:4]}
+
+
+def build_plan_or_elev_bars(
+    groups_eval: list[dict[str, Any]],
+    view_spec: dict[str, Any],
+    single_bar_mode: bool = True,
+) -> list[dict[str, Any]]:
+    u_ax = int(view_spec["uAxis"])
+    v_ax = int(view_spec["vAxis"])
+    items: list[dict[str, Any]] = []
+
+    for g_idx, ge in enumerate(groups_eval or []):
+        polys = ge.get("polylines_3d_mm") or []
+        if not polys:
+            continue
+        mark = str(ge.get("mark") or f"B{g_idx + 1}")
+        dia = float(ge.get("dia_mm") or 16.0)
+        alt_dia = float(ge.get("alt_dia_mm") or 0.0)
+        role = str(ge.get("role") or "main")
+        pt_lbl = str(ge.get("pt_spec_label") or "")
+        dia_txt = pt_lbl if pt_lbl else (f"T{int(dia)}+T{int(alt_dia)}" if alt_dia > 0 else f"T{int(dia)}")
+        cnt = int(ge.get("sprayed_count") or len(polys))
+        label = f"{mark}: {dia_txt} {ge.get('gap_label') or ''} ({cnt} nos)".strip()
+        ap3 = ge.get("array_path_mm") or []
+
+        if not single_bar_mode:
+            step = max(1, math.ceil(len(polys) / 48)) if len(polys) > 48 else 1
+            drawn = [[(float(pt[u_ax]), float(pt[v_ax])) for pt in polys[i]] for i in range(0, len(polys), step)]
+            items.append({"mark": mark, "label": label, "dia": dia, "role": role, "repBars": drawn, "arrayPath": None, "fullArray": True})
+            continue
+
+        mid_idx = min(len(polys) - 1, int(len(polys) * 0.35))
+        if len(ap3) == 2:
+            am0 = 0.5 * (float(ap3[0][0]) + float(ap3[1][0]))
+            am1 = 0.5 * (float(ap3[0][1]) + float(ap3[1][1]))
+            am2 = 0.5 * (float(ap3[0][2]) + float(ap3[1][2]))
+            best_d = float("inf")
+            for pi, pl in enumerate(polys):
+                if not pl:
+                    continue
+                mp = pl[len(pl) // 2]
+                d3 = math.sqrt((float(mp[0]) - am0) ** 2 + (float(mp[1]) - am1) ** 2 + (float(mp[2]) - am2) ** 2)
+                if d3 < best_d:
+                    best_d = d3
+                    mid_idx = pi
+
+        rep1 = [(float(pt[u_ax]), float(pt[v_ax])) for pt in (polys[mid_idx] or ge.get("master_bar_mm") or [])]
+        rep_bars = [rep1]
+        if len(polys) >= 2 and len(rep1) >= 2:
+            alt_idx = mid_idx + 1 if mid_idx + 1 < len(polys) else max(0, mid_idx - 1)
+            alt_cand = [(float(pt[u_ax]), float(pt[v_ax])) for pt in polys[alt_idx]]
+            if len(alt_cand) >= 2:
+                len1 = math.hypot(rep1[-1][0] - rep1[0][0], rep1[-1][1] - rep1[0][1])
+                len2 = math.hypot(alt_cand[-1][0] - alt_cand[0][0], alt_cand[-1][1] - alt_cand[0][1])
+                if abs(len1 - len2) > 150.0:
+                    rep_bars.append(alt_cand)
+
+        array_path = None
+        if len(ap3) == 2:
+            a0 = (float(ap3[0][u_ax]), float(ap3[0][v_ax]))
+            a1 = (float(ap3[1][u_ax]), float(ap3[1][v_ax]))
+            ap_len = math.hypot(a1[0] - a0[0], a1[1] - a0[1])
+            if ap_len > 60.0 and rep1:
+                r_mid = rep1[len(rep1) // 2]
+                dx, dy = a1[0] - a0[0], a1[1] - a0[1]
+                t_proj = _clamp(((r_mid[0] - a0[0]) * dx + (r_mid[1] - a0[1]) * dy) / max(1e-6, dx * dx + dy * dy), 0.12, 0.88)
+                gp = ((ge.get("spray_spec") or {}).get("gap") or {})
+                array_path = {
+                    "p0": a0,
+                    "p1": a1,
+                    "tickPt": (a0[0] + t_proj * dx, a0[1] + t_proj * dy),
+                    "lenMm": int(round(ap_len)),
+                    "isZoned": gp.get("mode") == "zoned_gap",
+                    "gapSpec": gp,
+                }
+        elif len(ap3) > 2:
+            ap_pts = [(float(pt[u_ax]), float(pt[v_ax])) for pt in ap3]
+            xs = [q[0] for q in ap_pts]
+            ys = [q[1] for q in ap_pts]
+            if (max(xs) - min(xs)) > 60.0 or (max(ys) - min(ys)) > 60.0:
+                array_path = {"closedPts": ap_pts, "lenMm": 0, "isRing": True}
+
+        items.append({"mark": mark, "label": label, "dia": dia, "role": role, "repBars": rep_bars, "arrayPath": array_path, "fullArray": False})
+
+    return items
+
+
+def build_multiview_model_py(payload: dict[str, Any]) -> dict[str, Any]:
+    cid = str(payload.get("component") or payload.get("activeComp") or "tbeam_3g")
+    params = dict(payload.get("params") or {})
+    if cid == "pile_cap" and float(params.get("pileLen", 3200)) > 3800:
+        params_vis = {**params, "pileLen": 3200}
+    else:
+        params_vis = params
+    cover_mm = float(payload.get("cover") or payload.get("cover_mm") or MIN_COVER_BY_STUDIO_COMP.get(cid, 50))
+    single_bar_mode = payload.get("singleBarMode", True) is not False
+
+    # Respect exact live 3D state — including explicit empty `sprayGroups: []` or `layers: []`!
+    spray_groups: list[dict[str, Any]] = []
+    if "sprayGroups" in payload and isinstance(payload.get("sprayGroups"), list):
+        spray_groups = [
+            normalize_raw_spray_group(sg, idx, cid, params_vis, cover_mm)
+            for idx, sg in enumerate(payload["sprayGroups"])
+            if isinstance(sg, dict) and sg.get("visible", True) is not False
+        ]
+    elif "layers" in payload and isinstance(payload.get("layers"), list):
+        vis_layers = [ly for ly in payload["layers"] if isinstance(ly, dict) and ly.get("visible", True) is not False]
+        if vis_layers:
+            spray_groups = compile_layers_to_spray_groups(
+                cid,
+                params_vis,
+                cover_mm,
+                vis_layers,
+                pattern=str(payload.get("activePattern") or payload.get("pattern") or "uniform_straight"),
+                cut_ratio=float(payload.get("cutRatio", 0.20)),
+                stirrup_zone=str(payload.get("stirrupZone") or "zoned_3"),
+            )
+        for idx, csg in enumerate(payload.get("customSprayGroups") or []):
+            if isinstance(csg, dict) and csg.get("visible", True) is not False:
+                spray_groups.append(normalize_raw_spray_group(csg, len(spray_groups) + idx, cid, params_vis, cover_mm))
+    else:
+        # Fallback to studio default template when caller sends only `component` & `params`
+        from app.rebar_studio_engine import default_spec_for_component
+        def_spec = default_spec_for_component(cid)
+        def_layers = list(def_spec.get("layers") or [])
+        if not params_vis:
+            params_vis = dict(def_spec.get("params") or {})
+        spray_groups = compile_layers_to_spray_groups(
+            cid,
+            params_vis,
+            cover_mm,
+            def_layers,
+            pattern=str(payload.get("activePattern") or "alternate_curtailed"),
+            cut_ratio=float(payload.get("cutRatio", 0.20)),
+            stirrup_zone=str(payload.get("stirrupZone") or "zoned_3"),
+        )
+
+    ev = evaluate_spray_groups_3d(cid, params_vis, cover_mm, spray_groups, max_vis_per_instance=260)
+    groups_eval = ev.get("groups_eval") or []
+    view_specs = get_component_view_specs(cid, params_vis)
+
+    plan_bars = build_plan_or_elev_bars(groups_eval, view_specs["plan"], single_bar_mode)
+    elev_bars = build_plan_or_elev_bars(groups_eval, view_specs["elevation"], single_bar_mode)
+    sec_a_data = slice_groups_at_plane(groups_eval, view_specs["secA"])
+    sec_b_data = slice_groups_at_plane(groups_eval, view_specs["secB"])
+    change_info = detect_arrangement_changes(sec_a_data, sec_b_data, groups_eval, view_specs)
+
+    from app.cad_2d_settings import resolve_cad_2d_settings
+    cad_cfg = resolve_cad_2d_settings(payload.get("cad_settings") if isinstance(payload.get("cad_settings"), dict) else None)
+
+    return {
+        "component": cid,
+        "params": params_vis,
+        "cover_mm": cover_mm,
+        "concrete_m3": float(ev.get("concrete_m3") or 0.0),
+        "total_steel_kg": float(ev.get("total_steel_kg") or 0.0),
+        "hysd_steel_kg": float(ev.get("hysd_steel_kg") if ev.get("hysd_steel_kg") is not None else (ev.get("total_steel_kg") or 0.0)),
+        "pt_strand_kg": float(ev.get("pt_strand_kg") or 0.0),
+        "groups_eval": groups_eval,
+        "viewSpecs": view_specs,
+        "planBars": plan_bars,
+        "elevBars": elev_bars,
+        "secAData": sec_a_data,
+        "secBData": sec_b_data,
+        "changeInfo": change_info,
+        "singleBarMode": single_bar_mode,
+        "concreteGrade": str(payload.get("concreteGrade") or "M35"),
+        "steelGrade": str(payload.get("steelGrade") or "Fe500D"),
+        "templateName": str(payload.get("templateName") or view_specs["title"]),
+        "cad_settings": cad_cfg,
+    }
+
+
+# =============================================================================
+# 3. REUSABLE AUTOCAD R2018 DXF EMITTER (`emit_component_2d_views_to_msp`)
+# =============================================================================
+def _ensure_2d_gfc_layers(doc: Any, cad_settings: dict[str, Any] | None = None) -> None:
+    from app.cad_2d_settings import (
+        apply_layer_color_and_lw,
+        mm_to_dxf_lineweight,
+        rebar_role_hex_color,
+        rebar_role_lineweight_mm,
+        resolve_cad_2d_settings,
+    )
+
+    cfg = resolve_cad_2d_settings(cad_settings)
+    is_mono = str(cfg.get("plot_theme") or "color_white") == "monochrome_ctb"
+    conc_lw = float(cfg.get("concrete_lineweight_mm") or 0.30)
+    top_lt = str(cfg.get("top_bar_linetype") or "DASHED").upper()
+    if top_lt not in doc.linetypes:
+        top_lt = "Continuous"
+
+    specs = [
+        ("CONC_OUTLINE", 7, "Continuous", 30),
+        ("CONC_HIDDEN", 8, "DASHED", 15),
+        ("REBAR_MAIN", 1, "Continuous", 18),
+        ("REBAR_STIRRUP", 5, "Continuous", 18),
+        ("REBAR_SEC", 3, "Continuous", 18),
+        ("REBAR_DIST", 3, "Continuous", 18),
+        ("REBAR_SKIN", 6, "Continuous", 18),
+        ("REBAR_TOP_DASH", 4, top_lt, 18),
+        ("REBAR_DOT", 1, "Continuous", 18),
+        ("PT_DUCT", 6, "DASHED", 25),
+        ("REBAR_ARRAY_PATH", 4, "DASHED", 13),
+        ("CUT_LINE", 30, "CENTER", 25),
+        ("DIM_LINES", 4, "Continuous", 13),
+        ("CALLOUTS", 7, "Continuous", 15),
+        ("BBS_TABLE", 7, "Continuous", 15),
+        ("BBS_SHAPE", 1, "Continuous", 18),
+        ("TITLE_BLOCK", 7, "Continuous", 25),
+    ]
+    rebar_layers = {"REBAR_MAIN", "REBAR_STIRRUP", "REBAR_SEC", "REBAR_DIST", "REBAR_SKIN", "REBAR_TOP_DASH", "REBAR_DOT"}
+    for name, color, lt, lw in specs:
+        lt_use = lt if lt in doc.linetypes else "Continuous"
+        if name not in doc.layers:
+            lyr = doc.layers.add(name, color=(7 if is_mono else color), linetype=lt_use, lineweight=lw)
+        else:
+            lyr = doc.layers.get(name)
+        if name in rebar_layers:
+            apply_layer_color_and_lw(lyr, rebar_role_hex_color(cfg, name), rebar_role_lineweight_mm(cfg, name), monochrome=is_mono)
+        elif name == "CONC_OUTLINE":
+            lyr.dxf.lineweight = mm_to_dxf_lineweight(conc_lw)
+            if is_mono:
+                lyr.dxf.color = 7
+        elif name == "CALLOUTS":
+            apply_layer_color_and_lw(lyr, str(cfg.get("callout_color") or "#1E293B"), 0.15, monochrome=is_mono)
+        elif name == "DIM_LINES":
+            apply_layer_color_and_lw(lyr, str(cfg.get("dim_color") or "#0369A1"), 0.13, monochrome=is_mono)
+        elif is_mono:
+            lyr.dxf.color = 7
+
+
+def _layer_for_role(role: str, color_role: str = "") -> str:
+    cr = str(color_role or "").lower().strip()
+    if cr == "pt_tendon":
+        return "PT_DUCT"
+    if cr == "stirrup":
+        return "REBAR_STIRRUP"
+    if cr == "top_dash":
+        return "REBAR_TOP_DASH"
+    if cr == "sec":
+        return "REBAR_SEC"
+    if cr == "skin":
+        return "REBAR_SKIN"
+    if cr == "main":
+        return "REBAR_MAIN"
+    r = str(role or "").lower()
+    if r == "pt_tendon":
+        return "PT_DUCT"
+    if r in ("tie", "diamond_tie", "bulb_link", "end_burst", "link", "ped_cage", "cap_grid", "hinge_hoop", "chair_link", "ped_tie", "rad_link", "cap_tie", "jack_mesh"):
+        return "REBAR_STIRRUP"
+    if r in ("top_bar", "deck_cont"):
+        return "REBAR_TOP_DASH"
+    if r in ("deck_tr", "curtailed", "inner_ring", "cb_long", "wall_dist", "dw_dist"):
+        return "REBAR_SEC"
+    if r in ("skin", "haunch", "cb_loop", "curb_diag"):
+        return "REBAR_SKIN"
+    return "REBAR_MAIN"
+
+
+def _add_text(msp: Any, txt: str, x: float, y: float, h: float, layer: str, align: Any = TextEntityAlignment.LEFT) -> None:
+    ent = msp.add_text(str(txt), dxfattribs={"layer": layer, "height": float(h)})
+    ent.set_placement((float(x), float(y)), align=align)
+
+
+def _draw_dim_h(msp: Any, x1: float, x2: float, y_ref: float, side: str, tier: int, lbl: str, cad_settings: dict[str, Any] | None = None) -> None:
+    if abs(x2 - x1) < 3.0:
+        return
+    from app.cad_2d_settings import hex_to_aci, resolve_cad_2d_settings
+
+    cfg = resolve_cad_2d_settings(cad_settings)
+    is_mono = str(cfg.get("plot_theme") or "color_white") == "monochrome_ctb"
+    t_sc = float(cfg.get("dim_text_scale") or 1.0)
+    a_sc = float(cfg.get("dim_arrow_scale") or 0.85)
+    e_sc = float(cfg.get("dim_ext_scale") or 1.0)
+    d_col = 7 if is_mono else hex_to_aci(str(cfg.get("dim_color") or "#0369A1"), fallback=4)
+    t_col = 7 if is_mono else hex_to_aci(str(cfg.get("dim_text_color") or "#0F172A"), fallback=7)
+    d_style = str(cfg.get("dim_arrow_style") or "narrow_arrow").lower()
+    sgn = -1.0 if side == "bot" else 1.0
+    off = 9.0 + (max(1, int(tier)) - 1) * 9.5
+    yd = y_ref + sgn * off
+    ov: dict[str, Any] = {
+        "dimtxt": 2.2 * t_sc,
+        "dimasz": 1.5 * a_sc,
+        "dimexe": 1.15 * e_sc,
+        "dimexo": 1.15 * e_sc,
+        "dimgap": 0.85 * t_sc,
+        "dimtad": 1 if str(cfg.get("dim_text_pos") or "above") == "above" else 0,
+        "dimclrd": d_col,
+        "dimclre": d_col,
+        "dimclrt": t_col,
+    }
+    if d_style == "arch_tick":
+        ov["dimtsz"] = 0.9 * a_sc
+    dim = msp.add_linear_dim(
+        base=(0.5 * (x1 + x2), yd),
+        p1=(x1, y_ref),
+        p2=(x2, y_ref),
+        angle=0.0,
+        text=str(lbl),
+        override=ov,
+        dxfattribs={"layer": "DIM_LINES"},
+    )
+    dim.render()
+
+
+def _draw_dim_v(msp: Any, y1: float, y2: float, x_ref: float, side: str, tier: int, lbl: str, cad_settings: dict[str, Any] | None = None) -> None:
+    if abs(y2 - y1) < 3.0:
+        return
+    from app.cad_2d_settings import hex_to_aci, resolve_cad_2d_settings
+
+    cfg = resolve_cad_2d_settings(cad_settings)
+    is_mono = str(cfg.get("plot_theme") or "color_white") == "monochrome_ctb"
+    t_sc = float(cfg.get("dim_text_scale") or 1.0)
+    a_sc = float(cfg.get("dim_arrow_scale") or 0.85)
+    e_sc = float(cfg.get("dim_ext_scale") or 1.0)
+    d_col = 7 if is_mono else hex_to_aci(str(cfg.get("dim_color") or "#0369A1"), fallback=4)
+    t_col = 7 if is_mono else hex_to_aci(str(cfg.get("dim_text_color") or "#0F172A"), fallback=7)
+    d_style = str(cfg.get("dim_arrow_style") or "narrow_arrow").lower()
+    sgn = 1.0 if side == "right" else -1.0
+    off = 10.0 + (max(1, int(tier)) - 1) * 10.5
+    xd = x_ref + sgn * off
+    ov: dict[str, Any] = {
+        "dimtxt": 2.2 * t_sc,
+        "dimasz": 1.5 * a_sc,
+        "dimexe": 1.15 * e_sc,
+        "dimexo": 1.15 * e_sc,
+        "dimgap": 0.85 * t_sc,
+        "dimtad": 1 if str(cfg.get("dim_text_pos") or "above") == "above" else 0,
+        "dimclrd": d_col,
+        "dimclre": d_col,
+        "dimclrt": t_col,
+    }
+    if d_style == "arch_tick":
+        ov["dimtsz"] = 0.9 * a_sc
+    dim = msp.add_linear_dim(
+        base=(xd, 0.5 * (y1 + y2)),
+        p1=(x_ref, y1),
+        p2=(x_ref, y2),
+        angle=90.0,
+        text=str(lbl),
+        override=ov,
+        dxfattribs={"layer": "DIM_LINES"},
+    )
+    dim.render()
+
+
+def _draw_2d_callout_tip(
+    msp: Any,
+    tip_pt: tuple[float, float],
+    from_pt: tuple[float, float],
+    cad_settings: dict[str, Any],
+    layer: str = "CALLOUTS",
+) -> None:
+    """Draw sleek narrow closed-filled CAD arrowhead on Rebar Studio 2D DXF callout leaders (K-94)."""
+    tip_style = str(cad_settings.get("callout_leader_tip") or "narrow_arrow").lower()
+    if tip_style == "none":
+        return
+    tx, ty = float(tip_pt[0]), float(tip_pt[1])
+    fx, fy = float(from_pt[0]), float(from_pt[1])
+    dx, dy = fx - tx, fy - ty
+    dist = math.hypot(dx, dy)
+    ux, uy = (1.0, 0.0) if dist < 1e-4 else (dx / dist, dy / dist)
+    px, py = -uy, ux
+    len_sc = float(cad_settings.get("callout_arrow_length_scale") or 1.0)
+    aspect = float(cad_settings.get("callout_arrow_aspect") or 0.20)
+    arr_len = max(1.4, 2.8 * len_sc)
+    half_w = max(0.32, arr_len * aspect)
+    if tip_style == "micro_dot":
+        msp.add_circle((tx, ty), max(0.45, 0.65 * len_sc), dxfattribs={"layer": layer})
+        return
+    if tip_style == "arch_tick":
+        tl = arr_len * 0.42
+        c45 = 0.7071
+        rx, ry = ux * c45 - uy * c45, ux * c45 + uy * c45
+        msp.add_line((tx - rx * tl, ty - ry * tl), (tx + rx * tl, ty + ry * tl), dxfattribs={"layer": layer})
+        return
+    b1 = (tx + ux * arr_len + px * half_w, ty + uy * arr_len + py * half_w)
+    b2 = (tx + ux * arr_len - px * half_w, ty + uy * arr_len - py * half_w)
+    if tip_style == "open_arrow":
+        msp.add_lwpolyline([b1, (tx, ty), b2], dxfattribs={"layer": layer})
+        return
+    try:
+        msp.add_solid([(tx, ty), b1, b2], dxfattribs={"layer": layer})
+    except Exception:
+        pass
+    msp.add_lwpolyline([(tx, ty), b1, b2], close=True, dxfattribs={"layer": layer})
+
+
+def _draw_bbs_shape_sketch(msp: Any, shape_str: str, x0: float, y0: float, w: float, h: float) -> None:
+    """Draw a vector IS:2502 bent-bar shape sketch on layer `BBS_SHAPE` inside a BBS row cell."""
+    sh = str(shape_str or "00")
+    mx, my = x0 + 0.5 * w, y0 + 0.5 * h
+    xl, xr = x0 + 3.0, x0 + w - 3.0
+    yb, yt = y0 + 2.2, y0 + h - 2.2
+    if "PT" in sh.upper() or "PARABOL" in sh.upper():
+        pts = [(xl + (xr - xl) * (i / 10.0), yt - (yt - yb) * (1.0 - (2.0 * (i / 10.0) - 1.0) ** 2)) for i in range(11)]
+    elif "51" in sh:
+        pts = [(xr - 2.2, yt - 2.2), (xr, yt), (xl, yt), (xl, yb), (xr, yb), (xr, yt - 1.2), (xr - 2.6, yt - 1.8)]
+    elif "77" in sh:
+        pts = [(xl + (xr - xl) * (i / 12.0), my + (0.36 * h) * math.sin(i * 1.4)) for i in range(13)]
+    elif "41" in sh:
+        dx = (xr - xl) * 0.22
+        pts = [(xl, yt), (xl + dx, yt), (xl + 1.8 * dx, yb), (xr - 1.8 * dx, yb), (xr - dx, yt), (xr, yt)]
+    elif "21" in sh:
+        pts = [(xl, yt), (xl, yb), (xr, yb), (xr, yt)]
+    elif "11" in sh:
+        pts = [(xl, yt), (xl, yb), (xr, yb)]
+    elif "31" in sh:
+        pts = [(xl + 2.2, yb + 1.8), (xl, my), (xr, my), (xr - 2.2, yt - 1.8)]
+    else:
+        pts = [(xl, my), (xr, my)]
+    msp.add_lwpolyline(pts, dxfattribs={"layer": "BBS_SHAPE"})
+
+
+def _draw_panel_dxf(
+    msp: Any,
+    panel_spec: dict[str, Any],
+    box: tuple[float, float, float, float],
+    draw_cb: Any,
+    show_cut_b: bool = False,
+) -> None:
+    bx, by, bw, bh = box
+    pad_l, pad_r, pad_t, pad_b = 34.0, 62.0, 24.0, 26.0
+    inner_w = max(40.0, bw - pad_l - pad_r)
+    inner_h = max(40.0, bh - pad_t - pad_b)
+
+    # Panel border + header strip
+    msp.add_lwpolyline([(bx, by), (bx + bw, by), (bx + bw, by + bh), (bx, by + bh)], close=True, dxfattribs={"layer": "TITLE_BLOCK"})
+    msp.add_line((bx, by + bh - 10.0), (bx + bw, by + bh - 10.0), dxfattribs={"layer": "TITLE_BLOCK"})
+
+    all_pts = [pt for pl in (panel_spec.get("outlines") or []) for pt in pl] + [pt for pl in (panel_spec.get("dashed") or []) for pt in pl]
+    if all_pts:
+        min_u = min(pt[0] for pt in all_pts)
+        max_u = max(pt[0] for pt in all_pts)
+        min_v = min(pt[1] for pt in all_pts)
+        max_v = max(pt[1] for pt in all_pts)
+    else:
+        min_u, max_u, min_v, max_v = -1000.0, 1000.0, 0.0, 1000.0
+
+    span_u = max(100.0, max_u - min_u)
+    span_v = max(100.0, max_v - min_v)
+    sc = min(inner_w / span_u, inner_h / span_v)
+    cx_mm, cy_mm = 0.5 * (min_u + max_u), 0.5 * (min_v + max_v)
+    cx_p = bx + pad_l + 0.5 * inner_w
+    cy_p = by + pad_b + 0.5 * inner_h
+
+    def tx(u: float) -> float:
+        return cx_p + (float(u) - cx_mm) * sc
+
+    def ty(v: float) -> float:
+        return cy_p + (float(v) - cy_mm) * sc
+
+    scale_den = max(1, int(round(1.0 / max(1e-6, sc))))
+    _add_text(msp, panel_spec.get("title", "VIEW"), bx + 4.0, by + bh - 6.8, 3.2, "TITLE_BLOCK", TextEntityAlignment.LEFT)
+    _add_text(msp, f"SCALE 1:{scale_den} (mm)", bx + bw - 4.0, by + bh - 6.8, 2.5, "DIM_LINES", TextEntityAlignment.RIGHT)
+
+    # Concrete outlines + voids + hidden dashed lines
+    for pl in panel_spec.get("outlines") or []:
+        pts_p = [(tx(u), ty(v)) for u, v in pl]
+        msp.add_lwpolyline(pts_p, close=True, dxfattribs={"layer": "CONC_OUTLINE"})
+    for pl in panel_spec.get("voids") or []:
+        pts_p = [(tx(u), ty(v)) for u, v in pl]
+        msp.add_lwpolyline(pts_p, close=True, dxfattribs={"layer": "CONC_OUTLINE"})
+    for pl in panel_spec.get("dashed") or []:
+        pts_p = [(tx(u), ty(v)) for u, v in pl]
+        msp.add_lwpolyline(pts_p, close=(len(pts_p) > 2), dxfattribs={"layer": "CONC_HIDDEN"})
+
+    # Callback draws bars, array paths, section dots/lines, callouts, zoned dim chain
+    draw_cb({"tx": tx, "ty": ty, "sc": sc, "minU": min_u, "maxU": max_u, "minV": min_v, "maxV": max_v, "bx": bx, "by": by, "bw": bw, "bh": bh, "padR": pad_r})
+
+    # Concrete Dimensions
+    cad_cfg_p = panel_spec.get("_cad_settings")
+    for d in panel_spec.get("dimsH") or []:
+        _draw_dim_h(msp, tx(d["a"]), tx(d["b"]), ty(d["v"]), d.get("side", "top"), d.get("tier", 1), d["lbl"], cad_settings=cad_cfg_p)
+    for d in panel_spec.get("dimsV") or []:
+        _draw_dim_v(msp, ty(d["a"]), ty(d["b"]), tx(d["u"]), d.get("side", "left"), d.get("tier", 1), d["lbl"], cad_settings=cad_cfg_p)
+
+    # Section Cut Lines A-A & B-B
+    for cut_key, active in (("cutA", True), ("cutB", show_cut_b)):
+        cut = panel_spec.get(cut_key)
+        if not cut or not active:
+            continue
+        lbl = str(cut.get("lbl") or "A")
+        if cut.get("horiz"):
+            yc = ty(cut["v"])
+            x_l, x_r = tx(min_u) - 7.0, tx(max_u) + 7.0
+            msp.add_line((x_l, yc), (x_r, yc), dxfattribs={"layer": "CUT_LINE"})
+            for cx_b in (x_l - 3.5, x_r + 3.5):
+                msp.add_circle((cx_b, yc), 3.0, dxfattribs={"layer": "CUT_LINE"})
+                _add_text(msp, lbl, cx_b, yc - 1.0, 2.5, "CUT_LINE", TextEntityAlignment.CENTER)
+        else:
+            xc = tx(cut["u"])
+            y_t, y_b = ty(max_v) + 6.0, ty(min_v) - 6.0
+            msp.add_line((xc, y_b), (xc, y_t), dxfattribs={"layer": "CUT_LINE"})
+            for cy_b in (y_t + 3.5, y_b - 3.5):
+                msp.add_circle((xc, cy_b), 3.0, dxfattribs={"layer": "CUT_LINE"})
+                _add_text(msp, lbl, xc, cy_b - 1.0, 2.5, "CUT_LINE", TextEntityAlignment.CENTER)
+
+
+def emit_component_2d_views_to_msp(
+    msp: Any,
+    doc: Any,
+    model: dict[str, Any],
+    origin_xy: tuple[float, float] = (0.0, 0.0),
+    sheet_w: float = 841.0,
+    sheet_h: float = 594.0,
+    include_bbs_and_title: bool = True,
+) -> dict[str, Any]:
+    """Emit ALL live 3D-synced 2D Views (Plan + Elevation + Sec A-A + auto Sec B-B + Dims + BBS) into `msp`.
+
+    Reusable both by Studio `POST /api/rebar-studio/export-dxf` AND Stage-3 Final 2D Bridge Drawing sheets!
+    """
+    from app.cad_2d_settings import resolve_cad_2d_settings
+
+    cad_cfg = resolve_cad_2d_settings(model.get("cad_settings") if isinstance(model.get("cad_settings"), dict) else None)
+    _ensure_2d_gfc_layers(doc, cad_cfg)
+    ox, oy = float(origin_xy[0]), float(origin_xy[1])
+    vs = model["viewSpecs"]
+    for _vk in ("plan", "elevation", "secA", "secB"):
+        if isinstance(vs.get(_vk), dict):
+            vs[_vk]["_cad_settings"] = cad_cfg
+    show_sec_b = bool(model["changeInfo"]["hasChange"])
+
+    # Outer A1 sheet frame & header
+    if include_bbs_and_title:
+        msp.add_lwpolyline([(ox, oy), (ox + sheet_w, oy), (ox + sheet_w, oy + sheet_h), (ox, oy + sheet_h)], close=True, dxfattribs={"layer": "TITLE_BLOCK"})
+        msp.add_lwpolyline([(ox + 8, oy + 8), (ox + sheet_w - 8, oy + 8), (ox + sheet_w - 8, oy + sheet_h - 8), (ox + 8, oy + sheet_h - 8)], close=True, dxfattribs={"layer": "TITLE_BLOCK"})
+
+    m_pad = 12.0 if include_bbs_and_title else 0.0
+    bbs_w = 215.0 if include_bbs_and_title else 0.0
+    hdr_h = 22.0 if include_bbs_and_title else 0.0
+    foot_h = 24.0 if include_bbs_and_title else 0.0
+
+    draw_x = ox + m_pad
+    draw_y = oy + m_pad + foot_h
+    draw_w = sheet_w - 2.0 * m_pad - bbs_w - (8.0 if include_bbs_and_title else 0.0)
+    draw_h = sheet_h - 2.0 * m_pad - hdr_h - foot_h
+
+    if include_bbs_and_title:
+        hy = oy + sheet_h - m_pad - hdr_h
+        msp.add_lwpolyline([(draw_x, hy), (ox + sheet_w - m_pad, hy), (ox + sheet_w - m_pad, oy + sheet_h - m_pad), (draw_x, oy + sheet_h - m_pad)], close=True, dxfattribs={"layer": "TITLE_BLOCK"})
+        _add_text(msp, f"{vs['title']} — 3D-SYNCED 2D MULTI-VIEW GFC DRAWING", draw_x + 5.0, hy + 13.0, 5.0, "TITLE_BLOCK")
+        _add_text(
+            msp,
+            f"ALL DIMS IN mm | COVER={_fmt_mm(model['cover_mm'])} mm | {model['concreteGrade']}/{model['steelGrade']} | TEMPLATE: {model['templateName'][:48]} | MODE: {'SINGLE BAR + ARRAY PATH (IS:2502)' if model['singleBarMode'] else 'FULL ARRAY'}",
+            draw_x + 5.0, hy + 4.5, 2.8, "DIM_LINES",
+        )
+        _add_text(msp, f"STEEL: {model['total_steel_kg']:.1f} kg | CONC: {model['concrete_m3']:.2f} m3", ox + sheet_w - m_pad - 5.0, hy + 12.0, 3.6, "TITLE_BLOCK", TextEntityAlignment.RIGHT)
+
+    gap = 8.0
+    pw = 0.5 * (draw_w - gap)
+    ph = 0.5 * (draw_h - gap)
+    y_bot_row = draw_y
+    y_top_row = draw_y + ph + gap
+
+    def _emit_plan_or_elev(bars: list[dict[str, Any]], vspec: dict[str, Any]):
+        def _cb(ctx: dict[str, Any]) -> None:
+            tx, ty = ctx["tx"], ctx["ty"]
+            for item in bars:
+                lyr = _layer_for_role(item["role"])
+                for r_idx, pts in enumerate(item["repBars"]):
+                    if len(pts) < 2:
+                        continue
+                    pts_p = [(tx(u), ty(v)) for u, v in pts]
+                    msp.add_lwpolyline(pts_p, dxfattribs={"layer": lyr if r_idx == 0 else "REBAR_ARRAY_PATH"})
+
+            h_band = 0
+            v_band = 0
+            placed_h_ys: list[float] = []
+            right_x = ctx["bx"] + ctx["bw"] - ctx["padR"] + 4.0
+            for idx, item in enumerate(bars):
+                ap = item.get("arrayPath")
+                if ap and "p0" in ap and "p1" in ap:
+                    x0, y0 = tx(ap["p0"][0]), ty(ap["p0"][1])
+                    x1, y1 = tx(ap["p1"][0]), ty(ap["p1"][1])
+                    xt, yt = tx(ap["tickPt"][0]), ty(ap["tickPt"][1])
+                    is_horiz = abs(x1 - x0) >= abs(y1 - y0)
+                    if is_horiz:
+                        shift = ((h_band % 4) - 1.5) * 6.5
+                        y0 += shift
+                        y1 += shift
+                        yt += shift
+                        h_band += 1
+                    else:
+                        shift = ((v_band % 3) - 1.0) * 7.0
+                        x0 += shift
+                        x1 += shift
+                        xt += shift
+                        v_band += 1
+                    msp.add_line((x0, y0), (x1, y1), dxfattribs={"layer": "REBAR_ARRAY_PATH"})
+                    dxp, dyp = x1 - x0, y1 - y0
+                    lp = max(1.0, math.hypot(dxp, dyp))
+                    nx, ny = (-dyp / lp) * 2.2, (dxp / lp) * 2.2
+                    msp.add_line((x0 - nx, y0 - ny), (x0 + nx, y0 + ny), dxfattribs={"layer": "REBAR_ARRAY_PATH"})
+                    msp.add_line((x1 - nx, y1 - ny), (x1 + nx, y1 + ny), dxfattribs={"layer": "REBAR_ARRAY_PATH"})
+                    msp.add_circle((xt, yt), 1.4, dxfattribs={"layer": _layer_for_role(item["role"])})
+                    if is_horiz and abs(x1 - x0) > 36.0 and len(placed_h_ys) < 2 and all(abs(py - y0) >= 6.0 for py in placed_h_ys):
+                        placed_h_ys.append(y0)
+                        span_tag = f" L={ap['lenMm']}" if ap.get("lenMm", 0) > 0 else ""
+                        _add_text(msp, f"[{item['mark']}]{span_tag}"[:24], 0.5 * (x0 + x1), y0 + 1.4, 1.85, "CALLOUTS", TextEntityAlignment.CENTER)
+
+                ly = ctx["by"] + ctx["bh"] - 19.0 - idx * 9.8
+                if ly > ctx["by"] + 7.0:
+                    # Circled Bar Mark Callout + Sleek Narrow Arrowhead pointing to representative bar (K-99!)
+                    bub_r_p = 3.1 * float(cad_cfg.get("callout_bubble_scale") or 0.88)
+                    txt_sc_p = float(cad_cfg.get("callout_text_scale") or 0.95)
+                    shelf_xp = right_x + 2.0
+                    rep0 = (item.get("repBars") or [[]])[0]
+                    if rep0:
+                        rpt_p = max(rep0, key=lambda q: q[0])
+                        ax_p, ay_p = tx(rpt_p[0]), ty(rpt_p[1])
+                        pts_lp = [(ax_p, ay_p), (shelf_xp - 3.5, ly), (shelf_xp, ly)]
+                        msp.add_lwpolyline(pts_lp, dxfattribs={"layer": "CALLOUTS"})
+                        _draw_2d_callout_tip(msp, (ax_p, ay_p), (shelf_xp - 3.5, ly), cad_cfg, layer="CALLOUTS")
+                    co_lyr = "PT_DUCT" if str(item.get("role") or "").lower() == "pt_tendon" else "CALLOUTS"
+                    msp.add_circle((shelf_xp + bub_r_p, ly), bub_r_p, dxfattribs={"layer": co_lyr})
+                    _add_text(msp, str(item["mark"])[:4], shelf_xp + bub_r_p, ly - 0.85 * txt_sc_p, 1.9 * txt_sc_p, co_lyr, TextEntityAlignment.CENTER)
+                    lbl_body = item["label"].split(":", 1)[-1].strip() if ":" in item["label"] else item["label"]
+                    _add_text(msp, lbl_body[:20], shelf_xp + 2.0 * bub_r_p + 1.6, ly - 0.85 * txt_sc_p, 1.9 * txt_sc_p, "CALLOUTS")
+
+            # 3-Zone Stirrup Dimension Chain on Elevation
+            z_len = float(vspec.get("zonedAxisLen") or 0.0)
+            if z_len > 0.0:
+                z_grp = next((b for b in bars if (b.get("arrayPath") or {}).get("isZoned")), None)
+                if z_grp:
+                    gp = z_grp["arrayPath"]["gapSpec"]
+                    er = _clamp(float(gp.get("end_zone_ratio") or 0.24), 0.15, 0.40)
+                    u0 = float(vspec.get("zonedU0", -0.5 * z_len))
+                    zl = er * z_len
+                    ml = z_len - 2.0 * zl
+                    eg = int(round(float(gp.get("end_gap_mm") or 100)))
+                    mg = int(round(float(gp.get("mid_gap_mm") or 175)))
+                    z_tier = 2 if any(d.get("side") == "bot" for d in (vspec.get("dimsH") or [])) else 1
+                    _draw_dim_h(msp, tx(u0), tx(u0 + zl), ty(ctx["minV"]), "bot", z_tier, f"END {_fmt_mm(zl)} (@{eg})")
+                    _draw_dim_h(msp, tx(u0 + zl), tx(u0 + zl + ml), ty(ctx["minV"]), "bot", z_tier, f"MID {_fmt_mm(ml)} (@{mg})")
+                    _draw_dim_h(msp, tx(u0 + zl + ml), tx(u0 + z_len), ty(ctx["minV"]), "bot", z_tier, f"END {_fmt_mm(zl)} (@{eg})")
+
+            if not bars:
+                _add_text(msp, "NO REINFORCEMENT BARS (0 LAYERS)", ctx["bx"] + 0.42 * ctx["bw"], ctx["by"] + 0.48 * ctx["bh"], 3.0, "DIM_LINES", TextEntityAlignment.CENTER)
+        return _cb
+
+    def _emit_section(sec_data: dict[str, Any]):
+        def _cb(ctx: dict[str, Any]) -> None:
+            tx, ty, sc = ctx["tx"], ctx["ty"], ctx["sc"]
+            dot_mode = str(cad_cfg.get("bar_dot_mode") or "constant").lower()
+            dot_scale = float(cad_cfg.get("bar_dot_scale") or 1.0)
+            dot_paper = float(cad_cfg.get("bar_dot_paper_mm") or 0.62)
+            dot_fill = str(cad_cfg.get("bar_dot_fill") or "solid").lower()
+            dot_col_mode = str(cad_cfg.get("bar_dot_color_mode") or "by_role").lower()
+            bub_scale = float(cad_cfg.get("callout_bubble_scale") or 0.88)
+            txt_scale = float(cad_cfg.get("callout_text_scale") or 0.95)
+            bub_shape = str(cad_cfg.get("callout_bubble_shape") or "circle").lower()
+
+            for ln in sec_data.get("lines") or []:
+                pts = ln.get("pts") or []
+                if len(pts) >= 2:
+                    msp.add_lwpolyline([(tx(u), ty(v)) for u, v in pts], dxfattribs={"layer": _layer_for_role(ln["role"])})
+            for d in sec_data.get("dots") or []:
+                cx_d, cy_d = tx(d["u"]), ty(d["v"])
+                if str(d.get("role") or "").lower() == "pt_tendon":
+                    r_pt = _clamp(2.2 * dot_scale, 1.6, 3.6)
+                    msp.add_circle((cx_d, cy_d), r_pt, dxfattribs={"layer": "PT_DUCT"})
+                    msp.add_circle((cx_d, cy_d), r_pt * 0.52, dxfattribs={"layer": "PT_DUCT"})
+                    continue
+                if dot_mode == "proportional":
+                    r_p = _clamp(0.5 * float(d["dia"]) * sc * dot_scale, 0.7, 2.8)
+                else:
+                    r_p = _clamp(dot_paper * 1.9 * dot_scale, 0.65, 2.8)
+                d_lyr = _layer_for_role(d["role"]) if dot_col_mode == "by_role" else "REBAR_DOT"
+                msp.add_circle((cx_d, cy_d), r_p, dxfattribs={"layer": d_lyr})
+                if dot_fill != "hollow":
+                    # Authentic AutoCAD solid DONUT polyline (zero HATCH entities -> SP:34 unhatched compliant!)
+                    hr = 0.5 * r_p
+                    msp.add_lwpolyline(
+                        [(cx_d - hr, cy_d, r_p, r_p, 1.0), (cx_d + hr, cy_d, r_p, r_p, 1.0)],
+                        format="xyseb",
+                        close=True,
+                        dxfattribs={"layer": d_lyr},
+                    )
+            marks = sorted((sec_data.get("byMark") or {}).values(), key=lambda m: -float(m["avgV"]))
+            shelf_x = ctx["bx"] + ctx["bw"] - ctx["padR"] + 6.0
+            bub_r = 3.4 * bub_scale
+            for idx, m in enumerate(marks[:12]):
+                sy = ctx["by"] + ctx["bh"] - 19.0 - idx * 10.5
+                if sy < ctx["by"] + 8.0:
+                    break
+                ax, ay = tx(m["anchor"][0]), ty(m["anchor"][1])
+                pts_ldr = [(ax, ay), (shelf_x - 4.0, sy), (shelf_x, sy)]
+                msp.add_lwpolyline(pts_ldr, dxfattribs={"layer": "CALLOUTS"})
+                try:
+                    msp.add_leader(pts_ldr, override={"dimasz": 0.0}, dxfattribs={"layer": "CALLOUTS"})
+                except Exception:
+                    pass
+                _draw_2d_callout_tip(msp, (ax, ay), (shelf_x - 4.0, sy), cad_cfg, layer="CALLOUTS")
+                pt_m = str(m.get("pt_spec_label") or "")
+                dia_txt = pt_m if pt_m else (f"T{int(m['dia_mm'])}+T{int(m['alt_dia_mm'])}" if m["alt_dia_mm"] > 0 else f"T{int(m['dia_mm'])}")
+                info = f"{dia_txt} ({m['dotCount']} cut)" if m["dotCount"] > 0 else f"{dia_txt} {m['gap_label']}"
+                if bub_shape == "hexagon":
+                    hpts = [(shelf_x + bub_r + bub_r * 1.08 * math.cos(k * math.pi / 3.0), sy + bub_r * 1.08 * math.sin(k * math.pi / 3.0)) for k in range(6)]
+                    msp.add_lwpolyline(hpts, close=True, dxfattribs={"layer": "CALLOUTS"})
+                    _add_text(msp, m["mark"], shelf_x + bub_r, sy - 0.9 * txt_scale, 2.0 * txt_scale, "CALLOUTS", TextEntityAlignment.CENTER)
+                    _add_text(msp, info[:19], shelf_x + 2.0 * bub_r + 1.8, sy - 0.9 * txt_scale, 2.0 * txt_scale, "CALLOUTS")
+                elif bub_shape == "none":
+                    _add_text(msp, f"[{m['mark']}] {info}"[:24], shelf_x + 1.4, sy - 0.9 * txt_scale, 2.0 * txt_scale, "CALLOUTS")
+                else:
+                    msp.add_circle((shelf_x + bub_r, sy), bub_r, dxfattribs={"layer": "CALLOUTS"})
+                    _add_text(msp, m["mark"], shelf_x + bub_r, sy - 0.9 * txt_scale, 2.0 * txt_scale, "CALLOUTS", TextEntityAlignment.CENTER)
+                    _add_text(msp, info[:19], shelf_x + 2.0 * bub_r + 1.8, sy - 0.9 * txt_scale, 2.0 * txt_scale, "CALLOUTS")
+            if not marks:
+                _add_text(msp, "0 BARS AT THIS SECTION", ctx["bx"] + 0.42 * ctx["bw"], ctx["by"] + 0.48 * ctx["bh"], 3.0, "DIM_LINES", TextEntityAlignment.CENTER)
+        return _cb
+
+    # Draw 4 views (2×2 Grid: Top=Plan+Elevation, Bottom=Section A-A + Auto Section B-B)
+    _draw_panel_dxf(msp, vs["plan"], (draw_x, y_top_row, pw, ph), _emit_plan_or_elev(model["planBars"], vs["plan"]), show_cut_b=show_sec_b)
+    _draw_panel_dxf(msp, vs["elevation"], (draw_x + pw + gap, y_top_row, pw, ph), _emit_plan_or_elev(model["elevBars"], vs["elevation"]), show_cut_b=show_sec_b)
+    _draw_panel_dxf(msp, vs["secA"], (draw_x, y_bot_row, pw if show_sec_b else draw_w, ph), _emit_section(model["secAData"]), show_cut_b=False)
+    if show_sec_b:
+        _draw_panel_dxf(msp, vs["secB"], (draw_x + pw + gap, y_bot_row, pw, ph), _emit_section(model["secBData"]), show_cut_b=False)
+
+    if include_bbs_and_title:
+        # Bottom Notes & Change Summary Bar
+        msp.add_lwpolyline([(draw_x, oy + m_pad), (draw_x + draw_w, oy + m_pad), (draw_x + draw_w, oy + m_pad + foot_h - 4.0), (draw_x, oy + m_pad + foot_h - 4.0)], close=True, dxfattribs={"layer": "TITLE_BLOCK"})
+        ch_txt = (
+            f"SECTION B-B AUTO-SHOWN: {' | '.join(model['changeInfo']['reasons'])}"
+            if show_sec_b
+            else "UNIFORM BAR ARRANGEMENT ALONG FULL LENGTH — SECTION A-A APPLIES THROUGHOUT (IRC:112-2020 & IS:2502)"
+        )
+        _add_text(msp, ch_txt[:130], draw_x + 4.0, oy + m_pad + 12.5, 2.5, "CUT_LINE" if show_sec_b else "DIM_LINES")
+        _add_text(
+            msp,
+            "NOTES: 1. NO CONCRETE HATCHING IN REINFORCEMENT DRAWINGS (SP:34).  2. CLOSED TIES: 135 DEG INWARD HOOKS (>= MAX(10d, 75 mm)).  3. CUT LENGTHS TO 25 mm (IS:2502).",
+            draw_x + 4.0, oy + m_pad + 4.5, 2.2, "TITLE_BLOCK",
+        )
+
+        # Right-Side IS:2502 Bar Bending Schedule (BBS) Table + Title Block
+        bx_r = draw_x + draw_w + 8.0
+        by_r = oy + m_pad
+        bh_r = sheet_h - 2.0 * m_pad - hdr_h - 4.0
+        msp.add_lwpolyline([(bx_r, by_r), (bx_r + bbs_w, by_r), (bx_r + bbs_w, by_r + bh_r), (bx_r, by_r + bh_r)], close=True, dxfattribs={"layer": "BBS_TABLE"})
+        _add_text(msp, "BAR BENDING SCHEDULE (IS:2502)", bx_r + 0.5 * bbs_w, by_r + bh_r - 8.0, 3.6, "TITLE_BLOCK", TextEntityAlignment.CENTER)
+        msp.add_line((bx_r, by_r + bh_r - 12.0), (bx_r + bbs_w, by_r + bh_r - 12.0), dxfattribs={"layer": "BBS_TABLE"})
+
+        cols = [("MK", 18), ("DIA", 24), ("NOS", 22), ("GAP/SP", 38), ("CUT(m)", 28), ("WT(kg)", 32), ("SHAPE", 53)]
+        cx = bx_r
+        y_hdr = by_r + bh_r - 20.0
+        for cname, cw in cols:
+            _add_text(msp, cname, cx + 2.0, y_hdr + 2.0, 2.4, "TITLE_BLOCK")
+            cx += cw
+            if cx < bx_r + bbs_w - 1.0:
+                msp.add_line((cx, by_r + 68.0), (cx, by_r + bh_r - 12.0), dxfattribs={"layer": "BBS_TABLE"})
+        msp.add_line((bx_r, y_hdr - 1.5), (bx_r + bbs_w, y_hdr - 1.5), dxfattribs={"layer": "BBS_TABLE"})
+
+        y_row = y_hdr - 11.0
+        for ge in model["groups_eval"]:
+            if y_row < by_r + 74.0:
+                break
+            dia = int(round(float(ge.get("dia_mm") or 16)))
+            alt = int(round(float(ge.get("alt_dia_mm") or 0)))
+            pt_lbl_b = str(ge.get("pt_spec_label") or "")
+            vals = [
+                str(ge.get("mark") or ""),
+                pt_lbl_b if pt_lbl_b else (f"T{dia}+T{alt}" if alt > 0 else f"T{dia}"),
+                str(int(ge.get("sprayed_count") or 0)),
+                str(ge.get("gap_label") or "")[:12],
+                f"{float(ge.get('cut_length_m') or 0):.2f}",
+                f"{float(ge.get('total_wt_kg') or 0):.1f}",
+                str(ge.get("shape") or "00")[:15],
+            ]
+            cx = bx_r
+            for c_idx, (val, (_, cw)) in enumerate(zip(vals, cols)):
+                if c_idx == len(cols) - 1:
+                    _draw_bbs_shape_sketch(msp, val, cx + 1.5, y_row + 1.0, 22.0, 9.0)
+                    _add_text(msp, val[:10], cx + 25.0, y_row + 2.8, 1.9, "BBS_TABLE")
+                else:
+                    _add_text(msp, val, cx + 2.0, y_row + 2.5, 2.2, "BBS_TABLE")
+                cx += cw
+            msp.add_line((bx_r, y_row - 1.0), (bx_r + bbs_w, y_row - 1.0), dxfattribs={"layer": "BBS_TABLE"})
+            y_row -= 11.0
+
+        # Total Row & Title Block
+        msp.add_line((bx_r, by_r + 68.0), (bx_r + bbs_w, by_r + 68.0), dxfattribs={"layer": "TITLE_BLOCK"})
+        pt_kg_dxf = float(model.get("pt_strand_kg") or 0.0)
+        hysd_kg_dxf = float(model.get("hysd_steel_kg") if model.get("hysd_steel_kg") is not None else model["total_steel_kg"])
+        if pt_kg_dxf > 0.05:
+            _add_text(msp, f"HYSD: {hysd_kg_dxf:.1f} kg | PT HTS: {pt_kg_dxf:.1f} kg | TOT: {model['total_steel_kg']:.1f} kg", bx_r + 4.0, by_r + 57.0, 2.5, "TITLE_BLOCK")
+        else:
+            _add_text(msp, f"TOTAL STEEL WEIGHT: {model['total_steel_kg']:.2f} kg", bx_r + 4.0, by_r + 57.0, 3.2, "TITLE_BLOCK")
+        _add_text(msp, f"CONCRETE VOL: {model['concrete_m3']:.2f} m3 ({model['concreteGrade']})", bx_r + 4.0, by_r + 48.0, 2.6, "DIM_LINES")
+        msp.add_line((bx_r, by_r + 42.0), (bx_r + bbs_w, by_r + 42.0), dxfattribs={"layer": "TITLE_BLOCK"})
+        _add_text(msp, "DESIGN LINE SMART BRIDGE", bx_r + 0.5 * bbs_w, by_r + 32.0, 4.0, "TITLE_BLOCK", TextEntityAlignment.CENTER)
+        _add_text(msp, "AAKLAN INFRA CONSULTANCY", bx_r + 0.5 * bbs_w, by_r + 24.0, 2.8, "CALLOUTS", TextEntityAlignment.CENTER)
+        _add_text(msp, f"COMPONENT: {model['component'].upper()}", bx_r + 4.0, by_r + 14.0, 2.5, "TITLE_BLOCK")
+        _add_text(msp, "IRC:112-2020 | IS:2502 | SP:34 | R2018", bx_r + 4.0, by_r + 6.0, 2.3, "DIM_LINES")
+
+    return {
+        "views_drawn": ["PLAN", "ELEVATION", "SECTION A-A"] + (["SECTION B-B"] if show_sec_b else []),
+        "show_sec_b": show_sec_b,
+        "change_reasons": model["changeInfo"]["reasons"],
+    }
+
+
+def build_synced_2d_multiview_dxf(payload: dict[str, Any]) -> dict[str, Any]:
+    """Build complete AutoCAD R2018 2D Multi-View GFC DXF synced 1:1 with live 3D Template state."""
+    model = build_multiview_model_py(payload)
+    doc = ezdxf.new("R2018", setup=True)
+    doc.header["$INSUNITS"] = 4
+    doc.header["$MEASUREMENT"] = 1
+    doc.header["$LWDISPLAY"] = 1 if (model.get("cad_settings") or {}).get("show_lineweights", True) else 0
+    msp = doc.modelspace()
+    meta = emit_component_2d_views_to_msp(msp, doc, model)
+
+    aud = doc.audit()
+    stream = io.StringIO()
+    doc.write(stream)
+    dxf_text = stream.getvalue()
+    return {
+        "ok": True,
+        "component": model["component"],
+        "dxf_text": dxf_text,
+        "views_drawn": meta["views_drawn"],
+        "show_sec_b": meta["show_sec_b"],
+        "change_reasons": meta["change_reasons"],
+        "groups_count": len(model["groups_eval"]),
+        "total_steel_kg": round(model["total_steel_kg"], 2),
+        "concrete_m3": round(model["concrete_m3"], 3),
+        "sec_a_dots": len(model["secAData"]["dots"]),
+        "sec_a_lines": len(model["secAData"]["lines"]),
+        "sec_b_dots": len(model["secBData"]["dots"]),
+        "sec_b_lines": len(model["secBData"]["lines"]),
+        "audit_errors": len(aud.errors),
+        "entity_count": len(list(msp)),
+    }

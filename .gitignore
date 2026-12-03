@@ -1,0 +1,62 @@
+# ==============================================================================
+# Design Line Smart Bridge — Strict Security & Runtime .gitignore
+# ==============================================================================
+
+# Secrets, credentials, API keys & local config (NEVER commit!)
+settings.json
+.env
+.env.*
+!.env.example
+*.token
+*.key
+*.pem
+*_credentials*.txt
+firebase_web_config.json
+
+# Private owner deployment scripts & local tunnel launchers
+deploy/deploy_to_hostinger_vps.py
+Start_Public_Link_bridge_aakalaninfra.bat
+
+# Private owner personal instructions & internal handover notes
+docs/KAPIL_SIR_INSTRUCTIONS.md
+docs/00_PROJECT_GUIDELINES_AND_DECISIONS.md
+docs/08_GEMINI_WEB_CIVIL_NX_API_TRAINING_PROMPT.md
+docs/08_MULTI_BRIDGE_LIVE_VERIFICATION_REPORT.md
+docs/13_GEMINI_WEB_DRIVE_HUB_AND_HANDOVER.md
+docs/GEMINI_WEB_HANDOVER_PACK/
+docs/youtube_transcripts/
+tests/_tmp*/
+
+# Runtime generated outputs, user uploads, logs & SQLite runtime DBs
+runs/
+generated_gfc_sheets/
+ai_uploads/
+sor_uploads/
+jobs/
+logs/
+data/
+pilot_26m_baramullah/
+knowledge_base/kb_index.sqlite
+knowledge_base/kb_index.sqlite3
+knowledge_base/kb_index.sqlite-*
+knowledge_base/user_docs/
+knowledge_base/super_instructions.json
+knowledge_base/rebar_templates_store.json
+knowledge_base/midas_ai_training_pack/
+knowledge_base/midas_api_manual/
+
+# Python / IDE / OS build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db

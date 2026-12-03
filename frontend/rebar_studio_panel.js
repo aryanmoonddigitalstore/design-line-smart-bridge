@@ -1,0 +1,4734 @@
+/* ==========================================================================
+ * Design Line Smart Bridge — v4.15 Unified Full-Width 3D Rebar Template System,
+ * Default-Template 3D Visualizer, Code-Running Template AI & AutoCAD R2018 GFC DXF
+ * File: frontend/rebar_studio_panel.js (window.DL_REBAR_STUDIO)
+ *
+ * Implements Directives K-35, K-36 & K-37:
+ *   - Opens in 100% Full-Width Studio mode on the single `Rebar Templates` tab
+ *   - Immediately displays the 3D Concrete Component + existing Default Template Rebar
+ *     (`THREE.LineSegments` IS:2502 vector polylines — ZERO solid tubes per K-26.3!)
+ *   - Clicking any Component or Default/Custom Template updates the 3D cage live
+ *   - Dedicated spacious `Template AI` panel runs backend Python template code with
+ *     complete IRC:112 / IS:2502 / SP:34 / IRC:SP:114 / IRC:78 rules, registers the
+ *     new template, and immediately shows it in the template list & 3D viewport!
+ * ========================================================================== */
+(function () {
+  "use strict";
+
+  const PI = Math.PI;
+  const esc = s => String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const unitWt = d => (d * d) / 162.162;
+  const roundUp25 = mm => Math.ceil(Math.max(300, mm) / 25) * 25 / 1000;
+
+  // =========================================================================
+  // 1. ALL 13 IRC:112 / IRC:78 / IRC:SP:114 / IS:2502 / MoRTH COMPONENTS (K-56)
+  // =========================================================================
+  const COMPONENTS = {
+    tbeam_3g: {
+      id: "tbeam_3g", name: "Multi-Girder RCC T-Beam & Deck Slab", short: "RCC T-Beam & Deck", bridgeKey: "rcc_girder",
+      defaultCover: 45,
+      params: [
+        { key: "deckW", label: "Deck Width W (mm)", min: 6500, max: 16000, step: 250, val: 8500 },
+        { key: "girderD", label: "Total Depth D (mm)", min: 1000, max: 2800, step: 50, val: 1600 },
+        { key: "webB", label: "Web Width bw (mm)", min: 300, max: 650, step: 25, val: 400 },
+        { key: "slabT", label: "Deck Slab ts (mm)", min: 200, max: 360, step: 10, val: 225 },
+        { key: "span", label: "Span Length L (mm)", min: 10000, max: 32000, step: 500, val: 18000 },
+        { key: "nGirders", label: "No. of Girders", min: 2, max: 6, step: 1, val: 3 },
+      ],
+      defaultLayers: () => [
+        { id: "L1", mark: "B1", role: "main", desc: "Bottom Layer-1 Through Flexural U-Bars", shape: "21 (U-Bar)", dia: 32, altDia: 0, mode: "count", qty: 4, visible: true, color: "#ef4444" },
+        { id: "L2", mark: "B2", role: "curtailed", desc: "Bottom Layer-2 BMD Curtailed Bars (IRC:112)", shape: "00 (Straight)", dia: 25, altDia: 0, mode: "count", qty: 4, visible: true, color: "#f59e0b" },
+        { id: "L3", mark: "B3", role: "top_bar", desc: "Top Web Hanger & Support Hogging U-Bars", shape: "21 (U-Bar)", dia: 20, altDia: 0, mode: "count", qty: 4, visible: true, color: "#06b6d4" },
+        { id: "L4", mark: "S1", role: "tie", desc: "4-Legged 3-Zone Closed 135° Shear Stirrups", shape: "51 (135° Tie)", dia: 12, altDia: 0, mode: "spacing", qty: 100, endPitchMm: 100, midPitchMm: 175, legs: 4, visible: true, color: "#3b82f6" },
+        { id: "L5", mark: "B4", role: "skin", desc: "Web Both-Face Skin Bars (IRC:112 Cl. 16.5.5)", shape: "00 (Straight)", dia: 16, altDia: 0, mode: "count", qty: 6, visible: true, color: "#10b981" },
+        { id: "L6", mark: "D1", role: "deck_tr", desc: "Deck Slab Transverse 2-Mat Main U-Bars", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "spacing", qty: 140, visible: true, color: "#a855f7" },
+        { id: "L7", mark: "D2", role: "link", desc: "Deck Slab Longitudinal Distribution 2-Mat", shape: "00 (Straight)", dia: 12, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#14b8a6" },
+      ],
+    },
+    solid_slab: {
+      id: "solid_slab", name: "RCC Solid Slab Deck + Crash Barrier", short: "Deck / Solid Slab", bridgeKey: "deck_slab",
+      defaultCover: 45,
+      params: [
+        { key: "slW", label: "Deck Width W (mm)", min: 6500, max: 14000, step: 250, val: 8500 },
+        { key: "slD", label: "Slab Thickness D (mm)", min: 220, max: 1100, step: 20, val: 750 },
+        { key: "slL", label: "Span Length L (mm)", min: 4000, max: 16000, step: 500, val: 10000 },
+      ],
+      defaultLayers: () => [
+        { id: "L1", mark: "SL1", role: "main", desc: "Bottom Main Longitudinal (50% 45° Cranked)", shape: "41 (45° Crank)", dia: 25, altDia: 0, mode: "spacing", qty: 100, visible: true, color: "#ef4444" },
+        { id: "L2", mark: "SL2", role: "curtailed", desc: "Top Longitudinal Continuity & Hogging U-Mat", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#f59e0b" },
+        { id: "L3", mark: "SL3", role: "deck_tr", desc: "Top & Bot Transverse Dist. 2-Mat (>=20% Main)", shape: "00 (Straight)", dia: 16, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#3b82f6" },
+        { id: "L4", mark: "SL4", role: "top_bar", desc: "Free-Edge / Kerb Stiffening Beam Bars", shape: "21 (U-Bar)", dia: 20, altDia: 0, mode: "count", qty: 6, visible: true, color: "#06b6d4" },
+        { id: "L5", mark: "CB1", role: "haunch", desc: "M40 New Jersey Crash Barrier Profiled Loops (IRC:5)", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#10b981" },
+        { id: "L6", mark: "CB2", role: "cb_long", desc: "M40 Crash Barrier Longitudinal Bars (8/Side)", shape: "00 (Straight)", dia: 12, altDia: 0, mode: "count", qty: 8, visible: true, color: "#0ea5e9" },
+      ],
+    },
+    box_2cell: {
+      id: "box_2cell", name: "2-Cell RCC Box Culvert / Bridge", short: "Box Culvert", bridgeKey: "box_culvert",
+      defaultCover: 75,
+      params: [
+        { key: "cellW", label: "Clear Cell Width (mm)", min: 2000, max: 6000, step: 250, val: 4000 },
+        { key: "cellH", label: "Clear Cell Height (mm)", min: 2000, max: 5500, step: 250, val: 3500 },
+        { key: "wallT", label: "Wall / Slab Thick (mm)", min: 300, max: 750, step: 25, val: 450 },
+        { key: "barrel", label: "Barrel Length (mm)", min: 7500, max: 20000, step: 500, val: 12000 },
+      ],
+      defaultLayers: () => [
+        { id: "L1", mark: "C1", role: "main", desc: "Top & Bot Slab Outer-Face Main U-Mats", shape: "21 (U-Bar)", dia: 20, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#ef4444" },
+        { id: "L2", mark: "C2", role: "curtailed", desc: "Top Soffit & Bot Raft Inner-Face Tension Mats", shape: "00 (Straight)", dia: 20, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#f59e0b" },
+        { id: "L3", mark: "C3", role: "tie", desc: "Wall Verticals (Both Faces, SP:34 Inward Hook)", shape: "21 (U-Bar)", dia: 20, altDia: 0, mode: "spacing", qty: 140, visible: true, color: "#3b82f6" },
+        { id: "L4", mark: "C4", role: "haunch", desc: "45° Diagonal Corner Haunch Bars (8 Corners)", shape: "00 (Straight)", dia: 16, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#10b981" },
+        { id: "L5", mark: "C5", role: "skin", desc: "Barrel Longitudinal Distribution (4 Slab Mats)", shape: "00 (Straight)", dia: 16, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#a855f7" },
+        { id: "L6", mark: "C6", role: "link", desc: "Support Shear-Zone Vertical Cross-Links (MNB)", shape: "31 (Crosstie)", dia: 12, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#06b6d4" },
+      ],
+    },
+    pier_cap: {
+      id: "pier_cap", name: "Tapered Hammerhead Pier Cap", short: "Pier Cap", bridgeKey: "pier_cap",
+      defaultCover: 50,
+      params: [
+        { key: "capL", label: "Cap Length L (mm)", min: 5000, max: 14000, step: 250, val: 8500 },
+        { key: "capW", label: "Cap Width W (mm)", min: 1400, max: 3200, step: 100, val: 2100 },
+        { key: "capD", label: "Root Depth D (mm)", min: 1000, max: 2600, step: 100, val: 1600 },
+      ],
+      defaultLayers: () => [
+        { id: "L1", mark: "PC1", role: "main", desc: "Top Cantilever Hogging Layer-1 Main U-Bars", shape: "21 (U-Bar)", dia: 32, altDia: 0, mode: "count", qty: 16, visible: true, color: "#ef4444" },
+        { id: "L2", mark: "PC2", role: "top_bar", desc: "Top Cantilever Hogging Layer-2 Over-Pier Bars", shape: "00 (Straight)", dia: 25, altDia: 0, mode: "count", qty: 10, visible: true, color: "#06b6d4" },
+        { id: "L3", mark: "PC3", role: "curtailed", desc: "Bottom Tapered Soffit Main Flexural U-Bars", shape: "21 (U-Bar)", dia: 25, altDia: 0, mode: "count", qty: 12, visible: true, color: "#f59e0b" },
+        { id: "L4", mark: "PC4", role: "tie", desc: "4-Legged 3-Zone Closed 135° Shear Stirrups", shape: "51 (135° Tie)", dia: 16, altDia: 0, mode: "spacing", qty: 110, endPitchMm: 110, midPitchMm: 160, legs: 4, visible: true, color: "#3b82f6" },
+        { id: "L5", mark: "PC5", role: "skin", desc: "Both-Face Deep-Beam Side Crack-Control Bars", shape: "00 (Straight)", dia: 16, altDia: 0, mode: "count", qty: 8, visible: true, color: "#10b981" },
+        { id: "L6", mark: "PC6", role: "haunch", desc: "Top Bearing Dispersion / Pedestal Bursting Mesh", shape: "51 (135° Tie)", dia: 10, altDia: 0, mode: "spacing", qty: 100, visible: true, color: "#a855f7" },
+      ],
+    },
+    pier_circ: {
+      id: "pier_circ", name: "Circular RCC Pier Column", short: "Circular Pier", bridgeKey: "pier_stem",
+      defaultCover: 50,
+      params: [
+        { key: "dia", label: "Column Diameter Ø (mm)", min: 800, max: 3200, step: 50, val: 1400 },
+        { key: "hz", label: "Clear Height H (mm)", min: 2500, max: 16000, step: 250, val: 6500 },
+      ],
+      defaultLayers: () => [
+        { id: "L1", mark: "M1", role: "main", desc: "Outer Radial Main Verticals (0.96% rho, L-Hook)", shape: "11 (L-Hook)", dia: 28, altDia: 0, mode: "count", qty: 24, visible: true, color: "#ef4444" },
+        { id: "L2", mark: "M2", role: "inner_ring", desc: "Inner Core Secondary / Stiffener Vertical Ring", shape: "00 (Straight)", dia: 16, altDia: 0, mode: "count", qty: 12, visible: true, color: "#f59e0b" },
+        { id: "L3", mark: "T1", role: "tie", desc: "Plastic-Hinge 3-Zone Confining Helical Spiral", shape: "77 (Helical)", dia: 12, altDia: 0, mode: "spacing", qty: 85, endPitchMm: 85, midPitchMm: 150, visible: true, color: "#3b82f6" },
+        { id: "L4", mark: "T2", role: "diamond_tie", desc: "Internal Core 135° Seismic Diamond Ties", shape: "51 (135° Tie)", dia: 12, altDia: 0, mode: "spacing", qty: 100, endPitchMm: 100, midPitchMm: 175, visible: true, color: "#10b981" },
+      ],
+    },
+    pier_rect: {
+      id: "pier_rect", name: "Rectangular / Wall Pier Column", short: "Rect / Wall Pier", bridgeKey: "pier_stem",
+      defaultCover: 50,
+      params: [
+        { key: "bx", label: "Width B (mm)", min: 600, max: 4000, step: 50, val: 1400 },
+        { key: "by", label: "Depth D (mm)", min: 600, max: 3000, step: 50, val: 1000 },
+        { key: "hz", label: "Clear Height H (mm)", min: 2500, max: 16000, step: 250, val: 6000 },
+      ],
+      defaultLayers: () => [
+        { id: "L1", mark: "M1", role: "main", desc: "Perimeter Main Verticals (0.98% rho, Inward L)", shape: "11 (L-Hook)", dia: 25, altDia: 0, mode: "count", qty: 28, visible: true, color: "#ef4444" },
+        { id: "L2", mark: "T1", role: "tie", desc: "Plastic-Hinge 3-Zone Outer Closed 135° Ties", shape: "51 (135° Tie)", dia: 12, altDia: 0, mode: "spacing", qty: 90, endPitchMm: 90, midPitchMm: 150, visible: true, color: "#3b82f6" },
+        { id: "L3", mark: "T2", role: "diamond_tie", desc: "Inner Overlapping 135° Seismic Diamond Ties", shape: "51 (135° Tie)", dia: 12, altDia: 0, mode: "spacing", qty: 90, endPitchMm: 90, midPitchMm: 150, visible: true, color: "#f59e0b" },
+        { id: "L4", mark: "T3", role: "link", desc: "Orthogonal 135° Seismic Core Cross-Links", shape: "31 (Crosstie)", dia: 12, altDia: 0, mode: "spacing", qty: 90, endPitchMm: 90, midPitchMm: 150, visible: true, color: "#10b981" },
+      ],
+    },
+    pile_cap: {
+      id: "pile_cap", name: "RCC Pile Cap & Bored Piles", short: "Foundation & Piles", bridgeKey: "foundation",
+      defaultCover: 75,
+      params: [
+        { key: "pcX", label: "Cap Length Lx (mm)", min: 3000, max: 11000, step: 250, val: 5400 },
+        { key: "pcY", label: "Cap Width Ly (mm)", min: 3000, max: 11000, step: 250, val: 5400 },
+        { key: "pcD", label: "Cap Thickness D (mm)", min: 1000, max: 2600, step: 100, val: 1600 },
+        { key: "pileDia", label: "Pile Diameter Ø (mm)", min: 800, max: 2000, step: 100, val: 1200 },
+        { key: "pileLen", label: "Bored Pile Length (mm)", min: 3000, max: 24000, step: 500, val: 12000 },
+      ],
+      defaultLayers: () => [
+        { id: "L1", mark: "F1", role: "main", desc: "Bottom X-Dir Heavy Main U-Mat (Strut-Tie)", shape: "21 (U-Bar)", dia: 28, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#ef4444" },
+        { id: "L2", mark: "F2", role: "deck_tr", desc: "Bottom Y-Dir Heavy Main U-Mat (Strut-Tie)", shape: "21 (U-Bar)", dia: 28, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#f59e0b" },
+        { id: "L3", mark: "F3", role: "curtailed", desc: "Top X-Dir Uplift & Shrinkage U-Mat", shape: "21 (U-Bar)", dia: 20, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#a855f7" },
+        { id: "L4", mark: "F4", role: "top_bar", desc: "Top Y-Dir Uplift & Shrinkage U-Mat", shape: "21 (U-Bar)", dia: 20, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#ec4899" },
+        { id: "L5", mark: "F5", role: "link", desc: "Side-Face Perimeter Bursting & Shrinkage Binders", shape: "51 (135° Tie)", dia: 16, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#06b6d4" },
+        { id: "L6", mark: "PP1", role: "skin", desc: "4×DIA 1200 Bored Pile Verticals (0.87% rho)", shape: "11 (L-Hook)", dia: 25, altDia: 0, mode: "count", qty: 20, visible: true, color: "#10b981" },
+        { id: "L7", mark: "PP2", role: "tie", desc: "Bored Pile 3-Zone Confining Helical Spiral", shape: "77 (Helical)", dia: 12, altDia: 0, mode: "spacing", qty: 100, endPitchMm: 100, midPitchMm: 175, visible: true, color: "#3b82f6" },
+      ],
+    },
+    abutment: {
+      id: "abutment", name: "Concentric Wall Abutment & Dirt Wall", short: "Wall Abutment", bridgeKey: "abutment",
+      defaultCover: 75,
+      params: [
+        { key: "abL", label: "Wall Width W (mm)", min: 6000, max: 14000, step: 250, val: 8500 },
+        { key: "abH", label: "Stem Height H (mm)", min: 2800, max: 9500, step: 250, val: 5000 },
+        { key: "abT", label: "Stem Thick ts (mm)", min: 600, max: 1600, step: 50, val: 1000 },
+      ],
+      defaultLayers: () => [
+        { id: "L1", mark: "A1", role: "main", desc: "Earth-Face Primary Verticals (50% Cut-Off)", shape: "11 (L-Hook)", dia: 28, altDia: 20, mode: "spacing", qty: 125, visible: true, color: "#ef4444" },
+        { id: "L2", mark: "A2", role: "curtailed", desc: "Stream/Front-Face Secondary Verticals (L-Hook)", shape: "11 (L-Hook)", dia: 20, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#f59e0b" },
+        { id: "L3", mark: "A3", role: "tie", desc: "Both-Face Full-Height Horizontal Binders", shape: "11 (L-Hook)", dia: 16, altDia: 0, mode: "spacing", qty: 125, endPitchMm: 125, midPitchMm: 125, visible: true, color: "#3b82f6" },
+        { id: "L4", mark: "A4", role: "link", desc: "Through-Stem 135° Shear & Anti-Buckling Links", shape: "31 (Crosstie)", dia: 12, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#a855f7" },
+        { id: "L5", mark: "A5", role: "top_bar", desc: "Abutment Seat Cap Top & Bot Longitudinal Bars", shape: "21 (U-Bar)", dia: 20, altDia: 0, mode: "count", qty: 10, visible: true, color: "#06b6d4" },
+        { id: "L6", mark: "DW1", role: "haunch", desc: "Dirt-Wall U-Hairpin (Above Corbel) + Bracket", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#10b981" },
+      ],
+    },
+    psci_girder: {
+      id: "psci_girder", name: "Precast PSC I-Girder / Bulb-T + Deck Slab", short: "PSC I-Girder", bridgeKey: "rcc_girder",
+      defaultCover: 45,
+      params: [
+        { key: "deckW", label: "Deck Width W (mm)", min: 6500, max: 16000, step: 250, val: 8500 },
+        { key: "girderD", label: "Total Depth D (mm)", min: 1300, max: 2800, step: 50, val: 1850 },
+        { key: "webB", label: "Web Width bw (mm)", min: 220, max: 450, step: 20, val: 260 },
+        { key: "bulbW", label: "Bottom Bulb Width (mm)", min: 480, max: 950, step: 20, val: 680 },
+        { key: "slabT", label: "Deck Slab ts (mm)", min: 200, max: 350, step: 10, val: 240 },
+        { key: "span", label: "Span Length L (mm)", min: 18000, max: 42000, step: 500, val: 28000 },
+        { key: "nGirders", label: "No. of I-Girders", min: 2, max: 6, step: 1, val: 4 },
+      ],
+      defaultLayers: () => [
+        { id: "L0", mark: "PT1", role: "pt_tendon", desc: "Prestressed Parabolic PT Cables (4×12T15.2 LRPC)", shape: "PT (Parabolic)", dia: 16, altDia: 0, mode: "count", qty: 4, strandsPerCable: 12, visible: true, color: "#d946ef" },
+        { id: "L1", mark: "P1", role: "main", desc: "Bottom Bulb Untensioned Nominal/Handling U-Bars", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "count", qty: 6, visible: true, color: "#ef4444" },
+        { id: "L2", mark: "P2", role: "top_bar", desc: "Precast Girder Top Flange Hanger Bars (Below Deck)", shape: "00 (Straight)", dia: 16, altDia: 0, mode: "count", qty: 4, visible: true, color: "#06b6d4" },
+        { id: "L3", mark: "PS1", role: "tie", desc: "Web 3-Zone 135° Stirrups + Deck Shear Connectors", shape: "51 (135° Tie)", dia: 12, altDia: 0, mode: "spacing", qty: 100, endPitchMm: 100, midPitchMm: 175, legs: 2, visible: true, color: "#3b82f6" },
+        { id: "L3b", mark: "PB2", role: "bulb_link", desc: "Bottom Bulb Splayed Confinement Links (135°)", shape: "51 (135° Tie)", dia: 10, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#f97316" },
+        { id: "L4", mark: "P3", role: "skin", desc: "Web Both-Face Longitudinal Shrinkage Bars", shape: "00 (Straight)", dia: 12, altDia: 0, mode: "count", qty: 6, visible: true, color: "#f59e0b" },
+        { id: "L5", mark: "PB1", role: "haunch", desc: "End-Block Anchorage Bursting Cage (IRC:112)", shape: "51 (135° Tie)", dia: 12, altDia: 0, mode: "spacing", qty: 90, visible: true, color: "#10b981" },
+        { id: "L6", mark: "PD1", role: "deck_tr", desc: "Cast-in-Situ Deck Transverse 2-Mat U-Bars", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "spacing", qty: 140, visible: true, color: "#a855f7" },
+        { id: "L7", mark: "PD2", role: "link", desc: "Cast-in-Situ Deck Longitudinal Dist. 2-Mat", shape: "00 (Straight)", dia: 12, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#14b8a6" },
+        { id: "L8", mark: "CB1", role: "cb_loop", desc: "M40 New Jersey Crash Barrier Profiled Loops (IRC:5)", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#ec4899" },
+        { id: "L9", mark: "CB2", role: "cb_long", desc: "M40 Crash Barrier Longitudinal Bars (6/Side)", shape: "00 (Straight)", dia: 12, altDia: 0, mode: "count", qty: 6, visible: true, color: "#0ea5e9" },
+      ],
+    },
+    psc_box_1cell: {
+      id: "psc_box_1cell", name: "Hollow Single-Cell PSC Box Girder", short: "PSC Box Girder", bridgeKey: "rcc_girder",
+      defaultCover: 45,
+      params: [
+        { key: "deckW", label: "Top Deck Width W (mm)", min: 7500, max: 16500, step: 250, val: 10500 },
+        { key: "boxD", label: "Box Depth D (mm)", min: 1500, max: 4200, step: 50, val: 2100 },
+        { key: "botW", label: "Bottom Soffit Width (mm)", min: 3400, max: 9000, step: 100, val: 5200 },
+        { key: "webT", label: "Web Thickness (mm)", min: 320, max: 700, step: 20, val: 420 },
+        { key: "topT", label: "Top Slab Thick (mm)", min: 220, max: 450, step: 10, val: 260 },
+        { key: "botT", label: "Bottom Slab Thick (mm)", min: 220, max: 500, step: 10, val: 260 },
+        { key: "span", label: "Span Length L (mm)", min: 22000, max: 65000, step: 500, val: 35000 },
+      ],
+      defaultLayers: () => [
+        { id: "L0", mark: "PT1", role: "pt_tendon", desc: "Twin-Web Parabolic PT Cables (4/Web = 8×19T15.2 LRPC)", shape: "PT (Parabolic)", dia: 16, altDia: 0, mode: "count", qty: 4, strandsPerCable: 19, visible: true, color: "#d946ef" },
+        { id: "L1", mark: "BX1", role: "main", desc: "Bottom Soffit Slab Longitudinal 2-Mat Bars", shape: "00 (Straight)", dia: 16, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#ef4444" },
+        { id: "L2", mark: "BX2", role: "top_bar", desc: "Top Deck & Cantilever Longitudinal 2-Mat", shape: "00 (Straight)", dia: 12, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#06b6d4" },
+        { id: "L3", mark: "BX3", role: "deck_tr", desc: "Top Cantilever Deck Transverse 2-Mat U-Bars", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "spacing", qty: 140, visible: true, color: "#a855f7" },
+        { id: "L4", mark: "BX4", role: "curtailed", desc: "Bottom Soffit Slab Transverse 2-Mat U-Bars", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#f59e0b" },
+        { id: "L5", mark: "BX5", role: "tie", desc: "Twin Web 4-Leg 3-Zone Closed 135° Stirrups", shape: "51 (135° Tie)", dia: 12, altDia: 0, mode: "spacing", qty: 100, endPitchMm: 100, midPitchMm: 175, legs: 4, visible: true, color: "#3b82f6" },
+        { id: "L6", mark: "BX6", role: "skin", desc: "Twin Web Both-Face Longitudinal Skin Bars", shape: "00 (Straight)", dia: 16, altDia: 0, mode: "count", qty: 12, visible: true, color: "#10b981" },
+        { id: "L7", mark: "BX7", role: "haunch", desc: "45° Internal Box Corner Haunch Bars (4 Nos)", shape: "00 (Straight)", dia: 16, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#ec4899" },
+      ],
+    },
+    cross_girder: {
+      id: "cross_girder", name: "RCC End / Int Cross-Girder & Diaphragm", short: "Cross-Girder", bridgeKey: "cross_girder",
+      defaultCover: 45,
+      params: [
+        { key: "cgL", label: "Clear Width L (mm)", min: 3000, max: 12000, step: 250, val: 6200 },
+        { key: "cgD", label: "Diaphragm Depth D (mm)", min: 700, max: 2200, step: 50, val: 1350 },
+        { key: "cgW", label: "Diaphragm Width b (mm)", min: 250, max: 600, step: 25, val: 350 },
+      ],
+      defaultLayers: () => [
+        { id: "L1", mark: "CG1", role: "main", desc: "Bottom Main Flexural & Jacking U-Bars", shape: "21 (U-Bar)", dia: 25, altDia: 0, mode: "count", qty: 6, visible: true, color: "#ef4444" },
+        { id: "L2", mark: "CG2", role: "top_bar", desc: "Top Support Continuity Hogging U-Bars", shape: "21 (U-Bar)", dia: 20, altDia: 0, mode: "count", qty: 4, visible: true, color: "#06b6d4" },
+        { id: "L3", mark: "CG3", role: "tie", desc: "4-Legged 3-Zone Closed 135° Shear Stirrups", shape: "51 (135° Tie)", dia: 12, altDia: 0, mode: "spacing", qty: 100, endPitchMm: 100, midPitchMm: 150, legs: 4, visible: true, color: "#3b82f6" },
+        { id: "L4", mark: "CG4", role: "skin", desc: "Both-Face Side Crack-Control Skin Bars", shape: "00 (Straight)", dia: 12, altDia: 0, mode: "count", qty: 6, visible: true, color: "#10b981" },
+        { id: "L5", mark: "CG5", role: "link", desc: "Horizontal 135° Diaphragm Web Cross-Links", shape: "31 (Crosstie)", dia: 12, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#f59e0b" },
+      ],
+    },
+    open_footing: {
+      id: "open_footing", name: "RCC Open Spread Footing / Raft + Starters", short: "Open Footing", bridgeKey: "foundation",
+      defaultCover: 75,
+      params: [
+        { key: "ftX", label: "Footing Width Lx (mm)", min: 2800, max: 9000, step: 200, val: 4800 },
+        { key: "ftY", label: "Footing Length Ly (mm)", min: 4000, max: 14000, step: 250, val: 8200 },
+        { key: "ftD", label: "Footing Depth D (mm)", min: 700, max: 2200, step: 50, val: 1200 },
+        { key: "pedW", label: "Pier Starter Width (mm)", min: 900, max: 2800, step: 100, val: 1600 },
+      ],
+      defaultLayers: () => [
+        { id: "L1", mark: "OF1", role: "main", desc: "Footing Bottom X-Dir Main Flexural U-Mat", shape: "21 (U-Bar)", dia: 25, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#ef4444" },
+        { id: "L2", mark: "OF2", role: "deck_tr", desc: "Footing Bottom Y-Dir Main Flexural U-Mat", shape: "21 (U-Bar)", dia: 25, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#f59e0b" },
+        { id: "L3", mark: "OF3", role: "curtailed", desc: "Footing Top X-Dir Uplift & Temp. U-Mat", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#a855f7" },
+        { id: "L4", mark: "OF4", role: "top_bar", desc: "Footing Top Y-Dir Uplift & Temp. U-Mat", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#ec4899" },
+        { id: "L5", mark: "OF5", role: "link", desc: "Perimeter Side-Face Crack-Control Binders", shape: "51 (135° Tie)", dia: 12, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#06b6d4" },
+        { id: "L6", mark: "OF6", role: "skin", desc: "Pier Starter Dowels (90° L-Base on Bot Mat)", shape: "11 (L-Hook)", dia: 25, altDia: 0, mode: "count", qty: 20, visible: true, color: "#10b981" },
+      ],
+    },
+    well_caisson: {
+      id: "well_caisson", name: "Circular Hollow RCC Well Foundation & Cap", short: "Well Foundation", bridgeKey: "foundation",
+      defaultCover: 75,
+      params: [
+        { key: "wellDia", label: "Outer Well Dia Ø (mm)", min: 4500, max: 12000, step: 250, val: 7000 },
+        { key: "steinT", label: "Steining Thickness (mm)", min: 750, max: 2200, step: 50, val: 1100 },
+        { key: "wellH", label: "Steining Height H (mm)", min: 6000, max: 26000, step: 500, val: 14000 },
+        { key: "capD", label: "Well Cap Thick D (mm)", min: 1200, max: 2800, step: 100, val: 1800 },
+      ],
+      defaultLayers: () => [
+        { id: "L1", mark: "WL1", role: "main", desc: "Outer Steining Vertical Ring Bars (IRC:78)", shape: "11 (L-Hook)", dia: 25, altDia: 0, mode: "count", qty: 64, visible: true, color: "#ef4444" },
+        { id: "L2", mark: "WL2", role: "inner_ring", desc: "Inner Steining Vertical Ring (Outward Cap L)", shape: "11 (L-Hook)", dia: 20, altDia: 0, mode: "count", qty: 48, visible: true, color: "#f59e0b" },
+        { id: "L3", mark: "WL3", role: "tie", desc: "Outer Steining Full-Height Circular Hoops", shape: "51 (135° Tie)", dia: 16, altDia: 0, mode: "spacing", qty: 125, endPitchMm: 125, midPitchMm: 125, visible: true, color: "#3b82f6" },
+        { id: "L4", mark: "WL4", role: "link", desc: "Inner Steining Full-Height Circular Hoops", shape: "51 (135° Tie)", dia: 12, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#06b6d4" },
+        { id: "L5", mark: "WL5", role: "deck_tr", desc: "Solid Well Cap X-Dir Heavy 2-Mat (Bot & Top)", shape: "21 (U-Bar)", dia: 28, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#10b981" },
+        { id: "L6", mark: "WL6", role: "top_bar", desc: "Solid Well Cap Y-Dir Heavy 2-Mat (Bot & Top)", shape: "21 (U-Bar)", dia: 28, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#a855f7" },
+      ],
+    },
+  };
+
+  const BRIDGE_COMP_LABELS = {
+    deck_slab: { title: "Deck Slab", icon: "▭" },
+    rcc_girder: { title: "Main Girder / Box / Slab", icon: "⊤" },
+    cross_girder: { title: "Cross-Girder / Diaphragm", icon: "┼" },
+    box_culvert: { title: "RCC Box Cells", icon: "⊞" },
+    pier_cap: { title: "Pier Cap", icon: "⏥" },
+    pier_stem: { title: "Pier Column / Stem", icon: "║" },
+    foundation: { title: "Foundation (Pile/Open/Well)", icon: "⏚" },
+    abutment: { title: "Abutment & Dirt Wall", icon: "⫿" },
+  };
+
+  // Axis-locked Building-Block Roles per Component (RebarTemplateSpec v2 — 100% synced with Python!)
+  const COMPONENT_ROLES = {
+    tbeam_3g: [
+      { role: "main", label: "Bottom Main Layer-1 (Through / U-Hook)", mode: "count", shape: "21 (U-Bar)", color: "#ef4444" },
+      { role: "curtailed", label: "Bottom Layer-2 (Curtailed / 45° Crank)", mode: "count", shape: "00 (Straight)", color: "#f59e0b" },
+      { role: "top_bar", label: "Top Hanger / Hogging Bars", mode: "count", shape: "21 (U-Bar)", color: "#06b6d4" },
+      { role: "tie", label: "Web Shear Closed 135° Stirrups (2L/4L/6L)", mode: "spacing", shape: "51 (135° Tie)", color: "#3b82f6" },
+      { role: "skin", label: "Web Side-Face Skin Bars (IRC:112)", mode: "count", shape: "00 (Straight)", color: "#10b981" },
+      { role: "deck_tr", label: "Deck Slab Top & Bot Transverse Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#a855f7" },
+      { role: "link", label: "Deck Slab Longitudinal Distribution 2-Mat", mode: "spacing", shape: "00 (Straight)", color: "#14b8a6" },
+      { role: "cb_loop", label: "M40 New Jersey Crash Barrier Profiled Loops (IRC:5)", mode: "spacing", shape: "21 (U-Bar)", color: "#ec4899" },
+      { role: "cb_long", label: "M40 Crash Barrier Longitudinal Bars (6/Side)", mode: "count", shape: "00 (Straight)", color: "#0ea5e9" },
+    ],
+    solid_slab: [
+      { role: "pt_tendon", label: "Post-Tensioned Parabolic PT Tendons (7T15.2 LRPC)", mode: "spacing", shape: "PT (Parabolic)", color: "#d946ef" },
+      { role: "main", label: "Bottom Main Flexural Mat (Straight / Crank)", mode: "spacing", shape: "41 (45° Crank)", color: "#ef4444" },
+      { role: "curtailed", label: "Top Hogging / Longitudinal Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#f59e0b" },
+      { role: "top_bar", label: "Free-Edge / Kerb Stiffening Beam Bars", mode: "count", shape: "21 (U-Bar)", color: "#06b6d4" },
+      { role: "deck_tr", label: "Transverse Distribution 2-Mat (>=20% Main)", mode: "spacing", shape: "00 (Straight)", color: "#3b82f6" },
+      { role: "end_burst", label: "End-Zone PT Anchorage Bursting Ties (135°)", mode: "spacing", shape: "51 (135° Tie)", color: "#8b5cf6" },
+      { role: "haunch", label: "M40 New Jersey Crash Barrier Profiled Loops (IRC:5)", mode: "spacing", shape: "21 (U-Bar)", color: "#10b981" },
+      { role: "cb_long", label: "M40 Crash Barrier Longitudinal Bars (8/Side)", mode: "count", shape: "00 (Straight)", color: "#0ea5e9" },
+    ],
+    box_2cell: [
+      { role: "main", label: "Top & Bot Slab Outer-Face Main U-Mats", mode: "spacing", shape: "21 (U-Bar)", color: "#ef4444" },
+      { role: "curtailed", label: "Top Soffit & Bot Raft Inner-Face Tension Mats", mode: "spacing", shape: "00 (Straight)", color: "#f59e0b" },
+      { role: "tie", label: "Outer & Inner Wall Verticals (Inward SP:34)", mode: "spacing", shape: "21 (U-Bar)", color: "#3b82f6" },
+      { role: "haunch", label: "45° Diagonal Corner Haunch Bars (8 Corners)", mode: "spacing", shape: "00 (Straight)", color: "#10b981" },
+      { role: "skin", label: "Barrel Longitudinal Distribution (4 Slab Mats)", mode: "spacing", shape: "00 (Straight)", color: "#a855f7" },
+      { role: "link", label: "Support Shear-Zone Vertical Cross-Links (MNB)", mode: "spacing", shape: "31 (Crosstie)", color: "#06b6d4" },
+      { role: "wall_dist", label: "Wall Both-Face Horizontal Distribution Bars", mode: "spacing", shape: "00 (Straight)", color: "#ec4899" },
+    ],
+    pier_cap: [
+      { role: "main", label: "Top Cantilever Hogging Layer-1 U-Bars", mode: "count", shape: "21 (U-Bar)", color: "#ef4444" },
+      { role: "top_bar", label: "Top Cantilever Hogging Layer-2 Over-Pier Bars", mode: "count", shape: "00 (Straight)", color: "#06b6d4" },
+      { role: "curtailed", label: "Tapered Soffit Bottom Main U-Bars", mode: "count", shape: "21 (U-Bar)", color: "#f59e0b" },
+      { role: "tie", label: "Closed 135° Shear Stirrups (2L/4L/6L)", mode: "spacing", shape: "51 (135° Tie)", color: "#3b82f6" },
+      { role: "skin", label: "Side-Face Deep-Beam Crack-Control Bars", mode: "count", shape: "00 (Straight)", color: "#10b981" },
+      { role: "haunch", label: "Top Bearing Dispersion / Pedestal Bursting Mesh", mode: "spacing", shape: "51 (135° Tie)", color: "#a855f7" },
+      { role: "ped_cage", label: "250 mm Bearing Pedestal Closed Bursting Cages", mode: "spacing", shape: "51 (135° Tie)", color: "#ec4899" },
+    ],
+    pier_circ: [
+      { role: "main", label: "Outer Ring Vertical Bars (Inward 90° L)", mode: "count", shape: "11 (L-Hook)", color: "#ef4444" },
+      { role: "inner_ring", label: "Inner 2nd Concentric Ring Verticals", mode: "count", shape: "00 (Straight)", color: "#f59e0b" },
+      { role: "tie", label: "Plastic-Hinge 3-Zone Helical Spiral / Hoops", mode: "spacing", shape: "77 (Helical)", color: "#3b82f6" },
+      { role: "diamond_tie", label: "Internal Seismic Cross / Diamond Core Ties", mode: "spacing", shape: "51 (135° Tie)", color: "#10b981" },
+      { role: "hinge_hoop", label: "Plastic-Hinge Extra Master Confinement Hoops", mode: "spacing", shape: "51 (135° Tie)", color: "#a855f7" },
+    ],
+    pier_rect: [
+      { role: "main", label: "Perimeter Face Vertical Bars (Inward 90° L)", mode: "count", shape: "11 (L-Hook)", color: "#ef4444" },
+      { role: "tie", label: "Plastic-Hinge 3-Zone Outer Closed 135° Ties", mode: "spacing", shape: "51 (135° Tie)", color: "#3b82f6" },
+      { role: "diamond_tie", label: "Inner Overlapping 135° Seismic Diamond Ties", mode: "spacing", shape: "51 (135° Tie)", color: "#f59e0b" },
+      { role: "link", label: "Orthogonal 135° Seismic Core Cross-Links", mode: "spacing", shape: "31 (Crosstie)", color: "#10b981" },
+      { role: "cap_grid", label: "Base Hinge & Cap-Interface Anti-Bursting Grid", mode: "spacing", shape: "51 (135° Tie)", color: "#a855f7" },
+    ],
+    pile_cap: [
+      { role: "main", label: "Pile-Cap Bottom X-Dir Heavy U-Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#ef4444" },
+      { role: "deck_tr", label: "Pile-Cap Bottom Y-Dir Heavy U-Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#f59e0b" },
+      { role: "curtailed", label: "Pile-Cap Top X-Dir Uplift U-Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#a855f7" },
+      { role: "top_bar", label: "Pile-Cap Top Y-Dir Uplift U-Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#ec4899" },
+      { role: "link", label: "Side-Face Perimeter Bursting & Shrinkage Binders", mode: "spacing", shape: "51 (135° Tie)", color: "#06b6d4" },
+      { role: "chair_link", label: "Vertical Mat-Support & Punching Shear Chairs", mode: "spacing", shape: "31 (Crosstie)", color: "#84cc16" },
+      { role: "skin", label: "Bored Pile Main Verticals (Inward 90° Ld)", mode: "count", shape: "11 (L-Hook)", color: "#10b981" },
+      { role: "tie", label: "Bored Pile 3-Zone Helical Spiral (135° Hooks)", mode: "spacing", shape: "77 (Helical)", color: "#3b82f6" },
+    ],
+    abutment: [
+      { role: "main", label: "Earth-Face Stem Verticals (50% Cut-Off)", mode: "spacing", shape: "11 (L-Hook)", color: "#ef4444" },
+      { role: "curtailed", label: "River/Stream-Face Stem Verticals (L-Hook)", mode: "spacing", shape: "11 (L-Hook)", color: "#f59e0b" },
+      { role: "tie", label: "Both-Face Full-Height Horizontal Binders", mode: "spacing", shape: "11 (L-Hook)", color: "#3b82f6" },
+      { role: "link", label: "Through-Stem 135° Shear & Anti-Buckling Links", mode: "spacing", shape: "31 (Crosstie)", color: "#a855f7" },
+      { role: "top_bar", label: "Abutment Seat Cap Top & Bot Longitudinal Bars", mode: "count", shape: "21 (U-Bar)", color: "#06b6d4" },
+      { role: "cap_tie", label: "Abutment Seat Cap Closed 135° Shear Stirrups", mode: "spacing", shape: "51 (135° Tie)", color: "#ec4899" },
+      { role: "haunch", label: "Corbel-Safe Dirt-Wall U-Bars + Bracket", mode: "spacing", shape: "21 (U-Bar)", color: "#10b981" },
+      { role: "dw_dist", label: "Dirt-Wall Both-Face Horizontal Distribution", mode: "spacing", shape: "00 (Straight)", color: "#84cc16" },
+    ],
+    psci_girder: [
+      { role: "pt_tendon", label: "Prestressed Parabolic PT Cables (12T15.2 / 19T15.2 LRPC)", mode: "count", shape: "PT (Parabolic)", color: "#d946ef" },
+      { role: "main", label: "Bottom Bulb Untensioned Nominal/Handling U-Bars", mode: "count", shape: "21 (U-Bar)", color: "#ef4444" },
+      { role: "top_bar", label: "Precast Girder Top Flange Hanger Bars (Below Deck)", mode: "count", shape: "00 (Straight)", color: "#06b6d4" },
+      { role: "tie", label: "Web 3-Zone 135° Stirrups + Deck Shear Connectors", mode: "spacing", shape: "51 (135° Tie)", color: "#3b82f6" },
+      { role: "bulb_link", label: "Bottom Bulb Splayed Confinement Links (135°)", mode: "spacing", shape: "51 (135° Tie)", color: "#f97316" },
+      { role: "skin", label: "Web Both-Face Longitudinal Shrinkage Bars", mode: "count", shape: "00 (Straight)", color: "#f59e0b" },
+      { role: "haunch", label: "End-Block Anchorage Bursting Cage (IRC:112)", mode: "spacing", shape: "51 (135° Tie)", color: "#10b981" },
+      { role: "deck_tr", label: "Cast-in-Situ Deck Transverse 2-Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#a855f7" },
+      { role: "link", label: "Cast-in-Situ Deck Longitudinal Dist. 2-Mat", mode: "spacing", shape: "00 (Straight)", color: "#14b8a6" },
+      { role: "cb_loop", label: "M40 New Jersey Crash Barrier Profiled Loops (IRC:5)", mode: "spacing", shape: "21 (U-Bar)", color: "#ec4899" },
+      { role: "cb_long", label: "M40 Crash Barrier Longitudinal Bars (6/Side)", mode: "count", shape: "00 (Straight)", color: "#0ea5e9" },
+    ],
+    psc_box_1cell: [
+      { role: "pt_tendon", label: "Twin-Web Parabolic PT Cables (19T15.2 LRPC)", mode: "count", shape: "PT (Parabolic)", color: "#d946ef" },
+      { role: "main", label: "Bottom Soffit Slab Longitudinal 2-Mat Bars", mode: "spacing", shape: "00 (Straight)", color: "#ef4444" },
+      { role: "top_bar", label: "Top Deck & Cantilever Longitudinal 2-Mat", mode: "spacing", shape: "00 (Straight)", color: "#06b6d4" },
+      { role: "deck_tr", label: "Top Cantilever Deck Transverse 2-Mat U-Bars", mode: "spacing", shape: "21 (U-Bar)", color: "#a855f7" },
+      { role: "curtailed", label: "Bottom Soffit Slab Transverse 2-Mat U-Bars", mode: "spacing", shape: "21 (U-Bar)", color: "#f59e0b" },
+      { role: "tie", label: "Twin Web 4-Leg 3-Zone Closed 135° Stirrups", mode: "spacing", shape: "51 (135° Tie)", color: "#3b82f6" },
+      { role: "skin", label: "Twin Web Both-Face Longitudinal Skin Bars", mode: "count", shape: "00 (Straight)", color: "#10b981" },
+      { role: "haunch", label: "45° Internal Box Corner Haunch Bars (4 Nos)", mode: "spacing", shape: "00 (Straight)", color: "#ec4899" },
+      { role: "cb_loop", label: "M40 New Jersey Crash Barrier Profiled Loops (IRC:5)", mode: "spacing", shape: "21 (U-Bar)", color: "#f43f5e" },
+      { role: "cb_long", label: "M40 Crash Barrier Longitudinal Bars (6/Side)", mode: "count", shape: "00 (Straight)", color: "#0ea5e9" },
+    ],
+    cross_girder: [
+      { role: "main", label: "Bottom Main Flexural & Jacking U-Bars", mode: "count", shape: "21 (U-Bar)", color: "#ef4444" },
+      { role: "top_bar", label: "Top Support Continuity Hogging U-Bars", mode: "count", shape: "21 (U-Bar)", color: "#06b6d4" },
+      { role: "tie", label: "4-Legged 3-Zone Closed 135° Shear Stirrups", mode: "spacing", shape: "51 (135° Tie)", color: "#3b82f6" },
+      { role: "skin", label: "Both-Face Side Crack-Control Skin Bars", mode: "count", shape: "00 (Straight)", color: "#10b981" },
+      { role: "link", label: "Horizontal 135° Diaphragm Web Cross-Links", mode: "spacing", shape: "31 (Crosstie)", color: "#f59e0b" },
+      { role: "jack_mesh", label: "100T Jacking Pad Anti-Splitting Mesh (005 Std)", mode: "spacing", shape: "51 (135° Tie)", color: "#a855f7" },
+      { role: "deck_cont", label: "Top Monolithic Deck & Exp-Joint Edge U-Bars", mode: "spacing", shape: "21 (U-Bar)", color: "#ec4899" },
+    ],
+    open_footing: [
+      { role: "main", label: "Footing Bottom X-Dir Main Hooked U-Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#ef4444" },
+      { role: "deck_tr", label: "Footing Bottom Y-Dir Main Hooked U-Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#f59e0b" },
+      { role: "curtailed", label: "Footing Top X-Dir Uplift & Temp. U-Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#a855f7" },
+      { role: "top_bar", label: "Footing Top Y-Dir Uplift & Temp. U-Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#ec4899" },
+      { role: "link", label: "Perimeter Side-Face Crack-Control Binders", mode: "spacing", shape: "51 (135° Tie)", color: "#06b6d4" },
+      { role: "skin", label: "Pier / Wall Starter Dowels (90° L-Base)", mode: "count", shape: "11 (L-Hook)", color: "#10b981" },
+      { role: "ped_tie", label: "Pedestal Neck Closed 135° Confining Stirrups", mode: "spacing", shape: "51 (135° Tie)", color: "#3b82f6" },
+    ],
+    well_caisson: [
+      { role: "main", label: "Outer Steining Vertical Ring Bars (Inward L)", mode: "count", shape: "11 (L-Hook)", color: "#ef4444" },
+      { role: "inner_ring", label: "Inner Steining Vertical Ring Bars", mode: "count", shape: "11 (L-Hook)", color: "#f59e0b" },
+      { role: "tie", label: "Outer Steining Full-Height Circular Hoops", mode: "spacing", shape: "51 (135° Tie)", color: "#3b82f6" },
+      { role: "link", label: "Inner Steining Full-Height Circular Hoops", mode: "spacing", shape: "51 (135° Tie)", color: "#06b6d4" },
+      { role: "deck_tr", label: "Solid Well Cap X-Dir Heavy 2-Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#10b981" },
+      { role: "top_bar", label: "Solid Well Cap Y-Dir Heavy 2-Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#a855f7" },
+      { role: "curb_diag", label: "37° Tapered Well Curb Cutting-Edge Diagonals", mode: "count", shape: "11 (L-Hook)", color: "#ec4899" },
+      { role: "rad_link", label: "Radial Through-Steining Bond Cross-Links", mode: "count", shape: "31 (Crosstie)", color: "#84cc16" },
+    ],
+  };
+
+  function normalizeLayerBlock(l, idx, cid) {
+    const roles = COMPONENT_ROLES[cid] || COMPONENT_ROLES.tbeam_3g;
+    const rDef = roles.find(r => r.role === l.role) || roles[0];
+    const mode = l.mode === "count" || l.mode === "spacing" ? l.mode : rDef.mode;
+    const qty = Number(l.qty) || (mode === "spacing" ? 150 : 6);
+    const endP = Number(l.endPitchMm) || (mode === "spacing" ? qty : 120);
+    const midP = Number(l.midPitchMm) || Math.min(300, Math.round((endP * 1.45) / 10) * 10);
+    const legs = Number(l.legs) >= 6 ? 6 : (Number(l.legs) >= 3 ? 4 : (cid === "tbeam_3g" || cid === "pier_cap" ? 4 : 2));
+    const defStrands = rDef.role === "pt_tendon" ? (cid === "psc_box_1cell" ? 19 : (cid === "solid_slab" ? 7 : 12)) : 0;
+    const strandsPerCable = rDef.role === "pt_tendon" ? Math.max(1, Math.round(Number(l.strandsPerCable || l.strands_per_cable || defStrands))) : undefined;
+    return {
+      ...l,
+      id: l.id || `L${idx + 1}`,
+      mark: l.mark || `B${idx + 1}`,
+      role: rDef.role,
+      desc: l.desc || rDef.label,
+      shape: l.shape || rDef.shape,
+      dia: Number(l.dia) || 20,
+      altDia: Number(l.altDia) || 0,
+      mode,
+      qty,
+      endPitchMm: endP,
+      midPitchMm: midP,
+      legs,
+      ...(strandsPerCable ? { strandsPerCable } : {}),
+      visible: l.visible !== false,
+      color: l.color || rDef.color,
+    };
+  }
+
+  // =========================================================================
+  // 2. UNIFIED STUDIO STATE
+  // =========================================================================
+  const state = {
+    initializedFromBridge: false,
+    activeBridgeComp: "deck_slab",
+    activeComp: "tbeam_3g",
+    concreteGrade: "M35",
+    steelGrade: "Fe500D",
+    cover: 45,
+    params: {},
+    layers: [],
+    customSprayGroups: [],
+    customGroups3D: [],
+    showSprayPaths: false,
+    activePattern: "alternate_curtailed",
+    cutRatio: 0.20,
+    curtailShare: 0.45,
+    stirrupZone: "zoned_3",
+    activeTemplateName: "",
+    activeTemplateCodeRef: "",
+    activeTemplateId: "",
+    lastCreatedTplId: "",
+    manualSaveName: "",
+    manualSetDefault: true,
+    _suppressExternalRerender: false,
+    _rafCagePending: false,
+    showAllShapes: false,
+    leftSubTab: "templates", // "templates" | "layers"
+    activeView: "3d",        // "3d" | "2d" | "bbs" | "ast"
+    view2dFilter: "all",     // "all" | "plan" | "elevation" | "secA" | "secB"
+    view2dSingleBar: true,   // true = Single Representative Bar + Array Path (IS:2502); false = Full Array
+    view2dTheme: "light",    // "light" (White CAD Print) | "dark" (Dark Blueprint)
+    concreteOpacity: 0.22,
+    sendingAi: false,
+    thinkingLevel: (function () {
+      try {
+        const v = localStorage.getItem("dl.tpl_ai.thinking_level") || "standard";
+        return ["fast", "standard", "high", "max"].includes(v) ? v : "standard";
+      } catch (_) {
+        return "standard";
+      }
+    })(),
+    aiHistory: [],
+    aiQueued: [],
+    historyStack: [],
+    aiLog: [
+      {
+        sender: "ai",
+        title: "Template AI",
+        streaming: false,
+        plainText:
+          "नमस्ते! आप बाईं ओर से कोई भी टेम्पलेट चुन सकते हैं, ⛶ Add / Remove Bars से फुल-स्क्रीन माउस से सरिये या डॉट्स जोड़-हटा सकते हैं, या यहाँ हिंदी या इंग्लिश में लिखकर या बोलकर तुरंत नया 3D Rebar Template बनवा सकते हैं।",
+        html:
+          "नमस्ते! आप बाईं ओर से कोई भी टेम्पलेट चुन सकते हैं, <b><code>⛶ Add / Remove Bars</code></b> से फुल-स्क्रीन माउस द्वारा सरिये या डॉट्स जोड़/हटा सकते हैं, या यहाँ हिंदी/English में लिखकर (या <b>🎙 Speak</b> से बोलकर) तुरंत नया <b>3D Rebar Template</b> बनवा सकते हैं।",
+      },
+    ],
+  };
+
+  // Seed initial defaults immediately so state.params is NEVER empty before bridge sync
+  const _initComp = COMPONENTS.tbeam_3g;
+  _initComp.params.forEach(pm => { state.params[pm.key] = pm.val; });
+  state.layers = _initComp.defaultLayers();
+
+  function getBridgeCtx() {
+    return {
+      P: typeof P !== "undefined" ? P : (typeof window.P !== "undefined" ? window.P : null),
+      res: typeof res !== "undefined" ? res : (typeof window.res !== "undefined" ? window.res : null),
+    };
+  }
+
+  function _liveSprayWeightForTemplate(tpl, studioComp, paramsObj) {
+    if (!tpl || !tpl.studioState || !window.DL_REBAR_SPRAY) return null;
+    const st = tpl.studioState;
+    if (st.activeComp && st.activeComp !== studioComp) return null;
+    try {
+      const pUse = (paramsObj && Object.keys(paramsObj).length) ? paramsObj : (tpl.defaultParams || {});
+      const covUse = Number(st.cover || tpl.cover || 50);
+      const layersUse = Array.isArray(st.layers) ? st.layers : [];
+      const compiled = layersUse.length
+        ? window.DL_REBAR_SPRAY.compileLayersToSprayGroups(
+            studioComp, pUse, covUse, layersUse,
+            st.activePattern || tpl.pattern || "uniform_straight",
+            st.cutRatio != null ? Number(st.cutRatio) : Number(tpl.cutRatio || 0.20),
+            st.stirrupZone || tpl.stirrupZone || "zoned_3"
+          )
+        : [];
+      const extraSg = Array.isArray(tpl.customSprayGroups) && tpl.customSprayGroups.length
+        ? tpl.customSprayGroups
+        : (Array.isArray(st.customSprayGroups) && st.customSprayGroups.length
+          ? st.customSprayGroups
+          : (!layersUse.length && Array.isArray(tpl.sprayGroups) ? tpl.sprayGroups : []));
+      const allSg = [...compiled, ...extraSg];
+      if (!allSg.length) return null;
+      const ev = window.DL_REBAR_SPRAY.evaluateSprayGroups3D(studioComp, pUse, covUse, allSg, 10);
+      const wtKg = Math.round(Number(ev.total_steel_kg || 0));
+      const volM3 = Math.max(0.01, Number(ev.concrete_m3 || 1));
+      return {
+        weightKg: wtKg,
+        ratioKgM3: +(wtKg / volM3).toFixed(1),
+        groupCount: (ev.groups_eval || []).length,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function getComponentReport(bk, rep, rObj, pObj, studioCompOverride) {
+    const targetSc = String(studioCompOverride || state.activeComp || "").trim();
+    const useBridgeRep = rep && rep.byComponent && rep.byComponent[bk]
+      && (!targetSc || rep.byComponent[bk].studioComp === targetSc);
+    if (useBridgeRep) {
+      const bRep = rep.byComponent[bk];
+      const scNow = bRep.studioComp || targetSc;
+      // Enrich ranked cards with live 3D spray weight/ratio against active preview params so every bar arrangement shows exact kg/m3!
+      const pForSpray = (scNow === state.activeComp) ? state.params : null;
+      const enrichedRanked = (bRep.ranked || []).map(rk => {
+        const liveSp = _liveSprayWeightForTemplate(rk, scNow, pForSpray);
+        return liveSp ? { ...rk, liveSpray: liveSp } : rk;
+      });
+      return { ...bRep, ranked: enrichedRanked };
+    }
+    if (!window.DL_REBAR || typeof window.DL_REBAR.getTemplatesForComponent !== "function") return null;
+    try {
+      const tpls = window.DL_REBAR.getTemplatesForComponent(bk, targetSc) || [];
+      if (!tpls.length) return null;
+      const dem = window.DL_REBAR.computeComponentDemand(bk, rObj || {}, pObj || {});
+      const cfg = (pObj && pObj.rebarTplCfg && pObj.rebarTplCfg[bk]) || { mode: "auto" };
+      const defId = window.DL_REBAR.getDefaultTemplateForComp ? window.DL_REBAR.getDefaultTemplateForComp(bk) : "";
+      const wantManId = window.DL_REBAR.resolveTemplateId ? window.DL_REBAR.resolveTemplateId(cfg.templateId) : cfg.templateId;
+      const pForSpray = (targetSc === state.activeComp) ? state.params : null;
+      const ranked = tpls.map(t => {
+        const ev = window.DL_REBAR.optimizeTemplate(t, dem, null);
+        const liveSp = _liveSprayWeightForTemplate(t, targetSc || t.studioComp, pForSpray);
+        const mainStr = dem.mode === "spacing" ? `Ø${ev.diaMm} @ ${ev.spacingMm} mm c/c` : `${ev.count}-Ø${ev.diaMm}`;
+        const cutStr = t.pattern !== "uniform_straight" && ev.cutRatio > 0 ? ` · Cut ${ev.cutRatio.toFixed(2)}` : "";
+        return {
+          ...t,
+          isDefault: Boolean(defId && defId === t.id),
+          ev: liveSp ? { ...ev, weightKg: liveSp.weightKg } : ev,
+          liveSpray: liveSp,
+          summary: mainStr + cutStr,
+        };
+      });
+      // Keep Template #1 (Default) & standard arrangements in clean logical order (Default first, then by spray weight)
+      ranked.sort((a, b) => {
+        if (Boolean(a.isDefault) !== Boolean(b.isDefault)) return a.isDefault ? -1 : 1;
+        if (Boolean(a.custom) !== Boolean(b.custom)) return a.custom ? 1 : -1;
+        return String(a.id).localeCompare(String(b.id));
+      });
+      let chosenEntry = ranked.find(x => x.isDefault) || ranked[0];
+      let modeOut = "auto";
+      if ((cfg.mode === "manual" || cfg.mode === "default") && wantManId) {
+        const found = ranked.find(x => x.id === wantManId);
+        if (found) {
+          chosenEntry = found;
+          modeOut = (defId && defId === found.id) ? "default" : "manual";
+        }
+      } else if (cfg.mode !== "force_auto" && defId) {
+        const foundDef = ranked.find(x => x.id === defId);
+        if (foundDef) {
+          chosenEntry = foundDef;
+          modeOut = "default";
+        }
+      }
+      return {
+        mode: modeOut,
+        studioComp: targetSc,
+        demand: dem,
+        ranked,
+        chosenTpl: chosenEntry,
+        chosen: chosenEntry ? chosenEntry.ev : null,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function pushHistory() {
+    state.historyStack.push({
+      activeBridgeComp: state.activeBridgeComp,
+      activeComp: state.activeComp,
+      concreteGrade: state.concreteGrade,
+      steelGrade: state.steelGrade,
+      cover: state.cover,
+      params: JSON.parse(JSON.stringify(state.params || {})),
+      layers: JSON.parse(JSON.stringify(state.layers || [])),
+      customSprayGroups: JSON.parse(JSON.stringify(state.customSprayGroups || [])),
+      customGroups3D: (state.customGroups3D || []).slice(),
+      activePattern: state.activePattern,
+      cutRatio: state.cutRatio,
+      stirrupZone: state.stirrupZone,
+      activeTemplateName: state.activeTemplateName,
+      activeTemplateId: state.activeTemplateId,
+    });
+    if (state.historyStack.length > 8) state.historyStack.shift();
+  }
+
+  function getActiveCompiledSprayGroups() {
+    const S = window.DL_REBAR_SPRAY;
+    if (!S) return (state.customSprayGroups || []).slice();
+    const baseGroups = S.compileLayersToSprayGroups(
+      state.activeComp,
+      state.params,
+      state.cover,
+      state.layers,
+      state.activePattern,
+      state.cutRatio,
+      state.stirrupZone
+    );
+    const extraGroups = (state.customSprayGroups || []).map((sg, i) =>
+      S.normalizeRawSprayGroup(sg, baseGroups.length + i, state.activeComp, state.params, state.cover)
+    );
+    return [...baseGroups, ...extraGroups];
+  }
+
+  function applyQuickPresetRecipe(presetKey) {
+    pushHistory();
+    const cid = state.activeComp;
+    const compDef = COMPONENTS[cid];
+    state.layers = compDef.defaultLayers().map((l, i) => normalizeLayerBlock(l, i, cid));
+    state.customSprayGroups = [];
+    state.customGroups3D = [];
+
+    if (presetKey === "economical") {
+      state.activePattern = "alternate_curtailed";
+      state.cutRatio = 0.22;
+      state.stirrupZone = "zoned_3";
+      if (state.layers[0]) state.layers[0].altDia = state.layers[0].dia >= 25 ? 20 : 12;
+      state.manualSaveName = `${compDef.short} Economical Alternate Cut-Off`;
+    } else if (presetKey === "seismic_v") {
+      state.concreteGrade = "M40";
+      state.steelGrade = "Fe500D";
+      state.stirrupZone = "zoned_3";
+      state.layers.forEach(ly => {
+        if (ly.role === "tie") {
+          ly.dia = Math.max(12, ly.dia);
+          ly.qty = 95;
+          ly.endPitchMm = 95;
+          ly.midPitchMm = 140;
+          ly.legs = (cid === "tbeam_3g" || cid === "pier_cap") ? 4 : 2;
+        }
+      });
+      if (cid === "pier_rect" || cid === "pier_circ") {
+        state.layers.push(normalizeLayerBlock({
+          mark: "DT1",
+          role: "diamond_tie",
+          desc: "Inner Seismic Diamond Confinement Tie (IRC:SP:114)",
+          shape: "51 (135° Tie)",
+          dia: 12,
+          mode: "spacing",
+          qty: 100,
+          endPitchMm: 100,
+          midPitchMm: 150,
+          color: "#10b981",
+        }, state.layers.length, cid));
+      }
+      state.manualSaveName = `${compDef.short} Seismic Zone V Ductile (IRC:SP:114)`;
+    } else if (presetKey === "cranked_45") {
+      state.activePattern = "cranked_45";
+      state.cutRatio = 0.20;
+      state.layers.forEach(ly => {
+        if (ly.role === "curtailed" || (ly.role === "main" && cid === "solid_slab")) {
+          ly.shape = "41 (45° Crank)";
+          ly.visible = true;
+        }
+      });
+      state.manualSaveName = `${compDef.short} SP:34 45° Cranked Hogging Cage`;
+    } else if (presetKey === "heavy_2layer") {
+      state.concreteGrade = "M40";
+      state.activePattern = "alternate_curtailed";
+      state.stirrupZone = "zoned_3";
+      if (state.layers[0]) state.layers[0].dia = Math.min(36, state.layers[0].dia + 4 <= 24 ? 25 : 32);
+      const extraRole = cid === "pier_circ" ? "inner_ring" : (cid === "tbeam_3g" || cid === "solid_slab" ? "top_bar" : "diamond_tie");
+      const validRoles = COMPONENT_ROLES[cid] || [];
+      const pickR = validRoles.find(r => r.role === extraRole) || validRoles[0];
+      state.layers.push(normalizeLayerBlock({
+        mark: `X${state.layers.length + 1}`,
+        role: pickR.role,
+        desc: pickR.label,
+        shape: pickR.shape,
+        dia: 20,
+        mode: pickR.mode,
+        qty: pickR.mode === "spacing" ? 125 : 6,
+        color: "#06b6d4",
+      }, state.layers.length, cid));
+      state.manualSaveName = `${compDef.short} Heavy High-Capacity Cage`;
+    }
+    state.showSprayPaths = true;
+    rerenderTabbody();
+    notify(`Applied "${state.manualSaveName}" (Bar Line + Array Path + Gap ready to tweak or save!).`);
+  }
+
+  function notify(msg) {
+    if (typeof toast === "function") toast(msg);
+    else if (typeof window.toast === "function") window.toast(msg);
+  }
+
+  function studioCompForBridgeComp(bridgeCompKey) {
+    const { P: pObj, res: r } = getBridgeCtx();
+    const bt = String((pObj && pObj.type) || "tbeam").toLowerCase();
+    if (bridgeCompKey === "deck_slab") {
+      return "solid_slab";
+    }
+    if (bridgeCompKey === "rcc_girder") {
+      if (bt === "slab") return "solid_slab";
+      if (bt === "psci") return "psci_girder";
+      if (bt === "box" || bt === "extra" || (bt === "cs" && pObj && pObj.csDeck !== "comp")) return "psc_box_1cell";
+      return "tbeam_3g";
+    }
+    if (bridgeCompKey === "cross_girder") return "cross_girder";
+    if (bridgeCompKey === "box_culvert") return "box_2cell";
+    if (bridgeCompKey === "pier_cap") return "pier_cap";
+    if (bridgeCompKey === "pier_stem") {
+      const ptype = (r && r.pier && r.pier.ptype) || (pObj && pObj.pier) || "circ";
+      if (bt === "cs" || bt === "extra" || bt === "susp") return "pier_rect";
+      return ptype === "wall" || ptype === "rect" || ptype === "hammer" ? "pier_rect" : "pier_circ";
+    }
+    if (bridgeCompKey === "foundation") {
+      const fKind = String((r && r.pier && r.pier.fnd && r.pier.fnd.kind) || (r && r.ab && r.ab.f && r.ab.f.kind) || (pObj && (pObj.foundPier || pObj.found)) || "pile").toLowerCase();
+      if (fKind.includes("well")) return "well_caisson";
+      if (fKind.includes("open") || fKind.includes("raft")) return "open_footing";
+      return "pile_cap";
+    }
+    if (bridgeCompKey === "abutment") return "abutment";
+    return "tbeam_3g";
+  }
+
+  // =========================================================================
+  // 3. SYNC BRIDGE GEOMETRY + EXISTING DEFAULT / CUSTOM TEMPLATE INTO 3D!
+  // =========================================================================
+  function loadBridgeComponentAndTemplate(bridgeCompKey, explicitStudioComp) {
+    const { P: pObj, res: r } = getBridgeCtx();
+    const S = r && r.S ? r.S : null;
+    const sk = r && r.sk ? r.sk : null;
+    const pier = r && r.pier ? r.pier : null;
+    const ab = r && r.ab ? r.ab : null;
+
+    state.activeBridgeComp = bridgeCompKey || state.activeBridgeComp || "deck_slab";
+    let cid = explicitStudioComp || studioCompForBridgeComp(state.activeBridgeComp);
+    if (!COMPONENTS[cid]) cid = "tbeam_3g";
+
+    const compDef = COMPONENTS[cid];
+    state.activeComp = cid;
+    state.cover = compDef.defaultCover;
+    state.params = {};
+    compDef.params.forEach(pm => { state.params[pm.key] = pm.val; });
+    state.layers = compDef.defaultLayers().map((ly, i) => normalizeLayerBlock(ly, i, cid));
+    state.customSprayGroups = [];
+    state.customGroups3D = [];
+
+    if (pObj) {
+      const fckVal = (cid === "tbeam_3g" || cid === "solid_slab") ? (pObj.fckG || pObj.fckD || 35) : (pObj.fckS || 35);
+      state.concreteGrade = "M" + clamp(Math.round(Number(fckVal) / 5) * 5, 30, 50);
+      state.steelGrade = String(pObj.rebarGrade || "Fe500D").includes("550") ? "Fe550D" : "Fe500D";
+
+      const W_mm = Math.round((pObj.W || 8.5) * 1000);
+      const span_m = (r && r.Lmax) || (pObj.total && r && r.nS ? pObj.total / r.nS : 18);
+      const L_mm = Math.round(span_m * 1000);
+
+      if (cid === "tbeam_3g") {
+        state.params.deckW = clamp(W_mm, 6500, 16000);
+        state.params.span = clamp(L_mm, 10000, 32000);
+        state.params.girderD = clamp(Math.round(((S && (S.Dsup || S.D)) || pObj.Dman || 1.6) * 1000), 1000, 2800);
+        state.params.webB = clamp(Math.round(((S && S.bw) || 0.40) * 1000), 300, 650);
+        state.params.slabT = clamp(Math.round(((pObj.midasDsOv || (S && S.ds) || 0.225)) * 1000), 200, 360);
+        state.params.nGirders = clamp(Math.round(pObj.midasNgOv || (S && S.nG) || 3), 2, 6);
+      } else if (cid === "solid_slab") {
+        state.params.slW = clamp(W_mm, 6500, 14000);
+        state.params.slL = clamp(L_mm, 4000, 16000);
+        const isDeckOnGirder = pObj.type !== "slab";
+        const dSl = isDeckOnGirder
+          ? ((pObj.midasDsOv || (S && S.ds) || 0.24) * 1000)
+          : (((S && S.D) || pObj.Dman || 0.75) * 1000);
+        state.params.slD = clamp(Math.round(dSl), 220, 1100);
+      } else if (cid === "box_2cell") {
+        if (sk && pObj.type === "boxb") {
+          state.params.cellW = clamp(Math.round((sk.Bc || 4.0) * 1000), 2000, 6000);
+          state.params.cellH = clamp(Math.round((sk.Hc || 3.5) * 1000), 2000, 5500);
+          state.params.wallT = clamp(Math.round((sk.tw || 0.45) * 1000), 300, 750);
+        }
+        state.params.barrel = clamp(W_mm, 7500, 20000);
+      } else if (cid === "pier_circ" && pier && pier.best) {
+        state.params.dia = clamp(Math.round((pier.best.d || 1.4) * 1000), 800, 3200);
+        state.params.hz = clamp(Math.round((pier.best.hcol || pier.H || 6.5) * 1000), 2500, 16000);
+      } else if (cid === "pier_rect" && pier && pier.best) {
+        state.params.bx = clamp(Math.round((pier.best.Lw || pier.best.b || 1.8) * 1000), 600, 4000);
+        state.params.by = clamp(Math.round((pier.best.d || 1.0) * 1000), 600, 3000);
+        state.params.hz = clamp(Math.round((pier.best.hcol || pier.H || 6.0) * 1000), 2500, 16000);
+      } else if (cid === "pier_cap") {
+        state.params.capL = clamp(W_mm - 500, 5000, 14000);
+        state.params.capW = clamp(Math.round(((pier && pier.best && pier.best.bc) || 2.1) * 1000), 1400, 3200);
+        state.params.capD = clamp(Math.round(((pier && pier.capD) || 1.6) * 1000), 1000, 2600);
+      } else if (cid === "pile_cap") {
+        const f = (pier && pier.fnd) || (ab && ab.f);
+        if (f && f.kind === "pile") {
+          state.params.pcX = clamp(Math.round((f.Lx || 5.4) * 1000), 3000, 11000);
+          state.params.pcY = clamp(Math.round((f.Ly || 5.4) * 1000), 3000, 11000);
+          state.params.pcD = clamp(Math.round((f.tc || 1.6) * 1000), 1000, 2600);
+          state.params.pileDia = clamp(Math.round((f.Dp || 1.2) * 1000), 800, 2000);
+        }
+      } else if (cid === "abutment" && ab) {
+        state.params.abL = clamp(W_mm, 6000, 14000);
+        state.params.abH = clamp(Math.round((ab.H || 5.0) * 1000), 2800, 9500);
+        state.params.abT = clamp(Math.round((ab.ts || 1.0) * 1000), 600, 1600);
+      } else if (cid === "psci_girder") {
+        state.params.deckW = clamp(W_mm, 6500, 16000);
+        state.params.span = clamp(L_mm, 18000, 42000);
+        state.params.girderD = clamp(Math.round(((S && (S.Dsup || S.D)) || pObj.Dman || 1.85) * 1000), 1300, 2800);
+        state.params.slabT = clamp(Math.round(((pObj.midasDsOv || (S && S.ds) || 0.24)) * 1000), 200, 350);
+        state.params.nGirders = clamp(Math.round(pObj.midasNgOv || (S && S.nG) || 4), 2, 6);
+      } else if (cid === "psc_box_1cell") {
+        state.params.deckW = clamp(W_mm, 7500, 16500);
+        state.params.span = clamp(L_mm, 22000, 65000);
+        state.params.boxD = clamp(Math.round(((S && (S.Dsup || S.D)) || pObj.Dman || 2.1) * 1000), 1500, 4200);
+        state.params.botW = clamp(Math.round(W_mm * 0.50), 3400, 9000);
+      } else if (cid === "cross_girder") {
+        state.params.cgL = clamp(W_mm - 1800, 3000, 12000);
+        state.params.cgD = clamp(Math.round((((S && (S.Dsup || S.D)) || pObj.Dman || 1.6) - ((S && S.ds) || 0.24)) * 1000), 700, 2200);
+      } else if (cid === "open_footing") {
+        const f = (pier && pier.fnd) || (ab && ab.f);
+        if (f) {
+          state.params.ftX = clamp(Math.round((f.B || f.Lx || 4.8) * 1000), 2800, 9000);
+          state.params.ftY = clamp(Math.round((f.L || f.Ly || W_mm / 1000) * 1000), 4000, 14000);
+          state.params.ftD = clamp(Math.round((f.t || f.tc || 1.2) * 1000), 700, 2200);
+        }
+      } else if (cid === "well_caisson") {
+        const f = (pier && pier.fnd) || (ab && ab.f);
+        if (f) {
+          state.params.wellDia = clamp(Math.round((f.D || f.Dw || 7.0) * 1000), 4500, 12000);
+          state.params.wellH = clamp(Math.round((f.H || f.Df || 14.0) * 1000), 6000, 26000);
+        }
+      }
+    }
+
+    // Map the active Default, Built-In (53 Arrangements), or Custom Template from DL_REBAR onto the 3D layers!
+    if (window.DL_REBAR) {
+      try {
+        const rep = (typeof window.DL_REBAR.resolveForBridge === "function" && r && pObj)
+          ? window.DL_REBAR.resolveForBridge(r, pObj)
+          : null;
+        const compRep = getComponentReport(state.activeBridgeComp, rep, r, pObj, cid);
+        if (compRep && compRep.chosenTpl && compRep.chosen) {
+          applyResolvedTemplateToLayers(compRep.chosenTpl, compRep.chosen);
+        }
+        // Preserve any unsaved live Studio edits stored on this component so returning from Main 3D / switching tabs never resets 3D or 2D!
+        const cfgEntry = pObj && pObj.rebarTplCfg && pObj.rebarTplCfg[state.activeBridgeComp];
+        const lss = cfgEntry && cfgEntry.liveStudioState;
+        if (lss && lss.activeComp === state.activeComp && Array.isArray(lss.layers)) {
+          state.cover = Number(lss.cover || state.cover);
+          if (lss.activePattern) state.activePattern = lss.activePattern;
+          if (lss.cutRatio != null) state.cutRatio = Number(lss.cutRatio);
+          if (lss.stirrupZone) state.stirrupZone = lss.stirrupZone;
+          state.layers = lss.layers.map((ly, i) => normalizeLayerBlock(ly, i, state.activeComp));
+          state.customSprayGroups = Array.isArray(lss.customSprayGroups)
+            ? JSON.parse(JSON.stringify(lss.customSprayGroups))
+            : [];
+        }
+      } catch (_) {}
+    }
+
+    if (threeCtx) {
+      threeCtx.autoFrame = true;
+    }
+  }
+
+  function applyResolvedTemplateToLayers(tpl, ev) {
+    if (!tpl) return;
+    state.activeTemplateId = tpl.id || "";
+    state.activeTemplateName = tpl.name || "";
+    state.activeTemplateCodeRef = tpl.codeRef || "";
+    state.activePattern = tpl.pattern || "alternate_curtailed";
+    state.cutRatio = Number(ev && ev.cutRatio != null ? ev.cutRatio : (tpl.cutMin || 0.20));
+    state.curtailShare = Number(tpl.curtailShare != null ? tpl.curtailShare : 0.45);
+    state.stirrupZone = tpl.stirrupZone || "uniform";
+
+    // If this is a saved Custom / v2 / v3 Spray-Group Template, restore reinforcement blocks & sprayGroups while keeping live bridge dimensions intact!
+    if (tpl.studioState && (!tpl.studioComp || tpl.studioComp === state.activeComp)) {
+      const st = tpl.studioState;
+      if (st.concreteGrade) state.concreteGrade = st.concreteGrade;
+      if (st.steelGrade) state.steelGrade = st.steelGrade;
+      if (st.cover) state.cover = Number(st.cover);
+      if (st.activePattern) state.activePattern = st.activePattern;
+      if (st.cutRatio != null) state.cutRatio = Number(st.cutRatio);
+      if (st.stirrupZone) state.stirrupZone = st.stirrupZone;
+      const savedCustomSpray = Array.isArray(tpl.customSprayGroups)
+        ? tpl.customSprayGroups
+        : (Array.isArray(st.customSprayGroups) ? st.customSprayGroups : []);
+      if (Array.isArray(st.layers)) {
+        state.layers = st.layers.map((ly, i) => normalizeLayerBlock(ly, i, state.activeComp));
+        state.customSprayGroups = JSON.parse(JSON.stringify(savedCustomSpray));
+      } else if (Array.isArray(tpl.sprayGroups) && tpl.sprayGroups.length) {
+        state.layers = [];
+        state.customSprayGroups = JSON.parse(JSON.stringify(tpl.sprayGroups));
+      } else {
+        state.customSprayGroups = JSON.parse(JSON.stringify(savedCustomSpray));
+      }
+      state.customGroups3D = (tpl.specVersion >= 2 || st.specVersion >= 2 || state.customSprayGroups.length > 0)
+        ? []
+        : (Array.isArray(tpl.customGroups3D) ? JSON.parse(JSON.stringify(tpl.customGroups3D)) : []);
+      return;
+    }
+
+    state.customSprayGroups = [];
+    state.customGroups3D = [];
+    const compDef = COMPONENTS[state.activeComp];
+    if (compDef && typeof compDef.defaultLayers === "function") {
+      state.layers = compDef.defaultLayers().map((ly, i) => normalizeLayerBlock(ly, i, state.activeComp));
+    }
+    const pat = state.activePattern;
+
+    // Built-in presets ONLY adjust detailing pattern (cranked vs curtailed vs straight + stirrup zoning)
+    // and NEVER stomp/downgrade the K-56 IRC:112 / IRC:78 / MoRTH researched default bar sizes, counts, or spacings!
+    if (state.activeComp === "solid_slab" && state.layers[0]) {
+      state.layers[0].shape = pat === "cranked_45" ? "41 (45° Crank)" : (tpl.hookType === "straight_ld" ? "00 (Straight)" : "21 (U-Bar)");
+    } else if (state.activeComp === "tbeam_3g") {
+      const lCurt = state.layers.find(l => l.role === "curtailed");
+      if (lCurt) {
+        lCurt.visible = true;
+        lCurt.shape = pat === "cranked_45" ? "41 (45° Crank)" : "00 (Straight)";
+      }
+    }
+  }
+
+  function ensureInitializedFromBridge() {
+    if (state.initializedFromBridge) return;
+    const { P: pObj } = getBridgeCtx();
+    if (pObj && window.DL_REBAR && typeof window.DL_REBAR.activeComponentsForBridge === "function") {
+      const act = window.DL_REBAR.activeComponentsForBridge(pObj.type || "tbeam");
+      const firstComp = act.includes("rcc_girder") ? "rcc_girder" : (act[0] || "deck_slab");
+      loadBridgeComponentAndTemplate(firstComp);
+      state.initializedFromBridge = true;
+    } else {
+      loadBridgeComponentAndTemplate("rcc_girder", "tbeam_3g");
+      state.initializedFromBridge = true;
+    }
+  }
+
+  // =========================================================================
+  // 4. DETERMINISTIC BBS + VECTOR SHAPE SVG + IRC:112 CALCULATOR
+  // =========================================================================
+  function shapeMiniSvg(shapeCode) {
+    const sc = String(shapeCode || "00").toUpperCase();
+    let d = "M 6,14 L 58,14";
+    let col = "#2563eb";
+    if (sc.startsWith("PT") || sc.includes("PARABOL")) { d = "M 5,6 Q 32,27 59,6"; col = "#d946ef"; }
+    else if (sc.startsWith("11")) d = "M 10,5 L 10,21 Q 10,23 12,23 L 56,23";
+    else if (sc.startsWith("21")) d = "M 8,6 L 8,21 Q 8,23 10,23 L 54,23 Q 56,23 56,21 L 56,6";
+    else if (sc.startsWith("41")) d = "M 5,11 L 5,6 L 17,6 L 25,22 L 39,22 L 47,6 L 59,6 L 59,11";
+    else if (sc.startsWith("51")) d = "M 42,13 L 47,6 L 17,6 L 17,22 L 47,22 L 47,8 L 40,15";
+    else if (sc.startsWith("31")) d = "M 14,19 L 8,14 L 56,14 L 50,9";
+    else if (sc.startsWith("77")) d = "M 6,14 C 11,4 16,24 21,14 C 26,4 31,24 36,14 C 41,4 46,24 51,14 L 58,9";
+    return `<svg viewBox="0 0 64 28" width="64" height="26" style="display:block"><path d="${d}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+
+  function computeEngineeringModel() {
+    const cid = state.activeComp;
+    const p = state.params;
+    const cov = Number(state.cover) || 50;
+    let concVol = 6.0, spanOrH = 6000, widthMm = 1200, depthMm = 1200;
+
+    if (cid === "tbeam_3g") {
+      const nG = p.nGirders || 3;
+      const webH = Math.max(400, p.girderD - p.slabT);
+      concVol = ((p.deckW * p.slabT + nG * p.webB * webH) * p.span) / 1e9;
+      spanOrH = p.span; widthMm = p.deckW; depthMm = p.girderD;
+    } else if (cid === "psci_girder") {
+      const nG = p.nGirders || 4;
+      const deckW = p.deckW || 8500, slabT = p.slabT || 240, girderD = p.girderD || 1850;
+      const webB = p.webB || 260, bulbW = p.bulbW || p.botBulbW || 680;
+      const webH = Math.max(500, girderD - slabT);
+      const areaAll = deckW * slabT + nG * (webB * webH + 0.5 * (bulbW - webB) * 320);
+      concVol = (areaAll * (p.span || 28000)) / 1e9;
+      spanOrH = p.span || 28000; widthMm = deckW; depthMm = girderD;
+    } else if (cid === "psc_box_1cell") {
+      const deckW = p.deckW || 10500, botW = p.botW || 5200, boxD = p.boxD || 2100;
+      const tTop = p.topT || p.topSlabT || 260, tBot = p.botT || p.botSlabT || 260, tWeb = p.webT || 420;
+      const areaBox = deckW * tTop + botW * tBot + 2 * tWeb * Math.max(400, boxD - tTop - tBot);
+      concVol = (areaBox * (p.span || 35000)) / 1e9;
+      spanOrH = p.span || 35000; widthMm = deckW; depthMm = boxD;
+    } else if (cid === "cross_girder") {
+      const cgL = p.cgL || 6200, cgW = p.cgW || p.cgB || 350, cgD = p.cgD || 1350;
+      concVol = (cgL * cgW * cgD) / 1e9;
+      spanOrH = cgL; widthMm = cgW; depthMm = cgD;
+    } else if (cid === "pier_rect") {
+      concVol = (p.bx * p.by * p.hz) / 1e9;
+      spanOrH = p.hz; widthMm = p.bx; depthMm = p.by;
+    } else if (cid === "pier_circ") {
+      concVol = (PI * Math.pow(p.dia / 2, 2) * p.hz) / 1e9;
+      spanOrH = p.hz; widthMm = p.dia; depthMm = p.dia;
+    } else if (cid === "box_2cell") {
+      const tw = 2 * p.cellW + 3 * p.wallT, th = p.cellH + 2 * p.wallT;
+      concVol = ((tw * th - 2 * p.cellW * p.cellH) * p.barrel) / 1e9;
+      spanOrH = p.barrel; widthMm = tw; depthMm = th;
+    } else if (cid === "pier_cap") {
+      concVol = (p.capL * p.capW * p.capD * 0.82) / 1e9;
+      spanOrH = p.capL; widthMm = p.capW; depthMm = p.capD;
+    } else if (cid === "pile_cap") {
+      const pLen = p.pileLen || 12000;
+      concVol = (p.pcX * p.pcY * p.pcD + 4 * PI * Math.pow((p.pileDia || 1200) / 2, 2) * pLen) / 1e9;
+      spanOrH = p.pcX; widthMm = p.pcY; depthMm = p.pcD;
+    } else if (cid === "open_footing") {
+      concVol = ((p.ftX || 4800) * (p.ftY || 8200) * (p.ftD || 1200)) / 1e9;
+      spanOrH = p.ftX || 4800; widthMm = p.ftY || 8200; depthMm = p.ftD || 1200;
+    } else if (cid === "well_caisson") {
+      const Ro = (p.wellDia || 7000) / 2, stT = p.steinT || p.steiningT || 1100;
+      const Ri = Math.max(600, Ro - stT);
+      const vStein = PI * (Ro * Ro - Ri * Ri) * (p.wellH || 14000);
+      const vCap = PI * Ro * Ro * (p.capD || 1800);
+      concVol = (vStein + vCap) / 1e9;
+      spanOrH = p.wellH || 14000; widthMm = p.wellDia || 7000; depthMm = stT;
+    } else if (cid === "abutment") {
+      concVol = ((p.abL * p.abH * p.abT) + (p.abL * 900 * (p.abT + 570)) + (p.abL * 1800 * 350)) / 1e9;
+      spanOrH = p.abH; widthMm = p.abL; depthMm = p.abT;
+    } else {
+      concVol = ((p.slW * p.slD + 2 * 0.72 * 450 * 950) * p.slL) / 1e9;
+      spanOrH = p.slL; widthMm = p.slW; depthMm = p.slD;
+    }
+
+    const bbsRows = [];
+    let totalSteelKg = 0;
+    let hysdSteelKg = 0;
+    let ptStrandKg = 0;
+    const nG = p.nGirders || 3;
+    const useSprayEngineForLayers = !!window.DL_REBAR_SPRAY;
+
+    if (useSprayEngineForLayers) {
+      const compiledBase = window.DL_REBAR_SPRAY.compileLayersToSprayGroups(cid, p, cov, state.layers, state.activePattern, state.cutRatio, state.stirrupZone);
+      const spBase = window.DL_REBAR_SPRAY.evaluateSprayGroups3D(cid, p, cov, compiledBase, 44);
+      (spBase.groups_eval || []).forEach((ge, sIdx) => {
+        const lIdx = state.layers.findIndex(l => l.mark === ge.mark);
+        totalSteelKg += ge.total_wt_kg;
+        if (ge.steel_class === "PRESTRESSED_HTS" || ge.role === "pt_tendon") ptStrandKg += ge.total_wt_kg;
+        else hysdSteelKg += ge.total_wt_kg;
+        const isPt = ge.steel_class === "PRESTRESSED_HTS" || ge.role === "pt_tendon";
+        bbsRows.push({
+          layerIdx: lIdx >= 0 ? lIdx : sIdx,
+          color: ge.color,
+          mark: ge.mark,
+          role: ge.role,
+          steelClass: ge.steel_class || (isPt ? "PRESTRESSED_HTS" : "UNTENSIONED_HYSD"),
+          zoneTag: ge.zone_tag || (isPt ? "PRESTRESSED HTS" : ""),
+          ptSpecLabel: ge.pt_spec_label || "",
+          desc: ge.desc,
+          shape: ge.shape,
+          diaLabel: isPt && ge.pt_spec_label ? ge.pt_spec_label : (ge.alt_dia_mm > 0 ? `T${ge.dia_mm}/T${ge.alt_dia_mm}` : `T${ge.dia_mm}`),
+          count: ge.sprayed_count,
+          spacingLabel: ge.gap_label,
+          cutM: ge.cut_length_m,
+          uwt: ge.unit_wt_kg_m,
+          wt: ge.total_wt_kg,
+        });
+      });
+    } else state.layers.forEach((layer, idx) => {
+      if (!layer.visible) return;
+      const effDia = layer.altDia > 0 ? (layer.dia + layer.altDia) / 2 : layer.dia;
+      let count = 1, cutMm = spanOrH - 2 * cov;
+
+      if (layer.mode === "count") {
+        count = cid === "tbeam_3g" && (layer.role === "main" || layer.role === "curtailed" || layer.role === "top_bar" || layer.role === "skin")
+          ? layer.qty * nG
+          : (cid === "pile_cap" && layer.role === "skin" ? layer.qty * 4 : layer.qty);
+      } else {
+        const effSp = (layer.role === "tie" || layer.role === "diamond_tie") && state.stirrupZone === "zoned_3" && layer.endPitchMm && layer.midPitchMm
+          ? 0.44 * Number(layer.endPitchMm) + 0.56 * Number(layer.midPitchMm)
+          : (Number(layer.qty) || 150);
+        const sp = Math.max(60, effSp);
+        const legLoopMult = (layer.role === "tie" && (cid === "tbeam_3g" || cid === "pier_cap")) ? Math.max(1, Math.floor((Number(layer.legs) || 2) / 2)) : 1;
+        if (layer.role === "tie" || layer.role === "link" || layer.role === "diamond_tie") {
+          if (cid === "pier_circ" && layer.role === "tie" && String(layer.shape || "").startsWith("77")) count = 1;
+          else if (cid === "pile_cap" && layer.role === "tie") count = 4;
+          else {
+            const mult = cid === "tbeam_3g" ? nG * legLoopMult : (cid === "box_2cell" ? 6 : (layer.role === "link" || cid === "pier_cap" ? 2 * legLoopMult : 1));
+            count = (Math.floor((spanOrH - 2 * cov) / sp) + 1) * mult;
+          }
+        } else if (layer.role === "deck_tr" || layer.role === "top_bar") {
+          count = (Math.floor((spanOrH - 2 * cov) / sp) + 1) * (cid === "pile_cap" ? 1 : 2);
+        } else if (layer.role === "haunch") {
+          count = (Math.floor(((cid === "abutment" ? widthMm : spanOrH) - 2 * cov) / sp) + 1) * (cid === "box_2cell" ? 8 : 2);
+        } else {
+          count = (Math.floor((widthMm - 2 * cov) / sp) + 1) * (cid === "box_2cell" ? 4 : 1);
+        }
+      }
+
+      if (layer.role === "main" || layer.role === "inner_ring" || layer.role === "top_bar") {
+        const baseSpan = (cid === "box_2cell" ? widthMm : spanOrH) - 2 * cov;
+        const patFactor = state.activePattern === "staggered_height_cutoff" && layer.role === "main" ? (1 - 0.16) : (state.activePattern === "alternate_curtailed" && cid === "solid_slab" ? (1 - 0.14) : 1.0);
+        cutMm = baseSpan * patFactor + (layer.shape.includes("21") ? 650 : (layer.shape.includes("41") ? 580 : 350));
+      } else if (layer.role === "curtailed") {
+        cutMm = cid === "abutment" ? (spanOrH + 1450) : (cid === "pile_cap" ? (widthMm + 800) : spanOrH * clamp(1 - 2 * state.cutRatio + 0.12, 0.50, 0.92));
+      } else if (layer.role === "tie" || layer.role === "diamond_tie") {
+        if (cid === "pier_circ" && layer.role === "tie" && String(layer.shape || "").startsWith("77")) {
+          const effP = state.stirrupZone === "zoned_3" && layer.endPitchMm && layer.midPitchMm ? (0.44 * layer.endPitchMm + 0.56 * layer.midPitchMm) : layer.qty;
+          const turns = (spanOrH - 2 * cov) / Math.max(70, effP) + 3;
+          cutMm = turns * PI * (p.dia - 2 * cov) + 24 * layer.dia;
+        } else if (cid === "pier_circ" && layer.role === "diamond_tie") {
+          cutMm = 2.83 * (p.dia - 2 * cov) + 20 * layer.dia;
+        } else if (cid === "pile_cap") {
+          const turns = 12000 / Math.max(90, layer.qty) + 3;
+          cutMm = turns * PI * ((p.pileDia || 1200) - 150) + 24 * layer.dia;
+        } else if (cid === "tbeam_3g") {
+          cutMm = 2 * ((p.webB - 2 * cov) + (p.girderD - 2 * cov)) + 20 * layer.dia;
+        } else if (cid === "box_2cell") {
+          cutMm = (p.cellH + 2 * p.wallT - 2 * cov) + 600;
+        } else if (layer.role === "diamond_tie") {
+          cutMm = 2 * Math.hypot(widthMm - 2 * cov, depthMm - 2 * cov) + 20 * layer.dia;
+        } else {
+          cutMm = 2 * ((widthMm - 2 * cov) + (depthMm - 2 * cov)) + 20 * layer.dia;
+        }
+      } else if (layer.role === "link") {
+        cutMm = cid === "abutment" ? 2900 : (cid === "pile_cap" ? 2 * (spanOrH + widthMm - 4 * cov) : (Math.min(widthMm, depthMm) - 2 * cov) + 20 * layer.dia);
+      } else if (layer.role === "skin" && cid === "pile_cap") {
+        cutMm = 12000 + p.pcD + 260;
+      } else if (layer.role === "deck_tr") {
+        cutMm = widthMm - 2 * cov + 260;
+      } else if (layer.role === "haunch") {
+        cutMm = cid === "box_2cell" ? 1150 : (cid === "pier_cap" ? 1450 : 3250);
+      }
+
+      const cutM = roundUp25(cutMm);
+      const uwt = unitWt(effDia);
+      const wt = count * cutM * uwt;
+      totalSteelKg += wt;
+      bbsRows.push({
+        layerIdx: idx,
+        color: layer.color,
+        mark: layer.mark,
+        desc: layer.desc + (layer.altDia > 0 ? ` (T${layer.dia}+T${layer.altDia} Alt)` : ""),
+        shape: layer.shape,
+        diaLabel: layer.altDia > 0 ? `T${layer.dia}/T${layer.altDia}` : `T${layer.dia}`,
+        count,
+        spacingLabel: layer.mode === "spacing" ? `${layer.qty} c/c` : "Fixed",
+        cutM,
+        uwt,
+        wt,
+      });
+    });
+
+    // Evaluate any explicit `Bar Line + Array Path + Gap` groups (`state.customSprayGroups`) against LIVE dimensions!
+    if (window.DL_REBAR_SPRAY && Array.isArray(state.customSprayGroups) && state.customSprayGroups.length) {
+      const spEv = window.DL_REBAR_SPRAY.evaluateSprayGroups3D(cid, p, cov, state.customSprayGroups, 260);
+      (spEv.groups_eval || []).forEach((ge, sIdx) => {
+        totalSteelKg += ge.total_wt_kg;
+        const isPt = ge.steel_class === "PRESTRESSED_HTS" || ge.role === "pt_tendon";
+        if (isPt) ptStrandKg += ge.total_wt_kg;
+        else hysdSteelKg += ge.total_wt_kg;
+        bbsRows.push({
+          layerIdx: -100 - sIdx,
+          sprayIdx: sIdx,
+          color: ge.color,
+          mark: ge.mark,
+          role: ge.role,
+          steelClass: ge.steel_class || (isPt ? "PRESTRESSED_HTS" : "UNTENSIONED_HYSD"),
+          zoneTag: ge.zone_tag || (isPt ? "PRESTRESSED HTS" : ""),
+          ptSpecLabel: ge.pt_spec_label || "",
+          desc: ge.desc,
+          shape: ge.shape,
+          diaLabel: isPt && ge.pt_spec_label ? ge.pt_spec_label : (ge.alt_dia_mm > 0 ? `T${ge.dia_mm}/T${ge.alt_dia_mm}` : `T${ge.dia_mm}`),
+          count: ge.sprayed_count,
+          spacingLabel: ge.gap_label,
+          cutM: ge.cut_length_m,
+          uwt: ge.unit_wt_kg_m,
+          wt: ge.total_wt_kg,
+        });
+      });
+    }
+
+    (state.customGroups3D || []).forEach(cg => {
+      const wt = Number(cg.total_wt_kg || 0);
+      totalSteelKg += wt;
+      hysdSteelKg += wt;
+      bbsRows.push({
+        layerIdx: -1,
+        color: cg.color || "#06b6d4",
+        mark: cg.mark || "AI1",
+        desc: cg.desc || "Custom AI Bar Group",
+        shape: cg.shape || "51 (135° Tie)",
+        diaLabel: `T${cg.dia_mm || 12}`,
+        count: cg.count || 1,
+        spacingLabel: cg.spacing_mm ? `${cg.spacing_mm} c/c` : "Custom",
+        cutM: Number(cg.cut_length_m || 1.0),
+        uwt: Number(cg.unit_wt_kg_m || 0.888),
+        wt,
+      });
+    });
+
+    const compiledSpray = getActiveCompiledSprayGroups();
+    const ratioKgM3 = concVol > 0 ? totalSteelKg / concVol : 0;
+    const minCoverReq = (cid === "box_2cell" || cid === "pile_cap" || cid === "open_footing" || cid === "well_caisson" || cid === "abutment") ? 75 : (cid === "tbeam_3g" || cid === "solid_slab" || cid === "psci_girder" || cid === "psc_box_1cell" || cid === "cross_girder" ? 45 : 50);
+    const ircOk = cov >= minCoverReq && ratioKgM3 >= 35 && ratioKgM3 <= 365;
+    return { concVol, totalSteelKg, hysdSteelKg, ptStrandKg, ratioKgM3, minCoverReq, ircOk, bbsRows, compiledSpray };
+  }
+
+  // =========================================================================
+  // 5. PURE VECTOR `THREE.LineSegments` 3D CAGE VIEWER (ZERO SOLID TUBES!)
+  // =========================================================================
+  let threeCtx = null;
+
+  function makeMandrelClosedLoopXZ(x0, z0, x1, z1, y, dM) {
+    const R = Math.min(Math.max(2 * dM, 0.024), 0.20 * Math.min(Math.abs(x1 - x0), Math.abs(z1 - z0)));
+    const hk = Math.min(0.32 * Math.min(Math.abs(x1 - x0), Math.abs(z1 - z0)), Math.max(10 * dM, 0.075)) * 0.7071;
+    const xc = x1 - R, zc = z1 - R;
+    return [
+      [xc + R * 0.7071 - hk, y - 0.5 * dM, zc + R * 0.7071 - hk],
+      [xc + R * 0.7071, y - 0.2 * dM, zc + R * 0.7071],
+      [xc, y, z1], [x0 + R, y, z1], [x0, y, z1 - R],
+      [x0, y, z0 + R], [x0 + R, y, z0], [x1 - R, y, z0],
+      [x1, y, z0 + R], [x1, y + 0.2 * dM, zc],
+      [xc - R * 0.7071, y + 0.5 * dM, zc + R * 0.7071],
+      [xc - R * 0.7071 - hk, y + 0.5 * dM, zc + R * 0.7071 - hk],
+    ];
+  }
+
+  function makeMandrelClosedStirrupXY(x0, y0, x1, y1, z, dM) {
+    const R = Math.min(Math.max(2 * dM, 0.024), 0.20 * Math.min(Math.abs(x1 - x0), Math.abs(y1 - y0)));
+    const hk = Math.min(0.32 * Math.min(Math.abs(x1 - x0), Math.abs(y1 - y0)), Math.max(10 * dM, 0.075)) * 0.7071;
+    const xc = x1 - R, yc = y1 - R;
+    return [
+      [xc + R * 0.7071 - hk, yc + R * 0.7071 - hk, z - 0.5 * dM],
+      [xc + R * 0.7071, yc + R * 0.7071, z - 0.2 * dM],
+      [xc, y1, z], [x0 + R, y1, z], [x0, y1 - R, z],
+      [x0, y0 + R, z], [x0 + R, y0, z], [x1 - R, y0, z],
+      [x1, y0 + R, z], [x1, yc, z + 0.2 * dM],
+      [xc - R * 0.7071, yc + R * 0.7071, z + 0.5 * dM],
+      [xc - R * 0.7071 - hk, yc + R * 0.7071 - hk, z + 0.5 * dM],
+    ];
+  }
+
+  function makeSpiral3D(cx, cz, radius, y0, y1, pitchM, dM, zoned) {
+    const hk = Math.min(radius * 0.45, Math.max(10 * dM, 0.075));
+    const pts = [
+      [cx + radius - hk * 0.82, y0, cz - hk * 0.48],
+      [cx + radius - hk * 0.22, y0, cz - hk * 0.18],
+    ];
+    const seg = 20;
+    for (let k = 0; k <= seg; k++) {
+      const a = (2 * PI * k) / seg;
+      pts.push([cx + radius * Math.cos(a), y0, cz + radius * Math.sin(a)]);
+    }
+    let yCur = y0;
+    let angle = 0;
+    const hTot = Math.max(0.2, y1 - y0);
+    while (yCur < y1 - 1e-4) {
+      const inHinge = zoned && ((yCur - y0) < 0.22 * hTot || (y1 - yCur) < 0.22 * hTot);
+      const dyStep = (inHinge ? pitchM * 0.65 : pitchM * 1.15) / seg;
+      yCur = Math.min(y1, yCur + Math.max(0.004, dyStep));
+      angle += (2 * PI) / seg;
+      pts.push([cx + radius * Math.cos(angle), yCur, cz + radius * Math.sin(angle)]);
+      if (pts.length > 900) break;
+    }
+    for (let k = 1; k <= seg; k++) {
+      const a = angle + (2 * PI * k) / seg;
+      pts.push([cx + radius * Math.cos(a), y1, cz + radius * Math.sin(a)]);
+    }
+    pts.push([cx + (radius - hk * 0.80) * Math.cos(angle + 0.35), y1, cz + (radius - hk * 0.80) * Math.sin(angle + 0.35)]);
+    return pts;
+  }
+
+  function zonedPositions(zStart, zEnd, supStep, midStep, isZoned) {
+    const span = zEnd - zStart;
+    if (span <= 1e-4) return [0.5 * (zStart + zEnd)];
+    const eg = Math.max(0.05, Number(supStep) || 0.15);
+    const mg = Math.max(0.05, Number(isZoned ? midStep : supStep) || eg);
+    if (!isZoned || Math.abs(eg - mg) < 0.004) {
+      const n = Math.max(1, Math.min(240, Math.ceil(span / eg - 1e-6)));
+      return Array.from({ length: n + 1 }, (_, i) => zStart + (i * span) / n);
+    }
+    const zLen = Math.max(eg, 0.24 * span);
+    if (2 * zLen >= span - mg) {
+      const n = Math.max(1, Math.min(240, Math.ceil(span / eg - 1e-6)));
+      return Array.from({ length: n + 1 }, (_, i) => zStart + (i * span) / n);
+    }
+    const nEnd = Math.max(1, Math.ceil(zLen / eg - 1e-6));
+    const midLen = span - 2 * zLen;
+    const nMid = Math.max(1, Math.ceil(midLen / mg - 1e-6));
+    const out = [];
+    for (let i = 0; i < nEnd; i++) out.push(zStart + (i * zLen) / nEnd);
+    for (let i = 0; i < nMid; i++) out.push(zStart + zLen + (i * midLen) / nMid);
+    for (let i = 0; i <= nEnd; i++) out.push(zEnd - zLen + (i * zLen) / nEnd);
+    return out;
+  }
+
+  function addPolylineBatch(rootGroup, polylinesByColor) {
+    const THREE = window.THREE;
+    Object.keys(polylinesByColor).forEach(col => {
+      const polys = polylinesByColor[col];
+      if (!polys || !polys.length) return;
+      const pos = [];
+      for (let p = 0; p < polys.length; p++) {
+        const pts = polys[p];
+        for (let i = 0; i < pts.length - 1; i++) {
+          pos.push(pts[i][0], pts[i][1], pts[i][2], pts[i + 1][0], pts[i + 1][1], pts[i + 1][2]);
+        }
+      }
+      if (!pos.length) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      const mat = new THREE.LineBasicMaterial({ color: new THREE.Color(col), linewidth: 1.6 });
+      const segs = new THREE.LineSegments(geo, mat);
+      segs.userData = { kind: "rebar", color: col };
+      rootGroup.add(segs);
+    });
+  }
+
+  function addConcBox(rootGroup, w, h, d, x, y, z, concMat) {
+    const THREE = window.THREE;
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const mesh = new THREE.Mesh(geo, concMat);
+    mesh.position.set(x, y, z);
+    mesh.userData = { kind: "concrete" };
+    rootGroup.add(mesh);
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geo),
+      new THREE.LineBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.55 })
+    );
+    edges.position.set(x, y, z);
+    edges.userData = { kind: "conc_edge" };
+    rootGroup.add(edges);
+  }
+
+  function ensureThreeMounted(hostEl) {
+    const THREE = window.THREE;
+    if (!THREE || !hostEl) return;
+    if (threeCtx && threeCtx.renderer) {
+      if (threeCtx.renderer.domElement.parentElement !== hostEl) {
+        hostEl.innerHTML = "";
+        hostEl.appendChild(threeCtx.renderer.domElement);
+      }
+      resizeThree();
+      requestAnimationFrame(resizeThree);
+      setTimeout(resizeThree, 40);
+      return;
+    }
+    const w = Math.max(420, hostEl.clientWidth || 760);
+    const h = Math.max(420, hostEl.clientHeight || 540);
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0f172a);
+
+    const camera = new THREE.PerspectiveCamera(38, w / h, 0.05, 280);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h);
+    renderer.domElement.style.width = "100%";
+    renderer.domElement.style.height = "100%";
+    renderer.domElement.style.display = "block";
+    hostEl.innerHTML = "";
+    hostEl.appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x94a3b8, 1.0));
+    const dir = new THREE.DirectionalLight(0xffffff, 0.8);
+    dir.position.set(14, 20, 16);
+    scene.add(dir);
+
+    const grid = new THREE.GridHelper(30, 30, 0x334155, 0x1e293b);
+    scene.add(grid);
+    const rootGroup = new THREE.Group();
+    scene.add(rootGroup);
+
+    threeCtx = {
+      scene, camera, renderer, rootGroup, grid,
+      theta: 0.72, phi: 1.08, radius: 11.2, autoFrame: true,
+      needsRender: true,
+      target: new THREE.Vector3(0, 1.5, 0),
+      dragging: false, panning: false, last: { x: 0, y: 0 },
+    };
+
+    const dom = renderer.domElement;
+    dom.addEventListener("pointerdown", e => {
+      threeCtx.dragging = true;
+      threeCtx.panning = e.button === 2 || e.shiftKey;
+      threeCtx.last = { x: e.clientX, y: e.clientY };
+      try { dom.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    dom.addEventListener("pointermove", e => {
+      if (!threeCtx.dragging) return;
+      const dx = e.clientX - threeCtx.last.x;
+      const dy = e.clientY - threeCtx.last.y;
+      threeCtx.last = { x: e.clientX, y: e.clientY };
+      if (threeCtx.panning) {
+        threeCtx.target.y += dy * 0.014;
+        threeCtx.target.x -= dx * 0.014 * Math.cos(threeCtx.theta);
+        threeCtx.target.z += dx * 0.014 * Math.sin(threeCtx.theta);
+      } else {
+        threeCtx.theta -= dx * 0.008;
+        threeCtx.phi = clamp(threeCtx.phi - dy * 0.008, 0.12, PI - 0.12);
+      }
+      updateThreeCamera();
+    });
+    dom.addEventListener("pointerup", () => { threeCtx.dragging = false; });
+    dom.addEventListener("pointercancel", () => { threeCtx.dragging = false; });
+    dom.addEventListener("contextmenu", e => e.preventDefault());
+    dom.addEventListener("wheel", e => {
+      e.preventDefault();
+      threeCtx.radius = clamp(threeCtx.radius * (1 + e.deltaY * 0.001), 1.8, 60);
+      updateThreeCamera();
+    }, { passive: false });
+
+    window.addEventListener("resize", () => requestAnimationFrame(resizeThree));
+    (function loop() {
+      requestAnimationFrame(loop);
+      if (
+        threeCtx &&
+        threeCtx.needsRender &&
+        threeCtx.renderer &&
+        document.body.classList.contains("dl-fullwidth-studio") &&
+        document.body.contains(threeCtx.renderer.domElement)
+      ) {
+        threeCtx.needsRender = false;
+        threeCtx.renderer.render(threeCtx.scene, threeCtx.camera);
+      }
+    })();
+  }
+
+  function resizeThree() {
+    if (!threeCtx || !threeCtx.renderer) return;
+    const host = threeCtx.renderer.domElement.parentElement;
+    if (!host || host.clientWidth < 20 || host.clientHeight < 20) return;
+    threeCtx.camera.aspect = host.clientWidth / host.clientHeight;
+    threeCtx.camera.updateProjectionMatrix();
+    threeCtx.renderer.setSize(host.clientWidth, host.clientHeight);
+    threeCtx.needsRender = true;
+  }
+
+  function updateThreeCamera() {
+    if (!threeCtx) return;
+    const { camera, target, radius, phi, theta } = threeCtx;
+    camera.position.set(
+      target.x + radius * Math.sin(phi) * Math.sin(theta),
+      target.y + radius * Math.cos(phi),
+      target.z + radius * Math.sin(phi) * Math.cos(theta)
+    );
+    camera.lookAt(target);
+    threeCtx.needsRender = true;
+  }
+
+  function scheduleRebuild3DCage() {
+    if (state._rafCagePending) return;
+    state._rafCagePending = true;
+    requestAnimationFrame(() => {
+      state._rafCagePending = false;
+      if (state.activeView === "3d") rebuild3DCage();
+    });
+  }
+
+  function disposeGroupTree(grp) {
+    if (!grp) return;
+    grp.traverse(obj => {
+      if (obj === grp) return;
+      if (obj.geometry && typeof obj.geometry.dispose === "function") {
+        obj.geometry.dispose();
+      }
+      if (obj.material) {
+        if (Array.isArray(obj.material)) obj.material.forEach(m => m && m.dispose && m.dispose());
+        else if (typeof obj.material.dispose === "function") obj.material.dispose();
+      }
+    });
+    while (grp.children.length) grp.remove(grp.children[0]);
+  }
+
+  function rebuild3DCage(previewOpts = null) {
+    if (!threeCtx || !window.THREE) return;
+    const THREE = window.THREE;
+    threeCtx.scene.background = new THREE.Color(0x0f172a);
+
+    const rg = threeCtx.rootGroup;
+    disposeGroupTree(rg);
+
+    const cid = state.activeComp;
+    const p = state.params;
+    const cov = (Number(state.cover) || 50) / 1000;
+    const pat = state.activePattern || "alternate_curtailed";
+    const cutR = clamp(Number(state.cutRatio || 0.20), 0.10, 0.44);
+    const isZoned = state.stirrupZone === "zoned_3";
+    const effOpac = (previewOpts && previewOpts.opacityOverride != null)
+      ? clamp(Number(previewOpts.opacityOverride), 0, 0.95)
+      : state.concreteOpacity;
+
+    const concMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      transparent: true,
+      opacity: effOpac,
+      visible: effOpac > 0.01,
+      roughness: 0.65,
+      depthWrite: effOpac > 0.85,
+    });
+    threeCtx.concMat = concMat;
+
+    const batches = {};
+    const pushPoly = (col, pts) => {
+      if (!batches[col]) batches[col] = [];
+      batches[col].push(pts);
+    };
+    const getLayers = role => state.layers.filter(l => l.role === role && l.visible);
+    const visStep = (spMm, visLenM, maxLines = 54) => Math.max((Number(spMm) || 150) / 1000, Math.max(0.055, visLenM / maxLines));
+    const addConcMesh = (geo, x = 0, y = 0, z = 0, withEdges = false) => {
+      const m = new THREE.Mesh(geo, concMat);
+      m.position.set(x, y, z);
+      m.userData = { kind: "concrete" };
+      rg.add(m);
+      if (withEdges) {
+        const ed = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.5 }));
+        ed.position.set(x, y, z);
+        ed.userData = { kind: "conc_edge" };
+        rg.add(ed);
+      }
+    };
+
+    let idealRadius = 11.0;
+    let spanVisScale = 1.0;
+    const pLenPileCap = 3.2;
+
+    // Helper to append IRC:5 Fig. 7 / MoRTH Type-A New Jersey Profiled Crash Barriers on BOTH Deck Edges
+    const addCrashBarriers3D = (deckW_m, deckTop_m, len_m, cbW_m = 0.45, cbH_m = 0.95, zCenter_m = 0) => {
+      [-1, 1].forEach(sgn => {
+        const s = -sgn;
+        const xOut = sgn * (deckW_m / 2);
+        const nj = new THREE.Shape();
+        nj.moveTo(xOut, deckTop_m);
+        nj.lineTo(xOut + s * cbW_m, deckTop_m);
+        nj.lineTo(xOut + s * cbW_m, deckTop_m + 0.075);
+        nj.lineTo(xOut + s * (0.52 * cbW_m), deckTop_m + 0.330);
+        nj.lineTo(xOut + s * (0.38 * cbW_m), deckTop_m + cbH_m);
+        nj.lineTo(xOut, deckTop_m + cbH_m);
+        nj.closePath();
+        const cbGeo = new THREE.ExtrudeGeometry(nj, { depth: len_m, bevelEnabled: false });
+        cbGeo.translate(0, 0, zCenter_m - len_m / 2);
+        addConcMesh(cbGeo, 0, 0, 0, true);
+      });
+    };
+
+    // 1. Build crisp semi-transparent 3D Concrete Envelopes for ALL 13 Bridge Components (1:1 Matched to Reference DXFs!)
+    if (cid === "pier_rect") {
+      const bx = p.bx / 1000, by = p.by / 1000, hz = p.hz / 1000;
+      addConcBox(rg, bx, hz, by, 0, hz / 2, 0, concMat);
+      threeCtx.target.set(0, hz / 2, 0);
+      idealRadius = Math.max(6.5, hz * 1.45);
+    } else if (cid === "pier_circ") {
+      const r = p.dia / 2000, hz = p.hz / 1000;
+      addConcMesh(new THREE.CylinderGeometry(r, r, hz, 32), 0, hz / 2, 0, false);
+      threeCtx.target.set(0, hz / 2, 0);
+      idealRadius = Math.max(6.5, hz * 1.45);
+    } else if (cid === "tbeam_3g") {
+      // Multi-Girder RCC T-Beam with 45° Web-to-Slab Haunches (150x150mm) + IRC:5 New Jersey Crash Barriers (002 Dimension Details.dxf)
+      const W = p.deckW / 1000, D = p.girderD / 1000, wb = p.webB / 1000, st = p.slabT / 1000;
+      const L_full = Math.max(1.0, p.span / 1000);
+      const L = Math.min(L_full, 12.0);
+      spanVisScale = L / L_full;
+      const nG = Math.max(2, Math.round(p.nGirders || 3));
+      const webH = Math.max(0.4, D - st);
+      const spG = (W - 1.6) / Math.max(1, nG - 1);
+      const gxs = Array.from({ length: nG }, (_, i) => -0.5 * (nG - 1) * spG + i * spG);
+      const hh = Math.min(0.15, Math.max(0.08, 0.40 * wb));
+      const tbShape = new THREE.Shape();
+      tbShape.moveTo(-W / 2, D);
+      tbShape.lineTo(W / 2, D);
+      tbShape.lineTo(W / 2, webH);
+      for (let i = gxs.length - 1; i >= 0; i--) {
+        const gx = gxs[i];
+        tbShape.lineTo(gx + 0.5 * wb + hh, webH);
+        tbShape.lineTo(gx + 0.5 * wb, webH - hh);
+        tbShape.lineTo(gx + 0.5 * wb, 0);
+        tbShape.lineTo(gx - 0.5 * wb, 0);
+        tbShape.lineTo(gx - 0.5 * wb, webH - hh);
+        tbShape.lineTo(gx - 0.5 * wb - hh, webH);
+      }
+      tbShape.lineTo(-W / 2, webH);
+      tbShape.closePath();
+      const tbGeo = new THREE.ExtrudeGeometry(tbShape, { depth: L, bevelEnabled: false });
+      tbGeo.translate(0, 0, -L / 2);
+      addConcMesh(tbGeo, 0, 0, 0, true);
+      addCrashBarriers3D(W, D, L);
+      threeCtx.target.set(0, D / 2 + 0.2, 0);
+      idealRadius = Math.max(10.5, W * 1.25);
+    } else if (cid === "box_2cell") {
+      // True nCells RCC Box Culvert with 45° Internal Corner Haunches (300x300mm, HRRDA_GAD2.dxf)
+      const nC = Math.max(1, Math.min(4, Math.round(p.nCells || 2)));
+      const cw = p.cellW / 1000, ch = p.cellH / 1000, wt = p.wallT / 1000;
+      const L_full = Math.max(1.0, (p.barrel || p.barrelL || 12000) / 1000);
+      const L = Math.min(L_full, 8.0);
+      spanVisScale = L / L_full;
+      const W = nC * cw + (nC + 1) * wt, H = ch + 2 * wt;
+      const hn = Math.min(0.30, 0.12 * cw);
+      const bxShape = new THREE.Shape();
+      bxShape.moveTo(-W / 2, 0); bxShape.lineTo(W / 2, 0); bxShape.lineTo(W / 2, H); bxShape.lineTo(-W / 2, H); bxShape.closePath();
+      for (let c = 0; c < nC; c++) {
+        const vx0 = -W / 2 + wt + c * (cw + wt), vx1 = vx0 + cw;
+        const hole = new THREE.Path();
+        hole.moveTo(vx0 + hn, wt);
+        hole.lineTo(vx1 - hn, wt);
+        hole.lineTo(vx1, wt + hn);
+        hole.lineTo(vx1, wt + ch - hn);
+        hole.lineTo(vx1 - hn, wt + ch);
+        hole.lineTo(vx0 + hn, wt + ch);
+        hole.lineTo(vx0, wt + ch - hn);
+        hole.lineTo(vx0, wt + hn);
+        hole.closePath();
+        bxShape.holes.push(hole);
+      }
+      const bxGeo = new THREE.ExtrudeGeometry(bxShape, { depth: L, bevelEnabled: false });
+      bxGeo.translate(0, 0, -L / 2);
+      addConcMesh(bxGeo, 0, 0, 0, true);
+      threeCtx.target.set(0, H / 2, 0);
+      idealRadius = Math.max(11.5, W * 1.25);
+    } else if (cid === "pier_cap") {
+      // Tapered Hammerhead Pier Cap + Top Bearing Pedestals (12-16 ASTRA PIER DXF)
+      const L = p.capL / 1000, W = p.capW / 1000, D = p.capD / 1000;
+      const dTip = Math.max(0.75, 0.52 * D), rHalf = 0.22 * L;
+      const shape = new THREE.Shape();
+      shape.moveTo(-L / 2, D); shape.lineTo(L / 2, D); shape.lineTo(L / 2, D - dTip);
+      shape.lineTo(rHalf, 0); shape.lineTo(-rHalf, 0); shape.lineTo(-L / 2, D - dTip); shape.closePath();
+      const exGeo = new THREE.ExtrudeGeometry(shape, { depth: W, bevelEnabled: false });
+      exGeo.translate(0, 0, -W / 2);
+      addConcMesh(exGeo, 0, 0, 0, true);
+      // 4 Bearing Pedestals (h = 250 mm above cap top D) for girder seats
+      const nPed = L >= 7.5 ? 4 : 3;
+      const pedH = 0.25, pedW = 0.65, pedL = Math.min(0.65, W * 0.34);
+      const spPed = (L - 1.5) / Math.max(1, nPed - 1);
+      for (let pi = 0; pi < nPed; pi++) {
+        const px = -0.5 * (nPed - 1) * spPed + pi * spPed;
+        addConcBox(rg, pedW, pedH, pedL, px, D + pedH / 2, 0, concMat);
+      }
+      threeCtx.target.set(0, D / 2 + 0.1, 0);
+      idealRadius = Math.max(8.5, L * 1.15);
+    } else if (cid === "pile_cap") {
+      const lx = p.pcX / 1000, ly = p.pcY / 1000, d = p.pcD / 1000, dp = (p.pileDia || 1200) / 1000;
+      const pLen = pLenPileCap;
+      addConcBox(rg, lx, d, ly, 0, pLen + d / 2, 0, concMat);
+      const pOffX = Math.min(1.25 * dp, lx / 2 - 0.85 * dp);
+      const pOffZ = Math.min(1.25 * dp, ly / 2 - 0.85 * dp);
+      [[-pOffX, -pOffZ], [pOffX, -pOffZ], [-pOffX, pOffZ], [pOffX, pOffZ]].forEach(([px, pz]) => {
+        addConcMesh(new THREE.CylinderGeometry(dp / 2, dp / 2, pLen + 0.15, 24), px, (pLen + 0.15) / 2, pz, false);
+      });
+      threeCtx.target.set(0, pLen * 0.75, 0);
+      idealRadius = Math.max(9.5, Math.max(lx, ly) * 1.6);
+    } else if (cid === "abutment") {
+      const L = p.abL / 1000, H = p.abH / 1000, T = p.abT / 1000;
+      const capH = 0.90, dwH = 1.80, dwT = 0.35, corbB = 0.42;
+      const yCapMid = H + 0.5 * capH;
+      const shape = new THREE.Shape();
+      shape.moveTo(0, 0); shape.lineTo(T, 0); shape.lineTo(T, H); shape.lineTo(T + 0.15, yCapMid);
+      shape.lineTo(T + 0.15, H + capH); shape.lineTo(-corbB + dwT, H + capH); shape.lineTo(-corbB + dwT, H + capH + dwH);
+      shape.lineTo(-corbB, H + capH + dwH); shape.lineTo(-corbB, H + capH + dwH - 0.30);
+      shape.lineTo(-corbB - 0.32, H + capH + dwH - 0.30); shape.lineTo(-corbB - 0.32, H + capH + dwH - 0.52);
+      shape.lineTo(-corbB, H + capH + dwH - 0.78); shape.lineTo(-corbB, yCapMid); shape.lineTo(0, H); shape.closePath();
+      const exGeo = new THREE.ExtrudeGeometry(shape, { depth: L, bevelEnabled: false });
+      exGeo.translate(-T / 2, 0, -L / 2);
+      addConcMesh(exGeo, 0, 0, 0, true);
+      threeCtx.target.set(0, (H + capH) * 0.5, 0);
+      idealRadius = Math.max(10.5, L * 1.15);
+    } else if (cid === "psci_girder") {
+      // Authentic Precast PSC Bulb-I Girder (Top Flange + 45° Haunches + 45° Tapered Bottom Bulb + Solid End-Blocks + Deck Slab + Crash Barriers — 02 PSC GAD2.dxf)
+      const W = (p.deckW || 8500) / 1000, D = (p.girderD || 1850) / 1000, wb = (p.webB || 260) / 1000, bulbW = (p.bulbW || 680) / 1000, st = (p.slabT || 240) / 1000;
+      const L_full = (p.span || 28000) / 1000, L = Math.min(L_full, 12.0), nG = Math.max(2, p.nGirders || 4), webH = Math.max(0.6, D - st);
+      spanVisScale = L / L_full;
+      const topFw = Math.max(bulbW * 0.92, wb + 0.32);
+      const zBot = Math.min(0.26, 0.16 * webH), zBotH = zBot + 0.16;
+      const zTopF = webH - 0.14, zTopH = zTopF - 0.12;
+      addConcBox(rg, W, st, L, 0, webH + st / 2, 0, concMat);
+      addCrashBarriers3D(W, D, L);
+      const spG = (W - 1.6) / Math.max(1, nG - 1);
+      const ebLen = Math.min(1.5, 0.12 * L_full) * spanVisScale;
+      const midLen = Math.max(0.5, L - 2 * ebLen);
+      for (let gi = 0; gi < nG; gi++) {
+        const gx = -0.5 * (nG - 1) * spG + gi * spG;
+        // 12-vertex Precast Bulb-I Mid-Span Profile
+        const iShape = new THREE.Shape();
+        iShape.moveTo(gx - 0.5 * topFw, webH);
+        iShape.lineTo(gx + 0.5 * topFw, webH);
+        iShape.lineTo(gx + 0.5 * topFw, zTopF);
+        iShape.lineTo(gx + 0.5 * wb, zTopH);
+        iShape.lineTo(gx + 0.5 * wb, zBotH);
+        iShape.lineTo(gx + 0.5 * bulbW, zBot);
+        iShape.lineTo(gx + 0.5 * bulbW, 0);
+        iShape.lineTo(gx - 0.5 * bulbW, 0);
+        iShape.lineTo(gx - 0.5 * bulbW, zBot);
+        iShape.lineTo(gx - 0.5 * wb, zBotH);
+        iShape.lineTo(gx - 0.5 * wb, zTopH);
+        iShape.lineTo(gx - 0.5 * topFw, zTopF);
+        iShape.closePath();
+        const midGeo = new THREE.ExtrudeGeometry(iShape, { depth: midLen, bevelEnabled: false });
+        midGeo.translate(0, 0, -midLen / 2);
+        addConcMesh(midGeo, 0, 0, 0, true);
+        // Solid End Blocks enclosing PB1 anchorage-zone bursting stirrups at both ends (IRC:112 Cl. 13.5)
+        addConcBox(rg, bulbW, webH, ebLen, gx, webH / 2, -0.5 * L + 0.5 * ebLen, concMat);
+        addConcBox(rg, bulbW, webH, ebLen, gx, webH / 2,  0.5 * L - 0.5 * ebLen, concMat);
+      }
+      threeCtx.target.set(0, D / 2 + 0.2, 0); idealRadius = Math.max(11.5, W * 1.3);
+    } else if (cid === "psc_box_1cell") {
+      // Authentic Single-Cell Sloped-Web PSC Box Girder with Tapered Cantilevers + 45° Internal Haunches + Crash Barriers
+      const W = (p.deckW || 10500) / 1000, D = (p.boxD || 2100) / 1000, botW = (p.botW || 5200) / 1000, wt = (p.webT || 420) / 1000;
+      const tt = (p.topT || 260) / 1000, bt = (p.botT || 260) / 1000, L_full = (p.span || 35000) / 1000, L = Math.min(L_full, 12.0);
+      spanVisScale = L / L_full;
+      const hw = 0.5 * W, hb = 0.5 * botW;
+      const hTopBox = hb + 0.16 * (hw - hb);
+      const htT = 0.28, htB = 0.20;
+      const boxShape = new THREE.Shape();
+      boxShape.moveTo(-hw, D);
+      boxShape.lineTo(hw, D);
+      boxShape.lineTo(hw, D - 0.72 * tt);
+      boxShape.lineTo(hTopBox, D - tt);
+      boxShape.lineTo(hb, 0);
+      boxShape.lineTo(-hb, 0);
+      boxShape.lineTo(-hTopBox, D - tt);
+      boxShape.lineTo(-hw, D - 0.72 * tt);
+      boxShape.closePath();
+      const hole = new THREE.Path();
+      hole.moveTo(-hb + wt + htB, bt);
+      hole.lineTo(hb - wt - htB, bt);
+      hole.lineTo(hb - wt, bt + htB);
+      hole.lineTo(hTopBox - wt, D - tt - htT);
+      hole.lineTo(hTopBox - wt - htT, D - tt);
+      hole.lineTo(-hTopBox + wt + htT, D - tt);
+      hole.lineTo(-hTopBox + wt, D - tt - htT);
+      hole.lineTo(-hb + wt, bt + htB);
+      hole.closePath();
+      boxShape.holes.push(hole);
+      const boxGeo = new THREE.ExtrudeGeometry(boxShape, { depth: L, bevelEnabled: false });
+      boxGeo.translate(0, 0, -L / 2);
+      addConcMesh(boxGeo, 0, 0, 0, true);
+      addCrashBarriers3D(W, D, L);
+      threeCtx.target.set(0, D / 2 + 0.2, 0); idealRadius = Math.max(12.5, W * 1.25);
+    } else if (cid === "cross_girder") {
+      // Authentic End Diaphragm / Cross-Girder per 005 Cross Girder.dxf & 02 PSC GAD2 (Deck Flange + Exp Joint Recess + 100T Jacking Pads + Girder Soffit Clearance!)
+      const cl = (p.cgL || 6200) / 1000, cd = (p.cgD || 1350) / 1000, cwG = (p.cgW || 350) / 1000;
+      const slabT = Math.min(0.24, Math.max(0.20, 0.17 * cd));
+      const deckW_cg = cl + 1.2;
+      const extSpanY = 0.55, extOutY = 0.32, ejW = 0.12, ejH = 0.10;
+      // 1. Extrude Y-Z End Diaphragm T-Section with Expansion Joint Recess along X ([-cl/2 .. +cl/2])
+      const cgSec = new THREE.Shape();
+      cgSec.moveTo(-cwG / 2, 0);
+      cgSec.lineTo(cwG / 2, 0);
+      cgSec.lineTo(cwG / 2, cd - slabT - 0.08);
+      cgSec.lineTo(cwG / 2 + extSpanY, cd - slabT);
+      cgSec.lineTo(cwG / 2 + extSpanY, cd);
+      cgSec.lineTo(-cwG / 2 - extOutY + ejW, cd);
+      cgSec.lineTo(-cwG / 2 - extOutY + ejW, cd - ejH);
+      cgSec.lineTo(-cwG / 2 - extOutY, cd - ejH);
+      cgSec.lineTo(-cwG / 2 - extOutY, cd - slabT);
+      cgSec.lineTo(-cwG / 2, cd - slabT);
+      cgSec.closePath();
+      const cgGeo = new THREE.ExtrudeGeometry(cgSec, { depth: cl, bevelEnabled: false });
+      cgGeo.rotateY(-Math.PI / 2);
+      cgGeo.translate(cl / 2, 0, 0);
+      addConcMesh(cgGeo, 0, 0, 0, true);
+      // 2. Cantilever deck overhang beyond outer girders + 100T Jacking Pads (stepping 0.10 m below Z=0 inboard of girders)
+      const ovh = 0.60;
+      const zDeckCtr = (extSpanY - extOutY) / 2;
+      addConcBox(rg, ovh, slabT, cwG + extSpanY + extOutY, -cl / 2 - ovh / 2, cd - slabT / 2, zDeckCtr, concMat);
+      addConcBox(rg, ovh, slabT, cwG + extSpanY + extOutY,  cl / 2 + ovh / 2, cd - slabT / 2, zDeckCtr, concMat);
+      const nG_cg = cl >= 7.0 ? 4 : 3;
+      const spG_cg = (cl - 0.70) / Math.max(1, nG_cg - 1);
+      const gxs_cg = Array.from({ length: nG_cg }, (_, i) => -0.5 * (nG_cg - 1) * spG_cg + i * spG_cg);
+      // Subtle translucent main-girder intersection stubs showing 250 mm bearing clearance below diaphragm soffit
+      const stubMat = new THREE.MeshPhysicalMaterial({ color: 0x94a3b8, transparent: true, opacity: Math.min(0.18, effOpac * 0.65), depthWrite: false, side: THREE.DoubleSide });
+      gxs_cg.forEach((gx, gi) => {
+        addConcBox(rg, 0.42, cd + 0.25, cwG + 0.55, gx, (cd - 0.25) / 2, 0.18, stubMat);
+        // 100T Jacking Pad Seats inboard of each girder (500 mm wide x 100 mm step below diaphragm soffit)
+        if (gi < nG_cg - 1) {
+          addConcBox(rg, 0.48, 0.10, cwG, gx + 0.52, -0.05, 0, concMat);
+          addConcBox(rg, 0.48, 0.10, cwG, gxs_cg[gi + 1] - 0.52, -0.05, 0, concMat);
+        }
+      });
+      addCrashBarriers3D(deckW_cg, cd, cwG + extSpanY + extOutY, 0.45, 0.95, zDeckCtr);
+      threeCtx.target.set(0, cd / 2 + 0.15, 0); idealRadius = Math.max(7.8, deckW_cg * 1.25);
+    } else if (cid === "open_footing") {
+      const fx = (p.ftX || 4800) / 1000, fyW = (p.ftY || 8200) / 1000, fd = (p.ftD || 1200) / 1000, pedW = (p.pedW || 1600) / 1000;
+      addConcBox(rg, fx, fd, fyW, 0, fd / 2, 0, concMat);
+      addConcBox(rg, pedW, 0.55, fyW * 0.65, 0, fd + 0.275, 0, concMat);
+      // 150 mm M15 PCC levelling course under open footing (06/12 ASTRA DXF)
+      const pccMat = new THREE.MeshPhysicalMaterial({ color: 0x94a3b8, transparent: true, opacity: Math.min(0.24, effOpac), depthWrite: false });
+      addConcBox(rg, fx + 0.20, 0.15, fyW + 0.20, 0, -0.075, 0, pccMat);
+      threeCtx.target.set(0, fd * 0.6, 0); idealRadius = Math.max(9.5, Math.max(fx, fyW) * 1.25);
+    } else if (cid === "well_caisson") {
+      // Authentic Circular Well Caisson: Solid Well Cap + Hollow Steining + Tapered 37° Well Curb & Cutting Edge (IRC:78)
+      const wd = (p.wellDia || 7000) / 1000, stT = (p.steinT || 1100) / 1000, wh = (p.wellH || 14000) / 1000, cd = (p.capD || 1800) / 1000;
+      const rO = wd / 2, rI = Math.max(0.5, rO - stT), curbH = Math.min(2.0, 0.22 * wh), rCut = Math.max(rI + 0.2, rO - 0.18);
+      addConcMesh(new THREE.CylinderGeometry(rO, rO, cd, 32), 0, wh + cd / 2, 0, true);
+      const lathePts = [
+        new THREE.Vector2(rO, 0),
+        new THREE.Vector2(rO, wh),
+        new THREE.Vector2(rI, wh),
+        new THREE.Vector2(rI, curbH),
+        new THREE.Vector2(rCut, 0),
+        new THREE.Vector2(rO, 0),
+      ];
+      addConcMesh(new THREE.LatheGeometry(lathePts, 36), 0, 0, 0, false);
+      threeCtx.target.set(0, (wh + cd) * 0.5, 0); idealRadius = Math.max(16.0, (wh + cd) * 1.15);
+    } else {
+      const W = p.slW / 1000, D = p.slD / 1000;
+      const L_full = Math.max(1.0, p.slL / 1000);
+      const L = Math.min(L_full, 10.0);
+      spanVisScale = L / L_full;
+      addConcBox(rg, W, D, L, 0, D / 2, 0, concMat);
+      // True IRC:5-2015 Fig. 7 / MoRTH Type-A New Jersey Profiled Crash Barriers on BOTH Left & Right Edges!
+      const cbW = (p.cbW || 450) / 1000;
+      const cbH = (p.cbH || 950) / 1000;
+      addCrashBarriers3D(W, D, L, cbW, cbH);
+      threeCtx.target.set(0, D / 2 + 0.35, 0);
+      idealRadius = Math.max(9.5, W * 1.2);
+    }
+
+    // 2. Unified 100% `Bar Line + Array Path + Gap` 3D Wireframe Rebar Renderer for ALL 13 Components!
+    const visP = cid === "pile_cap" ? { ...p, pileLen: pLenPileCap * 1000 } : p;
+    const toThreePt = pt => {
+      const yOff = cid === "pile_cap" ? pLenPileCap : 0;
+      return [Number(pt[0]) / 1000, Number(pt[2]) / 1000 + yOff, (Number(pt[1]) / 1000) * spanVisScale];
+    };
+    if (window.DL_REBAR_SPRAY) {
+      const allSprayNow = getActiveCompiledSprayGroups();
+      if (allSprayNow.length) {
+        const spEv = window.DL_REBAR_SPRAY.evaluateSprayGroups3D(cid, visP, state.cover || 50, allSprayNow, 260);
+        (spEv.groups_eval || []).forEach(ge => {
+          const col = ge.color || "#38bdf8";
+          (ge.polylines_3d_mm || []).forEach(poly => {
+            if (Array.isArray(poly) && poly.length >= 2) {
+              pushPoly(col, poly.map(toThreePt));
+            }
+          });
+        });
+      }
+    }
+
+    // Legacy `customGroups3D` backwards compatibility
+    (state.customGroups3D || []).forEach(cg => {
+      const col = cg.color || "#06b6d4";
+      (cg.polylines_3d_mm || []).forEach(poly => {
+        const ptsM = poly.map(pt => {
+          const yOff = (cid === "pile_cap" && pt[2] >= -50) ? pLenPileCap : 0;
+          return [pt[0] / 1000, pt[2] / 1000 + yOff, (pt[1] / 1000) * spanVisScale];
+        });
+        if (ptsM.length >= 2) pushPoly(col, ptsM);
+      });
+    });
+
+    // 2B. Live Uncommitted Mouse-Designer Draft Bar / Dots + Cyan 3D Editable Array Path Overlay (K-85!)
+    const draftPathVerts = [];
+    if (previewOpts && previewOpts.extraDraftGroup && window.DL_REBAR_SPRAY) {
+      const draftEv = window.DL_REBAR_SPRAY.evaluateSprayGroups3D(cid, visP, state.cover || 50, [previewOpts.extraDraftGroup], 220);
+      (draftEv.groups_eval || []).forEach(ge => {
+        const col = ge.color || "#ec4899";
+        (ge.polylines_3d_mm || []).forEach(poly => {
+          if (Array.isArray(poly) && poly.length >= 2) {
+            pushPoly(col, poly.map(toThreePt));
+          }
+        });
+        if (previewOpts.showDraftPath !== false && Array.isArray(ge.array_path_mm) && ge.array_path_mm.length >= 2) {
+          const ap3 = ge.array_path_mm.map(toThreePt);
+          for (let i = 0; i < ap3.length - 1; i++) {
+            draftPathVerts.push(ap3[i][0], ap3[i][1] + 0.006, ap3[i][2], ap3[i + 1][0], ap3[i + 1][1] + 0.006, ap3[i + 1][2]);
+          }
+        }
+      });
+    }
+
+    addPolylineBatch(rg, batches);
+
+    if (draftPathVerts.length) {
+      const gDP = new THREE.BufferGeometry();
+      gDP.setAttribute("position", new THREE.Float32BufferAttribute(draftPathVerts, 3));
+      const lsDP = new THREE.LineSegments(gDP, new THREE.LineBasicMaterial({ color: 0x22d3ee }));
+      lsDP.userData = { kind: "draft_path" };
+      rg.add(lsDP);
+    }
+
+    // Optional `Bar Line + Array Path + Gap` Visual Overlay (`state.showSprayPaths` — gold Master Bar + cyan Array Path!)
+    if (state.showSprayPaths && window.DL_REBAR_SPRAY) {
+      const allSg = getActiveCompiledSprayGroups();
+      const evGuide = window.DL_REBAR_SPRAY.evaluateSprayGroups3D(cid, visP, state.cover, allSg, 12);
+      const guideVertsM = [];
+      const guideVertsP = [];
+      (evGuide.groups_eval || []).forEach(ge => {
+        const mb = (ge.master_bar_mm || []).map(toThreePt);
+        for (let i = 0; i < mb.length - 1; i++) {
+          guideVertsM.push(mb[i][0], mb[i][1] + 0.004, mb[i][2], mb[i + 1][0], mb[i + 1][1] + 0.004, mb[i + 1][2]);
+        }
+        const apPts = (ge.array_path_mm || []).map(toThreePt);
+        for (let i = 0; i < apPts.length - 1; i++) {
+          guideVertsP.push(apPts[i][0], apPts[i][1] + 0.008, apPts[i][2], apPts[i + 1][0], apPts[i + 1][1] + 0.008, apPts[i + 1][2]);
+        }
+      });
+      if (guideVertsM.length) {
+        const gM = new THREE.BufferGeometry();
+        gM.setAttribute("position", new THREE.Float32BufferAttribute(guideVertsM, 3));
+        const lsM = new THREE.LineSegments(gM, new THREE.LineBasicMaterial({ color: 0xfde047 }));
+        lsM.userData = { kind: "spray_guide" };
+        rg.add(lsM);
+      }
+      if (guideVertsP.length) {
+        const gP = new THREE.BufferGeometry();
+        gP.setAttribute("position", new THREE.Float32BufferAttribute(guideVertsP, 3));
+        const lsP = new THREE.LineSegments(gP, new THREE.LineBasicMaterial({ color: 0x22d3ee }));
+        lsP.userData = { kind: "spray_guide" };
+        rg.add(lsP);
+      }
+    }
+    threeCtx.idealRadius = idealRadius;
+    if (threeCtx.autoFrame) {
+      threeCtx.radius = idealRadius;
+      threeCtx.autoFrame = false;
+    }
+    updateThreeCamera();
+    if (threeCtx.renderer) {
+      threeCtx.renderer.render(threeCtx.scene, threeCtx.camera);
+    }
+  }
+
+  function auditLiveThreeSceneBounds() {
+    const THREE = window.THREE;
+    if (!threeCtx || !THREE || !threeCtx.rootGroup) {
+      return { ok: true, totalVertices: 0, rebarGroups: 0, issues: [] };
+    }
+    threeCtx.rootGroup.updateMatrixWorld(true);
+    const concBox = new THREE.Box3();
+    let hasConc = false;
+    const rebarSegs = [];
+    threeCtx.rootGroup.traverse(obj => {
+      if (obj.userData && obj.userData.kind === "concrete" && obj.isMesh) {
+        concBox.expandByObject(obj);
+        hasConc = true;
+      } else if (obj.userData && obj.userData.kind === "rebar" && obj.isLineSegments) {
+        rebarSegs.push(obj);
+      }
+    });
+    if (!hasConc) return { ok: true, totalVertices: 0, rebarGroups: rebarSegs.length, issues: [] };
+
+    const issues = [];
+    const tol = 0.018;
+    const cid = state.activeComp;
+    const p = state.params;
+    let totalVertices = 0;
+    let boxOverhangLogged = false;
+    let compDefectLogged = false;
+
+    rebarSegs.forEach(seg => {
+      const attr = seg.geometry && seg.geometry.getAttribute("position");
+      if (!attr) return;
+      for (let i = 0; i < attr.count; i++) {
+        totalVertices++;
+        const vx = attr.getX(i), vy = attr.getY(i), vz = attr.getZ(i);
+        if (!boxOverhangLogged && (
+          vx < concBox.min.x - tol || vx > concBox.max.x + tol ||
+          vy < concBox.min.y - tol || vy > concBox.max.y + tol ||
+          vz < concBox.min.z - tol || vz > concBox.max.z + tol
+        )) {
+          issues.push(`3D_WEBGL_OVERHANG: Rebar vertex (${(vx * 1000).toFixed(0)}, ${(vz * 1000).toFixed(0)}, ${(vy * 1000).toFixed(0)} mm) protrudes outside concrete envelope!`);
+          boxOverhangLogged = true;
+        }
+        if (!compDefectLogged) {
+          if (cid === "pier_circ" && Math.hypot(vx, vz) > (p.dia / 2000) + tol) {
+            issues.push(`3D_WEBGL_RADIAL_PROTRUSION: Bar radius ${(Math.hypot(vx, vz) * 1000).toFixed(0)}mm > circular pier R=${(p.dia / 2).toFixed(0)}mm.`);
+            compDefectLogged = true;
+          } else if (cid === "tbeam_3g") {
+            const W = p.deckW / 1000, D = p.girderD / 1000, wb = p.webB / 1000, st = p.slabT / 1000;
+            const webH = Math.max(0.4, D - st);
+            const nG = Math.max(2, Math.round(p.nGirders || 3));
+            const spG = (W - 1.6) / Math.max(1, nG - 1);
+            if (vy < webH - 0.018) {
+              let inAnyWeb = false;
+              for (let g = 0; g < nG; g++) {
+                const gx = -0.5 * (nG - 1) * spG + g * spG;
+                if (Math.abs(vx - gx) <= wb / 2 + 0.018) { inAnyWeb = true; break; }
+              }
+              if (!inAnyWeb) {
+                issues.push(`3D_WEBGL_OPEN_AIR: Bar at x=${(vx * 1000).toFixed(0)}mm, height=${(vy * 1000).toFixed(0)}mm hangs in open air outside T-beam webs!`);
+                compDefectLogged = true;
+              }
+            }
+          }
+        }
+      }
+    });
+
+    return {
+      ok: issues.length === 0 && totalVertices > 0,
+      totalVertices,
+      rebarGroups: rebarSegs.length,
+      concBoundsM: {
+        min: [+concBox.min.x.toFixed(3), +concBox.min.y.toFixed(3), +concBox.min.z.toFixed(3)],
+        max: [+concBox.max.x.toFixed(3), +concBox.max.y.toFixed(3), +concBox.max.z.toFixed(3)],
+      },
+      issues,
+    };
+  }
+
+  function capture3DTemplateMontageAsync() {
+    return new Promise(resolve => {
+      if (!threeCtx || !threeCtx.renderer || !threeCtx.scene || !threeCtx.camera) {
+        resolve("");
+        return;
+      }
+      requestAnimationFrame(() => {
+        try {
+          const saved = {
+            theta: threeCtx.theta,
+            phi: threeCtx.phi,
+            radius: threeCtx.radius,
+            opac: threeCtx.concMat ? threeCtx.concMat.opacity : state.concreteOpacity,
+          };
+          if (threeCtx.concMat) threeCtx.concMat.opacity = 0.24;
+
+          const outC = document.createElement("canvas");
+          outC.width = 960;
+          outC.height = 300;
+          const ctx = outC.getContext("2d");
+          ctx.fillStyle = "#0f172a";
+          ctx.fillRect(0, 0, outC.width, outC.height);
+
+          const boundsAudit = auditLiveThreeSceneBounds();
+          ctx.fillStyle = boundsAudit.ok ? "#34d399" : "#fca5a5";
+          ctx.font = "bold 12px monospace";
+          ctx.fillText(
+            `LIVE 3D WEBGL CAPTURE — ${state.activeComp.toUpperCase()} (${state.activeTemplateName || "Active Cage"}) | ${boundsAudit.ok ? "0 PROTRUSIONS ✓" : boundsAudit.issues.length + " ISSUE(S)"}`,
+            12,
+            20
+          );
+
+          const views = [
+            { label: "1. 3D ISOMETRIC", theta: 0.72, phi: 1.06, rMul: 0.96 },
+            { label: "2. FRONT / SECTION", theta: 0.0, phi: PI / 2, rMul: 0.90 },
+            { label: "3. SIDE / ELEVATION", theta: PI / 2, phi: PI / 2, rMul: 0.94 },
+          ];
+          const baseR = threeCtx.idealRadius || saved.radius || 10.5;
+          const cellW = 304, cellH = 248, topY = 36;
+
+          views.forEach((vw, idx) => {
+            const cx = 12 + idx * (cellW + 12);
+            threeCtx.theta = vw.theta;
+            threeCtx.phi = vw.phi;
+            threeCtx.radius = baseR * vw.rMul;
+            updateThreeCamera();
+            threeCtx.renderer.render(threeCtx.scene, threeCtx.camera);
+
+            ctx.strokeStyle = "#334155";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(cx - 1, topY - 1, cellW + 2, cellH + 2);
+            ctx.drawImage(threeCtx.renderer.domElement, cx, topY, cellW, cellH);
+
+            ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+            ctx.fillRect(cx + 6, topY + 6, 158, 19);
+            ctx.fillStyle = "#e2e8f0";
+            ctx.font = "bold 10.5px monospace";
+            ctx.fillText(vw.label, cx + 11, topY + 19);
+          });
+
+          threeCtx.theta = saved.theta;
+          threeCtx.phi = saved.phi;
+          threeCtx.radius = saved.radius;
+          if (threeCtx.concMat) threeCtx.concMat.opacity = saved.opac;
+          updateThreeCamera();
+          threeCtx.renderer.render(threeCtx.scene, threeCtx.camera);
+
+          if (typeof outC.toBlob === "function") {
+            outC.toBlob(blob => {
+              resolve(blob ? URL.createObjectURL(blob) : "");
+            }, "image/jpeg", 0.82);
+          } else {
+            resolve(outC.toDataURL("image/jpeg", 0.78));
+          }
+        } catch (_) {
+          resolve("");
+        }
+      });
+    });
+  }
+
+  // =========================================================================
+  // 6. 2D DIMENSIONED MULTI-VIEW GFC SVG RENDERER (100% LIVE 3D-SYNCED!)
+  // =========================================================================
+  function render2DGfcSvg(eng) {
+    const comp = COMPONENTS[state.activeComp] || { name: state.activeComp };
+    const cid = state.activeComp;
+    const visP = cid === "pile_cap" ? { ...state.params, pileLen: 3200 } : state.params;
+    const G = typeof window !== "undefined" ? window.DL_REBAR_2D_GFC : null;
+    if (G && typeof G.buildMultiViewModel === "function" && typeof G.renderMultiViewSvg === "function") {
+      const sgs = getActiveCompiledSprayGroups();
+      const model = G.buildMultiViewModel(cid, visP, Number(state.cover) || 50, sgs, {
+        singleBarMode: state.view2dSingleBar !== false,
+        extraGroups3D: state.customGroups3D || [],
+      });
+      if (eng) {
+        model.total_steel_kg = Number(eng.totalSteelKg != null ? eng.totalSteelKg : model.total_steel_kg);
+        model.concrete_m3 = Number(eng.concVol != null ? eng.concVol : model.concrete_m3);
+      }
+      state._last2dModel = model;
+      if (cid !== "solid_slab" && state.view2dFilter === "detailCB") {
+        state.view2dFilter = "all";
+      }
+      return G.renderMultiViewSvg(model, {
+        viewFilter: state.view2dFilter || "all",
+        theme: state.view2dTheme || "light",
+        concreteGrade: state.concreteGrade,
+        steelGrade: state.steelGrade,
+        templateName: state.activeTemplateName || comp.name,
+        cadSettings: (window.DL_CAD_SETTINGS && typeof window.DL_CAD_SETTINGS.get === "function") ? window.DL_CAD_SETTINGS.get() : null,
+      });
+    }
+    return `<div style="padding:24px;text-align:center;color:var(--ink2)">2D GFC Multi-View Engine loading…</div>`;
+  }
+
+  function renderTemplateDrafting2DMapHtml() {
+    const model = state._last2dModel;
+    const grps = (model && Array.isArray(model.groups_eval)) ? model.groups_eval : [];
+    if (!grps.length) return "";
+    const badge = v => {
+      const r = String((v && v.repr) || "profile").toLowerCase();
+      const vis = (v && v.visual) || r;
+      if (r === "dot") return `<span class="dl-d2d-badge dl-d2d-dot">● Dot</span> <span style="opacity:.8">${esc(vis)}</span>`;
+      if (r === "zone_range") return `<span class="dl-d2d-badge dl-d2d-zone">↔ Zone</span> <span style="opacity:.8">${esc(vis)}</span>`;
+      if (r === "hidden") return `<span class="dl-d2d-badge dl-d2d-hidden">✕ Hidden</span>`;
+      return `<span class="dl-d2d-badge dl-d2d-profile">━ Profile</span> <span style="opacity:.8">${esc(vis)}</span>`;
+    };
+    const rows = grps.map(g => {
+      const d2 = g.drafting_2d || {};
+      const vs = d2.views || {};
+      return `<tr>
+        <td><b>${esc(g.mark)}</b></td>
+        <td>T${Number(g.dia_mm || 16)} · ${esc(String(g.desc || "").slice(0, 26))}</td>
+        <td><code>${esc(d2.bar_axis || "-")}</code></td>
+        <td>${badge(vs.cross_section)}</td>
+        <td>${badge(vs.elevation)}</td>
+        <td>${badge(vs.plan)}</td>
+        <td><b>${esc(d2.shape_tag || g.shape || "")}</b></td>
+      </tr>`;
+    }).join("");
+    return `<details class="dl-d2d-map" open>
+      <summary style="cursor:pointer;font-size:12px;font-weight:800;color:#0f2b46">📐 Template 2D Drafting Info (${grps.length} Bar Groups — Auto Dot vs Profile vs Zone Map per View)</summary>
+      <div style="overflow-x:auto;margin-top:6px">
+        <table>
+          <thead><tr><th>Mark</th><th>Bar Group</th><th>3D Axis</th><th>Cross-Section (XZ)</th><th>Elevation (YZ)</th><th>Plan (XY)</th><th>Shape</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </details>`;
+  }
+
+  function ensureMouseDesignerState() {
+    const MD = typeof window !== "undefined" ? window.DL_REBAR_MOUSE_DESIGNER : null;
+    if (!MD) return null;
+    if (!state.mouseDesigner || state.mouseDesigner.compId !== state.activeComp) {
+      state.mouseDesigner = MD.createInitialState(state.activeComp, state.cover);
+      state.mouseDesigner.draftMark = `U${(state.customSprayGroups || []).length + 1}`;
+    }
+    return state.mouseDesigner;
+  }
+
+  function renderMouseDesignerHtml() {
+    const MD = typeof window !== "undefined" ? window.DL_REBAR_MOUSE_DESIGNER : null;
+    const ds = ensureMouseDesignerState();
+    if (!MD || !ds) return `<div style="padding:24px;text-align:center;color:var(--ink2)">Visual Mouse Bar Designer loading…</div>`;
+    // Populate available bridge components for direct in-fullscreen component switching (K-97)
+    const { P: pObj } = getBridgeCtx();
+    const activeSet = (!state.showAllShapes && pObj && window.DL_REBAR && typeof window.DL_REBAR.resolveForBridge === "function")
+      ? Object.keys(COMPONENTS).filter(id => {
+          const c = COMPONENTS[id];
+          if (id === state.activeComp) return true;
+          const bt = String(pObj.type || "tbeam").toLowerCase();
+          if (id === "box_2cell") return bt === "box";
+          if (id === "solid_slab") return bt === "slab" || bt === "voided";
+          if (id === "psci_girder") return bt === "psci";
+          if (id === "psc_box_1cell") return bt === "pscbox" || bt === "balcant";
+          if (id === "tbeam_3g") return bt === "tbeam" || bt === "splate" || bt === "sbox" || bt === "arch" || bt === "truss" || bt === "cstay" || bt === "susp";
+          if (id === "open_footing") return String(pObj.foundPier || pObj.found || "").includes("open") || String(pObj.foundAbut || "").includes("open");
+          if (id === "well_caisson") return String(pObj.foundPier || pObj.found || "").includes("well") || String(pObj.foundAbut || "").includes("well");
+          if (id === "pile_cap") return !String(pObj.foundPier || pObj.found || "").includes("open") && !String(pObj.foundPier || pObj.found || "").includes("well");
+          return Boolean(c);
+        })
+      : Object.keys(COMPONENTS);
+    state.availableComponents = activeSet.map(id => ({ id, label: COMPONENTS[id] ? COMPONENTS[id].short : id }));
+    state.activeCompLabel = COMPONENTS[state.activeComp] ? COMPONENTS[state.activeComp].short : state.activeComp;
+    return MD.renderDesignerPanelHTML(ds, state, getActiveCompiledSprayGroups());
+  }
+
+  function openFullScreenMouseDesigner() {
+    const ds = ensureMouseDesignerState();
+    if (ds && !ds._userSetLayout) {
+      ds.viewLayout = "split";
+      ds.show3dPreview = true;
+    }
+    state.activeView = "mouse";
+    rerenderTabbody();
+  }
+
+  // =========================================================================
+  // 7. EXPORTS & CODE-RUNNING TEMPLATE AI (`POST /api/rebar-ai/suggest`)
+  // =========================================================================
+  function currentPayload() {
+    return {
+      component: state.activeComp,
+      activeComp: state.activeComp,
+      concreteGrade: state.concreteGrade,
+      steelGrade: state.steelGrade,
+      cover: state.cover,
+      params: state.params,
+      layers: state.layers,
+      customSprayGroups: state.customSprayGroups || [],
+      sprayGroups: getActiveCompiledSprayGroups(),
+      customGroups3D: state.customGroups3D || [],
+      activePattern: state.activePattern || "uniform_straight",
+      cutRatio: Number(state.cutRatio != null ? state.cutRatio : 0.20),
+      stirrupZone: state.stirrupZone || "zoned_3",
+      templateName: state.activeTemplateName || "",
+      singleBarMode: state.view2dSingleBar !== false,
+      cad_settings: (window.DL_CAD_SETTINGS && typeof window.DL_CAD_SETTINGS.get === "function") ? window.DL_CAD_SETTINGS.get() : {},
+    };
+  }
+
+  async function downloadServerFile(endpoint, fallbackName, bodyObj) {
+    try {
+      const resp = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(bodyObj || currentPayload()),
+      });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const blob = await resp.blob();
+      const cd = resp.headers.get("Content-Disposition") || "";
+      const m = cd.match(/filename="([^"]+)"/);
+      const fname = (m && m[1]) || fallbackName;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 300);
+      notify(`Downloaded ${fname}`);
+    } catch (err) {
+      notify("Export failed: " + err.message);
+    }
+  }
+
+  function formatAiMd(text) {
+    return esc(text || "")
+      .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\r?\n/g, "<br>");
+  }
+
+  function syncBridgeStateQuietly(refreshMain3D = false) {
+    state._suppressExternalRerender = true;
+    try {
+      if (typeof autosave === "function") autosave();
+      if (typeof calc === "function") calc();
+    } finally {
+      state._suppressExternalRerender = false;
+    }
+    if (refreshMain3D && window.DL_3D && typeof window.DL_3D.refresh === "function") {
+      try { window.DL_3D.refresh(); } catch (_) {}
+    }
+  }
+
+  function jumpToMain3DRebarView() {
+    syncBridgeStateQuietly(true);
+    if (window.DL_BRIDGE && typeof window.DL_BRIDGE.switchTab === "function") {
+      window.DL_BRIDGE.switchTab("checks");
+    }
+    setTimeout(() => {
+      if (window.DL_3D && typeof window.DL_3D.setViewMode === "function") {
+        window.DL_3D.setViewMode("3d");
+        const st = window.DL_3D.getState && window.DL_3D.getState();
+        if (st && !st.showRebar) {
+          const bReb = document.getElementById("dl-3d-rebar");
+          if (bReb) bReb.click();
+        }
+        if (st && !st.xray) {
+          const bXr = document.getElementById("dl-3d-xray");
+          if (bXr) bXr.click();
+        }
+        if (window.DL_3D.refresh) window.DL_3D.refresh();
+      }
+      const p3 = document.getElementById("dl-3d-panel") || document.querySelector(".sketchbox");
+      if (p3 && p3.scrollIntoView) p3.scrollIntoView({ behavior: "smooth", block: "center" });
+      notify("Showing your active Rebar Templates live on the Full 1:1 3D Bridge!");
+    }, 45);
+  }
+
+  function saveCurrentManualArrangementAsTemplate(customName, makeDefault) {
+    const compKey = state.activeBridgeComp || COMPONENTS[state.activeComp].bridgeKey || "rcc_girder";
+    const eng = computeEngineeringModel();
+    const sprayList = getActiveCompiledSprayGroups();
+    const firstGrp = state.layers[0] || (sprayList[0] ? { dia: sprayList[0].dia_mm, qty: sprayList[0].gap.gap_mm || sprayList[0].gap.count, mode: sprayList[0].gap.mode === "count" ? "count" : "spacing" } : { dia: 20, qty: 150, mode: "spacing" });
+    const cleanName = String(customName || "").trim() || `${COMPONENTS[state.activeComp].short} Spray Template (${sprayList.length} Groups · T${firstGrp.dia})`;
+    const studioSnap = {
+      specVersion: 3,
+      activeComp: state.activeComp,
+      concreteGrade: state.concreteGrade,
+      steelGrade: state.steelGrade,
+      cover: state.cover,
+      activePattern: state.activePattern,
+      cutRatio: state.cutRatio,
+      stirrupZone: state.stirrupZone,
+      params: JSON.parse(JSON.stringify(state.params || {})),
+      layers: JSON.parse(JSON.stringify(state.layers || [])),
+      customSprayGroups: JSON.parse(JSON.stringify(state.customSprayGroups || [])),
+      sprayGroups: JSON.parse(JSON.stringify(sprayList)),
+    };
+    const allDias = Array.from(new Set([
+      ...state.layers.map(l => Number(l.dia)),
+      ...sprayList.map(s => Number(s.dia_mm)),
+    ].filter(Boolean)));
+    const saved = window.DL_REBAR.addCustomTemplate(
+      {
+        specVersion: 3,
+        component: compKey,
+        studioComp: state.activeComp,
+        name: cleanName,
+        codeRef: `${state.concreteGrade} / ${state.steelGrade} · Cover ${state.cover}mm · Bar+Path+Gap (IRC:112)`,
+        pattern: state.activePattern || "alternate_curtailed",
+        curtailShare: state.curtailShare || 0.45,
+        cutMin: Math.max(0.10, Number(state.cutRatio || 0.20) - 0.04),
+        cutMax: Math.min(0.45, Number(state.cutRatio || 0.20) + 0.06),
+        stirrupZone: state.stirrupZone || "zoned_3",
+        allowedDias: allDias.length ? allDias : [20],
+        preferredDiaMm: Number(firstGrp.dia || 20),
+        preferredQty: Number(firstGrp.qty || 150),
+        preferredMode: firstGrp.mode || "spacing",
+        studioState: studioSnap,
+        sprayGroups: JSON.parse(JSON.stringify(sprayList)),
+        customSprayGroups: JSON.parse(JSON.stringify(state.customSprayGroups || [])),
+        customGroups3D: [],
+        totalSteelKg: +eng.totalSteelKg.toFixed(2),
+        steelRatioKgM3: +eng.ratioKgM3.toFixed(2),
+        concreteM3: +eng.concVol.toFixed(3),
+        irc112Pass: Boolean(eng.ircOk),
+      },
+      { setAsDefault: Boolean(makeDefault) }
+    );
+    state.activeTemplateId = saved.id;
+    state.activeTemplateName = saved.name;
+    state.lastCreatedTplId = saved.id;
+    const { P: pObj } = getBridgeCtx();
+    if (pObj) {
+      if (!pObj.rebarTplCfg || typeof pObj.rebarTplCfg !== "object") pObj.rebarTplCfg = {};
+      pObj.rebarTplCfg[compKey] = {
+        mode: makeDefault ? "default" : "manual",
+        templateId: saved.id,
+        customSizing: false,
+      };
+    }
+    syncBridgeStateQuietly(true);
+    state.leftSubTab = "templates";
+    rerenderTabbody();
+    notify(makeDefault ? `Saved "${saved.name}" & set as ★ Default Template!` : `Saved "${saved.name}" & applied to bridge!`);
+    return saved;
+  }
+
+  function applyTemplateDataFromBackend(data) {
+    const st = data.state || {};
+    if (st.activeComp && COMPONENTS[st.activeComp]) {
+      state.activeComp = st.activeComp;
+      state.activeBridgeComp = COMPONENTS[st.activeComp].bridgeKey || state.activeBridgeComp;
+    }
+    if (st.concreteGrade) state.concreteGrade = st.concreteGrade;
+    if (st.steelGrade) state.steelGrade = st.steelGrade;
+    if (st.cover) state.cover = Number(st.cover);
+    if (st.params) state.params = st.params;
+    const hasCustom3D = Array.isArray(data.custom_groups_3d) && data.custom_groups_3d.length > 0;
+    const incomingSpray = Array.isArray(data.custom_spray_groups)
+      ? data.custom_spray_groups
+      : (Array.isArray(st.customSprayGroups) ? st.customSprayGroups : null);
+    if (Array.isArray(st.layers)) {
+      const pal = ["#ef4444", "#f59e0b", "#3b82f6", "#10b981", "#a855f7", "#06b6d4"];
+      state.layers = st.layers.map((l, idx) => normalizeLayerBlock({
+        ...l,
+        color: l.color || pal[idx % pal.length],
+        visible: l.visible !== false,
+      }, idx, state.activeComp));
+    }
+    if (incomingSpray) {
+      state.customSprayGroups = JSON.parse(JSON.stringify(incomingSpray));
+    } else if (data.created_template && Array.isArray(data.created_template.customSprayGroups)) {
+      state.customSprayGroups = JSON.parse(JSON.stringify(data.created_template.customSprayGroups));
+    }
+    if (Array.isArray(data.custom_groups_3d)) {
+      state.customGroups3D = data.custom_groups_3d;
+    }
+
+    let savedTpl = null;
+    if (data.created_template && window.DL_REBAR && typeof window.DL_REBAR.addCustomTemplate === "function") {
+      const ct = data.created_template;
+      state.activePattern = ct.pattern || state.activePattern;
+      state.cutRatio = Number(ct.cutMin || 0.20);
+      state.stirrupZone = ct.stirrupZone || "zoned_3";
+      state.activeTemplateName = ct.name || "AI Custom Template";
+      state.activeTemplateCodeRef = ct.codeRef || "IRC:112 / IS:2502";
+
+      // Backend already persisted to server store (`skipServerPersist: true` avoids duplicate POST)
+      savedTpl = window.DL_REBAR.addCustomTemplate(
+        {
+          ...ct,
+          component: ct.comp || ct.component || state.activeBridgeComp,
+          aiCreated: true,
+        },
+        { skipServerPersist: true }
+      );
+      state.activeTemplateId = savedTpl.id;
+      state.lastCreatedTplId = savedTpl.id;
+      state.leftSubTab = "templates";
+      if (state.activeView !== "2d" && state.activeView !== "bbs") state.activeView = "3d";
+
+      const { P: pObj } = getBridgeCtx();
+      if (pObj) {
+        if (!pObj.rebarTplCfg || typeof pObj.rebarTplCfg !== "object") pObj.rebarTplCfg = {};
+        const bKey = savedTpl.component;
+        pObj.rebarTplCfg[bKey] = { mode: "manual", templateId: savedTpl.id, customSizing: false };
+        state.activeBridgeComp = bKey;
+        syncBridgeStateQuietly(true);
+      }
+    } else {
+      syncLiveStudioEditsToBridgeCfg(true);
+    }
+    if (threeCtx) threeCtx.autoFrame = true;
+    return savedTpl;
+  }
+
+  function getTemplateAiSpeechText(m) {
+    if (!m) return "";
+    if (m.plainText && String(m.plainText).trim()) return String(m.plainText).trim();
+    const rawHtml = String(m.html || "")
+      .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, " ")
+      .replace(/<[^>]+>/g, " ");
+    return rawHtml.replace(/\s+/g, " ").trim();
+  }
+
+  function renderTemplateAiMsgHeader(m, idx) {
+    if (!m || m.sender !== "ai") return "";
+    const vKey = `tpl:${idx}`;
+    const isSpk = Boolean(window.DL_VOICE && window.DL_VOICE.isSpeaking(vKey));
+    const isLoad = Boolean(window.DL_VOICE && window.DL_VOICE.isSpeakingLoading(vKey));
+    const listenBtn = !m.streaming
+      ? `<button type="button" class="dl-msg-listen-btn ${isSpk ? "is-speaking" : ""}" data-rs-listen-idx="${idx}" data-voice-key="${vKey}" title="Template AI का जवाब सुनें / रोकें">${isLoad ? "⏳ Loading..." : (isSpk ? "⏹ Stop" : "🔊 Listen")}</button>`
+      : "";
+    return `<div class="dl-rs-msg-hdr"><span style="font-size:11px;font-weight:800;color:var(--green)">✦ ${esc(m.title || "Template AI")}</span>${listenBtn}</div>`;
+  }
+
+  function syncTemplateAiVoiceUi() {
+    if (!window.DL_VOICE) return;
+    const snap = window.DL_VOICE.getSnapshot();
+    const micBtn = document.getElementById("rs-ai-mic-btn");
+    if (micBtn) {
+      const listening = snap.listeningScope === "template_ai";
+      const transcribing = snap.transcribingScope === "template_ai";
+      micBtn.classList.toggle("is-listening", listening);
+      micBtn.textContent = transcribing ? "⏳ ..." : (listening ? "⏹ Listening" : "🎙 Speak");
+      micBtn.title = listening ? "बोलना रोकने के लिए दबाएँ (Stop Speak)" : "बोलकर सरिया निर्देश दें (Voice Input — Speak)";
+    }
+    const vLangBtn = document.getElementById("rs-ai-vlang-btn");
+    if (vLangBtn) {
+      vLangBtn.textContent = snap.lang === "en-IN" ? "EN" : "हिं";
+      vLangBtn.title = snap.lang === "en-IN" ? "Voice Language: English (India) — Click for Hindi" : "Voice Language: हिंदी / Hinglish — Click for English";
+    }
+    const autoBtn = document.getElementById("rs-ai-auto-listen-btn");
+    if (autoBtn) {
+      const on = Boolean(snap.autoListen && snap.autoListen.template_ai);
+      autoBtn.classList.toggle("is-auto-on", on);
+      autoBtn.textContent = on ? "🔊 Auto ●" : "🔊 Auto";
+    }
+    const logEl = document.getElementById("rs-ai-log");
+    if (logEl) {
+      logEl.querySelectorAll(".dl-msg-listen-btn").forEach(btn => {
+        const key = btn.dataset.voiceKey || "";
+        const active = Boolean(key && snap.speakingKey === key);
+        const loading = Boolean(active && snap.speakingLoading);
+        btn.classList.toggle("is-speaking", active);
+        btn.textContent = loading ? "⏳ Loading..." : (active ? "⏹ Stop" : "🔊 Listen");
+      });
+    }
+  }
+
+  function updateAiLogDomOnly() {
+    const logEl = document.getElementById("rs-ai-log");
+    if (!logEl) return;
+    logEl.innerHTML = state.aiLog.map((m, idx) => `
+      <div class="dl-rs-msg ${m.sender === "user" ? "usr" : ""}" data-ai-msg-idx="${idx}">
+        ${renderTemplateAiMsgHeader(m, idx)}
+        <div class="dl-rs-msg-body">${m.html}</div>
+      </div>`).join("");
+    bindAiLogInlineButtons(logEl);
+    syncTemplateAiVoiceUi();
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function updateSingleAiMsgDom(msgIdx) {
+    const logEl = document.getElementById("rs-ai-log");
+    if (!logEl) return;
+    const m = state.aiLog[msgIdx];
+    if (!m) return;
+    let rowEl = logEl.querySelector(`[data-ai-msg-idx="${msgIdx}"]`);
+    if (!rowEl) {
+      rowEl = document.createElement("div");
+      rowEl.className = `dl-rs-msg ${m.sender === "user" ? "usr" : ""}`;
+      rowEl.setAttribute("data-ai-msg-idx", String(msgIdx));
+      rowEl.innerHTML = `${renderTemplateAiMsgHeader(m, msgIdx)}<div class="dl-rs-msg-body"></div>`;
+      logEl.appendChild(rowEl);
+    } else if (m.sender === "ai") {
+      const hdrEl = rowEl.querySelector(".dl-rs-msg-hdr");
+      if (hdrEl) {
+        hdrEl.outerHTML = renderTemplateAiMsgHeader(m, msgIdx);
+      }
+    }
+    const bodyEl = rowEl.querySelector(".dl-rs-msg-body");
+    if (bodyEl) bodyEl.innerHTML = m.html;
+    bindAiLogInlineButtons(rowEl);
+    syncTemplateAiVoiceUi();
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function bindAiLogInlineButtons(rootEl) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll("[data-rs-listen-idx]").forEach(btn => {
+      btn.onclick = () => {
+        if (!window.DL_VOICE) return;
+        const mIdx = Number(btn.dataset.rsListenIdx);
+        const msg = state.aiLog[mIdx];
+        const spoken = getTemplateAiSpeechText(msg);
+        if (!spoken) return;
+        window.DL_VOICE.toggleSpeak(spoken, { scope: "template_ai", key: `tpl:${mIdx}` });
+      };
+    });
+    rootEl.querySelectorAll("[data-rs-chat-set-def]").forEach(btn => {
+      btn.onclick = () => {
+        const tid = btn.dataset.rsChatSetDef;
+        const ck = btn.dataset.rsChatComp || state.activeBridgeComp;
+        if (window.DL_REBAR && typeof window.DL_REBAR.setDefaultTemplate === "function") {
+          window.DL_REBAR.setDefaultTemplate(ck, tid, true);
+          syncBridgeStateQuietly(false);
+          btn.textContent = "★ Set as Default ✓";
+          btn.disabled = true;
+          refreshLeftAndCenterInPlace();
+          notify("Set as ★ Default Template! It will appear in the Main 3D Bridge View.");
+        }
+      };
+    });
+    rootEl.querySelectorAll("[data-rs-chat-view-3d]").forEach(btn => {
+      btn.onclick = () => jumpToMain3DRebarView();
+    });
+  }
+
+  function refreshLeftAndCenterInPlace() {
+    // Update left component/template cards, header subtitle, 3D cage, and legend WITHOUT wiping `#rs-ai-log` or `#rs-ai-inp`!
+    const tb = document.getElementById("tabbody");
+    if (!tb || !document.getElementById("dl-rebar-studio-root")) return;
+    const savedLogHtml = document.getElementById("rs-ai-log")?.innerHTML;
+    const savedInpVal = document.getElementById("rs-ai-inp")?.value || "";
+    const hadFocus = document.activeElement && document.activeElement.id === "rs-ai-inp";
+    rerenderTabbody();
+    const newInp = document.getElementById("rs-ai-inp");
+    if (newInp) {
+      newInp.value = savedInpVal;
+      if (hadFocus) newInp.focus();
+    }
+    if (savedLogHtml && state.sendingAi) {
+      const logEl = document.getElementById("rs-ai-log");
+      if (logEl) {
+        logEl.innerHTML = savedLogHtml;
+        bindAiLogInlineButtons(logEl);
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+    }
+  }
+
+  async function sendRebarAiPrompt(rawPrompt, opts = {}) {
+    const q = String(rawPrompt || "").trim();
+    if (!q) return;
+    const isAutoFixTurn = Boolean(opts && opts._isAutoFixTurn);
+    const inpEl = document.getElementById("rs-ai-inp");
+    if (!isAutoFixTurn && inpEl && inpEl.value.trim() === q) inpEl.value = "";
+
+    if (!isAutoFixTurn) {
+      state.aiLog.push({ sender: "user", title: "You", html: esc(q) });
+      updateSingleAiMsgDom(state.aiLog.length - 1);
+    }
+
+    if (state.sendingAi && !isAutoFixTurn) {
+      state.aiQueued.push(q);
+      return;
+    }
+
+    if (!isAutoFixTurn) pushHistory();
+    state.sendingAi = true;
+    const liveMsg = {
+      sender: "ai",
+      title: isAutoFixTurn ? "Template AI · 3D Self-Correction" : "Template AI",
+      streaming: true,
+      plainText: "",
+      html: `<i style="color:var(--ink2)">${isAutoFixTurn ? "Capturing 3D feedback &amp; correcting bar alignment..." : "Thinking..."}</i>`,
+    };
+    state.aiLog.push(liveMsg);
+    const liveMsgIdx = state.aiLog.length - 1;
+    updateSingleAiMsgDom(liveMsgIdx);
+
+    let streamedText = "";
+    let streamedReasoning = "";
+    let doneData = null;
+    let appliedTpl = null;
+    let backendVisualAudit = null;
+    let autoFollowupPrompt = "";
+
+    // FIX B-2: ZERO synchronous WebGL PNG capture before sending! Only send snapshot if auto-fixing an explicit visual defect.
+    const preWebglSnap = (opts && opts.webglSnapshotB64) || undefined;
+    const preBounds = (opts && opts.webglBoundsIssues) || auditLiveThreeSceneBounds().issues;
+
+    const renderThoughtHtml = (rTxt, isStreaming) => {
+      if (!rTxt || !rTxt.trim()) return "";
+      return `<details class="dl-thought-box" ${isStreaming ? "open" : ""} style="margin-bottom:8px"><summary>🧠 Thought Process${isStreaming ? " — Reasoning..." : ""}</summary><div class="dl-thought-body">${esc(rTxt)}</div></details>`;
+    };
+
+    try {
+      const resp = await fetch("/api/rebar-ai/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: q,
+          thinking_level: state.thinkingLevel || "standard",
+          state: currentPayload(),
+          spray_groups: getActiveCompiledSprayGroups(),
+          custom_spray_groups: state.customSprayGroups || [],
+          custom_groups_3d: state.customGroups3D || [],
+          bridge_comp: state.activeBridgeComp,
+          llm_history: state.aiHistory,
+          webgl_snapshot_b64: preWebglSnap,
+          webgl_bounds_issues: preBounds && preBounds.length ? preBounds : undefined,
+        }),
+      });
+      if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`);
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buf = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let sepIdx;
+        while ((sepIdx = buf.indexOf("\n\n")) >= 0) {
+          const frame = buf.slice(0, sepIdx);
+          buf = buf.slice(sepIdx + 2);
+          let evName = "message";
+          let dataLine = "";
+          frame.split(/\r?\n/).forEach(l => {
+            if (l.startsWith("event:")) evName = l.slice(6).trim();
+            else if (l.startsWith("data:")) dataLine += l.slice(5).trim();
+          });
+          if (!dataLine) continue;
+          let parsed = null;
+          try { parsed = JSON.parse(dataLine); } catch (_) { continue; }
+
+          if (evName === "reasoning" && parsed.text) {
+            streamedReasoning += parsed.text;
+            liveMsg.html = `${renderThoughtHtml(streamedReasoning, !streamedText)}${streamedText ? `<div>${formatAiMd(streamedText)}</div>` : ""}`;
+            updateSingleAiMsgDom(liveMsgIdx);
+          } else if (evName === "delta" && parsed.text) {
+            streamedText += parsed.text;
+            liveMsg.html = `${renderThoughtHtml(streamedReasoning, false)}<div>${formatAiMd(streamedText)}</div>`;
+            updateSingleAiMsgDom(liveMsgIdx);
+          } else if (evName === "step" && parsed.label) {
+            if (!streamedText) {
+              liveMsg.html = `${renderThoughtHtml(streamedReasoning, false)}<i style="color:var(--ink2)">&#9881; ${esc(parsed.label)}...</i>`;
+              updateSingleAiMsgDom(liveMsgIdx);
+            }
+          } else if (evName === "visual_audit") {
+            backendVisualAudit = parsed;
+          } else if (evName === "template_ready") {
+            appliedTpl = applyTemplateDataFromBackend(parsed);
+            if (parsed.visual_audit) backendVisualAudit = parsed.visual_audit;
+            // Rebuild 3D cage OR live 2D Multi-View SVG immediately without wiping chat DOM!
+            if (state.activeView === "3d") {
+              rebuild3DCage();
+            } else if (state.activeView === "2d") {
+              const svgHost = document.getElementById("rs-svg-host");
+              if (svgHost) svgHost.innerHTML = render2DGfcSvg(computeEngineeringModel());
+            }
+          } else if (evName === "done") {
+            doneData = parsed;
+          }
+        }
+      }
+
+      if (doneData) {
+        if (Array.isArray(doneData.llm_history)) state.aiHistory = doneData.llm_history;
+        if (doneData.visual_audit) backendVisualAudit = doneData.visual_audit;
+        if (!appliedTpl && doneData.created_template) {
+          appliedTpl = applyTemplateDataFromBackend(doneData);
+        }
+
+        // Refresh Left Template list & 3D cage once cleanly without losing chat/input state!
+        let postSnapUrl = "";
+        let postBounds = { ok: true, issues: [] };
+        if (appliedTpl || backendVisualAudit) {
+          refreshLeftAndCenterInPlace();
+          postBounds = auditLiveThreeSceneBounds();
+          // Lightweight non-blocking Blob URL montage (zero 800KB base64 string in DOM!)
+          postSnapUrl = (backendVisualAudit && backendVisualAudit.snapshot_url) || (await capture3DTemplateMontageAsync());
+        }
+
+        const finalReply = doneData.reply || streamedText || "";
+        const sm = doneData.summary || {};
+        const codeBlock = doneData.executed_code
+          ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:11.5px;font-weight:700;color:#0284c7">View Executed Python Template Code</summary><pre style="margin:6px 0 0;padding:8px;border-radius:6px;background:#0f172a;color:#e2e8f0;font-size:11px;overflow-x:auto">${esc(doneData.executed_code)}</pre></details>`
+          : "";
+        const isAlreadyDef = appliedTpl && window.DL_REBAR && window.DL_REBAR.getDefaultTemplateForComp && window.DL_REBAR.getDefaultTemplateForComp(appliedTpl.component) === appliedTpl.id;
+        const newBadge = appliedTpl
+          ? `<div class="dl-rs-new-banner">
+              <div>✓ <b>New Template Active on Bridge:</b> ${esc(appliedTpl.name)}</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+                <button type="button" class="dl-rs-btn dl-rs-btn-star" style="padding:3px 9px;font-size:11px" data-rs-chat-set-def="${esc(appliedTpl.id)}" data-rs-chat-comp="${esc(appliedTpl.component)}" ${isAlreadyDef ? "disabled" : ""}>${isAlreadyDef ? "★ Default Template ✓" : "★ Set as Default Template"}</button>
+                <button type="button" class="dl-rs-btn" style="padding:3px 9px;font-size:11px" data-rs-chat-view-3d="1">👁 View on Main 3D Bridge</button>
+              </div>
+            </div>`
+          : "";
+        const statRow = appliedTpl
+          ? `<div class="dl-rs-ai-stat">Concrete: <b>${Number(sm.concrete_m3 || 0).toFixed(2)} m³</b> · Steel: <b>${Number(sm.total_steel_kg || 0).toFixed(1)} kg</b> (${Number(sm.steel_ratio_kg_m3 || 0).toFixed(1)} kg/m³) · IRC:112: <b style="color:${sm.irc112_pass ? "#059669" : "#d97706"}">${sm.irc112_pass ? "PASS" : "CHECK"}</b></div>`
+          : "";
+
+        const snapImgSrc = postSnapUrl || (backendVisualAudit && backendVisualAudit.snapshot_url) || "";
+        const allOkVis = postBounds.ok && (!backendVisualAudit || backendVisualAudit.visual_ok !== false);
+        const visFeedbackHtml = snapImgSrc
+          ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:11.5px;font-weight:700;color:${allOkVis ? "#059669" : "#d97706"}">📸 3D Visual Feedback ${allOkVis ? "Verified (0 protrusions)" : "Captured — Inspecting"}</summary><div style="margin-top:6px"><img src="${snapImgSrc}" alt="3D Rebar Inspection Montage" loading="lazy" style="width:100%;border-radius:7px;border:1px solid #334155;display:block"/></div></details>`
+          : "";
+
+        const finalReasoning = (doneData && doneData.reasoning) || streamedReasoning || "";
+        liveMsg.streaming = false;
+        liveMsg.plainText = finalReply;
+        liveMsg.html = `${renderThoughtHtml(finalReasoning, false)}<div>${formatAiMd(finalReply)}</div>${newBadge}${statRow}${visFeedbackHtml}${codeBlock}`;
+        updateSingleAiMsgDom(liveMsgIdx);
+
+        if (finalReply && !isAutoFixTurn && window.DL_VOICE && window.DL_VOICE.isAutoListen("template_ai")) {
+          window.DL_VOICE.speak(finalReply, { scope: "template_ai", key: `tpl:${liveMsgIdx}` });
+        }
+
+        if (!postBounds.ok && !isAutoFixTurn && appliedTpl) {
+          autoFollowupPrompt = `Visual 3D WebGL inspection detected bar placement issue(s): ${postBounds.issues.join("; ")}. Call capture_and_inspect_3d_template and rebuild the template using semantic axis-locked methods (tb.place_longitudinal_bars / tb.place_transverse_bars / tb.place_closed_stirrups) so 0 bars protrude outside concrete.`;
+          state._pendingAutoFixIssues = postBounds.issues;
+        }
+      }
+    } catch (err) {
+      liveMsg.streaming = false;
+      liveMsg.plainText = err.message || "";
+      liveMsg.html = `<span style="color:#dc2626">${esc(err.message)}</span>`;
+      updateSingleAiMsgDom(liveMsgIdx);
+    } finally {
+      liveMsg.streaming = false;
+      state.sendingAi = false;
+      updateSingleAiMsgDom(liveMsgIdx);
+      if (autoFollowupPrompt) {
+        const issFix = state._pendingAutoFixIssues || [];
+        state._pendingAutoFixIssues = [];
+        await sendRebarAiPrompt(autoFollowupPrompt, {
+          _isAutoFixTurn: true,
+          webglBoundsIssues: issFix,
+        });
+      } else if (state.aiQueued.length > 0) {
+        const nextQ = state.aiQueued.shift();
+        sendRebarAiPrompt(nextQ);
+      }
+    }
+  }
+
+  // =========================================================================
+  // 8. FULL-WIDTH SCOPED CSS & UNIFIED 3-COLUMN STUDIO RENDERER
+  // =========================================================================
+  function injectStudioCSS() {
+    if (document.getElementById("dl-rebar-studio-css")) return;
+    const st = document.createElement("style");
+    st.id = "dl-rebar-studio-css";
+    st.textContent = `
+      .dl-rs-wrap { border:1px solid var(--line); border-radius:14px; background:var(--panel); overflow:hidden; margin-top:4px; box-shadow:0 6px 24px rgba(15,23,42,0.06); }
+      .dl-rs-top { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:12px 18px; background:var(--paper); border-bottom:1px solid var(--line); }
+      .dl-rs-title { font-size:16px; font-weight:800; color:var(--ink); margin:0; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+      .dl-rs-sub { font-size:12px; color:var(--ink2); margin-top:3px; }
+      .dl-rs-btns { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+      .dl-rs-btn { padding:7px 12px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:12px; font-weight:600; cursor:pointer; transition:all 0.14s ease; }
+      .dl-rs-btn:hover { border-color:var(--green); color:var(--green); }
+      .dl-rs-btn-pri { background:var(--green); border-color:var(--green); color:#fff !important; }
+      .dl-rs-btn-pri:hover { opacity:0.92; }
+      .dl-rs-btn-back { background:var(--paper); border:1.5px solid var(--ink2); color:var(--ink); font-weight:700; }
+      .dl-rs-grid { display:grid; grid-template-columns: 340px minmax(480px, 1fr) 410px; min-height:670px; }
+      @media (max-width: 1240px) { .dl-rs-grid { grid-template-columns: 310px minmax(0, 1fr); } .dl-rs-right { grid-column: 1 / -1; border-left:0 !important; border-top:1px solid var(--line); } }
+      @media (max-width: 860px) { .dl-rs-grid { grid-template-columns: 1fr; } }
+      .dl-rs-left { border-right:1px solid var(--line); display:flex; flex-direction:column; background:var(--paper); min-width:0; }
+      .dl-rs-center { display:flex; flex-direction:column; min-width:0; background:var(--panel); }
+      .dl-rs-right { border-left:1px solid var(--line); display:flex; flex-direction:column; background:var(--paper); min-width:0; }
+      .dl-rs-sec-hdr { padding:11px 14px 8px; font-size:11px; font-weight:800; letter-spacing:0.05em; text-transform:uppercase; color:var(--ink2); display:flex; justify-content:space-between; align-items:center; }
+      .dl-rs-comp-list { display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:0 12px 10px; border-bottom:1px solid var(--line2); }
+      .dl-rs-ccard { padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:12px; font-weight:600; text-align:left; cursor:pointer; display:flex; flex-direction:column; gap:2px; }
+      .dl-rs-ccard small { font-size:10.5px; color:var(--ink2); font-weight:500; }
+      .dl-rs-ccard.on { border-color:var(--green); background:var(--greenSoft); color:var(--green); font-weight:800; box-shadow:0 2px 8px rgba(10,107,72,0.10); }
+      .dl-rs-subtabs { display:grid; grid-template-columns:1fr 1fr; border-bottom:1px solid var(--line); background:var(--panel); }
+      .dl-rs-stbtn { padding:9px 8px; font-size:12px; font-weight:700; background:none; border:0; border-bottom:2.5px solid transparent; color:var(--ink2); cursor:pointer; }
+      .dl-rs-stbtn.on { color:var(--green); border-bottom-color:var(--green); background:var(--paper); }
+      .dl-rs-scroll { padding:12px; overflow-y:auto; max-height:470px; display:flex; flex-direction:column; gap:9px; flex:1; }
+      .dl-rs-tpl-card { padding:10px 12px; border-radius:10px; border:1px solid var(--line); background:var(--panel); cursor:pointer; transition:all 0.14s ease; }
+      .dl-rs-tpl-card:hover { border-color:var(--green); }
+      .dl-rs-tpl-card.on { border:2px solid var(--green); background:var(--greenSoft); }
+      .dl-rs-tpl-card.is-new { box-shadow:0 0 0 2px rgba(16,185,129,0.28); }
+      .dl-rs-pill { display:inline-block; padding:2px 7px; border-radius:99px; font-size:10px; font-weight:800; background:var(--green); color:#fff; }
+      .dl-rs-pill-new { background:#0284c7; color:#fff; }
+      .dl-rs-pill-star { background:#d97706; color:#fff; }
+      .dl-rs-btn-star { border-color:#d97706 !important; color:#b45309 !important; background:#fffbeb !important; font-weight:700 !important; }
+      .dl-rs-btn-star.is-def { background:#d97706 !important; color:#fff !important; }
+      .dl-rs-btn-3d { background:#1d4ed8 !important; border-color:#1d4ed8 !important; color:#fff !important; font-weight:700 !important; }
+      .dl-rs-vbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid var(--line); background:var(--paper); }
+      .dl-rs-3dhost { width:100%; height:540px; position:relative; overflow:hidden; background:#0f172a; }
+      .dl-rs-legend { display:flex; flex-wrap:wrap; gap:7px; padding:10px 14px; border-top:1px solid var(--line); background:var(--paper); align-items:center; }
+      .dl-rs-leg-pill { display:inline-flex; align-items:center; gap:6px; padding:4px 9px; border-radius:99px; border:1px solid var(--line); background:var(--panel); font-size:11.5px; color:var(--ink); cursor:pointer; }
+      .dl-rs-leg-pill.off { opacity:0.42; text-decoration:line-through; }
+      .dl-rs-ai-hdr { padding:14px 16px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; justify-content:space-between; align-items:center; gap:8px; }
+      .dl-rs-ai-log { padding:16px; overflow-y:auto; max-height:465px; display:flex; flex-direction:column; gap:12px; flex:1; }
+      .dl-rs-msg { padding:12px 14px; border-radius:12px; font-size:13px; line-height:1.54; border:1px solid var(--line2); background:var(--panel); color:var(--ink); box-shadow:0 1px 4px rgba(15,23,42,0.04); }
+      .dl-rs-msg.usr { background:var(--green); color:#fff; border-color:var(--green); align-self:flex-end; max-width:88%; border-radius:12px 12px 3px 12px; }
+      .dl-rs-new-banner { margin-top:8px; padding:7px 10px; border-radius:8px; background:var(--greenSoft); border:1px solid var(--green); color:var(--green); font-size:12px; }
+      .dl-rs-ai-stat { margin-top:8px; padding:6px 9px; border-radius:6px; background:var(--paper); font-family:monospace; font-size:11px; color:var(--ink); }
+      .dl-rs-ai-chips { padding:8px 14px 0; display:flex; flex-wrap:wrap; gap:6px; }
+      .dl-rs-chip { padding:5px 10px; border-radius:99px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:11.5px; cursor:pointer; }
+      .dl-rs-chip:hover { border-color:var(--green); background:var(--greenSoft); color:var(--green); }
+      .dl-rs-ai-form { padding:12px 14px 14px; border-top:1px solid var(--line2); background:var(--panel); display:flex; flex-direction:column; gap:8px; }
+      .dl-rs-ai-form textarea { width:100%; min-height:60px; max-height:120px; resize:vertical; padding:9px 12px; border-radius:10px; border:1px solid var(--line); background:var(--paper); color:var(--ink); font-size:13px; line-height:1.45; }
+      .dl-rs-ai-form textarea:focus { outline:none; border-color:var(--green); }
+      .dl-rs-lcard { border:1px solid var(--line); border-radius:9px; padding:9px 10px; background:var(--panel); }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function contextualPromptsForComp(cid) {
+    if (cid === "pier_circ" || cid === "pier_rect") {
+      return [
+        "Make Seismic Zone V pier template with 24-T28 & spiral @ 95mm",
+        "Switch to Rectangular Pier 1.5x1.0m with inner diamond seismic ties",
+        "Create staggered mid-height cut-off template per IRC:SP:114",
+      ];
+    }
+    if (cid === "box_2cell") {
+      return [
+        "Make 2-cell box template with T20 @ 125mm slab & inward end-wall hooks",
+        "Optimize alternate curtailed slab bars for minimum steel per SP:34",
+        "Upgrade box culvert cover to 75mm and M40 concrete",
+      ];
+    }
+    if (cid === "pile_cap" || cid === "abutment") {
+      return [
+        "Optimize earth-face 50% staggered cut-off template per IRC:112",
+        "Upgrade foundation cage to T25 @ 125mm U-mat & 16-T25 pile bars",
+        "Apply Seismic Zone V confinement @ 100mm c/c",
+      ];
+    }
+    return [
+      "Create SP:34 45° cranked bar template with T20 @ 125mm c/c",
+      "Make 2-layer curtailed T-beam with 6-T32, 4-T25 & 3-zone stirrups @ 100",
+      "Optimize economical alternate bar diameters per IRC:112",
+    ];
+  }
+
+  function renderTabHTML(passedRes) {
+    ensureInitializedFromBridge();
+    injectStudioCSS();
+
+    const ctx = getBridgeCtx();
+    const pObj = ctx.P;
+    const r = passedRes || ctx.res;
+    const rep = (window.DL_REBAR && typeof window.DL_REBAR.resolveForBridge === "function" && r && pObj)
+      ? window.DL_REBAR.resolveForBridge(r, pObj)
+      : null;
+
+    const eng = computeEngineeringModel();
+    const comp = COMPONENTS[state.activeComp];
+
+    // 1. Bridge Components List (synced to active bridge, with crystal-clear Girder vs Cast-in-Situ Deck ownership!)
+    const activeBt = String((pObj && pObj.type) || "tbeam").toLowerCase();
+    const isGirderBridgeUi = ["tbeam", "psci", "box", "extra"].includes(activeBt);
+    let compCardsHtml = "";
+    if (!state.showAllShapes && rep && Array.isArray(rep.activeKeys) && rep.activeKeys.length > 0) {
+      compCardsHtml = rep.activeKeys.map(bk => {
+        const bItem = rep.byComponent[bk];
+        const info = BRIDGE_COMP_LABELS[bk] || { title: bk, icon: "▦" };
+        let cardTitle = info.title;
+        let ownerNote = "";
+        if (bk === "rcc_girder") {
+          cardTitle = activeBt === "psci" ? "PSC I-Girder + PT Cables" : ((activeBt === "box" || activeBt === "extra") ? "PSC Box + PT Cables" : "RCC T-Beam Girder");
+        } else if (bk === "deck_slab" && isGirderBridgeUi) {
+          cardTitle = "Deck Slab & Crash Barrier";
+          ownerNote = " · Cast-in-Situ RCC";
+        } else if (bk === "deck_slab" && activeBt === "slab") {
+          cardTitle = "Solid / PSC Slab Deck";
+        }
+        const isSel = state.activeBridgeComp === bk;
+        const mtTxt = bItem && bItem.chosen ? `${(bItem.chosen.weightKg / 1000).toFixed(2)} MT` : "";
+        const modeTag = bItem && bItem.mode === "default"
+          ? " · ★ Default"
+          : (bItem && bItem.mode === "manual" ? " · ✓ Custom" : " · Auto #1");
+        return `<button type="button" class="dl-rs-ccard ${isSel ? "on" : ""}" data-rs-bcomp="${bk}">
+          <span>${esc(cardTitle)}</span>
+          <small>${esc(mtTxt)}${esc(ownerNote)}${modeTag}</small>
+        </button>`;
+      }).join("");
+    } else {
+      compCardsHtml = Object.values(COMPONENTS).map(c => `
+        <button type="button" class="dl-rs-ccard ${c.id === state.activeComp ? "on" : ""}" data-rs-scomp="${c.id}">
+          <span>${esc(c.short)}</span>
+          <small>Cover ${c.defaultCover} mm</small>
+        </button>`).join("");
+    }
+
+    // 2. Built-In Bar-Arrangement Catalog (53 Templates across 13 Components) + Custom/AI Templates
+    const compRep = getComponentReport(state.activeBridgeComp, rep, r, pObj, state.activeComp);
+    const curDefId = (window.DL_REBAR && window.DL_REBAR.getDefaultTemplateForComp)
+      ? window.DL_REBAR.getDefaultTemplateForComp(state.activeBridgeComp)
+      : "";
+    let templatesHtml = `
+      <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-start-new-tpl" style="width:100%;padding:9px 12px;font-size:12.5px;display:flex;justify-content:center;align-items:center;gap:6px">
+        <span>➕ Create Custom Template</span>
+      </button>`;
+    if (compRep && Array.isArray(compRep.ranked)) {
+      const isAuto = compRep.mode === "auto";
+      templatesHtml += `
+        <div class="dl-rs-tpl-card ${isAuto ? "on" : ""}" data-rs-set-auto="${state.activeBridgeComp}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+            <b style="font-size:12.5px">⚡ Auto Economical Selection</b>
+            ${isAuto ? `<span class="dl-rs-pill">Active</span>` : ""}
+          </div>
+          <div style="font-size:11.5px;color:var(--ink2);margin-top:3px">Automatically picks the lowest-weight passing template among all ${compRep.ranked.length} options (unless a ★ Default is starred below).</div>
+        </div>`;
+
+      templatesHtml += compRep.ranked.map((rk, idx) => {
+        const isChosen = (state.activeTemplateId && state.activeTemplateId === rk.id)
+          || (!state.activeTemplateId && compRep.chosenTpl && compRep.chosenTpl.id === rk.id);
+        const isNew = state.lastCreatedTplId && state.lastCreatedTplId === rk.id;
+        const isDef = Boolean(rk.isDefault || (curDefId && curDefId === rk.id));
+        const spInfo = rk.liveSpray || null;
+        const sgCount = spInfo
+          ? `${spInfo.groupCount} Bar Groups · ${spInfo.ratioKgM3} kg/m³`
+          : (Array.isArray(rk.sprayGroups) && rk.sprayGroups.length ? `${rk.sprayGroups.length} Spray Groups` : "");
+        const arrTag = rk.arrangementTag || (rk.custom ? "Bar+Path+Gap" : "Built-in");
+        const wtDisp = spInfo
+          ? `${spInfo.weightKg.toLocaleString()} kg`
+          : `${(rk.ev.weightKg / 1000).toFixed(2)} MT`;
+        return `
+          <div class="dl-rs-tpl-card ${isChosen ? "on" : ""} ${isNew ? "is-new" : ""}" data-rs-pick-tpl="${esc(rk.id)}" data-rs-pick-comp="${esc(state.activeBridgeComp)}">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
+              <div style="font-size:12.5px;font-weight:700;color:var(--ink)">
+                <span style="font-family:monospace;font-size:10.5px;color:#0284c7;margin-right:4px">${esc(rk.id)}</span>${esc(rk.name)}
+              </div>
+              <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end">
+                ${isDef ? `<span class="dl-rs-pill dl-rs-pill-star">★ DEFAULT</span>` : ""}
+                ${isNew ? `<span class="dl-rs-pill dl-rs-pill-new">✨ NEW</span>` : (rk.custom ? `<span class="dl-rs-pill" style="background:#0284c7">Custom</span>` : `<span class="dl-rs-pill" style="background:#334155">${esc(arrTag)}</span>`)}
+                ${isChosen ? `<span class="dl-rs-pill">✓ Active</span>` : ""}
+                ${rk.custom ? `<button type="button" class="dl-rs-btn" style="padding:1px 6px;font-size:10.5px;color:#dc2626" data-rs-del-tpl="${esc(rk.id)}" title="Delete template">✕</button>` : ""}
+              </div>
+            </div>
+            <div style="font-size:11px;color:var(--ink2);margin-top:2px">${esc(rk.codeRef)}${sgCount ? ` · <b>${esc(sgCount)}</b>` : ""}</div>
+            ${rk.desc ? `<div style="font-size:10.5px;color:var(--ink2);margin-top:3px;line-height:1.35">${esc(rk.desc)}</div>` : ""}
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;padding-top:5px;border-top:1px dashed var(--line2);font-family:monospace;font-size:11px">
+              <span>${esc(rk.concreteGrade || "M35")} · Cov ${rk.cover || state.cover}mm · ${esc(String(rk.pattern || "").replace(/_/g, " "))}</span>
+              <b style="color:var(--green)">${esc(wtDisp)}</b>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:7px">
+              <button type="button" class="dl-rs-btn dl-rs-btn-star ${isDef ? "is-def" : ""}" style="padding:3px 9px;font-size:11px" data-rs-star-def="${esc(rk.id)}" data-rs-star-comp="${esc(state.activeBridgeComp)}" title="Set this template as permanent Default for ${esc(state.activeBridgeComp)} (visible in Main 3D Bridge View!)">
+                ${isDef ? "★ Default Template ✓" : "★ Set as Default"}
+              </button>
+              <button type="button" class="dl-rs-btn" style="padding:3px 9px;font-size:11px" data-rs-edit-tpl="${esc(rk.id)}" data-rs-edit-comp="${esc(state.activeBridgeComp)}">✏️ Customize</button>
+            </div>
+          </div>`;
+      }).join("");
+    } else {
+      templatesHtml += `<div style="font-size:12px;color:var(--ink2);padding:8px">Showing standalone <b>${esc(comp.name)}</b> default IRC:112 template in 3D. Click <b>+ Create New Template</b> above or ask <b>Template AI</b>!</div>`;
+    }
+
+    // 3. Build / Edit (`Bar Line + Array Path + Gap`) Tab
+    const slidersHtml = comp.params.map(pm => {
+      const val = state.params[pm.key];
+      return `<div style="margin-bottom:7px">
+        <div style="display:flex;justify-content:space-between;font-size:11.5px"><span>${esc(pm.label)}</span><b data-rs-pval="${pm.key}">${val}${pm.key === "nGirders" ? "" : " mm"}</b></div>
+        <input type="range" data-rs-slider="${pm.key}" min="${pm.min}" max="${pm.max}" step="${pm.step}" value="${val}" style="width:100%"/>
+      </div>`;
+    }).join("");
+
+    const SHAPE_OPTS = ["00 (Straight)", "11 (L-Hook)", "21 (U-Bar)", "31 (Crosstie)", "41 (45° Crank)", "51 (135° Tie)", "77 (Helical)"];
+    const compRoles = COMPONENT_ROLES[state.activeComp] || COMPONENT_ROLES.tbeam_3g;
+    const compiledList = eng.compiledSpray || [];
+
+    const layerCardsHtml = state.layers.map((l, idx) => {
+      return `
+      <div class="dl-rs-lcard" style="padding:8px 9px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-bottom:6px">
+          <div style="display:flex;align-items:center;gap:6px;min-width:0">
+            <span style="width:10px;height:10px;border-radius:50%;background:${esc(l.color)};display:inline-block;flex-shrink:0"></span>
+            <b style="font-family:monospace;font-size:12px">${esc(l.mark)}</b>
+            <span style="font-size:11.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(l.desc)}">${esc(l.desc)}</span>
+          </div>
+          <div style="display:flex;gap:4px;flex-shrink:0">
+            <button type="button" class="dl-rs-btn" style="padding:2px 7px;font-size:10.5px" data-rs-vis="${idx}" title="Show/Hide bar">${l.visible ? "👁" : "🚫"}</button>
+            <button type="button" class="dl-rs-btn" style="padding:2px 6px;font-size:10.5px;color:#dc2626" data-rs-del-layer="${idx}" title="Remove bar">✕</button>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1.35fr;gap:5px;font-size:11px">
+          <div>
+            <span style="color:var(--ink2)">Dia</span>
+            <select data-rs-lidx="${idx}" data-rs-lf="dia" style="width:100%">
+              ${[10, 12, 16, 20, 25, 28, 32, 36].map(d => `<option value="${d}" ${l.dia === d ? "selected" : ""}>T${d}</option>`).join("")}
+            </select>
+          </div>
+          <div>
+            <span style="color:var(--ink2)">${l.mode === "spacing" ? "Spacing mm" : "Count"}</span>
+            <input type="number" data-rs-lidx="${idx}" data-rs-lf="qty" value="${l.qty}" min="2" max="400" step="${l.mode === "spacing" ? 10 : 1}" style="width:100%"/>
+          </div>
+          <div>
+            <span style="color:var(--ink2)">Shape</span>
+            <select data-rs-lshape="${idx}" style="width:100%">
+              ${SHAPE_OPTS.map(sh => `<option value="${esc(sh)}" ${String(l.shape || "").slice(0, 2) === sh.slice(0, 2) ? "selected" : ""}>${esc(sh)}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        ${(l.role === "tie" || l.role === "diamond_tie") ? `
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;font-size:10.5px;margin-top:5px">
+          <div><span>End mm</span><input type="number" data-rs-lidx="${idx}" data-rs-lf="endPitchMm" value="${l.endPitchMm || l.qty}" min="60" max="300" step="10" style="width:100%"/></div>
+          <div><span>Mid mm</span><input type="number" data-rs-lidx="${idx}" data-rs-lf="midPitchMm" value="${l.midPitchMm || Math.min(300, Math.round((l.qty || 150) * 1.4))}" min="75" max="350" step="10" style="width:100%"/></div>
+          <div><span>Legs</span><select data-rs-lidx="${idx}" data-rs-lf="legs" style="width:100%">${[2, 4, 6].map(lg => `<option value="${lg}" ${(l.legs || 2) === lg ? "selected" : ""}>${lg}-Leg</option>`).join("")}</select></div>
+        </div>` : ""}
+        <details style="margin-top:5px">
+          <summary style="cursor:pointer;font-size:10.5px;color:var(--ink2)">More options…</summary>
+          <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:5px;margin-top:4px;font-size:10.5px">
+            <select data-rs-lrole="${idx}" style="width:100%">
+              ${compRoles.map(rDef => `<option value="${esc(rDef.role)}" ${l.role === rDef.role ? "selected" : ""}>${esc(rDef.label)}</option>`).join("")}
+            </select>
+            <select data-rs-lidx="${idx}" data-rs-lf="altDia" style="width:100%">
+              ${[0, 12, 16, 20, 25].map(d => `<option value="${d}" ${l.altDia === d ? "selected" : ""}>${d === 0 ? "Alt: None" : "Alt T" + d}</option>`).join("")}
+            </select>
+          </div>
+        </details>
+      </div>`;
+    }).join("");
+
+    // Custom Mouse-Added Bars (`state.customSprayGroups`) — clean human-readable cards + 1-click Edit on Canvas!
+    const customSprayCardsHtml = (state.customSprayGroups || []).map((sg, sIdx) => {
+      const gp = sg.gap || {};
+      const ap = sg.array_path || {};
+      const gMode = gp.mode || "gap";
+      const gVal = gMode === "count" ? (gp.count || 6) : (gMode === "zoned_gap" ? (gp.end_gap_mm || 100) : (gp.gap_mm || 150));
+      const isDots = ap.kind === "points" || (sg._mouseMeta && sg._mouseMeta.draftMode === "point");
+      const kindBadge = ap.kind === "points"
+        ? `⚫ ${(ap.points || []).length * (sg.mirror_x ? 2 : 1)} Dots${sg.mirror_x ? " (Mirrored L/R)" : ""}`
+        : `${isDots ? "⚫ Dot Array" : "✏️ Custom Bar"}${sg.mirror_x ? " · Mirrored L/R" : ""}`;
+      return `
+      <div class="dl-rs-lcard" style="border-color:#0284c7;background:var(--panel);padding:8px 9px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-bottom:5px">
+          <div style="display:flex;align-items:center;gap:6px;min-width:0">
+            <span style="width:10px;height:10px;border-radius:50%;background:${esc(sg.color || "#06b6d4")};display:inline-block;flex-shrink:0"></span>
+            <b style="font-family:monospace;font-size:12px">${esc(sg.mark || `CS${sIdx + 1}`)}</b>
+            <span style="font-size:11.5px;font-weight:700;color:#0284c7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(sg.desc || "Custom Bar")}</span>
+          </div>
+          <div style="display:flex;gap:4px;flex-shrink:0">
+            <button type="button" class="dl-rs-btn" style="padding:2px 6px;font-size:10.5px" data-rs-sg-edit="${sIdx}" title="Edit visually on Full-Screen Canvas">✏️</button>
+            <button type="button" class="dl-rs-btn" style="padding:2px 6px;font-size:10.5px" data-rs-sg-vis="${sIdx}" title="Show/Hide">${sg.visible !== false ? "👁" : "🚫"}</button>
+            <button type="button" class="dl-rs-btn" style="padding:2px 6px;font-size:10.5px;color:#dc2626" data-rs-sg-del="${sIdx}" title="Remove">✕</button>
+          </div>
+        </div>
+        <div style="font-size:10.5px;color:#0369a1;margin-bottom:5px">${esc(kindBadge)}</div>
+        <div style="display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:5px;font-size:11px">
+          <div>
+            <span style="color:var(--ink2)">Dia</span>
+            <select data-rs-sg-idx="${sIdx}" data-rs-sg-f="dia_mm" style="width:100%">
+              ${[8, 10, 12, 16, 20, 25, 28, 32, 36].map(d => `<option value="${d}" ${Number(sg.dia_mm) === d ? "selected" : ""}>T${d}</option>`).join("")}
+            </select>
+          </div>
+          ${ap.kind === "points" ? `
+            <div style="grid-column:span 2;display:flex;align-items:flex-end">
+              <button type="button" class="dl-rs-btn" style="width:100%;padding:4px 8px;font-size:11px;border-color:#0284c7;color:#0369a1" data-rs-sg-edit="${sIdx}">⛶ Edit Dots on Full Screen</button>
+            </div>
+          ` : `
+            <div>
+              <span style="color:var(--ink2)">Spacing Mode</span>
+              <select data-rs-sg-idx="${sIdx}" data-rs-sg-f="gap_mode" style="width:100%">
+                <option value="gap" ${gMode === "gap" ? "selected" : ""}>Uniform c/c</option>
+                <option value="zoned_gap" ${gMode === "zoned_gap" ? "selected" : ""}>End / Mid</option>
+                <option value="count" ${gMode === "count" ? "selected" : ""}>Fixed Count</option>
+              </select>
+            </div>
+            <div>
+              <span style="color:var(--ink2)">${gMode === "count" ? "Count" : "Spacing mm"}</span>
+              <input type="number" data-rs-sg-idx="${sIdx}" data-rs-sg-f="gap_val" value="${gVal}" min="1" max="450" step="${gMode === "count" ? 1 : 10}" style="width:100%"/>
+            </div>
+          `}
+        </div>
+      </div>`;
+    }).join("");
+
+    // Smart default example coordinates in mm for the Custom `Bar Line + Array Path + Gap` Creator!
+    const defDomOpt = state.activeComp === "tbeam_3g" ? "girder_web" : (state.activeComp === "pile_cap" ? "pile_shaft" : "full");
+    const defBarPtsStr = state.activeComp === "tbeam_3g"
+      ? "0,-8900,380; 0,-8900,95; 0,8900,95; 0,8900,380"
+      : (state.activeComp === "pier_circ"
+        ? "420,0,60; 600,0,60; 600,0,6440; 420,0,6440"
+        : (state.activeComp === "pier_rect"
+          ? "0,420,300; 580,0,300; 0,-420,300; -580,0,300; 0,420,300"
+          : "-4100,0,260; -4100,0,80; 4100,0,80; 4100,0,260"));
+    const defPathKind = state.activeComp === "pier_circ" || state.activeComp === "pile_cap" ? "ring" : "linear";
+    const defPathStart = state.activeComp === "tbeam_3g" ? "-125,0,95" : (state.activeComp === "pier_rect" ? "0,0,80" : "0,-4100,80");
+    const defPathEnd = state.activeComp === "tbeam_3g" ? "125,0,95" : (state.activeComp === "pier_rect" ? "0,0,5900" : "0,4100,80");
+
+    // 4. Legend Pills under 3D Screen (highlighting Prestressed HTS vs Untensioned HYSD!)
+    const legendHtml = eng.bbsRows.map(rRow => {
+      const isPt = rRow.steelClass === "PRESTRESSED_HTS" || rRow.role === "pt_tendon";
+      return `
+      <button type="button" class="dl-rs-leg-pill" ${isPt ? 'style="border-color:#d946ef;background:#fdf4ff;color:#86198f"' : ""} ${rRow.layerIdx >= 0 ? `data-rs-vis="${rRow.layerIdx}"` : (rRow.sprayIdx != null ? `data-rs-sg-vis="${rRow.sprayIdx}"` : "")} title="Click to toggle visibility in 3D">
+        <span style="width:9px;height:9px;border-radius:50%;background:${esc(rRow.color)};display:inline-block"></span>
+        <b>${isPt ? "⚡ " : ""}${esc(rRow.mark)}</b> ${esc(rRow.diaLabel)} · ${esc(rRow.spacingLabel)} (${rRow.wt.toFixed(0)} kg)
+      </button>`;
+    }).join("");
+
+    const _zoneBadgeHtml = (zTag) => {
+      if (!zTag) return "";
+      const st = zTag.includes("PRESTRESSED")
+        ? "background:#fdf4ff;color:#a21caf;border:1px solid #e879f9"
+        : (zTag.includes("CAST-IN-SITU") || zTag.includes("DECK SLAB")
+          ? "background:#f5f3ff;color:#6d28d9;border:1px solid #c4b5fd"
+          : (zTag.includes("CRASH BARRIER")
+            ? "background:#ecfdf5;color:#047857;border:1px solid #6ee7b7"
+            : "background:#eff6ff;color:#1d4ed8;border:1px solid #93c5fd"));
+      return ` <span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:9.5px;font-weight:800;margin-left:4px;${st}">${zTag.includes("PRESTRESSED") ? "⚡ " : ""}${esc(zTag)}</span>`;
+    };
+
+    // 5. BBS Table Rows (with Prestressed HTS vs Precast Girder vs Cast-in-Situ Deck zone tags!)
+    const bbsRowsHtml = eng.bbsRows.map(rRow => `
+      <tr ${rRow.steelClass === "PRESTRESSED_HTS" ? 'style="background:#fdf4ff"' : ""}>
+        <td><b>${esc(rRow.mark)}</b></td>
+        <td>${esc(rRow.desc)}${_zoneBadgeHtml(rRow.zoneTag)}</td>
+        <td>${shapeMiniSvg(rRow.shape)}<div style="font-size:10px;color:var(--ink2)">${esc(rRow.shape)}</div></td>
+        <td><b style="${rRow.steelClass === "PRESTRESSED_HTS" ? "color:#a21caf" : ""}">${esc(rRow.diaLabel)}</b></td>
+        <td class="num">${rRow.count}</td>
+        <td class="num">${esc(rRow.spacingLabel)}</td>
+        <td class="num">${rRow.cutM.toFixed(3)}</td>
+        <td class="num">${rRow.uwt.toFixed(3)}</td>
+        <td class="num"><b>${rRow.wt.toFixed(1)}</b></td>
+      </tr>`).join("");
+
+    const steelSplitTxt = eng.ptStrandKg > 0.1
+      ? `HYSD: ${eng.hysdSteelKg.toFixed(1)} kg + ⚡ PT HTS: ${eng.ptStrandKg.toFixed(1)} kg = <b>${eng.totalSteelKg.toFixed(1)} kg</b>`
+      : `${eng.totalSteelKg.toFixed(1)} kg`;
+
+    // 6. Spacious Template AI Panel
+    const aiMsgsHtml = state.aiLog.map((m, idx) => `
+      <div class="dl-rs-msg ${m.sender === "user" ? "usr" : ""}" data-ai-msg-idx="${idx}">
+        ${renderTemplateAiMsgHeader(m, idx)}
+        <div class="dl-rs-msg-body">${m.html}</div>
+      </div>`).join("");
+
+    const totalBridgeSteelStr = rep ? `Total Bridge RCC Steel: ${rep.totalChosenMt.toFixed(2)} MT` : `${eng.totalSteelKg.toFixed(1)} kg`;
+
+    return `<div class="dl-rs-wrap" id="dl-rebar-studio-root">
+      <div class="dl-rs-top">
+        <div>
+          <div class="dl-rs-title">
+            <button type="button" class="dl-rs-btn dl-rs-btn-back" id="rs-btn-back-bridge">&larr; Back to Bridge Design</button>
+            <button type="button" class="dl-rs-btn dl-rs-btn-3d" id="rs-btn-view-main-3d" title="Open Full 1:1 3D Bridge with your active &amp; ★ Default Rebar Templates visible!">👁 View on Main 3D Bridge</button>
+            <span>Rebar Template Studio — ${esc(comp.name)}</span>
+            <span class="m-badge ok" id="rs-hdr-steel-badge">${esc(totalBridgeSteelStr)}</span>
+          </div>
+          <div class="dl-rs-sub">Active: <b>${esc(state.activeTemplateName || "Default IRC:112 Template")}</b> (${esc(state.activeTemplateCodeRef || "IRC:112-2020 / IS:2502")}) · Star <b>★ Set as Default</b> to sync live with the Main 3D Bridge &amp; 2D Drawings.</div>
+        </div>
+        <div class="dl-rs-btns">
+          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-top-mouse-designer" style="background:#0284c7;border-color:#0284c7;font-weight:800" title="Open True Full-Screen Professional 2D + 3D Rebar CAD Template Maker">⛶ Full-Screen CAD Maker (2D+3D)</button>
+          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-auto-opt-comp" title="Check recommended Template / Bar Dia / Spacing options against IRC:112">${state.autoOptLoading ? "⏳ Checking..." : "⚡ Smart Check"}</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-dxf">⬇ 2D DXF</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-cut-1to1-dxf" title="Export 1:1 mm AutoCAD Section DXF">✂ 1:1 DXF</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-3d-dxf">⬇ 3D DXF</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-all-zip">⬇ All (.zip)</button>
+        </div>
+      </div>
+
+      <div class="dl-rs-grid">
+        <!-- ZONE 1: LEFT — BRIDGE COMPONENTS, TEMPLATES & BAR EDITOR -->
+        <aside class="dl-rs-left">
+          <div class="dl-rs-sec-hdr">
+            <span>1. Select Component</span>
+            <button type="button" class="dl-rs-btn" style="padding:2px 8px;font-size:10.5px" id="rs-btn-all-shapes">${state.showAllShapes ? "Active Bridge Only" : "All 13 Shapes"}</button>
+          </div>
+          <div class="dl-rs-comp-list">${compCardsHtml}</div>
+
+          <div class="dl-rs-subtabs">
+            <button type="button" class="dl-rs-stbtn ${state.leftSubTab === "templates" ? "on" : ""}" data-rs-ltab="templates">📋 Templates (${compRep ? compRep.ranked.length : 1})</button>
+            <button type="button" class="dl-rs-stbtn ${state.leftSubTab === "layers" ? "on" : ""}" data-rs-ltab="layers">✏️ Edit Bars (${(state.layers || []).length + (state.customSprayGroups || []).length})</button>
+          </div>
+
+          <div class="dl-rs-scroll" id="rs-scroll-templates" style="${state.leftSubTab === "templates" ? "" : "display:none"}">
+            ${templatesHtml}
+          </div>
+
+          <div class="dl-rs-scroll" id="rs-scroll-layers" style="${state.leftSubTab === "layers" ? "" : "display:none"}">
+            <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-open-mouse-designer" style="width:100%;background:#0284c7;border-color:#0284c7;padding:9px 10px;font-size:12.5px">⛶ Add / Remove Bars (Full Screen)</button>
+
+            <div class="dl-rs-lcard">
+              <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;font-size:11.5px;margin-bottom:8px">
+                <div><span>Concrete</span><select id="rs-inp-conc" style="width:100%">${["M30", "M35", "M40", "M45", "M50"].map(g => `<option value="${g}" ${state.concreteGrade === g ? "selected" : ""}>${g}</option>`).join("")}</select></div>
+                <div><span>Steel</span><select id="rs-inp-steel" style="width:100%">${["Fe500D", "Fe550D"].map(g => `<option value="${g}" ${state.steelGrade === g ? "selected" : ""}>${g}</option>`).join("")}</select></div>
+                <div><span>Cover mm</span><input type="number" id="rs-inp-cov" min="30" max="100" step="5" value="${state.cover}" style="width:100%"/></div>
+              </div>
+              <details>
+                <summary style="cursor:pointer;font-size:11px;font-weight:700;color:var(--ink2)">📐 Concrete Size Sliders</summary>
+                <div style="margin-top:6px">${slidersHtml}</div>
+              </details>
+            </div>
+
+            ${layerCardsHtml}
+            ${customSprayCardsHtml}
+
+            <div class="dl-rs-lcard" style="background:var(--greenSoft);border-color:var(--green)">
+              <div style="font-size:11.5px;font-weight:800;color:var(--green);margin-bottom:6px">💾 Save Custom Template</div>
+              <input type="text" id="rs-manual-tpl-name" placeholder="Template name (e.g. PWD 2-Layer T28 + Zoned Stirrups)" value="${esc(state.manualSaveName || "")}" style="width:100%;margin-bottom:6px;padding:6px 8px;border-radius:6px;border:1px solid var(--line);font-size:12px"/>
+              <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;margin-bottom:7px;cursor:pointer">
+                <input type="checkbox" id="rs-manual-set-def" ${state.manualSetDefault !== false ? "checked" : ""}/>
+                <span>★ Set as Default for <b>${esc((BRIDGE_COMP_LABELS[state.activeBridgeComp] || {}).title || state.activeBridgeComp)}</b></span>
+              </label>
+              <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-save-manual-tpl" style="width:100%">💾 Save &amp; Apply to Bridge</button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- ZONE 2: CENTER — FULL LIVE 3D COMPONENT + REBAR SCREEN (+ 2D GFC & BBS) -->
+        <section class="dl-rs-center">
+          <div class="dl-rs-vbar">
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="dl-rs-btn ${state.activeView === "3d" ? "dl-rs-btn-pri" : ""}" data-rs-view="3d">🧊 3D View</button>
+              <button type="button" class="dl-rs-btn ${state.activeView === "mouse" ? "dl-rs-btn-pri" : ""}" data-rs-view="mouse" style="${state.activeView === "mouse" ? "" : "background:#0284c7;border-color:#0284c7;color:#ffffff;font-weight:700"}">⛶ Full-Screen 2D+3D</button>
+              <button type="button" class="dl-rs-btn ${state.activeView === "2d" ? "dl-rs-btn-pri" : ""}" data-rs-view="2d">📐 2D Drawing</button>
+              <button type="button" class="dl-rs-btn ${state.activeView === "bbs" ? "dl-rs-btn-pri" : ""}" data-rs-view="bbs" id="rs-btn-tab-bbs">📋 BBS (${eng.bbsRows.length})</button>
+              <button type="button" class="dl-rs-btn ${state.activeView === "ast" ? "dl-rs-btn-pri" : ""}" data-rs-view="ast" id="rs-btn-tab-ast">🔍 Steel Check</button>
+            </div>
+            <div style="${state.activeView === "3d" ? "display:flex;align-items:center;gap:6px;font-size:12px;flex-wrap:wrap" : "display:none"}">
+              <button type="button" class="dl-rs-btn ${state.showSprayPaths ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;${state.showSprayPaths ? "background:#0284c7;border-color:#0284c7" : ""}" id="rs-btn-toggle-spray-paths" title="Highlight Single Master Bar Line (Gold) + Array Path Trajectory (Cyan)">🧭 ${state.showSprayPaths ? "Bar + Path Shown ✓" : "Show Bar &amp; Path"}</button>
+              <span>Opacity</span>
+              <input type="range" id="rs-inp-opac" min="0" max="88" value="${Math.round(state.concreteOpacity * 100)}" style="width:70px"/>
+              <button type="button" class="dl-rs-btn" style="padding:4px 8px" data-rs-cam="iso">Iso</button>
+              <button type="button" class="dl-rs-btn" style="padding:4px 8px" data-rs-cam="front">Front</button>
+              <button type="button" class="dl-rs-btn" style="padding:4px 8px" data-rs-cam="side">Side</button>
+              <button type="button" class="dl-rs-btn" style="padding:4px 8px" data-rs-cam="top">Plan</button>
+            </div>
+          </div>
+
+          <div id="rs-view-3d" style="${state.activeView === "3d" ? "" : "display:none"}">
+            <div class="dl-rs-3dhost" id="rs-three-host"></div>
+            <div class="dl-rs-legend" id="rs-live-legend">
+              <span style="font-size:11.5px;font-weight:700;color:var(--ink2)">3D Bars (${steelSplitTxt} · ${eng.ratioKgM3.toFixed(1)} kg/m³ · <b style="color:${eng.ircOk ? "#059669" : "#d97706"}">${eng.ircOk ? "IRC:112 PASS" : "CHECK"}</b>):</span>
+              ${legendHtml}
+            </div>
+          </div>
+
+          <div id="rs-view-mouse" style="${state.activeView === "mouse" ? "" : "display:none"}">
+            ${state.activeView === "mouse" ? renderMouseDesignerHtml() : ""}
+          </div>
+
+          <div id="rs-view-2d" style="${state.activeView === "2d" ? "padding:12px" : "display:none"}">
+            <div id="rs-2d-toolbar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:10px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--paper)">
+              <div style="display:flex;gap:5px;flex-wrap:wrap">
+                <button type="button" class="dl-rs-btn ${state.view2dFilter === "all" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="all">▦ All Views (Sheet)</button>
+                <button type="button" class="dl-rs-btn ${state.view2dFilter === "plan" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="plan">Plan</button>
+                <button type="button" class="dl-rs-btn ${state.view2dFilter === "elevation" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="elevation">Elevation</button>
+                <button type="button" class="dl-rs-btn ${state.view2dFilter === "secA" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="secA">Section A-A</button>
+                <button type="button" class="dl-rs-btn ${state.view2dFilter === "secB" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="secB">Section B-B</button>
+                ${state.activeComp === "solid_slab" ? `<button type="button" class="dl-rs-btn ${state.view2dFilter === "detailCB" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px;border-color:#059669;font-weight:700" data-rs-2dview="detailCB">🔍 Detail X (Crash Barrier)</button>` : ""}
+              </div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+                <button type="button" class="dl-rs-btn" id="rs-2d-cad-settings" style="padding:4px 9px;font-size:11.5px;border-color:#0f2b46;color:#0f2b46;font-weight:800" title="Customize bar line thickness, colors, dot sizes, narrow arrowheads & dimension styles">⚙ 2D Drawing Settings</button>
+                <button type="button" class="dl-rs-btn" id="rs-2d-toggle-single" style="padding:4px 9px;font-size:11.5px;border-color:#0284c7;color:#0369a1;font-weight:700" title="Toggle IS:2502 Single Representative Bar + Dimensioned Array Path vs Full Bar Array">${state.view2dSingleBar !== false ? "🧭 Single Bar + Array Path ✓" : "▦ Full Bar Array"}</button>
+                <button type="button" class="dl-rs-btn" id="rs-2d-toggle-theme" style="padding:4px 9px;font-size:11.5px">${state.view2dTheme === "dark" ? "🌙 Dark CAD" : "📄 White Print"}</button>
+                <button type="button" class="dl-rs-btn" id="rs-2d-save-svg" style="padding:4px 9px;font-size:11.5px">⬇ Save SVG</button>
+              </div>
+            </div>
+            <div id="rs-svg-host">${state.activeView === "2d" ? render2DGfcSvg(eng) : ""}</div>
+            <div id="rs-d2d-map-host">${state.activeView === "2d" ? renderTemplateDrafting2DMapHtml() : ""}</div>
+          </div>
+
+          <div id="rs-view-bbs" style="${state.activeView === "bbs" ? "padding:14px;overflow-x:auto" : "display:none"}">
+            <table class="tbl">
+              <thead>
+                <tr><th>Mark</th><th>Description</th><th>IS:2502 Shape</th><th>Dia</th><th class="num">Nos</th><th class="num">Gap / Spacing</th><th class="num">Cut L (m)</th><th class="num">Wt/m</th><th class="num">Total (kg)</th></tr>
+              </thead>
+              <tbody>
+                ${bbsRowsHtml}
+                ${eng.ptStrandKg > 0.1 ? `
+                  <tr style="background:#f8fafc"><td colspan="8" style="text-align:right"><b>SUBTOTAL — UNTENSIONED HYSD (Fe500D) STEEL (kg)</b></td><td class="num"><b>${eng.hysdSteelKg.toFixed(2)}</b></td></tr>
+                  <tr style="background:#fdf4ff"><td colspan="8" style="text-align:right;color:#86198f"><b>SUBTOTAL — ⚡ PRESTRESSED HTS LRPC STRANDS (IS:14268) (kg)</b></td><td class="num" style="color:#86198f"><b>${eng.ptStrandKg.toFixed(2)}</b></td></tr>
+                ` : ""}
+                <tr><td colspan="8" style="text-align:right"><b>TOTAL COMPONENT STEEL WEIGHT (HYSD + PT) (kg)</b></td><td class="num"><b>${eng.totalSteelKg.toFixed(2)}</b></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div id="rs-view-ast" style="${state.activeView === "ast" ? "padding:14px;overflow-x:auto" : "display:none"}">
+            ${(() => {
+              const sa = state.segmentAstResult;
+              const aor = (state.autoOptResult && state.autoOptResult.ok && state.autoOptResult.component === state.activeComp) ? state.autoOptResult : null;
+              const bProp = (state.bridgeOptProposals && state.bridgeOptProposals.ok && Array.isArray(state.bridgeOptProposals.components)) ? state.bridgeOptProposals : null;
+              const activeAutoOverlay = (window.DL_REBAR && typeof window.DL_REBAR.getAutoOptimizedForComp === "function")
+                ? window.DL_REBAR.getAutoOptimizedForComp(state.activeBridgeComp, state.activeComp)
+                : null;
+
+              const activeOverlayBannerHtml = activeAutoOverlay ? (() => {
+                const baseId = activeAutoOverlay.base_template_id || "Standard";
+                const optKg = activeAutoOverlay.totalSteelKg || 0;
+                const chgs = activeAutoOverlay.tunedChanges || [];
+                return `<div style="margin-bottom:10px;padding:9px 12px;border:1px solid #86efac;background:#f0fdf4;border-radius:8px;font-size:11.5px;color:#14532d">
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                    <div><b>✓ Engineer-Applied Option Active</b> · Base Standard Template: <code>${esc(baseId)}</code> (${optKg} kg) <span style="margin-left:6px;padding:2px 6px;border-radius:4px;background:#dcfce7;border:1px solid #86efac;font-size:10.5px">🛡 54 Standard Templates 100% Untouched</span></div>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-reset-auto-opt" style="padding:3px 8px;font-size:11px">↺ Revert to Pure Standard</button>
+                  </div>
+                  ${chgs.length ? `<div style="margin-top:4px;font-family:monospace;font-size:11px;color:#166534"><b>Applied Changes:</b> ${chgs.map(c => esc(c)).join(" · ")}</div>` : ""}
+                </div>`;
+              })() : "";
+
+              const optionsPickerHtml = (aor && Array.isArray(aor.options) && aor.options.length) ? `
+                <div style="margin-bottom:12px;padding:10px 12px;border:1px solid #93c5fd;background:#eff6ff;border-radius:8px;font-size:11.5px;color:#1e3a8a">
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px">
+                    <div>
+                      <b>⚡ Recommended Options — Template / Bar Dia / Spacing ONLY (Proposal-Only)</b>
+                      <div style="font-size:11px;color:#1d4ed8">Standard Baseline: <code>${esc(aor.baseline.template_id)}</code> (${aor.baseline.total_steel_kg} kg · D/C ${Math.round(Number(aor.baseline.worst_dc || 0) * 100)}%) · Nothing is applied until you click <b>✓ Apply Option</b>.</div>
+                    </div>
+                    ${aor.standard_already_optimal ? `<span style="padding:3px 8px;border-radius:5px;background:#dcfce7;border:1px solid #86efac;color:#166534;font-weight:700;font-size:11px">✓ Pure Standard Already Optimal</span>` : `<span style="padding:3px 8px;border-radius:5px;background:#dbeafe;border:1px solid #93c5fd;color:#1e40af;font-weight:700;font-size:11px">🛡 54 Standard Templates Untouched</span>`}
+                  </div>
+                  <table class="tbl" style="background:#fff">
+                    <thead>
+                      <tr><th>#</th><th>Recommended Option</th><th>Allowed Lever</th><th>Changes (Template / Dia / Spacing)</th><th class="num">Steel (kg)</th><th class="num">vs Std</th><th class="num">D/C</th><th>Action</th></tr>
+                    </thead>
+                    <tbody>
+                      ${aor.options.map((opt, idx) => `<tr>
+                        <td class="mono">${opt.rank || (idx + 1)}</td>
+                        <td><b>${esc(opt.base_template_name || opt.name)}</b><div style="font-size:10.5px;color:var(--ink2)"><code>${esc(opt.base_template_id)}</code></div></td>
+                        <td><span style="padding:2px 6px;border-radius:4px;font-size:10.5px;font-weight:700;background:${opt.is_tuned ? "#fef3c7" : "#dcfce7"};color:${opt.is_tuned ? "#92400e" : "#166534"}">${esc(opt.change_scope || "Template")}</span></td>
+                        <td style="font-size:11px">${(opt.tuned_changes && opt.tuned_changes.length) ? esc(opt.tuned_changes.join(" · ")) : "Pure Standard Template (No variable change)"}</td>
+                        <td class="num mono"><b>${Number(opt.total_steel_kg || 0).toFixed(1)}</b></td>
+                        <td class="num mono" style="color:${Number(opt.steel_saved_pct || 0) > 0 ? "#15803d" : "#475569"};font-weight:700">${Number(opt.steel_saved_pct || 0) > 0 ? `-${Number(opt.steel_saved_pct).toFixed(1)}%` : "0%"}</td>
+                        <td class="num mono"><b style="color:${opt.all_pass ? "#15803d" : "#dc2626"}">${Math.round(Number(opt.worst_dc || 0) * 100)}%</b></td>
+                        <td><button type="button" class="dl-rs-btn dl-rs-btn-pri" data-rs-apply-opt="${idx}" style="padding:3px 9px;font-size:11px">✓ Apply Option</button></td>
+                      </tr>`).join("")}
+                    </tbody>
+                  </table>
+                </div>` : "";
+
+              const bridgeProposalsHtml = bProp ? `
+                <div style="margin-bottom:12px;padding:10px 12px;border:1px solid #86efac;background:#f0fdf4;border-radius:8px;font-size:11.5px;color:#14532d">
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px">
+                    <div><b>⚡ Full Bridge Option Proposals (${bProp.components_optimized} Components · Proposal-Only)</b> · Potential Savings: <b>${bProp.total_saved_kg} kg (${bProp.total_saved_pct}%)</b> if applied</div>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-dismiss-bprop" style="padding:2px 8px;font-size:10.5px">✕ Hide</button>
+                  </div>
+                  <table class="tbl" style="background:#fff">
+                    <thead><tr><th>Component</th><th>Recommended Base</th><th>Lever</th><th>Changes (Template / Dia / Spacing)</th><th class="num">Std → Opt (kg)</th><th class="num">D/C</th><th>Action</th></tr></thead>
+                    <tbody>
+                      ${bProp.components.map((c, idx) => `<tr>
+                        <td><b>${esc(c.component)}</b></td>
+                        <td class="mono">${esc(c.base_template_id)}</td>
+                        <td><span style="padding:2px 5px;border-radius:4px;font-size:10px;font-weight:700;background:#dbeafe;color:#1e40af">${esc(c.change_scope || "Template")}</span></td>
+                        <td style="font-size:11px">${(c.tuned_changes && c.tuned_changes.length) ? esc(c.tuned_changes.join(" · ")) : "Pure Standard Optimal"}</td>
+                        <td class="num mono">${Number(c.baseline_kg || 0).toFixed(0)} → <b>${Number(c.optimized_kg || 0).toFixed(0)}</b></td>
+                        <td class="num mono">${Math.round(Number(c.worst_dc || 0) * 100)}%</td>
+                        <td>${c.standard_already_optimal ? `<span style="color:#15803d;font-weight:700;font-size:11px">✓ Std Optimal</span>` : `<button type="button" class="dl-rs-btn dl-rs-btn-pri" data-rs-apply-bopt="${idx}" style="padding:2px 8px;font-size:11px">✓ Apply</button>`}</td>
+                      </tr>`).join("")}
+                    </tbody>
+                  </table>
+                </div>` : "";
+
+              const optBannerHtml = activeOverlayBannerHtml + optionsPickerHtml + bridgeProposalsHtml;
+
+              if (state.segmentAstLoading || state.autoOptLoading) {
+                return `${optBannerHtml}<div style="padding:20px;text-align:center;color:var(--ink2)">⏳ ${state.autoOptLoading ? "Evaluating clean Template / Bar Dia / Spacing options across checked MIDAS NX segments (proposal-only — your 3D model stays untouched until you choose an option)..." : "Slicing active 3D Sprayed Rebar Array at every cross-section station (IRC:112-2020)..."}</div>`;
+              }
+              if (!sa || !sa.ok || sa.component !== state.activeComp) {
+                return `${optBannerHtml}<div style="padding:18px;text-align:center;border:1px dashed var(--line);border-radius:9px">
+                  <div style="font-size:13px;font-weight:700;margin-bottom:8px">Segment-by-Segment Cross-Section Ast_req(x) vs Ast_prov(x) Audit</div>
+                  <div style="font-size:12px;color:var(--ink2);margin-bottom:10px">Slices the live 3D Sprayed Rebar Array at every station along span/height and suggests clean <b>Template / Bar Dia / Spacing</b> options for your review (never alters standard templates or 3D cages silently).</div>
+                  <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+                    <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-run-seg-ast">▶ Check All Stations Now</button>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-ast-auto-opt" style="border-color:#15803d;color:#15803d;font-weight:700">⚡ Check Options (Template / Dia / Spacing)</button>
+                  </div>
+                </div>`;
+              }
+              return `<div>
+                ${optBannerHtml}
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+                  <div>
+                    <b style="font-size:13.5px">Segment-by-Segment Steel Check — ${esc(COMPONENTS[state.activeComp].short)}</b>
+                    <span style="font-size:11.5px;color:var(--ink2);margin-left:8px">Source: ${esc(sa.source)} · Units: ${esc(sa.unit)}</span>
+                  </div>
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    <span style="padding:3px 9px;border-radius:6px;font-size:11.5px;font-weight:800;background:${sa.all_pass ? "#dcfce7" : "#fee2e2"};color:${sa.all_pass ? "#166534" : "#991b1b"}">${sa.all_pass ? `✓ ALL ${sa.total_segments_checked} STATIONS PASS` : `⚠ ${sa.failed_segments} STATION DEFICIT`} (Worst ${Math.round(Number(sa.worst_dc || 0) * 100)}%)</span>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-ast-auto-opt" style="border-color:#15803d;color:#15803d;font-weight:700">⚡ Smart Check</button>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-auto-all">⚡ Full Bridge Options</button>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-run-seg-ast">↻ Re-Check</button>
+                  </div>
+                </div>
+                <table class="tbl">
+                  <thead>
+                    <tr><th>Station</th><th class="num">Mu+ (kNm)</th><th class="num">Vu (kN)</th><th class="num">Ast_req</th><th class="num">Ast_prov</th><th class="num">Asv/s req</th><th class="num">Asv/s prov</th><th class="num">D/C</th><th>Status / Note</th></tr>
+                  </thead>
+                  <tbody>
+                    ${(sa.stations || []).map(st => `<tr style="${st.status !== "PASS" ? "background:rgba(220,38,38,0.08)" : ""}">
+                      <td class="mono">${esc(st.station_label)}</td>
+                      <td class="num mono">${Number(st.Mu_pos_kNm || 0).toFixed(0)}</td>
+                      <td class="num mono">${Number(st.Vu_kN || 0).toFixed(0)}</td>
+                      <td class="num mono">${Number(st.ast_req_bot || 0).toFixed(0)}</td>
+                      <td class="num mono"><b>${Number(st.ast_prov_bot || 0).toFixed(0)}</b></td>
+                      <td class="num mono">${Number(st.asv_req_mm2_m || 0).toFixed(0)}</td>
+                      <td class="num mono">${Number(st.asv_prov_mm2_m || 0).toFixed(0)}</td>
+                      <td class="num mono">${Math.round(Number(st.dc || 0) * 100)}%</td>
+                      <td><b style="color:${st.status === "PASS" ? "#15803d" : "#dc2626"}">${esc(st.status)}</b>${st.status !== "PASS" ? ` · <small>${esc(st.note || "")}</small>` : ""}</td>
+                    </tr>`).join("")}
+                  </tbody>
+                </table>
+              </div>`;
+            })()}
+          </div>
+        </section>
+
+        <!-- ZONE 3: RIGHT — SPACIOUS DEDICATED BAR+PATH+GAP TEMPLATE AI -->
+        <aside class="dl-rs-right">
+          <div class="dl-rs-ai-hdr">
+            <div>
+              <b style="font-size:14.5px;color:var(--ink)">✦ Template AI</b>
+              <div style="font-size:11.5px;color:var(--ink2)">IRC:112 Rebar Assistant</div>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:nowrap;flex-shrink:0">
+              <button type="button" class="dl-rs-btn ${(window.DL_SUPER_INSTRUCTION && (window.DL_SUPER_INSTRUCTION.getCached().template_ai || "").trim()) ? "is-super-active" : ""}" id="rs-btn-super-instr" style="padding:4px 8px;font-size:11.5px" title="Set highest-priority Super Instruction for Template AI (no character limit)">${(window.DL_SUPER_INSTRUCTION && (window.DL_SUPER_INSTRUCTION.getCached().template_ai || "").trim()) ? "⚡ Rules ●" : "⚡ Rules"}</button>
+              <button type="button" class="dl-rs-btn" id="rs-btn-ai-clear" style="padding:4px 8px;font-size:11.5px" title="Clear conversation">Clear</button>
+              <button type="button" class="dl-rs-btn" id="rs-btn-undo" style="padding:4px 8px;font-size:11.5px" title="Undo last change">↩</button>
+            </div>
+          </div>
+
+          <div class="dl-rs-ai-log" id="rs-ai-log">
+            ${aiMsgsHtml}
+          </div>
+
+          <form class="dl-rs-ai-form" id="rs-ai-form">
+            <textarea id="rs-ai-inp" placeholder="हिंदी या English में टाइप करें या 🎙 Speak दबाकर सरियों की Bar Line, Path व Gap बोलें..."></textarea>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+              <label class="dl-think-pill" title="Select Template AI Thinking Depth">
+                <span>🧠</span>
+                <select id="rs-ai-think-sel" aria-label="Template AI Thinking Level">
+                  <option value="fast" ${state.thinkingLevel === "fast" ? "selected" : ""}>Fast</option>
+                  <option value="standard" ${state.thinkingLevel === "standard" ? "selected" : ""}>Standard</option>
+                  <option value="high" ${state.thinkingLevel === "high" ? "selected" : ""}>High</option>
+                  <option value="max" ${state.thinkingLevel === "max" ? "selected" : ""}>Max Deep</option>
+                </select>
+              </label>
+              <div class="dl-voice-group">
+                <button type="button" class="dl-voice-btn" id="rs-ai-mic-btn" title="बोलकर सरिया निर्देश दें (Voice Input — Speak)">🎙 Speak</button>
+                <button type="button" class="dl-voice-btn dl-voice-lang" id="rs-ai-vlang-btn" title="Switch Voice Language (Hindi / English)">हिं</button>
+                <button type="button" class="dl-voice-btn" id="rs-ai-auto-listen-btn" title="Auto-Listen: Template AI का हर नया जवाब अपने आप सुनाई देगा">🔊 Auto</button>
+                <button type="submit" class="dl-rs-btn dl-rs-btn-pri">Send &uarr;</button>
+              </div>
+            </div>
+          </form>
+        </aside>
+      </div>
+    </div>`;
+  }
+
+  function rerenderTabbody() {
+    const tb = document.getElementById("tabbody");
+    if (!tb) return;
+    const scL = document.getElementById("rs-scroll-layers");
+    const scT = document.getElementById("rs-scroll-templates");
+    const savedScrollL = scL ? scL.scrollTop : 0;
+    const savedScrollT = scT ? scT.scrollTop : 0;
+    tb.innerHTML = renderTabHTML();
+    bindTabEvents(tb);
+    const newScL = document.getElementById("rs-scroll-layers");
+    const newScT = document.getElementById("rs-scroll-templates");
+    if (newScL && savedScrollL > 0) newScL.scrollTop = savedScrollL;
+    if (newScT && savedScrollT > 0) newScT.scrollTop = savedScrollT;
+  }
+
+  let _liveSync3dTimer = null;
+  function syncLiveStudioEditsToBridgeCfg(immediate = false) {
+    const { P: pObj } = getBridgeCtx();
+    const ck = state.activeBridgeComp;
+    if (!pObj || !ck) return;
+    if (!pObj.rebarTplCfg || typeof pObj.rebarTplCfg !== "object") pObj.rebarTplCfg = {};
+    const prev = pObj.rebarTplCfg[ck] || {};
+    pObj.rebarTplCfg[ck] = {
+      mode: prev.mode === "default" ? "default" : "manual",
+      templateId: state.activeTemplateId || prev.templateId || "",
+      customSizing: false,
+      liveStudioState: {
+        activeComp: state.activeComp,
+        cover: Number(state.cover) || 50,
+        activePattern: state.activePattern || "uniform_straight",
+        cutRatio: Number(state.cutRatio != null ? state.cutRatio : 0.20),
+        stirrupZone: state.stirrupZone || "zoned_3",
+        layers: JSON.parse(JSON.stringify(state.layers || [])),
+        customSprayGroups: JSON.parse(JSON.stringify(state.customSprayGroups || [])),
+      },
+    };
+    if (_liveSync3dTimer) { clearTimeout(_liveSync3dTimer); _liveSync3dTimer = null; }
+    if (immediate) {
+      syncBridgeStateQuietly(true);
+    } else {
+      _liveSync3dTimer = setTimeout(() => {
+        _liveSync3dTimer = null;
+        syncBridgeStateQuietly(true);
+      }, 100);
+    }
+  }
+
+  function updateLiveMetricsAnd3DInPlace(syncToBridge3D = true) {
+    // < 5 ms Zero-Scroll-Jump, Zero-Focus-Loss live update!
+    scheduleRebuild3DCage();
+    if (syncToBridge3D) syncLiveStudioEditsToBridgeCfg();
+    const eng = computeEngineeringModel();
+    const legEl = document.getElementById("rs-live-legend");
+    if (legEl) {
+      const pills = eng.bbsRows.map(rRow => {
+        const isPt = rRow.steelClass === "PRESTRESSED_HTS" || rRow.role === "pt_tendon";
+        return `
+        <button type="button" class="dl-rs-leg-pill" ${isPt ? 'style="border-color:#d946ef;background:#fdf4ff;color:#86198f"' : ""} ${rRow.layerIdx >= 0 ? `data-rs-vis="${rRow.layerIdx}"` : (rRow.sprayIdx != null ? `data-rs-sg-vis="${rRow.sprayIdx}"` : "")} title="Click to toggle visibility in 3D">
+          <span style="width:9px;height:9px;border-radius:50%;background:${esc(rRow.color)};display:inline-block"></span>
+          <b>${isPt ? "⚡ " : ""}${esc(rRow.mark)}</b> ${esc(rRow.diaLabel)} · ${esc(rRow.spacingLabel)} (${rRow.wt.toFixed(0)} kg)
+        </button>`;
+      }).join("");
+      const splitL = eng.ptStrandKg > 0.1
+        ? `HYSD: ${eng.hysdSteelKg.toFixed(1)} kg + ⚡ PT HTS: ${eng.ptStrandKg.toFixed(1)} kg = <b>${eng.totalSteelKg.toFixed(1)} kg</b>`
+        : `${eng.totalSteelKg.toFixed(1)} kg`;
+      legEl.innerHTML = `<span style="font-size:11.5px;font-weight:700;color:var(--ink2)">3D Bars (${splitL} · ${eng.ratioKgM3.toFixed(1)} kg/m³ · <b style="color:${eng.ircOk ? "#059669" : "#d97706"}">${eng.ircOk ? "IRC:112 PASS" : "CHECK"}</b>):</span>${pills}`;
+      legEl.querySelectorAll("[data-rs-vis]").forEach(b => {
+        b.onclick = () => {
+          const idx = Number(b.dataset.rsVis);
+          if (state.layers[idx]) { state.layers[idx].visible = !state.layers[idx].visible; syncLiveStudioEditsToBridgeCfg(); rerenderTabbody(); }
+        };
+      });
+      legEl.querySelectorAll("[data-rs-sg-vis]").forEach(b => {
+        b.onclick = () => {
+          const idx = Number(b.dataset.rsSgVis);
+          if (state.customSprayGroups[idx]) { state.customSprayGroups[idx].visible = state.customSprayGroups[idx].visible === false; syncLiveStudioEditsToBridgeCfg(); rerenderTabbody(); }
+        };
+      });
+    }
+    const svgHost = document.getElementById("rs-svg-host");
+    if (svgHost && state.activeView === "2d") svgHost.innerHTML = render2DGfcSvg(eng);
+    if (state.activeView === "mouse") {
+      const ds = ensureMouseDesignerState();
+      if (ds) ds.coverOverrideMm = Number(state.cover) || ds.coverOverrideMm;
+      const mHost = document.getElementById("rs-view-mouse");
+      if (mHost && window.DL_REBAR_MOUSE_DESIGNER) {
+        mHost.innerHTML = renderMouseDesignerHtml();
+        const tb = document.getElementById("tabbody");
+        if (tb) bindTabEvents(tb);
+      }
+    }
+    const bbsBtn = document.getElementById("rs-btn-tab-bbs");
+    if (bbsBtn) bbsBtn.textContent = `📋 Bar Bending Schedule (${eng.bbsRows.length})`;
+  }
+
+  function bindTabEvents(tb) {
+    if (!tb) return;
+    if (typeof document !== "undefined" && document.body) {
+      const isFs = state.activeView === "mouse";
+      document.body.style.overflow = isFs ? "hidden" : "";
+      document.documentElement.style.overflow = isFs ? "hidden" : "";
+      document.body.classList.toggle("dl-cad-fs-open", isFs);
+    }
+    if (window._dlMouseDesignerEscHandler) {
+      window.removeEventListener("keydown", window._dlMouseDesignerEscHandler);
+      window._dlMouseDesignerEscHandler = null;
+    }
+    if (window._dlMouseDesignerKeyHandler) {
+      window.removeEventListener("keydown", window._dlMouseDesignerKeyHandler);
+      window._dlMouseDesignerKeyHandler = null;
+    }
+    if (window._dlMouse3dResizeObs) {
+      try { window._dlMouse3dResizeObs.disconnect(); } catch (_) {}
+      window._dlMouse3dResizeObs = null;
+    }
+    if (window._dlMouseFsChangeHandler) {
+      document.removeEventListener("fullscreenchange", window._dlMouseFsChangeHandler);
+      window._dlMouseFsChangeHandler = null;
+    }
+    if (state.activeView === "3d") {
+      const host3d = tb.querySelector("#rs-three-host");
+      if (host3d) {
+        ensureThreeMounted(host3d);
+        rebuild3DCage();
+        requestAnimationFrame(() => {
+          resizeThree();
+          if (threeCtx) threeCtx.needsRender = true;
+        });
+        setTimeout(() => {
+          resizeThree();
+          if (threeCtx) threeCtx.needsRender = true;
+        }, 65);
+      }
+    } else if (state.activeView === "2d") {
+      const svgHost = tb.querySelector("#rs-svg-host");
+      if (svgHost && !svgHost.querySelector("svg")) {
+        svgHost.innerHTML = render2DGfcSvg(computeEngineeringModel());
+      }
+    } else if (state.activeView === "mouse") {
+      const mHost = tb.querySelector("#rs-view-mouse");
+      const MD = window.DL_REBAR_MOUSE_DESIGNER;
+      const ds = ensureMouseDesignerState();
+      if (mHost && MD && ds) {
+        const closeFs = (nextView = "3d") => {
+          state.activeView = nextView;
+          if (document.body) {
+            document.body.style.overflow = "";
+            document.documentElement.style.overflow = "";
+            document.body.classList.remove("dl-cad-fs-open");
+          }
+          if (window._dlMouseDesignerEscHandler) {
+            window.removeEventListener("keydown", window._dlMouseDesignerEscHandler);
+            window._dlMouseDesignerEscHandler = null;
+          }
+          if (window._dlMouseDesignerKeyHandler) {
+            window.removeEventListener("keydown", window._dlMouseDesignerKeyHandler);
+            window._dlMouseDesignerKeyHandler = null;
+          }
+          if (window._dlMouse3dResizeObs) {
+            try { window._dlMouse3dResizeObs.disconnect(); } catch (_) {}
+            window._dlMouse3dResizeObs = null;
+          }
+          if (window._dlMouseFsChangeHandler) {
+            document.removeEventListener("fullscreenchange", window._dlMouseFsChangeHandler);
+            window._dlMouseFsChangeHandler = null;
+          }
+          rerenderTabbody();
+        };
+        const doUndoFs = () => {
+          if (!state.historyStack.length) {
+            ds.toastText = "Nothing to undo";
+            ds.toastAt = Date.now();
+            return bindMD();
+          }
+          const prevRaw = state.historyStack.pop();
+          const prev = typeof prevRaw === "string" ? JSON.parse(prevRaw) : prevRaw;
+          Object.assign(state, prev);
+          state.activeView = "mouse";
+          ds.toastText = "Reverted last bar change";
+          ds.toastAt = Date.now();
+          syncLiveStudioEditsToBridgeCfg(true);
+          rerenderTabbody();
+          notify("Reverted last bar change");
+        };
+        const bindMD = () => {
+          MD.bindDesignerEvents(mHost, ds, state, {
+            getCompiledSprayGroups: () => getActiveCompiledSprayGroups(),
+            pushHistory: () => pushHistory(),
+            notify: msg => notify(msg),
+            onCloseFullScreen: () => closeFs("3d"),
+            onSwitchView: vw => closeFs(vw || "3d"),
+            onUndo: () => doUndoFs(),
+            onSwitchComponent: nextCompId => {
+              const cSpec = COMPONENTS[nextCompId];
+              if (!cSpec) return;
+              const prevLayout = ds.viewLayout;
+              const prev3d = ds.show3dPreview;
+              const prevSplitDir = ds.splitDir;
+              const prevTheme = ds.cadTheme;
+              loadBridgeComponentAndTemplate(cSpec.bridgeKey || state.activeBridgeComp, nextCompId);
+              const nextDs = ensureMouseDesignerState();
+              if (nextDs) {
+                nextDs.viewLayout = prevLayout || "split";
+                nextDs.show3dPreview = Boolean(prev3d);
+                nextDs.splitDir = prevSplitDir || "lr";
+                nextDs.cadTheme = prevTheme || "light";
+                nextDs._userSetLayout = true;
+              }
+              state.activeView = "mouse";
+              rerenderTabbody();
+            },
+            onSaveTemplate: (customName, makeDefault) => {
+              saveCurrentManualArrangementAsTemplate(customName, makeDefault);
+            },
+            onToggle3DPaths: () => {
+              state.showSprayPaths = !state.showSprayPaths;
+            },
+            onMount3DPreview: (hostEl, draftSg, opacity) => {
+              ensureThreeMounted(hostEl);
+              rebuild3DCage({ extraDraftGroup: draftSg, showDraftPath: true, opacityOverride: opacity });
+              if (threeCtx && hostEl && hostEl.clientHeight > hostEl.clientWidth * 1.15 && threeCtx.idealRadius) {
+                threeCtx.radius = Math.max(threeCtx.radius, threeCtx.idealRadius * 1.38);
+                updateThreeCamera();
+              }
+              if (window._dlMouse3dResizeObs) {
+                try { window._dlMouse3dResizeObs.disconnect(); } catch (_) {}
+                window._dlMouse3dResizeObs = null;
+              }
+              if (typeof ResizeObserver !== "undefined" && hostEl) {
+                const ro = new ResizeObserver(() => {
+                  requestAnimationFrame(() => {
+                    resizeThree();
+                    if (threeCtx && threeCtx.renderer) threeCtx.renderer.render(threeCtx.scene, threeCtx.camera);
+                  });
+                });
+                ro.observe(hostEl);
+                window._dlMouse3dResizeObs = ro;
+              }
+              requestAnimationFrame(() => {
+                resizeThree();
+                if (threeCtx && threeCtx.renderer) threeCtx.renderer.render(threeCtx.scene, threeCtx.camera);
+              });
+              setTimeout(resizeThree, 75);
+            },
+            onUpdate3DPreview: (draftSg, opacity) => {
+              if (threeCtx) {
+                rebuild3DCage({ extraDraftGroup: draftSg, showDraftPath: true, opacityOverride: opacity });
+              }
+            },
+            onSet3DOpacity: opacity => {
+              const eff = clamp(Number(opacity || 0), 0, 0.95);
+              if (threeCtx && threeCtx.concMat) {
+                threeCtx.concMat.opacity = eff;
+                threeCtx.concMat.visible = eff > 0.01;
+                threeCtx.concMat.depthWrite = eff > 0.85;
+                threeCtx.concMat.needsUpdate = true;
+                threeCtx.needsRender = true;
+                if (threeCtx.renderer) threeCtx.renderer.render(threeCtx.scene, threeCtx.camera);
+              }
+            },
+            onSet3DCam: preset => {
+              if (!threeCtx) return;
+              if (preset === "iso") { threeCtx.theta = 0.72; threeCtx.phi = 1.08; }
+              else if (preset === "front") { threeCtx.theta = 0; threeCtx.phi = PI / 2; }
+              else if (preset === "side") { threeCtx.theta = PI / 2; threeCtx.phi = PI / 2; }
+              else if (preset === "back") { threeCtx.theta = PI; threeCtx.phi = PI / 2; }
+              else if (preset === "top") { threeCtx.theta = 0; threeCtx.phi = 0.14; }
+              updateThreeCamera();
+            },
+            rerenderDesigner: () => {
+              mHost.innerHTML = renderMouseDesignerHtml();
+              bindMD();
+            },
+            onTemplateChanged: msg => {
+              syncLiveStudioEditsToBridgeCfg(true);
+              rerenderTabbody();
+              if (msg) notify(msg);
+            },
+          });
+        };
+        bindMD();
+        window._dlMouseFsChangeHandler = () => {
+          setTimeout(() => {
+            resizeThree();
+            if (state.activeView === "mouse" && mHost) {
+              mHost.innerHTML = renderMouseDesignerHtml();
+              bindMD();
+            }
+          }, 90);
+        };
+        document.addEventListener("fullscreenchange", window._dlMouseFsChangeHandler);
+        window._dlMouseDesignerEscHandler = evt => {
+          if (evt.key === "Escape" && state.activeView === "mouse") {
+            if (ds.draftPtsUV && ds.draftPtsUV.length > 0) {
+              ds.draftPtsUV = [];
+              ds.customPathUV = [];
+              ds.toastText = "Cleared draft — press Esc again to exit";
+              ds.toastAt = Date.now();
+              mHost.innerHTML = renderMouseDesignerHtml();
+              bindMD();
+            } else {
+              closeFs("3d");
+            }
+          }
+        };
+        window.addEventListener("keydown", window._dlMouseDesignerEscHandler);
+      }
+    }
+
+    const topMouseBtn = tb.querySelector("#rs-btn-top-mouse-designer");
+    if (topMouseBtn) topMouseBtn.onclick = () => openFullScreenMouseDesigner();
+    const openMouseBtn = tb.querySelector("#rs-btn-open-mouse-designer");
+    if (openMouseBtn) openMouseBtn.onclick = () => openFullScreenMouseDesigner();
+
+    // Live 2D Multi-View GFC Toolbar handlers (< 5 ms instant refresh!)
+    tb.querySelectorAll("[data-rs-2dview]").forEach(btn => {
+      btn.onclick = () => {
+        state.view2dFilter = btn.getAttribute("data-rs-2dview") || "all";
+        tb.querySelectorAll("[data-rs-2dview]").forEach(b => b.classList.toggle("dl-rs-btn-pri", b.getAttribute("data-rs-2dview") === state.view2dFilter));
+        const svgHost = tb.querySelector("#rs-svg-host");
+        if (svgHost) svgHost.innerHTML = render2DGfcSvg(computeEngineeringModel());
+      };
+    });
+    const cadSettings2dBtn = tb.querySelector("#rs-2d-cad-settings");
+    if (cadSettings2dBtn) {
+      cadSettings2dBtn.onclick = () => {
+        if (window.DL_CAD_SETTINGS && typeof window.DL_CAD_SETTINGS.openModal === "function") {
+          window.DL_CAD_SETTINGS.openModal({
+            onApply: () => {
+              const svgHost = tb.querySelector("#rs-svg-host");
+              if (svgHost) svgHost.innerHTML = render2DGfcSvg(computeEngineeringModel());
+              const mapHost = tb.querySelector("#rs-d2d-map-host");
+              if (mapHost) mapHost.innerHTML = renderTemplateDrafting2DMapHtml();
+            },
+          });
+        }
+      };
+    }
+    const tglSingle2d = tb.querySelector("#rs-2d-toggle-single");
+    if (tglSingle2d) {
+      tglSingle2d.onclick = () => {
+        state.view2dSingleBar = state.view2dSingleBar === false;
+        tglSingle2d.textContent = state.view2dSingleBar ? "🧭 Single Bar + Array Path ✓" : "▦ Full Bar Array";
+        const svgHost = tb.querySelector("#rs-svg-host");
+        if (svgHost) svgHost.innerHTML = render2DGfcSvg(computeEngineeringModel());
+      };
+    }
+    const tglTheme2d = tb.querySelector("#rs-2d-toggle-theme");
+    if (tglTheme2d) {
+      tglTheme2d.onclick = () => {
+        state.view2dTheme = state.view2dTheme === "dark" ? "light" : "dark";
+        tglTheme2d.textContent = state.view2dTheme === "dark" ? "🌙 Dark CAD" : "📄 White Print";
+        const svgHost = tb.querySelector("#rs-svg-host");
+        if (svgHost) svgHost.innerHTML = render2DGfcSvg(computeEngineeringModel());
+      };
+    }
+    const saveSvg2d = tb.querySelector("#rs-2d-save-svg");
+    if (saveSvg2d) {
+      saveSvg2d.onclick = () => {
+        const svgStr = render2DGfcSvg(computeEngineeringModel());
+        const blob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${state.activeComp}_2d_multiview_gfc.svg`;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 300);
+        notify(`Saved ${state.activeComp}_2d_multiview_gfc.svg (1:1 synced with live 3D)!`);
+      };
+    }
+
+    const aiLog = tb.querySelector("#rs-ai-log");
+    if (aiLog) {
+      bindAiLogInlineButtons(aiLog);
+      aiLog.scrollTop = aiLog.scrollHeight;
+    }
+
+    const backBtn = tb.querySelector("#rs-btn-back-bridge");
+    if (backBtn) {
+      backBtn.onclick = () => {
+        syncBridgeStateQuietly(true);
+        if (window.DL_BRIDGE && typeof window.DL_BRIDGE.switchTab === "function") {
+          window.DL_BRIDGE.switchTab("checks");
+        }
+      };
+    }
+
+    const viewMain3dBtn = tb.querySelector("#rs-btn-view-main-3d");
+    if (viewMain3dBtn) {
+      viewMain3dBtn.onclick = () => jumpToMain3DRebarView();
+    }
+
+    const startNewBtn = tb.querySelector("#rs-btn-start-new-tpl");
+    if (startNewBtn) {
+      startNewBtn.onclick = () => {
+        state.leftSubTab = "layers";
+        state.showSprayPaths = true;
+        if (!state.manualSaveName) {
+          state.manualSaveName = `${COMPONENTS[state.activeComp].short} Custom Spray Cage`;
+        }
+        rerenderTabbody();
+      };
+    }
+
+    const togglePathsBtn = tb.querySelector("#rs-btn-toggle-spray-paths");
+    if (togglePathsBtn) {
+      togglePathsBtn.onclick = () => {
+        state.showSprayPaths = !state.showSprayPaths;
+        rerenderTabbody();
+      };
+    }
+
+    tb.querySelectorAll("[data-rs-preset]").forEach(btn => {
+      btn.onclick = () => applyQuickPresetRecipe(btn.dataset.rsPreset);
+    });
+
+    function getMidasStationForcesForComp(studioComp) {
+      try {
+        const st = window.DL_BRIDGE && typeof window.DL_BRIDGE.getState === "function" ? window.DL_BRIDGE.getState() : null;
+        const run = st && st.activeRun;
+        const aud = run && run.final_summary && run.final_summary.segment_ast_audit;
+        if (!aud || !Array.isArray(aud.components)) return null;
+        const found = aud.components.find(c => c && c.studio_comp === studioComp && Array.isArray(c.stations) && c.stations.length);
+        if (!found) return null;
+        return found.stations.map(s => ({
+          ratio: Number(s.ratio || 0),
+          mu_pos: Number(s.Mu_pos_kNm || 0),
+          mu_neg: Number(s.Mu_neg_kNm || 0),
+          vu: Number(s.Vu_kN || 0),
+          pu: Number(s.Pu_kN || 0),
+        }));
+      } catch (_) {
+        return null;
+      }
+    }
+
+    async function applyProposedRebarOption(opt, targetBridgeComp, targetStudioComp, sourceLbl) {
+      if (!opt) return;
+      try {
+        const bComp = targetBridgeComp || state.activeBridgeComp;
+        const sComp = targetStudioComp || state.activeComp;
+        const r = await fetch("/api/rebar-studio/apply-option", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            component: sComp,
+            bridge_component: bComp,
+            params: sComp === state.activeComp ? state.params : undefined,
+            cover_mm: opt.cover != null ? opt.cover : state.cover,
+            base_template_id: opt.base_template_id,
+            base_template_name: opt.base_template_name,
+            name: opt.name,
+            code_ref: opt.code_ref,
+            change_scope: opt.change_scope,
+            pattern: opt.pattern,
+            cutRatio: opt.cutRatio,
+            stirrupZone: opt.stirrupZone,
+            concreteGrade: opt.concreteGrade,
+            steelGrade: opt.steelGrade,
+            layers: opt.layers,
+            worst_dc: opt.worst_dc,
+            all_pass: opt.all_pass,
+            tuned_changes: opt.tuned_changes,
+            source: sourceLbl || "user_selected_option",
+            overwrite_manual_default: false,
+          }),
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) throw new Error(data.detail || "Apply option failed");
+        if (sComp === state.activeComp) {
+          pushHistory();
+          state.activeTemplateId = `AUTO_OPT_${sComp.toUpperCase()}`;
+          state.activeTemplateName = opt.name || opt.base_template_name;
+          state.activeTemplateCodeRef = `${opt.code_ref || "IRC:112-2020"} · Base ${opt.base_template_id}`;
+          state.activePattern = opt.pattern || state.activePattern;
+          state.cutRatio = Number(opt.cutRatio != null ? opt.cutRatio : state.cutRatio);
+          state.stirrupZone = opt.stirrupZone || state.stirrupZone;
+          if (Array.isArray(opt.layers) && opt.layers.length) {
+            state.layers = opt.layers.map((ly, i) => normalizeLayerBlock(ly, i, state.activeComp));
+          }
+          state.customSprayGroups = [];
+        }
+        if (window.DL_REBAR && typeof window.DL_REBAR.loadServerTemplates === "function") {
+          await window.DL_REBAR.loadServerTemplates();
+        }
+        syncBridgeStateQuietly(true);
+        rerenderTabbody();
+        notify(`✓ Applied Option (${opt.change_scope || "Template"}): ${opt.base_template_id} (${opt.total_steel_kg} kg). 54 Standard Templates remain 100% untouched!`);
+      } catch (err) {
+        notify("Apply Option failed: " + err.message);
+      }
+    }
+
+    async function runStudioAutoOptimizeComponent() {
+      if (state.autoOptLoading) return;
+      state.autoOptLoading = true;
+      state.activeView = "ast";
+      rerenderTabbody();
+      try {
+        const { P: pObj } = getBridgeCtx();
+        const fckNum = Number(String(state.concreteGrade || "M35").replace(/[^\d.]/g, "")) || 35;
+        const fyNum = String(state.steelGrade || "Fe500D").includes("550") ? 550 : 500;
+        const midasForces = getMidasStationForcesForComp(state.activeComp);
+        const r = await fetch("/api/rebar-studio/auto-optimize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            component: state.activeComp,
+            bridge_component: state.activeBridgeComp,
+            params: state.params,
+            cover_mm: state.cover,
+            fck_mpa: fckNum,
+            fy_mpa: fyNum,
+            continuous: Boolean(pObj && pObj.cont),
+            seismic_zone: Number((pObj && pObj.zone) || 3),
+            station_forces: midasForces,
+            save_auto_optimized: false,
+            overwrite_manual_default: false,
+          }),
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) throw new Error(data.detail || "Option check failed");
+        state.autoOptResult = data;
+        const win = data.winner;
+        if (!state.segmentAstResult || state.segmentAstResult.component !== data.component) {
+          state.segmentAstResult = {
+            ok: true,
+            source: data.source,
+            component: data.component,
+            unit: (win.stations && win.stations[0] && win.stations[0].unit) || "mm²",
+            total_segments_checked: win.total_segments_checked,
+            failed_segments: win.failed_segments,
+            worst_dc: data.baseline ? data.baseline.worst_dc : win.worst_dc,
+            all_pass: data.baseline ? data.baseline.all_pass : win.all_pass,
+            stations: win.stations,
+          };
+        }
+        notify(`✓ Found ${(data.options || []).length} clean Template / Bar Dia / Spacing options (Proposal-Only — nothing auto-changed!). Review & click ✓ Apply Option if desired.`);
+      } catch (err) {
+        notify("Option Check failed: " + err.message);
+      } finally {
+        state.autoOptLoading = false;
+        rerenderTabbody();
+      }
+    }
+
+    const optCompBtn = tb.querySelector("#rs-btn-auto-opt-comp");
+    if (optCompBtn) optCompBtn.onclick = () => runStudioAutoOptimizeComponent();
+    const astOptBtn = tb.querySelector("#rs-btn-ast-auto-opt");
+    if (astOptBtn) astOptBtn.onclick = () => runStudioAutoOptimizeComponent();
+
+    tb.querySelectorAll("[data-rs-apply-opt]").forEach(btn => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.rsApplyOpt);
+        const aor = state.autoOptResult;
+        if (aor && Array.isArray(aor.options) && aor.options[idx]) {
+          applyProposedRebarOption(aor.options[idx], state.activeBridgeComp, state.activeComp, aor.source);
+        }
+      };
+    });
+    tb.querySelectorAll("[data-rs-apply-bopt]").forEach(btn => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.rsApplyBopt);
+        const bp = state.bridgeOptProposals;
+        const rec = bp && Array.isArray(bp.components) ? bp.components[idx] : null;
+        if (rec && rec.recommended_option) {
+          applyProposedRebarOption(rec.recommended_option, rec.bridge_component, rec.component, rec.source);
+        }
+      };
+    });
+    const dismissBProp = tb.querySelector("#rs-btn-dismiss-bprop");
+    if (dismissBProp) dismissBProp.onclick = () => { state.bridgeOptProposals = null; rerenderTabbody(); };
+
+    const resetAutoOptBtn = tb.querySelector("#rs-btn-reset-auto-opt");
+    if (resetAutoOptBtn) {
+      resetAutoOptBtn.onclick = async () => {
+        if (window.DL_REBAR && typeof window.DL_REBAR.clearAutoOptimized === "function") {
+          await window.DL_REBAR.clearAutoOptimized(state.activeBridgeComp);
+        }
+        state.autoOptResult = null;
+        state.segmentAstResult = null;
+        loadBridgeComponentAndTemplate(state.activeBridgeComp, state.activeComp);
+        rerenderTabbody();
+        notify("Reverted cleanly to untouched standard built-in template.");
+      };
+    }
+
+    const autoAllBtn = tb.querySelector("#rs-btn-auto-all");
+    if (autoAllBtn) {
+      autoAllBtn.onclick = async () => {
+        autoAllBtn.disabled = true;
+        const oldTxt = autoAllBtn.textContent;
+        autoAllBtn.textContent = "⏳ Checking Full Bridge...";
+        try {
+          const { P: pObj } = getBridgeCtx();
+          const stBridge = window.DL_BRIDGE && typeof window.DL_BRIDGE.getState === "function" ? window.DL_BRIDGE.getState() : null;
+          const r = await fetch("/api/rebar-studio/auto-optimize-bridge", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              P: pObj || {},
+              active_run: (stBridge && stBridge.activeRun) || {},
+              save_auto_optimized: false,
+              overwrite_manual_default: false,
+            }),
+          });
+          const data = await r.json();
+          if (!r.ok || !data.ok) throw new Error(data.detail || "Full bridge option check failed");
+          state.bridgeOptProposals = data;
+          state.activeView = "ast";
+          rerenderTabbody();
+          notify(`✓ Checked ${data.components_optimized} bridge components (Proposal-Only — nothing auto-changed!). Review options and click ✓ Apply on any component.`);
+        } catch (err) {
+          notify("Full-Bridge Options Check failed: " + err.message);
+        } finally {
+          autoAllBtn.disabled = false;
+          autoAllBtn.textContent = oldTxt;
+        }
+      };
+    }
+
+    const allShapesBtn = tb.querySelector("#rs-btn-all-shapes");
+    if (allShapesBtn) {
+      allShapesBtn.onclick = () => {
+        state.showAllShapes = !state.showAllShapes;
+        rerenderTabbody();
+      };
+    }
+
+    tb.querySelectorAll("[data-rs-bcomp]").forEach(b => {
+      b.onclick = () => {
+        state.segmentAstResult = null;
+        loadBridgeComponentAndTemplate(b.dataset.rsBcomp);
+        rerenderTabbody();
+      };
+    });
+
+    tb.querySelectorAll("[data-rs-scomp]").forEach(b => {
+      b.onclick = () => {
+        const cid = b.dataset.rsScomp;
+        state.segmentAstResult = null;
+        loadBridgeComponentAndTemplate(COMPONENTS[cid].bridgeKey, cid);
+        rerenderTabbody();
+      };
+    });
+
+    tb.querySelectorAll("[data-rs-ltab]").forEach(b => {
+      b.onclick = () => { state.leftSubTab = b.dataset.rsLtab; rerenderTabbody(); };
+    });
+
+    async function runStudioSegmentAstCheck() {
+      state.segmentAstLoading = true;
+      rerenderTabbody();
+      try {
+        const fckNum = Number(String(state.concreteGrade || "M35").replace(/[^\d.]/g, "")) || 35;
+        const fyNum = String(state.steelGrade || "Fe500D").includes("550") ? 550 : 500;
+        const midasForces = getMidasStationForcesForComp(state.activeComp);
+        const r = await fetch("/api/rebar-studio/segment-ast-check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            component: state.activeComp,
+            bridge_component: state.activeBridgeComp,
+            params: state.params,
+            cover_mm: state.cover,
+            fck_mpa: fckNum,
+            fy_mpa: fyNum,
+            station_forces: midasForces,
+            spray_groups: getActiveCompiledSprayGroups(),
+          }),
+        });
+        state.segmentAstResult = await r.json();
+      } catch (err) {
+        notify("Segment Ast check failed: " + err.message);
+      } finally {
+        state.segmentAstLoading = false;
+        rerenderTabbody();
+      }
+    }
+
+    tb.querySelectorAll("[data-rs-view]").forEach(b => {
+      b.onclick = () => {
+        if (b.dataset.rsView === "mouse") {
+          openFullScreenMouseDesigner();
+          return;
+        }
+        state.activeView = b.dataset.rsView;
+        if (state.activeView === "ast") {
+          runStudioSegmentAstCheck();
+        } else {
+          rerenderTabbody();
+        }
+      };
+    });
+
+    const runAstBtn = tb.querySelector("#rs-btn-run-seg-ast");
+    if (runAstBtn) runAstBtn.onclick = () => runStudioSegmentAstCheck();
+
+    if (
+      state.activeView === "ast" &&
+      !state.segmentAstLoading &&
+      (!state.segmentAstResult || !state.segmentAstResult.ok || state.segmentAstResult.component !== state.activeComp)
+    ) {
+      runStudioSegmentAstCheck();
+    }
+
+    const cut1to1Btn = tb.querySelector("#rs-btn-cut-1to1-dxf");
+    if (cut1to1Btn) {
+      cut1to1Btn.onclick = async () => {
+        cut1to1Btn.disabled = true;
+        cut1to1Btn.textContent = "⏳ Slicing 1:1 DXF...";
+        try {
+          const r = await fetch("/api/stage3/slice-dxf", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              assembly: "single_component",
+              component: state.activeComp,
+              params: state.params,
+              cover_mm: state.cover,
+              spray_groups: getActiveCompiledSprayGroups(),
+              view_type: "multi_view_bundle",
+              sheet_mode: "modular_1to1",
+              station_ratio: 0.50,
+              include_bbs: true,
+              include_ast_stamp: true,
+            }),
+          });
+          const data = await r.json();
+          if (data && data.dxf_url) {
+            const a = document.createElement("a");
+            a.href = data.dxf_url;
+            a.download = data.dxf_filename || `${state.activeComp}_1to1_bundle.dxf`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            notify(`Exported 1:1 mm AutoCAD Bundle (.dxf) with ${data.audit ? data.audit.cut_bar_dots_count : 0} cut bar dots & 0 errors!`);
+          }
+        } catch (err) {
+          notify("1:1 AutoCAD export failed: " + err.message);
+        } finally {
+          cut1to1Btn.disabled = false;
+          cut1to1Btn.textContent = "✂ 1:1 Section DXF";
+        }
+      };
+    }
+
+    tb.querySelectorAll("[data-rs-set-auto]").forEach(card => {
+      card.onclick = () => {
+        const ck = card.dataset.rsSetAuto;
+        const { P: pObj } = getBridgeCtx();
+        if (pObj) {
+          if (!pObj.rebarTplCfg) pObj.rebarTplCfg = {};
+          pObj.rebarTplCfg[ck] = { mode: "force_auto", templateId: "", customSizing: false };
+          syncBridgeStateQuietly(true);
+        }
+        state.segmentAstResult = null;
+        loadBridgeComponentAndTemplate(ck, state.showAllShapes ? state.activeComp : undefined);
+        rerenderTabbody();
+      };
+    });
+
+    tb.querySelectorAll("[data-rs-pick-tpl]").forEach(card => {
+      card.onclick = e => {
+        if (e.target && (e.target.closest("[data-rs-del-tpl]") || e.target.closest("[data-rs-star-def]") || e.target.closest("[data-rs-edit-tpl]"))) return;
+        const tplId = card.dataset.rsPickTpl;
+        const ck = card.dataset.rsPickComp || state.activeBridgeComp;
+        const { P: pObj } = getBridgeCtx();
+        if (pObj) {
+          if (!pObj.rebarTplCfg) pObj.rebarTplCfg = {};
+          pObj.rebarTplCfg[ck] = { mode: "manual", templateId: tplId, customSizing: false };
+          syncBridgeStateQuietly(true);
+        }
+        state.segmentAstResult = null;
+        loadBridgeComponentAndTemplate(ck, state.activeComp);
+        if (state.activeView !== "2d" && state.activeView !== "bbs" && state.activeView !== "mouse") state.activeView = "3d";
+        rerenderTabbody();
+      };
+    });
+
+    tb.querySelectorAll("[data-rs-edit-tpl]").forEach(btn => {
+      btn.onclick = e => {
+        e.stopPropagation();
+        const tplId = btn.dataset.rsEditTpl;
+        const ck = btn.dataset.rsEditComp || state.activeBridgeComp;
+        const { P: pObj } = getBridgeCtx();
+        if (pObj) {
+          if (!pObj.rebarTplCfg) pObj.rebarTplCfg = {};
+          pObj.rebarTplCfg[ck] = { mode: "manual", templateId: tplId, customSizing: false };
+          syncBridgeStateQuietly(true);
+        }
+        state.segmentAstResult = null;
+        loadBridgeComponentAndTemplate(ck, state.activeComp);
+        state.manualSaveName = state.activeTemplateName || "";
+        state.leftSubTab = "layers";
+        state.showSprayPaths = true;
+        state.activeView = "3d";
+        rerenderTabbody();
+      };
+    });
+
+    tb.querySelectorAll("[data-rs-star-def]").forEach(btn => {
+      btn.onclick = e => {
+        e.stopPropagation();
+        const tid = btn.dataset.rsStarDef;
+        const ck = btn.dataset.rsStarComp || state.activeBridgeComp;
+        if (!window.DL_REBAR || typeof window.DL_REBAR.setDefaultTemplate !== "function") return;
+        const curDef = window.DL_REBAR.getDefaultTemplateForComp ? window.DL_REBAR.getDefaultTemplateForComp(ck) : "";
+        const nextId = curDef === tid ? "" : tid;
+        window.DL_REBAR.setDefaultTemplate(ck, nextId, true);
+        syncBridgeStateQuietly(true);
+        state.segmentAstResult = null;
+        loadBridgeComponentAndTemplate(ck, state.activeComp);
+        if (state.activeView !== "2d" && state.activeView !== "bbs" && state.activeView !== "mouse") state.activeView = "3d";
+        rerenderTabbody();
+        notify(nextId ? "★ Set as Default Template! Synced to Main 3D Bridge View & Final 2D Drawings." : "Cleared ★ Default Template (reverted to Auto Economical).");
+      };
+    });
+
+    tb.querySelectorAll("[data-rs-del-tpl]").forEach(btn => {
+      btn.onclick = e => {
+        e.stopPropagation();
+        if (window.DL_REBAR && typeof window.DL_REBAR.deleteCustomTemplate === "function") {
+          window.DL_REBAR.deleteCustomTemplate(btn.dataset.rsDelTpl);
+          syncBridgeStateQuietly(true);
+          loadBridgeComponentAndTemplate(state.activeBridgeComp);
+          rerenderTabbody();
+          notify("Custom template removed.");
+        }
+      };
+    });
+
+    // Zero Scroll-Jump Live Input Handlers (< 5 ms!)
+    const cSel = tb.querySelector("#rs-inp-conc");
+    if (cSel) cSel.onchange = () => { state.concreteGrade = cSel.value; updateLiveMetricsAnd3DInPlace(); };
+    const sSel = tb.querySelector("#rs-inp-steel");
+    if (sSel) sSel.onchange = () => { state.steelGrade = sSel.value; updateLiveMetricsAnd3DInPlace(); };
+    const covInp = tb.querySelector("#rs-inp-cov");
+    if (covInp) covInp.oninput = () => { state.cover = clamp(Number(covInp.value) || 45, 30, 100); updateLiveMetricsAnd3DInPlace(); };
+
+    tb.querySelectorAll("[data-rs-slider]").forEach(sl => {
+      sl.oninput = () => {
+        const k = sl.dataset.rsSlider;
+        state.params[k] = Number(sl.value);
+        const lbl = tb.querySelector(`[data-rs-pval="${k}"]`);
+        if (lbl) lbl.textContent = sl.value + (k === "nGirders" ? "" : " mm");
+        updateLiveMetricsAnd3DInPlace(false);
+      };
+    });
+
+    tb.querySelectorAll("[data-rs-lrole]").forEach(el => {
+      el.onchange = () => {
+        const idx = Number(el.dataset.rsLrole);
+        const roles = COMPONENT_ROLES[state.activeComp] || COMPONENT_ROLES.tbeam_3g;
+        const rDef = roles.find(r => r.role === el.value) || roles[0];
+        if (state.layers[idx] && rDef) {
+          state.layers[idx].role = rDef.role;
+          state.layers[idx].desc = rDef.label;
+          state.layers[idx].mode = rDef.mode;
+          state.layers[idx].shape = rDef.shape;
+          state.layers[idx].qty = rDef.mode === "spacing" ? 150 : 6;
+          syncLiveStudioEditsToBridgeCfg();
+          rerenderTabbody();
+        }
+      };
+    });
+
+    tb.querySelectorAll("[data-rs-lidx]").forEach(el => {
+      const applyVal = () => {
+        const idx = Number(el.dataset.rsLidx);
+        const f = el.dataset.rsLf;
+        if (!state.layers[idx]) return;
+        state.layers[idx][f] = Number(el.value);
+        if (f === "qty" && state.layers[idx].mode === "spacing") {
+          state.layers[idx].endPitchMm = Number(el.value);
+        }
+        updateLiveMetricsAnd3DInPlace();
+      };
+      el.oninput = applyVal;
+      el.onchange = applyVal;
+    });
+
+    tb.querySelectorAll("[data-rs-lshape]").forEach(el => {
+      el.onchange = () => {
+        const idx = Number(el.dataset.rsLshape);
+        if (state.layers[idx]) {
+          state.layers[idx].shape = el.value;
+          updateLiveMetricsAnd3DInPlace();
+        }
+      };
+    });
+
+    tb.querySelectorAll("[data-rs-del-layer]").forEach(btn => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.rsDelLayer);
+        if (idx >= 0 && idx < state.layers.length) {
+          pushHistory();
+          state.layers.splice(idx, 1);
+          syncLiveStudioEditsToBridgeCfg(true);
+          rerenderTabbody();
+        }
+      };
+    });
+
+    const addLayerBtn = tb.querySelector("#rs-btn-add-layer");
+    if (addLayerBtn) {
+      addLayerBtn.onclick = () => {
+        pushHistory();
+        const roles = COMPONENT_ROLES[state.activeComp] || COMPONENT_ROLES.tbeam_3g;
+        const n = state.layers.length + 1;
+        const rDef = roles[n % roles.length] || roles[0];
+        state.layers.push(normalizeLayerBlock({
+          mark: `B${n}`,
+          role: rDef.role,
+          desc: rDef.label,
+          dia: 20,
+          altDia: 0,
+          qty: rDef.mode === "spacing" ? 150 : 4,
+          mode: rDef.mode,
+          shape: rDef.shape,
+          color: rDef.color,
+          visible: true,
+        }, n - 1, state.activeComp));
+        syncLiveStudioEditsToBridgeCfg();
+        rerenderTabbody();
+      };
+    }
+
+    // Custom `Bar Line + Array Path + Gap` Handlers
+    const addCsgBtn = tb.querySelector("#rs-btn-add-csg");
+    if (addCsgBtn && window.DL_REBAR_SPRAY) {
+      addCsgBtn.onclick = () => {
+        const parseVec3 = s => String(s || "").split(",").map(v => Number(v.trim()) || 0).slice(0, 3);
+        const rawPtsStr = (tb.querySelector("#rs-csg-pts") || {}).value || "";
+        const ptsMm = rawPtsStr
+          .split(";")
+          .map(seg => seg.trim())
+          .filter(Boolean)
+          .map(parseVec3)
+          .filter(p => p.length === 3);
+        const pKind = (tb.querySelector("#rs-csg-pkind") || {}).value || "linear";
+        if (ptsMm.length < 2 && pKind !== "helix") {
+          return notify("Enter at least 2 points `x,y,z; x,y,z` for the Single Bar Line!");
+        }
+        pushHistory();
+        const domVal = (tb.querySelector("#rs-csg-dom") || {}).value || "full";
+        const gapMm = clamp(Number((tb.querySelector("#rs-csg-gap") || {}).value || 140), 55, 450);
+        const newSg = window.DL_REBAR_SPRAY.normalizeRawSprayGroup({
+          mark: (tb.querySelector("#rs-csg-mark") || {}).value || `CU${(state.customSprayGroups || []).length + 1}`,
+          desc: (tb.querySelector("#rs-csg-desc") || {}).value || "Custom Bar + Path + Gap",
+          dia_mm: Number((tb.querySelector("#rs-csg-dia") || {}).value || 20),
+          color: "#06b6d4",
+          bar_line: { coord_mode: "mm", sub_domain: domVal, points: ptsMm },
+          array_path: {
+            coord_mode: "mm",
+            kind: pKind,
+            sub_domain: domVal,
+            start: parseVec3((tb.querySelector("#rs-csg-start") || {}).value),
+            end: parseVec3((tb.querySelector("#rs-csg-end") || {}).value),
+            rotate_with_path: pKind === "ring" || pKind === "perimeter_rect",
+          },
+          gap: { mode: "gap", gap_mm: gapMm },
+        }, (state.customSprayGroups || []).length, state.activeComp, state.params, state.cover);
+        state.customSprayGroups.push(newSg);
+        state.showSprayPaths = true;
+        syncLiveStudioEditsToBridgeCfg();
+        rerenderTabbody();
+        notify(`Recorded & sprayed "${newSg.mark}" (${pKind.toUpperCase()} path @ ${gapMm} mm c/c)!`);
+      };
+    }
+
+    tb.querySelectorAll("[data-rs-sg-vis]").forEach(btn => {
+      btn.onclick = () => {
+        const i = Number(btn.dataset.rsSgVis);
+        if (state.customSprayGroups[i]) {
+          state.customSprayGroups[i].visible = state.customSprayGroups[i].visible === false;
+          syncLiveStudioEditsToBridgeCfg();
+          rerenderTabbody();
+        }
+      };
+    });
+
+    tb.querySelectorAll("[data-rs-sg-edit]").forEach(btn => {
+      btn.onclick = () => {
+        const i = Number(btn.getAttribute("data-rs-sg-edit"));
+        const sg = (state.customSprayGroups || [])[i];
+        if (!sg) return;
+        const ds = ensureMouseDesignerState();
+        if (ds) {
+          ds.selectedTarget = { source: "custom", idx: i, mark: sg.mark };
+          ds.draftMark = sg.mark || "U1";
+          ds.draftDesc = sg.desc || "";
+          ds.draftDia = sg.dia_mm || 16;
+          ds.draftColor = sg.color || "#ec4899";
+          ds.mirrorX = Boolean(sg.mirror_x);
+          if (sg._mouseMeta) {
+            ds.plane = sg._mouseMeta.plane || "secA";
+            ds.draftMode = sg._mouseMeta.draftMode || "shape";
+            ds.dotMode = sg._mouseMeta.dotMode || "click";
+            ds.draftPtsUV = (sg._mouseMeta.draftPtsUV || []).map(q => [q[0], q[1]]);
+            ds.arrayAxis = sg._mouseMeta.arrayAxis || "perp";
+            ds.shapePathMode = sg._mouseMeta.shapePathMode || "auto";
+            ds.pathCircleUV = sg._mouseMeta.pathCircleUV ? { ...sg._mouseMeta.pathCircleUV } : null;
+            ds.pathRectUV = Array.isArray(sg._mouseMeta.pathRectUV) ? sg._mouseMeta.pathRectUV.map(q => [q[0], q[1]]) : null;
+            ds.pathArcUV = Array.isArray(sg._mouseMeta.pathArcUV) ? sg._mouseMeta.pathArcUV.map(q => [q[0], q[1]]) : [];
+            ds.pathPolyUV = Array.isArray(sg._mouseMeta.pathPolyUV) ? sg._mouseMeta.pathPolyUV.map(q => [q[0], q[1]]) : [];
+            ds.pathClosed = Boolean(sg._mouseMeta.pathClosed);
+            ds.rotateAlongPath = Boolean(sg._mouseMeta.rotateAlongPath);
+            ds.startOffsetMm = sg._mouseMeta.startOffsetMm != null ? sg._mouseMeta.startOffsetMm : ds.coverOverrideMm;
+            ds.endOffsetMm = sg._mouseMeta.endOffsetMm != null ? sg._mouseMeta.endOffsetMm : ds.coverOverrideMm;
+            ds.tool = ds.draftMode === "point" ? "point" : "select";
+          }
+        }
+        state.activeView = "mouse";
+        rerenderTabbody();
+      };
+    });
+
+    tb.querySelectorAll("[data-rs-sg-del]").forEach(btn => {
+      btn.onclick = () => {
+        const i = Number(btn.dataset.rsSgDel);
+        if (state.customSprayGroups[i]) {
+          pushHistory();
+          state.customSprayGroups.splice(i, 1);
+          syncLiveStudioEditsToBridgeCfg();
+          rerenderTabbody();
+        }
+      };
+    });
+
+    tb.querySelectorAll("[data-rs-sg-idx]").forEach(el => {
+      const applySg = () => {
+        const i = Number(el.dataset.rsSgIdx);
+        const f = el.dataset.rsSgF;
+        const sg = state.customSprayGroups[i];
+        if (!sg) return;
+        if (!sg.gap) sg.gap = { mode: "gap", gap_mm: 150, count: 6 };
+        if (f === "dia_mm") sg.dia_mm = Number(el.value);
+        else if (f === "gap_mode") {
+          sg.gap.mode = el.value;
+          syncLiveStudioEditsToBridgeCfg();
+          rerenderTabbody();
+          return;
+        } else if (f === "gap_val") {
+          const v = Number(el.value) || 100;
+          if (sg.gap.mode === "count") sg.gap.count = clamp(Math.round(v), 1, 96);
+          else if (sg.gap.mode === "zoned_gap") { sg.gap.end_gap_mm = clamp(v, 55, 350); sg.gap.mid_gap_mm = Math.min(350, Math.round((v * 1.45) / 10) * 10); }
+          else sg.gap.gap_mm = clamp(v, 55, 450);
+        }
+        updateLiveMetricsAnd3DInPlace();
+      };
+      el.oninput = applySg;
+      el.onchange = applySg;
+    });
+
+    const manNameInp = tb.querySelector("#rs-manual-tpl-name");
+    if (manNameInp) manNameInp.oninput = () => { state.manualSaveName = manNameInp.value; };
+    const manDefChk = tb.querySelector("#rs-manual-set-def");
+    if (manDefChk) manDefChk.onchange = () => { state.manualSetDefault = manDefChk.checked; };
+    const saveManBtn = tb.querySelector("#rs-btn-save-manual-tpl");
+    if (saveManBtn) {
+      saveManBtn.onclick = () => {
+        const nm = (tb.querySelector("#rs-manual-tpl-name") || {}).value || state.manualSaveName;
+        const mkDef = tb.querySelector("#rs-manual-set-def") ? tb.querySelector("#rs-manual-set-def").checked : state.manualSetDefault;
+        saveCurrentManualArrangementAsTemplate(nm, mkDef);
+      };
+    }
+
+    tb.querySelectorAll("[data-rs-vis]").forEach(b => {
+      b.onclick = () => {
+        const idx = Number(b.dataset.rsVis);
+        if (state.layers[idx]) {
+          state.layers[idx].visible = !state.layers[idx].visible;
+          syncLiveStudioEditsToBridgeCfg(true);
+          rerenderTabbody();
+        }
+      };
+    });
+
+    const opac = tb.querySelector("#rs-inp-opac");
+    if (opac) {
+      opac.oninput = () => {
+        state.concreteOpacity = Number(opac.value) / 100;
+        scheduleRebuild3DCage();
+      };
+    }
+
+    tb.querySelectorAll("[data-rs-cam]").forEach(b => {
+      b.onclick = () => {
+        if (!threeCtx) return;
+        const m = b.dataset.rsCam;
+        if (m === "iso") { threeCtx.theta = 0.72; threeCtx.phi = 1.08; }
+        else if (m === "front") { threeCtx.theta = 0; threeCtx.phi = PI / 2; }
+        else if (m === "side") { threeCtx.theta = PI / 2; threeCtx.phi = PI / 2; }
+        else if (m === "top") { threeCtx.theta = 0; threeCtx.phi = 0.14; }
+        updateThreeCamera();
+      };
+    });
+
+    const expDxf = tb.querySelector("#rs-btn-exp-dxf");
+    if (expDxf) expDxf.onclick = () => downloadServerFile("/api/rebar-studio/export-dxf", `${state.activeComp}_2d_gfc_rebar_and_bbs.dxf`);
+    const exp3d = tb.querySelector("#rs-btn-exp-3d-dxf");
+    if (exp3d) exp3d.onclick = () => downloadServerFile("/api/rebar-studio/export-3d-dxf", `${state.activeComp}_3d_wireframe_rebar.dxf`);
+    const expZip = tb.querySelector("#rs-btn-exp-all-zip");
+    if (expZip) expZip.onclick = () => downloadServerFile("/api/rebar-studio/export-all-zip", "Smart_Bridge_All_13_Components_GFC_DXF_and_BBS.zip", { overrides: { [state.activeComp]: currentPayload() } });
+
+    const supAiBtn = tb.querySelector("#rs-btn-super-instr");
+    if (supAiBtn) {
+      supAiBtn.onclick = () => {
+        if (window.DL_SUPER_INSTRUCTION && typeof window.DL_SUPER_INSTRUCTION.openModal === "function") {
+          window.DL_SUPER_INSTRUCTION.openModal("template_ai");
+        }
+      };
+    }
+
+    const clrAiBtn = tb.querySelector("#rs-btn-ai-clear");
+    if (clrAiBtn) {
+      clrAiBtn.onclick = () => {
+        if (window.DL_VOICE && window.DL_VOICE.getSnapshot().speakingScope === "template_ai") {
+          window.DL_VOICE.stopSpeaking();
+        }
+        state.aiLog = state.aiLog.slice(0, 1);
+        state.aiHistory = [];
+        updateAiLogDomOnly();
+      };
+    }
+
+    const undoBtn = tb.querySelector("#rs-btn-undo");
+    if (undoBtn) {
+      undoBtn.onclick = () => {
+        if (!state.historyStack.length) return notify("Nothing to undo");
+        const prevRaw = state.historyStack.pop();
+        const prev = typeof prevRaw === "string" ? JSON.parse(prevRaw) : prevRaw;
+        Object.assign(state, prev);
+        rerenderTabbody();
+        notify("Reverted last template change");
+      };
+    }
+
+    tb.querySelectorAll("[data-rs-chip]").forEach(b => {
+      b.onclick = () => sendRebarAiPrompt(b.dataset.rsChip);
+    });
+
+    const aiForm = tb.querySelector("#rs-ai-form");
+    const aiInp = tb.querySelector("#rs-ai-inp");
+    const aiThinkSel = tb.querySelector("#rs-ai-think-sel");
+    if (aiThinkSel) {
+      aiThinkSel.onchange = () => {
+        const v = aiThinkSel.value;
+        if (["fast", "standard", "high", "max"].includes(v)) {
+          state.thinkingLevel = v;
+          try { localStorage.setItem("dl.tpl_ai.thinking_level", v); } catch (_) {}
+        }
+      };
+    }
+    if (aiForm) {
+      aiForm.onsubmit = e => {
+        e.preventDefault();
+        if (window.DL_VOICE && window.DL_VOICE.isListening("template_ai")) {
+          window.DL_VOICE.stopListening(true);
+        }
+        if (aiInp && aiInp.value.trim()) sendRebarAiPrompt(aiInp.value);
+      };
+    }
+    if (aiInp) {
+      aiInp.onkeydown = e => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          if (window.DL_VOICE && window.DL_VOICE.isListening("template_ai")) {
+            window.DL_VOICE.stopListening(true);
+          }
+          if (aiInp.value.trim()) sendRebarAiPrompt(aiInp.value);
+        }
+      };
+    }
+
+    // Bind Template AI inline buttons (including per-message 🔊 Listen) & composer Speak/Listen controls (v5.10 — K-65)
+    bindAiLogInlineButtons(tb.querySelector("#rs-ai-log"));
+    const rsMicBtn = tb.querySelector("#rs-ai-mic-btn");
+    const rsLangBtn = tb.querySelector("#rs-ai-vlang-btn");
+    const rsAutoBtn = tb.querySelector("#rs-ai-auto-listen-btn");
+    if (rsMicBtn) {
+      rsMicBtn.onclick = () => {
+        if (!window.DL_VOICE) return;
+        window.DL_VOICE.toggleListening({
+          scope: "template_ai",
+          getInputEl: () => document.getElementById("rs-ai-inp"),
+          onSubmit: spoken => {
+            const el = document.getElementById("rs-ai-inp");
+            if (el) el.value = "";
+            sendRebarAiPrompt(spoken);
+          },
+        });
+      };
+    }
+    if (rsLangBtn) {
+      rsLangBtn.onclick = () => window.DL_VOICE && window.DL_VOICE.toggleLang();
+    }
+    if (rsAutoBtn) {
+      rsAutoBtn.onclick = () => window.DL_VOICE && window.DL_VOICE.toggleAutoListen("template_ai");
+    }
+    if (window.DL_VOICE && !state._voiceSubscribed) {
+      state._voiceSubscribed = true;
+      window.DL_VOICE.onStateChange(syncTemplateAiVoiceUi);
+    }
+    syncTemplateAiVoiceUi();
+  }
+
+  function openStudioForBridgeComponent(bridgeCompKey) {
+    state.activeView = "3d";
+    loadBridgeComponentAndTemplate(bridgeCompKey || "deck_slab");
+    if (window.DL_BRIDGE && typeof window.DL_BRIDGE.switchTab === "function") {
+      window.DL_BRIDGE.switchTab("rebar_tpl");
+    }
+  }
+
+  // Listen for bridge parameter changes when user edits bridge on Stage-1 tabs, so next open refreshes dimensions
+  window.addEventListener("dl:context-changed", () => {
+    if (typeof document !== "undefined" && !document.body.classList.contains("dl-fullwidth-studio")) {
+      state.initializedFromBridge = false;
+    }
+  });
+
+  window.DL_REBAR_STUDIO = {
+    COMPONENTS,
+    getState: () => state,
+    isSuppressingExternalRerender: () => Boolean(state._suppressExternalRerender),
+    syncFromActiveBridge: loadBridgeComponentAndTemplate,
+    openStudioForBridgeComponent,
+    jumpToMain3DRebarView,
+    saveCurrentManualArrangementAsTemplate,
+    computeEngineeringModel,
+    rebuild3DCage,
+    auditLiveThreeSceneBounds,
+    capture3DTemplateMontage: capture3DTemplateMontageAsync,
+    sendRebarAiPrompt,
+    renderTabHTML,
+    bindTabEvents,
+  };
+})();

@@ -1,0 +1,5684 @@
+/* Design Line Smart Bridge v6.0 — 1:1 Engineering-Accurate Parametric 3D Bridge & IS:2502 Line-Rebar Engine (Three.js WebGL)
+ * - Non-destructive 2D | 3D toggle mounted directly on the Main App hero sketch card (Rule K-19).
+ * - Authentic 1:1 3D Geometry across ALL 12 Bridge Types & ALL Bridge Sizes (6m Culvert to 1500m Suspension,
+ *   1-4 Lanes, 0-2 Footpaths, 0-45 deg Channel-Aligned Skew, Open/Raft/Pile/Well Foundations):
+ *     1. slab   : Cambered RCC Solid Slab + Edge Kerbs/Barriers + Bearings
+ *     2. tbeam  : 5-Zone Lofted RCC Bulb-T Girders + Haunches + Skewed/Staggered End & Int Cross-Girders
+ *     3. psci   : Precast Post-Tensioned PSC I-Girders (End-Block -> Flare -> Bulb-I) + Parabolic PT Tendons + Cast-in-Situ Deck & Diaphragms
+ *     4. box    : Hollow Single/Multi-Cell Trapezoidal PSC Box Girder + Internal Pier/End Diaphragms with Access Openings
+ *     5. boxb   : Monolithic Multi-Cell RCC Rigid-Frame Box Culvert + 45 deg Corner Haunches + Flared Wingwalls + Apron + Earth Cushion
+ *     6. splate : Welded E350 Steel I-Girders + Concrete Haunches + Bearing/Intermediate Web Stiffeners + Cross-Frame K-Bracing
+ *     7. sbox   : Open-Top Trapezoidal Steel Composite Tub Girders + Internal K-Bracing + Composite RCC Deck
+ *     8. truss  : True 3D Through / Deck Steel Truss (Warren / Warren-V / Pratt / Howe / K) + Portal & Wind X-Bracing + Floorbeams + Stringers
+ *     9. arch   : Bowstring Steel Tied Arch (Twin Parabolic Box Ribs + Overhead K-Struts + Tie Girders + Vertical Hangers + Floorbeams)
+ *    10. cs     : 3-Span (Ls+Lm+Ls) Cable-Stayed Bridge + Twin 3D H-Frame Concrete Pylons + Dual-Plane Fan/Harp/Semi-Fan Stays + Tower Foundations
+ *    11. extra  : 3-Span (Ls+Lm+Ls) Extradosed Haunched Parabolic Box Girder (Dpy -> Dd) + Twin Extradosed Pylons & Stays
+ *    12. susp   : 3-Span (Ls+Lm+Ls) Suspension Bridge + Tall Portal Towers + Gravity Cable Anchorages + Parabolic Main Cables & Hangers
+ * - Indian Standard (IS:2502 / SP:34 / IRC:112-2020) 3D Rebar Arrangement rendered strictly as CRISP VECTOR LINES (0 Solid Cylinders!)
+ *   with true mandrel bend arcs, 90 deg L-bends (12d), 135 deg seismic stirrup inward hooks (max(10d, 75mm)), 45 deg cranked bars,
+ *   helical spirals + starter dowels, 2-way U-bar footing/pile-cap mats, 45 deg box haunch bars, and parabolic PT tendons,
+ *   plus structured `rebar_detail` Bar-Mark data ready for 2D GAD & Reinforcement drawings across all possible bridge solutions.
+ */
+(function () {
+  "use strict";
+
+  const PI = Math.PI;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const r3 = v => Math.round(Number(v || 0) * 1000) / 1000;
+
+  const state3d = {
+    mode: "2d", // "2d" | "3d" — user toggles freely; 2D stays 100% preserved
+    expanded: false,
+    xray: false,
+    showRebar: false,
+    rebarFilters: { super: true, deck: true, pier: true, found: true, abut: true },
+    showSite: true,
+    showEdges: true,
+    showLabels: true,
+    clipAxis: "none", // "none" | "long" | "trans"
+    clipPct: 0,       // -100 .. +100
+    renderer: null,
+    scene: null,
+    camera: null,
+    gridHelper: null,
+    rootGroup: null,
+    bridgeGroup: null,
+    siteGroup: null,
+    rebarGroup: null,
+    edgeGroup: null,
+    clipPlane: null,
+    animId: null,
+    needsRender: true,
+    lastSig: "",
+    canonicalGeo: null,
+    bounds: { minX: -20, maxX: 20, minY: -8, maxY: 8, minZ: -8, maxZ: 8, spanL: 36, deckW: 8.5 },
+    camSpherical: { theta: -0.68, phi: 1.16, radius: 52, targetX: 0, targetY: -1.5, targetZ: 0 },
+    pointer: { down: false, button: 0, x: 0, y: 0 },
+    labelsData: [],
+  };
+
+  // =========================================================================
+  // 1. INDIAN STANDARD (IS:2502 / SP:34 / IRC:112-2020) VECTOR REBAR PRIMITIVES
+  //    Produces exact 3D centerline polylines with rounded mandrel arcs, 90° L-hooks,
+  //    135° seismic stirrup hooks, 45° cranks & helical spirals (ZERO solid cylinders!)
+  // =========================================================================
+  function is2502MandrelRadiusM(diaMm) {
+    // IS:2502 Table II (High-Yield Deformed Bars Fe500D): internal mandrel radius = 2.5d (<=20mm) or 4.0d (>20mm)
+    const mult = diaMm <= 20 ? 2.5 : 4.0;
+    return ((mult + 0.5) * diaMm) / 1000;
+  }
+
+  function is2502Hook90TailM(diaMm) {
+    // IS:2502 90° standard bend straight extension = max(12d, 150 mm)
+    return Math.max(0.12, (12 * diaMm) / 1000);
+  }
+
+  function is2502Hook135TailM(diaMm) {
+    // IS:13920 / IRC:112 Cl. 16.5.2 seismic 135° hook straight tail = max(10d, 75 mm)
+    return Math.max(0.075, (10 * diaMm) / 1000);
+  }
+
+  function polylineLengthM(pts) {
+    let L = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const dx = pts[i][0] - pts[i - 1][0];
+      const dy = pts[i][1] - pts[i - 1][1];
+      const dz = pts[i][2] - pts[i - 1][2];
+      L += Math.hypot(dx, dy, dz);
+    }
+    return L;
+  }
+
+  // Fillet sharp 3D polyline corners with true IS:2502 circular mandrel arcs (3 arc subdivisions per bend)
+  function filletPolyline3D(corners, radiusM) {
+    if (!corners || corners.length <= 2 || radiusM <= 0.002) return corners;
+    const out = [corners[0].slice()];
+    for (let i = 1; i < corners.length - 1; i++) {
+      const pPrev = corners[i - 1];
+      const pCur = corners[i];
+      const pNext = corners[i + 1];
+      const v1 = [pPrev[0] - pCur[0], pPrev[1] - pCur[1], pPrev[2] - pCur[2]];
+      const v2 = [pNext[0] - pCur[0], pNext[1] - pCur[1], pNext[2] - pCur[2]];
+      const L1 = Math.hypot(v1[0], v1[1], v1[2]);
+      const L2 = Math.hypot(v2[0], v2[1], v2[2]);
+      if (L1 < 1e-4 || L2 < 1e-4) continue;
+      const u1 = [v1[0] / L1, v1[1] / L1, v1[2] / L1];
+      const u2 = [v2[0] / L2, v2[1] / L2, v2[2] / L2];
+      const dot = clamp(u1[0] * u2[0] + u1[1] * u2[1] + u1[2] * u2[2], -0.999, 0.999);
+      const halfAng = Math.acos(dot) / 2;
+      if (halfAng > PI * 0.48 || halfAng < 0.05) {
+        out.push(pCur.slice());
+        continue;
+      }
+      const tanHalf = Math.tan(halfAng);
+      const trim = Math.min(radiusM / Math.max(0.08, tanHalf), L1 * 0.42, L2 * 0.42);
+      const effR = trim * tanHalf;
+      const tStart = [pCur[0] + u1[0] * trim, pCur[1] + u1[1] * trim, pCur[2] + u1[2] * trim];
+      const tEnd = [pCur[0] + u2[0] * trim, pCur[1] + u2[1] * trim, pCur[2] + u2[2] * trim];
+      const bis = [u1[0] + u2[0], u1[1] + u2[1], u1[2] + u2[2]];
+      const bisL = Math.hypot(bis[0], bis[1], bis[2]);
+      if (bisL < 1e-5) {
+        out.push(pCur.slice());
+        continue;
+      }
+      const distC = effR / Math.max(0.08, Math.sin(halfAng));
+      const cPt = [pCur[0] + (bis[0] / bisL) * distC, pCur[1] + (bis[1] / bisL) * distC, pCur[2] + (bis[2] / bisL) * distC];
+      const rA = [tStart[0] - cPt[0], tStart[1] - cPt[1], tStart[2] - cPt[2]];
+      const rB = [tEnd[0] - cPt[0], tEnd[1] - cPt[1], tEnd[2] - cPt[2]];
+      const sweep = PI - 2 * halfAng;
+      const nArc = 3;
+      out.push(tStart);
+      for (let s = 1; s < nArc; s++) {
+        const f = s / nArc;
+        const wA = Math.sin((1 - f) * sweep) / Math.max(1e-5, Math.sin(sweep));
+        const wB = Math.sin(f * sweep) / Math.max(1e-5, Math.sin(sweep));
+        out.push([
+          cPt[0] + wA * rA[0] + wB * rB[0],
+          cPt[1] + wA * rA[1] + wB * rB[1],
+          cPt[2] + wA * rA[2] + wB * rB[2],
+        ]);
+      }
+      out.push(tEnd);
+    }
+    out.push(corners[corners.length - 1].slice());
+    return out;
+  }
+
+  // Exact IS:2502 Shape E / IS:13920 / IRC:112 Cl. 16.5.2 Planar Closed Rectangular Stirrup
+  // Wraps BOTH ends by a true 135° circular mandrel arc around the top-right corner bar into the confined core
+  // with zero acute fold-back kinks and zero boundary overshoot outside [a0, a1] x [b0, b1]!
+  function makePlanarClosedStirrup135(a0, a1, b0, b1, diaMm, mapABW) {
+    const loA = Math.min(a0, a1), hiA = Math.max(a0, a1);
+    const loB = Math.min(b0, b1), hiB = Math.max(b0, b1);
+    const W = Math.max(0.04, hiA - loA);
+    const H = Math.max(0.04, hiB - loB);
+    const R = Math.min(is2502MandrelRadiusM(diaMm), W * 0.26, H * 0.26);
+    const hkMax = Math.max(0.025, Math.min((W - 1.85 * R) * 0.92, (H - 1.85 * R) * 0.92));
+    const hk = Math.min(is2502Hook135TailM(diaMm), hkMax);
+    const dW = (diaMm / 1000) * 0.65;
+    const S45 = Math.SQRT1_2;
+
+    const cTR = [hiA - R, hiB - R];
+    const cTL = [loA + R, hiB - R];
+    const cBL = [loA + R, loB + R];
+    const cBR = [hiA - R, loB + R];
+
+    const pts = [];
+    // Hook 1: starts in confined core -> wraps 135° CCW (-45° to +90°) around top-right corner bar onto TOP leg
+    const pStartArc = [cTR[0] + S45 * R, cTR[1] - S45 * R];
+    pts.push(mapABW(pStartArc[0] - S45 * hk, pStartArc[1] - S45 * hk, -dW));
+    for (let k = 0; k <= 4; k++) {
+      const ang = -PI * 0.25 + (0.75 * PI * k) / 4;
+      const wOff = -dW * (1 - k / 4);
+      pts.push(mapABW(cTR[0] + R * Math.cos(ang), cTR[1] + R * Math.sin(ang), wOff));
+    }
+    // Top-left 90° mandrel arc (+90° to +180°)
+    for (let k = 0; k <= 3; k++) {
+      const ang = PI * 0.5 + (0.5 * PI * k) / 3;
+      pts.push(mapABW(cTL[0] + R * Math.cos(ang), cTL[1] + R * Math.sin(ang), 0));
+    }
+    // Bottom-left 90° mandrel arc (+180° to +270°)
+    for (let k = 0; k <= 3; k++) {
+      const ang = PI + (0.5 * PI * k) / 3;
+      pts.push(mapABW(cBL[0] + R * Math.cos(ang), cBL[1] + R * Math.sin(ang), 0));
+    }
+    // Bottom-right 90° mandrel arc (+270° to +360°)
+    for (let k = 0; k <= 3; k++) {
+      const ang = PI * 1.5 + (0.5 * PI * k) / 3;
+      pts.push(mapABW(cBR[0] + R * Math.cos(ang), cBR[1] + R * Math.sin(ang), dW * 0.25 * (k / 3)));
+    }
+    // Hook 2: rises along RIGHT leg -> wraps 135° CCW (0° to +135°) around top-right corner bar -> plunges 45° into core!
+    for (let k = 0; k <= 4; k++) {
+      const ang = (0.75 * PI * k) / 4;
+      const wOff = dW * (0.25 + 0.75 * (k / 4));
+      pts.push(mapABW(cTR[0] + R * Math.cos(ang), cTR[1] + R * Math.sin(ang), wOff));
+    }
+    const pEndArc = [cTR[0] - S45 * R, cTR[1] + S45 * R];
+    pts.push(mapABW(pEndArc[0] - S45 * hk, pEndArc[1] - S45 * hk, +dW));
+    return pts;
+  }
+
+  // General Convex Polygon Closed 135° Seismic Stirrup (for splayed T-bulbs & inclined PSC box webs!)
+  // ringCCW = [[a, b], ...] ordered CCW with ringCCW[0] at top-right corner; wraps 135° around ringCCW[0] into core!
+  function makeClosedPolygonStirrup135(ringCCW, diaMm, mapABW) {
+    if (!ringCCW || ringCCW.length < 3) return [];
+    const m = ringCCW.length;
+    const R = is2502MandrelRadiusM(diaMm);
+    const p0 = ringCCW[0];
+    const pPrev = ringCCW[m - 1];
+    const pNext = ringCCW[1];
+    const vInEdge = [p0[0] - pPrev[0], p0[1] - pPrev[1]];
+    const vOutEdge = [pNext[0] - p0[0], pNext[1] - p0[1]];
+    const lenIn = Math.max(1e-4, Math.hypot(vInEdge[0], vInEdge[1]));
+    const lenOut = Math.max(1e-4, Math.hypot(vOutEdge[0], vOutEdge[1]));
+    const eIn = [vInEdge[0] / lenIn, vInEdge[1] / lenIn];
+    const eOut = [vOutEdge[0] / lenOut, vOutEdge[1] / lenOut];
+    // Unit inward bisector at p0 pointing into the polygon interior
+    const bx = -eIn[0] + eOut[0], by = -eIn[1] + eOut[1];
+    const bLen = Math.max(1e-4, Math.hypot(bx, by));
+    const bIn = [bx / bLen, by / bLen];
+    const sOff = Math.min(R * 1.45, lenIn * 0.28, lenOut * 0.28);
+    const hk = Math.min(is2502Hook135TailM(diaMm), Math.min(lenIn, lenOut) * 0.36);
+    const dW = (diaMm / 1000) * 0.65;
+
+    const pEntry = [p0[0] - eIn[0] * sOff, p0[1] - eIn[1] * sOff];
+    const pExit = [p0[0] + eOut[0] * sOff, p0[1] + eOut[1] * sOff];
+    const raw3D = [
+      mapABW(pEntry[0] + bIn[0] * hk, pEntry[1] + bIn[1] * hk, -dW),
+      mapABW(pEntry[0], pEntry[1], -dW * 0.5),
+      mapABW(p0[0], p0[1], -dW * 0.2),
+    ];
+    for (let k = 1; k < m; k++) {
+      raw3D.push(mapABW(ringCCW[k][0], ringCCW[k][1], 0));
+    }
+    raw3D.push(
+      mapABW(p0[0], p0[1], +dW * 0.4),
+      mapABW(pExit[0], pExit[1], +dW * 0.8),
+      mapABW(pExit[0] + bIn[0] * hk, pExit[1] + bIn[1] * hk, +dW)
+    );
+    return filletPolyline3D(raw3D, Math.min(R, sOff * 0.75));
+  }
+
+  // IS:2502 Shape E — Closed Rectangular Stirrup in Y-Z plane at station xCh with TWO 135° inward seismic hooks!
+  function makeIS2502StirrupYZ(xCh, y0, y1, z0, z1, diaMm) {
+    return makePlanarClosedStirrup135(y0, y1, z0, z1, diaMm, (y, z, wOff) => [xCh + wOff, y, z]);
+  }
+
+  // IS:2502 / IRC:112 Cl. 16.2.3 Helical Spiral with flat anchor turns & exact tangent 135° inward seismic hooks!
+  function makeIS2502SpiralPoints(centerFn, radiusM, zBot, zTop, pitchM, diaMm) {
+    const H = Math.max(0.2, zTop - zBot);
+    const nTurns = clamp(H / Math.max(0.08, pitchM), 4, 28);
+    const segsPerTurn = 14;
+    const totalSteps = Math.round(nTurns * segsPerTurn);
+    const Rm = Math.min(is2502MandrelRadiusM(diaMm), radiusM * 0.22);
+    const hk = Math.min(is2502Hook135TailM(diaMm), radiusM * 0.46);
+    const S45 = Math.SQRT1_2;
+    const pts = [];
+
+    // Bottom 135° inward seismic hook wrapping smoothly onto 0.5 flat anchor turn (zero V-kink!)
+    const cBot = centerFn(zBot);
+    const cmBot = [cBot[0] + radiusM - Rm, cBot[1]];
+    const pBotStart = [cmBot[0] - S45 * Rm, cmBot[1] - S45 * Rm];
+    pts.push([pBotStart[0] - S45 * hk, pBotStart[1] + S45 * hk, zBot]);
+    for (let m = 0; m <= 3; m++) {
+      const aM = -0.75 * PI + (0.75 * PI * m) / 3;
+      pts.push([cmBot[0] + Rm * Math.cos(aM), cmBot[1] + Rm * Math.sin(aM), zBot]);
+    }
+    for (let k = 1; k <= 6; k++) {
+      const a = (PI * k) / 6;
+      pts.push([cBot[0] + radiusM * Math.cos(a), cBot[1] + radiusM * Math.sin(a), zBot]);
+    }
+    for (let s = 0; s <= totalSteps; s++) {
+      const u = s / totalSteps;
+      const z = zBot + u * H;
+      const ang = PI + 2 * PI * nTurns * u;
+      const c = centerFn(z);
+      pts.push([c[0] + radiusM * Math.cos(ang), c[1] + radiusM * Math.sin(ang), z]);
+    }
+    const endAng = PI + 2 * PI * nTurns;
+    const cTop = centerFn(zTop);
+    for (let k = 1; k <= 6; k++) {
+      const a = endAng + (PI * k) / 6;
+      pts.push([cTop[0] + radiusM * Math.cos(a), cTop[1] + radiusM * Math.sin(a), zTop]);
+    }
+    const finA = endAng + PI;
+    const cmTop = [cTop[0] + (radiusM - Rm) * Math.cos(finA), cTop[1] + (radiusM - Rm) * Math.sin(finA)];
+    for (let m = 1; m <= 3; m++) {
+      const aM = finA + (0.75 * PI * m) / 3;
+      pts.push([cmTop[0] + Rm * Math.cos(aM), cmTop[1] + Rm * Math.sin(aM), zTop]);
+    }
+    const endHookAng = finA + 0.75 * PI;
+    const tEnd = [-Math.sin(endHookAng), Math.cos(endHookAng)];
+    const pTopArc = [cmTop[0] + Rm * Math.cos(endHookAng), cmTop[1] + Rm * Math.sin(endHookAng)];
+    pts.push([pTopArc[0] + hk * tEnd[0], pTopArc[1] + hk * tEnd[1], zTop]);
+    return pts;
+  }
+
+  // =========================================================================
+  // 2. CANONICAL 1:1 ENGINEERING 3D GEOMETRY EXTRACTOR (ALL 12 TYPES & SIZES)
+  // =========================================================================
+  function extractCanonicalGeometry(r) {
+    if (!r || !r.P) return null;
+    const P = r.P;
+    const S = r.S || {};
+    const sk = r.sk || {};
+    const pier = r.pier || null;
+    const ab = r.ab || {};
+    const scCtx = r.siteCtx || null;
+
+    const btype = String(P.type || S.type || "tbeam").toLowerCase();
+    const isLongSpan = ["cs", "extra", "susp", "arch"].includes(btype);
+
+    // Exact span layout for ALL 12 bridge types (including Ls + Lm + Ls for cs/extra/susp and single Lm for arch!)
+    let nS = Math.max(1, Number(r.nS || P.spans || 1));
+    let spanX;
+    if (btype === "arch") {
+      const LmArch = Math.max(20, Number(sk.Lm || P.main || P.total || 120));
+      nS = 1;
+      spanX = [0, LmArch];
+    } else if (btype === "cs" || btype === "extra" || btype === "susp") {
+      const LmLong = Math.max(40, Number(sk.Lm || P.main || 300));
+      const LsLong = Math.max(15, Number(sk.Ls || Number(P.sideR || 0.42) * LmLong));
+      nS = 3;
+      spanX = [0, r3(LsLong), r3(LsLong + LmLong), r3(2 * LsLong + LmLong)];
+    } else if (Array.isArray(r.spanX) && r.spanX.length === nS + 1) {
+      spanX = r.spanX.map(Number);
+    } else {
+      const Lt0 = Math.max(3, Number(P.total || 36));
+      spanX = Array.from({ length: nS + 1 }, (_, i) => r3((Lt0 * i) / nS));
+    }
+
+    const x0Geo = scCtx && Number.isFinite(scCtx.x0) ? Number(scCtx.x0) : 0;
+    const totalLen = Math.max(2, spanX[spanX.length - 1] - spanX[0]);
+    const xMid = x0Geo + spanX[0] + totalLen / 2;
+
+    const cont = Boolean(r.cont || btype === "cs" || btype === "extra" || btype === "susp");
+    const skewDeg = clamp(Number(P.skewDeg || 0), -45, 45);
+    const skewRad = (skewDeg * PI) / 180;
+    const cosSkew = Math.cos(skewRad);
+    const secSkew = 1 / Math.max(0.5, cosSkew);
+    const tanSkew = Math.tan(skewRad);
+    const curveR = Number(P.curveRadius || 0) > 25 ? Number(P.curveRadius) : 0;
+
+    // Transverse deck parameters (1:1 meters across 1-4+ lanes & 0-2 footpaths)
+    const lanes = Math.max(1, Number(P.lanes || 2));
+    const wcByLanes = { 1: 4.25, 2: 7.5, 3: 11.0, 4: 14.5 };
+    const Wc = Number(P.wcOv || P.Wc || wcByLanes[lanes] || 7.5);
+    const footCount = Math.max(0, Math.min(2, Math.round(Number(P.foot || 0))));
+    const footW = Number(P.footWOv || 1.5);
+    const cbW = 0.50;
+    const cbH = 0.95;
+    const W = Number(P.W || (Wc + 2 * cbW + footCount * footW));
+    const ds = clamp(Number(P.midasDsOv || S.ds || (btype === "splate" || btype === "sbox" ? 0.25 : 0.22)), 0.18, 0.70);
+    const wcThk = clamp(Number(P.midasWcMm || 65) / 1000, 0.04, 0.12);
+
+    // Superstructure overall depth below FRL
+    let D_sup;
+    if (btype === "boxb") {
+      const tsBox = Number(sk.ts || 0.45), tbBox = Number(sk.tb || 0.45), hcBox = Number(sk.Hc || P.boxH || 3.0), covBox = Number(sk.cover != null ? sk.cover : (P.cover || 0));
+      D_sup = covBox + tsBox + hcBox + tbBox;
+    } else if (btype === "arch") {
+      D_sup = 1.35;
+    } else if (btype === "cs" || btype === "extra" || btype === "susp") {
+      D_sup = Math.max(1.8, Number(sk.Dd || S.Dsup || S.D || 2.8));
+    } else if (btype === "truss") {
+      const isThrough = (P.tdeck || "through") !== "deck";
+      const tH = Math.max(4.5, Number(S.trussH || S.D || (totalLen / nS) * 0.12));
+      D_sup = isThrough ? r3(wcThk + ds + 0.58) : (tH + 0.90);
+    } else {
+      D_sup = Math.max(ds + 0.25, Number(S.Dsup || S.D || P.Dman || 1.65));
+    }
+
+    // Multi-girder / Steel / Box / Truss / Long-Span specifics
+    const nG = Math.max(
+      btype === "box" || btype === "slab" || btype === "boxb" ? 1 : (btype === "sbox" ? 1 : 2),
+      Math.round(Number((["tbeam", "psci", "splate", "sbox"].includes(btype) && P.midasNgOv >= 1 ? P.midasNgOv : 0) || S.nG || (
+        btype === "sbox" ? Math.max(1, Math.round((W - 2) / 6.5))
+          : btype === "truss" || btype === "arch" ? 2
+          : btype === "psci" ? Math.max(3, Math.round((W - 1.6) / 2.5) + 1)
+          : btype === "splate" ? Math.max(3, Math.ceil((W - 2) / 3.6) + 1)
+          : Math.max(3, Math.round((W - 1.9) / 2.6) + 1)
+      )))
+    );
+    const sp = nG > 1
+      ? Number((S.nG === nG && S.sp) ? S.sp : (btype === "sbox" ? W / nG : (W - (btype === "tbeam" || btype === "psci" ? 1.9 : 2.0)) / (nG - 1)))
+      : 0;
+    const ovh = nG > 1 ? Math.max(0.30, (W - (nG - 1) * sp) / 2) : W / 2;
+    const girderY = nG > 1
+      ? Array.from({ length: nG }, (_, g) => r3(-((nG - 1) * sp) / 2 + g * sp))
+      : [0];
+    const bw = clamp(Number(S.bw || (totalLen / nS <= 16 ? 0.35 : 0.40)), 0.28, 0.65);
+    const bulbW = r3(Math.max(bw + 0.18, Math.round(((bw * 1.48) * 20)) / 20));
+    const bulbH = r3(clamp((D_sup - ds) * 0.19, 0.22, 0.32));
+    const bulbSplayH = r3(clamp((bulbW - bw) * 0.75, 0.10, 0.18));
+    const haunchW = 0.25;
+    const haunchH = 0.12;
+
+    // Type-specific structural details from Stage-1 `S` and `sk` (plus Manual Steel Overrides when steelSecAuto === false)
+    const stSec = S.sec || {};
+    const manSt = P.steelSecAuto === false;
+    const steelSpec = {
+      hw_m: r3(Number(stSec.hw || Math.max(0.8, D_sup - ds - 0.12))),
+      tw_m: r3(manSt && P.stWebThkMm > 0 ? P.stWebThkMm / 1000 : Number(stSec.tw || 0.018)),
+      bft_m: r3(manSt && P.stTopFlgWMm > 0 ? P.stTopFlgWMm / 1000 : Number(stSec.bft || (btype === "sbox" ? 0.48 : 0.42))),
+      tft_m: r3(manSt && P.stTopFlgThkMm > 0 ? P.stTopFlgThkMm / 1000 : Number(stSec.tft || 0.024)),
+      bfb_m: r3(manSt && P.stBotFlgWMm > 0 ? P.stBotFlgWMm / 1000 : Number(stSec.bfb || (btype === "sbox" ? Math.min(3.6, W * 0.42) : 0.52))),
+      tfb_m: r3(manSt && P.stBotFlgThkMm > 0 ? P.stBotFlgThkMm / 1000 : Number(stSec.tfb || 0.028)),
+      haunch_m: 0.06,
+      brace_sp_m: r3(manSt && P.stBraceSpM > 0 ? P.stBraceSpM : Number(stSec.ls || 5.0)),
+    };
+
+    const pscBoxCells = Math.max(1, Math.round(Number(S.cells || (W > 12.5 ? 2 : 1))));
+    const pscBoxSpec = {
+      cells: pscBoxCells,
+      webs: pscBoxCells + 1,
+      top_slab_m: r3(Math.max(0.24, ds)),
+      bot_slab_m: r3(clamp(D_sup * 0.11, 0.22, 0.36)),
+      web_thk_m: r3(clamp(Number(S.tw || 0.38), 0.30, 0.55)),
+      w_top_box_m: r3(Math.max(W * 0.62, W - 2.6)),
+      w_bot_box_m: r3(Number(S.Wb || Math.max(W * 0.44, W - 4.2))),
+    };
+
+    const trussThrough = (P.tdeck || "through") !== "deck";
+    const trussSub = String(S.st || P.tsub || "warren").toLowerCase();
+    const trussH = r3(Math.max(5.0, Number(S.trussH || (trussThrough ? Math.max(6.8, (totalLen / nS) * 0.14) : Math.max(5.0, D_sup - 0.9)))));
+    const trussBt = r3(Number(S.bt || (trussThrough ? Wc + 1.4 : Math.max(4.0, Wc - 1.0))));
+    const trussNdRaw = manSt && P.stTrussPanels >= 4 ? Number(P.stTrussPanels) : Number(S.nd || Math.max(6, (totalLen / nS) / 6));
+    const trussNd = Math.max(4, 2 * Math.round(trussNdRaw / 2));
+    const chBBase = manSt && P.stChordBMm >= 250 ? P.stChordBMm / 1000 : Number((S.des && S.des.out && S.des.out[0] && S.des.out[0].b) || 0.48);
+    const trussSpec = {
+      through: trussThrough,
+      subtype: trussSub,
+      height_m: trussH,
+      plane_spacing_m: trussBt,
+      panels: trussNd,
+      chord_b_m: r3(clamp(chBBase, 0.32, 1.35)),
+      diag_b_m: r3(clamp(chBBase * 0.72, 0.24, 0.95)),
+    };
+
+    const LmMain = btype === "arch"
+      ? totalLen
+      : (isLongSpan ? (spanX[2] - spanX[1]) : totalLen / nS);
+    const LsSide = (btype === "cs" || btype === "extra" || btype === "susp") ? (spanX[1] - spanX[0]) : 0;
+    const hpTower = Number(sk.hp || sk.Ht || (btype === "extra" ? Math.max(9, 0.10 * LmMain) : btype === "cs" ? 0.22 * LmMain : LmMain / Math.max(8, Number(P.sag || 10)) + 3.0));
+    const archRibRaw = manSt && P.stChordBMm >= 400 ? P.stChordBMm / 1000 : Number((sk.arch && sk.arch.best && sk.arch.best.b) || 1.15);
+    const archHangRaw = manSt && P.stArchHangSpM >= 3 ? Number(P.stArchHangSpM) : Number((sk.arch && sk.arch.hs) || (sk.susp && sk.susp.hsp) || 10.0);
+    const longSpec = {
+      Lm_m: r3(LmMain),
+      Ls_m: r3(LsSide),
+      hp_above_deck_m: r3(hpTower),
+      Dd_m: r3(D_sup),
+      Dpy_m: r3(btype === "extra" ? Math.max(D_sup + 1.0, Number(sk.Dpy || LmMain / 30)) : D_sup),
+      stay_arrangement: String(P.csArr || "semi"),
+      cs_composite: Boolean(btype === "cs" && P.csDeck === "comp"),
+      stays: Array.isArray(sk.stays) ? sk.stays : [],
+      sag_m: r3(Number(sk.f || (btype === "arch" ? LmMain / Math.max(4, Number(P.rise || 6)) : LmMain / Math.max(8, Number(P.sag || 10))))),
+      arch_bt_m: r3(Number(sk.bt || (Wc + 1.4))),
+      arch_rib_b_m: r3(clamp(archRibRaw, 0.70, 2.80)),
+      hanger_sp_m: r3(clamp(archHangRaw, 3.0, 25.0)),
+      anchorage_vol_m3: r3(Number((sk.susp && sk.susp.Vanch) || 1800)),
+      pylon_bl_m: r3(clamp(Number((r.tower && r.tower.bl) || Math.max(3.2, hpTower / 15)), 2.5, 14.0)),
+      pylon_bt_m: r3(clamp(Number((r.tower && r.tower.bt) || Math.max(2.4, hpTower / 20)), 2.0, 10.5)),
+      pylon_dist_m: r3(Number(sk.dist || (btype === "susp" ? W + 1.5 : W - 0.4))),
+    };
+
+    const boxCulvertSpec = btype === "boxb" ? {
+      n_cells: Math.max(1, Math.round(Number(sk.n || nS || P.spans || 2))),
+      ts_m: r3(clamp(Number(sk.ts || 0.45), 0.25, 1.20)),
+      tb_m: r3(clamp(Number(sk.tb || sk.ts || 0.45), 0.28, 1.30)),
+      tw_m: r3(clamp(Number(sk.tw || sk.ts || 0.40), 0.25, 1.10)),
+      Hc_m: r3(clamp(Number(sk.Hc || P.boxH || 3.0), 1.2, 8.0)),
+      cover_m: r3(Math.max(0, Number(sk.cover != null ? sk.cover : (P.cover || 0)))),
+      proj_m: r3(Math.max(0.15, Number(sk.proj || 0.30))),
+      haunch_m: r3(clamp(Math.min(Number(sk.ts || 0.45), Number(sk.tw || 0.40)) * 0.75, 0.20, 0.45)),
+    } : null;
+
+    // Support Levels & Hydraulics
+    const rawSls = scCtx && Array.isArray(scCtx.supportLevels) && scCtx.supportLevels.length === nS + 1
+      ? scCtx.supportLevels
+      : spanX.map((sx, i) => {
+          const ch = x0Geo + sx;
+          const baseFrl = Number(P.H || (isLongSpan ? 16.0 : 8.0));
+          const grd = P.incline ? Number(P.grade || 0) / 100 : 0;
+          const frl = baseFrl + (sx - totalLen / 2) * grd;
+          const gl = P.river ? (i === 0 || i === nS ? 0.8 : -1.2) : 0.0;
+          return { name: i === 0 ? "A1" : i === nS ? "A2" : "P" + i, chainage_m: ch, frl_m: frl, gl_m: gl, founding_rl_m: null };
+        });
+
+    const pts = scCtx && Array.isArray(scCtx.pts) && scCtx.pts.length >= 2 ? scCtx.pts : null;
+    const bedAtCh = ch => {
+      if (pts) {
+        const sorted = pts.slice().sort((a, b) => a.ch - b.ch);
+        if (ch <= sorted[0].ch) return sorted[0].gl;
+        if (ch >= sorted[sorted.length - 1].ch) return sorted[sorted.length - 1].gl;
+        for (let i = 0; i < sorted.length - 1; i++) {
+          if (ch >= sorted[i].ch && ch <= sorted[i + 1].ch) {
+            const u = (ch - sorted[i].ch) / Math.max(1e-6, sorted[i + 1].ch - sorted[i].ch);
+            return sorted[i].gl + u * (sorted[i + 1].gl - sorted[i].gl);
+          }
+        }
+      }
+      if (!P.river) return 0;
+      const t = (ch - (x0Geo + spanX[0])) / Math.max(1, totalLen);
+      if (t <= 0.06 || t >= 0.94) return 0.8;
+      if (t <= 0.24) return 0.8 - ((t - 0.06) / 0.18) * 2.0;
+      if (t >= 0.76) return 0.8 - ((0.94 - t) / 0.18) * 2.0;
+      return -1.2;
+    };
+
+    const x0Bridge = x0Geo + spanX[0];
+    const xEndBridge = x0Bridge + totalLen;
+    const sitePad = Math.max(12.0, Math.min(80.0, totalLen * 0.12));
+    const minSiteCh = pts ? Math.min(pts[0].ch, x0Bridge - sitePad) : (x0Bridge - sitePad);
+    const maxSiteCh = pts ? Math.max(pts[pts.length - 1].ch, xEndBridge + sitePad) : (xEndBridge + sitePad);
+    const deepestBed = pts ? Math.min(...pts.map(p => p.gl)) : (P.river ? -1.2 : 0.0);
+    const effScour = scCtx && scCtx.effScour != null ? Number(scCtx.effScour) : (P.river ? Number(P.scour || 3.0) : 0.0);
+    const pierScourRL = scCtx && scCtx.pierScourRL != null ? Number(scCtx.pierScourRL) : (deepestBed - effScour);
+    const abutScourRL = scCtx && scCtx.abutScourRL != null
+      ? Number(scCtx.abutScourRL)
+      : Math.max(pierScourRL, pierScourRL + 0.365 * effScour);
+    const scourRL = nS > 1 ? pierScourRL : abutScourRL;
+
+    // Exact IRC:78 Connected 3D Slope Scour Envelope (1.27 d_sm Abut -> 2H:1V -> 2.00 d_sm Pier)
+    const spRaw = scCtx && scCtx.scourProfile ? scCtx.scourProfile : null;
+    const dzSc = Math.max(0, abutScourRL - pierScourRL);
+    const runSc = Math.max(2.5, 2.0 * dzSc);
+    const chBankL = spRaw ? Number(spRaw.chBankL) : (x0Bridge + 1.8);
+    const chBankR = spRaw ? Number(spRaw.chBankR) : (xEndBridge - 1.8);
+    const midBridgeCh = (chBankL + chBankR) / 2;
+    const chToeL = spRaw ? Number(spRaw.chToeL) : Math.min(midBridgeCh - 1.2, chBankL + runSc);
+    const chToeR = spRaw ? Number(spRaw.chToeR) : Math.max(midBridgeCh + 1.2, chBankR - runSc);
+
+    const scourAtCh = ch => {
+      const glHere = bedAtCh(ch);
+      if (!P.river || effScour <= 0.02) return glHere;
+      if (nS <= 1 || btype === "boxb") return Math.min(glHere, abutScourRL);
+      let rawSc = pierScourRL;
+      if (ch <= chBankL || ch >= chBankR) rawSc = abutScourRL;
+      else if (ch < chToeL) {
+        const u = (ch - chBankL) / Math.max(1e-6, chToeL - chBankL);
+        rawSc = abutScourRL + u * (pierScourRL - abutScourRL);
+      } else if (ch > chToeR) {
+        const u = (ch - chToeR) / Math.max(1e-6, chBankR - chToeR);
+        rawSc = pierScourRL + u * (abutScourRL - pierScourRL);
+      }
+      return Math.min(glHere, rawSc);
+    };
+
+    const maxFrl = Math.max(...rawSls.map(s => s.frl_m));
+    const hflRL = P.river
+      ? (scCtx && scCtx.hfl != null ? Number(scCtx.hfl) : r3(Math.min(maxFrl - (btype === "boxb" ? 0.9 : D_sup + 0.9), deepestBed + Math.max(2.2, (maxFrl - deepestBed) * 0.48))))
+      : null;
+    const lwlRL = P.river
+      ? (scCtx && scCtx.lwl != null ? Number(scCtx.lwl) : r3(deepestBed + 0.65))
+      : null;
+
+    // Bearing & Pedestal stack + exact transverse bearing Y-positions inside actual bottom flange/soffit!
+    const brgType = String((r.brg && r.brg.selType) || P.brgType || "elastomeric");
+    const brgH = isLongSpan ? 0.22 : 0.15;
+    const pedH = isLongSpan ? 0.45 : 0.35;
+    const brgStackH = brgH + pedH;
+    const brgW = isLongSpan ? 0.65 : 0.45, brgL = isLongSpan ? 0.65 : 0.45;
+    const pedW = isLongSpan ? 0.95 : 0.68, pedL = isLongSpan ? 0.95 : 0.68;
+    const ejGap = cont ? 0.0 : 0.05;
+    const pierTwinBrgOffset = cont ? 0.0 : 0.45;
+    const abutGirderEndOverhang = btype === "boxb" ? 0.0 : 0.42;
+
+    let bearingYPositions;
+    if (btype === "slab") {
+      bearingYPositions = [-r3(W * 0.34), 0, +r3(W * 0.34)];
+    } else if (btype === "box" || btype === "extra") {
+      const yBox = r3(Math.max(0.85, pscBoxSpec.w_bot_box_m * 0.34));
+      bearingYPositions = [-yBox, +yBox];
+    } else if (btype === "cs") {
+      const yCs = longSpec.cs_composite ? r3(W / 2 - 0.45) : r3(W * 0.24);
+      bearingYPositions = [-yCs, +yCs];
+    } else if (btype === "susp") {
+      bearingYPositions = [-r3(W * 0.24), +r3(W * 0.24)];
+    } else if (btype === "truss") {
+      bearingYPositions = [-r3(trussSpec.plane_spacing_m / 2), +r3(trussSpec.plane_spacing_m / 2)];
+    } else if (btype === "arch") {
+      bearingYPositions = [-r3(longSpec.arch_bt_m / 2), +r3(longSpec.arch_bt_m / 2)];
+    } else if (btype === "sbox") {
+      const wBotTub = Math.min(steelSpec.bfb_m, (nG > 1 ? sp - 1.1 : W - 2.4));
+      bearingYPositions = [];
+      girderY.forEach(yg => {
+        if (wBotTub >= 1.80) {
+          const dy = Math.min(0.75, wBotTub * 0.32);
+          bearingYPositions.push(r3(yg - dy), r3(yg + dy));
+        } else {
+          bearingYPositions.push(r3(yg));
+        }
+      });
+    } else {
+      bearingYPositions = girderY.slice();
+    }
+    const maxBrgHalfY = bearingYPositions.reduce((mx, yv) => Math.max(mx, Math.abs(yv)), 1.5);
+
+    // Spans array
+    const spanSpecs = [];
+    const spanArr = Array.isArray(r.spans) && r.spans.length === nS ? r.spans : null;
+    for (let i = 0; i < nS; i++) {
+      const ch1 = x0Geo + spanX[i];
+      const ch2 = x0Geo + spanX[i + 1];
+      const L_c2c = ch2 - ch1;
+      const stp = spanArr && spanArr[i] && spanArr[i].type ? spanArr[i].type : btype;
+      const Di = stp === "boxb" || stp === "arch" || stp === "truss" || isLongSpan
+        ? D_sup
+        : Math.max(ds + 0.25, Number((spanArr && spanArr[i] && spanArr[i].D) || (btype === "slab" ? S.D : D_sup)) || D_sup);
+
+      const xBrgStart = i === 0 ? ch1 : (ch1 + pierTwinBrgOffset);
+      const xBrgEnd = i === nS - 1 ? ch2 : (ch2 - pierTwinBrgOffset);
+      const xGirderStart = i === 0 ? (ch1 - abutGirderEndOverhang) : (cont ? ch1 : ch1 + ejGap / 2);
+      const xGirderEnd = i === nS - 1 ? (ch2 + abutGirderEndOverhang) : (cont ? ch2 : ch2 - ejGap / 2);
+
+      const nIntDiaph = Number(P.midasDiaph) > 0
+        ? Math.round(Number(P.midasDiaph))
+        : (L_c2c >= 30 ? 4 : L_c2c >= 22 ? 3 : L_c2c >= 15 ? 2 : L_c2c >= 10 ? 1 : 0);
+
+      spanSpecs.push({
+        index: i + 1,
+        type: stp,
+        ch_start_m: r3(ch1),
+        ch_end_m: r3(ch2),
+        L_c2c_m: r3(L_c2c),
+        x_brg_start_m: r3(xBrgStart),
+        x_brg_end_m: r3(xBrgEnd),
+        L_eff_brg_m: r3(xBrgEnd - xBrgStart),
+        x_girder_start_m: r3(xGirderStart),
+        x_girder_end_m: r3(xGirderEnd),
+        L_girder_m: r3(xGirderEnd - xGirderStart),
+        frl_start_m: r3(rawSls[i].frl_m),
+        frl_end_m: r3(rawSls[i + 1].frl_m),
+        D_total_m: r3(Di),
+        ds_m: r3(stp === "slab" ? Di : ds),
+        n_int_diaph: nIntDiaph,
+      });
+    }
+
+    function normFound(fRaw, glLocal, isAbut, slRef, minWidthLong, minLenTrans) {
+      const f = fRaw || { kind: "pile", Dp: isAbut ? 1.0 : 1.2, nx: 3, ny: 2, n: 6, Lx: isAbut ? 7.8 : 6.8, Ly: isAbut ? 3.8 : 4.2, tc: isAbut ? 1.2 : 1.5, Ltot: isAbut ? 12.0 : 15.0 };
+      const kind = f.kind || "pile";
+      const slFoundRL = (slRef && Number.isFinite(slRef.founding_rl_m)) ? Number(slRef.founding_rl_m) : null;
+      if (kind === "pile") {
+        const Dp = clamp(Number(f.Dp || (isAbut ? 1.0 : 1.2)), 0.8, 2.5);
+        const nUnits = (!isAbut && Number(f.nUnits) > 1) ? Math.min(3, Math.round(Number(f.nUnits))) : 1;
+        // Stage-1 designAbut/designPier convention: f.nx & f.Lx are ALWAYS transverse (bridge width Y),
+        // while f.ny & f.Ly are ALWAYS longitudinal (along bridge span X / arch thrust axis)!
+        // Never use Math.min/Math.max which wrongly rotates heavy abutment thrust blocks by 90 degrees!
+        let nyLong = Math.max(2, Math.round(Number(isAbut ? (f.ny || 2) : (f.nx && f.ny ? Math.min(f.nx, f.ny) : 2))));
+        const nxRaw = Math.max(2, Math.round(Number(isAbut ? (f.nx || 3) : (f.nx && f.ny ? Math.max(f.nx, f.ny) : 3))));
+        let nxBase = nUnits > 1 ? nxRaw * nUnits : nxRaw;
+        // Keep combined multi-unit pier pile cap compact within bridge width (e.g. 12 piles -> 3 long x 4 trans, not 2 x 6 sticking out 3m past deck!)
+        if (nUnits > 1 && nxBase > 4) {
+          const totWanted = Math.min(16, nyLong * nxBase);
+          nxBase = Math.min(4, Math.max(3, Math.ceil(W / Math.max(2.2, 2.6 * Dp))));
+          nyLong = Math.max(2, Math.min(4, Math.ceil(totWanted / nxBase)));
+        }
+        const nxTrans = (isAbut && Math.abs(skewDeg) > 8) ? Math.max(nxBase, Math.ceil(nxBase * secSkew)) : nxBase;
+        const sPitch = 3.0 * Dp;
+        const rawWLong = isAbut ? Number(f.Ly || 0) : Number(f.Ly && f.Lx ? Math.min(f.Lx, f.Ly) : 0);
+        const rawLTrans = isAbut ? Number(f.Lx || 0) : Number(f.Lx && f.Ly ? Math.max(f.Lx, f.Ly) : 0);
+        const capWLong = r3(Math.max(minWidthLong || 0, rawWLong, (nyLong - 1) * sPitch + Dp + 0.9));
+        const minSkewTrans = Math.max(minLenTrans || 0, (isAbut ? (W + 0.8) : (W - 0.6)) * secSkew);
+        const capLTrans = r3(Math.max(rawLTrans, (nxTrans - 1) * (nUnits > 1 ? 2.5 * Dp : sPitch) + Dp + 0.9, minSkewTrans));
+        const capH = r3(clamp(Number(f.tc || 1.5 * Dp), 1.1, 3.5));
+        const capTopRL = r3(glLocal);
+        const capBotRL = r3(capTopRL - capH);
+        const rawPileLen = Math.max(3.5, Number(f.Ltot || (f.Le ? f.Le + 0.5 : 14.0)));
+        const toeRL = slFoundRL != null ? r3(slFoundRL) : r3(capBotRL - rawPileLen);
+        const pileLen = r3(Math.max(3.0, capBotRL - toeRL));
+        return {
+          kind: "pile", Dp: r3(Dp), n_long: nyLong, n_trans: nxTrans, n_total: nyLong * nxTrans,
+          pitch_long_m: r3(nyLong > 1 ? Math.min(sPitch, (capWLong - Dp - 0.8) / (nyLong - 1)) : 0),
+          pitch_trans_m: r3(nxTrans > 1 ? Math.min(sPitch, (capLTrans - Dp - 0.8) / (nxTrans - 1)) : 0),
+          cap_w_long_m: capWLong, cap_l_trans_m: capLTrans, cap_h_m: capH,
+          cap_top_rl_m: capTopRL, cap_bot_rl_m: capBotRL, pile_len_m: pileLen, toe_rl_m: r3(capBotRL - pileLen),
+        };
+      }
+      if (kind === "well") {
+        const D = clamp(Number(f.D || 5.5), 4.0, 12.0);
+        const di = clamp(Number(f.di || D - 1.4), 2.2, D - 1.0);
+        const nW = Math.max(1, Math.round(Number(f.nW || ((W * secSkew) > 11 ? 2 : 1))));
+        const capH = clamp(Number(f.capT || 1.6), 1.2, 2.8);
+        const capTopRL = r3(glLocal + 0.15);
+        const df = Math.max(4.0, Number(f.Df || 14.0));
+        const toeRL = slFoundRL != null ? r3(slFoundRL) : r3(glLocal - df);
+        const wellLen = r3(Math.max(3.0, (capTopRL - capH) - toeRL));
+        return {
+          kind: "well", D_outer_m: r3(D), D_inner_m: r3(di), n_wells: nW,
+          cap_w_long_m: r3(Math.max(minWidthLong || 0, D + 0.8)),
+          cap_l_trans_m: r3(Math.max(minLenTrans || 0, nW > 1 ? (nW - 1) * (D + 1.0) + D + 0.8 : Math.max(D + 0.8, W * 0.68 * secSkew))),
+          cap_h_m: r3(capH), cap_top_rl_m: capTopRL, cap_bot_rl_m: r3(capTopRL - capH),
+          well_len_m: wellLen, toe_rl_m: r3(capTopRL - capH - wellLen),
+        };
+      }
+      const B = r3(Math.max(minWidthLong || 3.0, Number(f.B || 4.8)));
+      const LtF = r3(Math.max(minLenTrans || ((W - 0.4) * secSkew), Number(f.Lt || W * secSkew)));
+      const tf = r3(clamp(Number(f.tf || 1.2), 0.8, 3.5));
+      const df = Math.max(tf + 0.5, Number(f.Df || 2.2));
+      const botRL = slFoundRL != null ? r3(slFoundRL) : r3(glLocal - df);
+      const topRL = r3(botRL + tf);
+      return {
+        kind, cap_w_long_m: B, cap_l_trans_m: LtF, cap_h_m: tf,
+        cap_top_rl_m: topRL, cap_bot_rl_m: botRL, toe_rl_m: botRL,
+      };
+    }
+
+    // Piers / Pylons / Towers (P1 .. P_{nS-1})
+    const pierSpecs = [];
+    if (btype !== "boxb") {
+      for (let i = 1; i < nS; i++) {
+        const sl = rawSls[i];
+        const isTowerPier = btype === "cs" || btype === "extra" || btype === "susp";
+        if (isTowerPier) {
+          const bl = longSpec.pylon_bl_m;
+          const bt = longSpec.pylon_bt_m;
+          const dist = longSpec.pylon_dist_m;
+          const DHere = btype === "extra" ? longSpec.Dpy_m : spanSpecs[i].D_total_m;
+          const zSoffit = sl.frl_m - DHere;
+          const zLowerStrutTop = r3(zSoffit - brgStackH);
+          const capH = r3(clamp(bl * 0.48, 1.8, 3.6));
+          const zLowerStrutBot = r3(zLowerStrutTop - capH);
+          const fnd = normFound(r.towerFound, sl.gl_m, false, sl, bl + 3.2, (dist + bt + 3.2) * secSkew);
+          if (fnd.cap_top_rl_m > zLowerStrutBot - 1.5) {
+            const newTop = r3(zLowerStrutBot - 2.0);
+            fnd.cap_top_rl_m = newTop;
+            fnd.cap_bot_rl_m = r3(newTop - fnd.cap_h_m);
+            if (fnd.toe_rl_m > fnd.cap_bot_rl_m - 0.5) fnd.toe_rl_m = r3(fnd.cap_bot_rl_m - 12.0);
+          }
+          pierSpecs.push({
+            name: sl.name || `P${i}`,
+            chainage_m: r3(sl.chainage_m),
+            frl_m: r3(sl.frl_m),
+            gl_m: r3(sl.gl_m),
+            pier_type: "pylon",
+            n_cols: 2,
+            col_dia_m: bl,
+            pylon_bl_m: bl,
+            pylon_bt_m: bt,
+            pylon_dist_m: dist,
+            pylon_top_rl_m: r3(sl.frl_m + longSpec.hp_above_deck_m),
+            col_y_m: [-r3(dist / 2), +r3(dist / 2)],
+            wall_len_trans_m: r3(dist + bt),
+            wall_len_skew_m: r3((dist + bt) * secSkew),
+            cap_w_long_m: r3(bl + 0.8),
+            cap_l_trans_m: r3(dist + bt),
+            cap_l_skew_m: r3((dist + bt) * secSkew),
+            cap_h_m: capH,
+            z_soffit_m: r3(zSoffit),
+            z_cap_top_m: zLowerStrutTop,
+            z_cap_bot_m: zLowerStrutBot,
+            shaft_h_m: r3(sl.frl_m + longSpec.hp_above_deck_m - fnd.cap_top_rl_m),
+            foundation: fnd,
+          });
+        } else {
+          const pObj = (Array.isArray(r.piers) && r.piers[i - 1]) || pier || {};
+          const ptype = String(pObj.ptype || P.pier || "multi").toLowerCase();
+          const dRaw = Number((pObj.best && pObj.best.d) || 1.2);
+          const dCol = clamp(dRaw, 1.0, 3.2);
+          const nCols = ptype === "multi" ? Math.max(2, Math.round((W - 1.2) / 3.8)) : 1;
+          const spLeft = spanSpecs[i - 1], spRight = spanSpecs[i];
+          const frlLeftBrg = spLeft.frl_start_m + ((spLeft.x_brg_end_m - spLeft.ch_start_m) / Math.max(1e-6, spLeft.L_c2c_m)) * (spLeft.frl_end_m - spLeft.frl_start_m);
+          const frlRightBrg = spRight.frl_start_m + ((spRight.x_brg_start_m - spRight.ch_start_m) / Math.max(1e-6, spRight.L_c2c_m)) * (spRight.frl_end_m - spRight.frl_start_m);
+          const zSoffitLeft = r3(frlLeftBrg - spLeft.D_total_m);
+          const zSoffitRight = r3(frlRightBrg - spRight.D_total_m);
+          const zSoffit = Math.min(zSoffitLeft, zSoffitRight);
+          const zCapTop = r3(zSoffit - brgStackH);
+          const capH = r3(ptype === "hammer" ? 1.85 : ptype === "wall" ? 0.85 : clamp(Number(pObj.capD || 1.35), 1.1, 1.8));
+          const zCapBot = r3(zCapTop - capH);
+          const capWLong = r3(Math.max(dCol + 0.85, pierTwinBrgOffset * 2 + pedL + 0.65));
+          const minTransForBrgs = 2 * maxBrgHalfY + pedW + 0.95 + 2 * pierTwinBrgOffset * Math.abs(Math.sin(skewRad));
+          const capLTrans = r3(Math.max(nG > 1 ? (nG - 1) * sp + 1.50 : W - 0.60, W - 0.60, minTransForBrgs));
+          const capLSkew = r3(capLTrans * secSkew);
+
+          const fnd = normFound(pObj.fnd, sl.gl_m, false, sl, capWLong + 0.4, capLSkew);
+          if (fnd.cap_top_rl_m > zCapBot - 1.2) {
+            const newTop = r3(zCapBot - 1.5);
+            fnd.cap_top_rl_m = newTop;
+            fnd.cap_bot_rl_m = r3(newTop - fnd.cap_h_m);
+            if (fnd.toe_rl_m > fnd.cap_bot_rl_m - 0.2) fnd.toe_rl_m = fnd.cap_bot_rl_m;
+          }
+
+          const colSpacing = nCols > 1 ? r3((capLTrans - dCol - 1.10) / (nCols - 1)) : 0;
+          const colY = Array.from({ length: nCols }, (_, c) => r3(-((nCols - 1) * colSpacing) / 2 + c * colSpacing));
+
+          pierSpecs.push({
+            name: sl.name || `P${i}`,
+            chainage_m: r3(sl.chainage_m),
+            frl_m: r3(sl.frl_m),
+            gl_m: r3(sl.gl_m),
+            pier_type: ptype,
+            n_cols: nCols,
+            col_dia_m: r3(dCol),
+            col_y_m: colY,
+            wall_len_trans_m: r3(Math.max(4.0, capLTrans - 0.6)),
+            wall_len_skew_m: r3(Math.max(4.0, capLTrans - 0.6) * secSkew),
+            cap_w_long_m: capWLong,
+            cap_l_trans_m: capLTrans,
+            cap_l_skew_m: capLSkew,
+            cap_h_m: capH,
+            z_soffit_m: r3(zSoffit),
+            z_soffit_left_m: zSoffitLeft,
+            z_soffit_right_m: zSoffitRight,
+            z_cap_top_m: zCapTop,
+            z_cap_bot_m: zCapBot,
+            shaft_h_m: r3(zCapBot - fnd.cap_top_rl_m),
+            foundation: fnd,
+          });
+        }
+      }
+    }
+
+    // Abutments (A1 & A2)
+    const abutType = String(P.abutType || "wall").toLowerCase();
+    const abutSpecs = btype === "boxb" ? [] : [0, nS].map(idx => {
+      const isLeft = idx === 0;
+      const sgn = isLeft ? -1 : +1;
+      const sl = rawSls[idx];
+      const spRef = spanSpecs[isLeft ? 0 : nS - 1];
+      const zSoffit = sl.frl_m - spRef.D_total_m;
+      const zCapTop = r3(zSoffit - brgStackH);
+      const stemThk = r3(clamp(Number(ab.ts || 0.95), 0.75, 1.80));
+      const capH = 0.90;
+      const zCapBot = r3(zCapTop - capH);
+      const dirtWallThk = 0.35;
+      const dirtWallH = r3(sl.frl_m - zCapTop);
+      const capFrontProj = 0.55;
+      const capBackProj = r3(Math.max(0.80, abutGirderEndOverhang + 0.06 + dirtWallThk));
+      const fndSrc = (isLeft ? (r.abL && r.abL.f) : (r.abR && r.abR.f)) || ab.f;
+      const seatWidthTrans = r3(Math.max(W, 2 * maxBrgHalfY + pedW + 0.70));
+      const fnd = normFound(fndSrc, sl.gl_m, true, sl, stemThk + 2.2, (seatWidthTrans + 0.8) * secSkew);
+      if (fnd.cap_top_rl_m > zCapBot - 1.2) {
+        const newTop = r3(zCapBot - 1.6);
+        fnd.cap_top_rl_m = newTop;
+        fnd.cap_bot_rl_m = r3(newTop - fnd.cap_h_m);
+        if (fnd.toe_rl_m > fnd.cap_bot_rl_m - 0.2) fnd.toe_rl_m = fnd.cap_bot_rl_m;
+      }
+      const rwLen = P.rwType && P.rwType !== "none" ? clamp(Number(P.rwLen || 6.0), 3.5, 12.0) : 3.60;
+      const rwThk = 0.40;
+      const apprLen = P.approachSlab !== false ? 3.50 : 0.0;
+      const apprThk = 0.30;
+
+      return {
+        name: isLeft ? "A1" : "A2",
+        is_left: isLeft,
+        backfill_sgn: sgn,
+        abutment_type: abutType,
+        chainage_m: r3(sl.chainage_m),
+        frl_m: r3(sl.frl_m),
+        gl_m: r3(sl.gl_m),
+        z_soffit_m: r3(zSoffit),
+        z_cap_top_m: zCapTop,
+        z_cap_bot_m: zCapBot,
+        seat_width_trans_m: seatWidthTrans,
+        stem_thk_m: stemThk,
+        stem_h_m: r3(zCapBot - fnd.cap_top_rl_m),
+        cap_h_m: capH,
+        cap_front_proj_m: capFrontProj,
+        cap_back_proj_m: capBackProj,
+        dirt_wall_thk_m: dirtWallThk,
+        dirt_wall_h_m: dirtWallH,
+        return_wall_len_m: r3(rwLen),
+        return_wall_thk_m: rwThk,
+        approach_slab_len_m: apprLen,
+        approach_slab_thk_m: apprThk,
+        foundation: fnd,
+      };
+    });
+
+    const bf = S.barFit || {};
+    const girderBarCount = Math.max(4, Math.round(Number(bf.nb || bf.n || 8)));
+    const girderBarDiaMm = Number(bf.dia || 32);
+
+    const geoOut = {
+      schema: "DesignLine.Bridge3DGeometry.v2",
+      units: "meters (1.000 = 1000 mm)",
+      bridge_type: btype,
+      continuous: cont,
+      skew_deg: skewDeg,
+      cos_skew: r3(cosSkew),
+      sec_skew: r3(secSkew),
+      tan_skew: r3(tanSkew),
+      curve_radius_m: curveR,
+      x0_chainage_m: r3(x0Geo + spanX[0]),
+      x_mid_m: r3(xMid),
+      total_length_m: r3(totalLen),
+      num_spans: nS,
+      deck: {
+        overall_width_m: r3(W),
+        skew_support_width_m: r3(W * secSkew),
+        carriageway_width_m: r3(Wc),
+        lanes,
+        footpath_count: footCount,
+        footpath_width_m: r3(footW),
+        crash_barrier_w_m: cbW,
+        crash_barrier_h_m: cbH,
+        slab_thk_m: r3(ds),
+        wearing_coat_m: r3(wcThk),
+        D_super_m: r3(D_sup),
+      },
+      tbeam_girder: {
+        num_girders: nG,
+        girder_spacing_m: r3(sp),
+        cantilever_overhang_m: r3(ovh),
+        girder_y_m: girderY,
+        web_bw_m: r3(bw),
+        bulb_w_m: bulbW,
+        bulb_h_m: bulbH,
+        bulb_splay_h_m: bulbSplayH,
+        haunch_w_m: haunchW,
+        haunch_h_m: haunchH,
+        end_xg_bw_m: 0.30,
+        int_xg_bw_m: 0.25,
+        main_rebar_count: girderBarCount,
+        main_rebar_dia_mm: girderBarDiaMm,
+      },
+      steel_spec: steelSpec,
+      psc_box_spec: pscBoxSpec,
+      truss_spec: trussSpec,
+      longspan_spec: longSpec,
+      box_culvert_spec: boxCulvertSpec,
+      bearings: {
+        type: brgType,
+        brg_w_m: brgW, brg_l_m: brgL, brg_h_m: brgH,
+        ped_w_m: pedW, ped_l_m: pedL, ped_h_m: pedH,
+        pier_twin_offset_m: pierTwinBrgOffset,
+        ej_gap_m: ejGap,
+        y_positions_m: bearingYPositions,
+      },
+      hydraulics_site: {
+        is_river: Boolean(P.river),
+        min_ch_m: r3(minSiteCh),
+        max_ch_m: r3(maxSiteCh),
+        hfl_rl_m: hflRL,
+        lwl_rl_m: lwlRL,
+        deepest_bed_rl_m: r3(deepestBed),
+        eff_scour_m: r3(effScour),
+        scour_rl_m: r3(scourRL),
+        pier_scour_rl_m: r3(pierScourRL),
+        abut_scour_rl_m: r3(abutScourRL),
+        scour_mode: spRaw && spRaw.mode ? spRaw.mode : "manual",
+        scour_breaks_m: [r3(chBankL), r3(chToeL), r3(chToeR), r3(chBankR)],
+        survey_chs: pts ? pts.map(p => Number(p.ch)) : [],
+        bed_fn: bedAtCh,
+        scour_fn: scourAtCh,
+      },
+      materials: {
+        fck_girder_mpa: Number(P.fckG || 35),
+        fck_deck_mpa: Number(P.fckD || 35),
+        fck_sub_mpa: Number(P.fckS || 35),
+        rebar_grade: String(P.rebarGrade || "Fe500D"),
+        steel_grade: String(P.steelGrade || "E350"),
+        seismic_zone: Number(P.zone || 4),
+      },
+      spans: spanSpecs,
+      piers: pierSpecs,
+      abutments: abutSpecs,
+      raw_S: S,
+      raw_sk: sk,
+      rebar_templates: (typeof window !== "undefined" && window.DL_REBAR && typeof window.DL_REBAR.resolveForBridge === "function")
+        ? window.DL_REBAR.resolveForBridge(r, P)
+        : null,
+    };
+
+    // Always populate structured IS:2502 / IRC:112 Rebar Detail metadata for 2D GAD, BBS & 3D Line Rebar!
+    geoOut.rebar_detail = buildIS2502RebarModel(geoOut, false);
+    return geoOut;
+  }
+
+  // =========================================================================
+  // 3. DETERMINISTIC IS:2502 / SP:34 / IRC:112-2020 REBAR & BBS GENERATOR
+  //    Generates exact Bar-Mark schedule + 3D vector polylines for ALL 12 bridge types!
+  //    - includeFullPolylines=false -> fast BBS metadata + representative GAD projection polylines
+  //    - includeFullPolylines=true  -> complete 3D cage polylines across every member for WebGL rendering
+  // =========================================================================
+  function buildIS2502RebarModel(geo, includeFullPolylines) {
+    const W = geo.deck.overall_width_m;
+    const ds = geo.deck.slab_thk_m;
+    const wcThk = geo.deck.wearing_coat_m;
+    const tb = geo.tbeam_girder;
+    const nxSched = window.__DL_CIVILNX_REBAR || null;
+    const rbMap = (geo.rebar_templates && geo.rebar_templates.byComponent) || {};
+    const skewRad = ((geo.skew_deg || 0) * PI) / 180;
+    const cosSkew = Math.cos(skewRad);
+    const sinSkew = Math.sin(skewRad);
+
+    function getTplStudioSpec(compKey) {
+      const entry = rbMap[compKey];
+      const tpl = entry && entry.chosenTpl;
+      if (!tpl) return null;
+      const st = tpl.studioState && typeof tpl.studioState === "object" ? tpl.studioState : null;
+      const hasLayersField = Boolean(st && Array.isArray(st.layers));
+      const layers = hasLayersField ? st.layers.filter(l => l && l.visible !== false) : [];
+      const custom3d = Array.isArray(tpl.customGroups3D) ? tpl.customGroups3D : [];
+      // Only fall back to legacy `tpl.sprayGroups` when `studioState.layers` is genuinely absent (NEVER resurrect default bars when user hid/deleted all layers!)
+      const rawCustomSpray = Array.isArray(tpl.customSprayGroups) && tpl.customSprayGroups.length
+        ? tpl.customSprayGroups.filter(sg => sg && sg.visible !== false)
+        : (st && Array.isArray(st.customSprayGroups) && st.customSprayGroups.length
+          ? st.customSprayGroups.filter(sg => sg && sg.visible !== false)
+          : (!hasLayersField && Array.isArray(tpl.sprayGroups) ? tpl.sprayGroups.filter(sg => sg && sg.visible !== false) : []));
+      return { tpl, st, hasLayersField, layers, custom3d, customSpray: rawCustomSpray };
+    }
+
+    const barGroups = [];
+    const linesByRole = { main: [], stirrup: [], sub: [], dist: [], tendon: [] };
+    let markSeq = 1;
+
+    function bucketForRebarComp(compName) {
+      const s = String(compName || "").toLowerCase();
+      if (s.includes("deck") || s.includes("barrier") || s.includes("slab") && !s.includes("box")) return "deck";
+      if (s.includes("pier") || s.includes("cap") && !s.includes("pile") && !s.includes("abut") && !s.includes("well")) return "pier";
+      if (s.includes("found") || s.includes("pile") || s.includes("foot") || s.includes("well") || s.includes("caisson") || s.includes("raft")) return "found";
+      if (s.includes("abut") || s.includes("dirt") || s.includes("return") || s.includes("wing")) return "abut";
+      return "super";
+    }
+
+    function registerBarGroup(meta, polylinesList) {
+      const bm = `BM-${String(markSeq++).padStart(2, "0")}`;
+      const dia = Number(meta.dia_mm || 16);
+      const samplePoly = polylinesList && polylinesList.length ? polylinesList[0].pts : [];
+      const cutLen = meta.cut_length_m || (samplePoly.length >= 2 ? r3(polylineLengthM(samplePoly)) : 1.0);
+      const unitWt = (dia * dia) / 162.2;
+      const totalBars = Math.max(1, Math.round(Number(meta.total_bars || (polylinesList ? polylinesList.length : 1))));
+      const bucket = meta.bucket || bucketForRebarComp(meta.component);
+      barGroups.push({
+        bar_mark: bm,
+        component: meta.component,
+        bucket,
+        description: meta.description,
+        is2502_shape: meta.is2502_shape,
+        role: meta.role,
+        dia_mm: dia,
+        spacing_mm: meta.spacing_mm || null,
+        total_bars: totalBars,
+        cover_mm: meta.cover_mm || 50,
+        mandrel_radius_mm: Math.round(is2502MandrelRadiusM(dia) * 1000),
+        hook_angle_deg: meta.hook_angle_deg || 90,
+        hook_length_mm: Math.round((meta.hook_angle_deg === 135 ? is2502Hook135TailM(dia) : is2502Hook90TailM(dia)) * 1000),
+        cut_length_m: cutLen,
+        total_weight_kg: Math.round(totalBars * cutLen * unitWt * 10) / 10,
+        segment_dims_mm: meta.segment_dims_mm || {},
+        gad_sample_polylines_m: (polylinesList || []).slice(0, 3).map(p => ({
+          apply_skew: p.applySkew !== false,
+          pts: p.pts.map(pt => [r3(pt[0]), r3(pt[1]), r3(pt[2])]),
+        })),
+      });
+      if (includeFullPolylines && polylinesList) {
+        const arr = linesByRole[meta.role] || linesByRole.main;
+        for (let i = 0; i < polylinesList.length; i++) {
+          const pl = polylinesList[i];
+          if (pl && typeof pl === "object") pl._bucket = bucket;
+          arr.push(pl);
+        }
+      }
+    }
+
+    function pushChanLine(list, x0, ptsUVZ) {
+      list.push({
+        applySkew: false,
+        pts: ptsUVZ.map(([uN, vF, zR]) => [
+          x0 + uN * cosSkew + vF * sinSkew,
+          -uN * sinSkew + vF * cosSkew,
+          zR,
+        ]),
+      });
+    }
+
+    // -----------------------------------------------------------------------
+    // UNIFIED 1:1 SELECTED-TEMPLATE SPRAY SYNC (v6.10 — K-77)
+    // Evaluates ALL visible layers + custom spray groups of the active/selected
+    // template for EVERY bridge component directly against true 1:1 bridge
+    // geometry via `window.DL_REBAR_SPRAY` so switching or editing ANY template
+    // updates the Main 3D Bridge Model reinforcement 1:1 with zero mismatch!
+    // -----------------------------------------------------------------------
+    const syncedBySpray = new Set();
+    const syncedTemplates = {};
+    let slabCrashBarrierFromSpray = false;
+    let ptTendonsFromSpray = false;
+
+    if (typeof window !== "undefined" && window.DL_REBAR_SPRAY) {
+      const S_SPRAY = window.DL_REBAR_SPRAY;
+      const maxVisMain = includeFullPolylines ? 160 : 4;
+      const maxVisFnd = includeFullPolylines ? 120 : 4;
+
+      const roleForSprayGroup = (ck, ge) => {
+        const rl = String(ge.role || "").toLowerCase();
+        const sd = String(((ge.spray_spec || {}).bar_line || {}).sub_domain || "").toLowerCase();
+        if (rl === "pt_tendon") return "tendon";
+        if (rl === "tie" || rl === "diamond_tie" || rl === "bulb_link" || rl === "end_burst" || rl === "link" || rl === "helix" || rl === "stirrup") return "stirrup";
+        if (rl === "deck_tr" || rl === "deck_long" || rl === "dist" || rl === "skin" || rl === "haunch" || rl === "cb_long" || sd === "deck_slab" || sd === "crash_barrier") return "dist";
+        if (ck === "pier_cap" || ck === "pier_stem" || ck === "foundation" || ck === "abutment") return "sub";
+        return "main";
+      };
+
+      const bucketForSprayGroup = (ck, ge) => {
+        const sd = String(((ge.spray_spec || {}).bar_line || {}).sub_domain || "").toLowerCase();
+        if (sd === "deck_slab" || sd === "crash_barrier" || ck === "deck_slab") return "deck";
+        if (ck === "pier_cap" || ck === "pier_stem") return "pier";
+        if (ck === "foundation") return "found";
+        if (ck === "abutment") return "abut";
+        return "super";
+      };
+
+      const buildCompiledSpray = (ck, evalComp, dimsMm, filterFn) => {
+        const spec = getTplStudioSpec(ck);
+        if (!spec) return null;
+        const st = spec.st || {};
+        const tpl = spec.tpl || {};
+        const covMm = Number(st.cover || tpl.cover || 50);
+        const pat = st.activePattern || tpl.pattern || "uniform_straight";
+        const cutR = Number(st.cutRatio != null ? st.cutRatio : (tpl.cutRatio != null ? tpl.cutRatio : 0.20));
+        const sZone = st.stirrupZone || tpl.stirrupZone || "zoned_3";
+        const baseParams = Object.assign({}, tpl.defaultParams || {}, st.params || {}, dimsMm || {});
+        const compiled = (spec.layers && spec.layers.length)
+          ? S_SPRAY.compileLayersToSprayGroups(evalComp, baseParams, covMm, spec.layers, pat, cutR, sZone)
+          : [];
+        const extra = Array.isArray(spec.customSpray) ? spec.customSpray : [];
+        let list = [...compiled, ...extra];
+        if (typeof filterFn === "function") list = list.filter(filterFn);
+        // If user explicitly hid/deleted all bars of a layer-managed template (`hasLayersField` or `_hasLiveStudioEdits`),
+        // return an intentionally empty pack (`sprayList: []`) instead of `null` so legacy hardcoded bars NEVER resurrect!
+        if (!list.length && !spec.hasLayersField && !tpl._hasLiveStudioEdits) return null;
+        return { spec, covMm, params: baseParams, sprayList: list, isEmpty: list.length === 0 };
+      };
+
+      const registerSprayedComponent = (ck, tpl, covMm, mappedByGroup, evalComp, allowEmptySync = false) => {
+        let addedAny = false;
+        (mappedByGroup || []).forEach(item => {
+          if (!item || !item.meta || (!item.polys.length && includeFullPolylines)) return;
+          const ge = item.meta;
+          const spSpec = (ge.spray_spec && ge.spray_spec.gap) ? ge.spray_spec.gap : {};
+          const sd = String(((ge.spray_spec || {}).bar_line || {}).sub_domain || "").toLowerCase();
+          const isPtTendonGrp = String(ge.role || "").toLowerCase() === "pt_tendon";
+          if (evalComp === "solid_slab" && sd === "crash_barrier") slabCrashBarrierFromSpray = true;
+          if (isPtTendonGrp) ptTendonsFromSpray = true;
+          registerBarGroup(
+            {
+              component: isPtTendonGrp ? "pt_tendon" : ck,
+              bucket: bucketForSprayGroup(ck, ge),
+              description: `[${tpl.id || evalComp}: ${tpl.name || evalComp}] ${ge.desc || ge.mark}${ge.pt_spec_label ? " (" + ge.pt_spec_label + ")" : ""}`,
+              is2502_shape: ge.shape || (isPtTendonGrp ? "PT (Parabolic)" : "21 (U-Bar)"),
+              role: roleForSprayGroup(ck, ge),
+              dia_mm: isPtTendonGrp ? Number(ge.duct_dia_mm || 75) : Number(ge.dia_mm || 20),
+              spacing_mm: spSpec.mode === "count" ? null : Number(spSpec.gap_mm || spSpec.end_gap_mm || 150),
+              total_bars: Math.max(1, item.totalCount),
+              cut_length_m: ge.cut_length_m,
+              cover_mm: covMm,
+              hook_angle_deg: String(ge.shape || "").includes("51") || String(ge.shape || "").includes("77") ? 135 : 90,
+            },
+            item.polys
+          );
+          addedAny = true;
+        });
+        if (addedAny || allowEmptySync) {
+          syncedBySpray.add(ck);
+          if (ck === "deck_slab" && !addedAny && allowEmptySync) {
+            // User intentionally cleared ALL bars in Deck Slab template -> also suppress legacy crash barrier bars on slab!
+            slabCrashBarrierFromSpray = true;
+          }
+          syncedTemplates[ck] = {
+            id: tpl.id || evalComp,
+            name: tpl.name || evalComp,
+            studioComp: evalComp,
+            empty: !addedAny,
+          };
+        }
+      };
+
+      const btNow = geo.bridge_type;
+      const isGirderRccBridge = btNow === "tbeam" || btNow === "psci" || btNow === "box" || btNow === "extra" || (btNow === "cs" && !(geo.longspan_spec && geo.longspan_spec.composite_deck));
+      const deckEntry = rbMap.deck_slab;
+      const explicitDeckOverride = Boolean(
+        deckEntry &&
+        (deckEntry.mode === "manual" || deckEntry.mode === "default" || (deckEntry.chosenTpl && deckEntry.chosenTpl._hasLiveStudioEdits))
+      );
+
+      // 1. BOX CULVERT (`boxb`)
+      if (btNow === "boxb" && geo.box_culvert_spec) {
+        const bc = geo.box_culvert_spec;
+        const xMidB = geo.x0_chainage_m + 0.5 * geo.total_length_m;
+        const zTopB = geo.spans[0].frl_start_m - bc.cover_m - (bc.cover_m < 0.05 ? wcThk : 0);
+        const hTotB = bc.ts_m + bc.Hc_m + bc.tb_m;
+        const zBotB = zTopB - hTotB;
+        const cellWMm = Math.round(((geo.total_length_m - (bc.n_cells + 1) * bc.tw_m) / Math.max(1, bc.n_cells)) * 1000);
+        const dimsB = {
+          nCells: Math.max(1, Math.round(bc.n_cells || 2)),
+          cellW: Math.max(1500, cellWMm),
+          cellH: Math.round(bc.Hc_m * 1000),
+          wallT: Math.round(bc.tw_m * 1000),
+          barrel: Math.round(W * 1000),
+        };
+        const pack = buildCompiledSpray("box_culvert", "box_2cell", dimsB);
+        if (pack) {
+          const evB = S_SPRAY.evaluateSprayGroups3D("box_2cell", pack.params, pack.covMm, pack.sprayList, maxVisMain);
+          const mapped = (evB.groups_eval || []).map(ge => ({
+            meta: ge,
+            totalCount: ge.sprayed_count,
+            polys: (ge.polylines_3d_mm || []).map(poly => ({
+              applySkew: true,
+              pts: poly.map(([xm, ym, zm]) => [xMidB + xm / 1000, ym / 1000, zBotB + zm / 1000]),
+            })),
+          }));
+          registerSprayedComponent("box_culvert", pack.spec.tpl, pack.covMm, mapped, "box_2cell", true);
+        }
+      } else {
+        // 2. SUPERSTRUCTURE RCC / PSC GIRDER (`tbeam`, `psci`, `box`, `extra`, concrete `cs`)
+        if (isGirderRccBridge && rbMap.rcc_girder) {
+          const isPsci = btNow === "psci";
+          const isPscBox = btNow === "box" || btNow === "extra" || btNow === "cs";
+          const evalComp = isPscBox ? "psc_box_1cell" : (isPsci ? "psci_girder" : "tbeam_3g");
+          const nGUse = Math.max(2, (tb && tb.girder_y_m && tb.girder_y_m.length) || 3);
+          const gYmm = (tb && Array.isArray(tb.girder_y_m) && tb.girder_y_m.length >= 2)
+            ? tb.girder_y_m.map(v => Math.round(Number(v) * 1000))
+            : null;
+          const bwMm = Math.round(((tb && tb.web_bw_m) || 0.40) * 1000);
+          const bulbWMm = Math.round(((tb && tb.bulb_w_m) || Math.max(0.58, ((tb && tb.web_bw_m) || 0.30) * 1.6)) * 1000);
+          const pbSpec = geo.psc_box_spec || {};
+          // Crash barrier is ALWAYS owned 1:1 by `deck_slab` when present; if user picked/edited `deck_slab`, it also owns the deck slab zone!
+          const filterGirder = (sg => {
+            const sd = String(((sg.bar_line || {}).sub_domain) || "").toLowerCase();
+            if (rbMap.deck_slab && sd === "crash_barrier") return false;
+            if (explicitDeckOverride && (sd === "deck_slab" || sd === "box_top_slab")) return false;
+            return true;
+          });
+          const mappedByGroup = [];
+          let tplMeta = null;
+          let covMeta = 50;
+          geo.spans.forEach((spn, spIdx) => {
+            if (!includeFullPolylines && spIdx > 0) return;
+            const xMidS = 0.5 * (spn.x_girder_start_m + spn.x_girder_end_m);
+            const LgMm = Math.max(2000, Math.round((spn.L_girder_m - 0.12) * 1000));
+            const DMm = Math.max(250, Math.round((spn.D_total_m - wcThk) * 1000));
+            const frlMid = 0.5 * (spn.frl_start_m + spn.frl_end_m);
+            const zBotS = frlMid - spn.D_total_m;
+            const dimsG = isPscBox
+              ? {
+                  deckW: Math.round(W * 1000),
+                  boxD: DMm,
+                  botW: Math.round((pbSpec.w_bot_box_m || Math.max(W * 0.48, 4.4)) * 1000),
+                  webT: Math.round((pbSpec.web_thk_m || 0.40) * 1000),
+                  topT: Math.round((pbSpec.top_slab_m || ds) * 1000),
+                  botT: Math.round((pbSpec.bot_slab_m || 0.26) * 1000),
+                  span: LgMm,
+                }
+              : (isPsci
+                  ? { deckW: Math.round(W * 1000), girderD: DMm, webB: bwMm, bulbW: bulbWMm, slabT: Math.round(ds * 1000), span: LgMm, nGirders: nGUse, girderYmm: gYmm }
+                  : { deckW: Math.round(W * 1000), girderD: DMm, webB: bwMm, slabT: Math.round(ds * 1000), span: LgMm, nGirders: nGUse, girderYmm: gYmm });
+            const pack = buildCompiledSpray("rcc_girder", evalComp, dimsG, filterGirder);
+            if (!pack) return;
+            tplMeta = pack.spec.tpl;
+            covMeta = pack.covMm;
+            const evG = S_SPRAY.evaluateSprayGroups3D(evalComp, pack.params, pack.covMm, pack.sprayList, maxVisMain);
+            (evG.groups_eval || []).forEach((ge, gi) => {
+              if (!mappedByGroup[gi]) mappedByGroup[gi] = { meta: ge, totalCount: 0, polys: [] };
+              mappedByGroup[gi].meta = ge;
+              mappedByGroup[gi].totalCount += includeFullPolylines ? ge.sprayed_count : (ge.sprayed_count * geo.spans.length);
+              (ge.polylines_3d_mm || []).forEach(poly => {
+                mappedByGroup[gi].polys.push({
+                  applySkew: true,
+                  pts: poly.map(([xm, ym, zm]) => [xMidS + ym / 1000, xm / 1000, zBotS + zm / 1000]),
+                });
+              });
+            });
+          });
+          if (tplMeta) {
+            registerSprayedComponent("rcc_girder", tplMeta, covMeta, mappedByGroup, evalComp, true);
+          }
+        }
+
+        // 3. DECK SLAB / SOLID SLAB & CRASH BARRIER (1:1 Template Sync across ALL non-boxb, non-susp bridges!)
+        //    - When `needSeparateDeckSpray` is true (`slab`, steel/truss/arch/comp, OR explicit `deck_slab` override):
+        //      evaluate ALL groups of the selected `deck_slab` template (including `CB1` Crash Barrier!).
+        //    - Otherwise (default girder/box bridge where `rcc_girder` owns deck slab `D1/D2`):
+        //      STILL evaluate `crash_barrier` (`CB1`) 1:1 from `rbMap.deck_slab` and ALWAYS suppress legacy hardcoded `crashBarrierBars`!
+        const needSeparateDeckSpray = btNow !== "susp" && (
+          !isGirderRccBridge ||
+          btNow === "slab" ||
+          explicitDeckOverride
+        );
+        if (btNow !== "susp" && rbMap.deck_slab) {
+          const isSolidSlabBridge = btNow === "slab";
+          const filterDeck = needSeparateDeckSpray
+            ? null
+            : (sg => String(((sg.bar_line || {}).sub_domain) || "").toLowerCase() === "crash_barrier");
+          const cbWMm = Math.round((geo.deck.crash_barrier_w_m || 0.50) * 1000);
+          const camberDropM = 0.025 * ((geo.deck.carriageway_width_m || Math.max(4.0, W - 1.0)) / 2);
+          const cbHMm = Math.round((geo.deck.crash_barrier_h_m || 0.95) * 1000);
+          const camberDropMm = Math.round(camberDropM * 1000);
+          const mappedByGroup = [];
+          let tplMeta = null;
+          let covMeta = 45;
+          geo.spans.forEach((spn, spIdx) => {
+            if (!includeFullPolylines && spIdx > 0) return;
+            const xMidS = 0.5 * (spn.x_girder_start_m + spn.x_girder_end_m);
+            const LgMm = Math.max(2000, Math.round((spn.L_girder_m - 0.12) * 1000));
+            const frlMid = 0.5 * (spn.frl_start_m + spn.frl_end_m);
+            const slDMm = isSolidSlabBridge ? Math.max(250, Math.round((spn.D_total_m - wcThk) * 1000)) : Math.max(180, Math.round(ds * 1000));
+            const zBaseD = isSolidSlabBridge ? (frlMid - spn.D_total_m) : (frlMid - wcThk - ds);
+            const pack = buildCompiledSpray("deck_slab", "solid_slab", { slW: Math.round(W * 1000), slD: slDMm, slL: LgMm, cbW: cbWMm, cbH: cbHMm, camberDropMm }, filterDeck);
+            if (!pack) return;
+            tplMeta = pack.spec.tpl;
+            covMeta = pack.covMm;
+            const evD = S_SPRAY.evaluateSprayGroups3D("solid_slab", pack.params, pack.covMm, pack.sprayList, maxVisMain);
+            (evD.groups_eval || []).forEach((ge, gi) => {
+              if (!mappedByGroup[gi]) mappedByGroup[gi] = { meta: ge, totalCount: 0, polys: [] };
+              mappedByGroup[gi].meta = ge;
+              mappedByGroup[gi].totalCount += includeFullPolylines ? ge.sprayed_count : (ge.sprayed_count * geo.spans.length);
+              (ge.polylines_3d_mm || []).forEach(poly => {
+                mappedByGroup[gi].polys.push({
+                  applySkew: true,
+                  pts: poly.map(([xm, ym, zm]) => [xMidS + ym / 1000, xm / 1000, zBaseD + zm / 1000]),
+                });
+              });
+            });
+          });
+          if (tplMeta) {
+            // Crash barrier is ALWAYS owned 1:1 by the `deck_slab` template (never fall back to legacy hardcoded `crashBarrierBars`!)
+            slabCrashBarrierFromSpray = true;
+            if (needSeparateDeckSpray) {
+              registerSprayedComponent("deck_slab", tplMeta, covMeta, mappedByGroup, "solid_slab", true);
+            } else if (mappedByGroup.length) {
+              registerSprayedComponent("crash_barrier", tplMeta, covMeta, mappedByGroup, "solid_slab", true);
+            }
+          }
+        }
+
+        // 4. CROSS-GIRDERS / DIAPHRAGMS (`tbeam` & `psci`)
+        if ((btNow === "tbeam" || btNow === "psci") && tb && Array.isArray(tb.girder_y_m) && tb.girder_y_m.length >= 2 && rbMap.cross_girder) {
+          const yMinG = Math.min(...tb.girder_y_m);
+          const yMaxG = Math.max(...tb.girder_y_m);
+          const yMidG = 0.5 * (yMinG + yMaxG);
+          const cgLMm = Math.max(1800, Math.round((yMaxG - yMinG) * 1000));
+          const mappedByGroup = [];
+          let tplMeta = null;
+          let covMeta = 45;
+          geo.spans.forEach((spn, spIdx) => {
+            if (!includeFullPolylines && spIdx > 0) return;
+            const frlMid = 0.5 * (spn.frl_start_m + spn.frl_end_m);
+            const xgList = [
+              { x: spn.x_brg_start_m, isEnd: true },
+              { x: spn.x_brg_end_m, isEnd: true },
+            ];
+            if (includeFullPolylines) {
+              for (let d = 1; d <= (spn.n_int_diaph || 0); d++) {
+                xgList.push({ x: spn.x_brg_start_m + (spn.L_eff_brg_m * d) / ((spn.n_int_diaph || 0) + 1), isEnd: false });
+              }
+            }
+            xgList.forEach(({ x: xd, isEnd }) => {
+              const bwXg = isEnd ? (btNow === "psci" ? 0.32 : (tb.end_xg_bw_m || 0.35)) : (btNow === "psci" ? 0.25 : (tb.int_xg_bw_m || 0.28));
+              const hXg = Math.max(0.50, spn.D_total_m - wcThk - ds - 0.14);
+              const zBotX = frlMid - wcThk - ds - hXg;
+              const pack = buildCompiledSpray("cross_girder", "cross_girder", { cgL: cgLMm, cgW: Math.round(bwXg * 1000), cgD: Math.round(hXg * 1000) });
+              if (!pack) return;
+              tplMeta = pack.spec.tpl;
+              covMeta = pack.covMm;
+              const evX = S_SPRAY.evaluateSprayGroups3D("cross_girder", pack.params, pack.covMm, pack.sprayList, includeFullPolylines ? 80 : 4);
+              (evX.groups_eval || []).forEach((ge, gi) => {
+                if (!mappedByGroup[gi]) mappedByGroup[gi] = { meta: ge, totalCount: 0, polys: [] };
+                mappedByGroup[gi].meta = ge;
+                mappedByGroup[gi].totalCount += ge.sprayed_count;
+                (ge.polylines_3d_mm || []).forEach(poly => {
+                  mappedByGroup[gi].polys.push({
+                    applySkew: true,
+                    pts: poly.map(([xm, ym, zm]) => [xd + ym / 1000, yMidG + xm / 1000, zBotX + zm / 1000]),
+                  });
+                });
+              });
+            });
+          });
+          if (tplMeta) {
+            registerSprayedComponent("cross_girder", tplMeta, covMeta, mappedByGroup, "cross_girder", true);
+          }
+        }
+
+        // 5. PIER CAPS (all non-pylon piers)
+        const stdPiers = (geo.piers || []).filter(pr => pr && pr.pier_type !== "pylon");
+        if (stdPiers.length && rbMap.pier_cap) {
+          const mappedByGroup = [];
+          let tplMeta = null;
+          let covMeta = 50;
+          stdPiers.forEach((pr, pIdx) => {
+            if (!includeFullPolylines && pIdx > 0) return;
+            const xp = pr.chainage_m;
+            const lCapMm = Math.round(Math.max(2.0, pr.cap_l_skew_m || pr.cap_l_trans_m * geo.sec_skew) * 1000);
+            const wCapMm = Math.round(Math.max(1.0, pr.cap_w_long_m) * 1000);
+            const hCapMm = Math.round(Math.max(0.6, pr.cap_h_m) * 1000);
+            const pack = buildCompiledSpray("pier_cap", "pier_cap", { capL: lCapMm, capW: wCapMm, capD: hCapMm });
+            if (!pack) return;
+            tplMeta = pack.spec.tpl;
+            covMeta = pack.covMm;
+            const evCap = S_SPRAY.evaluateSprayGroups3D("pier_cap", pack.params, pack.covMm, pack.sprayList, maxVisMain);
+            (evCap.groups_eval || []).forEach((ge, gi) => {
+              if (!mappedByGroup[gi]) mappedByGroup[gi] = { meta: ge, totalCount: 0, polys: [] };
+              mappedByGroup[gi].meta = ge;
+              mappedByGroup[gi].totalCount += includeFullPolylines ? ge.sprayed_count : (ge.sprayed_count * stdPiers.length);
+              (ge.polylines_3d_mm || []).forEach(poly => {
+                const tmp = [];
+                pushChanLine(tmp, xp, poly.map(([xm, ym, zm]) => [ym / 1000, xm / 1000, pr.z_cap_bot_m + zm / 1000]));
+                mappedByGroup[gi].polys.push(tmp[0]);
+              });
+            });
+          });
+          if (tplMeta) {
+            registerSprayedComponent("pier_cap", tplMeta, covMeta, mappedByGroup, "pier_cap", true);
+          }
+        }
+
+        // 6. PIER STEMS / COLUMNS (all non-pylon piers -> `pier_rect` or `pier_circ`)
+        if (stdPiers.length && rbMap.pier_stem) {
+          const mappedByGroup = [];
+          let tplMeta = null;
+          let covMeta = 50;
+          let evalCompUsed = "pier_circ";
+          stdPiers.forEach((pr, pIdx) => {
+            if (!includeFullPolylines && pIdx > 0) return;
+            const xp = pr.chainage_m;
+            const zBase = pr.foundation.cap_top_rl_m;
+            const hShMm = Math.round(Math.max(1.2, (pr.z_cap_bot_m || (zBase + pr.shaft_h_m)) - zBase) * 1000);
+            const isRectPier = pr.pier_type === "wall" || pr.pier_type === "hammer";
+            if (isRectPier) {
+              evalCompUsed = "pier_rect";
+              const wUMm = Math.round(Math.max(0.6, pr.col_dia_m) * 1000);
+              const wVMm = Math.round(Math.max(1.4, pr.wall_len_skew_m || pr.wall_len_trans_m * geo.sec_skew) * 1000);
+              const pack = buildCompiledSpray("pier_stem", "pier_rect", { bx: wVMm, by: wUMm, hz: hShMm });
+              if (!pack) return;
+              tplMeta = pack.spec.tpl;
+              covMeta = pack.covMm;
+              const evP = S_SPRAY.evaluateSprayGroups3D("pier_rect", pack.params, pack.covMm, pack.sprayList, maxVisMain);
+              (evP.groups_eval || []).forEach((ge, gi) => {
+                if (!mappedByGroup[gi]) mappedByGroup[gi] = { meta: ge, totalCount: 0, polys: [] };
+                mappedByGroup[gi].meta = ge;
+                mappedByGroup[gi].totalCount += includeFullPolylines ? ge.sprayed_count : (ge.sprayed_count * stdPiers.length);
+                (ge.polylines_3d_mm || []).forEach(poly => {
+                  const tmp = [];
+                  pushChanLine(tmp, xp, poly.map(([xm, ym, zm]) => [ym / 1000, xm / 1000, zBase + zm / 1000]));
+                  mappedByGroup[gi].polys.push(tmp[0]);
+                });
+              });
+            } else {
+              evalCompUsed = "pier_circ";
+              const dColMm = Math.round(Math.max(0.8, pr.col_dia_m) * 1000);
+              const pack = buildCompiledSpray("pier_stem", "pier_circ", { dia: dColMm, hz: hShMm });
+              if (!pack) return;
+              tplMeta = pack.spec.tpl;
+              covMeta = pack.covMm;
+              const evC = S_SPRAY.evaluateSprayGroups3D("pier_circ", pack.params, pack.covMm, pack.sprayList, maxVisMain);
+              const colYs = Array.isArray(pr.col_y_m) && pr.col_y_m.length ? pr.col_y_m : [0];
+              colYs.forEach((yc, cIdx) => {
+                if (!includeFullPolylines && cIdx > 0) return;
+                const vCol = yc * geo.sec_skew;
+                (evC.groups_eval || []).forEach((ge, gi) => {
+                  if (!mappedByGroup[gi]) mappedByGroup[gi] = { meta: ge, totalCount: 0, polys: [] };
+                  mappedByGroup[gi].meta = ge;
+                  mappedByGroup[gi].totalCount += includeFullPolylines ? ge.sprayed_count : (ge.sprayed_count * stdPiers.length * colYs.length);
+                  (ge.polylines_3d_mm || []).forEach(poly => {
+                    const tmp = [];
+                    pushChanLine(tmp, xp, poly.map(([xm, ym, zm]) => [xm / 1000, vCol + ym / 1000, zBase + zm / 1000]));
+                    mappedByGroup[gi].polys.push(tmp[0]);
+                  });
+                });
+              });
+            }
+          });
+          if (tplMeta) {
+            registerSprayedComponent("pier_stem", tplMeta, covMeta, mappedByGroup, evalCompUsed, true);
+          }
+        }
+
+        // 7. FOUNDATIONS (`pile_cap`, `open_footing`, `well_caisson`)
+        if (rbMap.foundation) {
+          const allFnds = [
+            ...(geo.piers || []).map(pr => ({ x: pr.chainage_m, f: pr.foundation })),
+            ...(geo.abutments || []).map(ab => ({ x: ab.chainage_m, f: ab.foundation })),
+          ].filter(item => item && item.f);
+          const mappedByGroup = [];
+          let tplMeta = null;
+          let covMeta = 75;
+          let evalCompUsed = "pile_cap";
+          allFnds.forEach(({ x, f }, fIdx) => {
+            if (!includeFullPolylines && fIdx > 0) return;
+            const fKind = String(f.kind || "pile").toLowerCase();
+            const isWell = fKind.includes("well");
+            const isOpen = fKind.includes("open") || fKind.includes("raft");
+            const wFMm = Math.round(Math.max(1.5, f.cap_w_long_m) * 1000);
+            const lFMm = Math.round(Math.max(2.0, f.cap_l_trans_m) * 1000);
+            const hFMm = Math.round(Math.max(0.6, f.cap_h_m) * 1000);
+            let evF = null;
+            let zBaseF = f.cap_bot_rl_m;
+            if (isWell) {
+              evalCompUsed = "well_caisson";
+              const wdMm = Math.round(Math.max(3.5, f.Dw || f.cap_w_long_m || 7.0) * 1000);
+              const whMm = Math.round(Math.max(4.0, f.well_h_m || f.Df || 12.0) * 1000);
+              const pack = buildCompiledSpray("foundation", "well_caisson", { wellDia: wdMm, steinT: Math.round(wdMm * 0.16), wellH: whMm, capD: hFMm });
+              if (!pack) return;
+              tplMeta = pack.spec.tpl;
+              covMeta = pack.covMm;
+              evF = S_SPRAY.evaluateSprayGroups3D("well_caisson", pack.params, pack.covMm, pack.sprayList, maxVisFnd);
+              zBaseF = (f.cap_bot_rl_m || 0) - whMm / 1000;
+            } else if (isOpen) {
+              evalCompUsed = "open_footing";
+              const pack = buildCompiledSpray("foundation", "open_footing", { ftX: wFMm, ftY: lFMm, ftD: hFMm });
+              if (!pack) return;
+              tplMeta = pack.spec.tpl;
+              covMeta = pack.covMm;
+              evF = S_SPRAY.evaluateSprayGroups3D("open_footing", pack.params, pack.covMm, pack.sprayList, maxVisFnd);
+            } else {
+              evalCompUsed = "pile_cap";
+              const pLenMm = Math.round(Math.max(3.0, f.pile_len_m || 10.0) * 1000);
+              const nL = Math.max(1, Math.round(f.n_long || 2));
+              const nT = Math.max(1, Math.round(f.n_trans || 2));
+              const pL = Number(f.pitch_long_m || 3.0) * 1000;
+              const pT = Number(f.pitch_trans_m || 3.0) * 1000;
+              const pileCentersMm = [];
+              for (let ix = 0; ix < nL; ix++) {
+                const ux = (ix - (nL - 1) / 2) * pL;
+                for (let iy = 0; iy < nT; iy++) {
+                  const vy = (iy - (nT - 1) / 2) * pT;
+                  pileCentersMm.push([Math.round(ux), Math.round(vy)]);
+                }
+              }
+              const pack = buildCompiledSpray("foundation", "pile_cap", {
+                pcX: wFMm,
+                pcY: lFMm,
+                pcD: hFMm,
+                pileDia: Math.round((f.Dp || 1.2) * 1000),
+                pileLen: pLenMm,
+                pileCentersMm,
+              });
+              if (!pack) return;
+              tplMeta = pack.spec.tpl;
+              covMeta = pack.covMm;
+              evF = S_SPRAY.evaluateSprayGroups3D("pile_cap", pack.params, pack.covMm, pack.sprayList, maxVisFnd);
+            }
+            if (!evF) return;
+            (evF.groups_eval || []).forEach((ge, gi) => {
+              if (!mappedByGroup[gi]) mappedByGroup[gi] = { meta: ge, totalCount: 0, polys: [] };
+              mappedByGroup[gi].meta = ge;
+              mappedByGroup[gi].totalCount += includeFullPolylines ? ge.sprayed_count : (ge.sprayed_count * allFnds.length);
+              (ge.polylines_3d_mm || []).forEach(poly => {
+                const tmp = [];
+                pushChanLine(tmp, x, poly.map(([xm, ym, zm]) => [xm / 1000, ym / 1000, zBaseF + zm / 1000]));
+                mappedByGroup[gi].polys.push(tmp[0]);
+              });
+            });
+          });
+          if (tplMeta) {
+            registerSprayedComponent("foundation", tplMeta, covMeta, mappedByGroup, evalCompUsed, true);
+          }
+        }
+
+        // 8. ABUTMENTS (Wall / Counterfort -> `abutment`)
+        const wallAbts = (geo.abutments || []).filter(ab => ab && ab.abutment_type !== "spill");
+        if (wallAbts.length && rbMap.abutment) {
+          const mappedByGroup = [];
+          let tplMeta = null;
+          let covMeta = 75;
+          wallAbts.forEach((abSpec, aIdx) => {
+            if (!includeFullPolylines && aIdx > 0) return;
+            const xa = abSpec.chainage_m;
+            const sgn = abSpec.backfill_sgn;
+            const zBaseA = abSpec.foundation.cap_top_rl_m;
+            const hAbMm = Math.round(Math.max(1.8, abSpec.z_cap_bot_m - zBaseA) * 1000);
+            const tAbMm = Math.round(Math.max(0.5, abSpec.stem_thk_m * geo.sec_skew) * 1000);
+            const capHMm = Math.round(Math.max(0.5, abSpec.cap_h_m || 0.9) * 1000);
+            const frlA = aIdx === 0 ? (geo.spans[0].frl_start_m) : (geo.spans[geo.spans.length - 1].frl_end_m);
+            const dwHMm = Math.round(Math.max(0.6, frlA - abSpec.z_cap_top_m) * 1000);
+            const pack = buildCompiledSpray("abutment", "abutment", {
+              abL: Math.round((abSpec.seat_width_trans_m || W) * 1000),
+              abH: hAbMm,
+              abT: tAbMm,
+              capH: capHMm,
+              dirtWallH: dwHMm,
+            });
+            if (!pack) return;
+            tplMeta = pack.spec.tpl;
+            covMeta = pack.covMm;
+            const evA = S_SPRAY.evaluateSprayGroups3D("abutment", pack.params, pack.covMm, pack.sprayList, maxVisMain);
+            (evA.groups_eval || []).forEach((ge, gi) => {
+              if (!mappedByGroup[gi]) mappedByGroup[gi] = { meta: ge, totalCount: 0, polys: [] };
+              mappedByGroup[gi].meta = ge;
+              mappedByGroup[gi].totalCount += includeFullPolylines ? ge.sprayed_count : (ge.sprayed_count * wallAbts.length);
+              (ge.polylines_3d_mm || []).forEach(poly => {
+                mappedByGroup[gi].polys.push({
+                  applySkew: true,
+                  pts: poly.map(([xm, ym, zm]) => [xa - sgn * (xm / 1000), ym / 1000, zBaseA + zm / 1000]),
+                });
+              });
+            });
+          });
+          if (tplMeta) {
+            registerSprayedComponent("abutment", tplMeta, covMeta, mappedByGroup, "abutment", true);
+          }
+        }
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // CASE A: MULTI-CELL RCC BOX BRIDGE / CULVERT (`boxb`) — SP:34 Fig. 12.6 Rigid Frame Cage
+    // -----------------------------------------------------------------------
+    if (geo.bridge_type === "boxb" && geo.box_culvert_spec) {
+      const bc = geo.box_culvert_spec;
+      const rbBox = rbMap.box_culvert && rbMap.box_culvert.chosen;
+      const xB0 = geo.x0_chainage_m, xB1 = xB0 + geo.total_length_m;
+      const zTopSlab = geo.spans[0].frl_start_m - bc.cover_m - (bc.cover_m < 0.05 ? wcThk : 0);
+      const zBotSlab = zTopSlab - bc.ts_m - bc.Hc_m - bc.tb_m;
+      const cov = 0.050;
+      const diaMain = rbBox ? rbBox.diaMm : 20;
+      const spBoxMm = rbBox && rbBox.spacingMm ? rbBox.spacingMm : 150;
+      const boxCurt = rbBox && rbBox.pattern === "alternate_curtailed" ? clamp(rbBox.cutRatio || 0.22, 0.12, 0.35) : 0;
+      const diaWall = Math.max(12, diaMain - 4), diaHn = 16, diaDist = 12;
+      const R20 = is2502MandrelRadiusM(diaMain), R16 = is2502MandrelRadiusM(diaWall);
+      const cellSpan = (geo.total_length_m - bc.tw_m) / bc.n_cells;
+      const clearCellW = Math.max(0.8, cellSpan - bc.tw_m);
+      const wallLap = Math.min(0.45, bc.Hc_m * 0.32);
+      const slabHookIn = Math.max(0.06, Math.min(is2502Hook90TailM(diaMain), bc.ts_m - 2 * cov - 0.025));
+      const raftHookIn = Math.max(0.06, Math.min(is2502Hook90TailM(diaMain), bc.tb_m - 2 * cov - 0.025));
+      const legWallAnc = Math.min(0.38, clearCellW * 0.30);
+      const hnLeg = Math.min(0.32, bc.Hc_m * 0.22, clearCellW * 0.24);
+      const nSlices = includeFullPolylines ? Math.max(8, Math.min(30, Math.round((W * 1000) / Math.max(380, spBoxMm * 3.4)))) : 2;
+
+      const topBars = [], botBars = [], wallBars = [], haunchBars = [], distBars = [];
+      for (let s = 0; s <= nSlices; s++) {
+        const yS = -W / 2 + 0.08 + ((W - 0.16) * s) / Math.max(1, nSlices);
+        const isCurtSlice = boxCurt > 0 && s % 2 === 1;
+
+        // 1. Top Slab Outer Face U-Bar (IS:2502 Shape C — turns 90° down into outer face of end walls)
+        topBars.push({
+          applySkew: true,
+          pts: filletPolyline3D([
+            [xB0 + cov, yS, zTopSlab - bc.ts_m - wallLap],
+            [xB0 + cov, yS, zTopSlab - cov],
+            [xB1 - cov, yS, zTopSlab - cov],
+            [xB1 - cov, yS, zTopSlab - bc.ts_m - wallLap],
+          ], R20),
+        });
+
+        // 2. Top Slab Inner (Soffit Sagging) Bars:
+        //    - Full-length slices: Shape-C U-bar anchored inside top slab thickness at end walls
+        //    - Curtailed slices (BC-T2): Straight Shape-A bars per cell (IRC:112 Cl. 15.2.1 — zero mid-span 90° vertical hooks!)
+        if (isCurtSlice) {
+          const dxCellCurt = clearCellW * boxCurt * 0.55;
+          for (let c = 0; c < bc.n_cells; c++) {
+            const xCellL = xB0 + bc.tw_m + c * cellSpan;
+            const xCellR = xCellL + clearCellW;
+            topBars.push({
+              applySkew: true,
+              pts: [
+                [xCellL + dxCellCurt, yS, zTopSlab - bc.ts_m + cov],
+                [xCellR - dxCellCurt, yS, zTopSlab - bc.ts_m + cov],
+              ],
+            });
+          }
+        } else {
+          topBars.push({
+            applySkew: true,
+            pts: filletPolyline3D([
+              [xB0 + cov + 0.025, yS, zTopSlab - bc.ts_m + cov + slabHookIn],
+              [xB0 + cov + 0.025, yS, zTopSlab - bc.ts_m + cov],
+              [xB1 - cov - 0.025, yS, zTopSlab - bc.ts_m + cov],
+              [xB1 - cov - 0.025, yS, zTopSlab - bc.ts_m + cov + slabHookIn],
+            ], R20),
+          });
+        }
+
+        // 3. Bottom Raft Outer (Bottom) & Inner (Top) Bars including Cantilever Toe Projections (`bc.proj_m`)!
+        const xRaftL = xB0 - bc.proj_m + cov;
+        const xRaftR = xB1 + bc.proj_m - cov;
+        botBars.push({
+          applySkew: true,
+          pts: filletPolyline3D([
+            [xRaftL, yS, zBotSlab + cov + raftHookIn],
+            [xRaftL, yS, zBotSlab + cov],
+            [xRaftR, yS, zBotSlab + cov],
+            [xRaftR, yS, zBotSlab + cov + raftHookIn],
+          ], R20),
+        });
+        if (isCurtSlice) {
+          const dxCellCurt = clearCellW * boxCurt * 0.55;
+          for (let c = 0; c < bc.n_cells; c++) {
+            const xCellL = xB0 + bc.tw_m + c * cellSpan;
+            const xCellR = xCellL + clearCellW;
+            botBars.push({
+              applySkew: true,
+              pts: [
+                [xCellL + dxCellCurt, yS, zBotSlab + bc.tb_m - cov],
+                [xCellR - dxCellCurt, yS, zBotSlab + bc.tb_m - cov],
+              ],
+            });
+          }
+        } else {
+          botBars.push({
+            applySkew: true,
+            pts: filletPolyline3D([
+              [xRaftL + 0.02, yS, zBotSlab + bc.tb_m - cov - raftHookIn],
+              [xRaftL + 0.02, yS, zBotSlab + bc.tb_m - cov],
+              [xRaftR - 0.02, yS, zBotSlab + bc.tb_m - cov],
+              [xRaftR - 0.02, yS, zBotSlab + bc.tb_m - cov - raftHookIn],
+            ], R20),
+          });
+        }
+
+        // 4. Vertical Wall Bars (Both Faces) — STRICTLY bent INWARD at End Walls (w=0 & w=n_cells) so 0.0 mm ever pokes into earth!
+        for (let w = 0; w <= bc.n_cells; w++) {
+          const xw = xB0 + bc.tw_m / 2 + cellSpan * w;
+          [-bc.tw_m / 2 + cov, +bc.tw_m / 2 - cov].forEach((dxF, fi) => {
+            const dirH = w === 0 ? +1 : (w === bc.n_cells ? -1 : (fi === 0 ? -1 : +1));
+            const xBar = xw + dxF;
+            const xTip = clamp(xBar + dirH * legWallAnc, xB0 + cov + 0.02, xB1 - cov - 0.02);
+            const zAncBot = zBotSlab + cov + 0.022 + (fi * 0.014);
+            const zAncTop = zTopSlab - cov - 0.022 - (fi * 0.014);
+            wallBars.push({
+              applySkew: true,
+              pts: filletPolyline3D([
+                [xTip, yS, zAncBot],
+                [xBar, yS, zAncBot],
+                [xBar, yS, zAncTop],
+                [xTip, yS, zAncTop],
+              ], R16),
+            });
+          });
+        }
+
+        // 5. 45° Diagonal Corner Haunch Bars (IS:2502 Shape H) at all 4 corners of every cell
+        const hn = bc.haunch_m;
+        for (let c = 0; c < bc.n_cells; c++) {
+          const xLeftInner = xB0 + bc.tw_m + c * cellSpan;
+          const xRightInner = xLeftInner + clearCellW;
+          const zCeil = zTopSlab - bc.ts_m;
+          const zFloor = zBotSlab + bc.tb_m;
+          haunchBars.push({
+            applySkew: true,
+            pts: filletPolyline3D([
+              [xLeftInner - cov, yS, zCeil - hn - hnLeg],
+              [xLeftInner - cov, yS, zCeil - hn],
+              [xLeftInner + hn, yS, zCeil + cov],
+              [xLeftInner + hn + hnLeg, yS, zCeil + cov],
+            ], R16),
+          });
+          haunchBars.push({
+            applySkew: true,
+            pts: filletPolyline3D([
+              [xRightInner - hn - hnLeg, yS, zCeil + cov],
+              [xRightInner - hn, yS, zCeil + cov],
+              [xRightInner + cov, yS, zCeil - hn],
+              [xRightInner + cov, yS, zCeil - hn - hnLeg],
+            ], R16),
+          });
+          haunchBars.push({
+            applySkew: true,
+            pts: filletPolyline3D([
+              [xLeftInner - cov, yS, zFloor + hn + hnLeg],
+              [xLeftInner - cov, yS, zFloor + hn],
+              [xLeftInner + hn, yS, zFloor - cov],
+              [xLeftInner + hn + hnLeg, yS, zFloor - cov],
+            ], R16),
+          });
+          haunchBars.push({
+            applySkew: true,
+            pts: filletPolyline3D([
+              [xRightInner - hn - hnLeg, yS, zFloor - cov],
+              [xRightInner - hn, yS, zFloor - cov],
+              [xRightInner + cov, yS, zFloor + hn],
+              [xRightInner + cov, yS, zFloor + hn + hnLeg],
+            ], R16),
+          });
+        }
+      }
+
+      // 6. Longitudinal Barrel Distribution Bars (IS:2502 Shape A straight bars) on BOTH faces of Top Slab, Bottom Raft & All Vertical Walls!
+      const yDist0 = -W / 2 + cov, yDist1 = +W / 2 - cov;
+      const nDistX = includeFullPolylines ? 14 : 2;
+      for (let k = 0; k <= nDistX; k++) {
+        const xdTop = xB0 + cov + 0.04 + ((geo.total_length_m - 2 * cov - 0.08) * k) / Math.max(1, nDistX);
+        const xdBot = (xB0 - bc.proj_m + cov + 0.04) + ((geo.total_length_m + 2 * bc.proj_m - 2 * cov - 0.08) * k) / Math.max(1, nDistX);
+        [zTopSlab - cov - 0.018, zTopSlab - bc.ts_m + cov + 0.018].forEach(zd => {
+          distBars.push({ applySkew: true, pts: [[xdTop, yDist0, zd], [xdTop, yDist1, zd]] });
+        });
+        [zBotSlab + cov + 0.018, zBotSlab + bc.tb_m - cov - 0.018].forEach(zd => {
+          distBars.push({ applySkew: true, pts: [[xdBot, yDist0, zd], [xdBot, yDist1, zd]] });
+        });
+      }
+      const nDistWallZ = includeFullPolylines ? Math.max(4, Math.min(10, Math.round(bc.Hc_m / 0.35))) : 2;
+      for (let w = 0; w <= bc.n_cells; w++) {
+        const xw = xB0 + bc.tw_m / 2 + cellSpan * w;
+        [-bc.tw_m / 2 + cov + 0.016, +bc.tw_m / 2 - cov - 0.016].forEach(dxW => {
+          for (let kz = 0; kz <= nDistWallZ; kz++) {
+            const zw = (zBotSlab + bc.tb_m + 0.12) + ((bc.Hc_m - 0.24) * kz) / Math.max(1, nDistWallZ);
+            distBars.push({ applySkew: true, pts: [[xw + dxW, yDist0, zw], [xw + dxW, yDist1, zw]] });
+          }
+        });
+      }
+
+      // 7. Box Culvert Headwall / Crash Barrier Edge Parapet Cages (Both Road Edges!)
+      const boxCbLoops = [], boxCbLong = [];
+      const frlBoxCb = geo.spans[0].frl_start_m;
+      const cbWB = geo.deck.crash_barrier_w_m || 0.50;
+      const cbHB = geo.deck.crash_barrier_h_m || 0.95;
+      const zCbBotB = Math.max(zTopSlab - bc.ts_m + cov + 0.04, zTopSlab - 0.14);
+      const zCbTopB = frlBoxCb + cbHB - 0.05;
+      const nCbBox = includeFullPolylines ? Math.max(8, Math.min(24, Math.round((geo.total_length_m * 1000) / 450))) : 2;
+      [-1, +1].forEach(side => {
+        const yOut = side * (W / 2 - 0.05), yIn = side * (W / 2 - cbWB + 0.05);
+        for (let k = 0; k < nCbBox; k++) {
+          const xb = xB0 + 0.10 + ((geo.total_length_m - 0.20) * k) / Math.max(1, nCbBox - 1);
+          boxCbLoops.push({
+            applySkew: true,
+            pts: filletPolyline3D([
+              [xb, yIn, zCbBotB], [xb, yIn, zCbTopB], [xb, yOut, zCbTopB], [xb, yOut, zCbBotB],
+            ], R16),
+          });
+        }
+        [0.25, 0.62, 0.96].forEach(fz => {
+          const zl = zTopSlab + fz * Math.max(0.25, zCbTopB - zTopSlab);
+          boxCbLong.push({ applySkew: true, pts: [[xB0 + 0.08, yOut, zl], [xB1 - 0.08, yOut, zl]] });
+          boxCbLong.push({ applySkew: true, pts: [[xB0 + 0.08, yIn, zl], [xB1 - 0.08, yIn, zl]] });
+        });
+      });
+
+      const nRealSlices = Math.round((W * 1000) / spBoxMm) * 2;
+      if (!syncedBySpray.has("box_culvert")) {
+        registerBarGroup({ component: "box_culvert", description: "Top Slab Outer U-Bars & Inner Sagging Bars (SP:34 / IRC:112)", is2502_shape: boxCurt > 0 ? "Shape-C + Shape-A (Curtailed)" : "Shape-C (U-Bar 90°)", role: "main", dia_mm: diaMain, spacing_mm: spBoxMm, total_bars: nRealSlices, cover_mm: 50, hook_angle_deg: 90, segment_dims_mm: { A: Math.round(wallLap * 1000), B: Math.round((geo.total_length_m - 0.1) * 1000), C: Math.round(wallLap * 1000) } }, topBars);
+        registerBarGroup({ component: "box_culvert", description: "Bottom Raft & Toe-Projection U-Bars + Cell Top Bars", is2502_shape: boxCurt > 0 ? "Shape-C + Shape-A (Curtailed)" : "Shape-C (U-Bar 90°)", role: "sub", dia_mm: diaMain, spacing_mm: spBoxMm, total_bars: nRealSlices, cover_mm: 50, hook_angle_deg: 90, segment_dims_mm: { A: Math.round(raftHookIn * 1000), B: Math.round((geo.total_length_m + 2 * bc.proj_m - 0.1) * 1000), C: Math.round(raftHookIn * 1000) } }, botBars);
+        registerBarGroup({ component: "box_culvert", description: "End & Interior Wall Vertical Face Bars (Inward 90° Slab Anchorage)", is2502_shape: "Shape-C (Inward Double 90° L-Leg)", role: "sub", dia_mm: diaWall, spacing_mm: spBoxMm, total_bars: Math.round((W * 1000) / spBoxMm) * 2 * (bc.n_cells + 1), cover_mm: 50, hook_angle_deg: 90, segment_dims_mm: { A: Math.round(legWallAnc * 1000), B: Math.round((bc.Hc_m + bc.ts_m + bc.tb_m - 0.14) * 1000), C: Math.round(legWallAnc * 1000) } }, wallBars);
+        registerBarGroup({ component: "box_culvert", description: "45° Diagonal Cell Corner Haunch Bars (SP:34 Fig. 12.6)", is2502_shape: "Shape-H (45° Haunch Bar)", role: "dist", dia_mm: diaHn, spacing_mm: spBoxMm, total_bars: Math.round((W * 1000) / spBoxMm) * 4 * bc.n_cells, cover_mm: 50, hook_angle_deg: 45, segment_dims_mm: { A: Math.round(hnLeg * 1000), B: Math.round(bc.haunch_m * 1414), C: Math.round(hnLeg * 1000) } }, haunchBars);
+        registerBarGroup({ component: "box_culvert", description: "Straight Barrel Distribution Bars on Slabs & Walls (IS:2502 Shape A)", is2502_shape: "Shape-A (Straight Bar)", role: "dist", dia_mm: diaDist, spacing_mm: 200, total_bars: Math.round((geo.total_length_m * 1000) / 200) * 4 + (bc.n_cells + 1) * 2 * nDistWallZ, cover_mm: 50, hook_angle_deg: 0, segment_dims_mm: { A: Math.round((W - 2 * cov) * 1000) } }, distBars);
+      }
+      registerBarGroup({ component: "crash_barrier", description: "Headwall / M40 Crash Barrier Profiled U-Loops & Longitudinal Bars (IRC:5)", is2502_shape: "Shape-C (Barrier U-Loop)", role: "dist", dia_mm: 12, spacing_mm: 150, total_bars: Math.round((geo.total_length_m * 1000) / 150) * 2 + 12, cover_mm: 40, hook_angle_deg: 90, segment_dims_mm: { H: Math.round((zCbTopB - zCbBotB) * 1000) } }, boxCbLoops.concat(boxCbLong));
+    } else {
+      // ---------------------------------------------------------------------
+      // CASE B: SUPERSTRUCTURE REBAR ACROSS ALL OTHER 11 BRIDGE TYPES
+      // ---------------------------------------------------------------------
+      const deckTopBars = [], deckBotBars = [], deckLongDist = [], crashBarrierBars = [];
+      const girderMainBars = [], girderCrankBars = [], girderStirrups = [], girderSkinBars = [], ptTendons = [];
+      const xgMainBars = [], xgStirrups = [];
+
+      const nxDeck = nxSched && nxSched.deck_slab;
+      const rbDeck = rbMap.deck_slab && rbMap.deck_slab.chosen;
+      const rbGirder = rbMap.rcc_girder && rbMap.rcc_girder.chosen;
+      const diaDeckMain = rbDeck ? Number(rbDeck.diaMm || 16) : (nxDeck ? Number(nxDeck.trans_dia_mm || 16) : (geo.bridge_type === "slab" ? 25 : 16));
+      const spDeckMm = rbDeck && rbDeck.spacingMm ? Number(rbDeck.spacingMm) : (nxDeck ? Number(nxDeck.trans_spacing_mm || 150) : (geo.bridge_type === "slab" ? 140 : 150));
+      const deckPattern = rbDeck ? rbDeck.pattern : "uniform_straight";
+      const deckCutRatio = rbDeck ? clamp(Number(rbDeck.cutRatio || 0.22), 0.12, 0.36) : 0.22;
+      const diaDeckDist = 12;
+
+      geo.spans.forEach((spn, spIdx) => {
+        const xS = spn.x_girder_start_m, xE = spn.x_girder_end_m, Lg = spn.L_girder_m;
+        const stp = spn.type;
+        const D = spn.D_total_m;
+        const dSlab = stp === "slab" ? D : ds;
+        const frlAt = xCh => {
+          const u = (xCh - spn.ch_start_m) / Math.max(1e-6, spn.L_c2c_m);
+          return spn.frl_start_m + u * (spn.frl_end_m - spn.frl_start_m);
+        };
+
+        // Exact concrete deck surfaces (identical to slabGeom in the scene builder) so EVERY top/bottom bar keeps true cover:
+        const halfWd = W / 2;
+        const WcD = geo.deck.carriageway_width_m;
+        const outerGY = tb.num_girders > 1 ? Math.abs(tb.girder_y_m[tb.num_girders - 1]) : halfWd * 0.58;
+        const edgeThkD = stp === "slab" ? D : Math.max(0.18, dSlab * 0.82);
+        const deckTopAt = (xCh, y) => frlAt(xCh) - wcThk - 0.025 * (WcD / 2) * Math.min(1, Math.abs(y) / halfWd);
+        const deckSoffitAt = (xCh, y) => {
+          if (stp === "slab") return frlAt(xCh) - D;
+          const zCrownBot = frlAt(xCh) - wcThk - dSlab;
+          const ay = Math.abs(y);
+          if (ay <= outerGY) return zCrownBot;
+          const zEdgeBot = frlAt(xCh) - wcThk - 0.025 * (WcD / 2) - edgeThkD;
+          return zCrownBot + (zEdgeBot - zCrownBot) * Math.min(1, (ay - outerGY) / Math.max(1e-6, halfWd - outerGY));
+        };
+        const covClr = 0.040; // IRC:112 Table 14.2 clear cover (moderate exposure)
+        const covTopT = covClr + diaDeckMain / 2000;                       // top transverse bar centreline
+        const covTopL = covClr + diaDeckMain / 1000 + diaDeckDist / 2000;   // top longitudinal bar just under it
+
+        // 1. RCC Deck Slab Transverse Bars (Synced 1:1 with DL_REBAR Template: Uniform / 45° Cranked / Alternate Curtailed!)
+        const nDeckVis = (stp === "susp") ? 0 : (includeFullPolylines ? Math.max(14, Math.min(40, Math.round((Lg * 1000) / Math.max(580, spDeckMm * 5.2)))) : (spIdx === 0 ? 2 : 0));
+        const rDeck = is2502MandrelRadiusM(diaDeckMain);
+        const legDeck = Math.max(0.08, edgeThkD - 2 * covClr - 0.02);
+        const yEd = halfWd - 0.055;
+        // Exact transverse deck-supporting web/girder/stringer Y-lines strictly inside [-yEd + 0.18, +yEd - 0.18]
+        let rawDeckSupYs = (tb.girder_y_m && tb.girder_y_m.length >= 2) ? tb.girder_y_m.slice() : [-halfWd * 0.55, +halfWd * 0.55];
+        if (stp === "truss") {
+          rawDeckSupYs = [-WcD * 0.32, 0, +WcD * 0.32];
+        } else if ((stp === "box" || stp === "extra") && geo.psc_box_spec) {
+          const nW = Math.max(1, geo.psc_box_spec.cells || 1);
+          const wt = Math.min(geo.psc_box_spec.w_top_box_m - geo.psc_box_spec.web_thk_m, 2 * (yEd - 0.22));
+          rawDeckSupYs = Array.from({ length: nW + 1 }, (_, wi) => -wt / 2 + (wt * wi) / nW);
+        }
+        const deckSupYs = rawDeckSupYs
+          .map(yv => clamp(yv, -yEd + 0.20, +yEd - 0.20))
+          .sort((a, b) => a - b)
+          .filter((yv, idx, arr) => idx === 0 || yv - arr[idx - 1] >= 0.75);
+
+        for (let k = 0; k < nDeckVis; k++) {
+          const xd = xS + 0.18 + ((Lg - 0.36) * k) / Math.max(1, nDeckVis - 1);
+          const zT = y => deckTopAt(xd, y) - covTopT;
+          const zB = y => deckSoffitAt(xd, y) + covClr + diaDeckMain / 2000;
+          const legLoc = Math.max(0.06, Math.min(0.45, legDeck, zT(yEd) - zB(yEd) - 0.03));
+          const yOg = Math.min(outerGY, yEd - 0.05);
+
+          if (stp !== "slab" && deckPattern === "cranked_45" && k % 2 === 1 && deckSupYs.length >= 2) {
+            // PWD Alternate 45° Cranked Transverse Bar (IS:2502 Shape D): strictly monotonic in Y across all bridge types!
+            const crPts = [[xd, -yEd, zT(-yEd) - legLoc], [xd, -yEd, zT(-yEd)]];
+            for (let gi = 0; gi < deckSupYs.length; gi++) {
+              const yg0 = deckSupYs[gi];
+              if (yg0 > crPts[crPts.length - 1][1] + 0.08) crPts.push([xd, yg0, zT(yg0)]);
+              if (gi < deckSupYs.length - 1) {
+                const yg1 = deckSupYs[gi + 1];
+                const bayW = yg1 - yg0;
+                const hDrop = Math.max(0.09, zT(0.5 * (yg0 + yg1)) - zB(0.5 * (yg0 + yg1)));
+                const effCut = Math.min(deckCutRatio, 0.30);
+                const dCr = Math.min(hDrop, bayW * 0.18);
+                const y1 = yg0 + bayW * effCut;
+                const y2 = Math.min(yg0 + bayW * 0.44, y1 + dCr);
+                const y4 = yg1 - bayW * effCut;
+                const y3 = Math.max(yg1 - bayW * 0.44, y4 - dCr);
+                if (y3 > y2 + 0.08) {
+                  crPts.push([xd, y1, zT(y1)], [xd, y2, zB(y2)], [xd, y3, zB(y3)], [xd, y4, zT(y4)]);
+                }
+              }
+            }
+            if (+yEd > crPts[crPts.length - 1][1] + 0.08) crPts.push([xd, +yEd, zT(+yEd)]);
+            else crPts[crPts.length - 1] = [xd, +yEd, zT(+yEd)];
+            crPts.push([xd, +yEd, zT(+yEd) - legLoc]);
+            deckTopBars.push({ applySkew: true, pts: filletPolyline3D(crPts, rDeck) });
+          } else if (stp !== "slab" && deckPattern === "alternate_curtailed" && k % 2 === 1 && deckSupYs.length >= 2) {
+            // Alternate Curtailed Bottom Mid-Bay Bar (IS:2502 Shape A straight internal cut-off — zero mid-slab 90° vertical hooks!)
+            // + Concentrated Over-Girder Top Hogging Strips (90° turndown ONLY if reaching outer free deck edge ±yEd!)
+            const yCurt = Math.max(0.4, yOg * (1 - deckCutRatio * 0.45));
+            deckBotBars.push({
+              applySkew: true,
+              pts: [
+                [xd, -yCurt, zB(-yCurt)],
+                [xd, 0, zB(0)],
+                [xd, +yCurt, zB(+yCurt)],
+              ],
+            });
+            const supSpan = deckSupYs.length > 1 ? (deckSupYs[1] - deckSupYs[0]) : 2.2;
+            deckSupYs.forEach(ygH => {
+              const hHalf = Math.min(0.85, supSpan * (deckCutRatio + 0.14));
+              const yL = Math.max(-yEd, ygH - hHalf), yR = Math.min(+yEd, ygH + hHalf);
+              const hogPts = [];
+              if (yL <= -yEd + 0.015) hogPts.push([xd, yL, zT(yL) - legLoc]);
+              hogPts.push([xd, yL, zT(yL)], [xd, ygH, zT(ygH)], [xd, yR, zT(yR)]);
+              if (yR >= +yEd - 0.015) hogPts.push([xd, yR, zT(yR) - legLoc]);
+              deckTopBars.push({
+                applySkew: true,
+                pts: hogPts.length > 3 ? filletPolyline3D(hogPts, rDeck) : hogPts,
+              });
+            });
+          } else {
+            // Standard Full-Width Top & Bottom U-Bars (follows 2.5% cross-fall cleanly)
+            deckTopBars.push({
+              applySkew: true,
+              pts: filletPolyline3D([
+                [xd, -yEd, zT(-yEd) - legLoc],
+                [xd, -yEd, zT(-yEd)],
+                [xd, 0, zT(0)],
+                [xd, +yEd, zT(+yEd)],
+                [xd, +yEd, zT(+yEd) - legLoc],
+              ], rDeck),
+            });
+            deckBotBars.push({
+              applySkew: true,
+              pts: filletPolyline3D([
+                [xd, -yEd, zB(-yEd) + legLoc],
+                [xd, -yEd, zB(-yEd)],
+                [xd, -yOg, zB(-yOg)],
+                [xd, +yOg, zB(+yOg)],
+                [xd, +yEd, zB(+yEd)],
+                [xd, +yEd, zB(+yEd) + legLoc],
+              ], rDeck),
+            });
+          }
+        }
+
+        // Longitudinal deck bars: BOTTOM layer (distribution, or solid-slab main bars synced with rcc_girder template) AND TOP layer!
+        const slabPat = stp === "slab" && rbGirder ? rbGirder.pattern : (stp === "slab" ? "cranked_45" : "uniform_straight");
+        const slabCut = stp === "slab" && rbGirder ? clamp(Number(rbGirder.cutRatio || 0.16), 0.10, 0.32) : 0.15;
+        const nLongDeck = (stp === "susp") ? 0 : (includeFullPolylines ? (stp === "slab" ? 16 : 9) : (spIdx === 0 ? 2 : 0));
+        for (let j = 0; j < nLongDeck; j++) {
+          const yd = -W / 2 + 0.18 + ((W - 0.36) * j) / Math.max(1, nLongDeck - 1);
+          const botOff = stp === "slab" ? (covClr + 0.0125) : (covClr + diaDeckMain / 1000 + diaDeckDist / 2000);
+          const zBotL = x => deckSoffitAt(x, yd) + botOff;
+          const zTopL = x => deckTopAt(x, yd) - covTopL;
+          const zS0 = zBotL(xS), zE0 = zBotL(xE);
+          const hkS = Math.min(0.32, edgeThkD - 0.10);
+          if (stp === "slab" && slabPat === "cranked_45" && j % 2 === 1) {
+            const xCr = Math.min(2.6, Lg * slabCut, 0.23 * Lg);
+            const dRise = Math.max(0.18, zTopL(xS) - zS0);
+            const hRun = Math.min(dRise, Math.max(0.20, 0.41 * Lg - xCr));
+            girderCrankBars.push({
+              applySkew: true,
+              pts: filletPolyline3D([
+                [xS + 0.06, yd, zTopL(xS) - hkS * 0.7],
+                [xS + 0.06, yd, zTopL(xS)],
+                [xS + xCr, yd, zTopL(xS + xCr)],
+                [xS + xCr + hRun, yd, zBotL(xS + xCr + hRun)],
+                [xE - xCr - hRun, yd, zBotL(xE - xCr - hRun)],
+                [xE - xCr, yd, zTopL(xE - xCr)],
+                [xE - 0.06, yd, zTopL(xE)],
+                [xE - 0.06, yd, zTopL(xE) - hkS * 0.7],
+              ], rDeck),
+            });
+          } else if (stp === "slab" && slabPat === "alternate_curtailed" && j % 2 === 1) {
+            // Straight internal Ld termination per IRC:112 Cl. 15.2.1 (IS:2502 Shape A — zero mid-span 90° vertical hook!)
+            const xC1 = xS + Lg * slabCut, xC2 = xE - Lg * slabCut;
+            girderMainBars.push({
+              applySkew: true,
+              pts: [
+                [xC1, yd, zBotL(xC1)],
+                [xC2, yd, zBotL(xC2)],
+              ],
+            });
+          } else {
+            const targetArr = stp === "slab" ? girderMainBars : deckLongDist;
+            const hkS0 = Math.max(0.04, Math.min(hkS, zTopL(xS) - 0.03 - zS0));
+            const hkE0 = Math.max(0.04, Math.min(hkS, zTopL(xE) - 0.03 - zE0));
+            targetArr.push({
+              applySkew: true,
+              pts: filletPolyline3D([
+                [xS + 0.06, yd, zS0 + hkS0],
+                [xS + 0.06, yd, zS0],
+                [xE - 0.06, yd, zE0],
+                [xE - 0.06, yd, zE0 + hkE0],
+              ], is2502MandrelRadiusM(stp === "slab" ? (rbGirder ? rbGirder.diaMm : 25) : diaDeckDist)),
+            });
+          }
+          // Top longitudinal layer (just under the top transverse bars) with 90° downturned end hooks
+          const hkT = Math.min(0.22, edgeThkD - 0.12);
+          deckLongDist.push({
+            applySkew: true,
+            pts: filletPolyline3D([
+              [xS + 0.07, yd, zTopL(xS) - hkT],
+              [xS + 0.07, yd, zTopL(xS)],
+              [xE - 0.07, yd, zTopL(xE)],
+              [xE - 0.07, yd, zTopL(xE) - hkT],
+            ], is2502MandrelRadiusM(diaDeckDist)),
+          });
+        }
+
+        // 1B. M40 New Jersey Crash Barrier Profiled Loops + 5 Longitudinal Bars on BOTH Edges (IRC:5 / MoRTH Type-A)
+        if (stp !== "susp") {
+          const cbWLoc = geo.deck.crash_barrier_w_m || 0.50;
+          const cbHLoc = geo.deck.crash_barrier_h_m || 0.95;
+          const nCbVis = includeFullPolylines ? Math.max(12, Math.min(34, Math.round(Lg / 0.95))) : (spIdx === 0 ? 2 : 0);
+          const rCb = is2502MandrelRadiusM(12);
+          [-1, +1].forEach(side => {
+            const s = -side; // points INWARD from outer edge toward carriageway
+            const yOuter = side * halfWd;
+            const yInner = side * (halfWd - cbWLoc);
+            const yOutB = yOuter + s * 0.048;
+            const yTopIn = yOuter + s * 0.132;
+            const yKneeIn = yOuter + s * 0.210;
+            const yToeIn = yInner - s * 0.055;
+            for (let k = 0; k < nCbVis; k++) {
+              const xcb = xS + 0.16 + ((Lg - 0.32) * k) / Math.max(1, nCbVis - 1);
+              const zBaseCb = frlAt(xcb) - wcThk - 0.025 * (WcD / 2);
+              const zTopCb = zBaseCb + cbHLoc - 0.048;
+              const zAncCb = Math.max(deckSoffitAt(xcb, yOutB) + 0.050, zBaseCb - 0.12);
+              crashBarrierBars.push({
+                applySkew: true,
+                pts: filletPolyline3D([
+                  [xcb, yToeIn + s * 0.14, zAncCb],
+                  [xcb, yToeIn, zAncCb],
+                  [xcb, yToeIn, zBaseCb + 0.050],
+                  [xcb, yKneeIn, zBaseCb + 0.31],
+                  [xcb, yTopIn, zTopCb],
+                  [xcb, yOutB, zTopCb],
+                  [xcb, yOutB, zAncCb],
+                  [xcb, yOutB + s * 0.14, zAncCb],
+                ], rCb),
+              });
+            }
+            const longOffsets = [
+              [yOutB + s * 0.014, cbHLoc - 0.064],
+              [yTopIn - s * 0.014, cbHLoc - 0.064],
+              [yOutB + s * 0.014, 0.52],
+              [yKneeIn - s * 0.014, 0.31],
+              [yOutB + s * 0.014, 0.12],
+            ];
+            const zBaseS = frlAt(xS) - wcThk - 0.025 * (WcD / 2);
+            const zBaseE = frlAt(xE) - wcThk - 0.025 * (WcD / 2);
+            longOffsets.forEach(([yl, dz]) => {
+              crashBarrierBars.push({
+                applySkew: true,
+                pts: [[xS + 0.08, yl, zBaseS + dz], [xE - 0.08, yl, zBaseE + dz]],
+              });
+            });
+          });
+        }
+
+        // 2. Girder / Box Web Longitudinal Main Bars, BMD-Curtailed / 45° Cranked Bars & Zoned 135° Stirrups
+        if (stp === "tbeam" || stp === "psci") {
+          const nxG = nxSched && nxSched.main_girder;
+          const gStudio = stp === "tbeam" ? getTplStudioSpec("rcc_girder") : null;
+          const gMainLayers = gStudio ? gStudio.layers.filter(l => l.role === "main") : [];
+          const gCurtLayers = gStudio ? gStudio.layers.filter(l => l.role === "curtailed") : [];
+          const gTieLayer = gStudio ? gStudio.layers.find(l => l.role === "tie") : null;
+          const gPat = stp === "tbeam" && rbGirder ? rbGirder.pattern : (stp === "tbeam" ? "cranked_45" : "uniform_straight");
+          const gShare = stp === "tbeam" && rbGirder ? Number(rbGirder.curtailShare || 0) : (stp === "tbeam" ? 0.4 : 0);
+          const gCut = stp === "tbeam" && rbGirder ? clamp(Number(rbGirder.cutRatio || 0.16), 0.10, 0.34) : 0.14;
+          const diaG = (gMainLayers[0] && Number(gMainLayers[0].dia))
+            || ((stp === "tbeam" && rbGirder && rbGirder.diaMm)
+              ? Number(rbGirder.diaMm)
+              : (nxG ? Number(nxG.main_dia_mm || tb.main_rebar_dia_mm) : (stp === "psci" ? 20 : tb.main_rebar_dia_mm)));
+          const rG = is2502MandrelRadiusM(diaG);
+          const hkG = Math.min(Math.max(0.38, is2502Hook90TailM(diaG)), D - 0.18);
+          const studioThrSum = gMainLayers.reduce((s, l) => s + (l.mode === "count" ? Number(l.qty || 4) : 4), 0);
+          const studioCurtSum = gCurtLayers.reduce((s, l) => s + (l.mode === "count" ? Number(l.qty || 3) : 3), 0);
+          const nTot = stp === "psci"
+            ? 6
+            : ((studioThrSum + studioCurtSum) > 0
+              ? clamp(studioThrSum + studioCurtSum, 4, 24)
+              : Math.min(18, Math.max(6, (rbGirder && rbGirder.count) || (nxG ? Number(nxG.main_count || tb.main_rebar_count) : tb.main_rebar_count))));
+          const nThr = (stp === "psci" || gPat === "uniform_straight")
+            ? nTot
+            : (studioThrSum > 0 ? clamp(studioThrSum, 2, 16) : Math.max(4, Math.ceil(nTot * (1 - gShare))));
+          const nCurt = studioCurtSum > 0 ? clamp(studioCurtSum, 0, 12) : Math.max(0, nTot - nThr);
+          const bBulb = stp === "psci" ? 0.70 : tb.bulb_w_m;
+          const wWeb = stp === "psci" ? 0.24 : tb.web_bw_m;
+          const Leb = stp === "psci" ? Math.min(1.50, Math.max(0.95, Lg * 0.068)) : Math.min(1.20, Math.max(0.75, Lg * 0.072));
+          const gList = includeFullPolylines ? tb.girder_y_m : [tb.girder_y_m[0]];
+
+          gList.forEach(yg => {
+            for (let b = 0; b < nThr; b++) {
+              const dy = nThr > 1 ? (-bBulb * 0.36 + (bBulb * 0.72 * b) / (nThr - 1)) : 0;
+              const zBs = frlAt(xS) - D + 0.070;
+              const zBe = frlAt(xE) - D + 0.070;
+              girderMainBars.push({
+                applySkew: true,
+                pts: filletPolyline3D([
+                  [xS + 0.06, yg + dy, zBs + hkG],
+                  [xS + 0.06, yg + dy, zBs],
+                  [xE - 0.06, yg + dy, zBe],
+                  [xE - 0.06, yg + dy, zBe + hkG],
+                ], rG),
+              });
+            }
+            // Top hanger bars (2-Ø16 with 90° downward end hooks)
+            [-wWeb * 0.32, +wWeb * 0.32].forEach(dyH => {
+              const zHang = x => stp === "psci"
+                ? (frlAt(x) - wcThk - ds - covClr - 0.008)
+                : (deckTopAt(x, yg + dyH) - covClr - diaDeckMain / 1000 - 0.008);
+              const zTs = zHang(xS + 0.07);
+              const zTe = zHang(xE - 0.07);
+              girderSkinBars.push({
+                applySkew: true,
+                pts: filletPolyline3D([
+                  [xS + 0.07, yg + dyH, zTs - 0.32],
+                  [xS + 0.07, yg + dyH, zTs],
+                  [xE - 0.07, yg + dyH, zTe],
+                  [xE - 0.07, yg + dyH, zTe - 0.32],
+                ], is2502MandrelRadiusM(16)),
+              });
+            });
+            // Side-face skin reinforcement (IRC:112 Cl. 16.5.3)
+            const hWebClear = D - ds - 0.30;
+            if (hWebClear > 0.75) {
+              [0.38, 0.68].forEach(frac => {
+                [-wWeb / 2 + 0.048, +wWeb / 2 - 0.048].forEach(dySk => {
+                  girderSkinBars.push({
+                    applySkew: true,
+                    pts: [
+                      [xS + 0.10, yg + dySk, frlAt(xS) - D + 0.22 + frac * hWebClear],
+                      [xE - 0.10, yg + dySk, frlAt(xE) - D + 0.22 + frac * hWebClear],
+                    ],
+                  });
+                });
+              });
+            }
+            // Upper-Layer BMD Curtailed Bars (GR-T2: IS:2502 Shape A straight Ld termination!) OR 45° Cranked Bars (GR-T3: Shape D!)
+            if (nCurt > 0) {
+              if (gPat === "alternate_curtailed") {
+                const xC1 = xS + Lg * gCut;
+                const xC2 = xE - Lg * gCut;
+                for (let b = 0; b < nCurt; b++) {
+                  const dy = nCurt > 1 ? (-bBulb * 0.28 + (bBulb * 0.56 * b) / (nCurt - 1)) : 0;
+                  const zL2s = frlAt(xC1) - D + 0.130;
+                  const zL2e = frlAt(xC2) - D + 0.130;
+                  girderMainBars.push({
+                    applySkew: true,
+                    pts: [
+                      [xC1, yg + dy, zL2s],
+                      [xC2, yg + dy, zL2e],
+                    ],
+                  });
+                }
+              } else {
+                const xCr = Math.min(3.2, Lg * gCut, 0.23 * Lg);
+                const riseH = Math.max(0.42, D - ds - 0.24);
+                const runCr = Math.min(riseH, Math.max(0.35, 0.41 * Lg - xCr));
+                for (let b = 0; b < nCurt; b++) {
+                  const dy = nCurt > 1 ? (-bBulb * 0.26 + (bBulb * 0.52 * b) / (nCurt - 1)) : 0;
+                  const zCrTop = x => deckTopAt(x, yg + dy) - covClr - diaDeckMain / 1000 - 0.016 - diaG / 2000;
+                  girderCrankBars.push({
+                    applySkew: true,
+                    pts: filletPolyline3D([
+                      [xS + 0.09, yg + dy, zCrTop(xS) - 0.35],
+                      [xS + 0.09, yg + dy, zCrTop(xS)],
+                      [xS + xCr, yg + dy, zCrTop(xS + xCr)],
+                      [xS + xCr + runCr, yg + dy, frlAt(xS + xCr + runCr) - D + 0.145],
+                      [xE - xCr - runCr, yg + dy, frlAt(xE - xCr - runCr) - D + 0.145],
+                      [xE - xCr, yg + dy, zCrTop(xE - xCr)],
+                      [xE - 0.09, yg + dy, zCrTop(xE)],
+                      [xE - 0.09, yg + dy, zCrTop(xE) - 0.35],
+                    ], rG),
+                  });
+                }
+              }
+            }
+            // Closed 135° Seismic Web Stirrups + 4-Legged End-Block Stirrups & Splayed Bulb Confinement Stirrups!
+            const spStMm = (gTieLayer && gTieLayer.mode === "spacing" && Number(gTieLayer.qty) >= 75)
+              ? Number(gTieLayer.qty)
+              : ((rbGirder && rbGirder.stirrupSupMm) || (nxG && nxG.support_stirrup_spacing_mm ? Number(nxG.support_stirrup_spacing_mm) : 150));
+            const zonedSt = !rbGirder || rbGirder.stirrupZone === "zoned_3";
+            const nLoops = includeFullPolylines ? Math.max(16, Math.min(46, Math.round((Lg * 1000) / Math.max(135, spStMm * 2.4)))) : 2;
+            const hBulbSide = Math.max(0.08, (stp === "psci" ? 0.24 : tb.bulb_h_m) - 0.055);
+            const hBulbSplay = stp === "psci" ? 0.13 : Math.max(0.08, tb.bulb_splay_h_m * 0.90);
+            for (let slp = 0; slp <= nLoops; slp++) {
+              const u = slp / Math.max(1, nLoops);
+              const uDens = zonedSt
+                ? (u < 0.5 ? 0.5 * Math.pow(u * 2, 1.42) : 1 - 0.5 * Math.pow((1 - u) * 2, 1.42))
+                : u;
+              const xs = xS + 0.14 + uDens * (Lg - 0.28);
+              const zTopSt = deckTopAt(xs, yg) - covClr - diaDeckMain / 1000 - 0.006;
+              const zBotSt = frlAt(xs) - D + 0.050;
+              const hwSt = Math.max(0.06, wWeb / 2 - 0.042);
+              const hwBulb = Math.max(hwSt + 0.04, bBulb / 2 - 0.045);
+              girderStirrups.push({
+                applySkew: true,
+                pts: makeIS2502StirrupYZ(xs, yg - hwSt, yg + hwSt, zBotSt, zTopSt, 12),
+              });
+              const inEndBlock = (xs <= xS + Leb - 0.04) || (xs >= xE - Leb + 0.04);
+              if (inEndBlock) {
+                // Full-height outer closed 135° end-block stirrup -> genuine 4-legged support shear cage (SH03 Section 1-1)!
+                const zTopEb = frlAt(xs) - wcThk - ds - 0.048;
+                girderStirrups.push({
+                  applySkew: true,
+                  pts: makeIS2502StirrupYZ(xs, yg - hwBulb, yg + hwBulb, zBotSt, zTopEb, 12),
+                });
+              } else {
+                // Splayed 6-vertex bottom bulb confinement stirrup following exact 45° bulb-to-web chamfer (SH03 Section 2-2)!
+                const zNeck = Math.min(zTopSt - 0.12, zBotSt + hBulbSide + hBulbSplay);
+                const zShoulder = Math.min(zNeck - 0.04, zBotSt + hBulbSide);
+                girderStirrups.push({
+                  applySkew: true,
+                  pts: makeClosedPolygonStirrup135([
+                    [yg + hwSt, zNeck],
+                    [yg - hwSt, zNeck],
+                    [yg - hwBulb, zShoulder],
+                    [yg - hwBulb, zBotSt],
+                    [yg + hwBulb, zBotSt],
+                    [yg + hwBulb, zShoulder],
+                  ], 10, (y, z, wOff) => [xs + wOff, y, z]),
+                });
+              }
+            }
+
+            // Parabolic Post-Tensioned Tendon Profiles (3 cables per PSC I-Girder!)
+            if (stp === "psci") {
+              [0, 1, 2].forEach(cIdx => {
+                const zAncEnd = frlAt(xS) - D * (0.32 + cIdx * 0.18);
+                const zSagMid = frlAt((xS + xE) / 2) - D + 0.13 + cIdx * 0.095;
+                const ptsT = [];
+                const nSegT = 20;
+                for (let k = 0; k <= nSegT; k++) {
+                  const u = k / nSegT;
+                  const xt = xS + 0.04 + u * (Lg - 0.08);
+                  const baseFrl = frlAt(xt) - frlAt(xS);
+                  const zChord = zAncEnd + baseFrl;
+                  const sagDrop = (zAncEnd - (zSagMid - (frlAt((xS + xE) / 2) - frlAt(xS)))) * 4 * u * (1 - u);
+                  ptsT.push([xt, yg + (cIdx - 1) * 0.035, zChord - sagDrop]);
+                }
+                ptTendons.push({ applySkew: true, pts: ptsT });
+              });
+            }
+          });
+
+          // End & Intermediate Cross-Girder / Diaphragm Rebar (Top/Bottom 90° L-Hooked Bars + Closed 135° Seismic Stirrups!)
+          if ((includeFullPolylines || spIdx === 0) && tb.girder_y_m.length >= 2) {
+            const isHeavySkewXg = stp === "tbeam" && Math.abs(geo.skew_deg || 0) > 20.0;
+            const xgSpecs = [
+              { x: spn.x_brg_start_m, isEnd: true },
+              { x: spn.x_brg_end_m, isEnd: true },
+            ];
+            if (includeFullPolylines) {
+              for (let d = 1; d <= spn.n_int_diaph; d++) {
+                xgSpecs.push({ x: spn.x_brg_start_m + (spn.L_eff_brg_m * d) / (spn.n_int_diaph + 1), isEnd: false });
+              }
+            }
+            xgSpecs.forEach(({ x: xd, isEnd }) => {
+              const bwXg = isEnd ? (stp === "psci" ? 0.32 : tb.end_xg_bw_m) : (stp === "psci" ? 0.25 : tb.int_xg_bw_m);
+              const botStep = isEnd ? (stp === "psci" ? 0.18 : 0.14) : (stp === "psci" ? 0.30 : 0.28);
+              const zTopX = frlAt(xd) - wcThk - ds - 0.048;
+              const zBotX = frlAt(xd) - D + botStep + 0.048;
+              if (zTopX <= zBotX + 0.14) return;
+              const hkXg = Math.min(0.28, (zTopX - zBotX) * 0.65);
+
+              if (!isEnd && isHeavySkewXg) {
+                // Staggered orthogonal per-bay intermediate cross-girders on >20° skew (`applySkew: false`)!
+                const hwXg = Math.max(0.055, bwXg / 2 - 0.042);
+                for (let g = 0; g < tb.num_girders - 1; g++) {
+                  const yA = tb.girder_y_m[g], yB = tb.girder_y_m[g + 1];
+                  const xBay = xd + 0.5 * (yA + yB) * geo.tan_skew;
+                  [-hwXg * 0.75, +hwXg * 0.75].forEach(dxB => {
+                    xgMainBars.push({
+                      applySkew: false,
+                      pts: filletPolyline3D([[xBay + dxB, yA, zBotX + hkXg], [xBay + dxB, yA, zBotX], [xBay + dxB, yB, zBotX], [xBay + dxB, yB, zBotX + hkXg]], is2502MandrelRadiusM(20)),
+                    });
+                    xgMainBars.push({
+                      applySkew: false,
+                      pts: filletPolyline3D([[xBay + dxB, yA, zTopX - hkXg], [xBay + dxB, yA, zTopX], [xBay + dxB, yB, zTopX], [xBay + dxB, yB, zTopX - hkXg]], is2502MandrelRadiusM(16)),
+                    });
+                  });
+                  const nBaySt = Math.max(2, Math.round((yB - yA) / 0.42));
+                  for (let ks = 1; ks < nBaySt; ks++) {
+                    const ys = yA + ((yB - yA) * ks) / nBaySt;
+                    if (ys <= yA + wWeb / 2 + 0.03 || ys >= yB - wWeb / 2 - 0.03) continue;
+                    xgStirrups.push({
+                      applySkew: false,
+                      pts: makePlanarClosedStirrup135(xBay - hwXg, xBay + hwXg, zBotX, zTopX, 12, (xP, zP, wOff) => [xP, ys + wOff, zP]),
+                    });
+                  }
+                }
+              } else {
+                const hwXgRoad = Math.max(0.055, (bwXg * geo.sec_skew) / 2 - 0.045);
+                const yMinX = tb.girder_y_m[0], yMaxX = tb.girder_y_m[tb.girder_y_m.length - 1];
+                [-hwXgRoad * 0.75, +hwXgRoad * 0.75].forEach(dxB => {
+                  xgMainBars.push({
+                    applySkew: true,
+                    pts: filletPolyline3D([[xd + dxB, yMinX, zBotX + hkXg], [xd + dxB, yMinX, zBotX], [xd + dxB, yMaxX, zBotX], [xd + dxB, yMaxX, zBotX + hkXg]], is2502MandrelRadiusM(20)),
+                  });
+                  xgMainBars.push({
+                    applySkew: true,
+                    pts: filletPolyline3D([[xd + dxB, yMinX, zTopX - hkXg], [xd + dxB, yMinX, zTopX], [xd + dxB, yMaxX, zTopX], [xd + dxB, yMaxX, zTopX - hkXg]], is2502MandrelRadiusM(16)),
+                  });
+                });
+                for (let g = 0; g < tb.num_girders - 1; g++) {
+                  const yClear0 = tb.girder_y_m[g] + wWeb / 2 + 0.05;
+                  const yClear1 = tb.girder_y_m[g + 1] - wWeb / 2 - 0.05;
+                  if (yClear1 <= yClear0 + 0.08) continue;
+                  const nBaySt = includeFullPolylines ? Math.max(2, Math.round((yClear1 - yClear0) / 0.42)) : 1;
+                  for (let ks = 0; ks <= nBaySt; ks++) {
+                    const ys = nBaySt === 0 ? 0.5 * (yClear0 + yClear1) : (yClear0 + ((yClear1 - yClear0) * ks) / nBaySt);
+                    xgStirrups.push({
+                      applySkew: true,
+                      pts: makePlanarClosedStirrup135(xd - hwXgRoad, xd + hwXgRoad, zBotX, zTopX, 12, (xP, zP, wOff) => [xP, ys + wOff, zP]),
+                    });
+                  }
+                }
+              }
+            });
+          }
+        } else if (stp === "box" || stp === "extra" || (stp === "cs" && !geo.longspan_spec.cs_composite)) {
+          // Hollow PSC / Extradosed / Concrete-Stay Box Girder Rebar:
+          //   1. Bottom Soffit Bottom & Top Longitudinal Bars (Shape C with 90° diaphragm hooks)
+          //   2. Bottom Soffit Transverse U-Bars (Shape C inside bottom slab thickness — NEVER cutting across hollow void!)
+          //   3. Individual Closed Inclined/Vertical 135° Web Stirrups in EVERY Outer & Interior Web!
+          //   4. Draped Parabolic PT Tendons strictly inside inclined web centerlines!
+          const pb = geo.psc_box_spec;
+          const isAeroCS = stp === "cs";
+          const wBotBox = isAeroCS ? (W * 0.68) : pb.w_bot_box_m;
+          const wTopBox = isAeroCS ? (W * 0.92) : pb.w_top_box_m;
+          const nBoxCells = isAeroCS ? 1 : Math.max(1, pb.cells || 1);
+          const twBox = isAeroCS ? 0.36 : Math.max(0.28, pb.web_thk_m || 0.40);
+          const tBotSlab = isAeroCS ? 0.26 : Math.max(0.22, pb.bot_slab_m || 0.28);
+          const D_mid = stp === "extra" ? geo.longspan_spec.Dd_m : D;
+          const depthAt = xCh => {
+            if (stp !== "extra") return D;
+            const dPy = geo.longspan_spec.Dpy_m;
+            const u = (xCh - spn.ch_start_m) / Math.max(1e-6, spn.L_c2c_m);
+            if (spn.index === 1) return D_mid + (dPy - D_mid) * Math.pow(u, 2);
+            if (spn.index === 3) return D_mid + (dPy - D_mid) * Math.pow(1 - u, 2);
+            return D_mid + (dPy - D_mid) * Math.pow(Math.abs(2 * u - 1), 2);
+          };
+
+          const nBotB = includeFullPolylines ? 8 : 2;
+          for (let b = 0; b < nBotB; b++) {
+            const yb = -wBotBox / 2 + 0.14 + ((wBotBox - 0.28) * b) / Math.max(1, nBotB - 1);
+            const nSegB = stp === "extra" ? 16 : 4;
+            const hkBoxB = Math.min(0.36, D_mid * 0.30);
+            const ptsBot = [[xS + 0.08, yb, frlAt(xS) - depthAt(xS) + 0.055 + hkBoxB]];
+            const ptsSoffTop = [[xS + 0.09, yb, frlAt(xS) - depthAt(xS) + tBotSlab - 0.045 + hkBoxB * 0.6]];
+            for (let s = 0; s <= nSegB; s++) {
+              const xb = xS + 0.08 + ((Lg - 0.16) * s) / nSegB;
+              const zB0 = frlAt(xb) - depthAt(xb);
+              ptsBot.push([xb, yb, zB0 + 0.055]);
+              if (b % 2 === 0) ptsSoffTop.push([xb, yb, zB0 + tBotSlab - 0.045]);
+            }
+            ptsBot.push([xE - 0.08, yb, frlAt(xE) - depthAt(xE) + 0.055 + hkBoxB]);
+            girderMainBars.push({ applySkew: true, pts: filletPolyline3D(ptsBot, is2502MandrelRadiusM(25)) });
+            if (b % 2 === 0) {
+              ptsSoffTop.push([xE - 0.09, yb, frlAt(xE) - depthAt(xE) + tBotSlab - 0.045 + hkBoxB * 0.6]);
+              girderSkinBars.push({ applySkew: true, pts: filletPolyline3D(ptsSoffTop, is2502MandrelRadiusM(16)) });
+            }
+          }
+
+          // Helper returning [yBotLeft, yBotRight, yTopLeft, yTopRight] of web `w` (w = 0 .. nBoxCells) at cover inset
+          const covWeb = 0.045;
+          const webBoundsAt = wIdx => {
+            const wTopInTot = wTopBox - 2 * twBox;
+            const wBotInTot = wBotBox - 2 * twBox;
+            if (wIdx === 0) {
+              return [-wBotBox / 2 + covWeb, -wBotInTot / 2 - covWeb, -wTopBox / 2 + covWeb, -wTopInTot / 2 - covWeb];
+            }
+            if (wIdx === nBoxCells) {
+              return [+wBotInTot / 2 + covWeb, +wBotBox / 2 - covWeb, +wTopInTot / 2 + covWeb, +wTopBox / 2 - covWeb];
+            }
+            const frac = wIdx / nBoxCells;
+            const yBotC = -wBotInTot / 2 + frac * wBotInTot;
+            const yTopC = -wTopInTot / 2 + frac * wTopInTot;
+            const hwInt = Math.max(0.06, twBox * 0.45 - covWeb);
+            return [yBotC - hwInt, yBotC + hwInt, yTopC - hwInt, yTopC + hwInt];
+          };
+
+          const nBoxSt = includeFullPolylines ? Math.max(12, Math.min(30, Math.round(Lg / Math.max(1.3, Lg / 22)))) : 2;
+          const R12 = is2502MandrelRadiusM(12);
+          for (let slp = 0; slp <= nBoxSt; slp++) {
+            const xs = xS + 0.25 + ((Lg - 0.50) * slp) / Math.max(1, nBoxSt);
+            const dHere = depthAt(xs);
+            const zBotOuter = frlAt(xs) - dHere;
+            const zSoffBot = zBotOuter + 0.045;
+            const zSoffTop = zBotOuter + tBotSlab - 0.045;
+            const hkSoff = Math.max(0.06, zSoffTop - zSoffBot);
+            const ySoffEd = wBotBox / 2 - 0.055;
+
+            // Bottom soffit slab transverse bottom & top U-bars (strictly inside bottom slab thickness!)
+            girderStirrups.push({
+              applySkew: true,
+              pts: filletPolyline3D([
+                [xs, -ySoffEd, zSoffBot + hkSoff], [xs, -ySoffEd, zSoffBot],
+                [xs, +ySoffEd, zSoffBot], [xs, +ySoffEd, zSoffBot + hkSoff],
+              ], R12),
+            });
+            girderStirrups.push({
+              applySkew: true,
+              pts: filletPolyline3D([
+                [xs, -ySoffEd + 0.02, zSoffTop - hkSoff], [xs, -ySoffEd + 0.02, zSoffTop],
+                [xs, +ySoffEd - 0.02, zSoffTop], [xs, +ySoffEd - 0.02, zSoffTop - hkSoff],
+              ], R12),
+            });
+
+            // Closed 135° parallelogram shear stirrup inside EVERY web (outer inclined webs + interior webs)!
+            for (let wIdx = 0; wIdx <= nBoxCells; wIdx++) {
+              const [ybL, ybR, ytL, ytR] = webBoundsAt(wIdx);
+              const zTopWeb = isAeroCS
+                ? (frlAt(xs) - wcThk - ds - 0.05)
+                : (deckTopAt(xs, 0.5 * (ytL + ytR)) - covClr - diaDeckMain / 1000 - 0.008);
+              girderStirrups.push({
+                applySkew: true,
+                pts: makeClosedPolygonStirrup135([
+                  [ytR, zTopWeb],
+                  [ytL, zTopWeb],
+                  [ybL, zSoffBot],
+                  [ybR, zSoffBot],
+                ], 12, (y, z, wOff) => [xs + wOff, y, z]),
+              });
+            }
+          }
+
+          // Parabolic PT Tendons strictly inside the inclined centerline of each web!
+          for (let wIdx = 0; wIdx <= nBoxCells; wIdx++) {
+            const [ybL, ybR, ytL, ytR] = webBoundsAt(wIdx);
+            const yBotMid = 0.5 * (ybL + ybR), yTopMid = 0.5 * (ytL + ytR);
+            const ptsPT = [];
+            const nSegT = 20;
+            for (let k = 0; k <= nSegT; k++) {
+              const u = k / nSegT;
+              const xt = xS + 0.10 + u * (Lg - 0.20);
+              const dHere = depthAt(xt);
+              const zBotW = frlAt(xt) - dHere;
+              const zTopW = frlAt(xt) - wcThk - ds;
+              const ecc = geo.continuous ? Math.cos(2 * PI * u) * (dHere * 0.30) : (1 - 4 * u * (1 - u)) * (dHere * 0.30);
+              const zPt = clamp(frlAt(xt) - dHere * 0.52 + ecc, zBotW + 0.14, zTopW - 0.12);
+              const fracZ = clamp((zPt - zBotW) / Math.max(0.2, zTopW - zBotW), 0, 1);
+              const yWebMid = yBotMid + fracZ * (yTopMid - yBotMid);
+              ptsPT.push([xt, yWebMid, zPt]);
+            }
+            ptTendons.push({ applySkew: true, pts: ptsPT });
+          }
+        }
+      });
+
+      const totalDeckTrans = Math.round((geo.total_length_m * 1000) / spDeckMm) * 2;
+      const deckShapeStr = deckPattern === "cranked_45"
+        ? "Shape-D (45° Crank) + Shape-C"
+        : deckPattern === "alternate_curtailed"
+          ? "Shape-C + Shape-A (Curtailed)"
+          : "Shape-C (U-Bar 90°)";
+      if (!syncedBySpray.has("deck_slab") && !syncedBySpray.has("rcc_girder")) {
+        registerBarGroup({ component: "deck_slab", description: "Deck Slab Top & Bottom Transverse Bars (IS:2502 / IRC:112)", is2502_shape: deckShapeStr, role: "stirrup", dia_mm: diaDeckMain, spacing_mm: spDeckMm, total_bars: totalDeckTrans, cover_mm: 40, hook_angle_deg: deckPattern === "cranked_45" ? 45 : 90, segment_dims_mm: { A: Math.round((ds - 0.08) * 1000), B: Math.round((W - 0.1) * 1000), C: Math.round((ds - 0.08) * 1000) } }, deckTopBars.concat(deckBotBars));
+        if (deckLongDist.length) {
+          registerBarGroup({ component: "deck_slab", description: "Deck Slab Longitudinal Distribution Bars with 90° End Hooks", is2502_shape: "Shape-C (90° End Hooks)", role: "dist", dia_mm: diaDeckDist, spacing_mm: 200, total_bars: Math.round((W * 1000) / 200) * 2 * geo.num_spans, cover_mm: 45, hook_angle_deg: 90, segment_dims_mm: { A: 140, B: Math.round((geo.spans[0].L_girder_m - 0.12) * 1000), C: 140 } }, deckLongDist);
+        }
+      }
+      if (crashBarrierBars.length && !slabCrashBarrierFromSpray) {
+        registerBarGroup({ component: "crash_barrier", description: "M40 New Jersey Crash Barrier Profiled Loops & Longitudinal Bars (IRC:5)", is2502_shape: "Shape-99 (NJ Barrier Loop)", role: "dist", dia_mm: 12, spacing_mm: 150, total_bars: Math.round((geo.total_length_m * 1000) / 150) * 2 + 10 * geo.num_spans, cover_mm: 40, hook_angle_deg: 90, segment_dims_mm: { H: Math.round((geo.deck.crash_barrier_h_m || 0.95) * 1000), W: Math.round((geo.deck.crash_barrier_w_m || 0.50) * 1000) } }, crashBarrierBars);
+      }
+      if (!syncedBySpray.has("rcc_girder")) {
+        if (girderMainBars.length) {
+          registerBarGroup({ component: "main_girder", description: "Main Flexural Longitudinal Through & Curtailed Bars (IRC:112)", is2502_shape: "Shape-C (90° End Hooks) / Shape-A", role: "main", dia_mm: tb.main_rebar_dia_mm, spacing_mm: null, total_bars: tb.num_girders * Math.max(4, Math.ceil(tb.main_rebar_count * 0.6)) * geo.num_spans, cover_mm: 50, hook_angle_deg: 90, segment_dims_mm: { A: 420, B: Math.round((geo.spans[0].L_girder_m - 0.12) * 1000), C: 420 } }, girderMainBars);
+        }
+        if (girderCrankBars.length) {
+          registerBarGroup({ component: "main_girder", description: "45° Cranked / Bent-Up Shear & Curtailment Bars (IS:2502 Shape D)", is2502_shape: "Shape-D (45° Crank + 90° Hook)", role: "main", dia_mm: tb.main_rebar_dia_mm, spacing_mm: null, total_bars: tb.num_girders * Math.max(2, Math.floor(tb.main_rebar_count * 0.4)) * geo.num_spans, cover_mm: 50, hook_angle_deg: 45, segment_dims_mm: { A: 350, B: 2400, C: Math.round((geo.deck.D_super_m - ds - 0.25) * 1414), D: Math.round(geo.spans[0].L_girder_m * 620) } }, girderCrankBars);
+        }
+        if (girderStirrups.length) {
+          registerBarGroup({ component: "main_girder", description: "Closed 2/4-Legged Web & Splayed Bulb Stirrups with 135° Inward Seismic Hooks", is2502_shape: "Shape-E (135° Seismic Stirrup)", role: "stirrup", dia_mm: 12, spacing_mm: 150, total_bars: Math.round((geo.spans[0].L_girder_m * 1000) / 150) * tb.num_girders * geo.num_spans, cover_mm: 40, hook_angle_deg: 135, segment_dims_mm: { A: Math.round((tb.web_bw_m - 0.08) * 1000), B: Math.round((geo.deck.D_super_m - 0.11) * 1000), Hook135: 120 } }, girderStirrups);
+        }
+        if (girderSkinBars.length) {
+          registerBarGroup({ component: "main_girder", description: "Top Hanger & Web Side-Face Skin Reinforcement (IRC:112 Cl. 16.5.3)", is2502_shape: "Shape-C / Shape-A", role: "dist", dia_mm: 16, spacing_mm: 200, total_bars: tb.num_girders * 6 * geo.num_spans, cover_mm: 45, hook_angle_deg: 90, segment_dims_mm: { B: Math.round((geo.spans[0].L_girder_m - 0.16) * 1000) } }, girderSkinBars);
+        }
+      }
+      if (ptTendons.length && !ptTendonsFromSpray) {
+        registerBarGroup({ component: "pt_tendon", description: "Draped Parabolic Post-Tensioned Tendon Ducts (19T15 LRPC Strands)", is2502_shape: "Parabolic-PT (IRC:112)", role: "tendon", dia_mm: 90, spacing_mm: null, total_bars: ptTendons.length, cover_mm: 75, hook_angle_deg: 0, segment_dims_mm: { Span: Math.round(geo.spans[0].L_girder_m * 1000) } }, ptTendons);
+      }
+      if (!syncedBySpray.has("cross_girder")) {
+        if (xgMainBars.length) {
+          registerBarGroup({ component: "cross_girder", description: "End & Int. Cross-Girder Top/Bottom Bars (IS:2502 90° L-Hooks)", is2502_shape: "Shape-C (U-Bar 90°)", role: "main", dia_mm: 20, spacing_mm: null, total_bars: geo.num_spans * 16, cover_mm: 45, hook_angle_deg: 90, segment_dims_mm: { A: 280, B: Math.round((W - 1.4) * 1000), C: 280 } }, xgMainBars);
+        }
+        if (xgStirrups.length) {
+          registerBarGroup({ component: "cross_girder", description: "Cross-Girder Closed 2-Legged Stirrups with 135° Inward Seismic Hooks", is2502_shape: "Shape-E (135° Seismic Stirrup)", role: "stirrup", dia_mm: 12, spacing_mm: 175, total_bars: geo.num_spans * 32, cover_mm: 45, hook_angle_deg: 135, segment_dims_mm: { A: 210, Hook135: 120 } }, xgStirrups);
+        }
+      }
+
+      // ---------------------------------------------------------------------
+      // CASE C: SUBSTRUCTURE & FOUNDATION REBAR (PIERS, PYLONS, ABUTMENTS, CAPS, PILES)
+      // ---------------------------------------------------------------------
+      const pierCapBars = [], pierCapStirrups = [], pierVertBars = [], pierSpirals = [];
+      const abutVertBars = [], abutHorizBars = [];
+      const fndMatBars = [], pileVertBars = [], pileSpirals = [];
+
+      function addFoundationRebar(xCenter, fnd) {
+        const rbFnd = rbMap.foundation && rbMap.foundation.chosen;
+        const fndStudio = getTplStudioSpec("foundation");
+        const fndMainL = fndStudio ? fndStudio.layers.find(l => l.role === "main") : null;
+        const fndPileL = fndStudio ? fndStudio.layers.find(l => l.role === "skin") : null;
+        const fndBand = rbFnd && rbFnd.pattern === "band_concentrated";
+        const fndCut = rbFnd ? clamp(Number(rbFnd.cutRatio || 0.30), 0.18, 0.48) : 0;
+        const diaFnd = (fndMainL && Number(fndMainL.dia)) || (rbFnd ? Number(rbFnd.diaMm || 25) : 25);
+        const spFndMm = (fndMainL && fndMainL.mode === "spacing" && Number(fndMainL.qty)) || (rbFnd && rbFnd.spacingMm) || 150;
+        const hw = fnd.cap_w_long_m / 2 - 0.075;
+        const hl = fnd.cap_l_trans_m / 2 - 0.075;
+        const zBot = fnd.cap_bot_rl_m + 0.075;
+        const zTop = fnd.cap_top_rl_m - 0.075;
+        const uLeg = Math.min(fnd.cap_h_m - 0.16, 0.55);
+        const R25 = is2502MandrelRadiusM(diaFnd);
+        const visStepF = Math.max(0.28, (spFndMm / 1000) * 3.1);
+        const nU = includeFullPolylines ? Math.max(5, Math.min(24, Math.round(fnd.cap_w_long_m / visStepF))) : 2;
+        const nV = includeFullPolylines ? Math.max(7, Math.min(28, Math.round(fnd.cap_l_trans_m / (visStepF * 1.1)))) : 2;
+
+        // Bottom & Top 2-Way IS:2502 U-Bar Mats (Band-Concentrated over column/pile lines when FD-T2 is active!)
+        for (let i = 0; i < nU; i++) {
+          const t0 = i / Math.max(1, nU - 1);
+          const tMap = fndBand ? (0.5 + 0.5 * Math.sign(t0 - 0.5) * Math.pow(Math.abs(2 * t0 - 1), 1.32)) : t0;
+          const uPos = -hw + 2 * hw * tMap;
+          pushChanLine(fndMatBars, xCenter, filletPolyline3D([
+            [uPos, -hl, zBot + uLeg], [uPos, -hl, zBot], [uPos, +hl, zBot], [uPos, +hl, zBot + uLeg],
+          ], R25));
+          pushChanLine(fndMatBars, xCenter, filletPolyline3D([
+            [uPos, -hl, zTop - uLeg], [uPos, -hl, zTop], [uPos, +hl, zTop], [uPos, +hl, zTop - uLeg],
+          ], R25));
+        }
+        for (let j = 0; j < nV; j++) {
+          const t0 = j / Math.max(1, nV - 1);
+          const tMap = fndBand ? (0.5 + 0.5 * Math.sign(t0 - 0.5) * Math.pow(Math.abs(2 * t0 - 1), 1.32)) : t0;
+          const vPos = -hl + 2 * hl * tMap;
+          pushChanLine(fndMatBars, xCenter, filletPolyline3D([
+            [-hw, vPos, zBot + uLeg], [-hw, vPos, zBot + 0.025], [+hw, vPos, zBot + 0.025], [+hw, vPos, zBot + uLeg],
+          ], R25));
+          pushChanLine(fndMatBars, xCenter, filletPolyline3D([
+            [-hw, vPos, zTop - uLeg], [-hw, vPos, zTop - 0.025], [+hw, vPos, zTop - 0.025], [+hw, vPos, zTop - uLeg],
+          ], R25));
+        }
+
+        // Bored Pile Cages: Straight Longitudinal Bars (0 toe cone kink!) + Radially INWARD 90° Cap L-Hook + Helical 135° Spiral!
+        if (fnd.kind === "pile") {
+          const rCage = Math.max(0.18, fnd.Dp / 2 - 0.075);
+          const nBarsPerPile = includeFullPolylines
+            ? clamp(Number((fndPileL && fndPileL.qty) || 10), 6, 20)
+            : 4;
+          const zAnchTop = Math.min(fnd.cap_bot_rl_m + 0.15 + 47 * 0.025, zTop - 0.025 - 0.05);
+          const hookIn = Math.min(is2502Hook90TailM(25), rCage * 1.35);
+          for (let ix = 0; ix < fnd.n_long; ix++) {
+            const uN = (ix - (fnd.n_long - 1) / 2) * fnd.pitch_long_m;
+            for (let iy = 0; iy < fnd.n_trans; iy++) {
+              if (!includeFullPolylines && (ix > 0 || iy > 0)) continue;
+              const vF = (iy - (fnd.n_trans - 1) / 2) * fnd.pitch_trans_m;
+              for (let b = 0; b < nBarsPerPile; b++) {
+                const ang = (2 * PI * b) / nBarsPerPile;
+                const cA = Math.cos(ang), sA = Math.sin(ang);
+                const isLowerCut = fndBand && (b % 2 === 1);
+                const zBarToe = isLowerCut
+                  ? Math.max(fnd.toe_rl_m + 0.45, fnd.cap_bot_rl_m - fnd.pile_len_m * clamp(fndCut + 0.25, 0.52, 0.85))
+                  : (fnd.toe_rl_m + 0.15);
+                const rHookEnd = rCage - hookIn;
+                pushChanLine(pileVertBars, xCenter, filletPolyline3D([
+                  [uN + rCage * cA, vF + rCage * sA, zBarToe],
+                  [uN + rCage * cA, vF + rCage * sA, zAnchTop],
+                  [uN + rHookEnd * cA, vF + rHookEnd * sA, zAnchTop],
+                ], R25));
+              }
+              const spPts = makeIS2502SpiralPoints(
+                () => [uN, vF],
+                Math.min(rCage + 0.012, fnd.Dp / 2 - 0.050),
+                fnd.toe_rl_m + 0.25,
+                fnd.cap_bot_rl_m + 0.10,
+                Math.max(0.45, fnd.pile_len_m / 18),
+                12
+              );
+              pushChanLine(pileSpirals, xCenter, spPts);
+            }
+          }
+        } else if (fnd.kind === "well") {
+          // IRC:78 Cl. 708 Well Foundation Steining Cage: Outer & Inner Vertical Bond Bars (Shape C) + Circular Hoop Rings!
+          const rOutC = Math.max(0.8, fnd.D_outer_m / 2 - 0.075);
+          const rInC = Math.max(0.5, Math.min(rOutC - 0.16, (fnd.D_inner_m || (fnd.D_outer_m - 1.4)) / 2 + 0.075));
+          const stepV = fnd.n_wells > 1 ? fnd.D_outer_m + 1.0 : 0;
+          const zWellToe = fnd.toe_rl_m + 0.18;
+          const zWellTop = Math.min(zTop - 0.06, fnd.cap_bot_rl_m + Math.min(0.85, fnd.cap_h_m - 0.16));
+          const hkSteining = Math.min(0.28, (rOutC - rInC) * 0.72);
+          for (let w = 0; w < fnd.n_wells; w++) {
+            if (!includeFullPolylines && w > 0) continue;
+            const vW = (w - (fnd.n_wells - 1) / 2) * stepV;
+            const nWb = includeFullPolylines ? 16 : 6;
+            for (let b = 0; b < nWb; b++) {
+              const ang = (2 * PI * b) / nWb;
+              const cA = Math.cos(ang), sA = Math.sin(ang);
+              // Outer face vertical bond bar hooking inward into steining/cap
+              pushChanLine(pileVertBars, xCenter, filletPolyline3D([
+                [(rOutC - hkSteining) * cA, vW + (rOutC - hkSteining) * sA, zWellToe],
+                [rOutC * cA, vW + rOutC * sA, zWellToe],
+                [rOutC * cA, vW + rOutC * sA, zWellTop],
+                [(rOutC - hkSteining) * cA, vW + (rOutC - hkSteining) * sA, zWellTop],
+              ], is2502MandrelRadiusM(20)));
+              // Inner face vertical bond bar hooking outward into steining/cap
+              if (b % 2 === 0) {
+                pushChanLine(pileVertBars, xCenter, filletPolyline3D([
+                  [(rInC + hkSteining) * cA, vW + (rInC + hkSteining) * sA, zWellToe + 0.04],
+                  [rInC * cA, vW + rInC * sA, zWellToe + 0.04],
+                  [rInC * cA, vW + rInC * sA, zWellTop - 0.04],
+                  [(rInC + hkSteining) * cA, vW + (rInC + hkSteining) * sA, zWellTop - 0.04],
+                ], is2502MandrelRadiusM(16)));
+              }
+            }
+            pushChanLine(pileSpirals, xCenter, makeIS2502SpiralPoints(
+              () => [0, vW],
+              rOutC + 0.012,
+              zWellToe + 0.20,
+              fnd.cap_bot_rl_m - 0.12,
+              Math.max(0.65, fnd.well_len_m / 16),
+              12
+            ));
+          }
+        }
+      }
+
+      geo.piers.forEach((pr, pIdx) => {
+        if (!includeFullPolylines && pIdx > 0) return;
+        const xp = pr.chainage_m;
+        const rbCap = rbMap.pier_cap && rbMap.pier_cap.chosen;
+        const rbStem = rbMap.pier_stem && rbMap.pier_stem.chosen;
+        const isPylon = pr.pier_type === "pylon";
+        // Match exact concrete bounds of Pier Cap vs Pylon Lower Cross-Beam (`L3090-3091` & `L3073`)!
+        const hLsConcrete = isPylon
+          ? (Math.abs(pr.col_y_m[0]) * geo.sec_skew + pr.pylon_bt_m * 0.35)
+          : ((pr.cap_l_skew_m || pr.cap_l_trans_m * geo.sec_skew) / 2);
+        const hWConcrete = isPylon
+          ? (pr.pylon_bl_m * 0.46)
+          : Math.max(pr.cap_w_long_m / 2, geo.bearings.pier_twin_offset_m * cosSkew + geo.bearings.ped_l_m * 0.65 + 0.25);
+        const hLSkew = Math.max(0.40, hLsConcrete - 0.065);
+        const hWNorm = Math.max(0.25, hWConcrete - 0.065);
+        const R25 = is2502MandrelRadiusM(rbCap ? rbCap.diaMm : 25);
+
+        // 1. Pier Cap / Pylon Cross-Beam Top & Bottom Bars + Closed 135° Stirrups
+        let vSh = hLsConcrete, zEndBot = pr.z_cap_bot_m;
+        if (pr.pier_type === "hammer") {
+          vSh = pr.col_dia_m * 0.85;
+          zEndBot = pr.z_cap_top_m - pr.cap_h_m * 0.42;
+        } else if (!isPylon) {
+          const vOuterCol = pr.col_y_m.length > 1
+            ? Math.abs(pr.col_y_m[pr.col_y_m.length - 1]) * geo.sec_skew + pr.col_dia_m * 0.45
+            : pr.col_dia_m * 0.6;
+          vSh = Math.min(hLsConcrete - 0.15, vOuterCol);
+          zEndBot = pr.z_cap_top_m - pr.cap_h_m * 0.55;
+        }
+        const capBotAt = v => {
+          const av = Math.abs(v);
+          if (av <= vSh || hLsConcrete - vSh < 1e-3) return pr.z_cap_bot_m;
+          return pr.z_cap_bot_m + (zEndBot - pr.z_cap_bot_m) * Math.min(1, (av - vSh) / (hLsConcrete - vSh));
+        };
+        const endDepth = pr.z_cap_top_m - capBotAt(hLsConcrete);
+        const capStudio = getTplStudioSpec("pier_cap");
+        const capMainL = capStudio ? capStudio.layers.find(l => l.role === "main") : null;
+        const capTieL = capStudio ? capStudio.layers.find(l => l.role === "tie") : null;
+        const capCurt = !isPylon && rbCap && rbCap.pattern === "alternate_curtailed" ? clamp(Number(rbCap.cutRatio || 0.24), 0.14, 0.42) : 0;
+        const nCapB = includeFullPolylines
+          ? Math.max(5, Math.min(14, (capMainL && capMainL.mode === "count" ? Number(capMainL.qty) : (rbCap && rbCap.count ? Math.round(rbCap.count / 2) : 6))))
+          : 2;
+        for (let b = 0; b < nCapB; b++) {
+          const uB = -hWNorm + (2 * hWNorm * b) / Math.max(1, nCapB - 1);
+          const isTier2 = capCurt > 0 && b % 2 === 1;
+          if (isTier2) {
+            // Tier-2 curtailed top cantilever bar terminates STRAIGHT (IS:2502 Shape A) inside concrete (+Ld beyond bearing)
+            const vTopEnd = Math.max(vSh + 0.35, hLSkew * (1 - capCurt * 0.55));
+            pushChanLine(pierCapBars, xp, [
+              [uB, -vTopEnd, pr.z_cap_top_m - 0.088],
+              [uB, +vTopEnd, pr.z_cap_top_m - 0.088],
+            ]);
+          } else {
+            const locDepth = pr.z_cap_top_m - capBotAt(hLSkew);
+            const legC = Math.max(0.15, Math.min(0.65, locDepth - 0.15));
+            pushChanLine(pierCapBars, xp, filletPolyline3D([
+              [uB, -hLSkew, pr.z_cap_top_m - 0.065 - legC],
+              [uB, -hLSkew, pr.z_cap_top_m - 0.065],
+              [uB, +hLSkew, pr.z_cap_top_m - 0.065],
+              [uB, +hLSkew, pr.z_cap_top_m - 0.065 - legC],
+            ], R25));
+          }
+          const vBe = hLSkew * 0.94;
+          const zbB = v => capBotAt(v) + 0.065;
+          const legUp = Math.max(0.12, Math.min((endDepth - 0.14) * 0.7, (pr.z_cap_top_m - capBotAt(vBe)) - 0.20));
+          const botPts = (vSh < vBe - 0.05)
+            ? [[uB, -vBe, zbB(-vBe) + legUp], [uB, -vBe, zbB(-vBe)], [uB, -vSh, zbB(-vSh)], [uB, +vSh, zbB(+vSh)], [uB, +vBe, zbB(+vBe)], [uB, +vBe, zbB(+vBe) + legUp]]
+            : [[uB, -vBe, zbB(-vBe) + legUp], [uB, -vBe, zbB(-vBe)], [uB, +vBe, zbB(+vBe)], [uB, +vBe, zbB(+vBe) + legUp]];
+          pushChanLine(pierCapBars, xp, filletPolyline3D(botPts, R25));
+        }
+        const capStPitchM = (capTieL && capTieL.mode === "spacing" && Number(capTieL.qty) >= 75)
+          ? Math.max(0.24, (Number(capTieL.qty) / 1000) * 2.6)
+          : 0.55;
+        const nCapSt = includeFullPolylines ? Math.max(8, Math.min(28, Math.round((2 * hLSkew) / capStPitchM))) : 2;
+        for (let s = 0; s <= nCapSt; s++) {
+          const vS = -hLSkew * 0.90 + ((2 * hLSkew * 0.90) * s) / Math.max(1, nCapSt);
+          const zTopC = pr.z_cap_top_m - 0.055;
+          const zBotC = capBotAt(vS) + 0.060;
+          if (zTopC > zBotC + 0.12) {
+            pushChanLine(pierCapStirrups, xp, makePlanarClosedStirrup135(
+              -hWNorm, +hWNorm, zBotC, zTopC, 12,
+              (uP, zP, wOff) => [uP, vS + wOff, zP]
+            ));
+          }
+        }
+
+        // Upper Portal Cross-Strut Rebar for Tall H-Frame Pylons (`cs`, `extra`, `susp` — matching `L3095-3104`!)
+        if (isPylon) {
+          const hAbove = pr.pylon_top_rl_m - pr.frl_m;
+          const strutSpecs = [];
+          if (hAbove > 14.0) {
+            const zTopStrut = pr.pylon_top_rl_m - Math.max(2.2, hAbove * 0.08);
+            const hStrut = clamp(pr.pylon_bl_m * 0.45, 1.6, 3.2);
+            strutSpecs.push({ uHalf: pr.pylon_bl_m * 0.38 - 0.065, z0: zTopStrut - hStrut + 0.065, z1: zTopStrut - 0.065 });
+            if (hAbove > 32.0) {
+              const zMidStrut = pr.frl_m + Math.max(8.5, hAbove * 0.52);
+              strutSpecs.push({ uHalf: pr.pylon_bl_m * 0.35 - 0.065, z0: zMidStrut - hStrut * 0.85 + 0.065, z1: zMidStrut - 0.065 });
+            }
+          }
+          strutSpecs.forEach(st => {
+            if (st.uHalf <= 0.12 || st.z1 <= st.z0 + 0.2) return;
+            const hkStr = Math.min(0.35, (st.z1 - st.z0) * 0.65);
+            [-st.uHalf, +st.uHalf].forEach(uSt => {
+              pushChanLine(pierCapBars, xp, filletPolyline3D([[uSt, -hLSkew, st.z0 + hkStr], [uSt, -hLSkew, st.z0], [uSt, +hLSkew, st.z0], [uSt, +hLSkew, st.z0 + hkStr]], R25));
+              pushChanLine(pierCapBars, xp, filletPolyline3D([[uSt, -hLSkew, st.z1 - hkStr], [uSt, -hLSkew, st.z1], [uSt, +hLSkew, st.z1], [uSt, +hLSkew, st.z1 - hkStr]], R25));
+            });
+            const nStLoops = includeFullPolylines ? 8 : 2;
+            for (let ks = 1; ks < nStLoops; ks++) {
+              const vSt = -hLSkew * 0.78 + ((2 * hLSkew * 0.78) * ks) / nStLoops;
+              pushChanLine(pierCapStirrups, xp, makePlanarClosedStirrup135(
+                -st.uHalf, +st.uHalf, st.z0, st.z1, 12,
+                (uP, zP, wOff) => [uP, vSt + wOff, zP]
+              ));
+            }
+          });
+        }
+
+        // 2. Pier Shaft / Column / Pylon Vertical Bars:
+        //    - Bottom starter L-feet strictly clamped inside foundation cap cover!
+        //    - Top cap anchorage 90° L-hooks strictly bent INWARD into confined core (0.0 mm protruding out of pier cap!)
+        const zFootBotMat = pr.foundation.cap_bot_rl_m + 0.11;
+        const maxUFoot = pr.foundation.cap_w_long_m / 2 - 0.090;
+        const maxVFoot = pr.foundation.cap_l_trans_m / 2 - 0.090;
+        const stemCutActive = rbStem && rbStem.pattern === "staggered_height_cutoff";
+        const stemCutFrac = stemCutActive ? clamp(Number(rbStem.cutRatio || 0.32) + 0.34, 0.52, 0.86) : 1.0;
+
+        if (isPylon) {
+          const bl = pr.pylon_bl_m / 2 - 0.08, bt = pr.pylon_bt_m / 2 - 0.08;
+          const zTopPyl = pr.pylon_top_rl_m - 0.15;
+          const Rpyl = is2502MandrelRadiusM(rbStem ? rbStem.diaMm : 32);
+          pr.col_y_m.forEach(yc => {
+            const vLeg = yc * geo.sec_skew;
+            [[-bl, -bt], [+bl, -bt], [+bl, +bt], [-bl, +bt], [0, -bt], [0, +bt]].forEach(([du, dv], bi) => {
+              const sU = du > 0 ? 1 : (du < 0 ? -1 : 0);
+              const sV = dv >= 0 ? 1 : -1;
+              const uFoot = sU !== 0 ? clamp(du + sU * 0.50, -maxUFoot, +maxUFoot) : du;
+              const vFoot = sU === 0 ? clamp(vLeg + dv + sV * 0.45, -maxVFoot, +maxVFoot) : (vLeg + dv);
+              const uTopHook = sU !== 0 ? (du - sU * Math.min(0.35, bl * 1.4)) : du;
+              const vTopHook = sU === 0 ? (vLeg + dv - sV * Math.min(0.35, bt * 1.4)) : (vLeg + dv);
+              const isMidCut = stemCutActive && bi >= 4;
+              const zEndP = isMidCut ? (zFootBotMat + (zTopPyl - zFootBotMat) * stemCutFrac) : zTopPyl;
+              pushChanLine(pierVertBars, xp, filletPolyline3D(
+                isMidCut
+                  ? [[uFoot, vFoot, zFootBotMat], [du, vLeg + dv, zFootBotMat], [du, vLeg + dv, zEndP]]
+                  : [[uFoot, vFoot, zFootBotMat], [du, vLeg + dv, zFootBotMat], [du, vLeg + dv, zTopPyl], [uTopHook, vTopHook, zTopPyl]],
+                Rpyl
+              ));
+            });
+            const nRings = includeFullPolylines ? 18 : 3;
+            for (let kr = 0; kr <= nRings; kr++) {
+              const zr = pr.foundation.cap_top_rl_m + 0.3 + ((zTopPyl - pr.foundation.cap_top_rl_m - 0.6) * kr) / nRings;
+              pushChanLine(pierSpirals, xp, makePlanarClosedStirrup135(
+                -bl, +bl, vLeg - bt, vLeg + bt, 16,
+                (uP, vP, wOff) => [uP, vP, zr + wOff]
+              ));
+            }
+          });
+        } else if (pr.pier_type === "wall" || pr.pier_type === "hammer") {
+          const hwU = Math.max(0.18, pr.col_dia_m / 2 - 0.075);
+          const wSkewLen = pr.wall_len_skew_m || pr.wall_len_trans_m * geo.sec_skew;
+          // Exact rectangular core length matching `L3156` (`wall`) & `L3161` (`hammer` +/- 1.35 m) + semicircular cutwaters!
+          const hwRectV = pr.pier_type === "hammer" ? 1.32 : Math.max(0.75, wSkewLen / 2 - pr.col_dia_m / 2 - 0.02);
+          const nWallBars = includeFullPolylines ? 10 : 3;
+          const zTopFull = pr.z_cap_top_m - 0.10;
+          const Rwall = is2502MandrelRadiusM(rbStem ? rbStem.diaMm : 25);
+          const lTopInW = Math.min(0.32, hwU * 1.45);
+          for (let k = 0; k < nWallBars; k++) {
+            const vPos = -hwRectV + (2 * hwRectV * k) / Math.max(1, nWallBars - 1);
+            const isMidCut = stemCutActive && (k % 2 === 1);
+            const zTopBar = isMidCut ? (zFootBotMat + (zTopFull - zFootBotMat) * stemCutFrac) : zTopFull;
+            [-1, +1].forEach(sgnU => {
+              const uFoot = clamp(sgnU * (hwU + 0.44), -maxUFoot, +maxUFoot);
+              pushChanLine(pierVertBars, xp, filletPolyline3D(
+                isMidCut
+                  ? [[uFoot, vPos, zFootBotMat], [sgnU * hwU, vPos, zFootBotMat], [sgnU * hwU, vPos, zTopBar]]
+                  : [[uFoot, vPos, zFootBotMat], [sgnU * hwU, vPos, zFootBotMat], [sgnU * hwU, vPos, zTopFull], [sgnU * (hwU - lTopInW), vPos, zTopFull]],
+                Rwall
+              ));
+            });
+          }
+          // Semicircular cutwater nose vertical bars inside rounded pier ends (`L3158-3163`)!
+          if (includeFullPolylines) {
+            const vNoseC = pr.pier_type === "hammer" ? 1.35 : Math.max(0.8, wSkewLen / 2 - pr.col_dia_m / 2);
+            [-1, +1].forEach(sEnd => {
+              [-0.32 * PI, 0, +0.32 * PI].forEach(aOff => {
+                const ang = (sEnd > 0 ? PI * 0.5 : -PI * 0.5) + aOff;
+                const uB0 = hwU * Math.cos(ang), vB0 = sEnd * vNoseC + hwU * Math.sin(ang);
+                const uFt = clamp((hwU + 0.36) * Math.cos(ang), -maxUFoot, +maxUFoot);
+                const vFt = clamp(sEnd * vNoseC + (hwU + 0.36) * Math.sin(ang), -maxVFoot, +maxVFoot);
+                const uTp = (hwU - lTopInW) * Math.cos(ang), vTp = sEnd * vNoseC + (hwU - lTopInW) * Math.sin(ang);
+                pushChanLine(pierVertBars, xp, filletPolyline3D([
+                  [uFt, vFt, zFootBotMat], [uB0, vB0, zFootBotMat], [uB0, vB0, zTopFull], [uTp, vTp, zTopFull],
+                ], Rwall));
+              });
+            });
+          }
+          const nTies = includeFullPolylines ? Math.max(8, Math.min(18, Math.round(pr.shaft_h_m / 0.35))) : 2;
+          const vNoseTie = pr.pier_type === "hammer" ? 1.35 : Math.max(0.8, wSkewLen / 2 - pr.col_dia_m / 2);
+          for (let kt = 0; kt <= nTies; kt++) {
+            const zt = pr.foundation.cap_top_rl_m + 0.2 + ((pr.z_cap_bot_m - pr.foundation.cap_top_rl_m - 0.35) * kt) / Math.max(1, nTies);
+            // Closed 135° seismic rectangular tie around central wall core
+            pushChanLine(pierSpirals, xp, makePlanarClosedStirrup135(
+              -hwU, +hwU, -hwRectV, +hwRectV, 12,
+              (uP, vP, wOff) => [uP, vP, zt + wOff]
+            ));
+            // Semicircular cutwater nose U-hoops tangentially anchored into wall core!
+            if (includeFullPolylines && kt % 2 === 0) {
+              [-1, +1].forEach(sEnd => {
+                const symPts = [[+hwU, sEnd * (vNoseTie - 0.22), zt]];
+                for (let ks = 0; ks <= 8; ks++) {
+                  const a = sEnd * ((PI * ks) / 8);
+                  symPts.push([hwU * Math.cos(a), sEnd * vNoseTie + hwU * Math.sin(a), zt]);
+                }
+                symPts.push([-hwU, sEnd * (vNoseTie - 0.22), zt]);
+                pushChanLine(pierSpirals, xp, symPts);
+              });
+            }
+          }
+        } else {
+          // Circular Multi-Column / Single-Column Pier
+          const nxP = nxSched && nxSched.pier_shaft;
+          const nColBars = includeFullPolylines
+            ? Math.min(20, Math.max(10, Number((rbStem && rbStem.count) || (nxP && nxP.main_count) || 12)))
+            : 4;
+          const diaCol = Number((rbStem && rbStem.diaMm) || (nxP && nxP.main_dia_mm) || 25);
+          const rC = Math.max(0.25, pr.col_dia_m / 2 - 0.070);
+          const zTopFull = pr.z_cap_top_m - 0.10;
+          const lFootRaw = Math.max(0.38, is2502Hook90TailM(diaCol));
+          const lTopInC = Math.min(0.32, rC * 1.35);
+          pr.col_y_m.forEach((yc, cIdx) => {
+            if (!includeFullPolylines && cIdx > 0) return;
+            const vCol = yc * geo.sec_skew;
+            for (let b = 0; b < nColBars; b++) {
+              const ang = (2 * PI * b) / nColBars;
+              const cA = Math.cos(ang), sA = Math.sin(ang);
+              const uFoot = clamp((rC + lFootRaw) * cA, -maxUFoot, +maxUFoot);
+              const vFoot = clamp(vCol + (rC + lFootRaw) * sA, -maxVFoot, +maxVFoot);
+              const rTopEnd = rC - lTopInC;
+              const isMidCut = stemCutActive && (b % 2 === 1);
+              const zEndCol = isMidCut ? (zFootBotMat + (zTopFull - zFootBotMat) * stemCutFrac) : zTopFull;
+              pushChanLine(pierVertBars, xp, filletPolyline3D(
+                isMidCut
+                  ? [[uFoot, vFoot, zFootBotMat], [rC * cA, vCol + rC * sA, zFootBotMat], [rC * cA, vCol + rC * sA, zEndCol]]
+                  : [[uFoot, vFoot, zFootBotMat], [rC * cA, vCol + rC * sA, zFootBotMat], [rC * cA, vCol + rC * sA, zTopFull], [rTopEnd * cA, vCol + rTopEnd * sA, zTopFull]],
+                is2502MandrelRadiusM(diaCol)
+              ));
+            }
+            const spPts = makeIS2502SpiralPoints(
+              () => [0, vCol],
+              Math.min(rC + 0.014, pr.col_dia_m / 2 - 0.048),
+              pr.foundation.cap_top_rl_m + 0.12,
+              pr.z_cap_bot_m - 0.08,
+              Math.max(0.22, pr.shaft_h_m / 18),
+              16
+            );
+            pushChanLine(pierSpirals, xp, spPts);
+          });
+        }
+
+        addFoundationRebar(xp, pr.foundation);
+      });
+
+      // 3. Abutments (Wall / Counterfort / Spill-Through) + Dirt-Wall U-Bars + Approach Corbel Bracket + U-Return-Wall Cages!
+      const rbAb = rbMap.abutment && rbMap.abutment.chosen;
+      const abCutActive = rbAb && rbAb.pattern === "staggered_height_cutoff";
+      const abCutFrac = abCutActive ? clamp(1 - Number(rbAb.cutRatio || 0.36) + 0.16, 0.50, 0.85) : 1.0;
+      const diaAb = rbAb ? Number(rbAb.diaMm || 25) : 25;
+      const spAbMm = rbAb && rbAb.spacingMm ? Number(rbAb.spacingMm) : 150;
+      geo.abutments.forEach((abSpec, aIdx) => {
+        if (!includeFullPolylines && aIdx > 0) return;
+        const xa = abSpec.chainage_m;
+        const sgn = abSpec.backfill_sgn; // -1 for A1, +1 for A2
+        const hWAb = (abSpec.seat_width_trans_m || W) / 2;
+        const hWDeck = W / 2;
+        const maxRoadFoot = (abSpec.foundation.cap_w_long_m / 2 - 0.090) * geo.sec_skew;
+        const hW = Math.min(hWAb - 0.08, (abSpec.foundation.cap_l_trans_m / 2 - 0.090) * cosSkew);
+        const stemHalfRoad = (abSpec.stem_thk_m / 2 - 0.065) * geo.sec_skew;
+        const zBotMat = abSpec.foundation.cap_bot_rl_m + 0.12;
+        const zFndTop = abSpec.foundation.cap_top_rl_m;
+        const R25 = is2502MandrelRadiusM(diaAb);
+        const zAbTopFull = abSpec.z_cap_top_m - 0.08;
+        // Exact tapered back-corbel soffit (`L3193` zCapMid) so Dirt-Wall legs NEVER poke below concrete!
+        const zCapMid = abSpec.z_cap_bot_m + abSpec.cap_h_m * 0.48;
+
+        if (abSpec.abutment_type === "spill") {
+          // Spill-Through Abutment (`L3223-3228`): Discrete Column Vertical Cages + 135° Ties + Seat Capping Beam Cage!
+          const nSpCols = Math.max(2, Math.round((2 * hWAb * geo.sec_skew) / 3.4));
+          const uCol = Math.max(0.16, abSpec.stem_thk_m / 2 - 0.065);
+          const vColHalf = 0.42 - 0.060;
+          const maxUSpill = abSpec.foundation.cap_w_long_m / 2 - 0.090;
+          const maxVSpill = abSpec.foundation.cap_l_trans_m / 2 - 0.090;
+          for (let c = 0; c < nSpCols; c++) {
+            const yc = -hWAb + 0.9 + ((2 * hWAb - 1.8) * c) / Math.max(1, nSpCols - 1);
+            const vCenter = yc * geo.sec_skew;
+            [[-uCol, -vColHalf], [+uCol, -vColHalf], [+uCol, +vColHalf], [-uCol, +vColHalf], [0, -vColHalf], [0, +vColHalf]].forEach(([du, dv]) => {
+              const sU = du > 0 ? 1 : (du < 0 ? -1 : 0);
+              const sV = dv >= 0 ? 1 : -1;
+              const uFt = sU !== 0 ? clamp(du + sU * 0.42, -maxUSpill, +maxUSpill) : du;
+              const vFt = sU === 0 ? clamp(vCenter + dv + sV * 0.36, -maxVSpill, +maxVSpill) : (vCenter + dv);
+              const uTp = sU !== 0 ? (du - sU * Math.min(0.24, uCol * 1.4)) : du;
+              const vTp = sU === 0 ? (vCenter + dv - sV * Math.min(0.24, vColHalf * 1.4)) : (vCenter + dv);
+              pushChanLine(abutVertBars, xa, filletPolyline3D([
+                [uFt, vFt, zBotMat], [du, vCenter + dv, zBotMat], [du, vCenter + dv, zAbTopFull], [uTp, vTp, zAbTopFull],
+              ], R25));
+            });
+            const nSpTies = includeFullPolylines ? Math.max(5, Math.round((abSpec.z_cap_bot_m - zFndTop) / 0.38)) : 2;
+            for (let kt = 0; kt <= nSpTies; kt++) {
+              const zt = zFndTop + 0.18 + ((abSpec.z_cap_bot_m - zFndTop - 0.32) * kt) / Math.max(1, nSpTies);
+              pushChanLine(abutHorizBars, xa, makePlanarClosedStirrup135(
+                -uCol, +uCol, vCenter - vColHalf, vCenter + vColHalf, 12,
+                (uP, vP, wOff) => [uP, vP, zt + wOff]
+              ));
+            }
+          }
+          // Seat Capping Beam Top & Bottom Longitudinal Bars + Closed 135° Stirrups!
+          [-stemHalfRoad * 0.85, 0, +stemHalfRoad * 0.85].forEach(dxC => {
+            abutHorizBars.push({ applySkew: true, pts: filletPolyline3D([[xa + dxC, -hW, abSpec.z_cap_bot_m + 0.36], [xa + dxC, -hW, abSpec.z_cap_bot_m + 0.065], [xa + dxC, +hW, abSpec.z_cap_bot_m + 0.065], [xa + dxC, +hW, abSpec.z_cap_bot_m + 0.36]], R25) });
+            abutHorizBars.push({ applySkew: true, pts: filletPolyline3D([[xa + dxC, -hW, zAbTopFull - 0.32], [xa + dxC, -hW, zAbTopFull], [xa + dxC, +hW, zAbTopFull], [xa + dxC, +hW, zAbTopFull - 0.32]], R25) });
+          });
+          const nCapStAb = includeFullPolylines ? 12 : 2;
+          for (let ks = 0; ks <= nCapStAb; ks++) {
+            const ys = -hW * 0.92 + ((2 * hW * 0.92) * ks) / Math.max(1, nCapStAb);
+            abutHorizBars.push({
+              applySkew: true,
+              pts: makePlanarClosedStirrup135(xa - stemHalfRoad, xa + stemHalfRoad, abSpec.z_cap_bot_m + 0.06, zAbTopFull, 12, (xP, zP, wOff) => [xP, ys + wOff, zP]),
+            });
+          }
+        } else {
+          // Cantilever Wall & Counterfort Abutment Stem Vertical & Horizontal Cages!
+          const nStemV = includeFullPolylines ? Math.max(8, Math.min(22, Math.round((W * 1000) / Math.max(420, spAbMm * 3.8)))) : 2;
+          const xEarthFoot = xa + sgn * Math.min(stemHalfRoad + 0.65 * geo.sec_skew, maxRoadFoot);
+          const xFrontFoot = xa - sgn * Math.min(stemHalfRoad + 0.50 * geo.sec_skew, maxRoadFoot);
+          const xEarthTopHook = xa + sgn * stemHalfRoad - sgn * Math.min(0.32 * geo.sec_skew, stemHalfRoad * 1.5);
+          const xFrontTopHook = xa - sgn * stemHalfRoad + sgn * Math.min(0.28 * geo.sec_skew, stemHalfRoad * 1.5);
+
+          for (let k = 0; k < nStemV; k++) {
+            const yk = -hW + (2 * hW * k) / Math.max(1, nStemV - 1);
+            const isEarthCut = abCutActive && (k % 2 === 1);
+            const zEarthTop = isEarthCut ? (zBotMat + (zAbTopFull - zBotMat) * abCutFrac) : zAbTopFull;
+            // Earth-face main tension vertical bar (AB-T2 cuts off 50% straight above mid-height; full bars hook INWARD into cap!)
+            abutVertBars.push({
+              applySkew: true,
+              pts: filletPolyline3D(
+                isEarthCut
+                  ? [[xEarthFoot, yk, zBotMat], [xa + sgn * stemHalfRoad, yk, zBotMat], [xa + sgn * stemHalfRoad, yk, zEarthTop]]
+                  : [[xEarthFoot, yk, zBotMat], [xa + sgn * stemHalfRoad, yk, zBotMat], [xa + sgn * stemHalfRoad, yk, zAbTopFull], [xEarthTopHook, yk, zAbTopFull]],
+                R25
+              ),
+            });
+            // Front-face vertical bar (90° into toe mat + inward 90° top hook into cap)
+            abutVertBars.push({
+              applySkew: true,
+              pts: filletPolyline3D([
+                [xFrontFoot, yk, zBotMat],
+                [xa - sgn * stemHalfRoad, yk, zBotMat],
+                [xa - sgn * stemHalfRoad, yk, abSpec.z_cap_top_m - 0.12],
+                [xFrontTopHook, yk, abSpec.z_cap_top_m - 0.12],
+              ], is2502MandrelRadiusM(20)),
+            });
+          }
+
+          // Horizontal Stem Binder U-Bars on both faces
+          const nStemH = includeFullPolylines ? Math.max(5, Math.min(12, Math.round(abSpec.stem_h_m / 0.45))) : 2;
+          const stemHookIn = Math.min(0.22 * geo.sec_skew, stemHalfRoad * 1.4);
+          for (let h = 0; h <= nStemH; h++) {
+            const zh = zFndTop + 0.22 + ((abSpec.z_cap_top_m - zFndTop - 0.36) * h) / Math.max(1, nStemH);
+            [-1, +1].forEach(fSgn => {
+              const xf = xa + fSgn * stemHalfRoad;
+              abutHorizBars.push({
+                applySkew: true,
+                pts: filletPolyline3D([
+                  [xf - fSgn * stemHookIn, -hW, zh], [xf, -hW, zh],
+                  [xf, +hW, zh], [xf - fSgn * stemHookIn, +hW, zh],
+                ], is2502MandrelRadiusM(12)),
+              });
+            });
+          }
+
+          // Counterfort Inclined Tension Bars & Horizontal Stirrup Ties (`L3231-3245`)!
+          if (abSpec.abutment_type === "counterfort") {
+            const xStemBackConc = xa + sgn * (abSpec.stem_thk_m / 2) * geo.sec_skew;
+            const xHeelConc = xa + sgn * (abSpec.foundation.cap_w_long_m / 2 - 0.25) * geo.sec_skew;
+            if (Math.abs(xHeelConc - xStemBackConc) > 0.45) {
+              const nCf = Math.max(3, Math.round(W / 2.8));
+              for (let c = 0; c < nCf; c++) {
+                if (!includeFullPolylines && c > 0) continue;
+                const yc = -hWDeck + 0.6 + ((W - 1.2) * c) / Math.max(1, nCf - 1);
+                [-0.12, +0.12].forEach(dyCf => {
+                  abutVertBars.push({
+                    applySkew: true,
+                    pts: filletPolyline3D([
+                      [xHeelConc - sgn * 0.45, yc + dyCf, zBotMat + 0.04],
+                      [xHeelConc - sgn * 0.08, yc + dyCf, zFndTop + 0.28],
+                      [xStemBackConc - sgn * 0.06, yc + dyCf, abSpec.z_cap_bot_m - 0.08],
+                      [xa, yc + dyCf, abSpec.z_cap_bot_m - 0.08],
+                    ], R25),
+                  });
+                });
+              }
+            }
+          }
+        }
+
+        // Dirt-Wall Symmetric Anchored Inverted U-Bars (`Shape C` above `zCapMid`!) + Approach Corbel Bracket Loops!
+        const xDwBackConc = xa + sgn * abSpec.cap_back_proj_m * geo.sec_skew;
+        const xDwFrontConc = xDwBackConc - sgn * abSpec.dirt_wall_thk_m * geo.sec_skew;
+        const xDwB = xDwBackConc - sgn * 0.055 * geo.sec_skew;
+        const xDwF = xDwFrontConc + sgn * 0.055 * geo.sec_skew;
+        const zDwAnc = zCapMid + 0.075;
+        const nDwV = includeFullPolylines ? Math.max(5, Math.min(12, Math.round(W / 0.85))) : 2;
+        for (let kd = 0; kd < nDwV; kd++) {
+          const yd = -hW + (2 * hW * kd) / Math.max(1, nDwV - 1);
+          // Symmetric Dirt-Wall U-Bar: BOTH legs anchor forward (-sgn) into the thick seat cap above zCapMid (zero bottom protrusion!)
+          abutVertBars.push({
+            applySkew: true,
+            pts: filletPolyline3D([
+              [xDwF - sgn * 0.28 * geo.sec_skew, yd, zDwAnc + 0.02],
+              [xDwF, yd, zDwAnc + 0.02],
+              [xDwF, yd, abSpec.frl_m - 0.055],
+              [xDwB, yd, abSpec.frl_m - 0.055],
+              [xDwB, yd, zDwAnc],
+              [xDwB - sgn * 0.32 * geo.sec_skew, yd, zDwAnc],
+            ], is2502MandrelRadiusM(16)),
+          });
+          // Approach-Slab Corbel Bracket Closed Loop Bar (`L3209-3215`, `SH05 View 2`!)
+          if (Math.abs(yd) <= hWDeck - 0.08) {
+            const xBrkTip = xDwBackConc + sgn * (0.32 - 0.05) * geo.sec_skew;
+            const zBrkTop = abSpec.frl_m - abSpec.approach_slab_thk_m - 0.045;
+            abutVertBars.push({
+              applySkew: true,
+              pts: filletPolyline3D([
+                [xDwF + sgn * 0.02, yd, zBrkTop],
+                [xBrkTip, yd, zBrkTop],
+                [xBrkTip, yd, abSpec.frl_m - 0.42 + 0.055],
+                [xDwBackConc - sgn * 0.04, yd, abSpec.frl_m - 0.72 + 0.065],
+                [xDwF + sgn * 0.02, yd, abSpec.frl_m - 0.72 + 0.065],
+              ], is2502MandrelRadiusM(16)),
+            });
+          }
+        }
+        // Horizontal longitudinal bars on both faces of Dirt-Wall
+        [0.28, 0.62, 0.88].forEach(fDw => {
+          const zDwH = abSpec.z_cap_top_m + fDw * Math.max(0.4, abSpec.frl_m - abSpec.z_cap_top_m - 0.08);
+          [xDwF + sgn * 0.015, xDwB - sgn * 0.015].forEach(xFace => {
+            abutHorizBars.push({ applySkew: true, pts: [[xFace, -hW, zDwH], [xFace, +hW, zDwH]] });
+          });
+        });
+
+        // Cantilever U-Return-Wall Double-Face Vertical Hairpins + Interlocking 90° Corner Horizontal L-Bars (`L3248-3260`, `SH05 View 5`)!
+        const rwThk = abSpec.return_wall_thk_m;
+        const rwCov = 0.050;
+        const zRwTopBar = abSpec.frl_m + geo.deck.crash_barrier_h_m * 0.85 - 0.065;
+        const zRwBotInner = Math.max(zFndTop, abSpec.gl_m - 1.1);
+        const zRwBotOuter = Math.max(zRwBotInner, abSpec.gl_m - 0.7);
+        [-1, +1].forEach(side => {
+          const yOutBar = side * (hWDeck - rwCov);
+          const yInBar = side * (hWDeck - rwThk + rwCov);
+          const nRw = includeFullPolylines ? Math.max(5, Math.min(10, Math.round(abSpec.return_wall_len_m / 0.65))) : 2;
+          for (let r = 1; r <= nRw; r++) {
+            const fracR = ((abSpec.return_wall_len_m - 0.16) * r) / (nRw * Math.max(0.5, abSpec.return_wall_len_m));
+            const xRw = xDwBackConc + sgn * abSpec.return_wall_len_m * fracR;
+            const zRwBotHere = zRwBotInner + fracR * (zRwBotOuter - zRwBotInner) + 0.075;
+            // Double-face vertical U-hairpin strictly inside Return-Wall concrete thickness [yInBar .. yOutBar]!
+            abutHorizBars.push({
+              applySkew: true,
+              pts: filletPolyline3D([
+                [xRw - sgn * 0.22, yOutBar, zRwBotHere],
+                [xRw, yOutBar, zRwBotHere],
+                [xRw, yOutBar, zRwTopBar],
+                [xRw, yInBar, zRwTopBar],
+                [xRw, yInBar, zRwBotHere + 0.02],
+                [xRw - sgn * 0.22, yInBar, zRwBotHere + 0.02],
+              ], is2502MandrelRadiusM(16)),
+            });
+          }
+          // Horizontal Interlocking 90° Corner L-Bars tying both faces of Return Wall into Dirt-Wall (above zCapMid) or Abutment Stem (below zCapMid)!
+          const nRwH = includeFullPolylines ? 5 : 2;
+          const xRwTip = xDwBackConc + sgn * (abSpec.return_wall_len_m - 0.08);
+          for (let kh = 0; kh < nRwH; kh++) {
+            const zRh = (zRwBotOuter + 0.18) + ((zRwTopBar - zRwBotOuter - 0.26) * kh) / Math.max(1, nRwH - 1);
+            if (abSpec.abutment_type === "spill" && zRh < zCapMid + 0.06) continue;
+            const inUpperCapOrDw = zRh >= zCapMid + 0.06;
+            [yOutBar, yInBar].forEach((yFace, fi) => {
+              const yHookEnd = side * Math.max(0.2, Math.abs(yFace) - 0.65);
+              const xBend = inUpperCapOrDw
+                ? (fi === 0 ? (xDwBackConc - sgn * 0.065 * geo.sec_skew) : (xDwFrontConc + sgn * 0.065 * geo.sec_skew))
+                : (fi === 0 ? (xa + sgn * stemHalfRoad) : (xa + sgn * Math.max(0, stemHalfRoad - 0.16 * geo.sec_skew)));
+              abutHorizBars.push({
+                applySkew: true,
+                pts: filletPolyline3D([
+                  [xRwTip, yFace, zRh],
+                  [xBend, yFace, zRh],
+                  [xBend, yHookEnd, zRh],
+                ], is2502MandrelRadiusM(12)),
+              });
+            });
+          }
+        });
+
+        addFoundationRebar(xa, abSpec.foundation);
+      });
+
+      if (!syncedBySpray.has("pier_cap")) {
+        if (pierCapBars.length) {
+          registerBarGroup({ component: "pier_cap", description: "Pier Cap / Cross-Beam Top & Tapered Bottom Bars (IS:2502 90° U-Bars)", is2502_shape: "Shape-C / Shape-A", role: "main", dia_mm: 25, spacing_mm: 150, total_bars: geo.piers.length * 16, cover_mm: 50, hook_angle_deg: 90, segment_dims_mm: { B: Math.round(W * 1000) } }, pierCapBars);
+        }
+        if (pierCapStirrups.length) {
+          registerBarGroup({ component: "pier_cap", description: "Pier Cap / Cross-Beam Closed Shear Stirrups (135° Inward Seismic Hooks)", is2502_shape: "Shape-E (135° Seismic Stirrup)", role: "stirrup", dia_mm: 12, spacing_mm: 150, total_bars: geo.piers.length * 28, cover_mm: 50, hook_angle_deg: 135, segment_dims_mm: { Hook135: 120 } }, pierCapStirrups);
+        }
+      }
+      if (!syncedBySpray.has("pier_stem")) {
+        if (pierVertBars.length) {
+          registerBarGroup({ component: "pier_column", description: "Pier / Pylon Vertical Main Bars (90° Starter L-Bends & Inward Cap Hooks)", is2502_shape: "Shape-C (Inward Top Hook + Footing Starter)", role: "sub", dia_mm: 25, spacing_mm: null, total_bars: geo.piers.length * 24, cover_mm: 75, hook_angle_deg: 90, segment_dims_mm: { A: 420, B: Math.round(((geo.piers[0] && geo.piers[0].shaft_h_m) || 6) * 1000 + 1800), C: 320 } }, pierVertBars);
+        }
+        if (pierSpirals.length) {
+          registerBarGroup({ component: "pier_column", description: "Pier Helical Confinement Spiral / Closed Seismic Ties (135° Core Hooks)", is2502_shape: "Helix-135° / Shape-E", role: "stirrup", dia_mm: 16, spacing_mm: 150, total_bars: geo.piers.length * 2, cover_mm: 60, hook_angle_deg: 135, segment_dims_mm: { Pitch: 150, Hook135: 160 } }, pierSpirals);
+        }
+      }
+      if (!syncedBySpray.has("abutment")) {
+        if (abutVertBars.length) {
+          registerBarGroup({ component: "abutment_stem", description: "Abutment Stem Inward-Hooked L-Bars, Dirt-Wall U-Bars & Return-Wall Cages", is2502_shape: "Shape-B / Shape-C (Inward 90° Hooks)", role: "sub", dia_mm: 25, spacing_mm: 150, total_bars: Math.round((W * 1000) / 150) * 6, cover_mm: 75, hook_angle_deg: 90, segment_dims_mm: { A: 650, B: Math.round(((geo.abutments[0] && geo.abutments[0].stem_h_m) || 6) * 1000 + 1600), C: 280 } }, abutVertBars.concat(abutHorizBars));
+        }
+      }
+      if (!syncedBySpray.has("foundation")) {
+        if (fndMatBars.length) {
+          registerBarGroup({ component: "pile_cap_footing", description: "2-Way Top & Bottom Pile-Cap / Footing U-Bar Mats (90° Edge Legs)", is2502_shape: "Shape-C (U-Bar 90°)", role: "sub", dia_mm: 25, spacing_mm: 150, total_bars: (geo.piers.length + geo.abutments.length) * 48, cover_mm: 75, hook_angle_deg: 90, segment_dims_mm: { A: 500, B: Math.round(W * 1000), C: 500 } }, fndMatBars);
+        }
+        if (pileVertBars.length) {
+          registerBarGroup({ component: "pile_well", description: "Bored Pile / Well Straight Longitudinal Bars (Inward 90° Cap Anchorage)", is2502_shape: "Shape-B (Inward 90° Cap Hook)", role: "sub", dia_mm: 25, spacing_mm: null, total_bars: (geo.piers.length + geo.abutments.length) * 6 * 10, cover_mm: 75, hook_angle_deg: 90, segment_dims_mm: { A: 300 } }, pileVertBars);
+        }
+        if (pileSpirals.length) {
+          registerBarGroup({ component: "pile_well", description: "Bored Pile / Well Helical Confinement Spirals (135° Inward End Hooks)", is2502_shape: "Helix-135° (IS:2502)", role: "stirrup", dia_mm: 12, spacing_mm: 150, total_bars: (geo.piers.length + geo.abutments.length) * 6, cover_mm: 63, hook_angle_deg: 135, segment_dims_mm: { Hook135: 120 } }, pileSpirals);
+        }
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // 1:1 STUDIO-TO-MAIN-3D BRIDGE CUSTOM TEMPLATE INSTANCING (`customGroups3D`)
+    // Maps any AI-created / Default custom 3D bar groups (`polylines_norm_3d`)
+    // onto EVERY span, pier, pier cap, abutment, and foundation of the bridge!
+    // -----------------------------------------------------------------------
+    if (includeFullPolylines) {
+      const compKeysToProject = ["deck_slab", "rcc_girder", "box_culvert", "pier_cap", "pier_stem", "foundation", "abutment"];
+      compKeysToProject.forEach(ck => {
+        if (syncedBySpray.has(ck)) return;
+        const spec = getTplStudioSpec(ck);
+        if (!spec || !spec.custom3d || !spec.custom3d.length) return;
+        // Never double-project legacy customGroups3D when modern constant-gap sprayGroups exist!
+        if (spec.customSpray && spec.customSpray.length) return;
+        const stComp = String(spec.tpl.studioComp || (spec.st && spec.st.activeComp) || "");
+
+        spec.custom3d.forEach(cg => {
+          const normPolys = Array.isArray(cg.polylines_norm_3d) && cg.polylines_norm_3d.length
+            ? cg.polylines_norm_3d
+            : [];
+          if (!normPolys.length) return;
+          // Guard against legacy pre-v5.7 localStorage slice(0,18) half-span/half-width truncated arrays
+          if (normPolys.length >= 12) {
+            let minUx = 9, maxUx = -9, minUy = 9, maxUy = -9;
+            for (const np of normPolys) {
+              for (const pt of np) {
+                if (pt[0] < minUx) minUx = pt[0];
+                if (pt[0] > maxUx) maxUx = pt[0];
+                if (pt[1] < minUy) minUy = pt[1];
+                if (pt[1] > maxUy) maxUy = pt[1];
+              }
+            }
+            if ((minUy < -0.35 && maxUy < 0.15) || (minUx < -0.35 && maxUx < 0.15)) return;
+          }
+          const mappedList = [];
+
+          if ((ck === "rcc_girder" || ck === "deck_slab") && geo.bridge_type !== "boxb") {
+            const isDeckOnlyOnGirder = ck === "deck_slab" && geo.bridge_type !== "slab";
+            geo.spans.forEach(spn => {
+              const xMidS = 0.5 * (spn.x_girder_start_m + spn.x_girder_end_m);
+              const LgS = Math.max(2.0, spn.L_girder_m - 0.16);
+              const DS = spn.D_total_m;
+              const frlMid = 0.5 * (spn.frl_start_m + spn.frl_end_m);
+              const zBotZone = isDeckOnlyOnGirder ? (frlMid - wcThk - ds) : (frlMid - DS);
+              const dZone = isDeckOnlyOnGirder ? Math.max(0.16, ds) : Math.max(0.20, DS - wcThk);
+              normPolys.forEach(np => {
+                mappedList.push({
+                  applySkew: true,
+                  pts: np.map(([ux, uy, uz]) => {
+                    const xCh = xMidS + clamp(uy, -0.49, 0.49) * LgS;
+                    const yTr = clamp(ux, -0.48, 0.48) * W;
+                    const zRl = zBotZone + clamp(uz, 0.06, 0.94) * dZone;
+                    return [xCh, yTr, zRl];
+                  }),
+                });
+              });
+            });
+          } else if (ck === "box_culvert" && geo.bridge_type === "boxb" && geo.box_culvert_spec) {
+            const bc = geo.box_culvert_spec;
+            const xMidB = geo.x0_chainage_m + 0.5 * geo.total_length_m;
+            const zTopB = geo.spans[0].frl_start_m - bc.cover_m - (bc.cover_m < 0.05 ? wcThk : 0);
+            const hTotB = bc.ts_m + bc.Hc_m + bc.tb_m;
+            const zBotB = zTopB - hTotB;
+            normPolys.forEach(np => {
+              mappedList.push({
+                applySkew: true,
+                pts: np.map(([ux, uy, uz]) => [
+                  xMidB + clamp(ux, -0.48, 0.48) * geo.total_length_m,
+                  clamp(uy, -0.48, 0.48) * W,
+                  zBotB + clamp(uz, 0.03, 0.97) * hTotB,
+                ]),
+              });
+            });
+          } else if (ck === "pier_stem" && geo.piers.length) {
+            geo.piers.forEach(pr => {
+              const xp = pr.chainage_m;
+              const zBase = pr.foundation.cap_top_rl_m;
+              const hSh = Math.max(1.2, (pr.z_cap_bot_m || (zBase + pr.shaft_h_m)) - zBase);
+              if (pr.pier_type === "wall" || pr.pier_type === "hammer") {
+                const wU = Math.max(0.6, pr.col_dia_m - 0.10);
+                const wV = Math.max(1.4, (pr.wall_len_skew_m || pr.wall_len_trans_m * geo.sec_skew) - 0.16);
+                normPolys.forEach(np => {
+                  pushChanLine(
+                    mappedList,
+                    xp,
+                    np.map(([ux, uy, uz]) => [
+                      clamp(uy, -0.46, 0.46) * wU,
+                      clamp(ux, -0.46, 0.46) * wV,
+                      zBase + clamp(uz, 0.02, 0.98) * hSh,
+                    ])
+                  );
+                });
+              } else {
+                const dCol = Math.max(0.7, pr.col_dia_m - 0.08);
+                pr.col_y_m.forEach(yc => {
+                  const vCol = yc * geo.sec_skew;
+                  normPolys.forEach(np => {
+                    pushChanLine(
+                      mappedList,
+                      xp,
+                      np.map(([ux, uy, uz]) => [
+                        clamp(ux, -0.45, 0.45) * dCol,
+                        vCol + clamp(uy, -0.45, 0.45) * dCol,
+                        zBase + clamp(uz, 0.02, 0.98) * hSh,
+                      ])
+                    );
+                  });
+                });
+              }
+            });
+          } else if (ck === "pier_cap" && geo.piers.length && stComp === "pier_cap") {
+            geo.piers.forEach(pr => {
+              const xp = pr.chainage_m;
+              const lCap = Math.max(2.0, (pr.cap_l_skew_m || pr.cap_l_trans_m * geo.sec_skew) - 0.14);
+              const wCap = Math.max(1.0, pr.cap_w_long_m - 0.14);
+              const hCap = Math.max(0.6, pr.cap_h_m);
+              normPolys.forEach(np => {
+                pushChanLine(
+                  mappedList,
+                  xp,
+                  np.map(([ux, uy, uz]) => [
+                    clamp(uy, -0.46, 0.46) * wCap,
+                    clamp(ux, -0.46, 0.46) * lCap,
+                    pr.z_cap_bot_m + clamp(uz, 0.06, 0.94) * hCap,
+                  ])
+                );
+              });
+            });
+          } else if (ck === "foundation") {
+            const allFnds = [
+              ...geo.piers.map(pr => ({ x: pr.chainage_m, f: pr.foundation })),
+              ...geo.abutments.map(ab => ({ x: ab.chainage_m, f: ab.foundation })),
+            ];
+            allFnds.forEach(({ x, f }) => {
+              if (!f) return;
+              const wF = Math.max(1.4, f.cap_w_long_m - 0.15);
+              const lF = Math.max(2.0, f.cap_l_trans_m - 0.15);
+              const hF = Math.max(0.6, f.cap_h_m);
+              normPolys.forEach(np => {
+                pushChanLine(
+                  mappedList,
+                  x,
+                  np.map(([ux, uy, uz]) => [
+                    clamp(ux, -0.47, 0.47) * wF,
+                    clamp(uy, -0.47, 0.47) * lF,
+                    uz < 0
+                      ? Math.max(f.toe_rl_m + 0.15, f.cap_bot_rl_m + uz * hF)
+                      : (f.cap_bot_rl_m + clamp(uz, 0.05, 0.95) * hF),
+                  ])
+                );
+              });
+            });
+          } else if (ck === "abutment" && geo.abutments.length) {
+            geo.abutments.forEach(abSpec => {
+              const xa = abSpec.chainage_m;
+              const sgn = abSpec.backfill_sgn;
+              const zBaseA = abSpec.foundation.cap_top_rl_m;
+              const hAb = Math.max(1.5, abSpec.z_cap_top_m - zBaseA);
+              const tAb = Math.max(0.5, abSpec.stem_thk_m * geo.sec_skew);
+              normPolys.forEach(np => {
+                mappedList.push({
+                  applySkew: true,
+                  pts: np.map(([ux, uy, uz]) => [
+                    xa - sgn * clamp(ux, -0.45, 0.45) * tAb,
+                    clamp(uy, -0.48, 0.48) * W,
+                    zBaseA + clamp(uz, 0.03, 0.96) * hAb,
+                  ]),
+                });
+              });
+            });
+          }
+
+          if (mappedList.length) {
+            registerBarGroup(
+              {
+                component: ck,
+                description: `[${spec.tpl.name}] ${cg.desc || cg.mark || "Custom Template Rebar"}`,
+                is2502_shape: cg.shape || "51 (Custom 3D)",
+                role: cg.role === "main" ? "main" : "stirrup",
+                dia_mm: Number(cg.dia_mm || 16),
+                spacing_mm: Number(cg.spacing_mm || 150),
+                total_bars: Math.max(1, Number(cg.count || mappedList.length)),
+                cover_mm: Number((spec.st && spec.st.cover) || 50),
+                hook_angle_deg: 135,
+              },
+              mappedList
+            );
+          }
+        });
+      });
+    }
+
+    const totalWeightKg = Math.round(barGroups.reduce((s, g) => s + (g.total_weight_kg || 0), 0));
+    return {
+      standard: "IS:2502-1963 / SP:34 / IRC:112-2020",
+      render_mode: "3D_VECTOR_POLYLINES_ZERO_SOLIDS",
+      rebar_grade: geo.materials.rebar_grade,
+      gad_projection_ready: true,
+      supported_projections: ["Elevation_XZ", "CrossSection_YZ", "Plan_XY", "BBS_IS2502_ShapeSchedule"],
+      total_bar_marks: barGroups.length,
+      estimated_bbs_weight_kg: totalWeightKg,
+      synced_templates: syncedTemplates,
+      bar_groups: barGroups,
+      _lines_by_role: includeFullPolylines ? linesByRole : undefined,
+    };
+  }
+
+  // =========================================================================
+  // 4. THREE.JS 1:1 SOLID PARAMETRIC MESH & VECTOR LINE-REBAR SCENE BUILDER
+  // =========================================================================
+  function buildThreeSceneFromGeo(geo) {
+    const THREE = window.THREE;
+    if (!THREE || !state3d.scene) return;
+
+    const disposeTree = grp => {
+      if (!grp) return;
+      grp.traverse(obj => {
+        if (obj.geometry) obj.geometry.dispose();
+      });
+      while (grp.children.length) grp.remove(grp.children[0]);
+    };
+    disposeTree(state3d.bridgeGroup);
+    disposeTree(state3d.siteGroup);
+    disposeTree(state3d.rebarGroup);
+    disposeTree(state3d.edgeGroup);
+    state3d.labelsData = [];
+
+    const xMid = geo.x_mid_m;
+    const zRef = geo.spans[0].frl_start_m - 2.0;
+    const skewRadScene = ((geo.skew_deg || 0) * PI) / 180;
+    const cosSkew = Math.cos(skewRadScene);
+    const sinSkew = Math.sin(skewRadScene);
+    const secSkew = 1 / Math.max(0.5, cosSkew);
+    const tanSkew = geo.tan_skew;
+    const curveR = geo.curve_radius_m;
+
+    // Auto-scale camera near/far planes & reference grid for ALL bridge sizes (6m box culvert to 1500m suspension!)
+    if (state3d.camera) {
+      state3d.camera.near = geo.total_length_m > 320 ? 1.2 : 0.22;
+      state3d.camera.far = Math.max(3500, geo.total_length_m * 8.5);
+      state3d.camera.updateProjectionMatrix();
+    }
+
+    function mapPt(xCh, yTrans, zRl, applySkew) {
+      const dxSkew = applySkew ? yTrans * tanSkew : 0;
+      const uLong = (xCh + dxSkew) - xMid;
+      const yUp = zRl - zRef;
+      if (curveR > 25) {
+        const ang = uLong / curveR;
+        const rad = curveR - yTrans;
+        return new THREE.Vector3(rad * Math.sin(ang), yUp, curveR - rad * Math.cos(ang));
+      }
+      return new THREE.Vector3(uLong, yUp, -yTrans);
+    }
+
+    function mapChannelPt(x0, uNorm, vFlow, zRl) {
+      const xEng = x0 + uNorm * cosSkew + vFlow * sinSkew;
+      const yEng = -uNorm * sinSkew + vFlow * cosSkew;
+      return mapPt(xEng, yEng, zRl, false);
+    }
+
+    const clipArr = state3d.clipAxis !== "none" && state3d.clipPlane ? [state3d.clipPlane] : [];
+    const concOpacity = state3d.showRebar ? 0.19 : (state3d.xray ? 0.88 : 1.0);
+    const deckOpacity = state3d.showRebar ? 0.15 : (state3d.xray ? 0.28 : 1.0);
+
+    const mats = {
+      deckConc: new THREE.MeshStandardMaterial({
+        color: 0xdbe2ea, roughness: 0.68, metalness: 0.06,
+        transparent: deckOpacity < 0.99, opacity: deckOpacity, depthWrite: deckOpacity > 0.5,
+        clippingPlanes: clipArr, side: THREE.DoubleSide,
+      }),
+      wearCoat: new THREE.MeshStandardMaterial({
+        color: 0x262d38, roughness: 0.85, metalness: 0.04,
+        transparent: deckOpacity < 0.99, opacity: deckOpacity, depthWrite: deckOpacity > 0.5,
+        clippingPlanes: clipArr,
+      }),
+      laneMark: new THREE.MeshBasicMaterial({
+        color: 0xf8fafc, transparent: deckOpacity < 0.99, opacity: deckOpacity, clippingPlanes: clipArr,
+      }),
+      barrierConc: new THREE.MeshStandardMaterial({
+        color: 0xe2e8f0, roughness: 0.62, metalness: 0.05,
+        transparent: deckOpacity < 0.99, opacity: Math.min(1, deckOpacity + 0.10), depthWrite: deckOpacity > 0.5,
+        clippingPlanes: clipArr,
+      }),
+      girderConc: new THREE.MeshStandardMaterial({
+        color: 0xc8d3df, roughness: 0.62, metalness: 0.08,
+        transparent: concOpacity < 0.99, opacity: concOpacity, depthWrite: concOpacity > 0.5,
+        clippingPlanes: clipArr, side: THREE.DoubleSide,
+      }),
+      xgConc: new THREE.MeshStandardMaterial({
+        color: 0xbac7d6, roughness: 0.66, metalness: 0.07,
+        transparent: concOpacity < 0.99, opacity: concOpacity, depthWrite: concOpacity > 0.5,
+        clippingPlanes: clipArr, side: THREE.DoubleSide,
+      }),
+      steelBlue: new THREE.MeshStandardMaterial({
+        color: 0x24588a, roughness: 0.36, metalness: 0.58,
+        transparent: concOpacity < 0.99, opacity: Math.max(0.28, concOpacity), depthWrite: concOpacity > 0.5,
+        clippingPlanes: clipArr, side: THREE.DoubleSide,
+      }),
+      steelBrace: new THREE.MeshStandardMaterial({
+        color: 0x336699, roughness: 0.42, metalness: 0.52,
+        transparent: concOpacity < 0.99, opacity: Math.max(0.32, concOpacity), depthWrite: concOpacity > 0.5,
+        clippingPlanes: clipArr, side: THREE.DoubleSide,
+      }),
+      cableGold: new THREE.MeshStandardMaterial({
+        color: 0xd97706, roughness: 0.28, metalness: 0.68, clippingPlanes: clipArr,
+      }),
+      cableLine: new THREE.LineBasicMaterial({
+        color: 0xb45309, clippingPlanes: clipArr,
+      }),
+      subConc: new THREE.MeshStandardMaterial({
+        color: 0xcbd5e1, roughness: 0.70, metalness: 0.05,
+        transparent: concOpacity < 0.99, opacity: concOpacity, depthWrite: concOpacity > 0.5,
+        clippingPlanes: clipArr, side: THREE.DoubleSide,
+      }),
+      fndConc: new THREE.MeshStandardMaterial({
+        color: 0xb6c2cf, roughness: 0.76, metalness: 0.04,
+        transparent: concOpacity < 0.99, opacity: concOpacity, depthWrite: concOpacity > 0.5,
+        clippingPlanes: clipArr,
+      }),
+      pccMat: new THREE.MeshStandardMaterial({
+        color: 0x94a3b8, roughness: 0.88, metalness: 0.02,
+        transparent: concOpacity < 0.99, opacity: Math.max(0.30, concOpacity), depthWrite: concOpacity > 0.5,
+        clippingPlanes: clipArr,
+      }),
+      pedestal: new THREE.MeshStandardMaterial({
+        color: 0xe5ebf2, roughness: 0.55, metalness: 0.05, clippingPlanes: clipArr,
+      }),
+      neoprene: new THREE.MeshStandardMaterial({
+        color: 0x18181b, roughness: 0.45, metalness: 0.32, clippingPlanes: clipArr,
+      }),
+      jackPad: new THREE.MeshStandardMaterial({
+        color: 0xd97706, roughness: 0.45, metalness: 0.25, clippingPlanes: clipArr,
+      }),
+      edgeLine: new THREE.LineBasicMaterial({
+        color: 0x1e293b, transparent: true, opacity: state3d.showRebar ? 0.14 : 0.30, clippingPlanes: clipArr,
+      }),
+      // CRISP VECTOR LINE-REBAR MATERIALS (0 SOLID TUBES!)
+      lineRebarMain: new THREE.LineBasicMaterial({ color: 0xdc2626, clippingPlanes: clipArr }),
+      lineRebarStir: new THREE.LineBasicMaterial({ color: 0x0284c7, clippingPlanes: clipArr }),
+      lineRebarSub: new THREE.LineBasicMaterial({ color: 0x15803d, clippingPlanes: clipArr }),
+      lineRebarDist: new THREE.LineBasicMaterial({ color: 0x7c3aed, clippingPlanes: clipArr }),
+      lineRebarTendon: new THREE.LineBasicMaterial({ color: 0xd946ef, clippingPlanes: clipArr }),
+    };
+
+    function addSolid(geom, mat, group, addEdge) {
+      const m = new THREE.Mesh(geom, mat);
+      m.castShadow = false;
+      m.receiveShadow = false;
+      (group || state3d.bridgeGroup).add(m);
+      if (addEdge !== false && state3d.showEdges) {
+        const eg = new THREE.EdgesGeometry(geom, 24);
+        state3d.edgeGroup.add(new THREE.LineSegments(eg, mats.edgeLine));
+      }
+      return m;
+    }
+
+    function buildLoftedSolid(xStations, ringFn, applySkew, holesFn) {
+      const nSt = xStations.length;
+      const outerRings3 = xStations.map((xCh, si) => ringFn(xCh, si).map(([yT, zR]) => mapPt(xCh, yT, zR, applySkew)));
+      const holeRings3PerSt = holesFn
+        ? xStations.map((xCh, si) => (holesFn(xCh, si) || []).map(hr => hr.map(([yT, zR]) => mapPt(xCh, yT, zR, applySkew))))
+        : xStations.map(() => []);
+
+      const nOuter = outerRings3[0].length;
+      const holeLens = holeRings3PerSt[0].map(hr => hr.length);
+      const stride = nOuter + holeLens.reduce((a, b) => a + b, 0);
+      const pos = [], idx = [];
+
+      for (let si = 0; si < nSt; si++) {
+        for (let pi = 0; pi < nOuter; pi++) {
+          const v = outerRings3[si][pi];
+          pos.push(v.x, v.y, v.z);
+        }
+        holeRings3PerSt[si].forEach(hr => {
+          for (let hi = 0; hi < hr.length; hi++) {
+            pos.push(hr[hi].x, hr[hi].y, hr[hi].z);
+          }
+        });
+      }
+
+      const connectRing = (ringOffset, ringLen, flipSide) => {
+        for (let si = 0; si < nSt - 1; si++) {
+          const a0 = si * stride + ringOffset;
+          const b0 = (si + 1) * stride + ringOffset;
+          for (let pi = 0; pi < ringLen; pi++) {
+            const pn = (pi + 1) % ringLen;
+            if (!flipSide) {
+              idx.push(a0 + pi, b0 + pi, b0 + pn, a0 + pi, b0 + pn, a0 + pn);
+            } else {
+              idx.push(a0 + pi, b0 + pn, b0 + pi, a0 + pi, a0 + pn, b0 + pn);
+            }
+          }
+        }
+      };
+
+      connectRing(0, nOuter, false);
+      let hOff = nOuter;
+      holeLens.forEach(hLen => {
+        connectRing(hOff, hLen, true);
+        hOff += hLen;
+      });
+
+      [0, nSt - 1].forEach((si, endFlag) => {
+        const ring2 = ringFn(xStations[si], si);
+        const contour = ring2.map(([yT, zR]) => new THREE.Vector2(yT, zR));
+        const holes2 = holesFn ? (holesFn(xStations[si], si) || []).map(hr => hr.map(([yT, zR]) => new THREE.Vector2(yT, zR))) : [];
+        const tris = THREE.ShapeUtils.triangulateShape(contour, holes2);
+        const base = si * stride;
+        tris.forEach(t => {
+          if (endFlag === 0) idx.push(base + t[0], base + t[2], base + t[1]);
+          else idx.push(base + t[0], base + t[1], base + t[2]);
+        });
+      });
+
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      return g;
+    }
+
+    function addSkewBox(x0, x1, y0, y1, z0, z1, mat, applySkew, group) {
+      const g = buildLoftedSolid([x0, x1], () => [
+        [y0, z0], [y1, z0], [y1, z1], [y0, z1],
+      ], applySkew !== false);
+      return addSolid(g, mat, group);
+    }
+
+    // Arbitrary 3D rectangular structural member from engineering pA [x,y,z] to pB [x,y,z] with cross-section width bY & height bZ!
+    function addMemberBeam3D(pA, pB, bW, bH, mat, applySkew, addEdge) {
+      const vA = mapPt(pA[0], pA[1], pA[2], applySkew !== false);
+      const vB = mapPt(pB[0], pB[1], pB[2], applySkew !== false);
+      const dir = new THREE.Vector3().subVectors(vB, vA);
+      const len = dir.length();
+      if (len < 0.02) return null;
+      const geom = new THREE.BoxGeometry(bW, len, bH);
+      const mid = new THREE.Vector3().addVectors(vA, vB).multiplyScalar(0.5);
+      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+      geom.applyQuaternion(quat);
+      geom.translate(mid.x, mid.y, mid.z);
+      return addSolid(geom, mat, state3d.bridgeGroup, addEdge);
+    }
+
+    // Crisp structural stay/hanger cable (thin cylinder + sharp centerline so stays stay visible even at 1200m camera distance!)
+    function addCable3D(pA, pB, radiusM, applySkew) {
+      const vA = mapPt(pA[0], pA[1], pA[2], applySkew !== false);
+      const vB = mapPt(pB[0], pB[1], pB[2], applySkew !== false);
+      const dir = new THREE.Vector3().subVectors(vB, vA);
+      const len = dir.length();
+      if (len < 0.05) return;
+      const cg = new THREE.CylinderGeometry(radiusM, radiusM, len, 8);
+      const mid = new THREE.Vector3().addVectors(vA, vB).multiplyScalar(0.5);
+      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+      cg.applyQuaternion(quat);
+      cg.translate(mid.x, mid.y, mid.z);
+      const mesh = new THREE.Mesh(cg, mats.cableGold);
+      state3d.bridgeGroup.add(mesh);
+      const lg = new THREE.BufferGeometry().setFromPoints([vA, vB]);
+      state3d.bridgeGroup.add(new THREE.Line(lg, mats.cableLine));
+    }
+
+    const W = geo.deck.overall_width_m;
+    const Wc = geo.deck.carriageway_width_m;
+    const ds = geo.deck.slab_thk_m;
+    const wcThk = geo.deck.wearing_coat_m;
+    const cbW = geo.deck.crash_barrier_w_m;
+    const cbH = geo.deck.crash_barrier_h_m;
+    const tb = geo.tbeam_girder;
+
+    // -----------------------------------------------------------------------
+    // A. SUPERSTRUCTURE PER SPAN — ALL 12 BRIDGE TYPES & ALL BRIDGE SIZES!
+    // -----------------------------------------------------------------------
+    geo.spans.forEach(spn => {
+      const xS = spn.x_girder_start_m;
+      const xE = spn.x_girder_end_m;
+      const Lg = spn.L_girder_m;
+      const stp = spn.type;
+      const D = spn.D_total_m;
+      const frlAt = xCh => {
+        const u = (xCh - spn.ch_start_m) / Math.max(1e-6, spn.L_c2c_m);
+        return spn.frl_start_m + u * (spn.frl_end_m - spn.frl_start_m);
+      };
+
+      const nDeckSt = (curveR > 25 || stp === "extra") ? 22 : 8;
+      const deckSts = Array.from({ length: nDeckSt + 1 }, (_, k) => xS + (Lg * k) / nDeckSt);
+
+      // Deck Slab + Wearing Coat + Lane Markings + Crash Barriers + Footpaths (for all non-culvert types; boxb builds its own road & cushion!)
+      if (stp !== "boxb") {
+        const halfW = W / 2;
+        const outerGirderY = tb.num_girders > 1 ? Math.abs(tb.girder_y_m[tb.num_girders - 1]) : halfW * 0.58;
+        const dSlab = stp === "slab" ? D : ds;
+        const edgeThk = stp === "slab" ? D : Math.max(0.18, dSlab * 0.82);
+
+        const slabGeom = buildLoftedSolid(deckSts, xCh => {
+          const zCrown = frlAt(xCh) - wcThk;
+          const zEdgeTop = zCrown - 0.025 * (Wc / 2);
+          const zBotInner = stp === "slab" ? (frlAt(xCh) - D) : (zCrown - dSlab);
+          const zBotEdge = stp === "slab" ? (frlAt(xCh) - D) : (zEdgeTop - edgeThk);
+          return [
+            [-halfW, zBotEdge],
+            [-outerGirderY, zBotInner],
+            [0, zBotInner],
+            [+outerGirderY, zBotInner],
+            [+halfW, zBotEdge],
+            [+halfW, zEdgeTop],
+            [0, zCrown],
+            [-halfW, zEdgeTop],
+          ];
+        }, true);
+        addSolid(slabGeom, stp === "susp" ? mats.steelBlue : mats.deckConc);
+
+        const halfWc = Wc / 2;
+        const wcGeom = buildLoftedSolid(deckSts, xCh => {
+          const zCrown = frlAt(xCh);
+          const zEdge = zCrown - 0.025 * halfWc;
+          return [
+            [-halfWc, zEdge - wcThk], [0, zCrown - wcThk], [+halfWc, zEdge - wcThk],
+            [+halfWc, zEdge], [0, zCrown], [-halfWc, zEdge],
+          ];
+        }, true);
+        addSolid(wcGeom, mats.wearCoat, null, false);
+
+        const dashStep = Math.max(4.5, Lg / 45);
+        const nDash = Math.max(2, Math.min(60, Math.floor(Lg / dashStep)));
+        for (let d = 0; d < nDash; d++) {
+          const xd0 = xS + 0.8 + d * (Lg / nDash);
+          const xd1 = Math.min(xE - 0.6, xd0 + dashStep * 0.48);
+          if (xd1 > xd0 + 0.35) {
+            const zM = frlAt((xd0 + xd1) / 2) + 0.008;
+            addSkewBox(xd0, xd1, -0.08, +0.08, zM, zM + 0.012, mats.laneMark, true);
+          }
+        }
+
+        [-1, +1].forEach(side => {
+          const yOuter = side * halfW;
+          const yInner = side * (halfW - cbW);
+          const cbGeom = buildLoftedSolid(deckSts, xCh => {
+            const zBase = frlAt(xCh) - wcThk - 0.025 * (Wc / 2);
+            const s = -side;
+            const pts = [
+              [yOuter, zBase],
+              [yInner, zBase],
+              [yInner, zBase + 0.075],
+              [yOuter + s * (0.52 * cbW), zBase + 0.33],
+              [yOuter + s * (0.38 * cbW), zBase + cbH],
+              [yOuter, zBase + cbH],
+            ];
+            return side > 0 ? pts.slice().reverse() : pts;
+          }, true);
+          addSolid(cbGeom, mats.barrierConc);
+
+          if (geo.deck.footpath_count > 0 && (side < 0 || geo.deck.footpath_count === 2)) {
+            const fw = geo.deck.footpath_width_m;
+            const yf0 = Math.min(side * (halfW - cbW), side * (halfW - cbW - fw));
+            const yf1 = Math.max(side * (halfW - cbW), side * (halfW - cbW - fw));
+            const fpGeom = buildLoftedSolid(deckSts, xCh => [
+              [yf0, frlAt(xCh) - wcThk], [yf1, frlAt(xCh) - wcThk],
+              [yf1, frlAt(xCh) + 0.16], [yf0, frlAt(xCh) + 0.16],
+            ], true);
+            addSolid(fpGeom, mats.barrierConc);
+          }
+        });
+      }
+
+      // ---- 1. `tbeam` : 5-Zone Lofted RCC Bulb-T Girder + Skewed/Staggered Cross-Girders ----
+      if (stp === "tbeam") {
+        const Leb = Math.min(1.20, Math.max(0.75, Lg * 0.072));
+        const Lfl = Math.min(0.65, Lg * 0.045);
+        const rawSts = [xS, xS + Leb, xS + Leb + Lfl, (xS + xE) / 2, xE - Leb - Lfl, xE - Leb, xE];
+        const bw = tb.web_bw_m, bBulb = tb.bulb_w_m, hBulb = tb.bulb_h_m, hSplay = tb.bulb_splay_h_m, wHn = tb.haunch_w_m, hHn = tb.haunch_h_m;
+
+        tb.girder_y_m.forEach(yg => {
+          const gGeom = buildLoftedSolid(rawSts, (xCh, si) => {
+            const zSlabBot = frlAt(xCh) - wcThk - ds;
+            const zBot = frlAt(xCh) - D;
+            const wWeb = (si <= 1 || si >= 5) ? bBulb : bw;
+            const wTop = wWeb / 2 + wHn, wBot = bBulb / 2, wMid = wWeb / 2;
+            return [
+              [yg - wBot, zBot], [yg + wBot, zBot], [yg + wBot, zBot + hBulb],
+              [yg + wMid, zBot + hBulb + hSplay], [yg + wMid, zSlabBot - hHn],
+              [yg + wTop, zSlabBot], [yg - wTop, zSlabBot],
+              [yg - wMid, zSlabBot - hHn], [yg - wMid, zBot + hBulb + hSplay], [yg - wBot, zBot + hBulb],
+            ];
+          }, true);
+          addSolid(gGeom, mats.girderConc);
+        });
+
+        const isHeavySkew = Math.abs(geo.skew_deg || 0) > 20.0;
+        const endXgHalfRoad = (tb.end_xg_bw_m * secSkew) / 2;
+        [spn.x_brg_start_m, spn.x_brg_end_m].forEach(xBrg => {
+          const zTopXg = frlAt(xBrg) - wcThk - ds;
+          const zBotXg = frlAt(xBrg) - D + 0.14;
+          for (let g = 0; g < tb.num_girders - 1; g++) {
+            const yA = tb.girder_y_m[g] + bw / 2 - 0.02, yB = tb.girder_y_m[g + 1] - bw / 2 + 0.02;
+            if (yB > yA + 0.05 && zTopXg > zBotXg + 0.15) {
+              addSkewBox(xBrg - endXgHalfRoad, xBrg + endXgHalfRoad, yA, yB, zBotXg, zTopXg, mats.xgConc, true);
+            }
+          }
+        });
+        for (let d = 1; d <= spn.n_int_diaph; d++) {
+          const xi = spn.x_brg_start_m + (spn.L_eff_brg_m * d) / (spn.n_int_diaph + 1);
+          const zTopXg = frlAt(xi) - wcThk - ds, zBotXg = frlAt(xi) - D + 0.28;
+          for (let g = 0; g < tb.num_girders - 1; g++) {
+            const yA = tb.girder_y_m[g] + bw / 2 - 0.02, yB = tb.girder_y_m[g + 1] - bw / 2 + 0.02;
+            if (yB > yA + 0.05 && zTopXg > zBotXg + 0.15) {
+              if (isHeavySkew) {
+                const xBay = xi + 0.5 * (yA + yB) * tanSkew;
+                addSkewBox(xBay - tb.int_xg_bw_m / 2, xBay + tb.int_xg_bw_m / 2, yA, yB, zBotXg, zTopXg, mats.xgConc, false);
+              } else {
+                const intHalfRoad = (tb.int_xg_bw_m * secSkew) / 2;
+                addSkewBox(xi - intHalfRoad, xi + intHalfRoad, yA, yB, zBotXg, zTopXg, mats.xgConc, true);
+              }
+            }
+          }
+        }
+      }
+
+      // ---- 2. `psci` : Precast Post-Tensioned PSC I-Girders (End-Blocks + Flare + Cast-in-Situ Diaphragms) ----
+      else if (stp === "psci") {
+        const Leb = Math.min(1.50, Math.max(0.95, Lg * 0.068));
+        const Lfl = Math.min(0.85, Lg * 0.045);
+        const pscSts = [xS, xS + Leb, xS + Leb + Lfl, (xS + xE) / 2, xE - Leb - Lfl, xE - Leb, xE];
+        const bTop = 0.72, tTop = 0.15, bBot = 0.70, tBot = 0.24, tWebMid = 0.24;
+
+        tb.girder_y_m.forEach(yg => {
+          const igGeom = buildLoftedSolid(pscSts, (xCh, si) => {
+            const zTopI = frlAt(xCh) - wcThk - ds;
+            const zBotI = frlAt(xCh) - D;
+            const isEb = (si <= 1 || si >= 5);
+            const tW = isEb ? bBot : tWebMid;
+            return [
+              [yg - bBot / 2, zBotI], [yg + bBot / 2, zBotI],
+              [yg + bBot / 2, zBotI + tBot],
+              [yg + tW / 2, zBotI + tBot + (isEb ? 0 : 0.14)],
+              [yg + tW / 2, zTopI - tTop - (isEb ? 0 : 0.10)],
+              [yg + bTop / 2, zTopI - tTop], [yg + bTop / 2, zTopI],
+              [yg - bTop / 2, zTopI], [yg - bTop / 2, zTopI - tTop],
+              [yg - tW / 2, zTopI - tTop - (isEb ? 0 : 0.10)],
+              [yg - tW / 2, zBotI + tBot + (isEb ? 0 : 0.14)],
+              [yg - bBot / 2, zBotI + tBot],
+            ];
+          }, true);
+          addSolid(igGeom, mats.girderConc);
+        });
+
+        // End & Intermediate Cast-in-Situ Diaphragms between PSC I-girders
+        const diaphXs = [spn.x_brg_start_m, spn.x_brg_end_m];
+        for (let d = 1; d <= spn.n_int_diaph; d++) diaphXs.push(spn.x_brg_start_m + (spn.L_eff_brg_m * d) / (spn.n_int_diaph + 1));
+        diaphXs.forEach((xd, idxD) => {
+          const thk = idxD < 2 ? 0.32 : 0.25;
+          const zT = frlAt(xd) - wcThk - ds, zB = frlAt(xd) - D + (idxD < 2 ? 0.18 : 0.30);
+          for (let g = 0; g < tb.num_girders - 1; g++) {
+            const yA = tb.girder_y_m[g] + 0.14, yB = tb.girder_y_m[g + 1] - 0.14;
+            if (yB > yA + 0.08 && zT > zB + 0.15) {
+              addSkewBox(xd - (thk * secSkew) / 2, xd + (thk * secSkew) / 2, yA, yB, zB, zT, mats.xgConc, true);
+            }
+          }
+        });
+      }
+
+      // ---- 3. `splate` : Welded E350 Steel I-Girders + Concrete Haunches + Web Stiffeners + K-Bracing ----
+      else if (stp === "splate") {
+        const ss = geo.steel_spec;
+        const bTop = ss.bft_m, tTop = ss.tft_m, bBot = ss.bfb_m, tBot = ss.tfb_m, tWeb = ss.tw_m, hn = ss.haunch_m;
+
+        tb.girder_y_m.forEach(yg => {
+          // Concrete haunch strip above top steel flange (lofted along frlAt so sloped grades stay 100% flush!)
+          const hnGeom = buildLoftedSolid(deckSts, xCh => [
+            [yg - bTop * 0.62, frlAt(xCh) - wcThk - ds - hn],
+            [yg + bTop * 0.62, frlAt(xCh) - wcThk - ds - hn],
+            [yg + bTop * 0.62, frlAt(xCh) - wcThk - ds],
+            [yg - bTop * 0.62, frlAt(xCh) - wcThk - ds],
+          ], true);
+          addSolid(hnGeom, mats.deckConc);
+
+          // Welded Steel I-Girder
+          const stGeom = buildLoftedSolid(deckSts, xCh => {
+            const zTopI = frlAt(xCh) - wcThk - ds - hn;
+            const zBotI = frlAt(xCh) - D;
+            return [
+              [yg - bBot / 2, zBotI], [yg + bBot / 2, zBotI], [yg + bBot / 2, zBotI + tBot],
+              [yg + tWeb / 2, zBotI + tBot], [yg + tWeb / 2, zTopI - tTop],
+              [yg + bTop / 2, zTopI - tTop], [yg + bTop / 2, zTopI],
+              [yg - bTop / 2, zTopI], [yg - bTop / 2, zTopI - tTop],
+              [yg - tWeb / 2, zTopI - tTop], [yg - tWeb / 2, zBotI + tBot], [yg - bBot / 2, zBotI + tBot],
+            ];
+          }, true);
+          addSolid(stGeom, mats.steelBlue);
+
+          // Vertical Web Stiffeners (Bearing double-stiffeners + intermediate transverse stiffeners @ ~2.2m)
+          const nStiff = Math.max(5, Math.min(26, Math.round(Lg / 2.2)));
+          for (let s = 0; s <= nStiff; s++) {
+            const xs = spn.x_brg_start_m + (spn.L_eff_brg_m * s) / nStiff;
+            const isBrg = (s === 0 || s === nStiff);
+            const tStf = isBrg ? 0.028 : 0.016;
+            const wOut = isBrg ? bBot * 0.48 : bTop * 0.44;
+            const zTopS = frlAt(xs) - wcThk - ds - hn - tTop;
+            const zBotS = frlAt(xs) - D + tBot;
+            addSkewBox(xs - tStf / 2, xs + tStf / 2, yg - wOut, yg + wOut, zBotS, zTopS, mats.steelBrace, true, null);
+          }
+        });
+
+        // Cross-Frame K-Bracing between Steel Plate Girders (Top Strut + Bottom Strut + Twin K-Diagonals!)
+        const nFrames = Math.max(2, Math.round(spn.L_eff_brg_m / Math.max(3.5, ss.brace_sp_m)) + 1);
+        for (let f = 0; f < nFrames; f++) {
+          const xf = spn.x_brg_start_m + (spn.L_eff_brg_m * f) / Math.max(1, nFrames - 1);
+          const zTopF = frlAt(xf) - wcThk - ds - hn - 0.14;
+          const zBotF = frlAt(xf) - D + 0.14;
+          for (let g = 0; g < tb.num_girders - 1; g++) {
+            const yA = tb.girder_y_m[g], yB = tb.girder_y_m[g + 1], yMid = 0.5 * (yA + yB);
+            addMemberBeam3D([xf, yA, zTopF], [xf, yB, zTopF], 0.09, 0.09, mats.steelBrace, true, false);
+            addMemberBeam3D([xf, yA, zBotF], [xf, yB, zBotF], 0.09, 0.09, mats.steelBrace, true, false);
+            addMemberBeam3D([xf, yA, zTopF], [xf, yMid, zBotF], 0.08, 0.08, mats.steelBrace, true, false);
+            addMemberBeam3D([xf, yB, zTopF], [xf, yMid, zBotF], 0.08, 0.08, mats.steelBrace, true, false);
+          }
+        }
+      }
+
+      // ---- 4. `sbox` : Open-Top Trapezoidal Steel Composite Tub Girders + Internal K-Bracing ----
+      else if (stp === "sbox") {
+        const ss = geo.steel_spec;
+        tb.girder_y_m.forEach(yg => {
+          const wBot = Math.min(ss.bfb_m, (tb.num_girders > 1 ? tb.girder_spacing_m - 1.1 : W - 2.4));
+          const wTop = wBot + 0.65;
+          const tPl = Math.max(0.028, ss.tfb_m);
+          const bFl = ss.bft_m;
+          // Open-top U-tub cross-section (single non-self-intersecting polygon!)
+          const tubGeom = buildLoftedSolid(deckSts, xCh => {
+            const zTopT = frlAt(xCh) - wcThk - ds;
+            const zBotT = frlAt(xCh) - D;
+            return [
+              [yg - wBot / 2, zBotT],
+              [yg + wBot / 2, zBotT],
+              [yg + wTop / 2, zTopT - tPl],
+              [yg + wTop / 2 + bFl * 0.45, zTopT - tPl],
+              [yg + wTop / 2 + bFl * 0.45, zTopT],
+              [yg + wTop / 2 - bFl * 0.55, zTopT],
+              [yg + wTop / 2 - bFl * 0.55, zTopT - tPl],
+              [yg + wTop / 2 - tPl * 1.4, zTopT - tPl],
+              [yg + wBot / 2 - tPl * 1.2, zBotT + tPl * 1.3],
+              [yg - wBot / 2 + tPl * 1.2, zBotT + tPl * 1.3],
+              [yg - wTop / 2 + tPl * 1.4, zTopT - tPl],
+              [yg - wTop / 2 + bFl * 0.55, zTopT - tPl],
+              [yg - wTop / 2 + bFl * 0.55, zTopT],
+              [yg - wTop / 2 - bFl * 0.45, zTopT],
+              [yg - wTop / 2 - bFl * 0.45, zTopT - tPl],
+              [yg - wTop / 2, zTopT - tPl],
+            ];
+          }, true);
+          addSolid(tubGeom, mats.steelBlue);
+
+          // Support steel plate diaphragms with inspection opening
+          [spn.x_brg_start_m, spn.x_brg_end_m].forEach(xd => {
+            addSkewBox(xd - 0.04, xd + 0.04, yg - wBot * 0.48, yg + wBot * 0.48, frlAt(xd) - D + 0.04, frlAt(xd) - wcThk - ds - 0.04, mats.steelBrace, true);
+          });
+        });
+      }
+
+      // ---- 5. `box` & `extra` : Hollow Single/Multi-Cell Trapezoidal PSC Box Girder (+ Parabolic Haunch for `extra`!) ----
+      else if (stp === "box" || stp === "extra") {
+        const pb = geo.psc_box_spec;
+        const ls = geo.longspan_spec;
+        const depthAt = xCh => {
+          if (stp !== "extra") return D;
+          const u = clamp((xCh - spn.ch_start_m) / Math.max(1e-6, spn.L_c2c_m), 0, 1);
+          if (spn.index === 1) return ls.Dd_m + (ls.Dpy_m - ls.Dd_m) * Math.pow(u, 2);
+          if (spn.index === 3) return ls.Dd_m + (ls.Dpy_m - ls.Dd_m) * Math.pow(1 - u, 2);
+          return ls.Dd_m + (ls.Dpy_m - ls.Dd_m) * Math.pow(Math.abs(2 * u - 1), 2);
+        };
+
+        const boxGeom = buildLoftedSolid(
+          deckSts,
+          xCh => {
+            const zTopB = frlAt(xCh) - wcThk - ds;
+            const zBotB = frlAt(xCh) - depthAt(xCh);
+            return [
+              [-pb.w_bot_box_m / 2, zBotB],
+              [+pb.w_bot_box_m / 2, zBotB],
+              [+pb.w_top_box_m / 2, zTopB],
+              [-pb.w_top_box_m / 2, zTopB],
+            ];
+          },
+          true,
+          xCh => {
+            const dHere = depthAt(xCh);
+            const zTopIn = frlAt(xCh) - wcThk - pb.top_slab_m - 0.08;
+            const zBotIn = frlAt(xCh) - dHere + pb.bot_slab_m;
+            if (zTopIn <= zBotIn + 0.25) return [];
+            const holes = [];
+            const nC = pb.cells;
+            const wTopInTot = pb.w_top_box_m - 2 * pb.web_thk_m;
+            const wBotInTot = pb.w_bot_box_m - 2 * pb.web_thk_m;
+            for (let c = 0; c < nC; c++) {
+              const f0 = c / nC, f1 = (c + 1) / nC;
+              const gapL = c > 0 ? pb.web_thk_m * 0.45 : 0;
+              const gapR = c < nC - 1 ? pb.web_thk_m * 0.45 : 0;
+              const yt0 = -wTopInTot / 2 + f0 * wTopInTot + gapL;
+              const yt1 = -wTopInTot / 2 + f1 * wTopInTot - gapR;
+              const yb0 = -wBotInTot / 2 + f0 * wBotInTot + gapL;
+              const yb1 = -wBotInTot / 2 + f1 * wBotInTot - gapR;
+              holes.push([[yb0, zBotIn], [yb1, zBotIn], [yt1, zTopIn], [yt0, zTopIn]]);
+            }
+            return holes;
+          }
+        );
+        addSolid(boxGeom, mats.girderConc);
+
+        // Support Thick Internal Pier/Abutment Diaphragms with Central Inspection Manhole!
+        [spn.x_brg_start_m, spn.x_brg_end_m].forEach(xd => {
+          const dHere = depthAt(xd);
+          const zTopD = frlAt(xd) - wcThk - pb.top_slab_m;
+          const zBotD = frlAt(xd) - dHere + pb.bot_slab_m;
+          if (zTopD > zBotD + 0.4) {
+            const dGeom = buildLoftedSolid(
+              [xd - 0.35 * secSkew, xd + 0.35 * secSkew],
+              () => [
+                [-pb.w_bot_box_m / 2 + 0.25, zBotD],
+                [+pb.w_bot_box_m / 2 - 0.25, zBotD],
+                [+pb.w_top_box_m / 2 - 0.25, zTopD],
+                [-pb.w_top_box_m / 2 + 0.25, zTopD],
+              ],
+              true,
+              () => {
+                const mhW = Math.min(0.85, pb.w_bot_box_m * 0.22);
+                const mhH = Math.min(1.10, (zTopD - zBotD) * 0.52);
+                const zMid = 0.5 * (zTopD + zBotD);
+                return [[[-mhW / 2, zMid - mhH / 2], [+mhW / 2, zMid - mhH / 2], [+mhW / 2, zMid + mhH / 2], [-mhW / 2, zMid + mhH / 2]]];
+              }
+            );
+            addSolid(dGeom, mats.xgConc);
+          }
+        });
+      }
+
+      // ---- 6. `boxb` : Multi-Cell Monolithic RCC Box Culvert + 45° Corner Haunches + Wingwalls + Earth Cushion ----
+      else if (stp === "boxb" && spn.index === 1 && geo.box_culvert_spec) {
+        const bc = geo.box_culvert_spec;
+        const xB0 = geo.x0_chainage_m, xB1 = xB0 + geo.total_length_m;
+        const frlBox = spn.frl_start_m;
+        const zTopSlabTop = frlBox - bc.cover_m - (bc.cover_m < 0.05 ? wcThk : 0);
+        const zTopSlabBot = zTopSlabTop - bc.ts_m;
+        const zBotSlabTop = zTopSlabBot - bc.Hc_m;
+        const zBotSlabBot = zBotSlabTop - bc.tb_m;
+        const halfW = W / 2;
+
+        // 150mm PCC Leveling Base under Entire Barrel + Toe Projections
+        addSkewBox(xB0 - bc.proj_m - 0.15, xB1 + bc.proj_m + 0.15, -halfW - 0.15, +halfW + 0.15, zBotSlabBot - 0.15, zBotSlabBot, mats.pccMat, true);
+        // Bottom Raft Slab (with cantilever toe projections `proj_m`)
+        addSkewBox(xB0 - bc.proj_m, xB1 + bc.proj_m, -halfW, +halfW, zBotSlabBot, zBotSlabTop, mats.fndConc, true);
+        // Top Deck Slab
+        addSkewBox(xB0, xB1, -halfW, +halfW, zTopSlabBot, zTopSlabTop, mats.deckConc, true);
+
+        // Outer & Interior Vertical Cell Walls + 45° Triangular Corner Haunches at All 4 Corners of Every Cell!
+        const cellPitch = (geo.total_length_m - bc.tw_m) / bc.n_cells;
+        for (let w = 0; w <= bc.n_cells; w++) {
+          const xw = xB0 + bc.tw_m / 2 + cellPitch * w;
+          addSkewBox(xw - bc.tw_m / 2, xw + bc.tw_m / 2, -halfW, +halfW, zBotSlabTop, zTopSlabBot, mats.subConc, true);
+        }
+        const hn = bc.haunch_m;
+        for (let c = 0; c < bc.n_cells; c++) {
+          const xL = xB0 + bc.tw_m + c * cellPitch;
+          const xR = xL + (cellPitch - bc.tw_m);
+          const yPair = [-halfW, +halfW];
+          // Build 4 triangular haunch prisms along barrel Y!
+          [
+            [[xL, zTopSlabBot], [xL + hn, zTopSlabBot], [xL, zTopSlabBot - hn]],
+            [[xR - hn, zTopSlabBot], [xR, zTopSlabBot], [xR, zTopSlabBot - hn]],
+            [[xL, zBotSlabTop], [xL, zBotSlabTop + hn], [xL + hn, zBotSlabTop]],
+            [[xR - hn, zBotSlabTop], [xR, zBotSlabTop + hn], [xR, zBotSlabTop]],
+          ].forEach(triXZ => {
+            const gHn = buildLoftedSolid([triXZ[0][0], triXZ[1][0]], (xVal) => {
+              const isA = Math.abs(xVal - triXZ[0][0]) < 1e-4;
+              const zLo = isA ? Math.min(triXZ[0][1], triXZ[2][1]) : Math.min(triXZ[1][1], triXZ[2][1]);
+              const zHi = isA ? Math.max(triXZ[0][1], triXZ[2][1]) : Math.max(triXZ[1][1], triXZ[2][1]);
+              return [[yPair[0], zLo], [yPair[1], zLo], [yPair[1], Math.max(zLo + 0.005, zHi)], [yPair[0], Math.max(zLo + 0.005, zHi)]];
+            }, true);
+            addSolid(gHn, mats.subConc);
+          });
+        }
+
+        // Earth Cushion Fill above Top Slab (when cover > 0.05m) + Highway Wearing Coat + Edge Headwall Kerbs/Barriers!
+        if (bc.cover_m >= 0.05) {
+          const fillMat = new THREE.MeshStandardMaterial({ color: 0xb08d66, roughness: 0.88, transparent: true, opacity: state3d.showRebar ? 0.12 : 0.65, depthWrite: false, clippingPlanes: clipArr });
+          addSkewBox(xB0, xB1, -halfW, +halfW, zTopSlabTop, frlBox - wcThk, fillMat, true);
+        }
+        addSkewBox(xB0, xB1, -Wc / 2, +Wc / 2, frlBox - wcThk, frlBox, mats.wearCoat, true);
+        [-1, +1].forEach(side => {
+          const yOut = side * halfW, yIn = side * (halfW - cbW);
+          // Headwall / Earth-retaining edge parapet + crash barrier from zTopSlabTop up to FRL + cbH!
+          addSkewBox(xB0, xB1, Math.min(yIn, yOut), Math.max(yIn, yOut), zTopSlabTop, frlBox + cbH, mats.barrierConc, true);
+        });
+
+        // Upstream & Downstream Cut-Off Toe Walls (1.2m deep) + 4 Flared 30° RCC Wingwalls!
+        [-halfW, +halfW].forEach(yFace => {
+          const sY = yFace < 0 ? -1 : +1;
+          addSkewBox(xB0 - bc.proj_m, xB1 + bc.proj_m, yFace - 0.18, yFace + 0.18, zBotSlabBot - 1.25, zBotSlabBot, mats.fndConc, true);
+          const wingL = Math.max(2.6, (bc.Hc_m + bc.ts_m) * 1.15);
+          [xB0, xB1].forEach((xCorner, idxC) => {
+            const sX = idxC === 0 ? -1 : +1;
+            const p0 = [xCorner, yFace, zBotSlabBot];
+            const p1 = [xCorner + sX * wingL * 0.55, yFace + sY * wingL, zBotSlabBot];
+            addMemberBeam3D(
+              [0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1]), zBotSlabBot],
+              [0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1]), zTopSlabTop - wingL * 0.18],
+              0.36, Math.hypot(p1[0] - p0[0], p1[1] - p0[1]),
+              mats.subConc, true, true
+            );
+          });
+        });
+      }
+
+      // ---- 7. `truss` : True 3D Steel Truss (Through or Deck; Warren / Pratt / Howe / K) + Floorbeams & Bracing ----
+      else if (stp === "truss") {
+        const ts = geo.truss_spec;
+        const bt = ts.plane_spacing_m;
+        const hT = ts.height_m;
+        const nd = ts.panels;
+        const aP = spn.L_eff_brg_m / nd;
+        const x0T = spn.x_brg_start_m;
+        const bCh = ts.chord_b_m, bDg = ts.diag_b_m;
+
+        const zBotAt = xCh => frlAt(xCh) - D + bCh / 2;
+        const zTopAt = xCh => ts.through ? (zBotAt(xCh) + hT) : (frlAt(xCh) - wcThk - ds - 0.35);
+
+        [-bt / 2, +bt / 2].forEach(yPl => {
+          // Bottom Chords (including end bearing-shoe overhang [xS..x0T] & [x0T+nd*aP..xE] so chords sit squarely over bearings!)
+          if (x0T > xS + 0.04) {
+            addMemberBeam3D([xS, yPl, zBotAt(xS)], [x0T, yPl, zBotAt(x0T)], bCh, bCh, mats.steelBlue, true);
+          }
+          for (let i = 0; i < nd; i++) {
+            const xa = x0T + i * aP, xb = x0T + (i + 1) * aP;
+            addMemberBeam3D([xa, yPl, zBotAt(xa)], [xb, yPl, zBotAt(xb)], bCh, bCh, mats.steelBlue, true);
+          }
+          if (xE > x0T + nd * aP + 0.04) {
+            const xEndT = x0T + nd * aP;
+            addMemberBeam3D([xEndT, yPl, zBotAt(xEndT)], [xE, yPl, zBotAt(xE)], bCh, bCh, mats.steelBlue, true);
+          }
+          // Top Chords (1 .. nd-1 for through-truss inclined portals; 0 .. nd for deck-truss)
+          const iStartTop = ts.through ? 1 : 0, iEndTop = ts.through ? nd - 1 : nd;
+          for (let i = iStartTop; i < iEndTop; i++) {
+            const xa = x0T + i * aP, xb = x0T + (i + 1) * aP;
+            addMemberBeam3D([xa, yPl, zTopAt(xa)], [xb, yPl, zTopAt(xb)], bCh, bCh, mats.steelBlue, true);
+          }
+          // End Inclined Portal Posts (Through) or End Verticals (Deck)
+          if (ts.through) {
+            addMemberBeam3D([x0T, yPl, zBotAt(x0T)], [x0T + aP, yPl, zTopAt(x0T + aP)], bCh, bCh, mats.steelBlue, true);
+            addMemberBeam3D([x0T + nd * aP, yPl, zBotAt(x0T + nd * aP)], [x0T + (nd - 1) * aP, yPl, zTopAt(x0T + (nd - 1) * aP)], bCh, bCh, mats.steelBlue, true);
+          } else {
+            addMemberBeam3D([x0T, yPl, zBotAt(x0T)], [x0T, yPl, zTopAt(x0T)], bCh, bCh, mats.steelBlue, true);
+            addMemberBeam3D([x0T + nd * aP, yPl, zBotAt(x0T + nd * aP)], [x0T + nd * aP, yPl, zTopAt(x0T + nd * aP)], bCh, bCh, mats.steelBlue, true);
+          }
+          // Interior Verticals & Exact Subtype Diagonals (Warren / Warren-V / Pratt / Howe / K)
+          for (let i = 1; i < nd; i++) {
+            const xi = x0T + i * aP;
+            if (ts.subtype !== "warren") {
+              addMemberBeam3D([xi, yPl, zBotAt(xi)], [xi, yPl, zTopAt(xi)], bDg * 0.85, bDg * 0.85, mats.steelBrace, true);
+            }
+          }
+          const iDiagLo = ts.through ? 1 : 0, iDiagHi = ts.through ? nd - 1 : nd;
+          for (let i = iDiagLo; i < iDiagHi; i++) {
+            const xa = x0T + i * aP, xb = x0T + (i + 1) * aP;
+            const leftHalf = i < nd / 2;
+            if (ts.subtype === "k") {
+              const zMidA = 0.5 * (zBotAt(xa) + zTopAt(xa)), zMidB = 0.5 * (zBotAt(xb) + zTopAt(xb));
+              if (leftHalf) {
+                addMemberBeam3D([xa, yPl, zMidA], [xb, yPl, zTopAt(xb)], bDg, bDg, mats.steelBrace, true);
+                addMemberBeam3D([xa, yPl, zMidA], [xb, yPl, zBotAt(xb)], bDg, bDg, mats.steelBrace, true);
+              } else {
+                addMemberBeam3D([xb, yPl, zMidB], [xa, yPl, zTopAt(xa)], bDg, bDg, mats.steelBrace, true);
+                addMemberBeam3D([xb, yPl, zMidB], [xa, yPl, zBotAt(xa)], bDg, bDg, mats.steelBrace, true);
+              }
+            } else if (ts.subtype === "pratt") {
+              if (leftHalf) addMemberBeam3D([xa, yPl, zTopAt(xa)], [xb, yPl, zBotAt(xb)], bDg, bDg, mats.steelBrace, true);
+              else addMemberBeam3D([xb, yPl, zTopAt(xb)], [xa, yPl, zBotAt(xa)], bDg, bDg, mats.steelBrace, true);
+            } else if (ts.subtype === "howe") {
+              if (leftHalf) addMemberBeam3D([xa, yPl, zBotAt(xa)], [xb, yPl, zTopAt(xb)], bDg, bDg, mats.steelBrace, true);
+              else addMemberBeam3D([xb, yPl, zBotAt(xb)], [xa, yPl, zTopAt(xa)], bDg, bDg, mats.steelBrace, true);
+            } else {
+              // Warren / Warren with verticals: alternating zig-zag!
+              if (i % 2 === 1) addMemberBeam3D([xa, yPl, zTopAt(xa)], [xb, yPl, zBotAt(xb)], bDg, bDg, mats.steelBrace, true);
+              else addMemberBeam3D([xa, yPl, zBotAt(xa)], [xb, yPl, zTopAt(xb)], bDg, bDg, mats.steelBrace, true);
+            }
+          }
+        });
+
+        // Transverse Cross Floor-Beams at Every Panel Node + Top Lateral Wind X-Bracing + Longitudinal Stringers!
+        for (let i = 0; i <= nd; i++) {
+          const xi = x0T + i * aP;
+          const zFb = ts.through ? (frlAt(xi) - D + 0.29) : (frlAt(xi) - wcThk - ds - 0.30);
+          addMemberBeam3D([xi, -bt / 2, zFb], [xi, +bt / 2, zFb], 0.34, 0.58, mats.steelBlue, true);
+          if (i >= 1 && i <= nd - 1) {
+            const zTopStr = zTopAt(xi);
+            addMemberBeam3D([xi, -bt / 2, zTopStr], [xi, +bt / 2, zTopStr], bDg * 0.78, bDg * 0.78, mats.steelBrace, true);
+            if (i < nd - 1) {
+              const xNext = x0T + (i + 1) * aP, zNext = zTopAt(xNext);
+              addMemberBeam3D([xi, -bt / 2, zTopStr], [xNext, +bt / 2, zNext], bDg * 0.55, bDg * 0.55, mats.steelBrace, true, false);
+              addMemberBeam3D([xi, +bt / 2, zTopStr], [xNext, -bt / 2, zNext], bDg * 0.55, bDg * 0.55, mats.steelBrace, true, false);
+            }
+          }
+        }
+        [-Wc * 0.32, 0, +Wc * 0.32].forEach(yStr => {
+          addMemberBeam3D([x0T, yStr, frlAt(x0T) - wcThk - ds - 0.16], [x0T + nd * aP, yStr, frlAt(x0T + nd * aP) - wcThk - ds - 0.16], 0.20, 0.32, mats.steelBrace, true, false);
+        });
+      }
+
+      // ---- 8. `arch` : Steel Tied Arch Bridge (Twin Parabolic Box Ribs + Tie Girders + Overhead K-Bracing + Hangers) ----
+      else if (stp === "arch") {
+        const ls = geo.longspan_spec;
+        const btA = ls.arch_bt_m;
+        const fRise = ls.sag_m;
+        const bRib = ls.arch_rib_b_m;
+        const xA0 = spn.x_brg_start_m, xA1 = spn.x_brg_end_m, LA = spn.L_eff_brg_m;
+        const nSegA = 28;
+        const hTie = 1.10;
+        const archZAt = xCh => {
+          const u = clamp((xCh - xA0) / Math.max(1e-6, LA), 0, 1);
+          return (frlAt(xCh) - D + hTie * 0.65) + 4 * fRise * u * (1 - u);
+        };
+
+        [-btA / 2, +btA / 2].forEach(yRib => {
+          // Steel Box Tie-Girder along Deck Edge (bottom face at frlAt(x) - D = zSoffit -> 0.0mm air gap on bearings!)
+          addMemberBeam3D([xS, yRib, frlAt(xS) - D + hTie / 2], [xE, yRib, frlAt(xE) - D + hTie / 2], bRib * 0.76, hTie, mats.steelBlue, true);
+          // Smooth Parabolic Box Arch Rib
+          for (let s = 0; s < nSegA; s++) {
+            const xa = xA0 + (LA * s) / nSegA, xb = xA0 + (LA * (s + 1)) / nSegA;
+            addMemberBeam3D([xa, yRib, archZAt(xa)], [xb, yRib, archZAt(xb)], bRib, bRib, mats.steelBlue, true);
+          }
+        });
+
+        // Vertical High-Tensile Hanger Pairs + Transverse Steel Floorbeams + Overhead K-Arch Wind Bracing (where clear height > 5.5m)
+        const nHang = Math.max(6, Math.round(LA / Math.max(6.0, ls.hanger_sp_m)));
+        for (let h = 1; h < nHang; h++) {
+          const xh = xA0 + (LA * h) / nHang;
+          const zTie = frlAt(xh) - 0.55;
+          const zRib = archZAt(xh);
+          // Transverse steel floorbeam under deck
+          addMemberBeam3D([xh, -btA / 2, zTie - 0.25], [xh, +btA / 2, zTie - 0.25], 0.36, 0.62, mats.steelBrace, true);
+          // Twin vertical hangers
+          [-btA / 2, +btA / 2].forEach(yRib => {
+            if (zRib > zTie + 0.8) addCable3D([xh, yRib, zTie + 0.15], [xh, yRib, zRib - bRib * 0.35], 0.045, true);
+          });
+          // Overhead transverse arch bracing strut (leaving 5.5m vehicular clearance near portals!)
+          if (zRib - frlAt(xh) > 5.8) {
+            addMemberBeam3D([xh, -btA / 2, zRib], [xh, +btA / 2, zRib], bRib * 0.55, bRib * 0.55, mats.steelBrace, true);
+            const xNext = xA0 + (LA * (h + 1)) / nHang;
+            if (h < nHang - 1 && archZAt(xNext) - frlAt(xNext) > 5.8) {
+              const zMidN = archZAt(xNext);
+              addMemberBeam3D([xh, -btA / 2, zRib], [xNext, 0, zMidN], bRib * 0.38, bRib * 0.38, mats.steelBrace, true, false);
+              addMemberBeam3D([xh, +btA / 2, zRib], [xNext, 0, zMidN], bRib * 0.38, bRib * 0.38, mats.steelBrace, true, false);
+            }
+          }
+        }
+      }
+
+      // ---- 9. `cs` & `susp` : Streamlined Aerodynamic Twin-Edge / Orthotropic Steel Box Deck Spine ----
+      else if (stp === "cs" || stp === "susp") {
+        const isCompCS = stp === "cs" && geo.longspan_spec.cs_composite;
+        if (isCompCS) {
+          // Steel Twin-Edge Girders + Cross Floorbeams at 5m spacing (lofted along frlAt -> exact bearing soffit!)
+          [-W / 2 + 0.45, +W / 2 - 0.45].forEach(yEdge => {
+            const egGeom = buildLoftedSolid(deckSts, xCh => [
+              [yEdge - 0.35, frlAt(xCh) - D], [yEdge + 0.35, frlAt(xCh) - D],
+              [yEdge + 0.35, frlAt(xCh) - wcThk - ds], [yEdge - 0.35, frlAt(xCh) - wcThk - ds],
+            ], true);
+            addSolid(egGeom, mats.steelBlue);
+          });
+          const nCb = Math.max(4, Math.min(45, Math.round(Lg / 5.0)));
+          for (let c = 0; c <= nCb; c++) {
+            const xc = xS + (Lg * c) / nCb;
+            addMemberBeam3D([xc, -W / 2 + 0.5, frlAt(xc) - D * 0.55], [xc, +W / 2 - 0.5, frlAt(xc) - D * 0.55], 0.30, D * 0.68, mats.steelBrace, true, false);
+          }
+        } else {
+          // Streamlined Aerodynamic Hexagonal Closed Box Spine (PSC for `cs`, Orthotropic Steel for `susp`)!
+          const aeroGeom = buildLoftedSolid(deckSts, xCh => {
+            const zTopA = frlAt(xCh) - wcThk - ds;
+            const zBotA = frlAt(xCh) - D;
+            const zNose = 0.55 * zTopA + 0.45 * zBotA;
+            return [
+              [-W * 0.34, zBotA],
+              [+W * 0.34, zBotA],
+              [+W * 0.50, zNose],
+              [+W * 0.46, zTopA],
+              [-W * 0.46, zTopA],
+              [-W * 0.50, zNose],
+            ];
+          }, true);
+          addSolid(aeroGeom, stp === "susp" ? mats.steelBlue : mats.girderConc);
+        }
+      }
+
+      // Span Callout Tag
+      state3d.labelsData.push({
+        pt: mapPt((spn.ch_start_m + spn.ch_end_m) / 2, 0, frlAt((spn.ch_start_m + spn.ch_end_m) / 2) + Math.max(1.6, geo.total_length_m * 0.012), false),
+        text: `Span ${spn.index}: ${spn.L_c2c_m.toFixed(1)} m`,
+        kind: "span",
+      });
+    });
+
+    // -----------------------------------------------------------------------
+    // A2. LONG-SPAN STAY CABLES (`cs`, `extra`) & SUSPENSION CABLES + ANCHORAGES (`susp`)
+    // -----------------------------------------------------------------------
+    if ((geo.bridge_type === "cs" || geo.bridge_type === "extra") && geo.piers.length >= 2) {
+      const ls = geo.longspan_spec;
+      const cabRad = Math.max(0.055, geo.total_length_m * 0.00018);
+      const yAnchorPlanes = [-ls.pylon_dist_m / 2, +ls.pylon_dist_m / 2];
+      const yDeckEdges = [-W / 2 + 0.32, +W / 2 - 0.32];
+
+      // Build deterministic stay pairs around P1 (sgnMain = +1, sgnBack = -1) & P2 (sgnMain = -1, sgnBack = +1)
+      geo.piers.slice(0, 2).forEach((pyl, pIdx) => {
+        const xp = pyl.chainage_m;
+        const sgnMain = pIdx === 0 ? +1 : -1;
+        const hp = ls.hp_above_deck_m;
+        let staysList = ls.stays && ls.stays.length ? ls.stays : null;
+        if (!staysList) {
+          staysList = [];
+          const sd = geo.bridge_type === "extra" ? Math.max(5, ls.Lm_m / 24) : 10;
+          const x0St = geo.bridge_type === "extra" ? 10 : 12;
+          const nM = Math.max(3, Math.floor((ls.Lm_m / 2 - 4 - x0St) / sd) + 1);
+          for (let i = 0; i < nM; i++) {
+            const xDist = x0St + i * sd;
+            const hRel = ls.stay_arrangement === "fan" ? (hp - 1.2)
+              : ls.stay_arrangement === "harp" ? Math.max(3.0, (xDist / (ls.Lm_m / 2 - 4)) * (hp - 1.2))
+              : (0.58 * (hp - 1.2) + 0.42 * (hp - 1.2) * (nM > 1 ? i / (nM - 1) : 1));
+            staysList.push({ side: "main", x: xDist, h: hRel });
+            if (xDist <= ls.Ls_m - 2.5) staysList.push({ side: "back", x: xDist, h: hRel });
+          }
+        }
+        staysList.forEach(st => {
+          const dirX = st.side === "main" ? sgnMain : -sgnMain;
+          const xDeck = xp + dirX * st.x;
+          if (xDeck < geo.x0_chainage_m + 1.0 || xDeck > geo.x0_chainage_m + geo.total_length_m - 1.0) return;
+          const zDeck = pyl.frl_m - 0.25;
+          const zTowerAnchor = pyl.frl_m + st.h;
+          for (let pl = 0; pl < 2; pl++) {
+            addCable3D([xp, yAnchorPlanes[pl], zTowerAnchor], [xDeck, yDeckEdges[pl], zDeck], cabRad, true);
+          }
+        });
+      });
+    } else if (geo.bridge_type === "susp" && geo.piers.length >= 2) {
+      const ls = geo.longspan_spec;
+      const p1 = geo.piers[0], p2 = geo.piers[1];
+      const ab1 = geo.abutments[0], ab2 = geo.abutments[1];
+      const yCabPlanes = [-ls.pylon_dist_m / 2, +ls.pylon_dist_m / 2];
+      const zSaddle1 = p1.pylon_top_rl_m - 0.8, zSaddle2 = p2.pylon_top_rl_m - 0.8;
+      const fSag = ls.sag_m;
+      const mainCabRad = Math.max(0.18, ls.Lm_m * 0.00045);
+      const hangRad = Math.max(0.045, ls.Lm_m * 0.00012);
+
+      // Massive Gravity Concrete Cable Anchorage Blocks behind A1 & A2!
+      const anchSide = Math.max(9.0, Math.cbrt(ls.anchorage_vol_m3));
+      const xAnc1 = ab1.chainage_m - anchSide * 0.95;
+      const xAnc2 = ab2.chainage_m + anchSide * 0.95;
+      [
+        { xc: xAnc1, abRef: ab1, sgn: -1 },
+        { xc: xAnc2, abRef: ab2, sgn: +1 },
+      ].forEach(anc => {
+        const zAncTop = anc.abRef.frl_m + 1.4;
+        const zAncBot = Math.min(anc.abRef.gl_m - 3.5, anc.abRef.foundation.cap_bot_rl_m);
+        addSkewBox(
+          anc.xc - anchSide * 0.55, anc.xc + anchSide * 0.55,
+          -ls.pylon_dist_m * 0.62, +ls.pylon_dist_m * 0.62,
+          zAncBot, zAncTop, mats.fndConc, true
+        );
+        state3d.labelsData.push({
+          pt: mapPt(anc.xc, 0, zAncTop + 2.2, true),
+          text: `Gravity Anchorage (${Math.round(ls.anchorage_vol_m3)} m³)`,
+          kind: "abut",
+        });
+      });
+
+      // Dual Main Parabolic Suspension Cables (Main Span + Side Back-Stays) + Vertical Suspender Pairs every ~12m!
+      const zCabMain = xCh => {
+        const u = clamp((xCh - p1.chainage_m) / Math.max(1e-6, p2.chainage_m - p1.chainage_m), 0, 1);
+        const zChord = zSaddle1 + u * (zSaddle2 - zSaddle1);
+        return zChord - 4 * fSag * u * (1 - u);
+      };
+      const zCabSide1 = xCh => {
+        const u = clamp((xCh - xAnc1) / Math.max(1e-6, p1.chainage_m - xAnc1), 0, 1);
+        return (ab1.frl_m + 0.6) + u * (zSaddle1 - (ab1.frl_m + 0.6)) - 0.14 * fSag * 4 * u * (1 - u);
+      };
+      const zCabSide2 = xCh => {
+        const u = clamp((xCh - p2.chainage_m) / Math.max(1e-6, xAnc2 - p2.chainage_m), 0, 1);
+        return zSaddle2 + u * ((ab2.frl_m + 0.6) - zSaddle2) - 0.14 * fSag * 4 * u * (1 - u);
+      };
+
+      yCabPlanes.forEach(yCab => {
+        const nSegM = 36, nSegS = 16;
+        for (let s = 0; s < nSegS; s++) {
+          const xa = xAnc1 + ((p1.chainage_m - xAnc1) * s) / nSegS;
+          const xb = xAnc1 + ((p1.chainage_m - xAnc1) * (s + 1)) / nSegS;
+          addCable3D([xa, yCab, zCabSide1(xa)], [xb, yCab, zCabSide1(xb)], mainCabRad, true);
+        }
+        for (let s = 0; s < nSegM; s++) {
+          const xa = p1.chainage_m + ((p2.chainage_m - p1.chainage_m) * s) / nSegM;
+          const xb = p1.chainage_m + ((p2.chainage_m - p1.chainage_m) * (s + 1)) / nSegM;
+          addCable3D([xa, yCab, zCabMain(xa)], [xb, yCab, zCabMain(xb)], mainCabRad, true);
+        }
+        for (let s = 0; s < nSegS; s++) {
+          const xa = p2.chainage_m + ((xAnc2 - p2.chainage_m) * s) / nSegS;
+          const xb = p2.chainage_m + ((xAnc2 - p2.chainage_m) * (s + 1)) / nSegS;
+          addCable3D([xa, yCab, zCabSide2(xa)], [xb, yCab, zCabSide2(xb)], mainCabRad, true);
+        }
+      });
+
+      // Vertical Suspender Hangers across Main Span & Side Spans
+      const hStep = Math.max(10.0, ls.hanger_sp_m);
+      for (let xh = ab1.chainage_m + hStep; xh <= ab2.chainage_m - hStep * 0.5; xh += hStep) {
+        if (Math.abs(xh - p1.chainage_m) < hStep * 0.45 || Math.abs(xh - p2.chainage_m) < hStep * 0.45) continue;
+        const zCab = xh < p1.chainage_m ? zCabSide1(xh) : xh <= p2.chainage_m ? zCabMain(xh) : zCabSide2(xh);
+        const zDeckAttach = p1.frl_m - 0.15;
+        if (zCab > zDeckAttach + 1.2) {
+          [-W / 2 + 0.35, +W / 2 - 0.35].forEach((yDk, idxPl) => {
+            addCable3D([xh, yDk, zDeckAttach], [xh, yCabPlanes[idxPl], zCab], hangRad, true);
+          });
+        }
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // B. CHANNEL-ALIGNED SUBSTRUCTURE & FOUNDATION HELPERS
+    // -----------------------------------------------------------------------
+    function buildChannelLoftedSolid(x0, uStations, ringFn) {
+      const nSt = uStations.length;
+      const rings3 = uStations.map((uN, si) => ringFn(uN, si).map(([vF, zR]) => mapChannelPt(x0, uN, vF, zR)));
+      const nP = rings3[0].length;
+      const pos = [], idx = [];
+      for (let si = 0; si < nSt; si++) {
+        for (let pi = 0; pi < nP; pi++) {
+          const v = rings3[si][pi];
+          pos.push(v.x, v.y, v.z);
+        }
+      }
+      for (let si = 0; si < nSt - 1; si++) {
+        const a0 = si * nP, b0 = (si + 1) * nP;
+        for (let pi = 0; pi < nP; pi++) {
+          const pn = (pi + 1) % nP;
+          idx.push(a0 + pi, b0 + pi, b0 + pn, a0 + pi, b0 + pn, a0 + pn);
+        }
+      }
+      [0, nSt - 1].forEach((si, endFlag) => {
+        const ring2 = ringFn(uStations[si], si);
+        const contour = ring2.map(([vF, zR]) => new THREE.Vector2(vF, zR));
+        const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+        const base = si * nP;
+        tris.forEach(t => {
+          if (endFlag === 0) idx.push(base + t[0], base + t[2], base + t[1]);
+          else idx.push(base + t[0], base + t[1], base + t[2]);
+        });
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      return g;
+    }
+
+    function addChannelBox(x0, u0, u1, v0, v1, z0, z1, mat, group) {
+      const g = buildChannelLoftedSolid(x0, [u0, u1], () => [
+        [v0, z0], [v1, z0], [v1, z1], [v0, z1],
+      ]);
+      return addSolid(g, mat, group);
+    }
+
+    function addChannelVertCylinder(x0, uNorm, vFlow, radius, zBot, zTop, segs, mat, group) {
+      const h = Math.max(0.05, zTop - zBot);
+      const cg = new THREE.CylinderGeometry(radius, radius, h, segs || 24);
+      const pMid = mapChannelPt(x0, uNorm, vFlow, (zBot + zTop) / 2);
+      cg.translate(pMid.x, pMid.y, pMid.z);
+      return addSolid(cg, mat, group);
+    }
+
+    function getBearingYList() {
+      if (geo.bearings && Array.isArray(geo.bearings.y_positions_m) && geo.bearings.y_positions_m.length) {
+        return geo.bearings.y_positions_m;
+      }
+      return tb.girder_y_m;
+    }
+
+    function buildBearingRow(xSupCenter, dxEcc, zCapTop, zSoffit, yPositions) {
+      const brg = geo.bearings;
+      const soleThk = Math.min(0.028, brg.brg_h_m * 0.18);
+      const pedTop = zSoffit - brg.brg_h_m;
+      const uBrg = dxEcc * cosSkew;
+      yPositions.forEach(yg => {
+        // Exact orthogonal inverse of mapChannelPt so (xSupCenter, uBrg, vBrg) === (xSupCenter + dxEcc + yg*tanSkew, yg)!
+        const vBrg = dxEcc * sinSkew + yg * secSkew;
+        if (pedTop > zCapTop + 0.015) {
+          addChannelBox(
+            xSupCenter,
+            uBrg - brg.ped_l_m / 2, uBrg + brg.ped_l_m / 2,
+            vBrg - brg.ped_w_m / 2, vBrg + brg.ped_w_m / 2,
+            zCapTop, pedTop, mats.pedestal, state3d.bridgeGroup
+          );
+        }
+        // Bottom anchor plate + Elastomeric/POT bearing block + Top steel sole plate touching girder/slab soffit at zSoffit (0.0mm gap!)
+        addChannelBox(
+          xSupCenter,
+          uBrg - brg.brg_l_m * 0.56, uBrg + brg.brg_l_m * 0.56,
+          vBrg - brg.brg_w_m * 0.56, vBrg + brg.brg_w_m * 0.56,
+          pedTop, pedTop + soleThk, mats.steelBlue, state3d.bridgeGroup
+        );
+        addChannelBox(
+          xSupCenter,
+          uBrg - brg.brg_l_m / 2, uBrg + brg.brg_l_m / 2,
+          vBrg - brg.brg_w_m / 2, vBrg + brg.brg_w_m / 2,
+          pedTop + soleThk, zSoffit - soleThk, mats.neoprene, state3d.bridgeGroup
+        );
+        addChannelBox(
+          xSupCenter,
+          uBrg - brg.brg_l_m * 0.56, uBrg + brg.brg_l_m * 0.56,
+          vBrg - brg.brg_w_m * 0.56, vBrg + brg.brg_w_m * 0.56,
+          zSoffit - soleThk, zSoffit, mats.steelBlue, state3d.bridgeGroup
+        );
+        const vJack = vBrg + (yg >= 0 ? -0.62 * secSkew : +0.62 * secSkew);
+        addChannelBox(xSupCenter, uBrg - 0.16, uBrg + 0.16, vJack - 0.16, vJack + 0.16, zCapTop, zCapTop + 0.06, mats.jackPad, state3d.bridgeGroup);
+      });
+    }
+
+    function buildFoundation3D(xCenter, fnd, labelTag) {
+      const hw = fnd.cap_w_long_m / 2;
+      const hl = fnd.cap_l_trans_m / 2;
+      addChannelBox(xCenter, -hw - 0.15, +hw + 0.15, -hl - 0.15, +hl + 0.15, fnd.cap_bot_rl_m - 0.15, fnd.cap_bot_rl_m, mats.pccMat, state3d.bridgeGroup);
+      addChannelBox(xCenter, -hw, +hw, -hl, +hl, fnd.cap_bot_rl_m, fnd.cap_top_rl_m, mats.fndConc, state3d.bridgeGroup);
+
+      if (fnd.kind === "pile") {
+        const rP = fnd.Dp / 2;
+        for (let ix = 0; ix < fnd.n_long; ix++) {
+          const uN = (ix - (fnd.n_long - 1) / 2) * fnd.pitch_long_m;
+          for (let iy = 0; iy < fnd.n_trans; iy++) {
+            const vF = (iy - (fnd.n_trans - 1) / 2) * fnd.pitch_trans_m;
+            addChannelVertCylinder(xCenter, uN, vF, rP, fnd.toe_rl_m, fnd.cap_bot_rl_m + 0.15, 20, mats.fndConc);
+          }
+        }
+      } else if (fnd.kind === "well") {
+        const rOut = fnd.D_outer_m / 2;
+        const stepV = fnd.n_wells > 1 ? fnd.D_outer_m + 1.0 : 0;
+        for (let w = 0; w < fnd.n_wells; w++) {
+          const vW = (w - (fnd.n_wells - 1) / 2) * stepV;
+          addChannelVertCylinder(xCenter, 0, vW, rOut, fnd.toe_rl_m, fnd.cap_bot_rl_m, 26, mats.fndConc);
+        }
+      }
+      if (labelTag) {
+        state3d.labelsData.push({
+          pt: mapChannelPt(xCenter, 0, hl + 0.8, fnd.toe_rl_m + 0.6),
+          text: `${labelTag} Toe RL ${fnd.toe_rl_m.toFixed(2)}m`,
+          kind: "fnd",
+        });
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // C. INTERMEDIATE PIERS & FULL-HEIGHT 3D H-FRAME PYLONS / TOWERS
+    // -----------------------------------------------------------------------
+    if (geo.bridge_type !== "boxb") {
+      const yBrgs = getBearingYList();
+
+      geo.piers.forEach(pr => {
+        const xp = pr.chainage_m;
+        const hLSkew = (pr.cap_l_skew_m || pr.cap_l_trans_m * secSkew) / 2;
+        const hWNorm = Math.max(pr.cap_w_long_m / 2, geo.bearings.pier_twin_offset_m * cosSkew + geo.bearings.ped_l_m * 0.65 + 0.25);
+
+        if (pr.pier_type === "pylon") {
+          // Full-Height 3D H-Frame / Portal Concrete Tower (`cs`, `extra`, `susp`)!
+          const bl = pr.pylon_bl_m, bt = pr.pylon_bt_m;
+          const zFndTop = pr.foundation.cap_top_rl_m;
+          const zTopPyl = pr.pylon_top_rl_m;
+
+          // Twin Hollow/Tapered Pylon Legs rising from Pile Cap to Tower Top!
+          pr.col_y_m.forEach(yc => {
+            const vLeg = yc * secSkew;
+            addChannelBox(xp, -bl / 2, +bl / 2, vLeg - bt / 2, vLeg + bt / 2, zFndTop, zTopPyl, mats.subConc);
+            // Saddle / Cap Finial at Tower Peak
+            addChannelBox(xp, -bl * 0.56, +bl * 0.56, vLeg - bt * 0.56, vLeg + bt * 0.56, zTopPyl - 1.2, zTopPyl + 0.8, mats.pedestal);
+          });
+
+          // Lower Deck-Supporting Cross-Beam + Bearings
+          const vInner = Math.abs(pr.col_y_m[0]) * secSkew + bt * 0.35;
+          addChannelBox(xp, -bl * 0.46, +bl * 0.46, -vInner, +vInner, pr.z_cap_bot_m, pr.z_cap_top_m, mats.subConc);
+          buildBearingRow(xp, 0.0, pr.z_cap_top_m, pr.z_soffit_m, yBrgs);
+
+          // Upper & Intermediate Portal Cross-Struts (above vehicular clearance!)
+          const hAbove = zTopPyl - pr.frl_m;
+          if (hAbove > 14.0) {
+            const zTopStrut = zTopPyl - Math.max(2.2, hAbove * 0.08);
+            const hStrut = clamp(bl * 0.45, 1.6, 3.2);
+            addChannelBox(xp, -bl * 0.38, +bl * 0.38, -vInner, +vInner, zTopStrut - hStrut, zTopStrut, mats.subConc);
+            if (hAbove > 32.0) {
+              const zMidStrut = pr.frl_m + Math.max(8.5, hAbove * 0.52);
+              addChannelBox(xp, -bl * 0.35, +bl * 0.35, -vInner, +vInner, zMidStrut - hStrut * 0.85, zMidStrut, mats.subConc);
+            }
+          }
+
+          buildFoundation3D(xp, pr.foundation, pr.name);
+          state3d.labelsData.push({
+            pt: mapChannelPt(xp, 0, 0, zTopPyl + 2.5),
+            text: `${pr.name} Tower (Top RL ${zTopPyl.toFixed(1)}m · ${bl.toFixed(1)}×${bt.toFixed(1)}m)`,
+            kind: "pier",
+          });
+          return;
+        }
+
+        // Standard Highway / River Pier Cap + Columns/Wall + Twin/Single Bearings
+        if (pr.pier_type === "hammer") {
+          const capGeom = buildChannelLoftedSolid(xp, [-hWNorm, +hWNorm], () => [
+            [-hLSkew, pr.z_cap_top_m - pr.cap_h_m * 0.42],
+            [-pr.col_dia_m * 0.85, pr.z_cap_bot_m],
+            [+pr.col_dia_m * 0.85, pr.z_cap_bot_m],
+            [+hLSkew, pr.z_cap_top_m - pr.cap_h_m * 0.42],
+            [+hLSkew, pr.z_cap_top_m],
+            [-hLSkew, pr.z_cap_top_m],
+          ]);
+          addSolid(capGeom, mats.subConc);
+        } else {
+          const vOuterCol = pr.col_y_m.length > 1
+            ? Math.abs(pr.col_y_m[pr.col_y_m.length - 1]) * secSkew + pr.col_dia_m * 0.45
+            : pr.col_dia_m * 0.6;
+          const vShoulder = Math.min(hLSkew - 0.15, vOuterCol);
+          const capGeom = buildChannelLoftedSolid(xp, [-hWNorm, +hWNorm], () => [
+            [-hLSkew, pr.z_cap_top_m - pr.cap_h_m * 0.55],
+            [-vShoulder, pr.z_cap_bot_m],
+            [+vShoulder, pr.z_cap_bot_m],
+            [+hLSkew, pr.z_cap_top_m - pr.cap_h_m * 0.55],
+            [+hLSkew, pr.z_cap_top_m],
+            [-hLSkew, pr.z_cap_top_m],
+          ]);
+          addSolid(capGeom, mats.subConc);
+        }
+
+        [-hLSkew + 0.24, +hLSkew - 0.24].forEach(vs => {
+          addChannelBox(xp, -hWNorm * 0.72, +hWNorm * 0.72, vs - 0.20, vs + 0.20, pr.z_cap_top_m, pr.z_cap_top_m + 0.48, mats.subConc);
+        });
+
+        if (geo.continuous) {
+          buildBearingRow(xp, 0.0, pr.z_cap_top_m, pr.z_soffit_m, yBrgs);
+        } else {
+          buildBearingRow(xp, -geo.bearings.pier_twin_offset_m, pr.z_cap_top_m, pr.z_soffit_left_m != null ? pr.z_soffit_left_m : pr.z_soffit_m, yBrgs);
+          buildBearingRow(xp, +geo.bearings.pier_twin_offset_m, pr.z_cap_top_m, pr.z_soffit_right_m != null ? pr.z_soffit_right_m : pr.z_soffit_m, yBrgs);
+        }
+
+        const zColBot = pr.foundation.cap_top_rl_m;
+        if (pr.pier_type === "wall") {
+          const wSkewLen = pr.wall_len_skew_m || pr.wall_len_trans_m * secSkew;
+          const hwWall = Math.max(0.8, wSkewLen / 2 - pr.col_dia_m / 2);
+          addChannelBox(xp, -pr.col_dia_m / 2, +pr.col_dia_m / 2, -hwWall, +hwWall, zColBot, pr.z_cap_bot_m, mats.subConc);
+          addChannelVertCylinder(xp, 0, -hwWall, pr.col_dia_m / 2, zColBot, pr.z_cap_bot_m, 20, mats.subConc);
+          addChannelVertCylinder(xp, 0, +hwWall, pr.col_dia_m / 2, zColBot, pr.z_cap_bot_m, 20, mats.subConc);
+        } else if (pr.pier_type === "hammer") {
+          addChannelBox(xp, -pr.col_dia_m / 2, +pr.col_dia_m / 2, -1.35, +1.35, zColBot, pr.z_cap_bot_m, mats.subConc);
+          addChannelVertCylinder(xp, 0, -1.35, pr.col_dia_m / 2, zColBot, pr.z_cap_bot_m, 18, mats.subConc);
+          addChannelVertCylinder(xp, 0, +1.35, pr.col_dia_m / 2, zColBot, pr.z_cap_bot_m, 18, mats.subConc);
+        } else {
+          pr.col_y_m.forEach(yc => {
+            addChannelVertCylinder(xp, 0, yc * secSkew, pr.col_dia_m / 2, zColBot, pr.z_cap_bot_m + 0.02, 26, mats.subConc);
+          });
+        }
+
+        buildFoundation3D(xp, pr.foundation, pr.name);
+        state3d.labelsData.push({
+          pt: mapChannelPt(xp, 0, -hLSkew - 0.7, pr.z_cap_top_m),
+          text: `${pr.name} (${pr.pier_type.toUpperCase()} Ø${(pr.col_dia_m * 1000).toFixed(0)})`,
+          kind: "pier",
+        });
+      });
+
+      // ---------------------------------------------------------------------
+      // D. ABUTMENTS + DIRT WALLS + U-RETURN WALLS + 3.50m APPROACH SLABS
+      // ---------------------------------------------------------------------
+      geo.abutments.forEach(abSpec => {
+        const xa = abSpec.chainage_m;
+        const sgn = abSpec.backfill_sgn;
+        const hWDeck = W / 2;
+        const hWAb = (abSpec.seat_width_trans_m || W) / 2;
+        const stemHalfRoad = (abSpec.stem_thk_m / 2) * secSkew;
+        const zFndTop = abSpec.foundation.cap_top_rl_m;
+
+        const xFront = xa - sgn * abSpec.cap_front_proj_m * secSkew;
+        const xBack = xa + sgn * abSpec.cap_back_proj_m * secSkew;
+        const xStemF = xa - sgn * stemHalfRoad;
+        const xStemB = xa + sgn * stemHalfRoad;
+        const zCapMid = abSpec.z_cap_bot_m + abSpec.cap_h_m * 0.48;
+        const xCapSorted = [xFront, xStemF, xStemB, xBack].sort((a, b) => a - b);
+        const capZBotAt = xVal => (Math.abs(xVal - xa) <= stemHalfRoad + 1e-4 ? abSpec.z_cap_bot_m : zCapMid);
+
+        const abCapGeom = buildLoftedSolid(xCapSorted, xCh => [
+          [-hWAb, capZBotAt(xCh)], [+hWAb, capZBotAt(xCh)],
+          [+hWAb, abSpec.z_cap_top_m], [-hWAb, abSpec.z_cap_top_m],
+        ], true);
+        addSolid(abCapGeom, mats.subConc);
+
+        buildBearingRow(xa, 0.0, abSpec.z_cap_top_m, abSpec.z_soffit_m, yBrgs);
+
+        const xDwBack = xBack;
+        const xDwFront = xBack - sgn * abSpec.dirt_wall_thk_m * secSkew;
+        addSkewBox(Math.min(xDwFront, xDwBack), Math.max(xDwFront, xDwBack), -hWAb, +hWAb, abSpec.z_cap_top_m, abSpec.frl_m, mats.subConc, true);
+
+        const xBrkOut = xDwBack + sgn * 0.32 * secSkew;
+        const xBrkPair = [xDwBack, xBrkOut].sort((a, b) => a - b);
+        const brkGeom = buildLoftedSolid(xBrkPair, xCh => {
+          const zB = Math.abs(xCh - xDwBack) < 1e-4 ? (abSpec.frl_m - 0.72) : (abSpec.frl_m - 0.42);
+          return [[-hWDeck, zB], [+hWDeck, zB], [+hWDeck, abSpec.frl_m - abSpec.approach_slab_thk_m], [-hWDeck, abSpec.frl_m - abSpec.approach_slab_thk_m]];
+        }, true);
+        addSolid(brkGeom, mats.subConc);
+
+        if (abSpec.approach_slab_len_m > 0.5) {
+          const xApEnd = xDwBack + sgn * abSpec.approach_slab_len_m;
+          addSkewBox(Math.min(xDwBack, xApEnd), Math.max(xDwBack, xApEnd), -hWDeck, +hWDeck, abSpec.frl_m - abSpec.approach_slab_thk_m, abSpec.frl_m, mats.deckConc, true);
+          addSkewBox(Math.min(xDwBack, xApEnd), Math.max(xDwBack, xApEnd), -hWDeck, +hWDeck, abSpec.frl_m - abSpec.approach_slab_thk_m - 0.10, abSpec.frl_m - abSpec.approach_slab_thk_m, mats.pccMat, true);
+        }
+
+        if (abSpec.abutment_type === "spill") {
+          const nSpCols = Math.max(2, Math.round((2 * hWAb * secSkew) / 3.4));
+          for (let c = 0; c < nSpCols; c++) {
+            const yc = -hWAb + 0.9 + ((2 * hWAb - 1.8) * c) / Math.max(1, nSpCols - 1);
+            addChannelBox(xa, -abSpec.stem_thk_m / 2, +abSpec.stem_thk_m / 2, yc * secSkew - 0.42, yc * secSkew + 0.42, zFndTop, abSpec.z_cap_bot_m, mats.subConc);
+          }
+        } else {
+          addSkewBox(xa - stemHalfRoad, xa + stemHalfRoad, -hWAb, +hWAb, zFndTop, abSpec.z_cap_bot_m, mats.subConc, true);
+          if (abSpec.abutment_type === "counterfort") {
+            const xHeel = xa + sgn * (abSpec.foundation.cap_w_long_m / 2 - 0.25) * secSkew;
+            const xCfPair = [xStemB, xHeel].sort((a, b) => a - b);
+            const nCf = Math.max(3, Math.round(W / 2.8));
+            for (let c = 0; c < nCf; c++) {
+              const yc = -hWDeck + 0.6 + ((W - 1.2) * c) / Math.max(1, nCf - 1);
+              if (Math.abs(xHeel - xStemB) > 0.35) {
+                const cfGeom = buildLoftedSolid(xCfPair, xCh => {
+                  const zTopCf = Math.abs(xCh - xStemB) < 1e-4 ? abSpec.z_cap_bot_m : (zFndTop + 0.35);
+                  return [[yc - 0.20, zFndTop], [yc + 0.20, zFndTop], [yc + 0.20, zTopCf], [yc - 0.20, zTopCf]];
+                }, true);
+                addSolid(cfGeom, mats.subConc);
+              }
+            }
+          }
+        }
+
+        const xRwEnd = xDwBack + sgn * abSpec.return_wall_len_m;
+        const rwThk = abSpec.return_wall_thk_m;
+        [-1, +1].forEach(side => {
+          const yOut = side * hWDeck, yIn = side * (hWDeck - rwThk);
+          const zRwBotInner = Math.max(zFndTop, abSpec.gl_m - 1.1);
+          const zRwBotOuter = Math.max(zRwBotInner, abSpec.gl_m - 0.7);
+          const xRwStart = abSpec.abutment_type === "spill" ? xDwBack : xStemB;
+          const xRwPair = [xRwStart, xRwEnd].sort((a, b) => a - b);
+          const rwGeom = buildLoftedSolid(xRwPair, xCh => {
+            const zB = Math.abs(xCh - xRwStart) < 1e-4 ? zRwBotInner : zRwBotOuter;
+            return [[Math.min(yIn, yOut), zB], [Math.max(yIn, yOut), zB], [Math.max(yIn, yOut), abSpec.frl_m + cbH * 0.85], [Math.min(yIn, yOut), abSpec.frl_m + cbH * 0.85]];
+          }, true);
+          addSolid(rwGeom, mats.subConc);
+        });
+
+        buildFoundation3D(xa, abSpec.foundation, abSpec.name);
+        state3d.labelsData.push({
+          pt: mapPt(xa, 0, abSpec.frl_m + Math.max(1.55, geo.total_length_m * 0.01), false),
+          text: `${abSpec.name} (${abSpec.abutment_type.toUpperCase()})`,
+          kind: "abut",
+        });
+      });
+    }
+
+    // -----------------------------------------------------------------------
+    // E. INDIAN STANDARD (IS:2502 / IRC:112) 3D REBAR BATCHED VECTOR LINES!
+    //    ZERO TubeGeometry / ZERO Solid Cylinders — Pure Crisp Vector Polylines!
+    // -----------------------------------------------------------------------
+    if (state3d.showRebar) {
+      const fullRebar = buildIS2502RebarModel(geo, true);
+      geo.rebar_detail = Object.assign({}, fullRebar, { _lines_by_role: undefined });
+      const roleMats = {
+        main: mats.lineRebarMain,
+        stirrup: mats.lineRebarStir,
+        sub: mats.lineRebarSub,
+        dist: mats.lineRebarDist,
+        tendon: mats.lineRebarTendon,
+      };
+      const linesMap = fullRebar._lines_by_role || {};
+      const buckets = ["super", "deck", "pier", "found", "abut"];
+      Object.keys(roleMats).forEach(roleKey => {
+        const list = linesMap[roleKey];
+        if (!list || !list.length) return;
+        const byBucket = { super: [], deck: [], pier: [], found: [], abut: [] };
+        for (let li = 0; li < list.length; li++) {
+          const item = list[li];
+          const pts = item && item.pts;
+          if (!pts || pts.length < 2) continue;
+          const bk = (item._bucket && byBucket[item._bucket]) ? item._bucket : "super";
+          const segCoords = byBucket[bk];
+          let prevV = mapPt(pts[0][0], pts[0][1], pts[0][2], item.applySkew !== false);
+          for (let k = 1; k < pts.length; k++) {
+            const curV = mapPt(pts[k][0], pts[k][1], pts[k][2], item.applySkew !== false);
+            segCoords.push(prevV.x, prevV.y, prevV.z, curV.x, curV.y, curV.z);
+            prevV = curV;
+          }
+        }
+        buckets.forEach(bk => {
+          const segCoords = byBucket[bk];
+          if (segCoords.length >= 6) {
+            const lg = new THREE.BufferGeometry();
+            lg.setAttribute("position", new THREE.Float32BufferAttribute(segCoords, 3));
+            const ls = new THREE.LineSegments(lg, roleMats[roleKey]);
+            ls.userData.rebarBucket = bk;
+            ls.userData.rebarRole = roleKey;
+            ls.visible = state3d.rebarFilters[bk] !== false;
+            state3d.rebarGroup.add(ls);
+          }
+        });
+      });
+    }
+
+    // -----------------------------------------------------------------------
+    // F. PHYSICALLY ACCURATE EARTH, EMBANKMENT, CHANNEL WATER & IRC:78 SCOUR
+    // -----------------------------------------------------------------------
+    const hs = geo.hydraulics_site;
+    const xMinSite = hs.min_ch_m != null ? hs.min_ch_m : (geo.x0_chainage_m - 12.0);
+    const xMaxSite = hs.max_ch_m != null ? hs.max_ch_m : (geo.x0_chainage_m + geo.total_length_m + 12.0);
+    const yHalfSite = Math.max(W * 1.55, 13.5, geo.bridge_type === "susp" || geo.bridge_type === "cs" ? geo.longspan_spec.pylon_dist_m * 1.15 : 0);
+
+    function addSitePolyline(ptsEng, colorHex, opacityVal) {
+      if (ptsEng.length < 2) return;
+      const arr = [];
+      ptsEng.forEach(([x, y, z]) => {
+        const v = mapPt(x, y, z, true);
+        arr.push(v.x, v.y, v.z);
+      });
+      const lg = new THREE.BufferGeometry();
+      lg.setAttribute("position", new THREE.Float32BufferAttribute(arr, 3));
+      const lm = new THREE.LineBasicMaterial({ color: colorHex, transparent: opacityVal < 0.99, opacity: opacityVal });
+      state3d.siteGroup.add(new THREE.Line(lg, lm));
+    }
+
+    function buildSurfaceSheet(xSts, yCols, zFn, mat) {
+      const nX = xSts.length, nY = yCols.length;
+      const pos = [], idx = [];
+      for (let ix = 0; ix < nX; ix++) {
+        for (let iy = 0; iy < nY; iy++) {
+          const v = mapPt(xSts[ix], yCols[iy], zFn(xSts[ix], yCols[iy]), true);
+          pos.push(v.x, v.y, v.z);
+        }
+      }
+      for (let ix = 0; ix < nX - 1; ix++) {
+        for (let iy = 0; iy < nY - 1; iy++) {
+          const a = ix * nY + iy, b = (ix + 1) * nY + iy;
+          idx.push(a, b, b + 1, a, b + 1, a + 1);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      const mesh = new THREE.Mesh(g, mat);
+      state3d.siteGroup.add(mesh);
+      return mesh;
+    }
+
+    const allToes = [
+      ...geo.piers.map(p => p.foundation.toe_rl_m),
+      ...geo.abutments.map(a => a.foundation.toe_rl_m),
+      hs.pier_scour_rl_m ?? hs.deepest_bed_rl_m,
+    ];
+    const zDeepBase = Math.min(...allToes) - 2.0;
+
+    if (state3d.gridHelper) {
+      const gScale = Math.max(1.0, (xMaxSite - xMinSite) / 140);
+      state3d.gridHelper.scale.set(gScale, 1, gScale);
+      state3d.gridHelper.position.y = (zDeepBase - zRef) - 0.5;
+    }
+
+    if (state3d.showSite) {
+      const stSet = new Set([xMinSite, xMaxSite, geo.x0_chainage_m, geo.x0_chainage_m + geo.total_length_m]);
+      (hs.survey_chs || []).forEach(c => { if (c >= xMinSite && c <= xMaxSite) stSet.add(c); });
+      (hs.scour_breaks_m || []).forEach(c => { if (c >= xMinSite && c <= xMaxSite) stSet.add(c); });
+      const nFine = 72;
+      for (let k = 0; k <= nFine; k++) stSet.add(xMinSite + ((xMaxSite - xMinSite) * k) / nFine);
+      const tSts = Array.from(stSet).sort((a, b) => a - b).filter((v, i, arr) => i === 0 || v - arr[i - 1] > 0.04);
+
+      const matAlluvial = new THREE.MeshStandardMaterial({ color: 0xd6b88c, roughness: 0.92, metalness: 0.01, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+      const matBearingSoil = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.95, metalness: 0.02, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide });
+
+      const scFn = hs.scour_fn || (x => hs.bed_fn(x));
+      const alluvGeom = buildLoftedSolid(tSts, xCh => {
+        const zTopG = hs.bed_fn(xCh);
+        const zBotG = Math.min(zTopG - 0.02, scFn(xCh));
+        return [[-yHalfSite, zBotG], [+yHalfSite, zBotG], [+yHalfSite, zTopG], [-yHalfSite, zTopG]];
+      }, true);
+      addSolid(alluvGeom, matAlluvial, state3d.siteGroup, false);
+
+      const bearGeom = buildLoftedSolid(tSts, xCh => {
+        const zTopS = scFn(xCh);
+        const zBotS = Math.min(zTopS - 0.10, zDeepBase);
+        return [[-yHalfSite, zBotS], [+yHalfSite, zBotS], [+yHalfSite, zTopS], [-yHalfSite, zTopS]];
+      }, true);
+      addSolid(bearGeom, matBearingSoil, state3d.siteGroup, false);
+
+      const matBedTop = new THREE.MeshStandardMaterial({ color: 0x9c7e5e, roughness: 0.90, metalness: 0.02, transparent: true, opacity: 0.68, depthWrite: false, side: THREE.DoubleSide });
+      buildSurfaceSheet(tSts, [-yHalfSite, -W * 0.65, 0, +W * 0.65, +yHalfSite], xCh => hs.bed_fn(xCh), matBedTop);
+
+      [-yHalfSite, +yHalfSite].forEach(yEdge => {
+        addSitePolyline(tSts.map(x => [x, yEdge, hs.bed_fn(x) + 0.02]), 0x5c4028, 0.85);
+        addSitePolyline(tSts.map(x => [x, yEdge, zDeepBase]), 0x64748b, 0.45);
+      });
+      for (let k = 0; k < tSts.length; k += 6) {
+        const xk = tSts[k], zk = hs.bed_fn(xk) + 0.015;
+        addSitePolyline([[xk, -yHalfSite, zk], [xk, +yHalfSite, zk]], 0x6b4f35, 0.25);
+      }
+
+      // Approach Embankment Fill behind Abutments (or behind Box Culvert Outer Walls!)
+      const matEmbFill = new THREE.MeshStandardMaterial({ color: 0xb08d66, roughness: 0.88, metalness: 0.02, transparent: true, opacity: 0.74, depthWrite: false, side: THREE.DoubleSide });
+      const matApprRoad = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85, metalness: 0.04, side: THREE.DoubleSide });
+
+      if (geo.bridge_type === "boxb") {
+        const frlB = geo.spans[0].frl_start_m;
+        [[xMinSite, geo.x0_chainage_m], [geo.x0_chainage_m + geo.total_length_m, xMaxSite]].forEach(([xEa, xEb]) => {
+          if (xEb - xEa > 0.5) {
+            const embSts = Array.from({ length: 9 }, (_, i) => xEa + ((xEb - xEa) * i) / 8);
+            const embGeom = buildLoftedSolid(embSts, xCh => {
+              const zGl = hs.bed_fn(xCh);
+              const zCrest = Math.max(zGl + 0.05, frlB - 0.04);
+              const yToe = Math.min(yHalfSite * 0.98, W / 2 + 1.5 * Math.max(0.05, zCrest - zGl));
+              return [[-yToe, zGl], [+yToe, zGl], [+W / 2, zCrest], [-W / 2, zCrest]];
+            }, true);
+            addSolid(embGeom, matEmbFill, state3d.siteGroup, false);
+            addSkewBox(xEa, xEb, -Wc / 2, +Wc / 2, frlB - 0.05, frlB, matApprRoad, true, state3d.siteGroup);
+          }
+        });
+      } else if (geo.abutments && geo.abutments.length === 2) {
+        geo.abutments.forEach(abSpec => {
+          const sgn = abSpec.backfill_sgn;
+          const xDwBack = abSpec.chainage_m + sgn * abSpec.cap_back_proj_m * secSkew;
+          const xOuter = sgn < 0 ? xMinSite : xMaxSite;
+          const xEmbA = Math.min(xDwBack, xOuter), xEmbB = Math.max(xDwBack, xOuter);
+          if (xEmbB - xEmbA > 0.6) {
+            const embSts = Array.from({ length: 15 }, (_, i) => xEmbA + ((xEmbB - xEmbA) * i) / 14);
+            const embGeom = buildLoftedSolid(embSts, xCh => {
+              const zGl = hs.bed_fn(xCh);
+              const zCrest = Math.max(zGl + 0.05, abSpec.frl_m - 0.04);
+              const fillH = Math.max(0.05, zCrest - zGl);
+              const yToe = Math.min(yHalfSite * 0.98, W / 2 + 1.5 * fillH);
+              return [[-yToe, zGl], [+yToe, zGl], [+W / 2, zCrest], [-W / 2, zCrest]];
+            }, true);
+            addSolid(embGeom, matEmbFill, state3d.siteGroup, false);
+
+            const xAsphStart = xDwBack + sgn * abSpec.approach_slab_len_m;
+            const xR0 = Math.min(xAsphStart, xOuter), xR1 = Math.max(xAsphStart, xOuter);
+            if (xR1 - xR0 > 0.4 && (sgn < 0 ? xOuter < xAsphStart : xOuter > xAsphStart)) {
+              addSkewBox(xR0, xR1, -Wc / 2, +Wc / 2, abSpec.frl_m - 0.05, abSpec.frl_m, matApprRoad, true, state3d.siteGroup);
+            }
+            if (abSpec.abutment_type === "spill") {
+              const hSpill = Math.max(1.5, abSpec.frl_m - abSpec.gl_m);
+              const xSpillToe = xDwBack - sgn * Math.min(geo.total_length_m * 0.24, 1.5 * hSpill);
+              const spPair = [xDwBack, xSpillToe].sort((a, b) => a - b);
+              const spGeom = buildLoftedSolid(spPair, xCh => {
+                const zGl = hs.bed_fn(xCh);
+                const isTop = Math.abs(xCh - xDwBack) < 1e-3;
+                const zTopSp = isTop ? Math.max(zGl + 0.1, abSpec.z_cap_bot_m) : (zGl + 0.04);
+                const yW = isTop ? (W / 2 + 0.4) : Math.min(yHalfSite * 0.95, W / 2 + 1.5 * hSpill);
+                return [[-yW, zGl], [+yW, zGl], [+W / 2, zTopSp], [-W / 2, zTopSp]];
+              }, true);
+              addSolid(spGeom, matEmbFill, state3d.siteGroup, false);
+            }
+          }
+        });
+      }
+
+      // River HFL / LWL Water Body
+      if (hs.is_river && hs.hfl_rl_m != null && hs.hfl_rl_m > hs.deepest_bed_rl_m + 0.08) {
+        const hfl = hs.hfl_rl_m;
+        let xChanMin = xMinSite, xChanMax = xMaxSite;
+        if (geo.bridge_type !== "boxb" && geo.abutments && geo.abutments.length === 2 && geo.abutments[0].abutment_type !== "spill") {
+          const a1Front = geo.abutments[0].chainage_m - geo.abutments[0].stem_thk_m / 2;
+          const a2Front = geo.abutments[1].chainage_m + geo.abutments[1].stem_thk_m / 2;
+          if (hs.bed_fn(a1Front) < hfl) xChanMin = a1Front;
+          if (hs.bed_fn(a2Front) < hfl) xChanMax = a2Front;
+        } else if (geo.bridge_type === "boxb") {
+          xChanMin = geo.x0_chainage_m;
+          xChanMax = geo.x0_chainage_m + geo.total_length_m;
+        }
+
+        const candSts = tSts.filter(x => x >= xChanMin - 1e-4 && x <= xChanMax + 1e-4);
+        if (!candSts.length || candSts[0] > xChanMin + 0.02) candSts.unshift(xChanMin);
+        if (candSts[candSts.length - 1] < xChanMax - 0.02) candSts.push(xChanMax);
+
+        const wetRuns = [];
+        let curRun = [];
+        for (let i = 0; i < candSts.length; i++) {
+          const xCur = candSts[i], zCur = hs.bed_fn(xCur);
+          if (i > 0) {
+            const xPrev = candSts[i - 1], zPrev = hs.bed_fn(xPrev);
+            if ((zPrev >= hfl && zCur < hfl) || (zPrev < hfl && zCur >= hfl)) {
+              const uCross = (hfl - zPrev) / (zCur - zPrev);
+              const xShore = xPrev + uCross * (xCur - xPrev);
+              if (zPrev >= hfl) curRun = [xShore];
+              else {
+                curRun.push(xShore);
+                if (curRun.length >= 2) wetRuns.push(curRun);
+                curRun = [];
+              }
+            }
+          }
+          if (zCur < hfl) curRun.push(xCur);
+        }
+        if (curRun.length >= 2) wetRuns.push(curRun);
+
+        const matWaterVol = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.18, metalness: 0.10, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide });
+        const matWaterTop = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.12, metalness: 0.15, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide });
+
+        wetRuns.forEach(wSts => {
+          if (wSts[wSts.length - 1] - wSts[0] < 0.5) return;
+          const wVolGeom = buildLoftedSolid(wSts, xCh => {
+            const zB = Math.min(hfl - 0.005, hs.bed_fn(xCh));
+            return [[-yHalfSite, zB], [+yHalfSite, zB], [+yHalfSite, hfl], [-yHalfSite, hfl]];
+          }, true);
+          addSolid(wVolGeom, matWaterVol, state3d.siteGroup, false);
+          buildSurfaceSheet(wSts, [-yHalfSite, 0, +yHalfSite], () => hfl + 0.01, matWaterTop);
+          [-yHalfSite, +yHalfSite].forEach(yE => {
+            addSitePolyline([[wSts[0], yE, hfl + 0.02], [wSts[wSts.length - 1], yE, hfl + 0.02]], 0x0369a1, 0.90);
+          });
+        });
+
+        state3d.labelsData.push({
+          pt: mapPt(geo.x_mid_m, yHalfSite * 0.72, hfl + 0.25, true),
+          text: `HFL ${hfl.toFixed(2)} m`,
+          kind: "water",
+        });
+      }
+
+      // Connected 3D IRC:78 Scour Envelope
+      if (hs.is_river && hs.eff_scour_m > 0.05) {
+        const xSc0 = geo.x0_chainage_m - 1.2;
+        const xSc1 = geo.x0_chainage_m + geo.total_length_m + 1.2;
+        const scSts = tSts.filter(x => x >= xSc0 && x <= xSc1);
+        if (scSts.length >= 2) {
+          const matScourSurf = new THREE.MeshBasicMaterial({ color: 0xdc2626, transparent: true, opacity: 0.20, depthWrite: false, side: THREE.DoubleSide });
+          buildSurfaceSheet(scSts, [-yHalfSite * 0.96, -W * 0.6, 0, +W * 0.6, +yHalfSite * 0.96], xCh => scFn(xCh), matScourSurf);
+          [-yHalfSite * 0.96, +yHalfSite * 0.96].forEach(yE => {
+            addSitePolyline(scSts.map(x => [x, yE, scFn(x) + 0.02]), 0xdc2626, 0.95);
+          });
+          (hs.scour_breaks_m || []).forEach(xb => {
+            if (xb >= xSc0 && xb <= xSc1) {
+              const zb = scFn(xb) + 0.02;
+              addSitePolyline([[xb, -yHalfSite * 0.96, zb], [xb, +yHalfSite * 0.96, zb]], 0xdc2626, 0.55);
+            }
+          });
+          if (geo.num_spans > 1 && geo.bridge_type !== "boxb") {
+            state3d.labelsData.push({
+              pt: mapPt(geo.x_mid_m, -yHalfSite * 0.72, hs.pier_scour_rl_m + 0.25, true),
+              text: `Pier Scour RL ${hs.pier_scour_rl_m.toFixed(2)}m (2.0 d_sm)`,
+              kind: "scour",
+            });
+          }
+        }
+      }
+    }
+
+    const box = new THREE.Box3();
+    box.expandByObject(state3d.bridgeGroup);
+    if (!box.isEmpty()) {
+      state3d.bounds = {
+        minX: box.min.x, maxX: box.max.x,
+        minY: box.min.y, maxY: box.max.y,
+        minZ: box.min.z, maxZ: box.max.z,
+        spanL: Math.max(8, geo.total_length_m),
+        deckW: W,
+      };
+    }
+    updateClipPlane();
+    state3d.needsRender = true;
+  }
+
+  // =========================================================================
+  // 5. CAMERA PRESETS, SMOOTH ORBIT/PAN/ZOOM & CLIPPING PLANE
+  // =========================================================================
+  function syncCameraFromSpherical() {
+    if (!state3d.camera) return;
+    const s = state3d.camSpherical;
+    const sinPhi = Math.sin(s.phi);
+    const x = s.targetX + s.radius * sinPhi * Math.sin(s.theta);
+    const y = s.targetY + s.radius * Math.cos(s.phi);
+    const z = s.targetZ + s.radius * sinPhi * Math.cos(s.theta);
+    state3d.camera.position.set(x, y, z);
+    state3d.camera.lookAt(s.targetX, s.targetY, s.targetZ);
+    state3d.needsRender = true;
+  }
+
+  function applyCameraPreset(preset) {
+    const b = state3d.bounds;
+    const cx = (b.minX + b.maxX) / 2;
+    const cy = (b.minY + b.maxY) / 2 + 0.8;
+    const cz = (b.minZ + b.maxZ) / 2;
+    const spanExt = Math.max(18, b.maxX - b.minX, (b.maxY - b.minY) * 1.75);
+    const s = state3d.camSpherical;
+
+    if (preset === "iso") {
+      s.targetX = cx; s.targetY = cy; s.targetZ = cz;
+      s.theta = -0.60; s.phi = 1.15; s.radius = spanExt * 0.90;
+    } else if (preset === "front") {
+      s.targetX = cx; s.targetY = cy; s.targetZ = cz;
+      s.theta = 0.0; s.phi = PI / 2 - 0.03; s.radius = spanExt * 0.94;
+    } else if (preset === "plan") {
+      s.targetX = cx; s.targetY = b.maxY - 1.0; s.targetZ = cz;
+      s.theta = 0.0; s.phi = 0.06; s.radius = spanExt * 0.92;
+    } else if (preset === "xsect") {
+      s.targetX = 0; s.targetY = (b.minY + b.maxY) * 0.52; s.targetZ = 0;
+      s.theta = PI / 2; s.phi = 1.44; s.radius = Math.max(13, b.deckW * 1.75);
+      state3d.clipAxis = "long";
+      state3d.clipPct = 0;
+      syncToolbarUI();
+      if (state3d.canonicalGeo) buildThreeSceneFromGeo(state3d.canonicalGeo);
+    } else if (preset === "pier") {
+      const geo = state3d.canonicalGeo;
+      const p0 = geo && geo.piers && geo.piers[0];
+      const px = p0 ? (p0.chainage_m - geo.x_mid_m) : 0;
+      s.targetX = px; s.targetY = cy - 1.0; s.targetZ = 0;
+      s.theta = -0.72; s.phi = 1.22; s.radius = Math.max(15, b.deckW * 2.1, (b.maxY - b.minY) * 0.95);
+    } else if (preset === "abut") {
+      s.targetX = b.minX + Math.min(6.0, (b.maxX - b.minX) * 0.12); s.targetY = cy * 0.6; s.targetZ = 0;
+      s.theta = 0.78; s.phi = 1.20; s.radius = Math.max(15, b.deckW * 1.9);
+    } else if (preset === "soffit") {
+      s.targetX = cx; s.targetY = 0; s.targetZ = cz;
+      s.theta = -0.55; s.phi = 1.80; s.radius = Math.max(16, b.deckW * 2.2);
+    }
+    syncCameraFromSpherical();
+  }
+
+  function updateClipPlane() {
+    const THREE = window.THREE;
+    if (!THREE || !state3d.clipPlane || !state3d.renderer) return;
+    if (state3d.clipAxis === "none") {
+      state3d.renderer.localClippingEnabled = false;
+      return;
+    }
+    state3d.renderer.localClippingEnabled = true;
+    const b = state3d.bounds;
+    const u = (state3d.clipPct + 100) / 200;
+    if (state3d.clipAxis === "long") {
+      const xCut = b.minX + u * (b.maxX - b.minX);
+      state3d.clipPlane.set(new THREE.Vector3(-1, 0, 0), xCut);
+    } else {
+      const zCut = b.minZ + u * (b.maxZ - b.minZ);
+      state3d.clipPlane.set(new THREE.Vector3(0, 0, -1), zCut);
+    }
+    state3d.needsRender = true;
+  }
+
+  // =========================================================================
+  // 6. FLOATING 2D CALLOUT OVERLAY PROJECTION + TELEMETRY STRIP
+  // =========================================================================
+  function updateHtmlOverlay() {
+    const layer = document.getElementById("dl-3d-labels");
+    const vp = document.getElementById("dl-3d-canvas-wrap");
+    if (!layer || !vp || !state3d.camera) return;
+    if (!state3d.showLabels || !state3d.labelsData.length) {
+      layer.innerHTML = "";
+      return;
+    }
+    const w = vp.clientWidth || 900;
+    const h = vp.clientHeight || 430;
+    const html = [];
+    for (const item of state3d.labelsData) {
+      const v = item.pt.clone().project(state3d.camera);
+      if (v.z < -1 || v.z > 1) continue;
+      const px = ((v.x + 1) * 0.5) * w;
+      const py = ((-v.y + 1) * 0.5) * h;
+      if (px < 24 || px > w - 24 || py < 16 || py > h - 18) continue;
+      html.push(`<span class="dl-3d-tag dl-3d-tag-${item.kind}" style="left:${px.toFixed(1)}px;top:${py.toFixed(1)}px">${item.text}</span>`);
+    }
+    layer.innerHTML = html.join("");
+  }
+
+  function updateHudSummary(geo) {
+    const el = document.getElementById("dl-3d-hud");
+    if (!el || !geo) return;
+    const tb = geo.tbeam_girder;
+    const p0 = geo.piers[0];
+    const ab0 = geo.abutments[0];
+    const bt = geo.bridge_type;
+
+    let supTxt = `Depth D=${geo.deck.D_super_m.toFixed(2)}m`;
+    if (bt === "tbeam") supTxt = `Bulb-T: ${tb.num_girders} Nos @ ${tb.girder_spacing_m.toFixed(2)}m · D=${geo.deck.D_super_m.toFixed(2)}m`;
+    else if (bt === "psci") supTxt = `PSC I-Girders: ${tb.num_girders} Nos @ ${tb.girder_spacing_m.toFixed(2)}m · D=${geo.deck.D_super_m.toFixed(2)}m + Draped PT`;
+    else if (bt === "splate") supTxt = `Steel I-Girders (E350): ${tb.num_girders} Nos + Stiffeners & K-Bracing · D=${geo.deck.D_super_m.toFixed(2)}m`;
+    else if (bt === "sbox") supTxt = `Steel Tub Girders: ${tb.num_girders} Nos · D=${geo.deck.D_super_m.toFixed(2)}m`;
+    else if (bt === "box") supTxt = `Hollow PSC Box (${geo.psc_box_spec.cells}-Cell) · D=${geo.deck.D_super_m.toFixed(2)}m`;
+    else if (bt === "boxb" && geo.box_culvert_spec) supTxt = `${geo.box_culvert_spec.n_cells}-Cell Monolithic RCC Box + 45° Haunches · Hc=${geo.box_culvert_spec.Hc_m.toFixed(2)}m`;
+    else if (bt === "truss") supTxt = `${geo.truss_spec.subtype.toUpperCase()} ${geo.truss_spec.through ? "Through" : "Deck"} Truss · H=${geo.truss_spec.height_m.toFixed(1)}m (${geo.truss_spec.panels} panels)`;
+    else if (bt === "arch") supTxt = `Tied Steel Box Arch · Rise=${geo.longspan_spec.sag_m.toFixed(1)}m · Hangers @ ${geo.longspan_spec.hanger_sp_m}m`;
+    else if (bt === "cs") supTxt = `Cable-Stayed (${geo.longspan_spec.Ls_m}+${geo.longspan_spec.Lm_m}+${geo.longspan_spec.Ls_m}m) · Pylon +${geo.longspan_spec.hp_above_deck_m.toFixed(1)}m`;
+    else if (bt === "extra") supTxt = `Extradosed Haunched Box (Dpy=${geo.longspan_spec.Dpy_m.toFixed(2)}m → Dd=${geo.longspan_spec.Dd_m.toFixed(2)}m)`;
+    else if (bt === "susp") supTxt = `Suspension (${geo.longspan_spec.Ls_m}+${geo.longspan_spec.Lm_m}+${geo.longspan_spec.Ls_m}m) · Sag=${geo.longspan_spec.sag_m.toFixed(1)}m + Anchorages`;
+
+    const pTxt = bt === "boxb"
+      ? `Closed Rigid Frame + Flared Wingwalls`
+      : p0
+        ? (p0.pier_type === "pylon"
+            ? `Towers: ${geo.piers.length}× 3D H-Frame (${p0.pylon_bl_m.toFixed(1)}×${p0.pylon_bt_m.toFixed(1)}m · ${p0.foundation.kind.toUpperCase()})`
+            : `Piers: ${geo.piers.length}× (${p0.pier_type.toUpperCase()} ${p0.n_cols}×Ø${(p0.col_dia_m * 1000).toFixed(0)}mm · ${p0.foundation.kind.toUpperCase()})`)
+        : `Single-Span (No River Pier)`;
+    const abTxt = ab0 ? `Abut: ${ab0.abutment_type.toUpperCase()} (ts=${(ab0.stem_thk_m * 1000).toFixed(0)}mm · ${ab0.foundation.kind.toUpperCase()})` : "";
+    const syncedTplList = geo.rebar_detail && geo.rebar_detail.synced_templates
+      ? Array.from(new Set(Object.values(geo.rebar_detail.synced_templates).map(t => t.id).filter(Boolean)))
+      : [];
+    const rbTxt = state3d.showRebar && geo.rebar_detail
+      ? `<b style="color:#b91c1c">IS:2502 Rebar ON (${geo.rebar_detail.total_bar_marks} Bar Marks${syncedTplList.length ? ` · Synced 1:1: ${syncedTplList.join(", ")}` : ""})</b>`
+      : "";
+
+    el.innerHTML = [
+      `<b>1:1 True Scale (${geo.bridge_type.toUpperCase()})</b>`,
+      `<span>Spans: ${geo.num_spans} (${geo.total_length_m.toFixed(1)} m total${geo.skew_deg ? ` · Skew ${geo.skew_deg}°` : ""})</span>`,
+      `<span>Deck: W=${geo.deck.overall_width_m.toFixed(2)}m (CW ${geo.deck.carriageway_width_m.toFixed(2)}m)</span>`,
+      `<span>${supTxt}</span>`,
+      `<span>${pTxt}</span>`,
+      abTxt ? `<span>${abTxt}</span>` : "",
+      rbTxt,
+    ].filter(Boolean).join(" · ");
+  }
+
+  // =========================================================================
+  // 7. DOM MOUNT, INTERACTIVE CONTROLS & AUTO-REFRESH HOOK
+  // =========================================================================
+  function getTargetHeight() {
+    return state3d.expanded ? 670 : 460;
+  }
+
+  function initWebGLIfNeeded() {
+    const THREE = window.THREE;
+    const wrap = document.getElementById("dl-3d-canvas-wrap");
+    if (!THREE || !wrap || state3d.renderer) return;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xf4f7fb);
+
+    const w = Math.max(400, Math.min(2400, wrap.clientWidth || 980));
+    const h = getTargetHeight();
+    wrap.style.height = h + "px";
+    const camera = new THREE.PerspectiveCamera(40, w / h, 0.25, 5000);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h, false);
+    renderer.domElement.style.display = "block";
+    renderer.domElement.style.width = "100%";
+    renderer.domElement.style.height = h + "px";
+    wrap.insertBefore(renderer.domElement, wrap.firstChild);
+
+    const hemi = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 0.92);
+    scene.add(hemi);
+    const sun1 = new THREE.DirectionalLight(0xffffff, 0.85);
+    sun1.position.set(65, 110, 75);
+    scene.add(sun1);
+    const sun2 = new THREE.DirectionalLight(0xe2e8f0, 0.42);
+    sun2.position.set(-70, 45, -65);
+    scene.add(sun2);
+
+    const grid = new THREE.GridHelper(160, 32, 0x94a3b8, 0xdbe3ec);
+    grid.position.y = -8.0;
+    grid.material.transparent = true;
+    grid.material.opacity = 0.32;
+    scene.add(grid);
+
+    state3d.scene = scene;
+    state3d.camera = camera;
+    state3d.renderer = renderer;
+    state3d.gridHelper = grid;
+    state3d.lastW = w;
+    state3d.lastH = h;
+    state3d.clipPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0);
+    state3d.bridgeGroup = new THREE.Group();
+    state3d.siteGroup = new THREE.Group();
+    state3d.rebarGroup = new THREE.Group();
+    state3d.edgeGroup = new THREE.Group();
+    scene.add(state3d.siteGroup);
+    scene.add(state3d.bridgeGroup);
+    scene.add(state3d.rebarGroup);
+    scene.add(state3d.edgeGroup);
+
+    const dom = renderer.domElement;
+    dom.addEventListener("contextmenu", e => e.preventDefault());
+    dom.addEventListener("pointerdown", e => {
+      state3d.pointer = { down: true, button: e.button, shift: e.shiftKey, x: e.clientX, y: e.clientY };
+      dom.setPointerCapture(e.pointerId);
+    });
+    dom.addEventListener("pointermove", e => {
+      if (!state3d.pointer.down) return;
+      const dx = e.clientX - state3d.pointer.x;
+      const dy = e.clientY - state3d.pointer.y;
+      state3d.pointer.x = e.clientX;
+      state3d.pointer.y = e.clientY;
+      const s = state3d.camSpherical;
+      if (state3d.pointer.button === 0 && !e.shiftKey) {
+        s.theta -= dx * 0.0065;
+        s.phi = clamp(s.phi - dy * 0.0065, 0.05, PI - 0.08);
+      } else {
+        const panScale = s.radius * 0.0014;
+        const rightX = Math.cos(s.theta), rightZ = -Math.sin(s.theta);
+        s.targetX -= dx * rightX * panScale;
+        s.targetZ -= dx * rightZ * panScale;
+        s.targetY += dy * panScale;
+      }
+      syncCameraFromSpherical();
+    });
+    const endPtr = () => { state3d.pointer.down = false; };
+    dom.addEventListener("pointerup", endPtr);
+    dom.addEventListener("pointercancel", endPtr);
+    dom.addEventListener("wheel", e => {
+      e.preventDefault();
+      const s = state3d.camSpherical;
+      const maxZoom = Math.max(850, (state3d.bounds.spanL || 50) * 3.4);
+      s.radius = clamp(s.radius * (e.deltaY > 0 ? 1.10 : 0.90), 2.5, maxZoom);
+      syncCameraFromSpherical();
+    }, { passive: false });
+
+    window.addEventListener("resize", () => requestAnimationFrame(resizeViewport));
+
+    const loop = () => {
+      state3d.animId = requestAnimationFrame(loop);
+      if (state3d.mode !== "3d" || !state3d.needsRender) return;
+      state3d.needsRender = false;
+      renderer.render(scene, camera);
+      updateHtmlOverlay();
+    };
+    loop();
+  }
+
+  function resizeViewport() {
+    const wrap = document.getElementById("dl-3d-canvas-wrap");
+    if (!wrap || !state3d.renderer || !state3d.camera) return;
+    const w = Math.max(360, Math.min(2400, wrap.clientWidth || 980));
+    const h = getTargetHeight();
+    wrap.style.height = h + "px";
+    if (Math.abs(w - (state3d.lastW || 0)) < 2 && h === (state3d.lastH || 0)) {
+      state3d.needsRender = true;
+      return;
+    }
+    state3d.lastW = w;
+    state3d.lastH = h;
+    state3d.camera.aspect = w / h;
+    state3d.camera.updateProjectionMatrix();
+    state3d.renderer.setSize(w, h, false);
+    state3d.renderer.domElement.style.height = h + "px";
+    state3d.needsRender = true;
+  }
+
+  function refreshFromLiveStage1(forceCameraFit) {
+    if (typeof res === "undefined" || !res || !res.P) return;
+    const prevType = state3d.canonicalGeo ? state3d.canonicalGeo.bridge_type : "";
+    const prevSpan = state3d.bounds.spanL;
+    const geo = extractCanonicalGeometry(res);
+    if (!geo) return;
+    state3d.canonicalGeo = geo;
+
+    if (state3d.mode !== "3d") return;
+    initWebGLIfNeeded();
+    buildThreeSceneFromGeo(geo);
+    updateHudSummary(geo);
+    if (forceCameraFit || geo.bridge_type !== prevType || Math.abs(geo.total_length_m - prevSpan) > Math.max(6.0, prevSpan * 0.20)) {
+      applyCameraPreset("iso");
+    } else {
+      syncCameraFromSpherical();
+    }
+    if (state3d.renderer && state3d.scene && state3d.camera) {
+      state3d.renderer.render(state3d.scene, state3d.camera);
+      updateHtmlOverlay();
+    }
+  }
+
+  function setViewMode(mode) {
+    const is3d = mode === "3d";
+    state3d.mode = is3d ? "3d" : "2d";
+    const skBox = document.querySelector(".sketchbox");
+    const v3Box = document.getElementById("dl-3d-panel");
+    if (skBox) skBox.style.setProperty("display", is3d ? "none" : "block", "important");
+    if (v3Box) v3Box.style.setProperty("display", is3d ? "block" : "none", "important");
+    syncToolbarUI();
+    if (is3d) {
+      const firstOpen = !state3d.renderer;
+      refreshFromLiveStage1(firstOpen);
+      requestAnimationFrame(resizeViewport);
+    }
+  }
+
+  function exportCivilNx3DJson() {
+    const rNow = typeof res !== "undefined" ? res : null;
+    const geo = rNow ? extractCanonicalGeometry(rNow) : state3d.canonicalGeo;
+    if (!geo) return null;
+    const clean = Object.assign({}, geo, {
+      hydraulics_site: Object.assign({}, geo.hydraulics_site, { bed_fn: undefined, scour_fn: undefined }),
+      raw_S: undefined,
+      raw_sk: undefined,
+    });
+    const blob = new Blob([JSON.stringify(clean, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `Bridge_3D_Geometry_GAD_Rebar_${geo.bridge_type.toUpperCase()}_${geo.total_length_m}m.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1200);
+    if (typeof toast === "function") toast("Exported 1:1 3D Bridge + IS:2502 Rebar & GAD JSON.");
+    return clean;
+  }
+
+  function applyRebarVisibilityFilters() {
+    if (!state3d.rebarGroup) return;
+    state3d.rebarGroup.children.forEach(ch => {
+      const bk = ch && ch.userData && ch.userData.rebarBucket;
+      if (bk) ch.visible = state3d.rebarFilters[bk] !== false;
+    });
+    state3d.needsRender = true;
+    if (state3d.renderer && state3d.scene && state3d.camera) {
+      state3d.renderer.render(state3d.scene, state3d.camera);
+    }
+  }
+
+  async function exportPure3DBridgeDxf() {
+    const btn = document.getElementById("dl-3d-export-dxf");
+    const origText = btn ? btn.textContent : "";
+    try {
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ Building 3D DXF..."; }
+      const rNow = typeof res !== "undefined" ? res : null;
+      const geo = rNow ? extractCanonicalGeometry(rNow) : state3d.canonicalGeo;
+      if (!geo) throw new Error("Bridge 3D model is not ready yet.");
+      const cleanGeo = Object.assign({}, geo, {
+        hydraulics_site: Object.assign({}, geo.hydraulics_site, { bed_fn: undefined, scour_fn: undefined }),
+        raw_S: undefined,
+        raw_sk: undefined,
+      });
+      const stage1P = (rNow && rNow.P) ? rNow.P : {};
+      const body = {
+        bridge_name: stage1P.proj || `Bridge_${String(geo.bridge_type || "tbeam").toUpperCase()}_${geo.total_length_m}m`,
+        stage1_result: rNow ? { P: stage1P, S: rNow.S || {}, sub: rNow.sub || {}, fnd: rNow.fnd || {}, abut: rNow.abut || {}, brg: rNow.brg || {} } : {},
+        geometry_3d: cleanGeo,
+        rebar_filters: Object.assign({}, state3d.rebarFilters),
+      };
+      const resp = await fetch("/api/stage3/export-3d-bridge-dxf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.detail || data.error || "3D DXF export failed");
+      if (data.dxf_url) {
+        const a = document.createElement("a");
+        a.href = data.dxf_url;
+        a.download = data.dxf_filename || "DesignLine_Pure_3D_Bridge.dxf";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      if (typeof toast === "function") {
+        toast(`Pure 3D Bridge DXF ready (${data.dxf_filename}, ${(data.entity_counts && data.entity_counts.rebar_polylines) || 0} 3D bars, 0 audit errors). Open in AutoCAD → 3DORBIT / SECTIONPLANE / VIEWBASE!`);
+      }
+      return data;
+    } catch (err) {
+      console.error("[DL_3D exportPure3DBridgeDxf]", err);
+      if (typeof toast === "function") toast("3D DXF Export Error: " + (err && err.message ? err.message : String(err)));
+      return null;
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = origText || "🧊 3D DXF (AutoCAD)"; }
+    }
+  }
+
+  function syncToolbarUI() {
+    const b2 = document.getElementById("dl-vm-2d");
+    const b3 = document.getElementById("dl-vm-3d");
+    const ctrls = document.getElementById("dl-3d-ctrls");
+    const rfBar = document.getElementById("dl-3d-rebar-filters");
+    if (b2) b2.classList.toggle("is-active", state3d.mode === "2d");
+    if (b3) b3.classList.toggle("is-active", state3d.mode === "3d");
+    if (ctrls) ctrls.style.display = state3d.mode === "3d" ? "flex" : "none";
+    if (rfBar) rfBar.style.display = (state3d.mode === "3d" && state3d.showRebar) ? "flex" : "none";
+
+    const setAct = (id, on) => { const el = document.getElementById(id); if (el) el.classList.toggle("is-on", Boolean(on)); };
+    setAct("dl-3d-xray", state3d.xray);
+    setAct("dl-3d-rebar", state3d.showRebar);
+    setAct("dl-3d-site", state3d.showSite);
+    setAct("dl-3d-lbl", state3d.showLabels);
+    setAct("dl-3d-exp", state3d.expanded);
+    ["super", "deck", "pier", "found", "abut"].forEach(bk => {
+      const cb = document.getElementById(`dl-3d-rf-${bk}`);
+      if (cb) cb.checked = state3d.rebarFilters[bk] !== false;
+    });
+
+    const selClip = document.getElementById("dl-3d-clip-axis");
+    const rngClip = document.getElementById("dl-3d-clip-val");
+    if (selClip) selClip.value = state3d.clipAxis;
+    if (rngClip) {
+      rngClip.disabled = state3d.clipAxis === "none";
+      rngClip.value = String(state3d.clipPct);
+    }
+  }
+
+  function installHeroToggleAndPanel() {
+    const skBox = document.querySelector(".sketchbox");
+    if (!skBox || document.getElementById("dl-view-mode-bar")) return;
+    if (!document.getElementById("dl-3d-inline-style")) {
+      const stEl = document.createElement("style");
+      stEl.id = "dl-3d-inline-style";
+      stEl.textContent = `
+        .dl-view-mode-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-bottom:8px;padding:6px 8px;background:var(--paper,#f8fafc);border:1px solid var(--line2,#cbd5e1);border-radius:9px}
+        .dl-vm-seg{display:inline-flex;background:var(--panel,#fff);border:1px solid var(--line,#94a3b8);border-radius:7px;padding:2px;gap:2px}
+        .dl-vm-btn{border:0;background:transparent;color:var(--ink2,#475569);font-size:12.5px;font-weight:700;padding:5px 12px;border-radius:5px;cursor:pointer}
+        .dl-vm-btn.is-active{background:var(--green,#0f766e);color:#fff}
+        .dl-3d-ctrls{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+        .dl-3d-sep{font-size:11.5px;font-weight:700;color:var(--ink2,#475569);margin:0 2px}
+        .dl-3d-cbtn{border:1px solid var(--line,#94a3b8);background:var(--panel,#fff);color:var(--ink,#0f172a);font-size:11.5px;font-weight:700;padding:4px 8px;border-radius:5px;cursor:pointer}
+        .dl-3d-cbtn.is-on{background:var(--greenSoft,#ccfbf1);border-color:var(--green,#0f766e);color:var(--green,#0f766e)}
+        .dl-3d-cbtn.dl-3d-json{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+        .dl-3d-cbtn.dl-3d-dxf{background:#0f766e;border-color:#0f766e;color:#fff}
+        .dl-3d-rf-bar{display:none;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:5px 10px;background:#eef6ff;border-bottom:1px solid #bfdbfe;font-size:11.5px;font-weight:700;color:#1e3a8a}
+        .dl-3d-rf-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:14px;background:#fff;border:1px solid #93c5fd;cursor:pointer;color:#0f172a;user-select:none}
+        .dl-3d-rf-pill input{margin:0;cursor:pointer}
+        .dl-3d-sel{width:auto !important;max-width:148px;display:inline-block;border:1px solid var(--line,#94a3b8);background:var(--panel,#fff);color:var(--ink,#0f172a);font-size:11.5px;font-weight:700;padding:3px 6px;border-radius:5px}
+        .dl-3d-rng{width:84px !important;max-width:92px;display:inline-block;margin:0 2px;cursor:pointer}
+        .dl-3d-panel{border:1px solid var(--line,#94a3b8);border-radius:10px;overflow:hidden;background:#f4f7fb;margin-bottom:8px}
+        .dl-3d-canvas-wrap{position:relative;width:100%;height:460px;max-height:680px;user-select:none;overflow:hidden}
+        .dl-3d-canvas-wrap.is-tall{height:670px}
+        .dl-3d-labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+        .dl-3d-tag{position:absolute;transform:translate(-50%,-50%);padding:2px 6px;border-radius:4px;font-size:10.5px;font-weight:800;white-space:nowrap;background:rgba(255,255,255,.92);color:#0f172a;border:1px solid #94a3b8;box-shadow:0 1px 3px rgba(15,23,42,.12)}
+        .dl-3d-tag-span{border-color:#1d4ed8;color:#1e3a8a}
+        .dl-3d-tag-pier{border-color:#0f766e;color:#115e59}
+        .dl-3d-tag-water{background:rgba(224,242,254,.92);border-color:#0284c7;color:#0369a1}
+        .dl-3d-tag-scour{background:rgba(254,226,226,.92);border-color:#dc2626;color:#b91c1c}
+        .dl-3d-hint{position:absolute;left:10px;bottom:8px;padding:3px 8px;border-radius:5px;font-size:11px;font-weight:600;background:rgba(15,23,42,.68);color:#f8fafc;pointer-events:none}
+        .dl-3d-hud{padding:6px 12px;font-size:11.8px;line-height:1.45;background:var(--panel,#fff);color:var(--ink,#0f172a);border-top:1px solid var(--line2,#cbd5e1)}
+      `;
+      document.head.appendChild(stEl);
+    }
+    const parentSheet = skBox.parentNode;
+
+    const bar = document.createElement("div");
+    bar.id = "dl-view-mode-bar";
+    bar.className = "dl-view-mode-bar";
+    bar.innerHTML = `
+      <div class="dl-vm-seg" role="group" aria-label="Switch between 2D GAD and 3D Parametric Model">
+        <button type="button" class="dl-vm-btn is-active" id="dl-vm-2d">2D Engineering View</button>
+        <button type="button" class="dl-vm-btn" id="dl-vm-3d">3D Parametric Model (1:1)</button>
+      </div>
+      <div class="dl-3d-ctrls" id="dl-3d-ctrls" style="display:none">
+        <span class="dl-3d-sep">Views:</span>
+        <button type="button" class="dl-3d-cbtn" data-cam="iso">3D Iso</button>
+        <button type="button" class="dl-3d-cbtn" data-cam="front">Elevation</button>
+        <button type="button" class="dl-3d-cbtn" data-cam="plan">Plan</button>
+        <button type="button" class="dl-3d-cbtn" data-cam="xsect">Cross-Section</button>
+        <button type="button" class="dl-3d-cbtn" data-cam="pier">Pier &amp; Piles</button>
+        <button type="button" class="dl-3d-cbtn" data-cam="abut">Abutment</button>
+        <button type="button" class="dl-3d-cbtn" data-cam="soffit">Underside</button>
+        <span class="dl-3d-sep">|</span>
+        <button type="button" class="dl-3d-cbtn" id="dl-3d-xray" title="Make deck translucent to inspect girders, cross-frames & bearings">X-Ray Deck</button>
+        <button type="button" class="dl-3d-cbtn" id="dl-3d-rebar" title="IS:2502 / IRC:112 3D Vector Line-Rebar (multi-row symmetric cages & component layer filters)">3D Rebar (Lines)</button>
+        <button type="button" class="dl-3d-cbtn is-on" id="dl-3d-site" title="Toggle River Terrain, HFL Water & IRC:78 Scour Envelope">Site/HFL/Scour</button>
+        <button type="button" class="dl-3d-cbtn is-on" id="dl-3d-lbl" title="Toggle 3D Engineering Callouts">Labels</button>
+        <select id="dl-3d-clip-axis" class="dl-3d-sel" title="Live Section Cut Plane">
+          <option value="none">Cut: Off</option>
+          <option value="long">Cut: Longitudinal</option>
+          <option value="trans">Cut: Transverse</option>
+        </select>
+        <input type="range" id="dl-3d-clip-val" min="-95" max="95" value="0" class="dl-3d-rng" disabled title="Slide section plane">
+        <button type="button" class="dl-3d-cbtn" id="dl-3d-exp" title="Toggle taller 3D workspace">Tall View</button>
+        <button type="button" class="dl-3d-cbtn dl-3d-dxf" id="dl-3d-export-dxf" title="Download Pure 3D Bridge CAD (.dxf) with watertight concrete meshes & layered 3D rebar for AutoCAD 3DORBIT / SECTIONPLANE / VIEWBASE">🧊 3D DXF (AutoCAD)</button>
+      </div>
+    `;
+
+    const panel = document.createElement("div");
+    panel.id = "dl-3d-panel";
+    panel.className = "dl-3d-panel";
+    panel.style.display = "none";
+    panel.innerHTML = `
+      <div class="dl-3d-rf-bar" id="dl-3d-rebar-filters">
+        <span>3D Rebar Layer Filters:</span>
+        <label class="dl-3d-rf-pill"><input type="checkbox" id="dl-3d-rf-super" checked> Girders / Box</label>
+        <label class="dl-3d-rf-pill"><input type="checkbox" id="dl-3d-rf-deck" checked> Deck &amp; Barriers</label>
+        <label class="dl-3d-rf-pill"><input type="checkbox" id="dl-3d-rf-pier" checked> Pier &amp; Cap</label>
+        <label class="dl-3d-rf-pill"><input type="checkbox" id="dl-3d-rf-found" checked> Foundation &amp; Piles</label>
+        <label class="dl-3d-rf-pill"><input type="checkbox" id="dl-3d-rf-abut" checked> Abutment</label>
+      </div>
+      <div class="dl-3d-canvas-wrap" id="dl-3d-canvas-wrap">
+        <div class="dl-3d-labels" id="dl-3d-labels"></div>
+        <div class="dl-3d-hint">Left-Drag: Rotate · Right-Drag / Shift+Drag: Pan · Scroll: Zoom · IS:2502 Multi-Row 3D Rebar &amp; Pure 3D AutoCAD DXF</div>
+      </div>
+      <div class="dl-3d-hud" id="dl-3d-hud"></div>
+    `;
+
+    parentSheet.insertBefore(bar, skBox);
+    parentSheet.insertBefore(panel, skBox.nextSibling);
+
+    document.getElementById("dl-vm-2d").onclick = () => setViewMode("2d");
+    document.getElementById("dl-vm-3d").onclick = () => setViewMode("3d");
+    bar.querySelectorAll("[data-cam]").forEach(btn => {
+      btn.onclick = () => applyCameraPreset(btn.getAttribute("data-cam"));
+    });
+    document.getElementById("dl-3d-xray").onclick = () => {
+      state3d.xray = !state3d.xray;
+      syncToolbarUI();
+      if (state3d.canonicalGeo) buildThreeSceneFromGeo(state3d.canonicalGeo);
+    };
+    document.getElementById("dl-3d-rebar").onclick = () => {
+      state3d.showRebar = !state3d.showRebar;
+      syncToolbarUI();
+      if (state3d.canonicalGeo) {
+        buildThreeSceneFromGeo(state3d.canonicalGeo);
+        updateHudSummary(state3d.canonicalGeo);
+      }
+    };
+    ["super", "deck", "pier", "found", "abut"].forEach(bk => {
+      const cb = document.getElementById(`dl-3d-rf-${bk}`);
+      if (cb) {
+        cb.onchange = () => {
+          state3d.rebarFilters[bk] = Boolean(cb.checked);
+          applyRebarVisibilityFilters();
+        };
+      }
+    });
+    document.getElementById("dl-3d-site").onclick = () => {
+      state3d.showSite = !state3d.showSite;
+      syncToolbarUI();
+      if (state3d.canonicalGeo) buildThreeSceneFromGeo(state3d.canonicalGeo);
+    };
+    document.getElementById("dl-3d-lbl").onclick = () => {
+      state3d.showLabels = !state3d.showLabels;
+      syncToolbarUI();
+      updateHtmlOverlay();
+    };
+    document.getElementById("dl-3d-exp").onclick = () => {
+      state3d.expanded = !state3d.expanded;
+      const cw = document.getElementById("dl-3d-canvas-wrap");
+      if (cw) cw.classList.toggle("is-tall", state3d.expanded);
+      syncToolbarUI();
+      setTimeout(resizeViewport, 30);
+    };
+    document.getElementById("dl-3d-clip-axis").onchange = e => {
+      state3d.clipAxis = e.target.value;
+      syncToolbarUI();
+      if (state3d.canonicalGeo) buildThreeSceneFromGeo(state3d.canonicalGeo);
+    };
+    document.getElementById("dl-3d-clip-val").oninput = e => {
+      state3d.clipPct = Number(e.target.value || 0);
+      updateClipPlane();
+    };
+    document.getElementById("dl-3d-export-dxf").onclick = () => exportPure3DBridgeDxf();
+    const _exJsonBtn = document.getElementById("dl-3d-export-json");
+    if (_exJsonBtn) _exJsonBtn.onclick = () => exportCivilNx3DJson();
+
+    ["sketch", "sketchLong", "sketchBox"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName].__dl3dHooked) {
+        const orig = window[fnName];
+        const wrapped = function (rArg) {
+          const out = orig.apply(this, arguments);
+          try {
+            if (rArg && rArg.P) {
+              const prevT = state3d.canonicalGeo ? state3d.canonicalGeo.bridge_type : "";
+              const prevL = state3d.canonicalGeo ? state3d.canonicalGeo.total_length_m : 0;
+              state3d.canonicalGeo = extractCanonicalGeometry(rArg);
+              if (state3d.mode === "3d") {
+                initWebGLIfNeeded();
+                buildThreeSceneFromGeo(state3d.canonicalGeo);
+                updateHudSummary(state3d.canonicalGeo);
+                if (state3d.canonicalGeo.bridge_type !== prevT || Math.abs(state3d.canonicalGeo.total_length_m - prevL) > Math.max(6.0, prevL * 0.20)) {
+                  applyCameraPreset("iso");
+                }
+              }
+            }
+          } catch (err) {
+            console.error("[DL_3D live sync]", err);
+          }
+          return out;
+        };
+        wrapped.__dl3dHooked = true;
+        window[fnName] = wrapped;
+      }
+    });
+
+    window.addEventListener("dl:context-changed", () => {
+      if (state3d.mode === "3d") refreshFromLiveStage1(false);
+    });
+  }
+
+  window.DL_3D = {
+    getState: () => state3d,
+    setViewMode,
+    applyCameraPreset,
+    extractCanonicalGeometry: rOpt => (rOpt ? extractCanonicalGeometry(rOpt) : (typeof res !== "undefined" && res ? extractCanonicalGeometry(res) : state3d.canonicalGeo)),
+    buildIS2502RebarModel,
+    exportCivilNxJson: exportCivilNx3DJson,
+    exportPure3DBridgeDxf,
+    setRebarFilters: f => {
+      if (f && typeof f === "object") Object.assign(state3d.rebarFilters, f);
+      syncToolbarUI();
+      applyRebarVisibilityFilters();
+    },
+    refresh: () => refreshFromLiveStage1(false),
+    capturePngDataUrl: () => (state3d.renderer ? state3d.renderer.domElement.toDataURL("image/png") : null),
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", installHeroToggleAndPanel);
+  } else {
+    installHeroToggleAndPanel();
+  }
+})();
