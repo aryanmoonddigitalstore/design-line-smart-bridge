@@ -61,6 +61,26 @@ Every push or merge to the `main` branch automatically updates the live producti
 
 ---
 
+## Collaborator Workflow (Clone, Edit & Auto-Update Live Site)
+
+```bash
+# 1. Clone the private repository
+git clone https://github.com/aryanmoonddigitalstore/design-line-smart-bridge.git
+cd design-line-smart-bridge
+
+# 2. Pull latest changes before editing
+git pull origin main
+
+# 3. Make your updates, test locally, then commit & push to main
+git add .
+git commit -m "Describe your improvement"
+git push origin main
+```
+
+Within **20–90 seconds** of pushing to `main`, the production server automatically pulls the new commit, validates Python syntax, rebuilds Docker, verifies `/api/health`, and updates **https://bridge.aakalaninfra.com** live.
+
+---
+
 ## Running Automated Tests
 
 ```bash
