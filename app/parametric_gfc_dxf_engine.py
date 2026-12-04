@@ -284,15 +284,23 @@ def build_parametric_sh01_gad1(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
             vp1.rect(u_brg - ped_h_half, v_cap_top, u_brg + ped_h_half, v_soffit - ctx.brg_thk_mm, layer="PEDESTAL")
             vp1.hatch_rect(u_brg - brg_h_half, v_soffit - ctx.brg_thk_mm, u_brg + brg_h_half, v_soffit, pattern="SOLID", layer="BEARING")
 
-        # Intermediate Piers / H-Pylon Towers P1 .. P(N-1)
+        # Intermediate Piers / H-Pylon Towers P1 .. P(N-1) — honors K-104 per-pier independent founding depths!
         v_pier_cap_bot = v_cap_top - ctx.pier_cap_h_mm
-        v_pier_fnd_top = v_pier_cap_bot - ctx.pier_shaft_h_mm
         pylon_tops: list[tuple[float, float]] = []
+        pier_fl_vals = [float(pm.get("founding_rl_m")) for pm in (ctx.pier_site_meta or {}).values() if pm.get("founding_rl_m") is not None]
+        has_diff_pier_fl = len(pier_fl_vals) >= 2 and (max(pier_fl_vals) - min(pier_fl_vals)) > 0.05
         for p_idx in range(1, ctx.n_spans):
             up = u0 + ctx.support_x_mm[p_idx]
+            p_nm = f"P{p_idx}"
+            pm_i = (ctx.pier_site_meta or {}).get(p_nm) or {}
+            shaft_h_i = float(pm_i.get("shaft_h_m") or (ctx.pier_shaft_h_mm / 1000.0)) * 1000.0
+            v_pier_fnd_top_i = v_pier_cap_bot - max(1800.0, min(shaft_h_i, 18000.0))
+            pile_len_i_mm = float(pm_i.get("pile_len_m") or (ctx.pier_pile_len_mm / 1000.0)) * 1000.0
+            trunc_pile_i = min(4600.0, max(1800.0, 0.30 * pile_len_i_mm))
+
             vp1.line((up, v_fnd_bot - 400.0), (up, v_dim_top + sh.p(16.0) / vp1.zoom), layer="CENTERLINE")
             gx, _ = vp1.pt(up, 0.0)
-            sh.grid_bubble(gx, sh.p(281.5), f"P{p_idx}", radius_paper=2.35)
+            sh.grid_bubble(gx, sh.p(281.5), p_nm, radius_paper=2.35)
 
             hs_p = 0.5 * (ctx.pier_wall_t_mm if ctx.pier_type in ("wall", "pylon") else ctx.pier_col_dia_mm)
             hc_p = 0.5 * ctx.pier_cap_w_long_mm
@@ -301,7 +309,7 @@ def build_parametric_sh01_gad1(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
                 (up - hc_p, v_cap_top), (up + hc_p, v_cap_top),
                 (up + hc_p, v_pier_cap_bot + 420.0), (up + hs_p, v_pier_cap_bot),
             ], layer="SUBSTRUCTURE", closed=True)
-            vp1.rect(up - hs_p, v_pier_fnd_top, up + hs_p, v_pier_cap_bot, layer="SUBSTRUCTURE")
+            vp1.rect(up - hs_p, v_pier_fnd_top_i, up + hs_p, v_pier_cap_bot, layer="SUBSTRUCTURE")
 
             # Above-deck H-Pylon Tower Shaft for Cable-Stayed / Extradosed / Suspension Bridges!
             if ctx.bridge_type in ("cs", "extra", "susp"):
@@ -318,9 +326,12 @@ def build_parametric_sh01_gad1(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
                 vp1.hatch_rect(up + bo - brg_h_half, v_soffit - ctx.brg_thk_mm, up + bo + brg_h_half, v_soffit, pattern="SOLID", layer="BEARING")
 
             f_bot = _draw_foundation_elev(
-                vp1, up, v_pier_fnd_top, ctx.pier_cap_fnd_w_mm, ctx.pier_cap_fnd_h_mm,
-                ctx.pier_pile_dia_mm, ctx.pier_pile_n_long, trunc_pile_h, ctx.pier_found_kind, ctx.well_outer_d_mm,
+                vp1, up, v_pier_fnd_top_i, ctx.pier_cap_fnd_w_mm, ctx.pier_cap_fnd_h_mm,
+                ctx.pier_pile_dia_mm, ctx.pier_pile_n_long, trunc_pile_i, ctx.pier_found_kind, ctx.well_outer_d_mm,
             )
+            if has_diff_pier_fl or pm_i.get("is_manual_depth"):
+                fl_lbl_i = float(pm_i.get("founding_rl_m") if pm_i.get("founding_rl_m") is not None else ctx.pier_founding_rl_m)
+                vp1.text(up, f_bot - 520.0, f"{p_nm} FL {fl_lbl_i:+.2f}m", height_paper=1.15, layer="LEVEL_TEXT", align="MIDDLE_CENTER")
             v_bot_drawn = min(v_bot_drawn, f_bot)
 
         # Superstructure Spans (Authentic Profile for ALL 12 Bridge Types!)
@@ -657,15 +668,20 @@ def build_parametric_sh01_gad1(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
         is_ab = (idx == 0 or idx == ctx.n_spans)
         fk = ctx.abut_found_kind if is_ab else ctx.pier_found_kind
         am = ctx.abut_site_meta.get(s_nm) if is_ab else None
-        fl_rl = float(am["founding_rl_m"]) if (am and am.get("founding_rl_m") is not None) else (ctx.abut_founding_rl_m if is_ab else ctx.pier_founding_rl_m)
-        site_tag = (" [OUT]" if am.get("abut_outside_river") else " [IN]") if (am and ctx.is_river) else ""
+        pm = (ctx.pier_site_meta or {}).get(s_nm) if not is_ab else None
+        if is_ab:
+            fl_rl = float(am["founding_rl_m"]) if (am and am.get("founding_rl_m") is not None) else ctx.abut_founding_rl_m
+            site_tag = (" [OUT]" if am.get("abut_outside_river") else " [IN]") if (am and ctx.is_river) else ""
+        else:
+            fl_rl = float(pm["founding_rl_m"]) if (pm and pm.get("founding_rl_m") is not None) else ctx.pier_founding_rl_m
+            site_tag = " [MAN]" if (pm and pm.get("is_manual_depth")) else ""
         f_txt = (
             f"{(ctx.abut_pile_n_long*ctx.abut_pile_n_trans if is_ab else ctx.pier_pile_n_long*ctx.pier_pile_n_trans)}x DIA {int(ctx.abut_pile_dia_mm if is_ab else ctx.pier_pile_dia_mm)}{site_tag}"
             if fk == "pile"
             else (f"Well DIA {ctx.well_outer_d_mm/1000.0:.1f}m{site_tag}" if fk == "well" else f"{fk.title()} {(ctx.abut_cap_fnd_w_mm if is_ab else ctx.pier_cap_fnd_w_mm)/1000.0:.1f}m{site_tag}")
         )
         sup_rows.append([s_nm, f"{ch_v:.1f}", f"{cap_rl_num:+.2f}", f"{fl_rl:+.2f}", f_txt])
-    y_next2 = _draw_table(sh, 297.0, y_next - 3.5, "SUPPORT & FOUNDING SCHEDULE (K-89):-", [14.0, 19.0, 21.0, 21.0, 37.0], sup_rows, row_h_p=4.4, header_first=True)
+    y_next2 = _draw_table(sh, 297.0, y_next - 3.5, "SUPPORT & FOUNDING SCHEDULE (K-89/K-104):-", [14.0, 19.0, 21.0, 21.0, 37.0], sup_rows, row_h_p=4.4, header_first=True)
 
     notes_gad1 = [
         "ALL DIMENSIONS ARE IN MILLIMETERS AND REDUCED LEVELS (RL) ARE IN METERS. DO NOT SCALE DRAWING.",

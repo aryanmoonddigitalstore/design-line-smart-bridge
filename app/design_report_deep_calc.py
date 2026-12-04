@@ -371,11 +371,24 @@ def compute_deep_engineering_calcs(
     zf_fixity_m = round(1.80 * T_stiff_m, 2)
     H_per_pile_kN = round(max(float(ld["H_brk"]), float(ld["H_seis_x"])) / max(1, len(pile_coords)), 1)
     Mf_pile_kNm = round(0.5 * H_per_pile_kN * (zf_fixity_m + 0.6), 1)
-    # Pile Cap Punching Shear Check
+    # Pile Cap / Footing Punching Shear + RCDC-Grade One-Way Shear & Column-to-Footing Bearing Transfer Check (GMDA DBR / IS:456 Cl. 34.4 / IRC:112)
     d_pcap_mm = max(700.0, float(ctx.pile_cap_depth_mm) - 120.0)
     u1_pcap_mm = round(math.pi * (pier_D_m * 1000.0 + 4.0 * d_pcap_mm), 1)
     vEd_pcap = round((1.35 * V_serv_base * 1000.0) / max(1.0, u1_pcap_mm * d_pcap_mm), 3)
     vRd_pcap = round(0.12 * min(2.0, 1.0 + math.sqrt(200.0 / d_pcap_mm)) * ((80.0 * 0.0045 * fck_sub) ** (1.0 / 3.0)), 3)
+    # Column-to-Footing Bearing Transfer (IS:456 Cl. 34.4 / IRC:112 Cl. 10.3.3 — 0.45*fck*min(2, sqrt(A1/A2))*Acol)
+    A2_col_m2 = max(0.35, Ag_pier * max(1, int(getattr(ctx, "pier_col_count", 1))))
+    A1_fnd_m2 = max(A2_col_m2, (float(ctx.pile_cap_w_long_mm) / 1000.0) * (float(ctx.pile_cap_l_trans_mm) / 1000.0))
+    brg_mod_fac = round(min(2.0, math.sqrt(A1_fnd_m2 / max(0.1, A2_col_m2))), 3)
+    brg_transfer_cap_kN = round(0.45 * fck_sub * 1000.0 * brg_mod_fac * A2_col_m2, 1)
+    Pu_transfer_kN = round(1.50 * V_serv_base, 1)
+    # One-Way Beam Shear @ d from pier face (GMDA RCDC check)
+    fnd_w_m = max(2.5, float(ctx.pile_cap_w_long_mm) / 1000.0)
+    fnd_l_m = max(3.0, float(ctx.pile_cap_l_trans_mm) / 1000.0)
+    cant_1way_m = max(0.25, 0.5 * (fnd_w_m - pier_D_m) - d_pcap_mm / 1000.0)
+    Vu_1way_kN = round((Pu_transfer_kN / max(1.0, fnd_w_m * fnd_l_m)) * cant_1way_m * fnd_l_m, 1)
+    tau_v_1way = round((Vu_1way_kN * 1000.0) / max(1.0, fnd_l_m * 1000.0 * d_pcap_mm), 3)
+    tau_c_1way = round(0.12 * min(2.0, 1.0 + math.sqrt(200.0 / d_pcap_mm)) * ((100.0 * 0.0035 * fck_sub) ** (1.0 / 3.0)), 3)
 
     # 11. Diameter-Wise Steel Tonnage Breakdown & Concrete Volumes
     bbs_all = list(ctx.bbs_sh03) + list(ctx.bbs_sh04) + list(ctx.bbs_sh05)
@@ -455,6 +468,9 @@ def compute_deep_engineering_calcs(
             "p_sp": p_sp, "pile_loads": pile_load_rows, "T_stiff_m": T_stiff_m,
             "zf_fixity_m": zf_fixity_m, "H_per_pile": H_per_pile_kN, "Mf_pile": Mf_pile_kNm,
             "d_pcap_mm": round(d_pcap_mm, 1), "u1_pcap_mm": u1_pcap_mm, "vEd_pcap": vEd_pcap, "vRd_pcap": vRd_pcap,
+            "A2_col_m2": round(A2_col_m2, 3), "A1_fnd_m2": round(A1_fnd_m2, 2), "brg_mod_fac": brg_mod_fac,
+            "brg_transfer_cap_kN": brg_transfer_cap_kN, "Pu_transfer_kN": Pu_transfer_kN,
+            "Vu_1way_kN": Vu_1way_kN, "tau_v_1way": tau_v_1way, "tau_c_1way": tau_c_1way,
         },
         "boq_deep": {
             "dia_breakdown": dia_breakdown, "vol_super": vol_super, "vol_sub": vol_sub,
@@ -1352,23 +1368,53 @@ def build_detailed_report_chapters(
                 f"Pier foundation supports total unfactored vertical service load V_pier = {fn['V_pier']:,.1f} kN together with governing biaxial moments transferred from the pier base. "
                 f"Open/raft spread footing ({ctx.pile_cap_w_long_mm:.0f} × {ctx.pile_cap_l_trans_mm:.0f} × {ctx.pile_cap_depth_mm:.0f} mm deep on 150 mm M15 PCC bed) distributes vertical and overturning loads cleanly within Safe Bearing Capacity SBC = {ab['sbc']:.0f} kPa."
             )
+        # Per-Support Founding Level, Depth & Control Schedule (A1, P1..PN, A2 — K-104)
+        sup_fnd_rows: list[list[str]] = []
+        ab_meta_r = getattr(ctx, "abut_site_meta", None) or {}
+        pr_meta_r = getattr(ctx, "pier_site_meta", None) or {}
+        sup_nms_r = list(getattr(ctx, "support_names", None) or (["A1"] + [f"P{i}" for i in range(1, n_spans)] + ["A2"]))
+        for _si, _sn in enumerate(sup_nms_r):
+            _is_ab = _si in (0, len(sup_nms_r) - 1)
+            _bed_fb = float(getattr(ctx, "lowest_bed_rl_m", getattr(ctx, "pile_cap_top_m", 95.0)))
+            if _is_ab:
+                _am = ab_meta_r.get(_sn) or {}
+                _gl = float(_am.get("gl_m") if _am.get("gl_m") is not None else getattr(ctx, "bank_gl_m", _bed_fb + 2.0))
+                _fl = float(_am.get("founding_rl_m") if _am.get("founding_rl_m") is not None else getattr(ctx, "abut_founding_rl_m", ctx.pile_toe_m))
+                _df = round(float(_am.get("eff_df_m") if _am.get("eff_df_m") is not None else (_gl - _fl)), 2)
+                _sc = "OUTSIDE" if _am.get("abut_outside_river") else (f"{float(_am['scour_rl_m']):+.2f}" if _am.get("scour_rl_m") is not None else (f"{ctx.abut_scour_rl_m:+.2f}" if ctx.is_river else "N/A"))
+                _md = str(_am.get("abut_pos_label") or ("Abutment (IRC:78)" if ctx.is_river else "Dry Bank"))
+                _fk = ctx.abut_fnd_kind.upper()
+            else:
+                _pm = pr_meta_r.get(_sn) or {}
+                _gl = float(_pm.get("gl_m") if _pm.get("gl_m") is not None else _bed_fb)
+                _fl = float(_pm.get("founding_rl_m") if _pm.get("founding_rl_m") is not None else ctx.pile_toe_m)
+                _df = round(float(_pm.get("eff_df_m") if _pm.get("eff_df_m") is not None else (_gl - _fl)), 2)
+                _sc = f"{float(_pm['scour_rl_m']):+.2f}" if (_pm.get("scour_rl_m") is not None and ctx.is_river) else (f"{ctx.pier_scour_rl_m:+.2f}" if ctx.is_river else "N/A")
+                _md = str(_pm.get("pier_depth_source") or ("Manual Pier" if _pm.get("is_manual_depth") else "Auto (IRC:78)"))
+                _fk = ctx.pier_fnd_kind.upper()
+            sup_fnd_rows.append([_sn, _fk, f"{_gl:+.2f} m", f"{_df:.2f} m", _sc, f"{_fl:+.2f} m", _md])
+
         ch10_blocks: list[tuple[Any, ...]] = [
             ("sub", f"10.1 Geotechnical Capacity & Group Load Distribution ({ctx.pier_fnd_kind.upper()} Foundation — IRC:78 / IS:2911)"),
             ("p", fnd_intro),
+            ("sub", "10.1A Per-Support Founding Level, Depth & Control Schedule (A1, P1..PN, A2)"),
+            ("table", ["Support", "Fnd Type", "Bed / GL RL", "Depth Df", "Scour RL", "Founding RL", "Depth Control Mode"], sup_fnd_rows, [10, 11, 14, 12, 13, 15, 25], 7.4),
             ("eq", "Rigid Cap Pile / Footing Check", f"Individual Pile Load Pi = V/N ± My·xi/Σx² ± Mx·yi/Σy² | Lateral Stiffness Factor T = (Ep·Ip/nh)^0.2 = {fd['T_stiff_m']:.2f} m → Depth of Fixity zf = 1.8·T = {fd['zf_fixity_m']:.2f} m below MSL → Fixed-Head Lateral Moment Mf = {fd['Mf_pile']:,.1f} kNm/pile (H_pile = {fd['H_per_pile']:.1f} kN) | Pile Cap Two-Way Punching Stress vEd = {fd['vEd_pcap']:.3f} MPa <= vRd,c = {fd['vRd_pcap']:.3f} MPa."),
             ("sub", "10.2 Individual Pile / Corner Load Verification Matrix"),
             ("table", ["Pile / Corner", "Coord X (m)", "Coord Y (m)", "Normal Load (kN)", "Seismic Load (kN)", "Safe Cap N/S (kN)", "Status"], [
                 [r["pile"], f"{r['x_m']:+.2f}", f"{r['y_m']:+.2f}", f"{r['p_norm']:,.1f}", f"{r['p_seis']:,.1f}", f"{r['safe_n']:,.0f} / {r['safe_s']:,.0f}", r["status"]]
                 for r in fd["pile_loads"][:16]
             ], [13, 12, 12, 16, 16, 21, 10], 7.5),
-            ("sub", "10.3 Structural Pile Cap / Footing & Pile Cage Detailing Summary (IRC:112 Cl. 10.3.5 & IRC:78 Cl. 709)"),
-            ("table", ["Foundation Structural Element", "Governing Check / Clause", "Computed Demand", "Provided Detailing", "Status"], [
+            ("sub", "10.3 Structural Pile Cap / Footing Shear, Bearing Transfer & Pile Cage Detailing (IRC:112 / IS:456 Cl. 34.4)"),
+            ("table", ["Foundation Structural Element", "Governing Check / Clause", "Computed Demand", "Provided / Capacity", "Status"], [
                 ["Pile Cap / Footing Dimensions", "Rigid Cap >= 1.5·D_pile & Punching", f"d_eff = {fd['d_pcap_mm']:.0f} mm", f"{ctx.pile_cap_w_long_mm:.0f}×{ctx.pile_cap_l_trans_mm:.0f}×{ctx.pile_cap_depth_mm:.0f} mm + 150mm PCC", "PASS"],
+                ["One-Way Beam Shear (@ d from face)", "IRC:112 Cl. 10.3.2 / RCDC Standard", f"Vu = {fd['Vu_1way_kN']:,.1f} kN (τv = {fd['tau_v_1way']:.3f} MPa)", f"τc = {fd['tau_c_1way']:.3f} MPa (Safe without shear links)", "PASS" if fd["tau_v_1way"] <= fd["tau_c_1way"] else "CHECK"],
                 ["Two-Way Punching Shear (Pier Face)", "IRC:112 Cl. 10.3.5 (u1 @ 2d)", f"vEd = {fd['vEd_pcap']:.3f} MPa", f"vRd,c = {fd['vRd_pcap']:.3f} MPa (No links req.)", "PASS" if fd["vEd_pcap"] <= fd["vRd_pcap"] else "CHECK"],
+                ["Column-to-Footing Bearing Transfer", f"IS:456 Cl. 34.4 (√(A1/A2)={fd['brg_mod_fac']:.2f} <= 2.0)", f"Pu = {fd['Pu_transfer_kN']:,.1f} kN (A2={fd['A2_col_m2']:.2f} m²)", f"0.45·fck·mod·A2 = {fd['brg_transfer_cap_kN']:,.0f} kN", "PASS" if fd["Pu_transfer_kN"] <= fd["brg_transfer_cap_kN"] else "CHECK"],
                 ["Bottom & Top Mat Flexure", "Cantilever Strut-and-Tie / Beam", f"V_pier = {fn['V_pier']:,.0f} kN", f"T{ctx.fnd_cfg.main_dia_mm} @ {ctx.fnd_cfg.main_spacing_mm} c/c Both Ways (Bot+Top)", "PASS"],
                 ["Bored Pile Structural Cage", "IRC:78 Cl. 709 (0.4%–0.8% Ac)", f"Mf = {fd['Mf_pile']:,.1f} kNm/pile", f"{ctx.pile_cfg.main_count}-T{ctx.pile_cfg.main_dia_mm} + T{ctx.pile_cfg.stirrup_dia_mm}@{ctx.pile_cfg.stirrup_spacing_mm} Spiral", "PASS"],
-                ["Minimum Pile Clear Cover & Cut-Off", "IRC:78 / IS:2911 (Tremie Pour)", "75 mm Clear Cover", "Cast 600 mm extra & chip to sound concrete", "PASS"],
-            ], [26, 24, 18, 24, 8], 7.5),
+                ["Minimum Clear Cover & Cut-Off", "IRC:78 / SP-34 / Tremie Pour", "75 mm Footing / Pile Cover", "Cast 600 mm extra & chip to sound concrete", "PASS"],
+            ], [26, 24, 18, 24, 8], 7.4),
             ("pagebreak",),
             ("sub", "10.4 Geotechnical Pile Strata Resistance Breakdown (IS:2911 Part 1 — Below Maximum Scour Level)"),
             ("p", f"Safe vertical geotechnical capacity of a single Ø{fn['pile_dia_mm']} mm bored cast-in-situ pile founded at RL {ctx.pile_toe_m:+.2f} m (effective grip length below Maximum Scour Level RL {ctx.pier_scour_rl_m:+.2f} m) is established by summing mobilized shaft skin friction (Qs = Σ α·c·As + K·σv'·tan δ·As) and end bearing (Qp = Ap·(c·Nc + σv'·Nq)) divided by FOS = 2.50 (Normal) / 2.00 (Seismic). All skin friction above Maximum Scour Level is strictly ignored per IRC:78 Cl. 709."),

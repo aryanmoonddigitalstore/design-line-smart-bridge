@@ -750,6 +750,10 @@
             z_cap_top_m: zLowerStrutTop,
             z_cap_bot_m: zLowerStrutBot,
             shaft_h_m: r3(sl.frl_m + longSpec.hp_above_deck_m - fnd.cap_top_rl_m),
+            founding_rl_m: fnd.toe_rl_m,
+            eff_df_m: r3(sl.gl_m - fnd.toe_rl_m),
+            scour_rl_m: sl.scour_rl_m != null ? r3(sl.scour_rl_m) : null,
+            is_manual_depth: Boolean(sl.is_manual_depth),
             foundation: fnd,
           });
         } else {
@@ -804,6 +808,10 @@
             z_cap_top_m: zCapTop,
             z_cap_bot_m: zCapBot,
             shaft_h_m: r3(zCapBot - fnd.cap_top_rl_m),
+            founding_rl_m: fnd.toe_rl_m,
+            eff_df_m: r3(sl.gl_m - fnd.toe_rl_m),
+            scour_rl_m: sl.scour_rl_m != null ? r3(sl.scour_rl_m) : null,
+            is_manual_depth: Boolean(sl.is_manual_depth),
             foundation: fnd,
           });
         }

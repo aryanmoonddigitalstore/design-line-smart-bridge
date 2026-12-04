@@ -321,8 +321,9 @@ class UnifiedBridgeGFCContext:
     bbs_sh06: list[BBSRow] = field(default_factory=list)
     bbs_sh07: list[BBSRow] = field(default_factory=list)
     bbs_sh08: list[BBSRow] = field(default_factory=list)
-    # v6.21 Per-Side A1/A2 Inside vs Outside River Meta + Live MIDAS Envelopes & Steel Verifier
+    # v6.21 Per-Side A1/A2 Inside vs Outside River Meta + v6.32 K-104 Per-Pier Depth Meta + Live MIDAS Envelopes & Steel Verifier
     abut_site_meta: dict[str, dict[str, Any]] = field(default_factory=dict)
+    pier_site_meta: dict[str, dict[str, Any]] = field(default_factory=dict)
     midas_envelopes: dict[str, Any] = field(default_factory=dict)
     steel_verification: dict[str, Any] = field(default_factory=dict)
     bearings_by_support: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -1090,7 +1091,29 @@ def extract_unified_gfc_context(
         if isinstance(fs_run.get("abut_site_meta"), dict):
             abut_site_meta = dict(fs_run["abut_site_meta"])
 
-    # Also extract K-89 Per-Side A1/A2 Inside vs Outside River Founding RL & Scour directly from Stage-1 siteCtx.supportLevels
+    # Also extract K-89 Per-Side A1/A2 AND K-104 Per-Pier Independent Founding RL & Depth directly from geometry_3d + Stage-1 siteCtx.supportLevels + P overrides
+    pier_site_meta: dict[str, dict[str, Any]] = {}
+    if has_geo and isinstance(geo.get("piers"), list):
+        for p_idx_g, gp_item in enumerate(geo["piers"]):
+            if not isinstance(gp_item, dict):
+                continue
+            pnm = str(gp_item.get("name") or f"P{p_idx_g + 1}").strip().upper()
+            gf_i = gp_item.get("foundation") if isinstance(gp_item.get("foundation"), dict) else {}
+            gl_i = round(_num(gp_item.get("gl_m"), lowest_bed_rl_m), 3)
+            fl_i = round(_num(gf_i.get("toe_rl_m"), _num(gp_item.get("founding_rl_m"), pier_founding_rl_m)), 3)
+            fnd_top_i = round(_num(gf_i.get("cap_top_rl_m"), gl_i), 3)
+            pier_site_meta[pnm] = {
+                "gl_m": gl_i,
+                "founding_rl_m": fl_i,
+                "eff_df_m": round(_num(gp_item.get("eff_df_m"), gl_i - fl_i), 2),
+                "fnd_top_rl_m": fnd_top_i,
+                "shaft_h_m": round(_num(gp_item.get("shaft_h_m"), pier_shaft_h_mm / 1000.0), 3),
+                "pile_len_m": round(_num(gf_i.get("pile_len_m"), _num(gf_i.get("well_len_m"), pier_pile_len_mm / 1000.0)), 3),
+                "scour_rl_m": _num(gp_item.get("scour_rl_m"), pier_scour_rl_m) if is_river else None,
+                "is_manual_depth": bool(gp_item.get("is_manual_depth", False)),
+                "pier_depth_source": "Manual" if gp_item.get("is_manual_depth") else "Auto (IRC:78)",
+            }
+
     site_ctx_s1 = res.get("siteCtx") if isinstance(res.get("siteCtx"), dict) else {}
     sup_lvls_s1 = site_ctx_s1.get("supportLevels") if isinstance(site_ctx_s1.get("supportLevels"), list) else []
     for _sl in sup_lvls_s1:
@@ -1103,8 +1126,81 @@ def extract_unified_gfc_context(
                 "abut_pos_label": str(_sl.get("abut_pos_label") or ("Outside river" if _sl.get("abut_outside_river") else ("Inside river" if is_river else "Dry bank"))),
                 "gl_m": round(_num(_sl.get("gl_m"), bank_gl_m), 3),
                 "founding_rl_m": round(_num(_sl.get("founding_rl_m"), abut_founding_rl_m), 3),
+                "eff_df_m": round(_num(_sl.get("eff_df_m"), _num(_sl.get("gl_m"), bank_gl_m) - _num(_sl.get("founding_rl_m"), abut_founding_rl_m)), 2),
                 "scour_rl_m": None if _sl.get("abut_outside_river") else (_num(_sl.get("scour_rl_m"), abut_scour_rl_m) if _sl.get("scour_rl_m") is not None else None),
             }
+        elif sn.startswith("P") and sn[1:].isdigit():
+            gl_s = round(_num(_sl.get("gl_m"), lowest_bed_rl_m), 3)
+            fl_s = round(_num(_sl.get("founding_rl_m"), pier_founding_rl_m), 3)
+            df_s = round(_num(_sl.get("eff_df_m"), gl_s - fl_s), 2)
+            rec = pier_site_meta.get(sn) or {}
+            rec.update({
+                "gl_m": gl_s,
+                "founding_rl_m": fl_s,
+                "eff_df_m": df_s,
+                "scour_rl_m": _num(_sl.get("scour_rl_m"), pier_scour_rl_m) if (_sl.get("scour_rl_m") is not None and is_river) else (pier_scour_rl_m if is_river else None),
+                "is_manual_depth": bool(_sl.get("is_manual_depth", rec.get("is_manual_depth", False))),
+                "pier_depth_source": str(_sl.get("pier_depth_source") or rec.get("pier_depth_source") or "Auto (IRC:78)"),
+            })
+            if "fnd_top_rl_m" not in rec:
+                rec["fnd_top_rl_m"] = round(fl_s + pier_cap_fnd_h_mm / 1000.0, 3) if pier_found_kind in ("open", "raft") else gl_s
+            if "shaft_h_m" not in rec:
+                z_cap_bot_ref = soffit_rl_m - (brg_stack_mm + pier_cap_h_mm) / 1000.0
+                rec["shaft_h_m"] = round(max(2.0, z_cap_bot_ref - rec["fnd_top_rl_m"]), 3)
+            if "pile_len_m" not in rec:
+                rec["pile_len_m"] = round(max(3.0, (gl_s - pier_cap_fnd_h_mm / 1000.0) - fl_s), 3)
+            pier_site_meta[sn] = rec
+
+    # Fallback when called directly with P.pfRl / P.pfDf / P.pierDepths (without Stage-1 browser res/geometry_3d)
+    p_depths_in = P.get("pierDepths") if isinstance(P.get("pierDepths"), dict) else {}
+    p_frl_man = P.get("pfRl")
+    p_df_man = P.get("pfDf")
+    for p_idx_fb in range(1, n_spans):
+        pnm = f"P{p_idx_fb}"
+        if pnm in pier_site_meta:
+            continue
+        ov_p = p_depths_in.get(pnm) if isinstance(p_depths_in.get(pnm), dict) else {}
+        gl_fb = lowest_bed_rl_m
+        fl_fb = pier_founding_rl_m
+        is_man_fb = False
+        src_fb = "Auto (IRC:78)"
+        if ov_p.get("rl") is not None:
+            fl_fb = round(_num(ov_p.get("rl"), fl_fb), 3)
+            is_man_fb = True
+            src_fb = "Manual (Per-Pier RL)"
+        elif ov_p.get("df") is not None and _num(ov_p.get("df"), 0.0) > 0:
+            fl_fb = round(gl_fb - _num(ov_p.get("df"), 4.0), 3)
+            is_man_fb = True
+            src_fb = "Manual (Per-Pier Depth)"
+        elif p_frl_man is not None:
+            fl_fb = round(_num(p_frl_man, fl_fb), 3)
+            is_man_fb = True
+            src_fb = "Manual (Uniform RL)"
+        elif p_df_man is not None and _num(p_df_man, 0.0) > 0:
+            fl_fb = round(gl_fb - _num(p_df_man, 4.0), 3)
+            is_man_fb = True
+            src_fb = "Manual (Uniform Depth)"
+        fnd_top_fb = round(fl_fb + pier_cap_fnd_h_mm / 1000.0, 3) if pier_found_kind in ("open", "raft") else gl_fb
+        z_cap_bot_fb = soffit_rl_m - (brg_stack_mm + pier_cap_h_mm) / 1000.0
+        pier_site_meta[pnm] = {
+            "gl_m": gl_fb,
+            "founding_rl_m": fl_fb,
+            "eff_df_m": round(gl_fb - fl_fb, 2),
+            "fnd_top_rl_m": fnd_top_fb,
+            "shaft_h_m": round(max(2.0, z_cap_bot_fb - fnd_top_fb), 3),
+            "pile_len_m": round(max(3.0, (gl_fb - pier_cap_fnd_h_mm / 1000.0) - fl_fb), 3),
+            "scour_rl_m": pier_scour_rl_m if is_river else None,
+            "is_manual_depth": is_man_fb,
+            "pier_depth_source": src_fb,
+        }
+    if pier_site_meta:
+        # Keep representative scalar pier_founding_rl_m synced with deepest pier (or P1) when manual overrides exist
+        all_p_fls = [float(v["founding_rl_m"]) for v in pier_site_meta.values() if v.get("founding_rl_m") is not None]
+        if all_p_fls and any(v.get("is_manual_depth") for v in pier_site_meta.values()):
+            pier_founding_rl_m = round(min(all_p_fls), 3)
+            all_p_pl = [float(v["pile_len_m"]) for v in pier_site_meta.values() if v.get("pile_len_m") is not None]
+            if all_p_pl and pier_found_kind == "pile":
+                pier_pile_len_mm = round(max(3000.0, (sum(all_p_pl) / len(all_p_pl)) * 1000.0))
 
     # Materials & Titleblock Metadata (Consultancy Lane Strictly — Aaklan Infra Consultancy!)
     fck_super = int(_clamp(_num(
@@ -1321,6 +1417,7 @@ def extract_unified_gfc_context(
         geometry_3d_synced=has_geo,
         rebar_cfgs=rebar_cfgs,
         abut_site_meta=abut_site_meta,
+        pier_site_meta=pier_site_meta,
         midas_envelopes=midas_envelopes,
         steel_verification=steel_verification,
         bearings_by_support=bearings_by_support,

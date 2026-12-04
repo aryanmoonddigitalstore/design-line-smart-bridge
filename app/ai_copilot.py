@@ -216,11 +216,14 @@ COPILOT_TOOLS: list[dict[str, Any]] = [
             "description": (
                 "Immediately update live Stage-1 bridge parameters (`P` keys: type, total, spans, lanes, foot, skewDeg, "
                 "river, dischargeQ, hfl, frl, scour, H, soil, sbcOv, zone, pier, abutType, abutRiverAware, abutPosL, abutPosR, "
-                "foundPier, foundAbut, pfN, pfLen, pfB, pfL, pfT, pfNW, pfD, pfDf, afN, afLen, afB, afL, afT, afNW, afD, afDf, "
-                "afRlL, afRlR, dAuto, Dman, midasDsOv, midasNgOv, fckG, fckD, fckS, exposure, rebarGrade, steelGrade, "
+                "foundPier, foundAbut, pierDepthMode, pfRl, pierDepths, pfN, pfLen, pfB, pfL, pfT, pfNW, pfD, pfDf, "
+                "afN, afLen, afB, afL, afT, afNW, afD, afDf, afRlL, afRlR, dAuto, Dman, midasDsOv, midasNgOv, fckG, fckD, fckS, exposure, rebarGrade, steelGrade, "
                 "steelSecAuto, stWebThkMm, stTopFlgWMm, stTopFlgThkMm, stBotFlgWMm, stBotFlgThkMm) and inspect updated checks & cost. "
-                "Foundation key guide: `pfDf`/`afDf` sets founding depth below GL/bed (m) for Open Footing, Raft, AND Well; "
-                "`afRlL`/`afRlR` sets independent Founding RL (m) on Left A1 and Right A2 sides; "
+                "Foundation key guide: `pierDepthMode` = 'auto' | 'uniform' | 'individual'; "
+                "`pfDf` sets uniform manual pier founding depth below GL/bed (m) for ALL foundation types (incl. Auto, Open, Raft, Well & Pile); "
+                "`pfRl` sets uniform manual Pier Founding RL (m); "
+                "`pierDepths` sets independent per-pier depths/RLs e.g. `{\"P1\": {\"df\": 6.0}, \"P2\": {\"rl\": 91.5}}` (use with `pierDepthMode: 'individual'`); "
+                "`afDf` sets abutment founding depth; `afRlL`/`afRlR` sets independent Founding RL (m) on Left A1 and Right A2 sides; "
                 "`abutRiverAware` (default true) checks Left A1 (`abutPosL`: auto/inside/outside) & Right A2 (`abutPosR`: auto/inside/outside) "
                 "separately — Inside river requires founding below scour + IRC:78 grip, while Outside river uses dry-bank min depth + 2H:1V safe slope prism (disable for legacy uniform scour). "
                 "`pfB`/`pfL`/`pfT` & `afB`/`afL`/`afT` set Open/Raft plan dims; `pfN`/`pfLen` & `afN`/`afLen` are for Piles only."
@@ -1020,7 +1023,7 @@ def _build_compact_design_context(
         "type", "total", "spans", "lanes", "foot", "skewDeg", "llClass", "dAuto", "Dman", "cont",
         "main", "zone", "soil", "sbcOv", "groundMode", "crossingMode", "river", "scour", "H",
         "frl", "hfl", "dischargeQ", "abutType", "abutRiverAware", "abutPosL", "abutPosR", "pier", "foundPier", "foundAbut",
-        "pfN", "pfLen", "pfB", "pfL", "pfT", "pfNW", "pfD", "pfDf",
+        "pierDepthMode", "pfRl", "pierDepths", "pfN", "pfLen", "pfB", "pfL", "pfT", "pfNW", "pfD", "pfDf",
         "afN", "afLen", "afB", "afL", "afT", "afNW", "afD", "afDf", "afRlL", "afRlR",
         "brgType", "exposure", "fckG", "fckD", "fckS", "rebarGrade", "steelGrade",
         "steelSecAuto", "midasDsOv", "midasNgOv",
@@ -1077,7 +1080,7 @@ def _build_compact_design_context(
         ctx["support_levels"] = [
             {
                 k: sl.get(k)
-                for k in ("name", "abut_pos_label", "abut_outside_river", "gl_m", "scour_rl_m", "founding_rl_m", "req_founding_rl_m")
+                for k in ("name", "abut_pos_label", "abut_outside_river", "pier_depth_source", "gl_m", "eff_df_m", "scour_rl_m", "founding_rl_m", "req_founding_rl_m")
                 if sl.get(k) is not None
             }
             for sl in raw_sls[:12]
@@ -1383,7 +1386,7 @@ def _sanitize_stage1_patch(raw_patch: dict[str, Any]) -> dict[str, Any]:
     int_keys = {"spans", "lanes", "zone", "fckG", "fckD", "fckS", "pfN", "afN", "pfNW", "afNW", "midasNgOv", "wind"}
     float_keys = {
         "total", "W", "foot", "skewDeg", "dischargeQ", "hfl", "frl", "scour", "H", "sbcOv",
-        "phiOv", "cOv", "gwtDepth", "pfLen", "afLen", "pfDf", "afDf", "afRlL", "afRlR", "pfB", "pfL", "pfT",
+        "phiOv", "cOv", "gwtDepth", "pfLen", "afLen", "pfDf", "afDf", "pfRl", "afRlL", "afRlR", "pfB", "pfL", "pfT",
         "afB", "afL", "afT", "pfD", "afD", "Dman", "midasDsOv", "imp",
         "stWebThkMm", "stTopFlgWMm", "stTopFlgThkMm", "stBotFlgWMm", "stBotFlgThkMm",
     }
@@ -1416,6 +1419,30 @@ def _sanitize_stage1_patch(raw_patch: dict[str, Any]) -> dict[str, Any]:
             m = re.search(r"-?\d+(?:\.\d+)?", str(v))
             if m:
                 clean[k] = int(round(float(m.group(0))))
+        elif k == "pierDepthMode":
+            sv = str(v).strip().lower()
+            if sv in ("auto", "uniform", "individual"):
+                clean[k] = sv
+        elif k == "pierDepths" and isinstance(v, dict):
+            pd_clean: dict[str, dict[str, Any]] = {}
+            for p_key, p_val in v.items():
+                pk_norm = str(p_key).strip().upper()
+                if not re.match(r"^P\d+$", pk_norm) or not isinstance(p_val, dict):
+                    continue
+                ent: dict[str, Any] = {"df": None, "rl": None}
+                if p_val.get("rl") is not None:
+                    m_rl = re.search(r"-?\d+(?:\.\d+)?", str(p_val["rl"]))
+                    if m_rl:
+                        ent["rl"] = float(m_rl.group(0))
+                elif p_val.get("df") is not None:
+                    m_df = re.search(r"-?\d+(?:\.\d+)?", str(p_val["df"]))
+                    if m_df and float(m_df.group(0)) > 0:
+                        ent["df"] = float(m_df.group(0))
+                if ent["rl"] is not None or ent["df"] is not None:
+                    pd_clean[pk_norm] = ent
+            if pd_clean:
+                clean[k] = pd_clean
+                clean.setdefault("pierDepthMode", "individual")
         elif k in float_keys:
             m = re.search(r"-?\d+(?:\.\d+)?", str(v))
             if m:

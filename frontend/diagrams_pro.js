@@ -879,7 +879,12 @@
         } else if (ptype === "single") {
           s += `<line x1="${(cxP - pw * 0.22).toFixed(1)}" y1="${(yShaftTop + 1).toFixed(1)}" x2="${(cxP - pw * 0.22).toFixed(1)}" y2="${(fRes.topY - 1).toFixed(1)}" stroke="var(--panel)" stroke-opacity=".48" stroke-width="1"/>`;
         }
-        s += `<text x="${cxP.toFixed(1)}" y="${axB + 14}" font-size="9" font-weight="800" text-anchor="middle" fill="var(--ink)">${escS(sl.name)}</text>`;
+        s += `<text x="${cxP.toFixed(1)}" y="${axB + 13}" font-size="9" font-weight="800" text-anchor="middle" fill="var(--ink)">${escS(sl.name)}</text>`;
+        if (sl.founding_rl_m != null) {
+          const pTag = sl.is_manual_depth ? " · Man" : "";
+          const pFlTxt = `FL ${f2d(sl.founding_rl_m)}${pTag}`;
+          s += `<text x="${cxP.toFixed(1)}" y="${axB + 23}" font-size="7.4" font-weight="700" text-anchor="middle" fill="${sl.is_manual_depth ? "#0f766e" : "#475569"}">${escS(pFlTxt)}</text>`;
+        }
       }
     }
 

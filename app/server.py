@@ -1826,4 +1826,130 @@ def api_render_sheet_group(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+# =============================================================================
+# STANDALONE FOOT OVER BRIDGE (FOB) STUDIO API — 100% ISOLATED (v6.32.0 K-105)
+# =============================================================================
+@app.get("/api/fob/presets")
+def api_fob_presets() -> dict[str, Any]:
+    from app.fob_engine import FOB_PRESETS, FOB_SECTIONS, STEEL_GRADES
+    from app.fob_dxf_engine import FOB_SHEET_SPECS
+    from app import sor_rate_engine
+
+    sor_rate_engine.ensure_sor_schema_and_seed()
+    return {
+        "ok": True,
+        "presets": list(FOB_PRESETS.values()),
+        "sections": list(FOB_SECTIONS.keys()),
+        "steel_grades": [{"id": k, "label": v["label"]} for k, v in STEEL_GRADES.items()],
+        "sheets": FOB_SHEET_SPECS,
+        "sor_schedules": sor_rate_engine.list_sor_schedules(),
+    }
+
+
+@app.post("/api/fob/analyze")
+def api_fob_analyze(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from app.fob_engine import analyze_fob
+        from app.fob_dxf_engine import render_fob_live_svgs
+
+        res = analyze_fob(payload or {})
+        res["svgs"] = render_fob_live_svgs(res)
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/fob/boq/xlsx")
+def api_fob_boq_xlsx(payload: dict[str, Any]) -> Response:
+    try:
+        from app.fob_engine import analyze_fob, build_fob_boq_excel
+
+        res = analyze_fob(payload or {})
+        xlsx_bytes = build_fob_boq_excel(res)
+        slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(res["config"].get("preset_id") or "FOB"))
+        return Response(
+            content=xlsx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="FOB_10Sheet_BOQ_{slug}.xlsx"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/fob/drawings/sheet")
+def api_fob_drawings_sheet(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from app.fob_engine import analyze_fob
+        from app.fob_dxf_engine import FOB_SHEET_SPECS, render_fob_dxf_sheet
+
+        req = dict(payload or {})
+        sheet_id = str(req.pop("sheet_id", "FOB-SUB-01") or "FOB-SUB-01")
+        res = analyze_fob(req)
+        dxf_b, pdf_b, png_b = render_fob_dxf_sheet(res, sheet_id)
+        fob_dir = GENERATED_GFC_DIR / "fob"
+        fob_dir.mkdir(parents=True, exist_ok=True)
+        ts = int(time.time() * 1000)
+        base_nm = f"{sheet_id}_{ts}"
+        (fob_dir / f"{base_nm}.dxf").write_bytes(dxf_b)
+        (fob_dir / f"{base_nm}.pdf").write_bytes(pdf_b)
+        (fob_dir / f"{base_nm}.png").write_bytes(png_b)
+        spec = next((s for s in FOB_SHEET_SPECS if s["id"] == sheet_id), FOB_SHEET_SPECS[0])
+        return {
+            "ok": True,
+            "sheet_id": sheet_id,
+            "title": spec["title"],
+            "dxf_url": f"/gfc-sheets/fob/{base_nm}.dxf",
+            "pdf_url": f"/gfc-sheets/fob/{base_nm}.pdf",
+            "png_url": f"/gfc-sheets/fob/{base_nm}.png",
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/fob/drawings/zip")
+def api_fob_drawings_zip(payload: dict[str, Any]) -> Response:
+    try:
+        from app.fob_engine import analyze_fob
+        from app.fob_dxf_engine import build_fob_drawings_zip
+
+        res = analyze_fob(payload or {})
+        zip_bytes = build_fob_drawings_zip(res)
+        slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(res["config"].get("preset_id") or "FOB"))
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="FOB_5Sheet_GFC_CAD_{slug}.zip"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/fob/report")
+def api_fob_report(payload: dict[str, Any]) -> Response:
+    try:
+        from app.fob_engine import analyze_fob
+        from app.fob_report_engine import build_fob_dbr_html, build_fob_dbr_pdf
+
+        req = dict(payload or {})
+        fmt = str(req.pop("format", "pdf") or "pdf").lower().strip()
+        res = analyze_fob(req)
+        slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(res["config"].get("preset_id") or "FOB"))
+        if fmt == "html":
+            html_str = build_fob_dbr_html(res)
+            return Response(
+                content=html_str.encode("utf-8"),
+                media_type="text/html; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="FOB_DBR_Report_{slug}.html"'},
+            )
+        pdf_bytes = build_fob_dbr_pdf(res)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="FOB_DBR_Report_{slug}.pdf"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+
 

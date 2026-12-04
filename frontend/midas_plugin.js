@@ -299,6 +299,7 @@
         `<button type="button" class="dl-j-step" id="dl-j-sheets"><span class="dl-j-num">5</span><span>Sheet Studio</span></button>`,
         `</div>`,
         `<div class="dl-j-right">`,
+        `<button type="button" class="dl-j-step" id="dl-btn-fob-studio" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;border-color:#0f766e;font-weight:700" title="Open Dedicated Standalone Foot Over Bridge (FOB) Studio (GMDA/HSR Standard — 100% separate from Highway Bridges)">🚶 FOB Studio</button>`,
         `<button type="button" class="dl-j-util" id="dl-btn-toggle-inputs" title="Show or hide Left Bridge Parameters Panel"><span>◧</span><span>Hide Inputs</span></button>`,
         `<button type="button" class="dl-j-step dl-j-kb" id="dl-j-kb">📚 KB (<span id="dl-kb-cnt">...</span>)</button>`,
         `</div>`,
@@ -317,6 +318,10 @@
       document.getElementById("dl-j-3").onclick = () => { state.inputsCollapsedManual = null; switchTab("drawings"); };
       const jSh = document.getElementById("dl-j-sheets");
       if (jSh) jSh.onclick = () => { state.inputsCollapsedManual = null; switchTab("sheet_studio"); };
+      const jFob = document.getElementById("dl-btn-fob-studio");
+      if (jFob) jFob.onclick = () => {
+        if (window.DL_FOB_STUDIO && typeof window.DL_FOB_STUDIO.open === "function") window.DL_FOB_STUDIO.open();
+      };
       document.getElementById("dl-j-kb").onclick = () => switchTab("kb");
       const togInpBtn = document.getElementById("dl-btn-toggle-inputs");
       if (togInpBtn) {
@@ -740,7 +745,7 @@
     const FLOAT_KEYS = [
       "total", "W", "H", "Dman", "skewDeg", "qAllow", "scour", "hfl", "frl", "dischargeQ", "foot",
       "sbcOv", "phiOv", "cOv", "gwtDepth", "imp", "midasDsOv",
-      "pfLen", "afLen", "pfDf", "afDf", "afRlL", "afRlR", "pfB", "pfL", "pfT", "afB", "afL", "afT", "pfD", "afD",
+      "pfLen", "afLen", "pfDf", "afDf", "pfRl", "afRlL", "afRlR", "pfB", "pfL", "pfT", "afB", "afL", "afT", "pfD", "afD",
       "stWebThkMm", "stTopFlgWMm", "stTopFlgThkMm", "stBotFlgWMm", "stBotFlgThkMm",
     ];
     for (const k of INT_KEYS) {
@@ -767,8 +772,15 @@
     const safePatch = _coerceNumericStage1Patch(patch);
     const mergedP = Object.assign({}, P, safePatch);
     // Any explicit manual foundation dimension/depth/RL override disables _auto so fov() honors it immediately!
-    const hasPierManualOv = ["pfB", "pfL", "pfT", "pfN", "pfLen", "pfNW", "pfD", "pfDf"].some(k => safePatch && safePatch[k] != null && safePatch[k] !== "");
+    const hasPierIndiv = Boolean(safePatch && safePatch.pierDepths && typeof safePatch.pierDepths === "object" && Object.keys(safePatch.pierDepths).length);
+    const hasPierManualOv = hasPierIndiv || ["pfB", "pfL", "pfT", "pfN", "pfLen", "pfNW", "pfD", "pfDf", "pfRl"].some(k => safePatch && safePatch[k] != null && safePatch[k] !== "");
     const hasAbutManualOv = ["afB", "afL", "afT", "afN", "afLen", "afNW", "afD", "afDf", "afRlL", "afRlR"].some(k => safePatch && safePatch[k] != null && safePatch[k] !== "");
+    if (hasPierIndiv) {
+      mergedP.pierDepthMode = "individual";
+      mergedP.pierDepths = Object.assign({}, P.pierDepths || {}, safePatch.pierDepths);
+    } else if ((safePatch && (safePatch.pfRl != null || safePatch.pfDf != null)) && !safePatch.pierDepthMode) {
+      mergedP.pierDepthMode = "uniform";
+    }
     if (hasPierManualOv || hasAbutManualOv) {
       mergedP._auto = false;
       if (hasAbutManualOv && !hasPierManualOv) mergedP.fsel = "a";

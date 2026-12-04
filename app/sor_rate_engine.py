@@ -100,6 +100,24 @@ _HARYANA_HSR_ITEMS: list[dict[str, Any]] = [
     {"item_code": "HSR-27.51", "chapter": "Ch.27 Bridges", "bridge_key": "exp_joint", "description": "Strip Seal Expansion Joint (80mm movement) per IRC:SP:69", "unit": "rm", "rate_inr": 15200.0, "morth_ref": "HSR Ch.27"},
 ]
 
+_GMDA_HSR_FOB_ITEMS: list[dict[str, Any]] = [
+    {"item_code": "HSR-15.1(i)", "chapter": "Ch.15 Foundation", "bridge_key": "excav_soil", "description": "Earth work in excavation of foundation of structures up to 3.0m depth incl. setting out & dressing (GMDA Verified BOQ)", "unit": "cum", "rate_inr": 79.0, "morth_ref": "MoRTH Cl. 304 / HSR"},
+    {"item_code": "HSR-15.8.1", "chapter": "Ch.15 Foundation", "bridge_key": "pcc_m15", "description": "PCC Grade M15 in Open Foundation complete as per Drawing & MoRTH Cl. 1500, 1700 & 2100 (GMDA HSR 15.8.1)", "unit": "cum", "rate_inr": 3785.0, "morth_ref": "MoRTH Cl. 1700 / HSR 15.8.1"},
+    {"item_code": "HSR-15.8.8.2", "chapter": "Ch.15 Foundation", "bridge_key": "rcc_fnd_m35", "description": "RCC Grade M35 in Open Foundation (Footings, Pedestals, Plinth Beams & Pits) complete per MoRTH Cl. 1500, 1700 & 2100 (GMDA HSR 15.8.8.2)", "unit": "cum", "rate_inr": 4042.0, "morth_ref": "MoRTH Cl. 2100 / HSR 15.8.8.2"},
+    {"item_code": "HSR-15.45-GMDA", "chapter": "Ch.15 Foundation", "bridge_key": "rebar_hysd", "description": "Supplying, fitting & placing uncoated HYSD bar reinforcement Fe500/Fe500D in Foundation per MoRTH Cl. 1600 (GMDA HSR 15.45)", "unit": "MT", "rate_inr": 64781.0, "morth_ref": "MoRTH Cl. 1600 / HSR 15.45"},
+    {"item_code": "HSR-27.28-M35", "chapter": "Ch.27 Superstructure", "bridge_key": "rcc_super_m35", "description": "RCC Grade M35 in Superstructure with Batching Plant, Transit Mixer & Concrete Pump per MoRTH Cl. 1500, 1700 & 2200 (GMDA HSR)", "unit": "cum", "rate_inr": 4910.0, "morth_ref": "MoRTH Cl. 2200 / HSR"},
+    {"item_code": "HSR-27.38", "chapter": "Ch.27 Superstructure", "bridge_key": "rebar_super_hysd", "description": "Supplying, fitting & placing uncoated HYSD bar reinforcement in Superstructure per MoRTH Cl. 1600 (GMDA HSR 27.38)", "unit": "MT", "rate_inr": 62283.0, "morth_ref": "MoRTH Cl. 1600 / HSR 27.38"},
+    {"item_code": "HSR-27.43", "chapter": "Ch.27 Appurtenances", "bridge_key": "ms_railing", "description": "Providing, fitting & fixing Mild Steel Railing complete as per drawing & MoRTH Specification (GMDA HSR 27.43)", "unit": "rm", "rate_inr": 2971.0, "morth_ref": "MoRTH Cl. 2703 / HSR 27.43"},
+    {"item_code": "GMDA-FOB-SS350CR", "chapter": "GMDA FOB Steel", "bridge_key": "steel_struct", "description": "Stainless Steel Fabricated Sections/Structures (IRS 350CR, 350 MPa) incl. SHS/CHS trusses, columns, base plates, welding & erection", "unit": "MT", "rate_inr": 313000.0, "morth_ref": "IRS 350CR / IS:800"},
+    {"item_code": "GMDA-FOB-SS350CR-KG", "chapter": "GMDA FOB Steel", "bridge_key": "fob_ss350cr_kg", "description": "Stainless Steel Fabricated Sections/Structures (IRS 350CR, 350 MPa) per kg (GMDA Verified FOB BOQ)", "unit": "kg", "rate_inr": 313.0, "morth_ref": "IRS 350CR / IS:800"},
+    {"item_code": "GMDA-FOB-CHEQ6", "chapter": "GMDA FOB Deck", "bridge_key": "fob_chequered_plate", "description": "6mm thick Hot Rolled Annealed & Pickled SS Grade 409M Chequered Plate Flooring (IS:6911:2017)", "unit": "kg", "rate_inr": 215.0, "morth_ref": "IS:6911:2017"},
+    {"item_code": "GMDA-FOB-ROOF", "chapter": "GMDA FOB Canopy", "bridge_key": "fob_arch_roof", "description": "Self-supported arch-shaped Galvalume/Zincalume steel sheet roofing 1.00mm BMT (1.075mm TCT) complete on FOB & stairs", "unit": "sqm", "rate_inr": 1276.0, "morth_ref": "GMDA FOB Spec"},
+    {"item_code": "GMDA-FOB-SS304-RM", "chapter": "GMDA FOB Railing", "bridge_key": "fob_ss304_railing", "description": "Stainless Steel Grade 304 Tubular Railing (hollow tubes, channels, plates, buffing & polishing complete)", "unit": "rm", "rate_inr": 15823.96, "morth_ref": "GMDA FOB Spec"},
+    {"item_code": "GMDA-FOB-KOTA", "chapter": "GMDA FOB Flooring", "bridge_key": "fob_kota_floor", "description": "Kota stone slab flooring over 20mm thick mortar base incl. rubbing & polishing", "unit": "sqm", "rate_inr": 790.0, "morth_ref": "HSR / DSR"},
+    {"item_code": "GMDA-FOB-BRICK", "chapter": "GMDA FOB Masonry", "bridge_key": "fob_brickwork", "description": "Common burnt clay non-modular brick work Class 7.5 in CM 1:4 above plinth level", "unit": "cum", "rate_inr": 3642.94, "morth_ref": "HSR / DSR"},
+    {"item_code": "GMDA-FOB-ESC", "chapter": "GMDA FOB MEP", "bridge_key": "fob_escalator", "description": "Design, manufacture, supply, installation, testing & commissioning of Heavy Duty 1000mm Step Width Escalator", "unit": "Nos", "rate_inr": 2500000.0, "morth_ref": "GMDA FOB MEP Spec"},
+]
+
 _SEED_SCHEDULES = [
     {
         "sor_id": "jk_jammu_sor_2022_24",
@@ -114,6 +132,13 @@ _SEED_SCHEDULES = [
         "state": "Haryana",
         "edition": "HSR-2021/2024",
         "items": _HARYANA_HSR_ITEMS,
+    },
+    {
+        "sor_id": "haryana_hsr_gmda_2024",
+        "sor_name": "Haryana HSR & GMDA Gurugram FOB/Bridge SOR (July 2024 Verified)",
+        "state": "Haryana (GMDA Gurugram)",
+        "edition": "HSR/GMDA-2024",
+        "items": _GMDA_HSR_FOB_ITEMS,
     },
 ]
 

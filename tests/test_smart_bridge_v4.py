@@ -5423,6 +5423,225 @@ def test_v6_31_k102_jammu_sor_detailed_estimate_45m_dd_and_consistent_report_ai(
     print("[PASS v6.31 K-102 JAMMU SOR + 7-SHEET ESTIMATE + 45m D&D REPORT/DRAWINGS + CONSISTENT REPORT AI] All checks PASS!")
 
 
+def test_v6_32_k104_manual_and_per_pier_depth_and_gmda_fob_upgrades() -> None:
+    """Verify v6.32.0 (K-104):
+      1. APP_VERSION == 6.32.0, cache-busted static hooks, Protected Base HTML untouched (809,216 B).
+      2. UnifiedBridgeGFCContext honors uniform manual `pfDf`/`pfRl` AND per-pier independent `pierDepths` (`P1` vs `P2`),
+         propagating distinct per-pier Founding RLs into `pier_site_meta`, `SH01` GAD-1 DXF, and `SH06` Foundation DXF.
+      3. Stage-2 MIDAS Civil NX `substructure_3d.py` models `P1` and `P2` foundations at their exact independent Founding RLs.
+      4. Detailed Estimate (`bridge_estimate_engine.py`) splits per-pier measurement lines (`A2-P1`, `A2-P2`, `A7-P1`, `A7-P2`)
+         when piers have distinct depths/RLs.
+      5. Design Report (`design_report_generator.py` / `design_report_deep_calc.py`) renders Section 10.1A Per-Support Founding
+         Level Schedule (`P1`, `P2` distinct RLs) AND GMDA RCDC Foundation One-Way Shear & Column-to-Footing Bearing Transfer checks.
+      6. Verified Haryana HSR & GMDA 2024 FOB/Bridge SOR (`haryana_hsr_gmda_2024`) + KB seed corpus (`haryana_hsr_gmda_fob_sor_rates.md`).
+      7. AI Copilot `_sanitize_stage1_patch` handles `pierDepthMode`, `pfRl`, and `pierDepths` cleanly.
+    """
+    import tempfile as _tf
+    from pathlib import Path as _Path
+    from app.app_paths import APP_VERSION
+    from app.html_wrapper import BASE_HTML_PATH, build_wrapped_html
+    from app.parametric_gfc_context import extract_unified_gfc_context
+    from app.parametric_gfc_dxf_engine import build_parametric_sh01_gad1
+    from app.parametric_gfc_sheets_ext import build_parametric_sh06_foundation
+    from app.bridge_estimate_engine import compute_detailed_bridge_estimate
+    from app.design_report_generator import generate_bridge_design_report_pack
+    from app.bridge_schema import Stage1Payload
+    from app.civil_nx_builders.common import parse_stage1_to_spec
+    from app.civil_nx_builders.substructure_3d import attach_common_3d_substructure
+    from app import sor_rate_engine
+    from app.ai_copilot import _sanitize_stage1_patch
+
+    assert APP_VERSION == "6.32.0", f"Expected APP_VERSION 6.32.0, got {APP_VERSION}"
+    if BASE_HTML_PATH.is_file():
+        assert BASE_HTML_PATH.stat().st_size == 809216, f"Protected Base HTML mutated: {BASE_HTML_PATH.stat().st_size}"
+    wrapped = build_wrapped_html()
+    assert "/static/stage1_upgrade.js?v=6.32.0" in wrapped
+    assert "/static/diagrams_pro.js?v=6.32.0" in wrapped
+
+    # 1. Per-pier independent depths (3-span bridge: P1 shallower, P2 deeper)
+    payload_indiv = {
+        "P": {
+            "type": "psci",
+            "total": 90.0,
+            "spans": 3,
+            "lanes": 2,
+            "river": True,
+            "H": 8.0,
+            "FRL": 108.0,
+            "bedRL": 100.0,
+            "foundPier": "pile12",
+            "foundAbut": "pile12",
+            "pierDepthMode": "individual",
+            "pierDepths": {"P1": {"df": 9.5}, "P2": {"rl": 83.5}},
+            "fckG": 45,
+            "fckS": 35,
+            "zone": 4,
+        },
+        "res": {
+            "siteCtx": {
+                "supportLevels": [
+                    {"name": "A1", "chainage_m": 100.0, "gl_m": 103.0, "founding_rl_m": 88.0, "eff_df_m": 15.0, "abut_outside_river": True, "abut_pos_label": "Outside river"},
+                    {"name": "P1", "chainage_m": 130.0, "gl_m": 100.0, "scour_rl_m": 95.0, "founding_rl_m": 90.5, "eff_df_m": 9.5, "is_manual_depth": True, "pier_depth_source": "Manual (Per-Pier Depth)"},
+                    {"name": "P2", "chainage_m": 160.0, "gl_m": 100.0, "scour_rl_m": 95.0, "founding_rl_m": 83.5, "eff_df_m": 16.5, "is_manual_depth": True, "pier_depth_source": "Manual (Per-Pier RL)"},
+                    {"name": "A2", "chainage_m": 190.0, "gl_m": 103.0, "founding_rl_m": 88.0, "eff_df_m": 15.0, "abut_outside_river": True, "abut_pos_label": "Outside river"},
+                ]
+            }
+        },
+    }
+    ctx = extract_unified_gfc_context(payload_indiv)
+    assert "P1" in ctx.pier_site_meta and "P2" in ctx.pier_site_meta
+    assert abs(ctx.pier_site_meta["P1"]["founding_rl_m"] - 90.5) < 0.05
+    assert abs(ctx.pier_site_meta["P2"]["founding_rl_m"] - 83.5) < 0.05
+    assert abs(ctx.pier_site_meta["P1"]["eff_df_m"] - 9.5) < 0.05
+    assert abs(ctx.pier_site_meta["P2"]["eff_df_m"] - 16.5) < 0.05
+
+    # 2. SH01 & SH06 Drawings include both distinct P1 & P2 Founding RLs with 0 DXF audit errors
+    sh01 = build_parametric_sh01_gad1(ctx)
+    sh06 = build_parametric_sh06_foundation(ctx)
+    with _tf.TemporaryDirectory() as td:
+        for tag, sh_obj in (("sh01", sh01), ("sh06", sh06)):
+            dxf_p = _Path(td) / f"{tag}.dxf"
+            sh_obj.doc.saveas(str(dxf_p))
+            import ezdxf as _ezdxf
+            doc = _ezdxf.readfile(str(dxf_p))
+            assert len(doc.audit().errors) == 0, f"{tag} DXF audit errors!"
+            all_txt = " ".join(str(getattr(e.dxf, "text", "") or getattr(e, "text", "")) for e in doc.modelspace())
+            assert "+90.50" in all_txt, f"{tag} missing P1 Founding RL +90.50!"
+            assert "+83.50" in all_txt, f"{tag} missing P2 Founding RL +83.50!"
+
+    # 3. Stage-2 MIDAS Civil NX Substructure 3D honors independent P1 vs P2 Founding RLs
+    spec_nx = parse_stage1_to_spec(Stage1Payload(P=payload_indiv["P"], res=payload_indiv["res"]))
+    spec_nx.pier_fnd_kind = "pile"
+    spec_nx.abut_fnd_kind = "pile"
+    spec_nx.support_levels = payload_indiv["res"]["siteCtx"]["supportLevels"]
+    rec_nodes: dict[int, tuple[float, float, float]] = {}
+
+    class _MockMidas:
+        def request(self, method: str, endpoint: str, body: dict | None = None):
+            if endpoint.upper().endswith("/DB/NODE") and isinstance(body, dict):
+                for nid_s, nv in (body.get("Assign") or {}).items():
+                    rec_nodes[int(nid_s)] = (float(nv["X"]), float(nv["Y"]), float(nv["Z"]))
+            return {"ok": True, "status": 200, "data": {}}
+
+    brg_req = []
+    fix_x = []
+    guide_y = []
+    nid_c = 1
+    for si, x_pos in enumerate([0.0, 30.0, 60.0, 90.0]):
+        for y_pos in (-2.5, 2.5):
+            brg_req.append((nid_c, si, x_pos, y_pos, -1.8))
+            fix_x.append(si == 0)
+            guide_y.append(True)
+            nid_c += 1
+    attach_common_3d_substructure(
+        _MockMidas(),
+        spec_nx,
+        brg_req=brg_req,
+        fix_x_flags=fix_x,
+        guide_y_flags=guide_y,
+        support_x_stations=[0.0, 30.0, 60.0, 90.0],
+        logs=[],
+        z_deck_top=0.0,
+    )
+    p1_z = [z for (x, _y, z) in rec_nodes.values() if abs(x - 30.0) < 4.5]
+    p2_z = [z for (x, _y, z) in rec_nodes.values() if abs(x - 60.0) < 4.5]
+    assert p1_z and p2_z, f"Expected pier foundation nodes at P1 & P2, got {len(rec_nodes)} total nodes"
+    assert min(p1_z) > min(p2_z) + 5.5, f"Expected P2 deeper than P1 by ~7m in Civil NX: P1 minZ={min(p1_z)}, P2 minZ={min(p2_z)}"
+
+    # 4. Detailed Estimate splits per-pier measurement lines (A2-P1, A2-P2, A7-P1, A7-P2)
+    est = compute_detailed_bridge_estimate(payload_indiv, sor_id="haryana_hsr_gmda_2024")
+    refs = {m["ref"] for m in est["measurements"]}
+    assert "A2-P1" in refs and "A2-P2" in refs, f"Missing per-pier excavation rows: {refs}"
+    assert "A7-P1" in refs and "A7-P2" in refs, f"Missing per-pier pile rows: {refs}"
+    assert est["financials"]["grand_total_inr"] > 1e6
+
+    # 5. Design Report includes Per-Support Founding Schedule (10.1A) + GMDA RCDC Shear & Bearing Transfer checks
+    import docx as _docx
+    with _tf.TemporaryDirectory() as td:
+        rep = generate_bridge_design_report_pack(payload_indiv, out_dir=_Path(td))
+        assert rep["ok"] is True and _Path(rep["docx_path"]).is_file() and _Path(rep["pdf_path"]).is_file()
+        d_doc = _docx.Document(rep["docx_path"])
+        rep_txt = "\n".join(p.text for p in d_doc.paragraphs) + "\n" + "\n".join(
+            c.text for tbl in d_doc.tables for r in tbl.rows for c in r.cells
+        )
+        assert "10.1A Per-Support Founding Level, Depth & Control Schedule" in rep_txt
+        assert "+90.50" in rep_txt and "+83.50" in rep_txt
+        assert "Column-to-Footing Bearing Transfer" in rep_txt
+        assert "One-Way Beam Shear" in rep_txt
+
+    # 6. Verified Haryana HSR & GMDA 2024 SOR + KB Seed Corpus
+    sor_rate_engine.ensure_sor_schema_and_seed(force=True)
+    scheds = {s["sor_id"]: s for s in sor_rate_engine.list_sor_schedules()}
+    assert "haryana_hsr_gmda_2024" in scheds and scheds["haryana_hsr_gmda_2024"]["item_count"] >= 15
+    lk_pcc = sor_rate_engine.lookup_sor_rate("HSR-15.8.1", sor_id="haryana_hsr_gmda_2024")
+    assert lk_pcc["ok"] and lk_pcc["items"] and abs(lk_pcc["items"][0]["rate_inr"] - 3785.0) < 1.0
+    lk_ss = sor_rate_engine.lookup_sor_rate("IRS 350CR", sor_id="haryana_hsr_gmda_2024")
+    assert lk_ss["ok"] and lk_ss["items"] and lk_ss["items"][0]["rate_inr"] in (313.0, 313000.0)
+    kb_fob = _Path(__file__).resolve().parents[1] / "knowledge_base" / "seed_corpus" / "haryana_hsr_gmda_fob_sor_rates.md"
+    assert kb_fob.is_file() and "IRS 350CR" in kb_fob.read_text(encoding="utf-8")
+
+    # 7. AI Copilot patch sanitization for manual & per-pier depths
+    sp = _sanitize_stage1_patch({"pierDepthMode": "individual", "pfRl": "91.5 m", "pierDepths": {"p1": {"df": "6.5m"}, "P2": {"rl": "84.2"}}})
+    assert sp["pierDepthMode"] == "individual"
+    assert abs(sp["pfRl"] - 91.5) < 1e-6
+    assert abs(sp["pierDepths"]["P1"]["df"] - 6.5) < 1e-6
+    assert abs(sp["pierDepths"]["P2"]["rl"] - 84.2) < 1e-6
+
+    # 8. Standalone Isolated FOB Studio (K-105): All 4 GMDA presets, 10-Sheet BOQ Excel, 5-Sheet GFC CAD ZIP (0 DXF audit errors), & DBR PDF/HTML!
+    import io as _io
+    import zipfile as _zf
+    import openpyxl as _oxl
+    import ezdxf as _ezdxf2
+    from fastapi.testclient import TestClient as _TC
+    from app.server import app as _app
+
+    assert "/static/fob_studio.js?v=6.32.0" in wrapped
+    tc = _TC(_app)
+    r_pr = tc.get("/api/fob/presets")
+    assert r_pr.status_code == 200 and r_pr.json()["ok"] is True
+    p_ids = {p["preset_id"] for p in r_pr.json()["presets"]}
+    assert {"raheja_mall", "huda_city", "sector_14", "sheetla_mata"}.issubset(p_ids)
+
+    for pid in ("raheja_mall", "huda_city", "sector_14", "sheetla_mata"):
+        r_an = tc.post("/api/fob/analyze", json={"preset_id": pid})
+        assert r_an.status_code == 200, f"FOB analyze failed for {pid}: {r_an.text}"
+        aj = r_an.json()
+        assert aj["ok"] is True and aj["boq"]["grand_total_cr"] > 2.0
+        assert len(aj["member_checks"]) >= 6 and len(aj["footings"]) >= 3 and len(aj["connection_plates"]) == 4
+        assert "<svg" in aj["svgs"]["elevation_svg"] and "<svg" in aj["svgs"]["plan_svg"]
+
+    # 10-Sheet Live-Formula GMDA FOB BOQ Excel
+    r_xl = tc.post("/api/fob/boq/xlsx", json={"preset_id": "raheja_mall"})
+    assert r_xl.status_code == 200 and len(r_xl.content) > 5000
+    wb_fob = _oxl.load_workbook(_io.BytesIO(r_xl.content), data_only=False)
+    assert len(wb_fob.sheetnames) == 10, f"Expected 10 FOB BOQ sheets, got {wb_fob.sheetnames}"
+    assert "Cost Summary" in wb_fob.sheetnames and "Abstract of FOB" in wb_fob.sheetnames
+    assert str(wb_fob["Cost Summary"]["D4"].value).startswith("=")
+
+    # 5-Sheet FOB GFC CAD ZIP (DXF + PDF) with 0 DXF audit errors
+    r_zip = tc.post("/api/fob/drawings/zip", json={"preset_id": "sector_14"})
+    assert r_zip.status_code == 200 and len(r_zip.content) > 20000
+    with _zf.ZipFile(_io.BytesIO(r_zip.content)) as zf_in:
+        names = zf_in.namelist()
+        dxf_names = [n for n in names if n.endswith(".dxf")]
+        pdf_names = [n for n in names if n.endswith(".pdf")]
+        assert len(dxf_names) == 5 and len(pdf_names) == 5, f"Expected 5 DXF + 5 PDF, got {names}"
+        with _tf.TemporaryDirectory() as td_fob:
+            for dn in dxf_names:
+                fp_d = _Path(td_fob) / _Path(dn).name
+                fp_d.write_bytes(zf_in.read(dn))
+                ddoc = _ezdxf2.readfile(str(fp_d))
+                assert len(ddoc.audit().errors) == 0, f"FOB DXF {dn} had audit errors!"
+
+    # FOB DBR PDF & HTML Report
+    r_pdf = tc.post("/api/fob/report", json={"preset_id": "raheja_mall", "format": "pdf"})
+    assert r_pdf.status_code == 200 and r_pdf.content.startswith(b"%PDF-") and len(r_pdf.content) > 4000
+    r_htm = tc.post("/api/fob/report", json={"preset_id": "huda_city", "format": "html"})
+    assert r_htm.status_code == 200 and "SKYWALK" in r_htm.text.upper()
+
+    print("[PASS v6.32 K-104 MANUAL & PER-PIER DEPTH + K-105 STANDALONE GMDA FOB STUDIO] All checks PASS!")
+
+
 def main() -> int:
     test_ai_status_and_no_secret_leak()
     test_sample_templates_and_partial_uploads()
@@ -5470,6 +5689,7 @@ def main() -> int:
     test_v6_29_k100_custom_sheet_studio_and_groups()
     test_v6_30_k101_no_autorun_excel_extractor_input_file_and_doc_creator()
     test_v6_31_k102_jammu_sor_detailed_estimate_45m_dd_and_consistent_report_ai()
+    test_v6_32_k104_manual_and_per_pier_depth_and_gmda_fob_upgrades()
     return 0
 
 

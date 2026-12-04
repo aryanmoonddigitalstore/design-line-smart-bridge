@@ -105,11 +105,15 @@ def attach_common_3d_substructure(
     g3d = dict(spec.geometry_3d or {})
     hs = dict(g3d.get("hydraulics_site") or {})
     ls_spec = dict(g3d.get("longspan_spec") or {})
-    frl_ref = float(
+    _sl0 = spec.support_levels[0] if spec.support_levels else {}
+    _frl_cand = (
         ((g3d.get("spans") or [{}])[0].get("frl_start_m"))
-        or (spec.support_levels[0].get("frl_m") if spec.support_levels else 100.0)
-        or 100.0
+        or _sl0.get("frl_m")
+        or getattr(spec, "frl_m", None)
     )
+    if _frl_cand is None and _sl0.get("gl_m") is not None:
+        _frl_cand = float(_sl0["gl_m"]) + max(4.0, float(spec.H_m))
+    frl_ref = float(_frl_cand if _frl_cand is not None else 100.0)
 
     brg_h = max(0.10, float(spec.brg_h_m))
     ped_h = max(0.25, float(spec.ped_h_m))
@@ -420,19 +424,38 @@ def attach_common_3d_substructure(
 
         gp = g3d_piers[s_i - 1] if s_i - 1 < len(g3d_piers) else {}
         gf = dict(gp.get("foundation") or {})
-        gl_rl = float(gp.get("gl_m") or (frl_ref - max(6.0, spec.H_m)))
+        p_lbl_early = f"P{s_i}"
+        sl_pier = {}
+        for _sl in (spec.support_levels or []):
+            if str(_sl.get("name") or "").strip().upper() == p_lbl_early:
+                sl_pier = dict(_sl)
+                break
+        if not sl_pier and spec.support_levels and s_i < len(spec.support_levels) - 1:
+            sl_pier = dict(spec.support_levels[s_i])
+        gl_rl = float(sl_pier.get("gl_m") if sl_pier.get("gl_m") is not None else (gp.get("gl_m") or (frl_ref - max(6.0, spec.H_m))))
         z_bed_p = min(z_col_t - 2.0, round(gl_rl - frl_ref, 4))
         t_pcap = max(1.1 if not is_tower_piers else 2.0, float(gf.get("cap_h_m") or spec.pier_cap_thk_m))
 
+        # K-104: Honor per-pier independent manual/auto Founding RL from support_levels / geometry_3d!
+        pier_fnd_rl = sl_pier.get("founding_rl_m")
+        if pier_fnd_rl is None:
+            pier_fnd_rl = gf.get("toe_rl_m") if gf.get("toe_rl_m") is not None else gp.get("founding_rl_m")
+
         if spec.pier_fnd_kind in ("open", "raft"):
-            df_open = max(2.4, abs(z_pier_msl - z_bed_p) + 2.0)
-            z_fnd_b = round(z_bed_p - df_open, 4)
+            if pier_fnd_rl is not None:
+                z_fnd_b = min(round(z_col_t - t_pcap - 1.5, 4), round(float(pier_fnd_rl) - frl_ref, 4))
+            else:
+                df_open = max(2.4, abs(z_pier_msl - z_bed_p) + 2.0)
+                z_fnd_b = round(z_bed_p - df_open, 4)
             z_fnd_t = round(z_fnd_b + t_pcap, 4)
             z_toe = z_fnd_b
         else:
             z_fnd_t = z_bed_p
             z_fnd_b = round(z_bed_p - t_pcap, 4)
-            z_toe = round(z_fnd_b - max(10.0, spec.pier_pile_len_m), 4)
+            if pier_fnd_rl is not None:
+                z_toe = min(round(z_fnd_b - 3.0, 4), round(float(pier_fnd_rl) - frl_ref, 4))
+            else:
+                z_toe = round(z_fnd_b - max(10.0, spec.pier_pile_len_m), 4)
 
         if is_tower_piers:
             dist_leg = max(W + 0.6, float(ls_spec.get("pylon_dist_m") or (W + 1.0)))

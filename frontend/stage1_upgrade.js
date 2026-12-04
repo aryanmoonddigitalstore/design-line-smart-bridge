@@ -88,6 +88,9 @@
     abutPosR: "auto",
     afRlL: null,
     afRlR: null,
+    pierDepthMode: "auto",
+    pfRl: null,
+    pierDepths: {},
     foundPier: "auto",
     foundAbut: "auto",
     brgType: "auto",
@@ -874,6 +877,87 @@
     };
   }
 
+  // ---------- 4B. Manual & Per-Pier Founding Depth / RL Resolution (v6.32.0 — K-104) ----------
+  function hasManualPierDepth(P0) {
+    if (!P0) return false;
+    if (numOk(P0.pfRl)) return true;
+    if (numOk(P0.pfDf) && +P0.pfDf > 0) return true;
+    if (numOk(P0.pfLen) && +P0.pfLen > 0) return true;
+    if (P0.pierDepths && typeof P0.pierDepths === "object") {
+      for (const k of Object.keys(P0.pierDepths)) {
+        const entry = P0.pierDepths[k];
+        if (entry && (numOk(entry.rl) || (numOk(entry.df) && +entry.df > 0))) return true;
+      }
+    }
+    return false;
+  }
+
+  function resolvePierDepthForSupport(P0, sl, fP, dfAuto) {
+    const modeCfg = (P0 && P0.pierDepthMode) || "auto";
+    const gl = sl && numOk(sl.gl_m) ? +sl.gl_m : 0;
+    const pName = (sl && sl.name) ? String(sl.name) : "";
+    const ovMap = (P0 && P0.pierDepths && typeof P0.pierDepths === "object") ? P0.pierDepths : {};
+    const indiv = pName ? ovMap[pName] : null;
+
+    if (modeCfg !== "auto" || hasManualPierDepth(P0)) {
+      if (modeCfg === "individual" || (indiv && (numOk(indiv.rl) || (numOk(indiv.df) && +indiv.df > 0)))) {
+        if (indiv && numOk(indiv.rl)) {
+          const rl = +indiv.rl;
+          return { isManual: true, mode: "individual_rl", fRl: +rl.toFixed(3), df: +(gl - rl).toFixed(2), label: "Manual (Per-Pier RL)" };
+        }
+        if (indiv && numOk(indiv.df) && +indiv.df > 0) {
+          const df = +indiv.df;
+          return { isManual: true, mode: "individual_df", fRl: +(gl - df).toFixed(3), df: +df.toFixed(2), label: "Manual (Per-Pier Depth)" };
+        }
+      }
+      if (numOk(P0 && P0.pfRl)) {
+        const rl = +P0.pfRl;
+        return { isManual: true, mode: "uniform_rl", fRl: +rl.toFixed(3), df: +(gl - rl).toFixed(2), label: "Manual (Uniform RL)" };
+      }
+      if (numOk(P0 && P0.pfDf) && +P0.pfDf > 0) {
+        const df = +P0.pfDf;
+        return { isManual: true, mode: "uniform_df", fRl: +(gl - df).toFixed(3), df: +df.toFixed(2), label: "Manual (Uniform Depth)" };
+      }
+      if (fP && fP.kind === "pile" && numOk(P0 && P0.pfLen) && +P0.pfLen > 0) {
+        const df = +((fP.capTopBelow || 0) + (fP.tc || 1.5) + (+P0.pfLen) + 0.5).toFixed(2);
+        return { isManual: true, mode: "uniform_len", fRl: +(gl - df).toFixed(3), df: df, label: "Manual (Pile Length)" };
+      }
+    }
+    const dfBase = Number.isFinite(dfAuto) ? +dfAuto : 2.5;
+    return { isManual: false, mode: "auto", fRl: +(gl - dfBase).toFixed(3), df: +dfBase.toFixed(2), label: "Auto (IRC:78)" };
+  }
+
+  function applyUniformPierDepthHint(Pcand, refPierGl, fOpt) {
+    if (!Pcand || !hasManualPierDepth(Pcand)) return;
+    const isPileOpt = String(fOpt || "").startsWith("pile");
+    const Dp = fOpt === "pile10" ? 1.0 : fOpt === "pile15" ? 1.5 : fOpt === "pile20" ? 2.0 : 1.2;
+    const tcEst = Math.max(1.5, 1.5 * Dp);
+    let targetDf = null;
+    if (numOk(Pcand.pfRl) && numOk(refPierGl)) {
+      targetDf = +(+refPierGl - +Pcand.pfRl).toFixed(2);
+    } else if (numOk(Pcand.pfDf) && +Pcand.pfDf > 0) {
+      targetDf = +Pcand.pfDf;
+    } else if (Pcand.pierDepths && typeof Pcand.pierDepths === "object") {
+      const vals = [];
+      Object.keys(Pcand.pierDepths).forEach(k => {
+        const e = Pcand.pierDepths[k];
+        if (!e) return;
+        if (numOk(e.df) && +e.df > 0) vals.push(+e.df);
+        else if (numOk(e.rl) && numOk(refPierGl)) vals.push(+refPierGl - +e.rl);
+      });
+      if (vals.length) targetDf = +(vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2);
+    }
+    if (targetDf != null && targetDf > 0.3) {
+      if (isPileOpt) {
+        if (!numOk(Pcand.pfLen)) {
+          Pcand.pfLen = +Math.max(2.0, targetDf - tcEst - 0.5).toFixed(2);
+        }
+      } else {
+        Pcand.pfDf = +Math.max(0.6, targetDf).toFixed(2);
+      }
+    }
+  }
+
   const _origDesignPier = typeof designPier === "function" ? designPier : null;
   if (_origDesignPier) {
     window.designPier = function designPier(P0, S, geo, isRiver, scourBelow) {
@@ -1606,6 +1690,148 @@
       r.Q = expandedQ;
     }
 
+    // Resolve Per-Support Founding RL FIRST (honoring A1/A2 manual RLs AND K-104 Manual/Per-Pier Depths!)
+    // so BOQ quantities & costs reflect actual per-pier manual depths 1:1 BEFORE cost totals are summed!
+    const fP = r.pier ? r.pier.fnd : r.towerFound;
+    const fA = r.ab ? r.ab.f : null;
+    const dfP = foundDepthBelowGL(fP);
+    const dfA = foundDepthBelowGL(fA);
+    const soilKeyEff = (effSoilPre && effSoilPre.key) || Pwork.soil;
+    const riverAwareEff = Pwork.abutRiverAware !== false;
+    const pierResolvedList = [];
+    siteCtx.supportLevels.forEach((sl, idx) => {
+      const isLeft = idx === 0;
+      const isRight = idx === siteCtx.supportLevels.length - 1;
+      const isA = isLeft || isRight;
+      const fObj = isA ? fA : fP;
+      let fRl = sl.gl_m - (isA ? dfA : dfP);
+      if (isA) {
+        if (isLeft && numOk(Pwork.afRlL) && (!Pwork.river || riverAwareEff)) fRl = +Pwork.afRlL;
+        else if (isRight && numOk(Pwork.afRlR) && (!Pwork.river || riverAwareEff)) fRl = +Pwork.afRlR;
+        sl.is_manual_depth = (isLeft && numOk(Pwork.afRlL)) || (isRight && numOk(Pwork.afRlR)) || numOk(Pwork.afDf) || numOk(Pwork.afLen);
+        sl.pier_depth_source = sl.is_manual_depth ? "Manual" : "Auto (IRC:78)";
+      } else {
+        const resP = resolvePierDepthForSupport(Pwork, sl, fP, dfP);
+        fRl = resP.fRl;
+        sl.is_manual_depth = resP.isManual;
+        sl.pier_depth_source = resP.label;
+        sl.pier_depth_mode_eff = resP.mode;
+        pierResolvedList.push({ sl, resP });
+      }
+      if (Pwork.river && siteCtx.effScour > 0 && Pwork.type !== "boxb") {
+        const dScHfl = isA ? (siteCtx.dAbutBelowHfl || siteCtx.effScour) : (siteCtx.dPierBelowHfl || siteCtx.effScour);
+        const gripReq = gripBelowScour(fObj, dScHfl, soilKeyEff);
+        if (isA && riverAwareEff && sl.abut_outside_river) {
+          // IRC:78-2014 Cl. 703.3.2 & Cl. 705.2 — Abutment OUTSIDE river: dry-bank min depth + 2H:1V safe slope prism from scour toe!
+          const isPadA = !fObj || fObj.kind === "open" || fObj.kind === "raft";
+          const dDryMin = isPadA
+            ? (soilKeyEff === "rock" ? 1.0 : Math.max(2.0, +((fObj && fObj.tf ? fObj.tf : 1.2) + 0.8).toFixed(2)))
+            : Math.max(3.0, +((fObj && fObj.tc ? fObj.tc : 1.5) + 1.5).toFixed(2));
+          const reqDryRL = +(sl.gl_m - dDryMin).toFixed(3);
+          const refSc = sl.ref_channel_scour_rl_m;
+          let reqOutRL = reqDryRL;
+          let reqBasis = `Dry-bank min embedment (${f1v(dDryMin)} m below GL, IRC:78 Cl. 705.2)`;
+          if (siteCtx.isSurvey && refSc != null) {
+            const slopeRL = +(refSc + (sl.bank_setback_m || 0) / 2.0).toFixed(3);
+            const boundedSlopeRL = Math.max(refSc - gripReq, slopeRL);
+            if (boundedSlopeRL < reqDryRL - 0.01) {
+              reqOutRL = +boundedSlopeRL.toFixed(3);
+              reqBasis = `2H:1V safe slope prism from river scour (setback ${f1v(sl.bank_setback_m || 0)} m, IRC:78 Cl. 703.3.2)`;
+            }
+          }
+          sl.req_founding_rl_m = reqOutRL;
+          sl.dry_min_df_m = +dDryMin.toFixed(2);
+          sl.scour_grip_req_m = +gripReq.toFixed(2);
+          sl.req_basis = reqBasis;
+        } else if (sl.scour_rl_m != null) {
+          sl.req_founding_rl_m = +(sl.scour_rl_m - gripReq).toFixed(3);
+          sl.scour_grip_req_m = +gripReq.toFixed(2);
+          sl.req_basis = isA
+            ? `Inside river · ≥ ${f1v(gripReq)} m below abutment scour (IRC:78 Cl. 703.3.1 & 705.2)`
+            : `Pier · ≥ ${f1v(gripReq)} m below max pier scour (IRC:78 Cl. 703.2 & 705.2)`;
+        }
+      } else if (!Pwork.river && Pwork.type !== "boxb") {
+        // Dry crossing minimum embedment requirement
+        const isPad = !fObj || fObj.kind === "open" || fObj.kind === "raft";
+        const minDry = isPad
+          ? (soilKeyEff === "rock" ? 0.8 : Math.max(1.5, +((fObj && fObj.tf ? fObj.tf : 1.0) + 0.5).toFixed(2)))
+          : (fObj && fObj.kind === "well" ? 4.0 : Math.max(4.5, +((fObj && fObj.tc ? fObj.tc : 1.5) + 3.0).toFixed(2)));
+        sl.req_founding_rl_m = +(sl.gl_m - minDry).toFixed(3);
+        sl.dry_min_df_m = +minDry.toFixed(2);
+        sl.req_basis = `Dry crossing min embedment (${f1v(minDry)} m below GL)`;
+      }
+      sl.founding_rl_m = +fRl.toFixed(3);
+      sl.eff_df_m = +(sl.gl_m - fRl).toFixed(2);
+    });
+
+    // K-104: Sync Pier Foundation & Pier Shaft BOQ quantities accurately when manual/per-pier depths differ from uniform dfP!
+    if (fP && pierResolvedList.length > 0 && pierResolvedList.some(x => x.resP.isManual) && !r._pierDepthBoqSynced) {
+      r._pierDepthBoqSynced = true;
+      const nPr = pierResolvedList.length;
+      const sumActDf = pierResolvedList.reduce((acc, x) => acc + Math.max(0.5, x.sl.eff_df_m), 0);
+      const avgActDf = +(sumActDf / nPr).toFixed(2);
+      const baseDfRef = Math.max(0.8, dfP || 2.5);
+      fP.perPierDf = pierResolvedList.map(x => ({ name: x.sl.name, gl_m: x.sl.gl_m, df_m: x.sl.eff_df_m, rl_m: x.sl.founding_rl_m, mode: x.resP.mode }));
+      if (fP.kind === "pile") {
+        const capB = (fP.capTopBelow || 0) + (fP.tc || 1.5);
+        const baseLtot = Math.max(3.5, fP.Ltot || 12.0);
+        const perPileLens = pierResolvedList.map(x => Math.max(2.5, +(x.sl.eff_df_m - capB).toFixed(2)));
+        const sumLtot = perPileLens.reduce((a, b) => a + b, 0);
+        const pileRatio = clamp(sumLtot / Math.max(1.0, nPr * baseLtot), 0.25, 4.0);
+        if (Math.abs(pileRatio - 1.0) > 0.01) {
+          r.Q.forEach(it => {
+            if (it.grp === "Pier foundations" && (it.key === "boreS" || it.key === "boreR" || it.key === "pileC" || (it.key === "rebar" && /pile(?!\s*cap)/i.test(it.name || "")))) {
+              it.qty = +(it.qty * pileRatio).toFixed(3);
+            }
+          });
+          fP.Ltot = +(sumLtot / nPr).toFixed(2);
+          fP.pileRM = +((fP.n || 4) * sumLtot).toFixed(1);
+          fP.sizeNote = pierResolvedList.some(x => x.resP.mode.startsWith("individual"))
+            ? `Per-pier custom depths (${pierResolvedList.map(x => `${x.sl.name}:${f1v(x.sl.eff_df_m)}m`).join(", ")})`
+            : `Manual depth ${f1v(avgActDf)} m (avg pile ${f1v(fP.Ltot)} m)`;
+        }
+      } else if (fP.kind === "well") {
+        const wellRatio = clamp(sumActDf / Math.max(1.0, nPr * baseDfRef), 0.3, 4.0);
+        if (Math.abs(wellRatio - 1.0) > 0.01) {
+          r.Q.forEach(it => {
+            if (it.grp === "Pier foundations" && !/cap/i.test(it.name || "")) {
+              it.qty = +(it.qty * wellRatio).toFixed(3);
+            }
+          });
+          fP.Df = avgActDf;
+          fP.sizeNote = pierResolvedList.some(x => x.resP.mode.startsWith("individual"))
+            ? `Per-pier well depths (${pierResolvedList.map(x => `${x.sl.name}:${f1v(x.sl.eff_df_m)}m`).join(", ")})`
+            : `Manual well depth ${f1v(avgActDf)} m`;
+        }
+      } else {
+        // Open or Raft footing: adjust excavation depth & buried pier shaft concrete/rebar below GL!
+        const excRatio = clamp(sumActDf / Math.max(0.8, nPr * baseDfRef), 0.3, 4.5);
+        if (Math.abs(excRatio - 1.0) > 0.01) {
+          r.Q.forEach(it => {
+            if (it.grp === "Pier foundations" && it.key === "exc") {
+              it.qty = +(it.qty * excRatio).toFixed(3);
+            }
+          });
+          const tf = fP.tf || 1.2;
+          const baseSubShaft = Math.max(0, baseDfRef - tf);
+          const avgSubShaft = Math.max(0, avgActDf - tf);
+          const hRef = Math.max(3.0, (r.pier && r.pier.H) || Pwork.H || 7.0);
+          const shaftRatio = clamp((hRef + (avgSubShaft - baseSubShaft)) / Math.max(2.0, hRef), 0.65, 2.5);
+          if (Math.abs(shaftRatio - 1.0) > 0.01) {
+            r.Q.forEach(it => {
+              if (it.grp === "Piers" && !/cap|pedestal/i.test(it.name || "")) {
+                it.qty = +(it.qty * shaftRatio).toFixed(3);
+              }
+            });
+          }
+          fP.Df = avgActDf;
+          fP.sizeNote = pierResolvedList.some(x => x.resP.mode.startsWith("individual"))
+            ? `Per-pier custom depths (${pierResolvedList.map(x => `${x.sl.name}:${f1v(x.sl.eff_df_m)}m`).join(", ")})`
+            : `Manual founding depth ${f1v(avgActDf)} m`;
+        }
+      }
+    }
+
     // Recompute cost array & carbon accurately
     const cost = [];
     let carbonKg = 0;
@@ -1659,59 +1885,6 @@
       carbon: carbonKg / 1000,
     };
 
-    // Update Founding RL inside supportLevels strictly from TRUE engineered & priced foundation depths (NO fake scour clamp!)
-    const fP = r.pier ? r.pier.fnd : r.towerFound;
-    const fA = r.ab ? r.ab.f : null;
-    const dfP = foundDepthBelowGL(fP);
-    const dfA = foundDepthBelowGL(fA);
-    const soilKeyEff = (effSoilPre && effSoilPre.key) || Pwork.soil;
-    const riverAwareEff = Pwork.abutRiverAware !== false;
-    siteCtx.supportLevels.forEach((sl, idx) => {
-      const isLeft = idx === 0;
-      const isRight = idx === siteCtx.supportLevels.length - 1;
-      const isA = isLeft || isRight;
-      const fObj = isA ? fA : fP;
-      let fRl = sl.gl_m - (isA ? dfA : dfP);
-      if (isA && riverAwareEff) {
-        if (isLeft && numOk(Pwork.afRlL)) fRl = +Pwork.afRlL;
-        else if (isRight && numOk(Pwork.afRlR)) fRl = +Pwork.afRlR;
-      }
-      if (Pwork.river && siteCtx.effScour > 0 && Pwork.type !== "boxb") {
-        const dScHfl = isA ? (siteCtx.dAbutBelowHfl || siteCtx.effScour) : (siteCtx.dPierBelowHfl || siteCtx.effScour);
-        const gripReq = gripBelowScour(fObj, dScHfl, soilKeyEff);
-        if (isA && riverAwareEff && sl.abut_outside_river) {
-          // IRC:78-2014 Cl. 703.3.2 & Cl. 705.2 — Abutment OUTSIDE river: dry-bank min depth + 2H:1V safe slope prism from scour toe!
-          const isPadA = !fObj || fObj.kind === "open" || fObj.kind === "raft";
-          const dDryMin = isPadA
-            ? (soilKeyEff === "rock" ? 1.0 : Math.max(2.0, +((fObj && fObj.tf ? fObj.tf : 1.2) + 0.8).toFixed(2)))
-            : Math.max(3.0, +((fObj && fObj.tc ? fObj.tc : 1.5) + 1.5).toFixed(2));
-          const reqDryRL = +(sl.gl_m - dDryMin).toFixed(3);
-          const refSc = sl.ref_channel_scour_rl_m;
-          let reqOutRL = reqDryRL;
-          let reqBasis = `Dry-bank min embedment (${f1v(dDryMin)} m below GL, IRC:78 Cl. 705.2)`;
-          if (siteCtx.isSurvey && refSc != null) {
-            const slopeRL = +(refSc + (sl.bank_setback_m || 0) / 2.0).toFixed(3);
-            const boundedSlopeRL = Math.max(refSc - gripReq, slopeRL);
-            if (boundedSlopeRL < reqDryRL - 0.01) {
-              reqOutRL = +boundedSlopeRL.toFixed(3);
-              reqBasis = `2H:1V safe slope prism from river scour (setback ${f1v(sl.bank_setback_m || 0)} m, IRC:78 Cl. 703.3.2)`;
-            }
-          }
-          sl.req_founding_rl_m = reqOutRL;
-          sl.dry_min_df_m = +dDryMin.toFixed(2);
-          sl.scour_grip_req_m = +gripReq.toFixed(2);
-          sl.req_basis = reqBasis;
-        } else if (sl.scour_rl_m != null) {
-          sl.req_founding_rl_m = +(sl.scour_rl_m - gripReq).toFixed(3);
-          sl.scour_grip_req_m = +gripReq.toFixed(2);
-          sl.req_basis = isA
-            ? `Inside river · ≥ ${f1v(gripReq)} m below abutment scour (IRC:78 Cl. 703.3.1 & 705.2)`
-            : `Pier · ≥ ${f1v(gripReq)} m below max pier scour (IRC:78 Cl. 703.2 & 705.2)`;
-        }
-      }
-      sl.founding_rl_m = +fRl.toFixed(3);
-      sl.eff_df_m = +(sl.gl_m - fRl).toFixed(2);
-    });
     r.siteCtx = siteCtx;
     r.soilEff = effSoilPre;
   }
@@ -1726,7 +1899,12 @@
       const cf = Pwork._clearFoundSizes;
       const clrP = cf === true || cf === "both" || cf === "p";
       const clrA = cf === true || cf === "both" || cf === "a";
-      if (clrP) ["B", "L", "T", "N", "Len", "NW", "D", "Df"].forEach(k => { delete Pwork["pf" + k]; });
+      if (clrP) {
+        ["B", "L", "T", "N", "Len", "NW", "D", "Df"].forEach(k => { delete Pwork["pf" + k]; });
+        Pwork.pfRl = null;
+        Pwork.pierDepths = {};
+        Pwork.pierDepthMode = "auto";
+      }
       if (clrA) ["B", "L", "T", "N", "Len", "NW", "D", "Df"].forEach(k => { delete Pwork["af" + k]; });
       delete Pwork._clearFoundSizes;
       if (clrP && clrA) Pwork._auto = true;
@@ -1767,16 +1945,27 @@
         Si._len = lens[i]; Si._type = typ;
         spanS.push(Si); spanE.push(Ei);
       }
+      const manPierActive = hasManualPierDepth(Pwork);
+      const refCtxAuto = manPierActive ? computeSiteContext(Pwork, buildExpectedSpanX(Pwork, null), (spanS[0] && (spanS[0].Dsup || spanS[0].D)) || Pwork.Dman || 1.6) : null;
+      const refPierGlAuto = refCtxAuto && refCtxAuto.supportLevels && refCtxAuto.supportLevels.length >= 3
+        ? refCtxAuto.supportLevels.slice(1, -1).reduce((a, s) => a + s.gl_m, 0) / Math.max(1, refCtxAuto.supportLevels.length - 2)
+        : 0;
       const runs = FOUND_OPTS.map(o => {
         const pCand = Object.assign({}, Pwork, {
           found: o,
           foundPier: o,
           foundAbut: fa === "auto" ? o : fa,
-          _auto: fa === "auto",
+          _auto: fa === "auto" && !manPierActive,
           _inAutoTrial: true,
         });
-        // Always auto-size Pier in the pier auto-selection sweep without wiping explicit user Abutment overrides (afDf/afLen/afB...)!
-        ["B", "L", "T", "N", "Len", "NW", "D", "Df"].forEach(k => { delete pCand["pf" + k]; });
+        // Always auto-size Pier shape dims in sweep without wiping explicit Abutment overrides OR K-104 manual Pier depth/RL!
+        ["B", "L", "T", "N", "NW", "D"].forEach(k => { delete pCand["pf" + k]; });
+        if (!manPierActive) {
+          delete pCand.pfDf;
+          delete pCand.pfLen;
+        } else {
+          applyUniformPierDepthHint(pCand, refPierGlAuto, o);
+        }
         const prepClone = { spanS: spanS.map(Si => Object.assign({}, Si, { checks: Si.checks.slice() })), spanE, noAlts: true };
         return _enhancedAnalyze("norm", _origAnalyze, pCand, R0, A0, prepClone);
       });
@@ -1844,7 +2033,7 @@
       const surveyHMap = (ctx.isSurvey && ctx.supportLevels.length >= 2)
         ? ctx.supportLevels.map(s => ({ xRel: +(s.chainage_m - ctx.x0).toFixed(3), h: s.height_m }))
         : null;
-      return Object.assign({}, Pwork, {
+      const pBuilt = Object.assign({}, Pwork, {
         _skipFoundSync: true,
         _surveyHMap: surveyHMap,
         _abutScourDepthBelowGL: maxAbScourGL,
@@ -1855,6 +2044,11 @@
         scour: Pwork.river ? maxPierScourGL : 0,
         total: origTotal,
       });
+      if (hasManualPierDepth(Pwork) && pierSls.length) {
+        const avgPierGl = pierSls.reduce((a, s) => a + s.gl_m, 0) / pierSls.length;
+        applyUniformPierDepthHint(pBuilt, avgPierGl, fp);
+      }
+      return pBuilt;
     };
 
     const dInit = (prep && prep.spanS && prep.spanS[0]) ? (prep.spanS[0].Dsup || prep.spanS[0].D || 1.6) : (Pwork.Dman || 1.6);
@@ -1994,32 +2188,40 @@
     }
 
     // Update base Pier Open/Raft "Founding depth below bed (IRC:78)" check from legacy 1.2 m to IRC:78-2014 Cl. 705.2.1 2.0 m grip!
+    // Respects K-104 per-pier manual depths (uses shallowest pier Df for honest pass/fail!)
     if (r.pier && r.pier.fnd && (r.pier.fnd.kind === "open" || r.pier.fnd.kind === "raft")) {
       const fP = r.pier.fnd;
       const seP = computeBoreholeSoil(Pwork);
       const skP = (seP && seP.key) || Pwork.soil;
       const gReqP = skP === "rock" ? 0.6 : 2.0;
+      const pierSlsChk = (siteCtx.supportLevels && siteCtx.supportLevels.length >= 3) ? siteCtx.supportLevels.slice(1, -1) : [];
+      const minPierDf = pierSlsChk.length
+        ? Math.min(...pierSlsChk.map(s => (Number.isFinite(s.eff_df_m) ? s.eff_df_m : (fP.Df || 0))))
+        : (fP.Df || 0);
+      const maxPierDf = pierSlsChk.length
+        ? Math.max(...pierSlsChk.map(s => (Number.isFinite(s.eff_df_m) ? s.eff_df_m : (fP.Df || 0))))
+        : (fP.Df || 0);
       const scP = Pwork.river ? (fP.scourUsed != null ? fP.scourUsed : (Panalyze.scour || 0)) : 0;
       const needDf = Pwork.river ? +(scP + gReqP).toFixed(2) : +(fP.tf + 0.8).toFixed(2);
       const fdChk = r.checks.find(c => c.group === "Pier foundation" && /Founding depth below bed/i.test(c.label));
       if (fdChk) {
-        const uFd = needDf / Math.max(0.1, fP.Df || 0.1);
+        const uFd = minPierDf <= 0.1 ? 2.5 : (needDf / minPierDf);
         fdChk.util = +uFd.toFixed(3);
         fdChk.status = uFd > 1 ? "fail" : uFd > 0.95 ? "warn" : "ok";
-        fdChk.demand = f1v(fP.Df) + " m";
+        fdChk.demand = f1v(minPierDf) + " m" + (Math.abs(maxPierDf - minPierDf) > 0.05 ? ` (range ${f1v(minPierDf)}–${f1v(maxPierDf)} m)` : "");
         fdChk.cap = "≥ " + f1v(needDf) + " m";
         fdChk.note = Pwork.river
           ? `IRC:78-2014 Cl. 705.2.1 requires open/raft base ≥ ${skP === "rock" ? "0.6" : "2.0"} m below max pier scour (${f2v(scP)} m below pier GL).`
           : "Minimum embedment for a dry crossing.";
       }
       // Practical river cofferdam dewatering / blow-in limit in erodible soil (Df <= 6.0 m below bed)
-      if (Pwork.river && skP !== "rock" && fP.Df > 5.0) {
-        const uCof = +(fP.Df / 6.0).toFixed(3);
+      if (Pwork.river && skP !== "rock" && maxPierDf > 5.0) {
+        const uCof = +(maxPierDf / 6.0).toFixed(3);
         r.checks.push(chk(
           "Pier foundation",
           "Open/raft river cofferdam excavation limit (IRC:78 practice)",
           uCof,
-          `Df = ${f2v(fP.Df)} m`,
+          `Df = ${f2v(maxPierDf)} m`,
           "≤ 6.0 m in river soil",
           "Open excavation deeper than 6.0 m in water-bearing river alluvium risks boiling/cofferdam blow-in; prefer Bored Piles or Well foundation.",
           ""
@@ -2275,26 +2477,66 @@
       r.checks.push(chk("Geotech / Borehole", "Saturated sand liquefaction & deep-socket check (IS:1893 / IRC:112)", uLiq, demTxt, capTxt, noteTxt, stepsTxt));
     }
 
-    // 1. Honest IRC:78 Pier Founding & Scour Embedment Check (Both Survey & Simple River Modes — catches manual short pfLen / pfDf & bank GL offsets!)
-    if (Pwork.river && siteCtx.effScour > 0 && Pwork.type !== "boxb" && siteCtx.supportLevels.length >= 3 && (r.pier || r.towerFound)) {
-      const pierCands = siteCtx.supportLevels.slice(1, -1)
-        .filter(sl => sl && sl.scour_rl_m != null && sl.founding_rl_m != null && sl.req_founding_rl_m != null);
-      if (pierCands.length) {
-        const slP = pierCands.reduce((worst, cur) => ((cur.scour_rl_m - cur.founding_rl_m) < (worst.scour_rl_m - worst.founding_rl_m) ? cur : worst));
-        const gripProvP = +(slP.scour_rl_m - slP.founding_rl_m).toFixed(2);
-        const gripNeedP = slP.scour_grip_req_m || 2.0;
-        const uPierSc = gripProvP <= 0 ? 2.0 : +(gripNeedP / gripProvP).toFixed(3);
-        const grpPierName = r.long ? (Pwork.type === "susp" ? "Tower foundation" : "Pylon foundation") : "Pier foundation";
-        const allPierTxt = pierCands.map(s => `${s.name} Founding RL ${f2v(s.founding_rl_m)} m (Scour RL ${f2v(s.scour_rl_m)} m)`).join(" · ");
-        r.checks.push(chk(
-          grpPierName,
-          `Founding & Grip below 2.0×d_sm pier scour (${slP.name} governing, IRC:78 Cl. 703.2 & 705.2)`,
-          uPierSc,
-          `${slP.name} RL ${f2v(slP.founding_rl_m)} m (grip ${f1v(gripProvP)} m)`,
-          `≤ RL ${f2v(slP.req_founding_rl_m)} m (≥ ${f1v(gripNeedP)} m below MSL)`,
-          `${allPierTxt}. Minimum IRC:78 embedment below max pier scour (${f2v(siteCtx.pierScourRL)} m) must be ≥ ${f1v(gripNeedP)} m.`,
-          ""
-        ));
+    // 1. Honest IRC:78 Pier Founding & Scour Embedment Check (Both Survey & Simple River Modes + K-104 Per-Pier Independent Checks!)
+    if (Pwork.type !== "boxb" && siteCtx.supportLevels.length >= 3 && (r.pier || r.towerFound)) {
+      const allPierSls = siteCtx.supportLevels.slice(1, -1).filter(sl => sl && sl.founding_rl_m != null);
+      const grpPierName = r.long ? (Pwork.type === "susp" ? "Tower foundation" : "Pylon foundation") : "Pier foundation";
+      const hasPerPierVariation = Pwork.pierDepthMode === "individual"
+        || allPierSls.some(s => s.pier_depth_mode_eff && s.pier_depth_mode_eff.startsWith("individual"))
+        || (allPierSls.length >= 2 && (Math.max(...allPierSls.map(s => s.eff_df_m || 0)) - Math.min(...allPierSls.map(s => s.eff_df_m || 0))) > 0.05);
+
+      if (Pwork.river && siteCtx.effScour > 0) {
+        const pierCands = allPierSls.filter(sl => sl.scour_rl_m != null && sl.req_founding_rl_m != null);
+        if (pierCands.length) {
+          if (hasPerPierVariation) {
+            // Independent check per pier (P1, P2, P3...) just like A1 & A2!
+            pierCands.forEach(slP => {
+              const gripProvP = +(slP.scour_rl_m - slP.founding_rl_m).toFixed(2);
+              const gripNeedP = slP.scour_grip_req_m || 2.0;
+              const uPierSc = gripProvP <= 0 ? 2.0 : +(gripNeedP / gripProvP).toFixed(3);
+              r.checks.push(chk(
+                grpPierName,
+                `${slP.name} Founding & Scour Grip (${slP.pier_depth_source || "Auto"}, IRC:78 Cl. 703.2 & 705.2)`,
+                uPierSc,
+                `RL ${f2v(slP.founding_rl_m)} m (Df ${f2v(slP.eff_df_m)} m, grip ${f1v(gripProvP)} m)`,
+                `≤ RL ${f2v(slP.req_founding_rl_m)} m (≥ ${f1v(gripNeedP)} m below MSL ${f2v(slP.scour_rl_m)} m)`,
+                `${slP.name} GL = ${f2v(slP.gl_m)} m · Mode: ${slP.pier_depth_source || "Auto"}. Minimum IRC:78 embedment below max pier scour (${f2v(slP.scour_rl_m)} m) must be ≥ ${f1v(gripNeedP)} m.`,
+                ""
+              ));
+            });
+          } else {
+            const slP = pierCands.reduce((worst, cur) => ((cur.scour_rl_m - cur.founding_rl_m) < (worst.scour_rl_m - worst.founding_rl_m) ? cur : worst));
+            const gripProvP = +(slP.scour_rl_m - slP.founding_rl_m).toFixed(2);
+            const gripNeedP = slP.scour_grip_req_m || 2.0;
+            const uPierSc = gripProvP <= 0 ? 2.0 : +(gripNeedP / gripProvP).toFixed(3);
+            const allPierTxt = pierCands.map(s => `${s.name} Founding RL ${f2v(s.founding_rl_m)} m (Df ${f1v(s.eff_df_m)} m, Scour RL ${f2v(s.scour_rl_m)} m)`).join(" · ");
+            r.checks.push(chk(
+              grpPierName,
+              `Founding & Grip below 2.0×d_sm pier scour (${slP.name} governing, IRC:78 Cl. 703.2 & 705.2)`,
+              uPierSc,
+              `${slP.name} RL ${f2v(slP.founding_rl_m)} m (grip ${f1v(gripProvP)} m)`,
+              `≤ RL ${f2v(slP.req_founding_rl_m)} m (≥ ${f1v(gripNeedP)} m below MSL)`,
+              `${allPierTxt}. Minimum IRC:78 embedment below max pier scour (${f2v(siteCtx.pierScourRL)} m) must be ≥ ${f1v(gripNeedP)} m.`,
+              ""
+            ));
+          }
+        }
+      } else if (!Pwork.river && allPierSls.some(s => s.is_manual_depth)) {
+        // Dry crossing honest embedment verification when user manually sets uniform or per-pier depths
+        const targets = hasPerPierVariation ? allPierSls : [allPierSls.reduce((w, c) => (c.eff_df_m < w.eff_df_m ? c : w))];
+        targets.forEach(slP => {
+          const minDry = slP.dry_min_df_m || 1.5;
+          const uDry = slP.eff_df_m <= 0.1 ? 2.5 : +(minDry / slP.eff_df_m).toFixed(3);
+          r.checks.push(chk(
+            grpPierName,
+            `${slP.name} Dry Crossing Founding Depth (${slP.pier_depth_source || "Manual"}, IRC:78 Cl. 705.2)`,
+            uDry,
+            `RL ${f2v(slP.founding_rl_m)} m (Df ${f2v(slP.eff_df_m)} m below GL ${f2v(slP.gl_m)} m)`,
+            `≤ RL ${f2v(slP.req_founding_rl_m)} m (min Df ${f1v(minDry)} m)`,
+            `${slP.name} manual founding depth checked against IRC:78 minimum dry embedment (${f1v(minDry)} m below GL).`,
+            ""
+          ));
+        });
       }
     }
 
@@ -2784,7 +3026,11 @@
         }
         fld.show = () => {
           const fv = w === "p" ? P.foundPier : P.foundAbut;
-          if (w === "p") return !isBoxB() && hasPiersNow() && fv !== "auto" && P.fsel === "p" && kinds.includes(fKindOf(fv));
+          if (w === "p") {
+            // Avoid duplicate pfDf when top K-104 Pier Depth Manual/Per-Pier control is active
+            if (prop === "Df" && P.pierDepthMode && P.pierDepthMode !== "auto") return false;
+            return !isBoxB() && hasPiersNow() && fv !== "auto" && P.fsel === "p" && kinds.includes(fKindOf(fv));
+          }
           return !isBoxB() && fv !== "auto" && (!hasPiersNow() || P.fsel === "a") && kinds.includes(fKindOf(fv));
         };
       });
@@ -2792,10 +3038,65 @@
       const abSlCur = idx => (typeof res !== "undefined" && res && res.siteCtx && res.siteCtx.supportLevels && res.siteCtx.supportLevels.length >= 2)
         ? (idx === 0 ? res.siteCtx.supportLevels[0] : res.siteCtx.supportLevels[res.siteCtx.supportLevels.length - 1])
         : null;
+      const pierSlsCur = () => (typeof res !== "undefined" && res && res.siteCtx && res.siteCtx.supportLevels && res.siteCtx.supportLevels.length >= 3)
+        ? res.siteCtx.supportLevels.slice(1, -1)
+        : [];
       sSub[2].unshift(
         { k: "abutType", t: "select", l: "Abutment type", o: [["wall", "Cantilever / Solid Wall"], ["spill", "Spill-through (Open Column)"], ["counterfort", "Counterfort (>7m high)"]], show: () => !isBoxB() },
         { k: "foundPier", t: "select", l: "Pier foundation", o: fOpts, show: () => hasPiersNow() },
         { k: "foundAbut", t: "select", l: "Abutment foundation", o: fOpts, show: () => !isBoxB() },
+        {
+          k: "pierDepthMode",
+          t: "seg",
+          l: "Pier founding depth control",
+          o: [["auto", "Auto (Scour)"], ["uniform", "Manual (All)"], ["individual", "Per-Pier (P1, P2...)"]],
+          show: () => !isBoxB() && hasPiersNow(),
+          hint: () => {
+            const ps = pierSlsCur();
+            if (P.pierDepthMode === "individual") {
+              return ps.length
+                ? `Edit each pier (P1..P${ps.length}) depth or Founding RL independently below — independent of scour.`
+                : "Set individual founding depth or RL for each pier independently.";
+            }
+            if (P.pierDepthMode === "uniform") {
+              const p0 = ps[0];
+              return p0
+                ? `Manual uniform pier control active (active Df = ${f2v(p0.eff_df_m)} m, FL = ${f2v(p0.founding_rl_m)} m). Works for Auto, Open, Raft, Well & Pile.`
+                : "Enter manual Pier Founding Depth (m) or Founding RL (m) directly.";
+            }
+            const p0 = ps[0];
+            return p0
+              ? `Auto IRC:78 depth active (${ps.map(s => `${s.name}: Df ${f1v(s.eff_df_m)}m / FL ${f2v(s.founding_rl_m)}`).join(" · ")}). Switch to Manual or Per-Pier to override.`
+              : "Auto calculates pier depth from IRC:78 scour & embedment; switch to Manual or Per-Pier to set directly.";
+          },
+        },
+        {
+          k: "pfDf",
+          t: "num",
+          l: "Pier Founding Depth below GL (m)",
+          show: () => !isBoxB() && hasPiersNow() && P.pierDepthMode === "uniform",
+          ph: () => { const ps = pierSlsCur(); return ps[0] && numOk(ps[0].eff_df_m) ? f2v(ps[0].eff_df_m) : "5.00"; },
+          hint: () => {
+            const ps = pierSlsCur();
+            const reqDf = ps[0] && ps[0].req_founding_rl_m != null ? +(ps[0].gl_m - ps[0].req_founding_rl_m).toFixed(2) : null;
+            return reqDf != null
+              ? `Total depth below GL/bed (overrides scour auto-depth; IRC:78 req ≥ ${f2v(reqDf)} m). Blank = use RL/Auto.`
+              : "Total pier foundation depth below GL/bed (m). Overrides scour depth for Open, Raft, Well & Pile.";
+          },
+        },
+        {
+          k: "pfRl",
+          t: "num",
+          l: "Pier Founding RL (m, all piers)",
+          show: () => !isBoxB() && hasPiersNow() && P.pierDepthMode === "uniform",
+          ph: () => { const ps = pierSlsCur(); return ps[0] && ps[0].founding_rl_m != null ? f2v(ps[0].founding_rl_m) : ""; },
+          hint: () => {
+            const ps = pierSlsCur();
+            return ps[0] && ps[0].req_founding_rl_m != null
+              ? `Optional explicit Founding RL for all piers (takes priority over Depth; req ≤ RL ${f2v(ps[0].req_founding_rl_m)} m).`
+              : "Optional explicit Founding RL for all piers (m). Blank = computed from Depth below GL.";
+          },
+        },
         {
           k: "abutRiverAware",
           t: "seg",
@@ -2839,7 +3140,7 @@
           k: "afRlL",
           t: "num",
           l: "A1 (Left) Founding RL (m)",
-          show: () => !isBoxB() && !!P.river && P.abutRiverAware !== false,
+          show: () => !isBoxB() && (!P.river || P.abutRiverAware !== false),
           ph: () => { const s1 = abSlCur(0); return s1 && s1.founding_rl_m != null ? f2v(s1.founding_rl_m) : ""; },
           hint: () => { const s1 = abSlCur(0); return s1 && s1.req_founding_rl_m != null ? `Blank = auto from depth. Required ≤ RL ${f2v(s1.req_founding_rl_m)} m.` : "Optional explicit Founding RL on Left side (A1)."; },
         },
@@ -2847,7 +3148,7 @@
           k: "afRlR",
           t: "num",
           l: "A2 (Right) Founding RL (m)",
-          show: () => !isBoxB() && !!P.river && P.abutRiverAware !== false,
+          show: () => !isBoxB() && (!P.river || P.abutRiverAware !== false),
           ph: () => { const s2 = abSlCur(1); return s2 && s2.founding_rl_m != null ? f2v(s2.founding_rl_m) : ""; },
           hint: () => { const s2 = abSlCur(1); return s2 && s2.req_founding_rl_m != null ? `Blank = auto from depth. Required ≤ RL ${f2v(s2.req_founding_rl_m)} m.` : "Optional explicit Founding RL on Right side (A2)."; },
         },
@@ -3082,6 +3383,122 @@
         });
         gDet.appendChild(box);
       }
+      // 7d. K-104 Per-Pier Independent Founding Depth / RL Editor Widget inside Substructure
+      const subDet = document.querySelector('#inputs details[data-sec="Substructure"]');
+      if (subDet && !isBoxB() && hasPiersNow() && P.pierDepthMode === "individual") {
+        const slsCur = (typeof res !== "undefined" && res && res.siteCtx && Array.isArray(res.siteCtx.supportLevels) && res.siteCtx.supportLevels.length >= 3)
+          ? res.siteCtx.supportLevels.slice(1, -1)
+          : Array.from({ length: Math.max(1, effectiveSpanCount(P) - 1) }, (_, idx) => ({
+            name: `P${idx + 1}`, gl_m: 0, founding_rl_m: null, eff_df_m: null, req_founding_rl_m: null,
+          }));
+        if (!P.pierDepths || typeof P.pierDepths !== "object") P.pierDepths = {};
+        const pBox = document.createElement("div");
+        pBox.className = "dl-subwidget";
+        pBox.id = "dl-per-pier-depth-widget";
+        const renderPierRowsHtml = () => slsCur.map(sl => {
+          const nm = sl.name;
+          const ov = (P.pierDepths && P.pierDepths[nm]) || {};
+          const dfVal = numOk(ov.df) ? ov.df : "";
+          const rlVal = numOk(ov.rl) ? ov.rl : "";
+          const dfPh = numOk(sl.eff_df_m) ? f2v(sl.eff_df_m) : "";
+          const rlPh = numOk(sl.founding_rl_m) ? f2v(sl.founding_rl_m) : "";
+          const reqOk = sl.req_founding_rl_m == null || sl.founding_rl_m == null || sl.founding_rl_m <= sl.req_founding_rl_m + 0.01;
+          const badge = reqOk
+            ? `<span style="color:#0f766e;font-weight:700;font-size:10px" title="Meets IRC:78 req ≤ RL ${sl.req_founding_rl_m != null ? f2v(sl.req_founding_rl_m) : "—"}">OK</span>`
+            : `<span style="color:#dc2626;font-weight:700;font-size:10px" title="Short of IRC:78 req ≤ RL ${f2v(sl.req_founding_rl_m)}">Short</span>`;
+          return `<tr data-pier-row="${esc(nm)}">
+            <td><b>${esc(nm)}</b><div style="font-size:9px;color:#64748b">GL ${f1v(sl.gl_m)}</div></td>
+            <td><input type="text" inputmode="decimal" data-pier-nm="${esc(nm)}" data-pier-k="df" value="${dfVal}" placeholder="${dfPh}" style="width:58px"></td>
+            <td><input type="text" inputmode="decimal" data-pier-nm="${esc(nm)}" data-pier-k="rl" value="${rlVal}" placeholder="${rlPh}" style="width:66px"></td>
+            <td style="text-align:center" data-pier-st="${esc(nm)}">${badge}</td>
+          </tr>`;
+        }).join("");
+        pBox.innerHTML = `
+          <div class="dl-sw-hdr"><span>Per-Pier Depth &amp; Founding RL (${slsCur.length} ${slsCur.length === 1 ? "pier" : "piers"})</span>
+            <span style="display:flex;gap:4px">
+              <button type="button" class="linkbtn" data-sw-act="pier-copy-p1" title="Copy P1 depth/RL to all piers">Copy P1→All</button>
+              <button type="button" class="linkbtn" data-sw-act="pier-reset">Reset Auto</button>
+            </span>
+          </div>
+          <div class="dl-sw-scroll"><table class="dl-sw-tab">
+            <tr><th>Pier</th><th>Depth (m)</th><th>Found. RL (m)</th><th>IRC:78</th></tr>
+            ${renderPierRowsHtml()}
+          </table></div>
+          <div style="font-size:10px;color:#64748b;margin-top:4px;line-height:1.3">Enter either <b>Depth below GL</b> OR <b>Founding RL</b> per pier independently. Blank cell uses Auto IRC:78 depth.</div>`;
+        pBox.addEventListener("input", e => {
+          e.stopPropagation();
+          const t = e.target;
+          const nm = t && t.dataset && t.dataset.pierNm;
+          const pk = t && t.dataset && t.dataset.pierK;
+          if (!nm || !pk) return;
+          if (!P.pierDepths || typeof P.pierDepths !== "object") P.pierDepths = {};
+          const raw = String(t.value || "").trim();
+          if (raw === "-" || raw === "." || raw === "-.") return;
+          if (!raw) {
+            if (P.pierDepths[nm]) {
+              P.pierDepths[nm][pk] = null;
+              if (!numOk(P.pierDepths[nm].df) && !numOk(P.pierDepths[nm].rl)) delete P.pierDepths[nm];
+            }
+          } else {
+            const x = parseFloat(raw);
+            if (!Number.isFinite(x)) return;
+            if (pk === "df" && x <= 0) return;
+            P.pierDepths[nm] = pk === "df" ? { df: x, rl: null } : { df: null, rl: x };
+            // Clear the opposite input in the same row so active anchor is crystal clear
+            const oppK = pk === "df" ? "rl" : "df";
+            const oppInp = pBox.querySelector(`input[data-pier-nm="${nm}"][data-pier-k="${oppK}"]`);
+            if (oppInp) oppInp.value = "";
+          }
+          P._auto = false;
+          if (typeof calc === "function") calc();
+          // Refresh live placeholders & status pills without rebuilding DOM / losing cursor focus!
+          const latestSls = (typeof res !== "undefined" && res && res.siteCtx && Array.isArray(res.siteCtx.supportLevels))
+            ? res.siteCtx.supportLevels.slice(1, -1) : [];
+          latestSls.forEach(sl2 => {
+            const dfI = pBox.querySelector(`input[data-pier-nm="${sl2.name}"][data-pier-k="df"]`);
+            const rlI = pBox.querySelector(`input[data-pier-nm="${sl2.name}"][data-pier-k="rl"]`);
+            const stC = pBox.querySelector(`[data-pier-st="${sl2.name}"]`);
+            if (dfI && numOk(sl2.eff_df_m)) dfI.placeholder = f2v(sl2.eff_df_m);
+            if (rlI && numOk(sl2.founding_rl_m)) rlI.placeholder = f2v(sl2.founding_rl_m);
+            if (stC) {
+              const ok2 = sl2.req_founding_rl_m == null || sl2.founding_rl_m == null || sl2.founding_rl_m <= sl2.req_founding_rl_m + 0.01;
+              stC.innerHTML = ok2
+                ? `<span style="color:#0f766e;font-weight:700;font-size:10px">OK</span>`
+                : `<span style="color:#dc2626;font-weight:700;font-size:10px">Short</span>`;
+            }
+          });
+        });
+        pBox.addEventListener("change", e => e.stopPropagation());
+        pBox.addEventListener("click", e => {
+          const btn = e.target.closest("[data-sw-act]");
+          if (!btn) return;
+          e.stopPropagation();
+          const act = btn.dataset.swAct;
+          if (act === "pier-reset") {
+            P.pierDepths = {};
+            P.pfRl = null;
+            delete P.pfDf;
+            delete P.pfLen;
+            calc(); renderInputs();
+          } else if (act === "pier-copy-p1") {
+            const src = (P.pierDepths && P.pierDepths.P1) || (slsCur[0] && numOk(slsCur[0].eff_df_m) ? { df: slsCur[0].eff_df_m, rl: null } : null);
+            if (src) {
+              P.pierDepths = {};
+              slsCur.forEach(sl => { P.pierDepths[sl.name] = Object.assign({}, src); });
+              P._auto = false;
+              calc(); renderInputs();
+            }
+          }
+        });
+        // Insert immediately after the pierDepthMode control inside Substructure for effortless discoverability!
+        const modeBtn = subDet.querySelector('button[data-k="pierDepthMode"]');
+        const modeFld = modeBtn && (modeBtn.closest(".fld, .field, .f, .ctrl, .row") || (modeBtn.parentElement && modeBtn.parentElement.parentElement));
+        if (modeFld && modeFld.parentNode && modeFld !== subDet) {
+          modeFld.parentNode.insertBefore(pBox, modeFld.nextSibling);
+        } else {
+          subDet.appendChild(pBox);
+        }
+      }
       if (_activeKey) {
         const _restore = document.querySelector(`#inputs [data-k="${_activeKey}"]`);
         if (_restore && _restore !== document.activeElement && typeof _restore.focus === "function") {
@@ -3225,6 +3642,19 @@
       }
       if (k === "foundPier") P.found = v;
       if (k === "found") { P.foundPier = v; P.foundAbut = v; }
+      if (k === "pierDepthMode") {
+        if (v === "auto") {
+          P.pfRl = null;
+          delete P.pfDf;
+          delete P.pfLen;
+          P.pierDepths = {};
+        } else if (v === "uniform" && P.pierDepths && Object.keys(P.pierDepths).length) {
+          P.pierDepths = {};
+        }
+      }
+      if ((k === "pfRl" || k === "pfDf" || k === "pfLen") && numOk(v)) {
+        if (!P.pierDepthMode || P.pierDepthMode === "auto") P.pierDepthMode = "uniform";
+      }
       if (k === "frl" && Array.isArray(P.surveyPts) && P.surveyPts.length) {
         const ptFrls = P.surveyPts.map(pt => pt.frl).filter(numOk).map(Number);
         if (ptFrls.length > 0) {
@@ -3276,13 +3706,13 @@
     };
   }
 
-  // Allow signed numeric Founding RL values (e.g. -4.5 m in flat-bed simple mode OR +102.50 m in survey mode) for A1/A2 RL fields!
+  // Allow signed numeric Founding RL values (e.g. -4.5 m in flat-bed simple mode OR +102.50 m in survey mode) for A1/A2 & Pier RL fields!
   (function enableSignedAbutRlInputs() {
     const inpRoot = document.getElementById("inputs");
     if (!inpRoot) return;
     inpRoot.addEventListener("input", e => {
       const t = e.target;
-      if (!t || !t.dataset || (t.dataset.k !== "afRlL" && t.dataset.k !== "afRlR")) return;
+      if (!t || !t.dataset || (t.dataset.k !== "afRlL" && t.dataset.k !== "afRlR" && t.dataset.k !== "pfRl")) return;
       e.stopImmediatePropagation();
       const raw = String(t.value || "").trim();
       if (!raw || raw === "-" || raw === "." || raw === "-.") {
@@ -3380,8 +3810,12 @@
           `<div class="dc">Effective SBC ${f0v(se.sbc)} kPa · Avg SPT N = ${se.avgN ?? "n/a"} · GWT = ${se.gwtDepth != null ? f1v(se.gwtDepth) + " m" : "n/a"} · Rock stratum = ${se.rockDepth != null ? f1v(se.rockDepth) + " m" : "not met"} · Soil Class ${esc(se.seisClass)}</div></div>`;
       }
       if (r.siteCtx && r.siteCtx.supportLevels) {
-        h += `<div class="grp">Per-Support Founding RL &amp; Strata Schedule (Left A1 → Right A2)</div><table><tr><th>Support</th><th>Position</th><th>Chainage</th><th>GL / Bed RL</th><th>Scour RL</th><th>Req. Founding RL</th><th>Founding RL</th></tr>` +
-          r.siteCtx.supportLevels.map(s => `<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.abut_pos_label || "—")}</td><td class="n">${f1v(s.chainage_m)} m</td><td class="n">${f2v(s.gl_m)} m</td><td class="n">${s.scour_rl_m != null ? f2v(s.scour_rl_m) + " m" : "—"}</td><td class="n">${s.req_founding_rl_m != null ? "≤ " + f2v(s.req_founding_rl_m) + " m" : "—"}</td><td class="n"><b>${s.founding_rl_m != null ? f2v(s.founding_rl_m) + " m" : "—"}</b></td></tr>`).join("") + `</table>`;
+        h += `<div class="grp">Per-Support Founding RL, Depth &amp; Strata Schedule (Left A1 → Right A2)</div><table><tr><th>Support</th><th>Position / Mode</th><th>Chainage</th><th>GL / Bed RL</th><th>Depth Df</th><th>Scour RL</th><th>Req. Founding RL</th><th>Founding RL</th></tr>` +
+          r.siteCtx.supportLevels.map(s => {
+            const posTxt = s.abut_pos_label || (s.is_manual_depth ? (s.pier_depth_source || "Manual") : "Auto (IRC:78)");
+            const flColor = s.is_manual_depth ? " style=\"color:#0f766e\"" : "";
+            return `<tr><td><b>${esc(s.name)}</b></td><td>${esc(posTxt)}</td><td class="n">${f1v(s.chainage_m)} m</td><td class="n">${f2v(s.gl_m)} m</td><td class="n">${s.eff_df_m != null ? f2v(s.eff_df_m) + " m" : "—"}</td><td class="n">${s.scour_rl_m != null ? f2v(s.scour_rl_m) + " m" : "—"}</td><td class="n">${s.req_founding_rl_m != null ? "≤ " + f2v(s.req_founding_rl_m) + " m" : "—"}</td><td class="n"><b${flColor}>${s.founding_rl_m != null ? f2v(s.founding_rl_m) + " m" : "—"}</b></td></tr>`;
+          }).join("") + `</table>`;
       }
       return h;
     };
