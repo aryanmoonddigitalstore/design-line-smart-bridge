@@ -506,7 +506,7 @@ def render_cloud_login_page() -> str:
 <div class="card">
   <div class="hd">
     <h1>Design Line Smart Bridge</h1>
-    <p>Aaklan Infra Consultancy &middot; IRC / MIDAS Civil NX / AutoCAD Cloud</p>
+    <p>Design Line Consultancy Services Pvt Ltd &middot; IRC / MIDAS Civil NX / AutoCAD Cloud</p>
   </div>
   <div class="bd">
     <div class="err" id="err"></div>

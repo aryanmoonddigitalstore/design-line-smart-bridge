@@ -18,7 +18,7 @@ Built to Indian PWD / NHAI / MoRTH / IRC:112 / IRC:78 / IS:2502 / SP:34 Structur
   5. TWO PACKAGING MODES:
      - `modular_1to1`: Pure `1:1 mm` ModelSpace (`$INSUNITS = 4`, NO fixed sheet border) ready to arrange
        freely in AutoCAD PaperSpace viewports at any scale.
-     - `formal_sheet`: Ready-to-Print Consultant Titleblock Sheet (`AAKLAN INFRA CONSULTANCY`, Revision Box,
+     - `formal_sheet`: Ready-to-Print Consultant Titleblock Sheet (`DESIGN LINE CONSULTANCY SERVICES PVT LTD`, Revision Box,
        Client, Project, Drg No., Scale, Sign-Offs) downloadable as `.dxf` AND Vector `.pdf`!
 """
 
@@ -42,6 +42,7 @@ from ezdxf.addons.drawing.config import BackgroundPolicy, Configuration
 from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
 from ezdxf.enums import TextEntityAlignment
 
+from app.branding import FIRM_ADDRESS_UPPER, is_firm
 from app.cad_2d_settings import (
     apply_layer_color_and_lw,
     format_dim_value_text,
@@ -3246,7 +3247,7 @@ def _draw_optional_formal_titleblock(
     for sx in xs[1:-1]:
         msp.add_line((sx, by0), (sx, ty1), dxfattribs={"layer": "TITLEBLOCK"})
 
-    cons = str(meta.get("consultant_name") or "AAKLAN INFRA CONSULTANCY").upper()
+    cons = str(meta.get("consultant_name") or "DESIGN LINE CONSULTANCY SERVICES PVT LTD").upper()
     client = str(meta.get("client_name") or "STATE PWD (B&R) / HIGHWAY DIVISION").upper()
     proj = str(meta.get("project_title") or "CONSTRUCTION OF ROAD BRIDGE (IRC:6 / IRC:112 / IS:2502)").upper()
 
@@ -3262,8 +3263,9 @@ def _draw_optional_formal_titleblock(
 
     # Cell 3: Design Consultant
     msp.add_text("DESIGN CONSULTANT:", dxfattribs={"height": txt_h * 0.66, "style": "ENG_ARIAL", "layer": "DIM_LINE"}).set_placement((xs[2] + txt_h * 0.8, ty1 - txt_h * 1.4), align=TextEntityAlignment.TOP_LEFT)
-    msp.add_text(_clean_desc(cons, 30), dxfattribs={"height": txt_h * 0.86, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"}).set_placement((xs[2] + txt_h * 0.8, ty1 - txt_h * 4.0), align=TextEntityAlignment.TOP_LEFT)
-    msp.add_text("CIVIL & BRIDGE CONSULTANTS | HISAR (HR)", dxfattribs={"height": txt_h * 0.64, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"}).set_placement((xs[2] + txt_h * 0.8, ty1 - txt_h * 7.2), align=TextEntityAlignment.TOP_LEFT)
+    for li, ln in enumerate(_wrap_lines(cons, max_chars=28, max_lines=2)):
+        msp.add_text(ln, dxfattribs={"height": txt_h * 0.78, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"}).set_placement((xs[2] + txt_h * 0.8, ty1 - txt_h * (3.9 + li * 1.6)), align=TextEntityAlignment.TOP_LEFT)
+    msp.add_text(FIRM_ADDRESS_UPPER if is_firm(cons) else "CIVIL & BRIDGE CONSULTANTS", dxfattribs={"height": txt_h * 0.64, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"}).set_placement((xs[2] + txt_h * 0.8, ty1 - txt_h * 7.2), align=TextEntityAlignment.TOP_LEFT)
 
     # Cell 4: Project & Drawing Title (clean 2-line wrap, zero truncation!)
     msp.add_text("PROJECT & DRAWING TITLE:", dxfattribs={"height": txt_h * 0.66, "style": "ENG_ARIAL", "layer": "DIM_LINE"}).set_placement((xs[3] + txt_h * 0.8, ty1 - txt_h * 1.4), align=TextEntityAlignment.TOP_LEFT)

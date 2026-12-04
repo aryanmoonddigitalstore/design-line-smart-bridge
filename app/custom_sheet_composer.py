@@ -35,6 +35,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+from app.branding import FIRM_ADDRESS_UPPER, is_firm
 from app.cad_2d_settings import resolve_cad_2d_settings
 from app.custom_sheet_store import (
     BRIDGE_TYPES_META,
@@ -790,7 +791,7 @@ def _render_titleblock_into_box(
     h = max(18.0, y1 - y0)
     _add_rect(dst_msp, x0, y0, x1, y1, "TITLE_BLOCK")
 
-    cons = str(tb_meta.get("consultant_name") or "AAKLAN INFRA CONSULTANCY").upper()
+    cons = str(tb_meta.get("consultant_name") or "DESIGN LINE CONSULTANCY SERVICES PVT LTD").upper()
     client = str(tb_meta.get("client_name") or "STATE PWD (B&R) / HIGHWAY DIVISION").upper()
     proj = str(tb_meta.get("project_title") or "CONSTRUCTION OF ROAD BRIDGE").upper()
     dwg_title = str(tb_meta.get("drawing_title") or "CUSTOM ENGINEERING DRAWING").upper()
@@ -823,8 +824,10 @@ def _render_titleblock_into_box(
         for li, ln in enumerate(_wrap_text(client, max(16, int((xs[2] - xs[1] - 4) / (th * 0.58))))[:3]):
             _add_txt(dst_msp, ln, xs[1] + 2.2, hdr_y - h * (0.20 + li * 0.22), th * 0.92, "TEXT_NOTE")
         # Col 2: Consultant
-        _add_txt(dst_msp, cons[:32], xs[2] + 2.2, hdr_y - h * 0.24, th * 1.05, "TEXT_TITLE")
-        _add_txt(dst_msp, "CIVIL & BRIDGE CONSULTANTS", xs[2] + 2.2, hdr_y - h * 0.52, th * 0.80, "DIM_LINE")
+        cons_lines = _wrap_text(cons, max(16, int((xs[3] - xs[2] - 4) / (th * 0.62))))[:2]
+        for li, ln in enumerate(cons_lines):
+            _add_txt(dst_msp, ln, xs[2] + 2.2, hdr_y - h * (0.20 + li * 0.18), th * (1.05 if len(cons_lines) == 1 else 0.90), "TEXT_TITLE")
+        _add_txt(dst_msp, FIRM_ADDRESS_UPPER if is_firm(cons) else "CIVIL & BRIDGE CONSULTANTS", xs[2] + 2.2, hdr_y - h * 0.60, th * 0.70, "DIM_LINE")
         # Col 3: Project & Drawing Title
         _add_txt(dst_msp, proj[:52], xs[3] + 2.2, hdr_y - h * 0.18, th * 0.84, "TEXT_NOTE")
         for li, ln in enumerate(_wrap_text(dwg_title, max(20, int((xs[4] - xs[3] - 4) / (th * 0.62))))[:2]):

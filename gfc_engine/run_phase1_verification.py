@@ -108,7 +108,7 @@ def render_pdf_summary(tb_master_dict: dict, sc_master_dict: dict, psc_dict: dic
 </style>
 </head>
 <body>
-  <h1>AAKLAN INFRA CONSULTANCY — PHASE 1 GFC MASTER ENGINE VERIFICATION REPORT</h1>
+  <h1>DESIGN LINE CONSULTANCY SERVICES PVT LTD — PHASE 1 GFC MASTER ENGINE VERIFICATION REPORT</h1>
   <div class="meta">Single Source of Truth Schema: <code>BridgeGFCMaster v1.0.0</code> | Codes: <code>IRC:112-2020</code>, <code>IRC:22-2015</code>, <code>IRC:78-2014</code>, <code>IRC:SP:114</code>, <code>IS:2502</code> | Solver Input: Live <code>MIDAS Civil NX 2026 (v9.7.5)</code></div>
 
   <h2>1. Benchmark Bridge A — 2 &times; 18.0 m = 36.0 m RCC T-Beam River Bridge (All Members PASS, Max DCR = {tb_master_dict['overall_max_dcr']:.3f})</h2>

@@ -30,6 +30,7 @@ from openpyxl.utils import get_column_letter
 
 from app import sor_rate_engine
 from app.app_paths import GENERATED_GFC_DIR, ensure_runtime_dirs
+from app.branding import branding_for
 from app.parametric_gfc_context import extract_unified_gfc_context, summarize_context_steel
 from app.user_settings import load_raw_settings
 
@@ -459,7 +460,9 @@ def build_detailed_estimate_xlsx(
         ws.page_setup.fitToHeight = 0
         ws.sheet_properties.pageSetUpPr.fitToPage = True
 
-    sub_line = f"{meta['consultant']} | Project: {meta['project_title']} | SOR: {sor['sor_name']} ({sor['edition']}) | Date: {meta['date_str']}"
+    firm_logo, firm_addr = branding_for(meta.get("consultant"))
+    cons_txt = f"{meta['consultant']}, {firm_addr}" if firm_addr else meta["consultant"]
+    sub_line = f"{cons_txt} | Project: {meta['project_title']} | SOR: {sor['sor_name']} ({sor['edition']}) | Date: {meta['date_str']}"
 
     # ==================== SHEET 1: 1-Input ====================
     ws1 = wb.active
@@ -796,6 +799,18 @@ def build_detailed_estimate_xlsx(
     # Order sheets cleanly like RD42651: 1-Input, 2a-BBS, 2-Calc, 3-Consolidated-DOQ, 4-Abstract, 5-SOR-Rates, 6-Notes
     desired = ["1-Input", "2a-BBS", "2-Calc", "3-Consolidated-DOQ", "4-Abstract", "5-SOR-Rates", "6-Notes"]
     wb._sheets = [wb[n] for n in desired if n in wb.sheetnames]
+    # Firm logo floating to the right of the title on the Input and Abstract sheets (no rows shift, formulas untouched)
+    if firm_logo:
+        try:
+            from openpyxl.drawing.image import Image as XLImage
+            for sh_name in ("1-Input", "4-Abstract"):
+                if sh_name in wb.sheetnames:
+                    sh = wb[sh_name]
+                    img = XLImage(str(firm_logo))
+                    img.height, img.width = 64, round(64 * img.width / img.height)
+                    sh.add_image(img, f"{get_column_letter(sh.max_column + 1)}1")
+        except Exception:
+            pass
     wb.save(str(out_path))
     wb.close()
 
@@ -840,7 +855,7 @@ def generate_detailed_estimate_pack(
     fin = est["financials"]
     sor = est["sor"]
     meta = {
-        "consultant": str(rm.get("consultant_name") or settings.get("consultant_name") or "AAKLAN INFRA CONSULTANCY").strip(),
+        "consultant": str(rm.get("consultant_name") or settings.get("consultant_name") or "DESIGN LINE CONSULTANCY SERVICES PVT LTD").strip(),
         "client": str(rm.get("client_name") or settings.get("client_name") or "PW(R&B) DIVISION JAMMU / HIGHWAY AUTHORITY").strip(),
         "project_title": str(rm.get("project_title") or req.get("project_name") or f"{bs['n_spans']}x{bs['span_each_m']:.1f}m {bs['family_label']} Bridge").strip(),
         "date_str": _dt.date.today().strftime("%d-%m-%Y"),

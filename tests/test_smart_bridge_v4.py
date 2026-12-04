@@ -2824,7 +2824,7 @@ process.stdout.write(JSON.stringify({
   hasHatchAll,
   hasHatchCB,
   hasBBS: svgAll.includes("BAR BENDING SCHEDULE"),
-  hasTitleBlock: svgAll.includes("AAKLAN INFRA CONSULTANCY"),
+  hasTitleBlock: svgAll.includes("DESIGN LINE CONSULTANCY SERVICES PVT LTD"),
   detailCBHasCB1: svgCB.includes("CB1"),
   detailCBHasCB2: svgCB.includes("CB2"),
   detailCBDots: (model.detailCBData && model.detailCBData.dots || []).length,
@@ -5164,7 +5164,7 @@ def test_v6_30_k101_no_autorun_excel_extractor_input_file_and_doc_creator() -> N
             if fmt == "docx":
                 d_chk = _docx.Document(io.BytesIO(r_dl.content))
                 assert len(d_chk.tables) >= 2
-                assert any("AAKLAN INFRA CONSULTANCY" in p.text for p in d_chk.paragraphs)
+                assert any("DESIGN LINE CONSULTANCY SERVICES PVT LTD" in p.text for p in d_chk.paragraphs)
             elif fmt == "pdf":
                 p_chk = _PdfReader(io.BytesIO(r_dl.content))
                 assert len(p_chk.pages) >= 1 and "Proof Check Compliance Note" in (p_chk.pages[0].extract_text() or "")

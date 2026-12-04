@@ -1027,7 +1027,7 @@ def build_autocad_3d_helper_lisp(ctx: UnifiedBridgeGFCContext, include_rebar: bo
     y_span = round(0.65 * ctx.deck_w_mm, 1)
     mode_lbl = "CONCRETE + ACTIVE REBAR" if include_rebar else "CONCRETE-ONLY (NON-REBAR)"
     return f""";; ============================================================================
-;; AAKLAN INFRA CONSULTANCY — DESIGN LINE SMART BRIDGE 3D AUTOCAD HELPER (.LSP)
+;; DESIGN LINE CONSULTANCY SERVICES PVT LTD — DESIGN LINE SMART BRIDGE 3D AUTOCAD HELPER (.LSP)
 ;; Bridge : {ctx.bridge_type.upper()} ({ctx.n_spans} Span(s), L={ctx.total_len_mm/1000.0:.2f} m, W={ctx.deck_w_mm/1000.0:.2f} m)
 ;; DXF Mode: {mode_lbl}  |  Units: 1:1 Millimeters ($INSUNITS = 4)
 ;; ============================================================================

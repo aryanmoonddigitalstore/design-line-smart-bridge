@@ -26,10 +26,12 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "midas_mode": "auto",  # "auto" (Windows Registry) | "manual"
     "midas_base_url": "",
     "midas_mapi_key": "",
-    "consultant_name": "AAKLAN INFRA CONSULTANCY",
+    "consultant_name": "DESIGN LINE CONSULTANCY SERVICES PVT LTD",
     "client_name": "",
     "drawing_prefix": "",
 }
+
+_OLD_DEFAULT_CONSULTANT = "AAKLAN INFRA CONSULTANCY"
 
 
 def _mask_secret(val: str) -> str:
@@ -52,6 +54,9 @@ def load_raw_settings() -> dict[str, Any]:
                     for k in _DEFAULT_SETTINGS:
                         if k in data and data[k] is not None:
                             out[k] = str(data[k]).strip()
+                    # Settings saved before the firm rename still hold the old default name.
+                    if out["consultant_name"].upper() == _OLD_DEFAULT_CONSULTANT:
+                        out["consultant_name"] = _DEFAULT_SETTINGS["consultant_name"]
                     if isinstance(data.get("cad_2d_settings"), dict):
                         out["cad_2d_settings"] = dict(data["cad_2d_settings"])
                     if isinstance(data.get("saved_section_cuts"), list):
@@ -204,7 +209,7 @@ def get_public_settings() -> dict[str, Any]:
         "midas_base_url": raw["midas_base_url"],
         "midas_key_configured": bool(raw["midas_mapi_key"]),
         "midas_key_masked": _mask_secret(raw["midas_mapi_key"]),
-        "consultant_name": raw["consultant_name"] or "AAKLAN INFRA CONSULTANCY",
+        "consultant_name": raw["consultant_name"] or "DESIGN LINE CONSULTANCY SERVICES PVT LTD",
         "client_name": raw["client_name"],
         "drawing_prefix": raw["drawing_prefix"],
     }
@@ -250,7 +255,7 @@ def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
             cur["midas_base_url"] = patch["midas_base_url"].strip().rstrip("/")
 
         if "consultant_name" in patch and isinstance(patch["consultant_name"], str):
-            cur["consultant_name"] = patch["consultant_name"].strip()[:120] or "AAKLAN INFRA CONSULTANCY"
+            cur["consultant_name"] = patch["consultant_name"].strip()[:120] or "DESIGN LINE CONSULTANCY SERVICES PVT LTD"
 
         if "client_name" in patch and isinstance(patch["client_name"], str):
             cur["client_name"] = patch["client_name"].strip()[:120]

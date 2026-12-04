@@ -48,7 +48,7 @@ def merge_pdfs(pdf_paths: list[Path], out_pdf: Path) -> None:
 
 def write_autolisp_helper(out_lsp: Path, dxf_names: list[str]) -> None:
     lines = [
-        ";; AAKLAN INFRA CONSULTANCY — Formal GFC Suite Quick Zoom/Layer Helper for AutoCAD / midas iCAD",
+        ";; DESIGN LINE CONSULTANCY SERVICES PVT LTD — Formal GFC Suite Quick Zoom/Layer Helper for AutoCAD / midas iCAD",
         "(defun c:AIC_PREP ()",
         "  (setvar \"CMDECHO\" 0)",
         "  (setvar \"LWDISPLAY\" 0)",

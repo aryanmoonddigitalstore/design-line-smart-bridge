@@ -460,7 +460,7 @@ COPILOT_TOOLS: list[dict[str, Any]] = [
                     "title": {"type": "string", "description": "Document title."},
                     "subtitle": {"type": "string", "description": "Optional document subtitle."},
                     "doc_type": {"type": "string", "description": "Type such as 'design_basis', 'letter', 'technical_note', 'boq_estimate', 'comparison', 'reply_observations', 'checklist', 'custom'."},
-                    "consultant_name": {"type": "string", "description": "Firm name (defaults to 'AAKLAN INFRA CONSULTANCY')."},
+                    "consultant_name": {"type": "string", "description": "Firm name (defaults to 'DESIGN LINE CONSULTANCY SERVICES PVT LTD')."},
                     "client_name": {"type": "string", "description": "Optional client/department name."},
                     "metadata": {"type": "object", "description": "Key-value metadata box (Project, Ref No, Date, Revision, etc.)."},
                     "sections": {
@@ -969,7 +969,7 @@ _FILE_DOC_TOOLS_GUIDE = (
     "- For Word (`.docx`), PDF, AutoCAD `.dxf`, MIDAS `.mct`, JSON, images, or text, call `inspect_uploaded_file`.\n"
     "- When the user wants to prepare or apply bridge inputs from ANY uploaded file(s), call `extract_bridge_inputs_from_files` (set `apply_to_design=true` if they want it loaded into the app).\n"
     "- When the user asks for a downloadable proper/standardized Bridge Input File (Excel/JSON/CSV/Word) from extracted data or active design, call `generate_bridge_input_file`. A direct Download Card will automatically appear in the AI Panel.\n"
-    "- When the user asks for ANY document (Design Basis Report, DPR note, letter, proof-check reply, BOQ/estimate with Excel formulas, comparison table, checklist, technical note, PDF, Word, Excel, HTML, Markdown, JSON, CSV, or DXF sketch), call `create_document`. Use Aaklan Infra Consultancy branding by default.\n"
+    "- When the user asks for ANY document (Design Basis Report, DPR note, letter, proof-check reply, BOQ/estimate with Excel formulas, comparison table, checklist, technical note, PDF, Word, Excel, HTML, Markdown, JSON, CSV, or DXF sketch), call `create_document`. Use Design Line Consultancy Services Pvt Ltd branding by default.\n"
     "- For Schedule of Rates (SOR) lookups (default: **J&K PW(R&B) Jammu SOR 2022/2024**, Haryana HSR, or any user-uploaded official State SOR in KB), ALWAYS call `list_sor_schedules` or `lookup_sor_rate` — NEVER guess rates. To generate a 7-sheet live-formula PWD/Jammu SOR Detailed Bridge Estimate (`.xlsx` + `.pdf` + `.docx`), call `generate_detailed_bridge_estimate`."
 )
 

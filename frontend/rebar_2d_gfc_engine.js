@@ -2024,7 +2024,7 @@
       body += `<text x="${cMid + 10}" y="${yFoot + 132}" fill="${theme.dimTxt}" font-size="9.5" font-weight="800" font-family="monospace">${Number(model.total_steel_kg || 0).toFixed(1)} kg · GROUPS: ${(model.groups_eval || []).length}</text>`;
 
       body += `<line x1="${tbX}" y1="${yFoot + footH - 36}" x2="${tbX + tbW}" y2="${yFoot + footH - 36}" stroke="${theme.outerFrame}" stroke-width="1.0"/>`;
-      body += `<text x="${tbX + 10}" y="${yFoot + footH - 20}" fill="${theme.titleTxt}" font-size="9.4" font-weight="800" font-family="system-ui,Segoe UI,sans-serif">AAKLAN INFRA CONSULTANCY</text>`;
+      body += `<text x="${tbX + 10}" y="${yFoot + footH - 20}" fill="${theme.titleTxt}" font-size="9.4" font-weight="800" font-family="system-ui,Segoe UI,sans-serif">DESIGN LINE CONSULTANCY SERVICES PVT LTD</text>`;
       body += `<text x="${tbX + 10}" y="${yFoot + footH - 7}" fill="${theme.muted}" font-size="8.2" font-family="monospace">IRC:112-2020 · IRC:5 · IS:2502 · SP:34 · ALL DIMS IN mm</text>`;
       body += `<text x="${tbX + tbW - 10}" y="${yFoot + footH - 20}" fill="${theme.ink}" font-size="8.8" font-weight="800" font-family="monospace" text-anchor="end">DWG: DL-GFC-${esc(String(model.component || "BR").toUpperCase().slice(0, 8))}-01</text>`;
       body += `<text x="${tbX + tbW - 10}" y="${yFoot + footH - 7}" fill="${theme.muted}" font-size="8.2" font-family="monospace" text-anchor="end">REV: R0 · GOOD FOR CONSTRUCTION</text>`;

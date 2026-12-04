@@ -379,7 +379,7 @@ class StudioGFCDrafter:
         tx0, ty0 = xmax - tb_w, ymin
         self.msp.add_lwpolyline([(tx0, ty0), (xmax, ty0), (xmax, ty0 + tb_h), (tx0, ty0 + tb_h), (tx0, ty0)], dxfattribs={"layer": "TITLEBLOCK"})
         ratio = total_steel_kg / max(conc_vol_m3, 0.01)
-        self.msp.add_text("AAKLAN INFRA / DESIGN LINE SMART BRIDGE STUDIO v4.14", height=118.0, dxfattribs={"layer": "TEXT"}).set_placement((tx0 + 140.0, ty0 + 1140.0))
+        self.msp.add_text("DESIGN LINE SMART BRIDGE STUDIO v4.14", height=118.0, dxfattribs={"layer": "TEXT"}).set_placement((tx0 + 140.0, ty0 + 1140.0))
         self.msp.add_text(f"DRAWING: {self.drawing_title}", height=80.0, dxfattribs={"layer": "TEXT"}).set_placement((tx0 + 140.0, ty0 + 880.0))
         self.msp.add_text(f"COMPONENT: {self.member_code} | CODE: IRC:112-2020, IS:2502 & SP:34", height=80.0, dxfattribs={"layer": "TEXT"}).set_placement((tx0 + 140.0, ty0 + 630.0))
         self.msp.add_text(f"CONCRETE: {self.concrete_grade} ({conc_vol_m3:.2f} m3) | STEEL: {self.steel_grade} ({total_steel_kg:.1f} kg = {ratio:.1f} kg/m3)", height=80.0, dxfattribs={"layer": "TEXT"}).set_placement((tx0 + 140.0, ty0 + 380.0))

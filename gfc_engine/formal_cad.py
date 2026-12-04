@@ -569,7 +569,8 @@ class FormalCadSheet:
         self.text((self.p(117.8), y1 - self.p(2.6)), "DESIGN CONSULTANT:", height_paper=1.22, layer="DIM_LINE")
         self.text((self.p(117.8), y1 - self.p(6.2)), meta.consultant_name, height_paper=1.55, layer="TITLE_TEXT")
         self.text((self.p(117.8), y1 - self.p(9.6)), "CIVIL & BRIDGE CONSULTANTS", height_paper=1.20, layer="TEXT_NOTE")
-        self.text((self.p(117.8), y0 + self.p(2.0)), "aakalaninfra.com | HISAR, HR", height_paper=1.15, layer="TEXT_NOTE")
+        if "DESIGN LINE" in str(meta.consultant_name or "").upper():  # firm address only on Design Line sheets
+            self.text((self.p(117.8), y0 + self.p(2.0)), "PLOT NO. 21, ADVOCATE COLONY, KAIMRI ROAD, HISAR", height_paper=1.15, layer="TEXT_NOTE")
 
         # Col 4 [178..264]: Project & Bridge Name
         self.text((self.p(179.8), y1 - self.p(2.6)), "PROJECT:", height_paper=1.22, layer="DIM_LINE")
