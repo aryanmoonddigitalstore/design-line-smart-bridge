@@ -5108,6 +5108,59 @@
     };
   }
 
+  // Save project: "Save As" dialog (choose folder & file name) where the browser supports it
+  // (Chrome / Edge on localhost or https). Other browsers keep the original direct download.
+  const saveBtn = document.getElementById("t-save");
+  if (saveBtn && typeof projectJSON === "function" && typeof download === "function") {
+    saveBtn.onclick = async () => {
+      const name = "smart-bridge-" + P.type + "-" + stamp() + ".json";
+      const text = window.projectJSON();
+      if (typeof window.showSaveFilePicker !== "function") return download(name, text, "application/json");
+      try {
+        const handle = await window.showSaveFilePicker({
+          id: "dl-smart-bridge-project",
+          suggestedName: name,
+          types: [{ description: "Smart Bridge project (JSON)", accept: { "application/json": [".json"] } }],
+        });
+        const w = await handle.createWritable();
+        await w.write(text);
+        await w.close();
+        toast("Saved " + handle.name);
+      } catch (e) {
+        if (e && e.name === "AbortError") { toast("Save cancelled."); return; }
+        download(name, text, "application/json");
+      }
+    };
+  }
+
+  // Firm branding: Design Line logo in the app header & Stage-1 report, firm name & address on the report.
+  // A logo the user uploads ("use your own logo") still takes priority.
+  const FIRM_NAME = "Design Line Consultancy Services Pvt Ltd";
+  const FIRM_ADDRESS = "Plot No. 21, Advocate Colony, Kaimri Road, Hisar";
+  const FIRM_LOGO_URL = "/static/firm_logo.png?v=6.31.0";
+  if (typeof logoHTML === "function" && typeof store !== "undefined") {
+    window.logoHTML = function logoHTML() {
+      const c = store.get("dlsb.logo");
+      return `<img src="${c || FIRM_LOGO_URL}" alt="${FIRM_NAME}" style="border-radius:0">`;
+    };
+    if (typeof paintLogo === "function") paintLogo();
+    const foot = document.getElementById("t-logo") && document.getElementById("t-logo").parentElement;
+    if (foot && foot.firstChild && foot.firstChild.nodeType === 3) {
+      foot.firstChild.textContent = `Design Line Smart Bridge by ${FIRM_NAME}, ${FIRM_ADDRESS}. `;
+      const n2 = document.getElementById("t-logo").previousSibling;
+      if (n2 && n2 !== foot.firstChild && n2.nodeType === 3) n2.textContent = "";
+    }
+  }
+  const _brandReportHTML = typeof reportHTML === "function" ? reportHTML : null;
+  if (_brandReportHTML) {
+    window.reportHTML = function reportHTML() {
+      return _brandReportHTML().replace(
+        /(<div>Concept design report, [^<]*<\/div>)/,
+        `<div style="font-weight:700">${esc(FIRM_NAME)}</div><div>${esc(FIRM_ADDRESS)}</div>$1`
+      );
+    };
+  }
+
   // Wrap reportHTML (Print / PDF) for Stage-1 Site/Hydraulics/SOR metadata, Stale-Field Cleanup & Multi-Option DPR Comparison Table
   const _origReportHTML = typeof reportHTML === "function" ? reportHTML : null;
   if (_origReportHTML) {

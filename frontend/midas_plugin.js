@@ -26,7 +26,7 @@
     gfcPreview: null,
     gfcPack: null,
     gfcMeta: {
-      consultant_name: "AAKLAN INFRA CONSULTANCY",
+      consultant_name: "DESIGN LINE CONSULTANCY SERVICES PVT LTD",
       client_name: "",
       project_title: "",
       drawing_prefix: "",
@@ -433,7 +433,7 @@
             <div class="gfc-meta-grid">
               <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
                 <span>Consultant / Firm Name</span>
-                <input type="text" id="dl-cfg-firm" value="${hEsc(s.consultant_name || state.gfcMeta.consultant_name || "AAKLAN INFRA CONSULTANCY")}" ${!isLocal ? "disabled" : ""}>
+                <input type="text" id="dl-cfg-firm" value="${hEsc(s.consultant_name || state.gfcMeta.consultant_name || "DESIGN LINE CONSULTANCY SERVICES PVT LTD")}" ${!isLocal ? "disabled" : ""}>
               </label>
               <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
                 <span>Default Client / Authority</span>
@@ -481,7 +481,7 @@
           midas_mode: ov.querySelector("#dl-cfg-midas-mode")?.value || "auto",
           midas_base_url: ov.querySelector("#dl-cfg-midas-url")?.value || "",
           midas_mapi_key: ov.querySelector("#dl-cfg-midas-key")?.value || "",
-          consultant_name: ov.querySelector("#dl-cfg-firm")?.value || "AAKLAN INFRA CONSULTANCY",
+          consultant_name: ov.querySelector("#dl-cfg-firm")?.value || "DESIGN LINE CONSULTANCY SERVICES PVT LTD",
           client_name: ov.querySelector("#dl-cfg-client")?.value || "",
           drawing_prefix: ov.querySelector("#dl-cfg-prefix")?.value || "",
           ...(extraFlags || {}),
@@ -2850,7 +2850,7 @@
             </button>
           </div>
           <div class="gfc-meta-grid" style="margin-top:8px">
-            <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Design Consultant</label><input type="text" id="m-gfc-cons" value="${hEsc(state.gfcMeta.consultant_name)}" placeholder="AAKLAN INFRA CONSULTANCY"></div>
+            <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Design Consultant</label><input type="text" id="m-gfc-cons" value="${hEsc(state.gfcMeta.consultant_name)}" placeholder="DESIGN LINE CONSULTANCY SERVICES PVT LTD"></div>
             <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Client / Department</label><input type="text" id="m-gfc-client" value="${hEsc(state.gfcMeta.client_name)}" placeholder="STATE PWD (B&R)"></div>
             <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Project Title</label><input type="text" id="m-gfc-proj" value="${hEsc(state.gfcMeta.project_title)}" placeholder="Auto"></div>
             <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Drawing Prefix</label><input type="text" id="m-gfc-pref" value="${hEsc(state.gfcMeta.drawing_prefix)}" placeholder="AIC/BRG/2026"></div>

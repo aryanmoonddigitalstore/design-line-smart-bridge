@@ -1817,7 +1817,7 @@ def emit_component_2d_views_to_msp(
         _add_text(msp, f"CONCRETE VOL: {model['concrete_m3']:.2f} m3 ({model['concreteGrade']})", bx_r + 4.0, by_r + 48.0, 2.6, "DIM_LINES")
         msp.add_line((bx_r, by_r + 42.0), (bx_r + bbs_w, by_r + 42.0), dxfattribs={"layer": "TITLE_BLOCK"})
         _add_text(msp, "DESIGN LINE SMART BRIDGE", bx_r + 0.5 * bbs_w, by_r + 32.0, 4.0, "TITLE_BLOCK", TextEntityAlignment.CENTER)
-        _add_text(msp, "AAKLAN INFRA CONSULTANCY", bx_r + 0.5 * bbs_w, by_r + 24.0, 2.8, "CALLOUTS", TextEntityAlignment.CENTER)
+        _add_text(msp, "DESIGN LINE CONSULTANCY SERVICES PVT LTD", bx_r + 0.5 * bbs_w, by_r + 24.0, 2.8, "CALLOUTS", TextEntityAlignment.CENTER)
         _add_text(msp, f"COMPONENT: {model['component'].upper()}", bx_r + 4.0, by_r + 14.0, 2.5, "TITLE_BLOCK")
         _add_text(msp, "IRC:112-2020 | IS:2502 | SP:34 | R2018", bx_r + 4.0, by_r + 6.0, 2.3, "DIM_LINES")
 

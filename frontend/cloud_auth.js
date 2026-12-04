@@ -87,7 +87,7 @@
       <div class="dl-cl-card">
         <div class="dl-cl-head">
           <h2>🌉 Design Line Smart Bridge Cloud</h2>
-          <p>Aaklan Infra Consultancy · IRC / MIDAS Civil NX / AutoCAD Studio</p>
+          <p>Design Line Consultancy Services Pvt Ltd · IRC / MIDAS Civil NX / AutoCAD Studio</p>
         </div>
         <form class="dl-cl-body" id="dl-cl-form">
           <div class="dl-cl-err" id="dl-cl-err">${msg ? esc(msg) : ""}</div>

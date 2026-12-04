@@ -22,7 +22,7 @@ BridgeFamilyType = Literal[
 
 
 class ProjectTitleMeta(BaseModel):
-    consultant_name: str = "AAKLAN INFRA CONSULTANCY"
+    consultant_name: str = "DESIGN LINE CONSULTANCY SERVICES PVT LTD"
     client_name: str = "STATE PWD (B&R) / HIGHWAY INFRASTRUCTURE DIVISION"
     project_title: str = "CONSTRUCTION OF MAJOR / MINOR BRIDGE"
     bridge_subtitle: str = ""

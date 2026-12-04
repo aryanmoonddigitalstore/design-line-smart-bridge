@@ -36,6 +36,7 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 
 from app.app_paths import GENERATED_GFC_DIR, RUNS_DIR, ensure_runtime_dirs
+from app.branding import branding_for
 from app.bridge_estimate_engine import compute_detailed_bridge_estimate
 from app.design_report_deep_calc import (
     build_detailed_report_chapters,
@@ -541,7 +542,7 @@ def _adapt_ctx(raw_ctx: UnifiedBridgeGFCContext) -> Any:
         bbs_sh03=list(raw_ctx.bbs_sh03),
         bbs_sh04=list(raw_ctx.bbs_sh04),
         bbs_sh05=list(raw_ctx.bbs_sh05),
-        consultant_name=str(getattr(tm, "consultant_name", "") or "AAKLAN INFRA CONSULTANCY"),
+        consultant_name=str(getattr(tm, "consultant_name", "") or "DESIGN LINE CONSULTANCY SERVICES PVT LTD"),
         client_name=str(getattr(tm, "client_name", "") or ""),
         project_title=str(getattr(tm, "project_title", "") or ""),
         drawing_prefix=str(getattr(tm, "drawing_prefix", "") or "AIC/BRG/2026"),
@@ -1138,6 +1139,12 @@ def _build_docx_report(
     hdr = sec.header
     hp = hdr.paragraphs[0]
     hp.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    if meta.get("firm_logo"):
+        try:
+            hp.add_run().add_picture(str(meta["firm_logo"]), height=Mm(6.5))
+            hp.add_run("  ")
+        except Exception:
+            pass
     hr1 = hp.add_run(f"{meta['consultant']}  |  {meta['project_title'][:54]}")
     hr1.bold = True
     hr1.font.size = Pt(8)
@@ -1271,6 +1278,13 @@ def _build_docx_report(
         rc.font.color.rgb = MUTED_RGB
 
     # ==================== COVER PAGE ====================
+    if meta.get("firm_logo"):
+        try:
+            p_logo = doc.add_paragraph()
+            p_logo.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_logo.add_run().add_picture(str(meta["firm_logo"]), height=Mm(26))
+        except Exception:
+            pass
     # Top brand band
     band = doc.add_table(rows=1, cols=1)
     band.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -1284,6 +1298,10 @@ def _build_docx_report(
     br1.bold = True
     br1.font.size = Pt(15)
     br1.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+    if meta.get("firm_address"):
+        br_addr = bp.add_run(meta["firm_address"] + "\n")
+        br_addr.font.size = Pt(9.5)
+        br_addr.font.color.rgb = RGBColor(0xE2, 0xE8, 0xF0)
     br2 = bp.add_run("STRUCTURAL & BRIDGE ENGINEERING DESIGN REPORT (IRC / MoRTH / IS STANDARDS)")
     br2.font.size = Pt(9.5)
     br2.font.color.rgb = RGBColor(0x99, 0xF6, 0xE4)
@@ -2071,7 +2089,22 @@ def _build_pdf_report(
                 self.line(15 * mm, h - 14.5 * mm, w - 15 * mm, h - 14.5 * mm)
                 self.setFont(FONT_BOLD, 7.4)
                 self.setFillColor(NAVY)
-                self.drawString(15 * mm, h - 12.8 * mm, f"{meta['consultant']}  |  {meta['project_title'][:54]}")
+                _hx = 15 * mm
+                if meta.get("firm_logo"):
+                    try:
+                        self.drawImage(str(meta["firm_logo"]), 15 * mm, h - 14.0 * mm, width=6.5 * mm, height=6.5 * mm, mask="auto", preserveAspectRatio=True, anchor="sw")
+                        _hx = 23 * mm
+                    except Exception:
+                        pass
+                # Fit consultant + project title before the right-aligned Doc No. (no overlap)
+                _doc_txt = f"Doc: {meta['doc_no']} ({meta['revision']})"
+                _avail = (w - 15 * mm) - _hx - self.stringWidth(_doc_txt, FONT_REG, 7.2) - 4 * mm
+                _ptitle = meta["project_title"][:54]
+                _hdr_txt = f"{meta['consultant']}  |  {_ptitle}"
+                while _ptitle and self.stringWidth(_hdr_txt, FONT_BOLD, 7.4) > _avail:
+                    _ptitle = _ptitle[:-1]
+                    _hdr_txt = f"{meta['consultant']}  |  {_ptitle.rstrip()}..."
+                self.drawString(_hx, h - 12.8 * mm, _hdr_txt)
                 self.setFont(FONT_REG, 7.2)
                 self.setFillColor(MUTED)
                 self.drawRightString(w - 15 * mm, h - 12.8 * mm, f"Doc: {meta['doc_no']} ({meta['revision']})")
@@ -2185,9 +2218,23 @@ def _build_pdf_report(
 
     # ==================== COVER PAGE ====================
     story.append(Spacer(1, 6 * mm))
+    _logo = meta.get("firm_logo")
+    if _logo:
+        try:
+            from PIL import Image as PILImage
+            with PILImage.open(_logo) as _im:
+                _lw, _lh = _im.size
+            _logo_im = RLImage(str(_logo), width=26 * mm * _lw / _lh, height=26 * mm)
+            _logo_im.hAlign = "CENTER"
+            story.append(_logo_im)
+            story.append(Spacer(1, 4 * mm))
+        except Exception:
+            pass
+    _addr_line = f'<font color="#E2E8F0" size="8.4">{_esc(meta["firm_address"])}</font><br/>' if meta.get("firm_address") else ""
     cov_hdr = Table(
         [[Paragraph(
             f'<font color="#FFFFFF" size="13.5"><b>{_esc(meta["consultant"].upper())}</b></font><br/>'
+            f'{_addr_line}'
             f'<font color="#99F6E4" size="8.4">STRUCTURAL &amp; BRIDGE ENGINEERING DESIGN REPORT (IRC / MoRTH / IS STANDARDS)</font>',
             ParagraphStyle("CovH", fontName=FONT_REG, alignment=TA_CENTER, leading=18),
         )]],
@@ -2640,7 +2687,7 @@ def _build_xlsx_workbook(
     def _style_sheet(ws: Any, title: str, headers: list[str], start_row: int = 3) -> None:
         ws["A1"] = title
         ws["A1"].font = f_title
-        ws["A2"] = f"Consultant: {meta['consultant']}  |  Project: {meta['project_title']}  |  Doc: {meta['doc_no']} ({meta['revision']})  |  Date: {meta['date_str']}"
+        ws["A2"] = f"Consultant: {meta['consultant']}{', ' + meta['firm_address'] if meta.get('firm_address') else ''}  |  Project: {meta['project_title']}  |  Doc: {meta['doc_no']} ({meta['revision']})  |  Date: {meta['date_str']}"
         ws["A2"].font = Font(name="Calibri", size=9, italic=True, color="64748B")
         for ci, h in enumerate(headers, start=1):
             cell = ws.cell(row=start_row, column=ci, value=h)
@@ -2952,7 +2999,7 @@ def generate_bridge_design_report_pack(
     settings = load_raw_settings()
     rm = req.get("report_meta") if isinstance(req.get("report_meta"), dict) else {}
     tm = req.get("title_meta") if isinstance(req.get("title_meta"), dict) else {}
-    consultant = str(rm.get("consultant_name") or tm.get("consultant_name") or settings.get("consultant_name") or ctx.consultant_name or "AAKLAN INFRA CONSULTANCY").strip()
+    consultant = str(rm.get("consultant_name") or tm.get("consultant_name") or settings.get("consultant_name") or ctx.consultant_name or "DESIGN LINE CONSULTANCY SERVICES PVT LTD").strip()
     client = str(rm.get("client_name") or tm.get("client_name") or settings.get("client_name") or ctx.client_name or "HIGHWAY / BRIDGE AUTHORITY").strip()
     proj_title = str(rm.get("project_title") or tm.get("project_title") or ctx.project_title or f"{ctx.n_spans}x{ctx.span_eff_m:.1f}m {ctx.family_label} Bridge").strip()
     drg_prefix = str(rm.get("drawing_prefix") or tm.get("drawing_prefix") or settings.get("drawing_prefix") or ctx.drawing_prefix or "AIC/BRG/2026").strip()
@@ -2968,6 +3015,7 @@ def generate_bridge_design_report_pack(
         "approved_by": str(rm.get("approved_by") or "Principal Consultant").strip(),
         "date_str": datetime.now().strftime("%d-%m-%Y"),
     }
+    meta["firm_logo"], meta["firm_address"] = branding_for(consultant)
 
     base_out = Path(out_dir) if out_dir is not None else (GENERATED_GFC_DIR / f"Report_{int(time.time())}_{uuid.uuid4().hex[:6]}")
     base_out.mkdir(parents=True, exist_ok=True)

@@ -1202,7 +1202,7 @@ def extract_unified_gfc_context(
             if all_p_pl and pier_found_kind == "pile":
                 pier_pile_len_mm = round(max(3000.0, (sum(all_p_pl) / len(all_p_pl)) * 1000.0))
 
-    # Materials & Titleblock Metadata (Consultancy Lane Strictly — Aaklan Infra Consultancy!)
+    # Materials & Titleblock Metadata (Consultancy Lane Strictly — Design Line Consultancy Services Pvt Ltd!)
     fck_super = int(_clamp(_num(
         (g_mat.get("fck_girder_mpa") if (has_geo and g_mat) else None) or P.get("fckG") or P.get("fckSuper") or P.get("fck"),
         45 if family in ("psc_box", "psc_igirder") else 35
@@ -1232,7 +1232,7 @@ def extract_unified_gfc_context(
     ch_km_auto = f"Ch. {int(base_chainage_m // 1000)}+{int(round(base_chainage_m % 1000)):03d}"
 
     title_meta = ProjectTitleMeta(
-        consultant_name=str(meta_in.get("consultant_name") or "AAKLAN INFRA CONSULTANCY"),
+        consultant_name=str(meta_in.get("consultant_name") or "DESIGN LINE CONSULTANCY SERVICES PVT LTD"),
         client_name=str(meta_in.get("client_name") or "STATE PWD (B&R) / HIGHWAY INFRASTRUCTURE DIVISION"),
         project_title=str(meta_in.get("project_title") or f"CONSTRUCTION OF {span_label}{skew_tag}"),
         bridge_subtitle=str(meta_in.get("bridge_subtitle") or f"OVERALL WIDTH {deck_w_mm/1000.0:.2f}m | {'MIDAS NX VERIFIED' if midas_verified else '1:1 3D SYNCED GFC' if has_geo else 'IRC:112 / IRC:6 GFC'}"),

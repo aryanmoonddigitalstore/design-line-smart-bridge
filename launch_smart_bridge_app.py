@@ -176,7 +176,7 @@ def _run_control_window(url: str, data_dir: Path, version: str, stop_cb) -> None
     tk.Label(
         body,
         text=f"Data Folder: {data_dir}",
-        font=("Segoe UI", 8.5),
+        font=("Segoe UI", 9),  # whole sizes only: Tk 9.0 rejects fractional sizes like 8.5
         bg="#f4f7f5",
         fg="#475569",
         wraplength=395,
@@ -195,7 +195,7 @@ def _run_control_window(url: str, data_dir: Path, version: str, stop_cb) -> None
     tk.Button(
         btn_row,
         text="Open Bridge Studio",
-        font=("Segoe UI", 9.5, "bold"),
+        font=("Segoe UI", 10, "bold"),
         bg="#0f766e",
         fg="#ffffff",
         activebackground="#115e59",

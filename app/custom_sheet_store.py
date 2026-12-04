@@ -241,7 +241,7 @@ def _mk_box(
 def _default_tb(bt: str, sheet_no: str, dwg_title: str) -> dict[str, str]:
     bshort = BRIDGE_TYPES_META.get(bt, BRIDGE_TYPES_META["psci"])["short"].upper()
     return {
-        "consultant_name": "AAKLAN INFRA CONSULTANCY",
+        "consultant_name": "DESIGN LINE CONSULTANCY SERVICES PVT LTD",
         "client_name": "STATE PWD (B&R) / HIGHWAY DIVISION",
         "project_title": f"CONSTRUCTION OF {bshort} ROAD BRIDGE",
         "drawing_title": dwg_title,

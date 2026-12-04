@@ -66,7 +66,7 @@ def _rect(cx: float, cy: float, w: float, h: float) -> list[tuple[float, float]]
 def build_ifc4_bridge(spec: BridgeSpec, out_ifc: Path) -> dict[str, Any]:
     """Generate clean valid IFC4 3D BrIM model for any BridgeSpec and verify all solids via ifcopenshell.geom."""
     f = ifcopenshell.file(schema="IFC4")
-    org = f.createIfcOrganization(Name="Aaklan Infra Consultancy")
+    org = f.createIfcOrganization(Name="Design Line Consultancy Services Pvt Ltd")
     person = f.createIfcPerson(FamilyName="Bridge Engineer")
     pa = f.createIfcPersonAndOrganization(ThePerson=person, TheOrganization=org)
     app = f.createIfcApplication(ApplicationDeveloper=org, Version="1.0", ApplicationFullName="Design Line Smart Bridge MIDAS", ApplicationIdentifier="DLSB")
@@ -811,7 +811,7 @@ th,td{{border:1px solid #d0d7de;padding:6px 9px;text-align:left}} th{{background
 @media print{{button{{display:none}}}}
 </style></head><body>
 <h1>MIDAS Civil NX Stage-2 IRC Verification Dossier</h1>
-<p><b>Consultant:</b> Design Line Consultancy Services Pvt. Ltd. / Aaklan Infra Consultancy &middot; <b>Project:</b> {html.escape(spec['project_name'])} &middot; <b>Status:</b> {'ALL PASS' if sm.get('all_pass') else 'REVIEW REQUIRED'}</p>
+<p><b>Consultant:</b> Design Line Consultancy Services Pvt Ltd &middot; Plot No. 21, Advocate Colony, Kaimri Road, Hisar &middot; <b>Project:</b> {html.escape(spec['project_name'])} &middot; <b>Status:</b> {'ALL PASS' if sm.get('all_pass') else 'REVIEW REQUIRED'}</p>
 <div class="note"><b>Policy G-11 Drawing Note:</b> This document is an analytical IRC calculation &amp; verification report. All official 3D BrIM models and 2D production/fabrication drawings are generated natively inside <b>MIDAS CIM V210 + CAD INFRA-DESIGN V210</b> using the generated pack in <code>{html.escape(cim.get('pack_dir','cim_v210_pack'))}</code>.</div>
 <h2>1. Live Civil NX Finite Element Captures</h2>
 <div class="imgs">{img_html}</div>

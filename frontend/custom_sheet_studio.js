@@ -1246,7 +1246,7 @@
     if (b.kind === "salient_table") return "Bridge Span, Width, Loading, Grades & Levels";
     if (b.kind === "general_notes") return `${(b.notes_lines && b.notes_lines.length) || "Auto"} IRC / MoRTH Design Notes`;
     if (b.kind === "ast_scorecard") return "IRC:112 / MIDAS Segment Ast D/C Verification";
-    if (b.kind === "titleblock") return `${(st.activeSheet.titleblock_meta && st.activeSheet.titleblock_meta.consultant_name) || "AAKLAN INFRA CONSULTANCY"} · ${(st.activeSheet.titleblock_meta && st.activeSheet.titleblock_meta.drawing_no) || ""}`;
+    if (b.kind === "titleblock") return `${(st.activeSheet.titleblock_meta && st.activeSheet.titleblock_meta.consultant_name) || "DESIGN LINE CONSULTANCY SERVICES PVT LTD"} · ${(st.activeSheet.titleblock_meta && st.activeSheet.titleblock_meta.drawing_no) || ""}`;
     return b.show_north_arrow ? "Custom Note + Vector North Arrow" : "Custom Engineering Text Box";
   }
 

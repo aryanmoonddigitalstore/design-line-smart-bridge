@@ -17,7 +17,7 @@ Core capabilities:
      with `survey_intake.py`, .json Smart Bridge project, .csv, or .docx Input Data Sheet).
   5. Universal Any-Document Creator (`create_any_document`):
      Generates submission-ready .docx, .pdf, .xlsx (with live formulas), .csv, .md, .txt, .json, .html, or .dxf
-     documents branded cleanly for Aaklan Infra Consultancy and downloadable directly from the AI Panel.
+     documents branded cleanly for Design Line Consultancy Services Pvt Ltd and downloadable directly from the AI Panel.
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ from openpyxl.utils import get_column_letter
 
 from app import llm_provider, survey_intake
 from app.app_paths import AI_DOCS_DIR, AI_UPLOADS_DIR, ensure_runtime_dirs
+from app.branding import branding_for
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,48}$")
 _SAFE_FILE_RE = re.compile(r"[^A-Za-z0-9_.\-]+")
@@ -1491,7 +1492,7 @@ def generate_bridge_input_file(
             p_out["boreholeLayers"] = bh_layers
         doc_obj = {
             "schema": "DesignLineSmartBridge_Input_v1",
-            "generated_by": "Aaklan Infra Consultancy — Design Line Smart Bridge AI",
+            "generated_by": "Design Line Consultancy Services Pvt Ltd — Design Line Smart Bridge AI",
             "generated_at": _dt.datetime.now().isoformat(timespec="seconds"),
             "project_name": proj_name,
             "source_files": source_files,
@@ -1584,7 +1585,7 @@ def generate_bridge_input_file(
                 "title": f"Bridge Design Input Data Sheet — {proj_name}",
                 "subtitle": "Standardized Input Compilation for Design Line Smart Bridge & MIDAS Civil NX",
                 "doc_type": "design_basis",
-                "consultant_name": "AAKLAN INFRA CONSULTANCY",
+                "consultant_name": "DESIGN LINE CONSULTANCY SERVICES PVT LTD",
                 "metadata": {
                     "Project": proj_name,
                     "Source Files": ", ".join(source_files) or "Active Design State",
@@ -1605,7 +1606,7 @@ def generate_bridge_input_file(
     ws_inst.title = "Instructions"
     ws_inst["A1"] = "DESIGN LINE SMART BRIDGE — STANDARDIZED BRIDGE INPUT WORKBOOK"
     ws_inst["A1"].font = _TITLE_FONT
-    ws_inst["A2"] = f"Prepared by: Aaklan Infra Consultancy | Project: {proj_name} | Generated: {_dt.datetime.now().strftime('%Y-%m-%d %H:%M')}"
+    ws_inst["A2"] = f"Prepared by: Design Line Consultancy Services Pvt Ltd | Project: {proj_name} | Generated: {_dt.datetime.now().strftime('%Y-%m-%d %H:%M')}"
     ws_inst["A2"].font = _SUB_FONT
     inst_rows = [
         ["Sheet Name", "Purpose", "Re-Upload Compatible?"],
@@ -1785,7 +1786,7 @@ def _render_docx_document(out_path: Path, spec: dict[str, Any]) -> None:
         sec.left_margin = Inches(0.8)
         sec.right_margin = Inches(0.8)
 
-    consultant = str(spec.get("consultant_name") or "AAKLAN INFRA CONSULTANCY").strip()
+    consultant = str(spec.get("consultant_name") or "DESIGN LINE CONSULTANCY SERVICES PVT LTD").strip()
     title = str(spec.get("title") or "Engineering Document").strip()
     subtitle = str(spec.get("subtitle") or "").strip()
     client = str(spec.get("client_name") or "").strip()
@@ -1802,6 +1803,12 @@ def _render_docx_document(out_path: Path, spec: dict[str, Any]) -> None:
         tcPr.append(shd)
 
     # Top Firm Banner
+    firm_logo, firm_addr = branding_for(consultant)
+    if firm_logo:
+        try:
+            doc.add_paragraph().add_run().add_picture(str(firm_logo), height=Inches(0.75))
+        except Exception:
+            pass
     p_firm = doc.add_paragraph()
     p_firm.alignment = WD_ALIGN_PARAGRAPH.LEFT
     p_firm.paragraph_format.space_after = Pt(2)
@@ -1812,7 +1819,7 @@ def _render_docx_document(out_path: Path, spec: dict[str, Any]) -> None:
 
     p_tag = doc.add_paragraph()
     p_tag.paragraph_format.space_after = Pt(8)
-    r_tag = p_tag.add_run("Civil & Bridge Engineering Consultancy · aakalaninfra.com")
+    r_tag = p_tag.add_run(firm_addr or "Civil & Bridge Engineering Consultancy")
     r_tag.font.size = Pt(8.5)
     r_tag.font.color.rgb = RGBColor(0x64, 0x74, 0x8B)
 
@@ -1948,7 +1955,7 @@ def _render_pdf_document(out_path: Path, spec: dict[str, Any]) -> None:
     from reportlab.lib.units import mm
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-    consultant = str(spec.get("consultant_name") or "AAKLAN INFRA CONSULTANCY").strip()
+    consultant = str(spec.get("consultant_name") or "DESIGN LINE CONSULTANCY SERVICES PVT LTD").strip()
     title = str(spec.get("title") or "Engineering Document").strip()
     subtitle = str(spec.get("subtitle") or "").strip()
     meta = dict(spec.get("metadata") or {})
@@ -1977,9 +1984,22 @@ def _render_pdf_document(out_path: Path, spec: dict[str, Any]) -> None:
     st_td = ParagraphStyle("TblCell", parent=styles["Normal"], fontName="Helvetica", fontSize=8.2, leading=10.5, textColor=colors.HexColor("#0F172A"))
     st_call = ParagraphStyle("Callout", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=9.0, leading=12.5, textColor=colors.HexColor("#78350F"))
 
-    story: list[Any] = [
+    firm_logo, firm_addr = branding_for(consultant)
+    story: list[Any] = []
+    if firm_logo:
+        try:
+            from PIL import Image as _PILImage
+            from reportlab.platypus import Image as _RLImage
+            with _PILImage.open(firm_logo) as _im:
+                _lw, _lh = _im.size
+            _lg = _RLImage(str(firm_logo), width=18 * mm * _lw / _lh, height=18 * mm)
+            _lg.hAlign = "LEFT"
+            story += [_lg, Spacer(1, 2 * mm)]
+        except Exception:
+            pass
+    story += [
         Paragraph(_xml_esc(consultant.upper()), st_firm),
-        Paragraph("Civil &amp; Bridge Engineering Consultancy · aakalaninfra.com", st_tag),
+        Paragraph(_xml_esc(firm_addr or "Civil & Bridge Engineering Consultancy"), st_tag),
         Paragraph(_xml_esc(title), st_title),
     ]
     if subtitle:
@@ -2123,7 +2143,7 @@ def _render_xlsx_document(out_path: Path, spec: dict[str, Any]) -> None:
         stitle = str(sh.get("title") or "").strip()
         if stitle:
             ws.cell(1, 1, stitle).font = _TITLE_FONT
-            ws.cell(2, 1, f"{spec.get('consultant_name') or 'AAKLAN INFRA CONSULTANCY'} · Generated {_dt.date.today().isoformat()}").font = _SUB_FONT
+            ws.cell(2, 1, f"{spec.get('consultant_name') or 'DESIGN LINE CONSULTANCY SERVICES PVT LTD'} · Generated {_dt.date.today().isoformat()}").font = _SUB_FONT
             start_r = 4
 
         hdrs = [str(h) for h in (sh.get("headers") or [])]
@@ -2180,9 +2200,12 @@ def _render_dxf_document(out_path: Path, spec: dict[str, Any]) -> None:
     # Title block bottom-right
     msp.add_lwpolyline([(290, 10), (410, 10), (410, 52), (290, 52), (290, 10)], dxfattribs={"layer": "BORDER"})
 
-    consultant = str(spec.get("consultant_name") or "AAKLAN INFRA CONSULTANCY").strip()
+    consultant = str(spec.get("consultant_name") or "DESIGN LINE CONSULTANCY SERVICES PVT LTD").strip()
     title = str(spec.get("title") or "ENGINEERING SKETCH / NOTE").strip()
-    msp.add_text(consultant[:45], dxfattribs={"layer": "TITLE_TEXT", "height": 4.2, "insert": (294, 42)})
+    msp.add_text(consultant[:45], dxfattribs={"layer": "TITLE_TEXT", "height": 4.2 if len(consultant) <= 28 else 3.0, "insert": (294, 42)})
+    _firm_addr = branding_for(consultant)[1]
+    if _firm_addr:
+        msp.add_text(_firm_addr.upper()[:60], dxfattribs={"layer": "NOTES", "height": 2.2, "insert": (294, 37)})
     msp.add_text(title[:48], dxfattribs={"layer": "TITLE_TEXT", "height": 3.2, "insert": (294, 30)})
     msp.add_text(f"DATE: {_dt.date.today().isoformat()}", dxfattribs={"layer": "NOTES", "height": 2.6, "insert": (294, 18)})
 
@@ -2243,7 +2266,7 @@ def create_any_document(
         raise ValueError(f"Unsupported document format '{fmt}'. Allowed: {', '.join(_ALLOWED_DOC_FORMATS)}")
 
     title = str(payload.get("title") or "Engineering Document").strip()
-    consultant = str(payload.get("consultant_name") or "AAKLAN INFRA CONSULTANCY").strip()
+    consultant = str(payload.get("consultant_name") or "DESIGN LINE CONSULTANCY SERVICES PVT LTD").strip()
     stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
     raw_fname = str(payload.get("filename") or f"{title}_{stamp}")
     out_name = _sanitize_filename(raw_fname, default_stem=f"Document_{stamp}", ext=f".{fmt}")
@@ -2383,7 +2406,8 @@ def create_any_document(
                 "td{border:1px solid #cbd5e1;padding:6px 9px}tr:nth-child(even) td{background:#f8fafc}"
                 ".callout{background:#fef3c7;border-left:4px solid #d97706;padding:10px 12px;margin:10px 0;font-weight:600}"
                 "@media print{body{margin:0;max-width:none}}</style></head><body>"
-                f"<div class='hdr'><div class='firm'>{_h.escape(consultant.upper())}</div><h1>{_h.escape(title)}</h1>"
+                f"<div class='hdr'><div class='firm'>{_h.escape(consultant.upper())}</div>"
+                f"{'<div>' + _h.escape(branding_for(consultant)[1]) + '</div>' if branding_for(consultant)[1] else ''}<h1>{_h.escape(title)}</h1>"
                 f"<div>{_h.escape(str(payload.get('subtitle') or ''))}</div></div>"
                 f"{''.join(sec_html)}</body></html>"
             )
