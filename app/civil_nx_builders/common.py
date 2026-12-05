@@ -272,7 +272,7 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
             span_len_single = max(diffs)
             cont = bool(P.get("cont", False)) and spans_cnt > 1 and btype not in ("truss", "boxb")
     if btype in ("cs", "extra", "susp"):
-        main_l = _num(P.get("main"), 200.0)
+        main_l = _num(P.get("main"), 0.0) or _num(P.get("L"), 0.0) or _num(P.get("span"), 0.0) or 200.0
         side_r = _num(P.get("sideR"), 0.42)
         side_l = round(main_l * side_r, 2)
         span_lens = [side_l, main_l, side_l]
@@ -285,7 +285,7 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         soil_key = str(soil_eff.get("key")).lower()
     else:
         soil_key = str(P.get("soil") or "medium").lower()
-    sbc_kpa = _num(P.get("sbcOv"), 0.0) or _num(soil_eff.get("sbc"), 0.0) or SOIL_SBC_DEFAULT.get(soil_key, 220.0)
+    sbc_kpa = _num(P.get("sbcOv"), 0.0) or _num(P.get("sbc"), 0.0) or _num(soil_eff.get("sbc"), 0.0) or SOIL_SBC_DEFAULT.get(soil_key, 220.0)
     zone = int(_num(P.get("zone"), 4))
     imp = _num(P.get("imp"), 1.2)
     fckG = _num(P.get("fckG"), 35.0)
@@ -815,8 +815,13 @@ def create_irc_moving_loads(
     lid += 1
 
     ll_cls_low = str(spec.live_load_class or "std").lower().strip()
+    # IRC:6 Cl. 204.5: 385 MT Special Vehicle governs short/medium highway spans; exclude ultra-long 3-span cable-supported bridges
+    # where 46-wheel PermitTruck batch search explodes solver runtime and multi-lane Class A/70R congestion governs.
     use_sv = (ll_cls_low in ("sv", "heavy", "special")) or (
-        ll_cls_low not in ("light", "fob", "pedestrian", "nosv") and float(spec.cw_width_m or 0.0) >= 5.30
+        ll_cls_low not in ("light", "fob", "pedestrian", "nosv")
+        and float(spec.cw_width_m or 0.0) >= 5.30
+        and spec.bridge_type not in ("cs", "extra", "susp")
+        and float(span_ref_m or 0.0) <= 95.0
     )
     if use_sv:
         llan_assign[str(lid)] = make_lane("LANE_SV_C", ecc(0.0), 3.00, auto_impact=False)
@@ -1957,15 +1962,24 @@ def extract_and_evaluate(
                 "dc": round(dc_g, 3),
                 "status": "PASS" if dc_g <= 1.0 else "FAIL",
             })
-            cs_tr = stg_st.get("CS3_Summation") or stg_st.get("CS1_Summation") or {}
-            if cs_tr:
-                fci_lim = round(0.48 * (0.92 * spec.fckG if "CS3_Summation" in stg_st else 0.85 * spec.fckG), 2)
-                pk_tr_c = max(abs(min(0.0, cs_tr.get("top_min_MPa", 0.0))), abs(min(0.0, cs_tr.get("bot_min_MPa", 0.0))))
-                dc_tr = round(pk_tr_c / max(1.0, fci_lim), 3)
+            # Evaluate Stage-1 Transfer (CS1 @ Day 14 -> fci = 0.85*fck) AND Stage-2 Transfer (CS3 @ Day 28 -> fci = 1.00*fck)
+            cs1_st = stg_st.get("CS1_Summation") or {}
+            cs3_st = stg_st.get("CS3_Summation") or {}
+            if cs1_st or cs3_st:
+                lim_cs1 = round(0.48 * 0.85 * spec.fckG, 2)
+                lim_cs3 = round(0.48 * 1.00 * spec.fckG, 2)
+                pk_cs1 = max(abs(min(0.0, cs1_st.get("top_min_MPa", 0.0))), abs(min(0.0, cs1_st.get("bot_min_MPa", 0.0)))) if cs1_st else 0.0
+                pk_cs3 = max(abs(min(0.0, cs3_st.get("top_min_MPa", 0.0))), abs(min(0.0, cs3_st.get("bot_min_MPa", 0.0)))) if cs3_st else 0.0
+                dc_cs1 = pk_cs1 / max(1.0, lim_cs1) if cs1_st else 0.0
+                dc_cs3 = pk_cs3 / max(1.0, lim_cs3) if cs3_st else 0.0
+                if dc_cs3 >= dc_cs1 and cs3_st:
+                    pk_tr_c, fci_lim, dc_tr, stg_lbl = pk_cs3, lim_cs3, round(dc_cs3, 3), "CS3 Day-28"
+                else:
+                    pk_tr_c, fci_lim, dc_tr, stg_lbl = pk_cs1, lim_cs1, round(dc_cs1, 3), "CS1 Day-14"
                 checks.append({
                     "id": "psc_transfer_stress",
                     "group": "PSC Prestress Transfer (IRC:112 Cl. 12.2)",
-                    "label": f"Prestress Transfer Fibre Compression (CS1/CS2, M{int(spec.fckG)})",
+                    "label": f"Prestress Transfer Fibre Compression ({stg_lbl}, M{int(spec.fckG)})",
                     "demand": f"{pk_tr_c:.2f} MPa",
                     "limit": f"≤ {fci_lim:.2f} MPa (0.48·fci)",
                     "dc": dc_tr,

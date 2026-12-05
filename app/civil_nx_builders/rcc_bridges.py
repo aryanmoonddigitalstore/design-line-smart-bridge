@@ -453,6 +453,7 @@ def build_box_culvert(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[str,
     elems: dict[str, Any] = {}
     top_center_eids: list[int] = []
     top_all_eids: list[int] = []
+    bot_all_eids: list[int] = []
     left_wall_eids: list[int] = []
     right_wall_eids: list[int] = []
     cross_tie_eids: list[int] = []
@@ -470,6 +471,7 @@ def build_box_culvert(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[str,
             eid += 1
             # Bot slab
             elems[str(eid)] = {"TYPE": "BEAM", "MATL": mats["conc_girder"], "SECT": 2, "NODE": [base + 200 + k, base + 200 + k + 1], "ANGLE": 0}
+            bot_all_eids.append(eid)
             eid += 1
 
         # Walls (vertical bottom -> top)

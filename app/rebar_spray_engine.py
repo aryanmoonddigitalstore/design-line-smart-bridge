@@ -105,6 +105,14 @@ def _classify_bar_shape_label(role: str, shape: str, desc: str, array_kind: str)
         return "Oct-Tie", "Octagonal Tie (135 deg)"
     if r == "bulb_link" or "splayed" in d:
         return "Bulb-Tie", "Splayed Bottom-Bulb Confinement Tie (135 deg)"
+    if r == "tf_hairpin" or "hairpin" in d:
+        return "Flange-Tie", "Top-Flange Sloped Hairpin (d1..d3)"
+    if r == "shear_loop" or "shear-connector" in d or "shear connector" in d:
+        return "Shear-Loop", "Composite Deck Shear-Connector Loop (e1..e3)"
+    if r == "bearing_mesh" or "mesh type" in d:
+        return "Mesh-m1", "Bearing 2-Layer Serpentine Mesh (8 dia @ 75)"
+    if r == "eb_outer_skin":
+        return "Cranked", "End-Block & Taper Cranked Face Bar (h1)"
     if r == "diamond_tie" or "diamond" in d:
         return "Dia-Tie", "Diamond Closed Tie (135 deg)"
     if r == "cb_loop" or ("barrier" in d and "loop" in d):
@@ -160,13 +168,13 @@ def _color_role_for_group(role: str, desc: str = "") -> str:
     d = str(desc or "").lower()
     if r == "pt_tendon":
         return "pt_tendon"
-    if r in ("tie", "diamond_tie", "stirrup", "ped_tie", "cap_tie", "hinge_hoop", "ped_cage", "cap_grid", "bulb_link", "end_burst"):
+    if r in ("tie", "diamond_tie", "stirrup", "ped_tie", "cap_tie", "hinge_hoop", "ped_cage", "cap_grid", "bulb_link", "end_burst", "tf_hairpin", "shear_loop"):
         return "stirrup"
-    if r in ("top_bar", "deck_cont") or ("top" in d and r in ("curtailed", "main") and "bot" not in d):
+    if r in ("top_bar", "tf_soffit", "deck_cont") or ("top" in d and r in ("curtailed", "main") and "bot" not in d):
         return "top_dash"
-    if r in ("curtailed", "deck_tr", "inner_ring", "cb_long", "wall_dist", "dw_dist", "sec", "dist"):
+    if r in ("curtailed", "deck_tr", "inner_ring", "cb_long", "wall_dist", "dw_dist", "sec", "dist", "bulb_side"):
         return "sec"
-    if r in ("skin", "link", "haunch", "chair_link", "rad_link", "cb_loop", "curb_diag", "jack_mesh"):
+    if r in ("skin", "eb_outer_skin", "bearing_mesh", "link", "haunch", "chair_link", "rad_link", "cb_loop", "curb_diag", "jack_mesh"):
         return "skin"
     return "main"
 
@@ -357,12 +365,23 @@ def concrete_volume_m3(studio_comp: str, params: dict[str, Any]) -> float:
         corb_b = float(p.get("corbB", 420.0))
         return ((abl * abh * abt) + (abl * cap_h * (abt + corb_b + 150.0)) + (abl * dw_h * 350.0)) / 1e9
     if cid == "psci_girder":
-        w, d, wb, st = float(p.get("deckW", 8500)), float(p.get("girderD", 1850)), float(p.get("webB", 260)), float(p.get("slabT", 240))
-        bw_bulb = float(p.get("bulbW", 680))
-        sp, ng = float(p.get("span", 28000)), max(2, int(round(float(p.get("nGirders", 4)))))
+        d = float(p.get("girderD", 3020))
+        wb = float(p.get("webB", 300))
+        bw_bulb = float(p.get("bulbW", 900))
+        tf_w = float(p.get("topFlangeW") or max(bw_bulb, wb + 340.0))
+        st = float(p.get("slabT", 220))
+        sp = float(p.get("span", 44500))
+        eb_len = min(max(1200.0, float(p.get("endBlockL") or min(2300.0, 0.08 * sp))), 0.22 * sp)
+        tap_len = min(max(1000.0, float(p.get("taperL") or min(2000.0, 0.07 * sp))), 0.20 * sp)
+        ng = max(2, int(round(float(p.get("nGirders", 3)))))
         web_h = max(600.0, d - st)
-        a_ig = wb * web_h + (bw_bulb - wb) * 320.0 + (750.0 - wb) * 180.0
-        return ((w * st + ng * a_ig + 2.0 * 0.72 * 450.0 * 950.0) * sp) / 1e9
+        tf_h = min(260.0, max(160.0, 0.14 * web_h))
+        bulb_h = min(460.0, max(280.0, 0.22 * web_h))
+        a_mid = wb * web_h + max(0.0, bw_bulb - wb) * (0.76 * bulb_h) + max(0.0, tf_w - wb) * (0.78 * tf_h)
+        a_eb = bw_bulb * (web_h - tf_h) + tf_w * tf_h
+        mid_len = max(0.0, sp - 2.0 * (eb_len + tap_len))
+        v_one = 2.0 * eb_len * a_eb + 2.0 * tap_len * 0.5 * (a_eb + a_mid) + mid_len * a_mid
+        return (ng * v_one) / 1e9
     if cid == "psc_box_1cell":
         w, d = float(p.get("deckW", 10500)), float(p.get("boxD", 2100))
         bot_w, wt = float(p.get("botW", 5200)), float(p.get("webT", 420))
@@ -635,13 +654,16 @@ def get_sub_domain_instances_mm(
         }]
 
     if cid == "psci_girder":
-        w = float(p.get("deckW", 8500))
-        d = float(p.get("girderD", 1850))
-        wb = float(p.get("webB", 260))
-        bulb_w = float(p.get("bulbW", 680))
-        st = float(p.get("slabT", 240))
-        sp = float(p.get("span", 28000))
-        ng = max(2, int(round(float(p.get("nGirders", 4)))))
+        w = float(p.get("deckW", 8400))
+        d = float(p.get("girderD", 3020))
+        wb = float(p.get("webB", 300))
+        bulb_w = float(p.get("bulbW", 900))
+        tf_w = float(p.get("topFlangeW") or max(bulb_w, wb + 340.0))
+        st = float(p.get("slabT", 220))
+        sp = float(p.get("span", 44500))
+        eb_len = min(max(1200.0, float(p.get("endBlockL") or min(2300.0, 0.08 * sp))), 0.22 * sp)
+        tap_len = min(max(1000.0, float(p.get("taperL") or min(2000.0, 0.07 * sp))), 0.20 * sp)
+        ng = max(2, int(round(float(p.get("nGirders", 3)))))
         web_h = max(600.0, d - st)
         raw_gys = p.get("girderYmm")
         if isinstance(raw_gys, list) and len(raw_gys) >= 2:
@@ -650,42 +672,78 @@ def get_sub_domain_instances_mm(
             sp_g = float(p.get("girderSp")) if p.get("girderSp") else ((w - 1600.0) / max(1, ng - 1))
             g_xs = [-0.5 * (ng - 1) * sp_g + i * sp_g for i in range(ng)]
         if sd == "girder_web":
-            # Strictly inside Precast Girder depth (0 .. web_h = D - slabT), NEVER intruding into cast-in-situ deck slab!
             return [
-                {"cx": gx, "cy": 0.0, "z0": cov, "wx": max(90.0, wb - 2.0 * cov), "ly": max(400.0, sp - 2.0 * cov), "hz": max(400.0, web_h - 2.0 * cov), "r_core": 0.5 * max(90.0, wb - 2.0 * cov), "dir_x": 1.0}
+                {"cx": gx, "cy": 0.0, "z0": cov, "wx": max(90.0, wb - 2.0 * cov), "ly": max(400.0, sp - 2.0 * cov), "hz": max(400.0, web_h - 2.0 * cov), "r_core": 0.5 * max(90.0, wb - 2.0 * cov), "dir_x": 1.0, "bulb_wx": max(150.0, bulb_w - 2.0 * cov), "eb_len": eb_len, "tap_len": tap_len, "sp_len": sp}
                 for gx in g_xs
             ]
         if sd == "girder_web_composite":
-            # Composite Web Shear Stirrup envelope: extends ~125-140 mm above precast top into Cast-in-Situ Deck Slab as IRC:112 Cl. 10.3.4 shear connector (stopping cleanly below deck top cover!)
-            shear_proj = min(max(60.0, st - cov - 36.0), 140.0)
+            shear_proj = min(max(70.0, st - cov - 30.0), 155.0)
             return [
-                {"cx": gx, "cy": 0.0, "z0": cov, "wx": max(90.0, wb - 2.0 * cov), "ly": max(400.0, sp - 2.0 * cov), "hz": max(400.0, web_h + shear_proj - cov), "r_core": 0.5 * max(90.0, wb - 2.0 * cov), "dir_x": 1.0}
+                {"cx": gx, "cy": 0.0, "z0": cov, "wx": max(90.0, wb - 2.0 * cov), "ly": max(400.0, sp - 2.0 * cov), "hz": max(400.0, web_h + shear_proj - cov), "r_core": 0.5 * max(90.0, wb - 2.0 * cov), "dir_x": 1.0, "bulb_wx": max(150.0, bulb_w - 2.0 * cov), "eb_len": eb_len, "tap_len": tap_len, "sp_len": sp}
                 for gx in g_xs
             ]
         if sd == "top_flange":
-            # Dedicated Precast PSC I-Girder Top Flange (width ~680-750 mm, depth ~180 mm strictly BELOW cast-in-situ deck soffit web_h!)
-            tf_w = min(750.0, max(bulb_w, wb + 300.0))
-            tf_h = min(180.0, max(120.0, 0.14 * web_h))
+            tf_h = min(260.0, max(160.0, 0.14 * web_h))
             return [
-                {"cx": gx, "cy": 0.0, "z0": max(cov, web_h - tf_h + cov), "wx": max(180.0, tf_w - 2.0 * cov), "ly": max(400.0, sp - 2.0 * cov), "hz": max(55.0, tf_h - 2.0 * cov), "r_core": 0.5 * max(180.0, tf_w - 2.0 * cov), "dir_x": 1.0}
+                {"cx": gx, "cy": 0.0, "z0": max(cov, web_h - tf_h + cov), "wx": max(180.0, tf_w - 2.0 * cov), "ly": max(400.0, sp - 2.0 * cov), "hz": max(65.0, tf_h - 2.0 * cov), "r_core": 0.5 * max(180.0, tf_w - 2.0 * cov), "dir_x": 1.0}
+                for gx in g_xs
+            ]
+        if sd == "top_flange_shear":
+            tf_h = min(260.0, max(160.0, 0.14 * web_h))
+            shear_proj = min(max(70.0, st - cov - 30.0), 155.0)
+            return [
+                {"cx": gx, "cy": 0.0, "z0": max(cov, web_h - tf_h + cov), "wx": max(180.0, tf_w - 2.0 * cov - 24.0), "ly": max(400.0, sp - 2.0 * cov), "hz": max(120.0, tf_h + shear_proj - cov), "r_core": 0.5 * max(180.0, tf_w - 2.0 * cov), "dir_x": 1.0}
                 for gx in g_xs
             ]
         if sd == "bottom_bulb":
+            bulb_h = min(460.0, max(280.0, 0.22 * web_h))
             return [
-                {"cx": gx, "cy": 0.0, "z0": cov, "wx": max(150.0, bulb_w - 2.0 * cov), "ly": max(400.0, sp - 2.0 * cov), "hz": max(140.0, 260.0 - cov), "r_core": 0.5 * max(150.0, bulb_w - 2.0 * cov), "dir_x": 1.0}
+                {"cx": gx, "cy": 0.0, "z0": cov, "wx": max(150.0, bulb_w - 2.0 * cov), "ly": max(400.0, sp - 2.0 * cov), "hz": max(180.0, bulb_h - cov), "r_core": 0.5 * max(150.0, bulb_w - 2.0 * cov), "dir_x": 1.0}
+                for gx in g_xs
+            ]
+        if sd == "bottom_bulb_mid":
+            bulb_h = min(480.0, max(300.0, 0.24 * web_h))
+            mid_ly = max(800.0, sp - 2.0 * eb_len)
+            return [
+                {"cx": gx, "cy": 0.0, "z0": cov, "wx": max(150.0, bulb_w - 2.0 * cov), "ly": mid_ly, "hz": max(200.0, bulb_h - cov), "r_core": 0.5 * max(150.0, bulb_w - 2.0 * cov), "dir_x": 1.0}
                 for gx in g_xs
             ]
         if sd == "end_block":
-            eb_len = min(1500.0, 0.12 * sp)
-            out_eb: list[dict[str, float]] = []
+            out_eb: list[dict[str, Any]] = []
             for gx in g_xs:
                 for sgn in (-1.0, 1.0):
                     out_eb.append({
-                        "cx": gx, "cy": sgn * (0.5 * sp - cov - 0.5 * eb_len), "z0": cov,
-                        "wx": max(140.0, bulb_w - 2.0 * cov), "ly": max(300.0, eb_len - cov), "hz": max(400.0, web_h - 2.0 * cov),
-                        "r_core": 0.5 * max(140.0, bulb_w - 2.0 * cov), "dir_x": 1.0,
+                        "cx": gx, "cy": sgn * (0.5 * sp - cov - 0.5 * eb_len), "z0": cov + 90.0,
+                        "wx": max(160.0, bulb_w - 2.0 * cov - 60.0), "ly": max(300.0, eb_len - cov), "hz": max(400.0, web_h - 2.0 * cov - 140.0),
+                        "r_core": 0.5 * max(160.0, min(bulb_w - 2.0 * cov - 60.0, 320.0)), "dir_x": 1.0,
+                        "mirror_y": True, "dir_y": -sgn,
                     })
             return out_eb
+        if sd == "end_block_taper":
+            zone_l = min(0.48 * sp, eb_len + tap_len + 600.0)
+            out_ebt: list[dict[str, Any]] = []
+            for gx in g_xs:
+                for sgn in (-1.0, 1.0):
+                    out_ebt.append({
+                        "cx": gx, "cy": sgn * (0.5 * sp - cov - 0.5 * zone_l), "z0": cov,
+                        "wx": max(150.0, bulb_w - 2.0 * cov), "ly": max(600.0, zone_l), "hz": max(400.0, web_h - 2.0 * cov),
+                        "r_core": 0.5 * max(150.0, bulb_w - 2.0 * cov), "dir_x": 1.0,
+                        "mirror_y": True, "dir_y": -sgn,
+                        "web_wx": max(90.0, wb - 2.0 * cov), "eb_len": eb_len, "tap_len": tap_len,
+                    })
+            return out_ebt
+        if sd == "bearing_seat":
+            m_len = min(675.0, eb_len - 120.0)
+            m_wid = min(675.0, bulb_w - 2.0 * cov)
+            out_bs: list[dict[str, float]] = []
+            for gx in g_xs:
+                for sgn in (-1.0, 1.0):
+                    out_bs.append({
+                        "cx": gx, "cy": sgn * (0.5 * sp - 500.0), "z0": cov + 8.0,
+                        "wx": max(200.0, m_wid), "ly": max(240.0, m_len), "hz": 45.0,
+                        "r_core": 0.5 * max(200.0, m_wid), "dir_x": 1.0,
+                    })
+            return out_bs
         if sd == "deck_slab":
             return [{"cx": 0.0, "cy": 0.0, "z0": web_h + cov, "wx": max(400.0, w - 2.0 * cov), "ly": max(400.0, sp - 2.0 * cov), "hz": max(70.0, st - 2.0 * cov), "r_core": 0.5 * w - cov, "dir_x": 1.0}]
         if sd == "crash_barrier":
@@ -895,7 +953,7 @@ def compile_layers_to_spray_groups(
             "bar_line": {"coord_mode": "norm_core", "sub_domain": "full", "points": []},
             "array_path": {"kind": "linear", "sub_domain": "full", "start": [0, 0, 0, 0, 0, 0], "end": [0, 0, 0, 0, 0, 0], "rotate_with_path": False},
             "gap": {
-                "mode": "count" if mode == "count" else ("zoned_gap" if (is_zoned and role in ("tie", "diamond_tie")) else "gap"),
+                "mode": "count" if mode == "count" else ("zoned_gap" if (is_zoned and role in ("tie", "diamond_tie", "tf_hairpin", "shear_loop", "bulb_link")) else "gap"),
                 "gap_mm": qty if mode == "spacing" else 150,
                 "end_gap_mm": end_p,
                 "mid_gap_mm": mid_p,
@@ -1443,7 +1501,11 @@ def compile_layers_to_spray_groups(
                 sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -60.0, 0.0, 0.0]
 
         elif cid == "psci_girder":
-            if role == "pt_tendon":  # Prestressed Parabolic Post-Tensioned Tendons (4 cables/girder, IRC:112 / 12T15.2 or 19T15.2 LRPC!)
+            sp_pi = float(p.get("span", 44500))
+            eb_pi = min(max(1200.0, float(p.get("endBlockL") or min(2300.0, 0.08 * sp_pi))), 0.22 * sp_pi)
+            tap_pi = min(max(1000.0, float(p.get("taperL") or min(2000.0, 0.07 * sp_pi))), 0.20 * sp_pi)
+            ez_r_pi = round(min(0.34, max(0.15, (eb_pi + tap_pi + 800.0) / max(4000.0, sp_pi))), 4)
+            if role == "pt_tendon":  # Splayed Parabolic Post-Tensioned Tendons (2..6 cables/girder, ±200mm bulb splay + centered web cables!)
                 sg["bar_line"]["sub_domain"] = "girder_web"
                 sg["array_path"]["sub_domain"] = "girder_web"
                 sg["array_path"]["kind"] = "pt_parabolic"
@@ -1451,8 +1513,8 @@ def compile_layers_to_spray_groups(
                 sg["array_path"]["start"] = [0.0, -0.5, 0.12, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [0.0, +0.5, 0.78, 0.0, 0.0, 0.0]
                 sg["gap"]["mode"] = "count"
-                sg["gap"]["count"] = max(2, min(6, qty))
-            elif role == "main":
+                sg["gap"]["count"] = max(2, min(10, qty))
+            elif role == "main":  # g1 — Bottom Bulb Soffit Main Longitudinal Bars
                 sg["bar_line"]["sub_domain"] = "bottom_bulb"
                 sg["array_path"]["sub_domain"] = "bottom_bulb"
                 hk_m = 0.0 if is_str else min(180.0, hk90)
@@ -1466,7 +1528,17 @@ def compile_layers_to_spray_groups(
                     sg["alt_bar_line"] = [[0.0, -yn_p, 0.0, 0.0, 0.0, 18.0 + t_off], [0.0, +yn_p, 0.0, 0.0, 0.0, 18.0 + t_off]]
                 sg["array_path"]["start"] = [-0.5, 0.0, 0.0, +20.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -20.0, 0.0, 0.0]
-            elif role == "top_bar":  # Precast Girder Top Flange Hanger Bars — strictly INSIDE Precast Top Flange (BELOW Cast-in-Situ Deck Slab!)
+            elif role == "bulb_side":  # k1 + k1a — Bottom Bulb Side/Chamfer Bars with 600+600 Lap Splice
+                sg["bar_line"]["sub_domain"] = "bottom_bulb"
+                sg["array_path"]["sub_domain"] = "bottom_bulb"
+                sg["bar_line"]["points"] = [[-0.46, -0.5, 0.0, +10.0, 0.0, 0.0], [-0.46, +0.5, 0.0, +10.0, 0.0, 0.0]]
+                sg["alt_bar_line"] = [[+0.46, -0.5, 0.0, -10.0, 0.0, 0.0], [+0.46, +0.5, 0.0, -10.0, 0.0, 0.0]]
+                sg["dual_face_pair"] = True
+                sg["array_path"]["start"] = [0.0, 0.0, 0.16, 0.0, 0.0, 0.0]
+                sg["array_path"]["end"] = [0.0, 0.0, 0.72, 0.0, 0.0, 0.0]
+                sg["gap"]["mode"] = "count"
+                sg["gap"]["count"] = max(2, qty // 2)
+            elif role == "top_bar":  # b1 — Precast Top Flange Top Longitudinal Bars (strictly INSIDE Precast Top Flange!)
                 sg["bar_line"]["sub_domain"] = "top_flange"
                 sg["array_path"]["sub_domain"] = "top_flange"
                 hk_pt = 0.0 if is_str else -min(115.0, hk90)
@@ -1477,48 +1549,147 @@ def compile_layers_to_spray_groups(
                 )
                 sg["array_path"]["start"] = [-0.5, 0.0, 0.0, +20.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -20.0, 0.0, 0.0]
-            elif role == "tie":  # Web 3-Zone Closed 135° Shear Stirrups projecting ~140mm into Cast-in-Situ Deck as Composite Shear Connectors!
+            elif role == "tf_soffit":  # c1 — Precast Top Flange Sloped Underside Longitudinal Bars (2 wings per girder)
+                sg["bar_line"]["sub_domain"] = "top_flange"
+                sg["array_path"]["sub_domain"] = "top_flange"
+                sg["bar_line"]["points"] = [[0.0, -0.5, 0.0, 0.0, 0.0, +14.0], [0.0, +0.5, 0.0, 0.0, 0.0, +14.0]]
+                sg["dual_face_pair"] = False
+                sg["mirror_dom_x"] = True
+                sg["array_path"]["start"] = [-0.47, 0.0, 0.34, 0.0, 0.0, 0.0]
+                sg["array_path"]["end"] = [-0.20, 0.0, 0.05, 0.0, 0.0, 0.0]
+                sg["gap"]["mode"] = "count"
+                sg["gap"]["count"] = max(2, qty // 2)
+            elif role == "tf_hairpin":  # d3/d2/d1 — Precast Top-Flange Sloped Transverse Hairpin Stirrups
+                sg["bar_line"]["sub_domain"] = "top_flange"
+                sg["array_path"]["sub_domain"] = "top_flange"
+                wb_tf = max(90.0, float(p.get("webB", 300)) - 2.0 * cov)
+                tf_wx = max(180.0, float(p.get("topFlangeW") or max(float(p.get("bulbW", 900)), float(p.get("webB", 300)) + 340.0)) - 2.0 * cov)
+                w_neck = round(min(0.36, max(0.12, 0.5 * wb_tf / tf_wx)), 4)
+                sg["bar_line"]["points"] = [
+                    [-w_neck, 0.0, 0.05, 0.0, -3.0, 0.0],
+                    [-0.48, 0.0, 0.38, 0.0, -2.0, 0.0],
+                    [-0.48, 0.0, 0.96, 0.0, 0.0, 0.0],
+                    [+0.48, 0.0, 0.96, 0.0, 0.0, 0.0],
+                    [+0.48, 0.0, 0.38, 0.0, +2.0, 0.0],
+                    [+w_neck, 0.0, 0.05, 0.0, +3.0, 0.0],
+                    [-w_neck, 0.0, 0.05, 0.0, +3.0, 0.0],
+                ]
+                sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, +50.0, 0.0]
+                sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, -50.0, 0.0]
+                sg["gap"]["end_zone_ratio"] = ez_r_pi
+            elif role == "shear_loop":  # e3/e2/e1 — Bi-Legged Composite Deck Shear-Connector Loops
+                sg["bar_line"]["sub_domain"] = "top_flange_shear"
+                sg["array_path"]["sub_domain"] = "top_flange_shear"
+                hk_sh = round(min(65.0, max(45.0, hk135)) * 0.7071, 1)
+                sg["bar_line"]["points"] = [
+                    [+0.32, 0.0, 1.0, -hk_sh, -4.0, -hk_sh],
+                    [+0.32, 0.0, 1.0, 0.0, -2.0, 0.0],
+                    [-0.32, 0.0, 1.0, 0.0, 0.0, 0.0],
+                    [-0.32, 0.0, 0.06, 0.0, 0.0, 0.0],
+                    [+0.32, 0.0, 0.06, 0.0, 0.0, 0.0],
+                    [+0.32, 0.0, 1.0, 0.0, +2.0, 0.0],
+                    [+0.32, 0.0, 1.0, -hk_sh, +4.0, -hk_sh],
+                ]
+                sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, +55.0, 0.0]
+                sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, -55.0, 0.0]
+                sg["gap"]["end_zone_ratio"] = ez_r_pi
+            elif role == "tie":  # a3(4L Varying) -> a2(2L) -> a1(2L) Web Shear + Composite Deck Stirrups!
                 sg["bar_line"]["sub_domain"] = "girder_web_composite"
                 sg["array_path"]["sub_domain"] = "girder_web_composite"
-                hk_web = min(hk135, max(65.0, 0.42 * (float(p.get("webB", 260)) - 2.0 * cov)))
+                hk_web = min(hk135, max(65.0, 0.42 * (float(p.get("webB", 300)) - 2.0 * cov)))
                 sg["bar_line"]["points"] = _closed_stirrup_norm_points("xz", hk_web)
                 sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, +50.0, 0.0]
                 sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, -50.0, 0.0]
-            elif role == "bulb_link":  # 6-Vertex Splayed Bottom-Bulb Confinement Stirrup hugging chamfered PSC I-Girder bottom bulb!
-                sg["bar_line"]["sub_domain"] = "bottom_bulb"
-                sg["array_path"]["sub_domain"] = "bottom_bulb"
-                wb_b = max(90.0, float(p.get("webB", 260)) - 2.0 * cov)
-                bb_w = max(150.0, float(p.get("bulbW", 680)) - 2.0 * cov)
+                sg["gap"]["end_zone_ratio"] = ez_r_pi
+                sg["adapt_psci_3zone"] = True
+            elif role == "bulb_link":  # j3/j2/j1 — Splayed Bottom-Bulb Confinement Stirrup (starts outside solid End-Block!)
+                sg["bar_line"]["sub_domain"] = "bottom_bulb_mid"
+                sg["array_path"]["sub_domain"] = "bottom_bulb_mid"
+                wb_b = max(90.0, float(p.get("webB", 300)) - 2.0 * cov)
+                bb_w = max(150.0, float(p.get("bulbW", 900)) - 2.0 * cov)
                 w_top_n = round(min(0.46, max(0.14, 0.5 * wb_b / bb_w)), 4)
                 hk_b = round(min(65.0, max(50.0, hk135)) * 0.7071, 1)
                 sg["bar_line"]["points"] = [
                     [+w_top_n, 0.0, 1.0, -hk_b, -5.0, -hk_b],
                     [+w_top_n, 0.0, 1.0, 0.0, -2.0, 0.0],
                     [-w_top_n, 0.0, 1.0, 0.0, 0.0, 0.0],
-                    [-0.5, 0.0, 0.52, 0.0, 0.0, 0.0],
+                    [-0.5, 0.0, 0.46, 0.0, 0.0, 0.0],
                     [-0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
                     [+0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
-                    [+0.5, 0.0, 0.52, 0.0, 0.0, 0.0],
+                    [+0.5, 0.0, 0.46, 0.0, 0.0, 0.0],
                     [+w_top_n, 0.0, 1.0, 0.0, +2.0, 0.0],
                     [+w_top_n, 0.0, 1.0, -hk_b, +5.0, -hk_b],
                 ]
-                sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, +60.0, 0.0]
-                sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, -60.0, 0.0]
-            elif role == "skin":  # Web both-face longitudinal shrinkage/skin bars
+                sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, +50.0, 0.0]
+                sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, -50.0, 0.0]
+                sg["gap"]["end_zone_ratio"] = 0.22
+            elif role == "eb_outer_skin":  # h1 — End-Block & Taper Cranked Outer-Face Longitudinal Bars (+ 600mm Ld)
+                sg["bar_line"]["sub_domain"] = "end_block_taper"
+                sg["array_path"]["sub_domain"] = "end_block_taper"
+                zone_l_h = min(0.48 * sp_pi, eb_pi + tap_pi + 600.0)
+                ny_eb = round(min(0.35, -0.5 + eb_pi / max(1.0, zone_l_h)), 4)
+                ny_tap = round(min(0.46, -0.5 + (eb_pi + tap_pi) / max(1.0, zone_l_h)), 4)
+                wb_c = max(90.0, float(p.get("webB", 300)) - 2.0 * cov)
+                bb_c = max(150.0, float(p.get("bulbW", 900)) - 2.0 * cov)
+                nx_in = round(min(0.42, max(0.08, 0.46 * wb_c / bb_c)), 4)
+                sg["bar_line"]["points"] = [
+                    [-0.48, -0.5, 0.0, 0.0, +15.0, 0.0],
+                    [-0.48, ny_eb, 0.0, 0.0, 0.0, 0.0],
+                    [-nx_in, ny_tap, 0.0, 0.0, 0.0, 0.0],
+                    [-nx_in, +0.5, 0.0, 0.0, -15.0, 0.0],
+                ]
+                sg["alt_bar_line"] = [
+                    [+0.48, -0.5, 0.0, 0.0, +15.0, 0.0],
+                    [+0.48, ny_eb, 0.0, 0.0, 0.0, 0.0],
+                    [+nx_in, ny_tap, 0.0, 0.0, 0.0, 0.0],
+                    [+nx_in, +0.5, 0.0, 0.0, -15.0, 0.0],
+                ]
+                sg["dual_face_pair"] = True
+                sg["array_path"]["start"] = [0.0, 0.0, 0.14, 0.0, 0.0, 0.0]
+                sg["array_path"]["end"] = [0.0, 0.0, 0.84, 0.0, 0.0, 0.0]
+                sg["gap"]["mode"] = "count"
+                sg["gap"]["count"] = max(2, qty // 2)
+            elif role == "skin":  # i1 — Web both-face continuous longitudinal skin bars
                 sg["bar_line"]["sub_domain"] = "girder_web"
                 sg["array_path"]["sub_domain"] = "girder_web"
                 sg["bar_line"]["points"] = [[-0.5, -0.5, 0.0, +14.0, 0.0, 0.0], [-0.5, +0.5, 0.0, +14.0, 0.0, 0.0]]
                 sg["alt_bar_line"] = [[+0.5, -0.5, 0.0, -14.0, 0.0, 0.0], [+0.5, +0.5, 0.0, -14.0, 0.0, 0.0]]
                 sg["dual_face_pair"] = True
-                sg["array_path"]["start"] = [0.0, 0.0, 0.22, 0.0, 0.0, 0.0]
-                sg["array_path"]["end"] = [0.0, 0.0, 0.72, 0.0, 0.0, 0.0]
+                sg["array_path"]["start"] = [0.0, 0.0, 0.18, 0.0, 0.0, 0.0]
+                sg["array_path"]["end"] = [0.0, 0.0, 0.80, 0.0, 0.0, 0.0]
                 sg["gap"]["count"] = max(2, qty // 2)
-            elif role == "haunch":  # End-block bursting stirrups
+            elif role == "bearing_mesh":  # m1 — Bearing Seat 2-Layer Serpentine Mesh (8 dia @ 75 c/c, 675x675)
+                sg["bar_line"]["sub_domain"] = "bearing_seat"
+                sg["array_path"]["sub_domain"] = "bearing_seat"
+                sg["bar_line"]["points"] = [
+                    [-0.48, 0.0, 0.20, +24.0, 0.0, +18.0],
+                    [-0.48, 0.0, 0.20, 0.0, 0.0, 0.0],
+                    [+0.48, 0.0, 0.20, 0.0, 0.0, 0.0],
+                    [+0.48, 0.0, 0.20, -24.0, 0.0, +18.0],
+                ]
+                sg["alt_bar_line"] = [
+                    [-0.48, 0.0, 0.78, +24.0, 0.0, -14.0],
+                    [-0.48, 0.0, 0.78, 0.0, 0.0, 0.0],
+                    [+0.48, 0.0, 0.78, 0.0, 0.0, 0.0],
+                    [+0.48, 0.0, 0.78, -24.0, 0.0, -14.0],
+                ]
+                sg["dual_face_pair"] = True
+                sg["array_path"]["start"] = [0.0, -0.48, 0.0, 0.0, 0.0, 0.0]
+                sg["array_path"]["end"] = [0.0, +0.48, 0.0, 0.0, 0.0, 0.0]
+                sg["gap"]["mode"] = "gap"
+                sg["gap"]["gap_mm"] = max(50, min(150, qty))
+            elif role == "haunch":  # PB1 — End-Block T20 Helical Anchorage Bursting Spirals (or legacy bursting ties)
                 sg["bar_line"]["sub_domain"] = "end_block"
                 sg["array_path"]["sub_domain"] = "end_block"
-                sg["bar_line"]["points"] = _closed_stirrup_norm_points("xz", hk135)
-                sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, +40.0, 0.0]
-                sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, -40.0, 0.0]
+                if "77" in shape or "helic" in shape.lower() or "spiral" in sg["desc"].lower():
+                    sg["array_path"]["kind"] = "helix"
+                    sg["bar_line"]["points"] = [[0.5, 0.0, 0.5, 0.0, 0.0, 0.0]]
+                    sg["array_path"]["start"] = [0.0, -0.45, 0.5, 0.0, 0.0, 0.0]
+                    sg["array_path"]["end"] = [0.0, -0.05, 0.5, 0.0, 0.0, 0.0]
+                else:
+                    sg["bar_line"]["points"] = _closed_stirrup_norm_points("xz", hk135)
+                    sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, +40.0, 0.0]
+                    sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, -40.0, 0.0]
             elif role == "link":  # Cast-in-situ deck longitudinal distribution 2-mat
                 sg["bar_line"]["sub_domain"] = "deck_slab"
                 sg["array_path"]["sub_domain"] = "deck_slab"
@@ -2067,8 +2238,10 @@ def normalize_raw_spray_group(
         "strands_per_cable": strands_norm,
         "dual_face_pair": bool(raw_sg.get("dual_face_pair", False)),
         "mirror_x": bool(raw_sg.get("mirror_x", False)),
+        "mirror_dom_x": bool(raw_sg.get("mirror_dom_x", False)),
         "adapt_pier_cap_soffit": bool(raw_sg.get("adapt_pier_cap_soffit", False)),
         "adapt_circular_chord": bool(raw_sg.get("adapt_circular_chord", False)),
+        "adapt_psci_3zone": bool(raw_sg.get("adapt_psci_3zone", False)),
         "grid_x_offsets": [round(float(v), 4) for v in raw_sg["grid_x_offsets"]] if isinstance(raw_sg.get("grid_x_offsets"), list) and raw_sg["grid_x_offsets"] else None,
         "grid_y_offsets": [round(float(v), 4) for v in raw_sg["grid_y_offsets"]] if isinstance(raw_sg.get("grid_y_offsets"), list) and raw_sg["grid_y_offsets"] else None,
         "bar_line": {
@@ -2136,7 +2309,11 @@ def _eval_norm6_in_dom(pt6: list[float], dom: dict[str, float], clamp_core: bool
     else:
         dx_eff = dx * (dir_x if abs(dx) > 40.0 and dir_x < 0.0 else 1.0)
         x = dom["cx"] + nx * dom["wx"] + dx_eff
-    y = dom["cy"] + ny * dom["ly"] + dy
+    if dom.get("mirror_y"):
+        dir_y = float(dom.get("dir_y", 1.0))
+        y = dom["cy"] + (ny * dom["ly"] + dy) * dir_y
+    else:
+        y = dom["cy"] + ny * dom["ly"] + dy
     z = dom["z0"] + nz * dom["hz"] + dz
 
     if clamp_core:
@@ -2214,30 +2391,31 @@ def evaluate_spray_groups_3d(
                 n_seg = 20
                 cables_dom: list[list[tuple[float, float, float]]] = []
                 if cid == "psci_girder":
-                    d_tot = float(p.get("girderD", 1850))
-                    st_p = float(p.get("slabT", 240))
+                    d_tot = float(p.get("girderD", 3020))
+                    st_p = float(p.get("slabT", 220))
                     web_h_p = max(600.0, d_tot - st_p)
-                    bulb_w_p = float(p.get("bulbW", 680))
-                    sp_p = float(p.get("span", 28000))
+                    bulb_w_p = float(p.get("bulbW", 900))
+                    sp_p = float(p.get("span", 44500))
                     y_half = max(200.0, 0.5 * sp_p - cov - 25.0)
-                    n_cab = max(2, min(6, int(gp["count"])))
-                    dx_b = min(135.0, max(55.0, 0.5 * bulb_w_p - cov - 65.0))
-                    z_lo_m = max(cov + 65.0, 115.0)
-                    z_hi_m = max(cov + 195.0, 245.0)
+                    n_cab = max(2, min(10, int(gp["count"])))
+                    dx_b = min(200.0, max(55.0, 0.5 * bulb_w_p - cov - 65.0))
+                    bulb_h_p = min(460.0, max(280.0, 0.22 * web_h_p))
+                    z_lo_m = max(cov + 80.0, 140.0)
+                    dz_step_m = min(145.0, max(65.0, (0.45 * web_h_p - z_lo_m) / max(4.0, float(n_cab - 2))))
+                    z_e_bot = min(bulb_h_p - 40.0, max(cov + 150.0, 250.0))
+                    z_e_web_lo = max(bulb_h_p + 120.0, 0.24 * web_h_p)
+                    z_e_web_hi = max(z_e_web_lo + 220.0, web_h_p - cov - 190.0)
                     if n_cab == 2:
-                        mid_specs = [(-0.5 * dx_b, z_lo_m), (+0.5 * dx_b, z_lo_m)]
-                    elif n_cab == 3:
-                        mid_specs = [(-dx_b, z_lo_m), (0.0, z_lo_m), (+dx_b, z_lo_m)]
-                    elif n_cab == 4:
-                        mid_specs = [(-dx_b, z_lo_m), (0.0, z_lo_m), (+dx_b, z_lo_m), (0.0, z_hi_m)]
-                    elif n_cab == 5:
-                        mid_specs = [(-dx_b, z_lo_m), (0.0, z_lo_m), (+dx_b, z_lo_m), (-0.5 * dx_b, z_hi_m), (+0.5 * dx_b, z_hi_m)]
+                        cab_specs = [(-0.65 * dx_b, z_lo_m, z_e_bot), (+0.65 * dx_b, z_lo_m, z_e_bot)]
                     else:
-                        mid_specs = [(-dx_b, z_lo_m), (0.0, z_lo_m), (+dx_b, z_lo_m), (-dx_b, z_hi_m), (0.0, z_hi_m), (+dx_b, z_hi_m)]
-                    z_e_lo = max(cov + 210.0, 260.0)
-                    z_e_hi = max(z_e_lo + 220.0, web_h_p - cov - 190.0)
-                    for ci, (dx_m, z_m) in enumerate(mid_specs):
-                        z_e = z_e_lo + (ci / max(1, n_cab - 1)) * (z_e_hi - z_e_lo)
+                        cab_specs = [(-dx_b, z_lo_m, z_e_bot), (+dx_b, z_lo_m, z_e_bot)]
+                        n_up = n_cab - 2
+                        for ui in range(n_up):
+                            frac_u = ui / max(1, n_up - 1) if n_up > 1 else 0.5
+                            z_m_u = z_lo_m + (ui + 1) * dz_step_m
+                            z_e_u = z_e_web_lo + frac_u * (z_e_web_hi - z_e_web_lo)
+                            cab_specs.append((0.0, z_m_u, z_e_u))
+                    for dx_m, z_m, z_e in cab_specs:
                         pts_c = [
                             (
                                 round(dom["cx"] + dx_m * (1.0 - ((-1.0 + 2.0 * k / n_seg) ** 2)), 1),
@@ -2248,7 +2426,7 @@ def evaluate_spray_groups_3d(
                         ]
                         cables_dom.append(pts_c)
                     if d_idx == 0:
-                        array_path_mm = [(round(dom["cx"], 1), round(-y_half, 1), round(z_e_lo, 1)), (round(dom["cx"], 1), round(-y_half, 1), round(z_e_hi, 1))]
+                        array_path_mm = [(round(dom["cx"], 1), round(-y_half, 1), round(z_e_bot, 1)), (round(dom["cx"], 1), round(-y_half, 1), round(z_e_web_hi, 1))]
                 elif cid == "psc_box_1cell":
                     d_tot = float(p.get("boxD", 2100))
                     tt_p = float(p.get("topT", 260))
@@ -2321,6 +2499,30 @@ def evaluate_spray_groups_3d(
                 continue
 
             if kind == "helix":
+                if cid == "psci_girder":
+                    dir_yh = float(dom.get("dir_y", 1.0))
+                    y_anc = dom["cy"] + (-0.45 * dom["ly"]) * dir_yh
+                    coil_len = min(540.0, 0.72 * dom["ly"])
+                    y_in = y_anc + coil_len * dir_yh
+                    r_h = min(140.0, 0.40 * dom["wx"], 0.14 * dom["hz"])
+                    pitch = max(45.0, float(gp["end_gap_mm"] if g_mode == "zoned_gap" else gp["gap_mm"]))
+                    turns = max(4.0, coil_len / pitch)
+                    n_steps = max(36, int(round(turns * 12.0)))
+                    for zf in (0.20, 0.50, 0.80):
+                        z_c = max(dom["z0"] + r_h + 12.0, min(dom["z0"] + dom["hz"] - r_h - 12.0, dom["z0"] + zf * dom["hz"]))
+                        pts_sp: list[tuple[float, float, float]] = []
+                        for ks in range(n_steps + 1):
+                            fr_s = ks / float(n_steps)
+                            ang_s = 2.0 * PI * turns * fr_s
+                            y_cur = y_anc + (y_in - y_anc) * fr_s
+                            pts_sp.append((round(dom["cx"] + r_h * math.cos(ang_s), 1), round(y_cur, 1), round(z_c + r_h * math.sin(ang_s), 1)))
+                        polylines_all.append(pts_sp)
+                        if d_idx == 0 and not master_bar_mm:
+                            master_bar_mm = pts_sp[:20]
+                            array_path_mm = [(round(dom["cx"], 1), round(y_anc, 1), round(z_c, 1)), (round(dom["cx"], 1), round(y_in, 1), round(z_c, 1))]
+                    sample_cut_mm = max(sample_cut_mm, (turns + 1.5) * 2.0 * PI * r_h + 20.0 * dia)
+                    true_bar_count += 3
+                    continue
                 s_pt = _eval_norm6_in_dom(ap["start"], dom, clamp_core=False)
                 e_pt = _eval_norm6_in_dom(ap["end"], dom, clamp_core=False)
                 z0_h, z1_h = min(s_pt[2], e_pt[2]), max(s_pt[2], e_pt[2])
@@ -2736,8 +2938,7 @@ def evaluate_spray_groups_3d(
             grid_xs = sg.get("grid_x_offsets")
             grid_ys = sg.get("grid_y_offsets")
             grid_mult = (len(grid_xs) if grid_xs else 1) * (len(grid_ys) if grid_ys else 1)
-            mirror_mult = 2 if sg.get("mirror_x") else 1
-            true_bar_count += len(t_list) * leg_mult * pair_mult * grid_mult * mirror_mult
+            mirror_mult = 2 if (sg.get("mirror_x") or sg.get("mirror_dom_x")) else 1
 
             base_bar = [(float(pt[0]), float(pt[1]), float(pt[2])) for pt in bl["points"]] if bl.get("coord_mode") == "mm_abs" else [_eval_norm6_in_dom(pt, dom) for pt in bl["points"]]
             alt_bar = (
@@ -2750,7 +2951,34 @@ def evaluate_spray_groups_3d(
                 r_ch = max(150.0, dom["r_core"] - 15.0)
                 hk_est = max(0.0, avg_lin_len - 2.0 * r_ch)
                 avg_lin_len = 0.84 * (2.0 * r_ch) + hk_est
-            sample_cut_mm = max(sample_cut_mm, avg_lin_len)
+            if cid == "psci_girder" and sg.get("adapt_psci_3zone") and dom.get("bulb_wx"):
+                sp_3z = float(dom.get("sp_len", 44500.0))
+                eb_3z = float(dom.get("eb_len", 2300.0))
+                tap_3z = float(dom.get("tap_len", 2000.0))
+                b_wx_3z = float(dom.get("bulb_wx", dom["wx"]))
+                n_loops_3z = 0
+                tot_len_3z = 0.0
+                for tv_3z in t_list:
+                    py_3z = s_pt[1] + tv_3z * vy
+                    d_end_3z = 0.5 * sp_3z - abs(py_3z)
+                    if d_end_3z <= eb_3z:
+                        w_3z = b_wx_3z
+                    elif d_end_3z < eb_3z + tap_3z:
+                        w_3z = b_wx_3z + ((d_end_3z - eb_3z) / max(1.0, tap_3z)) * (dom["wx"] - b_wx_3z)
+                    else:
+                        w_3z = dom["wx"]
+                    extra_w = max(0.0, w_3z - dom["wx"])
+                    if leg_mult >= 2 and extra_w > 70.0:
+                        n_loops_3z += 2
+                        tot_len_3z += (avg_lin_len + 2.0 * extra_w) + avg_lin_len
+                    else:
+                        n_loops_3z += 1
+                        tot_len_3z += avg_lin_len + 2.0 * extra_w
+                true_bar_count += n_loops_3z * pair_mult * grid_mult * mirror_mult
+                sample_cut_mm = max(sample_cut_mm, tot_len_3z / max(1, n_loops_3z))
+            else:
+                true_bar_count += len(t_list) * leg_mult * pair_mult * grid_mult * mirror_mult
+                sample_cut_mm = max(sample_cut_mm, avg_lin_len)
             ref_bx = 0.5 * (min(b[0] for b in base_bar) + max(b[0] for b in base_bar)) if base_bar else mid_pt[0]
             ref_by = 0.5 * (min(b[1] for b in base_bar) + max(b[1] for b in base_bar)) if base_bar else mid_pt[1]
             ref_bz = 0.5 * (min(b[2] for b in base_bar) + max(b[2] for b in base_bar)) if base_bar else mid_pt[2]
@@ -2849,9 +3077,35 @@ def evaluate_spray_groups_3d(
                             sprayed_bar.append((round(xx, 1), round(yy, 1), round(zz, 1)))
                         if sg.get("adapt_circular_chord"):
                             sprayed_bar = _apply_circular_chord(sprayed_bar, px, py)
-                        polylines_all.append(sprayed_bar)
+                        if cid == "psci_girder" and sg.get("adapt_psci_3zone") and dom.get("bulb_wx"):
+                            sp_3z = float(dom.get("sp_len", 44500.0))
+                            eb_3z = float(dom.get("eb_len", 2300.0))
+                            tap_3z = float(dom.get("tap_len", 2000.0))
+                            b_wx_3z = float(dom.get("bulb_wx", dom["wx"]))
+                            d_end_3z = 0.5 * sp_3z - abs(py)
+                            if d_end_3z <= eb_3z:
+                                w_3z = b_wx_3z
+                            elif d_end_3z < eb_3z + tap_3z:
+                                w_3z = b_wx_3z + ((d_end_3z - eb_3z) / max(1.0, tap_3z)) * (dom["wx"] - b_wx_3z)
+                            else:
+                                w_3z = dom["wx"]
+                            extra_w = max(0.0, w_3z - dom["wx"])
+                            inner_web_loop = sprayed_bar
+                            if extra_w > 1.0:
+                                half_ex = 0.5 * extra_w
+                                sprayed_bar = [
+                                    (round(mx - half_ex if mx < dom["cx"] else mx + half_ex, 1), my, mz)
+                                    for mx, my, mz in sprayed_bar
+                                ]
+                            polylines_all.append(sprayed_bar)
+                            if leg_mult >= 2 and extra_w > 70.0:
+                                polylines_all.append([(ix, round(iy + 5.0, 1), iz) for ix, iy, iz in inner_web_loop])
+                        else:
+                            polylines_all.append(sprayed_bar)
                         if sg.get("mirror_x"):
                             polylines_all.append([(round(-mx, 1), my, mz) for mx, my, mz in sprayed_bar])
+                        elif sg.get("mirror_dom_x"):
+                            polylines_all.append([(round(2.0 * dom["cx"] - mx, 1), my, mz) for mx, my, mz in sprayed_bar])
                         if d_idx == 0 and ti_idx == 0 and not master_bar_mm:
                             master_bar_mm = sprayed_bar
 
@@ -2866,7 +3120,7 @@ def evaluate_spray_groups_3d(
                             polylines_all.append(alt_sprayed)
 
                         # If 4-legged / 6-legged stirrup in wide girder web, diaphragm, or pier cap, add (leg_mult - 1) inner closed loops!
-                        if leg_mult >= 2 and sg["role"] == "tie" and cid in ("tbeam_3g", "psci_girder", "psc_box_1cell", "cross_girder", "pier_cap"):
+                        if leg_mult >= 2 and sg["role"] == "tie" and not sg.get("adapt_psci_3zone") and cid in ("tbeam_3g", "psci_girder", "psc_box_1cell", "cross_girder", "pier_cap"):
                             for li in range(1, leg_mult):
                                 sc_in = round((leg_mult - li) / float(leg_mult), 4)
                                 inner_bar: list[tuple[float, float, float]] = []

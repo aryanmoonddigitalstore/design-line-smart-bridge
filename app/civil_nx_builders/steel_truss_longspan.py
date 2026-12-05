@@ -645,8 +645,8 @@ def build_longspan_bridge(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[
     create_thermal_loads(mc, spec, track_eids, None, logs, is_psc_section=not is_steel_deck)
 
     create_seismic_eigen(mc, spec, ["DL_SW", "SIDL_WC"], 3.0, logs)
-    # Use direct LANE moving-load track on ultra-long spans (>180m) so Civil NX solves influence lines in ~5s instead of 200MB batch!
-    use_cross = "CROSS_BEAMS" if L_tot <= 180.0 else ""
+    # Use direct LANE moving-load track on cable-supported bridges & ultra-long spans so Civil NX solves influence lines in ~5s!
+    use_cross = "CROSS_BEAMS" if (is_arch and L_tot <= 95.0) else ""
     mv_lcs_ls = create_irc_moving_loads(mc, spec, track_eids, L_main, use_cross, logs, lane_ref_y=0.0, cross_y_half=(plane_y if use_cross else None))
     create_codes_and_combos(
         mc, False, "", False, [("DL_SW", 1.35), ("SIDL_WC", 1.75)], logs,

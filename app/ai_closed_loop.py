@@ -242,6 +242,28 @@ def _refine_spec_for_failures(spec: BridgeSpec, summary: dict[str, Any]) -> tupl
         changes.append(msg)
         fix_events.append({"component": "Abutment Foundation", "issue": _dem("abut_foundation"), "fix": msg})
 
+    if _is_fail("steel_cs2_ltb") or _is_fail("steel_fatigue"):
+        if bt in ("splate", "sbox"):
+            next_spec.bft_m = round(min(0.95, next_spec.bft_m + 0.12), 3)
+            next_spec.tft_m = round(min(0.055, next_spec.tft_m + 0.006), 4)
+            next_spec.bfb_m = round(min(1.05, next_spec.bfb_m + 0.10), 3)
+            next_spec.tfb_m = round(min(0.065, next_spec.tfb_m + 0.006), 4)
+            next_spec.hw_m = round(next_spec.hw_m + 0.15, 3)
+            next_spec.D_girder_m = round(next_spec.hw_m + next_spec.tft_m + next_spec.tfb_m, 3)
+            next_spec.D_total_m = round(next_spec.D_girder_m + next_spec.ds_m, 3)
+            msg = f"Widened Steel Top/Bot Flanges ({int(next_spec.bft_m*1000)}×{int(next_spec.tft_m*1000)} / {int(next_spec.bfb_m*1000)}×{int(next_spec.tfb_m*1000)} mm) & Web {next_spec.hw_m:.2f} m for CS2 LTB / Fatigue"
+            changes.append(msg)
+            fix_events.append({"component": "Steel Girder LTB / Fatigue", "issue": _dem("steel_cs2_ltb") or _dem("steel_fatigue"), "fix": msg})
+
+    if _is_fail("truss_pm_buckling"):
+        if bt in ("truss", "arch"):
+            next_spec.chord_b_m = round(min(1.80, max(0.75, (next_spec.chord_b_m or 0.68) + 0.12)), 2)
+            next_spec.chord_tp_m = round(min(0.060, max(0.028, (next_spec.chord_tp_m or 0.026) + 0.006)), 3)
+            next_spec.truss_h_m = round(next_spec.truss_h_m + 0.50, 2)
+            msg = f"Upgraded Truss/Arch Box Chords to {int(next_spec.chord_b_m*1000)}×{int(next_spec.chord_tp_m*1000)} mm & Height {next_spec.truss_h_m:.2f} m"
+            changes.append(msg)
+            fix_events.append({"component": "Truss / Arch Buckling", "issue": _dem("truss_pm_buckling"), "fix": msg})
+
     if checks.get("modal_mass", {}).get("status") in ("WARN", "FAIL"):
         prev_m = int(getattr(next_spec, "eigv_modes", 42) or 42)
         next_spec.eigv_modes = min(96, prev_m + 28)

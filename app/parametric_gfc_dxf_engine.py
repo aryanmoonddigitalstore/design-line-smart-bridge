@@ -2391,7 +2391,7 @@ def generate_single_gfc_sheet(
     if sid not in SHEET_BUILDERS:
         sid = "SH01"
 
-    ctx = extract_unified_gfc_context(payload)
+    ctx = payload if hasattr(payload, "bridge_type") and hasattr(payload, "spans_mm") else extract_unified_gfc_context(payload)
     sh = SHEET_BUILDERS[sid](ctx)
 
     base_dir = Path(out_dir) if out_dir else (Path(__file__).resolve().parent.parent / "generated_gfc_sheets")
@@ -2453,7 +2453,7 @@ def generate_complete_5sheet_gfc_pack(
     dpi: int = 190,
 ) -> dict[str, Any]:
     """Generate all 5 Formal AutoCAD R2018 `.dxf` + `.pdf` + `.png` sheets + Master IS:2502 BBS `.csv`/`.json` + `.zip`."""
-    ctx = extract_unified_gfc_context(payload)
+    ctx = payload if hasattr(payload, "bridge_type") and hasattr(payload, "spans_mm") else extract_unified_gfc_context(payload)
     safe_btype = ctx.bridge_type.upper()
     len_tag = f"{int(round(ctx.total_len_mm / 1000.0))}m"
 
@@ -2501,6 +2501,31 @@ def generate_complete_5sheet_gfc_pack(
         for s_id, r in all_bbs:
             wr.writerow([s_id, r.sheet_group, r.bar_mark, r.member_location, r.dia_mm, r.spacing_mm or "", r.num_members, r.bars_per_member, r.total_bars, int(r.cut_length_mm), r.unit_wt_kg_m, r.total_wt_kg])
 
+    psci_lsp_extra: dict[str, Any] | None = None
+    if str(ctx.bridge_type or "").lower() == "psci":
+        try:
+            from app.rebar_autolisp_engine import build_psci_lsp_payload_from_gfc_ctx, render_psci_lsp_bundle
+            lsp_pl = build_psci_lsp_payload_from_gfc_ctx(ctx)
+            lsp_res = render_psci_lsp_bundle(lsp_pl, theme="dark", include_pdf=True)
+            lsp_f = base_dir / f"SH03A_PSC_L_GIRDER_SD_AUTOLISP_{len_tag}.lsp"
+            sd_dxf_f = base_dir / f"SH03A_PSC_L_GIRDER_SD_21LAYER_{len_tag}.dxf"
+            sd_pdf_f = base_dir / f"SH03A_PSC_L_GIRDER_SD_COLOR_{len_tag}.pdf"
+            lsp_f.write_text(lsp_res["lsp_text"], encoding="utf-8")
+            sd_dxf_f.write_bytes(lsp_res["dxf_bytes"])
+            sd_pdf_f.write_bytes(lsp_res["pdf_bytes"])
+            psci_lsp_extra = {
+                "lsp_path": str(lsp_f),
+                "lsp_filename": lsp_f.name,
+                "dxf_path": str(sd_dxf_f),
+                "dxf_filename": sd_dxf_f.name,
+                "pdf_path": str(sd_pdf_f),
+                "pdf_filename": sd_pdf_f.name,
+                "template_used": lsp_pl["templateName"],
+                "audit": lsp_res["audit"],
+            }
+        except Exception:
+            psci_lsp_extra = None
+
     steel_sum = summarize_context_steel(ctx)
     manifest = {
         "bridge_type": ctx.bridge_type,
@@ -2512,6 +2537,7 @@ def generate_complete_5sheet_gfc_pack(
         "midas_verified": ctx.midas_verified,
         "midas_run_id": ctx.midas_run_id,
         "steel_summary": steel_sum,
+        "psci_autolisp_sd": psci_lsp_extra,
         "sheets": sheets_out,
     }
     json_path = base_dir / f"GFC_PACK_MANIFEST_{safe_btype}_{len_tag}.json"
@@ -2522,6 +2548,10 @@ def generate_complete_5sheet_gfc_pack(
         for s_info in sheets_out:
             zf.write(s_info["dxf_path"], arcname=Path(s_info["dxf_path"]).name)
             zf.write(s_info["pdf_path"], arcname=Path(s_info["pdf_path"]).name)
+        if psci_lsp_extra:
+            zf.write(psci_lsp_extra["lsp_path"], arcname=psci_lsp_extra["lsp_filename"])
+            zf.write(psci_lsp_extra["dxf_path"], arcname=psci_lsp_extra["dxf_filename"])
+            zf.write(psci_lsp_extra["pdf_path"], arcname=psci_lsp_extra["pdf_filename"])
         zf.write(csv_path, arcname=csv_path.name)
         zf.write(json_path, arcname=json_path.name)
 
@@ -2534,6 +2564,7 @@ def generate_complete_5sheet_gfc_pack(
         "csv_path": str(csv_path),
         "manifest_path": str(json_path),
         "steel_summary": steel_sum,
+        "psci_autolisp_sd": psci_lsp_extra,
         "sheets": sheets_out,
     }
 

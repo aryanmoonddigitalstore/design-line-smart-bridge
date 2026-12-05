@@ -19,7 +19,7 @@
   const ALLOWED_DIAS = [8, 10, 12, 16, 20, 25, 28, 32, 36, 40];
   const MIN_COVER_BY_COMP = {
     tbeam_3g: 45,
-    psci_girder: 45,
+    psci_girder: 40,
     psc_box_1cell: 45,
     cross_girder: 45,
     solid_slab: 45,
@@ -264,8 +264,12 @@
     }
 
     if (cid === "psci_girder") {
-      const w = Number(p.deckW || 8500), d = Number(p.girderD || 1850), wb = Number(p.webB || 260), bulbW = Number(p.bulbW || 680);
-      const st = Number(p.slabT || 240), sp = Number(p.span || 28000), ng = Math.max(2, Math.round(Number(p.nGirders || 4)));
+      const w = Number(p.deckW || 8400), d = Number(p.girderD || 3020), wb = Number(p.webB || 300), bulbW = Number(p.bulbW || 900);
+      const tfW = Number(p.topFlangeW || Math.max(bulbW, wb + 340));
+      const st = Number(p.slabT || 220), sp = Number(p.span || 44500);
+      const ebLen = Math.min(Math.max(1200, Number(p.endBlockL || Math.min(2300, 0.08 * sp))), 0.22 * sp);
+      const tapLen = Math.min(Math.max(1000, Number(p.taperL || Math.min(2000, 0.07 * sp))), 0.20 * sp);
+      const ng = Math.max(2, Math.round(Number(p.nGirders || 3)));
       const webH = Math.max(600, d - st);
       const gXs = (Array.isArray(p.girderYmm) && p.girderYmm.length >= 2)
         ? p.girderYmm.map(Number)
@@ -273,21 +277,43 @@
             const spG = p.girderSp ? Number(p.girderSp) : (w - 1600) / Math.max(1, ng - 1);
             return Array.from({ length: ng }, (_, i) => -0.5 * (ng - 1) * spG + i * spG);
           })();
-      if (sd === "girder_web") return gXs.map(gx => ({ cx: gx, cy: 0, z0: cov, wx: Math.max(90, wb - 2 * cov), ly: Math.max(400, sp - 2 * cov), hz: Math.max(400, webH - 2 * cov), r_core: 0.5 * Math.max(90, wb - 2 * cov), dir_x: 1 }));
+      if (sd === "girder_web") return gXs.map(gx => ({ cx: gx, cy: 0, z0: cov, wx: Math.max(90, wb - 2 * cov), ly: Math.max(400, sp - 2 * cov), hz: Math.max(400, webH - 2 * cov), r_core: 0.5 * Math.max(90, wb - 2 * cov), dir_x: 1, bulb_wx: Math.max(150, bulbW - 2 * cov), eb_len: ebLen, tap_len: tapLen, sp_len: sp }));
       if (sd === "girder_web_composite") {
-        const shearProj = Math.min(Math.max(60, st - cov - 36), 140);
-        return gXs.map(gx => ({ cx: gx, cy: 0, z0: cov, wx: Math.max(90, wb - 2 * cov), ly: Math.max(400, sp - 2 * cov), hz: Math.max(400, webH + shearProj - cov), r_core: 0.5 * Math.max(90, wb - 2 * cov), dir_x: 1 }));
+        const shearProj = Math.min(Math.max(70, st - cov - 30), 155);
+        return gXs.map(gx => ({ cx: gx, cy: 0, z0: cov, wx: Math.max(90, wb - 2 * cov), ly: Math.max(400, sp - 2 * cov), hz: Math.max(400, webH + shearProj - cov), r_core: 0.5 * Math.max(90, wb - 2 * cov), dir_x: 1, bulb_wx: Math.max(150, bulbW - 2 * cov), eb_len: ebLen, tap_len: tapLen, sp_len: sp }));
       }
       if (sd === "top_flange") {
-        const tfW = Math.min(750, Math.max(bulbW, wb + 300));
-        const tfH = Math.min(180, Math.max(120, 0.14 * webH));
-        return gXs.map(gx => ({ cx: gx, cy: 0, z0: Math.max(cov, webH - tfH + cov), wx: Math.max(180, tfW - 2 * cov), ly: Math.max(400, sp - 2 * cov), hz: Math.max(55, tfH - 2 * cov), r_core: 0.5 * Math.max(180, tfW - 2 * cov), dir_x: 1 }));
+        const tfH = Math.min(260, Math.max(160, 0.14 * webH));
+        return gXs.map(gx => ({ cx: gx, cy: 0, z0: Math.max(cov, webH - tfH + cov), wx: Math.max(180, tfW - 2 * cov), ly: Math.max(400, sp - 2 * cov), hz: Math.max(65, tfH - 2 * cov), r_core: 0.5 * Math.max(180, tfW - 2 * cov), dir_x: 1 }));
       }
-      if (sd === "bottom_bulb") return gXs.map(gx => ({ cx: gx, cy: 0, z0: cov, wx: Math.max(150, bulbW - 2 * cov), ly: Math.max(400, sp - 2 * cov), hz: Math.max(140, 260 - cov), r_core: 0.5 * Math.max(150, bulbW - 2 * cov), dir_x: 1 }));
+      if (sd === "top_flange_shear") {
+        const tfH = Math.min(260, Math.max(160, 0.14 * webH));
+        const shearProj = Math.min(Math.max(70, st - cov - 30), 155);
+        return gXs.map(gx => ({ cx: gx, cy: 0, z0: Math.max(cov, webH - tfH + cov), wx: Math.max(180, tfW - 2 * cov - 24), ly: Math.max(400, sp - 2 * cov), hz: Math.max(120, tfH + shearProj - cov), r_core: 0.5 * Math.max(180, tfW - 2 * cov), dir_x: 1 }));
+      }
+      if (sd === "bottom_bulb") {
+        const bulbH = Math.min(460, Math.max(280, 0.22 * webH));
+        return gXs.map(gx => ({ cx: gx, cy: 0, z0: cov, wx: Math.max(150, bulbW - 2 * cov), ly: Math.max(400, sp - 2 * cov), hz: Math.max(180, bulbH - cov), r_core: 0.5 * Math.max(150, bulbW - 2 * cov), dir_x: 1 }));
+      }
+      if (sd === "bottom_bulb_mid") {
+        const bulbH = Math.min(480, Math.max(300, 0.24 * webH));
+        const midLy = Math.max(800, sp - 2 * ebLen);
+        return gXs.map(gx => ({ cx: gx, cy: 0, z0: cov, wx: Math.max(150, bulbW - 2 * cov), ly: midLy, hz: Math.max(200, bulbH - cov), r_core: 0.5 * Math.max(150, bulbW - 2 * cov), dir_x: 1 }));
+      }
       if (sd === "end_block") {
-        const ebLen = Math.min(1500, 0.12 * sp), outEb = [];
-        gXs.forEach(gx => [-1, 1].forEach(sgn => outEb.push({ cx: gx, cy: sgn * (0.5 * sp - cov - 0.5 * ebLen), z0: cov, wx: Math.max(140, bulbW - 2 * cov), ly: Math.max(300, ebLen - cov), hz: Math.max(400, webH - 2 * cov), r_core: 0.5 * Math.max(140, bulbW - 2 * cov), dir_x: 1 })));
+        const outEb = [];
+        gXs.forEach(gx => [-1, 1].forEach(sgn => outEb.push({ cx: gx, cy: sgn * (0.5 * sp - cov - 0.5 * ebLen), z0: cov + 90, wx: Math.max(160, bulbW - 2 * cov - 60), ly: Math.max(300, ebLen - cov), hz: Math.max(400, webH - 2 * cov - 140), r_core: 0.5 * Math.max(160, Math.min(bulbW - 2 * cov - 60, 320)), dir_x: 1, mirror_y: true, dir_y: -sgn })));
         return outEb;
+      }
+      if (sd === "end_block_taper") {
+        const zoneL = Math.min(0.48 * sp, ebLen + tapLen + 600), outEbt = [];
+        gXs.forEach(gx => [-1, 1].forEach(sgn => outEbt.push({ cx: gx, cy: sgn * (0.5 * sp - cov - 0.5 * zoneL), z0: cov, wx: Math.max(150, bulbW - 2 * cov), ly: Math.max(600, zoneL), hz: Math.max(400, webH - 2 * cov), r_core: 0.5 * Math.max(150, bulbW - 2 * cov), dir_x: 1, mirror_y: true, dir_y: -sgn, web_wx: Math.max(90, wb - 2 * cov), eb_len: ebLen, tap_len: tapLen })));
+        return outEbt;
+      }
+      if (sd === "bearing_seat") {
+        const mLen = Math.min(675, ebLen - 120), mWid = Math.min(675, bulbW - 2 * cov), outBs = [];
+        gXs.forEach(gx => [-1, 1].forEach(sgn => outBs.push({ cx: gx, cy: sgn * (0.5 * sp - 500), z0: cov + 8, wx: Math.max(200, mWid), ly: Math.max(240, mLen), hz: 45, r_core: 0.5 * Math.max(200, mWid), dir_x: 1 })));
+        return outBs;
       }
       if (sd === "deck_slab") return [{ cx: 0, cy: 0, z0: webH + cov, wx: Math.max(400, w - 2 * cov), ly: Math.max(400, sp - 2 * cov), hz: Math.max(70, st - 2 * cov), r_core: 0.5 * w - cov, dir_x: 1 }];
       if (sd === "crash_barrier") {
@@ -431,7 +457,7 @@
         bar_line: { coord_mode: "norm_core", sub_domain: "full", points: [] },
         array_path: { kind: "linear", sub_domain: "full", start: [0, 0, 0, 0, 0, 0], end: [0, 0, 0, 0, 0, 0], rotate_with_path: false },
         gap: {
-          mode: mode === "count" ? "count" : ((isZoned && (role === "tie" || role === "diamond_tie")) ? "zoned_gap" : "gap"),
+          mode: mode === "count" ? "count" : ((isZoned && ["tie", "diamond_tie", "tf_hairpin", "shear_loop", "bulb_link"].includes(role)) ? "zoned_gap" : "gap"),
           gap_mm: mode === "spacing" ? qty : 150,
           end_gap_mm: endP,
           mid_gap_mm: midP,
@@ -798,13 +824,18 @@
           sg.dual_face_pair = true; sg.array_path.start = [-0.5, 0, 0, +60, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -60, 0, 0];
         }
       } else if (cid === "psci_girder") {
+        const pPi = params || {};
+        const spPi = Number(pPi.span || 44500);
+        const ebPi = Math.min(Math.max(1200, Number(pPi.endBlockL || Math.min(2300, 0.08 * spPi))), 0.22 * spPi);
+        const tapPi = Math.min(Math.max(1000, Number(pPi.taperL || Math.min(2000, 0.07 * spPi))), 0.20 * spPi);
+        const ezRPi = +Math.min(0.34, Math.max(0.15, (ebPi + tapPi + 800) / Math.max(4000, spPi))).toFixed(4);
         if (role === "pt_tendon") {
           sg.bar_line.sub_domain = "girder_web"; sg.array_path.sub_domain = "girder_web";
           sg.array_path.kind = "pt_parabolic";
           sg.bar_line.points = [[0, -0.5, 0.65, 0, 0, 0], [0, 0, 0.06, 0, 0, 0], [0, +0.5, 0.65, 0, 0, 0]];
           sg.array_path.start = [0, -0.5, 0.12, 0, 0, 0]; sg.array_path.end = [0, +0.5, 0.78, 0, 0, 0];
-          sg.gap.mode = "count"; sg.gap.count = Math.max(2, Math.min(6, qty));
-        } else if (role === "main") {
+          sg.gap.mode = "count"; sg.gap.count = Math.max(2, Math.min(10, qty));
+        } else if (role === "main") { // g1 — Bottom Bulb Soffit Main Bars
           sg.bar_line.sub_domain = "bottom_bulb"; sg.array_path.sub_domain = "bottom_bulb";
           const hkM = isStr ? 0 : Math.min(180, hk90);
           sg.bar_line.points = isStr ? [[0, -0.5, 0, 0, 0, 18 + tOff], [0, +0.5, 0, 0, 0, 18 + tOff]] : [[0, -0.5, 0, 0, 0, 18 + tOff + hkM], [0, -0.5, 0, 0, 0, 18 + tOff], [0, +0.5, 0, 0, 0, 18 + tOff], [0, +0.5, 0, 0, 0, 18 + tOff + hkM]];
@@ -813,46 +844,139 @@
             sg.alt_bar_line = [[0, -ynP, 0, 0, 0, 18 + tOff], [0, +ynP, 0, 0, 0, 18 + tOff]];
           }
           sg.array_path.start = [-0.5, 0, 0, +20, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -20, 0, 0];
-        } else if (role === "top_bar") { // Precast Girder Top Flange Hanger Bars — strictly INSIDE Precast Top Flange (BELOW Deck!)
+        } else if (role === "bulb_side") { // k1 + k1a — Bottom Bulb Side/Chamfer Bars
+          sg.bar_line.sub_domain = "bottom_bulb"; sg.array_path.sub_domain = "bottom_bulb";
+          sg.bar_line.points = [[-0.46, -0.5, 0, +10, 0, 0], [-0.46, +0.5, 0, +10, 0, 0]];
+          sg.alt_bar_line = [[+0.46, -0.5, 0, -10, 0, 0], [+0.46, +0.5, 0, -10, 0, 0]];
+          sg.dual_face_pair = true;
+          sg.array_path.start = [0, 0, 0.16, 0, 0, 0]; sg.array_path.end = [0, 0, 0.72, 0, 0, 0];
+          sg.gap.mode = "count"; sg.gap.count = Math.max(2, Math.floor(qty / 2));
+        } else if (role === "top_bar") { // b1 — Precast Girder Top Flange Top Bars
           sg.bar_line.sub_domain = "top_flange"; sg.array_path.sub_domain = "top_flange";
           const hkPt = isStr ? 0 : -Math.min(115, hk90);
           sg.bar_line.points = isStr
             ? [[0, -0.5, 1, 0, 0, -18 - tOff], [0, +0.5, 1, 0, 0, -18 - tOff]]
             : [[0, -0.5, 1, 0, 0, -18 - tOff + hkPt], [0, -0.5, 1, 0, 0, -18 - tOff], [0, +0.5, 1, 0, 0, -18 - tOff], [0, +0.5, 1, 0, 0, -18 - tOff + hkPt]];
           sg.array_path.start = [-0.5, 0, 0, +20, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -20, 0, 0];
-        } else if (role === "tie") { // Web 3-Zone Closed 135° Stirrups + Composite Deck Shear Connectors!
+        } else if (role === "tf_soffit") { // c1 — Precast Top Flange Sloped Underside Bars
+          sg.bar_line.sub_domain = "top_flange"; sg.array_path.sub_domain = "top_flange";
+          sg.bar_line.points = [[0, -0.5, 0, 0, 0, +14], [0, +0.5, 0, 0, 0, +14]];
+          sg.dual_face_pair = false; sg.mirror_dom_x = true;
+          sg.array_path.start = [-0.47, 0, 0.34, 0, 0, 0]; sg.array_path.end = [-0.20, 0, 0.05, 0, 0, 0];
+          sg.gap.mode = "count"; sg.gap.count = Math.max(2, Math.floor(qty / 2));
+        } else if (role === "tf_hairpin") { // d3/d2/d1 — Top-Flange Sloped Transverse Hairpins
+          sg.bar_line.sub_domain = "top_flange"; sg.array_path.sub_domain = "top_flange";
+          const wbTf = Math.max(90, Number(pPi.webB || 300) - 2 * cov);
+          const tfWx = Math.max(180, Number(pPi.topFlangeW || Math.max(Number(pPi.bulbW || 900), Number(pPi.webB || 300) + 340)) - 2 * cov);
+          const wNeck = +Math.min(0.36, Math.max(0.12, (0.5 * wbTf) / tfWx)).toFixed(4);
+          sg.bar_line.points = [
+            [-wNeck, 0, 0.05, 0, -3, 0],
+            [-0.48, 0, 0.38, 0, -2, 0],
+            [-0.48, 0, 0.96, 0, 0, 0],
+            [+0.48, 0, 0.96, 0, 0, 0],
+            [+0.48, 0, 0.38, 0, +2, 0],
+            [+wNeck, 0, 0.05, 0, +3, 0],
+            [-wNeck, 0, 0.05, 0, +3, 0],
+          ];
+          sg.array_path.start = [0, -0.5, 0, 0, +50, 0]; sg.array_path.end = [0, +0.5, 0, 0, -50, 0];
+          sg.gap.end_zone_ratio = ezRPi;
+        } else if (role === "shear_loop") { // e3/e2/e1 — Composite Deck Shear-Connector Loops
+          sg.bar_line.sub_domain = "top_flange_shear"; sg.array_path.sub_domain = "top_flange_shear";
+          const hkSh = +(Math.min(65, Math.max(45, hk135)) * 0.7071).toFixed(1);
+          sg.bar_line.points = [
+            [+0.32, 0, 1, -hkSh, -4, -hkSh],
+            [+0.32, 0, 1, 0, -2, 0],
+            [-0.32, 0, 1, 0, 0, 0],
+            [-0.32, 0, 0.06, 0, 0, 0],
+            [+0.32, 0, 0.06, 0, 0, 0],
+            [+0.32, 0, 1, 0, +2, 0],
+            [+0.32, 0, 1, -hkSh, +4, -hkSh],
+          ];
+          sg.array_path.start = [0, -0.5, 0, 0, +55, 0]; sg.array_path.end = [0, +0.5, 0, 0, -55, 0];
+          sg.gap.end_zone_ratio = ezRPi;
+        } else if (role === "tie") { // a3(4L Varying) -> a2(2L) -> a1(2L) Web Shear + Composite Deck Stirrups!
           sg.bar_line.sub_domain = "girder_web_composite"; sg.array_path.sub_domain = "girder_web_composite";
-          const hkWeb = Math.min(hk135, Math.max(65, 0.42 * (Number((params || {}).webB || 260) - 2 * cov)));
+          const hkWeb = Math.min(hk135, Math.max(65, 0.42 * (Number(pPi.webB || 300) - 2 * cov)));
           sg.bar_line.points = closedStirrupNormPoints("xz", hkWeb);
           sg.array_path.start = [0, -0.5, 0, 0, +50, 0]; sg.array_path.end = [0, +0.5, 0, 0, -50, 0];
-        } else if (role === "bulb_link") { // 6-Vertex Splayed Bottom-Bulb Confinement Stirrup!
-          sg.bar_line.sub_domain = "bottom_bulb"; sg.array_path.sub_domain = "bottom_bulb";
-          const wbB = Math.max(90, Number((params || {}).webB || 260) - 2 * cov);
-          const bbW = Math.max(150, Number((params || {}).bulbW || 680) - 2 * cov);
+          sg.gap.end_zone_ratio = ezRPi;
+          sg.adapt_psci_3zone = true;
+        } else if (role === "bulb_link") { // j3/j2/j1 — Splayed Bottom-Bulb Confinement Stirrup (outside solid End-Block!)
+          sg.bar_line.sub_domain = "bottom_bulb_mid"; sg.array_path.sub_domain = "bottom_bulb_mid";
+          const wbB = Math.max(90, Number(pPi.webB || 300) - 2 * cov);
+          const bbW = Math.max(150, Number(pPi.bulbW || 900) - 2 * cov);
           const wTopN = +Math.min(0.46, Math.max(0.14, (0.5 * wbB) / bbW)).toFixed(4);
           const hkB = +(Math.min(65, Math.max(50, hk135)) * 0.7071).toFixed(1);
           sg.bar_line.points = [
             [+wTopN, 0, 1, -hkB, -5, -hkB],
             [+wTopN, 0, 1, 0, -2, 0],
             [-wTopN, 0, 1, 0, 0, 0],
-            [-0.5, 0, 0.52, 0, 0, 0],
+            [-0.5, 0, 0.46, 0, 0, 0],
             [-0.5, 0, 0, 0, 0, 0],
             [+0.5, 0, 0, 0, 0, 0],
-            [+0.5, 0, 0.52, 0, 0, 0],
+            [+0.5, 0, 0.46, 0, 0, 0],
             [+wTopN, 0, 1, 0, +2, 0],
             [+wTopN, 0, 1, -hkB, +5, -hkB],
           ];
-          sg.array_path.start = [0, -0.5, 0, 0, +60, 0]; sg.array_path.end = [0, +0.5, 0, 0, -60, 0];
-        } else if (role === "skin") { // Web both-face longitudinal shrinkage/skin bars
+          sg.array_path.start = [0, -0.5, 0, 0, +50, 0]; sg.array_path.end = [0, +0.5, 0, 0, -50, 0];
+          sg.gap.end_zone_ratio = 0.22;
+        } else if (role === "eb_outer_skin") { // h1 — End-Block & Taper Cranked Outer-Face Longitudinal Bars
+          sg.bar_line.sub_domain = "end_block_taper"; sg.array_path.sub_domain = "end_block_taper";
+          const zoneLH = Math.min(0.48 * spPi, ebPi + tapPi + 600);
+          const nyEb = +Math.min(0.35, -0.5 + ebPi / Math.max(1, zoneLH)).toFixed(4);
+          const nyTap = +Math.min(0.46, -0.5 + (ebPi + tapPi) / Math.max(1, zoneLH)).toFixed(4);
+          const wbC = Math.max(90, Number(pPi.webB || 300) - 2 * cov);
+          const bbC = Math.max(150, Number(pPi.bulbW || 900) - 2 * cov);
+          const nxIn = +Math.min(0.42, Math.max(0.08, (0.46 * wbC) / bbC)).toFixed(4);
+          sg.bar_line.points = [
+            [-0.48, -0.5, 0, 0, +15, 0],
+            [-0.48, nyEb, 0, 0, 0, 0],
+            [-nxIn, nyTap, 0, 0, 0, 0],
+            [-nxIn, +0.5, 0, 0, -15, 0],
+          ];
+          sg.alt_bar_line = [
+            [+0.48, -0.5, 0, 0, +15, 0],
+            [+0.48, nyEb, 0, 0, 0, 0],
+            [+nxIn, nyTap, 0, 0, 0, 0],
+            [+nxIn, +0.5, 0, 0, -15, 0],
+          ];
+          sg.dual_face_pair = true;
+          sg.array_path.start = [0, 0, 0.14, 0, 0, 0]; sg.array_path.end = [0, 0, 0.84, 0, 0, 0];
+          sg.gap.mode = "count"; sg.gap.count = Math.max(2, Math.floor(qty / 2));
+        } else if (role === "skin") { // i1 — Web both-face longitudinal skin bars
           sg.bar_line.sub_domain = "girder_web"; sg.array_path.sub_domain = "girder_web";
           sg.bar_line.points = [[-0.5, -0.5, 0, +14, 0, 0], [-0.5, +0.5, 0, +14, 0, 0]];
           sg.alt_bar_line = [[+0.5, -0.5, 0, -14, 0, 0], [+0.5, +0.5, 0, -14, 0, 0]];
-          sg.dual_face_pair = true; sg.array_path.start = [0, 0, 0.22, 0, 0, 0]; sg.array_path.end = [0, 0, 0.72, 0, 0, 0];
+          sg.dual_face_pair = true; sg.array_path.start = [0, 0, 0.18, 0, 0, 0]; sg.array_path.end = [0, 0, 0.80, 0, 0, 0];
           sg.gap.count = Math.max(2, Math.floor(qty / 2));
-        } else if (role === "haunch") {
+        } else if (role === "bearing_mesh") { // m1 — Bearing 2-Layer Serpentine Mesh (8 dia @ 75 c/c)
+          sg.bar_line.sub_domain = "bearing_seat"; sg.array_path.sub_domain = "bearing_seat";
+          sg.bar_line.points = [
+            [-0.48, 0, 0.20, +24, 0, +18],
+            [-0.48, 0, 0.20, 0, 0, 0],
+            [+0.48, 0, 0.20, 0, 0, 0],
+            [+0.48, 0, 0.20, -24, 0, +18],
+          ];
+          sg.alt_bar_line = [
+            [-0.48, 0, 0.78, +24, 0, -14],
+            [-0.48, 0, 0.78, 0, 0, 0],
+            [+0.48, 0, 0.78, 0, 0, 0],
+            [+0.48, 0, 0.78, -24, 0, -14],
+          ];
+          sg.dual_face_pair = true;
+          sg.array_path.start = [0, -0.48, 0, 0, 0, 0]; sg.array_path.end = [0, +0.48, 0, 0, 0, 0];
+          sg.gap.mode = "gap"; sg.gap.gap_mm = Math.max(50, Math.min(150, qty));
+        } else if (role === "haunch") { // PB1 — End-Block T20 Helical Anchorage Bursting Spirals
           sg.bar_line.sub_domain = "end_block"; sg.array_path.sub_domain = "end_block";
-          sg.bar_line.points = closedStirrupNormPoints("xz", hk135);
-          sg.array_path.start = [0, -0.5, 0, 0, +40, 0]; sg.array_path.end = [0, +0.5, 0, 0, -40, 0];
+          const lowSh = shape.toLowerCase(), lowDs = sg.desc.toLowerCase();
+          if (shape.includes("77") || lowSh.includes("helic") || lowDs.includes("spiral")) {
+            sg.array_path.kind = "helix";
+            sg.bar_line.points = [[0.5, 0, 0.5, 0, 0, 0]];
+            sg.array_path.start = [0, -0.45, 0.5, 0, 0, 0]; sg.array_path.end = [0, -0.05, 0.5, 0, 0, 0];
+          } else {
+            sg.bar_line.points = closedStirrupNormPoints("xz", hk135);
+            sg.array_path.start = [0, -0.5, 0, 0, +40, 0]; sg.array_path.end = [0, +0.5, 0, 0, -40, 0];
+          }
         } else if (role === "link") { // Cast-in-situ deck longitudinal distribution 2-mat
           sg.bar_line.sub_domain = "deck_slab"; sg.array_path.sub_domain = "deck_slab";
           sg.bar_line.points = [[0, -0.5, 1, 0, 0, -18], [0, +0.5, 1, 0, 0, -18]];
@@ -1223,8 +1347,10 @@
       strands_per_cable: strandsNorm,
       dual_face_pair: Boolean(rawSg && rawSg.dual_face_pair),
       mirror_x: Boolean(rawSg && rawSg.mirror_x),
+      mirror_dom_x: Boolean(rawSg && rawSg.mirror_dom_x),
       adapt_pier_cap_soffit: Boolean(rawSg && rawSg.adapt_pier_cap_soffit),
       adapt_circular_chord: Boolean(rawSg && rawSg.adapt_circular_chord),
+      adapt_psci_3zone: Boolean(rawSg && rawSg.adapt_psci_3zone),
       grid_x_offsets: Array.isArray(rawSg && rawSg.grid_x_offsets) && rawSg.grid_x_offsets.length ? rawSg.grid_x_offsets.map(v => +Number(v).toFixed(4)) : null,
       grid_y_offsets: Array.isArray(rawSg && rawSg.grid_y_offsets) && rawSg.grid_y_offsets.length ? rawSg.grid_y_offsets.map(v => +Number(v).toFixed(4)) : null,
       bar_line: { coord_mode: isMmAbsBl ? "mm_abs" : "norm_core", sub_domain: subDom, points: normPts },
@@ -1267,6 +1393,10 @@
     if (ak === "helix" || sh.includes("77") || d.includes("spiral") || d.includes("helix")) return ["Spiral", "Helical Spiral"];
     if (d.includes("octag")) return ["Oct-Tie", "Octagonal Tie (135 deg)"];
     if (r === "bulb_link" || d.includes("splayed")) return ["Bulb-Tie", "Splayed Bottom-Bulb Confinement Tie (135 deg)"];
+    if (r === "tf_hairpin" || d.includes("hairpin")) return ["Flange-Tie", "Top-Flange Sloped Hairpin (d1..d3)"];
+    if (r === "shear_loop" || d.includes("shear-connector") || d.includes("shear connector")) return ["Shear-Loop", "Composite Deck Shear-Connector Loop (e1..e3)"];
+    if (r === "bearing_mesh" || d.includes("mesh type")) return ["Mesh-m1", "Bearing 2-Layer Serpentine Mesh (8 dia @ 75)"];
+    if (r === "eb_outer_skin") return ["Cranked", "End-Block & Taper Cranked Face Bar (h1)"];
     if (r === "diamond_tie" || d.includes("diamond")) return ["Dia-Tie", "Diamond Closed Tie (135 deg)"];
     if (r === "cb_loop" || (d.includes("barrier") && d.includes("loop"))) return ["CB-Loop", "NJ Barrier Profile Loop"];
     if (d.includes("crosstie") || d.includes("90/135") || sh.includes("31") || ["link", "chair_link", "rad_link"].includes(r)) return ["Link", "90/135 deg Cross-Link"];
@@ -1308,10 +1438,10 @@
     const r = String(role || "main").toLowerCase();
     const d = String(desc || "").toLowerCase();
     if (r === "pt_tendon") return "pt_tendon";
-    if (["tie", "diamond_tie", "stirrup", "ped_tie", "cap_tie", "hinge_hoop", "ped_cage", "cap_grid", "bulb_link", "end_burst"].includes(r)) return "stirrup";
-    if (["top_bar", "deck_cont"].includes(r) || (d.includes("top") && ["curtailed", "main"].includes(r) && !d.includes("bot"))) return "top_dash";
-    if (["curtailed", "deck_tr", "inner_ring", "cb_long", "wall_dist", "dw_dist", "sec", "dist"].includes(r)) return "sec";
-    if (["skin", "link", "haunch", "chair_link", "rad_link", "cb_loop", "curb_diag", "jack_mesh"].includes(r)) return "skin";
+    if (["tie", "diamond_tie", "stirrup", "ped_tie", "cap_tie", "hinge_hoop", "ped_cage", "cap_grid", "bulb_link", "end_burst", "tf_hairpin", "shear_loop"].includes(r)) return "stirrup";
+    if (["top_bar", "tf_soffit", "deck_cont"].includes(r) || (d.includes("top") && ["curtailed", "main"].includes(r) && !d.includes("bot"))) return "top_dash";
+    if (["curtailed", "deck_tr", "inner_ring", "cb_long", "wall_dist", "dw_dist", "sec", "dist", "bulb_side"].includes(r)) return "sec";
+    if (["skin", "eb_outer_skin", "bearing_mesh", "link", "haunch", "chair_link", "rad_link", "cb_loop", "curb_diag", "jack_mesh"].includes(r)) return "skin";
     return "main";
   }
 
@@ -1422,7 +1552,7 @@
         : dx * (Math.abs(dx) > 40 && dirX < 0 ? dirX : 1);
       x = dom.cx + nx * dom.wx + dxEff;
     }
-    let y = dom.cy + ny * dom.ly + dy;
+    let y = dom.mirror_y ? (dom.cy + (ny * dom.ly + dy) * Number(dom.dir_y || 1)) : (dom.cy + ny * dom.ly + dy);
     let z = dom.z0 + nz * dom.hz + dz;
     if (clampCore) {
       const padX = Math.abs(dx) > 120 ? 340 : 16;
@@ -1472,23 +1602,30 @@
           const nSeg = 20;
           const cablesDom = [];
           if (cid === "psci_girder") {
-            const dTot = Number(p.girderD || 1850), stP = Number(p.slabT || 240);
+            const dTot = Number(p.girderD || 3020), stP = Number(p.slabT || 220);
             const webHP = Math.max(600, dTot - stP);
-            const bulbWP = Number(p.bulbW || 680), spP = Number(p.span || 28000);
+            const bulbWP = Number(p.bulbW || 900), spP = Number(p.span || 44500);
             const yHalf = Math.max(200, 0.5 * spP - cov - 25);
-            const nCab = Math.max(2, Math.min(6, Math.round(Number(gp.count || 4))));
-            const dxB = Math.min(135, Math.max(55, 0.5 * bulbWP - cov - 65));
-            const zLoM = Math.max(cov + 65, 115), zHiM = Math.max(cov + 195, 245);
-            let midSpecs;
-            if (nCab === 2) midSpecs = [[-0.5 * dxB, zLoM], [+0.5 * dxB, zLoM]];
-            else if (nCab === 3) midSpecs = [[-dxB, zLoM], [0, zLoM], [+dxB, zLoM]];
-            else if (nCab === 4) midSpecs = [[-dxB, zLoM], [0, zLoM], [+dxB, zLoM], [0, zHiM]];
-            else if (nCab === 5) midSpecs = [[-dxB, zLoM], [0, zLoM], [+dxB, zLoM], [-0.5 * dxB, zHiM], [+0.5 * dxB, zHiM]];
-            else midSpecs = [[-dxB, zLoM], [0, zLoM], [+dxB, zLoM], [-dxB, zHiM], [0, zHiM], [+dxB, zHiM]];
-            const zELo = Math.max(cov + 210, 260);
-            const zEHi = Math.max(zELo + 220, webHP - cov - 190);
-            midSpecs.forEach(([dxM, zM], ci) => {
-              const zE = zELo + (ci / Math.max(1, nCab - 1)) * (zEHi - zELo);
+            const nCab = Math.max(2, Math.min(10, Math.round(Number(gp.count || 4))));
+            const dxB = Math.min(200, Math.max(55, 0.5 * bulbWP - cov - 65));
+            const bulbHP = Math.min(460, Math.max(280, 0.22 * webHP));
+            const zLoM = Math.max(cov + 80, 140);
+            const dzStepM = Math.min(145, Math.max(65, (0.45 * webHP - zLoM) / Math.max(4, nCab - 2)));
+            const zEBot = Math.min(bulbHP - 40, Math.max(cov + 150, 250));
+            const zEWebLo = Math.max(bulbHP + 120, 0.24 * webHP);
+            const zEWebHi = Math.max(zEWebLo + 220, webHP - cov - 190);
+            let cabSpecs;
+            if (nCab === 2) {
+              cabSpecs = [[-0.65 * dxB, zLoM, zEBot], [+0.65 * dxB, zLoM, zEBot]];
+            } else {
+              cabSpecs = [[-dxB, zLoM, zEBot], [+dxB, zLoM, zEBot]];
+              const nUp = nCab - 2;
+              for (let ui = 0; ui < nUp; ui++) {
+                const fracU = nUp > 1 ? ui / Math.max(1, nUp - 1) : 0.5;
+                cabSpecs.push([0, zLoM + (ui + 1) * dzStepM, zEWebLo + fracU * (zEWebHi - zEWebLo)]);
+              }
+            }
+            cabSpecs.forEach(([dxM, zM, zE]) => {
               const ptsC = [];
               for (let k = 0; k <= nSeg; k++) {
                 const u = -1 + (2 * k) / nSeg;
@@ -1500,7 +1637,7 @@
               }
               cablesDom.push(ptsC);
             });
-            if (dIdx === 0) arrayPathMm = [[+dom.cx.toFixed(1), +(-yHalf).toFixed(1), +zELo.toFixed(1)], [+dom.cx.toFixed(1), +(-yHalf).toFixed(1), +zEHi.toFixed(1)]];
+            if (dIdx === 0) arrayPathMm = [[+dom.cx.toFixed(1), +(-yHalf).toFixed(1), +zEBot.toFixed(1)], [+dom.cx.toFixed(1), +(-yHalf).toFixed(1), +zEWebHi.toFixed(1)]];
           } else if (cid === "psc_box_1cell") {
             const dTot = Number(p.boxD || 2100), ttP = Number(p.topT || 260), btP = Number(p.botT || 260), spP = Number(p.span || 35000);
             const yHalf = Math.max(200, 0.5 * spP - cov - 25);
@@ -1557,6 +1694,34 @@
         }
 
         if (kind === "helix") {
+          if (cid === "psci_girder") {
+            const dirYh = Number(dom.dir_y || 1);
+            const yAnc = dom.cy + (-0.45 * dom.ly) * dirYh;
+            const coilLen = Math.min(540, 0.72 * dom.ly);
+            const yIn = yAnc + coilLen * dirYh;
+            const rH = Math.min(140, 0.40 * dom.wx, 0.14 * dom.hz);
+            const pitch = Math.max(45, Number(gMode === "zoned_gap" ? gp.end_gap_mm : gp.gap_mm));
+            const turns = Math.max(4, coilLen / pitch);
+            const nSteps = Math.max(36, Math.round(turns * 12));
+            [0.20, 0.50, 0.80].forEach(zf => {
+              const zC = clamp(dom.z0 + zf * dom.hz, dom.z0 + rH + 12, dom.z0 + dom.hz - rH - 12);
+              const ptsSp = [];
+              for (let ks = 0; ks <= nSteps; ks++) {
+                const frS = ks / nSteps;
+                const angS = 2 * PI * turns * frS;
+                const yCur = yAnc + (yIn - yAnc) * frS;
+                ptsSp.push([+(dom.cx + rH * Math.cos(angS)).toFixed(1), +yCur.toFixed(1), +(zC + rH * Math.sin(angS)).toFixed(1)]);
+              }
+              polylinesAll.push(ptsSp);
+              if (dIdx === 0 && !masterBarMm.length) {
+                masterBarMm = ptsSp.slice(0, 20);
+                arrayPathMm = [[+dom.cx.toFixed(1), +yAnc.toFixed(1), +zC.toFixed(1)], [+dom.cx.toFixed(1), +yIn.toFixed(1), +zC.toFixed(1)]];
+              }
+            });
+            sampleCutMm = Math.max(sampleCutMm, (turns + 1.5) * 2 * PI * rH + 20 * dia);
+            trueBarCount += 3;
+            return;
+          }
           const sPt = evalNorm6InDom(ap.start, dom, false), ePt = evalNorm6InDom(ap.end, dom, false);
           const z0H = Math.min(sPt[2], ePt[2]), z1H = Math.max(sPt[2], ePt[2]);
           const rH = Math.max(80, dom.r_core - Number(ap.radius_offset_mm || 0));
@@ -1945,8 +2110,7 @@
         const legMult = (sg.role === "tie" && multiLegComps.includes(cid)) ? Math.max(1, Math.floor((sg.legs || 2) / 2)) : 1;
         const gridXs = sg.grid_x_offsets, gridYs = sg.grid_y_offsets;
         const gridMult = (gridXs ? gridXs.length : 1) * (gridYs ? gridYs.length : 1);
-        const mirrorMult = sg.mirror_x ? 2 : 1;
-        trueBarCount += tList.length * legMult * (dualPair ? 2 : 1) * gridMult * mirrorMult;
+        const mirrorMult = (sg.mirror_x || sg.mirror_dom_x) ? 2 : 1;
 
         const baseBar = bl.coord_mode === "mm_abs" ? bl.points.map(pt => pt.slice(0, 3).map(Number)) : bl.points.map(pt => evalNorm6InDom(pt, dom));
         const altBar = sg.alt_bar_line
@@ -1958,7 +2122,28 @@
           const hkEst = Math.max(0, avgLinLen - 2 * rCh);
           avgLinLen = 0.84 * (2 * rCh) + hkEst;
         }
-        sampleCutMm = Math.max(sampleCutMm, avgLinLen);
+        if (cid === "psci_girder" && sg.adapt_psci_3zone && dom.bulb_wx) {
+          const sp3z = Number(dom.sp_len || 44500), eb3z = Number(dom.eb_len || 2300), tap3z = Number(dom.tap_len || 2000), bWx3z = Number(dom.bulb_wx || dom.wx);
+          let nLoops3z = 0, totLen3z = 0;
+          tList.forEach(tv3z => {
+            const py3z = sPt[1] + tv3z * vy;
+            const dEnd3z = 0.5 * sp3z - Math.abs(py3z);
+            const w3z = dEnd3z <= eb3z ? bWx3z : (dEnd3z < eb3z + tap3z ? (bWx3z + ((dEnd3z - eb3z) / Math.max(1, tap3z)) * (dom.wx - bWx3z)) : dom.wx);
+            const extraW = Math.max(0, w3z - dom.wx);
+            if (legMult >= 2 && extraW > 70) {
+              nLoops3z += 2;
+              totLen3z += (avgLinLen + 2 * extraW) + avgLinLen;
+            } else {
+              nLoops3z += 1;
+              totLen3z += avgLinLen + 2 * extraW;
+            }
+          });
+          trueBarCount += nLoops3z * (dualPair ? 2 : 1) * gridMult * mirrorMult;
+          sampleCutMm = Math.max(sampleCutMm, totLen3z / Math.max(1, nLoops3z));
+        } else {
+          trueBarCount += tList.length * legMult * (dualPair ? 2 : 1) * gridMult * mirrorMult;
+          sampleCutMm = Math.max(sampleCutMm, avgLinLen);
+        }
 
         const midBox = arr => [
           0.5 * (Math.min(...arr.map(b => b[0])) + Math.max(...arr.map(b => b[0]))),
@@ -2048,9 +2233,27 @@
                 return [+xx.toFixed(1), +yy.toFixed(1), +zz.toFixed(1)];
               });
               if (sg.adapt_circular_chord) sprayedBar = applyCircularChord(sprayedBar, px, py);
-              polylinesAll.push(sprayedBar);
+              if (cid === "psci_girder" && sg.adapt_psci_3zone && dom.bulb_wx) {
+                const sp3z = Number(dom.sp_len || 44500), eb3z = Number(dom.eb_len || 2300), tap3z = Number(dom.tap_len || 2000), bWx3z = Number(dom.bulb_wx || dom.wx);
+                const dEnd3z = 0.5 * sp3z - Math.abs(py);
+                const w3z = dEnd3z <= eb3z ? bWx3z : (dEnd3z < eb3z + tap3z ? (bWx3z + ((dEnd3z - eb3z) / Math.max(1, tap3z)) * (dom.wx - bWx3z)) : dom.wx);
+                const extraW = Math.max(0, w3z - dom.wx);
+                const innerWebLoop = sprayedBar;
+                if (extraW > 1) {
+                  const halfEx = 0.5 * extraW;
+                  sprayedBar = sprayedBar.map(([mx, my, mz]) => [+(mx < dom.cx ? mx - halfEx : mx + halfEx).toFixed(1), my, mz]);
+                }
+                polylinesAll.push(sprayedBar);
+                if (legMult >= 2 && extraW > 70) {
+                  polylinesAll.push(innerWebLoop.map(([ix, iy, iz]) => [ix, +(iy + 5).toFixed(1), iz]));
+                }
+              } else {
+                polylinesAll.push(sprayedBar);
+              }
               if (sg.mirror_x) {
                 polylinesAll.push(sprayedBar.map(([mx, my, mz]) => [+(-mx).toFixed(1), my, mz]));
+              } else if (sg.mirror_dom_x) {
+                polylinesAll.push(sprayedBar.map(([mx, my, mz]) => [+(2 * dom.cx - mx).toFixed(1), my, mz]));
               }
               if (dIdx === 0 && tiIdx === 0 && !masterBarMm.length) masterBarMm = sprayedBar;
 
@@ -2063,7 +2266,7 @@
                 polylinesAll.push(altSprayed);
               }
 
-              if (legMult >= 2 && sg.role === "tie" && multiLegComps.includes(cid)) {
+              if (legMult >= 2 && sg.role === "tie" && !sg.adapt_psci_3zone && multiLegComps.includes(cid)) {
                 for (let li = 1; li < legMult; li++) {
                   const scIn = +((legMult - li) / legMult).toFixed(4);
                   polylinesAll.push(sprayedBar.map(([bx, by, bz]) => (
@@ -2148,10 +2351,20 @@
       return +(((Number(p.deckW || 8500) * Number(p.slabT || 225) + nG * Number(p.webB || 400) * webH + 2 * 0.72 * 450 * 950) * Number(p.span || 18000)) / 1e9).toFixed(2);
     }
     if (cid === "psci_girder") {
-      const nG = Math.max(2, Math.round(Number(p.nGirders || 4)));
-      const W = Number(p.deckW || 8500), D = Number(p.girderD || 1850), wb = Number(p.webB || 260), bulb = Number(p.bulbW || 680), st = Number(p.slabT || 240);
-      const wh = Math.max(500, D - st);
-      return +(((W * st + nG * (wb * wh + (bulb - wb) * 320 + (750 - wb) * 180) + 2 * 0.72 * 450 * 950) * Number(p.span || 28000)) / 1e9).toFixed(2);
+      const nG = Math.max(2, Math.round(Number(p.nGirders || 3)));
+      const D = Number(p.girderD || 3020), wb = Number(p.webB || 300), bulb = Number(p.bulbW || 900), st = Number(p.slabT || 220);
+      const tfW = Number(p.topFlangeW || Math.max(bulb, wb + 340));
+      const sp = Number(p.span || 44500);
+      const ebLen = Math.min(Math.max(1200, Number(p.endBlockL || Math.min(2300, 0.08 * sp))), 0.22 * sp);
+      const tapLen = Math.min(Math.max(1000, Number(p.taperL || Math.min(2000, 0.07 * sp))), 0.20 * sp);
+      const wh = Math.max(600, D - st);
+      const tfH = Math.min(260, Math.max(160, 0.14 * wh));
+      const bulbH = Math.min(460, Math.max(280, 0.22 * wh));
+      const aMid = wb * wh + Math.max(0, bulb - wb) * (0.76 * bulbH) + Math.max(0, tfW - wb) * (0.78 * tfH);
+      const aEb = bulb * (wh - tfH) + tfW * tfH;
+      const midLen = Math.max(0, sp - 2 * (ebLen + tapLen));
+      const vOne = 2 * ebLen * aEb + 2 * tapLen * 0.5 * (aEb + aMid) + midLen * aMid;
+      return +((nG * vOne) / 1e9).toFixed(2);
     }
     if (cid === "psc_box_1cell") {
       const W = Number(p.deckW || 10500), bw = Number(p.botW || 5200), D = Number(p.boxD || 2100), tt = Number(p.topT || 260), bt = Number(p.botT || 260), wt = Number(p.webT || 420);

@@ -166,29 +166,34 @@
       ],
     },
     psci_girder: {
-      id: "psci_girder", name: "Precast PSC I-Girder / Bulb-T + Deck Slab", short: "PSC I-Girder", bridgeKey: "rcc_girder",
-      defaultCover: 45,
+      id: "psci_girder", name: "Precast 3-Zone PSC L-Girder / I-Beam", short: "PSC I-Girder", bridgeKey: "rcc_girder",
+      defaultCover: 40,
       params: [
-        { key: "deckW", label: "Deck Width W (mm)", min: 6500, max: 16000, step: 250, val: 8500 },
-        { key: "girderD", label: "Total Depth D (mm)", min: 1300, max: 2800, step: 50, val: 1850 },
-        { key: "webB", label: "Web Width bw (mm)", min: 220, max: 450, step: 20, val: 260 },
-        { key: "bulbW", label: "Bottom Bulb Width (mm)", min: 480, max: 950, step: 20, val: 680 },
-        { key: "slabT", label: "Deck Slab ts (mm)", min: 200, max: 350, step: 10, val: 240 },
-        { key: "span", label: "Span Length L (mm)", min: 18000, max: 42000, step: 500, val: 28000 },
-        { key: "nGirders", label: "No. of I-Girders", min: 2, max: 6, step: 1, val: 4 },
+        { key: "deckW", label: "Bridge Deck Width W (mm)", min: 6500, max: 16000, step: 200, val: 8400 },
+        { key: "girderD", label: "Composite Depth D (mm)", min: 1300, max: 3500, step: 20, val: 3020 },
+        { key: "webB", label: "Mid-Web Width bw (mm)", min: 220, max: 500, step: 10, val: 300 },
+        { key: "bulbW", label: "Bottom Bulb / End-Block Width (mm)", min: 500, max: 1200, step: 20, val: 900 },
+        { key: "topFlangeW", label: "Top Flange Width btf (mm)", min: 650, max: 1400, step: 25, val: 1000 },
+        { key: "slabT", label: "Deck Slab ts (mm)", min: 180, max: 360, step: 10, val: 220 },
+        { key: "span", label: "Girder Length L (mm)", min: 16000, max: 55000, step: 500, val: 44500 },
+        { key: "endBlockL", label: "Solid End-Block L_eb (mm)", min: 1200, max: 3200, step: 100, val: 2300 },
+        { key: "taperL", label: "Web Taper Zone L_tap (mm)", min: 1000, max: 3000, step: 100, val: 2000 },
+        { key: "nGirders", label: "No. of L-Girders", min: 2, max: 6, step: 1, val: 3 },
       ],
       defaultLayers: () => [
-        { id: "L0", mark: "PT1", role: "pt_tendon", desc: "Prestressed Parabolic PT Cables (4×12T15.2 LRPC)", shape: "PT (Parabolic)", dia: 16, altDia: 0, mode: "count", qty: 4, strandsPerCable: 12, visible: true, color: "#d946ef" },
-        { id: "L1", mark: "P1", role: "main", desc: "Bottom Bulb Untensioned Nominal/Handling U-Bars", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "count", qty: 6, visible: true, color: "#ef4444" },
-        { id: "L2", mark: "P2", role: "top_bar", desc: "Precast Girder Top Flange Hanger Bars (Below Deck)", shape: "00 (Straight)", dia: 16, altDia: 0, mode: "count", qty: 4, visible: true, color: "#06b6d4" },
-        { id: "L3", mark: "PS1", role: "tie", desc: "Web 3-Zone 135° Stirrups + Deck Shear Connectors", shape: "51 (135° Tie)", dia: 12, altDia: 0, mode: "spacing", qty: 100, endPitchMm: 100, midPitchMm: 175, legs: 2, visible: true, color: "#3b82f6" },
-        { id: "L3b", mark: "PB2", role: "bulb_link", desc: "Bottom Bulb Splayed Confinement Links (135°)", shape: "51 (135° Tie)", dia: 10, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#f97316" },
-        { id: "L4", mark: "P3", role: "skin", desc: "Web Both-Face Longitudinal Shrinkage Bars", shape: "00 (Straight)", dia: 12, altDia: 0, mode: "count", qty: 6, visible: true, color: "#f59e0b" },
-        { id: "L5", mark: "PB1", role: "haunch", desc: "End-Block Anchorage Bursting Cage (IRC:112)", shape: "51 (135° Tie)", dia: 12, altDia: 0, mode: "spacing", qty: 90, visible: true, color: "#10b981" },
-        { id: "L6", mark: "PD1", role: "deck_tr", desc: "Cast-in-Situ Deck Transverse 2-Mat U-Bars", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "spacing", qty: 140, visible: true, color: "#a855f7" },
-        { id: "L7", mark: "PD2", role: "link", desc: "Cast-in-Situ Deck Longitudinal Dist. 2-Mat", shape: "00 (Straight)", dia: 12, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#14b8a6" },
-        { id: "L8", mark: "CB1", role: "cb_loop", desc: "M40 New Jersey Crash Barrier Profiled Loops (IRC:5)", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#ec4899" },
-        { id: "L9", mark: "CB2", role: "cb_long", desc: "M40 Crash Barrier Longitudinal Bars (6/Side)", shape: "00 (Straight)", dia: 12, altDia: 0, mode: "count", qty: 6, visible: true, color: "#0ea5e9" },
+        { id: "L0", mark: "PT1", role: "pt_tendon", desc: "Splayed Parabolic PT Cables (6×19T15.2 LRPC, ±200mm Bulb Splay)", shape: "PT (Parabolic)", dia: 16, altDia: 0, mode: "count", qty: 6, strandsPerCable: 19, visible: true, color: "#d946ef" },
+        { id: "L1", mark: "a1", role: "tie", desc: "Web 3-Zone Stirrups: 4L Varying (a3 @100) → 2L (a2 @100 / a1 @150)", shape: "51 (135° Tie)", dia: 12, altDia: 0, mode: "spacing", qty: 100, endPitchMm: 100, midPitchMm: 150, legs: 4, visible: true, color: "#ec4899" },
+        { id: "L2", mark: "d1", role: "tf_hairpin", desc: "Top-Flange Transverse Hairpins (d3 @100 / d2 @150 / d1 @200)", shape: "21 (U-Bar)", dia: 10, altDia: 0, mode: "spacing", qty: 100, endPitchMm: 100, midPitchMm: 200, visible: true, color: "#8b5cf6" },
+        { id: "L3", mark: "e1", role: "shear_loop", desc: "Composite Deck Shear-Connector Loops (e3 @100 / e2 @150 / e1 @200)", shape: "51 (135° Tie)", dia: 12, altDia: 0, mode: "spacing", qty: 100, endPitchMm: 100, midPitchMm: 200, legs: 2, visible: true, color: "#3b82f6" },
+        { id: "L4", mark: "b1", role: "top_bar", desc: "Top Flange Top Longitudinal Bars (10 Nos)", shape: "00 (Straight)", dia: 12, altDia: 0, mode: "count", qty: 10, visible: true, color: "#06b6d4" },
+        { id: "L5", mark: "c1", role: "tf_soffit", desc: "Top Flange Sloped Underside Bars (2×5 Nos)", shape: "00 (Straight)", dia: 10, altDia: 0, mode: "count", qty: 10, visible: true, color: "#0ea5e9" },
+        { id: "L6", mark: "g1", role: "main", desc: "Bottom Bulb Soffit Main Longitudinal Bars (6 Nos)", shape: "00 (Straight)", dia: 16, altDia: 0, mode: "count", qty: 6, visible: true, color: "#ef4444" },
+        { id: "L7", mark: "k1", role: "bulb_side", desc: "Bottom Bulb Side & End-Block Splice Bars (k1+k1a, 2×6 Nos, 600 Lap)", shape: "00 (Straight)", dia: 10, altDia: 0, mode: "count", qty: 12, visible: true, color: "#e11d48" },
+        { id: "L8", mark: "j1", role: "bulb_link", desc: "Bottom Bulb Splayed Confinement Links (j3 @100 / j2 @150 / j1 @200)", shape: "51 (135° Tie)", dia: 10, altDia: 0, mode: "spacing", qty: 100, endPitchMm: 100, midPitchMm: 200, visible: true, color: "#f97316" },
+        { id: "L9", mark: "h1", role: "eb_outer_skin", desc: "End-Block & Taper Cranked Outer-Face Bars (2×12 Nos + 600 Ld)", shape: "41 (45° Crank)", dia: 12, altDia: 0, mode: "count", qty: 24, visible: true, color: "#dc2626" },
+        { id: "L10", mark: "i1", role: "skin", desc: "Web Both-Face Continuous Longitudinal Skin Bars (2×12 Nos)", shape: "00 (Straight)", dia: 10, altDia: 0, mode: "count", qty: 24, visible: true, color: "#f59e0b" },
+        { id: "L11", mark: "m1", role: "bearing_mesh", desc: "Bearing 2-Layer Serpentine Mesh Type 'm1' (8Ø @ 75 c/c, 675×675)", shape: "21 (U-Bar)", dia: 8, altDia: 0, mode: "spacing", qty: 75, visible: true, color: "#eab308" },
+        { id: "L12", mark: "PB1", role: "haunch", desc: "End-Block T20 Helical Anchorage Bursting Spirals (IRC:SP:105)", shape: "77 (Helical)", dia: 20, altDia: 0, mode: "spacing", qty: 60, visible: true, color: "#10b981" },
       ],
     },
     psc_box_1cell: {
@@ -355,17 +360,19 @@
       { role: "dw_dist", label: "Dirt-Wall Both-Face Horizontal Distribution", mode: "spacing", shape: "00 (Straight)", color: "#84cc16" },
     ],
     psci_girder: [
-      { role: "pt_tendon", label: "Prestressed Parabolic PT Cables (12T15.2 / 19T15.2 LRPC)", mode: "count", shape: "PT (Parabolic)", color: "#d946ef" },
-      { role: "main", label: "Bottom Bulb Untensioned Nominal/Handling U-Bars", mode: "count", shape: "21 (U-Bar)", color: "#ef4444" },
-      { role: "top_bar", label: "Precast Girder Top Flange Hanger Bars (Below Deck)", mode: "count", shape: "00 (Straight)", color: "#06b6d4" },
-      { role: "tie", label: "Web 3-Zone 135° Stirrups + Deck Shear Connectors", mode: "spacing", shape: "51 (135° Tie)", color: "#3b82f6" },
-      { role: "bulb_link", label: "Bottom Bulb Splayed Confinement Links (135°)", mode: "spacing", shape: "51 (135° Tie)", color: "#f97316" },
-      { role: "skin", label: "Web Both-Face Longitudinal Shrinkage Bars", mode: "count", shape: "00 (Straight)", color: "#f59e0b" },
-      { role: "haunch", label: "End-Block Anchorage Bursting Cage (IRC:112)", mode: "spacing", shape: "51 (135° Tie)", color: "#10b981" },
-      { role: "deck_tr", label: "Cast-in-Situ Deck Transverse 2-Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#a855f7" },
-      { role: "link", label: "Cast-in-Situ Deck Longitudinal Dist. 2-Mat", mode: "spacing", shape: "00 (Straight)", color: "#14b8a6" },
-      { role: "cb_loop", label: "M40 New Jersey Crash Barrier Profiled Loops (IRC:5)", mode: "spacing", shape: "21 (U-Bar)", color: "#ec4899" },
-      { role: "cb_long", label: "M40 Crash Barrier Longitudinal Bars (6/Side)", mode: "count", shape: "00 (Straight)", color: "#0ea5e9" },
+      { role: "pt_tendon", label: "Splayed Parabolic PT Cables (12T15.2 / 19T15.2 LRPC)", mode: "count", shape: "PT (Parabolic)", color: "#d946ef" },
+      { role: "tie", label: "Web 3-Zone Varying Stirrups a3(4L)→a2→a1(2L)", mode: "spacing", shape: "51 (135° Tie)", color: "#ec4899" },
+      { role: "tf_hairpin", label: "Top-Flange Transverse Hairpins (d1/d2/d3)", mode: "spacing", shape: "21 (U-Bar)", color: "#8b5cf6" },
+      { role: "shear_loop", label: "Composite Deck Shear-Connector Loops (e1/e2/e3)", mode: "spacing", shape: "51 (135° Tie)", color: "#3b82f6" },
+      { role: "top_bar", label: "Top Flange Top Longitudinal Bars (b1)", mode: "count", shape: "00 (Straight)", color: "#06b6d4" },
+      { role: "tf_soffit", label: "Top Flange Sloped Underside Bars (c1)", mode: "count", shape: "00 (Straight)", color: "#0ea5e9" },
+      { role: "main", label: "Bottom Bulb Soffit Main Bars (g1)", mode: "count", shape: "00 (Straight)", color: "#ef4444" },
+      { role: "bulb_side", label: "Bottom Bulb Side & Splice Bars (k1 + k1a Lap)", mode: "count", shape: "00 (Straight)", color: "#e11d48" },
+      { role: "bulb_link", label: "Bottom Bulb Splayed Confinement Links (j1/j2/j3)", mode: "spacing", shape: "51 (135° Tie)", color: "#f97316" },
+      { role: "eb_outer_skin", label: "End-Block & Taper Cranked Outer Bars (h1)", mode: "count", shape: "41 (45° Crank)", color: "#dc2626" },
+      { role: "skin", label: "Web Both-Face Longitudinal Skin Bars (i1)", mode: "count", shape: "00 (Straight)", color: "#f59e0b" },
+      { role: "bearing_mesh", label: "Bearing 2-Layer Serpentine Mesh Type 'm1' (8Ø @ 75)", mode: "spacing", shape: "21 (U-Bar)", color: "#eab308" },
+      { role: "haunch", label: "End-Block Helical Bursting Spirals (PB1)", mode: "spacing", shape: "77 (Helical)", color: "#10b981" },
     ],
     psc_box_1cell: [
       { role: "pt_tendon", label: "Twin-Web Parabolic PT Cables (19T15.2 LRPC)", mode: "count", shape: "PT (Parabolic)", color: "#d946ef" },
@@ -853,11 +860,18 @@
         state.params.abH = clamp(Math.round((ab.H || 5.0) * 1000), 2800, 9500);
         state.params.abT = clamp(Math.round((ab.ts || 1.0) * 1000), 600, 1600);
       } else if (cid === "psci_girder") {
+        const gLenMm = Math.max(16000, L_mm - 500);
+        const isLongPsc = L_mm >= 35000;
         state.params.deckW = clamp(W_mm, 6500, 16000);
-        state.params.span = clamp(L_mm, 18000, 42000);
-        state.params.girderD = clamp(Math.round(((S && (S.Dsup || S.D)) || pObj.Dman || 1.85) * 1000), 1300, 2800);
-        state.params.slabT = clamp(Math.round(((pObj.midasDsOv || (S && S.ds) || 0.24)) * 1000), 200, 350);
-        state.params.nGirders = clamp(Math.round(pObj.midasNgOv || (S && S.nG) || 4), 2, 6);
+        state.params.span = clamp(gLenMm, 16000, 55000);
+        state.params.girderD = clamp(Math.round(((S && (S.Dsup || S.D)) || pObj.Dman || (isLongPsc ? 3.02 : 1.95)) * 1000), 1300, 3500);
+        state.params.webB = clamp(Math.round(((S && S.bw) || (isLongPsc ? 0.30 : 0.28)) * 1000), 220, 500);
+        state.params.bulbW = clamp(isLongPsc ? 900 : 750, 500, 1200);
+        state.params.topFlangeW = clamp(isLongPsc ? 1000 : 850, 650, 1400);
+        state.params.slabT = clamp(Math.round(((pObj.midasDsOv || (S && S.ds) || 0.22)) * 1000), 180, 360);
+        state.params.endBlockL = clamp(isLongPsc ? 2300 : 1800, 1200, 3200);
+        state.params.taperL = clamp(isLongPsc ? 2000 : 1500, 1000, 3000);
+        state.params.nGirders = clamp(Math.round(pObj.midasNgOv || (S && S.nG) || (W_mm <= 9200 ? 3 : 4)), 2, 6);
       } else if (cid === "psc_box_1cell") {
         state.params.deckW = clamp(W_mm, 7500, 16500);
         state.params.span = clamp(L_mm, 22000, 65000);
@@ -1014,13 +1028,10 @@
       concVol = ((p.deckW * p.slabT + nG * p.webB * webH) * p.span) / 1e9;
       spanOrH = p.span; widthMm = p.deckW; depthMm = p.girderD;
     } else if (cid === "psci_girder") {
-      const nG = p.nGirders || 4;
-      const deckW = p.deckW || 8500, slabT = p.slabT || 240, girderD = p.girderD || 1850;
-      const webB = p.webB || 260, bulbW = p.bulbW || p.botBulbW || 680;
-      const webH = Math.max(500, girderD - slabT);
-      const areaAll = deckW * slabT + nG * (webB * webH + 0.5 * (bulbW - webB) * 320);
-      concVol = (areaAll * (p.span || 28000)) / 1e9;
-      spanOrH = p.span || 28000; widthMm = deckW; depthMm = girderD;
+      concVol = (window.DL_REBAR_SPRAY && typeof window.DL_REBAR_SPRAY.concreteVolumeM3 === "function")
+        ? window.DL_REBAR_SPRAY.concreteVolumeM3("psci_girder", p)
+        : 185.0;
+      spanOrH = p.span || 44500; widthMm = p.deckW || 8400; depthMm = p.girderD || 3020;
     } else if (cid === "psc_box_1cell") {
       const deckW = p.deckW || 10500, botW = p.botW || 5200, boxD = p.boxD || 2100;
       const tTop = p.topT || p.topSlabT || 260, tBot = p.botT || p.botSlabT || 260, tWeb = p.webT || 420;
@@ -1235,7 +1246,7 @@
 
     const compiledSpray = getActiveCompiledSprayGroups();
     const ratioKgM3 = concVol > 0 ? totalSteelKg / concVol : 0;
-    const minCoverReq = (cid === "box_2cell" || cid === "pile_cap" || cid === "open_footing" || cid === "well_caisson" || cid === "abutment") ? 75 : (cid === "tbeam_3g" || cid === "solid_slab" || cid === "psci_girder" || cid === "psc_box_1cell" || cid === "cross_girder" ? 45 : 50);
+    const minCoverReq = (cid === "box_2cell" || cid === "pile_cap" || cid === "open_footing" || cid === "well_caisson" || cid === "abutment") ? 75 : (cid === "psci_girder" ? 40 : (cid === "tbeam_3g" || cid === "solid_slab" || cid === "psc_box_1cell" || cid === "cross_girder" ? 45 : 50));
     const ircOk = cov >= minCoverReq && ratioKgM3 >= 35 && ratioKgM3 <= 365;
     return { concVol, totalSteelKg, hysdSteelKg, ptStrandKg, ratioKgM3, minCoverReq, ircOk, bbsRows, compiledSpray };
   }
@@ -1697,41 +1708,61 @@
       threeCtx.target.set(0, (H + capH) * 0.5, 0);
       idealRadius = Math.max(10.5, L * 1.15);
     } else if (cid === "psci_girder") {
-      // Authentic Precast PSC Bulb-I Girder (Top Flange + 45° Haunches + 45° Tapered Bottom Bulb + Solid End-Blocks + Deck Slab + Crash Barriers — 02 PSC GAD2.dxf)
-      const W = (p.deckW || 8500) / 1000, D = (p.girderD || 1850) / 1000, wb = (p.webB || 260) / 1000, bulbW = (p.bulbW || 680) / 1000, st = (p.slabT || 240) / 1000;
-      const L_full = (p.span || 28000) / 1000, L = Math.min(L_full, 12.0), nG = Math.max(2, p.nGirders || 4), webH = Math.max(0.6, D - st);
+      // Authentic 3-Zone Precast PSC L-Girder (Zone 1: Solid End-Blocks -> Zone 2: Stepped Web Taper -> Zone 3: Bulb-I Mid-Span + Ghost Deck Interface)
+      const W = (p.deckW || 8400) / 1000, D = (p.girderD || 3020) / 1000, wb = (p.webB || 300) / 1000, bulbW = (p.bulbW || 900) / 1000;
+      const topFw = (p.topFlangeW || Math.max(p.bulbW || 900, (p.webB || 300) + 340)) / 1000;
+      const st = (p.slabT || 220) / 1000;
+      const L_full = (p.span || 44500) / 1000, L = Math.min(L_full, 15.0), nG = Math.max(2, p.nGirders || 3), webH = Math.max(0.6, D - st);
       spanVisScale = L / L_full;
-      const topFw = Math.max(bulbW * 0.92, wb + 0.32);
-      const zBot = Math.min(0.26, 0.16 * webH), zBotH = zBot + 0.16;
-      const zTopF = webH - 0.14, zTopH = zTopF - 0.12;
-      addConcBox(rg, W, st, L, 0, webH + st / 2, 0, concMat);
-      addCrashBarriers3D(W, D, L);
+      const bulbH = Math.min(0.46, Math.max(0.28, 0.22 * webH));
+      const tfH = Math.min(0.26, Math.max(0.16, 0.14 * webH));
+      const zBot = 0.46 * bulbH, zBotH = bulbH;
+      const zTopF = webH - 0.62 * tfH, zTopH = webH - tfH;
       const spG = (W - 1.6) / Math.max(1, nG - 1);
-      const ebLen = Math.min(1.5, 0.12 * L_full) * spanVisScale;
-      const midLen = Math.max(0.5, L - 2 * ebLen);
+      const ebLen = Math.min((p.endBlockL || 2300) / 1000, 0.22 * L_full) * spanVisScale;
+      const tapLen = Math.min((p.taperL || 2000) / 1000, 0.20 * L_full) * spanVisScale;
+      const midLen = Math.max(0.6, L - 2 * (ebLen + tapLen));
       for (let gi = 0; gi < nG; gi++) {
         const gx = -0.5 * (nG - 1) * spG + gi * spG;
-        // 12-vertex Precast Bulb-I Mid-Span Profile
-        const iShape = new THREE.Shape();
-        iShape.moveTo(gx - 0.5 * topFw, webH);
-        iShape.lineTo(gx + 0.5 * topFw, webH);
-        iShape.lineTo(gx + 0.5 * topFw, zTopF);
-        iShape.lineTo(gx + 0.5 * wb, zTopH);
-        iShape.lineTo(gx + 0.5 * wb, zBotH);
-        iShape.lineTo(gx + 0.5 * bulbW, zBot);
-        iShape.lineTo(gx + 0.5 * bulbW, 0);
-        iShape.lineTo(gx - 0.5 * bulbW, 0);
-        iShape.lineTo(gx - 0.5 * bulbW, zBot);
-        iShape.lineTo(gx - 0.5 * wb, zBotH);
-        iShape.lineTo(gx - 0.5 * wb, zTopH);
-        iShape.lineTo(gx - 0.5 * topFw, zTopF);
-        iShape.closePath();
-        const midGeo = new THREE.ExtrudeGeometry(iShape, { depth: midLen, bevelEnabled: false });
+        const makeLProfile = wWebHere => {
+          const sh = new THREE.Shape();
+          sh.moveTo(gx - 0.5 * topFw, webH);
+          sh.lineTo(gx + 0.5 * topFw, webH);
+          sh.lineTo(gx + 0.5 * topFw, zTopF);
+          sh.lineTo(gx + 0.5 * wWebHere, zTopH);
+          sh.lineTo(gx + 0.5 * wWebHere, zBotH);
+          sh.lineTo(gx + 0.5 * bulbW, zBot);
+          sh.lineTo(gx + 0.5 * bulbW, 0);
+          sh.lineTo(gx - 0.5 * bulbW, 0);
+          sh.lineTo(gx - 0.5 * bulbW, zBot);
+          sh.lineTo(gx - 0.5 * wWebHere, zBotH);
+          sh.lineTo(gx - 0.5 * wWebHere, zTopH);
+          sh.lineTo(gx - 0.5 * topFw, zTopF);
+          sh.closePath();
+          return sh;
+        };
+        // Zone 3: Mid-Span Bulb-I Section
+        const midGeo = new THREE.ExtrudeGeometry(makeLProfile(wb), { depth: midLen, bevelEnabled: false });
         midGeo.translate(0, 0, -midLen / 2);
         addConcMesh(midGeo, 0, 0, 0, true);
-        // Solid End Blocks enclosing PB1 anchorage-zone bursting stirrups at both ends (IRC:112 Cl. 13.5)
-        addConcBox(rg, bulbW, webH, ebLen, gx, webH / 2, -0.5 * L + 0.5 * ebLen, concMat);
-        addConcBox(rg, bulbW, webH, ebLen, gx, webH / 2,  0.5 * L - 0.5 * ebLen, concMat);
+        // Zone 2: Tapered Web Transition (3 stepped segments each side for crisp 3D taper!)
+        for (let ts = 0; ts < 3; ts++) {
+          const segD = tapLen / 3;
+          const wTapHere = bulbW + ((ts + 0.5) / 3) * (wb - bulbW);
+          const tapGeoL = new THREE.ExtrudeGeometry(makeLProfile(wTapHere), { depth: segD, bevelEnabled: false });
+          tapGeoL.translate(0, 0, -0.5 * L + ebLen + ts * segD);
+          addConcMesh(tapGeoL, 0, 0, 0, true);
+          const tapGeoR = new THREE.ExtrudeGeometry(makeLProfile(wTapHere), { depth: segD, bevelEnabled: false });
+          tapGeoR.translate(0, 0, 0.5 * L - ebLen - (ts + 1) * segD);
+          addConcMesh(tapGeoR, 0, 0, 0, true);
+        }
+        // Zone 1: Solid End-Blocks with Top Flange
+        const ebGeoL = new THREE.ExtrudeGeometry(makeLProfile(bulbW), { depth: ebLen, bevelEnabled: false });
+        ebGeoL.translate(0, 0, -0.5 * L);
+        addConcMesh(ebGeoL, 0, 0, 0, true);
+        const ebGeoR = new THREE.ExtrudeGeometry(makeLProfile(bulbW), { depth: ebLen, bevelEnabled: false });
+        ebGeoR.translate(0, 0, 0.5 * L - ebLen);
+        addConcMesh(ebGeoR, 0, 0, 0, true);
       }
       threeCtx.target.set(0, D / 2 + 0.2, 0); idealRadius = Math.max(11.5, W * 1.3);
     } else if (cid === "psc_box_1cell") {
@@ -2113,11 +2144,119 @@
   }
 
   // =========================================================================
-  // 6. 2D DIMENSIONED MULTI-VIEW GFC SVG RENDERER (100% LIVE 3D-SYNCED!)
+  // 6. 2D DIMENSIONED MULTI-VIEW GFC SVG + 21-LAYER AUTOLISP SD RENDERER
   // =========================================================================
+  function _effectivePsciSdTheme() {
+    if (state._userSet2dTheme) return state.view2dTheme || "dark";
+    return "dark";
+  }
+
+  function _computePsciLspKey() {
+    return JSON.stringify({
+      p: state.params,
+      c: state.cover,
+      cg: state.concreteGrade,
+      sg: state.steelGrade,
+      th: _effectivePsciSdTheme(),
+      nm: state.activeTemplateName || "",
+      ly: (state.layers || []).map(l => [l.mark, l.role, l.dia, l.altDia, l.mode, l.qty, l.endPitchMm, l.midPitchMm, l.legs, l.strandsPerCable, l.visible]),
+    });
+  }
+
+  let _psciSdReqSeq = 0;
+  async function refreshPsciSdSvgAsync(targetKey) {
+    const mySeq = ++_psciSdReqSeq;
+    try {
+      const resp = await fetch("/api/rebar-studio/psci-sd-svg", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...currentPayload(), theme: _effectivePsciSdTheme() }),
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (mySeq !== _psciSdReqSeq || !data || !data.ok || !data.svg) return;
+      state._psciSdSvgCache = data.svg;
+      state._psciSdSvgKey = targetKey;
+      state._psciSdAudit = data.audit || null;
+      const svgHost = document.getElementById("rs-svg-host");
+      if (svgHost && state.activeComp === "psci_girder" && state.psciLsp2dMode !== false && state.activeView === "2d") {
+        svgHost.innerHTML = data.svg;
+      }
+    } catch (_) {}
+  }
+
+  async function handleImportLspFile(file) {
+    if (!file) return;
+    try {
+      const lspText = await file.text();
+      notify(`⏳ Parsing AutoLISP "${file.name}" & verifying 21 CAD layers...`);
+      const resp = await fetch("/api/rebar-studio/import-lsp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lsp_text: lspText,
+          filename: file.name,
+          save_as_custom: false,
+          theme: _effectivePsciSdTheme(),
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error((data && data.detail) || "Invalid .lsp file");
+      pushHistory();
+      state.activeComp = "psci_girder";
+      state.activeBridgeComp = "rcc_girder";
+      const tpl = data.template;
+      const st = tpl.studioState || {};
+      state.concreteGrade = st.concreteGrade || tpl.concreteGrade || "M50";
+      state.steelGrade = st.steelGrade || tpl.steelGrade || "Fe500D";
+      state.cover = Number(st.cover || tpl.cover || 40);
+      state.activePattern = st.activePattern || tpl.pattern || "uniform_straight";
+      state.stirrupZone = st.stirrupZone || tpl.stirrupZone || "zoned_3";
+      if (data.params && typeof data.params === "object") {
+        const { P: pObj } = getBridgeCtx();
+        const keepBridgeDims = Boolean(pObj && String(pObj.type || "").toLowerCase() === "psci");
+        if (keepBridgeDims) {
+          if (data.params.endBlockL) state.params.endBlockL = Number(data.params.endBlockL);
+          if (data.params.taperL) state.params.taperL = Number(data.params.taperL);
+        } else {
+          Object.assign(state.params, data.params);
+        }
+      }
+      state.layers = (st.layers || []).map((ly, i) => normalizeLayerBlock(ly, i, "psci_girder"));
+      state.customSprayGroups = [];
+      state.customGroups3D = [];
+      state._psciSdSvgCache = data.sd_svg || "";
+      state._psciSdAudit = data.sd_audit || null;
+      const saved = saveCurrentManualArrangementAsTemplate(tpl.name, true);
+      state._psciSdSvgKey = _computePsciLspKey();
+      if (threeCtx) threeCtx.autoFrame = true;
+      rerenderTabbody();
+      notify(`✓ Imported "${saved.name}" (${data.layers_count} Bar Groups · ${data.cad_layers_count} CAD Layers · ${data.dimensions_count} Native Dims) & set ★ Default!`);
+    } catch (err) {
+      notify("AutoLISP Import failed: " + err.message);
+    }
+  }
+
   function render2DGfcSvg(eng) {
     const comp = COMPONENTS[state.activeComp] || { name: state.activeComp };
     const cid = state.activeComp;
+    if (cid === "psci_girder" && state.psciLsp2dMode !== false) {
+      // Populate _last2dModel in background so the Drafting Map table below stays synced
+      const G0 = typeof window !== "undefined" ? window.DL_REBAR_2D_GFC : null;
+      if (G0 && typeof G0.buildMultiViewModel === "function") {
+        state._last2dModel = G0.buildMultiViewModel(cid, state.params, Number(state.cover) || 40, getActiveCompiledSprayGroups(), {
+          singleBarMode: state.view2dSingleBar !== false,
+          extraGroups3D: state.customGroups3D || [],
+        });
+      }
+      const keyNow = _computePsciLspKey();
+      if (state._psciSdSvgCache && state._psciSdSvgKey === keyNow) {
+        return state._psciSdSvgCache;
+      }
+      refreshPsciSdSvgAsync(keyNow);
+      if (state._psciSdSvgCache) return state._psciSdSvgCache;
+      return `<div style="padding:36px;text-align:center;background:#11161d;color:#6ee7b7;border-radius:8px;font-family:monospace">⏳ Compiling 21-Layer Colored Parametric AutoLISP SD Sheet (Sections A-A..D-D, Elevation, Plans, Mesh 'm1' &amp; BBS)...</div>`;
+    }
     const visP = cid === "pile_cap" ? { ...state.params, pileLen: 3200 } : state.params;
     const G = typeof window !== "undefined" ? window.DL_REBAR_2D_GFC : null;
     if (G && typeof G.buildMultiViewModel === "function" && typeof G.renderMultiViewSvg === "function") {
@@ -2957,7 +3096,13 @@
     let templatesHtml = `
       <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-start-new-tpl" style="width:100%;padding:9px 12px;font-size:12.5px;display:flex;justify-content:center;align-items:center;gap:6px">
         <span>➕ Create Custom Template</span>
-      </button>`;
+      </button>
+      ${state.activeComp === "psci_girder" ? `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+          <button type="button" class="dl-rs-btn" id="rs-btn-left-imp-lsp" style="padding:7px 8px;font-size:11.5px;border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:800" title="Import AutoCAD AutoLISP (.lsp) as Custom PSC I-Girder Template">📥 Import .LSP</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-left-exp-lsp" style="padding:7px 8px;font-size:11.5px;border-color:#0f766e;color:#0f766e;background:#f0fdfa;font-weight:800" title="Export Live 21-Layer Colored Parametric AutoLISP (.lsp) for AutoCAD APPLOAD">📤 Export .LSP</button>
+        </div>
+      ` : ""}`;
     if (compRep && Array.isArray(compRep.ranked)) {
       const isAuto = compRep.mode === "auto";
       templatesHtml += `
@@ -2984,8 +3129,8 @@
           : `${(rk.ev.weightKg / 1000).toFixed(2)} MT`;
         return `
           <div class="dl-rs-tpl-card ${isChosen ? "on" : ""} ${isNew ? "is-new" : ""}" data-rs-pick-tpl="${esc(rk.id)}" data-rs-pick-comp="${esc(state.activeBridgeComp)}">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
-              <div style="font-size:12.5px;font-weight:700;color:var(--ink)">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;flex-wrap:wrap">
+              <div style="font-size:12.5px;font-weight:700;color:var(--ink);flex:1 1 180px">
                 <span style="font-family:monospace;font-size:10.5px;color:#0284c7;margin-right:4px">${esc(rk.id)}</span>${esc(rk.name)}
               </div>
               <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end">
@@ -3207,8 +3352,15 @@
           <div class="dl-rs-sub">Active: <b>${esc(state.activeTemplateName || "Default IRC:112 Template")}</b> (${esc(state.activeTemplateCodeRef || "IRC:112-2020 / IS:2502")}) · Star <b>★ Set as Default</b> to sync live with the Main 3D Bridge &amp; 2D Drawings.</div>
         </div>
         <div class="dl-rs-btns">
+          <input type="file" id="rs-inp-lsp-file" accept=".lsp,.txt" style="display:none"/>
           <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-top-mouse-designer" style="background:#0284c7;border-color:#0284c7;font-weight:800" title="Open True Full-Screen Professional 2D + 3D Rebar CAD Template Maker">⛶ Full-Screen CAD Maker (2D+3D)</button>
           <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-auto-opt-comp" title="Check recommended Template / Bar Dia / Spacing options against IRC:112">${state.autoOptLoading ? "⏳ Checking..." : "⚡ Smart Check"}</button>
+          ${state.activeComp === "psci_girder" ? `
+            <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:800" title="Import AutoLISP (.lsp) Custom Template (supports DL-SD &amp; standalone L-Girder .lsp)">📥 Import .LSP</button>
+            <button type="button" class="dl-rs-btn" id="rs-btn-exp-lsp" style="border-color:#0f766e;color:#0f766e;background:#f0fdfa;font-weight:800" title="Export 21-Layer Colored Parametric AutoLISP (.lsp) — Run LGIRDER in AutoCAD!">📤 Export .LSP</button>
+            <button type="button" class="dl-rs-btn" id="rs-btn-exp-sd-dxf" style="border-color:#0284c7;color:#0369a1;font-weight:800" title="Export 21-Layer Colored Consultant SD Sheet (.dxf)">⬇ 21-Layer SD .DXF</button>
+            <button type="button" class="dl-rs-btn" id="rs-btn-exp-sd-pdf" style="border-color:#b45309;color:#b45309;font-weight:800" title="Export A1 Vector SD Sheet (.pdf)">⬇ SD .PDF</button>
+          ` : ""}
           <button type="button" class="dl-rs-btn" id="rs-btn-exp-dxf">⬇ 2D DXF</button>
           <button type="button" class="dl-rs-btn" id="rs-btn-cut-1to1-dxf" title="Export 1:1 mm AutoCAD Section DXF">✂ 1:1 DXF</button>
           <button type="button" class="dl-rs-btn" id="rs-btn-exp-3d-dxf">⬇ 3D DXF</button>
@@ -3300,7 +3452,10 @@
           <div id="rs-view-2d" style="${state.activeView === "2d" ? "padding:12px" : "display:none"}">
             <div id="rs-2d-toolbar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:10px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--paper)">
               <div style="display:flex;gap:5px;flex-wrap:wrap">
-                <button type="button" class="dl-rs-btn ${state.view2dFilter === "all" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="all">▦ All Views (Sheet)</button>
+                ${state.activeComp === "psci_girder" ? `
+                  <button type="button" class="dl-rs-btn ${state.psciLsp2dMode !== false ? "dl-rs-btn-pri" : ""}" id="rs-2d-toggle-lsp-sd" style="padding:4px 10px;font-size:11.5px;border-color:#7c3aed;font-weight:800" title="Toggle between 21-Layer Colored AutoLISP Consultant SD Sheet (Sec A-A..D-D + Elev + Plans + m1 + BBS) and Generic 3D Slicer">${state.psciLsp2dMode !== false ? "🎯 21-Layer AutoLISP SD Sheet ✓" : "🎯 21-Layer AutoLISP SD Sheet"}</button>
+                ` : ""}
+                <button type="button" class="dl-rs-btn ${state.view2dFilter === "all" && (state.activeComp !== "psci_girder" || state.psciLsp2dMode === false) ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="all">▦ All Views (3D Slicer)</button>
                 <button type="button" class="dl-rs-btn ${state.view2dFilter === "plan" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="plan">Plan</button>
                 <button type="button" class="dl-rs-btn ${state.view2dFilter === "elevation" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="elevation">Elevation</button>
                 <button type="button" class="dl-rs-btn ${state.view2dFilter === "secA" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="secA">Section A-A</button>
@@ -3818,12 +3973,18 @@
     // Live 2D Multi-View GFC Toolbar handlers (< 5 ms instant refresh!)
     tb.querySelectorAll("[data-rs-2dview]").forEach(btn => {
       btn.onclick = () => {
+        if (state.activeComp === "psci_girder") state.psciLsp2dMode = false;
         state.view2dFilter = btn.getAttribute("data-rs-2dview") || "all";
-        tb.querySelectorAll("[data-rs-2dview]").forEach(b => b.classList.toggle("dl-rs-btn-pri", b.getAttribute("data-rs-2dview") === state.view2dFilter));
-        const svgHost = tb.querySelector("#rs-svg-host");
-        if (svgHost) svgHost.innerHTML = render2DGfcSvg(computeEngineeringModel());
+        rerenderTabbody();
       };
     });
+    const tglLspSd = tb.querySelector("#rs-2d-toggle-lsp-sd");
+    if (tglLspSd) {
+      tglLspSd.onclick = () => {
+        state.psciLsp2dMode = state.psciLsp2dMode === false;
+        rerenderTabbody();
+      };
+    }
     const cadSettings2dBtn = tb.querySelector("#rs-2d-cad-settings");
     if (cadSettings2dBtn) {
       cadSettings2dBtn.onclick = () => {
@@ -3851,7 +4012,9 @@
     const tglTheme2d = tb.querySelector("#rs-2d-toggle-theme");
     if (tglTheme2d) {
       tglTheme2d.onclick = () => {
-        state.view2dTheme = state.view2dTheme === "dark" ? "light" : "dark";
+        const curTh = (state.activeComp === "psci_girder" && state.psciLsp2dMode !== false) ? _effectivePsciSdTheme() : (state.view2dTheme || "light");
+        state._userSet2dTheme = true;
+        state.view2dTheme = curTh === "dark" ? "light" : "dark";
         tglTheme2d.textContent = state.view2dTheme === "dark" ? "🌙 Dark CAD" : "📄 White Print";
         const svgHost = tb.querySelector("#rs-svg-host");
         if (svgHost) svgHost.innerHTML = render2DGfcSvg(computeEngineeringModel());
@@ -4599,6 +4762,31 @@
         updateThreeCamera();
       };
     });
+
+    const lspInp = tb.querySelector("#rs-inp-lsp-file");
+    if (lspInp) {
+      lspInp.onchange = () => {
+        const f = lspInp.files && lspInp.files[0];
+        lspInp.value = "";
+        if (f) handleImportLspFile(f);
+      };
+    }
+    const triggerImpLsp = () => { if (lspInp) lspInp.click(); };
+    const impLspBtn = tb.querySelector("#rs-btn-imp-lsp");
+    if (impLspBtn) impLspBtn.onclick = triggerImpLsp;
+    const leftImpLspBtn = tb.querySelector("#rs-btn-left-imp-lsp");
+    if (leftImpLspBtn) leftImpLspBtn.onclick = triggerImpLsp;
+
+    const triggerExpLsp = () => downloadServerFile("/api/rebar-studio/export-lsp", "REINFORCEMENT_DETAILS_PSC_L_GIRDER.lsp");
+    const expLspBtn = tb.querySelector("#rs-btn-exp-lsp");
+    if (expLspBtn) expLspBtn.onclick = triggerExpLsp;
+    const leftExpLspBtn = tb.querySelector("#rs-btn-left-exp-lsp");
+    if (leftExpLspBtn) leftExpLspBtn.onclick = triggerExpLsp;
+
+    const expSdDxf = tb.querySelector("#rs-btn-exp-sd-dxf");
+    if (expSdDxf) expSdDxf.onclick = () => downloadServerFile("/api/rebar-studio/export-sd-dxf", "REINFORCEMENT_DETAILS_PSC_L_GIRDER_21LAYER.dxf");
+    const expSdPdf = tb.querySelector("#rs-btn-exp-sd-pdf");
+    if (expSdPdf) expSdPdf.onclick = () => downloadServerFile("/api/rebar-studio/export-sd-pdf", "REINFORCEMENT_DETAILS_PSC_L_GIRDER.pdf", { ...currentPayload(), theme: _effectivePsciSdTheme() });
 
     const expDxf = tb.querySelector("#rs-btn-exp-dxf");
     if (expDxf) expDxf.onclick = () => downloadServerFile("/api/rebar-studio/export-dxf", `${state.activeComp}_2d_gfc_rebar_and_bbs.dxf`);

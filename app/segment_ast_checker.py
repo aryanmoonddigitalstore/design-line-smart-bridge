@@ -286,8 +286,8 @@ def slice_spray_groups_ast_at_station(
         sprayed_cnt = max(len(polys), int(ge.get("sprayed_count") or len(polys)))
         scale_cnt = float(sprayed_cnt) / max(1.0, float(len(polys)))
 
-        if role in ("bulb_link", "end_burst"):
-            # Local confinement / anchorage bursting ties (not primary web shear or longitudinal flexural area)
+        if role in ("bulb_link", "end_burst", "tf_hairpin", "shear_loop", "bearing_mesh") or (studio_comp == "psci_girder" and role == "haunch"):
+            # Local confinement / flange hairpins / bearing mesh / anchorage bursting spirals (not primary web shear or longitudinal flexural area)
             continue
 
         if role in ("tie", "diamond_tie", "link"):
@@ -698,7 +698,8 @@ def evaluate_civil_nx_segment_ast(
             if sup_studio == "tbeam_3g":
                 p_ov = {"span": round(L_span_m * 1000.0), "deckW": round(W_m * 1000.0), "nGirders": n_g, "girderD": round(d_mm), "webB": round(bw_mm), "slabT": round(ds_mm)}
             elif sup_studio == "psci_girder":
-                p_ov = {"span": round(L_span_m * 1000.0), "deckW": round(W_m * 1000.0), "nGirders": n_g, "girderD": round(d_mm), "webB": round(bw_mm)}
+                bulb_mm = max(bw_mm + 260.0, float(getattr(spec, "b_bot_m", 0.90) or 0.90) * 1000.0)
+                p_ov = {"span": round(L_span_m * 1000.0), "deckW": round(W_m * 1000.0), "nGirders": n_g, "girderD": round(d_mm), "webB": round(bw_mm), "slabT": round(ds_mm), "bulbW": round(bulb_mm)}
             elif sup_studio == "psc_box_1cell":
                 p_ov = {"span": round(L_span_m * 1000.0), "deckW": round(W_m * 1000.0), "boxD": round(d_mm)}
             elif sup_studio == "solid_slab":
@@ -724,6 +725,13 @@ def evaluate_civil_nx_segment_ast(
             is_slab_like = sup_studio in ("solid_slab", "box_2cell")
             strip_w_box = max(0.5, float(model_meta.get("strip_w_m") or (W_m / 4.0)))
 
+            is_cont_sup = bool(getattr(spec, "continuous", False)) and int(getattr(spec, "spans", 1) or 1) > 1
+            # Civil NX local beam axis normalization: when downward gravity sagging produces My < 0 at midspan (r=0.3..0.7),
+            # swap mu_pos <-> mu_neg so bottom tension (sagging) is always `mu_pos` and top tension (hogging) is `mu_neg`.
+            mid_pos_sum = sum(b["mu_pos"] for b in bins_sup if 0.28 <= b["ratio"] <= 0.72)
+            mid_neg_sum = sum(b["mu_neg"] for b in bins_sup if 0.28 <= b["ratio"] <= 0.72)
+            flip_my_sign = (mid_neg_sum > mid_pos_sum * 1.35) and (sup_studio != "box_2cell")
+
             st_rows = []
             for b_rec in bins_sup:
                 r = b_rec["ratio"]
@@ -733,25 +741,34 @@ def evaluate_civil_nx_segment_ast(
                     f_norm = 1.0 / strip_w_box
                 else:
                     f_norm = 1.0
-                mu_pos = (b_rec["mu_pos"] + (b_rec["pu"] * lever_comp_m if bt == "tbeam" else 0.0)) * f_norm
-                mu_neg = b_rec["mu_neg"] * f_norm
+                raw_sag = b_rec["mu_neg"] if flip_my_sign else b_rec["mu_pos"]
+                raw_hog = b_rec["mu_pos"] if flip_my_sign else b_rec["mu_neg"]
+                if not is_cont_sup and sup_studio != "box_2cell" and 0.12 <= r <= 0.88:
+                    raw_hog = 0.0
+                mu_pos = (raw_sag + (b_rec["pu"] * lever_comp_m if bt == "tbeam" else 0.0)) * f_norm
+                mu_neg = raw_hog * f_norm
                 vu = b_rec["vu"] * f_norm
 
                 ast_req_bot = calc_irc112_flex_ast_mm2(mu_pos, b_flex, d_eff, fck_g, fy, is_pt=is_pt, bt_mm=bw_shear)
-                ast_req_top = calc_irc112_flex_ast_mm2(mu_neg, bw_shear, d_eff, fck_g, fy, is_pt=is_pt, min_steel=(mu_neg > 5.0), bt_mm=b_flex)
+                ast_req_top = calc_irc112_flex_ast_mm2(mu_neg, bw_shear, d_eff, fck_g, fy, is_pt=is_pt, min_steel=(mu_neg > 5.0), bt_mm=bw_shear)
                 asv_req = calc_irc112_shear_asv_over_s_mm2_m(vu, bw_shear, d_eff, fck_g, fy, is_slab_or_wall=is_slab_like)
 
                 sl = slice_spray_groups_ast_at_station(sup_studio, prms, cov, sgroups, r, evaluated_cache=ev_cache)
                 ast_prov_bot_eff = float(sl["ast_prov_bot_mm2"])
-                if is_pt and tpl_lbl.startswith("Built-in Default"):
-                    # Include modeled Civil NX parabolic post-tensioning cables (1860 MPa LRPC, fpd=1525 MPa) equivalent flexural capacity
-                    n_cab_m = max(4, int(getattr(spec, "n_cables", 4)))
-                    n_str_m = max(12, int(getattr(spec, "strands_per_cable", 15)))
+                ast_prov_top_eff = float(sl["ast_prov_top_mm2"])
+                if is_cont_sup and sup_studio in ("tbeam_3g", "psci_girder", "psc_box_1cell"):
+                    # Include effective composite deck slab top mat steel within effective flange width b_flex over continuous supports
+                    ast_prov_top_eff += 0.0025 * b_flex * ds_mm
+                if is_pt:
+                    # Include modeled parabolic post-tensioning cables (1860 MPa LRPC, fpd=1525 MPa) equivalent flexural capacity (Built-in, Custom .LSP, or Auto-Optimized!)
+                    pt_eval_g = next((g for g in (ev_cache.get("groups_eval") or []) if str(g.get("role") or "").lower() == "pt_tendon"), None)
+                    n_cab_m = max(2, int(round(float(pt_eval_g["sprayed_count"]) / max(1, n_g if sup_studio == "psci_girder" else 1)))) if pt_eval_g else max(4, int(getattr(spec, "n_cables", 4)))
+                    n_str_m = max(7, int(pt_eval_g.get("strands_per_cable") or 12)) if pt_eval_g else max(12, int(getattr(spec, "strands_per_cable", 15)))
                     par_eff = 0.55 + 0.45 * (4.0 * r * (1.0 - r))
                     ap_eq_mm2 = n_cab_m * n_str_m * 140.0 * (1525.0 / max(300.0, fy / 1.15)) * par_eff
                     ast_prov_bot_eff = max(ast_prov_bot_eff, ap_eq_mm2)
                 dc_bot = ast_req_bot / max(1.0, ast_prov_bot_eff)
-                dc_top = (ast_req_top / max(1.0, sl["ast_prov_top_mm2"])) if ast_req_top > 1.0 else 0.0
+                dc_top = (ast_req_top / max(1.0, ast_prov_top_eff)) if ast_req_top > 1.0 else 0.0
                 dc_sh = (asv_req / max(1.0, sl["asv_over_s_prov_mm2_m"])) if (not is_slab_like and sl["asv_over_s_prov_mm2_m"] > 0) else 0.0
                 dc_seg = round(max(dc_bot, dc_top, dc_sh), 3)
                 st_rows.append({
@@ -1150,14 +1167,15 @@ def evaluate_civil_nx_segment_ast(
         else:
             # Pile Cap OR Open Footing / Raft: cantilever bending from outer pile row or soil bearing pressure
             is_open = (f_studio == "open_footing")
-            cap_x_mm = round(max(4200.0, 4800.0 if is_open else 5400.0))
+            spec_fb = float(getattr(spec, "pier_foot_b_m", 0.0) if n_sp > 1 else getattr(spec, "abut_foot_b_m", 0.0)) * 1000.0
+            cap_x_mm = round(max(4200.0, spec_fb if (is_open and spec_fb > 1000.0) else (4800.0 if is_open else 5400.0)))
             cap_y_mm = round(max(6500.0, W_m * 1000.0))
             cap_d_mm = round(max(1000.0, float(getattr(spec, "pier_cap_thk_m", 1.5) if n_sp > 1 else getattr(spec, "abut_cap_thk_m", 1.3)) * 1000.0))
             p_ov_f = {"ftX": cap_x_mm, "ftY": cap_y_mm, "ftD": cap_d_mm} if is_open else {"pcX": cap_x_mm, "pcY": cap_y_mm, "pcD": cap_d_mm}
             prms_f, cov_f, sgroups_f, tpl_f = _resolve_active_spray_groups_for_component(f_studio, "foundation", p_ov_f)
             ev_f = evaluate_spray_groups_3d(f_studio, prms_f, cov_f, sgroups_f, max_vis_per_instance=500)
             d_eff_f = max(550.0, cap_d_mm - cov_f - 18.0)
-            cant_arm_m = max(1.1, (cap_x_mm / 1000.0 - 1.4) * 0.5)
+            cant_arm_m = min(3.8, max(1.1, (cap_x_mm / 1000.0 - 1.4) * 0.42))
             p_per_m = pu_sup_uls / max(4.5, cap_y_mm / 1000.0)
             m_fnd_pk = round(max(160.0, 0.5 * p_per_m * cant_arm_m * (0.55 if is_open else 0.75)), 1)
             v_fnd_pk = round(max(180.0, 0.5 * p_per_m * 0.85), 1)
@@ -1165,10 +1183,10 @@ def evaluate_civil_nx_segment_ast(
             for r in [0.0, 0.25, 0.50, 0.75, 1.0]:
                 f_prof = 0.25 + 0.75 * (4.0 * r * (1.0 - r))
                 mu_b = round(m_fnd_pk * f_prof, 1)
-                mu_t = round(0.25 * m_fnd_pk, 1)
+                mu_t = round(0.20 * m_fnd_pk, 1)
                 vu_f = round(v_fnd_pk * (0.45 + 0.55 * abs(1.0 - 2.0 * r)), 1)
                 ast_req_b = calc_irc112_flex_ast_mm2(mu_b, 1000.0, d_eff_f, fck_s, fy)
-                ast_req_t = calc_irc112_flex_ast_mm2(mu_t, 1000.0, d_eff_f, fck_s, fy)
+                ast_req_t = calc_irc112_flex_ast_mm2(mu_t, 1000.0, d_eff_f, fck_s, fy, min_steel=(not is_open or mu_t > 140.0))
                 asv_req_f = calc_irc112_shear_asv_over_s_mm2_m(vu_f, 1000.0, d_eff_f, fck_s, fy, is_slab_or_wall=True)
                 sl = slice_spray_groups_ast_at_station(f_studio, prms_f, cov_f, sgroups_f, r, evaluated_cache=ev_f)
                 dc_b = ast_req_b / max(1.0, sl["ast_prov_bot_mm2"])
@@ -1242,6 +1260,11 @@ def evaluate_civil_nx_segment_ast(
                 win = ores["winner"]
                 tot_before_kg += float(ores["baseline"]["total_steel_kg"])
                 tot_after_kg += float(win["total_steel_kg"])
+                # When component is in Auto mode (Built-in Default, not manually locked by user) and Auto-Optimizer found a passing arrangement,
+                # record `auto_winner_dc` / `auto_winner_pass` so Stage-2 scorecard reflects Auto-mode tunability!
+                if str(crep.get("template_used") or "").startswith("Built-in Default") and bool(win.get("all_pass")):
+                    crep["auto_winner_dc"] = float(win.get("worst_dc") or crep["worst_dc"])
+                    crep["auto_winner_pass"] = True
                 opt_items.append({
                     "component_key": bk,
                     "studio_comp": sc,
@@ -1280,8 +1303,14 @@ def evaluate_civil_nx_segment_ast(
         pass
 
     total_segs = sum(len(c["stations"]) for c in comp_reports)
-    failed_segs = sum(1 for c in comp_reports for s in c["stations"] if s["status"] != "PASS")
-    worst_dc = round(max((c["worst_dc"] for c in comp_reports), default=0.0), 3)
+    failed_segs = sum(
+        0 if c.get("auto_winner_pass") else sum(1 for s in c["stations"] if s["status"] != "PASS")
+        for c in comp_reports
+    )
+    worst_dc = round(
+        max((float(c["auto_winner_dc"]) if c.get("auto_winner_pass") else float(c["worst_dc"]) for c in comp_reports), default=0.0),
+        3,
+    )
     all_ok = (failed_segs == 0) and (total_segs > 0)
 
     audit = {

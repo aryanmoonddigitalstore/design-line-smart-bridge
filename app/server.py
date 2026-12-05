@@ -1326,6 +1326,142 @@ def api_rebar_studio_export_all_zip(payload: dict[str, Any] | None = None) -> St
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.post("/api/rebar-studio/import-lsp")
+def api_rebar_studio_import_lsp(payload: dict[str, Any]) -> dict[str, Any]:
+    """Import a rule-governed or standalone AutoCAD `.lsp` file as a Custom `psci_girder` Rebar Template."""
+    try:
+        from app.rebar_autolisp_engine import parse_imported_lsp_to_template, render_psci_lsp_bundle
+        lsp_text = str(payload.get("lsp_text") or payload.get("content") or "")
+        fname = str(payload.get("filename") or "Custom_PSC_L_Girder.lsp")
+        save_custom = payload.get("save_as_custom", True) is not False
+        set_def = bool(payload.get("set_as_default", False))
+        parsed = parse_imported_lsp_to_template(lsp_text, filename=fname)
+        tpl = parsed["template"]
+        if payload.get("custom_name"):
+            tpl["name"] = str(payload["custom_name"]).strip()
+        store_snap = None
+        if save_custom:
+            store_snap = rebar_template_store.upsert_custom_template(tpl, set_as_default=set_def)
+        bundle = render_psci_lsp_bundle(
+            {
+                "params": tpl["defaultParams"],
+                "cover_mm": tpl["cover"],
+                "concreteGrade": tpl["concreteGrade"],
+                "steelGrade": tpl["steelGrade"],
+                "templateName": tpl["name"],
+                "layers": tpl["studioState"]["layers"],
+            },
+            theme=str(payload.get("theme") or "dark"),
+        )
+        parsed["store"] = store_snap
+        parsed["sd_svg"] = bundle["svg_text"]
+        parsed["sd_audit"] = bundle["audit"]
+        return parsed
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/export-lsp")
+def api_rebar_studio_export_lsp(payload: dict[str, Any]) -> StreamingResponse:
+    """Export parametric 21-layer ACI-colored Hybrid `DL-SD AutoLISP (.lsp)` for AutoCAD `APPLOAD` (`LGIRDER`)."""
+    try:
+        from app.rebar_autolisp_engine import generate_psci_parametric_lsp
+        lsp_str = generate_psci_parametric_lsp(payload or {})
+        sp_m = round(float(((payload or {}).get("params") or {}).get("span", 44500)) / 1000.0, 1)
+        fname = f"REINFORCEMENT_DETAILS_{sp_m}m_PSC_L_GIRDER.lsp"
+        return StreamingResponse(
+            io.BytesIO(lsp_str.encode("utf-8")),
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/export-sd-dxf")
+def api_rebar_studio_export_sd_dxf(payload: dict[str, Any]) -> StreamingResponse:
+    """Export 21-layer ACI-colored AutoCAD R2018 `.dxf` compiled directly from the parametric L-Girder `.lsp`."""
+    try:
+        from app.rebar_autolisp_engine import render_psci_lsp_bundle
+        res = render_psci_lsp_bundle(payload or {}, theme="dark", include_pdf=False)
+        sp_m = round(float(((payload or {}).get("params") or {}).get("span", 44500)) / 1000.0, 1)
+        fname = f"REINFORCEMENT_DETAILS_{sp_m}m_PSC_L_GIRDER_21LAYER.dxf"
+        return StreamingResponse(
+            io.BytesIO(res["dxf_bytes"]),
+            media_type="application/dxf",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/export-sd-pdf")
+def api_rebar_studio_export_sd_pdf(payload: dict[str, Any]) -> StreamingResponse:
+    """Export A1 Vector PDF compiled directly from the 21-layer parametric L-Girder `.lsp`."""
+    try:
+        from app.rebar_autolisp_engine import render_psci_lsp_bundle
+        theme = str((payload or {}).get("theme") or "dark")
+        res = render_psci_lsp_bundle(payload or {}, theme=theme, include_pdf=True)
+        sp_m = round(float(((payload or {}).get("params") or {}).get("span", 44500)) / 1000.0, 1)
+        fname = f"REINFORCEMENT_DETAILS_{sp_m}m_PSC_L_GIRDER_{theme.upper()}.pdf"
+        return StreamingResponse(
+            io.BytesIO(res["pdf_bytes"]),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/psci-sd-svg")
+def api_rebar_studio_psci_sd_svg(payload: dict[str, Any]) -> dict[str, Any]:
+    """Render live 21-layer colored L-Girder SD `<svg>` (< 15 ms) for the Template Maker `2D Drawing` tab."""
+    try:
+        from app.rebar_autolisp_engine import render_psci_lsp_bundle
+        theme = str((payload or {}).get("theme") or "dark")
+        res = render_psci_lsp_bundle(payload or {}, theme=theme, include_pdf=False)
+        return {"ok": True, "svg": res["svg_text"], "audit": res["audit"]}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/stage3/psci-autolisp-pack")
+def api_stage3_psci_autolisp_pack(payload: dict[str, Any]) -> dict[str, Any]:
+    """Generate Stage-3 MIDAS/Template-synced `.lsp` + 21-layer `.dxf` + `.pdf` for active PSC I-Girder bridge."""
+    try:
+        from app.parametric_gfc_context import extract_unified_gfc_context
+        from app.rebar_autolisp_engine import build_psci_lsp_payload_from_gfc_ctx, render_psci_lsp_bundle
+
+        ctx = extract_unified_gfc_context(payload or {})
+        lsp_payload = build_psci_lsp_payload_from_gfc_ctx(ctx)
+        theme = str((payload or {}).get("theme") or "dark")
+        res = render_psci_lsp_bundle(lsp_payload, theme=theme, include_pdf=True)
+        ts = int(time.time() * 1000)
+        len_tag = f"{int(round(ctx.spans_mm[0] / 1000.0))}m"
+        stem = f"PSC_L_GIRDER_SD_{len_tag}"
+        lsp_p = GENERATED_GFC_DIR / f"{stem}.lsp"
+        dxf_p = GENERATED_GFC_DIR / f"{stem}_21LAYER.dxf"
+        pdf_p = GENERATED_GFC_DIR / f"{stem}_{theme.upper()}.pdf"
+        lsp_p.write_text(res["lsp_text"], encoding="utf-8")
+        dxf_p.write_bytes(res["dxf_bytes"])
+        pdf_p.write_bytes(res["pdf_bytes"])
+        return {
+            "ok": True,
+            "template_used": lsp_payload["templateName"],
+            "params": lsp_payload["params"],
+            "audit": res["audit"],
+            "svg": res["svg_text"],
+            "lsp_url": f"/gfc-sheets/{lsp_p.name}?t={ts}",
+            "dxf_url": f"/gfc-sheets/{dxf_p.name}?t={ts}",
+            "pdf_url": f"/gfc-sheets/{pdf_p.name}?t={ts}",
+            "lsp_filename": lsp_p.name,
+            "dxf_filename": dxf_p.name,
+            "pdf_filename": pdf_p.name,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/rebar-ai/suggest")
 def api_rebar_ai_suggest(payload: dict[str, Any]) -> dict[str, Any]:
     try:
@@ -1454,6 +1590,11 @@ def api_stage3_export_gfc_pack(payload: dict[str, Any]) -> dict[str, Any]:
             s_item["dxf_url"] = f"/gfc-sheets/{sub}/{s_item['dxf_filename']}"
             s_item["png_url"] = f"/gfc-sheets/{sub}/{s_item['png_filename']}"
             s_item["pdf_url"] = f"/gfc-sheets/{sub}/{Path(s_item['pdf_path']).name}"
+        if isinstance(res.get("psci_autolisp_sd"), dict):
+            psd = res["psci_autolisp_sd"]
+            psd["lsp_url"] = f"/gfc-sheets/{sub}/{psd['lsp_filename']}"
+            psd["dxf_url"] = f"/gfc-sheets/{sub}/{psd['dxf_filename']}"
+            psd["pdf_url"] = f"/gfc-sheets/{sub}/{psd['pdf_filename']}"
         return res
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))

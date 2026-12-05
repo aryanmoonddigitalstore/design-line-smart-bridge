@@ -3542,7 +3542,7 @@ def test_v6_21_k91_complete_defaults_9sheet_gfc_and_midas_steel_engine() -> None
     # Pillar 1: Verify upgraded complete bar roles exist in all 13 default templates
     expected_new_roles = {
         "tbeam_3g": {"cb_loop", "cb_long"},
-        "psci_girder": {"cb_loop", "cb_long"},
+        "psci_girder": {"tf_hairpin", "shear_loop", "bulb_link", "bearing_mesh"},
         "psc_box_1cell": {"cb_loop", "cb_long"},
         "cross_girder": {"jack_mesh", "deck_cont"},
         "box_2cell": {"wall_dist"},
@@ -4693,18 +4693,18 @@ def test_v6_28_k98_k99_psc_pt_and_complete_bar_marks() -> None:
         ast_r = evaluate_studio_segment_ast({"component": cid, "params": p, "spray_groups": sgs})
         assert ast_r["all_pass"] is True, f"{tid} failed IRC:112 Segment Ast Check: worst_dc={ast_r.get('worst_dc')}"
 
-    # Check PI-01 Precast Top Flange (P2) strictly below Cast-in-Situ Deck Slab (PD1) + PB2 splayed bulb links
+    # Check PI-01 Pure Precast L-Girder (K-120): Top Flange (b1) strictly below precast top, e1 deck shear loops projecting above precast top, + j1 splayed bulb links
     pi01 = tmap["PI-01"]
     pi_p = dict(pi01["defaultParams"])
     pi_sgs = compile_layers_to_spray_groups("psci_girder", pi_p, pi01["cover"], pi01["studioState"]["layers"], pi01["pattern"], float(pi01["cutRatio"]), pi01["stirrupZone"])
     pi_ev = evaluate_spray_groups_3d("psci_girder", pi_p, pi01["cover"], pi_sgs, max_vis_per_instance=64)
     g_by_m = {g["mark"]: g for g in pi_ev["groups_eval"]}
     precast_top_z = float(pi_p["girderD"]) - float(pi_p["slabT"])
-    p2_max_z = max(pt[2] for poly in g_by_m["P2"]["polylines_3d_mm"] for pt in poly)
-    pd1_min_z = min(pt[2] for poly in g_by_m["PD1"]["polylines_3d_mm"] for pt in poly)
-    assert p2_max_z < precast_top_z, f"P2 precast top flange bar intruded into deck slab: {p2_max_z} >= {precast_top_z}"
-    assert pd1_min_z > precast_top_z, f"PD1 cast-in-situ deck bar dropped into precast girder: {pd1_min_z} <= {precast_top_z}"
-    assert "PB2" in g_by_m and g_by_m["PB2"]["role"] == "bulb_link", "Missing PB2 bottom-bulb splayed confinement links in PI-01!"
+    b1_max_z = max(pt[2] for poly in g_by_m["b1"]["polylines_3d_mm"] for pt in poly)
+    e1_max_z = max(pt[2] for poly in g_by_m["e1"]["polylines_3d_mm"] for pt in poly)
+    assert b1_max_z < precast_top_z, f"b1 precast top flange bar intruded into deck slab: {b1_max_z} >= {precast_top_z}"
+    assert e1_max_z > precast_top_z, f"e1 composite deck shear loop failed to project into cast-in-situ deck: {e1_max_z} <= {precast_top_z}"
+    assert "j1" in g_by_m and g_by_m["j1"]["role"] == "bulb_link", "Missing j1 bottom-bulb splayed confinement links in PI-01!"
 
     # 2. Verify K-99: 6-Component Full Active Bridge Assembly Elevation has Bar Marks on ALL 6 components + complete 2-col BBS
     with _tf.TemporaryDirectory() as tmpd:
@@ -4740,7 +4740,7 @@ def test_v6_28_k98_k99_psc_pt_and_complete_bar_marks() -> None:
         pt_circles = list(doc_pi.modelspace().query("CIRCLE[layer=='PT_DUCT']"))
         assert len(pt_circles) >= 16, f"Expected concentric PT_DUCT circles for 16 tendons, got {len(pt_circles)}"
         all_pi_txt = " ".join(e.dxf.text for e in doc_pi.modelspace().query("TEXT"))
-        assert "PT1" in all_pi_txt and "12T15.2" in all_pi_txt and "PT LRPC:" in all_pi_txt
+        assert "PT1" in all_pi_txt and ("19T15.2" in all_pi_txt or "12T15.2" in all_pi_txt) and "PT LRPC:" in all_pi_txt
 
         sl05 = tmap["SL-05"]
         sl_p = dict(sl05["defaultParams"])
@@ -4777,9 +4777,9 @@ def test_v6_28_k98_k99_psc_pt_and_complete_bar_marks() -> None:
     assert len(st_pt_circles) >= 16, f"Studio 2D DXF missing PT_DUCT circles! got {len(st_pt_circles)}"
     assert len(st_co_circles) >= 30, f"Studio 2D DXF missing circled Bar Marks across Plan/Elev/SecA/SecB! got {len(st_co_circles)}"
     st_txt = " ".join(e.dxf.text for e in doc_st.modelspace().query("TEXT"))
-    assert "PT1" in st_txt and "12T15.2" in st_txt and "PT HTS:" in st_txt
+    assert "PT1" in st_txt and ("19T15.2" in st_txt or "12T15.2" in st_txt) and "PT HTS:" in st_txt
 
-    print(f"[PASS v6.28 K-98 & K-99] 54 Templates (all 9 PSC PT PASS, 0 defects, P2={p2_max_z:.0f}<{precast_top_z:.0f}<PD1={pd1_min_z:.0f}) + Complete 6-Comp Bar Marks ({r_full['audit']['circled_callouts']} callouts, {r_full['audit']['bbs_items_count']} BBS) + Studio 2D Circled Marks ({len(st_co_circles)}) PASS!")
+    print(f"[PASS v6.28 K-98 & K-99] 54 Templates (all 9 PSC PT PASS, 0 defects, b1={b1_max_z:.0f}<{precast_top_z:.0f}<e1={e1_max_z:.0f}) + Complete 6-Comp Bar Marks ({r_full['audit']['circled_callouts']} callouts, {r_full['audit']['bbs_items_count']} BBS) + Studio 2D Circled Marks ({len(st_co_circles)}) PASS!")
 
 
 def test_v6_29_k100_custom_sheet_studio_and_groups() -> None:

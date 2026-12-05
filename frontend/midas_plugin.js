@@ -59,6 +59,10 @@
     pure3dDxfLoading: false,
     pure3dDxfResult: null,
     pure3dDxfSig: "",
+    psciLspTheme: "dark",
+    psciLspLoading: false,
+    psciLspPack: null,
+    psciLspSig: "",
     gfcSig: "",
     _lastSliceBridgeType: "",
     reportScope: "complete",
@@ -1851,6 +1855,45 @@
     }
   }
 
+  async function runStage3PsciAutolispPack(downloadKind) {
+    state.psciLspLoading = true;
+    _rerenderActivePluginTab();
+    try {
+      const payload = Object.assign(buildGfcPayload("SH03"), { theme: state.psciLspTheme || "dark" });
+      const resData = await apiJson("/api/stage3/psci-autolisp-pack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      state.psciLspPack = resData;
+      state.psciLspSig = _computeLive3DSignature(payload);
+      state.psciLspLoading = false;
+      _rerenderActivePluginTab();
+      if (downloadKind && resData && resData.ok) {
+        const urlMap = { lsp: resData.lsp_url, dxf: resData.dxf_url, pdf: resData.pdf_url };
+        const nameMap = { lsp: resData.lsp_filename, dxf: resData.dxf_filename, pdf: resData.pdf_filename };
+        const dlUrl = urlMap[downloadKind];
+        if (dlUrl) {
+          const a = document.createElement("a");
+          a.href = dlUrl;
+          a.download = nameMap[downloadKind] || `PSC_L_GIRDER_SD.${downloadKind}`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          if (typeof toast === "function") toast(`Downloaded ${nameMap[downloadKind] || downloadKind.toUpperCase()}`);
+        }
+      } else if (typeof toast === "function") {
+        toast(`Generated 21-Layer PSC L-Girder AutoLISP SD (${resData.template_used || "PI-01"} · 0 DXF Errors)`);
+      }
+      return resData;
+    } catch (e) {
+      state.psciLspLoading = false;
+      _rerenderActivePluginTab();
+      if (typeof toast === "function") toast("PSC AutoLISP SD error: " + e.message);
+      return { ok: false, error: e.message };
+    }
+  }
+
   async function downloadFullGfcZipPack() {
     state.gfcPackLoading = true;
     _rerenderActivePluginTab();
@@ -2725,6 +2768,56 @@
     const stepBase = state.sliceMode === "single_component" ? 3 : 2;
 
     html += `
+      ${bTypeCur === "psci" ? (() => {
+        const pl = state.psciLspPack;
+        const plStale = Boolean(pl && pl.ok && state.psciLspSig && state.psciLspSig !== live3DSig);
+        const plAud = (pl && pl.audit) || {};
+        return `<div id="m-stage3-psci-lsp-box" style="margin-bottom:12px;padding:10px 12px;border:1px solid #818cf8;border-radius:10px;background:#eef2ff">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <div>
+              <b style="color:#312e81;font-size:13px">📜 PSC Precast L-Girder Parametric AutoLISP SD Sheet (.LSP + 21-Layer .DXF + .PDF)</b>
+              <span style="font-size:12px;color:#3730a3;margin-left:6px">3-Zone End-Block / Taper / Mid-Bulb · 21 Semantic ACI Colored Layers · Live Bridge &amp; MIDAS Rebar Synced</span>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+              <select id="m-psci-lsp-theme" style="width:auto;padding:5px 8px;border:1px solid #4f46e5;border-radius:6px;background:#fff;color:#0f172a;font-size:12px;font-weight:700">
+                <option value="dark" ${state.psciLspTheme !== "light" ? "selected" : ""}>🌙 Dark AutoCAD Modelspace</option>
+                <option value="light" ${state.psciLspTheme === "light" ? "selected" : ""}>📄 White Print Sheet</option>
+              </select>
+              <button type="button" class="m-btn sm primary" id="m-btn-psci-lsp-prev" style="background:#4338ca;border-color:#4338ca" ${state.psciLspLoading ? "disabled" : ""}>
+                ${state.psciLspLoading ? "⏳ Compiling .LSP..." : "🔍 Preview 21-Layer SD"}
+              </button>
+              <button type="button" class="m-btn sm" id="m-btn-psci-dl-lsp" style="border-color:#4338ca;color:#312e81;font-weight:800" ${state.psciLspLoading ? "disabled" : ""} title="Download parametric AutoCAD AutoLISP (.lsp) — run APPLOAD -> LGIRDER">
+                📤 Export .LSP
+              </button>
+              <button type="button" class="m-btn sm" id="m-btn-psci-dl-dxf" style="border-color:#0f766e;color:#0f766e;font-weight:700" ${state.psciLspLoading ? "disabled" : ""}>
+                ⬇ 21-Layer .DXF
+              </button>
+              <button type="button" class="m-btn sm" id="m-btn-psci-dl-pdf" style="border-color:#b91c1c;color:#b91c1c;font-weight:700" ${state.psciLspLoading ? "disabled" : ""}>
+                📄 Color .PDF
+              </button>
+            </div>
+          </div>
+          ${pl && pl.ok && pl.svg ? `
+            ${plStale ? `<div style="margin:6px 0;padding:6px 10px;border:1px solid rgba(245,158,11,0.5);border-radius:6px;background:rgba(245,158,11,0.12);font-size:11.5px;color:#92400e">⚠ Bridge geometry or Active Rebar Template changed. Click <b>Preview 21-Layer SD</b> to update 1:1.</div>` : ""}
+            <div style="margin-top:8px;border:1px solid #334155;border-radius:8px;overflow:hidden;background:${state.psciLspTheme === "light" ? "#ffffff" : "#0b1120"}">
+              <div style="width:100%;max-height:540px;overflow:auto">${pl.svg}</div>
+              <div class="gfc-preview-meta" style="background:#f8fafc">
+                <span>
+                  <span class="m-badge ok" style="margin-right:6px">✓ 21-Layer AutoLISP</span>
+                  <b>${hEsc(pl.template_used || "PI-01")}</b> · Layers: <code>${plAud.layer_count || 21}</code> · Dims: <code>${plAud.native_dimensions || 26}</code> · HYSD: <code>${Number(plAud.hysd_steel_kg || 0).toLocaleString("en-IN")} kg</code> · PT: <code>${Number(plAud.pt_strand_kg || 0).toLocaleString("en-IN")} kg</code>
+                </span>
+                <span style="display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap">
+                  <span class="m-badge ${(plAud.audit_errors || 0) === 0 ? "ok" : "warn"}">✓ ${plAud.audit_errors || 0} DXF Audit Errors</span>
+                  <a class="m-btn sm primary" href="${hEsc(pl.lsp_url)}" download="${hEsc(pl.lsp_filename)}" style="background:#4338ca;border-color:#4338ca">📤 Save .LSP</a>
+                  <a class="m-btn sm" href="${hEsc(pl.dxf_url)}" download="${hEsc(pl.dxf_filename)}" style="border-color:#0f766e;color:#0f766e">⬇ Save .DXF</a>
+                  <a class="m-btn sm" href="${hEsc(pl.pdf_url)}" download="${hEsc(pl.pdf_filename)}" style="border-color:#b91c1c;color:#b91c1c">📄 Save .PDF</a>
+                </span>
+              </div>
+            </div>
+          ` : ""}
+        </div>`;
+      })() : ""}
+
       <div id="m-stage3-slicer-box" style="padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--paper)">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
           <div style="font-size:12.5px;font-weight:800;color:var(--ink)">📐 2D AutoCAD R2018 &amp; Vector PDF Drawings <span style="font-weight:500;color:var(--ink2)">(${activeComps.length} active bridge part${activeComps.length === 1 ? "" : "s"} · synced live with 3D &amp; Rebar Templates)</span></div>
@@ -2942,6 +3035,18 @@
     if (p3dImg && state.pure3dDxfResult) {
       p3dImg.onclick = () => showLightbox(state.pure3dDxfResult.preview_url, `Pure 3D Bridge DXF — ${state.pure3dDxfResult.dxf_filename}`);
     }
+
+    // Stage-3 Route A2: PSC Precast L-Girder Parametric AutoLISP SD Sheet listeners (K-120)
+    const psciThemeSel = document.getElementById("m-psci-lsp-theme");
+    if (psciThemeSel) psciThemeSel.onchange = e => { state.psciLspTheme = e.target.value; if (state.psciLspPack && state.psciLspPack.ok) runStage3PsciAutolispPack(null); };
+    const psciPrevBtn = document.getElementById("m-btn-psci-lsp-prev");
+    if (psciPrevBtn) psciPrevBtn.onclick = () => runStage3PsciAutolispPack(null);
+    const psciDlLspBtn = document.getElementById("m-btn-psci-dl-lsp");
+    if (psciDlLspBtn) psciDlLspBtn.onclick = () => runStage3PsciAutolispPack("lsp");
+    const psciDlDxfBtn = document.getElementById("m-btn-psci-dl-dxf");
+    if (psciDlDxfBtn) psciDlDxfBtn.onclick = () => runStage3PsciAutolispPack("dxf");
+    const psciDlPdfBtn = document.getElementById("m-btn-psci-dl-pdf");
+    if (psciDlPdfBtn) psciDlPdfBtn.onclick = () => runStage3PsciAutolispPack("pdf");
 
     // Stage-3 Route B: Active-Only AutoCAD Section & View Slicer + Interactive Mouse Cutting Plane listeners (K-95)
     const slMode = document.getElementById("m-sl-mode");

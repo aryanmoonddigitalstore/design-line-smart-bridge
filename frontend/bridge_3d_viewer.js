@@ -1264,7 +1264,19 @@
                   span: LgMm,
                 }
               : (isPsci
-                  ? { deckW: Math.round(W * 1000), girderD: DMm, webB: bwMm, bulbW: bulbWMm, slabT: Math.round(ds * 1000), span: LgMm, nGirders: nGUse, girderYmm: gYmm }
+                  ? {
+                      deckW: Math.round(W * 1000),
+                      girderD: DMm,
+                      webB: bwMm,
+                      bulbW: bulbWMm,
+                      topFlangeW: Math.max(bulbWMm, bwMm + 340),
+                      slabT: Math.round(ds * 1000),
+                      span: LgMm,
+                      endBlockL: Math.min(2300, Math.max(1200, Math.round(0.08 * LgMm))),
+                      taperL: Math.min(2000, Math.max(1000, Math.round(0.07 * LgMm))),
+                      nGirders: nGUse,
+                      girderYmm: gYmm,
+                    }
                   : { deckW: Math.round(W * 1000), girderD: DMm, webB: bwMm, slabT: Math.round(ds * 1000), span: LgMm, nGirders: nGUse, girderYmm: gYmm });
             const pack = buildCompiledSpray("rcc_girder", evalComp, dimsG, filterGirder);
             if (!pack) return;
@@ -1296,6 +1308,7 @@
         const needSeparateDeckSpray = btNow !== "susp" && (
           !isGirderRccBridge ||
           btNow === "slab" ||
+          btNow === "psci" ||
           explicitDeckOverride
         );
         if (btNow !== "susp" && rbMap.deck_slab) {

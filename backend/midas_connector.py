@@ -119,22 +119,40 @@ class MidasConnector:
         """Execute an Open API request cleanly with structured error diagnostics (zero secret logging)."""
         ep = "/" + endpoint.lstrip("/")
         url = f"{self.base_url}{ep}"
-        try:
-            resp = self.session.request(
-                method=method.upper(),
-                url=url,
-                headers=self._headers(),
-                json=payload if payload is not None else None,
-                timeout=timeout,
-            )
-        except requests.RequestException as exc:
-            return {
-                "ok": False,
-                "status": 0,
-                "endpoint": ep,
-                "data": None,
-                "error": f"Network/timeout error on {method.upper()} {ep}: {exc}",
-            }
+        resp = None
+        for _attempt in range(2):
+            try:
+                resp = self.session.request(
+                    method=method.upper(),
+                    url=url,
+                    headers=self._headers(),
+                    json=payload if payload is not None else None,
+                    timeout=timeout,
+                )
+                break
+            except requests.ConnectionError as exc:
+                if _attempt == 0:
+                    import time as _t
+                    self.session.close()
+                    self.session = requests.Session()
+                    _t.sleep(1.2)
+                    continue
+                return {
+                    "ok": False,
+                    "status": 0,
+                    "endpoint": ep,
+                    "data": None,
+                    "error": f"Network/timeout error on {method.upper()} {ep}: {exc}",
+                }
+            except requests.RequestException as exc:
+                return {
+                    "ok": False,
+                    "status": 0,
+                    "endpoint": ep,
+                    "data": None,
+                    "error": f"Network/timeout error on {method.upper()} {ep}: {exc}",
+                }
+        assert resp is not None
 
         try:
             body: Any = resp.json()

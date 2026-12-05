@@ -286,8 +286,10 @@ def verify_steel_composite(
     n_bolts_web_side = max(6, int(math.ceil(v_splice_kn / max(1.0, bolt["V_dsf_uls_kN"]) / 2.0) * 2))
     dc_splice = round(t_flange_kn / max(1.0, n_bolts_flange_side * bolt["V_dsf_uls_kN"]), 3)
 
-    # 9. IRC:6 / IRC:24 Cl. 512 40t Fatigue Vehicle Stress Range Check (Detail Category 71 MPa)
-    m_fat_knm = round(0.28 * mu_knm, 1)
+    # 9. IRC:6 Cl. 204.6 / IRC:24 Cl. 512 Unfactored 40t Fatigue Truck Stress Range Check (Detail Category 71 MPa; Dead Load excluded!)
+    g_share_fat = min(0.75, max(1.0 / max(1, nG), 1.28 / max(1, nG)))
+    m_40t_truck_knm = 400.0 * max(1.5, 0.25 * L_m - 1.42) * g_share_fat
+    m_fat_knm = round(min(0.28 * mu_knm, m_40t_truck_knm) if mu_knm > 0 else m_40t_truck_knm, 1)
     dsigma_fat = round((m_fat_knm * 1.0e6 * y_na_c) / max(1.0, i_comp), 1)
     fat_lim_mpa = round(71.0 / 1.15, 1)  # 61.7 MPa welded flange-web / stiffener detail (2x10^6 cycles)
     dc_fat = round(dsigma_fat / max(1.0, fat_lim_mpa), 3)
