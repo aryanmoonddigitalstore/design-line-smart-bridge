@@ -86,7 +86,7 @@
     if (!container) return;
     const st = kbState.stats || { doc_count: 0, chunk_count: 0, pending_requests: 0, categories: {} };
     const pendingReqs = (kbState.requests || []).filter(r => r.status === "pending");
-    const cats = ["All", "Super Instruction", "Permanent AI Master", "IRC Code", "Bridge Type Guide", "MIDAS Manual", "Project Docs", "Verified Run", "User Reference"];
+    const cats = ["All", "Schedule of Rates (SOR)", "Report Reference", "Super Instruction", "Permanent AI Master", "IRC Code", "Bridge Type Guide", "MIDAS Manual", "Project Docs", "Verified Run", "User Reference"];
     const filteredDocs = kbState.docs.filter(d => kbState.category === "All" || d.category === kbState.category);
 
     let html = `<div class="midas-wrap">`;
@@ -173,7 +173,7 @@
         <div class="m-ctrl"><label for="kb-up-code">Code / Report Ref</label><input type="text" id="kb-up-code" placeholder="e.g. IRC:SP:114-2018"></div>
         <div class="m-ctrl"><label for="kb-up-cat">Category</label>
           <select id="kb-up-cat">
-            <option>User Reference</option><option>IRC Code</option><option>IS Standard</option><option>Project Data</option><option>Project Rates</option><option>MIDAS Manual</option>
+            <option>Schedule of Rates (SOR)</option><option>Report Reference</option><option>User Reference</option><option>IRC Code</option><option>IS Standard</option><option>Project Data</option><option>Project Rates</option><option>MIDAS Manual</option>
           </select>
         </div>
         <button type="submit" class="m-btn primary">Upload &amp; Index</button>
@@ -185,7 +185,7 @@
           <div class="m-ctrl"><label for="kb-nt-code">Code / Report Ref</label><input type="text" id="kb-nt-code" placeholder="e.g. BH-01 / PWD SOR"></div>
           <div class="m-ctrl"><label for="kb-nt-cat">Category</label>
             <select id="kb-nt-cat">
-              <option>Project Data</option><option>IRC Code</option><option>Project Standard</option><option>Project Rates</option><option>User Reference</option>
+              <option>Report Reference</option><option>Schedule of Rates (SOR)</option><option>Project Data</option><option>IRC Code</option><option>Project Standard</option><option>Project Rates</option><option>User Reference</option>
             </select>
           </div>
         </div>

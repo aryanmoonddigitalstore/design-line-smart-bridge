@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 
 class Stage2Options(BaseModel):
-    max_iters: int = Field(default=4, ge=1, le=5)
+    max_iters: int = Field(default=2, ge=1, le=5)
     auto_optimize: bool = True
     auto_cim_pack: bool = True
     capture_views: bool = True
@@ -66,6 +66,8 @@ class ReportAIChatRequest(BaseModel):
     llm_history: list[dict[str, Any]] = Field(default_factory=list)
     stage1_snapshot: dict[str, Any] = Field(default_factory=dict)
     active_run_id: Optional[str] = None
+    midas_run: Optional[dict[str, Any]] = None
+    require_midas_complete: bool = True
     sor_id: str = "jk_jammu_sor_2022_24"
     gst_pct: float = 18.0
     contingency_pct: float = 3.0

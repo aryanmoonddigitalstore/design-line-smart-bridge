@@ -4561,6 +4561,14 @@ body.dl-focus-sheet-studio #dl-copilot-fab {
   border-color: #1e3a8a;
   box-shadow: 0 0 0 2px rgba(30, 58, 138, 0.14);
 }
+/* K-36 / K-107: Hide floating Main AI button when inside dedicated Final Report AI Studio or Sheet Studio */
+body.dl-on-report-ai-tab #dl-copilot-fab,
+body.dl-focus-sheet-studio #dl-copilot-fab {
+  display: none !important;
+}
+body.dl-on-report-ai-tab #dl-copilot-pane {
+  display: none !important;
+}
 
 
 

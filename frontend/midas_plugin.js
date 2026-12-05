@@ -99,6 +99,10 @@
     if (typeof tab === "undefined") return;
     if (tab === "midas") renderMidasPanel();
     else if (tab === "drawings") renderDrawingsPanel();
+    else if (tab === "final_report_ai" && window.DL_REPORT_STUDIO && typeof window.DL_REPORT_STUDIO.renderFinalReportAiTab === "function") {
+      const tb = document.getElementById("tabbody");
+      if (tb) window.DL_REPORT_STUDIO.renderFinalReportAiTab(tb);
+    }
   }
 
   function _formatBridgeQuickSummary() {
@@ -139,9 +143,10 @@
     const onTplTab = curTab === "rebar_tpl" || curTab === "rebar_studio";
     const onKbTab = curTab === "kb";
     const onSheetTab = curTab === "sheet_studio";
+    const onReportAiTab = curTab === "final_report_ai";
     const onAutoWideTab = curTab === "midas" || curTab === "drawings";
     let collapsed = false;
-    if (onTplTab || onKbTab || onSheetTab) {
+    if (onTplTab || onKbTab || onSheetTab || onReportAiTab) {
       collapsed = true;
     } else if (state.inputsCollapsedManual != null) {
       collapsed = Boolean(state.inputsCollapsedManual);
@@ -151,7 +156,7 @@
     document.body.classList.toggle("dl-inputs-collapsed", collapsed);
     const btn = document.getElementById("dl-btn-toggle-inputs");
     if (btn) {
-      btn.style.display = (onTplTab || onKbTab || onSheetTab) ? "none" : "inline-flex";
+      btn.style.display = (onTplTab || onKbTab || onSheetTab || onReportAiTab) ? "none" : "inline-flex";
       btn.classList.toggle("is-active", !collapsed);
       btn.innerHTML = collapsed
         ? `<span>☰</span><span>Bridge Inputs</span>`
@@ -172,39 +177,52 @@
     const sR = document.getElementById("dl-j-rebar");
     const s2 = document.getElementById("dl-j-2");
     const s3 = document.getElementById("dl-j-3");
+    const sRep = document.getElementById("dl-j-report-ai");
     const sSh = document.getElementById("dl-j-sheets");
     const skb = document.getElementById("dl-j-kb");
-    const hasRun = Boolean(state.activeRun);
-    const hasDrawing = Boolean(state.sliceResult || state.gfcPreview || state.pure3dDxfResult || state.reportResult);
-    [s1, sR, s2, s3, sSh, skb].forEach(el => { if (el) el.classList.remove("is-active", "is-done"); });
+    const hasRun = Boolean(state.activeRun && _runMatchesActiveBridge(state.activeRun));
+    const hasDrawing = Boolean(state.sliceResult || state.gfcPreview || state.pure3dDxfResult);
+    const hasReport = Boolean(hasRun && state.reportResult);
+    [s1, sR, s2, s3, sRep, sSh, skb].forEach(el => { if (el) el.classList.remove("is-active", "is-done"); });
 
     if (curTab === "kb") {
       if (skb) skb.classList.add("is-active");
       if (s1) s1.classList.add("is-done");
       if (s2 && hasRun) s2.classList.add("is-done");
       if (s3 && hasDrawing) s3.classList.add("is-done");
+      if (sRep && hasReport) sRep.classList.add("is-done");
     } else if (curTab === "sheet_studio") {
       if (s1) s1.classList.add("is-done");
       if (s2 && hasRun) s2.classList.add("is-done");
       if (s3 && hasDrawing) s3.classList.add("is-done");
+      if (sRep && hasReport) sRep.classList.add("is-done");
       if (sSh) sSh.classList.add("is-active");
+    } else if (curTab === "final_report_ai") {
+      if (s1) s1.classList.add("is-done");
+      if (s2 && hasRun) s2.classList.add("is-done");
+      if (s3 && hasDrawing) s3.classList.add("is-done");
+      if (sRep) sRep.classList.add("is-active");
     } else if (curTab === "rebar_tpl" || curTab === "rebar_studio") {
       if (s1) s1.classList.add("is-done");
       if (sR) sR.classList.add("is-active");
       if (s2 && hasRun) s2.classList.add("is-done");
       if (s3 && hasDrawing) s3.classList.add("is-done");
+      if (sRep && hasReport) sRep.classList.add("is-done");
     } else if (curTab === "drawings") {
       if (s1) s1.classList.add("is-done");
       if (s2 && hasRun) s2.classList.add("is-done");
       if (s3) s3.classList.add("is-active");
+      if (sRep && hasReport) sRep.classList.add("is-done");
     } else if (curTab === "midas") {
       if (s1) s1.classList.add("is-done");
       if (s2) s2.classList.add("is-active");
       if (s3 && hasDrawing) s3.classList.add("is-done");
+      if (sRep && hasReport) sRep.classList.add("is-done");
     } else {
       if (s1) s1.classList.add("is-active");
       if (s2 && hasRun) s2.classList.add("is-done");
       if (s3 && hasDrawing) s3.classList.add("is-done");
+      if (sRep && hasReport) sRep.classList.add("is-done");
     }
     updateInputsToggleUi();
   }
@@ -294,9 +312,11 @@
         `<span class="dl-j-arrow">&rsaquo;</span>`,
         `<button type="button" class="dl-j-step" id="dl-j-2"><span class="dl-j-num">3</span><span>MIDAS Civil NX</span></button>`,
         `<span class="dl-j-arrow">&rsaquo;</span>`,
-        `<button type="button" class="dl-j-step" id="dl-j-3"><span class="dl-j-num">4</span><span>Drawings &amp; Reports</span></button>`,
+        `<button type="button" class="dl-j-step" id="dl-j-3"><span class="dl-j-num">4</span><span>Drawings &amp; Estimates</span></button>`,
         `<span class="dl-j-arrow">&rsaquo;</span>`,
-        `<button type="button" class="dl-j-step" id="dl-j-sheets"><span class="dl-j-num">5</span><span>Sheet Studio</span></button>`,
+        `<button type="button" class="dl-j-step" id="dl-j-report-ai" title="Dedicated Post-MIDAS Final Design Report AI System (Unlocks strictly after Stage-2 MIDAS Civil NX completion)"><span class="dl-j-num">5</span><span>Final Report AI</span></button>`,
+        `<span class="dl-j-arrow">&rsaquo;</span>`,
+        `<button type="button" class="dl-j-step" id="dl-j-sheets"><span class="dl-j-num">6</span><span>Sheet Studio</span></button>`,
         `</div>`,
         `<div class="dl-j-right">`,
         `<button type="button" class="dl-j-step" id="dl-btn-fob-studio" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;border-color:#0f766e;font-weight:700" title="Open Dedicated Standalone Foot Over Bridge (FOB) Studio (GMDA/HSR Standard — 100% separate from Highway Bridges)">🚶 FOB Studio</button>`,
@@ -310,12 +330,14 @@
 
       document.getElementById("dl-j-1").onclick = () => {
         state.inputsCollapsedManual = null;
-        if (typeof tab !== "undefined" && (tab === "midas" || tab === "drawings" || tab === "kb" || tab === "rebar_tpl" || tab === "rebar_studio" || tab === "sheet_studio")) switchTab("checks");
+        if (typeof tab !== "undefined" && (tab === "midas" || tab === "drawings" || tab === "final_report_ai" || tab === "kb" || tab === "rebar_tpl" || tab === "rebar_studio" || tab === "sheet_studio")) switchTab("checks");
         else updateJourneyBar();
       };
       document.getElementById("dl-j-rebar").onclick = () => switchTab("rebar_tpl");
       document.getElementById("dl-j-2").onclick = () => { state.inputsCollapsedManual = null; switchTab("midas"); };
       document.getElementById("dl-j-3").onclick = () => { state.inputsCollapsedManual = null; switchTab("drawings"); };
+      const jRep = document.getElementById("dl-j-report-ai");
+      if (jRep) jRep.onclick = () => { state.inputsCollapsedManual = null; switchTab("final_report_ai"); };
       const jSh = document.getElementById("dl-j-sheets");
       if (jSh) jSh.onclick = () => { state.inputsCollapsedManual = null; switchTab("sheet_studio"); };
       const jFob = document.getElementById("dl-btn-fob-studio");
@@ -890,7 +912,7 @@
       geometry_3d: snap.geometry_3d,
       overrides: snap.overrides,
       options: {
-        max_iters: Number(o.max_iters ?? (state.autoOptimize ? 3 : 1)) || 1,
+        max_iters: Number(o.max_iters ?? (state.autoOptimize ? 2 : 1)) || 1,
         auto_optimize: o.auto_optimize !== undefined ? Boolean(o.auto_optimize) : Boolean(state.autoOptimize),
         auto_cim_pack: o.auto_cim_pack !== undefined ? Boolean(o.auto_cim_pack) : Boolean(state.autoCimPack),
         capture_views: o.capture_views !== undefined ? Boolean(o.capture_views) : Boolean(state.captureViews),
@@ -1682,8 +1704,17 @@
     const snap = snapshotStage1();
     const pNow = snap.P || {};
     const activeMatched = state.activeRun && _runMatchesActiveBridge(state.activeRun) ? state.activeRun : null;
-    const chosenRun = String(state.reportRunId || "auto");
-    const runIdToSend = chosenRun === "none" ? "" : (chosenRun === "auto" ? (activeMatched ? activeMatched.run_id : "") : chosenRun);
+    if (!activeMatched) {
+      switchTab("final_report_ai");
+      if (typeof toast === "function") {
+        toast("Final Design Report unlocks after Stage-2 MIDAS Civil NX verification is complete (or attach a completed MIDAS run in Step 5).");
+      }
+      return {
+        ok: false,
+        midas_gate_locked: true,
+        error: "Stage-2 MIDAS Civil NX verification must be completed for the active bridge before compiling the Final Design Report.",
+      };
+    }
     const estCfg = (window.DL_REPORT_STUDIO && typeof window.DL_REPORT_STUDIO.getActiveEstimateParams === "function")
       ? window.DL_REPORT_STUDIO.getActiveEstimateParams()
       : { sor_id: "jk_jammu_sor_2022_24", gst_pct: 18, contingency_pct: 3, qc_pct: 1, carriage_lead_pct: 0 };
@@ -1696,9 +1727,10 @@
       title_meta: state.gfcMeta || {},
       report_meta: state.reportMeta || {},
       report_scope: state.reportScope || "complete",
-      run_id: runIdToSend,
-      midas_run: chosenRun === "auto" && activeMatched ? activeMatched : undefined,
-      auto_attach_latest_midas: chosenRun === "auto",
+      run_id: activeMatched.run_id || "",
+      midas_run: activeMatched,
+      auto_attach_latest_midas: true,
+      require_midas_complete: true,
       include_estimate: true,
       sor_id: estCfg.sor_id,
       gst_pct: estCfg.gst_pct,
@@ -2317,13 +2349,16 @@
       html += `</div>`; // End Card 2
     }
 
-    // Quick-jump bar to dedicated Stage 3 Drawings & Reports tab (works anytime without MIDAS!)
-    html += `<div class="m-card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;border-color:#93c5fd;background:linear-gradient(90deg,#f0fdfa 0%,#f8fbff 100%)">
+    // Quick-jump bar to Stage 4 Drawings & Estimates + Step 5 Post-MIDAS Final Design Report AI
+    html += `<div class="m-card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;border-color:${run ? "#6ee7b7" : "#93c5fd"};background:linear-gradient(90deg,#f0fdfa 0%,#f8fbff 100%)">
       <div>
-        <strong style="font-size:13.5px;color:#0f2b46">📐 Ready for AutoCAD Drawings (.dxf / .pdf) or Design Report (.docx / .pdf / .xlsx)?</strong>
-        <div style="font-size:12px;color:var(--ink2);margin-top:2px">Stage 3 Drawings &amp; Reports work <b>anytime directly from your Stage-1 Design</b> — finalizing in MIDAS Civil NX is completely optional.</div>
+        <strong style="font-size:13.5px;color:#0f2b46">📐 Next Steps: AutoCAD Drawings, SOR Estimate &amp; Post-MIDAS Final Design Report AI</strong>
+        <div style="font-size:12px;color:var(--ink2);margin-top:2px">Step 4 Drawings &amp; Estimates work anytime; <b>Step 5 Final Design Report AI</b> ${run ? `<b style="color:#065f46">is now UNLOCKED with this MIDAS run (${hEsc(run.run_id)})!</b>` : `unlocks strictly once MIDAS Civil NX verification is complete.`}</div>
       </div>
-      <button type="button" class="m-btn primary" id="m-jump-drawings" style="background:#0f766e;border-color:#0f766e">Open Drawings &amp; Reports &rarr;</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="m-btn" id="m-jump-drawings" style="border-color:#0f766e;color:#0f766e;font-weight:700">📐 Step 4: Drawings &amp; Estimates &rarr;</button>
+        <button type="button" class="m-btn primary" id="m-jump-final-report" style="background:${run ? "#059669" : "#1e3a8a"};border-color:${run ? "#059669" : "#1e3a8a"}">📘 Step 5: Final Design Report AI &rarr;</button>
+      </div>
     </div>`;
 
     // Collapsible Previous Runs Archive
@@ -2348,6 +2383,8 @@
 
     const jumpDrawBtn = document.getElementById("m-jump-drawings");
     if (jumpDrawBtn) jumpDrawBtn.onclick = () => switchTab("drawings");
+    const jumpFinalRepBtn = document.getElementById("m-jump-final-report");
+    if (jumpFinalRepBtn) jumpFinalRepBtn.onclick = () => switchTab("final_report_ai");
 
     // Bind events cleanly
     const refStBtn = document.getElementById("m-refresh-status");
@@ -2355,7 +2392,7 @@
     const optAuto = document.getElementById("m-opt-auto");
     if (optAuto) optAuto.onchange = e => {
       state.autoOptimize = e.target.checked;
-      state.maxIters = state.autoOptimize ? 3 : 1;
+      state.maxIters = state.autoOptimize ? 2 : 1;
       renderMidasPanel();
     };
     const optCap = document.getElementById("m-opt-cap");
@@ -2425,8 +2462,8 @@
     if (autoCorrNxBtn) {
       autoCorrNxBtn.onclick = () => {
         state.autoOptimize = true;
-        state.maxIters = 3;
-        runStage2Pipeline({ auto_optimize: true, max_iters: 3 });
+        state.maxIters = 2;
+        runStage2Pipeline({ auto_optimize: true, max_iters: 2 });
       };
     }
     body.querySelectorAll("[data-nx-qpatch]").forEach(btn => {
@@ -2871,84 +2908,7 @@
     </div>`;
 
     // =========================================================================
-    // CARD 2: PROFESSIONAL BRIDGE DESIGN CALCULATION REPORT (DOCX + PDF + XLSX)
-    // =========================================================================
-    html += `<div class="m-card" id="m-stage3-report-card" style="border-color:#93c5fd;background:linear-gradient(180deg,#f8fbff 0%,#ffffff 100%)">
-      <h3 style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-        <span>📘 Professional Bridge Design Report (Word .docx + PDF + Excel .xlsx)</span>
-        <span style="display:inline-flex;gap:6px;flex-wrap:wrap">
-          <span class="m-badge ok">${activeMidasId ? `✓ Active MIDAS Run Ready (${hEsc(activeMidasId)})` : "✓ Ready Anytime · Stage-1 IRC Report (MIDAS Optional)"}</span>
-          <span class="m-badge ok">IRC:6 / IRC:112 / IRC:78 / IRC:83</span>
-        </span>
-      </h3>
-      <p style="font-size:12.2px;color:var(--ink2);margin:0 0 10px">
-        Generates a complete proof-checking <b>Bridge Design Dossier</b> (IRC Scorecard, Hydraulics, Loads, Superstructure, Substructure, Foundation, BBS &amp; BOQ — embedding live MIDAS Civil NX outputs automatically when available).
-      </p>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;align-items:end;margin-bottom:10px">
-        <div class="m-ctrl">
-          <label for="m-rep-scope">1. Report Volume / Scope</label>
-          <select id="m-rep-scope">
-            <option value="complete" ${state.reportScope === "complete" ? "selected" : ""}>Complete Bridge Dossier (Detailed 30+ Pages · Ch. 0–13 + SOR Estimate)</option>
-            <option value="superstructure" ${state.reportScope === "superstructure" ? "selected" : ""}>Volume I — Superstructure, FEA &amp; Bearings</option>
-            <option value="substructure" ${state.reportScope === "substructure" ? "selected" : ""}>Volume II — Hydraulics, Substructure &amp; Foundation</option>
-          </select>
-        </div>
-        <div class="m-ctrl">
-          <label for="m-rep-run">2. MIDAS Civil NX Run (Optional)</label>
-          <select id="m-rep-run">
-            <option value="auto" ${state.reportRunId === "auto" ? "selected" : ""}>Auto (Embed Matching MIDAS Run if Available)</option>
-            <option value="none" ${state.reportRunId === "none" ? "selected" : ""}>None (Stage-1 Analytical IRC Report Only)</option>
-            ${(state.runs || []).slice(0, 12).map(r => `<option value="${hEsc(r.run_id)}" ${state.reportRunId === r.run_id ? "selected" : ""}>${hEsc(r.project_name)} (${hEsc(String(r.bridge_type || "").toUpperCase())} · ${Number(r.L_eff_m || 0).toFixed(0)}m)</option>`).join("")}
-          </select>
-        </div>
-        <div class="m-ctrl">
-          <label for="m-rep-docno">3. Document No. &amp; Rev</label>
-          <div style="display:flex;gap:6px">
-            <input type="text" id="m-rep-docno" value="${hEsc(state.reportMeta.doc_no)}" placeholder="Auto (AIC/BRG/2026/DC/01)" style="flex:1">
-            <input type="text" id="m-rep-rev" value="${hEsc(state.reportMeta.revision)}" placeholder="R0" style="width:58px">
-          </div>
-        </div>
-      </div>
-      <div class="gfc-meta-grid" style="margin-bottom:10px">
-        <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Designed By</label><input type="text" id="m-rep-dsgn" value="${hEsc(state.reportMeta.designed_by)}" placeholder="Design Engineer"></div>
-        <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Checked By</label><input type="text" id="m-rep-chkd" value="${hEsc(state.reportMeta.checked_by)}" placeholder="Senior Bridge Engineer"></div>
-        <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Approved By</label><input type="text" id="m-rep-appd" value="${hEsc(state.reportMeta.approved_by)}" placeholder="Principal Consultant"></div>
-      </div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-        <button type="button" class="m-btn primary" id="m-btn-gen-report" style="background:#1e3a8a;border-color:#1e3a8a" ${state.reportLoading ? "disabled" : ""}>
-          ${state.reportLoading ? "⏳ Compiling Word + PDF + Excel..." : "📘 Generate Complete Design Report (.docx + .pdf + .xlsx)"}
-        </button>
-        ${rep && rep.ok ? `
-          <a class="m-btn primary" href="${hEsc(rep.docx_url)}" download="${hEsc(rep.docx_filename)}" style="background:#0f766e;border-color:#0f766e">⬇ Editable Word (.docx · ${rep.docx_size_kb} KB)</a>
-          <a class="m-btn" href="${hEsc(rep.pdf_url)}" download="${hEsc(rep.pdf_filename)}" style="border-color:#1e3a8a;color:#1e3a8a;font-weight:700">⬇ Submission PDF (${rep.pdf_pages}p · ${rep.pdf_size_kb} KB)</a>
-          <a class="m-btn" href="${hEsc(rep.xlsx_url)}" download="${hEsc(rep.xlsx_filename)}">⬇ Excel Calcs (.xlsx · ${rep.xlsx_size_kb} KB)</a>
-          <a class="m-btn" href="${hEsc(rep.zip_url)}" download="${hEsc(rep.zip_filename)}">📦 Complete Pack (.zip)</a>
-        ` : ""}
-      </div>
-      ${rep && rep.ok ? `
-        ${repIsStale ? `<div style="margin-top:8px;padding:6px 10px;border:1px solid rgba(245,158,11,0.5);border-radius:6px;background:rgba(245,158,11,0.12);font-size:11.5px;color:#92400e">⚠ Bridge parameters changed since this report was generated. Click <b>Generate Complete Design Report</b> to refresh.</div>` : ""}
-        <div style="margin-top:10px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#ffffff;font-size:12px;color:#334155">
-          <b>Report Built:</b> <code>${hEsc(rep.pdf_filename)}</code> (${rep.pdf_pages} pages · Ch. 0–13) ·
-          <b>MIDAS Civil NX:</b> ${rep.midas_attached ? `<span style="color:#166534;font-weight:700">✓ Embedded (${hEsc(rep.midas_run_id)} · ${rep.midas_mct_nodes} nodes, ${rep.midas_eigen_modes_count} modal modes, ${rep.midas_captures_count} FEA figures)</span>` : `<span style="color:#0f766e;font-weight:700">Stage-1 Analytical IRC Report (Complete — MIDAS optional)</span>`} ·
-          <b>Total BBS Steel:</b> <code>${Number(rep.total_steel_mt || 0).toFixed(3)} MT</code>${rep.estimate_summary ? ` · <b>Ch. 13 Estimate (${hEsc(rep.estimate_summary.sor_edition || "Jammu SOR")}):</b> <span style="color:#0f766e;font-weight:800">₹ ${Number(rep.estimate_summary.grand_total_crore || 0).toFixed(3)} Cr (₹ ${Number(rep.estimate_summary.cost_per_sqm_inr || 0).toLocaleString("en-IN")}/m²)</span>` : ""}
-        </div>
-        ${(rep.preview_urls && rep.preview_urls.length) ? `
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-top:10px">
-            ${rep.preview_urls.map((u, idx) => {
-              const pm = String(u || "").match(/preview_page_(\d+)\.png/i);
-              const pgNo = pm ? pm[1] : String(idx + 1);
-              return `<div style="border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;background:#fff;cursor:pointer" class="m-rep-prev-card" data-rep-img="${hEsc(u)}" data-rep-lbl="Report Preview — Page ${pgNo} of ${rep.pdf_pages || '?'}">
-                <img src="${hEsc(u)}" alt="Design Report Preview Page ${pgNo}" style="width:100%;display:block">
-                <div style="padding:4px 8px;font-size:11px;color:#475569;background:#f8fafc;border-top:1px solid #e2e8f0;text-align:center">Preview — Page ${pgNo} (Zoom)</div>
-              </div>`;
-            }).join("")}
-          </div>
-        ` : ""}
-      ` : ""}
-    </div>`;
-
-    // =========================================================================
-    // CARDS 3 & 4: DETAILED JAMMU SOR ESTIMATE STUDIO + DEDICATED REPORT AI ARCHITECT (K-102)
+    // DETAILED JAMMU SOR ESTIMATE STUDIO + POST-MIDAS STEP 5 LAUNCH CARD (K-102 / K-107)
     // =========================================================================
     html += `<div id="dl-report-studio-mount"></div>`;
 
@@ -3219,27 +3179,6 @@
     // Stage-3 Legacy Formal A3 GFC listeners
     const gfcDetailsEl = document.getElementById("m-gfc-legacy-details");
     if (gfcDetailsEl) gfcDetailsEl.ontoggle = () => { state.gfcDetailsOpen = gfcDetailsEl.open; };
-
-    // Stage-3 Professional Bridge Design Report listeners
-    const repScope = document.getElementById("m-rep-scope");
-    if (repScope) repScope.onchange = e => { state.reportScope = e.target.value; };
-    const repRun = document.getElementById("m-rep-run");
-    if (repRun) repRun.onchange = e => { state.reportRunId = e.target.value; };
-    const repDocNo = document.getElementById("m-rep-docno");
-    if (repDocNo) repDocNo.oninput = e => { state.reportMeta.doc_no = e.target.value; };
-    const repRev = document.getElementById("m-rep-rev");
-    if (repRev) repRev.oninput = e => { state.reportMeta.revision = e.target.value; };
-    const repDsgn = document.getElementById("m-rep-dsgn");
-    if (repDsgn) repDsgn.oninput = e => { state.reportMeta.designed_by = e.target.value; };
-    const repChkd = document.getElementById("m-rep-chkd");
-    if (repChkd) repChkd.oninput = e => { state.reportMeta.checked_by = e.target.value; };
-    const repAppd = document.getElementById("m-rep-appd");
-    if (repAppd) repAppd.oninput = e => { state.reportMeta.approved_by = e.target.value; };
-    const repBtn = document.getElementById("m-btn-gen-report");
-    if (repBtn) repBtn.onclick = () => generateDesignReport(null);
-    body.querySelectorAll(".m-rep-prev-card").forEach(el => {
-      el.onclick = () => showLightbox(el.dataset.repImg, el.dataset.repLbl || "Bridge Design Report Preview");
-    });
     body.querySelectorAll("[data-gfc-sheet]").forEach(btn => {
       btn.onclick = () => { state.gfcDetailsOpen = true; loadGfcSheetPreview(btn.dataset.gfcSheet, false); };
     });
@@ -3399,7 +3338,10 @@
       TABS.push(["midas", "MIDAS Civil NX Test"]);
     }
     if (!TABS.some(t => t[0] === "drawings")) {
-      TABS.push(["drawings", "Drawings & Reports"]);
+      TABS.push(["drawings", "Drawings & Estimates"]);
+    }
+    if (!TABS.some(t => t[0] === "final_report_ai")) {
+      TABS.push(["final_report_ai", "Final Report AI"]);
     }
     if (!TABS.some(t => t[0] === "sheet_studio")) {
       TABS.push(["sheet_studio", "Custom Sheet Studio"]);
@@ -3415,14 +3357,16 @@
       _origRenderTabs();
       const onTplTab = typeof tab !== "undefined" && (tab === "rebar_tpl" || tab === "rebar_studio");
       const onSheetTab = typeof tab !== "undefined" && tab === "sheet_studio";
-      const onStageFocus = typeof tab !== "undefined" && (tab === "midas" || tab === "drawings" || tab === "kb" || tab === "sheet_studio");
+      const onReportAiTab = typeof tab !== "undefined" && tab === "final_report_ai";
+      const onStageFocus = typeof tab !== "undefined" && (tab === "midas" || tab === "drawings" || tab === "final_report_ai" || tab === "kb" || tab === "sheet_studio");
       const onKbTab = typeof tab !== "undefined" && tab === "kb";
       document.body.classList.toggle("dl-on-template-tab", onTplTab);
-      document.body.classList.toggle("dl-fullwidth-studio", onTplTab || onSheetTab);
+      document.body.classList.toggle("dl-on-report-ai-tab", onReportAiTab);
+      document.body.classList.toggle("dl-fullwidth-studio", onTplTab || onSheetTab || onReportAiTab);
       document.body.classList.toggle("dl-focus-stage-tab", onStageFocus);
       document.body.classList.toggle("dl-focus-sheet-studio", onSheetTab);
       document.body.classList.toggle("dl-focus-kb", onKbTab);
-      if (onTplTab || onSheetTab) document.body.classList.add("dl-copilot-collapsed");
+      if (onTplTab || onSheetTab || onReportAiTab) document.body.classList.add("dl-copilot-collapsed");
       if (wasOnTplTab && !onTplTab && window.DL_3D && typeof window.DL_3D.refresh === "function") {
         setTimeout(() => { try { window.DL_3D.refresh(); } catch (_) {} }, 30);
       }
@@ -3438,6 +3382,13 @@
       }
       if (typeof tab !== "undefined" && tab === "drawings") {
         renderDrawingsPanel();
+        return;
+      }
+      if (typeof tab !== "undefined" && tab === "final_report_ai") {
+        const tb = document.getElementById("tabbody");
+        if (tb && window.DL_REPORT_STUDIO && typeof window.DL_REPORT_STUDIO.renderFinalReportAiTab === "function") {
+          window.DL_REPORT_STUDIO.renderFinalReportAiTab(tb);
+        }
         return;
       }
       if (typeof tab !== "undefined" && tab === "sheet_studio") {
@@ -3785,7 +3736,7 @@
         let midasTriggered = false;
         if (o.run_midas_if_connected && state.status && state.status.civil_api && state.status.civil_api.ok) {
           switchTab("midas");
-          await runStage2Pipeline({ max_iters: 4, auto_optimize: true, auto_cim_pack: true, capture_views: true });
+          await runStage2Pipeline({ max_iters: 2, auto_optimize: true, auto_cim_pack: true, capture_views: true });
           midasTriggered = true;
         }
         const snapFinal = snapshotStage1();

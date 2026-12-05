@@ -910,7 +910,7 @@ def _plan_deterministic_actions(req: CopilotChatRequest) -> tuple[list[dict[str,
         actions.append({
             "type": "run_stage2_midas",
             "label": "Live MIDAS Civil NX 3D Verification",
-            "params": {"max_iters": 4, "auto_optimize": True, "auto_cim_pack": True, "capture_views": True},
+            "params": {"max_iters": 2, "auto_optimize": True, "auto_cim_pack": True, "capture_views": True},
             "background": True,
         })
         meta["explicit_ui_request"] = True
@@ -1169,7 +1169,19 @@ def _exec_server_tool(
     if name == "search_kb":
         q = str(args.get("query") or "").strip()
         cat = str(args.get("category") or "").strip() or None
-        hits = [h for h in kb_index.search(q, top_k=5, category=cat) if not str(h.get("doc_id", "")).startswith("seed_00_permanent_")][:4]
+        snap_p = ((req.stage1_snapshot or {}) if req and isinstance(req.stage1_snapshot, dict) else {}).get("P") or {}
+        active_bt = str(snap_p.get("type") or "").strip().lower()
+        ql = q.lower()
+        mentions_other_bt = any(
+            w in ql
+            for w in ("arch", "truss", "steel", "composite", "plate girder", "splate", "sbox", "cable", "suspension", "extradosed", "culvert", "boxb", "tbeam", "t-beam", "irc:22", "irc 22", "irc:24", "is:800")
+        )
+        bt_filter = "" if mentions_other_bt else active_bt
+        hits = [
+            h
+            for h in kb_index.search(q, top_k=5, category=cat, scope="main_ai", bridge_type=bt_filter)
+            if not str(h.get("doc_id", "")).startswith("seed_00_permanent_")
+        ][:4]
         for h in hits:
             _add_citation(citations_acc, seen_ids, h, h.get("section_heading", ""), h.get("score", 1.0))
         return {
@@ -1517,7 +1529,7 @@ def _translate_client_tool_call(name: str, args: dict[str, Any]) -> dict[str, An
             return None
         pr = dict(args.get("params") or {}) if isinstance(args.get("params"), dict) else {}
         if tp == "run_stage2_midas" and not pr:
-            pr = {"max_iters": 4, "auto_optimize": True, "auto_cim_pack": True, "capture_views": True}
+            pr = {"max_iters": 2, "auto_optimize": True, "auto_cim_pack": True, "capture_views": True}
         return {
             "type": tp,
             "label": str(args.get("label") or tp.replace("_", " ").title()),
@@ -1556,23 +1568,56 @@ def _build_offline_fallback_reply(
     if actions:
         lbls = ", ".join(a["label"] for a in actions)
         return f"**{lbls}** शुरू कर दिया गया है। किसी भी बिंदु पर चर्चा करनी हो तो बेझिझक लिखें।" if hi else f"Started **{lbls}**. Let me know what you'd like to review or adjust next."
-    return f"वर्तमान ब्रिज: **{title}** ({span})। अपनी साइट की आवश्यकता या सवाल लिखें — मैं चर्चा और ऑटोमेशन दोनों के लिए तैयार हूँ।"
+
+    low = (req.message or "").lower()
+    if "midas" in low and ("round" in low or "iter" in low or "pass" in low):
+        return (
+            "**MIDAS Civil NX में कई राउंड (Iterations) की वास्तविक आवश्यकता:**\n"
+            "- **1 राउंड ही 95% मामलों में पर्याप्त है:** यदि आपके Stage-1 डिज़ाइन के सभी IRC चेक्स पहले पास में सुरक्षित हैं, तो **केवल 1-Pass FEA Verification** पूरा काम कर देता है (5 राउंड की कोई ज़रूरत नहीं)।\n"
+            "- **दूसरा राउंड कब काम आता है:** केवल तब जब पहले FEA पास में कोई चेक (जैसे deflection या stress) फेल हो — ऐप फेल मेंबर का साइज़ बढ़ाकर **Round 2** में बदले हुए self-weight व stiffness के साथ दोबारा FEA वेरिफ़ाई करता है। इसलिए स्मार्ट डिफ़ॉल्ट अब **1–2 Rounds (Early-Stop)** है।"
+        )
+    kb_hits = [h for h in kb_index.search(req.message, top_k=2) if not str(h.get("doc_id", "")).startswith("seed_00_permanent_")]
+    if kb_hits and float(kb_hits[0].get("score") or 0) >= 0.40:
+        h0 = kb_hits[0]
+        snip = re.sub(r"\s+", " ", str(h0.get("content") or "")).strip()[:420]
+        return (
+            f"**{h0.get('title', 'Engineering Reference')} ({h0.get('section_heading', '')}):**\n"
+            f"{snip}\n\n"
+            f"*(नोट: क्लाउड AI सेवा इस क्षण ऑफ़लाइन/अनुपलब्ध थी, इसलिए यह उत्तर सीधे स्थानीय Knowledge Base से दिया गया है।)*"
+        )
+    return (
+        f"⚠️ **AI मॉडल सेवा से इस क्षण संपर्क नहीं हो सका** (नेटवर्क या API कोटा सीमा)। "
+        f"अभी सक्रिय ब्रिज **{title}** ({span}) है — कृपया `⚙ Settings` में API कनेक्शन जाँचें या सीधे कमांड लिखें।"
+        if hi
+        else f"⚠️ **Could not reach the live AI provider** (network or API quota). Active bridge is **{title}** ({span}) — please check API keys in `⚙ Settings` or try again."
+    )
 
 
 def _maybe_attach_implicit_code_citation(
     msg: str,
     citations_acc: list[dict[str, Any]],
     seen_ids: set[str],
+    *,
+    bridge_type: str = "",
+    llm_grounded: bool = True,
 ) -> None:
     """If the user explicitly asked an IRC/IS code question and LLM answered directly, attach verified KB citation."""
-    if citations_acc or _is_conversational_or_greeting(msg):
+    if not llm_grounded or citations_acc or _is_conversational_or_greeting(msg):
         return
     low = (msg or "").lower()
-    if any(k in low for k in ("irc", "is:", "is ", "clearance", "scour", "waterway", "seismic", "deflection", "liquefaction", "bearing", "midas", "cim")):
-        hits = [h for h in kb_index.search(msg, top_k=3) if not str(h.get("doc_id", "")).startswith("seed_00_permanent_")]
-        for h in hits[:2]:
-            if float(h.get("score") or 0) >= 0.25:
+    if any(k in low for k in ("irc:", "irc ", "is:", "clearance", "scour", "waterway", "seismic", "deflection", "liquefaction", "bearing")):
+        bt = (bridge_type or "").lower()
+        is_conc_bridge = bt in ("psci", "tbeam", "box", "slab", "boxb")
+        hits = [h for h in kb_index.search(msg, top_k=4) if not str(h.get("doc_id", "")).startswith("seed_00_permanent_")]
+        for h in hits:
+            cref = str(h.get("code_ref") or h.get("title") or "").upper()
+            # Never attach steel-only codes (IRC:22 / IRC:24 / IS:800) onto pure concrete bridges unless explicitly asked!
+            if is_conc_bridge and any(sc in cref for sc in ("IRC:22", "IRC:24", "IS:800")) and not any(sc.lower() in low for sc in ("irc:22", "irc 22", "irc:24", "irc 24", "is:800", "steel")):
+                continue
+            if float(h.get("score") or 0) >= 0.55:
                 _add_citation(citations_acc, seen_ids, h, h.get("section_heading", ""), h.get("score", 1.0))
+                if len(citations_acc) >= 2:
+                    break
 
 
 def _build_turn_tail_message(req: CopilotChatRequest, compact_ctx: dict[str, Any]) -> str:
@@ -1668,7 +1713,7 @@ def handle_copilot_chat(req: CopilotChatRequest) -> dict[str, Any]:
         if not turn_res:
             break
 
-        mode = "deepseek_grounded" if str(ds_mode).startswith("deepseek") else str(ds_mode)
+        mode = "deepseek_grounded" if str(ds_mode).startswith(("deepseek", "gemini")) else str(ds_mode)
         if turn_res.get("reasoning"):
             reasoning_parts.append(str(turn_res["reasoning"]).strip())
         if turn_res.get("content"):
@@ -1739,7 +1784,14 @@ def handle_copilot_chat(req: CopilotChatRequest) -> dict[str, Any]:
     if not reply_txt:
         reply_txt = _build_offline_fallback_reply(req, client_actions, compact_ctx)
 
-    _maybe_attach_implicit_code_citation(req.message, citations_acc, seen_doc_ids)
+    bt_cur = str(((req.stage1_snapshot or {}).get("P") or {}).get("type") or "")
+    _maybe_attach_implicit_code_citation(
+        req.message,
+        citations_acc,
+        seen_doc_ids,
+        bridge_type=bt_cur,
+        llm_grounded=(mode != "deterministic_kb"),
+    )
 
     fg_actions = [a for a in client_actions if not a.get("background")]
     bg_tasks = [a for a in client_actions if a.get("background")]
@@ -1864,7 +1916,7 @@ def stream_copilot_chat(req: CopilotChatRequest) -> Generator[str, None, None]:
         _accumulate_usage(token_usage, turn_end_data.get("usage") or {})
         ds_mode = str(turn_end_data.get("mode") or "")
         if ds_mode:
-            mode = "deepseek_grounded" if ds_mode.startswith("deepseek") else ds_mode
+            mode = "deepseek_grounded" if ds_mode.startswith(("deepseek", "gemini")) else ds_mode
 
         hop_reason = str(turn_end_data.get("reasoning") or "").strip()
         if hop_reason:
@@ -1967,7 +2019,14 @@ def stream_copilot_chat(req: CopilotChatRequest) -> Generator[str, None, None]:
         reply_txt = _build_offline_fallback_reply(req, client_actions, compact_ctx)
         yield _sse_pack("delta", {"text": reply_txt})
 
-    _maybe_attach_implicit_code_citation(req.message, citations_acc, seen_doc_ids)
+    bt_cur = str(((req.stage1_snapshot or {}).get("P") or {}).get("type") or "")
+    _maybe_attach_implicit_code_citation(
+        req.message,
+        citations_acc,
+        seen_doc_ids,
+        bridge_type=bt_cur,
+        llm_grounded=(mode != "deterministic_kb"),
+    )
 
     fg_actions = [a for a in client_actions if not a.get("background")]
     bg_tasks = [a for a in client_actions if a.get("background")]

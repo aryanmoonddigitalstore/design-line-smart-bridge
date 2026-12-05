@@ -14,6 +14,7 @@ import base64
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,49 @@ _ENV_CANDIDATES = [
     BUNDLE_ROOT / ".env",
     *([] if is_frozen_runtime() else [BUNDLE_ROOT.parent / "boxdraw" / "webapp" / ".env"]),
 ]
+
+GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+# Cooldown tracker when primary DeepSeek key hits HTTP 401/402/403/429 so subsequent hops
+# route directly to Gemini in 0ms without repeating failed HTTP round-trips.
+_DEEPSEEK_COOLDOWN: dict[str, Any] = {
+    "until_ts": 0.0,
+    "reason": "",
+    "key_sig": "",
+}
+
+
+def _normalize_deepseek_model(raw_model: str | None) -> str:
+    m = str(raw_model or "").strip().lower()
+    if "reasoner" in m or "r1" in m:
+        return "deepseek-reasoner"
+    return "deepseek-chat"
+
+
+def _key_fingerprint(key: str) -> str:
+    return f"{len(key)}:{key[:5]}:{key[-3:]}" if len(key) >= 8 else str(len(key))
+
+
+def _is_deepseek_cooled_down(ds_key: str) -> bool:
+    if not ds_key:
+        return True
+    sig = _key_fingerprint(ds_key)
+    if _DEEPSEEK_COOLDOWN["key_sig"] != sig:
+        return False
+    return time.time() < float(_DEEPSEEK_COOLDOWN["until_ts"] or 0.0)
+
+
+def _mark_deepseek_cooldown(ds_key: str, reason: str, duration_s: float = 60.0) -> None:
+    if not ds_key:
+        return
+    _DEEPSEEK_COOLDOWN["key_sig"] = _key_fingerprint(ds_key)
+    _DEEPSEEK_COOLDOWN["until_ts"] = time.time() + duration_s
+    _DEEPSEEK_COOLDOWN["reason"] = reason
+
+
+def _clear_deepseek_cooldown() -> None:
+    _DEEPSEEK_COOLDOWN["until_ts"] = 0.0
+    _DEEPSEEK_COOLDOWN["reason"] = ""
 
 # DeepSeek V3.2 official API pricing (USD per 1M tokens) -> INR @ 86.0
 _USD_TO_INR = 86.0
@@ -131,7 +175,7 @@ def _get_config() -> dict[str, str]:
         merged["GEMINI_API_KEY"] = ui_cfg["gemini_api_key"]
     return {
         "deepseek_key": (merged.get("DEEPSEEK_API_KEY") or "").strip(),
-        "deepseek_model": (merged.get("DEEPSEEK_MODEL") or "deepseek-chat").strip() or "deepseek-chat",
+        "deepseek_model": _normalize_deepseek_model(merged.get("DEEPSEEK_MODEL")),
         "deepseek_base": (merged.get("DEEPSEEK_BASE_URL") or "https://api.deepseek.com").strip() or "https://api.deepseek.com",
         "gemini_key": (merged.get("GEMINI_API_KEY") or "").strip(),
     }
@@ -142,13 +186,17 @@ def get_llm_status() -> dict[str, Any]:
     cfg = _get_config()
     ds_ok = bool(cfg["deepseek_key"])
     gm_ok = bool(cfg["gemini_key"])
+    ds_cooled = _is_deepseek_cooled_down(cfg["deepseek_key"]) if ds_ok else True
+    active_provider = "deepseek" if (ds_ok and not ds_cooled) else ("gemini" if gm_ok else ("deepseek" if ds_ok else "offline_kb"))
+    active_model = cfg["deepseek_model"] if active_provider == "deepseek" else ("gemini-2.5-flash" if active_provider == "gemini" else "deterministic_kb")
     return {
-        "provider": "deepseek" if ds_ok else ("gemini" if gm_ok else "offline_kb"),
+        "provider": active_provider,
         "configured": ds_ok or gm_ok,
         "deepseek_configured": ds_ok,
         "gemini_configured": gm_ok,
-        "model": cfg["deepseek_model"] if ds_ok else ("gemini-2.5-flash" if gm_ok else "deterministic_kb"),
-        "base_url": cfg["deepseek_base"] if ds_ok else "",
+        "failover_active": bool(ds_ok and ds_cooled and gm_ok),
+        "model": active_model,
+        "base_url": cfg["deepseek_base"] if active_provider == "deepseek" else (GEMINI_OPENAI_BASE_URL if active_provider == "gemini" else ""),
         "economy": get_economy_summary(),
     }
 
@@ -183,68 +231,98 @@ def call_deepseek_json(
     reasoning_effort: str = "low",
     timeout_s: float = 75.0,
 ) -> tuple[dict[str, Any] | None, str]:
-    """Call DeepSeek OpenAI-compatible chat completions expecting a JSON object."""
+    """Call DeepSeek (with automatic Gemini failover) expecting a JSON object."""
     cfg = _get_config()
-    key = cfg["deepseek_key"]
-    if not key:
-        return None, "no_deepseek_key"
+    ds_key = cfg["deepseek_key"]
+    gm_key = cfg["gemini_key"]
+    if not ds_key and not gm_key:
+        return None, "no_llm_key"
 
-    model = cfg["deepseek_model"]
-    base = cfg["deepseek_base"].rstrip("/")
-    url = f"{base}/chat/completions"
     full_msgs = [{"role": "system", "content": system_prompt}, *messages]
+    last_err = "llm_failed"
 
-    attempts: list[dict[str, Any]] = [
-        {
-            "model": model,
-            "messages": full_msgs,
-            "temperature": 0.1,
-            "max_tokens": max_tokens,
-            "response_format": {"type": "json_object"},
-            **({"reasoning_effort": reasoning_effort} if reasoning_effort in ("low", "medium", "high") else {}),
-        },
-        # Fallback if a specific model variant rejects reasoning_effort or response_format
-        {
-            "model": model,
-            "messages": full_msgs,
-            "temperature": 0.1,
-            "max_tokens": max_tokens,
-        },
-        {
-            "model": "deepseek-chat",
-            "messages": full_msgs,
+    if ds_key and not _is_deepseek_cooled_down(ds_key):
+        model = cfg["deepseek_model"]
+        url = f"{cfg['deepseek_base'].rstrip('/')}/chat/completions"
+        attempts: list[dict[str, Any]] = [
+            {
+                "model": model,
+                "messages": full_msgs,
+                "temperature": 0.1,
+                "max_tokens": min(max_tokens, 8192),
+                "response_format": {"type": "json_object"},
+                **({"reasoning_effort": reasoning_effort} if "reasoner" in model and reasoning_effort in ("low", "medium", "high") else {}),
+            },
+            {
+                "model": "deepseek-chat",
+                "messages": full_msgs,
+                "temperature": 0.1,
+                "max_tokens": min(max_tokens, 8192),
+                "response_format": {"type": "json_object"},
+            },
+        ]
+        headers = {"Authorization": f"Bearer {ds_key}", "Content-Type": "application/json"}
+        for idx, payload in enumerate(attempts):
+            try:
+                resp = httpx.post(url, headers=headers, json=payload, timeout=timeout_s)
+                if resp.status_code in (401, 402, 403, 429):
+                    _mark_deepseek_cooldown(ds_key, f"http_{resp.status_code}")
+                    last_err = f"auth_or_quota_{resp.status_code}"
+                    break
+                if resp.status_code == 400 and idx + 1 < len(attempts):
+                    last_err = "http_400"
+                    continue
+                if resp.status_code >= 500:
+                    _mark_deepseek_cooldown(ds_key, f"http_{resp.status_code}", duration_s=90.0)
+                    last_err = f"http_{resp.status_code}"
+                    break
+                resp.raise_for_status()
+                _clear_deepseek_cooldown()
+                data = resp.json()
+                choice = (data.get("choices") or [{}])[0]
+                content = (choice.get("message") or {}).get("content") or ""
+                parsed = _extract_json_object(content)
+                if parsed is not None:
+                    return parsed, f"deepseek_{payload['model']}"
+                if content.strip():
+                    return {"reply": content.strip(), "actions": [], "suggested_next_steps": []}, f"deepseek_{payload['model']}_text"
+                last_err = "empty_response"
+            except httpx.TimeoutException:
+                _mark_deepseek_cooldown(ds_key, "timeout", duration_s=60.0)
+                last_err = "timeout"
+                break
+            except Exception as exc:
+                last_err = f"error:{type(exc).__name__}"
+                if idx + 1 >= len(attempts):
+                    break
+
+    # Seamless Gemini OpenAI-compatible failover
+    if gm_key:
+        g_url = f"{GEMINI_OPENAI_BASE_URL}/chat/completions"
+        g_headers = {"Authorization": f"Bearer {gm_key}", "Content-Type": "application/json"}
+        g_payload = {
+            "model": "gemini-2.5-flash",
+            "messages": [{"role": "system", "content": system_prompt + "\n\nIMPORTANT: Return valid JSON object."}, *messages],
             "temperature": 0.1,
             "max_tokens": min(max_tokens, 8192),
             "response_format": {"type": "json_object"},
-        },
-    ]
-
-    last_err = "deepseek_failed"
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    for idx, payload in enumerate(attempts):
+        }
         try:
-            resp = httpx.post(url, headers=headers, json=payload, timeout=timeout_s)
-            if resp.status_code == 400 and idx + 1 < len(attempts):
-                last_err = f"http_400"
-                continue
-            if resp.status_code in (401, 402, 403):
-                return None, f"auth_or_quota_{resp.status_code}"
+            resp = httpx.post(g_url, headers=g_headers, json=g_payload, timeout=timeout_s)
+            if resp.status_code >= 400:
+                g_payload.pop("response_format", None)
+                resp = httpx.post(g_url, headers=g_headers, json=g_payload, timeout=timeout_s)
             resp.raise_for_status()
             data = resp.json()
-            choice = (data.get("choices") or [{}])[0]
-            content = (choice.get("message") or {}).get("content") or ""
+            content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
             parsed = _extract_json_object(content)
             if parsed is not None:
-                return parsed, f"deepseek_{payload['model']}"
+                return parsed, "gemini_2.5_flash"
             if content.strip():
-                return {"reply": content.strip(), "actions": [], "suggested_next_steps": []}, f"deepseek_{payload['model']}_text"
-            last_err = "empty_response"
-        except httpx.TimeoutException:
-            last_err = "timeout"
+                return {"reply": content.strip(), "actions": [], "suggested_next_steps": []}, "gemini_2.5_flash_text"
         except Exception as exc:
-            last_err = f"error:{type(exc).__name__}"
-            if idx + 1 >= len(attempts):
-                break
+            last_err = f"gemini_error:{type(exc).__name__}"
+
     return None, last_err
 
 
@@ -255,43 +333,65 @@ def call_deepseek_text(
     max_tokens: int = 8192,
     timeout_s: float = 55.0,
 ) -> str | None:
-    """Call DeepSeek for freeform technical review text."""
+    """Call DeepSeek (with automatic Gemini failover) for freeform technical review text."""
     cfg = _get_config()
-    key = cfg["deepseek_key"]
-    if not key:
-        return None
-    url = f"{cfg['deepseek_base'].rstrip('/')}/chat/completions"
-    payload: dict[str, Any] = {
-        "model": cfg["deepseek_model"],
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        "temperature": 0.15,
-        "max_tokens": max_tokens,
-    }
-    try:
-        resp = httpx.post(
-            url,
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-            json=payload,
-            timeout=timeout_s,
-        )
-        if resp.status_code >= 400:
-            payload["model"] = "deepseek-chat"
-            payload["max_tokens"] = min(max_tokens, 8192)
+    ds_key = cfg["deepseek_key"]
+    gm_key = cfg["gemini_key"]
+    msgs = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    if ds_key and not _is_deepseek_cooled_down(ds_key):
+        url = f"{cfg['deepseek_base'].rstrip('/')}/chat/completions"
+        payload: dict[str, Any] = {
+            "model": cfg["deepseek_model"],
+            "messages": msgs,
+            "temperature": 0.15,
+            "max_tokens": min(max_tokens, 8192),
+        }
+        try:
             resp = httpx.post(
                 url,
-                headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                headers={"Authorization": f"Bearer {ds_key}", "Content-Type": "application/json"},
                 json=payload,
                 timeout=timeout_s,
             )
-        resp.raise_for_status()
-        data = resp.json()
-        txt = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        return re.sub(r"\n{3,}", "\n\n", txt).strip() or None
-    except Exception:
-        return None
+            if resp.status_code in (401, 402, 403, 429):
+                _mark_deepseek_cooldown(ds_key, f"http_{resp.status_code}")
+            else:
+                if resp.status_code >= 400 and payload["model"] != "deepseek-chat":
+                    payload["model"] = "deepseek-chat"
+                    resp = httpx.post(
+                        url,
+                        headers={"Authorization": f"Bearer {ds_key}", "Content-Type": "application/json"},
+                        json=payload,
+                        timeout=timeout_s,
+                    )
+                resp.raise_for_status()
+                _clear_deepseek_cooldown()
+                data = resp.json()
+                txt = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                out = re.sub(r"\n{3,}", "\n\n", txt).strip()
+                if out:
+                    return out
+        except Exception:
+            pass
+
+    if gm_key:
+        try:
+            resp = httpx.post(
+                f"{GEMINI_OPENAI_BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {gm_key}", "Content-Type": "application/json"},
+                json={"model": "gemini-2.5-flash", "messages": msgs, "temperature": 0.15, "max_tokens": min(max_tokens, 8192)},
+                timeout=timeout_s,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            txt = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            return re.sub(r"\n{3,}", "\n\n", txt).strip() or None
+        except Exception:
+            return None
+    return None
 
 
 def _extract_usage_stats(data: dict[str, Any]) -> dict[str, int]:
@@ -318,74 +418,20 @@ def call_deepseek_agent_turn(
     prefer_fast_chat: bool = True,
     timeout_s: float = 55.0,
 ) -> tuple[dict[str, Any] | None, str, dict[str, int]]:
-    """Call DeepSeek with frozen system prefix + compact messages, returning (json, mode, usage)."""
-    cfg = _get_config()
-    key = cfg["deepseek_key"]
+    """Call DeepSeek (with Gemini failover) with frozen system prefix + compact messages, returning (json, mode, usage)."""
     empty_usage = {"prompt_tokens": 0, "completion_tokens": 0, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 0}
-    if not key:
-        return None, "no_deepseek_key", empty_usage
-
-    cfg_model = cfg["deepseek_model"]
-    # In Smart Eco mode (`prefer_fast_chat=True`), always prefer non-thinking `deepseek-chat` first (~5x cheaper & 3x faster!)
-    primary_model = "deepseek-chat" if (prefer_fast_chat and "reasoner" in cfg_model.lower()) else cfg_model
-    is_reasoner = "reasoner" in primary_model.lower()
-    base = cfg["deepseek_base"].rstrip("/")
-    url = f"{base}/chat/completions"
-    full_msgs = [{"role": "system", "content": system_prompt}, *messages]
-
-    attempts: list[dict[str, Any]] = [
-        {
-            "model": primary_model,
-            "messages": full_msgs,
-            "temperature": 0.1,
-            "max_tokens": max_tokens,
-            "response_format": {"type": "json_object"},
-            **({"reasoning_effort": reasoning_effort} if is_reasoner and reasoning_effort in ("low", "medium", "high") else {}),
-        },
-        {
-            "model": "deepseek-chat",
-            "messages": full_msgs,
-            "temperature": 0.1,
-            "max_tokens": min(max_tokens, 4096),
-            "response_format": {"type": "json_object"},
-        },
-        {
-            "model": "deepseek-chat",
-            "messages": full_msgs,
-            "temperature": 0.1,
-            "max_tokens": min(max_tokens, 4096),
-        },
-    ]
-
-    last_err = "deepseek_failed"
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    for idx, payload in enumerate(attempts):
-        try:
-            resp = httpx.post(url, headers=headers, json=payload, timeout=timeout_s)
-            if resp.status_code == 400 and idx + 1 < len(attempts):
-                last_err = "http_400"
-                continue
-            if resp.status_code in (401, 402, 403):
-                return None, f"auth_or_quota_{resp.status_code}", empty_usage
-            resp.raise_for_status()
-            data = resp.json()
-            u_stats = _extract_usage_stats(data)
-            _record_llm_usage(u_stats)
-            choice = (data.get("choices") or [{}])[0]
-            content = (choice.get("message") or {}).get("content") or ""
-            parsed = _extract_json_object(content)
-            if parsed is not None:
-                return parsed, f"deepseek_{payload['model']}", u_stats
-            if content.strip():
-                return {"status": "final", "reply": salvage_clean_prose(content), "suggested_next_steps": []}, f"deepseek_{payload['model']}_text", u_stats
-            last_err = "empty_response"
-        except httpx.TimeoutException:
-            last_err = "timeout"
-        except Exception as exc:
-            last_err = f"error:{type(exc).__name__}"
-            if idx + 1 >= len(attempts):
-                break
-    return None, last_err, empty_usage
+    parsed, mode = call_deepseek_json(
+        system_prompt,
+        messages,
+        max_tokens=max_tokens,
+        reasoning_effort=reasoning_effort,
+        timeout_s=timeout_s,
+    )
+    if parsed is None:
+        return None, mode, empty_usage
+    if "reply" in parsed and "status" not in parsed:
+        parsed["status"] = "final"
+    return parsed, mode, empty_usage
 
 
 _INTERNAL_NOTE_RE = re.compile(
@@ -562,86 +608,144 @@ def call_deepseek_tools_turn(
     prefer_fast_chat: bool = True,
     timeout_s: float | None = None,
 ) -> tuple[dict[str, Any] | None, str, dict[str, int]]:
-    """Native DeepSeek Function/Tool-Calling turn supporting Fast/Standard (`deepseek-chat`) & High/Max (`deepseek-reasoner`) with KV Prefix Caching."""
+    """Native Function/Tool-Calling turn supporting DeepSeek Primary + Automatic Gemini Failover with KV Prefix Caching."""
     cfg = _get_config()
-    key = cfg["deepseek_key"]
+    ds_key = cfg["deepseek_key"]
+    gm_key = cfg["gemini_key"]
     empty_usage = {"prompt_tokens": 0, "completion_tokens": 0, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 0}
-    if not key:
-        return None, "no_deepseek_key", empty_usage
+    if not ds_key and not gm_key:
+        return None, "no_llm_key", empty_usage
 
     prof = resolve_thinking_profile(thinking_level)
     is_reasoner = bool(prof["is_reasoner"])
-    model_name = prof["model"] if is_reasoner else ("deepseek-chat" if prefer_fast_chat else cfg["deepseek_model"])
     eff_max_tokens = min(int(max_tokens or prof["max_tokens"]), 8192)
     eff_timeout = float(timeout_s or prof["timeout_s"])
-
-    url = f"{cfg['deepseek_base'].rstrip('/')}/chat/completions"
     full_msgs = [{"role": "system", "content": system_prompt}, *messages]
+    last_err = "llm_failed"
 
-    payload: dict[str, Any] = {
-        "model": model_name,
-        "messages": full_msgs,
-        "max_tokens": eff_max_tokens,
-    }
-    if is_reasoner or "reasoner" in model_name.lower():
-        payload["thinking"] = {"type": "enabled"}
-        if prof["level"] == "max":
-            payload["reasoning_effort"] = "high"
-    else:
-        payload["temperature"] = float(prof["temperature"] if temperature is None else temperature)
-    if tools:
-        payload["tools"] = tools
-        payload["tool_choice"] = "auto"
+    # 1. Primary DeepSeek path (skipped immediately during 402/401 cooldown)
+    if ds_key and not _is_deepseek_cooled_down(ds_key):
+        model_name = prof["model"] if is_reasoner else ("deepseek-chat" if prefer_fast_chat else cfg["deepseek_model"])
+        url = f"{cfg['deepseek_base'].rstrip('/')}/chat/completions"
+        payload: dict[str, Any] = {
+            "model": model_name,
+            "messages": full_msgs,
+            "max_tokens": eff_max_tokens,
+        }
+        if is_reasoner or "reasoner" in model_name.lower():
+            payload["thinking"] = {"type": "enabled"}
+            if prof["level"] == "max":
+                payload["reasoning_effort"] = "high"
+        else:
+            payload["temperature"] = float(prof["temperature"] if temperature is None else temperature)
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
 
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    try:
-        resp = httpx.post(url, headers=headers, json=payload, timeout=eff_timeout)
-        if resp.status_code in (401, 402, 403):
-            return None, f"auth_or_quota_{resp.status_code}", empty_usage
-        if resp.status_code >= 400 and payload["model"] != "deepseek-chat":
-            fallback_payload = dict(payload)
-            fallback_payload.pop("thinking", None)
-            fallback_payload.pop("reasoning_effort", None)
-            fallback_payload["model"] = "deepseek-chat"
-            fallback_payload["messages"] = _strip_reasoning_for_chat_fallback(full_msgs)
-            fallback_payload["temperature"] = 0.2
-            fallback_payload["max_tokens"] = min(eff_max_tokens, 4096)
-            resp = httpx.post(url, headers=headers, json=fallback_payload, timeout=eff_timeout)
-            payload = fallback_payload
-        resp.raise_for_status()
-        data = resp.json()
-        u_stats = _extract_usage_stats(data)
-        _record_llm_usage(u_stats)
-        choice = (data.get("choices") or [{}])[0]
-        msg_obj = choice.get("message") or {}
-        raw_content = str(msg_obj.get("content") or "")
-        raw_reasoning = str(msg_obj.get("reasoning_content") or "")
-        clean_content = salvage_clean_prose(raw_content)
-        tool_calls = _parse_tool_calls_list(msg_obj.get("tool_calls"))
+        headers = {"Authorization": f"Bearer {ds_key}", "Content-Type": "application/json"}
+        try:
+            resp = httpx.post(url, headers=headers, json=payload, timeout=eff_timeout)
+            if resp.status_code in (401, 402, 403, 429):
+                _mark_deepseek_cooldown(ds_key, f"http_{resp.status_code}")
+                last_err = f"auth_or_quota_{resp.status_code}"
+            else:
+                if resp.status_code >= 400 and payload["model"] != "deepseek-chat":
+                    fallback_payload = dict(payload)
+                    fallback_payload.pop("thinking", None)
+                    fallback_payload.pop("reasoning_effort", None)
+                    fallback_payload["model"] = "deepseek-chat"
+                    fallback_payload["messages"] = _strip_reasoning_for_chat_fallback(full_msgs)
+                    fallback_payload["temperature"] = 0.2
+                    fallback_payload["max_tokens"] = min(eff_max_tokens, 4096)
+                    resp = httpx.post(url, headers=headers, json=fallback_payload, timeout=eff_timeout)
+                    payload = fallback_payload
+                if resp.status_code >= 500:
+                    _mark_deepseek_cooldown(ds_key, f"http_{resp.status_code}", duration_s=90.0)
+                    last_err = f"http_{resp.status_code}"
+                else:
+                    resp.raise_for_status()
+                    _clear_deepseek_cooldown()
+                    data = resp.json()
+                    u_stats = _extract_usage_stats(data)
+                    _record_llm_usage(u_stats)
+                    choice = (data.get("choices") or [{}])[0]
+                    msg_obj = choice.get("message") or {}
+                    raw_content = str(msg_obj.get("content") or "")
+                    raw_reasoning = str(msg_obj.get("reasoning_content") or "")
+                    clean_content = salvage_clean_prose(raw_content)
+                    tool_calls = _parse_tool_calls_list(msg_obj.get("tool_calls"))
+                    raw_assistant_msg: dict[str, Any] = {"role": "assistant", "content": raw_content or ""}
+                    if "reasoner" in str(payload["model"]).lower():
+                        raw_assistant_msg["reasoning_content"] = raw_reasoning
+                    if tool_calls:
+                        raw_assistant_msg["tool_calls"] = [tc["raw"] for tc in tool_calls]
+                    return (
+                        {
+                            "content": clean_content,
+                            "reasoning": raw_reasoning.strip(),
+                            "tool_calls": tool_calls,
+                            "finish_reason": choice.get("finish_reason") or "stop",
+                            "raw_assistant_msg": raw_assistant_msg,
+                            "thinking_level": prof["level"],
+                        },
+                        f"deepseek_{payload['model']}",
+                        u_stats,
+                    )
+        except httpx.TimeoutException:
+            _mark_deepseek_cooldown(ds_key, "timeout", duration_s=60.0)
+            last_err = "timeout"
+        except Exception as exc:
+            last_err = f"error:{type(exc).__name__}"
 
-        raw_assistant_msg: dict[str, Any] = {"role": "assistant", "content": raw_content or ""}
-        if "reasoner" in str(payload["model"]).lower():
-            # DeepSeek reasoner requires `reasoning_content` on intra-turn assistant tool_calls messages
-            raw_assistant_msg["reasoning_content"] = raw_reasoning
-        if tool_calls:
-            raw_assistant_msg["tool_calls"] = [tc["raw"] for tc in tool_calls]
+    # 2. Automatic Gemini OpenAI-Compatible Tool-Calling Failover
+    if gm_key:
+        g_models = ["gemini-2.5-pro", "gemini-2.5-flash"] if is_reasoner else ["gemini-2.5-flash"]
+        g_url = f"{GEMINI_OPENAI_BASE_URL}/chat/completions"
+        g_headers = {"Authorization": f"Bearer {gm_key}", "Content-Type": "application/json"}
+        clean_msgs = _strip_reasoning_for_chat_fallback(full_msgs)
+        eff_temp = 0.2 if temperature is None else float(temperature)
+        for gm_model in g_models:
+            g_payload: dict[str, Any] = {
+                "model": gm_model,
+                "messages": clean_msgs,
+                "max_tokens": eff_max_tokens,
+                "temperature": eff_temp,
+            }
+            if tools:
+                g_payload["tools"] = tools
+                g_payload["tool_choice"] = "auto"
+            try:
+                resp = httpx.post(g_url, headers=g_headers, json=g_payload, timeout=eff_timeout)
+                if resp.status_code >= 400 and gm_model != "gemini-2.5-flash":
+                    continue
+                resp.raise_for_status()
+                data = resp.json()
+                u_stats = _extract_usage_stats(data)
+                _record_llm_usage(u_stats)
+                choice = (data.get("choices") or [{}])[0]
+                msg_obj = choice.get("message") or {}
+                raw_content = str(msg_obj.get("content") or "")
+                clean_content = salvage_clean_prose(raw_content)
+                tool_calls = _parse_tool_calls_list(msg_obj.get("tool_calls"))
+                raw_assistant_msg = {"role": "assistant", "content": raw_content or ""}
+                if tool_calls:
+                    raw_assistant_msg["tool_calls"] = [tc["raw"] for tc in tool_calls]
+                return (
+                    {
+                        "content": clean_content,
+                        "reasoning": "",
+                        "tool_calls": tool_calls,
+                        "finish_reason": choice.get("finish_reason") or "stop",
+                        "raw_assistant_msg": raw_assistant_msg,
+                        "thinking_level": prof["level"],
+                    },
+                    f"gemini_{gm_model}",
+                    u_stats,
+                )
+            except Exception as exc:
+                last_err = f"gemini_error:{type(exc).__name__}"
 
-        return (
-            {
-                "content": clean_content,
-                "reasoning": raw_reasoning.strip(),
-                "tool_calls": tool_calls,
-                "finish_reason": choice.get("finish_reason") or "stop",
-                "raw_assistant_msg": raw_assistant_msg,
-                "thinking_level": prof["level"],
-            },
-            f"deepseek_{payload['model']}",
-            u_stats,
-        )
-    except httpx.TimeoutException:
-        return None, "timeout", empty_usage
-    except Exception as exc:
-        return None, f"error:{type(exc).__name__}", empty_usage
+    return None, last_err, empty_usage
 
 
 def stream_deepseek_tools_turn(
@@ -654,49 +758,38 @@ def stream_deepseek_tools_turn(
     temperature: float | None = 0.2,
     timeout_s: float | None = None,
 ):
-    """Stream live reasoning (`deepseek-reasoner`), tokens, and native tool_calls from DeepSeek with KV prefix-cache accounting."""
+    """Stream live reasoning, tokens, and native tool_calls from DeepSeek with instant Gemini SSE failover."""
     cfg = _get_config()
-    key = cfg["deepseek_key"]
+    ds_key = cfg["deepseek_key"]
+    gm_key = cfg["gemini_key"]
     empty_usage = {"prompt_tokens": 0, "completion_tokens": 0, "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 0}
-    if not key:
-        yield ("error", {"reason": "no_deepseek_key", "usage": empty_usage})
+    if not ds_key and not gm_key:
+        yield ("error", {"reason": "no_llm_key", "usage": empty_usage})
         return
 
     prof = resolve_thinking_profile(thinking_level)
     is_reasoner = bool(prof["is_reasoner"])
-    model_name = prof["model"]
     eff_max_tokens = min(int(max_tokens or prof["max_tokens"]), 8192)
     eff_timeout = float(timeout_s or prof["timeout_s"])
-
-    url = f"{cfg['deepseek_base'].rstrip('/')}/chat/completions"
     full_msgs = [{"role": "system", "content": system_prompt}, *messages]
-    payload: dict[str, Any] = {
-        "model": model_name,
-        "messages": full_msgs,
-        "max_tokens": eff_max_tokens,
-        "stream": True,
-        "stream_options": {"include_usage": True},
-    }
-    if is_reasoner:
-        payload["thinking"] = {"type": "enabled"}
-        if prof["level"] == "max":
-            payload["reasoning_effort"] = "high"
-    else:
-        payload["temperature"] = float(prof["temperature"] if temperature is None else temperature)
-    if tools:
-        payload["tools"] = tools
-        payload["tool_choice"] = "auto"
 
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     content_parts: list[str] = []
     reasoning_parts: list[str] = []
     tc_accum: dict[int, dict[str, str]] = {}
     u_stats = dict(empty_usage)
     finish_reason = "stop"
 
-    def _consume_stream(req_payload: dict[str, Any]) -> int:
+    def _reset_buffers() -> None:
         nonlocal u_stats, finish_reason
-        with httpx.stream("POST", url, headers=headers, json=req_payload, timeout=eff_timeout) as resp:
+        content_parts.clear()
+        reasoning_parts.clear()
+        tc_accum.clear()
+        u_stats = dict(empty_usage)
+        finish_reason = "stop"
+
+    def _consume_stream(endpoint_url: str, auth_headers: dict[str, str], req_payload: dict[str, Any]) -> int:
+        nonlocal u_stats, finish_reason
+        with httpx.stream("POST", endpoint_url, headers=auth_headers, json=req_payload, timeout=eff_timeout) as resp:
             if resp.status_code >= 400:
                 return resp.status_code
             for raw_line in resp.iter_lines():
@@ -741,75 +834,173 @@ def stream_deepseek_tools_turn(
                         slot["arguments"] += str(fn_d["arguments"])
             return 200
 
-    try:
-        gen = _consume_stream(payload)
-        http_code = 200
-        try:
-            while True:
-                ev = next(gen)
-                yield ev
-        except StopIteration as stop_ex:
-            http_code = int(stop_ex.value or 200)
+    active_mode = ""
+    active_model_used = ""
+    http_code = 500
 
-        # Seamless fallback to deepseek-chat if deepseek-reasoner returned 4xx/5xx
-        if http_code >= 400 and model_name != "deepseek-chat" and http_code not in (401, 402, 403):
-            model_name = "deepseek-chat"
-            fb_payload = dict(payload)
-            fb_payload.pop("thinking", None)
-            fb_payload.pop("reasoning_effort", None)
-            fb_payload["model"] = "deepseek-chat"
-            fb_payload["messages"] = _strip_reasoning_for_chat_fallback(full_msgs)
-            fb_payload["temperature"] = 0.2
-            fb_payload["max_tokens"] = min(eff_max_tokens, 4096)
-            gen2 = _consume_stream(fb_payload)
+    # 1. Try Primary DeepSeek SSE Stream (unless in 401/402/403/429 cooldown)
+    if ds_key and not _is_deepseek_cooled_down(ds_key):
+        model_name = prof["model"]
+        ds_url = f"{cfg['deepseek_base'].rstrip('/')}/chat/completions"
+        ds_headers = {"Authorization": f"Bearer {ds_key}", "Content-Type": "application/json"}
+        payload: dict[str, Any] = {
+            "model": model_name,
+            "messages": full_msgs,
+            "max_tokens": eff_max_tokens,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if is_reasoner:
+            payload["thinking"] = {"type": "enabled"}
+            if prof["level"] == "max":
+                payload["reasoning_effort"] = "high"
+        else:
+            payload["temperature"] = float(prof["temperature"] if temperature is None else temperature)
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+
+        try:
+            gen = _consume_stream(ds_url, ds_headers, payload)
             try:
                 while True:
-                    ev2 = next(gen2)
-                    yield ev2
-            except StopIteration as stop_ex2:
-                http_code = int(stop_ex2.value or 200)
+                    yield next(gen)
+            except StopIteration as stop_ex:
+                http_code = int(stop_ex.value or 200)
 
-        if http_code >= 400:
-            yield ("error", {"reason": f"http_{http_code}", "usage": empty_usage})
-            return
+            if http_code in (401, 402, 403, 429):
+                _mark_deepseek_cooldown(ds_key, f"http_{http_code}")
+            elif http_code >= 400 and model_name != "deepseek-chat":
+                _reset_buffers()
+                model_name = "deepseek-chat"
+                fb_payload = dict(payload)
+                fb_payload.pop("thinking", None)
+                fb_payload.pop("reasoning_effort", None)
+                fb_payload["model"] = "deepseek-chat"
+                fb_payload["messages"] = _strip_reasoning_for_chat_fallback(full_msgs)
+                fb_payload["temperature"] = 0.2
+                fb_payload["max_tokens"] = min(eff_max_tokens, 4096)
+                gen2 = _consume_stream(ds_url, ds_headers, fb_payload)
+                try:
+                    while True:
+                        yield next(gen2)
+                except StopIteration as stop_ex2:
+                    http_code = int(stop_ex2.value or 200)
 
-        if u_stats.get("prompt_tokens", 0) > 0 or u_stats.get("completion_tokens", 0) > 0:
-            _record_llm_usage(u_stats)
+            if http_code == 200 and (content_parts or tc_accum or reasoning_parts):
+                _clear_deepseek_cooldown()
+                active_mode = f"deepseek_{model_name}"
+                active_model_used = model_name
+            elif http_code >= 500:
+                _mark_deepseek_cooldown(ds_key, f"http_{http_code}", duration_s=90.0)
+        except httpx.TimeoutException:
+            _mark_deepseek_cooldown(ds_key, "timeout", duration_s=60.0)
+            http_code = 504
+        except Exception:
+            http_code = 502
 
-        raw_content = "".join(content_parts)
-        raw_reasoning = "".join(reasoning_parts)
-        clean_content = salvage_clean_prose(raw_content)
-        raw_tc_list = [
-            {
-                "id": slot["id"] or f"call_{idx}_{slot['name']}",
-                "type": "function",
-                "function": {"name": slot["name"], "arguments": slot["arguments"] or "{}"},
+    # 2. Seamless Gemini OpenAI-Compatible SSE Stream Failover (+ non-stream safety net!)
+    if not active_mode and gm_key:
+        _reset_buffers()
+        g_models = ["gemini-2.5-pro", "gemini-2.5-flash"] if is_reasoner else ["gemini-2.5-flash"]
+        g_url = f"{GEMINI_OPENAI_BASE_URL}/chat/completions"
+        g_headers = {"Authorization": f"Bearer {gm_key}", "Content-Type": "application/json"}
+        clean_msgs = _strip_reasoning_for_chat_fallback(full_msgs)
+        eff_temp = 0.2 if temperature is None else float(temperature)
+        for gm_model in g_models:
+            _reset_buffers()
+            g_payload: dict[str, Any] = {
+                "model": gm_model,
+                "messages": clean_msgs,
+                "max_tokens": eff_max_tokens,
+                "temperature": eff_temp,
+                "stream": True,
             }
-            for idx, slot in sorted(tc_accum.items())
-            if slot["name"]
-        ]
-        tool_calls = _parse_tool_calls_list(raw_tc_list)
-        raw_assistant_msg: dict[str, Any] = {"role": "assistant", "content": raw_content or ""}
-        if "reasoner" in model_name.lower():
-            raw_assistant_msg["reasoning_content"] = raw_reasoning
-        if tool_calls:
-            raw_assistant_msg["tool_calls"] = [tc["raw"] for tc in tool_calls]
+            if tools:
+                g_payload["tools"] = tools
+                g_payload["tool_choice"] = "auto"
+            try:
+                gen_g = _consume_stream(g_url, g_headers, g_payload)
+                try:
+                    while True:
+                        yield next(gen_g)
+                except StopIteration as stop_g:
+                    http_code = int(stop_g.value or 200)
+                if http_code == 200 and (content_parts or tc_accum):
+                    active_mode = f"gemini_{gm_model}"
+                    active_model_used = gm_model
+                    break
+            except Exception:
+                http_code = 502
 
-        yield (
-            "turn_end",
-            {
-                "content": clean_content,
-                "reasoning": raw_reasoning.strip(),
-                "tool_calls": tool_calls,
-                "finish_reason": finish_reason,
-                "raw_assistant_msg": raw_assistant_msg,
-                "mode": f"deepseek_{model_name}",
-                "thinking_level": prof["level"],
-                "usage": u_stats,
-            },
-        )
-    except Exception as exc:
-        yield ("error", {"reason": f"error:{type(exc).__name__}", "usage": u_stats})
+        # Final non-streaming safety net if SSE chunked framing had empty body
+        if not active_mode:
+            sync_res, sync_mode, sync_u = call_deepseek_tools_turn(
+                system_prompt,
+                messages,
+                tools=tools,
+                thinking_level=thinking_level,
+                max_tokens=eff_max_tokens,
+                temperature=temperature,
+                timeout_s=eff_timeout,
+            )
+            if sync_res:
+                if sync_res.get("content"):
+                    yield ("delta", sync_res["content"])
+                yield (
+                    "turn_end",
+                    {
+                        "content": sync_res.get("content", ""),
+                        "reasoning": sync_res.get("reasoning", ""),
+                        "tool_calls": sync_res.get("tool_calls") or [],
+                        "finish_reason": sync_res.get("finish_reason") or "stop",
+                        "raw_assistant_msg": sync_res["raw_assistant_msg"],
+                        "mode": sync_mode,
+                        "thinking_level": prof["level"],
+                        "usage": sync_u,
+                    },
+                )
+                return
+
+    if not active_mode:
+        yield ("error", {"reason": f"http_{http_code}", "usage": empty_usage})
+        return
+
+    if u_stats.get("prompt_tokens", 0) > 0 or u_stats.get("completion_tokens", 0) > 0:
+        _record_llm_usage(u_stats)
+
+    raw_content = "".join(content_parts)
+    raw_reasoning = "".join(reasoning_parts)
+    clean_content = salvage_clean_prose(raw_content)
+    raw_tc_list = [
+        {
+            "id": slot["id"] or f"call_{idx}_{slot['name']}",
+            "type": "function",
+            "function": {"name": slot["name"], "arguments": slot["arguments"] or "{}"},
+        }
+        for idx, slot in sorted(tc_accum.items())
+        if slot["name"]
+    ]
+    tool_calls = _parse_tool_calls_list(raw_tc_list)
+    raw_assistant_msg: dict[str, Any] = {"role": "assistant", "content": raw_content or ""}
+    if "reasoner" in active_model_used.lower():
+        raw_assistant_msg["reasoning_content"] = raw_reasoning
+    if tool_calls:
+        raw_assistant_msg["tool_calls"] = [tc["raw"] for tc in tool_calls]
+
+    yield (
+        "turn_end",
+        {
+            "content": clean_content,
+            "reasoning": raw_reasoning.strip(),
+            "tool_calls": tool_calls,
+            "finish_reason": finish_reason,
+            "raw_assistant_msg": raw_assistant_msg,
+            "mode": active_mode,
+            "thinking_level": prof["level"],
+            "usage": u_stats,
+        },
+    )
 
 
 def analyze_diagram_vision(

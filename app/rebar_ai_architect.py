@@ -2179,6 +2179,7 @@ def handle_rebar_ai_suggest(payload: dict[str, Any]) -> dict[str, Any]:
     latest_visual_audit: dict[str, Any] | None = None
     prose_parts: list[str] = []
     reasoning_parts: list[str] = []
+    total_cost_inr = 0.0
     tpl_hops = max(3, int(t_prof["max_hops"]))
     tpl_max_toks = min(8192, max(2600, int(t_prof["max_tokens"])))
 
@@ -2193,7 +2194,8 @@ def handle_rebar_ai_suggest(payload: dict[str, Any]) -> dict[str, Any]:
             prefer_fast_chat=not bool(t_prof["is_reasoner"]),
             timeout_s=float(t_prof["timeout_s"]),
         )
-        llm_provider.compute_usage_cost_inr(usage)
+        cost_inr, _ = llm_provider.compute_usage_cost_inr(usage)
+        total_cost_inr += float(cost_inr or 0.0)
         if not turn_res:
             break
         if turn_res.get("reasoning"):
@@ -2349,7 +2351,7 @@ def handle_rebar_ai_suggest(payload: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "ok": True,
-        "cost_inr": 0.0,
+        "cost_inr": round(total_cost_inr, 5),
         "thinking_level": t_prof["level"],
         "reasoning": "\n\n".join(r for r in reasoning_parts if r).strip(),
         "reply": reply_txt,

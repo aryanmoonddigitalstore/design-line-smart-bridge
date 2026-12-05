@@ -420,7 +420,8 @@ def execute_stage2_pipeline(
                 if cur_spec.bridge_type == "boxb"
                 else f"Complete 3D {cur_spec.bridge_type.upper()} Bridge (Superstructure + Piers/Towers + Solid Abutments + Piles < Scour)"
             )
-            emit(16 + (it - 1) * 18, f"Step 2/5 (Round {it}): Sending {model_lbl} & IRC:6 loads to MIDAS Civil NX...")
+            pass_tag = f"Verification Pass {it}" if opts.max_iters > 1 else "1-Pass Verification"
+            emit(min(74, 16 + (it - 1) * 24), f"{pass_tag}: Sending {model_lbl} & IRC:6 loads to MIDAS Civil NX...")
             meta = build_bridge_model(mc, cur_spec, logs)
             inst_bt = str(meta.get("instantiated_bridge_type") or cur_spec.bridge_type).lower()
             if inst_bt != cur_spec.bridge_type:
@@ -437,17 +438,17 @@ def execute_stage2_pipeline(
             except Exception as save_exc:
                 log_step(logs, "/doc/SAVEAS", False, 0, f"Skipped remote save ({save_exc})")
 
-            emit(24 + (it - 1) * 18, f"Step 3/5 (Round {it}): Running 3D Structural Analysis in MIDAS Civil NX...")
+            emit(min(78, 26 + (it - 1) * 24), f"{pass_tag}: Solving 3D FEA Matrix in MIDAS Civil NX...")
             mc.perform_analysis(timeout=(10, 300))
             log_step(logs, "/doc/ANAL", True, 200, f"Iteration {it} solver completed")
 
-            emit(30 + (it - 1) * 18, f"Step 4/5 (Round {it}): Checking Superstructure, Piers, Abutments & Piles per IRC:112 / IRC:78...")
+            emit(min(80, 34 + (it - 1) * 24), f"{pass_tag}: Evaluating Superstructure, Piers, Abutments & Piles per IRC:112 / IRC:78...")
             summary = extract_and_evaluate(mc, cur_spec, meta, logs)
             final_meta = meta
             final_summary = summary
 
             if summary["all_pass"] or not opts.auto_optimize or it == opts.max_iters:
-                action = "All Checks Passed" if summary["all_pass"] else "Stopped at max rounds"
+                action = "All Checks Passed (Converged)" if summary["all_pass"] else "Completed Verification"
                 iterations.append({
                     "iteration": it,
                     "D_total_m": cur_spec.D_total_m,
@@ -459,6 +460,17 @@ def execute_stage2_pipeline(
                 break
 
             next_spec, rationale, fix_evts = _refine_spec_for_failures(cur_spec, summary)
+            # Zero-change convergence guard: never re-run identical FEA model if member bounds are already reached!
+            if not fix_evts or next_spec == cur_spec:
+                iterations.append({
+                    "iteration": it,
+                    "D_total_m": cur_spec.D_total_m,
+                    "worst_dc": summary["worst_dc"],
+                    "all_pass": summary["all_pass"],
+                    "action_taken": "Converged (No further section change applicable)",
+                    "checks": summary["checks"],
+                })
+                break
             all_fix_events.extend(fix_evts)
             iterations.append({
                 "iteration": it,

@@ -933,7 +933,7 @@
       if (art) registerGeneratedArtifact(art);
       chatState.messages.push({
         role: "assistant",
-        content: `**Standardized Bridge Input File Ready!**\n${hEsc(data.summary || "Clean multi-sheet input workbook generated and ready for download.")}`,
+        content: `**Standardized Bridge Input File Ready!**\n${data.summary || "Clean multi-sheet input workbook generated and ready for download."}`,
         actions: [{ label: `Generated ${art ? art.filename : "Input File"}`, ok: true, bg: false }],
         artifacts: art ? [art] : [],
         citations: [],

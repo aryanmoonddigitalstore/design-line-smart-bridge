@@ -1597,6 +1597,64 @@ def api_stage3_generate_detailed_estimate(payload: dict[str, Any]) -> dict[str, 
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.post("/api/report-ai/readiness")
+def api_report_ai_readiness(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    """Evaluate strict MIDAS Civil NX completion gate & scoped KB economy for Final Design Report AI."""
+    try:
+        from app.report_ai_architect import evaluate_midas_report_readiness
+        req_p = dict(payload or {})
+        if cloud_auth.is_cloud_mode():
+            u = getattr(request.state, "cloud_user", None)
+            if u and u.get("role") != "admin":
+                req_p["cloud_non_admin"] = True
+        return evaluate_midas_report_readiness(req_p)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/report-ai/kb-docs")
+def api_report_ai_kb_docs(bridge_type: str = "") -> dict[str, Any]:
+    """Return scoped Report AI Knowledge Base documents, SOR schedules, and Super Instruction."""
+    kb_index.ensure_seeded(False)
+    sor_rate_engine.ensure_sor_schema_and_seed()
+    scoped_docs = kb_index.list_documents(scope="report_ai", bridge_type=bridge_type)
+    all_docs = kb_index.list_documents()
+    sup = kb_index.get_super_instructions()
+    return {
+        "ok": True,
+        "bridge_type": bridge_type,
+        "documents": scoped_docs,
+        "scoped_count": len(scoped_docs),
+        "excluded_noise_count": max(0, len(all_docs) - len(scoped_docs)),
+        "sor_schedules": sor_rate_engine.list_sor_schedules(),
+        "super_instruction": sup.get("report_ai") or "",
+        "super_instruction_chars": int(sup.get("report_ai_chars") or 0),
+    }
+
+
+@app.post("/api/report-ai/import-midas-run")
+async def api_report_ai_import_midas_run(file: UploadFile = File(...), request: Request = None) -> dict[str, Any]:
+    """Import a completed MIDAS Civil NX `run_summary.json` into RUNS_DIR so Final Report AI can verify & lock onto it."""
+    try:
+        raw = await file.read()
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+        if not isinstance(data, dict) or not isinstance(data.get("final_summary"), dict):
+            raise ValueError("Invalid MIDAS run JSON: expected 'final_summary' with completed FEA checks.")
+        rid_raw = re.sub(r"[^A-Za-z0-9._-]+", "_", str(data.get("run_id") or f"imported_nx_{int(time.time())}")).strip("_")[:64]
+        rid = rid_raw or f"imported_nx_{int(time.time())}"
+        data["run_id"] = rid
+        if cloud_auth.is_cloud_mode() and request is not None:
+            u = getattr(request.state, "cloud_user", None)
+            if u and u.get("id"):
+                data["owner_user_id"] = u["id"]
+        rdir = RUNS_DIR / rid
+        rdir.mkdir(parents=True, exist_ok=True)
+        (rdir / "run_summary.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {"ok": True, "run_id": rid, "run_summary": data}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/report-ai/chat")
 def api_report_ai_chat(req: ReportAIChatRequest, request: Request) -> dict[str, Any]:
     try:

@@ -534,12 +534,21 @@ def ensure_seeded(force_reindex: bool = False) -> dict[str, Any]:
             conn.close()
 
 
-def search(query: str, top_k: int = 5, category: str | None = None) -> list[dict[str, Any]]:
-    """Query indexed FTS5 knowledge base safely across arbitrary user/code inputs."""
+def search(
+    query: str,
+    top_k: int = 5,
+    category: str | None = None,
+    *,
+    scope: str | None = None,
+    bridge_type: str = "",
+) -> list[dict[str, Any]]:
+    """Query indexed FTS5 knowledge base safely with optional scope & bridge-type filtering."""
     fts_q = _build_fts_query(query)
     if not fts_q:
         return []
     ensure_seeded(False)
+    req_limit = max(1, min(int(top_k), 25))
+    fetch_limit = min(40, req_limit * 4) if scope else min(30, req_limit * 2)
     with KB_LOCK:
         conn = _get_conn()
         try:
@@ -550,6 +559,7 @@ def search(query: str, top_k: int = 5, category: str | None = None) -> list[dict
                     d.title,
                     d.category,
                     d.code_ref,
+                    d.tags,
                     c.section_heading,
                     c.content,
                     snippet(kb_chunks_fts, 6, '<b>', '</b>', ' ... ', 24) AS snippet,
@@ -563,12 +573,18 @@ def search(query: str, top_k: int = 5, category: str | None = None) -> list[dict
             if category and category.lower() != "all":
                 sql += " AND LOWER(d.category) = LOWER(?)"
                 params.append(category)
+            else:
+                # Never surface internal dev architecture markdowns unless explicitly filtering 'Project Docs'
+                sql += " AND LOWER(d.category) != 'project docs'"
             sql += " ORDER BY raw_score ASC LIMIT ?"
-            params.append(max(1, min(int(top_k), 25)))
+            params.append(fetch_limit)
 
             rows = conn.execute(sql, params).fetchall()
             results: list[dict[str, Any]] = []
             for r in rows:
+                d_row = dict(r)
+                if scope and not _doc_matches_scope(d_row, scope, bridge_type=bridge_type):
+                    continue
                 pos_score = round(max(0.01, -float(r["raw_score"] or 0.0)), 4)
                 results.append({
                     "chunk_id": int(r["chunk_id"]),
@@ -581,6 +597,8 @@ def search(query: str, top_k: int = 5, category: str | None = None) -> list[dict
                     "content": r["content"],
                     "score": pos_score,
                 })
+                if len(results) >= req_limit:
+                    break
             return results
         finally:
             conn.close()
@@ -780,7 +798,7 @@ def ingest_uploaded_file(
         return res
 
 
-def list_documents(category: str | None = None) -> list[dict[str, Any]]:
+def list_documents(category: str | None = None, *, scope: str | None = None, bridge_type: str = "") -> list[dict[str, Any]]:
     ensure_seeded(False)
     with KB_LOCK:
         conn = _get_conn()
@@ -797,6 +815,7 @@ def list_documents(category: str | None = None) -> list[dict[str, Any]]:
                 "WHEN doc_id = 'super_00_report_ai' THEN -1 "
                 "WHEN doc_id = 'seed_00_permanent_expert_core_kb' THEN 0 "
                 "WHEN doc_id = 'seed_00_permanent_template_ai_core_kb' THEN 1 "
+                "WHEN doc_id = 'seed_00_permanent_report_ai_core_kb' THEN 1 "
                 "WHEN added_by = 'user' THEN 2 "
                 "ELSE 3 END, updated_at DESC, title ASC"
             )
@@ -804,6 +823,8 @@ def list_documents(category: str | None = None) -> list[dict[str, Any]]:
             out_list: list[dict[str, Any]] = []
             for r in rows:
                 d = dict(r)
+                if scope and not _doc_matches_scope(d, scope, bridge_type=bridge_type):
+                    continue
                 d["source_path"] = sanitize_display_path(d.get("source_path") or "")
                 out_list.append(d)
             return out_list
@@ -1021,7 +1042,72 @@ def detect_and_record_gap(query: str, hits: list[dict[str, Any]], is_ui_action: 
 
 _CORE_KB_CACHE: dict[str, Any] = {"mtime": -1.0, "text": ""}
 _TPL_CORE_KB_CACHE: dict[str, Any] = {"mtime": -1.0, "text": ""}
+_REP_CORE_KB_CACHE: dict[str, Any] = {"mtime": -1.0, "text": ""}
 _SUPER_INSTR_CACHE: dict[str, Any] = {"mtime": -1.0, "data": {"main_ai": "", "template_ai": "", "report_ai": "", "updated_at": ""}}
+
+
+def _doc_matches_scope(d: dict[str, Any], scope: str | None, bridge_type: str = "") -> bool:
+    """Filter KB documents economically by AI scope ('report_ai', 'main_ai', 'template_ai', or None)."""
+    if not scope:
+        return True
+    sc = scope.strip().lower()
+    did = str(d.get("doc_id") or "").lower()
+    cat = str(d.get("category") or "").strip()
+    cat_l = cat.lower()
+    tags_l = str(d.get("tags") or "").lower()
+    title_l = str(d.get("title") or "").lower()
+    cref_u = f"{d.get('code_ref', '')} {d.get('title', '')}".upper()
+    bt = (bridge_type or "").strip().lower()
+
+    is_internal_dev_or_api_doc = (
+        did.startswith(("seed_rebar_studio_", "seed_nx_pack_kb_02", "seed_nx_pack_kb_03", "seed_nx_pack_kb_04", "seed_midas_cim_"))
+        or "implementation blueprint" in title_l
+        or "complete research" in title_l
+        or "rest api" in title_l
+        or "error atlas" in title_l
+    )
+
+    if sc == "report_ai":
+        if did in ("super_00_report_ai", "seed_00_permanent_report_ai_core_kb"):
+            return True
+        if did.startswith(("super_00_", "seed_00_permanent_")):
+            return False
+        # Exclude internal dev research logs, MIDAS JSON API manuals, and raw run dumps from Report AI KB!
+        if cat_l in ("project docs", "midas manual", "verified run") or is_internal_dev_or_api_doc:
+            return False
+        if "fob" in did and bt not in ("fob", "truss"):
+            return False
+        if "report_ai" in tags_l or cat_l in ("report reference", "schedule of rates (sor)", "project rates", "project standard", "project data"):
+            return True
+        if cat_l == "user reference" and "template_ai" not in tags_l:
+            return True
+        if cat_l == "bridge type guide":
+            if not bt:
+                return True
+            stem = _BRIDGE_GUIDE_FILES.get(bt, "")
+            return bool(stem and did == f"seed_bt_{stem}")
+        if cat_l in ("irc code", "is standard"):
+            is_conc = bt in ("psci", "tbeam", "box", "slab", "boxb")
+            if is_conc and any(x in cref_u for x in ("IRC:22", "IRC:24", "IS:800")):
+                return False
+            return True
+        return False
+
+    if sc == "main_ai":
+        if did.startswith(("super_00_", "seed_00_permanent_")):
+            return did in ("super_00_main_ai", "seed_00_permanent_ai_core_kb")
+        if cat_l == "project docs" or did.startswith("seed_rebar_studio_") or "complete research" in title_l:
+            return False
+        if bt:
+            if cat_l == "bridge type guide":
+                stem = _BRIDGE_GUIDE_FILES.get(bt, "")
+                return bool(stem and did == f"seed_bt_{stem}")
+            if cat_l in ("irc code", "is standard") and bt in ("psci", "tbeam", "box", "slab", "boxb"):
+                if any(x in cref_u for x in ("IRC:22", "IRC:24", "IS:800")):
+                    return False
+        return True
+
+    return True
 
 
 def _read_super_file_raw() -> dict[str, str]:
@@ -1183,6 +1269,23 @@ def get_permanent_template_ai_kb_text() -> str:
         txt = core_path.read_text(encoding="utf-8", errors="replace").strip()
         _TPL_CORE_KB_CACHE["mtime"] = mt
         _TPL_CORE_KB_CACHE["text"] = txt
+        return txt
+    except Exception:
+        return ""
+
+
+def get_permanent_report_ai_kb_text() -> str:
+    """Return byte-identical Permanent Final Design Report AI Blueprint cached by mtime for KV prefix caching."""
+    core_path = SEED_DIR / "00_permanent_report_ai_core_kb.md"
+    if not core_path.is_file():
+        return ""
+    try:
+        mt = core_path.stat().st_mtime
+        if _REP_CORE_KB_CACHE["text"] and abs(_REP_CORE_KB_CACHE["mtime"] - mt) < 1e-6:
+            return str(_REP_CORE_KB_CACHE["text"])
+        txt = core_path.read_text(encoding="utf-8", errors="replace").strip()
+        _REP_CORE_KB_CACHE["mtime"] = mt
+        _REP_CORE_KB_CACHE["text"] = txt
         return txt
     except Exception:
         return ""

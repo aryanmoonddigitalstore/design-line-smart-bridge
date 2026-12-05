@@ -340,12 +340,59 @@ def _short_bbs_group(grp: str) -> str:
     return g[:6]
 
 
+def verify_midas_run_matches_context(
+    run_data: dict[str, Any] | None,
+    ctx: UnifiedBridgeGFCContext,
+) -> tuple[bool, str]:
+    """Strictly verify that a completed MIDAS Civil NX run matches the active bridge's type, spans, length & width."""
+    if not isinstance(run_data, dict):
+        return False, "No MIDAS Civil NX run summary found."
+    fs = run_data.get("final_summary")
+    if not isinstance(fs, dict) or (not fs.get("checks") and fs.get("worst_dc") is None and fs.get("max_girder_moment_kNm") is None):
+        return False, "MIDAS run has no completed FEA summary/checks."
+
+    fspec = run_data.get("final_spec") if isinstance(run_data.get("final_spec"), dict) else {}
+    rmod = run_data.get("resolved_model") if isinstance(run_data.get("resolved_model"), dict) else {}
+    r_bt = str(rmod.get("bridge_type") or fspec.get("bridge_type") or run_data.get("bridge_type") or "").strip().lower()
+    c_bt = str(ctx.bridge_type or "").strip().lower()
+    if not r_bt or r_bt != c_bt:
+        return False, f"MIDAS run bridge type ({r_bt.upper() or 'UNKNOWN'}) does not match active bridge ({c_bt.upper()})."
+
+    c_spans = max(1, int(getattr(ctx, "n_spans", 1) or 1))
+    r_spans_raw = fspec.get("n_spans") or rmod.get("n_spans") or run_data.get("n_spans")
+    if r_spans_raw is not None and int(r_spans_raw) > 0 and int(r_spans_raw) != c_spans:
+        return False, f"MIDAS run span count ({int(r_spans_raw)}) does not match active bridge ({c_spans} spans)."
+
+    c_tot_m = float(getattr(ctx, "total_len_mm", 0.0) or 0.0) / 1000.0
+    r_l_eff = _f(fspec.get("L_eff_m") or run_data.get("L_eff_m"))
+    r_tot_explicit = _f(fspec.get("total_len_m") or fspec.get("L_total_m"))
+    if c_tot_m > 0 and (r_l_eff > 0 or r_tot_explicit > 0) and c_bt not in ("cs", "extra", "susp"):
+        # Civil NX ResolvedSpec may store either total bridge length OR single-span effective length in L_eff_m
+        c_span_m = c_tot_m / c_spans
+        ok_tot_exp = r_tot_explicit > 0 and abs(r_tot_explicit - c_tot_m) <= max(2.8, 0.10 * c_tot_m)
+        ok_tot_eff = r_l_eff > 0 and abs(r_l_eff - c_tot_m) <= max(2.8, 0.10 * c_tot_m)
+        ok_sp_eff = r_l_eff > 0 and abs(r_l_eff - c_span_m) <= max(2.2, 0.10 * c_span_m)
+        if not (ok_tot_exp or ok_tot_eff or ok_sp_eff):
+            return False, f"MIDAS run span/length ({r_l_eff or r_tot_explicit:.1f}m) does not match active bridge ({c_tot_m:.1f}m total / {c_span_m:.1f}m span)."
+
+    c_w_m = float(getattr(ctx, "deck_w_mm", 0.0) or 0.0) / 1000.0
+    r_w_m = _f(fspec.get("deck_width_m") or fspec.get("W_m") or rmod.get("deck_width_m"))
+    if c_w_m > 0 and r_w_m > 0 and abs(r_w_m - c_w_m) > 1.5:
+        return False, f"MIDAS run deck width ({r_w_m:.2f}m) does not match active bridge ({c_w_m:.2f}m)."
+
+    return True, "Verified MIDAS Civil NX run matches active bridge."
+
+
 def _load_midas_run_bundle(
     payload: dict[str, Any],
     ctx: UnifiedBridgeGFCContext,
 ) -> dict[str, Any]:
-    """Load real MIDAS Civil NX run data if explicitly passed or matched by run_id / bridge type."""
+    """Load real MIDAS Civil NX run data if explicitly passed or strictly matched by run_id / active bridge geometry."""
     run_id = str(payload.get("run_id") or "").strip()
+    if run_id.lower() in ("none", "off", "false"):
+        return {"attached": False, "run_id": "", "run_dir": None, "summary": {}, "eigen": {"available": False}, "mct": {"available": False}, "captures": []}
+    if run_id.lower() == "auto":
+        run_id = ""
     passed_run = payload.get("midas_run") if isinstance(payload.get("midas_run"), dict) else None
     allow_auto = bool(payload.get("auto_attach_latest_midas", True))
 
@@ -357,39 +404,42 @@ def _load_midas_run_bundle(
         try:
             cand.relative_to(RUNS_DIR.resolve())
             if (cand / "run_summary.json").is_file():
-                run_dir = cand
-                run_data = json.loads((cand / "run_summary.json").read_text(encoding="utf-8"))
+                j_cand = json.loads((cand / "run_summary.json").read_text(encoding="utf-8"))
+                matched, _ = verify_midas_run_matches_context(j_cand, ctx)
+                if matched or bool(payload.get("allow_explicit_run_override", False)):
+                    run_dir = cand
+                    run_data = j_cand
         except Exception:
             run_dir = None
 
     if run_data is None and passed_run:
         rid = str(passed_run.get("run_id") or "").strip()
         if rid and RUNS_DIR.is_dir() and (RUNS_DIR / rid / "run_summary.json").is_file():
-            run_dir = RUNS_DIR / rid
             try:
-                run_data = json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))
+                j_p = json.loads((RUNS_DIR / rid / "run_summary.json").read_text(encoding="utf-8"))
+                matched, _ = verify_midas_run_matches_context(j_p, ctx)
+                if matched or bool(payload.get("allow_explicit_run_override", False)):
+                    run_dir = RUNS_DIR / rid
+                    run_data = j_p
             except Exception:
-                run_data = passed_run
+                pass
         else:
-            run_data = passed_run
+            matched, _ = verify_midas_run_matches_context(passed_run, ctx)
+            if matched or bool(payload.get("allow_explicit_run_override", False)):
+                run_data = passed_run
 
-    # Optional auto-match latest saved run ONLY if bridge_type matches active bridge cleanly
+    # Optional auto-match latest saved run ONLY if bridge_type, spans, length & width ALL match active bridge!
     if run_data is None and allow_auto and RUNS_DIR.is_dir():
-        btype = str(ctx.bridge_type or "").lower()
         dirs = sorted(
             [d for d in RUNS_DIR.iterdir() if d.is_dir() and (d / "run_summary.json").is_file()],
             key=lambda p: p.stat().st_mtime,
             reverse=True,
         )
-        for d in dirs[:10]:
+        for d in dirs[:20]:
             try:
                 j = json.loads((d / "run_summary.json").read_text(encoding="utf-8"))
-                r_bt = str(
-                    (j.get("resolved_model") or {}).get("bridge_type")
-                    or (j.get("final_spec") or {}).get("bridge_type")
-                    or ""
-                ).lower()
-                if r_bt == btype:
+                matched, _ = verify_midas_run_matches_context(j, ctx)
+                if matched:
                     run_dir = d
                     run_data = j
                     break
@@ -2993,6 +3043,12 @@ def generate_bridge_design_report_pack(
     raw_ctx = extract_unified_gfc_context(req)
     ctx = _adapt_ctx(raw_ctx)
     midas = _load_midas_run_bundle(req, raw_ctx)
+    if bool(req.get("require_midas_complete", False)) and not midas.get("attached"):
+        raise ValueError(
+            f"MIDAS_INCOMPLETE: Stage-2 MIDAS Civil NX 3D FEA verification is not yet completed for the active bridge "
+            f"({ctx.n_spans}×{ctx.span_eff_m:.1f}m {ctx.family_label}, W={ctx.deck_w_m:.2f}m). "
+            f"Please complete MIDAS Civil NX verification in Step 3 first."
+        )
     calc = _compute_engineering_dossier_data(req, ctx, midas)
 
     # Resolve consultant / report metadata cleanly (Consultancy lane only!)

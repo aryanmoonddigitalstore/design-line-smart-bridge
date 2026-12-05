@@ -5451,12 +5451,12 @@ def test_v6_32_k104_manual_and_per_pier_depth_and_gmda_fob_upgrades() -> None:
     from app import sor_rate_engine
     from app.ai_copilot import _sanitize_stage1_patch
 
-    assert APP_VERSION == "6.32.0", f"Expected APP_VERSION 6.32.0, got {APP_VERSION}"
+    assert tuple(int(x) for x in APP_VERSION.split(".")) >= (6, 32, 0), f"Expected APP_VERSION >= 6.32.0, got {APP_VERSION}"
     if BASE_HTML_PATH.is_file():
         assert BASE_HTML_PATH.stat().st_size == 809216, f"Protected Base HTML mutated: {BASE_HTML_PATH.stat().st_size}"
     wrapped = build_wrapped_html()
-    assert "/static/stage1_upgrade.js?v=6.32.0" in wrapped
-    assert "/static/diagrams_pro.js?v=6.32.0" in wrapped
+    assert f"/static/stage1_upgrade.js?v={APP_VERSION}" in wrapped
+    assert f"/static/diagrams_pro.js?v={APP_VERSION}" in wrapped
 
     # 1. Per-pier independent depths (3-span bridge: P1 shallower, P2 deeper)
     payload_indiv = {
@@ -5595,7 +5595,7 @@ def test_v6_32_k104_manual_and_per_pier_depth_and_gmda_fob_upgrades() -> None:
     from fastapi.testclient import TestClient as _TC
     from app.server import app as _app
 
-    assert "/static/fob_studio.js?v=6.32.0" in wrapped
+    assert f"/static/fob_studio.js?v={APP_VERSION}" in wrapped
     tc = _TC(_app)
     r_pr = tc.get("/api/fob/presets")
     assert r_pr.status_code == 200 and r_pr.json()["ok"] is True
@@ -5640,6 +5640,167 @@ def test_v6_32_k104_manual_and_per_pier_depth_and_gmda_fob_upgrades() -> None:
     assert r_htm.status_code == 200 and "SKYWALK" in r_htm.text.upper()
 
     print("[PASS v6.32 K-104 MANUAL & PER-PIER DEPTH + K-105 STANDALONE GMDA FOB STUDIO] All checks PASS!")
+
+
+def test_v6_33_k107_unstuck_ai_midas_gate_final_report_ai_and_scoped_kb() -> None:
+    """Verify v6.33.0 (K-107):
+      1. Main AI un-stuck (Gemini failover on DeepSeek 402 + zero spurious IRC:22 / Project Docs citations on PSC I-Girder + smart offline reply).
+      2. Stage-2 MIDAS smart 1–2 pass convergence (`Stage2Options().max_iters == 2` + zero-change guard).
+      3. Strict Post-MIDAS Gate on Final Design Report AI:
+         - Locked (`midas_gate_locked == True`) when no MIDAS run exists.
+         - Rejects mismatched-span/type run (e.g. 26m splate run when active bridge is 2x30m=60m psci).
+         - Unlocks cleanly (`midas_gate_locked == False`) when matching 60m psci MIDAS run is provided/imported, and compiles 14-Chapter D&D Report Pack (.pdf + .docx + .xlsx + .zip).
+      4. Economical Scoped Report KB (`scope='report_ai'`):
+         - Compact permanent Report AI blueprint (`<= 3500` chars).
+         - Excludes internal `Project Docs` (`02 — Complete Research...`), `MIDAS Manual`, and steel-only `IRC:22` on concrete `psci` bridges.
+         - Compact MIDAS FEA digest (`<= 1800` chars).
+    """
+    import tempfile as _tf
+    from pathlib import Path as _Path
+    from fastapi.testclient import TestClient as _TC
+    from app.app_paths import APP_VERSION
+    from app.html_wrapper import BASE_HTML_PATH, build_wrapped_html
+    from app.bridge_schema import CopilotChatRequest, ReportAIChatRequest, Stage2Options
+    from app import ai_copilot, kb_index, report_ai_architect
+    from app.server import app as _fastapi_app
+
+    assert APP_VERSION == "6.33.0", f"Expected APP_VERSION 6.33.0, got {APP_VERSION}"
+    if BASE_HTML_PATH.is_file():
+        assert BASE_HTML_PATH.stat().st_size == 809216
+    wrapped = build_wrapped_html()
+    assert "/static/report_ai_studio.js?v=6.33.0" in wrapped
+    assert "/static/midas_plugin.js?v=6.33.0" in wrapped
+
+    # 1. Stage-2 smart 1-2 pass default
+    s2_opts = Stage2Options()
+    assert s2_opts.max_iters == 2, f"Expected smart max_iters=2, got {s2_opts.max_iters}"
+
+    # 2. Main AI un-stuck check on exact user question ("in midas why 5 round is required")
+    kb_index.ensure_seeded(False)
+    psci_ctx = {
+        "P": {"type": "psci", "total": 60.0, "spans": 2, "lanes": 2, "cw": 7.5, "fckG": 45, "fckS": 35},
+        "display": {"title": "PSC I-girder and deck slab", "span": "60.0 m (2×30.0 m)"},
+        "design_output": {"pass_summary": {"fails": 0, "warns": 0, "total_checks": 12}},
+    }
+    cp_res = ai_copilot.handle_copilot_chat(
+        CopilotChatRequest(message="in midas why 5 round is required", stage1_snapshot=psci_ctx, thinking_level="fast")
+    )
+    rep_txt = str(cp_res.get("reply") or "")
+    assert "अपनी साइट की आवश्यकता या सवाल लिखें" not in rep_txt, f"Main AI still stuck on generic greeting: {rep_txt}"
+    assert len(rep_txt) >= 60, f"Reply too short: {rep_txt}"
+    for c in cp_res.get("citations") or []:
+        t_low = f"{c.get('title','')} {c.get('code_ref','')} {c.get('category','')}".lower()
+        assert "irc:22" not in t_low, f"Spurious steel IRC:22 citation attached to PSCI question: {c}"
+        assert "complete research" not in t_low and c.get("category") != "Project Docs", f"Internal dev Project Doc leaked into citations: {c}"
+
+    # Also verify offline fallback directly never returns generic greeting on a question
+    off_req = CopilotChatRequest(message="in midas why 5 round is required", context=psci_ctx)
+    off_txt = ai_copilot._build_offline_fallback_reply(off_req, [], psci_ctx)
+    assert "अपनी साइट की आवश्यकता या सवाल लिखें" not in off_txt
+    assert "5" in off_txt and ("MIDAS" in off_txt or "पास" in off_txt or "राउंड" in off_txt)
+
+    # 3. Economical Scoped Report KB & Compact Blueprint
+    perm_bp = kb_index.get_permanent_report_ai_kb_text()
+    assert 400 <= len(perm_bp) <= 3500, f"Permanent Report AI blueprint should be compact (~2.2KB), got {len(perm_bp)}"
+    scoped_docs = kb_index.list_documents(scope="report_ai", bridge_type="psci")
+    assert len(scoped_docs) >= 3
+    for d in scoped_docs:
+        assert d["category"] not in ("Project Docs", "MIDAS Manual", "Verified Run"), f"Unscoped category leaked into report_ai: {d}"
+        assert "irc:22" not in f"{d.get('title','')} {d.get('code_ref','')}".lower(), f"Steel IRC:22 leaked into PSCI report_ai KB: {d}"
+
+    scoped_hits = kb_index.search("MIDAS 5 round research implementation composite IRC 22", top_k=5, scope="report_ai", bridge_type="psci")
+    for h in scoped_hits:
+        assert h["category"] not in ("Project Docs", "MIDAS Manual", "Verified Run")
+        assert "irc:22" not in f"{h.get('title','')} {h.get('code_ref','')}".lower()
+
+    # 4. Strict Post-MIDAS Gate: Locked without matching run, rejects mismatched 26m splate run, unlocks on matching 60m psci run
+    mismatched_run = {
+        "run_id": "test_mismatch_26m_splate",
+        "project_name": "Baramullah_26m",
+        "bridge_type": "splate",
+        "L_eff_m": 26.0,
+        "final_spec": {"bridge_type": "splate", "n_spans": 1, "L_eff_m": 26.0, "W_m": 12.0},
+        "final_summary": {"all_pass": True, "worst_dc": 0.72, "checks": [{"id": "deflection", "label": "Deflection", "dc": 0.72, "status": "PASS"}]},
+    }
+    r_locked = report_ai_architect.evaluate_midas_report_readiness({"P": psci_ctx["P"], "midas_run": mismatched_run})
+    assert r_locked["ready"] is False and r_locked["midas_gate_locked"] is True, f"Mismatched 26m splate run must NOT unlock 60m psci report! Got: {r_locked}"
+
+    blocked_chat = report_ai_architect.handle_report_ai_chat(
+        ReportAIChatRequest(
+            message="Generate final design report",
+            stage1_snapshot={"P": psci_ctx["P"]},
+            midas_run=mismatched_run,
+            require_midas_complete=True,
+        )
+    )
+    assert blocked_chat.get("midas_gate_locked") is True, f"Expected hard Post-MIDAS gate lock, got: {blocked_chat}"
+    assert not blocked_chat.get("artifacts"), "Locked Report AI must never generate artifacts!"
+
+    # Matching completed 2x30m = 60m PSCI MIDAS run
+    matched_psci_run = {
+        "run_id": "verified_psci_60m_k107",
+        "project_name": "Setu_PSCI_60.0m",
+        "bridge_type": "psci",
+        "L_eff_m": 60.0,
+        "iterations": [{"iteration": 1, "D_total_m": 2.0, "worst_dc": 0.78, "all_pass": True, "action_taken": "Pass 1 Verified"}],
+        "final_spec": {"bridge_type": "psci", "n_spans": 2, "L_eff_m": 60.0, "W_m": 8.5, "D_total_m": 2.0},
+        "final_summary": {
+            "all_pass": True,
+            "worst_dc": 0.78,
+            "max_ll_deflection_mm": 14.2,
+            "deflection_limit_mm": 37.5,
+            "checks": [
+                {"id": "equilibrium", "group": "Equilibrium", "label": "3D Reaction Equilibrium", "demand": "9980 kN", "limit": "9985 kN", "dc": 0.99, "status": "PASS"},
+                {"id": "girder_stress", "group": "Superstructure", "label": "PSC Girder Flexure & Stress", "demand": "14.1 MPa", "limit": "18.0 MPa", "dc": 0.78, "status": "PASS"},
+                {"id": "deflection", "group": "Serviceability", "label": "Live-Load Deflection", "demand": "14.2 mm", "limit": "37.5 mm", "dc": 0.38, "status": "PASS"},
+            ],
+            "bearings_by_support": {
+                "A1": {"n_bearings": 4, "max_uls_V_kN": 1820.0, "max_sls_V_kN": 1340.0, "min_sls_V_kN": 410.0, "max_uls_H_kN": 220.0},
+                "P1": {"n_bearings": 8, "max_uls_V_kN": 2150.0, "max_sls_V_kN": 1590.0, "min_sls_V_kN": 480.0, "max_uls_H_kN": 310.0},
+                "A2": {"n_bearings": 4, "max_uls_V_kN": 1820.0, "max_sls_V_kN": 1340.0, "min_sls_V_kN": 410.0, "max_uls_H_kN": 220.0},
+            },
+        },
+        "mct_summary": {"node_count": 148, "elem_count": 192},
+        "eigen_modes": [{"mode": 1, "freq_hz": 2.84, "period_s": 0.352, "ux_pct": 74.2, "uy_pct": 12.1}],
+    }
+    r_ready = report_ai_architect.evaluate_midas_report_readiness({"P": psci_ctx["P"], "midas_run": matched_psci_run})
+    assert r_ready["ready"] is True and r_ready["midas_gate_locked"] is False, f"Expected unlocked on matching run, got: {r_ready}"
+    digest_txt = json.dumps(r_ready["midas_digest"])
+    assert 50 <= len(digest_txt) <= 1800, f"Compact MIDAS digest must stay economical, got {len(digest_txt)} chars"
+
+    # Test API readiness + deterministic 14-Ch Post-MIDAS Report Compilation via _exec_report_tool
+    with _TC(_fastapi_app) as client:
+        rd_http = client.post("/api/report-ai/readiness", json={"P": psci_ctx["P"], "midas_run": matched_psci_run})
+        assert rd_http.status_code == 200 and rd_http.json()["ready"] is True
+        kb_http = client.get("/api/report-ai/kb-docs", params={"bridge_type": "psci"})
+        assert kb_http.status_code == 200 and kb_http.json()["ok"] is True
+
+    artifacts_out: list[dict] = []
+    cits_out: list[dict] = []
+    seen_cits: set[str] = set()
+    req_unlocked = ReportAIChatRequest(
+        message="Compile final report",
+        stage1_snapshot={"P": psci_ctx["P"]},
+        sor_id="jk_jammu_sor_2022_24",
+        midas_run=matched_psci_run,
+        require_midas_complete=True,
+    )
+    tool_rep = report_ai_architect._exec_report_tool(
+        "generate_consistent_report",
+        {
+            "report_scope": "complete",
+            "executive_summary": "Verified 2x30m PSC I-Girder bridge post-MIDAS Civil NX FEA.",
+            "sor_estimate_notes": "Valued strictly on PW(R&B) Jammu SOR.",
+            "recommendations": "Adopt M45 precast girders and POT-PTFE bearings as verified in Civil NX.",
+        },
+        req_unlocked,
+        artifacts_out,
+        cits_out,
+        seen_cits,
+    )
+    assert tool_rep.get("ok") is True, f"Post-MIDAS report compilation failed: {tool_rep}"
+    assert tool_rep.get("pdf_pages", 0) >= 20
+    assert len(artifacts_out) == 4  # PDF, DOCX, XLSX, ZIP
 
 
 def main() -> int:
@@ -5690,6 +5851,7 @@ def main() -> int:
     test_v6_30_k101_no_autorun_excel_extractor_input_file_and_doc_creator()
     test_v6_31_k102_jammu_sor_detailed_estimate_45m_dd_and_consistent_report_ai()
     test_v6_32_k104_manual_and_per_pier_depth_and_gmda_fob_upgrades()
+    test_v6_33_k107_unstuck_ai_midas_gate_final_report_ai_and_scoped_kb()
     return 0
 
 

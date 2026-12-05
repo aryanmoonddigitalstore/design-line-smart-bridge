@@ -26,7 +26,7 @@ except ImportError:
     winreg = None  # type: ignore[assignment]
 
 APP_NAME = "Design Line Smart Bridge"
-APP_VERSION = "6.32.0"
+APP_VERSION = "6.33.0"
 PUBLISHER = "Design Line Consultancy Services Pvt Ltd"
 EXE_NAME = "DesignLineSmartBridge.exe"
 UNINSTALL_REG_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\DesignLineSmartBridge"
