@@ -693,23 +693,6 @@
           ` : ""}
         </div>
       </div>
-
-      <div class="m-card" style="border-color:#93c5fd;background:linear-gradient(135deg,#f0f7ff 0%,#ffffff 100%)">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
-          <div>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <strong style="font-size:14.5px;color:#0f2b46">📘 Separate Final Design Report AI System (Post-MIDAS D&amp;D Standard)</strong>
-              <span class="m-badge ${midasOk ? "ok" : "warn"}">${midasOk ? `✓ MIDAS Verified (${hEsc(rd.matched_run_id)})` : "🔒 Unlocks After Step 3 MIDAS Completion"}</span>
-            </div>
-            <div style="font-size:12px;color:var(--ink2);margin-top:4px">
-              Dedicated AI &amp; Scoped Knowledge Base for generating sample-grade 14-Chapter Final Bridge Design Reports strictly after MIDAS Civil NX verification is complete.
-            </div>
-          </div>
-          <button type="button" class="m-btn primary" id="dl-btn-open-final-report-stage" style="background:#0f2b46;border-color:#0f2b46;font-weight:700">
-            📘 Open Step 5: Final Report AI &rarr;
-          </button>
-        </div>
-      </div>
     `;
 
     const sorSel = document.getElementById("dl-sor-select");

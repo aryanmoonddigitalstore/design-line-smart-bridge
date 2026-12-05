@@ -27,7 +27,7 @@ def test_k120_psci_3zone_templates_and_py_js_parity():
     from app.rebar_builtin_catalog import BUILTIN_REBAR_CATALOG
     from app.rebar_spray_engine import compile_layers_to_spray_groups, evaluate_spray_groups_3d
 
-    assert APP_VERSION == "6.37.0"
+    assert tuple(int(x) for x in APP_VERSION.split(".")) >= (6, 37, 0)
     assert BASE_HTML_PATH.stat().st_size == 809_216
 
     tmap = {t["id"]: t for t in BUILTIN_REBAR_CATALOG}

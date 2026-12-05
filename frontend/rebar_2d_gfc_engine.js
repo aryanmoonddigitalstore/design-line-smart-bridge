@@ -133,84 +133,98 @@
     }
 
     if (cid === "psci_girder") {
-      const W = Number(p.deckW || 8500), D = Number(p.girderD || 1850), wb = Number(p.webB || 260);
-      const bulb = Number(p.bulbW || 680), st = Number(p.slabT || 240), L = Number(p.span || 28000);
+      const W = Number(p.deckW || 8400), D = Number(p.girderD || 2720), wb = Number(p.webB || 300);
+      const bulb = Number(p.bulbW || 900), st = Number(p.slabT || 220), L = Number(p.span || 44500);
       const nG = Math.max(2, Math.round(Number(p.nGirders || 4)));
       const webH = Math.max(600, D - st), hw = 0.5 * W, hl = 0.5 * L;
-      const ebLen = Math.min(1500, 0.12 * L);
+      const ebLen = Math.min(Math.max(1200, Number(p.endBlockL || Math.min(2300, 0.08 * L))), 0.22 * L);
+      const tapLen = Math.min(Math.max(1000, Number(p.taperL || Math.min(2000, 0.07 * L))), 0.20 * L);
       const gXs = (Array.isArray(p.girderYmm) && p.girderYmm.length >= 2)
         ? p.girderYmm.map(Number)
         : (() => {
-            const spG = p.girderSp ? Number(p.girderSp) : (W - 1600) / Math.max(1, nG - 1);
+            const spG = p.girderSp ? Number(p.girderSp) : (W - 1800) / Math.max(1, nG - 1);
             return Array.from({ length: nG }, (_, i) => -0.5 * (nG - 1) * spG + i * spG);
           })();
-      const topFw = Math.max(bulb * 0.92, wb + 320);
-      const zBot = Math.min(260, Math.round(0.16 * webH)), zBotH = zBot + 160;
-      const zTopF = webH - 140, zTopH = zTopF - 120;
-      const cbW = 450, cbH = 950, topCbW = Math.round(0.38 * cbW), kneeCbW = Math.round(0.52 * cbW);
-      const deckWithCb = [
-        [-hw, webH], [hw, webH], [hw, D + cbH], [hw - topCbW, D + cbH], [hw - kneeCbW, D + 330], [hw - cbW, D + 75], [hw - cbW, D],
-        [-hw + cbW, D], [-hw + cbW, D + 75], [-hw + kneeCbW, D + 330], [-hw + topCbW, D + cbH], [-hw, D + cbH],
-      ];
-      const midOutlines = [deckWithCb];
-      const endOutlines = [deckWithCb];
-      for (let i = 0; i < gXs.length; i++) {
-        const gx = gXs[i];
-        midOutlines.push([
+      const topFw = Number(p.topFlangeW || Math.max(bulb, wb + 340));
+      const zBot = Math.min(260, Math.round(0.12 * webH)), zBotH = Math.min(460, zBot + 190);
+      const zTopF = webH - Math.min(150, Math.round(0.07 * webH)), zTopH = zTopF - Math.min(120, Math.round(0.05 * webH));
+      const buildOutlinesForWebW = curWb => gXs.map(gx => {
+        if (curWb >= bulb - 8) {
+          return [
+            [gx - 0.5 * topFw, webH], [gx + 0.5 * topFw, webH],
+            [gx + 0.5 * topFw, zTopF], [gx + 0.5 * bulb, zTopH],
+            [gx + 0.5 * bulb, 0], [gx - 0.5 * bulb, 0],
+            [gx - 0.5 * bulb, zTopH], [gx - 0.5 * topFw, zTopF],
+          ];
+        }
+        return [
           [gx - 0.5 * topFw, webH], [gx + 0.5 * topFw, webH],
-          [gx + 0.5 * topFw, zTopF], [gx + 0.5 * wb, zTopH],
-          [gx + 0.5 * wb, zBotH], [gx + 0.5 * bulb, zBot],
+          [gx + 0.5 * topFw, zTopF], [gx + 0.5 * curWb, zTopH],
+          [gx + 0.5 * curWb, zBotH], [gx + 0.5 * bulb, zBot],
           [gx + 0.5 * bulb, 0], [gx - 0.5 * bulb, 0],
-          [gx - 0.5 * bulb, zBot], [gx - 0.5 * wb, zBotH],
-          [gx - 0.5 * wb, zTopH], [gx - 0.5 * topFw, zTopF],
-        ]);
-        endOutlines.push(rectPoly(gx - 0.5 * bulb, 0, gx + 0.5 * bulb, webH));
-      }
+          [gx - 0.5 * bulb, zBot], [gx - 0.5 * curWb, zBotH],
+          [gx - 0.5 * curWb, zTopH], [gx - 0.5 * topFw, zTopF],
+        ];
+      });
+      const midOutlines = buildOutlinesForWebW(wb);
+      const endOutlines = buildOutlinesForWebW(bulb);
       const gSp = gXs.length >= 2 ? Math.round(Math.abs(gXs[1] - gXs[0])) : 0;
-      const dHMid = [{ a: -hw, b: hw, v: D + cbH, side: "top", tier: 1, lbl: `W = ${fmtMm(W)}` }];
+      const dHMid = [{ a: gXs[0] - 0.5 * topFw, b: gXs[gXs.length - 1] + 0.5 * topFw, v: webH + 160, side: "top", tier: 1, lbl: `${nG} Girders · tf=${fmtMm(topFw)}` }];
       if (gSp > 0) dHMid.push({ a: gXs[0], b: gXs[1], v: 0, side: "bot", tier: 1, lbl: `c/c ${fmtMm(gSp)}` });
-      dHMid.push({ a: gXs[0] - 0.5 * bulb, b: gXs[0] + 0.5 * bulb, v: 0, side: "bot", tier: 2, lbl: `bulb=${fmtMm(bulb)}` });
+      dHMid.push({ a: gXs[0] - 0.5 * bulb, b: gXs[0] + 0.5 * bulb, v: 0, side: "bot", tier: 2, lbl: `bulb=${fmtMm(bulb)} / web=${fmtMm(wb)}` });
       const dV = [
-        { a: webH, b: D, u: -hw, side: "left", tier: 1, lbl: `ds=${fmtMm(st)}` },
-        { a: 0, b: webH, u: -hw, side: "left", tier: 1, lbl: `${fmtMm(webH)}` },
-        { a: 0, b: D, u: -hw, side: "left", tier: 2, lbl: `D = ${fmtMm(D)}` },
+        { a: 0, b: webH, u: gXs[0] - 0.5 * topFw, side: "left", tier: 1, lbl: `H_precast = ${fmtMm(webH)}` },
       ];
       return {
-        title: "PRECAST PSC I-GIRDER / BULB-T + DECK SLAB",
+        title: "PRECAST 3-ZONE PSC L-GIRDER / I-BEAM (+ INTERFACE LOOPS)",
+        _axisSpanMm: L,
+        _psciZoneOutlinesAtCoord: yCoord => {
+          const distEnd = Math.max(0, hl - Math.abs(yCoord));
+          if (distEnd <= ebLen) return { outlines: endOutlines, zoneLbl: `END-BLOCK (${fmtMm(bulb)}mm SOLID)` };
+          if (distEnd <= ebLen + tapLen) {
+            const fT = (distEnd - ebLen) / Math.max(1, tapLen);
+            const wCur = Math.round(bulb + (wb - bulb) * fT);
+            return { outlines: buildOutlinesForWebW(wCur), zoneLbl: `WEB TAPER (bw=${wCur}mm)` };
+          }
+          return { outlines: midOutlines, zoneLbl: `MID-SPAN BULB-I (bw=${fmtMm(wb)}mm)` };
+        },
         plan: {
-          title: "PLAN VIEW (DECK, I-GIRDERS & END BLOCKS)",
+          title: "PLAN VIEW (3-ZONE PRECAST L-GIRDERS: END-BLOCK · TAPER · MID)",
           uAxis: 1, vAxis: 0,
-          outlines: [rectPoly(-hl, -hw, hl, hw)],
+          outlines: gXs.map(gx => rectPoly(-hl, gx - 0.5 * topFw, hl, gx + 0.5 * topFw)),
           dashed: [
-            ...gXs.map(gx => rectPoly(-hl, gx - 0.5 * wb, hl, gx + 0.5 * wb)),
+            ...gXs.map(gx => rectPoly(-hl + ebLen + tapLen, gx - 0.5 * wb, hl - ebLen - tapLen, gx + 0.5 * wb)),
             ...gXs.map(gx => rectPoly(-hl, gx - 0.5 * bulb, -hl + ebLen, gx + 0.5 * bulb)),
             ...gXs.map(gx => rectPoly(hl - ebLen, gx - 0.5 * bulb, hl, gx + 0.5 * bulb)),
           ],
           dimsH: [
-            { a: -hl, b: hl, v: hw, side: "top", tier: 1, lbl: `SPAN L = ${fmtMm(L)}` },
+            { a: -hl, b: hl, v: hw, side: "top", tier: 1, lbl: `GIRDER L = ${fmtMm(L)}` },
             { a: -hl, b: -hl + ebLen, v: -hw, side: "bot", tier: 1, lbl: `EB=${fmtMm(ebLen)}` },
+            { a: -hl + ebLen, b: -hl + ebLen + tapLen, v: -hw, side: "bot", tier: 1, lbl: `TAP=${fmtMm(tapLen)}` },
           ],
-          dimsV: [{ a: -hw, b: hw, u: -hl, side: "left", tier: 1, lbl: `W = ${fmtMm(W)}` }],
+          dimsV: [{ a: gXs[0] - 0.5 * topFw, b: gXs[gXs.length - 1] + 0.5 * topFw, u: -hl, side: "left", tier: 1, lbl: `W_g = ${fmtMm(gXs[gXs.length - 1] - gXs[0] + topFw)}` }],
           cutA: { u: 0, lbl: "A" },
           cutB: { u: -hl + 0.5 * ebLen, lbl: "B" },
         },
         elevation: {
-          title: "LONGITUDINAL ELEVATION (SPAN & END-BLOCK ZONES)",
+          title: "LONGITUDINAL ELEVATION (3-ZONE END-BLOCK · TAPER · MID-SPAN)",
           uAxis: 1, vAxis: 2,
-          outlines: [rectPoly(-hl, 0, hl, D)],
+          outlines: [rectPoly(-hl, 0, hl, webH)],
           dashed: [
-            [[-hl, webH], [hl, webH]],
+            [[-hl, webH + st], [hl, webH + st]],
             [[-hl + ebLen, 0], [-hl + ebLen, webH]],
+            [[-hl + ebLen + tapLen, zBotH], [-hl + ebLen + tapLen, zTopH]],
             [[hl - ebLen, 0], [hl - ebLen, webH]],
+            [[hl - ebLen - tapLen, zBotH], [hl - ebLen - tapLen, zTopH]],
             [[-hl + ebLen, zBot], [hl - ebLen, zBot]],
           ],
           dimsH: [
-            { a: -hl, b: hl, v: D, side: "top", tier: 1, lbl: `SPAN L = ${fmtMm(L)}` },
+            { a: -hl, b: hl, v: webH + st, side: "top", tier: 1, lbl: `GIRDER L = ${fmtMm(L)}` },
             { a: -hl, b: -hl + ebLen, v: 0, side: "bot", tier: 1, lbl: `EB=${fmtMm(ebLen)}` },
+            { a: -hl + ebLen, b: -hl + ebLen + tapLen, v: 0, side: "bot", tier: 1, lbl: `TAP=${fmtMm(tapLen)}` },
           ],
           dimsV: [
-            { a: 0, b: D, u: -hl, side: "left", tier: 1, lbl: `D=${fmtMm(D)}` },
-            { a: webH, b: D, u: hl, side: "right", tier: 1, lbl: `${fmtMm(st)}` },
+            { a: 0, b: webH, u: -hl, side: "left", tier: 1, lbl: `H=${fmtMm(webH)}` },
           ],
           cutA: { u: 0, lbl: "A" },
           cutB: { u: -hl + 0.5 * ebLen, lbl: "B" },
@@ -1393,6 +1407,44 @@
       });
     });
     const singleBarMode = opts.singleBarMode !== false;
+
+    // Multi-Depth / Station Interactive Slicing (`opts.cutRatio` in [0.02..0.98], K-125!)
+    if (opts.cutRatio != null && Number.isFinite(Number(opts.cutRatio))) {
+      const rCut = clamp(Number(opts.cutRatio), 0.02, 0.98);
+      const pUse = params || {};
+      const nAx = viewSpecs.secA.normalAxis;
+      let spanLenMm = 10000;
+      let minAx = -5000;
+      if (nAx === 2) {
+        if (cid === "pier_circ" || cid === "pier_rect") spanLenMm = Number(pUse.hz || 6500);
+        else if (cid === "well_caisson") spanLenMm = Number(pUse.wellH || 14000) + Number(pUse.capD || 1800);
+        else spanLenMm = Number(pUse.abH || 6000);
+        minAx = 0;
+      } else if (nAx === 0) {
+        spanLenMm = Number(pUse.capL || pUse.cgL || pUse.deckW || pUse.abL || 8500);
+        minAx = -0.5 * spanLenMm;
+      } else {
+        spanLenMm = Number(pUse.span || pUse.slL || pUse.barrel || pUse.abL || pUse.pcY || pUse.ftY || 18000);
+        minAx = -0.5 * spanLenMm;
+      }
+      const cCoord = minAx + rCut * spanLenMm;
+      const distMm = Math.round(rCut * spanLenMm);
+      viewSpecs.secA.coordMm = cCoord;
+      if (typeof viewSpecs._psciZoneOutlinesAtCoord === "function") {
+        const zInfo = viewSpecs._psciZoneOutlinesAtCoord(cCoord);
+        viewSpecs.secA.outlines = zInfo.outlines;
+        viewSpecs.secA.title = `SECTION A-A AT ${distMm.toLocaleString("en-IN")} mm (${(rCut * 100).toFixed(0)}% L · ${zInfo.zoneLbl})`;
+      } else {
+        const axTag = nAx === 2 ? "HEIGHT Z" : "STATION";
+        viewSpecs.secA.title = `SECTION A-A AT ${axTag} = ${distMm.toLocaleString("en-IN")} mm (${(rCut * 100).toFixed(0)}%)`;
+      }
+      if (viewSpecs.plan && viewSpecs.plan.cutA && viewSpecs.plan.uAxis === nAx) {
+        viewSpecs.plan.cutA = { u: cCoord, lbl: "A" };
+      }
+      if (viewSpecs.elevation && viewSpecs.elevation.cutA && viewSpecs.elevation.uAxis === nAx) {
+        viewSpecs.elevation.cutA = { u: cCoord, lbl: "A" };
+      }
+    }
 
     const planBars = buildPlanOrElevBars(groupsEval, viewSpecs.plan, singleBarMode);
     const elevBars = buildPlanOrElevBars(groupsEval, viewSpecs.elevation, singleBarMode);

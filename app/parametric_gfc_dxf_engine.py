@@ -2502,29 +2502,39 @@ def generate_complete_5sheet_gfc_pack(
             wr.writerow([s_id, r.sheet_group, r.bar_mark, r.member_location, r.dia_mm, r.spacing_mm or "", r.num_members, r.bars_per_member, r.total_bars, int(r.cut_length_mm), r.unit_wt_kg_m, r.total_wt_kg])
 
     psci_lsp_extra: dict[str, Any] | None = None
-    if str(ctx.bridge_type or "").lower() == "psci":
-        try:
-            from app.rebar_autolisp_engine import build_psci_lsp_payload_from_gfc_ctx, render_psci_lsp_bundle
-            lsp_pl = build_psci_lsp_payload_from_gfc_ctx(ctx)
-            lsp_res = render_psci_lsp_bundle(lsp_pl, theme="dark", include_pdf=True)
-            lsp_f = base_dir / f"SH03A_PSC_L_GIRDER_SD_AUTOLISP_{len_tag}.lsp"
-            sd_dxf_f = base_dir / f"SH03A_PSC_L_GIRDER_SD_21LAYER_{len_tag}.dxf"
-            sd_pdf_f = base_dir / f"SH03A_PSC_L_GIRDER_SD_COLOR_{len_tag}.pdf"
+    autolisp_sd_pack: list[dict[str, Any]] = []
+    try:
+        from app.rebar_autolisp_engine import build_all_bridge_lsp_payloads_from_gfc_ctx, render_component_lsp_bundle
+        all_lsp_pls = build_all_bridge_lsp_payloads_from_gfc_ctx(ctx)
+        lsp_sub = base_dir / "AutoLISP_21Layer_Shop_Drawings"
+        lsp_sub.mkdir(parents=True, exist_ok=True)
+        for pl_item in all_lsp_pls:
+            is_psci_main = pl_item["component"] == "psci_girder"
+            lsp_res = render_component_lsp_bundle(pl_item, theme="dark", include_pdf=is_psci_main)
+            f_stem = f"{pl_item['file_stem']}_{len_tag}"
+            lsp_f = lsp_sub / f"{f_stem}.lsp"
+            sd_dxf_f = lsp_sub / f"{f_stem}_21LAYER.dxf"
             lsp_f.write_text(lsp_res["lsp_text"], encoding="utf-8")
             sd_dxf_f.write_bytes(lsp_res["dxf_bytes"])
-            sd_pdf_f.write_bytes(lsp_res["pdf_bytes"])
-            psci_lsp_extra = {
+            entry_sd: dict[str, Any] = {
+                "component": pl_item["component"],
+                "label": pl_item["label"],
+                "template_used": pl_item["templateName"],
                 "lsp_path": str(lsp_f),
                 "lsp_filename": lsp_f.name,
                 "dxf_path": str(sd_dxf_f),
                 "dxf_filename": sd_dxf_f.name,
-                "pdf_path": str(sd_pdf_f),
-                "pdf_filename": sd_pdf_f.name,
-                "template_used": lsp_pl["templateName"],
                 "audit": lsp_res["audit"],
             }
-        except Exception:
-            psci_lsp_extra = None
+            if is_psci_main and lsp_res.get("pdf_bytes"):
+                sd_pdf_f = base_dir / f"SH03A_PSC_L_GIRDER_SD_COLOR_{len_tag}.pdf"
+                sd_pdf_f.write_bytes(lsp_res["pdf_bytes"])
+                entry_sd["pdf_path"] = str(sd_pdf_f)
+                entry_sd["pdf_filename"] = sd_pdf_f.name
+                psci_lsp_extra = dict(entry_sd)
+            autolisp_sd_pack.append(entry_sd)
+    except Exception:
+        pass
 
     steel_sum = summarize_context_steel(ctx)
     manifest = {
@@ -2538,6 +2548,7 @@ def generate_complete_5sheet_gfc_pack(
         "midas_run_id": ctx.midas_run_id,
         "steel_summary": steel_sum,
         "psci_autolisp_sd": psci_lsp_extra,
+        "autolisp_shop_drawings": autolisp_sd_pack,
         "sheets": sheets_out,
     }
     json_path = base_dir / f"GFC_PACK_MANIFEST_{safe_btype}_{len_tag}.json"
@@ -2548,10 +2559,14 @@ def generate_complete_5sheet_gfc_pack(
         for s_info in sheets_out:
             zf.write(s_info["dxf_path"], arcname=Path(s_info["dxf_path"]).name)
             zf.write(s_info["pdf_path"], arcname=Path(s_info["pdf_path"]).name)
-        if psci_lsp_extra:
-            zf.write(psci_lsp_extra["lsp_path"], arcname=psci_lsp_extra["lsp_filename"])
-            zf.write(psci_lsp_extra["dxf_path"], arcname=psci_lsp_extra["dxf_filename"])
-            zf.write(psci_lsp_extra["pdf_path"], arcname=psci_lsp_extra["pdf_filename"])
+        for sd_info in autolisp_sd_pack:
+            zf.write(sd_info["lsp_path"], arcname=f"AutoLISP_Shop_Drawings/{sd_info['lsp_filename']}")
+            zf.write(sd_info["dxf_path"], arcname=f"AutoLISP_Shop_Drawings/{sd_info['dxf_filename']}")
+            if sd_info.get("component") == "psci_girder" and ctx.bridge_type == "psci":
+                zf.write(sd_info["lsp_path"], arcname=f"SH03A_PSC_L_GIRDER_SD_AUTOLISP_{len_tag}.lsp")
+                zf.write(sd_info["dxf_path"], arcname=f"SH03A_PSC_L_GIRDER_SD_21LAYER_{len_tag}.dxf")
+            if sd_info.get("pdf_path"):
+                zf.write(sd_info["pdf_path"], arcname=sd_info["pdf_filename"])
         zf.write(csv_path, arcname=csv_path.name)
         zf.write(json_path, arcname=json_path.name)
 

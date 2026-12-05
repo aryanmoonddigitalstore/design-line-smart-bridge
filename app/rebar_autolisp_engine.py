@@ -178,7 +178,7 @@ def parse_sexprs(tokens: list[Any]) -> list[Any]:
 class LispRuntime:
     """Deterministic, sandboxed pure-Python AutoLISP evaluator for `entmake` + `_.DIMLINEAR`."""
 
-    def __init__(self, max_steps: int = 250_000) -> None:
+    def __init__(self, max_steps: int = 550_000) -> None:
         self.max_steps = max_steps
         self.steps = 0
         self.globals: dict[str, Any] = {"PI": math.pi, "T": True, "NIL": None}
@@ -756,6 +756,24 @@ def generate_psci_parametric_lsp(payload: dict[str, Any] | None = None) -> str:
     pw_web = round(0.5 * float(p["webB"]) / s_long, 2)
     lap_draw = round(float(lap_mm) / s_long, 2)
 
+    # Elevation vertical Y coordinates scaled 100% parametrically from girderD & slabT (K-122 / K-125)
+    yb_el = 506.81
+    h_el = round(max(14.0, min(42.5, float(h_pre_mm) / float(s_long))), 2)
+    sl_el = round(max(1.8, min(6.0, float(p["slabT"]) / float(s_long))), 2)
+
+    def _yel(y_ref: float) -> float:
+        if y_ref <= 542.15:
+            return round(yb_el + ((y_ref - 506.81) / 35.34) * h_el, 2)
+        return round(yb_el + h_el + ((y_ref - 542.15) / 1.92) * sl_el, 2)
+
+    y_el_top = round(yb_el + h_el, 2)
+    y_el_dslab = round(yb_el + h_el + sl_el, 2)
+    y_el_bub = round(y_el_dslab + 5.6, 2)
+    y_el_dim_top = round(y_el_bub + 8.8, 2)
+    y_el_cut_b = round(y_el_dim_top + 4.4, 2)
+    y_el_cut_t = round(min(588.2, y_el_cut_b + 8.6), 2)
+    dowel_dys = " ".join(f"{_yel(v):.2f}" for v in (514.2, 517.8, 521.4, 525.0, 528.6, 532.2, 535.8, 539.4))
+
     n_g = max(1, int(p["nGirders"]))
     hysd_1g = round(float(ev["hysd_steel_kg"]) / n_g, 1)
     pt_1g = round(float(ev["pt_strand_kg"]) / n_g, 1)
@@ -1146,25 +1164,25 @@ def generate_psci_parametric_lsp(payload: dict[str, Any] | None = None) -> str:
         x3 (+ x2 (/ {float(trans_mm):.1f} {float(s_long):.1f}))
         xs (+ x3 (/ {float(mid_half_mm):.1f} {float(s_long):.1f}))
         xlap {lap_draw:.2f}
-        yb 506.81
-        ybulb1 510.16
-        ybulb2 512.15
-        ytf1   536.83
-        ytf2   540.13
-        ygtop  542.15
-        ydslab 544.07)
+        yb {yb_el:.2f}
+        ybulb1 {_yel(510.16):.2f}
+        ybulb2 {_yel(512.15):.2f}
+        ytf1   {_yel(536.83):.2f}
+        ytf2   {_yel(540.13):.2f}
+        ygtop  {y_el_top:.2f}
+        ydslab {y_el_dslab:.2f})
 
   (dl-line "CONCRETE" x0 yb xs yb)
   (dl-line "CONCRETE" x0 yb x0 ydslab)
-  (dl-poly "CONCRETE" (list (list 70.32 537.89) (list 70.32 ydslab) (list xs ydslab)) nil)
-  (dl-line "CONCRETE" 70.32 537.89 x0 537.89)
-  (dl-line "CONCRETE" 72.98 543.22 xs 543.22)
+  (dl-poly "CONCRETE" (list (list 70.32 {_yel(537.89):.2f}) (list 70.32 ydslab) (list xs ydslab)) nil)
+  (dl-line "CONCRETE" 70.32 {_yel(537.89):.2f} x0 {_yel(537.89):.2f})
+  (dl-line "CONCRETE" 72.98 {_yel(543.22):.2f} xs {_yel(543.22):.2f})
   (dl-line "CONCRETE" x0 ygtop xs ygtop)
   (dl-line "CONCRETE" 82.72 ytf2 xs ytf2)
-  (dl-line "CONCRETE" 82.72 ytf2 82.72 512.15)
-  (dl-line "CONCRETE" x1 538.14 x2 ytf1)
+  (dl-line "CONCRETE" 82.72 ytf2 82.72 ybulb2)
+  (dl-line "CONCRETE" x1 {_yel(538.14):.2f} x2 ytf1)
   (dl-line "CONCRETE" x2 ytf1 xs ytf1)
-  (dl-line "CONCRETE" x1 ybulb1 x1 538.14)
+  (dl-line "CONCRETE" x1 ybulb1 x1 {_yel(538.14):.2f})
   (dl-line "CONCRETE" x2 ybulb2 x2 ytf1)
   (dl-line "CONCRETE" x1 ybulb1 xs ybulb1)
   (dl-line "CONCRETE" x0 ybulb2 82.72 ybulb2)
@@ -1172,43 +1190,41 @@ def generate_psci_parametric_lsp(payload: dict[str, Any] | None = None) -> str:
   (dl-line "CONCRETE" x1 ybulb1 x2 ybulb2)
 
   ;; End Cross-Girder dowel U-bars & dots
-  (dl-rect "REBAR_HIDDEN" 77.39 512.15 82.72 542.15)
-  (dl-rect "REBAR_MAIN"   78.06 513.16 82.08 541.50)
-  (foreach dy '(514.2 517.8 521.4 525.0 528.6 532.2 535.8 539.4)
+  (dl-rect "REBAR_HIDDEN" 77.39 ybulb2 82.72 ygtop)
+  (dl-rect "REBAR_MAIN"   78.06 {_yel(513.16):.2f} 82.08 {_yel(541.50):.2f})
+  (foreach dy '({dowel_dys})
     (dl-dot 78.55 dy 0.42)
     (dl-dot 81.60 dy 0.42)
   )
-  (dl-text "TEXT_LABELS" 44.5 524.2 2.1 "DOWEL BARS"     0.0 0 0 0.84)
-  (dl-text "TEXT_LABELS" 44.5 521.3 2.1 "FOR END CROSS"  0.0 0 0 0.84)
-  (dl-text "TEXT_LABELS" 44.5 518.4 2.1 "GIRDER"         0.0 0 0 0.84)
-  (dl-line "TEXT_LABELS" 64.6 525.0 73.0 525.0)
-  (dl-arrow "TEXT_LABELS" 70.0 525.0 78.0 528.2 1.8 0.60)
-  (dl-arrow "TEXT_LABELS" 70.0 525.0 78.0 525.0 1.8 0.60)
-  (dl-arrow "TEXT_LABELS" 70.0 525.0 78.0 521.0 1.8 0.60)
+  (dl-text "TEXT_LABELS" 24.5 {_yel(524.2):.2f} 2.05 "DOWEL BARS"     0.0 0 0 0.84)
+  (dl-text "TEXT_LABELS" 24.5 {_yel(521.3):.2f} 2.05 "FOR END CROSS"  0.0 0 0 0.84)
+  (dl-text "TEXT_LABELS" 24.5 {_yel(518.4):.2f} 2.05 "GIRDER"         0.0 0 0 0.84)
+  (dl-line "TEXT_LABELS" 46.5 {_yel(525.0):.2f} 61.5 {_yel(525.0):.2f})
+  (dl-arrow "TEXT_LABELS" 61.5 {_yel(525.0):.2f} 78.0 {_yel(528.2):.2f} 1.8 0.60)
+  (dl-arrow "TEXT_LABELS" 61.5 {_yel(525.0):.2f} 78.0 {_yel(525.0):.2f} 1.8 0.60)
 
-  (dl-ltype-line "REBAR_HIDDEN" "DASHED" (- xs 2.0) 510.16 (- xs 2.0) 542.15)
-  (dl-ltype-line "REBAR_HIDDEN" "DASHED" (- xs 1.3) 510.62 (- xs 1.3) 542.15)
+  (dl-ltype-line "REBAR_HIDDEN" "DASHED" (- xs 2.0) ybulb1 (- xs 2.0) ygtop)
+  (dl-ltype-line "REBAR_HIDDEN" "DASHED" (- xs 1.3) {_yel(510.62):.2f} (- xs 1.3) ygtop)
 
   ;; Bearing Mesh 'm1' double layer
-  (dl-ltype-line "REBAR_MESH" "DASHED" 76.75 507.55 83.48 507.55)
-  (dl-ltype-line "REBAR_MESH" "DASHED" 76.75 509.35 83.48 509.35)
-  (dl-rect "TEXT_LABELS" 44.2 504.2 66.2 511.2)
-  (dl-text "TEXT_LABELS" 45.2 508.3 2.05 "MESH REINF." 0.0 0 0 0.84)
-  (dl-text "TEXT_LABELS" 45.2 505.3 2.05 "TYPE \\"m1\\"" 0.0 0 0 0.84)
-  (dl-line "TEXT_LABELS" 66.2 505.2 71.2 505.2)
-  (dl-arrow "TEXT_LABELS" 71.2 505.2 77.2 507.55 1.7 0.55)
-  (dl-arrow "TEXT_LABELS" 71.2 505.2 78.4 509.35 1.7 0.55)
+  (dl-ltype-line "REBAR_MESH" "DASHED" 76.75 {_yel(507.55):.2f} 83.48 {_yel(507.55):.2f})
+  (dl-ltype-line "REBAR_MESH" "DASHED" 76.75 {_yel(509.35):.2f} 83.48 {_yel(509.35):.2f})
+  (dl-rect "TEXT_LABELS" 24.2 504.2 46.2 511.2)
+  (dl-text "TEXT_LABELS" 25.2 508.3 2.05 "MESH REINF." 0.0 0 0 0.84)
+  (dl-text "TEXT_LABELS" 25.2 505.3 2.05 "TYPE \\"m1\\"" 0.0 0 0 0.84)
+  (dl-line "TEXT_LABELS" 46.2 505.2 61.2 505.2)
+  (dl-arrow "TEXT_LABELS" 61.2 505.2 77.2 {_yel(507.55):.2f} 1.7 0.55)
 
   ;; Longitudinal reinforcement lines
-  (dl-line "REBAR_MAIN"     74.08 539.33 (- xs 0.08) 539.33)
-  (dl-line "REBAR_MAIN"     74.08 537.38 (- xs 0.08) 537.38)
-  (dl-line "REBAR_MAIN"     74.08 533.10 (+ x2 xlap) 533.10)
-  (dl-line "REBAR_MAIN"     74.08 527.77 (+ x2 xlap) 527.77)
-  (dl-line "REBAR_WEB_SKIN" 74.08 523.71 (- xs 0.08) 523.71)
-  (dl-line "REBAR_WEB_SKIN" 74.08 515.96 (- xs 0.08) 515.96)
-  (dl-line "REBAR_MAIN"     74.08 508.76 (- xs 0.08) 508.76)
-  (dl-line "REBAR_MAIN"     74.08 509.55 (+ x2 xlap) 509.55)
-  (dl-line "REBAR_MAIN"     (- x2 xlap) 508.15 (- xs 0.08) 508.15)
+  (dl-line "REBAR_MAIN"     74.08 {_yel(539.33):.2f} (- xs 0.08) {_yel(539.33):.2f})
+  (dl-line "REBAR_MAIN"     74.08 {_yel(537.38):.2f} (- xs 0.08) {_yel(537.38):.2f})
+  (dl-line "REBAR_MAIN"     74.08 {_yel(533.10):.2f} (+ x2 xlap) {_yel(533.10):.2f})
+  (dl-line "REBAR_MAIN"     74.08 {_yel(527.77):.2f} (+ x2 xlap) {_yel(527.77):.2f})
+  (dl-line "REBAR_WEB_SKIN" 74.08 {_yel(523.71):.2f} (- xs 0.08) {_yel(523.71):.2f})
+  (dl-line "REBAR_WEB_SKIN" 74.08 {_yel(515.96):.2f} (- xs 0.08) {_yel(515.96):.2f})
+  (dl-line "REBAR_MAIN"     74.08 {_yel(508.76):.2f} (- xs 0.08) {_yel(508.76):.2f})
+  (dl-line "REBAR_MAIN"     74.08 {_yel(509.55):.2f} (+ x2 xlap) {_yel(509.55):.2f})
+  (dl-line "REBAR_MAIN"     (- x2 xlap) {_yel(508.15):.2f} (- xs 0.08) {_yel(508.15):.2f})
   (dl-dim-h "GFC_DIM_LONG" (- x2 xlap) x2 yb yb 501.40 "")
   (dl-dim-h "GFC_DIM_LONG" x2 (+ x2 xlap) yb yb 501.40 "")
 
@@ -1217,100 +1233,94 @@ def generate_psci_parametric_lsp(payload: dict[str, Any] | None = None) -> str:
         xb3 (* 0.5 (+ x1 x2))
         xc2 (* 0.5 (+ x2 x3))
         xd1 (+ x3 (* 0.52 (- xs x3))))
-  (dl-line "REBAR_STIRRUP" (- xa3 2.0) 535.8  (- xa3 2.0) 543.4)
-  (dl-line "REBAR_STIRRUP" (+ xa3 1.5) 508.76 (+ xa3 1.5) 543.4)
-  (dl-line "REBAR_STIRRUP" xb3         508.76 xb3         543.4)
-  (dl-line "REBAR_STIRRUP" (- xc2 1.8) 535.8  (- xc2 1.8) 543.4)
-  (dl-line "REBAR_STIRRUP" (+ xc2 1.8) 508.76 (+ xc2 1.8) 543.4)
-  (dl-line "REBAR_STIRRUP" (- xd1 2.0) 535.8  (- xd1 2.0) 543.4)
-  (dl-line "REBAR_STIRRUP" (+ xd1 2.0) 508.76 (+ xd1 2.0) 543.4)
+  (dl-line "REBAR_STIRRUP" (- xa3 2.0) {_yel(535.8):.2f}  (- xa3 2.0) {_yel(543.4):.2f})
+  (dl-line "REBAR_STIRRUP" (+ xa3 1.5) {_yel(508.76):.2f} (+ xa3 1.5) {_yel(543.4):.2f})
+  (dl-line "REBAR_STIRRUP" xb3         {_yel(508.76):.2f} xb3         {_yel(543.4):.2f})
+  (dl-line "REBAR_STIRRUP" (- xc2 1.8) {_yel(535.8):.2f}  (- xc2 1.8) {_yel(543.4):.2f})
+  (dl-line "REBAR_STIRRUP" (+ xc2 1.8) {_yel(508.76):.2f} (+ xc2 1.8) {_yel(543.4):.2f})
+  (dl-line "REBAR_STIRRUP" (- xd1 2.0) {_yel(535.8):.2f}  (- xd1 2.0) {_yel(543.4):.2f})
+  (dl-line "REBAR_STIRRUP" (+ xd1 2.0) {_yel(508.76):.2f} (+ xd1 2.0) {_yel(543.4):.2f})
 
-  (dl-line "REBAR_STIRRUP" (+ x1 4.0)  508.15 (+ x1 4.0)  516.8)
-  (dl-line "REBAR_STIRRUP" (+ xc2 3.0) 508.15 (+ xc2 3.0) 516.8)
-  (dl-line "REBAR_STIRRUP" (+ xd1 16.0) 508.15 (+ xd1 16.0) 516.8)
+  (dl-line "REBAR_STIRRUP" (+ x1 4.0)   {_yel(508.15):.2f} (+ x1 4.0)   {_yel(516.8):.2f})
+  (dl-line "REBAR_STIRRUP" (+ xc2 3.0)  {_yel(508.15):.2f} (+ xc2 3.0)  {_yel(516.8):.2f})
+  (dl-line "REBAR_STIRRUP" (+ xd1 16.0) {_yel(508.15):.2f} (+ xd1 16.0) {_yel(516.8):.2f})
 
   ;; Bar-Mark Callouts & Leaders on BAR_LABELS
-  (dl-bm  77.11 549.68 3.05 "d3")
-  (dl-text "BAR_LABELS" 83.40 549.68 2.3 "+" 0.0 1 2 0.85)
-  (dl-bm  89.68 549.68 3.05 "e3")
-  (dl-poly "BAR_LABELS" (list (list 92.73 549.68) (list (+ xa3 0.2) 549.68) (list (+ xa3 0.2) 542.46) (list (- xa3 2.0) 542.46)) nil)
-  (dl-dot-on "BAR_LABELS" (- xa3 2.0) 540.5 0.35)
+  (dl-bm  77.11 {y_el_bub:.2f} 3.05 "d3")
+  (dl-text "BAR_LABELS" 83.40 {y_el_bub:.2f} 2.3 "+" 0.0 1 2 0.85)
+  (dl-bm  89.68 {y_el_bub:.2f} 3.05 "e3")
+  (dl-poly "BAR_LABELS" (list (list 92.73 {y_el_bub:.2f}) (list (+ xa3 0.2) {y_el_bub:.2f}) (list (+ xa3 0.2) {_yel(542.46):.2f}) (list (- xa3 2.0) {_yel(542.46):.2f})) nil)
+  (dl-dot-on "BAR_LABELS" (- xa3 2.0) {_yel(540.5):.2f} 0.35)
 
-  (dl-bm 101.58 549.68 3.05 "h1")
-  (dl-poly "BAR_LABELS" (list (list 98.53 549.68) (list (+ xa3 1.5) 549.68) (list (+ xa3 1.5) 515.96)) nil)
-  (dl-arrow "BAR_LABELS" (+ xa3 1.5) 530.0 (+ xa3 1.5) 533.10 1.6 0.55)
-  (dl-arrow "BAR_LABELS" (+ xa3 1.5) 520.0 (+ xa3 1.5) 515.96 1.6 0.55)
+  (dl-bm 101.58 {y_el_bub:.2f} 3.05 "h1")
+  (dl-poly "BAR_LABELS" (list (list 98.53 {y_el_bub:.2f}) (list (+ xa3 1.5) {y_el_bub:.2f}) (list (+ xa3 1.5) {_yel(515.96):.2f})) nil)
 
-  (dl-bm 111.50 549.68 3.05 "a3")
-  (dl-poly "BAR_LABELS" (list (list 114.55 549.68) (list (+ xb3 2.0) 549.68) (list (+ xb3 2.0) 534.08) (list xb3 534.08)) nil)
-  (dl-dot-on "BAR_LABELS" xb3 534.08 0.35)
+  (dl-bm 111.50 {y_el_bub:.2f} 3.05 "a3")
+  (dl-poly "BAR_LABELS" (list (list 114.55 {y_el_bub:.2f}) (list (+ xb3 2.0) {y_el_bub:.2f}) (list (+ xb3 2.0) {_yel(534.08):.2f}) (list xb3 {_yel(534.08):.2f})) nil)
+  (dl-dot-on "BAR_LABELS" xb3 {_yel(534.08):.2f} 0.35)
 
-  (dl-bm 122.00 549.68 3.05 "d2")
-  (dl-text "BAR_LABELS" 128.00 549.68 2.3 "+" 0.0 1 2 0.85)
-  (dl-bm 134.00 549.68 3.05 "e2")
-  (dl-poly "BAR_LABELS" (list (list 137.05 549.68) (list (- xc2 1.8) 549.68) (list (- xc2 1.8) 542.46)) nil)
-  (dl-dot-on "BAR_LABELS" (- xc2 1.8) 540.5 0.35)
+  (dl-bm 122.00 {y_el_bub:.2f} 3.05 "d2")
+  (dl-text "BAR_LABELS" 128.00 {y_el_bub:.2f} 2.3 "+" 0.0 1 2 0.85)
+  (dl-bm 134.00 {y_el_bub:.2f} 3.05 "e2")
+  (dl-poly "BAR_LABELS" (list (list 137.05 {y_el_bub:.2f}) (list (- xc2 1.8) {y_el_bub:.2f}) (list (- xc2 1.8) {_yel(542.46):.2f})) nil)
+  (dl-dot-on "BAR_LABELS" (- xc2 1.8) {_yel(540.5):.2f} 0.35)
 
-  (dl-bm 146.50 549.68 3.05 "a2")
-  (dl-poly "BAR_LABELS" (list (list 143.45 549.68) (list (+ xc2 1.8) 549.68) (list (+ xc2 1.8) 534.08)) nil)
-  (dl-dot-on "BAR_LABELS" (+ xc2 1.8) 534.08 0.35)
+  (dl-bm 146.50 {y_el_bub:.2f} 3.05 "a2")
+  (dl-poly "BAR_LABELS" (list (list 143.45 {y_el_bub:.2f}) (list (+ xc2 1.8) {y_el_bub:.2f}) (list (+ xc2 1.8) {_yel(534.08):.2f})) nil)
+  (dl-dot-on "BAR_LABELS" (+ xc2 1.8) {_yel(534.08):.2f} 0.35)
 
-  (dl-bm 157.50 549.63 3.05 "b1")
-  (dl-poly "BAR_LABELS" '((154.45 549.63) (152.50 549.63) (152.50 539.33)) nil)
-  (dl-arrow "BAR_LABELS" 152.50 542.5 152.50 539.33 1.6 0.55)
+  (dl-bm 157.50 {y_el_bub:.2f} 3.05 "b1")
+  (dl-poly "BAR_LABELS" (list (list 154.45 {y_el_bub:.2f}) (list 152.50 {y_el_bub:.2f}) (list 152.50 {_yel(539.33):.2f})) nil)
 
-  (dl-bm 169.00 549.63 3.05 "c1")
-  (dl-poly "BAR_LABELS" '((165.95 549.63) (164.00 549.63) (164.00 537.38)) nil)
-  (dl-arrow "BAR_LABELS" 164.00 541.0 164.00 537.38 1.6 0.55)
+  (dl-bm 169.00 {y_el_bub:.2f} 3.05 "c1")
+  (dl-poly "BAR_LABELS" (list (list 165.95 {y_el_bub:.2f}) (list 164.00 {y_el_bub:.2f}) (list 164.00 {_yel(537.38):.2f})) nil)
 
-  (dl-bm 180.50 549.63 3.05 "i1")
-  (dl-poly "BAR_LABELS" '((177.45 549.63) (175.00 549.63) (175.00 515.96)) nil)
-  (dl-arrow "BAR_LABELS" 175.00 530.0 175.00 533.10 1.6 0.55)
-  (dl-arrow "BAR_LABELS" 175.00 520.0 175.00 515.96 1.6 0.55)
+  (dl-bm 180.50 {y_el_bub:.2f} 3.05 "i1")
+  (dl-poly "BAR_LABELS" (list (list 177.45 {y_el_bub:.2f}) (list 175.00 {y_el_bub:.2f}) (list 175.00 {_yel(515.96):.2f})) nil)
 
-  (dl-bm (- xd1 16.0) 549.68 3.05 "d1")
-  (dl-text "BAR_LABELS" (- xd1 10.0) 549.68 2.3 "+" 0.0 1 2 0.85)
-  (dl-bm (- xd1 4.0)  549.68 3.05 "e1")
-  (dl-poly "BAR_LABELS" (list (list (- xd1 0.95) 549.68) (list (- xd1 2.0) 542.46)) nil)
-  (dl-dot-on "BAR_LABELS" (- xd1 2.0) 540.5 0.35)
+  (dl-bm (- xd1 16.0) {y_el_bub:.2f} 3.05 "d1")
+  (dl-text "BAR_LABELS" (- xd1 10.0) {y_el_bub:.2f} 2.3 "+" 0.0 1 2 0.85)
+  (dl-bm (- xd1 4.0)  {y_el_bub:.2f} 3.05 "e1")
+  (dl-poly "BAR_LABELS" (list (list (- xd1 0.95) {y_el_bub:.2f}) (list (- xd1 2.0) {_yel(542.46):.2f})) nil)
+  (dl-dot-on "BAR_LABELS" (- xd1 2.0) {_yel(540.5):.2f} 0.35)
 
-  (dl-bm (+ xd1 8.5) 549.68 3.05 "a1")
-  (dl-poly "BAR_LABELS" (list (list (+ xd1 5.45) 549.68) (list (+ xd1 2.0) 549.68) (list (+ xd1 2.0) 534.08)) nil)
-  (dl-dot-on "BAR_LABELS" (+ xd1 2.0) 534.08 0.35)
+  (dl-bm (+ xd1 8.5) {y_el_bub:.2f} 3.05 "a1")
+  (dl-poly "BAR_LABELS" (list (list (+ xd1 5.45) {y_el_bub:.2f}) (list (+ xd1 2.0) {y_el_bub:.2f}) (list (+ xd1 2.0) {_yel(534.08):.2f})) nil)
+  (dl-dot-on "BAR_LABELS" (+ xd1 2.0) {_yel(534.08):.2f} 0.35)
 
   ;; DECK SLAB note
-  (dl-poly "TEXT_LABELS" (list (list (+ xd1 24.0) 549.5) (list (+ xd1 20.5) 549.5) (list (+ xd1 20.5) 543.6)) nil)
-  (dl-arrow "TEXT_LABELS" (+ xd1 20.5) 546.5 (+ xd1 20.5) 543.6 1.6 0.55)
-  (dl-text "TEXT_LABELS" (+ xd1 24.8) 548.4 3.0 "DECK SLAB" 0.0 0 0 0.88)
+  (dl-poly "TEXT_LABELS" (list (list (+ xd1 24.0) {y_el_bub:.2f}) (list (+ xd1 20.5) {y_el_bub:.2f}) (list (+ xd1 20.5) {_yel(543.6):.2f})) nil)
+  (dl-text "TEXT_LABELS" (+ xd1 24.8) {y_el_bub - 1.1:.2f} 3.0 "DECK SLAB" 0.0 0 0 0.88)
 
   ;; Mid-bulb j3, j2, j1 callouts
-  (dl-bm (+ x1 10.5) 519.79 3.05 "j3")
-  (dl-poly "BAR_LABELS" (list (list (+ x1 7.45) 519.79) (list (+ x1 4.0) 515.0)) nil)
-  (dl-bm (+ xc2 9.5) 519.66 3.05 "j2")
-  (dl-poly "BAR_LABELS" (list (list (+ xc2 6.45) 519.66) (list (+ xc2 3.0) 515.0)) nil)
-  (dl-bm (+ xd1 22.5) 519.66 3.05 "j1")
-  (dl-poly "BAR_LABELS" (list (list (+ xd1 19.45) 519.66) (list (+ xd1 16.0) 515.0)) nil)
+  (dl-bm (+ x1 10.5) {_yel(519.79):.2f} 3.05 "j3")
+  (dl-poly "BAR_LABELS" (list (list (+ x1 7.45) {_yel(519.79):.2f}) (list (+ x1 4.0) {_yel(515.0):.2f})) nil)
+  (dl-bm (+ xc2 9.5) {_yel(519.66):.2f} 3.05 "j2")
+  (dl-poly "BAR_LABELS" (list (list (+ xc2 6.45) {_yel(519.66):.2f}) (list (+ xc2 3.0) {_yel(515.0):.2f})) nil)
+  (dl-bm (+ xd1 22.5) {_yel(519.66):.2f} 3.05 "j1")
+  (dl-poly "BAR_LABELS" (list (list (+ xd1 19.45) {_yel(519.66):.2f}) (list (+ xd1 16.0) {_yel(515.0):.2f})) nil)
 
   ;; Bottom row k1a, k1, g1 callouts
   (dl-bm  85.24 500.06 3.35 "k1a")
-  (dl-poly "BAR_LABELS" '((88.59 500.06) (90.8 500.06) (90.8 509.55)) nil)
-  (dl-arrow "BAR_LABELS" 90.8 505.0 90.8 509.55 1.6 0.55)
+  (dl-poly "BAR_LABELS" (list '(88.59 500.06) '(90.8 500.06) (list 90.8 {_yel(509.55):.2f})) nil)
 
   (dl-bm (- x2 14.0) 500.27 3.35 "k1")
-  (dl-poly "BAR_LABELS" (list (list (- x2 10.65) 500.27) (list (- x2 3.0) 508.15)) nil)
+  (dl-poly "BAR_LABELS" (list (list (- x2 10.65) 500.27) (list (- x2 3.0) {_yel(508.15):.2f})) nil)
 
   (dl-bm (+ x2 14.0) 500.27 3.35 "k1a")
-  (dl-poly "BAR_LABELS" (list (list (+ x2 10.65) 500.27) (list (+ x2 3.0) 509.55)) nil)
+  (dl-poly "BAR_LABELS" (list (list (+ x2 10.65) 500.27) (list (+ x2 3.0) {_yel(509.55):.2f})) nil)
 
   (dl-bm (+ xd1 4.0) 501.50 3.05 "g1")
-  (dl-poly "BAR_LABELS" (list (list (+ xd1 0.95) 501.50) (list (- xd1 2.0) 501.50) (list (- xd1 2.0) 508.76)) nil)
-  (dl-arrow "BAR_LABELS" (- xd1 2.0) 504.5 (- xd1 2.0) 508.76 1.6 0.55)
+  (dl-poly "BAR_LABELS" (list (list (+ xd1 0.95) 501.50) (list (- xd1 2.0) 501.50) (list (- xd1 2.0) {_yel(508.76):.2f})) nil)
 
-  ;; Native Associative Dimensions
-  (dl-dim-h "GFC_DIM_LONG" x0 x1 ydslab ygtop  558.76 "")
-  (dl-dim-h "GFC_DIM_LONG" x1 x2 ygtop  ygtop  558.76 "")
-  (dl-dim-h "GFC_DIM_LONG" x2 x3 ygtop  ygtop  558.76 "")
-  (dl-dim-h "GFC_DIM_LONG" x3 xs ygtop  ydslab 558.76 "")
+  ;; Native Associative Horizontal & Vertical Dimensions (100% Parametric with span, girderD & slabT!)
+  (dl-dim-v "GFC_DIM_LONG" yb ygtop  x0 x0 67.60 "")
+  (dl-dim-v "GFC_DIM_LONG" yb ydslab x0 x0 62.40 "")
+
+  (dl-dim-h "GFC_DIM_LONG" x0 x1 ydslab ygtop  {y_el_dim_top:.2f} "")
+  (dl-dim-h "GFC_DIM_LONG" x1 x2 ygtop  ygtop  {y_el_dim_top:.2f} "")
+  (dl-dim-h "GFC_DIM_LONG" x2 x3 ygtop  ygtop  {y_el_dim_top:.2f} "")
+  (dl-dim-h "GFC_DIM_LONG" x3 xs ygtop  ydslab {y_el_dim_top:.2f} "")
 
   (dl-dim-h "GFC_DIM_LONG" x0 x1 yb yb 493.80 "")
   (dl-dim-h "GFC_DIM_LONG" x1 x2 yb yb 493.80 "")
@@ -1318,17 +1328,17 @@ def generate_psci_parametric_lsp(payload: dict[str, Any] | None = None) -> str:
   (dl-dim-h "GFC_DIM_LONG" x0 xs 493.80 493.80 489.20 "")
 
   ;; Section Cut Arrows A-A, B-B, C-C, D-D
-  (dl-sec-cut-top xa3 564.5 574.7 "A")
-  (dl-sec-cut-top xb3 564.5 574.7 "B")
-  (dl-sec-cut-top xc2 564.5 574.7 "C")
-  (dl-sec-cut-top (+ x3 (* 0.25 (- xs x3))) 564.5 574.7 "D")
+  (dl-sec-cut-top xa3 {y_el_cut_b:.2f} {y_el_cut_t:.2f} "A")
+  (dl-sec-cut-top xb3 {y_el_cut_b:.2f} {y_el_cut_t:.2f} "B")
+  (dl-sec-cut-top xc2 {y_el_cut_b:.2f} {y_el_cut_t:.2f} "C")
+  (dl-sec-cut-top (+ x3 (* 0.25 (- xs x3))) {y_el_cut_b:.2f} {y_el_cut_t:.2f} "D")
 
   (dl-sec-cut-bot xa3 487.5 478.5 "A")
   (dl-sec-cut-bot xb3 487.5 478.5 "B")
   (dl-sec-cut-bot xc2 487.5 478.5 "C")
   (dl-sec-cut-bot (+ x3 (* 0.25 (- xs x3))) 487.5 478.5 "D")
 
-  (dl-symmetry-mark xs 488.0 561.0 552.53)
+  (dl-symmetry-mark xs 488.0 {y_el_dim_top + 2.0:.2f} {y_el_bub + 2.8:.2f})
 
   (dl-title-ul 205.0 469.5 3.6 "ELEVATION SHOWING REINF.DETAILS")
   (dl-title-ul 205.0 463.8 3.6 "OF LONGITUDINAL GIRDER")
@@ -1704,12 +1714,14 @@ def generate_psci_parametric_lsp(payload: dict[str, Any] | None = None) -> str:
     )
   )
 
-  ;; Parametric Concrete Width & Depth Dimensions on Section D-D
-  (if (= mode "DD")
-    (progn
-      (dl-dim-h "GFC_DIM_SEC" (- cx hw-b) (+ cx hw-b) yb yb (- yb 12.2) "")
-      (dl-dim-v "GFC_DIM_SEC" yb y-tf-top (+ cx hw-tf) (+ cx hw-tf) (+ cx hw-tf 13.5) "")
-    )
+  ;; Parametric Concrete Outer Width, Web & Depth Dimensions Across ALL Sections A-A..D-D (K-122 / K-125)
+  (dl-dim-h "GFC_DIM_SEC" (- cx hw-b)  (+ cx hw-b)  yb       yb       (- yb 12.2)       "")
+  (dl-dim-h "GFC_DIM_SEC" (- cx hw-tf) (+ cx hw-tf) y-tf-top y-tf-top (+ y-proj 15.8)   "")
+  (if (or (= mode "CC") (= mode "DD"))
+    (dl-dim-h "GFC_DIM_SEC" (- cx hw-w) (+ cx hw-w) (+ yb (* 0.50 {h_sec:.2f})) (+ yb (* 0.50 {h_sec:.2f})) (+ yb (* 0.56 {h_sec:.2f})) "")
+  )
+  (if (or (= mode "BB") (= mode "DD"))
+    (dl-dim-v "GFC_DIM_SEC" yb y-tf-top (+ cx hw-tf) (+ cx hw-tf) (+ cx hw-tf 13.5) "")
   )
 
   (dl-title-ul cx (- yb 20.8) 3.9 sec-title)
@@ -2028,28 +2040,73 @@ def _run_lsp_program(lsp_text: str) -> LispRuntime:
     return rt
 
 
-def parse_imported_lsp_to_template(lsp_text: str, filename: str = "imported_lgirder.lsp") -> dict[str, Any]:
-    """Parse ANY `DL-SD` parametric `.lsp` OR standalone AutoCAD L-Girder `.lsp` into a Custom `psci_girder` Template."""
+def generate_component_parametric_lsp(payload: dict[str, Any] | None = None) -> str:
+    """Universal 21-layer `DL-SD-LSP-1.0` generator across ALL 13 studio components (`K-125`)."""
+    p_in = payload or {}
+    cid = str(p_in.get("component") or p_in.get("activeComp") or "psci_girder").strip().lower()
+    if cid == "psci_girder":
+        return generate_psci_parametric_lsp(p_in)
+    from app.rebar_autolisp_all_components import generate_general_component_parametric_lsp
+    return generate_general_component_parametric_lsp(cid, p_in)
+
+
+def parse_imported_lsp_to_template(
+    lsp_text: str,
+    filename: str = "imported_lgirder.lsp",
+    fallback_comp: str = "psci_girder",
+) -> dict[str, Any]:
+    """Parse ANY `DL-SD` parametric `.lsp` (any of 13 components!) OR standalone AutoCAD `.lsp` into a Custom Template."""
+    from app.rebar_spec_v2 import STUDIO_TO_BRIDGE_KEY
+
     src = str(lsp_text or "").strip()
     if not src:
         raise ValueError("Empty .lsp file provided.")
 
     rt = _run_lsp_program(src)
-    def_tpl = get_default_builtin_for_component("psci_girder")
-    base_params = dict(COMPONENT_DEFAULT_PARAMS["psci_girder"])
-
     meta_raw = _alist_to_dict(rt.globals.get("*DL_META*"))
     prms_raw = _alist_to_dict(rt.globals.get("*DL_PARAMS*"))
     bars_raw = rt.globals.get("*DL_BARS*")
 
-    clean_stem = re.sub(r"\.lsp$", "", str(filename or "Custom_PSC_L_Girder"), flags=re.IGNORECASE).replace("_", " ").strip()
+    # Detect studio component (`*DL_META*` -> `C:<CMD>` command name -> `fallback_comp`)
+    cmd_to_comp = {
+        "C:LGIRDER": "psci_girder",
+        "C:DECKSLAB": "solid_slab",
+        "C:CROSSGIRDER": "cross_girder",
+        "C:TBEAM": "tbeam_3g",
+        "C:PSCBOX": "psc_box_1cell",
+        "C:BOXCULVERT": "box_2cell",
+        "C:ABUTMENT": "abutment",
+        "C:PIERCAP": "pier_cap",
+        "C:PIERCIRC": "pier_circ",
+        "C:PIERRECT": "pier_rect",
+        "C:PILECAP": "pile_cap",
+        "C:FOOTING": "open_footing",
+        "C:WELLCAISSON": "well_caisson",
+    }
+    imp_comp = str(meta_raw.get("COMPONENT") or "").strip().lower()
+    if imp_comp not in COMPONENT_DEFAULT_PARAMS:
+        for k_cmd, c_map in cmd_to_comp.items():
+            if k_cmd in rt.globals:
+                imp_comp = c_map
+                break
+    if imp_comp not in COMPONENT_DEFAULT_PARAMS:
+        imp_comp = str(fallback_comp or "psci_girder").strip().lower()
+    if imp_comp not in COMPONENT_DEFAULT_PARAMS:
+        imp_comp = "psci_girder"
+
+    imp_bridge_key = str(meta_raw.get("BRIDGE_KEY") or STUDIO_TO_BRIDGE_KEY.get(imp_comp, "rcc_girder")).strip()
+    def_tpl = get_default_builtin_for_component(imp_comp)
+    base_params = dict(COMPONENT_DEFAULT_PARAMS[imp_comp])
+
+    clean_stem = re.sub(r"\.lsp$", "", str(filename or f"Custom_{imp_comp}"), flags=re.IGNORECASE).replace("_", " ").strip()
     tpl_name = str(meta_raw.get("NAME") or f"LSP: {clean_stem[:44]}").strip()
     code_ref = str(meta_raw.get("CODE_REF") or "AutoLISP (.lsp) Parametric SD Import").strip()
-    conc_grade = str(meta_raw.get("CONCRETE_GRADE") or "M50").strip()
-    steel_grade = str(meta_raw.get("STEEL_GRADE") or "Fe500D").strip()
-    cover_mm = int(round(float(meta_raw.get("COVER_MM") or 40)))
-    pattern = str(meta_raw.get("PATTERN") or "uniform_straight")
-    stirrup_zone = str(meta_raw.get("STIRRUP_ZONE") or "zoned_3")
+    conc_grade = str(meta_raw.get("CONCRETE_GRADE") or def_tpl.get("concreteGrade") or "M45").strip()
+    steel_grade = str(meta_raw.get("STEEL_GRADE") or def_tpl.get("steelGrade") or "Fe500D").strip()
+    cover_mm = int(round(float(meta_raw.get("COVER_MM") or def_tpl.get("cover") or 40)))
+    pattern = str(meta_raw.get("PATTERN") or def_tpl.get("pattern") or "uniform_straight")
+    cut_ratio = float(meta_raw.get("CUT_RATIO") if meta_raw.get("CUT_RATIO") is not None else float(def_tpl.get("cutRatio") or 0.0))
+    stirrup_zone = str(meta_raw.get("STIRRUP_ZONE") or def_tpl.get("stirrupZone") or "zoned_3")
 
     if prms_raw:
         key_map = {
@@ -2064,12 +2121,14 @@ def parse_imported_lsp_to_template(lsp_text: str, filename: str = "imported_lgir
             "TAPER_L_MM": "taperL",
             "N_GIRDERS": "nGirders",
         }
+        for k_js in list(base_params.keys()):
+            key_map[k_js.upper()] = k_js
         for k_lsp, k_js in key_map.items():
-            if k_lsp in prms_raw and prms_raw[k_lsp] is not None:
+            if k_lsp in prms_raw and prms_raw[k_lsp] is not None and k_js in base_params:
                 base_params[k_js] = int(round(float(prms_raw[k_lsp])))
 
     layers_out: list[dict[str, Any]] = []
-    if isinstance(bars_raw, list) and len(bars_raw) >= 2:
+    if isinstance(bars_raw, list) and len(bars_raw) >= 1:
         for idx, b_item in enumerate(bars_raw):
             bd = _alist_to_dict(b_item)
             if not bd:
@@ -2095,14 +2154,14 @@ def parse_imported_lsp_to_template(lsp_text: str, filename: str = "imported_lgir
                 "color": str(bd.get("COLOR") or ("#d946ef" if role == "pt_tendon" else "#ef4444")),
             })
     else:
-        # Fallback Heuristic Extractor for standalone AutoCAD L-Girder `.lsp` files (e.g. REINFORCEMENT_DETAILS_45m_L_GIRDER.lsp!)
+        # Fallback Heuristic Extractor for standalone AutoCAD `.lsp` files (e.g. REINFORCEMENT_DETAILS_45m_L_GIRDER.lsp!)
         all_texts = [str(gm[1][0]).strip() for et, _, gm in rt.entities if et == "TEXT" and 1 in gm]
         joined = " \n ".join(all_texts)
 
         m_cov = re.search(r"COVER[^\n0-9]*(\d{2})\s*mm", joined, flags=re.IGNORECASE)
         if m_cov:
             cover_mm = int(m_cov.group(1))
-        m_conc = re.search(r"PSC\s+GIRDER[^\nM]*(M\d{2})", joined, flags=re.IGNORECASE)
+        m_conc = re.search(r"(?:PSC\s+GIRDER|CONCRETE)[^\nM]*(M\d{2})", joined, flags=re.IGNORECASE)
         if m_conc:
             conc_grade = m_conc.group(1).upper()
         if re.search(r"Fe[- ]?550", joined, flags=re.IGNORECASE):
@@ -2110,9 +2169,8 @@ def parse_imported_lsp_to_template(lsp_text: str, filename: str = "imported_lgir
         elif re.search(r"Fe[- ]?500|Fe[- ]?415", joined, flags=re.IGNORECASE):
             steel_grade = "Fe500D"
 
-        # Extract measured dimensions from native DIMENSIONs
         h_dims = sorted({int(round(d["measured_mm"])) for d in rt.dimensions if d["orient"] == "_H" and d["measured_mm"] >= 1000})
-        if h_dims:
+        if h_dims and imp_comp == "psci_girder":
             max_h = max(h_dims)
             if 12000 <= max_h <= 28000:
                 base_params["span"] = 2 * max_h
@@ -2121,7 +2179,6 @@ def parse_imported_lsp_to_template(lsp_text: str, filename: str = "imported_lgir
                     base_params["endBlockL"] = dv
                     break
 
-        # Start from PI-01 layers and patch any schedule values found in standalone .lsp text!
         layers_out = [dict(x) for x in def_tpl["studioState"]["layers"]]
         by_mk = {str(ly["mark"]).lower(): ly for ly in layers_out}
 
@@ -2145,18 +2202,19 @@ def parse_imported_lsp_to_template(lsp_text: str, filename: str = "imported_lgir
             by_mk["b1"]["dia"] = nearest_dia(int(m_b1.group(1)), 12)
             by_mk["b1"]["qty"] = max(2, int(m_b1.group(2)))
 
-    sgs = compile_layers_to_spray_groups("psci_girder", base_params, cover_mm, layers_out, pattern, 0.0, stirrup_zone)
-    ev = evaluate_spray_groups_3d("psci_girder", base_params, cover_mm, sgs, max_vis_per_instance=64)
+    sgs = compile_layers_to_spray_groups(imp_comp, base_params, cover_mm, layers_out, pattern, cut_ratio, stirrup_zone)
+    ev = evaluate_spray_groups_3d(imp_comp, base_params, cover_mm, sgs, max_vis_per_instance=64)
 
     tpl_id = f"LSP-{uuid.uuid4().hex[:6].upper()}"
-    main_dia = next((int(ly["dia"]) for ly in layers_out if ly["role"] == "main"), 16)
-    tie_ly = next((ly for ly in layers_out if ly["role"] == "tie"), {"dia": 12, "endPitchMm": 100})
+    main_dia = next((int(ly["dia"]) for ly in layers_out if ly["role"] in ("main", "deck_tr", "stem_earth", "bot_x", "cap_top")), int(layers_out[0]["dia"]) if layers_out else 16)
+    tie_ly = next((ly for ly in layers_out if ly["role"] in ("tie", "deck_long", "dist", "bot_y")), layers_out[-1] if layers_out else {"dia": 12, "endPitchMm": 125})
 
     template_obj = {
         "id": tpl_id,
         "name": tpl_name,
-        "comp": "rcc_girder",
-        "studioComp": "psci_girder",
+        "comp": imp_bridge_key,
+        "component": imp_bridge_key,
+        "studioComp": imp_comp,
         "custom": True,
         "specVersion": 3,
         "lspSource": True,
@@ -2168,35 +2226,37 @@ def parse_imported_lsp_to_template(lsp_text: str, filename: str = "imported_lgir
         "steelGrade": steel_grade,
         "cover": cover_mm,
         "cutMin": 0.0,
-        "cutMax": 0.0,
-        "cutRatio": 0.0,
+        "cutMax": 0.40,
+        "cutRatio": cut_ratio,
         "curtailShare": 0.0,
         "hookType": "135",
-        "allowedDias": [10, 12, 16, 20, 25],
-        "minSpacingMm": int(tie_ly.get("endPitchMm") or 100),
-        "maxSpacingMm": 200,
+        "allowedDias": [10, 12, 16, 20, 25, 28, 32],
+        "minSpacingMm": int(tie_ly.get("endPitchMm") or tie_ly.get("qty") or 100),
+        "maxSpacingMm": 225,
         "desc": f"Imported from AutoLISP ({filename}): {len(layers_out)} parametric bar groups, {len(rt.tables['LAYER']) - 1} CAD layers, {len(rt.dimensions)} associative dimensions.",
         "totalSteelKg": float(ev["total_steel_kg"]),
         "defaultParams": base_params,
         "sprayGroups": sgs,
         "studioState": {
             "specVersion": 3,
-            "activeComp": "psci_girder",
+            "activeComp": imp_comp,
             "concreteGrade": conc_grade,
             "steelGrade": steel_grade,
             "cover": cover_mm,
             "activePattern": pattern,
-            "cutRatio": 0.0,
+            "cutRatio": cut_ratio,
             "stirrupZone": stirrup_zone,
             "params": base_params,
             "layers": layers_out,
             "customSprayGroups": [],
         },
-        "summary": f"Ø{main_dia} + Ø{int(tie_ly.get('dia', 12))}@{int(tie_ly.get('endPitchMm', 100))} (.LSP)",
+        "summary": f"Ø{main_dia} + Ø{int(tie_ly.get('dia', 12))}@{int(tie_ly.get('endPitchMm') or tie_ly.get('qty') or 125)} (.LSP)",
     }
 
     return {
         "ok": True,
+        "component": imp_comp,
+        "bridge_component": imp_bridge_key,
         "template": template_obj,
         "params": base_params,
         "cover_mm": cover_mm,
@@ -2419,20 +2479,28 @@ def render_lsp_runtime_to_svg(rt: LispRuntime, theme: str = "dark") -> str:
     return "".join(parts)
 
 
-def render_psci_lsp_bundle(payload: dict[str, Any] | None = None, theme: str = "dark", include_pdf: bool = False) -> dict[str, Any]:
-    """Generate `.lsp` + `.dxf` + `.svg` (+ optional `.pdf` bytes) from one single source of truth."""
-    lsp_text = generate_psci_parametric_lsp(payload or {})
+def render_component_lsp_bundle(payload: dict[str, Any] | None = None, theme: str = "dark", include_pdf: bool = False) -> dict[str, Any]:
+    """Generate `.lsp` + `.dxf` + `.svg` (+ optional `.pdf` bytes) for ANY of the 13 bridge studio components."""
+    p_obj = payload or {}
+    cid = str(p_obj.get("component") or p_obj.get("activeComp") or "psci_girder").strip().lower()
+    if cid not in COMPONENT_DEFAULT_PARAMS:
+        cid = "psci_girder"
+    lsp_text = generate_component_parametric_lsp(p_obj)
     doc, rt, audit_info = compile_lsp_to_dxf_doc(lsp_text)
+    audit_info["component"] = cid
     audit_info["layer_count"] = int(audit_info.get("custom_layers_count", 21))
-    audit_info["native_dimensions"] = int(audit_info.get("dimensions_count", 26))
+    audit_info["native_dimensions"] = int(audit_info.get("dimensions_count", 16))
     try:
-        p_in = (payload or {}).get("params") or {}
-        cov_in = float((payload or {}).get("cover") or 40.0)
-        lys_in = (payload or {}).get("layers")
+        def_t = get_default_builtin_for_component(cid)
+        p_in = dict(COMPONENT_DEFAULT_PARAMS[cid])
+        if isinstance(p_obj.get("params"), dict):
+            p_in.update({k: v for k, v in p_obj["params"].items() if v is not None})
+        cov_in = float(p_obj.get("cover_mm") or p_obj.get("cover") or def_t.get("cover") or 40.0)
+        lys_in = p_obj.get("layers")
         if not isinstance(lys_in, list) or not lys_in:
-            lys_in = get_default_builtin_for_component("psci_girder")["studioState"]["layers"]
-        sgs_ev = compile_layers_to_spray_groups("psci_girder", p_in, cov_in, lys_in, "uniform_straight", 0.0, "zoned_3")
-        ev_wt = evaluate_spray_groups_3d("psci_girder", p_in, cov_in, sgs_ev, max_vis_per_instance=16)
+            lys_in = def_t["studioState"]["layers"]
+        sgs_ev = compile_layers_to_spray_groups(cid, p_in, cov_in, lys_in, "uniform_straight", 0.0, "zoned_3")
+        ev_wt = evaluate_spray_groups_3d(cid, p_in, cov_in, sgs_ev, max_vis_per_instance=16)
         audit_info["hysd_steel_kg"] = round(float(ev_wt.get("hysd_steel_kg", 0.0)), 1)
         audit_info["pt_strand_kg"] = round(float(ev_wt.get("pt_strand_kg", 0.0)), 1)
         audit_info["total_steel_kg"] = round(float(ev_wt.get("total_steel_kg", 0.0)), 1)
@@ -2533,12 +2601,16 @@ def render_psci_lsp_bundle(payload: dict[str, Any] | None = None, theme: str = "
 
     return {
         "ok": True,
+        "component": cid,
         "lsp_text": lsp_text,
         "dxf_bytes": dxf_bytes,
         "svg_text": svg_text,
         "pdf_bytes": pdf_bytes,
         "audit": audit_info,
     }
+
+
+render_psci_lsp_bundle = render_component_lsp_bundle
 
 
 def build_psci_lsp_payload_from_gfc_ctx(ctx: Any) -> dict[str, Any]:
@@ -2621,4 +2693,110 @@ def build_psci_lsp_payload_from_gfc_ctx(ctx: Any) -> dict[str, Any]:
         },
         "layers": layers,
     }
+
+
+def build_all_bridge_lsp_payloads_from_gfc_ctx(ctx: Any) -> list[dict[str, Any]]:
+    """Return ready-to-compile 21-layer AutoLISP payloads for ALL active components of ANY of the 12 bridge families."""
+    from app.rebar_section_slicer_dxf import _map_bridge_params_to_studio
+    from app.rebar_spec_v2 import STUDIO_TO_BRIDGE_KEY
+    from app.segment_ast_checker import _resolve_active_spray_groups_for_component
+
+    bt = str(getattr(ctx, "bridge_type", "tbeam") or "tbeam").strip().lower()
+    sp_c2c = int(round(ctx.spans_mm[0])) if getattr(ctx, "spans_mm", None) else 25000
+    n_sp = max(1, len(getattr(ctx, "spans_mm", [sp_c2c]) or [sp_c2c]))
+    deck_w = int(round(float(getattr(ctx, "deck_w_mm", 8500))))
+    slab_t = int(round(float(getattr(ctx, "slab_thk_mm", 225))))
+    sup_d = int(round(float(getattr(ctx, "super_depth_mm", 1800))))
+    fy_v = int(round(float(getattr(ctx, "fy_mpa", 500) or 500)))
+    fck_sub = int(round(float(getattr(ctx, "fck_sub", 35) or 35)))
+    fck_sup = int(round(float(getattr(ctx, "fck_girder", 40) or 40)))
+    proj_title = str(getattr(ctx, "project_title", "") or f"CONSTRUCTION OF {n_sp}x{sp_c2c / 1000.0:.1f}m SPAN BRIDGE")
+    client_nm = str(getattr(ctx, "client_name", "") or "EXECUTIVE ENGINEER / PROJECT AUTHORITY")
+
+    raw_p = getattr(ctx, "raw_params", None) if isinstance(getattr(ctx, "raw_params", None), dict) else {}
+    geo3d = getattr(ctx, "geometry_3d", None) if isinstance(getattr(ctx, "geometry_3d", None), dict) else {}
+
+    active_specs: list[tuple[str, str, str]] = []
+    if bt == "boxb":
+        active_specs.append(("box_2cell", "RCC Box Bridge / Culvert", "01_BOX_CULVERT_SD"))
+    else:
+        if bt == "psci":
+            active_specs.append(("psci_girder", "Precast PSC L-Girder", "01_PSC_L_GIRDER_SD"))
+            active_specs.append(("solid_slab", "Deck Slab & Crash Barrier", "02_DECK_SLAB_SD"))
+            active_specs.append(("cross_girder", "End & Int. Cross Girder", "03_CROSS_GIRDER_SD"))
+        elif bt == "tbeam":
+            active_specs.append(("tbeam_3g", "RCC T-Beam Girder & Deck", "01_RCC_TBEAM_SD"))
+            active_specs.append(("solid_slab", "Deck Slab & Crash Barrier", "02_DECK_SLAB_SD"))
+            active_specs.append(("cross_girder", "End & Int. Cross Girder", "03_CROSS_GIRDER_SD"))
+        elif bt in ("box", "extra"):
+            active_specs.append(("psc_box_1cell", "PSC Box Girder & PT", "01_PSC_BOX_GIRDER_SD"))
+            active_specs.append(("solid_slab", "Top Deck & Crash Barrier", "02_DECK_SLAB_SD"))
+        elif bt == "slab":
+            active_specs.append(("solid_slab", "Solid / PSC Deck Slab", "01_SOLID_SLAB_SD"))
+        else:
+            # Steel Composite (`splate`, `sbox`), `truss`, `arch`, `cs`, `susp`: RCC Composite Deck + Cross-Girder + Substructure!
+            active_specs.append(("solid_slab", "Composite RCC Deck & Barrier", "01_COMPOSITE_DECK_SD"))
+            active_specs.append(("cross_girder", "End Diaphragm / Cross Beam", "02_CROSS_GIRDER_SD"))
+
+        if n_sp >= 2:
+            active_specs.append(("pier_cap", "RCC Pier Cap & Pedestals", "04_PIER_CAP_SD"))
+            p_type = str(getattr(ctx, "pier_type", "") or raw_p.get("pier") or "circ").lower()
+            if any(k in p_type for k in ("wall", "rect", "solid", "pylon", "portal")):
+                active_specs.append(("pier_rect", "Rectangular / Wall Pier", "05_PIER_SHAFT_SD"))
+            else:
+                active_specs.append(("pier_circ", "Circular RCC Pier Shaft", "05_PIER_SHAFT_SD"))
+
+        active_specs.append(("abutment", "RCC Abutment & Dirt Wall", "06_ABUTMENT_SD"))
+
+        f_type = str(getattr(ctx, "fnd_type", "") or raw_p.get("fnd") or "pile").lower()
+        if any(k in f_type for k in ("open", "raft", "spread", "shallow")):
+            active_specs.append(("open_footing", "RCC Open Foundation", "07_OPEN_FOOTING_SD"))
+        elif "well" in f_type or "caisson" in f_type:
+            active_specs.append(("well_caisson", "Well Caisson Foundation", "07_WELL_CAISSON_SD"))
+        else:
+            active_specs.append(("pile_cap", "RCC Pile Cap & Bored Piles", "07_PILE_CAP_SD"))
+
+    out_list: list[dict[str, Any]] = []
+    for idx_s, (cid, label_ui, file_stem) in enumerate(active_specs, start=1):
+        if cid == "psci_girder":
+            pl = build_psci_lsp_payload_from_gfc_ctx(ctx)
+            pl["label"] = label_ui
+            pl["file_stem"] = file_stem
+            out_list.append(pl)
+            continue
+
+        b_key = STUDIO_TO_BRIDGE_KEY.get(cid, "deck_slab")
+        base_p = _map_bridge_params_to_studio(cid, raw_p, geo3d=geo3d)
+        if cid == "solid_slab":
+            base_p["slW"] = deck_w
+            base_p["slD"] = sup_d if bt == "slab" else slab_t
+            base_p["slL"] = max(4000, min(18000, sp_c2c))
+        elif cid == "tbeam_3g":
+            base_p.update({"span": sp_c2c, "deckW": deck_w, "girderD": sup_d, "slabT": slab_t, "nGirders": int(getattr(ctx, "n_girders", 3))})
+        elif cid == "psc_box_1cell":
+            base_p.update({"span": sp_c2c, "deckW": deck_w, "boxD": sup_d, "topT": max(240, slab_t)})
+        elif cid == "cross_girder":
+            base_p.update({"cgL": max(3200, deck_w - 1600), "cgD": max(750, sup_d - slab_t - 150)})
+        elif cid == "box_2cell":
+            base_p.update({"cellW": max(2000, sp_c2c), "barrel": deck_w})
+
+        prms_res, cov_res, sgs_res, tpl_lbl = _resolve_active_spray_groups_for_component(cid, b_key, base_p, None, None)
+        fck_use = fck_sup if cid in ("tbeam_3g", "psc_box_1cell", "solid_slab", "cross_girder") else fck_sub
+        out_list.append({
+            "component": cid,
+            "label": label_ui,
+            "file_stem": file_stem,
+            "templateName": str(tpl_lbl or cid),
+            "concreteGrade": f"M{max(30, fck_use)}",
+            "steelGrade": f"Fe{fy_v}D",
+            "cover_mm": int(round(float(cov_res or 45))),
+            "projectTitle": proj_title,
+            "clientName": client_nm,
+            "drawingNo": f"DLCSPL-GFC-{bt.upper()}-SD-{idx_s:02d}",
+            "spanLabel": f"(SPAN {n_sp}x{sp_c2c / 1000.0:.1f}m | {label_ui.upper()})",
+            "params": prms_res,
+            "sprayGroups": sgs_res,
+        })
+    return out_list
+
 

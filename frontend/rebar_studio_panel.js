@@ -475,10 +475,11 @@
     _rafCagePending: false,
     showAllShapes: false,
     leftSubTab: "templates", // "templates" | "layers"
-    activeView: "3d",        // "3d" | "2d" | "bbs" | "ast"
-    view2dFilter: "all",     // "all" | "plan" | "elevation" | "secA" | "secB"
+    activeView: "split",     // "3d" | "split" | "2d" | "lsp_sd" | "bbs" | "ast"
+    cutDepthRatio: 0.50,     // Multi-depth / station slice ratio [0.02..0.98]
+    view2dFilter: "secA",    // "secA" | "all" | "plan" | "elevation" | "secB"
     view2dSingleBar: true,   // true = Single Representative Bar + Array Path (IS:2502); false = Full Array
-    view2dTheme: "light",    // "light" (White CAD Print) | "dark" (Dark Blueprint)
+    view2dTheme: "dark",     // "dark" (AutoCAD Modelspace) | "light" (White CAD Print)
     concreteOpacity: 0.22,
     sendingAi: false,
     thinkingLevel: (function () {
@@ -1934,6 +1935,46 @@
 
     addPolylineBatch(rg, batches);
 
+    // Live Translucent Cyan Multi-Depth Cutting Plane inside 3D Cage (`state.activeView === "split"`, K-125!)
+    if (state.activeView === "split") {
+      const rCut3 = clamp(Number(state.cutDepthRatio != null ? state.cutDepthRatio : 0.5), 0.02, 0.98);
+      let planeGeo = null, px = 0, py = 0, pz = 0, rx = 0, ry = 0;
+      if (cid === "pier_circ" || cid === "pier_rect" || cid === "well_caisson") {
+        const totH = cid === "well_caisson" ? ((visP.wellH || 14000) + (visP.capD || 1800)) / 1000 : (visP.hz || 6500) / 1000;
+        const wSpan = cid === "well_caisson" ? ((visP.wellD || 7000) / 1000) * 1.35 : ((visP.bx || visP.dia || 1600) / 1000) * 1.65;
+        planeGeo = new THREE.PlaneGeometry(wSpan, wSpan);
+        rx = -PI / 2;
+        py = rCut3 * totH;
+      } else if (cid === "pier_cap" || cid === "cross_girder") {
+        const xSpan = (visP.capL || visP.cgL || 8500) / 1000;
+        const hSpan = ((visP.capD || visP.cgD || 1600) / 1000) * 1.45;
+        const zSpan = ((visP.capW || visP.cgW || 2100) / 1000) * 1.85;
+        planeGeo = new THREE.PlaneGeometry(zSpan, hSpan);
+        ry = PI / 2;
+        px = (-0.5 + rCut3) * xSpan;
+        py = hSpan * 0.42;
+      } else {
+        const yFull = (visP.span || visP.slL || visP.barrel || visP.abL || visP.pcY || visP.ftY || 18000) / 1000;
+        const wSpan = ((visP.deckW || visP.slW || visP.pcX || visP.ftX || visP.abT || 8500) / 1000) * 1.18;
+        const hSpan = ((visP.girderD || visP.boxD || visP.slD || visP.abH || visP.pcD || visP.ftD || 2200) / 1000) * 1.38;
+        planeGeo = new THREE.PlaneGeometry(wSpan, hSpan);
+        pz = (-0.5 + rCut3) * yFull * spanVisScale;
+        py = (cid === "pile_cap" ? pLenPileCap : 0) + hSpan * 0.42;
+      }
+      if (planeGeo) {
+        const pMat = new THREE.MeshBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
+        const pMesh = new THREE.Mesh(planeGeo, pMat);
+        pMesh.position.set(px, py, pz);
+        pMesh.rotation.set(rx, ry, 0);
+        rg.add(pMesh);
+        const eGeo = new THREE.EdgesGeometry(planeGeo);
+        const eLine = new THREE.LineSegments(eGeo, new THREE.LineBasicMaterial({ color: 0x22d3ee }));
+        eLine.position.copy(pMesh.position);
+        eLine.rotation.copy(pMesh.rotation);
+        rg.add(eLine);
+      }
+    }
+
     if (draftPathVerts.length) {
       const gDP = new THREE.BufferGeometry();
       gDP.setAttribute("position", new THREE.Float32BufferAttribute(draftPathVerts, 3));
@@ -2153,6 +2194,7 @@
 
   function _computePsciLspKey() {
     return JSON.stringify({
+      comp: state.activeComp,
       p: state.params,
       c: state.cover,
       cg: state.concreteGrade,
@@ -2178,8 +2220,12 @@
       state._psciSdSvgCache = data.svg;
       state._psciSdSvgKey = targetKey;
       state._psciSdAudit = data.audit || null;
+      const lspHost = document.getElementById("rs-lsp-svg-host");
+      if (lspHost && state.activeView === "lsp_sd") {
+        lspHost.innerHTML = data.svg;
+      }
       const svgHost = document.getElementById("rs-svg-host");
-      if (svgHost && state.activeComp === "psci_girder" && state.psciLsp2dMode !== false && state.activeView === "2d") {
+      if (svgHost && state.activeView === "lsp_sd") {
         svgHost.innerHTML = data.svg;
       }
     } catch (_) {}
@@ -2196,6 +2242,7 @@
         body: JSON.stringify({
           lsp_text: lspText,
           filename: file.name,
+          component: state.activeComp,
           save_as_custom: false,
           theme: _effectivePsciSdTheme(),
         }),
@@ -2203,26 +2250,32 @@
       const data = await resp.json();
       if (!resp.ok || !data.ok) throw new Error((data && data.detail) || "Invalid .lsp file");
       pushHistory();
-      state.activeComp = "psci_girder";
-      state.activeBridgeComp = "rcc_girder";
       const tpl = data.template;
+      const impComp = String(tpl.studioComp || state.activeComp || "psci_girder");
+      const impBk = String(tpl.component || (COMPONENTS[impComp] && COMPONENTS[impComp].bridgeKey) || state.activeBridgeComp || "rcc_girder");
+      state.activeComp = impComp;
+      state.activeBridgeComp = impBk;
       const st = tpl.studioState || {};
-      state.concreteGrade = st.concreteGrade || tpl.concreteGrade || "M50";
+      state.concreteGrade = st.concreteGrade || tpl.concreteGrade || "M45";
       state.steelGrade = st.steelGrade || tpl.steelGrade || "Fe500D";
-      state.cover = Number(st.cover || tpl.cover || 40);
+      state.cover = Number(st.cover || tpl.cover || 45);
       state.activePattern = st.activePattern || tpl.pattern || "uniform_straight";
       state.stirrupZone = st.stirrupZone || tpl.stirrupZone || "zoned_3";
       if (data.params && typeof data.params === "object") {
-        const { P: pObj } = getBridgeCtx();
-        const keepBridgeDims = Boolean(pObj && String(pObj.type || "").toLowerCase() === "psci");
-        if (keepBridgeDims) {
-          if (data.params.endBlockL) state.params.endBlockL = Number(data.params.endBlockL);
-          if (data.params.taperL) state.params.taperL = Number(data.params.taperL);
+        if (impComp === "psci_girder") {
+          const { P: pObj } = getBridgeCtx();
+          const keepBridgeDims = Boolean(pObj && String(pObj.type || "").toLowerCase() === "psci");
+          if (keepBridgeDims) {
+            if (data.params.endBlockL) state.params.endBlockL = Number(data.params.endBlockL);
+            if (data.params.taperL) state.params.taperL = Number(data.params.taperL);
+          } else {
+            Object.assign(state.params, data.params);
+          }
         } else {
           Object.assign(state.params, data.params);
         }
       }
-      state.layers = (st.layers || []).map((ly, i) => normalizeLayerBlock(ly, i, "psci_girder"));
+      state.layers = (st.layers || []).map((ly, i) => normalizeLayerBlock(ly, i, impComp));
       state.customSprayGroups = [];
       state.customGroups3D = [];
       state._psciSdSvgCache = data.sd_svg || "";
@@ -2231,21 +2284,30 @@
       state._psciSdSvgKey = _computePsciLspKey();
       if (threeCtx) threeCtx.autoFrame = true;
       rerenderTabbody();
-      notify(`✓ Imported "${saved.name}" (${data.layers_count} Bar Groups · ${data.cad_layers_count} CAD Layers · ${data.dimensions_count} Native Dims) & set ★ Default!`);
+      notify(`✓ Uploaded "${saved.name}" (${data.layers_count} Bar Groups · ${data.cad_layers_count} CAD Layers) & set ★ Default!`);
     } catch (err) {
-      notify("AutoLISP Import failed: " + err.message);
+      notify("AutoLISP Upload failed: " + err.message);
     }
   }
 
-  function render2DGfcSvg(eng) {
+  function _componentAxisLengthMm(cid, p) {
+    const pr = p || {};
+    if (cid === "pier_circ" || cid === "pier_rect") return Number(pr.hz || 6500);
+    if (cid === "well_caisson") return Number(pr.wellH || 14000) + Number(pr.capD || 1800);
+    if (cid === "pier_cap" || cid === "cross_girder") return Number(pr.capL || pr.cgL || 8500);
+    return Number(pr.span || pr.slL || pr.barrel || pr.abL || pr.pcY || pr.ftY || 18000);
+  }
+
+  function render2DGfcSvg(eng, viewOverride) {
     const comp = COMPONENTS[state.activeComp] || { name: state.activeComp };
     const cid = state.activeComp;
-    if (cid === "psci_girder" && state.psciLsp2dMode !== false) {
-      // Populate _last2dModel in background so the Drafting Map table below stays synced
+    const isLspView = viewOverride === "lsp_sd" || state.activeView === "lsp_sd";
+    if (isLspView) {
       const G0 = typeof window !== "undefined" ? window.DL_REBAR_2D_GFC : null;
       if (G0 && typeof G0.buildMultiViewModel === "function") {
         state._last2dModel = G0.buildMultiViewModel(cid, state.params, Number(state.cover) || 40, getActiveCompiledSprayGroups(), {
           singleBarMode: state.view2dSingleBar !== false,
+          cutRatio: state.cutDepthRatio,
           extraGroups3D: state.customGroups3D || [],
         });
       }
@@ -2254,15 +2316,19 @@
         return state._psciSdSvgCache;
       }
       refreshPsciSdSvgAsync(keyNow);
-      if (state._psciSdSvgCache) return state._psciSdSvgCache;
-      return `<div style="padding:36px;text-align:center;background:#11161d;color:#6ee7b7;border-radius:8px;font-family:monospace">⏳ Compiling 21-Layer Colored Parametric AutoLISP SD Sheet (Sections A-A..D-D, Elevation, Plans, Mesh 'm1' &amp; BBS)...</div>`;
+      if (state._psciSdSvgCache && state._psciSdSvgKey && state._psciSdSvgKey.includes(`"comp":"${cid}"`)) {
+        return state._psciSdSvgCache;
+      }
+      return `<div style="padding:36px;text-align:center;background:#11161d;color:#6ee7b7;border-radius:8px;font-family:monospace">⏳ Compiling 21-Layer Colored Parametric AutoLISP SD Sheet for <b>${esc(comp.name)}</b>...</div>`;
     }
     const visP = cid === "pile_cap" ? { ...state.params, pileLen: 3200 } : state.params;
     const G = typeof window !== "undefined" ? window.DL_REBAR_2D_GFC : null;
     if (G && typeof G.buildMultiViewModel === "function" && typeof G.renderMultiViewSvg === "function") {
       const sgs = getActiveCompiledSprayGroups();
+      const vFilter = viewOverride || (state.activeView === "split" ? "secA" : (state.view2dFilter || "secA"));
       const model = G.buildMultiViewModel(cid, visP, Number(state.cover) || 50, sgs, {
         singleBarMode: state.view2dSingleBar !== false,
+        cutRatio: state.cutDepthRatio != null ? state.cutDepthRatio : 0.50,
         extraGroups3D: state.customGroups3D || [],
       });
       if (eng) {
@@ -2274,8 +2340,8 @@
         state.view2dFilter = "all";
       }
       return G.renderMultiViewSvg(model, {
-        viewFilter: state.view2dFilter || "all",
-        theme: state.view2dTheme || "light",
+        viewFilter: vFilter,
+        theme: state.view2dTheme || "dark",
         concreteGrade: state.concreteGrade,
         steelGrade: state.steelGrade,
         templateName: state.activeTemplateName || comp.name,
@@ -2962,12 +3028,18 @@
       .dl-rs-btn-pri { background:var(--green); border-color:var(--green); color:#fff !important; }
       .dl-rs-btn-pri:hover { opacity:0.92; }
       .dl-rs-btn-back { background:var(--paper); border:1.5px solid var(--ink2); color:var(--ink); font-weight:700; }
-      .dl-rs-grid { display:grid; grid-template-columns: 340px minmax(480px, 1fr) 410px; min-height:670px; }
-      @media (max-width: 1240px) { .dl-rs-grid { grid-template-columns: 310px minmax(0, 1fr); } .dl-rs-right { grid-column: 1 / -1; border-left:0 !important; border-top:1px solid var(--line); } }
-      @media (max-width: 860px) { .dl-rs-grid { grid-template-columns: 1fr; } }
+      .dl-rs-grid { display:grid; grid-template-columns: 332px minmax(0, 1fr); min-height:660px; }
+      @media (max-width: 960px) { .dl-rs-grid { grid-template-columns: 1fr; } }
       .dl-rs-left { border-right:1px solid var(--line); display:flex; flex-direction:column; background:var(--paper); min-width:0; }
       .dl-rs-center { display:flex; flex-direction:column; min-width:0; background:var(--panel); }
-      .dl-rs-right { border-left:1px solid var(--line); display:flex; flex-direction:column; background:var(--paper); min-width:0; }
+      .dl-rs-split { display:grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); min-height:540px; background:#0f172a; }
+      @media (max-width: 1120px) { .dl-rs-split { grid-template-columns: 1fr; } }
+      .dl-rs-split-right { border-left:1px solid rgba(148,163,184,0.22); background:#0f172a; padding:10px; display:flex; flex-direction:column; min-width:0; overflow:auto; max-height:540px; }
+      .dl-rs-depthbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:8px 16px; border-bottom:1px solid var(--line); background:linear-gradient(90deg, rgba(6,182,212,0.10), rgba(15,118,110,0.06)); font-size:12px; }
+      .dl-rs-more-menu { position:relative; display:inline-block; }
+      .dl-rs-more-menu > summary { list-style:none; }
+      .dl-rs-more-menu > summary::-webkit-details-marker { display:none; }
+      .dl-rs-more-pop { position:absolute; right:0; top:calc(100% + 6px); z-index:45; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:6px; box-shadow:0 10px 28px rgba(15,23,42,0.16); display:flex; flex-direction:column; gap:5px; min-width:190px; }
       .dl-rs-sec-hdr { padding:11px 14px 8px; font-size:11px; font-weight:800; letter-spacing:0.05em; text-transform:uppercase; color:var(--ink2); display:flex; justify-content:space-between; align-items:center; }
       .dl-rs-comp-list { display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:0 12px 10px; border-bottom:1px solid var(--line2); }
       .dl-rs-ccard { padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:12px; font-weight:600; text-align:left; cursor:pointer; display:flex; flex-direction:column; gap:2px; }
@@ -3094,15 +3166,10 @@
       ? window.DL_REBAR.getDefaultTemplateForComp(state.activeBridgeComp)
       : "";
     let templatesHtml = `
-      <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-start-new-tpl" style="width:100%;padding:9px 12px;font-size:12.5px;display:flex;justify-content:center;align-items:center;gap:6px">
-        <span>➕ Create Custom Template</span>
-      </button>
-      ${state.activeComp === "psci_girder" ? `
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-          <button type="button" class="dl-rs-btn" id="rs-btn-left-imp-lsp" style="padding:7px 8px;font-size:11.5px;border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:800" title="Import AutoCAD AutoLISP (.lsp) as Custom PSC I-Girder Template">📥 Import .LSP</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-left-exp-lsp" style="padding:7px 8px;font-size:11.5px;border-color:#0f766e;color:#0f766e;background:#f0fdfa;font-weight:800" title="Export Live 21-Layer Colored Parametric AutoLISP (.lsp) for AutoCAD APPLOAD">📤 Export .LSP</button>
-        </div>
-      ` : ""}`;
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <button type="button" class="dl-rs-btn" id="rs-btn-left-imp-lsp" style="padding:8px 8px;font-size:11.5px;border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:800" title="Upload AutoCAD AutoLISP (.lsp) as Custom Rebar Template">📥 Upload .LSP</button>
+        <button type="button" class="dl-rs-btn" id="rs-btn-left-exp-lsp" style="padding:8px 8px;font-size:11.5px;border-color:#0f766e;color:#0f766e;background:#f0fdfa;font-weight:800" title="Export Live 21-Layer Colored Parametric AutoLISP (.lsp) for AutoCAD APPLOAD">📤 Export .LSP</button>
+      </div>`;
     if (compRep && Array.isArray(compRep.ranked)) {
       const isAuto = compRep.mode === "auto";
       templatesHtml += `
@@ -3331,55 +3398,58 @@
       ? `HYSD: ${eng.hysdSteelKg.toFixed(1)} kg + ⚡ PT HTS: ${eng.ptStrandKg.toFixed(1)} kg = <b>${eng.totalSteelKg.toFixed(1)} kg</b>`
       : `${eng.totalSteelKg.toFixed(1)} kg`;
 
-    // 6. Spacious Template AI Panel
-    const aiMsgsHtml = state.aiLog.map((m, idx) => `
-      <div class="dl-rs-msg ${m.sender === "user" ? "usr" : ""}" data-ai-msg-idx="${idx}">
-        ${renderTemplateAiMsgHeader(m, idx)}
-        <div class="dl-rs-msg-body">${m.html}</div>
-      </div>`).join("");
-
-    const totalBridgeSteelStr = rep ? `Total Bridge RCC Steel: ${rep.totalChosenMt.toFixed(2)} MT` : `${eng.totalSteelKg.toFixed(1)} kg`;
+    const totalBridgeSteelStr = rep ? `Bridge Steel: ${rep.totalChosenMt.toFixed(2)} MT` : `${eng.totalSteelKg.toFixed(1)} kg`;
+    const axisLenMm = _componentAxisLengthMm(state.activeComp, state.params);
+    const curCutRatio = clamp(Number(state.cutDepthRatio != null ? state.cutDepthRatio : 0.50), 0.02, 0.98);
+    const cutPosMm = Math.round(curCutRatio * axisLenMm);
+    const cutPct = Math.round(curCutRatio * 100);
+    const showDepthBar = state.activeView === "split" || state.activeView === "2d";
+    const show3dControls = state.activeView === "3d" || state.activeView === "split";
+    const compFileStem = String(state.activeComp || "COMPONENT").toUpperCase();
 
     return `<div class="dl-rs-wrap" id="dl-rebar-studio-root">
       <div class="dl-rs-top">
         <div>
           <div class="dl-rs-title">
-            <button type="button" class="dl-rs-btn dl-rs-btn-back" id="rs-btn-back-bridge">&larr; Back to Bridge Design</button>
-            <button type="button" class="dl-rs-btn dl-rs-btn-3d" id="rs-btn-view-main-3d" title="Open Full 1:1 3D Bridge with your active &amp; ★ Default Rebar Templates visible!">👁 View on Main 3D Bridge</button>
-            <span>Rebar Template Studio — ${esc(comp.name)}</span>
+            <button type="button" class="dl-rs-btn dl-rs-btn-back" id="rs-btn-back-bridge">&larr; Stage 1 Bridge</button>
+            <button type="button" class="dl-rs-btn dl-rs-btn-3d" id="rs-btn-view-main-3d" title="Open Full 1:1 3D Bridge with your active &amp; ★ Default Rebar Templates visible!">👁 Main 3D Bridge</button>
+            <span>Rebar &amp; .LSP Studio — ${esc(comp.name)}</span>
             <span class="m-badge ok" id="rs-hdr-steel-badge">${esc(totalBridgeSteelStr)}</span>
           </div>
-          <div class="dl-rs-sub">Active: <b>${esc(state.activeTemplateName || "Default IRC:112 Template")}</b> (${esc(state.activeTemplateCodeRef || "IRC:112-2020 / IS:2502")}) · Star <b>★ Set as Default</b> to sync live with the Main 3D Bridge &amp; 2D Drawings.</div>
+          <div class="dl-rs-sub">Active: <b>${esc(state.activeTemplateName || "Default IRC:112 Template")}</b> (${esc(state.activeTemplateCodeRef || "IRC:112-2020 / IS:2502")}) · Slice 3D &amp; 2D at any depth, upload custom <b>.LSP</b>, or star <b>★ Default</b>.</div>
         </div>
         <div class="dl-rs-btns">
           <input type="file" id="rs-inp-lsp-file" accept=".lsp,.txt" style="display:none"/>
-          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-top-mouse-designer" style="background:#0284c7;border-color:#0284c7;font-weight:800" title="Open True Full-Screen Professional 2D + 3D Rebar CAD Template Maker">⛶ Full-Screen CAD Maker (2D+3D)</button>
-          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-auto-opt-comp" title="Check recommended Template / Bar Dia / Spacing options against IRC:112">${state.autoOptLoading ? "⏳ Checking..." : "⚡ Smart Check"}</button>
-          ${state.activeComp === "psci_girder" ? `
-            <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:800" title="Import AutoLISP (.lsp) Custom Template (supports DL-SD &amp; standalone L-Girder .lsp)">📥 Import .LSP</button>
-            <button type="button" class="dl-rs-btn" id="rs-btn-exp-lsp" style="border-color:#0f766e;color:#0f766e;background:#f0fdfa;font-weight:800" title="Export 21-Layer Colored Parametric AutoLISP (.lsp) — Run LGIRDER in AutoCAD!">📤 Export .LSP</button>
-            <button type="button" class="dl-rs-btn" id="rs-btn-exp-sd-dxf" style="border-color:#0284c7;color:#0369a1;font-weight:800" title="Export 21-Layer Colored Consultant SD Sheet (.dxf)">⬇ 21-Layer SD .DXF</button>
-            <button type="button" class="dl-rs-btn" id="rs-btn-exp-sd-pdf" style="border-color:#b45309;color:#b45309;font-weight:800" title="Export A1 Vector SD Sheet (.pdf)">⬇ SD .PDF</button>
-          ` : ""}
-          <button type="button" class="dl-rs-btn" id="rs-btn-exp-dxf">⬇ 2D DXF</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-cut-1to1-dxf" title="Export 1:1 mm AutoCAD Section DXF">✂ 1:1 DXF</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-exp-3d-dxf">⬇ 3D DXF</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-exp-all-zip">⬇ All (.zip)</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:800" title="Upload AutoCAD AutoLISP (.lsp) Custom Template for any component">📥 Upload .LSP</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-lsp" style="border-color:#0f766e;color:#0f766e;background:#f0fdfa;font-weight:800" title="Export 21-Layer Colored Parametric AutoLISP (.lsp) for AutoCAD APPLOAD">📤 Export .LSP</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-sd-dxf" style="border-color:#0284c7;color:#0369a1;font-weight:800" title="Export 21-Layer Colored Consultant Shop Drawing (.dxf)">⬇ 21-Layer .DXF</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-sd-pdf" style="border-color:#b45309;color:#b45309;font-weight:800" title="Export A1 Colored Shop Drawing (.pdf)">📄 Color .PDF</button>
+          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-auto-opt-comp" title="Check recommended Template / Bar Dia / Spacing options against IRC:112">${state.autoOptLoading ? "⏳ Checking..." : "⚡ IRC Check"}</button>
+          <details class="dl-rs-more-menu">
+            <summary class="dl-rs-btn" title="Additional CAD Exports">⋯ More CAD</summary>
+            <div class="dl-rs-more-pop">
+              <button type="button" class="dl-rs-btn" id="rs-btn-exp-dxf" style="text-align:left">⬇ 2D Multi-View .DXF</button>
+              <button type="button" class="dl-rs-btn" id="rs-btn-cut-1to1-dxf" style="text-align:left">✂ 1:1 Section .DXF</button>
+              <button type="button" class="dl-rs-btn" id="rs-btn-exp-3d-dxf" style="text-align:left">🧊 3D Wireframe .DXF</button>
+              <button type="button" class="dl-rs-btn" id="rs-btn-exp-all-zip" style="text-align:left">📦 All 13 Components .ZIP</button>
+              <button type="button" class="dl-rs-btn" id="rs-btn-undo" style="text-align:left">↩ Undo Last Edit</button>
+            </div>
+          </details>
         </div>
       </div>
 
       <div class="dl-rs-grid">
-        <!-- ZONE 1: LEFT — BRIDGE COMPONENTS, TEMPLATES & BAR EDITOR -->
+        <!-- ZONE 1: SLIM LEFT RAIL — BRIDGE COMPONENTS, TEMPLATES & DIA/SPACING EDITOR -->
         <aside class="dl-rs-left">
           <div class="dl-rs-sec-hdr">
-            <span>1. Select Component</span>
+            <span>1. Bridge Component</span>
             <button type="button" class="dl-rs-btn" style="padding:2px 8px;font-size:10.5px" id="rs-btn-all-shapes">${state.showAllShapes ? "Active Bridge Only" : "All 13 Shapes"}</button>
           </div>
           <div class="dl-rs-comp-list">${compCardsHtml}</div>
 
           <div class="dl-rs-subtabs">
             <button type="button" class="dl-rs-stbtn ${state.leftSubTab === "templates" ? "on" : ""}" data-rs-ltab="templates">📋 Templates (${compRep ? compRep.ranked.length : 1})</button>
-            <button type="button" class="dl-rs-stbtn ${state.leftSubTab === "layers" ? "on" : ""}" data-rs-ltab="layers">✏️ Edit Bars (${(state.layers || []).length + (state.customSprayGroups || []).length})</button>
+            <button type="button" class="dl-rs-stbtn ${state.leftSubTab === "layers" ? "on" : ""}" data-rs-ltab="layers">✏️ Dia &amp; Spacing (${(state.layers || []).length})</button>
           </div>
 
           <div class="dl-rs-scroll" id="rs-scroll-templates" style="${state.leftSubTab === "templates" ? "" : "display:none"}">
@@ -3387,8 +3457,6 @@
           </div>
 
           <div class="dl-rs-scroll" id="rs-scroll-layers" style="${state.leftSubTab === "layers" ? "" : "display:none"}">
-            <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-open-mouse-designer" style="width:100%;background:#0284c7;border-color:#0284c7;padding:9px 10px;font-size:12.5px">⛶ Add / Remove Bars (Full Screen)</button>
-
             <div class="dl-rs-lcard">
               <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;font-size:11.5px;margin-bottom:8px">
                 <div><span>Concrete</span><select id="rs-inp-conc" style="width:100%">${["M30", "M35", "M40", "M45", "M50"].map(g => `<option value="${g}" ${state.concreteGrade === g ? "selected" : ""}>${g}</option>`).join("")}</select></div>
@@ -3396,7 +3464,7 @@
                 <div><span>Cover mm</span><input type="number" id="rs-inp-cov" min="30" max="100" step="5" value="${state.cover}" style="width:100%"/></div>
               </div>
               <details>
-                <summary style="cursor:pointer;font-size:11px;font-weight:700;color:var(--ink2)">📐 Concrete Size Sliders</summary>
+                <summary style="cursor:pointer;font-size:11px;font-weight:700;color:var(--ink2)">📐 Concrete Dimensions (mm)</summary>
                 <div style="margin-top:6px">${slidersHtml}</div>
               </details>
             </div>
@@ -3404,9 +3472,11 @@
             ${layerCardsHtml}
             ${customSprayCardsHtml}
 
+            <button type="button" class="dl-rs-btn" id="rs-btn-add-layer" style="width:100%;border-style:dashed">+ Add Bar Group</button>
+
             <div class="dl-rs-lcard" style="background:var(--greenSoft);border-color:var(--green)">
               <div style="font-size:11.5px;font-weight:800;color:var(--green);margin-bottom:6px">💾 Save Custom Template</div>
-              <input type="text" id="rs-manual-tpl-name" placeholder="Template name (e.g. PWD 2-Layer T28 + Zoned Stirrups)" value="${esc(state.manualSaveName || "")}" style="width:100%;margin-bottom:6px;padding:6px 8px;border-radius:6px;border:1px solid var(--line);font-size:12px"/>
+              <input type="text" id="rs-manual-tpl-name" placeholder="Template name (e.g. PWD Custom ${esc(compFileStem)})" value="${esc(state.manualSaveName || "")}" style="width:100%;margin-bottom:6px;padding:6px 8px;border-radius:6px;border:1px solid var(--line);font-size:12px"/>
               <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;margin-bottom:7px;cursor:pointer">
                 <input type="checkbox" id="rs-manual-set-def" ${state.manualSetDefault !== false ? "checked" : ""}/>
                 <span>★ Set as Default for <b>${esc((BRIDGE_COMP_LABELS[state.activeBridgeComp] || {}).title || state.activeBridgeComp)}</b></span>
@@ -3416,20 +3486,20 @@
           </div>
         </aside>
 
-        <!-- ZONE 2: CENTER — FULL LIVE 3D COMPONENT + REBAR SCREEN (+ 2D GFC & BBS) -->
+        <!-- ZONE 2: FULL-WIDTH ENGINEERING CANVAS — 3D + MULTI-DEPTH 2D + 21-LAYER AUTOLISP SD + BBS -->
         <section class="dl-rs-center">
           <div class="dl-rs-vbar">
             <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="dl-rs-btn ${state.activeView === "split" ? "dl-rs-btn-pri" : ""}" data-rs-view="split">◫ 3D + 2D Depth</button>
               <button type="button" class="dl-rs-btn ${state.activeView === "3d" ? "dl-rs-btn-pri" : ""}" data-rs-view="3d">🧊 3D View</button>
-              <button type="button" class="dl-rs-btn ${state.activeView === "mouse" ? "dl-rs-btn-pri" : ""}" data-rs-view="mouse" style="${state.activeView === "mouse" ? "" : "background:#0284c7;border-color:#0284c7;color:#ffffff;font-weight:700"}">⛶ Full-Screen 2D+3D</button>
-              <button type="button" class="dl-rs-btn ${state.activeView === "2d" ? "dl-rs-btn-pri" : ""}" data-rs-view="2d">📐 2D Drawing</button>
+              <button type="button" class="dl-rs-btn ${state.activeView === "2d" ? "dl-rs-btn-pri" : ""}" data-rs-view="2d">📐 2D Multi-Depth</button>
+              <button type="button" class="dl-rs-btn ${state.activeView === "lsp_sd" ? "dl-rs-btn-pri" : ""}" data-rs-view="lsp_sd" style="${state.activeView === "lsp_sd" ? "" : "border-color:#7c3aed;color:#6d28d9;font-weight:800"}">📜 AutoLISP SD Sheet</button>
               <button type="button" class="dl-rs-btn ${state.activeView === "bbs" ? "dl-rs-btn-pri" : ""}" data-rs-view="bbs" id="rs-btn-tab-bbs">📋 BBS (${eng.bbsRows.length})</button>
               <button type="button" class="dl-rs-btn ${state.activeView === "ast" ? "dl-rs-btn-pri" : ""}" data-rs-view="ast" id="rs-btn-tab-ast">🔍 Steel Check</button>
             </div>
-            <div style="${state.activeView === "3d" ? "display:flex;align-items:center;gap:6px;font-size:12px;flex-wrap:wrap" : "display:none"}">
-              <button type="button" class="dl-rs-btn ${state.showSprayPaths ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;${state.showSprayPaths ? "background:#0284c7;border-color:#0284c7" : ""}" id="rs-btn-toggle-spray-paths" title="Highlight Single Master Bar Line (Gold) + Array Path Trajectory (Cyan)">🧭 ${state.showSprayPaths ? "Bar + Path Shown ✓" : "Show Bar &amp; Path"}</button>
-              <span>Opacity</span>
-              <input type="range" id="rs-inp-opac" min="0" max="88" value="${Math.round(state.concreteOpacity * 100)}" style="width:70px"/>
+            <div style="${show3dControls ? "display:flex;align-items:center;gap:6px;font-size:12px;flex-wrap:wrap" : "display:none"}">
+              <span>Concrete</span>
+              <input type="range" id="rs-inp-opac" min="0" max="88" value="${Math.round(state.concreteOpacity * 100)}" style="width:68px" title="Concrete X-Ray Opacity"/>
               <button type="button" class="dl-rs-btn" style="padding:4px 8px" data-rs-cam="iso">Iso</button>
               <button type="button" class="dl-rs-btn" style="padding:4px 8px" data-rs-cam="front">Front</button>
               <button type="button" class="dl-rs-btn" style="padding:4px 8px" data-rs-cam="side">Side</button>
@@ -3437,34 +3507,71 @@
             </div>
           </div>
 
-          <div id="rs-view-3d" style="${state.activeView === "3d" ? "" : "display:none"}">
-            <div class="dl-rs-3dhost" id="rs-three-host"></div>
+          <div class="dl-rs-depthbar" id="rs-depth-bar" style="${showDepthBar ? "" : "display:none"}">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span style="font-weight:800;color:#0e7490">✂ Section Cut Depth / Station:</span>
+              <span id="rs-cutdepth-lbl" style="font-family:monospace;font-weight:800;padding:2px 8px;border-radius:6px;background:#ecfeff;border:1px solid #67e8f9;color:#0f172a">${cutPosMm.toLocaleString()} mm (${cutPct}% of ${axisLenMm.toLocaleString()} mm)</span>
+            </div>
+            <input type="range" id="rs-inp-cutdepth" min="2" max="98" step="1" value="${cutPct}" style="flex:1;min-width:160px;accent-color:#06b6d4"/>
+            <div style="display:flex;gap:4px;flex-wrap:wrap">
+              <button type="button" class="dl-rs-btn" style="padding:3px 8px;font-size:11px" data-rs-cutpreset="0.04">End (4%)</button>
+              <button type="button" class="dl-rs-btn" style="padding:3px 8px;font-size:11px" data-rs-cutpreset="0.10">Taper (10%)</button>
+              <button type="button" class="dl-rs-btn" style="padding:3px 8px;font-size:11px" data-rs-cutpreset="0.25">L/4 (25%)</button>
+              <button type="button" class="dl-rs-btn" style="padding:3px 8px;font-size:11px" data-rs-cutpreset="0.50">Mid (50%)</button>
+              <button type="button" class="dl-rs-btn" style="padding:3px 8px;font-size:11px" data-rs-cutpreset="0.88">Far (88%)</button>
+            </div>
+          </div>
+
+          <div id="rs-view-3d" style="${(state.activeView === "3d" || state.activeView === "split") ? "" : "display:none"}">
+            <div class="${state.activeView === "split" ? "dl-rs-split" : ""}">
+              <div class="dl-rs-3dhost" id="rs-three-host"></div>
+              ${state.activeView === "split" ? `
+                <div class="dl-rs-split-right">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;padding:4px 8px;border-radius:6px;background:rgba(30,41,59,0.88);color:#e2e8f0;font-size:11.5px">
+                    <span>📐 <b>2D Cross-Section at Cyan 3D Cut Plane</b></span>
+                    <div style="display:flex;gap:4px">
+                      <button type="button" class="dl-rs-btn" style="padding:2px 8px;font-size:10.5px;${state.splitRightMode !== "all" ? "border-color:#06b6d4;color:#06b6d4" : ""}" data-rs-split-2d="secA">Section Cut</button>
+                      <button type="button" class="dl-rs-btn" style="padding:2px 8px;font-size:10.5px;${state.splitRightMode === "all" ? "border-color:#06b6d4;color:#06b6d4" : ""}" data-rs-split-2d="all">All Views</button>
+                      <button type="button" class="dl-rs-btn" style="padding:2px 8px;font-size:10.5px" id="rs-split-theme-btn">${state.view2dTheme === "dark" ? "🌙 Dark" : "📄 White"}</button>
+                    </div>
+                  </div>
+                  <div id="rs-split-svg-host" style="flex:1;min-height:0">${render2DGfcSvg(eng, state.splitRightMode === "all" ? "all" : "secA")}</div>
+                </div>
+              ` : ""}
+            </div>
             <div class="dl-rs-legend" id="rs-live-legend">
               <span style="font-size:11.5px;font-weight:700;color:var(--ink2)">3D Bars (${steelSplitTxt} · ${eng.ratioKgM3.toFixed(1)} kg/m³ · <b style="color:${eng.ircOk ? "#059669" : "#d97706"}">${eng.ircOk ? "IRC:112 PASS" : "CHECK"}</b>):</span>
               ${legendHtml}
             </div>
           </div>
 
-          <div id="rs-view-mouse" style="${state.activeView === "mouse" ? "" : "display:none"}">
-            ${state.activeView === "mouse" ? renderMouseDesignerHtml() : ""}
+          <div id="rs-view-lsp-sd" style="${state.activeView === "lsp_sd" ? "padding:12px" : "display:none"}">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--paper)">
+              <div style="font-size:12.5px;font-weight:800;color:var(--ink)">
+                🎯 21-Layer Colored Parametric AutoLISP Shop Drawing — <span style="color:var(--green)">${esc(comp.name)}</span>
+                <span style="font-size:11px;font-weight:600;color:var(--ink2);margin-left:6px">(Elevation · Plan · Multi-Zone Sections · Schedule of Reinforcement · IS:2502 BBS)</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="dl-rs-btn" id="rs-lsp-toggle-theme" style="padding:4px 10px;font-size:11.5px;font-weight:700">${_effectivePsciSdTheme() === "dark" ? "🌙 Dark AutoCAD" : "📄 White Print"}</button>
+                <button type="button" class="dl-rs-btn" id="rs-lsp-save-svg" style="padding:4px 10px;font-size:11.5px">⬇ Save SVG</button>
+              </div>
+            </div>
+            <div id="rs-lsp-svg-host">${state.activeView === "lsp_sd" ? render2DGfcSvg(eng, "lsp_sd") : ""}</div>
           </div>
 
           <div id="rs-view-2d" style="${state.activeView === "2d" ? "padding:12px" : "display:none"}">
             <div id="rs-2d-toolbar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:10px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--paper)">
               <div style="display:flex;gap:5px;flex-wrap:wrap">
-                ${state.activeComp === "psci_girder" ? `
-                  <button type="button" class="dl-rs-btn ${state.psciLsp2dMode !== false ? "dl-rs-btn-pri" : ""}" id="rs-2d-toggle-lsp-sd" style="padding:4px 10px;font-size:11.5px;border-color:#7c3aed;font-weight:800" title="Toggle between 21-Layer Colored AutoLISP Consultant SD Sheet (Sec A-A..D-D + Elev + Plans + m1 + BBS) and Generic 3D Slicer">${state.psciLsp2dMode !== false ? "🎯 21-Layer AutoLISP SD Sheet ✓" : "🎯 21-Layer AutoLISP SD Sheet"}</button>
-                ` : ""}
-                <button type="button" class="dl-rs-btn ${state.view2dFilter === "all" && (state.activeComp !== "psci_girder" || state.psciLsp2dMode === false) ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="all">▦ All Views (3D Slicer)</button>
-                <button type="button" class="dl-rs-btn ${state.view2dFilter === "plan" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="plan">Plan</button>
-                <button type="button" class="dl-rs-btn ${state.view2dFilter === "elevation" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="elevation">Elevation</button>
-                <button type="button" class="dl-rs-btn ${state.view2dFilter === "secA" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="secA">Section A-A</button>
+                <button type="button" class="dl-rs-btn ${state.view2dFilter === "all" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="all">▦ All Views</button>
+                <button type="button" class="dl-rs-btn ${state.view2dFilter === "secA" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="secA">Section A-A (Live Cut)</button>
                 <button type="button" class="dl-rs-btn ${state.view2dFilter === "secB" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="secB">Section B-B</button>
+                <button type="button" class="dl-rs-btn ${state.view2dFilter === "elevation" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="elevation">Elevation</button>
+                <button type="button" class="dl-rs-btn ${state.view2dFilter === "plan" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="plan">Plan</button>
                 ${state.activeComp === "solid_slab" ? `<button type="button" class="dl-rs-btn ${state.view2dFilter === "detailCB" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px;border-color:#059669;font-weight:700" data-rs-2dview="detailCB">🔍 Detail X (Crash Barrier)</button>` : ""}
               </div>
               <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
-                <button type="button" class="dl-rs-btn" id="rs-2d-cad-settings" style="padding:4px 9px;font-size:11.5px;border-color:#0f2b46;color:#0f2b46;font-weight:800" title="Customize bar line thickness, colors, dot sizes, narrow arrowheads & dimension styles">⚙ 2D Drawing Settings</button>
-                <button type="button" class="dl-rs-btn" id="rs-2d-toggle-single" style="padding:4px 9px;font-size:11.5px;border-color:#0284c7;color:#0369a1;font-weight:700" title="Toggle IS:2502 Single Representative Bar + Dimensioned Array Path vs Full Bar Array">${state.view2dSingleBar !== false ? "🧭 Single Bar + Array Path ✓" : "▦ Full Bar Array"}</button>
+                <button type="button" class="dl-rs-btn" id="rs-2d-cad-settings" style="padding:4px 9px;font-size:11.5px;border-color:#0f2b46;color:#0f2b46;font-weight:800">⚙ CAD Style</button>
+                <button type="button" class="dl-rs-btn" id="rs-2d-toggle-single" style="padding:4px 9px;font-size:11.5px;border-color:#0284c7;color:#0369a1;font-weight:700">${state.view2dSingleBar !== false ? "🧭 Single Bar + Path ✓" : "▦ Full Bar Array"}</button>
                 <button type="button" class="dl-rs-btn" id="rs-2d-toggle-theme" style="padding:4px 9px;font-size:11.5px">${state.view2dTheme === "dark" ? "🌙 Dark CAD" : "📄 White Print"}</button>
                 <button type="button" class="dl-rs-btn" id="rs-2d-save-svg" style="padding:4px 9px;font-size:11.5px">⬇ Save SVG</button>
               </div>
@@ -3564,15 +3671,15 @@
               const optBannerHtml = activeOverlayBannerHtml + optionsPickerHtml + bridgeProposalsHtml;
 
               if (state.segmentAstLoading || state.autoOptLoading) {
-                return `${optBannerHtml}<div style="padding:20px;text-align:center;color:var(--ink2)">⏳ ${state.autoOptLoading ? "Evaluating clean Template / Bar Dia / Spacing options across checked MIDAS NX segments (proposal-only — your 3D model stays untouched until you choose an option)..." : "Slicing active 3D Sprayed Rebar Array at every cross-section station (IRC:112-2020)..."}</div>`;
+                return `${optBannerHtml}<div style="padding:20px;text-align:center;color:var(--ink2)">⏳ ${state.autoOptLoading ? "Evaluating clean Template / Bar Dia / Spacing options across checked segments..." : "Slicing active 3D Sprayed Rebar Array at every cross-section station (IRC:112-2020)..."}</div>`;
               }
               if (!sa || !sa.ok || sa.component !== state.activeComp) {
                 return `${optBannerHtml}<div style="padding:18px;text-align:center;border:1px dashed var(--line);border-radius:9px">
                   <div style="font-size:13px;font-weight:700;margin-bottom:8px">Segment-by-Segment Cross-Section Ast_req(x) vs Ast_prov(x) Audit</div>
-                  <div style="font-size:12px;color:var(--ink2);margin-bottom:10px">Slices the live 3D Sprayed Rebar Array at every station along span/height and suggests clean <b>Template / Bar Dia / Spacing</b> options for your review (never alters standard templates or 3D cages silently).</div>
+                  <div style="font-size:12px;color:var(--ink2);margin-bottom:10px">Slices the live 3D Sprayed Rebar Array at every station along span/height and checks IRC:112-2020 steel adequacy.</div>
                   <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
                     <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-run-seg-ast">▶ Check All Stations Now</button>
-                    <button type="button" class="dl-rs-btn" id="rs-btn-ast-auto-opt" style="border-color:#15803d;color:#15803d;font-weight:700">⚡ Check Options (Template / Dia / Spacing)</button>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-ast-auto-opt" style="border-color:#15803d;color:#15803d;font-weight:700">⚡ Check Economical Options</button>
                   </div>
                 </div>`;
               }
@@ -3612,46 +3719,6 @@
             })()}
           </div>
         </section>
-
-        <!-- ZONE 3: RIGHT — SPACIOUS DEDICATED BAR+PATH+GAP TEMPLATE AI -->
-        <aside class="dl-rs-right">
-          <div class="dl-rs-ai-hdr">
-            <div>
-              <b style="font-size:14.5px;color:var(--ink)">✦ Template AI</b>
-              <div style="font-size:11.5px;color:var(--ink2)">IRC:112 Rebar Assistant</div>
-            </div>
-            <div style="display:flex;gap:5px;flex-wrap:nowrap;flex-shrink:0">
-              <button type="button" class="dl-rs-btn ${(window.DL_SUPER_INSTRUCTION && (window.DL_SUPER_INSTRUCTION.getCached().template_ai || "").trim()) ? "is-super-active" : ""}" id="rs-btn-super-instr" style="padding:4px 8px;font-size:11.5px" title="Set highest-priority Super Instruction for Template AI (no character limit)">${(window.DL_SUPER_INSTRUCTION && (window.DL_SUPER_INSTRUCTION.getCached().template_ai || "").trim()) ? "⚡ Rules ●" : "⚡ Rules"}</button>
-              <button type="button" class="dl-rs-btn" id="rs-btn-ai-clear" style="padding:4px 8px;font-size:11.5px" title="Clear conversation">Clear</button>
-              <button type="button" class="dl-rs-btn" id="rs-btn-undo" style="padding:4px 8px;font-size:11.5px" title="Undo last change">↩</button>
-            </div>
-          </div>
-
-          <div class="dl-rs-ai-log" id="rs-ai-log">
-            ${aiMsgsHtml}
-          </div>
-
-          <form class="dl-rs-ai-form" id="rs-ai-form">
-            <textarea id="rs-ai-inp" placeholder="हिंदी या English में टाइप करें या 🎙 Speak दबाकर सरियों की Bar Line, Path व Gap बोलें..."></textarea>
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
-              <label class="dl-think-pill" title="Select Template AI Thinking Depth">
-                <span>🧠</span>
-                <select id="rs-ai-think-sel" aria-label="Template AI Thinking Level">
-                  <option value="fast" ${state.thinkingLevel === "fast" ? "selected" : ""}>Fast</option>
-                  <option value="standard" ${state.thinkingLevel === "standard" ? "selected" : ""}>Standard</option>
-                  <option value="high" ${state.thinkingLevel === "high" ? "selected" : ""}>High</option>
-                  <option value="max" ${state.thinkingLevel === "max" ? "selected" : ""}>Max Deep</option>
-                </select>
-              </label>
-              <div class="dl-voice-group">
-                <button type="button" class="dl-voice-btn" id="rs-ai-mic-btn" title="बोलकर सरिया निर्देश दें (Voice Input — Speak)">🎙 Speak</button>
-                <button type="button" class="dl-voice-btn dl-voice-lang" id="rs-ai-vlang-btn" title="Switch Voice Language (Hindi / English)">हिं</button>
-                <button type="button" class="dl-voice-btn" id="rs-ai-auto-listen-btn" title="Auto-Listen: Template AI का हर नया जवाब अपने आप सुनाई देगा">🔊 Auto</button>
-                <button type="submit" class="dl-rs-btn dl-rs-btn-pri">Send &uarr;</button>
-              </div>
-            </div>
-          </form>
-        </aside>
       </div>
     </div>`;
   }
@@ -3737,6 +3804,20 @@
     }
     const svgHost = document.getElementById("rs-svg-host");
     if (svgHost && state.activeView === "2d") svgHost.innerHTML = render2DGfcSvg(eng);
+    const splitSvgHost = document.getElementById("rs-split-svg-host");
+    if (splitSvgHost && state.activeView === "split") {
+      splitSvgHost.innerHTML = render2DGfcSvg(eng, state.splitRightMode === "all" ? "all" : "secA");
+    }
+    const lspSvgHost = document.getElementById("rs-lsp-svg-host");
+    if (lspSvgHost && state.activeView === "lsp_sd") {
+      lspSvgHost.innerHTML = render2DGfcSvg(eng, "lsp_sd");
+    }
+    const cutLbl = document.getElementById("rs-cutdepth-lbl");
+    if (cutLbl) {
+      const axLen = _componentAxisLengthMm(state.activeComp, state.params);
+      const rCut = clamp(Number(state.cutDepthRatio != null ? state.cutDepthRatio : 0.50), 0.02, 0.98);
+      cutLbl.textContent = `${Math.round(rCut * axLen).toLocaleString()} mm (${Math.round(rCut * 100)}% of ${axLen.toLocaleString()} mm)`;
+    }
     if (state.activeView === "mouse") {
       const ds = ensureMouseDesignerState();
       if (ds) ds.coverOverrideMm = Number(state.cover) || ds.coverOverrideMm;
@@ -3748,7 +3829,7 @@
       }
     }
     const bbsBtn = document.getElementById("rs-btn-tab-bbs");
-    if (bbsBtn) bbsBtn.textContent = `📋 Bar Bending Schedule (${eng.bbsRows.length})`;
+    if (bbsBtn) bbsBtn.textContent = `📋 BBS (${eng.bbsRows.length})`;
   }
 
   function bindTabEvents(tb) {
@@ -3775,7 +3856,7 @@
       document.removeEventListener("fullscreenchange", window._dlMouseFsChangeHandler);
       window._dlMouseFsChangeHandler = null;
     }
-    if (state.activeView === "3d") {
+    if (state.activeView === "3d" || state.activeView === "split") {
       const host3d = tb.querySelector("#rs-three-host");
       if (host3d) {
         ensureThreeMounted(host3d);
@@ -3793,6 +3874,11 @@
       const svgHost = tb.querySelector("#rs-svg-host");
       if (svgHost && !svgHost.querySelector("svg")) {
         svgHost.innerHTML = render2DGfcSvg(computeEngineeringModel());
+      }
+    } else if (state.activeView === "lsp_sd") {
+      const lspHost = tb.querySelector("#rs-lsp-svg-host");
+      if (lspHost && !lspHost.querySelector("svg")) {
+        lspHost.innerHTML = render2DGfcSvg(computeEngineeringModel(), "lsp_sd");
       }
     } else if (state.activeView === "mouse") {
       const mHost = tb.querySelector("#rs-view-mouse");
@@ -3970,21 +4056,80 @@
     const openMouseBtn = tb.querySelector("#rs-btn-open-mouse-designer");
     if (openMouseBtn) openMouseBtn.onclick = () => openFullScreenMouseDesigner();
 
+    // Live Multi-Depth / Station Cut Slider & Quick Zone Presets (< 5 ms zero-scroll-jump!)
+    const applyCutDepthRatio = (nextR) => {
+      state.cutDepthRatio = clamp(Number(nextR), 0.02, 0.98);
+      const inpEl = tb.querySelector("#rs-inp-cutdepth");
+      if (inpEl) inpEl.value = String(Math.round(state.cutDepthRatio * 100));
+      const lblEl = tb.querySelector("#rs-cutdepth-lbl");
+      if (lblEl) {
+        const axLen = _componentAxisLengthMm(state.activeComp, state.params);
+        lblEl.textContent = `${Math.round(state.cutDepthRatio * axLen).toLocaleString()} mm (${Math.round(state.cutDepthRatio * 100)}% of ${axLen.toLocaleString()} mm)`;
+      }
+      scheduleRebuild3DCage();
+      const engNow = computeEngineeringModel();
+      const splitHost = tb.querySelector("#rs-split-svg-host");
+      if (splitHost && state.activeView === "split") {
+        splitHost.innerHTML = render2DGfcSvg(engNow, state.splitRightMode === "all" ? "all" : "secA");
+      }
+      const svgHost = tb.querySelector("#rs-svg-host");
+      if (svgHost && state.activeView === "2d") {
+        svgHost.innerHTML = render2DGfcSvg(engNow);
+      }
+    };
+    const cutDepthInp = tb.querySelector("#rs-inp-cutdepth");
+    if (cutDepthInp) {
+      cutDepthInp.oninput = () => applyCutDepthRatio(Number(cutDepthInp.value || 50) / 100);
+    }
+    tb.querySelectorAll("[data-rs-cutpreset]").forEach(btn => {
+      btn.onclick = () => applyCutDepthRatio(Number(btn.getAttribute("data-rs-cutpreset") || 0.50));
+    });
+    tb.querySelectorAll("[data-rs-split-2d]").forEach(btn => {
+      btn.onclick = () => {
+        state.splitRightMode = btn.getAttribute("data-rs-split-2d") || "secA";
+        rerenderTabbody();
+      };
+    });
+    const splitThemeBtn = tb.querySelector("#rs-split-theme-btn");
+    if (splitThemeBtn) {
+      splitThemeBtn.onclick = () => {
+        state._userSet2dTheme = true;
+        state.view2dTheme = (state.view2dTheme || "dark") === "dark" ? "light" : "dark";
+        rerenderTabbody();
+      };
+    }
+    const lspThemeBtn = tb.querySelector("#rs-lsp-toggle-theme");
+    if (lspThemeBtn) {
+      lspThemeBtn.onclick = () => {
+        const curTh = _effectivePsciSdTheme();
+        state._userSet2dTheme = true;
+        state.view2dTheme = curTh === "dark" ? "light" : "dark";
+        state._psciSdSvgKey = "";
+        rerenderTabbody();
+      };
+    }
+    const lspSaveSvgBtn = tb.querySelector("#rs-lsp-save-svg");
+    if (lspSaveSvgBtn) {
+      lspSaveSvgBtn.onclick = () => {
+        const svgStr = state._psciSdSvgCache || render2DGfcSvg(computeEngineeringModel(), "lsp_sd");
+        const blob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `REINFORCEMENT_DETAILS_${String(state.activeComp || "COMPONENT").toUpperCase()}.svg`;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 300);
+        notify(`Saved ${a.download}!`);
+      };
+    }
+
     // Live 2D Multi-View GFC Toolbar handlers (< 5 ms instant refresh!)
     tb.querySelectorAll("[data-rs-2dview]").forEach(btn => {
       btn.onclick = () => {
-        if (state.activeComp === "psci_girder") state.psciLsp2dMode = false;
         state.view2dFilter = btn.getAttribute("data-rs-2dview") || "all";
         rerenderTabbody();
       };
     });
-    const tglLspSd = tb.querySelector("#rs-2d-toggle-lsp-sd");
-    if (tglLspSd) {
-      tglLspSd.onclick = () => {
-        state.psciLsp2dMode = state.psciLsp2dMode === false;
-        rerenderTabbody();
-      };
-    }
     const cadSettings2dBtn = tb.querySelector("#rs-2d-cad-settings");
     if (cadSettings2dBtn) {
       cadSettings2dBtn.onclick = () => {
@@ -4439,7 +4584,7 @@
         }
         state.segmentAstResult = null;
         loadBridgeComponentAndTemplate(ck, state.activeComp);
-        if (state.activeView !== "2d" && state.activeView !== "bbs" && state.activeView !== "mouse") state.activeView = "3d";
+        if (!["split", "3d", "2d", "lsp_sd", "bbs", "mouse"].includes(state.activeView)) state.activeView = "split";
         rerenderTabbody();
       };
     });
@@ -4459,8 +4604,7 @@
         loadBridgeComponentAndTemplate(ck, state.activeComp);
         state.manualSaveName = state.activeTemplateName || "";
         state.leftSubTab = "layers";
-        state.showSprayPaths = true;
-        state.activeView = "3d";
+        if (!["split", "3d", "2d", "lsp_sd"].includes(state.activeView)) state.activeView = "split";
         rerenderTabbody();
       };
     });
@@ -4477,7 +4621,7 @@
         syncBridgeStateQuietly(true);
         state.segmentAstResult = null;
         loadBridgeComponentAndTemplate(ck, state.activeComp);
-        if (state.activeView !== "2d" && state.activeView !== "bbs" && state.activeView !== "mouse") state.activeView = "3d";
+        if (!["split", "3d", "2d", "lsp_sd", "bbs", "mouse"].includes(state.activeView)) state.activeView = "split";
         rerenderTabbody();
         notify(nextId ? "★ Set as Default Template! Synced to Main 3D Bridge View & Final 2D Drawings." : "Cleared ★ Default Template (reverted to Auto Economical).");
       };
@@ -4777,16 +4921,17 @@
     const leftImpLspBtn = tb.querySelector("#rs-btn-left-imp-lsp");
     if (leftImpLspBtn) leftImpLspBtn.onclick = triggerImpLsp;
 
-    const triggerExpLsp = () => downloadServerFile("/api/rebar-studio/export-lsp", "REINFORCEMENT_DETAILS_PSC_L_GIRDER.lsp");
+    const compExportStem = `REINFORCEMENT_DETAILS_${String(state.activeComp || "COMPONENT").toUpperCase()}`;
+    const triggerExpLsp = () => downloadServerFile("/api/rebar-studio/export-lsp", `${compExportStem}.lsp`);
     const expLspBtn = tb.querySelector("#rs-btn-exp-lsp");
     if (expLspBtn) expLspBtn.onclick = triggerExpLsp;
     const leftExpLspBtn = tb.querySelector("#rs-btn-left-exp-lsp");
     if (leftExpLspBtn) leftExpLspBtn.onclick = triggerExpLsp;
 
     const expSdDxf = tb.querySelector("#rs-btn-exp-sd-dxf");
-    if (expSdDxf) expSdDxf.onclick = () => downloadServerFile("/api/rebar-studio/export-sd-dxf", "REINFORCEMENT_DETAILS_PSC_L_GIRDER_21LAYER.dxf");
+    if (expSdDxf) expSdDxf.onclick = () => downloadServerFile("/api/rebar-studio/export-sd-dxf", `${compExportStem}_21LAYER.dxf`);
     const expSdPdf = tb.querySelector("#rs-btn-exp-sd-pdf");
-    if (expSdPdf) expSdPdf.onclick = () => downloadServerFile("/api/rebar-studio/export-sd-pdf", "REINFORCEMENT_DETAILS_PSC_L_GIRDER.pdf", { ...currentPayload(), theme: _effectivePsciSdTheme() });
+    if (expSdPdf) expSdPdf.onclick = () => downloadServerFile("/api/rebar-studio/export-sd-pdf", `${compExportStem}.pdf`, { ...currentPayload(), theme: _effectivePsciSdTheme() });
 
     const expDxf = tb.querySelector("#rs-btn-exp-dxf");
     if (expDxf) expDxf.onclick = () => downloadServerFile("/api/rebar-studio/export-dxf", `${state.activeComp}_2d_gfc_rebar_and_bbs.dxf`);
@@ -4898,7 +5043,7 @@
   }
 
   function openStudioForBridgeComponent(bridgeCompKey) {
-    state.activeView = "3d";
+    state.activeView = "split";
     loadBridgeComponentAndTemplate(bridgeCompKey || "deck_slab");
     if (window.DL_BRIDGE && typeof window.DL_BRIDGE.switchTab === "function") {
       window.DL_BRIDGE.switchTab("rebar_tpl");
