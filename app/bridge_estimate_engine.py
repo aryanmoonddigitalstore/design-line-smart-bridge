@@ -214,31 +214,42 @@ def compute_detailed_bridge_estimate(
     deck_conc_key = _select_concrete_key("super", fck_d)
     super_conc_key = _select_concrete_key("psc" if is_psc else "super", fck_g)
 
-    # ---------------- PART A: FOUNDATION WORKS (Honors K-104 Per-Pier Independent Depths!) ----------------
+    # ---------------- PART A: FOUNDATION WORKS (Honors K-104 & K-108 Per-Pier Independent Depths & Pier Heights!) ----------------
     pier_meta_map = getattr(raw_ctx, "pier_site_meta", None) or {}
     pier_list_est: list[dict[str, Any]] = []
     for _pi in range(1, n_piers + 1):
         _pnm = f"P{_pi}"
         _pm = pier_meta_map.get(_pnm) or {}
+        _gl_i = round(_f(_pm.get("gl_m"), raw_ctx.lowest_bed_rl_m), 2)
+        _cap_i = round(_f(_pm.get("fnd_top_rl_m"), _gl_i), 2)
+        _cap_below_i = max(0.0, round(_gl_i - _cap_i, 2))
         _df_i = max(0.8, round(_f(_pm.get("eff_df_m"), pier_fnd_D + 1.5), 2))
-        _sh_i = max(2.5, round(_f(_pm.get("shaft_h_m"), pier_H), 3))
+        _sh_i = max(1.2, round(_f(_pm.get("shaft_h_m"), pier_H), 3))
         _pl_i = max(3.0, round(_f(_pm.get("pile_len_m"), pier_pile_L), 3))
         _fl_i = round(_f(_pm.get("founding_rl_m"), raw_ctx.pier_founding_rl_m), 2)
-        pier_list_est.append({"name": _pnm, "df": _df_i, "shaft_h": _sh_i, "pile_len": _pl_i, "fl": _fl_i, "man": bool(_pm.get("is_manual_depth"))})
+        pier_list_est.append({
+            "name": _pnm, "gl": _gl_i, "cap_rl": _cap_i, "cap_below": _cap_below_i,
+            "df": _df_i, "shaft_h": _sh_i, "pile_len": _pl_i, "fl": _fl_i,
+            "man": bool(_pm.get("is_manual_depth") or _pm.get("is_manual_pier_h")),
+        })
     has_varied_pier_depths = len(pier_list_est) >= 2 and (
         max(p["df"] for p in pier_list_est) - min(p["df"] for p in pier_list_est) > 0.05
         or max(p["pile_len"] for p in pier_list_est) - min(p["pile_len"] for p in pier_list_est) > 0.05
+    )
+    has_varied_pier_heights = len(pier_list_est) >= 2 and (
+        max(p["shaft_h"] for p in pier_list_est) - min(p["shaft_h"] for p in pier_list_est) > 0.05
+        or max(p["cap_below"] for p in pier_list_est) - min(p["cap_below"] for p in pier_list_est) > 0.05
     )
 
     exc_depth_ab = round(abut_fnd_D + 1.6, 2)
     _add_m("PART A — FOUNDATION WORKS", "A1", "Foundation excavation pit — Abutments A1 & A2 (incl. 0.6m working margin)", n_abuts, abut_fnd_B + 1.2, abut_fnd_L + 1.2, exc_depth_ab, "cum", exc_key, "MoRTH Cl. 304")
     if n_piers > 0:
-        if has_varied_pier_depths:
+        if has_varied_pier_depths or has_varied_pier_heights:
             for _pm in pier_list_est:
-                _exc_d_i = round(_pm["df"] if pier_fnd_kind in ("open", "raft") else max(pier_fnd_D + 1.2, min(_pm["df"], pier_fnd_D + 2.0)), 2)
-                _add_m("PART A — FOUNDATION WORKS", f"A2-{_pm['name']}", f"Foundation excavation pit — Pier {_pm['name']} (FL {_pm['fl']:+.2f}m, Df={_pm['df']:.2f}m)", 1, pier_fnd_B + 1.2, pier_fnd_L + 1.2, _exc_d_i, "cum", exc_key, "MoRTH Cl. 304 / Per-Pier")
+                _exc_d_i = round(_pm["df"] if pier_fnd_kind in ("open", "raft") else max(pier_fnd_D + 1.2, _pm["cap_below"] + pier_fnd_D + 0.5), 2)
+                _add_m("PART A — FOUNDATION WORKS", f"A2-{_pm['name']}", f"Foundation excavation pit — Pier {_pm['name']} (Cap RL {_pm['cap_rl']:+.2f}m, FL {_pm['fl']:+.2f}m)", 1, pier_fnd_B + 1.2, pier_fnd_L + 1.2, _exc_d_i, "cum", exc_key, "MoRTH Cl. 304 / Per-Pier")
         else:
-            _exc_d_u = round(pier_list_est[0]["df"] if (pier_list_est and pier_fnd_kind in ("open", "raft")) else (pier_fnd_D + 1.5), 2)
+            _exc_d_u = round(pier_list_est[0]["df"] if (pier_list_est and pier_fnd_kind in ("open", "raft")) else max(pier_fnd_D + 1.5, (pier_list_est[0]["cap_below"] if pier_list_est else 0.0) + pier_fnd_D + 0.5), 2)
             _add_m("PART A — FOUNDATION WORKS", "A2", "Foundation excavation pit — Intermediate Piers (incl. 0.6m working margin)", n_piers, pier_fnd_B + 1.2, pier_fnd_L + 1.2, _exc_d_u, "cum", exc_key, "MoRTH Cl. 304")
 
     _add_m("PART A — FOUNDATION WORKS", "A3", "150mm M15 PCC levelling course under Abutment Footings / Pile Caps", n_abuts, abut_fnd_B + 0.3, abut_fnd_L + 0.3, 0.15, "cum", "pcc_m15", "IRC:78")
@@ -277,9 +288,9 @@ def compute_detailed_bridge_estimate(
     # ---------------- PART B: SUBSTRUCTURE WORKS ----------------
     if n_piers > 0:
         col_area = round((math.pi * pier_D * pier_D / 4.0) if raw_ctx.pier_type != "wall" else (pier_D * min(W * 0.72, 6.0)), 3)
-        if has_varied_pier_depths and any(abs(p["shaft_h"] - pier_list_est[0]["shaft_h"]) > 0.05 for p in pier_list_est):
+        if has_varied_pier_heights:
             for _pm in pier_list_est:
-                _add_m("PART B — SUBSTRUCTURE WORKS", f"B1-{_pm['name']}", f"RCC M{int(fck_s)} in Pier {_pm['name']} Shaft/Columns ({pier_cols} col, H={_pm['shaft_h']:.2f}m)", pier_cols, col_area, _pm["shaft_h"], 1.0, "cum", sub_conc_key, "Excl. steel / Per-Pier")
+                _add_m("PART B — SUBSTRUCTURE WORKS", f"B1-{_pm['name']}", f"RCC M{int(fck_s)} in Pier {_pm['name']} Shaft/Columns ({pier_cols} col, H={_pm['shaft_h']:.2f}m, Cap RL {_pm['cap_rl']:+.2f}m)", pier_cols, col_area, _pm["shaft_h"], 1.0, "cum", sub_conc_key, "Excl. steel / Per-Pier")
         else:
             _sh_u = pier_list_est[0]["shaft_h"] if pier_list_est else pier_H
             _add_m("PART B — SUBSTRUCTURE WORKS", "B1", f"RCC M{int(fck_s)} in Pier Shafts / Columns ({pier_cols} col/pier)", n_piers * pier_cols, col_area, _sh_u, 1.0, "cum", sub_conc_key, "Excl. steel")

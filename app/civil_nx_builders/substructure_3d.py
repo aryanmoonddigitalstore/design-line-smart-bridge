@@ -436,22 +436,34 @@ def attach_common_3d_substructure(
         z_bed_p = min(z_col_t - 2.0, round(gl_rl - frl_ref, 4))
         t_pcap = max(1.1 if not is_tower_piers else 2.0, float(gf.get("cap_h_m") or spec.pier_cap_thk_m))
 
-        # K-104: Honor per-pier independent manual/auto Founding RL from support_levels / geometry_3d!
+        # K-104 & K-108: Honor per-pier independent manual/auto Founding RL & Pile Cap Top RL from support_levels / geometry_3d!
         pier_fnd_rl = sl_pier.get("founding_rl_m")
         if pier_fnd_rl is None:
             pier_fnd_rl = gf.get("toe_rl_m") if gf.get("toe_rl_m") is not None else gp.get("founding_rl_m")
 
+        pier_cap_top_rl = sl_pier.get("cap_top_rl_m")
+        if pier_cap_top_rl is None:
+            pier_cap_top_rl = gp.get("cap_top_rl_m") if gp.get("cap_top_rl_m") is not None else gf.get("cap_top_rl_m")
+        is_man_pier_h = bool(sl_pier.get("is_manual_pier_h") or gp.get("is_manual_pier_h"))
+
         if spec.pier_fnd_kind in ("open", "raft"):
-            if pier_fnd_rl is not None:
+            if pier_cap_top_rl is not None and is_man_pier_h:
+                z_fnd_t = min(round(z_col_t - 1.2, 4), round(float(pier_cap_top_rl) - frl_ref, 4))
+                z_fnd_b = round(z_fnd_t - t_pcap, 4)
+            elif pier_fnd_rl is not None:
                 z_fnd_b = min(round(z_col_t - t_pcap - 1.5, 4), round(float(pier_fnd_rl) - frl_ref, 4))
+                z_fnd_t = round(z_fnd_b + t_pcap, 4)
             else:
                 df_open = max(2.4, abs(z_pier_msl - z_bed_p) + 2.0)
                 z_fnd_b = round(z_bed_p - df_open, 4)
-            z_fnd_t = round(z_fnd_b + t_pcap, 4)
+                z_fnd_t = round(z_fnd_b + t_pcap, 4)
             z_toe = z_fnd_b
         else:
-            z_fnd_t = z_bed_p
-            z_fnd_b = round(z_bed_p - t_pcap, 4)
+            if pier_cap_top_rl is not None:
+                z_fnd_t = min(round(z_col_t - 1.2, 4), round(float(pier_cap_top_rl) - frl_ref, 4))
+            else:
+                z_fnd_t = z_bed_p
+            z_fnd_b = round(z_fnd_t - t_pcap, 4)
             if pier_fnd_rl is not None:
                 z_toe = min(round(z_fnd_b - 3.0, 4), round(float(pier_fnd_rl) - frl_ref, 4))
             else:

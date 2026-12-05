@@ -1368,7 +1368,7 @@ def build_detailed_report_chapters(
                 f"Pier foundation supports total unfactored vertical service load V_pier = {fn['V_pier']:,.1f} kN together with governing biaxial moments transferred from the pier base. "
                 f"Open/raft spread footing ({ctx.pile_cap_w_long_mm:.0f} × {ctx.pile_cap_l_trans_mm:.0f} × {ctx.pile_cap_depth_mm:.0f} mm deep on 150 mm M15 PCC bed) distributes vertical and overturning loads cleanly within Safe Bearing Capacity SBC = {ab['sbc']:.0f} kPa."
             )
-        # Per-Support Founding Level, Depth & Control Schedule (A1, P1..PN, A2 — K-104)
+        # Per-Support Founding Level, Pier Height, Depth & Control Schedule (A1, P1..PN, A2 — K-104 & K-108)
         sup_fnd_rows: list[list[str]] = []
         ab_meta_r = getattr(ctx, "abut_site_meta", None) or {}
         pr_meta_r = getattr(ctx, "pier_site_meta", None) or {}
@@ -1381,7 +1381,8 @@ def build_detailed_report_chapters(
                 _gl = float(_am.get("gl_m") if _am.get("gl_m") is not None else getattr(ctx, "bank_gl_m", _bed_fb + 2.0))
                 _fl = float(_am.get("founding_rl_m") if _am.get("founding_rl_m") is not None else getattr(ctx, "abut_founding_rl_m", ctx.pile_toe_m))
                 _df = round(float(_am.get("eff_df_m") if _am.get("eff_df_m") is not None else (_gl - _fl)), 2)
-                _sc = "OUTSIDE" if _am.get("abut_outside_river") else (f"{float(_am['scour_rl_m']):+.2f}" if _am.get("scour_rl_m") is not None else (f"{ctx.abut_scour_rl_m:+.2f}" if ctx.is_river else "N/A"))
+                _cap_txt = f"{(_fl + 1.2):+.2f} m" if ctx.abut_fnd_kind in ("open", "raft") else f"{_gl:+.2f} m"
+                _sh_txt = "—"
                 _md = str(_am.get("abut_pos_label") or ("Abutment (IRC:78)" if ctx.is_river else "Dry Bank"))
                 _fk = ctx.abut_fnd_kind.upper()
             else:
@@ -1389,16 +1390,22 @@ def build_detailed_report_chapters(
                 _gl = float(_pm.get("gl_m") if _pm.get("gl_m") is not None else _bed_fb)
                 _fl = float(_pm.get("founding_rl_m") if _pm.get("founding_rl_m") is not None else ctx.pile_toe_m)
                 _df = round(float(_pm.get("eff_df_m") if _pm.get("eff_df_m") is not None else (_gl - _fl)), 2)
-                _sc = f"{float(_pm['scour_rl_m']):+.2f}" if (_pm.get("scour_rl_m") is not None and ctx.is_river) else (f"{ctx.pier_scour_rl_m:+.2f}" if ctx.is_river else "N/A")
-                _md = str(_pm.get("pier_depth_source") or ("Manual Pier" if _pm.get("is_manual_depth") else "Auto (IRC:78)"))
+                _cap = float(_pm.get("fnd_top_rl_m") if _pm.get("fnd_top_rl_m") is not None else _gl)
+                _sh = float(_pm.get("shaft_h_m") if _pm.get("shaft_h_m") is not None else getattr(ctx, "pier_clear_h_m", 6.0))
+                _cap_txt = f"{_cap:+.2f} m"
+                _sh_txt = f"{_sh:.2f} m"
+                _md_parts = [str(_pm.get("pier_depth_source") or ("Manual Pier" if _pm.get("is_manual_depth") else "Auto (IRC:78)"))]
+                if _pm.get("is_manual_pier_h") and _pm.get("pier_h_source"):
+                    _md_parts.append(str(_pm["pier_h_source"]))
+                _md = " · ".join(_md_parts)
                 _fk = ctx.pier_fnd_kind.upper()
-            sup_fnd_rows.append([_sn, _fk, f"{_gl:+.2f} m", f"{_df:.2f} m", _sc, f"{_fl:+.2f} m", _md])
+            sup_fnd_rows.append([_sn, _fk, f"{_gl:+.2f} m", _cap_txt, _sh_txt, f"{_df:.2f} m", f"{_fl:+.2f} m", _md])
 
         ch10_blocks: list[tuple[Any, ...]] = [
             ("sub", f"10.1 Geotechnical Capacity & Group Load Distribution ({ctx.pier_fnd_kind.upper()} Foundation — IRC:78 / IS:2911)"),
             ("p", fnd_intro),
-            ("sub", "10.1A Per-Support Founding Level, Depth & Control Schedule (A1, P1..PN, A2)"),
-            ("table", ["Support", "Fnd Type", "Bed / GL RL", "Depth Df", "Scour RL", "Founding RL", "Depth Control Mode"], sup_fnd_rows, [10, 11, 14, 12, 13, 15, 25], 7.4),
+            ("sub", "10.1A Per-Support Founding Level, Depth & Control Schedule — Pier Height & Cap Top RL (A1, P1..PN, A2)"),
+            ("table", ["Support", "Fnd", "Bed / GL RL", "Cap Top RL", "Pier H", "Depth Df", "Founding RL", "Control Mode"], sup_fnd_rows, [8, 9, 12, 13, 10, 11, 13, 24], 7.3),
             ("eq", "Rigid Cap Pile / Footing Check", f"Individual Pile Load Pi = V/N ± My·xi/Σx² ± Mx·yi/Σy² | Lateral Stiffness Factor T = (Ep·Ip/nh)^0.2 = {fd['T_stiff_m']:.2f} m → Depth of Fixity zf = 1.8·T = {fd['zf_fixity_m']:.2f} m below MSL → Fixed-Head Lateral Moment Mf = {fd['Mf_pile']:,.1f} kNm/pile (H_pile = {fd['H_per_pile']:.1f} kN) | Pile Cap Two-Way Punching Stress vEd = {fd['vEd_pcap']:.3f} MPa <= vRd,c = {fd['vRd_pcap']:.3f} MPa."),
             ("sub", "10.2 Individual Pile / Corner Load Verification Matrix"),
             ("table", ["Pile / Corner", "Coord X (m)", "Coord Y (m)", "Normal Load (kN)", "Seismic Load (kN)", "Safe Cap N/S (kN)", "Status"], [

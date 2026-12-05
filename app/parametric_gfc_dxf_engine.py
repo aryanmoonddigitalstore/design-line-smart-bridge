@@ -284,11 +284,13 @@ def build_parametric_sh01_gad1(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
             vp1.rect(u_brg - ped_h_half, v_cap_top, u_brg + ped_h_half, v_soffit - ctx.brg_thk_mm, layer="PEDESTAL")
             vp1.hatch_rect(u_brg - brg_h_half, v_soffit - ctx.brg_thk_mm, u_brg + brg_h_half, v_soffit, pattern="SOLID", layer="BEARING")
 
-        # Intermediate Piers / H-Pylon Towers P1 .. P(N-1) — honors K-104 per-pier independent founding depths!
+        # Intermediate Piers / H-Pylon Towers P1 .. P(N-1) — honors K-104 & K-108 per-pier independent Pier Heights, Pile Cap Top RLs & Founding Depths!
         v_pier_cap_bot = v_cap_top - ctx.pier_cap_h_mm
         pylon_tops: list[tuple[float, float]] = []
         pier_fl_vals = [float(pm.get("founding_rl_m")) for pm in (ctx.pier_site_meta or {}).values() if pm.get("founding_rl_m") is not None]
+        pier_sh_vals = [float(pm.get("shaft_h_m")) for pm in (ctx.pier_site_meta or {}).values() if pm.get("shaft_h_m") is not None]
         has_diff_pier_fl = len(pier_fl_vals) >= 2 and (max(pier_fl_vals) - min(pier_fl_vals)) > 0.05
+        has_diff_pier_h = len(pier_sh_vals) >= 2 and (max(pier_sh_vals) - min(pier_sh_vals)) > 0.05
         for p_idx in range(1, ctx.n_spans):
             up = u0 + ctx.support_x_mm[p_idx]
             p_nm = f"P{p_idx}"
@@ -329,9 +331,14 @@ def build_parametric_sh01_gad1(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
                 vp1, up, v_pier_fnd_top_i, ctx.pier_cap_fnd_w_mm, ctx.pier_cap_fnd_h_mm,
                 ctx.pier_pile_dia_mm, ctx.pier_pile_n_long, trunc_pile_i, ctx.pier_found_kind, ctx.well_outer_d_mm,
             )
-            if has_diff_pier_fl or pm_i.get("is_manual_depth"):
+            if has_diff_pier_fl or has_diff_pier_h or pm_i.get("is_manual_depth") or pm_i.get("is_manual_pier_h"):
                 fl_lbl_i = float(pm_i.get("founding_rl_m") if pm_i.get("founding_rl_m") is not None else ctx.pier_founding_rl_m)
-                vp1.text(up, f_bot - 520.0, f"{p_nm} FL {fl_lbl_i:+.2f}m", height_paper=1.15, layer="LEVEL_TEXT", align="MIDDLE_CENTER")
+                if has_diff_pier_h or pm_i.get("is_manual_pier_h"):
+                    cap_rl_i = float(pm_i.get("fnd_top_rl_m") if pm_i.get("fnd_top_rl_m") is not None else ctx.lowest_bed_rl_m)
+                    lbl_p_txt = f"{p_nm} CAP {cap_rl_i:+.2f}m | FL {fl_lbl_i:+.2f}m"
+                else:
+                    lbl_p_txt = f"{p_nm} FL {fl_lbl_i:+.2f}m"
+                vp1.text(up, f_bot - 520.0, lbl_p_txt, height_paper=1.12, layer="LEVEL_TEXT", align="MIDDLE_CENTER")
             v_bot_drawn = min(v_bot_drawn, f_bot)
 
         # Superstructure Spans (Authentic Profile for ALL 12 Bridge Types!)

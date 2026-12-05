@@ -812,11 +812,12 @@
   const _origPileUnit = typeof pileUnit === "function" ? pileUnit : null;
   if (_origPileUnit) {
     window.pileUnit = function pileUnit(P0, Dp, Nunit, LsRaw, capTopBelow, ov) {
+      const effCapBelow = (P0 && numOk(P0._activeCapTopBelow)) ? Math.max(0, +P0._activeCapTopBelow) : (capTopBelow || 0);
       const tc = Math.max(1.5, 1.5 * Dp);
-      const capBotBelowGL = (capTopBelow || 0) + tc;
+      const capBotBelowGL = effCapBelow + tc;
       // True scoured pile shaft length below pile cap bottom (prevents double-counting pile cap thickness tc!)
       const LsShaft = +Math.max(0, (LsRaw || 0) - capBotBelowGL).toFixed(2);
-      const u = _origPileUnit(P0, Dp, Nunit, LsShaft, capTopBelow, ov);
+      const u = _origPileUnit(P0, Dp, Nunit, LsShaft, effCapBelow, ov);
       if (!u) return u;
       const s = soilOf(P0);
       if (ov && ov.Len) {
@@ -847,7 +848,7 @@
       } else {
         u.Ls = LsShaft;
       }
-      u.capTopBelow = capTopBelow || 0;
+      u.capTopBelow = effCapBelow;
       return u;
     };
   }
@@ -958,10 +959,133 @@
     }
   }
 
+  // ---------- 4B-2. Manual & Per-Pier Pile Cap Top Level / Pier Height Resolution (v6.34.0 — K-108) ----------
+  function hasManualPierCapTop(P0) {
+    if (!P0) return false;
+    const m = P0.pierCapTopMode || "auto";
+    if (m === "auto" && !numOk(P0.pfShaftH) && !numOk(P0.pfCapBelow) && !numOk(P0.pfCapRl) && !(P0.pierCapTops && Object.keys(P0.pierCapTops).length)) {
+      return false;
+    }
+    if (numOk(P0.pfShaftH) && +P0.pfShaftH > 0) return true;
+    if (numOk(P0.pfCapBelow)) return true;
+    if (numOk(P0.pfCapRl)) return true;
+    if (P0.pierCapTops && typeof P0.pierCapTops === "object") {
+      for (const k of Object.keys(P0.pierCapTops)) {
+        const e = P0.pierCapTops[k];
+        if (e && ((numOk(e.shaftH) && +e.shaftH > 0) || numOk(e.capBelow) || numOk(e.capRl))) return true;
+      }
+    }
+    return false;
+  }
+
+  function _estimatePierCapBotRl(P0, sl, S_or_D, pierCapD) {
+    const frl = sl && numOk(sl.frl_m) ? +sl.frl_m : (+(P0 && P0.H) || 8.0);
+    const wcT = (numOk(P0 && P0.midasWcMm) ? +P0.midasWcMm : 65) / 1000;
+    const dSup = typeof S_or_D === "number"
+      ? S_or_D
+      : ((S_or_D && (S_or_D.Dsup || S_or_D.D)) || (sl && numOk(sl.frl_m) && numOk(sl.soffit_m) ? (sl.frl_m - sl.soffit_m - wcT) : 1.8));
+    const soffit = (sl && numOk(sl.soffit_m)) ? +sl.soffit_m : (frl - wcT - dSup);
+    const ptype = String((P0 && P0.pier) || "multi").toLowerCase();
+    const capH = numOk(pierCapD) ? +pierCapD : (ptype === "hammer" ? 1.85 : ptype === "wall" ? 0.85 : 1.40);
+    const brgH = 0.45;
+    return +(soffit - brgH - capH).toFixed(3);
+  }
+
+  function resolvePierCapTopForSupport(P0, sl, fP, zCapBot) {
+    const gl = sl && numOk(sl.gl_m) ? +sl.gl_m : 0;
+    const pName = (sl && sl.name) ? String(sl.name) : "";
+    const kind = (fP && fP.kind) || (String((P0 && P0.foundPier) || "").startsWith("pile") ? "pile" : (P0 && P0.foundPier === "well" ? "well" : "pile"));
+    const defCapBelow = kind === "well" ? -0.15 : ((P0 && P0.river) ? 0.0 : 0.50);
+    const defCapRl = kind === "open" || kind === "raft"
+      ? +(((sl && numOk(sl.founding_rl_m)) ? +sl.founding_rl_m : (gl - 2.5)) + ((fP && fP.tf) || 1.2)).toFixed(3)
+      : +(gl - defCapBelow).toFixed(3);
+    const maxCapRl = +(zCapBot - 1.20).toFixed(3);
+
+    const modeCfg = (P0 && P0.pierCapTopMode) || "auto";
+    const ovMap = (P0 && P0.pierCapTops && typeof P0.pierCapTops === "object") ? P0.pierCapTops : {};
+    const indiv = pName ? ovMap[pName] : null;
+
+    const finish = (rawCapRl, isMan, modeTag, lbl) => {
+      const capRl = +Math.min(maxCapRl, rawCapRl).toFixed(3);
+      const shaftH = +Math.max(1.20, zCapBot - capRl).toFixed(2);
+      const capBelow = +(gl - capRl).toFixed(2);
+      return { isManual: isMan, mode: modeTag, capTopRl: capRl, capBelowGl: capBelow, shaftH, zCapBot, label: lbl };
+    };
+
+    if (modeCfg !== "auto" || hasManualPierCapTop(P0)) {
+      if (modeCfg === "individual" || (indiv && ((numOk(indiv.shaftH) && +indiv.shaftH > 0) || numOk(indiv.capBelow) || numOk(indiv.capRl)))) {
+        if (indiv && numOk(indiv.capRl)) {
+          return finish(+indiv.capRl, true, "individual_cap_rl", "Manual (Per-Pier Cap RL)");
+        }
+        if (indiv && numOk(indiv.capBelow)) {
+          return finish(gl - (+indiv.capBelow), true, "individual_cap_below", "Manual (Per-Pier Cap Depth)");
+        }
+        if (indiv && numOk(indiv.shaftH) && +indiv.shaftH > 0) {
+          return finish(zCapBot - (+indiv.shaftH), true, "individual_shaft_h", "Manual (Per-Pier Height)");
+        }
+      }
+      if (numOk(P0 && P0.pfCapRl)) {
+        return finish(+P0.pfCapRl, true, "uniform_cap_rl", "Manual (Uniform Cap RL)");
+      }
+      if (numOk(P0 && P0.pfCapBelow)) {
+        return finish(gl - (+P0.pfCapBelow), true, "uniform_cap_below", "Manual (Uniform Cap Depth)");
+      }
+      if (numOk(P0 && P0.pfShaftH) && +P0.pfShaftH > 0) {
+        return finish(zCapBot - (+P0.pfShaftH), true, "uniform_shaft_h", "Manual (Uniform Pier Height)");
+      }
+    }
+    return finish(defCapRl, false, "auto", "Auto (At Bed)");
+  }
+
+  function _governingCustomCapBelowGL(P0, S, geo, isRiver) {
+    if (!hasManualPierCapTop(P0)) return null;
+    const defBelow = isRiver ? 0.0 : 0.50;
+    const D = (S && (S.Dsup || S.D)) || 1.8;
+    const ptype = String((P0 && P0.pier) || "multi").toLowerCase();
+    const capD = ptype === "multi" ? 1.5 : ptype === "single" ? 1.8 : ptype === "hammer" ? 2.2 : 0.4;
+    const brg = 0.6;
+    const hBase = (geo && geo.H) || (P0 && P0.H) || 8.0;
+    const zCapBotRel = hBase - D - brg - capD; // height of cap bottom above GL
+    const glRef = 0.0;
+    const vals = [];
+    if (P0.pierCapTopMode === "individual" && P0.pierCapTops && typeof P0.pierCapTops === "object") {
+      Object.keys(P0.pierCapTops).forEach(k => {
+        const e = P0.pierCapTops[k];
+        if (!e) return;
+        if (numOk(e.capBelow)) vals.push(+e.capBelow);
+        else if (numOk(e.shaftH) && +e.shaftH > 0) vals.push(+e.shaftH - zCapBotRel);
+        else if (numOk(e.capRl)) vals.push(glRef - (+e.capRl));
+      });
+    }
+    if (!vals.length) {
+      if (numOk(P0.pfCapBelow)) vals.push(+P0.pfCapBelow);
+      else if (numOk(P0.pfShaftH) && +P0.pfShaftH > 0) vals.push(+P0.pfShaftH - zCapBotRel);
+      else if (numOk(P0.pfCapRl)) vals.push(glRef - (+P0.pfCapRl));
+    }
+    if (!vals.length) return null;
+    return { maxBelow: Math.max(...vals), avgBelow: vals.reduce((a, b) => a + b, 0) / vals.length, defBelow };
+  }
+
   const _origDesignPier = typeof designPier === "function" ? designPier : null;
   if (_origDesignPier) {
     window.designPier = function designPier(P0, S, geo, isRiver, scourBelow) {
-      const pOut = _origDesignPier(P0, S, geo, isRiver, scourBelow);
+      let geoUse = geo;
+      const customCap = _governingCustomCapBelowGL(P0, S, geo, isRiver);
+      const prevOvCap = P0 ? P0._activeCapTopBelow : undefined;
+      if (customCap && P0 && geo) {
+        const deltaH = customCap.maxBelow - customCap.defBelow;
+        geoUse = Object.assign({}, geo, { H: Math.max(3.5, +(geo.H + deltaH).toFixed(3)) });
+        P0._activeCapTopBelow = +Math.max(-3.0, customCap.maxBelow).toFixed(2);
+      }
+      let pOut;
+      try {
+        pOut = _origDesignPier(P0, S, geoUse, isRiver, scourBelow);
+      } finally {
+        if (P0) {
+          if (prevOvCap === undefined) delete P0._activeCapTopBelow;
+          else P0._activeCapTopBelow = prevOvCap;
+        }
+      }
       // Enforce IRC:78-2014 Cl. 705.2.1 minimum 2.0 m grip below Max Scour Level in erodible soil (0.6 m in rock) for Open & Raft footings!
       if (pOut && pOut.fnd && (pOut.fnd.kind === "open" || pOut.fnd.kind === "raft")) {
         const f = pOut.fnd;
@@ -1716,7 +1840,36 @@
         sl.is_manual_depth = resP.isManual;
         sl.pier_depth_source = resP.label;
         sl.pier_depth_mode_eff = resP.mode;
-        pierResolvedList.push({ sl, resP });
+
+        // K-108: Resolve Independent Pier Height / Pile Cap Top RL per pier without altering FRL!
+        const zCapBotHere = _estimatePierCapBotRl(Pwork, sl, r.S, r.pier ? r.pier.capD : null);
+        sl.founding_rl_m = +fRl.toFixed(3);
+        const resCap = resolvePierCapTopForSupport(Pwork, sl, fP, zCapBotHere);
+        sl.cap_top_rl_m = resCap.capTopRl;
+        sl.cap_below_gl_m = resCap.capBelowGl;
+        sl.pier_shaft_h_m = resCap.shaftH;
+        sl.z_cap_bot_m = resCap.zCapBot;
+        sl.is_manual_pier_h = resCap.isManual;
+        sl.pier_h_source = resCap.label;
+        sl.pier_cap_top_mode_eff = resCap.mode;
+
+        // Keep physical coherence between Foundation Top (cap_top_rl_m) and Foundation Bottom/Toe (fRl):
+        const fKindP = (fP && fP.kind) || "pile";
+        if ((fKindP === "open" || fKindP === "raft") && resCap.isManual) {
+          const tfHere = (fP && fP.tf) || 1.2;
+          fRl = +(resCap.capTopRl - tfHere).toFixed(3);
+          sl.is_manual_depth = true;
+          sl.pier_depth_source = resCap.label;
+        } else if (fKindP === "pile" || fKindP === "well") {
+          const tcHere = fKindP === "well" ? ((fP && fP.capT) || 1.6) : ((fP && fP.tc) || 1.5);
+          const capBotRl = resCap.capTopRl - tcHere;
+          const minBelowCap = resP.isManual ? 3.0 : Math.max(3.0, (fKindP === "pile" && fP && numOk(fP.Le)) ? +fP.Le : 6.0);
+          if (fRl > capBotRl - minBelowCap) {
+            fRl = +(capBotRl - minBelowCap).toFixed(3);
+          }
+          sl.pile_len_below_cap_m = +Math.max(3.0, capBotRl - fRl).toFixed(2);
+        }
+        pierResolvedList.push({ sl, resP, resCap });
       }
       if (Pwork.river && siteCtx.effScour > 0 && Pwork.type !== "boxb") {
         const dScHfl = isA ? (siteCtx.dAbutBelowHfl || siteCtx.effScour) : (siteCtx.dPierBelowHfl || siteCtx.effScour);
@@ -1764,18 +1917,46 @@
       sl.eff_df_m = +(sl.gl_m - fRl).toFixed(2);
     });
 
-    // K-104: Sync Pier Foundation & Pier Shaft BOQ quantities accurately when manual/per-pier depths differ from uniform dfP!
-    if (fP && pierResolvedList.length > 0 && pierResolvedList.some(x => x.resP.isManual) && !r._pierDepthBoqSynced) {
+    // K-104 & K-108: Sync Pier Foundation & Pier Shaft BOQ quantities accurately when manual/per-pier depths OR Pier Heights / Pile Cap Top RLs differ!
+    const anyManDepthOrH = pierResolvedList.some(x => x.resP.isManual || (x.resCap && x.resCap.isManual));
+    if (fP && pierResolvedList.length > 0 && anyManDepthOrH && !r._pierDepthBoqSynced) {
       r._pierDepthBoqSynced = true;
       const nPr = pierResolvedList.length;
       const sumActDf = pierResolvedList.reduce((acc, x) => acc + Math.max(0.5, x.sl.eff_df_m), 0);
       const avgActDf = +(sumActDf / nPr).toFixed(2);
       const baseDfRef = Math.max(0.8, dfP || 2.5);
-      fP.perPierDf = pierResolvedList.map(x => ({ name: x.sl.name, gl_m: x.sl.gl_m, df_m: x.sl.eff_df_m, rl_m: x.sl.founding_rl_m, mode: x.resP.mode }));
+      fP.perPierDf = pierResolvedList.map(x => ({
+        name: x.sl.name,
+        gl_m: x.sl.gl_m,
+        cap_top_rl_m: x.sl.cap_top_rl_m,
+        shaft_h_m: x.sl.pier_shaft_h_m,
+        df_m: x.sl.eff_df_m,
+        rl_m: x.sl.founding_rl_m,
+        mode: x.resP.mode,
+        cap_mode: x.resCap ? x.resCap.mode : "auto",
+      }));
+
+      // Sync Pier Shaft concrete & rebar when per-pier shaft heights differ from designPier's single-pier baseline
+      if (r.pier && r.pier.best && numOk(r.pier.best.hcol) && r.pier.best.hcol > 1.0) {
+        const baseHcol = +r.pier.best.hcol;
+        const avgShaftH = pierResolvedList.reduce((a, x) => a + Math.max(1.2, +(x.sl.pier_shaft_h_m || baseHcol)), 0) / nPr;
+        const shRatio = clamp(avgShaftH / baseHcol, 0.45, 3.0);
+        if (Math.abs(shRatio - 1.0) > 0.015) {
+          r.Q.forEach(it => {
+            if (it.grp === "Piers" && !/cap|pedestal/i.test(it.name || "")) {
+              it.qty = +(it.qty * shRatio).toFixed(3);
+            }
+          });
+        }
+      }
+
       if (fP.kind === "pile") {
-        const capB = (fP.capTopBelow || 0) + (fP.tc || 1.5);
+        const tcP = fP.tc || 1.5;
         const baseLtot = Math.max(3.5, fP.Ltot || 12.0);
-        const perPileLens = pierResolvedList.map(x => Math.max(2.5, +(x.sl.eff_df_m - capB).toFixed(2)));
+        const perPileLens = pierResolvedList.map(x => {
+          const capBot = (x.sl.cap_top_rl_m != null ? x.sl.cap_top_rl_m : x.sl.gl_m) - tcP;
+          return Math.max(3.0, +(capBot - x.sl.founding_rl_m + 0.5).toFixed(2));
+        });
         const sumLtot = perPileLens.reduce((a, b) => a + b, 0);
         const pileRatio = clamp(sumLtot / Math.max(1.0, nPr * baseLtot), 0.25, 4.0);
         if (Math.abs(pileRatio - 1.0) > 0.01) {
@@ -1786,6 +1967,22 @@
           });
           fP.Ltot = +(sumLtot / nPr).toFixed(2);
           fP.pileRM = +((fP.n || 4) * sumLtot).toFixed(1);
+        }
+        // Also sync Pile Cap pit excavation when Pile Cap Top is lowered below GL!
+        const avgCapBelow = pierResolvedList.reduce((a, x) => a + Math.max(0, +(x.sl.cap_below_gl_m || 0)), 0) / nPr;
+        const baseExcD = Math.max(1.5, (fP.capTopBelow || 0) + tcP + 0.3);
+        const actExcD = Math.max(1.2, avgCapBelow + tcP + 0.3);
+        const excRatP = clamp(actExcD / baseExcD, 0.4, 4.5);
+        if (Math.abs(excRatP - 1.0) > 0.02) {
+          r.Q.forEach(it => {
+            if (it.grp === "Pier foundations" && it.key === "exc") {
+              it.qty = +(it.qty * excRatP).toFixed(3);
+            }
+          });
+        }
+        if (pierResolvedList.some(x => x.resCap && x.resCap.isManual)) {
+          fP.sizeNote = `Pier H: ${pierResolvedList.map(x => `${x.sl.name}=${f1v(x.sl.pier_shaft_h_m)}m (Cap RL ${f2v(x.sl.cap_top_rl_m)})`).join(", ")} · Avg pile ${f1v(fP.Ltot)} m`;
+        } else if (Math.abs(pileRatio - 1.0) > 0.01) {
           fP.sizeNote = pierResolvedList.some(x => x.resP.mode.startsWith("individual"))
             ? `Per-pier custom depths (${pierResolvedList.map(x => `${x.sl.name}:${f1v(x.sl.eff_df_m)}m`).join(", ")})`
             : `Manual depth ${f1v(avgActDf)} m (avg pile ${f1v(fP.Ltot)} m)`;
@@ -3046,6 +3243,60 @@
         { k: "foundPier", t: "select", l: "Pier foundation", o: fOpts, show: () => hasPiersNow() },
         { k: "foundAbut", t: "select", l: "Abutment foundation", o: fOpts, show: () => !isBoxB() },
         {
+          k: "pierCapTopMode",
+          t: "seg",
+          l: "Pier height / Pile cap top control",
+          o: [["auto", "Auto (At Bed)"], ["uniform", "Manual (All)"], ["individual", "Per-Pier (P1, P2...)"]],
+          show: () => !isBoxB() && hasPiersNow(),
+          hint: () => {
+            const ps = pierSlsCur();
+            if (P.pierCapTopMode === "individual") {
+              return ps.length
+                ? `Set each pier (P1..P${ps.length}) Shaft Height OR Pile Cap Top RL/Depth independently below — Road FRL stays unchanged!`
+                : "Set individual pier height or pile cap top RL per pier without changing FRL.";
+            }
+            if (P.pierCapTopMode === "uniform") {
+              const p0 = ps[0];
+              return p0
+                ? `Manual uniform Pier Height active (Pier H = ${f2v(p0.pier_shaft_h_m)} m · Cap Top RL = ${f2v(p0.cap_top_rl_m)} m · FRL ${f2v(p0.frl_m)} m unchanged).`
+                : "Enter Pier Shaft Height (m), Pile Cap Depth below GL (m), or Pile Cap Top RL (m) without changing FRL.";
+            }
+            const p0 = ps[0];
+            return p0
+              ? `Auto cap level (${ps.map(s => `${s.name}: H ${f1v(s.pier_shaft_h_m)}m / Cap RL ${f2v(s.cap_top_rl_m)}`).join(" · ")}). Switch to Manual or Per-Pier to change Pier Height independently of Pile Depth & FRL.`
+              : "Controls where Pier ends (Pile Cap / Well Cap Top RL) vs where Piles begin — without changing FRL.";
+          },
+        },
+        {
+          k: "pfShaftH",
+          t: "num",
+          l: "Pier Shaft Height, H_pier (m, all piers)",
+          show: () => !isBoxB() && hasPiersNow() && P.pierCapTopMode === "uniform",
+          ph: () => { const ps = pierSlsCur(); return ps[0] && numOk(ps[0].pier_shaft_h_m) ? f2v(ps[0].pier_shaft_h_m) : "6.00"; },
+          hint: () => {
+            const ps = pierSlsCur();
+            return ps[0]
+              ? `Clear pier shaft height from Pier Cap bottom (${f2v(ps[0].z_cap_bot_m)} m) down to Pile Cap / Footing top — keeps Road FRL (${f2v(ps[0].frl_m)} m) fixed!`
+              : "Direct clear Pier Shaft Height (m) without changing Road FRL.";
+          },
+        },
+        {
+          k: "pfCapBelow",
+          t: "num",
+          l: "Pile Cap Top Depth below GL / Bed (m)",
+          show: () => !isBoxB() && hasPiersNow() && P.pierCapTopMode === "uniform",
+          ph: () => { const ps = pierSlsCur(); return ps[0] && numOk(ps[0].cap_below_gl_m) ? f2v(ps[0].cap_below_gl_m) : "0.00"; },
+          hint: () => "Depth of Pile Cap / Well Cap top below GL/bed (positive = buried below bed, lengthening Pier; negative = elevated above bed).",
+        },
+        {
+          k: "pfCapRl",
+          t: "num",
+          l: "Pile Cap Top RL (m, all piers)",
+          show: () => !isBoxB() && hasPiersNow() && P.pierCapTopMode === "uniform",
+          ph: () => { const ps = pierSlsCur(); return ps[0] && ps[0].cap_top_rl_m != null ? f2v(ps[0].cap_top_rl_m) : ""; },
+          hint: () => "Optional explicit Reduced Level (RL) of Pile Cap / Foundation Top for all piers (FRL unchanged).",
+        },
+        {
           k: "pierDepthMode",
           t: "seg",
           l: "Pier founding depth control",
@@ -3383,8 +3634,131 @@
         });
         gDet.appendChild(box);
       }
-      // 7d. K-104 Per-Pier Independent Founding Depth / RL Editor Widget inside Substructure
+      // 7d-0. K-108 Per-Pier Independent Pier Height / Pile Cap Top RL Editor Widget inside Substructure
       const subDet = document.querySelector('#inputs details[data-sec="Substructure"]');
+      if (subDet && !isBoxB() && hasPiersNow() && P.pierCapTopMode === "individual") {
+        const slsCapCur = (typeof res !== "undefined" && res && res.siteCtx && Array.isArray(res.siteCtx.supportLevels) && res.siteCtx.supportLevels.length >= 3)
+          ? res.siteCtx.supportLevels.slice(1, -1)
+          : Array.from({ length: Math.max(1, effectiveSpanCount(P) - 1) }, (_, idx) => ({
+            name: `P${idx + 1}`, gl_m: 0, cap_top_rl_m: 0, cap_below_gl_m: 0, pier_shaft_h_m: 6.0, pile_len_below_cap_m: null,
+          }));
+        if (!P.pierCapTops || typeof P.pierCapTops !== "object") P.pierCapTops = {};
+        const cBox = document.createElement("div");
+        cBox.className = "dl-subwidget";
+        cBox.id = "dl-per-pier-captop-widget";
+        const renderCapRowsHtml = () => slsCapCur.map(sl => {
+          const nm = sl.name;
+          const ov = (P.pierCapTops && P.pierCapTops[nm]) || {};
+          const shVal = numOk(ov.shaftH) ? ov.shaftH : "";
+          const cbVal = numOk(ov.capBelow) ? ov.capBelow : "";
+          const crVal = numOk(ov.capRl) ? ov.capRl : "";
+          const shPh = numOk(sl.pier_shaft_h_m) ? f2v(sl.pier_shaft_h_m) : "";
+          const cbPh = numOk(sl.cap_below_gl_m) ? f2v(sl.cap_below_gl_m) : "";
+          const crPh = numOk(sl.cap_top_rl_m) ? f2v(sl.cap_top_rl_m) : "";
+          const plTxt = sl.pile_len_below_cap_m != null
+            ? `<span style="color:#0369a1;font-weight:700;font-size:10px">${f1v(sl.pile_len_below_cap_m)}m</span>`
+            : `<span style="color:#64748b;font-size:10px">Pad</span>`;
+          return `<tr data-cap-row="${esc(nm)}">
+            <td><b>${esc(nm)}</b><div style="font-size:9px;color:#64748b">GL ${f1v(sl.gl_m)}</div></td>
+            <td><input type="text" inputmode="decimal" data-cap-nm="${esc(nm)}" data-cap-k="shaftH" value="${shVal}" placeholder="${shPh}" style="width:52px"></td>
+            <td><input type="text" inputmode="decimal" data-cap-nm="${esc(nm)}" data-cap-k="capBelow" value="${cbVal}" placeholder="${cbPh}" style="width:52px"></td>
+            <td><input type="text" inputmode="decimal" data-cap-nm="${esc(nm)}" data-cap-k="capRl" value="${crVal}" placeholder="${crPh}" style="width:60px"></td>
+            <td style="text-align:center" data-cap-pl="${esc(nm)}">${plTxt}</td>
+          </tr>`;
+        }).join("");
+        cBox.innerHTML = `
+          <div class="dl-sw-hdr"><span>Per-Pier Height &amp; Pile Cap Top (${slsCapCur.length} ${slsCapCur.length === 1 ? "pier" : "piers"})</span>
+            <span style="display:flex;gap:4px">
+              <button type="button" class="linkbtn" data-sw-act="cap-copy-p1" title="Copy P1 Pier Height / Cap Top to all piers">Copy P1→All</button>
+              <button type="button" class="linkbtn" data-sw-act="cap-reset">Reset Auto</button>
+            </span>
+          </div>
+          <div class="dl-sw-scroll"><table class="dl-sw-tab">
+            <tr><th>Pier</th><th>Pier H (m)</th><th>Below GL</th><th>Cap RL (m)</th><th>Pile L</th></tr>
+            ${renderCapRowsHtml()}
+          </table></div>
+          <div style="font-size:10px;color:#64748b;margin-top:4px;line-height:1.3">Set <b>Pier H</b>, <b>Cap Below GL</b>, OR <b>Cap Top RL</b> per pier — <b>Road FRL stays fixed</b> while Pile Length adjusts below Cap!</div>`;
+        cBox.addEventListener("input", e => {
+          e.stopPropagation();
+          const t = e.target;
+          const nm = t && t.dataset && t.dataset.capNm;
+          const ck = t && t.dataset && t.dataset.capK;
+          if (!nm || !ck) return;
+          if (!P.pierCapTops || typeof P.pierCapTops !== "object") P.pierCapTops = {};
+          const raw = String(t.value || "").trim();
+          if (raw === "-" || raw === "." || raw === "-.") return;
+          if (!raw) {
+            if (P.pierCapTops[nm]) {
+              P.pierCapTops[nm][ck] = null;
+              if (!numOk(P.pierCapTops[nm].shaftH) && !numOk(P.pierCapTops[nm].capBelow) && !numOk(P.pierCapTops[nm].capRl)) {
+                delete P.pierCapTops[nm];
+              }
+            }
+          } else {
+            const x = parseFloat(raw);
+            if (!Number.isFinite(x)) return;
+            if (ck === "shaftH" && x <= 0) return;
+            P.pierCapTops[nm] = {
+              shaftH: ck === "shaftH" ? x : null,
+              capBelow: ck === "capBelow" ? x : null,
+              capRl: ck === "capRl" ? x : null,
+            };
+            ["shaftH", "capBelow", "capRl"].forEach(otherK => {
+              if (otherK === ck) return;
+              const oppInp = cBox.querySelector(`input[data-cap-nm="${nm}"][data-cap-k="${otherK}"]`);
+              if (oppInp) oppInp.value = "";
+            });
+          }
+          P._auto = false;
+          if (typeof calc === "function") calc();
+          const latestSls = (typeof res !== "undefined" && res && res.siteCtx && Array.isArray(res.siteCtx.supportLevels))
+            ? res.siteCtx.supportLevels.slice(1, -1) : [];
+          latestSls.forEach(sl2 => {
+            const shI = cBox.querySelector(`input[data-cap-nm="${sl2.name}"][data-cap-k="shaftH"]`);
+            const cbI = cBox.querySelector(`input[data-cap-nm="${sl2.name}"][data-cap-k="capBelow"]`);
+            const crI = cBox.querySelector(`input[data-cap-nm="${sl2.name}"][data-cap-k="capRl"]`);
+            const plC = cBox.querySelector(`[data-cap-pl="${sl2.name}"]`);
+            if (shI && numOk(sl2.pier_shaft_h_m)) shI.placeholder = f2v(sl2.pier_shaft_h_m);
+            if (cbI && numOk(sl2.cap_below_gl_m)) cbI.placeholder = f2v(sl2.cap_below_gl_m);
+            if (crI && numOk(sl2.cap_top_rl_m)) crI.placeholder = f2v(sl2.cap_top_rl_m);
+            if (plC) {
+              plC.innerHTML = sl2.pile_len_below_cap_m != null
+                ? `<span style="color:#0369a1;font-weight:700;font-size:10px">${f1v(sl2.pile_len_below_cap_m)}m</span>`
+                : `<span style="color:#64748b;font-size:10px">Pad</span>`;
+            }
+          });
+        });
+        cBox.addEventListener("change", e => e.stopPropagation());
+        cBox.addEventListener("click", e => {
+          const btn = e.target.closest("[data-sw-act]");
+          if (!btn) return;
+          e.stopPropagation();
+          const act = btn.dataset.swAct;
+          if (act === "cap-reset") {
+            P.pierCapTops = {};
+            P.pfShaftH = null;
+            P.pfCapBelow = null;
+            P.pfCapRl = null;
+            calc(); renderInputs();
+          } else if (act === "cap-copy-p1") {
+            const src = (P.pierCapTops && P.pierCapTops.P1) || (slsCapCur[0] && numOk(slsCapCur[0].pier_shaft_h_m) ? { shaftH: slsCapCur[0].pier_shaft_h_m, capBelow: null, capRl: null } : null);
+            if (src) {
+              P.pierCapTops = {};
+              slsCapCur.forEach(sl => { P.pierCapTops[sl.name] = Object.assign({}, src); });
+              P._auto = false;
+              calc(); renderInputs();
+            }
+          }
+        });
+        const capModeBtn = subDet.querySelector('button[data-k="pierCapTopMode"]');
+        const capModeFld = capModeBtn && (capModeBtn.closest(".fld, .field, .f, .ctrl, .row") || (capModeBtn.parentElement && capModeBtn.parentElement.parentElement));
+        if (capModeFld && capModeFld.parentNode && capModeFld !== subDet) {
+          capModeFld.parentNode.insertBefore(cBox, capModeFld.nextSibling);
+        } else {
+          subDet.appendChild(cBox);
+        }
+      }
+      // 7d. K-104 Per-Pier Independent Founding Depth / RL Editor Widget inside Substructure
       if (subDet && !isBoxB() && hasPiersNow() && P.pierDepthMode === "individual") {
         const slsCur = (typeof res !== "undefined" && res && res.siteCtx && Array.isArray(res.siteCtx.supportLevels) && res.siteCtx.supportLevels.length >= 3)
           ? res.siteCtx.supportLevels.slice(1, -1)
@@ -3642,6 +4016,26 @@
       }
       if (k === "foundPier") P.found = v;
       if (k === "found") { P.foundPier = v; P.foundAbut = v; }
+      if (k === "pierCapTopMode") {
+        if (v === "auto") {
+          P.pfShaftH = null;
+          P.pfCapBelow = null;
+          P.pfCapRl = null;
+          P.pierCapTops = {};
+        } else if (v === "uniform" && P.pierCapTops && Object.keys(P.pierCapTops).length) {
+          P.pierCapTops = {};
+        }
+      }
+      if ((k === "pfShaftH" || k === "pfCapBelow" || k === "pfCapRl") && numOk(v)) {
+        ["pfShaftH", "pfCapBelow", "pfCapRl"].forEach(otherK => {
+          if (otherK !== k) {
+            P[otherK] = null;
+            const oInp = document.querySelector(`#inputs input[data-k="${otherK}"]`);
+            if (oInp) oInp.value = "";
+          }
+        });
+        if (!P.pierCapTopMode || P.pierCapTopMode === "auto") P.pierCapTopMode = "uniform";
+      }
       if (k === "pierDepthMode") {
         if (v === "auto") {
           P.pfRl = null;
@@ -3706,13 +4100,14 @@
     };
   }
 
-  // Allow signed numeric Founding RL values (e.g. -4.5 m in flat-bed simple mode OR +102.50 m in survey mode) for A1/A2 & Pier RL fields!
+  // Allow signed numeric RL / offset values (e.g. -4.5 m in flat-bed simple mode OR +102.50 m in survey mode) for A1/A2, Pier RL & Pile Cap Top fields!
   (function enableSignedAbutRlInputs() {
+    const SIGNED_KEYS = new Set(["afRlL", "afRlR", "pfRl", "pfCapRl", "pfCapBelow"]);
     const inpRoot = document.getElementById("inputs");
     if (!inpRoot) return;
     inpRoot.addEventListener("input", e => {
       const t = e.target;
-      if (!t || !t.dataset || (t.dataset.k !== "afRlL" && t.dataset.k !== "afRlR" && t.dataset.k !== "pfRl")) return;
+      if (!t || !t.dataset || !SIGNED_KEYS.has(t.dataset.k)) return;
       e.stopImmediatePropagation();
       const raw = String(t.value || "").trim();
       if (!raw || raw === "-" || raw === "." || raw === "-.") {
@@ -3810,11 +4205,18 @@
           `<div class="dc">Effective SBC ${f0v(se.sbc)} kPa · Avg SPT N = ${se.avgN ?? "n/a"} · GWT = ${se.gwtDepth != null ? f1v(se.gwtDepth) + " m" : "n/a"} · Rock stratum = ${se.rockDepth != null ? f1v(se.rockDepth) + " m" : "not met"} · Soil Class ${esc(se.seisClass)}</div></div>`;
       }
       if (r.siteCtx && r.siteCtx.supportLevels) {
-        h += `<div class="grp">Per-Support Founding RL, Depth &amp; Strata Schedule (Left A1 → Right A2)</div><table><tr><th>Support</th><th>Position / Mode</th><th>Chainage</th><th>GL / Bed RL</th><th>Depth Df</th><th>Scour RL</th><th>Req. Founding RL</th><th>Founding RL</th></tr>` +
+        h += `<div class="grp">Per-Support Founding RL, Pier Height, Depth &amp; Strata Schedule (Left A1 → Right A2)</div><table><tr><th>Support</th><th>Position / Mode</th><th>Chainage</th><th>GL / Bed RL</th><th>Cap Top RL</th><th>Pier H</th><th>Depth Df</th><th>Scour RL</th><th>Req. Founding RL</th><th>Founding RL</th></tr>` +
           r.siteCtx.supportLevels.map(s => {
-            const posTxt = s.abut_pos_label || (s.is_manual_depth ? (s.pier_depth_source || "Manual") : "Auto (IRC:78)");
+            const modeParts = [];
+            if (s.abut_pos_label) modeParts.push(s.abut_pos_label);
+            else {
+              modeParts.push(s.is_manual_depth ? (s.pier_depth_source || "Manual Depth") : "Auto Depth");
+              if (s.is_manual_pier_h) modeParts.push(s.pier_h_source || "Manual Pier H");
+            }
+            const posTxt = modeParts.join(" · ");
+            const capColor = s.is_manual_pier_h ? " style=\"color:#0369a1;font-weight:700\"" : "";
             const flColor = s.is_manual_depth ? " style=\"color:#0f766e\"" : "";
-            return `<tr><td><b>${esc(s.name)}</b></td><td>${esc(posTxt)}</td><td class="n">${f1v(s.chainage_m)} m</td><td class="n">${f2v(s.gl_m)} m</td><td class="n">${s.eff_df_m != null ? f2v(s.eff_df_m) + " m" : "—"}</td><td class="n">${s.scour_rl_m != null ? f2v(s.scour_rl_m) + " m" : "—"}</td><td class="n">${s.req_founding_rl_m != null ? "≤ " + f2v(s.req_founding_rl_m) + " m" : "—"}</td><td class="n"><b${flColor}>${s.founding_rl_m != null ? f2v(s.founding_rl_m) + " m" : "—"}</b></td></tr>`;
+            return `<tr><td><b>${esc(s.name)}</b></td><td>${esc(posTxt)}</td><td class="n">${f1v(s.chainage_m)} m</td><td class="n">${f2v(s.gl_m)} m</td><td class="n"${capColor}>${s.cap_top_rl_m != null ? f2v(s.cap_top_rl_m) + " m" : "—"}</td><td class="n"${capColor}>${s.pier_shaft_h_m != null ? f2v(s.pier_shaft_h_m) + " m" : "—"}</td><td class="n">${s.eff_df_m != null ? f2v(s.eff_df_m) + " m" : "—"}</td><td class="n">${s.scour_rl_m != null ? f2v(s.scour_rl_m) + " m" : "—"}</td><td class="n">${s.req_founding_rl_m != null ? "≤ " + f2v(s.req_founding_rl_m) + " m" : "—"}</td><td class="n"><b${flColor}>${s.founding_rl_m != null ? f2v(s.founding_rl_m) + " m" : "—"}</b></td></tr>`;
           }).join("") + `</table>`;
       }
       return h;
@@ -3904,6 +4306,22 @@
     if ("found" in ap && !("foundPier" in ap)) next.foundPier = ap.found;
     if ("found" in ap && !("foundAbut" in ap)) next.foundAbut = ap.found;
     if ("foundPier" in ap && !("found" in ap)) next.found = ap.foundPier;
+
+    if (ap.pierCapTopMode === "auto") {
+      next.pfShaftH = null; next.pfCapBelow = null; next.pfCapRl = null; next.pierCapTops = {};
+    } else if ("pfShaftH" in ap || "pfCapBelow" in ap || "pfCapRl" in ap) {
+      if (numOk(ap.pfShaftH) && !("pfCapBelow" in ap)) next.pfCapBelow = null;
+      if (numOk(ap.pfShaftH) && !("pfCapRl" in ap)) next.pfCapRl = null;
+      if (numOk(ap.pfCapBelow) && !("pfShaftH" in ap)) next.pfShaftH = null;
+      if (numOk(ap.pfCapBelow) && !("pfCapRl" in ap)) next.pfCapRl = null;
+      if (numOk(ap.pfCapRl) && !("pfShaftH" in ap)) next.pfShaftH = null;
+      if (numOk(ap.pfCapRl) && !("pfCapBelow" in ap)) next.pfCapBelow = null;
+      if (!("pierCapTopMode" in ap) && (!next.pierCapTopMode || next.pierCapTopMode === "auto")) {
+        next.pierCapTopMode = "uniform";
+      }
+    } else if ("pierCapTops" in ap && ap.pierCapTops && Object.keys(ap.pierCapTops).length && !("pierCapTopMode" in ap)) {
+      next.pierCapTopMode = "individual";
+    }
 
     // Sync Survey FRL delta into per-station surveyPts identically to setP('frl', ...)
     if ("frl" in ap && Array.isArray(next.surveyPts) && next.surveyPts.length && numOk(ap.frl)) {

@@ -219,23 +219,27 @@ def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadS
     vp3.title_below_paper(36.0, f"SECTIONAL ELEVATION THROUGH {fk.upper()} FOUNDATION (75mm CLEAR COVER)", x_paper_override=148.0)
 
     # ---- RIGHT COLUMN [297..409]: PER-SIDE A1/P1..PN/A2 SETTING-OUT TABLE + BBS + NOTES ----
-    lvl_rows = [["SUPPORT", "SITE / MODE", "GL (m)", "Df (m)", "FOUNDING RL"]]
+    lvl_rows = [["SUP.", "GL (m)", "CAP RL", "PIER H", "Df (m)", "FOUND RL"]]
     for s_i, s_name in enumerate(ctx.support_names):
         is_ab = s_i in (0, len(ctx.support_names) - 1)
         am = ctx.abut_site_meta.get(s_name) or {}
         pm = (getattr(ctx, "pier_site_meta", None) or {}).get(s_name) or {}
         if is_ab:
-            pos_lbl = str(am.get("abut_pos_label") or ("Inside river" if ctx.is_river else "Dry bank"))
             gl_s = float(am.get("gl_m") if am.get("gl_m") is not None else ctx.bank_gl_m)
             fnd_s = float(am.get("founding_rl_m") if am.get("founding_rl_m") is not None else ctx.abut_founding_rl_m)
             df_s = float(am.get("eff_df_m") if am.get("eff_df_m") is not None else (gl_s - fnd_s))
+            cap_txt = f"{(fnd_s + ctx.abut_fnd_h_mm / 1000.0):+.2f}" if ctx.abut_found_kind in ("open", "raft") else f"{gl_s:+.2f}"
+            sh_txt = "-"
         else:
-            pos_lbl = "Manual Pier" if pm.get("is_manual_depth") else ("In channel" if ctx.is_river else "Grade Pier")
             gl_s = float(pm.get("gl_m") if pm.get("gl_m") is not None else ctx.lowest_bed_rl_m)
             fnd_s = float(pm.get("founding_rl_m") if pm.get("founding_rl_m") is not None else ctx.pier_founding_rl_m)
             df_s = float(pm.get("eff_df_m") if pm.get("eff_df_m") is not None else (gl_s - fnd_s))
-        lvl_rows.append([s_name, pos_lbl[:14], f"{gl_s:+.2f}", f"{df_s:.2f}", f"{fnd_s:+.2f}"])
-    y_after_t = _draw_table_ext(sh, 297.0, 283.0, "FOUNDATION SETTING-OUT & PER-PIER LEVEL SCHEDULE:-", [16.0, 28.0, 19.0, 18.0, 27.0], lvl_rows[:8], row_h_p=4.5, header_first=True)
+            cap_s = float(pm.get("fnd_top_rl_m") if pm.get("fnd_top_rl_m") is not None else gl_s)
+            sh_s = float(pm.get("shaft_h_m") if pm.get("shaft_h_m") is not None else (ctx.pier_shaft_h_mm / 1000.0))
+            cap_txt = f"{cap_s:+.2f}"
+            sh_txt = f"{sh_s:.2f}"
+        lvl_rows.append([s_name, f"{gl_s:+.2f}", cap_txt, sh_txt, f"{df_s:.2f}", f"{fnd_s:+.2f}"])
+    y_after_t = _draw_table_ext(sh, 297.0, 283.0, "FOUNDATION SETTING-OUT & PER-PIER LEVEL SCHEDULE:-", [13.0, 18.0, 19.0, 17.0, 17.0, 24.0], lvl_rows[:8], row_h_p=4.5, header_first=True)
     y_after_bbs = sh.draw_vector_bbs_schedule(297.0, y_after_t - 3.5, ctx.bbs_sh06, row_h_p=7.2, title="SH06 FOUNDATION BBS (IS:2502):-")
     notes_sh06 = [
         f"CONCRETE MIX: M{ctx.fck_found} FOUNDATION/PILES | M{ctx.fck_sub} PEDESTAL/PIER | M15 PCC BED (100-150mm THK).",

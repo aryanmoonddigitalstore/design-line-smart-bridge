@@ -522,7 +522,8 @@
     const effScourDraw = (scCtx && scCtx.effScour != null) ? scCtx.effScour : (+P.scour || 0);
     const pierScourZ = (scCtx && scCtx.pierScourRL != null) ? scCtx.pierScourRL : ((pts ? Math.min(...allGL) : (P.river ? -0.8 : 0)) - effScourDraw);
     const minFoundRL = Math.min(...sls.map(sl => (sl.founding_rl_m != null ? sl.founding_rl_m : sl.gl_m - 3)));
-    const clampFoundZ = Math.max(pierScourZ - 6.5, minFoundRL);
+    const minCapTopRL = Math.min(...sls.map(sl => (sl.cap_top_rl_m != null ? sl.cap_top_rl_m - 3.5 : 1e9)));
+    const clampFoundZ = Math.min(Math.max(pierScourZ - 6.5, minFoundRL), minCapTopRL);
     const zMinGround = Math.min(
       Math.min(...allGL) - (P.river ? Math.max(effScourDraw + 4.2, 6.2) : 5.8),
       clampFoundZ - 1.8,
@@ -636,12 +637,15 @@
       let svg = "", topY = py(glLocal - 1.0), leftX = baseCx - 12, rightX = baseCx + 12, w = 24;
 
       const minTopY = o2.minTopY != null ? o2.minTopY : null;
+      const hasCapTopOv = !o2.isAbut && o2.capTopRl != null && Number.isFinite(Number(o2.capTopRl));
       if (f.kind === "well") {
         w = Math.max(minW, clamp((f.D || 5) * scX, 14, 42));
         const cH = clamp((f.capT || 1.5) * scY, 5, 14);
         const shift = o2.isAbut ? (o2.isLeft ? -w * 0.14 : w * 0.14) : 0;
         const fx = baseCx + shift;
-        topY = Math.min(axB - cH - 18, Math.max(minTopY != null ? minTopY : axT + 14, axT + 14, py(glLocal)));
+        topY = hasCapTopOv
+          ? Math.min(axB - cH - 18, Math.max(minTopY != null ? minTopY : axT + 14, axT + 14, py(Number(o2.capTopRl))))
+          : Math.min(axB - cH - 18, Math.max(minTopY != null ? minTopY : axT + 14, axT + 14, py(glLocal)));
         const yTipW = o2.foundingRl != null ? Math.min(axB - 3, py(o2.foundingRl)) : (topY + cH + (f.Df || 10) * scY);
         const len = Math.max(12, Math.min(axB - topY - cH - 4, yTipW - (topY + cH)));
         leftX = fx - w * 0.56; rightX = fx + w * 0.56;
@@ -654,8 +658,8 @@
         const h = clamp(tf * scY, 7, 15);
         const shift = o2.isAbut ? (o2.isLeft ? -w * 0.16 : w * 0.16) : 0;
         const fx = baseCx + shift;
-        const zTop = o2.foundingRl != null ? (o2.foundingRl + tf) : (glLocal - Math.max(0.5, Math.min((f.Df || 2.0) - tf, 2.0)));
-        topY = Math.min(axB - h - 5, Math.max(minTopY != null ? minTopY : 0, py(glLocal) + 2, py(zTop)));
+        const zTop = hasCapTopOv ? Number(o2.capTopRl) : (o2.foundingRl != null ? (o2.foundingRl + tf) : (glLocal - Math.max(0.5, Math.min((f.Df || 2.0) - tf, 2.0))));
+        topY = Math.min(axB - h - 5, Math.max(minTopY != null ? minTopY : 0, hasCapTopOv ? 0 : (py(glLocal) + 2), py(zTop)));
         leftX = fx - w / 2; rightX = fx + w / 2;
         svg += `<rect x="${leftX.toFixed(1)}" y="${topY.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" ${concS}/>`;
         svg += `<rect x="${(leftX - 2).toFixed(1)}" y="${(topY + h).toFixed(1)}" width="${(w + 4).toFixed(1)}" height="2.8" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.6"/>`;
@@ -665,7 +669,9 @@
         const cH = clamp(tc * scY, 6, 14);
         const shift = o2.isAbut ? (o2.isLeft ? -w * 0.15 : w * 0.15) : 0;
         const fx = baseCx + shift;
-        topY = Math.min(axB - cH - 22, Math.max(minTopY != null ? minTopY : 0, py(glLocal) + 1, py(glLocal - 0.35)));
+        topY = hasCapTopOv
+          ? Math.min(axB - cH - 18, Math.max(minTopY != null ? minTopY : 0, py(Number(o2.capTopRl))))
+          : Math.min(axB - cH - 22, Math.max(minTopY != null ? minTopY : 0, py(glLocal) + 1, py(glLocal - 0.35)));
         leftX = fx - w / 2; rightX = fx + w / 2;
         svg += `<rect x="${leftX.toFixed(1)}" y="${topY.toFixed(1)}" width="${w.toFixed(1)}" height="${cH.toFixed(1)}" ${concS}/>`;
         svg += `<rect x="${(leftX - 1.5).toFixed(1)}" y="${(topY + cH).toFixed(1)}" width="${(w + 3).toFixed(1)}" height="2.2" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.5"/>`;
@@ -848,7 +854,7 @@
         const pw = ptype === "wall" ? clamp(pwBase * 1.35, 9.5, 22) : ptype === "hammer" ? clamp(pwBase * 1.15, 8, 18) : pwBase;
         const cxP = px(xm);
         const yShaftTop = yBotDeck + brgPx + capH;
-        const fRes = drawFound(xm, p.fnd, sl.gl_m, { isAbut: false, stemCenterPx: cxP, stemW: pw, foundingRl: sl.founding_rl_m, minTopY: yShaftTop + 4 });
+        const fRes = drawFound(xm, p.fnd, sl.gl_m, { isAbut: false, stemCenterPx: cxP, stemW: pw, foundingRl: sl.founding_rl_m, capTopRl: sl.cap_top_rl_m, minTopY: yShaftTop + 4 });
         s += fRes.svg;
 
         const capW = Math.min(fRes.w + 4, Math.max(pw + (ptype === "hammer" ? 12 : ptype === "wall" ? 3 : 7), clamp((b?.bc || 2.4) * scX, 12, 30)));
@@ -881,9 +887,12 @@
         }
         s += `<text x="${cxP.toFixed(1)}" y="${axB + 13}" font-size="9" font-weight="800" text-anchor="middle" fill="var(--ink)">${escS(sl.name)}</text>`;
         if (sl.founding_rl_m != null) {
-          const pTag = sl.is_manual_depth ? " · Man" : "";
+          const pTag = sl.is_manual_pier_h && sl.pier_shaft_h_m != null
+            ? ` · H=${f1d(sl.pier_shaft_h_m)}m`
+            : (sl.is_manual_depth ? " · Man" : "");
           const pFlTxt = `FL ${f2d(sl.founding_rl_m)}${pTag}`;
-          s += `<text x="${cxP.toFixed(1)}" y="${axB + 23}" font-size="7.4" font-weight="700" text-anchor="middle" fill="${sl.is_manual_depth ? "#0f766e" : "#475569"}">${escS(pFlTxt)}</text>`;
+          const lblCol = sl.is_manual_pier_h ? "#0369a1" : (sl.is_manual_depth ? "#0f766e" : "#475569");
+          s += `<text x="${cxP.toFixed(1)}" y="${axB + 23}" font-size="7.4" font-weight="700" text-anchor="middle" fill="${lblCol}">${escS(pFlTxt)}</text>`;
         }
       }
     }

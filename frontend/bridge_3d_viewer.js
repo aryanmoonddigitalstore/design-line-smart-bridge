@@ -640,6 +640,8 @@
       const f = fRaw || { kind: "pile", Dp: isAbut ? 1.0 : 1.2, nx: 3, ny: 2, n: 6, Lx: isAbut ? 7.8 : 6.8, Ly: isAbut ? 3.8 : 4.2, tc: isAbut ? 1.2 : 1.5, Ltot: isAbut ? 12.0 : 15.0 };
       const kind = f.kind || "pile";
       const slFoundRL = (slRef && Number.isFinite(slRef.founding_rl_m)) ? Number(slRef.founding_rl_m) : null;
+      const slCapTopRL = (!isAbut && slRef && slRef.cap_top_rl_m != null && Number.isFinite(Number(slRef.cap_top_rl_m))) ? Number(slRef.cap_top_rl_m) : null;
+      const slManPierH = Boolean(!isAbut && slRef && slRef.is_manual_pier_h);
       if (kind === "pile") {
         const Dp = clamp(Number(f.Dp || (isAbut ? 1.0 : 1.2)), 0.8, 2.5);
         const nUnits = (!isAbut && Number(f.nUnits) > 1) ? Math.min(3, Math.round(Number(f.nUnits))) : 1;
@@ -663,7 +665,7 @@
         const minSkewTrans = Math.max(minLenTrans || 0, (isAbut ? (W + 0.8) : (W - 0.6)) * secSkew);
         const capLTrans = r3(Math.max(rawLTrans, (nxTrans - 1) * (nUnits > 1 ? 2.5 * Dp : sPitch) + Dp + 0.9, minSkewTrans));
         const capH = r3(clamp(Number(f.tc || 1.5 * Dp), 1.1, 3.5));
-        const capTopRL = r3(glLocal);
+        const capTopRL = slCapTopRL != null ? r3(slCapTopRL) : r3(glLocal);
         const capBotRL = r3(capTopRL - capH);
         const rawPileLen = Math.max(3.5, Number(f.Ltot || (f.Le ? f.Le + 0.5 : 14.0)));
         const toeRL = slFoundRL != null ? r3(slFoundRL) : r3(capBotRL - rawPileLen);
@@ -681,7 +683,7 @@
         const di = clamp(Number(f.di || D - 1.4), 2.2, D - 1.0);
         const nW = Math.max(1, Math.round(Number(f.nW || ((W * secSkew) > 11 ? 2 : 1))));
         const capH = clamp(Number(f.capT || 1.6), 1.2, 2.8);
-        const capTopRL = r3(glLocal + 0.15);
+        const capTopRL = slCapTopRL != null ? r3(slCapTopRL) : r3(glLocal + 0.15);
         const df = Math.max(4.0, Number(f.Df || 14.0));
         const toeRL = slFoundRL != null ? r3(slFoundRL) : r3(glLocal - df);
         const wellLen = r3(Math.max(3.0, (capTopRL - capH) - toeRL));
@@ -697,7 +699,7 @@
       const LtF = r3(Math.max(minLenTrans || ((W - 0.4) * secSkew), Number(f.Lt || W * secSkew)));
       const tf = r3(clamp(Number(f.tf || 1.2), 0.8, 3.5));
       const df = Math.max(tf + 0.5, Number(f.Df || 2.2));
-      const botRL = slFoundRL != null ? r3(slFoundRL) : r3(glLocal - df);
+      const botRL = (slManPierH && slCapTopRL != null) ? r3(slCapTopRL - tf) : (slFoundRL != null ? r3(slFoundRL) : r3(glLocal - df));
       const topRL = r3(botRL + tf);
       return {
         kind, cap_w_long_m: B, cap_l_trans_m: LtF, cap_h_m: tf,
@@ -808,10 +810,14 @@
             z_cap_top_m: zCapTop,
             z_cap_bot_m: zCapBot,
             shaft_h_m: r3(zCapBot - fnd.cap_top_rl_m),
+            cap_top_rl_m: fnd.cap_top_rl_m,
+            cap_below_gl_m: r3(sl.gl_m - fnd.cap_top_rl_m),
             founding_rl_m: fnd.toe_rl_m,
             eff_df_m: r3(sl.gl_m - fnd.toe_rl_m),
             scour_rl_m: sl.scour_rl_m != null ? r3(sl.scour_rl_m) : null,
             is_manual_depth: Boolean(sl.is_manual_depth),
+            is_manual_pier_h: Boolean(sl.is_manual_pier_h),
+            pier_h_source: sl.pier_h_source || null,
             foundation: fnd,
           });
         }

@@ -5664,12 +5664,12 @@ def test_v6_33_k107_unstuck_ai_midas_gate_final_report_ai_and_scoped_kb() -> Non
     from app import ai_copilot, kb_index, report_ai_architect
     from app.server import app as _fastapi_app
 
-    assert APP_VERSION == "6.33.0", f"Expected APP_VERSION 6.33.0, got {APP_VERSION}"
+    assert tuple(int(x) for x in APP_VERSION.split(".")) >= (6, 33, 0), f"Expected APP_VERSION >= 6.33.0, got {APP_VERSION}"
     if BASE_HTML_PATH.is_file():
         assert BASE_HTML_PATH.stat().st_size == 809216
     wrapped = build_wrapped_html()
-    assert "/static/report_ai_studio.js?v=6.33.0" in wrapped
-    assert "/static/midas_plugin.js?v=6.33.0" in wrapped
+    assert f"/static/report_ai_studio.js?v={APP_VERSION}" in wrapped
+    assert f"/static/midas_plugin.js?v={APP_VERSION}" in wrapped
 
     # 1. Stage-2 smart 1-2 pass default
     s2_opts = Stage2Options()
@@ -5803,6 +5803,172 @@ def test_v6_33_k107_unstuck_ai_midas_gate_final_report_ai_and_scoped_kb() -> Non
     assert len(artifacts_out) == 4  # PDF, DOCX, XLSX, ZIP
 
 
+def test_v6_34_k108_uniform_and_per_pier_cap_top_and_pier_height_without_frl_change() -> None:
+    """Verify v6.34.0 (K-108): Uniform & Per-Pier (P1, P2...) Pier Shaft Height / Pile Cap Top RL control WITHOUT changing Road FRL across GFC Context, SH01/SH06 DXF, MIDAS Substructure 3D, SOR Estimate, Design Report & AI Copilot."""
+    import tempfile as _tf
+    from pathlib import Path as _Path
+    import docx as _docx
+    from app.app_paths import APP_VERSION
+    from app.html_wrapper import BASE_HTML_PATH, build_wrapped_html
+    from app.parametric_gfc_context import extract_unified_gfc_context
+    from app.parametric_gfc_dxf_engine import build_parametric_sh01_gad1
+    from app.parametric_gfc_sheets_ext import build_parametric_sh06_foundation
+    from app.bridge_estimate_engine import compute_detailed_bridge_estimate
+    from app.design_report_generator import generate_bridge_design_report_pack
+    from app.bridge_schema import Stage1Payload
+    from app.civil_nx_builders.common import parse_stage1_to_spec
+    from app.civil_nx_builders.substructure_3d import attach_common_3d_substructure
+    from app import ai_copilot
+
+    assert APP_VERSION == "6.34.0", f"Expected APP_VERSION 6.34.0, got {APP_VERSION}"
+    if BASE_HTML_PATH.is_file():
+        assert BASE_HTML_PATH.stat().st_size == 809216
+    wrapped = build_wrapped_html()
+    assert "/static/stage1_upgrade.js?v=6.34.0" in wrapped
+    assert "/static/diagrams_pro.js?v=6.34.0" in wrapped
+    assert "/static/bridge_3d_viewer.js?v=6.34.0" in wrapped
+
+    # 1. Per-Pier independent Pier Height (P1 shaftH=7.0m, P2 capRl=93.5m) on 3-span 90m Pile-founded PSCI bridge with FRL=108.0m fixed!
+    p_in = {
+        "type": "psci",
+        "total": 90.0,
+        "spans": 3,
+        "lanes": 2,
+        "W": 12.0,
+        "H": 8.0,
+        "frl": 108.0,
+        "FRL": 108.0,
+        "bedRL": 100.0,
+        "hfl": 103.5,
+        "river": True,
+        "found": "pile12",
+        "foundPier": "pile12",
+        "foundAbut": "pile12",
+        "pierCapTopMode": "individual",
+        "pierCapTops": {
+            "P1": {"shaftH": 7.0, "capBelow": None, "capRl": None},
+            "P2": {"shaftH": None, "capBelow": None, "capRl": 93.5},
+        },
+        "pierDepthMode": "uniform",
+        "pfRl": 82.0,
+    }
+    res_s1 = {
+        "siteCtx": {
+            "isSurvey": True,
+            "frl": 108.0,
+            "hfl": 103.5,
+            "deepestBed": 100.0,
+            "supportLevels": [
+                {"name": "A1", "chainage_m": 0.0, "frl_m": 108.0, "soffit_m": 106.0, "gl_m": 102.0, "founding_rl_m": 88.0, "eff_df_m": 14.0, "abut_outside_river": True, "abut_pos_label": "Outside river"},
+                {"name": "P1", "chainage_m": 30.0, "frl_m": 108.0, "soffit_m": 106.0, "gl_m": 100.0, "cap_top_rl_m": 97.15, "cap_below_gl_m": 2.85, "pier_shaft_h_m": 7.00, "pile_len_below_cap_m": 13.65, "founding_rl_m": 82.0, "eff_df_m": 18.0, "scour_rl_m": 95.0, "is_manual_pier_h": True, "pier_h_source": "Manual (Per-Pier Height)", "is_manual_depth": True, "pier_depth_source": "Manual (Uniform RL)"},
+                {"name": "P2", "chainage_m": 60.0, "frl_m": 108.0, "soffit_m": 106.0, "gl_m": 100.0, "cap_top_rl_m": 93.50, "cap_below_gl_m": 6.50, "pier_shaft_h_m": 10.65, "pile_len_below_cap_m": 10.00, "founding_rl_m": 82.0, "eff_df_m": 18.0, "scour_rl_m": 95.0, "is_manual_pier_h": True, "pier_h_source": "Manual (Per-Pier Cap RL)", "is_manual_depth": True, "pier_depth_source": "Manual (Uniform RL)"},
+                {"name": "A2", "chainage_m": 90.0, "frl_m": 108.0, "soffit_m": 106.0, "gl_m": 102.0, "founding_rl_m": 88.0, "eff_df_m": 14.0, "abut_outside_river": True, "abut_pos_label": "Outside river"},
+            ],
+        }
+    }
+    payload_k108 = {"P": p_in, "res": res_s1}
+    ctx = extract_unified_gfc_context(payload_k108)
+    assert abs(ctx.frl_m - 108.0) < 0.01, f"FRL must stay 108.0m unchanged, got {ctx.frl_m}"
+    pm1 = ctx.pier_site_meta["P1"]
+    pm2 = ctx.pier_site_meta["P2"]
+    assert abs(pm1["fnd_top_rl_m"] - 97.15) < 0.05 and abs(pm2["fnd_top_rl_m"] - 93.50) < 0.05
+    assert abs(pm1["shaft_h_m"] - 7.00) < 0.05 and abs(pm2["shaft_h_m"] - 10.65) < 0.05
+    assert abs(pm1["pile_len_m"] - 13.65) < 0.05 and abs(pm2["pile_len_m"] - 10.00) < 0.05
+
+    # 2. SH01 & SH06 AutoCAD DXF sheets build with 0 audit errors and contain distinct CAP & Pier H records
+    sh01 = build_parametric_sh01_gad1(ctx)
+    sh06 = build_parametric_sh06_foundation(ctx)
+    assert len(sh01.doc.audit().errors) == 0
+    assert len(sh06.doc.audit().errors) == 0
+    sh01_txt = " ".join(str(getattr(e.dxf, "text", "") or getattr(e, "text", "")) for e in sh01.doc.modelspace())
+    sh06_txt = " ".join(str(getattr(e.dxf, "text", "") or getattr(e, "text", "")) for e in sh06.doc.modelspace())
+    assert "P1 CAP +97.15m" in sh01_txt and "P2 CAP +93.50m" in sh01_txt, f"Missing per-pier CAP RL on SH01: {sh01_txt[:400]}"
+    assert "+97.15" in sh06_txt and "+93.50" in sh06_txt and "10.65" in sh06_txt
+
+    # 3. Stage-2 MIDAS Civil NX Substructure 3D places P1 vs P2 Pile Caps & Pier Columns at independent Z levels!
+    spec_nx = parse_stage1_to_spec(Stage1Payload(P=p_in, res=res_s1))
+    spec_nx.pier_fnd_kind = "pile"
+    spec_nx.abut_fnd_kind = "pile"
+    rec_nodes: dict[int, tuple[float, float, float]] = {}
+    rec_elems: dict[int, dict] = {}
+
+    class _MockMidasK108:
+        def request(self, method: str, endpoint: str, body: dict | None = None):
+            ep_u = endpoint.upper()
+            if ep_u.endswith("/DB/NODE") and isinstance(body, dict):
+                for nid_s, nv in (body.get("Assign") or {}).items():
+                    rec_nodes[int(nid_s)] = (float(nv["X"]), float(nv["Y"]), float(nv["Z"]))
+            elif ep_u.endswith("/DB/ELEM") and isinstance(body, dict):
+                for eid_s, ev in (body.get("Assign") or {}).items():
+                    rec_elems[int(eid_s)] = dict(ev)
+            return {"ok": True, "status": 200, "data": {}}
+
+    brg_req = []
+    fix_x = []
+    guide_y = []
+    nid_c = 1
+    for si, x_pos in enumerate([0.0, 30.0, 60.0, 90.0]):
+        for y_pos in (-2.5, 2.5):
+            brg_req.append((nid_c, si, x_pos, y_pos, -2.0))
+            fix_x.append(si == 1)
+            guide_y.append(True)
+            nid_c += 1
+    attach_common_3d_substructure(
+        _MockMidasK108(),
+        spec_nx,
+        brg_req=brg_req,
+        fix_x_flags=fix_x,
+        guide_y_flags=guide_y,
+        support_x_stations=[0.0, 30.0, 60.0, 90.0],
+        logs=[],
+        z_deck_top=0.0,
+    )
+    # Sect 53 = Pier Column beam elements! Verify P2 pier column base is ~3.65m lower than P1 while toe Z stays equal!
+    p1_col_zs = []
+    p2_col_zs = []
+    for ev in rec_elems.values():
+        if ev.get("TYPE") == "BEAM" and int(ev.get("SECT") or 0) == 53 and int(ev.get("MATL") or 0) == 11:
+            n1_xyz = rec_nodes.get(int(ev["NODE"][0]))
+            n2_xyz = rec_nodes.get(int(ev["NODE"][1]))
+            if n1_xyz and n2_xyz:
+                if abs(n1_xyz[0] - 30.0) < 1.5:
+                    p1_col_zs.extend([n1_xyz[2], n2_xyz[2]])
+                elif abs(n1_xyz[0] - 60.0) < 1.5:
+                    p2_col_zs.extend([n1_xyz[2], n2_xyz[2]])
+    assert p1_col_zs and p2_col_zs, f"Expected sect 53 pier column beams at P1 & P2"
+    assert min(p2_col_zs) < min(p1_col_zs) - 3.0, f"Expected P2 pier column base ~3.65m deeper than P1, got P1={min(p1_col_zs)}, P2={min(p2_col_zs)}"
+
+    # 4. Detailed 7-Sheet SOR Estimate splits B1-P1 & B1-P2 (Pier Shafts) AND A7-P1 & A7-P2 (Piles) independently!
+    est = compute_detailed_bridge_estimate(payload_k108, sor_id="jk_jammu_sor_2022_24")
+    m_codes = {m["ref"]: m for m in est["measurements"]}
+    assert "B1-P1" in m_codes and "B1-P2" in m_codes, f"Expected per-pier B1-P1 & B1-P2 split, got {list(m_codes)}"
+    assert "A7-P1" in m_codes and "A7-P2" in m_codes, f"Expected per-pier A7-P1 & A7-P2 split, got {list(m_codes)}"
+    assert m_codes["B1-P2"]["qty"] > m_codes["B1-P1"]["qty"], "P2 taller pier shaft must have larger concrete volume than P1"
+    assert m_codes["A7-P1"]["qty"] > m_codes["A7-P2"]["qty"], "P1 higher pile cap above RL 82m must have longer piles than P2"
+
+    # 5. Design Report 10.1A & AI Copilot patch sanitizer
+    with _tf.TemporaryDirectory() as td:
+        rep = generate_bridge_design_report_pack(payload_k108, out_dir=_Path(td))
+        assert rep["ok"] is True
+        d_doc = _docx.Document(rep["docx_path"])
+        rep_txt = "\n".join(p.text for p in d_doc.paragraphs) + "\n" + "\n".join(
+            c.text for tbl in d_doc.tables for r in tbl.rows for c in r.cells
+        )
+        assert "Cap Top RL" in rep_txt and "Pier H" in rep_txt and "+97.15 m" in rep_txt and "+93.50 m" in rep_txt
+
+    san = ai_copilot._sanitize_stage1_patch({
+        "pfShaftH": "9.25 m",
+        "pierCapTops": {"p1": {"shaftH": "7.5m"}, "p2": {"capRl": "93.5"}},
+    })
+    assert san["pfShaftH"] == 9.25
+    assert san["pierCapTopMode"] == "individual"
+    assert san["pierCapTops"]["P1"]["shaftH"] == 7.5 and san["pierCapTops"]["P2"]["capRl"] == 93.5
+
+    # Ensure natural-language "pier height 9.5 m" maps to pfShaftH (NOT deck height H!)
+    nl_patch = ai_copilot._extract_site_and_structural_patch("set pier height = 9.5 m", "set pier height = 9.5 m", {})
+    assert nl_patch.get("pfShaftH") == 9.5 and "H" not in nl_patch
+
+
 def main() -> int:
     test_ai_status_and_no_secret_leak()
     test_sample_templates_and_partial_uploads()
@@ -5852,6 +6018,7 @@ def main() -> int:
     test_v6_31_k102_jammu_sor_detailed_estimate_45m_dd_and_consistent_report_ai()
     test_v6_32_k104_manual_and_per_pier_depth_and_gmda_fob_upgrades()
     test_v6_33_k107_unstuck_ai_midas_gate_final_report_ai_and_scoped_kb()
+    test_v6_34_k108_uniform_and_per_pier_cap_top_and_pier_height_without_frl_change()
     return 0
 
 

@@ -216,10 +216,14 @@ COPILOT_TOOLS: list[dict[str, Any]] = [
             "description": (
                 "Immediately update live Stage-1 bridge parameters (`P` keys: type, total, spans, lanes, foot, skewDeg, "
                 "river, dischargeQ, hfl, frl, scour, H, soil, sbcOv, zone, pier, abutType, abutRiverAware, abutPosL, abutPosR, "
-                "foundPier, foundAbut, pierDepthMode, pfRl, pierDepths, pfN, pfLen, pfB, pfL, pfT, pfNW, pfD, pfDf, "
+                "foundPier, foundAbut, pierCapTopMode, pfShaftH, pfCapBelow, pfCapRl, pierCapTops, pierDepthMode, pfRl, pierDepths, pfN, pfLen, pfB, pfL, pfT, pfNW, pfD, pfDf, "
                 "afN, afLen, afB, afL, afT, afNW, afD, afDf, afRlL, afRlR, dAuto, Dman, midasDsOv, midasNgOv, fckG, fckD, fckS, exposure, rebarGrade, steelGrade, "
                 "steelSecAuto, stWebThkMm, stTopFlgWMm, stTopFlgThkMm, stBotFlgWMm, stBotFlgThkMm) and inspect updated checks & cost. "
-                "Foundation key guide: `pierDepthMode` = 'auto' | 'uniform' | 'individual'; "
+                "Pier Height & Pile Cap Top guide (WITHOUT changing Road FRL): `pierCapTopMode` = 'auto' | 'uniform' | 'individual'; "
+                "`pfShaftH` sets uniform clear Pier Shaft Height (m) from Pier Cap bottom to Pile Cap/Footing top (keeping FRL unchanged); "
+                "`pfCapBelow` sets Pile Cap Top depth below GL/bed (m); `pfCapRl` sets Pile Cap Top RL (m); "
+                "`pierCapTops` sets independent per-pier height/cap level e.g. `{\"P1\": {\"shaftH\": 7.5}, \"P2\": {\"capRl\": 94.0}}` (with `pierCapTopMode: 'individual'`). "
+                "Foundation Depth guide: `pierDepthMode` = 'auto' | 'uniform' | 'individual'; "
                 "`pfDf` sets uniform manual pier founding depth below GL/bed (m) for ALL foundation types (incl. Auto, Open, Raft, Well & Pile); "
                 "`pfRl` sets uniform manual Pier Founding RL (m); "
                 "`pierDepths` sets independent per-pier depths/RLs e.g. `{\"P1\": {\"df\": 6.0}, \"P2\": {\"rl\": 91.5}}` (use with `pierDepthMode: 'individual'`); "
@@ -786,9 +790,14 @@ def _extract_site_and_structural_patch(msg: str, low: str, cur_p: dict[str, Any]
         if "type" not in patch and patch.get("total", 99) <= 15 and any(k in low for k in ("नाला", "नाले", "nallah", "drain", "छोटा")):
             patch["type"] = "boxb"
 
-    m_h = re.search(r"(?:clearance|height|ऊँचाई|ऊंचाई)\s*(?:of|=)?\s*(\d+(?:\.\d+)?)\s*(?:m|मीटर)?\b", low)
-    if m_h:
-        patch["H"] = float(m_h.group(1))
+    m_pier_h = re.search(r"(?:pier\s*(?:shaft\s*)?height|पियर\s*(?:की\s*)?(?:ऊँचाई|ऊंचाई|हाइट))\s*(?:of|=|to)?\s*(\d+(?:\.\d+)?)\s*(?:m|मीटर)?\b", low)
+    if m_pier_h:
+        patch["pierCapTopMode"] = "uniform"
+        patch["pfShaftH"] = float(m_pier_h.group(1))
+    else:
+        m_h = re.search(r"(?:clearance|deck\s*height|bridge\s*height|ऊँचाई|ऊंचाई)\s*(?:of|=)?\s*(\d+(?:\.\d+)?)\s*(?:m|मीटर)?\b", low)
+        if m_h:
+            patch["H"] = float(m_h.group(1))
     m_sbc = re.search(r"sbc\s*(?:=|of)?\s*(\d+(?:\.\d+)?)\s*k?pa?", low)
     if m_sbc:
         patch["sbcOv"] = float(m_sbc.group(1))
@@ -1398,7 +1407,8 @@ def _sanitize_stage1_patch(raw_patch: dict[str, Any]) -> dict[str, Any]:
     int_keys = {"spans", "lanes", "zone", "fckG", "fckD", "fckS", "pfN", "afN", "pfNW", "afNW", "midasNgOv", "wind"}
     float_keys = {
         "total", "W", "foot", "skewDeg", "dischargeQ", "hfl", "frl", "scour", "H", "sbcOv",
-        "phiOv", "cOv", "gwtDepth", "pfLen", "afLen", "pfDf", "afDf", "pfRl", "afRlL", "afRlR", "pfB", "pfL", "pfT",
+        "phiOv", "cOv", "gwtDepth", "pfLen", "afLen", "pfDf", "afDf", "pfRl", "afRlL", "afRlR",
+        "pfShaftH", "pfCapBelow", "pfCapRl", "pfB", "pfL", "pfT",
         "afB", "afL", "afT", "pfD", "afD", "Dman", "midasDsOv", "imp",
         "stWebThkMm", "stTopFlgWMm", "stTopFlgThkMm", "stBotFlgWMm", "stBotFlgThkMm",
     }
@@ -1431,10 +1441,34 @@ def _sanitize_stage1_patch(raw_patch: dict[str, Any]) -> dict[str, Any]:
             m = re.search(r"-?\d+(?:\.\d+)?", str(v))
             if m:
                 clean[k] = int(round(float(m.group(0))))
-        elif k == "pierDepthMode":
+        elif k in ("pierDepthMode", "pierCapTopMode"):
             sv = str(v).strip().lower()
             if sv in ("auto", "uniform", "individual"):
                 clean[k] = sv
+        elif k == "pierCapTops" and isinstance(v, dict):
+            pc_clean: dict[str, dict[str, Any]] = {}
+            for p_key, p_val in v.items():
+                pk_norm = str(p_key).strip().upper()
+                if not re.match(r"^P\d+$", pk_norm) or not isinstance(p_val, dict):
+                    continue
+                ent_c: dict[str, Any] = {"shaftH": None, "capBelow": None, "capRl": None}
+                if p_val.get("capRl") is not None:
+                    m_cr = re.search(r"-?\d+(?:\.\d+)?", str(p_val["capRl"]))
+                    if m_cr:
+                        ent_c["capRl"] = float(m_cr.group(0))
+                elif p_val.get("capBelow") is not None:
+                    m_cb = re.search(r"-?\d+(?:\.\d+)?", str(p_val["capBelow"]))
+                    if m_cb:
+                        ent_c["capBelow"] = float(m_cb.group(0))
+                elif p_val.get("shaftH") is not None:
+                    m_sh = re.search(r"-?\d+(?:\.\d+)?", str(p_val["shaftH"]))
+                    if m_sh and float(m_sh.group(0)) > 0:
+                        ent_c["shaftH"] = float(m_sh.group(0))
+                if ent_c["capRl"] is not None or ent_c["capBelow"] is not None or ent_c["shaftH"] is not None:
+                    pc_clean[pk_norm] = ent_c
+            if pc_clean:
+                clean[k] = pc_clean
+                clean.setdefault("pierCapTopMode", "individual")
         elif k == "pierDepths" and isinstance(v, dict):
             pd_clean: dict[str, dict[str, Any]] = {}
             for p_key, p_val in v.items():

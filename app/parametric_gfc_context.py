@@ -1112,6 +1112,8 @@ def extract_unified_gfc_context(
                 "scour_rl_m": _num(gp_item.get("scour_rl_m"), pier_scour_rl_m) if is_river else None,
                 "is_manual_depth": bool(gp_item.get("is_manual_depth", False)),
                 "pier_depth_source": "Manual" if gp_item.get("is_manual_depth") else "Auto (IRC:78)",
+                "is_manual_pier_h": bool(gp_item.get("is_manual_pier_h", False)),
+                "pier_h_source": str(gp_item.get("pier_h_source") or ""),
             }
 
     site_ctx_s1 = res.get("siteCtx") if isinstance(res.get("siteCtx"), dict) else {}
@@ -1141,25 +1143,38 @@ def extract_unified_gfc_context(
                 "scour_rl_m": _num(_sl.get("scour_rl_m"), pier_scour_rl_m) if (_sl.get("scour_rl_m") is not None and is_river) else (pier_scour_rl_m if is_river else None),
                 "is_manual_depth": bool(_sl.get("is_manual_depth", rec.get("is_manual_depth", False))),
                 "pier_depth_source": str(_sl.get("pier_depth_source") or rec.get("pier_depth_source") or "Auto (IRC:78)"),
+                "is_manual_pier_h": bool(_sl.get("is_manual_pier_h", rec.get("is_manual_pier_h", False))),
+                "pier_h_source": str(_sl.get("pier_h_source") or rec.get("pier_h_source") or ""),
             })
-            if "fnd_top_rl_m" not in rec:
+            if _sl.get("cap_top_rl_m") is not None:
+                rec["fnd_top_rl_m"] = round(_num(_sl.get("cap_top_rl_m"), gl_s), 3)
+            elif "fnd_top_rl_m" not in rec:
                 rec["fnd_top_rl_m"] = round(fl_s + pier_cap_fnd_h_mm / 1000.0, 3) if pier_found_kind in ("open", "raft") else gl_s
-            if "shaft_h_m" not in rec:
+            if _sl.get("pier_shaft_h_m") is not None:
+                rec["shaft_h_m"] = round(_num(_sl.get("pier_shaft_h_m"), 6.0), 3)
+            elif "shaft_h_m" not in rec:
                 z_cap_bot_ref = soffit_rl_m - (brg_stack_mm + pier_cap_h_mm) / 1000.0
-                rec["shaft_h_m"] = round(max(2.0, z_cap_bot_ref - rec["fnd_top_rl_m"]), 3)
-            if "pile_len_m" not in rec:
-                rec["pile_len_m"] = round(max(3.0, (gl_s - pier_cap_fnd_h_mm / 1000.0) - fl_s), 3)
+                rec["shaft_h_m"] = round(max(1.2, z_cap_bot_ref - rec["fnd_top_rl_m"]), 3)
+            if _sl.get("pile_len_below_cap_m") is not None:
+                rec["pile_len_m"] = round(_num(_sl.get("pile_len_below_cap_m"), 10.0), 3)
+            elif "pile_len_m" not in rec:
+                rec["pile_len_m"] = round(max(3.0, (rec["fnd_top_rl_m"] - pier_cap_fnd_h_mm / 1000.0) - fl_s), 3)
             pier_site_meta[sn] = rec
 
-    # Fallback when called directly with P.pfRl / P.pfDf / P.pierDepths (without Stage-1 browser res/geometry_3d)
+    # Fallback when called directly with P.pfRl / P.pfDf / P.pierDepths OR K-108 P.pfShaftH / P.pfCapBelow / P.pfCapRl / P.pierCapTops
     p_depths_in = P.get("pierDepths") if isinstance(P.get("pierDepths"), dict) else {}
     p_frl_man = P.get("pfRl")
     p_df_man = P.get("pfDf")
+    p_cap_tops_in = P.get("pierCapTops") if isinstance(P.get("pierCapTops"), dict) else {}
+    p_shaft_h_man = P.get("pfShaftH")
+    p_cap_below_man = P.get("pfCapBelow")
+    p_cap_rl_man = P.get("pfCapRl")
     for p_idx_fb in range(1, n_spans):
         pnm = f"P{p_idx_fb}"
         if pnm in pier_site_meta:
             continue
         ov_p = p_depths_in.get(pnm) if isinstance(p_depths_in.get(pnm), dict) else {}
+        ov_c = p_cap_tops_in.get(pnm) if isinstance(p_cap_tops_in.get(pnm), dict) else {}
         gl_fb = lowest_bed_rl_m
         fl_fb = pier_founding_rl_m
         is_man_fb = False
@@ -1180,27 +1195,75 @@ def extract_unified_gfc_context(
             fl_fb = round(gl_fb - _num(p_df_man, 4.0), 3)
             is_man_fb = True
             src_fb = "Manual (Uniform Depth)"
-        fnd_top_fb = round(fl_fb + pier_cap_fnd_h_mm / 1000.0, 3) if pier_found_kind in ("open", "raft") else gl_fb
+
         z_cap_bot_fb = soffit_rl_m - (brg_stack_mm + pier_cap_h_mm) / 1000.0
+        def_cap_fb = round(fl_fb + pier_cap_fnd_h_mm / 1000.0, 3) if pier_found_kind in ("open", "raft") else (gl_fb if is_river else round(gl_fb - 0.50, 3))
+        fnd_top_fb = def_cap_fb
+        is_man_h_fb = False
+        src_h_fb = ""
+        if ov_c.get("capRl") is not None:
+            fnd_top_fb = round(_num(ov_c.get("capRl"), def_cap_fb), 3)
+            is_man_h_fb = True
+            src_h_fb = "Manual (Per-Pier Cap RL)"
+        elif ov_c.get("capBelow") is not None:
+            fnd_top_fb = round(gl_fb - _num(ov_c.get("capBelow"), 0.0), 3)
+            is_man_h_fb = True
+            src_h_fb = "Manual (Per-Pier Cap Depth)"
+        elif ov_c.get("shaftH") is not None and _num(ov_c.get("shaftH"), 0.0) > 0:
+            fnd_top_fb = round(z_cap_bot_fb - _num(ov_c.get("shaftH"), 6.0), 3)
+            is_man_h_fb = True
+            src_h_fb = "Manual (Per-Pier Height)"
+        elif p_cap_rl_man is not None:
+            fnd_top_fb = round(_num(p_cap_rl_man, def_cap_fb), 3)
+            is_man_h_fb = True
+            src_h_fb = "Manual (Uniform Cap RL)"
+        elif p_cap_below_man is not None:
+            fnd_top_fb = round(gl_fb - _num(p_cap_below_man, 0.0), 3)
+            is_man_h_fb = True
+            src_h_fb = "Manual (Uniform Cap Depth)"
+        elif p_shaft_h_man is not None and _num(p_shaft_h_man, 0.0) > 0:
+            fnd_top_fb = round(z_cap_bot_fb - _num(p_shaft_h_man, 6.0), 3)
+            is_man_h_fb = True
+            src_h_fb = "Manual (Uniform Pier Height)"
+
+        fnd_top_fb = round(min(z_cap_bot_fb - 1.20, fnd_top_fb), 3)
+        if pier_found_kind in ("open", "raft") and is_man_h_fb:
+            fl_fb = round(fnd_top_fb - pier_cap_fnd_h_mm / 1000.0, 3)
+            is_man_fb = True
+            src_fb = src_h_fb
+        elif pier_found_kind in ("pile", "well"):
+            cap_bot_fb = fnd_top_fb - pier_cap_fnd_h_mm / 1000.0
+            if fl_fb > cap_bot_fb - 3.0:
+                fl_fb = round(cap_bot_fb - 3.0, 3)
+
         pier_site_meta[pnm] = {
             "gl_m": gl_fb,
             "founding_rl_m": fl_fb,
             "eff_df_m": round(gl_fb - fl_fb, 2),
             "fnd_top_rl_m": fnd_top_fb,
-            "shaft_h_m": round(max(2.0, z_cap_bot_fb - fnd_top_fb), 3),
-            "pile_len_m": round(max(3.0, (gl_fb - pier_cap_fnd_h_mm / 1000.0) - fl_fb), 3),
+            "shaft_h_m": round(max(1.2, z_cap_bot_fb - fnd_top_fb), 3),
+            "pile_len_m": round(max(3.0, (fnd_top_fb - pier_cap_fnd_h_mm / 1000.0) - fl_fb), 3),
             "scour_rl_m": pier_scour_rl_m if is_river else None,
             "is_manual_depth": is_man_fb,
             "pier_depth_source": src_fb,
+            "is_manual_pier_h": is_man_h_fb,
+            "pier_h_source": src_h_fb,
         }
     if pier_site_meta:
-        # Keep representative scalar pier_founding_rl_m synced with deepest pier (or P1) when manual overrides exist
+        # Keep representative scalar pier_founding_rl_m, pier_fnd_top_rl_m & pier_shaft_h_mm synced with governing pier when manual overrides exist
         all_p_fls = [float(v["founding_rl_m"]) for v in pier_site_meta.values() if v.get("founding_rl_m") is not None]
-        if all_p_fls and any(v.get("is_manual_depth") for v in pier_site_meta.values()):
+        if all_p_fls and any(v.get("is_manual_depth") or v.get("is_manual_pier_h") for v in pier_site_meta.values()):
             pier_founding_rl_m = round(min(all_p_fls), 3)
             all_p_pl = [float(v["pile_len_m"]) for v in pier_site_meta.values() if v.get("pile_len_m") is not None]
             if all_p_pl and pier_found_kind == "pile":
                 pier_pile_len_mm = round(max(3000.0, (sum(all_p_pl) / len(all_p_pl)) * 1000.0))
+        if any(v.get("is_manual_pier_h") for v in pier_site_meta.values()):
+            all_p_sh = [float(v["shaft_h_m"]) for v in pier_site_meta.values() if v.get("shaft_h_m") is not None]
+            all_p_ct = [float(v["fnd_top_rl_m"]) for v in pier_site_meta.values() if v.get("fnd_top_rl_m") is not None]
+            if all_p_sh:
+                pier_shaft_h_mm = round(max(1200.0, max(all_p_sh) * 1000.0))
+            if all_p_ct:
+                pier_fnd_top_rl_m = round(min(all_p_ct), 3)
 
     # Materials & Titleblock Metadata (Consultancy Lane Strictly — Design Line Consultancy Services Pvt Ltd!)
     fck_super = int(_clamp(_num(
