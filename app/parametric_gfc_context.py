@@ -321,6 +321,29 @@ class UnifiedBridgeGFCContext:
     bbs_sh06: list[BBSRow] = field(default_factory=list)
     bbs_sh07: list[BBSRow] = field(default_factory=list)
     bbs_sh08: list[BBSRow] = field(default_factory=list)
+    bbs_sh10: list[BBSRow] = field(default_factory=list)
+    bbs_sh11: list[BBSRow] = field(default_factory=list)
+    bbs_sh12: list[BBSRow] = field(default_factory=list)
+    bbs_sh13: list[BBSRow] = field(default_factory=list)
+    # v6.36 Consultant-Exceeding Shop-Grade Geometry & Live MIDAS Verification Fields
+    top_flange_w_mm: float = 1000.0
+    end_block_len_mm: float = 1800.0
+    taper_len_mm: float = 2000.0
+    brg_edge_offset_mm: float = 750.0
+    end_xg_w_mm: float = 400.0
+    end_xg_h_mm: float = 2200.0
+    int_xg_w_mm: float = 300.0
+    int_xg_h_mm: float = 2200.0
+    int_xg_count: int = 2
+    abut_toe_w_mm: float = 2500.0
+    abut_heel_w_mm: float = 4500.0
+    abut_foot_edge_h_mm: float = 1000.0
+    pt_cables_spec: list[dict[str, Any]] = field(default_factory=list)
+    long_stopper_mm: tuple[int, int, int] = (900, 900, 520)
+    trans_stopper_mm: tuple[int, int, int] = (800, 900, 700)
+    elastomer_pad_mm: int = 14
+    psc_live_verification: dict[str, Any] = field(default_factory=dict)
+    bearing_schedule_full: dict[str, Any] = field(default_factory=dict)
     # v6.21 Per-Side A1/A2 Inside vs Outside River Meta + v6.32 K-104 Per-Pier Depth Meta + Live MIDAS Envelopes & Steel Verifier
     abut_site_meta: dict[str, dict[str, Any]] = field(default_factory=dict)
     pier_site_meta: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -717,11 +740,18 @@ def extract_unified_gfc_context(
     else:
         box_culvert_mm = {}
         d_auto = P.get("dAuto", True) is not False
-        d_default = (
-            max(0.65, avg_span_m / 18.0) if family == "rcc_slab"
-            else max(1.65, avg_span_m / 17.5) if family == "psc_box"
-            else max(1.35, avg_span_m / 13.5)
-        )
+        if family == "rcc_slab":
+            d_default = max(0.65, avg_span_m / 18.0)
+        elif family == "psc_box":
+            d_default = max(1.65, avg_span_m / (22.0 if is_cont else 17.5))
+        elif family == "psc_igirder":
+            # Consultant-verified MoRTH/IRC PSC-I proportioning: D_girder ~ L/16 + ts -> 2.80m + 0.22m = 3.02m for 45m span
+            d_g_def = 2.80 if 43.0 <= avg_span_m <= 46.5 else round(max(1.35, avg_span_m / 16.0), 2)
+            d_default = round(d_g_def + slab_thk_mm / 1000.0, 3)
+        elif family == "steel_composite":
+            d_default = max(1.25, round(avg_span_m / (24.0 if is_cont else 20.0), 2))
+        else:
+            d_default = max(1.35, avg_span_m / 13.5)
         if has_geo and g_deck.get("D_super_m") is not None:
             d_m = _num(g_deck.get("D_super_m"), d_default)
         else:
@@ -737,7 +767,7 @@ def extract_unified_gfc_context(
         girder_y_mm = [0.0]
     elif has_geo and g_tb:
         n_girders = max(2, int(round(_num(g_tb.get("num_girders"), 4))))
-        girder_spacing_mm = round(_num(g_tb.get("girder_spacing_m"), (deck_w_mm - 1900.0) / max(1, n_girders - 1) / 1000.0) * 1000.0)
+        girder_spacing_mm = round(_num(g_tb.get("girder_spacing_m"), (deck_w_mm - 2400.0) / max(1, n_girders - 1) / 1000.0) * 1000.0)
         g_ys_raw = g_tb.get("girder_y_m") if isinstance(g_tb.get("girder_y_m"), list) else []
         if len(g_ys_raw) >= 2:
             girder_y_mm = [round(_num(y, 0.0) * 1000.0) for y in g_ys_raw]
@@ -746,19 +776,45 @@ def extract_unified_gfc_context(
             girder_y_mm = [round(-0.5 * (n_girders - 1) * girder_spacing_mm + k * girder_spacing_mm) for k in range(n_girders)]
     else:
         ng_ov = int(round(_num(P.get("midasNgOv"), 0))) if P.get("midasNgOv") else 0
-        n_girders = max(2, ng_ov or int(round(_num(S_res.get("nG"), max(3, round((deck_w_mm - 1900.0) / 2650.0) + 1)))))
-        girder_spacing_mm = round((deck_w_mm - 1900.0) / max(1, n_girders - 1)) if n_girders > 1 else 0.0
+        if ng_ov >= 2:
+            n_girders = ng_ov
+        elif S_res.get("nG") and int(round(_num(S_res.get("nG"), 0))) >= 2:
+            n_girders = int(round(_num(S_res.get("nG"), 3)))
+        elif btype == "sbox":
+            n_girders = 2 if deck_w_mm <= 13500.0 else 3
+        elif deck_w_mm <= 9200.0:
+            # Standard Indian 2-lane 8.4m–9.0m deck: 3 girders @ 3.00m c/c (1.20m cantilevers per MoRTH / Consultant 45m D&D!)
+            n_girders = 3
+        else:
+            n_girders = max(4, int(round((deck_w_mm - 2400.0) / 2850.0)) + 1)
+        cant_each_mm = 1200.0 if (n_girders == 3 and 8000.0 <= deck_w_mm <= 9000.0) else 950.0
+        girder_spacing_mm = round(_num(S_res.get("sp"), 0.0) * 1000.0) if (S_res.get("sp") and int(round(_num(S_res.get("nG"), n_girders))) == n_girders) else (
+            round((deck_w_mm - 2.0 * cant_each_mm) / max(1, n_girders - 1)) if n_girders > 1 else 0.0
+        )
         girder_y_mm = [round(-0.5 * (n_girders - 1) * girder_spacing_mm + k * girder_spacing_mm) for k in range(n_girders)]
 
     if has_geo and g_tb:
-        web_thk_mm = round(_clamp(_num(g_tb.get("web_bw_m"), 0.35) * 1000.0, 220.0, 700.0))
-        bulb_w_mm = round(_num(g_tb.get("bulb_w_m"), max(web_thk_mm / 1000.0 + 0.18, 0.48)) * 1000.0)
-        bulb_h_mm = round(_clamp(_num(g_tb.get("bulb_h_m"), (super_depth_mm - slab_thk_mm) * 0.19 / 1000.0) * 1000.0, 180.0, 420.0))
+        web_thk_mm = round(_clamp(_num(g_tb.get("web_bw_m"), 0.30 if family == "psc_igirder" else 0.35) * 1000.0, 220.0, 700.0))
+        bulb_w_mm = round(_num(g_tb.get("bulb_w_m"), (0.90 if avg_span_m >= 35.0 else 0.70) if family == "psc_igirder" else max(web_thk_mm / 1000.0 + 0.18, 0.48)) * 1000.0)
+        bulb_h_mm = round(_clamp(_num(g_tb.get("bulb_h_m"), (0.45 if avg_span_m >= 35.0 else 0.34) if family == "psc_igirder" else (super_depth_mm - slab_thk_mm) * 0.19 / 1000.0) * 1000.0, 180.0, 500.0))
+    elif family == "psc_igirder":
+        web_thk_mm = round(_clamp(_num(S_res.get("bw"), 0.30 if avg_span_m >= 28.0 else 0.28) * 1000.0, 260.0, 500.0))
+        bulb_w_mm = 900.0 if avg_span_m >= 35.0 else (750.0 if avg_span_m >= 26.0 else 650.0)
+        bulb_h_mm = 450.0 if avg_span_m >= 35.0 else 340.0
     else:
         web_thk_mm = round(_clamp(_num(S_res.get("bw"), 0.40 if avg_span_m > 16 else 0.35) * 1000.0, 300.0, 600.0))
         bulb_w_mm = round(max(web_thk_mm + 200.0, round(web_thk_mm * 1.5 / 50.0) * 50.0))
         bulb_h_mm = round(_clamp((super_depth_mm - slab_thk_mm) * 0.19, 220.0, 320.0))
-    end_block_w_mm = max(bulb_w_mm, web_thk_mm + 200.0)
+    top_flange_w_mm = 1000.0 if (family == "psc_igirder" and avg_span_m >= 35.0) else (850.0 if family == "psc_igirder" else max(bulb_w_mm, web_thk_mm + 300.0))
+    end_block_w_mm = bulb_w_mm if family == "psc_igirder" else max(bulb_w_mm, web_thk_mm + 200.0)
+    end_block_len_mm = 1800.0 if avg_span_m >= 35.0 else (1500.0 if avg_span_m >= 24.0 else 1200.0)
+    taper_len_mm = 2000.0 if avg_span_m >= 35.0 else (1500.0 if avg_span_m >= 24.0 else 1200.0)
+    brg_edge_offset_mm = 750.0 if avg_span_m >= 35.0 else (600.0 if avg_span_m >= 24.0 else 450.0)
+    end_xg_w_mm = 400.0 if avg_span_m >= 30.0 else 350.0
+    end_xg_h_mm = round(max(850.0, super_depth_mm - 250.0))
+    int_xg_w_mm = 300.0 if avg_span_m >= 30.0 else 250.0
+    int_xg_h_mm = round(max(800.0, super_depth_mm - 250.0))
+    int_xg_count = max(0, int(round(_num(P.get("midasDiaph"), 0))) or (2 if avg_span_m >= 36.0 else (1 if avg_span_m >= 20.0 else 0)))
 
     # Steel Composite exact plate thicknesses (EXPERIENCE.md #16: NEVER inflate plate thickness!)
     if has_geo and g_st:
@@ -984,74 +1040,122 @@ def extract_unified_gfc_context(
             z_abut_cap_bot_rl = soffit_rl_m - (brg_stack_mm + abut_cap_h_mm) / 1000.0
             abut_stem_h_mm = round(max(2200.0, (z_abut_cap_bot_rl - abut_fnd_top_rl_m) * 1000.0))
     else:
-        # Standalone / legacy fallback when `geometry_3d` is not passed
+        # Standalone / legacy fallback when `geometry_3d` is not passed — honors ALL explicit `P` keys (`foundPier`, `foundAbut`, `afB/afL/afT/afDf`, `frl/bed/hfl`)!
         is_river = bool(P.get("river", True))
         base_chainage_m = 100.0
-        raw_frl = _num(P.get("FRL") or P.get("H"), 100.0)
-        datum_shift = 100.0 - raw_frl if raw_frl < 45.0 else 0.0
+        explicit_frl = P.get("frl") if P.get("frl") is not None else P.get("FRL")
+        raw_frl = _num(explicit_frl if explicit_frl is not None else P.get("H"), 100.0)
+        datum_shift = (100.0 - raw_frl) if (explicit_frl is None and raw_frl < 45.0) else 0.0
         frl_m = round(raw_frl + datum_shift, 3)
         soffit_rl_m = round(frl_m - super_depth_mm / 1000.0, 3)
         clr_h_m = _clamp(_num(P.get("H"), 8.0), 4.5, 22.0)
-        lowest_bed_rl_m = round(_num(P.get("bedRL"), frl_m - clr_h_m - 1.4), 3)
-        bank_gl_m = round(lowest_bed_rl_m + 2.65, 3)
-        hfl_m = round(min(soffit_rl_m - 1.20, lowest_bed_rl_m + max(2.4, (soffit_rl_m - lowest_bed_rl_m) * 0.56)), 3)
-        freeboard_m = round(max(0.9, soffit_rl_m - hfl_m), 3)
-        scour_d_m = _clamp(_num(P.get("scour"), 3.2 if n_spans > 1 else 2.2), 1.2, 9.0)
-        pier_scour_rl_m = round(lowest_bed_rl_m - scour_d_m, 3)
-        abut_scour_rl_m = round(lowest_bed_rl_m - 0.65 * scour_d_m, 3)
+        explicit_bed = P.get("bed") if P.get("bed") is not None else P.get("bedRL")
+        lowest_bed_rl_m = round(_num(explicit_bed, frl_m - clr_h_m - 1.4), 3)
+        bank_gl_m = round(_num(P.get("bankGL"), lowest_bed_rl_m + (2.65 if is_river else 0.0)), 3)
+        explicit_hfl = P.get("hfl") if P.get("hfl") is not None else P.get("HFL")
+        if is_river:
+            hfl_m = round(_num(explicit_hfl, min(soffit_rl_m - 1.20, lowest_bed_rl_m + max(2.4, (soffit_rl_m - lowest_bed_rl_m) * 0.56))), 3)
+            freeboard_m = round(max(0.0, soffit_rl_m - hfl_m), 3)
+        else:
+            hfl_m = lowest_bed_rl_m
+            freeboard_m = round(max(0.0, soffit_rl_m - lowest_bed_rl_m), 3)
+        scour_d_m = _clamp(_num(P.get("scour"), 3.2 if n_spans > 1 else 2.2), 1.0, 9.0) if is_river else 0.0
+        pier_scour_rl_m = round(lowest_bed_rl_m - scour_d_m, 3) if is_river else lowest_bed_rl_m
+        abut_scour_rl_m = round(lowest_bed_rl_m - 0.65 * scour_d_m, 3) if is_river else bank_gl_m
 
-        found_kind = "raft" if family == "box_culvert" else str(P.get("found") or P.get("foundType") or "pile").lower().strip()
-        if found_kind not in ("pile", "open", "well", "raft"):
-            found_kind = "pile"
-        pier_found_kind = abut_found_kind = found_kind
-        pier_pile_dia_mm = round(_clamp(_num(P.get("pileD"), 1.20), 0.80, 2.00) * 1000.0)
-        abut_pile_dia_mm = round(_clamp(_num(P.get("abutPileD"), max(1.00, pier_pile_dia_mm / 1000.0 - 0.20)), 0.80, 1.80) * 1000.0)
-        pier_pile_n_long = 2
+        def _norm_p_fnd(val: Any, fallback: str = "pile") -> str:
+            ks = str(val or "").lower().strip()
+            if not ks or ks == "auto":
+                return fallback
+            if "well" in ks or "caisson" in ks:
+                return "well"
+            if "open" in ks or "spread" in ks or "shallow" in ks or "footing" in ks:
+                return "open"
+            if "raft" in ks:
+                return "raft"
+            if "pile" in ks:
+                return "pile"
+            return fallback
+
+        if family == "box_culvert":
+            pier_found_kind = abut_found_kind = found_kind = "raft"
+        else:
+            base_fk = _norm_p_fnd(P.get("found") or P.get("foundType"), "pile")
+            pier_found_kind = _norm_p_fnd(P.get("foundPier"), base_fk)
+            abut_found_kind = _norm_p_fnd(P.get("foundAbut"), pier_found_kind if P.get("foundPier") else base_fk)
+            found_kind = pier_found_kind if n_spans >= 2 else abut_found_kind
+
+        pier_pile_dia_mm = round(_clamp(_num(P.get("pfD") or P.get("pileD"), 1.20), 0.80, 2.00) * 1000.0)
+        abut_pile_dia_mm = round(_clamp(_num(P.get("afD") or P.get("abutPileD"), max(1.00, pier_pile_dia_mm / 1000.0 - 0.20)), 0.80, 1.80) * 1000.0)
+        pier_pile_n_long = max(2, int(round(_num(P.get("pfNl"), 2))))
         pier_pile_n_trans = max(3, int(math.ceil((deck_w_mm * sec_skew) / (3.0 * pier_pile_dia_mm))))
-        abut_pile_n_long = 2
+        abut_pile_n_long = max(2, int(round(_num(P.get("afNl"), 2))))
         abut_pile_n_trans = max(3, int(math.ceil((deck_w_mm * sec_skew) / (3.0 * abut_pile_dia_mm))))
-        pier_pile_len_mm = round(_clamp(_num(P.get("pileL"), 15.0), 8.0, 32.0) * 1000.0)
-        abut_pile_len_mm = round(_clamp(_num(P.get("abutPileL"), 12.0), 8.0, 28.0) * 1000.0)
-
-        pier_cap_fnd_w_mm = round(max(4200.0, (pier_pile_n_long - 1) * 3.0 * pier_pile_dia_mm + pier_pile_dia_mm + 900.0))
-        pier_cap_fnd_l_mm = round(max(pier_cap_l_trans_mm, (pier_pile_n_trans - 1) * 2.8 * pier_pile_dia_mm + pier_pile_dia_mm + 900.0))
-        pier_cap_fnd_h_mm = round(max(1500.0, 1.25 * pier_pile_dia_mm))
-
-        abut_cap_fnd_w_mm = round(max(3600.0, (abut_pile_n_long - 1) * 2.8 * abut_pile_dia_mm + abut_pile_dia_mm + 800.0))
-        abut_cap_fnd_l_mm = round(max((deck_w_mm + 600.0) * sec_skew, (abut_pile_n_trans - 1) * 2.8 * abut_pile_dia_mm + abut_pile_dia_mm + 800.0))
-        abut_cap_fnd_h_mm = round(max(1200.0, 1.2 * abut_pile_dia_mm))
-        well_outer_d_mm = 6000.0
-        well_inner_d_mm = 4400.0
+        pier_pile_len_mm = round(_clamp(_num(P.get("pfLen") or P.get("pileL"), 15.0), 8.0, 32.0) * 1000.0)
+        abut_pile_len_mm = round(_clamp(_num(P.get("afLen") or P.get("abutPileL"), 12.0), 8.0, 28.0) * 1000.0)
 
         z_pier_cap_top_rl = soffit_rl_m - brg_stack_mm / 1000.0
         z_pier_cap_bot_rl = z_pier_cap_top_rl - pier_cap_h_mm / 1000.0
         pier_fnd_top_rl_m = lowest_bed_rl_m
         pier_shaft_h_mm = round(max(3200.0, (z_pier_cap_bot_rl - lowest_bed_rl_m) * 1000.0))
 
-        abut_cap_h_mm = 900.0
-        abut_stem_t_mm = round(_clamp(_num(P.get("abutT"), 0.90 if clr_h_m <= 9.0 else 1.10) * 1000.0, 750.0, 1600.0))
-        abut_cap_front_proj_mm = round(0.5 * abut_stem_t_mm + 150.0)
-        abut_cap_back_proj_mm = round(0.5 * abut_stem_t_mm + 350.0)
-        dirt_wall_t_mm = 350.0
+        abut_cap_h_mm = round(_clamp(_num(P.get("abutCapH"), 0.60 if avg_span_m >= 35.0 else 0.90) * 1000.0, 500.0, 1400.0))
+        abut_stem_t_mm = round(_clamp(_num(P.get("abutT"), 1.00 if clr_h_m > 7.5 else 0.90) * 1000.0, 750.0, 1800.0))
+        abut_cap_front_proj_mm = round(max(0.5 * abut_stem_t_mm + 200.0, 0.5 * 2000.0 if avg_span_m >= 35.0 else 0.5 * abut_stem_t_mm + 150.0))
+        abut_cap_back_proj_mm = round(max(0.5 * abut_stem_t_mm + 350.0, 0.5 * 2000.0 if avg_span_m >= 35.0 else 0.5 * abut_stem_t_mm + 350.0))
+        dirt_wall_t_mm = round(_clamp(_num(P.get("dwT"), 0.30 if avg_span_m >= 35.0 else 0.35) * 1000.0, 250.0, 500.0))
         dirt_wall_h_mm = round(super_depth_mm + brg_stack_mm)
-        return_wall_t_mm = 400.0
-        return_wall_len_mm = 3600.0
+        return_wall_t_mm = round(_clamp(_num(P.get("rwT"), 0.45 if avg_span_m >= 35.0 else 0.40) * 1000.0, 300.0, 750.0))
+        return_wall_len_mm = round(_clamp(_num(P.get("rwLen"), 8.40 if avg_span_m >= 35.0 else 3.60) * 1000.0, 3000.0, 12000.0))
         approach_slab_len_mm = 3500.0
         approach_slab_thk_mm = 300.0
         abut_cap_w_mm = round(abut_cap_front_proj_mm + abut_cap_back_proj_mm)
         z_abut_cap_bot_rl = z_pier_cap_top_rl - abut_cap_h_mm / 1000.0
-        abut_fnd_top_rl_m = round(bank_gl_m - 1.2, 3)
-        abut_stem_h_mm = round(max(2800.0, (z_abut_cap_bot_rl - abut_fnd_top_rl_m) * 1000.0))
 
-        if found_kind == "pile":
-            pier_founding_rl_m = round(lowest_bed_rl_m - (pier_cap_fnd_h_mm + pier_pile_len_mm) / 1000.0, 3)
-            abut_founding_rl_m = round(abut_fnd_top_rl_m - (abut_cap_fnd_h_mm + abut_pile_len_mm) / 1000.0, 3)
-        elif found_kind == "well":
-            pier_founding_rl_m = round(pier_scour_rl_m - 5.5, 3)
-            abut_founding_rl_m = round(abut_scour_rl_m - 4.5, 3)
+        # Pier Foundation dimensions
+        if pier_found_kind in ("open", "raft"):
+            pf_b_def = max(4.5, round(0.62 * max(5.0, frl_m - lowest_bed_rl_m), 2))
+            pier_cap_fnd_w_mm = round(_num(P.get("pfB"), pf_b_def) * 1000.0)
+            pier_cap_fnd_l_mm = round(_num(P.get("pfL"), max(pier_cap_l_trans_mm / 1000.0, deck_w_mm / 1000.0)) * 1000.0)
+            pier_cap_fnd_h_mm = round(_num(P.get("pfT"), 1.60) * 1000.0)
         else:
-            pier_founding_rl_m = round(pier_scour_rl_m - 2.2, 3)
-            abut_founding_rl_m = round(abut_scour_rl_m - 2.0, 3)
+            pier_cap_fnd_w_mm = round(_num(P.get("pfB"), max(4.2, ((pier_pile_n_long - 1) * 3.0 * pier_pile_dia_mm + pier_pile_dia_mm + 900.0) / 1000.0)) * 1000.0)
+            pier_cap_fnd_l_mm = round(_num(P.get("pfL"), max(pier_cap_l_trans_mm / 1000.0, ((pier_pile_n_trans - 1) * 2.8 * pier_pile_dia_mm + pier_pile_dia_mm + 900.0) / 1000.0)) * 1000.0)
+            pier_cap_fnd_h_mm = round(_num(P.get("pfT"), max(1.5, 1.25 * pier_pile_dia_mm / 1000.0)) * 1000.0)
+
+        # Abutment Foundation dimensions (honors `afB`, `afL`, `afT`, `afDf` for Open/Raft/Pile!)
+        af_df_m = _num(P.get("afDf"), 3.2 if abut_found_kind in ("open", "raft") else 1.2)
+        if abut_found_kind in ("open", "raft"):
+            abut_founding_rl_m = round((abut_scour_rl_m if is_river else bank_gl_m) - max(1.5, af_df_m), 3) if P.get("afDf") is None else round(lowest_bed_rl_m - af_df_m, 3)
+            abut_cap_fnd_h_mm = round(_num(P.get("afT"), 2.00 if avg_span_m >= 35.0 else 1.50) * 1000.0)
+            abut_fnd_top_rl_m = round(abut_founding_rl_m + abut_cap_fnd_h_mm / 1000.0, 3)
+            h_tot_ab = max(4.5, frl_m - abut_founding_rl_m)
+            af_b_def = round(max(5.5, 0.78 * h_tot_ab), 2)
+            abut_cap_fnd_w_mm = round(_num(P.get("afB"), af_b_def) * 1000.0)
+            abut_cap_fnd_l_mm = round(_num(P.get("afL"), (deck_w_mm / 1000.0) * sec_skew) * 1000.0)
+        else:
+            abut_fnd_top_rl_m = round(bank_gl_m - 1.2, 3)
+            abut_cap_fnd_w_mm = round(_num(P.get("afB"), max(3.6, ((abut_pile_n_long - 1) * 2.8 * abut_pile_dia_mm + abut_pile_dia_mm + 800.0) / 1000.0)) * 1000.0)
+            abut_cap_fnd_l_mm = round(_num(P.get("afL"), max((deck_w_mm + 600.0) * sec_skew / 1000.0, ((abut_pile_n_trans - 1) * 2.8 * abut_pile_dia_mm + abut_pile_dia_mm + 800.0) / 1000.0)) * 1000.0)
+            abut_cap_fnd_h_mm = round(_num(P.get("afT"), max(1.2, 1.2 * abut_pile_dia_mm / 1000.0)) * 1000.0)
+            if abut_found_kind == "pile":
+                abut_founding_rl_m = round(abut_fnd_top_rl_m - (abut_cap_fnd_h_mm + abut_pile_len_mm) / 1000.0, 3)
+            else:
+                abut_founding_rl_m = round(abut_scour_rl_m - 4.5, 3)
+
+        well_outer_d_mm = round(_num(P.get("wellOD"), 6.0) * 1000.0)
+        well_inner_d_mm = round(_num(P.get("wellID"), 4.4) * 1000.0)
+        abut_stem_h_mm = round(max(2400.0, (z_abut_cap_bot_rl - abut_fnd_top_rl_m) * 1000.0))
+
+        if pier_found_kind == "pile":
+            pier_founding_rl_m = round(lowest_bed_rl_m - (pier_cap_fnd_h_mm + pier_pile_len_mm) / 1000.0, 3)
+        elif pier_found_kind == "well":
+            pier_founding_rl_m = round(pier_scour_rl_m - 5.5, 3)
+        else:
+            pf_df_m = _num(P.get("pfDf"), 2.2)
+            pier_founding_rl_m = round((pier_scour_rl_m if is_river else lowest_bed_rl_m) - pf_df_m, 3)
+            pier_fnd_top_rl_m = round(pier_founding_rl_m + pier_cap_fnd_h_mm / 1000.0, 3)
+            pier_shaft_h_mm = round(max(2400.0, (z_pier_cap_bot_rl - pier_fnd_top_rl_m) * 1000.0))
 
     # Check Stage-2 MIDAS Civil NX Verified Run (strictly matching active `btype` per K-44!)
     midas_verified = False
@@ -1066,6 +1170,8 @@ def extract_unified_gfc_context(
     steel_verification: dict[str, Any] = {}
     bearings_by_support: dict[str, dict[str, Any]] = {}
     abut_site_meta: dict[str, dict[str, Any]] = {}
+    psc_live_verification: dict[str, Any] = {}
+    bearing_schedule_full: dict[str, Any] = {}
     if active_run and (not run_btype or run_btype == btype):
         midas_run_id = str(active_run.get("run_id") or "")
         midas_worst_dc = float(_num(active_run.get("worst_dc"), 0.0))
@@ -1080,6 +1186,10 @@ def extract_unified_gfc_context(
             midas_envelopes = dict(fs_run["midas_envelopes"])
         if isinstance(fs_run.get("steel_verification"), dict):
             steel_verification = dict(fs_run["steel_verification"])
+        if isinstance(fs_run.get("psc_live_verification"), dict):
+            psc_live_verification = dict(fs_run["psc_live_verification"])
+        if isinstance(fs_run.get("bearing_schedule_full"), dict):
+            bearing_schedule_full = dict(fs_run["bearing_schedule_full"])
         if isinstance(fs_run.get("bearings_by_support"), dict):
             bearings_by_support = dict(fs_run["bearings_by_support"])
             all_vs = [float(b.get("max_uls_V_kN") or 0.0) for b in bearings_by_support.values()]
@@ -1367,6 +1477,55 @@ def extract_unified_gfc_context(
         ),
     }
 
+    # Compute consultant-grade tapered footing toe/heel & multi-stage PT cable specification
+    abut_toe_w_mm = round(max(1200.0, 0.20 * abut_cap_fnd_w_mm))
+    abut_heel_w_mm = round(max(1400.0, abut_cap_fnd_w_mm - abut_toe_w_mm - abut_stem_t_mm))
+    abut_foot_edge_h_mm = round(max(600.0, 0.50 * abut_cap_fnd_h_mm)) if abut_found_kind in ("open", "raft") else abut_cap_fnd_h_mm
+
+    pt_cables_spec: list[dict[str, Any]] = []
+    if family in ("psc_igirder", "psc_box"):
+        d_g_pt = max(1100.0, super_depth_mm - (slab_thk_mm if family == "psc_igirder" else 0.0))
+        sc_pt = d_g_pt / 2800.0
+        if avg_span_m >= 36.0:
+            raw_cabs = [
+                ("C1", 19, 2, round(250 * sc_pt), 140, +200, +120, 107, 124),
+                ("C2", 19, 2, round(250 * sc_pt), 140, -200, -120, 107, 124),
+                ("C3", 19, 2, round(1050 * sc_pt), 140, 0, 0, 107, 124),
+                ("C4", 10, 1, round(1400 * sc_pt), round(340 * max(0.85, sc_pt)), 0, 0, 85, 97),
+                ("C5", 12, 1, round(1750 * sc_pt), round(540 * max(0.85, sc_pt)), 0, 0, 90, 103),
+                ("C6", 12, 1, round(min(d_g_pt - 280, 2100 * sc_pt)), round(740 * max(0.85, sc_pt)), 0, 0, 90, 103),
+            ]
+        elif avg_span_m >= 25.0:
+            raw_cabs = [
+                ("C1", 19, 2, round(0.18 * d_g_pt), 130, +150, +90, 100, 114),
+                ("C2", 19, 2, round(0.18 * d_g_pt), 130, -150, -90, 100, 114),
+                ("C3", 12, 1, round(0.52 * d_g_pt), 260, 0, 0, 85, 97),
+                ("C4", 12, 1, round(0.76 * d_g_pt), 420, 0, 0, 85, 97),
+            ]
+        else:
+            raw_cabs = [
+                ("C1", 12, 1, round(0.22 * d_g_pt), 120, +110, +70, 85, 97),
+                ("C2", 12, 1, round(0.50 * d_g_pt), 120, -110, -70, 85, 97),
+                ("C3", 12, 2, round(0.76 * d_g_pt), 260, 0, 0, 85, 97),
+            ]
+        for cid, nstr, stg, y_e, y_m, z_m, z_e, d_id, d_od in raw_cabs:
+            pt_cables_spec.append({
+                "id": cid,
+                "strands": nstr,
+                "designation": f"{nstr}T15.2",
+                "stage": stg,
+                "stage_label": f"Stage-{'I (Day 14)' if stg == 1 else 'II (Day 28)'}",
+                "y_end_mm": float(y_e),
+                "y_mid_mm": float(y_m),
+                "z_end_mm": float(z_e),
+                "z_mid_mm": float(z_m),
+                "duct_id_mm": d_id,
+                "duct_od_mm": d_od,
+                "area_mm2": round(nstr * 140.0, 1),
+                "uts_kn": round(nstr * 260.7, 1),
+                "p_jack_kn": round(nstr * 140.0 * 1422.9 / 1000.0, 1),
+            })
+
     ctx = UnifiedBridgeGFCContext(
         title_meta=title_meta,
         bridge_type=btype,
@@ -1458,8 +1617,8 @@ def extract_unified_gfc_context(
         scour_breaks_m=scour_breaks_m,
         pier_founding_rl_m=pier_founding_rl_m,
         abut_founding_rl_m=abut_founding_rl_m,
-        discharge_m3s=_num(P.get("Q"), 380.0),
-        velocity_ms=_num(P.get("vel"), 2.40),
+        discharge_m3s=_num(P.get("dischargeQ") or P.get("Q"), 380.0),
+        velocity_ms=_num(P.get("floodV") or P.get("vel"), 2.40),
         base_chainage_m=base_chainage_m,
         fck_super=fck_super,
         fck_sub=fck_sub,
@@ -1479,6 +1638,21 @@ def extract_unified_gfc_context(
         bearing_y_mm=bearing_y_mm,
         geometry_3d_synced=has_geo,
         rebar_cfgs=rebar_cfgs,
+        top_flange_w_mm=top_flange_w_mm,
+        end_block_len_mm=end_block_len_mm,
+        taper_len_mm=taper_len_mm,
+        brg_edge_offset_mm=brg_edge_offset_mm,
+        end_xg_w_mm=end_xg_w_mm,
+        end_xg_h_mm=end_xg_h_mm,
+        int_xg_w_mm=int_xg_w_mm,
+        int_xg_h_mm=int_xg_h_mm,
+        int_xg_count=int_xg_count,
+        abut_toe_w_mm=abut_toe_w_mm,
+        abut_heel_w_mm=abut_heel_w_mm,
+        abut_foot_edge_h_mm=abut_foot_edge_h_mm,
+        pt_cables_spec=pt_cables_spec,
+        psc_live_verification=psc_live_verification,
+        bearing_schedule_full=bearing_schedule_full,
         abut_site_meta=abut_site_meta,
         pier_site_meta=pier_site_meta,
         midas_envelopes=midas_envelopes,
@@ -2040,6 +2214,107 @@ def _populate_parametric_bbs_schedules(ctx: UnifiedBridgeGFCContext) -> None:
         ),
     ]
 
+    # ---------------- SH11: END-BLOCK ANCHORAGE SPIRALS, M1 & m1 BURSTING MESHES BBS ----------------
+    n_eb_ends = 2 * ctx.n_spans * max(1, ctx.n_girders)
+    n_cabs = max(4, len(ctx.pt_cables_spec)) if ctx.family in ("psc_igirder", "psc_box") else 2
+    ctx.bbs_sh11 = [
+        make_helical_spiral_bar(
+            sheet_group="SUPERSTRUCTURE", bar_mark="SP1", member_location="Anchorage 9-Turn Spiral (SP:105)",
+            dia_mm=20 if ctx.family in ("psc_igirder", "psc_box") else 16,
+            core_dia_mm=280.0, pitch_mm=60.0, zone_height_mm=540.0,
+            num_members=n_eb_ends * n_cabs, steel_grade=gr,
+        ),
+        make_closed_stirrup_135(
+            sheet_group="SUPERSTRUCTURE", bar_mark="M1", member_location="End-Block 3-Layer Bursting Grid",
+            dia_mm=12, width_a_mm=max(520.0, ctx.bulb_w_mm - 120.0), depth_b_mm=max(900.0, ctx.super_depth_mm - 450.0),
+            bars_per_member=15, num_members=n_eb_ends, spacing_mm=100.0, legs=4, steel_grade=gr,
+        ),
+        make_straight_bar(
+            sheet_group="SUPERSTRUCTURE", bar_mark="m1", member_location="675x675 Bearing Seat 2-Layer Mesh",
+            dia_mm=8, straight_len_mm=675.0,
+            bars_per_member=40, num_members=n_eb_ends, spacing_mm=75.0, steel_grade=gr,
+        ),
+        make_closed_stirrup_135(
+            sheet_group="SUPERSTRUCTURE", bar_mark="EB1", member_location="End-Block 4L Closed Stirrups",
+            dia_mm=16, width_a_mm=max(520.0, ctx.bulb_w_mm - 100.0), depth_b_mm=max(950.0, ctx.super_depth_mm - 320.0),
+            bars_per_member=max(16, int(ctx.end_block_len_mm / 90.0)), num_members=n_eb_ends, spacing_mm=90.0, legs=4, steel_grade=gr,
+        ),
+        make_straight_bar(
+            sheet_group="SUPERSTRUCTURE", bar_mark="SK1", member_location="Girder Web Side-Face Skin Bars",
+            dia_mm=12, straight_len_mm=L_g - 120.0,
+            bars_per_member=10, num_members=ctx.n_spans * max(1, ctx.n_girders), spacing_mm=150.0, steel_grade=gr,
+        ),
+    ]
+
+    # ---------------- SH12: END (JACK-UP DEEP-BEAM) & INTERMEDIATE CROSS-GIRDERS SHOP BBS ----------------
+    xg_len_full = max(4200.0, ctx.deck_w_mm - 900.0)
+    n_int_xgs = max(1, ctx.int_xg_count) * ctx.n_spans
+    ctx.bbs_sh12 = [
+        make_double_l_bar(
+            sheet_group="SUPERSTRUCTURE", bar_mark="XG1", member_location="End XG Top Jack-Up Hogging",
+            dia_mm=25, main_span_b_mm=xg_len_full - 100.0, hook_a_mm=450.0, invert_u=True,
+            bars_per_member=8, num_members=n_end_cgs, steel_grade=gr,
+        ),
+        make_double_l_bar(
+            sheet_group="SUPERSTRUCTURE", bar_mark="XG2", member_location="End XG Bot Deep-Beam Tie",
+            dia_mm=25, main_span_b_mm=xg_len_full - 100.0, hook_a_mm=450.0,
+            bars_per_member=6, num_members=n_end_cgs, steel_grade=gr,
+        ),
+        make_closed_stirrup_135(
+            sheet_group="SUPERSTRUCTURE", bar_mark="XG3", member_location="End XG 4L Deep-Beam Stirrups",
+            dia_mm=12, width_a_mm=max(260.0, ctx.end_xg_w_mm - 90.0), depth_b_mm=max(750.0, ctx.end_xg_h_mm - 100.0),
+            bars_per_member=max(28, int(xg_len_full / 100.0)), num_members=n_end_cgs, spacing_mm=100.0, legs=4, steel_grade=gr,
+        ),
+        make_straight_bar(
+            sheet_group="SUPERSTRUCTURE", bar_mark="m2", member_location="325x325 Hydraulic Jack Pad Mesh",
+            dia_mm=8, straight_len_mm=325.0,
+            bars_per_member=24, num_members=n_end_cgs * max(2, ctx.n_girders - 1), spacing_mm=65.0, steel_grade=gr,
+        ),
+        make_double_l_bar(
+            sheet_group="SUPERSTRUCTURE", bar_mark="IX1", member_location="Int. Cross-Girder Top & Bot",
+            dia_mm=25, main_span_b_mm=xg_len_full - 100.0, hook_a_mm=420.0,
+            bars_per_member=12, num_members=n_int_xgs, steel_grade=gr,
+        ),
+        make_closed_stirrup_135(
+            sheet_group="SUPERSTRUCTURE", bar_mark="IX2", member_location="Int. XG 2L Torsion Stirrups",
+            dia_mm=12, width_a_mm=max(200.0, ctx.int_xg_w_mm - 90.0), depth_b_mm=max(750.0, ctx.int_xg_h_mm - 100.0),
+            bars_per_member=max(24, int(xg_len_full / 125.0)), num_members=n_int_xgs, spacing_mm=125.0, legs=2, steel_grade=gr,
+        ),
+    ]
+
+    # ---------------- SH15 (ctx.bbs_sh13): 2D RETURN WALL & SEISMIC STOPPERS SHOP BBS ----------------
+    rw_h_tot = max(3500.0, ctx.abut_stem_h_mm + ctx.abut_cap_h_mm + ctx.dirt_wall_h_mm)
+    n_rw_v = max(22, int(math.ceil(ctx.return_wall_len_mm / 125.0)))
+    n_rw_h = max(24, int(math.ceil(rw_h_tot / 125.0)))
+    n_sups_stop = 2 + max(0, ctx.n_spans - 1)
+    ctx.bbs_sh13 = [
+        make_l_bend_bar(
+            sheet_group="SUBSTRUCTURE", bar_mark="RW1", member_location="Return Wall Earth-Face Vert.",
+            dia_mm=20, leg_a_mm=rw_h_tot + 450.0, leg_b_mm=650.0,
+            bars_per_member=n_rw_v, num_members=4, spacing_mm=125.0, steel_grade=gr,
+        ),
+        make_l_bend_bar(
+            sheet_group="SUBSTRUCTURE", bar_mark="RW2", member_location="Return Wall Outer-Face Vert.",
+            dia_mm=16, leg_a_mm=rw_h_tot + 380.0, leg_b_mm=500.0,
+            bars_per_member=n_rw_v, num_members=4, spacing_mm=150.0, steel_grade=gr,
+        ),
+        make_l_bend_bar(
+            sheet_group="SUBSTRUCTURE", bar_mark="RW3", member_location="Return-Stem Corner Loop (Sec E-E)",
+            dia_mm=20, leg_a_mm=ctx.return_wall_len_mm + 350.0, leg_b_mm=950.0,
+            bars_per_member=n_rw_h, num_members=4, spacing_mm=125.0, steel_grade=gr,
+        ),
+        make_double_l_bar(
+            sheet_group="SUBSTRUCTURE", bar_mark="ST1", member_location="Seismic Stopper 16-T20 Dowels",
+            dia_mm=20, main_span_b_mm=780.0, hook_a_mm=980.0, invert_u=True,
+            bars_per_member=16, num_members=n_sups_stop * 4, steel_grade=gr,
+        ),
+        make_closed_stirrup_135(
+            sheet_group="SUBSTRUCTURE", bar_mark="ST2", member_location="Seismic Stopper Closed Hoops",
+            dia_mm=12, width_a_mm=780.0, depth_b_mm=780.0,
+            bars_per_member=7, num_members=n_sups_stop * 4, spacing_mm=100.0, legs=4, steel_grade=gr,
+        ),
+    ]
+
 
 def summarize_context_steel(ctx: UnifiedBridgeGFCContext) -> dict[str, Any]:
     all_rows = list(ctx.bbs_sh03) + list(ctx.bbs_sh04) + list(ctx.bbs_sh05) + list(ctx.bbs_sh08)
@@ -2050,6 +2325,9 @@ def summarize_context_steel(ctx: UnifiedBridgeGFCContext) -> dict[str, Any]:
     _, sh06_kg, sh06_mt = summarize_bbs_by_diameter(ctx.bbs_sh06)
     _, sh07_kg, sh07_mt = summarize_bbs_by_diameter(ctx.bbs_sh07)
     _, sh08_kg, sh08_mt = summarize_bbs_by_diameter(ctx.bbs_sh08)
+    _, _, sh11_mt = summarize_bbs_by_diameter(ctx.bbs_sh11)
+    _, _, sh12_mt = summarize_bbs_by_diameter(ctx.bbs_sh12)
+    _, _, sh13_mt = summarize_bbs_by_diameter(ctx.bbs_sh13)
     return {
         "by_diameter_kg": by_dia,
         "sh03_mt": sh03_mt,
@@ -2058,6 +2336,9 @@ def summarize_context_steel(ctx: UnifiedBridgeGFCContext) -> dict[str, Any]:
         "sh06_mt": sh06_mt,
         "sh07_mt": sh07_mt,
         "sh08_mt": sh08_mt,
+        "sh11_mt": sh11_mt,
+        "sh12_mt": sh12_mt,
+        "sh15_mt": sh13_mt,
         "total_kg": tot_kg,
         "total_mt": tot_mt,
     }

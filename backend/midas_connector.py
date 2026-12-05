@@ -192,7 +192,15 @@ class MidasConnector:
         return self.must("POST", "/doc/IMPORTMXT", {"Argument": str(path)})
 
     def perform_analysis(self, timeout: tuple[int, int] = (10, 300)) -> Any:
-        data = self.must("POST", "/doc/ANAL", {}, timeout=timeout)
+        try:
+            data = self.must("POST", "/doc/ANAL", {}, timeout=timeout)
+        except MidasConnectorError as exc:
+            if "10054" in str(exc) or "Connection aborted" in str(exc) or "Reset" in str(exc):
+                import time as _t
+                _t.sleep(2.0)
+                data = self.must("POST", "/doc/ANAL", {}, timeout=timeout)
+            else:
+                raise
         if isinstance(data, dict) and "failed" in str(data.get("message", "")).lower():
             raise MidasConnectorError(f"MIDAS Civil NX Analysis failed: {data.get('message')}")
         return data

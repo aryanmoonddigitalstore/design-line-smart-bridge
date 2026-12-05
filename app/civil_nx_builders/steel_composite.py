@@ -371,7 +371,7 @@ def build_steel_composite(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[
     hand_dl_kn = wt_steel_kn + (w_wet_per_m + w_wc_per_m + w_cb_total) * L_girder_tot
 
     create_seismic_eigen(mc, spec, ["SW_STEEL", "WET_CONC", "SIDL_WC", "SIDL_CB"], 3.0, logs)
-    create_irc_moving_loads(
+    mv_lcs = create_irc_moving_loads(
         mc,
         spec,
         center_girder_eids,
@@ -427,6 +427,7 @@ def build_steel_composite(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[
         has_thermal=True,
         has_braking=True,
         has_wind=True,
+        has_sv=("MV_SV_385MT" in mv_lcs),
         has_earth=bool(sub_meta.get("has_earth_ep")),
         has_water=bool(sub_meta.get("has_water_curr")),
     )

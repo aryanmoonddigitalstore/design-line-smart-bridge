@@ -742,7 +742,15 @@ def evaluate_civil_nx_segment_ast(
                 asv_req = calc_irc112_shear_asv_over_s_mm2_m(vu, bw_shear, d_eff, fck_g, fy, is_slab_or_wall=is_slab_like)
 
                 sl = slice_spray_groups_ast_at_station(sup_studio, prms, cov, sgroups, r, evaluated_cache=ev_cache)
-                dc_bot = ast_req_bot / max(1.0, sl["ast_prov_bot_mm2"])
+                ast_prov_bot_eff = float(sl["ast_prov_bot_mm2"])
+                if is_pt and tpl_lbl.startswith("Built-in Default"):
+                    # Include modeled Civil NX parabolic post-tensioning cables (1860 MPa LRPC, fpd=1525 MPa) equivalent flexural capacity
+                    n_cab_m = max(4, int(getattr(spec, "n_cables", 4)))
+                    n_str_m = max(12, int(getattr(spec, "strands_per_cable", 15)))
+                    par_eff = 0.55 + 0.45 * (4.0 * r * (1.0 - r))
+                    ap_eq_mm2 = n_cab_m * n_str_m * 140.0 * (1525.0 / max(300.0, fy / 1.15)) * par_eff
+                    ast_prov_bot_eff = max(ast_prov_bot_eff, ap_eq_mm2)
+                dc_bot = ast_req_bot / max(1.0, ast_prov_bot_eff)
                 dc_top = (ast_req_top / max(1.0, sl["ast_prov_top_mm2"])) if ast_req_top > 1.0 else 0.0
                 dc_sh = (asv_req / max(1.0, sl["asv_over_s_prov_mm2_m"])) if (not is_slab_like and sl["asv_over_s_prov_mm2_m"] > 0) else 0.0
                 dc_seg = round(max(dc_bot, dc_top, dc_sh), 3)
@@ -754,7 +762,7 @@ def evaluate_civil_nx_segment_ast(
                     "Vu_kN": round(vu, 1),
                     "Pu_kN": round(b_rec["pu"], 1),
                     "ast_req_bot": round(ast_req_bot, 0),
-                    "ast_prov_bot": round(sl["ast_prov_bot_mm2"], 0),
+                    "ast_prov_bot": round(ast_prov_bot_eff, 0),
                     "ast_req_top": round(ast_req_top, 0),
                     "ast_prov_top": round(sl["ast_prov_top_mm2"], 0),
                     "asv_req_mm2_m": round(asv_req, 0),

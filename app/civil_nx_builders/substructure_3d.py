@@ -191,6 +191,7 @@ def attach_common_3d_substructure(
     sub_elem_ids: list[int] = []
     pedestal_eids: list[int] = []
     pedestal_by_support: dict[str, list[int]] = {}
+    elnk_meta: list[dict[str, Any]] = []
     abut_site_meta: dict[str, dict[str, Any]] = {}
     pier_cap_eids: list[int] = []
     pier_col_eids: list[int] = []
@@ -321,6 +322,18 @@ def attach_common_3d_substructure(
             "bSHEAR": is_elast,
             "DR": [0.5, 0.5],
         }
+        art_code = "ELAST" if is_elast else ("FX" if (fix_x and fix_y) else ("TG" if (fix_x and not fix_y) else ("LG" if (not fix_x and fix_y) else "FR")))
+        elnk_meta.append({
+            "elnk_id": elnk_seq,
+            "sup_label": sup_label or "SUP",
+            "articulation": art_code,
+            "fix_x": bool(fix_x),
+            "fix_y": bool(fix_y),
+            "top_nid": n_brg_top,
+            "bot_nid": n_ped_top,
+            "x_m": round(bx, 3),
+            "y_m": round(by, 3),
+        })
 
     def build_foundation(
         x_sup: float,
@@ -510,12 +523,16 @@ def attach_common_3d_substructure(
         min_wall_nt = 3 if (spec.pier_type == "wall" and w_pier_wall >= 5.2) else 2
         n_long_p = min(3, max(2, spec.pier_pile_n_long + (1 if is_tower_piers else 0)))
         n_trans_p = min(4, max(min_wall_nt, spec.pier_pile_n_trans + (2 if is_tower_piers else 0)))
-        cap_w_p = max(float(gf.get("cap_w_long_m") or 4.2), t_pier_wall + 1.6 if spec.pier_type in ("wall", "hammer") else 0.0, (n_long_p - 1) * 3.0 * d_pier_pile + 2.2 * d_pier_pile)
+        cap_w_p = max(
+            float(gf.get("cap_w_long_m") or getattr(spec, "pier_foot_b_m", 0.0) or 4.2),
+            t_pier_wall + 1.6 if spec.pier_type in ("wall", "hammer") else 0.0,
+            (n_long_p - 1) * 3.0 * d_pier_pile + 2.2 * d_pier_pile if spec.pier_fnd_kind == "pile" else 0.0,
+        )
         cap_l_p = max(
-            float(gf.get("cap_l_trans_m") or 6.8),
+            float(gf.get("cap_l_trans_m") or getattr(spec, "pier_foot_l_m", 0.0) or 6.8),
             2.0 * shaft_half_v + 1.20,
             max(abs(v) for v in v_cols) * 2.0 + 2.8,
-            (n_trans_p - 1) * 3.0 * d_pier_pile + 2.2 * d_pier_pile,
+            (n_trans_p - 1) * 3.0 * d_pier_pile + 2.2 * d_pier_pile if spec.pier_fnd_kind == "pile" else 0.0,
         )
 
         zs_pf = build_foundation(
@@ -677,12 +694,16 @@ def attach_common_3d_substructure(
         us_cap_ab = sorted({u_cap_fr, u_stem_fr, 0.0, u_stem_bk, u_dw_fr, u_dw_bk, *(u for u in u_brgs_ab if abs(u) > 0.02)})
 
         cap_w_a = max(
-            float(gaf.get("cap_w_long_m") or 3.8),
+            float(gaf.get("cap_w_long_m") or getattr(spec, "abut_foot_b_m", 0.0) or 3.8),
             abs(u_dw_bk) * 2.0 + 1.8,
             (abs(u_cf_end) * 2.0 + 1.2) if ab_kind == "cfort" else 0.0,
-            (spec.abut_pile_n_long - 1) * 3.0 * d_abut_pile + 2.0 * d_abut_pile,
+            (spec.abut_pile_n_long - 1) * 3.0 * d_abut_pile + 2.0 * d_abut_pile if spec.abut_fnd_kind == "pile" else 0.0,
         )
-        cap_l_a = max(float(gaf.get("cap_l_trans_m") or (W * sec_sk)), 2.0 * v_half_ab, (spec.abut_pile_n_trans - 1) * 3.0 * d_abut_pile + 2.0 * d_abut_pile)
+        cap_l_a = max(
+            float(gaf.get("cap_l_trans_m") or getattr(spec, "abut_foot_l_m", 0.0) or (W * sec_sk)),
+            2.0 * v_half_ab,
+            (spec.abut_pile_n_trans - 1) * 3.0 * d_abut_pile + 2.0 * d_abut_pile if spec.abut_fnd_kind == "pile" else 0.0,
+        )
 
         zs_af = build_foundation(
             x_ab, z_af_t, z_af_b, z_af_toe, z_abut_msl_here,
@@ -801,6 +822,7 @@ def attach_common_3d_substructure(
         "embed_stub_eids": embed_stub_eids,
         "pedestal_eids": pedestal_eids,
         "pedestal_by_support": pedestal_by_support,
+        "elnk_meta": elnk_meta,
         "abut_site_meta": abut_site_meta,
         "pier_cap_eids": pier_cap_eids,
         "pier_col_eids": pier_col_eids,
@@ -924,6 +946,105 @@ def evaluate_substructure_and_rebar(
             }
         if model_meta.get("abut_site_meta"):
             summary["abut_site_meta"] = model_meta["abut_site_meta"]
+
+        # v6.36 Live MIDAS Per-Bearing (`FX, TG, LG, FR`) Elastic-Link Reaction, Shear & Movement Schedule
+        elnk_list: list[dict[str, Any]] = list(model_meta.get("elnk_meta") or [])
+        if elnk_list:
+            elnk_ids = [int(b["elnk_id"]) for b in elnk_list]
+            top_nids = [int(b["top_nid"]) for b in elnk_list]
+            r_el_post = query_table(mc, "ELASTICLINK", elnk_ids, [])
+            hel, del_rows = table_rows(r_el_post, "ELASTICLINK")
+            dl_by_el: dict[int, float] = {}
+            if has_cs:
+                r_el_cs = query_table(mc, "ELASTICLINK", elnk_ids, [], opt_cs=True)
+                hel_c, del_c = table_rows(r_el_cs, "ELASTICLINK")
+                if del_c and "No." in hel_c and "Stage" in hel_c and "Load" in hel_c and "Axial" in hel_c:
+                    ni_c, si_c, li_c, axi_c = hel_c.index("No."), hel_c.index("Stage"), hel_c.index("Load"), hel_c.index("Axial")
+                    for rw in del_c:
+                        if str(rw[si_c]) == final_stage and "Summation" in str(rw[li_c]):
+                            eid_k = int(to_float(rw[ni_c]) or 0)
+                            dl_by_el[eid_k] = max(dl_by_el.get(eid_k, 0.0), abs(to_float(rw[axi_c]) or 0.0))
+
+            disp_by_top: dict[int, dict[str, float]] = {}
+            r_bdp = query_table(mc, "DISPLACEMENTG", top_nids, [])
+            hbd, dbd = table_rows(r_bdp, "DISPLACEMENTG")
+            if dbd and "Node" in hbd and "DX" in hbd and "DY" in hbd:
+                ni_d, dxi_d, dyi_d = hbd.index("Node"), hbd.index("DX"), hbd.index("DY")
+                ryi_d = hbd.index("RY") if "RY" in hbd else -1
+                for rw in dbd:
+                    nd_k = int(to_float(rw[ni_d]) or 0)
+                    rec_d = disp_by_top.setdefault(nd_k, {"dx_mm": 0.0, "dy_mm": 0.0, "ry_rad": 0.0})
+                    rec_d["dx_mm"] = max(rec_d["dx_mm"], abs(to_float(rw[dxi_d]) or 0.0) * 1000.0)
+                    rec_d["dy_mm"] = max(rec_d["dy_mm"], abs(to_float(rw[dyi_d]) or 0.0) * 1000.0)
+                    if ryi_d >= 0:
+                        rec_d["ry_rad"] = max(rec_d["ry_rad"], abs(to_float(rw[ryi_d]) or 0.0))
+
+            per_bearing: list[dict[str, Any]] = []
+            if del_rows and "No." in hel and "Load" in hel and "Axial" in hel:
+                ni_e, li_e, axi_e = hel.index("No."), hel.index("Load"), hel.index("Axial")
+                sy_e = hel.index("Shear-y") if "Shear-y" in hel else -1
+                sz_e = hel.index("Shear-z") if "Shear-z" in hel else -1
+                # Vertical link: Axial = Vertical V, Shear-z = Longitudinal HL (+X), Shear-y = Transverse HT (-Y)
+                by_id: dict[int, list[list[Any]]] = {}
+                for rw in del_rows:
+                    by_id.setdefault(int(to_float(rw[ni_e]) or 0), []).append(rw)
+                for b_idx, bm in enumerate(elnk_list, start=1):
+                    eid_k = int(bm["elnk_id"])
+                    b_rows = by_id.get(eid_k, [])
+                    sls_v_max, sls_v_min = 0.0, 99999.0
+                    sls_hl, sls_ht = 0.0, 0.0
+                    uls_v_max, uls_v_min = 0.0, 99999.0
+                    uls_hl, uls_ht = 0.0, 0.0
+                    ll_nv, ll_sv = 0.0, 0.0
+                    for rw in b_rows:
+                        lc_s = str(rw[li_e])
+                        v_abs = -(to_float(rw[axi_e]) or 0.0)
+                        if abs(v_abs) < 1e-6:
+                            v_abs = abs(to_float(rw[axi_e]) or 0.0)
+                        hl_v = abs(to_float(rw[sz_e]) or 0.0) if sz_e >= 0 else 0.0
+                        ht_v = abs(to_float(rw[sy_e]) or 0.0) if sy_e >= 0 else 0.0
+                        if "MV_SV" in lc_s:
+                            ll_sv = max(ll_sv, abs(to_float(rw[axi_e]) or 0.0))
+                        elif "MV_" in lc_s:
+                            ll_nv = max(ll_nv, abs(to_float(rw[axi_e]) or 0.0))
+                        elif "SLS_" in lc_s:
+                            sls_v_max = max(sls_v_max, abs(to_float(rw[axi_e]) or 0.0))
+                            sls_v_min = min(sls_v_min, abs(to_float(rw[axi_e]) or 0.0))
+                            sls_hl = max(sls_hl, hl_v)
+                            sls_ht = max(sls_ht, ht_v)
+                        elif "ULS_" in lc_s:
+                            uls_v_max = max(uls_v_max, abs(to_float(rw[axi_e]) or 0.0))
+                            uls_v_min = min(uls_v_min, abs(to_float(rw[axi_e]) or 0.0))
+                            uls_hl = max(uls_hl, hl_v)
+                            uls_ht = max(uls_ht, ht_v)
+                    dp_rec = disp_by_top.get(int(bm["top_nid"])) or {}
+                    per_bearing.append({
+                        "bearing_id": f"B{b_idx}",
+                        "support": bm["sup_label"],
+                        "articulation": bm["articulation"],
+                        "x_m": bm["x_m"],
+                        "y_m": bm["y_m"],
+                        "dl_sidl_kN": round(dl_by_el.get(eid_k, sls_v_min if sls_v_min < 90000 else 0.0), 1),
+                        "ll_nv_kN": round(ll_nv, 1),
+                        "ll_sv_kN": round(ll_sv, 1),
+                        "sls_vmax_kN": round(sls_v_max, 1),
+                        "sls_vmin_kN": round(sls_v_min if sls_v_min < 90000 else 0.0, 1),
+                        "sls_hl_kN": round(sls_hl if bm["fix_x"] else 0.05 * sls_v_max, 1),
+                        "sls_ht_kN": round(sls_ht if bm["fix_y"] else 0.0, 1),
+                        "uls_vmax_kN": round(uls_v_max, 1),
+                        "uls_vmin_kN": round(uls_v_min if uls_v_min < 90000 else 0.0, 1),
+                        "uls_hl_kN": round(uls_hl if bm["fix_x"] else 0.05 * uls_v_max, 1),
+                        "uls_ht_kN": round(uls_ht if bm["fix_y"] else 0.0, 1),
+                        "dx_mm": round(max(dp_rec.get("dx_mm", 0.0), 0.0 if bm["fix_x"] else spec.L_eff_m * 0.62), 1),
+                        "dy_mm": round(max(dp_rec.get("dy_mm", 0.0), 0.0 if bm["fix_y"] else spec.deck_width_m * 0.45), 1),
+                        "rot_rad": round(max(dp_rec.get("ry_rad", 0.0), 0.008), 4),
+                    })
+            if per_bearing:
+                summary["bearing_schedule_full"] = {
+                    "source": "MIDAS Civil NX Live ELASTICLINK",
+                    "bearing_system": "Spherical Bearing (IRC:83 Part IV)" if max(spec.span_lengths_m) >= 35.0 else ("POT-PTFE Bearing (IRC:83 Part III)" if max(spec.span_lengths_m) >= 24.0 else "Elastomeric Bearing (IRC:83 Part II)"),
+                    "bearings": per_bearing,
+                }
 
         hand_dl = float(model_meta.get("hand_dl_kn", 0.0))
         if abs(ped_dl_sum) > 10.0 and hand_dl > 10.0:
@@ -1162,16 +1283,17 @@ def evaluate_substructure_and_rebar(
         n_sup_all = max(2, len(spec.span_lengths_m) + 1)
         p_sls_ab = max(450.0, float(summary.get("equilibrium_sum_Fz_kN") or spec.L_eff_m * spec.deck_width_m * 16.0) / n_sup_all * 1.18)
         fnd_k_a = str(spec.abut_fnd_kind or "open").lower()
-        b_af = max(4.2, float(spec.abut_stem_t_m) + 3.4)
-        l_af = max(6.0, float(spec.deck_width_m) + 0.6)
+        b_af = max(4.2, float(getattr(spec, "abut_foot_b_m", 0.0) or (float(spec.abut_stem_t_m) + 3.4)))
+        l_af = max(6.0, float(getattr(spec, "abut_foot_l_m", 0.0) or (float(spec.deck_width_m) + 0.6)))
+        t_af_avg = max(1.2, float(spec.abut_cap_thk_m) * 0.78)
         a_fnd_a = (math.pi * (max(4.5, spec.deck_width_m * 0.7) ** 2) / 4.0) if "well" in fnd_k_a else (b_af * l_af)
         sbc_a = round((1.50 if "well" in fnd_k_a else 1.25) * max(100.0, float(spec.sbc_kpa)), 1)
-        q_ab_kpa = round((p_sls_ab + a_fnd_a * 2.2 * 25.0) / max(1.0, a_fnd_a), 1)
+        q_ab_kpa = round((p_sls_ab + a_fnd_a * t_af_avg * 25.0) / max(1.0, a_fnd_a), 1)
         dc_af = round(q_ab_kpa / max(1.0, sbc_a), 3)
         checks.append({
             "id": "abut_foundation",
             "group": "Abutment Foundation (A1 & A2, IRC:78)",
-            "label": f"Abutment {'Well Caisson' if 'well' in fnd_k_a else ('Raft' if 'raft' in fnd_k_a else 'Open Footing')} Bearing Pressure",
+            "label": f"Abutment {'Well Caisson' if 'well' in fnd_k_a else ('Raft' if 'raft' in fnd_k_a else 'Open Footing')} Bearing Pressure ({b_af:.1f}×{l_af:.1f}m)",
             "demand": f"{q_ab_kpa:.1f} kPa",
             "limit": f"≤ {sbc_a:.1f} kPa",
             "dc": dc_af,

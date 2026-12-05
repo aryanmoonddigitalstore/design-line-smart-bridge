@@ -314,10 +314,10 @@ def build_steel_truss(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[str,
 
     hand_dl_kn = wt_steel_kn + w_deck_sidl * L_tot
     create_seismic_eigen(mc, spec, ["DL_SW", "SIDL_WC"], 3.0, logs)
-    create_irc_moving_loads(mc, spec, center_stringer_eids, max(spec.span_lengths_m), "CROSS_BEAMS", logs, lane_ref_y=0.0, cross_y_half=half_bt)
+    mv_lcs_tr = create_irc_moving_loads(mc, spec, center_stringer_eids, max(spec.span_lengths_m), "CROSS_BEAMS", logs, lane_ref_y=0.0, cross_y_half=half_bt)
     create_codes_and_combos(
         mc, False, "", False, [("DL_SW", 1.35), ("SIDL_WC", 1.75)], logs,
-        has_thermal=True, has_braking=True, has_wind=True,
+        has_thermal=True, has_braking=True, has_wind=True, has_sv=("MV_SV_385MT" in mv_lcs_tr),
         has_earth=bool(sub_meta.get("has_earth_ep")), has_water=bool(sub_meta.get("has_water_curr")),
     )
 
@@ -647,10 +647,10 @@ def build_longspan_bridge(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[
     create_seismic_eigen(mc, spec, ["DL_SW", "SIDL_WC"], 3.0, logs)
     # Use direct LANE moving-load track on ultra-long spans (>180m) so Civil NX solves influence lines in ~5s instead of 200MB batch!
     use_cross = "CROSS_BEAMS" if L_tot <= 180.0 else ""
-    create_irc_moving_loads(mc, spec, track_eids, L_main, use_cross, logs, lane_ref_y=0.0, cross_y_half=(plane_y if use_cross else None))
+    mv_lcs_ls = create_irc_moving_loads(mc, spec, track_eids, L_main, use_cross, logs, lane_ref_y=0.0, cross_y_half=(plane_y if use_cross else None))
     create_codes_and_combos(
         mc, False, "", False, [("DL_SW", 1.35), ("SIDL_WC", 1.75)], logs,
-        has_thermal=True, has_braking=True, has_wind=True,
+        has_thermal=True, has_braking=True, has_wind=True, has_sv=("MV_SV_385MT" in mv_lcs_ls),
         has_earth=bool(sub_meta.get("has_earth_ep")), has_water=bool(sub_meta.get("has_water_curr")),
     )
 

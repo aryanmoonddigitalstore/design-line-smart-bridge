@@ -319,7 +319,7 @@
           <div class="dl-cad-modal-hdr">
             <div>
               <div style="font-size:15px;font-weight:800;color:#0f2b46">⚙ Detailed 2D CAD Drawing Settings (DXF · PDF · Live SVG)</div>
-              <div style="font-size:11.5px;color:#475569;margin-top:2px">Applies live across Stage-3 Section Slicer, all 9 Formal GFC Sheets (SH01–SH09) &amp; Rebar Studio 2D Drawings</div>
+              <div style="font-size:11.5px;color:#475569;margin-top:2px">Applies live across Stage-3 Section Slicer, all 15 Formal GFC Sheets (SH01–SH15) &amp; Rebar Studio 2D Drawings</div>
             </div>
             <button type="button" class="m-btn sm" id="dl-cad-close-x">✕</button>
           </div>

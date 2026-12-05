@@ -1090,6 +1090,12 @@
     { id: "SH07", label: "SH07 · Deck Split Plan & Cross-Girder" },
     { id: "SH08", label: "SH08 · Misc Details & Master BBS" },
     { id: "SH09", label: "SH09 · PT Cables / Steel / Truss / Ld" },
+    { id: "SH10", label: "SH10 · Superstructure Shuttering & Camber" },
+    { id: "SH11", label: "SH11 · 1:15 End-Block & M1/m1 Meshes" },
+    { id: "SH12", label: "SH12 · End & Int. Cross-Girder Jack-Up" },
+    { id: "SH13", label: "SH13 · Bearings (FX/TG/LG/FR) & LC1-LC5" },
+    { id: "SH14", label: "SH14 · Abutment Shuttering & Stoppers" },
+    { id: "SH15", label: "SH15 · 2D Return Wall & M30-M55 Laps" },
   ];
 
   const SLICER_COMPONENTS_DEF = [
@@ -1261,8 +1267,9 @@
       assemblies.push({ id: "custom", label: `Custom Multiple Components (Pick from ${comps.length} Active Parts)` });
     }
 
-    // 6. Active Formal A3 GFC Sheets (9-Sheet MoRTH/NHAI Pack: hide Pier SH04 on 1-span/box, hide Deck/CG SH07 on box culvert)
-    const gfcSheets = GFC_SHEETS_DEF.filter(s => (hasPier || s.id !== "SH04") && (!isBoxCulvert || s.id !== "SH07"));
+    // 6. Active Formal A3 GFC Sheets (15-Sheet Contractor Shop-Grade Pack: hide Pier SH04 on 1-span/box, hide non-culvert sheets on box culvert)
+    const boxSkipIds = new Set(["SH07", "SH12", "SH13", "SH14", "SH15"]);
+    const gfcSheets = GFC_SHEETS_DEF.filter(s => (hasPier || s.id !== "SH04") && (!isBoxCulvert || !boxSkipIds.has(s.id)));
 
     return {
       bridgeType: bt,

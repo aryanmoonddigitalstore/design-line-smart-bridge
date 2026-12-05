@@ -574,7 +574,7 @@ def build_box_culvert(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[str,
     hand_dl_kn = vol_conc * 25.0 + abs(w_fill_udl) * n_strips * L_tot
 
     create_seismic_eigen(mc, spec, ["DL_SW", "FILL_DEAD"], 3.0, logs)
-    create_irc_moving_loads(
+    mv_lcs_bx = create_irc_moving_loads(
         mc,
         spec,
         top_center_eids,
@@ -584,7 +584,7 @@ def build_box_culvert(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[str,
         lane_ref_y=ys[c_strip - 1],
         cross_y_half=(abs(ys[-1]) if len(ys) > 1 else None),
     )
-    create_codes_and_combos(mc, False, "", False, [("DL_SW", 1.35), ("FILL_DEAD", 1.35), ("EARTH_LAT", 1.50)], logs)
+    create_codes_and_combos(mc, False, "", False, [("DL_SW", 1.35), ("FILL_DEAD", 1.35), ("EARTH_LAT", 1.50)], logs, has_sv=("MV_SV_385MT" in mv_lcs_bx))
 
     return {
         "support_nodes": gnd_support_nids,

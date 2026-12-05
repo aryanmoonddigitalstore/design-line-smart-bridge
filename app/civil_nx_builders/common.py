@@ -142,6 +142,10 @@ class BridgeSpec:
     abut_pile_len_m: float = 12.0
     abut_cap_thk_m: float = 1.20
     abut_pile_cap_kn: float = 950.0
+    abut_foot_b_m: float = 0.0
+    abut_foot_l_m: float = 0.0
+    pier_foot_b_m: float = 0.0
+    pier_foot_l_m: float = 0.0
     geometry_3d: dict[str, Any] = field(default_factory=dict)
     # Stage-1 concept baseline for BOQ comparison
     stage1_steel_mt: float = 0.0
@@ -304,7 +308,8 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     if btype in ("box", "slab", "boxb"):
         nG = 1 if btype == "box" else max(2, nG_s or 3)
     else:
-        nG = int(_num(ov.get("nG"), _num(P.get("midasNgOv"), 0) or nG_s or (2 if btype == "sbox" else (4 if btype == "psci" else 3))))
+        default_ng = 2 if btype == "sbox" else (3 if deck_w <= 9.2 else 4)
+        nG = int(_num(ov.get("nG"), _num(P.get("midasNgOv"), 0) or nG_s or default_ng))
     if nG < 1:
         nG = 1 if btype == "box" else (2 if btype == "sbox" else 3)
     if ov.get("girder_spacing_m"):
@@ -312,16 +317,22 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     elif res_matches_p and S.get("sp") and (nG_s == 0 or nG == nG_s):
         g_sp = _num(S.get("sp"), 2.8)
     else:
-        edge_ded = 1.9 if btype in ("tbeam", "psci") else 2.0
+        edge_ded = 2.4 if (btype in ("tbeam", "psci") and nG == 3 and 8.0 <= deck_w <= 9.0) else (1.9 if btype in ("tbeam", "psci") else 2.0)
         g_sp = 0.0 if btype == "box" else ((deck_w / max(1, nG)) if btype == "sbox" else ((deck_w - edge_ded) / max(1, nG - 1) if nG > 1 else deck_w * 0.5))
 
     # Single source of truth for Depth: when dAuto is True, NEVER read stale P.Dman (e.g., 6.5m)!
     d_auto_flag = P.get("dAuto") is not False
-    auto_depth_fallback = (
-        max(0.55, span_len_single / 16.0) if btype == "slab"
-        else (max(1.60, round(span_len_single / (22.0 if cont else 18.0), 2)) if btype == "box"
-        else max(1.35, round(span_len_single / (15.0 if btype == "tbeam" else 20.0), 2)))
-    )
+    if btype == "slab":
+        auto_depth_fallback = max(0.55, span_len_single / 16.0)
+    elif btype == "box":
+        auto_depth_fallback = max(1.60, round(span_len_single / (22.0 if cont else 18.0), 2))
+    elif btype == "psci":
+        d_g_psc = 2.80 if 43.0 <= span_len_single <= 46.5 else max(1.35, round(span_len_single / 16.0, 2))
+        auto_depth_fallback = round(d_g_psc + ds_m, 3)
+    elif btype == "tbeam":
+        auto_depth_fallback = max(1.35, round(span_len_single / 14.0, 2))
+    else:
+        auto_depth_fallback = max(1.35, round(span_len_single / 20.0, 2))
     if ov.get("D_steel_m"):
         D_total = _num(ov.get("D_steel_m"), 0.0) + ds_m
     elif d_auto_flag:
@@ -412,18 +423,26 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     pier_nl = max(2, int(_num(g3d_pf.get("n_long"), 2)))
     pier_nt = max(2, int(_num(g3d_pf.get("n_trans"), max(2, round(_num(res_pf.get("n"), 4) / pier_nl)))))
     pier_plen = _num(g3d_pf.get("Ltot_m"), _num(res_pf.get("Ltot"), _num(P.get("pfLen"), 15.0)))
-    pier_cthk = _num(g3d_pf.get("cap_thk_m"), _num(res_pf.get("tc"), 1.50))
+    pier_cthk = _num(g3d_pf.get("cap_thk_m"), _num(res_pf.get("tc"), _num(P.get("pfT"), 1.50)))
     pier_q_safe = _num(res_pf.get("cap"), _num(res_pf.get("Qcap"), 1350.0 if pier_pile_d <= 1.05 else 1950.0))
+    pier_foot_b = _num(g3d_pf.get("cap_w_long_m"), _num(P.get("pfB"), 0.0))
+    pier_foot_l = _num(g3d_pf.get("cap_l_trans_m"), _num(P.get("pfL"), 0.0))
 
     raw_af_kind = str(g3d_af.get("kind") or res_af.get("type") or P.get("foundAbut") or pier_fnd_kind).lower()
     abut_fnd_kind = "pile" if ("pile" in raw_af_kind or raw_af_kind == "auto") else ("well" if "well" in raw_af_kind else ("raft" if "raft" in raw_af_kind else "open"))
-    abut_stem_t = _num(g3d_a0.get("stem_thk_m"), _num(res_ab.get("ts"), 0.95))
+    abut_stem_t = _num(g3d_a0.get("stem_thk_m"), _num(res_ab.get("ts"), _num(P.get("abutT"), 1.00 if h_gov > 7.5 else 0.95)))
     abut_pile_d = _num(g3d_af.get("Dp"), _num(res_af.get("Dp"), _num(P.get("afD"), 1.00)))
     abut_nl = max(2, int(_num(g3d_af.get("n_long"), 2)))
     abut_nt = max(2, int(_num(g3d_af.get("n_trans"), max(3, round(_num(res_af.get("n"), 6) / abut_nl)))))
     abut_plen = _num(g3d_af.get("Ltot_m"), _num(res_af.get("Ltot"), _num(P.get("afLen"), 12.0)))
-    abut_cthk = _num(g3d_af.get("cap_thk_m"), _num(res_af.get("tc"), 1.20))
+    abut_cthk = _num(g3d_af.get("cap_thk_m"), _num(res_af.get("tc"), _num(P.get("afT"), 2.00 if (abut_fnd_kind in ("open", "raft") and span_len_single >= 35.0) else 1.20)))
     abut_q_safe = _num(res_af.get("cap"), _num(res_af.get("Qcap"), 1300.0 if abut_pile_d <= 1.05 else 1850.0))
+    abut_foot_b = _num(g3d_af.get("cap_w_long_m"), _num(P.get("afB"), round(max(5.5, 0.78 * (h_gov + 3.2)), 2) if abut_fnd_kind in ("open", "raft") else 0.0))
+    abut_foot_l = _num(g3d_af.get("cap_l_trans_m"), _num(P.get("afL"), deck_w if abut_fnd_kind in ("open", "raft") else 0.0))
+
+    default_bw = 0.30 if btype == "psci" else 0.40
+    default_ncab = 6 if (btype in ("psci", "box") and span_len_single >= 36.0) else (4 if (btype in ("psci", "box") and span_len_single >= 25.0) else max(2, math.ceil(_num(S.get("nStr"), 36) / 12.0)))
+    default_nstr = 16 if (btype in ("psci", "box") and span_len_single >= 36.0) else (15 if (btype in ("psci", "box") and span_len_single >= 25.0) else 12)
 
     pname = payload.project_name or f"Smart Bridge ({btype.upper()} {L_eff:.1f}m)"
     return BridgeSpec(
@@ -468,9 +487,9 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         xg_tf_m=_num(ov.get("xg_tf_m"), 0.016),
         xg_tw_m=_num(ov.get("xg_tw_m"), 0.012),
         n_panels=n_panels,
-        bw_m=_num(ov.get("bw_m"), _num(S.get("bw"), 0.40)),
-        n_cables=int(_num(ov.get("n_cables_per_girder"), max(2, math.ceil(_num(S.get("nStr"), 36) / 12.0)))),
-        strands_per_cable=int(_num(ov.get("strands_per_cable"), 12)),
+        bw_m=_num(ov.get("bw_m"), _num(S.get("bw"), default_bw)),
+        n_cables=int(_num(ov.get("n_cables_per_girder"), default_ncab)),
+        strands_per_cable=int(_num(ov.get("strands_per_cable"), default_nstr)),
         cells=cells,
         cell_width_m=cell_w,
         cell_height_m=cell_h,
@@ -537,6 +556,10 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         abut_pile_len_m=abut_plen,
         abut_cap_thk_m=abut_cthk,
         abut_pile_cap_kn=abut_q_safe,
+        abut_foot_b_m=abut_foot_b,
+        abut_foot_l_m=abut_foot_l,
+        pier_foot_b_m=pier_foot_b,
+        pier_foot_l_m=pier_foot_l,
         geometry_3d=g3d,
         stage1_steel_mt=round(_num(totals.get("sst"), _num(S.get("structKg"), 0.0) / 1000.0 * spans_cnt), 2),
         stage1_conc_m3=round(_num(totals.get("conc"), _num(S.get("Vtot"), 0.0) * spans_cnt), 2),
@@ -791,7 +814,10 @@ def create_irc_moving_loads(
     llan_assign[str(lid)] = make_lane("LANE_70R_C", ecc(0.0), 1.93, auto_impact=True)
     lid += 1
 
-    use_sv = str(spec.live_load_class or "").lower() in ("sv", "heavy", "special")
+    ll_cls_low = str(spec.live_load_class or "std").lower().strip()
+    use_sv = (ll_cls_low in ("sv", "heavy", "special")) or (
+        ll_cls_low not in ("light", "fob", "pedestrian", "nosv") and float(spec.cw_width_m or 0.0) >= 5.30
+    )
     if use_sv:
         llan_assign[str(lid)] = make_lane("LANE_SV_C", ecc(0.0), 3.00, auto_impact=False)
         lid += 1
@@ -879,8 +905,8 @@ def create_irc_moving_loads(
         mvld_assign["3"] = {
             "LCNAME": "MV_SV_385MT",
             "DESC": "IRC:6 Cl.204.5 Special Vehicle 385 MT (No Impact)",
-            "SCALE_FACTOR": [1.0, 1.0, 1.0, 1.0],
-            "NUM_LOADED_LANES": 1,
+            "SCALE_FACTOR": [1.0, 0.9, 0.8, 0.8],
+            "NUM_LOADED_LANES": mvld_70r_cw,
             "OPT_AUTO_LL": False,
             "OPT_LC_FOR_PERMIT_LOAD": False,
             "SUB_LOAD_ITEMS": [
@@ -1167,6 +1193,7 @@ def create_codes_and_combos(
     has_sv: bool = False,
     has_earth: bool = False,
     has_water: bool = False,
+    has_jackup: bool = False,
 ) -> None:
     """Create STCT (bCALC_CSP=True), DSTL/DCON, and IRC:6 Annex B ULS/SLS/Seismic (100+30+30%) load combinations."""
     if has_cs:
@@ -1286,6 +1313,12 @@ def create_codes_and_combos(
             "vCOMB": perm_terms(1.35, 1.75, 1.35) + [{"ANAL": "MV", "LCNAME": "MV_SV_385MT", "FACTOR": 1.15}],
         }
         env_items.append({"ANAL": "CB", "LCNAME": "ULS_SV", "FACTOR": 1.0})
+        next_id += 1
+    if has_jackup:
+        lcom_assign[str(next_id)] = {
+            "NAME": "ULS_JACKUP", "ACTIVE": "ACTIVE", "iTYPE": 0, "DESC": "Hydraulic Jack-Up Bearing Replacement (End Diaphragm)",
+            "vCOMB": perm_terms(1.35, 1.35, 1.35) + [{"ANAL": "ST", "LCNAME": "JACK_UP", "FACTOR": 1.50}],
+        }
         next_id += 1
     lcom_assign[str(next_id)] = {"NAME": "ENV_ULS", "ACTIVE": "ACTIVE", "iTYPE": 1, "DESC": "ULS Envelope", "vCOMB": env_items}
 
@@ -1637,6 +1670,119 @@ def extract_and_evaluate(
                 "Part2_Slab_ULS_70R": pk("2", "ULS_70R"),
                 "Part2_Slab_SLS_70R": pk("2", "SLS_70R"),
             }
+
+            # v6.36 Live MIDAS PSC Stage-by-Stage Top/Bottom Fibre Stresses + Tendon Losses + Diaphragm Forces
+            if spec.bridge_type in ("psci", "box", "extra", "cs"):
+                psc_live: dict[str, Any] = {"source": "MIDAS Civil NX Live FEM"}
+                top_cols = [hst.index(c) for c in ("Cb1(-y+z)", "Cb2(+y+z)") if c in hst]
+                bot_cols = [hst.index(c) for c in ("Cb3(+y-z)", "Cb4(-y-z)") if c in hst]
+                ax_col_st = hst.index("Axial") if "Axial" in hst else -1
+
+                def _pk_tb(rows_src: list[list[Any]], sp_idx: int, top_cs: list[int], bot_cs: list[int], ax_idx: int, pred) -> dict[str, float]:
+                    t_vals = [to_float(rw[ci]) / 1000.0 for rw in rows_src if pred(rw) for ci in top_cs if to_float(rw[ci]) is not None]
+                    b_vals = [to_float(rw[ci]) / 1000.0 for rw in rows_src if pred(rw) for ci in bot_cs if to_float(rw[ci]) is not None]
+                    a_vals = [to_float(rw[ax_idx]) / 1000.0 for rw in rows_src if ax_idx >= 0 and pred(rw) if to_float(rw[ax_idx]) is not None]
+                    if not t_vals and not b_vals:
+                        return {}
+                    # MIDAS sign: negative = compression, positive = tension. Convert to consultant sign (+comp, -tens) AND preserve raw!
+                    return {
+                        "top_min_MPa": round(min(t_vals), 2) if t_vals else 0.0,
+                        "top_max_MPa": round(max(t_vals), 2) if t_vals else 0.0,
+                        "bot_min_MPa": round(min(b_vals), 2) if b_vals else 0.0,
+                        "bot_max_MPa": round(max(b_vals), 2) if b_vals else 0.0,
+                        "axial_min_MPa": round(min(a_vals), 2) if a_vals else 0.0,
+                    }
+
+                stage_stresses: dict[str, dict[str, float]] = {}
+                if has_cs:
+                    r_psc_cs = query_table(mc, "COMPSECTBEAMSTRESS", main_eids, [], opt_cs=True)
+                    hsc_p, dsc_p = table_rows(r_psc_cs, "COMPSECTBEAMSTRESS")
+                    if dsc_p and "Stage" in hsc_p and "Load" in hsc_p and "Section Part" in hsc_p:
+                        st_pi, ld_pi, sp_pi = hsc_p.index("Stage"), hsc_p.index("Load"), hsc_p.index("Section Part")
+                        tc_cs = [hsc_p.index(c) for c in ("Cb1(-y+z)", "Cb2(+y+z)") if c in hsc_p]
+                        bc_cs = [hsc_p.index(c) for c in ("Cb3(+y-z)", "Cb4(-y-z)") if c in hsc_p]
+                        ax_cs = hsc_p.index("Axial") if "Axial" in hsc_p else -1
+                        for stg_nm in ("CS1", "CS2", "CS3", "CS4", "CS5"):
+                            res_sum = _pk_tb(
+                                dsc_p, sp_pi, tc_cs, bc_cs, ax_cs,
+                                lambda r, s=stg_nm: str(r[st_pi]) == s and str(r[ld_pi]) == "Summation" and str(r[sp_pi]) == "1",
+                            )
+                            if res_sum:
+                                stage_stresses[f"{stg_nm}_Summation"] = res_sum
+                            res_tdn = _pk_tb(
+                                dsc_p, sp_pi, tc_cs, bc_cs, ax_cs,
+                                lambda r, s=stg_nm: str(r[st_pi]) == s and str(r[ld_pi]) == "Tendon Primary" and str(r[sp_pi]) == "1",
+                            )
+                            if res_tdn:
+                                stage_stresses[f"{stg_nm}_TendonPrimary"] = res_tdn
+
+                for sls_nm in ("SLS_70R", "SLS_CLSA", "SLS_FREQ_70R", "SLS_QP", "ULS_SV"):
+                    res_sls = _pk_tb(
+                        dst, sp_i, top_cols, bot_cols, ax_col_st,
+                        lambda r, pfx=sls_nm: str(r[sp_i]) == "1" and str(r[lc_i]).startswith(pfx),
+                    )
+                    if res_sls:
+                        stage_stresses[sls_nm] = res_sls
+                psc_live["stage_stresses"] = stage_stresses
+
+                # Query live Civil NX `TNDN_LOSS_FORCE` for real prestress forces & losses!
+                r_tlf = mc.post_table({"TABLE_NAME": "TBL_TLF", "TABLE_TYPE": "TNDN_LOSS_FORCE"})
+                htlf, dtlf = table_rows(r_tlf, "TNDN_LOSS_FORCE")
+                if dtlf and "Stage" in htlf and "Force(AfterImmediateLoss):A" in htlf:
+                    stg_ti = htlf.index("Stage")
+                    fa_i = htlf.index("Force(AfterImmediateLoss):A")
+                    el_i = htlf.index("ElasticDeform.Loss:B") if "ElasticDeform.Loss:B" in htlf else -1
+                    cs_i = htlf.index("Creep/ShrinkageLoss") if "Creep/ShrinkageLoss" in htlf else -1
+                    rl_i = htlf.index("RelaxationLoss") if "RelaxationLoss" in htlf else -1
+                    ef_i = htlf.index("Force(AfterAllLoss)/Force") if "Force(AfterAllLoss)/Force" in htlf else -1
+                    fin_rows = [r for r in dtlf if str(r[stg_ti]) == final_stage] or dtlf
+                    fa_vals = [abs(to_float(r[fa_i]) or 0.0) for r in fin_rows if to_float(r[fa_i]) is not None]
+                    el_vals = [abs(to_float(r[el_i]) or 0.0) for r in fin_rows if el_i >= 0 and to_float(r[el_i]) is not None]
+                    cs_vals = [abs(to_float(r[cs_i]) or 0.0) for r in fin_rows if cs_i >= 0 and to_float(r[cs_i]) is not None]
+                    rl_vals = [abs(to_float(r[rl_i]) or 0.0) for r in fin_rows if rl_i >= 0 and to_float(r[rl_i]) is not None]
+                    ef_vals = [float(to_float(r[ef_i]) or 0.80) for r in fin_rows if ef_i >= 0 and to_float(r[ef_i]) is not None and 0.3 <= (to_float(r[ef_i]) or 0.0) <= 1.0]
+                    if fa_vals:
+                        avg_fa = sum(fa_vals) / len(fa_vals)
+                        avg_el = sum(el_vals) / max(1, len(el_vals)) if el_vals else 0.0
+                        avg_cs = sum(cs_vals) / max(1, len(cs_vals)) if cs_vals else 0.0
+                        avg_rl = sum(rl_vals) / max(1, len(rl_vals)) if rl_vals else 0.0
+                        eff_rat = sum(ef_vals) / len(ef_vals) if ef_vals else 0.80
+                        psc_live["tendon_loss_summary"] = {
+                            "rows_extracted": len(fin_rows),
+                            "final_stage": final_stage,
+                            "avg_force_after_immediate_kN": round(avg_fa, 1),
+                            "max_force_after_immediate_kN": round(max(fa_vals), 1),
+                            "avg_elastic_loss_kN": round(avg_el, 2),
+                            "avg_creep_shrink_loss_kN": round(avg_cs, 2),
+                            "avg_relaxation_loss_kN": round(avg_rl, 2),
+                            "avg_effective_ratio_after_all_losses": round(eff_rat, 4),
+                            "total_time_dependent_loss_pct": round((1.0 - eff_rat) * 100.0, 2),
+                        }
+
+                # Live End Cross-Girder (Service & Hydraulic Jack-Up) & Intermediate Cross-Girder Forces
+                end_cg_eids = list(model_meta.get("end_diaph_eids") or [])
+                int_cg_eids = list(model_meta.get("int_diaph_eids") or [])
+                if end_cg_eids or int_cg_eids:
+                    r_cg = query_table(mc, "BEAMFORCE", end_cg_eids + int_cg_eids, [])
+                    hcg, dcg = table_rows(r_cg, "BEAMFORCE")
+                    if dcg and "Elem" in hcg and "Load" in hcg and "Moment-y" in hcg and "Shear-z" in hcg:
+                        ei_cg, ld_cg, my_cg, vz_cg = hcg.index("Elem"), hcg.index("Load"), hcg.index("Moment-y"), hcg.index("Shear-z")
+                        end_set, int_set = set(end_cg_eids), set(int_cg_eids)
+                        end_serv_m = max((abs(to_float(r[my_cg]) or 0.0) for r in dcg if int(to_float(r[ei_cg]) or 0) in end_set and "JACK" not in str(r[ld_cg])), default=0.0)
+                        end_serv_v = max((abs(to_float(r[vz_cg]) or 0.0) for r in dcg if int(to_float(r[ei_cg]) or 0) in end_set and "JACK" not in str(r[ld_cg])), default=0.0)
+                        end_jack_m = max((abs(to_float(r[my_cg]) or 0.0) for r in dcg if int(to_float(r[ei_cg]) or 0) in end_set and "JACK" in str(r[ld_cg])), default=0.0)
+                        end_jack_v = max((abs(to_float(r[vz_cg]) or 0.0) for r in dcg if int(to_float(r[ei_cg]) or 0) in end_set and "JACK" in str(r[ld_cg])), default=0.0)
+                        int_uls_m = max((abs(to_float(r[my_cg]) or 0.0) for r in dcg if int(to_float(r[ei_cg]) or 0) in int_set and "ULS_" in str(r[ld_cg])), default=0.0)
+                        int_uls_v = max((abs(to_float(r[vz_cg]) or 0.0) for r in dcg if int(to_float(r[ei_cg]) or 0) in int_set and "ULS_" in str(r[ld_cg])), default=0.0)
+                        psc_live["diaphragm_forces"] = {
+                            "end_service_Mu_kNm": round(end_serv_m, 1),
+                            "end_service_Vu_kN": round(end_serv_v, 1),
+                            "end_jackup_Mu_kNm": round(end_jack_m, 1),
+                            "end_jackup_Vu_kN": round(end_jack_v, 1),
+                            "int_uls_Mu_kNm": round(int_uls_m, 1),
+                            "int_uls_Vu_kN": round(int_uls_v, 1),
+                        }
+                summary["psc_live_verification"] = psc_live
     else:
         r_bst = query_table(
             mc,
@@ -1795,18 +1941,50 @@ def extract_and_evaluate(
             summary["steel_verification"] = st_ver
             checks.extend(st_ver["checks"])
         else:
-            fcd_g = round(0.45 * spec.fckG, 2)
-            peak_c = abs(min(0.0, p1.get("min_comp_MPa", 0.0)))
-            dc_g = peak_c / fcd_g
+            psc_lv = summary.get("psc_live_verification") or {}
+            stg_st = psc_lv.get("stage_stresses") or {}
+            p1_sls = cs.get("Part1_Girder_SLS_70R") or {}
+            # IRC:112 Cl. 12.2.1 concrete compressive fibre limit (0.48*fck) governs SLS Rare; ULS strength is governed by MRd >= Mu
+            lim_g_comp = round(0.48 * spec.fckG, 2)
+            peak_c = abs(min(0.0, p1_sls.get("min_comp_MPa", p1.get("min_comp_MPa", 0.0))))
+            dc_g = peak_c / max(1.0, lim_g_comp)
             checks.append({
                 "id": "girder_stress",
-                "group": "ULS Strength",
+                "group": "PSC Fibre Compression (IRC:112 Cl. 12.2)",
                 "label": f"Part 1 PSC Girder Concrete Compression (M{int(spec.fckG)})",
                 "demand": f"{peak_c:.2f} MPa",
-                "limit": f"≤ {fcd_g:.2f} MPa",
+                "limit": f"≤ {lim_g_comp:.2f} MPa",
                 "dc": round(dc_g, 3),
                 "status": "PASS" if dc_g <= 1.0 else "FAIL",
             })
+            cs_tr = stg_st.get("CS3_Summation") or stg_st.get("CS1_Summation") or {}
+            if cs_tr:
+                fci_lim = round(0.48 * (0.92 * spec.fckG if "CS3_Summation" in stg_st else 0.85 * spec.fckG), 2)
+                pk_tr_c = max(abs(min(0.0, cs_tr.get("top_min_MPa", 0.0))), abs(min(0.0, cs_tr.get("bot_min_MPa", 0.0))))
+                dc_tr = round(pk_tr_c / max(1.0, fci_lim), 3)
+                checks.append({
+                    "id": "psc_transfer_stress",
+                    "group": "PSC Prestress Transfer (IRC:112 Cl. 12.2)",
+                    "label": f"Prestress Transfer Fibre Compression (CS1/CS2, M{int(spec.fckG)})",
+                    "demand": f"{pk_tr_c:.2f} MPa",
+                    "limit": f"≤ {fci_lim:.2f} MPa (0.48·fci)",
+                    "dc": dc_tr,
+                    "status": "PASS" if dc_tr <= 1.0 else "FAIL",
+                })
+            sls_rare_st = stg_st.get("SLS_70R") or stg_st.get("SLS_CLSA") or {}
+            if sls_rare_st:
+                lim_sls_c = round(0.48 * spec.fckG, 2)
+                pk_sls_c = max(abs(min(0.0, sls_rare_st.get("top_min_MPa", 0.0))), abs(min(0.0, sls_rare_st.get("bot_min_MPa", 0.0))))
+                dc_sls_c = round(pk_sls_c / max(1.0, lim_sls_c), 3)
+                checks.append({
+                    "id": "psc_sls_rare_comp",
+                    "group": "PSC Serviceability (IRC:112 Cl. 12.2.1)",
+                    "label": "SLS Rare Combination Concrete Compression (0.48·fck)",
+                    "demand": f"{pk_sls_c:.2f} MPa",
+                    "limit": f"≤ {lim_sls_c:.2f} MPa",
+                    "dc": dc_sls_c,
+                    "status": "PASS" if dc_sls_c <= 1.0 else "FAIL",
+                })
         fcd_d = round(0.45 * spec.fckD, 2)
         peak_slab_c = abs(min(0.0, p2.get("min_comp_MPa", 0.0)))
         dc_d = peak_slab_c / fcd_d
@@ -1989,6 +2167,8 @@ def extract_and_evaluate(
             "mode1_period_s": summary.get("mode1_period_s"),
         },
         "bearings_by_support": summary.get("bearings_by_support") or {},
+        "bearing_schedule_full": summary.get("bearing_schedule_full") or {},
+        "psc_live_verification": summary.get("psc_live_verification") or {},
         "substructure": summary.get("substructure_envelopes") or {},
         "abut_site_meta": summary.get("abut_site_meta") or {},
         "sls_crack_width": summary.get("sls_crack_width"),

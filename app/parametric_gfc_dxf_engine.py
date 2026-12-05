@@ -36,6 +36,14 @@ from .parametric_gfc_sheets_ext import (
     build_parametric_sh08_misc_master_bbs,
     build_parametric_sh09_specialist_super,
 )
+from .parametric_gfc_sheets_shop import (
+    build_parametric_sh10_shuttering_dims,
+    build_parametric_sh11_endblock_bursting,
+    build_parametric_sh12_cross_girders_jacking,
+    build_parametric_sh13_bearing_articulation,
+    build_parametric_sh14_abutment_shuttering,
+    build_parametric_sh15_returnwall_stoppers_laps,
+)
 
 SHEET_CATALOG: list[dict[str, str]] = [
     {"id": "SH01", "code": "GAD-101", "short": "SH01 · GAD-1 (Elevation & Plan)", "title": "GENERAL ARRANGEMENT DRAWING (SHEET 1 OF 2) - ELEVATION & PLAN"},
@@ -47,6 +55,12 @@ SHEET_CATALOG: list[dict[str, str]] = [
     {"id": "SH07", "code": "RC-205", "short": "SH07 · Deck Split Plan & Cross-Girder", "title": "DECK SLAB (HALF TOP/BOT PLAN) & END CROSS-GIRDER (100T JACKING) R/F + BBS"},
     {"id": "SH08", "code": "RC-206", "short": "SH08 · Misc Details & Master BBS", "title": "CRASH BARRIER, APPROACH SLAB, PEDESTAL MESH, EXP. JOINT & MASTER BBS"},
     {"id": "SH09", "code": "ST-207", "short": "SH09 · PT Cables / Steel / Truss / Ld", "title": "SPECIALIST SUPERSTRUCTURE SHEET (PT CABLES / STEEL SPLICE / TRUSS / CURTAILMENT)"},
+    {"id": "SH10", "code": "SD-208", "short": "SH10 · Superstructure Shuttering & Camber", "title": "SUPERSTRUCTURE SHUTTERING, 3-ZONE CONCRETE GEOMETRY & PRE-CAMBER"},
+    {"id": "SH11", "code": "PT-209", "short": "SH11 · 1:15 End-Block & M1/m1 Meshes", "title": "1:15 END-BLOCK ANCHORAGE, T20 SPIRALS, M1/m1 BURSTING MESHES & SEC A-D + BBS"},
+    {"id": "SH12", "code": "XG-210", "short": "SH12 · End & Int. Cross-Girder Jack-Up", "title": "END CROSS-GIRDER (HYDRAULIC JACK-UP DEEP-BEAM) & INT. CROSS-GIRDER R/F + BBS"},
+    {"id": "SH13", "code": "BRG-211", "short": "SH13 · Bearings (FX/TG/LG/FR) & LC1-LC5", "title": "BEARING ARTICULATION PLAN (FX/TG/LG/FR), LC-1..LC-5 SCHEDULE & PEDESTALS"},
+    {"id": "SH14", "code": "AB-212", "short": "SH14 · Abutment Shuttering & Stoppers", "title": "ABUTMENT SHUTTERING GEOMETRY, TAPERED FOOTING, PEDESTAL RLs & STOPPERS"},
+    {"id": "SH15", "code": "RW-213", "short": "SH15 · 2D Return Wall & M30-M55 Laps", "title": "2D PLATE RETURN WALL R/F, SEC E-E/G-G, SEISMIC STOPPERS & IRC:112 LAP TABLE + BBS"},
 ]
 
 
@@ -71,6 +85,17 @@ def _draw_foundation_elev(vp: ViewPort2D, cx_u: float, cap_top_v: float, cap_w: 
         vp.line((cx_u + 0.5 * well_d, well_bot), (cx_u + 0.5 * well_d - st_t, well_bot + 700.0), layer="FOUNDATION")
         vp.line((cx_u, well_bot - 300.0), (cx_u, cap_top_v + 300.0), layer="CENTERLINE")
         return well_bot - 300.0
+
+    if kind == "open" and cap_w >= 4500.0:
+        edge_h = max(650.0, 0.52 * cap_h)
+        neck_hw = max(600.0, 0.16 * cap_w)
+        vp.poly([
+            (cx_u - 0.5 * cap_w, cap_bot_v), (cx_u + 0.5 * cap_w, cap_bot_v),
+            (cx_u + 0.5 * cap_w, cap_bot_v + edge_h), (cx_u + neck_hw, cap_top_v),
+            (cx_u - neck_hw, cap_top_v), (cx_u - 0.5 * cap_w, cap_bot_v + edge_h),
+        ], layer="FOUNDATION", closed=True)
+        vp.pcc_stipple_rect(cx_u - 0.5 * cap_w - 150.0, cap_bot_v - 150.0, cx_u + 0.5 * cap_w + 150.0, cap_bot_v)
+        return cap_bot_v - 200.0
 
     vp.rect(cx_u - 0.5 * cap_w, cap_bot_v, cx_u + 0.5 * cap_w, cap_top_v, layer="FOUNDATION")
     vp.pcc_stipple_rect(cx_u - 0.5 * cap_w - 150.0, cap_bot_v - 150.0, cx_u + 0.5 * cap_w + 150.0, cap_bot_v)
@@ -159,7 +184,7 @@ def build_parametric_sh01_gad1(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
         plan_h_mm / 66.0,
     )
     S = choose_clean_scale(s_raw, min_scale=50.0, max_scale=2000.0)
-    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-GAD-101", sheet_no="01 OF 09", cad_settings=ctx.cad_settings)
+    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-GAD-101", sheet_no="01 OF 15", cad_settings=ctx.cad_settings)
     sh.draw_formal_border_and_bottom_strip(
         ctx.title_meta,
         "GENERAL ARRANGEMENT DRAWING (SHEET 1 OF 2) - ELEVATION, SKEW PLAN & SCHEDULES",
@@ -708,7 +733,7 @@ def build_parametric_sh01_gad1(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
 # =============================================================================
 def build_parametric_sh02_gad2(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
     S = 100.0
-    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-GAD-102", sheet_no="02 OF 09", cad_settings=ctx.cad_settings)
+    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-GAD-102", sheet_no="02 OF 15", cad_settings=ctx.cad_settings)
     sh.draw_formal_border_and_bottom_strip(
         ctx.title_meta,
         "GENERAL ARRANGEMENT DRAWING (SHEET 2 OF 2) - DECK CROSS-SECTIONS, PIER & BEARINGS",
@@ -828,72 +853,108 @@ def build_parametric_sh02_gad2(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
     vp1.dim_v(-hw, 0.0, -hw, ctx.barrier_h_mm, -hw - sh.p(4.6) / vp1.zoom, height_paper=1.18)
     vp1.title_below_paper(184.0, "SECTION B-B - TYPICAL SUPERSTRUCTURE CROSS-SECTION", x_paper_override=104.0)
 
-    # ---- VIEW 2 (Bottom-Left [14..194] x [34..174] mm): TRANSVERSE ELEVATION AT PIER / SUPPORT ----
+    # ---- VIEW 2 (Bottom-Left [14..194] x [34..174] mm): TRANSVERSE ELEVATION AT PIER OR ABUTMENT (ZERO PHANTOM PIER ON 1-SPAN!) ----
     brg_stack2 = float(ctx.ped_thk_mm + ctx.brg_thk_mm)
-    tot_pier_v = ctx.super_depth_mm + brg_stack2 + ctx.pier_cap_h_mm + ctx.pier_shaft_h_mm + ctx.pier_cap_fnd_h_mm + (3200.0 if ctx.pier_found_kind in ("pile", "well") else 800.0)
-    tot_pier_w = max(ctx.deck_w_mm, ctx.pier_cap_fnd_l_mm) + 2400.0
-    s_v2 = choose_clean_scale(max(tot_pier_w / 150.0, tot_pier_v / 102.0), min_scale=50.0, max_scale=250.0)
-    vp2 = ViewPort2D(sh, cx_paper=104.0, oy_paper=164.0, view_scale=s_v2)
+    has_pier_v2 = (ctx.n_spans >= 2 and ctx.family != "box_culvert")
+    if has_pier_v2:
+        tot_pier_v = ctx.super_depth_mm + brg_stack2 + ctx.pier_cap_h_mm + ctx.pier_shaft_h_mm + ctx.pier_cap_fnd_h_mm + (3200.0 if ctx.pier_found_kind in ("pile", "well") else 800.0)
+        tot_pier_w = max(ctx.deck_w_mm, ctx.pier_cap_fnd_l_mm) + 2400.0
+        s_v2 = choose_clean_scale(max(tot_pier_w / 150.0, tot_pier_v / 102.0), min_scale=50.0, max_scale=250.0)
+        vp2 = ViewPort2D(sh, cx_paper=104.0, oy_paper=164.0, view_scale=s_v2)
 
-    vp2.rect(-hw, -ctx.super_depth_mm, hw, 0.0, layer="CONC_OUTLINE")
-    vp2.rect(-hw, 0.0, -hw + ctx.barrier_w_mm, ctx.barrier_h_mm, layer="CRASH_BARRIER")
-    vp2.rect(hw - ctx.barrier_w_mm, 0.0, hw, ctx.barrier_h_mm, layer="CRASH_BARRIER")
+        vp2.rect(-hw, -ctx.super_depth_mm, hw, 0.0, layer="CONC_OUTLINE")
+        vp2.rect(-hw, 0.0, -hw + ctx.barrier_w_mm, ctx.barrier_h_mm, layer="CRASH_BARRIER")
+        vp2.rect(hw - ctx.barrier_w_mm, 0.0, hw, ctx.barrier_h_mm, layer="CRASH_BARRIER")
 
-    v_ct = -ctx.super_depth_mm - brg_stack2
-    v_cb = v_ct - ctx.pier_cap_h_mm
-    v_ft = v_cb - ctx.pier_shaft_h_mm
-    hcl = 0.5 * ctx.pier_cap_l_trans_mm
+        v_ct = -ctx.super_depth_mm - brg_stack2
+        v_cb = v_ct - ctx.pier_cap_h_mm
+        v_ft = v_cb - ctx.pier_shaft_h_mm
+        hcl = 0.5 * ctx.pier_cap_l_trans_mm
 
-    # Bearings, Pedestals & Seismic Stoppers (1:1 Exact 3D `bearing_y_mm` & `ped/brg` sizes!)
-    brg_ys = ctx.bearing_y_mm if len(ctx.bearing_y_mm) >= 1 else (ctx.girder_y_mm if len(ctx.girder_y_mm) > 1 else [-0.32 * ctx.deck_w_mm, +0.32 * ctx.deck_w_mm])
-    ped_hw = 0.5 * ctx.ped_size_mm
-    brg_hw = 0.5 * ctx.brg_size_mm
-    for yb in brg_ys:
-        vp2.rect(yb - ped_hw, v_ct, yb + ped_hw, v_ct + ctx.ped_thk_mm, layer="PEDESTAL")
-        vp2.hatch_rect(yb - brg_hw, v_ct + ctx.ped_thk_mm, yb + brg_hw, -ctx.super_depth_mm, pattern="SOLID", layer="BEARING")
-    for sgn in (-1.0, +1.0):
-        vp2.rect(sgn * (hcl - 450.0), v_ct, sgn * hcl, v_ct + 650.0, layer="BEARING")
+        brg_ys = ctx.bearing_y_mm if len(ctx.bearing_y_mm) >= 1 else (ctx.girder_y_mm if len(ctx.girder_y_mm) > 1 else [-0.32 * ctx.deck_w_mm, +0.32 * ctx.deck_w_mm])
+        ped_hw = 0.5 * ctx.ped_size_mm
+        brg_hw = 0.5 * ctx.brg_size_mm
+        for yb in brg_ys:
+            vp2.rect(yb - ped_hw, v_ct, yb + ped_hw, v_ct + ctx.ped_thk_mm, layer="PEDESTAL")
+            vp2.hatch_rect(yb - brg_hw, v_ct + ctx.ped_thk_mm, yb + brg_hw, -ctx.super_depth_mm, pattern="SOLID", layer="BEARING")
+        for sgn in (-1.0, +1.0):
+            vp2.rect(sgn * (hcl - 450.0), v_ct, sgn * hcl, v_ct + 650.0, layer="BEARING")
 
-    # Pier Cap + Shaft (Wall Pier parallel to channel flow Y per K-43 / Exact 3D `pier_col_y_mm` Multi-Col / Single / Pylon!)
-    vp2.poly([
-        (-hcl + 650.0, v_cb), (-hcl, v_cb + 420.0), (-hcl, v_ct),
-        (hcl, v_ct), (hcl, v_cb + 420.0), (hcl - 650.0, v_cb),
-    ], layer="SUBSTRUCTURE", closed=True)
+        vp2.poly([
+            (-hcl + 650.0, v_cb), (-hcl, v_cb + 420.0), (-hcl, v_ct),
+            (hcl, v_ct), (hcl, v_cb + 420.0), (hcl - 650.0, v_cb),
+        ], layer="SUBSTRUCTURE", closed=True)
 
-    if ctx.pier_type == "wall":
-        hw_wall = 0.5 * ctx.pier_wall_w_mm
-        vp2.rect(-hw_wall, v_ft, hw_wall, v_cb, layer="SUBSTRUCTURE")
-        vp2.text(0.0, 0.5 * (v_ft + v_cb), f"WALL PIER ({int(ctx.pier_wall_w_mm)}x{int(ctx.pier_wall_t_mm)})", height_paper=1.22, align="MIDDLE")
-    elif ctx.pier_type in ("multi", "pylon") and (len(ctx.pier_col_y_mm) >= 2 or ctx.pier_n_cols >= 2):
-        col_ys2 = list(ctx.pier_col_y_mm) if len(ctx.pier_col_y_mm) >= 2 else [
-            -0.5 * (ctx.pier_n_cols - 1) * ((ctx.pier_cap_l_trans_mm - 2.4 * ctx.pier_col_dia_mm) / max(1, ctx.pier_n_cols - 1)) + k * ((ctx.pier_cap_l_trans_mm - 2.4 * ctx.pier_col_dia_mm) / max(1, ctx.pier_n_cols - 1))
-            for k in range(ctx.pier_n_cols)
-        ]
-        rc = 0.5 * (float(ctx.longspan_spec_mm.get("pylon_bt_mm") or ctx.pier_col_dia_mm) if ctx.pier_type == "pylon" else ctx.pier_col_dia_mm)
-        for yc in col_ys2:
-            vp2.rect(yc - rc, v_ft, yc + rc, v_cb, layer="SUBSTRUCTURE")
-            vp2.line((yc, v_ft - 300.0), (yc, v_ct + 200.0), layer="CENTERLINE")
+        if ctx.pier_type == "wall":
+            hw_wall = 0.5 * ctx.pier_wall_w_mm
+            vp2.rect(-hw_wall, v_ft, hw_wall, v_cb, layer="SUBSTRUCTURE")
+            vp2.text(0.0, 0.5 * (v_ft + v_cb), f"WALL PIER ({int(ctx.pier_wall_w_mm)}x{int(ctx.pier_wall_t_mm)})", height_paper=1.22, align="MIDDLE")
+        elif ctx.pier_type in ("multi", "pylon") and (len(ctx.pier_col_y_mm) >= 2 or ctx.pier_n_cols >= 2):
+            col_ys2 = list(ctx.pier_col_y_mm) if len(ctx.pier_col_y_mm) >= 2 else [
+                -0.5 * (ctx.pier_n_cols - 1) * ((ctx.pier_cap_l_trans_mm - 2.4 * ctx.pier_col_dia_mm) / max(1, ctx.pier_n_cols - 1)) + k * ((ctx.pier_cap_l_trans_mm - 2.4 * ctx.pier_col_dia_mm) / max(1, ctx.pier_n_cols - 1))
+                for k in range(ctx.pier_n_cols)
+            ]
+            rc = 0.5 * (float(ctx.longspan_spec_mm.get("pylon_bt_mm") or ctx.pier_col_dia_mm) if ctx.pier_type == "pylon" else ctx.pier_col_dia_mm)
+            for yc in col_ys2:
+                vp2.rect(yc - rc, v_ft, yc + rc, v_cb, layer="SUBSTRUCTURE")
+                vp2.line((yc, v_ft - 300.0), (yc, v_ct + 200.0), layer="CENTERLINE")
+        else:
+            rc = 0.5 * ctx.pier_col_dia_mm
+            vp2.rect(-rc, v_ft, rc, v_cb, layer="SUBSTRUCTURE")
+            vp2.line((0.0, v_ft - 300.0), (0.0, v_ct + 200.0), layer="CENTERLINE")
+
+        f_bot2 = _draw_foundation_elev(
+            vp2, 0.0, v_ft, ctx.pier_cap_fnd_l_mm, ctx.pier_cap_fnd_h_mm,
+            ctx.pier_pile_dia_mm, ctx.pier_pile_n_trans, 2400.0, ctx.pier_found_kind, ctx.well_outer_d_mm,
+        )
+        vp2.dim_h(-hcl, v_ct, hcl, v_ct, v_cb - sh.p(3.5) / vp2.zoom, height_paper=1.32)
+        vp2.dim_h(-0.5 * ctx.pier_cap_fnd_l_mm, v_ft - ctx.pier_cap_fnd_h_mm, 0.5 * ctx.pier_cap_fnd_l_mm, v_ft - ctx.pier_cap_fnd_h_mm,
+                  f_bot2 - sh.p(3.5) / vp2.zoom, height_paper=1.32)
+        vp2.dim_v(-hcl, v_ft, -hcl, v_cb, -0.5 * ctx.pier_cap_fnd_l_mm - sh.p(5.0) / vp2.zoom, height_paper=1.32)
+        u_rdim2 = max(hcl, 0.5 * ctx.pier_cap_fnd_l_mm) + sh.p(4.6) / vp2.zoom
+        vp2.dim_v(hcl, v_cb, hcl, v_ct, u_rdim2, height_paper=1.22)
+        vp2.dim_v(0.5 * ctx.pier_cap_fnd_l_mm, v_ft - ctx.pier_cap_fnd_h_mm, 0.5 * ctx.pier_cap_fnd_l_mm, v_ft, u_rdim2, height_paper=1.22)
+        if ctx.pier_type != "wall":
+            col_tag = f"{ctx.pier_n_cols}xDIA {int(ctx.pier_col_dia_mm)} PIER" if ctx.pier_n_cols >= 2 else f"DIA {int(ctx.pier_col_dia_mm)} PIER"
+            vp2.text(0.0, 0.5 * (v_ft + v_cb), col_tag, height_paper=1.18, layer="DIM_LINE", align="MIDDLE")
+        vp2.title_below_paper(36.5, "SECTION C-C - TRANSVERSE SUBSTRUCTURE & FOUNDATION VIEW", x_paper_override=104.0)
     else:
-        rc = 0.5 * ctx.pier_col_dia_mm
-        vp2.rect(-rc, v_ft, rc, v_cb, layer="SUBSTRUCTURE")
-        vp2.line((0.0, v_ft - 300.0), (0.0, v_ct + 200.0), layer="CENTERLINE")
+        # 1-Span / Box Bridge: True Transverse Abutment Front Elevation with Pedestals, Transverse Seismic Stoppers & Abutment Foundation!
+        tot_ab_v = ctx.super_depth_mm + brg_stack2 + ctx.abut_cap_h_mm + ctx.abut_stem_h_mm + ctx.abut_cap_fnd_h_mm + (2800.0 if ctx.abut_found_kind in ("pile", "well") else 800.0)
+        tot_ab_w = max(ctx.deck_w_mm, ctx.abut_cap_fnd_l_mm) + 2400.0
+        s_v2 = choose_clean_scale(max(tot_ab_w / 150.0, tot_ab_v / 102.0), min_scale=50.0, max_scale=250.0)
+        vp2 = ViewPort2D(sh, cx_paper=104.0, oy_paper=164.0, view_scale=s_v2)
 
-    f_bot2 = _draw_foundation_elev(
-        vp2, 0.0, v_ft, ctx.pier_cap_fnd_l_mm, ctx.pier_cap_fnd_h_mm,
-        ctx.pier_pile_dia_mm, ctx.pier_pile_n_trans, 2400.0, ctx.pier_found_kind, ctx.well_outer_d_mm,
-    )
-    vp2.dim_h(-hcl, v_ct, hcl, v_ct, v_cb - sh.p(3.5) / vp2.zoom, height_paper=1.32)
-    vp2.dim_h(-0.5 * ctx.pier_cap_fnd_l_mm, v_ft - ctx.pier_cap_fnd_h_mm, 0.5 * ctx.pier_cap_fnd_l_mm, v_ft - ctx.pier_cap_fnd_h_mm,
-              f_bot2 - sh.p(3.5) / vp2.zoom, height_paper=1.32)
-    vp2.dim_v(-hcl, v_ft, -hcl, v_cb, -0.5 * ctx.pier_cap_fnd_l_mm - sh.p(5.0) / vp2.zoom, height_paper=1.32)
-    # Right-side Pier Cap Depth + Pile Cap Thickness Dimensions + Pier Column Size Callout
-    u_rdim2 = max(hcl, 0.5 * ctx.pier_cap_fnd_l_mm) + sh.p(4.6) / vp2.zoom
-    vp2.dim_v(hcl, v_cb, hcl, v_ct, u_rdim2, height_paper=1.22)
-    vp2.dim_v(0.5 * ctx.pier_cap_fnd_l_mm, v_ft - ctx.pier_cap_fnd_h_mm, 0.5 * ctx.pier_cap_fnd_l_mm, v_ft, u_rdim2, height_paper=1.22)
-    if ctx.pier_type != "wall":
-        col_tag = f"{ctx.pier_n_cols}xDIA {int(ctx.pier_col_dia_mm)} PIER" if ctx.pier_n_cols >= 2 else f"DIA {int(ctx.pier_col_dia_mm)} PIER"
-        vp2.text(0.0, 0.5 * (v_ft + v_cb), col_tag, height_paper=1.18, layer="DIM_LINE", align="MIDDLE")
-    vp2.title_below_paper(36.5, "SECTION C-C - TRANSVERSE SUBSTRUCTURE & FOUNDATION VIEW", x_paper_override=104.0)
+        vp2.rect(-hw, -ctx.super_depth_mm, hw, 0.0, layer="CONC_OUTLINE")
+        vp2.rect(-hw, 0.0, -hw + ctx.barrier_w_mm, ctx.barrier_h_mm, layer="CRASH_BARRIER")
+        vp2.rect(hw - ctx.barrier_w_mm, 0.0, hw, ctx.barrier_h_mm, layer="CRASH_BARRIER")
+
+        v_ct = -ctx.super_depth_mm - brg_stack2
+        v_cb = v_ct - ctx.abut_cap_h_mm
+        v_ft = v_cb - ctx.abut_stem_h_mm
+        hal = 0.5 * ctx.abut_cap_fnd_l_mm
+
+        brg_ys = ctx.bearing_y_mm if len(ctx.bearing_y_mm) >= 1 else (ctx.girder_y_mm if len(ctx.girder_y_mm) > 1 else [-0.32 * ctx.deck_w_mm, +0.32 * ctx.deck_w_mm])
+        ped_hw = 0.5 * ctx.ped_size_mm
+        brg_hw = 0.5 * ctx.brg_size_mm
+        for yb in brg_ys:
+            vp2.rect(yb - ped_hw, v_ct, yb + ped_hw, v_ct + ctx.ped_thk_mm, layer="PEDESTAL")
+            vp2.hatch_rect(yb - brg_hw, v_ct + ctx.ped_thk_mm, yb + brg_hw, -ctx.super_depth_mm, pattern="SOLID", layer="BEARING")
+        # Outer 800x900x700 Transverse Seismic Stoppers on Abutment Cap
+        for sgn in (-1.0, +1.0):
+            vp2.rect(sgn * (hal - 800.0), v_ct, sgn * hal, v_ct + 700.0, layer="BEARING")
+
+        vp2.rect(-hal, v_cb, hal, v_ct, layer="SUBSTRUCTURE")
+        vp2.rect(-hal, v_ft, hal, v_cb, layer="SUBSTRUCTURE")
+        vp2.line((0.0, v_ft - ctx.abut_cap_fnd_h_mm - 300.0), (0.0, ctx.barrier_h_mm + 200.0), layer="CENTERLINE")
+        f_bot2 = _draw_foundation_elev(
+            vp2, 0.0, v_ft, ctx.abut_cap_fnd_l_mm, ctx.abut_cap_fnd_h_mm,
+            ctx.abut_pile_dia_mm, ctx.abut_pile_n_trans, 2400.0, ctx.abut_found_kind, ctx.well_outer_d_mm,
+        )
+        vp2.dim_h(-hal, v_ft - ctx.abut_cap_fnd_h_mm, hal, v_ft - ctx.abut_cap_fnd_h_mm, f_bot2 - sh.p(3.5) / vp2.zoom, height_paper=1.30)
+        vp2.dim_v(-hal, v_ft, -hal, v_ct, -hal - sh.p(5.0) / vp2.zoom, height_paper=1.28)
+        vp2.text(0.0, 0.5 * (v_ft + v_cb), f"FULL-WIDTH ABUTMENT WALL ({int(ctx.abut_cap_fnd_l_mm)}x{int(ctx.abut_stem_t_mm)})", height_paper=1.12, layer="DIM_LINE", align="MIDDLE")
+        vp2.title_below_paper(36.5, f"SECTION C-C - TRANSVERSE ABUTMENT, STOPPERS & {ctx.abut_found_kind.upper()} FOUNDATION", x_paper_override=104.0)
 
     # ---- VIEW 3 (Top-Middle [202..291] x [182..285] mm): ENLARGED MEMBER / SPLICE DETAIL ----
     vp3 = ViewPort2D(sh, cx_paper=247.0, oy_paper=252.0, view_scale=40.0)
@@ -1030,7 +1091,7 @@ def build_parametric_sh02_gad2(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
 # =============================================================================
 def build_parametric_sh03_superstructure(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
     S = 75.0
-    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-201", sheet_no="03 OF 09", cad_settings=ctx.cad_settings)
+    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-201", sheet_no="03 OF 15", cad_settings=ctx.cad_settings)
     sh.draw_formal_border_and_bottom_strip(
         ctx.title_meta,
         f"SUPERSTRUCTURE & DECK SLAB DETAILING ({ctx.bridge_type.upper()}) + SCHEDULE OF REINFORCEMENT",
@@ -1816,7 +1877,7 @@ def build_parametric_sh03_superstructure(ctx: UnifiedBridgeGFCContext) -> Formal
 # =============================================================================
 def build_parametric_sh04_pier_or_deck(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
     S = 75.0
-    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-202", sheet_no="04 OF 09", cad_settings=ctx.cad_settings)
+    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-202", sheet_no="04 OF 15", cad_settings=ctx.cad_settings)
     pc_cfg = ctx.rebar_cfgs["pier_cap"]
     ps_cfg = ctx.rebar_cfgs["pier_stem"]
 
@@ -2065,7 +2126,7 @@ def build_parametric_sh04_pier_or_deck(ctx: UnifiedBridgeGFCContext) -> FormalCa
 # =============================================================================
 def build_parametric_sh05_abutment_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
     S = 75.0
-    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-203", sheet_no="05 OF 09", cad_settings=ctx.cad_settings)
+    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-203", sheet_no="05 OF 15", cad_settings=ctx.cad_settings)
     sh.draw_formal_border_and_bottom_strip(
         ctx.title_meta,
         "ABUTMENT, CORBEL-SAFE DIRT-WALL, RETURN-WALL & FOUNDATION R/F + MASTER BBS",
@@ -2101,7 +2162,14 @@ def build_parametric_sh05_abutment_foundation(ctx: UnifiedBridgeGFCContext) -> F
     vp1.poly([(-hs, v_cb), (dw_out5, v_cb + 0.48 * ctx.abut_cap_h_mm), (dw_out5, v_ct), (front_5, v_ct),
               (front_5, v_cb + 0.48 * ctx.abut_cap_h_mm), (hs, v_cb)], layer="SUBSTRUCTURE", closed=True)
     vp1.rect(-hs, v_ft, hs, v_cb, layer="SUBSTRUCTURE")
-    vp1.rect(-hf, v_fb, hf, v_ft, layer="FOUNDATION")
+    if ctx.abut_found_kind == "open" and ctx.abut_cap_fnd_w_mm >= 4500.0:
+        edge_5 = min(ctx.abut_cap_fnd_h_mm, max(650.0, getattr(ctx, "abut_foot_edge_h_mm", 0.5 * ctx.abut_cap_fnd_h_mm)))
+        vp1.poly([
+            (-hf, v_fb), (hf, v_fb), (hf, v_fb + edge_5),
+            (hs, v_ft), (-hs, v_ft), (-hf, v_fb + edge_5),
+        ], layer="FOUNDATION", closed=True)
+    else:
+        vp1.rect(-hf, v_fb, hf, v_ft, layer="FOUNDATION")
     vp1.pcc_stipple_rect(-hf - 150.0, v_fb - 150.0, hf + 150.0, v_fb)
     vp1.line((0.0, v_fb - pile_vis_h - 300.0), (0.0, 350.0), layer="CENTERLINE")
 
@@ -2304,6 +2372,12 @@ SHEET_BUILDERS = {
     "SH07": build_parametric_sh07_deck_cross_girder,
     "SH08": build_parametric_sh08_misc_master_bbs,
     "SH09": build_parametric_sh09_specialist_super,
+    "SH10": build_parametric_sh10_shuttering_dims,
+    "SH11": build_parametric_sh11_endblock_bursting,
+    "SH12": build_parametric_sh12_cross_girders_jacking,
+    "SH13": build_parametric_sh13_bearing_articulation,
+    "SH14": build_parametric_sh14_abutment_shuttering,
+    "SH15": build_parametric_sh15_returnwall_stoppers_laps,
 }
 
 
@@ -2408,7 +2482,7 @@ def generate_complete_5sheet_gfc_pack(
             "audit": audit,
         })
 
-    # Write Master IS:2502 BBS CSV + Context JSON (All Reinforcement Sheets SH03..SH08)
+    # Write Master IS:2502 BBS CSV + Context JSON (All Reinforcement Sheets SH03..SH15)
     all_bbs = (
         [("SH03", r) for r in ctx.bbs_sh03]
         + [("SH04", r) for r in ctx.bbs_sh04]
@@ -2416,6 +2490,9 @@ def generate_complete_5sheet_gfc_pack(
         + [("SH06", r) for r in ctx.bbs_sh06]
         + [("SH07", r) for r in ctx.bbs_sh07]
         + [("SH08", r) for r in ctx.bbs_sh08]
+        + [("SH11", r) for r in ctx.bbs_sh11]
+        + [("SH12", r) for r in ctx.bbs_sh12]
+        + [("SH15", r) for r in ctx.bbs_sh13]
     )
     csv_path = base_dir / f"MASTER_IS2502_BBS_{safe_btype}_{len_tag}.csv"
     with csv_path.open("w", newline="", encoding="utf-8") as cf:

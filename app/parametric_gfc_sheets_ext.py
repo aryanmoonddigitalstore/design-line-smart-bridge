@@ -81,7 +81,7 @@ def _draw_table_ext(
 # =============================================================================
 def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
     S = 50.0
-    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-204", sheet_no="06 OF 09", cad_settings=ctx.cad_settings)
+    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-204", sheet_no="06 OF 15", cad_settings=ctx.cad_settings)
     fk = ctx.pier_found_kind if (ctx.n_spans >= 2 and ctx.family != "box_culvert") else ctx.abut_found_kind
     sh.draw_formal_border_and_bottom_strip(
         ctx.title_meta,
@@ -147,39 +147,58 @@ def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadS
         vp1.dim_v(-hl, -hw, -hl, hw, -hl - 550.0, height_paper=1.28)
         vp1.title_below_paper(176.0, f"{fk.upper()} FOUNDATION SETTING-OUT PLAN ({int(cap_l)}x{int(cap_w)})", x_paper_override=96.0)
 
-    # ---- VIEW 2 (Top-Mid [182..288]): PILE / PEDESTAL CROSS-SECTION ----
-    s_v2 = choose_clean_scale(max((pdia + 800.0) / 56.0, 15.0), min_scale=15.0, max_scale=40.0)
-    vp2 = ViewPort2D(sh, cx_paper=236.0, oy_paper=232.0, view_scale=s_v2)
-    r_p = 0.5 * pdia
-    vp2.circle((0.0, 0.0), r_p, layer="PILE_OUTLINE")
-    le_fn6 = ctx.live_rebar_eval.get("foundation")
-    live_p6_ok = False
-    n_pbar = max(12, min(24, fn_cfg.main_count))
-    if le_fn6 and le_fn6.get("studio_comp") == "pile_cap":
-        p_f6 = le_fn6.get("params_mm") or {}
-        p_ctrs6 = p_f6.get("pileCentersMm") or [[0.0, 0.0]]
-        pc0_6 = p_ctrs6[0] if p_ctrs6 else [0.0, 0.0]
-        px6, py6 = float(pc0_6[0]), float(pc0_6[1])
-        pl_len6 = float(p_f6.get("pileLen") or 12000.0)
-        sl_p6 = slice_live_rebar_section_into_vp(
-            vp2, le_fn6, cut_axis="z", cut_val=-0.22 * pl_len6, u_axis="x", v_axis="y",
-            map_uv_fn=lambda ru, rv: (ru - px6, rv - py6),
-            filter_pt_fn=lambda pt: ((pt[0] - px6) ** 2 + (pt[1] - py6) ** 2) <= (r_p + 120.0) ** 2,
-            only_subdomains={"pile_shaft"},
-            bounds_uv=(-r_p, r_p, -r_p, r_p),
-        )
-        live_p6_ok = bool(sl_p6.get("drawn"))
-        if sl_p6.get("dots", 0) >= 4:
-            n_pbar = int(sl_p6["dots"])
-    if not live_p6_ok:
-        vp2.circle((0.0, 0.0), r_p - 75.0, layer="REBAR_STIRRUP")
-        for kb in range(n_pbar):
-            ang = 2.0 * math.pi * kb / n_pbar
-            vp2.circle(((r_p - 95.0) * math.cos(ang), (r_p - 95.0) * math.sin(ang)), 18.0, layer="REBAR_MAIN", solid_fill=True)
-    vp2.dim_h(-r_p, r_p, r_p, r_p, r_p + 260.0, height_paper=1.22)
-    vp2.bar_callout((r_p - 95.0, 0.0), (r_p + 320.0, 260.0), "PP1", f"{n_pbar}-T{fn_cfg.main_dia_mm}", "right")
-    vp2.bar_callout((0.0, -(r_p - 75.0)), (r_p + 320.0, -280.0), "PP2", f"T{fn_cfg.stirrup_dia_mm}@{int(fn_cfg.stirrup_spc_end_mm)}", "right")
-    vp2.title_below_paper(176.0, f"PILE / SHAFT CAGE SECTION (DIA {int(pdia)})", x_paper_override=236.0)
+    # ---- VIEW 2 (Top-Mid [182..288]): PILE / WELL / TAPERED OPEN FOOTING SECTION ----
+    if fk in ("open", "raft"):
+        s_v2 = choose_clean_scale(max((cap_w + 1800.0) / 88.0, (cap_h + 1800.0) / 48.0), min_scale=30.0, max_scale=125.0)
+        vp2 = ViewPort2D(sh, cx_paper=236.0, oy_paper=234.0, view_scale=s_v2)
+        hw2 = 0.5 * cap_w
+        hs2 = 0.5 * ctx.abut_stem_t_mm
+        edge_h = min(cap_h, max(650.0, getattr(ctx, "abut_foot_edge_h_mm", 0.5 * cap_h)))
+        vp2.poly([
+            (-hw2, -cap_h), (hw2, -cap_h), (hw2, -cap_h + edge_h),
+            (hs2, 0.0), (-hs2, 0.0), (-hw2, -cap_h + edge_h),
+        ], layer="FOUNDATION", closed=True)
+        vp2.pcc_stipple_rect(-hw2 - 150.0, -cap_h - 150.0, hw2 + 150.0, -cap_h)
+        vp2.rect(-hs2, 0.0, hs2, 950.0, layer="SUBSTRUCTURE")
+        vp2.poly([(-hw2 + 85.0, -cap_h + edge_h - 90.0), (-hw2 + 85.0, -cap_h + 85.0), (hw2 - 85.0, -cap_h + 85.0), (hw2 - 85.0, -cap_h + edge_h - 90.0)], layer="REBAR_MAIN")
+        vp2.poly([(-hw2 + 115.0, -cap_h + edge_h - 85.0), (-hs2, -85.0), (hs2, -85.0), (hw2 - 115.0, -cap_h + edge_h - 85.0)], layer="REBAR_TOP_DASH")
+        vp2.dim_h(-hw2, -cap_h - 150.0, hw2, -cap_h - 150.0, -cap_h - 520.0, height_paper=1.22)
+        vp2.dim_v(hw2, -cap_h, hw2, -cap_h + edge_h, hw2 + 420.0, height_paper=1.16)
+        vp2.bar_callout((-0.45 * hw2, -cap_h + 85.0), (-0.55 * hw2, 420.0), "F1", f"T{fn_cfg.main_dia_mm}@{int(fn_cfg.main_spacing_mm)}", "left")
+        vp2.title_below_paper(176.0, f"TAPERED {fk.upper()} FOOTING SEC ({int(cap_w)}x{int(cap_h)}->{int(edge_h)})", x_paper_override=236.0)
+    else:
+        s_v2 = choose_clean_scale(max((pdia + 800.0) / 56.0, 15.0), min_scale=15.0, max_scale=40.0)
+        vp2 = ViewPort2D(sh, cx_paper=236.0, oy_paper=232.0, view_scale=s_v2)
+        r_p = 0.5 * pdia
+        vp2.circle((0.0, 0.0), r_p, layer="PILE_OUTLINE")
+        le_fn6 = ctx.live_rebar_eval.get("foundation")
+        live_p6_ok = False
+        n_pbar = max(12, min(24, fn_cfg.main_count))
+        if le_fn6 and le_fn6.get("studio_comp") == "pile_cap":
+            p_f6 = le_fn6.get("params_mm") or {}
+            p_ctrs6 = p_f6.get("pileCentersMm") or [[0.0, 0.0]]
+            pc0_6 = p_ctrs6[0] if p_ctrs6 else [0.0, 0.0]
+            px6, py6 = float(pc0_6[0]), float(pc0_6[1])
+            pl_len6 = float(p_f6.get("pileLen") or 12000.0)
+            sl_p6 = slice_live_rebar_section_into_vp(
+                vp2, le_fn6, cut_axis="z", cut_val=-0.22 * pl_len6, u_axis="x", v_axis="y",
+                map_uv_fn=lambda ru, rv: (ru - px6, rv - py6),
+                filter_pt_fn=lambda pt: ((pt[0] - px6) ** 2 + (pt[1] - py6) ** 2) <= (r_p + 120.0) ** 2,
+                only_subdomains={"pile_shaft"},
+                bounds_uv=(-r_p, r_p, -r_p, r_p),
+            )
+            live_p6_ok = bool(sl_p6.get("drawn"))
+            if sl_p6.get("dots", 0) >= 4:
+                n_pbar = int(sl_p6["dots"])
+        if not live_p6_ok:
+            vp2.circle((0.0, 0.0), r_p - 75.0, layer="REBAR_STIRRUP")
+            for kb in range(n_pbar):
+                ang = 2.0 * math.pi * kb / n_pbar
+                vp2.circle(((r_p - 95.0) * math.cos(ang), (r_p - 95.0) * math.sin(ang)), 18.0, layer="REBAR_MAIN", solid_fill=True)
+        vp2.dim_h(-r_p, r_p, r_p, r_p, r_p + 260.0, height_paper=1.22)
+        vp2.bar_callout((r_p - 95.0, 0.0), (r_p + 320.0, 260.0), "PP1", f"{n_pbar}-T{fn_cfg.main_dia_mm}", "right")
+        vp2.bar_callout((0.0, -(r_p - 75.0)), (r_p + 320.0, -280.0), "PP2", f"T{fn_cfg.stirrup_dia_mm}@{int(fn_cfg.stirrup_spc_end_mm)}", "right")
+        vp2.title_below_paper(176.0, f"PILE / SHAFT CAGE SECTION (DIA {int(pdia)})", x_paper_override=236.0)
 
     # ---- VIEW 3 (Bottom-Left [14..288]): FOUNDATION SECTIONAL ELEVATION A-A ----
     trunc_p = 2800.0 if fk in ("pile", "well") else 0.0
@@ -228,7 +247,7 @@ def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadS
             gl_s = float(am.get("gl_m") if am.get("gl_m") is not None else ctx.bank_gl_m)
             fnd_s = float(am.get("founding_rl_m") if am.get("founding_rl_m") is not None else ctx.abut_founding_rl_m)
             df_s = float(am.get("eff_df_m") if am.get("eff_df_m") is not None else (gl_s - fnd_s))
-            cap_txt = f"{(fnd_s + ctx.abut_fnd_h_mm / 1000.0):+.2f}" if ctx.abut_found_kind in ("open", "raft") else f"{gl_s:+.2f}"
+            cap_txt = f"{(fnd_s + ctx.abut_cap_fnd_h_mm / 1000.0):+.2f}" if ctx.abut_found_kind in ("open", "raft") else f"{gl_s:+.2f}"
             sh_txt = "-"
         else:
             gl_s = float(pm.get("gl_m") if pm.get("gl_m") is not None else ctx.lowest_bed_rl_m)
@@ -257,7 +276,7 @@ def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadS
 # =============================================================================
 def build_parametric_sh07_deck_cross_girder(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
     S = 50.0
-    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-205", sheet_no="07 OF 09", cad_settings=ctx.cad_settings)
+    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-205", sheet_no="07 OF 15", cad_settings=ctx.cad_settings)
     sh.draw_formal_border_and_bottom_strip(
         ctx.title_meta,
         "DECK SLAB (HALF TOP / HALF BOTTOM PLAN) & END CROSS-GIRDER (100T JACKING) R/F + BBS",
@@ -375,7 +394,7 @@ def build_parametric_sh07_deck_cross_girder(ctx: UnifiedBridgeGFCContext) -> For
 # =============================================================================
 def build_parametric_sh08_misc_master_bbs(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
     S = 25.0
-    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-206", sheet_no="08 OF 09", cad_settings=ctx.cad_settings)
+    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-206", sheet_no="08 OF 15", cad_settings=ctx.cad_settings)
     sh.draw_formal_border_and_bottom_strip(
         ctx.title_meta,
         "MISCELLANEOUS DETAILS (CRASH BARRIER, APPROACH SLAB, PEDESTAL MESH, EXP. JOINT) & MASTER BBS",
@@ -479,7 +498,7 @@ def build_parametric_sh08_misc_master_bbs(ctx: UnifiedBridgeGFCContext) -> Forma
 # =============================================================================
 def build_parametric_sh09_specialist_super(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
     S = 50.0
-    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-ST-207", sheet_no="09 OF 09", cad_settings=ctx.cad_settings)
+    sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-ST-207", sheet_no="09 OF 15", cad_settings=ctx.cad_settings)
     L_sp = ctx.spans_mm[0]
     L_m = L_sp / 1000.0
 
@@ -490,82 +509,109 @@ def build_parametric_sh09_specialist_super(ctx: UnifiedBridgeGFCContext) -> Form
     if is_psc:
         sh.draw_formal_border_and_bottom_strip(
             ctx.title_meta,
-            f"PSC POST-TENSIONING CABLE PROFILES, PLAN SPLAY & END-BLOCK ANCHORAGE ({ctx.bridge_type.upper()})",
+            f"PSC 2-STAGE POST-TENSIONING CABLE PROFILES, 3D PLAN SPLAY & Y/Z ORDINATES ({ctx.bridge_type.upper()})",
             scale_label="AS SHOWN",
         )
         sh.line((sh.p(295.0), sh.p(28.5)), (sh.p(295.0), sh.p(289.0)), layer="TITLEBLOCK")
         L_half = 0.5 * L_sp
         D_g = max(1200.0, ctx.super_depth_mm - ctx.slab_thk_mm)
-        s_v1 = choose_clean_scale(max((L_half + 2400.0) / 225.0, (D_g + 1600.0) / 76.0), min_scale=35.0, max_scale=125.0)
-        vp1 = ViewPort2D(sh, cx_paper=152.0, oy_paper=244.0, view_scale=s_v1)
+        cabs = list(getattr(ctx, "pt_cables_spec", None) or [])
+        if not cabs:
+            cabs = [
+                {"id": "C1", "designation": "19T15.2", "stage": 2, "y_end_mm": 0.12 * D_g, "y_mid_mm": 140.0, "z_end_mm": 120.0, "z_mid_mm": 200.0},
+                {"id": "C2", "designation": "19T15.2", "stage": 2, "y_end_mm": 0.12 * D_g, "y_mid_mm": 140.0, "z_end_mm": -120.0, "z_mid_mm": -200.0},
+                {"id": "C3", "designation": "19T15.2", "stage": 2, "y_end_mm": 0.38 * D_g, "y_mid_mm": 140.0, "z_end_mm": 0.0, "z_mid_mm": 0.0},
+                {"id": "C4", "designation": "10T15.2", "stage": 1, "y_end_mm": 0.54 * D_g, "y_mid_mm": 340.0, "z_end_mm": 0.0, "z_mid_mm": 0.0},
+                {"id": "C5", "designation": "12T15.2", "stage": 1, "y_end_mm": 0.68 * D_g, "y_mid_mm": 540.0, "z_end_mm": 0.0, "z_mid_mm": 0.0},
+                {"id": "C6", "designation": "12T15.2", "stage": 1, "y_end_mm": 0.82 * D_g, "y_mid_mm": 740.0, "z_end_mm": 0.0, "z_mid_mm": 0.0},
+            ]
+        s_v1 = choose_clean_scale(max((L_half + 2600.0) / 225.0, (D_g + 1600.0) / 62.0), min_scale=35.0, max_scale=125.0)
+        vp1 = ViewPort2D(sh, cx_paper=152.0, oy_paper=248.0, view_scale=s_v1)
         ug0, ug1 = -0.5 * L_half, +0.5 * L_half
         vp1.rect(ug0, 0.0, ug1, D_g, layer="CONC_OUTLINE")
         vp1.rect(ug0, D_g, ug1, D_g + ctx.slab_thk_mm, layer="CONC_HIDDEN")
-        # 4 Parabolic PT Cables (05 PSC Cable Profiles Standard)
-        y_end = [round(0.18 * D_g), round(0.42 * D_g), round(0.66 * D_g), round(0.86 * D_g)]
-        y_mid = [110.0, 110.0, 110.0, 260.0]
-        for ci in range(4):
-            pts_c = []
-            for k in range(21):
-                fr = k / 20.0
-                u_x = ug0 + fr * L_half
-                u_par = 1.0 - fr
-                y_v = y_mid[ci] + (y_end[ci] - y_mid[ci]) * (u_par * u_par)
-                pts_c.append((u_x, y_v))
+        # End-block & taper vertical zone markers
+        eb_l = min(0.25 * L_half, getattr(ctx, "end_block_len_mm", 1800.0))
+        tp_l = min(0.25 * L_half, getattr(ctx, "taper_len_mm", 2000.0))
+        vp1.line((ug0 + eb_l, 0.0), (ug0 + eb_l, D_g), layer="CONC_HIDDEN")
+        vp1.line((ug0 + eb_l + tp_l, 0.0), (ug0 + eb_l + tp_l, D_g), layer="CONC_HIDDEN")
+        for c in cabs:
+            ye, ym = float(c["y_end_mm"]), float(c["y_mid_mm"])
+            pts_c = [(ug0 + (k / 20.0) * L_half, ym + (ye - ym) * ((1.0 - k / 20.0) ** 2)) for k in range(21)]
             vp1.poly(pts_c, layer="PT_CABLE")
-            vp1.text(ug0 - 180.0, y_end[ci], f"C{ci+1}", height_paper=1.08, layer="PT_CABLE", align="MIDDLE_RIGHT")
-        vp1.line((ug1, -220.0), (ug1, D_g + ctx.slab_thk_mm + 260.0), layer="CENTERLINE")
-        vp1.text(ug1, D_g + ctx.slab_thk_mm + 320.0, "C/L SPAN (SYMM.)", height_paper=1.05, layer="CENTERLINE", align="CENTER")
-        vp1.dim_h(ug0, D_g + ctx.slab_thk_mm, ug1, D_g + ctx.slab_thk_mm, D_g + ctx.slab_thk_mm + 520.0, text_override=f"L/2 = {int(L_half)}", height_paper=1.22)
-        vp1.dim_v(ug0, 0.0, ug0, D_g, ug0 - 650.0, height_paper=1.22)
-        vp1.title_below_paper(180.0, "HALF-SPAN PARABOLIC PT CABLE PROFILE ELEVATION (05 PSC STD)", x_paper_override=152.0)
+            vp1.text(ug0 - 180.0, ye, f"{c['id']}(S{c['stage']})", height_paper=0.95, layer="PT_CABLE", align="MIDDLE_RIGHT")
+        vp1.line((ug1, -200.0), (ug1, D_g + ctx.slab_thk_mm + 240.0), layer="CENTERLINE")
+        vp1.dim_h(ug0, D_g + ctx.slab_thk_mm, ug1, D_g + ctx.slab_thk_mm, D_g + ctx.slab_thk_mm + 480.0, text_override=f"L/2 = {int(L_half)}", height_paper=1.18)
+        vp1.dim_v(ug0, 0.0, ug0, D_g, ug0 - 750.0, height_paper=1.18)
+        vp1.title_below_paper(194.0, "HALF-SPAN 2-STAGE PARABOLIC PT CABLE ELEVATION (CS1 DAY 14 & CS2 DAY 28)", x_paper_override=152.0)
 
-        # Bottom-Left: End-Block Anchorage Pockets VIEW 1-1 & Midspan Duct Section SEC 2-2
-        s_v2 = choose_clean_scale(max((ctx.bulb_w_mm + 800.0) / 80.0, (D_g + 700.0) / 86.0), min_scale=15.0, max_scale=35.0)
-        vp2 = ViewPort2D(sh, cx_paper=82.0, oy_paper=104.0, view_scale=s_v2)
-        eb_w = max(550.0, ctx.end_block_w_mm)
+        # Middle Band: Half-Span Bottom Bulb Horizontal Plan Splay View (±200mm C1 & C2 Splay!)
+        vp_pl = ViewPort2D(sh, cx_paper=152.0, oy_paper=156.0, view_scale=s_v1)
+        hb_p = 0.5 * max(650.0, ctx.bulb_w_mm)
+        hw_p = 0.5 * ctx.web_thk_mm
+        vp_pl.rect(ug0, -hb_p, ug1, hb_p, layer="CONC_OUTLINE")
+        vp_pl.poly([(ug0, hw_p), (ug0 + eb_l, hb_p), (ug0 + eb_l + tp_l, hw_p), (ug1, hw_p)], layer="CONC_HIDDEN")
+        vp_pl.poly([(ug0, -hw_p), (ug0 + eb_l, -hb_p), (ug0 + eb_l + tp_l, -hw_p), (ug1, -hw_p)], layer="CONC_HIDDEN")
+        for c in cabs:
+            ze, zm = float(c.get("z_end_mm", 0.0)), float(c.get("z_mid_mm", 0.0))
+            pts_z = [(ug0 + (k / 20.0) * L_half, zm + (ze - zm) * ((1.0 - k / 20.0) ** 2)) for k in range(21)]
+            vp_pl.poly(pts_z, layer="PT_CABLE")
+        vp_pl.title_below_paper(128.0, "HALF-SPAN HORIZONTAL PLAN SPLAY OF CABLES C1 & C2 (+/-200mm IN 900mm BULB)", x_paper_override=152.0)
+
+        # Bottom-Left & Bottom-Mid: End-Block Anchorage VIEW 1-1 & Midspan Duct Section SEC 2-2
+        s_v2 = choose_clean_scale(max((ctx.bulb_w_mm + 800.0) / 76.0, (D_g + 700.0) / 70.0), min_scale=18.0, max_scale=42.0)
+        vp2 = ViewPort2D(sh, cx_paper=82.0, oy_paper=84.0, view_scale=s_v2)
+        eb_w = max(650.0, ctx.end_block_w_mm)
         vp2.rect(-0.5 * eb_w, -0.5 * D_g, 0.5 * eb_w, 0.5 * D_g, layer="CONC_SECTION")
-        for ci in range(4):
-            yc = -0.5 * D_g + y_end[ci]
-            vp2.rect(-130.0, yc - 110.0, 130.0, yc + 110.0, layer="PT_CABLE")
-            vp2.circle((0.0, yc), 42.0, layer="REBAR_MAIN")
-        vp2.title_below_paper(36.0, "VIEW 1-1: END ANCHORAGE POCKETS", x_paper_override=82.0)
+        for c in cabs:
+            yc = -0.5 * D_g + float(c["y_end_mm"])
+            zc = float(c.get("z_end_mm", 0.0))
+            vp2.rect(zc - 135.0, yc - 115.0, zc + 135.0, yc + 115.0, layer="PT_CABLE")
+            vp2.circle((zc, yc), 42.0, layer="REBAR_MAIN")
+        vp2.title_below_paper(35.5, "VIEW 1-1: END ANCHORAGE CONES", x_paper_override=82.0)
 
-        vp3 = ViewPort2D(sh, cx_paper=215.0, oy_paper=104.0, view_scale=s_v2)
+        vp3 = ViewPort2D(sh, cx_paper=215.0, oy_paper=84.0, view_scale=s_v2)
         bw_h = 0.5 * ctx.bulb_w_mm
+        tf_h = 0.5 * getattr(ctx, "top_flange_w_mm", ctx.bulb_w_mm)
         ww_h = 0.5 * ctx.web_thk_mm
         vp3.poly([
             (-bw_h, -0.5 * D_g), (bw_h, -0.5 * D_g), (bw_h, -0.5 * D_g + 240.0), (ww_h, -0.5 * D_g + 420.0),
-            (ww_h, 0.5 * D_g - 220.0), (bw_h, 0.5 * D_g - 120.0), (bw_h, 0.5 * D_g),
-            (-bw_h, 0.5 * D_g), (-bw_h, 0.5 * D_g - 120.0), (-ww_h, 0.5 * D_g - 220.0),
+            (ww_h, 0.5 * D_g - 220.0), (tf_h, 0.5 * D_g - 120.0), (tf_h, 0.5 * D_g),
+            (-tf_h, 0.5 * D_g), (-tf_h, 0.5 * D_g - 120.0), (-ww_h, 0.5 * D_g - 220.0),
             (-ww_h, -0.5 * D_g + 420.0), (-bw_h, -0.5 * D_g + 240.0),
         ], layer="CONC_SECTION", closed=True)
-        for dx_d, dy_d in [(-140.0, 110.0), (0.0, 110.0), (140.0, 110.0), (0.0, 260.0)]:
-            vp3.circle((dx_d, -0.5 * D_g + dy_d), 38.0, layer="PT_CABLE")
-        vp3.title_below_paper(36.0, "SEC 2-2: MIDSPAN DUCT COORDS", x_paper_override=215.0)
+        for c in cabs:
+            vp3.circle((float(c.get("z_mid_mm", 0.0)), -0.5 * D_g + float(c["y_mid_mm"])), 40.0, layer="PT_CABLE")
+        vp3.title_below_paper(35.5, "SEC 2-2: MIDSPAN 6-DUCT LAYOUT", x_paper_override=215.0)
 
-        # Right Column: Exact 0.00L..0.50L Cable Ordinate Table + Prestressing Specs
-        ord_rows = [["CABLE", "0.00L", "0.10L", "0.20L", "0.30L", "0.40L", "0.50L"]]
-        for ci in range(4):
-            r_c = [f"C{ci+1}"]
-            for fr in (0.0, 0.1, 0.2, 0.3, 0.4, 0.5):
+        # Right Column: Exact 0.00L..0.50L Y/Z Cable Ordinate Table + 2-Stage Prestressing Specs
+        ord_rows = [["CABLE", "STG", "0.00L", "0.125L", "0.25L", "0.375L", "0.50L"]]
+        for c in cabs:
+            ye, ym = float(c["y_end_mm"]), float(c["y_mid_mm"])
+            ze, zm = float(c.get("z_end_mm", 0.0)), float(c.get("z_mid_mm", 0.0))
+            r_c = [str(c["id"]), f"S{c['stage']}"]
+            for fr in (0.0, 0.125, 0.25, 0.375, 0.50):
                 u = 1.0 - 2.0 * fr
-                r_c.append(f"{int(round(y_mid[ci] + (y_end[ci] - y_mid[ci]) * u * u))}")
+                yv = int(round(ym + (ye - ym) * u * u))
+                zv = int(round(zm + (ze - zm) * u * u))
+                r_c.append(f"{yv}/{zv:+d}" if abs(zv) > 0 else f"{yv}")
             ord_rows.append(r_c)
-        y_o = _draw_table_ext(sh, 297.0, 283.0, "PT CABLE VERTICAL ORDINATES FROM SOFFIT (mm):-", [16.0, 15.0, 15.0, 15.0, 15.0, 16.0, 16.0], ord_rows, row_h_p=5.0, header_first=True)
+        y_o = _draw_table_ext(sh, 297.0, 283.0, "PT CABLE Y/Z ORDINATES (mm FROM SOFFIT/CL):-", [13.0, 11.0, 16.0, 17.0, 17.0, 17.0, 17.0], ord_rows, row_h_p=4.6, header_first=True)
+        stg1_ids = ",".join(str(c["id"]) for c in cabs if int(c["stage"]) == 1) or "C4,C5,C6"
+        stg2_ids = ",".join(str(c["id"]) for c in cabs if int(c["stage"]) == 2) or "C1,C2,C3"
         pt_specs = [
-            ["Tendon System", "4 x 12T15.2 (1860 MPa LRPC)"],
-            ["HDPE Duct Size", "75 mm ID Corrugated Sheathing"],
-            ["Jacking Stress", "0.76 fpk = 1413 MPa (Both Ends)"],
-            ["Transfer fck", f"Min 0.80 x M{ctx.fck_super} ({int(0.8*ctx.fck_super)} MPa)"],
-            ["Anchorage Spiral", "DIA 260mm T16 @ 50mm Pitch"],
-            ["Grout Spec.", "Non-Shrink w/c <= 0.42 (7 Days)"],
+            ["Tendon System", f"{len(cabs)} Cables ({cabs[0].get('designation','19T15.2')} / 12T15)"],
+            ["Stage-I (Day 14)", f"Cables {stg1_ids} @ fci >= 40 MPa"],
+            ["Stage-II (Day 28)", f"Cables {stg2_ids} @ fci >= 45 MPa"],
+            ["Jacking Stress", "0.765 fpk = 1423 MPa (Both Ends)"],
+            ["Friction / Slip", "mu=0.17/rad, k=0.0020/m, 6mm/end"],
+            ["Anchorage Spiral", "DIA 280mm T20 @ 60mm (9 Turns)"],
         ]
-        y_s = _draw_table_ext(sh, 297.0, y_o - 5.0, "IRC:112 PRESTRESSING SPECIFICATION:-", [42.0, 66.0], pt_specs, row_h_p=5.0)
-        sh.draw_notes_and_legend_box(297.0, max(54.0, y_s - 4.0), 108.0, [
-            "STRESSING SEQUENCE: C2 -> C3 -> C1 -> C4 SYMMETRICALLY FROM BOTH ENDS.",
-            "PROVIDE T12 CHAIR SUPPORTS @ 1000mm c/c ALONG FULL CABLE PROFILE.",
-            "MEASURE JACKING FORCE & ELONGATION (+/-5% TOLERANCE PER IRC:112 Cl. 7.9).",
+        y_s = _draw_table_ext(sh, 297.0, y_o - 4.5, "IRC:112 / SP:105 2-STAGE PT SPEC:-", [38.0, 70.0], pt_specs, row_h_p=4.7)
+        sh.draw_notes_and_legend_box(297.0, max(54.0, y_s - 3.8), 108.0, [
+            f"STAGE-I ({stg1_ids}) BEFORE LAUNCH; STAGE-II ({stg2_ids}) BEFORE DECK SLAB.",
+            "PROVIDE T12 CHAIR SUPPORTS @ 1000mm c/c ALONG FULL 3D CABLE PROFILE.",
+            "VERIFY BOTH JACK PRESSURE & ELONGATION (+/-5% TOLERANCE PER IRC:112 Cl. 7.9).",
         ], include_rebar_legend=False)
 
     elif is_steel_comp:

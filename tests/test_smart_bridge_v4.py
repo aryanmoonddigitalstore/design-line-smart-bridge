@@ -3537,7 +3537,7 @@ def test_v6_21_k91_complete_defaults_9sheet_gfc_and_midas_steel_engine() -> None
 
     assert tuple(int(x) for x in APP_VERSION.split(".")) >= (6, 21, 0)
     assert BASE_HTML_PATH.stat().st_size == 809_216
-    assert len(SHEET_CATALOG) == 9
+    assert len(SHEET_CATALOG) == 15
 
     # Pillar 1: Verify upgraded complete bar roles exist in all 13 default templates
     expected_new_roles = {
@@ -3620,7 +3620,7 @@ def test_v6_21_k91_complete_defaults_9sheet_gfc_and_midas_steel_engine() -> None
                        }}},
     }
     pack = generate_complete_gfc_pack(psc_pay, out_dir=tmp_out, dpi=110)
-    assert pack["ok"] is True and len(pack["sheets"]) == 9 and Path(pack["zip_path"]).exists()
+    assert pack["ok"] is True and len(pack["sheets"]) == 15 and Path(pack["zip_path"]).exists()
     for si in pack["sheets"]:
         assert si["audit"]["dxf_audit_errors"] == 0, f"{si['sheet_id']} audit errors"
         assert si["audit"]["within_a3_border"] is True, f"{si['sheet_id']} outside A3 border"
@@ -5981,11 +5981,11 @@ def test_v6_35_k110_custom_templates_in_auto_mode_and_dia_spacing_tuning() -> No
     from app.parametric_gfc_context import extract_unified_gfc_context
     from app.parametric_gfc_sheets_ext import build_parametric_sh07_deck_cross_girder
 
-    assert APP_VERSION == "6.35.0", f"Expected APP_VERSION 6.35.0, got {APP_VERSION}"
+    assert tuple(int(x) for x in APP_VERSION.split(".")) >= (6, 35, 0), f"Expected APP_VERSION >= 6.35.0, got {APP_VERSION}"
     if BASE_HTML_PATH.is_file():
         assert BASE_HTML_PATH.stat().st_size == 809216
     wrapped = build_wrapped_html()
-    assert "/static/rebar_templates.js?v=6.35.0" in wrapped
+    assert f"/static/rebar_templates.js?v={APP_VERSION}" in wrapped
 
     root_dir = _Path(__file__).resolve().parents[1]
 
@@ -6167,7 +6167,96 @@ process.stdout.write(JSON.stringify({
     sh07 = build_parametric_sh07_deck_cross_girder(ctx_gfc)
     assert len(sh07.doc.audit().errors) == 0
     sh07_txt = " ".join(str(getattr(e.dxf, "text", "") or getattr(e, "text", "")) for e in sh07.doc.modelspace())
-    assert "T16" in sh07_txt and "125" in sh07_txt, f"SH07 Final Deck Drawing missing tuned T16@125: {sh07_txt[:400]}"
+    assert sh07_txt and "T16" in sh07_txt and "125" in sh07_txt, f"SH07 Final Deck Drawing missing tuned T16@125: {sh07_txt[:400]}"
+
+
+def test_v6_36_k113_consultant_exceeding_15sheet_gfc_deep_proof_and_midas(tmp_path) -> None:
+    """K-113 (v6.36.0): Verify >100% Consultant-Exceeding Upgrade across GFC Context, 15-Sheet Shop GFC, Civil NX Spec & Deep Proof Report."""
+    import fitz
+    from app.app_paths import APP_VERSION
+    from app.html_wrapper import BASE_HTML_PATH
+    from app.bridge_schema import Stage1Payload
+    from app.civil_nx_builders.common import parse_stage1_to_spec
+    from app.design_report_generator import generate_bridge_design_report_pack
+    from app.parametric_gfc_context import extract_unified_gfc_context
+    from app.parametric_gfc_dxf_engine import SHEET_CATALOG, build_parametric_sh02_gad2, generate_complete_gfc_pack
+
+    assert tuple(int(x) for x in APP_VERSION.split(".")) >= (6, 36, 0)
+    assert BASE_HTML_PATH.stat().st_size == 809_216
+    assert len(SHEET_CATALOG) == 15
+
+    pay_45m = {
+        "P": {
+            "type": "psci",
+            "total": 45.0,
+            "spans": 1,
+            "span": 45.0,
+            "W": 8.4,
+            "cw": 7.5,
+            "lanes": 2,
+            "river": False,
+            "frl": 108.50,
+            "bed": 100.00,
+            "foundPier": "open",
+            "foundAbut": "open",
+            "afB": 12.5,
+            "afL": 8.4,
+            "afT": 2.0,
+            "afDf": 3.5,
+            "fckG": 50,
+            "fckD": 40,
+            "fckS": 35,
+            "sbc": 250,
+        },
+        "res": {"nS": 1, "L": 45.0, "W": 8.4, "S": {"D": 3.02, "ds": 0.22, "nG": 3, "sp": 3.0, "bw": 0.30}},
+    }
+
+    # 1. GFC Context Fixes (Bug A: Open Footing + 1x45m 3G@3.0m + 900mm Bulb + 6-Cable 2-Stage Plan Splay)
+    ctx = extract_unified_gfc_context(pay_45m)
+    assert ctx.abut_found_kind == "open"
+    assert ctx.abut_cap_fnd_w_mm == 12500.0 and ctx.abut_cap_fnd_l_mm == 8400.0 and ctx.abut_cap_fnd_h_mm == 2000.0
+    assert ctx.n_girders == 3 and ctx.girder_spacing_mm == 3000.0
+    assert ctx.bulb_w_mm == 900.0 and ctx.top_flange_w_mm == 1000.0 and ctx.end_block_len_mm == 1800.0
+    assert len(ctx.pt_cables_spec) == 6
+    assert abs(float(ctx.pt_cables_spec[0]["z_mid_mm"])) == 200.0
+
+    # 2. Bug B Fix: Single-Span SH02 has ZERO phantom pier & shows Transverse Abutment + Open Foundation!
+    sh02 = build_parametric_sh02_gad2(ctx)
+    sh02_txt = " ".join(str(getattr(e.dxf, "text", "") or "") for e in sh02.doc.modelspace())
+    assert "DIA 1500 PIER" not in sh02_txt and "DIA 1200 PIER" not in sh02_txt
+    assert "ABUTMENT" in sh02_txt and "OPEN FOUNDATION" in sh02_txt
+
+    # 3. Civil NX Spec Sync
+    spec = parse_stage1_to_spec(Stage1Payload.model_validate(pay_45m))
+    assert spec.nG == 3 and spec.n_cables == 6 and spec.D_total_m >= 3.02
+    assert spec.abut_foot_b_m == 12.5 and spec.abut_foot_l_m == 8.4
+
+    # 4. Full 15-Sheet Contractor Shop GFC Pack (SH01..SH15) — 0 DXF Errors, Inside A3, 0 Overlaps
+    pack = generate_complete_gfc_pack(pay_45m, out_dir=tmp_path / "gfc15", dpi=95)
+    assert pack["ok"] is True and len(pack["sheets"]) == 15
+    for si in pack["sheets"]:
+        assert si["audit"]["dxf_audit_errors"] == 0, f"{si['sheet_id']} DXF errors"
+        assert si["audit"]["within_a3_border"] is True, f"{si['sheet_id']} outside A3"
+        assert si["audit"]["text_and_dim_overlaps"] == 0, f"{si['sheet_id']} overlaps"
+
+    # 5. Deep Proof-Check Design Report Verification
+    rep = generate_bridge_design_report_pack(pay_45m, out_dir=tmp_path / "rep45")
+    assert rep["ok"] is True and rep["pdf_pages"] >= 26
+    with fitz.open(rep["pdf_path"]) as pdoc:
+        full_pdf_txt = "\n".join(pg.get_text("text") for pg in pdoc)
+    for must_have in (
+        "1.3A IRC:112-2020 Annex A-2",
+        "6.1B Stepped 3-Zone Transformed Section Properties",
+        "6.3A IRC:112 Cl. 10.3.2 Uncracked Web Biaxial Principal Tensile Stress",
+        "6.8 IRC:SP:105",
+        "HYDRAULIC JACK-UP",
+        "385 MT Special Vehicle",
+        "LC-1: Normal Max Vertical",
+        "9.1B Multi-Combination Substructure Stability",
+        "9.2A Tapered Toe/Heel Slabs",
+        "SH15",
+    ):
+        assert must_have in full_pdf_txt, f"Missing '{must_have}' in Proof-Check Report PDF!"
 
 
 def main() -> int:
