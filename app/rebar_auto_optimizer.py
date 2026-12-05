@@ -27,7 +27,7 @@ from app.rebar_ai_architect import _point_concrete_defect_mm
 from app.rebar_builtin_catalog import get_builtin_by_id, get_builtins_for_studio_comp
 from app.rebar_spray_engine import compile_layers_to_spray_groups, evaluate_spray_groups_3d
 from app.rebar_studio_engine import default_spec_for_component
-from app.rebar_template_store import set_auto_optimized_template
+from app.rebar_template_store import get_store_snapshot, set_auto_optimized_template
 from app.segment_ast_checker import evaluate_studio_segment_ast
 
 PI = math.pi
@@ -329,6 +329,119 @@ def _generate_dia_spacing_variants(
     return variants[:10]
 
 
+def _is_eligible_custom_tpl(ct: dict[str, Any], target_studio_comp: str) -> bool:
+    """Return True if a user Custom Template belongs to `target_studio_comp` and has a structurally complete parametric cage."""
+    if not isinstance(ct, dict) or not ct.get("id"):
+        return False
+    nm = str(ct.get("name") or "").strip()
+    nm_l = nm.lower()
+    if nm.startswith("Pytest") or nm_l.startswith("test pwd custom"):
+        return False
+    if any(tok in nm_l for tok in ("blank", "empty", "cleared", "near-blank")):
+        return False
+    st = ct.get("studioState") if isinstance(ct.get("studioState"), dict) else {}
+    sc = str(ct.get("studioComp") or st.get("activeComp") or "").strip()
+    if sc != target_studio_comp:
+        return False
+    vis_layers = [l for l in (st.get("layers") or []) if isinstance(l, dict) and l.get("visible") is not False]
+    raw_extra = (
+        ct.get("customSprayGroups")
+        if isinstance(ct.get("customSprayGroups"), list) and ct.get("customSprayGroups")
+        else (
+            st.get("customSprayGroups")
+            if isinstance(st.get("customSprayGroups"), list) and st.get("customSprayGroups")
+            else (ct.get("sprayGroups") if not vis_layers and isinstance(ct.get("sprayGroups"), list) else [])
+        )
+    )
+    vis_extra = [sg for sg in (raw_extra or []) if isinstance(sg, dict) and sg.get("visible") is not False]
+    all_vis = vis_layers + vis_extra
+    if len(all_vis) < 2:
+        return False
+    if sc in ("psci_girder", "psc_box_1cell"):
+        has_pt = any(
+            str(it.get("role") or "").lower() == "pt_tendon" or "pt" in str(it.get("shape") or "").lower()
+            for it in all_vis
+        )
+        if not has_pt:
+            return False
+    if sc in ("tbeam_3g", "psci_girder", "psc_box_1cell", "cross_girder", "pier_cap", "pier_circ", "pier_rect"):
+        has_tie = any(
+            str(it.get("role") or "").lower() in ("tie", "helix", "stirrup", "diamond_tie", "link")
+            or any(k in str(it.get("shape") or "").lower() for k in ("51", "77", "31", "tie", "stirrup", "helical"))
+            for it in all_vis
+        )
+        if not has_tie:
+            return False
+    return True
+
+
+def _generate_custom_spray_variants(
+    studio_comp: str,
+    custom_sgs: list[dict[str, Any]],
+    demands: dict[str, float],
+) -> list[tuple[list[dict[str, Any]], list[str], set[str]]]:
+    """Generate clean Bar-Dia and/or standard Site-Spacing variants on mouse-drawn `customSprayGroups`."""
+    if not custom_sgs:
+        return []
+    idx_main = -1
+    for idx, sg in enumerate(custom_sgs):
+        if not isinstance(sg, dict) or sg.get("visible") is False:
+            continue
+        rl = str(sg.get("role") or "").lower()
+        if rl not in ("tie", "diamond_tie", "link", "haunch", "cb_long"):
+            idx_main = idx
+            break
+    if idx_main < 0:
+        return []
+
+    m_sg = custom_sgs[idx_main]
+    gp = m_sg.get("gap") if isinstance(m_sg.get("gap"), dict) else {}
+    g_mode = str(gp.get("mode") or "gap").lower()
+    old_dia = int(m_sg.get("dia_mm") or 16)
+    is_heavy = studio_comp in ("tbeam_3g", "psci_girder", "pier_cap", "pier_circ", "pier_rect", "well_caisson")
+    dia_pool = list(HEAVY_FLEX_DIAS) if is_heavy else list(SLAB_WALL_DIAS)
+    ast_bot_pk = float(demands.get("ast_bot_peak", 0.0))
+    out: list[tuple[list[dict[str, Any]], list[str], set[str]]] = []
+
+    if g_mode == "count":
+        n_cnt = max(2, int(gp.get("count") or 4))
+        for d_m in dia_pool:
+            if n_cnt * _bar_area(d_m) < ast_bot_pk * 0.75:
+                continue
+            cand = copy.deepcopy(custom_sgs)
+            cand[idx_main]["dia_mm"] = d_m
+            notes: list[str] = []
+            levers: set[str] = set()
+            if d_m != old_dia:
+                levers.add("dia")
+                notes.append(f"{m_sg.get('mark', 'U1')} Dia: T{old_dia} -> T{d_m} ({n_cnt} Nos kept)")
+            if levers:
+                out.append((cand, notes, levers))
+        return out[:8]
+
+    old_sp = int(gp.get("gap_mm") or 150)
+    for d_m in dia_pool:
+        a_m = _bar_area(d_m)
+        for sp in reversed(SITE_SPACINGS_MM):
+            if a_m * (1000.0 / sp) >= ast_bot_pk * 0.98 or sp == SITE_SPACINGS_MM[0]:
+                cand = copy.deepcopy(custom_sgs)
+                cand[idx_main]["dia_mm"] = d_m
+                cand[idx_main].setdefault("gap", {})["gap_mm"] = sp
+                notes = []
+                levers = set()
+                if d_m != old_dia:
+                    levers.add("dia")
+                    notes.append(f"{m_sg.get('mark', 'U1')} Dia: T{old_dia} -> T{d_m}")
+                if sp != old_sp:
+                    levers.add("spacing")
+                    notes.append(f"{m_sg.get('mark', 'U1')} Spacing: @{old_sp} -> @{sp} c/c")
+                if levers:
+                    out.append((cand, notes, levers))
+                if a_m * (1000.0 / sp) >= ast_bot_pk * 1.03:
+                    break
+    return out[:10]
+
+
 def _has_cover_defect(studio_comp: str, params: dict[str, Any], cov: float, ev_3d: dict[str, Any]) -> bool:
     for ge in ev_3d.get("groups_eval") or []:
         polys = ge.get("polylines_3d_mm") or []
@@ -359,6 +472,7 @@ def _build_overlay_record(
     opt: dict[str, Any],
 ) -> dict[str, Any]:
     opt_id = f"AUTO_OPT_{studio_comp.upper()}"
+    c_sgs = copy.deepcopy(opt.get("custom_spray_groups") or [])
     return {
         "id": opt_id,
         "base_template_id": opt["base_template_id"],
@@ -378,12 +492,14 @@ def _build_overlay_record(
         "irc112Pass": opt["all_pass"],
         "isAutoOptimized": True,
         "midasOptimized": True,
+        "isFromCustomTemplate": bool(opt.get("is_custom_template")),
         "source": source_lbl,
         "worstSegmentDc": opt["worst_dc"],
         "tunedChanges": opt["tuned_changes"],
         "changeScope": opt.get("change_scope", "Standard"),
         "specVersion": 3,
         "defaultParams": prms,
+        "customSprayGroups": c_sgs,
         "studioState": {
             "activeComp": studio_comp,
             "activeBridgeComp": bridge_comp,
@@ -395,7 +511,7 @@ def _build_overlay_record(
             "activePattern": opt["pattern"],
             "cutRatio": opt["cutRatio"],
             "stirrupZone": opt["stirrupZone"],
-            "customSprayGroups": [],
+            "customSprayGroups": copy.deepcopy(c_sgs),
             "customGroups3D": [],
         },
         "sprayGroups": opt["spray_groups"],
@@ -405,12 +521,18 @@ def _build_overlay_record(
 def apply_rebar_option(payload: dict[str, Any]) -> dict[str, Any]:
     """Explicitly apply a user-selected Template / Bar Dia / Spacing option into the non-destructive `auto_optimized` slot.
 
-    NEVER modifies any of the 53 standard templates!
+    Supports BOTH the 53 built-in standard templates AND user Custom Templates without modifying originals!
     """
     studio_comp = str(payload.get("component") or "tbeam_3g").strip()
     bridge_comp = str(payload.get("bridge_component") or STUDIO_TO_BRIDGE_COMP.get(studio_comp, "rcc_girder")).strip()
     base_tpl_id = str(payload.get("base_template_id") or "").strip()
     base_tpl = get_builtin_by_id(base_tpl_id) if base_tpl_id else None
+    if base_tpl is None and base_tpl_id:
+        snap = get_store_snapshot()
+        for ct in (snap.get("custom_templates") or []):
+            if str(ct.get("id") or "") == base_tpl_id:
+                base_tpl = ct
+                break
     base_spec = default_spec_for_component(studio_comp)
 
     prms = dict(base_spec["params"])
@@ -421,12 +543,24 @@ def apply_rebar_option(payload: dict[str, Any]) -> dict[str, Any]:
 
     st_base = (base_tpl.get("studioState") if isinstance(base_tpl, dict) else None) or {}
     cov = float(payload.get("cover_mm") if payload.get("cover_mm") is not None else st_base.get("cover", base_spec.get("cover", 45.0)))
-    layers = copy.deepcopy(payload.get("layers") if isinstance(payload.get("layers"), list) and payload["layers"] else (st_base.get("layers") or base_spec["layers"]))
+    raw_csg = (
+        payload.get("custom_spray_groups")
+        if isinstance(payload.get("custom_spray_groups"), list)
+        else ((base_tpl or {}).get("customSprayGroups") or st_base.get("customSprayGroups") or [])
+    )
+    custom_sgs = copy.deepcopy(raw_csg)
+    if isinstance(payload.get("layers"), list) and (len(payload["layers"]) > 0 or len(custom_sgs) > 0):
+        layers = copy.deepcopy(payload["layers"])
+    elif isinstance(st_base.get("layers"), list) and (len(st_base["layers"]) > 0 or len(custom_sgs) > 0):
+        layers = copy.deepcopy(st_base["layers"])
+    else:
+        layers = copy.deepcopy(base_spec["layers"])
     pattern = str(payload.get("pattern") or st_base.get("activePattern") or (base_tpl or {}).get("pattern") or base_spec.get("activePattern", "uniform_straight"))
     cut_ratio = float(payload.get("cutRatio") if payload.get("cutRatio") is not None else st_base.get("cutRatio", (base_tpl or {}).get("cutRatio", base_spec.get("cutRatio", 0.20))))
     stirrup_zone = str(payload.get("stirrupZone") or st_base.get("stirrupZone") or (base_tpl or {}).get("stirrupZone") or base_spec.get("stirrupZone", "zoned_3"))
 
-    sgs = compile_layers_to_spray_groups(studio_comp, prms, cov, layers, pattern, cut_ratio, stirrup_zone)
+    sgs_layers = compile_layers_to_spray_groups(studio_comp, prms, cov, layers, pattern, cut_ratio, stirrup_zone) if layers else []
+    sgs = sgs_layers + copy.deepcopy(custom_sgs)
     ev3 = evaluate_spray_groups_3d(studio_comp, prms, cov, sgs, max_vis_per_instance=96)
     wt_kg = round(float(ev3["total_steel_kg"]), 1)
     vol_m3 = max(0.01, float(ev3.get("concrete_m3") or 1.0))
@@ -444,6 +578,8 @@ def apply_rebar_option(payload: dict[str, Any]) -> dict[str, Any]:
         "concreteGrade": str(payload.get("concreteGrade") or st_base.get("concreteGrade") or base_spec.get("concreteGrade", "M35")),
         "steelGrade": str(payload.get("steelGrade") or st_base.get("steelGrade") or base_spec.get("steelGrade", "Fe500D")),
         "layers": layers,
+        "custom_spray_groups": custom_sgs,
+        "is_custom_template": bool((base_tpl or {}).get("custom")),
         "spray_groups": sgs,
         "total_steel_kg": wt_kg,
         "steel_ratio_kg_m3": round(wt_kg / vol_m3, 1),
@@ -534,8 +670,21 @@ def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, An
     demands = _summarize_station_demands(ref_stations)
     standard_already_optimal = bool(base_eval["all_pass"] and 0.65 <= float(base_eval["worst_dc"]) <= 0.98)
 
-    # 2. Evaluate ALL untouched standard templates + clean Bar-Dia / Spacing options ONLY!
+    # 2. Evaluate ALL untouched standard templates + eligible user Custom Templates + clean Bar-Dia / Spacing options!
     builtins = get_builtins_for_studio_comp(studio_comp)
+    store_snap = get_store_snapshot()
+    payload_customs = payload.get("custom_templates") if isinstance(payload.get("custom_templates"), list) else []
+    seen_c_ids: set[str] = set()
+    custom_tpls: list[dict[str, Any]] = []
+    for ct in [*payload_customs, *(store_snap.get("custom_templates") or [])]:
+        if _is_eligible_custom_tpl(ct, studio_comp):
+            cid_s = str(ct.get("id"))
+            if cid_s not in seen_c_ids:
+                seen_c_ids.add(cid_s)
+                ct_copy = copy.deepcopy(ct)
+                ct_copy["custom"] = True
+                custom_tpls.append(ct_copy)
+    all_templates = list(builtins) + custom_tpls
     evaluated_candidates: list[dict[str, Any]] = []
     seen_fps: set[str] = set()
 
@@ -547,16 +696,29 @@ def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, An
         sz_cand: str,
         change_notes: list[str],
         levers: set[str],
+        extra_spray_cand: list[dict[str, Any]] | None = None,
     ) -> None:
-        fp = f"{tpl_meta['id']}|" + ";".join(
-            f"{l.get('mark')}:{l.get('dia')}:{l.get('qty')}:{l.get('endPitchMm',0)}:{l.get('midPitchMm',0)}"
-            for l in layers_cand
+        csg_list = copy.deepcopy(extra_spray_cand or [])
+        fp = (
+            f"{tpl_meta['id']}|"
+            + ";".join(
+                f"{l.get('mark')}:{l.get('dia')}:{l.get('qty')}:{l.get('endPitchMm',0)}:{l.get('midPitchMm',0)}"
+                for l in layers_cand
+            )
+            + "|"
+            + ";".join(
+                f"{sg.get('mark')}:{sg.get('dia_mm')}:{(sg.get('gap') or {}).get('gap_mm', 0)}:{(sg.get('gap') or {}).get('count', 0)}"
+                for sg in csg_list
+            )
         )
         if fp in seen_fps:
             return
         seen_fps.add(fp)
 
-        sgs = compile_layers_to_spray_groups(studio_comp, prms, cov, layers_cand, pat_cand, cut_cand, sz_cand)
+        sgs_layers = compile_layers_to_spray_groups(studio_comp, prms, cov, layers_cand, pat_cand, cut_cand, sz_cand) if layers_cand else []
+        sgs = sgs_layers + copy.deepcopy(csg_list)
+        if not sgs:
+            return
         ev3 = evaluate_spray_groups_3d(studio_comp, prms, cov, sgs, max_vis_per_instance=96)
         if _has_cover_defect(studio_comp, prms, cov, ev3):
             return
@@ -575,22 +737,28 @@ def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, An
         wt_kg = round(float(ev3["total_steel_kg"]), 1)
         vol_m3 = max(0.01, float(ev3.get("concrete_m3") or 1.0))
         is_same_tpl = (tpl_meta["id"] == base_default_id)
+        is_cust_tpl = bool(tpl_meta.get("custom"))
         scope_lbl = _change_scope_label(is_same_tpl, levers)
         is_tuned = bool(levers)
         sav_kg_c = round(max(0.0, baseline_kg - wt_kg), 1)
         sav_pct_c = round((sav_kg_c / max(1.0, baseline_kg)) * 100.0, 1)
+        if is_cust_tpl:
+            disp_name = f"Custom {tpl_meta['name'][:34]} + {scope_lbl}" if is_tuned else f"Custom {tpl_meta['name'][:42]}"
+        else:
+            disp_name = (
+                f"{tpl_meta['id']} + {scope_lbl}"
+                if is_tuned
+                else f"Standard {tpl_meta['id']} ({tpl_meta.get('arrangementTag') or tpl_meta['name'][:36]})"
+            )
 
         evaluated_candidates.append({
             "template_id": f"OPT_{tpl_meta['id']}",
             "base_template_id": tpl_meta["id"],
             "base_template_name": tpl_meta["name"],
-            "name": (
-                f"{tpl_meta['id']} + {scope_lbl}"
-                if is_tuned
-                else f"Standard {tpl_meta['id']} ({tpl_meta.get('arrangementTag') or tpl_meta['name'][:36]})"
-            ),
-            "arrangement_tag": tpl_meta.get("arrangementTag", ""),
+            "name": disp_name,
+            "arrangement_tag": tpl_meta.get("arrangementTag") or ("Custom Template" if is_cust_tpl else ""),
             "code_ref": tpl_meta.get("codeRef", "IRC:112-2020 / IS:2502"),
+            "is_custom_template": is_cust_tpl,
             "is_tuned": is_tuned,
             "change_scope": scope_lbl,
             "allowed_levers_used": sorted(levers),
@@ -601,6 +769,7 @@ def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, An
             "concreteGrade": f"M{int(round(fck))}",
             "steelGrade": "Fe550D" if fy >= 540 else "Fe500D",
             "layers": layers_cand,
+            "custom_spray_groups": csg_list,
             "spray_groups": sgs,
             "total_steel_kg": wt_kg,
             "steel_ratio_kg_m3": round(wt_kg / vol_m3, 1),
@@ -616,43 +785,57 @@ def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, An
             "tuned_changes": change_notes,
         })
 
-    for tpl in builtins:
+    for tpl in all_templates:
         st = tpl.get("studioState") or {}
-        t_layers = copy.deepcopy(st.get("layers") or base_spec["layers"])
+        raw_csg_t = (
+            tpl.get("customSprayGroups")
+            if isinstance(tpl.get("customSprayGroups"), list) and len(tpl["customSprayGroups"]) > 0
+            else (st.get("customSprayGroups") if isinstance(st.get("customSprayGroups"), list) and len(st["customSprayGroups"]) > 0 else [])
+        )
+        has_st_layers = isinstance(st.get("layers"), list) and len(st["layers"]) > 0
+        if not has_st_layers and not raw_csg_t and isinstance(tpl.get("sprayGroups"), list) and len(tpl["sprayGroups"]) > 0:
+            raw_csg_t = tpl["sprayGroups"]
+        t_csg = copy.deepcopy(raw_csg_t)
+        t_layers = copy.deepcopy(st["layers"]) if has_st_layers else ([] if t_csg else copy.deepcopy(base_spec["layers"]))
         t_pat = str(st.get("activePattern") or tpl.get("pattern") or "uniform_straight")
         t_cut = float(st.get("cutRatio") if st.get("cutRatio") is not None else tpl.get("cutRatio", 0.20))
         t_sz = str(st.get("stirrupZone") or tpl.get("stirrupZone") or "zoned_3")
 
-        # (a) Pure Untouched Standard Template Option (Template-only option!)
-        _eval_and_record(tpl, t_layers, t_pat, t_cut, t_sz, [], set())
+        # (a) Pure Untouched Template Option (Built-in OR Custom!)
+        _eval_and_record(tpl, t_layers, t_pat, t_cut, t_sz, [], set(), extra_spray_cand=t_csg)
 
-        # (b) Pure Stirrup Dia/Spacing option on this standard template (keeps flexural bars untouched!)
-        tie_only_layers = copy.deepcopy(t_layers)
-        tie_notes: list[str] = []
-        tie_levers: set[str] = set()
-        for idx_l, ly_item in enumerate(tie_only_layers):
-            if ly_item.get("role") == "tie":
-                t_ly, sn, slv = _tune_stirrup_dia_and_spacing_only(ly_item, studio_comp, demands, d_eff, seismic_zone, t_sz)
-                tie_only_layers[idx_l] = t_ly
-                tie_notes.extend(sn)
-                tie_levers.update(slv)
-                break
-        if tie_levers:
-            _eval_and_record(tpl, tie_only_layers, t_pat, t_cut, t_sz, tie_notes, tie_levers)
-
-        # (c) Clean Bar-Dia / Spacing options (exact template bar counts, legs & cutRatio preserved!)
-        for v_layers, v_notes, v_levers in _generate_dia_spacing_variants(studio_comp, t_layers, demands):
-            cand_l = copy.deepcopy(v_layers)
-            all_n = list(v_notes)
-            all_lv = set(v_levers)
-            for idx_l, ly_item in enumerate(cand_l):
+        if t_layers:
+            # (b) Pure Stirrup Dia/Spacing option on this template (keeps flexural bars untouched!)
+            tie_only_layers = copy.deepcopy(t_layers)
+            tie_notes: list[str] = []
+            tie_levers: set[str] = set()
+            for idx_l, ly_item in enumerate(tie_only_layers):
                 if ly_item.get("role") == "tie":
                     t_ly, sn, slv = _tune_stirrup_dia_and_spacing_only(ly_item, studio_comp, demands, d_eff, seismic_zone, t_sz)
-                    cand_l[idx_l] = t_ly
-                    all_n.extend(sn)
-                    all_lv.update(slv)
+                    tie_only_layers[idx_l] = t_ly
+                    tie_notes.extend(sn)
+                    tie_levers.update(slv)
                     break
-            _eval_and_record(tpl, cand_l, t_pat, t_cut, t_sz, all_n, all_lv)
+            if tie_levers:
+                _eval_and_record(tpl, tie_only_layers, t_pat, t_cut, t_sz, tie_notes, tie_levers, extra_spray_cand=t_csg)
+
+            # (c) Clean Bar-Dia / Spacing options on template layers (exact bar counts, legs & cutRatio preserved!)
+            for v_layers, v_notes, v_levers in _generate_dia_spacing_variants(studio_comp, t_layers, demands):
+                cand_l = copy.deepcopy(v_layers)
+                all_n = list(v_notes)
+                all_lv = set(v_levers)
+                for idx_l, ly_item in enumerate(cand_l):
+                    if ly_item.get("role") == "tie":
+                        t_ly, sn, slv = _tune_stirrup_dia_and_spacing_only(ly_item, studio_comp, demands, d_eff, seismic_zone, t_sz)
+                        cand_l[idx_l] = t_ly
+                        all_n.extend(sn)
+                        all_lv.update(slv)
+                        break
+                _eval_and_record(tpl, cand_l, t_pat, t_cut, t_sz, all_n, all_lv, extra_spray_cand=t_csg)
+        if t_csg:
+            # (d) Mouse-Drawn Custom Spray Template (`Bar Line + Array Path + Gap`): tune Bar Dia & Spacing cleanly!
+            for v_csg, v_notes, v_levers in _generate_custom_spray_variants(studio_comp, t_csg, demands):
+                _eval_and_record(tpl, t_layers, t_pat, t_cut, t_sz, v_notes, v_levers, extra_spray_cand=v_csg)
 
     # 3. Rank: PASS first -> prefer pure standard template if within 3% weight of tuned -> lowest steel kg
     evaluated_candidates.sort(
@@ -701,6 +884,8 @@ def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, An
             "concreteGrade": c["concreteGrade"],
             "steelGrade": c["steelGrade"],
             "layers": c["layers"],
+            "custom_spray_groups": c.get("custom_spray_groups") or [],
+            "is_custom_template": bool(c.get("is_custom_template")),
             "total_steel_kg": c["total_steel_kg"],
             "steel_ratio_kg_m3": c["steel_ratio_kg_m3"],
             "steel_saved_kg": c["steel_saved_kg"],

@@ -578,18 +578,26 @@
         return {
           ...t,
           isDefault: Boolean(defId && defId === t.id),
-          ev: liveSp ? { ...ev, weightKg: liveSp.weightKg } : ev,
+          ev,
           liveSpray: liveSp,
           summary: mainStr + cutStr,
         };
       });
-      // Keep Template #1 (Default) & standard arrangements in clean logical order (Default first, then by spray weight)
+      // Sort by Default star first, then passing & lowest weight so Custom + Built-in compete fairly in Auto mode (K-110)!
       ranked.sort((a, b) => {
         if (Boolean(a.isDefault) !== Boolean(b.isDefault)) return a.isDefault ? -1 : 1;
-        if (Boolean(a.custom) !== Boolean(b.custom)) return a.custom ? 1 : -1;
-        return String(a.id).localeCompare(String(b.id));
+        const aPass = Boolean(a.ev && a.ev.pass);
+        const bPass = Boolean(b.ev && b.ev.pass);
+        if (aPass !== bPass) return aPass ? -1 : 1;
+        return Number((a.ev && a.ev.weightKg) || 1e9) - Number((b.ev && b.ev.weightKg) || 1e9);
       });
-      let chosenEntry = ranked.find(x => x.isDefault) || ranked[0];
+      const bestAutoPool = ranked.slice().sort((a, b) => {
+        const aPass = Boolean(a.ev && a.ev.pass);
+        const bPass = Boolean(b.ev && b.ev.pass);
+        if (aPass !== bPass) return aPass ? -1 : 1;
+        return Number((a.ev && a.ev.weightKg) || 1e9) - Number((b.ev && b.ev.weightKg) || 1e9);
+      });
+      let chosenEntry = bestAutoPool[0] || ranked[0];
       let modeOut = "auto";
       if ((cfg.mode === "manual" || cfg.mode === "default") && wantManId) {
         const found = ranked.find(x => x.id === wantManId);
@@ -2988,6 +2996,7 @@
               </div>
             </div>
             <div style="font-size:11px;color:var(--ink2);margin-top:2px">${esc(rk.codeRef)}${sgCount ? ` · <b>${esc(sgCount)}</b>` : ""}</div>
+            ${isAuto && rk.summary ? `<div style="font-size:11px;color:#0f766e;font-weight:600;margin-top:3px;font-family:monospace">⚡ Auto Fit: ${esc(rk.summary)}</div>` : ""}
             ${rk.desc ? `<div style="font-size:10.5px;color:var(--ink2);margin-top:3px;line-height:1.35">${esc(rk.desc)}</div>` : ""}
             <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;padding-top:5px;border-top:1px dashed var(--line2);font-family:monospace;font-size:11px">
               <span>${esc(rk.concreteGrade || "M35")} · Cov ${rk.cover || state.cover}mm · ${esc(String(rk.pattern || "").replace(/_/g, " "))}</span>

@@ -500,9 +500,15 @@
     const minSp = clamp(Number(input.minSpacingMm || 100), 75, 220);
     const maxSp = clamp(Math.max(minSp + 20, Number(input.maxSpacingMm || 200)), 100, 300);
     const id = input.id || ("CUST-" + Date.now().toString(36).toUpperCase().slice(-5));
-    const stComp = input.studioComp || (input.studioState && input.studioState.activeComp) || null;
+    const stComp = input.studioComp || (input.studioState && input.studioState.activeComp) || resolveStudioCompForBridge(comp, null, null);
     const stParams = (input.studioState && input.studioState.params) || null;
     const enrichedCgs = _enrichCustomGroupsNorm(stComp, stParams, input.customGroups3D || []);
+    const topSpray = Array.isArray(input.sprayGroups)
+      ? JSON.parse(JSON.stringify(input.sprayGroups))
+      : ((input.studioState && Array.isArray(input.studioState.sprayGroups)) ? JSON.parse(JSON.stringify(input.studioState.sprayGroups)) : []);
+    const topCustomSpray = Array.isArray(input.customSprayGroups)
+      ? JSON.parse(JSON.stringify(input.customSprayGroups))
+      : ((input.studioState && Array.isArray(input.studioState.customSprayGroups)) ? JSON.parse(JSON.stringify(input.studioState.customSprayGroups)) : []);
 
     const tpl = {
       id,
@@ -527,6 +533,8 @@
       preferredMode: input.preferredMode || null,
       studioComp: stComp,
       studioState: input.studioState ? JSON.parse(JSON.stringify(input.studioState)) : null,
+      sprayGroups: topSpray,
+      customSprayGroups: topCustomSpray,
       customGroups3D: enrichedCgs,
       desc: String(input.desc || `Custom ${pat.replace(/_/g, " ")} arrangement (${dias.map(d => "Ø" + d).join("/")}, ${minSp}–${maxSp} mm).`).slice(0, 220),
     };
@@ -569,13 +577,221 @@
     return next;
   }
 
+  function _studioCompOfTpl(t) {
+    if (!t || typeof t !== "object") return "";
+    return String(t.studioComp || (t.studioState && t.studioState.activeComp) || "").trim();
+  }
+
+  function _isCustomEligibleForAuto(t, activeStudioComp) {
+    if (!t || typeof t !== "object") return false;
+    if (!t.custom) return true;
+    if (_isCorruptedHalfCustomTpl(t)) return false;
+    const nm = String(t.name || "");
+    if (/\b(blank|empty|cleared|near-blank)\b/i.test(nm)) return false;
+    const tSc = _studioCompOfTpl(t);
+    if (!tSc || (activeStudioComp && tSc !== activeStudioComp)) return false;
+    const st = t.studioState && typeof t.studioState === "object" ? t.studioState : null;
+    const visLayers = (st && Array.isArray(st.layers)) ? st.layers.filter(l => l && l.visible !== false) : [];
+    const rawExtra = Array.isArray(t.customSprayGroups) && t.customSprayGroups.length
+      ? t.customSprayGroups
+      : (st && Array.isArray(st.customSprayGroups) && st.customSprayGroups.length
+        ? st.customSprayGroups
+        : (!visLayers.length && Array.isArray(t.sprayGroups) ? t.sprayGroups : []));
+    const visExtra = (rawExtra || []).filter(sg => sg && sg.visible !== false);
+    const allVis = [...visLayers, ...visExtra];
+    if (allVis.length < 2) return false;
+
+    if (tSc === "psci_girder" || tSc === "psc_box_1cell") {
+      const hasPt = allVis.some(it => String(it.role || "").toLowerCase() === "pt_tendon" || /pt|parabolic/i.test(String(it.shape || "")));
+      if (!hasPt) return false;
+    }
+    if (["tbeam_3g", "psci_girder", "psc_box_1cell", "cross_girder", "pier_cap", "pier_circ", "pier_rect"].includes(tSc)) {
+      const hasShearTie = allVis.some(it => {
+        const rl = String(it.role || "").toLowerCase();
+        const sh = String(it.shape || "");
+        return ["tie", "helix", "stirrup", "diamond_tie", "link"].includes(rl) || /51|77|31|tie|stirrup|helical/i.test(sh);
+      });
+      if (!hasShearTie) return false;
+    }
+    return true;
+  }
+
+  // Evaluate true 3D Spray steel weight factor of a Custom Template vs Built-in reference at identical main dia/qty
+  // so custom secondary/distribution/mouse-drawn bar savings or additions compete 100% fairly in Auto mode!
+  function _getCustomSprayWeightFactor(tpl, dem) {
+    if (!tpl || !tpl.custom || typeof window === "undefined" || !window.DL_REBAR_SPRAY) return 1.0;
+    const S = window.DL_REBAR_SPRAY;
+    const sc = (dem && dem._studioComp) || _studioCompOfTpl(tpl);
+    if (!sc) return 1.0;
+    const refBuilt = BUILTIN_TEMPLATES.find(b => b.studioComp === sc && b.pattern === (tpl.pattern || "alternate_curtailed"))
+      || BUILTIN_TEMPLATES.find(b => b.studioComp === sc);
+    if (!refBuilt || !refBuilt.studioState) return 1.0;
+    try {
+      const pRef = refBuilt.defaultParams || (tpl.studioState && tpl.studioState.params) || {};
+      const covRef = Number((tpl.studioState && tpl.studioState.cover) || tpl.cover || refBuilt.cover || 45);
+      const refDia = (dem && dem.mode === "spacing") ? 16 : 25;
+      const refQty = (dem && dem.mode === "spacing") ? 150 : 12;
+
+      const evalNorm = tObj => {
+        const st = (tObj && tObj.studioState) || {};
+        const lys = Array.isArray(st.layers) ? JSON.parse(JSON.stringify(st.layers)).filter(l => l && l.visible !== false) : [];
+        lys.forEach((l, idx) => {
+          if (l.role === "main" || (idx === 0 && l.role !== "tie" && l.role !== "haunch")) {
+            l.dia = refDia;
+            l.altDia = 0;
+            l.qty = refQty;
+          } else if (l.role === "curtailed" && String(l.mode || "").toLowerCase() === "spacing") {
+            l.dia = refDia;
+            l.altDia = 0;
+            l.qty = refQty;
+          }
+        });
+        const compSgs = lys.length
+          ? S.compileLayersToSprayGroups(
+              sc, pRef, covRef, lys,
+              st.activePattern || tObj.pattern || "uniform_straight",
+              st.cutRatio != null ? Number(st.cutRatio) : Number(tObj.cutRatio || 0.20),
+              st.stirrupZone || tObj.stirrupZone || "zoned_3"
+            )
+          : [];
+        const rawExtra = Array.isArray(tObj.customSprayGroups) && tObj.customSprayGroups.length
+          ? tObj.customSprayGroups
+          : (Array.isArray(st.customSprayGroups) && st.customSprayGroups.length
+            ? st.customSprayGroups
+            : (!lys.length && Array.isArray(tObj.sprayGroups) ? tObj.sprayGroups : []));
+        const extraSgs = JSON.parse(JSON.stringify(rawExtra || [])).filter(sg => sg && sg.visible !== false);
+        let tunedFirstExtra = false;
+        if (!lys.length && extraSgs.length) {
+          extraSgs.forEach(sg => {
+            const rl = String(sg.role || "").toLowerCase();
+            if (!tunedFirstExtra && rl !== "tie" && rl !== "diamond_tie" && rl !== "link" && rl !== "haunch") {
+              sg.dia_mm = refDia;
+              if (sg.gap) {
+                if (sg.gap.mode === "count") sg.gap.count = refQty;
+                else sg.gap.gap_mm = refQty;
+              }
+              tunedFirstExtra = true;
+            }
+          });
+        }
+        const allSg = [...compSgs, ...extraSgs];
+        if (!allSg.length) return 0;
+        const ev3 = S.evaluateSprayGroups3D(sc, pRef, covRef, allSg, 4);
+        return Number(ev3 && ev3.total_steel_kg) || 0;
+      };
+
+      const wRef = evalNorm(refBuilt);
+      const wCust = evalNorm(tpl);
+      if (wRef > 1.0 && wCust > 1.0) {
+        return clamp(wCust / wRef, 0.55, 2.25);
+      }
+    } catch (_) {}
+    return 1.0;
+  }
+
+  // Clone a winning Custom Template in Auto mode with its Auto-selected `diaMm` & `spacingMm` / `count`
+  // synced into `studioState.layers`, `customSprayGroups` & `sprayGroups` so 3D, Report & GFC Drawings match 1:1!
+  function _applyAutoEvToCustomTemplate(tpl, ev, dem, activeStudioComp) {
+    if (!tpl || !ev) return tpl;
+    const cloned = JSON.parse(JSON.stringify(tpl));
+    const sc = activeStudioComp || _studioCompOfTpl(cloned) || "solid_slab";
+    if (!cloned.studioState || typeof cloned.studioState !== "object") {
+      cloned.studioState = {
+        activeComp: sc,
+        cover: cloned.cover || 45,
+        activePattern: ev.pattern || cloned.pattern || "uniform_straight",
+        cutRatio: ev.cutRatio != null ? ev.cutRatio : (cloned.cutMin || 0.20),
+        stirrupZone: cloned.stirrupZone || "zoned_3",
+        layers: [],
+        customSprayGroups: [],
+      };
+    }
+    const st = cloned.studioState;
+    if (ev.cutRatio != null && st.activePattern !== "uniform_straight") {
+      st.cutRatio = ev.cutRatio;
+      cloned.cutRatio = ev.cutRatio;
+    }
+    const lys = Array.isArray(st.layers) ? st.layers : [];
+    let mainUpdated = false;
+    lys.forEach((ly, idx) => {
+      if (!ly || ly.visible === false) return;
+      const rl = String(ly.role || "").toLowerCase();
+      const lMode = String(ly.mode || dem.mode || "spacing").toLowerCase();
+      if (!mainUpdated && (rl === "main" || (idx === 0 && rl !== "tie" && rl !== "diamond_tie" && rl !== "link" && rl !== "haunch" && rl !== "cb_long"))) {
+        ly.dia = ev.diaMm;
+        ly.altDia = 0;
+        if (lMode === "spacing" && ev.spacingMm > 0) ly.qty = ev.spacingMm;
+        else if (lMode === "count" && ev.count > 0) ly.qty = ev.count;
+        mainUpdated = true;
+      } else if (rl === "curtailed" && lMode === "spacing" && ev.spacingMm > 0) {
+        ly.dia = ev.diaMm;
+        ly.altDia = 0;
+        ly.qty = ev.spacingMm;
+      } else if (rl === "deck_tr" && (sc === "pile_cap" || sc === "open_footing") && lMode === "spacing" && ev.spacingMm > 0) {
+        ly.dia = ev.diaMm;
+        ly.altDia = 0;
+        ly.qty = ev.spacingMm;
+      } else if (rl === "tie" && ev.stirrupSupMm > 0) {
+        ly.endPitchMm = ev.stirrupSupMm;
+        ly.midPitchMm = ev.stirrupMidMm || ev.stirrupSupMm;
+        ly.qty = ev.stirrupSupMm;
+      }
+    });
+
+    const tuneSprayArr = arr => {
+      if (!Array.isArray(arr) || !arr.length) return;
+      let tunedMainSg = mainUpdated;
+      arr.forEach(sg => {
+        if (!sg || sg.visible === false) return;
+        const rl = String(sg.role || "").toLowerCase();
+        if (!tunedMainSg && rl !== "tie" && rl !== "diamond_tie" && rl !== "link" && rl !== "haunch" && rl !== "cb_long") {
+          sg.dia_mm = ev.diaMm;
+          if (sg.gap) {
+            if (sg.gap.mode === "count" && ev.count > 0) sg.gap.count = ev.count;
+            else if (ev.spacingMm > 0) sg.gap.gap_mm = ev.spacingMm;
+          }
+          tunedMainSg = true;
+        }
+      });
+    };
+    tuneSprayArr(cloned.customSprayGroups);
+    tuneSprayArr(st.customSprayGroups);
+
+    if (typeof window !== "undefined" && window.DL_REBAR_SPRAY) {
+      try {
+        const S = window.DL_REBAR_SPRAY;
+        const pUse = st.params || cloned.defaultParams || {};
+        const covUse = Number(st.cover || cloned.cover || 45);
+        const compSg = lys.length
+          ? S.compileLayersToSprayGroups(
+              sc, pUse, covUse, lys,
+              st.activePattern || cloned.pattern || "uniform_straight",
+              st.cutRatio != null ? Number(st.cutRatio) : 0.20,
+              st.stirrupZone || cloned.stirrupZone || "zoned_3"
+            )
+          : [];
+        const extraSg = Array.isArray(cloned.customSprayGroups) && cloned.customSprayGroups.length
+          ? cloned.customSprayGroups
+          : (Array.isArray(st.customSprayGroups) ? st.customSprayGroups : []);
+        if (compSg.length || extraSg.length) {
+          const mergedSg = [...compSg, ...extraSg];
+          cloned.sprayGroups = mergedSg;
+          st.sprayGroups = JSON.parse(JSON.stringify(mergedSg));
+        }
+      } catch (_) {}
+    }
+    cloned._autoTunedCustom = true;
+    return cloned;
+  }
+
   function getTemplatesForComponent(compKey, studioCompFilter) {
     const sc = String(studioCompFilter || "").trim();
     const builtins = sc
       ? BUILTIN_TEMPLATES.filter(t => t.studioComp === sc)
       : BUILTIN_TEMPLATES.filter(t => (Array.isArray(t.bridgeKeys) ? t.bridgeKeys.includes(compKey) : t.component === compKey));
     const customs = getCustomTemplates().filter(t => {
-      if (sc && t.studioComp) return t.studioComp === sc;
+      const tSc = _studioCompOfTpl(t);
+      if (sc) return tSc === sc;
       return t.component === compKey;
     });
     return builtins.concat(customs);
@@ -1179,13 +1395,20 @@
     }
 
     // Parametric Auto-Sweep across all allowed diameters, spacings/counts & cut-off ratios!
-    const dias = Array.isArray(tpl.allowedDias) && tpl.allowedDias.length ? tpl.allowedDias : [16, 20, 25];
+    const baseDias = Array.isArray(tpl.allowedDias) && tpl.allowedDias.length ? tpl.allowedDias : [16, 20, 25];
+    // K-110: For Custom Templates in Auto mode, merge practical IRC diameters so Auto can freely step up/down Dia as well as Spacing!
+    const dias = tpl.custom
+      ? Array.from(new Set([...baseDias, ...(dem.mode === "spacing" ? [12, 16, 20, 25] : [16, 20, 25, 28, 32])])).sort((a, b) => a - b)
+      : baseDias;
+    const customWtFactor = tpl.custom ? _getCustomSprayWeightFactor(tpl, dem) : 1.0;
     const cutCandidates = [];
     if (tpl.pattern === "uniform_straight") {
       cutCandidates.push(0.0);
     } else {
-      const lo = clamp(Number(tpl.cutMin || 0.14), 0.08, 0.46);
-      const hi = clamp(Number(tpl.cutMax || 0.32), lo, 0.50);
+      const rawLo = clamp(Number(tpl.cutMin || 0.14), 0.08, 0.46);
+      const lo = tpl.custom ? Math.min(0.14, rawLo) : rawLo;
+      const rawHi = clamp(Number(tpl.cutMax || 0.32), lo, 0.50);
+      const hi = tpl.custom ? Math.max(0.30, rawHi) : rawHi;
       for (let c = lo; c <= hi + 1e-6; c += 0.02) cutCandidates.push(+c.toFixed(2));
     }
 
@@ -1196,14 +1419,23 @@
       const aB = barAreaMm2(d);
       const pitchList = [];
       if (dem.mode === "spacing") {
-        const minSp = Math.max(75, Number(tpl.minSpacingMm || 95));
-        const maxSp = Math.min(250, Number(tpl.maxSpacingMm || 220));
-        // Exact analytical max spacing that satisfies Ast_req, plus nearby 5mm steps
+        const minSp = tpl.custom
+          ? Math.min(90, Math.max(75, Number(tpl.minSpacingMm || 90)))
+          : Math.max(75, Number(tpl.minSpacingMm || 95));
+        const maxSp = tpl.custom
+          ? Math.max(220, Math.min(250, Number(tpl.maxSpacingMm || 220)))
+          : Math.min(250, Number(tpl.maxSpacingMm || 220));
+        // Include standard Indian site pitches (100/125/150/175/200 mm) first + nearby 5mm steps
+        [100, 125, 150, 175, 200].forEach(spStd => {
+          if (spStd >= minSp && spStd <= maxSp) pitchList.push(spStd);
+        });
         const spExact = Math.floor(((aB * 1000) / Math.max(1, dem.astReqMain)) / 5) * 5;
-        for (let sp = minSp; sp <= maxSp; sp += 10) pitchList.push(sp);
-        if (spExact >= minSp && spExact <= maxSp) {
+        for (let sp = minSp; sp <= maxSp; sp += 10) {
+          if (!pitchList.includes(sp)) pitchList.push(sp);
+        }
+        if (spExact >= minSp && spExact <= maxSp && !pitchList.includes(spExact)) {
           pitchList.push(spExact);
-          if (spExact - 5 >= minSp) pitchList.push(spExact - 5);
+          if (spExact - 5 >= minSp && !pitchList.includes(spExact - 5)) pitchList.push(spExact - 5);
         }
       } else {
         const minCnt = dem.compKey === "pier_stem" ? 8 : 4;
@@ -1215,7 +1447,10 @@
 
       for (const pc of pitchList) {
         for (const cr of cutCandidates) {
-          const ev = evaluateCandidate(tpl, dem, d, pc, cr);
+          const evRaw = evaluateCandidate(tpl, dem, d, pc, cr);
+          const ev = tpl.custom && Math.abs(customWtFactor - 1.0) > 0.005
+            ? { ...evRaw, weightKg: Math.max(1, Math.round(evRaw.weightKg * customWtFactor)) }
+            : evRaw;
           if (ev.pass) {
             if (!bestPass || ev.weightKg < bestPass.weightKg || (ev.weightKg === bestPass.weightKg && ev.utilPct > bestPass.utilPct)) {
               bestPass = ev;
@@ -1285,11 +1520,12 @@
       const def = COMPONENT_DEFS[compKey];
       const dem = computeComponentDemand(compKey, r, p);
       const activeStudioComp = resolveStudioCompForBridge(compKey, r, p);
+      dem._studioComp = activeStudioComp;
       const templates = getTemplatesForComponent(compKey, activeStudioComp);
       const allCompTemplates = getTemplatesForComponent(compKey);
       const userCfg = cfgMap[compKey] || { mode: "auto" };
 
-      // Optimize every template in Auto competition
+      // Optimize every template (Built-in + User Custom!) in Auto competition
       const ranked = templates.map(tpl => {
         const autoEv = optimizeTemplate(tpl, dem, null);
         return { tpl, ev: autoEv };
@@ -1305,8 +1541,8 @@
         || ranked[ranked.length - 1];
       const baselineKg = baselineItem ? baselineItem.ev.weightKg : 1000;
 
-      // Auto Economical Mode selects from verified built-in IRC/PWD templates so user/AI custom templates for other bridge types never hijack Auto mode silently!
-      const autoRanked = ranked.filter(x => !x.tpl.custom);
+      // K-110: Auto Economical Mode evaluates BOTH verified Built-in templates AND eligible user Custom Templates matching `activeStudioComp`!
+      const autoRanked = ranked.filter(x => _isCustomEligibleForAuto(x.tpl, activeStudioComp));
       const autoWinner = autoRanked[0] || ranked[0];
       let chosenTpl = autoWinner ? autoWinner.tpl : templates[0];
       let chosenEv = autoWinner ? autoWinner.ev : null;
@@ -1335,9 +1571,10 @@
           chosenEv = optimizeTemplate(matchTpl, dem, hasCustomNums ? userCfg : prefOv);
         }
       } else if (userCfg.mode !== "force_auto" && defTplId) {
-        // User starred a permanent Default Template (`★ Default`) for this component!
+        // User starred a permanent Default Template (`★ Default`) for this component (must match active studioComp shape!)
         const defMatch = findTplById(defTplId);
-        if (defMatch) {
+        const defSc = _studioCompOfTpl(defMatch);
+        if (defMatch && (!defSc || defSc === activeStudioComp)) {
           selMode = "default";
           chosenTpl = defMatch;
           const prefOv = defMatch.preferredDiaMm > 0
@@ -1350,12 +1587,24 @@
           chosenEv = optimizeTemplate(defMatch, dem, prefOv);
         }
       } else {
-        // Non-destructive MIDAS-NX `auto_optimized` overlay (never modifies any of the 53 standard templates!)
+        // Non-destructive MIDAS-NX `auto_optimized` overlay (unless a newly created Custom Template in Auto is even lighter & passes!)
         const autoOptMatch = getAutoOptimizedForComp(compKey, activeStudioComp);
-        if (autoOptMatch) {
+        const autoOptEv = autoOptMatch ? (optimizeTemplate(autoOptMatch, dem, null) || chosenEv) : null;
+        const customBeatsAutoOpt = Boolean(
+          autoOptMatch &&
+          chosenTpl &&
+          chosenTpl.custom &&
+          chosenEv &&
+          chosenEv.pass &&
+          autoOptEv &&
+          chosenEv.weightKg < autoOptEv.weightKg - 1
+        );
+        if (autoOptMatch && !customBeatsAutoOpt) {
           selMode = "auto_optimized";
           chosenTpl = autoOptMatch;
-          chosenEv = optimizeTemplate(autoOptMatch, dem, null) || chosenEv;
+          chosenEv = autoOptEv;
+        } else if (chosenTpl && chosenTpl.custom && chosenEv) {
+          chosenTpl = _applyAutoEvToCustomTemplate(chosenTpl, chosenEv, dem, activeStudioComp);
         }
       }
 
@@ -1388,9 +1637,7 @@
         });
       }
 
-      const chosenKg = (chosenTpl && chosenTpl.totalSteelKg > 0 && (selMode === "manual" || selMode === "default" || selMode === "auto_optimized") && chosenTpl.studioState)
-        ? Number(chosenTpl.totalSteelKg)
-        : (chosenEv ? chosenEv.weightKg : baselineKg);
+      const chosenKg = chosenEv ? chosenEv.weightKg : baselineKg;
       totalChosenKg += chosenKg;
       totalBaselineKg += baselineKg;
 
@@ -1408,23 +1655,29 @@
         baselineKg,
         savedKg: baselineKg - chosenKg,
         savedPct: baselineKg > 0 ? +(((baselineKg - chosenKg) / baselineKg) * 100).toFixed(1) : 0,
-        ranked: ranked.map(x => ({
-          id: x.tpl.id,
-          name: x.tpl.name,
-          arrangementTag: x.tpl.arrangementTag || "",
-          studioComp: x.tpl.studioComp || activeStudioComp,
-          studioState: x.tpl.studioState || null,
-          concreteGrade: x.tpl.concreteGrade || (x.tpl.studioState && x.tpl.studioState.concreteGrade) || "",
-          cover: x.tpl.cover || (x.tpl.studioState && x.tpl.studioState.cover) || 0,
-          desc: x.tpl.desc || "",
-          codeRef: x.tpl.codeRef,
-          custom: Boolean(x.tpl.custom),
-          isDefault: Boolean(defTplId && defTplId === x.tpl.id),
-          pattern: x.tpl.pattern,
-          ev: (x.tpl.totalSteelKg > 0 && x.tpl.studioState) ? { ...x.ev, weightKg: Number(x.tpl.totalSteelKg) } : x.ev,
-          summary: formatArrangementSummary(x.ev, dem),
-          deltaPct: baselineKg > 0 ? +(((x.ev.weightKg - baselineKg) / baselineKg) * 100).toFixed(1) : 0,
-        })),
+        ranked: ranked.map(x => {
+          const tunedCust = (x.tpl.custom && selMode === "auto" && x.ev)
+            ? _applyAutoEvToCustomTemplate(x.tpl, x.ev, dem, activeStudioComp)
+            : x.tpl;
+          return {
+            id: x.tpl.id,
+            name: x.tpl.name,
+            arrangementTag: x.tpl.arrangementTag || "",
+            studioComp: x.tpl.studioComp || activeStudioComp,
+            studioState: tunedCust.studioState || null,
+            customSprayGroups: tunedCust.customSprayGroups || x.tpl.customSprayGroups || [],
+            concreteGrade: x.tpl.concreteGrade || (x.tpl.studioState && x.tpl.studioState.concreteGrade) || "",
+            cover: x.tpl.cover || (x.tpl.studioState && x.tpl.studioState.cover) || 0,
+            desc: x.tpl.desc || "",
+            codeRef: x.tpl.codeRef,
+            custom: Boolean(x.tpl.custom),
+            isDefault: Boolean(defTplId && defTplId === x.tpl.id),
+            pattern: x.tpl.pattern,
+            ev: x.ev,
+            summary: formatArrangementSummary(x.ev, dem),
+            deltaPct: baselineKg > 0 ? +(((x.ev.weightKg - baselineKg) / baselineKg) * 100).toFixed(1) : 0,
+          };
+        }),
       };
     }
 

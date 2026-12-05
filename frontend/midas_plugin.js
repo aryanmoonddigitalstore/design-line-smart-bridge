@@ -2517,6 +2517,7 @@
           cutRatio: opt.cutRatio,
           stirrupZone: opt.stirrupZone,
           layers: opt.layers,
+          custom_spray_groups: opt.custom_spray_groups || c.custom_spray_groups || [],
           worst_dc: opt.worst_dc != null ? opt.worst_dc : c.worst_dc,
           all_pass: opt.all_pass != null ? opt.all_pass : c.all_pass,
           tuned_changes: opt.tuned_changes || c.tuned_changes || [],

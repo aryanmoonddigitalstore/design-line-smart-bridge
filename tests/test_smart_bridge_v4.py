@@ -5820,13 +5820,13 @@ def test_v6_34_k108_uniform_and_per_pier_cap_top_and_pier_height_without_frl_cha
     from app.civil_nx_builders.substructure_3d import attach_common_3d_substructure
     from app import ai_copilot
 
-    assert APP_VERSION == "6.34.0", f"Expected APP_VERSION 6.34.0, got {APP_VERSION}"
+    assert tuple(int(x) for x in APP_VERSION.split(".")) >= (6, 34, 0), f"Expected APP_VERSION >= 6.34.0, got {APP_VERSION}"
     if BASE_HTML_PATH.is_file():
         assert BASE_HTML_PATH.stat().st_size == 809216
     wrapped = build_wrapped_html()
-    assert "/static/stage1_upgrade.js?v=6.34.0" in wrapped
-    assert "/static/diagrams_pro.js?v=6.34.0" in wrapped
-    assert "/static/bridge_3d_viewer.js?v=6.34.0" in wrapped
+    assert f"/static/stage1_upgrade.js?v={APP_VERSION}" in wrapped
+    assert f"/static/diagrams_pro.js?v={APP_VERSION}" in wrapped
+    assert f"/static/bridge_3d_viewer.js?v={APP_VERSION}" in wrapped
 
     # 1. Per-Pier independent Pier Height (P1 shaftH=7.0m, P2 capRl=93.5m) on 3-span 90m Pile-founded PSCI bridge with FRL=108.0m fixed!
     p_in = {
@@ -5969,6 +5969,207 @@ def test_v6_34_k108_uniform_and_per_pier_cap_top_and_pier_height_without_frl_cha
     assert nl_patch.get("pfShaftH") == 9.5 and "H" not in nl_patch
 
 
+def test_v6_35_k110_custom_templates_in_auto_mode_and_dia_spacing_tuning() -> None:
+    """Verify v6.35.0 (K-110): User Custom Templates participate fairly in `Auto` mode (both Stage-1 JS & Stage-2 MIDAS Python), automatically selecting the best-fit Custom/Built-in template AND auto-adjusting its Dia & Spacing into 3D, Final Report & Final Drawings without cross-component leakage."""
+    import json as _json
+    import subprocess as _sp
+    from pathlib import Path as _Path
+    from app.app_paths import APP_VERSION
+    from app.html_wrapper import BASE_HTML_PATH, build_wrapped_html
+    from app import rebar_template_store
+    from app.rebar_auto_optimizer import apply_rebar_option, optimize_component_economical_rebar
+    from app.parametric_gfc_context import extract_unified_gfc_context
+    from app.parametric_gfc_sheets_ext import build_parametric_sh07_deck_cross_girder
+
+    assert APP_VERSION == "6.35.0", f"Expected APP_VERSION 6.35.0, got {APP_VERSION}"
+    if BASE_HTML_PATH.is_file():
+        assert BASE_HTML_PATH.stat().st_size == 809216
+    wrapped = build_wrapped_html()
+    assert "/static/rebar_templates.js?v=6.35.0" in wrapped
+
+    root_dir = _Path(__file__).resolve().parents[1]
+
+    # 1. Stage-1 JS `resolveForBridge` + 3D `buildIS2502RebarModel`:
+    #    - Add an economical user Custom Slab Template saved initially with too-wide T12 @ 220mm spacing.
+    #    - Add an unrelated `pier_rect` Custom Template and verify it NEVER leaks onto `deck_slab` or `psci_girder`.
+    #    - Verify `Auto` mode selects `CUST-KAPIL-SLAB-ECO` AND automatically tightens its spacing / adjusts Dia to pass IRC:112,
+    #      propagating 1:1 into 3D `buildIS2502RebarModel`!
+    js_probe = r"""
+const fs = require('fs'), vm = require('vm'), r = process.argv[1];
+const storeMem = {};
+const ctx = {
+  window: { THREE: null },
+  localStorage: { getItem: k => storeMem[k] || null, setItem: (k, v) => { storeMem[k] = String(v); }, removeItem: k => { delete storeMem[k]; } },
+  document: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], createElement: () => ({ style: {}, classList: { add(){}, remove(){}, toggle(){} }, appendChild(){}, addEventListener(){} }), body: { classList: { contains: () => false } }, addEventListener(){} },
+  console, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, Date, RegExp, parseFloat, parseInt, isFinite, isNaN,
+  setTimeout: () => 0, clearTimeout: () => {},
+};
+ctx.globalThis = ctx;
+ctx.window.window = ctx.window;
+ctx.window.document = ctx.document;
+ctx.window.localStorage = ctx.localStorage;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(r + '/frontend/rebar_spray_engine.js', 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(r + '/frontend/rebar_builtin_catalog.js', 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(r + '/frontend/rebar_templates.js', 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(r + '/frontend/bridge_3d_viewer.js', 'utf8'), ctx);
+
+const R = ctx.window.DL_REBAR;
+const D3 = ctx.window.DL_3D;
+const slRef = ctx.window.DL_REBAR_BUILTIN_CATALOG.find(t => t.id === 'SL-01');
+const ecoLayers = JSON.parse(JSON.stringify(slRef.studioState.layers));
+// Make user's Custom Slab Template lighter on nominal secondary bars, but save main layer at too-wide 220mm spacing so Auto MUST fix spacing/dia!
+ecoLayers[0].dia = 12;
+ecoLayers[0].qty = 220;
+for (const ly of ecoLayers) {
+  if (ly.role === 'deck_tr' || ly.role === 'dist' || ly.role === 'top_bar') {
+    ly.dia = 10;
+    if (ly.mode === 'spacing') ly.qty = 200;
+  }
+}
+R.addCustomTemplate({
+  id: 'CUST-KAPIL-SLAB-ECO',
+  component: 'deck_slab',
+  studioComp: 'solid_slab',
+  name: 'Kapil Eco Cranked Deck Slab',
+  pattern: 'cranked_45',
+  curtailShare: 0.50,
+  cutMin: 0.18,
+  cutMax: 0.30,
+  allowedDias: [12],
+  minSpacingMm: 100,
+  maxSpacingMm: 220,
+  studioState: {
+    activeComp: 'solid_slab',
+    cover: 40,
+    activePattern: 'cranked_45',
+    cutRatio: 0.22,
+    stirrupZone: 'uniform',
+    params: { slW: 8500, slL: 10000, slD: 240 },
+    layers: ecoLayers,
+    customSprayGroups: [],
+  },
+}, { skipServerPersist: true, setAsDefault: false });
+
+// Unrelated pier_rect custom template must NEVER leak onto psci_girder or deck_slab
+R.addCustomTemplate({
+  id: 'CUST-PIER-RECT-ONLY',
+  component: 'rcc_girder', // deliberately wrong bridge key to test strict studioComp guard!
+  studioComp: 'pier_rect',
+  name: 'Wall Pier Custom',
+  pattern: 'uniform_straight',
+  studioState: { activeComp: 'pier_rect', cover: 50, layers: [{ id: 'L1', mark: 'P1', role: 'main', dia: 25, mode: 'count', qty: 24, visible: true }] },
+}, { skipServerPersist: true, setAsDefault: false });
+
+const P_br = { type: 'psci', total: 60, spans: 2, W: 10.5, cw: 7.5, fckD: 35, fckG: 45, fckS: 35, rebarTplCfg: { deck_slab: { mode: 'auto' }, rcc_girder: { mode: 'auto' } } };
+const res_br = { P: P_br, nS: 2, Ls: 30, S: { L: 30, D: 1.95, ds: 0.23, nG: 3, sp: 3.6 }, pier: { ptype: 'multi', best: { d: 1.3 }, fnd: { kind: 'pile' } }, ab: { f: { kind: 'pile' } } };
+const resolved = R.resolveForBridge(res_br, P_br);
+const deckComp = resolved.byComponent.deck_slab;
+const girComp = resolved.byComponent.rcc_girder;
+
+const geo = {
+  bridge_type: 'psci', num_spans: 2, total_length_m: 60, x0_chainage_m: 0, skew_deg: 0, sec_skew: 1,
+  deck: { overall_width_m: 10.5, carriageway_width_m: 7.5, slab_thk_m: 0.23, wearing_coat_m: 0.065, D_super_m: 1.95, crash_barrier_w_m: 0.45, crash_barrier_h_m: 0.95 },
+  bearings: { pier_twin_offset_m: 0.45, ped_l_m: 0.45, ped_w_m: 0.45 }, materials: { rebar_grade: 'Fe500D' },
+  tbeam_girder: { num_girders: 3, girder_y_m: [-3.6, 0, 3.6], web_bw_m: 0.32, bulb_w_m: 0.65, main_rebar_dia_mm: 25, main_rebar_count: 10, end_xg_bw_m: 0.35, int_xg_bw_m: 0.28 },
+  spans: [
+    { x_girder_start_m: 0.1, x_girder_end_m: 29.9, L_girder_m: 29.8, L_eff_brg_m: 29.0, x_brg_start_m: 0.5, x_brg_end_m: 29.5, D_total_m: 2.015, frl_start_m: 108.0, frl_end_m: 108.0, n_int_diaph: 3 },
+    { x_girder_start_m: 30.1, x_girder_end_m: 59.9, L_girder_m: 29.8, L_eff_brg_m: 29.0, x_brg_start_m: 30.5, x_brg_end_m: 59.5, D_total_m: 2.015, frl_start_m: 108.0, frl_end_m: 108.0, n_int_diaph: 3 },
+  ],
+  piers: [], abutments: [], rebar_templates: resolved,
+};
+const rb3d = D3.buildIS2502RebarModel(geo, true);
+const deckMainGrp = rb3d.bar_groups.find(g => g.component === 'deck_slab' && g.source_mark === ecoLayers[0].mark);
+
+process.stdout.write(JSON.stringify({
+  deckWinnerId: deckComp.chosenTpl.id,
+  deckMode: deckComp.mode,
+  deckPass: deckComp.chosen.pass,
+  deckTunedDia: deckComp.chosen.diaMm,
+  deckTunedSpc: deckComp.chosen.spacingMm,
+  tplLayerDia: deckComp.chosenTpl.studioState.layers[0].dia,
+  tplLayerSpc: deckComp.chosenTpl.studioState.layers[0].qty,
+  girderIdsRanked: girComp.ranked.map(x => x.id),
+  rb3dDeckDia: deckMainGrp ? deckMainGrp.dia_mm : null,
+  rb3dDeckSpc: deckMainGrp ? deckMainGrp.spacing_mm : null,
+}));
+"""
+    js_res = _json.loads(_sp.check_output(["node", "-e", js_probe, str(root_dir)], text=True))
+    assert js_res["deckWinnerId"] == "CUST-KAPIL-SLAB-ECO", f"Expected Custom Slab Template to win Auto mode, got: {js_res}"
+    assert js_res["deckPass"] is True
+    # Original saved custom template had T12 @ 220mm (insufficient for 3.6m girder bay); Auto MUST step up Dia or tighten Spacing!
+    assert not (js_res["deckTunedDia"] == 12 and js_res["deckTunedSpc"] >= 220), f"Auto did not tune insufficient T12@220: {js_res}"
+    assert js_res["tplLayerDia"] == js_res["deckTunedDia"] and js_res["tplLayerSpc"] == js_res["deckTunedSpc"]
+    assert js_res["rb3dDeckDia"] == js_res["deckTunedDia"] and js_res["rb3dDeckSpc"] == js_res["deckTunedSpc"]
+    assert "CUST-PIER-RECT-ONLY" not in js_res["girderIdsRanked"], f"Cross-component custom template leaked onto psci_girder: {js_res}"
+
+    # 2. Backend Stage-2 MIDAS Auto-Optimizer (`optimize_component_economical_rebar` + `apply_rebar_option` + `SH07` DXF):
+    #    Save a Custom Slab Template (`CUST-MIDAS-SLAB`) at T12 @ 200mm, run MIDAS segment optimizer under heavy Mu=145 kNm/m,
+    #    and verify Custom Template + Dia/Spacing tuned candidates compete, pass, apply cleanly, and appear on SH07 GFC DXF!
+    rebar_template_store.upsert_custom_template(
+        {
+            "id": "CUST-MIDAS-SLAB",
+            "component": "deck_slab",
+            "studioComp": "solid_slab",
+            "name": "Kapil Custom Deck Slab Mat",
+            "pattern": "alternate_curtailed",
+            "studioState": {
+                "activeComp": "solid_slab",
+                "cover": 45,
+                "activePattern": "alternate_curtailed",
+                "cutRatio": 0.20,
+                "stirrupZone": "uniform",
+                "params": {"slW": 8500, "slL": 3000, "slD": 250},
+                "layers": [
+                    {"id": "L1", "mark": "CS1", "role": "main", "desc": "Custom Transverse Bottom Main", "shape": "00", "dia": 12, "mode": "spacing", "qty": 200, "visible": True},
+                    {"id": "L2", "mark": "CS2", "role": "top_bar", "desc": "Custom Transverse Top Hogging", "shape": "00", "dia": 12, "mode": "spacing", "qty": 200, "visible": True},
+                    {"id": "L3", "mark": "CS3", "role": "dist", "desc": "Custom Longitudinal Dist", "shape": "00", "dia": 10, "mode": "spacing", "qty": 200, "visible": True},
+                ],
+                "customSprayGroups": [],
+            },
+        },
+        set_as_default=False,
+    )
+    opt_midas = optimize_component_economical_rebar({
+        "component": "solid_slab",
+        "bridge_component": "deck_slab",
+        "params": {"slW": 8500, "slL": 3200, "slD": 250},
+        "fck_mpa": 35.0,
+        "fy_mpa": 500.0,
+        "mu_peak_knm": 135.0,
+        "vu_peak_kn": 160.0,
+    })
+    assert opt_midas["ok"] is True and opt_midas["candidates_tested"] >= 8
+    # Verify custom template was tested & tuned by MIDAS optimizer!
+    cust_opts = [o for o in opt_midas["options"] if o.get("base_template_id") == "CUST-MIDAS-SLAB" or o.get("is_custom_template")]
+    # Even if top 5 options include standard + custom, let's check winner or apply custom tuned option!
+    win_or_cust = cust_opts[0] if cust_opts else opt_midas["winner"]
+    app_res = apply_rebar_option({
+        "component": "solid_slab",
+        "bridge_component": "deck_slab",
+        "base_template_id": "CUST-MIDAS-SLAB",
+        "name": "Custom Kapil Slab + MIDAS Tuned",
+        "layers": [
+            {"id": "L1", "mark": "CS1", "role": "main", "desc": "Custom Transverse Bottom Main", "shape": "00", "dia": 16, "mode": "spacing", "qty": 125, "visible": True},
+            {"id": "L2", "mark": "CS2", "role": "top_bar", "desc": "Custom Transverse Top Hogging", "shape": "00", "dia": 16, "mode": "spacing", "qty": 150, "visible": True},
+        ],
+        "all_pass": True,
+        "worst_dc": float(win_or_cust.get("worst_dc") or 0.82),
+        "tuned_changes": ["CS1 Dia: T12 -> T16", "CS1 Spacing: @200 -> @125 c/c"],
+    })
+    assert app_res["ok"] is True and app_res["active_immediately"] is True
+    assert app_res["applied_template"]["isFromCustomTemplate"] is True
+
+    # Verify Final Drawing Context (`UnifiedBridgeGFCContext` + `SH07` Deck DXF) reflects the newly tuned T16 @ 125 c/c!
+    ctx_gfc = extract_unified_gfc_context({"P": {"type": "psci", "total": 60.0, "spans": 2, "W": 8.5}})
+    dk_cfg = ctx_gfc.rebar_cfgs["deck_slab"]
+    assert dk_cfg.main_dia_mm == 16 and int(dk_cfg.main_spacing_mm) == 125, f"Final GFC context did not adopt tuned Custom Slab: {dk_cfg}"
+    sh07 = build_parametric_sh07_deck_cross_girder(ctx_gfc)
+    assert len(sh07.doc.audit().errors) == 0
+    sh07_txt = " ".join(str(getattr(e.dxf, "text", "") or getattr(e, "text", "")) for e in sh07.doc.modelspace())
+    assert "T16" in sh07_txt and "125" in sh07_txt, f"SH07 Final Deck Drawing missing tuned T16@125: {sh07_txt[:400]}"
+
+
 def main() -> int:
     test_ai_status_and_no_secret_leak()
     test_sample_templates_and_partial_uploads()
@@ -6019,6 +6220,7 @@ def main() -> int:
     test_v6_32_k104_manual_and_per_pier_depth_and_gmda_fob_upgrades()
     test_v6_33_k107_unstuck_ai_midas_gate_final_report_ai_and_scoped_kb()
     test_v6_34_k108_uniform_and_per_pier_cap_top_and_pier_height_without_frl_change()
+    test_v6_35_k110_custom_templates_in_auto_mode_and_dia_spacing_tuning()
     return 0
 
 

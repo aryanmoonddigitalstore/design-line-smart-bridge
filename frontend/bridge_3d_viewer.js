@@ -1038,6 +1038,7 @@
       const bucket = meta.bucket || bucketForRebarComp(meta.component);
       barGroups.push({
         bar_mark: bm,
+        source_mark: meta.source_mark || "",
         component: meta.component,
         bucket,
         description: meta.description,
@@ -1149,6 +1150,7 @@
           if (isPtTendonGrp) ptTendonsFromSpray = true;
           registerBarGroup(
             {
+              source_mark: ge.mark || "",
               component: isPtTendonGrp ? "pt_tendon" : ck,
               bucket: bucketForSprayGroup(ck, ge),
               description: `[${tpl.id || evalComp}: ${tpl.name || evalComp}] ${ge.desc || ge.mark}${ge.pt_spec_label ? " (" + ge.pt_spec_label + ")" : ""}`,
@@ -1185,7 +1187,12 @@
       const deckEntry = rbMap.deck_slab;
       const explicitDeckOverride = Boolean(
         deckEntry &&
-        (deckEntry.mode === "manual" || deckEntry.mode === "default" || (deckEntry.chosenTpl && deckEntry.chosenTpl._hasLiveStudioEdits))
+        (
+          deckEntry.mode === "manual" ||
+          deckEntry.mode === "default" ||
+          deckEntry.mode === "auto_optimized" ||
+          (deckEntry.chosenTpl && (deckEntry.chosenTpl.custom || deckEntry.chosenTpl._hasLiveStudioEdits))
+        )
       );
 
       // 1. BOX CULVERT (`boxb`)
