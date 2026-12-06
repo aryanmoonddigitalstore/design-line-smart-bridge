@@ -107,7 +107,7 @@ def test_v640_export_handover_pack_and_gate0_validation():
 
         ho = json.loads(zf.read("Bridge_Handover_Pack/02_Master_Handover/bridge_3d_handover.json").decode("utf-8"))
         assert ho["schema_version"] == "1.0"
-        assert ho["app_version"] == "6.40.0"
+        assert tuple(int(x) for x in ho["app_version"].split(".")) >= (6, 40, 0)
         assert len(ho["midas_analysis"]["bearing_schedule"]["bearings"]) == 6
 
 

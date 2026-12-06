@@ -167,11 +167,11 @@
     document.body.classList.toggle("dl-inputs-collapsed", collapsed);
     const btn = document.getElementById("dl-btn-toggle-inputs");
     if (btn) {
-      btn.style.display = (onTplTab || onKbTab || onSheetTab || onReportAiTab) ? "none" : "inline-flex";
+      btn.style.display = (curTab === "midas" || curTab === "drawings" || onTplTab || onKbTab || onSheetTab || onReportAiTab) ? "none" : "inline-flex";
       btn.classList.toggle("is-active", !collapsed);
       btn.innerHTML = collapsed
-        ? `<span>☰</span><span>Bridge Inputs</span>`
-        : `<span>◧</span><span>Hide Inputs</span>`;
+        ? `<span>☰</span><span>Inputs</span>`
+        : `<span>◧</span><span>Inputs</span>`;
       btn.title = collapsed ? "Show Bridge Parameters Panel on the Left" : "Collapse Left Bridge Parameters for Full-Width Workspace";
     }
     const pill = document.getElementById("dl-hdr-bridge-pill");
@@ -317,18 +317,17 @@
       jBar.setAttribute("aria-label", "Bridge engineering workflow stages");
       jBar.innerHTML = [
         `<div class="dl-j-pillars">`,
-        `<button type="button" class="dl-j-step is-active" id="dl-j-1"><span class="dl-j-num">1</span><span>Bridge Design &amp; 3D</span></button>`,
+        `<button type="button" class="dl-j-step is-active" id="dl-j-1"><span class="dl-j-num">1</span><span>Design</span></button>`,
         `<span class="dl-j-arrow">&rsaquo;</span>`,
-        `<button type="button" class="dl-j-step" id="dl-j-rebar"><span class="dl-j-num">2</span><span>Rebar &amp; .LSP Studio</span></button>`,
+        `<button type="button" class="dl-j-step" id="dl-j-rebar"><span class="dl-j-num">2</span><span>3D Rebar</span></button>`,
         `<span class="dl-j-arrow">&rsaquo;</span>`,
-        `<button type="button" class="dl-j-step" id="dl-j-2"><span class="dl-j-num">3</span><span>MIDAS Civil NX</span></button>`,
+        `<button type="button" class="dl-j-step" id="dl-j-2"><span class="dl-j-num">3</span><span>MIDAS NX</span></button>`,
         `<span class="dl-j-arrow">&rsaquo;</span>`,
-        `<button type="button" class="dl-j-step" id="dl-j-3"><span class="dl-j-num">4</span><span>3D Handover &amp; AI Skill</span></button>`,
+        `<button type="button" class="dl-j-step" id="dl-j-3"><span class="dl-j-num">4</span><span>Export</span></button>`,
         `</div>`,
         `<div class="dl-j-right">`,
-        `<button type="button" class="dl-j-step" id="dl-btn-fob-studio" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;border-color:#0f766e;font-weight:700" title="Open Dedicated Standalone Foot Over Bridge (FOB) Studio (GMDA/HSR Standard — 100% separate from Highway Bridges)">🚶 FOB Studio</button>`,
-        `<button type="button" class="dl-j-util" id="dl-btn-toggle-inputs" title="Show or hide Left Bridge Parameters Panel"><span>◧</span><span>Hide Inputs</span></button>`,
-        `<button type="button" class="dl-j-step dl-j-kb" id="dl-j-kb">📚 KB (<span id="dl-kb-cnt">...</span>)</button>`,
+        `<button type="button" class="dl-j-util" id="dl-btn-toggle-inputs" title="Toggle Parameters Panel"><span>◧</span><span>Inputs</span></button>`,
+        `<button type="button" class="dl-j-step dl-j-kb" id="dl-j-kb" title="Engineering Knowledge Base">📚 KB</button>`,
         `</div>`,
       ].join("");
       const anchorHdr = document.querySelector("header");
@@ -2050,70 +2049,42 @@
     let html = `<div class="midas-wrap">`;
 
     // =========================================================================
-    // CARD 1: SIMPLE CONNECTION STATUS + CURRENT BRIDGE SUMMARY + 1-CLICK RUN
-    // =========================================================================
-    html += `<div class="m-card">
-      <h3 style="margin-bottom:10px">
-        <span>MIDAS Civil NX — 3D Structural Check &amp; Auto-Correction</span>
-        <span class="m-badge ok">All 12 Bridge Types</span>
-      </h3>
-
-      <div class="nx-conn-bar ${civilOk && !uiBlocked ? "is-ok" : "is-warn"}">
-        <div>
-          <div class="nx-conn-title">
-            <span class="nx-dot ${civilOk && !uiBlocked ? "ok" : "warn"}"></span>
-            ${civilOk
-              ? (uiBlocked ? "MIDAS Civil NX Connected — Please Close Popup Dialog in Civil NX" : `${hEsc(civilVer)} — Connected &amp; Ready`)
-              : "MIDAS Civil NX Not Connected Yet"}
-          </div>
-          <div class="nx-conn-sub">
-            ${civilOk && !uiBlocked
-              ? "Your desktop MIDAS Civil NX is linked automatically. Click the green button below to build, solve, and check your complete 3D bridge."
-              : "Quick setup in Civil NX: (1) File → New Project · (2) Apps → API → Connect · (3) Click 'Close' on the API Settings popup."}
-          </div>
+    // CARD 1: MINIMALIST CONNECTION + KPI STRIP + 1-CLICK VERIFY
+    html += `<div class="m-card" style="padding:16px 18px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+        <div style="display:flex;align-items:center;gap:10px">
+          <h3 style="margin:0;font-size:15.5px">MIDAS Civil NX Verification</h3>
+          <span class="m-badge ${civilOk && !uiBlocked ? "ok" : "warn"}">
+            ${civilOk ? (uiBlocked ? "Close API Popup in NX" : hEsc(civilVer) + " · Connected") : "Disconnected"}
+          </span>
         </div>
-        <div style="display:flex;gap:8px;align-items:center">
-          <button type="button" class="m-btn sm" id="m-refresh-status">Refresh Status</button>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <label class="m-check" style="font-size:12px"><input type="checkbox" id="m-opt-auto" ${state.autoOptimize ? "checked" : ""}> Auto-Resize</label>
+          <label class="m-check" style="font-size:12px"><input type="checkbox" id="m-opt-cap" ${state.captureViews ? "checked" : ""}> Capture Views</label>
+          <button type="button" class="m-btn sm" id="m-refresh-status">↻ Refresh</button>
+          <button type="button" class="m-btn primary" id="m-run-btn" style="padding:7px 16px;font-weight:700" ${isRunning ? "disabled" : ""}>
+            ${isRunning ? "⏳ Solving..." : "▶ Run 3D Check"}
+          </button>
         </div>
       </div>
 
-      <div class="nx-summary-grid">
-        <div class="nx-tile">
-          <div class="nx-tile-k">1. Bridge &amp; Alignment</div>
-          <div class="nx-tile-v">${hEsc(snap.display.type)}</div>
-          <div class="nx-tile-s">${hEsc(snap.display.span)} · Skew ${skewVal.toFixed(1)}° (${isTowerBridge || pCur.cont ? "Continuous" : isBoxCulvert ? "Rigid Frame" : "Simply Supported"})</div>
+      <div class="nx-summary-grid" style="margin-bottom:0">
+        <div class="nx-tile" style="padding:10px 12px">
+          <div class="nx-tile-k">Bridge</div>
+          <div class="nx-tile-v">${hEsc(snap.display.type)} · ${hEsc(snap.display.span)}</div>
         </div>
-        <div class="nx-tile">
-          <div class="nx-tile-k">2. Deck &amp; Superstructure</div>
-          <div class="nx-tile-v">${hEsc(snap.display.width)}</div>
-          <div class="nx-tile-s">${hEsc(snap.display.depth)} · ${hEsc(snap.display.grade)}</div>
+        <div class="nx-tile" style="padding:10px 12px">
+          <div class="nx-tile-k">Superstructure</div>
+          <div class="nx-tile-v">${hEsc(snap.display.width)} · ${hEsc(snap.display.depth)}</div>
         </div>
-        <div class="nx-tile">
-          <div class="nx-tile-k">3. 3D Substructure Sent to Civil NX</div>
+        <div class="nx-tile" style="padding:10px 12px">
+          <div class="nx-tile-k">Substructure</div>
           <div class="nx-tile-v">${hEsc(pierDesc)}</div>
-          <div class="nx-tile-s">${isBoxCulvert ? "Includes Top/Bot Slabs, Interior Walls, Lateral EP &amp; Cushion" : "Includes Pier Cap, Pedestals, Bearings, 3D SOLID Abutments &amp; Return Walls"}</div>
         </div>
-        <div class="nx-tile">
-          <div class="nx-tile-k">4. Foundations &amp; IRC:78 Scour</div>
+        <div class="nx-tile" style="padding:10px 12px">
+          <div class="nx-tile-k">Foundation</div>
           <div class="nx-tile-v">${hEsc(fndDesc)}</div>
-          <div class="nx-tile-s">${isBoxCulvert ? "Winkler Elastic Soil Springs + IRC:6 Class 70R &amp; Class A" : (/well/i.test(fndDesc) ? "Deep Well Caisson Steining + IRC:78 Base Bearing &amp; Scour Springs" : (/open|raft/i.test(fndDesc) ? "3D Solid Open Footing / Raft on Elastic Soil Springs vs IRC:78 SBC" : "3D Solid Pile Caps + Soil Springs strictly below Maximum Scour Level"))}</div>
         </div>
-      </div>
-
-      <div class="nx-action-row" style="flex-wrap:wrap;gap:12px">
-        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:16px">
-          <label class="m-check" style="font-size:13px;font-weight:700" title="Off by default so MIDAS verifies your exact Stage-1 design in 1 transparent pass first and shows every issue clearly before any change">
-            <input type="checkbox" id="m-opt-auto" ${state.autoOptimize ? "checked" : ""}>
-            Auto-Resize Failing Members in Civil NX (Optional)
-          </label>
-          <label class="m-check" style="font-size:12.5px;color:var(--ink2)" title="Capture live 3D Model, Bending Moment, Shear Force & Deflection views from MIDAS Civil NX">
-            <input type="checkbox" id="m-opt-cap" ${state.captureViews ? "checked" : ""}>
-            Capture Civil NX 3D Views
-          </label>
-        </div>
-        <button type="button" class="nx-run-cta" id="m-run-btn" ${isRunning ? "disabled" : ""}>
-          ${isRunning ? "⏳ Testing 3D Bridge in MIDAS Civil NX..." : (state.autoOptimize ? "▶ Verify &amp; Auto-Fix in MIDAS Civil NX" : "▶ Verify Exact Bridge in MIDAS Civil NX (1-Pass Check)")}
-        </button>
       </div>`;
 
     // Live Progress OR Friendly Error Notice
@@ -2485,18 +2456,6 @@
       html += `</div>`; // End Card 2
     }
 
-    // Quick-jump bar to Stage 4 Final Outputs (GFC Drawings, BOQ Estimate & Proof Design Report)
-    html += `<div class="m-card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;border-color:${run ? "#6ee7b7" : "#93c5fd"};background:linear-gradient(90deg,#f0fdfa 0%,#f8fbff 100%)">
-      <div>
-        <strong style="font-size:13.5px;color:#0f2b46">📐 Stage 4 Final Outputs: 21-Layer .LSP / GFC Drawings, SOR BOQ &amp; Complete Design Report</strong>
-        <div style="font-size:12px;color:var(--ink2);margin-top:2px">${run ? `<b style="color:#065f46">✓ MIDAS 3D FEA Run (${hEsc(run.run_id)}) is linked automatically</b> to your Final Drawings, BBS, Estimate &amp; 14-Chapter Proof Design Report.` : `Generate GFC Drawings, 21-Layer AutoLISP Shop Sheets, 7-Sheet SOR Estimate &amp; Proof Calculation Report anytime.`}</div>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="m-btn" id="m-jump-drawings" style="border-color:#0f766e;color:#0f766e;font-weight:700">📐 Open Drawings &amp; BOQ &rarr;</button>
-        <button type="button" class="m-btn primary" id="m-jump-final-report" style="background:#0f2b46;border-color:#0f2b46">📘 Open Design Report &rarr;</button>
-      </div>
-    </div>`;
-
     // Collapsible Previous Runs Archive
     if (state.runs.length > 0) {
       html += `<details class="nx-adv">
@@ -2516,11 +2475,6 @@
 
     html += `</div>`;
     body.innerHTML = html;
-
-    const jumpDrawBtn = document.getElementById("m-jump-drawings");
-    if (jumpDrawBtn) jumpDrawBtn.onclick = () => { state.outputsSubTab = "drawings"; switchTab("drawings"); };
-    const jumpFinalRepBtn = document.getElementById("m-jump-final-report");
-    if (jumpFinalRepBtn) jumpFinalRepBtn.onclick = () => { state.outputsSubTab = "report"; switchTab("drawings"); };
 
     // Bind events cleanly
     const refStBtn = document.getElementById("m-refresh-status");
@@ -2786,12 +2740,9 @@
     const body = document.getElementById("tabbody");
     if (!body) return;
     const snap = snapshotStage1();
-    const pCur = snap.P || {};
-    const g3d = snap.geometry_3d || {};
     const run = (state.activeRun && _runMatchesActiveBridge(state.activeRun)) ? state.activeRun : null;
     const activeMidasId = run && run.run_id ? run.run_id : "";
     const live3DSig = _computeLive3DSignature(snap);
-    const live3DSyncLine = _describeLive3DSync(g3d, pCur);
     const hr = state.handoverResult && state.handoverResult.ok ? state.handoverResult : null;
     const hrStale = Boolean(hr && state.handoverSig && state.handoverSig !== live3DSig);
     const impStore = (typeof window !== "undefined" && window.DL_IMPORTED_LSP_STORE) ? window.DL_IMPORTED_LSP_STORE : {};
@@ -2803,95 +2754,69 @@
 
     let html = `<div class="midas-wrap">`;
 
-    // CARD 1: COMPLETE 3D DXF + 3D HANDOVER JSON + LIVE MIDAS CIVIL NX EXPORT
-    html += `<div class="m-card" id="m-stage4-handover-card" style="padding:18px 20px;border:1.5px solid #0f766e;background:linear-gradient(135deg,#ffffff 0%,#f0fdfa 100%)">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:12px">
-        <div>
-          <h3 style="margin:0;font-size:16.5px;color:#0f2b46;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <span>📦 1. Complete Bridge 3D BIM &amp; MIDAS Analysis Handover Pack</span>
-            <span class="m-badge ${activeMidasId ? "ok" : "warn"}">${activeMidasId ? `✓ Live MIDAS Civil NX Attached (${hEsc(activeMidasId)})` : "✓ Stage-1 + 3D Ready · Run Tab 3 MIDAS NX for Live FEA"}</span>
-            ${impCount > 0 ? `<span class="m-badge ok">✓ ${impCount} Imported 3D .LSP Template(s)</span>` : ""}
-          </h3>
-          <div style="font-size:12.5px;color:#334155;margin-top:5px">
-            Exports the verified <b>1:1 mm 3D Bridge DXF</b> (Concrete MESH + Active/Imported 3D Rebar Cage) + <b><code>bridge_3d_handover.json</code></b> (Complete Geometry, Hydraulics, Soil, PT Cables, Rebar, Full MIDAS Civil NX Analysis, Concrete/Steel Quantities &amp; SOR Rates) in a single ready-to-use pack.
-          </div>
-          ${live3DSyncLine ? `<div style="font-size:12px;color:#0f766e;margin-top:4px"><b>Active 3D Bridge:</b> <span class="mono">${hEsc(live3DSyncLine)}</span></div>` : ""}
+    // CARD 1: CLEAN 3D BIM & MIDAS HANDOVER EXPORT
+    html += `<div class="m-card" id="m-stage4-handover-card" style="padding:16px 20px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3 style="margin:0;font-size:15.5px;color:#0f2b46">Bridge 3D &amp; MIDAS Handover</h3>
+          <span class="m-badge ${activeMidasId ? "ok" : ""}">${activeMidasId ? `MIDAS Linked · ${hEsc(activeMidasId)}` : "Stage-1 + 3D Synced"}</span>
+          ${impCount > 0 ? `<span class="m-badge ok">${impCount} .LSP Imported</span>` : ""}
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="m-btn primary" id="m-btn-export-handover-zip" style="background:#0f766e;border-color:#0f766e;padding:8px 16px;font-weight:700" ${state.handoverLoading ? "disabled" : ""}>
+            ${state.handoverLoading ? "⏳ Exporting..." : "📦 Export Handover Pack (.ZIP)"}
+          </button>
+          <button type="button" class="m-btn sm" id="m-btn-export-ho-dxf" ${state.handoverLoading ? "disabled" : ""}>3D + Rebar (.DXF)</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-ho-conc" ${state.handoverLoading ? "disabled" : ""}>Concrete (.DXF)</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-ho-json" ${state.handoverLoading ? "disabled" : ""}>Handover (.JSON)</button>
         </div>
       </div>
 
-      <div class="gfc-meta-grid" style="margin-bottom:14px">
-        <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Project Title</label><input type="text" id="m-ho-proj" value="${hEsc(state.gfcMeta.project_title)}" placeholder="Auto from Active Bridge"></div>
-        <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Client / Department</label><input type="text" id="m-ho-client" value="${hEsc(state.gfcMeta.client_name)}" placeholder="EXECUTIVE ENGINEER, PWD (B&amp;R) DIVISION"></div>
-        <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Design Consultant</label><input type="text" id="m-ho-cons" value="${hEsc(state.gfcMeta.consultant_name)}" placeholder="DESIGN LINE CONSULTANCY SERVICES"></div>
-        <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Drawing Prefix &amp; Preferred SOR</label>
-          <div style="display:grid;grid-template-columns:1fr 1.1fr;gap:6px">
-            <input type="text" id="m-ho-pref" value="${hEsc(state.gfcMeta.drawing_prefix)}" placeholder="DLCS/BRG/2026">
-            <select id="m-ho-sor">
-              <option value="haryana_hsr_2024" ${curSor === "haryana_hsr_2024" ? "selected" : ""}>Haryana HSR</option>
-              <option value="jk_jammu_sor_2022_24" ${curSor === "jk_jammu_sor_2022_24" ? "selected" : ""}>J&amp;K PW(R&amp;B) SOR</option>
-            </select>
-          </div>
+      <div class="gfc-meta-grid">
+        <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Project Title</label><input type="text" id="m-ho-proj" value="${hEsc(state.gfcMeta.project_title)}" placeholder="Auto"></div>
+        <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Client</label><input type="text" id="m-ho-client" value="${hEsc(state.gfcMeta.client_name)}" placeholder="PWD (B&amp;R) / NHAI"></div>
+        <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Consultant</label><input type="text" id="m-ho-cons" value="${hEsc(state.gfcMeta.consultant_name)}" placeholder="DESIGN LINE CONSULTANCY SERVICES"></div>
+        <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Drawing Prefix</label><input type="text" id="m-ho-pref" value="${hEsc(state.gfcMeta.drawing_prefix)}" placeholder="DLCS/BRG/26"></div>
+        <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">SOR Basis</label>
+          <select id="m-ho-sor">
+            <option value="haryana_hsr_2024" ${curSor === "haryana_hsr_2024" ? "selected" : ""}>Haryana HSR</option>
+            <option value="jk_jammu_sor_2022_24" ${curSor === "jk_jammu_sor_2022_24" ? "selected" : ""}>J&amp;K SOR</option>
+          </select>
         </div>
-      </div>
-
-      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-        <button type="button" class="m-btn primary" id="m-btn-export-handover-zip" style="background:#0f766e;border-color:#0f766e;padding:10px 18px;font-size:13.5px;font-weight:800" ${state.handoverLoading ? "disabled" : ""}>
-          ${state.handoverLoading ? "⏳ Building 3D BIM + MIDAS Handover Pack..." : "📦 Export Complete Handover Pack (.ZIP)"}
-        </button>
-        <button type="button" class="m-btn" id="m-btn-export-ho-dxf" style="border-color:#0f766e;color:#0f766e;font-weight:700" ${state.handoverLoading ? "disabled" : ""}>🔩 3D Bridge + Rebar (.DXF)</button>
-        <button type="button" class="m-btn" id="m-btn-export-ho-conc" style="border-color:#0284c7;color:#0369a1;font-weight:700" ${state.handoverLoading ? "disabled" : ""}>🧱 3D Concrete Only (.DXF)</button>
-        <button type="button" class="m-btn" id="m-btn-export-ho-json" style="border-color:#4338ca;color:#312e81;font-weight:700" ${state.handoverLoading ? "disabled" : ""}>📋 3D + MIDAS Handover (.JSON)</button>
-        <button type="button" class="m-btn sm" id="m-btn-export-ho-lisp" style="border-color:#64748b;color:#334155;font-weight:700" ${state.handoverLoading ? "disabled" : ""}>⚙ AutoCAD 3D Helper (.LSP)</button>
       </div>
 
       ${hr ? `
-        ${hrStale ? `<div style="margin-top:10px;padding:7px 11px;border:1px solid rgba(245,158,11,0.5);border-radius:8px;background:rgba(245,158,11,0.12);font-size:12px;color:#92400e">⚠ Bridge parameters or Rebar Template changed since last export. Click <b>Export Complete Handover Pack (.ZIP)</b> to refresh.</div>` : ""}
-        <div style="margin-top:14px;padding:12px 14px;border:1px solid #99f6e4;border-radius:10px;background:#ffffff">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
-            <div>
-              <span class="m-badge ok" style="margin-right:6px">✓ Contract v1.0 Verified</span>
-              <b><code>${hEsc(hr.zip_filename)}</code></b> (${hr.zip_size_kb} KB) · 3D Meshes: <code>${hr.entity_counts ? hr.entity_counts.concrete_meshes : 0}</code> · 3D Rebar Bars: <code>${hr.entity_counts ? hr.entity_counts.rebar_polylines : 0}</code> (${Number(hr.total_rebar_kg || 0).toLocaleString("en-IN")} kg)
+        <div style="margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper)">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:${hr.preview_url ? "10px" : "0"}">
+            <div style="font-size:12.5px">
+              <span class="m-badge ${hrStale ? "warn" : "ok"}" style="margin-right:6px">${hrStale ? "Outdated" : "✓ Contract v1.0 Verified"}</span>
+              <b><code>${hEsc(hr.zip_filename)}</code></b> <span style="color:var(--ink2)">(${hr.zip_size_kb} KB · ${hr.entity_counts ? hr.entity_counts.concrete_meshes : 0} Meshes · ${hr.entity_counts ? hr.entity_counts.rebar_polylines : 0} Bars)</span>
             </div>
-            <div style="display:inline-flex;gap:8px;flex-wrap:wrap">
-              <a class="m-btn sm primary" href="${hEsc(hr.zip_url)}" download="${hEsc(hr.zip_filename)}" style="background:#0f766e;border-color:#0f766e">📦 Save .ZIP</a>
-              <a class="m-btn sm" href="${hEsc(hr.dxf_rebar_url)}" download="${hEsc(hr.dxf_rebar_filename)}" style="border-color:#0f766e;color:#0f766e">🔩 Save 3D .DXF</a>
-              <a class="m-btn sm" href="${hEsc(hr.handover_json_url)}" download="${hEsc(hr.handover_json_filename)}" style="border-color:#4338ca;color:#312e81">📋 Save .JSON</a>
+            <div style="display:inline-flex;gap:6px">
+              <a class="m-btn sm primary" href="${hEsc(hr.zip_url)}" download="${hEsc(hr.zip_filename)}" style="background:#0f766e;border-color:#0f766e">Save .ZIP</a>
+              <a class="m-btn sm" href="${hEsc(hr.dxf_rebar_url)}" download="${hEsc(hr.dxf_rebar_filename)}">3D .DXF</a>
+              <a class="m-btn sm" href="${hEsc(hr.handover_json_url)}" download="${hEsc(hr.handover_json_filename)}">.JSON</a>
             </div>
           </div>
-          ${hr.preview_url ? `<div class="gfc-preview-frame"><img src="${hEsc(hr.preview_url)}" alt="3D Bridge BIM Preview" id="m-ho-prev-img" style="max-height:360px;object-fit:contain;margin:0 auto;display:block"></div>` : ""}
+          ${hr.preview_url ? `<div class="gfc-preview-frame"><img src="${hEsc(hr.preview_url)}" alt="3D Bridge BIM Preview" id="m-ho-prev-img" style="max-height:340px;object-fit:contain;margin:0 auto;display:block"></div>` : ""}
         </div>
       ` : ""}
     </div>`;
 
-    // CARD 2: PORTABLE `bridge-gfc-suite` SKILL DOWNLOAD FOR ANTIGRAVITY & CLAUDE CODE
-    html += `<div class="m-card" id="m-stage4-skill-card" style="padding:18px 20px;border:1.5px solid #4f46e5;background:linear-gradient(135deg,#ffffff 0%,#eef2ff 100%)">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px">
-        <div style="flex:1 1 520px">
-          <h3 style="margin:0;font-size:16px;color:#1e1b4b;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <span>🧠 2. Portable AI Engineering Skill — <code>bridge-gfc-suite</code></span>
-            <span class="m-badge ok" style="background:#e0e7ff;color:#312e81;border-color:#818cf8">Works in Google Antigravity &amp; Claude Code</span>
-          </h3>
-          <div style="font-size:12.5px;color:#334155;margin-top:6px;line-height:1.5">
-            Install this Skill once in <b>Google Antigravity</b> or <b>Claude Code</b> and feed it the exported <code>Bridge_Handover_Pack.zip</code> above to automatically produce &amp; self-verify:
-          </div>
-          <ul style="margin:8px 0 10px 18px;padding:0;font-size:12.5px;color:#1e293b;line-height:1.55">
-            <li><b>Bridge 2D GFC Drawings (Bridge-Domain Only):</b> 15+ Consultant PSC Sheets + Dynamic 3D-BIM Sliced Bridge Views (<code>.LSP</code> + AutoCAD R2018 <code>.DXF</code> + Crisp White A1 <code>.PDF</code> + 100% View-Matched <code>IS:2502</code> BBS) + <b>Learnable Sample Drawing Style Library</b> (save &amp; reuse your own sample drawing styles on command!).</li>
-            <li><b>4-Volume Consultant Design Calculation Report:</b> Superstructure, Deck Slab, Bearing Reactions &amp; Substructure/Foundation (Editable <code>.DOCX</code> + Merged Master <code>.PDF</code>).</li>
-            <li><b>3D &amp; BBS-Synced Detailed Estimate &amp; BOQ:</b> Multi-sheet Live-Formula Excel (<code>.XLSX</code>) + Print-Ready <code>.PDF</code>.</li>
-          </ul>
+    // CARD 2: COMPACT SINGLE-ROW AI SKILL CARD
+    html += `<div class="m-card" id="m-stage4-skill-card" style="padding:14px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <strong style="font-size:14.5px;color:#0f2b46">AI Skill Pack · <code>bridge-gfc-suite</code></strong>
+          <span class="m-badge ok">Antigravity &amp; Claude Code</span>
         </div>
-        <div style="display:flex;flex-direction:column;gap:8px;min-width:260px">
-          <a class="m-btn primary" id="m-btn-download-bridge-skill" href="/api/stage3/download-bridge-skill" download="bridge-gfc-suite.zip" style="background:#4338ca;border-color:#4338ca;padding:10px 16px;font-size:13.5px;font-weight:800;text-align:center;text-decoration:none">
-            ⬇ Download bridge-gfc-suite Skill (.ZIP)
-          </a>
-          <button type="button" class="m-btn" id="m-btn-copy-skill-prompt" style="border-color:#4338ca;color:#312e81;font-weight:700">
-            📋 Copy Prompt for Antigravity / Claude Code
-          </button>
-        </div>
+        <div style="font-size:12px;color:var(--ink2);margin-top:3px">2D GFC Drawings (.LSP / .DXF / .PDF) · Learned Styles · 4-Vol Design Report · BOQ Estimate</div>
       </div>
-      <div style="margin-top:10px;padding:9px 12px;border:1px dashed #a5b4fc;border-radius:8px;background:#f8fafc;font-size:11.5px;color:#334155">
-        <b>Quick Install:</b> Extract <code>bridge-gfc-suite.zip</code> into <code>~/.gemini/config/skills/bridge-gfc-suite</code> (Antigravity) or <code>~/.claude/skills/bridge-gfc-suite</code> (Claude Code).<br>
-        <b>Ready Prompt:</b> <code id="m-skill-ready-prompt">${hEsc(readyPrompt)}</code>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button type="button" class="m-btn sm" id="m-btn-copy-skill-prompt">📋 Copy Prompt</button>
+        <a class="m-btn primary" id="m-btn-download-bridge-skill" href="/api/stage3/download-bridge-skill" download="bridge-gfc-suite.zip" style="background:#4338ca;border-color:#4338ca;padding:8px 16px;font-weight:700;text-decoration:none">
+          ⬇ Download Skill (.ZIP)
+        </a>
       </div>
     </div>`;
 
@@ -2917,8 +2842,6 @@
     if (btnConc) btnConc.onclick = () => exportBridgeHandoverPack({ downloadTarget: "dxf_conc" });
     const btnJson = document.getElementById("m-btn-export-ho-json");
     if (btnJson) btnJson.onclick = () => exportBridgeHandoverPack({ downloadTarget: "json" });
-    const btnLisp = document.getElementById("m-btn-export-ho-lisp");
-    if (btnLisp) btnLisp.onclick = () => exportBridgeHandoverPack({ downloadTarget: "lisp" });
 
     const prevImg = document.getElementById("m-ho-prev-img");
     if (prevImg && hr && hr.preview_url) {
@@ -2930,11 +2853,9 @@
       copyBtn.onclick = async () => {
         try {
           await navigator.clipboard.writeText(readyPrompt);
-          copyBtn.textContent = "✓ Prompt Copied!";
-          setTimeout(() => { copyBtn.textContent = "📋 Copy Prompt for Antigravity / Claude Code"; }, 2000);
-        } catch (_) {
-          if (typeof toast === "function") toast("Copy from the Ready Prompt box below.");
-        }
+          copyBtn.textContent = "✓ Copied";
+          setTimeout(() => { copyBtn.textContent = "📋 Copy Prompt"; }, 1800);
+        } catch (_) {}
       };
     }
   }

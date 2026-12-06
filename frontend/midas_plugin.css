@@ -4570,6 +4570,197 @@ body.dl-on-report-ai-tab #dl-copilot-pane {
   display: none !important;
 }
 
+/* === v6.41.0 ENTERPRISE MINIMALIST UI POLISH (K-143) === */
+/* 1. Sleek Single-Row App Header — zero verbose subtitle, zero wrapping */
+header p,
+p.foot {
+  display: none !important;
+}
+header {
+  padding: 8px 14px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  flex-wrap: nowrap !important;
+  gap: 8px !important;
+}
+header .brand {
+  display: inline-flex !important;
+  align-items: center !important;
+  min-width: 0 !important;
+  flex: 0 1 auto !important;
+  gap: 8px !important;
+}
+header h1 {
+  font-size: 15.5px !important;
+  margin: 0 !important;
+  letter-spacing: -0.01em !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+header > div:last-child,
+.midas-status-strip {
+  display: inline-flex !important;
+  align-items: center !important;
+  flex-wrap: nowrap !important;
+  gap: 6px !important;
+  margin-left: auto !important;
+  flex-shrink: 0 !important;
+}
 
+/* 2. Remove Unwanted Legacy Stage-1 Export/Report Buttons, Cost Tiles, Verbose Hints & Tabs */
+#t-xlsx,
+#t-csv,
+#t-print,
+#t-dl-sample,
+#dl-sample-xlsx-btn,
+#dl-btn-fob-studio,
+#verdict,
+#tabs button[data-tab="fix"],
+#tabs button[data-tab="summary"],
+#tabs button[data-tab="cost"],
+#tabs button[data-tab="rates"],
+#tabs button[data-tab="compare"],
+#strip > div:nth-child(1),
+#strip > div:nth-child(2),
+#strip > div:nth-child(5),
+#inputs [data-hint],
+#inputs .hint,
+.dl-chk-hint,
+#tabbody > p.note,
+.dl-see-detail-btn {
+  display: none !important;
+}
 
+#strip.strip {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+}
+#strip.strip > div:nth-child(4) {
+  border-right: 0 !important;
+}
 
+/* Compact Stage-1 File Strip */
+#tools.tools {
+  padding: 4px 10px !important;
+  margin-bottom: 8px !important;
+  gap: 6px !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+#tools.tools .tbtn {
+  padding: 5px 11px !important;
+  font-size: 12px !important;
+  border-radius: 7px !important;
+}
+
+/* 3. Crisp Single-Row Non-Overlapping Workflow Navigation Bar */
+#dl-journey.dl-journey {
+  position: relative !important;
+  top: auto !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  flex-wrap: nowrap !important;
+  gap: 8px !important;
+  padding: 6px 10px !important;
+  margin: 6px 0 10px !important;
+  border-radius: 10px !important;
+}
+.dl-j-pillars,
+.dl-j-right {
+  display: inline-flex !important;
+  align-items: center !important;
+  flex-wrap: nowrap !important;
+  gap: 5px !important;
+}
+.dl-j-step,
+.dl-j-util {
+  padding: 5px 10px !important;
+  font-size: 12px !important;
+  white-space: nowrap !important;
+  border-radius: 7px !important;
+}
+
+/* 4. Full-Width Clean Focus on Stage 2 / 3 / 4 / KB (hide Stage-1 chrome completely) */
+body.dl-focus-stage-tab #tools,
+body.dl-focus-stage-tab #tabs,
+body.dl-focus-stage-tab #inputs,
+body.dl-fullwidth-studio #tabs {
+  display: none !important;
+}
+body.dl-focus-stage-tab .grid {
+  display: block !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+body.dl-focus-stage-tab section[aria-label="Results"] {
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 5. Clean Compact Rebar Studio, Stage-3 4-Column KPIs, Stage-4 Meta & AI Pill Alignment */
+.dl-rs-top {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  flex-wrap: nowrap !important;
+  padding: 8px 12px !important;
+  gap: 8px !important;
+}
+.dl-rs-title {
+  display: inline-flex !important;
+  align-items: center !important;
+  flex-wrap: nowrap !important;
+  gap: 7px !important;
+  font-size: 13.5px !important;
+  margin: 0 !important;
+  min-width: 0 !important;
+}
+@media (min-width: 680px) {
+  .nx-summary-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+}
+.gfc-meta-grid {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)) !important;
+  gap: 8px !important;
+  margin-top: 8px !important;
+}
+.gfc-meta-grid input,
+.gfc-meta-grid select {
+  width: 100% !important;
+  height: 34px !important;
+  min-height: 0 !important;
+  padding: 5px 8px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 7px !important;
+  background: var(--panel) !important;
+  color: var(--ink) !important;
+  font-size: 12px !important;
+  line-height: 1.2 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+}
+.dl-think-pill select,
+#dl-cp-think-sel {
+  width: auto !important;
+  height: 25px !important;
+  min-height: 0 !important;
+  padding: 0 2px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--ink) !important;
+  font-size: 11.5px !important;
+  font-weight: 700 !important;
+  line-height: 25px !important;
+  box-shadow: none !important;
+}
+.wrap,
+.midas-wrap {
+  padding-bottom: 52px;
+}

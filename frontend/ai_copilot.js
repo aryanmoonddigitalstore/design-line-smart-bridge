@@ -17,9 +17,7 @@
     messages: [
       {
         role: "assistant",
-        content:
-          "**नमस्ते! मैं आपका Bridge Design & MIDAS AI Consultant हूँ।**\n\n" +
-          "आप सीधे हिंदी या English में अपनी साइट की जानकारी, कोई सवाल या निर्देश लिखें (या Survey / Borehole / Excel / PDF फ़ाइल अटैच करें)। मैं ब्रिज साइज़िंग, `IRC` हाइड्रोलिक/स्ट्रक्चरल चेक्स, 3D रिबार टेम्पलेट चयन और लाइव `MIDAS Civil NX` 3D वेरिफ़िकेशन में मदद करूँगा — जिसके बाद **Tab 4: Handover & AI Skill** से `Bridge_Handover_Pack.zip` एक्सपोर्ट करके आप `bridge-gfc-suite` (Antigravity / Claude Code) से फाइनल 2D GFC Drawings, Design Report और BOQ Estimate बना सकते हैं।",
+        content: "**नमस्ते!** साइट पैरामीटर बताएँ या Survey / Borehole / Excel फ़ाइल अटैच करें।",
         actions: [],
         artifacts: [],
         stepTrace: [],
@@ -382,7 +380,7 @@
       <div class="dl-chat-hdr">
         <div class="dl-chat-title">
           <strong>✦ AI Assistant <span id="dl-ai-ready-pill" class="m-badge ok" style="font-size:10.5px;padding:2px 8px">Ready</span></strong>
-          <small>Senior Bridge Consultant · Discussion &amp; Full Automation</small>
+          
         </div>
         <div class="dl-chat-tools">
           <button type="button" class="dl-icon-btn" id="dl-cp-files-btn" title="Downloadable Input Files &amp; Documents created in this session" style="display:none">📁 Files (0)</button>
@@ -400,7 +398,7 @@
 
       <div class="dl-composer">
         <div class="dl-staged-bar" id="dl-cp-staged-bar" style="display:none"></div>
-        <textarea id="dl-chat-input" placeholder="हिंदी या English में टाइप करें (फ़ाइल अटैच करने पर AI खुद नहीं चलेगा — अपना निर्देश लिखकर Send दबाएँ)..."></textarea>
+        <textarea id="dl-chat-input" placeholder="Ask or update bridge parameters..."></textarea>
         <div class="dl-composer-row">
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
             <button type="button" class="m-btn sm" id="dl-cp-attach-btn" title="Attach Excel, CSV, Word, PDF, DXF, JSON, MCT or Images (Staged quietly — NO auto-run AI)">📎 Attach</button>

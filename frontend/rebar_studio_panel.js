@@ -3027,18 +3027,19 @@
     st.id = "dl-rebar-studio-css";
     st.textContent = `
       .dl-rs-wrap { border:1px solid var(--line); border-radius:14px; background:var(--panel); overflow:hidden; margin-top:4px; box-shadow:0 6px 24px rgba(15,23,42,0.06); }
-      .dl-rs-top { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:12px 18px; background:var(--paper); border-bottom:1px solid var(--line); }
-      .dl-rs-title { font-size:16px; font-weight:800; color:var(--ink); margin:0; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+      .dl-rs-top { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:nowrap; padding:8px 12px; background:var(--paper); border-bottom:1px solid var(--line); }
+      .dl-rs-title { font-size:14px; font-weight:800; color:var(--ink); margin:0; display:flex; align-items:center; gap:7px; flex-wrap:nowrap; min-width:0; }
       .dl-rs-sub { font-size:12px; color:var(--ink2); margin-top:3px; }
-      .dl-rs-btns { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-      .dl-rs-btn { padding:7px 12px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:12px; font-weight:600; cursor:pointer; transition:all 0.14s ease; }
+      .dl-rs-btns { display:flex; align-items:center; gap:6px; flex-wrap:nowrap; flex-shrink:0; }
+      .dl-rs-btn { padding:6px 10px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:11.5px; font-weight:600; cursor:pointer; transition:all 0.14s ease; white-space:nowrap; }
       .dl-rs-btn:hover { border-color:var(--green); color:var(--green); }
       .dl-rs-btn-pri { background:var(--green); border-color:var(--green); color:#fff !important; }
       .dl-rs-btn-pri:hover { opacity:0.92; }
       .dl-rs-btn-back { background:var(--paper); border:1.5px solid var(--ink2); color:var(--ink); font-weight:700; }
-      .dl-rs-grid { display:grid; grid-template-columns: 332px minmax(0, 1fr); min-height:660px; }
-      @media (max-width: 960px) { .dl-rs-grid { grid-template-columns: 1fr; } }
-      .dl-rs-left { border-right:1px solid var(--line); display:flex; flex-direction:column; background:var(--paper); min-width:0; }
+      .dl-rs-grid { display:grid; grid-template-columns: 296px minmax(0, 1fr); min-height:600px; }
+      @media (max-width: 1024px) and (min-width: 681px) { .dl-rs-grid { grid-template-columns: 248px minmax(0, 1fr); } }
+      @media (max-width: 680px) { .dl-rs-grid { grid-template-columns: 1fr; } }
+      .dl-rs-left { border-right:1px solid var(--line); display:flex; flex-direction:column; background:var(--paper); min-width:0; max-height:640px; }
       .dl-rs-center { display:flex; flex-direction:column; min-width:0; background:var(--panel); }
       .dl-rs-split { display:grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); min-height:540px; background:#0f172a; }
       @media (max-width: 1120px) { .dl-rs-split { grid-template-columns: 1fr; } }
@@ -3048,9 +3049,9 @@
       .dl-rs-more-menu > summary { list-style:none; }
       .dl-rs-more-menu > summary::-webkit-details-marker { display:none; }
       .dl-rs-more-pop { position:absolute; right:0; top:calc(100% + 6px); z-index:45; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:6px; box-shadow:0 10px 28px rgba(15,23,42,0.16); display:flex; flex-direction:column; gap:5px; min-width:190px; }
-      .dl-rs-sec-hdr { padding:11px 14px 8px; font-size:11px; font-weight:800; letter-spacing:0.05em; text-transform:uppercase; color:var(--ink2); display:flex; justify-content:space-between; align-items:center; }
-      .dl-rs-comp-list { display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:0 12px 10px; border-bottom:1px solid var(--line2); }
-      .dl-rs-ccard { padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:12px; font-weight:600; text-align:left; cursor:pointer; display:flex; flex-direction:column; gap:2px; }
+      .dl-rs-sec-hdr { padding:9px 12px 6px; font-size:10.5px; font-weight:800; letter-spacing:0.05em; text-transform:uppercase; color:var(--ink2); display:flex; justify-content:space-between; align-items:center; }
+      .dl-rs-comp-list { display:grid; grid-template-columns:1fr; gap:5px; padding:0 10px 8px; border-bottom:1px solid var(--line2); max-height:210px; overflow-y:auto; }
+      .dl-rs-ccard { padding:6px 9px; border-radius:7px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:11.5px; font-weight:600; text-align:left; cursor:pointer; display:flex; flex-direction:column; gap:1px; }
       .dl-rs-ccard small { font-size:10.5px; color:var(--ink2); font-weight:500; }
       .dl-rs-ccard.on { border-color:var(--green); background:var(--greenSoft); color:var(--green); font-weight:800; box-shadow:0 2px 8px rgba(10,107,72,0.10); }
       .dl-rs-subtabs { display:grid; grid-template-columns:1fr 1fr; border-bottom:1px solid var(--line); background:var(--panel); }
@@ -3173,64 +3174,44 @@
     const curDefId = (window.DL_REBAR && window.DL_REBAR.getDefaultTemplateForComp)
       ? window.DL_REBAR.getDefaultTemplateForComp(state.activeBridgeComp)
       : "";
-    let templatesHtml = `
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-        <button type="button" class="dl-rs-btn" id="rs-btn-left-imp-lsp" style="padding:8px 8px;font-size:11.5px;border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:800" title="Upload AutoCAD AutoLISP (.lsp) as Custom Rebar Template">📥 Upload .LSP</button>
-        <button type="button" class="dl-rs-btn" id="rs-btn-left-exp-lsp" style="padding:8px 8px;font-size:11.5px;border-color:#0f766e;color:#0f766e;background:#f0fdfa;font-weight:800" title="Export Live 21-Layer Colored Parametric AutoLISP (.lsp) for AutoCAD APPLOAD">📤 Export .LSP</button>
-      </div>`;
+    let templatesHtml = "";
     if (compRep && Array.isArray(compRep.ranked)) {
       const isAuto = compRep.mode === "auto";
       templatesHtml += `
-        <div class="dl-rs-tpl-card ${isAuto ? "on" : ""}" data-rs-set-auto="${state.activeBridgeComp}">
+        <div class="dl-rs-tpl-card ${isAuto ? "on" : ""}" data-rs-set-auto="${state.activeBridgeComp}" style="padding:8px 10px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-            <b style="font-size:12.5px">⚡ Auto Economical Selection</b>
+            <b style="font-size:12px">⚡ Auto Economical</b>
             ${isAuto ? `<span class="dl-rs-pill">Active</span>` : ""}
           </div>
-          <div style="font-size:11.5px;color:var(--ink2);margin-top:3px">Automatically picks the lowest-weight passing template among all ${compRep.ranked.length} options (unless a ★ Default is starred below).</div>
         </div>`;
 
-      templatesHtml += compRep.ranked.map((rk, idx) => {
+      templatesHtml += compRep.ranked.map(rk => {
         const isChosen = (state.activeTemplateId && state.activeTemplateId === rk.id)
           || (!state.activeTemplateId && compRep.chosenTpl && compRep.chosenTpl.id === rk.id);
         const isNew = state.lastCreatedTplId && state.lastCreatedTplId === rk.id;
         const isDef = Boolean(rk.isDefault || (curDefId && curDefId === rk.id));
         const spInfo = rk.liveSpray || null;
-        const sgCount = spInfo
-          ? `${spInfo.groupCount} Bar Groups · ${spInfo.ratioKgM3} kg/m³`
-          : (Array.isArray(rk.sprayGroups) && rk.sprayGroups.length ? `${rk.sprayGroups.length} Spray Groups` : "");
-        const arrTag = rk.arrangementTag || (rk.custom ? "Bar+Path+Gap" : "Built-in");
-        const wtDisp = spInfo
-          ? `${spInfo.weightKg.toLocaleString()} kg`
-          : `${(rk.ev.weightKg / 1000).toFixed(2)} MT`;
+        const wtDisp = spInfo ? `${spInfo.weightKg.toLocaleString()} kg` : `${(rk.ev.weightKg / 1000).toFixed(2)} MT`;
+        const shortNm = String(rk.name || "").split("—").pop().trim().slice(0, 34);
         return `
-          <div class="dl-rs-tpl-card ${isChosen ? "on" : ""} ${isNew ? "is-new" : ""}" data-rs-pick-tpl="${esc(rk.id)}" data-rs-pick-comp="${esc(state.activeBridgeComp)}">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;flex-wrap:wrap">
-              <div style="font-size:12.5px;font-weight:700;color:var(--ink);flex:1 1 180px">
-                <span style="font-family:monospace;font-size:10.5px;color:#0284c7;margin-right:4px">${esc(rk.id)}</span>${esc(rk.name)}
+          <div class="dl-rs-tpl-card ${isChosen ? "on" : ""} ${isNew ? "is-new" : ""}" data-rs-pick-tpl="${esc(rk.id)}" data-rs-pick-comp="${esc(state.activeBridgeComp)}" style="padding:8px 10px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <div style="font-size:12px;font-weight:700;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                <span style="font-family:monospace;font-size:10.5px;color:#0284c7;margin-right:4px">${esc(rk.id)}</span>${esc(shortNm)}
               </div>
-              <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end">
-                ${isDef ? `<span class="dl-rs-pill dl-rs-pill-star">★ DEFAULT</span>` : ""}
-                ${isNew ? `<span class="dl-rs-pill dl-rs-pill-new">✨ NEW</span>` : (rk.custom ? `<span class="dl-rs-pill" style="background:#0284c7">Custom</span>` : `<span class="dl-rs-pill" style="background:#334155">${esc(arrTag)}</span>`)}
-                ${isChosen ? `<span class="dl-rs-pill">✓ Active</span>` : ""}
-                ${rk.custom ? `<button type="button" class="dl-rs-btn" style="padding:1px 6px;font-size:10.5px;color:#dc2626" data-rs-del-tpl="${esc(rk.id)}" title="Delete template">✕</button>` : ""}
+              <b style="font-family:monospace;font-size:11.5px;color:var(--green);flex-shrink:0">${esc(wtDisp)}</b>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:5px">
+              <span style="font-family:monospace;font-size:10.5px;color:var(--ink2)">${esc(rk.concreteGrade || "M40")} · Cov ${rk.cover || state.cover}mm</span>
+              <div style="display:inline-flex;gap:4px;align-items:center">
+                <button type="button" class="dl-rs-btn dl-rs-btn-star ${isDef ? "is-def" : ""}" style="padding:2px 7px;font-size:10.5px" data-rs-star-def="${esc(rk.id)}" data-rs-star-comp="${esc(state.activeBridgeComp)}">
+                  ${isDef ? "★ Default" : "☆ Default"}
+                </button>
+                ${rk.custom ? `<button type="button" class="dl-rs-btn" style="padding:1px 6px;font-size:10.5px;color:#dc2626" data-rs-del-tpl="${esc(rk.id)}" title="Delete">✕</button>` : ""}
               </div>
-            </div>
-            <div style="font-size:11px;color:var(--ink2);margin-top:2px">${esc(rk.codeRef)}${sgCount ? ` · <b>${esc(sgCount)}</b>` : ""}</div>
-            ${isAuto && rk.summary ? `<div style="font-size:11px;color:#0f766e;font-weight:600;margin-top:3px;font-family:monospace">⚡ Auto Fit: ${esc(rk.summary)}</div>` : ""}
-            ${rk.desc ? `<div style="font-size:10.5px;color:var(--ink2);margin-top:3px;line-height:1.35">${esc(rk.desc)}</div>` : ""}
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;padding-top:5px;border-top:1px dashed var(--line2);font-family:monospace;font-size:11px">
-              <span>${esc(rk.concreteGrade || "M35")} · Cov ${rk.cover || state.cover}mm · ${esc(String(rk.pattern || "").replace(/_/g, " "))}</span>
-              <b style="color:var(--green)">${esc(wtDisp)}</b>
-            </div>
-            <div style="display:flex;justify-content:flex-start;align-items:center;gap:6px;margin-top:7px">
-              <button type="button" class="dl-rs-btn dl-rs-btn-star ${isDef ? "is-def" : ""}" style="padding:3px 9px;font-size:11px" data-rs-star-def="${esc(rk.id)}" data-rs-star-comp="${esc(state.activeBridgeComp)}" title="Set this template as permanent Default for ${esc(state.activeBridgeComp)} (visible in Main 3D Bridge View!)">
-                ${isDef ? "★ Default Template ✓" : "★ Set as Default"}
-              </button>
             </div>
           </div>`;
       }).join("");
-    } else {
-      templatesHtml += `<div style="font-size:12px;color:var(--ink2);padding:8px">Showing standalone <b>${esc(comp.name)}</b> default IRC:112 template in 3D. Click <b>+ Create New Template</b> above or ask <b>Template AI</b>!</div>`;
     }
 
     // 3. Build / Edit (`Bar Line + Array Path + Gap`) Tab
@@ -3405,7 +3386,7 @@
       ? `HYSD: ${eng.hysdSteelKg.toFixed(1)} kg + ⚡ PT HTS: ${eng.ptStrandKg.toFixed(1)} kg = <b>${eng.totalSteelKg.toFixed(1)} kg</b>`
       : `${eng.totalSteelKg.toFixed(1)} kg`;
 
-    const totalBridgeSteelStr = rep ? `Bridge Steel: ${rep.totalChosenMt.toFixed(2)} MT` : `${eng.totalSteelKg.toFixed(1)} kg`;
+    const totalBridgeSteelStr = rep ? `${rep.totalChosenMt.toFixed(1)} MT` : `${eng.totalSteelKg.toFixed(0)} kg`;
     const axisLenMm = _componentAxisLengthMm(state.activeComp, state.params);
     const curCutRatio = clamp(Number(state.cutDepthRatio != null ? state.cutDepthRatio : 0.50), 0.02, 0.98);
     const cutPosMm = Math.round(curCutRatio * axisLenMm);
@@ -3415,23 +3396,20 @@
     const compFileStem = String(state.activeComp || "COMPONENT").toUpperCase();
     if (!["3d", "bbs", "ast"].includes(state.activeView)) state.activeView = "3d";
     state.leftSubTab = "templates";
+    state.showAllShapes = false;
 
     return `<div class="dl-rs-wrap" id="dl-rebar-studio-root">
       <div class="dl-rs-top">
-        <div>
-          <div class="dl-rs-title">
-            <button type="button" class="dl-rs-btn dl-rs-btn-back" id="rs-btn-back-bridge">&larr; Stage 1 Bridge</button>
-            <button type="button" class="dl-rs-btn dl-rs-btn-3d" id="rs-btn-view-main-3d" title="Open Full 1:1 3D Bridge with your active &amp; ★ Default Rebar Templates visible!">👁 Main 3D Bridge</button>
-            <span>3D Rebar &amp; .LSP Template Studio — ${esc(comp.name)}</span>
-            <span class="m-badge ok" id="rs-hdr-steel-badge">${esc(totalBridgeSteelStr)}</span>
-          </div>
-          <div class="dl-rs-sub">Active: <b>${esc(state.activeTemplateName || "Default IRC:112 Template")}</b> (${esc(state.activeTemplateCodeRef || "IRC:112-2020 / IS:2502")}) · Select standard template or <b>Import Component 3D .LSP</b> (zero manual editing — synced 1:1 to 3D Handover Pack).</div>
+        <div class="dl-rs-title">
+          <button type="button" class="dl-rs-btn dl-rs-btn-back" id="rs-btn-back-bridge">&larr; Design</button>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(comp.short || comp.name)}</span>
+          <span class="m-badge ok" id="rs-hdr-steel-badge" style="white-space:nowrap">${esc(totalBridgeSteelStr)}</span>
         </div>
         <div class="dl-rs-btns">
           <input type="file" id="rs-inp-lsp-file" accept=".lsp,.txt" style="display:none"/>
-          <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:800" title="Import Component 3D AutoLISP (.lsp) Template">📥 Import 3D .LSP Template</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-exp-lsp" style="border-color:#0f766e;color:#0f766e;background:#f0fdfa;font-weight:800" title="Download Component .LSP Template">📤 Download .LSP Template</button>
-          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-auto-opt-comp" title="Check recommended Templates against IRC:112">${state.autoOptLoading ? "⏳ Checking..." : "⚡ IRC Steel Check"}</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:700">📥 Import .LSP</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-lsp" style="border-color:#0f766e;color:#0f766e;font-weight:700">📤 Export .LSP</button>
+          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-auto-opt-comp">${state.autoOptLoading ? "⏳..." : "⚡ IRC Check"}</button>
         </div>
       </div>
 
@@ -3439,14 +3417,12 @@
         <!-- ZONE 1: CLEAN LEFT RAIL — BRIDGE COMPONENTS & 3D REBAR TEMPLATES + .LSP IMPORT ONLY -->
         <aside class="dl-rs-left">
           <div class="dl-rs-sec-hdr">
-            <span>1. Bridge Component</span>
-            <button type="button" class="dl-rs-btn" style="padding:2px 8px;font-size:10.5px" id="rs-btn-all-shapes">${state.showAllShapes ? "Active Bridge Only" : "All 13 Shapes"}</button>
+            <span>Components</span>
           </div>
           <div class="dl-rs-comp-list">${compCardsHtml}</div>
 
           <div class="dl-rs-sec-hdr" style="margin-top:8px">
-            <span>2. Rebar Templates (${compRep ? compRep.ranked.length : 1})</span>
-            <span style="font-size:10.5px;color:#6d28d9;font-weight:700">3D .LSP Ready</span>
+            <span>Templates (${compRep ? compRep.ranked.length : 1})</span>
           </div>
 
           <div class="dl-rs-scroll" id="rs-scroll-templates">
