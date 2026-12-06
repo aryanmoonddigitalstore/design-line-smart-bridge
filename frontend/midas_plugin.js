@@ -2690,7 +2690,7 @@
         rebar_tpl_cfg: (pNow && pNow.rebarTplCfg) || {},
         run_id: run && run.run_id ? run.run_id : "",
         active_run: run || {},
-        sor_id: state.handoverSorId || "haryana_hsr_2024",
+        sor_id: state.handoverSorId || "haryana_hsr_ch27",
         imported_lsp_files: impStore,
         title_meta: {
           consultant_name: state.gfcMeta.consultant_name || "DESIGN LINE CONSULTANCY SERVICES",
@@ -2747,7 +2747,7 @@
     const hrStale = Boolean(hr && state.handoverSig && state.handoverSig !== live3DSig);
     const impStore = (typeof window !== "undefined" && window.DL_IMPORTED_LSP_STORE) ? window.DL_IMPORTED_LSP_STORE : {};
     const impCount = Object.keys(impStore).length;
-    const curSor = state.handoverSorId || "haryana_hsr_2024";
+    const curSor = (!state.handoverSorId || state.handoverSorId === "haryana_hsr_2024") ? "haryana_hsr_ch27" : state.handoverSorId;
 
     const readyPrompt =
       "Use the bridge-gfc-suite skill on this Bridge_Handover_Pack folder to generate complete Bridge 2D GFC Drawings (.lsp + .dxf + White A1 .pdf + IS:2502 BBS), the 4-Volume Consultant Design Calculation Report (.docx + merged .pdf), and the Detailed BOQ Estimate (.xlsx + .pdf), and verify all 4 QA gates.";
@@ -2779,7 +2779,7 @@
         <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Drawing Prefix</label><input type="text" id="m-ho-pref" value="${hEsc(state.gfcMeta.drawing_prefix)}" placeholder="DLCS/BRG/26"></div>
         <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">SOR Basis</label>
           <select id="m-ho-sor">
-            <option value="haryana_hsr_2024" ${curSor === "haryana_hsr_2024" ? "selected" : ""}>Haryana HSR</option>
+            <option value="haryana_hsr_ch27" ${curSor === "haryana_hsr_ch27" ? "selected" : ""}>Haryana HSR</option>
             <option value="jk_jammu_sor_2022_24" ${curSor === "jk_jammu_sor_2022_24" ? "selected" : ""}>J&amp;K SOR</option>
           </select>
         </div>

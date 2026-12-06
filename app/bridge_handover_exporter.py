@@ -112,26 +112,32 @@ def _synthesize_run_summary_from_app_payload(payload: dict[str, Any]) -> tuple[d
     r = payload.get("R") or {}
     act_run = payload.get("active_run") if isinstance(payload.get("active_run"), dict) else {}
 
-    # 1. Check if a real saved MIDAS Civil NX run exists on disk
+    # 1. Check if a real saved MIDAS Civil NX run exists on disk (or was passed in `active_run`)
     run_id = str(payload.get("run_id") or act_run.get("run_id") or "").strip()
+    rs_live: dict[str, Any] | None = None
     if run_id:
         rp = RUNS_DIR / run_id / "run_summary.json"
         if rp.is_file():
-            rs_disk = json.loads(rp.read_text(encoding="utf-8"))
-            fs = rs_disk.setdefault("final_summary", {})
-            if not ((fs.get("bearing_schedule_full") or {}).get("bearings")):
-                spec = rs_disk.get("final_spec") or {}
-                spans = spec.get("span_lengths_m") or [45.0]
-                fs["bearing_schedule_full"] = _build_synthetic_bearing_schedule(
-                    len(spans),
-                    int(spec.get("n_girders") or 3),
-                    _f(spans[0], 45.0),
-                    _f(spec.get("deck_width_m"), 8.4),
-                    _f(spec.get("D_girder_m"), 2.8),
-                    _f(spec.get("slab_thk_m"), 0.22),
-                    0.24,
-                )
-            return rs_disk, True
+            rs_live = json.loads(rp.read_text(encoding="utf-8"))
+        elif isinstance(act_run.get("final_summary"), dict) and act_run.get("final_summary"):
+            rs_live = json.loads(json.dumps(act_run))
+
+    if rs_live is not None:
+        fs = rs_live.setdefault("final_summary", {})
+        if not ((fs.get("bearing_schedule_full") or {}).get("bearings")):
+            spec = rs_live.get("final_spec") or {}
+            spans = spec.get("span_lengths_m") or [45.0]
+            n_g_live = int(spec.get("nG") or spec.get("n_girders") or ((spec.get("S") or {}).get("nG")) or 3)
+            fs["bearing_schedule_full"] = _build_synthetic_bearing_schedule(
+                len(spans),
+                n_g_live,
+                _f(spans[0], 45.0),
+                _f(spec.get("deck_width_m"), 8.4),
+                _f(spec.get("D_girder_m"), 2.8),
+                _f(spec.get("slab_thk_m") if spec.get("slab_thk_m") is not None else spec.get("ds_m"), 0.22),
+                0.24,
+            )
+        return rs_live, True
 
     # 2. Otherwise build a complete analytical summary directly from Stage-1 + Unified 3D Context!
     ctx = extract_unified_gfc_context(payload, skip_live_rebar_eval=False)
@@ -139,8 +145,8 @@ def _synthesize_run_summary_from_app_payload(payload: dict[str, Any]) -> tuple[d
     L_m = round(ctx.spans_mm[0] / 1000.0, 3)
     W_m = round(ctx.deck_w_mm / 1000.0, 3)
     cw_raw_mm = getattr(ctx, "carriageway_mm", getattr(ctx, "cw_w_mm", 0.0))
-    cw_m = round(cw_raw_mm / 1000.0, 3) if cw_raw_mm else _f(p.get("cw"), round(max(4.25, W_m - 0.90), 2))
-    n_g = max(2, int(p.get("midasNgOv") or p.get("nG") or (3 if W_m <= 9.6 else 4)))
+    cw_m = round(cw_raw_mm / 1000.0, 3) if cw_raw_mm else _f(p.get("cw"), round(max(4.25, W_m - 1.00), 2))
+    n_g = max(2, int(ctx.n_girders or p.get("midasNgOv") or p.get("nG") or (3 if W_m <= 9.6 else 4)))
     t_s_m = round(_f(p.get("midasDsOv") or p.get("ds"), 0.22), 3)
     D_tot_m = _f(r.get("D") or p.get("Dman") or p.get("D"), max(1.6, round(L_m / 15.0, 2)))
     D_g_m = max(1.10, round(D_tot_m - t_s_m, 3))
@@ -156,6 +162,8 @@ def _synthesize_run_summary_from_app_payload(payload: dict[str, Any]) -> tuple[d
     fnd_pr = str(p.get("foundPier") or fnd_ab).lower()
     if fnd_pr == "auto":
         fnd_pr = "pile"
+    is_river = bool(p.get("river", True))
+    rebar_gr = str(p.get("rebarGrade") or "Fe500D")
 
     brg_sched = _build_synthetic_bearing_schedule(n_sp, n_g, L_m, W_m, D_g_m, t_s_m, zone_z)
     hand_dl = round(sum(b["Fz_dl_sidl_kN"] for b in brg_sched["bearings"]), 1)
@@ -171,22 +179,28 @@ def _synthesize_run_summary_from_app_payload(payload: dict[str, Any]) -> tuple[d
         },
         "final_spec": {
             "bridge_type": ctx.bridge_type,
+            "project_name": str(p.get("project_name") or ""),
             "span_lengths_m": [L_m] * n_sp,
             "deck_width_m": W_m,
             "cw_width_m": cw_m,
+            "nG": n_g,
             "n_girders": n_g,
             "D_girder_m": D_g_m,
+            "ds_m": t_s_m,
             "slab_thk_m": t_s_m,
-            "girder_spacing_m": round((W_m - 2.4) / max(1, n_g - 1), 3),
+            "girder_spacing_m": round(ctx.girder_spacing_mm / 1000.0, 3) if getattr(ctx, "girder_spacing_mm", 0) else round((W_m - 1.9) / max(1, n_g - 1), 3),
             "fckG": fck_g,
             "fckD": fck_d,
             "fckS": fck_s,
+            "rebar_grade": rebar_gr,
+            "exposure": str(p.get("exposure") or "moderate"),
+            "river": is_river,
             "zone": zone_num,
             "sbc_kpa": _f(p.get("sbcOv"), 320.0),
             "abutment_type": str(p.get("abutType") or "wall"),
             "found_abut": fnd_ab,
             "found_pier": fnd_pr,
-            "abut_foot_b_m": _f(p.get("afB"), max(7.5, round(0.28 * L_m, 2))),
+            "abut_foot_b_m": _f(p.get("afB"), max(5.0, round(0.24 * L_m, 2))),
             "abut_foot_l_m": _f(p.get("afL"), W_m),
             "abut_cap_thk_m": _f(p.get("afT"), 2.0),
             "abut_pile_dia_m": _f(p.get("afD"), 1.2),
@@ -226,14 +240,23 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
     base_out = Path(out_root) if out_root else GENERATED_GFC_DIR
     base_out.mkdir(parents=True, exist_ok=True)
 
-    p = payload.get("P") or {}
+    p_in = payload.get("P") if isinstance(payload.get("P"), dict) else {}
+    rs_dict, midas_live = _synthesize_run_summary_from_app_payload(payload)
+    spec_live = rs_dict.get("final_spec") if isinstance(rs_dict.get("final_spec"), dict) else {}
+    s1_raw_live = spec_live.get("stage1_raw") if isinstance(spec_live.get("stage1_raw"), dict) else {}
+    p_spec_live = s1_raw_live.get("P") if isinstance(s1_raw_live.get("P"), dict) else (
+        spec_live.get("P") if isinstance(spec_live.get("P"), dict) else {}
+    )
+    p = p_in if p_in else p_spec_live
+    eff_payload = {**payload, "P": p}
+
     meta_in = payload.get("title_meta") or payload.get("meta") or {}
-    btype = str(p.get("type") or "psci").lower()
-    n_sp = max(1, int(_f(p.get("spans"), 1)))
-    tot_l = _f(p.get("total"), _f(p.get("L"), 45.0) * n_sp)
+    btype = str(p.get("type") or spec_live.get("bridge_type") or "psci").lower()
+    n_sp = max(1, int(_f(p.get("spans"), len(spec_live.get("span_lengths_m") or [1]))))
+    tot_l = _f(p.get("total"), _f(p.get("L"), _f((spec_live.get("span_lengths_m") or [45.0])[0], 45.0)) * n_sp)
     span_1 = round(tot_l / n_sp, 2)
 
-    slug = _slug(meta_in.get("project_title") or f"{btype.upper()}_{n_sp}x{int(round(span_1))}m")
+    slug = _slug(meta_in.get("project_title") if str(meta_in.get("project_title") or "").strip().lower() not in ("", "auto") else f"{btype.upper()}_{n_sp}x{int(round(span_1))}m")
     stamp = f"{int(time.time())}_{uuid.uuid4().hex[:5]}"
     sub_name = f"Handover_{slug}_{stamp}"
     work_dir = base_out / sub_name
@@ -241,14 +264,13 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
     pack_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. Export Pure 1:1 mm 3D Bridge BIM (.dxf with Active/Imported Rebar + Concrete-Only + Helper .lsp + Preview PNG)
-    dxf_payload_rebar = {**payload, "dxf_mode": "concrete_and_rebar", "bridge_name": slug}
+    dxf_payload_rebar = {**eff_payload, "dxf_mode": "concrete_and_rebar", "bridge_name": slug}
     dxf_rebar_res = export_pure_3d_bridge_dxf(dxf_payload_rebar, out_dir=work_dir)
 
-    dxf_payload_conc = {**payload, "dxf_mode": "concrete_only", "bridge_name": slug}
+    dxf_payload_conc = {**eff_payload, "dxf_mode": "concrete_only", "bridge_name": slug}
     dxf_conc_res = export_pure_3d_bridge_dxf(dxf_payload_conc, out_dir=work_dir)
 
     # 2. Prepare live or analytical MIDAS run folder & build `bridge_3d_handover.json`
-    rs_dict, midas_live = _synthesize_run_summary_from_app_payload(payload)
     run_id_str = str(rs_dict.get("run_id") or "")
     real_run_dir = RUNS_DIR / run_id_str if (midas_live and run_id_str and (RUNS_DIR / run_id_str).is_dir()) else None
 
@@ -264,26 +286,51 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
         tmp_run_dir.mkdir(parents=True, exist_ok=True)
         (tmp_run_dir / "run_summary.json").write_text(json.dumps(rs_dict, indent=2), encoding="utf-8")
 
-    frl_in = _f(p.get("frl"), 218.500)
-    hfl_in = _f(p.get("hfl"), round(frl_in - 5.5, 3))
-    gl_in = _f(p.get("gl"), round(hfl_in - 1.2, 3))
-    scour_in = _f(p.get("scour"), round(hfl_in - 2.5, 3))
-    fdn_in = _f(p.get("afRlL") or p.get("pfRl"), round(gl_in - _f(p.get("afDf"), 3.5), 3))
+    sor_id = str(payload.get("sor_id") or "haryana_hsr_ch27").strip()
+    if sor_id == "haryana_hsr_2024":
+        sor_id = "haryana_hsr_ch27"
+
+    ctx_sync = extract_unified_gfc_context(eff_payload, skip_live_rebar_eval=True)
+
+    is_river_eff = bool(p["river"]) if "river" in p and p["river"] is not None else bool(spec_live.get("river", True))
+    frl_in = _f(p.get("frl"), _f(ctx_sync.frl_m, 218.500))
+    gl_in = _f(p.get("gl"), _f(ctx_sync.lowest_bed_rl_m, round(frl_in - 6.5, 3)))
+    hfl_in = _f(p.get("hfl"), round(frl_in - 5.5, 3)) if is_river_eff else None
+    scour_in = _f(p.get("scour"), round(gl_in - 2.0, 3)) if is_river_eff else None
+    fdn_in = _f(p.get("afRlL") or p.get("pfRl"), round(gl_in - _f(p.get("afDf"), 4.0), 3))
+
+    meta_proj_raw = str(meta_in.get("project_title") or "").strip()
+    if meta_proj_raw.lower() == "auto":
+        meta_proj_raw = ""
+    eff_proj_title = (
+        meta_proj_raw
+        or str(p.get("project_name") or "").strip()
+        or str(p_spec_live.get("project_name") or "").strip()
+        or str(spec_live.get("project_name") or "").strip()
+        or f"CONSTRUCTION OF {n_sp}x{span_1:g}m SPAN {btype.upper()} BRIDGE"
+    )
+    eff_rebar_gr = str(p.get("rebarGrade") or spec_live.get("rebar_grade") or p_spec_live.get("rebarGrade") or "Fe500D").strip()
+    eff_n_g = int(spec_live.get("nG") or spec_live.get("n_girders") or ctx_sync.n_girders or 3)
 
     overrides: dict[str, Any] = {
         "consultant_name": str(meta_in.get("consultant_name") or "DESIGN LINE CONSULTANCY SERVICES"),
         "client_name": str(meta_in.get("client_name") or "EXECUTIVE ENGINEER, PWD (B&R) DIVISION"),
-        "project_title": str(meta_in.get("project_title") or f"CONSTRUCTION OF {n_sp}x{span_1:g}m SPAN {btype.upper()} BRIDGE"),
+        "project_title": eff_proj_title,
         "drawing_prefix": str(meta_in.get("drawing_prefix") or "DLCS/BRG/2026"),
         "chainage_km": str(meta_in.get("chainage_km") or "Ch. 0+000"),
+        "n_girders": eff_n_g,
+        "rebar_grade": eff_rebar_gr,
+        "exposure_class": str(p.get("exposure") or spec_live.get("exposure") or "Moderate"),
+        "is_river": is_river_eff,
+        "sor_schedule": sor_id,
         "frl_m": frl_in,
         "hfl_m": hfl_in,
-        "lwl_m": round(hfl_in - 1.2, 3),
+        "lwl_m": round(hfl_in - 1.2, 3) if hfl_in is not None else None,
         "gl_m": gl_in,
         "scour_rl_m": scour_in,
         "founding_rl_m": fdn_in,
-        "discharge_m3s": _f(p.get("dischargeQ"), 285.0),
-        "sbc_net_kpa": _f(p.get("sbcOv"), 320.0),
+        "discharge_m3s": _f(p.get("dischargeQ"), 285.0) if is_river_eff else 0.0,
+        "sbc_net_kpa": _f(p.get("sbcOv"), _f(spec_live.get("sbc_kpa"), 320.0)),
     }
 
     hj_path = build_handover_from_midas_run(
@@ -311,25 +358,83 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
                 (imp_dir / fname).write_text(str(item["content"]), encoding="utf-8", newline="\n")
                 saved_imp_names.append(fname)
 
-    # 4. Enrich `bridge_3d_handover.json` with App version, live MIDAS flag, SOR rates & 3D BIM counts
+    # 4. Enrich `bridge_3d_handover.json` with App version, live MIDAS flag, 1:1 3D BBS, SOR rates & Stage-1 snapshot
     ho_data = json.loads(hj_path.read_text(encoding="utf-8"))
     ho_data["app_version"] = APP_VERSION
     ho_data["bridge_type_code"] = btype
     ho_data["midas_analysis"]["midas_live_verified"] = midas_live
+
+    bbs_by_comp = dxf_rebar_res.get("bbs_by_component") or {}
+    tot_hysd_kg = float(dxf_rebar_res.get("total_rebar_kg") or 0.0)
+    tot_pt_kg = float(dxf_rebar_res.get("total_pt_strand_kg") or 0.0)
     ho_data["rebar_3d"]["templates_used"] = dxf_rebar_res.get("templates_used") or {}
-    ho_data["rebar_3d"]["total_3d_rebar_kg"] = dxf_rebar_res.get("total_rebar_kg", 0.0)
+    ho_data["rebar_3d"]["total_3d_rebar_kg"] = tot_hysd_kg
+    ho_data["rebar_3d"]["total_hysd_rebar_kg"] = tot_hysd_kg
+    ho_data["rebar_3d"]["total_pt_strand_kg"] = tot_pt_kg
+    ho_data["rebar_3d"]["bbs_by_component"] = bbs_by_comp
+    ho_data["rebar_3d"]["layer_entity_counts"] = dxf_rebar_res.get("layer_summary") or {}
     ho_data["rebar_3d"]["imported_lsp_templates"] = saved_imp_names
+
+    # Sync `estimate_inputs.steel_quantities_mt` 1:1 with exact 3D BBS component weights when available!
+    if bbs_by_comp and tot_hysd_kg > 0:
+        def _hysd_kg_for(comp_ids: tuple[str, ...], only_cb: bool | None = None) -> float:
+            s_kg = 0.0
+            for cid in comp_ids:
+                for row in (bbs_by_comp.get(cid) or []):
+                    if str(row.get("steel_class") or "").upper() == "PRESTRESSED_HTS":
+                        continue
+                    is_cb = str(row.get("dxf_layer") or "") == "REBAR_CRASH_BARRIER" or str(row.get("mark") or "").upper().startswith("CB")
+                    if only_cb is True and not is_cb:
+                        continue
+                    if only_cb is False and is_cb:
+                        continue
+                    s_kg += float(row.get("total_wt_kg") or 0.0)
+            return s_kg
+
+        g_mt = round(_hysd_kg_for(("psci_girder", "tbeam_3g", "psc_box_1cell", "box_2cell"), False) / 1000.0, 3)
+        dd_mt = round((_hysd_kg_for(("solid_slab",), False) + _hysd_kg_for(("cross_girder",), None)) / 1000.0, 3)
+        cb_mt = round(_hysd_kg_for(("psci_girder", "tbeam_3g", "psc_box_1cell", "solid_slab"), True) / 1000.0, 3)
+        sup_mt = round(g_mt + dd_mt + cb_mt, 3)
+        sub_mt = round(_hysd_kg_for(("abutment", "pier_cap", "pier_circ", "pier_rect"), None) / 1000.0, 3)
+        fnd_mt = round(_hysd_kg_for(("open_footing", "pile_cap", "well_caisson"), None) / 1000.0, 3)
+        tot_mt = round(sup_mt + sub_mt + fnd_mt, 3)
+
+        st_q = ho_data["estimate_inputs"].setdefault("steel_quantities_mt", {})
+        st_q["hysd_girder_mt"] = g_mt
+        st_q["hysd_deck_diaph_mt"] = dd_mt
+        st_q["hysd_crash_barrier_mt"] = cb_mt
+        st_q["hysd_super_mt"] = sup_mt
+        st_q["hysd_sub_mt"] = sub_mt
+        st_q["hysd_fnd_mt"] = fnd_mt
+        st_q["total_hysd_mt"] = tot_mt
+
     ho_data["artifacts"]["dxf_3d_concrete_only_file"] = "01_3D_BIM/Bridge_3D_Concrete_Only.dxf"
+    ho_data["artifacts"]["dxf_preview_png_file"] = "01_3D_BIM/Bridge_3D_Preview.png"
     ho_data["artifacts"]["autocad_3d_helper_lsp"] = "01_3D_BIM/AutoCAD_3D_Helper.lsp"
     ho_data["artifacts"]["imported_lsp_files"] = [f"04_Imported_3D_LSP/{fn}" for fn in saved_imp_names]
 
-    sor_id = str(payload.get("sor_id") or "haryana_hsr_2024").strip()
+    ho_data["estimate_inputs"]["sor_schedule"] = sor_id
+    ho_data["estimate_inputs"]["preferred_sor_id"] = sor_id
     try:
         sor_rate_engine.ensure_sor_schema_and_seed()
-        ho_data["estimate_inputs"]["preferred_sor_id"] = sor_id
         ho_data["estimate_inputs"]["available_sor_schedules"] = sor_rate_engine.list_sor_schedules()
+        rc = sor_rate_engine.get_bridge_rate_card(sor_id)
+        ho_data["estimate_inputs"]["sor_rate_card"] = {
+            "sor_id": rc.get("sor_id"),
+            "sor_name": rc.get("sor_name"),
+            "state": rc.get("state"),
+            "edition": rc.get("edition"),
+        }
+        ho_data["estimate_inputs"]["sor_items"] = list((rc.get("rates_by_key") or {}).values())
     except Exception:
-        ho_data["estimate_inputs"]["preferred_sor_id"] = sor_id
+        pass
+
+    r_in = payload.get("R") if isinstance(payload.get("R"), dict) else {}
+    ho_data["stage1_snapshot"] = {
+        "P": p,
+        "totals": r_in.get("totals") or {},
+        "checks_count": len(r_in.get("checks") or []),
+    }
 
     # Keep compatibility aliases used by dynamic 3D composer (`geometry`, `materials`, `hydraulics_and_levels`)
     ho_data["geometry"] = ho_data["geometry_3d"]

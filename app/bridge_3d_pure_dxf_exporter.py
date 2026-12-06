@@ -52,10 +52,13 @@ LAYER_SPECS: list[tuple[str, int, int, str]] = [
     ("CONC_PILES", 253, 13, "Continuous"),
     ("CONC_PCC", 254, 9, "Continuous"),
     ("BEARINGS", 30, 15, "Continuous"),
+    ("PT_CABLES", 40, 20, "Continuous"),
     ("REBAR_GIRDER_MAIN", 1, 18, "Continuous"),
     ("REBAR_GIRDER_CURT", 6, 15, "Continuous"),
     ("REBAR_GIRDER_STIRRUP", 3, 13, "Continuous"),
+    ("REBAR_CROSS_GIRDER", 210, 13, "Continuous"),
     ("REBAR_DECK_SLAB", 4, 13, "Continuous"),
+    ("REBAR_CRASH_BARRIER", 160, 13, "Continuous"),
     ("REBAR_PIER_CAP", 1, 15, "Continuous"),
     ("REBAR_PIER_SHAFT", 5, 15, "Continuous"),
     ("REBAR_FOUNDATION", 2, 15, "Continuous"),
@@ -67,10 +70,13 @@ LAYER_SPECS: list[tuple[str, int, int, str]] = [
 
 # Preview colors matching AutoCAD layer meanings on crisp white background
 PREVIEW_LAYER_COLORS: dict[str, str] = {
+    "PT_CABLES": "#a21caf",
     "REBAR_GIRDER_MAIN": "#dc2626",
     "REBAR_GIRDER_CURT": "#9333ea",
     "REBAR_GIRDER_STIRRUP": "#16a34a",
+    "REBAR_CROSS_GIRDER": "#be185d",
     "REBAR_DECK_SLAB": "#0284c7",
+    "REBAR_CRASH_BARRIER": "#059669",
     "REBAR_PIER_CAP": "#ea580c",
     "REBAR_PIER_SHAFT": "#2563eb",
     "REBAR_FOUNDATION": "#ca8a04",
@@ -102,6 +108,9 @@ class _SceneCollector:
         self.preview_quads: list[tuple[str, list[tuple[float, float, float]]]] = []
         self.preview_rebar: list[tuple[str, list[tuple[float, float, float]]]] = []
         self.total_rebar_kg = 0.0
+        self.total_hysd_kg = 0.0
+        self.total_pt_kg = 0.0
+        self.bbs_by_component: dict[str, list[dict[str, Any]]] = {}
 
     def _bump(self, layer: str) -> None:
         self.layer_counts[layer] = self.layer_counts.get(layer, 0) + 1
@@ -617,9 +626,18 @@ def _build_3d_concrete_bridge(sc: _SceneCollector, ctx: UnifiedBridgeGFCContext,
 def _layer_for_spray_group(comp_id: str, group_eval: dict[str, Any]) -> str:
     role = str(group_eval.get("role") or "").lower()
     desc = str(group_eval.get("desc") or "").lower()
-    sd = str(((group_eval.get("spray_spec") or {}).get("sub_domain")) or "").lower()
+    mark = str(group_eval.get("mark") or "").upper()
+    s_cls = str(group_eval.get("steel_class") or "").upper()
+    spec = group_eval.get("spray_spec") or {}
+    sd = str(((spec.get("bar_line") or {}).get("sub_domain")) or spec.get("sub_domain") or "").lower()
 
-    if comp_id in ("tbeam_3g", "psci_girder", "psc_box_1cell", "cross_girder"):
+    if role == "pt_tendon" or s_cls == "PRESTRESSED_HTS":
+        return "PT_CABLES"
+    if sd == "crash_barrier" or role == "cb_long" or mark.startswith("CB"):
+        return "REBAR_CRASH_BARRIER"
+    if comp_id == "cross_girder":
+        return "REBAR_CROSS_GIRDER"
+    if comp_id in ("tbeam_3g", "psci_girder", "psc_box_1cell"):
         if sd == "deck_slab" or "deck" in desc:
             return "REBAR_DECK_SLAB"
         if role in ("tie", "diamond_tie", "link") or "stirrup" in desc or "link" in desc:
@@ -677,7 +695,24 @@ def _build_3d_rebar_cages(
         "abutment": "abutment",
     }
 
-    def _emit_component(comp_id: str, params_mm: dict[str, Any], map_pt_fn, bucket_key: str, max_draw_per_group: int = 64) -> None:
+    explicit_deck_override = bool(
+        (isinstance(user_tpl_cfg, dict) and user_tpl_cfg.get("deck_slab"))
+        or (
+            isinstance(payload_rebar_templates, dict)
+            and isinstance(payload_rebar_templates.get("deck_slab"), dict)
+            and str((payload_rebar_templates.get("deck_slab") or {}).get("mode") or "auto") != "auto"
+        )
+    )
+
+    def _emit_component(
+        comp_id: str,
+        params_mm: dict[str, Any],
+        map_pt_fn,
+        bucket_key: str,
+        max_draw_per_group: int = 64,
+        group_filter=None,
+        girder_deck_slab_mode: bool = False,
+    ) -> None:
         if not rebar_filters.get(bucket_key, True):
             return
         comp_key = COMP_KEY_MAP.get(comp_id, comp_id)
@@ -690,6 +725,25 @@ def _build_3d_rebar_cages(
         )
         if not spray_groups:
             return
+        if girder_deck_slab_mode and not explicit_deck_override:
+            tuned_sg = []
+            for sg_raw in spray_groups:
+                sg_c = dict(sg_raw)
+                if str(sg_c.get("mark") or "").upper() == "SL1" and float(sg_c.get("dia_mm") or 0) >= 20:
+                    sg_c["dia_mm"] = 12
+                    sg_c["desc"] = "Deck Longitudinal Distribution Bars (T12 @ 150 c/c)"
+                    gp = dict(sg_c.get("gap") or {})
+                    gp["gap_mm"] = 150
+                    gp["end_gap_mm"] = 150
+                    gp["mid_gap_mm"] = 150
+                    sg_c["gap"] = gp
+                tuned_sg.append(sg_c)
+            spray_groups = tuned_sg
+        if group_filter is not None:
+            spray_groups = [sg_i for sg_i in spray_groups if group_filter(sg_i)]
+            if not spray_groups:
+                return
+
         used_templates[comp_id] = str(tpl_lbl or comp_id)
         ev = evaluate_spray_groups_3d(
             comp_id,
@@ -698,11 +752,45 @@ def _build_3d_rebar_cages(
             spray_groups,
             max_vis_per_instance=max_draw_per_group,
         )
-        sc.total_rebar_kg += float(ev.get("total_steel_kg") or ev.get("total_weight_kg") or 0.0)
+        comp_rows = sc.bbs_by_component.setdefault(comp_id, [])
+        row_by_mark = {r["mark"]: r for r in comp_rows}
+
         for ge in (ev.get("groups_eval") or []):
             layer = _layer_for_spray_group(comp_id, ge)
-            if layer == "REBAR_DECK_SLAB" and not rebar_filters.get("deck", True):
+            if layer in ("REBAR_DECK_SLAB", "REBAR_CRASH_BARRIER") and not rebar_filters.get("deck", True):
                 continue
+            s_cls = str(ge.get("steel_class") or "UNTENSIONED_HYSD").upper()
+            wt_g = float(ge.get("total_wt_kg") or 0.0)
+            if layer == "PT_CABLES" or s_cls == "PRESTRESSED_HTS":
+                sc.total_pt_kg += wt_g
+            else:
+                sc.total_hysd_kg += wt_g
+                sc.total_rebar_kg += wt_g
+
+            mk = str(ge.get("mark") or "B1")
+            cnt_g = int(ge.get("sprayed_count") or 0)
+            if mk in row_by_mark:
+                row_by_mark[mk]["nos"] += cnt_g
+                row_by_mark[mk]["total_wt_kg"] = round(row_by_mark[mk]["total_wt_kg"] + wt_g, 2)
+            else:
+                new_r = {
+                    "mark": mk,
+                    "role": str(ge.get("role") or ""),
+                    "desc": str(ge.get("desc") or mk),
+                    "dia_mm": float(ge.get("dia_mm") or 0.0),
+                    "shape": str(ge.get("shape") or ""),
+                    "steel_class": s_cls,
+                    "zone_tag": str(ge.get("zone_tag") or ""),
+                    "gap_label": str(ge.get("gap_label") or ""),
+                    "nos": cnt_g,
+                    "cut_length_m": round(float(ge.get("cut_length_m") or 0.0), 3),
+                    "unit_wt_kg_m": round(float(ge.get("unit_wt_kg_m") or 0.0), 3),
+                    "total_wt_kg": round(wt_g, 2),
+                    "dxf_layer": layer,
+                }
+                comp_rows.append(new_r)
+                row_by_mark[mk] = new_r
+
             polys = ge.get("polylines_3d_mm") or []
             for p_idx, poly in enumerate(polys):
                 mapped = [map_pt_fn(pt[0], pt[1], pt[2]) for pt in poly]
@@ -724,7 +812,18 @@ def _build_3d_rebar_cages(
             lambda xm, ym, zm: (x_mid + xm + ym * skew_tan, ym, z_bot_b + zm),
             bucket_key="super",
         )
-        return {"templates_used": used_templates, "total_rebar_kg": round(sc.total_rebar_kg, 1)}
+        return {
+            "templates_used": used_templates,
+            "total_rebar_kg": round(sc.total_hysd_kg, 1),
+            "total_pt_strand_kg": round(sc.total_pt_kg, 1),
+            "bbs_by_component": sc.bbs_by_component,
+        }
+
+    cb_w_mm = max(350.0, float(ctx.barrier_w_mm or 450.0))
+    cb_h_mm = max(750.0, float(ctx.barrier_h_mm or 900.0))
+    cw_mm = float(getattr(ctx, "carriageway_mm", 0.0) or max(4000.0, W - 2.0 * cb_w_mm))
+    camber_drop_mm = round(0.025 * 0.5 * cw_mm, 1)
+    z_deck_bot = float(geom_meta["z_frl"]) - float(ctx.wc_thk_mm) - ds
 
     for (xs0, xs1) in geom_meta["spans_geom"]:
         x_mid = 0.5 * (xs0 + xs1)
@@ -732,7 +831,7 @@ def _build_3d_rebar_cages(
         if btype == "slab":
             _emit_component(
                 "solid_slab",
-                {"slW": W, "slD": D_sup, "slL": L_sp},
+                {"slW": W, "slD": D_sup, "slL": L_sp, "cbW": cb_w_mm, "cbH": cb_h_mm, "camberDropMm": camber_drop_mm},
                 lambda xm, ym, zm, xmc=x_mid: (xmc + ym + xm * skew_tan, xm, z_soffit + zm),
                 bucket_key="deck",
             )
@@ -751,6 +850,16 @@ def _build_3d_rebar_cages(
                 },
                 lambda xm, ym, zm, xmc=x_mid: (xmc + ym + xm * skew_tan, xm, z_soffit + zm),
                 bucket_key="super",
+                group_filter=(lambda sg_i: str(((sg_i.get("bar_line") or {}).get("sub_domain")) or "").lower() not in ("deck_slab", "box_top_slab", "crash_barrier")) if explicit_deck_override else None,
+            )
+            _emit_component(
+                "solid_slab",
+                {"slW": W, "slD": max(180.0, ds), "slL": L_sp, "cbW": cb_w_mm, "cbH": cb_h_mm, "camberDropMm": camber_drop_mm},
+                lambda xm, ym, zm, xmc=x_mid, zdb=z_deck_bot: (xmc + ym + xm * skew_tan, xm, zdb + zm),
+                bucket_key="deck",
+                max_draw_per_group=32,
+                group_filter=None if explicit_deck_override else (lambda sg_i: str(((sg_i.get("bar_line") or {}).get("sub_domain")) or "").lower() == "crash_barrier" or str(sg_i.get("mark") or "").upper().startswith("CB")),
+                girder_deck_slab_mode=True,
             )
         elif btype == "psci":
             _emit_component(
@@ -768,7 +877,16 @@ def _build_3d_rebar_cages(
                 lambda xm, ym, zm, xmc=x_mid: (xmc + ym + xm * skew_tan, xm, z_soffit + zm),
                 bucket_key="super",
             )
-        else:
+            # Cast-in-Situ Deck Slab + Crash Barrier (`CB1` + `CB2`)
+            _emit_component(
+                "solid_slab",
+                {"slW": W, "slD": max(180.0, ds), "slL": L_sp, "cbW": cb_w_mm, "cbH": cb_h_mm, "camberDropMm": camber_drop_mm},
+                lambda xm, ym, zm, xmc=x_mid, zdb=z_deck_bot: (xmc + ym + xm * skew_tan, xm, zdb + zm),
+                bucket_key="deck",
+                max_draw_per_group=36,
+                girder_deck_slab_mode=True,
+            )
+        elif btype == "tbeam":
             _emit_component(
                 "tbeam_3g",
                 {
@@ -782,7 +900,52 @@ def _build_3d_rebar_cages(
                 },
                 lambda xm, ym, zm, xmc=x_mid: (xmc + ym + xm * skew_tan, xm, z_soffit + zm),
                 bucket_key="super",
+                group_filter=(lambda sg_i: str(((sg_i.get("bar_line") or {}).get("sub_domain")) or "").lower() not in ("deck_slab", "crash_barrier")) if explicit_deck_override else None,
             )
+            _emit_component(
+                "solid_slab",
+                {"slW": W, "slD": max(180.0, ds), "slL": L_sp, "cbW": cb_w_mm, "cbH": cb_h_mm, "camberDropMm": camber_drop_mm},
+                lambda xm, ym, zm, xmc=x_mid, zdb=z_deck_bot: (xmc + ym + xm * skew_tan, xm, zdb + zm),
+                bucket_key="deck",
+                max_draw_per_group=32,
+                group_filter=None if explicit_deck_override else (lambda sg_i: str(((sg_i.get("bar_line") or {}).get("sub_domain")) or "").lower() == "crash_barrier" or str(sg_i.get("mark") or "").upper().startswith("CB")),
+                girder_deck_slab_mode=True,
+            )
+        elif btype != "susp":
+            # Steel Composite / Truss / Arch / Cable-Stayed RCC Deck Slab + Crash Barriers
+            _emit_component(
+                "solid_slab",
+                {"slW": W, "slD": max(180.0, ds), "slL": L_sp, "cbW": cb_w_mm, "cbH": cb_h_mm, "camberDropMm": camber_drop_mm},
+                lambda xm, ym, zm, xmc=x_mid, zdb=z_deck_bot: (xmc + ym + xm * skew_tan, xm, zdb + zm),
+                bucket_key="deck",
+                max_draw_per_group=36,
+                girder_deck_slab_mode=True,
+            )
+
+        # End & Intermediate Cross-Girders / Diaphragms on `psci` and `tbeam`
+        if btype in ("psci", "tbeam") and ctx.girder_y_mm and len(ctx.girder_y_mm) >= 2:
+            y_min_g = float(min(ctx.girder_y_mm))
+            y_max_g = float(max(ctx.girder_y_mm))
+            y_mid_g = 0.5 * (y_min_g + y_max_g)
+            cg_l_mm = max(1800.0, y_max_g - y_min_g)
+            h_xg_mm = max(500.0, D_sup - ds - 140.0)
+            z_bot_xg = z_deck_bot - h_xg_mm
+            brg_off = 750.0 if L_sp >= 25000.0 else 500.0
+            x_brg0 = xs0 + brg_off
+            x_brg1 = xs1 - brg_off
+            xg_stations: list[tuple[float, bool]] = [(x_brg0, True), (x_brg1, True)]
+            n_int_d = int(getattr(ctx, "n_int_diaph", 0) or (1 if L_sp >= 28000.0 else 0))
+            for d_i in range(1, n_int_d + 1):
+                xg_stations.append((x_brg0 + (x_brg1 - x_brg0) * d_i / float(n_int_d + 1), False))
+            for xd, is_end in xg_stations:
+                bw_xg = (320.0 if btype == "psci" else 350.0) if is_end else (250.0 if btype == "psci" else 280.0)
+                _emit_component(
+                    "cross_girder",
+                    {"cgL": cg_l_mm, "cgB": bw_xg, "cgD": h_xg_mm},
+                    lambda xm, ym, zm, xdc=xd, ymc=y_mid_g, zbx=z_bot_xg: (xdc + ym + (ymc + xm) * skew_tan, ymc + xm, zbx + zm),
+                    bucket_key="super",
+                    max_draw_per_group=20,
+                )
 
     # 2. PIER CAPS, PIER SHAFTS & PIER FOUNDATIONS
     cap_w_p = float(ctx.pier_cap_w_long_mm or 2100.0)
@@ -905,7 +1068,12 @@ def _build_3d_rebar_cages(
                 max_draw_per_group=22,
             )
 
-    return {"templates_used": used_templates, "total_rebar_kg": round(sc.total_rebar_kg, 1)}
+    return {
+        "templates_used": used_templates,
+        "total_rebar_kg": round(sc.total_hysd_kg, 1),
+        "total_pt_strand_kg": round(sc.total_pt_kg, 1),
+        "bbs_by_component": sc.bbs_by_component,
+    }
 
 
 # =============================================================================
@@ -1154,7 +1322,7 @@ def export_pure_3d_bridge_dxf(
     doc.header["$PDMODE"] = 0
 
     for lyr_name, aci, lw, ltype in LAYER_SPECS:
-        if not include_rebar and lyr_name.startswith("REBAR_"):
+        if not include_rebar and (lyr_name.startswith("REBAR_") or lyr_name == "PT_CABLES"):
             continue
         lt_use = ltype if ltype in doc.linetypes else "Continuous"
         if lyr_name not in doc.layers:
@@ -1176,7 +1344,7 @@ def export_pure_3d_bridge_dxf(
             user_tpl_cfg=user_tpl_cfg, payload_rebar_templates=payload_rebar_templates,
         )
     else:
-        rebar_meta = {"templates_used": {}, "total_rebar_kg": 0.0}
+        rebar_meta = {"templates_used": {}, "total_rebar_kg": 0.0, "total_pt_strand_kg": 0.0, "bbs_by_component": {}}
 
     # Named 3D views (ISO_SE, ELEV_FRONT, PLAN_TOP) for 1-click AutoCAD View Manager
     cx_m = 0.5 * ctx.total_len_mm
@@ -1250,6 +1418,8 @@ def export_pure_3d_bridge_dxf(
         "lisp_filename": lisp_filename,
         "audit_errors": audit_errors,
         "total_rebar_kg": rebar_meta["total_rebar_kg"],
+        "total_pt_strand_kg": rebar_meta.get("total_pt_strand_kg", 0.0),
+        "bbs_by_component": rebar_meta.get("bbs_by_component", {}),
         "templates_used": rebar_meta["templates_used"],
         "entity_counts": {
             "concrete_meshes": sc.concrete_meshes,

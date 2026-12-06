@@ -87,6 +87,22 @@ def validate_handover_dict(data: dict[str, Any], base_dir: Path | None = None) -
         else:
             warnings.append(f"3D BIM DXF not found at {dp}")
 
+    if base_dir:
+        for ak, av in art.items():
+            if isinstance(av, str) and av.strip():
+                ap_chk = (base_dir / av).resolve()
+                if not ap_chk.is_file():
+                    errors.append(f"Artifact file '{ak}' points to missing path: {av}")
+            elif isinstance(av, list):
+                for rel_item in av:
+                    if isinstance(rel_item, str) and rel_item.strip():
+                        if not (base_dir / rel_item).resolve().is_file():
+                            errors.append(f"Artifact list '{ak}' points to missing path: {rel_item}")
+
+    an_brg = int(((est.get("ancillary_quantities") or {}).get("n_bearings")) or 0)
+    if brgs and an_brg and an_brg != len(brgs):
+        errors.append(f"Bearing count mismatch: bearing_schedule has {len(brgs)} bearings vs estimate ancillary_quantities.n_bearings={an_brg}")
+
     geometry_mode = "EXACT_45M" if (abs(span_exp - 45.0) <= 0.5 and int(g.get("n_girders") or 3) == 3) else "PARAMETRIC_PSC"
 
     return {
