@@ -92,8 +92,20 @@ def build_estimate(handover_json: Path, out_dir: Path, bbs_json: Path | None = N
     st = est["steel_quantities_mt"]
     an = est["ancillary_quantities"]
 
-    sor_name = str(est.get("sor_schedule") or "jk_jammu_sor_2022_24")
+    sor_name = str(est.get("sor_schedule") or est.get("preferred_sor_id") or "jk_jammu_sor_2022_24")
+    if sor_name == "haryana_hsr_2024":
+        sor_name = "haryana_hsr_ch27"
     sor = dict(SOR_SCHEDULES.get(sor_name, SOR_SCHEDULES["jk_jammu_sor_2022_24"]))
+    for s_it in (est.get("sor_items") or []):
+        bk = str(s_it.get("bridge_key") or "").strip()
+        if bk and bk in sor and s_it.get("rate_inr"):
+            sor[bk] = (
+                str(s_it.get("item_code") or sor[bk][0]),
+                str(s_it.get("description") or sor[bk][1]),
+                str(s_it.get("unit") or sor[bk][2]),
+                float(s_it["rate_inr"]),
+                str(s_it.get("morth_ref") or sor[bk][4]),
+            )
     custom = est.get("custom_rates") or {}
 
     def _item(part: str, sr: str, key: str, qty: float, basis: str) -> dict[str, Any]:

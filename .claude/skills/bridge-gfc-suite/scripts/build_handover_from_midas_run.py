@@ -603,12 +603,53 @@ def build_handover_from_midas_run(
     L_brg = round(L_exp - 1.50, 3)
     L_g = round(L_exp - 0.04, 3)
     W = _f(spec.get("deck_width_m"), 8.4)
-    n_g = int(spec.get("n_girders") or (3 if W <= 9.5 else 4))
-    D_g = _f(spec.get("D_girder_m"), 2.80)
-    t_s = _f(spec.get("slab_thk_m"), 0.22) * 1000.0
+    s1_raw = spec.get("stage1_raw") if isinstance(spec.get("stage1_raw"), dict) else {}
+    s_obj = s1_raw.get("S") if isinstance(s1_raw.get("S"), dict) else (spec.get("S") if isinstance(spec.get("S"), dict) else {})
+    p_spec = s1_raw.get("P") if isinstance(s1_raw.get("P"), dict) else (spec.get("P") if isinstance(spec.get("P"), dict) else {})
+    n_g = int(
+        ov.get("n_girders")
+        or spec.get("nG")
+        or spec.get("n_girders")
+        or s_obj.get("nG")
+        or p_spec.get("nG")
+        or (3 if W <= 9.5 else 4)
+    )
+    D_g = _f(spec.get("D_girder_m") or s_obj.get("Dg"), 2.80)
+    slab_thk_m_raw = spec.get("slab_thk_m") if spec.get("slab_thk_m") is not None else spec.get("ds_m")
+    t_s = _f(slab_thk_m_raw, 0.22) * 1000.0
     D_tot = round(D_g + t_s / 1000.0, 3)
-    spc = _f(spec.get("girder_spacing_m"), round((W - 2.4) / max(1, n_g - 1), 3))
+    spc = _f(spec.get("girder_spacing_m") or s_obj.get("sp"), round((W - 2.4) / max(1, n_g - 1), 3))
     ov_m = round(0.5 * (W - (n_g - 1) * spc), 3)
+    bw_mm = round(_f(spec.get("bw_m") or s_obj.get("bw"), 0.30) * 1000.0, 1)
+    n_int_diaph = int(spec.get("int_diaph_count") if spec.get("int_diaph_count") is not None else (1 if L_exp >= 28.0 else 0))
+
+    sup_lvls = spec.get("support_levels") if isinstance(spec.get("support_levels"), list) else []
+    sl0 = sup_lvls[0] if sup_lvls and isinstance(sup_lvls[0], dict) else {}
+    hyd_spec = spec.get("hydraulics") if isinstance(spec.get("hydraulics"), dict) else {}
+    is_river = bool(ov["is_river"]) if "is_river" in ov and ov["is_river"] is not None else bool(spec.get("river", p_spec.get("river", False)))
+
+    frl_eff = _f(sl0.get("frl_m") if sl0.get("frl_m") is not None else ov.get("frl_m"), 218.500)
+    gl_eff = _f(sl0.get("gl_m") if sl0.get("gl_m") is not None else ov.get("gl_m"), round(frl_eff - 6.5, 3))
+    fdn_eff = _f(sl0.get("founding_rl_m") if sl0.get("founding_rl_m") is not None else ov.get("founding_rl_m"), round(gl_eff - 4.0, 3))
+    stem_h_eff = _f(ov.get("abut_stem_h_m"), round(max(2.5, (frl_eff - D_tot - 0.065 - 0.50 - 1.0) - fdn_eff), 3))
+
+    if is_river:
+        hfl_eff: float | None = _f(hyd_spec.get("hfl") if hyd_spec.get("hfl") is not None else ov.get("hfl_m"), round(frl_eff - 5.5, 3))
+        lwl_eff: float | None = _f(hyd_spec.get("lwl") if hyd_spec.get("lwl") is not None else ov.get("lwl_m"), round(hfl_eff - 1.2, 3))
+        scour_raw = sl0.get("scour_rl_m") if sl0.get("scour_rl_m") is not None else ov.get("scour_rl_m")
+        scour_eff: float | None = _f(scour_raw, round(gl_eff - 2.0, 3))
+        freeboard_eff: float | None = round(frl_eff - D_tot - 0.065 - hfl_eff, 3)
+        q_eff = _f(hyd_spec.get("dischargeQ") if _f(hyd_spec.get("dischargeQ"), 0.0) > 0 else ov.get("discharge_m3s"), 285.0)
+        vel_eff = _f(hyd_spec.get("floodV") if _f(hyd_spec.get("floodV"), 0.0) > 0 else ov.get("velocity_ms"), 2.35)
+        cross_lbl = "River / Nallah Crossing"
+    else:
+        hfl_eff = None
+        lwl_eff = None
+        scour_eff = None
+        freeboard_eff = round(frl_eff - D_tot - 0.065 - gl_eff, 3)
+        q_eff = 0.0
+        vel_eff = 0.0
+        cross_lbl = "Dry / Highway Crossing"
 
     geom = {
         "spans_m": spans_m,
@@ -617,29 +658,29 @@ def build_handover_from_midas_run(
         "span_brg_m": L_brg,
         "girder_length_m": L_g,
         "exp_gap_mm": 40.0,
-        "skew_deg": _f(rm.get("skew_deg"), 0.0),
+        "skew_deg": _f(rm.get("skew_deg") if rm.get("skew_deg") is not None else spec.get("skew_deg"), 0.0),
         "deck_width_m": W,
-        "carriageway_m": _f(spec.get("cw_width_m"), round(W - 0.90, 2)),
-        "crash_barrier_w_m": round(0.5 * (W - _f(spec.get("cw_width_m"), W - 0.90)), 3),
-        "cross_fall_pct": 2.5,
+        "carriageway_m": _f(spec.get("cw_width_m"), round(W - 1.00, 2)),
+        "crash_barrier_w_m": round(0.5 * (W - _f(spec.get("cw_width_m"), W - 1.00)), 3),
+        "cross_fall_pct": _f(spec.get("superelev_pct"), 2.5),
         "slab_thk_mm": round(t_s, 1),
         "haunch_thk_mm": 420.0,
-        "wc_thk_mm": 65.0,
+        "wc_thk_mm": round(_f(spec.get("wc_m"), 0.065) * 1000.0, 1),
         "n_girders": n_g,
         "girder_spacing_m": spc,
         "overhang_m": ov_m,
-        "girder_depth_m": D_g,
+        "girder_depth_m": round(D_g, 3),
         "total_depth_m": D_tot,
-        "web_thk_mm": 300.0,
+        "web_thk_mm": bw_mm,
         "top_flange_w_mm": 1000.0,
         "bulb_w_mm": 900.0,
         "end_block_len_mm": 2300.0,
         "taper_len_mm": 2000.0,
-        "n_int_diaph": max(1, int(spec.get("int_diaph_count") or 1)),
+        "n_int_diaph": n_int_diaph,
         "abutment": {
             "type": str(spec.get("abutment_type") or "wall"),
             "stem_t_mm": round(_f(spec.get("abut_stem_t_m"), 1.0) * 1000.0, 1),
-            "stem_h_m": _f(ov.get("abut_stem_h_m"), 6.2),
+            "stem_h_m": stem_h_eff,
             "cap_w_mm": 1890.0,
             "cap_h_mm": 1000.0,
             "dirt_wall_t_mm": 400.0,
@@ -673,36 +714,39 @@ def build_handover_from_midas_run(
             "pile_len_m": _f(spec.get("abut_pile_len_m"), 12.0),
         },
         "levels_and_hydraulics": {
-            "frl_m": _f(ov.get("frl_m"), 1552.568),
-            "soffit_rl_m": round(_f(ov.get("frl_m"), 1552.568) - D_tot - 0.065, 3),
-            "hfl_m": _f(ov.get("hfl_m"), 1546.803),
-            "lwl_m": _f(ov.get("lwl_m"), 1546.803),
-            "gl_m": _f(ov.get("gl_m"), 1546.803),
-            "scour_rl_m": _f(ov.get("scour_rl_m"), 1544.803),
-            "founding_rl_m": _f(ov.get("founding_rl_m"), 1542.803),
-            "freeboard_m": round(_f(ov.get("frl_m"), 1552.568) - D_tot - 0.065 - _f(ov.get("hfl_m"), 1546.803), 3),
-            "discharge_m3s": _f(ov.get("discharge_m3s"), 285.0),
-            "velocity_ms": _f(ov.get("velocity_ms"), 2.35),
-            "crossing_mode": str(ov.get("crossing_mode") or "River / Nallah Crossing"),
+            "frl_m": frl_eff,
+            "soffit_rl_m": round(frl_eff - D_tot - _f(spec.get("wc_m"), 0.065), 3),
+            "hfl_m": hfl_eff,
+            "lwl_m": lwl_eff,
+            "gl_m": gl_eff,
+            "scour_rl_m": scour_eff,
+            "founding_rl_m": fdn_eff,
+            "freeboard_m": freeboard_eff,
+            "discharge_m3s": q_eff,
+            "velocity_ms": vel_eff,
+            "crossing_mode": str(ov.get("crossing_mode") or cross_lbl),
         },
     }
 
     fck_g = _f(spec.get("fckG"), 50.0)
     fck_d = _f(spec.get("fckD"), 40.0)
     fck_s = _f(spec.get("fckS"), 35.0)
-    sbc_net = _f(ov.get("sbc_net_kpa"), max(275.0, _f(spec.get("sbc_kpa"), 350.0)))
+    sbc_net = _f(spec.get("sbc_kpa") if _f(spec.get("sbc_kpa"), 0.0) > 0 else ov.get("sbc_net_kpa"), 320.0)
+    rebar_gr = str(ov.get("rebar_grade") or spec.get("rebar_grade") or p_spec.get("rebarGrade") or "Fe500D").strip()
+    fyk_val = 550.0 if "550" in rebar_gr else (415.0 if "415" in rebar_gr else 500.0)
+    exp_raw = str(ov.get("exposure_class") or spec.get("exposure") or p_spec.get("exposure") or "Moderate").strip().capitalize()
     mat_soil = {
         "fck_girder_mpa": fck_g,
         "fck_deck_mpa": fck_d,
         "fck_sub_mpa": fck_s,
         "fck_found_mpa": fck_s,
         "fck_pcc_mpa": 15.0,
-        "fyk_mpa": 500.0,
-        "rebar_grade": "Fe500D",
+        "fyk_mpa": fyk_val,
+        "rebar_grade": rebar_gr,
         "strand_fpu_mpa": 1860.0,
         "strand_dia_mm": 15.2,
         "strand_area_mm2": 140.0,
-        "exposure_class": str(ov.get("exposure_class") or "Moderate"),
+        "exposure_class": exp_raw,
         "rh_pct": 77.0,
         "cover_mm": {"girder": 40, "deck": 40, "abutment": 50, "foundation": 75},
         "soil": {
@@ -729,12 +773,23 @@ def build_handover_from_midas_run(
     outer_st, inner_st = compute_outer_inner_station_envelopes(geom, sec_props, fs)
     abut_des = compute_abutment_stability_and_design(geom, mat_soil, fs)
     est = compute_3d_quantities(geom, sec_props, pt)
+    sor_sched_in = str(ov.get("sor_schedule") or "haryana_hsr_ch27").strip()
+    if sor_sched_in == "haryana_hsr_2024":
+        sor_sched_in = "haryana_hsr_ch27"
+    est["sor_schedule"] = sor_sched_in
+
+    raw_proj_title = str(
+        ov.get("project_title")
+        or p_spec.get("project_name")
+        or spec.get("project_name")
+        or f"CONSTRUCTION OF {n_sp}x{L_exp:.1f}m SPAN PSC I-GIRDER DOUBLE LANE BRIDGE"
+    ).strip()
 
     proj_meta = {
         "consultant_name": str(ov.get("consultant_name") or "DESIGN LINE CONSULTANCY SERVICES"),
         "consultant_address": str(ov.get("consultant_address") or "SCO 752-754, 7th Floor, Satya The Hive, Sector-102, Gurugram-122505"),
         "client_name": str(ov.get("client_name") or "EXECUTIVE ENGINEER, PWD (B&R) DIVISION"),
-        "project_title": str(ov.get("project_title") or f"CONSTRUCTION OF {n_sp}x{L_exp:.1f}m SPAN PSC I-GIRDER DOUBLE LANE BRIDGE"),
+        "project_title": raw_proj_title,
         "location_status": str(ov.get("location_status") or "GOOD FOR CONSTRUCTION"),
         "chainage_km": str(ov.get("chainage_km") or "Ch. 0+000"),
         "drawing_prefix": str(ov.get("drawing_prefix") or "DLCS/PSC/2026"),
@@ -820,14 +875,41 @@ def build_handover_from_midas_run(
     (out_pack_dir / "04_Imported_3D_LSP").mkdir(parents=True, exist_ok=True)
 
     shutil.copy2(run_sum_p, out_pack_dir / "03_MIDAS_Raw" / "run_summary.json")
+    has_mct = False
     for mct in run_dir.glob("*.mct"):
         shutil.copy2(mct, out_pack_dir / "03_MIDAS_Raw" / "model.mct")
+        has_mct = True
         break
+    has_eig = False
     for eig in run_dir.glob("*Eigenvalue.out"):
         shutil.copy2(eig, out_pack_dir / "03_MIDAS_Raw" / "eigenvalue.out")
+        has_eig = True
         break
+    has_rep_html = False
+    rep_html_src = run_dir / "IRC_Verification_Report.html"
+    if rep_html_src.is_file():
+        shutil.copy2(rep_html_src, out_pack_dir / "03_MIDAS_Raw" / "IRC_Verification_Report.html")
+        has_rep_html = True
+
+    copied_captures: list[str] = []
+    cap_out_dir = out_pack_dir / "03_MIDAS_Raw" / "captures"
+    for img_f in sorted(list(run_dir.glob("*.jpg")) + list(run_dir.glob("*.png"))):
+        cap_out_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(img_f, cap_out_dir / img_f.name)
+        copied_captures.append(f"03_MIDAS_Raw/captures/{img_f.name}")
+
     if dxf_3d_src and dxf_3d_src.is_file():
         shutil.copy2(dxf_3d_src, out_pack_dir / "01_3D_BIM" / "Bridge_3D_BIM.dxf")
+
+    handover["artifacts"] = {
+        "dxf_3d_file": "01_3D_BIM/Bridge_3D_BIM.dxf",
+        "midas_run_summary_file": "03_MIDAS_Raw/run_summary.json",
+        "midas_mct_file": "03_MIDAS_Raw/model.mct" if has_mct else None,
+        "midas_eigenvalue_file": "03_MIDAS_Raw/eigenvalue.out" if has_eig else None,
+        "midas_report_html_file": "03_MIDAS_Raw/IRC_Verification_Report.html" if has_rep_html else None,
+        "midas_capture_files": copied_captures,
+        "imported_lsp_files": [],
+    }
 
     hj = out_pack_dir / "02_Master_Handover" / "bridge_3d_handover.json"
     hj.write_text(json.dumps(handover, indent=2), encoding="utf-8")

@@ -608,7 +608,7 @@ def build_all_reports(handover_json: Path, out_dir: Path, bbs_json: Path | None 
             ["Concrete / Steel", f"M{int(ms['fck_sub_mpa'])} / {ms['rebar_grade']}", "Footing Depth (Max→Edge)", f"{fn.get('foot_h_max_m',2.0):.2f} m → {fn.get('foot_h_min_m',1.0):.2f} m + {fn.get('pcc_thk_mm',100):.0f}mm PCC"],
             ["Backfill φ / δ / μ", f"{soil.get('phi_deg',35)}° / {soil.get('delta_deg',22.5)}° / {soil.get('mu_base',0.50)}", "Ka (Static) / Ka (Seismic)", f"{sub.get('Ka_static',0.244)} / {sub.get('Ka_seismic',0.320)}"],
             ["Seismic Zone / Z / I / Ah", f"{seis.get('zone','IV')} / {seis.get('Z',0.24)} / {seis.get('I',1.2)} / {sub.get('Ah_design',0.18)}", "Net / Gross / Seismic SBC", f"{soil.get('sbc_net_kpa',350)} / {soil.get('sbc_gross_kpa',430)} / {soil.get('sbc_seismic_kpa',537.5)} kPa"],
-            ["FRL / Soffit / HFL", f"{hyd.get('frl_m')} / {hyd.get('soffit_rl_m')} / {hyd.get('hfl_m')} m", "GL / Scour / Founding RL", f"{hyd.get('gl_m')} / {hyd.get('scour_rl_m')} / {hyd.get('founding_rl_m')} m"],
+            ["FRL / Soffit / HFL", f"{hyd.get('frl_m')} / {hyd.get('soffit_rl_m')} / {hyd.get('hfl_m') if hyd.get('hfl_m') is not None else 'N/A (Dry)'} m", "GL / Scour / Founding RL", f"{hyd.get('gl_m')} / {hyd.get('scour_rl_m') if hyd.get('scour_rl_m') is not None else 'N/A (Dry)'} / {hyd.get('founding_rl_m')} m"],
         ]},
         {"type": "h1", "text": "2.0 Verification of Equilibrium (Overturning, Sliding & Base Pressure)"},
         {"type": "table", "headers": ["Load Combination Case", "V_tot (kN)", "H_tot (kN)", "FOS Overturning", "FOS Sliding", "q_max (kPa)", "q_min (kPa)", "SBC Limit", "Status"], "rows": [
