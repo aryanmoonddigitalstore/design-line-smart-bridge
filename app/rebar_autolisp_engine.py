@@ -360,6 +360,13 @@ class LispRuntime:
                     for s in args[1:]:
                         r = self.eval(s, env)
                 return r
+            if op == "REPEAT":
+                cnt = max(0, int(self.eval(args[0], env) or 0))
+                r = None
+                for _ in range(cnt):
+                    for s in args[1:]:
+                        r = self.eval(s, env)
+                return r
             if op == "FOREACH":
                 vn = str(args[0]).upper()
                 seq = self.eval(args[1], env) or []
@@ -439,10 +446,43 @@ class LispRuntime:
             return math.sin(float(ev_args[0]))
         if name == "COS":
             return math.cos(float(ev_args[0]))
+        if name == "TAN":
+            return math.tan(float(ev_args[0]))
+        if name == "ATAN":
+            return math.atan2(float(ev_args[0]), float(ev_args[1])) if len(ev_args) > 1 else math.atan(float(ev_args[0]))
+        if name == "EXPT":
+            return float(ev_args[0]) ** float(ev_args[1])
+        if name == "EXP":
+            return math.exp(float(ev_args[0]))
+        if name == "LOG":
+            return math.log(float(ev_args[0]))
+        if name == "POLAR":
+            pt_p, ang_p, dst_p = ev_args[0], float(ev_args[1]), float(ev_args[2])
+            return [
+                float(pt_p[0]) + dst_p * math.cos(ang_p),
+                float(pt_p[1]) + dst_p * math.sin(ang_p),
+                float(pt_p[2]) if len(pt_p) > 2 else 0.0,
+            ]
+        if name == "DISTANCE":
+            p_a, p_b = ev_args[0], ev_args[1]
+            return math.hypot(float(p_b[0]) - float(p_a[0]), float(p_b[1]) - float(p_a[1]))
+        if name == "ANGLE":
+            p_a, p_b = ev_args[0], ev_args[1]
+            return math.atan2(float(p_b[1]) - float(p_a[1]), float(p_b[0]) - float(p_a[0]))
         if name == "FLOAT":
             return float(ev_args[0])
         if name == "FIX":
             return int(ev_args[0])
+        if name == "ATOI":
+            try:
+                return int(float(str(ev_args[0]).strip() or "0"))
+            except ValueError:
+                return 0
+        if name == "ATOF":
+            try:
+                return float(str(ev_args[0]).strip() or "0")
+            except ValueError:
+                return 0.0
         if name == "ITOA":
             return str(int(ev_args[0]))
         if name == "RTOS":
@@ -509,6 +549,33 @@ class LispRuntime:
             return len(str(ev_args[0]))
         if name == "STRCAT":
             return "".join(str(x) for x in ev_args)
+        if name == "SUBSTR":
+            s_in = str(ev_args[0])
+            st_idx = max(0, int(ev_args[1]) - 1)
+            return s_in[st_idx:st_idx + int(ev_args[2])] if len(ev_args) > 2 else s_in[st_idx:]
+        if name == "REVERSE":
+            return list(reversed(ev_args[0] or []))
+        if name == "LAST":
+            seq_l = ev_args[0] or []
+            return seq_l[-1] if seq_l else None
+        if name == "MEMBER":
+            seq_m = ev_args[1] or []
+            for idx_m, it_m in enumerate(seq_m):
+                if it_m == ev_args[0]:
+                    return seq_m[idx_m:]
+            return None
+        if name in ("EQUAL", "EQ"):
+            if len(ev_args) > 2 and isinstance(ev_args[0], (int, float)) and isinstance(ev_args[1], (int, float)):
+                return True if abs(float(ev_args[0]) - float(ev_args[1])) <= float(ev_args[2]) else None
+            return True if ev_args[0] == ev_args[1] else None
+        if name == "NULL":
+            return True if (ev_args[0] is None or ev_args[0] == []) else None
+        if name == "ZEROP":
+            return True if float(ev_args[0] or 0) == 0.0 else None
+        if name == "MINUSP":
+            return True if float(ev_args[0] or 0) < 0.0 else None
+        if name == "PLUSP":
+            return True if float(ev_args[0] or 0) > 0.0 else None
         if name == "MAPCAR":
             f_in, seq = ev_args[0], ev_args[1] or []
             lam = self.eval(f_in, env) if (isinstance(f_in, list) and str(f_in[0]).upper() == "LAMBDA") else f_in
@@ -533,7 +600,7 @@ class LispRuntime:
             return self.validate_and_store_entmake(ev_args[0])
         if name == "COMMAND":
             return self.handle_command(ev_args)
-        if name in ("PRINC", "PRINT", "PROMPT", "TERPRI"):
+        if name in ("PRINC", "PRIN1", "PRINT", "PROMPT", "TERPRI", "VL-LOAD-COM"):
             return None
         raise NameError(f"Unsupported AutoLISP function in sandbox: {name}")
 
@@ -707,7 +774,7 @@ def _extract_psci_schedule_model(payload: dict[str, Any]) -> dict[str, Any]:
             "pb": pb_cfg,
         },
         "project_title": str(payload.get("projectTitle") or f"CONSTRUCTION OF {sp_mm / 1000.0:.1f} m SPAN PSC I-GIRDER BRIDGE").upper(),
-        "client_name": str(payload.get("clientName") or "EXECUTIVE ENGINEER / PROJECT AUTHORITY").upper(),
+        "client_name": str(payload.get("clientName") or "PROJECT AUTHORITY / CLIENT").upper(),
         "drg_no": str(payload.get("drawingNo") or "DLCSPL-GFC-PSCI-RF-01").upper(),
         "span_label": str(payload.get("spanLabel") or f"(GIRDER {sp_mm / 1000.0:.3f}m | {n_girders} GIRDERS)").upper(),
     }
@@ -2018,6 +2085,7 @@ def generate_psci_parametric_lsp(payload: dict[str, Any] | None = None) -> str:
 )
 
 (defun c:DLSD () (c:LGIRDER))
+(princ "\n[Design Line Smart Bridge] Loaded Precast PSC L-Girder Shop Drawing. Type LGIRDER or DLSD to draw.\n")
 (princ)
 '''
 
@@ -2676,7 +2744,7 @@ def build_psci_lsp_payload_from_gfc_ctx(ctx: Any) -> dict[str, Any]:
         "steelGrade": f"Fe{fy_v}D",
         "cover_mm": cover_mm,
         "projectTitle": str(getattr(ctx, "project_title", "") or f"CONSTRUCTION OF {sp_c2c / 1000.0:.1f}m SPAN PSC I-GIRDER BRIDGE"),
-        "clientName": str(getattr(ctx, "client_name", "") or "EXECUTIVE ENGINEER / PROJECT AUTHORITY"),
+        "clientName": str(getattr(ctx, "client_name", "") or "PROJECT AUTHORITY / CLIENT"),
         "drawingNo": "DLCSPL-GFC-PSCI-LG-01",
         "spanLabel": f"(SPAN {n_sp}x{sp_c2c / 1000.0:.1f}m | {int(getattr(ctx, 'n_girders', 3))} GIRDERS)",
         "params": {
@@ -2711,7 +2779,7 @@ def build_all_bridge_lsp_payloads_from_gfc_ctx(ctx: Any) -> list[dict[str, Any]]
     fck_sub = int(round(float(getattr(ctx, "fck_sub", 35) or 35)))
     fck_sup = int(round(float(getattr(ctx, "fck_girder", 40) or 40)))
     proj_title = str(getattr(ctx, "project_title", "") or f"CONSTRUCTION OF {n_sp}x{sp_c2c / 1000.0:.1f}m SPAN BRIDGE")
-    client_nm = str(getattr(ctx, "client_name", "") or "EXECUTIVE ENGINEER / PROJECT AUTHORITY")
+    client_nm = str(getattr(ctx, "client_name", "") or "PROJECT AUTHORITY / CLIENT")
 
     raw_p = getattr(ctx, "raw_params", None) if isinstance(getattr(ctx, "raw_params", None), dict) else {}
     geo3d = getattr(ctx, "geometry_3d", None) if isinstance(getattr(ctx, "geometry_3d", None), dict) else {}

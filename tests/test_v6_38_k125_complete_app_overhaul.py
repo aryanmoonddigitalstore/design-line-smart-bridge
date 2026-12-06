@@ -37,11 +37,11 @@ def test_v638_version_and_protected_master_html():
     from app.app_paths import APP_VERSION
     from app.html_wrapper import BASE_HTML_PATH, build_wrapped_html
 
-    assert APP_VERSION == "6.38.0"
+    assert tuple(int(x) for x in APP_VERSION.split(".")) >= (6, 38, 1)
     assert BASE_HTML_PATH.stat().st_size == 809_216
     wrapped = build_wrapped_html()
-    assert "/static/midas_plugin.js?v=6.38.0" in wrapped
-    assert "/static/rebar_studio_panel.js?v=6.38.0" in wrapped
+    assert f"/static/midas_plugin.js?v={APP_VERSION}" in wrapped
+    assert f"/static/rebar_studio_panel.js?v={APP_VERSION}" in wrapped
 
 
 def test_v638_psci_elevation_vertical_depth_and_section_outer_dims():

@@ -156,6 +156,65 @@ def _esc(s: Any) -> str:
     )
 
 
+def _wrap_words(text: Any, max_chars: int = 38, max_lines: int = 3) -> list[str]:
+    """Word-boundary wrapper so CAD titles and title-block fields NEVER slice words mid-letter."""
+    clean = " ".join(_esc(text).split())
+    if not clean:
+        return [""] * max_lines
+    words = clean.split(" ")
+    out: list[str] = []
+    cur = ""
+    for w in words:
+        cand = f"{cur} {w}".strip() if cur else w
+        if len(cand) <= max_chars or not cur:
+            cur = cand[:max_chars]
+        else:
+            out.append(cur)
+            cur = w[:max_chars]
+            if len(out) >= max_lines:
+                break
+    if cur and len(out) < max_lines:
+        out.append(cur)
+    while len(out) < max_lines:
+        out.append("")
+    return out[:max_lines]
+
+
+def _crop_half_symmetry_view(view: dict[str, Any], u_cut_max: float = 450.0) -> dict[str, Any]:
+    """Crop a wide symmetrical transverse section (`[-W/2 .. +W/2]`) to `[-W/2 .. +u_cut_max]` so thin slabs draw at 1:25–1:30!"""
+    u0, u1, v0, v1 = view["bbox_2d"]
+    if (u1 - u0) < 3600.0 or u0 >= -500.0:
+        return view
+    umax_new = min(u1, float(u_cut_max))
+    out = dict(view)
+    out["bbox_2d"] = (u0, umax_new, v0, v1)
+
+    new_polys = []
+    for cp in (view.get("concrete_polys") or []):
+        pts = cp.get("pts") or []
+        clipped = [(min(float(q[0]), umax_new), float(q[1])) for q in pts]
+        if len(clipped) >= 3:
+            cp2 = dict(cp)
+            cp2["pts"] = clipped
+            new_polys.append(cp2)
+    out["concrete_polys"] = new_polys
+
+    new_ib = []
+    for ib in (view.get("inplane_bars") or []):
+        pts = [(min(float(q[0]), umax_new), float(q[1])) for q in (ib.get("pts") or []) if float(q[0]) <= umax_new + 180.0]
+        if len(pts) >= 2:
+            ib2 = dict(ib)
+            ib2["pts"] = pts
+            new_ib.append(ib2)
+    out["inplane_bars"] = new_ib
+    out["cut_dots"] = [d for d in (view.get("cut_dots") or []) if float(d.get("u", 0.0)) <= umax_new + 20.0]
+    out["callouts"] = [
+        {**c, "u": min(float(c.get("u", 0.0)), umax_new)}
+        for c in (view.get("callouts") or [])
+    ]
+    return out
+
+
 def _pick_metric_scale(w_mm: float, h_mm: float, box_w: float, box_h: float, min_scale: int = 15) -> int:
     w_use = max(250.0, float(w_mm))
     h_use = max(250.0, float(h_mm))
@@ -197,6 +256,9 @@ def _emit_projected_view_lisp(
     add_cut_markers: bool = False,
     sub_dims_h: list[tuple[float, float]] | None = None,
     sub_dims_v: list[tuple[float, float]] | None = None,
+    right_dims_v: list[tuple[float, float]] | None = None,
+    band_plan_bars: bool = False,
+    symmetry_break_right: bool = False,
 ) -> list[str]:
     """Convert a sliced 1:1 mm structural `view` dict into pure `ByLayer` AutoLISP calls inside `(defun fn_name () ...)`."""
     umin, umax, vmin, vmax = view["bbox_2d"]
@@ -216,24 +278,41 @@ def _emit_projected_view_lisp(
 
     lines: list[str] = [f"(defun {fn_name} ()"]
 
+    # Track true leftmost & rightmost paper anchor per bar mark so callout leaders NEVER cross the view!
+    mark_left_anchor: dict[str, tuple[float, float]] = {}
+    mark_right_anchor: dict[str, tuple[float, float]] = {}
+
+    def _record_anchor(mk_key: str, xp: float, yp: float) -> None:
+        if not mk_key:
+            return
+        if mk_key not in mark_left_anchor or xp < mark_left_anchor[mk_key][0]:
+            mark_left_anchor[mk_key] = (xp, yp)
+        if mk_key not in mark_right_anchor or xp > mark_right_anchor[mk_key][0]:
+            mark_right_anchor[mk_key] = (xp, yp)
+
     # 1. PCC bed (if any) on CONCRETE_HIDDEN
     for u0, u1, v0, v1 in (view.get("pcc_rects") or []):
         lines.append(f'  (dl-rect "CONCRETE_HIDDEN" {px(u0):.2f} {py(v0):.2f} {px(u1):.2f} {py(v1):.2f})')
 
-    # 2. Concrete solid & void outlines
+    # 2. Concrete solid & void outlines (deduplicate consecutive vertices)
     for cp in (view.get("concrete_polys") or []):
         pts = cp.get("pts") or []
         if len(pts) < 3:
             continue
-        lay_c = "CONCRETE_HIDDEN" if cp.get("void") else "CONCRETE"
+        lay_c = "CONCRETE_HIDDEN" if (cp.get("void") or cp.get("hidden")) else "CONCRETE"
         if "circle" in cp:
             ccx, ccy, ccr = cp["circle"]
             lines.append(f'  (dl-circle "{lay_c}" {px(ccx):.2f} {py(ccy):.2f} {max(0.6, float(ccr) / sc):.2f})')
         else:
             step_p = max(1, len(pts) // 36)
-            pts_use = pts[::step_p]
-            p_expr = " ".join(f"'({px(q[0]):.2f} {py(q[1]):.2f})" for q in pts_use)
-            lines.append(f'  (dl-poly "{lay_c}" (list {p_expr}) T)')
+            pts_raw = [(px(q[0]), py(q[1])) for q in pts[::step_p]]
+            pts_use: list[tuple[float, float]] = []
+            for qp in pts_raw:
+                if not pts_use or math.hypot(qp[0] - pts_use[-1][0], qp[1] - pts_use[-1][1]) >= 0.04:
+                    pts_use.append(qp)
+            if len(pts_use) >= 3:
+                p_expr = " ".join(f"'({q[0]:.2f} {q[1]:.2f})" for q in pts_use)
+                lines.append(f'  (dl-poly "{lay_c}" (list {p_expr}) T)')
 
     # 3. PT cable ducts on REBAR_MESH
     for pd in (view.get("pt_ducts_2d") or [])[:16]:
@@ -245,23 +324,62 @@ def _emit_projected_view_lisp(
             p_expr = " ".join(f"'({px(q[0]):.2f} {py(q[1]):.2f})" for q in pts_d)
             lines.append(f'  (dl-poly "REBAR_MESH" (list {p_expr}) nil)')
 
-    # 4. In-plane reinforcement bars (capped for crisp CAD readability & fast execution)
-    inplane = view.get("inplane_bars") or []
-    step_ib = max(1, len(inplane) // 46)
-    for ib in inplane[::step_ib]:
+    # 4. In-plane reinforcement bars (SP:34 banded representative bars in Plan + zero-length -> REBAR_DOT!)
+    inplane_all = view.get("inplane_bars") or []
+    if band_plan_bars and len(inplane_all) > 10:
+        by_mk: dict[str, list[dict[str, Any]]] = {}
+        for ib_item in inplane_all:
+            mk_i = str(ib_item.get("mark") or "")
+            by_mk.setdefault(mk_i, []).append(ib_item)
+        inplane_sel: list[dict[str, Any]] = []
+        for _, grp_list in by_mk.items():
+            if len(grp_list) <= 3:
+                inplane_sel.extend(grp_list)
+            else:
+                inplane_sel.extend([grp_list[0], grp_list[len(grp_list) // 2], grp_list[-1]])
+    else:
+        step_ib = max(1, len(inplane_all) // 42)
+        inplane_sel = inplane_all[::step_ib]
+
+    for ib in inplane_sel:
         pts_b = ib.get("pts") or []
         if len(pts_b) < 2:
             continue
+        mk_ib = _esc(str(ib.get("mark") or "")[:4])
+        pts_pap_raw = [(px(q[0]), py(q[1])) for q in pts_b]
+        pts_pap: list[tuple[float, float]] = []
+        for qp in pts_pap_raw:
+            if not pts_pap or math.hypot(qp[0] - pts_pap[-1][0], qp[1] - pts_pap[-1][1]) >= 0.04:
+                pts_pap.append(qp)
+        if len(pts_pap) < 2:
+            # Perpendicular cut bar -> emit as crisp REBAR_DOT instead of a degenerate 0-length line!
+            cx_d, cy_d = pts_pap_raw[0]
+            r_d = max(0.36, min(0.68, 0.5 * float(ib.get("dia_mm", 16.0)) / sc * 1.45))
+            lines.append(f"  (dl-dot {cx_d:.2f} {cy_d:.2f} {r_d:.2f})")
+            _record_anchor(mk_ib, cx_d, cy_d)
+            continue
+        tot_len_pap = sum(
+            math.hypot(pts_pap[k + 1][0] - pts_pap[k][0], pts_pap[k + 1][1] - pts_pap[k][1])
+            for k in range(len(pts_pap) - 1)
+        )
+        if tot_len_pap < 0.45:
+            cx_d, cy_d = pts_pap[0]
+            r_d = max(0.36, min(0.68, 0.5 * float(ib.get("dia_mm", 16.0)) / sc * 1.45))
+            lines.append(f"  (dl-dot {cx_d:.2f} {cy_d:.2f} {r_d:.2f})")
+            _record_anchor(mk_ib, cx_d, cy_d)
+            continue
+        for qp in pts_pap:
+            _record_anchor(mk_ib, qp[0], qp[1])
         lay_b = _role_to_cad_layer(ib.get("role", "main"))
-        if len(pts_b) == 2:
+        if len(pts_pap) == 2:
             lines.append(
-                f'  (dl-line "{lay_b}" {px(pts_b[0][0]):.2f} {py(pts_b[0][1]):.2f} {px(pts_b[1][0]):.2f} {py(pts_b[1][1]):.2f})'
+                f'  (dl-line "{lay_b}" {pts_pap[0][0]:.2f} {pts_pap[0][1]:.2f} {pts_pap[1][0]:.2f} {pts_pap[1][1]:.2f})'
             )
         else:
-            pts_s = pts_b[::max(1, len(pts_b) // 16)]
-            if pts_s[-1] != pts_b[-1]:
-                pts_s = list(pts_s) + [pts_b[-1]]
-            p_expr = " ".join(f"'({px(q[0]):.2f} {py(q[1]):.2f})" for q in pts_s)
+            pts_s = pts_pap[::max(1, len(pts_pap) // 16)]
+            if pts_s[-1] != pts_pap[-1]:
+                pts_s = list(pts_s) + [pts_pap[-1]]
+            p_expr = " ".join(f"'({q[0]:.2f} {q[1]:.2f})" for q in pts_s)
             lines.append(f'  (dl-poly "{lay_b}" (list {p_expr}) nil)')
 
     # 5. Zone distribution range arrows (SP:34 stirrup/spacing zones)
@@ -281,12 +399,16 @@ def _emit_projected_view_lisp(
     dots = view.get("cut_dots") or []
     step_dt = max(1, len(dots) // 84)
     for d in dots[::step_dt]:
-        r_dot = max(0.34, min(0.68, 0.5 * float(d.get("dia_mm", 16.0)) / sc * 1.45))
-        lines.append(f'  (dl-dot {px(d["u"]):.2f} {py(d["v"]):.2f} {r_dot:.2f})')
+        dxp, dyp = px(d["u"]), py(d["v"])
+        r_dot = max(0.36, min(0.72, 0.5 * float(d.get("dia_mm", 16.0)) / sc * 1.55))
+        lines.append(f"  (dl-dot {dxp:.2f} {dyp:.2f} {r_dot:.2f})")
+        _record_anchor(_esc(str(d.get("mark") or "")[:4]), dxp, dyp)
 
     # 7. Centerline & Section Cut A-A / B-B markers on Parent Elevation
-    xc_mid = round(0.5 * (px(umin) + px(umax)), 2)
-    lines.append(f'  (dl-ltype-line "SECTION_CENTER" "CENTER" {xc_mid:.2f} {py(vmin) - 3.0:.2f} {xc_mid:.2f} {py(vmax) + 3.0:.2f})')
+    xc_mid = round(px(0.0) if (umin < 0.0 < umax and symmetry_break_right) else 0.5 * (px(umin) + px(umax)), 2)
+    lines.append(f'  (dl-ltype-line "SECTION_CENTER" "CENTER" {xc_mid:.2f} {py(vmin) - 3.5:.2f} {xc_mid:.2f} {py(vmax) + 3.5:.2f})')
+    if symmetry_break_right:
+        lines.append(f'  (dl-text "SECTION_CENTER" {xc_mid:.2f} {py(vmax) + 4.8:.2f} 1.85 "CL OF SYMMETRY" 0.0 1 0 0.84)')
     if add_cut_markers and w_pap >= 28.0:
         xa_cut = round(px(umin + 0.12 * w_mm), 2)
         xb_cut = round(px(umin + 0.50 * w_mm), 2)
@@ -297,23 +419,56 @@ def _emit_projected_view_lisp(
         lines.append(f'  (dl-sec-cut-top {xb_cut:.2f} {yt_c - 6.0:.2f} {yt_c:.2f} "B")')
         lines.append(f'  (dl-sec-cut-bot {xb_cut:.2f} {yb_c + 6.0:.2f} {yb_c:.2f} "B")')
 
-    # 8. Non-overlapping Circled Bar-Mark Callouts (`BAR_LABELS` + `TEXT_LABELS`)
+    # 8. Nearest-Side Cranked Bar-Mark Callouts (`BAR_LABELS` + `TEXT_LABELS` — ZERO cross-view diagonal lines!)
     callouts = sorted((view.get("callouts") or []), key=lambda c: float(c.get("v", 0.0)), reverse=True)[:6]
-    xr_bub = round(px(umax) + 8.5, 2)
-    xl_bub = round(px(umin) - 8.5, 2)
+    xr_bub = round(px(umax) + 9.5, 2)
+    xl_bub = round(px(umin) - 9.5, 2)
+    left_slot = 0
+    right_slot = 0
+    cx_box_mid = 0.5 * (px(umin) + px(umax))
     for idx_c, co in enumerate(callouts):
-        tx_c, ty_c = px(co["u"]), py(co["v"])
         grp = co.get("grp") or {}
         mk = _esc(str(grp.get("mark") or f"B{idx_c + 1}")[:4])
         dia_i = int(round(float(grp.get("dia_mm") or 16)))
-        on_right = (idx_c % 2 == 0)
-        bx_c = xr_bub if on_right else xl_bub
-        by_c = round(py(vmax) - 2.0 - (idx_c // 2) * 8.2, 2)
-        elbow_x = round(bx_c - 2.6 if on_right else bx_c + 2.6, 2)
-        lines.append(f'  (dl-poly "BAR_LABELS" (list \'({tx_c:.2f} {ty_c:.2f}) \'({elbow_x:.2f} {by_c:.2f})) nil)')
+        raw_pt = (px(co["u"]), py(co["v"]))
+        l_pt = mark_left_anchor.get(mk, raw_pt)
+        r_pt = mark_right_anchor.get(mk, raw_pt)
+
+        # Pick side that has a nearby anchor without EVER crossing `cx_box_mid`!
+        want_right = (idx_c % 2 == 0)
+        can_left = l_pt[0] <= (cx_box_mid + 4.0)
+        can_right = r_pt[0] >= (cx_box_mid - 4.0)
+        if want_right and can_right:
+            on_right = True
+        elif (not want_right) and can_left:
+            on_right = False
+        elif can_right and not can_left:
+            on_right = True
+        elif can_left and not can_right:
+            on_right = False
+        else:
+            on_right = abs(px(umax) - r_pt[0]) <= abs(l_pt[0] - px(umin))
+
+        tx_c, ty_c = r_pt if on_right else l_pt
+        if on_right:
+            bx_c = xr_bub
+            by_c = round(py(vmax) - 1.5 - right_slot * 7.8, 2)
+            right_slot += 1
+            knee_x = round(bx_c - 5.2, 2)
+            edge_x = round(bx_c - 2.45, 2)
+            tx_lbl, ha_lbl = round(bx_c + 3.1, 2), 0
+        else:
+            bx_c = xl_bub
+            by_c = round(py(vmax) - 1.5 - left_slot * 7.8, 2)
+            left_slot += 1
+            knee_x = round(bx_c + 5.2, 2)
+            edge_x = round(bx_c + 2.45, 2)
+            tx_lbl, ha_lbl = round(bx_c - 3.1, 2), 2
+
+        lines.append(
+            f'  (dl-poly "BAR_LABELS" (list \'({tx_c:.2f} {ty_c:.2f}) \'({knee_x:.2f} {by_c:.2f}) \'({edge_x:.2f} {by_c:.2f})) nil)'
+        )
         lines.append(f'  (dl-bm {bx_c:.2f} {by_c:.2f} 2.45 "{mk}")')
-        tx_lbl = round(bx_c + 3.1, 2) if on_right else round(bx_c - 3.1, 2)
-        ha_lbl = 0 if on_right else 2
         lines.append(f'  (dl-text "TEXT_LABELS" {tx_lbl:.2f} {by_c:.2f} 1.75 "T{dia_i}" 0.0 {ha_lbl} 2 0.82)')
 
     # 9. Native Associative Concrete Dimensions (`_.DIMLINEAR` on `DIMENSIONS` layer!)
@@ -327,15 +482,24 @@ def _emit_projected_view_lisp(
 
     if sub_dims_v:
         for v_a, v_b in sub_dims_v:
-            if abs(v_b - v_a) >= 120.0 and (abs(py(v_b) - py(v_a)) >= 3.0):
-                lines.append(f'  (dl-dim-v "{dimstyle_name}" {py(v_a):.2f} {py(v_b):.2f} {xL:.2f} {xL:.2f} {xL - 4.8:.2f} "")')
-    lines.append(f'  (dl-dim-v "{dimstyle_name}" {yB:.2f} {yT:.2f} {xL:.2f} {xL:.2f} {xL - 9.4:.2f} "")')
+            if abs(v_b - v_a) >= 100.0 and (abs(py(v_b) - py(v_a)) >= 2.2):
+                lines.append(f'  (dl-dim-v "{dimstyle_name}" {py(v_a):.2f} {py(v_b):.2f} {xL:.2f} {xL:.2f} {xL - 5.0:.2f} "")')
+    lines.append(f'  (dl-dim-v "{dimstyle_name}" {yB:.2f} {yT:.2f} {xL:.2f} {xL:.2f} {xL - 10.2:.2f} "")')
 
-    # 10. Underlined View Title & Scale
+    if right_dims_v:
+        for idx_rv, (v_a, v_b) in enumerate(right_dims_v):
+            if abs(v_b - v_a) >= 100.0 and (abs(py(v_b) - py(v_a)) >= 1.8):
+                lines.append(
+                    f'  (dl-dim-v "{dimstyle_name}" {py(v_a):.2f} {py(v_b):.2f} {xR:.2f} {xR:.2f} {xR + 5.2 + idx_rv * 4.8:.2f} "")'
+                )
+
+    # 10. Underlined View Title & Scale (word-wrapped cleanly — never truncated!)
     y_ttl = round(yB - 13.5, 2)
-    lines.append(f'  (dl-title-ul {cx_box:.2f} {y_ttl:.2f} 3.1 "{_esc(title_line_1)}")')
+    t1_clean = _wrap_words(title_line_1, 42, 1)[0]
+    lines.append(f'  (dl-title-ul {cx_box:.2f} {y_ttl:.2f} 3.0 "{t1_clean}")')
     if title_line_2:
-        lines.append(f'  (dl-title-ul {cx_box:.2f} {y_ttl - 4.6:.2f} 2.9 "{_esc(title_line_2)}")')
+        t2_clean = _wrap_words(title_line_2, 42, 1)[0]
+        lines.append(f'  (dl-title-ul {cx_box:.2f} {y_ttl - 4.6:.2f} 2.75 "{t2_clean}")')
         lines.append(f'  (dl-text "VIEW_TITLES" {cx_box:.2f} {y_ttl - 8.6:.2f} 2.15 "(SCALE 1:{scale_denom})" 0.0 1 0 0.85)')
     else:
         lines.append(f'  (dl-text "VIEW_TITLES" {cx_box:.2f} {y_ttl - 4.4:.2f} 2.15 "(SCALE 1:{scale_denom})" 0.0 1 0 0.85)')
@@ -408,7 +572,8 @@ def _emit_special_detail_lisp(detail_kind: str, cover_mm: int) -> list[str]:
             '  (dl-text "TEXT_LABELS" 606.0 180.5 1.85 "65mm WEARING COAT" 0.0 0 0 0.82)',
             '  (dl-dim-h "GFC_DIM_DET" 568.0 603.3 156.0 156.0 149.5 "")',
             '  (dl-dim-v "GFC_DIM_DET" 171.0 234.3 568.0 568.0 560.5 "")',
-            '  (dl-title-ul 600.0 139.0 3.0 "DETAIL - CRASH BARRIER")',
+            '  (dl-dim-v "GFC_DIM_DET" 156.0 171.0 632.0 632.0 638.5 "")',
+            '  (dl-title-ul 600.0 139.0 3.0 "DETAIL - SLAB & CRASH BARRIER")',
             '  (dl-text "VIEW_TITLES" 600.0 134.2 2.1 "(IRC:5 M40 | SCALE 1:15)" 0.0 1 0 0.85)',
         ])
     elif detail_kind == "box_haunch":
@@ -557,12 +722,25 @@ def generate_general_component_parametric_lsp(cid: str, payload: dict[str, Any] 
     vw_seca = _slice_or_project_view(scene, sec_vtype, station_ratio=0.10)
     vw_secb = _slice_or_project_view(scene, sec_vtype, station_ratio=0.50)
 
+    is_slab_comp = cid_clean == "solid_slab"
+    slab_d_mm = float(raw_params.get("slD", 220.0)) if is_slab_comp else 0.0
+    if is_slab_comp:
+        # Mark tall outer crash-barrier side wall in Elevation as dashed CONCRETE_HIDDEN so slab rebar is never obscured!
+        ev_min = vw_elev["bbox_2d"][2]
+        for cp_e in (vw_elev.get("concrete_polys") or []):
+            pts_e = cp_e.get("pts") or []
+            if pts_e and (max(q[1] for q in pts_e) - ev_min) > (slab_d_mm + 160.0):
+                cp_e["hidden"] = True
+        # Crop symmetrical wide Deck Slab sections to Half-Symmetry (`[-W/2 .. +450 mm]`) so 220mm slab renders >2.5x larger!
+        vw_seca = _crop_half_symmetry_view(vw_seca, u_cut_max=450.0)
+        vw_secb = _crop_half_symmetry_view(vw_secb, u_cut_max=450.0)
+
     s_elev = _pick_metric_scale(vw_elev["bbox_2d"][1] - vw_elev["bbox_2d"][0], vw_elev["bbox_2d"][3] - vw_elev["bbox_2d"][2], 275.0, 145.0, 20)
     s_plan = _pick_metric_scale(vw_plan["bbox_2d"][1] - vw_plan["bbox_2d"][0], vw_plan["bbox_2d"][3] - vw_plan["bbox_2d"][2], 275.0, 145.0, 20)
     s_sec = _pick_metric_scale(
         max(vw_seca["bbox_2d"][1] - vw_seca["bbox_2d"][0], vw_secb["bbox_2d"][1] - vw_secb["bbox_2d"][0]),
         max(vw_seca["bbox_2d"][3] - vw_seca["bbox_2d"][2], vw_secb["bbox_2d"][3] - vw_secb["bbox_2d"][2]),
-        130.0,
+        155.0 if is_slab_comp else 130.0,
         135.0,
         15,
     )
@@ -572,14 +750,20 @@ def generate_general_component_parametric_lsp(cid: str, payload: dict[str, Any] 
     emid = 0.5 * (eu0 + eu1)
     equart = eu0 + 0.25 * (eu1 - eu0)
     elev_sub_h = [(eu0, equart), (equart, emid), (emid, eu1)]
+    elev_right_v = [(ev0, ev0 + slab_d_mm)] if (is_slab_comp and slab_d_mm >= 120.0) else None
 
     pu0, pu1, pv0, pv1 = vw_plan["bbox_2d"]
     pmid = 0.5 * (pu0 + pu1)
     plan_sub_h = [(pu0, pmid), (pmid, pu1)]
 
     su0, su1, sv0, sv1 = vw_seca["bbox_2d"]
-    smid = 0.5 * (su0 + su1)
-    seca_sub_h = [(su0, smid), (smid, su1)]
+    if is_slab_comp:
+        seca_sub_h = [(su0, su0 + 500.0), (su0 + 500.0, 0.0)] if su0 < -1200.0 else [(su0, 0.5 * (su0 + su1))]
+        sec_right_v = [(sv0, sv0 + slab_d_mm)]
+    else:
+        smid = 0.5 * (su0 + su1)
+        seca_sub_h = [(su0, smid), (smid, su1)]
+        sec_right_v = None
 
     # Declarative *DL_PARAMS* & *DL_BARS*
     dl_params_lines = [
@@ -675,6 +859,7 @@ def generate_general_component_parametric_lsp(cid: str, payload: dict[str, Any] 
         ")",
     ])
 
+    band_plan = cid_clean in ("solid_slab", "pile_cap", "open_footing", "box_2cell")
     elev_fn = _emit_projected_view_lisp(
         "dl-draw-elevation",
         vw_elev,
@@ -684,10 +869,11 @@ def generate_general_component_parametric_lsp(cid: str, payload: dict[str, Any] 
         box_h=145.0,
         dimstyle_name="GFC_DIM_ELEV",
         scale_denom=s_elev,
-        title_line_1="ELEVATION SHOWING REINFORCEMENT",
-        title_line_2=meta_cfg["title_2"][:34],
+        title_line_1="LONGITUDINAL SECTION SHOWING REINF." if is_slab_comp else "ELEVATION SHOWING REINFORCEMENT",
+        title_line_2=meta_cfg["title_2"],
         add_cut_markers=True,
         sub_dims_h=elev_sub_h,
+        right_dims_v=elev_right_v,
     )
     plan_fn = _emit_projected_view_lisp(
         "dl-draw-plan",
@@ -698,8 +884,9 @@ def generate_general_component_parametric_lsp(cid: str, payload: dict[str, Any] 
         box_h=145.0,
         dimstyle_name="GFC_DIM_PLAN",
         scale_denom=s_plan,
-        title_line_1="HORIZONTAL SECTION / PLAN VIEW" if is_vertical_shaft else "PLAN SHOWING REINFORCEMENT",
+        title_line_1="HORIZONTAL SECTION / PLAN VIEW" if is_vertical_shaft else "PLAN SHOWING REINFORCEMENT (REPRESENTATIVE)",
         sub_dims_h=plan_sub_h,
+        band_plan_bars=band_plan,
     )
     seca_fn = _emit_projected_view_lisp(
         "dl-draw-sec-aa",
@@ -710,29 +897,32 @@ def generate_general_component_parametric_lsp(cid: str, payload: dict[str, Any] 
         box_h=145.0,
         dimstyle_name="GFC_DIM_SEC",
         scale_denom=s_sec,
-        title_line_1="SECTION A-A (END / HINGE ZONE)",
+        title_line_1="HALF-SECTION A-A (SUPPORT / END ZONE)" if is_slab_comp else "SECTION A-A (END / HINGE ZONE)",
         sub_dims_h=seca_sub_h,
+        right_dims_v=sec_right_v,
+        symmetry_break_right=is_slab_comp,
     )
     secb_fn = _emit_projected_view_lisp(
         "dl-draw-sec-bb",
         vw_secb,
         cx_box=445.0,
         cy_box=215.0,
-        box_w=135.0,
+        box_w=155.0 if is_slab_comp else 135.0,
         box_h=145.0,
         dimstyle_name="GFC_DIM_SEC",
         scale_denom=s_sec,
-        title_line_1="SECTION B-B (MID ZONE)",
+        title_line_1="HALF-SECTION B-B (MID-SPAN ZONE)" if is_slab_comp else "SECTION B-B (MID ZONE)",
+        right_dims_v=sec_right_v,
+        symmetry_break_right=is_slab_comp,
     )
     detail_fn = _emit_special_detail_lisp(meta_cfg["detail_kind"], cover_mm)
 
-    proj_title = _esc(payload.get("projectTitle") or f"CONSTRUCTION OF MAJOR / MINOR BRIDGE - {meta_cfg['title_2']}").upper()
-    proj_lines = [proj_title[i:i + 40] for i in range(0, min(120, len(proj_title)), 40)] or ["SMART BRIDGE GFC PROJECT"]
-    while len(proj_lines) < 3:
-        proj_lines.append("")
-    client_nm = _esc(payload.get("clientName") or "EXECUTIVE ENGINEER / PROJECT AUTHORITY").upper()[:36]
+    proj_title = _esc(payload.get("projectTitle") or f"CONSTRUCTION OF BRIDGE - {meta_cfg['title_2']}").upper()
+    proj_lines = _wrap_words(proj_title, max_chars=38, max_lines=3)
+    client_nm = _wrap_words(_esc(payload.get("clientName") or "PROJECT AUTHORITY / CLIENT").upper(), max_chars=34, max_lines=1)[0]
     drg_no = _esc(payload.get("drawingNo") or f"DLCSPL-GFC-{meta_cfg['drg_code']}-RF-01").upper()
-    span_lbl = _esc(payload.get("spanLabel") or f"({conc_grade} | {steel_grade} | COVER {cover_mm}mm)").upper()
+    span_lbl = _wrap_words(_esc(payload.get("spanLabel") or f"({conc_grade} | {steel_grade} | COVER {cover_mm}mm)").upper(), max_chars=34, max_lines=1)[0]
+    tb_title2 = _wrap_words(meta_cfg["title_2"], max_chars=34, max_lines=1)[0]
     cmd_name = meta_cfg["cmd"]
 
     return f""";; ============================================================================
@@ -965,8 +1155,8 @@ def generate_general_component_parametric_lsp(cid: str, payload: dict[str, Any] 
   (dl-text "TITLEBLOCK_TEXT" 778.0 42.5 2.8 "GFC / SD"   0.0 1 2 0.88)
   (dl-text "TITLEBLOCK_TEXT" 689.5 28.0 2.5 "TITLE     :" 0.0 0 2 0.85)
   (dl-text "TITLEBLOCK_TEXT" 778.0 32.6 2.15 "{meta_cfg['title_1']}"      0.0 1 2 0.82)
-  (dl-text "TITLEBLOCK_TEXT" 778.0 27.8 2.10 "{meta_cfg['title_2'][:32]}" 0.0 1 2 0.80)
-  (dl-text "TITLEBLOCK_TEXT" 778.0 22.8 2.00 "{span_lbl[:34]}"            0.0 1 2 0.80)
+  (dl-text "TITLEBLOCK_TEXT" 778.0 27.8 2.05 "{tb_title2}" 0.0 1 2 0.80)
+  (dl-text "TITLEBLOCK_TEXT" 778.0 22.8 2.00 "{span_lbl}"            0.0 1 2 0.80)
   (dl-text "TITLEBLOCK_TEXT" 689.5 12.4 2.5 "DRG. NO. :" 0.0 0 2 0.85)
   (dl-text "TITLEBLOCK_TEXT" 778.0 12.4 2.4 "{drg_no}"   0.0 1 2 0.85)
 )
@@ -999,5 +1189,6 @@ def generate_general_component_parametric_lsp(cid: str, payload: dict[str, Any] 
 )
 
 (defun c:DLSD () (c:{cmd_name}))
+(princ "\\n[Design Line Smart Bridge] Loaded {meta_cfg['title_2']}. Type {cmd_name} or DLSD to draw.\\n")
 (princ)
 """
