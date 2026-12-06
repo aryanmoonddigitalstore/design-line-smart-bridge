@@ -426,8 +426,6 @@
           <button type="button" class="dl-icon-btn" id="dl-cfg-close-x">✕</button>
         </div>
         <div class="dl-modal-body" style="display:flex;flex-direction:column;gap:14px">
-          ${!isLocal ? `<div class="m-card" style="margin:0;border-color:var(--amber);background:var(--amberSoft);font-size:12.5px"><b>Cloud Session:</b> Use the <b>🔌 My MIDAS</b> button in the top bar to link your personal MIDAS Civil NX MAPI-Key.</div>` : ""}
-
           <div class="m-card" style="margin:0;border-color:#bfdbfe;background:linear-gradient(135deg,#f8fbff 0%,#eff6ff 100%)">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
               <div>
@@ -443,6 +441,13 @@
             </div>
           </div>
 
+          ${!isLocal ? `<div class="m-card" style="margin:0;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <div>
+              <h3 style="margin:0 0 4px 0"><span>🔌 Personal MIDAS Civil NX Connection</span></h3>
+              <div style="font-size:12px;color:var(--ink2)">Link your own MIDAS Civil NX MAPI-Key for Stage 3 live FEA.</div>
+            </div>
+            <button type="button" class="m-btn sm" id="dl-cfg-open-cloud-midas" style="padding:7px 14px;font-weight:700;white-space:nowrap">🔌 My MIDAS ▸</button>
+          </div>` : `
           <div class="m-card" style="margin:0">
             <h3 style="margin-bottom:8px">
               <span>MIDAS Civil NX Connection</span>
@@ -451,18 +456,18 @@
             <div class="gfc-meta-grid">
               <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
                 <span>Connection Discovery</span>
-                <select id="dl-cfg-midas-mode" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink)" ${!isLocal ? "disabled" : ""}>
+                <select id="dl-cfg-midas-mode" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink)">
                   <option value="auto" ${s.midas_mode !== "manual" ? "selected" : ""}>Auto-Detect from Windows Registry (Recommended)</option>
                   <option value="manual" ${s.midas_mode === "manual" ? "selected" : ""}>Manual Endpoint + MAPI-Key Override</option>
                 </select>
               </label>
               <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
                 <span>Manual Civil NX URL (optional)</span>
-                <input type="text" id="dl-cfg-midas-url" value="${hEsc(s.midas_base_url || "")}" placeholder="https://moa-engineers.midasit.com:443/civil" ${!isLocal ? "disabled" : ""}>
+                <input type="text" id="dl-cfg-midas-url" value="${hEsc(s.midas_base_url || "")}" placeholder="https://moa-engineers.midasit.com:443/civil">
               </label>
               <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
                 <span>Manual MAPI-Key ${s.midas_key_configured ? `<small style="color:var(--green)">(Saved: ${hEsc(s.midas_key_masked)})</small>` : ""}</span>
-                <input type="password" id="dl-cfg-midas-key" placeholder="${s.midas_key_configured ? "Leave blank to keep saved MAPI-Key" : "Paste MAPI-Key"}" autocomplete="off" ${!isLocal ? "disabled" : ""}>
+                <input type="password" id="dl-cfg-midas-key" placeholder="${s.midas_key_configured ? "Leave blank to keep saved MAPI-Key" : "Paste MAPI-Key"}" autocomplete="off">
               </label>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
@@ -472,22 +477,22 @@
           </div>
 
           <div class="m-card" style="margin:0">
-            <h3 style="margin-bottom:8px"><span>2. Firm &amp; Drawing Titleblock Defaults (Stage 3 CAD)</span></h3>
+            <h3 style="margin-bottom:8px"><span>Firm &amp; Drawing Titleblock Defaults</span></h3>
             <div class="gfc-meta-grid">
               <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
                 <span>Consultant / Firm Name</span>
-                <input type="text" id="dl-cfg-firm" value="${hEsc(s.consultant_name || state.gfcMeta.consultant_name || "DESIGN LINE CONSULTANCY SERVICES PVT LTD")}" ${!isLocal ? "disabled" : ""}>
+                <input type="text" id="dl-cfg-firm" value="${hEsc(s.consultant_name || state.gfcMeta.consultant_name || "DESIGN LINE CONSULTANCY SERVICES PVT LTD")}">
               </label>
               <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
                 <span>Default Client / Authority</span>
-                <input type="text" id="dl-cfg-client" value="${hEsc(s.client_name || "")}" placeholder="e.g. PWD B&amp;R / NHAI" ${!isLocal ? "disabled" : ""}>
+                <input type="text" id="dl-cfg-client" value="${hEsc(s.client_name || "")}" placeholder="e.g. PWD B&amp;R / NHAI">
               </label>
               <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
                 <span>Drawing Number Prefix</span>
-                <input type="text" id="dl-cfg-prefix" value="${hEsc(s.drawing_prefix || "")}" placeholder="e.g. DLSB-2026" ${!isLocal ? "disabled" : ""}>
+                <input type="text" id="dl-cfg-prefix" value="${hEsc(s.drawing_prefix || "")}" placeholder="e.g. DLSB-2026">
               </label>
             </div>
-          </div>
+          </div>`}
 
           ${isLocal ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:4px">
             <div style="font-size:11.5px;color:var(--ink2)">
@@ -523,6 +528,14 @@
         if (window.DLComponentShapes && typeof window.DLComponentShapes.openModal === "function") {
           window.DLComponentShapes.openModal({ onBack: () => openSettingsModal("shapes") });
         }
+      };
+    }
+    const openCloudMidasBtn = ov.querySelector("#dl-cfg-open-cloud-midas");
+    if (openCloudMidasBtn) {
+      openCloudMidasBtn.onclick = () => {
+        closeModal();
+        const cbMidas = document.getElementById("dl-cb-midas");
+        if (cbMidas) cbMidas.click();
       };
     }
 

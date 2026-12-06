@@ -388,11 +388,11 @@
     if (!state.cloudMode || !state.authenticated || !state.user) return;
     injectStyles();
     const u = state.user;
-    // Hide local-PC-only Settings button in Cloud Mode so subscribers never see server settings
-    ["dl-settings-btn", "m-btn-settings"].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.style.display = "none";
-    });
+    // Keep main `#dl-settings-btn` visible in Cloud Mode so users can open 3D Component Shape Settings!
+    const oldSet = document.getElementById("m-btn-settings");
+    if (oldSet) oldSet.style.display = "none";
+    const mainSet = document.getElementById("dl-settings-btn");
+    if (mainSet) mainSet.style.display = "";
     const stBtn = document.getElementById("m-st-civil");
     if (stBtn) stBtn.onclick = openMyMidasModal;
 
