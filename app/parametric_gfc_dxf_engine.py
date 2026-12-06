@@ -1209,7 +1209,13 @@ def build_parametric_sh03_superstructure(ctx: UnifiedBridgeGFCContext) -> Formal
         vp1.dim_h(u_z1, 0.0, ug1, 0.0, sh.p(3.6) / vp1.zoom, text_override=f"PS2 @{int(g_cfg.stirrup_spc_mid_mm)}", height_paper=1.08)
         vp1.dim_h(ug0, 0.0, ug1, 0.0, sh.p(7.8) / vp1.zoom, text_override=f"HALF SPAN = {int(round(L_half))} (FULL L={int(round(L_g))})", height_paper=1.22)
         vp1.dim_v(ug0, -D_g, ug0, 0.0, ug0 - sh.p(5.2) / vp1.zoom, height_paper=1.20)
-        vp1.bar_callout((ug0 + 0.62 * L_half, -D_g + 150.0), (ug0 + 0.68 * L_half, -D_g - sh.p(6.4) / vp1.zoom), "C1", "4x19T15.2 PT CABLES", "right", radius_paper=1.50)
+        vp1.leader_note(
+            (ug0 + 0.62 * L_half, -D_g + 150.0),
+            (ug0 + 0.68 * L_half, -D_g - sh.p(6.4) / vp1.zoom),
+            [f"{max(4, len(ctx.pt_cables_spec))}x19T15.2 PT CABLES (SH09)"],
+            side="right",
+            height_paper=1.35,
+        )
         vp1.bar_callout((ug0 + 300.0, -D_g + y_anc_list[2]), (ug0 - sh.p(12.2) / vp1.zoom, -D_g + y_anc_list[2]), "EB1", "T16 SPIRAL", "left", radius_paper=1.45)
         vp1.title_below_paper(184.0, "HALF-SPAN SYMMETRY PSC I-GIRDER PT CABLE PROFILE & END-BLOCK", x_paper_override=152.0)
 

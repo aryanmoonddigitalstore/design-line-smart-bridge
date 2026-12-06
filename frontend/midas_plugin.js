@@ -1940,6 +1940,46 @@
     }
   }
 
+  async function runModularLspPack(downloadKind, sheetOverride) {
+    // K-139 (v6.39.0): 3-Tier Modular Consultant AutoLISP Suite
+    if (sheetOverride) state.modLspSheet = sheetOverride;
+    state.modLspLoading = true;
+    _rerenderActivePluginTab();
+    try {
+      const payload = Object.assign(buildGfcPayload("SH03"), {
+        sheet_id: state.modLspSheet || "",
+        theme: state.modLspTheme || "white",
+        export_all_zip: downloadKind === "zip",
+      });
+      const resData = await apiJson("/api/stage3/modular-lsp-pack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      state.modLspPack = resData;
+      if (resData && resData.selected) state.modLspSheet = resData.selected.id;
+      state.modLspLoading = false;
+      _rerenderActivePluginTab();
+      if (downloadKind === "zip" && resData && resData.zip_url) {
+        const a = document.createElement("a");
+        a.href = resData.zip_url;
+        a.download = resData.zip_filename || "3Tier_Modular_AutoLISP_Pack.zip";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        if (typeof toast === "function") toast(`Downloaded ${resData.zip_filename} (${(resData.pack || []).length} sheets)`);
+      } else if (typeof toast === "function" && resData && resData.selected) {
+        toast(`Compiled ${resData.selected.id} — ${resData.selected.title} (${(resData.audit || {}).audit_errors || 0} DXF errors)`);
+      }
+      return resData;
+    } catch (e) {
+      state.modLspLoading = false;
+      _rerenderActivePluginTab();
+      if (typeof toast === "function") toast("3-Tier AutoLISP pack error: " + e.message);
+      return { ok: false, error: e.message };
+    }
+  }
+
   async function downloadFullGfcZipPack() {
     state.gfcPackLoading = true;
     _rerenderActivePluginTab();
@@ -2815,6 +2855,48 @@
           ` : ""}
         </div>
 
+        <!-- K-139 (v6.39.0): 3-TIER MODULAR CONSULTANT AUTOLISP SUITE (Superstructure · Substructure · GAD & Foundation) -->
+        ${(() => {
+          const mp = state.modLspPack && state.modLspPack.ok ? state.modLspPack : null;
+          const mAud = (mp && mp.audit) || {};
+          const mSel = (mp && mp.selected) || null;
+          const tiers = [1, 2, 3].map(t => ({ t, name: t === 1 ? "Superstructure" : t === 2 ? "Substructure" : "GAD & Foundation", items: ((mp && mp.pack) || []).filter(e => e.tier === t) }));
+          const basis = mp ? mp.geometry_basis : "";
+          return `<div id="m-stage4-modular-lsp-box" style="margin-bottom:16px;padding:14px 16px;border:1.5px solid #0f766e;border-radius:12px;background:#f0fdfa">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px">
+            <div>
+              <div style="font-size:14.5px;font-weight:800;color:#134e4a">🏛 1B. 3-Tier Modular Consultant AutoLISP Suite (.LSP · .DXF · White Plot .PDF)</div>
+              <div style="font-size:12px;color:#115e59;margin-top:2px">Superstructure S01–S10 · Substructure SUB01–03 (+ Pier when multi-span) · GAD + swappable Foundation (Raft / Pile Cap / Well). Every bar mark in the views = BAR SHAPE schedule (mark · dia · spacing · NOS).</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+              <select id="m-mod-lsp-theme" style="width:auto;padding:5px 8px;border:1px solid #0f766e;border-radius:6px;background:#fff;color:#0f172a;font-size:12px;font-weight:700">
+                <option value="white" ${(state.modLspTheme || "white") === "white" ? "selected" : ""}>📄 White GFC Plot (B/W)</option>
+                <option value="light" ${state.modLspTheme === "light" ? "selected" : ""}>🎨 White Colored</option>
+                <option value="dark" ${state.modLspTheme === "dark" ? "selected" : ""}>🌙 Dark Modelspace</option>
+              </select>
+              <button type="button" class="m-btn sm primary" id="m-btn-mod-lsp-prev" style="background:#0f766e;border-color:#0f766e" ${state.modLspLoading ? "disabled" : ""}>${state.modLspLoading ? "⏳ Compiling..." : (mp ? "🔄 Refresh Sheet" : "🔍 Load 3-Tier Pack")}</button>
+              <button type="button" class="m-btn sm primary" id="m-btn-mod-lsp-zip" style="background:#134e4a;border-color:#134e4a;font-weight:800" ${state.modLspLoading ? "disabled" : ""}>📦 Complete Pack (.ZIP)</button>
+            </div>
+          </div>
+          ${mp ? `
+            ${basis === "REFERENCE_45M" ? `<div style="margin:8px 0 0;padding:6px 10px;border:1px solid rgba(245,158,11,0.5);border-radius:6px;background:rgba(245,158,11,0.12);font-size:11.5px;color:#92400e">⚠ Consultant sheets are the verified <b>45 m PSC I-Girder standard</b> (reference geometry). Live-span geometry is in the <b>Parametric</b> sheets (C_…). Title block uses your project data.</div>` : `<div style="margin:8px 0 0;font-size:11.5px;color:#065f46">✓ Geometry basis: <b>EXACT</b> (45 m PSC I-Girder) — consultant sheets apply 1:1.</div>`}
+            ${tiers.map(tg => tg.items.length ? `<div style="margin-top:8px"><div style="font-size:11.5px;font-weight:800;color:#134e4a;margin-bottom:4px">${tg.t}. ${hEsc(tg.name)}</div><div style="display:flex;gap:6px;flex-wrap:wrap">${tg.items.map(e => `<button type="button" class="m-btn sm ${mSel && mSel.id === e.id ? "primary" : ""}" data-mod-lsp-sheet="${hEsc(e.id)}" title="${hEsc(e.title)} · ${hEsc(e.geometry_basis)}" style="${mSel && mSel.id === e.id ? "background:#134e4a;border-color:#134e4a" : "background:#fff;border-color:#99f6e4;color:#134e4a"}" ${state.modLspLoading ? "disabled" : ""}>${e.kind === "component" ? "⚙ " : ""}${hEsc(e.id)}${e.has_bbs ? " · BBS" : ""}</button>`).join("")}</div></div>` : "").join("")}
+            ${mp.svg ? `<div style="margin-top:10px;border:1px solid #334155;border-radius:8px;overflow:hidden;background:${(state.modLspTheme || "white") === "dark" ? "#0b1120" : "#ffffff"}">
+              <div style="width:100%;max-height:560px;overflow:auto">${mp.svg}</div>
+              <div class="gfc-preview-meta" style="background:#f8fafc">
+                <span><span class="m-badge ok" style="margin-right:6px">✓ ${hEsc(mSel ? mSel.id : "")}</span><b>${hEsc(mSel ? mSel.title : "")}</b> · Entities: <code>${mAud.entities_count || 0}</code> · Dims: <code>${mAud.dimensions_count || mAud.native_dimensions || 0}</code></span>
+                <span style="display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap">
+                  <span class="m-badge ${(mAud.audit_errors || 0) === 0 ? "ok" : "warn"}">✓ ${mAud.audit_errors || 0} DXF Audit Errors</span>
+                  <a class="m-btn sm primary" href="${hEsc(mp.lsp_url)}" download="${hEsc(mp.lsp_filename)}" style="background:#0f766e;border-color:#0f766e">📤 .LSP</a>
+                  <a class="m-btn sm" href="${hEsc(mp.dxf_url)}" download="${hEsc(mp.dxf_filename)}" style="border-color:#0f766e;color:#0f766e">⬇ .DXF</a>
+                  ${mp.pdf_url ? `<a class="m-btn sm" href="${hEsc(mp.pdf_url)}" download="${hEsc(mp.pdf_filename)}" style="border-color:#b91c1c;color:#b91c1c">📄 .PDF</a>` : ""}
+                </span>
+              </div>
+            </div>` : ""}
+          ` : ""}
+        </div>`;
+        })()}
+
         <!-- PRIMARY CARD B: FORMAL 15-SHEET BRIDGE GAD & GFC PACK (EXPANDED & FRONT-AND-CENTER!) -->
         <div style="padding:14px 16px;border:1.5px solid #cbd5e1;border-radius:12px;background:#ffffff">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
@@ -3066,6 +3148,17 @@
     if (blspDlZip) blspDlZip.onclick = () => runStage4BridgeAutolispPack("zip");
     body.querySelectorAll("[data-blsp-comp]").forEach(btn => {
       btn.onclick = () => runStage4BridgeAutolispPack(null, btn.getAttribute("data-blsp-comp"));
+    });
+
+    // K-139: 3-Tier Modular Consultant AutoLISP Suite bindings
+    const modThemeSel = document.getElementById("m-mod-lsp-theme");
+    if (modThemeSel) modThemeSel.onchange = e => { state.modLspTheme = e.target.value; if (state.modLspPack && state.modLspPack.ok) runModularLspPack(null); };
+    const modPrevBtn = document.getElementById("m-btn-mod-lsp-prev");
+    if (modPrevBtn) modPrevBtn.onclick = () => runModularLspPack(null);
+    const modZipBtn = document.getElementById("m-btn-mod-lsp-zip");
+    if (modZipBtn) modZipBtn.onclick = () => runModularLspPack("zip");
+    body.querySelectorAll("[data-mod-lsp-sheet]").forEach(btn => {
+      btn.onclick = () => runModularLspPack(null, btn.getAttribute("data-mod-lsp-sheet"));
     });
 
     const advDrawer = document.getElementById("m-adv-cad-drawer");

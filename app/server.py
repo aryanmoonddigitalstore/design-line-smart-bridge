@@ -1557,6 +1557,61 @@ def api_stage3_bridge_autolisp_pack(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.post("/api/stage3/modular-lsp-pack")
+def api_stage3_modular_lsp_pack(payload: dict[str, Any]) -> dict[str, Any]:
+    """K-139 (v6.39.0): 3-Tier Modular Consultant AutoLISP Suite (Superstructure / Substructure / GAD & Foundation).
+
+    payload: normal GFC payload + optional ``sheet_id`` (render one sheet), ``theme`` (white|light|dark),
+    ``export_all_zip`` (bool).
+    """
+    try:
+        from app.parametric_gfc_context import extract_unified_gfc_context
+        from app import psc_15sheet_modular_lsp as mlsp
+
+        p_in = payload or {}
+        ctx = extract_unified_gfc_context(p_in)
+        pack = mlsp.build_modular_lsp_pack(ctx)
+        theme = str(p_in.get("theme") or "white")
+        ts = int(time.time() * 1000)
+        btype_tag = str(ctx.bridge_type or "bridge").upper()
+        len_tag = f"{int(round(ctx.spans_mm[0] / 1000.0))}m"
+        want = str(p_in.get("sheet_id") or "").strip()
+        sel = next((e for e in pack if e["id"] == want), pack[0])
+        res = mlsp.render_pack_entry(sel, ctx, theme=theme, include_pdf=True)
+        stem = f"{btype_tag}_{len_tag}_{sel['id']}_{sel['file_stem']}"
+        lsp_p = GENERATED_GFC_DIR / f"{stem}.lsp"
+        dxf_p = GENERATED_GFC_DIR / f"{stem}.dxf"
+        pdf_p = GENERATED_GFC_DIR / f"{stem}_{theme.upper()}.pdf"
+        lsp_p.write_text(res["lsp_text"], encoding="utf-8")
+        dxf_p.write_bytes(res["dxf_bytes"])
+        if res.get("pdf_bytes"):
+            pdf_p.write_bytes(res["pdf_bytes"])
+        zip_url = zip_fname = ""
+        if bool(p_in.get("export_all_zip", False)):
+            zip_fname = f"3Tier_Modular_AutoLISP_Pack_{btype_tag}_{len_tag}.zip"
+            (GENERATED_GFC_DIR / zip_fname).write_bytes(mlsp.build_pack_zip(ctx, theme=theme, pack=pack))
+            zip_url = f"/gfc-sheets/{zip_fname}?t={ts}"
+        return {
+            "ok": True,
+            "bridge_type": ctx.bridge_type,
+            "geometry_basis": mlsp.geometry_basis(ctx),
+            "pack": mlsp.public_manifest(pack),
+            "selected": {k: v for k, v in sel.items() if k != "payload"},
+            "audit": res["audit"],
+            "svg": res["svg_text"],
+            "lsp_url": f"/gfc-sheets/{lsp_p.name}?t={ts}",
+            "dxf_url": f"/gfc-sheets/{dxf_p.name}?t={ts}",
+            "pdf_url": f"/gfc-sheets/{pdf_p.name}?t={ts}" if res.get("pdf_bytes") else "",
+            "zip_url": zip_url,
+            "lsp_filename": lsp_p.name,
+            "dxf_filename": dxf_p.name,
+            "pdf_filename": pdf_p.name if res.get("pdf_bytes") else "",
+            "zip_filename": zip_fname,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/rebar-ai/suggest")
 def api_rebar_ai_suggest(payload: dict[str, Any]) -> dict[str, Any]:
     try:

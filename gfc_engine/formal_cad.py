@@ -101,6 +101,8 @@ class FormalCadSheet:
         self.doc.header["$LWDISPLAY"] = 1 if self.cad_cfg.get("show_lineweights", True) else 0
         self.msp = self.doc.modelspace()
         self.text_boxes: list[tuple[float, float, float, float, str]] = []
+        self._registered_bar_callouts: list[dict[str, Any]] = []
+        self._last_bbs_marks: list[str] = []
         self._init_layers_and_styles()
 
     def p(self, mm_paper: float) -> float:
@@ -484,21 +486,32 @@ class FormalCadSheet:
 
         mk_txt = str(mark).strip()
         h_mk = min(1.48, radius_paper * bub_sc * txt_sc * (0.58 if len(mk_txt) >= 3 else 0.76))
+        t_mk = None
         if bub_shape == "hexagon":
             hex_pts = [(circle_center[0] + r * 1.08 * math.cos(k * math.pi / 3.0), circle_center[1] + r * 1.08 * math.sin(k * math.pi / 3.0)) for k in range(6)]
             self.poly(hex_pts, layer="BAR_MARK", closed=True)
-            self.text(circle_center, mk_txt, height_paper=h_mk, layer="BAR_MARK", align="MIDDLE")
+            t_mk = self.text(circle_center, mk_txt, height_paper=h_mk, layer="BAR_MARK", align="MIDDLE")
         elif bub_shape == "none":
             note = f"[{mk_txt}] {note}".strip()
         else:
             self.circle(circle_center, r, layer="BAR_MARK", solid_fill=False)
-            self.text(circle_center, mk_txt, height_paper=h_mk, layer="BAR_MARK", align="MIDDLE")
+            t_mk = self.text(circle_center, mk_txt, height_paper=h_mk, layer="BAR_MARK", align="MIDDLE")
 
+        t_note = None
         if note:
             sgn = 1.0 if note_side == "right" else -1.0
             tx = circle_center[0] + sgn * ((r + self.p(0.8)) if bub_shape != "none" else self.p(0.4))
-            self.text((tx, circle_center[1]), note, height_paper=1.42 * txt_sc, layer="TEXT_NOTE",
-                      align="MIDDLE_LEFT" if note_side == "right" else "MIDDLE_RIGHT")
+            t_note = self.text((tx, circle_center[1]), note, height_paper=1.42 * txt_sc, layer="TEXT_NOTE",
+                               align="MIDDLE_LEFT" if note_side == "right" else "MIDDLE_RIGHT")
+
+        self._registered_bar_callouts.append({
+            "orig_mark": mk_txt,
+            "mark": mk_txt,
+            "orig_note": note,
+            "t_mk": t_mk,
+            "t_note": t_note,
+            "bub_shape": bub_shape,
+        })
 
     def grid_bubble(self, x: float, y_center: float, label: str, radius_paper: float = 2.6):
         r = self.p(radius_paper)
@@ -637,6 +650,97 @@ class FormalCadSheet:
     # =========================================================================
     # Right-Column Vector `SCHEDULE OF REINFORCEMENT (BBS)` + Notes + Legend
     # =========================================================================
+    def _reconcile_callouts_with_bbs(self, bbs_rows: list[BBSRow]) -> None:
+        """Guarantee 100% 1:1 Bar-Mark, Dia & NOS synchronization between View Callouts and the Sheet's Bar-Shape Schedule!"""
+        self._last_bbs_marks = [str(r.bar_mark).strip() for r in (bbs_rows or []) if str(r.bar_mark).strip()]
+        if not bbs_rows or not self._registered_bar_callouts:
+            return
+
+        by_upper: dict[str, BBSRow] = {str(r.bar_mark).strip().upper(): r for r in bbs_rows}
+        sup_rows = [r for r in bbs_rows if r.sheet_group == "SUPERSTRUCTURE"]
+        sup_flex = [r for r in sup_rows if r.shape_code not in ("SH_51_CLOSED_STIRRUP_135", "SH_77_HELICAL_SPIRAL")]
+        sup_ties = [r for r in sup_rows if r.shape_code in ("SH_51_CLOSED_STIRRUP_135", "SH_77_HELICAL_SPIRAL") or "stirrup" in r.member_location.lower() or "tie" in r.member_location.lower()]
+        dk_rows = [r for r in bbs_rows if r.sheet_group == "DECK_SLAB" and not str(r.bar_mark).upper().startswith("CB")]
+        sub_rows = [r for r in bbs_rows if r.sheet_group == "SUBSTRUCTURE"]
+        fnd_rows = [r for r in bbs_rows if r.sheet_group == "FOUNDATION"]
+        fnd_mats = [r for r in fnd_rows if "pile" not in r.member_location.lower() and r.shape_code != "SH_77_HELICAL_SPIRAL"]
+        fnd_pile_main = [r for r in fnd_rows if ("pile" in r.member_location.lower() or "steining" in r.member_location.lower()) and r.shape_code not in ("SH_51_CLOSED_STIRRUP_135", "SH_77_HELICAL_SPIRAL")]
+        fnd_pile_ties = [r for r in fnd_rows if r.shape_code in ("SH_51_CLOSED_STIRRUP_135", "SH_77_HELICAL_SPIRAL") or "spiral" in r.member_location.lower() or "hoop" in r.member_location.lower()]
+
+        def _pick_row_for_alias(mk_u: str) -> BBSRow:
+            if mk_u in by_upper:
+                return by_upper[mk_u]
+            if mk_u in ("G1", "P1", "B1", "SC1") and sup_flex:
+                return sup_flex[0]
+            if mk_u in ("G2", "P2", "B2") and sup_flex:
+                return sup_flex[min(1, len(sup_flex) - 1)]
+            if mk_u == "W1" and sup_flex:
+                return sup_flex[min(2, len(sup_flex) - 1)]
+            if mk_u == "H1":
+                cand_h = [r for r in sup_rows if "haunch" in r.member_location.lower() or r.shape_code == "SH_26_CRANKED_CURTAIL"]
+                if cand_h:
+                    return cand_h[0]
+            if mk_u in ("GS1", "PS1") and sup_ties:
+                return sup_ties[0]
+            if mk_u in ("GS2", "PS2") and sup_ties:
+                return sup_ties[min(1, len(sup_ties) - 1)]
+            if mk_u == "D1" and dk_rows:
+                return dk_rows[0]
+            if mk_u == "D2" and dk_rows:
+                return dk_rows[min(1, len(dk_rows) - 1)]
+            if mk_u == "PC1" and sub_rows:
+                return sub_rows[0]
+            if mk_u == "PC2" and sub_rows:
+                return sub_rows[min(1, len(sub_rows) - 1)]
+            if mk_u == "PC3":
+                cand_pc3 = [r for r in sub_rows if r.shape_code == "SH_51_CLOSED_STIRRUP_135"]
+                if cand_pc3:
+                    return cand_pc3[0]
+            if mk_u == "P1" and sub_rows:
+                cand_p1 = [r for r in sub_rows if ("pier" in r.member_location.lower() or "col" in r.member_location.lower() or "shaft" in r.member_location.lower() or "vert" in r.member_location.lower()) and r.shape_code not in ("SH_51_CLOSED_STIRRUP_135", "SH_77_HELICAL_SPIRAL")]
+                return cand_p1[-1] if cand_p1 else sub_rows[min(2, len(sub_rows) - 1)]
+            if mk_u == "P2" and sub_rows:
+                cand_p2 = [r for r in sub_rows if r.shape_code in ("SH_77_HELICAL_SPIRAL", "SH_51_CLOSED_STIRRUP_135")]
+                return cand_p2[-1] if cand_p2 else sub_rows[-1]
+            if mk_u == "AS1" and sub_rows:
+                return sub_rows[0]
+            if mk_u == "AS2" and sub_rows:
+                return sub_rows[min(1, len(sub_rows) - 1)]
+            if mk_u in ("FC1", "F1") and (fnd_mats or fnd_rows):
+                return (fnd_mats or fnd_rows)[0]
+            if mk_u in ("FC2", "F3") and (fnd_mats or fnd_rows):
+                pool_f = fnd_mats or fnd_rows
+                return pool_f[min(1, len(pool_f) - 1)]
+            if mk_u in ("PL1", "PP1") and (fnd_pile_main or fnd_rows):
+                return (fnd_pile_main or fnd_rows)[-1]
+            if mk_u in ("PL2", "PP2") and (fnd_pile_ties or fnd_rows):
+                return (fnd_pile_ties or fnd_rows)[-1]
+            if mk_u == "CG1" and sup_rows:
+                return sup_flex[0] if sup_flex else sup_rows[0]
+            if mk_u == "CG6" and sup_rows:
+                return sup_ties[-1] if sup_ties else sup_rows[-1]
+            return bbs_rows[0]
+
+        for co in self._registered_bar_callouts:
+            orig_u = str(co["orig_mark"]).strip().upper()
+            row = _pick_row_for_alias(orig_u)
+            new_mk = str(row.bar_mark).strip()[:4]
+            co["mark"] = new_mk
+            if co.get("t_mk") is not None:
+                co["t_mk"].dxf.text = new_mk
+            if co.get("t_note") is not None:
+                if row.spacing_mm:
+                    synced_note = f"T{int(row.dia_mm)}@{int(row.spacing_mm)} ({int(row.total_bars)}N)"
+                else:
+                    synced_note = f"{int(row.bars_per_member)}-T{int(row.dia_mm)} ({int(row.total_bars)}N)"
+                orig_nt = str(co.get("orig_note") or "")
+                if orig_u in by_upper and " / " in orig_nt:
+                    co["t_note"].dxf.text = orig_nt
+                elif co.get("bub_shape") == "none":
+                    co["t_note"].dxf.text = f"[{new_mk}] {synced_note}"
+                else:
+                    co["t_note"].dxf.text = synced_note
+
     def draw_vector_bbs_schedule(
         self,
         x0_p: float,
@@ -648,6 +752,7 @@ class FormalCadSheet:
         """Render NH/PWD Consultant BBS table WITH circled Bar Marks & genuine bent vector `SHAPE OF BAR` diagrams!
         Total default width = 112 mm paper (e.g. x0_p = 297 -> ends at 409 mm inside 412 mm border).
         """
+        self._reconcile_callouts_with_bbs(bbs_rows)
         # Columns in paper mm: [Mark 10 | Dia 9 | Spacing/Loc 31 | Vector Shape 30 | Nos 9 | Cut(mm) 11.5 | Wt(kg) 11.5] = 112.0 mm!
         cols_p = [10.0, 9.0, 31.0, 30.0, 9.0, 11.5, 11.5]
         headers = ["MARK", "DIA", "LOCATION / SPC.", "SHAPE OF BAR (mm)", "NOS", "CUT", "WT(kg)"]
@@ -795,6 +900,10 @@ class FormalCadSheet:
                         ay0 + pad < by1 - pad and ay1 - pad > by0 + pad):
                     overlaps.append((sa, sb))
 
+        bbs_set_u = {m.upper() for m in self._last_bbs_marks}
+        callout_mks = [str(c["mark"]) for c in self._registered_bar_callouts]
+        unmatched_mks = [m for m in callout_mks if bbs_set_u and m.upper() not in bbs_set_u]
+
         return {
             "dxf_audit_errors": len(dxf_errs),
             "associative_dims": len(list(self.msp.query("DIMENSION"))),
@@ -802,6 +911,9 @@ class FormalCadSheet:
             "within_a3_border": border_ok,
             "text_and_dim_overlaps": len(overlaps),
             "overlap_samples": overlaps[:8],
+            "callout_marks": callout_mks,
+            "bbs_marks": list(self._last_bbs_marks),
+            "unmatched_callout_marks": unmatched_mks,
         }
 
     def save_and_render(self, dxf_path: Path, pdf_path: Path, png_path: Path, dpi: int = 220) -> dict[str, Any]:

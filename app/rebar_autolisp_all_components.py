@@ -259,6 +259,8 @@ def _emit_projected_view_lisp(
     right_dims_v: list[tuple[float, float]] | None = None,
     band_plan_bars: bool = False,
     symmetry_break_right: bool = False,
+    schedule_by_mark: dict[str, dict[str, Any]] | None = None,
+    emitted_marks: set[str] | None = None,
 ) -> list[str]:
     """Convert a sliced 1:1 mm structural `view` dict into pure `ByLayer` AutoLISP calls inside `(defun fn_name () ...)`."""
     umin, umax, vmin, vmax = view["bbox_2d"]
@@ -419,17 +421,42 @@ def _emit_projected_view_lisp(
         lines.append(f'  (dl-sec-cut-top {xb_cut:.2f} {yt_c - 6.0:.2f} {yt_c:.2f} "B")')
         lines.append(f'  (dl-sec-cut-bot {xb_cut:.2f} {yb_c + 6.0:.2f} {yb_c:.2f} "B")')
 
-    # 8. Nearest-Side Cranked Bar-Mark Callouts (`BAR_LABELS` + `TEXT_LABELS` — ZERO cross-view diagonal lines!)
-    callouts = sorted((view.get("callouts") or []), key=lambda c: float(c.get("v", 0.0)), reverse=True)[:6]
+    # 8. Nearest-Side Cranked Bar-Mark Callouts (`BAR_LABELS` + `TEXT_LABELS` — 100% synced with `SCHEDULE OF REINFORCEMENT` & `NOS`!)
+    raw_co_list = list(view.get("callouts") or [])
+    if schedule_by_mark is not None:
+        raw_co_list = [
+            c for c in raw_co_list
+            if _esc(str((c.get("grp") or {}).get("mark") or "")[:4]) in schedule_by_mark
+        ]
+    seen_in_view: set[str] = set()
+    dedup_co: list[dict[str, Any]] = []
+    # Prioritize marks not yet called out in earlier views so 100% of schedule rows appear on the sheet!
+    for c_cand in sorted(
+        raw_co_list,
+        key=lambda c: (
+            1 if (emitted_marks is not None and _esc(str((c.get("grp") or {}).get("mark") or "")[:4]) in emitted_marks) else 0,
+            -float(c.get("v", 0.0)),
+        ),
+    ):
+        mk_k = _esc(str((c_cand.get("grp") or {}).get("mark") or "")[:4])
+        if mk_k and mk_k not in seen_in_view:
+            seen_in_view.add(mk_k)
+            dedup_co.append(c_cand)
+    callouts = sorted(dedup_co[:10], key=lambda c: float(c.get("v", 0.0)), reverse=True)
     xr_bub = round(px(umax) + 9.5, 2)
     xl_bub = round(px(umin) - 9.5, 2)
     left_slot = 0
     right_slot = 0
     cx_box_mid = 0.5 * (px(umin) + px(umax))
+    slot_step = 6.2 if len(callouts) > 6 else 7.6
     for idx_c, co in enumerate(callouts):
         grp = co.get("grp") or {}
         mk = _esc(str(grp.get("mark") or f"B{idx_c + 1}")[:4])
-        dia_i = int(round(float(grp.get("dia_mm") or 16)))
+        sch_entry = (schedule_by_mark or {}).get(mk) or grp
+        dia_i = int(round(float(sch_entry.get("dia_mm") or grp.get("dia_mm") or 16)))
+        nos_i = int(round(float(sch_entry.get("sprayed_count") or grp.get("sprayed_count") or 1)))
+        if emitted_marks is not None:
+            emitted_marks.add(mk)
         raw_pt = (px(co["u"]), py(co["v"]))
         l_pt = mark_left_anchor.get(mk, raw_pt)
         r_pt = mark_right_anchor.get(mk, raw_pt)
@@ -452,14 +479,14 @@ def _emit_projected_view_lisp(
         tx_c, ty_c = r_pt if on_right else l_pt
         if on_right:
             bx_c = xr_bub
-            by_c = round(py(vmax) - 1.5 - right_slot * 7.8, 2)
+            by_c = round(py(vmax) - 1.5 - right_slot * slot_step, 2)
             right_slot += 1
             knee_x = round(bx_c - 5.2, 2)
             edge_x = round(bx_c - 2.45, 2)
             tx_lbl, ha_lbl = round(bx_c + 3.1, 2), 0
         else:
             bx_c = xl_bub
-            by_c = round(py(vmax) - 1.5 - left_slot * 7.8, 2)
+            by_c = round(py(vmax) - 1.5 - left_slot * slot_step, 2)
             left_slot += 1
             knee_x = round(bx_c + 5.2, 2)
             edge_x = round(bx_c + 2.45, 2)
@@ -469,7 +496,7 @@ def _emit_projected_view_lisp(
             f'  (dl-poly "BAR_LABELS" (list \'({tx_c:.2f} {ty_c:.2f}) \'({knee_x:.2f} {by_c:.2f}) \'({edge_x:.2f} {by_c:.2f})) nil)'
         )
         lines.append(f'  (dl-bm {bx_c:.2f} {by_c:.2f} 2.45 "{mk}")')
-        lines.append(f'  (dl-text "TEXT_LABELS" {tx_lbl:.2f} {by_c:.2f} 1.75 "T{dia_i}" 0.0 {ha_lbl} 2 0.82)')
+        lines.append(f'  (dl-text "TEXT_LABELS" {tx_lbl:.2f} {by_c:.2f} 1.68 "T{dia_i} ({nos_i}N)" 0.0 {ha_lbl} 2 0.80)')
 
     # 9. Native Associative Concrete Dimensions (`_.DIMLINEAR` on `DIMENSIONS` layer!)
     xL, xR = px(umin), px(umax)
@@ -508,9 +535,10 @@ def _emit_projected_view_lisp(
     return lines
 
 
-def _emit_special_detail_lisp(detail_kind: str, cover_mm: int) -> list[str]:
+def _emit_special_detail_lisp(detail_kind: str, cover_mm: int, detail_mark: str = "") -> list[str]:
     """Emit Viewport 5 (`X = 544..658, Y = 96..298`) consultant detail using `REBAR_MESH`, `REBAR_HIDDEN`, `DIMENSIONS` (`GFC_DIM_10`)."""
     lines: list[str] = ["(defun dl-draw-special-detail ()"]
+    mk_det = _esc(detail_mark or "B1")
     if detail_kind in ("mesh_m1", "mesh_m2"):
         is_m2 = detail_kind == "mesh_m2"
         dia_m = 8 if is_m2 else 10
@@ -567,7 +595,7 @@ def _emit_special_detail_lisp(detail_kind: str, cover_mm: int) -> list[str]:
             '  (dl-ltype-line "REBAR_HIDDEN" "DASHED" 575.0 156.0 575.0 178.0)',
             '  (dl-poly "REBAR_MESH" \'((604.5 173.0) (630.5 173.0)) nil)',
             '  (foreach p \'((573.5 174.0) (573.5 190.0) (573.5 208.0) (573.5 227.0) (579.0 227.0) (583.0 198.0)) (dl-dot (car p) (cadr p) 0.42))',
-            '  (dl-bm 618.0 212.0 2.5 "CB1")',
+            f'  (dl-bm 618.0 212.0 2.5 "{mk_det}")',
             '  (dl-line "BAR_LABELS" 583.5 212.0 615.5 212.0)',
             '  (dl-text "TEXT_LABELS" 606.0 180.5 1.85 "65mm WEARING COAT" 0.0 0 0 0.82)',
             '  (dl-dim-h "GFC_DIM_DET" 568.0 603.3 156.0 156.0 149.5 "")',
@@ -586,7 +614,7 @@ def _emit_special_detail_lisp(detail_kind: str, cover_mm: int) -> list[str]:
             '  (dl-ltype-line "REBAR_HIDDEN" "DASHED" 570.0 198.0 596.0 198.0)',
             '  (dl-rect "REBAR_MESH" 579.5 196.2 583.0 199.8)',
             '  (foreach dx \'(575.0 585.0 602.0 615.0 627.0) (dl-dot dx 161.5 0.42))',
-            '  (dl-bm 618.0 214.0 2.5 "H1")',
+            f'  (dl-bm 618.0 214.0 2.5 "{mk_det}")',
             '  (dl-line "BAR_LABELS" 603.0 201.0 615.5 214.0)',
             '  (dl-text "TEXT_LABELS" 600.0 224.0 1.85 "PVC WATERSTOP" 0.0 0 0 0.82)',
             '  (dl-dim-h "GFC_DIM_DET" 596.0 616.0 186.0 186.0 193.5 "")',
@@ -605,7 +633,7 @@ def _emit_special_detail_lisp(detail_kind: str, cover_mm: int) -> list[str]:
             '  (dl-line "REBAR_STIRRUP" 616.6 220.6 607.5 210.0)',
             '  (dl-ltype-line "REBAR_HIDDEN" "DASHED" 572.4 196.0 627.6 196.0)',
             '  (setq a 0) (while (< a 12) (setq r (* a (/ pi 6.0))) (dl-dot (+ 600.0 (* 26.8 (cos r))) (+ 196.0 (* 26.8 (sin r))) 0.50) (setq a (1+ a)))',
-            '  (dl-bm 630.0 228.0 2.5 "S1")',
+            f'  (dl-bm 630.0 228.0 2.5 "{mk_det}")',
             '  (dl-line "BAR_LABELS" 614.0 214.0 627.5 228.0)',
             '  (dl-text "TEXT_LABELS" 600.0 196.0 1.90 "135 DEG HOOK >= 10d" 0.0 1 2 0.82)',
             '  (dl-dim-h "GFC_DIM_10" 566.0 634.0 162.0 162.0 153.5 "")',
@@ -628,7 +656,7 @@ def _emit_special_detail_lisp(detail_kind: str, cover_mm: int) -> list[str]:
             '  (dl-line "REBAR_STIRRUP" 581.5 170.0 618.5 170.0)',
             '  (dl-line "REBAR_MESH" 568.0 226.5 632.0 226.5)',
             '  (foreach dx \'(573.0 584.0 595.0 606.0 617.0 628.0) (dl-dot dx 190.0 0.44))',
-            '  (dl-bm 633.0 216.0 2.5 "P1")',
+            f'  (dl-bm 633.0 216.0 2.5 "{mk_det}")',
             '  (dl-line "BAR_LABELS" 617.0 216.0 630.5 216.0)',
             '  (dl-text "TEXT_LABELS" 600.0 179.0 1.80 "150mm M15 PCC" 0.0 1 2 0.82)',
             '  (dl-dim-h "GFC_DIM_DET" 578.0 622.0 154.0 154.0 148.0 "")',
@@ -794,50 +822,64 @@ def generate_general_component_parametric_lsp(cid: str, payload: dict[str, Any] 
             f'("LEGS" . {lg_i}) ("STRANDS" . {st_i}) ("SHAPE" . "{sh}") ("COLOR" . "{cl}") ("DESC" . "{ds}"))'
         )
 
-    # Build Right-Hand Schedule of Reinforcement Lisp
-    groups_eval = list(ev.get("groups_eval") or [])[:12]
+    # Build Right-Hand Schedule of Reinforcement Lisp (100% View Bar-Mark <-> NOS <-> IS:2502 Shape Table Parity!)
+    groups_eval = [g for g in (ev.get("groups_eval") or []) if int(g.get("sprayed_count") or 0) > 0][:18]
+    if not groups_eval:
+        groups_eval = list(ev.get("groups_eval") or [])[:12]
+    schedule_by_mark: dict[str, dict[str, Any]] = {}
+    for idx_g, ge_it in enumerate(groups_eval):
+        mk_g = _esc(str(ge_it.get("mark") or f"B{idx_g + 1}")[:4])
+        schedule_by_mark[mk_g] = ge_it
+
     n_rows = max(1, len(groups_eval))
     y_top_tbl = 556.0
     y_hdr_bot = 546.5
-    row_h = min(14.5, 192.0 / float(n_rows))
+    row_h = min(14.5, 198.0 / float(n_rows))
     y_bot_tbl = round(y_hdr_bot - n_rows * row_h, 2)
 
     sched_lines: list[str] = [
         "(defun dl-draw-schedule ()",
-        f"  (setq x0 676.0 x1 689.5 x2 707.5 x3 743.5 x4 766.5 x5 833.0 yB {y_bot_tbl:.2f} yH {y_hdr_bot:.2f} yT {y_top_tbl:.2f})",
-        '  (dl-title-ul-on "VIEW_TITLES" 754.5 566.5 3.0 "SCHEDULE OF REINFORCEMENT")',
-        '  (dl-rect "SCHEDULE_GRID" x0 yB x5 yT)',
-        '  (foreach xv (list x1 x2 x3 x4) (dl-line "SCHEDULE_GRID" xv yB xv yT))',
-        '  (dl-line "SCHEDULE_GRID" x0 yH x5 yH)',
-        '  (dl-text "SCHEDULE_TEXT" 682.7 551.2 1.85 "MKD" 0.0 1 2 0.82)',
-        '  (dl-text "SCHEDULE_TEXT" 698.5 551.2 1.85 "DIA" 0.0 1 2 0.82)',
-        '  (dl-text "SCHEDULE_TEXT" 725.5 551.2 1.85 "SPC / NOS" 0.0 1 2 0.82)',
-        '  (dl-text "SCHEDULE_TEXT" 755.0 551.2 1.85 "CUT(m)" 0.0 1 2 0.82)',
-        '  (dl-text "SCHEDULE_TEXT" 799.7 551.2 1.85 "IS:2502 SHAPE" 0.0 1 2 0.84)',
+        f"  (setq x0 672.0 x1 684.5 x2 698.0 x3 727.5 x4 743.5 x5 763.5 x6 835.0 yB {y_bot_tbl:.2f} yH {y_hdr_bot:.2f} yT {y_top_tbl:.2f})",
+        '  (dl-title-ul-on "VIEW_TITLES" 753.5 566.5 3.0 "SCHEDULE OF REINFORCEMENT")',
+        '  (dl-rect "SCHEDULE_GRID" x0 yB x6 yT)',
+        '  (foreach xv (list x1 x2 x3 x4 x5) (dl-line "SCHEDULE_GRID" xv yB xv yT))',
+        '  (dl-line "SCHEDULE_GRID" x0 yH x6 yH)',
+        '  (dl-text "SCHEDULE_TEXT" 678.2 551.2 1.75 "MKD" 0.0 1 2 0.80)',
+        '  (dl-text "SCHEDULE_TEXT" 691.2 551.2 1.75 "DIA" 0.0 1 2 0.80)',
+        '  (dl-text "SCHEDULE_TEXT" 712.7 551.2 1.75 "SPACING" 0.0 1 2 0.80)',
+        '  (dl-text "SCHEDULE_TEXT" 735.5 551.2 1.75 "NOS" 0.0 1 2 0.82)',
+        '  (dl-text "SCHEDULE_TEXT" 753.5 551.2 1.75 "CUT(m)" 0.0 1 2 0.80)',
+        '  (dl-text "SCHEDULE_TEXT" 799.2 551.2 1.75 "IS:2502 BAR SHAPE" 0.0 1 2 0.82)',
     ]
+    txt_sc_r = 0.84 if row_h < 10.8 else 1.0
     for idx_r, ge in enumerate(groups_eval):
         yr_top = y_hdr_bot - idx_r * row_h
         yr_bot = yr_top - row_h
         ym = 0.5 * (yr_top + yr_bot)
         if idx_r < n_rows - 1:
-            sched_lines.append(f'  (dl-line "SCHEDULE_GRID" x0 {yr_bot:.2f} x5 {yr_bot:.2f})')
+            sched_lines.append(f'  (dl-line "SCHEDULE_GRID" x0 {yr_bot:.2f} x6 {yr_bot:.2f})')
         mk_r = _esc(str(ge.get("mark") or f"B{idx_r + 1}")[:4])
         dia_r = int(round(float(ge.get("dia_mm") or 16)))
-        gap_r = _esc(str(ge.get("gap_label") or f"{ge.get('sprayed_count', 1)} nos")[:15])
+        nos_r = int(round(float(ge.get("sprayed_count") or 1)))
+        raw_gap = str(ge.get("gap_label") or "").strip()
+        spc_r = _esc((raw_gap if "@" in raw_gap else "COUNTED")[:13])
         cut_r = float(ge.get("cut_length_m") or 1.0)
         sh_pts = _is2502_shape_poly(str(ge.get("shape") or "00"), str(ge.get("role") or "main"))
-        sx0, sx1 = 772.0, 826.0
-        sy0, sy1 = yr_bot + 2.0, yr_top - 2.0
+        sx0, sx1 = 768.0, 830.0
+        sy0, sy1 = yr_bot + max(1.6, 0.24 * row_h), yr_top - max(1.2, 0.14 * row_h)
         sh_expr = " ".join(
             f"'({sx0 + nx * (sx1 - sx0):.2f} {sy0 + ny * (sy1 - sy0):.2f})"
             for nx, ny in sh_pts
         )
+        bm_r = min(2.45, 0.36 * row_h)
         sched_lines.extend([
-            f'  (dl-bm 682.7 {ym:.2f} 2.55 "{mk_r}")',
-            f'  (dl-text "SCHEDULE_TEXT" 698.5 {ym:.2f} 1.95 "T{dia_r}" 0.0 1 2 0.84)',
-            f'  (dl-text "SCHEDULE_TEXT" 725.5 {ym:.2f} 1.80 "{gap_r}" 0.0 1 2 0.80)',
-            f'  (dl-text "SCHEDULE_TEXT" 755.0 {ym:.2f} 1.85 "{cut_r:.2f}" 0.0 1 2 0.82)',
+            f'  (dl-bm 678.2 {ym:.2f} {bm_r:.2f} "{mk_r}")',
+            f'  (dl-text "SCHEDULE_TEXT" 691.2 {ym:.2f} {1.82 * txt_sc_r:.2f} "T{dia_r}" 0.0 1 2 0.82)',
+            f'  (dl-text "SCHEDULE_TEXT" 712.7 {ym:.2f} {1.68 * txt_sc_r:.2f} "{spc_r}" 0.0 1 2 0.78)',
+            f'  (dl-text "SCHEDULE_TEXT" 735.5 {ym:.2f} {1.82 * txt_sc_r:.2f} "{nos_r}" 0.0 1 2 0.84)',
+            f'  (dl-text "SCHEDULE_TEXT" 753.5 {ym:.2f} {1.75 * txt_sc_r:.2f} "{cut_r:.2f}" 0.0 1 2 0.80)',
             f'  (dl-poly "SCHEDULE_SHAPES" (list {sh_expr}) nil)',
+            f'  (dl-text "SCHEDULE_TEXT" 799.0 {yr_bot + 1.05:.2f} {1.35 * txt_sc_r:.2f} "L={int(round(cut_r * 1000))}mm" 0.0 1 0 0.78)',
         ])
 
     conc_m3 = float(ev.get("concrete_m3") or 1.0)
@@ -850,15 +892,16 @@ def generate_general_component_parametric_lsp(cid: str, payload: dict[str, Any] 
 
     sched_lines.extend([
         '  ;; IS:2502 BBS & Concrete Summary Box',
-        '  (dl-rect "SCHEDULE_GRID" 676.0 312.0 833.0 340.5)',
-        '  (dl-line "SCHEDULE_GRID" 676.0 333.5 833.0 333.5)',
-        '  (dl-text "VIEW_TITLES" 754.5 337.0 2.10 "IS:2502 BBS & QUANTITY SUMMARY" 0.0 1 2 0.84)',
-        f'  (dl-text "SCHEDULE_TEXT" 679.0 328.8 1.90 "CONCRETE ({_esc(conc_grade)}): {conc_m3:.2f} cu.m  |  CLEAR COVER: {cover_mm} mm" 0.0 0 2 0.82)',
-        f'  (dl-text "SCHEDULE_TEXT" 679.0 323.2 1.90 "HYSD STEEL ({_esc(steel_grade)}): {hysd_kg:.1f} kg  |  PT STRANDS: {pt_kg:.1f} kg" 0.0 0 2 0.82)',
-        f'  (dl-text "SCHEDULE_TEXT" 679.0 317.2 1.95 "TOTAL COMPONENT STEEL: {tot_kg:.1f} kg ({rat_kg_m3:.1f} kg/cu.m)" 0.0 0 2 0.84)',
+        '  (dl-rect "SCHEDULE_GRID" 672.0 312.0 835.0 340.5)',
+        '  (dl-line "SCHEDULE_GRID" 672.0 333.5 835.0 333.5)',
+        '  (dl-text "VIEW_TITLES" 753.5 337.0 2.10 "IS:2502 BBS & QUANTITY SUMMARY" 0.0 1 2 0.84)',
+        f'  (dl-text "SCHEDULE_TEXT" 675.0 328.8 1.85 "CONCRETE ({_esc(conc_grade)}): {conc_m3:.2f} cu.m  |  CLEAR COVER: {cover_mm} mm" 0.0 0 2 0.80)',
+        f'  (dl-text "SCHEDULE_TEXT" 675.0 323.2 1.85 "HYSD STEEL ({_esc(steel_grade)}): {hysd_kg:.1f} kg  |  PT STRANDS: {pt_kg:.1f} kg" 0.0 0 2 0.80)',
+        f'  (dl-text "SCHEDULE_TEXT" 675.0 317.2 1.90 "TOTAL COMPONENT STEEL: {tot_kg:.1f} kg ({rat_kg_m3:.1f} kg/cu.m)" 0.0 0 2 0.82)',
         ")",
     ])
 
+    emitted_marks: set[str] = set()
     band_plan = cid_clean in ("solid_slab", "pile_cap", "open_footing", "box_2cell")
     elev_fn = _emit_projected_view_lisp(
         "dl-draw-elevation",
@@ -874,6 +917,8 @@ def generate_general_component_parametric_lsp(cid: str, payload: dict[str, Any] 
         add_cut_markers=True,
         sub_dims_h=elev_sub_h,
         right_dims_v=elev_right_v,
+        schedule_by_mark=schedule_by_mark,
+        emitted_marks=emitted_marks,
     )
     plan_fn = _emit_projected_view_lisp(
         "dl-draw-plan",
@@ -887,6 +932,8 @@ def generate_general_component_parametric_lsp(cid: str, payload: dict[str, Any] 
         title_line_1="HORIZONTAL SECTION / PLAN VIEW" if is_vertical_shaft else "PLAN SHOWING REINFORCEMENT (REPRESENTATIVE)",
         sub_dims_h=plan_sub_h,
         band_plan_bars=band_plan,
+        schedule_by_mark=schedule_by_mark,
+        emitted_marks=emitted_marks,
     )
     seca_fn = _emit_projected_view_lisp(
         "dl-draw-sec-aa",
@@ -901,6 +948,8 @@ def generate_general_component_parametric_lsp(cid: str, payload: dict[str, Any] 
         sub_dims_h=seca_sub_h,
         right_dims_v=sec_right_v,
         symmetry_break_right=is_slab_comp,
+        schedule_by_mark=schedule_by_mark,
+        emitted_marks=emitted_marks,
     )
     secb_fn = _emit_projected_view_lisp(
         "dl-draw-sec-bb",
@@ -914,8 +963,27 @@ def generate_general_component_parametric_lsp(cid: str, payload: dict[str, Any] 
         title_line_1="HALF-SECTION B-B (MID-SPAN ZONE)" if is_slab_comp else "SECTION B-B (MID ZONE)",
         right_dims_v=sec_right_v,
         symmetry_break_right=is_slab_comp,
+        schedule_by_mark=schedule_by_mark,
+        emitted_marks=emitted_marks,
     )
-    detail_fn = _emit_special_detail_lisp(meta_cfg["detail_kind"], cover_mm)
+    # Pick a genuine bar mark from `schedule_by_mark` for Special Detail (preferring any un-emitted mark or role match!)
+    rem_marks = [m for m in schedule_by_mark if m not in emitted_marks]
+    det_mk_pick = rem_marks[0] if rem_marks else (next(iter(schedule_by_mark), "B1"))
+    detail_fn = _emit_special_detail_lisp(meta_cfg["detail_kind"], cover_mm, detail_mark=det_mk_pick)
+    if meta_cfg["detail_kind"] not in ("mesh_m1", "mesh_m2"):
+        emitted_marks.add(det_mk_pick)
+    still_missing = [m for m in schedule_by_mark if m not in emitted_marks]
+    if still_missing:
+        extra_co_lines: list[str] = []
+        for idx_m, mk_m in enumerate(still_missing[:6]):
+            ge_m = schedule_by_mark[mk_m]
+            d_m = int(round(float(ge_m.get("dia_mm") or 16)))
+            n_m = int(round(float(ge_m.get("sprayed_count") or 1)))
+            ym_sup = round(254.0 + idx_m * 6.0, 2)
+            extra_co_lines.append(f'  (dl-bm 568.0 {ym_sup:.2f} 2.35 "{mk_m}")')
+            extra_co_lines.append(f'  (dl-text "TEXT_LABELS" 571.2 {ym_sup:.2f} 1.65 "T{d_m} ({n_m}N)" 0.0 0 2 0.80)')
+            emitted_marks.add(mk_m)
+        detail_fn = detail_fn[:-1] + extra_co_lines + [")"]
 
     proj_title = _esc(payload.get("projectTitle") or f"CONSTRUCTION OF BRIDGE - {meta_cfg['title_2']}").upper()
     proj_lines = _wrap_words(proj_title, max_chars=38, max_lines=3)

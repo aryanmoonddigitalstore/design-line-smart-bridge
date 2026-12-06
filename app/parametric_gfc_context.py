@@ -1731,14 +1731,16 @@ def _sync_live_bbs_from_active_templates(ctx: UnifiedBridgeGFCContext) -> None:
         if pc_rows or ps_rows:
             ctx.bbs_sh04 = pc_rows + ps_rows + pd_rows[:1]
 
-    # SH05: Abutment + Foundation (preserve Dirt Wall DW1 & Return Wall RW1 if space permits!)
+    # SH05: Abutment + Foundation (preserve BOTH Dirt Wall DW1 & Return Wall RW1 + Bored Pile PL1/PL2 rows so 100% of SH05 callouts match!)
     if ctx.family != "box_culvert":
         n_fnds = 2 + max(0, ctx.n_spans - 1)
         dw_rw = [r for r in ctx.bbs_sh05 if r.bar_mark.upper().startswith(("DW", "RW"))]
+        pl_keep = [r for r in ctx.bbs_sh05 if r.bar_mark.upper().startswith("PL")]
         ab_rows = build_live_bbs_rows_from_eval(lre.get("abutment"), "SUBSTRUCTURE", num_members=2, steel_grade=gr, max_rows=3)
-        fn_rows = build_live_bbs_rows_from_eval(lre.get("foundation"), "FOUNDATION", num_members=n_fnds, steel_grade=gr, max_rows=4)
+        fn_rows = build_live_bbs_rows_from_eval(lre.get("foundation"), "FOUNDATION", num_members=n_fnds, steel_grade=gr, max_rows=3)
         if ab_rows or fn_rows:
-            ctx.bbs_sh05 = ab_rows + dw_rw[:1] + fn_rows
+            has_live_pile = any("pile" in r.member_location.lower() or r.shape_code == "SH_77_HELICAL_SPIRAL" for r in fn_rows)
+            ctx.bbs_sh05 = ab_rows + dw_rw + fn_rows + ([] if has_live_pile else pl_keep)
 
     # SH06: Foundation Dedicated BBS
     if "foundation" in lre:

@@ -44,13 +44,16 @@ ACI_DARK_HEX: dict[int, str] = {
     3: "#00ff44",    # Green (CONCRETE)
     4: "#00f0ff",    # Cyan (DIMENSIONS, SCHEDULE_GRID)
     5: "#3b82f6",    # Blue
-    6: "#ff38ff",    # Magenta (REBAR_STIRRUP)
+    6: "#ff38ff",    # Magenta (REBAR_STIRRUP, PT_CABLES)
     7: "#ffffff",    # White (BORDER, SCHEDULE_TEXT, NOTES, TITLEBLOCK_TEXT)
-    8: "#94a3b8",    # Grey (TITLEBLOCK, CONCRETE_HIDDEN)
-    30: "#ff8c1a",   # Orange (REBAR_WEB_SKIN, REBAR_HIDDEN)
-    40: "#ffc107",   # Gold/Amber (REBAR_MESH)
+    8: "#94a3b8",    # Grey (TITLEBLOCK, CONCRETE_HIDDEN, HATCH)
+    9: "#cbd5e1",    # Light Grey
+    30: "#ff8c1a",   # Orange (REBAR_WEB_SKIN, REBAR_HIDDEN, EARTH_FILTER)
+    40: "#ffc107",   # Gold/Amber (REBAR_MESH, BEARING_STOPPER)
     92: "#6ee7b7",   # Spring Green (TEXT_LABELS)
     140: "#38bdf8",  # Azure Blue (CONSULTANT_LOGO)
+    200: "#e879f9",  # Violet (PT_DUCT)
+    252: "#64748b",  # Fine Hatch Grey
 }
 
 # Crisp White-Sheet Print Palette (high-contrast plotting equivalents)
@@ -62,11 +65,14 @@ ACI_LIGHT_HEX: dict[int, str] = {
     5: "#1d4ed8",    # Royal Blue
     6: "#a21caf",    # Deep Magenta
     7: "#0f172a",    # Ink Black
-    8: "#64748b",    # Slate Grey
+    8: "#475569",    # Slate Grey
+    9: "#64748b",    # Mid Slate
     30: "#c2410c",   # Burnt Orange
     40: "#a16207",   # Deep Gold
     92: "#047857",   # Deep Emerald
     140: "#0284c7",  # Consultant Azure
+    200: "#7e22ce",  # Deep Violet
+    252: "#64748b",  # Fine Hatch Slate
 }
 
 
@@ -178,7 +184,7 @@ def parse_sexprs(tokens: list[Any]) -> list[Any]:
 class LispRuntime:
     """Deterministic, sandboxed pure-Python AutoLISP evaluator for `entmake` + `_.DIMLINEAR`."""
 
-    def __init__(self, max_steps: int = 550_000) -> None:
+    def __init__(self, max_steps: int = 4_000_000) -> None:
         self.max_steps = max_steps
         self.steps = 0
         self.globals: dict[str, Any] = {"PI": math.pi, "T": True, "NIL": None}
@@ -257,12 +263,13 @@ class LispRuntime:
                     self.active_dimstyle = sname
                 elif sub == "_R" and sname in self.tables["DIMSTYLE"]:
                     self.active_dimstyle = sname
-        elif cmd in ("_.DIMLINEAR", "_DIMLINEAR", "DIMLINEAR"):
+        elif cmd in ("_.DIMLINEAR", "_DIMLINEAR", "DIMLINEAR", "_.DIMALIGNED", "_DIMALIGNED", "DIMALIGNED"):
             lay = str(self.sysvars.get("CLAYER", "DIMENSIONS")).upper()
             p1, p2 = args[1], args[2]
             rest = args[3:]
             txt_ovr = None
-            orient = "_H"
+            is_al = "ALIGN" in cmd
+            orient = "_ALIGNED" if is_al else "_H"
             pdim = rest[-1]
             idx = 0
             while idx < len(rest) - 1:
@@ -270,14 +277,19 @@ class LispRuntime:
                 if tok == "_T" and idx + 1 < len(rest) - 1:
                     txt_ovr = str(rest[idx + 1])
                     idx += 2
-                elif tok in ("_H", "_V"):
+                elif tok in ("_H", "_V") and not is_al:
                     orient = tok
                     idx += 1
                 else:
                     idx += 1
             ds_cfg = self.tables["DIMSTYLE"].get(self.active_dimstyle, {"DIMLFAC": 1.0})
             lfac = float(ds_cfg.get("DIMLFAC", 1.0))
-            meas = abs(float(p2[0]) - float(p1[0])) * lfac if orient == "_H" else abs(float(p2[1]) - float(p1[1])) * lfac
+            if orient == "_ALIGNED":
+                meas = math.hypot(float(p2[0]) - float(p1[0]), float(p2[1]) - float(p1[1])) * lfac
+            elif orient == "_H":
+                meas = abs(float(p2[0]) - float(p1[0])) * lfac
+            else:
+                meas = abs(float(p2[1]) - float(p1[1])) * lfac
             disp = txt_ovr if txt_ovr else str(int(round(meas)))
             self.dimensions.append({
                 "layer": lay,
@@ -589,6 +601,9 @@ class LispRuntime:
                     r = self.eval(s, fenv)
                 out_m.append(r)
             return out_m
+        if name == "BOUNDP":
+            sym_nm = str(ev_args[0]).upper()
+            return True if (sym_nm in env or sym_nm in self.globals) else None
         if name == "GETVAR":
             return self.sysvars.get(str(ev_args[0]).upper(), 0)
         if name == "SETVAR":
@@ -887,6 +902,20 @@ def generate_psci_parametric_lsp(payload: dict[str, Any] | None = None) -> str:
     i_half = max(2, int(b["i"]["qty"]) // 2)
     k_half = max(2, int(b["k"]["qty"]) // 2)
     a3_legs_lbl = f"{max(4, b['a']['legs'])}L"
+
+    # Exact integer bar counts (`NOS.`) per girder across End-Block, Taper/Transition & Mid-Span zones
+    n_a1 = 2 * max(4, int(math.ceil(mid_half_mm / max(50.0, float(b["a"]["mid"])))))
+    n_a2 = 2 * max(2, int(math.ceil((tap_mm + trans_mm) / max(50.0, float(b["a"]["trans"])))))
+    n_a3 = 2 * max(4, int(math.ceil(eb_mm / max(50.0, float(b["a"]["end"])))))
+    n_d1 = 2 * max(4, int(math.ceil(mid_half_mm / max(50.0, float(b["d"]["mid"])))))
+    n_d2 = 2 * max(2, int(math.ceil((tap_mm + trans_mm) / max(50.0, float(b["d"]["trans"])))))
+    n_d3 = 2 * max(4, int(math.ceil(eb_mm / max(50.0, float(b["d"]["end"])))))
+    n_e1 = 2 * max(4, int(math.ceil(mid_half_mm / max(50.0, float(b["e"]["mid"])))))
+    n_e2 = 2 * max(2, int(math.ceil((tap_mm + trans_mm) / max(50.0, float(b["e"]["trans"])))))
+    n_e3 = 2 * max(4, int(math.ceil(eb_mm / max(50.0, float(b["e"]["end"])))))
+    n_j1 = max(2, n_a1 // 2)
+    n_j2 = max(2, n_a2 // 2)
+    n_j3 = max(2, n_a3 // 2)
 
     proj_lines = [m["project_title"][i:i + 40] for i in range(0, min(120, len(m["project_title"])), 40)] or ["PSC I-GIRDER BRIDGE"]
     while len(proj_lines) < 3:
@@ -1823,20 +1852,20 @@ def generate_psci_parametric_lsp(payload: dict[str, Any] | None = None) -> str:
 
   ;; a1, a2, a3
   (dl-bm 695.68 550.2 2.95 "a1")
-  (dl-text "SCHEDULE_TEXT"   706.5 551.6 2.0 "2L {b['a']['dia']}%%c STIRRUP" 0.0 0 2 0.84)
-  (dl-text "SCHEDULE_TEXT"   706.5 548.2 2.0 "@ {b['a']['mid']} C/C"         0.0 0 2 0.84)
+  (dl-text "SCHEDULE_TEXT"   706.5 551.6 1.95 "2L {b['a']['dia']}%%c STIRRUP"      0.0 0 2 0.82)
+  (dl-text "SCHEDULE_TEXT"   706.5 548.2 1.90 "@{b['a']['mid']} C/C ({n_a1} NOS)"   0.0 0 2 0.80)
   (dl-rect "SCHEDULE_SHAPES" 770.2 546.5 775.0 554.0)
   (dl-line "SCHEDULE_SHAPES" 775.0 554.0 773.8 552.8)
 
   (dl-bm 695.68 540.0 2.95 "a2")
-  (dl-text "SCHEDULE_TEXT"   706.5 541.6 2.0 "2L {b['a']['dia']}%%c STIRRUP" 0.0 0 2 0.84)
-  (dl-text "SCHEDULE_TEXT"   706.5 538.2 2.0 "@ {b['a']['trans']} C/C"       0.0 0 2 0.84)
+  (dl-text "SCHEDULE_TEXT"   706.5 541.6 1.95 "2L {b['a']['dia']}%%c STIRRUP"      0.0 0 2 0.82)
+  (dl-text "SCHEDULE_TEXT"   706.5 538.2 1.90 "@{b['a']['trans']} C/C ({n_a2} NOS)" 0.0 0 2 0.80)
   (dl-rect "SCHEDULE_SHAPES" 770.2 536.3 775.0 543.8)
   (dl-text "SCHEDULE_TEXT"   780.5 541.5 1.85 "VARYING" 0.0 0 2 0.84)
 
   (dl-bm 695.68 528.6 2.95 "a3")
-  (dl-text "SCHEDULE_TEXT"   706.5 530.2 2.0 "{a3_legs_lbl} {b['a']['dia']}%%c STIRRUP" 0.0 0 2 0.84)
-  (dl-text "SCHEDULE_TEXT"   706.5 526.8 2.0 "@ {b['a']['end']} C/C"                    0.0 0 2 0.84)
+  (dl-text "SCHEDULE_TEXT"   706.5 530.2 1.95 "{a3_legs_lbl} {b['a']['dia']}%%c STIRRUP" 0.0 0 2 0.82)
+  (dl-text "SCHEDULE_TEXT"   706.5 526.8 1.90 "@{b['a']['end']} C/C ({n_a3} NOS)"        0.0 0 2 0.80)
   (dl-rect "SCHEDULE_SHAPES" 767.6 524.2 775.0 532.2)
   (dl-rect "SCHEDULE_SHAPES" 769.8 524.2 772.8 532.2)
   (dl-text "SCHEDULE_TEXT"   775.6 528.2 1.80 "SIZE VARYING" 0.0 0 2 0.82)
@@ -1853,20 +1882,20 @@ def generate_psci_parametric_lsp(payload: dict[str, Any] | None = None) -> str:
   (dl-line "SCHEDULE_SHAPES" 759.0 503.68 782.0 503.68)
 
   ;; d1, d2, d3
-  (foreach row '((490.9 "d1" "{b['d']['mid']} C/C") (479.0 "d2" "{b['d']['trans']} C/C") (467.4 "d3" "{b['d']['end']} C/C"))
+  (foreach row '((490.9 "d1" "{b['d']['mid']} C/C ({n_d1}N)") (479.0 "d2" "{b['d']['trans']} C/C ({n_d2}N)") (467.4 "d3" "{b['d']['end']} C/C ({n_d3}N)"))
     (setq ym (car row) mk (cadr row) sp (caddr row))
     (dl-bm 695.68 ym 2.95 mk)
     (dl-text "SCHEDULE_TEXT" 711.5 ym 2.05 "{b['d']['dia']}" 0.0 1 2 0.85)
-    (dl-text "SCHEDULE_TEXT" 735.5 ym 2.05 sp                0.0 1 2 0.85)
+    (dl-text "SCHEDULE_TEXT" 735.5 ym 1.85 sp                0.0 1 2 0.80)
     (dl-poly "SCHEDULE_SHAPES" (list (list 764.5 (- ym 1.3)) (list 761.2 (- ym 0.4)) (list 761.2 (+ ym 1.5)) (list 775.8 (+ ym 1.5)) (list 775.8 (- ym 0.4)) (list 772.5 (- ym 1.3))) nil)
   )
 
   ;; e1, e2, e3
-  (foreach row '((456.0 "e1" "{b['e']['mid']} C/C") (444.0 "e2" "{b['e']['trans']} C/C") (432.0 "e3" "{b['e']['end']} C/C"))
+  (foreach row '((456.0 "e1" "{b['e']['mid']} C/C ({n_e1}N)") (444.0 "e2" "{b['e']['trans']} C/C ({n_e2}N)") (432.0 "e3" "{b['e']['end']} C/C ({n_e3}N)"))
     (setq ym (car row) mk (cadr row) sp (caddr row))
     (dl-bm 695.68 ym 2.95 mk)
     (dl-text "SCHEDULE_TEXT" 711.5 ym 2.05 "{b['e']['dia']}" 0.0 1 2 0.85)
-    (dl-text "SCHEDULE_TEXT" 735.5 (+ ym 0.8) 2.05 sp        0.0 1 2 0.85)
+    (dl-text "SCHEDULE_TEXT" 735.5 (+ ym 0.8) 1.85 sp        0.0 1 2 0.80)
     (dl-poly "SCHEDULE_SHAPES" (list (list 766.8 (- ym 4.8)) (list 766.8 (- ym 3.6)) (list 772.2 (- ym 1.2)) (list 772.2 (+ ym 4.2)) (list 764.4 (+ ym 4.2)) (list 764.4 (- ym 1.2)) (list 769.8 (- ym 3.6)) (list 769.8 (- ym 4.8))) nil)
     (dl-text "SCHEDULE_TEXT" 774.2 (- ym 3.8) 1.95 "150" 0.0 0 2 0.84)
   )
@@ -1890,9 +1919,9 @@ def generate_psci_parametric_lsp(payload: dict[str, Any] | None = None) -> str:
   (dl-line "SCHEDULE_SHAPES" 758.1 403.31 781.2 403.31)
 
   ;; j1, j2, j3
-  (foreach row '((393.6 "j1" "{b['j']['mid']} C/C PLACED" "a1")
-                 (382.6 "j2" "{b['j']['trans']} C/C PLACED" "a2")
-                 (371.3 "j3" "{b['j']['end']} C/C PLACED" "a3"))
+  (foreach row '((393.6 "j1" "{b['j']['mid']} C/C ({n_j1}N)" "a1")
+                 (382.6 "j2" "{b['j']['trans']} C/C ({n_j2}N)" "a2")
+                 (371.3 "j3" "{b['j']['end']} C/C ({n_j3}N)" "a3"))
     (setq ym (car row) mk (cadr row) sp (caddr row) amk (cadddr row))
     (dl-bm 695.68 (+ ym 1.2) 2.95 mk)
     (dl-text "SCHEDULE_TEXT" 711.5 ym 2.05 "{b['j']['dia']}"        0.0 1 2 0.85)
@@ -2056,7 +2085,7 @@ def generate_psci_parametric_lsp(payload: dict[str, Any] | None = None) -> str:
   (setvar "MEASUREMENT" 1)
   (setvar "INSUNITS"    4)
   (setvar "LTSCALE"     1.0)
-  (setvar "LWDISPLAY"   1)
+  (setvar "LWDISPLAY"   0)
 
   (dl-setup-layers-and-styles)
   (dl-draw-elevation)
@@ -2090,10 +2119,15 @@ def generate_psci_parametric_lsp(payload: dict[str, Any] | None = None) -> str:
 '''
 
 
-def _run_lsp_program(lsp_text: str) -> LispRuntime:
+def _run_lsp_program(lsp_text: str, cmd_name: str | None = None) -> LispRuntime:
     rt = LispRuntime()
     for ex in parse_sexprs(tokenize_lisp(lsp_text)):
         rt.eval(ex)
+    if cmd_name:
+        fn_sym = cmd_name.upper() if cmd_name.upper().startswith("C:") else f"C:{cmd_name.upper()}"
+        if fn_sym in rt.globals:
+            rt.eval([Sym(fn_sym)])
+            return rt
     if "C:LGIRDER" in rt.globals:
         rt.eval([Sym("C:LGIRDER")])
     elif "C:DLSD" in rt.globals:
@@ -2102,7 +2136,7 @@ def _run_lsp_program(lsp_text: str) -> LispRuntime:
         rt.eval([Sym("C:DL_SD")])
     else:
         for k in list(rt.globals.keys()):
-            if k.startswith("C:"):
+            if k.startswith("C:") and k not in ("C:PDFNOW", "C:PDFCOLOR"):
                 rt.eval([Sym(k)])
                 break
     return rt
@@ -2343,12 +2377,16 @@ def parse_imported_lsp_to_template(
     }
 
 
-def compile_lsp_to_dxf_doc(lsp_text: str) -> tuple[ezdxf.document.Drawing, LispRuntime, dict[str, Any]]:
-    """Execute `.lsp` in `LispRuntime` and build an `ezdxf` R2018 Drawing with 21 colored layers & associative DIMENSIONs."""
-    rt = _run_lsp_program(lsp_text)
+def compile_lsp_to_dxf_doc(
+    lsp_text: str,
+    cmd_name: str | None = None,
+) -> tuple[ezdxf.document.Drawing, LispRuntime, dict[str, Any]]:
+    """Execute `.lsp` in `LispRuntime` and build an `ezdxf` R2018 Drawing with colored layers & associative DIMENSIONs."""
+    rt = _run_lsp_program(lsp_text, cmd_name=cmd_name)
     doc = ezdxf.new("R2018", setup=True)
     doc.header["$INSUNITS"] = 4
     doc.header["$MEASUREMENT"] = 1
+    doc.header["$LWDISPLAY"] = 0
     msp = doc.modelspace()
 
     if "DASHED2" not in doc.linetypes:
@@ -2365,8 +2403,8 @@ def compile_lsp_to_dxf_doc(lsp_text: str) -> tuple[ezdxf.document.Drawing, LispR
         if sname not in doc.dimstyles:
             ds = doc.dimstyles.new(sname)
             ds.dxf.dimlfac = float(scfg.get("DIMLFAC", 1.0))
-            ds.dxf.dimtxt = 2.15
-            ds.dxf.dimasz = 2.0
+            ds.dxf.dimtxt = float(scfg.get("DIMTXT", 2.15))
+            ds.dxf.dimasz = float(scfg.get("DIMASZ", 2.0))
             ds.dxf.dimexe = 1.1
             ds.dxf.dimexo = 0.6
             ds.dxf.dimgap = 0.55
@@ -2408,13 +2446,14 @@ def compile_lsp_to_dxf_doc(lsp_text: str) -> tuple[ezdxf.document.Drawing, LispR
             a1, a2 = math.degrees(float(gmap[50][0])), math.degrees(float(gmap[51][0]))
             msp.add_arc((c[0], c[1]), r, a1, a2, dxfattribs={"layer": lay})
         elif etype == "SOLID":
-            p1, p2, p3, p4 = gmap[10][0], gmap[11][0], gmap[12][0], gmap[13][0]
+            p1, p2, p3 = gmap[10][0], gmap[11][0], gmap[12][0]
+            p4 = gmap[13][0] if 13 in gmap and gmap[13] else p3
             msp.add_solid([(p1[0], p1[1]), (p2[0], p2[1]), (p3[0], p3[1]), (p4[0], p4[1])], dxfattribs={"layer": lay})
         elif etype == "TEXT":
             p = gmap.get(11, gmap[10])[0]
             h = float(gmap[40][0])
             rot = math.degrees(float(gmap.get(50, [0.0])[0]))
-            raw_txt = str(gmap[1][0]).replace("%%c", " DIA ").replace("%%C", " DIA ")
+            raw_txt = str(gmap[1][0]).replace("%%c", " DIA ").replace("%%C", " DIA ").replace("%%d", " deg ").replace("%%p", "+/-")
             ha_code, va_code = int(gmap.get(72, [0])[0]), int(gmap.get(73, [0])[0])
             t_ent = msp.add_text(raw_txt, dxfattribs={"layer": lay, "height": h, "rotation": rot})
             align_enum = TextEntityAlignment.LEFT
@@ -2432,15 +2471,22 @@ def compile_lsp_to_dxf_doc(lsp_text: str) -> tuple[ezdxf.document.Drawing, LispR
 
     for d in rt.dimensions:
         p1, p2, pd, txt = d["p1"], d["p2"], d["pdim"], d["text"]
-        ang = 0.0 if d["orient"] == "_H" else 90.0
+        if d["orient"] == "_ALIGNED":
+            ang = math.degrees(math.atan2(p2[1] - p1[1], p2[0] - p1[0]))
+        else:
+            ang = 0.0 if d["orient"] == "_H" else 90.0
+        scfg_d = rt.tables["DIMSTYLE"].get(d["dimstyle"], {})
+        d_txt_h = float(scfg_d.get("DIMTXT", 2.15))
+        d_asz = float(scfg_d.get("DIMASZ", 2.0))
+        use_ovr = any(ch.isalpha() or ch in "()@x×=/+-±" for ch in txt)
         dim_obj = msp.add_linear_dim(
             base=(pd[0], pd[1]),
             p1=(p1[0], p1[1]),
             p2=(p2[0], p2[1]),
             angle=ang,
             dimstyle=d["dimstyle"],
-            override={"dimtxt": 2.15, "dimasz": 2.0},
-            text=txt if "(" in txt else "<>",
+            override={"dimtxt": d_txt_h, "dimasz": d_asz},
+            text=txt if use_ovr else "<>",
             dxfattribs={"layer": "DIMENSIONS"},
         )
         dim_obj.render()
@@ -2460,7 +2506,9 @@ def compile_lsp_to_dxf_doc(lsp_text: str) -> tuple[ezdxf.document.Drawing, LispR
 
 def render_lsp_runtime_to_svg(rt: LispRuntime, theme: str = "dark") -> str:
     """Render executed `LispRuntime` entities + native dimensions into a crisp A1 `<svg>` (< 8 ms!)."""
-    is_dark = str(theme or "dark").lower() != "light"
+    th_low = str(theme or "dark").lower()
+    is_mono = th_low in ("mono", "monochrome", "bw", "white_bw", "white", "white_plot")
+    is_dark = not (is_mono or th_low == "light")
     bg = "#11161d" if is_dark else "#ffffff"
     pal = ACI_DARK_HEX if is_dark else ACI_LIGHT_HEX
     H_SVG = 594.0
@@ -2472,8 +2520,8 @@ def render_lsp_runtime_to_svg(rt: LispRuntime, theme: str = "dark") -> str:
 
     for etype, lay, gmap in rt.entities:
         meta = rt.tables["LAYER"].get(lay, {"color": 7, "ltype": "CONTINUOUS", "lw": 20})
-        col = pal.get(int(meta["color"]), "#ffffff" if is_dark else "#0f172a")
-        sw = max(0.28, int(meta["lw"]) / 95.0)
+        col = "#000000" if is_mono else pal.get(int(meta["color"]), "#ffffff" if is_dark else "#0f172a")
+        sw = max(0.26, int(meta["lw"]) / 95.0)
         lt_raw = str(gmap.get(6, [meta["ltype"]])[0]).upper()
         dash = ' stroke-dasharray="2.4,1.2"' if lt_raw == "DASHED" else (' stroke-dasharray="4.8,1.1,1.4,1.1"' if lt_raw == "CENTER" else "")
 
@@ -2507,22 +2555,28 @@ def render_lsp_runtime_to_svg(rt: LispRuntime, theme: str = "dark") -> str:
             parts.append(f'<path d="M {sx:.2f},{sy:.2f} A {r:.2f},{r:.2f} 0 {lg},0 {ex:.2f},{ey:.2f}" fill="none" stroke="{col}" stroke-width="{sw:.2f}"/>')
         elif etype == "SOLID":
             p1, p2, p3 = gmap[10][0], gmap[11][0], gmap[12][0]
-            parts.append(f'<polygon points="{p1[0]:.2f},{H_SVG - p1[1]:.2f} {p2[0]:.2f},{H_SVG - p2[1]:.2f} {p3[0]:.2f},{H_SVG - p3[1]:.2f}" fill="{col}"/>')
+            p4 = gmap[13][0] if 13 in gmap and gmap[13] else p3
+            pts_sol = f"{p1[0]:.2f},{H_SVG - p1[1]:.2f} {p2[0]:.2f},{H_SVG - p2[1]:.2f} {p3[0]:.2f},{H_SVG - p3[1]:.2f}"
+            if math.hypot(p4[0] - p3[0], p4[1] - p3[1]) > 0.02:
+                pts_sol += f" {p4[0]:.2f},{H_SVG - p4[1]:.2f}"
+            parts.append(f'<polygon points="{pts_sol}" fill="{col}"/>')
         elif etype == "TEXT":
             p = gmap.get(11, gmap[10])[0]
             h = float(gmap[40][0])
             rot = math.degrees(float(gmap.get(50, [0.0])[0]))
-            disp = html.escape(str(gmap[1][0]).replace("%%c", "Ø").replace("%%C", "Ø"))
+            disp = html.escape(str(gmap[1][0]).replace("%%c", "Ø").replace("%%C", "Ø").replace("%%d", "°").replace("%%p", "±"))
             ha_code, va_code = int(gmap.get(72, [0])[0]), int(gmap.get(73, [0])[0])
             anchor = "middle" if ha_code == 1 else ("end" if ha_code == 2 else "start")
             dom_b = "central" if va_code == 2 else ("hanging" if va_code == 3 else "alphabetic")
             tx, ty = p[0], H_SVG - p[1]
             tr = f' transform="rotate({-rot:.1f} {tx:.2f} {ty:.2f})"' if abs(rot) > 0.1 else ""
-            parts.append(f'<text x="{tx:.2f}" y="{ty:.2f}" fill="{col}" font-family="Arial,sans-serif" font-size="{h * 1.02:.2f}" text-anchor="{anchor}" dominant-baseline="{dom_b}"{tr}>{disp}</text>')
+            parts.append(f'<text x="{tx:.2f}" y="{ty:.2f}" fill="{col}" font-family="Arial,sans-serif" font-size="{h / 0.72:.2f}" text-anchor="{anchor}" dominant-baseline="{dom_b}"{tr}>{disp}</text>')
 
-    dim_col = pal[4]
+    dim_col = "#000000" if is_mono else pal[4]
     for d in rt.dimensions:
         p1, p2, pd, txt = d["p1"], d["p2"], d["pdim"], html.escape(d["text"])
+        scfg_d = rt.tables["DIMSTYLE"].get(d["dimstyle"], {})
+        d_fsize = max(2.05, min(3.4, float(scfg_d.get("DIMTXT", 2.15)))) / 0.72
         if d["orient"] == "_H":
             x1, x2, yd = p1[0], p2[0], pd[1]
             s1 = 1.0 if yd >= p1[1] else -1.0
@@ -2530,21 +2584,187 @@ def render_lsp_runtime_to_svg(rt: LispRuntime, theme: str = "dark") -> str:
             parts.append(f'<line x1="{x1:.2f}" y1="{H_SVG - (p1[1] + 0.6 * s1):.2f}" x2="{x1:.2f}" y2="{H_SVG - (yd + 1.1 * s1):.2f}" stroke="{dim_col}" stroke-width="0.24"/>')
             parts.append(f'<line x1="{x2:.2f}" y1="{H_SVG - (p2[1] + 0.6 * s2):.2f}" x2="{x2:.2f}" y2="{H_SVG - (yd + 1.1 * s2):.2f}" stroke="{dim_col}" stroke-width="0.24"/>')
             parts.append(f'<line x1="{x1:.2f}" y1="{H_SVG - yd:.2f}" x2="{x2:.2f}" y2="{H_SVG - yd:.2f}" stroke="{dim_col}" stroke-width="0.26"/>')
-            tx = (x2 + 11.0) if "(" in txt else 0.5 * (x1 + x2)
-            parts.append(f'<text x="{tx:.2f}" y="{H_SVG - (yd + 0.65):.2f}" fill="{dim_col}" font-family="Arial,sans-serif" font-size="2.20" text-anchor="middle">{txt}</text>')
-        else:
+            tx = 0.5 * (x1 + x2)
+            parts.append(f'<text x="{tx:.2f}" y="{H_SVG - (yd + 0.65):.2f}" fill="{dim_col}" font-family="Arial,sans-serif" font-size="{d_fsize:.2f}" text-anchor="middle">{txt}</text>')
+        elif d["orient"] == "_V":
             y1, y2, xd = p1[1], p2[1], pd[0]
             s1 = 1.0 if xd >= p1[0] else -1.0
             s2 = 1.0 if xd >= p2[0] else -1.0
             parts.append(f'<line x1="{p1[0] + 0.6 * s1:.2f}" y1="{H_SVG - y1:.2f}" x2="{xd + 1.1 * s1:.2f}" y2="{H_SVG - y1:.2f}" stroke="{dim_col}" stroke-width="0.24"/>')
             parts.append(f'<line x1="{p2[0] + 0.6 * s2:.2f}" y1="{H_SVG - y2:.2f}" x2="{xd + 1.1 * s2:.2f}" y2="{H_SVG - y2:.2f}" stroke="{dim_col}" stroke-width="0.24"/>')
             parts.append(f'<line x1="{xd:.2f}" y1="{H_SVG - y1:.2f}" x2="{xd:.2f}" y2="{H_SVG - y2:.2f}" stroke="{dim_col}" stroke-width="0.26"/>')
-            ty_cad = (y2 + 11.0) if "(" in txt else 0.5 * (y1 + y2)
+            ty_cad = 0.5 * (y1 + y2)
             tx_v, ty_v = xd - 0.75, H_SVG - ty_cad
-            parts.append(f'<text x="{tx_v:.2f}" y="{ty_v:.2f}" fill="{dim_col}" font-family="Arial,sans-serif" font-size="2.20" text-anchor="middle" transform="rotate(-90 {tx_v:.2f} {ty_v:.2f})">{txt}</text>')
+            parts.append(f'<text x="{tx_v:.2f}" y="{ty_v:.2f}" fill="{dim_col}" font-family="Arial,sans-serif" font-size="{d_fsize:.2f}" text-anchor="middle" transform="rotate(-90 {tx_v:.2f} {ty_v:.2f})">{txt}</text>')
+        else:
+            ang_d = math.degrees(math.atan2(p2[1] - p1[1], p2[0] - p1[0]))
+            parts.append(f'<line x1="{p1[0]:.2f}" y1="{H_SVG - p1[1]:.2f}" x2="{p2[0]:.2f}" y2="{H_SVG - p2[1]:.2f}" stroke="{dim_col}" stroke-width="0.26"/>')
+            tx_a, ty_a = pd[0], H_SVG - pd[1]
+            parts.append(f'<text x="{tx_a:.2f}" y="{ty_a:.2f}" fill="{dim_col}" font-family="Arial,sans-serif" font-size="{d_fsize:.2f}" text-anchor="middle" transform="rotate({-ang_d:.1f} {tx_a:.2f} {ty_a:.2f})">{txt}</text>')
 
     parts.append("</svg>")
     return "".join(parts)
+
+
+def render_lsp_runtime_to_pdf_bytes(rt: LispRuntime, theme: str = "dark") -> bytes:
+    """Render executed `LispRuntime` to an exact A1 (`841 x 594 mm`) vector PDF with crisp CAD arrowheads."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Arc as MplArc, Circle as MplCircle, Polygon as MplPoly
+
+    th_low = str(theme or "dark").lower()
+    is_mono = th_low in ("mono", "monochrome", "bw", "white_bw", "white", "white_plot")
+    is_dark = not (is_mono or th_low == "light")
+    bg = "#11161d" if is_dark else "#ffffff"
+    pal = ACI_DARK_HEX if is_dark else ACI_LIGHT_HEX
+
+    fig, ax = plt.subplots(figsize=(841.0 / 25.4, 594.0 / 25.4), dpi=200)
+    fig.patch.set_facecolor(bg)
+    ax.set_facecolor(bg)
+    ax.set_position([0, 0, 1, 1])
+    ax.set_xlim(0, 841.0)
+    ax.set_ylim(0, 594.0)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+    pt_per_001mm = 72.0 / 2540.0
+
+    def _pdf_arrow(tx_p: float, ty_p: float, dx_p: float, dy_p: float, c_p: str, al: float = 1.80, aw: float = 0.56) -> None:
+        bx_p, by_p = tx_p - dx_p * al, ty_p - dy_p * al
+        px_p, py_p = -dy_p * (0.5 * aw), dx_p * (0.5 * aw)
+        ax.add_patch(MplPoly([(tx_p, ty_p), (bx_p + px_p, by_p + py_p), (bx_p - px_p, by_p - py_p)], closed=True, facecolor=c_p, edgecolor=c_p, linewidth=0.15, zorder=7))
+
+    for etype, lay, gmap in rt.entities:
+        meta = rt.tables["LAYER"].get(lay, {"color": 7, "ltype": "CONTINUOUS", "lw": 20})
+        col = "#000000" if is_mono else pal.get(int(meta["color"]), "#ffffff" if is_dark else "#0f172a")
+        lw = max(0.25 if not is_dark else 0.44, int(meta["lw"]) * pt_per_001mm)
+        lt_raw = str(gmap.get(6, [meta["ltype"]])[0]).upper()
+        ls = (0, (4.5, 2.4)) if lt_raw == "DASHED" else ((0, (9.0, 2.2, 1.4, 2.2)) if lt_raw == "CENTER" else "-")
+        if etype == "LINE":
+            p1, p2 = gmap[10][0], gmap[11][0]
+            ax.plot([p1[0], p2[0]], [p1[1], p2[1]], color=col, linewidth=lw, linestyle=ls, solid_capstyle="round")
+        elif etype == "LWPOLYLINE":
+            closed = bool(int(gmap.get(70, [0])[0]) & 1)
+            cwid = float(gmap.get(43, [0.0])[0])
+            pts = gmap[10]
+            bulges = gmap.get(42, [])
+            if closed and len(pts) == 2 and len(bulges) == 2 and cwid > 0:
+                cx, cy = 0.5 * (pts[0][0] + pts[1][0]), 0.5 * (pts[0][1] + pts[1][1])
+                ax.add_patch(MplCircle((cx, cy), radius=cwid, facecolor=col, edgecolor="none", zorder=6))
+            else:
+                xy = [(p[0], p[1]) for p in pts]
+                xs = [p[0] for p in xy] + ([xy[0][0]] if closed else [])
+                ys = [p[1] for p in xy] + ([xy[0][1]] if closed else [])
+                lw_use = max(lw, cwid * 2.83465) if cwid > 0 else lw
+                ax.plot(xs, ys, color=col, linewidth=lw_use, linestyle=ls, solid_joinstyle="miter", solid_capstyle="round")
+        elif etype == "CIRCLE":
+            c, r = gmap[10][0], float(gmap[40][0])
+            ax.add_patch(MplCircle((c[0], c[1]), radius=r, fill=False, edgecolor=col, linewidth=lw))
+        elif etype == "ARC":
+            c, r = gmap[10][0], float(gmap[40][0])
+            a1, a2 = math.degrees(float(gmap[50][0])), math.degrees(float(gmap[51][0]))
+            if a2 < a1:
+                a2 += 360.0
+            ax.add_patch(MplArc((c[0], c[1]), 2 * r, 2 * r, angle=0.0, theta1=a1, theta2=a2, edgecolor=col, linewidth=lw))
+        elif etype == "SOLID":
+            p1, p2, p3 = gmap[10][0], gmap[11][0], gmap[12][0]
+            p4 = gmap[13][0] if 13 in gmap and gmap[13] else p3
+            ax.add_patch(MplPoly([(p1[0], p1[1]), (p2[0], p2[1]), (p3[0], p3[1]), (p4[0], p4[1])], closed=True, facecolor=col, edgecolor=col, linewidth=0.15))
+        elif etype == "TEXT":
+            p = gmap.get(11, gmap[10])[0]
+            h = float(gmap[40][0])
+            rot = math.degrees(float(gmap.get(50, [0.0])[0]))
+            disp = str(gmap[1][0]).replace("%%c", "Ø").replace("%%C", "Ø").replace("%%d", "°").replace("%%p", "±")
+            ha_code, va_code = int(gmap.get(72, [0])[0]), int(gmap.get(73, [0])[0])
+            mpl_ha = "center" if ha_code == 1 else ("right" if ha_code == 2 else "left")
+            mpl_va = "center" if va_code == 2 else ("top" if va_code == 3 else "baseline")
+            ax.text(p[0], p[1], disp, fontsize=h * (72.0 / 25.4) / 0.72, color=col, rotation=rot, ha=mpl_ha, va=mpl_va, family="sans-serif", rotation_mode="anchor")
+
+    dim_col = "#000000" if is_mono else pal[4]
+    dim_lw = 0.36 if not is_dark else 0.50
+    for d in rt.dimensions:
+        p1, p2, pd, txt = d["p1"], d["p2"], d["pdim"], d["text"]
+        scfg_d = rt.tables["DIMSTYLE"].get(d["dimstyle"], {})
+        d_txt_h = float(scfg_d.get("DIMTXT", 2.15))
+        alen = max(1.65, float(scfg_d.get("DIMASZ", 1.85)) * 0.90)
+        if d["orient"] == "_H":
+            x1, x2, yd = p1[0], p2[0], pd[1]
+            if x1 > x2:
+                x1, x2, p1, p2 = x2, x1, p2, p1
+            span = x2 - x1
+            s1 = 1.0 if yd >= p1[1] else -1.0
+            s2 = 1.0 if yd >= p2[1] else -1.0
+            ax.plot([x1, x1], [p1[1] + 0.55 * s1, yd + 1.05 * s1], color=dim_col, linewidth=dim_lw)
+            ax.plot([x2, x2], [p2[1] + 0.55 * s2, yd + 1.05 * s2], color=dim_col, linewidth=dim_lw)
+            if span >= 4.0 * alen:
+                ax.plot([x1, x2], [yd, yd], color=dim_col, linewidth=dim_lw)
+                _pdf_arrow(x1, yd, -1.0, 0.0, dim_col, al=alen)
+                _pdf_arrow(x2, yd, 1.0, 0.0, dim_col, al=alen)
+            else:
+                ax.plot([x1 - 2.5 * alen, x2 + 2.5 * alen], [yd, yd], color=dim_col, linewidth=dim_lw)
+                if span > 0.05:
+                    _pdf_arrow(x1, yd, 1.0, 0.0, dim_col, al=min(alen, 1.35), aw=0.46)
+                    _pdf_arrow(x2, yd, -1.0, 0.0, dim_col, al=min(alen, 1.35), aw=0.46)
+            ax.text(0.5 * (x1 + x2), yd + 0.55, txt, fontsize=d_txt_h * (72.0 / 25.4) / 0.72, color=dim_col, ha="center", va="baseline")
+        elif d["orient"] == "_V":
+            y1, y2, xd = p1[1], p2[1], pd[0]
+            if y1 > y2:
+                y1, y2, p1, p2 = y2, y1, p2, p1
+            span = y2 - y1
+            s1 = 1.0 if xd >= p1[0] else -1.0
+            s2 = 1.0 if xd >= p2[0] else -1.0
+            ax.plot([p1[0] + 0.55 * s1, xd + 1.05 * s1], [y1, y1], color=dim_col, linewidth=dim_lw)
+            ax.plot([p2[0] + 0.55 * s2, xd + 1.05 * s2], [y2, y2], color=dim_col, linewidth=dim_lw)
+            if span >= 4.0 * alen:
+                ax.plot([xd, xd], [y1, y2], color=dim_col, linewidth=dim_lw)
+                _pdf_arrow(xd, y1, 0.0, -1.0, dim_col, al=alen)
+                _pdf_arrow(xd, y2, 0.0, 1.0, dim_col, al=alen)
+            else:
+                ax.plot([xd, xd], [y1 - 2.5 * alen, y2 + 2.5 * alen], color=dim_col, linewidth=dim_lw)
+                if span > 0.05:
+                    _pdf_arrow(xd, y1, 0.0, 1.0, dim_col, al=min(alen, 1.35), aw=0.46)
+                    _pdf_arrow(xd, y2, 0.0, -1.0, dim_col, al=min(alen, 1.35), aw=0.46)
+            ax.text(xd - 0.55, 0.5 * (y1 + y2), txt, fontsize=d_txt_h * (72.0 / 25.4) / 0.72, color=dim_col, rotation=90.0, ha="center", va="baseline", rotation_mode="anchor")
+        else:
+            ang_a = math.degrees(math.atan2(p2[1] - p1[1], p2[0] - p1[0]))
+            ax.plot([p1[0], pd[0]], [p1[1], pd[1]], color=dim_col, linewidth=dim_lw)
+            ax.plot([p2[0], pd[0]], [p2[1], pd[1]], color=dim_col, linewidth=dim_lw)
+            ax.plot([p1[0], p2[0]], [p1[1], p2[1]], color=dim_col, linewidth=dim_lw)
+            ax.text(pd[0], pd[1], txt, fontsize=d_txt_h * (72.0 / 25.4) / 0.72, color=dim_col, rotation=ang_a, ha="center", va="baseline")
+
+    bio = io.BytesIO()
+    fig.savefig(bio, format="pdf", facecolor=bg)
+    plt.close(fig)
+    return bio.getvalue()
+
+
+def render_raw_lsp_bundle(
+    lsp_text: str,
+    cmd_name: str | None = None,
+    theme: str = "dark",
+    include_pdf: bool = False,
+    sheet_id: str = "LSP",
+) -> dict[str, Any]:
+    """Compile any standalone or parametric `.lsp` into R2018 `.dxf` + `<svg>` + optional `.pdf` bytes."""
+    doc, rt, audit_info = compile_lsp_to_dxf_doc(lsp_text, cmd_name=cmd_name)
+    audit_info["component"] = sheet_id
+    audit_info["layer_count"] = int(audit_info.get("custom_layers_count", 21))
+    audit_info["native_dimensions"] = int(audit_info.get("dimensions_count", 0))
+    sio = io.StringIO()
+    doc.write(sio)
+    dxf_bytes = sio.getvalue().encode("utf-8")
+    svg_text = render_lsp_runtime_to_svg(rt, theme=theme)
+    pdf_bytes = render_lsp_runtime_to_pdf_bytes(rt, theme=theme) if include_pdf else b""
+    return {
+        "ok": True,
+        "component": sheet_id,
+        "lsp_text": lsp_text,
+        "dxf_bytes": dxf_bytes,
+        "svg_text": svg_text,
+        "pdf_bytes": pdf_bytes,
+        "audit": audit_info,
+    }
 
 
 def render_component_lsp_bundle(payload: dict[str, Any] | None = None, theme: str = "dark", include_pdf: bool = False) -> dict[str, Any]:
@@ -2554,10 +2774,8 @@ def render_component_lsp_bundle(payload: dict[str, Any] | None = None, theme: st
     if cid not in COMPONENT_DEFAULT_PARAMS:
         cid = "psci_girder"
     lsp_text = generate_component_parametric_lsp(p_obj)
-    doc, rt, audit_info = compile_lsp_to_dxf_doc(lsp_text)
-    audit_info["component"] = cid
-    audit_info["layer_count"] = int(audit_info.get("custom_layers_count", 21))
-    audit_info["native_dimensions"] = int(audit_info.get("dimensions_count", 16))
+    res = render_raw_lsp_bundle(lsp_text, cmd_name=None, theme=theme, include_pdf=include_pdf, sheet_id=cid)
+    audit_info = res["audit"]
     try:
         def_t = get_default_builtin_for_component(cid)
         p_in = dict(COMPONENT_DEFAULT_PARAMS[cid])
@@ -2574,108 +2792,7 @@ def render_component_lsp_bundle(payload: dict[str, Any] | None = None, theme: st
         audit_info["total_steel_kg"] = round(float(ev_wt.get("total_steel_kg", 0.0)), 1)
     except Exception:
         pass
-    sio = io.StringIO()
-    doc.write(sio)
-    dxf_bytes = sio.getvalue().encode("utf-8")
-    svg_text = render_lsp_runtime_to_svg(rt, theme=theme)
-
-    pdf_bytes = b""
-    if include_pdf:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-        from matplotlib.patches import Arc as MplArc, Circle as MplCircle, Polygon as MplPoly
-
-        is_dark = str(theme or "dark").lower() != "light"
-        bg = "#11161d" if is_dark else "#ffffff"
-        pal = ACI_DARK_HEX if is_dark else ACI_LIGHT_HEX
-        fig, ax = plt.subplots(figsize=(841.0 / 25.4, 594.0 / 25.4), dpi=180)
-        fig.patch.set_facecolor(bg)
-        ax.set_facecolor(bg)
-        ax.set_position([0, 0, 1, 1])
-        ax.set_xlim(0, 841.0)
-        ax.set_ylim(0, 594.0)
-        ax.set_aspect("equal")
-        ax.axis("off")
-
-        for etype, lay, gmap in rt.entities:
-            meta = rt.tables["LAYER"].get(lay, {"color": 7, "ltype": "CONTINUOUS", "lw": 20})
-            col = pal.get(int(meta["color"]), "#ffffff" if is_dark else "#0f172a")
-            lw = max(0.50, int(meta["lw"]) / 28.0)
-            lt_raw = str(gmap.get(6, [meta["ltype"]])[0]).upper()
-            ls = "--" if lt_raw == "DASHED" else ("-." if lt_raw == "CENTER" else "-")
-            if etype == "LINE":
-                p1, p2 = gmap[10][0], gmap[11][0]
-                ax.plot([p1[0], p2[0]], [p1[1], p2[1]], color=col, linewidth=lw, linestyle=ls)
-            elif etype == "LWPOLYLINE":
-                closed = bool(int(gmap.get(70, [0])[0]) & 1)
-                cwid = float(gmap.get(43, [0.0])[0])
-                pts = gmap[10]
-                bulges = gmap.get(42, [])
-                if closed and len(pts) == 2 and len(bulges) == 2 and cwid > 0:
-                    cx, cy = 0.5 * (pts[0][0] + pts[1][0]), 0.5 * (pts[0][1] + pts[1][1])
-                    ax.add_patch(MplCircle((cx, cy), radius=cwid, facecolor=col, edgecolor="none", zorder=6))
-                else:
-                    xy = [(p[0], p[1]) for p in pts]
-                    xs = [p[0] for p in xy] + ([xy[0][0]] if closed else [])
-                    ys = [p[1] for p in xy] + ([xy[0][1]] if closed else [])
-                    ax.plot(xs, ys, color=col, linewidth=lw, linestyle=ls)
-            elif etype == "CIRCLE":
-                c, r = gmap[10][0], float(gmap[40][0])
-                ax.add_patch(MplCircle((c[0], c[1]), radius=r, fill=False, edgecolor=col, linewidth=lw))
-            elif etype == "ARC":
-                c, r = gmap[10][0], float(gmap[40][0])
-                a1, a2 = math.degrees(float(gmap[50][0])), math.degrees(float(gmap[51][0]))
-                ax.add_patch(MplArc((c[0], c[1]), 2 * r, 2 * r, angle=0.0, theta1=a1, theta2=a2, edgecolor=col, linewidth=lw))
-            elif etype == "SOLID":
-                p1, p2, p3 = gmap[10][0], gmap[11][0], gmap[12][0]
-                ax.add_patch(MplPoly([(p1[0], p1[1]), (p2[0], p2[1]), (p3[0], p3[1])], closed=True, facecolor=col, edgecolor=col, linewidth=0.2))
-            elif etype == "TEXT":
-                p = gmap.get(11, gmap[10])[0]
-                h = float(gmap[40][0])
-                rot = math.degrees(float(gmap.get(50, [0.0])[0]))
-                disp = str(gmap[1][0]).replace("%%c", "Ø").replace("%%C", "Ø")
-                ha_code, va_code = int(gmap.get(72, [0])[0]), int(gmap.get(73, [0])[0])
-                mpl_ha = "center" if ha_code == 1 else ("right" if ha_code == 2 else "left")
-                mpl_va = "center" if va_code == 2 else ("top" if va_code == 3 else "baseline")
-                ax.text(p[0], p[1], disp, fontsize=h * (72.0 / 25.4) * 0.92, color=col, rotation=rot, ha=mpl_ha, va=mpl_va, family="sans-serif", rotation_mode="anchor")
-
-        dim_col = pal[4]
-        for d in rt.dimensions:
-            p1, p2, pd, txt = d["p1"], d["p2"], d["pdim"], d["text"]
-            if d["orient"] == "_H":
-                x1, x2, yd = p1[0], p2[0], pd[1]
-                s1 = 1.0 if yd >= p1[1] else -1.0
-                s2 = 1.0 if yd >= p2[1] else -1.0
-                ax.plot([x1, x1], [p1[1] + 0.6 * s1, yd + 1.1 * s1], color=dim_col, linewidth=0.55)
-                ax.plot([x2, x2], [p2[1] + 0.6 * s2, yd + 1.1 * s2], color=dim_col, linewidth=0.55)
-                ax.plot([x1, x2], [yd, yd], color=dim_col, linewidth=0.55)
-                tx = (x2 + 12.0) if "(" in txt else 0.5 * (x1 + x2)
-                ax.text(tx, yd + 0.6, txt, fontsize=2.15 * (72.0 / 25.4) * 0.92, color=dim_col, ha="center", va="baseline")
-            else:
-                y1, y2, xd = p1[1], p2[1], pd[0]
-                s1 = 1.0 if xd >= p1[0] else -1.0
-                s2 = 1.0 if xd >= p2[0] else -1.0
-                ax.plot([p1[0] + 0.6 * s1, xd + 1.1 * s1], [y1, y1], color=dim_col, linewidth=0.55)
-                ax.plot([p2[0] + 0.6 * s2, xd + 1.1 * s2], [y2, y2], color=dim_col, linewidth=0.55)
-                ax.plot([xd, xd], [y1, y2], color=dim_col, linewidth=0.55)
-                ty = (y2 + 12.0) if "(" in txt else 0.5 * (y1 + y2)
-                ax.text(xd - 0.65, ty, txt, fontsize=2.15 * (72.0 / 25.4) * 0.92, color=dim_col, rotation=90.0, ha="center", va="baseline", rotation_mode="anchor")
-
-        bio = io.BytesIO()
-        fig.savefig(bio, format="pdf", facecolor=bg)
-        plt.close(fig)
-        pdf_bytes = bio.getvalue()
-
-    return {
-        "ok": True,
-        "component": cid,
-        "lsp_text": lsp_text,
-        "dxf_bytes": dxf_bytes,
-        "svg_text": svg_text,
-        "pdf_bytes": pdf_bytes,
-        "audit": audit_info,
-    }
+    return res
 
 
 render_psci_lsp_bundle = render_component_lsp_bundle
@@ -2826,13 +2943,37 @@ def build_all_bridge_lsp_payloads_from_gfc_ctx(ctx: Any) -> list[dict[str, Any]]
 
     out_list: list[dict[str, Any]] = []
     for idx_s, (cid, label_ui, file_stem) in enumerate(active_specs, start=1):
-        if cid == "psci_girder":
-            pl = build_psci_lsp_payload_from_gfc_ctx(ctx)
-            pl["label"] = label_ui
-            pl["file_stem"] = file_stem
-            out_list.append(pl)
-            continue
+        out_list.append(build_component_lsp_payload_from_gfc_ctx(ctx, cid, label_ui, file_stem, idx_s))
+    return out_list
 
+
+def build_component_lsp_payload_from_gfc_ctx(ctx: Any, cid: str, label_ui: str, file_stem: str, idx_s: int = 1) -> dict[str, Any]:
+    """Build ONE ready-to-compile component AutoLISP payload (used by the full pack and the K-139 3-Tier modular pack)."""
+    from app.rebar_section_slicer_dxf import _map_bridge_params_to_studio
+    from app.rebar_spec_v2 import STUDIO_TO_BRIDGE_KEY
+    from app.segment_ast_checker import _resolve_active_spray_groups_for_component
+
+    bt = str(getattr(ctx, "bridge_type", "tbeam") or "tbeam").strip().lower()
+    sp_c2c = int(round(ctx.spans_mm[0])) if getattr(ctx, "spans_mm", None) else 25000
+    n_sp = max(1, len(getattr(ctx, "spans_mm", [sp_c2c]) or [sp_c2c]))
+    deck_w = int(round(float(getattr(ctx, "deck_w_mm", 8500))))
+    slab_t = int(round(float(getattr(ctx, "slab_thk_mm", 225))))
+    sup_d = int(round(float(getattr(ctx, "super_depth_mm", 1800))))
+    fy_v = int(round(float(getattr(ctx, "fy_mpa", 500) or 500)))
+    fck_sub = int(round(float(getattr(ctx, "fck_sub", 35) or 35)))
+    fck_sup = int(round(float(getattr(ctx, "fck_girder", 40) or 40)))
+    proj_title = str(getattr(ctx, "project_title", "") or f"CONSTRUCTION OF {n_sp}x{sp_c2c / 1000.0:.1f}m SPAN BRIDGE")
+    client_nm = str(getattr(ctx, "client_name", "") or "PROJECT AUTHORITY / CLIENT")
+    raw_p = getattr(ctx, "raw_params", None) if isinstance(getattr(ctx, "raw_params", None), dict) else {}
+    geo3d = getattr(ctx, "geometry_3d", None) if isinstance(getattr(ctx, "geometry_3d", None), dict) else {}
+
+    if cid == "psci_girder":
+        pl = build_psci_lsp_payload_from_gfc_ctx(ctx)
+        pl["label"] = label_ui
+        pl["file_stem"] = file_stem
+        return pl
+
+    if True:
         b_key = STUDIO_TO_BRIDGE_KEY.get(cid, "deck_slab")
         base_p = _map_bridge_params_to_studio(cid, raw_p, geo3d=geo3d)
         if cid == "solid_slab":
@@ -2850,7 +2991,7 @@ def build_all_bridge_lsp_payloads_from_gfc_ctx(ctx: Any) -> list[dict[str, Any]]
 
         prms_res, cov_res, sgs_res, tpl_lbl = _resolve_active_spray_groups_for_component(cid, b_key, base_p, None, None)
         fck_use = fck_sup if cid in ("tbeam_3g", "psc_box_1cell", "solid_slab", "cross_girder") else fck_sub
-        out_list.append({
+        return {
             "component": cid,
             "label": label_ui,
             "file_stem": file_stem,
@@ -2864,7 +3005,6 @@ def build_all_bridge_lsp_payloads_from_gfc_ctx(ctx: Any) -> list[dict[str, Any]]
             "spanLabel": f"(SPAN {n_sp}x{sp_c2c / 1000.0:.1f}m | {label_ui.upper()})",
             "params": prms_res,
             "sprayGroups": sgs_res,
-        })
-    return out_list
+        }
 
 

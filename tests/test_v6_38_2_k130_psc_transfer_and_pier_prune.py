@@ -29,7 +29,7 @@ def test_v6382_version_and_protected_master_html() -> None:
     from app.app_paths import APP_VERSION
     from app.html_wrapper import BASE_HTML_PATH, build_wrapped_html
 
-    assert APP_VERSION == "6.38.2"
+    assert tuple(int(x) for x in APP_VERSION.split(".")) >= (6, 38, 2)
     assert BASE_HTML_PATH.stat().st_size == 809_216
     wrapped = build_wrapped_html()
     assert f"/static/stage1_upgrade.js?v={APP_VERSION}" in wrapped
