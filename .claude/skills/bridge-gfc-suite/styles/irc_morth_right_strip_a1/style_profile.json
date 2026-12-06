@@ -1,0 +1,74 @@
+{
+  "style_id": "irc_morth_right_strip_a1",
+  "display_name": "IRC / MoRTH / State PWD Right-Tower A1",
+  "description": "Standard MoRTH / State PWD highway bridge GFC format: A1 landscape (841x594 mm) with dedicated right-hand 235 mm vertical strip stacking General Notes, IS:2502 Bar Bending Schedule, Concrete/Steel Summary, and Bottom-Right Sign-Off Titleblock; hexagonal bar-mark tags; crisp blue/crimson engineering line hierarchy.",
+  "created_at": "2026-12-06T19:40:00+05:30",
+  "source_samples": [
+    "MoRTH Standard Highway Bridge Plans (Right-Hand Tower Layout)"
+  ],
+  "sheet": {
+    "paper_name": "A1",
+    "width_mm": 841.0,
+    "height_mm": 594.0,
+    "outer_border_rect_mm": [5.0, 5.0, 836.0, 589.0],
+    "inner_border_rect_mm": [15.0, 10.0, 831.0, 584.0],
+    "working_views_rect_mm": [20.0, 16.0, 588.0, 578.0],
+    "schedule_and_notes_rect_mm": [596.0, 118.0, 831.0, 584.0]
+  },
+  "titleblock": {
+    "layout_type": "right_strip",
+    "bbox_mm": [596.0, 10.0, 831.0, 118.0],
+    "tower_x_split_mm": 596.0
+  },
+  "layers": {
+    "BORDER_HEAVY": {"aci": 5, "lw": 35, "ltype": "CONTINUOUS", "white_hex": "#1e3a8a"},
+    "TITLEBLOCK": {"aci": 5, "lw": 25, "ltype": "CONTINUOUS", "white_hex": "#1e3a8a"},
+    "CONCRETE_OUTLINE": {"aci": 7, "lw": 30, "ltype": "CONTINUOUS", "white_hex": "#0f172a"},
+    "CONCRETE_HIDDEN": {"aci": 8, "lw": 15, "ltype": "DASHED", "white_hex": "#64748b"},
+    "REBAR_MAIN": {"aci": 1, "lw": 25, "ltype": "CONTINUOUS", "white_hex": "#be123c"},
+    "REBAR_STIRRUP": {"aci": 3, "lw": 20, "ltype": "CONTINUOUS", "white_hex": "#047857"},
+    "REBAR_DIST": {"aci": 6, "lw": 18, "ltype": "CONTINUOUS", "white_hex": "#7e22ce"},
+    "REBAR_DOT": {"aci": 1, "lw": 25, "ltype": "CONTINUOUS", "white_hex": "#be123c"},
+    "PT_CABLE": {"aci": 30, "lw": 30, "ltype": "CONTINUOUS", "white_hex": "#c2410c"},
+    "DIMENSIONS": {"aci": 4, "lw": 13, "ltype": "CONTINUOUS", "white_hex": "#0284c7"},
+    "BAR_CALLOUT": {"aci": 5, "lw": 15, "ltype": "CONTINUOUS", "white_hex": "#1d4ed8"},
+    "TEXT_LABELS": {"aci": 7, "lw": 18, "ltype": "CONTINUOUS", "white_hex": "#0f172a"},
+    "SCHEDULE_GRID": {"aci": 5, "lw": 18, "ltype": "CONTINUOUS", "white_hex": "#1e40af"},
+    "CENTERLINE": {"aci": 1, "lw": 13, "ltype": "CENTER", "white_hex": "#dc2626"},
+    "HATCHING": {"aci": 8, "lw": 9, "ltype": "CONTINUOUS", "white_hex": "#94a3b8"}
+  },
+  "typography": {
+    "style_name": "PWD_SIMPLEX",
+    "font_file": "simplex.shx",
+    "view_title_h_mm": 4.2,
+    "sub_title_h_mm": 2.9,
+    "dim_txt_h_mm": 2.4,
+    "bar_tag_h_mm": 2.4,
+    "table_hdr_h_mm": 2.5,
+    "table_row_h_mm": 2.2,
+    "notes_h_mm": 2.1
+  },
+  "dimensions": {
+    "arrow_type": "architectural_tick",
+    "dimasz_mm": 2.2,
+    "dimexo_mm": 1.5,
+    "dimexe_mm": 2.0,
+    "tier1_offset_mm": 10.5,
+    "tier2_offset_mm": 18.0,
+    "unit_note": "1. ALL DIMENSIONS ARE IN mm AND R.L.s ARE IN METRES."
+  },
+  "bar_callouts": {
+    "bubble_shape": "hexagon",
+    "bubble_radius_mm": 3.6,
+    "leader_style": "comb_orthogonal",
+    "label_template": "T{dia}-{spacing}"
+  },
+  "bbs_schedule": {
+    "title": "SCHEDULE OF REINFORCEMENT (IS:2502 / SP:34)",
+    "columns": ["MARK", "DIA", "SPC", "NOS", "LEN(mm)", "BENDING SHAPE"],
+    "col_widths_mm": [20.0, 16.0, 30.0, 20.0, 30.0, 111.0],
+    "row_h_mm": 12.0,
+    "draw_vector_shape": true,
+    "show_total_weight_footer": true
+  }
+}

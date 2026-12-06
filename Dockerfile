@@ -26,6 +26,7 @@ COPY backend /app/backend
 COPY gfc_engine /app/gfc_engine
 COPY frontend /app/frontend
 COPY assets /app/assets
+COPY skills/bridge-gfc-suite /app/skills/bridge-gfc-suite
 COPY knowledge_base/seed_corpus /app/knowledge_base/seed_corpus
 
 RUN mkdir -p /data /app/docs

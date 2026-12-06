@@ -1766,6 +1766,43 @@ def api_stage3_export_3d_bridge_dxf(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.post("/api/stage3/export-handover-pack")
+def api_stage3_export_handover_pack(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    """Export Complete Bridge Handover Pack (.zip = 3D BIM .dxf + bridge_3d_handover.json + Complete MIDAS Analysis + Imported 3D .LSPs)."""
+    try:
+        from app.bridge_handover_exporter import export_complete_bridge_handover_pack
+        req_payload = dict(payload or {})
+        if cloud_auth.is_cloud_mode() and req_payload.get("run_id"):
+            _check_run_access(str(req_payload["run_id"]), request)
+        res = export_complete_bridge_handover_pack(req_payload, out_root=GENERATED_GFC_DIR)
+        sub = res["sub_dir"]
+        ts = int(time.time() * 1000)
+        res["zip_url"] = f"/gfc-sheets/{sub}/{res['zip_filename']}?t={ts}"
+        res["dxf_rebar_url"] = f"/gfc-sheets/{sub}/{res['dxf_rebar_filename']}?t={ts}"
+        res["dxf_conc_url"] = f"/gfc-sheets/{sub}/{res['dxf_conc_filename']}?t={ts}"
+        res["helper_lsp_url"] = f"/gfc-sheets/{sub}/{res['helper_lsp_filename']}?t={ts}"
+        res["handover_json_url"] = f"/gfc-sheets/{sub}/{res['handover_json_filename']}?t={ts}"
+        res["preview_url"] = f"/gfc-sheets/{sub}/{res['preview_png_filename']}?t={ts}"
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/stage3/download-bridge-skill")
+def api_stage3_download_bridge_skill():
+    """Download the portable `bridge-gfc-suite.zip` Skill Pack for Google Antigravity & Claude Code."""
+    try:
+        from app.bridge_handover_exporter import package_bridge_gfc_skill_zip
+        zp = package_bridge_gfc_skill_zip(GENERATED_GFC_DIR)
+        return FileResponse(
+            zp,
+            media_type="application/zip",
+            filename="bridge-gfc-suite.zip",
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/stage3/generate-design-report")
 def api_stage3_generate_design_report(payload: dict[str, Any], request: Request) -> dict[str, Any]:
     """Generate Submission-Grade Bridge Design Report (.docx + .pdf + .xlsx + .zip + MIDAS Civil NX outputs)."""

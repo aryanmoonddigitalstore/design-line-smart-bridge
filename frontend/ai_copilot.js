@@ -18,8 +18,8 @@
       {
         role: "assistant",
         content:
-          "**नमस्ते! मैं आपका Bridge Design AI Consultant हूँ।**\n\n" +
-          "आप सीधे हिंदी या English में अपनी साइट की जानकारी, कोई सवाल या निर्देश लिखें (या Survey / Borehole / PDF फ़ाइल अटैच करें)। यदि किसी इंजीनियरिंग विकल्प पर आपकी राय चाहिए होगी तो मैं पूछूँगा, और बाकी पूरा काम — ब्रिज चयन, `IRC` चेक्स, रिबार ऑप्टिमाइज़ेशन, 3D मॉडल और `MIDAS Civil NX` वेरिफ़िकेशन — चर्चा जारी रखते हुए बैकग्राउंड में भी पूरा कर दूँगा।",
+          "**नमस्ते! मैं आपका Bridge Design & MIDAS AI Consultant हूँ।**\n\n" +
+          "आप सीधे हिंदी या English में अपनी साइट की जानकारी, कोई सवाल या निर्देश लिखें (या Survey / Borehole / Excel / PDF फ़ाइल अटैच करें)। मैं ब्रिज साइज़िंग, `IRC` हाइड्रोलिक/स्ट्रक्चरल चेक्स, 3D रिबार टेम्पलेट चयन और लाइव `MIDAS Civil NX` 3D वेरिफ़िकेशन में मदद करूँगा — जिसके बाद **Tab 4: Handover & AI Skill** से `Bridge_Handover_Pack.zip` एक्सपोर्ट करके आप `bridge-gfc-suite` (Antigravity / Claude Code) से फाइनल 2D GFC Drawings, Design Report और BOQ Estimate बना सकते हैं।",
         actions: [],
         artifacts: [],
         stepTrace: [],
@@ -282,6 +282,13 @@
       } else if (tp === "download_cim_zip") {
         ok = bridge.downloadCimZip();
         summary = "Downloaded CIM V210 pack (.zip)";
+      } else if (tp === "export_handover_pack" && bridge.exportBridgeHandoverPack) {
+        const hRes = await bridge.exportBridgeHandoverPack(pr);
+        ok = Boolean(hRes && hRes.ok);
+        data = hRes;
+        summary = ok
+          ? `Exported Complete Bridge Handover Pack (${hRes.zip_filename || "Bridge_Handover_Pack.zip"})`
+          : "Could not export Bridge Handover Pack";
       } else if (tp === "export_gfc_drawings" && bridge.exportFinal2dGfcDrawings) {
         const gRes = await bridge.exportFinal2dGfcDrawings(pr);
         ok = Boolean(gRes && gRes.ok);
@@ -612,7 +619,7 @@
   }
 
   async function openSuperInstructionModal(scope) {
-    const effScope = scope === "template_ai" ? "template_ai" : (scope === "report_ai" ? "report_ai" : "main_ai");
+    const effScope = scope === "template_ai" ? "template_ai" : "main_ai";
     await refreshSuperInstructions();
 
     const existing = document.getElementById("dl-super-instr-modal");
@@ -621,12 +628,10 @@
     const curVal = chatState.superInstructions[effScope] || "";
     const titleLbl = effScope === "template_ai"
       ? "⚡ Super Instruction — Rebar Template AI"
-      : (effScope === "report_ai" ? "⚡ Super Instruction — Report & Estimate AI Architect" : "⚡ Super Instruction — Main Bridge AI");
+      : "⚡ Super Instruction — Main Bridge AI";
     const placeTxt = effScope === "template_ai"
-      ? "Template AI के लिए अपना सर्वोच्च निर्देश यहाँ लिखें या पेस्ट करें (जैसे: हमेशा Fe550D स्टील व न्यूनतम 60mm कवर रखें, या अपने ऑफिस के विशेष रिबार डिटेलिंग नियम पूरा मैनुअल पेस्ट करें — कोई कैरेक्टर सीमा नहीं है)..."
-      : (effScope === "report_ai"
-        ? "Report & Estimate AI के लिए अपना सर्वोच्च निर्देश यहाँ लिखें (जैसे: हमेशा PW(R&B) Jammu SOR इस्तेमाल करें, क्लाइंट का नाम, GST/Carriage Lead नियम, कवर पेज फॉर्मेट या कंसल्टेंसी रिपोर्ट मानक — कोई कैरेक्टर सीमा नहीं है)..."
-        : "Main Bridge AI के लिए अपना सर्वोच्च निर्देश यहाँ लिखें या पेस्ट करें (जैसे: अपने कंसल्टेंसी के डिज़ाइन मानक, पसंदीदा ब्रिज/फाउंडेशन नियम, भाषा शैली या पूरा नियम-दस्तावेज़ — कोई कैरेक्टर सीमा नहीं है)...");
+      ? "Template AI के लिए अपना सर्वोच्च निर्देश यहाँ लिखें या पेस्ट करें (जैसे: हमेशा Fe550D स्टील व न्यूनतम 60mm कवर रखें)..."
+      : "Main Bridge AI के लिए अपना सर्वोच्च निर्देश यहाँ लिखें या पेस्ट करें (जैसे: अपने कंसल्टेंसी के डिज़ाइन मानक, पसंदीदा ब्रिज/फाउंडेशन नियम, भाषा शैली)...";
 
     const ov = document.createElement("div");
     ov.className = "dl-modal";

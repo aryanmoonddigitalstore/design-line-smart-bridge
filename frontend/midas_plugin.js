@@ -323,7 +323,7 @@
         `<span class="dl-j-arrow">&rsaquo;</span>`,
         `<button type="button" class="dl-j-step" id="dl-j-2"><span class="dl-j-num">3</span><span>MIDAS Civil NX</span></button>`,
         `<span class="dl-j-arrow">&rsaquo;</span>`,
-        `<button type="button" class="dl-j-step" id="dl-j-3"><span class="dl-j-num">4</span><span>Final Outputs (Drawings, BOQ &amp; Report)</span></button>`,
+        `<button type="button" class="dl-j-step" id="dl-j-3"><span class="dl-j-num">4</span><span>3D Handover &amp; AI Skill</span></button>`,
         `</div>`,
         `<div class="dl-j-right">`,
         `<button type="button" class="dl-j-step" id="dl-btn-fob-studio" style="background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;border-color:#0f766e;font-weight:700" title="Open Dedicated Standalone Foot Over Bridge (FOB) Studio (GMDA/HSR Standard — 100% separate from Highway Bridges)">🚶 FOB Studio</button>`,
@@ -2718,787 +2718,222 @@
     }
   }
 
-  /** Dedicated Stage-3 Tab: Drawings & Reports — ready anytime from Stage-1 design, MIDAS optional, active-design components only (K-74). */
+  /** v6.40.0 (K-140/K-141/K-142): Clean 3D BIM + Complete MIDAS Handover Hub & Portable `bridge-gfc-suite` Skill Download. */
+  async function exportBridgeHandoverPack(opts = {}) {
+    if (state.handoverLoading) return null;
+    state.handoverLoading = true;
+    if (typeof tab !== "undefined" && tab === "drawings") renderDrawingsPanel();
+    try {
+      const snap = snapshotStage1();
+      const run = (state.activeRun && _runMatchesActiveBridge(state.activeRun)) ? state.activeRun : null;
+      const impStore = (typeof window !== "undefined" && window.DL_IMPORTED_LSP_STORE) ? window.DL_IMPORTED_LSP_STORE : {};
+      const pNow = snap.P || {};
+      const payload = {
+        P: pNow,
+        R: snap.res || {},
+        geometry_3d: snap.geometry_3d || {},
+        rebar_templates: _collectActiveRebarTemplates(),
+        rebar_tpl_cfg: (pNow && pNow.rebarTplCfg) || {},
+        run_id: run && run.run_id ? run.run_id : "",
+        active_run: run || {},
+        sor_id: state.handoverSorId || "haryana_hsr_2024",
+        imported_lsp_files: impStore,
+        title_meta: {
+          consultant_name: state.gfcMeta.consultant_name || "DESIGN LINE CONSULTANCY SERVICES",
+          client_name: state.gfcMeta.client_name || "EXECUTIVE ENGINEER, PWD (B&R) DIVISION",
+          project_title: state.gfcMeta.project_title || "",
+          drawing_prefix: state.gfcMeta.drawing_prefix || "DLCS/BRG/2026",
+        },
+      };
+      const res = await apiJson("/api/stage3/export-handover-pack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      state.handoverResult = res;
+      state.handoverSig = _computeLive3DSignature(snap);
+      const wantTarget = opts.downloadTarget || "zip";
+      const dlMap = {
+        zip: [res.zip_url, res.zip_filename],
+        dxf_rebar: [res.dxf_rebar_url, res.dxf_rebar_filename],
+        dxf_conc: [res.dxf_conc_url, res.dxf_conc_filename],
+        json: [res.handover_json_url, res.handover_json_filename],
+        lisp: [res.helper_lsp_url, res.helper_lsp_filename],
+      };
+      const pair = dlMap[wantTarget];
+      if (pair && pair[0] && opts.autoDownload !== false) {
+        const a = document.createElement("a");
+        a.href = pair[0];
+        a.download = pair[1] || "";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      if (typeof toast === "function") {
+        toast(`✓ Handover Pack Ready: ${res.zip_filename} (${res.zip_size_kb} KB)`);
+      }
+      return res;
+    } catch (err) {
+      if (typeof toast === "function") toast(`Handover export failed: ${err.message}`, true);
+      return { ok: false, error: err.message };
+    } finally {
+      state.handoverLoading = false;
+      if (typeof tab !== "undefined" && tab === "drawings") renderDrawingsPanel();
+    }
+  }
+
   function renderDrawingsPanel() {
     const body = document.getElementById("tabbody");
     if (!body) return;
     const snap = snapshotStage1();
     const pCur = snap.P || {};
     const g3d = snap.geometry_3d || {};
-    const bTypeCur = String(pCur.type || "tbeam").toLowerCase();
     const run = (state.activeRun && _runMatchesActiveBridge(state.activeRun)) ? state.activeRun : null;
-
-    const prof = _getActiveBridgeDrawingProfile(g3d, pCur, snap.res);
-    const activeComps = prof.components;
-    const activeAssemblies = prof.assemblies;
-    const activeGfcSheets = prof.gfcSheets;
-
-    // Auto-clamp persisted selections to ONLY components & assemblies in the active bridge design!
-    if (!state.sliceComponent || !prof.componentIds.includes(state.sliceComponent)) {
-      state.sliceComponent = prof.defaultComponent;
-    }
-    if (!state.sliceMode || !prof.assemblyIds.includes(state.sliceMode)) {
-      state.sliceMode = "single_component";
-    }
-    state.sliceCustomComps = (state.sliceCustomComps || []).filter(id => prof.componentIds.includes(id));
-    if (state.sliceCustomComps.length === 0 && activeComps.length > 0) {
-      state.sliceCustomComps = activeComps.slice(0, Math.min(2, activeComps.length)).map(c => c.id);
-    }
-    if (!activeGfcSheets.some(s => s.id === state.gfcSheetId)) {
-      state.gfcSheetId = "SH01";
-    }
-    state._lastSliceBridgeType = bTypeCur;
-
+    const activeMidasId = run && run.run_id ? run.run_id : "";
     const live3DSig = _computeLive3DSignature(snap);
     const live3DSyncLine = _describeLive3DSync(g3d, pCur);
-    const gp = state.gfcPreview;
-    const gfcMatchCur = gp && String(gp.bridge_type || "").toLowerCase() === bTypeCur;
-    const gfcIsStale = Boolean(gfcMatchCur && state.gfcSig && state.gfcSig !== live3DSig);
-    const gSteel = gfcMatchCur && gp.steel_summary ? gp.steel_summary : (state.gfcPack && state.gfcPack.steel_summary ? state.gfcPack.steel_summary : null);
-    const activeSliceComp = state.sliceComponent;
-    const curViewDef = SLICER_VIEWS_DEF.find(v => v.id === state.sliceViewType) || SLICER_VIEWS_DEF[0];
-    const sr = state.sliceResult;
-    const sliceIsStale = Boolean(sr && sr.ok && state.sliceSig && state.sliceSig !== live3DSig);
-    const p3d = state.pure3dDxfResult;
-    const p3dIsStale = Boolean(p3d && p3d.ok && state.pure3dDxfSig && state.pure3dDxfSig !== live3DSig);
-    const rep = state.reportResult;
-    const repIsStale = Boolean(rep && rep.ok && state.reportSig && state.reportSig !== live3DSig);
-    const activeMidasId = run && run.run_id ? run.run_id : "";
-    const curSub = state.outputsSubTab || "drawings";
-    if (!state.bridgeLspComponent || !prof.componentIds.includes(state.bridgeLspComponent)) {
-      state.bridgeLspComponent = prof.defaultComponent;
-    }
-    const blp = (state.bridgeLspPack && state.bridgeLspPack.ok && String(state.bridgeLspPack.bridge_type || "").toLowerCase() === bTypeCur)
-      ? state.bridgeLspPack
-      : null;
-    const blpStale = Boolean(blp && state.bridgeLspSig && state.bridgeLspSig !== live3DSig);
-    const blpAud = (blp && blp.audit) || {};
+    const hr = state.handoverResult && state.handoverResult.ok ? state.handoverResult : null;
+    const hrStale = Boolean(hr && state.handoverSig && state.handoverSig !== live3DSig);
+    const impStore = (typeof window !== "undefined" && window.DL_IMPORTED_LSP_STORE) ? window.DL_IMPORTED_LSP_STORE : {};
+    const impCount = Object.keys(impStore).length;
+    const curSor = state.handoverSorId || "haryana_hsr_2024";
+
+    const readyPrompt =
+      "Use the bridge-gfc-suite skill on this Bridge_Handover_Pack folder to generate complete Bridge 2D GFC Drawings (.lsp + .dxf + White A1 .pdf + IS:2502 BBS), the 4-Volume Consultant Design Calculation Report (.docx + merged .pdf), and the Detailed BOQ Estimate (.xlsx + .pdf), and verify all 4 QA gates.";
 
     let html = `<div class="midas-wrap">`;
 
-    // =========================================================================
-    // EXECUTIVE TOP HUB BAR — 3 CLEAN SUB-TABS (DRAWINGS · BOQ · DESIGN REPORT)
-    // =========================================================================
-    html += `<div class="m-card" style="padding:14px 18px;border-color:#0f2b46;background:linear-gradient(135deg,#f8fafc 0%,#eef2ff 100%)">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+    // CARD 1: COMPLETE 3D DXF + 3D HANDOVER JSON + LIVE MIDAS CIVIL NX EXPORT
+    html += `<div class="m-card" id="m-stage4-handover-card" style="padding:18px 20px;border:1.5px solid #0f766e;background:linear-gradient(135deg,#ffffff 0%,#f0fdfa 100%)">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:12px">
         <div>
-          <h3 style="margin:0;font-size:16px;color:#0f2b46;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <span>4 · Final Engineering Deliverables Hub</span>
-            <span class="m-badge ok">${activeMidasId ? `✓ MIDAS 3D FEA Verified (${hEsc(activeMidasId)})` : "✓ Live Stage-1 + 3D + Rebar Synced"}</span>
+          <h3 style="margin:0;font-size:16.5px;color:#0f2b46;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span>📦 1. Complete Bridge 3D BIM &amp; MIDAS Analysis Handover Pack</span>
+            <span class="m-badge ${activeMidasId ? "ok" : "warn"}">${activeMidasId ? `✓ Live MIDAS Civil NX Attached (${hEsc(activeMidasId)})` : "✓ Stage-1 + 3D Ready · Run Tab 3 MIDAS NX for Live FEA"}</span>
+            ${impCount > 0 ? `<span class="m-badge ok">✓ ${impCount} Imported 3D .LSP Template(s)</span>` : ""}
           </h3>
-          ${live3DSyncLine ? `<div style="font-size:12px;color:var(--ink2);margin-top:4px"><b>Active Bridge:</b> <span class="mono">${hEsc(live3DSyncLine)}</span></div>` : ""}
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button type="button" class="m-btn ${curSub === "drawings" ? "primary" : ""}" data-out-subtab="drawings" style="${curSub === "drawings" ? "background:#0f2b46;border-color:#0f2b46;font-weight:800" : "font-weight:700"}">📐 1. GFC &amp; .LSP Drawings</button>
-          <button type="button" class="m-btn ${curSub === "boq" ? "primary" : ""}" data-out-subtab="boq" style="${curSub === "boq" ? "background:#0f766e;border-color:#0f766e;font-weight:800" : "font-weight:700"}">📊 2. Detailed BOQ &amp; SOR Estimate</button>
-          <button type="button" class="m-btn ${curSub === "report" ? "primary" : ""}" data-out-subtab="report" style="${curSub === "report" ? "background:#1d4ed8;border-color:#1d4ed8;font-weight:800" : "font-weight:700"}">📘 3. Complete Design Report</button>
+          <div style="font-size:12.5px;color:#334155;margin-top:5px">
+            Exports the verified <b>1:1 mm 3D Bridge DXF</b> (Concrete MESH + Active/Imported 3D Rebar Cage) + <b><code>bridge_3d_handover.json</code></b> (Complete Geometry, Hydraulics, Soil, PT Cables, Rebar, Full MIDAS Civil NX Analysis, Concrete/Steel Quantities &amp; SOR Rates) in a single ready-to-use pack.
+          </div>
+          ${live3DSyncLine ? `<div style="font-size:12px;color:#0f766e;margin-top:4px"><b>Active 3D Bridge:</b> <span class="mono">${hEsc(live3DSyncLine)}</span></div>` : ""}
         </div>
       </div>
-    </div>`;
 
-    const curScopeKey = _getCurrentSliceScopeKey(snap);
-    if (state.savedCutsScopeLoaded !== curScopeKey) {
-      _ensureSavedSectionCutsLoaded(curScopeKey, false);
-    }
-    const savedCuts = Array.isArray(state.savedSectionCuts) ? state.savedSectionCuts : [];
-    const srVm = sr && sr.ok && sr.view_mapping ? sr.view_mapping : null;
-    const canDrawCutOnCurrent = Boolean(srVm && srVm.can_draw_cut);
-    const activeCutObj = state.activeCutId ? savedCuts.find(c => c.id === state.activeCutId) : null;
-    const stepBase = state.sliceMode === "single_component" ? 3 : 2;
-
-    if (curSub === "drawings") {
-      // =========================================================================
-      // SUB-TAB 1: GFC & 21-LAYER AUTOLISP DRAWINGS (ALL 12 BRIDGES!)
-      // =========================================================================
-      html += `<div class="m-card" id="m-stage3-gfc-studio">
-        <!-- PRIMARY CARD A: UNIVERSAL 21-LAYER COLORED AUTOLISP SHOP DRAWINGS FOR ALL ACTIVE COMPONENTS -->
-        <div id="m-stage4-bridge-lsp-box" style="margin-bottom:16px;padding:14px 16px;border:1.5px solid #818cf8;border-radius:12px;background:#eef2ff">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px">
-            <div>
-              <div style="font-size:14.5px;font-weight:800;color:#312e81">📜 1. Component 21-Layer Colored Parametric AutoLISP Shop Drawings (.LSP · .DXF · .PDF)</div>
-              <div style="font-size:12px;color:#3730a3;margin-top:2px">Coordinated Elevation + Plan + Multi-Zone Cross-Sections + Special Detail + Vector Reinforcement Schedule &amp; IS:2502 BBS for every active part of your bridge.</div>
-            </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-              <select id="m-bridge-lsp-theme" style="width:auto;padding:5px 8px;border:1px solid #4f46e5;border-radius:6px;background:#fff;color:#0f172a;font-size:12px;font-weight:700">
-                <option value="dark" ${state.bridgeLspTheme !== "light" ? "selected" : ""}>🌙 Dark AutoCAD Modelspace</option>
-                <option value="light" ${state.bridgeLspTheme === "light" ? "selected" : ""}>📄 White Print Sheet</option>
-              </select>
-              <button type="button" class="m-btn sm primary" id="m-btn-bridge-lsp-prev" style="background:#4338ca;border-color:#4338ca" ${state.bridgeLspLoading ? "disabled" : ""}>
-                ${state.bridgeLspLoading ? "⏳ Compiling .LSP..." : "🔍 Preview 21-Layer SD"}
-              </button>
-              <button type="button" class="m-btn sm" id="m-btn-bridge-dl-lsp" style="border-color:#4338ca;color:#312e81;font-weight:800" ${state.bridgeLspLoading ? "disabled" : ""}>📤 Export .LSP</button>
-              <button type="button" class="m-btn sm" id="m-btn-bridge-dl-dxf" style="border-color:#0f766e;color:#0f766e;font-weight:700" ${state.bridgeLspLoading ? "disabled" : ""}>⬇ 21-Layer .DXF</button>
-              <button type="button" class="m-btn sm" id="m-btn-bridge-dl-pdf" style="border-color:#b91c1c;color:#b91c1c;font-weight:700" ${state.bridgeLspLoading ? "disabled" : ""}>📄 Color .PDF</button>
-              <button type="button" class="m-btn sm primary" id="m-btn-bridge-dl-zip" style="background:#0f766e;border-color:#0f766e;font-weight:800" ${state.bridgeLspLoading ? "disabled" : ""}>📦 All Component .LSPs (.ZIP)</button>
-            </div>
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
-            ${activeComps.map(c => `<button type="button" class="m-btn sm ${state.bridgeLspComponent === c.id ? "primary" : ""}" data-blsp-comp="${hEsc(c.id)}" style="${state.bridgeLspComponent === c.id ? "background:#312e81;border-color:#312e81" : "background:#fff;border-color:#c7d2fe;color:#312e81"}" ${state.bridgeLspLoading ? "disabled" : ""}>${hEsc(c.label)}</button>`).join("")}
-          </div>
-          ${blp && blp.svg ? `
-            ${blpStale ? `<div style="margin:8px 0 0;padding:6px 10px;border:1px solid rgba(245,158,11,0.5);border-radius:6px;background:rgba(245,158,11,0.12);font-size:11.5px;color:#92400e">⚠ Bridge or Rebar Template changed. Click <b>Preview 21-Layer SD</b> to update 1:1.</div>` : ""}
-            <div style="margin-top:10px;border:1px solid #334155;border-radius:8px;overflow:hidden;background:${state.bridgeLspTheme === "light" ? "#ffffff" : "#0b1120"}">
-              <div style="width:100%;max-height:540px;overflow:auto">${blp.svg}</div>
-              <div class="gfc-preview-meta" style="background:#f8fafc">
-                <span>
-                  <span class="m-badge ok" style="margin-right:6px">✓ 21-Layer AutoLISP</span>
-                  <b>${hEsc(blp.selected_label || blp.selected_component)}</b> (${hEsc(blp.template_used || "")}) · Layers: <code>${blpAud.layer_count || 21}</code> · Dims: <code>${blpAud.native_dimensions || 16}</code> · Steel: <code>${Number(blpAud.total_steel_kg || 0).toLocaleString("en-IN")} kg</code>
-                </span>
-                <span style="display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap">
-                  <span class="m-badge ${(blpAud.audit_errors || 0) === 0 ? "ok" : "warn"}">✓ ${blpAud.audit_errors || 0} DXF Audit Errors</span>
-                  <a class="m-btn sm primary" href="${hEsc(blp.lsp_url)}" download="${hEsc(blp.lsp_filename)}" style="background:#4338ca;border-color:#4338ca">📤 Save .LSP</a>
-                  <a class="m-btn sm" href="${hEsc(blp.dxf_url)}" download="${hEsc(blp.dxf_filename)}" style="border-color:#0f766e;color:#0f766e">⬇ Save .DXF</a>
-                  ${blp.pdf_url ? `<a class="m-btn sm" href="${hEsc(blp.pdf_url)}" download="${hEsc(blp.pdf_filename)}" style="border-color:#b91c1c;color:#b91c1c">📄 Save .PDF</a>` : ""}
-                </span>
-              </div>
-            </div>
-          ` : ""}
-        </div>
-
-        <!-- K-139 (v6.39.0): 3-TIER MODULAR CONSULTANT AUTOLISP SUITE (Superstructure · Substructure · GAD & Foundation) -->
-        ${(() => {
-          const mp = state.modLspPack && state.modLspPack.ok ? state.modLspPack : null;
-          const mAud = (mp && mp.audit) || {};
-          const mSel = (mp && mp.selected) || null;
-          const tiers = [1, 2, 3].map(t => ({ t, name: t === 1 ? "Superstructure" : t === 2 ? "Substructure" : "GAD & Foundation", items: ((mp && mp.pack) || []).filter(e => e.tier === t) }));
-          const basis = mp ? mp.geometry_basis : "";
-          return `<div id="m-stage4-modular-lsp-box" style="margin-bottom:16px;padding:14px 16px;border:1.5px solid #0f766e;border-radius:12px;background:#f0fdfa">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px">
-            <div>
-              <div style="font-size:14.5px;font-weight:800;color:#134e4a">🏛 1B. 3-Tier Modular Consultant AutoLISP Suite (.LSP · .DXF · White Plot .PDF)</div>
-              <div style="font-size:12px;color:#115e59;margin-top:2px">Superstructure S01–S10 · Substructure SUB01–03 (+ Pier when multi-span) · GAD + swappable Foundation (Raft / Pile Cap / Well). Every bar mark in the views = BAR SHAPE schedule (mark · dia · spacing · NOS).</div>
-            </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-              <select id="m-mod-lsp-theme" style="width:auto;padding:5px 8px;border:1px solid #0f766e;border-radius:6px;background:#fff;color:#0f172a;font-size:12px;font-weight:700">
-                <option value="white" ${(state.modLspTheme || "white") === "white" ? "selected" : ""}>📄 White GFC Plot (B/W)</option>
-                <option value="light" ${state.modLspTheme === "light" ? "selected" : ""}>🎨 White Colored</option>
-                <option value="dark" ${state.modLspTheme === "dark" ? "selected" : ""}>🌙 Dark Modelspace</option>
-              </select>
-              <button type="button" class="m-btn sm primary" id="m-btn-mod-lsp-prev" style="background:#0f766e;border-color:#0f766e" ${state.modLspLoading ? "disabled" : ""}>${state.modLspLoading ? "⏳ Compiling..." : (mp ? "🔄 Refresh Sheet" : "🔍 Load 3-Tier Pack")}</button>
-              <button type="button" class="m-btn sm primary" id="m-btn-mod-lsp-zip" style="background:#134e4a;border-color:#134e4a;font-weight:800" ${state.modLspLoading ? "disabled" : ""}>📦 Complete Pack (.ZIP)</button>
-            </div>
-          </div>
-          ${mp ? `
-            ${basis === "REFERENCE_45M" ? `<div style="margin:8px 0 0;padding:6px 10px;border:1px solid rgba(245,158,11,0.5);border-radius:6px;background:rgba(245,158,11,0.12);font-size:11.5px;color:#92400e">⚠ Consultant sheets are the verified <b>45 m PSC I-Girder standard</b> (reference geometry). Live-span geometry is in the <b>Parametric</b> sheets (C_…). Title block uses your project data.</div>` : `<div style="margin:8px 0 0;font-size:11.5px;color:#065f46">✓ Geometry basis: <b>EXACT</b> (45 m PSC I-Girder) — consultant sheets apply 1:1.</div>`}
-            ${tiers.map(tg => tg.items.length ? `<div style="margin-top:8px"><div style="font-size:11.5px;font-weight:800;color:#134e4a;margin-bottom:4px">${tg.t}. ${hEsc(tg.name)}</div><div style="display:flex;gap:6px;flex-wrap:wrap">${tg.items.map(e => `<button type="button" class="m-btn sm ${mSel && mSel.id === e.id ? "primary" : ""}" data-mod-lsp-sheet="${hEsc(e.id)}" title="${hEsc(e.title)} · ${hEsc(e.geometry_basis)}" style="${mSel && mSel.id === e.id ? "background:#134e4a;border-color:#134e4a" : "background:#fff;border-color:#99f6e4;color:#134e4a"}" ${state.modLspLoading ? "disabled" : ""}>${e.kind === "component" ? "⚙ " : ""}${hEsc(e.id)}${e.has_bbs ? " · BBS" : ""}</button>`).join("")}</div></div>` : "").join("")}
-            ${mp.svg ? `<div style="margin-top:10px;border:1px solid #334155;border-radius:8px;overflow:hidden;background:${(state.modLspTheme || "white") === "dark" ? "#0b1120" : "#ffffff"}">
-              <div style="width:100%;max-height:560px;overflow:auto">${mp.svg}</div>
-              <div class="gfc-preview-meta" style="background:#f8fafc">
-                <span><span class="m-badge ok" style="margin-right:6px">✓ ${hEsc(mSel ? mSel.id : "")}</span><b>${hEsc(mSel ? mSel.title : "")}</b> · Entities: <code>${mAud.entities_count || 0}</code> · Dims: <code>${mAud.dimensions_count || mAud.native_dimensions || 0}</code></span>
-                <span style="display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap">
-                  <span class="m-badge ${(mAud.audit_errors || 0) === 0 ? "ok" : "warn"}">✓ ${mAud.audit_errors || 0} DXF Audit Errors</span>
-                  <a class="m-btn sm primary" href="${hEsc(mp.lsp_url)}" download="${hEsc(mp.lsp_filename)}" style="background:#0f766e;border-color:#0f766e">📤 .LSP</a>
-                  <a class="m-btn sm" href="${hEsc(mp.dxf_url)}" download="${hEsc(mp.dxf_filename)}" style="border-color:#0f766e;color:#0f766e">⬇ .DXF</a>
-                  ${mp.pdf_url ? `<a class="m-btn sm" href="${hEsc(mp.pdf_url)}" download="${hEsc(mp.pdf_filename)}" style="border-color:#b91c1c;color:#b91c1c">📄 .PDF</a>` : ""}
-                </span>
-              </div>
-            </div>` : ""}
-          ` : ""}
-        </div>`;
-        })()}
-
-        <!-- PRIMARY CARD B: FORMAL 15-SHEET BRIDGE GAD & GFC PACK (EXPANDED & FRONT-AND-CENTER!) -->
-        <div style="padding:14px 16px;border:1.5px solid #cbd5e1;border-radius:12px;background:#ffffff">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-            <div>
-              <div style="font-size:14.5px;font-weight:800;color:#0f2b46">🗺 2. Complete Bridge GAD &amp; Formal GFC Sheet Pack (${activeGfcSheets.length} Sheets + AutoLISP Pack + Master BBS)</div>
-              <div style="font-size:12px;color:var(--ink2);margin-top:2px">Submission-ready General Arrangement Drawings (GAD), Hydraulics, Bearings, Substructure, Foundations &amp; IS:2502 Bar Bending Schedule.</div>
-            </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button type="button" class="m-btn sm" id="m-btn-open-sheet-studio" style="border-color:#1d4ed8;color:#1d4ed8;font-weight:700">✏️ Custom Sheet Studio</button>
-              <button type="button" class="m-btn sm" id="m-btn-cad-2d-settings" style="border-color:#0f2b46;color:#0f2b46;font-weight:700">⚙ CAD Style</button>
-            </div>
-          </div>
-          <div class="gfc-sheet-tabs">
-            ${activeGfcSheets.map(s => `<button type="button" class="gfc-sheet-tab ${state.gfcSheetId === s.id ? "is-active" : ""}" data-gfc-sheet="${s.id}" ${state.gfcLoading ? "disabled" : ""}>${hEsc(s.label)}</button>`).join("")}
-          </div>
-          <div class="m-controls" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-            <button type="button" class="m-btn primary" id="m-gfc-prev-btn" ${state.gfcLoading ? "disabled" : ""}>
-              ${state.gfcLoading ? "⏳ Rendering Sheet..." : `🔍 Preview ${hEsc(state.gfcSheetId)} Sheet`}
-            </button>
-            <button type="button" class="m-btn" id="m-gfc-dl-dxf" ${state.gfcLoading ? "disabled" : ""}>⬇ Download ${hEsc(state.gfcSheetId)} (.dxf)</button>
-            ${gfcMatchCur && gp && gp.pdf_url ? `<a class="m-btn" href="${hEsc(gp.pdf_url)}" download="${hEsc((gp.dxf_filename || "sheet.dxf").replace(/\.dxf$/i, ".pdf"))}">📄 Vector Sheet (.pdf)</a>` : ""}
-            <button type="button" class="m-btn" id="m-gfc-edit-studio-btn" style="border-color:#2563eb;color:#1d4ed8;font-weight:700">✏️ Edit ${hEsc(state.gfcSheetId)}</button>
-            <button type="button" class="m-btn primary" id="m-gfc-dl-zip" style="margin-left:auto;background:#0f766e;border-color:#0f766e;font-weight:800" ${state.gfcPackLoading ? "disabled" : ""}>
-              ${state.gfcPackLoading ? "⏳ Packaging Full Bridge Set..." : "📦 Download Complete Bridge GFC + .LSP Pack (.ZIP)"}
-            </button>
-          </div>
-          <div class="gfc-meta-grid" style="margin-top:10px">
-            <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Design Consultant</label><input type="text" id="m-gfc-cons" value="${hEsc(state.gfcMeta.consultant_name)}" placeholder="DESIGN LINE CONSULTANCY SERVICES PVT LTD"></div>
-            <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Client / Department</label><input type="text" id="m-gfc-client" value="${hEsc(state.gfcMeta.client_name)}" placeholder="STATE PWD (B&R) / NHAI"></div>
-            <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Project Title</label><input type="text" id="m-gfc-proj" value="${hEsc(state.gfcMeta.project_title)}" placeholder="Auto"></div>
-            <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Drawing Prefix</label><input type="text" id="m-gfc-pref" value="${hEsc(state.gfcMeta.drawing_prefix)}" placeholder="DLCSPL/BRG/2026"></div>
-          </div>
-          ${gfcMatchCur && gp && gp.preview_url ? `
-            ${gfcIsStale ? `<div style="margin-top:8px;padding:6px 10px;border:1px solid rgba(245,158,11,0.5);border-radius:8px;background:rgba(245,158,11,0.10);font-size:12px;color:var(--ink)">
-              ⚠ <b>3D Bridge changed since this sheet was previewed.</b> Click <b>Preview ${hEsc(state.gfcSheetId)} Sheet</b> to refresh 1:1.
-            </div>` : ""}
-            <div class="gfc-preview-frame" style="margin-top:10px">
-              <img src="${hEsc(gp.preview_url)}" alt="${hEsc(gp.sheet_title || gp.sheet_id)}" id="m-gfc-prev-img">
-              <div class="gfc-preview-meta">
-                <span><b>${hEsc(gp.sheet_id)} (${hEsc(gp.sheet_code || "")})</b> · Scale <code>1:${hEsc(gp.sheet_scale)}</code></span>
-                <span class="m-badge ok">${gSteel ? `Total Rebar: ${Number(gSteel.total_mt || 0).toFixed(3)} MT` : "Formal GFC Verified"}</span>
-              </div>
-            </div>` : ""}
-        </div>
-
-        <!-- SECONDARY COLLAPSIBLE DRAWER: PURE 3D BRIDGE BIM (.DXF) & CUSTOM SECTION SLICER -->
-        <details class="nx-adv" id="m-adv-cad-drawer" style="margin-top:14px" ${state.advCadOpen || state.pure3dDxfLoading || state.sliceLoading ? "open" : ""}>
-          <summary>🧊 Optional Advanced Tools: Pure 3D Bridge BIM (.DXF) &amp; Custom 1:1 Section Slicer</summary>
-          <div style="margin-top:10px">
-            <div id="m-stage3-pure3d-box" style="margin-bottom:12px;padding:10px 12px;border:1px solid #5eead4;border-radius:10px;background:#f0fdfa">
-              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-                <div>
-                  <b style="color:#0f766e;font-size:13px">🧊 Pure 3D Bridge CAD (.dxf) — 2 Export Modes</b>
-                  <span style="font-size:12px;color:#115e59;margin-left:6px">1:1 mm Concrete-Only OR Full Concrete + Active Rebar · Optional AutoCAD Helper (.lsp)</span>
-                </div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-                  <select id="m-3d-dxf-mode" style="padding:5px 8px;border:1px solid #0f766e;border-radius:6px;background:#fff;color:#0f172a;font-size:12px;font-weight:700">
-                    <option value="concrete_and_rebar" ${state.pure3dDxfMode !== "concrete_only" ? "selected" : ""}>🔩 Concrete + Active Rebar (3D BIM)</option>
-                    <option value="concrete_only" ${state.pure3dDxfMode === "concrete_only" ? "selected" : ""}>🧱 Concrete Only — Non-Rebar (Lightweight)</option>
-                  </select>
-                  <button type="button" class="m-btn sm primary" id="m-btn-3d-dxf-prev" style="background:#0f766e;border-color:#0f766e" ${state.pure3dDxfLoading ? "disabled" : ""}>
-                    ${state.pure3dDxfLoading ? "⏳ Building 3D DXF..." : "🔍 Preview 3D DXF"}
-                  </button>
-                  <button type="button" class="m-btn sm" id="m-btn-export-3d-concrete" style="border-color:#0284c7;color:#0369a1;font-weight:700" ${state.pure3dDxfLoading ? "disabled" : ""}>⬇ 3D Concrete Only (.dxf)</button>
-                  <button type="button" class="m-btn sm" id="m-btn-export-3d-dxf" style="border-color:#0f766e;color:#0f766e;font-weight:700" ${state.pure3dDxfLoading ? "disabled" : ""}>⬇ 3D + Rebar (.dxf)</button>
-                  <button type="button" class="m-btn sm" id="m-btn-export-3d-lisp" style="border-color:#64748b;color:#334155;font-weight:700" ${state.pure3dDxfLoading ? "disabled" : ""}>⚙ AutoCAD Helper (.lsp)</button>
-                </div>
-              </div>
-              ${p3d && p3d.ok && p3d.preview_url ? `
-                <div class="gfc-preview-frame" style="margin-top:8px">
-                  <img src="${hEsc(p3d.preview_url)}" alt="Pure 3D Bridge AutoCAD DXF Verification Preview" id="m-3d-dxf-prev-img">
-                  <div class="gfc-preview-meta">
-                    <span><b>${hEsc(p3d.dxf_filename)}</b> (${p3d.dxf_size_kb} KB)</span>
-                    <span style="display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap">
-                      <span class="m-badge ok">✓ R2018 1:1 mm · ${p3d.audit_errors} Audit Errors</span>
-                      <a class="m-btn sm primary" href="${hEsc(p3d.dxf_url)}" download="${hEsc(p3d.dxf_filename)}" style="background:#0f766e;border-color:#0f766e">⬇ Save 3D .DXF</a>
-                    </span>
-                  </div>
-                </div>
-              ` : ""}
-            </div>
-
-            <div id="m-stage3-slicer-box" style="padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--paper)">
-              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
-                <div style="font-size:12.5px;font-weight:800;color:var(--ink)">✂ Custom 1:1 mm Assembly &amp; Section Slicer</div>
-                <span style="display:inline-flex;gap:5px;flex-wrap:wrap">
-                  <button type="button" class="m-btn sm" id="m-sl-quick-cut-plan" style="border-color:#b91c1c;color:#b91c1c;font-weight:700" ${state.sliceLoading ? "disabled" : ""}>✂ Cut Plane on Plan</button>
-                  <button type="button" class="m-btn sm" id="m-sl-quick-cut-elev" style="border-color:#b91c1c;color:#b91c1c;font-weight:700" ${state.sliceLoading ? "disabled" : ""}>✂ Cut Plane on Elevation</button>
-                </span>
-              </div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:10px;align-items:end">
-                <div class="m-ctrl">
-                  <label for="m-sl-mode">1. Scope</label>
-                  <select id="m-sl-mode">${activeAssemblies.map(a => `<option value="${a.id}" ${state.sliceMode === a.id ? "selected" : ""}>${hEsc(a.label)}</option>`).join("")}</select>
-                </div>
-                ${state.sliceMode === "single_component" ? `
-                <div class="m-ctrl">
-                  <label for="m-sl-comp">2. Bridge Component</label>
-                  <select id="m-sl-comp">${activeComps.map(c => `<option value="${c.id}" ${activeSliceComp === c.id ? "selected" : ""}>${hEsc(c.label)}</option>`).join("")}</select>
-                </div>` : ""}
-                <div class="m-ctrl">
-                  <label for="m-sl-view">${stepBase}. Section Cut or View</label>
-                  <select id="m-sl-view">${SLICER_VIEWS_DEF.map(v => `<option value="${v.id}" ${state.sliceViewType === v.id ? "selected" : ""}>${hEsc(v.label)}</option>`).join("")}</select>
-                </div>
-                <div class="m-ctrl">
-                  <label for="m-sl-rebar-mode">${stepBase + 1}. Detailing Mode</label>
-                  <select id="m-sl-rebar-mode">
-                    <option value="with_rebar" ${state.sliceIncludeRebar ? "selected" : ""}>🔩 With Reinforcement</option>
-                    <option value="concrete_only" ${!state.sliceIncludeRebar ? "selected" : ""}>🧱 Concrete Only</option>
-                  </select>
-                </div>
-                <div class="m-ctrl">
-                  <label for="m-sl-sheet-mode">${stepBase + 2}. CAD Packaging</label>
-                  <select id="m-sl-sheet-mode">
-                    <option value="formal_sheet" ${state.sliceSheetMode === "formal_sheet" ? "selected" : ""}>Formal Sheet</option>
-                    <option value="modular_1to1" ${state.sliceSheetMode === "modular_1to1" ? "selected" : ""}>Pure 1:1 mm ModelSpace</option>
-                  </select>
-                </div>
-              </div>
-              ${curViewDef.hasStation ? `
-              <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:10px;align-items:center">
-                <span style="font-size:12px;font-weight:700;color:var(--ink2)">Cut Station Position:</span>
-                <input type="range" id="m-sl-ratio" min="5" max="95" step="1" value="${Math.round(Number(state.sliceStationRatio || 0.5) * 100)}" style="width:170px">
-                <span class="mono" id="m-sl-ratio-lbl" style="font-size:12.5px;font-weight:800">${Number(state.sliceStationRatio || 0.5).toFixed(2)} L/H</span>
-                <button type="button" class="m-btn sm" data-sl-preset-r="0.08">Support (0.08)</button>
-                <button type="button" class="m-btn sm" data-sl-preset-r="0.25">Quarter (0.25)</button>
-                <button type="button" class="m-btn sm" data-sl-preset-r="0.50">Mid-Span (0.50)</button>
-              </div>` : ""}
-              <div class="m-controls" style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-                <button type="button" class="m-btn primary" id="m-sl-prev-btn" ${state.sliceLoading ? "disabled" : ""}>${state.sliceLoading ? "⏳ Drafting CAD..." : "🔍 Preview CAD"}</button>
-                <button type="button" class="m-btn" id="m-sl-dl-dxf" ${state.sliceLoading ? "disabled" : ""}>⬇ AutoCAD (.dxf)</button>
-                <button type="button" class="m-btn" id="m-sl-dl-pdf" ${state.sliceLoading ? "disabled" : ""}>📄 Vector PDF (.pdf)</button>
-                <button type="button" class="m-btn primary" id="m-sl-dl-bundle" style="margin-left:auto;background:#0f766e;border-color:#0f766e" ${state.sliceLoading ? "disabled" : ""}>📦 Full Multi-View Set</button>
-              </div>
-              ${sr && sr.ok && sr.preview_url ? `
-                <div class="gfc-preview-frame" style="margin-top:10px">
-                  <img src="${hEsc(sr.preview_url)}" alt="Submission-Grade AutoCAD Bridge Drawing" id="m-sl-prev-img" style="width:100%;display:block">
-                  <div class="gfc-preview-meta">
-                    <span><b>${hEsc((sr.view_titles || [sr.view_type]).join(" · "))}</b></span>
-                    <span style="display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap">
-                      <a class="m-btn sm primary" href="${hEsc(sr.dxf_url)}" download="${hEsc(sr.dxf_filename)}">⬇ Save .DXF</a>
-                      ${sr.pdf_url ? `<a class="m-btn sm" href="${hEsc(sr.pdf_url)}" download="${hEsc(sr.pdf_filename || "Bridge_GFC.pdf")}">📄 Save .PDF</a>` : ""}
-                    </span>
-                  </div>
-                </div>
-              ` : ""}
-            </div>
-          </div>
-        </details>
-      </div>`;
-    } else if (curSub === "boq") {
-      // =========================================================================
-      // SUB-TAB 2: DETAILED 7-SHEET SOR ESTIMATE & RATE ENGINE
-      // =========================================================================
-      html += `<div id="dl-report-studio-mount"></div>`;
-    } else {
-      // =========================================================================
-      // SUB-TAB 3: COMPLETE 14-CHAPTER DETERMINISTIC PROOF DESIGN REPORT
-      // =========================================================================
-      html += `<div class="m-card" id="m-stage4-report-card">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:12px">
-          <div>
-            <h3 style="margin:0;font-size:15.5px;color:#0f2b46">📘 Complete Bridge Proof Design Calculation Report (14-Chapter D&amp;D / IIT Proof Standard)</h3>
-            <div style="font-size:12.5px;color:var(--ink2);margin-top:4px">
-              Generates clause-by-clause Hydraulic &amp; Scour Calculations (<code>IRC:78</code>), Moving-Load Envelopes (<code>IRC:6 Class 70R + Class A</code>), Superstructure ULS/SLS Checks (<code>IRC:112 / IRC:22 / IRC:24 / IRC:SP:137</code>), Bearings (<code>IRC:83</code>), Pier &amp; Seismic Checks (<code>IRC:SP:114</code>), Abutment Stability, Foundations &amp; BOQ Summary in <b>Word (.docx)</b>, <b>Submission PDF (.pdf)</b> &amp; <b>Formula Excel (.xlsx)</b>.
-            </div>
-          </div>
-          <span class="m-badge ${activeMidasId ? "ok" : "ok"}" style="font-size:12px;padding:5px 10px">
-            ${activeMidasId ? `✓ Linked MIDAS Civil NX Run: ${hEsc(activeMidasId)}` : "✓ Ready Anytime · Deterministic IRC Proof Engine (All 12 Bridges)"}
-          </span>
-        </div>
-
-        <div class="gfc-meta-grid" style="margin-bottom:12px">
-          <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Report Scope</label>
-            <select id="m-rep-scope" style="width:100%">
-              <option value="complete" ${state.reportScope === "complete" ? "selected" : ""}>Complete Bridge (Hydraulics + Super + Sub + Foundation + BOQ)</option>
-              <option value="superstructure" ${state.reportScope === "superstructure" ? "selected" : ""}>Superstructure &amp; Bearings Only</option>
-              <option value="substructure" ${state.reportScope === "substructure" ? "selected" : ""}>Substructure, Abutment &amp; Foundation Only</option>
+      <div class="gfc-meta-grid" style="margin-bottom:14px">
+        <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Project Title</label><input type="text" id="m-ho-proj" value="${hEsc(state.gfcMeta.project_title)}" placeholder="Auto from Active Bridge"></div>
+        <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Client / Department</label><input type="text" id="m-ho-client" value="${hEsc(state.gfcMeta.client_name)}" placeholder="EXECUTIVE ENGINEER, PWD (B&amp;R) DIVISION"></div>
+        <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Design Consultant</label><input type="text" id="m-ho-cons" value="${hEsc(state.gfcMeta.consultant_name)}" placeholder="DESIGN LINE CONSULTANCY SERVICES"></div>
+        <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Drawing Prefix &amp; Preferred SOR</label>
+          <div style="display:grid;grid-template-columns:1fr 1.1fr;gap:6px">
+            <input type="text" id="m-ho-pref" value="${hEsc(state.gfcMeta.drawing_prefix)}" placeholder="DLCS/BRG/2026">
+            <select id="m-ho-sor">
+              <option value="haryana_hsr_2024" ${curSor === "haryana_hsr_2024" ? "selected" : ""}>Haryana HSR</option>
+              <option value="jk_jammu_sor_2022_24" ${curSor === "jk_jammu_sor_2022_24" ? "selected" : ""}>J&amp;K PW(R&amp;B) SOR</option>
             </select>
           </div>
-          <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Document Number</label><input type="text" id="m-rep-docno" value="${hEsc(state.reportMeta.doc_no)}" placeholder="DLCSPL-D&D-BRG-R0"></div>
-          <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Revision</label><input type="text" id="m-rep-rev" value="${hEsc(state.reportMeta.revision || "R0")}" placeholder="R0"></div>
-          <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Client / Authority</label><input type="text" id="m-rep-client" value="${hEsc(state.gfcMeta.client_name)}" placeholder="STATE PWD (B&R) / NHAI"></div>
-          <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Project Title</label><input type="text" id="m-rep-proj" value="${hEsc(state.gfcMeta.project_title)}" placeholder="Auto from Active Bridge"></div>
-          <div><label style="font-size:11.5px;font-weight:700;color:var(--ink2)">Designed / Checked / Approved By</label>
-            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px">
-              <input type="text" id="m-rep-des" value="${hEsc(state.reportMeta.designed_by)}" placeholder="Designed By">
-              <input type="text" id="m-rep-chk" value="${hEsc(state.reportMeta.checked_by)}" placeholder="Checked By">
-              <input type="text" id="m-rep-app" value="${hEsc(state.reportMeta.approved_by)}" placeholder="Approved By">
+        </div>
+      </div>
+
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="m-btn primary" id="m-btn-export-handover-zip" style="background:#0f766e;border-color:#0f766e;padding:10px 18px;font-size:13.5px;font-weight:800" ${state.handoverLoading ? "disabled" : ""}>
+          ${state.handoverLoading ? "⏳ Building 3D BIM + MIDAS Handover Pack..." : "📦 Export Complete Handover Pack (.ZIP)"}
+        </button>
+        <button type="button" class="m-btn" id="m-btn-export-ho-dxf" style="border-color:#0f766e;color:#0f766e;font-weight:700" ${state.handoverLoading ? "disabled" : ""}>🔩 3D Bridge + Rebar (.DXF)</button>
+        <button type="button" class="m-btn" id="m-btn-export-ho-conc" style="border-color:#0284c7;color:#0369a1;font-weight:700" ${state.handoverLoading ? "disabled" : ""}>🧱 3D Concrete Only (.DXF)</button>
+        <button type="button" class="m-btn" id="m-btn-export-ho-json" style="border-color:#4338ca;color:#312e81;font-weight:700" ${state.handoverLoading ? "disabled" : ""}>📋 3D + MIDAS Handover (.JSON)</button>
+        <button type="button" class="m-btn sm" id="m-btn-export-ho-lisp" style="border-color:#64748b;color:#334155;font-weight:700" ${state.handoverLoading ? "disabled" : ""}>⚙ AutoCAD 3D Helper (.LSP)</button>
+      </div>
+
+      ${hr ? `
+        ${hrStale ? `<div style="margin-top:10px;padding:7px 11px;border:1px solid rgba(245,158,11,0.5);border-radius:8px;background:rgba(245,158,11,0.12);font-size:12px;color:#92400e">⚠ Bridge parameters or Rebar Template changed since last export. Click <b>Export Complete Handover Pack (.ZIP)</b> to refresh.</div>` : ""}
+        <div style="margin-top:14px;padding:12px 14px;border:1px solid #99f6e4;border-radius:10px;background:#ffffff">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+            <div>
+              <span class="m-badge ok" style="margin-right:6px">✓ Contract v1.0 Verified</span>
+              <b><code>${hEsc(hr.zip_filename)}</code></b> (${hr.zip_size_kb} KB) · 3D Meshes: <code>${hr.entity_counts ? hr.entity_counts.concrete_meshes : 0}</code> · 3D Rebar Bars: <code>${hr.entity_counts ? hr.entity_counts.rebar_polylines : 0}</code> (${Number(hr.total_rebar_kg || 0).toLocaleString("en-IN")} kg)
+            </div>
+            <div style="display:inline-flex;gap:8px;flex-wrap:wrap">
+              <a class="m-btn sm primary" href="${hEsc(hr.zip_url)}" download="${hEsc(hr.zip_filename)}" style="background:#0f766e;border-color:#0f766e">📦 Save .ZIP</a>
+              <a class="m-btn sm" href="${hEsc(hr.dxf_rebar_url)}" download="${hEsc(hr.dxf_rebar_filename)}" style="border-color:#0f766e;color:#0f766e">🔩 Save 3D .DXF</a>
+              <a class="m-btn sm" href="${hEsc(hr.handover_json_url)}" download="${hEsc(hr.handover_json_filename)}" style="border-color:#4338ca;color:#312e81">📋 Save .JSON</a>
             </div>
           </div>
+          ${hr.preview_url ? `<div class="gfc-preview-frame"><img src="${hEsc(hr.preview_url)}" alt="3D Bridge BIM Preview" id="m-ho-prev-img" style="max-height:360px;object-fit:contain;margin:0 auto;display:block"></div>` : ""}
         </div>
+      ` : ""}
+    </div>`;
 
-        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-          <button type="button" class="m-btn primary" id="m-btn-compile-report" style="background:#1d4ed8;border-color:#1d4ed8;padding:10px 18px;font-size:13.5px;font-weight:800" ${state.reportLoading ? "disabled" : ""}>
-            ${state.reportLoading ? "⏳ Compiling 14-Chapter Proof Calculation Report..." : "📘 Compile Complete Design Calculation Report (.DOCX + .PDF + .XLSX + .ZIP)"}
+    // CARD 2: PORTABLE `bridge-gfc-suite` SKILL DOWNLOAD FOR ANTIGRAVITY & CLAUDE CODE
+    html += `<div class="m-card" id="m-stage4-skill-card" style="padding:18px 20px;border:1.5px solid #4f46e5;background:linear-gradient(135deg,#ffffff 0%,#eef2ff 100%)">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px">
+        <div style="flex:1 1 520px">
+          <h3 style="margin:0;font-size:16px;color:#1e1b4b;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span>🧠 2. Portable AI Engineering Skill — <code>bridge-gfc-suite</code></span>
+            <span class="m-badge ok" style="background:#e0e7ff;color:#312e81;border-color:#818cf8">Works in Google Antigravity &amp; Claude Code</span>
+          </h3>
+          <div style="font-size:12.5px;color:#334155;margin-top:6px;line-height:1.5">
+            Install this Skill once in <b>Google Antigravity</b> or <b>Claude Code</b> and feed it the exported <code>Bridge_Handover_Pack.zip</code> above to automatically produce &amp; self-verify:
+          </div>
+          <ul style="margin:8px 0 10px 18px;padding:0;font-size:12.5px;color:#1e293b;line-height:1.55">
+            <li><b>Bridge 2D GFC Drawings (Bridge-Domain Only):</b> 15+ Consultant PSC Sheets + Dynamic 3D-BIM Sliced Bridge Views (<code>.LSP</code> + AutoCAD R2018 <code>.DXF</code> + Crisp White A1 <code>.PDF</code> + 100% View-Matched <code>IS:2502</code> BBS) + <b>Learnable Sample Drawing Style Library</b> (save &amp; reuse your own sample drawing styles on command!).</li>
+            <li><b>4-Volume Consultant Design Calculation Report:</b> Superstructure, Deck Slab, Bearing Reactions &amp; Substructure/Foundation (Editable <code>.DOCX</code> + Merged Master <code>.PDF</code>).</li>
+            <li><b>3D &amp; BBS-Synced Detailed Estimate &amp; BOQ:</b> Multi-sheet Live-Formula Excel (<code>.XLSX</code>) + Print-Ready <code>.PDF</code>.</li>
+          </ul>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;min-width:260px">
+          <a class="m-btn primary" id="m-btn-download-bridge-skill" href="/api/stage3/download-bridge-skill" download="bridge-gfc-suite.zip" style="background:#4338ca;border-color:#4338ca;padding:10px 16px;font-size:13.5px;font-weight:800;text-align:center;text-decoration:none">
+            ⬇ Download bridge-gfc-suite Skill (.ZIP)
+          </a>
+          <button type="button" class="m-btn" id="m-btn-copy-skill-prompt" style="border-color:#4338ca;color:#312e81;font-weight:700">
+            📋 Copy Prompt for Antigravity / Claude Code
           </button>
-          ${rep && rep.ok ? `
-            <a class="m-btn primary" href="${hEsc(rep.pdf_url)}" download="${hEsc(rep.pdf_filename)}" style="background:#b91c1c;border-color:#b91c1c;font-weight:800">📄 Submission PDF (${rep.pdf_pages || ""}p)</a>
-            <a class="m-btn primary" href="${hEsc(rep.docx_url)}" download="${hEsc(rep.docx_filename)}" style="background:#1e40af;border-color:#1e40af;font-weight:800">📝 Editable Word (.DOCX)</a>
-            <a class="m-btn" href="${hEsc(rep.xlsx_url)}" download="${hEsc(rep.xlsx_filename)}" style="border-color:#15803d;color:#15803d;font-weight:800">📊 Calc Workbook (.XLSX)</a>
-            <a class="m-btn" href="${hEsc(rep.zip_url)}" download="${hEsc(rep.zip_filename)}" style="border-color:#0f766e;color:#0f766e;font-weight:800">📦 Complete Dossier (.ZIP)</a>
-          ` : ""}
         </div>
-
-        ${rep && rep.ok ? `
-          ${repIsStale ? `<div style="margin-top:10px;padding:7px 11px;border:1px solid rgba(245,158,11,0.5);border-radius:8px;background:rgba(245,158,11,0.10);font-size:12px;color:#92400e">⚠ Bridge parameters changed since this report was compiled. Click <b>Compile Complete Design Calculation Report</b> to refresh.</div>` : ""}
-          <div style="margin-top:14px;padding:12px 14px;border:1px solid #bfdbfe;border-radius:10px;background:#eff6ff">
-            <div style="font-size:13px;font-weight:800;color:#1e3a8a;margin-bottom:6px">
-              ✓ Report Compiled Successfully — <code>${hEsc(rep.pdf_filename)}</code> ${rep.pdf_pages ? `(${rep.pdf_pages} Pages)` : ""} · ${rep.midas_attached ? "MIDAS 3D FEA Verified" : "IRC Analytical Proof Verified"}
-            </div>
-            ${Array.isArray(rep.preview_urls) && rep.preview_urls.length ? `
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:8px">
-                ${rep.preview_urls.slice(0, 4).map(u => `<img src="${hEsc(u)}" alt="Design Report Engineering Diagram" style="width:100%;border:1px solid #cbd5e1;border-radius:8px;background:#fff"/>`).join("")}
-              </div>
-            ` : ""}
-          </div>
-        ` : ""}
-      </div>`;
-    }
+      </div>
+      <div style="margin-top:10px;padding:9px 12px;border:1px dashed #a5b4fc;border-radius:8px;background:#f8fafc;font-size:11.5px;color:#334155">
+        <b>Quick Install:</b> Extract <code>bridge-gfc-suite.zip</code> into <code>~/.gemini/config/skills/bridge-gfc-suite</code> (Antigravity) or <code>~/.claude/skills/bridge-gfc-suite</code> (Claude Code).<br>
+        <b>Ready Prompt:</b> <code id="m-skill-ready-prompt">${hEsc(readyPrompt)}</code>
+      </div>
+    </div>`;
 
     html += `</div>`;
     body.innerHTML = html;
 
-    // Bind Top Sub-Tab Switcher
-    body.querySelectorAll("[data-out-subtab]").forEach(btn => {
-      btn.onclick = () => {
-        state.outputsSubTab = btn.getAttribute("data-out-subtab") || "drawings";
-        renderDrawingsPanel();
-      };
-    });
-
-    if (curSub === "boq" && window.DL_REPORT_STUDIO && typeof window.DL_REPORT_STUDIO.mount === "function") {
-      window.DL_REPORT_STUDIO.mount("dl-report-studio-mount");
-    }
-
-    // Bind Universal Component 21-Layer AutoLISP Shop Drawing Pack (All 12 Bridges)
-    const blspThemeSel = document.getElementById("m-bridge-lsp-theme");
-    if (blspThemeSel) blspThemeSel.onchange = e => { state.bridgeLspTheme = e.target.value; if (state.bridgeLspPack && state.bridgeLspPack.ok) runStage4BridgeAutolispPack(null); };
-    const blspPrevBtn = document.getElementById("m-btn-bridge-lsp-prev");
-    if (blspPrevBtn) blspPrevBtn.onclick = () => runStage4BridgeAutolispPack(null);
-    const blspDlLsp = document.getElementById("m-btn-bridge-dl-lsp");
-    if (blspDlLsp) blspDlLsp.onclick = () => runStage4BridgeAutolispPack("lsp");
-    const blspDlDxf = document.getElementById("m-btn-bridge-dl-dxf");
-    if (blspDlDxf) blspDlDxf.onclick = () => runStage4BridgeAutolispPack("dxf");
-    const blspDlPdf = document.getElementById("m-btn-bridge-dl-pdf");
-    if (blspDlPdf) blspDlPdf.onclick = () => runStage4BridgeAutolispPack("pdf");
-    const blspDlZip = document.getElementById("m-btn-bridge-dl-zip");
-    if (blspDlZip) blspDlZip.onclick = () => runStage4BridgeAutolispPack("zip");
-    body.querySelectorAll("[data-blsp-comp]").forEach(btn => {
-      btn.onclick = () => runStage4BridgeAutolispPack(null, btn.getAttribute("data-blsp-comp"));
-    });
-
-    // K-139: 3-Tier Modular Consultant AutoLISP Suite bindings
-    const modThemeSel = document.getElementById("m-mod-lsp-theme");
-    if (modThemeSel) modThemeSel.onchange = e => { state.modLspTheme = e.target.value; if (state.modLspPack && state.modLspPack.ok) runModularLspPack(null); };
-    const modPrevBtn = document.getElementById("m-btn-mod-lsp-prev");
-    if (modPrevBtn) modPrevBtn.onclick = () => runModularLspPack(null);
-    const modZipBtn = document.getElementById("m-btn-mod-lsp-zip");
-    if (modZipBtn) modZipBtn.onclick = () => runModularLspPack("zip");
-    body.querySelectorAll("[data-mod-lsp-sheet]").forEach(btn => {
-      btn.onclick = () => runModularLspPack(null, btn.getAttribute("data-mod-lsp-sheet"));
-    });
-
-    const advDrawer = document.getElementById("m-adv-cad-drawer");
-    if (advDrawer) advDrawer.ontoggle = () => { state.advCadOpen = advDrawer.open; };
-
-    // Bind Sub-Tab 3: Design Report Compiler & Metadata
-    const repScopeEl = document.getElementById("m-rep-scope");
-    if (repScopeEl) repScopeEl.onchange = e => { state.reportScope = e.target.value; };
-    const bindRepMeta = (id, key, onGfc) => {
-      const el = document.getElementById(id);
-      if (el) el.onchange = e => { if (onGfc) state.gfcMeta[key] = e.target.value; else state.reportMeta[key] = e.target.value; };
-    };
-    bindRepMeta("m-rep-docno", "doc_no", false);
-    bindRepMeta("m-rep-rev", "revision", false);
-    bindRepMeta("m-rep-client", "client_name", true);
-    bindRepMeta("m-rep-proj", "project_title", true);
-    bindRepMeta("m-rep-des", "designed_by", false);
-    bindRepMeta("m-rep-chk", "checked_by", false);
-    bindRepMeta("m-rep-app", "approved_by", false);
-    const compileRepBtn = document.getElementById("m-btn-compile-report");
-    if (compileRepBtn) compileRepBtn.onclick = () => generateDesignReport(null);
-
-    // Stage-3 Route A: Pure 3D Bridge AutoCAD DXF listeners (Concrete-Only + With-Rebar + AutoLISP Helper)
-    const p3dModeSel = document.getElementById("m-3d-dxf-mode");
-    if (p3dModeSel) p3dModeSel.onchange = e => { state.pure3dDxfMode = e.target.value; };
-    const p3dPrevBtn = document.getElementById("m-btn-3d-dxf-prev");
-    if (p3dPrevBtn) p3dPrevBtn.onclick = () => runPure3DBridgeDxfExport(false, state.pure3dDxfMode);
-    const p3dConcBtn = document.getElementById("m-btn-export-3d-concrete");
-    if (p3dConcBtn) p3dConcBtn.onclick = () => runPure3DBridgeDxfExport(true, "concrete_only");
-    const p3dDlBtn = document.getElementById("m-btn-export-3d-dxf");
-    if (p3dDlBtn) p3dDlBtn.onclick = () => runPure3DBridgeDxfExport(true, "concrete_and_rebar");
-    const p3dLispBtn = document.getElementById("m-btn-export-3d-lisp");
-    if (p3dLispBtn) p3dLispBtn.onclick = () => runPure3DBridgeDxfExport("lisp", state.pure3dDxfMode);
-    const p3dImg = document.getElementById("m-3d-dxf-prev-img");
-    if (p3dImg && state.pure3dDxfResult) {
-      p3dImg.onclick = () => showLightbox(state.pure3dDxfResult.preview_url, `Pure 3D Bridge DXF — ${state.pure3dDxfResult.dxf_filename}`);
-    }
-
-    // Stage-3 Route A2: PSC Precast L-Girder Parametric AutoLISP SD Sheet listeners (K-120)
-    const psciThemeSel = document.getElementById("m-psci-lsp-theme");
-    if (psciThemeSel) psciThemeSel.onchange = e => { state.psciLspTheme = e.target.value; if (state.psciLspPack && state.psciLspPack.ok) runStage3PsciAutolispPack(null); };
-    const psciPrevBtn = document.getElementById("m-btn-psci-lsp-prev");
-    if (psciPrevBtn) psciPrevBtn.onclick = () => runStage3PsciAutolispPack(null);
-    const psciDlLspBtn = document.getElementById("m-btn-psci-dl-lsp");
-    if (psciDlLspBtn) psciDlLspBtn.onclick = () => runStage3PsciAutolispPack("lsp");
-    const psciDlDxfBtn = document.getElementById("m-btn-psci-dl-dxf");
-    if (psciDlDxfBtn) psciDlDxfBtn.onclick = () => runStage3PsciAutolispPack("dxf");
-    const psciDlPdfBtn = document.getElementById("m-btn-psci-dl-pdf");
-    if (psciDlPdfBtn) psciDlPdfBtn.onclick = () => runStage3PsciAutolispPack("pdf");
-
-    // Stage-3 Route B: Active-Only AutoCAD Section & View Slicer + Interactive Mouse Cutting Plane listeners (K-95)
-    const slMode = document.getElementById("m-sl-mode");
-    if (slMode) slMode.onchange = e => { state.sliceMode = e.target.value; state.savedCutsScopeLoaded = ""; state.drawCutMode = false; renderDrawingsPanel(); };
-    const slComp = document.getElementById("m-sl-comp");
-    if (slComp) slComp.onchange = e => { state.sliceComponent = e.target.value; state.savedCutsScopeLoaded = ""; state.drawCutMode = false; renderDrawingsPanel(); };
-    const slView = document.getElementById("m-sl-view");
-    if (slView) slView.onchange = e => { state.sliceViewType = e.target.value; state.drawCutMode = false; renderDrawingsPanel(); };
-    const slRebarMode = document.getElementById("m-sl-rebar-mode");
-    if (slRebarMode) slRebarMode.onchange = e => {
-      state.sliceIncludeRebar = (e.target.value !== "concrete_only");
-      state.drawCutWithRebar = state.sliceIncludeRebar;
-      renderDrawingsPanel();
-    };
-    const slShowParentCuts = document.getElementById("m-sl-show-parent-cuts");
-    if (slShowParentCuts) slShowParentCuts.onchange = e => { state.showCutsOnParent = e.target.checked; };
-    const slQuickPlan = document.getElementById("m-sl-quick-cut-plan");
-    if (slQuickPlan) slQuickPlan.onclick = () => runModularSlicePreview("plan", false, { enterDrawModeAfter: true });
-    const slQuickElev = document.getElementById("m-sl-quick-cut-elev");
-    if (slQuickElev) slQuickElev.onclick = () => runModularSlicePreview("elevation", false, { enterDrawModeAfter: true });
-    body.querySelectorAll(".m-sl-custom-chk").forEach(chk => {
-      chk.onchange = () => {
-        const val = chk.value;
-        if (chk.checked) {
-          if (!state.sliceCustomComps.includes(val)) state.sliceCustomComps.push(val);
-        } else {
-          if (state.sliceCustomComps.length > 1) {
-            state.sliceCustomComps = state.sliceCustomComps.filter(x => x !== val);
-          } else {
-            chk.checked = true;
-            if (typeof toast === "function") toast("Keep at least 1 component selected.", true);
-            return;
-          }
-        }
-        state.savedCutsScopeLoaded = "";
-        renderDrawingsPanel();
-      };
-    });
-    const slRatio = document.getElementById("m-sl-ratio");
-    if (slRatio) slRatio.oninput = e => {
-      state.sliceStationRatio = Number(e.target.value) / 100;
-      const lb = document.getElementById("m-sl-ratio-lbl");
-      if (lb) lb.textContent = `${state.sliceStationRatio.toFixed(2)} L/H`;
-    };
-    body.querySelectorAll("[data-sl-preset-r]").forEach(btn => {
-      btn.onclick = () => {
-        state.sliceStationRatio = Number(btn.dataset.slPresetR);
-        const slR = document.getElementById("m-sl-ratio");
-        if (slR) slR.value = Math.round(state.sliceStationRatio * 100);
-        const lb = document.getElementById("m-sl-ratio-lbl");
-        if (lb) lb.textContent = `${state.sliceStationRatio.toFixed(2)} L/H`;
-      };
-    });
-    const slSheetMode = document.getElementById("m-sl-sheet-mode");
-    if (slSheetMode) slSheetMode.onchange = e => { state.sliceSheetMode = e.target.value; };
-    const slBbs = document.getElementById("m-sl-bbs");
-    if (slBbs) slBbs.onchange = e => { state.sliceIncludeBbs = e.target.checked; };
-    const slPrevBtn = document.getElementById("m-sl-prev-btn");
-    if (slPrevBtn) slPrevBtn.onclick = () => runModularSlicePreview(null, false);
-    const slDlDxf = document.getElementById("m-sl-dl-dxf");
-    if (slDlDxf) slDlDxf.onclick = () => {
-      const curCut = state.activeCutId ? (state.savedSectionCuts || []).find(c => c.id === state.activeCutId) : null;
-      runModularSlicePreview(curCut ? "custom_section" : null, "dxf", curCut ? { customCut: curCut } : null);
-    };
-    const slDlPdf = document.getElementById("m-sl-dl-pdf");
-    if (slDlPdf) slDlPdf.onclick = () => {
-      const curCut = state.activeCutId ? (state.savedSectionCuts || []).find(c => c.id === state.activeCutId) : null;
-      runModularSlicePreview(curCut ? "custom_section" : null, "pdf", curCut ? { customCut: curCut } : null);
-    };
-    const slDlBun = document.getElementById("m-sl-dl-bundle");
-    if (slDlBun) slDlBun.onclick = () => runModularSlicePreview("multi_view_bundle", "dxf");
-
-    // Stored Named Section Cuts chips & Parent+Cuts coordinated sheet
-    body.querySelectorAll("[data-sl-open-cut]").forEach(btn => {
-      btn.onclick = () => {
-        const cidCut = btn.getAttribute("data-sl-open-cut");
-        const found = (state.savedSectionCuts || []).find(c => c.id === cidCut);
-        if (found) runModularSlicePreview("custom_section", false, { customCut: found });
-      };
-    });
-    body.querySelectorAll("[data-sl-del-cut]").forEach(btn => {
-      btn.onclick = e => {
-        e.stopPropagation();
-        deleteSavedSectionCut(btn.getAttribute("data-sl-del-cut"));
-      };
-    });
-    const slParentCutsSheet = document.getElementById("m-sl-dl-parent-cuts-sheet");
-    if (slParentCutsSheet) slParentCutsSheet.onclick = () => runModularSlicePreview("parent_with_cuts_sheet", false, { parentViewType: state.lastParentViewType || "plan" });
-
-    // Interactive Mouse Cutting Plane Toolbar + Live SVG Overlay (K-95)
-    const slBtnDrawCut = document.getElementById("m-sl-btn-draw-cut");
-    if (slBtnDrawCut) slBtnDrawCut.onclick = () => {
-      state.drawCutMode = !state.drawCutMode;
-      state.drawCutPts = [];
-      state.drawCutHoverPt = null;
-      if (state.drawCutMode) {
-        state.drawCutName = _nextAutoCutName(state.savedSectionCuts);
-        state.drawCutWithRebar = Boolean(state.sliceIncludeRebar);
-      }
-      renderDrawingsPanel();
-    };
-    const slBackParent = document.getElementById("m-sl-btn-back-parent");
-    if (slBackParent) slBackParent.onclick = () => {
-      const curCut = state.activeCutId ? (state.savedSectionCuts || []).find(c => c.id === state.activeCutId) : null;
-      const pv = (curCut && curCut.parent_view) || state.lastParentViewType || "plan";
-      state.showCutsOnParent = true;
-      runModularSlicePreview(pv, false);
-    };
-    const slCutNameInp = document.getElementById("m-sl-cut-name");
-    if (slCutNameInp) slCutNameInp.oninput = e => {
-      state.drawCutName = String(e.target.value || "").toUpperCase();
-      const sb = document.getElementById("m-sl-btn-save-cut");
-      if (sb) sb.textContent = `💾 Save & Cut SECTION ${state.drawCutName || "A-A"}`;
-      if (typeof window._dlRedrawStage3CutSvg === "function") window._dlRedrawStage3CutSvg();
-    };
-    const slCutRebarSel = document.getElementById("m-sl-cut-rebar");
-    if (slCutRebarSel) slCutRebarSel.onchange = e => { state.drawCutWithRebar = (e.target.value !== "concrete_only"); };
-    const slCutOrthoChk = document.getElementById("m-sl-cut-ortho");
-    if (slCutOrthoChk) slCutOrthoChk.onchange = e => { state.drawCutOrtho = e.target.checked; };
-    const slFlipCutBtn = document.getElementById("m-sl-btn-flip-cut");
-    if (slFlipCutBtn) slFlipCutBtn.onclick = () => {
-      state.drawCutLookDir = state.drawCutLookDir >= 0 ? -1 : 1;
-      if (typeof window._dlRedrawStage3CutSvg === "function") window._dlRedrawStage3CutSvg();
-    };
-    const slSaveCutBtn = document.getElementById("m-sl-btn-save-cut");
-    if (slSaveCutBtn) slSaveCutBtn.onclick = () => saveAndRunMouseSectionCut();
-    const slCancelCutBtn = document.getElementById("m-sl-btn-cancel-cut");
-    if (slCancelCutBtn) slCancelCutBtn.onclick = () => {
-      state.drawCutMode = false;
-      state.drawCutPts = [];
-      state.drawCutHoverPt = null;
-      renderDrawingsPanel();
-    };
-
-    const slCutSvg = document.getElementById("m-sl-cut-svg");
-    if (slCutSvg && state.drawCutMode && state.sliceResult && state.sliceResult.view_mapping) {
-      const vm = state.sliceResult.view_mapping;
-      const [xl0, xl1] = vm.dxf_xlim || [-5000, 5000];
-      const [yl0, yl1] = vm.dxf_ylim || [-3000, 3000];
-      const duV = Number(vm.view_du || 0);
-      const dvV = Number(vm.view_dv || 0);
-      const clientToModelUV = evt => {
-        const rc = slCutSvg.getBoundingClientRect();
-        const fx = Math.max(0, Math.min(1, (evt.clientX - rc.left) / Math.max(1, rc.width)));
-        const fy = Math.max(0, Math.min(1, (evt.clientY - rc.top) / Math.max(1, rc.height)));
-        let uM = (xl0 + fx * (xl1 - xl0)) - duV;
-        let vM = (yl1 - fy * (yl1 - yl0)) - dvV;
-        if (state.drawCutOrtho && state.drawCutPts.length === 1) {
-          const [u0, v0] = state.drawCutPts[0];
-          if (Math.abs(uM - u0) >= Math.abs(vM - v0)) vM = v0;
-          else uM = u0;
-        }
-        return [Math.round(uM), Math.round(vM)];
-      };
-      const modelToSvgXY = (uM, vM) => [
-        ((uM + duV - xl0) / Math.max(1e-6, xl1 - xl0)) * 1000,
-        ((yl1 - (vM + dvV)) / Math.max(1e-6, yl1 - yl0)) * 600,
-      ];
-      const badgeLetter = nm => {
-        const cl = String(nm || "A-A").trim().toUpperCase().replace(/^SECTION\s+/, "");
-        const m = cl.match(/^([A-Z0-9]{1,3})\s*[-–—]\s*\1$/);
-        if (m) return m[1];
-        const m2 = cl.match(/^([A-Z0-9]{1,3})/);
-        return m2 ? m2[1] : "A";
-      };
-      const redrawCutSvg = () => {
-        const pts = state.drawCutPts || [];
-        const pA = pts[0] || null;
-        const pB = pts[1] || (pts.length === 1 ? state.drawCutHoverPt : null);
-        let mk = "";
-        if (pA && !pB) {
-          const [x1, y1] = modelToSvgXY(pA[0], pA[1]);
-          mk += `<circle cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="6" fill="#b91c1c" stroke="#ffffff" stroke-width="2"/>`;
-        } else if (pA && pB) {
-          const [x1, y1] = modelToSvgXY(pA[0], pA[1]);
-          const [x2, y2] = modelToSvgXY(pB[0], pB[1]);
-          const dx = x2 - x1, dy = y2 - y1, len = Math.max(1, Math.hypot(dx, dy));
-          const tx = dx / len, ty = dy / len;
-          // Screen Y is inverted vs DXF Y, so viewing direction normal matches backend look_dir * (-tv, tu)!
-          const look = state.drawCutLookDir >= 0 ? 1 : -1;
-          const mDx = pB[0] - pA[0], mDy = pB[1] - pA[1], mL = Math.max(1, Math.hypot(mDx, mDy));
-          const mNx = look * (-mDy / mL), mNy = look * (mDx / mL);
-          const [ax1, ay1] = modelToSvgXY(pA[0] + mNx * 550, pA[1] + mNy * 550);
-          const adx = ax1 - x1, ady = ay1 - y1, aL = Math.max(1, Math.hypot(adx, ady));
-          const nx = adx / aL, ny = ady / aL;
-          const ltr = badgeLetter(state.drawCutName || "A-A");
-          mk += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#b91c1c" stroke-width="3.2" stroke-dasharray="14,5,3,5"/>`;
-          [[x1, y1, -1], [x2, y2, 1]].forEach(([ex, ey, sgn]) => {
-            const txEnd = ex + nx * 26, tyEnd = ey + ny * 26;
-            const b1x = txEnd - nx * 11 + tx * 5.5, b1y = tyEnd - ny * 11 + ty * 5.5;
-            const b2x = txEnd - nx * 11 - tx * 5.5, b2y = tyEnd - ny * 11 - ty * 5.5;
-            mk += `<line x1="${ex.toFixed(1)}" y1="${ey.toFixed(1)}" x2="${txEnd.toFixed(1)}" y2="${tyEnd.toFixed(1)}" stroke="#b91c1c" stroke-width="2.6"/>`;
-            mk += `<polygon points="${txEnd.toFixed(1)},${tyEnd.toFixed(1)} ${b1x.toFixed(1)},${b1y.toFixed(1)} ${b2x.toFixed(1)},${b2y.toFixed(1)}" fill="#b91c1c"/>`;
-            const bx = ex + sgn * tx * 18 + nx * 14, by = ey + sgn * ty * 18 + ny * 14;
-            mk += `<circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="12" fill="#ffffff" stroke="#b91c1c" stroke-width="2.2"/>`;
-            mk += `<text x="${bx.toFixed(1)}" y="${(by + 4).toFixed(1)}" fill="#b91c1c" font-size="11.5" font-weight="900" font-family="monospace" text-anchor="middle">${hEsc(ltr)}</text>`;
-          });
-          const mx = 0.5 * (x1 + x2), my = 0.5 * (y1 + y2);
-          mk += `<rect x="${(mx - 62).toFixed(1)}" y="${(my - 12).toFixed(1)}" width="124" height="18" rx="4" fill="#991b1b" fill-opacity="0.90"/>`;
-          mk += `<text x="${mx.toFixed(1)}" y="${(my + 1).toFixed(1)}" fill="#ffffff" font-size="10.5" font-weight="800" font-family="monospace" text-anchor="middle">SEC ${hEsc(state.drawCutName || "A-A")} (${Math.round(mL)}mm)</text>`;
-        } else if (state.drawCutHoverPt) {
-          const [hx, hy] = modelToSvgXY(state.drawCutHoverPt[0], state.drawCutHoverPt[1]);
-          mk += `<line x1="${hx.toFixed(1)}" y1="0" x2="${hx.toFixed(1)}" y2="600" stroke="#b91c1c" stroke-opacity="0.28" stroke-width="1" stroke-dasharray="4,4"/>`;
-          mk += `<line x1="0" y1="${hy.toFixed(1)}" x2="1000" y2="${hy.toFixed(1)}" stroke="#b91c1c" stroke-opacity="0.28" stroke-width="1" stroke-dasharray="4,4"/>`;
-          mk += `<circle cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="4.5" fill="#b91c1c"/>`;
-        }
-        slCutSvg.innerHTML = mk;
-      };
-      window._dlRedrawStage3CutSvg = redrawCutSvg;
-      redrawCutSvg();
-      slCutSvg.onmousemove = evt => {
-        state.drawCutHoverPt = clientToModelUV(evt);
-        redrawCutSvg();
-      };
-      slCutSvg.onclick = evt => {
-        evt.stopPropagation();
-        const pt = clientToModelUV(evt);
-        if (state.drawCutPts.length >= 2) {
-          state.drawCutPts = [pt];
-        } else {
-          state.drawCutPts.push(pt);
-        }
-        const sb = document.getElementById("m-sl-btn-save-cut");
-        if (sb) sb.disabled = state.drawCutPts.length < 2;
-        const hnt = document.getElementById("m-sl-cut-hint");
-        if (hnt) {
-          hnt.textContent = state.drawCutPts.length === 1
-            ? "2) Click END point on drawing"
-            : `✓ Ready (${Math.round(Math.hypot(state.drawCutPts[1][0] - state.drawCutPts[0][0], state.drawCutPts[1][1] - state.drawCutPts[0][1]))}mm) — click Save & Cut`;
-        }
-        redrawCutSvg();
-      };
-    }
-
-    const slPrevImg = document.getElementById("m-sl-prev-img");
-    if (slPrevImg && state.sliceResult) {
-      slPrevImg.onclick = () => {
-        if (state.drawCutMode) return;
-        showLightbox(state.sliceResult.preview_url, (state.sliceResult.view_titles || ["1:1 AutoCAD View"]).join(" · "));
-      };
-    }
-
-    // Stage-3 Legacy Formal A3 GFC listeners
-    const gfcDetailsEl = document.getElementById("m-gfc-legacy-details");
-    if (gfcDetailsEl) gfcDetailsEl.ontoggle = () => { state.gfcDetailsOpen = gfcDetailsEl.open; };
-    body.querySelectorAll("[data-gfc-sheet]").forEach(btn => {
-      btn.onclick = () => { state.gfcDetailsOpen = true; loadGfcSheetPreview(btn.dataset.gfcSheet, false); };
-    });
-    const gfcPrevBtn = document.getElementById("m-gfc-prev-btn");
-    if (gfcPrevBtn) gfcPrevBtn.onclick = () => loadGfcSheetPreview(state.gfcSheetId, false);
-    const gfcEditStudioBtn = document.getElementById("m-gfc-edit-studio-btn");
-    if (gfcEditStudioBtn) gfcEditStudioBtn.onclick = () => {
-      if (window.DL_SHEET_STUDIO && typeof window.DL_SHEET_STUDIO.openSheetInStudio === "function") {
-        window.DL_SHEET_STUDIO.openSheetInStudio(state.gfcSheetId);
-      } else {
-        switchTab("sheet_studio");
-      }
-    };
-    const gfcDxfBtn = document.getElementById("m-gfc-dl-dxf");
-    if (gfcDxfBtn) gfcDxfBtn.onclick = () => loadGfcSheetPreview(state.gfcSheetId, true);
-    const gfcZipBtn = document.getElementById("m-gfc-dl-zip");
-    if (gfcZipBtn) gfcZipBtn.onclick = () => downloadFullGfcZipPack();
-    const gfcPrevImg = document.getElementById("m-gfc-prev-img");
-    if (gfcPrevImg && state.gfcPreview) {
-      gfcPrevImg.onclick = () => showLightbox(state.gfcPreview.preview_url, `${state.gfcPreview.sheet_id} — ${state.gfcPreview.sheet_title}`);
-    }
-    const bindMetaInp = (id, key) => {
+    const bindHoMeta = (id, key) => {
       const el = document.getElementById(id);
       if (el) el.onchange = e => { state.gfcMeta[key] = e.target.value; };
     };
-    bindMetaInp("m-gfc-cons", "consultant_name");
-    bindMetaInp("m-gfc-client", "client_name");
-    bindMetaInp("m-gfc-proj", "project_title");
-    bindMetaInp("m-gfc-pref", "drawing_prefix");
+    bindHoMeta("m-ho-proj", "project_title");
+    bindHoMeta("m-ho-client", "client_name");
+    bindHoMeta("m-ho-cons", "consultant_name");
+    bindHoMeta("m-ho-pref", "drawing_prefix");
+    const sorSel = document.getElementById("m-ho-sor");
+    if (sorSel) sorSel.onchange = e => { state.handoverSorId = e.target.value; };
 
-    const openSheetStudioBtn = document.getElementById("m-btn-open-sheet-studio");
-    if (openSheetStudioBtn) {
-      openSheetStudioBtn.onclick = () => {
-        state.inputsCollapsedManual = null;
-        switchTab("sheet_studio");
-      };
+    const btnZip = document.getElementById("m-btn-export-handover-zip");
+    if (btnZip) btnZip.onclick = () => exportBridgeHandoverPack({ downloadTarget: "zip" });
+    const btnDxf = document.getElementById("m-btn-export-ho-dxf");
+    if (btnDxf) btnDxf.onclick = () => exportBridgeHandoverPack({ downloadTarget: "dxf_rebar" });
+    const btnConc = document.getElementById("m-btn-export-ho-conc");
+    if (btnConc) btnConc.onclick = () => exportBridgeHandoverPack({ downloadTarget: "dxf_conc" });
+    const btnJson = document.getElementById("m-btn-export-ho-json");
+    if (btnJson) btnJson.onclick = () => exportBridgeHandoverPack({ downloadTarget: "json" });
+    const btnLisp = document.getElementById("m-btn-export-ho-lisp");
+    if (btnLisp) btnLisp.onclick = () => exportBridgeHandoverPack({ downloadTarget: "lisp" });
+
+    const prevImg = document.getElementById("m-ho-prev-img");
+    if (prevImg && hr && hr.preview_url) {
+      prevImg.onclick = () => showLightbox(hr.preview_url, `3D Bridge BIM — ${hr.zip_filename}`);
     }
-    const cadSettingsBtn = document.getElementById("m-btn-cad-2d-settings");
-    if (cadSettingsBtn) {
-      cadSettingsBtn.onclick = () => {
-        if (window.DL_CAD_SETTINGS && typeof window.DL_CAD_SETTINGS.openModal === "function") {
-          window.DL_CAD_SETTINGS.openModal({
-            onApply: () => {
-              renderDrawingsPanel();
-            },
-          });
+
+    const copyBtn = document.getElementById("m-btn-copy-skill-prompt");
+    if (copyBtn) {
+      copyBtn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(readyPrompt);
+          copyBtn.textContent = "✓ Prompt Copied!";
+          setTimeout(() => { copyBtn.textContent = "📋 Copy Prompt for Antigravity / Claude Code"; }, 2000);
+        } catch (_) {
+          if (typeof toast === "function") toast("Copy from the Ready Prompt box below.");
         }
       };
     }
@@ -3612,13 +3047,7 @@
       TABS.push(["midas", "MIDAS Civil NX Test"]);
     }
     if (!TABS.some(t => t[0] === "drawings")) {
-      TABS.push(["drawings", "Drawings & Estimates"]);
-    }
-    if (!TABS.some(t => t[0] === "final_report_ai")) {
-      TABS.push(["final_report_ai", "Final Report AI"]);
-    }
-    if (!TABS.some(t => t[0] === "sheet_studio")) {
-      TABS.push(["sheet_studio", "Custom Sheet Studio"]);
+      TABS.push(["drawings", "3D Handover & AI Skill"]);
     }
     if (!TABS.some(t => t[0] === "kb")) {
       TABS.push(["kb", "Knowledge Base & Guides"]);
@@ -4033,6 +3462,7 @@
         };
       },
       generateDesignReport,
+      exportBridgeHandoverPack,
       getActiveRebarTemplates: _collectActiveRebarTemplates,
     };
 

@@ -1,0 +1,3046 @@
+{
+  "run_id": "20261205_144350_K114_1x45m_PSCI_Final_AllPass_4e4538",
+  "timestamp": "2026-12-05T14:45:37",
+  "civil_nx_version": {
+    "NAME": "MIDAS CIVIL NX 2026 (v2.3)",
+    "LANGUAGE": "US",
+    "BUILD": "2026.10.28",
+    "USER": "Windows User",
+    "COMPANY": "Design",
+    "ARCHITECTURE": "x64",
+    "VERSION": "9.7.5",
+    "RELEASE": "3"
+  },
+  "resolved_model": {
+    "bridge_type": "psci",
+    "total_length_m": 45.0,
+    "n_spans": 1,
+    "span_lengths_m": [
+      45.0
+    ],
+    "deck_width_m": 8.4,
+    "D_total_m": 3.02,
+    "pier_type": "multi",
+    "skew_deg": 0.0,
+    "superstructure_material": "Concrete M50 (PSC Post-Tensioned)"
+  },
+  "initial_spec": {
+    "bridge_type": "psci",
+    "project_name": "K114_1x45m_PSCI_Final_AllPass",
+    "slug": "K114_1x45m_PSCI_Final_AllPass",
+    "spans": 1,
+    "span_lengths_m": [
+      45.0
+    ],
+    "L_eff_m": 45.0,
+    "L_exp_m": 46.2,
+    "L_steel_m": 46.0,
+    "continuous": false,
+    "deck_width_m": 8.4,
+    "cw_width_m": 7.5,
+    "lanes": 2,
+    "footpath": 0,
+    "ds_m": 0.22,
+    "wc_m": 0.065,
+    "D_total_m": 3.02,
+    "fckG": 50.0,
+    "fckD": 40.0,
+    "fckS": 35.0,
+    "fy_mpa": 350.0,
+    "soil_key": "medium",
+    "sbc_kpa": 275.0,
+    "zone": 4,
+    "imp": 1.2,
+    "river": false,
+    "scour_m": 4.0,
+    "H_m": 8.0,
+    "nG": 3,
+    "girder_spacing_m": 3.0,
+    "D_girder_m": 2.8,
+    "hw_m": 2.762,
+    "tw_m": 0.016,
+    "bft_m": 0.4,
+    "tft_m": 0.018,
+    "bfb_m": 0.45,
+    "tfb_m": 0.02,
+    "xg_H_m": 1.4,
+    "xg_B_m": 0.3,
+    "xg_tf_m": 0.016,
+    "xg_tw_m": 0.012,
+    "n_panels": 16,
+    "bw_m": 0.3,
+    "n_cables": 6,
+    "strands_per_cable": 16,
+    "cells": 1,
+    "cell_width_m": 44.3,
+    "cell_height_m": 3.0,
+    "ts_m": 4.43,
+    "tw_box_m": 4.43,
+    "tb_m": 4.43,
+    "cover_m": 0.6,
+    "truss_sub": "warren",
+    "truss_deck": "through",
+    "truss_h_m": 6.5,
+    "truss_bt_m": 8.9,
+    "chord_b_m": 0.0,
+    "chord_tp_m": 0.0,
+    "eigv_modes": 42,
+    "brg_h_m": 0.15,
+    "ped_h_m": 0.4,
+    "sole_t_m": 0.03,
+    "exact_baramullah": false,
+    "skew_deg": 0.0,
+    "live_load_class": "std",
+    "abutment_type": "wall",
+    "found_pier": "open",
+    "found_abut": "open",
+    "bearing_type": "auto",
+    "exposure": "moderate",
+    "rebar_grade": "Fe500D",
+    "steel_grade": "E350",
+    "wind_vb_mps": 39.0,
+    "gwt_depth_m": null,
+    "curve_radius_m": 0.0,
+    "superelev_pct": 2.5,
+    "thermal_delta_t_c": 20.0,
+    "restraint_scheme": "auto",
+    "approach_slab": true,
+    "int_diaph_count": 0,
+    "design_speed_kmh": 80.0,
+    "support_levels": [],
+    "hydraulics": {
+      "hfl": null,
+      "lwl": null,
+      "dischargeQ": null,
+      "siltF": null,
+      "floodV": null,
+      "afflux": null
+    },
+    "borehole_layers": [],
+    "pier_type": "multi",
+    "pier_col_dia_m": 1.2,
+    "pier_n_cols": 2,
+    "pier_wall_t_m": 1.1,
+    "pier_cap_w_m": 2.1,
+    "pier_cap_d_m": 1.25,
+    "pier_fnd_kind": "open",
+    "pier_pile_dia_m": 1.0,
+    "pier_pile_n_long": 2,
+    "pier_pile_n_trans": 2,
+    "pier_pile_len_m": 15.0,
+    "pier_cap_thk_m": 1.5,
+    "pier_pile_cap_kn": 1350.0,
+    "abut_stem_t_m": 1.0,
+    "abut_fnd_kind": "open",
+    "abut_pile_dia_m": 1.0,
+    "abut_pile_n_long": 2,
+    "abut_pile_n_trans": 3,
+    "abut_pile_len_m": 12.0,
+    "abut_cap_thk_m": 2.0,
+    "abut_pile_cap_kn": 1300.0,
+    "abut_foot_b_m": 12.5,
+    "abut_foot_l_m": 8.4,
+    "pier_foot_b_m": 0.0,
+    "pier_foot_l_m": 0.0,
+    "geometry_3d": {},
+    "stage1_steel_mt": 0.0,
+    "stage1_conc_m3": 0.0,
+    "stage1_rebar_mt": 0.0,
+    "stage1_strand_mt": 0.0,
+    "stage1_cost_inr": 0.0,
+    "stage1_raw": {
+      "P": {
+        "type": "psci",
+        "spanAuto": false,
+        "spans": 1,
+        "L": 45.0,
+        "span": 45.0,
+        "total": 45.0,
+        "W": 8.4,
+        "cw": 7.5,
+        "lanes": 2,
+        "river": false,
+        "frl": 108.5,
+        "bed": 100.0,
+        "found": "open",
+        "foundPier": "open",
+        "foundAbut": "open",
+        "afB": 12.5,
+        "afL": 8.4,
+        "afT": 2.0,
+        "afDf": 3.5,
+        "fckG": 50,
+        "fckD": 40,
+        "fckS": 35,
+        "sbc": 275
+      },
+      "S": {
+        "D": 3.02,
+        "ds": 0.22,
+        "nG": 3,
+        "sp": 3.0,
+        "bw": 0.3
+      },
+      "totals": {},
+      "overrides": {}
+    }
+  },
+  "final_spec": {
+    "bridge_type": "psci",
+    "project_name": "K114_1x45m_PSCI_Final_AllPass",
+    "slug": "K114_1x45m_PSCI_Final_AllPass",
+    "spans": 1,
+    "span_lengths_m": [
+      45.0
+    ],
+    "L_eff_m": 45.0,
+    "L_exp_m": 46.2,
+    "L_steel_m": 46.0,
+    "continuous": false,
+    "deck_width_m": 8.4,
+    "cw_width_m": 7.5,
+    "lanes": 2,
+    "footpath": 0,
+    "ds_m": 0.22,
+    "wc_m": 0.065,
+    "D_total_m": 3.02,
+    "fckG": 50.0,
+    "fckD": 40.0,
+    "fckS": 35.0,
+    "fy_mpa": 350.0,
+    "soil_key": "medium",
+    "sbc_kpa": 275.0,
+    "zone": 4,
+    "imp": 1.2,
+    "river": false,
+    "scour_m": 4.0,
+    "H_m": 8.0,
+    "nG": 3,
+    "girder_spacing_m": 3.0,
+    "D_girder_m": 2.8,
+    "hw_m": 2.762,
+    "tw_m": 0.016,
+    "bft_m": 0.4,
+    "tft_m": 0.018,
+    "bfb_m": 0.45,
+    "tfb_m": 0.02,
+    "xg_H_m": 1.4,
+    "xg_B_m": 0.3,
+    "xg_tf_m": 0.016,
+    "xg_tw_m": 0.012,
+    "n_panels": 16,
+    "bw_m": 0.3,
+    "n_cables": 6,
+    "strands_per_cable": 16,
+    "cells": 1,
+    "cell_width_m": 44.3,
+    "cell_height_m": 3.0,
+    "ts_m": 4.43,
+    "tw_box_m": 4.43,
+    "tb_m": 4.43,
+    "cover_m": 0.6,
+    "truss_sub": "warren",
+    "truss_deck": "through",
+    "truss_h_m": 6.5,
+    "truss_bt_m": 8.9,
+    "chord_b_m": 0.0,
+    "chord_tp_m": 0.0,
+    "eigv_modes": 42,
+    "brg_h_m": 0.15,
+    "ped_h_m": 0.4,
+    "sole_t_m": 0.03,
+    "exact_baramullah": false,
+    "skew_deg": 0.0,
+    "live_load_class": "std",
+    "abutment_type": "wall",
+    "found_pier": "open",
+    "found_abut": "open",
+    "bearing_type": "auto",
+    "exposure": "moderate",
+    "rebar_grade": "Fe500D",
+    "steel_grade": "E350",
+    "wind_vb_mps": 39.0,
+    "gwt_depth_m": null,
+    "curve_radius_m": 0.0,
+    "superelev_pct": 2.5,
+    "thermal_delta_t_c": 20.0,
+    "restraint_scheme": "auto",
+    "approach_slab": true,
+    "int_diaph_count": 0,
+    "design_speed_kmh": 80.0,
+    "support_levels": [],
+    "hydraulics": {
+      "hfl": null,
+      "lwl": null,
+      "dischargeQ": null,
+      "siltF": null,
+      "floodV": null,
+      "afflux": null
+    },
+    "borehole_layers": [],
+    "pier_type": "multi",
+    "pier_col_dia_m": 1.2,
+    "pier_n_cols": 2,
+    "pier_wall_t_m": 1.1,
+    "pier_cap_w_m": 2.1,
+    "pier_cap_d_m": 1.25,
+    "pier_fnd_kind": "open",
+    "pier_pile_dia_m": 1.0,
+    "pier_pile_n_long": 2,
+    "pier_pile_n_trans": 2,
+    "pier_pile_len_m": 15.0,
+    "pier_cap_thk_m": 1.5,
+    "pier_pile_cap_kn": 1350.0,
+    "abut_stem_t_m": 1.0,
+    "abut_fnd_kind": "open",
+    "abut_pile_dia_m": 1.0,
+    "abut_pile_n_long": 2,
+    "abut_pile_n_trans": 3,
+    "abut_pile_len_m": 12.0,
+    "abut_cap_thk_m": 2.0,
+    "abut_pile_cap_kn": 1300.0,
+    "abut_foot_b_m": 12.5,
+    "abut_foot_l_m": 8.4,
+    "pier_foot_b_m": 0.0,
+    "pier_foot_l_m": 0.0,
+    "geometry_3d": {},
+    "stage1_steel_mt": 0.0,
+    "stage1_conc_m3": 0.0,
+    "stage1_rebar_mt": 0.0,
+    "stage1_strand_mt": 0.0,
+    "stage1_cost_inr": 0.0,
+    "stage1_raw": {
+      "P": {
+        "type": "psci",
+        "spanAuto": false,
+        "spans": 1,
+        "L": 45.0,
+        "span": 45.0,
+        "total": 45.0,
+        "W": 8.4,
+        "cw": 7.5,
+        "lanes": 2,
+        "river": false,
+        "frl": 108.5,
+        "bed": 100.0,
+        "found": "open",
+        "foundPier": "open",
+        "foundAbut": "open",
+        "afB": 12.5,
+        "afL": 8.4,
+        "afT": 2.0,
+        "afDf": 3.5,
+        "fckG": 50,
+        "fckD": 40,
+        "fckS": 35,
+        "sbc": 275
+      },
+      "S": {
+        "D": 3.02,
+        "ds": 0.22,
+        "nG": 3,
+        "sp": 3.0,
+        "bw": 0.3
+      },
+      "totals": {},
+      "overrides": {}
+    }
+  },
+  "final_summary": {
+    "hand_dead_load_kN": 8856.18,
+    "is_composite": true,
+    "has_cs": true,
+    "cs_stage_reactions_sum_Fz_kN": {
+      "CS1": {
+        "Dead Load": 5291.11,
+        "Tendon Secondary": -0.0,
+        "Summation": 5291.11
+      },
+      "CS2": {
+        "Dead Load": 7478.41,
+        "Tendon Secondary": -0.0,
+        "Summation": 7478.41
+      },
+      "CS3": {
+        "Dead Load": 7478.41,
+        "Tendon Secondary": -0.0,
+        "Summation": 7478.41
+      },
+      "CS4": {
+        "Dead Load": 7569.45,
+        "Tendon Secondary": 0.0,
+        "Summation": 7569.45
+      },
+      "CS5": {
+        "Dead Load": 8798.8,
+        "Tendon Secondary": 0.0,
+        "Summation": 8798.8
+      },
+      "Min/Max": {
+        "Dead Load": 14089.91,
+        "Tendon Secondary": 0.0,
+        "Summation": 8798.8
+      }
+    },
+    "equilibrium_sum_Fz_kN": 8798.8,
+    "equilibrium_diff_pct": 0.648,
+    "seismic_base_shear_kN": {
+      "RS_EQX_FX": 900.69,
+      "RS_EQY_FY": 1011.29,
+      "RS_EQZ_FZ": 701.37
+    },
+    "lateral_reactions_kN": {
+      "BRK_LONG_FX": -204.45,
+      "WIND_TRANS_FY": -324.9
+    },
+    "min_bearing_sls_Fz_kN": 1418.61,
+    "dl_deflection_mm": 78.28,
+    "max_ll_deflection_mm": 12.45,
+    "max_uls_My_kNm": {
+      "value": 16803.71,
+      "load": "ULS_CLSA(min)"
+    },
+    "max_uls_Fz_kN": {
+      "value": 1525.24,
+      "load": "ULS_70R(max)"
+    },
+    "max_uls_Axial_kN": {
+      "value": 23655.3,
+      "load": "ULS_70R(min)"
+    },
+    "max_sls_rare_My_kNm": 12351.74,
+    "composite_stress_MPa": {
+      "Part1_CS2_Unshored": {},
+      "Part1_Girder_ULS_70R": {
+        "min_comp_MPa": -26.4,
+        "max_tens_MPa": 0.32
+      },
+      "Part1_Girder_SLS_70R": {
+        "min_comp_MPa": -19.45,
+        "max_tens_MPa": 0.21
+      },
+      "Part2_Slab_ULS_70R": {
+        "min_comp_MPa": -8.43,
+        "max_tens_MPa": 1.23
+      },
+      "Part2_Slab_SLS_70R": {
+        "min_comp_MPa": -6.02,
+        "max_tens_MPa": 0.85
+      }
+    },
+    "psc_live_verification": {
+      "source": "MIDAS Civil NX Live FEM",
+      "stage_stresses": {
+        "CS1_Summation": {
+          "top_min_MPa": -10.07,
+          "top_max_MPa": 0.01,
+          "bot_min_MPa": -1.98,
+          "bot_max_MPa": -0.0,
+          "axial_min_MPa": -5.65
+        },
+        "CS1_TendonPrimary": {
+          "top_min_MPa": -6.37,
+          "top_max_MPa": 1.62,
+          "bot_min_MPa": -12.56,
+          "bot_max_MPa": 0.0,
+          "axial_min_MPa": -5.65
+        },
+        "CS2_Summation": {
+          "top_min_MPa": -14.81,
+          "top_max_MPa": 0.01,
+          "bot_min_MPa": -0.65,
+          "bot_max_MPa": 3.38,
+          "axial_min_MPa": -5.46
+        },
+        "CS2_TendonPrimary": {
+          "top_min_MPa": -6.15,
+          "top_max_MPa": 1.52,
+          "bot_min_MPa": -11.84,
+          "bot_max_MPa": 0.0,
+          "axial_min_MPa": -5.46
+        },
+        "CS3_Summation": {
+          "top_min_MPa": -7.31,
+          "top_max_MPa": 0.01,
+          "bot_min_MPa": -22.4,
+          "bot_max_MPa": 0.0,
+          "axial_min_MPa": -14.62
+        },
+        "CS3_TendonPrimary": {
+          "top_min_MPa": -1.79,
+          "top_max_MPa": 10.1,
+          "bot_min_MPa": -37.51,
+          "bot_max_MPa": 0.0,
+          "axial_min_MPa": -14.62
+        },
+        "CS4_Summation": {
+          "top_min_MPa": -3.51,
+          "top_max_MPa": 0.0,
+          "bot_min_MPa": -20.82,
+          "bot_max_MPa": 0.0,
+          "axial_min_MPa": -12.73
+        },
+        "CS4_TendonPrimary": {
+          "top_min_MPa": -1.46,
+          "top_max_MPa": 2.54,
+          "bot_min_MPa": -30.83,
+          "bot_max_MPa": 0.0,
+          "axial_min_MPa": -15.54
+        },
+        "CS5_Summation": {
+          "top_min_MPa": -4.4,
+          "top_max_MPa": 0.0,
+          "bot_min_MPa": -19.59,
+          "bot_max_MPa": 0.0,
+          "axial_min_MPa": -12.23
+        },
+        "CS5_TendonPrimary": {
+          "top_min_MPa": -1.46,
+          "top_max_MPa": 2.54,
+          "bot_min_MPa": -30.83,
+          "bot_max_MPa": 0.0,
+          "axial_min_MPa": -15.54
+        },
+        "SLS_70R": {
+          "top_min_MPa": -7.17,
+          "top_max_MPa": -0.38,
+          "bot_min_MPa": -19.45,
+          "bot_max_MPa": 0.21,
+          "axial_min_MPa": -12.37
+        },
+        "SLS_CLSA": {
+          "top_min_MPa": -6.69,
+          "top_max_MPa": -0.38,
+          "bot_min_MPa": -19.46,
+          "bot_max_MPa": 0.21,
+          "axial_min_MPa": -12.37
+        },
+        "SLS_FREQ_70R": {
+          "top_min_MPa": -6.52,
+          "top_max_MPa": -0.32,
+          "bot_min_MPa": -19.48,
+          "bot_max_MPa": 0.18,
+          "axial_min_MPa": -12.34
+        },
+        "SLS_QP": {
+          "top_min_MPa": -4.85,
+          "top_max_MPa": -0.32,
+          "bot_min_MPa": -19.47,
+          "bot_max_MPa": 0.18,
+          "axial_min_MPa": -12.34
+        },
+        "ULS_SV": {
+          "top_min_MPa": -10.97,
+          "top_max_MPa": 0.01,
+          "bot_min_MPa": -26.45,
+          "bot_max_MPa": 0.0,
+          "axial_min_MPa": -16.51
+        }
+      },
+      "tendon_loss_summary": {
+        "rows_extracted": 432,
+        "final_stage": "CS5",
+        "avg_force_after_immediate_kN": 2835.5,
+        "max_force_after_immediate_kN": 3620.2,
+        "avg_elastic_loss_kN": 0.0,
+        "avg_creep_shrink_loss_kN": 0.0,
+        "avg_relaxation_loss_kN": 0.0,
+        "avg_effective_ratio_after_all_losses": 1.0,
+        "total_time_dependent_loss_pct": 0.0
+      },
+      "diaphragm_forces": {
+        "end_service_Mu_kNm": 630.6,
+        "end_service_Vu_kN": 389.7,
+        "end_jackup_Mu_kNm": 2560.4,
+        "end_jackup_Vu_kN": 1841.6,
+        "int_uls_Mu_kNm": 1176.8,
+        "int_uls_Vu_kN": 537.0
+      }
+    },
+    "mode1_freq_hz": 2.3315,
+    "mode1_period_s": 0.4289,
+    "modal_total_participation_pct": {
+      "TRAN-XSUM(%)": 100.0,
+      "TRAN-YSUM(%)": 99.94,
+      "TRAN-ZSUM(%)": 99.99
+    },
+    "deflection_limit_mm": 56.25,
+    "bearings_by_support": {
+      "A1": {
+        "n_bearings": 3,
+        "max_uls_V_kN": 3277.8,
+        "max_sls_V_kN": 2006.9,
+        "min_sls_V_kN": 1429.7,
+        "max_uls_H_kN": 749.3
+      },
+      "A2": {
+        "n_bearings": 3,
+        "max_uls_V_kN": 3274.4,
+        "max_sls_V_kN": 2019.0,
+        "min_sls_V_kN": 1418.6,
+        "max_uls_H_kN": 795.0
+      }
+    },
+    "abut_site_meta": {
+      "A1": {
+        "abut_outside_river": false,
+        "abut_pos_label": "Dry bank",
+        "gl_m": 94.24,
+        "founding_rl_m": 91.13,
+        "scour_rl_m": 91.4,
+        "z_af_toe": -8.87,
+        "z_soil_spring_top": -8.6
+      },
+      "A2": {
+        "abut_outside_river": false,
+        "abut_pos_label": "Dry bank",
+        "gl_m": 94.24,
+        "founding_rl_m": 91.13,
+        "scour_rl_m": 91.4,
+        "z_af_toe": -8.87,
+        "z_soil_spring_top": -8.6
+      }
+    },
+    "bearing_schedule_full": {
+      "source": "MIDAS Civil NX Live ELASTICLINK",
+      "bearing_system": "Spherical Bearing (IRC:83 Part IV)",
+      "bearings": [
+        {
+          "bearing_id": "B1",
+          "support": "A1",
+          "articulation": "FR",
+          "x_m": 0.0,
+          "y_m": -3.0,
+          "dl_sidl_kN": 1445.3,
+          "ll_nv_kN": 281.2,
+          "ll_sv_kN": 724.9,
+          "sls_vmax_kN": 1716.3,
+          "sls_vmin_kN": 1429.7,
+          "sls_hl_kN": 85.8,
+          "sls_ht_kN": 0.0,
+          "uls_vmax_kN": 2784.8,
+          "uls_vmin_kN": 105.1,
+          "uls_hl_kN": 139.2,
+          "uls_ht_kN": 0.0,
+          "dx_mm": 32.5,
+          "dy_mm": 3.8,
+          "rot_rad": 0.008
+        },
+        {
+          "bearing_id": "B2",
+          "support": "A1",
+          "articulation": "LG",
+          "x_m": 0.0,
+          "y_m": 0.0,
+          "dl_sidl_kN": 1508.9,
+          "ll_nv_kN": 477.8,
+          "ll_sv_kN": 1079.0,
+          "sls_vmax_kN": 2006.9,
+          "sls_vmin_kN": 1526.4,
+          "sls_hl_kN": 100.3,
+          "sls_ht_kN": 11.9,
+          "uls_vmax_kN": 3277.8,
+          "uls_vmin_kN": 1577.4,
+          "uls_hl_kN": 163.9,
+          "uls_ht_kN": 749.3,
+          "dx_mm": 32.4,
+          "dy_mm": 3.5,
+          "rot_rad": 0.008
+        },
+        {
+          "bearing_id": "B3",
+          "support": "A1",
+          "articulation": "FR",
+          "x_m": 0.0,
+          "y_m": 3.0,
+          "dl_sidl_kN": 1445.3,
+          "ll_nv_kN": 447.2,
+          "ll_sv_kN": 724.9,
+          "sls_vmax_kN": 1882.3,
+          "sls_vmin_kN": 1434.9,
+          "sls_hl_kN": 94.1,
+          "sls_ht_kN": 0.0,
+          "uls_vmax_kN": 2784.8,
+          "uls_vmin_kN": 105.1,
+          "uls_hl_kN": 139.2,
+          "uls_ht_kN": 0.0,
+          "dx_mm": 32.5,
+          "dy_mm": 3.8,
+          "rot_rad": 0.008
+        },
+        {
+          "bearing_id": "B4",
+          "support": "A2",
+          "articulation": "TG",
+          "x_m": 45.0,
+          "y_m": -3.0,
+          "dl_sidl_kN": 1444.5,
+          "ll_nv_kN": 281.7,
+          "ll_sv_kN": 692.9,
+          "sls_vmax_kN": 1716.6,
+          "sls_vmin_kN": 1418.6,
+          "sls_hl_kN": 102.2,
+          "sls_ht_kN": 0.0,
+          "uls_vmax_kN": 2746.9,
+          "uls_vmin_kN": 101.3,
+          "uls_hl_kN": 522.4,
+          "uls_ht_kN": 0.0,
+          "dx_mm": 8.4,
+          "dy_mm": 3.8,
+          "rot_rad": 0.008
+        },
+        {
+          "bearing_id": "B5",
+          "support": "A2",
+          "articulation": "FX",
+          "x_m": 45.0,
+          "y_m": 0.0,
+          "dl_sidl_kN": 1510.4,
+          "ll_nv_kN": 489.5,
+          "ll_sv_kN": 1074.2,
+          "sls_vmax_kN": 2019.0,
+          "sls_vmin_kN": 1526.6,
+          "sls_hl_kN": 95.6,
+          "sls_ht_kN": 11.9,
+          "uls_vmax_kN": 3274.4,
+          "uls_vmin_kN": 1569.7,
+          "uls_hl_kN": 502.0,
+          "uls_ht_kN": 770.0,
+          "dx_mm": 8.0,
+          "dy_mm": 3.6,
+          "rot_rad": 0.008
+        },
+        {
+          "bearing_id": "B6",
+          "support": "A2",
+          "articulation": "TG",
+          "x_m": 45.0,
+          "y_m": 3.0,
+          "dl_sidl_kN": 1444.5,
+          "ll_nv_kN": 452.2,
+          "ll_sv_kN": 692.9,
+          "sls_vmax_kN": 1887.2,
+          "sls_vmin_kN": 1434.7,
+          "sls_hl_kN": 84.5,
+          "sls_ht_kN": 0.0,
+          "uls_vmax_kN": 2746.9,
+          "uls_vmin_kN": 101.3,
+          "uls_hl_kN": 538.9,
+          "uls_ht_kN": 0.0,
+          "dx_mm": 8.3,
+          "dy_mm": 3.8,
+          "rot_rad": 0.008
+        }
+      ]
+    },
+    "substructure_envelopes": {
+      "pier_cap": {
+        "P_uls_kN": 0.0,
+        "P_sls_kN": 0.0,
+        "V_kN": 0.0,
+        "My_kNm": 0.0,
+        "M_res_kNm": 0.0
+      },
+      "pier_col": {
+        "P_uls_kN": 0.0,
+        "P_sls_kN": 0.0,
+        "V_kN": 0.0,
+        "My_kNm": 0.0,
+        "M_res_kNm": 0.0
+      },
+      "pier_pile": {
+        "P_uls_kN": 0.0,
+        "P_sls_kN": 0.0,
+        "V_kN": 0.0,
+        "My_kNm": 0.0,
+        "M_res_kNm": 0.0
+      },
+      "abut_pile": {
+        "P_uls_kN": 0.0,
+        "P_sls_kN": 0.0,
+        "V_kN": 0.0,
+        "My_kNm": 0.0,
+        "M_res_kNm": 0.0
+      }
+    },
+    "sub_eval_forces": {
+      "deck_slab": {
+        "myy_hog_kNm_m": 54.3,
+        "myy_sag_kNm_m": 51.7,
+        "mxx_dist_kNm_m": 26.7,
+        "sp_m": 3.0,
+        "ov_m": 1.2
+      },
+      "pier_cap": {
+        "P_uls_kN": 0.0,
+        "P_sls_kN": 0.0,
+        "V_kN": 0.0,
+        "My_kNm": 0.0,
+        "M_res_kNm": 0.0
+      },
+      "pier_shaft": {
+        "P_uls_kN": 0.0,
+        "P_sls_kN": 0.0,
+        "V_kN": 0.0,
+        "My_kNm": 0.0,
+        "M_res_kNm": 0.0
+      },
+      "pier_piles": {
+        "P_uls_kN": 0.0,
+        "P_sls_kN": 0.0,
+        "V_kN": 0.0,
+        "My_kNm": 0.0,
+        "M_res_kNm": 0.0
+      },
+      "abutment_piles": {
+        "P_uls_kN": 0.0,
+        "P_sls_kN": 0.0,
+        "V_kN": 0.0,
+        "My_kNm": 0.0,
+        "M_res_kNm": 0.0
+      }
+    },
+    "full_3d_bridge": true,
+    "irc112_rebar_schedule": {
+      "main_girder": {
+        "midspan_main": "6 Cables × 16T15.2 LRPC (1860 MPa) + 6-20Ø Untensioned",
+        "through_bars": "6-20Ø Bottom + 6 Parabolic PT Ducts",
+        "curtailed_bars": "2×2-16Ø Web Skin Bars",
+        "support_stirrups": "4L-12Ø @ 250 c/c (135° Hooks)",
+        "midspan_stirrups": "2L-12Ø @ 200 c/c (135° Hooks)",
+        "main_dia_mm": 20,
+        "main_count": 6,
+        "support_stirrup_spacing_mm": 250
+      },
+      "deck_slab": {
+        "transverse_top": "16Ø @ 175 c/c (90° U-Hooks)",
+        "transverse_bottom": "16Ø @ 175 c/c (90° U-Hooks)",
+        "longitudinal_dist": "12Ø @ 200 c/c",
+        "trans_dia_mm": 16,
+        "trans_spacing_mm": 175,
+        "ast_req_mm2_m": 817.0
+      },
+      "pier": {
+        "pier_cap_top": "8-25Ø (IS:2502 U-Bars)",
+        "pier_shaft_main": "Single Span — No River Pier",
+        "pier_ties": "-",
+        "pier_pile_cage": "Open / Single-Span"
+      },
+      "pier_shaft": {
+        "main_dia_mm": 25,
+        "main_count": 12
+      },
+      "abutment": {
+        "stem_vertical_earth": "25Ø @ 150 c/c (90° Heel L-Bend)",
+        "stem_vertical_front": "20Ø @ 175 c/c (90° Toe L-Bend)",
+        "dirt_wall": "16Ø @ 150 c/c U-Bars",
+        "pile_cap_mat": "25Ø @ 150 c/c Top & Bot U-Mats",
+        "abut_pile_cage": "Open Footing U-Mat"
+      }
+    },
+    "economical_rebar_optimization": {
+      "ok": true,
+      "proposal_only": true,
+      "allowed_changes": [
+        "template",
+        "bar_dia",
+        "spacing"
+      ],
+      "source": "live_civil_nx_beamforce",
+      "components_optimized": 5,
+      "total_baseline_kg": 52601.7,
+      "total_optimized_kg": 44614.0,
+      "total_saved_kg": 7987.7,
+      "total_saved_pct": 15.2,
+      "components": [
+        {
+          "component_key": "rcc_girder",
+          "studio_comp": "psci_girder",
+          "label": "Superstructure (PSCI GIRDER)",
+          "winner_template_id": "OPT_PI-04",
+          "base_template_id": "PI-04",
+          "winner_name": "PI-04 + Template + Bar Dia + Spacing",
+          "change_scope": "Template + Bar Dia + Spacing",
+          "standard_already_optimal": true,
+          "baseline_kg": 34640.4,
+          "optimized_kg": 26026.5,
+          "steel_ratio_kg_m3": 100.7,
+          "steel_saved_kg": 8613.9,
+          "steel_saved_pct": 24.9,
+          "worst_dc": 0.905,
+          "all_pass": true,
+          "tuned_changes": [
+            "PS1 Dia: T10 -> T12",
+            "PS1 Spacing: @110/200 -> @125/175 c/c"
+          ],
+          "recommended_option": {
+            "rank": 1,
+            "base_template_id": "PI-04",
+            "base_template_name": "Economical Medium-Span Precast I-Girder (3×12T15.2 PT + Curtailed Bulb)",
+            "name": "PI-04 + Template + Bar Dia + Spacing",
+            "arrangement_tag": "3×12T15.2 Economical",
+            "code_ref": "IRC:112 Optimized Precast Flyover Span (20–28m)",
+            "is_tuned": true,
+            "change_scope": "Template + Bar Dia + Spacing",
+            "pattern": "alternate_curtailed",
+            "cutRatio": 0.22,
+            "stirrupZone": "zoned_3",
+            "cover": 45.0,
+            "concreteGrade": "M50",
+            "steelGrade": "Fe500D",
+            "layers": [
+              {
+                "mark": "PT1",
+                "role": "pt_tendon",
+                "desc": "Prestressed Parabolic PT Cables (3×12T15.2 LRPC)",
+                "shape": "PT (Parabolic)",
+                "dia": 16,
+                "altDia": 0,
+                "mode": "count",
+                "qty": 3,
+                "visible": true,
+                "color": "#d946ef",
+                "strandsPerCable": 12
+              },
+              {
+                "mark": "P1",
+                "role": "main",
+                "desc": "Bottom Bulb Untensioned Nominal U-Bars (50% Curtailed)",
+                "shape": "21 (U-Bar)",
+                "dia": 16,
+                "altDia": 12,
+                "mode": "count",
+                "qty": 6,
+                "visible": true,
+                "color": "#ef4444"
+              },
+              {
+                "mark": "P2",
+                "role": "top_bar",
+                "desc": "Precast Girder Top Flange Hanger Bars (Below Deck)",
+                "shape": "00 (Straight)",
+                "dia": 16,
+                "altDia": 0,
+                "mode": "count",
+                "qty": 4,
+                "visible": true,
+                "color": "#06b6d4"
+              },
+              {
+                "mark": "PS1",
+                "role": "tie",
+                "desc": "Web Economical 2L Stirrups + Deck Shear Connectors",
+                "shape": "51 (135° Tie)",
+                "dia": 12,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 125,
+                "visible": true,
+                "color": "#3b82f6",
+                "endPitchMm": 125,
+                "midPitchMm": 175,
+                "legs": 2
+              },
+              {
+                "mark": "PB2",
+                "role": "bulb_link",
+                "desc": "Bottom Bulb Splayed Confinement Links (135°)",
+                "shape": "51 (135° Tie)",
+                "dia": 10,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 175,
+                "visible": true,
+                "color": "#f97316"
+              },
+              {
+                "mark": "P3",
+                "role": "skin",
+                "desc": "Web Both-Face Minimum Shrinkage Bars",
+                "shape": "00 (Straight)",
+                "dia": 12,
+                "altDia": 0,
+                "mode": "count",
+                "qty": 4,
+                "visible": true,
+                "color": "#f59e0b"
+              },
+              {
+                "mark": "PB1",
+                "role": "haunch",
+                "desc": "End-Block Anchorage Bursting Cage",
+                "shape": "51 (135° Tie)",
+                "dia": 12,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 100,
+                "visible": true,
+                "color": "#10b981"
+              },
+              {
+                "mark": "PD1",
+                "role": "deck_tr",
+                "desc": "Cast-in-Situ Deck Transverse 2-Mat U-Bars",
+                "shape": "21 (U-Bar)",
+                "dia": 16,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 150,
+                "visible": true,
+                "color": "#a855f7"
+              },
+              {
+                "mark": "PD2",
+                "role": "link",
+                "desc": "Cast-in-Situ Deck Longitudinal Dist. 2-Mat",
+                "shape": "00 (Straight)",
+                "dia": 12,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 175,
+                "visible": true,
+                "color": "#14b8a6"
+              }
+            ],
+            "custom_spray_groups": [],
+            "is_custom_template": false,
+            "total_steel_kg": 26026.5,
+            "steel_ratio_kg_m3": 100.7,
+            "steel_saved_kg": 8613.9,
+            "steel_saved_pct": 24.9,
+            "cost_saved_inr": 671884.0,
+            "worst_dc": 0.905,
+            "all_pass": true,
+            "tuned_changes": [
+              "PS1 Dia: T10 -> T12",
+              "PS1 Spacing: @110/200 -> @125/175 c/c"
+            ]
+          }
+        },
+        {
+          "component_key": "deck_slab",
+          "studio_comp": "solid_slab",
+          "label": "RCC Deck Slab (220mm Transverse)",
+          "winner_template_id": "OPT_AI_SPRAY_9106125",
+          "base_template_id": "AI_SPRAY_9106125",
+          "winner_name": "Custom Solid Slab — T16 @ 150 mm (Fe550D, + Template + Bar Dia + Spacing",
+          "change_scope": "Template + Bar Dia + Spacing",
+          "standard_already_optimal": false,
+          "baseline_kg": 2259.7,
+          "optimized_kg": 711.8,
+          "steel_ratio_kg_m3": 96.3,
+          "steel_saved_kg": 1547.9,
+          "steel_saved_pct": 68.5,
+          "worst_dc": 0.907,
+          "all_pass": true,
+          "tuned_changes": [
+            "SL1 Dia: T16 -> T12",
+            "SL1 Spacing: @150 -> @125 c/c"
+          ],
+          "recommended_option": {
+            "rank": 1,
+            "base_template_id": "AI_SPRAY_9106125",
+            "base_template_name": "Solid Slab — T16 @ 150 mm (Fe550D, 65 mm Cover)",
+            "name": "Custom Solid Slab — T16 @ 150 mm (Fe550D, + Template + Bar Dia + Spacing",
+            "arrangement_tag": "Custom Template",
+            "code_ref": "IRC:112-2020 Cl. 16.5 / Table 14.2 / IS:2502 Shape 00 & 41 / SP:34",
+            "is_tuned": true,
+            "change_scope": "Template + Bar Dia + Spacing",
+            "pattern": "alternate_curtailed",
+            "cutRatio": 0.2,
+            "stirrupZone": "zoned_3",
+            "cover": 45.0,
+            "concreteGrade": "M40",
+            "steelGrade": "Fe500D",
+            "layers": [
+              {
+                "id": "L1",
+                "mark": "SL1",
+                "role": "main",
+                "desc": "Bottom Main Bars T16 @ 150 mm c/c (50% 45° Cranked)",
+                "shape": "41 (45° Crank)",
+                "dia": 12,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 125,
+                "endPitchMm": 150,
+                "midPitchMm": 220,
+                "legs": 2,
+                "visible": true,
+                "color": "#ef4444"
+              },
+              {
+                "id": "L2",
+                "mark": "SL2",
+                "role": "curtailed",
+                "desc": "Top Longitudinal Mat T16 @ 150 mm c/c (U-Bar)",
+                "shape": "21 (U-Bar)",
+                "dia": 16,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 150,
+                "endPitchMm": 150,
+                "midPitchMm": 220,
+                "legs": 2,
+                "visible": true,
+                "color": "#f59e0b"
+              },
+              {
+                "id": "L3",
+                "mark": "SL3",
+                "role": "deck_tr",
+                "desc": "Transverse Distribution Bars T12 @ 200 mm c/c",
+                "shape": "00 (Straight)",
+                "dia": 12,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 200,
+                "endPitchMm": 200,
+                "midPitchMm": 300,
+                "legs": 2,
+                "visible": true,
+                "color": "#3b82f6"
+              }
+            ],
+            "custom_spray_groups": [],
+            "is_custom_template": true,
+            "total_steel_kg": 711.8,
+            "steel_ratio_kg_m3": 96.3,
+            "steel_saved_kg": 1547.9,
+            "steel_saved_pct": 68.5,
+            "cost_saved_inr": 120736.0,
+            "worst_dc": 0.907,
+            "all_pass": true,
+            "tuned_changes": [
+              "SL1 Dia: T16 -> T12",
+              "SL1 Spacing: @150 -> @125 c/c"
+            ]
+          }
+        },
+        {
+          "component_key": "cross_girder",
+          "studio_comp": "cross_girder",
+          "label": "Cross-Girder / Diaphragm",
+          "winner_template_id": "OPT_CG-03",
+          "base_template_id": "CG-03",
+          "winner_name": "CG-03 + Template + Bar Dia + Spacing",
+          "change_scope": "Template + Bar Dia + Spacing",
+          "standard_already_optimal": false,
+          "baseline_kg": 1099.8,
+          "optimized_kg": 604.3,
+          "steel_ratio_kg_m3": 65.8,
+          "steel_saved_kg": 495.5,
+          "steel_saved_pct": 45.1,
+          "worst_dc": 0.915,
+          "all_pass": true,
+          "tuned_changes": [
+            "CG1 Dia: T20 -> T25 (4 Nos kept)",
+            "CG2 Top Dia: T16 -> T28 (4 Nos kept)",
+            "CG3 Dia: T10 -> T12",
+            "CG3 Spacing: @150/150 -> @125/125 c/c"
+          ],
+          "recommended_option": {
+            "rank": 1,
+            "base_template_id": "CG-03",
+            "base_template_name": "Economical Intermediate Cross-Girder (2-Leg Uniform + Standard Cage)",
+            "name": "CG-03 + Template + Bar Dia + Spacing",
+            "arrangement_tag": "Intermediate 2L",
+            "code_ref": "MoRTH Mid-Span Load-Distribution Diaphragm",
+            "is_tuned": true,
+            "change_scope": "Template + Bar Dia + Spacing",
+            "pattern": "uniform_straight",
+            "cutRatio": 0.0,
+            "stirrupZone": "uniform",
+            "cover": 45.0,
+            "concreteGrade": "M50",
+            "steelGrade": "Fe500D",
+            "layers": [
+              {
+                "mark": "CG1",
+                "role": "main",
+                "desc": "Bottom Intermediate Distribution U-Bars",
+                "shape": "21 (U-Bar)",
+                "dia": 25,
+                "altDia": 0,
+                "mode": "count",
+                "qty": 4,
+                "visible": true,
+                "color": "#ef4444"
+              },
+              {
+                "mark": "CG2",
+                "role": "top_bar",
+                "desc": "Top Intermediate Transverse U-Bars",
+                "shape": "21 (U-Bar)",
+                "dia": 28,
+                "altDia": 0,
+                "mode": "count",
+                "qty": 4,
+                "visible": true,
+                "color": "#06b6d4"
+              },
+              {
+                "mark": "CG3",
+                "role": "tie",
+                "desc": "2-Legged Uniform Closed 135° Stirrups",
+                "shape": "51 (135° Tie)",
+                "dia": 12,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 125,
+                "visible": true,
+                "color": "#3b82f6",
+                "endPitchMm": 125,
+                "midPitchMm": 125,
+                "legs": 2
+              },
+              {
+                "mark": "CG4",
+                "role": "skin",
+                "desc": "Both-Face Side Crack-Control Skin Bars",
+                "shape": "00 (Straight)",
+                "dia": 12,
+                "altDia": 0,
+                "mode": "count",
+                "qty": 4,
+                "visible": true,
+                "color": "#10b981"
+              },
+              {
+                "mark": "CG5",
+                "role": "link",
+                "desc": "Horizontal 135° Diaphragm Web Cross-Links",
+                "shape": "31 (Crosstie)",
+                "dia": 10,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 200,
+                "visible": true,
+                "color": "#f59e0b"
+              }
+            ],
+            "custom_spray_groups": [],
+            "is_custom_template": false,
+            "total_steel_kg": 604.3,
+            "steel_ratio_kg_m3": 65.8,
+            "steel_saved_kg": 495.5,
+            "steel_saved_pct": 45.1,
+            "cost_saved_inr": 38649.0,
+            "worst_dc": 0.915,
+            "all_pass": true,
+            "tuned_changes": [
+              "CG1 Dia: T20 -> T25 (4 Nos kept)",
+              "CG2 Top Dia: T16 -> T28 (4 Nos kept)",
+              "CG3 Dia: T10 -> T12",
+              "CG3 Spacing: @150/150 -> @125/125 c/c"
+            ]
+          }
+        },
+        {
+          "component_key": "abutment",
+          "studio_comp": "abutment",
+          "label": "Abutment Stem (Earth Pressure + Braking)",
+          "winner_template_id": "OPT_AI_TPL_8850087",
+          "base_template_id": "AI_TPL_8850087",
+          "winner_name": "Custom Abutment Concentric Wall — A2 Fron + Template + Spacing",
+          "change_scope": "Template + Spacing",
+          "standard_already_optimal": true,
+          "baseline_kg": 5011.2,
+          "optimized_kg": 2826.8,
+          "steel_ratio_kg_m3": 43.1,
+          "steel_saved_kg": 2184.4,
+          "steel_saved_pct": 43.6,
+          "worst_dc": 0.946,
+          "all_pass": true,
+          "tuned_changes": [
+            "A1 Spacing: @110 -> @125 c/c"
+          ],
+          "recommended_option": {
+            "rank": 1,
+            "base_template_id": "AI_TPL_8850087",
+            "base_template_name": "Abutment Concentric Wall — A2 Front-Face Verticals with Full-Thickness L",
+            "name": "Custom Abutment Concentric Wall — A2 Fron + Template + Spacing",
+            "arrangement_tag": "Custom Template",
+            "code_ref": "IRC:78-2014 Cl. 706.3 (75 mm cover) / IRC:112-2020 Cl. 15.2.3 (anchorage",
+            "is_tuned": true,
+            "change_scope": "Template + Spacing",
+            "pattern": "uniform_straight",
+            "cutRatio": 0.2,
+            "stirrupZone": "uniform",
+            "cover": 75.0,
+            "concreteGrade": "M35",
+            "steelGrade": "Fe500D",
+            "layers": [
+              {
+                "id": "L_1",
+                "mark": "A1",
+                "role": "main",
+                "desc": "Earth-Face Verticals (Alt. Cut-Off)",
+                "shape": "11 (L-Hook)",
+                "dia": 16,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 125,
+                "visible": true,
+                "color": "#ef4444"
+              },
+              {
+                "id": "L_2",
+                "mark": "A2",
+                "role": "curtailed",
+                "desc": "Front-Face Verticals (Full-Thickness L to Earth Face)",
+                "shape": "11 (L-Hook)",
+                "dia": 16,
+                "altDia": 12,
+                "mode": "spacing",
+                "qty": 150,
+                "visible": true,
+                "color": "#f59e0b"
+              },
+              {
+                "id": "L_3",
+                "mark": "A3",
+                "role": "tie",
+                "desc": "Horizontal Binders & Corner L",
+                "shape": "11 (L-Hook)",
+                "dia": 16,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 150,
+                "visible": true,
+                "color": "#3b82f6"
+              },
+              {
+                "id": "L_4",
+                "mark": "DW1",
+                "role": "haunch",
+                "desc": "Dirt-Wall U (Above Corbel) + Bracket",
+                "shape": "21 (U-Bar)",
+                "dia": 16,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 150,
+                "visible": true,
+                "color": "#10b981"
+              }
+            ],
+            "custom_spray_groups": [],
+            "is_custom_template": true,
+            "total_steel_kg": 2826.8,
+            "steel_ratio_kg_m3": 43.1,
+            "steel_saved_kg": 2184.4,
+            "steel_saved_pct": 43.6,
+            "cost_saved_inr": 170383.0,
+            "worst_dc": 0.946,
+            "all_pass": true,
+            "tuned_changes": [
+              "A1 Spacing: @110 -> @125 c/c"
+            ]
+          }
+        },
+        {
+          "component_key": "foundation",
+          "studio_comp": "open_footing",
+          "label": "Open Footing / Raft Mat",
+          "winner_template_id": "OPT_OF-03",
+          "base_template_id": "OF-03",
+          "winner_name": "OF-03 + Template + Bar Dia + Spacing",
+          "change_scope": "Template + Bar Dia + Spacing",
+          "standard_already_optimal": false,
+          "baseline_kg": 9590.6,
+          "optimized_kg": 14444.6,
+          "steel_ratio_kg_m3": 68.8,
+          "steel_saved_kg": 0.0,
+          "steel_saved_pct": 0.0,
+          "worst_dc": 0.814,
+          "all_pass": true,
+          "tuned_changes": [
+            "OF1 Dia: T28 -> T25",
+            "OF1 Spacing: @115 -> @125 c/c"
+          ],
+          "recommended_option": {
+            "rank": 1,
+            "base_template_id": "OF-03",
+            "base_template_name": "Heavy Seismic / Eccentric Raft Footing (Full-Strength Double Top & Bot)",
+            "name": "OF-03 + Template + Bar Dia + Spacing",
+            "arrangement_tag": "Heavy Seismic Raft",
+            "code_ref": "IRC:78 Seismic Overturning & Uplift Raft",
+            "is_tuned": true,
+            "change_scope": "Template + Bar Dia + Spacing",
+            "pattern": "uniform_straight",
+            "cutRatio": 0.0,
+            "stirrupZone": "uniform",
+            "cover": 75.0,
+            "concreteGrade": "M35",
+            "steelGrade": "Fe500D",
+            "layers": [
+              {
+                "mark": "OF1",
+                "role": "main",
+                "desc": "Bottom X-Dir Heavy Raft Flexural U-Mat",
+                "shape": "21 (U-Bar)",
+                "dia": 25,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 125,
+                "visible": true,
+                "color": "#ef4444"
+              },
+              {
+                "mark": "OF2",
+                "role": "deck_tr",
+                "desc": "Bottom Y-Dir Heavy Raft Flexural U-Mat",
+                "shape": "21 (U-Bar)",
+                "dia": 25,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 125,
+                "visible": true,
+                "color": "#f59e0b"
+              },
+              {
+                "mark": "OF3",
+                "role": "curtailed",
+                "desc": "Top X-Dir Full-Strength Seismic Uplift U-Mat",
+                "shape": "21 (U-Bar)",
+                "dia": 25,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 125,
+                "visible": true,
+                "color": "#a855f7"
+              },
+              {
+                "mark": "OF4",
+                "role": "top_bar",
+                "desc": "Top Y-Dir Full-Strength Seismic Uplift U-Mat",
+                "shape": "21 (U-Bar)",
+                "dia": 25,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 125,
+                "visible": true,
+                "color": "#ec4899"
+              },
+              {
+                "mark": "OF5",
+                "role": "link",
+                "desc": "Dense Perimeter Side-Face Binders",
+                "shape": "51 (135° Tie)",
+                "dia": 16,
+                "altDia": 0,
+                "mode": "spacing",
+                "qty": 125,
+                "visible": true,
+                "color": "#06b6d4"
+              },
+              {
+                "mark": "OF6",
+                "role": "skin",
+                "desc": "Heavy Seismic Pier Starter Dowels (24-T28)",
+                "shape": "11 (L-Hook)",
+                "dia": 28,
+                "altDia": 0,
+                "mode": "count",
+                "qty": 24,
+                "visible": true,
+                "color": "#10b981"
+              }
+            ],
+            "custom_spray_groups": [],
+            "is_custom_template": false,
+            "total_steel_kg": 14444.6,
+            "steel_ratio_kg_m3": 68.8,
+            "steel_saved_kg": 0.0,
+            "steel_saved_pct": 0.0,
+            "cost_saved_inr": 0.0,
+            "worst_dc": 0.814,
+            "all_pass": true,
+            "tuned_changes": [
+              "OF1 Dia: T28 -> T25",
+              "OF1 Spacing: @115 -> @125 c/c"
+            ]
+          }
+        }
+      ]
+    },
+    "segment_ast_audit": {
+      "ok": true,
+      "source": "live_civil_nx_beamforce",
+      "bridge_type": "psci",
+      "total_segments_checked": 31,
+      "failed_segments": 0,
+      "worst_dc": 0.946,
+      "all_pass": true,
+      "components": [
+        {
+          "component_key": "rcc_girder",
+          "studio_comp": "psci_girder",
+          "label": "Superstructure (PSCI GIRDER)",
+          "template_used": "Built-in Default (PI-01: psci_girder)",
+          "params_used": {
+            "deckW": 8400,
+            "girderD": 3020,
+            "webB": 300,
+            "bulbW": 680,
+            "slabT": 240,
+            "span": 45000,
+            "nGirders": 3
+          },
+          "unit": "mm²/girder",
+          "worst_dc": 0.904,
+          "all_pass": true,
+          "stations": [
+            {
+              "station_label": "0.00 L (0.0 m)",
+              "ratio": 0.0,
+              "Mu_pos_kNm": 16054.1,
+              "Mu_neg_kNm": 1.4,
+              "Vu_kN": 1226.1,
+              "Pu_kN": 22693.7,
+              "ast_req_bot": 2108.0,
+              "ast_prov_bot": 25927.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 12351.0,
+              "asv_req_mm2_m": 885.0,
+              "asv_prov_mm2_m": 2262.0,
+              "dc_flex": 0.081,
+              "dc_shear": 0.391,
+              "dc": 0.391,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.10 L (4.5 m)",
+              "ratio": 0.1,
+              "Mu_pos_kNm": 15718.6,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 703.7,
+              "Pu_kN": 23352.1,
+              "ast_req_bot": 2064.0,
+              "ast_prov_bot": 33564.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 6917.0,
+              "asv_req_mm2_m": 508.0,
+              "asv_prov_mm2_m": 2262.0,
+              "dc_flex": 0.061,
+              "dc_shear": 0.225,
+              "dc": 0.225,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.20 L (9.0 m)",
+              "ratio": 0.2,
+              "Mu_pos_kNm": 15215.4,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 477.9,
+              "Pu_kN": 23367.6,
+              "ast_req_bot": 1998.0,
+              "ast_prov_bot": 39504.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 1483.0,
+              "asv_req_mm2_m": 306.0,
+              "asv_prov_mm2_m": 2262.0,
+              "dc_flex": 0.051,
+              "dc_shear": 0.135,
+              "dc": 0.135,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.30 L (13.5 m)",
+              "ratio": 0.3,
+              "Mu_pos_kNm": 16176.6,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 1220.3,
+              "Pu_kN": 22870.6,
+              "ast_req_bot": 2124.0,
+              "ast_prov_bot": 43747.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 1483.0,
+              "asv_req_mm2_m": 881.0,
+              "asv_prov_mm2_m": 1218.0,
+              "dc_flex": 0.049,
+              "dc_shear": 0.723,
+              "dc": 0.723,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.40 L (18.0 m)",
+              "ratio": 0.4,
+              "Mu_pos_kNm": 16686.3,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 1488.3,
+              "Pu_kN": 23398.1,
+              "ast_req_bot": 2191.0,
+              "ast_prov_bot": 46292.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 1483.0,
+              "asv_req_mm2_m": 1074.0,
+              "asv_prov_mm2_m": 1218.0,
+              "dc_flex": 0.047,
+              "dc_shear": 0.882,
+              "dc": 0.882,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.50 L (22.5 m)",
+              "ratio": 0.5,
+              "Mu_pos_kNm": 15719.7,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 465.9,
+              "Pu_kN": 23655.3,
+              "ast_req_bot": 2064.0,
+              "ast_prov_bot": 47141.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 1483.0,
+              "asv_req_mm2_m": 306.0,
+              "asv_prov_mm2_m": 1218.0,
+              "dc_flex": 0.044,
+              "dc_shear": 0.251,
+              "dc": 0.251,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.60 L (27.0 m)",
+              "ratio": 0.6,
+              "Mu_pos_kNm": 16803.7,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 1525.2,
+              "Pu_kN": 23425.3,
+              "ast_req_bot": 2206.0,
+              "ast_prov_bot": 46292.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 1483.0,
+              "asv_req_mm2_m": 1101.0,
+              "asv_prov_mm2_m": 1218.0,
+              "dc_flex": 0.048,
+              "dc_shear": 0.904,
+              "dc": 0.904,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.70 L (31.5 m)",
+              "ratio": 0.7,
+              "Mu_pos_kNm": 16054.1,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 1360.5,
+              "Pu_kN": 22876.9,
+              "ast_req_bot": 2108.0,
+              "ast_prov_bot": 43747.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 1483.0,
+              "asv_req_mm2_m": 982.0,
+              "asv_prov_mm2_m": 1218.0,
+              "dc_flex": 0.048,
+              "dc_shear": 0.806,
+              "dc": 0.806,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.80 L (36.0 m)",
+              "ratio": 0.8,
+              "Mu_pos_kNm": 15198.8,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 610.2,
+              "Pu_kN": 23352.1,
+              "ast_req_bot": 1996.0,
+              "ast_prov_bot": 39504.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 1483.0,
+              "asv_req_mm2_m": 440.0,
+              "asv_prov_mm2_m": 2262.0,
+              "dc_flex": 0.051,
+              "dc_shear": 0.195,
+              "dc": 0.195,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.90 L (40.5 m)",
+              "ratio": 0.9,
+              "Mu_pos_kNm": 15833.8,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 868.6,
+              "Pu_kN": 23383.3,
+              "ast_req_bot": 2079.0,
+              "ast_prov_bot": 33564.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 6917.0,
+              "asv_req_mm2_m": 627.0,
+              "asv_prov_mm2_m": 2262.0,
+              "dc_flex": 0.062,
+              "dc_shear": 0.277,
+              "dc": 0.277,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "1.00 L (45.0 m)",
+              "ratio": 1.0,
+              "Mu_pos_kNm": 16175.6,
+              "Mu_neg_kNm": 1.4,
+              "Vu_kN": 1373.2,
+              "Pu_kN": 22810.1,
+              "ast_req_bot": 2124.0,
+              "ast_prov_bot": 25927.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 12351.0,
+              "asv_req_mm2_m": 991.0,
+              "asv_prov_mm2_m": 2262.0,
+              "dc_flex": 0.082,
+              "dc_shear": 0.438,
+              "dc": 0.438,
+              "status": "PASS",
+              "note": "OK"
+            }
+          ],
+          "auto_winner_dc": 0.905,
+          "auto_winner_pass": true
+        },
+        {
+          "component_key": "deck_slab",
+          "studio_comp": "solid_slab",
+          "label": "RCC Deck Slab (220mm Transverse)",
+          "template_used": "Built-in Default (SL-01: solid_slab)",
+          "params_used": {
+            "slW": 8400,
+            "slD": 220,
+            "slL": 3000
+          },
+          "unit": "mm²/m",
+          "worst_dc": 0.184,
+          "all_pass": true,
+          "stations": [
+            {
+              "station_label": "0.00 S_panel (0.00 m)",
+              "ratio": 0.0,
+              "Mu_pos_kNm": 12.9,
+              "Mu_neg_kNm": 54.3,
+              "Vu_kN": 55.0,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 310.0,
+              "ast_prov_bot": 2588.0,
+              "ast_req_top": 819.0,
+              "ast_prov_top": 4447.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 0.0,
+              "dc_flex": 0.184,
+              "dc_shear": 0.0,
+              "dc": 0.184,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.25 S_panel (0.75 m)",
+              "ratio": 0.25,
+              "Mu_pos_kNm": 37.0,
+              "Mu_neg_kNm": 22.1,
+              "Vu_kN": 37.1,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 537.0,
+              "ast_prov_bot": 5042.0,
+              "ast_req_top": 315.0,
+              "ast_prov_top": 1993.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 0.0,
+              "dc_flex": 0.158,
+              "dc_shear": 0.0,
+              "dc": 0.158,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.50 S_panel (1.50 m)",
+              "ratio": 0.5,
+              "Mu_pos_kNm": 51.7,
+              "Mu_neg_kNm": 10.9,
+              "Vu_kN": 19.2,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 775.0,
+              "ast_prov_bot": 5042.0,
+              "ast_req_top": 310.0,
+              "ast_prov_top": 1993.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 0.0,
+              "dc_flex": 0.156,
+              "dc_shear": 0.0,
+              "dc": 0.156,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.75 S_panel (2.25 m)",
+              "ratio": 0.75,
+              "Mu_pos_kNm": 37.0,
+              "Mu_neg_kNm": 22.1,
+              "Vu_kN": 37.1,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 537.0,
+              "ast_prov_bot": 5042.0,
+              "ast_req_top": 315.0,
+              "ast_prov_top": 1993.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 0.0,
+              "dc_flex": 0.158,
+              "dc_shear": 0.0,
+              "dc": 0.158,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "1.00 S_panel (3.00 m)",
+              "ratio": 1.0,
+              "Mu_pos_kNm": 12.9,
+              "Mu_neg_kNm": 54.3,
+              "Vu_kN": 55.0,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 310.0,
+              "ast_prov_bot": 2588.0,
+              "ast_req_top": 819.0,
+              "ast_prov_top": 4447.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 0.0,
+              "dc_flex": 0.184,
+              "dc_shear": 0.0,
+              "dc": 0.184,
+              "status": "PASS",
+              "note": "OK"
+            }
+          ],
+          "auto_winner_dc": 0.907,
+          "auto_winner_pass": true
+        },
+        {
+          "component_key": "cross_girder",
+          "studio_comp": "cross_girder",
+          "label": "Cross-Girder / Diaphragm",
+          "template_used": "Built-in Default (CG-01: cross_girder)",
+          "params_used": {
+            "cgL": 7000,
+            "cgD": 2770,
+            "cgW": 350.0
+          },
+          "unit": "mm²/diaph",
+          "worst_dc": 1.172,
+          "all_pass": false,
+          "stations": [
+            {
+              "station_label": "0.00 L_cg",
+              "ratio": 0.0,
+              "Mu_pos_kNm": 541.1,
+              "Mu_neg_kNm": 65.2,
+              "Vu_kN": 388.4,
+              "Pu_kN": 241.0,
+              "ast_req_bot": 2003.0,
+              "ast_prov_bot": 3171.0,
+              "ast_req_top": 2003.0,
+              "ast_prov_top": 1709.0,
+              "asv_req_mm2_m": 356.0,
+              "asv_prov_mm2_m": 6463.0,
+              "dc_flex": 1.172,
+              "dc_shear": 0.055,
+              "dc": 1.172,
+              "status": "FAIL",
+              "note": "Diaphragm Flexure Deficit!"
+            },
+            {
+              "station_label": "0.25 L_cg",
+              "ratio": 0.25,
+              "Mu_pos_kNm": 0.0,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 0.0,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 2003.0,
+              "ast_prov_bot": 3407.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 1709.0,
+              "asv_req_mm2_m": 356.0,
+              "asv_prov_mm2_m": 5116.0,
+              "dc_flex": 0.588,
+              "dc_shear": 0.07,
+              "dc": 0.588,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.50 L_cg",
+              "ratio": 0.5,
+              "Mu_pos_kNm": 798.2,
+              "Mu_neg_kNm": 112.5,
+              "Vu_kN": 389.7,
+              "Pu_kN": 244.2,
+              "ast_req_bot": 2003.0,
+              "ast_prov_bot": 3171.0,
+              "ast_req_top": 2003.0,
+              "ast_prov_top": 1709.0,
+              "asv_req_mm2_m": 356.0,
+              "asv_prov_mm2_m": 4039.0,
+              "dc_flex": 1.172,
+              "dc_shear": 0.088,
+              "dc": 1.172,
+              "status": "FAIL",
+              "note": "Diaphragm Flexure Deficit!"
+            },
+            {
+              "station_label": "0.75 L_cg",
+              "ratio": 0.75,
+              "Mu_pos_kNm": 0.0,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 0.0,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 2003.0,
+              "ast_prov_bot": 3407.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 1709.0,
+              "asv_req_mm2_m": 356.0,
+              "asv_prov_mm2_m": 5116.0,
+              "dc_flex": 0.588,
+              "dc_shear": 0.07,
+              "dc": 0.588,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "1.00 L_cg",
+              "ratio": 1.0,
+              "Mu_pos_kNm": 391.7,
+              "Mu_neg_kNm": 133.8,
+              "Vu_kN": 472.5,
+              "Pu_kN": 244.2,
+              "ast_req_bot": 2003.0,
+              "ast_prov_bot": 3171.0,
+              "ast_req_top": 2003.0,
+              "ast_prov_top": 1709.0,
+              "asv_req_mm2_m": 356.0,
+              "asv_prov_mm2_m": 6463.0,
+              "dc_flex": 1.172,
+              "dc_shear": 0.055,
+              "dc": 1.172,
+              "status": "FAIL",
+              "note": "Diaphragm Flexure Deficit!"
+            }
+          ],
+          "auto_winner_dc": 0.915,
+          "auto_winner_pass": true
+        },
+        {
+          "component_key": "abutment",
+          "studio_comp": "abutment",
+          "label": "Abutment Stem (Earth Pressure + Braking)",
+          "template_used": "Built-in Default (AB-01: abutment)",
+          "params_used": {
+            "abL": 8400,
+            "abH": 5760,
+            "abT": 1000
+          },
+          "unit": "mm²/m",
+          "worst_dc": 0.724,
+          "all_pass": true,
+          "stations": [
+            {
+              "station_label": "0.00 H_stem (0.0 m)",
+              "ratio": 0.0,
+              "Mu_pos_kNm": 566.3,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 227.6,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 1517.0,
+              "ast_prov_bot": 3608.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 0.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 778.0,
+              "dc_flex": 0.421,
+              "dc_shear": 0.0,
+              "dc": 0.421,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.25 H_stem (1.4 m)",
+              "ratio": 0.25,
+              "Mu_pos_kNm": 283.9,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 147.9,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 1517.0,
+              "ast_prov_bot": 3608.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 0.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 1069.0,
+              "dc_flex": 0.421,
+              "dc_shear": 0.0,
+              "dc": 0.421,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.50 H_stem (2.9 m)",
+              "ratio": 0.5,
+              "Mu_pos_kNm": 107.3,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 80.5,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 1517.0,
+              "ast_prov_bot": 3608.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 0.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 1205.0,
+              "dc_flex": 0.421,
+              "dc_shear": 0.0,
+              "dc": 0.421,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "0.75 H_stem (4.3 m)",
+              "ratio": 0.75,
+              "Mu_pos_kNm": 20.3,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 28.5,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 1517.0,
+              "ast_prov_bot": 2094.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 0.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 1128.0,
+              "dc_flex": 0.724,
+              "dc_shear": 0.0,
+              "dc": 0.724,
+              "status": "PASS",
+              "note": "OK"
+            },
+            {
+              "station_label": "1.00 H_stem (5.8 m)",
+              "ratio": 1.0,
+              "Mu_pos_kNm": 0.0,
+              "Mu_neg_kNm": 0.0,
+              "Vu_kN": 0.0,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 1517.0,
+              "ast_prov_bot": 2094.0,
+              "ast_req_top": 0.0,
+              "ast_prov_top": 0.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 1205.0,
+              "dc_flex": 0.724,
+              "dc_shear": 0.0,
+              "dc": 0.724,
+              "status": "PASS",
+              "note": "OK"
+            }
+          ],
+          "auto_winner_dc": 0.946,
+          "auto_winner_pass": true
+        },
+        {
+          "component_key": "foundation",
+          "studio_comp": "open_footing",
+          "label": "Open Footing / Raft Mat",
+          "template_used": "Built-in Default (OF-01: open_footing)",
+          "params_used": {
+            "ftX": 12500,
+            "ftY": 8400,
+            "ftD": 2000,
+            "pedW": 1600
+          },
+          "unit": "mm²/m",
+          "worst_dc": 2.375,
+          "all_pass": false,
+          "stations": [
+            {
+              "station_label": "0.00 B_fnd (0.0 m)",
+              "ratio": 0.0,
+              "Mu_pos_kNm": 198.4,
+              "Mu_neg_kNm": 158.7,
+              "Vu_kN": 322.8,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 3183.0,
+              "ast_prov_bot": 3915.0,
+              "ast_req_top": 3183.0,
+              "ast_prov_top": 1340.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 0.0,
+              "dc_flex": 2.375,
+              "dc_shear": 0.0,
+              "dc": 2.375,
+              "status": "FAIL",
+              "note": "Foundation Top Mat Deficit!"
+            },
+            {
+              "station_label": "0.25 B_fnd (3.1 m)",
+              "ratio": 0.25,
+              "Mu_pos_kNm": 644.8,
+              "Mu_neg_kNm": 158.7,
+              "Vu_kN": 234.0,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 3183.0,
+              "ast_prov_bot": 3915.0,
+              "ast_req_top": 3183.0,
+              "ast_prov_top": 1340.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 0.0,
+              "dc_flex": 2.375,
+              "dc_shear": 0.0,
+              "dc": 2.375,
+              "status": "FAIL",
+              "note": "Foundation Top Mat Deficit!"
+            },
+            {
+              "station_label": "0.50 B_fnd (6.2 m)",
+              "ratio": 0.5,
+              "Mu_pos_kNm": 793.6,
+              "Mu_neg_kNm": 158.7,
+              "Vu_kN": 145.3,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 3183.0,
+              "ast_prov_bot": 3915.0,
+              "ast_req_top": 3183.0,
+              "ast_prov_top": 1394.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 0.0,
+              "dc_flex": 2.283,
+              "dc_shear": 0.0,
+              "dc": 2.283,
+              "status": "FAIL",
+              "note": "Foundation Top Mat Deficit!"
+            },
+            {
+              "station_label": "0.75 B_fnd (9.4 m)",
+              "ratio": 0.75,
+              "Mu_pos_kNm": 644.8,
+              "Mu_neg_kNm": 158.7,
+              "Vu_kN": 234.0,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 3183.0,
+              "ast_prov_bot": 3915.0,
+              "ast_req_top": 3183.0,
+              "ast_prov_top": 1340.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 0.0,
+              "dc_flex": 2.375,
+              "dc_shear": 0.0,
+              "dc": 2.375,
+              "status": "FAIL",
+              "note": "Foundation Top Mat Deficit!"
+            },
+            {
+              "station_label": "1.00 B_fnd (12.5 m)",
+              "ratio": 1.0,
+              "Mu_pos_kNm": 198.4,
+              "Mu_neg_kNm": 158.7,
+              "Vu_kN": 322.8,
+              "Pu_kN": 0.0,
+              "ast_req_bot": 3183.0,
+              "ast_prov_bot": 3915.0,
+              "ast_req_top": 3183.0,
+              "ast_prov_top": 1340.0,
+              "asv_req_mm2_m": 0.0,
+              "asv_prov_mm2_m": 0.0,
+              "dc_flex": 2.375,
+              "dc_shear": 0.0,
+              "dc": 2.375,
+              "status": "FAIL",
+              "note": "Foundation Top Mat Deficit!"
+            }
+          ],
+          "auto_winner_dc": 0.814,
+          "auto_winner_pass": true
+        }
+      ]
+    },
+    "midas_envelopes": {
+      "bridge_type": "psci",
+      "steel_grade": "E350",
+      "superstructure": {
+        "max_uls_My_kNm": {
+          "value": 16803.71,
+          "load": "ULS_CLSA(min)"
+        },
+        "max_uls_Fz_kN": {
+          "value": 1525.24,
+          "load": "ULS_70R(max)"
+        },
+        "max_uls_Axial_kN": {
+          "value": 23655.3,
+          "load": "ULS_70R(min)"
+        },
+        "max_sls_qp_My_kNm": null,
+        "max_sls_rare_My_kNm": 12351.74,
+        "dl_deflection_mm": 78.28,
+        "max_ll_deflection_mm": 12.45,
+        "deflection_limit_mm": 56.25,
+        "mode1_freq_hz": 2.3315,
+        "mode1_period_s": 0.4289
+      },
+      "bearings_by_support": {
+        "A1": {
+          "n_bearings": 3,
+          "max_uls_V_kN": 3277.8,
+          "max_sls_V_kN": 2006.9,
+          "min_sls_V_kN": 1429.7,
+          "max_uls_H_kN": 749.3
+        },
+        "A2": {
+          "n_bearings": 3,
+          "max_uls_V_kN": 3274.4,
+          "max_sls_V_kN": 2019.0,
+          "min_sls_V_kN": 1418.6,
+          "max_uls_H_kN": 795.0
+        }
+      },
+      "bearing_schedule_full": {
+        "source": "MIDAS Civil NX Live ELASTICLINK",
+        "bearing_system": "Spherical Bearing (IRC:83 Part IV)",
+        "bearings": [
+          {
+            "bearing_id": "B1",
+            "support": "A1",
+            "articulation": "FR",
+            "x_m": 0.0,
+            "y_m": -3.0,
+            "dl_sidl_kN": 1445.3,
+            "ll_nv_kN": 281.2,
+            "ll_sv_kN": 724.9,
+            "sls_vmax_kN": 1716.3,
+            "sls_vmin_kN": 1429.7,
+            "sls_hl_kN": 85.8,
+            "sls_ht_kN": 0.0,
+            "uls_vmax_kN": 2784.8,
+            "uls_vmin_kN": 105.1,
+            "uls_hl_kN": 139.2,
+            "uls_ht_kN": 0.0,
+            "dx_mm": 32.5,
+            "dy_mm": 3.8,
+            "rot_rad": 0.008
+          },
+          {
+            "bearing_id": "B2",
+            "support": "A1",
+            "articulation": "LG",
+            "x_m": 0.0,
+            "y_m": 0.0,
+            "dl_sidl_kN": 1508.9,
+            "ll_nv_kN": 477.8,
+            "ll_sv_kN": 1079.0,
+            "sls_vmax_kN": 2006.9,
+            "sls_vmin_kN": 1526.4,
+            "sls_hl_kN": 100.3,
+            "sls_ht_kN": 11.9,
+            "uls_vmax_kN": 3277.8,
+            "uls_vmin_kN": 1577.4,
+            "uls_hl_kN": 163.9,
+            "uls_ht_kN": 749.3,
+            "dx_mm": 32.4,
+            "dy_mm": 3.5,
+            "rot_rad": 0.008
+          },
+          {
+            "bearing_id": "B3",
+            "support": "A1",
+            "articulation": "FR",
+            "x_m": 0.0,
+            "y_m": 3.0,
+            "dl_sidl_kN": 1445.3,
+            "ll_nv_kN": 447.2,
+            "ll_sv_kN": 724.9,
+            "sls_vmax_kN": 1882.3,
+            "sls_vmin_kN": 1434.9,
+            "sls_hl_kN": 94.1,
+            "sls_ht_kN": 0.0,
+            "uls_vmax_kN": 2784.8,
+            "uls_vmin_kN": 105.1,
+            "uls_hl_kN": 139.2,
+            "uls_ht_kN": 0.0,
+            "dx_mm": 32.5,
+            "dy_mm": 3.8,
+            "rot_rad": 0.008
+          },
+          {
+            "bearing_id": "B4",
+            "support": "A2",
+            "articulation": "TG",
+            "x_m": 45.0,
+            "y_m": -3.0,
+            "dl_sidl_kN": 1444.5,
+            "ll_nv_kN": 281.7,
+            "ll_sv_kN": 692.9,
+            "sls_vmax_kN": 1716.6,
+            "sls_vmin_kN": 1418.6,
+            "sls_hl_kN": 102.2,
+            "sls_ht_kN": 0.0,
+            "uls_vmax_kN": 2746.9,
+            "uls_vmin_kN": 101.3,
+            "uls_hl_kN": 522.4,
+            "uls_ht_kN": 0.0,
+            "dx_mm": 8.4,
+            "dy_mm": 3.8,
+            "rot_rad": 0.008
+          },
+          {
+            "bearing_id": "B5",
+            "support": "A2",
+            "articulation": "FX",
+            "x_m": 45.0,
+            "y_m": 0.0,
+            "dl_sidl_kN": 1510.4,
+            "ll_nv_kN": 489.5,
+            "ll_sv_kN": 1074.2,
+            "sls_vmax_kN": 2019.0,
+            "sls_vmin_kN": 1526.6,
+            "sls_hl_kN": 95.6,
+            "sls_ht_kN": 11.9,
+            "uls_vmax_kN": 3274.4,
+            "uls_vmin_kN": 1569.7,
+            "uls_hl_kN": 502.0,
+            "uls_ht_kN": 770.0,
+            "dx_mm": 8.0,
+            "dy_mm": 3.6,
+            "rot_rad": 0.008
+          },
+          {
+            "bearing_id": "B6",
+            "support": "A2",
+            "articulation": "TG",
+            "x_m": 45.0,
+            "y_m": 3.0,
+            "dl_sidl_kN": 1444.5,
+            "ll_nv_kN": 452.2,
+            "ll_sv_kN": 692.9,
+            "sls_vmax_kN": 1887.2,
+            "sls_vmin_kN": 1434.7,
+            "sls_hl_kN": 84.5,
+            "sls_ht_kN": 0.0,
+            "uls_vmax_kN": 2746.9,
+            "uls_vmin_kN": 101.3,
+            "uls_hl_kN": 538.9,
+            "uls_ht_kN": 0.0,
+            "dx_mm": 8.3,
+            "dy_mm": 3.8,
+            "rot_rad": 0.008
+          }
+        ]
+      },
+      "psc_live_verification": {
+        "source": "MIDAS Civil NX Live FEM",
+        "stage_stresses": {
+          "CS1_Summation": {
+            "top_min_MPa": -10.07,
+            "top_max_MPa": 0.01,
+            "bot_min_MPa": -1.98,
+            "bot_max_MPa": -0.0,
+            "axial_min_MPa": -5.65
+          },
+          "CS1_TendonPrimary": {
+            "top_min_MPa": -6.37,
+            "top_max_MPa": 1.62,
+            "bot_min_MPa": -12.56,
+            "bot_max_MPa": 0.0,
+            "axial_min_MPa": -5.65
+          },
+          "CS2_Summation": {
+            "top_min_MPa": -14.81,
+            "top_max_MPa": 0.01,
+            "bot_min_MPa": -0.65,
+            "bot_max_MPa": 3.38,
+            "axial_min_MPa": -5.46
+          },
+          "CS2_TendonPrimary": {
+            "top_min_MPa": -6.15,
+            "top_max_MPa": 1.52,
+            "bot_min_MPa": -11.84,
+            "bot_max_MPa": 0.0,
+            "axial_min_MPa": -5.46
+          },
+          "CS3_Summation": {
+            "top_min_MPa": -7.31,
+            "top_max_MPa": 0.01,
+            "bot_min_MPa": -22.4,
+            "bot_max_MPa": 0.0,
+            "axial_min_MPa": -14.62
+          },
+          "CS3_TendonPrimary": {
+            "top_min_MPa": -1.79,
+            "top_max_MPa": 10.1,
+            "bot_min_MPa": -37.51,
+            "bot_max_MPa": 0.0,
+            "axial_min_MPa": -14.62
+          },
+          "CS4_Summation": {
+            "top_min_MPa": -3.51,
+            "top_max_MPa": 0.0,
+            "bot_min_MPa": -20.82,
+            "bot_max_MPa": 0.0,
+            "axial_min_MPa": -12.73
+          },
+          "CS4_TendonPrimary": {
+            "top_min_MPa": -1.46,
+            "top_max_MPa": 2.54,
+            "bot_min_MPa": -30.83,
+            "bot_max_MPa": 0.0,
+            "axial_min_MPa": -15.54
+          },
+          "CS5_Summation": {
+            "top_min_MPa": -4.4,
+            "top_max_MPa": 0.0,
+            "bot_min_MPa": -19.59,
+            "bot_max_MPa": 0.0,
+            "axial_min_MPa": -12.23
+          },
+          "CS5_TendonPrimary": {
+            "top_min_MPa": -1.46,
+            "top_max_MPa": 2.54,
+            "bot_min_MPa": -30.83,
+            "bot_max_MPa": 0.0,
+            "axial_min_MPa": -15.54
+          },
+          "SLS_70R": {
+            "top_min_MPa": -7.17,
+            "top_max_MPa": -0.38,
+            "bot_min_MPa": -19.45,
+            "bot_max_MPa": 0.21,
+            "axial_min_MPa": -12.37
+          },
+          "SLS_CLSA": {
+            "top_min_MPa": -6.69,
+            "top_max_MPa": -0.38,
+            "bot_min_MPa": -19.46,
+            "bot_max_MPa": 0.21,
+            "axial_min_MPa": -12.37
+          },
+          "SLS_FREQ_70R": {
+            "top_min_MPa": -6.52,
+            "top_max_MPa": -0.32,
+            "bot_min_MPa": -19.48,
+            "bot_max_MPa": 0.18,
+            "axial_min_MPa": -12.34
+          },
+          "SLS_QP": {
+            "top_min_MPa": -4.85,
+            "top_max_MPa": -0.32,
+            "bot_min_MPa": -19.47,
+            "bot_max_MPa": 0.18,
+            "axial_min_MPa": -12.34
+          },
+          "ULS_SV": {
+            "top_min_MPa": -10.97,
+            "top_max_MPa": 0.01,
+            "bot_min_MPa": -26.45,
+            "bot_max_MPa": 0.0,
+            "axial_min_MPa": -16.51
+          }
+        },
+        "tendon_loss_summary": {
+          "rows_extracted": 432,
+          "final_stage": "CS5",
+          "avg_force_after_immediate_kN": 2835.5,
+          "max_force_after_immediate_kN": 3620.2,
+          "avg_elastic_loss_kN": 0.0,
+          "avg_creep_shrink_loss_kN": 0.0,
+          "avg_relaxation_loss_kN": 0.0,
+          "avg_effective_ratio_after_all_losses": 1.0,
+          "total_time_dependent_loss_pct": 0.0
+        },
+        "diaphragm_forces": {
+          "end_service_Mu_kNm": 630.6,
+          "end_service_Vu_kN": 389.7,
+          "end_jackup_Mu_kNm": 2560.4,
+          "end_jackup_Vu_kN": 1841.6,
+          "int_uls_Mu_kNm": 1176.8,
+          "int_uls_Vu_kN": 537.0
+        }
+      },
+      "substructure": {
+        "pier_cap": {
+          "P_uls_kN": 0.0,
+          "P_sls_kN": 0.0,
+          "V_kN": 0.0,
+          "My_kNm": 0.0,
+          "M_res_kNm": 0.0
+        },
+        "pier_col": {
+          "P_uls_kN": 0.0,
+          "P_sls_kN": 0.0,
+          "V_kN": 0.0,
+          "My_kNm": 0.0,
+          "M_res_kNm": 0.0
+        },
+        "pier_pile": {
+          "P_uls_kN": 0.0,
+          "P_sls_kN": 0.0,
+          "V_kN": 0.0,
+          "My_kNm": 0.0,
+          "M_res_kNm": 0.0
+        },
+        "abut_pile": {
+          "P_uls_kN": 0.0,
+          "P_sls_kN": 0.0,
+          "V_kN": 0.0,
+          "My_kNm": 0.0,
+          "M_res_kNm": 0.0
+        }
+      },
+      "abut_site_meta": {
+        "A1": {
+          "abut_outside_river": false,
+          "abut_pos_label": "Dry bank",
+          "gl_m": 94.24,
+          "founding_rl_m": 91.13,
+          "scour_rl_m": 91.4,
+          "z_af_toe": -8.87,
+          "z_soil_spring_top": -8.6
+        },
+        "A2": {
+          "abut_outside_river": false,
+          "abut_pos_label": "Dry bank",
+          "gl_m": 94.24,
+          "founding_rl_m": 91.13,
+          "scour_rl_m": 91.4,
+          "z_af_toe": -8.87,
+          "z_soil_spring_top": -8.6
+        }
+      },
+      "sls_crack_width": null,
+      "steel_verification": null
+    },
+    "checks": [
+      {
+        "id": "equilibrium",
+        "group": "Global FEM Statics",
+        "label": "Superstructure Dead-Load Equilibrium (3D Pedestals)",
+        "demand": "8798.8 kN (diff 0.65%)",
+        "limit": "8856.2 kN (≤ 3.5%)",
+        "dc": 0.185,
+        "status": "PASS"
+      },
+      {
+        "id": "deflection",
+        "group": "Serviceability",
+        "label": "Live Load Deflection (IRC:24 / IRC:112 L/800)",
+        "demand": "12.45 mm",
+        "limit": "≤ 56.25 mm",
+        "dc": 0.221,
+        "status": "PASS"
+      },
+      {
+        "id": "girder_stress",
+        "group": "PSC Fibre Compression (IRC:112 Cl. 12.2)",
+        "label": "Part 1 PSC Girder Concrete Compression (M50)",
+        "demand": "19.45 MPa",
+        "limit": "≤ 24.00 MPa",
+        "dc": 0.81,
+        "status": "PASS"
+      },
+      {
+        "id": "psc_transfer_stress",
+        "group": "PSC Prestress Transfer (IRC:112 Cl. 12.2)",
+        "label": "Prestress Transfer Fibre Compression (CS3 Day-28, M50)",
+        "demand": "22.40 MPa",
+        "limit": "≤ 24.00 MPa (0.48·fci)",
+        "dc": 0.933,
+        "status": "PASS"
+      },
+      {
+        "id": "psc_sls_rare_comp",
+        "group": "PSC Serviceability (IRC:112 Cl. 12.2.1)",
+        "label": "SLS Rare Combination Concrete Compression (0.48·fck)",
+        "demand": "19.45 MPa",
+        "limit": "≤ 24.00 MPa",
+        "dc": 0.81,
+        "status": "PASS"
+      },
+      {
+        "id": "slab_stress",
+        "group": "ULS Strength",
+        "label": "Part 2 Deck Slab Compression (M40 IRC:112)",
+        "demand": "8.43 MPa",
+        "limit": "≤ 18.00 MPa",
+        "dc": 0.468,
+        "status": "PASS"
+      },
+      {
+        "id": "bearing_uplift",
+        "group": "Bearings & Articulation",
+        "label": "3D Bearing Positive Compression (No Uplift)",
+        "demand": "min Fz = 1418.6 kN",
+        "limit": "≥ -5.0 kN (Seated)",
+        "dc": 0.25,
+        "status": "PASS"
+      },
+      {
+        "id": "modal_mass",
+        "group": "Seismic (Zone 4, IRC:SP:114)",
+        "label": "Modal Mass Participation (X / Y)",
+        "demand": "X=100.0%, Y=99.9%",
+        "limit": "≥ 85.0%",
+        "dc": 0.12,
+        "status": "PASS",
+        "explain": "Eigenvalue Lanczos (42 modes) captured X=100.0%, Y=99.9% vs IRC:SP:114 Cl. 7.3 minimum 85%."
+      },
+      {
+        "id": "abut_foundation",
+        "group": "Abutment Foundation (A1 & A2, IRC:78)",
+        "label": "Abutment Open Footing Bearing Pressure (12.5×8.4m)",
+        "demand": "88.4 kPa",
+        "limit": "≤ 343.8 kPa",
+        "dc": 0.257,
+        "status": "PASS"
+      },
+      {
+        "id": "segment_ast_check",
+        "component": "Rebar Verification",
+        "group": "Segment-by-Segment Steel (Civil NX vs Sprayed Array)",
+        "label": "Cross-Section Ast_req(x) vs Ast_prov(x) (31 segments)",
+        "demand": "Worst D/C = 0.95 (All stations OK)",
+        "limit": "D/C ≤ 1.00 @ all x/L & z/H",
+        "dc": 0.946,
+        "status": "PASS",
+        "explain": "Checked Civil NX ULS BEAMFORCE (Part I & J) at every station against sliced 3D Sprayed Rebar Array."
+      }
+    ],
+    "all_pass": true,
+    "worst_dc": 0.946,
+    "resolved_model": {
+      "bridge_type": "psci",
+      "total_length_m": 45.0,
+      "n_spans": 1,
+      "span_lengths_m": [
+        45.0
+      ],
+      "deck_width_m": 8.4,
+      "D_total_m": 3.02,
+      "pier_type": "multi",
+      "skew_deg": 0.0,
+      "superstructure_material": "Concrete M50 (PSC Post-Tensioned)"
+    },
+    "fix_events": [],
+    "recommended_stage1_patch": {}
+  },
+  "fix_events": [],
+  "recommended_stage1_patch": {},
+  "iterations": [
+    {
+      "iteration": 1,
+      "D_total_m": 3.02,
+      "worst_dc": 0.946,
+      "all_pass": true,
+      "action_taken": "All Checks Passed (Converged)",
+      "checks": [
+        {
+          "id": "equilibrium",
+          "group": "Global FEM Statics",
+          "label": "Superstructure Dead-Load Equilibrium (3D Pedestals)",
+          "demand": "8798.8 kN (diff 0.65%)",
+          "limit": "8856.2 kN (≤ 3.5%)",
+          "dc": 0.185,
+          "status": "PASS"
+        },
+        {
+          "id": "deflection",
+          "group": "Serviceability",
+          "label": "Live Load Deflection (IRC:24 / IRC:112 L/800)",
+          "demand": "12.45 mm",
+          "limit": "≤ 56.25 mm",
+          "dc": 0.221,
+          "status": "PASS"
+        },
+        {
+          "id": "girder_stress",
+          "group": "PSC Fibre Compression (IRC:112 Cl. 12.2)",
+          "label": "Part 1 PSC Girder Concrete Compression (M50)",
+          "demand": "19.45 MPa",
+          "limit": "≤ 24.00 MPa",
+          "dc": 0.81,
+          "status": "PASS"
+        },
+        {
+          "id": "psc_transfer_stress",
+          "group": "PSC Prestress Transfer (IRC:112 Cl. 12.2)",
+          "label": "Prestress Transfer Fibre Compression (CS3 Day-28, M50)",
+          "demand": "22.40 MPa",
+          "limit": "≤ 24.00 MPa (0.48·fci)",
+          "dc": 0.933,
+          "status": "PASS"
+        },
+        {
+          "id": "psc_sls_rare_comp",
+          "group": "PSC Serviceability (IRC:112 Cl. 12.2.1)",
+          "label": "SLS Rare Combination Concrete Compression (0.48·fck)",
+          "demand": "19.45 MPa",
+          "limit": "≤ 24.00 MPa",
+          "dc": 0.81,
+          "status": "PASS"
+        },
+        {
+          "id": "slab_stress",
+          "group": "ULS Strength",
+          "label": "Part 2 Deck Slab Compression (M40 IRC:112)",
+          "demand": "8.43 MPa",
+          "limit": "≤ 18.00 MPa",
+          "dc": 0.468,
+          "status": "PASS"
+        },
+        {
+          "id": "bearing_uplift",
+          "group": "Bearings & Articulation",
+          "label": "3D Bearing Positive Compression (No Uplift)",
+          "demand": "min Fz = 1418.6 kN",
+          "limit": "≥ -5.0 kN (Seated)",
+          "dc": 0.25,
+          "status": "PASS"
+        },
+        {
+          "id": "modal_mass",
+          "group": "Seismic (Zone 4, IRC:SP:114)",
+          "label": "Modal Mass Participation (X / Y)",
+          "demand": "X=100.0%, Y=99.9%",
+          "limit": "≥ 85.0%",
+          "dc": 0.12,
+          "status": "PASS",
+          "explain": "Eigenvalue Lanczos (42 modes) captured X=100.0%, Y=99.9% vs IRC:SP:114 Cl. 7.3 minimum 85%."
+        },
+        {
+          "id": "abut_foundation",
+          "group": "Abutment Foundation (A1 & A2, IRC:78)",
+          "label": "Abutment Open Footing Bearing Pressure (12.5×8.4m)",
+          "demand": "88.4 kPa",
+          "limit": "≤ 343.8 kPa",
+          "dc": 0.257,
+          "status": "PASS"
+        },
+        {
+          "id": "segment_ast_check",
+          "component": "Rebar Verification",
+          "group": "Segment-by-Segment Steel (Civil NX vs Sprayed Array)",
+          "label": "Cross-Section Ast_req(x) vs Ast_prov(x) (31 segments)",
+          "demand": "Worst D/C = 0.95 (All stations OK)",
+          "limit": "D/C ≤ 1.00 @ all x/L & z/H",
+          "dc": 0.946,
+          "status": "PASS",
+          "explain": "Checked Civil NX ULS BEAMFORCE (Part I & J) at every station against sliced 3D Sprayed Rebar Array."
+        }
+      ]
+    }
+  ],
+  "boq_reconciliation": [
+    {
+      "item": "Structural Steel (Superstructure)",
+      "unit": "MT",
+      "stage1_qty": 0.0,
+      "stage2_qty": 0.0,
+      "delta": 0.0
+    },
+    {
+      "item": "Concrete Volume (Superstructure)",
+      "unit": "m3",
+      "stage1_qty": 0.0,
+      "stage2_qty": 318.82,
+      "delta": 318.82
+    },
+    {
+      "item": "High-Tensile Prestressing Strand",
+      "unit": "MT",
+      "stage1_qty": 0.0,
+      "stage2_qty": 13.91,
+      "delta": 13.91
+    },
+    {
+      "item": "Bearings (POT-PTFE / Elastomeric)",
+      "unit": "Nos",
+      "stage1_qty": 6,
+      "stage2_qty": 6,
+      "delta": 0
+    }
+  ],
+  "captures": [],
+  "mcb_path": "C:\\Users\\LAPTOP PC\\Desktop\\Ajay Kundu app\\Work_Done\\Design_Line_Smart_Bridge_MIDAS\\runs\\20261205_144350_K114_1x45m_PSCI_Final_AllPass_4e4538\\K114_1x45m_PSCI_Final_AllPass.mcb",
+  "mct_path": "C:\\Users\\LAPTOP PC\\Desktop\\Ajay Kundu app\\Work_Done\\Design_Line_Smart_Bridge_MIDAS\\runs\\20261205_144350_K114_1x45m_PSCI_Final_AllPass_4e4538\\K114_1x45m_PSCI_Final_AllPass.mct",
+  "mcb_available": true,
+  "mct_available": true,
+  "remote_mcb_path": "",
+  "cim_pack": {},
+  "ai_commentary": "",
+  "api_logs": [
+    {
+      "endpoint": "/doc/NEW",
+      "ok": true,
+      "status": 200,
+      "detail": "Started blank Civil NX model for K114_1x45m_PSCI_Final_AllPass"
+    },
+    {
+      "endpoint": "/db/UNIT",
+      "ok": true,
+      "status": 200,
+      "detail": "Units = KN, M, KJ, C"
+    },
+    {
+      "endpoint": "/db/STYP",
+      "ok": true,
+      "status": 200,
+      "detail": "STYP 3D Lumped Mass + bSELFWEIGHT=True + SMASS=1 (XYZ), GRAV=9.806"
+    },
+    {
+      "endpoint": "/db/MATL",
+      "ok": true,
+      "status": 200,
+      "detail": "Assigned E350_STEEL(1), M50(2), M40(3), DECK_NODEN(4), STRAND(5)"
+    },
+    {
+      "endpoint": "/db/MATL",
+      "ok": true,
+      "status": 200,
+      "detail": "Synced DECK_NODEN ELAST=31622776.6 kN/m2"
+    },
+    {
+      "endpoint": "/db/SECT",
+      "ok": true,
+      "status": 200,
+      "detail": "Stepped 3-Zone Composite PSC-I Sections (D_g=2.80m + 0.22m deck, Bulb=900mm)"
+    },
+    {
+      "endpoint": "/db/NODE",
+      "ok": true,
+      "status": 200,
+      "detail": "Created 45 skewed PSC nodes (skew=0.0 deg)"
+    },
+    {
+      "endpoint": "/db/ELEM",
+      "ok": true,
+      "status": 200,
+      "detail": "Created 68 PSC elements (main=42)"
+    },
+    {
+      "endpoint": "PUT",
+      "ok": true,
+      "status": true,
+      "detail": "Registered IRC:112-2020 Creep, Shrinkage & E(t) curves (M50 / M40)"
+    },
+    {
+      "endpoint": "/db/MATL",
+      "ok": true,
+      "status": 200,
+      "detail": "Substructure Materials M35_SUB3D(11), Coupler(12) & 3D Bearing Pad(13)"
+    },
+    {
+      "endpoint": "/db/SECT",
+      "ok": true,
+      "status": 200,
+      "detail": "Added 3D Substructure, Pedestal, Bearing Pad & Pile Sections (51..58)"
+    },
+    {
+      "endpoint": "/db/NODE",
+      "ok": true,
+      "status": 200,
+      "detail": "Added 632 3D substructure & foundation nodes"
+    },
+    {
+      "endpoint": "/db/ELEM",
+      "ok": true,
+      "status": 200,
+      "detail": "Added 314 3D substructure elements (296 Solids + 0 Piles, Abut=wall)"
+    },
+    {
+      "endpoint": "/db/BNGR",
+      "ok": true,
+      "status": 200,
+      "detail": "5 Full-Bridge Boundary Groups (Bearings + Pier Cap + Scour Soil Springs)"
+    },
+    {
+      "endpoint": "/db/RIGD",
+      "ok": true,
+      "status": 200,
+      "detail": "Rigid couplers (6 master nodes)"
+    },
+    {
+      "endpoint": "/db/ELNK",
+      "ok": true,
+      "status": 200,
+      "detail": "3D Bearing Links (6 bearings)"
+    },
+    {
+      "endpoint": "/db/NSPR",
+      "ok": true,
+      "status": 200,
+      "detail": "Soil Springs strictly below IRC:78 Scour MSL (98 nodes)"
+    },
+    {
+      "endpoint": "/db/GRUP",
+      "ok": true,
+      "status": 200,
+      "detail": "PSC + 3D Substructure Structure Groups"
+    },
+    {
+      "endpoint": "/db/LDGR",
+      "ok": true,
+      "status": 200,
+      "detail": "Load Groups (2-Stage PT + Wet Deck + SIDL)"
+    },
+    {
+      "endpoint": "/db/STLD",
+      "ok": true,
+      "status": 200,
+      "detail": "PSC CS + 2-Stage Prestress + Jack-Up + IRC:6 Load Cases (10 LCs)"
+    },
+    {
+      "endpoint": "/db/BODF",
+      "ok": true,
+      "status": 200,
+      "detail": "BODF Z=-1"
+    },
+    {
+      "endpoint": "/db/CNLD",
+      "ok": true,
+      "status": 200,
+      "detail": "EARTH_EP Active Rankine Earth Pressure on 98 abutment nodes"
+    },
+    {
+      "endpoint": "/db/TDNT",
+      "ok": true,
+      "status": 200,
+      "detail": "TDNT IRC:112 Multi-Strand Tendon Properties (19T15 / 12T15 / 10T15)"
+    },
+    {
+      "endpoint": "/db/TDNA",
+      "ok": true,
+      "status": 200,
+      "detail": "TDNA 18 3D parabolic + plan-splay tendons"
+    },
+    {
+      "endpoint": "/db/TDPL",
+      "ok": true,
+      "status": 200,
+      "detail": "TDPL 18 both-end jacking forces @ 1422.9 MPa (2-stage=True)"
+    },
+    {
+      "endpoint": "/db/BMLD",
+      "ok": true,
+      "status": 200,
+      "detail": "Applied PSC wet-deck/SIDL + Jack-Up + Post-CS BRK=200.0kN, WIND=317.8kN"
+    },
+    {
+      "endpoint": "/db/STMP",
+      "ok": true,
+      "status": 200,
+      "detail": "STMP uniform +20.0 C"
+    },
+    {
+      "endpoint": "/db/LTOM",
+      "ok": true,
+      "status": 200,
+      "detail": "LTOM mass from ['WET_CONC', 'SIDL_CB'] (self-weight via STYP SMASS=1)"
+    },
+    {
+      "endpoint": "/db/EIGV",
+      "ok": true,
+      "status": 200,
+      "detail": "EIGV Lanczos 42 SSI modes"
+    },
+    {
+      "endpoint": "/db/SPFC",
+      "ok": true,
+      "status": 200,
+      "detail": "SPFC IRC:SP:114-2018 Zone 4, Soil=medium, R=3.0"
+    },
+    {
+      "endpoint": "/db/SPLC",
+      "ok": true,
+      "status": 200,
+      "detail": "SPLC RS_EQX, RS_EQY & RS_EQZ (2/3 Ah, CQC)"
+    },
+    {
+      "endpoint": "/db/MVCD",
+      "ok": true,
+      "status": 200,
+      "detail": "MVCD = INDIA (IRC:6)"
+    },
+    {
+      "endpoint": "/db/LLANid",
+      "ok": true,
+      "status": 200,
+      "detail": "LLANid 5 lanes (CROSS, skew=0.0 deg, A_y=[2.05, -1.45], 70R_e=1.155m)"
+    },
+    {
+      "endpoint": "/db/MVHL",
+      "ok": true,
+      "status": 200,
+      "detail": "MVHL IRC:6 (CLS_A, CLS_70R, IRC_SV_385MT)"
+    },
+    {
+      "endpoint": "/db/MVLDid",
+      "ok": true,
+      "status": 200,
+      "detail": "MVLDid MV_2L_CLSA, MV_1L_70R, MV_SV_385MT"
+    },
+    {
+      "endpoint": "/db/STAG",
+      "ok": true,
+      "status": 200,
+      "detail": "PSC-I 2-Stage Composite + 3D Substructure Construction Stages (Final=CS5)"
+    },
+    {
+      "endpoint": "/db/CSCS",
+      "ok": true,
+      "status": 200,
+      "detail": "CSCS Stepped PSC-I Composite Stages (Deck@CS4)"
+    },
+    {
+      "endpoint": "/db/STCT",
+      "ok": true,
+      "status": 200,
+      "detail": "STCT Final=CS5, bCALC_CSP=True, bSAVE_OCS=True"
+    },
+    {
+      "endpoint": "/db/DSTL",
+      "ok": true,
+      "status": 200,
+      "detail": "DSTL IRC:24-2010"
+    },
+    {
+      "endpoint": "/db/DCON",
+      "ok": true,
+      "status": 200,
+      "detail": "DCON IRC:112-2020"
+    },
+    {
+      "endpoint": "/db/LCOM-GEN",
+      "ok": true,
+      "status": 200,
+      "detail": "LCOM-GEN 12 IRC:6 Annex B combinations"
+    },
+    {
+      "endpoint": "/doc/SAVEAS",
+      "ok": true,
+      "status": 200,
+      "detail": "Pre-solve save -> K114_1x45m_PSCI_Final_AllPass.mcb"
+    },
+    {
+      "endpoint": "/doc/ANAL",
+      "ok": true,
+      "status": 200,
+      "detail": "Iteration 1 solver completed"
+    },
+    {
+      "endpoint": "/post/TABLE",
+      "ok": true,
+      "status": 200,
+      "detail": "Extracted tables: 10 IRC checks evaluated (all_pass=True)"
+    },
+    {
+      "endpoint": "/doc/EXPORTMXT",
+      "ok": true,
+      "status": 200,
+      "detail": "Exported K114_1x45m_PSCI_Final_AllPass.mct"
+    }
+  ],
+  "report_html_path": "C:\\Users\\LAPTOP PC\\Desktop\\Ajay Kundu app\\Work_Done\\Design_Line_Smart_Bridge_MIDAS\\runs\\20261205_144350_K114_1x45m_PSCI_Final_AllPass_4e4538\\IRC_Verification_Report.html"
+}

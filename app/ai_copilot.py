@@ -305,12 +305,11 @@ COPILOT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "export_deliverable",
-            "description": "Export Final 2D AutoCAD GFC Drawings ('gfc_zip' for all 5 sheets SH01..SH05 + BBS, or 'gfc_dxf' for active GAD-1/sheet), Excel BOQ ('xlsx'), CSV BOQ ('csv'), Print/PDF Report ('print'), Save Project JSON ('save'), Sample Input ('sample_xlsx'), or CIM ZIP ('cim_zip').",
+            "description": "Export Complete 3D Bridge Handover Pack ('handover_pack' = 3D BIM .dxf + bridge_3d_handover.json + Live MIDAS Civil NX Analysis .zip), Stage-1 summary ('xlsx', 'csv', 'save'), Sample Input ('sample_xlsx'), or CIM ZIP ('cim_zip').",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": ["gfc_zip", "gfc_dxf", "xlsx", "csv", "print", "save", "sample_xlsx", "cim_zip"]},
-                    "sheet_id": {"type": "string", "enum": ["SH01", "SH02", "SH03", "SH04", "SH05"], "description": "Optional sheet ID when kind is 'gfc_dxf'."},
+                    "kind": {"type": "string", "enum": ["handover_pack", "xlsx", "csv", "save", "sample_xlsx", "cim_zip"]},
                 },
                 "required": ["kind"],
             },
@@ -452,69 +451,6 @@ COPILOT_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "create_document",
-            "description": (
-                "Universal Document Creator: generate ANY downloadable engineering or consultancy document right inside the AI Panel — "
-                "Word (.docx), Vector PDF (.pdf), Multi-sheet Styled Excel with live formulas (.xlsx), CSV (.csv), Markdown (.md), "
-                "Plain Text / MIDAS MCT (.txt), JSON (.json), Print-Ready HTML (.html), or AutoCAD R2018 DXF (.dxf). "
-                "Use for Design Basis Reports, DPR notes, letters, proof-check replies, BOQ/Estimates, comparison matrices, checklists, or custom reports."
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "format": {"type": "string", "enum": ["docx", "pdf", "xlsx", "csv", "md", "txt", "json", "html", "dxf"]},
-                    "filename": {"type": "string", "description": "Clean filename (e.g. 'Design_Basis_Report.docx', 'Bridge_BOQ_Comparison.xlsx')."},
-                    "title": {"type": "string", "description": "Document title."},
-                    "subtitle": {"type": "string", "description": "Optional document subtitle."},
-                    "doc_type": {"type": "string", "description": "Type such as 'design_basis', 'letter', 'technical_note', 'boq_estimate', 'comparison', 'reply_observations', 'checklist', 'custom'."},
-                    "consultant_name": {"type": "string", "description": "Firm name (defaults to 'DESIGN LINE CONSULTANCY SERVICES PVT LTD')."},
-                    "client_name": {"type": "string", "description": "Optional client/department name."},
-                    "metadata": {"type": "object", "description": "Key-value metadata box (Project, Ref No, Date, Revision, etc.)."},
-                    "sections": {
-                        "type": "array",
-                        "description": "Ordered document sections for docx/pdf/md/txt/html/dxf.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "heading": {"type": "string"},
-                                "paragraphs": {"type": "array", "items": {"type": "string"}},
-                                "bullets": {"type": "array", "items": {"type": "string"}},
-                                "callout": {"type": "string"},
-                                "table": {
-                                    "type": "object",
-                                    "properties": {
-                                        "headers": {"type": "array", "items": {"type": "string"}},
-                                        "rows": {"type": "array", "items": {"type": "array"}},
-                                    },
-                                },
-                            },
-                        },
-                    },
-                    "sheets": {
-                        "type": "array",
-                        "description": "Multi-sheet Excel definitions (for format='xlsx' or 'csv'). Supports real Excel formulas like '=SUM(E5:E12)' in cells or summary_row.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "name": {"type": "string"},
-                                "title": {"type": "string"},
-                                "headers": {"type": "array", "items": {"type": "string"}},
-                                "rows": {"type": "array", "items": {"type": "array"}},
-                                "summary_row": {"type": "array"},
-                            },
-                        },
-                    },
-                    "raw_content": {"type": "string", "description": "Optional raw body for md/txt/html/json."},
-                    "dxf_elements": {"type": "array", "items": {"type": "object"}, "description": "Optional vector elements [{type:'line'|'rect'|'circle'|'polyline'|'text', ...}] for format='dxf'."},
-                    "signoff": {"type": "string", "description": "Optional closing sign-off line."},
-                },
-                "required": ["format", "title"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
             "name": "list_sor_schedules",
             "description": "List all Schedule of Rates (SOR) schedules indexed in the Knowledge Base (default J&K PW(R&B) Jammu SOR 2022/2024, Haryana HSR, and any user-uploaded official State SORs).",
             "parameters": {"type": "object", "properties": {}},
@@ -536,25 +472,6 @@ COPILOT_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
-    {
-        "type": "function",
-        "function": {
-            "name": "generate_detailed_bridge_estimate",
-            "description": "Generate the 7-sheet live-formula PWD/Jammu SOR Detailed Bridge Estimate (`.xlsx` + `.pdf` + `.docx`) from active bridge geometry, BBS, and Knowledge Base SOR rates, with direct Download Cards in chat.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "sor_id": {"type": "string", "description": "KB SOR ID (default 'jk_jammu_sor_2022_24')."},
-                    "gst_pct": {"type": "number", "description": "GST % (default 18.0)."},
-                    "contingency_pct": {"type": "number", "description": "Contingencies % (default 3.0)."},
-                    "qc_pct": {"type": "number", "description": "QC % (default 1.0)."},
-                    "carriage_lead_pct": {"type": "number", "description": "Hilly / Quarry Carriage Lead % (default 0.0)."},
-                    "client_name": {"type": "string"},
-                    "project_title": {"type": "string"},
-                },
-            },
-        },
-    },
 ]
 
 _SERVER_TOOL_NAMES = frozenset({
@@ -569,10 +486,8 @@ _SERVER_TOOL_NAMES = frozenset({
     "inspect_uploaded_file",
     "extract_bridge_inputs_from_files",
     "generate_bridge_input_file",
-    "create_document",
     "list_sor_schedules",
     "lookup_sor_rate",
-    "generate_detailed_bridge_estimate",
 })
 
 
@@ -930,13 +845,11 @@ def _plan_deterministic_actions(req: CopilotChatRequest) -> tuple[list[dict[str,
     elif any(k in low for k in ("export excel", "download excel", "excel boq", "एक्सेल डाउनलोड")):
         actions.append({"type": "export_stage1", "label": "Export Stage-1 Excel BOQ", "params": {"kind": "xlsx"}})
         meta["explicit_ui_request"] = True
-    elif not is_q and any(k in low for k in ("gad-1", "gad1", "gad-2", "gad2", "gfc dxf", "2d dxf", "final drawing", "final 2d", "autocad drawing", "फाइनल ड्राइंग", "2d ड्राइंग", "डीएक्सएफ")):
-        want_zip = any(k in low for k in ("all", "5 sheet", "pack", "zip", "सारी", "सभी"))
-        sid = "SH02" if ("gad-2" in low or "gad2" in low) else ("SH03" if "superstructure" in low else ("SH04" if "pier" in low else ("SH05" if "foundation" in low or "abutment" in low else "SH01")))
+    elif not is_q and any(k in low for k in ("handover pack", "handover zip", "3d dxf", "3d json", "हैंडओवर", "3d आउटपुट")):
         actions.append({
-            "type": "export_gfc_drawings",
-            "label": "Generate All 5 Formal 2D AutoCAD GFC Drawings (.zip)" if want_zip else f"Generate Formal 2D AutoCAD Sheet ({sid})",
-            "params": {"mode": "zip" if want_zip else "sheet", "sheet_id": sid},
+            "type": "export_handover_pack",
+            "label": "Export Complete 3D BIM + MIDAS Handover Pack (.zip)",
+            "params": {},
         })
         meta["explicit_ui_request"] = True
 
@@ -975,14 +888,14 @@ def _extract_sanitized_bridge_directives() -> str:
 
 
 _FILE_DOC_TOOLS_GUIDE = (
-    "\n\n## UPLOADED FILES, EXCEL EXTRACTION, BRIDGE INPUT GENERATION & DOCUMENT CREATION\n"
+    "\n\n## UPLOADED FILES, EXCEL EXTRACTION, BRIDGE INPUT GENERATION & HANDOVER ARCHITECTURE (K-140)\n"
     "- Uploaded files are staged quietly (NEVER auto-run). Check `[ATTACHED UPLOADED FILES]` or call `list_uploaded_files`.\n"
     "- For Excel (`.xlsx`/`.xlsm`) or CSV/TSV files, ALWAYS call `extract_excel_data` to inspect sheets, merged cells, formulas, tables, and numbers accurately — NEVER guess cell values.\n"
     "- For Word (`.docx`), PDF, AutoCAD `.dxf`, MIDAS `.mct`, JSON, images, or text, call `inspect_uploaded_file`.\n"
     "- When the user wants to prepare or apply bridge inputs from ANY uploaded file(s), call `extract_bridge_inputs_from_files` (set `apply_to_design=true` if they want it loaded into the app).\n"
-    "- When the user asks for a downloadable proper/standardized Bridge Input File (Excel/JSON/CSV/Word) from extracted data or active design, call `generate_bridge_input_file`. A direct Download Card will automatically appear in the AI Panel.\n"
-    "- When the user asks for ANY document (Design Basis Report, DPR note, letter, proof-check reply, BOQ/estimate with Excel formulas, comparison table, checklist, technical note, PDF, Word, Excel, HTML, Markdown, JSON, CSV, or DXF sketch), call `create_document`. Use Design Line Consultancy Services Pvt Ltd branding by default.\n"
-    "- For Schedule of Rates (SOR) lookups (default: **J&K PW(R&B) Jammu SOR 2022/2024**, Haryana HSR, or any user-uploaded official State SOR in KB), ALWAYS call `list_sor_schedules` or `lookup_sor_rate` — NEVER guess rates. To generate a 7-sheet live-formula PWD/Jammu SOR Detailed Bridge Estimate (`.xlsx` + `.pdf` + `.docx`), call `generate_detailed_bridge_estimate`."
+    "- When the user asks for a standardized Bridge Input File (Excel/JSON/CSV) from extracted data or active design, call `generate_bridge_input_file`.\n"
+    "- **IMPORTANT ROLE BOUNDARY (NO IN-APP REPORT GENERATION):** Report-making, final 2D GFC drawings, and submission BOQ dossiers are NOT generated inside this Inbuilt AI chat. Instead, this App exports the complete **3D BIM `.dxf` + `bridge_3d_handover.json` + Live MIDAS Civil NX Analysis Pack (`Bridge_Handover_Pack.zip`)** (`export_deliverable(kind='handover_pack')` or Tab 4: **Handover & AI Skill**), which the user runs in **Google Antigravity** or **Claude Code** with the **`bridge-gfc-suite`** Skill Pack (downloadable from Tab 4). If asked to write/compile a report, politely explain this workflow and offer to open Tab 4 or export the Handover Pack.\n"
+    "- For Schedule of Rates (SOR) lookups (J&K PW(R&B) Jammu SOR, Haryana HSR, or uploaded State SORs), call `list_sor_schedules` or `lookup_sor_rate`."
 )
 
 
@@ -1575,13 +1488,12 @@ def _translate_client_tool_call(name: str, args: dict[str, Any]) -> dict[str, An
             "background": False,
         }
     if name == "export_deliverable":
-        k = str(args.get("kind") or "xlsx")
-        if k in ("gfc_zip", "gfc_dxf"):
-            sid = str(args.get("sheet_id") or "SH01").upper()
+        k = str(args.get("kind") or "handover_pack")
+        if k == "handover_pack":
             return {
-                "type": "export_gfc_drawings",
-                "label": "Export All 5 Formal 2D GFC Drawings (.zip)" if k == "gfc_zip" else f"Export Formal 2D GFC Sheet ({sid})",
-                "params": {"mode": "zip" if k == "gfc_zip" else "sheet", "sheet_id": sid},
+                "type": "export_handover_pack",
+                "label": "Export Complete 3D BIM + MIDAS Handover Pack (.zip)",
+                "params": {},
                 "background": False,
             }
         if k == "sample_xlsx":

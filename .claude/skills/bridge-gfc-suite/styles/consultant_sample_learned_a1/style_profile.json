@@ -1,0 +1,248 @@
+{
+  "style_id": "consultant_sample_learned_a1",
+  "display_name": "Learned Consultant Sample Style (Abutment R/F)",
+  "description": "Learned from user sample 'RF DETAIL OF ABUTMENT SH-1.pdf' (A1 bottom_strip layout).",
+  "created_at": "2026-12-06T14:29:18.880041+00:00",
+  "source_samples": [
+    "RF DETAIL OF ABUTMENT SH-1.pdf"
+  ],
+  "sheet": {
+    "paper_name": "A1",
+    "width_mm": 841.0,
+    "height_mm": 594.0,
+    "outer_border_rect_mm": [
+      2.0,
+      2.0,
+      832.4,
+      592.0
+    ],
+    "inner_border_rect_mm": [
+      7.0,
+      2.0,
+      827.4,
+      593.4
+    ],
+    "working_views_rect_mm": [
+      13.0,
+      50.0,
+      554.4,
+      587.4
+    ],
+    "schedule_and_notes_rect_mm": [
+      562.4,
+      50.0,
+      822.4,
+      587.4
+    ]
+  },
+  "titleblock": {
+    "layout_type": "bottom_strip",
+    "bbox_mm": [
+      7.0,
+      2.0,
+      827.4,
+      44.0
+    ],
+    "columns_x_mm": [
+      7.0,
+      171.1,
+      351.6,
+      532.1,
+      687.9,
+      827.4
+    ],
+    "cell_roles": [
+      "revisions_table",
+      "project_and_client",
+      "consultant_brand",
+      "signoff_drawn_checked_approved",
+      "drawing_title_scale_and_number"
+    ]
+  },
+  "layers": {
+    "BORDER_HEAVY": {
+      "aci": 7,
+      "lw": 35,
+      "ltype": "CONTINUOUS",
+      "white_hex": "#0f172a"
+    },
+    "TITLEBLOCK": {
+      "aci": 7,
+      "lw": 25,
+      "ltype": "CONTINUOUS",
+      "white_hex": "#1e293b"
+    },
+    "CONCRETE_OUTLINE": {
+      "aci": 3,
+      "lw": 30,
+      "ltype": "CONTINUOUS",
+      "white_hex": "#0f172a"
+    },
+    "CONCRETE_HIDDEN": {
+      "aci": 8,
+      "lw": 15,
+      "ltype": "DASHED",
+      "white_hex": "#64748b"
+    },
+    "REBAR_MAIN": {
+      "aci": 1,
+      "lw": 25,
+      "ltype": "CONTINUOUS",
+      "white_hex": "#dc2626"
+    },
+    "REBAR_STIRRUP": {
+      "aci": 5,
+      "lw": 20,
+      "ltype": "CONTINUOUS",
+      "white_hex": "#1d4ed8"
+    },
+    "REBAR_DIST": {
+      "aci": 6,
+      "lw": 18,
+      "ltype": "CONTINUOUS",
+      "white_hex": "#9333ea"
+    },
+    "REBAR_DOT": {
+      "aci": 1,
+      "lw": 25,
+      "ltype": "CONTINUOUS",
+      "white_hex": "#b91c1c"
+    },
+    "PT_CABLE": {
+      "aci": 2,
+      "lw": 30,
+      "ltype": "CONTINUOUS",
+      "white_hex": "#b45309"
+    },
+    "DIMENSIONS": {
+      "aci": 4,
+      "lw": 13,
+      "ltype": "CONTINUOUS",
+      "white_hex": "#0369a1"
+    },
+    "BAR_CALLOUT": {
+      "aci": 2,
+      "lw": 15,
+      "ltype": "CONTINUOUS",
+      "white_hex": "#0f766e"
+    },
+    "TEXT_LABELS": {
+      "aci": 7,
+      "lw": 18,
+      "ltype": "CONTINUOUS",
+      "white_hex": "#0f172a"
+    },
+    "SCHEDULE_GRID": {
+      "aci": 3,
+      "lw": 18,
+      "ltype": "CONTINUOUS",
+      "white_hex": "#334155"
+    },
+    "CENTERLINE": {
+      "aci": 1,
+      "lw": 13,
+      "ltype": "CENTER",
+      "white_hex": "#dc2626"
+    },
+    "HATCHING": {
+      "aci": 8,
+      "lw": 9,
+      "ltype": "CONTINUOUS",
+      "white_hex": "#94a3b8"
+    }
+  },
+  "typography": {
+    "style_name": "DL_ROMANS",
+    "font_file": "romans.shx",
+    "view_title_h_mm": 4.0,
+    "sub_title_h_mm": 2.8,
+    "dim_txt_h_mm": 2.3,
+    "bar_tag_h_mm": 2.4,
+    "table_hdr_h_mm": 2.6,
+    "table_row_h_mm": 2.3,
+    "notes_h_mm": 2.2
+  },
+  "dimensions": {
+    "arrow_type": "closed_filled",
+    "dimasz_mm": 2.4,
+    "dimexo_mm": 1.5,
+    "dimexe_mm": 1.8,
+    "tier1_offset_mm": 10.0,
+    "tier2_offset_mm": 17.5,
+    "unit_note": "ALL DIMENSIONS ARE IN MILLIMETERS & LEVELS ARE IN METERS UNLESS NOTED OTHERWISE."
+  },
+  "bar_callouts": {
+    "bubble_shape": "circle",
+    "bubble_radius_mm": 3.45,
+    "leader_style": "comb_orthogonal",
+    "label_template": "{dia}\u00d8 @ {spacing}"
+  },
+  "bbs_schedule": {
+    "title": "BAR BENDING SCHEDULE (AS PER IS:2502)",
+    "columns": [
+      "MARK",
+      "DIA",
+      "SPACING",
+      "NOS.",
+      "CUT LEN (mm)",
+      "BAR SHAPE"
+    ],
+    "col_widths_mm": [
+      22.0,
+      18.0,
+      34.0,
+      22.0,
+      34.0,
+      122.0
+    ],
+    "row_h_mm": 12.5,
+    "draw_vector_shape": true,
+    "show_total_weight_footer": true
+  },
+  "extracted_diagnostics": {
+    "w_mm": 841.0222222222221,
+    "h_mm": 594.0777777777777,
+    "layout_type": "bottom_strip",
+    "inner_border": [
+      7.0,
+      2.0,
+      827.4,
+      593.4
+    ],
+    "bubble_shape": "circle",
+    "bubble_radius_mm": 3.45,
+    "circle_count": 77,
+    "dominant_colors": [
+      "#000000"
+    ],
+    "median_lw_mm": 0.212,
+    "ocg_layers": [
+      "DIM",
+      "REINF. STR.",
+      "CONSTRUCTION JOINT",
+      "REINF",
+      "REINF.  CIRCLE",
+      "TEXT LIGHT",
+      "DETAIL MARKER",
+      "REINF. DONUT",
+      "HIDDEN STRUCTURE",
+      "DIRECTION",
+      "Text bold",
+      "SECTION FLAG",
+      "BLOCK",
+      "0",
+      "BREAK LINE",
+      "Road Hatch",
+      "TABLE",
+      "LEVEL MARKER",
+      "REINF.",
+      "REIN",
+      "Dim1",
+      "TEXT",
+      "HG-Text-Tiltle Box",
+      "C-SHAPES_Hatch  Ansi 33",
+      "Template",
+      "A2$0$TITLE"
+    ]
+  }
+}

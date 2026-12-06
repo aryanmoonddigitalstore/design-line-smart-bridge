@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "active_default_style": "design_line_consultant_a1",
+  "styles": {
+    "design_line_consultant_a1": {
+      "style_id": "design_line_consultant_a1",
+      "display_name": "Design Line Consultant Full-Bottom-Strip A1",
+      "profile_path": "design_line_consultant_a1/style_profile.json",
+      "paper_name": "A1",
+      "titleblock_layout": "bottom_strip",
+      "bubble_shape": "circle",
+      "created_at": "2026-12-06T19:40:00+05:30"
+    },
+    "irc_morth_right_strip_a1": {
+      "style_id": "irc_morth_right_strip_a1",
+      "display_name": "IRC / MoRTH / State PWD Right-Tower A1",
+      "profile_path": "irc_morth_right_strip_a1/style_profile.json",
+      "paper_name": "A1",
+      "titleblock_layout": "right_strip",
+      "bubble_shape": "hexagon",
+      "created_at": "2026-12-06T19:40:00+05:30"
+    },
+    "consultant_sample_learned_a1": {
+      "style_id": "consultant_sample_learned_a1",
+      "display_name": "Learned Consultant Sample Style (Abutment R/F)",
+      "profile_path": "consultant_sample_learned_a1/style_profile.json",
+      "paper_name": "A1",
+      "titleblock_layout": "bottom_strip",
+      "bubble_shape": "circle",
+      "created_at": "2026-12-06T14:29:18.880041+00:00"
+    }
+  }
+}

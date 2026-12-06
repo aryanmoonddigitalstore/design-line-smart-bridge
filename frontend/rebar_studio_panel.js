@@ -474,8 +474,8 @@
     _suppressExternalRerender: false,
     _rafCagePending: false,
     showAllShapes: false,
-    leftSubTab: "templates", // "templates" | "layers"
-    activeView: "split",     // "3d" | "split" | "2d" | "lsp_sd" | "bbs" | "ast"
+    leftSubTab: "templates", // "templates" (clean template + 3D .LSP import mode per K-140)
+    activeView: "3d",        // "3d" | "bbs" | "ast"
     cutDepthRatio: 0.50,     // Multi-depth / station slice ratio [0.02..0.98]
     view2dFilter: "secA",    // "secA" | "all" | "plan" | "elevation" | "secB"
     view2dSingleBar: true,   // true = Single Representative Bar + Array Path (IS:2502); false = Full Array
@@ -2280,11 +2280,19 @@
       state.customGroups3D = [];
       state._psciSdSvgCache = data.sd_svg || "";
       state._psciSdAudit = data.sd_audit || null;
+      window.DL_IMPORTED_LSP_STORE = window.DL_IMPORTED_LSP_STORE || {};
+      window.DL_IMPORTED_LSP_STORE[impComp] = {
+        filename: file.name,
+        component: impComp,
+        bridge_component: impBk,
+        content: lspText,
+        imported_at: new Date().toISOString(),
+      };
       const saved = saveCurrentManualArrangementAsTemplate(tpl.name, true);
       state._psciSdSvgKey = _computePsciLspKey();
       if (threeCtx) threeCtx.autoFrame = true;
       rerenderTabbody();
-      notify(`✓ Uploaded "${saved.name}" (${data.layers_count} Bar Groups · ${data.cad_layers_count} CAD Layers) & set ★ Default!`);
+      notify(`✓ Imported 3D Template "${saved.name}" (${data.layers_count} Bar Groups) & synced to 3D Bridge + Handover Pack!`);
     } catch (err) {
       notify("AutoLISP Upload failed: " + err.message);
     }
@@ -3214,11 +3222,10 @@
               <span>${esc(rk.concreteGrade || "M35")} · Cov ${rk.cover || state.cover}mm · ${esc(String(rk.pattern || "").replace(/_/g, " "))}</span>
               <b style="color:var(--green)">${esc(wtDisp)}</b>
             </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:7px">
+            <div style="display:flex;justify-content:flex-start;align-items:center;gap:6px;margin-top:7px">
               <button type="button" class="dl-rs-btn dl-rs-btn-star ${isDef ? "is-def" : ""}" style="padding:3px 9px;font-size:11px" data-rs-star-def="${esc(rk.id)}" data-rs-star-comp="${esc(state.activeBridgeComp)}" title="Set this template as permanent Default for ${esc(state.activeBridgeComp)} (visible in Main 3D Bridge View!)">
                 ${isDef ? "★ Default Template ✓" : "★ Set as Default"}
               </button>
-              <button type="button" class="dl-rs-btn" style="padding:3px 9px;font-size:11px" data-rs-edit-tpl="${esc(rk.id)}" data-rs-edit-comp="${esc(state.activeBridgeComp)}">✏️ Customize</button>
             </div>
           </div>`;
       }).join("");
@@ -3403,9 +3410,11 @@
     const curCutRatio = clamp(Number(state.cutDepthRatio != null ? state.cutDepthRatio : 0.50), 0.02, 0.98);
     const cutPosMm = Math.round(curCutRatio * axisLenMm);
     const cutPct = Math.round(curCutRatio * 100);
-    const showDepthBar = state.activeView === "split" || state.activeView === "2d";
-    const show3dControls = state.activeView === "3d" || state.activeView === "split";
+    const showDepthBar = false;
+    const show3dControls = state.activeView === "3d";
     const compFileStem = String(state.activeComp || "COMPONENT").toUpperCase();
+    if (!["3d", "bbs", "ast"].includes(state.activeView)) state.activeView = "3d";
+    state.leftSubTab = "templates";
 
     return `<div class="dl-rs-wrap" id="dl-rebar-studio-root">
       <div class="dl-rs-top">
@@ -3413,33 +3422,21 @@
           <div class="dl-rs-title">
             <button type="button" class="dl-rs-btn dl-rs-btn-back" id="rs-btn-back-bridge">&larr; Stage 1 Bridge</button>
             <button type="button" class="dl-rs-btn dl-rs-btn-3d" id="rs-btn-view-main-3d" title="Open Full 1:1 3D Bridge with your active &amp; ★ Default Rebar Templates visible!">👁 Main 3D Bridge</button>
-            <span>Rebar &amp; .LSP Studio — ${esc(comp.name)}</span>
+            <span>3D Rebar &amp; .LSP Template Studio — ${esc(comp.name)}</span>
             <span class="m-badge ok" id="rs-hdr-steel-badge">${esc(totalBridgeSteelStr)}</span>
           </div>
-          <div class="dl-rs-sub">Active: <b>${esc(state.activeTemplateName || "Default IRC:112 Template")}</b> (${esc(state.activeTemplateCodeRef || "IRC:112-2020 / IS:2502")}) · Slice 3D &amp; 2D at any depth, upload custom <b>.LSP</b>, or star <b>★ Default</b>.</div>
+          <div class="dl-rs-sub">Active: <b>${esc(state.activeTemplateName || "Default IRC:112 Template")}</b> (${esc(state.activeTemplateCodeRef || "IRC:112-2020 / IS:2502")}) · Select standard template or <b>Import Component 3D .LSP</b> (zero manual editing — synced 1:1 to 3D Handover Pack).</div>
         </div>
         <div class="dl-rs-btns">
           <input type="file" id="rs-inp-lsp-file" accept=".lsp,.txt" style="display:none"/>
-          <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:800" title="Upload AutoCAD AutoLISP (.lsp) Custom Template for any component">📥 Upload .LSP</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-exp-lsp" style="border-color:#0f766e;color:#0f766e;background:#f0fdfa;font-weight:800" title="Export 21-Layer Colored Parametric AutoLISP (.lsp) for AutoCAD APPLOAD">📤 Export .LSP</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-exp-sd-dxf" style="border-color:#0284c7;color:#0369a1;font-weight:800" title="Export 21-Layer Colored Consultant Shop Drawing (.dxf)">⬇ 21-Layer .DXF</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-exp-sd-pdf" style="border-color:#b45309;color:#b45309;font-weight:800" title="Export A1 Colored Shop Drawing (.pdf)">📄 Color .PDF</button>
-          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-auto-opt-comp" title="Check recommended Template / Bar Dia / Spacing options against IRC:112">${state.autoOptLoading ? "⏳ Checking..." : "⚡ IRC Check"}</button>
-          <details class="dl-rs-more-menu">
-            <summary class="dl-rs-btn" title="Additional CAD Exports">⋯ More CAD</summary>
-            <div class="dl-rs-more-pop">
-              <button type="button" class="dl-rs-btn" id="rs-btn-exp-dxf" style="text-align:left">⬇ 2D Multi-View .DXF</button>
-              <button type="button" class="dl-rs-btn" id="rs-btn-cut-1to1-dxf" style="text-align:left">✂ 1:1 Section .DXF</button>
-              <button type="button" class="dl-rs-btn" id="rs-btn-exp-3d-dxf" style="text-align:left">🧊 3D Wireframe .DXF</button>
-              <button type="button" class="dl-rs-btn" id="rs-btn-exp-all-zip" style="text-align:left">📦 All 13 Components .ZIP</button>
-              <button type="button" class="dl-rs-btn" id="rs-btn-undo" style="text-align:left">↩ Undo Last Edit</button>
-            </div>
-          </details>
+          <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:800" title="Import Component 3D AutoLISP (.lsp) Template">📥 Import 3D .LSP Template</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-lsp" style="border-color:#0f766e;color:#0f766e;background:#f0fdfa;font-weight:800" title="Download Component .LSP Template">📤 Download .LSP Template</button>
+          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-auto-opt-comp" title="Check recommended Templates against IRC:112">${state.autoOptLoading ? "⏳ Checking..." : "⚡ IRC Steel Check"}</button>
         </div>
       </div>
 
       <div class="dl-rs-grid">
-        <!-- ZONE 1: SLIM LEFT RAIL — BRIDGE COMPONENTS, TEMPLATES & DIA/SPACING EDITOR -->
+        <!-- ZONE 1: CLEAN LEFT RAIL — BRIDGE COMPONENTS & 3D REBAR TEMPLATES + .LSP IMPORT ONLY -->
         <aside class="dl-rs-left">
           <div class="dl-rs-sec-hdr">
             <span>1. Bridge Component</span>
@@ -3447,55 +3444,23 @@
           </div>
           <div class="dl-rs-comp-list">${compCardsHtml}</div>
 
-          <div class="dl-rs-subtabs">
-            <button type="button" class="dl-rs-stbtn ${state.leftSubTab === "templates" ? "on" : ""}" data-rs-ltab="templates">📋 Templates (${compRep ? compRep.ranked.length : 1})</button>
-            <button type="button" class="dl-rs-stbtn ${state.leftSubTab === "layers" ? "on" : ""}" data-rs-ltab="layers">✏️ Dia &amp; Spacing (${(state.layers || []).length})</button>
+          <div class="dl-rs-sec-hdr" style="margin-top:8px">
+            <span>2. Rebar Templates (${compRep ? compRep.ranked.length : 1})</span>
+            <span style="font-size:10.5px;color:#6d28d9;font-weight:700">3D .LSP Ready</span>
           </div>
 
-          <div class="dl-rs-scroll" id="rs-scroll-templates" style="${state.leftSubTab === "templates" ? "" : "display:none"}">
+          <div class="dl-rs-scroll" id="rs-scroll-templates">
             ${templatesHtml}
-          </div>
-
-          <div class="dl-rs-scroll" id="rs-scroll-layers" style="${state.leftSubTab === "layers" ? "" : "display:none"}">
-            <div class="dl-rs-lcard">
-              <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;font-size:11.5px;margin-bottom:8px">
-                <div><span>Concrete</span><select id="rs-inp-conc" style="width:100%">${["M30", "M35", "M40", "M45", "M50"].map(g => `<option value="${g}" ${state.concreteGrade === g ? "selected" : ""}>${g}</option>`).join("")}</select></div>
-                <div><span>Steel</span><select id="rs-inp-steel" style="width:100%">${["Fe500D", "Fe550D"].map(g => `<option value="${g}" ${state.steelGrade === g ? "selected" : ""}>${g}</option>`).join("")}</select></div>
-                <div><span>Cover mm</span><input type="number" id="rs-inp-cov" min="30" max="100" step="5" value="${state.cover}" style="width:100%"/></div>
-              </div>
-              <details>
-                <summary style="cursor:pointer;font-size:11px;font-weight:700;color:var(--ink2)">📐 Concrete Dimensions (mm)</summary>
-                <div style="margin-top:6px">${slidersHtml}</div>
-              </details>
-            </div>
-
-            ${layerCardsHtml}
-            ${customSprayCardsHtml}
-
-            <button type="button" class="dl-rs-btn" id="rs-btn-add-layer" style="width:100%;border-style:dashed">+ Add Bar Group</button>
-
-            <div class="dl-rs-lcard" style="background:var(--greenSoft);border-color:var(--green)">
-              <div style="font-size:11.5px;font-weight:800;color:var(--green);margin-bottom:6px">💾 Save Custom Template</div>
-              <input type="text" id="rs-manual-tpl-name" placeholder="Template name (e.g. PWD Custom ${esc(compFileStem)})" value="${esc(state.manualSaveName || "")}" style="width:100%;margin-bottom:6px;padding:6px 8px;border-radius:6px;border:1px solid var(--line);font-size:12px"/>
-              <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;margin-bottom:7px;cursor:pointer">
-                <input type="checkbox" id="rs-manual-set-def" ${state.manualSetDefault !== false ? "checked" : ""}/>
-                <span>★ Set as Default for <b>${esc((BRIDGE_COMP_LABELS[state.activeBridgeComp] || {}).title || state.activeBridgeComp)}</b></span>
-              </label>
-              <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-save-manual-tpl" style="width:100%">💾 Save &amp; Apply to Bridge</button>
-            </div>
           </div>
         </aside>
 
-        <!-- ZONE 2: FULL-WIDTH ENGINEERING CANVAS — 3D + MULTI-DEPTH 2D + 21-LAYER AUTOLISP SD + BBS -->
+        <!-- ZONE 2: FULL-WIDTH 3D CAGE VIEWER + 3D BBS + IRC:112 STEEL CHECK -->
         <section class="dl-rs-center">
           <div class="dl-rs-vbar">
             <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button type="button" class="dl-rs-btn ${state.activeView === "split" ? "dl-rs-btn-pri" : ""}" data-rs-view="split">◫ 3D + 2D Depth</button>
-              <button type="button" class="dl-rs-btn ${state.activeView === "3d" ? "dl-rs-btn-pri" : ""}" data-rs-view="3d">🧊 3D View</button>
-              <button type="button" class="dl-rs-btn ${state.activeView === "2d" ? "dl-rs-btn-pri" : ""}" data-rs-view="2d">📐 2D Multi-Depth</button>
-              <button type="button" class="dl-rs-btn ${state.activeView === "lsp_sd" ? "dl-rs-btn-pri" : ""}" data-rs-view="lsp_sd" style="${state.activeView === "lsp_sd" ? "" : "border-color:#7c3aed;color:#6d28d9;font-weight:800"}">📜 AutoLISP SD Sheet</button>
-              <button type="button" class="dl-rs-btn ${state.activeView === "bbs" ? "dl-rs-btn-pri" : ""}" data-rs-view="bbs" id="rs-btn-tab-bbs">📋 BBS (${eng.bbsRows.length})</button>
-              <button type="button" class="dl-rs-btn ${state.activeView === "ast" ? "dl-rs-btn-pri" : ""}" data-rs-view="ast" id="rs-btn-tab-ast">🔍 Steel Check</button>
+              <button type="button" class="dl-rs-btn ${state.activeView === "3d" ? "dl-rs-btn-pri" : ""}" data-rs-view="3d">🧊 3D Rebar Cage</button>
+              <button type="button" class="dl-rs-btn ${state.activeView === "bbs" ? "dl-rs-btn-pri" : ""}" data-rs-view="bbs" id="rs-btn-tab-bbs">📋 3D BBS (${eng.bbsRows.length})</button>
+              <button type="button" class="dl-rs-btn ${state.activeView === "ast" ? "dl-rs-btn-pri" : ""}" data-rs-view="ast" id="rs-btn-tab-ast">🔍 IRC:112 Steel Check</button>
             </div>
             <div style="${show3dControls ? "display:flex;align-items:center;gap:6px;font-size:12px;flex-wrap:wrap" : "display:none"}">
               <span>Concrete</span>
@@ -4604,7 +4569,7 @@
         loadBridgeComponentAndTemplate(ck, state.activeComp);
         state.manualSaveName = state.activeTemplateName || "";
         state.leftSubTab = "layers";
-        if (!["split", "3d", "2d", "lsp_sd"].includes(state.activeView)) state.activeView = "split";
+        if (!["3d", "bbs", "ast"].includes(state.activeView)) state.activeView = "3d";
         rerenderTabbody();
       };
     });
@@ -4621,9 +4586,9 @@
         syncBridgeStateQuietly(true);
         state.segmentAstResult = null;
         loadBridgeComponentAndTemplate(ck, state.activeComp);
-        if (!["split", "3d", "2d", "lsp_sd", "bbs", "mouse"].includes(state.activeView)) state.activeView = "split";
+        if (!["3d", "bbs", "ast"].includes(state.activeView)) state.activeView = "3d";
         rerenderTabbody();
-        notify(nextId ? "★ Set as Default Template! Synced to Main 3D Bridge View & Final 2D Drawings." : "Cleared ★ Default Template (reverted to Auto Economical).");
+        notify(nextId ? "★ Set as Default Template! Synced to Main 3D Bridge View & 3D Handover Pack." : "Cleared ★ Default Template (reverted to Auto Economical).");
       };
     });
 
