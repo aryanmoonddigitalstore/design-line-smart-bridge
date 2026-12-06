@@ -1,0 +1,100 @@
+# -*- coding: utf-8 -*-
+"""Tests for K-145: 3D Component Shape Settings API, Presets & 3D BIM DXF Parity."""
+from __future__ import annotations
+
+from pathlib import Path
+from fastapi.testclient import TestClient
+
+from app.component_shape_settings import (
+    COMPONENT_SHAPE_PRESETS,
+    DEFAULT_COMPONENT_SHAPES,
+    normalize_component_shape_settings,
+)
+from app.bridge_3d_pure_dxf_exporter import export_pure_3d_bridge_dxf
+from app.server import app
+
+
+def test_component_shape_normalizer_and_presets():
+    d = normalize_component_shape_settings(None)
+    assert d["preset"] == "nhai_irc_standard"
+    assert d["footing_profile"] == "sloped"
+    assert d["abut_cap_profile"] == "curved"
+    assert d["pier_cap_profile"] == "curved"
+
+    pwd = normalize_component_shape_settings({"preset": "pwd_sub01_chamfered"})
+    assert pwd["preset"] == "pwd_sub01_chamfered"
+    assert pwd["abut_cap_profile"] == "chamfered"
+    assert pwd["pier_wall_cutwater"] == "pointed"
+
+    custom = normalize_component_shape_settings({"footing_profile": "stepped", "abut_cap_front_proj_mm": 500})
+    assert custom["preset"] == "custom"
+    assert custom["footing_profile"] == "stepped"
+    assert custom["abut_cap_front_proj_mm"] == 500
+
+    # Invalid enum ignored cleanly
+    bad = normalize_component_shape_settings({"footing_profile": "invalid_xyz", "abut_cap_front_proj_mm": 99999})
+    assert bad["footing_profile"] == DEFAULT_COMPONENT_SHAPES["footing_profile"]
+    assert bad["abut_cap_front_proj_mm"] == 600
+
+
+def test_component_shape_settings_api_roundtrip():
+    client = TestClient(app)
+    r0 = client.get("/api/settings/component-shapes")
+    assert r0.status_code == 200
+    body0 = r0.json()
+    assert body0["ok"] is True
+    assert "nhai_irc_standard" in body0["presets"]
+    assert "pwd_sub01_chamfered" in body0["presets"]
+    assert "compact_flat_box" in body0["presets"]
+
+    orig = body0["settings"]
+    try:
+        r1 = client.post(
+            "/api/settings/component-shapes",
+            json={"settings": {"footing_profile": "stepped", "abut_cap_profile": "chamfered"}},
+        )
+        assert r1.status_code == 200
+        s1 = r1.json()["settings"]
+        assert s1["footing_profile"] == "stepped"
+        assert s1["abut_cap_profile"] == "chamfered"
+    finally:
+        # Restore original user settings cleanly
+        client.post("/api/settings/component-shapes", json={"settings": orig})
+
+
+def test_3d_dxf_exporter_honors_all_component_shape_presets(tmp_path: Path):
+    base_payload = {
+        "P": {
+            "type": "psci",
+            "spans": 2,
+            "total": 70.0,
+            "cw": 7.5,
+            "W": 8.4,
+            "found": "open",
+            "foundAbut": "open",
+            "pier": "wall",
+            "frl": 218.5,
+            "gl": 211.0,
+        },
+        "dxf_mode": "concrete_only",
+    }
+
+    for pid, pinfo in COMPONENT_SHAPE_PRESETS.items():
+        res = export_pure_3d_bridge_dxf(
+            {**base_payload, "component_shapes": dict(pinfo["overrides"]), "bridge_name": f"Test_{pid}"},
+            out_dir=tmp_path / pid,
+        )
+        assert res["ok"] is True
+        assert res["audit_errors"] == 0
+        assert Path(res["dxf_path"]).is_file()
+        assert Path(res["preview_png_path"]).is_file()
+        assert res["entity_counts"]["concrete_meshes"] > 20
+
+    # Also verify all 5 Wing Wall layouts produce 0 DXF audit errors
+    for ww in ("return_parallel", "splayed_30", "splayed_45", "straight_90", "none"):
+        res_w = export_pure_3d_bridge_dxf(
+            {**base_payload, "component_shapes": {"wing_wall_type": ww}, "bridge_name": f"Test_ww_{ww}"},
+            out_dir=tmp_path / f"ww_{ww}",
+        )
+        assert res_w["ok"] is True
+        assert res_w["audit_errors"] == 0

@@ -499,12 +499,14 @@ def _draw_dim_arrow(ax, tip_x: float, tip_y: float, dir_x: float, dir_y: float, 
 
 def _render_cad_figure(rt: LispRuntime, pdf_path: str, png_path: str | None, white_plot: bool = False):
     bg = "#ffffff" if white_plot else "#11161d"
-    fig, ax = plt.subplots(figsize=(841.0 / 25.4, 594.0 / 25.4), dpi=200)
+    sheet_w = float(rt.globals.get("*DL_SHEET_W*") or 841.0)
+    sheet_h = float(rt.globals.get("*DL_SHEET_H*") or 594.0)
+    fig, ax = plt.subplots(figsize=(sheet_w / 25.4, sheet_h / 25.4), dpi=200)
     fig.patch.set_facecolor(bg)
     ax.set_facecolor(bg)
     ax.set_position([0, 0, 1, 1])
-    ax.set_xlim(0, 841.0)
-    ax.set_ylim(0, 594.0)
+    ax.set_xlim(0, sheet_w)
+    ax.set_ylim(0, sheet_h)
     ax.set_aspect("equal")
     ax.axis("off")
 

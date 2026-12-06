@@ -1663,6 +1663,40 @@ def api_save_stage3_cad_settings(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/settings/component-shapes")
+def api_get_component_shape_settings() -> dict[str, Any]:
+    from app.component_shape_settings import COMPONENT_SHAPE_PRESETS, DEFAULT_COMPONENT_SHAPES
+    from app.user_settings import load_component_shape_settings
+
+    return {
+        "ok": True,
+        "settings": load_component_shape_settings(),
+        "defaults": DEFAULT_COMPONENT_SHAPES,
+        "presets": {
+            k: {"label": v["label"], "desc": v["desc"], "overrides": v["overrides"]}
+            for k, v in COMPONENT_SHAPE_PRESETS.items()
+        },
+    }
+
+
+@app.post("/api/settings/component-shapes")
+def api_save_component_shape_settings(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        from app.component_shape_settings import DEFAULT_COMPONENT_SHAPES, normalize_component_shape_settings
+        from app.user_settings import save_component_shape_settings
+
+        patch = payload.get("settings") if isinstance(payload.get("settings"), dict) else payload
+        replace_all = bool(payload.get("reset_defaults", False))
+        if cloud_auth.is_cloud_mode():
+            # Cloud multi-user sessions keep per-user shape defaults in browser localStorage; normalize & echo cleanly
+            norm = dict(DEFAULT_COMPONENT_SHAPES) if replace_all else normalize_component_shape_settings(patch)
+            return {"ok": True, "settings": norm, "persisted": "browser"}
+        saved = save_component_shape_settings({} if replace_all else patch, replace_all=replace_all)
+        return {"ok": True, "settings": saved, "persisted": "disk"}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.get("/api/stage3/slicer-catalog")
 def api_stage3_slicer_catalog() -> dict[str, Any]:
     from app.rebar_section_slicer_dxf import get_slicer_catalog

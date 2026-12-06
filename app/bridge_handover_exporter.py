@@ -263,11 +263,17 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
     pack_dir = work_dir / "Bridge_Handover_Pack"
     pack_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Export Pure 1:1 mm 3D Bridge BIM (.dxf with Active/Imported Rebar + Concrete-Only + Helper .lsp + Preview PNG)
-    dxf_payload_rebar = {**eff_payload, "dxf_mode": "concrete_and_rebar", "bridge_name": slug}
+    # 1. Resolve User Component Shape Settings & Export Pure 1:1 mm 3D Bridge BIM (.dxf)
+    from app.component_shape_settings import normalize_component_shape_settings
+    from app.user_settings import load_component_shape_settings
+
+    raw_comp_shapes = payload.get("component_shapes")
+    eff_comp_shapes = normalize_component_shape_settings(raw_comp_shapes) if isinstance(raw_comp_shapes, dict) else load_component_shape_settings()
+
+    dxf_payload_rebar = {**eff_payload, "dxf_mode": "concrete_and_rebar", "bridge_name": slug, "component_shapes": eff_comp_shapes}
     dxf_rebar_res = export_pure_3d_bridge_dxf(dxf_payload_rebar, out_dir=work_dir)
 
-    dxf_payload_conc = {**eff_payload, "dxf_mode": "concrete_only", "bridge_name": slug}
+    dxf_payload_conc = {**eff_payload, "dxf_mode": "concrete_only", "bridge_name": slug, "component_shapes": eff_comp_shapes}
     dxf_conc_res = export_pure_3d_bridge_dxf(dxf_payload_conc, out_dir=work_dir)
 
     # 2. Prepare live or analytical MIDAS run folder & build `bridge_3d_handover.json`
@@ -362,6 +368,8 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
     ho_data = json.loads(hj_path.read_text(encoding="utf-8"))
     ho_data["app_version"] = APP_VERSION
     ho_data["bridge_type_code"] = btype
+    ho_data["component_shapes"] = eff_comp_shapes
+    ho_data.setdefault("geometry", {})["component_shapes"] = eff_comp_shapes
     ho_data["midas_analysis"]["midas_live_verified"] = midas_live
 
     bbs_by_comp = dxf_rebar_res.get("bbs_by_component") or {}

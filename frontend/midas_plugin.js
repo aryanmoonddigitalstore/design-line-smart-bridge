@@ -428,9 +428,24 @@
         <div class="dl-modal-body" style="display:flex;flex-direction:column;gap:14px">
           ${!isLocal ? `<div class="m-card" style="margin:0;border-color:var(--amber);background:var(--amberSoft);font-size:12.5px"><b>Cloud Session:</b> Use the <b>🔌 My MIDAS</b> button in the top bar to link your personal MIDAS Civil NX MAPI-Key.</div>` : ""}
 
+          <div class="m-card" style="margin:0;border-color:#bfdbfe;background:linear-gradient(135deg,#f8fbff 0%,#eff6ff 100%)">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+              <div>
+                <h3 style="margin:0 0 6px 0;display:flex;align-items:center;gap:8px">
+                  <span>📐 3D Component Shapes</span>
+                  <span class="m-badge ok">${hEsc(window.DLComponentShapes ? window.DLComponentShapes.getPresetLabel() : "NHAI / IRC Curved")}</span>
+                </h3>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  ${(window.DLComponentShapes ? window.DLComponentShapes.getSummaryTags() : ["Sloped Footing", "Curved OT Abut Cap", "Curved Pier Cap"]).map(t => `<span class="m-badge" style="font-size:10.5px">${hEsc(t)}</span>`).join("")}
+                </div>
+              </div>
+              <button type="button" class="m-btn sm primary" id="dl-cfg-open-shapes" style="padding:8px 14px;font-weight:700;white-space:nowrap">📐 Component Shapes ▸</button>
+            </div>
+          </div>
+
           <div class="m-card" style="margin:0">
             <h3 style="margin-bottom:8px">
-              <span>1. MIDAS Civil NX Connection</span>
+              <span>MIDAS Civil NX Connection</span>
               <span class="m-badge ${civilOk ? "ok" : "warn"}" id="dl-cfg-midas-badge">${civilOk ? hEsc(civilVer) : "Disconnected"}</span>
             </h3>
             <div class="gfc-meta-grid">
@@ -500,6 +515,16 @@
     if (cx) cx.onclick = closeModal;
     const cc = ov.querySelector("#dl-cfg-cancel");
     if (cc) cc.onclick = closeModal;
+
+    const openShapesBtn = ov.querySelector("#dl-cfg-open-shapes");
+    if (openShapesBtn) {
+      openShapesBtn.onclick = () => {
+        closeModal();
+        if (window.DLComponentShapes && typeof window.DLComponentShapes.openModal === "function") {
+          window.DLComponentShapes.openModal({ onBack: () => openSettingsModal("shapes") });
+        }
+      };
+    }
 
     const saveNow = async extraFlags => {
       const saveBtn = ov.querySelector("#dl-cfg-save");
@@ -2698,6 +2723,7 @@
           project_title: state.gfcMeta.project_title || "",
           drawing_prefix: state.gfcMeta.drawing_prefix || "DLCS/BRG/2026",
         },
+        component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null,
       };
       const res = await apiJson("/api/stage3/export-handover-pack", {
         method: "POST",

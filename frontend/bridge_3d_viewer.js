@@ -825,6 +825,28 @@
     }
 
     // Abutments (A1 & A2)
+    const shpCfg = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
+      ? window.DLComponentShapes.get()
+      : {
+          footing_profile: "sloped",
+          footing_abut_symmetry: "asymmetric",
+          footing_edge_ratio: 0.50,
+          abut_cap_profile: "curved",
+          abut_cap_front_proj_mm: 350,
+          abut_seismic_stoppers: true,
+          abut_approach_corbel: true,
+          return_wall_bottom: "sloped",
+          return_wall_section: "tapered",
+          pier_cap_profile: "curved",
+          pier_wall_cutwater: "semicircular",
+          pier_col_collar: true,
+          bearing_style: "auto",
+          pedestal_chamfer: true,
+          psc_girder_profile: "3zone",
+          deck_overhang_profile: "tapered_camber",
+          end_diaph_jack_pads: true,
+          box_culvert_haunches: true,
+        };
     const abutType = String(P.abutType || "wall").toLowerCase();
     const abutSpecs = btype === "boxb" ? [] : [0, nS].map(idx => {
       const isLeft = idx === 0;
@@ -834,21 +856,28 @@
       const zSoffit = sl.frl_m - spRef.D_total_m;
       const zCapTop = r3(zSoffit - brgStackH);
       const stemThk = r3(clamp(Number(ab.ts || 0.95), 0.75, 1.80));
-      const capH = 0.90;
+      const capH = shpCfg.abut_cap_profile === "flat" ? 0.68 : 0.92;
       const zCapBot = r3(zCapTop - capH);
       const dirtWallThk = 0.35;
       const dirtWallH = r3(sl.frl_m - zCapTop);
-      const capFrontProj = 0.55;
-      const capBackProj = r3(Math.max(0.80, abutGirderEndOverhang + 0.06 + dirtWallThk));
+      const frontOvhM = clamp(Number(shpCfg.abut_cap_front_proj_mm || 350) / 1000, 0.10, 0.60);
+      const capFrontProj = r3(stemThk / 2 + frontOvhM);
+      const capBackProj = r3(Math.max(stemThk / 2 + 0.55, abutGirderEndOverhang + 0.06 + dirtWallThk));
       const fndSrc = (isLeft ? (r.abL && r.abL.f) : (r.abR && r.abR.f)) || ab.f;
       const seatWidthTrans = r3(Math.max(W, 2 * maxBrgHalfY + pedW + 0.70));
-      const fnd = normFound(fndSrc, sl.gl_m, true, sl, stemThk + 2.2, (seatWidthTrans + 0.8) * secSkew);
+      const fnd = normFound(fndSrc, sl.gl_m, true, sl, stemThk + 2.6, (seatWidthTrans + 0.8) * secSkew);
       if (fnd.cap_top_rl_m > zCapBot - 1.2) {
         const newTop = r3(zCapBot - 1.6);
         fnd.cap_top_rl_m = newTop;
         fnd.cap_bot_rl_m = r3(newTop - fnd.cap_h_m);
         if (fnd.toe_rl_m > fnd.cap_bot_rl_m - 0.2) fnd.toe_rl_m = fnd.cap_bot_rl_m;
       }
+      const isOpenFnd = String(fnd.kind || "").toLowerCase() !== "pile" && String(fnd.kind || "").toLowerCase() !== "well";
+      // Standard IRC:78 asymmetric toe/heel shift into backfill (~28% Toe / Stem / ~62% Heel)
+      fnd.u_offset_m = (isOpenFnd && shpCfg.footing_abut_symmetry !== "symmetric")
+        ? r3(sgn * Math.min(fnd.cap_w_long_m * 0.22, Math.max(0.45, (fnd.cap_w_long_m - stemThk) * 0.22)))
+        : 0.0;
+      fnd.edge_ratio = clamp(Number(shpCfg.footing_edge_ratio || 0.50), 0.35, 0.80);
       const rwLen = P.rwType && P.rwType !== "none" ? clamp(Number(P.rwLen || 6.0), 3.5, 12.0) : 3.60;
       const rwThk = 0.40;
       const apprLen = P.approachSlab !== false ? 3.50 : 0.0;
@@ -889,6 +918,7 @@
       schema: "DesignLine.Bridge3DGeometry.v2",
       units: "meters (1.000 = 1000 mm)",
       bridge_type: btype,
+      component_shapes: Object.assign({}, shpCfg),
       continuous: cont,
       skew_deg: skewDeg,
       cos_skew: r3(cosSkew),
@@ -1502,15 +1532,32 @@
 
         // 7. FOUNDATIONS (`pile_cap`, `open_footing`, `well_caisson`)
         if (rbMap.foundation) {
+          const shpF = Object.assign(
+            { footing_profile: "sloped", footing_edge_ratio: 0.50 },
+            geo.component_shapes || {},
+            (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get() : {}
+          );
           const allFnds = [
-            ...(geo.piers || []).map(pr => ({ x: pr.chainage_m, f: pr.foundation })),
-            ...(geo.abutments || []).map(ab => ({ x: ab.chainage_m, f: ab.foundation })),
+            ...(geo.piers || []).map(pr => ({
+              x: pr.chainage_m,
+              f: pr.foundation,
+              isAbut: false,
+              stemHalfU: (pr.col_dia_m || 1.2) / 2,
+              stemHalfV: pr.pier_type === "wall" ? ((pr.wall_len_skew_m || pr.wall_len_trans_m * geo.sec_skew) / 2) : ((pr.col_dia_m || 1.2) / 2),
+            })),
+            ...(geo.abutments || []).map(ab => ({
+              x: ab.chainage_m,
+              f: ab.foundation,
+              isAbut: true,
+              stemHalfU: (ab.stem_thk_m || 1.0) / 2,
+              stemHalfV: ((ab.seat_width_trans_m || geo.deck.overall_width_m) / 2) * geo.sec_skew,
+            })),
           ].filter(item => item && item.f);
           const mappedByGroup = [];
           let tplMeta = null;
           let covMeta = 75;
           let evalCompUsed = "pile_cap";
-          allFnds.forEach(({ x, f }, fIdx) => {
+          allFnds.forEach(({ x, f, isAbut, stemHalfU, stemHalfV }, fIdx) => {
             if (!includeFullPolylines && fIdx > 0) return;
             const fKind = String(f.kind || "pile").toLowerCase();
             const isWell = fKind.includes("well");
@@ -1518,6 +1565,7 @@
             const wFMm = Math.round(Math.max(1.5, f.cap_w_long_m) * 1000);
             const lFMm = Math.round(Math.max(2.0, f.cap_l_trans_m) * 1000);
             const hFMm = Math.round(Math.max(0.6, f.cap_h_m) * 1000);
+            const uOffM = isOpen ? Number(f.u_offset_m || 0) : 0;
             let evF = null;
             let zBaseF = f.cap_bot_rl_m;
             if (isWell) {
@@ -1566,13 +1614,73 @@
               evF = S_SPRAY.evaluateSprayGroups3D("pile_cap", pack.params, pack.covMm, pack.sprayList, maxVisFnd);
             }
             if (!evF) return;
+
+            // Analytical sloped/stepped open-footing top envelope for 0.0mm rebar protrusion!
+            const fProf = shpF.footing_profile || "sloped";
+            const hwF = f.cap_w_long_m / 2;
+            const hlF = f.cap_l_trans_m / 2;
+            const u0F = uOffM - hwF, u1F = uOffM + hwF;
+            const fHM = Math.max(0.4, f.cap_h_m);
+            const hEdgeM = Math.max(0.35, fHM * clamp(Number(shpF.footing_edge_ratio || 0.50), 0.35, 0.80));
+            const collarM = 0.22;
+            const tu0F = clamp(-stemHalfU - collarM, u0F + 0.12, u1F - 0.24);
+            const tu1F = clamp(+stemHalfU + collarM, tu0F + 0.24, u1F - 0.12);
+            const tvHalfF = isAbut ? (hlF - Math.min(0.35, Math.max(0.0, (hlF - stemHalfV) * 0.85))) : clamp(stemHalfV + collarM, 0.55, hlF - 0.15);
+            const covM = Math.max(0.06, (covMeta || 75) / 1000);
+            const maxZAt = (uVal, vVal) => {
+              if (!isOpen || fProf === "flat") return zBaseF + fHM - covM;
+              if (fProf === "stepped") {
+                const inTop = (uVal >= -stemHalfU - 0.55 && uVal <= stemHalfU + 0.55 && Math.abs(vVal) <= (isAbut ? hlF - 0.20 : tvHalfF + 0.25));
+                return zBaseF + (inTop ? fHM : hEdgeM) - covM;
+              }
+              // Sloped frustum linear height interpolation along u & v
+              let fracU = 0;
+              if (uVal < tu0F) fracU = clamp((tu0F - uVal) / Math.max(0.05, tu0F - u0F), 0, 1);
+              else if (uVal > tu1F) fracU = clamp((uVal - tu1F) / Math.max(0.05, u1F - tu1F), 0, 1);
+              const fracV = Math.abs(vVal) > tvHalfF ? clamp((Math.abs(vVal) - tvHalfF) / Math.max(0.05, hlF - tvHalfF), 0, 1) : 0;
+              const fDrop = Math.max(fracU, fracV);
+              return zBaseF + (fHM - fDrop * (fHM - hEdgeM)) - covM;
+            };
+
             (evF.groups_eval || []).forEach((ge, gi) => {
               if (!mappedByGroup[gi]) mappedByGroup[gi] = { meta: ge, totalCount: 0, polys: [] };
               mappedByGroup[gi].meta = ge;
               mappedByGroup[gi].totalCount += includeFullPolylines ? ge.sprayed_count : (ge.sprayed_count * allFnds.length);
+              const isStarterGroup = /starter|dowel|ped/i.test(String(ge.name || ge.sub_domain || ""));
               (ge.polylines_3d_mm || []).forEach(poly => {
                 const tmp = [];
-                pushChanLine(tmp, x, poly.map(([xm, ym, zm]) => [xm / 1000, ym / 1000, zBaseF + zm / 1000]));
+                let ptsM = poly.map(([xm, ym, zm]) => {
+                  const uM = isStarterGroup ? (xm / 1000) : (uOffM + xm / 1000);
+                  const vM = ym / 1000;
+                  const zM = zBaseF + zm / 1000;
+                  return [uM, vM, zM];
+                });
+                if (isOpen && !isStarterGroup && fProf !== "flat" && ptsM.length >= 2) {
+                  // Subdivide long horizontal top bars at frustum shoulder planes (tu0F, tu1F) so they bend cleanly along the sloped top!
+                  const densified = [];
+                  for (let pi = 0; pi < ptsM.length; pi++) {
+                    const pA = ptsM[pi];
+                    densified.push([pA[0], pA[1], Math.min(pA[2], maxZAt(pA[0], pA[1]))]);
+                    if (pi + 1 < ptsM.length) {
+                      const pB = ptsM[pi + 1];
+                      const du = pB[0] - pA[0];
+                      if (Math.abs(du) > 0.25 && Math.max(pA[2], pB[2]) > zBaseF + hEdgeM - covM) {
+                        const cuts = [tu0F, tu1F]
+                          .map(uc => (uc - pA[0]) / du)
+                          .filter(t => t > 0.02 && t < 0.98)
+                          .sort((a, b) => a - b);
+                        cuts.forEach(tc => {
+                          const ux = pA[0] + tc * du;
+                          const vx = pA[1] + tc * (pB[1] - pA[1]);
+                          const zx = pA[2] + tc * (pB[2] - pA[2]);
+                          densified.push([ux, vx, Math.min(zx, maxZAt(ux, vx))]);
+                        });
+                      }
+                    }
+                  }
+                  ptsM = densified;
+                }
+                pushChanLine(tmp, x, ptsM);
                 mappedByGroup[gi].polys.push(tmp[0]);
               });
             });
@@ -3691,6 +3799,31 @@
     const cbW = geo.deck.crash_barrier_w_m;
     const cbH = geo.deck.crash_barrier_h_m;
     const tb = geo.tbeam_girder;
+    const shp = Object.assign(
+      {
+        footing_profile: "sloped",
+        footing_abut_symmetry: "asymmetric",
+        footing_edge_ratio: 0.50,
+        abut_cap_profile: "curved",
+        abut_cap_front_proj_mm: 350,
+        abut_seismic_stoppers: true,
+        abut_approach_corbel: true,
+        return_wall_bottom: "sloped",
+        return_wall_section: "tapered",
+        pier_cap_profile: "curved",
+        pier_wall_cutwater: "semicircular",
+        pier_col_collar: true,
+        bearing_style: "auto",
+        pedestal_chamfer: true,
+        psc_girder_profile: "3zone",
+        deck_overhang_profile: "tapered_camber",
+        end_diaph_jack_pads: true,
+        box_culvert_haunches: true,
+      },
+      geo.component_shapes || {},
+      (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get() : {}
+    );
+    const maxSpanL = geo.spans.reduce((mx, s) => Math.max(mx, s.L_c2c_m || 0), 0);
 
     // -----------------------------------------------------------------------
     // A. SUPERSTRUCTURE PER SPAN — ALL 12 BRIDGE TYPES & ALL BRIDGE SIZES!
@@ -3714,13 +3847,32 @@
         const halfW = W / 2;
         const outerGirderY = tb.num_girders > 1 ? Math.abs(tb.girder_y_m[tb.num_girders - 1]) : halfW * 0.58;
         const dSlab = stp === "slab" ? D : ds;
-        const edgeThk = stp === "slab" ? D : Math.max(0.18, dSlab * 0.82);
+        const useCamberTaper = shp.deck_overhang_profile !== "flat_uniform";
+        const cambSlope = useCamberTaper ? 0.025 : 0.0;
+        const edgeThk = (stp === "slab" || !useCamberTaper) ? dSlab : Math.max(0.18, dSlab * 0.78);
 
         const slabGeom = buildLoftedSolid(deckSts, xCh => {
           const zCrown = frlAt(xCh) - wcThk;
-          const zEdgeTop = zCrown - 0.025 * (Wc / 2);
+          const zEdgeTop = zCrown - cambSlope * (Wc / 2);
           const zBotInner = stp === "slab" ? (frlAt(xCh) - D) : (zCrown - dSlab);
           const zBotEdge = stp === "slab" ? (frlAt(xCh) - D) : (zEdgeTop - edgeThk);
+          if (useCamberTaper && stp !== "slab") {
+            const drip = 0.045;
+            return [
+              [-halfW, zBotEdge - drip],
+              [-halfW + 0.09, zBotEdge - drip],
+              [-halfW + 0.13, zBotEdge],
+              [-outerGirderY, zBotInner],
+              [0, zBotInner],
+              [+outerGirderY, zBotInner],
+              [+halfW - 0.13, zBotEdge],
+              [+halfW - 0.09, zBotEdge - drip],
+              [+halfW, zBotEdge - drip],
+              [+halfW, zEdgeTop],
+              [0, zCrown],
+              [-halfW, zEdgeTop],
+            ];
+          }
           return [
             [-halfW, zBotEdge],
             [-outerGirderY, zBotInner],
@@ -3737,13 +3889,21 @@
         const halfWc = Wc / 2;
         const wcGeom = buildLoftedSolid(deckSts, xCh => {
           const zCrown = frlAt(xCh);
-          const zEdge = zCrown - 0.025 * halfWc;
+          const zEdge = zCrown - cambSlope * halfWc;
           return [
             [-halfWc, zEdge - wcThk], [0, zCrown - wcThk], [+halfWc, zEdge - wcThk],
             [+halfWc, zEdge], [0, zCrown], [-halfWc, zEdge],
           ];
         }, true);
         addSolid(wcGeom, mats.wearCoat, null, false);
+
+        // Strip-seal steel expansion joint rails at span deck ends
+        if (useCamberTaper) {
+          [xS, xE].forEach(xEj => {
+            const zEj = frlAt(xEj);
+            addSkewBox(xEj - 0.04, xEj + 0.04, -halfWc, +halfWc, zEj - wcThk - 0.02, zEj + 0.008, mats.neoprene, true);
+          });
+        }
 
         const dashStep = Math.max(4.5, Lg / 45);
         const nDash = Math.max(2, Math.min(60, Math.floor(Lg / dashStep)));
@@ -3842,42 +4002,56 @@
 
       // ---- 2. `psci` : Precast Post-Tensioned PSC I-Girders (End-Blocks + Flare + Cast-in-Situ Diaphragms) ----
       else if (stp === "psci") {
-        const Leb = Math.min(1.50, Math.max(0.95, Lg * 0.068));
-        const Lfl = Math.min(0.85, Lg * 0.045);
-        const pscSts = [xS, xS + Leb, xS + Leb + Lfl, (xS + xE) / 2, xE - Leb - Lfl, xE - Leb, xE];
-        const bTop = 0.72, tTop = 0.15, bBot = 0.70, tBot = 0.24, tWebMid = 0.24;
+        const use3Zone = shp.psc_girder_profile !== "uniform";
+        const Leb = Math.min(2.30, Math.max(1.20, Lg * 0.055));
+        const Lfl = Math.min(2.00, Math.max(1.00, Lg * 0.048));
+        const pscSts = use3Zone
+          ? [xS, xS + Leb, xS + Leb + Lfl, (xS + xE) / 2, xE - Leb - Lfl, xE - Leb, xE]
+          : [xS, (xS + xE) / 2, xE];
+        const tWebMid = clamp(Number(tb.web_bw_m || 0.30), 0.24, 0.45);
+        const bBot = clamp(Number(tb.bulb_w_m || 0.90), Math.max(0.68, tWebMid + 0.34), 1.05);
+        const bTop = clamp(Math.max(bBot + 0.10, 0.90), 0.78, 1.15);
+        const tTop = 0.16, tBot = 0.25;
 
         tb.girder_y_m.forEach(yg => {
           const igGeom = buildLoftedSolid(pscSts, (xCh, si) => {
             const zTopI = frlAt(xCh) - wcThk - ds;
             const zBotI = frlAt(xCh) - D;
-            const isEb = (si <= 1 || si >= 5);
+            const isEb = use3Zone && (si <= 1 || si >= 5);
             const tW = isEb ? bBot : tWebMid;
+            const botSplay = isEb ? 0 : Math.min(0.24, (bBot - tWebMid) * 0.42);
+            const topSplay = isEb ? 0 : Math.min(0.16, (bTop - tWebMid) * 0.28);
             return [
               [yg - bBot / 2, zBotI], [yg + bBot / 2, zBotI],
               [yg + bBot / 2, zBotI + tBot],
-              [yg + tW / 2, zBotI + tBot + (isEb ? 0 : 0.14)],
-              [yg + tW / 2, zTopI - tTop - (isEb ? 0 : 0.10)],
+              [yg + tW / 2, zBotI + tBot + botSplay],
+              [yg + tW / 2, zTopI - tTop - topSplay],
               [yg + bTop / 2, zTopI - tTop], [yg + bTop / 2, zTopI],
               [yg - bTop / 2, zTopI], [yg - bTop / 2, zTopI - tTop],
-              [yg - tW / 2, zTopI - tTop - (isEb ? 0 : 0.10)],
-              [yg - tW / 2, zBotI + tBot + (isEb ? 0 : 0.14)],
+              [yg - tW / 2, zTopI - tTop - topSplay],
+              [yg - tW / 2, zBotI + tBot + botSplay],
               [yg - bBot / 2, zBotI + tBot],
             ];
           }, true);
           addSolid(igGeom, mats.girderConc);
         });
 
-        // End & Intermediate Cast-in-Situ Diaphragms between PSC I-girders
+        // End & Intermediate Cast-in-Situ Diaphragms between PSC I-girders + Integral End Jacking Pedestals
         const diaphXs = [spn.x_brg_start_m, spn.x_brg_end_m];
         for (let d = 1; d <= spn.n_int_diaph; d++) diaphXs.push(spn.x_brg_start_m + (spn.L_eff_brg_m * d) / (spn.n_int_diaph + 1));
         diaphXs.forEach((xd, idxD) => {
-          const thk = idxD < 2 ? 0.32 : 0.25;
-          const zT = frlAt(xd) - wcThk - ds, zB = frlAt(xd) - D + (idxD < 2 ? 0.18 : 0.30);
+          const isEndD = idxD < 2;
+          const thk = isEndD ? 0.35 : 0.25;
+          const zT = frlAt(xd) - wcThk - ds, zB = frlAt(xd) - D + (isEndD ? 0.20 : 0.32);
           for (let g = 0; g < tb.num_girders - 1; g++) {
-            const yA = tb.girder_y_m[g] + 0.14, yB = tb.girder_y_m[g + 1] - 0.14;
+            const yA = tb.girder_y_m[g] + tWebMid * 0.52, yB = tb.girder_y_m[g + 1] - tWebMid * 0.52;
             if (yB > yA + 0.08 && zT > zB + 0.15) {
               addSkewBox(xd - (thk * secSkew) / 2, xd + (thk * secSkew) / 2, yA, yB, zB, zT, mats.xgConc, true);
+              if (isEndD && shp.end_diaph_jack_pads !== false && (yB - yA) > 1.1) {
+                [yA + 0.36, yB - 0.36].forEach(yj => {
+                  addSkewBox(xd - (thk * secSkew) / 2, xd + (thk * secSkew) / 2, yj - 0.20, yj + 0.20, zB - 0.12, zB, mats.xgConc, true);
+                });
+              }
             }
           }
         });
@@ -4081,26 +4255,28 @@
           const xw = xB0 + bc.tw_m / 2 + cellPitch * w;
           addSkewBox(xw - bc.tw_m / 2, xw + bc.tw_m / 2, -halfW, +halfW, zBotSlabTop, zTopSlabBot, mats.subConc, true);
         }
-        const hn = bc.haunch_m;
-        for (let c = 0; c < bc.n_cells; c++) {
-          const xL = xB0 + bc.tw_m + c * cellPitch;
-          const xR = xL + (cellPitch - bc.tw_m);
-          const yPair = [-halfW, +halfW];
-          // Build 4 triangular haunch prisms along barrel Y!
-          [
-            [[xL, zTopSlabBot], [xL + hn, zTopSlabBot], [xL, zTopSlabBot - hn]],
-            [[xR - hn, zTopSlabBot], [xR, zTopSlabBot], [xR, zTopSlabBot - hn]],
-            [[xL, zBotSlabTop], [xL, zBotSlabTop + hn], [xL + hn, zBotSlabTop]],
-            [[xR - hn, zBotSlabTop], [xR, zBotSlabTop + hn], [xR, zBotSlabTop]],
-          ].forEach(triXZ => {
-            const gHn = buildLoftedSolid([triXZ[0][0], triXZ[1][0]], (xVal) => {
-              const isA = Math.abs(xVal - triXZ[0][0]) < 1e-4;
-              const zLo = isA ? Math.min(triXZ[0][1], triXZ[2][1]) : Math.min(triXZ[1][1], triXZ[2][1]);
-              const zHi = isA ? Math.max(triXZ[0][1], triXZ[2][1]) : Math.max(triXZ[1][1], triXZ[2][1]);
-              return [[yPair[0], zLo], [yPair[1], zLo], [yPair[1], Math.max(zLo + 0.005, zHi)], [yPair[0], Math.max(zLo + 0.005, zHi)]];
-            }, true);
-            addSolid(gHn, mats.subConc);
-          });
+        const hn = shp.box_culvert_haunches !== false ? bc.haunch_m : 0.0;
+        if (hn > 0.02) {
+          for (let c = 0; c < bc.n_cells; c++) {
+            const xL = xB0 + bc.tw_m + c * cellPitch;
+            const xR = xL + (cellPitch - bc.tw_m);
+            const yPair = [-halfW, +halfW];
+            // Build 4 triangular haunch prisms along barrel Y!
+            [
+              [[xL, zTopSlabBot], [xL + hn, zTopSlabBot], [xL, zTopSlabBot - hn]],
+              [[xR - hn, zTopSlabBot], [xR, zTopSlabBot], [xR, zTopSlabBot - hn]],
+              [[xL, zBotSlabTop], [xL, zBotSlabTop + hn], [xL + hn, zBotSlabTop]],
+              [[xR - hn, zBotSlabTop], [xR, zBotSlabTop + hn], [xR, zBotSlabTop]],
+            ].forEach(triXZ => {
+              const gHn = buildLoftedSolid([triXZ[0][0], triXZ[1][0]], (xVal) => {
+                const isA = Math.abs(xVal - triXZ[0][0]) < 1e-4;
+                const zLo = isA ? Math.min(triXZ[0][1], triXZ[2][1]) : Math.min(triXZ[1][1], triXZ[2][1]);
+                const zHi = isA ? Math.max(triXZ[0][1], triXZ[2][1]) : Math.max(triXZ[1][1], triXZ[2][1]);
+                return [[yPair[0], zLo], [yPair[1], zLo], [yPair[1], Math.max(zLo + 0.005, zHi)], [yPair[0], Math.max(zLo + 0.005, zHi)]];
+              }, true);
+              addSolid(gHn, mats.subConc);
+            });
+          }
         }
 
         // Earth Cushion Fill above Top Slab (when cover > 0.05m) + Highway Wearing Coat + Edge Headwall Kerbs/Barriers!
@@ -4494,6 +4670,112 @@
       return addSolid(cg, mat, group);
     }
 
+    function addChannelVertFrustumCyl(x0, uNorm, vFlow, rBot, rTop, zBot, zTop, segs, mat, group) {
+      const h = Math.max(0.03, zTop - zBot);
+      const cg = new THREE.CylinderGeometry(Math.max(0.02, rTop), Math.max(0.02, rBot), h, segs || 24);
+      const pMid = mapChannelPt(x0, uNorm, vFlow, (zBot + zTop) / 2);
+      cg.translate(pMid.x, pMid.y, pMid.z);
+      return addSolid(cg, mat, group);
+    }
+
+    // Watertight sloped-top 3D frustum in channel coords: vertical skirt [zBot..zShoulder] + tapered upper frustum [zShoulder..zTop]
+    function addChannelFrustum(x0, u0, u1, v0, v1, tu0, tu1, tv0, tv1, zBot, zShoulder, zTop, mat, group) {
+      const hasSkirt = zShoulder > zBot + 0.015;
+      const hasSlope = zTop > zShoulder + 0.015;
+      const rings = [];
+      rings.push([
+        mapChannelPt(x0, u0, v0, zBot), mapChannelPt(x0, u1, v0, zBot),
+        mapChannelPt(x0, u1, v1, zBot), mapChannelPt(x0, u0, v1, zBot),
+      ]);
+      if (hasSkirt) {
+        rings.push([
+          mapChannelPt(x0, u0, v0, zShoulder), mapChannelPt(x0, u1, v0, zShoulder),
+          mapChannelPt(x0, u1, v1, zShoulder), mapChannelPt(x0, u0, v1, zShoulder),
+        ]);
+      }
+      if (hasSlope) {
+        rings.push([
+          mapChannelPt(x0, tu0, tv0, zTop), mapChannelPt(x0, tu1, tv0, zTop),
+          mapChannelPt(x0, tu1, tv1, zTop), mapChannelPt(x0, tu0, tv1, zTop),
+        ]);
+      }
+      const pos = [], idx = [];
+      rings.forEach(rk => rk.forEach(p => pos.push(p.x, p.y, p.z)));
+      for (let r = 0; r < rings.length - 1; r++) {
+        const a0 = r * 4, b0 = (r + 1) * 4;
+        for (let k = 0; k < 4; k++) {
+          const kn = (k + 1) % 4;
+          idx.push(a0 + k, a0 + kn, b0 + kn, a0 + k, b0 + kn, b0 + k);
+        }
+      }
+      // Bottom & Top caps
+      idx.push(0, 3, 2, 0, 2, 1);
+      const top0 = (rings.length - 1) * 4;
+      idx.push(top0, top0 + 1, top0 + 2, top0, top0 + 2, top0 + 3);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      return addSolid(g, mat, group);
+    }
+
+    // Extrude any 2D (u, z) longitudinal profile along transverse channel width [v0..v1]
+    function addChannelProfileAlongV(x0, v0, v1, uzRing, mat, group) {
+      const nP = uzRing.length;
+      if (nP < 3) return null;
+      const vLo = Math.min(v0, v1), vHi = Math.max(v0, v1);
+      const pos = [], idx = [];
+      [vLo, vHi].forEach(vf => {
+        uzRing.forEach(([uN, zR]) => {
+          const p = mapChannelPt(x0, uN, vf, zR);
+          pos.push(p.x, p.y, p.z);
+        });
+      });
+      for (let k = 0; k < nP; k++) {
+        const kn = (k + 1) % nP;
+        idx.push(k, nP + k, nP + kn, k, nP + kn, kn);
+      }
+      const contour = uzRing.map(([uN, zR]) => new THREE.Vector2(uN, zR));
+      const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+      tris.forEach(t => {
+        idx.push(t[0], t[2], t[1]);
+        idx.push(nP + t[0], nP + t[1], nP + t[2]);
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      return addSolid(g, mat, group);
+    }
+
+    // Extrude any 2D (u, v) horizontal plan polygon vertically [zBot..zTop] (used for pointed 60 deg cutwater piers)
+    function addChannelPlanPrism(x0, uvRing, zBot, zTop, mat, group) {
+      const nP = uvRing.length;
+      if (nP < 3) return null;
+      const pos = [], idx = [];
+      [zBot, zTop].forEach(zr => {
+        uvRing.forEach(([uN, vF]) => {
+          const p = mapChannelPt(x0, uN, vF, zr);
+          pos.push(p.x, p.y, p.z);
+        });
+      });
+      for (let k = 0; k < nP; k++) {
+        const kn = (k + 1) % nP;
+        idx.push(k, kn, nP + kn, k, nP + kn, nP + k);
+      }
+      const contour = uvRing.map(([uN, vF]) => new THREE.Vector2(uN, vF));
+      const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+      tris.forEach(t => {
+        idx.push(t[0], t[2], t[1]);
+        idx.push(nP + t[0], nP + t[1], nP + t[2]);
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      return addSolid(g, mat, group);
+    }
+
     function getBearingYList() {
       if (geo.bearings && Array.isArray(geo.bearings.y_positions_m) && geo.bearings.y_positions_m.length) {
         return geo.bearings.y_positions_m;
@@ -4503,37 +4785,64 @@
 
     function buildBearingRow(xSupCenter, dxEcc, zCapTop, zSoffit, yPositions) {
       const brg = geo.bearings;
-      const soleThk = Math.min(0.028, brg.brg_h_m * 0.18);
+      const soleThk = Math.min(0.032, brg.brg_h_m * 0.20);
       const pedTop = zSoffit - brg.brg_h_m;
       const uBrg = dxEcc * cosSkew;
+      const bStyle = shp.bearing_style || "auto";
+      const usePot = bStyle === "pot_ptfe"
+        || (bStyle === "auto" && (maxSpanL >= 22.0 || ["psci", "box", "splate", "sbox", "truss", "arch", "cs", "extra", "susp"].includes(geo.bridge_type)));
+      const usePedChamfer = shp.pedestal_chamfer !== false;
+
       yPositions.forEach(yg => {
         // Exact orthogonal inverse of mapChannelPt so (xSupCenter, uBrg, vBrg) === (xSupCenter + dxEcc + yg*tanSkew, yg)!
         const vBrg = dxEcc * sinSkew + yg * secSkew;
         if (pedTop > zCapTop + 0.015) {
-          addChannelBox(
-            xSupCenter,
-            uBrg - brg.ped_l_m / 2, uBrg + brg.ped_l_m / 2,
-            vBrg - brg.ped_w_m / 2, vBrg + brg.ped_w_m / 2,
-            zCapTop, pedTop, mats.pedestal, state3d.bridgeGroup
-          );
+          const ch = usePedChamfer ? Math.min(0.045, (pedTop - zCapTop) * 0.25) : 0;
+          if (ch > 0.01) {
+            addChannelFrustum(
+              xSupCenter,
+              uBrg - brg.ped_l_m / 2, uBrg + brg.ped_l_m / 2,
+              vBrg - brg.ped_w_m / 2, vBrg + brg.ped_w_m / 2,
+              uBrg - brg.ped_l_m / 2 + ch, uBrg + brg.ped_l_m / 2 - ch,
+              vBrg - brg.ped_w_m / 2 + ch, vBrg + brg.ped_w_m / 2 - ch,
+              zCapTop, pedTop - ch, pedTop, mats.pedestal, state3d.bridgeGroup
+            );
+          } else {
+            addChannelBox(
+              xSupCenter,
+              uBrg - brg.ped_l_m / 2, uBrg + brg.ped_l_m / 2,
+              vBrg - brg.ped_w_m / 2, vBrg + brg.ped_w_m / 2,
+              zCapTop, pedTop, mats.pedestal, state3d.bridgeGroup
+            );
+          }
         }
-        // Bottom anchor plate + Elastomeric/POT bearing block + Top steel sole plate touching girder/slab soffit at zSoffit (0.0mm gap!)
+        // Bottom anchor / masonry plate
         addChannelBox(
           xSupCenter,
-          uBrg - brg.brg_l_m * 0.56, uBrg + brg.brg_l_m * 0.56,
-          vBrg - brg.brg_w_m * 0.56, vBrg + brg.brg_w_m * 0.56,
+          uBrg - brg.brg_l_m * 0.58, uBrg + brg.brg_l_m * 0.58,
+          vBrg - brg.brg_w_m * 0.58, vBrg + brg.brg_w_m * 0.58,
           pedTop, pedTop + soleThk, mats.steelBlue, state3d.bridgeGroup
         );
+        if (usePot) {
+          // Cylindrical Steel POT-PTFE / Spherical Bearing Drum + Upper Piston Ring
+          const rPot = Math.min(brg.brg_l_m, brg.brg_w_m) * 0.46;
+          const zMidB = pedTop + soleThk + (zSoffit - soleThk - (pedTop + soleThk)) * 0.62;
+          addChannelVertCylinder(xSupCenter, uBrg, vBrg, rPot, pedTop + soleThk, zMidB, 22, mats.steelBrace, state3d.bridgeGroup);
+          addChannelVertCylinder(xSupCenter, uBrg, vBrg, rPot * 0.84, zMidB, zSoffit - soleThk, 22, mats.neoprene, state3d.bridgeGroup);
+        } else {
+          // Laminated Elastomeric Pad
+          addChannelBox(
+            xSupCenter,
+            uBrg - brg.brg_l_m / 2, uBrg + brg.brg_l_m / 2,
+            vBrg - brg.brg_w_m / 2, vBrg + brg.brg_w_m / 2,
+            pedTop + soleThk, zSoffit - soleThk, mats.neoprene, state3d.bridgeGroup
+          );
+        }
+        // Top steel sole plate touching girder/slab soffit at zSoffit (0.0mm gap!)
         addChannelBox(
           xSupCenter,
-          uBrg - brg.brg_l_m / 2, uBrg + brg.brg_l_m / 2,
-          vBrg - brg.brg_w_m / 2, vBrg + brg.brg_w_m / 2,
-          pedTop + soleThk, zSoffit - soleThk, mats.neoprene, state3d.bridgeGroup
-        );
-        addChannelBox(
-          xSupCenter,
-          uBrg - brg.brg_l_m * 0.56, uBrg + brg.brg_l_m * 0.56,
-          vBrg - brg.brg_w_m * 0.56, vBrg + brg.brg_w_m * 0.56,
+          uBrg - brg.brg_l_m * 0.58, uBrg + brg.brg_l_m * 0.58,
+          vBrg - brg.brg_w_m * 0.58, vBrg + brg.brg_w_m * 0.58,
           zSoffit - soleThk, zSoffit, mats.steelBlue, state3d.bridgeGroup
         );
         const vJack = vBrg + (yg >= 0 ? -0.62 * secSkew : +0.62 * secSkew);
@@ -4541,16 +4850,64 @@
       });
     }
 
-    function buildFoundation3D(xCenter, fnd, labelTag) {
+    function buildFoundation3D(xCenter, fnd, labelTag, fndCtx) {
+      const ctx = fndCtx || {};
       const hw = fnd.cap_w_long_m / 2;
       const hl = fnd.cap_l_trans_m / 2;
-      addChannelBox(xCenter, -hw - 0.15, +hw + 0.15, -hl - 0.15, +hl + 0.15, fnd.cap_bot_rl_m - 0.15, fnd.cap_bot_rl_m, mats.pccMat, state3d.bridgeGroup);
-      addChannelBox(xCenter, -hw, +hw, -hl, +hl, fnd.cap_bot_rl_m, fnd.cap_top_rl_m, mats.fndConc, state3d.bridgeGroup);
+      const uOff = Number(fnd.u_offset_m || 0);
+      const u0 = uOff - hw, u1 = uOff + hw;
+      const v0 = -hl, v1 = +hl;
+      const zBot = fnd.cap_bot_rl_m;
+      const zTop = fnd.cap_top_rl_m;
+      const fH = Math.max(0.4, zTop - zBot);
+      const isOpen = fnd.kind !== "pile" && fnd.kind !== "well";
+      const fProf = shp.footing_profile || "sloped";
+      const edgeRatio = clamp(Number(shp.footing_edge_ratio || fnd.edge_ratio || 0.50), 0.35, 0.80);
+
+      // 150mm PCC M15 Leveling Course projecting 150mm beyond footing perimeter
+      addChannelBox(xCenter, u0 - 0.15, u1 + 0.15, v0 - 0.15, v1 + 0.15, zBot - 0.15, zBot, mats.pccMat, state3d.bridgeGroup);
+
+      if (isOpen && fProf === "sloped") {
+        // Standard IRC:78 Sloped-Top Frustum Footing with flat shuttering bench collar around stem/pier!
+        const zShoulder = zBot + Math.max(0.35, fH * edgeRatio);
+        const collar = 0.22;
+        const stemHalfU = Math.max(0.35, Number(ctx.stemHalfU || 0.50));
+        const tu0 = clamp(-stemHalfU - collar, u0 + 0.12, u1 - 0.24);
+        const tu1 = clamp(+stemHalfU + collar, tu0 + 0.24, u1 - 0.12);
+        let tv0 = v0, tv1 = v1;
+        if (ctx.isAbut) {
+          // Abutment raft/open footing: full stem width + gentle end taper (~0.25m) so toe & heel slope crisply!
+          const endIn = Math.min(0.35, Math.max(0.0, (hl - Number(ctx.stemHalfV || (hl - 0.25))) * 0.85));
+          tv0 = v0 + endIn;
+          tv1 = v1 - endIn;
+        } else {
+          // Pier open footing: 4-way hipped frustum plateau around pier wall/columns + collar!
+          const pHalfV = clamp(Number(ctx.stemHalfV || (hl * 0.55)) + collar, 0.55, hl - 0.15);
+          tv0 = -pHalfV;
+          tv1 = +pHalfV;
+        }
+        addChannelFrustum(xCenter, u0, u1, v0, v1, tu0, tu1, tv0, tv1, zBot, zShoulder, zTop, mats.fndConc, state3d.bridgeGroup);
+      } else if (isOpen && fProf === "stepped") {
+        // Two-tier stepped open footing
+        const zStep = zBot + Math.max(0.35, fH * edgeRatio);
+        addChannelBox(xCenter, u0, u1, v0, v1, zBot, zStep, mats.fndConc, state3d.bridgeGroup);
+        const stemHalfU = Math.max(0.35, Number(ctx.stemHalfU || 0.50));
+        const su0 = clamp(-stemHalfU - 0.55, u0 + 0.15, u1 - 0.30);
+        const su1 = clamp(+stemHalfU + 0.55, su0 + 0.30, u1 - 0.15);
+        const pHalfV = ctx.isAbut ? (hl - 0.20) : clamp(Number(ctx.stemHalfV || (hl * 0.60)) + 0.45, 0.70, hl - 0.20);
+        addChannelBox(xCenter, su0, su1, -pHalfV, +pHalfV, zStep, zTop, mats.fndConc, state3d.bridgeGroup);
+      } else if (fnd.kind === "pile" && fProf !== "flat") {
+        // Pile Cap: uniform structural depth with crisp 75mm top edge chamfer
+        const ch = 0.075;
+        addChannelFrustum(xCenter, u0, u1, v0, v1, u0 + ch, u1 - ch, v0 + ch, v1 - ch, zBot, zTop - ch, zTop, mats.fndConc, state3d.bridgeGroup);
+      } else {
+        addChannelBox(xCenter, u0, u1, v0, v1, zBot, zTop, mats.fndConc, state3d.bridgeGroup);
+      }
 
       if (fnd.kind === "pile") {
         const rP = fnd.Dp / 2;
         for (let ix = 0; ix < fnd.n_long; ix++) {
-          const uN = (ix - (fnd.n_long - 1) / 2) * fnd.pitch_long_m;
+          const uN = uOff + (ix - (fnd.n_long - 1) / 2) * fnd.pitch_long_m;
           for (let iy = 0; iy < fnd.n_trans; iy++) {
             const vF = (iy - (fnd.n_trans - 1) / 2) * fnd.pitch_trans_m;
             addChannelVertCylinder(xCenter, uN, vF, rP, fnd.toe_rl_m, fnd.cap_bot_rl_m + 0.15, 20, mats.fndConc);
@@ -4559,14 +4916,17 @@
       } else if (fnd.kind === "well") {
         const rOut = fnd.D_outer_m / 2;
         const stepV = fnd.n_wells > 1 ? fnd.D_outer_m + 1.0 : 0;
+        const curbH = Math.min(2.0, Math.max(0.9, (fnd.cap_bot_rl_m - fnd.toe_rl_m) * 0.16));
         for (let w = 0; w < fnd.n_wells; w++) {
           const vW = (w - (fnd.n_wells - 1) / 2) * stepV;
-          addChannelVertCylinder(xCenter, 0, vW, rOut, fnd.toe_rl_m, fnd.cap_bot_rl_m, 26, mats.fndConc);
+          addChannelVertCylinder(xCenter, uOff, vW, rOut, fnd.toe_rl_m + curbH, fnd.cap_bot_rl_m, 26, mats.fndConc);
+          // Tapered cutting-edge well curb at toe
+          addChannelVertFrustumCyl(xCenter, uOff, vW, rOut * 0.94, rOut * 1.02, fnd.toe_rl_m, fnd.toe_rl_m + curbH, 26, mats.steelBrace);
         }
       }
       if (labelTag) {
         state3d.labelsData.push({
-          pt: mapChannelPt(xCenter, 0, hl + 0.8, fnd.toe_rl_m + 0.6),
+          pt: mapChannelPt(xCenter, uOff, hl + 0.8, fnd.toe_rl_m + 0.6),
           text: `${labelTag} Toe RL ${fnd.toe_rl_m.toFixed(2)}m`,
           kind: "fnd",
         });
@@ -4625,34 +4985,61 @@
         }
 
         // Standard Highway / River Pier Cap + Columns/Wall + Twin/Single Bearings
-        if (pr.pier_type === "hammer") {
-          const capGeom = buildChannelLoftedSolid(xp, [-hWNorm, +hWNorm], () => [
-            [-hLSkew, pr.z_cap_top_m - pr.cap_h_m * 0.42],
-            [-pr.col_dia_m * 0.85, pr.z_cap_bot_m],
-            [+pr.col_dia_m * 0.85, pr.z_cap_bot_m],
-            [+hLSkew, pr.z_cap_top_m - pr.cap_h_m * 0.42],
-            [+hLSkew, pr.z_cap_top_m],
-            [-hLSkew, pr.z_cap_top_m],
-          ]);
-          addSolid(capGeom, mats.subConc);
-        } else {
-          const vOuterCol = pr.col_y_m.length > 1
+        const pcProf = shp.pier_cap_profile || "curved";
+        const vOuterCol = pr.pier_type === "hammer"
+          ? pr.col_dia_m * 0.85
+          : (pr.col_y_m.length > 1
             ? Math.abs(pr.col_y_m[pr.col_y_m.length - 1]) * secSkew + pr.col_dia_m * 0.45
-            : pr.col_dia_m * 0.6;
-          const vShoulder = Math.min(hLSkew - 0.15, vOuterCol);
-          const capGeom = buildChannelLoftedSolid(xp, [-hWNorm, +hWNorm], () => [
-            [-hLSkew, pr.z_cap_top_m - pr.cap_h_m * 0.55],
+            : pr.col_dia_m * 0.60);
+        const vShoulder = Math.min(hLSkew - 0.20, vOuterCol);
+        const tipDrop = pr.pier_type === "hammer" ? pr.cap_h_m * 0.42 : pr.cap_h_m * 0.48;
+        const zTipBot = pr.z_cap_top_m - tipDrop;
+
+        const buildPierCapRing = () => {
+          if (pcProf === "flat") {
+            return [
+              [-hLSkew, pr.z_cap_bot_m], [+hLSkew, pr.z_cap_bot_m],
+              [+hLSkew, pr.z_cap_top_m], [-hLSkew, pr.z_cap_top_m],
+            ];
+          }
+          if (pcProf === "curved" && hLSkew > vShoulder + 0.15) {
+            // Smooth 7-segment concave OT arch soffit sweeping from column/shaft face out to vertical wing tip nose!
+            const nArc = 7;
+            const pts = [];
+            for (let k = 0; k <= nArc; k++) {
+              const t = k / nArc; // 0 = outer tip (-hLSkew, zTipBot) -> 1 = shaft shoulder (-vShoulder, z_cap_bot_m)
+              const vVal = -hLSkew + t * (hLSkew - vShoulder);
+              const zVal = zTipBot - (zTipBot - pr.z_cap_bot_m) * (1 - Math.sqrt(Math.max(0, 1 - t * t)));
+              pts.push([vVal, zVal]);
+            }
+            for (let k = 0; k <= nArc; k++) {
+              const t = 1 - k / nArc; // 1 = right shaft shoulder -> 0 = right outer tip (+hLSkew, zTipBot)
+              const vVal = +hLSkew - t * (hLSkew - vShoulder);
+              const zVal = zTipBot - (zTipBot - pr.z_cap_bot_m) * (1 - Math.sqrt(Math.max(0, 1 - t * t)));
+              pts.push([vVal, zVal]);
+            }
+            pts.push([+hLSkew, pr.z_cap_top_m], [-hLSkew, pr.z_cap_top_m]);
+            return pts;
+          }
+          // Linear chamfered taper
+          return [
+            [-hLSkew, zTipBot],
             [-vShoulder, pr.z_cap_bot_m],
             [+vShoulder, pr.z_cap_bot_m],
-            [+hLSkew, pr.z_cap_top_m - pr.cap_h_m * 0.55],
+            [+hLSkew, zTipBot],
             [+hLSkew, pr.z_cap_top_m],
             [-hLSkew, pr.z_cap_top_m],
-          ]);
-          addSolid(capGeom, mats.subConc);
-        }
+          ];
+        };
 
+        const capGeom = buildChannelLoftedSolid(xp, [-hWNorm, +hWNorm], buildPierCapRing);
+        addSolid(capGeom, mats.subConc);
+
+        // Outer Transverse Seismic Stoppers with 15mm dark elastomer buffer pad
         [-hLSkew + 0.24, +hLSkew - 0.24].forEach(vs => {
-          addChannelBox(xp, -hWNorm * 0.72, +hWNorm * 0.72, vs - 0.20, vs + 0.20, pr.z_cap_top_m, pr.z_cap_top_m + 0.48, mats.subConc);
+          addChannelBox(xp, -hWNorm * 0.72, +hWNorm * 0.72, vs - 0.20, vs + 0.20, pr.z_cap_top_m, pr.z_cap_top_m + 0.50, mats.subConc);
+          const vPad = vs > 0 ? (vs - 0.215) : (vs + 0.20);
+          addChannelBox(xp, -hWNorm * 0.65, +hWNorm * 0.65, vPad, vPad + 0.015, pr.z_cap_top_m + 0.05, pr.z_cap_top_m + 0.45, mats.neoprene);
         });
 
         if (geo.continuous) {
@@ -4663,23 +5050,65 @@
         }
 
         const zColBot = pr.foundation.cap_top_rl_m;
+        const cwStyle = shp.pier_wall_cutwater || "semicircular";
+        let pierFootHalfU = pr.col_dia_m / 2;
+        let pierFootHalfV = pr.col_dia_m / 2;
         if (pr.pier_type === "wall") {
           const wSkewLen = pr.wall_len_skew_m || pr.wall_len_trans_m * secSkew;
-          const hwWall = Math.max(0.8, wSkewLen / 2 - pr.col_dia_m / 2);
-          addChannelBox(xp, -pr.col_dia_m / 2, +pr.col_dia_m / 2, -hwWall, +hwWall, zColBot, pr.z_cap_bot_m, mats.subConc);
-          addChannelVertCylinder(xp, 0, -hwWall, pr.col_dia_m / 2, zColBot, pr.z_cap_bot_m, 20, mats.subConc);
-          addChannelVertCylinder(xp, 0, +hwWall, pr.col_dia_m / 2, zColBot, pr.z_cap_bot_m, 20, mats.subConc);
+          const rW = pr.col_dia_m / 2;
+          const hwWall = Math.max(0.8, wSkewLen / 2 - rW);
+          pierFootHalfV = wSkewLen / 2;
+          if (cwStyle === "pointed") {
+            const noseL = rW * 1.45;
+            addChannelPlanPrism(xp, [
+              [-rW, -hwWall], [0, -hwWall - noseL], [+rW, -hwWall],
+              [+rW, +hwWall], [0, +hwWall + noseL], [-rW, +hwWall],
+            ], zColBot, pr.z_cap_bot_m, mats.subConc);
+          } else if (cwStyle === "square") {
+            addChannelBox(xp, -rW, +rW, -wSkewLen / 2, +wSkewLen / 2, zColBot, pr.z_cap_bot_m, mats.subConc);
+          } else {
+            addChannelBox(xp, -rW, +rW, -hwWall, +hwWall, zColBot, pr.z_cap_bot_m, mats.subConc);
+            addChannelVertCylinder(xp, 0, -hwWall, rW, zColBot, pr.z_cap_bot_m, 20, mats.subConc);
+            addChannelVertCylinder(xp, 0, +hwWall, rW, zColBot, pr.z_cap_bot_m, 20, mats.subConc);
+          }
         } else if (pr.pier_type === "hammer") {
-          addChannelBox(xp, -pr.col_dia_m / 2, +pr.col_dia_m / 2, -1.35, +1.35, zColBot, pr.z_cap_bot_m, mats.subConc);
-          addChannelVertCylinder(xp, 0, -1.35, pr.col_dia_m / 2, zColBot, pr.z_cap_bot_m, 18, mats.subConc);
-          addChannelVertCylinder(xp, 0, +1.35, pr.col_dia_m / 2, zColBot, pr.z_cap_bot_m, 18, mats.subConc);
+          const rH = pr.col_dia_m / 2;
+          pierFootHalfV = 1.35 + rH;
+          if (cwStyle === "pointed") {
+            const noseL = rH * 1.35;
+            addChannelPlanPrism(xp, [
+              [-rH, -1.35], [0, -1.35 - noseL], [+rH, -1.35],
+              [+rH, +1.35], [0, +1.35 + noseL], [-rH, +1.35],
+            ], zColBot, pr.z_cap_bot_m, mats.subConc);
+          } else if (cwStyle === "square") {
+            addChannelBox(xp, -rH, +rH, -1.35 - rH, +1.35 + rH, zColBot, pr.z_cap_bot_m, mats.subConc);
+          } else {
+            addChannelBox(xp, -rH, +rH, -1.35, +1.35, zColBot, pr.z_cap_bot_m, mats.subConc);
+            addChannelVertCylinder(xp, 0, -1.35, rH, zColBot, pr.z_cap_bot_m, 18, mats.subConc);
+            addChannelVertCylinder(xp, 0, +1.35, rH, zColBot, pr.z_cap_bot_m, 18, mats.subConc);
+          }
         } else {
+          const rC = pr.col_dia_m / 2;
+          const useCollar = shp.pier_col_collar !== false;
+          pierFootHalfV = pr.col_y_m.length > 1
+            ? Math.abs(pr.col_y_m[pr.col_y_m.length - 1]) * secSkew + rC
+            : rC;
           pr.col_y_m.forEach(yc => {
-            addChannelVertCylinder(xp, 0, yc * secSkew, pr.col_dia_m / 2, zColBot, pr.z_cap_bot_m + 0.02, 26, mats.subConc);
+            const vc = yc * secSkew;
+            addChannelVertCylinder(xp, 0, vc, rC, zColBot, pr.z_cap_bot_m + 0.02, 26, mats.subConc);
+            if (useCollar && pr.z_cap_bot_m - zColBot > 1.2) {
+              // Chamfered starter base plinth collar + flared capital neck entering pier cap
+              addChannelVertFrustumCyl(xp, 0, vc, rC + 0.14, rC, zColBot, zColBot + 0.22, 26, mats.subConc);
+              addChannelVertFrustumCyl(xp, 0, vc, rC, rC + 0.16, pr.z_cap_bot_m - 0.24, pr.z_cap_bot_m + 0.02, 26, mats.subConc);
+            }
           });
         }
 
-        buildFoundation3D(xp, pr.foundation, pr.name);
+        buildFoundation3D(xp, pr.foundation, pr.name, {
+          isAbut: false,
+          stemHalfU: pierFootHalfU,
+          stemHalfV: pierFootHalfV,
+        });
         state3d.labelsData.push({
           pt: mapChannelPt(xp, 0, -hLSkew - 0.7, pr.z_cap_top_m),
           text: `${pr.name} (${pr.pier_type.toUpperCase()} Ø${(pr.col_dia_m * 1000).toFixed(0)})`,
@@ -4688,91 +5117,276 @@
       });
 
       // ---------------------------------------------------------------------
-      // D. ABUTMENTS + DIRT WALLS + U-RETURN WALLS + 3.50m APPROACH SLABS
+      // D. ABUTMENTS + CURVED/HAUNCHED CAP + DIRT WALL + CORBEL + STOPPERS + RETURN WALLS + APPROACH SLAB
       // ---------------------------------------------------------------------
       geo.abutments.forEach(abSpec => {
         const xa = abSpec.chainage_m;
-        const sgn = abSpec.backfill_sgn;
+        const sgn = abSpec.backfill_sgn; // -1 for A1 (backfill toward -u), +1 for A2 (backfill toward +u)
         const hWDeck = W / 2;
         const hWAb = (abSpec.seat_width_trans_m || W) / 2;
-        const stemHalfRoad = (abSpec.stem_thk_m / 2) * secSkew;
+        const hVAb = hWAb * secSkew;
+        const stemHalfU = abSpec.stem_thk_m / 2;
+        const stemHalfRoad = stemHalfU * secSkew;
         const zFndTop = abSpec.foundation.cap_top_rl_m;
+        const zCapTop = abSpec.z_cap_top_m;
+        const zCapBot = abSpec.z_cap_bot_m;
+        const capH = Math.max(0.45, zCapTop - zCapBot);
 
-        const xFront = xa - sgn * abSpec.cap_front_proj_m * secSkew;
-        const xBack = xa + sgn * abSpec.cap_back_proj_m * secSkew;
-        const xStemF = xa - sgn * stemHalfRoad;
-        const xStemB = xa + sgn * stemHalfRoad;
-        const zCapMid = abSpec.z_cap_bot_m + abSpec.cap_h_m * 0.48;
-        const xCapSorted = [xFront, xStemF, xStemB, xBack].sort((a, b) => a - b);
-        const capZBotAt = xVal => (Math.abs(xVal - xa) <= stemHalfRoad + 1e-4 ? abSpec.z_cap_bot_m : zCapMid);
+        // Channel-aligned longitudinal coordinates (u > 0 toward span for A1 or backfill for A2 -> use sgn!)
+        const uFront = -sgn * abSpec.cap_front_proj_m;
+        const uBack = +sgn * abSpec.cap_back_proj_m;
+        const uStemF = -sgn * stemHalfU;
+        const uStemB = +sgn * stemHalfU;
+        const abCapProf = shp.abut_cap_profile || "curved";
+        const capTransOvh = abCapProf === "flat" ? 0.0 : 0.20;
+        const capNoseH = Math.min(capH * 0.50, Math.max(0.32, capH * 0.44));
+        const zNoseBot = zCapTop - capNoseH;
 
-        const abCapGeom = buildLoftedSolid(xCapSorted, xCh => [
-          [-hWAb, capZBotAt(xCh)], [+hWAb, capZBotAt(xCh)],
-          [+hWAb, abSpec.z_cap_top_m], [-hWAb, abSpec.z_cap_top_m],
-        ], true);
-        addSolid(abCapGeom, mats.subConc);
+        // Build Distinct Separated Abutment Cap Profile in (u, z) plane!
+        let capRingUZ;
+        if (abCapProf === "curved") {
+          // Smooth 8-segment Concave OT Fillet Curve separating the overhanging cap head from the stem!
+          const nArc = 8;
+          const pts = [];
+          // Front concave fillet from stem front face (uStemF, zCapBot) sweeping outward to (uFront, zNoseBot)
+          for (let k = 0; k <= nArc; k++) {
+            const t = k / nArc; // 0 = stem face (uStemF, zCapBot) -> 1 = cap nose underside (uFront, zNoseBot)
+            const uVal = uStemF + (uFront - uStemF) * (1 - Math.sqrt(Math.max(0, 1 - t * t)));
+            const zVal = zCapBot + (zNoseBot - zCapBot) * t;
+            pts.push([uVal, zVal]);
+          }
+          // Vertical front cap nose fascia -> top bearing seat -> vertical rear face
+          pts.push([uFront, zCapTop]);
+          pts.push([uBack, zCapTop]);
+          pts.push([uBack, zNoseBot]);
+          // Rear concave haunch curve from (uBack, zNoseBot) sweeping smoothly into rear stem face (uStemB, zCapBot)
+          for (let k = 1; k <= nArc; k++) {
+            const t = 1 - k / nArc;
+            const uVal = uStemB + (uBack - uStemB) * (1 - Math.sqrt(Math.max(0, 1 - t * t)));
+            const zVal = zCapBot + (zNoseBot - zCapBot) * t;
+            pts.push([uVal, zVal]);
+          }
+          capRingUZ = pts;
+        } else if (abCapProf === "chamfered") {
+          // Classic SUB01 45-deg Linear Corbel Haunch front & rear
+          capRingUZ = [
+            [uStemF, zCapBot],
+            [uFront, zNoseBot],
+            [uFront, zCapTop],
+            [uBack, zCapTop],
+            [uBack, zNoseBot],
+            [uStemB, zCapBot],
+          ];
+        } else {
+          // Flat rectangular cap
+          capRingUZ = [
+            [uFront, zCapBot],
+            [uFront, zCapTop],
+            [uBack, zCapTop],
+            [uBack, zCapBot],
+          ];
+        }
+        // Ensure consistent CCW orientation regardless of sgn (-1 or +1)
+        let area2 = 0;
+        for (let k = 0; k < capRingUZ.length; k++) {
+          const [ua, za] = capRingUZ[k];
+          const [ub, zb] = capRingUZ[(k + 1) % capRingUZ.length];
+          area2 += ua * zb - ub * za;
+        }
+        if (area2 < 0) capRingUZ = capRingUZ.slice().reverse();
 
-        buildBearingRow(xa, 0.0, abSpec.z_cap_top_m, abSpec.z_soffit_m, yBrgs);
+        addChannelProfileAlongV(xa, -hVAb - capTransOvh, +hVAb + capTransOvh, capRingUZ, mats.subConc, state3d.bridgeGroup);
 
-        const xDwBack = xBack;
-        const xDwFront = xBack - sgn * abSpec.dirt_wall_thk_m * secSkew;
-        addSkewBox(Math.min(xDwFront, xDwBack), Math.max(xDwFront, xDwBack), -hWAb, +hWAb, abSpec.z_cap_top_m, abSpec.frl_m, mats.subConc, true);
+        // Bearings & Chamfered Pedestals on Abutment Cap
+        buildBearingRow(xa, 0.0, zCapTop, abSpec.z_soffit_m, yBrgs);
 
-        const xBrkOut = xDwBack + sgn * 0.32 * secSkew;
-        const xBrkPair = [xDwBack, xBrkOut].sort((a, b) => a - b);
-        const brkGeom = buildLoftedSolid(xBrkPair, xCh => {
-          const zB = Math.abs(xCh - xDwBack) < 1e-4 ? (abSpec.frl_m - 0.72) : (abSpec.frl_m - 0.42);
-          return [[-hWDeck, zB], [+hWDeck, zB], [+hWDeck, abSpec.frl_m - abSpec.approach_slab_thk_m], [-hWDeck, abSpec.frl_m - abSpec.approach_slab_thk_m]];
-        }, true);
-        addSolid(brkGeom, mats.subConc);
+        // Abutment Seismic Stoppers (Outer + Inner Arrestor Blocks with 15mm elastomer pad per SUB01!)
+        if (shp.abut_seismic_stoppers !== false) {
+          const stopH = Math.min(0.65, Math.max(0.42, (abSpec.z_soffit_m - zCapTop) + 0.16));
+          const uSt0 = Math.min(uFront + sgn * 0.12, uBack - sgn * (abSpec.dirt_wall_thk_m + 0.10));
+          const uSt1 = Math.max(uFront + sgn * 0.12, uBack - sgn * (abSpec.dirt_wall_thk_m + 0.10));
+          const uStopMid = 0.5 * (uSt0 + uSt1);
+          const uStopHalf = Math.min(0.32, Math.max(0.18, Math.abs(uSt1 - uSt0) * 0.42));
+          // Outer Transverse/Longitudinal Seismic Stoppers at both ends of cap
+          [-hVAb + 0.28, +hVAb - 0.28].forEach(vs => {
+            addChannelBox(xa, uStopMid - uStopHalf, uStopMid + uStopHalf, vs - 0.24, vs + 0.24, zCapTop, zCapTop + stopH, mats.subConc);
+            const vPad = vs > 0 ? (vs - 0.255) : (vs + 0.24);
+            addChannelBox(xa, uStopMid - uStopHalf * 0.85, uStopMid + uStopHalf * 0.85, vPad, vPad + 0.015, zCapTop + 0.05, zCapTop + stopH - 0.04, mats.neoprene);
+          });
+          // Inner Seismic Stopper Shear Key at center bay when >= 2 girders
+          if (yBrgs.length >= 2) {
+            const vCenterKey = 0.5 * (yBrgs[0] + yBrgs[yBrgs.length - 1]) * secSkew;
+            const tooCloseToGirder = yBrgs.some(yg => Math.abs(yg * secSkew - vCenterKey) < 0.72);
+            if (!tooCloseToGirder) {
+              addChannelBox(xa, uStopMid - uStopHalf * 0.85, uStopMid + uStopHalf * 0.85, vCenterKey - 0.26, vCenterKey + 0.26, zCapTop, zCapTop + stopH * 0.90, mats.subConc);
+            }
+          }
+        }
+
+        // Integral Dirt Wall + 300x300 45-deg Chamfered Approach-Slab Corbel Bracket
+        const uDwBack = uBack;
+        const uDwFront = uBack - sgn * abSpec.dirt_wall_thk_m;
+        const xDwBack = xa + sgn * abSpec.cap_back_proj_m * secSkew;
+        addChannelBox(xa, Math.min(uDwFront, uDwBack), Math.max(uDwFront, uDwBack), -hVAb, +hVAb, zCapTop, abSpec.frl_m - 0.02, mats.subConc);
+
+        if (shp.abut_approach_corbel !== false) {
+          const zApBot = abSpec.frl_m - abSpec.approach_slab_thk_m;
+          const uBrkOut = uDwBack + sgn * 0.32;
+          let brkRing = [
+            [uDwBack, zApBot - 0.62],
+            [uBrkOut, zApBot - 0.30],
+            [uBrkOut, zApBot],
+            [uDwBack, zApBot],
+          ];
+          let bArea = 0;
+          for (let k = 0; k < brkRing.length; k++) {
+            const [ua, za] = brkRing[k];
+            const [ub, zb] = brkRing[(k + 1) % brkRing.length];
+            bArea += ua * zb - ub * za;
+          }
+          if (bArea < 0) brkRing = brkRing.slice().reverse();
+          addChannelProfileAlongV(xa, -hWDeck * secSkew, +hWDeck * secSkew, brkRing, mats.subConc, state3d.bridgeGroup);
+        }
 
         if (abSpec.approach_slab_len_m > 0.5) {
           const xApEnd = xDwBack + sgn * abSpec.approach_slab_len_m;
           addSkewBox(Math.min(xDwBack, xApEnd), Math.max(xDwBack, xApEnd), -hWDeck, +hWDeck, abSpec.frl_m - abSpec.approach_slab_thk_m, abSpec.frl_m, mats.deckConc, true);
-          addSkewBox(Math.min(xDwBack, xApEnd), Math.max(xDwBack, xApEnd), -hWDeck, +hWDeck, abSpec.frl_m - abSpec.approach_slab_thk_m - 0.10, abSpec.frl_m - abSpec.approach_slab_thk_m, mats.pccMat, true);
+          addSkewBox(Math.min(xDwBack, xApEnd), Math.max(xDwBack, xApEnd), -hWDeck, +hWDeck, abSpec.frl_m - abSpec.approach_slab_thk_m - 0.15, abSpec.frl_m - abSpec.approach_slab_thk_m, mats.pccMat, true);
         }
 
         if (abSpec.abutment_type === "spill") {
-          const nSpCols = Math.max(2, Math.round((2 * hWAb * secSkew) / 3.4));
+          const nSpCols = Math.max(2, Math.round((2 * hVAb) / 3.4));
           for (let c = 0; c < nSpCols; c++) {
-            const yc = -hWAb + 0.9 + ((2 * hWAb - 1.8) * c) / Math.max(1, nSpCols - 1);
-            addChannelBox(xa, -abSpec.stem_thk_m / 2, +abSpec.stem_thk_m / 2, yc * secSkew - 0.42, yc * secSkew + 0.42, zFndTop, abSpec.z_cap_bot_m, mats.subConc);
+            const vc = -hVAb + 0.9 + ((2 * hVAb - 1.8) * c) / Math.max(1, nSpCols - 1);
+            addChannelBox(xa, -stemHalfU, +stemHalfU, vc - 0.42, vc + 0.42, zFndTop, zCapBot, mats.subConc);
           }
         } else {
-          addSkewBox(xa - stemHalfRoad, xa + stemHalfRoad, -hWAb, +hWAb, zFndTop, abSpec.z_cap_bot_m, mats.subConc, true);
+          addChannelBox(xa, -stemHalfU, +stemHalfU, -hVAb, +hVAb, zFndTop, zCapBot, mats.subConc);
           if (abSpec.abutment_type === "counterfort") {
-            const xHeel = xa + sgn * (abSpec.foundation.cap_w_long_m / 2 - 0.25) * secSkew;
-            const xCfPair = [xStemB, xHeel].sort((a, b) => a - b);
+            const uFndHeel = Number(abSpec.foundation.u_offset_m || 0) + sgn * (abSpec.foundation.cap_w_long_m / 2 - 0.25);
             const nCf = Math.max(3, Math.round(W / 2.8));
             for (let c = 0; c < nCf; c++) {
-              const yc = -hWDeck + 0.6 + ((W - 1.2) * c) / Math.max(1, nCf - 1);
-              if (Math.abs(xHeel - xStemB) > 0.35) {
-                const cfGeom = buildLoftedSolid(xCfPair, xCh => {
-                  const zTopCf = Math.abs(xCh - xStemB) < 1e-4 ? abSpec.z_cap_bot_m : (zFndTop + 0.35);
-                  return [[yc - 0.20, zFndTop], [yc + 0.20, zFndTop], [yc + 0.20, zTopCf], [yc - 0.20, zTopCf]];
-                }, true);
-                addSolid(cfGeom, mats.subConc);
+              const vc = -hVAb + 0.6 + ((2 * hVAb - 1.2) * c) / Math.max(1, nCf - 1);
+              if (Math.abs(uFndHeel - uStemB) > 0.35) {
+                let cfRing = [
+                  [uStemB, zFndTop], [uFndHeel, zFndTop],
+                  [uFndHeel, zFndTop + 0.35], [uStemB, zCapBot],
+                ];
+                let cA = 0;
+                for (let k = 0; k < cfRing.length; k++) {
+                  const [ua, za] = cfRing[k];
+                  const [ub, zb] = cfRing[(k + 1) % cfRing.length];
+                  cA += ua * zb - ub * za;
+                }
+                if (cA < 0) cfRing = cfRing.slice().reverse();
+                addChannelProfileAlongV(xa, vc - 0.20, vc + 0.20, cfRing, mats.subConc, state3d.bridgeGroup);
               }
             }
           }
         }
 
-        const xRwEnd = xDwBack + sgn * abSpec.return_wall_len_m;
-        const rwThk = abSpec.return_wall_thk_m;
-        [-1, +1].forEach(side => {
-          const yOut = side * hWDeck, yIn = side * (hWDeck - rwThk);
-          const zRwBotInner = Math.max(zFndTop, abSpec.gl_m - 1.1);
-          const zRwBotOuter = Math.max(zRwBotInner, abSpec.gl_m - 0.7);
-          const xRwStart = abSpec.abutment_type === "spill" ? xDwBack : xStemB;
-          const xRwPair = [xRwStart, xRwEnd].sort((a, b) => a - b);
-          const rwGeom = buildLoftedSolid(xRwPair, xCh => {
-            const zB = Math.abs(xCh - xRwStart) < 1e-4 ? zRwBotInner : zRwBotOuter;
-            return [[Math.min(yIn, yOut), zB], [Math.max(yIn, yOut), zB], [Math.max(yIn, yOut), abSpec.frl_m + cbH * 0.85], [Math.min(yIn, yOut), abSpec.frl_m + cbH * 0.85]];
-          }, true);
-          addSolid(rwGeom, mats.subConc);
-        });
+        // Abutment Wing Walls & Return Walls (Parallel Return / Splayed 30° / Splayed 45° / Straight 90° / None)
+        const wwType = shp.wing_wall_type || "return_parallel";
+        const rwBotStyle = shp.return_wall_bottom || "sloped";
+        const rwTapered = shp.return_wall_section !== "uniform";
+        const rwThkTop = abSpec.return_wall_thk_m;
+        const rwThkBot = rwTapered ? Math.max(rwThkTop + 0.25, 0.72) : rwThkTop;
+        const uRwStart = abSpec.abutment_type === "spill" ? uDwBack : uStemB;
+        const uRwEnd = uDwBack + sgn * abSpec.return_wall_len_m;
+        const zRwTop = abSpec.frl_m + cbH * 0.90;
+        const zRwBaseFull = Math.max(zFndTop, abSpec.gl_m - 0.85);
+        const rwLenEff = Math.abs(uRwEnd - uRwStart);
 
-        buildFoundation3D(xa, abSpec.foundation, abSpec.name);
+        if (wwType === "splayed_30" || wwType === "splayed_45" || wwType === "straight_90") {
+          const angRad = (wwType === "splayed_30" ? 30 : wwType === "splayed_45" ? 45 : 90) * PI / 180;
+          const wLen = Math.max(3.6, Math.min(8.5, rwLenEff * 1.15));
+          const zTipTop = Math.max(zRwBaseFull + 1.1, Math.min(zRwTop - 0.8, zRwTop - wLen / 1.85));
+          [-1, +1].forEach(side => {
+            const vRoot = side * hWDeck * secSkew;
+            const du = sgn * Math.cos(angRad);
+            const dv = side * Math.sin(angRad);
+            // Unit inward normal (toward embankment fill)
+            const nu = sgn * Math.sin(angRad);
+            const nv = -side * Math.cos(angRad);
+            const uTip = uRwStart + du * wLen;
+            const vTip = vRoot + dv * wLen;
+            const zBot0 = zRwBaseFull;
+            const zBot1 = rwBotStyle === "full_depth" ? zRwBaseFull : Math.min(zTipTop - 0.95, zRwBaseFull + 0.45);
+            // 8-vertex watertight sloped-top flared wing wall + base strip footing
+            const pts8 = [
+              mapChannelPt(xa, uRwStart, vRoot, zBot0),
+              mapChannelPt(xa, uTip, vTip, zBot1),
+              mapChannelPt(xa, uTip + nu * rwThkBot, vTip + nv * rwThkBot, zBot1),
+              mapChannelPt(xa, uRwStart + nu * rwThkBot, vRoot + nv * rwThkBot, zBot0),
+              mapChannelPt(xa, uRwStart, vRoot, zRwTop),
+              mapChannelPt(xa, uTip, vTip, zTipTop),
+              mapChannelPt(xa, uTip + nu * rwThkTop, vTip + nv * rwThkTop, zTipTop),
+              mapChannelPt(xa, uRwStart + nu * rwThkTop, vRoot + nv * rwThkTop, zRwTop),
+            ];
+            const posW = [];
+            pts8.forEach(p => posW.push(p.x, p.y, p.z));
+            const idxW = [
+              0, 3, 2, 0, 2, 1,
+              4, 5, 6, 4, 6, 7,
+              0, 1, 5, 0, 5, 4,
+              1, 2, 6, 1, 6, 5,
+              2, 3, 7, 2, 7, 6,
+              3, 0, 4, 3, 4, 7,
+            ];
+            const gW = new THREE.BufferGeometry();
+            gW.setAttribute("position", new THREE.Float32BufferAttribute(posW, 3));
+            gW.setIndex(idxW);
+            gW.computeVertexNormals();
+            addSolid(gW, mats.subConc);
+          });
+        } else if (wwType !== "none") {
+          [-1, +1].forEach(side => {
+            const vOut = side * hWDeck * secSkew;
+            const vInTop = side * (hWDeck - rwThkTop) * secSkew;
+            const vInBot = side * (hWDeck - rwThkBot) * secSkew;
+
+            if (rwBotStyle === "stepped") {
+              // Crisp 2-Tier Stepped Cantilever Return Wall matching embankment slope
+              const uMid = uRwStart + sgn * (rwLenEff * 0.52);
+              const zTier1 = zRwBaseFull;
+              const zTier2 = Math.min(zRwTop - 1.35, Math.max(zTier1 + 0.8, abSpec.frl_m - 2.10));
+              const uTierEnd = uRwEnd;
+              [
+                [uRwStart, uMid, zTier1],
+                [uMid, uTierEnd, zTier2],
+              ].forEach(([ua, ub, zB]) => {
+                const uPair = [ua, ub].sort((a, b) => a - b);
+                const gRw = buildChannelLoftedSolid(xa, uPair, () => [
+                  [Math.min(vInBot, vOut), zB], [Math.max(vInBot, vOut), zB],
+                  [Math.max(vInTop, vOut), zRwTop], [Math.min(vInTop, vOut), zRwTop],
+                ]);
+                addSolid(gRw, mats.subConc);
+              });
+            } else {
+              // Sloped 1:1.5 Cantilever OR Full-Depth Gravity Return Wall
+              const zBotInner = zRwBaseFull;
+              const zBotOuter = rwBotStyle === "full_depth"
+                ? zRwBaseFull
+                : Math.min(zRwTop - 1.25, Math.max(zBotInner + 0.5, zBotInner + rwLenEff / 1.85));
+              const uPair = [uRwStart, uRwEnd].sort((a, b) => a - b);
+              const gRw = buildChannelLoftedSolid(xa, uPair, uVal => {
+                const isStart = Math.abs(uVal - uRwStart) < 1e-4;
+                const zB = isStart ? zBotInner : zBotOuter;
+                return [
+                  [Math.min(vInBot, vOut), zB], [Math.max(vInBot, vOut), zB],
+                  [Math.max(vInTop, vOut), zRwTop], [Math.min(vInTop, vOut), zRwTop],
+                ];
+              });
+              addSolid(gRw, mats.subConc);
+            }
+          });
+        }
+
+        buildFoundation3D(xa, abSpec.foundation, abSpec.name, {
+          isAbut: true,
+          stemHalfU: stemHalfU,
+          stemHalfV: hVAb,
+        });
         state3d.labelsData.push({
           pt: mapPt(xa, 0, abSpec.frl_m + Math.max(1.55, geo.total_length_m * 0.01), false),
           text: `${abSpec.name} (${abSpec.abutment_type.toUpperCase()})`,
@@ -5689,6 +6303,9 @@
     });
 
     window.addEventListener("dl:context-changed", () => {
+      if (state3d.mode === "3d") refreshFromLiveStage1(false);
+    });
+    window.addEventListener("dl-component-shapes-changed", () => {
       if (state3d.mode === "3d") refreshFromLiveStage1(false);
     });
   }

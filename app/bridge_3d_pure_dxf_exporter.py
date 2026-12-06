@@ -237,6 +237,178 @@ class _SceneCollector:
                 kn = (k + step) % segs
                 self.preview_quads.append((layer, [verts[k], verts[kn], verts[segs + kn], verts[segs + k]]))
 
+    def add_frustum_z(
+        self,
+        x0: float,
+        x1: float,
+        y0: float,
+        y1: float,
+        tx0: float,
+        tx1: float,
+        ty0: float,
+        ty1: float,
+        z0: float,
+        z_sh: float,
+        z1: float,
+        layer: str,
+        skew_tan: float = 0.0,
+        record_preview: bool = True,
+    ) -> None:
+        """Watertight 3D sloped-top frustum MESH (skirt [z0..z_sh] + sloped upper frustum [z_sh..z1])."""
+        if x1 <= x0 + 1e-3 or y1 <= y0 + 1e-3 or z1 <= z0 + 1e-3:
+            return
+
+        def _ring(ax0: float, ax1: float, ay0: float, ay1: float, zv: float) -> list[tuple[float, float, float]]:
+            return [
+                (ax0 + ay0 * skew_tan, ay0, zv),
+                (ax1 + ay0 * skew_tan, ay0, zv),
+                (ax1 + ay1 * skew_tan, ay1, zv),
+                (ax0 + ay1 * skew_tan, ay1, zv),
+            ]
+
+        rings: list[list[tuple[float, float, float]]] = [_ring(x0, x1, y0, y1, z0)]
+        if z_sh > z0 + 1.0:
+            rings.append(_ring(x0, x1, y0, y1, z_sh))
+        if z1 > z_sh + 1.0:
+            rings.append(_ring(tx0, tx1, ty0, ty1, z1))
+        elif len(rings) == 1:
+            rings.append(_ring(x0, x1, y0, y1, z1))
+
+        verts = [p for r in rings for p in r]
+        faces: list[tuple[int, ...]] = [(0, 3, 2, 1)]
+        for ri in range(len(rings) - 1):
+            a0, b0 = ri * 4, (ri + 1) * 4
+            for k in range(4):
+                kn = (k + 1) % 4
+                faces.append((a0 + k, a0 + kn, b0 + kn, b0 + k))
+        t0 = (len(rings) - 1) * 4
+        faces.append((t0, t0 + 1, t0 + 2, t0 + 3))
+
+        mesh = self.msp.add_mesh(dxfattribs={"layer": layer})
+        with mesh.edit_data() as md:
+            md.vertices = verts
+            md.faces = faces
+        self.concrete_meshes += 1
+        self._bump(layer)
+        if record_preview:
+            for f in faces:
+                self.preview_quads.append((layer, [verts[idx] for idx in f]))
+
+    def add_extruded_xz_along_y(
+        self,
+        y0: float,
+        y1: float,
+        xz_profile: list[tuple[float, float]],
+        layer: str,
+        skew_tan: float = 0.0,
+        record_preview: bool = True,
+    ) -> None:
+        """Extrude a closed 2D `(x, z)` longitudinal polygon across transverse `[y0..y1]` as a watertight 3D MESH."""
+        n = len(xz_profile)
+        if n < 3 or y1 <= y0 + 1e-3:
+            return
+        # Ensure consistent CCW orientation in (x, z)
+        area2 = sum(
+            xz_profile[i][0] * xz_profile[(i + 1) % n][1] - xz_profile[(i + 1) % n][0] * xz_profile[i][1]
+            for i in range(n)
+        )
+        prof = list(xz_profile) if area2 >= 0 else list(reversed(xz_profile))
+        verts: list[tuple[float, float, float]] = []
+        for x, z in prof:
+            verts.append((x + y0 * skew_tan, y0, z))
+        for x, z in prof:
+            verts.append((x + y1 * skew_tan, y1, z))
+
+        faces: list[tuple[int, ...]] = []
+        for i in range(n):
+            j = (i + 1) % n
+            faces.append((i, j, n + j, n + i))
+        faces.append(tuple(range(n - 1, -1, -1)))
+        faces.append(tuple(range(n, 2 * n)))
+
+        mesh = self.msp.add_mesh(dxfattribs={"layer": layer})
+        with mesh.edit_data() as md:
+            md.vertices = verts
+            md.faces = faces
+        self.concrete_meshes += 1
+        self._bump(layer)
+        if record_preview:
+            for i in range(n):
+                j = (i + 1) % n
+                self.preview_quads.append((layer, [verts[i], verts[j], verts[n + j], verts[n + i]]))
+
+    def add_lofted_yz_along_x(
+        self,
+        x_stations: list[float],
+        rings_yz: list[list[tuple[float, float]]],
+        layer: str,
+        skew_tan: float = 0.0,
+        record_preview: bool = True,
+    ) -> None:
+        """Loft multiple equal-length `(y, z)` profiles along X stations (used for 3-zone PSC I-Girders)."""
+        ns = len(x_stations)
+        if ns < 2 or len(rings_yz) != ns:
+            return
+        n = len(rings_yz[0])
+        if n < 3:
+            return
+        verts: list[tuple[float, float, float]] = []
+        for xs, ring in zip(x_stations, rings_yz):
+            for y, z in ring:
+                verts.append((xs + y * skew_tan, y, z))
+        faces: list[tuple[int, ...]] = []
+        for si in range(ns - 1):
+            a0, b0 = si * n, (si + 1) * n
+            for i in range(n):
+                j = (i + 1) % n
+                faces.append((a0 + i, b0 + i, b0 + j, a0 + j))
+        faces.append(tuple(range(n - 1, -1, -1)))
+        last0 = (ns - 1) * n
+        faces.append(tuple(range(last0, last0 + n)))
+
+        mesh = self.msp.add_mesh(dxfattribs={"layer": layer})
+        with mesh.edit_data() as md:
+            md.vertices = verts
+            md.faces = faces
+        self.concrete_meshes += 1
+        self._bump(layer)
+        if record_preview:
+            for si in range(ns - 1):
+                a0, b0 = si * n, (si + 1) * n
+                for i in range(n):
+                    j = (i + 1) % n
+                    self.preview_quads.append((layer, [verts[a0 + i], verts[b0 + i], verts[b0 + j], verts[a0 + j]]))
+
+    def add_plan_prism_z(
+        self,
+        xy_profile: list[tuple[float, float]],
+        z0: float,
+        z1: float,
+        layer: str,
+        record_preview: bool = True,
+    ) -> None:
+        """Extrude a closed 2D `(x, y)` horizontal polygon vertically from `z0` to `z1` (pointed cutwaters)."""
+        n = len(xy_profile)
+        if n < 3 or z1 <= z0 + 1e-3:
+            return
+        verts = [(x, y, z0) for x, y in xy_profile] + [(x, y, z1) for x, y in xy_profile]
+        faces: list[tuple[int, ...]] = []
+        for i in range(n):
+            j = (i + 1) % n
+            faces.append((i, j, n + j, n + i))
+        faces.append(tuple(range(n - 1, -1, -1)))
+        faces.append(tuple(range(n, 2 * n)))
+        mesh = self.msp.add_mesh(dxfattribs={"layer": layer})
+        with mesh.edit_data() as md:
+            md.vertices = verts
+            md.faces = faces
+        self.concrete_meshes += 1
+        self._bump(layer)
+        if record_preview:
+            for i in range(n):
+                j = (i + 1) % n
+                self.preview_quads.append((layer, [verts[i], verts[j], verts[n + j], verts[n + i]]))
+
     def add_rebar_polyline3d(
         self,
         pts_xyz: list[tuple[float, float, float]],
@@ -257,8 +429,17 @@ class _SceneCollector:
 # =============================================================================
 # 3. 3D CONCRETE BRIDGE BUILDER (ALL 12 BRIDGE TYPES — 1:1 MM)
 # =============================================================================
-def _build_3d_concrete_bridge(sc: _SceneCollector, ctx: UnifiedBridgeGFCContext, z_ref_m: float) -> dict[str, Any]:
+def _build_3d_concrete_bridge(
+    sc: _SceneCollector,
+    ctx: UnifiedBridgeGFCContext,
+    z_ref_m: float,
+    component_shapes: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Build watertight 3D concrete prisms/meshes in 1:1 mm for the complete bridge."""
+    from app.component_shape_settings import normalize_component_shape_settings
+
+    shp = normalize_component_shape_settings(component_shapes)
+    max_span_m = max([s / 1000.0 for s in (ctx.spans_mm or [15000.0])])
 
     def z_mm(rl_m: float) -> float:
         return round((float(rl_m) - float(z_ref_m)) * 1000.0, 2)
@@ -408,47 +589,107 @@ def _build_3d_concrete_bridge(sc: _SceneCollector, ctx: UnifiedBridgeGFCContext,
                     prof_w = list(reversed(prof_w))
                 sc.add_extruded_yz_along_x(xs0, xs1, prof_w, "CONC_GIRDER", skew_tan)
         elif btype == "psci":
-            # PSC I-Girder with authentic bottom bulb + top flange + cast-in-situ deck slab
-            sc.add_box(xs0, xs1, -hW, hW, z_deck_top - ds, z_deck_top, "CONC_DECK", skew_tan)
-            bw = max(240.0, float(ctx.web_thk_mm or 280.0))
-            bulb_w = max(bw + 200.0, float(ctx.bulb_w_mm or 650.0))
-            bulb_h = max(200.0, float(ctx.bulb_h_mm or 260.0))
-            splay_h = min(180.0, max(100.0, 0.45 * (bulb_w - bw)))
-            top_fw = max(bw + 240.0, min(950.0, bulb_w + 120.0))
-            top_fh = 150.0
-            z_gtop = z_deck_top - ds
-            for yg in (ctx.girder_y_mm or [-2400.0, 0.0, 2400.0]):
-                prof_i = [
-                    (yg - 0.5 * bulb_w, z_soffit),
-                    (yg + 0.5 * bulb_w, z_soffit),
-                    (yg + 0.5 * bulb_w, z_soffit + bulb_h),
-                    (yg + 0.5 * bw, z_soffit + bulb_h + splay_h),
-                    (yg + 0.5 * bw, z_gtop - top_fh - 90.0),
-                    (yg + 0.5 * top_fw, z_gtop - top_fh),
-                    (yg + 0.5 * top_fw, z_gtop),
-                    (yg - 0.5 * top_fw, z_gtop),
-                    (yg - 0.5 * top_fw, z_gtop - top_fh),
-                    (yg - 0.5 * bw, z_gtop - top_fh - 90.0),
-                    (yg - 0.5 * bw, z_soffit + bulb_h + splay_h),
-                    (yg - 0.5 * bulb_w, z_soffit + bulb_h),
-                ]
-                sc.add_extruded_yz_along_x(xs0, xs1, prof_i, "CONC_GIRDER", skew_tan)
-            # End + Intermediate Cross Diaphragms
+            # Crowned 2.5% Cambered & Tapered Cantilever Deck Slab (or flat uniform)
             g_ys = ctx.girder_y_mm or [-2400.0, 0.0, 2400.0]
+            outer_gy = max(abs(float(y)) for y in g_ys) if len(g_ys) > 1 else hW * 0.58
+            use_camber_dk = shp["deck_overhang_profile"] != "flat_uniform"
+            if use_camber_dk:
+                wc_w = float(getattr(ctx, "carriageway_mm", getattr(ctx, "cw_w_mm", 0.0)) or max(4250.0, W - 900.0))
+                z_edge_top = z_deck_top - 0.025 * (0.5 * wc_w)
+                edge_thk = max(180.0, ds * 0.78)
+                z_bot_in = z_deck_top - ds
+                z_bot_edge = z_edge_top - edge_thk
+                dk_prof = [
+                    (-hW, z_bot_edge), (-outer_gy, z_bot_in), (0.0, z_bot_in), (+outer_gy, z_bot_in),
+                    (+hW, z_bot_edge), (+hW, z_edge_top), (0.0, z_deck_top), (-hW, z_edge_top),
+                ]
+                sc.add_extruded_yz_along_x(xs0, xs1, dk_prof, "CONC_DECK", skew_tan)
+            else:
+                sc.add_box(xs0, xs1, -hW, hW, z_deck_top - ds, z_deck_top, "CONC_DECK", skew_tan)
+
+            bw = max(240.0, float(ctx.web_thk_mm or 300.0))
+            bulb_w = max(bw + 240.0, float(ctx.bulb_w_mm or 850.0))
+            bulb_h = max(220.0, float(ctx.bulb_h_mm or 250.0))
+            splay_h = min(240.0, max(120.0, 0.42 * (bulb_w - bw)))
+            top_fw = max(bw + 300.0, min(1100.0, bulb_w + 100.0))
+            top_fh = 160.0
+            z_gtop = z_deck_top - ds
+            use_3zone = shp["psc_girder_profile"] != "uniform"
+            L_sp = xs1 - xs0
+            leb = min(2300.0, max(1200.0, L_sp * 0.055))
+            ltap = min(2000.0, max(1000.0, L_sp * 0.048))
+
+            def _psc_ring(yg_v: float, is_eb: bool) -> list[tuple[float, float]]:
+                tw = bulb_w if is_eb else bw
+                bs = 0.0 if is_eb else splay_h
+                ts_v = 0.0 if is_eb else min(160.0, 0.28 * (top_fw - bw))
+                return [
+                    (yg_v - 0.5 * bulb_w, z_soffit),
+                    (yg_v + 0.5 * bulb_w, z_soffit),
+                    (yg_v + 0.5 * bulb_w, z_soffit + bulb_h),
+                    (yg_v + 0.5 * tw, z_soffit + bulb_h + bs),
+                    (yg_v + 0.5 * tw, z_gtop - top_fh - ts_v),
+                    (yg_v + 0.5 * top_fw, z_gtop - top_fh),
+                    (yg_v + 0.5 * top_fw, z_gtop),
+                    (yg_v - 0.5 * top_fw, z_gtop),
+                    (yg_v - 0.5 * top_fw, z_gtop - top_fh),
+                    (yg_v - 0.5 * tw, z_gtop - top_fh - ts_v),
+                    (yg_v - 0.5 * tw, z_soffit + bulb_h + bs),
+                    (yg_v - 0.5 * bulb_w, z_soffit + bulb_h),
+                ]
+
+            for yg in g_ys:
+                if use_3zone and L_sp > 2.0 * (leb + ltap) + 1000.0:
+                    x_sts = [xs0, xs0 + leb, xs0 + leb + ltap, xs1 - leb - ltap, xs1 - leb, xs1]
+                    rings = [
+                        _psc_ring(yg, True), _psc_ring(yg, True), _psc_ring(yg, False),
+                        _psc_ring(yg, False), _psc_ring(yg, True), _psc_ring(yg, True),
+                    ]
+                    sc.add_lofted_yz_along_x(x_sts, rings, "CONC_GIRDER", skew_tan)
+                else:
+                    sc.add_extruded_yz_along_x(xs0, xs1, _psc_ring(yg, False), "CONC_GIRDER", skew_tan)
+            # End + Intermediate Cross Diaphragms (+ Integral End Jacking Pedestals)
             if len(g_ys) >= 2:
                 y_d0, y_d1 = min(g_ys), max(g_ys)
-                L_sp = xs1 - xs0
                 n_int = 3 if L_sp >= 24000.0 else (2 if L_sp >= 15000.0 else 1)
-                d_xs = [xs0 + 450.0, xs1 - 450.0] + [xs0 + L_sp * (k / (n_int + 1)) for k in range(1, n_int + 1)]
-                for dx in d_xs:
-                    sc.add_box(dx - 150.0, dx + 150.0, y_d0, y_d1, z_soffit + 200.0, z_deck_top - ds, "CONC_DIAPHRAGM", skew_tan, record_preview=False)
+                d_xs = [(xs0 + 450.0, True), (xs1 - 450.0, True)] + [
+                    (xs0 + L_sp * (k / (n_int + 1)), False) for k in range(1, n_int + 1)
+                ]
+                for dx, is_end in d_xs:
+                    h_half = 175.0 if is_end else 125.0
+                    z_db = z_soffit + (200.0 if is_end else 320.0)
+                    sc.add_box(dx - h_half, dx + h_half, y_d0, y_d1, z_db, z_deck_top - ds, "CONC_DIAPHRAGM", skew_tan, record_preview=False)
+                    if is_end and shp["end_diaph_jack_pads"]:
+                        for gi in range(len(g_ys) - 1):
+                            ya, yb = g_ys[gi] + 0.5 * bw, g_ys[gi + 1] - 0.5 * bw
+                            if yb - ya > 1100.0:
+                                for yj in (ya + 360.0, yb - 360.0):
+                                    sc.add_box(dx - h_half, dx + h_half, yj - 200.0, yj + 200.0, z_db - 120.0, z_db, "CONC_DIAPHRAGM", skew_tan, record_preview=False)
         else:
-            # RCC T-Beam (and Steel Plate / Box / Truss / Arch / Cable-Stayed deck+girders)
-            sc.add_box(xs0, xs1, -hW, hW, z_deck_top - ds, z_deck_top, "CONC_DECK", skew_tan)
-            bw = max(280.0, float(ctx.web_thk_mm or 400.0))
+            # RCC T-Beam (with cambered deck + 45 deg top fillet haunches + bottom bulb)
             g_ys = ctx.girder_y_mm or [-2500.0, 0.0, 2500.0]
+            outer_gy = max(abs(float(y)) for y in g_ys) if len(g_ys) > 1 else hW * 0.58
+            if shp["deck_overhang_profile"] != "flat_uniform":
+                wc_w = float(getattr(ctx, "carriageway_mm", getattr(ctx, "cw_w_mm", 0.0)) or max(4250.0, W - 900.0))
+                z_edge_top = z_deck_top - 0.025 * (0.5 * wc_w)
+                edge_thk = max(180.0, ds * 0.80)
+                dk_prof = [
+                    (-hW, z_edge_top - edge_thk), (-outer_gy, z_deck_top - ds), (0.0, z_deck_top - ds),
+                    (+outer_gy, z_deck_top - ds), (+hW, z_edge_top - edge_thk), (+hW, z_edge_top),
+                    (0.0, z_deck_top), (-hW, z_edge_top),
+                ]
+                sc.add_extruded_yz_along_x(xs0, xs1, dk_prof, "CONC_DECK", skew_tan)
+            else:
+                sc.add_box(xs0, xs1, -hW, hW, z_deck_top - ds, z_deck_top, "CONC_DECK", skew_tan)
+            bw = max(280.0, float(ctx.web_thk_mm or 400.0))
+            hn = 160.0
             for yg in g_ys:
-                sc.add_box(xs0, xs1, yg - 0.5 * bw, yg + 0.5 * bw, z_soffit, z_deck_top - ds, "CONC_GIRDER", skew_tan)
+                t_prof = [
+                    (yg - 0.5 * bw, z_soffit), (yg + 0.5 * bw, z_soffit),
+                    (yg + 0.5 * bw, z_deck_top - ds - hn), (yg + 0.5 * bw + hn, z_deck_top - ds),
+                    (yg - 0.5 * bw - hn, z_deck_top - ds), (yg - 0.5 * bw, z_deck_top - ds - hn),
+                ]
+                sc.add_extruded_yz_along_x(xs0, xs1, t_prof, "CONC_GIRDER", skew_tan)
             if len(g_ys) >= 2:
                 y_d0, y_d1 = min(g_ys), max(g_ys)
                 L_sp = xs1 - xs0
@@ -464,26 +705,91 @@ def _build_3d_concrete_bridge(sc: _SceneCollector, ctx: UnifiedBridgeGFCContext,
     brg_w = float(ctx.brg_size_mm or 450.0)
     ped_w = float(ctx.ped_size_mm or 680.0)
     twin_off = 0.0 if ctx.is_continuous else float(ctx.pier_twin_offset_mm or 450.0)
+    b_style = shp["bearing_style"]
+    use_pot_brg = b_style == "pot_ptfe" or (
+        b_style == "auto" and (max_span_m >= 22.0 or btype in ("psci", "box", "splate", "sbox", "truss", "arch", "cs", "extra", "susp"))
+    )
 
     def _add_bearing_row(cx_sup: float, x_offsets: list[float]) -> None:
+        sole_t = min(32.0, brg_h * 0.22)
         for dx_o in x_offsets:
             bx = cx_sup + dx_o
             for by in brg_ys:
-                # Pedestal
-                sc.add_box(bx - 0.5 * ped_w, bx + 0.5 * ped_w, by - 0.5 * ped_w, by + 0.5 * ped_w, z_cap_top, z_cap_top + ped_h, "BEARINGS", skew_tan, record_preview=False)
-                # Elastomeric / POT-PTFE bearing
-                sc.add_box(bx - 0.5 * brg_w, bx + 0.5 * brg_w, by - 0.5 * brg_w, by + 0.5 * brg_w, z_cap_top + ped_h, z_soffit, "BEARINGS", skew_tan, record_preview=False)
+                # Chamfered or flat bearing pedestal
+                if shp["pedestal_chamfer"] and ped_h > 80.0:
+                    ch = min(45.0, ped_h * 0.25)
+                    sc.add_frustum_z(
+                        bx - 0.5 * ped_w, bx + 0.5 * ped_w, by - 0.5 * ped_w, by + 0.5 * ped_w,
+                        bx - 0.5 * ped_w + ch, bx + 0.5 * ped_w - ch, by - 0.5 * ped_w + ch, by + 0.5 * ped_w - ch,
+                        z_cap_top, z_cap_top + ped_h - ch, z_cap_top + ped_h, "BEARINGS", skew_tan, record_preview=False,
+                    )
+                else:
+                    sc.add_box(bx - 0.5 * ped_w, bx + 0.5 * ped_w, by - 0.5 * ped_w, by + 0.5 * ped_w, z_cap_top, z_cap_top + ped_h, "BEARINGS", skew_tan, record_preview=False)
+                # POT-PTFE cylindrical steel drum OR rectangular elastomeric bearing
+                if use_pot_brg:
+                    sc.add_box(bx - 0.56 * brg_w, bx + 0.56 * brg_w, by - 0.56 * brg_w, by + 0.56 * brg_w, z_cap_top + ped_h, z_cap_top + ped_h + sole_t, "BEARINGS", skew_tan, record_preview=False)
+                    sc.add_cylinder_z(bx + by * skew_tan, by, z_cap_top + ped_h + sole_t, z_soffit - sole_t, 0.45 * brg_w, "BEARINGS", segs=16, record_preview=False)
+                    sc.add_box(bx - 0.56 * brg_w, bx + 0.56 * brg_w, by - 0.56 * brg_w, by + 0.56 * brg_w, z_soffit - sole_t, z_soffit, "BEARINGS", skew_tan, record_preview=False)
+                else:
+                    sc.add_box(bx - 0.5 * brg_w, bx + 0.5 * brg_w, by - 0.5 * brg_w, by + 0.5 * brg_w, z_cap_top + ped_h, z_soffit, "BEARINGS", skew_tan, record_preview=False)
 
-    def _add_foundation(cx: float, fnd_kind: str, cap_w: float, cap_l: float, cap_h: float, z_ftop: float, p_dia: float, p_nx: int, p_ny: int, p_len: float) -> None:
+    def _add_foundation(
+        cx: float,
+        fnd_kind: str,
+        cap_w: float,
+        cap_l: float,
+        cap_h: float,
+        z_ftop: float,
+        p_dia: float,
+        p_nx: int,
+        p_ny: int,
+        p_len: float,
+        is_abut: bool = False,
+        stem_cx: float | None = None,
+        stem_half_x: float = 500.0,
+        stem_half_y: float = 3500.0,
+    ) -> None:
         z_fbot = z_ftop - cap_h
         if "well" in fnd_kind:
             wd = max(3500.0, float(ctx.well_outer_d_mm or 6000.0))
             sc.add_cylinder_z(cx, 0.0, z_fbot, z_ftop, 0.5 * wd, "CONC_FOUNDATION", segs=18)
             sc.add_cylinder_z(cx, 0.0, z_fbot - p_len, z_fbot, 0.5 * wd, "CONC_PILES", segs=18)
             return
-        # Pile Cap / Open Footing
-        sc.add_box(cx - 0.5 * cap_w, cx + 0.5 * cap_w, -0.5 * cap_l, 0.5 * cap_l, z_fbot, z_ftop, "CONC_FOUNDATION", skew_tan)
-        sc.add_box(cx - 0.5 * cap_w - 150.0, cx + 0.5 * cap_w + 150.0, -0.5 * cap_l - 150.0, 0.5 * cap_l + 150.0, z_fbot - 150.0, z_fbot, "CONC_PCC", skew_tan, record_preview=False)
+
+        x0_f, x1_f = cx - 0.5 * cap_w, cx + 0.5 * cap_w
+        y0_f, y1_f = -0.5 * cap_l, +0.5 * cap_l
+        sc.add_box(x0_f - 150.0, x1_f + 150.0, y0_f - 150.0, y1_f + 150.0, z_fbot - 150.0, z_fbot, "CONC_PCC", skew_tan, record_preview=False)
+
+        is_open = "pile" not in fnd_kind and "well" not in fnd_kind
+        f_prof = shp["footing_profile"]
+        edge_ratio = float(shp["footing_edge_ratio"])
+        sx_c = cx if stem_cx is None else stem_cx
+
+        if is_open and f_prof == "sloped":
+            z_sh = z_fbot + max(350.0, cap_h * edge_ratio)
+            collar = 220.0
+            tx0 = max(x0_f + 120.0, min(x1_f - 240.0, sx_c - stem_half_x - collar))
+            tx1 = min(x1_f - 120.0, max(tx0 + 240.0, sx_c + stem_half_x + collar))
+            if is_abut:
+                end_in = min(350.0, max(0.0, (0.5 * cap_l - stem_half_y) * 0.85))
+                ty0, ty1 = y0_f + end_in, y1_f - end_in
+            else:
+                py_h = min(0.5 * cap_l - 150.0, max(550.0, stem_half_y + collar))
+                ty0, ty1 = -py_h, +py_h
+            sc.add_frustum_z(x0_f, x1_f, y0_f, y1_f, tx0, tx1, ty0, ty1, z_fbot, z_sh, z_ftop, "CONC_FOUNDATION", skew_tan)
+        elif is_open and f_prof == "stepped":
+            z_step = z_fbot + max(350.0, cap_h * edge_ratio)
+            sc.add_box(x0_f, x1_f, y0_f, y1_f, z_fbot, z_step, "CONC_FOUNDATION", skew_tan)
+            tx0 = max(x0_f + 150.0, min(x1_f - 300.0, sx_c - stem_half_x - 550.0))
+            tx1 = min(x1_f - 150.0, max(tx0 + 300.0, sx_c + stem_half_x + 550.0))
+            py_h = (0.5 * cap_l - 200.0) if is_abut else min(0.5 * cap_l - 200.0, max(700.0, stem_half_y + 450.0))
+            sc.add_box(tx0, tx1, -py_h, +py_h, z_step, z_ftop, "CONC_FOUNDATION", skew_tan)
+        elif "pile" in fnd_kind and f_prof != "flat":
+            ch = 75.0
+            sc.add_frustum_z(x0_f, x1_f, y0_f, y1_f, x0_f + ch, x1_f - ch, y0_f + ch, y1_f - ch, z_fbot, z_ftop - ch, z_ftop, "CONC_FOUNDATION", skew_tan)
+        else:
+            sc.add_box(x0_f, x1_f, y0_f, y1_f, z_fbot, z_ftop, "CONC_FOUNDATION", skew_tan)
+
         if "pile" in fnd_kind:
             nx = max(1, int(p_nx))
             ny = max(1, int(p_ny))
@@ -508,28 +814,68 @@ def _build_3d_concrete_bridge(sc: _SceneCollector, ctx: UnifiedBridgeGFCContext,
     for pi in range(1, ctx.n_spans):
         xp = ctx.support_x_mm[pi]
         _add_bearing_row(xp, [0.0] if ctx.is_continuous else [-twin_off, +twin_off])
-        # Pier Cap (tapered outer cantilevers for authentic highway pier look)
-        z_cant_bot = z_cap_bot_p + 0.35 * cap_h_p
+        # Pier Cap (Curved OT Arch / Linear Taper / Flat)
+        pc_prof_style = shp["pier_cap_profile"]
+        z_cant_bot = z_cap_top - 0.45 * cap_h_p
         y_col_span = max(2400.0, min(cap_l_p * 0.58, (max(ctx.pier_col_y_mm) - min(ctx.pier_col_y_mm) + ctx.pier_col_dia_mm) if ctx.pier_col_y_mm else cap_l_p * 0.55))
-        cap_prof_yz = [
-            (-0.5 * cap_l_p, z_cap_top),
-            (+0.5 * cap_l_p, z_cap_top),
-            (+0.5 * cap_l_p, z_cant_bot),
-            (+0.5 * y_col_span, z_cap_bot_p),
-            (-0.5 * y_col_span, z_cap_bot_p),
-            (-0.5 * cap_l_p, z_cant_bot),
-        ]
+        if pc_prof_style == "flat":
+            cap_prof_yz = [
+                (-0.5 * cap_l_p, z_cap_top), (+0.5 * cap_l_p, z_cap_top),
+                (+0.5 * cap_l_p, z_cap_bot_p), (-0.5 * cap_l_p, z_cap_bot_p),
+            ]
+        elif pc_prof_style == "curved" and 0.5 * cap_l_p > 0.5 * y_col_span + 150.0:
+            n_arc = 6
+            pts_pc: list[tuple[float, float]] = [(-0.5 * cap_l_p, z_cap_top), (+0.5 * cap_l_p, z_cap_top)]
+            for k in range(n_arc + 1):
+                t = k / float(n_arc)
+                yv = 0.5 * cap_l_p - t * (0.5 * cap_l_p - 0.5 * y_col_span)
+                zv = z_cant_bot - (z_cant_bot - z_cap_bot_p) * (1.0 - math.sqrt(max(0.0, 1.0 - t * t)))
+                pts_pc.append((yv, zv))
+            for k in range(n_arc + 1):
+                t = 1.0 - k / float(n_arc)
+                yv = -0.5 * cap_l_p + t * (0.5 * cap_l_p - 0.5 * y_col_span)
+                zv = z_cant_bot - (z_cant_bot - z_cap_bot_p) * (1.0 - math.sqrt(max(0.0, 1.0 - t * t)))
+                pts_pc.append((yv, zv))
+            cap_prof_yz = pts_pc
+        else:
+            cap_prof_yz = [
+                (-0.5 * cap_l_p, z_cap_top), (+0.5 * cap_l_p, z_cap_top),
+                (+0.5 * cap_l_p, z_cant_bot), (+0.5 * y_col_span, z_cap_bot_p),
+                (-0.5 * y_col_span, z_cap_bot_p), (-0.5 * cap_l_p, z_cant_bot),
+            ]
         sc.add_extruded_yz_along_x(xp - 0.5 * cap_w_p, xp + 0.5 * cap_w_p, cap_prof_yz, "CONC_PIER_CAP", skew_tan)
 
-        # Pier Shaft(s)
+        # Pier Shaft(s) + Hydraulic Cutwaters
         is_wall = str(ctx.pier_type).lower() in ("wall", "hammer")
+        cw_style = shp["pier_wall_cutwater"]
+        pier_hx, pier_hy = 600.0, 2200.0
         if is_wall:
             wt_p = float(ctx.pier_wall_t_mm or 1200.0)
             wl_p = float(ctx.pier_wall_w_mm or cap_l_p * 0.80)
-            sc.add_box(xp - 0.5 * wt_p, xp + 0.5 * wt_p, -0.5 * wl_p, 0.5 * wl_p, z_pfnd_top, z_cap_bot_p, "CONC_PIER", skew_tan)
+            r_w = 0.5 * wt_p
+            hw_w = max(800.0, 0.5 * wl_p - r_w)
+            pier_hx, pier_hy = r_w, 0.5 * wl_p
+            if cw_style == "pointed":
+                nose = r_w * 1.45
+                sc.add_plan_prism_z([
+                    (xp - r_w - hw_w * skew_tan, -hw_w),
+                    (xp - (hw_w + nose) * skew_tan, -hw_w - nose),
+                    (xp + r_w - hw_w * skew_tan, -hw_w),
+                    (xp + r_w + hw_w * skew_tan, +hw_w),
+                    (xp + (hw_w + nose) * skew_tan, +hw_w + nose),
+                    (xp - r_w + hw_w * skew_tan, +hw_w),
+                ], z_pfnd_top, z_cap_bot_p, "CONC_PIER")
+            elif cw_style == "square":
+                sc.add_box(xp - r_w, xp + r_w, -0.5 * wl_p, 0.5 * wl_p, z_pfnd_top, z_cap_bot_p, "CONC_PIER", skew_tan)
+            else:
+                sc.add_box(xp - r_w, xp + r_w, -hw_w, hw_w, z_pfnd_top, z_cap_bot_p, "CONC_PIER", skew_tan)
+                sc.add_cylinder_z(xp - hw_w * skew_tan, -hw_w, z_pfnd_top, z_cap_bot_p, r_w, "CONC_PIER", segs=16)
+                sc.add_cylinder_z(xp + hw_w * skew_tan, +hw_w, z_pfnd_top, z_cap_bot_p, r_w, "CONC_PIER", segs=16)
         else:
             col_ys = ctx.pier_col_y_mm if ctx.pier_col_y_mm else ([-2200.0, 2200.0] if ctx.pier_n_cols >= 2 else [0.0])
             col_r = 0.5 * float(ctx.pier_col_dia_mm or 1200.0)
+            pier_hx = col_r
+            pier_hy = max(abs(float(y)) for y in col_ys) + col_r
             for yc in col_ys:
                 sc.add_cylinder_z(xp + yc * skew_tan, yc, z_pfnd_top, z_cap_bot_p, col_r, "CONC_PIER", segs=16)
 
@@ -545,6 +891,10 @@ def _build_3d_concrete_bridge(sc: _SceneCollector, ctx: UnifiedBridgeGFCContext,
             int(ctx.pier_pile_n_long or 2),
             int(ctx.pier_pile_n_trans or 3),
             float(ctx.pier_pile_len_mm or 14000.0),
+            is_abut=False,
+            stem_cx=xp,
+            stem_half_x=pier_hx,
+            stem_half_y=pier_hy,
         )
         piers_geom.append({
             "xp": xp,
@@ -555,13 +905,14 @@ def _build_3d_concrete_bridge(sc: _SceneCollector, ctx: UnifiedBridgeGFCContext,
         })
 
     # -------------------------------------------------------------------------
-    # D. ABUTMENTS (A1 & A2: Seat Cap, Dirt Wall, Stem, Twin Return Walls & Foundation)
+    # D. ABUTMENTS (A1 & A2: Curved/Haunched Cap, Dirt Wall, Corbel, Stoppers, Return Walls, Approach Slab & Sloped Foundation)
     # -------------------------------------------------------------------------
     abuts_geom: list[dict[str, Any]] = []
-    ab_t = float(ctx.abut_stem_t_mm or 900.0)
-    ab_cap_h = float(ctx.abut_cap_h_mm or 900.0)
-    ab_cap_f = float(ctx.abut_cap_front_proj_mm or 550.0)
-    ab_cap_b = float(ctx.abut_cap_back_proj_mm or 830.0)
+    ab_t = float(ctx.abut_stem_t_mm or 950.0)
+    ab_cap_style = shp["abut_cap_profile"]
+    ab_cap_h = 680.0 if ab_cap_style == "flat" else max(850.0, float(ctx.abut_cap_h_mm or 920.0))
+    ab_cap_f = 0.5 * ab_t + float(shp["abut_cap_front_proj_mm"])
+    ab_cap_b = max(0.5 * ab_t + 550.0, float(ctx.abut_cap_back_proj_mm or 880.0))
     dw_t = float(ctx.dirt_wall_t_mm or 350.0)
     rw_t = float(ctx.return_wall_t_mm or 400.0)
     rw_len = float(ctx.return_wall_len_mm or 3600.0)
@@ -569,31 +920,136 @@ def _build_3d_concrete_bridge(sc: _SceneCollector, ctx: UnifiedBridgeGFCContext,
     z_afnd_top = z_mm(ctx.abut_fnd_top_rl_m)
     if z_afnd_top > z_ab_cap_bot - 1500.0:
         z_afnd_top = z_ab_cap_bot - max(2400.0, float(ctx.abut_stem_h_mm or 3500.0))
+    ab_fnd_w = float(ctx.abut_cap_fnd_w_mm or 4500.0)
+    ab_fnd_kind = str(ctx.abut_found_kind or "open").lower()
+    is_ab_open = "pile" not in ab_fnd_kind and "well" not in ab_fnd_kind
 
     for ai, (xa, sgn_back) in enumerate([(ctx.support_x_mm[0], -1.0), (ctx.support_x_mm[-1], +1.0)]):
         _add_bearing_row(xa, [0.0])
-        # Abutment Seat Cap
+        # Abutment Seat Cap (Curved OT Concave Fillet / Linear 45 deg Haunch / Flat)
         x_cf = xa - sgn_back * ab_cap_f
         x_cb = xa + sgn_back * ab_cap_b
-        sc.add_box(min(x_cf, x_cb), max(x_cf, x_cb), -hW, hW, z_ab_cap_bot, z_cap_top, "CONC_ABUTMENT", skew_tan)
-        # Dirt Wall behind girder ends up to FRL
+        x_sf = xa - sgn_back * (0.5 * ab_t)
+        x_sb = xa + sgn_back * (0.5 * ab_t)
+        cap_nose_h = min(ab_cap_h * 0.50, max(320.0, ab_cap_h * 0.44))
+        z_nose_bot = z_cap_top - cap_nose_h
+        cap_y_ovh = 0.0 if ab_cap_style == "flat" else 180.0
+
+        if ab_cap_style == "curved":
+            n_arc = 6
+            pts_ab: list[tuple[float, float]] = []
+            for k in range(n_arc + 1):
+                t = k / float(n_arc)
+                xv = x_sf + (x_cf - x_sf) * (1.0 - math.sqrt(max(0.0, 1.0 - t * t)))
+                zv = z_ab_cap_bot + (z_nose_bot - z_ab_cap_bot) * t
+                pts_ab.append((xv, zv))
+            pts_ab.extend([(x_cf, z_cap_top), (x_cb, z_cap_top), (x_cb, z_nose_bot)])
+            for k in range(1, n_arc + 1):
+                t = 1.0 - k / float(n_arc)
+                xv = x_sb + (x_cb - x_sb) * (1.0 - math.sqrt(max(0.0, 1.0 - t * t)))
+                zv = z_ab_cap_bot + (z_nose_bot - z_ab_cap_bot) * t
+                pts_ab.append((xv, zv))
+            sc.add_extruded_xz_along_y(-hW - cap_y_ovh, hW + cap_y_ovh, pts_ab, "CONC_ABUTMENT", skew_tan)
+        elif ab_cap_style == "chamfered":
+            pts_ab = [
+                (x_sf, z_ab_cap_bot), (x_cf, z_nose_bot), (x_cf, z_cap_top),
+                (x_cb, z_cap_top), (x_cb, z_nose_bot), (x_sb, z_ab_cap_bot),
+            ]
+            sc.add_extruded_xz_along_y(-hW - cap_y_ovh, hW + cap_y_ovh, pts_ab, "CONC_ABUTMENT", skew_tan)
+        else:
+            sc.add_box(min(x_cf, x_cb), max(x_cf, x_cb), -hW, hW, z_ab_cap_bot, z_cap_top, "CONC_ABUTMENT", skew_tan)
+
+        # Abutment Seismic Stoppers (Outer + Inner Arrestor Blocks)
+        if shp["abut_seismic_stoppers"]:
+            stop_h = min(650.0, max(420.0, (z_soffit - z_cap_top) + 160.0))
+            x_st_mid = 0.5 * (x_cf + (x_cb - sgn_back * dw_t))
+            for y_st in (-hW + 280.0, +hW - 280.0):
+                sc.add_box(x_st_mid - 260.0, x_st_mid + 260.0, y_st - 220.0, y_st + 220.0, z_cap_top, z_cap_top + stop_h, "CONC_ABUTMENT", skew_tan, record_preview=False)
+
+        # Dirt Wall behind girder ends up to FRL + 300x300 45-deg Approach Corbel + 3.5m Approach Slab
         x_dw0 = xa + sgn_back * (ab_cap_b - dw_t)
         x_dw1 = xa + sgn_back * ab_cap_b
-        sc.add_box(min(x_dw0, x_dw1), max(x_dw0, x_dw1), -hW, hW, z_cap_top, z_frl - 50.0, "CONC_ABUTMENT", skew_tan)
+        sc.add_box(min(x_dw0, x_dw1), max(x_dw0, x_dw1), -hW, hW, z_cap_top, z_frl - 20.0, "CONC_ABUTMENT", skew_tan)
+        if shp["abut_approach_corbel"]:
+            z_ap_bot = z_frl - 300.0
+            x_brk_out = x_dw1 + sgn_back * 320.0
+            sc.add_extruded_xz_along_y(-hW, hW, [
+                (x_dw1, z_ap_bot - 620.0), (x_brk_out, z_ap_bot - 300.0),
+                (x_brk_out, z_ap_bot), (x_dw1, z_ap_bot),
+            ], "CONC_ABUTMENT", skew_tan, record_preview=False)
+        # 3.50m Approach Slab + 150mm PCC
+        x_ap_end = x_dw1 + sgn_back * 3500.0
+        sc.add_box(min(x_dw1, x_ap_end), max(x_dw1, x_ap_end), -hW, hW, z_frl - 300.0, z_frl, "CONC_DECK", skew_tan, record_preview=False)
+        sc.add_box(min(x_dw1, x_ap_end), max(x_dw1, x_ap_end), -hW, hW, z_frl - 450.0, z_frl - 300.0, "CONC_PCC", skew_tan, record_preview=False)
+
         # Abutment Stem Wall
         sc.add_box(xa - 0.5 * ab_t, xa + 0.5 * ab_t, -hW, hW, z_afnd_top, z_ab_cap_bot, "CONC_ABUTMENT", skew_tan)
-        # Twin Return Walls extending into embankment
+
+        # Twin Wing Walls / Return Walls extending into embankment (Parallel / Splayed 30° / 45° / Straight 90° / None)
+        ww_type = shp["wing_wall_type"]
         x_rw0 = xa + sgn_back * (0.5 * ab_t)
         x_rw1 = xa + sgn_back * (0.5 * ab_t + rw_len)
-        for y_side in (-1.0, 1.0):
-            y_r0 = y_side * (hW - rw_t) if y_side > 0 else -hW
-            y_r1 = hW if y_side > 0 else -(hW - rw_t)
-            sc.add_box(min(x_rw0, x_rw1), max(x_rw0, x_rw1), y_r0, y_r1, z_ab_cap_bot - 800.0, z_frl - 50.0, "CONC_ABUTMENT", skew_tan, record_preview=False)
-        # Abutment Foundation
+        z_rw_top = z_frl + bh_cb * 0.85
+        z_rw_bot_in = max(z_afnd_top, z_ab_cap_bot - 900.0)
+        rw_bot_style = shp["return_wall_bottom"]
+        if ww_type in ("splayed_30", "splayed_45", "straight_90"):
+            ang_rad = math.radians(30.0 if ww_type == "splayed_30" else (45.0 if ww_type == "splayed_45" else 90.0))
+            w_len_mm = max(3600.0, min(8500.0, rw_len * 1.15))
+            z_tip_top = max(z_rw_bot_in + 1100.0, min(z_rw_top - 800.0, z_rw_top - w_len_mm / 1.85))
+            z_tip_bot = z_rw_bot_in if rw_bot_style == "full_depth" else min(z_tip_top - 950.0, z_rw_bot_in + 450.0)
+            t_bot = max(rw_t + 250.0, 720.0) if shp["return_wall_section"] != "uniform" else rw_t
+            for y_side in (-1.0, 1.0):
+                y_rt = y_side * hW
+                dx_u = sgn_back * math.cos(ang_rad)
+                dy_v = y_side * math.sin(ang_rad)
+                nx_u = sgn_back * math.sin(ang_rad)
+                ny_v = -y_side * math.cos(ang_rad)
+                x_tip = x_rw0 + dx_u * w_len_mm
+                y_tip = y_rt + dy_v * w_len_mm
+                verts_w = [
+                    (x_rw0 + y_rt * skew_tan, y_rt, z_rw_bot_in),
+                    (x_tip + y_tip * skew_tan, y_tip, z_tip_bot),
+                    ((x_tip + nx_u * t_bot) + (y_tip + ny_v * t_bot) * skew_tan, y_tip + ny_v * t_bot, z_tip_bot),
+                    ((x_rw0 + nx_u * t_bot) + (y_rt + ny_v * t_bot) * skew_tan, y_rt + ny_v * t_bot, z_rw_bot_in),
+                    (x_rw0 + y_rt * skew_tan, y_rt, z_rw_top),
+                    (x_tip + y_tip * skew_tan, y_tip, z_tip_top),
+                    ((x_tip + nx_u * rw_t) + (y_tip + ny_v * rw_t) * skew_tan, y_tip + ny_v * rw_t, z_tip_top),
+                    ((x_rw0 + nx_u * rw_t) + (y_rt + ny_v * rw_t) * skew_tan, y_rt + ny_v * rw_t, z_rw_top),
+                ]
+                faces_w = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+                mesh_w = sc.msp.add_mesh(dxfattribs={"layer": "CONC_ABUTMENT"})
+                with mesh_w.edit_data() as md_w:
+                    md_w.vertices = verts_w
+                    md_w.faces = faces_w
+                sc.concrete_meshes += 1
+                sc._bump("CONC_ABUTMENT")
+        elif ww_type != "none":
+            for y_side in (-1.0, 1.0):
+                y_r0 = y_side * (hW - rw_t) if y_side > 0 else -hW
+                y_r1 = hW if y_side > 0 else -(hW - rw_t)
+                if rw_bot_style == "sloped":
+                    z_rw_bot_out = min(z_rw_top - 1250.0, max(z_rw_bot_in + 500.0, z_rw_bot_in + rw_len / 1.85))
+                    sc.add_extruded_xz_along_y(y_r0, y_r1, [
+                        (x_rw0, z_rw_bot_in), (x_rw1, z_rw_bot_out), (x_rw1, z_rw_top), (x_rw0, z_rw_top),
+                    ], "CONC_ABUTMENT", skew_tan, record_preview=False)
+                elif rw_bot_style == "stepped":
+                    x_mid_rw = x_rw0 + sgn_back * (rw_len * 0.52)
+                    z_tier2 = min(z_rw_top - 1350.0, max(z_rw_bot_in + 800.0, z_frl - 2100.0))
+                    sc.add_box(min(x_rw0, x_mid_rw), max(x_rw0, x_mid_rw), y_r0, y_r1, z_rw_bot_in, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
+                    sc.add_box(min(x_mid_rw, x_rw1), max(x_mid_rw, x_rw1), y_r0, y_r1, z_tier2, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
+                else:
+                    sc.add_box(min(x_rw0, x_rw1), max(x_rw0, x_rw1), y_r0, y_r1, z_rw_bot_in, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
+
+        # Abutment Foundation (asymmetric toe/heel offset into backfill for open/raft footings!)
+        fnd_u_off = (
+            sgn_back * min(ab_fnd_w * 0.22, max(450.0, (ab_fnd_w - ab_t) * 0.22))
+            if (is_ab_open and shp["footing_abut_symmetry"] != "symmetric")
+            else sgn_back * 200.0
+        )
         _add_foundation(
-            xa + sgn_back * 200.0,
-            str(ctx.abut_found_kind or "pile").lower(),
-            float(ctx.abut_cap_fnd_w_mm or 3600.0),
+            xa + fnd_u_off,
+            ab_fnd_kind,
+            ab_fnd_w,
             float(ctx.abut_cap_fnd_l_mm or W),
             float(ctx.abut_cap_fnd_h_mm or 1200.0),
             z_afnd_top,
@@ -601,12 +1057,17 @@ def _build_3d_concrete_bridge(sc: _SceneCollector, ctx: UnifiedBridgeGFCContext,
             int(ctx.abut_pile_n_long or 2),
             int(ctx.abut_pile_n_trans or 3),
             float(ctx.abut_pile_len_mm or 12000.0),
+            is_abut=True,
+            stem_cx=xa,
+            stem_half_x=0.5 * ab_t,
+            stem_half_y=hW,
         )
         abuts_geom.append({
             "xa": xa,
             "sgn_back": sgn_back,
             "z_afnd_top": z_afnd_top,
             "z_ab_cap_bot": z_ab_cap_bot,
+            "fnd_u_off": fnd_u_off,
         })
 
     return {
@@ -1333,7 +1794,13 @@ def export_pure_3d_bridge_dxf(
 
     # Datum Z=0 at lowest bed level so all superstructure elevations are positive & readable
     z_ref_m = float(ctx.lowest_bed_rl_m)
-    geom_meta = _build_3d_concrete_bridge(sc, ctx, z_ref_m=z_ref_m)
+    from app.component_shape_settings import normalize_component_shape_settings
+    from app.user_settings import load_component_shape_settings
+
+    raw_shapes = norm_payload.get("component_shapes")
+    eff_shapes = normalize_component_shape_settings(raw_shapes) if isinstance(raw_shapes, dict) else load_component_shape_settings()
+    geom_meta = _build_3d_concrete_bridge(sc, ctx, z_ref_m=z_ref_m, component_shapes=eff_shapes)
+    geom_meta["component_shapes"] = eff_shapes
     user_tpl_cfg = norm_payload.get("rebar_tpl_cfg") if isinstance(norm_payload.get("rebar_tpl_cfg"), dict) else (
         (norm_payload.get("P") or {}).get("rebarTplCfg") if isinstance(norm_payload.get("P"), dict) else None
     )

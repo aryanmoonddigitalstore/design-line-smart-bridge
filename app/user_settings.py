@@ -59,6 +59,8 @@ def load_raw_settings() -> dict[str, Any]:
                         out["consultant_name"] = _DEFAULT_SETTINGS["consultant_name"]
                     if isinstance(data.get("cad_2d_settings"), dict):
                         out["cad_2d_settings"] = dict(data["cad_2d_settings"])
+                    if isinstance(data.get("component_shape_settings"), dict):
+                        out["component_shape_settings"] = dict(data["component_shape_settings"])
                     if isinstance(data.get("saved_section_cuts"), list):
                         out["saved_section_cuts"] = list(data["saved_section_cuts"])
             except Exception:
@@ -188,6 +190,47 @@ def save_cad_2d_settings(patch: dict[str, Any], replace_all: bool = False) -> di
             merged.update(patch)
         normalized = normalize_cad_2d_settings(merged)
         cur["cad_2d_settings"] = normalized
+        ensure_runtime_dirs()
+        tmp = SETTINGS_PATH.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(cur, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(SETTINGS_PATH)
+        return normalized
+
+
+def load_component_shape_settings() -> dict[str, Any]:
+    """Load persisted normalized 3D Component Shape Settings (v6.43.0 / K-145)."""
+    from app.component_shape_settings import normalize_component_shape_settings
+
+    raw = load_raw_settings()
+    return normalize_component_shape_settings(
+        raw.get("component_shape_settings") if isinstance(raw.get("component_shape_settings"), dict) else None
+    )
+
+
+def save_component_shape_settings(patch: dict[str, Any], replace_all: bool = False) -> dict[str, Any]:
+    """Persist normalized 3D Component Shape Settings safely into `DATA_ROOT/settings.json`."""
+    from app.component_shape_settings import (
+        COMPONENT_SHAPE_PRESETS,
+        DEFAULT_COMPONENT_SHAPES,
+        normalize_component_shape_settings,
+    )
+
+    if not isinstance(patch, dict):
+        raise ValueError("component_shape_settings payload must be a JSON object.")
+
+    with _LOCK:
+        cur = load_raw_settings()
+        base = dict(DEFAULT_COMPONENT_SHAPES) if replace_all else load_component_shape_settings()
+        req_preset = str(patch.get("preset") or "").strip().lower()
+        if not replace_all and req_preset in COMPONENT_SHAPE_PRESETS and len(patch) <= 2:
+            merged = dict(COMPONENT_SHAPE_PRESETS[req_preset]["overrides"])
+        else:
+            merged = dict(base)
+            merged.update(patch)
+            if "preset" not in patch or req_preset not in COMPONENT_SHAPE_PRESETS:
+                merged.pop("preset", None)
+        normalized = normalize_component_shape_settings(merged)
+        cur["component_shape_settings"] = normalized
         ensure_runtime_dirs()
         tmp = SETTINGS_PATH.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(cur, indent=2, ensure_ascii=False), encoding="utf-8")
