@@ -17,7 +17,7 @@ import os
 import sys
 from pathlib import Path
 
-APP_VERSION = "6.38.1"
+APP_VERSION = "6.38.2"
 APP_NAME = "Design Line Smart Bridge"
 APP_FOLDER_NAME = "DesignLineSmartBridge"
 

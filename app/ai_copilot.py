@@ -217,7 +217,7 @@ COPILOT_TOOLS: list[dict[str, Any]] = [
                 "Immediately update live Stage-1 bridge parameters (`P` keys: type, total, spans, lanes, foot, skewDeg, "
                 "river, dischargeQ, hfl, frl, scour, H, soil, sbcOv, zone, pier, abutType, abutRiverAware, abutPosL, abutPosR, "
                 "foundPier, foundAbut, pierCapTopMode, pfShaftH, pfCapBelow, pfCapRl, pierCapTops, pierDepthMode, pfRl, pierDepths, pfN, pfLen, pfB, pfL, pfT, pfNW, pfD, pfDf, "
-                "afN, afLen, afB, afL, afT, afNW, afD, afDf, afRlL, afRlR, dAuto, Dman, midasDsOv, midasNgOv, fckG, fckD, fckS, exposure, rebarGrade, steelGrade, "
+                "afN, afLen, afB, afL, afT, afNW, afD, afDf, afRlL, afRlR, dAuto, Dman, midasDsOv, midasNgOv, fckG, fckD, fckS, fciRatio, exposure, rebarGrade, steelGrade, "
                 "steelSecAuto, stWebThkMm, stTopFlgWMm, stTopFlgThkMm, stBotFlgWMm, stBotFlgThkMm) and inspect updated checks & cost. "
                 "Pier Height & Pile Cap Top guide (WITHOUT changing Road FRL): `pierCapTopMode` = 'auto' | 'uniform' | 'individual'; "
                 "`pfShaftH` sets uniform clear Pier Shaft Height (m) from Pier Cap bottom to Pile Cap/Footing top (keeping FRL unchanged); "
@@ -1032,12 +1032,32 @@ def _build_compact_design_context(
         "type", "total", "spans", "lanes", "foot", "skewDeg", "llClass", "dAuto", "Dman", "cont",
         "main", "zone", "soil", "sbcOv", "groundMode", "crossingMode", "river", "scour", "H",
         "frl", "hfl", "dischargeQ", "abutType", "abutRiverAware", "abutPosL", "abutPosR", "pier", "foundPier", "foundAbut",
+        "pierCapTopMode", "pierCapTops", "pfShaftH", "pfCapBelow", "pfCapRl",
         "pierDepthMode", "pfRl", "pierDepths", "pfN", "pfLen", "pfB", "pfL", "pfT", "pfNW", "pfD", "pfDf",
         "afN", "afLen", "afB", "afL", "afT", "afNW", "afD", "afDf", "afRlL", "afRlR",
-        "brgType", "exposure", "fckG", "fckD", "fckS", "rebarGrade", "steelGrade",
+        "brgType", "exposure", "fckG", "fckD", "fckS", "fciRatio", "rebarGrade", "steelGrade",
         "steelSecAuto", "midasDsOv", "midasNgOv",
     )
     p_clean = {k: cur_p.get(k) for k in p_essential_keys if cur_p.get(k) is not None and cur_p.get(k) != ""}
+    try:
+        n_sp_live = 1 if str(p_clean.get("type") or "").lower() == "boxb" else max(1, int(round(float(p_clean.get("spans") or 1))))
+        n_piers_live = 0 if str(p_clean.get("type") or "").lower() == "boxb" else max(0, n_sp_live - 1)
+        if n_piers_live == 0:
+            for stale_k in ("pierDepthMode", "pierDepths", "pfRl", "pfDf", "pfLen", "pierCapTopMode", "pierCapTops", "pfShaftH", "pfCapBelow", "pfCapRl"):
+                p_clean.pop(stale_k, None)
+        else:
+            for dict_k in ("pierDepths", "pierCapTops"):
+                if isinstance(p_clean.get(dict_k), dict):
+                    kept_d = {
+                        pk: pv for pk, pv in p_clean[dict_k].items()
+                        if re.match(r"^P\d+$", str(pk).upper()) and 1 <= int(str(pk)[1:]) <= n_piers_live
+                    }
+                    if kept_d:
+                        p_clean[dict_k] = kept_d
+                    else:
+                        p_clean.pop(dict_k, None)
+    except Exception:
+        pass
 
     raw_checks = (rich_out.get("checks") if isinstance(rich_out, dict) else None) or cur_res.get("checks") or []
     flagged = [
@@ -1409,7 +1429,7 @@ def _sanitize_stage1_patch(raw_patch: dict[str, Any]) -> dict[str, Any]:
         "total", "W", "foot", "skewDeg", "dischargeQ", "hfl", "frl", "scour", "H", "sbcOv",
         "phiOv", "cOv", "gwtDepth", "pfLen", "afLen", "pfDf", "afDf", "pfRl", "afRlL", "afRlR",
         "pfShaftH", "pfCapBelow", "pfCapRl", "pfB", "pfL", "pfT",
-        "afB", "afL", "afT", "pfD", "afD", "Dman", "midasDsOv", "imp",
+        "afB", "afL", "afT", "pfD", "afD", "Dman", "midasDsOv", "fciRatio", "imp",
         "stWebThkMm", "stTopFlgWMm", "stTopFlgThkMm", "stBotFlgWMm", "stBotFlgThkMm",
     }
     bool_keys = {"river", "cont", "dAuto", "steelSecAuto", "abutRiverAware"}
@@ -1496,6 +1516,20 @@ def _sanitize_stage1_patch(raw_patch: dict[str, Any]) -> dict[str, Any]:
                 clean[k] = int(val) if val.is_integer() and k in ("total",) else val
         else:
             clean[k] = v
+    if "spans" in clean:
+        n_piers_patch = max(0, int(clean["spans"]) - 1)
+        if n_piers_patch == 0:
+            clean["pierDepthMode"] = "auto"
+            clean["pierDepths"] = {}
+            clean["pierCapTopMode"] = "auto"
+            clean["pierCapTops"] = {}
+        else:
+            for dict_k in ("pierDepths", "pierCapTops"):
+                if isinstance(clean.get(dict_k), dict):
+                    clean[dict_k] = {
+                        pk: pv for pk, pv in clean[dict_k].items()
+                        if re.match(r"^P\d+$", str(pk).upper()) and 1 <= int(str(pk)[1:]) <= n_piers_patch
+                    }
     return clean
 
 

@@ -154,6 +154,7 @@ class BridgeSpec:
     stage1_strand_mt: float = 0.0
     stage1_cost_inr: float = 0.0
     stage1_raw: dict[str, Any] = field(default_factory=dict)
+    fci_ratio: float = 0.80
 
     def copy(self) -> "BridgeSpec":
         import copy
@@ -291,6 +292,7 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     fckG = _num(P.get("fckG"), 35.0)
     fckD = _num(P.get("fckD"), 35.0)
     fckS = _num(P.get("fckS"), 35.0)
+    fci_ratio = max(0.65, min(0.98, _num(P.get("fciRatio"), 0.80)))
     # Parameter Hygiene: manual steel section overrides (`st*`) are strictly ignored when active bridge is concrete!
     steel_grade = str(P.get("steelGrade") or "E350").strip()
     fy_mpa = 450.0 if "450" in steel_grade else (410.0 if "410" in steel_grade else (250.0 if "250" in steel_grade else 350.0))
@@ -465,6 +467,7 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         fckG=fckG,
         fckD=fckD,
         fckS=fckS,
+        fci_ratio=fci_ratio,
         fy_mpa=fy_mpa,
         soil_key=soil_key,
         sbc_kpa=sbc_kpa,
@@ -1962,28 +1965,37 @@ def extract_and_evaluate(
                 "dc": round(dc_g, 3),
                 "status": "PASS" if dc_g <= 1.0 else "FAIL",
             })
-            # Evaluate Stage-1 Transfer (CS1 @ Day 14 -> fci = 0.85*fck) AND Stage-2 Transfer (CS3 @ Day 28 -> fci = 1.00*fck)
+            # Evaluate Stage-1 Yard Release Transfer (CS1 -> 0.50*f_ci, IRC:112 Cl. 7.9.2)
+            # AND Stage-2 Post-Deck Stressing (CS3 @ Day 28+ -> 0.48*f_ck, IRC:112 Cl. 12.2.1) separately!
             cs1_st = stg_st.get("CS1_Summation") or {}
             cs3_st = stg_st.get("CS3_Summation") or {}
-            if cs1_st or cs3_st:
-                lim_cs1 = round(0.48 * 0.85 * spec.fckG, 2)
-                lim_cs3 = round(0.48 * 1.00 * spec.fckG, 2)
-                pk_cs1 = max(abs(min(0.0, cs1_st.get("top_min_MPa", 0.0))), abs(min(0.0, cs1_st.get("bot_min_MPa", 0.0)))) if cs1_st else 0.0
-                pk_cs3 = max(abs(min(0.0, cs3_st.get("top_min_MPa", 0.0))), abs(min(0.0, cs3_st.get("bot_min_MPa", 0.0)))) if cs3_st else 0.0
-                dc_cs1 = pk_cs1 / max(1.0, lim_cs1) if cs1_st else 0.0
-                dc_cs3 = pk_cs3 / max(1.0, lim_cs3) if cs3_st else 0.0
-                if dc_cs3 >= dc_cs1 and cs3_st:
-                    pk_tr_c, fci_lim, dc_tr, stg_lbl = pk_cs3, lim_cs3, round(dc_cs3, 3), "CS3 Day-28"
-                else:
-                    pk_tr_c, fci_lim, dc_tr, stg_lbl = pk_cs1, lim_cs1, round(dc_cs1, 3), "CS1 Day-14"
+            if cs1_st:
+                fci_ratio_use = max(0.65, min(0.98, float(getattr(spec, "fci_ratio", 0.80) or 0.80)))
+                fci_mpa = round(fci_ratio_use * spec.fckG, 2)
+                lim_cs1 = round(0.50 * fci_mpa, 2)
+                pk_cs1 = max(abs(min(0.0, cs1_st.get("top_min_MPa", 0.0))), abs(min(0.0, cs1_st.get("bot_min_MPa", 0.0))))
+                dc_cs1 = round(pk_cs1 / max(1.0, lim_cs1), 3)
                 checks.append({
                     "id": "psc_transfer_stress",
-                    "group": "PSC Prestress Transfer (IRC:112 Cl. 12.2)",
-                    "label": f"Prestress Transfer Fibre Compression ({stg_lbl}, M{int(spec.fckG)})",
-                    "demand": f"{pk_tr_c:.2f} MPa",
-                    "limit": f"≤ {fci_lim:.2f} MPa (0.48·fci)",
-                    "dc": dc_tr,
-                    "status": "PASS" if dc_tr <= 1.0 else "FAIL",
+                    "group": "PSC Prestress Transfer (IRC:112 Cl. 7.9.2)",
+                    "label": f"Stage-1 Yard Prestress Transfer Compression (CS1, f_ci={fci_mpa:.1f} MPa)",
+                    "demand": f"{pk_cs1:.2f} MPa",
+                    "limit": f"≤ {lim_cs1:.2f} MPa (0.50·f_ci)",
+                    "dc": dc_cs1,
+                    "status": "PASS" if dc_cs1 <= 1.0 else "FAIL",
+                })
+            if cs3_st:
+                lim_cs3 = round(0.48 * spec.fckG, 2)
+                pk_cs3 = max(abs(min(0.0, cs3_st.get("top_min_MPa", 0.0))), abs(min(0.0, cs3_st.get("bot_min_MPa", 0.0))))
+                dc_cs3 = round(pk_cs3 / max(1.0, lim_cs3), 3)
+                checks.append({
+                    "id": "psc_stage2_stress",
+                    "group": "PSC Stage-2 Stressing (IRC:112 Cl. 12.2.1)",
+                    "label": f"Stage-2 Post-Deck Stressing Compression (CS3 ≥28d, M{int(spec.fckG)})",
+                    "demand": f"{pk_cs3:.2f} MPa",
+                    "limit": f"≤ {lim_cs3:.2f} MPa (0.48·f_ck)",
+                    "dc": dc_cs3,
+                    "status": "PASS" if dc_cs3 <= 1.0 else "FAIL",
                 })
             sls_rare_st = stg_st.get("SLS_70R") or stg_st.get("SLS_CLSA") or {}
             if sls_rare_st:

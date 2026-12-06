@@ -95,6 +95,7 @@
     foundAbut: "auto",
     brgType: "auto",
     exposure: "moderate",
+    fciRatio: 0.80,
     rebarGrade: "Fe500D",
     steelGrade: "E350",
     steelSecAuto: true,
@@ -879,6 +880,39 @@
   }
 
   // ---------- 4B. Manual & Per-Pier Founding Depth / RL Resolution (v6.32.0 — K-104) ----------
+  function pruneStalePierOverrides(P0) {
+    if (!P0 || typeof P0 !== "object") return P0;
+    let nSp = Math.max(1, Math.round(+P0.spans || 1));
+    try {
+      if (typeof effectiveSpanCount === "function") nSp = Math.max(1, effectiveSpanCount(P0));
+    } catch (_) {}
+    const isArchOrBox = P0.type === "boxb" || P0.type === "arch";
+    const nPiers = isArchOrBox ? 0 : Math.max(0, nSp - 1);
+    const validPierKeys = new Set(Array.from({ length: nPiers }, (_, i) => "P" + (i + 1)));
+
+    if (P0.pierDepths && typeof P0.pierDepths === "object") {
+      Object.keys(P0.pierDepths).forEach(k => {
+        if (!validPierKeys.has(k)) delete P0.pierDepths[k];
+      });
+    }
+    if (P0.pierCapTops && typeof P0.pierCapTops === "object") {
+      Object.keys(P0.pierCapTops).forEach(k => {
+        if (!validPierKeys.has(k)) delete P0.pierCapTops[k];
+      });
+    }
+    if (nPiers === 0) {
+      if (P0.pierDepthMode === "individual") P0.pierDepthMode = "auto";
+      if (P0.pierCapTopMode === "individual") P0.pierCapTopMode = "auto";
+      P0.pfRl = null;
+      delete P0.pfDf;
+      delete P0.pfLen;
+      P0.pfShaftH = null;
+      P0.pfCapBelow = null;
+      P0.pfCapRl = null;
+    }
+    return P0;
+  }
+
   function hasManualPierDepth(P0) {
     if (!P0) return false;
     if (numOk(P0.pfRl)) return true;
@@ -1530,6 +1564,79 @@
     };
   }
 
+  function _appendStage1PscTransferChecks(R, P0) {
+    if (!R || !P0 || (P0.type !== "psci" && P0.type !== "box")) return R;
+    const L = +R.L || 30, D = +R.D || 2.0, ds = +R.ds || (P0.type === "box" ? 0.30 : 0.22);
+    const nStr = Math.max(1, +R.nStr || 12);
+    const fckG = Math.max(30, +P0.fckG || 45);
+    const fciRatio = clamp(numOk(P0.fciRatio) ? +P0.fciRatio : 0.80, 0.65, 0.98);
+    const fci = +(fciRatio * fckG).toFixed(2);
+    const limCs1 = +(0.50 * fci).toFixed(2);
+    const limCs3 = +(0.48 * fckG).toFixed(2);
+
+    if (P0.type === "psci") {
+      const hPre = Math.max(0.60, D - ds);
+      const twoStage = L >= 25.0;
+      const stg1Share = L >= 36.0 ? 0.42 : (twoStage ? 0.50 : 1.00);
+      const A_mid = Math.max(0.55, 0.22 * 1.00 + 0.28 * Math.max(0.20, hPre - 0.64) + 0.38 * 0.85 + 0.06);
+      const Z_bot = 0.175 * A_mid * hPre;
+      const P_cs1 = (nStr * stg1Share) * 0.1781;
+      const Msw_mid = (0.025 * A_mid * L * L) / 8.0;
+      const sigCs1 = P_cs1 / A_mid + Math.max(0, P_cs1 * (0.20 * hPre) - 0.36 * Msw_mid) / Z_bot;
+      const uCs1 = sigCs1 / Math.max(1.0, limCs1);
+
+      R.checks.push(chk(
+        "Superstructure",
+        "Prestress transfer compression at yard release (0.50·f_ci, IRC:112 cl. 7.9.2)",
+        uCs1,
+        f2v(sigCs1) + " MPa",
+        "≤ " + f2v(limCs1) + " MPa",
+        twoStage
+          ? `2-stage post-tensioned L-girder: ~${Math.round(stg1Share * 100)}% strands tensioned in precast yard at f_ci = ${f2v(fci)} MPa (${Math.round(fciRatio * 100)}% of M${fckG}); parabolic cable draping + 900 mm solid end-block.`
+          : `Single-stage post-tensioned girder at yard release f_ci = ${f2v(fci)} MPa (${Math.round(fciRatio * 100)}% of M${fckG}).`,
+        `Critical end-of-taper station x = 0.10L: σ_c,CS1 = ${f2v(sigCs1)} MPa ≤ 0.50·f_ci = ${f2v(limCs1)} MPa.`
+      ));
+
+      if (twoStage) {
+        const P_tot = nStr * 0.172;
+        const Mdl_mid = (0.025 * (A_mid + (R.sp || 2.5) * ds) * L * L) / 8.0;
+        const sigCs3 = P_tot / A_mid + Math.max(0, P_tot * (0.31 * hPre) - 0.36 * Mdl_mid) / Z_bot;
+        const uCs3 = sigCs3 / Math.max(1.0, limCs3);
+        R.checks.push(chk(
+          "Superstructure",
+          "Stage-2 post-deck stressing compression (0.48·f_ck, IRC:112 cl. 12.2.1)",
+          uCs3,
+          f2v(sigCs3) + " MPa",
+          "≤ " + f2v(limCs3) + " MPa",
+          `Remaining Stage-2 parabolic cables stressed on site after wet deck concrete pour on mature (≥28d, M${fckG}) precast girder.`,
+          `Critical end-of-taper station x = 0.10L: σ_c,CS3 = ${f2v(sigCs3)} MPa ≤ 0.48·f_ck = ${f2v(limCs3)} MPa.`
+        ));
+        R.pass = Boolean(R.pass && uCs1 <= 1.0 && uCs3 <= 1.0);
+      } else {
+        R.pass = Boolean(R.pass && uCs1 <= 1.0);
+      }
+    } else {
+      // Post-tensioned PSC Box Girder (`box`)
+      const A_box = Math.max(2.5, (R.Vmain || 80) / Math.max(1.0, L));
+      const Z_box = 0.24 * A_box * D;
+      const P_box = nStr * 0.1781;
+      const Msw_box = (0.025 * A_box * L * L) / 8.0;
+      const sigBoxTr = P_box / A_box + Math.max(0, P_box * (0.22 * D) - 0.36 * Msw_box) / Z_box;
+      const uBoxTr = sigBoxTr / Math.max(1.0, limCs1);
+      R.checks.push(chk(
+        "Superstructure",
+        "Prestress transfer compression at release (0.50·f_ci, IRC:112 cl. 7.9.2)",
+        uBoxTr,
+        f2v(sigBoxTr) + " MPa",
+        "≤ " + f2v(limCs1) + " MPa",
+        `Post-tensioned box girder with parabolic web tendons at f_ci = ${f2v(fci)} MPa (${Math.round(fciRatio * 100)}% of M${fckG}).`,
+        `σ_c,CS1 = ${f2v(sigBoxTr)} MPa ≤ 0.50·f_ci = ${f2v(limCs1)} MPa.`
+      ));
+      R.pass = Boolean(R.pass && uBoxTr <= 1.0);
+    }
+    return R;
+  }
+
   const _origDesignSuper = typeof designSuper === "function" ? designSuper : null;
   if (_origDesignSuper) {
     window.designSuper = function designSuper(P0, L, cont, D, E) {
@@ -1537,7 +1644,7 @@
       if (P0.type === "truss") return window.designTruss(P0, L, D, E);
       const hasDsOv = P0 && P0.type !== "slab" && numOk(P0.midasDsOv) && +P0.midasDsOv > 0.12;
       const hasNgOv = P0 && (P0.type === "tbeam" || P0.type === "psci") && numOk(P0.midasNgOv) && +P0.midasNgOv >= 2;
-      if (!hasDsOv && !hasNgOv) return _origDesignSuper(P0, L, cont, D, E);
+      if (!hasDsOv && !hasNgOv) return _appendStage1PscTransferChecks(_origDesignSuper(P0, L, cont, D, E), P0);
 
       const t = P0.type, W = P0.W, Wc = P0.Wc, fckG = P0.fckG;
       const sagDL = cont ? 0.64 : 1, sagLL = cont ? 0.8 : 1, shF = cont ? 1.15 : 1;
@@ -1636,6 +1743,7 @@
         R.strandKg = t === "psci" ? nStr * 1.10 * (L + 1.5) * nG : nStr * 1.10 * (L + 1.5);
         R.steelKgPerSpan = t === "psci" ? 140 * Vmain + 120 * Vdeck + 120 * Vcross : 150 * Vtot;
         R.pass = u1 <= 1 && nStr <= lim && VEd <= vmax && (t !== "psci" || R.gapOk);
+        _appendStage1PscTransferChecks(R, P0);
       }
       return R;
     };
@@ -2091,7 +2199,8 @@
   }
 
   function _enhancedAnalyze(kind, origFn, P0, R0, A0, prep) {
-    const Pwork = Object.assign({}, DEFAULT_P, P0);
+    if (typeof P !== "undefined" && P0 === P) pruneStalePierOverrides(P);
+    const Pwork = pruneStalePierOverrides(Object.assign({}, DEFAULT_P, P0));
     if (Pwork._clearFoundSizes) {
       const cf = Pwork._clearFoundSizes;
       const clrP = cf === true || cf === "both" || cf === "p";
@@ -3432,6 +3541,16 @@
           hint: () => "Raising exposure auto-bumps lower grades to IRC:112 Table 14.2 minimum (higher manual grades stay preserved).",
         },
         {
+          k: "fciRatio", t: "select", num: 1,
+          l: "Prestress transfer strength ratio f_ci / f_ck (IRC:112)",
+          o: [[0.75, "0.75 · f_ck (7-day early release)"], [0.80, "0.80 · f_ck (Standard yard release)"], [0.85, "0.85 · f_ck (14-day release)"], [0.90, "0.90 · f_ck (21-day / steam cure)"]],
+          show: () => P.type === "psci" || P.type === "box",
+          hint: () => {
+            const fck = +P.fckG || 45, r0 = clamp(numOk(P.fciRatio) ? +P.fciRatio : 0.80, 0.65, 0.98), fci = +(r0 * fck).toFixed(1);
+            return `Yard release strength f_ci = ${fci} MPa → IRC:112 Cl. 7.9.2 transfer compression limit = 0.50·f_ci = ${(0.50 * fci).toFixed(2)} MPa.`;
+          },
+        },
+        {
           k: "rebarGrade", t: "seg",
           l: "Reinforcement steel (RCC members)",
           o: [["Fe500D", "Fe 500D"], ["Fe550D", "Fe 550D"]],
@@ -4082,7 +4201,8 @@
       if (k === "type" && P.crossingMode === "survey" && P.rwType !== "none" && P.rwAuto === true) {
         applyAutoRwFromSurvey(P);
       }
-      // Guard single-span / zero-pier dependent fields cleanly
+      // Guard single-span / zero-pier & reduced-span per-pier overrides cleanly
+      pruneStalePierOverrides(P);
       if (!hasPiersNow()) {
         if (P.midasRestraint === "continuous_fixed") P.midasRestraint = "auto";
         if (P.fsel === "p" && P.foundAbut !== "auto") P.fsel = "a";
@@ -5202,6 +5322,19 @@
       out.sec = "Deck";
       out.focusKey = "skewDeg";
       out.howToFix = "For skew > 20°, IRC:6 / IRC:112 requires 3D FEA grillage verification: open 'MIDAS Civil NX' tab to run the full 3D skewed bridge check, or reduce 'Skew angle' in 'Deck' if alignment permits.";
+    } else if (/Prestress transfer compression|post-deck stressing compression/i.test(lbl)) {
+      out.sec = "Concrete grades";
+      out.focusKey = "fckG";
+      out.howToFix = "Open 'Materials & Exposure' → (1) raise 'Main girder / box / arch' concrete grade (e.g. M50 → M55/M60), (2) use 14-day release strength f_ci = 0.85·f_ck before stressing, OR open 'Deck' → increase Girder Depth / add +1 Girder.";
+      if (+p.fckG < 60) out.quickActions.push({ label: `Raise Girder Concrete to M${Math.min(60, (+p.fckG || 45) + 5)}`, patch: { fckG: Math.min(60, (+p.fckG || 45) + 5) } });
+      if ((+p.fciRatio || 0.80) < 0.85 && /transfer compression/i.test(lbl)) {
+        out.quickActions.push({ label: "Use 14-Day Release Strength (f_ci = 0.85·f_ck)", patch: { fciRatio: 0.85 } });
+      }
+      if (!p.dAuto) out.quickActions.push({ label: "Set Girder Depth to Auto", patch: { dAuto: true } });
+      else if (r && r.S && r.S.D) out.quickActions.push({ label: `Increase Girder Depth +0.15 m (${f2v(r.S.D + 0.15)} m)`, patch: { dAuto: false, Dman: +(r.S.D + 0.15).toFixed(2) } });
+      if (p.type === "psci" && r && r.S && r.S.nG < 9) {
+        out.quickActions.push({ label: `Add +1 Girder (${r.S.nG + 1} Nos)`, patch: { midasNgOv: r.S.nG + 1 } });
+      }
     } else if (grp === "Superstructure" && isSteelBridge(p)) {
       out.sec = "Steel Section & Bracing";
       out.focusKey = p.steelSecAuto === false ? "stBotFlgThkMm" : "steelGrade";
@@ -5983,7 +6116,7 @@
 
   window.DL_STAGE1 = {
     SAMPLE_SURVEY_PTS, SAMPLE_BOREHOLE, findHflCrossings, computeSectionHydraulics, pierObstructionWidth, computeMinWaterway, computeAutoSpanLayout, applyAutoSpanLayout,
-    computeSiteContext, computeBoreholeSoil, preparePatchedP,
+    computeSiteContext, computeBoreholeSoil, preparePatchedP, pruneStalePierOverrides,
     applyParsedIntake, runExpertResearch, runInstantStage1AutoCorrect,
     pinCompareOption, pinPatchToCompare, pinResearchToCompare,
     restoreCompareOption, removeCompareOption, clearCompareOptions,

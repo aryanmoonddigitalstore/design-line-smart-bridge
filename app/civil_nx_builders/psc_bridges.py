@@ -437,8 +437,8 @@ def build_psc_bridge(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[str, 
         # Build consultant-grade cable definitions: (prop_id, n_str_c, stage_num, y_end_m, y_mid_m, dy_end_m, dy_mid_m)
         if L_max_sp >= 36.0:
             cab_defs = [
-                (1, 19, 2, round(0.25 * sc_g, 4), 0.140, +0.12, +0.20),
-                (1, 19, 2, round(0.25 * sc_g, 4), 0.140, -0.12, -0.20),
+                (1, 19, 2, round(0.38 * sc_g, 4), 0.140, +0.12, +0.20),
+                (1, 19, 2, round(0.38 * sc_g, 4), 0.140, -0.12, -0.20),
                 (1, 19, 2, round(1.05 * sc_g, 4), 0.140, 0.00, 0.00),
                 (3, 10, 1, round(1.40 * sc_g, 4), round(0.34 * max(0.85, sc_g), 4), 0.00, 0.00),
                 (2, 12, 1, round(1.75 * sc_g, 4), round(0.54 * max(0.85, sc_g), 4), 0.00, 0.00),

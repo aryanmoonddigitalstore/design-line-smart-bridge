@@ -8,9 +8,10 @@
 - **Clear Cover (Table 14.2):** Mild `30–40 mm`, Moderate `40–45 mm`, Severe `50 mm`, Very Severe/Marine `65–75 mm` (`75 mm` for cast-in-situ bored piles).
 
 ## 2. Prestressed Concrete (PSC) Stress & Loss Criteria (Section 7 & 12)
-- **Allowable Compressive Stress in Concrete:**
-  - At transfer (`t = 0`, using `f_ci`): max `0.50 * f_ck(t)` (short-term jacking); check tensile fiber limit <= `f_ctm(t)`.
-  - At service rare combination: max `0.48 * f_ck`; under quasi-permanent combination <= `0.36 * f_ck` (linear creep limit).
+- **Allowable Compressive Stress in Concrete (Cl. 7.9.2 & Cl. 12.2.1):**
+  - **Stage-1 Yard Prestress Transfer (`CS1`, `t = t_0`, concrete strength `f_ci = fciRatio * f_ck`, typically `0.80–0.85 * f_ck`):** max **`0.50 * f_ci`** (`IRC:112 Cl. 7.9.2` short-term transfer/jacking); check extreme tensile fiber limit `<= f_ctm(t)`.
+  - **Stage-2 Post-Deck Stressing (`CS3`, `t >= 28` days mature precast girder after wet deck slab pour on `L >= 25 m` 2-stage post-tensioned `psci` girders) & SLS Rare Combination (`Cl. 12.2.1`):** max **`0.48 * f_ck`**; under quasi-permanent combination `<= 0.36 * f_ck` (linear creep limit).
+  - **Post-Tensioned vs Pretensioned End-Zone Control:** Highway `psci` I/L-girders and `box` girders use **Post-Tensioned** parabolic multi-strand cables (`12T15.2` / `19T15.2` inside corrugated ducts anchored at End-Block cones). End-zone and end-of-taper (`x ~ 0.10 L`) compression is controlled by **2-Stage Post-Tensioning (`CS1` + `CS3`), Parabolic Cable Draping (raising end anchors toward centroid), and Solid End-Block Web Widening (`850–900 mm`)** — **never** by Pretensioned PVC strand debonding (which applies only to factory pretensioned beds).
 - **Prestressing Steel (Low Relaxation 15.2 mm 7-Ply Strand):** `f_pk = 1860 MPa`, jacking force limit `<= 0.76 * f_pk` (`1414 MPa` max lock-in stress before losses).
 - **Prestress Losses (Section 7.9):**
   1. **Immediate Losses:** Friction (`mu * alpha + k * x`, `mu ~ 0.17–0.20`, `k ~ 0.002/m`), Anchorage slip (`delta_s ~ 6 mm`), Elastic shortening (`alpha_p * sigma_c,p * 0.5 * (n-1)/n` across sequential jacking).

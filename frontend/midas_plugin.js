@@ -646,6 +646,9 @@
 
   function snapshotStage1() {
     const pObj = typeof P !== "undefined" ? JSON.parse(JSON.stringify(P)) : {};
+    if (window.DL_STAGE1 && typeof window.DL_STAGE1.pruneStalePierOverrides === "function") {
+      window.DL_STAGE1.pruneStalePierOverrides(pObj);
+    }
     const rObj = typeof R !== "undefined" ? JSON.parse(JSON.stringify(R)) : {};
     const aObj = typeof A !== "undefined" ? JSON.parse(JSON.stringify(A)) : {};
     const resObj = typeof res !== "undefined" && res ? JSON.parse(JSON.stringify(res)) : {};
@@ -773,7 +776,7 @@
     const INT_KEYS = ["spans", "lanes", "zone", "fckG", "fckD", "fckS", "midasNgOv", "pfN", "afN", "pfNW", "afNW", "wind"];
     const FLOAT_KEYS = [
       "total", "W", "H", "Dman", "skewDeg", "qAllow", "scour", "hfl", "frl", "dischargeQ", "foot",
-      "sbcOv", "phiOv", "cOv", "gwtDepth", "imp", "midasDsOv",
+      "sbcOv", "phiOv", "cOv", "gwtDepth", "imp", "midasDsOv", "fciRatio",
       "pfLen", "afLen", "pfDf", "afDf", "pfRl", "afRlL", "afRlR", "pfB", "pfL", "pfT", "afB", "afL", "afT", "pfD", "afD",
       "stWebThkMm", "stTopFlgWMm", "stTopFlgThkMm", "stBotFlgWMm", "stBotFlgThkMm",
     ];
@@ -833,6 +836,9 @@
     }
     if (safePatch && safePatch.foundPier && !("found" in safePatch)) mergedP.found = safePatch.foundPier;
     if (safePatch && safePatch.found && !("foundPier" in safePatch)) { mergedP.foundPier = safePatch.found; mergedP.foundAbut = safePatch.found; }
+    if (window.DL_STAGE1 && typeof window.DL_STAGE1.pruneStalePierOverrides === "function") {
+      window.DL_STAGE1.pruneStalePierOverrides(mergedP);
+    }
     applyProject({
       app: "Design Line Smart Bridge",
       version: 1,
