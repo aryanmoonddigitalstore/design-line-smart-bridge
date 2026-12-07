@@ -1080,7 +1080,7 @@ def extract_unified_gfc_context(
         if family == "box_culvert":
             pier_found_kind = abut_found_kind = found_kind = "raft"
         else:
-            base_fk = _norm_p_fnd(P.get("found") or P.get("foundType"), "pile")
+            base_fk = _norm_p_fnd(P.get("found") or P.get("foundType") or P.get("fnd"), "pile")
             pier_found_kind = _norm_p_fnd(P.get("foundPier"), base_fk)
             abut_found_kind = _norm_p_fnd(P.get("foundAbut"), pier_found_kind if P.get("foundPier") else base_fk)
             found_kind = pier_found_kind if n_spans >= 2 else abut_found_kind

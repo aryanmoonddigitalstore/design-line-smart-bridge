@@ -36,13 +36,13 @@ def test_component_shape_normalizer_and_presets():
     assert river["wing_wall_type"] == "splayed_30"
     assert river["pier_wall_cutwater"] == "pointed"
 
-    # Auto IRC wall sizing rules: cantilever strictly 3.5..4.5m, never 12m floating!
+    # Auto IRC wall sizing rules: cantilever strictly covers 3.5m approach slab + dirt wall + cap back (3.5..4.8m), never 12m floating!
     ad_cant = compute_auto_abutment_wall_dims(
         frl_m=110.0, gl_m=104.0, fnd_top_rl_m=102.0, stem_thk_m=1.0,
         fnd_w_long_m=5.0, fnd_u_offset_m=-1.0, sgn_back=-1.0,
         dirt_wall_thk_m=0.35, cap_back_proj_m=1.0, shapes=d,
     )
-    assert 3.5 <= ad_cant["rw_len_m"] <= 4.5
+    assert 3.5 <= ad_cant["rw_len_m"] <= 4.8
     assert 0.15 <= ad_cant["front_ovh_m"] <= 0.25
 
     ad_boxu = compute_auto_abutment_wall_dims(

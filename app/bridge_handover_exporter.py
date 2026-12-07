@@ -48,9 +48,9 @@ def _f(v: Any, d: float = 0.0) -> float:
         return d
 
 
-def _slug(s: str) -> str:
+def _slug(s: str, max_len: int = 48) -> str:
     c = re.sub(r"[^A-Za-z0-9_-]+", "_", str(s or "").strip()).strip("_")
-    return c[:48] or "Bridge_Project"
+    return c[:max_len].rstrip("_-") or "Bridge_Project"
 
 
 def _build_synthetic_bearing_schedule(n_sp: int, n_g: int, L_m: float, W_m: float, D_g: float, t_s_m: float, zone_z: float) -> dict[str, Any]:
@@ -146,13 +146,18 @@ def _synthesize_run_summary_from_app_payload(payload: dict[str, Any]) -> tuple[d
     W_m = round(ctx.deck_w_mm / 1000.0, 3)
     cw_raw_mm = getattr(ctx, "carriageway_mm", getattr(ctx, "cw_w_mm", 0.0))
     cw_m = round(cw_raw_mm / 1000.0, 3) if cw_raw_mm else _f(p.get("cw"), round(max(4.25, W_m - 1.00), 2))
-    n_g = max(2, int(ctx.n_girders or p.get("midasNgOv") or p.get("nG") or (3 if W_m <= 9.6 else 4)))
+    n_g_raw = int(ctx.n_girders or p.get("midasNgOv") or p.get("nG") or (0 if ctx.bridge_type in ("slab", "boxb") else (3 if W_m <= 9.6 else 4)))
+    n_g = 0 if ctx.bridge_type in ("slab", "boxb") else max(2, n_g_raw)
     t_s_m = round(_f(p.get("midasDsOv") or p.get("ds"), 0.22), 3)
-    D_tot_m = _f(r.get("D") or p.get("Dman") or p.get("D"), max(1.6, round(L_m / 15.0, 2)))
-    D_g_m = max(1.10, round(D_tot_m - t_s_m, 3))
-    fck_g = _f(p.get("fckG") or p.get("fck"), 50.0 if ctx.bridge_type == "psci" else 40.0)
-    fck_g = max(35.0, fck_g)
-    fck_d = _f(p.get("fckD"), 40.0)
+    D_tot_m = _f(r.get("D") or p.get("Dman") or p.get("D"), max(0.6 if ctx.bridge_type in ("slab", "boxb") else 1.4, round(L_m / 15.0, 2)))
+    D_g_m = max(0.45 if ctx.bridge_type in ("slab", "boxb") else 0.90, round(D_tot_m - t_s_m, 3))
+    is_psc_fam = ctx.bridge_type in ("psci", "box", "extra", "cs")
+    fck_g = _f(p.get("fckG") or p.get("fck"), 50.0 if is_psc_fam else 35.0)
+    if is_psc_fam:
+        fck_g = max(35.0, fck_g)
+    else:
+        fck_g = max(25.0, fck_g)
+    fck_d = _f(p.get("fckD"), 40.0 if is_psc_fam else 35.0)
     fck_s = _f(p.get("fckS"), 35.0)
     zone_num = int(_f(p.get("zone"), 4))
     zone_z = {2: 0.10, 3: 0.16, 4: 0.24, 5: 0.36}.get(zone_num, 0.24)
@@ -163,10 +168,15 @@ def _synthesize_run_summary_from_app_payload(payload: dict[str, Any]) -> tuple[d
     if fnd_pr == "auto":
         fnd_pr = "pile"
     is_river = bool(p.get("river", True))
-    rebar_gr = str(p.get("rebarGrade") or "Fe500D")
+    rebar_gr = str(p.get("rebarGrade") or p.get("rebar") or "Fe500D")
 
-    brg_sched = _build_synthetic_bearing_schedule(n_sp, n_g, L_m, W_m, D_g_m, t_s_m, zone_z)
-    hand_dl = round(sum(b["Fz_dl_sidl_kN"] for b in brg_sched["bearings"]), 1)
+    brg_n_g = 0 if ctx.bridge_type == "boxb" else max(2, n_g if n_g > 0 else max(3, int(round(W_m / 2.2))))
+    brg_sched = (
+        {"source": "Monolithic RCC Box Culvert (No Bearings Required)", "total_bearings": 0, "max_sls_vertical_kN": 0.0, "min_sls_vertical_kN": 0.0, "max_uls_vertical_kN": 0.0, "bearings": []}
+        if brg_n_g == 0
+        else _build_synthetic_bearing_schedule(n_sp, brg_n_g, L_m, W_m, D_g_m, t_s_m, zone_z)
+    )
+    hand_dl = round(sum(b["Fz_dl_sidl_kN"] for b in brg_sched["bearings"]), 1) if brg_sched["bearings"] else round(L_m * n_sp * W_m * 18.0, 1)
 
     rs_syn = {
         "run_id": f"STAGE1_3D_SYNC_{int(time.time())}",
@@ -197,7 +207,8 @@ def _synthesize_run_summary_from_app_payload(payload: dict[str, Any]) -> tuple[d
             "river": is_river,
             "zone": zone_num,
             "sbc_kpa": _f(p.get("sbcOv"), 320.0),
-            "abutment_type": str(p.get("abutType") or "wall"),
+            "abutment_type": str(p.get("abutType") or p.get("abut") or "wall"),
+            "pier_type": str(p.get("pier") or p.get("pierType") or "wall"),
             "found_abut": fnd_ab,
             "found_pier": fnd_pr,
             "abut_foot_b_m": _f(p.get("afB"), max(5.0, round(0.24 * L_m, 2))),
@@ -205,8 +216,8 @@ def _synthesize_run_summary_from_app_payload(payload: dict[str, Any]) -> tuple[d
             "abut_cap_thk_m": _f(p.get("afT"), 2.0),
             "abut_pile_dia_m": _f(p.get("afD"), 1.2),
             "abut_pile_len_m": _f(p.get("afLen"), 16.0),
-            "n_cables": max(3, min(8, int(round(L_m / 7.5)))),
-            "strands_per_cable": 19 if L_m >= 40.0 else 12,
+            "n_cables": max(3, min(8, int(round(L_m / 7.5)))) if is_psc_fam else 0,
+            "strands_per_cable": (19 if L_m >= 40.0 else 12) if is_psc_fam else 0,
         },
         "final_summary": {
             "all_pass": True,
@@ -250,13 +261,13 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
     p = p_in if p_in else p_spec_live
     eff_payload = {**payload, "P": p}
 
-    meta_in = payload.get("title_meta") or payload.get("meta") or {}
+    meta_in = payload.get("title_meta") or payload.get("project_meta") or payload.get("meta") or {}
     btype = str(p.get("type") or spec_live.get("bridge_type") or "psci").lower()
     n_sp = max(1, int(_f(p.get("spans"), len(spec_live.get("span_lengths_m") or [1]))))
     tot_l = _f(p.get("total"), _f(p.get("L"), _f((spec_live.get("span_lengths_m") or [45.0])[0], 45.0)) * n_sp)
     span_1 = round(tot_l / n_sp, 2)
 
-    slug = _slug(meta_in.get("project_title") if str(meta_in.get("project_title") or "").strip().lower() not in ("", "auto") else f"{btype.upper()}_{n_sp}x{int(round(span_1))}m")
+    slug = _slug(meta_in.get("project_title") if str(meta_in.get("project_title") or "").strip().lower() not in ("", "auto") else f"{btype.upper()}_{n_sp}x{int(round(span_1))}m", max_len=24)
     stamp = f"{int(time.time())}_{uuid.uuid4().hex[:5]}"
     sub_name = f"Handover_{slug}_{stamp}"
     work_dir = base_out / sub_name
@@ -315,8 +326,8 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
         or str(spec_live.get("project_name") or "").strip()
         or f"CONSTRUCTION OF {n_sp}x{span_1:g}m SPAN {btype.upper()} BRIDGE"
     )
-    eff_rebar_gr = str(p.get("rebarGrade") or spec_live.get("rebar_grade") or p_spec_live.get("rebarGrade") or "Fe500D").strip()
-    eff_n_g = int(spec_live.get("nG") or spec_live.get("n_girders") or ctx_sync.n_girders or 3)
+    eff_rebar_gr = str(p.get("rebarGrade") or p.get("rebar") or spec_live.get("rebar_grade") or p_spec_live.get("rebarGrade") or "Fe500D").strip()
+    eff_n_g = 0 if btype in ("slab", "boxb") else int(spec_live.get("nG") or spec_live.get("n_girders") or ctx_sync.n_girders or 3)
 
     overrides: dict[str, Any] = {
         "consultant_name": str(meta_in.get("consultant_name") or "DESIGN LINE CONSULTANCY SERVICES"),
@@ -370,19 +381,19 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
     ho_data["app_version"] = APP_VERSION
     ho_data["bridge_type_code"] = btype
     ho_data["component_shapes"] = eff_comp_shapes
-    ho_data.setdefault("geometry", {})["component_shapes"] = eff_comp_shapes
-    _g_in = ho_data.get("geometry") or {}
-    _p_in = payload.get("P") or {}
+    ho_data.setdefault("geometry_3d", {})["component_shapes"] = eff_comp_shapes
+    _g_in = ho_data.get("geometry_3d") or {}
+    _p_in = p if isinstance(p, dict) else {}
     _shp_ctx = {
         "bridge_type": btype,
-        "num_spans": int(_g_in.get("num_spans") or _p_in.get("spans") or 1),
-        "deck_w_m": float(_g_in.get("overall_width_m") or _p_in.get("W") or 8.5),
-        "pier_type": str(_p_in.get("pier") or "multi").lower(),
-        "pier_fnd": str(_p_in.get("foundPier") or _p_in.get("found") or "open").lower(),
-        "abut_type": str(_p_in.get("abutType") or "wall").lower(),
-        "abut_fnd": str(_p_in.get("foundAbut") or _p_in.get("found") or "open").lower(),
-        "frl_m": float(_p_in.get("frl") or 109.5),
-        "gl_m": float(_p_in.get("gl") or 105.0),
+        "num_spans": int(_g_in.get("n_spans") or _p_in.get("spans") or n_sp or 1),
+        "deck_w_m": float(_g_in.get("deck_width_m") or _p_in.get("width") or _p_in.get("W") or 8.5),
+        "pier_type": str(_p_in.get("pier") or _p_in.get("pierType") or (_g_in.get("pier") or {}).get("type") or "wall").lower(),
+        "pier_fnd": str(_p_in.get("foundPier") or _p_in.get("found") or _p_in.get("fnd") or (_g_in.get("foundation") or {}).get("pier_kind") or "open").lower(),
+        "abut_type": str(_p_in.get("abutType") or _p_in.get("abut") or (_g_in.get("abutment") or {}).get("type") or "wall").lower(),
+        "abut_fnd": str(_p_in.get("foundAbut") or _p_in.get("found") or _p_in.get("fnd") or (_g_in.get("foundation") or {}).get("abut_kind") or "open").lower(),
+        "frl_m": float(_p_in.get("frl") or (_g_in.get("levels_and_hydraulics") or {}).get("frl_m") or 109.5),
+        "gl_m": float(_p_in.get("gl") or (_g_in.get("levels_and_hydraulics") or {}).get("gl_m") or 105.0),
     }
     shp_warns = validate_component_shape_combinations(_shp_ctx, eff_comp_shapes)
     shp_qtys = compute_shape_adjusted_quantities(_shp_ctx, eff_comp_shapes)

@@ -138,12 +138,21 @@ def build_estimate(handover_json: Path, out_dir: Path, bbs_json: Path | None = N
         _item("PART B — SUBSTRUCTURE & PROTECTION", "B.4", "filter_media", an["filter_media_cum"], "600mm graded stone filter media (SUB01/GAD02)"),
         _item("PART B — SUBSTRUCTURE & PROTECTION", "B.5", "pitching", an["boulder_pitching_cum"], "1:1.5 boulder pitching & apron (GAD01/02)"),
         _item("PART B — SUBSTRUCTURE & PROTECTION", "B.6", "weep_hole", an["weep_holes_rm"], "Ø100 PVC weep holes @ 1000 c/c staggered"),
-        # PART C: SUPERSTRUCTURE (PSC I-GIRDER + DECK + DIAPHRAGMS + PT)
-        _item("PART C — SUPERSTRUCTURE & PRESTRESSING", "C.1", "psc_m50", cv["psc_girder"], "3D BIM / S01–S03 Precast PSC M50 I-Girders"),
-        _item("PART C — SUPERSTRUCTURE & PRESTRESSING", "C.2", "rcc_super_m40", cv["deck_diaph_rcc"], "3D BIM / S02–S03 Deck Slab + End/Int Cross Girders"),
-        _item("PART C — SUPERSTRUCTURE & PRESTRESSING", "C.3", "rebar_hysd", st["hysd_super_mt"], "Master BBS (S05–S09 + Crash Barrier HYSD)"),
-        _item("PART C — SUPERSTRUCTURE & PRESTRESSING", "C.4", "pt_strands", st["pt_strand_mt"], "S04 Parabolic LRPC 1860 MPa Cables + Anchorages"),
-        _item("PART C — SUPERSTRUCTURE & PRESTRESSING", "C.5", "brg_pot_spherical", an["n_bearings"], "S10 & Vol 3 MIDAS Bearing Schedule (FX/LG/TG/FR)"),
+        # PART C: SUPERSTRUCTURE (GIRDER / SLAB + DECK + DIAPHRAGMS + OPTIONAL PT & BEARINGS)
+        *(
+            [_item("PART C — SUPERSTRUCTURE & PRESTRESSING", "C.1", "psc_m50", cv["psc_girder"], "3D BIM Superstructure Main Girders")]
+            if float(cv.get("psc_girder") or 0) > 0.01 else []
+        ),
+        _item("PART C — SUPERSTRUCTURE & PRESTRESSING", "C.2", "rcc_super_m40", cv["deck_diaph_rcc"], "3D BIM Deck Slab + Cross Girders"),
+        _item("PART C — SUPERSTRUCTURE & PRESTRESSING", "C.3", "rebar_hysd", st["hysd_super_mt"], "Master BBS Superstructure + Crash Barrier HYSD"),
+        *(
+            [_item("PART C — SUPERSTRUCTURE & PRESTRESSING", "C.4", "pt_strands", st["pt_strand_mt"], "Parabolic LRPC 1860 MPa Cables + Anchorages")]
+            if float(st.get("pt_strand_mt") or 0) > 0.001 else []
+        ),
+        *(
+            [_item("PART C — SUPERSTRUCTURE & PRESTRESSING", "C.5", "brg_pot_spherical", an["n_bearings"], "Bearing Schedule (FX/LG/TG/FR)")]
+            if int(an.get("n_bearings") or 0) > 0 else []
+        ),
         # PART D: APPURTENANCES, APPROACHES & LOAD TEST
         _item("PART D — APPURTENANCES, APPROACHES & TESTS", "D.1", "crash_barrier", an["crash_barrier_rm"], "IRC:5 New Jersey Crash Barriers (Both Sides)"),
         _item("PART D — APPURTENANCES, APPROACHES & TESTS", "D.2", "waterproofing", an["waterproofing_sqm"], "4.5mm APP Waterproofing over Deck Slab"),

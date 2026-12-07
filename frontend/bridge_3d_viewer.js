@@ -5501,10 +5501,12 @@
           }
         }
 
-        // Abutment Wing Walls & Return Walls — Rule-Sized, 0.0mm Monolithic Attachment, Zero Floating Concrete!
+        // Abutment Wing Walls & Return Walls — Rule-Sized, 0.0mm Monolithic Attachment, Exact 1:S_H Slope & Outward Normals!
         activeCompTag = "wing";
         const wwType = shp.wing_wall_type || "return_parallel";
         const rwBotStyle = shp.return_wall_bottom || "sloped";
+        const wTopProf = shp.wing_top_profile || "sloped";
+        const wSlopeRatio = clamp(Number(shp.wing_slope_ratio || 1.5), 1.25, 2.50);
         const rwTapered = shp.return_wall_section !== "uniform";
         const rwThkTop = abSpec.return_wall_thk_m || 0.45;
         const rwThkBot = rwTapered ? (abSpec.return_wall_thk_bot_m || Math.max(rwThkTop + 0.22, 0.72)) : rwThkTop;
@@ -5518,39 +5520,65 @@
         const rwLenAuto = Math.max(2.2, abSpec.return_wall_len_m || 3.8);
 
         if (wwType === "splayed_30" || wwType === "splayed_45" || wwType === "straight_90") {
+          const is90 = wwType === "straight_90";
           const angRad = (wwType === "splayed_30" ? 30 : wwType === "splayed_45" ? 45 : 90) * PI / 180;
-          const wLen = clamp(rwLenAuto, 3.2, 9.5);
-          const uRoot = uStemB - sgn * 0.20; // 200mm monolithic anchor into stem/dirt-wall corner (0mm gap!)
-          // Seat wing wall stem & strip footing FLUSH with abutment foundation level (ZERO floating wall!)
+          const wLen = clamp(rwLenAuto, 2.5, 12.0);
+          // Start flare flush at rear outer corner of Dirt Wall (uDwBack) + monolithic stub bridging to Stem!
+          const uRoot = uDwBack;
           const zFndBotAb = Number(abSpec.foundation.cap_bot_rl_m);
-          const isOpenFnd = abSpec.foundation.kind === "open";
-          const footH = isOpenFnd ? clamp(zFndTop - zFndBotAb, 0.45, 0.90) : 0.60;
-          const zWallBase = isOpenFnd ? (zFndBotAb + footH) : Math.min(zFndTop, abSpec.gl_m - 0.85);
-          const zFndBotW = zWallBase - footH;
-          const zTipTop = clamp(Math.max(abSpec.gl_m + 0.85, zWallBase + 1.35), zWallBase + 1.25, zRwTop - 1.15);
-          const topFlatLen = Math.min(0.85, wLen * 0.22); // IRC:78 horizontal top landing at abutment junction before 1:1.5 slope!
+          const isOpenFnd = abSpec.foundation.kind !== "pile" && abSpec.foundation.kind !== "well";
+          // Ground-founded strip footing on bank soil (NEVER dragged 6m deep down to underwater scour pile-cap RL!)
+          const footH = isOpenFnd ? clamp(fndH * 0.65, 0.50, 0.90) : 0.60;
+          const zFndBotW = isOpenFnd
+            ? Math.max(zFndBotAb, abSpec.gl_m - 2.40)
+            : (abSpec.gl_m - 1.45);
+          const zWallBase = zFndBotW + footH;
+          const topFlatLen = Math.min(0.85, wLen * 0.18);
+          const zTipMin = Math.max(abSpec.gl_m + 0.55, zWallBase + 1.05);
+          const zTipSloped = Math.max(zTipMin, zRwTop - Math.max(0, wLen - topFlatLen) / wSlopeRatio);
+          const zTipTop = wTopProf === "level" ? zRwTop : zTipSloped;
+          const hRootW = Math.max(1.2, zRwTop - zWallBase);
           const footToe = 0.55;
+
+          const thkBotAtZ = zTopLoc => {
+            if (!rwTapered) return rwThkTop;
+            const hLoc = Math.max(0.8, zTopLoc - zWallBase);
+            return rwThkTop + (rwThkBot - rwThkTop) * clamp(hLoc / hRootW, 0.32, 1.0);
+          };
+
           [-1, +1].forEach(side => {
             const vRoot = side * hWDeck * secSkew;
-            const du = sgn * Math.cos(angRad);
+            const du = is90 ? 0.0 : (sgn * Math.cos(angRad));
             const dv = side * Math.sin(angRad);
-            // Unit inward normal (toward embankment fill)
-            const nu = sgn * Math.sin(angRad);
-            const nv = -side * Math.cos(angRad);
-            const uFlat = uRoot + du * topFlatLen;
-            const vFlat = vRoot + dv * topFlatLen;
-            const uTip = uRoot + du * wLen;
-            const vTip = vRoot + dv * wLen;
+            // Unit inward normal: for splayed -> toward backfill/centerline; for straight_90 -> toward stem (-sgn) so rear is flush with uDwBack!
+            const nu = is90 ? (-sgn) : (sgn * Math.sin(angRad));
+            const nv = is90 ? 0.0 : (-side * Math.cos(angRad));
 
-            // Helper to build a crisp flat-shaded 8-vertex trapezoidal solid block along the wing wall axis
-            const addWingSeg = (ua, va, zaTop, ub, vb, zbTop, thkBotSeg, thkTopSeg, zBotSeg, matSeg, compTagSeg) => {
+            // 0. Monolithic bridge stub closing gap between Stem front/rear & Dirt Wall corner (0mm gap!)
+            const vOutS = vRoot;
+            const vInS = side * (hWDeck - rwThkTop) * secSkew;
+            const vInSB = side * (hWDeck - rwThkBot) * secSkew;
+            const uStubA = Math.min(uStemB - sgn * 0.25, uDwBack);
+            const uStubB = Math.max(uStemB - sgn * 0.25, uDwBack);
+            if (uStubB - uStubA > 0.05) {
+              const gStub = buildChannelLoftedSolid(xa, [uStubA, uStubB], () => [
+                [Math.min(vInSB, vOutS), zWallBase], [Math.max(vInSB, vOutS), zWallBase],
+                [Math.max(vInS, vOutS), zRwTop], [Math.min(vInS, vOutS), zRwTop],
+              ]);
+              const gStubFlat = gStub.toNonIndexed();
+              gStubFlat.computeVertexNormals();
+              addSolid(gStubFlat, mats.subConc);
+            }
+
+            // Helper: flat-shaded 8-vertex trapezoidal solid with GUARANTEED OUTWARD FACE WINDING on all 4 corners!
+            const addWingSeg = (ua, va, zaTop, ub, vb, zbTop, thkBotA, thkBotB, thkTopSeg, zBotSeg, matSeg, compTagSeg) => {
               const prevT = activeCompTag;
               if (compTagSeg) activeCompTag = compTagSeg;
               const pts8 = [
                 mapChannelPt(xa, ua, va, zBotSeg),
                 mapChannelPt(xa, ub, vb, zBotSeg),
-                mapChannelPt(xa, ub + nu * thkBotSeg, vb + nv * thkBotSeg, zBotSeg),
-                mapChannelPt(xa, ua + nu * thkBotSeg, va + nv * thkBotSeg, zBotSeg),
+                mapChannelPt(xa, ub + nu * thkBotB, vb + nv * thkBotB, zBotSeg),
+                mapChannelPt(xa, ua + nu * thkBotA, va + nv * thkBotA, zBotSeg),
                 mapChannelPt(xa, ua, va, zaTop),
                 mapChannelPt(xa, ub, vb, zbTop),
                 mapChannelPt(xa, ub + nu * thkTopSeg, vb + nv * thkTopSeg, zbTop),
@@ -5558,11 +5586,18 @@
               ];
               const posS = [];
               pts8.forEach(p => posS.push(p.x, p.y, p.z));
-              const idxS = [
+              const det2 = (ub - ua) * nv - (vb - va) * nu;
+              const baseIdx = [
                 0, 3, 2, 0, 2, 1,  4, 5, 6, 4, 6, 7,
                 0, 1, 5, 0, 5, 4,  1, 2, 6, 1, 6, 5,
                 2, 3, 7, 2, 7, 6,  3, 0, 4, 3, 4, 7,
               ];
+              const idxS = [];
+              if (det2 >= 0) {
+                for (let k = 0; k < baseIdx.length; k++) idxS.push(baseIdx[k]);
+              } else {
+                for (let k = 0; k < baseIdx.length; k += 3) idxS.push(baseIdx[k], baseIdx[k + 2], baseIdx[k + 1]);
+              }
               const gS = new THREE.BufferGeometry();
               gS.setAttribute("position", new THREE.Float32BufferAttribute(posS, 3));
               gS.setIndex(idxS);
@@ -5572,19 +5607,38 @@
               activeCompTag = prevT;
             };
 
-            // 1A. Horizontal Top Shoulder Segment at abutment junction (flush with crash barrier top!)
-            addWingSeg(uRoot, vRoot, zRwTop, uFlat, vFlat, zRwTop, rwThkBot, rwThkTop, zWallBase, mats.subConc, "wing");
-            // 1B. Sloped Main Splayed Wing Wall Stem (1:1.5 slope down to end newel height zTipTop)
-            addWingSeg(uFlat, vFlat, zRwTop, uTip, vTip, zTipTop, rwThkBot, rwThkTop, zWallBase, mats.subConc, "wing");
+            const uFlat = uRoot + du * topFlatLen;
+            const vFlat = vRoot + dv * topFlatLen;
+            const uTip = uRoot + du * wLen;
+            const vTip = vRoot + dv * wLen;
 
-            // 2. Grounded Continuous Strip Footing + 150mm PCC Leveling Pad flush with Abutment Foundation!
+            if (wTopProf === "stepped") {
+              // 3-Tier Stepped Coping Wing Wall (IRC/PWD Masonry-Style Steps following 1:S_H envelope)
+              const s1 = topFlatLen + (wLen - topFlatLen) * 0.50;
+              const uMid = uRoot + du * s1;
+              const vMid = vRoot + dv * s1;
+              const zMidTop = 0.5 * (zRwTop + zTipTop);
+              const tB0 = thkBotAtZ(zRwTop), tB1 = thkBotAtZ(zMidTop), tB2 = thkBotAtZ(zTipTop);
+              addWingSeg(uRoot, vRoot, zRwTop, uFlat, vFlat, zRwTop, tB0, tB0, rwThkTop, zWallBase, mats.subConc, "wing");
+              addWingSeg(uFlat, vFlat, zMidTop, uMid, vMid, zMidTop, tB1, tB1, rwThkTop, zWallBase, mats.subConc, "wing");
+              addWingSeg(uMid, vMid, zTipTop, uTip, vTip, zTipTop, tB2, tB2, rwThkTop, zWallBase, mats.subConc, "wing");
+            } else {
+              // 1A. Horizontal Top Shoulder Segment flush with bridge barrier top!
+              const tBRoot = thkBotAtZ(zRwTop);
+              const tBTip = thkBotAtZ(zTipTop);
+              addWingSeg(uRoot, vRoot, zRwTop, uFlat, vFlat, zRwTop, tBRoot, tBRoot, rwThkTop, zWallBase, mats.subConc, "wing");
+              // 1B. Main Wing Wall Stem sloping smoothly at exact 1:S_H (or Level Full-Height)
+              addWingSeg(uFlat, vFlat, zRwTop, uTip, vTip, zTipTop, tBRoot, tBTip, rwThkTop, zWallBase, mats.subConc, "wing");
+            }
+
+            // 2. Grounded Continuous Strip Footing + 150mm PCC Leveling Pad!
             const uF0 = uRoot - nu * footToe;
             const vF0 = vRoot - nv * footToe;
             const uF1 = uTip - nu * footToe + du * 0.35;
             const vF1 = vTip - nv * footToe + dv * 0.35;
             const fW = rwThkBot + 2 * footToe;
-            addWingSeg(uF0, vF0, zWallBase, uF1, vF1, zWallBase, fW, fW, zFndBotW, mats.fndConc, "found");
-            addWingSeg(uF0 - nu * 0.15, vF0 - nv * 0.15, zFndBotW, uF1 - nu * 0.15 + du * 0.12, vF1 - nv * 0.15 + dv * 0.12, zFndBotW, fW + 0.30, fW + 0.30, zFndBotW - 0.15, mats.pccMat, "found");
+            addWingSeg(uF0, vF0, zWallBase, uF1, vF1, zWallBase, fW, fW, fW, zFndBotW, mats.fndConc, "found");
+            addWingSeg(uF0 - nu * 0.15, vF0 - nv * 0.15, zFndBotW, uF1 - nu * 0.15 + du * 0.12, vF1 - nv * 0.15 + dv * 0.12, zFndBotW, fW + 0.30, fW + 0.30, fW + 0.30, zFndBotW - 0.15, mats.pccMat, "found");
           });
         } else if (wwType !== "none") {
           [-1, +1].forEach(side => {
@@ -5595,10 +5649,14 @@
             const vLoBot = Math.min(vInBot, vOut), vHiBot = Math.max(vInBot, vOut);
 
             if (rwBotStyle === "full_depth") {
-              // GAD-1 / SUB01 Box-U Solid Return Wall: monolithic from stem face to EXACT footing heel edge, seated solidly on sloped heel!
+              // GAD-1 / SUB01 Box-U Solid Return Wall: monolithic from stem face to max(footing heel edge, approach length)
               const uStartFD = uStemF;
-              const uEndFD = (Math.abs(uFndHeelEdge - uStemB) > 1.2) ? uFndHeelEdge : (uDwBack + sgn * rwLenAuto);
-              const zBaseFD = Math.min(zFndTop, zFndShoulder + 0.05);
+              const uByLen = uDwBack + sgn * rwLenAuto;
+              const isOpenFD = abSpec.foundation.kind !== "pile" && abSpec.foundation.kind !== "well";
+              const uEndFD = (isOpenFD && Math.abs(uFndHeelEdge - uStemB) > 1.2)
+                ? (sgn < 0 ? Math.min(uFndHeelEdge, uByLen) : Math.max(uFndHeelEdge, uByLen))
+                : uByLen;
+              const zBaseFD = isOpenFD ? Math.min(zFndTop, zFndShoulder + 0.05) : Math.min(zFndTop, abSpec.gl_m - 0.85);
               const uPair = [uStartFD, uEndFD].sort((a, b) => a - b);
               const gRw = buildChannelLoftedSolid(xa, uPair, () => [
                 [vLoBot, zBaseFD], [vHiBot, zBaseFD], [vHiTop, zRwTop], [vLoTop, zRwTop],
@@ -5607,12 +5665,12 @@
               gRwFlat.computeVertexNormals();
               addSolid(gRwFlat, mats.subConc);
             } else if (rwBotStyle === "stepped") {
-              // Monolithic 2-Tier Stepped Cantilever Return Wall (0mm gap from stem/cap, 3.5-4.5m IRC length!)
+              // Monolithic 2-Tier Stepped Cantilever Return Wall (0mm gap from stem/cap, IRC length!)
               const uAnchor = uStemB - sgn * 0.25;
               const uEndC = uDwBack + sgn * rwLenAuto;
               const uMidC = uDwBack + sgn * (rwLenAuto * 0.50);
               const zTier1 = Math.max(zFndTop + 0.25, zCapBot - Math.min(0.75, abSpec.stem_h_m * 0.28));
-              const zTier2 = Math.min(zRwTop - 1.35, Math.max(zTier1 + 0.85, abSpec.frl_m - 1.85));
+              const zTier2 = Math.max(zTier1 + 0.45, Math.min(zRwTop - 1.15, zTier1 + (rwLenAuto * 0.5) / wSlopeRatio));
               [
                 [uAnchor, uMidC, zTier1],
                 [uMidC, uEndC, zTier2],
@@ -5626,19 +5684,20 @@
                 addSolid(gRwFlat, mats.subConc);
               });
             } else {
-              // Monolithic Sloped 1:1.5 Cantilever Return Wall (0mm gap from stem + cap + dirt wall, 3.5-4.5m IRC length!)
+              // Monolithic Sloped 1:S_H Cantilever Return Wall (0mm gap from stem + cap + dirt wall, local thickness taper!)
               const uAnchor = uStemB - sgn * 0.25;
               const uEndC = uDwBack + sgn * rwLenAuto;
-              const zBotRoot = Math.max(zFndTop + 0.20, zCapBot - Math.min(0.75, abSpec.stem_h_m * 0.28));
-              const zBotTip = Math.min(zRwTop - 1.25, Math.max(zBotRoot + 0.55, zBotRoot + rwLenAuto / 1.65));
+              const zBotRoot = Math.max(zFndTop + 0.20, Math.min(zRwTop - 1.65, zCapBot - Math.min(0.75, abSpec.stem_h_m * 0.28)));
+              const zBotTip = Math.max(zBotRoot + 0.35, Math.min(zRwTop - 1.00, zBotRoot + rwLenAuto / wSlopeRatio));
+              const hMaxC = Math.max(1.0, zRwTop - zBotRoot);
               const uSts = [uAnchor, uDwBack, uEndC].sort((a, b) => a - b);
-              const zBotAtU = uVal => {
-                if (Math.abs(uVal - uEndC) < 1e-4) return zBotTip;
-                return zBotRoot;
-              };
+              const zBotAtU = uVal => (Math.abs(uVal - uEndC) < 1e-4 ? zBotTip : zBotRoot);
               const gRw = buildChannelLoftedSolid(xa, uSts, uVal => {
                 const zB = zBotAtU(uVal);
-                return [[vLoBot, zB], [vHiBot, zB], [vHiTop, zRwTop], [vLoTop, zRwTop]];
+                const hLoc = Math.max(0.6, zRwTop - zB);
+                const tBLoc = rwTapered ? (rwThkTop + (rwThkBot - rwThkTop) * clamp(hLoc / hMaxC, 0.30, 1.0)) : rwThkTop;
+                const vInBLoc = side * (hWDeck - tBLoc) * secSkew;
+                return [[Math.min(vInBLoc, vOut), zB], [Math.max(vInBLoc, vOut), zB], [vHiTop, zRwTop], [vLoTop, zRwTop]];
               });
               const gRwFlat = gRw.toNonIndexed();
               gRwFlat.computeVertexNormals();
@@ -6068,20 +6127,22 @@
             const isParallelRet = wwTypeSite === "return_parallel";
             const isSplayedRet = wwTypeSite === "splayed_30" || wwTypeSite === "splayed_45" || wwTypeSite === "straight_90";
             const splAng = wwTypeSite === "splayed_30" ? (30 * PI / 180) : (wwTypeSite === "splayed_45" ? (45 * PI / 180) : (90 * PI / 180));
+            const sSlopeSite = clamp(Number(shp.wing_slope_ratio || 1.5), 1.25, 2.50);
+            const wallLongSite = isSplayedRet ? (rwLenSite * Math.cos(splAng)) : wallSpanSite;
 
             const embGeom = buildLoftedSolid(embSts, xCh => {
               const zGl = hs.bed_fn(xCh);
               const zCrest = Math.max(zGl + 0.05, abSpec.frl_m - 0.08);
               const fillH = Math.max(0.05, zCrest - zGl);
               const distBehind = Math.max(0, (xCh - xDwBack) * sgn);
-              const fullToe = Math.min(yHalfSite * 0.98, W / 2 + 1.5 * fillH);
+              const fullToe = Math.min(yHalfSite * 0.98, W / 2 + sSlopeSite * fillH);
               const innerRetY = Math.max(Wc / 2 + 0.15, W / 2 - rwThkSite - 0.06);
               let yTopHalf = W / 2;
               let yBotHalf = fullToe;
 
               if (isParallelRet) {
                 if (rwBotSite === "full_depth") {
-                  // Full-depth Box-U Return Wall: earth strictly contained INSIDE walls up to wall end, then flares 1:1.5!
+                  // Full-depth Box-U Return Wall: earth strictly contained INSIDE walls up to wall end, then flares at 1:S_H!
                   if (distBehind <= wallSpanSite - 0.05) {
                     yTopHalf = innerRetY;
                     yBotHalf = innerRetY;
@@ -6091,15 +6152,16 @@
                     yBotHalf = innerRetY + (fullToe - innerRetY) * blend;
                   }
                 } else {
-                  // Open Cantilever Return Wall (sloped/stepped): crest tucked inside return wall, natural 1:1.5 grass toe spills cleanly underneath!
+                  // Open Cantilever Return Wall (sloped/stepped): crest tucked inside return wall, natural 1:S_H grass toe spills cleanly underneath!
                   const blendT = clamp(distBehind / Math.max(1.5, wallSpanSite * 0.85), 0, 1);
                   yTopHalf = innerRetY + (W / 2 - innerRetY) * blendT;
                   yBotHalf = Math.min(fullToe, Math.max(innerRetY + 0.6, innerRetY + (fullToe - innerRetY) * Math.max(0.45, blendT)));
                 }
-              } else if (isSplayedRet && distBehind < wallSpanSite) {
-                const maxWingY = W / 2 + distBehind * Math.tan(Math.min(splAng, 1.15)) - rwThkSite * 0.8;
+              } else if (isSplayedRet && wallLongSite > 0.3 && distBehind < wallLongSite) {
+                // Keep approach embankment tucked neatly INSIDE the flared splayed wing wall inner face!
+                const maxWingY = W / 2 + distBehind * Math.tan(Math.min(splAng, 1.15)) - rwThkSite * 1.10;
                 yBotHalf = Math.min(fullToe, Math.max(innerRetY, maxWingY));
-                yTopHalf = Math.min(W / 2, yBotHalf);
+                yTopHalf = Math.min(W / 2 - 0.06, yBotHalf);
               }
               return [[-yBotHalf, zGl], [+yBotHalf, zGl], [+yTopHalf, zCrest], [-yTopHalf, zCrest]];
             }, true);

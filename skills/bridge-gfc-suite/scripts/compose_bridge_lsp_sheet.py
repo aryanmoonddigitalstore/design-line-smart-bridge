@@ -15,12 +15,15 @@ Pipeline:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
+from drafting_rules_engine import build_engineering_general_notes
 from lsp_compiler import verify_and_render
 from slice_3d_bim_to_views import (
     ALLOWED_BRIDGE_DRAWING_TYPES,
@@ -28,7 +31,7 @@ from slice_3d_bim_to_views import (
     get_bridge_preset_views,
     validate_bridge_drawing_scope,
 )
-from style_profile_manager import load_style_profile
+from style_profile_manager import ISO_PAPERS, load_style_profile
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 PRIMITIVES_PATH = SKILL_DIR / "templates" / "cad_primitives_library.lsp"
@@ -155,13 +158,62 @@ def compose_bridge_lsp(
     cut_axis: str = "X",
     sheet_code: str = "",
     custom_title: str = "",
+    paper: str | None = None,
+    no_tables: bool = False,
 ) -> dict[str, Any]:
     """Compose, compile & verify a standalone Bridge Engineering `.lsp` sheet in the requested saved style."""
     ok, scope_desc = validate_bridge_drawing_scope(drawing_type, custom_title)
     if not ok:
         raise ValueError(scope_desc)
 
+    # Route `gad` directly to the True 3D-Concrete-DXF GAD Composer (Elevation + Half-Top/Half-Sectional Plan + IRC Rules)!
+    if drawing_type.strip().lower() == "gad" and handover_json_path and handover_json_path.is_file():
+        from compose_a3_gad_elev_halfplan import compose_gad_from_3d_dxf
+        style_tmp = load_style_profile(style_id)
+        eff_paper = (paper or "").strip().upper() or str((style_tmp.get("sheet") or {}).get("paper_name") or "A1").upper()
+        stem = f"{(sheet_code or 'GAD01').upper()}_{style_tmp['style_id']}"
+        gad_res = compose_gad_from_3d_dxf(
+            dxf_3d_path,
+            handover_json_path,
+            out_dir,
+            style_id=style_id,
+            paper=eff_paper,
+            tables=(not no_tables),
+            include_section=(eff_paper in ("A1", "A0")),
+            filename_stem=stem,
+            sheet_code=(sheet_code or "GAD01").upper(),
+        )
+        gad_res["drawing_type"] = "gad"
+        gad_res["uncalled_marks"] = []
+        gad_res["bbs_marks_count"] = 0
+        gad_res["view_called_marks_count"] = 0
+        return gad_res
+
     style = load_style_profile(style_id)
+    # Optional ISO paper scaling override (`--paper A3|A1|A0`) applied cleanly to ANY saved style
+    if paper:
+        pmap = {n: (w, h) for n, w, h in ISO_PAPERS}
+        p_up = paper.strip().upper()
+        if p_up in pmap:
+            pw_new, ph_new = pmap[p_up]
+            sh_old = style["sheet"]
+            sx_r = pw_new / max(1.0, float(sh_old.get("width_mm") or 841.0))
+            sy_r = ph_new / max(1.0, float(sh_old.get("height_mm") or 594.0))
+            def _sc_rect(r: list[float]) -> list[float]:
+                return [round(r[0] * sx_r, 1), round(r[1] * sy_r, 1), round(r[2] * sx_r, 1), round(r[3] * sy_r, 1)]
+            style = json.loads(json.dumps(style))
+            style["sheet"]["paper_name"] = p_up
+            style["sheet"]["width_mm"] = pw_new
+            style["sheet"]["height_mm"] = ph_new
+            for rk in ("outer_border_rect_mm", "inner_border_rect_mm", "working_views_rect_mm", "schedule_and_notes_rect_mm"):
+                if rk in style["sheet"]:
+                    style["sheet"][rk] = _sc_rect(style["sheet"][rk])
+            if "bbox_mm" in style["titleblock"]:
+                style["titleblock"]["bbox_mm"] = _sc_rect(style["titleblock"]["bbox_mm"])
+            if "columns_x_mm" in style["titleblock"]:
+                style["titleblock"]["columns_x_mm"] = [round(x * sx_r, 1) for x in style["titleblock"]["columns_x_mm"]]
+            if "tower_x_split_mm" in style["titleblock"]:
+                style["titleblock"]["tower_x_split_mm"] = round(float(style["titleblock"]["tower_x_split_mm"]) * sx_r, 1)
     ho = json.loads(handover_json_path.read_text(encoding="utf-8")) if (handover_json_path and handover_json_path.is_file()) else {}
     pm = ho.get("project_meta") or {}
     gm = ho.get("geometry") or {}
@@ -200,8 +252,8 @@ def compose_bridge_lsp(
 
     work_rect = list(sh_cfg["working_views_rect_mm"])
     sched_rect = list(sh_cfg["schedule_and_notes_rect_mm"])
-    # If GAD (no rebar schedule), expand working views across full width above bottom strip (or up to right tower)
-    if not bbs_rows and tb_cfg.get("layout_type") == "bottom_strip":
+    # If GAD or --no-tables (no right-side schedule), expand working views across full width above bottom strip
+    if (not bbs_rows or no_tables) and tb_cfg.get("layout_type") == "bottom_strip":
         work_rect[2] = sched_rect[2]
 
     vbox_list = _allocate_view_boxes(work_rect, len(views))
@@ -409,11 +461,12 @@ def compose_bridge_lsp(
         sx0, sy0 = _map_pt(pv, u0, v0)
         sx1, sy1 = _map_pt(pv, u1, v1)
 
-        # Concrete segments
+        # Concrete / Bearing segments honoring hidden/visible CAD layer classification
         for seg in vw["concrete_segments"]:
             x1s, y1s = _map_pt(pv, seg["p1"][0], seg["p1"][1])
             x2s, y2s = _map_pt(pv, seg["p2"][0], seg["p2"][1])
-            lsp.append(f'  (dl-line "CONCRETE" {x1s:.3f} {y1s:.3f} {x2s:.3f} {y2s:.3f})')
+            cad_lay = seg.get("cad_layer") or ("CONCRETE_HIDDEN" if seg.get("layer") == "CONC_DIAPHRAGM" else "CONCRETE")
+            lsp.append(f'  (dl-line "{cad_lay}" {x1s:.3f} {y1s:.3f} {x2s:.3f} {y2s:.3f})')
 
         # Symmetry / Axis Centerline for cross-sections
         if vw.get("axis") == "X" and u0 < 0.0 < u1:
@@ -545,7 +598,7 @@ def compose_bridge_lsp(
     sw = sx1 - sx0
     cur_y = sy1 - 4.0
 
-    if bbs_rows:
+    if bbs_rows and not no_tables:
         bbs_title = str(bs_cfg.get("title") or "BAR BENDING SCHEDULE (IS:2502)")
         lsp.append(f'  (dl-title-ul {0.5 * (sx0 + sx1):.2f} {cur_y:.2f} 3.0 "{_esc(bbs_title)}")')
         cur_y -= 5.5
@@ -606,21 +659,11 @@ def compose_bridge_lsp(
         )
         cur_y -= (sum_h + 7.0)
 
-    # General Bridge Engineering Notes Block
-    if cur_y - sy0 >= 32.0:
-        lsp.append(f'  (dl-title-ul {0.5 * (sx0 + sx1):.2f} {cur_y:.2f} 2.6 "GENERAL BRIDGE ENGINEERING NOTES")')
+    # General Bridge Engineering Notes Block (Powered by Extensible IRC/IS Drafting Rules Engine!)
+    if not no_tables and cur_y - sy0 >= 32.0:
+        lsp.append(f'  (dl-title-ul {0.5 * (sx0 + sx1):.2f} {cur_y:.2f} 2.6 "GENERAL BRIDGE ENGINEERING NOTES (IRC/IS)")')
         cur_y -= 5.2
-        frl = float(hy.get("frl_m") or 218.500)
-        hfl = float(hy.get("hfl_m") or 212.000)
-        fl = float(hy.get("founding_rl_m") or 207.200)
-        notes = [
-            str(dm_cfg.get("unit_note") or "1. ALL DIMENSIONS ARE IN mm AND LEVELS IN METERS."),
-            f"2. CONCRETE GRADE: {conc_grade} (AS PER IRC:112 / MoRTH SEC. 1700).",
-            f"3. REINFORCEMENT: HYSD {steel_grade} CONFORMING TO IS:1786 (135%%d SEISMIC HOOKS).",
-            f"4. CLEAR COVER: GIRDER=40mm, DECK=40mm, ABUTMENT=50mm, FOOTING=75mm.",
-            f"5. KEY LEVELS: FRL={frl:.3f}m | HFL={hfl:.3f}m | FOUNDING RL={fl:.3f}m.",
-            "6. GEOMETRY & BBS EXTRACTED 1:1 FROM VERIFIED 3D BRIDGE BIM + MIDAS NX.",
-        ]
+        notes = build_engineering_general_notes(ho, drawing_type, unit_note=str(dm_cfg.get("unit_note") or ""))
         nh = min(1.85, float(ty_cfg.get("notes_h_mm") or 1.85))
         for ln in notes:
             for sub_ln in _wrap_words(ln, 76, 2):
@@ -641,7 +684,8 @@ def compose_bridge_lsp(
     lsp_file = out_dir / f"{code_slug}_{style['style_id']}.lsp"
     lsp_file.write_text("\n".join(lsp), encoding="utf-8", newline="\n")
 
-    comp = verify_and_render(str(lsp_file), cmd_name, str(out_dir))
+    with contextlib.redirect_stdout(sys.stderr):
+        comp = verify_and_render(str(lsp_file), cmd_name, str(out_dir))
     sched_marks = [r["mark"] for r in bbs_rows]
     uncalled = [m for m in sched_marks if m not in marks_called_in_views]
 
@@ -676,6 +720,8 @@ def main() -> int:
     ap.add_argument("--axis", default="X", choices=["X", "Y", "Z"], help="Cut axis for custom_bridge_section")
     ap.add_argument("--code", default="", help="Optional sheet code prefix (e.g. S06_CUSTOM)")
     ap.add_argument("--title", default="", help="Optional custom bridge drawing title")
+    ap.add_argument("--paper", default="", help="Optional ISO sheet override (A0, A1, A2, A3)")
+    ap.add_argument("--no-tables", action="store_true", help="Omit BBS/Notes tables for clean full-width views")
     args = ap.parse_args()
 
     res = compose_bridge_lsp(
@@ -688,6 +734,8 @@ def main() -> int:
         cut_axis=args.axis,
         sheet_code=args.code,
         custom_title=args.title,
+        paper=args.paper or None,
+        no_tables=bool(args.no_tables),
     )
     print(json.dumps(res, indent=2))
     return 0 if res["ok"] else 1

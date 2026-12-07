@@ -27,6 +27,8 @@
     approach_slab_len_m: 3.5,
     wing_wall_type: "return_parallel",
     return_wall_bottom: "sloped",
+    wing_top_profile: "sloped",
+    wing_slope_ratio: 1.5,
     return_wall_section: "tapered",
     wing_len_mode: "auto",
     wing_len_manual_m: 4.0,
@@ -112,6 +114,7 @@
     abut_cap_profile: ["curved", "chamfered", "flat"],
     wing_wall_type: ["return_parallel", "splayed_30", "splayed_45", "straight_90", "none"],
     return_wall_bottom: ["sloped", "stepped", "full_depth"],
+    wing_top_profile: ["sloped", "stepped", "level"],
     return_wall_section: ["tapered", "uniform"],
     wing_len_mode: ["auto", "manual"],
     pier_cap_profile: ["curved", "chamfered", "flat"],
@@ -154,7 +157,8 @@
       });
       [
         ["footing_edge_ratio", 0.35, 0.80, 100],
-        ["wing_len_manual_m", 2.5, 10.0, 10],
+        ["wing_len_manual_m", 2.5, 12.0, 10],
+        ["wing_slope_ratio", 1.25, 2.50, 100],
         ["approach_slab_len_m", 0.0, 6.0, 10],
       ].forEach(([k, lo, hi, mul]) => {
         if (raw[k] != null) {
@@ -215,28 +219,31 @@
       ? Math.max(1.2, Math.abs(fndUOffM) + 0.5 * fndWLongM)
       : Math.max(1.2, 0.5 * fndWLongM - Math.abs(fndUOffM));
 
-    // 4. Rule-based Wing / Return Wall Length
+    // 4. Rule-based Wing / Return Wall Length (Exact IRC:78 1:S_H slope & approach slab alignment!)
+    const slopeRatio = clamp(Number(shp.wing_slope_ratio || 1.5), 1.25, 2.50);
+    const apprLenM = Math.round(clamp(shp.approach_slab_len_m, 0, 6) * 100) / 100;
     let rwLenM = 0;
     let ruleNote = "";
     if (wwType === "return_parallel") {
       if (rwBot === "full_depth") {
-        // Seated 100% on footing heel (zero floating concrete!)
-        const maxOnHeel = Math.max(2.2, heelAvailM - 0.5 * stemThkM);
-        rwLenM = autoOn ? maxOnHeel : Math.min(clamp(shp.wing_len_manual_m, 2.0, 10.0), maxOnHeel + 0.5);
-        ruleNote = "Seated flush on Footing Heel (GAD-1 / SUB01)";
+        // Seated on footing heel & covers approach slab cleanly
+        const maxOnHeel = Math.max(apprLenM >= 3.0 ? 3.50 : 2.50, heelAvailM - 0.5 * stemThkM);
+        rwLenM = autoOn ? maxOnHeel : clamp(shp.wing_len_manual_m, 2.0, 10.0);
+        ruleNote = "Box-U Full-Depth on Heel (GAD-1 / SUB01)";
       } else {
-        // Cantilever return wall: strictly 3.5-4.5m in Auto (aligns with 3.5m Approach Slab!)
+        // Cantilever return wall: covers approach slab cleanly (3.5-4.8m Auto)
         rwLenM = autoOn
-          ? clamp(0.55 * hEmb + 1.25, 3.50, 4.50)
+          ? clamp(0.55 * hEmb + 1.25, Math.max(3.50, apprLenM), 4.80)
           : clamp(shp.wing_len_manual_m, 2.50, 6.00);
-        ruleNote = "Cantilever 3.5–4.5 m (IRC:78 / MNB)";
+        ruleNote = `Cantilever 1:${slopeRatio.toFixed(2).replace(/\.00$/, ".0")} (IRC:78)`;
       }
     } else if (wwType === "splayed_30" || wwType === "splayed_45" || wwType === "straight_90") {
-      const slopeFac = wwType === "splayed_30" ? 1.50 : 1.35;
+      // Exact 1:S_H coping slope length: 0.80m top shoulder + (H_drop * slopeRatio)
+      const hDrop = Math.max(1.4, hEmb + 0.25);
       rwLenM = autoOn
-        ? clamp(slopeFac * hEmb, 3.50, 8.00)
-        : clamp(shp.wing_len_manual_m, 2.50, 10.00);
-      ruleNote = `1:1.5 Embankment Retention L = ${slopeFac.toFixed(2)}×H_emb`;
+        ? clamp(0.80 + hDrop * slopeRatio, 4.00, 12.00)
+        : clamp(shp.wing_len_manual_m, 2.50, 12.00);
+      ruleNote = `1:${slopeRatio.toFixed(2).replace(/\.00$/, ".0")} Slope Coping (L = 0.8 + ${slopeRatio.toFixed(1)}×H_drop)`;
     } else {
       ruleNote = "Open Spill-Through (No Walls)";
     }
@@ -248,7 +255,8 @@
       rw_t_top_m: Math.round(tTopM * 1000) / 1000,
       rw_t_bot_m: Math.round(tBotM * 1000) / 1000,
       heel_avail_m: Math.round(heelAvailM * 100) / 100,
-      approach_slab_len_m: Math.round(clamp(shp.approach_slab_len_m, 0, 6) * 100) / 100,
+      approach_slab_len_m: apprLenM,
+      wing_slope_ratio: Math.round(slopeRatio * 100) / 100,
       h_emb_m: Math.round(hEmb * 100) / 100,
       h_abut_m: Math.round(hAbut * 100) / 100,
       rule_note: ruleNote,
@@ -346,6 +354,10 @@
     rw_sloped: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="46" y="7" width="8" height="25" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><polygon points="14,7 46,7 46,24 14,15" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
     rw_stepped: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="46" y="7" width="8" height="25" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><polygon points="14,7 46,7 46,24 30,24 30,17 14,17" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
     rw_full: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="10" y="26" width="48" height="6" fill="#93c5fd" stroke="#1e40af" stroke-width="1.3"/><rect x="12" y="7" width="40" height="19" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5"/></svg>`,
+
+    wt_sloped: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="48" y="6" width="8" height="26" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><polygon points="10,22 40,8 48,8 48,28 10,28" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/><rect x="8" y="28" width="44" height="4" fill="#93c5fd" stroke="#1e40af" stroke-width="1.1"/></svg>`,
+    wt_stepped: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="48" y="6" width="8" height="26" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><polygon points="10,21 26,21 26,14 38,14 38,8 48,8 48,28 10,28" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/><rect x="8" y="28" width="44" height="4" fill="#93c5fd" stroke="#1e40af" stroke-width="1.1"/></svg>`,
+    wt_level: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="48" y="6" width="8" height="26" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><rect x="10" y="8" width="38" height="20" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5"/><rect x="8" y="28" width="44" height="4" fill="#93c5fd" stroke="#1e40af" stroke-width="1.1"/></svg>`,
 
     ww_return: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="26" y="10" width="8" height="16" fill="#93c5fd" stroke="#1e40af" stroke-width="1.4"/><rect x="34" y="10" width="24" height="3.2" fill="#1e40af"/><rect x="34" y="22.8" width="24" height="3.2" fill="#1e40af"/></svg>`,
     ww_splay30: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="26" y="10" width="8" height="16" fill="#93c5fd" stroke="#1e40af" stroke-width="1.4"/><polygon points="34,10 58,3 59.5,5.8 34,13.2" fill="#1e40af"/><polygon points="34,26 58,33 59.5,30.2 34,22.8" fill="#1e40af"/></svg>`,
@@ -532,6 +544,15 @@
         title: "Spill-Through Abutment combined with Full-Height Splayed Wing Wall",
         detail: "Spill-through abutments normally use short cantilevered return walls rather than full-height retaining splayed wing walls.",
         fix_patch: { wing_wall_type: "return_parallel", return_wall_bottom: "sloped" },
+      });
+    }
+    if ((ctx.abut_fnd === "pile" || ctx.abut_fnd === "well") && shp.wing_wall_type === "return_parallel" && shp.return_wall_bottom === "full_depth") {
+      warns.push({
+        level: "warning",
+        code: "PILE_ABUT_BOXU_MISMATCH",
+        title: "Pile/Well Abutment combined with Box-U Full-Depth Return Wall",
+        detail: "Full-depth Box-U return walls require an extended Open/Raft footing heel. On Pile/Well abutments use Cantilever Sloped Return Wall or Splayed 30° Wing Wall on ground strip footing.",
+        fix_patch: { return_wall_bottom: "sloped" },
       });
     }
     if ((ctx.pier_fnd === "pile" || ctx.pier_fnd === "well") && (ctx.abut_fnd === "pile" || ctx.abut_fnd === "well") && shp.footing_profile === "sloped") {
@@ -777,6 +798,8 @@
       if (activeTab === "wings") {
         const isParallel = draft.wing_wall_type === "return_parallel";
         const isNone = draft.wing_wall_type === "none";
+        const isSplayed = draft.wing_wall_type === "splayed_30" || draft.wing_wall_type === "splayed_45" || draft.wing_wall_type === "straight_90";
+        const isManualLen = draft.wing_len_mode === "manual" || !draft.auto_size_rules;
         return `
           <div class="dl-shp-card">
             <div class="dl-shp-card-hdr"><span>Wing Wall / Return Wall Layout</span><span class="m-badge">IRC:78 / GAD-1</span></div>
@@ -789,37 +812,60 @@
             ], draft, "cols-5")}
             ${!isNone ? `
               ${isParallel ? renderChoiceCards("return_wall_bottom", [
-                { val: "sloped", label: "Cantilever Sloped (3.5–4.5m)", svg: SVG.rw_sloped },
+                { val: "sloped", label: "Cantilever Sloped Bottom", svg: SVG.rw_sloped },
                 { val: "stepped", label: "Cantilever Stepped", svg: SVG.rw_stepped },
                 { val: "full_depth", label: "Full-Depth on Heel (GAD-1)", svg: SVG.rw_full },
-              ], draft) : ""}
+              ], draft) : renderChoiceCards("wing_top_profile", [
+                { val: "sloped", label: `Sloped Coping (1:${Number(draft.wing_slope_ratio || 1.5).toFixed(2).replace(/\.00$/, ".0")})`, svg: SVG.wt_sloped },
+                { val: "stepped", label: "Stepped Coping", svg: SVG.wt_stepped },
+                { val: "level", label: "Level Full-Height Top", svg: SVG.wt_level },
+              ], draft)}
               <div class="dl-shp-ctrl-grid">
                 <div class="dl-shp-ctrl">
                   <div class="dl-shp-ctrl-top">
                     <span>Wall Length</span>
-                    <span class="dl-shp-ctrl-val">${autoD.rw_len_m.toFixed(2)} m (${draft.wing_len_mode === "auto" && draft.auto_size_rules ? "Auto" : "Manual"})</span>
+                    <span class="dl-shp-ctrl-val" data-val-for="wing_len_manual_m">${autoD.rw_len_m.toFixed(2)} m (${!isManualLen ? "Auto" : "Manual"})</span>
                   </div>
-                  <select data-select-key="wing_len_mode" style="margin-bottom:4px">
-                    <option value="auto" ${draft.wing_len_mode === "auto" ? "selected" : ""}>Auto by IRC Rules (${autoD.rule_note})</option>
+                  <select data-select-key="wing_len_mode" style="margin-bottom:4px" ${!draft.auto_size_rules ? "disabled" : ""}>
+                    <option value="auto" ${draft.wing_len_mode === "auto" ? "selected" : ""}>Auto by IRC Rules</option>
                     <option value="manual" ${draft.wing_len_mode === "manual" ? "selected" : ""}>Manual Length Override</option>
                   </select>
-                  ${draft.wing_len_mode === "manual" || !draft.auto_size_rules ? `<input type="range" min="2.5" max="10.0" step="0.5" value="${draft.wing_len_manual_m}" data-range-key="wing_len_manual_m">` : ""}
+                  ${isManualLen ? `<input type="range" min="2.5" max="12.0" step="0.5" value="${draft.wing_len_manual_m}" data-range-key="wing_len_manual_m">` : `<div style="font-size:10.5px;color:#475569">${autoD.rule_note}</div>`}
                 </div>
                 <div class="dl-shp-ctrl">
                   <div class="dl-shp-ctrl-top">
-                    <span>Wall Section &amp; Thickness</span>
-                    <span class="dl-shp-ctrl-val">${Math.round(autoD.rw_t_top_m * 1000)}→${Math.round(autoD.rw_t_bot_m * 1000)} mm</span>
+                    <span>Slope Ratio (1V : H)</span>
+                    <span class="dl-shp-ctrl-val" data-val-for="wing_slope_ratio">1 : ${Number(draft.wing_slope_ratio || 1.5).toFixed(2).replace(/\.00$/, ".0")}</span>
                   </div>
-                  <select data-select-key="return_wall_section" style="margin-bottom:4px">
+                  <select data-select-key="wing_slope_ratio" style="margin-bottom:4px">
+                    <option value="1.5" ${Math.abs(Number(draft.wing_slope_ratio || 1.5) - 1.5) < 0.05 ? "selected" : ""}>1 : 1.5 (IRC Standard Embankment)</option>
+                    <option value="1.75" ${Math.abs(Number(draft.wing_slope_ratio || 1.5) - 1.75) < 0.05 ? "selected" : ""}>1 : 1.75 (Medium Soil Slope)</option>
+                    <option value="2.0" ${Math.abs(Number(draft.wing_slope_ratio || 1.5) - 2.0) < 0.05 ? "selected" : ""}>1 : 2.0 (Soft Soil / Flood Bank)</option>
+                  </select>
+                  <div style="font-size:10.5px;color:#475569">${isSplayed ? "Controls top coping slope & auto wall length" : "Controls cantilever underside slope"}</div>
+                </div>
+                <div class="dl-shp-ctrl">
+                  <div class="dl-shp-ctrl-top">
+                    <span>Wall Section Profile</span>
+                    <span class="dl-shp-ctrl-val">${draft.return_wall_section === "uniform" ? "Uniform" : "Tapered"}</span>
+                  </div>
+                  <select data-select-key="return_wall_section">
                     <option value="tapered" ${draft.return_wall_section === "tapered" ? "selected" : ""}>Tapered Earth-Face (Auto Batter)</option>
                     <option value="uniform" ${draft.return_wall_section === "uniform" ? "selected" : ""}>Uniform Thickness</option>
                   </select>
+                </div>
+                <div class="dl-shp-ctrl">
+                  <div class="dl-shp-ctrl-top">
+                    <span>Top Thickness (Base ${Math.round(autoD.rw_t_bot_m * 1000)} mm)</span>
+                    <span class="dl-shp-ctrl-val" data-val-for="wing_top_thk_mm">${draft.wing_top_thk_mm} mm</span>
+                  </div>
                   <input type="range" min="350" max="600" step="25" value="${draft.wing_top_thk_mm}" data-range-key="wing_top_thk_mm">
                 </div>
               </div>
+              ${isParallel ? `
               <div class="dl-shp-toggles">
                 <label class="dl-shp-chk"><input type="checkbox" data-bool-key="wing_stone_pitching" ${draft.wing_stone_pitching ? "checked" : ""}> 1:1.5 Quarter-Cone Stone Pitching &amp; Toe Wall (GAD-1)</label>
-              </div>
+              </div>` : `<div style="font-size:11px;color:#0f766e;font-weight:600">✓ Splayed / Straight Wing Walls sit on a grounded strip footing + 150mm PCC pad and retain the 1:${Number(draft.wing_slope_ratio || 1.5).toFixed(2).replace(/\.00$/, ".0")} embankment directly.</div>`}
             ` : ""}
           </div>`;
       }
@@ -897,8 +943,8 @@
           <div><span style="color:#64748b">Wing Rebar / PCC</span><br><strong style="color:#0f172a">${qtys.wing_rebar_mt.toFixed(2)} MT${qtys.wing_pcc_m3 > 0 ? ` · ${qtys.wing_pcc_m3.toFixed(1)} m³ PCC` : ""}</strong></div>
         </div>`;
       ov.innerHTML = `
-        <div class="dl-modal-card" style="width:min(880px,96vw);max-height:92vh">
-          <div class="dl-modal-hdr">
+        <div class="dl-modal-card" style="width:min(880px,96vw);max-height:92vh;display:flex;flex-direction:column;overflow:hidden">
+          <div class="dl-modal-hdr" style="flex-shrink:0">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
               ${onBackToSettings ? `<button type="button" class="m-btn sm" id="dl-shp-back">← Settings</button>` : ""}
               <strong style="font-size:15.5px">📐 3D Component Shape Settings</strong>
@@ -907,7 +953,7 @@
             <button type="button" class="dl-icon-btn" id="dl-shp-close-x">✕</button>
           </div>
 
-          <div class="dl-modal-body" style="display:flex;flex-direction:column;gap:10px">
+          <div class="dl-modal-body" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;flex:1 1 auto;min-height:0;padding-bottom:14px">
             <div class="dl-shp-topbar">
               <div class="dl-shp-presets">
                 ${Object.keys(PRESETS).map(pid => `
@@ -935,11 +981,11 @@
             </div>
 
             <div class="dl-shp-pane">${renderTabContent(autoD)}</div>
+          </div>
 
-            <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;padding-top:6px;border-top:1px solid var(--line,#e2e8f0)">
-              <button type="button" class="m-btn sm" id="dl-shp-cancel">Close</button>
-              <button type="button" class="m-btn sm primary" id="dl-shp-save" style="padding:7px 18px;font-weight:700">Save Default Shapes</button>
-            </div>
+          <div style="flex-shrink:0;display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:10px 18px;border-top:1px solid var(--line,#e2e8f0);background:var(--panel,#fff)">
+            <button type="button" class="m-btn sm" id="dl-shp-cancel">Close</button>
+            <button type="button" class="m-btn sm primary" id="dl-shp-save" style="padding:7px 18px;font-weight:700">Save Default Shapes</button>
           </div>
         </div>
       `;
@@ -1009,14 +1055,36 @@
       ov.querySelectorAll("[data-select-key]").forEach(sel => {
         sel.onchange = () => {
           const k = sel.getAttribute("data-select-key");
-          const nxt = Object.assign({}, draft, { [k]: sel.value });
+          const rawVal = k === "wing_slope_ratio" ? Number(sel.value) : sel.value;
+          const nxt = Object.assign({}, draft, { [k]: rawVal });
           delete nxt.preset;
           applyLiveDraft(nxt);
         };
       });
 
+      let _rngTimer = null;
       ov.querySelectorAll("[data-range-key]").forEach(rng => {
+        rng.oninput = () => {
+          const k = rng.getAttribute("data-range-key");
+          const nv = Number(rng.value);
+          const nxt = Object.assign({}, draft, { [k]: nv });
+          delete nxt.preset;
+          draft = normalize(nxt);
+          current = Object.assign({}, draft);
+          saveLocal(current);
+          const ctrl = rng.closest(".dl-shp-ctrl");
+          const vEl = ctrl && ctrl.querySelector(".dl-shp-ctrl-val");
+          if (vEl) {
+            if (k === "footing_edge_ratio") vEl.textContent = `${nv.toFixed(2)} × H`;
+            else if (k === "footing_collar_mm" || k === "abut_cap_front_proj_mm" || k === "wing_top_thk_mm") vEl.textContent = `${Math.round(nv)} mm`;
+            else if (k === "approach_slab_len_m") vEl.textContent = `${nv.toFixed(1)} m`;
+            else if (k === "wing_len_manual_m") vEl.textContent = `${nv.toFixed(2)} m (Manual)`;
+          }
+          if (_rngTimer) clearTimeout(_rngTimer);
+          _rngTimer = setTimeout(() => { triggerLiveRefresh(); }, 45);
+        };
         rng.onchange = () => {
+          if (_rngTimer) { clearTimeout(_rngTimer); _rngTimer = null; }
           const k = rng.getAttribute("data-range-key");
           const nxt = Object.assign({}, draft, { [k]: Number(rng.value) });
           delete nxt.preset;

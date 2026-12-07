@@ -381,51 +381,166 @@ def build_gfc_pack(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     geom_mode = val["geometry_mode"]
+    bridge_fam = str(val.get("bridge_family") or "psc_igirder")
     abut_fnd = val["abut_foundation"].lower()
-    active_sheets = [
-        sh for sh in SHEETS
-        if not (sh["id"] == "FDN01" and abut_fnd not in ("open", "raft", "spread", "shallow"))
-    ]
-    if skip_non_rebar:
-        active_sheets = [sh for sh in active_sheets if sh["has_bbs"]]
+    base_pack_dir = handover_json.parent.parent if handover_json.parent.name == "02_Master_Handover" else handover_json.parent
+    art = ho.get("artifacts") or {}
+    dxf_3d_path = None
+    for ak in ("dxf_3d_file", "dxf_3d_concrete_only_file"):
+        if art.get(ak):
+            cand = (base_pack_dir / str(art[ak])).resolve()
+            if cand.is_file() and cand.stat().st_size > 500:
+                dxf_3d_path = cand
+                break
+    dxf_conc_path = None
+    if art.get("dxf_3d_concrete_only_file"):
+        cand_c = (base_pack_dir / str(art["dxf_3d_concrete_only_file"])).resolve()
+        if cand_c.is_file() and cand_c.stat().st_size > 500:
+            dxf_conc_path = cand_c
+    if dxf_conc_path is None:
+        dxf_conc_path = dxf_3d_path
 
     results: list[dict[str, Any]] = []
     bbs_rows: list[dict[str, Any]] = []
 
-    for sh in active_sheets:
-        tier_dir = out_dir / sh["folder"]
-        tier_dir.mkdir(parents=True, exist_ok=True)
-        lsp_text = adapt_lsp(sh, ho, geom_mode)
-        lsp_text = f";; ACTIVE SAVED STYLE: {style['style_id']} ({style['display_name']})\n" + _apply_style_layers_to_lsp(lsp_text, style)
-        lsp_path = tier_dir / sh["file"]
-        lsp_path.write_text(lsp_text, encoding="utf-8")
+    # Dynamic Multi-Bridge 3D-BIM Mode for ALL non-PSCI bridge families (T-Beam, Slab, Box Culvert, Steel, Truss, Arch, etc.)!
+    if bridge_fam != "psc_igirder":
+        if not dxf_3d_path:
+            raise RuntimeError(f"Dynamic 3D-BIM drawing generation for '{bridge_fam}' requires 01_3D_BIM/Bridge_3D_BIM.dxf in the handover pack.")
+        from compose_a3_gad_elev_halfplan import compose_gad_from_3d_dxf
+        from compose_bridge_lsp_sheet import compose_bridge_lsp
 
-        comp_dir = out_dir / "04_Compiled_DXF_and_PDF" / sh["id"]
-        comp_dir.mkdir(parents=True, exist_ok=True)
-        vr = verify_and_render(str(lsp_path), sh["cmd"], str(comp_dir))
-        if vr["dxf_errors"] != 0:
-            raise RuntimeError(f"{sh['id']} compiled with {vr['dxf_errors']} DXF errors!")
+        n_spans = int(val.get("n_spans") or 1)
+        dyn_plan = [
+            ("GAD01", 3, "03_Foundation_and_GAD", "gad", "General Arrangement Drawing (3D Concrete DXF)", False),
+            ("SUP01", 1, "01_Superstructure", "superstructure_girder", "Superstructure Elevation & Sections", True),
+            ("DCK01", 1, "01_Superstructure", "deck_slab", "Deck Slab & Crash Barrier Details", True),
+            ("SUB01", 2, "02_Substructure", "substructure_abutment", "Abutment & Wing Wall Details", True),
+        ]
+        if n_spans >= 2 and bridge_fam != "rcc_box_culvert":
+            dyn_plan.append(("PIER01", 2, "02_Substructure", "substructure_pier", "Pier Cap & Shaft Details", True))
+        dyn_plan.append(("FDN01", 3, "03_Foundation_and_GAD", "foundation", "Foundation Plan & Section Details", True))
 
-        bars = parse_manifest_bars(lsp_text) if sh["has_bbs"] else []
-        for b in bars:
-            bbs_rows.append({"sheet_id": sh["id"], "sheet_title": sh["title"], **b})
+        for sid, tier_i, fld, dtype, ttl, has_bbs_flag in dyn_plan:
+            tier_dir = out_dir / fld
+            tier_dir.mkdir(parents=True, exist_ok=True)
+            if dtype == "gad":
+                comp_res = compose_gad_from_3d_dxf(
+                    dxf_conc_path or dxf_3d_path,
+                    handover_json,
+                    tier_dir,
+                    style_id=style["style_id"],
+                    paper=str((style.get("sheet") or {}).get("paper_name") or "A1"),
+                    tables=True,
+                    include_section=True,
+                    filename_stem=f"{sid}_{bridge_fam.upper()}_3D_GAD",
+                    sheet_code=sid,
+                )
+            else:
+                comp_res = compose_bridge_lsp(
+                    dxf_3d_path,
+                    handover_json,
+                    tier_dir,
+                    drawing_type=dtype,
+                    style_id=style["style_id"],
+                    sheet_code=sid,
+                    custom_title=ttl,
+                )
+            lsp_p = Path(comp_res["lsp_path"])
+            bars = parse_manifest_bars(lsp_p.read_text(encoding="utf-8")) if has_bbs_flag else []
+            for b in bars:
+                bbs_rows.append({"sheet_id": sid, "sheet_title": ttl, **b})
+            results.append({
+                "id": sid,
+                "tier": tier_i,
+                "folder": fld,
+                "title": ttl,
+                "cmd": sid,
+                "has_bbs": bool(bars),
+                "manifest_bar_count": len(bars),
+                "entities": int(comp_res.get("entities") or 0),
+                "dims": int(comp_res.get("dims") or 0),
+                "dxf_errors": int(comp_res.get("dxf_errors") or 0),
+                "lsp_path": str(lsp_p),
+                "dxf_path": comp_res["dxf_path"],
+                "white_pdf_path": comp_res["white_pdf"],
+                "white_png_path": comp_res["white_png"],
+            })
+    else:
+        active_sheets = [
+            sh for sh in SHEETS
+            if not (sh["id"] == "FDN01" and abut_fnd not in ("open", "raft", "spread", "shallow"))
+        ]
+        if skip_non_rebar:
+            active_sheets = [sh for sh in active_sheets if sh["has_bbs"]]
 
-        results.append({
-            "id": sh["id"],
-            "tier": sh["tier"],
-            "folder": sh["folder"],
-            "title": sh["title"],
-            "cmd": sh["cmd"],
-            "has_bbs": sh["has_bbs"],
-            "manifest_bar_count": len(bars),
-            "entities": vr["entities"],
-            "dims": vr["dims"],
-            "dxf_errors": vr["dxf_errors"],
-            "lsp_path": str(lsp_path),
-            "dxf_path": vr["dxf_path"],
-            "white_pdf_path": vr["white_pdf"],
-            "white_png_path": vr["white_png"],
-        })
+        for sh in active_sheets:
+            tier_dir = out_dir / sh["folder"]
+            tier_dir.mkdir(parents=True, exist_ok=True)
+            lsp_text = adapt_lsp(sh, ho, geom_mode)
+            lsp_text = f";; ACTIVE SAVED STYLE: {style['style_id']} ({style['display_name']})\n" + _apply_style_layers_to_lsp(lsp_text, style)
+            lsp_path = tier_dir / sh["file"]
+            lsp_path.write_text(lsp_text, encoding="utf-8")
+
+            comp_dir = out_dir / "04_Compiled_DXF_and_PDF" / sh["id"]
+            comp_dir.mkdir(parents=True, exist_ok=True)
+            vr = verify_and_render(str(lsp_path), sh["cmd"], str(comp_dir))
+            if vr["dxf_errors"] != 0:
+                raise RuntimeError(f"{sh['id']} compiled with {vr['dxf_errors']} DXF errors!")
+
+            bars = parse_manifest_bars(lsp_text) if sh["has_bbs"] else []
+            for b in bars:
+                bbs_rows.append({"sheet_id": sh["id"], "sheet_title": sh["title"], **b})
+
+            results.append({
+                "id": sh["id"],
+                "tier": sh["tier"],
+                "folder": sh["folder"],
+                "title": sh["title"],
+                "cmd": sh["cmd"],
+                "has_bbs": sh["has_bbs"],
+                "manifest_bar_count": len(bars),
+                "entities": vr["entities"],
+                "dims": vr["dims"],
+                "dxf_errors": vr["dxf_errors"],
+                "lsp_path": str(lsp_path),
+                "dxf_path": vr["dxf_path"],
+                "white_pdf_path": vr["white_pdf"],
+                "white_png_path": vr["white_png"],
+            })
+
+        # Also emit True 3D-Concrete-DXF GAD sheet synced with active 3D component shapes whenever 3D DXF is present!
+        if dxf_conc_path and not skip_non_rebar:
+            from compose_a3_gad_elev_halfplan import compose_gad_from_3d_dxf
+            gad3d_dir = out_dir / "03_Foundation_and_GAD"
+            gad3d_dir.mkdir(parents=True, exist_ok=True)
+            g3d = compose_gad_from_3d_dxf(
+                dxf_conc_path,
+                handover_json,
+                gad3d_dir,
+                style_id=style["style_id"],
+                paper=str((style.get("sheet") or {}).get("paper_name") or "A1"),
+                tables=True,
+                include_section=True,
+                filename_stem="GAD00_3D_CONCRETE_BIM_GAD",
+                sheet_code="GAD00",
+            )
+            results.insert(0, {
+                "id": "GAD00",
+                "tier": 3,
+                "folder": "03_Foundation_and_GAD",
+                "title": "General Arrangement Drawing (True 3D Concrete DXF)",
+                "cmd": "DL_GAD00_A1",
+                "has_bbs": False,
+                "manifest_bar_count": 0,
+                "entities": int(g3d.get("entities") or 0),
+                "dims": int(g3d.get("dims") or 0),
+                "dxf_errors": int(g3d.get("dxf_errors") or 0),
+                "lsp_path": g3d["lsp_path"],
+                "dxf_path": g3d["dxf_path"],
+                "white_pdf_path": g3d["white_pdf"],
+                "white_png_path": g3d["white_png"],
+            })
 
     ap_src = TEMPLATE_DIR / "AUTO_PLOT_PDF.lsp"
     if ap_src.exists():

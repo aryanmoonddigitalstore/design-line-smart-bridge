@@ -206,14 +206,17 @@ def _extract_from_pdf(pdf_path: Path, out_dir: Path) -> dict[str, Any]:
     doc.close()
 
     inner_b = sorted(large_rects, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))[0] if large_rects else None
+    hex_cnt = sum(1 for d in drawings if len(d.get("items") or []) in (6, 7) and d.get("rect") and 4.0 <= d["rect"].width * pt_to_mm <= 11.5)
+    bub_shape = "hexagon" if hex_cnt > max(3, len(circle_radii)) else "circle"
     return {
         "w_mm": w_mm,
         "h_mm": h_mm,
         "layout_type": layout_type,
         "inner_border": list(inner_b) if inner_b else None,
-        "bubble_shape": "circle" if len(circle_radii) >= 4 else "circle",
+        "bubble_shape": bub_shape,
         "bubble_radius_mm": round(statistics.median(circle_radii), 2) if circle_radii else 3.4,
         "circle_count": len(circle_radii),
+        "hex_count": hex_cnt,
         "dominant_colors": [c for c, _ in stroke_colors.most_common(6)],
         "median_lw_mm": round(statistics.median(widths_mm), 3) if widths_mm else 0.18,
         "ocg_layers": ocg_names[:30],
@@ -228,8 +231,11 @@ def _extract_from_dxf(dxf_path: Path, out_dir: Path) -> dict[str, Any]:
     xs: list[float] = []
     ys: list[float] = []
     circle_radii: list[float] = []
+    hex_count = 0
+    pill_count = 0
     bottom_segs = 0
     right_segs = 0
+    seg_mids: list[tuple[float, float]] = []
 
     for e in msp:
         tp = e.dxftype()
@@ -237,6 +243,20 @@ def _extract_from_dxf(dxf_path: Path, out_dir: Path) -> dict[str, Any]:
             s, t = e.dxf.start, e.dxf.end
             xs.extend([float(s.x), float(t.x)])
             ys.extend([float(s.y), float(t.y)])
+            seg_mids.append((0.5 * (float(s.x) + float(t.x)), 0.5 * (float(s.y) + float(t.y))))
+        elif tp == "LWPOLYLINE":
+            pts = [(float(p[0]), float(p[1])) for p in e.get_points("xy")]
+            if pts:
+                px = [p[0] for p in pts]
+                py = [p[1] for p in pts]
+                xs.extend(px)
+                ys.extend(py)
+                pw, ph = max(px) - min(px), max(py) - min(py)
+                seg_mids.append((0.5 * (min(px) + max(px)), 0.5 * (min(py) + max(py))))
+                if e.closed and len(pts) == 6 and 4.0 <= pw <= 12.0 and 4.0 <= ph <= 12.0:
+                    hex_count += 1
+                elif e.closed and len(pts) == 4 and 6.0 <= pw <= 14.0 and 3.5 <= ph <= 9.0:
+                    pill_count += 1
         elif tp == "CIRCLE":
             r = float(e.dxf.radius)
             if 1.8 <= r <= 6.0:
@@ -247,16 +267,15 @@ def _extract_from_dxf(dxf_path: Path, out_dir: Path) -> dict[str, Any]:
     x0 = min(xs) if xs else 0.0
     y0 = min(ys) if ys else 0.0
 
-    for e in msp:
-        if e.dxftype() == "LINE":
-            mx = 0.5 * (float(e.dxf.start.x) + float(e.dxf.end.x)) - x0
-            my = 0.5 * (float(e.dxf.start.y) + float(e.dxf.end.y)) - y0
-            if my < 0.14 * h_mm and mx < 0.55 * w_mm:
-                bottom_segs += 1
-            if mx > 0.70 * w_mm and my > 0.25 * h_mm:
-                right_segs += 1
+    for mx_raw, my_raw in seg_mids:
+        mx = mx_raw - x0
+        my = my_raw - y0
+        if my < 0.14 * h_mm and mx < 0.55 * w_mm:
+            bottom_segs += 1
+        if mx > 0.70 * w_mm and my > 0.25 * h_mm:
+            right_segs += 1
 
-    layout_type = "right_strip" if (right_segs > bottom_segs * 1.5 and right_segs >= 15) else "bottom_strip"
+    layout_type = "right_strip" if (right_segs > bottom_segs * 1.5 and right_segs >= 12) else "bottom_strip"
     dxf_layers: dict[str, Any] = {}
     for lay in doc.layers:
         nm = str(lay.dxf.name)
@@ -270,20 +289,25 @@ def _extract_from_dxf(dxf_path: Path, out_dir: Path) -> dict[str, Any]:
 
     dim_txt = 2.3
     dim_asz = 2.4
+    arrow_det = "closed_filled"
     for ds in doc.dimstyles:
         if float(ds.dxf.get("dimtxt", 0.0)) > 0:
             dim_txt = round(float(ds.dxf.dimtxt), 2)
         if float(ds.dxf.get("dimasz", 0.0)) > 0:
             dim_asz = round(float(ds.dxf.dimasz), 2)
+        if "ARCHTICK" in str(ds.dxf.get("dimblk", "")).upper():
+            arrow_det = "architectural_tick"
 
+    bub_shape = "hexagon" if hex_count > max(2, len(circle_radii)) else ("pill_box" if pill_count > max(3, len(circle_radii)) else "circle")
     out_dir.mkdir(parents=True, exist_ok=True)
     return {
         "w_mm": w_mm,
         "h_mm": h_mm,
         "layout_type": layout_type,
         "inner_border": None,
-        "bubble_shape": "circle" if circle_radii else "circle",
+        "bubble_shape": bub_shape,
         "bubble_radius_mm": round(statistics.median(circle_radii), 2) if circle_radii else 3.4,
+        "arrow_type": arrow_det,
         "dxf_layers": dxf_layers,
         "dim_txt_h_mm": dim_txt,
         "dimasz_mm": dim_asz,
@@ -317,6 +341,7 @@ def learn_style_from_sample(
     layout_override: str = "auto",
     bubble_override: str = "auto",
     arrow_override: str = "auto",
+    paper_override: str = "auto",
     set_default: bool = False,
 ) -> Path:
     """Inspect a sample bridge drawing (`.pdf`, `.dxf`, `.lsp`, `.png`/`.jpg`, or folder) and save a style profile."""
@@ -346,13 +371,28 @@ def learn_style_from_sample(
         info = _extract_from_lsp(primary, out_dir)
     elif ext in (".png", ".jpg", ".jpeg"):
         shutil.copy2(primary, out_dir / "reference_sheet.png")
-        info = {"w_mm": 841.0, "h_mm": 594.0, "layout_type": "bottom_strip", "inner_border": None, "bubble_shape": "circle", "bubble_radius_mm": 3.4}
+        w_img, h_img = 841.0, 594.0
+        try:
+            import fitz
+            pix = fitz.Pixmap(str(primary))
+            if pix.width > 0 and pix.height > 0:
+                ratio = max(pix.width, pix.height) / min(pix.width, pix.height)
+                if 1.35 <= ratio <= 1.50:
+                    w_img, h_img = 841.0, 594.0
+        except Exception:
+            pass
+        info = {"w_mm": w_img, "h_mm": h_img, "layout_type": "bottom_strip", "inner_border": None, "bubble_shape": "circle", "bubble_radius_mm": 3.4}
     else:
         raise ValueError(f"Unsupported sample drawing format '{ext}'. Provide .pdf, .dxf, .lsp, .png, or .jpg.")
 
     layout_type = info["layout_type"] if layout_override == "auto" else layout_override
     prof = _base_template_profile(layout_type)
-    _apply_sheet_geometry(prof, float(info["w_mm"]), float(info["h_mm"]), layout_type, info.get("inner_border"))
+    w_eff, h_eff = float(info["w_mm"]), float(info["h_mm"])
+    if paper_override != "auto":
+        pmap = {n: (w, h) for n, w, h in ISO_PAPERS}
+        if paper_override.upper() in pmap:
+            w_eff, h_eff = pmap[paper_override.upper()]
+    _apply_sheet_geometry(prof, w_eff, h_eff, layout_type, info.get("inner_border") if paper_override == "auto" else None)
 
     prof["style_id"] = sid
     prof["display_name"] = display_name.strip() or f"Learned Bridge Style ({primary.stem})"
@@ -365,6 +405,8 @@ def learn_style_from_sample(
     prof["bar_callouts"]["bubble_radius_mm"] = float(info.get("bubble_radius_mm") or 3.4)
     if arrow_override != "auto":
         prof["dimensions"]["arrow_type"] = arrow_override
+    elif "arrow_type" in info:
+        prof["dimensions"]["arrow_type"] = info["arrow_type"]
     if "dim_txt_h_mm" in info:
         prof["typography"]["dim_txt_h_mm"] = float(info["dim_txt_h_mm"])
     if "dimasz_mm" in info:
@@ -389,11 +431,65 @@ def learn_style_from_sample(
     return prof_path
 
 
+def clone_style(source_id: str, new_id: str, display_name: str = "", *, paper_override: str = "auto", layout_override: str = "auto", bubble_override: str = "auto", arrow_override: str = "auto", set_default: bool = False) -> Path:
+    """Create a new saved style by cloning & customizing an existing style profile."""
+    src_prof = copy.deepcopy(load_style_profile(source_id))
+    sid = _slugify(new_id)
+    out_dir = STYLES_DIR / sid
+    out_dir.mkdir(parents=True, exist_ok=True)
+    layout_type = str(src_prof["titleblock"]["layout_type"]) if layout_override == "auto" else layout_override
+    w_eff, h_eff = float(src_prof["sheet"]["width_mm"]), float(src_prof["sheet"]["height_mm"])
+    if paper_override != "auto":
+        pmap = {n: (w, h) for n, w, h in ISO_PAPERS}
+        if paper_override.upper() in pmap:
+            w_eff, h_eff = pmap[paper_override.upper()]
+    if paper_override != "auto" or layout_override != "auto":
+        _apply_sheet_geometry(src_prof, w_eff, h_eff, layout_type, None)
+    src_prof["style_id"] = sid
+    src_prof["display_name"] = display_name.strip() or f"{src_prof.get('display_name', source_id)} ({sid})"
+    src_prof["created_at"] = datetime.now(timezone.utc).isoformat()
+    if bubble_override != "auto":
+        src_prof["bar_callouts"]["bubble_shape"] = bubble_override
+    if arrow_override != "auto":
+        src_prof["dimensions"]["arrow_type"] = arrow_override
+    prof_path = out_dir / "style_profile.json"
+    prof_path.write_text(json.dumps(src_prof, indent=2), encoding="utf-8")
+    idx = load_index()
+    idx.setdefault("styles", {})[sid] = {
+        "style_id": sid,
+        "display_name": src_prof["display_name"],
+        "profile_path": f"{sid}/style_profile.json",
+        "paper_name": src_prof["sheet"]["paper_name"],
+        "titleblock_layout": layout_type,
+        "bubble_shape": src_prof["bar_callouts"]["bubble_shape"],
+        "created_at": src_prof["created_at"],
+    }
+    if set_default:
+        idx["active_default_style"] = sid
+    save_index(idx)
+    return prof_path
+
+
+def delete_style(style_id: str) -> None:
+    sid = _slugify(style_id)
+    if sid in ("design_line_consultant_a1", "irc_morth_right_strip_a1"):
+        raise ValueError(f"Cannot delete built-in base style '{sid}'.")
+    idx = load_index()
+    if sid in (idx.get("styles") or {}):
+        del idx["styles"][sid]
+    if idx.get("active_default_style") == sid:
+        idx["active_default_style"] = "design_line_consultant_a1"
+    save_index(idx)
+    sdir = STYLES_DIR / sid
+    if sdir.is_dir():
+        shutil.rmtree(sdir, ignore_errors=True)
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Manage & Learn Bridge GFC Drawing Styles (K-142)")
+    ap = argparse.ArgumentParser(description="Manage & Learn Bridge GFC Drawing Styles (K-142 / K-149)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_list = sub.add_parser("list", help="List all saved bridge drawing styles")
+    sub.add_parser("list", help="List all saved bridge drawing styles")
 
     p_show = sub.add_parser("show", help="Inspect a saved bridge drawing style")
     p_show.add_argument("style_id", help="Saved style_id")
@@ -405,10 +501,24 @@ def main() -> int:
     p_learn.add_argument("sample_path", help="Path to sample .pdf, .dxf, .lsp, .png/.jpg, or folder")
     p_learn.add_argument("--id", required=True, help="Unique style_id to save (e.g. pwd_haryana_a1)")
     p_learn.add_argument("--name", default="", help="Human-readable display name")
+    p_learn.add_argument("--paper", default="auto", choices=["auto", "A0", "A1", "A2", "A3"])
     p_learn.add_argument("--layout", default="auto", choices=["auto", "bottom_strip", "right_strip", "corner_box"])
     p_learn.add_argument("--bubble", default="auto", choices=["auto", "circle", "hexagon", "pill_box"])
     p_learn.add_argument("--arrow", default="auto", choices=["auto", "closed_filled", "architectural_tick"])
     p_learn.add_argument("--set-default", action="store_true", help="Make this learned style the active default")
+
+    p_clone = sub.add_parser("clone", help="Clone & customize a saved drawing style into a new style_id")
+    p_clone.add_argument("source_id", help="Existing source style_id")
+    p_clone.add_argument("--id", required=True, help="New unique style_id")
+    p_clone.add_argument("--name", default="", help="Display name")
+    p_clone.add_argument("--paper", default="auto", choices=["auto", "A0", "A1", "A2", "A3"])
+    p_clone.add_argument("--layout", default="auto", choices=["auto", "bottom_strip", "right_strip", "corner_box"])
+    p_clone.add_argument("--bubble", default="auto", choices=["auto", "circle", "hexagon", "pill_box"])
+    p_clone.add_argument("--arrow", default="auto", choices=["auto", "closed_filled", "architectural_tick"])
+    p_clone.add_argument("--set-default", action="store_true")
+
+    p_del = sub.add_parser("delete", help="Delete a user-learned style profile")
+    p_del.add_argument("style_id", help="style_id to remove")
 
     args = ap.parse_args()
 
@@ -445,6 +555,7 @@ def main() -> int:
             layout_override=args.layout,
             bubble_override=args.bubble,
             arrow_override=args.arrow,
+            paper_override=args.paper,
             set_default=args.set_default,
         )
         prof = json.loads(out.read_text(encoding="utf-8"))
@@ -453,6 +564,21 @@ def main() -> int:
             f"  Detected Paper: {prof['sheet']['paper_name']} ({prof['sheet']['width_mm']}x{prof['sheet']['height_mm']} mm) | "
             f"Layout: {prof['titleblock']['layout_type']} | Bubble: {prof['bar_callouts']['bubble_shape']} (R={prof['bar_callouts']['bubble_radius_mm']} mm)"
         )
+        return 0
+
+    if args.cmd == "clone":
+        out = clone_style(
+            args.source_id, args.id, args.name,
+            paper_override=args.paper, layout_override=args.layout,
+            bubble_override=args.bubble, arrow_override=args.arrow,
+            set_default=args.set_default,
+        )
+        print(f"CLONED STYLE: {args.id} -> {out}")
+        return 0
+
+    if args.cmd == "delete":
+        delete_style(args.style_id)
+        print(f"DELETED STYLE: {args.style_id}")
         return 0
 
     return 0

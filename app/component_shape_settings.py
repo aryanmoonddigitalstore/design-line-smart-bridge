@@ -32,11 +32,13 @@ DEFAULT_COMPONENT_SHAPES: dict[str, Any] = {
     # 3. Abutment Wing Walls & Return Walls
     "wing_wall_type": "return_parallel",        # "return_parallel" | "splayed_30" | "splayed_45" | "straight_90" | "none"
     "return_wall_bottom": "sloped",             # "sloped" (Cantilever 1:1.5) | "stepped" | "full_depth" (Seated on Heel)
+    "wing_top_profile": "sloped",               # "sloped" (1:S_H Coping) | "stepped" | "level" (for splayed/straight wings)
+    "wing_slope_ratio": 1.5,                    # 1.5 (IRC 1:1.5) | 1.75 | 2.0 (Soft Soil 1:2.0)
     "return_wall_section": "tapered",           # "tapered" (450->750/850mm) | "uniform"
     "wing_len_mode": "auto",                    # "auto" (IRC rule) | "manual"
-    "wing_len_manual_m": 4.0,                   # 2.5..10.0 when wing_len_mode == "manual"
+    "wing_len_manual_m": 4.0,                   # 2.5..12.0 when wing_len_mode == "manual"
     "wing_top_thk_mm": 450,                     # 300..600
-    "wing_stone_pitching": False,               # True = Quarter-Cone 1:1.5 stone pitching & toe wall (GAD-1 style)
+    "wing_stone_pitching": False,               # True = Quarter-Cone 1:1.5 stone pitching & toe wall (parallel return only)
     # 4. Pier Cap & Pier Shaft
     "pier_cap_profile": "curved",               # "curved" (Concave OT Arch) | "chamfered" (Linear Taper) | "flat"
     "pier_wall_cutwater": "semicircular",       # "semicircular" | "pointed" (60 deg) | "square"
@@ -127,6 +129,7 @@ _VALID_ENUMS: dict[str, tuple[str, ...]] = {
     "abut_cap_profile": ("curved", "chamfered", "flat"),
     "wing_wall_type": ("return_parallel", "splayed_30", "splayed_45", "straight_90", "none"),
     "return_wall_bottom": ("sloped", "stepped", "full_depth"),
+    "wing_top_profile": ("sloped", "stepped", "level"),
     "return_wall_section": ("tapered", "uniform"),
     "wing_len_mode": ("auto", "manual"),
     "pier_cap_profile": ("curved", "chamfered", "flat"),
@@ -187,32 +190,34 @@ def compute_auto_abutment_wall_dims(
     # 3. Distance from abutment center to back edge of footing heel
     heel_avail_m = max(1.2, abs(fnd_u_offset_m) + 0.5 * fnd_w_long_m) if (fnd_u_offset_m * sgn_back >= 0) else max(1.2, 0.5 * fnd_w_long_m - abs(fnd_u_offset_m))
 
-    # 4. Rule-based Wing / Return Wall Length (measured behind Dirt Wall rear face or Stem rear face)
+    # 4. Rule-based Wing / Return Wall Length (measured behind Dirt Wall rear face)
+    slope_ratio = max(1.25, min(2.50, float(shp.get("wing_slope_ratio") or 1.5)))
+    appr_len_m = round(max(0.0, min(6.0, float(shp["approach_slab_len_m"]))), 2)
     if ww_type == "return_parallel":
         if rw_bot == "full_depth":
-            # Box/U-Type Solid Return Wall (GAD 1 / SUB01): MUST sit 100% on abutment footing heel (zero floating overhang!)
+            # Box/U-Type Solid Return Wall (GAD 1 / SUB01): seated on heel & at least long enough to cover approach slab
             if auto_on:
-                rw_len_m = round(max(2.2, heel_avail_m - 0.5 * stem_thk_m), 3)
+                rw_len_m = round(max(3.50 if appr_len_m >= 3.0 else 2.50, heel_avail_m - 0.5 * stem_thk_m), 3)
             else:
-                rw_len_m = round(min(max(2.0, float(shp["wing_len_manual_m"])), max(2.5, heel_avail_m - 0.5 * stem_thk_m + 0.5)), 3)
+                rw_len_m = round(max(2.0, min(10.0, float(shp["wing_len_manual_m"]))), 3)
         else:
             # Cantilever Return Wall (IRC:78 & MNB-210+012): Strictly capped at 3.5-4.5m in Auto mode!
             if auto_on:
-                rw_len_m = round(max(3.50, min(4.50, 0.55 * h_emb + 1.25)), 3)
+                rw_len_m = round(max(max(3.50, appr_len_m), min(4.80, 0.55 * h_emb + 1.25)), 3)
             else:
                 rw_len_m = round(max(2.50, min(6.00, float(shp["wing_len_manual_m"]))), 3)
     elif ww_type in ("splayed_30", "splayed_45", "straight_90"):
-        ang_deg = 30.0 if ww_type == "splayed_30" else (45.0 if ww_type == "splayed_45" else 90.0)
         if auto_on:
-            # IRC:78 embankment retention length for 1:1.5 slope: L_wing ~ 1.45 * H_emb (clamped 3.5..8.0m)
-            slope_fac = 1.35 if ang_deg >= 45.0 else 1.50
-            rw_len_m = round(max(3.50, min(8.00, slope_fac * h_emb)), 3)
+            # True IRC:78 Embankment Slope Geometry: horizontal top landing (0.8m) + (H_drop * slope_ratio)
+            # where H_drop = (FRL + 0.9m barrier) - (GL + 0.65m end newel) = H_emb + 0.25m
+            h_drop = max(1.4, h_emb + 0.25)
+            l_req = 0.80 + h_drop * slope_ratio
+            rw_len_m = round(max(4.00, min(12.00, l_req)), 3)
         else:
-            rw_len_m = round(max(2.50, min(10.00, float(shp["wing_len_manual_m"]))), 3)
+            rw_len_m = round(max(2.50, min(12.00, float(shp["wing_len_manual_m"]))), 3)
     else:
         rw_len_m = 0.0
 
-    appr_len_m = round(max(0.0, min(6.0, float(shp["approach_slab_len_m"]))), 2)
     return {
         "front_ovh_m": round(front_ovh_m, 3),
         "cap_front_proj_m": round(0.5 * stem_thk_m + front_ovh_m, 3),
@@ -221,6 +226,7 @@ def compute_auto_abutment_wall_dims(
         "rw_t_bot_m": round(t_bot_m, 3),
         "heel_avail_m": round(heel_avail_m, 3),
         "approach_slab_len_m": appr_len_m,
+        "wing_slope_ratio": round(slope_ratio, 2),
         "h_emb_m": round(h_emb, 3),
         "h_abut_m": round(h_abut, 3),
     }
@@ -249,7 +255,8 @@ def normalize_component_shape_settings(raw: dict[str, Any] | None) -> dict[str, 
 
     for k, lo, hi, nd in (
         ("footing_edge_ratio", 0.35, 0.80, 2),
-        ("wing_len_manual_m", 2.5, 10.0, 2),
+        ("wing_len_manual_m", 2.5, 12.0, 2),
+        ("wing_slope_ratio", 1.25, 2.50, 2),
         ("approach_slab_len_m", 0.0, 6.0, 2),
     ):
         if k in raw and raw[k] is not None:
@@ -348,6 +355,15 @@ def validate_component_shape_combinations(
         })
 
     # 4. Pile / Well Foundation + Sloped Open Footing
+    if (abut_fnd in ("pile", "well")) and shp["wing_wall_type"] == "return_parallel" and shp["return_wall_bottom"] == "full_depth":
+        warnings.append({
+            "level": "warning",
+            "code": "PILE_ABUT_BOXU_MISMATCH",
+            "title": "Pile/Well Abutment combined with Box-U Full-Depth Return Wall",
+            "detail": "Full-depth Box-U return walls require an extended Open/Raft footing heel. On Pile/Well abutments use Cantilever Sloped Return Wall or Splayed 30° Wing Wall on ground strip footing.",
+            "fix_patch": {"return_wall_bottom": "sloped"},
+        })
+
     if pier_fnd in ("pile", "well") and abut_fnd in ("pile", "well") and shp["footing_profile"] == "sloped":
         warnings.append({
             "level": "info",
