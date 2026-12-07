@@ -767,7 +767,7 @@ def _build_3d_concrete_bridge(
 
         if is_open and f_prof == "sloped":
             z_sh = z_fbot + max(350.0, cap_h * edge_ratio)
-            collar = 220.0
+            collar = float(shp.get("footing_collar_mm", 220.0))
             tx0 = max(x0_f + 120.0, min(x1_f - 240.0, sx_c - stem_half_x - collar))
             tx1 = min(x1_f - 120.0, max(tx0 + 240.0, sx_c + stem_half_x + collar))
             if is_abut:
@@ -905,26 +905,53 @@ def _build_3d_concrete_bridge(
         })
 
     # -------------------------------------------------------------------------
-    # D. ABUTMENTS (A1 & A2: Curved/Haunched Cap, Dirt Wall, Corbel, Stoppers, Return Walls, Approach Slab & Sloped Foundation)
+    # D. ABUTMENTS (A1 & A2: IRC Rule Auto-Sized Cap, Dirt Wall, Corbel, Stoppers, Return/Wing Walls, Approach Slab & Sloped Foundation)
     # -------------------------------------------------------------------------
+    from app.component_shape_settings import compute_auto_abutment_wall_dims
+
     abuts_geom: list[dict[str, Any]] = []
     ab_t = float(ctx.abut_stem_t_mm or 950.0)
     ab_cap_style = shp["abut_cap_profile"]
-    ab_cap_h = 680.0 if ab_cap_style == "flat" else max(850.0, float(ctx.abut_cap_h_mm or 920.0))
-    ab_cap_f = 0.5 * ab_t + float(shp["abut_cap_front_proj_mm"])
-    ab_cap_b = max(0.5 * ab_t + 550.0, float(ctx.abut_cap_back_proj_mm or 880.0))
+    ab_cap_h = 680.0 if ab_cap_style == "flat" else max(850.0, float(ctx.abut_cap_h_mm or 880.0))
+    ab_cap_b = max(0.5 * ab_t + 570.0, float(ctx.abut_cap_back_proj_mm or 880.0))
     dw_t = float(ctx.dirt_wall_t_mm or 350.0)
-    rw_t = float(ctx.return_wall_t_mm or 400.0)
-    rw_len = float(ctx.return_wall_len_mm or 3600.0)
     z_ab_cap_bot = z_cap_top - ab_cap_h
     z_afnd_top = z_mm(ctx.abut_fnd_top_rl_m)
     if z_afnd_top > z_ab_cap_bot - 1500.0:
         z_afnd_top = z_ab_cap_bot - max(2400.0, float(ctx.abut_stem_h_mm or 3500.0))
     ab_fnd_w = float(ctx.abut_cap_fnd_w_mm or 4500.0)
+    ab_fnd_h = float(ctx.abut_cap_fnd_h_mm or 1200.0)
     ab_fnd_kind = str(ctx.abut_found_kind or "open").lower()
     is_ab_open = "pile" not in ab_fnd_kind and "well" not in ab_fnd_kind
+    is_box_u = shp["wing_wall_type"] == "return_parallel" and shp["return_wall_bottom"] == "full_depth"
+    if is_ab_open and is_box_u and shp["auto_size_rules"]:
+        ab_fnd_w = max(ab_fnd_w, ab_t + max(4200.0, min(7500.0, (z_frl - z_afnd_top) * 0.75)))
 
     for ai, (xa, sgn_back) in enumerate([(ctx.support_x_mm[0], -1.0), (ctx.support_x_mm[-1], +1.0)]):
+        ecc_frac = 0.28 if is_box_u else 0.22
+        fnd_u_off = (
+            sgn_back * min(ab_fnd_w * ecc_frac, max(450.0, (ab_fnd_w - ab_t) * ecc_frac))
+            if (is_ab_open and shp["footing_abut_symmetry"] != "symmetric")
+            else sgn_back * 200.0
+        )
+        auto_d = compute_auto_abutment_wall_dims(
+            frl_m=ctx.frl_m,
+            gl_m=ctx.lowest_bed_rl_m + (z_afnd_top + 1500.0) / 1000.0,
+            fnd_top_rl_m=z_ref_m + z_afnd_top / 1000.0,
+            stem_thk_m=ab_t / 1000.0,
+            fnd_w_long_m=ab_fnd_w / 1000.0,
+            fnd_u_offset_m=fnd_u_off / 1000.0,
+            sgn_back=sgn_back,
+            dirt_wall_thk_m=dw_t / 1000.0,
+            cap_back_proj_m=ab_cap_b / 1000.0,
+            shapes=shp,
+        )
+        ab_cap_f = auto_d["cap_front_proj_m"] * 1000.0
+        rw_len = auto_d["rw_len_m"] * 1000.0
+        rw_t = auto_d["rw_t_top_m"] * 1000.0
+        rw_t_bot = auto_d["rw_t_bot_m"] * 1000.0
+        appr_len_mm = auto_d["approach_slab_len_m"] * 1000.0
+
         _add_bearing_row(xa, [0.0])
         # Abutment Seat Cap (Curved OT Concave Fillet / Linear 45 deg Haunch / Flat)
         x_cf = xa - sgn_back * ab_cap_f
@@ -959,99 +986,115 @@ def _build_3d_concrete_bridge(
         else:
             sc.add_box(min(x_cf, x_cb), max(x_cf, x_cb), -hW, hW, z_ab_cap_bot, z_cap_top, "CONC_ABUTMENT", skew_tan)
 
-        # Abutment Seismic Stoppers (Outer + Inner Arrestor Blocks)
+        # Abutment Seismic Stoppers (Outer Arrestor Blocks)
         if shp["abut_seismic_stoppers"]:
             stop_h = min(650.0, max(420.0, (z_soffit - z_cap_top) + 160.0))
             x_st_mid = 0.5 * (x_cf + (x_cb - sgn_back * dw_t))
             for y_st in (-hW + 280.0, +hW - 280.0):
                 sc.add_box(x_st_mid - 260.0, x_st_mid + 260.0, y_st - 220.0, y_st + 220.0, z_cap_top, z_cap_top + stop_h, "CONC_ABUTMENT", skew_tan, record_preview=False)
 
-        # Dirt Wall behind girder ends up to FRL + 300x300 45-deg Approach Corbel + 3.5m Approach Slab
+        # Dirt Wall (top flush at z_deck_top = FRL - wc) + 300x300 Approach Corbel + Approach Slab
         x_dw0 = xa + sgn_back * (ab_cap_b - dw_t)
         x_dw1 = xa + sgn_back * ab_cap_b
-        sc.add_box(min(x_dw0, x_dw1), max(x_dw0, x_dw1), -hW, hW, z_cap_top, z_frl - 20.0, "CONC_ABUTMENT", skew_tan)
-        if shp["abut_approach_corbel"]:
+        sc.add_box(min(x_dw0, x_dw1), max(x_dw0, x_dw1), -hW, hW, z_cap_top, z_deck_top, "CONC_ABUTMENT", skew_tan)
+        if shp["abut_approach_corbel"] and appr_len_mm > 200.0:
             z_ap_bot = z_frl - 300.0
             x_brk_out = x_dw1 + sgn_back * 320.0
             sc.add_extruded_xz_along_y(-hW, hW, [
                 (x_dw1, z_ap_bot - 620.0), (x_brk_out, z_ap_bot - 300.0),
                 (x_brk_out, z_ap_bot), (x_dw1, z_ap_bot),
             ], "CONC_ABUTMENT", skew_tan, record_preview=False)
-        # 3.50m Approach Slab + 150mm PCC
-        x_ap_end = x_dw1 + sgn_back * 3500.0
-        sc.add_box(min(x_dw1, x_ap_end), max(x_dw1, x_ap_end), -hW, hW, z_frl - 300.0, z_frl, "CONC_DECK", skew_tan, record_preview=False)
-        sc.add_box(min(x_dw1, x_ap_end), max(x_dw1, x_ap_end), -hW, hW, z_frl - 450.0, z_frl - 300.0, "CONC_PCC", skew_tan, record_preview=False)
+        if appr_len_mm > 400.0:
+            x_ap_end = x_dw1 + sgn_back * appr_len_mm
+            sc.add_box(min(x_dw1, x_ap_end), max(x_dw1, x_ap_end), -hW, hW, z_frl - 300.0, z_frl, "CONC_DECK", skew_tan, record_preview=False)
+            sc.add_box(min(x_dw1, x_ap_end), max(x_dw1, x_ap_end), -hW, hW, z_frl - 450.0, z_frl - 300.0, "CONC_PCC", skew_tan, record_preview=False)
 
         # Abutment Stem Wall
         sc.add_box(xa - 0.5 * ab_t, xa + 0.5 * ab_t, -hW, hW, z_afnd_top, z_ab_cap_bot, "CONC_ABUTMENT", skew_tan)
 
-        # Twin Wing Walls / Return Walls extending into embankment (Parallel / Splayed 30° / 45° / Straight 90° / None)
+        # Twin Wing Walls / Return Walls — Monolithic 0mm Attachment + IRC Auto-Sized!
         ww_type = shp["wing_wall_type"]
-        x_rw0 = xa + sgn_back * (0.5 * ab_t)
-        x_rw1 = xa + sgn_back * (0.5 * ab_t + rw_len)
-        z_rw_top = z_frl + bh_cb * 0.85
-        z_rw_bot_in = max(z_afnd_top, z_ab_cap_bot - 900.0)
+        z_rw_top = z_deck_top + bh_cb
+        z_fnd_sh = (z_afnd_top - ab_fnd_h) + max(350.0, ab_fnd_h * float(shp["footing_edge_ratio"]))
+        x_fnd_heel_edge = xa + fnd_u_off + sgn_back * (0.5 * ab_fnd_w)
         rw_bot_style = shp["return_wall_bottom"]
-        if ww_type in ("splayed_30", "splayed_45", "straight_90"):
+        if ww_type in ("splayed_30", "splayed_45", "straight_90") and rw_len > 1000.0:
             ang_rad = math.radians(30.0 if ww_type == "splayed_30" else (45.0 if ww_type == "splayed_45" else 90.0))
-            w_len_mm = max(3600.0, min(8500.0, rw_len * 1.15))
-            z_tip_top = max(z_rw_bot_in + 1100.0, min(z_rw_top - 800.0, z_rw_top - w_len_mm / 1.85))
-            z_tip_bot = z_rw_bot_in if rw_bot_style == "full_depth" else min(z_tip_top - 950.0, z_rw_bot_in + 450.0)
-            t_bot = max(rw_t + 250.0, 720.0) if shp["return_wall_section"] != "uniform" else rw_t
+            w_len_mm = max(3200.0, min(9500.0, rw_len))
+            top_flat_mm = min(850.0, w_len_mm * 0.22)
+            x_root_w = x_sb - sgn_back * 200.0
+            foot_h_w = max(450.0, min(900.0, ab_fnd_h)) if ab_fnd_kind == "open" else 600.0
+            z_wbase = (z_afnd_top - ab_fnd_h) + foot_h_w if ab_fnd_kind == "open" else z_afnd_top
+            z_wfnd_bot = z_wbase - foot_h_w
+            z_tip_top = max(z_wbase + 1250.0, min(z_rw_top - 1150.0, z_rw_top - (w_len_mm - top_flat_mm) / 1.5))
+            foot_toe_w = 550.0
+            faces_w = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+
+            def _add_wing_seg(xa0: float, ya0: float, za_t: float, xb0: float, yb0: float, zb_t: float, tb_s: float, tt_s: float, zb_s: float, lay_s: str, nx_s: float, ny_s: float) -> None:
+                v_s = [
+                    (xa0 + ya0 * skew_tan, ya0, zb_s),
+                    (xb0 + yb0 * skew_tan, yb0, zb_s),
+                    ((xb0 + nx_s * tb_s) + (yb0 + ny_s * tb_s) * skew_tan, yb0 + ny_s * tb_s, zb_s),
+                    ((xa0 + nx_s * tb_s) + (ya0 + ny_s * tb_s) * skew_tan, ya0 + ny_s * tb_s, zb_s),
+                    (xa0 + ya0 * skew_tan, ya0, za_t),
+                    (xb0 + yb0 * skew_tan, yb0, zb_t),
+                    ((xb0 + nx_s * tt_s) + (yb0 + ny_s * tt_s) * skew_tan, yb0 + ny_s * tt_s, zb_t),
+                    ((xa0 + nx_s * tt_s) + (ya0 + ny_s * tt_s) * skew_tan, ya0 + ny_s * tt_s, za_t),
+                ]
+                m_s = sc.msp.add_mesh(dxfattribs={"layer": lay_s})
+                with m_s.edit_data() as md_s:
+                    md_s.vertices = v_s
+                    md_s.faces = faces_w
+                sc.concrete_meshes += 1
+                sc._bump(lay_s)
+
             for y_side in (-1.0, 1.0):
                 y_rt = y_side * hW
                 dx_u = sgn_back * math.cos(ang_rad)
                 dy_v = y_side * math.sin(ang_rad)
                 nx_u = sgn_back * math.sin(ang_rad)
                 ny_v = -y_side * math.cos(ang_rad)
-                x_tip = x_rw0 + dx_u * w_len_mm
+                x_flt = x_root_w + dx_u * top_flat_mm
+                y_flt = y_rt + dy_v * top_flat_mm
+                x_tip = x_root_w + dx_u * w_len_mm
                 y_tip = y_rt + dy_v * w_len_mm
-                verts_w = [
-                    (x_rw0 + y_rt * skew_tan, y_rt, z_rw_bot_in),
-                    (x_tip + y_tip * skew_tan, y_tip, z_tip_bot),
-                    ((x_tip + nx_u * t_bot) + (y_tip + ny_v * t_bot) * skew_tan, y_tip + ny_v * t_bot, z_tip_bot),
-                    ((x_rw0 + nx_u * t_bot) + (y_rt + ny_v * t_bot) * skew_tan, y_rt + ny_v * t_bot, z_rw_bot_in),
-                    (x_rw0 + y_rt * skew_tan, y_rt, z_rw_top),
-                    (x_tip + y_tip * skew_tan, y_tip, z_tip_top),
-                    ((x_tip + nx_u * rw_t) + (y_tip + ny_v * rw_t) * skew_tan, y_tip + ny_v * rw_t, z_tip_top),
-                    ((x_rw0 + nx_u * rw_t) + (y_rt + ny_v * rw_t) * skew_tan, y_rt + ny_v * rw_t, z_rw_top),
-                ]
-                faces_w = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
-                mesh_w = sc.msp.add_mesh(dxfattribs={"layer": "CONC_ABUTMENT"})
-                with mesh_w.edit_data() as md_w:
-                    md_w.vertices = verts_w
-                    md_w.faces = faces_w
-                sc.concrete_meshes += 1
-                sc._bump("CONC_ABUTMENT")
-        elif ww_type != "none":
+                # Horizontal top shoulder + sloped wing wall stem + grounded strip footing
+                _add_wing_seg(x_root_w, y_rt, z_rw_top, x_flt, y_flt, z_rw_top, rw_t_bot, rw_t, z_wbase, "CONC_ABUTMENT", nx_u, ny_v)
+                _add_wing_seg(x_flt, y_flt, z_rw_top, x_tip, y_tip, z_tip_top, rw_t_bot, rw_t, z_wbase, "CONC_ABUTMENT", nx_u, ny_v)
+                f_w = rw_t_bot + 2.0 * foot_toe_w
+                _add_wing_seg(x_root_w - nx_u * foot_toe_w, y_rt - ny_v * foot_toe_w, z_wbase, x_tip - nx_u * foot_toe_w + dx_u * 350.0, y_tip - ny_v * foot_toe_w + dy_v * 350.0, z_wbase, f_w, f_w, z_wfnd_bot, "CONC_FOUNDATION", nx_u, ny_v)
+        elif ww_type != "none" and rw_len > 1000.0:
             for y_side in (-1.0, 1.0):
                 y_r0 = y_side * (hW - rw_t) if y_side > 0 else -hW
                 y_r1 = hW if y_side > 0 else -(hW - rw_t)
-                if rw_bot_style == "sloped":
-                    z_rw_bot_out = min(z_rw_top - 1250.0, max(z_rw_bot_in + 500.0, z_rw_bot_in + rw_len / 1.85))
-                    sc.add_extruded_xz_along_y(y_r0, y_r1, [
-                        (x_rw0, z_rw_bot_in), (x_rw1, z_rw_bot_out), (x_rw1, z_rw_top), (x_rw0, z_rw_top),
-                    ], "CONC_ABUTMENT", skew_tan, record_preview=False)
+                if rw_bot_style == "full_depth":
+                    x_end_fd = x_fnd_heel_edge if abs(x_fnd_heel_edge - x_sb) > 1200.0 else (x_dw1 + sgn_back * rw_len)
+                    z_base_fd = min(z_afnd_top, z_fnd_sh + 50.0)
+                    sc.add_box(min(x_sf, x_end_fd), max(x_sf, x_end_fd), y_r0, y_r1, z_base_fd, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
                 elif rw_bot_style == "stepped":
-                    x_mid_rw = x_rw0 + sgn_back * (rw_len * 0.52)
-                    z_tier2 = min(z_rw_top - 1350.0, max(z_rw_bot_in + 800.0, z_frl - 2100.0))
-                    sc.add_box(min(x_rw0, x_mid_rw), max(x_rw0, x_mid_rw), y_r0, y_r1, z_rw_bot_in, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
-                    sc.add_box(min(x_mid_rw, x_rw1), max(x_mid_rw, x_rw1), y_r0, y_r1, z_tier2, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
+                    x_anc = x_sb - sgn_back * 250.0
+                    x_end_c = x_dw1 + sgn_back * rw_len
+                    x_mid_rw = x_dw1 + sgn_back * (rw_len * 0.50)
+                    z_t1 = max(z_afnd_top + 250.0, z_ab_cap_bot - 750.0)
+                    z_t2 = min(z_rw_top - 1350.0, max(z_t1 + 850.0, z_frl - 1850.0))
+                    sc.add_box(min(x_anc, x_mid_rw), max(x_anc, x_mid_rw), y_r0, y_r1, z_t1, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
+                    sc.add_box(min(x_mid_rw, x_end_c), max(x_mid_rw, x_end_c), y_r0, y_r1, z_t2, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
                 else:
-                    sc.add_box(min(x_rw0, x_rw1), max(x_rw0, x_rw1), y_r0, y_r1, z_rw_bot_in, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
+                    x_anc = x_sb - sgn_back * 250.0
+                    x_end_c = x_dw1 + sgn_back * rw_len
+                    z_b_rt = max(z_afnd_top + 200.0, z_ab_cap_bot - 750.0)
+                    z_b_tip = min(z_rw_top - 1250.0, max(z_b_rt + 550.0, z_b_rt + rw_len / 1.65))
+                    sc.add_extruded_xz_along_y(y_r0, y_r1, [
+                        (x_anc, z_b_rt), (x_dw1, z_b_rt), (x_end_c, z_b_tip), (x_end_c, z_rw_top), (x_anc, z_rw_top),
+                    ], "CONC_ABUTMENT", skew_tan, record_preview=False)
 
         # Abutment Foundation (asymmetric toe/heel offset into backfill for open/raft footings!)
-        fnd_u_off = (
-            sgn_back * min(ab_fnd_w * 0.22, max(450.0, (ab_fnd_w - ab_t) * 0.22))
-            if (is_ab_open and shp["footing_abut_symmetry"] != "symmetric")
-            else sgn_back * 200.0
-        )
         _add_foundation(
             xa + fnd_u_off,
             ab_fnd_kind,
             ab_fnd_w,
             float(ctx.abut_cap_fnd_l_mm or W),
-            float(ctx.abut_cap_fnd_h_mm or 1200.0),
+            ab_fnd_h,
             z_afnd_top,
             float(ctx.abut_pile_dia_mm or 1000.0),
             int(ctx.abut_pile_n_long or 2),

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app.component_shape_settings import (
     COMPONENT_SHAPE_PRESETS,
     DEFAULT_COMPONENT_SHAPES,
+    compute_auto_abutment_wall_dims,
     normalize_component_shape_settings,
 )
 from app.bridge_3d_pure_dxf_exporter import export_pure_3d_bridge_dxf
@@ -20,11 +21,34 @@ def test_component_shape_normalizer_and_presets():
     assert d["footing_profile"] == "sloped"
     assert d["abut_cap_profile"] == "curved"
     assert d["pier_cap_profile"] == "curved"
+    assert d["auto_size_rules"] is True
 
-    pwd = normalize_component_shape_settings({"preset": "pwd_sub01_chamfered"})
-    assert pwd["preset"] == "pwd_sub01_chamfered"
-    assert pwd["abut_cap_profile"] == "chamfered"
-    assert pwd["pier_wall_cutwater"] == "pointed"
+    boxu = normalize_component_shape_settings({"preset": "katra_sub01_boxu"})
+    assert boxu["preset"] == "katra_sub01_boxu"
+    assert boxu["abut_cap_profile"] == "chamfered"
+    assert boxu["return_wall_bottom"] == "full_depth"
+    assert boxu["wing_stone_pitching"] is True
+
+    river = normalize_component_shape_settings({"preset": "pwd_sub01_chamfered"})
+    assert river["preset"] == "pwd_sub01_chamfered"
+    assert river["wing_wall_type"] == "splayed_30"
+    assert river["pier_wall_cutwater"] == "pointed"
+
+    # Auto IRC wall sizing rules: cantilever strictly 3.5..4.5m, never 12m floating!
+    ad_cant = compute_auto_abutment_wall_dims(
+        frl_m=110.0, gl_m=104.0, fnd_top_rl_m=102.0, stem_thk_m=1.0,
+        fnd_w_long_m=5.0, fnd_u_offset_m=-1.0, sgn_back=-1.0,
+        dirt_wall_thk_m=0.35, cap_back_proj_m=1.0, shapes=d,
+    )
+    assert 3.5 <= ad_cant["rw_len_m"] <= 4.5
+    assert 0.15 <= ad_cant["front_ovh_m"] <= 0.25
+
+    ad_boxu = compute_auto_abutment_wall_dims(
+        frl_m=110.0, gl_m=104.0, fnd_top_rl_m=102.0, stem_thk_m=1.0,
+        fnd_w_long_m=7.5, fnd_u_offset_m=-1.8, sgn_back=-1.0,
+        dirt_wall_thk_m=0.35, cap_back_proj_m=1.0, shapes=boxu,
+    )
+    assert ad_boxu["rw_len_m"] <= ad_boxu["heel_avail_m"]
 
     custom = normalize_component_shape_settings({"footing_profile": "stepped", "abut_cap_front_proj_mm": 500})
     assert custom["preset"] == "custom"
