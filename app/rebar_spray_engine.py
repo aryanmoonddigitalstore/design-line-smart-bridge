@@ -881,12 +881,19 @@ def get_sub_domain_instances_mm(
     dw_h = float(p.get("dirtWallH", 1800.0))
     has_sub01 = bool(p.get("hasSub01Details"))
     cov_cap = min(cov, 45.0) if has_sub01 else cov
+    # Haunched (curved / chamfered) cap: only the top `nose_h` head spans the full cap width -> keep cap & dirt-wall bars inside it
+    cap_prof = str(p.get("capProfile") or "").lower()
+    haunched_cap = cap_prof in ("curved", "chamfered")
+    nose_h = min(cap_h, max(250.0, float(p.get("capNoseHMm") or 0.44 * cap_h))) if haunched_cap else cap_h
     if sd == "abut_cap":
         cap_w = (abt + front_p + corb_b) if has_sub01 else abt
         cx_cap = (0.5 * (front_p - corb_b)) if has_sub01 else 0.0
+        if haunched_cap and has_sub01:
+            z0h = abh + cap_h - nose_h + cov_cap
+            return [{"cx": cx_cap, "cy": 0.0, "z0": z0h, "wx": max(200.0, cap_w - 2.0 * cov_cap), "ly": max(400.0, abl - 2.0 * cov_cap), "hz": max(150.0, nose_h - 2.0 * cov_cap), "r_core": 0.5 * cap_w - cov_cap, "dir_x": 1.0}]
         return [{"cx": cx_cap, "cy": 0.0, "z0": abh + 50.0, "wx": max(200.0, cap_w - 2.0 * cov_cap), "ly": max(400.0, abl - 2.0 * cov_cap), "hz": max(300.0, cap_h - 50.0 - cov_cap), "r_core": 0.5 * cap_w - cov_cap, "dir_x": 1.0}]
     if sd == "dirt_wall":
-        z_anc = abh + 85.0 if has_sub01 else abh + 0.5 * cap_h + 80.0
+        z_anc = (abh + cap_h - nose_h + 60.0) if haunched_cap else (abh + 85.0 if has_sub01 else abh + 0.5 * cap_h + 80.0)
         z_top_d = abh + cap_h + dw_h - cov_cap
         return [{
             "cx": -0.5 * abt - corb_b + 0.5 * dw_t,
@@ -898,6 +905,24 @@ def get_sub_domain_instances_mm(
             "r_core": 0.5 * dw_t,
             "dir_x": 1.0,
         }]
+    if sd == "bearing_pedestal" and isinstance(p.get("pedBoxesMm"), list) and p.get("pedBoxesMm"):
+        anch_p = min(500.0, cap_h - 75.0)
+        return [
+            {"cx": float(b.get("cx", 0) or 0), "cy": float(b.get("cy", 0) or 0), "z0": abh + cap_h - anch_p,
+             "wx": max(200.0, float(b.get("wx") or 900) - 90.0), "ly": max(200.0, float(b.get("ly") or 900) - 90.0),
+             "hz": max(120.0, anch_p + float(b.get("h") or 210) - 45.0),
+             "r_core": 0.5 * min(float(b.get("wx") or 900), float(b.get("ly") or 900)) - 45.0, "dir_x": 1.0}
+            for b in p["pedBoxesMm"]
+        ]
+    if sd == "seismic_stopper" and isinstance(p.get("stopperBoxesMm"), list):
+        out_st = []
+        for b in p["stopperBoxesMm"]:
+            anch = min(float(b.get("anch") or 420), cap_h - 75.0)
+            out_st.append({"cx": float(b.get("cx", 0) or 0), "cy": float(b.get("cy", 0) or 0), "z0": abh + cap_h - anch,
+                           "wx": max(150.0, float(b.get("wx") or 520) - 90.0), "ly": max(150.0, float(b.get("ly") or 700) - 90.0),
+                           "hz": max(150.0, anch + float(b.get("h") or 550) - 45.0),
+                           "r_core": 0.5 * min(float(b.get("wx") or 520), float(b.get("ly") or 700)) - 45.0, "dir_x": 1.0})
+        return out_st
     if sd == "bearing_pedestal":
         ped_w = 900.0
         sp_g = min(3000.0, (abl - 2000.0) / 2.0)

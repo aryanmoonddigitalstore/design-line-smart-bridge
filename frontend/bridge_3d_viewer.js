@@ -567,9 +567,10 @@
 
     // Bearing & Pedestal stack + exact IRC:83 Part II/III/IV dimensions driven live by Input Bearing Type (`P.brgType`)!
     const rawBrgInp = String(P.brgType || (r.brg && r.brg.selType) || "auto").toLowerCase();
+    const maxSpanGeoL = spanX.length > 1 ? Math.max(...spanX.slice(1).map((xv, i) => xv - spanX[i])) : 0;
     const effBrgType = (rawBrgInp === "elastomeric" || rawBrgInp === "pot_ptfe" || rawBrgInp === "spherical")
       ? rawBrgInp
-      : ((maxSpanL >= 22.0 || ["psci", "box", "splate", "sbox", "truss", "arch", "cs", "extra", "susp"].includes(btype)) ? "pot_ptfe" : "elastomeric");
+      : ((maxSpanGeoL >= 22.0 || ["psci", "box", "splate", "sbox", "truss", "arch", "cs", "extra", "susp"].includes(btype)) ? "pot_ptfe" : "elastomeric");
     const brgType = effBrgType;
     const brgH = effBrgType === "elastomeric" ? 0.08 : (effBrgType === "spherical" ? (isLongSpan ? 0.24 : 0.19) : (isLongSpan ? 0.18 : 0.14));
     const pedH = effBrgType === "elastomeric" ? 0.27 : (effBrgType === "spherical" ? (isLongSpan ? 0.31 : 0.235) : (isLongSpan ? 0.28 : 0.21));
@@ -1057,6 +1058,55 @@
   //    - includeFullPolylines=false -> fast BBS metadata + representative GAD projection polylines
   //    - includeFullPolylines=true  -> complete 3D cage polylines across every member for WebGL rendering
   // =========================================================================
+  // Single source of truth for abutment-seat features (pedestals + seismic stoppers) in channel (u, v) coords,
+  // shared by concrete rendering AND template-rebar mapping so cages always sit inside the drawn concrete.
+  function computeAbutSeatFeatures(abSpec, yBrgs, secSkew, wcThk, brg, capProfile) {
+    const sgn = abSpec.backfill_sgn;
+    const sec = secSkew || 1;
+    const uFront = -sgn * abSpec.cap_front_proj_m;
+    const uBack = +sgn * abSpec.cap_back_proj_m;
+    const uDwFront = uBack - sgn * abSpec.dirt_wall_thk_m;
+    const hVAb = ((abSpec.seat_width_trans_m || 8.5) / 2) * sec;
+    const zCapTop = abSpec.z_cap_top_m;
+    const capH = abSpec.cap_h_m;
+    const flatCap = String(capProfile || "curved") === "flat";
+    const noseH = flatCap ? capH : Math.min(capH * 0.50, Math.max(0.32, capH * 0.44));
+    const ys = (yBrgs || []).slice().sort((a, b) => a - b);
+    const pedW = (brg && brg.ped_w_m) || 0.9, pedL = (brg && brg.ped_l_m) || pedW, pedH = (brg && brg.ped_h_m) || 0.21;
+    const maxBrgV = ys.length ? Math.max(...ys.map(y => Math.abs(y))) * sec : 0;
+    const peds = ys.map(y => ({ u0: -0.5 * pedL, u1: 0.5 * pedL, v0: y * sec - 0.5 * pedW, v1: y * sec + 0.5 * pedW, h: pedH }));
+    const stoppers = [];
+    const stopTransH = clamp(abSpec.z_soffit_m - zCapTop + 0.16, 0.55, 0.65);
+    const stopLongH = clamp((abSpec.frl_m - wcThk - zCapTop) * 0.42, 0.85, 1.20);
+    const uTsHalf = clamp(Math.abs(uFront - uDwFront) * 0.36, 0.24, 0.40);
+    // Transverse stopper: 700 mm wide (SUB01) but never closer than 150 mm to the outer pedestal (no clash!)
+    const vTsIn = Math.max(hVAb - 0.70, maxBrgV + 0.5 * pedW + 0.15);
+    if (hVAb - vTsIn >= 0.25) {
+      [-1, +1].forEach(sv => stoppers.push({
+        kind: "trans", side: sv, u0: -uTsHalf, u1: uTsHalf,
+        v0: sv < 0 ? -hVAb : vTsIn, v1: sv < 0 ? -vTsIn : hVAb,
+        vFace: sv * vTsIn, h: stopTransH, anch: 0.42,
+      }));
+    }
+    // Longitudinal stopper: flush on Dirt-Wall front face, stops 20 mm short of the girder end (0.42 m behind CL bearing)
+    const lsLen = Math.min(0.52, Math.abs(uDwFront) - 0.42 - 0.02);
+    if (lsLen >= 0.25) {
+      const uLsB = uDwFront - sgn * lsLen;
+      for (let si = 0; si < ys.length - 1; si++) {
+        const bay = Math.abs(ys[si + 1] - ys[si]) * sec;
+        if (bay < 1.25) continue;
+        const vMid = 0.5 * (ys[si] + ys[si + 1]) * sec;
+        const hv = Math.min(0.375, bay * 0.26);
+        stoppers.push({
+          kind: "long", u0: Math.min(uDwFront, uLsB), u1: Math.max(uDwFront, uLsB),
+          v0: vMid - hv, v1: vMid + hv, uFace: uLsB, h: stopLongH,
+          anch: flatCap ? 0.54 : Math.max(0.20, Math.min(0.54, noseH - 0.06)),
+        });
+      }
+    }
+    return { peds, stoppers, noseH, flatCap };
+  }
+
   function buildIS2502RebarModel(geo, includeFullPolylines) {
     const W = geo.deck.overall_width_m;
     const ds = geo.deck.slab_thk_m;
@@ -1746,12 +1796,42 @@
             const capHMm = Math.round(Math.max(0.5, abSpec.cap_h_m || 0.9) * 1000);
             const frlA = aIdx === 0 ? (geo.spans[0].frl_start_m) : (geo.spans[geo.spans.length - 1].frl_end_m);
             const dwHMm = Math.round(Math.max(0.6, frlA - abSpec.z_cap_top_m) * 1000);
+            // Pass the TRUE drawn abutment geometry so template bars fit the concrete 1:1 (not the template's SUB01 sample sizes)
+            const shpA = geo.component_shapes || {};
+            const secA = geo.sec_skew || 1;
+            const capProfA = String(shpA.abut_cap_profile || "curved");
+            const featA = computeAbutSeatFeatures(abSpec, (geo.bearings && geo.bearings.y_positions_m) || [], secA, geo.deck.wearing_coat_m || 0.065, geo.bearings || {}, capProfA);
+            const halfStem = abSpec.stem_thk_m / 2;
+            const corbBMm = Math.round(Math.max(0.1, abSpec.cap_back_proj_m - halfStem) * secA * 1000);
+            const toSprayBox = (bx) => ({
+              cx: Math.round(-sgn * 0.5 * (bx.u0 + bx.u1) * secA * 1000),
+              cy: Math.round(0.5 * (bx.v0 + bx.v1) / secA * 1000),
+              wx: Math.round(Math.abs(bx.u1 - bx.u0) * secA * 1000),
+              ly: Math.round(Math.abs(bx.v1 - bx.v0) / secA * 1000),
+              h: Math.round(bx.h * 1000),
+              anch: Math.round((bx.anch || 0.5) * 1000),
+            });
+            const wwTypeA = String(shpA.wing_wall_type || "return_parallel");
             const pack = buildCompiledSpray("abutment", "abutment", {
               abL: Math.round((abSpec.seat_width_trans_m || W) * 1000),
               abH: hAbMm,
               abT: tAbMm,
               capH: capHMm,
               dirtWallH: dwHMm,
+              frontProj: Math.round(Math.max(0.05, abSpec.cap_front_proj_m - halfStem) * secA * 1000),
+              corbB: corbBMm,
+              dirtWallT: Math.round(abSpec.dirt_wall_thk_m * secA * 1000),
+              returnWallL: corbBMm + Math.round((abSpec.return_wall_len_m || 3.5) * secA * 1000),
+              rwTopT: Math.round((abSpec.return_wall_thk_m || 0.45) * 1000),
+              rwBotT: Math.round((abSpec.return_wall_thk_bot_m || abSpec.return_wall_thk_m || 0.45) * 1000),
+              capProfile: capProfA,
+              capNoseHMm: Math.round(featA.noseH * 1000),
+              pedBoxesMm: featA.peds.map(toSprayBox),
+              stopperBoxesMm: shpA.abut_seismic_stoppers === false ? [] : featA.stoppers.map(toSprayBox),
+            }, sg => {
+              const sd = String(((sg && sg.bar_line) || {}).sub_domain || "").toLowerCase();
+              if (sd === "return_wall" && (wwTypeA !== "return_parallel" || shpA.wing_wall_type === "none")) return false;
+              return true;
             });
             if (!pack) return;
             tplMeta = pack.spec.tpl;
@@ -5425,42 +5505,26 @@
         // Bearings & Chamfered Pedestals on Abutment Cap
         buildBearingRow(xa, 0.0, zCapTop, abSpec.z_soffit_m, yBrgs);
 
-        // Abutment Seismic Stoppers (Exact SUB01: 2 Outer Transverse 800x700x550 + Inter-Girder Longitudinal 520x750x1200 flush with Dirt Wall + 14mm Elastomer Pads!)
+        // Abutment Seismic Stoppers (SUB01 type: outer Transverse + inter-girder Longitudinal flush with Dirt Wall + 14 mm elastomer pads)
+        // Geometry comes from computeAbutSeatFeatures() — the SAME boxes used for the stopper rebar cages (zero clash with pedestals/girders).
         if (shp.abut_seismic_stoppers !== false) {
           activeCompTag = "bearing";
-          const uDwFrontSt = uBack - sgn * abSpec.dirt_wall_thk_m;
-          const stopTransH = Math.min(0.65, Math.max(0.55, (abSpec.z_soffit_m - zCapTop) + 0.16));
-          const stopLongH = Math.min(Math.max(0.85, (abSpec.frl_m - wcThk - zCapTop) * 0.42), 1.20);
-          const uTsHalf = Math.min(0.40, Math.max(0.24, Math.abs(uFront - uDwFrontSt) * 0.36));
-          const uTsMid = 0.0; // Centered on CL Bearing (u = 0)
+          const featC = computeAbutSeatFeatures(abSpec, yBrgs, secSkew, wcThk, geo.bearings, shp.abut_cap_profile || "curved");
           const elPadMat3d = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65, metalness: 0.1 });
-          // 1. Two Outer Transverse Seismic Stoppers (800(X) x 700(Y) x 550(H)) flush at BOTH cap ends
-          [-1, +1].forEach(sideV => {
-            const vTsOut = sideV * hVAb;
-            const vTsIn = sideV * Math.max(0.5, hVAb - 0.70);
-            addChannelBox(xa, uTsMid - uTsHalf, uTsMid + uTsHalf, Math.min(vTsIn, vTsOut), Math.max(vTsIn, vTsOut), zCapTop, zCapTop + stopTransH, mats.subConc);
-            // 14mm x 138mm Elastomer impact pad on inner face (facing outer girder)
-            const vEp0 = Math.min(vTsIn, vTsIn - sideV * 0.015);
-            const vEp1 = Math.max(vTsIn, vTsIn - sideV * 0.015);
-            addChannelBox(xa, uTsMid - uTsHalf * 0.90, uTsMid + uTsHalf * 0.90, vEp0, vEp1, zCapTop + stopTransH - 0.165, zCapTop + stopTransH - 0.025, elPadMat3d);
-          });
-          // 2. Inter-Girder Longitudinal Seismic Stoppers (520(X) x 750(Y) x 1200(H)) at EVERY adjacent girder midpoint, flush against Dirt Wall front face!
-          const uLsSpan = Math.min(0.52, Math.max(0.30, Math.abs(uDwFrontSt - 0.48 * sgn)));
-          const uLs0 = Math.min(uDwFrontSt, uDwFrontSt - sgn * uLsSpan);
-          const uLs1 = Math.max(uDwFrontSt, uDwFrontSt - sgn * uLsSpan);
-          const uLsFace = uDwFrontSt - sgn * uLsSpan;
-          const yBrgsSorted = yBrgs.slice().sort((a, b) => a - b);
-          for (let si = 0; si < yBrgsSorted.length - 1; si++) {
-            const vLsMid = 0.5 * (yBrgsSorted[si] + yBrgsSorted[si + 1]) * secSkew;
-            const bayGapV = Math.abs(yBrgsSorted[si + 1] - yBrgsSorted[si]) * secSkew;
-            if (bayGapV >= 1.25) {
-              const lsHalfV = Math.min(0.375, bayGapV * 0.26);
-              addChannelBox(xa, uLs0, uLs1, vLsMid - lsHalfV, vLsMid + lsHalfV, zCapTop, zCapTop + stopLongH, mats.subConc);
-              const uEp0 = Math.min(uLsFace, uLsFace - sgn * 0.015);
-              const uEp1 = Math.max(uLsFace, uLsFace - sgn * 0.015);
-              addChannelBox(xa, uEp0, uEp1, vLsMid - lsHalfV * 0.90, vLsMid + lsHalfV * 0.90, zCapTop + stopLongH - 0.165, zCapTop + stopLongH - 0.025, elPadMat3d);
+          featC.stoppers.forEach(st => {
+            addChannelBox(xa, st.u0, st.u1, st.v0, st.v1, zCapTop, zCapTop + st.h, mats.subConc);
+            if (st.kind === "trans") {
+              const vE0 = Math.min(st.vFace, st.vFace - st.side * 0.015);
+              const vE1 = Math.max(st.vFace, st.vFace - st.side * 0.015);
+              const uh = 0.45 * (st.u1 - st.u0);
+              addChannelBox(xa, -uh, uh, vE0, vE1, zCapTop + st.h - 0.165, zCapTop + st.h - 0.025, elPadMat3d);
+            } else {
+              const uE0 = Math.min(st.uFace, st.uFace - sgn * 0.015);
+              const uE1 = Math.max(st.uFace, st.uFace - sgn * 0.015);
+              const vm = 0.5 * (st.v0 + st.v1), vh = 0.45 * (st.v1 - st.v0);
+              addChannelBox(xa, uE0, uE1, vm - vh, vm + vh, zCapTop + st.h - 0.165, zCapTop + st.h - 0.025, elPadMat3d);
             }
-          }
+          });
         }
 
         // Integral Dirt Wall (top flush under road wearing coat) + 300x300 45-deg Approach Corbel + Approach Slab

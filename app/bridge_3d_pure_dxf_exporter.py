@@ -1047,10 +1047,12 @@ def _build_3d_concrete_bridge(
             stop_th = min(650.0, max(550.0, (z_soffit - z_cap_top) + 160.0))
             stop_lh = min(1200.0, max(800.0, (z_deck_top - z_cap_top) * 0.42))
             x_dw_f_st = xa + sgn_back * (ab_cap_b - dw_t)
-            # 1. Two Outer Transverse Stoppers (800x700x550) at BOTH outer ends of cap aligned with CL Bearing
-            for side_ts in (-1.0, +1.0):
-                y_ts0 = min(side_ts * hW, side_ts * (hW - 700.0))
-                y_ts1 = max(side_ts * hW, side_ts * (hW - 700.0))
+            # 1. Two Outer Transverse Stoppers (SUB01 700 mm wide) at BOTH outer ends, never closer than 150 mm to the outer pedestal
+            max_brg_y = max([abs(float(v)) for v in brg_ys] or [0.0])
+            y_ts_in = max(hW - 700.0, max_brg_y + 0.5 * ped_w + 150.0)
+            for side_ts in ((-1.0, +1.0) if (hW - y_ts_in) >= 250.0 else ()):
+                y_ts0 = min(side_ts * hW, side_ts * y_ts_in)
+                y_ts1 = max(side_ts * hW, side_ts * y_ts_in)
                 sc.add_box(xa - 400.0, xa + 400.0, y_ts0, y_ts1, z_cap_top, z_cap_top + stop_th, "CONC_ABUTMENT", skew_tan, record_preview=False)
             # 2. Inter-Girder Longitudinal Stoppers (520x750x1200) flush against Dirt Wall front face
             ys_sorted = sorted(brg_ys)

@@ -402,14 +402,32 @@
     const corbB = Number(p.corbB || 420), frontP = Number(p.frontProj || 150), dwT = Number(p.dirtWallT || 350), dwH = Number(p.dirtWallH || 1800);
     const hasSub01 = Boolean(p.hasSub01Details);
     const covCap = hasSub01 ? Math.min(cov, 45) : cov;
+    // Haunched (curved / chamfered) cap: only the top `noseH` head spans the full cap width -> keep cap & dirt-wall bars inside it
+    const capProf = String(p.capProfile || "").toLowerCase();
+    const haunchedCap = capProf === "curved" || capProf === "chamfered";
+    const noseH = haunchedCap ? Math.min(capH, Math.max(250, Number(p.capNoseHMm || 0.44 * capH))) : capH;
     if (sd === "abut_cap") {
       const capW = hasSub01 ? (abt + frontP + corbB) : abt;
       const cxCap = hasSub01 ? (0.5 * (frontP - corbB)) : 0;
+      if (haunchedCap && hasSub01) {
+        const z0h = abh + capH - noseH + covCap;
+        return [{ cx: cxCap, cy: 0, z0: z0h, wx: Math.max(200, capW - 2 * covCap), ly: Math.max(400, abl - 2 * covCap), hz: Math.max(150, noseH - 2 * covCap), r_core: 0.5 * capW - covCap, dir_x: 1 }];
+      }
       return [{ cx: cxCap, cy: 0, z0: abh + 50, wx: Math.max(200, capW - 2 * covCap), ly: Math.max(400, abl - 2 * covCap), hz: Math.max(300, capH - 50 - covCap), r_core: 0.5 * capW - covCap, dir_x: 1 }];
     }
     if (sd === "dirt_wall") {
-      const zAnc = hasSub01 ? (abh + 85) : (abh + 0.5 * capH + 80), zTopD = abh + capH + dwH - covCap;
+      const zAnc = haunchedCap ? (abh + capH - noseH + 60) : (hasSub01 ? (abh + 85) : (abh + 0.5 * capH + 80)), zTopD = abh + capH + dwH - covCap;
       return [{ cx: -0.5 * abt - corbB + 0.5 * dwT, cy: 0, z0: zAnc, wx: Math.max(90, dwT - (hasSub01 ? 90 : 110)), ly: Math.max(400, abl - 2 * covCap), hz: Math.max(300, zTopD - zAnc), r_core: 0.5 * dwT, dir_x: 1 }];
+    }
+    if (sd === "bearing_pedestal" && Array.isArray(p.pedBoxesMm) && p.pedBoxesMm.length) {
+      const anchP = Math.min(500, capH - 75);
+      return p.pedBoxesMm.map(b => ({ cx: Number(b.cx || 0), cy: Number(b.cy || 0), z0: abh + capH - anchP, wx: Math.max(200, Number(b.wx || 900) - 90), ly: Math.max(200, Number(b.ly || 900) - 90), hz: Math.max(120, anchP + Number(b.h || 210) - 45), r_core: 0.5 * Math.min(Number(b.wx || 900), Number(b.ly || 900)) - 45, dir_x: 1 }));
+    }
+    if (sd === "seismic_stopper" && Array.isArray(p.stopperBoxesMm)) {
+      return p.stopperBoxesMm.map(b => {
+        const anch = Math.min(Number(b.anch || 420), capH - 75);
+        return { cx: Number(b.cx || 0), cy: Number(b.cy || 0), z0: abh + capH - anch, wx: Math.max(150, Number(b.wx || 520) - 90), ly: Math.max(150, Number(b.ly || 700) - 90), hz: Math.max(150, anch + Number(b.h || 550) - 45), r_core: 0.5 * Math.min(Number(b.wx || 520), Number(b.ly || 700)) - 45, dir_x: 1 };
+      });
     }
     if (sd === "bearing_pedestal") {
       const pedW = 900, spG = Math.min(3000, (abl - 2000) / 2), xBrg = 0.5 * abt + frontP - 650, zP0 = abh + capH - 500;
