@@ -3065,8 +3065,9 @@
       .dl-rs-pill { display:inline-block; padding:2px 7px; border-radius:99px; font-size:10px; font-weight:800; background:var(--green); color:#fff; }
       .dl-rs-pill-new { background:#0284c7; color:#fff; }
       .dl-rs-pill-star { background:#d97706; color:#fff; }
-      .dl-rs-btn-star { border-color:#d97706 !important; color:#b45309 !important; background:#fffbeb !important; font-weight:700 !important; }
-      .dl-rs-btn-star.is-def { background:#d97706 !important; color:#fff !important; }
+      .dl-rs-btn-star { border-color:#cbd5e1 !important; color:#64748b !important; background:#f8fafc !important; font-weight:600 !important; }
+      .dl-rs-btn-star:hover { border-color:#d97706 !important; color:#b45309 !important; background:#fffbeb !important; }
+      .dl-rs-btn-star.is-def { background:#d97706 !important; border-color:#b45309 !important; color:#fff !important; font-weight:800 !important; }
       .dl-rs-btn-3d { background:#1d4ed8 !important; border-color:#1d4ed8 !important; color:#fff !important; font-weight:700 !important; }
       .dl-rs-vbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid var(--line); background:var(--paper); }
       .dl-rs-3dhost { width:100%; height:540px; position:relative; overflow:hidden; background:#0f172a; }
@@ -3185,15 +3186,24 @@
           </div>
         </div>`;
 
+      const activeInList = Boolean(state.activeTemplateId && compRep.ranked.some(x => x.id === state.activeTemplateId));
+      const effectiveActiveId = activeInList
+        ? state.activeTemplateId
+        : (compRep.chosenTpl ? compRep.chosenTpl.id : "");
       const sortedRanked = compRep.ranked.slice().sort((a, b) => {
+        const aAct = effectiveActiveId && a.id === effectiveActiveId ? 1 : 0;
+        const bAct = effectiveActiveId && b.id === effectiveActiveId ? 1 : 0;
+        if (aAct !== bAct) return bAct - aAct;
+        const aDef = (a.isDefault || (curDefId && curDefId === a.id)) ? 1 : 0;
+        const bDef = (b.isDefault || (curDefId && curDefId === b.id)) ? 1 : 0;
+        if (aDef !== bDef) return bDef - aDef;
         const a15 = Array.isArray(a.lspSheetIds) && a.lspSheetIds.length > 0 ? 1 : 0;
         const b15 = Array.isArray(b.lspSheetIds) && b.lspSheetIds.length > 0 ? 1 : 0;
         if (a15 !== b15) return b15 - a15;
         return 0;
       });
       templatesHtml += sortedRanked.map(rk => {
-        const isChosen = (state.activeTemplateId && state.activeTemplateId === rk.id)
-          || (!state.activeTemplateId && compRep.chosenTpl && compRep.chosenTpl.id === rk.id);
+        const isChosen = Boolean(effectiveActiveId && effectiveActiveId === rk.id);
         const isNew = state.lastCreatedTplId && state.lastCreatedTplId === rk.id;
         const isDef = Boolean(rk.isDefault || (curDefId && curDefId === rk.id));
         const spInfo = rk.liveSpray || null;
@@ -3220,8 +3230,9 @@
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:5px">
               <span style="font-family:monospace;font-size:10.5px;color:var(--ink2)">${esc(rk.concreteGrade || "M40")} · Cov ${rk.cover || state.cover}mm</span>
               <div style="display:inline-flex;gap:4px;align-items:center">
-                <button type="button" class="dl-rs-btn dl-rs-btn-star ${isDef ? "is-def" : ""}" style="padding:2px 7px;font-size:10.5px" data-rs-star-def="${esc(rk.id)}" data-rs-star-comp="${esc(state.activeBridgeComp)}">
-                  ${isDef ? "★ Default" : "☆ Default"}
+                ${isChosen ? `<span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:800;background:#059669;color:#fff">✓ Active</span>` : ""}
+                <button type="button" class="dl-rs-btn dl-rs-btn-star ${isDef ? "is-def" : ""}" style="padding:2px 7px;font-size:10.5px" data-rs-star-def="${esc(rk.id)}" data-rs-star-comp="${esc(state.activeBridgeComp)}" title="${isDef ? "Currently set as Default Template for this component" : "Click to set this template as Default"}">
+                  ${isDef ? "★ DEFAULT" : "Set Default"}
                 </button>
                 ${rk.custom ? `<button type="button" class="dl-rs-btn" style="padding:1px 6px;font-size:10.5px;color:#dc2626" data-rs-del-tpl="${esc(rk.id)}" title="Delete">✕</button>` : ""}
               </div>
@@ -3421,7 +3432,9 @@
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(comp.short || comp.name)}</span>
           ${(compRep && compRep.chosenTpl && Array.isArray(compRep.chosenTpl.lspSheetIds) && compRep.chosenTpl.lspSheetIds.length)
             ? `<span class="m-badge" style="background:#eef2ff;color:#3730a3;border:1px solid #a5b4fc;white-space:nowrap" title="Linked 15-Sheet .LSP: ${esc((compRep.chosenTpl.linkedLspTemplates || []).join(", "))}">📐 15-Sheet · ${esc(compRep.chosenTpl.id)} [${esc(compRep.chosenTpl.lspSheetIds.join("/"))}]</span>`
-            : ""}
+            : (compRep && compRep.chosenTpl
+              ? `<span class="m-badge" style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;white-space:nowrap" title="${esc(compRep.chosenTpl.name || compRep.chosenTpl.id)}">${compRep.mode === "default" ? "★ Default" : (compRep.mode === "auto" ? "⚡ Auto" : "✓ Active")} · ${esc(compRep.chosenTpl.id)}</span>`
+              : "")}
           <span class="m-badge ok" id="rs-hdr-steel-badge" style="white-space:nowrap">${esc(totalBridgeSteelStr)}</span>
         </div>
         <div class="dl-rs-btns">

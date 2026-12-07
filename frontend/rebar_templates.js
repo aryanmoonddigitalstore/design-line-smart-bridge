@@ -1649,16 +1649,24 @@
           chosenEv = optimizeTemplate(defMatch, dem, prefOv);
         }
       } else {
-        // K-155: For PSC I-Girder bridges, default-select the 15-Sheet Consultant Sample template automatically unless user switched!
-        const PSC_15SHEET_DEFAULT_BY_STUDIO = {
+        // K-155/K-158: Auto-select each component's Built-In Standard Default (100% synced with Python 3D DXF Exporter & 15-Sheet PSC Pack) unless user clicked Auto Economical (`force_auto`)!
+        const BUILTIN_DEFAULT_BY_STUDIO = {
+          tbeam_3g: "TB-01",
           psci_girder: "PI-01",
-          solid_slab: "SL-06",
+          psc_box_1cell: "PB-01",
           cross_girder: "CG-01",
-          abutment: "AB-01",
+          solid_slab: String(p.type || "").toLowerCase() === "psci" ? "SL-06" : "SL-01",
+          box_2cell: "BX-01",
+          pier_cap: "PC-01",
+          pier_rect: "PR-01",
+          pier_circ: "CR-01",
+          pile_cap: "PL-01",
           open_footing: "OF-01",
+          well_caisson: "WL-01",
+          abutment: "AB-01",
         };
-        const pscSampleId = String(p.type || "").toLowerCase() === "psci" ? PSC_15SHEET_DEFAULT_BY_STUDIO[activeStudioComp] : "";
-        const pscSampleEntry = pscSampleId ? ranked.find(x => x.tpl && x.tpl.id === pscSampleId) : null;
+        const stdDefId = BUILTIN_DEFAULT_BY_STUDIO[activeStudioComp] || "";
+        const stdDefEntry = stdDefId ? ranked.find(x => x.tpl && x.tpl.id === stdDefId) : null;
 
         // Non-destructive MIDAS-NX `auto_optimized` overlay (unless a newly created Custom Template in Auto is even lighter & passes!)
         const autoOptMatch = getAutoOptimizedForComp(compKey, activeStudioComp);
@@ -1676,10 +1684,10 @@
           selMode = "auto_optimized";
           chosenTpl = autoOptMatch;
           chosenEv = autoOptEv;
-        } else if (pscSampleEntry && userCfg.mode !== "force_auto") {
+        } else if (stdDefEntry && userCfg.mode !== "force_auto") {
           selMode = "default";
-          chosenTpl = pscSampleEntry.tpl;
-          chosenEv = pscSampleEntry.ev;
+          chosenTpl = stdDefEntry.tpl;
+          chosenEv = stdDefEntry.ev;
         } else if (chosenTpl && chosenTpl.custom && chosenEv) {
           chosenTpl = _applyAutoEvToCustomTemplate(chosenTpl, chosenEv, dem, activeStudioComp);
         }
