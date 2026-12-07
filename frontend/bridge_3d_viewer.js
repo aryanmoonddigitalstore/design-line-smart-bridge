@@ -5039,61 +5039,135 @@
 
         // Standard Highway / River Pier Cap + Columns/Wall + Twin/Single Bearings
         const pcProf = shp.pier_cap_profile || "curved";
-        const vOuterCol = pr.pier_type === "hammer"
-          ? pr.col_dia_m * 0.85
-          : (pr.col_y_m.length > 1
-            ? Math.abs(pr.col_y_m[pr.col_y_m.length - 1]) * secSkew + pr.col_dia_m * 0.45
-            : pr.col_dia_m * 0.60);
-        const vShoulder = Math.min(hLSkew - 0.20, vOuterCol);
-        const tipDrop = pr.pier_type === "hammer" ? pr.cap_h_m * 0.42 : pr.cap_h_m * 0.48;
-        const zTipBot = pr.z_cap_top_m - tipDrop;
+        const cwStyle = shp.pier_wall_cutwater || "semicircular";
+        const zColBot = pr.foundation.cap_top_rl_m;
+        const rShaft = pr.col_dia_m / 2;
 
-        const buildPierCapRing = () => {
-          if (pcProf === "flat") {
-            return [
-              [-hLSkew, pr.z_cap_bot_m], [+hLSkew, pr.z_cap_bot_m],
-              [+hLSkew, pr.z_cap_top_m], [-hLSkew, pr.z_cap_top_m],
+        if (pr.pier_type === "wall") {
+          // WALL PIER: Full-width shaft runs transversely (-vWallTip..+vWallTip) and is narrower longitudinally (±rShaft < ±hWNorm).
+          // Pier Cap MUST sit 100% FLUSH on the entire wall + cutwater top (0mm air gap!) and flare/curve LONGITUDINALLY (±rShaft -> ±hWNorm)!
+          const wSkewLen = pr.wall_len_skew_m || pr.wall_len_trans_m * secSkew;
+          const rW = rShaft;
+          const hwWall = Math.max(0.8, wSkewLen / 2 - rW);
+          const noseExt = cwStyle === "pointed" ? (rW * 1.45) : rW;
+          const vWallTip = hwWall + noseExt;
+          const vCapHalf = Math.max(hLSkew, vWallTip + 0.12);
+          const capH = Math.max(0.45, pr.z_cap_top_m - pr.z_cap_bot_m);
+          const capNoseH = Math.min(capH * 0.52, Math.max(0.32, capH * 0.44));
+          const zNoseBot = pr.z_cap_top_m - capNoseH;
+          const uCore = Math.min(hWNorm - 0.08, rW);
+
+          let wallCapRingUZ;
+          if (pcProf === "flat" || hWNorm <= uCore + 0.08) {
+            wallCapRingUZ = [
+              [-hWNorm, pr.z_cap_bot_m], [+hWNorm, pr.z_cap_bot_m],
+              [+hWNorm, pr.z_cap_top_m], [-hWNorm, pr.z_cap_top_m],
             ];
-          }
-          if (pcProf === "curved" && hLSkew > vShoulder + 0.15) {
-            // Smooth 7-segment concave OT arch soffit sweeping from column/shaft face out to vertical wing tip nose!
-            const nArc = 7;
+          } else if (pcProf === "curved") {
+            // Smooth 8-segment Concave OT Fillet Curve separating overhanging longitudinal bearing seat from Wall Pier shaft!
+            const nArc = 8;
             const pts = [];
             for (let k = 0; k <= nArc; k++) {
-              const t = k / nArc; // 0 = outer tip (-hLSkew, zTipBot) -> 1 = shaft shoulder (-vShoulder, z_cap_bot_m)
-              const vVal = -hLSkew + t * (hLSkew - vShoulder);
-              const zVal = zTipBot - (zTipBot - pr.z_cap_bot_m) * (1 - Math.sqrt(Math.max(0, 1 - t * t)));
-              pts.push([vVal, zVal]);
+              const t = k / nArc; // 0 = (-uCore, z_cap_bot_m) -> 1 = (-hWNorm, zNoseBot)
+              const uVal = -uCore + (-hWNorm + uCore) * (1 - Math.sqrt(Math.max(0, 1 - t * t)));
+              const zVal = pr.z_cap_bot_m + (zNoseBot - pr.z_cap_bot_m) * t;
+              pts.push([uVal, zVal]);
             }
-            for (let k = 0; k <= nArc; k++) {
-              const t = 1 - k / nArc; // 1 = right shaft shoulder -> 0 = right outer tip (+hLSkew, zTipBot)
-              const vVal = +hLSkew - t * (hLSkew - vShoulder);
-              const zVal = zTipBot - (zTipBot - pr.z_cap_bot_m) * (1 - Math.sqrt(Math.max(0, 1 - t * t)));
-              pts.push([vVal, zVal]);
+            pts.push([-hWNorm, pr.z_cap_top_m], [+hWNorm, pr.z_cap_top_m], [+hWNorm, zNoseBot]);
+            for (let k = 1; k <= nArc; k++) {
+              const t = 1 - k / nArc;
+              const uVal = +uCore + (hWNorm - uCore) * (1 - Math.sqrt(Math.max(0, 1 - t * t)));
+              const zVal = pr.z_cap_bot_m + (zNoseBot - pr.z_cap_bot_m) * t;
+              pts.push([uVal, zVal]);
             }
-            pts.push([+hLSkew, pr.z_cap_top_m], [-hLSkew, pr.z_cap_top_m]);
-            return pts;
+            wallCapRingUZ = pts;
+          } else {
+            // Linear 45-deg corbel haunch front & rear
+            wallCapRingUZ = [
+              [-uCore, pr.z_cap_bot_m],
+              [-hWNorm, zNoseBot],
+              [-hWNorm, pr.z_cap_top_m],
+              [+hWNorm, pr.z_cap_top_m],
+              [+hWNorm, zNoseBot],
+              [+uCore, pr.z_cap_bot_m],
+            ];
           }
-          // Linear chamfered taper
-          return [
-            [-hLSkew, zTipBot],
-            [-vShoulder, pr.z_cap_bot_m],
-            [+vShoulder, pr.z_cap_bot_m],
-            [+hLSkew, zTipBot],
-            [+hLSkew, pr.z_cap_top_m],
-            [-hLSkew, pr.z_cap_top_m],
-          ];
-        };
+          // Ensure consistent CCW orientation in (u, z)
+          let wArea = 0;
+          for (let k = 0; k < wallCapRingUZ.length; k++) {
+            const [ua, za] = wallCapRingUZ[k];
+            const [ub, zb] = wallCapRingUZ[(k + 1) % wallCapRingUZ.length];
+            wArea += ua * zb - ub * za;
+          }
+          if (wArea < 0) wallCapRingUZ = wallCapRingUZ.slice().reverse();
+          addChannelProfileAlongV(xp, -vCapHalf, +vCapHalf, wallCapRingUZ, mats.subConc, state3d.bridgeGroup);
 
-        const capGeom = buildChannelLoftedSolid(xp, [-hWNorm, +hWNorm], buildPierCapRing);
-        addSolid(capGeom, mats.subConc);
+          // Outer Transverse Seismic Stoppers with 15mm dark elastomer buffer pad
+          [-vCapHalf + 0.24, +vCapHalf - 0.24].forEach(vs => {
+            addChannelBox(xp, -hWNorm * 0.72, +hWNorm * 0.72, vs - 0.20, vs + 0.20, pr.z_cap_top_m, pr.z_cap_top_m + 0.50, mats.subConc);
+            const vPad = vs > 0 ? (vs - 0.215) : (vs + 0.20);
+            addChannelBox(xp, -hWNorm * 0.65, +hWNorm * 0.65, vPad, vPad + 0.015, pr.z_cap_top_m + 0.05, pr.z_cap_top_m + 0.45, mats.neoprene);
+          });
+        } else {
+          // MULTI-COLUMN / HAMMERHEAD / SINGLE-COLUMN PIER: Transverse cantilever soffit starts cleanly OUTSIDE the outer shaft/column face!
+          const vOuterCol = pr.pier_type === "hammer"
+            ? (1.35 + (cwStyle === "pointed" ? rShaft * 1.35 : rShaft))
+            : (pr.col_y_m.length > 1
+              ? Math.abs(pr.col_y_m[pr.col_y_m.length - 1]) * secSkew + rShaft
+              : rShaft);
+          const vShoulder = Math.min(hLSkew - 0.15, vOuterCol + 0.06);
+          const tipDrop = pr.pier_type === "hammer" ? pr.cap_h_m * 0.42 : pr.cap_h_m * 0.48;
+          const zTipBot = pr.z_cap_top_m - tipDrop;
 
-        // Outer Transverse Seismic Stoppers with 15mm dark elastomer buffer pad
-        [-hLSkew + 0.24, +hLSkew - 0.24].forEach(vs => {
-          addChannelBox(xp, -hWNorm * 0.72, +hWNorm * 0.72, vs - 0.20, vs + 0.20, pr.z_cap_top_m, pr.z_cap_top_m + 0.50, mats.subConc);
-          const vPad = vs > 0 ? (vs - 0.215) : (vs + 0.20);
-          addChannelBox(xp, -hWNorm * 0.65, +hWNorm * 0.65, vPad, vPad + 0.015, pr.z_cap_top_m + 0.05, pr.z_cap_top_m + 0.45, mats.neoprene);
-        });
+          const buildPierCapRing = () => {
+            if (pcProf === "flat" || hLSkew <= vShoulder + 0.14) {
+              return [
+                [-hLSkew, pr.z_cap_bot_m], [+hLSkew, pr.z_cap_bot_m],
+                [+hLSkew, pr.z_cap_top_m], [-hLSkew, pr.z_cap_top_m],
+              ];
+            }
+            if (pcProf === "curved") {
+              // Smooth 7-segment concave OT arch soffit sweeping from outer column/shaft face out to vertical wing tip nose!
+              const nArc = 7;
+              const pts = [];
+              for (let k = 0; k <= nArc; k++) {
+                const t = k / nArc; // 0 = outer tip (-hLSkew, zTipBot) -> 1 = shaft shoulder (-vShoulder, z_cap_bot_m)
+                const vVal = -hLSkew + t * (hLSkew - vShoulder);
+                const zVal = zTipBot - (zTipBot - pr.z_cap_bot_m) * (1 - Math.sqrt(Math.max(0, 1 - t * t)));
+                pts.push([vVal, zVal]);
+              }
+              for (let k = 0; k <= nArc; k++) {
+                const t = 1 - k / nArc; // 1 = right shaft shoulder -> 0 = right outer tip (+hLSkew, zTipBot)
+                const vVal = +hLSkew - t * (hLSkew - vShoulder);
+                const zVal = zTipBot - (zTipBot - pr.z_cap_bot_m) * (1 - Math.sqrt(Math.max(0, 1 - t * t)));
+                pts.push([vVal, zVal]);
+              }
+              pts.push([+hLSkew, pr.z_cap_top_m], [-hLSkew, pr.z_cap_top_m]);
+              return pts;
+            }
+            // Linear chamfered taper
+            return [
+              [-hLSkew, zTipBot],
+              [-vShoulder, pr.z_cap_bot_m],
+              [+vShoulder, pr.z_cap_bot_m],
+              [+hLSkew, zTipBot],
+              [+hLSkew, pr.z_cap_top_m],
+              [-hLSkew, pr.z_cap_top_m],
+            ];
+          };
+
+          const capGeom = buildChannelLoftedSolid(xp, [-hWNorm, +hWNorm], buildPierCapRing);
+          const capGeomFlat = capGeom.toNonIndexed();
+          capGeomFlat.computeVertexNormals();
+          addSolid(capGeomFlat, mats.subConc);
+
+          // Outer Transverse Seismic Stoppers with 15mm dark elastomer buffer pad
+          [-hLSkew + 0.24, +hLSkew - 0.24].forEach(vs => {
+            addChannelBox(xp, -hWNorm * 0.72, +hWNorm * 0.72, vs - 0.20, vs + 0.20, pr.z_cap_top_m, pr.z_cap_top_m + 0.50, mats.subConc);
+            const vPad = vs > 0 ? (vs - 0.215) : (vs + 0.20);
+            addChannelBox(xp, -hWNorm * 0.65, +hWNorm * 0.65, vPad, vPad + 0.015, pr.z_cap_top_m + 0.05, pr.z_cap_top_m + 0.45, mats.neoprene);
+          });
+        }
 
         if (geo.continuous) {
           buildBearingRow(xp, 0.0, pr.z_cap_top_m, pr.z_soffit_m, yBrgs);
@@ -5102,8 +5176,6 @@
           buildBearingRow(xp, +geo.bearings.pier_twin_offset_m, pr.z_cap_top_m, pr.z_soffit_right_m != null ? pr.z_soffit_right_m : pr.z_soffit_m, yBrgs);
         }
 
-        const zColBot = pr.foundation.cap_top_rl_m;
-        const cwStyle = shp.pier_wall_cutwater || "semicircular";
         let pierFootHalfU = pr.col_dia_m / 2;
         let pierFootHalfV = pr.col_dia_m / 2;
         if (pr.pier_type === "wall") {

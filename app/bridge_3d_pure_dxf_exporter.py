@@ -814,40 +814,85 @@ def _build_3d_concrete_bridge(
     for pi in range(1, ctx.n_spans):
         xp = ctx.support_x_mm[pi]
         _add_bearing_row(xp, [0.0] if ctx.is_continuous else [-twin_off, +twin_off])
-        # Pier Cap (Curved OT Arch / Linear Taper / Flat)
+        # Pier Cap (Wall Pier -> longitudinal OT curve/haunch flush on full wall length; Multi/Hammer/Single -> transverse arch outside columns!)
         pc_prof_style = shp["pier_cap_profile"]
+        p_type_low = str(ctx.pier_type).lower()
+        is_wall = p_type_low in ("wall", "hammer")
+        cw_style = shp["pier_wall_cutwater"]
         z_cant_bot = z_cap_top - 0.45 * cap_h_p
-        y_col_span = max(2400.0, min(cap_l_p * 0.58, (max(ctx.pier_col_y_mm) - min(ctx.pier_col_y_mm) + ctx.pier_col_dia_mm) if ctx.pier_col_y_mm else cap_l_p * 0.55))
-        if pc_prof_style == "flat":
-            cap_prof_yz = [
-                (-0.5 * cap_l_p, z_cap_top), (+0.5 * cap_l_p, z_cap_top),
-                (+0.5 * cap_l_p, z_cap_bot_p), (-0.5 * cap_l_p, z_cap_bot_p),
-            ]
-        elif pc_prof_style == "curved" and 0.5 * cap_l_p > 0.5 * y_col_span + 150.0:
-            n_arc = 6
-            pts_pc: list[tuple[float, float]] = [(-0.5 * cap_l_p, z_cap_top), (+0.5 * cap_l_p, z_cap_top)]
-            for k in range(n_arc + 1):
-                t = k / float(n_arc)
-                yv = 0.5 * cap_l_p - t * (0.5 * cap_l_p - 0.5 * y_col_span)
-                zv = z_cant_bot - (z_cant_bot - z_cap_bot_p) * (1.0 - math.sqrt(max(0.0, 1.0 - t * t)))
-                pts_pc.append((yv, zv))
-            for k in range(n_arc + 1):
-                t = 1.0 - k / float(n_arc)
-                yv = -0.5 * cap_l_p + t * (0.5 * cap_l_p - 0.5 * y_col_span)
-                zv = z_cant_bot - (z_cant_bot - z_cap_bot_p) * (1.0 - math.sqrt(max(0.0, 1.0 - t * t)))
-                pts_pc.append((yv, zv))
-            cap_prof_yz = pts_pc
+
+        if p_type_low == "wall":
+            wt_p_cap = float(ctx.pier_wall_t_mm or 1200.0)
+            wl_p_cap = float(ctx.pier_wall_w_mm or cap_l_p * 0.80)
+            r_w_cap = 0.5 * wt_p_cap
+            hw_w_cap = max(800.0, 0.5 * wl_p_cap - r_w_cap)
+            v_wall_tip = hw_w_cap + (r_w_cap * 1.45 if cw_style == "pointed" else r_w_cap)
+            cap_l_eff = max(cap_l_p, 2.0 * (v_wall_tip + 120.0))
+            u_core = min(0.5 * cap_w_p - 80.0, r_w_cap)
+            if pc_prof_style == "flat" or 0.5 * cap_w_p <= u_core + 80.0:
+                wcap_xz = [
+                    (xp - 0.5 * cap_w_p, z_cap_bot_p), (xp + 0.5 * cap_w_p, z_cap_bot_p),
+                    (xp + 0.5 * cap_w_p, z_cap_top), (xp - 0.5 * cap_w_p, z_cap_top),
+                ]
+            elif pc_prof_style == "curved":
+                n_arc = 7
+                pts_wc: list[tuple[float, float]] = []
+                for k in range(n_arc + 1):
+                    t = k / float(n_arc)
+                    xv = xp - u_core + (-0.5 * cap_w_p + u_core) * (1.0 - math.sqrt(max(0.0, 1.0 - t * t)))
+                    zv = z_cap_bot_p + (z_cant_bot - z_cap_bot_p) * t
+                    pts_wc.append((xv, zv))
+                pts_wc.extend([(xp - 0.5 * cap_w_p, z_cap_top), (xp + 0.5 * cap_w_p, z_cap_top), (xp + 0.5 * cap_w_p, z_cant_bot)])
+                for k in range(1, n_arc + 1):
+                    t = 1.0 - k / float(n_arc)
+                    xv = xp + u_core + (0.5 * cap_w_p - u_core) * (1.0 - math.sqrt(max(0.0, 1.0 - t * t)))
+                    zv = z_cap_bot_p + (z_cant_bot - z_cap_bot_p) * t
+                    pts_wc.append((xv, zv))
+                wcap_xz = pts_wc
+            else:
+                wcap_xz = [
+                    (xp - u_core, z_cap_bot_p), (xp - 0.5 * cap_w_p, z_cant_bot),
+                    (xp - 0.5 * cap_w_p, z_cap_top), (xp + 0.5 * cap_w_p, z_cap_top),
+                    (xp + 0.5 * cap_w_p, z_cant_bot), (xp + u_core, z_cap_bot_p),
+                ]
+            sc.add_extruded_xz_along_y(-0.5 * cap_l_eff, +0.5 * cap_l_eff, wcap_xz, "CONC_PIER_CAP", skew_tan)
         else:
-            cap_prof_yz = [
-                (-0.5 * cap_l_p, z_cap_top), (+0.5 * cap_l_p, z_cap_top),
-                (+0.5 * cap_l_p, z_cant_bot), (+0.5 * y_col_span, z_cap_bot_p),
-                (-0.5 * y_col_span, z_cap_bot_p), (-0.5 * cap_l_p, z_cant_bot),
-            ]
-        sc.add_extruded_yz_along_x(xp - 0.5 * cap_w_p, xp + 0.5 * cap_w_p, cap_prof_yz, "CONC_PIER_CAP", skew_tan)
+            if p_type_low == "hammer":
+                wt_h = float(ctx.pier_wall_t_mm or 1200.0)
+                wl_h = float(ctx.pier_wall_w_mm or (2700.0 + wt_h))
+                y_col_span = max(2400.0, min(cap_l_p - 300.0, wl_h + 120.0))
+            else:
+                col_ys_c = ctx.pier_col_y_mm if ctx.pier_col_y_mm else ([-2200.0, 2200.0] if ctx.pier_n_cols >= 2 else [0.0])
+                col_d_c = float(ctx.pier_col_dia_mm or 1200.0)
+                y_col_span = min(cap_l_p - 300.0, (max(abs(float(y)) for y in col_ys_c) * 2.0 + col_d_c + 120.0))
+            if pc_prof_style == "flat" or 0.5 * cap_l_p <= 0.5 * y_col_span + 150.0:
+                cap_prof_yz = [
+                    (-0.5 * cap_l_p, z_cap_top), (+0.5 * cap_l_p, z_cap_top),
+                    (+0.5 * cap_l_p, z_cap_bot_p), (-0.5 * cap_l_p, z_cap_bot_p),
+                ]
+            elif pc_prof_style == "curved":
+                n_arc = 6
+                pts_pc: list[tuple[float, float]] = [(-0.5 * cap_l_p, z_cap_top), (+0.5 * cap_l_p, z_cap_top)]
+                for k in range(n_arc + 1):
+                    t = k / float(n_arc)
+                    yv = 0.5 * cap_l_p - t * (0.5 * cap_l_p - 0.5 * y_col_span)
+                    zv = z_cant_bot - (z_cant_bot - z_cap_bot_p) * (1.0 - math.sqrt(max(0.0, 1.0 - t * t)))
+                    pts_pc.append((yv, zv))
+                for k in range(n_arc + 1):
+                    t = 1.0 - k / float(n_arc)
+                    yv = -0.5 * cap_l_p + t * (0.5 * cap_l_p - 0.5 * y_col_span)
+                    zv = z_cant_bot - (z_cant_bot - z_cap_bot_p) * (1.0 - math.sqrt(max(0.0, 1.0 - t * t)))
+                    pts_pc.append((yv, zv))
+                cap_prof_yz = pts_pc
+            else:
+                cap_prof_yz = [
+                    (-0.5 * cap_l_p, z_cap_top), (+0.5 * cap_l_p, z_cap_top),
+                    (+0.5 * cap_l_p, z_cant_bot), (+0.5 * y_col_span, z_cap_bot_p),
+                    (-0.5 * y_col_span, z_cap_bot_p), (-0.5 * cap_l_p, z_cant_bot),
+                ]
+            sc.add_extruded_yz_along_x(xp - 0.5 * cap_w_p, xp + 0.5 * cap_w_p, cap_prof_yz, "CONC_PIER_CAP", skew_tan)
 
         # Pier Shaft(s) + Hydraulic Cutwaters
-        is_wall = str(ctx.pier_type).lower() in ("wall", "hammer")
-        cw_style = shp["pier_wall_cutwater"]
         pier_hx, pier_hy = 600.0, 2200.0
         if is_wall:
             wt_p = float(ctx.pier_wall_t_mm or 1200.0)
