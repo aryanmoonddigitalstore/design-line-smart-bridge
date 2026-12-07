@@ -1727,11 +1727,11 @@ def _point_concrete_defect_mm(cid: str, params: dict[str, Any], cov: float, pt: 
         z_max = H_a + cap_h + dw_h - min(min_c, 32.0)  # IRC:112 dirt wall / top parapet uses 45mm cover (tol 13mm)
         # Check return walls (both ends y = ±L_a/2 extending rearwards by returnWallL)
         if has_sub01:
-            rw_l = float(params.get("returnWallL", 4500.0))
+            rw_l = float(params.get("returnWallL", 9000.0))
             rw_bt = float(params.get("rwBotT", 850.0))
             in_rw = (
                 (0.5 * L_a - rw_bt - 40.0 <= abs(y) <= 0.5 * L_a - min_c + 15.0)
-                and (-0.5 * T_a - corb_b - rw_l + min_c - 20.0 <= x <= -0.5 * T_a + 120.0)
+                and (-0.5 * T_a - rw_l + min_c - 20.0 <= x <= -0.5 * T_a + 120.0)
                 and (min_c <= z <= z_max)
             )
             if in_rw:

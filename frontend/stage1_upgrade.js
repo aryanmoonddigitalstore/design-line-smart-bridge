@@ -3512,7 +3512,20 @@
           ph: () => { const s2 = abSlCur(1); return s2 && s2.founding_rl_m != null ? f2v(s2.founding_rl_m) : ""; },
           hint: () => { const s2 = abSlCur(1); return s2 && s2.req_founding_rl_m != null ? `Blank = auto from depth. Required ≤ RL ${f2v(s2.req_founding_rl_m)} m.` : "Optional explicit Founding RL on Right side (A2)."; },
         },
-        { k: "brgType", t: "select", l: "Bearing type (IRC:83)", o: [["auto", "Auto (Elastomeric / POT-PTFE)"], ["elastomeric", "Elastomeric Laminated"], ["pot_ptfe", "POT-PTFE Sliding/Fixed"], ["spherical", "Spherical Bearing"]], show: () => !isBoxB() },
+        {
+          k: "brgType",
+          t: "select",
+          l: "Bearing type (IRC:83)",
+          o: [["auto", "Auto (Elastomeric / POT-PTFE)"], ["elastomeric", "Elastomeric Laminated"], ["pot_ptfe", "POT-PTFE Sliding/Fixed"], ["spherical", "Spherical Bearing"]],
+          show: () => !isBoxB(),
+          hint: () => {
+            const bt = String(P.brgType || "auto").toLowerCase();
+            const eff = bt === "auto" ? ((+P.L || 25) >= 22 || ["psci", "box", "splate", "sbox", "truss", "arch", "cs", "extra", "susp"].includes(P.type) ? "pot_ptfe" : "elastomeric") : bt;
+            if (eff === "elastomeric") return "Active: IRC:83 Part II Laminated Elastomeric Pad (500×340×80 mm) on 680×680×270 mm Pedestal (350 mm stack) — 3D & BOQ synced live.";
+            if (eff === "spherical") return "Active: IRC:83 Part IV Spherical Calotte Bearing (680×680×190 mm bronze/PTFE dome) on 950×950×235 mm Pedestal (425 mm stack) — 3D & BOQ synced live.";
+            return "Active: IRC:83 Part III POT-PTFE Steel Drum Bearing (600×600×140 mm) on 900×900×210/285 mm Pedestal (SUB01 350/425 mm stack) — 3D & BOQ synced live.";
+          },
+        },
         { k: "approachSlab", t: "seg", l: "Approach slabs (2 × 3.5 m RCC)", o: [[true, "Include"], [false, "Exclude"]], show: () => !isBoxB() || (+P.cover || 0) < 0.5 }
       );
     }

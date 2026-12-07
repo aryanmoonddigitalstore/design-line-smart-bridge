@@ -124,6 +124,18 @@ def _extrude_x(part: str, profile_yz: list[list[float]], x0: float, x1: float, a
     }
 
 
+def _extrude_z(part: str, profile_xy: list[list[float]], z0: float, z1: float, aci: int = 3) -> dict[str, Any]:
+    return {
+        "type": "EXTRUDE_Z",
+        "part": part,
+        "layer": f"CONC_3D_{_clean_layer_token(part)}",
+        "aci": aci,
+        "z0": round(float(z0), 1),
+        "z1": round(float(z1), 1),
+        "profile": [[round(float(a), 1), round(float(b), 1)] for a, b in profile_xy],
+    }
+
+
 def _cylinder(part: str, cx: float, cy: float, z0: float, z1: float, radius: float, segs: int = 24, aci: int = 3) -> dict[str, Any]:
     return {
         "type": "CYLINDER",
@@ -191,49 +203,85 @@ def build_component_3d_concrete_solids(cid: str, params: dict[str, Any] | None =
         dw_t = float(p.get("dirtWallT", 300 if has_sub01 else 350))
         corb_b = float(p.get("corbB", 900 if has_sub01 else 420))
         front_p = float(p.get("frontProj", 100 if has_sub01 else 150))
-        z_cap_mid = H + (0.35 if has_sub01 else 0.50) * cap_h
         hx = 0.5 * T
-        # Exact 14-point SUB01 abutment + chamfered cap + dirt wall + 300x300 approach bracket profile
-        prof_xz = [
-            [-hx, 0.0],
-            [+hx, 0.0],
-            [+hx, H],
-            [+hx + front_p, z_cap_mid],
-            [+hx + front_p, H + cap_h],
-            [-hx - corb_b + dw_t, H + cap_h],
-            [-hx - corb_b + dw_t, H + cap_h + dw_h],
-            [-hx - corb_b, H + cap_h + dw_h],
-            [-hx - corb_b, H + cap_h + dw_h - 300.0],
-            [-hx - corb_b - 300.0, H + cap_h + dw_h - 300.0],
-            [-hx - corb_b - 300.0, H + cap_h + dw_h - 600.0],
-            [-hx - corb_b, H + cap_h + dw_h - 900.0],
-            [-hx - corb_b, z_cap_mid],
-            [-hx, H],
-        ]
-        solids.append(_extrude_y("ABUT_SHAFT_CAP_DIRTWALL", prof_xz, -0.5 * L, 0.5 * L, aci=3))
+        hy = 0.5 * L
+        x_cap_back = -hx - corb_b
+        x_cap_front = +hx + front_p
+        x_dw_front = x_cap_back + dw_t
+        z_cap1 = H + cap_h
+        z_dw1 = z_cap1 + dw_h
+        # Strictly convex closed 3D solids (ZERO concave diagonal webbing in AutoCAD!)
+        solids.append(_box("ABUT_SHAFT", -hx, -hy, 0.0, +hx, +hy, H, aci=3))
+        solids.append(_box("ABUT_CAP", x_cap_back, -hy, H, x_cap_front, +hy, z_cap1, aci=3))
+        solids.append(_box("DIRT_WALL", x_cap_back, -hy, z_cap1, x_dw_front, +hy, z_dw1, aci=3))
+        # Approach-Slab 300x300 Bracket + 300 45-deg haunch on earth face (-X)
+        solids.append(_extrude_y(
+            "APPROACH_BRACKET",
+            [[x_cap_back, z_dw1 - 900.0], [x_cap_back - 300.0, z_dw1 - 600.0], [x_cap_back - 300.0, z_dw1 - 300.0], [x_cap_back, z_dw1 - 300.0]],
+            -hy, +hy, aci=3,
+        ))
         if has_sub01:
-            sp_g = min(3000.0, (L - 2000.0) / 2.0)
-            x_ped = -0.05 * T
-            for i, y_ped in enumerate((-sp_g, 0.0, sp_g), 1):
-                solids.append(_box(f"BEARING_PEDESTAL_{i}", x_ped - 450.0, y_ped - 450.0, H + cap_h, x_ped + 450.0, y_ped + 450.0, H + cap_h + 375.0, aci=4))
-            x_st = -hx - corb_b + dw_t + 320.0
-            for i, y_ls in enumerate((-0.5 * L + 680.0, 0.5 * L - 680.0), 1):
-                solids.append(_box(f"SEISMIC_STOPPER_LONG_{i}", x_st - 260.0, y_ls - 375.0, H + cap_h, x_st + 260.0, y_ls + 375.0, H + cap_h + 1200.0, aci=40))
-            for i, y_ts in enumerate((-0.5 * sp_g, 0.5 * sp_g), 1):
-                solids.append(_box(f"SEISMIC_STOPPER_TRANS_{i}", x_st + 120.0 - 350.0, y_ts - 400.0, H + cap_h, x_st + 120.0 + 350.0, y_ts + 400.0, H + cap_h + 550.0, aci=40))
-            rw_l = float(p.get("returnWallL", 4500))
+            rw_l = float(p.get("returnWallL", 9000))
             rw_top_t = float(p.get("rwTopT", 450))
             rw_bot_t = float(p.get("rwBotT", 850))
-            rw_h = H + cap_h + dw_h
-            x_rw0 = -hx - corb_b
+            rw_h = z_dw1
+            t_cap = rw_bot_t + (rw_top_t - rw_bot_t) * (H / max(1.0, rw_h))
+            y_in_cap = max(200.0, hy - t_cap)
+            rear_hx = min(570.0, max(150.0, corb_b - dw_t))
+            # SUB01 SECTION A-A: 570 x 600 sloped rear under-cap haunch
+            solids.append(_extrude_y(
+                "ABUT_CAP_REAR_HAUNCH",
+                [[-hx, H - 600.0], [-hx - rear_hx, H], [-hx, H]],
+                -y_in_cap, +y_in_cap, aci=3,
+            ))
+            # 3 Bearing Pedestals (210/285/210 concrete) + 3 Live-Typed Bearings (POT-PTFE / Elastomeric / Spherical) = 350/425/350 mm
+            sp_g = min(3000.0, (L - 2000.0) / 2.0)
+            x_brg = x_cap_front - 650.0
+            brg_raw = str(p.get("brgType") or "auto").lower()
+            brg_kind = "elastomeric" if brg_raw == "elastomeric" else ("spherical" if brg_raw == "spherical" else "pot_ptfe")
+            brg_h = 80.0 if brg_kind == "elastomeric" else (190.0 if brg_kind == "spherical" else 140.0)
+            for i, (y_ped, h_tot) in enumerate(((-sp_g, 350.0), (0.0, 425.0), (+sp_g, 350.0)), 1):
+                hp_c = max(150.0, h_tot - brg_h)
+                z_pt = z_cap1 + hp_c
+                solids.append(_box(f"BEARING_PEDESTAL_{i}", x_brg - 450.0, y_ped - 450.0, z_cap1, x_brg + 450.0, y_ped + 450.0, z_pt, aci=4))
+                if brg_kind == "elastomeric":
+                    solids.append(_box(f"BEARING_ELASTO_{i}", x_brg - 250.0, y_ped - 170.0, z_pt, x_brg + 250.0, y_ped + 170.0, z_pt + brg_h, aci=8))
+                elif brg_kind == "spherical":
+                    solids.append(_box(f"BEARING_SPH_BOT_{i}", x_brg - 340.0, y_ped - 340.0, z_pt, x_brg + 340.0, y_ped + 340.0, z_pt + 35.0, aci=8))
+                    solids.append(_cylinder(f"BEARING_SPH_DOME_{i}", x_brg, y_ped, z_pt + 35.0, z_pt + brg_h - 35.0, 270.0, segs=24, aci=40))
+                    solids.append(_box(f"BEARING_SPH_TOP_{i}", x_brg - 340.0, y_ped - 340.0, z_pt + brg_h - 35.0, x_brg + 340.0, y_ped + 340.0, z_pt + brg_h, aci=8))
+                else:
+                    solids.append(_box(f"BEARING_POT_BOT_{i}", x_brg - 300.0, y_ped - 300.0, z_pt, x_brg + 300.0, y_ped + 300.0, z_pt + 30.0, aci=8))
+                    solids.append(_cylinder(f"BEARING_POT_DRUM_{i}", x_brg, y_ped, z_pt + 30.0, z_pt + brg_h - 30.0, 250.0, segs=22, aci=9))
+                    solids.append(_box(f"BEARING_POT_TOP_{i}", x_brg - 300.0, y_ped - 300.0, z_pt + brg_h - 30.0, x_brg + 300.0, y_ped + 300.0, z_pt + brg_h, aci=8))
+            # 2 Longitudinal Seismic Stoppers (520x750x1200) at Y = +-1500 flush against Dirt Wall + 14mm Elastomer Pad + Flat Jacking Zones
+            for i, y_ls in enumerate((-0.5 * sp_g, +0.5 * sp_g), 1):
+                solids.append(_box(f"SEISMIC_STOPPER_LONG_{i}", x_dw_front, y_ls - 375.0, z_cap1, x_dw_front + 520.0, y_ls + 375.0, z_cap1 + 1200.0, aci=40))
+                solids.append(_box(f"ELASTOMER_LONG_{i}", x_dw_front + 520.0, y_ls - 345.0, z_cap1 + 1037.0, x_dw_front + 534.0, y_ls + 345.0, z_cap1 + 1175.0, aci=1))
+                solids.append(_box(f"JACKING_PAD_ZONE_{i}", x_brg - 225.0, y_ls - 225.0, z_cap1, x_brg + 225.0, y_ls + 225.0, z_cap1 + 10.0, aci=6))
+            # 2 Transverse Seismic Stoppers (800(X) x 700(Y) x 550(H)) at BOTH OUTER CAP ENDS + 14mm Inner Elastomer Pad
             for i, side in enumerate((-1.0, +1.0), 1):
-                y_out = side * (0.5 * L)
-                y_in_b = side * (0.5 * L - rw_bot_t)
-                y_in_t = side * (0.5 * L - rw_top_t)
-                prof_yz = [[y_out, 0.0], [y_in_b, 0.0], [y_in_t, rw_h], [y_out, rw_h]]
+                y_ts0 = min(side * hy, side * (hy - 700.0))
+                y_ts1 = max(side * hy, side * (hy - 700.0))
+                solids.append(_box(f"SEISMIC_STOPPER_TRANS_{i}", x_brg - 400.0, y_ts0, z_cap1, x_brg + 400.0, y_ts1, z_cap1 + 550.0, aci=2))
+                y_imp = side * (hy - 700.0)
+                solids.append(_box(f"ELASTOMER_TRANS_{i}", x_brg - 370.0, min(y_imp, y_imp - side * 14.0), z_cap1 + 387.0, x_brg + 370.0, max(y_imp, y_imp - side * 14.0), z_cap1 + 525.0, aci=1))
+            # 2 Monolithic Tapered Return Walls (ZERO gap to Shaft earth face -hx) + 300x300 Corner Haunches
+            for i, side in enumerate((-1.0, +1.0), 1):
+                y_out = side * hy
+                y_in_b = side * (hy - rw_bot_t)
+                y_in_t = side * (hy - rw_top_t)
+                y_in_c = side * (hy - t_cap)
+                prof_main = [[y_out, 0.0], [y_in_b, 0.0], [y_in_t, rw_h], [y_out, rw_h]]
+                prof_conn = [[y_out, 0.0], [y_in_b, 0.0], [y_in_c, H], [y_out, H]]
+                prof_h = [[-hx, y_in_b], [-hx - 300.0, y_in_b], [-hx, y_in_b - side * 300.0]]
                 if side < 0:
-                    prof_yz.reverse()
-                solids.append(_extrude_x(f"RETURN_WALL_{i}", prof_yz, x_rw0 - rw_l, x_rw0, aci=9))
+                    prof_main.reverse()
+                    prof_conn.reverse()
+                    prof_h.reverse()
+                solids.append(_extrude_x(f"RETURN_WALL_{i}", prof_main, -hx - rw_l, x_cap_back, aci=9))
+                solids.append(_extrude_x(f"RETURN_WALL_{i}_SHAFT_CONN", prof_conn, x_cap_back, -hx, aci=9))
+                solids.append(_extrude_z(f"CORNER_HAUNCH_{i}", prof_h, 0.0, H, aci=9))
         return solids
 
     if c == "open_footing":
@@ -444,6 +492,11 @@ def _solid_to_lisp(s: dict[str, Any]) -> str:
     elif t == "EXTRUDE_X":
         parts.append(f'("X0" . {_lsp_num(s.get("x0", 0.0))})')
         parts.append(f'("X1" . {_lsp_num(s.get("x1", 0.0))})')
+        pts_s = " ".join(f"({_lsp_num(a)} {_lsp_num(b)})" for a, b in (s.get("profile") or []))
+        parts.append(f'("PROFILE" . ({pts_s}))')
+    elif t == "EXTRUDE_Z":
+        parts.append(f'("Z0" . {_lsp_num(s.get("z0", 0.0))})')
+        parts.append(f'("Z1" . {_lsp_num(s.get("z1", 0.0))})')
         pts_s = " ".join(f"({_lsp_num(a)} {_lsp_num(b)})" for a, b in (s.get("profile") or []))
         parts.append(f'("PROFILE" . ({pts_s}))')
     elif t == "CYLINDER":
@@ -693,6 +746,17 @@ def generate_component_3d_template_lsp(payload: dict[str, Any] | None = None) ->
         "    (setq loop0 (cons p0 loop0) loop1 (cons p3 loop1) i (1+ i)))",
         "  (dl3d-poly3d lay (reverse loop0) T) (dl3d-poly3d lay (reverse loop1) T))",
         "",
+        "(defun dl3d-extrude-z (lay prof z0 z1 / n i a b p0 p1 p2 p3 loop0 loop1)",
+        "  (setq n (length prof) i 0 loop0 nil loop1 nil)",
+        "  (while (< i n)",
+        "    (setq a (nth i prof) b (nth (rem (1+ i) n) prof))",
+        "    (setq p0 (list (car a) (cadr a) z0) p1 (list (car b) (cadr b) z0)",
+        "          p2 (list (car b) (cadr b) z1) p3 (list (car a) (cadr a) z1))",
+        "    (dl3d-face lay p0 p1 p2 p3)",
+        "    (dl3d-poly3d lay (list p0 p3) nil)",
+        "    (setq loop0 (cons p0 loop0) loop1 (cons p3 loop1) i (1+ i)))",
+        "  (dl3d-poly3d lay (reverse loop0) T) (dl3d-poly3d lay (reverse loop1) T))",
+        "",
         "(defun dl3d-cyl (lay cx cy z0 z1 rad segs / i a0 a1 p0 p1 p2 p3 loop0 loop1)",
         "  (setq i 0 loop0 nil loop1 nil)",
         "  (while (< i segs)",
@@ -717,6 +781,8 @@ def generate_component_3d_template_lsp(payload: dict[str, Any] | None = None) ->
         '        (dl3d-extrude-y lay (cdr (assoc "PROFILE" s)) (cdr (assoc "Y0" s)) (cdr (assoc "Y1" s))))',
         '      ((= typ "EXTRUDE_X")',
         '        (dl3d-extrude-x lay (cdr (assoc "PROFILE" s)) (cdr (assoc "X0" s)) (cdr (assoc "X1" s))))',
+        '      ((= typ "EXTRUDE_Z")',
+        '        (dl3d-extrude-z lay (cdr (assoc "PROFILE" s)) (cdr (assoc "Z0" s)) (cdr (assoc "Z1" s))))',
         '      ((= typ "CYLINDER")',
         '        (dl3d-cyl lay (cdr (assoc "CX" s)) (cdr (assoc "CY" s)) (cdr (assoc "Z0" s)) (cdr (assoc "Z1" s)) (cdr (assoc "RADIUS" s)) (cdr (assoc "SEGS" s))))',
         '      ((= typ "ANNULAR_CYL")',
@@ -805,13 +871,16 @@ def _parse_shape_3d_list(raw_list: Any) -> list[dict[str, Any]]:
             for k in ("X0", "Y0", "Z0", "X1", "Y1", "Z1"):
                 rec[k.lower()] = float(d.get(k) or 0.0)
             solids.append(rec)
-        elif typ in ("EXTRUDE_Y", "EXTRUDE_X"):
+        elif typ in ("EXTRUDE_Y", "EXTRUDE_X", "EXTRUDE_Z"):
             if typ == "EXTRUDE_Y":
                 rec["y0"] = float(d.get("Y0") or 0.0)
                 rec["y1"] = float(d.get("Y1") or 0.0)
-            else:
+            elif typ == "EXTRUDE_X":
                 rec["x0"] = float(d.get("X0") or 0.0)
                 rec["x1"] = float(d.get("X1") or 0.0)
+            else:
+                rec["z0"] = float(d.get("Z0") or 0.0)
+                rec["z1"] = float(d.get("Z1") or 0.0)
             prof_raw = d.get("PROFILE") or []
             rec["profile"] = [[float(pt[0]), float(pt[1])] for pt in prof_raw if isinstance(pt, list) and len(pt) >= 2]
             if len(rec["profile"]) >= 3:

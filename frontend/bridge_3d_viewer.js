@@ -565,13 +565,19 @@
       ? (scCtx && scCtx.lwl != null ? Number(scCtx.lwl) : r3(deepestBed + 0.65))
       : null;
 
-    // Bearing & Pedestal stack + exact transverse bearing Y-positions inside actual bottom flange/soffit!
-    const brgType = String((r.brg && r.brg.selType) || P.brgType || "elastomeric");
-    const brgH = isLongSpan ? 0.22 : 0.15;
-    const pedH = isLongSpan ? 0.45 : 0.35;
-    const brgStackH = brgH + pedH;
-    const brgW = isLongSpan ? 0.65 : 0.45, brgL = isLongSpan ? 0.65 : 0.45;
-    const pedW = isLongSpan ? 0.95 : 0.68, pedL = isLongSpan ? 0.95 : 0.68;
+    // Bearing & Pedestal stack + exact IRC:83 Part II/III/IV dimensions driven live by Input Bearing Type (`P.brgType`)!
+    const rawBrgInp = String(P.brgType || (r.brg && r.brg.selType) || "auto").toLowerCase();
+    const effBrgType = (rawBrgInp === "elastomeric" || rawBrgInp === "pot_ptfe" || rawBrgInp === "spherical")
+      ? rawBrgInp
+      : ((maxSpanL >= 22.0 || ["psci", "box", "splate", "sbox", "truss", "arch", "cs", "extra", "susp"].includes(btype)) ? "pot_ptfe" : "elastomeric");
+    const brgType = effBrgType;
+    const brgH = effBrgType === "elastomeric" ? 0.08 : (effBrgType === "spherical" ? (isLongSpan ? 0.24 : 0.19) : (isLongSpan ? 0.18 : 0.14));
+    const pedH = effBrgType === "elastomeric" ? 0.27 : (effBrgType === "spherical" ? (isLongSpan ? 0.31 : 0.235) : (isLongSpan ? 0.28 : 0.21));
+    const brgStackH = r3(brgH + pedH);
+    const brgW = effBrgType === "elastomeric" ? 0.50 : (effBrgType === "spherical" ? 0.68 : 0.60);
+    const brgL = effBrgType === "elastomeric" ? 0.34 : (effBrgType === "spherical" ? 0.68 : 0.60);
+    const pedW = effBrgType === "elastomeric" ? 0.68 : (effBrgType === "spherical" ? 0.95 : 0.90);
+    const pedL = pedW;
     const ejGap = cont ? 0.0 : 0.05;
     const pierTwinBrgOffset = cont ? 0.0 : 0.45;
     const abutGirderEndOverhang = btype === "boxb" ? 0.0 : 0.42;
@@ -4920,9 +4926,14 @@
       const pedTop = zSoffit - brg.brg_h_m;
       const uBrg = dxEcc * cosSkew;
       const bStyle = shp.bearing_style || "auto";
-      const usePot = bStyle === "pot_ptfe"
-        || (bStyle === "auto" && (maxSpanL >= 22.0 || ["psci", "box", "splate", "sbox", "truss", "arch", "cs", "extra", "susp"].includes(geo.bridge_type)));
+      const inpBrg = String((geo.bearings && geo.bearings.type) || "auto").toLowerCase();
+      const resolvedBrg = (bStyle !== "auto")
+        ? bStyle
+        : ((inpBrg === "elastomeric" || inpBrg === "pot_ptfe" || inpBrg === "spherical")
+            ? inpBrg
+            : ((maxSpanL >= 22.0 || ["psci", "box", "splate", "sbox", "truss", "arch", "cs", "extra", "susp"].includes(geo.bridge_type)) ? "pot_ptfe" : "elastomeric"));
       const usePedChamfer = shp.pedestal_chamfer !== false;
+      const bronzeMat = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.62, roughness: 0.28 });
 
       yPositions.forEach(yg => {
         // Exact orthogonal inverse of mapChannelPt so (xSupCenter, uBrg, vBrg) === (xSupCenter + dxEcc + yg*tanSkew, yg)!
@@ -4947,38 +4958,41 @@
             );
           }
         }
-        // Bottom anchor / masonry plate
-        addChannelBox(
-          xSupCenter,
-          uBrg - brg.brg_l_m * 0.58, uBrg + brg.brg_l_m * 0.58,
-          vBrg - brg.brg_w_m * 0.58, vBrg + brg.brg_w_m * 0.58,
-          pedTop, pedTop + soleThk, mats.steelBlue, state3d.bridgeGroup
-        );
-        if (usePot) {
-          // Cylindrical Steel POT-PTFE / Spherical Bearing Drum + Upper Piston Ring
-          const rPot = Math.min(brg.brg_l_m, brg.brg_w_m) * 0.46;
+        if (resolvedBrg === "spherical") {
+          // IRC:83 Part IV Spherical Bearing: Heavy square steel plates + Wide Bronze/PTFE Spherical Calotte Dome!
+          const sphPlate = Math.min(0.038, brg.brg_h_m * 0.20);
+          addChannelBox(xSupCenter, uBrg - brg.brg_l_m * 0.56, uBrg + brg.brg_l_m * 0.56, vBrg - brg.brg_w_m * 0.56, vBrg + brg.brg_w_m * 0.56, pedTop, pedTop + sphPlate, mats.steelBlue, state3d.bridgeGroup);
+          const rSph = Math.min(brg.brg_l_m, brg.brg_w_m) * 0.44;
+          const zMidS = pedTop + sphPlate + (zSoffit - sphPlate - (pedTop + sphPlate)) * 0.52;
+          addChannelVertCylinder(xSupCenter, uBrg, vBrg, rSph, pedTop + sphPlate, zMidS, 24, bronzeMat, state3d.bridgeGroup);
+          addChannelVertCylinder(xSupCenter, uBrg, vBrg, rSph * 0.78, zMidS, zSoffit - sphPlate, 24, mats.steelBrace, state3d.bridgeGroup);
+          addChannelBox(xSupCenter, uBrg - brg.brg_l_m * 0.56, uBrg + brg.brg_l_m * 0.56, vBrg - brg.brg_w_m * 0.56, vBrg + brg.brg_w_m * 0.56, zSoffit - sphPlate, zSoffit, mats.steelBlue, state3d.bridgeGroup);
+        } else if (resolvedBrg === "pot_ptfe") {
+          // IRC:83 Part III POT-PTFE Bearing: Bottom/Top steel plates + Cylindrical Steel Pot Drum + PTFE Piston
+          addChannelBox(xSupCenter, uBrg - brg.brg_l_m * 0.56, uBrg + brg.brg_l_m * 0.56, vBrg - brg.brg_w_m * 0.56, vBrg + brg.brg_w_m * 0.56, pedTop, pedTop + soleThk, mats.steelBlue, state3d.bridgeGroup);
+          const rPot = Math.min(brg.brg_l_m, brg.brg_w_m) * 0.44;
           const zMidB = pedTop + soleThk + (zSoffit - soleThk - (pedTop + soleThk)) * 0.62;
           addChannelVertCylinder(xSupCenter, uBrg, vBrg, rPot, pedTop + soleThk, zMidB, 22, mats.steelBrace, state3d.bridgeGroup);
           addChannelVertCylinder(xSupCenter, uBrg, vBrg, rPot * 0.84, zMidB, zSoffit - soleThk, 22, mats.neoprene, state3d.bridgeGroup);
+          addChannelBox(xSupCenter, uBrg - brg.brg_l_m * 0.56, uBrg + brg.brg_l_m * 0.56, vBrg - brg.brg_w_m * 0.56, vBrg + brg.brg_w_m * 0.56, zSoffit - soleThk, zSoffit, mats.steelBlue, state3d.bridgeGroup);
         } else {
-          // Laminated Elastomeric Pad
-          addChannelBox(
-            xSupCenter,
-            uBrg - brg.brg_l_m / 2, uBrg + brg.brg_l_m / 2,
-            vBrg - brg.brg_w_m / 2, vBrg + brg.brg_w_m / 2,
-            pedTop + soleThk, zSoffit - soleThk, mats.neoprene, state3d.bridgeGroup
-          );
+          // IRC:83 Part II Laminated Elastomeric Pad: Thin grout bedding + Rectangular ribbed black neoprene pad!
+          const bedT = Math.min(0.015, brg.brg_h_m * 0.18);
+          addChannelBox(xSupCenter, uBrg - brg.brg_l_m * 0.52, uBrg + brg.brg_l_m * 0.52, vBrg - brg.brg_w_m * 0.52, vBrg + brg.brg_w_m * 0.52, pedTop, pedTop + bedT, mats.steelBlue, state3d.bridgeGroup);
+          addChannelBox(xSupCenter, uBrg - brg.brg_l_m / 2, uBrg + brg.brg_l_m / 2, vBrg - brg.brg_w_m / 2, vBrg + brg.brg_w_m / 2, pedTop + bedT, zSoffit - bedT, mats.neoprene, state3d.bridgeGroup);
+          // Steel lamination shim band at mid-height for clear visual recognition
+          const zShim = 0.5 * (pedTop + zSoffit);
+          addChannelBox(xSupCenter, uBrg - brg.brg_l_m * 0.51, uBrg + brg.brg_l_m * 0.51, vBrg - brg.brg_w_m * 0.51, vBrg + brg.brg_w_m * 0.51, zShim - 0.006, zShim + 0.006, mats.steelBlue, state3d.bridgeGroup);
+          addChannelBox(xSupCenter, uBrg - brg.brg_l_m * 0.52, uBrg + brg.brg_l_m * 0.52, vBrg - brg.brg_w_m * 0.52, vBrg + brg.brg_w_m * 0.52, zSoffit - bedT, zSoffit, mats.steelBlue, state3d.bridgeGroup);
         }
-        // Top steel sole plate touching girder/slab soffit at zSoffit (0.0mm gap!)
-        addChannelBox(
-          xSupCenter,
-          uBrg - brg.brg_l_m * 0.58, uBrg + brg.brg_l_m * 0.58,
-          vBrg - brg.brg_w_m * 0.58, vBrg + brg.brg_w_m * 0.58,
-          zSoffit - soleThk, zSoffit, mats.steelBlue, state3d.bridgeGroup
-        );
-        const vJack = vBrg + (yg >= 0 ? -0.62 * secSkew : +0.62 * secSkew);
-        addChannelBox(xSupCenter, uBrg - 0.16, uBrg + 0.16, vJack - 0.16, vJack + 0.16, zCapTop, zCapTop + 0.06, mats.jackPad, state3d.bridgeGroup);
       });
+      // Flat 450x450 Jacking Pad Locations centered cleanly between adjacent bearings (SUB01 CL OF JACK @ Y = +-1500!)
+      const ySorted = yPositions.slice().sort((a, b) => a - b);
+      for (let ji = 0; ji < ySorted.length - 1; ji++) {
+        const ygMid = 0.5 * (ySorted[ji] + ySorted[ji + 1]);
+        const vJackMid = dxEcc * sinSkew + ygMid * secSkew;
+        addChannelBox(xSupCenter, uBrg - 0.225, uBrg + 0.225, vJackMid - 0.225, vJackMid + 0.225, zCapTop, zCapTop + 0.015, mats.jackPad, state3d.bridgeGroup);
+      }
       activeCompTag = prevTag;
     }
 
@@ -5411,26 +5425,40 @@
         // Bearings & Chamfered Pedestals on Abutment Cap
         buildBearingRow(xa, 0.0, zCapTop, abSpec.z_soffit_m, yBrgs);
 
-        // Abutment Seismic Stoppers (Outer + Inner Arrestor Blocks with 15mm elastomer pad per SUB01!)
+        // Abutment Seismic Stoppers (Exact SUB01: 2 Outer Transverse 800x700x550 + Inter-Girder Longitudinal 520x750x1200 flush with Dirt Wall + 14mm Elastomer Pads!)
         if (shp.abut_seismic_stoppers !== false) {
           activeCompTag = "bearing";
-          const stopH = Math.min(0.65, Math.max(0.42, (abSpec.z_soffit_m - zCapTop) + 0.16));
-          const uSt0 = Math.min(uFront + sgn * 0.12, uBack - sgn * (abSpec.dirt_wall_thk_m + 0.10));
-          const uSt1 = Math.max(uFront + sgn * 0.12, uBack - sgn * (abSpec.dirt_wall_thk_m + 0.10));
-          const uStopMid = 0.5 * (uSt0 + uSt1);
-          const uStopHalf = Math.min(0.32, Math.max(0.18, Math.abs(uSt1 - uSt0) * 0.42));
-          // Outer Transverse/Longitudinal Seismic Stoppers at both ends of cap
-          [-hVAb + 0.28, +hVAb - 0.28].forEach(vs => {
-            addChannelBox(xa, uStopMid - uStopHalf, uStopMid + uStopHalf, vs - 0.24, vs + 0.24, zCapTop, zCapTop + stopH, mats.subConc);
-            const vPad = vs > 0 ? (vs - 0.255) : (vs + 0.24);
-            addChannelBox(xa, uStopMid - uStopHalf * 0.85, uStopMid + uStopHalf * 0.85, vPad, vPad + 0.015, zCapTop + 0.05, zCapTop + stopH - 0.04, mats.neoprene);
+          const uDwFrontSt = uBack - sgn * abSpec.dirt_wall_thk_m;
+          const stopTransH = Math.min(0.65, Math.max(0.55, (abSpec.z_soffit_m - zCapTop) + 0.16));
+          const stopLongH = Math.min(Math.max(0.85, (abSpec.frl_m - wcThk - zCapTop) * 0.42), 1.20);
+          const uTsHalf = Math.min(0.40, Math.max(0.24, Math.abs(uFront - uDwFrontSt) * 0.36));
+          const uTsMid = 0.0; // Centered on CL Bearing (u = 0)
+          const elPadMat3d = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65, metalness: 0.1 });
+          // 1. Two Outer Transverse Seismic Stoppers (800(X) x 700(Y) x 550(H)) flush at BOTH cap ends
+          [-1, +1].forEach(sideV => {
+            const vTsOut = sideV * hVAb;
+            const vTsIn = sideV * Math.max(0.5, hVAb - 0.70);
+            addChannelBox(xa, uTsMid - uTsHalf, uTsMid + uTsHalf, Math.min(vTsIn, vTsOut), Math.max(vTsIn, vTsOut), zCapTop, zCapTop + stopTransH, mats.subConc);
+            // 14mm x 138mm Elastomer impact pad on inner face (facing outer girder)
+            const vEp0 = Math.min(vTsIn, vTsIn - sideV * 0.015);
+            const vEp1 = Math.max(vTsIn, vTsIn - sideV * 0.015);
+            addChannelBox(xa, uTsMid - uTsHalf * 0.90, uTsMid + uTsHalf * 0.90, vEp0, vEp1, zCapTop + stopTransH - 0.165, zCapTop + stopTransH - 0.025, elPadMat3d);
           });
-          // Inner Seismic Stopper Shear Key at center bay when >= 2 girders
-          if (yBrgs.length >= 2) {
-            const vCenterKey = 0.5 * (yBrgs[0] + yBrgs[yBrgs.length - 1]) * secSkew;
-            const tooCloseToGirder = yBrgs.some(yg => Math.abs(yg * secSkew - vCenterKey) < 0.72);
-            if (!tooCloseToGirder) {
-              addChannelBox(xa, uStopMid - uStopHalf * 0.85, uStopMid + uStopHalf * 0.85, vCenterKey - 0.26, vCenterKey + 0.26, zCapTop, zCapTop + stopH * 0.90, mats.subConc);
+          // 2. Inter-Girder Longitudinal Seismic Stoppers (520(X) x 750(Y) x 1200(H)) at EVERY adjacent girder midpoint, flush against Dirt Wall front face!
+          const uLsSpan = Math.min(0.52, Math.max(0.30, Math.abs(uDwFrontSt - 0.48 * sgn)));
+          const uLs0 = Math.min(uDwFrontSt, uDwFrontSt - sgn * uLsSpan);
+          const uLs1 = Math.max(uDwFrontSt, uDwFrontSt - sgn * uLsSpan);
+          const uLsFace = uDwFrontSt - sgn * uLsSpan;
+          const yBrgsSorted = yBrgs.slice().sort((a, b) => a - b);
+          for (let si = 0; si < yBrgsSorted.length - 1; si++) {
+            const vLsMid = 0.5 * (yBrgsSorted[si] + yBrgsSorted[si + 1]) * secSkew;
+            const bayGapV = Math.abs(yBrgsSorted[si + 1] - yBrgsSorted[si]) * secSkew;
+            if (bayGapV >= 1.25) {
+              const lsHalfV = Math.min(0.375, bayGapV * 0.26);
+              addChannelBox(xa, uLs0, uLs1, vLsMid - lsHalfV, vLsMid + lsHalfV, zCapTop, zCapTop + stopLongH, mats.subConc);
+              const uEp0 = Math.min(uLsFace, uLsFace - sgn * 0.015);
+              const uEp1 = Math.max(uLsFace, uLsFace - sgn * 0.015);
+              addChannelBox(xa, uEp0, uEp1, vLsMid - lsHalfV * 0.90, vLsMid + lsHalfV * 0.90, zCapTop + stopLongH - 0.165, zCapTop + stopLongH - 0.025, elPadMat3d);
             }
           }
         }

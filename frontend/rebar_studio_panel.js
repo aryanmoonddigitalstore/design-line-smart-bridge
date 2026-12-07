@@ -882,11 +882,12 @@
           state.params.frontProj = 100;
           state.params.corbB = 900;
           state.params.dirtWallT = 300;
-          state.params.dirtWallH = clamp(Math.round((((S && (S.Dsup || S.D)) || 2.52)) * 1000), 1600, 3200);
-          state.params.returnWallL = 4500;
+          state.params.dirtWallH = clamp(Math.round((((S && (S.Dsup || S.D)) || 2.52)) * 1000), 1600, 3250);
+          state.params.returnWallL = 9000;
           state.params.rwTopT = 450;
           state.params.rwBotT = 850;
         }
+        state.params.brgType = String((pObj && pObj.brgType) || "auto");
       } else if (cid === "psci_girder") {
         const gLenMm = Math.max(16000, L_mm - 500);
         const isLongPsc = L_mm >= 35000;
@@ -1669,6 +1670,19 @@
           ex.rotateY(-Math.PI / 2);
           ex.translate(Math.max(x0, x1), 0, 0);
           addConcMesh(ex, 0, 0, 0, true);
+        } else if (t === "EXTRUDE_Z" && Array.isArray(s.profile) && s.profile.length >= 3) {
+          const z0 = Number(s.z0 || 0) / 1000, z1 = Number(s.z1 || 0) / 1000;
+          const sh = new THREE.Shape();
+          s.profile.forEach((pt, idx) => {
+            const px = Number(pt[0] || 0) / 1000, py = Number(pt[1] || 0) / 1000;
+            if (idx === 0) sh.moveTo(px, py); else sh.lineTo(px, py);
+            trackPt(px, z0, py); trackPt(px, z1, py);
+          });
+          sh.closePath();
+          const ex = new THREE.ExtrudeGeometry(sh, { depth: Math.max(0.02, Math.abs(z1 - z0)), bevelEnabled: false });
+          ex.rotateX(-Math.PI / 2);
+          ex.translate(0, Math.min(z0, z1), 0);
+          addConcMesh(ex, 0, 0, 0, true);
         } else if (t === "CYLINDER" || t === "ANNULAR_CYL") {
           const cx = Number(s.cx || 0) / 1000, cy = Number(s.cy || 0) / 1000;
           const z0 = Number(s.z0 || 0) / 1000, z1 = Number(s.z1 || 0) / 1000;
@@ -1794,35 +1808,86 @@
       const corbB = (p.corbB || (hasSub01 ? 900 : 420)) / 1000;
       const frontP = (p.frontProj || (hasSub01 ? 100 : 150)) / 1000;
       const yCapMid = H + (hasSub01 ? 0.35 : 0.5) * capH;
+      const rearHaunchX = hasSub01 ? Math.min(0.57, Math.max(0.15, corbB - dwT)) : 0;
+      const rearHaunchZ = hasSub01 ? 0.60 : 0;
       const shape = new THREE.Shape();
-      shape.moveTo(0, 0); shape.lineTo(T, 0); shape.lineTo(T, H); shape.lineTo(T + frontP, yCapMid);
-      shape.lineTo(T + frontP, H + capH); shape.lineTo(-corbB + dwT, H + capH); shape.lineTo(-corbB + dwT, H + capH + dwH);
-      shape.lineTo(-corbB, H + capH + dwH); shape.lineTo(-corbB, H + capH + dwH - 0.30);
-      shape.lineTo(-corbB - 0.30, H + capH + dwH - 0.30); shape.lineTo(-corbB - 0.30, H + capH + dwH - 0.60);
-      shape.lineTo(-corbB, H + capH + dwH - 0.90); shape.lineTo(-corbB, yCapMid); shape.lineTo(0, H); shape.closePath();
+      if (hasSub01) {
+        // Exact SUB01 SECTION A-A: Rectangular cap + 570x600 triangular rear under-cap haunch + Dirt Wall + 300x300 Approach Bracket
+        shape.moveTo(0, 0); shape.lineTo(T, 0); shape.lineTo(T, H); shape.lineTo(T + frontP, H);
+        shape.lineTo(T + frontP, H + capH); shape.lineTo(-corbB + dwT, H + capH); shape.lineTo(-corbB + dwT, H + capH + dwH);
+        shape.lineTo(-corbB, H + capH + dwH); shape.lineTo(-corbB, H + capH + dwH - 0.30);
+        shape.lineTo(-corbB - 0.30, H + capH + dwH - 0.30); shape.lineTo(-corbB - 0.30, H + capH + dwH - 0.60);
+        shape.lineTo(-corbB, H + capH + dwH - 0.90); shape.lineTo(-corbB, H);
+        shape.lineTo(-rearHaunchX, H); shape.lineTo(0, Math.max(0.2, H - rearHaunchZ)); shape.closePath();
+      } else {
+        shape.moveTo(0, 0); shape.lineTo(T, 0); shape.lineTo(T, H); shape.lineTo(T + frontP, yCapMid);
+        shape.lineTo(T + frontP, H + capH); shape.lineTo(-corbB + dwT, H + capH); shape.lineTo(-corbB + dwT, H + capH + dwH);
+        shape.lineTo(-corbB, H + capH + dwH); shape.lineTo(-corbB, H + capH + dwH - 0.30);
+        shape.lineTo(-corbB - 0.30, H + capH + dwH - 0.30); shape.lineTo(-corbB - 0.30, H + capH + dwH - 0.60);
+        shape.lineTo(-corbB, H + capH + dwH - 0.90); shape.lineTo(-corbB, yCapMid); shape.lineTo(0, H); shape.closePath();
+      }
       const exGeo = new THREE.ExtrudeGeometry(shape, { depth: L, bevelEnabled: false });
       exGeo.translate(-T / 2, 0, -L / 2);
       addConcMesh(exGeo, 0, 0, 0, true);
       if (hasSub01) {
-        // SUB01: 3 Bearing Pedestals (900x900x375), 2 Outer Long. + 2 Inner Trans. Seismic Stoppers, & Both-Side Tapered Full-Depth Return Walls!
+        // Exact SUB01 v3: 3 Bearing Pedestals (210/285/210) + Live 3D Bearings (POT-PTFE / Elastomeric / Spherical) = 350/425/350 mm!
         const spG = Math.min(3.0, (L - 2.0) / 2);
-        const xPed = -0.05 * T;
-        [-spG, 0, spG].forEach(zPed => {
-          addConcBox(rg, 0.90, 0.375, 0.90, xPed, H + capH + 0.1875, zPed, concMat);
+        const xBrg = 0.5 * T + frontP - 0.65; // 650mm from front nose
+        const liveBrgRaw = String((window.P && window.P.brgType) || p.brgType || "auto").toLowerCase();
+        const activeBrgKind = liveBrgRaw === "elastomeric" ? "elastomeric" : (liveBrgRaw === "spherical" ? "spherical" : "pot_ptfe");
+        const brgH_m = activeBrgKind === "elastomeric" ? 0.08 : (activeBrgKind === "spherical" ? 0.19 : 0.14);
+        const steelMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.32 });
+        const neoMat = new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.15, roughness: 0.72 });
+        const bronzeMat = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.60, roughness: 0.28 });
+        const elPadMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, metalness: 0.10, roughness: 0.65 });
+        const jackMat = new THREE.MeshStandardMaterial({ color: 0xc026d3, metalness: 0.20, roughness: 0.55 });
+        [[-spG, 0.350], [0, 0.425], [spG, 0.350]].forEach(([zPed, hTot]) => {
+          const hpConc = Math.max(0.15, hTot - brgH_m);
+          addConcBox(rg, 0.90, hpConc, 0.90, xBrg, H + capH + 0.5 * hpConc, zPed, concMat);
+          const yPedTop = H + capH + hpConc;
+          if (activeBrgKind === "elastomeric") {
+            addConcBox(rg, 0.52, 0.015, 0.36, xBrg, yPedTop + 0.0075, zPed, steelMat);
+            addConcBox(rg, 0.50, brgH_m - 0.015, 0.32, xBrg, yPedTop + 0.015 + 0.5 * (brgH_m - 0.015), zPed, neoMat);
+          } else if (activeBrgKind === "spherical") {
+            addConcBox(rg, 0.66, 0.035, 0.66, xBrg, yPedTop + 0.0175, zPed, steelMat);
+            const calMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, brgH_m - 0.07, 24), bronzeMat);
+            calMesh.position.set(xBrg, yPedTop + 0.035 + 0.5 * (brgH_m - 0.07), zPed);
+            rg.add(calMesh);
+            addConcBox(rg, 0.66, 0.035, 0.66, xBrg, yPedTop + brgH_m - 0.0175, zPed, steelMat);
+          } else {
+            addConcBox(rg, 0.60, 0.030, 0.60, xBrg, yPedTop + 0.015, zPed, steelMat);
+            const potMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, brgH_m - 0.06, 22), steelMat);
+            potMesh.position.set(xBrg, yPedTop + 0.030 + 0.5 * (brgH_m - 0.06), zPed);
+            rg.add(potMesh);
+            addConcBox(rg, 0.60, 0.030, 0.60, xBrg, yPedTop + brgH_m - 0.015, zPed, steelMat);
+          }
         });
-        const xSt = -0.5 * T - corbB + dwT + 0.32;
-        [-0.5 * L + 0.68, +0.5 * L - 0.68].forEach(zLs => {
-          addConcBox(rg, 0.52, 1.20, 0.75, xSt, H + capH + 0.60, zLs, concMat);
+        // 2 Longitudinal Seismic Stoppers (520x750x1200) at Y = +-1500 flush against Dirt Wall + 14mm Elastomer Pad
+        const xLs = -0.5 * T - corbB + dwT + 0.26;
+        [-0.5 * spG, +0.5 * spG].forEach(zLs => {
+          addConcBox(rg, 0.52, 1.20, 0.75, xLs, H + capH + 0.60, zLs, concMat);
+          addConcBox(rg, 0.014, 0.138, 0.69, xLs + 0.267, H + capH + 1.20 - 0.094, zLs, elPadMat);
+          // 2 Flat Jacking Pad Zones (450x450) at Y = +-1500, X = CL Bearing
+          addConcBox(rg, 0.45, 0.012, 0.45, xBrg, H + capH + 0.006, zLs, jackMat);
         });
-        [-0.5 * spG, +0.5 * spG].forEach(zTs => {
-          addConcBox(rg, 0.70, 0.55, 0.80, xSt + 0.12, H + capH + 0.275, zTs, concMat);
+        // 2 Transverse Seismic Stoppers (800(X) x 700(Y) x 550(H)) at BOTH OUTER CAP ENDS + 14mm Inner Elastomer Pad
+        const yTsOuter = 0.5 * L - 0.35;
+        [-1, 1].forEach(sgn => {
+          const zTs = sgn * yTsOuter;
+          addConcBox(rg, 0.80, 0.55, 0.70, xBrg, H + capH + 0.275, zTs, concMat);
+          addConcBox(rg, 0.74, 0.138, 0.014, xBrg, H + capH + 0.55 - 0.094, zTs - sgn * 0.357, elPadMat);
         });
-        const rwL = (p.returnWallL || 4500) / 1000;
+        // 2 Monolithic Tapered Return Walls (flush from Shaft Earth Face -T/2, ZERO 900mm gap!) + 300x300 Corner Haunches
+        const rwL = (p.returnWallL || 9000) / 1000;
         const rwTopT = (p.rwTopT || 450) / 1000;
         const rwBotT = (p.rwBotT || 850) / 1000;
         const rwH = H + capH + dwH;
-        const xRw0 = -0.5 * T - corbB;
+        const xShaftBack = -0.5 * T;
+        const xCapBack = -0.5 * T - corbB;
+        const rwBackLen = Math.max(0.5, rwL - corbB);
+        const tAtCap = rwBotT + (rwTopT - rwBotT) * (H / Math.max(0.5, rwH));
         [-1, 1].forEach(side => {
+          // Main return wall behind cap/dirt wall (full height)
           const rwSh = new THREE.Shape();
           if (side < 0) {
             rwSh.moveTo(-0.5 * L, 0); rwSh.lineTo(-0.5 * L + rwBotT, 0);
@@ -1831,14 +1896,37 @@
             rwSh.moveTo(0.5 * L - rwBotT, 0); rwSh.lineTo(0.5 * L, 0);
             rwSh.lineTo(0.5 * L, rwH); rwSh.lineTo(0.5 * L - rwTopT, rwH); rwSh.closePath();
           }
-          const rwGeo = new THREE.ExtrudeGeometry(rwSh, { depth: rwL, bevelEnabled: false });
+          const rwGeo = new THREE.ExtrudeGeometry(rwSh, { depth: rwBackLen, bevelEnabled: false });
           rwGeo.rotateY(-Math.PI / 2);
-          rwGeo.translate(xRw0, 0, 0);
+          rwGeo.translate(xCapBack, 0, 0);
           addConcMesh(rwGeo, 0, 0, 0, true);
+          // Monolithic shaft-connector segment under cap (eliminates 900mm gap!)
+          const connSh = new THREE.Shape();
+          if (side < 0) {
+            connSh.moveTo(-0.5 * L, 0); connSh.lineTo(-0.5 * L + rwBotT, 0);
+            connSh.lineTo(-0.5 * L + tAtCap, H); connSh.lineTo(-0.5 * L, H); connSh.closePath();
+          } else {
+            connSh.moveTo(0.5 * L - rwBotT, 0); connSh.lineTo(0.5 * L, 0);
+            connSh.lineTo(0.5 * L, H); connSh.lineTo(0.5 * L - tAtCap, H); connSh.closePath();
+          }
+          const connGeo = new THREE.ExtrudeGeometry(connSh, { depth: corbB, bevelEnabled: false });
+          connGeo.rotateY(-Math.PI / 2);
+          connGeo.translate(xShaftBack, 0, 0);
+          addConcMesh(connGeo, 0, 0, 0, true);
+          // 300x300 Shaft-to-Return-Wall Corner Haunch
+          const hSh = new THREE.Shape();
+          const yIn = side * (0.5 * L - rwBotT);
+          hSh.moveTo(xShaftBack, yIn);
+          hSh.lineTo(xShaftBack - 0.30, yIn);
+          hSh.lineTo(xShaftBack, yIn - side * 0.30);
+          hSh.closePath();
+          const hGeo = new THREE.ExtrudeGeometry(hSh, { depth: H, bevelEnabled: false });
+          hGeo.rotateX(-Math.PI / 2);
+          addConcMesh(hGeo, 0, 0, 0, true);
         });
       }
-      threeCtx.target.set(hasSub01 ? -1.4 : 0, (H + capH + (hasSub01 ? 0.5 * dwH : 0)) * 0.5, 0);
-      idealRadius = Math.max(hasSub01 ? 13.5 : 10.5, L * (hasSub01 ? 1.45 : 1.15));
+      threeCtx.target.set(hasSub01 ? -2.2 : 0, (H + capH + (hasSub01 ? 0.5 * dwH : 0)) * 0.5, 0);
+      idealRadius = Math.max(hasSub01 ? 16.5 : 10.5, L * (hasSub01 ? 1.85 : 1.15));
     } else if (cid === "psci_girder") {
       // Authentic 3-Zone Precast PSC L-Girder (Zone 1: Solid End-Blocks -> Zone 2: Stepped Web Taper -> Zone 3: Bulb-I Mid-Span + Ghost Deck Interface)
       const W = (p.deckW || 8400) / 1000, D = (p.girderD || 3020) / 1000, wb = (p.webB || 300) / 1000, bulbW = (p.bulbW || 900) / 1000;

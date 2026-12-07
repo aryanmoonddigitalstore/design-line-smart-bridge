@@ -46,7 +46,7 @@ DEFAULT_COMPONENT_SHAPES: dict[str, Any] = {
     "pier_wall_cutwater": "semicircular",       # "semicircular" | "pointed" (60 deg) | "square"
     "pier_col_collar": True,                    # True | False (base plinth + capital flare)
     # 5. Bearings & Pedestals
-    "bearing_style": "auto",                    # "auto" (POT >=22m / Elasto <22m) | "pot_ptfe" | "elastomeric"
+    "bearing_style": "auto",                    # "auto" (honors Input Bearing Type, else POT >=22m / Elasto <22m) | "pot_ptfe" | "spherical" | "elastomeric"
     "pedestal_chamfer": True,                   # True | False (45 deg top edge bevel)
     # 6. Superstructure & Culverts
     "psc_girder_profile": "3zone",              # "3zone" (End-Block + Taper + Bulb-I) | "uniform"
@@ -140,7 +140,7 @@ _VALID_ENUMS: dict[str, tuple[str, ...]] = {
     "wing_len_mode": ("auto", "manual"),
     "pier_cap_profile": ("curved", "chamfered", "flat"),
     "pier_wall_cutwater": ("semicircular", "pointed", "square"),
-    "bearing_style": ("auto", "pot_ptfe", "elastomeric"),
+    "bearing_style": ("auto", "pot_ptfe", "spherical", "elastomeric"),
     "psc_girder_profile": ("3zone", "uniform"),
     "deck_overhang_profile": ("tapered_camber", "flat_uniform"),
 }

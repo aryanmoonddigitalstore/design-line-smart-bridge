@@ -708,12 +708,15 @@ def _build_3d_concrete_bridge(
     ped_w = float(ctx.ped_size_mm or 680.0)
     twin_off = 0.0 if ctx.is_continuous else float(ctx.pier_twin_offset_mm or 450.0)
     b_style = shp["bearing_style"]
-    use_pot_brg = b_style == "pot_ptfe" or (
-        b_style == "auto" and (max_span_m >= 22.0 or btype in ("psci", "box", "splate", "sbox", "truss", "arch", "cs", "extra", "susp"))
+    ctx_brg_t = str(getattr(ctx, "bearing_type", "auto") or "auto").lower()
+    resolved_brg = (
+        b_style if b_style != "auto"
+        else (ctx_brg_t if ctx_brg_t in ("elastomeric", "pot_ptfe", "spherical")
+              else ("pot_ptfe" if (max_span_m >= 22.0 or btype in ("psci", "box", "splate", "sbox", "truss", "arch", "cs", "extra", "susp")) else "elastomeric"))
     )
 
     def _add_bearing_row(cx_sup: float, x_offsets: list[float]) -> None:
-        sole_t = min(32.0, brg_h * 0.22)
+        sole_t = min(35.0, brg_h * 0.22)
         for dx_o in x_offsets:
             bx = cx_sup + dx_o
             for by in brg_ys:
@@ -727,13 +730,19 @@ def _build_3d_concrete_bridge(
                     )
                 else:
                     sc.add_box(bx - 0.5 * ped_w, bx + 0.5 * ped_w, by - 0.5 * ped_w, by + 0.5 * ped_w, z_cap_top, z_cap_top + ped_h, "BEARINGS", skew_tan, record_preview=False)
-                # POT-PTFE cylindrical steel drum OR rectangular elastomeric bearing
-                if use_pot_brg:
+                # IRC:83 Part IV Spherical / Part III POT-PTFE / Part II Elastomeric bearing 3D geometry
+                if resolved_brg == "spherical":
+                    sc.add_box(bx - 0.60 * brg_w, bx + 0.60 * brg_w, by - 0.60 * brg_w, by + 0.60 * brg_w, z_cap_top + ped_h, z_cap_top + ped_h + sole_t, "BEARINGS", skew_tan, record_preview=False)
+                    z_mid_s = z_cap_top + ped_h + sole_t + 0.52 * max(20.0, (z_soffit - sole_t) - (z_cap_top + ped_h + sole_t))
+                    sc.add_cylinder_z(bx + by * skew_tan, by, z_cap_top + ped_h + sole_t, z_mid_s, 0.46 * brg_w, "BEARINGS", segs=18, record_preview=False)
+                    sc.add_cylinder_z(bx + by * skew_tan, by, z_mid_s, z_soffit - sole_t, 0.36 * brg_w, "BEARINGS", segs=18, record_preview=False)
+                    sc.add_box(bx - 0.60 * brg_w, bx + 0.60 * brg_w, by - 0.60 * brg_w, by + 0.60 * brg_w, z_soffit - sole_t, z_soffit, "BEARINGS", skew_tan, record_preview=False)
+                elif resolved_brg == "pot_ptfe":
                     sc.add_box(bx - 0.56 * brg_w, bx + 0.56 * brg_w, by - 0.56 * brg_w, by + 0.56 * brg_w, z_cap_top + ped_h, z_cap_top + ped_h + sole_t, "BEARINGS", skew_tan, record_preview=False)
                     sc.add_cylinder_z(bx + by * skew_tan, by, z_cap_top + ped_h + sole_t, z_soffit - sole_t, 0.45 * brg_w, "BEARINGS", segs=16, record_preview=False)
                     sc.add_box(bx - 0.56 * brg_w, bx + 0.56 * brg_w, by - 0.56 * brg_w, by + 0.56 * brg_w, z_soffit - sole_t, z_soffit, "BEARINGS", skew_tan, record_preview=False)
                 else:
-                    sc.add_box(bx - 0.5 * brg_w, bx + 0.5 * brg_w, by - 0.5 * brg_w, by + 0.5 * brg_w, z_cap_top + ped_h, z_soffit, "BEARINGS", skew_tan, record_preview=False)
+                    sc.add_box(bx - 0.5 * brg_w, bx + 0.5 * brg_w, by - 0.36 * brg_w, by + 0.36 * brg_w, z_cap_top + ped_h, z_soffit, "BEARINGS", skew_tan, record_preview=False)
 
     def _add_foundation(
         cx: float,
@@ -1033,12 +1042,23 @@ def _build_3d_concrete_bridge(
         else:
             sc.add_box(min(x_cf, x_cb), max(x_cf, x_cb), -hW, hW, z_ab_cap_bot, z_cap_top, "CONC_ABUTMENT", skew_tan)
 
-        # Abutment Seismic Stoppers (Outer Arrestor Blocks)
+        # Abutment Seismic Stoppers (Exact SUB01: 2 Outer Transverse 800x700x550 + Inter-Girder Longitudinal 520x750x1200 flush with Dirt Wall)
         if shp["abut_seismic_stoppers"]:
-            stop_h = min(650.0, max(420.0, (z_soffit - z_cap_top) + 160.0))
-            x_st_mid = 0.5 * (x_cf + (x_cb - sgn_back * dw_t))
-            for y_st in (-hW + 280.0, +hW - 280.0):
-                sc.add_box(x_st_mid - 260.0, x_st_mid + 260.0, y_st - 220.0, y_st + 220.0, z_cap_top, z_cap_top + stop_h, "CONC_ABUTMENT", skew_tan, record_preview=False)
+            stop_th = min(650.0, max(550.0, (z_soffit - z_cap_top) + 160.0))
+            stop_lh = min(1200.0, max(800.0, (z_deck_top - z_cap_top) * 0.42))
+            x_dw_f_st = xa + sgn_back * (ab_cap_b - dw_t)
+            # 1. Two Outer Transverse Stoppers (800x700x550) at BOTH outer ends of cap aligned with CL Bearing
+            for side_ts in (-1.0, +1.0):
+                y_ts0 = min(side_ts * hW, side_ts * (hW - 700.0))
+                y_ts1 = max(side_ts * hW, side_ts * (hW - 700.0))
+                sc.add_box(xa - 400.0, xa + 400.0, y_ts0, y_ts1, z_cap_top, z_cap_top + stop_th, "CONC_ABUTMENT", skew_tan, record_preview=False)
+            # 2. Inter-Girder Longitudinal Stoppers (520x750x1200) flush against Dirt Wall front face
+            ys_sorted = sorted(brg_ys)
+            x_ls_a, x_ls_b = sorted([x_dw_f_st, x_dw_f_st - sgn_back * 520.0])
+            for ji in range(len(ys_sorted) - 1):
+                if abs(ys_sorted[ji + 1] - ys_sorted[ji]) >= 1250.0:
+                    y_lm = 0.5 * (ys_sorted[ji] + ys_sorted[ji + 1])
+                    sc.add_box(x_ls_a, x_ls_b, y_lm - 375.0, y_lm + 375.0, z_cap_top, z_cap_top + stop_lh, "CONC_ABUTMENT", skew_tan, record_preview=False)
 
         # Dirt Wall (top flush at z_deck_top = FRL - wc) + 300x300 Approach Corbel + Approach Slab
         x_dw0 = xa + sgn_back * (ab_cap_b - dw_t)

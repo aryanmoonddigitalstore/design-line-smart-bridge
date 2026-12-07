@@ -408,25 +408,34 @@
       return [{ cx: cxCap, cy: 0, z0: abh + 50, wx: Math.max(200, capW - 2 * covCap), ly: Math.max(400, abl - 2 * covCap), hz: Math.max(300, capH - 50 - covCap), r_core: 0.5 * capW - covCap, dir_x: 1 }];
     }
     if (sd === "dirt_wall") {
-      const zAnc = abh + 0.5 * capH + (hasSub01 ? 60 : 80), zTopD = abh + capH + dwH - covCap;
+      const zAnc = hasSub01 ? (abh + 85) : (abh + 0.5 * capH + 80), zTopD = abh + capH + dwH - covCap;
       return [{ cx: -0.5 * abt - corbB + 0.5 * dwT, cy: 0, z0: zAnc, wx: Math.max(90, dwT - (hasSub01 ? 90 : 110)), ly: Math.max(400, abl - 2 * covCap), hz: Math.max(300, zTopD - zAnc), r_core: 0.5 * dwT, dir_x: 1 }];
     }
     if (sd === "bearing_pedestal") {
-      const pedW = 900, pedH = 375, spG = Math.min(3000, (abl - 2000) / 2), xPed = -0.05 * abt, zP0 = abh + capH - 420, hzP = 420 + pedH - 45;
-      return [-spG, 0, spG].map(cyP => ({ cx: xPed, cy: cyP, z0: zP0, wx: pedW - 90, ly: pedW - 90, hz: hzP, r_core: 405, dir_x: 1 }));
+      const pedW = 900, spG = Math.min(3000, (abl - 2000) / 2), xBrg = 0.5 * abt + frontP - 650, zP0 = abh + capH - 500;
+      return [[-spG, 210], [0, 285], [+spG, 210]].map(([cyP, hpC]) => ({ cx: xBrg, cy: cyP, z0: zP0, wx: pedW - 90, ly: pedW - 90, hz: 500 + hpC - 45, r_core: 405, dir_x: 1 }));
     }
     if (sd === "seismic_stopper") {
-      const spG = Math.min(3000, (abl - 2000) / 2), xSt = -0.5 * abt - corbB + dwT + 320, zS0 = abh + capH - 450;
+      const spG = Math.min(3000, (abl - 2000) / 2), xBrg = 0.5 * abt + frontP - 650;
+      const xLs = -0.5 * abt - corbB + dwT + 260;
+      const yTs = Math.min(0.5 * abl - 350, Math.max(spG + 800, 0.5 * abl - 350));
       return [
-        { cx: xSt, cy: -0.5 * abl + 680, z0: zS0, wx: 430, ly: 660, hz: 450 + 1150, r_core: 215, dir_x: 1 },
-        { cx: xSt, cy: +0.5 * abl - 680, z0: zS0, wx: 430, ly: 660, hz: 450 + 1150, r_core: 215, dir_x: 1 },
-        { cx: xSt + 120, cy: -0.5 * spG, z0: zS0 + 50, wx: 610, ly: 710, hz: 400 + 505, r_core: 305, dir_x: 1 },
-        { cx: xSt + 120, cy: +0.5 * spG, z0: zS0 + 50, wx: 610, ly: 710, hz: 400 + 505, r_core: 305, dir_x: 1 },
+        { cx: xLs, cy: -0.5 * spG, z0: abh + capH - 540, wx: 430, ly: 660, hz: 540 + 1155, r_core: 215, dir_x: 1 },
+        { cx: xLs, cy: +0.5 * spG, z0: abh + capH - 540, wx: 430, ly: 660, hz: 540 + 1155, r_core: 215, dir_x: 1 },
+        { cx: xBrg, cy: -yTs, z0: abh + capH - 420, wx: 710, ly: 610, hz: 420 + 505, r_core: 305, dir_x: 1 },
+        { cx: xBrg, cy: +yTs, z0: abh + capH - 420, wx: 710, ly: 610, hz: 420 + 505, r_core: 305, dir_x: 1 },
+      ];
+    }
+    if (sd === "jacking_pad") {
+      const spG = Math.min(3000, (abl - 2000) / 2), xBrg = 0.5 * abt + frontP - 650;
+      return [
+        { cx: xBrg, cy: -0.5 * spG, z0: abh + capH - 100, wx: 400, ly: 400, hz: 75, r_core: 200, dir_x: 1 },
+        { cx: xBrg, cy: +0.5 * spG, z0: abh + capH - 100, wx: 400, ly: 400, hz: 75, r_core: 200, dir_x: 1 },
       ];
     }
     if (sd === "return_wall") {
-      const rwL = Number(p.returnWallL || 4500), rwT = Number(p.rwTopT || 450);
-      const xRwC = -0.5 * abt - corbB - 0.5 * rwL, yRw = 0.5 * abl - 0.5 * rwT;
+      const rwL = Number(p.returnWallL || (hasSub01 ? 9000 : 4500)), rwT = Number(p.rwTopT || 450);
+      const xRwC = -0.5 * abt - 0.5 * rwL, yRw = 0.5 * abl - 0.5 * rwT;
       return [
         { cx: xRwC, cy: -yRw, z0: cov, wx: Math.max(600, rwL - 2 * cov), ly: Math.max(180, rwT - 125), hz: Math.max(600, abh + capH + dwH - 2 * cov), r_core: 0.5 * rwT, dir_x: 1 },
         { cx: xRwC, cy: +yRw, z0: cov, wx: Math.max(600, rwL - 2 * cov), ly: Math.max(180, rwT - 125), hz: Math.max(600, abh + capH + dwH - 2 * cov), r_core: 0.5 * rwT, dir_x: 1 },
@@ -2574,8 +2583,11 @@
       const corbB = Number(p.corbB || 420), frontP = Number(p.frontProj || 150);
       let v = (al * ah * at) + (al * capH * (at + corbB + frontP)) + (al * dwH * dwT);
       if (p.hasSub01Details) {
-        const rwL = Number(p.returnWallL || 4500), rwTAvg = 0.5 * (Number(p.rwTopT || 450) + Number(p.rwBotT || 850));
-        v += 2 * rwL * (ah + capH + dwH) * rwTAvg + 3 * 900 * 900 * 375 + 2 * 520 * 750 * 1200 + 2 * 800 * 700 * 550;
+        const rwL = Number(p.returnWallL || 9000), rwTopT = Number(p.rwTopT || 450), rwBotT = Number(p.rwBotT || 850);
+        const rwTAvg = 0.5 * (rwTopT + rwBotT);
+        v += 2 * rwL * (ah + capH + dwH) * rwTAvg + 900 * 900 * (210 + 285 + 210) + 2 * 520 * 750 * 1200 + 2 * 800 * 700 * 550;
+        v += 0.5 * Math.min(570, Math.max(0, corbB - dwT)) * 600 * Math.max(1000, al - 2 * rwBotT);
+        v += 2 * 0.5 * 300 * 300 * ah;
       }
       return +(v / 1e9).toFixed(2);
     }

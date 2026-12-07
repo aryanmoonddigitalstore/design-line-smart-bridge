@@ -125,7 +125,7 @@
     wing_len_mode: ["auto", "manual"],
     pier_cap_profile: ["curved", "chamfered", "flat"],
     pier_wall_cutwater: ["semicircular", "pointed", "square"],
-    bearing_style: ["auto", "pot_ptfe", "elastomeric"],
+    bearing_style: ["auto", "pot_ptfe", "spherical", "elastomeric"],
     psc_girder_profile: ["3zone", "uniform"],
     deck_overhang_profile: ["tapered_camber", "flat_uniform"],
   };
@@ -333,7 +333,7 @@
     const fLbl = s.footing_profile === "sloped" ? "Sloped Footing" : s.footing_profile === "stepped" ? "Stepped Footing" : "Flat Footing";
     const aLbl = s.abut_cap_profile === "curved" ? "Curved OT Cap" : s.abut_cap_profile === "chamfered" ? "45° Haunch Cap" : "Flat Cap";
     const wMap = { return_parallel: "Parallel Return", splayed_30: "Splayed 30° Wing", splayed_45: "Splayed 45° Wing", straight_90: "Straight 90° Wing", l_shaped: "L-Shaped Wing", none: "No Wing" };
-    const bLbl = s.bearing_style === "auto" ? "Auto POT/Elasto" : s.bearing_style === "pot_ptfe" ? "POT-PTFE" : "Elastomeric";
+    const bLbl = s.bearing_style === "auto" ? "Auto (Input)" : s.bearing_style === "pot_ptfe" ? "POT-PTFE" : s.bearing_style === "spherical" ? "Spherical" : "Elastomeric";
     return [fLbl, aLbl, wMap[s.wing_wall_type] || "Return Wall", bLbl, s.auto_size_rules ? "IRC Auto-Size" : "Custom Size"];
   }
 
@@ -381,6 +381,7 @@
 
     brg_auto: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="14" y="8" width="40" height="3.5" fill="#1e40af"/><ellipse cx="34" cy="17" rx="13" ry="5" fill="#93c5fd" stroke="#1e40af" stroke-width="1.5"/><rect x="14" y="21" width="40" height="3.5" fill="#1e40af"/><polygon points="12,25 56,25 59,32 9,32" fill="#dbeafe" stroke="#1e40af" stroke-width="1.4"/></svg>`,
     brg_pot: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="15" y="7" width="38" height="3.5" fill="#0f766e"/><rect x="21" y="11" width="26" height="10" rx="4" fill="#99f6e4" stroke="#0f766e" stroke-width="1.6"/><rect x="15" y="21" width="38" height="3.5" fill="#0f766e"/><rect x="11" y="25" width="46" height="7" fill="#dbeafe" stroke="#1e40af" stroke-width="1.4"/></svg>`,
+    brg_spherical: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="12" y="6" width="44" height="4" fill="#92400e"/><path d="M18,21 Q34,8 50,21 Z" fill="#fbbf24" stroke="#92400e" stroke-width="1.6"/><rect x="12" y="21" width="44" height="4" fill="#92400e"/><rect x="9" y="26" width="50" height="6.5" fill="#dbeafe" stroke="#1e40af" stroke-width="1.4"/></svg>`,
     brg_elasto: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="16" y="10" width="36" height="12" fill="#334155" stroke="#0f172a" stroke-width="1.4"/><line x1="16" y1="14" x2="52" y2="14" stroke="#94a3b8" stroke-width="1"/><line x1="16" y1="18" x2="52" y2="18" stroke="#94a3b8" stroke-width="1"/><rect x="11" y="23" width="46" height="8" fill="#dbeafe" stroke="#1e40af" stroke-width="1.4"/></svg>`,
 
     psc_3zone: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="6" y="7" width="12" height="22" fill="#93c5fd" stroke="#1e40af" stroke-width="1.4"/><polygon points="18,7 26,11 26,25 18,29" fill="#bfdbfe" stroke="#1e40af" stroke-width="1.3"/><rect x="26" y="12" width="16" height="12" fill="#dbeafe" stroke="#1e40af" stroke-width="1.3"/><rect x="26" y="7" width="16" height="4" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><rect x="26" y="25" width="16" height="4" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><polygon points="42,11 50,7 50,29 42,25" fill="#bfdbfe" stroke="#1e40af" stroke-width="1.3"/><rect x="50" y="7" width="12" height="22" fill="#93c5fd" stroke="#1e40af" stroke-width="1.4"/></svg>`,
@@ -964,8 +965,9 @@
         <div class="dl-shp-card">
           <div class="dl-shp-card-hdr"><span>Bearings, Girders, Deck &amp; Culvert</span><span class="m-badge">IRC:83 / IRC:112</span></div>
           ${renderChoiceCards("bearing_style", [
-            { val: "auto", label: "Auto (≥22m POT)", svg: SVG.brg_auto },
+            { val: "auto", label: "Auto (Input)", svg: SVG.brg_auto },
             { val: "pot_ptfe", label: "POT-PTFE Drum", svg: SVG.brg_pot },
+            { val: "spherical", label: "Spherical Dome", svg: SVG.brg_spherical },
             { val: "elastomeric", label: "Elastomeric Pad", svg: SVG.brg_elasto },
           ], draft)}
           <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">

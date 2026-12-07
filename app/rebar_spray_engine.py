@@ -367,12 +367,16 @@ def concrete_volume_m3(studio_comp: str, params: dict[str, Any]) -> float:
         front_p = float(p.get("frontProj", 150.0))
         v_mm3 = (abl * abh * abt) + (abl * cap_h * (abt + corb_b + front_p)) + (abl * dw_h * dw_t)
         if p.get("hasSub01Details"):
-            rw_l = float(p.get("returnWallL", 4500.0))
-            rw_t_avg = 0.5 * (float(p.get("rwTopT", 450.0)) + float(p.get("rwBotT", 850.0)))
+            rw_l = float(p.get("returnWallL", 9000.0))
+            rw_top_t = float(p.get("rwTopT", 450.0))
+            rw_bot_t = float(p.get("rwBotT", 850.0))
+            rw_t_avg = 0.5 * (rw_top_t + rw_bot_t)
             rw_h = abh + cap_h + dw_h
             v_mm3 += 2.0 * rw_l * rw_h * rw_t_avg
-            v_mm3 += 3.0 * 900.0 * 900.0 * 375.0
+            v_mm3 += 900.0 * 900.0 * (210.0 + 285.0 + 210.0)
             v_mm3 += 2.0 * 520.0 * 750.0 * 1200.0 + 2.0 * 800.0 * 700.0 * 550.0
+            v_mm3 += 0.5 * min(570.0, max(0.0, corb_b - dw_t)) * 600.0 * max(1000.0, abl - 2.0 * rw_bot_t)
+            v_mm3 += 2.0 * 0.5 * 300.0 * 300.0 * abh
         return v_mm3 / 1e9
     if cid == "psci_girder":
         d = float(p.get("girderD", 3020))
@@ -882,7 +886,7 @@ def get_sub_domain_instances_mm(
         cx_cap = (0.5 * (front_p - corb_b)) if has_sub01 else 0.0
         return [{"cx": cx_cap, "cy": 0.0, "z0": abh + 50.0, "wx": max(200.0, cap_w - 2.0 * cov_cap), "ly": max(400.0, abl - 2.0 * cov_cap), "hz": max(300.0, cap_h - 50.0 - cov_cap), "r_core": 0.5 * cap_w - cov_cap, "dir_x": 1.0}]
     if sd == "dirt_wall":
-        z_anc = abh + 0.5 * cap_h + 60.0 if has_sub01 else abh + 0.5 * cap_h + 80.0
+        z_anc = abh + 85.0 if has_sub01 else abh + 0.5 * cap_h + 80.0
         z_top_d = abh + cap_h + dw_h - cov_cap
         return [{
             "cx": -0.5 * abt - corb_b + 0.5 * dw_t,
@@ -896,29 +900,40 @@ def get_sub_domain_instances_mm(
         }]
     if sd == "bearing_pedestal":
         ped_w = 900.0
-        ped_h = 375.0
         sp_g = min(3000.0, (abl - 2000.0) / 2.0)
-        x_ped = -0.05 * abt
-        z_p0 = abh + cap_h - 420.0
-        hz_p = 420.0 + ped_h - 45.0
+        x_brg = 0.5 * abt + front_p - 650.0
+        z_p0 = abh + cap_h - 500.0
+        ped_specs = [(-sp_g, 210.0), (0.0, 285.0), (+sp_g, 210.0)]
         return [
-            {"cx": x_ped, "cy": cy_p, "z0": z_p0, "wx": ped_w - 90.0, "ly": ped_w - 90.0, "hz": hz_p, "r_core": 405.0, "dir_x": 1.0}
-            for cy_p in (-sp_g, 0.0, sp_g)
+            {"cx": x_brg, "cy": cy_p, "z0": z_p0, "wx": ped_w - 90.0, "ly": ped_w - 90.0, "hz": 500.0 + hp_c - 45.0, "r_core": 405.0, "dir_x": 1.0}
+            for (cy_p, hp_c) in ped_specs
         ]
     if sd == "seismic_stopper":
         sp_g = min(3000.0, (abl - 2000.0) / 2.0)
-        x_st = -0.5 * abt - corb_b + dw_t + 320.0
-        z_s0 = abh + cap_h - 450.0
+        x_brg = 0.5 * abt + front_p - 650.0
+        x_ls = -0.5 * abt - corb_b + dw_t + 260.0  # Flush against front (+X) face of Dirt Wall
+        y_ts = max(sp_g + 450.0 + 350.0, 0.5 * abl - 350.0)  # Outer Cap Ends (|Y| = 3500..4200)
+        y_ts = min(0.5 * abl - 350.0, y_ts)
         return [
-            {"cx": x_st, "cy": -0.5 * abl + 680.0, "z0": z_s0, "wx": 430.0, "ly": 660.0, "hz": 450.0 + 1150.0, "r_core": 215.0, "dir_x": 1.0},
-            {"cx": x_st, "cy": +0.5 * abl - 680.0, "z0": z_s0, "wx": 430.0, "ly": 660.0, "hz": 450.0 + 1150.0, "r_core": 215.0, "dir_x": 1.0},
-            {"cx": x_st + 120.0, "cy": -0.5 * sp_g, "z0": z_s0 + 50.0, "wx": 610.0, "ly": 710.0, "hz": 400.0 + 505.0, "r_core": 305.0, "dir_x": 1.0},
-            {"cx": x_st + 120.0, "cy": +0.5 * sp_g, "z0": z_s0 + 50.0, "wx": 610.0, "ly": 710.0, "hz": 400.0 + 505.0, "r_core": 305.0, "dir_x": 1.0},
+            # 2 Longitudinal Seismic Stoppers (520(X) x 750(Y) x 1200(H)) at Y = +-1500 flush against Dirt Wall
+            {"cx": x_ls, "cy": -0.5 * sp_g, "z0": abh + cap_h - 540.0, "wx": 430.0, "ly": 660.0, "hz": 540.0 + 1155.0, "r_core": 215.0, "dir_x": 1.0},
+            {"cx": x_ls, "cy": +0.5 * sp_g, "z0": abh + cap_h - 540.0, "wx": 430.0, "ly": 660.0, "hz": 540.0 + 1155.0, "r_core": 215.0, "dir_x": 1.0},
+            # 2 Transverse Seismic Stoppers (800(X) x 700(Y) x 550(H)) at BOTH OUTER ENDS aligned with CL Bearing
+            {"cx": x_brg, "cy": -y_ts, "z0": abh + cap_h - 420.0, "wx": 710.0, "ly": 610.0, "hz": 420.0 + 505.0, "r_core": 305.0, "dir_x": 1.0},
+            {"cx": x_brg, "cy": +y_ts, "z0": abh + cap_h - 420.0, "wx": 710.0, "ly": 610.0, "hz": 420.0 + 505.0, "r_core": 305.0, "dir_x": 1.0},
+        ]
+    if sd == "jacking_pad":
+        sp_g = min(3000.0, (abl - 2000.0) / 2.0)
+        x_brg = 0.5 * abt + front_p - 650.0
+        return [
+            {"cx": x_brg, "cy": -0.5 * sp_g, "z0": abh + cap_h - 100.0, "wx": 400.0, "ly": 400.0, "hz": 75.0, "r_core": 200.0, "dir_x": 1.0},
+            {"cx": x_brg, "cy": +0.5 * sp_g, "z0": abh + cap_h - 100.0, "wx": 400.0, "ly": 400.0, "hz": 75.0, "r_core": 200.0, "dir_x": 1.0},
         ]
     if sd == "return_wall":
-        rw_l = float(p.get("returnWallL", 4500.0))
+        rw_l = float(p.get("returnWallL", 9000.0 if has_sub01 else 4500.0))
         rw_t = float(p.get("rwTopT", 450.0))
-        x_rw_c = -0.5 * abt - corb_b - 0.5 * rw_l
+        # Monolithic flush from Shaft earth face (-0.5*abt) to heel (-0.5*abt - rw_l) -> ZERO 900 mm air gap!
+        x_rw_c = -0.5 * abt - 0.5 * rw_l
         y_rw = 0.5 * abl - 0.5 * rw_t
         return [
             {"cx": x_rw_c, "cy": -y_rw, "z0": cov, "wx": max(600.0, rw_l - 2.0 * cov), "ly": max(180.0, rw_t - 125.0), "hz": max(600.0, abh + cap_h + dw_h - 2.0 * cov), "r_core": 0.5 * rw_t, "dir_x": 1.0},
