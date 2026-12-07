@@ -60,3 +60,9 @@ build/
 *.bak
 .DS_Store
 Thumbs.db
+
+# Runtime SQLite databases
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
