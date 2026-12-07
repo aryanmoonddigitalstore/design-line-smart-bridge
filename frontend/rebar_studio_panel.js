@@ -3187,15 +3187,17 @@
         </div>`;
 
       const activeInList = Boolean(state.activeTemplateId && compRep.ranked.some(x => x.id === state.activeTemplateId));
+      const chosenInList = Boolean(compRep.chosenTpl && compRep.ranked.some(x => x.id === compRep.chosenTpl.id));
       const effectiveActiveId = activeInList
         ? state.activeTemplateId
-        : (compRep.chosenTpl ? compRep.chosenTpl.id : "");
+        : (chosenInList ? compRep.chosenTpl.id : (compRep.ranked[0] ? compRep.ranked[0].id : ""));
+      const curDefInList = Boolean(curDefId && compRep.ranked.some(x => x.id === curDefId));
       const sortedRanked = compRep.ranked.slice().sort((a, b) => {
         const aAct = effectiveActiveId && a.id === effectiveActiveId ? 1 : 0;
         const bAct = effectiveActiveId && b.id === effectiveActiveId ? 1 : 0;
         if (aAct !== bAct) return bAct - aAct;
-        const aDef = (a.isDefault || (curDefId && curDefId === a.id)) ? 1 : 0;
-        const bDef = (b.isDefault || (curDefId && curDefId === b.id)) ? 1 : 0;
+        const aDef = (a.isDefault || (curDefInList && curDefId === a.id)) ? 1 : 0;
+        const bDef = (b.isDefault || (curDefInList && curDefId === b.id)) ? 1 : 0;
         if (aDef !== bDef) return bDef - aDef;
         const a15 = Array.isArray(a.lspSheetIds) && a.lspSheetIds.length > 0 ? 1 : 0;
         const b15 = Array.isArray(b.lspSheetIds) && b.lspSheetIds.length > 0 ? 1 : 0;
@@ -3205,7 +3207,7 @@
       templatesHtml += sortedRanked.map(rk => {
         const isChosen = Boolean(effectiveActiveId && effectiveActiveId === rk.id);
         const isNew = state.lastCreatedTplId && state.lastCreatedTplId === rk.id;
-        const isDef = Boolean(rk.isDefault || (curDefId && curDefId === rk.id));
+        const isDef = Boolean(rk.isDefault || (curDefInList && curDefId === rk.id));
         const spInfo = rk.liveSpray || null;
         const wtDisp = spInfo ? `${spInfo.weightKg.toLocaleString()} kg` : `${(rk.ev.weightKg / 1000).toFixed(2)} MT`;
         const fullNm = String(rk.name || "");
@@ -3217,7 +3219,11 @@
           ? `<div style="margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap" title="Linked 15-Sheet Sample .LSP: ${esc(lspFiles.join(", "))}">
                <span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;background:#eef2ff;color:#3730a3;border:1px solid #a5b4fc">📐 15-Sheet Sample · ${esc(sheets.join("/"))}</span>
              </div>`
-          : "";
+          : (rk.isBuiltinStd
+            ? `<div style="margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+                 <span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;background:#e0f2fe;color:#0369a1;border:1px solid #7dd3fc">📘 Standard IRC Built-in Default</span>
+               </div>`
+            : "");
         return `
           <div class="dl-rs-tpl-card ${isChosen ? "on" : ""} ${isNew ? "is-new" : ""}" data-rs-pick-tpl="${esc(rk.id)}" data-rs-pick-comp="${esc(state.activeBridgeComp)}" title="${esc(fullNm)}" style="padding:8px 10px">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">

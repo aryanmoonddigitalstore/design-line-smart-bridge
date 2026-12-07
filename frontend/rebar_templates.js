@@ -1617,37 +1617,46 @@
         || BUILTIN_TEMPLATES.find(t => t.id === tid)
         || getCustomTemplates().find(t => t.id === tid);
 
-      if ((userCfg.mode === "manual" || userCfg.mode === "default") && wantManualId) {
-        const matchTpl = findTplById(wantManualId);
-        if (matchTpl) {
-          selMode = (defTplId && defTplId === matchTpl.id) ? "default" : "manual";
-          chosenTpl = matchTpl;
-          const prefOv = (!userCfg.customSizing && matchTpl.preferredDiaMm > 0)
-            ? {
-                diaMm: matchTpl.preferredDiaMm,
-                spacingMm: matchTpl.preferredMode === "spacing" ? matchTpl.preferredQty : 0,
-                count: matchTpl.preferredMode === "count" ? matchTpl.preferredQty : 0,
-              }
-            : null;
-          const hasCustomNums = userCfg.customSizing && (userCfg.diaMm > 0 || userCfg.spacingMm > 0 || userCfg.count > 0 || userCfg.cutRatio != null);
-          chosenEv = optimizeTemplate(matchTpl, dem, hasCustomNums ? userCfg : prefOv);
-        }
-      } else if (userCfg.mode !== "force_auto" && defTplId) {
-        // User starred a permanent Default Template (`★ Default`) for this component (must match active studioComp shape!)
-        const defMatch = findTplById(defTplId);
-        const defSc = _studioCompOfTpl(defMatch);
-        if (defMatch && (!defSc || defSc === activeStudioComp)) {
-          selMode = "default";
-          chosenTpl = defMatch;
-          const prefOv = defMatch.preferredDiaMm > 0
-            ? {
-                diaMm: defMatch.preferredDiaMm,
-                spacingMm: defMatch.preferredMode === "spacing" ? defMatch.preferredQty : 0,
-                count: defMatch.preferredMode === "count" ? defMatch.preferredQty : 0,
-              }
-            : null;
-          chosenEv = optimizeTemplate(defMatch, dem, prefOv);
-        }
+      const manualMatchRaw = (userCfg.mode === "manual" || userCfg.mode === "default") && wantManualId
+        ? findTplById(wantManualId)
+        : null;
+      const manualMatchSc = manualMatchRaw ? _studioCompOfTpl(manualMatchRaw) : "";
+      const manualMatch = (manualMatchRaw && (!manualMatchSc || manualMatchSc === activeStudioComp))
+        ? manualMatchRaw
+        : null;
+
+      const defMatchRaw = (userCfg.mode !== "force_auto" && defTplId)
+        ? findTplById(defTplId)
+        : null;
+      const defMatchSc = defMatchRaw ? _studioCompOfTpl(defMatchRaw) : "";
+      const defMatch = (defMatchRaw && (!defMatchSc || defMatchSc === activeStudioComp))
+        ? defMatchRaw
+        : null;
+
+      if (manualMatch) {
+        selMode = (defMatch && defMatch.id === manualMatch.id) ? "default" : "manual";
+        chosenTpl = manualMatch;
+        const prefOv = (!userCfg.customSizing && manualMatch.preferredDiaMm > 0)
+          ? {
+              diaMm: manualMatch.preferredDiaMm,
+              spacingMm: manualMatch.preferredMode === "spacing" ? manualMatch.preferredQty : 0,
+              count: manualMatch.preferredMode === "count" ? manualMatch.preferredQty : 0,
+            }
+          : null;
+        const hasCustomNums = userCfg.customSizing && (userCfg.diaMm > 0 || userCfg.spacingMm > 0 || userCfg.count > 0 || userCfg.cutRatio != null);
+        chosenEv = optimizeTemplate(manualMatch, dem, hasCustomNums ? userCfg : prefOv);
+      } else if (defMatch) {
+        // User starred a permanent Default Template (`★ Default`) matching activeStudioComp
+        selMode = "default";
+        chosenTpl = defMatch;
+        const prefOv = defMatch.preferredDiaMm > 0
+          ? {
+              diaMm: defMatch.preferredDiaMm,
+              spacingMm: defMatch.preferredMode === "spacing" ? defMatch.preferredQty : 0,
+              count: defMatch.preferredMode === "count" ? defMatch.preferredQty : 0,
+            }
+          : null;
+        chosenEv = optimizeTemplate(defMatch, dem, prefOv);
       } else {
         // K-155/K-158: Auto-select each component's Built-In Standard Default (100% synced with Python 3D DXF Exporter & 15-Sheet PSC Pack) unless user clicked Auto Economical (`force_auto`)!
         const BUILTIN_DEFAULT_BY_STUDIO = {
@@ -1759,7 +1768,8 @@
             lspSheetIds: Array.isArray(x.tpl.lspSheetIds) ? x.tpl.lspSheetIds : [],
             consultantPackId: x.tpl.consultantPackId || "",
             custom: Boolean(x.tpl.custom),
-            isDefault: Boolean((defTplId && defTplId === x.tpl.id) || (!defTplId && chosenTpl && chosenTpl.id === x.tpl.id && selMode === "default")),
+            isDefault: Boolean((defMatch && defMatch.id === x.tpl.id) || (!defMatch && chosenTpl && chosenTpl.id === x.tpl.id && selMode === "default")),
+            isBuiltinStd: Boolean(x.tpl.isDefault),
             pattern: x.tpl.pattern,
             ev: x.ev,
             summary: formatArrangementSummary(x.ev, dem),
