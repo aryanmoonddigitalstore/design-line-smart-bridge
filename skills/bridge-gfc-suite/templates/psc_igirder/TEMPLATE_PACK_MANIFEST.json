@@ -9,7 +9,9 @@
   "handover_bundle_folder": "05_Ready_Made_LSP_Templates",
   "rebar_studio_default_templates": {
     "psci_girder": "PI-01",
+    "solid_slab": "SL-06",
     "cross_girder": "CG-01",
+    "cross_girder_int": "CG-03",
     "abutment": "AB-01",
     "open_footing": "OF-01",
     "pile_cap": "PL-01",
@@ -129,7 +131,7 @@
       "cmd": "DECKSLAB",
       "title": "RF Details of Deck Slab & BBS",
       "has_bbs": true,
-      "linked_rebar_template": "PI-01",
+      "linked_rebar_template": "SL-06",
       "patch_targets": ["titleblock", "materials_and_seismic", "rebar_bbs_sync"]
     },
     {
@@ -151,7 +153,7 @@
       "cmd": "INTXGIRDER",
       "title": "RF Details of Intermediate Cross Girder & BBS",
       "has_bbs": true,
-      "linked_rebar_template": "CG-01",
+      "linked_rebar_template": "CG-03",
       "patch_targets": ["titleblock", "materials_and_seismic", "rebar_bbs_sync"]
     },
     {

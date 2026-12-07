@@ -19,7 +19,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import ai_voice, cloud_auth, file_intake_and_doc_studio as file_studio, kb_index, llm_provider, rebar_template_store, sor_rate_engine, survey_intake, user_settings
+from app import ai_voice, cloud_auth, file_intake_and_doc_studio as file_studio, kb_index, llm_provider, project_workspace, rebar_template_store, sor_rate_engine, survey_intake, user_settings
 from app.app_paths import (
     APP_VERSION,
     BUNDLE_ROOT,
@@ -63,6 +63,7 @@ PROJECT_ROOT = BUNDLE_ROOT
 ensure_runtime_dirs()
 kb_index.ensure_seeded(False)
 sor_rate_engine.ensure_sor_schema_and_seed()
+project_workspace.init_projects_db()
 if cloud_auth.is_cloud_mode():
     cloud_auth.init_auth_db()
 
@@ -932,8 +933,11 @@ def _check_run_access(run_id: str, request: Request) -> None:
         raise HTTPException(status_code=401, detail="Sign in required.")
     if u.get("role") == "admin":
         return
-    if not str(run_id).startswith(f"u{u['id']}_"):
-        raise HTTPException(status_code=403, detail="Access denied to another user's MIDAS run.")
+    if str(run_id).startswith(f"u{u['id']}_"):
+        return
+    if project_workspace.user_can_access_midas_run(str(u.get("email") or ""), run_id):
+        return
+    raise HTTPException(status_code=403, detail="Access denied to another user's MIDAS run.")
 
 
 @app.get("/api/runs")
@@ -2379,6 +2383,184 @@ def api_fob_report(payload: dict[str, Any]) -> Response:
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+# =============================================================================
+# K-156: Multi-Project Workspace (`+ New Project`, Switcher) & Share by Email
+# =============================================================================
+def _resolve_project_actor(request: Request) -> tuple[str, str, bool]:
+    """Return `(email, full_name, is_admin)` for Cloud or Local Workspace."""
+    if cloud_auth.is_cloud_mode():
+        u = getattr(request.state, "cloud_user", None)
+        if not u:
+            raise HTTPException(status_code=401, detail="Please sign in to access projects.")
+        return (
+            str(u.get("email") or "").strip().lower(),
+            str(u.get("full_name") or u.get("email") or ""),
+            str(u.get("role") or "") == "admin",
+        )
+    # Local PC Mode: allow optional local actor header (useful for tests/local sharing) else default local workspace
+    hdr_em = str(request.headers.get("X-Local-User-Email") or "").strip().lower()
+    if hdr_em and "@" in hdr_em:
+        return (hdr_em, hdr_em.split("@")[0], False)
+    return (project_workspace.LOCAL_DEFAULT_EMAIL, "Local Engineer", False)
+
+
+@app.get("/api/projects")
+def api_projects_list(request: Request) -> dict[str, Any]:
+    em, _, _ = _resolve_project_actor(request)
+    res = project_workspace.list_projects_for_user(em)
+    return {"ok": True, **res}
+
+
+@app.post("/api/projects")
+def api_projects_create(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    em, nm, _ = _resolve_project_actor(request)
+    try:
+        proj = project_workspace.create_project(
+            owner_email=em,
+            owner_name=nm,
+            name=str(payload.get("name") or "Untitled Bridge Project"),
+            bridge_type=str(payload.get("bridge_type") or "psci"),
+            summary_label=str(payload.get("summary_label") or ""),
+            payload=payload.get("payload") if isinstance(payload.get("payload"), dict) else {},
+            midas_run_id=str(payload.get("midas_run_id") or ""),
+        )
+        return {"ok": True, "project": proj}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/projects/{project_id}")
+def api_projects_get(project_id: str, request: Request) -> dict[str, Any]:
+    em, _, is_adm = _resolve_project_actor(request)
+    try:
+        proj = project_workspace.get_project(project_id, em, is_admin=is_adm)
+        return {"ok": True, "project": proj, "access_role": proj.get("access_role", "view")}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+
+@app.put("/api/projects/{project_id}")
+def api_projects_update(project_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    em, _, is_adm = _resolve_project_actor(request)
+    try:
+        proj = project_workspace.update_project(
+            project_id,
+            em,
+            name=payload.get("name"),
+            bridge_type=payload.get("bridge_type"),
+            summary_label=payload.get("summary_label"),
+            payload=payload.get("payload") if isinstance(payload.get("payload"), dict) else None,
+            midas_run_id=payload.get("midas_run_id"),
+            is_admin=is_adm,
+        )
+        return {"ok": True, "project": proj}
+    except project_workspace.ProjectLockedError as exc:
+        raise HTTPException(status_code=423, detail=str(exc))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/projects/{project_id}/duplicate")
+def api_projects_duplicate(project_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    em, nm, is_adm = _resolve_project_actor(request)
+    try:
+        proj = project_workspace.duplicate_project(
+            project_id,
+            em,
+            nm,
+            new_name=(payload or {}).get("name"),
+            is_admin=is_adm,
+        )
+        return {"ok": True, "project": proj}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+
+@app.delete("/api/projects/{project_id}")
+def api_projects_delete(project_id: str, request: Request) -> dict[str, Any]:
+    em, _, is_adm = _resolve_project_actor(request)
+    try:
+        res = project_workspace.delete_project(project_id, em, is_admin=is_adm)
+        return {"ok": True, **res}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+
+@app.post("/api/projects/{project_id}/share")
+def api_projects_share(project_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    em, _, is_adm = _resolve_project_actor(request)
+    try:
+        res = project_workspace.share_project(
+            project_id,
+            em,
+            str((payload or {}).get("email") or ""),
+            permission=str((payload or {}).get("permission") or "edit"),
+            note=str((payload or {}).get("note") or ""),
+            hand_over_work=bool((payload or {}).get("hand_over_work", True)),
+            is_admin=is_adm,
+        )
+        return {"ok": True, **res}
+    except project_workspace.ProjectLockedError as exc:
+        raise HTTPException(status_code=423, detail=str(exc))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/projects/{project_id}/handoff")
+def api_projects_handoff(project_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    em, _, is_adm = _resolve_project_actor(request)
+    try:
+        res = project_workspace.handoff_project(
+            project_id,
+            em,
+            target_email=str((payload or {}).get("target_email") or ""),
+            note=str((payload or {}).get("note") or ""),
+            reclaim=bool((payload or {}).get("reclaim", False)),
+            is_admin=is_adm,
+        )
+        return {"ok": True, **res}
+    except project_workspace.ProjectLockedError as exc:
+        raise HTTPException(status_code=423, detail=str(exc))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/projects/{project_id}/share")
+def api_projects_unshare(project_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    em, _, is_adm = _resolve_project_actor(request)
+    try:
+        res = project_workspace.unshare_project(
+            project_id,
+            em,
+            str((payload or {}).get("email") or ""),
+            is_admin=is_adm,
+        )
+        return {"ok": True, **res}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
 
 
 

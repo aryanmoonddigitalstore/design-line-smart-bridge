@@ -1157,13 +1157,13 @@ def test_v5_9_k64_all13_defaults_and_53_bar_arrangements() -> None:
     assert BASE_HTML_PATH.stat().st_size == 809_216
     wrapped = build_wrapped_html()
     assert f"/static/rebar_builtin_catalog.js?v={_APP_VER}" in wrapped
-    assert len(BUILTIN_REBAR_CATALOG) == 54
+    assert len(BUILTIN_REBAR_CATALOG) == 55
 
     client = TestClient(app)
     r_cat = client.get("/api/rebar-studio/builtin-catalog")
     assert r_cat.status_code == 200
     d_cat = r_cat.json()
-    assert d_cat["ok"] is True and d_cat["count"] == 54
+    assert d_cat["ok"] is True and d_cat["count"] == 55
     assert len(d_cat["legacy_aliases"]) == len(LEGACY_TEMPLATE_ALIASES)
 
     # Verify JS catalog matches Python catalog 1:1 and achieves 0.0000% Py<->JS parity across ALL 54 templates!
@@ -1190,7 +1190,7 @@ def test_v5_9_k64_all13_defaults_and_53_bar_arrangements() -> None:
         text=True,
     )
     js_map = _json.loads(js_out.strip())
-    assert len(js_map) == 54
+    assert len(js_map) == 55
 
     by_comp: dict[str, list[float]] = {}
     for t in BUILTIN_REBAR_CATALOG:
@@ -4674,7 +4674,7 @@ def test_v6_28_k98_k99_psc_pt_and_complete_bar_marks() -> None:
 
     ver_tuple = tuple(int(x) for x in APP_VERSION.split(".")[:2])
     assert ver_tuple >= (6, 28), f"Expected v6.28+, got {APP_VERSION}"
-    assert len(BUILTIN_REBAR_CATALOG) == 54, f"Expected 54 built-in templates, got {len(BUILTIN_REBAR_CATALOG)}"
+    assert len(BUILTIN_REBAR_CATALOG) == 55, f"Expected 54 built-in templates, got {len(BUILTIN_REBAR_CATALOG)}"
 
     tmap = {t["id"]: t for t in BUILTIN_REBAR_CATALOG}
     assert "SL-05" in tmap, "Missing SL-05 Post-Tensioned PSC Slab template!"

@@ -358,6 +358,68 @@
     return { ...m };
   }
 
+  function exportProjectRebarState(pObj) {
+    const defs = getDefaultTemplates();
+    const autoOpt = getAutoOptimizedTemplates();
+    const allCustom = getCustomTemplates();
+    const refIds = new Set(Object.values(defs || {}).map(x => String(x || "")).filter(Boolean));
+    const cfg = (pObj && pObj.rebarTplCfg && typeof pObj.rebarTplCfg === "object") ? pObj.rebarTplCfg : {};
+    Object.values(cfg).forEach(entry => {
+      if (entry && entry.templateId) refIds.add(String(entry.templateId));
+    });
+    // Include all custom templates referenced by active defaults/config (plus up to 12 most recent user custom templates)
+    const picked = [];
+    const seen = new Set();
+    allCustom.forEach(t => {
+      if (t && t.id && refIds.has(String(t.id)) && !seen.has(String(t.id))) {
+        seen.add(String(t.id));
+        picked.push(JSON.parse(JSON.stringify(t)));
+      }
+    });
+    allCustom.slice(0, 12).forEach(t => {
+      if (t && t.id && !seen.has(String(t.id))) {
+        seen.add(String(t.id));
+        picked.push(JSON.parse(JSON.stringify(t)));
+      }
+    });
+    return {
+      default_templates: JSON.parse(JSON.stringify(defs || {})),
+      custom_templates: picked,
+      auto_optimized: JSON.parse(JSON.stringify(autoOpt || {})),
+    };
+  }
+
+  function applyProjectRebarState(snap, opts) {
+    const o = opts || {};
+    const s = snap && typeof snap === "object" ? snap : {};
+    // 1. Merge any referenced custom templates from the opened/shared project so IDs always resolve 1:1
+    if (Array.isArray(s.custom_templates) && s.custom_templates.length > 0) {
+      const cur = getCustomTemplates().slice();
+      const byId = new Map(cur.map(t => [String(t.id), t]));
+      s.custom_templates.forEach(t => {
+        if (t && t.id) byId.set(String(t.id), JSON.parse(JSON.stringify(t)));
+      });
+      _customTemplatesCache = Array.from(byId.values());
+      if (o.persistLocal !== false) {
+        try { localStorage.setItem(CUSTOM_STORE_KEY, JSON.stringify(_customTemplatesCache.slice(0, 40))); } catch (_) {}
+      }
+    }
+    // 2. Replace active Default Template map so shared/opened project's starred defaults activate 1:1 immediately!
+    const nextDefs = (s.default_templates && typeof s.default_templates === "object")
+      ? JSON.parse(JSON.stringify(s.default_templates))
+      : {};
+    _defaultTemplateMap = nextDefs;
+    if (o.persistLocal !== false) {
+      try { localStorage.setItem(DEFAULT_STORE_KEY, JSON.stringify(nextDefs)); } catch (_) {}
+    }
+    // 3. Apply any Civil NX auto-optimized rebar adjustments from the project
+    setAutoOptimizedMap((s.auto_optimized && typeof s.auto_optimized === "object") ? s.auto_optimized : {});
+    if (window.DL_3D && typeof window.DL_3D.refresh === "function") {
+      try { window.DL_3D.refresh(); } catch (_) {}
+    }
+    return { default_templates: { ..._defaultTemplateMap }, custom_count: (_customTemplatesCache || []).length };
+  }
+
   function _strideSample(arr, maxN) {
     if (!Array.isArray(arr) || arr.length <= maxN) return Array.isArray(arr) ? arr : [];
     if (maxN <= 1) return [arr[0]];
@@ -2186,6 +2248,8 @@
     getDefaultTemplates,
     getDefaultTemplateForComp,
     setDefaultTemplate,
+    exportProjectRebarState,
+    applyProjectRebarState,
     getAutoOptimizedTemplates,
     getAutoOptimizedForComp,
     setAutoOptimizedMap,

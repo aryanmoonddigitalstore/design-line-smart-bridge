@@ -2870,7 +2870,7 @@
         <div style="margin-top:8px;padding:8px 12px;border-radius:8px;background:#eef2ff;border:1px solid #c7d2fe;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:11.8px">
           <div>
             <b style="color:#312e81">★ Default 2D Drawing Templates (Template-Fill-First):</b>
-            <span style="color:#1e293b">Consultant 15-Sheet PSC I-Girder Pack (<b>16 Ready-Made .LSP</b>: GAD01–02, S01–S10, SUB01–03, FDN01 · Rebar Defaults: PI-01, CG-01, AB-01, OF-01)</span>
+            <span style="color:#1e293b">Consultant 15-Sheet PSC I-Girder Pack (<b>16 Ready-Made .LSP</b>: GAD01–02, S01–S10, SUB01–03, FDN01 · 1:1 Bar Marks: PI-01, SL-06, CG-01/03, AB-01, OF-01)</span>
           </div>
           <span class="m-badge ok">16/16 Ready · Auto-Included in ZIP</span>
         </div>` : ""}`;
@@ -3480,6 +3480,52 @@
       generateDesignReport,
       exportBridgeHandoverPack,
       getActiveRebarTemplates: _collectActiveRebarTemplates,
+      getWorkspaceMeta: () => ({
+        gfcMeta: Object.assign({}, state.gfcMeta || {}),
+        handoverSorId: state.handoverSorId || "haryana_hsr_ch27",
+        activeRunId: (state.activeRun && state.activeRun.run_id) ? String(state.activeRun.run_id) : "",
+        activeRunSummary: state.activeRun ? {
+          run_id: state.activeRun.run_id,
+          project_name: state.activeRun.final_spec && state.activeRun.final_spec.project_name,
+          bridge_type: state.activeRun.final_spec && state.activeRun.final_spec.bridge_type,
+        } : null,
+        activeTab: typeof tab !== "undefined" ? String(tab) : "checks",
+      }),
+      setWorkspaceMeta: async meta => {
+        const m = meta || {};
+        if (m.gfcMeta && typeof m.gfcMeta === "object") {
+          state.gfcMeta = Object.assign({
+            project_title: "",
+            client_name: "",
+            consultant_name: "DESIGN LINE CONSULTANCY SERVICES PVT LTD",
+            drawing_prefix: "",
+          }, m.gfcMeta);
+        } else if (m.resetMeta) {
+          state.gfcMeta = {
+            project_title: m.projectTitle || "",
+            client_name: "",
+            consultant_name: "DESIGN LINE CONSULTANCY SERVICES PVT LTD",
+            drawing_prefix: "",
+          };
+        }
+        if (m.handoverSorId) state.handoverSorId = String(m.handoverSorId);
+        state.handoverResult = null;
+        state.handoverSig = "";
+        if (m.activeRunId) {
+          try {
+            const runData = await apiJson(`/api/runs/${encodeURIComponent(m.activeRunId)}`);
+            if (runData && runData.run_id) _setActiveRun(runData);
+            else _setActiveRun(null);
+          } catch (_) {
+            _setActiveRun(null);
+          }
+        } else {
+          _setActiveRun(null);
+        }
+        if (typeof renderBody === "function") renderBody();
+        updateJourneyBar();
+        _notifyCtx();
+      },
     };
 
     refreshStatusAndData();

@@ -241,6 +241,126 @@ def adapt_lsp(sh: dict[str, Any], ho: dict[str, Any], geom_mode: str, tpl_dir_ov
 
     out = _inject_drawing_no("".join(out_lines), _lisp_str(drg))
 
+    # K-155: Patch `(setq *DL_PARAMS* '(...))` from `gad_lsp_patch_inputs` without altering layout!
+    gad_in = ho.get("gad_lsp_patch_inputs") or {}
+    dl_params_patched: list[str] = []
+    if gad_in and "(setq *DL_PARAMS*" in out:
+        p_idx = out.find("(setq *DL_PARAMS*")
+        p_end = out.find("))", p_idx)
+        if p_end > p_idx:
+            # Find the closing of the *DL_PARAMS* alist cleanly
+            depth_p, k_p = 0, p_idx
+            while k_p < len(out):
+                ch_p = out[k_p]
+                if ch_p == "(":
+                    depth_p += 1
+                elif ch_p == ")":
+                    depth_p -= 1
+                    if depth_p == 0:
+                        p_end = k_p + 1
+                        break
+                k_p += 1
+            blk_p = out[p_idx:p_end]
+            for pk, pv in gad_in.items():
+                if pv is None or isinstance(pv, (list, dict, bool)):
+                    continue
+                if isinstance(pv, (int, float)):
+                    val_s = str(int(pv)) if isinstance(pv, int) else f"{pv:.3f}".rstrip("0").rstrip(".")
+                    new_blk, cnt_p = re.subn(
+                        rf'(\("{re.escape(pk)}"\s*\.\s*)[-+]?\d+(?:\.\d+)?(\))',
+                        rf'\g<1>{val_s}\g<2>',
+                        blk_p,
+                    )
+                else:
+                    val_s = _lisp_str(str(pv))
+                    new_blk, cnt_p = re.subn(
+                        rf'(\("{re.escape(pk)}"\s*\.\s*)"[^"]*"(\))',
+                        rf'\g<1>"{val_s}"\g<2>',
+                        blk_p,
+                    )
+                if cnt_p > 0 and new_blk != blk_p:
+                    blk_p = new_blk
+                    dl_params_patched.append(pk)
+            if dl_params_patched:
+                out = out[:p_idx] + blk_p + out[p_end:]
+                patches_applied.append(f"dl_params({len(dl_params_patched)})")
+
+    # K-155: Patch `(setq *DL_BARS* '(...))` 1:1 by identical bar mark from `complete_bar_schedule_by_sheet`!
+    sh_bar_info = (ho.get("complete_bar_schedule_by_sheet") or {}).get(sh["id"]) or {}
+    act_tpls = ho.get("active_component_templates") or {}
+    comp_slot = str(sh_bar_info.get("component_slot") or "")
+    if not comp_slot:
+        comp_slot = {
+            "GAD01": "psci_girder", "GAD02": "psci_girder",
+            "S01": "psci_girder", "S02": "psci_girder", "S03": "psci_girder",
+            "S04": "psci_girder", "S05": "psci_girder", "S06": "psci_girder",
+            "S07": "solid_slab", "S08": "cross_girder", "S09": "cross_girder_int",
+            "S10": "psci_girder", "SUB01": "abutment", "SUB02": "abutment",
+            "SUB03": "abutment", "FDN01": "open_footing",
+        }.get(sh["id"], "psci_girder")
+    t_act = act_tpls.get(comp_slot) or {}
+    dl_bars_patched: list[str] = []
+    if sh_bar_info.get("bars") and "(setq *DL_BARS*" in out:
+        b_idx = out.find("(setq *DL_BARS*")
+        depth_b, k_b, b_end = 0, b_idx, b_idx
+        while k_b < len(out):
+            ch_b = out[k_b]
+            if ch_b == ";":
+                nl_b = out.find("\n", k_b)
+                k_b = len(out) if nl_b < 0 else nl_b + 1
+                continue
+            if ch_b == '"':
+                e_b = out.find('"', k_b + 1)
+                k_b = len(out) if e_b < 0 else e_b + 1
+                continue
+            if ch_b == "(":
+                depth_b += 1
+            elif ch_b == ")":
+                depth_b -= 1
+                if depth_b == 0:
+                    b_end = k_b + 1
+                    break
+            k_b += 1
+        if b_end > b_idx:
+            blk_b = out[b_idx:b_end]
+            for brow in sh_bar_info["bars"]:
+                mk_b = str(brow.get("mark") or "").strip()
+                dia_b = int(brow.get("dia_mm") or 0)
+                if not mk_b or dia_b <= 0:
+                    continue
+                # Pattern A (Alist): ("d1" ("dia" . 12) ...)
+                nb1, c1 = re.subn(
+                    rf'(\("{re.escape(mk_b)}"\s+\("dia"\s*\.\s*)\d+(\))',
+                    rf'\g<1>{dia_b}\g<2>',
+                    blk_b,
+                )
+                if c1 > 0:
+                    blk_b = nb1
+                    dl_bars_patched.append(f"{mk_b}:T{dia_b}")
+                    continue
+                # Pattern B (Tuple-7 S06): ("a1"  12 "150 C/C" ...)
+                nb2, c2 = re.subn(
+                    rf'(\("{re.escape(mk_b)}"\s+)\d+(\s+")',
+                    rf'\g<1>{dia_b}\g<2>',
+                    blk_b,
+                )
+                if c2 > 0:
+                    blk_b = nb2
+                    dl_bars_patched.append(f"{mk_b}:T{dia_b}")
+                    continue
+                # Pattern C (Zone-Tuple-7 SUB02/SUB03): ("s1" "ABUT_SHAFT" "EARTH_FACE_L1" 20 ...)
+                nb3, c3 = re.subn(
+                    rf'(\("{re.escape(mk_b)}"\s+"[^"]+"\s+"[^"]+"\s+)\d+(\s+")',
+                    rf'\g<1>{dia_b}\g<2>',
+                    blk_b,
+                )
+                if c3 > 0:
+                    blk_b = nb3
+                    dl_bars_patched.append(f"{mk_b}:T{dia_b}")
+            if dl_bars_patched:
+                out = out[:b_idx] + blk_b + out[b_end:]
+                patches_applied.append(f"dl_bars({len(dl_bars_patched)})")
+
     # Inject Live MIDAS Civil NX Bearing Schedule into S10!
     if sh["id"] == "S10":
         live_s10 = _build_live_s10_tables_lisp(ho)
@@ -251,9 +371,14 @@ def adapt_lsp(sh: dict[str, Any], ho: dict[str, Any], geom_mode: str, tpl_dir_ov
                 out = out[: m_s10.start()] + live_s10 + "\n;; ----------------------------------------------------------------------------\n" + out[m_end.start():]
                 patches_applied.append("live_s10_bearing_tables")
 
+    act_tid = str(t_act.get("template_id") or sh_bar_info.get("template_id") or "")
+    act_tname = str(t_act.get("template_name") or sh_bar_info.get("template_name") or "")
+    tpl_changed = bool(t_act.get("user_overridden", False))
+
     hdr = (
         f";; ============================================================================\n"
-        f";; Generated by bridge-gfc-suite (K-154 Template-Fill-First) | Sheet {sh['id']} | DRG NO: {drg}\n"
+        f";; Generated by bridge-gfc-suite (K-154/K-155 Template-Fill-First) | Sheet {sh['id']} | DRG NO: {drg}\n"
+        f";; Active App Template: {act_tid} — {act_tname} (UserOverridden={tpl_changed})\n"
         f";; Template Source: {src_path.name} (Layout Immutable) | Patches: {', '.join(patches_applied)}\n"
         f";; Span: {g.get('n_spans', 1)}x{g.get('span_exp_m', 45.0)}m PSC I-Girder | Basis: {geom_mode}\n"
         f";; ============================================================================\n"
@@ -261,8 +386,14 @@ def adapt_lsp(sh: dict[str, Any], ho: dict[str, Any], geom_mode: str, tpl_dir_ov
     return hdr + out, {
         "sheet_id": sh["id"],
         "template_file": sh["file"],
+        "component_slot": comp_slot,
+        "active_app_template_id": act_tid,
+        "active_app_template_name": act_tname,
+        "template_changed_by_user": tpl_changed,
         "source_origin": "handover_05_Ready_Made_LSP_Templates" if (tpl_dir_override and (tpl_dir_override / sh["file"]).is_file()) else "skill_templates_psc_igirder",
         "layout_immutable": True,
+        "dl_params_patched": dl_params_patched,
+        "dl_bars_patched": dl_bars_patched,
         "patches_applied": patches_applied,
     }
 

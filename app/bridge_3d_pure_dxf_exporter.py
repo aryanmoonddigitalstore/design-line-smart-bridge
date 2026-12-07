@@ -1365,6 +1365,7 @@ def _build_3d_rebar_cages(
     D_sup = float(ctx.super_depth_mm - ctx.wc_thk_mm)
     z_soffit = float(geom_meta["z_soffit"])
     used_templates: dict[str, str] = {}
+    used_templates_meta: dict[str, dict[str, Any]] = {}
 
     COMP_KEY_MAP = {
         "tbeam_3g": "rcc_girder",
@@ -1382,14 +1383,18 @@ def _build_3d_rebar_cages(
         "abutment": "abutment",
     }
 
-    explicit_deck_override = bool(
-        (isinstance(user_tpl_cfg, dict) and user_tpl_cfg.get("deck_slab"))
-        or (
-            isinstance(payload_rebar_templates, dict)
-            and isinstance(payload_rebar_templates.get("deck_slab"), dict)
-            and str((payload_rebar_templates.get("deck_slab") or {}).get("mode") or "auto") != "auto"
+    def _has_explicit_override(ckey: str) -> bool:
+        return bool(
+            (isinstance(user_tpl_cfg, dict) and user_tpl_cfg.get(ckey))
+            or (
+                isinstance(payload_rebar_templates, dict)
+                and isinstance(payload_rebar_templates.get(ckey), dict)
+                and str((payload_rebar_templates.get(ckey) or {}).get("mode") or "auto") != "auto"
+            )
         )
-    )
+
+    explicit_deck_override = _has_explicit_override("deck_slab")
+    explicit_cg_override = _has_explicit_override("cross_girder")
 
     def _emit_component(
         comp_id: str,
@@ -1399,20 +1404,27 @@ def _build_3d_rebar_cages(
         max_draw_per_group: int = 64,
         group_filter=None,
         girder_deck_slab_mode: bool = False,
+        default_template_id_override: str | None = None,
+        template_slot_key: str | None = None,
     ) -> None:
         if not rebar_filters.get(bucket_key, True):
             return
         comp_key = COMP_KEY_MAP.get(comp_id, comp_id)
+        is_user_ov = _has_explicit_override(comp_key)
+        eff_payload_tpls = payload_rebar_templates
+        if default_template_id_override and not is_user_ov:
+            eff_payload_tpls = dict(payload_rebar_templates or {})
+            eff_payload_tpls[comp_key] = {"mode": "manual", "templateId": default_template_id_override}
         prms, cover_mm, spray_groups, tpl_lbl = _resolve_active_spray_groups_for_component(
             comp_id,
             comp_key,
             params_mm,
             user_tpl_cfg=user_tpl_cfg,
-            payload_rebar_templates=payload_rebar_templates,
+            payload_rebar_templates=eff_payload_tpls,
         )
         if not spray_groups:
             return
-        if girder_deck_slab_mode and not explicit_deck_override:
+        if girder_deck_slab_mode and not explicit_deck_override and not default_template_id_override:
             tuned_sg = []
             for sg_raw in spray_groups:
                 sg_c = dict(sg_raw)
@@ -1431,7 +1443,37 @@ def _build_3d_rebar_cages(
             if not spray_groups:
                 return
 
-        used_templates[comp_id] = str(tpl_lbl or comp_id)
+        slot_key = str(template_slot_key or comp_id)
+        used_templates[slot_key] = str(tpl_lbl or comp_id)
+        if slot_key not in used_templates_meta:
+            from app.rebar_builtin_catalog import get_builtin_by_id, get_default_builtin_for_component
+            tpl_id_guess = ""
+            if is_user_ov:
+                if isinstance(payload_rebar_templates, dict) and isinstance(payload_rebar_templates.get(comp_key), dict):
+                    tpl_id_guess = str((payload_rebar_templates.get(comp_key) or {}).get("templateId") or "")
+                elif isinstance(user_tpl_cfg, dict) and user_tpl_cfg.get(comp_key):
+                    tpl_id_guess = str(user_tpl_cfg.get(comp_key) or "")
+            elif default_template_id_override:
+                tpl_id_guess = default_template_id_override
+            b_rec = get_builtin_by_id(tpl_id_guess) if tpl_id_guess else get_default_builtin_for_component(comp_id)
+            rec_id = str((b_rec or {}).get("id") or tpl_id_guess or "CUSTOM")
+            rec_name = str(tpl_lbl or (b_rec or {}).get("name") or rec_id)
+            if b_rec and not is_user_ov:
+                rec_name = str(b_rec.get("name") or rec_name)
+            expected_def_id = default_template_id_override or str((get_default_builtin_for_component(comp_id) or {}).get("id") or "")
+            used_templates_meta[slot_key] = {
+                "studio_comp": comp_id,
+                "bridge_key": comp_key,
+                "template_id": rec_id,
+                "template_name": rec_name,
+                "linked_lsp_templates": list((b_rec or {}).get("linkedLspTemplates") or []),
+                "lsp_sheet_ids": list((b_rec or {}).get("lspSheetIds") or []),
+                "consultant_pack_id": str((b_rec or {}).get("consultantPackId") or ""),
+                "is_consultant_default": bool(b_rec and rec_id == expected_def_id and not is_user_ov),
+                "user_overridden": bool(is_user_ov),
+                "expected_default_template_id": expected_def_id,
+                "bar_marks_active": [str(sg_x.get("mark") or "") for sg_x in spray_groups],
+            }
         ev = evaluate_spray_groups_3d(
             comp_id,
             prms,
@@ -1439,7 +1481,7 @@ def _build_3d_rebar_cages(
             spray_groups,
             max_vis_per_instance=max_draw_per_group,
         )
-        comp_rows = sc.bbs_by_component.setdefault(comp_id, [])
+        comp_rows = sc.bbs_by_component.setdefault(slot_key, [])
         row_by_mark = {r["mark"]: r for r in comp_rows}
 
         for ge in (ev.get("groups_eval") or []):
@@ -1564,7 +1606,7 @@ def _build_3d_rebar_cages(
                 lambda xm, ym, zm, xmc=x_mid: (xmc + ym + xm * skew_tan, xm, z_soffit + zm),
                 bucket_key="super",
             )
-            # Cast-in-Situ Deck Slab + Crash Barrier (`CB1` + `CB2`)
+            # Cast-in-Situ Deck Slab (Consultant S07 SL-06 default for PSC) + Crash Barrier (`CB1` + `CB2`)
             _emit_component(
                 "solid_slab",
                 {"slW": W, "slD": max(180.0, ds), "slL": L_sp, "cbW": cb_w_mm, "cbH": cb_h_mm, "camberDropMm": camber_drop_mm},
@@ -1572,6 +1614,8 @@ def _build_3d_rebar_cages(
                 bucket_key="deck",
                 max_draw_per_group=36,
                 girder_deck_slab_mode=True,
+                default_template_id_override="SL-06",
+                template_slot_key="solid_slab",
             )
         elif btype == "tbeam":
             _emit_component(
@@ -1632,6 +1676,8 @@ def _build_3d_rebar_cages(
                     lambda xm, ym, zm, xdc=xd, ymc=y_mid_g, zbx=z_bot_xg: (xdc + ym + (ymc + xm) * skew_tan, ymc + xm, zbx + zm),
                     bucket_key="super",
                     max_draw_per_group=20,
+                    default_template_id_override=("CG-01" if is_end else "CG-03") if btype == "psci" else None,
+                    template_slot_key=("cross_girder" if is_end else "cross_girder_int") if btype == "psci" else "cross_girder",
                 )
 
     # 2. PIER CAPS, PIER SHAFTS & PIER FOUNDATIONS
@@ -1757,6 +1803,7 @@ def _build_3d_rebar_cages(
 
     return {
         "templates_used": used_templates,
+        "active_component_templates": used_templates_meta,
         "total_rebar_kg": round(sc.total_hysd_kg, 1),
         "total_pt_strand_kg": round(sc.total_pt_kg, 1),
         "bbs_by_component": sc.bbs_by_component,
@@ -2037,7 +2084,7 @@ def export_pure_3d_bridge_dxf(
             user_tpl_cfg=user_tpl_cfg, payload_rebar_templates=payload_rebar_templates,
         )
     else:
-        rebar_meta = {"templates_used": {}, "total_rebar_kg": 0.0, "total_pt_strand_kg": 0.0, "bbs_by_component": {}}
+        rebar_meta = {"templates_used": {}, "active_component_templates": {}, "total_rebar_kg": 0.0, "total_pt_strand_kg": 0.0, "bbs_by_component": {}}
 
     # Named 3D views (ISO_SE, ELEV_FRONT, PLAN_TOP) for 1-click AutoCAD View Manager
     cx_m = 0.5 * ctx.total_len_mm
@@ -2114,6 +2161,7 @@ def export_pure_3d_bridge_dxf(
         "total_pt_strand_kg": rebar_meta.get("total_pt_strand_kg", 0.0),
         "bbs_by_component": rebar_meta.get("bbs_by_component", {}),
         "templates_used": rebar_meta["templates_used"],
+        "active_component_templates": rebar_meta.get("active_component_templates", {}),
         "entity_counts": {
             "concrete_meshes": sc.concrete_meshes,
             "rebar_polylines": sc.rebar_polylines,

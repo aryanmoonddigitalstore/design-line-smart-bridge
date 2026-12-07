@@ -409,7 +409,10 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
     bbs_by_comp = dxf_rebar_res.get("bbs_by_component") or {}
     tot_hysd_kg = float(dxf_rebar_res.get("total_rebar_kg") or 0.0)
     tot_pt_kg = float(dxf_rebar_res.get("total_pt_strand_kg") or 0.0)
+    active_comp_tpls = dxf_rebar_res.get("active_component_templates") or {}
     ho_data["rebar_3d"]["templates_used"] = dxf_rebar_res.get("templates_used") or {}
+    ho_data["rebar_3d"]["active_component_templates"] = active_comp_tpls
+    ho_data["active_component_templates"] = active_comp_tpls
     ho_data["rebar_3d"]["total_3d_rebar_kg"] = tot_hysd_kg
     ho_data["rebar_3d"]["total_hysd_rebar_kg"] = tot_hysd_kg
     ho_data["rebar_3d"]["total_pt_strand_kg"] = tot_pt_kg
@@ -434,7 +437,7 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
             return s_kg
 
         g_mt = round(_hysd_kg_for(("psci_girder", "tbeam_3g", "psc_box_1cell", "box_2cell"), False) / 1000.0, 3)
-        dd_mt = round((_hysd_kg_for(("solid_slab",), False) + _hysd_kg_for(("cross_girder",), None)) / 1000.0, 3)
+        dd_mt = round((_hysd_kg_for(("solid_slab",), False) + _hysd_kg_for(("cross_girder", "cross_girder_int"), None)) / 1000.0, 3)
         cb_mt = round(_hysd_kg_for(("psci_girder", "tbeam_3g", "psc_box_1cell", "solid_slab"), True) / 1000.0, 3)
         sup_mt = round(g_mt + dd_mt + cb_mt, 3)
         sub_mt = round(_hysd_kg_for(("abutment", "pier_cap", "pier_circ", "pier_rect"), None) / 1000.0, 3)
@@ -502,6 +505,160 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
             ho_data["artifacts"]["ready_made_lsp_manifest"] = "05_Ready_Made_LSP_Templates/TEMPLATE_PACK_MANIFEST.json"
             ho_data["artifacts"]["ready_made_lsp_template_count"] = bundled_tpl_count
     ho_data["selected_drawing_template_pack"] = tpl_pack_meta
+
+    # K-155: Complete Bar-by-Bar Schedule Mapped 1:1 to LSP Sheet IDs + Exact Active Template Names!
+    sheet_comp_map = {
+        "S06": ("psci_girder", "S06_RF_DETAILS_OF_L_GIRDER.lsp"),
+        "S07": ("solid_slab", "S07_RF_DETAILS_OF_DECK_SLAB.lsp"),
+        "S08": ("cross_girder", "S08_RF_DETAILS_OF_END_CROSS_GIRDER.lsp"),
+        "S09": ("cross_girder_int", "S09_RF_DETAILS_OF_INTERMEDIATE_CROSS_GIRDER.lsp"),
+        "SUB02": ("abutment", "SUB02_RF_DETAIL_OF_ABUTMENT_SH1.lsp"),
+        "SUB03": ("abutment", "SUB03_RF_DETAIL_OF_ABUTMENT_SH2.lsp"),
+        "FDN01": ("open_footing", "FDN01_RAFT_OPEN_FOUNDATION_MODULE.lsp"),
+    }
+    complete_bars_by_sheet: dict[str, Any] = {}
+    for sh_id, (slot_k, lsp_fn) in sheet_comp_map.items():
+        t_meta = active_comp_tpls.get(slot_k) or {}
+        rows_raw = list(bbs_by_comp.get(slot_k) or [])
+        if sh_id == "S09" and not rows_raw:
+            rows_raw = list(bbs_by_comp.get("cross_girder") or [])
+            t_meta = active_comp_tpls.get("cross_girder") or t_meta
+        bar_items = []
+        for r_b in rows_raw:
+            cut_m = float(r_b.get("cut_length_m") or 0.0)
+            bar_items.append({
+                "mark": str(r_b.get("mark") or ""),
+                "dia_mm": int(round(float(r_b.get("dia_mm") or 0.0))),
+                "gap_label": str(r_b.get("gap_label") or ""),
+                "nos": int(r_b.get("nos") or 0),
+                "cut_length_m": round(cut_m, 3),
+                "cut_length_mm": int(round(cut_m * 1000.0)),
+                "shape": str(r_b.get("shape") or ""),
+                "role": str(r_b.get("role") or ""),
+                "zone_tag": str(r_b.get("zone_tag") or ""),
+                "steel_class": str(r_b.get("steel_class") or "UNTENSIONED_HYSD"),
+                "unit_wt_kg_m": round(float(r_b.get("unit_wt_kg_m") or 0.0), 3),
+                "total_wt_kg": round(float(r_b.get("total_wt_kg") or 0.0), 2),
+                "desc": str(r_b.get("desc") or ""),
+                "dxf_layer": str(r_b.get("dxf_layer") or ""),
+            })
+        complete_bars_by_sheet[sh_id] = {
+            "sheet_id": sh_id,
+            "lsp_file": lsp_fn,
+            "component_slot": slot_k,
+            "template_id": str(t_meta.get("template_id") or ""),
+            "template_name": str(t_meta.get("template_name") or ""),
+            "linked_lsp_templates": list(t_meta.get("linked_lsp_templates") or [lsp_fn]),
+            "is_consultant_default": bool(t_meta.get("is_consultant_default", False)),
+            "user_overridden": bool(t_meta.get("user_overridden", False)),
+            "bar_count": len(bar_items),
+            "bars": bar_items,
+        }
+    ho_data["complete_bar_schedule_by_sheet"] = complete_bars_by_sheet
+
+    # K-155: Complete GAD01 & GAD02 `*DL_PARAMS*` Patch Inputs Directly from App 3D Design!
+    _gm = ho_data.get("geometry_3d") or {}
+    _lv = _gm.get("levels_and_hydraulics") or {}
+    _mat = ho_data.get("materials_and_codes") or {}
+    _pr = ho_data.get("project") or {}
+    _ab = _gm.get("abutment") or {}
+    _fd = _gm.get("foundation") or {}
+    _sup = _gm.get("superstructure") or {}
+    _sp_list = list(_gm.get("span_lengths_m") or [span_1])
+    _span_m = float(_sp_list[0] if _sp_list else span_1)
+    _exp_gap_mm = int(round(_f(_sup.get("exp_gap_mm"), 40.0)))
+    _end_to_exp_mm = int(round(_f(_sup.get("girder_end_to_exp_mm"), 750.0 if _span_m >= 25.0 else 500.0)))
+    _span_exp_mm = int(round(_span_m * 1000.0))
+    _span_brg_mm = max(2000, _span_exp_mm - 2 * _end_to_exp_mm)
+    _deck_w_mm = int(round(_f(_gm.get("deck_width_m"), 8.4) * 1000.0))
+    _cw_w_mm = int(round(_f(_gm.get("carriageway_m"), max(4.25, _deck_w_mm / 1000.0 - 0.90)) * 1000.0))
+    _cb_w_mm = int(round(_f(_sup.get("crash_barrier_w_mm"), max(450.0, (_deck_w_mm - _cw_w_mm) / 2.0))))
+    _ng_i = int(_gm.get("n_girders") or _sup.get("n_girders") or (3 if _deck_w_mm <= 9600 else 4))
+    _g_sp_mm = int(round(_f(_sup.get("girder_spacing_m"), max(2.2, (_deck_w_mm - 1400.0) / max(1, _ng_i - 1) / 1000.0)) * 1000.0))
+    _g_dep_mm = int(round(_f(_sup.get("girder_depth_m") or _gm.get("girder_depth_m"), max(1.4, round(_span_m / 16.0, 2))) * 1000.0))
+    _slab_t_mm = int(round(_f(_sup.get("deck_slab_thk_m") or _gm.get("deck_slab_thk_m"), 0.22) * 1000.0))
+    _frl_v = round(_f(_lv.get("frl_m"), _f(p.get("frl"), 109.5)), 3)
+    _gl_v = round(_f(_lv.get("gl_m") or _lv.get("bed_rl_m"), _f(p.get("gl"), _frl_v - 5.5)), 3)
+    _hfl_v = round(_f(_lv.get("hfl_m"), _f(p.get("hfl"), _frl_v - 3.0)), 3)
+    _scour_v = round(_f(_lv.get("scour_rl_m"), _gl_v - 2.0), 3)
+    _fdn_v = round(_f(_lv.get("abut_founding_rl_m") or _lv.get("founding_rl_m"), _f(p.get("fndLevel"), _gl_v - 3.5)), 3)
+    _cap_top_v = round(_frl_v - (_g_dep_mm + _slab_t_mm + 65 + 450) / 1000.0, 3)
+    _ft_len_mm = int(round(_f(_fd.get("abut_footing_L_m"), 12.5 if _span_m >= 35.0 else 9.0) * 1000.0))
+    _ft_w_mm = int(round(_f(_fd.get("abut_footing_B_m"), _deck_w_mm / 1000.0) * 1000.0))
+    _ab_stem_mm = int(round(_f(_ab.get("stem_thk_m"), 1.0) * 1000.0))
+    _ft_toe_mm = int(round(_f(_fd.get("abut_footing_toe_m"), 2.5 if _ft_len_mm >= 11000 else 1.8) * 1000.0))
+    _ft_heel_mm = max(2000, _ft_len_mm - _ft_toe_mm - _ab_stem_mm)
+
+    ho_data["gad_lsp_patch_inputs"] = {
+        "N_SPANS": int(_gm.get("n_spans") or n_sp),
+        "SPAN_LENGTHS_M": _sp_list,
+        "SPAN_EXP_CC": _span_exp_mm,
+        "SPAN_BRG_CC": _span_brg_mm,
+        "GIRDER_END_TO_EXP": _end_to_exp_mm,
+        "EXP_JOINT_GAP": _exp_gap_mm,
+        "EXP_GAP_MM": _exp_gap_mm,
+        "BRG_TO_EXP_MM": _end_to_exp_mm,
+        "DECK_WIDTH": _deck_w_mm,
+        "CARRIAGEWAY_WIDTH": _cw_w_mm,
+        "CRASH_BARRIER_WIDTH": _cb_w_mm,
+        "CAMBER_SLOPE_PCT": round(_f(p.get("camberPct"), 2.5), 2),
+        "SKEW_DEG": round(_f(_gm.get("skew_deg"), _f(p.get("skew"), 0.0)), 2),
+        "GIRDER_COUNT": _ng_i,
+        "GIRDER_SPACING": _g_sp_mm,
+        "GIRDER_DEPTH": _g_dep_mm,
+        "GIRDER_TOP_FLANGE": int(round(_f(_sup.get("top_flange_w_mm"), 1000.0))),
+        "GIRDER_BOT_FLANGE": int(round(_f(_sup.get("bot_flange_w_mm"), 900.0))),
+        "GIRDER_WEB_MID": int(round(_f(_sup.get("web_thk_mm"), 300.0))),
+        "DECK_SLAB_THK": _slab_t_mm,
+        "WEARING_COURSE_THK": int(round(_f(_sup.get("wc_thk_mm"), 65.0))),
+        "APPROACH_SLAB_LEN": int(round(_f(p.get("appSlabLen"), 3.5) * 1000.0)),
+        "APPROACH_SLAB_THK": 300,
+        "APPROACH_PCC_THK": 150,
+        "ABUT_SHAFT_THK": _ab_stem_mm,
+        "DIRT_WALL_THK": int(round(_f(_ab.get("dirt_wall_thk_m"), 0.30) * 1000.0)),
+        "CAP_WIDTH_TOTAL": int(round(_f(_ab.get("cap_width_m"), 1.70) * 1000.0)),
+        "CAP_DEPTH_TOTAL": int(round(_f(_ab.get("cap_depth_m"), 0.60) * 1000.0)),
+        "RETURN_WALL_THK": int(round(_f(_ab.get("return_wall_thk_m"), 0.85) * 1000.0)),
+        "FOOTING_TOTAL_LEN": _ft_len_mm,
+        "FOOTING_LENGTH_MM": _ft_len_mm,
+        "FOOTING_TOE": _ft_toe_mm,
+        "TOE_PROJECTION_MM": _ft_toe_mm,
+        "STEM_THICKNESS_MM": _ab_stem_mm,
+        "FOOTING_HEEL": _ft_heel_mm,
+        "HEEL_PROJECTION_MM": _ft_heel_mm,
+        "FOOTING_WIDTH": _ft_w_mm,
+        "FOOTING_WIDTH_MM": _ft_w_mm,
+        "FOOTING_EDGE_DEPTH": int(round(_f(_fd.get("abut_footing_edge_d_m"), 1.0) * 1000.0)),
+        "FOOTING_DEPTH_EDGE": int(round(_f(_fd.get("abut_footing_edge_d_m"), 1.0) * 1000.0)),
+        "FOOTING_MAX_DEPTH": int(round(_f(_fd.get("abut_footing_D_m"), 2.0) * 1000.0)),
+        "FOOTING_DEPTH_MAX": int(round(_f(_fd.get("abut_footing_D_m"), 2.0) * 1000.0)),
+        "PCC_THK": 150,
+        "FRL_M": _frl_v,
+        "CAP_TOP_LVL_M": _cap_top_v,
+        "HFL_M": _hfl_v,
+        "GL_M": _gl_v,
+        "GL_LVL_M": _gl_v,
+        "SCOUR_LVL_M": _scour_v,
+        "FDN_LVL_M": _fdn_v,
+        "SBC_KPA": round(_f(_fd.get("sbc_kpa") or p.get("sbcOv"), 300.0), 1),
+        "SBC_ASSUMED_TM2": round(_f(_fd.get("sbc_kpa") or p.get("sbcOv"), 300.0) / 10.0, 1),
+        "SEISMIC_ZONE": str(_mat.get("seismic_zone") or f"Zone {p.get('zone', 4)}"),
+        "CONCRETE_GRADE_GIRDER": str(_mat.get("concrete_girder") or f"M{int(_f(p.get('fckG'), 50))}"),
+        "CONCRETE_GRADE_DECK": str(_mat.get("concrete_deck") or f"M{int(_f(p.get('fckD'), 40))}"),
+        "CONCRETE_GRADE_SUB": str(_mat.get("concrete_substructure") or f"M{int(_f(p.get('fckS'), 35))}"),
+        "CONCRETE_GRADE_FDN": str(_mat.get("concrete_foundation") or f"M{int(_f(p.get('fckS'), 35))}"),
+        "STEEL_GRADE": str(_mat.get("rebar_grade") or "Fe500D"),
+        "WING_WALL_TYPE": str((eff_comp_shapes or {}).get("wing_wall_type") or "return_parallel"),
+        "WING_SLOPE_RATIO": float((eff_comp_shapes or {}).get("wing_slope_ratio") or 1.5),
+        "WING_BASE_PROFILE": str((eff_comp_shapes or {}).get("wing_base_profile") or "stepped"),
+        "QUARTER_CONE_PITCHING": bool((eff_comp_shapes or {}).get("quarter_cone_pitching", True)),
+        "DISCHARGE_CUMECS": round(_f(_lv.get("design_discharge_cumecs") or p.get("Q"), 0.0), 2),
+        "VELOCITY_MPS": round(_f(_lv.get("velocity_mps") or p.get("V"), 0.0), 2),
+        "PROJECT_TITLE": str(_pr.get("title") or meta_in.get("project_title") or slug),
+        "CLIENT_NAME": str(_pr.get("client") or meta_in.get("client_name") or ""),
+        "CONSULTANT_NAME": str(_pr.get("consultant") or meta_in.get("consultant_name") or "DESIGN LINE CONSULTANCY SERVICES"),
+        "DRAWING_PREFIX": str(_pr.get("drawing_prefix") or meta_in.get("drawing_prefix") or "DLCS/BRG"),
+    }
 
     ho_data["estimate_inputs"]["sor_schedule"] = sor_id
     ho_data["estimate_inputs"]["preferred_sor_id"] = sor_id

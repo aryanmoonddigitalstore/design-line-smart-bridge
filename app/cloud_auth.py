@@ -612,6 +612,17 @@ def get_user_by_id(user_id: int) -> dict[str, Any] | None:
             return _public_user_dict(row) if row is not None else None
 
 
+def get_user_by_email(email: str) -> dict[str, Any] | None:
+    em = str(email or "").strip().lower()
+    if not em or "@" not in em:
+        return None
+    init_auth_db()
+    with _DB_LOCK:
+        with _conn() as con:
+            row = con.execute("SELECT * FROM users WHERE lower(email)=?", (em,)).fetchone()
+            return _public_user_dict(row) if row is not None else None
+
+
 def get_user_midas_credentials(user_id: int) -> tuple[str, str]:
     """Server-internal helper returning `(base_url, raw_mapi_key)` for a specific user (NEVER log/return raw!)."""
     init_auth_db()
