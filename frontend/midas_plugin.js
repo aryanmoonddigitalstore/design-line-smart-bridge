@@ -2400,7 +2400,7 @@
                   <span class="m-badge ${comp.all_pass ? "ok" : "err"}">${comp.all_pass ? "PASS" : "DEFICIT"} (${Math.round(Number(comp.worst_dc || 0) * 100)}%)</span>
                 </div>
                 <div class="m-table-scroll"><table class="m-table">
-                  <tr><th>Station</th><th>Mu+ (kNm)</th><th>Mu- (kNm)</th><th>Vu (kN)</th><th>Ast_req Bot</th><th>Ast_prov Bot</th><th>Asv/s req</th><th>Asv/s prov</th><th>D/C</th><th>Status</th></tr>
+                  <tr><th>Station</th><th>Mu+ (kNm)</th><th>Mu- (kNm)</th><th>Vu (kN)</th><th>Ast_req Bot</th><th>Ast_prov Bot</th><th>Ast_req Top</th><th>Ast_prov Top</th><th>Asv/s req</th><th>Asv/s prov</th><th>D/C</th><th>Status</th></tr>
                   ${(comp.stations || []).map(st => `<tr style="${st.status !== "PASS" ? "background:rgba(220,38,38,0.08)" : ""}">
                     <td class="mono">${hEsc(st.station_label)}</td>
                     <td class="mono">${Number(st.Mu_pos_kNm || 0).toFixed(0)}</td>
@@ -2408,6 +2408,8 @@
                     <td class="mono">${Number(st.Vu_kN || 0).toFixed(0)}</td>
                     <td class="mono">${Number(st.ast_req_bot || 0).toFixed(0)}</td>
                     <td class="mono"><b>${Number(st.ast_prov_bot || 0).toFixed(0)}</b></td>
+                    <td class="mono">${Number(st.ast_req_top || 0).toFixed(0)}</td>
+                    <td class="mono"><b>${Number(st.ast_prov_top || 0).toFixed(0)}</b></td>
                     <td class="mono">${Number(st.asv_req_mm2_m || 0).toFixed(0)}</td>
                     <td class="mono">${Number(st.asv_prov_mm2_m || 0).toFixed(0)}</td>
                     <td class="mono">${Math.round(Number(st.dc || 0) * 100)}%</td>
