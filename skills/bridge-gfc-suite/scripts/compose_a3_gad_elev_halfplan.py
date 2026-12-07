@@ -407,13 +407,19 @@ def compose_gad_from_3d_dxf(
         cols = [tx0 + f * (tx1 - tx0) for f in (0.0, 0.50, 0.76, 1.0)]
         for cx in cols[1:-1]:
             lines.append(f'  (dl-line "TITLEBLOCK" {cx:.2f} {ty0:.2f} {cx:.2f} {ty1:.2f})')
-        th_tb = max(1.65, 2.25 * sf)
-        lines.append(f'  (dl-text "TITLEBLOCK_TEXT" {cols[0] + 3.0:.2f} {ty0 + 0.68 * (ty1 - ty0):.2f} {th_tb:.2f} "PROJECT: {_esc(proj_title[:78])}" 0.0 0 2 0.80)')
-        lines.append(f'  (dl-text "TITLEBLOCK_TEXT" {cols[0] + 3.0:.2f} {ty0 + 0.28 * (ty1 - ty0):.2f} {max(1.45, 1.95 * sf):.2f} "DRG: GENERAL ARRANGEMENT — COMPLETE ELEVATION & HALF-FULL / HALF-SECTIONAL PLAN (3D DXF)" 0.0 0 2 0.84)')
+        th_tb = max(1.55, 2.05 * sf)
+        prj_w = _wrap_words(f"PROJECT: {proj_title}", 92, 2)
+        for pi_idx, pln_s in enumerate(prj_w):
+            yp_s = (ty0 + (0.76 - 0.16 * pi_idx) * (ty1 - ty0)) if len(prj_w) > 1 else (ty0 + 0.68 * (ty1 - ty0))
+            lines.append(f'  (dl-text "TITLEBLOCK_TEXT" {cols[0] + 3.0:.2f} {yp_s:.2f} {th_tb:.2f} "{_esc(pln_s)}" 0.0 0 2 0.78)')
+        lines.append(f'  (dl-text "TITLEBLOCK_TEXT" {cols[0] + 3.0:.2f} {ty0 + 0.24 * (ty1 - ty0):.2f} {max(1.45, 1.90 * sf):.2f} "DRG: GENERAL ARRANGEMENT — COMPLETE ELEVATION & HALF-FULL / HALF-SECTIONAL PLAN (3D DXF)" 0.0 0 2 0.82)')
         lines.append(f'  (dl-text "TITLEBLOCK_TEXT" {cols[1] + 3.0:.2f} {ty0 + 0.68 * (ty1 - ty0):.2f} {max(1.5, 2.0 * sf):.2f} "SCALE: 1:{int(round(scale))} ({paper_name}) | DRG: {_esc(drg_no)}" 0.0 0 2 0.82)')
         lines.append(f'  (dl-text "TITLEBLOCK_TEXT" {cols[1] + 3.0:.2f} {ty0 + 0.28 * (ty1 - ty0):.2f} {max(1.4, 1.85 * sf):.2f} "{_esc(cross_str)} | STYLE: {_esc(style["style_id"])}" 0.0 0 2 0.82)')
-        lines.append(f'  (dl-text "CONSULTANT_LOGO" {0.5 * (cols[2] + cols[3]):.2f} {ty0 + 0.62 * (ty1 - ty0):.2f} {max(1.75, 2.5 * sf):.2f} "{_esc(consultant[:32])}" 0.0 1 2 0.84)')
-        lines.append(f'  (dl-text "TITLEBLOCK_TEXT" {0.5 * (cols[2] + cols[3]):.2f} {ty0 + 0.24 * (ty1 - ty0):.2f} {max(1.3, 1.75 * sf):.2f} "CLIENT: {_esc(client_name[:42])}" 0.0 1 2 0.78)')
+        lines.append(f'  (dl-text "CONSULTANT_LOGO" {0.5 * (cols[2] + cols[3]):.2f} {ty0 + 0.70 * (ty1 - ty0):.2f} {max(1.75, 2.35 * sf):.2f} "{_esc(consultant)}" 0.0 1 2 0.82)')
+        cli_w = _wrap_words(f"CLIENT: {client_name}", 46, 2)
+        for ci_idx, cln_s in enumerate(cli_w):
+            yc_s = (ty0 + (0.38 - 0.15 * ci_idx) * (ty1 - ty0)) if len(cli_w) > 1 else (ty0 + 0.24 * (ty1 - ty0))
+            lines.append(f'  (dl-text "TITLEBLOCK_TEXT" {0.5 * (cols[2] + cols[3]):.2f} {yc_s:.2f} {max(1.25, 1.65 * sf):.2f} "{_esc(cln_s)}" 0.0 1 2 0.76)')
 
     def add_hdim(x1_w: float, y1_s: float, x2_w: float, y2_s: float, dim_y_s: float, txt: str) -> None:
         if abs(sx(x2_w) - sx(x1_w)) < 5.0:
@@ -660,7 +666,8 @@ def compose_gad_from_3d_dxf(
             lines.append(f'  (dl-line "SCHEDULE_GRID" {split_c:.2f} {cur_y - row_h:.2f} {split_c:.2f} {cur_y:.2f})')
             ym_r = cur_y - 0.5 * row_h
             lines.append(f'  (dl-text "SCHEDULE_TEXT" {sx0 + 2.0:.2f} {ym_r:.2f} {th_t:.2f} "{_esc(k_s)}" 0.0 0 2 0.80)')
-            lines.append(f'  (dl-text "SCHEDULE_TEXT" {split_c + 2.0:.2f} {ym_r:.2f} {th_t:.2f} "{_esc(v_s[:36])}" 0.0 0 2 0.80)')
+            v_clean = " ".join(_wrap_words(v_s, 42, 1))
+            lines.append(f'  (dl-text "SCHEDULE_TEXT" {split_c + 2.0:.2f} {ym_r:.2f} {th_t:.2f} "{_esc(v_clean)}" 0.0 0 2 0.76)')
             cur_y -= row_h
 
         cur_y -= 6.0 * sf

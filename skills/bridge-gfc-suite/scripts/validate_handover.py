@@ -21,7 +21,6 @@ REQUIRED_TOP = (
     "geometry_3d",
     "materials_and_soil",
     "pt_tendons",
-    "rebar_3d",
     "midas_analysis",
     "estimate_inputs",
 )
@@ -97,8 +96,23 @@ def validate_handover_dict(data: dict[str, Any], base_dir: Path | None = None) -
         if k not in data or data[k] is None:
             errors.append(f"Missing required top-level key: '{k}'")
 
-    if str(data.get("schema_version") or "") not in ("1.0", "1.1"):
-        errors.append(f"Unsupported schema_version: {data.get('schema_version')!r} (expected '1.0' or '1.1')")
+    if str(data.get("schema_version") or "") not in ("1.0", "1.1", "1.2"):
+        errors.append(f"Unsupported schema_version: {data.get('schema_version')!r} (expected '1.0', '1.1', or '1.2')")
+
+    has_demand = isinstance(data.get("component_registry_mm"), dict) and isinstance(data.get("segment_steel_demand"), dict)
+    if not has_demand and ("rebar_3d" not in data or data.get("rebar_3d") is None):
+        errors.append("Missing 'rebar_3d' (required unless v1.2 'component_registry_mm' + 'segment_steel_demand' are supplied)")
+    if has_demand:
+        reg_mm = data.get("component_registry_mm") or {}
+        present_keys = [k for k, v in reg_mm.items() if isinstance(v, dict) and v.get("present")]
+        if not present_keys:
+            errors.append("component_registry_mm defines zero present components")
+        dem_map = data.get("segment_steel_demand") or {}
+        for pk in present_keys:
+            if pk == "deck_slab":
+                continue
+            if pk not in dem_map or not ((dem_map.get(pk) or {}).get("segments")):
+                warnings.append(f"segment_steel_demand missing segments[] for present component '{pk}'")
 
     raw_fam = str(data.get("bridge_family") or "").lower().strip()
     raw_code = str(data.get("bridge_type_code") or "").lower().strip()
@@ -219,6 +233,7 @@ def validate_handover_dict(data: dict[str, Any], base_dir: Path | None = None) -
         "midas_all_pass": bool(ma.get("all_pass", False)),
         "dxf_3d_verified": dxf_found,
         "dxf_3d_concrete_verified": dxf_conc_found,
+        "demand_driven_rebar": has_demand,
         "errors": errors,
         "warnings": warnings,
     }

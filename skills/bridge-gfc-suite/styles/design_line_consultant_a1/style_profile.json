@@ -1,12 +1,10 @@
 {
   "style_id": "design_line_consultant_a1",
   "display_name": "Design Line Consultant Full-Bottom-Strip A1",
-  "description": "Consultant highway bridge GFC style learned from the 15 reference 45m PSC I-Girder sheets: A1 landscape (841x594 mm), full-width 7-cell bottom titleblock strip, right-side Notes & IS:2502 vector Bar-Shape schedule, circled bar marks (R=3.5 mm) with orthogonal comb-leaders, and closed-filled dimension arrows.",
+  "description": "Standard Indian highway bridge consultant GFC style: A1 landscape (841x594 mm), full-width bottom titleblock strip, right-side Notes & IS:2502 vector Bar-Shape schedule, circled bar marks (R=3.4 mm) with orthogonal comb-leaders, and closed-filled dimension arrows.",
   "created_at": "2026-12-06T19:40:00+05:30",
   "source_samples": [
-    "001 Dimension Details of Girder Sh-1.pdf",
-    "006 RF Details of Girder Sh-1.pdf",
-    "012 RF Detail of Abutment Sh-1.pdf"
+    "IRC:SP:114 / IS:2502 / MoRTH Standard Highway Bridge Detailing"
   ],
   "sheet": {
     "paper_name": "A1",

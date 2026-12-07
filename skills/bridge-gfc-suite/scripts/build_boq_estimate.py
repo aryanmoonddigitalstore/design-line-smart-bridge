@@ -83,13 +83,25 @@ def build_estimate(handover_json: Path, out_dir: Path, bbs_json: Path | None = N
         raise RuntimeError(f"Handover validation failed: {val['errors']}")
 
     bbs = json.loads(bbs_json.read_text(encoding="utf-8")) if (bbs_json and bbs_json.is_file()) else {}
+    is_v12_demand_only = str(ho.get("rebar_mode") or "").startswith("concrete_and_midas_demand")
+    if is_v12_demand_only and not bbs:
+        raise RuntimeError(
+            "STAGE-1 DRAWINGS REQUIRED FIRST (K-170): In Schema v1.2 (Zero App 3D Steel), you MUST generate the 2D GFC Drawings & "
+            "Drawing BBS (`00_MASTER_DRAWING_BBS.json`) in Stage 1 FIRST, and then pass `--bbs <00_MASTER_DRAWING_BBS.json>` "
+            "to build the Complete Estimate with 100% real Drawing-Derived Steel Tonnage!"
+        )
     out_dir.mkdir(parents=True, exist_ok=True)
 
     pm = ho["project_meta"]
     g = ho["geometry_3d"]
     est = ho["estimate_inputs"]
     cv = est["concrete_volumes_cum"]
-    st = est["steel_quantities_mt"]
+    st = dict(est["steel_quantities_mt"])
+    bbs_st = bbs.get("steel_quantities_mt") if isinstance(bbs.get("steel_quantities_mt"), dict) else {}
+    if bbs_st:
+        for k_st in ("hysd_fnd_mt", "hysd_sub_mt", "hysd_super_mt", "total_hysd_mt"):
+            if bbs_st.get(k_st) is not None:
+                st[k_st] = float(bbs_st[k_st])
     an = est["ancillary_quantities"]
 
     sor_name = str(est.get("sor_schedule") or est.get("preferred_sor_id") or "jk_jammu_sor_2022_24")

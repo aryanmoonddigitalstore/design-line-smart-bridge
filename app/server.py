@@ -1802,6 +1802,10 @@ def api_stage3_export_handover_pack(payload: dict[str, Any], request: Request) -
         res["dxf_conc_url"] = f"/gfc-sheets/{sub}/{res['dxf_conc_filename']}?t={ts}"
         res["helper_lsp_url"] = f"/gfc-sheets/{sub}/{res['helper_lsp_filename']}?t={ts}"
         res["handover_json_url"] = f"/gfc-sheets/{sub}/{res['handover_json_filename']}?t={ts}"
+        if res.get("explained_md_filename"):
+            res["explained_md_url"] = f"/gfc-sheets/{sub}/{res['explained_md_filename']}?t={ts}"
+        if res.get("client_ai_guide_filename"):
+            res["client_ai_guide_url"] = f"/gfc-sheets/{sub}/{res['client_ai_guide_filename']}?t={ts}"
         res["preview_url"] = f"/gfc-sheets/{sub}/{res['preview_png_filename']}?t={ts}"
         return res
     except Exception as exc:

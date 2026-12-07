@@ -2779,8 +2779,9 @@
       const wantTarget = opts.downloadTarget || "zip";
       const dlMap = {
         zip: [res.zip_url, res.zip_filename],
-        dxf_rebar: [res.dxf_rebar_url, res.dxf_rebar_filename],
         dxf_conc: [res.dxf_conc_url, res.dxf_conc_filename],
+        md: [res.explained_md_url, res.explained_md_filename],
+        guide: [res.client_ai_guide_url, res.client_ai_guide_filename],
         json: [res.handover_json_url, res.handover_json_filename],
         lisp: [res.helper_lsp_url, res.helper_lsp_filename],
       };
@@ -2820,25 +2821,26 @@
     const curSor = (!state.handoverSorId || state.handoverSorId === "haryana_hsr_2024") ? "haryana_hsr_ch27" : state.handoverSorId;
 
     const readyPrompt =
-      "Use the bridge-gfc-suite skill on this Bridge_Handover_Pack folder to generate complete Bridge 2D GFC Drawings (.lsp + .dxf + White A1 .pdf + IS:2502 BBS), the 4-Volume Consultant Design Calculation Report (.docx + merged .pdf), and the Detailed BOQ Estimate (.xlsx + .pdf), and verify all 4 QA gates.";
+      "Read Bridge_Handover_Pack/00_CLIENT_AI_MASTER_INSTRUCTIONS.md FIRST. (1) First explain this bridge design, present/absent components, MIDAS/IRC structural safety results, and our 2-Stage plan clearly to me. (2) STAGE 1 (FIRST): Read 02_Master_Handover/COMPONENT_CONCRETE_AND_MIDAS_EXPLAINED.md and bridge_3d_handover.json, and generate the complete AutoCAD .LSP, R2018 .DXF, White .PDF drawings and 00_MASTER_DRAWING_BBS.json matching my attached Sample Drawing (0.0 mm concrete protrusion, Safe Load Ast vs IRC Min Ast). (3) STAGE 2 (ONLY AFTER STAGE-1 DRAWINGS & BBS ARE COMPLETE): Using 05_Report_and_Estimate_Material/ + 00_MASTER_DRAWING_BBS.json, generate the Complete Design Calculation Report and Complete Cost Estimate / BOQ matching my attached Sample Report and Sample Estimate 1:1.";
 
     let html = `<div class="midas-wrap">`;
 
-    // CARD 1: CLEAN 3D BIM & MIDAS HANDOVER EXPORT
+    // CARD 1: CLEAN 3D CONCRETE & EXPLAINED MIDAS DEMAND HANDOVER EXPORT (ZERO 3D REBAR!)
     html += `<div class="m-card" id="m-stage4-handover-card" style="padding:16px 20px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <h3 style="margin:0;font-size:15.5px;color:#0f2b46">Bridge 3D &amp; MIDAS Handover</h3>
-          <span class="m-badge ${activeMidasId ? "ok" : ""}">${activeMidasId ? `MIDAS Linked · ${hEsc(activeMidasId)}` : "Stage-1 + 3D Synced"}</span>
-          ${impCount > 0 ? `<span class="m-badge ok">${impCount} .LSP Imported</span>` : ""}
+          <h3 style="margin:0;font-size:15.5px;color:#0f2b46">Bridge Concrete &amp; MIDAS Explained Handover</h3>
+          <span class="m-badge ${activeMidasId ? "ok" : ""}">${activeMidasId ? `MIDAS Linked · ${hEsc(activeMidasId)}` : "Stage-1 + IRC Demand Synced"}</span>
+          <span class="m-badge ok">Schema v1.2 · Zero 3D Steel</span>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <button type="button" class="m-btn primary" id="m-btn-export-handover-zip" style="background:#0f766e;border-color:#0f766e;padding:8px 16px;font-weight:700" ${state.handoverLoading ? "disabled" : ""}>
             ${state.handoverLoading ? "⏳ Exporting..." : "📦 Export Handover Pack (.ZIP)"}
           </button>
-          <button type="button" class="m-btn sm" id="m-btn-export-ho-dxf" ${state.handoverLoading ? "disabled" : ""}>3D + Rebar (.DXF)</button>
-          <button type="button" class="m-btn sm" id="m-btn-export-ho-conc" ${state.handoverLoading ? "disabled" : ""}>Concrete (.DXF)</button>
-          <button type="button" class="m-btn sm" id="m-btn-export-ho-json" ${state.handoverLoading ? "disabled" : ""}>Handover (.JSON)</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-ho-conc" ${state.handoverLoading ? "disabled" : ""}>🧊 3D Concrete (.DXF)</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-ho-guide" ${state.handoverLoading ? "disabled" : ""}>📘 Antigravity / Claude Guide (.MD)</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-ho-md" ${state.handoverLoading ? "disabled" : ""}>📄 Explained Dossier (.MD)</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-ho-json" ${state.handoverLoading ? "disabled" : ""}>📋 Handover (.JSON)</button>
         </div>
       </div>
 
@@ -2868,10 +2870,10 @@
         </div>
         <div style="margin-top:8px;padding:8px 12px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:11.8px">
           <div>
-            <b style="color:#065f46">🧊 Pure 3D BIM &amp; 3D Component Templates Only (Zero 2D Export):</b>
-            <span style="color:#1e293b">Exports 1:1 mm 3D Concrete + 3D Rebar (<code>.DXF</code>), Pure 3D Component <code>.LSP</code> (<code>DL-3D-TEMPLATE-LSP-2.0</code>), &amp; <code>bridge_3d_handover.json</code> — all 2D GFC drawings are generated exclusively by the <b>bridge-gfc-suite</b> Skill.</span>
+            <b style="color:#065f46">🧊 2-Stage Handover Pack (100% Concrete + Explained MIDAS Demand + Report &amp; Estimate Material · Zero App 3D Steel):</b>
+            <span style="color:#1e293b">Bundles <code>Bridge_3D_Concrete_Only.dxf</code> (0 rebar), <code>COMPONENT_CONCRETE_AND_MIDAS_EXPLAINED.md</code>, <code>05_Report_and_Estimate_Material/</code> (Calculation Dossier + Measurement Sheet + SOR Cards), &amp; Portable Toolkit so <b>Antigravity / Claude</b> builds <b>Stage-1 Drawings &amp; BBS</b> from your Sample Drawing FIRST, and <b>Stage-2 Complete Report &amp; Estimate</b> from your Sample Report &amp; Sample Estimate AFTER!</span>
           </div>
-          <span class="m-badge ok">100% Pure 3D</span>
+          <span class="m-badge ok">Antigravity &amp; Claude Ready</span>
         </div>`;
       })()}
 
@@ -2879,16 +2881,18 @@
         <div style="margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper)">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:${hr.preview_url ? "10px" : "0"}">
             <div style="font-size:12.5px">
-              <span class="m-badge ${hrStale ? "warn" : "ok"}" style="margin-right:6px">${hrStale ? "Outdated" : "✓ Contract v1.0 Verified"}</span>
-              <b><code>${hEsc(hr.zip_filename)}</code></b> <span style="color:var(--ink2)">(${hr.zip_size_kb} KB · ${hr.entity_counts ? hr.entity_counts.concrete_meshes : 0} Meshes · ${hr.entity_counts ? hr.entity_counts.rebar_polylines : 0} Bars)</span>
+              <span class="m-badge ${hrStale ? "warn" : "ok"}" style="margin-right:6px">${hrStale ? "Outdated" : "✓ Schema v1.2 Verified"}</span>
+              <b><code>${hEsc(hr.zip_filename)}</code></b> <span style="color:var(--ink2)">(${hr.zip_size_kb} KB · ${hr.entity_counts ? hr.entity_counts.concrete_meshes : 0} Concrete Meshes · 0 Rebar Entities · ${(hr.present_components || []).length} Explained Components)</span>
             </div>
-            <div style="display:inline-flex;gap:6px">
+            <div style="display:inline-flex;gap:6px;flex-wrap:wrap">
               <a class="m-btn sm primary" href="${hEsc(hr.zip_url)}" download="${hEsc(hr.zip_filename)}" style="background:#0f766e;border-color:#0f766e">Save .ZIP</a>
-              <a class="m-btn sm" href="${hEsc(hr.dxf_rebar_url)}" download="${hEsc(hr.dxf_rebar_filename)}">3D .DXF</a>
+              <a class="m-btn sm" href="${hEsc(hr.dxf_conc_url)}" download="${hEsc(hr.dxf_conc_filename)}">Concrete .DXF</a>
+              ${hr.client_ai_guide_url ? `<a class="m-btn sm" href="${hEsc(hr.client_ai_guide_url)}" download="${hEsc(hr.client_ai_guide_filename)}">AI Guide .MD</a>` : ""}
+              ${hr.explained_md_url ? `<a class="m-btn sm" href="${hEsc(hr.explained_md_url)}" download="${hEsc(hr.explained_md_filename)}">Explained .MD</a>` : ""}
               <a class="m-btn sm" href="${hEsc(hr.handover_json_url)}" download="${hEsc(hr.handover_json_filename)}">.JSON</a>
             </div>
           </div>
-          ${hr.preview_url ? `<div class="gfc-preview-frame"><img src="${hEsc(hr.preview_url)}" alt="3D Bridge BIM Preview" id="m-ho-prev-img" style="max-height:340px;object-fit:contain;margin:0 auto;display:block"></div>` : ""}
+          ${hr.preview_url ? `<div class="gfc-preview-frame"><img src="${hEsc(hr.preview_url)}" alt="3D Bridge Concrete Model Preview" id="m-ho-prev-img" style="max-height:340px;object-fit:contain;margin:0 auto;display:block"></div>` : ""}
         </div>
       ` : ""}
     </div>`;
@@ -2926,10 +2930,12 @@
 
     const btnZip = document.getElementById("m-btn-export-handover-zip");
     if (btnZip) btnZip.onclick = () => exportBridgeHandoverPack({ downloadTarget: "zip" });
-    const btnDxf = document.getElementById("m-btn-export-ho-dxf");
-    if (btnDxf) btnDxf.onclick = () => exportBridgeHandoverPack({ downloadTarget: "dxf_rebar" });
     const btnConc = document.getElementById("m-btn-export-ho-conc");
     if (btnConc) btnConc.onclick = () => exportBridgeHandoverPack({ downloadTarget: "dxf_conc" });
+    const btnMd = document.getElementById("m-btn-export-ho-md");
+    if (btnMd) btnMd.onclick = () => exportBridgeHandoverPack({ downloadTarget: "md" });
+    const btnGuide = document.getElementById("m-btn-export-ho-guide");
+    if (btnGuide) btnGuide.onclick = () => exportBridgeHandoverPack({ downloadTarget: "guide" });
     const btnJson = document.getElementById("m-btn-export-ho-json");
     if (btnJson) btnJson.onclick = () => exportBridgeHandoverPack({ downloadTarget: "json" });
     const hoShpBtn = document.getElementById("m-ho-open-shapes");

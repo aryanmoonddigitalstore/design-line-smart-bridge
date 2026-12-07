@@ -28,6 +28,29 @@ This skill is a **100% self-contained, deterministic Indian Bridge Engineering p
 
 ---
 
+## 0B. Zero-Rebar Demand-Driven 2-Stage GFC, Report & Estimate Architecture (`Schema v1.2` — `K-168..K-171`)
+
+When `bridge_3d_handover.json` uses **`schema_version: "1.2"`** (with `rebar_3d: {}` empty, **`00_CLIENT_AI_MASTER_INSTRUCTIONS.md`**, **`01_3D_BIM/Bridge_3D_Concrete_Only.dxf`**, **`component_registry_mm`**, **`segment_steel_demand`**, and **`05_Report_and_Estimate_Material/`**):
+0. **Read `00_CLIENT_AI_MASTER_INSTRUCTIONS.md` FIRST & Brief the Client Clearly:**
+   - Act as the Client's Senior Bridge Consultant: first summarize the bridge configuration, active (`present: true`) vs skipped (`present: false`) components, RLs, MIDAS/IRC structural safety (`Mu`, `Vu`, deflection, `D/C`, bearing loads), and the **strict 2-Stage plan** in plain English / Hindi / Hinglish.
+1. **Zero 3D Rebar Required from the App:** The App + MIDAS Civil NX supply ONLY:
+   - `Bridge_3D_Concrete_Only.dxf` (`1:1 mm` 3D concrete & bearing solids),
+   - `component_registry_mm` (`present: true/false`, exact `variant`, and `1:1 mm` dimensions/profiles/covers for every bridge component — superstructure girders, deck slab, wall/box-U abutment + bearings + stoppers, open sloped raft, circular/wall pier, tapered cantilever pier cap, multi-pile bored pile cap, etc.), and
+   - `segment_steel_demand` (per-component, per-segment **`ast_safe_...`** from MIDAS Civil NX `BEAMFORCE` / IRC:6 load combinations AND **`ast_min_...`** from IRC:112-2020 / IRC:78 minimum code clauses).
+2. **STAGE 1 (ALWAYS FIRST) — Resolve Cover-Locked Rebar, Match Sample Drawing & Output `00_MASTER_DRAWING_BBS.json`:**
+   ```bash
+   python "<SKILL_DIR>/scripts/compose_consultant_gad_sh1.py" "<PACK>/02_Master_Handover/bridge_3d_handover.json" "<OUT>/01_GFC_Drawings"
+   python "<SKILL_DIR>/scripts/demand_driven_gfc_engine.py" \
+     "<PACK>" "<OUT>/01_GFC_Drawings" --style "<style_id>"
+   ```
+   - Automatically skips absent components (`"present": false`, e.g., Pier sheets on single-span bridges) and generates sheets for every active component (`"present": true`).
+   - Solves optimal `(dia_mm, spacing_mm / count)` in every segment so `Ast_provided >= max(Ast_safe_load, Ast_code_min)` (`D/C <= 1.0`) with `cut_length_mm` strictly locked inside `concrete_dim - 2*cover + IS:2502 hooks` (`0.0 mm` concrete protrusion!).
+   - Prints BOTH the **`IS:2502` Vector Bar Bending Schedule** AND the **`SEGMENT STEEL CHECK (SAFE LOAD vs IRC MIN vs PROVIDED & D/C)`** table on every GFC rebar sheet, plus **`00_MASTER_DRAWING_BBS.json`**, `DEMAND_DRIVEN_GFC_AUDIT.json`, & `MASTER_DEMAND_SIZED_BBS.csv`.
+3. **STAGE 2 (STRICTLY AFTER STAGE-1 DRAWINGS & `00_MASTER_DRAWING_BBS.json` EXIST) — Generate Complete Design Report & Complete Cost Estimate Matching Client's Sample Report & Sample Estimate:**
+   - Read `05_Report_and_Estimate_Material/REPORT_CALCULATION_MATERIAL_EXPLAINED.md` + `ESTIMATE_MEASUREMENT_AND_SOR_MATERIAL.md` + `00_MASTER_DRAWING_BBS.json` (`--bbs`), and run/adapt `scripts/build_consultant_report.py` and `scripts/build_boq_estimate.py` so Concrete (`m³`) and Drawing HYSD Steel (`MT`) match 100.00% across Drawings, Report, and BOQ!
+
+---
+
 ## 0. Mandatory Interactive Consultant Conversation Protocol (DO NOT SKIP!)
 
 **Never blindly batch-dump 16 drawings + 4 reports without first talking to the user like a Senior Indian Bridge Consultant!** Follow this crisp 3-phase conversation workflow:

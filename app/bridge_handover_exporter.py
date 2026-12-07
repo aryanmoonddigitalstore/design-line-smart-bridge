@@ -78,21 +78,42 @@ def _build_synthetic_bearing_schedule(n_sp: int, n_g: int, L_m: float, W_m: floa
                 fx_eq = round(zone_z * 1.2 * fz_perm * (1.85 if is_fixed_x else 0.12), 1)
                 fy_eq = round(zone_z * 1.2 * fz_perm * 0.95, 1)
                 btype = ("POT_FIXED" if g_i == n_g // 2 else "POT_GUIDED_TRAN") if is_fixed_x else ("POT_GUIDED_LONG" if g_i == n_g // 2 else "POT_FREE")
+                artic = ("FX" if g_i == n_g // 2 else "TG") if is_fixed_x else ("LG" if g_i == n_g // 2 else "FR")
+                dx_val = 0.0 if is_fixed_x else round(0.85 * L_m, 1)
+                dy_val = 0.0 if g_i == n_g // 2 else 4.0
+                sls_hl = round(0.70 * fx_eq, 1)
+                sls_ht = round(0.70 * fy_eq, 1)
                 bearings.append({
                     "id": f"B{b_idx}",
+                    "bearing_id": f"B{b_idx}",
                     "support": sup,
                     "girder": f"G{g_i + 1}",
                     "type": btype,
+                    "articulation": artic,
                     "Fz_dl_sidl_kN": fz_perm,
+                    "dl_sidl_kN": fz_perm,
+                    "ll_nv_kN": round(r_ll, 1),
+                    "ll_sv_kN": round(0.92 * r_ll, 1),
                     "Fz_max_sls_kN": fz_sls,
+                    "sls_vmax_kN": fz_sls,
                     "Fz_min_sls_kN": fz_min,
+                    "sls_vmin_kN": fz_min,
                     "Fz_max_uls_kN": fz_uls,
-                    "Fx_max_sls_kN": round(0.70 * fx_eq, 1),
-                    "Fy_max_sls_kN": round(0.70 * fy_eq, 1),
+                    "uls_vmax_kN": fz_uls,
+                    "uls_vmin_kN": round(0.90 * fz_min, 1),
+                    "Fx_max_sls_kN": sls_hl,
+                    "sls_hl_kN": sls_hl,
+                    "Fy_max_sls_kN": sls_ht,
+                    "sls_ht_kN": sls_ht,
                     "Fx_seismic_uls_kN": fx_eq,
+                    "uls_hl_kN": fx_eq,
                     "Fy_seismic_uls_kN": fy_eq,
-                    "dx_sls_mm": 0.0 if is_fixed_x else round(0.85 * L_m, 1),
-                    "dy_sls_mm": 0.0 if g_i == n_g // 2 else 4.0,
+                    "uls_ht_kN": fy_eq,
+                    "dx_sls_mm": dx_val,
+                    "dx_mm": dx_val,
+                    "dy_sls_mm": dy_val,
+                    "dy_mm": dy_val,
+                    "rot_rad": 0.008,
                 })
                 b_idx += 1
 
@@ -281,10 +302,8 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
     raw_comp_shapes = payload.get("component_shapes")
     eff_comp_shapes = normalize_component_shape_settings(raw_comp_shapes) if isinstance(raw_comp_shapes, dict) else load_component_shape_settings()
 
-    dxf_payload_rebar = {**eff_payload, "dxf_mode": "concrete_and_rebar", "bridge_name": slug, "component_shapes": eff_comp_shapes}
-    dxf_rebar_res = export_pure_3d_bridge_dxf(dxf_payload_rebar, out_dir=work_dir)
-
-    dxf_payload_conc = {**eff_payload, "dxf_mode": "concrete_only", "bridge_name": slug, "component_shapes": eff_comp_shapes}
+    # K-169 (v6.53.0): Export ONLY 1:1 mm 3D Concrete & Bearing Solids (ZERO 3D Steel / 3D Rebar output from App!)
+    dxf_payload_conc = {**eff_payload, "dxf_mode": "concrete_only", "include_rebar": False, "bridge_name": slug, "component_shapes": eff_comp_shapes}
     dxf_conc_res = export_pure_3d_bridge_dxf(dxf_payload_conc, out_dir=work_dir)
 
     # 2. Prepare live or analytical MIDAS run folder & build `bridge_3d_handover.json`
@@ -354,26 +373,16 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
         tmp_run_dir,
         pack_dir,
         project_overrides=overrides,
-        dxf_3d_src=Path(dxf_rebar_res["dxf_path"]),
+        dxf_3d_src=None,
     )
 
-    # Copy additional 3D Concrete-Only DXF, Helper .LSP & Preview PNG into `01_3D_BIM/`
+    # Copy ONLY 3D Concrete-Only DXF (0 rebar entities), Concrete Helper .LSP & Preview PNG into `01_3D_BIM/`
     bim_dir = pack_dir / "01_3D_BIM"
+    bim_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(dxf_conc_res["dxf_path"], bim_dir / "Bridge_3D_Concrete_Only.dxf")
-    shutil.copy2(dxf_rebar_res["lisp_path"], bim_dir / "AutoCAD_3D_Helper.lsp")
-    shutil.copy2(dxf_rebar_res["preview_png_path"], bim_dir / "Bridge_3D_Preview.png")
-
-    # 3. Copy any user-imported Component 3D `.lsp` files into `04_Imported_3D_LSP/`
-    imp_dir = pack_dir / "04_Imported_3D_LSP"
-    imp_dir.mkdir(parents=True, exist_ok=True)
-    imported_lsp_map = payload.get("imported_lsp_files") or {}
+    shutil.copy2(dxf_conc_res["lisp_path"], bim_dir / "AutoCAD_3D_Concrete_Helper.lsp")
+    shutil.copy2(dxf_conc_res["preview_png_path"], bim_dir / "Bridge_3D_Concrete_Preview.png")
     saved_imp_names: list[str] = []
-    if isinstance(imported_lsp_map, dict):
-        for comp_k, item in imported_lsp_map.items():
-            if isinstance(item, dict) and item.get("content"):
-                fname = _slug(Path(str(item.get("filename") or f"{comp_k}.lsp")).stem) + ".lsp"
-                (imp_dir / fname).write_text(str(item["content"]), encoding="utf-8", newline="\n")
-                saved_imp_names.append(fname)
 
     # 4. Enrich `bridge_3d_handover.json` with App version, live MIDAS flag, 1:1 3D BBS, Shape-Adjusted Quantities & SOR rates
     from app.component_shape_settings import compute_shape_adjusted_quantities, validate_component_shape_combinations
@@ -406,143 +415,40 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
     ho_data["estimate_inputs"]["shape_conc_delta_m3"] = shp_qtys["delta_vs_flat_m3"]
     ho_data["midas_analysis"]["midas_live_verified"] = midas_live
 
-    bbs_by_comp = dxf_rebar_res.get("bbs_by_component") or {}
-    tot_hysd_kg = float(dxf_rebar_res.get("total_rebar_kg") or 0.0)
-    tot_pt_kg = float(dxf_rebar_res.get("total_pt_strand_kg") or 0.0)
-    active_comp_tpls = dxf_rebar_res.get("active_component_templates") or {}
-    ho_data["rebar_3d"]["templates_used"] = dxf_rebar_res.get("templates_used") or {}
-    ho_data["rebar_3d"]["active_component_templates"] = active_comp_tpls
-    ho_data["active_component_templates"] = active_comp_tpls
-    ho_data["rebar_3d"]["total_3d_rebar_kg"] = tot_hysd_kg
-    ho_data["rebar_3d"]["total_hysd_rebar_kg"] = tot_hysd_kg
-    ho_data["rebar_3d"]["total_pt_strand_kg"] = tot_pt_kg
-    ho_data["rebar_3d"]["bbs_by_component"] = bbs_by_comp
-    ho_data["rebar_3d"]["layer_entity_counts"] = dxf_rebar_res.get("layer_summary") or {}
-    ho_data["rebar_3d"]["imported_lsp_templates"] = saved_imp_names
+    # K-168 / K-169 (v6.53.0 — Schema v1.2): ZERO 3D Rebar Output from App!
+    # Instead, enrich with exhaustive 1:1 mm Explained Component Concrete Registry + Complete MIDAS/IRC Segment Steel Demand!
+    ho_data["schema_version"] = "1.2"
+    ho_data["rebar_mode"] = "concrete_and_midas_demand_only_zero_app_3d_steel"
+    ho_data["rebar_3d"] = {}
+    ho_data["active_component_templates"] = {}
+    ho_data["complete_bar_schedule_by_sheet"] = {}
+    if btype not in ("psci", "psc_igirder", "box", "psc_box", "extra", "cs"):
+        ho_data["estimate_inputs"].setdefault("steel_quantities_mt", {})["pt_strand_mt"] = 0.0
 
-    # Sync `estimate_inputs.steel_quantities_mt` 1:1 with exact 3D BBS component weights when available!
-    if bbs_by_comp and tot_hysd_kg > 0:
-        def _hysd_kg_for(comp_ids: tuple[str, ...], only_cb: bool | None = None) -> float:
-            s_kg = 0.0
-            for cid in comp_ids:
-                for row in (bbs_by_comp.get(cid) or []):
-                    if str(row.get("steel_class") or "").upper() == "PRESTRESSED_HTS":
-                        continue
-                    is_cb = str(row.get("dxf_layer") or "") == "REBAR_CRASH_BARRIER" or str(row.get("mark") or "").upper().startswith("CB")
-                    if only_cb is True and not is_cb:
-                        continue
-                    if only_cb is False and is_cb:
-                        continue
-                    s_kg += float(row.get("total_wt_kg") or 0.0)
-            return s_kg
-
-        g_mt = round(_hysd_kg_for(("psci_girder", "tbeam_3g", "psc_box_1cell", "box_2cell"), False) / 1000.0, 3)
-        dd_mt = round((_hysd_kg_for(("solid_slab",), False) + _hysd_kg_for(("cross_girder", "cross_girder_int"), None)) / 1000.0, 3)
-        cb_mt = round(_hysd_kg_for(("psci_girder", "tbeam_3g", "psc_box_1cell", "solid_slab"), True) / 1000.0, 3)
-        sup_mt = round(g_mt + dd_mt + cb_mt, 3)
-        sub_mt = round(_hysd_kg_for(("abutment", "pier_cap", "pier_circ", "pier_rect"), None) / 1000.0, 3)
-        fnd_mt = round(_hysd_kg_for(("open_footing", "pile_cap", "well_caisson"), None) / 1000.0, 3)
-        tot_mt = round(sup_mt + sub_mt + fnd_mt, 3)
-
-        st_q = ho_data["estimate_inputs"].setdefault("steel_quantities_mt", {})
-        st_q["hysd_girder_mt"] = g_mt
-        st_q["hysd_deck_diaph_mt"] = dd_mt
-        st_q["hysd_crash_barrier_mt"] = cb_mt
-        st_q["hysd_super_mt"] = sup_mt
-        st_q["hysd_sub_mt"] = sub_mt
-        st_q["hysd_fnd_mt"] = fnd_mt
-        st_q["total_hysd_mt"] = tot_mt
-        if btype not in ("psci", "psc_igirder", "box", "psc_box", "extra", "cs"):
-            st_q["pt_strand_mt"] = 0.0
-        elif tot_pt_kg > 0:
-            st_q["pt_strand_mt"] = round(tot_pt_kg / 1000.0, 3)
-
-    ho_data["artifacts"]["dxf_3d_concrete_only_file"] = "01_3D_BIM/Bridge_3D_Concrete_Only.dxf"
-    ho_data["artifacts"]["dxf_preview_png_file"] = "01_3D_BIM/Bridge_3D_Preview.png"
-    ho_data["artifacts"]["autocad_3d_helper_lsp"] = "01_3D_BIM/AutoCAD_3D_Helper.lsp"
-    ho_data["artifacts"]["imported_lsp_files"] = [f"04_Imported_3D_LSP/{fn}" for fn in saved_imp_names]
-
-    # K-160 (v6.51.0): Stage 3 / Handover Pack is 100% PURE 3D ONLY (ZERO 2D Drawing Templates!)
-    # All 2D GFC drawings are generated exclusively by the `bridge-gfc-suite` Skill so there is never 2D confusion.
-    # Export Pure 3D Component Shape + 3D Rebar AutoLISP (.lsp) files for every active bridge component into `04_Component_3D_LSP/`.
-    from app.rebar_3d_template_lsp import generate_component_3d_template_lsp
-    comp_3d_lsp_dir = pack_dir / "04_Component_3D_LSP"
-    comp_3d_lsp_dir.mkdir(parents=True, exist_ok=True)
-    comp_3d_lsp_files: list[str] = []
-    for comp_key_3d, meta_3d in (active_comp_tpls or {}).items():
-        sc_3d = str(comp_key_3d).replace("_int", "").strip().lower()
-        if sc_3d not in ("psci_girder", "tbeam_3g", "psc_box_1cell", "solid_slab", "cross_girder", "box_2cell", "pier_cap", "pier_rect", "pier_circ", "pile_cap", "open_footing", "well_caisson", "abutment"):
-            continue
-        try:
-            lsp_3d_txt = generate_component_3d_template_lsp({
-                "component": sc_3d,
-                "templateId": str((meta_3d or {}).get("template_id") or ""),
-                "templateName": str((meta_3d or {}).get("template_name") or ""),
-            })
-            fn_3d = f"3D_TEMPLATE_{str(comp_key_3d).upper()}.lsp"
-            (comp_3d_lsp_dir / fn_3d).write_text(lsp_3d_txt, encoding="utf-8", newline="\n")
-            comp_3d_lsp_files.append(f"04_Component_3D_LSP/{fn_3d}")
-        except Exception:
-            continue
-    ho_data["artifacts"]["component_3d_lsp_dir"] = "04_Component_3D_LSP"
-    ho_data["artifacts"]["component_3d_lsp_files"] = comp_3d_lsp_files
+    ho_data["artifacts"] = {
+        "client_ai_master_instructions_md": "00_CLIENT_AI_MASTER_INSTRUCTIONS.md",
+        "dxf_3d_file": "01_3D_BIM/Bridge_3D_Concrete_Only.dxf",
+        "dxf_3d_concrete_only_file": "01_3D_BIM/Bridge_3D_Concrete_Only.dxf",
+        "dxf_preview_png_file": "01_3D_BIM/Bridge_3D_Concrete_Preview.png",
+        "autocad_3d_helper_lsp": "01_3D_BIM/AutoCAD_3D_Concrete_Helper.lsp",
+        "explained_dossier_md": "02_Master_Handover/COMPONENT_CONCRETE_AND_MIDAS_EXPLAINED.md",
+        "report_material_md": "05_Report_and_Estimate_Material/REPORT_CALCULATION_MATERIAL_EXPLAINED.md",
+        "estimate_material_md": "05_Report_and_Estimate_Material/ESTIMATE_MEASUREMENT_AND_SOR_MATERIAL.md",
+        "report_and_estimate_material_dir": "05_Report_and_Estimate_Material",
+        "ai_sample_playbook_md": "AI_SAMPLE_DRAWING_TO_DXF_LSP_PLAYBOOK.md",
+        "ai_2stage_playbook_md": "AI_2STAGE_DRAWING_THEN_REPORT_ESTIMATE_PLAYBOOK.md",
+        "portable_cad_toolkit_dir": "04_Portable_CAD_Toolkit",
+        "midas_run_summary_file": "03_MIDAS_Raw/run_summary.json",
+        "midas_mct_file": ho_data.get("artifacts", {}).get("midas_mct_file"),
+        "midas_eigenvalue_file": ho_data.get("artifacts", {}).get("midas_eigenvalue_file"),
+    }
     ho_data["selected_drawing_template_pack"] = {
-        "mode": "3d_only_handover",
+        "mode": "concrete_and_midas_demand_v1_2",
         "bridge_type": btype,
         "sheets_bundled": 0,
-        "component_3d_lsp_count": len(comp_3d_lsp_files),
-        "note": "App Stage-3 Handover exports 100% Pure 3D BIM (.dxf) + Pure 3D Component Shape & Rebar (.lsp) only (ZERO 2D sheets). All 2D GFC drawings are generated exclusively by the bridge-gfc-suite Skill.",
+        "app_3d_steel_exported": False,
+        "note": "App exports 100% Concrete-Only 3D DXF (0 rebar entities) + Exhaustive Explained Component Concrete Dimensions + MIDAS/IRC Segment Steel Demand (Safe Load Ast vs IRC Code Min Ast) so Antigravity or Claude can generate exact .LSP & .DXF drawings matching ANY Sample Drawing.",
     }
-
-    # K-155: Complete Bar-by-Bar Schedule Mapped 1:1 to LSP Sheet IDs + Exact Active Template Names!
-    sheet_comp_map = {
-        "S06": ("psci_girder", "S06_RF_DETAILS_OF_L_GIRDER.lsp"),
-        "S07": ("solid_slab", "S07_RF_DETAILS_OF_DECK_SLAB.lsp"),
-        "S08": ("cross_girder", "S08_RF_DETAILS_OF_END_CROSS_GIRDER.lsp"),
-        "S09": ("cross_girder_int", "S09_RF_DETAILS_OF_INTERMEDIATE_CROSS_GIRDER.lsp"),
-        "SUB02": ("abutment", "SUB02_RF_DETAIL_OF_ABUTMENT_SH1.lsp"),
-        "SUB03": ("abutment", "SUB03_RF_DETAIL_OF_ABUTMENT_SH2.lsp"),
-        "FDN01": ("open_footing", "FDN01_RAFT_OPEN_FOUNDATION_MODULE.lsp"),
-    }
-    complete_bars_by_sheet: dict[str, Any] = {}
-    for sh_id, (slot_k, lsp_fn) in sheet_comp_map.items():
-        t_meta = active_comp_tpls.get(slot_k) or {}
-        rows_raw = list(bbs_by_comp.get(slot_k) or [])
-        if sh_id == "S09" and not rows_raw:
-            rows_raw = list(bbs_by_comp.get("cross_girder") or [])
-            t_meta = active_comp_tpls.get("cross_girder") or t_meta
-        bar_items = []
-        for r_b in rows_raw:
-            cut_m = float(r_b.get("cut_length_m") or 0.0)
-            bar_items.append({
-                "mark": str(r_b.get("mark") or ""),
-                "dia_mm": int(round(float(r_b.get("dia_mm") or 0.0))),
-                "gap_label": str(r_b.get("gap_label") or ""),
-                "nos": int(r_b.get("nos") or 0),
-                "cut_length_m": round(cut_m, 3),
-                "cut_length_mm": int(round(cut_m * 1000.0)),
-                "shape": str(r_b.get("shape") or ""),
-                "role": str(r_b.get("role") or ""),
-                "zone_tag": str(r_b.get("zone_tag") or ""),
-                "steel_class": str(r_b.get("steel_class") or "UNTENSIONED_HYSD"),
-                "unit_wt_kg_m": round(float(r_b.get("unit_wt_kg_m") or 0.0), 3),
-                "total_wt_kg": round(float(r_b.get("total_wt_kg") or 0.0), 2),
-                "desc": str(r_b.get("desc") or ""),
-                "dxf_layer": str(r_b.get("dxf_layer") or ""),
-            })
-        complete_bars_by_sheet[sh_id] = {
-            "sheet_id": sh_id,
-            "lsp_file": lsp_fn,
-            "component_slot": slot_k,
-            "template_id": str(t_meta.get("template_id") or ""),
-            "template_name": str(t_meta.get("template_name") or ""),
-            "linked_lsp_templates": list(t_meta.get("linked_lsp_templates") or [lsp_fn]),
-            "is_consultant_default": bool(t_meta.get("is_consultant_default", False)),
-            "user_overridden": bool(t_meta.get("user_overridden", False)),
-            "bar_count": len(bar_items),
-            "bars": bar_items,
-        }
-    ho_data["complete_bar_schedule_by_sheet"] = complete_bars_by_sheet
 
     # K-155: Complete GAD01 & GAD02 `*DL_PARAMS*` Patch Inputs Directly from App 3D Design!
     _gm = ho_data.get("geometry_3d") or {}
@@ -680,42 +586,143 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
         "rebar_grade": ho_data["materials_and_soil"].get("rebar_grade", "Fe500D"),
     }
     ho_data["hydraulics_and_levels"] = ho_data["geometry_3d"].get("levels_and_hydraulics") or {}
+    ho_data["geometry_3d"]["hydraulics_and_levels"] = ho_data["hydraulics_and_levels"]
+
+    # K-168 / K-169 / K-171: Populate Exhaustive Explained Component Concrete Registry + MIDAS/IRC Segment Steel Demand + Client AI Guide!
+    from app.handover_explained_registry import (
+        build_ai_sample_drawing_playbook_markdown,
+        build_client_ai_master_instructions_markdown,
+        build_complete_explained_handover_sections,
+        build_estimate_measurement_and_sor_markdown,
+        build_explained_handover_markdown,
+        build_report_calculation_material_markdown,
+    )
+    explained_bundle = build_complete_explained_handover_sections(
+        ctx=ctx_sync,
+        ho_data=ho_data,
+        rs_dict=rs_dict,
+        comp_shapes=eff_comp_shapes,
+        p_raw=p,
+        midas_live=midas_live,
+    )
+    ho_data.update(explained_bundle)
+
+    # Bundle ONLY 100% Pure, Project-Independent Portable CAD, Report & BOQ Toolkit (`04_Portable_CAD_Toolkit/`)
+    # inside the Handover Pack (K-172: ZERO casual test `SH1/SH2/GAD01/S01..S10/SUB01..03` .lsp files or sample PNGs!).
+    tk_dir = pack_dir / "04_Portable_CAD_Toolkit"
+    (tk_dir / "scripts").mkdir(parents=True, exist_ok=True)
+    (tk_dir / "templates").mkdir(parents=True, exist_ok=True)
+    (tk_dir / "rules").mkdir(parents=True, exist_ok=True)
+    (tk_dir / "styles").mkdir(parents=True, exist_ok=True)
+    req_src = SKILL_DIR / "requirements.txt"
+    if req_src.is_file():
+        shutil.copy2(req_src, tk_dir / "requirements.txt")
+    for py_fn in (
+        "lsp_compiler.py",
+        "compose_consultant_gad_sh1.py",
+        "demand_driven_gfc_engine.py",
+        "compose_a3_gad_elev_halfplan.py",
+        "slice_3d_bim_to_views.py",
+        "style_profile_manager.py",
+        "drafting_rules_engine.py",
+        "validate_handover.py",
+        "build_consultant_report.py",
+        "build_boq_estimate.py",
+    ):
+        src_py = SKILL_SCRIPTS_DIR / py_fn
+        if src_py.is_file():
+            shutil.copy2(src_py, tk_dir / "scripts" / py_fn)
+    for lsp_lib in ("cad_primitives_library.lsp", "gad_primitives_library.lsp"):
+        src_lib = SKILL_DIR / "templates" / lsp_lib
+        if src_lib.is_file():
+            shutil.copy2(src_lib, tk_dir / "templates" / lsp_lib)
+    rules_idx = SKILL_DIR / "rules" / "DRAFTING_RULES_INDEX.json"
+    if rules_idx.is_file():
+        shutil.copy2(rules_idx, tk_dir / "rules" / "DRAFTING_RULES_INDEX.json")
+    clean_styles_idx: dict[str, Any] = {
+        "schema_version": "1.0",
+        "active_default_style": "design_line_consultant_a1",
+        "styles": {},
+    }
+    raw_sidx_path = SKILL_DIR / "styles" / "STYLE_INDEX.json"
+    raw_sidx = json.loads(raw_sidx_path.read_text(encoding="utf-8")) if raw_sidx_path.is_file() else {}
+    for clean_sid in ("design_line_consultant_a1", "irc_morth_right_strip_a1"):
+        src_sp = SKILL_DIR / "styles" / clean_sid / "style_profile.json"
+        if src_sp.is_file():
+            (tk_dir / "styles" / clean_sid).mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_sp, tk_dir / "styles" / clean_sid / "style_profile.json")
+            if isinstance((raw_sidx.get("styles") or {}).get(clean_sid), dict):
+                clean_styles_idx["styles"][clean_sid] = raw_sidx["styles"][clean_sid]
+    (tk_dir / "styles" / "STYLE_INDEX.json").write_text(json.dumps(clean_styles_idx, indent=2), encoding="utf-8")
+
+    # Write `05_Report_and_Estimate_Material/` (Stage-2 Report & Complete Estimate Material — strictly used AFTER Stage-1 Drawings!)
+    rep_est_dir = pack_dir / "05_Report_and_Estimate_Material"
+    rep_est_dir.mkdir(parents=True, exist_ok=True)
+    (rep_est_dir / "REPORT_CALCULATION_MATERIAL_EXPLAINED.md").write_text(
+        build_report_calculation_material_markdown(ho_data), encoding="utf-8", newline="\n"
+    )
+    (rep_est_dir / "ESTIMATE_MEASUREMENT_AND_SOR_MATERIAL.md").write_text(
+        build_estimate_measurement_and_sor_markdown(ho_data), encoding="utf-8", newline="\n"
+    )
+
+    # Write Explained Master Dossier (.md) & Antigravity/Claude 2-Stage Playbooks (.md)
+    explained_md_txt = build_explained_handover_markdown(ho_data)
+    explained_md_path = pack_dir / "02_Master_Handover" / "COMPONENT_CONCRETE_AND_MIDAS_EXPLAINED.md"
+    explained_md_path.write_text(explained_md_txt, encoding="utf-8", newline="\n")
+
+    playbook_md_txt = build_ai_sample_drawing_playbook_markdown(ho_data)
+    (pack_dir / "AI_SAMPLE_DRAWING_TO_DXF_LSP_PLAYBOOK.md").write_text(playbook_md_txt, encoding="utf-8", newline="\n")
+    (pack_dir / "AI_2STAGE_DRAWING_THEN_REPORT_ESTIMATE_PLAYBOOK.md").write_text(playbook_md_txt, encoding="utf-8", newline="\n")
+
+    client_ai_guide_txt = build_client_ai_master_instructions_markdown(ho_data)
+    client_ai_guide_path = pack_dir / "00_CLIENT_AI_MASTER_INSTRUCTIONS.md"
+    client_ai_guide_path.write_text(client_ai_guide_txt, encoding="utf-8", newline="\n")
 
     hj_path.write_text(json.dumps(ho_data, indent=2), encoding="utf-8")
 
-    # 5. Validate Contract v1.0 (`Gate 0`) before zipping!
+    # 5. Validate Contract v1.2 (`Gate 0`) before zipping!
     val_res = validate_handover_dict(ho_data, base_dir=pack_dir)
 
-    readme_md = f"""# Bridge Handover Pack — {ho_data['project_meta']['project_title']}
+    readme_md = f"""# Bridge Handover Pack (`Schema v1.2`) — {ho_data['project_meta']['project_title']}
 
 - **Exported By:** Design Line Smart Bridge `v{APP_VERSION}`
 - **Exported At:** `{datetime.now(timezone.utc).isoformat()}`
 - **Bridge Configuration:** `{n_sp} x {span_1:g} m` (`{btype.upper()}`) | Deck Width `{ho_data['geometry_3d']['deck_width_m']} m`
-- **MIDAS Civil NX Status:** `{"LIVE 3D FEA VERIFIED (" + run_id_str + ")" if midas_live else "Stage-1 + IRC:112/IRC:6 Analytical Handover"}`
-- **Contract v1.0 Gate-0 Validation:** `{"PASS" if val_res.get("ok") else "CHECK WARNINGS"}`
+- **MIDAS Civil NX Status:** `{"LIVE 3D FEA VERIFIED (" + run_id_str + ")" if midas_live else "Stage-1 + IRC:112/IRC:6/IRC:78 Analytical Demand Handover"}`
+- **3D Steel / Rebar in App Export:** `NONE (0 Rebar Entities — Pure 1:1 mm 3D Concrete + Full Explained MIDAS/IRC Segment Steel Demand)`
+- **Contract v1.2 Gate-0 Validation:** `{"PASS" if val_res.get("ok") else "CHECK WARNINGS"}`
 
 ## Folder Contents
-1. `01_3D_BIM/Bridge_3D_BIM.dxf` — 1:1 mm Pure 3D Concrete `MESH` + Active/Imported 3D `POLYLINE` Rebar Cage
-2. `01_3D_BIM/Bridge_3D_Concrete_Only.dxf` — Lightweight Concrete-Only 3D Model
-3. `02_Master_Handover/bridge_3d_handover.json` — Complete 3D Geometry + Rebar + MIDAS Analysis + BOQ/SOR JSON
+0. `00_CLIENT_AI_MASTER_INSTRUCTIONS.md` — **START HERE! Complete Master Operating Guide for the Client's AI** (teaches the AI BOTH how to explain this bridge design clearly to the Client in English/Hindi/Hinglish AND how to autonomously execute Stage-1 Drawings + Stage-2 Report & Cost Estimate!)
+1. `01_3D_BIM/Bridge_3D_Concrete_Only.dxf` — 1:1 mm Watertight 3D Concrete & Bearing Meshes (`0` rebar entities) + `AutoCAD_3D_Concrete_Helper.lsp` + `Bridge_3D_Concrete_Preview.png`
+2. `02_Master_Handover/COMPONENT_CONCRETE_AND_MIDAS_EXPLAINED.md` — **Complete Human & AI Explained Dossier** (every component's presence, shape, `1:1 mm` sub-dimensions, RL closure chain, bearing table in kN & tonnes, and per-segment `Safe Load Ast` vs `IRC Code Min Ast`)
+3. `02_Master_Handover/bridge_3d_handover.json` — Complete Structured Machine JSON (`component_registry_mm`, `midas_and_irc_analysis_explained`, `segment_steel_demand`, `gad_lsp_patch_inputs`, SOR & BOQ quantities)
 4. `03_MIDAS_Raw/` — Raw MIDAS `run_summary.json`, `.mct`, and `eigenvalue.out`
-5. `04_Component_3D_LSP/` — Pure 3D Component Concrete Shape + 3D Rebar `.lsp` Templates ({len(comp_3d_lsp_files)} files · `DL-3D-TEMPLATE-LSP-2.0`, 100% Pure 3D)
-6. `04_Imported_3D_LSP/` — User-Imported Component 3D `.lsp` Templates ({len(saved_imp_names)} files)
+5. `04_Portable_CAD_Toolkit/` — Self-contained AutoLISP Primitives, `.LSP -> .DXF/.PDF/.PNG` Compiler, Consultant GAD SH-1 Composer, Demand-Driven Rebar Sheet Engine, 4-Vol Report Engine & BOQ Estimate Engine
+6. `05_Report_and_Estimate_Material/` — **Complete Stage-2 Report & Estimate Generation Material** (`REPORT_CALCULATION_MATERIAL_EXPLAINED.md` + `ESTIMATE_MEASUREMENT_AND_SOR_MATERIAL.md`, with HYSD Steel slots locked to Stage-1 Drawing BBS!)
+7. `AI_2STAGE_DRAWING_THEN_REPORT_ESTIMATE_PLAYBOOK.md` — Strict **2-Stage Playbook** for **Google Antigravity** and **Anthropic Claude**:
+   - **STAGE 1 (FIRST):** Generate `.LSP` + `.DXF` + `.PDF` Drawings & `00_MASTER_DRAWING_BBS.json` matching your **Sample Drawing(s)**.
+   - **STAGE 2 (ONLY AFTER DRAWINGS):** Generate the **Complete Design Report** & **Complete Cost Estimate / BOQ** matching your **Sample Report** & **Sample Estimate**, 100% synced with Stage-1 Drawing steel!
 
-> **Pure 3D Handover Standard (`K-160`):** This Handover Pack intentionally contains **ONLY 3D BIM & 3D Component Templates (ZERO 2D drawing files)** so the `bridge-gfc-suite` Skill has a single clean 3D source of truth for generating 2D GFC sheets without confusion.
-
-## Run in Google Antigravity or Claude Code (`bridge-gfc-suite` Skill)
-Extract this ZIP and paste the prompt below in **Antigravity** or **Claude Code**:
+## Ready 2-Stage Prompt for Google Antigravity or Anthropic Claude (+ Sample Drawing, Sample Report & Sample Estimate)
+Extract this ZIP, attach your **Sample Drawing**, **Sample Report**, and **Sample Estimate**, and paste:
 
 ```text
-Use the bridge-gfc-suite skill on this Bridge_Handover_Pack folder to generate complete 2D Bridge GFC Drawings (.lsp + .dxf + White A1 .pdf + IS:2502 BBS), the 4-Volume Consultant Design Calculation Report (.docx + merged .pdf), and the Detailed BOQ Estimate (.xlsx + .pdf), and run all 4 QA gates.
+Read Bridge_Handover_Pack/00_CLIENT_AI_MASTER_INSTRUCTIONS.md FIRST.
+1. Explain this bridge design, present/absent components, MIDAS/IRC safety checks, and our 2-Stage plan clearly to me.
+2. STAGE 1 (FIRST): Read 02_Master_Handover/COMPONENT_CONCRETE_AND_MIDAS_EXPLAINED.md and bridge_3d_handover.json (zero 3D rebar from App). Generate the complete AutoCAD .LSP, R2018 .DXF, White .PDF drawings and 00_MASTER_DRAWING_BBS.json matching my attached Sample Drawing (0.0 mm concrete protrusion, Safe Load Ast vs IRC Min Ast).
+3. STAGE 2 (ONLY AFTER STAGE-1 DRAWINGS & BBS ARE COMPLETE): Using 05_Report_and_Estimate_Material/ + 00_MASTER_DRAWING_BBS.json, generate the Complete Design Calculation Report and Complete Cost Estimate / BOQ matching my attached Sample Report and Sample Estimate 1:1.
 ```
 """
     (pack_dir / "README_RUN_WITH_SKILL.md").write_text(readme_md, encoding="utf-8", newline="\n")
 
-    # Copy standalone JSON to `work_dir` for 1-click `.json` download button too
+    # Copy standalone JSON, Explained Markdown & Client AI Master Guide to `work_dir` for 1-click UI downloads too
     standalone_json_name = f"bridge_3d_handover_{slug}.json"
+    standalone_md_name = f"COMPONENT_CONCRETE_AND_MIDAS_EXPLAINED_{slug}.md"
+    standalone_guide_name = f"00_CLIENT_AI_MASTER_INSTRUCTIONS_{slug}.md"
     shutil.copy2(hj_path, work_dir / standalone_json_name)
+    shutil.copy2(explained_md_path, work_dir / standalone_md_name)
+    shutil.copy2(client_ai_guide_path, work_dir / standalone_guide_name)
 
     # 6. Zip `pack_dir` cleanly (removing `_midas_src` temp staging)
     if tmp_run_dir.exists():
@@ -728,22 +735,28 @@ Use the bridge-gfc-suite skill on this Bridge_Handover_Pack folder to generate c
             if fp.is_file():
                 zf.write(fp, fp.relative_to(work_dir).as_posix())
 
+    present_comps = [k for k, v in (ho_data.get("component_registry_mm") or {}).items() if isinstance(v, dict) and v.get("present")]
     return {
         "ok": True,
+        "schema_version": "1.2",
+        "rebar_mode": ho_data["rebar_mode"],
         "sub_dir": sub_name,
         "zip_filename": zip_filename,
         "zip_size_kb": round(zip_path.stat().st_size / 1024.0, 1),
-        "dxf_rebar_filename": dxf_rebar_res["dxf_filename"],
         "dxf_conc_filename": dxf_conc_res["dxf_filename"],
-        "helper_lsp_filename": dxf_rebar_res["lisp_filename"],
-        "preview_png_filename": dxf_rebar_res["preview_png_filename"],
+        "dxf_rebar_filename": dxf_conc_res["dxf_filename"],  # backward-compat alias pointing strictly to Concrete-Only DXF
+        "helper_lsp_filename": dxf_conc_res["lisp_filename"],
+        "preview_png_filename": dxf_conc_res["preview_png_filename"],
         "handover_json_filename": standalone_json_name,
+        "explained_md_filename": standalone_md_name,
+        "client_ai_guide_filename": standalone_guide_name,
         "midas_live_verified": midas_live,
         "midas_run_id": run_id_str if midas_live else "",
         "gate0_validation": val_res,
-        "entity_counts": dxf_rebar_res["entity_counts"],
-        "total_rebar_kg": dxf_rebar_res["total_rebar_kg"],
-        "imported_lsp_count": len(saved_imp_names),
+        "entity_counts": dxf_conc_res["entity_counts"],
+        "present_components": present_comps,
+        "total_rebar_kg": 0.0,
+        "imported_lsp_count": 0,
         "project_title": ho_data["project_meta"]["project_title"],
     }
 
