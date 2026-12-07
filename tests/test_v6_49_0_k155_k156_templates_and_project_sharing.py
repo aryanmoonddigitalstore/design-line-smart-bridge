@@ -22,7 +22,7 @@ from app.server import app
 
 def test_k155_default_3d_templates_match_15sheet_lsp_and_patch_e2e():
     """Verify all 6 Consultant PSC 3D templates have 1:1 LSP names/marks, export GAD & bar data, and compile 16/16 sheets."""
-    assert APP_VERSION == "6.49.0"
+    assert APP_VERSION.startswith("6.49.")
     assert BASE_HTML_PATH.stat().st_size == 809_216
     html_out = build_wrapped_html()
     assert f"/static/project_workspace.js?v={APP_VERSION}" in html_out
@@ -45,37 +45,41 @@ def test_k155_default_3d_templates_match_15sheet_lsp_and_patch_e2e():
         assert exp_mk.issubset(got_mk), f"{tid} marks mismatch: got {got_mk}, expected {exp_mk}"
 
     # 2. Export fresh PSC I-Girder Handover Pack (default templates) & verify active_component_templates + bar schedule + GAD inputs
+    from app.rebar_template_store import _read_raw_unlocked, _write_raw_unlocked
+    _saved_store = _read_raw_unlocked()
+    _clean_store = {**_saved_store, "default_templates": {}, "auto_optimized": {}}
+    _write_raw_unlocked(_clean_store)
     client = TestClient(app)
-    r = client.post("/api/stage3/export-handover-pack", json={
-        "P": {
-            "type": "psci",
-            "spans": 2,
-            "total": 70.0,
-            "W": 12.0,
-            "lanes": 3,
-            "wcOv": 11.0,
-            "cw": 11.0,
-            "nG": 4,
-            "found": "open",
-            "foundAbut": "open",
-            "foundPier": "open",
-            "zone": 4,
-            "sbcOv": 320,
-            "frl": 108.50,
-            "gl": 101.20,
-            "hfl": 104.00,
-            "fndLevel": 97.50,
-        },
-        "title_meta": {"project_title": "TEST 2x35m PSC K155", "client_name": "PWD HARYANA"},
-        "auto_attach_latest_midas": False,
-    })
-    assert r.status_code == 200
-    d = r.json()
-    assert d["ok"] is True and d["gate0_validation"]["ok"] is True
-
-    zip_path = GENERATED_GFC_DIR / d["sub_dir"] / d["zip_filename"]
     tmp = Path(tempfile.mkdtemp(prefix="test_k155_"))
     try:
+        r = client.post("/api/stage3/export-handover-pack", json={
+            "P": {
+                "type": "psci",
+                "spans": 2,
+                "total": 70.0,
+                "W": 12.0,
+                "lanes": 3,
+                "wcOv": 11.0,
+                "cw": 11.0,
+                "nG": 4,
+                "found": "open",
+                "foundAbut": "open",
+                "foundPier": "open",
+                "zone": 4,
+                "sbcOv": 320,
+                "frl": 108.50,
+                "gl": 101.20,
+                "hfl": 104.00,
+                "fndLevel": 97.50,
+            },
+            "title_meta": {"project_title": "TEST 2x35m PSC K155", "client_name": "PWD HARYANA"},
+            "auto_attach_latest_midas": False,
+        })
+        assert r.status_code == 200
+        d = r.json()
+        assert d["ok"] is True and d["gate0_validation"]["ok"] is True
+
+        zip_path = GENERATED_GFC_DIR / d["sub_dir"] / d["zip_filename"]
         with zipfile.ZipFile(zip_path) as zf:
             zf.extractall(tmp)
         ho_path = tmp / "Bridge_Handover_Pack" / "02_Master_Handover" / "bridge_3d_handover.json"
@@ -148,6 +152,7 @@ def test_k155_default_3d_templates_match_15sheet_lsp_and_patch_e2e():
         assert ho2["active_component_templates"]["abutment"]["user_overridden"] is True
         assert ho2["active_component_templates"]["abutment"]["is_consultant_default"] is False
     finally:
+        _write_raw_unlocked(_saved_store)
         shutil.rmtree(tmp, ignore_errors=True)
 
 

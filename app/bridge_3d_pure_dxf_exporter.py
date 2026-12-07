@@ -1383,6 +1383,9 @@ def _build_3d_rebar_cages(
         "abutment": "abutment",
     }
 
+    from app.segment_ast_checker import get_store_snapshot
+    _store_defs_top = (get_store_snapshot() or {}).get("default_templates") or {}
+
     def _has_explicit_override(ckey: str) -> bool:
         return bool(
             (isinstance(user_tpl_cfg, dict) and user_tpl_cfg.get(ckey))
@@ -1391,6 +1394,7 @@ def _build_3d_rebar_cages(
                 and isinstance(payload_rebar_templates.get(ckey), dict)
                 and str((payload_rebar_templates.get(ckey) or {}).get("mode") or "auto") != "auto"
             )
+            or bool(_store_defs_top.get(ckey))
         )
 
     explicit_deck_override = _has_explicit_override("deck_slab")
@@ -1447,18 +1451,44 @@ def _build_3d_rebar_cages(
         used_templates[slot_key] = str(tpl_lbl or comp_id)
         if slot_key not in used_templates_meta:
             from app.rebar_builtin_catalog import get_builtin_by_id, get_default_builtin_for_component
+            from app.segment_ast_checker import get_store_snapshot
+            snap_meta = get_store_snapshot() or {}
+            store_defs = snap_meta.get("default_templates") or {}
+            store_customs = snap_meta.get("custom_templates") or []
+            store_auto = snap_meta.get("auto_optimized") or {}
+            store_def_id = str(store_defs.get(comp_key) or "")
             tpl_id_guess = ""
+            eff_user_ov = bool(is_user_ov)
             if is_user_ov:
                 if isinstance(payload_rebar_templates, dict) and isinstance(payload_rebar_templates.get(comp_key), dict):
                     tpl_id_guess = str((payload_rebar_templates.get(comp_key) or {}).get("templateId") or "")
                 elif isinstance(user_tpl_cfg, dict) and user_tpl_cfg.get(comp_key):
-                    tpl_id_guess = str(user_tpl_cfg.get(comp_key) or "")
+                    _uc = user_tpl_cfg.get(comp_key)
+                    tpl_id_guess = str(_uc.get("templateId") if isinstance(_uc, dict) else (_uc or ""))
+            elif store_def_id:
+                tpl_id_guess = store_def_id
+                eff_user_ov = True
             elif default_template_id_override:
                 tpl_id_guess = default_template_id_override
-            b_rec = get_builtin_by_id(tpl_id_guess) if tpl_id_guess else get_default_builtin_for_component(comp_id)
+            b_rec = None
+            if tpl_id_guess:
+                b_rec = next((t for t in store_customs if str(t.get("id") or "") == tpl_id_guess), None) or get_builtin_by_id(tpl_id_guess)
+                if b_rec:
+                    _st_ac = str((b_rec.get("studioState") or {}).get("activeComp") or b_rec.get("studioComp") or "")
+                    if _st_ac and _st_ac != comp_id:
+                        b_rec = None
+                        eff_user_ov = False
+            if b_rec is None and isinstance(store_auto.get(comp_key), dict):
+                _ao = store_auto[comp_key]
+                _ao_ac = str(_ao.get("studioComp") or (_ao.get("studioState") or {}).get("activeComp") or "")
+                if _ao_ac == comp_id:
+                    b_rec = _ao
+                    eff_user_ov = True
+            if b_rec is None:
+                b_rec = get_builtin_by_id(default_template_id_override) if default_template_id_override else get_default_builtin_for_component(comp_id)
             rec_id = str((b_rec or {}).get("id") or tpl_id_guess or "CUSTOM")
             rec_name = str(tpl_lbl or (b_rec or {}).get("name") or rec_id)
-            if b_rec and not is_user_ov:
+            if b_rec and not eff_user_ov:
                 rec_name = str(b_rec.get("name") or rec_name)
             expected_def_id = default_template_id_override or str((get_default_builtin_for_component(comp_id) or {}).get("id") or "")
             used_templates_meta[slot_key] = {
@@ -1469,8 +1499,8 @@ def _build_3d_rebar_cages(
                 "linked_lsp_templates": list((b_rec or {}).get("linkedLspTemplates") or []),
                 "lsp_sheet_ids": list((b_rec or {}).get("lspSheetIds") or []),
                 "consultant_pack_id": str((b_rec or {}).get("consultantPackId") or ""),
-                "is_consultant_default": bool(b_rec and rec_id == expected_def_id and not is_user_ov),
-                "user_overridden": bool(is_user_ov),
+                "is_consultant_default": bool(b_rec and rec_id == expected_def_id),
+                "user_overridden": bool(eff_user_ov and rec_id != expected_def_id),
                 "expected_default_template_id": expected_def_id,
                 "bar_marks_active": [str(sg_x.get("mark") or "") for sg_x in spray_groups],
             }

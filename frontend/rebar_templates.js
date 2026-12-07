@@ -1649,6 +1649,17 @@
           chosenEv = optimizeTemplate(defMatch, dem, prefOv);
         }
       } else {
+        // K-155: For PSC I-Girder bridges, default-select the 15-Sheet Consultant Sample template automatically unless user switched!
+        const PSC_15SHEET_DEFAULT_BY_STUDIO = {
+          psci_girder: "PI-01",
+          solid_slab: "SL-06",
+          cross_girder: "CG-01",
+          abutment: "AB-01",
+          open_footing: "OF-01",
+        };
+        const pscSampleId = String(p.type || "").toLowerCase() === "psci" ? PSC_15SHEET_DEFAULT_BY_STUDIO[activeStudioComp] : "";
+        const pscSampleEntry = pscSampleId ? ranked.find(x => x.tpl && x.tpl.id === pscSampleId) : null;
+
         // Non-destructive MIDAS-NX `auto_optimized` overlay (unless a newly created Custom Template in Auto is even lighter & passes!)
         const autoOptMatch = getAutoOptimizedForComp(compKey, activeStudioComp);
         const autoOptEv = autoOptMatch ? (optimizeTemplate(autoOptMatch, dem, null) || chosenEv) : null;
@@ -1665,6 +1676,10 @@
           selMode = "auto_optimized";
           chosenTpl = autoOptMatch;
           chosenEv = autoOptEv;
+        } else if (pscSampleEntry && userCfg.mode !== "force_auto") {
+          selMode = "default";
+          chosenTpl = pscSampleEntry.tpl;
+          chosenEv = pscSampleEntry.ev;
         } else if (chosenTpl && chosenTpl.custom && chosenEv) {
           chosenTpl = _applyAutoEvToCustomTemplate(chosenTpl, chosenEv, dem, activeStudioComp);
         }
@@ -1732,8 +1747,11 @@
             cover: x.tpl.cover || (x.tpl.studioState && x.tpl.studioState.cover) || 0,
             desc: x.tpl.desc || "",
             codeRef: x.tpl.codeRef,
+            linkedLspTemplates: Array.isArray(x.tpl.linkedLspTemplates) ? x.tpl.linkedLspTemplates : [],
+            lspSheetIds: Array.isArray(x.tpl.lspSheetIds) ? x.tpl.lspSheetIds : [],
+            consultantPackId: x.tpl.consultantPackId || "",
             custom: Boolean(x.tpl.custom),
-            isDefault: Boolean(defTplId && defTplId === x.tpl.id),
+            isDefault: Boolean((defTplId && defTplId === x.tpl.id) || (!defTplId && chosenTpl && chosenTpl.id === x.tpl.id && selMode === "default")),
             pattern: x.tpl.pattern,
             ev: x.ev,
             summary: formatArrangementSummary(x.ev, dem),

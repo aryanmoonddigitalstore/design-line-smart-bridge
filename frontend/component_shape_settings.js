@@ -53,7 +53,7 @@
       overrides: Object.assign({}, DEFAULTS),
     },
     katra_sub01_boxu: {
-      label: "Katra / SUB01 Box-U",
+      label: "📐 15-Sheet PSC Sample (SUB01 Raft + Return)",
       overrides: Object.assign({}, DEFAULTS, {
         preset: "katra_sub01_boxu",
         abut_cap_profile: "chamfered",

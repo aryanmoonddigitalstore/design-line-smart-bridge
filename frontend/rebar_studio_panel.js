@@ -3185,22 +3185,38 @@
           </div>
         </div>`;
 
-      templatesHtml += compRep.ranked.map(rk => {
+      const sortedRanked = compRep.ranked.slice().sort((a, b) => {
+        const a15 = Array.isArray(a.lspSheetIds) && a.lspSheetIds.length > 0 ? 1 : 0;
+        const b15 = Array.isArray(b.lspSheetIds) && b.lspSheetIds.length > 0 ? 1 : 0;
+        if (a15 !== b15) return b15 - a15;
+        return 0;
+      });
+      templatesHtml += sortedRanked.map(rk => {
         const isChosen = (state.activeTemplateId && state.activeTemplateId === rk.id)
           || (!state.activeTemplateId && compRep.chosenTpl && compRep.chosenTpl.id === rk.id);
         const isNew = state.lastCreatedTplId && state.lastCreatedTplId === rk.id;
         const isDef = Boolean(rk.isDefault || (curDefId && curDefId === rk.id));
         const spInfo = rk.liveSpray || null;
         const wtDisp = spInfo ? `${spInfo.weightKg.toLocaleString()} kg` : `${(rk.ev.weightKg / 1000).toFixed(2)} MT`;
-        const shortNm = String(rk.name || "").split("—").pop().trim().slice(0, 34);
+        const fullNm = String(rk.name || "");
+        const headNm = fullNm.includes("—") ? fullNm.split("—")[0].trim() : fullNm;
+        const shortNm = headNm.replace(/\s*\[[^\]]+\]\s*/g, "").trim().slice(0, 38);
+        const sheets = Array.isArray(rk.lspSheetIds) ? rk.lspSheetIds : [];
+        const lspFiles = Array.isArray(rk.linkedLspTemplates) ? rk.linkedLspTemplates : [];
+        const sampleBadgeHtml = sheets.length > 0
+          ? `<div style="margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap" title="Linked 15-Sheet Sample .LSP: ${esc(lspFiles.join(", "))}">
+               <span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;background:#eef2ff;color:#3730a3;border:1px solid #a5b4fc">📐 15-Sheet Sample · ${esc(sheets.join("/"))}</span>
+             </div>`
+          : "";
         return `
-          <div class="dl-rs-tpl-card ${isChosen ? "on" : ""} ${isNew ? "is-new" : ""}" data-rs-pick-tpl="${esc(rk.id)}" data-rs-pick-comp="${esc(state.activeBridgeComp)}" style="padding:8px 10px">
+          <div class="dl-rs-tpl-card ${isChosen ? "on" : ""} ${isNew ? "is-new" : ""}" data-rs-pick-tpl="${esc(rk.id)}" data-rs-pick-comp="${esc(state.activeBridgeComp)}" title="${esc(fullNm)}" style="padding:8px 10px">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
               <div style="font-size:12px;font-weight:700;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
                 <span style="font-family:monospace;font-size:10.5px;color:#0284c7;margin-right:4px">${esc(rk.id)}</span>${esc(shortNm)}
               </div>
               <b style="font-family:monospace;font-size:11.5px;color:var(--green);flex-shrink:0">${esc(wtDisp)}</b>
             </div>
+            ${sampleBadgeHtml}
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:5px">
               <span style="font-family:monospace;font-size:10.5px;color:var(--ink2)">${esc(rk.concreteGrade || "M40")} · Cov ${rk.cover || state.cover}mm</span>
               <div style="display:inline-flex;gap:4px;align-items:center">
@@ -3403,6 +3419,9 @@
         <div class="dl-rs-title">
           <button type="button" class="dl-rs-btn dl-rs-btn-back" id="rs-btn-back-bridge">&larr; Design</button>
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(comp.short || comp.name)}</span>
+          ${(compRep && compRep.chosenTpl && Array.isArray(compRep.chosenTpl.lspSheetIds) && compRep.chosenTpl.lspSheetIds.length)
+            ? `<span class="m-badge" style="background:#eef2ff;color:#3730a3;border:1px solid #a5b4fc;white-space:nowrap" title="Linked 15-Sheet .LSP: ${esc((compRep.chosenTpl.linkedLspTemplates || []).join(", "))}">📐 15-Sheet · ${esc(compRep.chosenTpl.id)} [${esc(compRep.chosenTpl.lspSheetIds.join("/"))}]</span>`
+            : ""}
           <span class="m-badge ok" id="rs-hdr-steel-badge" style="white-space:nowrap">${esc(totalBridgeSteelStr)}</span>
         </div>
         <div class="dl-rs-btns">
