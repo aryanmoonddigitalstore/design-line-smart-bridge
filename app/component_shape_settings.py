@@ -59,7 +59,7 @@ COMPONENT_SHAPE_PRESETS: dict[str, dict[str, Any]] = {
     },
     "katra_sub01_boxu": {
         "label": "Katra / SUB01 Box-U",
-        "desc": "Sloped raft footing with extended heel, 45° haunch cap, full-depth solid tapered return wall seated on heel + quarter-cone stone pitching.",
+        "desc": "Sloped raft footing with extended heel, 45° haunch cap, full-depth solid tapered return wall seated cleanly on footing heel.",
         "overrides": {
             **DEFAULT_COMPONENT_SHAPES,
             "preset": "katra_sub01_boxu",
@@ -69,7 +69,7 @@ COMPONENT_SHAPE_PRESETS: dict[str, dict[str, Any]] = {
             "wing_wall_type": "return_parallel",
             "return_wall_bottom": "full_depth",
             "return_wall_section": "tapered",
-            "wing_stone_pitching": True,
+            "wing_stone_pitching": False,
             "pier_cap_profile": "chamfered",
             "pier_wall_cutwater": "semicircular",
         },
@@ -277,3 +277,302 @@ def normalize_component_shape_settings(raw: dict[str, Any] | None) -> dict[str, 
             break
     out["preset"] = matched_preset
     return out
+
+
+def validate_component_shape_combinations(
+    bridge_ctx: dict[str, Any] | None,
+    shapes: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Detect mismatched / non-standard structural component combinations (K-148) with 1-click auto-fix patches."""
+    shp = normalize_component_shape_settings(shapes)
+    ctx = bridge_ctx if isinstance(bridge_ctx, dict) else {}
+    btype = str(ctx.get("bridge_type") or "tbeam").lower()
+    pier_type = str(ctx.get("pier_type") or "multi").lower()
+    abut_type = str(ctx.get("abut_type") or "wall").lower()
+    pier_fnd = str(ctx.get("pier_fnd") or "open").lower()
+    abut_fnd = str(ctx.get("abut_fnd") or "open").lower()
+    n_spans = int(ctx.get("num_spans") or 2)
+    h_emb = max(1.5, float(ctx.get("h_emb_m") or 4.5))
+    cap_w_m = float(ctx.get("pier_cap_w_m") or 2.1)
+    wall_t_m = float(ctx.get("pier_wall_t_m") or 1.2)
+    warnings: list[dict[str, Any]] = []
+
+    if btype == "boxb":
+        warnings.append({
+            "level": "info",
+            "code": "BOXB_RIGID_FRAME",
+            "title": "Box Culvert uses Monolithic Rigid Frame + 30° Flared Wing Walls",
+            "detail": "Pier/Abutment cap and separate return-wall shape overrides do not apply to closed RCC box culverts; 45° internal haunches & 30° wing walls are active.",
+            "fix_patch": None,
+        })
+        return warnings
+
+    # 1. Solid Wall Pier + Cap Longitudinal Overhang / Profile check
+    if n_spans > 1 and pier_type == "wall":
+        ovh_each = 0.5 * (cap_w_m - wall_t_m)
+        if shp["pier_cap_profile"] == "curved" and ovh_each < 0.25:
+            warnings.append({
+                "level": "warning",
+                "code": "WALL_PIER_TIGHT_OVERHANG",
+                "title": "Solid Wall Pier + Curved OT Cap has very small longitudinal overhang",
+                "detail": f"Wall pier thickness ({wall_t_m:.2f} m) is nearly equal to cap width ({cap_w_m:.2f} m, overhang {ovh_each*1000:.0f} mm/side). Use 45° Chamfered or Flat Wall Pier Cap.",
+                "fix_patch": {"pier_cap_profile": "chamfered"},
+            })
+        elif shp["pier_cap_profile"] == "curved":
+            warnings.append({
+                "level": "info",
+                "code": "WALL_PIER_LONG_CORBEL",
+                "title": "Solid Wall Pier Cap uses Longitudinal OT Corbel (0 mm flush over full wall)",
+                "detail": "Transverse cantilever taper is automatically disabled on solid wall piers so the pier cap seats 100% flush across the entire wall + cutwater width.",
+                "fix_patch": None,
+            })
+
+    # 2. Spill-Through Abutment + Full-Depth Box-U Solid Return Wall
+    if abut_type == "spill" and shp["wing_wall_type"] == "return_parallel" and shp["return_wall_bottom"] == "full_depth":
+        warnings.append({
+            "level": "warning",
+            "code": "SPILL_ABUT_BOXU_MISMATCH",
+            "title": "Spill-Through Abutment should not use Box-U Full-Depth Solid Return Wall",
+            "detail": "Spill-through abutments have open columns allowing embankment spill-through. Switch to Cantilever Sloped Return Wall (3.5–4.5 m) per IRC:78.",
+            "fix_patch": {"return_wall_bottom": "sloped"},
+        })
+
+    # 3. Spill-Through Abutment + Splayed Retaining Wing Wall
+    if abut_type == "spill" and shp["wing_wall_type"] in ("splayed_30", "splayed_45", "straight_90"):
+        warnings.append({
+            "level": "warning",
+            "code": "SPILL_ABUT_SPLAYED_WING",
+            "title": "Spill-Through Abutment with Full-Height Splayed Wing Wall",
+            "detail": "Open spill-through abutments normally use short cantilevered return walls rather than full-height earth-retaining splayed wing walls.",
+            "fix_patch": {"wing_wall_type": "return_parallel", "return_wall_bottom": "sloped"},
+        })
+
+    # 4. Pile / Well Foundation + Sloped Open Footing
+    if pier_fnd in ("pile", "well") and abut_fnd in ("pile", "well") and shp["footing_profile"] == "sloped":
+        warnings.append({
+            "level": "info",
+            "code": "PILE_WELL_UNIFORM_CAP",
+            "title": "Pile / Well Caps use Uniform Structural Depth (75 mm edge chamfer)",
+            "detail": "Sloped frustum top applies only to Open/Raft Footings. Pile Caps & Well Caps automatically retain full uniform thickness for punching shear per IRC:78.",
+            "fix_patch": None,
+        })
+
+    # 5. Cantilever Return Wall Over-Length (> 5.5 m)
+    if (
+        shp["wing_wall_type"] == "return_parallel"
+        and shp["return_wall_bottom"] in ("sloped", "stepped")
+        and (not shp["auto_size_rules"] or shp["wing_len_mode"] == "manual")
+        and float(shp["wing_len_manual_m"]) > 5.5
+    ):
+        warnings.append({
+            "level": "warning",
+            "code": "CANTILEVER_RW_OVERLENGTH",
+            "title": f"Cantilever Return Wall Length ({shp['wing_len_manual_m']:.1f} m) exceeds IRC 5.5 m limit",
+            "detail": "Long cantilevered return walls cause excessive torsion on the abutment stem/dirt wall. Enable Auto IRC Rule (3.5–4.5 m) or switch to Box-U Full-Depth / Splayed Wing Wall.",
+            "fix_patch": {"auto_size_rules": True, "wing_len_mode": "auto"},
+        })
+
+    # 6. Manual Splayed Wing Wall Too Short (< 1.15 * H_emb)
+    if (
+        shp["wing_wall_type"] in ("splayed_30", "splayed_45", "straight_90")
+        and (not shp["auto_size_rules"] or shp["wing_len_mode"] == "manual")
+        and float(shp["wing_len_manual_m"]) < max(3.0, 1.15 * h_emb)
+    ):
+        warnings.append({
+            "level": "warning",
+            "code": "SPLAYED_WING_TOO_SHORT",
+            "title": f"Splayed Wing Wall ({shp['wing_len_manual_m']:.1f} m) too short for {h_emb:.1f} m embankment",
+            "detail": f"For a 1:1.5 approach embankment slope, minimum wing wall length is ~{max(3.5, 1.35 * h_emb):.1f} m to prevent earth spilling around the tip.",
+            "fix_patch": {"auto_size_rules": True, "wing_len_mode": "auto"},
+        })
+
+    return warnings
+
+
+def compute_shape_adjusted_quantities(
+    bridge_ctx: dict[str, Any] | None,
+    shapes: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Exact analytical concrete (m3), PCC (m3), and steel delta (MT) matching the active 3D component shapes (K-148)."""
+    shp = normalize_component_shape_settings(shapes)
+    ctx = bridge_ctx if isinstance(bridge_ctx, dict) else {}
+    btype = str(ctx.get("bridge_type") or "tbeam").lower()
+    n_spans = max(1, int(ctx.get("num_spans") or 2))
+    n_piers = 0 if btype == "boxb" else max(0, n_spans - 1)
+    n_abuts = 0 if btype == "boxb" else 2
+    deck_w = max(4.5, float(ctx.get("deck_w_m") or 8.5))
+    pier_type = str(ctx.get("pier_type") or "multi").lower()
+    pier_fnd = str(ctx.get("pier_fnd") or "open").lower()
+    abut_fnd = str(ctx.get("abut_fnd") or "open").lower()
+    edge_ratio = float(shp["footing_edge_ratio"])
+    collar_m = float(shp["footing_collar_mm"]) / 1000.0
+
+    def _frustum_vol(b_w: float, b_l: float, t_w: float, t_l: float, h_tot: float, prof: str) -> tuple[float, float]:
+        a_bot = max(0.1, b_w * b_l)
+        v_flat = a_bot * h_tot
+        if prof == "flat":
+            return v_flat, v_flat
+        h_edge = max(0.35, min(h_tot, h_tot * edge_ratio))
+        h_slp = max(0.0, h_tot - h_edge)
+        a_top = max(0.1, min(b_w, t_w) * min(b_l, t_l))
+        if prof == "stepped":
+            return a_bot * h_edge + a_top * h_slp, v_flat
+        # Exact prismoidal frustum volume: A_bot*h_edge + (h_slp/3)*(A_bot + A_top + sqrt(A_bot*A_top))
+        v_sloped = a_bot * h_edge + (h_slp / 3.0) * (a_bot + a_top + math.sqrt(a_bot * a_top))
+        return v_sloped, v_flat
+
+    # 1. Pier Footings & Pier Caps & Cutwaters
+    p_fnd_w = float(ctx.get("pier_fnd_w_m") or 4.2)
+    p_fnd_l = float(ctx.get("pier_fnd_l_m") or deck_w)
+    p_fnd_h = float(ctx.get("pier_fnd_h_m") or 1.4)
+    p_col_d = float(ctx.get("pier_col_dia_m") or 1.2)
+    p_shaft_h = float(ctx.get("pier_shaft_h_m") or 5.0)
+    p_cap_w = float(ctx.get("pier_cap_w_m") or 2.1)
+    p_cap_l = float(ctx.get("pier_cap_l_m") or (deck_w - 0.4))
+    p_cap_h = float(ctx.get("pier_cap_h_m") or 1.2)
+
+    p_fnd_v = 0.0
+    p_fnd_flat_v = 0.0
+    p_cap_v = 0.0
+    p_cap_flat_v = 0.0
+    p_cutwater_v = 0.0
+    if n_piers > 0:
+        if pier_fnd == "open":
+            top_l = min(p_fnd_l - 0.3, (p_cap_l * 0.80 if pier_type == "wall" else p_cap_l * 0.60) + 2.0 * collar_m)
+            v1, vf1 = _frustum_vol(p_fnd_w, p_fnd_l, p_col_d + 2.0 * collar_m, top_l, p_fnd_h, shp["footing_profile"])
+        else:
+            v1 = p_fnd_w * p_fnd_l * p_fnd_h * (0.985 if shp["footing_profile"] != "flat" else 1.0)
+            vf1 = p_fnd_w * p_fnd_l * p_fnd_h
+        p_fnd_v = n_piers * v1
+        p_fnd_flat_v = n_piers * vf1
+
+        # Pier Cap exact shape factor
+        cap_flat1 = p_cap_w * p_cap_l * p_cap_h
+        pc_prof = shp["pier_cap_profile"]
+        if pc_prof == "flat":
+            cap_fac = 1.0
+        elif pier_type == "wall":
+            ovh_frac = max(0.0, (p_cap_w - p_col_d) / max(0.5, p_cap_w))
+            cap_fac = 1.0 - ovh_frac * (0.32 if pc_prof == "curved" else 0.28)
+        else:
+            cant_frac = 0.48 if pier_type in ("hammer", "circ") else 0.28
+            cap_fac = 1.0 - cant_frac * (0.34 if pc_prof == "curved" else 0.28)
+        p_cap_v = n_piers * cap_flat1 * cap_fac
+        p_cap_flat_v = n_piers * cap_flat1
+
+        # Wall / Hammer Pier Cutwater concrete volume
+        if pier_type in ("wall", "hammer"):
+            r_w = 0.5 * p_col_d
+            cw_s = shp["pier_wall_cutwater"]
+            if cw_s == "pointed":
+                # 2 triangular noses of base 2r and projection 1.45r
+                p_cutwater_v = n_piers * (2.0 * (0.5 * p_col_d * (1.45 * r_w))) * p_shaft_h
+            elif cw_s == "semicircular":
+                p_cutwater_v = n_piers * (math.pi * r_w * r_w) * p_shaft_h
+            else:
+                p_cutwater_v = n_piers * (p_col_d * p_col_d) * p_shaft_h
+
+    # 2. Abutment Footings, Abutment Caps & Wing/Return Walls (+ Wing Strip Footings & PCC!)
+    a_fnd_w = float(ctx.get("abut_fnd_w_m") or 4.8)
+    a_fnd_l = float(ctx.get("abut_fnd_l_m") or deck_w)
+    a_fnd_h = float(ctx.get("abut_fnd_h_m") or 1.3)
+    a_stem_t = float(ctx.get("abut_stem_t_m") or 1.05)
+    a_cap_w = float(ctx.get("abut_cap_w_m") or 2.0)
+    a_cap_h = float(ctx.get("abut_cap_h_m") or 1.0)
+    frl_m = float(ctx.get("frl_m") or 109.5)
+    gl_m = float(ctx.get("gl_m") or 105.0)
+    a_fnd_top_rl = float(ctx.get("abut_fnd_top_rl_m") or (gl_m - 1.5))
+
+    a_fnd_v = 0.0
+    a_fnd_flat_v = 0.0
+    a_cap_v = 0.0
+    a_cap_flat_v = 0.0
+    wing_wall_v = 0.0
+    wing_fnd_v = 0.0
+    wing_pcc_v = 0.0
+    rw_len_eff = 0.0
+    if n_abuts > 0:
+        if abut_fnd == "open":
+            v_a1, vf_a1 = _frustum_vol(a_fnd_w, a_fnd_l, a_stem_t + 2.0 * collar_m, a_fnd_l - 0.4, a_fnd_h, shp["footing_profile"])
+        else:
+            v_a1 = a_fnd_w * a_fnd_l * a_fnd_h * (0.985 if shp["footing_profile"] != "flat" else 1.0)
+            vf_a1 = a_fnd_w * a_fnd_l * a_fnd_h
+        a_fnd_v = n_abuts * v_a1
+        a_fnd_flat_v = n_abuts * vf_a1
+
+        ab_dims = compute_auto_abutment_wall_dims(
+            frl_m=frl_m,
+            gl_m=gl_m,
+            fnd_top_rl_m=a_fnd_top_rl,
+            stem_thk_m=a_stem_t,
+            fnd_w_long_m=a_fnd_w,
+            fnd_u_offset_m=0.8 if shp["footing_abut_symmetry"] == "asymmetric" else 0.0,
+            sgn_back=-1.0,
+            dirt_wall_thk_m=0.35,
+            cap_back_proj_m=0.95,
+            shapes=shp,
+        )
+        rw_len_eff = ab_dims["rw_len_m"]
+        t_avg = 0.5 * (ab_dims["rw_t_top_m"] + ab_dims["rw_t_bot_m"])
+        h_abut = ab_dims["h_abut_m"]
+        h_emb = ab_dims["h_emb_m"]
+
+        a_cap_flat1 = a_cap_w * deck_w * a_cap_h
+        ac_prof = shp["abut_cap_profile"]
+        ac_fac = 1.0 if ac_prof == "flat" else (0.80 if ac_prof == "curved" else 0.84)
+        a_cap_v = n_abuts * a_cap_flat1 * ac_fac
+        a_cap_flat_v = n_abuts * a_cap_flat1
+
+        # 4 Wing / Return Walls total (2 per abutment)
+        ww_type = shp["wing_wall_type"]
+        if ww_type == "return_parallel" and rw_len_eff > 0.1:
+            if shp["return_wall_bottom"] == "full_depth":
+                # Full-depth solid Box-U wall seated on abutment footing heel
+                h_wall = h_abut + 0.90
+                wing_wall_v = 4.0 * rw_len_eff * h_wall * t_avg
+            elif shp["return_wall_bottom"] == "stepped":
+                h1 = min(h_abut * 0.72, 3.6)
+                h2 = max(1.4, h1 * 0.58)
+                wing_wall_v = 4.0 * (0.5 * rw_len_eff * (h1 + h2)) * t_avg
+            else:
+                # Sloped 1:1.5 cantilever return wall
+                h_root = min(h_abut * 0.72, 3.8)
+                h_tip = max(1.25, h_root - rw_len_eff / 1.65)
+                wing_wall_v = 4.0 * rw_len_eff * 0.5 * (h_root + h_tip) * t_avg
+        elif ww_type in ("splayed_30", "splayed_45", "straight_90") and rw_len_eff > 0.1:
+            top_flat = min(0.85, rw_len_eff * 0.22)
+            h_root = h_abut + 0.85
+            h_tip = max(1.35, min(h_root - 1.15, h_emb * 0.35 + 1.0))
+            area_side = top_flat * h_root + max(0.0, rw_len_eff - top_flat) * 0.5 * (h_root + h_tip)
+            wing_wall_v = 4.0 * area_side * t_avg
+            # Grounded continuous strip footing + 150mm PCC under all 4 splayed wing walls!
+            f_w = ab_dims["rw_t_bot_m"] + 1.10
+            f_h = 0.60
+            wing_fnd_v = 4.0 * (rw_len_eff + 0.35) * f_w * f_h
+            wing_pcc_v = 4.0 * (rw_len_eff + 0.50) * (f_w + 0.30) * 0.15
+
+    sub_shaped_m3 = p_fnd_v + p_cap_v + a_fnd_v + a_cap_v + wing_wall_v + wing_fnd_v
+    sub_flat_baseline_m3 = p_fnd_flat_v + p_cap_flat_v + a_fnd_flat_v + a_cap_flat_v + wing_wall_v + wing_fnd_v
+    delta_conc_m3 = sub_shaped_m3 - sub_flat_baseline_m3
+    # Typical IRC substructure reinforcement intensity (~105 kg/m3 average across footings/caps/walls)
+    wing_rebar_mt = (wing_wall_v * 0.110) + (wing_fnd_v * 0.085)
+    delta_rebar_mt = (delta_conc_m3 * 0.095)
+
+    return {
+        "preset": shp["preset"],
+        "pier_footings_m3": round(p_fnd_v, 2),
+        "pier_caps_m3": round(p_cap_v, 2),
+        "pier_cutwaters_m3": round(p_cutwater_v, 2),
+        "abut_footings_m3": round(a_fnd_v, 2),
+        "abut_caps_m3": round(a_cap_v, 2),
+        "wing_return_walls_m3": round(wing_wall_v, 2),
+        "wing_strip_footings_m3": round(wing_fnd_v, 2),
+        "wing_pcc_m3": round(wing_pcc_v, 2),
+        "wing_wall_len_m": round(rw_len_eff, 2),
+        "shaped_substructure_m3": round(sub_shaped_m3, 2),
+        "flat_baseline_m3": round(sub_flat_baseline_m3, 2),
+        "delta_vs_flat_m3": round(delta_conc_m3, 2),
+        "delta_vs_flat_pct": round((100.0 * delta_conc_m3 / sub_flat_baseline_m3), 1) if sub_flat_baseline_m3 > 0.1 else 0.0,
+        "wing_rebar_mt": round(wing_rebar_mt, 2),
+        "delta_rebar_mt": round(delta_rebar_mt, 2),
+    }

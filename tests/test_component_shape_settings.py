@@ -9,7 +9,9 @@ from app.component_shape_settings import (
     COMPONENT_SHAPE_PRESETS,
     DEFAULT_COMPONENT_SHAPES,
     compute_auto_abutment_wall_dims,
+    compute_shape_adjusted_quantities,
     normalize_component_shape_settings,
+    validate_component_shape_combinations,
 )
 from app.bridge_3d_pure_dxf_exporter import export_pure_3d_bridge_dxf
 from app.server import app
@@ -27,7 +29,7 @@ def test_component_shape_normalizer_and_presets():
     assert boxu["preset"] == "katra_sub01_boxu"
     assert boxu["abut_cap_profile"] == "chamfered"
     assert boxu["return_wall_bottom"] == "full_depth"
-    assert boxu["wing_stone_pitching"] is True
+    assert boxu["wing_stone_pitching"] is False
 
     river = normalize_component_shape_settings({"preset": "pwd_sub01_chamfered"})
     assert river["preset"] == "pwd_sub01_chamfered"
@@ -122,3 +124,37 @@ def test_3d_dxf_exporter_honors_all_component_shape_presets(tmp_path: Path):
         )
         assert res_w["ok"] is True
         assert res_w["audit_errors"] == 0
+
+
+def test_combination_warnings_and_shape_adjusted_quantities():
+    # 1. Spill-through abutment + Box-U Full-Depth Return Wall must warn with auto-fix patch!
+    warns_spill = validate_component_shape_combinations(
+        {"bridge_type": "tbeam", "num_spans": 3, "pier_type": "wall", "abut_type": "spill"},
+        {"preset": "katra_sub01_boxu"},
+    )
+    codes = {w["code"] for w in warns_spill}
+    assert "SPILL_ABUT_BOXU_MISMATCH" in codes
+    spill_w = next(w for w in warns_spill if w["code"] == "SPILL_ABUT_BOXU_MISMATCH")
+    assert spill_w["fix_patch"] == {"return_wall_bottom": "sloped"}
+
+    # 2. Cantilever Return Wall manual length > 5.5m must trigger IRC warning!
+    warns_over = validate_component_shape_combinations(
+        {"bridge_type": "tbeam", "num_spans": 2, "pier_type": "multi", "abut_type": "wall"},
+        {"wing_wall_type": "return_parallel", "return_wall_bottom": "sloped", "auto_size_rules": False, "wing_len_mode": "manual", "wing_len_manual_m": 8.0},
+    )
+    assert any(w["code"] == "CANTILEVER_RW_OVERLENGTH" for w in warns_over)
+
+    # 3. Shape-adjusted material quantities: Sloped Frustum + Curved Caps must save concrete vs Flat Box!
+    ctx = {
+        "bridge_type": "tbeam", "num_spans": 3, "deck_w_m": 8.5,
+        "pier_type": "wall", "pier_fnd": "open", "abut_fnd": "open",
+        "frl_m": 109.5, "gl_m": 105.0, "abut_fnd_top_rl_m": 103.5,
+    }
+    q_nhai = compute_shape_adjusted_quantities(ctx, {"preset": "nhai_irc_standard"})
+    q_flat = compute_shape_adjusted_quantities(ctx, {"preset": "compact_flat_box"})
+    q_splay = compute_shape_adjusted_quantities(ctx, {"preset": "pwd_sub01_chamfered"})
+    assert q_nhai["delta_vs_flat_m3"] < -10.0
+    assert q_flat["delta_vs_flat_m3"] == 0.0
+    assert q_nhai["wing_return_walls_m3"] > 5.0
+    assert q_splay["wing_strip_footings_m3"] > 5.0
+    assert q_splay["wing_pcc_m3"] > 1.0

@@ -492,7 +492,12 @@
           return { name: i === 0 ? "A1" : i === nS ? "A2" : "P" + i, chainage_m: ch, frl_m: frl, gl_m: gl, founding_rl_m: null };
         });
 
+    const maxFrl = Math.max(...rawSls.map(s => s.frl_m));
     const pts = scCtx && Array.isArray(scCtx.pts) && scCtx.pts.length >= 2 ? scCtx.pts : null;
+    const estSimpleHfl = P.river
+      ? (scCtx && scCtx.hfl != null ? Number(scCtx.hfl) : Math.min(maxFrl - (btype === "boxb" ? 0.9 : D_sup + 0.9), -1.2 + Math.max(2.2, (maxFrl + 1.2) * 0.48)))
+      : 0.0;
+    const simpleBankRL = P.river ? Math.min(maxFrl - 1.25, Math.max(0.95, estSimpleHfl + 0.90)) : 0.0;
     const bedAtCh = ch => {
       if (pts) {
         const sorted = pts.slice().sort((a, b) => a.ch - b.ch);
@@ -507,10 +512,11 @@
       }
       if (!P.river) return 0;
       const t = (ch - (x0Geo + spanX[0])) / Math.max(1, totalLen);
-      if (t <= 0.06 || t >= 0.94) return 0.8;
-      if (t <= 0.24) return 0.8 - ((t - 0.06) / 0.18) * 2.0;
-      if (t >= 0.76) return 0.8 - ((0.94 - t) / 0.18) * 2.0;
-      return -1.2;
+      const bedLow = -1.2;
+      if (t <= 0.04 || t >= 0.96) return simpleBankRL;
+      if (t <= 0.22) return simpleBankRL - ((t - 0.04) / 0.18) * (simpleBankRL - bedLow);
+      if (t >= 0.78) return simpleBankRL - ((0.96 - t) / 0.18) * (simpleBankRL - bedLow);
+      return bedLow;
     };
 
     const x0Bridge = x0Geo + spanX[0];
@@ -552,7 +558,6 @@
       return Math.min(glHere, rawSc);
     };
 
-    const maxFrl = Math.max(...rawSls.map(s => s.frl_m));
     const hflRL = P.river
       ? (scCtx && scCtx.hfl != null ? Number(scCtx.hfl) : r3(Math.min(maxFrl - (btype === "boxb" ? 0.9 : D_sup + 0.9), deepestBed + Math.max(2.2, (maxFrl - deepestBed) * 0.48))))
       : null;
@@ -4334,21 +4339,62 @@
           addSkewBox(xB0, xB1, Math.min(yIn, yOut), Math.max(yIn, yOut), zTopSlabTop, frlBox + cbH, mats.barrierConc, true);
         });
 
-        // Upstream & Downstream Cut-Off Toe Walls (1.2m deep) + 4 Flared 30° RCC Wingwalls!
+        // Upstream & Downstream Cut-Off Toe Walls (1.2m deep) + Floor Aprons + 4 Monolithic Flared 30° Sloped RCC Wingwalls + Strip Footings!
+        const wingL = Math.max(2.8, (bc.Hc_m + bc.ts_m) * 1.25);
+        const splayRad = 30 * PI / 180;
+        const wwThkBox = 0.36;
+        const zWingRootTop = zTopSlabTop;
+        const zWingTipTop = Math.max(zBotSlabTop + 0.75, zTopSlabTop - wingL * 0.48);
         [-halfW, +halfW].forEach(yFace => {
           const sY = yFace < 0 ? -1 : +1;
-          addSkewBox(xB0 - bc.proj_m, xB1 + bc.proj_m, yFace - 0.18, yFace + 0.18, zBotSlabBot - 1.25, zBotSlabBot, mats.fndConc, true);
-          const wingL = Math.max(2.6, (bc.Hc_m + bc.ts_m) * 1.15);
+          // U/S & D/S cut-off curtain wall + concrete floor apron slab between wing walls
+          addSkewBox(xB0 - bc.proj_m, xB1 + bc.proj_m, yFace - 0.18, yFace + 0.18, zBotSlabBot - 1.20, zBotSlabBot, mats.fndConc, true);
+          const yApA = yFace, yApB = yFace + sY * (wingL * Math.cos(splayRad));
+          addSkewBox(xB0, xB1, Math.min(yApA, yApB), Math.max(yApA, yApB), zBotSlabBot, zBotSlabTop, mats.fndConc, true);
+          addSkewBox(xB0 - 0.15, xB1 + 0.15, Math.min(yApA, yApB), Math.max(yApA, yApB), zBotSlabBot - 0.15, zBotSlabBot, mats.pccMat, true);
+
           [xB0, xB1].forEach((xCorner, idxC) => {
             const sX = idxC === 0 ? -1 : +1;
-            const p0 = [xCorner, yFace, zBotSlabBot];
-            const p1 = [xCorner + sX * wingL * 0.55, yFace + sY * wingL, zBotSlabBot];
-            addMemberBeam3D(
-              [0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1]), zBotSlabBot],
-              [0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1]), zTopSlabTop - wingL * 0.18],
-              0.36, Math.hypot(p1[0] - p0[0], p1[1] - p0[1]),
-              mats.subConc, true, true
-            );
+            // Unit direction along 30° flared wing wall (extending outward along river ±Y and flaring ±X into banks!)
+            const dxW = sX * Math.sin(splayRad);
+            const dyW = sY * Math.cos(splayRad);
+            // Unit outward normal toward earth bank
+            const nxW = sX * Math.cos(splayRad);
+            const nyW = -sY * Math.sin(splayRad);
+            // Anchor 150mm monolithically inside box culvert outer corner (0.0mm gap!)
+            const xR = xCorner - sX * 0.15;
+            const yR = yFace - sY * 0.15;
+            const xT = xCorner + dxW * wingL;
+            const yT = yFace + dyW * wingL;
+
+            const addBoxWingPrism = (xa0, ya0, xb0, yb0, zLo, zaHi, zbHi, thk, matW) => {
+              const pts8 = [
+                mapPt(xa0, ya0, zLo, true),
+                mapPt(xb0, yb0, zLo, true),
+                mapPt(xb0 + nxW * thk, yb0 + nyW * thk, zLo, true),
+                mapPt(xa0 + nxW * thk, ya0 + nyW * thk, zLo, true),
+                mapPt(xa0, ya0, zaHi, true),
+                mapPt(xb0, yb0, zbHi, true),
+                mapPt(xb0 + nxW * thk, yb0 + nyW * thk, zbHi, true),
+                mapPt(xa0 + nxW * thk, ya0 + nyW * thk, zaHi, true),
+              ];
+              const posW = [];
+              pts8.forEach(p => posW.push(p.x, p.y, p.z));
+              const idxW = [
+                0, 3, 2, 0, 2, 1,  4, 5, 6, 4, 6, 7,
+                0, 1, 5, 0, 5, 4,  1, 2, 6, 1, 6, 5,
+                2, 3, 7, 2, 7, 6,  3, 0, 4, 3, 4, 7,
+              ];
+              const gW = new THREE.BufferGeometry();
+              gW.setAttribute("position", new THREE.Float32BufferAttribute(posW, 3));
+              gW.setIndex(idxW);
+              const gWFlat = gW.toNonIndexed();
+              gWFlat.computeVertexNormals();
+              addSolid(gWFlat, matW);
+            };
+            // Sloped-crest flared wing wall stem + grounded strip footing flush with culvert bottom raft!
+            addBoxWingPrism(xR, yR, xT, yT, zBotSlabTop, zWingRootTop, zWingTipTop, wwThkBox, mats.subConc);
+            addBoxWingPrism(xR - nxW * 0.35, yR - nyW * 0.35, xT - nxW * 0.35 + dxW * 0.20, yT - nyW * 0.35 + dyW * 0.20, zBotSlabBot, zBotSlabTop, zBotSlabTop, wwThkBox + 0.70, mats.fndConc);
           });
         });
       }
@@ -4699,10 +4745,47 @@
     }
 
     function addChannelBox(x0, u0, u1, v0, v1, z0, z1, mat, group) {
-      const g = buildChannelLoftedSolid(x0, [u0, u1], () => [
-        [v0, z0], [v1, z0], [v1, z1], [v0, z1],
-      ]);
-      return addSolid(g, mat, group);
+      // Explicit outward-wound flat-shaded box in channel coordinates (eliminates inverted/hollow Well Cap & smooth stem shading!)
+      const uLo = Math.min(u0, u1), uHi = Math.max(u0, u1);
+      const vLo = Math.min(v0, v1), vHi = Math.max(v0, v1);
+      const zLo = Math.min(z0, z1), zHi = Math.max(z0, z1);
+      if (uHi - uLo < 1e-4 || vHi - vLo < 1e-4 || zHi - zLo < 1e-4) return null;
+      const pts8 = [
+        mapChannelPt(x0, uLo, vLo, zLo), // 0
+        mapChannelPt(x0, uHi, vLo, zLo), // 1
+        mapChannelPt(x0, uHi, vHi, zLo), // 2
+        mapChannelPt(x0, uLo, vHi, zLo), // 3
+        mapChannelPt(x0, uLo, vLo, zHi), // 4
+        mapChannelPt(x0, uHi, vLo, zHi), // 5
+        mapChannelPt(x0, uHi, vHi, zHi), // 6
+        mapChannelPt(x0, uLo, vHi, zHi), // 7
+      ];
+      // Verify outward orientation in Three.js space (mapChannelPt maps v -> -Z so cross((p1-p0),(p3-p0)).y > 0!)
+      const e1 = pts8[1].clone().sub(pts8[0]);
+      const e2 = pts8[3].clone().sub(pts8[0]);
+      const e3 = pts8[4].clone().sub(pts8[0]);
+      const flip = e1.clone().cross(e2).dot(e3) < 0;
+      const pos = [];
+      pts8.forEach(p => pos.push(p.x, p.y, p.z));
+      const rawFaces = [
+        [0, 3, 2, 1], // bottom (-Y)
+        [4, 5, 6, 7], // top (+Y)
+        [0, 1, 5, 4], // vLo (+Z)
+        [1, 2, 6, 5], // uHi (+X)
+        [2, 3, 7, 6], // vHi (-Z)
+        [3, 0, 4, 7], // uLo (-X)
+      ];
+      const idx = [];
+      rawFaces.forEach(([a, b, c, d]) => {
+        if (!flip) idx.push(a, b, c, a, c, d);
+        else idx.push(a, c, b, a, d, c);
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      const gFlat = g.toNonIndexed();
+      gFlat.computeVertexNormals();
+      return addSolid(gFlat, mat, group);
     }
 
     function addChannelVertCylinder(x0, uNorm, vFlow, radius, zBot, zTop, segs, mat, group) {
@@ -5127,19 +5210,19 @@
               ];
             }
             if (pcProf === "curved") {
-              // Smooth 7-segment concave OT arch soffit sweeping from outer column/shaft face out to vertical wing tip nose!
-              const nArc = 7;
+              // Smooth 8-segment graceful concave arch soffit sweeping from outer column/shaft face out to vertical wing tip nose!
+              const nArc = 8;
               const pts = [];
               for (let k = 0; k <= nArc; k++) {
                 const t = k / nArc; // 0 = outer tip (-hLSkew, zTipBot) -> 1 = shaft shoulder (-vShoulder, z_cap_bot_m)
                 const vVal = -hLSkew + t * (hLSkew - vShoulder);
-                const zVal = zTipBot - (zTipBot - pr.z_cap_bot_m) * (1 - Math.sqrt(Math.max(0, 1 - t * t)));
+                const zVal = zTipBot - (zTipBot - pr.z_cap_bot_m) * (1 - Math.cos(t * PI * 0.5));
                 pts.push([vVal, zVal]);
               }
               for (let k = 0; k <= nArc; k++) {
                 const t = 1 - k / nArc; // 1 = right shaft shoulder -> 0 = right outer tip (+hLSkew, zTipBot)
                 const vVal = +hLSkew - t * (hLSkew - vShoulder);
-                const zVal = zTipBot - (zTipBot - pr.z_cap_bot_m) * (1 - Math.sqrt(Math.max(0, 1 - t * t)));
+                const zVal = zTipBot - (zTipBot - pr.z_cap_bot_m) * (1 - Math.cos(t * PI * 0.5));
                 pts.push([vVal, zVal]);
               }
               pts.push([+hLSkew, pr.z_cap_top_m], [-hLSkew, pr.z_cap_top_m]);
@@ -5264,7 +5347,9 @@
         const uStemF = -sgn * stemHalfU;
         const uStemB = +sgn * stemHalfU;
         const abCapProf = shp.abut_cap_profile || "curved";
-        const capTransOvh = abCapProf === "flat" ? 0.0 : 0.20;
+        const wwTypePre = shp.wing_wall_type || "return_parallel";
+        // Flush outer side face when parallel return wall is attached (eliminates notched ear cutting into return wall!)
+        const capTransOvh = (abCapProf === "flat" || wwTypePre === "return_parallel") ? 0.0 : 0.16;
         const capNoseH = Math.min(capH * 0.50, Math.max(0.32, capH * 0.44));
         const zNoseBot = zCapTop - capNoseH;
 
@@ -5561,32 +5646,29 @@
             }
           });
 
-          // Optional GAD-1 Solid Quarter-Cone 1:1.5 Stone Pitching & Curved RCC Toe Wall around return wall corners!
+          // Optional GAD-1 Stone Rip-Rap Slope Apron (ONLY in siteGroup/earth with warm rocky finish — NEVER a grey concrete cone!)
           if (shp.wing_stone_pitching) {
             const hCone = Math.max(1.2, abSpec.frl_m - Math.min(abSpec.gl_m, zFndTop + 0.35));
-            const rLong = clamp(1.5 * hCone, 2.2, 5.2);
-            const rTrans = clamp(1.65 * hCone, 2.4, 5.8);
-            const zTopCone = abSpec.frl_m - 0.18;
+            const rLong = clamp(1.5 * hCone, 2.2, 4.8);
+            const rTrans = clamp(1.65 * hCone, 2.4, 5.2);
+            const zTopCone = abSpec.frl_m - 0.30;
             const zBotCone = Math.min(abSpec.gl_m, zFndTop + 0.35);
             const uConePivot = rwBotStyle === "full_depth"
               ? ((Math.abs(uFndHeelEdge - uStemB) > 1.2) ? uFndHeelEdge : (uDwBack + sgn * rwLenAuto))
               : (uDwBack + sgn * Math.min(rwLenAuto, 3.5));
             const matPitch = new THREE.MeshStandardMaterial({
-              color: 0xb8c2cc, roughness: 0.90, metalness: 0.04, side: THREE.DoubleSide, clippingPlanes: clipArr,
+              color: 0xa39886, roughness: 0.95, metalness: 0.02, side: THREE.DoubleSide, clippingPlanes: clipArr,
             });
             const matToe = new THREE.MeshStandardMaterial({
-              color: 0x64748b, roughness: 0.85, metalness: 0.05, side: THREE.DoubleSide, clippingPlanes: clipArr,
+              color: 0x78716c, roughness: 0.90, metalness: 0.04, side: THREE.DoubleSide, clippingPlanes: clipArr,
             });
             [-1, +1].forEach(side => {
               const vCorner = side * hWDeck * secSkew;
               const nSeg = 10;
               const posQ = [], idxQ = [];
-              // Vertex 0: top apex at return wall corner; Vertex 1: bottom center directly under apex
               const apex = mapChannelPt(xa, uConePivot, vCorner, zTopCone);
               const baseCtr = mapChannelPt(xa, uConePivot, vCorner, zBotCone);
-              posQ.push(apex.x, apex.y, apex.z);       // 0
-              posQ.push(baseCtr.x, baseCtr.y, baseCtr.z); // 1
-              // Rim vertices 2..(2+nSeg): sweeps from lateral side (+side) curving toward span (-sgn) along river bank!
+              posQ.push(apex.x, apex.y, apex.z, baseCtr.x, baseCtr.y, baseCtr.z);
               for (let k = 0; k <= nSeg; k++) {
                 const th = (k / nSeg) * (PI / 2);
                 const uRim = uConePivot - sgn * rLong * Math.sin(th);
@@ -5594,35 +5676,34 @@
                 const pRim = mapChannelPt(xa, uRim, vRim, zBotCone);
                 posQ.push(pRim.x, pRim.y, pRim.z);
               }
-              // Conical stone-pitching slope + flat base + 2 vertical end closure walls (true closed 3D solid!)
               for (let k = 0; k < nSeg; k++) {
                 const r0 = 2 + k, r1 = 2 + k + 1;
-                idxQ.push(0, r0, r1);
-                idxQ.push(1, r1, r0);
+                idxQ.push(0, r0, r1, 1, r1, r0);
               }
-              idxQ.push(0, 1, 2);
-              idxQ.push(0, 2 + nSeg, 1);
+              idxQ.push(0, 1, 2, 0, 2 + nSeg, 1);
               const gCone = new THREE.BufferGeometry();
               gCone.setAttribute("position", new THREE.Float32BufferAttribute(posQ, 3));
               gCone.setIndex(idxQ);
               const gConeFlat = gCone.toNonIndexed();
               gConeFlat.computeVertexNormals();
-              addSolid(gConeFlat, matPitch, state3d.bridgeGroup, true);
+              const mCone = new THREE.Mesh(gConeFlat, matPitch);
+              mCone.userData.siteKey = "earth";
+              mCone.visible = Boolean(state3d.showEarth);
+              state3d.siteGroup.add(mCone);
 
-              // Curved RCC Toe Wall curb along bottom perimeter of quarter-cone (GAD-1 / IRC:89!)
               const posT = [], idxT = [];
-              const toeW = 0.42, toeH = 0.55;
+              const toeW = 0.38, toeH = 0.48;
               for (let k = 0; k <= nSeg; k++) {
                 const th = (k / nSeg) * (PI / 2);
                 const sT = Math.sin(th), cT = Math.cos(th);
                 const uIn = uConePivot - sgn * Math.max(0.4, rLong - toeW) * sT;
                 const vIn = vCorner + side * Math.max(0.4, rTrans - toeW) * cT;
-                const uOut = uConePivot - sgn * (rLong + 0.12) * sT;
-                const vOut = vCorner + side * (rTrans + 0.12) * cT;
+                const uOut = uConePivot - sgn * (rLong + 0.10) * sT;
+                const vOut = vCorner + side * (rTrans + 0.10) * cT;
                 const p0 = mapChannelPt(xa, uIn, vIn, zBotCone - toeH);
                 const p1 = mapChannelPt(xa, uOut, vOut, zBotCone - toeH);
-                const p2 = mapChannelPt(xa, uOut, vOut, zBotCone + 0.08);
-                const p3 = mapChannelPt(xa, uIn, vIn, zBotCone + 0.08);
+                const p2 = mapChannelPt(xa, uOut, vOut, zBotCone + 0.06);
+                const p3 = mapChannelPt(xa, uIn, vIn, zBotCone + 0.06);
                 posT.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z);
                 if (k < nSeg) {
                   const a = k * 4, b = (k + 1) * 4;
@@ -5639,7 +5720,10 @@
               gToe.setIndex(idxT);
               const gToeFlat = gToe.toNonIndexed();
               gToeFlat.computeVertexNormals();
-              addSolid(gToeFlat, matToe, state3d.bridgeGroup, true);
+              const mToe = new THREE.Mesh(gToeFlat, matToe);
+              mToe.userData.siteKey = "earth";
+              mToe.visible = Boolean(state3d.showEarth);
+              state3d.siteGroup.add(mToe);
             });
           }
         }
@@ -5792,7 +5876,8 @@
       state3d.gridHelper.position.y = (zDeepBase - zRef) - 0.5;
     }
 
-    if (state3d.showSite || state3d.showEarth || state3d.showWater || state3d.showScour) {
+    // ALWAYS build siteGroup unconditionally so toggling Earth/Water/Scour back ON always shows them instantaneously!
+    {
       const stSet = new Set([xMinSite, xMaxSite, geo.x0_chainage_m, geo.x0_chainage_m + geo.total_length_m]);
       (hs.survey_chs || []).forEach(c => { if (c >= xMinSite && c <= xMaxSite) stSet.add(c); });
       (hs.scour_breaks_m || []).forEach(c => { if (c >= xMinSite && c <= xMaxSite) stSet.add(c); });
@@ -5868,6 +5953,26 @@
         buildSideRibbon(yEdge, x => Math.min(hs.bed_fn(x) - 0.05, scFn(x)), () => zDeepBase, matFirmSide);
         addSitePolyline(tSts.map(x => [x, yEdge, hs.bed_fn(x) + 0.025]), 0x4b3621, 0.90, "earth");
         addSitePolyline(tSts.map(x => [x, yEdge, zDeepBase]), 0x475569, 0.55, "earth");
+      });
+      // Close left & right geological cross-section end walls (xMinSite & xMaxSite) so earth forms a complete solid BIM terrain block!
+      [tSts[0], tSts[tSts.length - 1]].forEach(xEndCap => {
+        const zTopE = hs.bed_fn(xEndCap);
+        const zMidE = Math.min(zTopE - 0.05, scFn(xEndCap));
+        const buildEndCapQuad = (zHi, zLo, matC) => {
+          if (zHi - zLo < 0.04) return;
+          const p0 = mapPt(xEndCap, -yHalfSite, zLo, true);
+          const p1 = mapPt(xEndCap, +yHalfSite, zLo, true);
+          const p2 = mapPt(xEndCap, +yHalfSite, zHi, true);
+          const p3 = mapPt(xEndCap, -yHalfSite, zHi, true);
+          const gE = new THREE.BufferGeometry();
+          gE.setAttribute("position", new THREE.Float32BufferAttribute([
+            p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z,
+          ], 3));
+          gE.setIndex([0, 1, 2, 0, 2, 3]);
+          addSiteMesh(gE, matC, "earth");
+        };
+        buildEndCapQuad(zTopE, zMidE, matAlluvSide);
+        buildEndCapQuad(zMidE, zDeepBase, matFirmSide);
       });
       // Subtle transverse ground contour lines
       for (let k = 0; k < tSts.length; k += 8) {
@@ -5975,14 +6080,21 @@
               let yBotHalf = fullToe;
 
               if (isParallelRet) {
-                if (distBehind <= wallSpanSite - 0.05) {
-                  // Strictly contained INSIDE parallel return walls (zero earth bleeding through outer concrete face!)
-                  yTopHalf = innerRetY;
-                  yBotHalf = innerRetY;
-                } else if (distBehind < wallSpanSite + 1.4) {
-                  const blend = clamp((distBehind - wallSpanSite) / 1.4, 0, 1);
-                  yTopHalf = innerRetY + (W / 2 - innerRetY) * blend;
-                  yBotHalf = innerRetY + (fullToe - innerRetY) * blend;
+                if (rwBotSite === "full_depth") {
+                  // Full-depth Box-U Return Wall: earth strictly contained INSIDE walls up to wall end, then flares 1:1.5!
+                  if (distBehind <= wallSpanSite - 0.05) {
+                    yTopHalf = innerRetY;
+                    yBotHalf = innerRetY;
+                  } else if (distBehind < wallSpanSite + 1.4) {
+                    const blend = clamp((distBehind - wallSpanSite) / 1.4, 0, 1);
+                    yTopHalf = innerRetY + (W / 2 - innerRetY) * blend;
+                    yBotHalf = innerRetY + (fullToe - innerRetY) * blend;
+                  }
+                } else {
+                  // Open Cantilever Return Wall (sloped/stepped): crest tucked inside return wall, natural 1:1.5 grass toe spills cleanly underneath!
+                  const blendT = clamp(distBehind / Math.max(1.5, wallSpanSite * 0.85), 0, 1);
+                  yTopHalf = innerRetY + (W / 2 - innerRetY) * blendT;
+                  yBotHalf = Math.min(fullToe, Math.max(innerRetY + 0.6, innerRetY + (fullToe - innerRetY) * Math.max(0.45, blendT)));
                 }
               } else if (isSplayedRet && distBehind < wallSpanSite) {
                 const maxWingY = W / 2 + distBehind * Math.tan(Math.min(splAng, 1.15)) - rwThkSite * 0.8;
@@ -6060,16 +6172,16 @@
         if (curRun.length >= 2) wetRuns.push(curRun);
 
         const matWaterVol = new THREE.MeshStandardMaterial({
-          color: 0x0369a1, roughness: 0.16, metalness: 0.14,
-          transparent: true, opacity: 0.36, depthWrite: false, side: THREE.DoubleSide, clippingPlanes: clipArr,
+          color: 0x0284c7, roughness: 0.14, metalness: 0.12,
+          transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide, clippingPlanes: clipArr,
         });
         const matWaterTop = new THREE.MeshStandardMaterial({
-          vertexColors: true, roughness: 0.08, metalness: 0.24,
-          transparent: true, opacity: 0.66, depthWrite: false, side: THREE.DoubleSide, clippingPlanes: clipArr,
+          vertexColors: true, roughness: 0.08, metalness: 0.18,
+          transparent: true, opacity: 0.46, depthWrite: false, side: THREE.DoubleSide, clippingPlanes: clipArr,
         });
         const maxWaterDepth = Math.max(1.2, hfl - hs.deepest_bed_rl_m);
-        const cShallow = [0.22, 0.74, 0.96]; // Bright shallow turquoise (#38bdf8)
-        const cDeepWat = [0.01, 0.42, 0.66]; // Deep channel river blue (#036ba8)
+        const cShallow = [0.22, 0.76, 0.98]; // Crystal-clear shallow sky-blue (#38c2fa)
+        const cDeepWat = [0.02, 0.48, 0.78]; // Transparent river blue (#057ac7)
         const yColsWat = Array.from({ length: 11 }, (_, i) => -yHalfSite + (2 * yHalfSite * i) / 10);
 
         wetRuns.forEach(wSts => {
@@ -6094,31 +6206,22 @@
             addSiteMesh(gW, matWaterVol, "water");
           });
 
-          // Depth-colored reflective water surface with subtle gentle ripples
+          // Crystal-clear transparent blue water surface (submerged piers, footings & riverbed clearly visible!)
           buildSurfaceSheet(wSts, yColsWat, (xCh, yV) => {
-            const ripple = 0.018 * Math.sin(xCh * 0.55 + yV * 0.35);
+            const ripple = 0.014 * Math.sin(xCh * 0.45 + yV * 0.30);
             return hfl + 0.01 + ripple;
           }, matWaterTop, (xCh) => {
             const dWat = Math.max(0, hfl - hs.bed_fn(xCh));
             const tD = clamp(dWat / maxWaterDepth, 0, 1);
-            return lerpRGB(cShallow, cDeepWat, Math.pow(tD, 0.75));
+            return lerpRGB(cShallow, cDeepWat, Math.pow(tD, 0.70));
           }, "water");
 
-          // Crisp HFL waterline along both cut edges + shoreline foam highlights
+          // Crisp HFL waterline along both cut edges + subtle natural shoreline edge where water meets banks
           [-yHalfSite, +yHalfSite].forEach(yE => {
-            addSitePolyline([[wSts[0], yE, hfl + 0.025], [wSts[wSts.length - 1], yE, hfl + 0.025]], 0x0284c7, 0.95, "water");
+            addSitePolyline([[wSts[0], yE, hfl + 0.025], [wSts[wSts.length - 1], yE, hfl + 0.025]], 0x0284c7, 0.90, "water");
           });
-          // Subtle river flow streamlines parallel to channel flow (y-axis)
-          const nFlows = Math.max(3, Math.min(10, Math.round((wSts[wSts.length - 1] - wSts[0]) / 4.5)));
-          for (let f = 1; f < nFlows; f++) {
-            const xf = wSts[0] + ((wSts[wSts.length - 1] - wSts[0]) * f) / nFlows;
-            if (hfl - hs.bed_fn(xf) > 0.25) {
-              addSitePolyline([[xf, -yHalfSite * 0.92, hfl + 0.035], [xf, +yHalfSite * 0.92, hfl + 0.035]], 0xe0f2fe, 0.45, "water");
-            }
-          }
-          // Shoreline edge foam where water meets sloping banks
           [wSts[0], wSts[wSts.length - 1]].forEach(xSh => {
-            addSitePolyline([[xSh, -yHalfSite, hfl + 0.03], [xSh, +yHalfSite, hfl + 0.03]], 0xf0f9ff, 0.72, "water");
+            addSitePolyline([[xSh, -yHalfSite, hfl + 0.025], [xSh, +yHalfSite, hfl + 0.025]], 0xbae6fd, 0.55, "water");
           });
         });
 
@@ -6322,6 +6425,20 @@
       ? `<b style="color:#b91c1c">IS:2502 Rebar ON (${geo.rebar_detail.total_bar_marks} Bar Marks${syncedTplList.length ? ` · Synced 1:1: ${syncedTplList.join(", ")}` : ""})</b>`
       : "";
 
+    const shpApi = window.DLComponentShapes;
+    const shpWarns = (shpApi && typeof shpApi.validateCombinations === "function")
+      ? shpApi.validateCombinations(geo).filter(w => w.level === "warning" || w.level === "error")
+      : [];
+    const shpQty = (shpApi && typeof shpApi.computeShapeQuantities === "function")
+      ? shpApi.computeShapeQuantities(geo)
+      : null;
+    const shpQtyTxt = shpQty
+      ? `<span style="color:#0f766e;font-weight:700">Shapes: Wing ${shpQty.wing_return_walls_m3.toFixed(1)}m³ · ΔConc ${shpQty.delta_vs_flat_m3 >= 0 ? "+" : ""}${shpQty.delta_vs_flat_m3.toFixed(1)}m³ (${shpQty.delta_vs_flat_pct >= 0 ? "+" : ""}${shpQty.delta_vs_flat_pct}%)</span>`
+      : "";
+    const shpWarnTxt = shpWarns.length
+      ? `<button type="button" id="dl-3d-hud-warn" style="border:1px solid #f59e0b;background:#fffbeb;color:#92400e;font-size:11px;font-weight:700;padding:1px 7px;border-radius:10px;cursor:pointer" title="${shpWarns.map(w => w.title).join(" | ")}">⚠ ${shpWarns.length} Shape Check</button>`
+      : "";
+
     el.innerHTML = [
       `<b>1:1 True Scale (${geo.bridge_type.toUpperCase()})</b>`,
       `<span>Spans: ${geo.num_spans} (${geo.total_length_m.toFixed(1)} m total${geo.skew_deg ? ` · Skew ${geo.skew_deg}°` : ""})</span>`,
@@ -6329,8 +6446,36 @@
       `<span>${supTxt}</span>`,
       `<span>${pTxt}</span>`,
       abTxt ? `<span>${abTxt}</span>` : "",
+      shpQtyTxt,
+      shpWarnTxt,
       rbTxt,
     ].filter(Boolean).join(" · ");
+
+    const wBtn = document.getElementById("dl-3d-hud-warn");
+    if (wBtn && shpApi && typeof shpApi.openModal === "function") {
+      wBtn.onclick = () => shpApi.openModal({ tab: "wings" });
+    }
+
+    // Also keep Stage-1 Material Calculation synced live right beneath the Concrete/Steel summary strip (#strip)!
+    const stripEl = document.getElementById("strip");
+    if (stripEl && shpQty) {
+      let matBar = document.getElementById("dl-shape-mat-strip");
+      if (!matBar) {
+        matBar = document.createElement("div");
+        matBar.id = "dl-shape-mat-strip";
+        matBar.style.cssText = "margin:6px 0 8px;padding:7px 12px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:11.8px;color:#0f172a";
+        stripEl.insertAdjacentElement("afterend", matBar);
+      }
+      const presetLbl = shpApi && typeof shpApi.getPresetLabel === "function" ? shpApi.getPresetLabel() : "Standard";
+      matBar.innerHTML = `
+        <span><b>📐 3D Shape Quantities (${presetLbl}):</b> Footings+Caps <b>${(shpQty.pier_footings_m3 + shpQty.pier_caps_m3 + shpQty.abut_footings_m3 + shpQty.abut_caps_m3).toFixed(1)} m³</b> · Wing/Return Walls <b>${shpQty.wing_return_walls_m3.toFixed(1)} m³</b>${shpQty.wing_strip_footings_m3 > 0 ? ` (+${shpQty.wing_strip_footings_m3.toFixed(1)} m³ strip fnd · ${shpQty.wing_pcc_m3.toFixed(1)} m³ PCC)` : ""} · Wing Rebar <b>${shpQty.wing_rebar_mt.toFixed(2)} MT</b> · Shape Δ vs Flat Box: <b style="color:${shpQty.delta_vs_flat_m3 <= 0 ? "#0f766e" : "#b45309"}">${shpQty.delta_vs_flat_m3 >= 0 ? "+" : ""}${shpQty.delta_vs_flat_m3.toFixed(1)} m³ (${shpQty.delta_vs_flat_pct >= 0 ? "+" : ""}${shpQty.delta_vs_flat_pct}%)</b></span>
+        ${shpWarns.length ? `<button type="button" id="dl-mat-warn-btn" style="border:1px solid #f59e0b;background:#fffbeb;color:#92400e;font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;cursor:pointer">⚠ ${shpWarns[0].title}</button>` : `<span style="color:#0f766e;font-weight:700">✓ Shapes Valid</span>`}
+      `;
+      const mwBtn = document.getElementById("dl-mat-warn-btn");
+      if (mwBtn && shpApi && typeof shpApi.openModal === "function") {
+        mwBtn.onclick = () => shpApi.openModal({ tab: "wings" });
+      }
+    }
   }
 
   // =========================================================================

@@ -58,7 +58,7 @@
         wing_wall_type: "return_parallel",
         return_wall_bottom: "full_depth",
         return_wall_section: "tapered",
-        wing_stone_pitching: true,
+        wing_stone_pitching: false,
         pier_cap_profile: "chamfered",
         pier_wall_cutwater: "semicircular",
       }),
@@ -435,6 +435,260 @@
     return computeAutoAbutmentDims({ frl_m: 108, gl_m: 103.5, fnd_top_rl_m: 101.5, stem_thk_m: 1.0, fnd_w_long_m: 5.0, fnd_u_offset_m: -0.9, sgn_back: -1 }, draft);
   }
 
+  function _extractBridgeCtxFromLive(geoOpt) {
+    const geo = geoOpt || (window.DL_3D && window.DL_3D.getState && window.DL_3D.getState().canonicalGeo) || null;
+    if (geo) {
+      const p0 = geo.piers && geo.piers[0];
+      const a0 = geo.abutments && geo.abutments[0];
+      return {
+        bridge_type: geo.bridge_type || "tbeam",
+        num_spans: geo.num_spans || 2,
+        deck_w_m: (geo.deck && geo.deck.overall_width_m) || 8.5,
+        pier_type: p0 ? p0.pier_type : "multi",
+        pier_fnd: p0 && p0.foundation ? p0.foundation.kind : "open",
+        pier_fnd_w_m: p0 && p0.foundation ? p0.foundation.cap_w_long_m : 4.2,
+        pier_fnd_l_m: p0 && p0.foundation ? p0.foundation.cap_l_trans_m : 8.5,
+        pier_fnd_h_m: p0 && p0.foundation ? Math.max(0.5, p0.foundation.cap_top_rl_m - p0.foundation.cap_bot_rl_m) : 1.4,
+        pier_col_dia_m: p0 ? p0.col_dia_m : 1.2,
+        pier_shaft_h_m: p0 && p0.foundation ? Math.max(1.5, p0.z_cap_bot_m - p0.foundation.cap_top_rl_m) : 5.0,
+        pier_cap_w_m: p0 ? p0.cap_w_long_m : 2.1,
+        pier_cap_l_m: p0 ? p0.cap_l_trans_m : 8.0,
+        pier_cap_h_m: p0 ? p0.cap_h_m : 1.2,
+        abut_type: a0 ? a0.abutment_type : "wall",
+        abut_fnd: a0 && a0.foundation ? a0.foundation.kind : "open",
+        abut_fnd_w_m: a0 && a0.foundation ? a0.foundation.cap_w_long_m : 4.8,
+        abut_fnd_l_m: a0 && a0.foundation ? a0.foundation.cap_l_trans_m : 8.5,
+        abut_fnd_h_m: a0 && a0.foundation ? Math.max(0.5, a0.foundation.cap_top_rl_m - a0.foundation.cap_bot_rl_m) : 1.3,
+        abut_stem_t_m: a0 ? a0.stem_thk_m : 1.05,
+        abut_cap_w_m: a0 ? (a0.cap_front_proj_m + a0.cap_back_proj_m) : 2.0,
+        abut_cap_h_m: a0 ? Math.max(0.5, a0.z_cap_top_m - a0.z_cap_bot_m) : 1.0,
+        frl_m: a0 ? a0.frl_m : 109.5,
+        gl_m: a0 ? a0.gl_m : 105.0,
+        abut_fnd_top_rl_m: a0 && a0.foundation ? a0.foundation.cap_top_rl_m : 103.5,
+        h_emb_m: a0 ? Math.max(1.5, a0.frl_m - a0.gl_m) : 4.5,
+      };
+    }
+    const r = (typeof window.res !== "undefined" && window.res) ? window.res : {};
+    const P0 = r.P || (typeof window.P !== "undefined" ? window.P : {});
+    return {
+      bridge_type: String(P0.type || "tbeam").toLowerCase(),
+      num_spans: Number(P0.spans || 2),
+      deck_w_m: 8.5,
+      pier_type: String(P0.pier || "multi").toLowerCase(),
+      pier_fnd: String(P0.foundPier || P0.found || "open").toLowerCase(),
+      abut_type: String(P0.abutType || "wall").toLowerCase(),
+      abut_fnd: String(P0.foundAbut || P0.found || "open").toLowerCase(),
+      h_emb_m: Math.max(1.5, Number(P0.H || 6) * 0.6),
+    };
+  }
+
+  function validateCombinations(geoOpt, rawShapes) {
+    const shp = normalize(rawShapes || current);
+    const ctx = _extractBridgeCtxFromLive(geoOpt);
+    const warns = [];
+    if (ctx.bridge_type === "boxb") {
+      warns.push({
+        level: "info",
+        code: "BOXB_RIGID_FRAME",
+        title: "Box Culvert uses Monolithic Rigid Frame + 30° Flared Wing Walls",
+        detail: "Pier/Abutment cap overrides do not apply to closed RCC box culverts; 45° internal haunches & 30° wing walls are active.",
+        fix_patch: null,
+      });
+      return warns;
+    }
+    if (ctx.num_spans > 1 && ctx.pier_type === "wall") {
+      const ovhEach = 0.5 * ((ctx.pier_cap_w_m || 2.1) - (ctx.pier_col_dia_m || 1.2));
+      if (shp.pier_cap_profile === "curved" && ovhEach < 0.25) {
+        warns.push({
+          level: "warning",
+          code: "WALL_PIER_TIGHT_OVERHANG",
+          title: "Solid Wall Pier + Curved OT Cap has very small longitudinal overhang",
+          detail: `Wall thickness (${(ctx.pier_col_dia_m || 1.2).toFixed(2)} m) is close to cap width (${(ctx.pier_cap_w_m || 2.1).toFixed(2)} m). Use 45° Chamfered or Flat Wall Pier Cap.`,
+          fix_patch: { pier_cap_profile: "chamfered" },
+        });
+      } else if (shp.pier_cap_profile === "curved") {
+        warns.push({
+          level: "info",
+          code: "WALL_PIER_LONG_CORBEL",
+          title: "Solid Wall Pier Cap uses Longitudinal OT Corbel (0 mm flush on full wall)",
+          detail: "Transverse cantilever taper is automatically bypassed on solid wall piers so the cap seats flush across the entire wall + cutwater.",
+          fix_patch: null,
+        });
+      }
+    }
+    if (ctx.abut_type === "spill" && shp.wing_wall_type === "return_parallel" && shp.return_wall_bottom === "full_depth") {
+      warns.push({
+        level: "warning",
+        code: "SPILL_ABUT_BOXU_MISMATCH",
+        title: "Spill-Through Abutment should not use Box-U Full-Depth Solid Return Wall",
+        detail: "Open spill-through abutments allow earth spill between columns. Switch to Cantilever Sloped Return Wall (3.5–4.5 m).",
+        fix_patch: { return_wall_bottom: "sloped" },
+      });
+    }
+    if (ctx.abut_type === "spill" && (shp.wing_wall_type === "splayed_30" || shp.wing_wall_type === "splayed_45" || shp.wing_wall_type === "straight_90")) {
+      warns.push({
+        level: "warning",
+        code: "SPILL_ABUT_SPLAYED_WING",
+        title: "Spill-Through Abutment combined with Full-Height Splayed Wing Wall",
+        detail: "Spill-through abutments normally use short cantilevered return walls rather than full-height retaining splayed wing walls.",
+        fix_patch: { wing_wall_type: "return_parallel", return_wall_bottom: "sloped" },
+      });
+    }
+    if ((ctx.pier_fnd === "pile" || ctx.pier_fnd === "well") && (ctx.abut_fnd === "pile" || ctx.abut_fnd === "well") && shp.footing_profile === "sloped") {
+      warns.push({
+        level: "info",
+        code: "PILE_WELL_UNIFORM_CAP",
+        title: "Pile / Well Caps use Uniform Structural Depth (75 mm chamfer)",
+        detail: "Sloped frustum top applies only to Open/Raft Footings. Pile & Well Caps keep uniform thickness for punching shear per IRC:78.",
+        fix_patch: null,
+      });
+    }
+    if (shp.wing_wall_type === "return_parallel" && shp.return_wall_bottom !== "full_depth" && (!shp.auto_size_rules || shp.wing_len_mode === "manual") && Number(shp.wing_len_manual_m) > 5.5) {
+      warns.push({
+        level: "warning",
+        code: "CANTILEVER_RW_OVERLENGTH",
+        title: `Cantilever Return Wall (${Number(shp.wing_len_manual_m).toFixed(1)} m) exceeds IRC 5.5 m limit`,
+        detail: "Enable Auto IRC Rule (3.5–4.5 m) or switch to Box-U Full-Depth / Splayed Wing Wall.",
+        fix_patch: { auto_size_rules: true, wing_len_mode: "auto" },
+      });
+    }
+    if ((shp.wing_wall_type === "splayed_30" || shp.wing_wall_type === "splayed_45" || shp.wing_wall_type === "straight_90") && (!shp.auto_size_rules || shp.wing_len_mode === "manual") && Number(shp.wing_len_manual_m) < Math.max(3.0, 1.15 * (ctx.h_emb_m || 4.5))) {
+      warns.push({
+        level: "warning",
+        code: "SPLAYED_WING_TOO_SHORT",
+        title: `Splayed Wing Wall (${Number(shp.wing_len_manual_m).toFixed(1)} m) too short for ${(ctx.h_emb_m || 4.5).toFixed(1)} m embankment`,
+        detail: `Minimum length for 1:1.5 embankment slope is ~${Math.max(3.5, 1.35 * (ctx.h_emb_m || 4.5)).toFixed(1)} m.`,
+        fix_patch: { auto_size_rules: true, wing_len_mode: "auto" },
+      });
+    }
+    return warns;
+  }
+
+  function computeShapeQuantities(geoOpt, rawShapes) {
+    const shp = normalize(rawShapes || current);
+    const ctx = _extractBridgeCtxFromLive(geoOpt);
+    const nSpans = Math.max(1, ctx.num_spans || 2);
+    const nPiers = ctx.bridge_type === "boxb" ? 0 : Math.max(0, nSpans - 1);
+    const nAbuts = ctx.bridge_type === "boxb" ? 0 : 2;
+    const deckW = Math.max(4.5, ctx.deck_w_m || 8.5);
+    const edgeR = shp.footing_edge_ratio || 0.50;
+    const collarM = (shp.footing_collar_mm || 220) / 1000;
+
+    function frustumVol(bW, bL, tW, tL, hTot, prof) {
+      const aBot = Math.max(0.1, bW * bL);
+      const vFlat = aBot * hTot;
+      if (prof === "flat") return [vFlat, vFlat];
+      const hEdge = Math.max(0.35, Math.min(hTot, hTot * edgeR));
+      const hSlp = Math.max(0, hTot - hEdge);
+      const aTop = Math.max(0.1, Math.min(bW, tW) * Math.min(bL, tL));
+      if (prof === "stepped") return [aBot * hEdge + aTop * hSlp, vFlat];
+      return [aBot * hEdge + (hSlp / 3) * (aBot + aTop + Math.sqrt(aBot * aTop)), vFlat];
+    }
+
+    let pFndV = 0, pFndFlatV = 0, pCapV = 0, pCapFlatV = 0, pCutV = 0;
+    if (nPiers > 0) {
+      const pFW = ctx.pier_fnd_w_m || 4.2, pFL = ctx.pier_fnd_l_m || deckW, pFH = ctx.pier_fnd_h_m || 1.4;
+      const pD = ctx.pier_col_dia_m || 1.2, pSH = ctx.pier_shaft_h_m || 5.0;
+      const pCW = ctx.pier_cap_w_m || 2.1, pCL = ctx.pier_cap_l_m || (deckW - 0.4), pCH = ctx.pier_cap_h_m || 1.2;
+      if (ctx.pier_fnd === "open") {
+        const topL = Math.min(pFL - 0.3, (ctx.pier_type === "wall" ? pCL * 0.80 : pCL * 0.60) + 2 * collarM);
+        const [v1, vf1] = frustumVol(pFW, pFL, pD + 2 * collarM, topL, pFH, shp.footing_profile);
+        pFndV = nPiers * v1; pFndFlatV = nPiers * vf1;
+      } else {
+        pFndFlatV = nPiers * pFW * pFL * pFH;
+        pFndV = pFndFlatV * (shp.footing_profile !== "flat" ? 0.985 : 1.0);
+      }
+      const capFlat1 = pCW * pCL * pCH;
+      let capFac = 1.0;
+      if (shp.pier_cap_profile !== "flat") {
+        if (ctx.pier_type === "wall") {
+          const ovhF = Math.max(0, (pCW - pD) / Math.max(0.5, pCW));
+          capFac = 1.0 - ovhF * (shp.pier_cap_profile === "curved" ? 0.32 : 0.28);
+        } else {
+          const cantF = (ctx.pier_type === "hammer" || ctx.pier_type === "circ") ? 0.48 : 0.28;
+          capFac = 1.0 - cantF * (shp.pier_cap_profile === "curved" ? 0.34 : 0.28);
+        }
+      }
+      pCapV = nPiers * capFlat1 * capFac;
+      pCapFlatV = nPiers * capFlat1;
+      if (ctx.pier_type === "wall" || ctx.pier_type === "hammer") {
+        const rW = 0.5 * pD;
+        if (shp.pier_wall_cutwater === "pointed") pCutV = nPiers * (pD * 1.45 * rW) * pSH;
+        else if (shp.pier_wall_cutwater === "semicircular") pCutV = nPiers * (Math.PI * rW * rW) * pSH;
+        else pCutV = nPiers * (pD * pD) * pSH;
+      }
+    }
+
+    let aFndV = 0, aFndFlatV = 0, aCapV = 0, aCapFlatV = 0, wingWallV = 0, wingFndV = 0, wingPccV = 0, rwLenEff = 0;
+    if (nAbuts > 0) {
+      const aFW = ctx.abut_fnd_w_m || 4.8, aFL = ctx.abut_fnd_l_m || deckW, aFH = ctx.abut_fnd_h_m || 1.3;
+      const aST = ctx.abut_stem_t_m || 1.05, aCW = ctx.abut_cap_w_m || 2.0, aCH = ctx.abut_cap_h_m || 1.0;
+      if (ctx.abut_fnd === "open") {
+        const [v1, vf1] = frustumVol(aFW, aFL, aST + 2 * collarM, aFL - 0.4, aFH, shp.footing_profile);
+        aFndV = nAbuts * v1; aFndFlatV = nAbuts * vf1;
+      } else {
+        aFndFlatV = nAbuts * aFW * aFL * aFH;
+        aFndV = aFndFlatV * (shp.footing_profile !== "flat" ? 0.985 : 1.0);
+      }
+      const abD = computeAutoAbutmentDims({
+        frl_m: ctx.frl_m || 109.5, gl_m: ctx.gl_m || 105.0, fnd_top_rl_m: ctx.abut_fnd_top_rl_m || 103.5,
+        stem_thk_m: aST, fnd_w_long_m: aFW, fnd_u_offset_m: shp.footing_abut_symmetry === "asymmetric" ? 0.8 : 0.0, sgn_back: -1,
+      }, shp);
+      rwLenEff = abD.rw_len_m;
+      const tAvg = 0.5 * (abD.rw_t_top_m + abD.rw_t_bot_m);
+      const hAb = abD.h_abut_m, hEmb = abD.h_emb_m;
+      const acFlat1 = aCW * deckW * aCH;
+      const acFac = shp.abut_cap_profile === "flat" ? 1.0 : (shp.abut_cap_profile === "curved" ? 0.80 : 0.84);
+      aCapV = nAbuts * acFlat1 * acFac;
+      aCapFlatV = nAbuts * acFlat1;
+
+      const wwT = shp.wing_wall_type;
+      if (wwT === "return_parallel" && rwLenEff > 0.1) {
+        if (shp.return_wall_bottom === "full_depth") {
+          wingWallV = 4 * rwLenEff * (hAb + 0.90) * tAvg;
+        } else if (shp.return_wall_bottom === "stepped") {
+          const h1 = Math.min(hAb * 0.72, 3.6), h2 = Math.max(1.4, h1 * 0.58);
+          wingWallV = 4 * 0.5 * rwLenEff * (h1 + h2) * tAvg;
+        } else {
+          const hR = Math.min(hAb * 0.72, 3.8), hT = Math.max(1.25, hR - rwLenEff / 1.65);
+          wingWallV = 4 * rwLenEff * 0.5 * (hR + hT) * tAvg;
+        }
+      } else if ((wwT === "splayed_30" || wwT === "splayed_45" || wwT === "straight_90") && rwLenEff > 0.1) {
+        const topF = Math.min(0.85, rwLenEff * 0.22);
+        const hR = hAb + 0.85, hT = Math.max(1.35, Math.min(hR - 1.15, hEmb * 0.35 + 1.0));
+        wingWallV = 4 * (topF * hR + Math.max(0, rwLenEff - topF) * 0.5 * (hR + hT)) * tAvg;
+        const fW = abD.rw_t_bot_m + 1.10;
+        wingFndV = 4 * (rwLenEff + 0.35) * fW * 0.60;
+        wingPccV = 4 * (rwLenEff + 0.50) * (fW + 0.30) * 0.15;
+      }
+    }
+
+    const subShaped = pFndV + pCapV + aFndV + aCapV + wingWallV + wingFndV;
+    const subFlat = pFndFlatV + pCapFlatV + aFndFlatV + aCapFlatV + wingWallV + wingFndV;
+    const dConc = subShaped - subFlat;
+    const wingRebarMt = wingWallV * 0.110 + wingFndV * 0.085;
+    const dRebarMt = dConc * 0.095;
+    const r2 = v => Math.round(v * 100) / 100;
+    return {
+      preset: shp.preset,
+      pier_footings_m3: r2(pFndV),
+      pier_caps_m3: r2(pCapV),
+      pier_cutwaters_m3: r2(pCutV),
+      abut_footings_m3: r2(aFndV),
+      abut_caps_m3: r2(aCapV),
+      wing_return_walls_m3: r2(wingWallV),
+      wing_strip_footings_m3: r2(wingFndV),
+      wing_pcc_m3: r2(wingPccV),
+      wing_wall_len_m: r2(rwLenEff),
+      shaped_substructure_m3: r2(subShaped),
+      flat_baseline_m3: r2(subFlat),
+      delta_vs_flat_m3: r2(dConc),
+      delta_vs_flat_pct: subFlat > 0.1 ? Math.round((1000 * dConc) / subFlat) / 10 : 0,
+      wing_rebar_mt: r2(wingRebarMt),
+      delta_rebar_mt: r2(dRebarMt),
+    };
+  }
+
   function openModal(opts) {
     injectStylesOnce();
     const existing = document.getElementById("dl-shape-settings-modal");
@@ -619,6 +873,29 @@
 
     function renderBody() {
       const autoD = getLiveAutoReadout(draft);
+      const warns = validateCombinations(null, draft);
+      const qtys = computeShapeQuantities(null, draft);
+      const warnHtml = warns.length ? `
+        <div style="display:flex;flex-direction:column;gap:5px">
+          ${warns.map((w, wi) => {
+            const isWarn = w.level === "warning" || w.level === "error";
+            const bg = isWarn ? "#fffbeb" : "#f0f9ff";
+            const bd = isWarn ? "#f59e0b" : "#bae6fd";
+            const fg = isWarn ? "#92400e" : "#0369a1";
+            return `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border-radius:8px;background:${bg};border:1px solid ${bd};color:${fg};font-size:11.5px;line-height:1.35">
+                <div><strong>${isWarn ? "⚠" : "ℹ"} ${w.title}</strong><div style="opacity:.88;font-size:11px;margin-top:1px">${w.detail}</div></div>
+                ${w.fix_patch ? `<button type="button" class="m-btn sm primary" data-fix-idx="${wi}" style="flex-shrink:0;padding:4px 10px;font-size:11px">Auto-Fix</button>` : ""}
+              </div>`;
+          }).join("")}
+        </div>` : "";
+      const qtyHtml = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;padding:7px 10px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1;font-size:11px">
+          <div><span style="color:#64748b">Footings &amp; Caps</span><br><strong style="color:#0f172a">${(qtys.pier_footings_m3 + qtys.pier_caps_m3 + qtys.abut_footings_m3 + qtys.abut_caps_m3).toFixed(1)} m³</strong></div>
+          <div><span style="color:#64748b">Wing/Return Walls</span><br><strong style="color:#0f172a">${qtys.wing_return_walls_m3.toFixed(1)} m³${qtys.wing_strip_footings_m3 > 0 ? ` (+${qtys.wing_strip_footings_m3.toFixed(1)} fnd)` : ""}</strong></div>
+          <div><span style="color:#64748b">Shape Δ vs Flat Box</span><br><strong style="color:${qtys.delta_vs_flat_m3 <= 0 ? "#0f766e" : "#b45309"}">${qtys.delta_vs_flat_m3 >= 0 ? "+" : ""}${qtys.delta_vs_flat_m3.toFixed(1)} m³ (${qtys.delta_vs_flat_pct >= 0 ? "+" : ""}${qtys.delta_vs_flat_pct}%)</strong></div>
+          <div><span style="color:#64748b">Wing Rebar / PCC</span><br><strong style="color:#0f172a">${qtys.wing_rebar_mt.toFixed(2)} MT${qtys.wing_pcc_m3 > 0 ? ` · ${qtys.wing_pcc_m3.toFixed(1)} m³ PCC` : ""}</strong></div>
+        </div>`;
       ov.innerHTML = `
         <div class="dl-modal-card" style="width:min(880px,96vw);max-height:92vh">
           <div class="dl-modal-hdr">
@@ -630,7 +907,7 @@
             <button type="button" class="dl-icon-btn" id="dl-shp-close-x">✕</button>
           </div>
 
-          <div class="dl-modal-body" style="display:flex;flex-direction:column;gap:11px">
+          <div class="dl-modal-body" style="display:flex;flex-direction:column;gap:10px">
             <div class="dl-shp-topbar">
               <div class="dl-shp-presets">
                 ${Object.keys(PRESETS).map(pid => `
@@ -650,6 +927,9 @@
               <span style="opacity:.85">${autoD.rule_note}</span>
             </div>
 
+            ${warnHtml}
+            ${qtyHtml}
+
             <div class="dl-shp-tabs">
               ${TABS.map(t => `<button type="button" class="dl-shp-tab ${activeTab === t.id ? "active" : ""}" data-tab="${t.id}">${t.label}</button>`).join("")}
             </div>
@@ -663,7 +943,7 @@
           </div>
         </div>
       `;
-      wireHandlers();
+      wireHandlers(warns);
     }
 
     function applyLiveDraft(nextDraft) {
@@ -682,13 +962,25 @@
     document.addEventListener("keydown", onEsc);
     ov.onclick = e => { if (e.target === ov) closeModal(); };
 
-    function wireHandlers() {
+    function wireHandlers(warns) {
       const cx = ov.querySelector("#dl-shp-close-x");
       if (cx) cx.onclick = closeModal;
       const cc = ov.querySelector("#dl-shp-cancel");
       if (cc) cc.onclick = closeModal;
       const bk = ov.querySelector("#dl-shp-back");
       if (bk && onBackToSettings) bk.onclick = () => { closeModal(); onBackToSettings(); };
+
+      ov.querySelectorAll("[data-fix-idx]").forEach(btn => {
+        btn.onclick = () => {
+          const idx = Number(btn.getAttribute("data-fix-idx"));
+          const w = warns && warns[idx];
+          if (w && w.fix_patch) {
+            const nxt = Object.assign({}, draft, w.fix_patch);
+            delete nxt.preset;
+            applyLiveDraft(nxt);
+          }
+        };
+      });
 
       ov.querySelectorAll("[data-tab]").forEach(btn => {
         btn.onclick = () => { activeTab = btn.getAttribute("data-tab"); renderBody(); };
@@ -765,6 +1057,8 @@
     PRESETS: PRESETS,
     get: () => Object.assign({}, current),
     computeAutoAbutmentDims,
+    validateCombinations,
+    computeShapeQuantities,
     set: async function (patch) {
       const nxt = Object.assign({}, current, patch || {});
       if (!patch || !patch.preset) delete nxt.preset;

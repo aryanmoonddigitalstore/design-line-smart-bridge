@@ -364,12 +364,35 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
                 (imp_dir / fname).write_text(str(item["content"]), encoding="utf-8", newline="\n")
                 saved_imp_names.append(fname)
 
-    # 4. Enrich `bridge_3d_handover.json` with App version, live MIDAS flag, 1:1 3D BBS, SOR rates & Stage-1 snapshot
+    # 4. Enrich `bridge_3d_handover.json` with App version, live MIDAS flag, 1:1 3D BBS, Shape-Adjusted Quantities & SOR rates
+    from app.component_shape_settings import compute_shape_adjusted_quantities, validate_component_shape_combinations
     ho_data = json.loads(hj_path.read_text(encoding="utf-8"))
     ho_data["app_version"] = APP_VERSION
     ho_data["bridge_type_code"] = btype
     ho_data["component_shapes"] = eff_comp_shapes
     ho_data.setdefault("geometry", {})["component_shapes"] = eff_comp_shapes
+    _g_in = ho_data.get("geometry") or {}
+    _p_in = payload.get("P") or {}
+    _shp_ctx = {
+        "bridge_type": btype,
+        "num_spans": int(_g_in.get("num_spans") or _p_in.get("spans") or 1),
+        "deck_w_m": float(_g_in.get("overall_width_m") or _p_in.get("W") or 8.5),
+        "pier_type": str(_p_in.get("pier") or "multi").lower(),
+        "pier_fnd": str(_p_in.get("foundPier") or _p_in.get("found") or "open").lower(),
+        "abut_type": str(_p_in.get("abutType") or "wall").lower(),
+        "abut_fnd": str(_p_in.get("foundAbut") or _p_in.get("found") or "open").lower(),
+        "frl_m": float(_p_in.get("frl") or 109.5),
+        "gl_m": float(_p_in.get("gl") or 105.0),
+    }
+    shp_warns = validate_component_shape_combinations(_shp_ctx, eff_comp_shapes)
+    shp_qtys = compute_shape_adjusted_quantities(_shp_ctx, eff_comp_shapes)
+    ho_data["shape_combination_warnings"] = shp_warns
+    ho_data["shape_adjusted_quantities"] = shp_qtys
+    ho_data.setdefault("estimate_inputs", {})["shape_adjusted_quantities"] = shp_qtys
+    ho_data["estimate_inputs"]["wing_return_walls_m3"] = shp_qtys["wing_return_walls_m3"]
+    ho_data["estimate_inputs"]["wing_strip_footings_m3"] = shp_qtys["wing_strip_footings_m3"]
+    ho_data["estimate_inputs"]["wing_pcc_m3"] = shp_qtys["wing_pcc_m3"]
+    ho_data["estimate_inputs"]["shape_conc_delta_m3"] = shp_qtys["delta_vs_flat_m3"]
     ho_data["midas_analysis"]["midas_live_verified"] = midas_live
 
     bbs_by_comp = dxf_rebar_res.get("bbs_by_component") or {}

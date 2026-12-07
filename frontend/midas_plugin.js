@@ -787,11 +787,22 @@
       } catch (_) {}
     }
 
+    const compShapes = window.DLComponentShapes && typeof window.DLComponentShapes.get === "function" ? window.DLComponentShapes.get() : null;
+    const shapeQtys = window.DLComponentShapes && typeof window.DLComponentShapes.computeShapeQuantities === "function"
+      ? window.DLComponentShapes.computeShapeQuantities(geo3dClean, compShapes)
+      : null;
+    const shapeWarns = window.DLComponentShapes && typeof window.DLComponentShapes.validateCombinations === "function"
+      ? window.DLComponentShapes.validateCombinations(geo3dClean, compShapes)
+      : [];
+
     return {
       source: "setu",
       project_name: pname,
       P: pObj, R: rObj, A: aObj, res: resObj, psc_state: null,
       geometry_3d: geo3dClean,
+      component_shapes: compShapes,
+      shape_adjusted_quantities: shapeQtys,
+      shape_combination_warnings: shapeWarns,
       design_output: designOutput,
       rebar_economy: rebarEco,
       overrides: {},
@@ -2123,7 +2134,23 @@
           <div class="nx-tile-k">Foundation</div>
           <div class="nx-tile-v">${hEsc(fndDesc)}</div>
         </div>
-      </div>`;
+      </div>
+      ${(() => {
+        const sQ = snap.shape_adjusted_quantities;
+        const sW = (snap.shape_combination_warnings || []).filter(w => w.level === "warning" || w.level === "error");
+        const sLbl = window.DLComponentShapes && window.DLComponentShapes.getPresetLabel ? window.DLComponentShapes.getPresetLabel(snap.component_shapes) : "NHAI / IRC Standard";
+        const shpObj = snap.component_shapes || {};
+        const capInfo = `${String(shpObj.pier_cap_profile || "curved").toUpperCase()} Cap · ${String(shpObj.pier_wall_cutwater || "semicircular").toUpperCase()} Cutwater · ${String(shpObj.wing_wall_type || "return_parallel").replace("_", " ").toUpperCase()}`;
+        return `<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:${sW.length ? "#fffbeb" : "#f8fafc"};border:1px solid ${sW.length ? "#f59e0b" : "#e2e8f0"};display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:11.8px">
+          <div>
+            <b>📐 3D Shape &amp; Section Basis (${hEsc(sLbl)}):</b>
+            <span style="color:var(--ink2)">${hEsc(capInfo)}</span>
+            ${sQ ? ` · <b>Wing ${sQ.wing_return_walls_m3.toFixed(1)} m³</b> · <b style="color:${sQ.delta_vs_flat_m3 <= 0 ? "#0f766e" : "#b45309"}">Shape Δ ${sQ.delta_vs_flat_m3 >= 0 ? "+" : ""}${sQ.delta_vs_flat_m3.toFixed(1)} m³</b>` : ""}
+            ${sW.length ? `<div style="color:#92400e;font-weight:700;margin-top:2px">⚠ ${hEsc(sW[0].title)}</div>` : ""}
+          </div>
+          <button type="button" class="m-btn sm" id="m-nx-open-shapes">📐 Adjust Shapes</button>
+        </div>`;
+      })()}`;
 
     // Live Progress OR Friendly Error Notice
     if (isRunning || (job && job.state === "failed")) {
@@ -2527,6 +2554,10 @@
     if (optCap) optCap.onchange = e => { state.captureViews = e.target.checked; };
     const runBtn = document.getElementById("m-run-btn");
     if (runBtn) runBtn.onclick = () => runStage2Pipeline();
+    const nxShpBtn = document.getElementById("m-nx-open-shapes");
+    if (nxShpBtn && window.DLComponentShapes && typeof window.DLComponentShapes.openModal === "function") {
+      nxShpBtn.onclick = () => window.DLComponentShapes.openModal({ tab: "pier" });
+    }
     const cancelJobBtn = document.getElementById("m-cancel-job-btn");
     if (cancelJobBtn) {
       cancelJobBtn.onclick = async () => {
@@ -2823,6 +2854,19 @@
           </select>
         </div>
       </div>
+      ${(() => {
+        const sQ = snap.shape_adjusted_quantities;
+        const sW = (snap.shape_combination_warnings || []).filter(w => w.level === "warning" || w.level === "error");
+        const sLbl = window.DLComponentShapes && window.DLComponentShapes.getPresetLabel ? window.DLComponentShapes.getPresetLabel(snap.component_shapes) : "NHAI / IRC Standard";
+        return `<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:${sW.length ? "#fffbeb" : "#f0fdf4"};border:1px solid ${sW.length ? "#f59e0b" : "#bbf7d0"};display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:11.8px">
+          <div>
+            <b>📐 Output Synced Shapes (${hEsc(sLbl)}):</b>
+            ${sQ ? `Footings+Caps <b>${(sQ.pier_footings_m3 + sQ.pier_caps_m3 + sQ.abut_footings_m3 + sQ.abut_caps_m3).toFixed(1)} m³</b> · Wing/Return Walls <b>${sQ.wing_return_walls_m3.toFixed(1)} m³</b> (${sQ.wing_rebar_mt.toFixed(2)} MT) · Shape Δ <b>${sQ.delta_vs_flat_m3 >= 0 ? "+" : ""}${sQ.delta_vs_flat_m3.toFixed(1)} m³</b>` : ""}
+            ${sW.length ? ` · <span style="color:#b45309;font-weight:700">⚠ ${sW.length} Shape Warning</span>` : ` · <span style="color:#0f766e;font-weight:700">✓ All Shapes Valid</span>`}
+          </div>
+          <button type="button" class="m-btn sm" id="m-ho-open-shapes">📐 Shapes</button>
+        </div>`;
+      })()}
 
       ${hr ? `
         <div style="margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper)">
@@ -2881,6 +2925,10 @@
     if (btnConc) btnConc.onclick = () => exportBridgeHandoverPack({ downloadTarget: "dxf_conc" });
     const btnJson = document.getElementById("m-btn-export-ho-json");
     if (btnJson) btnJson.onclick = () => exportBridgeHandoverPack({ downloadTarget: "json" });
+    const hoShpBtn = document.getElementById("m-ho-open-shapes");
+    if (hoShpBtn && window.DLComponentShapes && typeof window.DLComponentShapes.openModal === "function") {
+      hoShpBtn.onclick = () => window.DLComponentShapes.openModal({ tab: "wings" });
+    }
 
     const prevImg = document.getElementById("m-ho-prev-img");
     if (prevImg && hr && hr.preview_url) {
