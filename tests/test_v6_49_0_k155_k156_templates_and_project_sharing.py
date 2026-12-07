@@ -22,7 +22,7 @@ from app.server import app
 
 def test_k155_default_3d_templates_match_15sheet_lsp_and_patch_e2e():
     """Verify all 6 Consultant PSC 3D templates have 1:1 LSP names/marks, export GAD & bar data, and compile 16/16 sheets."""
-    assert APP_VERSION.startswith(("6.49.", "6.50."))
+    assert APP_VERSION.startswith(("6.49.", "6.50.", "6.51."))
     assert BASE_HTML_PATH.stat().st_size == 809_216
     html_out = build_wrapped_html()
     assert f"/static/project_workspace.js?v={APP_VERSION}" in html_out
@@ -84,6 +84,17 @@ def test_k155_default_3d_templates_match_15sheet_lsp_and_patch_e2e():
             zf.extractall(tmp)
         ho_path = tmp / "Bridge_Handover_Pack" / "02_Master_Handover" / "bridge_3d_handover.json"
         ho = json.loads(ho_path.read_text(encoding="utf-8"))
+
+        # K-160: Stage 3 Handover Pack MUST be 100% Pure 3D ONLY (ZERO 2D template folder!)
+        assert not (tmp / "Bridge_Handover_Pack" / "05_Ready_Made_LSP_Templates").exists(), "2D templates leaked into Stage 3 Handover!"
+        comp_3d_dir = tmp / "Bridge_Handover_Pack" / "04_Component_3D_LSP"
+        assert comp_3d_dir.is_dir()
+        lsp_3d_files = sorted(comp_3d_dir.glob("*.lsp"))
+        assert len(lsp_3d_files) >= 5, f"Expected pure 3D component .lsp files, got {lsp_3d_files}"
+        sample_ab_lsp = (comp_3d_dir / "3D_TEMPLATE_ABUTMENT.lsp").read_text(encoding="utf-8")
+        assert "DL-3D-TEMPLATE-LSP-2.0" in sample_ab_lsp
+        assert "*DL_SHAPE_3D*" in sample_ab_lsp and "*DL_SPRAY_3D*" in sample_ab_lsp
+        assert "dl-draw-elevation" not in sample_ab_lsp and "GFC_DIM_ELEV" not in sample_ab_lsp
 
         # Active component templates with exact template IDs & names
         act = ho.get("active_component_templates") or {}
@@ -309,3 +320,72 @@ def test_k156_new_project_switcher_and_complete_email_sharing():
         for pid in created_ids:
             client.delete(f"/api/projects/{pid}", headers=alice_hdr)
             client.delete(f"/api/projects/{pid}", headers=bob_hdr)
+
+
+def test_k160_pure_3d_lsp_export_import_roundtrip_all_components():
+    """Verify K-160: Export 3D .LSP / Import 3D .LSP are 100% Pure 3D (Concrete Shape + Rebar) with lossless round-trip."""
+    from app.rebar_builtin_catalog import get_default_builtin_for_component
+    client = TestClient(app)
+    for cid in ("abutment", "open_footing", "psci_girder", "solid_slab", "cross_girder", "tbeam_3g", "pier_cap"):
+        def_tpl = get_default_builtin_for_component(cid)
+        r_exp = client.post("/api/rebar-studio/export-lsp", json={
+            "component": cid,
+            "templateId": def_tpl["id"],
+            "templateName": def_tpl["name"],
+            "cover": def_tpl["cover"],
+            "params": def_tpl["defaultParams"],
+            "layers": def_tpl["studioState"]["layers"],
+        })
+        assert r_exp.status_code == 200, f"{cid} export failed: {r_exp.text}"
+        lsp_txt = r_exp.text
+        assert "DL-3D-TEMPLATE-LSP-2.0" in lsp_txt
+        assert '(\"MODE\" . \"3D_ONLY\")' in lsp_txt
+        assert "*DL_SHAPE_3D*" in lsp_txt
+        assert "*DL_SPRAY_3D*" in lsp_txt
+        assert "(defun dl3d-draw-concrete" in lsp_txt
+        assert "(defun dl3d-draw-rebar" in lsp_txt
+        assert "3DFACE" in lsp_txt and "AcDb3dPolyline" in lsp_txt
+        assert "dl-draw-elevation" not in lsp_txt and "GFC_DIM_ELEV" not in lsp_txt
+
+        # Round-trip re-import via API
+        r_imp = client.post("/api/rebar-studio/import-lsp", json={
+            "lsp_text": lsp_txt,
+            "filename": f"3D_TEMPLATE_{cid.upper()}.lsp",
+            "component": cid,
+            "save_as_custom": False,
+        })
+        assert r_imp.status_code == 200, f"{cid} import failed: {r_imp.text}"
+        imp_d = r_imp.json()
+        assert imp_d["ok"] is True
+        assert imp_d["format"] == "DL-3D-TEMPLATE-LSP-2.0"
+        assert imp_d["mode"] == "3D_ONLY"
+        assert imp_d["shape_solids_count"] >= 1
+        assert imp_d["layers_count"] == len(def_tpl["studioState"]["layers"])
+        assert imp_d["spray_groups_count"] >= len(def_tpl["studioState"]["layers"])
+        assert "sd_svg" not in imp_d  # Zero 2D SVG rendering on 3D import!
+
+    # Edit BOTH 3D concrete shape AND rebar mark in abutment 3D .LSP and verify lossless round-trip!
+    ab_def = get_default_builtin_for_component("abutment")
+    ab_lsp = client.post("/api/rebar-studio/export-lsp", json={
+        "component": "abutment",
+        "templateId": "AB-01",
+        "templateName": ab_def["name"],
+        "cover": ab_def["cover"],
+        "params": ab_def["defaultParams"],
+        "layers": ab_def["studioState"]["layers"],
+    }).text
+    assert "BEARING_PEDESTAL_1" in ab_lsp
+    assert "SEISMIC_STOPPER_LONG_1" in ab_lsp
+    assert "RETURN_WALL_1" in ab_lsp
+    ab_lsp_edited = ab_lsp.replace('("PART" . "BEARING_PEDESTAL_1")', '("PART" . "CUSTOM_PEDESTAL_MODIFIED")')
+    r_imp_ed = client.post("/api/rebar-studio/import-lsp", json={
+        "lsp_text": ab_lsp_edited,
+        "filename": "3D_TEMPLATE_ABUTMENT_CUSTOM.lsp",
+        "component": "abutment",
+        "save_as_custom": False,
+    })
+    assert r_imp_ed.status_code == 200
+    parts = [s["part"] for s in r_imp_ed.json()["shape_3d"]]
+    assert "CUSTOM_PEDESTAL_MODIFIED" in parts
+    assert "RETURN_WALL_1" in parts
+    assert r_imp_ed.json()["layers_count"] == 17

@@ -2866,14 +2866,13 @@
           </div>
           <button type="button" class="m-btn sm" id="m-ho-open-shapes">📐 Shapes</button>
         </div>
-        ${(String((snap.P && snap.P.type) || "psci").toLowerCase() === "psci") ? `
-        <div style="margin-top:8px;padding:8px 12px;border-radius:8px;background:#eef2ff;border:1px solid #c7d2fe;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:11.8px">
+        <div style="margin-top:8px;padding:8px 12px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:11.8px">
           <div>
-            <b style="color:#312e81">★ Default 2D Drawing Templates (Template-Fill-First):</b>
-            <span style="color:#1e293b">Consultant 15-Sheet PSC I-Girder Pack (<b>16 Ready-Made .LSP</b>: GAD01–02, S01–S10, SUB01–03, FDN01 · 1:1 Bar Marks: PI-01, SL-06, CG-01/03, AB-01, OF-01)</span>
+            <b style="color:#065f46">🧊 Pure 3D BIM &amp; 3D Component Templates Only (Zero 2D Export):</b>
+            <span style="color:#1e293b">Exports 1:1 mm 3D Concrete + 3D Rebar (<code>.DXF</code>), Pure 3D Component <code>.LSP</code> (<code>DL-3D-TEMPLATE-LSP-2.0</code>), &amp; <code>bridge_3d_handover.json</code> — all 2D GFC drawings are generated exclusively by the <b>bridge-gfc-suite</b> Skill.</span>
           </div>
-          <span class="m-badge ok">16/16 Ready · Auto-Included in ZIP</span>
-        </div>` : ""}`;
+          <span class="m-badge ok">100% Pure 3D</span>
+        </div>`;
       })()}
 
       ${hr ? `

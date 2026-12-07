@@ -462,53 +462,37 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
     ho_data["artifacts"]["autocad_3d_helper_lsp"] = "01_3D_BIM/AutoCAD_3D_Helper.lsp"
     ho_data["artifacts"]["imported_lsp_files"] = [f"04_Imported_3D_LSP/{fn}" for fn in saved_imp_names]
 
-    # K-154: Bundle Default-Selected Ready-Made 15/16-Sheet Consultant 2D `.lsp` Templates into Handover Pack!
-    # Ensures App & Skill share 1:1 identical templates and the Skill already knows exact patch targets without changing template layout.
-    tpl_pack_meta: dict[str, Any] = {
-        "pack_id": "DYNAMIC_3D_BIM_COMPOSER",
-        "mode": "dynamic_3d_composer",
-        "layout_immutable": False,
+    # K-160 (v6.51.0): Stage 3 / Handover Pack is 100% PURE 3D ONLY (ZERO 2D Drawing Templates!)
+    # All 2D GFC drawings are generated exclusively by the `bridge-gfc-suite` Skill so there is never 2D confusion.
+    # Export Pure 3D Component Shape + 3D Rebar AutoLISP (.lsp) files for every active bridge component into `04_Component_3D_LSP/`.
+    from app.rebar_3d_template_lsp import generate_component_3d_template_lsp
+    comp_3d_lsp_dir = pack_dir / "04_Component_3D_LSP"
+    comp_3d_lsp_dir.mkdir(parents=True, exist_ok=True)
+    comp_3d_lsp_files: list[str] = []
+    for comp_key_3d, meta_3d in (active_comp_tpls or {}).items():
+        sc_3d = str(comp_key_3d).replace("_int", "").strip().lower()
+        if sc_3d not in ("psci_girder", "tbeam_3g", "psc_box_1cell", "solid_slab", "cross_girder", "box_2cell", "pier_cap", "pier_rect", "pier_circ", "pile_cap", "open_footing", "well_caisson", "abutment"):
+            continue
+        try:
+            lsp_3d_txt = generate_component_3d_template_lsp({
+                "component": sc_3d,
+                "templateId": str((meta_3d or {}).get("template_id") or ""),
+                "templateName": str((meta_3d or {}).get("template_name") or ""),
+            })
+            fn_3d = f"3D_TEMPLATE_{str(comp_key_3d).upper()}.lsp"
+            (comp_3d_lsp_dir / fn_3d).write_text(lsp_3d_txt, encoding="utf-8", newline="\n")
+            comp_3d_lsp_files.append(f"04_Component_3D_LSP/{fn_3d}")
+        except Exception:
+            continue
+    ho_data["artifacts"]["component_3d_lsp_dir"] = "04_Component_3D_LSP"
+    ho_data["artifacts"]["component_3d_lsp_files"] = comp_3d_lsp_files
+    ho_data["selected_drawing_template_pack"] = {
+        "mode": "3d_only_handover",
         "bridge_type": btype,
         "sheets_bundled": 0,
+        "component_3d_lsp_count": len(comp_3d_lsp_files),
+        "note": "App Stage-3 Handover exports 100% Pure 3D BIM (.dxf) + Pure 3D Component Shape & Rebar (.lsp) only (ZERO 2D sheets). All 2D GFC drawings are generated exclusively by the bridge-gfc-suite Skill.",
     }
-    bundled_tpl_count = 0
-    if btype in ("psci", "psc_igirder"):
-        psc_tpl_src = Path(__file__).resolve().parent.parent / "skills" / "bridge-gfc-suite" / "templates" / "psc_igirder"
-        manifest_src = psc_tpl_src / "TEMPLATE_PACK_MANIFEST.json"
-        if manifest_src.is_file():
-            manifest_data = json.loads(manifest_src.read_text(encoding="utf-8"))
-            tpl_dst = pack_dir / "05_Ready_Made_LSP_Templates"
-            tpl_dst.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(manifest_src, tpl_dst / "TEMPLATE_PACK_MANIFEST.json")
-            copied_files: list[str] = []
-            for sh_item in manifest_data.get("sheets") or []:
-                fn = str(sh_item.get("file") or "")
-                fp = psc_tpl_src / fn
-                if fn and fp.is_file():
-                    shutil.copy2(fp, tpl_dst / fn)
-                    copied_files.append(f"05_Ready_Made_LSP_Templates/{fn}")
-            auto_plot = psc_tpl_src / "AUTO_PLOT_PDF.lsp"
-            if auto_plot.is_file():
-                shutil.copy2(auto_plot, tpl_dst / "AUTO_PLOT_PDF.lsp")
-            bundled_tpl_count = len(copied_files)
-            tpl_pack_meta = {
-                "pack_id": manifest_data.get("pack_id", "PSC_CONSULTANT_15SHEET_STD"),
-                "display_name": manifest_data.get("display_name", "Consultant 15-Sheet PSC I-Girder Pack (16 Ready-Made .LSP)"),
-                "mode": "template_fill_first",
-                "layout_immutable": True,
-                "is_default_selected": True,
-                "bridge_type": btype,
-                "bundle_folder": "05_Ready_Made_LSP_Templates",
-                "manifest_file": "05_Ready_Made_LSP_Templates/TEMPLATE_PACK_MANIFEST.json",
-                "sheets_bundled": bundled_tpl_count,
-                "rebar_studio_default_templates": manifest_data.get("rebar_studio_default_templates") or {},
-                "pre_known_patch_rules": manifest_data.get("pre_known_patch_rules") or {},
-                "sheets": manifest_data.get("sheets") or [],
-            }
-            ho_data["artifacts"]["ready_made_lsp_templates_dir"] = "05_Ready_Made_LSP_Templates"
-            ho_data["artifacts"]["ready_made_lsp_manifest"] = "05_Ready_Made_LSP_Templates/TEMPLATE_PACK_MANIFEST.json"
-            ho_data["artifacts"]["ready_made_lsp_template_count"] = bundled_tpl_count
-    ho_data["selected_drawing_template_pack"] = tpl_pack_meta
 
     # K-155: Complete Bar-by-Bar Schedule Mapped 1:1 to LSP Sheet IDs + Exact Active Template Names!
     sheet_comp_map = {
@@ -715,8 +699,10 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
 2. `01_3D_BIM/Bridge_3D_Concrete_Only.dxf` — Lightweight Concrete-Only 3D Model
 3. `02_Master_Handover/bridge_3d_handover.json` — Complete 3D Geometry + Rebar + MIDAS Analysis + BOQ/SOR JSON
 4. `03_MIDAS_Raw/` — Raw MIDAS `run_summary.json`, `.mct`, and `eigenvalue.out`
-5. `04_Imported_3D_LSP/` — Imported Component 3D `.lsp` Templates ({len(saved_imp_names)} files)
-6. `05_Ready_Made_LSP_Templates/` — Ready-Made 2D Consultant `.lsp` Templates ({bundled_tpl_count} files · Mode: `{tpl_pack_meta.get('mode')}` · Pack: `{tpl_pack_meta.get('pack_id')}`)
+5. `04_Component_3D_LSP/` — Pure 3D Component Concrete Shape + 3D Rebar `.lsp` Templates ({len(comp_3d_lsp_files)} files · `DL-3D-TEMPLATE-LSP-2.0`, 100% Pure 3D)
+6. `04_Imported_3D_LSP/` — User-Imported Component 3D `.lsp` Templates ({len(saved_imp_names)} files)
+
+> **Pure 3D Handover Standard (`K-160`):** This Handover Pack intentionally contains **ONLY 3D BIM & 3D Component Templates (ZERO 2D drawing files)** so the `bridge-gfc-suite` Skill has a single clean 3D source of truth for generating 2D GFC sheets without confusion.
 
 ## Run in Google Antigravity or Claude Code (`bridge-gfc-suite` Skill)
 Extract this ZIP and paste the prompt below in **Antigravity** or **Claude Code**:

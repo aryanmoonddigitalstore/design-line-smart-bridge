@@ -471,6 +471,7 @@
     cover: 45,
     params: {},
     layers: [],
+    customShape3D: [],
     customSprayGroups: [],
     customGroups3D: [],
     showSprayPaths: false,
@@ -689,6 +690,7 @@
     const cid = state.activeComp;
     const compDef = COMPONENTS[cid];
     state.layers = compDef.defaultLayers().map((l, i) => normalizeLayerBlock(l, i, cid));
+    state.customShape3D = [];
     state.customSprayGroups = [];
     state.customGroups3D = [];
 
@@ -816,6 +818,7 @@
     state.params = {};
     compDef.params.forEach(pm => { state.params[pm.key] = pm.val; });
     state.layers = compDef.defaultLayers().map((ly, i) => normalizeLayerBlock(ly, i, cid));
+    state.customShape3D = [];
     state.customSprayGroups = [];
     state.customGroups3D = [];
 
@@ -981,6 +984,10 @@
       const savedCustomSpray = Array.isArray(tpl.customSprayGroups)
         ? tpl.customSprayGroups
         : (Array.isArray(st.customSprayGroups) ? st.customSprayGroups : []);
+      const savedShape3D = Array.isArray(tpl.customShape3D)
+        ? tpl.customShape3D
+        : (Array.isArray(st.customShape3D) ? st.customShape3D : []);
+      state.customShape3D = JSON.parse(JSON.stringify(savedShape3D));
       if (Array.isArray(st.layers)) {
         state.layers = st.layers.map((ly, i) => normalizeLayerBlock(ly, i, state.activeComp));
         state.customSprayGroups = JSON.parse(JSON.stringify(savedCustomSpray));
@@ -996,6 +1003,7 @@
       return;
     }
 
+    state.customShape3D = [];
     state.customSprayGroups = [];
     state.customGroups3D = [];
     const compDef = COMPONENTS[state.activeComp];
@@ -1620,8 +1628,61 @@
       });
     };
 
-    // 1. Build crisp semi-transparent 3D Concrete Envelopes for ALL 13 Bridge Components (1:1 Matched to Reference DXFs!)
-    if (cid === "pier_rect") {
+    // 1. Build crisp semi-transparent 3D Concrete Envelopes (Imported Custom 3D .LSP Shape OR Built-in 13 Bridge Components!)
+    if (Array.isArray(state.customShape3D) && state.customShape3D.length > 0) {
+      let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, minZ = 1e9, maxZ = -1e9;
+      const trackPt = (tx, ty, tz) => {
+        if (tx < minX) minX = tx; if (tx > maxX) maxX = tx;
+        if (ty < minY) minY = ty; if (ty > maxY) maxY = ty;
+        if (tz < minZ) minZ = tz; if (tz > maxZ) maxZ = tz;
+      };
+      state.customShape3D.forEach(s => {
+        const t = String(s.type || "BOX").toUpperCase();
+        if (t === "BOX") {
+          const x0 = Number(s.x0 || 0) / 1000, x1 = Number(s.x1 || 0) / 1000;
+          const y0 = Number(s.y0 || 0) / 1000, y1 = Number(s.y1 || 0) / 1000;
+          const z0 = Number(s.z0 || 0) / 1000, z1 = Number(s.z1 || 0) / 1000;
+          addConcBox(rg, Math.max(0.02, Math.abs(x1 - x0)), Math.max(0.02, Math.abs(z1 - z0)), Math.max(0.02, Math.abs(y1 - y0)), 0.5 * (x0 + x1), 0.5 * (z0 + z1), 0.5 * (y0 + y1), concMat);
+          trackPt(x0, z0, y0); trackPt(x1, z1, y1);
+        } else if (t === "EXTRUDE_Y" && Array.isArray(s.profile) && s.profile.length >= 3) {
+          const y0 = Number(s.y0 || 0) / 1000, y1 = Number(s.y1 || 0) / 1000;
+          const sh = new THREE.Shape();
+          s.profile.forEach((pt, idx) => {
+            const px = Number(pt[0] || 0) / 1000, pz = Number(pt[1] || 0) / 1000;
+            if (idx === 0) sh.moveTo(px, pz); else sh.lineTo(px, pz);
+            trackPt(px, pz, y0); trackPt(px, pz, y1);
+          });
+          sh.closePath();
+          const ex = new THREE.ExtrudeGeometry(sh, { depth: Math.max(0.02, Math.abs(y1 - y0)), bevelEnabled: false });
+          ex.translate(0, 0, Math.min(y0, y1));
+          addConcMesh(ex, 0, 0, 0, true);
+        } else if (t === "EXTRUDE_X" && Array.isArray(s.profile) && s.profile.length >= 3) {
+          const x0 = Number(s.x0 || 0) / 1000, x1 = Number(s.x1 || 0) / 1000;
+          const sh = new THREE.Shape();
+          s.profile.forEach((pt, idx) => {
+            const py = Number(pt[0] || 0) / 1000, pz = Number(pt[1] || 0) / 1000;
+            if (idx === 0) sh.moveTo(py, pz); else sh.lineTo(py, pz);
+            trackPt(x0, pz, py); trackPt(x1, pz, py);
+          });
+          sh.closePath();
+          const ex = new THREE.ExtrudeGeometry(sh, { depth: Math.max(0.02, Math.abs(x1 - x0)), bevelEnabled: false });
+          ex.rotateY(-Math.PI / 2);
+          ex.translate(Math.max(x0, x1), 0, 0);
+          addConcMesh(ex, 0, 0, 0, true);
+        } else if (t === "CYLINDER" || t === "ANNULAR_CYL") {
+          const cx = Number(s.cx || 0) / 1000, cy = Number(s.cy || 0) / 1000;
+          const z0 = Number(s.z0 || 0) / 1000, z1 = Number(s.z1 || 0) / 1000;
+          const rad = Number(s.radius || s.r_out || 500) / 1000;
+          const h = Math.max(0.05, Math.abs(z1 - z0));
+          addConcMesh(new THREE.CylinderGeometry(rad, rad, h, Number(s.segs || 24)), cx, 0.5 * (z0 + z1), cy, false);
+          trackPt(cx - rad, z0, cy - rad); trackPt(cx + rad, z1, cy + rad);
+        }
+      });
+      if (maxX > minX) {
+        threeCtx.target.set(0.5 * (minX + maxX), 0.5 * (minY + maxY), 0.5 * (minZ + maxZ));
+        idealRadius = Math.max(6.0, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 1.15);
+      }
+    } else if (cid === "pier_rect") {
       const bx = p.bx / 1000, by = p.by / 1000, hz = p.hz / 1000;
       addConcBox(rg, bx, hz, by, 0, hz / 2, 0, concMat);
       threeCtx.target.set(0, hz / 2, 0);
@@ -2325,7 +2386,7 @@
     if (!file) return;
     try {
       const lspText = await file.text();
-      notify(`⏳ Parsing AutoLISP "${file.name}" & verifying 21 CAD layers...`);
+      notify(`⏳ Parsing Pure 3D AutoLISP "${file.name}" (3D Concrete Shape + 3D Rebar Cage)...`);
       const resp = await fetch("/api/rebar-studio/import-lsp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2334,55 +2395,53 @@
           filename: file.name,
           component: state.activeComp,
           save_as_custom: false,
-          theme: _effectivePsciSdTheme(),
         }),
       });
       const data = await resp.json();
-      if (!resp.ok || !data.ok) throw new Error((data && data.detail) || "Invalid .lsp file");
+      if (!resp.ok || !data.ok) throw new Error((data && data.detail) || "Invalid 3D .lsp file");
       pushHistory();
       const tpl = data.template;
-      const impComp = String(tpl.studioComp || state.activeComp || "psci_girder");
-      const impBk = String(tpl.component || (COMPONENTS[impComp] && COMPONENTS[impComp].bridgeKey) || state.activeBridgeComp || "rcc_girder");
+      const impComp = String(tpl.studioComp || state.activeComp || "abutment");
+      const impBk = String(tpl.component || (COMPONENTS[impComp] && COMPONENTS[impComp].bridgeKey) || state.activeBridgeComp || "abutment");
       state.activeComp = impComp;
       state.activeBridgeComp = impBk;
       const st = tpl.studioState || {};
-      state.concreteGrade = st.concreteGrade || tpl.concreteGrade || "M45";
+      state.concreteGrade = st.concreteGrade || tpl.concreteGrade || "M35";
       state.steelGrade = st.steelGrade || tpl.steelGrade || "Fe500D";
-      state.cover = Number(st.cover || tpl.cover || 45);
+      state.cover = Number(st.cover || tpl.cover || 50);
       state.activePattern = st.activePattern || tpl.pattern || "uniform_straight";
-      state.stirrupZone = st.stirrupZone || tpl.stirrupZone || "zoned_3";
+      state.stirrupZone = st.stirrupZone || tpl.stirrupZone || "uniform";
       if (data.params && typeof data.params === "object") {
-        if (impComp === "psci_girder") {
-          const { P: pObj } = getBridgeCtx();
-          const keepBridgeDims = Boolean(pObj && String(pObj.type || "").toLowerCase() === "psci");
-          if (keepBridgeDims) {
-            if (data.params.endBlockL) state.params.endBlockL = Number(data.params.endBlockL);
-            if (data.params.taperL) state.params.taperL = Number(data.params.taperL);
-          } else {
-            Object.assign(state.params, data.params);
-          }
-        } else {
-          Object.assign(state.params, data.params);
-        }
+        Object.assign(state.params, data.params);
       }
-      state.layers = (st.layers || []).map((ly, i) => normalizeLayerBlock(ly, i, impComp));
-      state.customSprayGroups = [];
+      state.customShape3D = Array.isArray(data.shape_3d)
+        ? JSON.parse(JSON.stringify(data.shape_3d))
+        : (Array.isArray(tpl.customShape3D) ? JSON.parse(JSON.stringify(tpl.customShape3D)) : []);
+      const impSpray = Array.isArray(tpl.customSprayGroups) && tpl.customSprayGroups.length
+        ? JSON.parse(JSON.stringify(tpl.customSprayGroups))
+        : [];
+      if (impSpray.length > 0) {
+        // Pure 3D .LSP carries complete Bar Line + Array Path + Gap in customSprayGroups — keep state.layers empty to avoid 2x double-counting!
+        state.layers = [];
+        state.customSprayGroups = impSpray;
+      } else {
+        state.layers = (st.layers || []).map((ly, i) => normalizeLayerBlock(ly, i, impComp));
+        state.customSprayGroups = [];
+      }
       state.customGroups3D = [];
-      state._psciSdSvgCache = data.sd_svg || "";
-      state._psciSdAudit = data.sd_audit || null;
       window.DL_IMPORTED_LSP_STORE = window.DL_IMPORTED_LSP_STORE || {};
       window.DL_IMPORTED_LSP_STORE[impComp] = {
         filename: file.name,
         component: impComp,
         bridge_component: impBk,
+        format: data.format || "DL-3D-TEMPLATE-LSP-2.0",
         content: lspText,
         imported_at: new Date().toISOString(),
       };
       const saved = saveCurrentManualArrangementAsTemplate(tpl.name, true);
-      state._psciSdSvgKey = _computePsciLspKey();
       if (threeCtx) threeCtx.autoFrame = true;
       rerenderTabbody();
-      notify(`✓ Imported 3D Template "${saved.name}" (${data.layers_count} Bar Groups) & synced to 3D Bridge + Handover Pack!`);
+      notify(`✓ Imported 3D Template "${saved.name}" (${state.customShape3D.length} 3D Concrete Solids + ${data.layers_count} 3D Bar Groups) & synced to 3D Bridge + Handover!`);
     } catch (err) {
       notify("AutoLISP Upload failed: " + err.message);
     }
@@ -2544,13 +2603,16 @@
       cover: state.cover,
       params: state.params,
       layers: state.layers,
+      customShape3D: state.customShape3D || [],
       customSprayGroups: state.customSprayGroups || [],
       sprayGroups: getActiveCompiledSprayGroups(),
       customGroups3D: state.customGroups3D || [],
       activePattern: state.activePattern || "uniform_straight",
       cutRatio: Number(state.cutRatio != null ? state.cutRatio : 0.20),
       stirrupZone: state.stirrupZone || "zoned_3",
+      templateId: state.activeTemplateId || "",
       templateName: state.activeTemplateName || "",
+      codeRef: state.activeTemplateCodeRef || "",
       singleBarMode: state.view2dSingleBar !== false,
       cad_settings: (window.DL_CAD_SETTINGS && typeof window.DL_CAD_SETTINGS.get === "function") ? window.DL_CAD_SETTINGS.get() : {},
     };
@@ -2642,6 +2704,7 @@
       stirrupZone: state.stirrupZone,
       params: JSON.parse(JSON.stringify(state.params || {})),
       layers: JSON.parse(JSON.stringify(state.layers || [])),
+      customShape3D: JSON.parse(JSON.stringify(state.customShape3D || [])),
       customSprayGroups: JSON.parse(JSON.stringify(state.customSprayGroups || [])),
       sprayGroups: JSON.parse(JSON.stringify(sprayList)),
     };
@@ -2666,6 +2729,7 @@
         preferredQty: Number(firstGrp.qty || 150),
         preferredMode: firstGrp.mode || "spacing",
         studioState: studioSnap,
+        customShape3D: JSON.parse(JSON.stringify(state.customShape3D || [])),
         sprayGroups: JSON.parse(JSON.stringify(sprayList)),
         customSprayGroups: JSON.parse(JSON.stringify(state.customSprayGroups || [])),
         customGroups3D: [],
@@ -3535,8 +3599,8 @@
         </div>
         <div class="dl-rs-btns">
           <input type="file" id="rs-inp-lsp-file" accept=".lsp,.txt" style="display:none"/>
-          <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:700">📥 Import .LSP</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-exp-lsp" style="border-color:#0f766e;color:#0f766e;font-weight:700">📤 Export .LSP</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:700" title="Import Pure 3D Component Shape + 3D Rebar AutoLISP (.lsp)">📥 Import 3D .LSP</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-lsp" style="border-color:#0f766e;color:#0f766e;font-weight:700" title="Export Pure 3D Component Concrete Shape + 3D Rebar AutoLISP (1:1 mm, Zero 2D)">📤 Export 3D .LSP</button>
           <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-auto-opt-comp">${state.autoOptLoading ? "⏳..." : "⚡ IRC Check"}</button>
         </div>
       </div>
@@ -4990,7 +5054,7 @@
     const leftImpLspBtn = tb.querySelector("#rs-btn-left-imp-lsp");
     if (leftImpLspBtn) leftImpLspBtn.onclick = triggerImpLsp;
 
-    const compExportStem = `REINFORCEMENT_DETAILS_${String(state.activeComp || "COMPONENT").toUpperCase()}`;
+    const compExportStem = `3D_TEMPLATE_${String(state.activeComp || "COMPONENT").toUpperCase()}`;
     const triggerExpLsp = () => downloadServerFile("/api/rebar-studio/export-lsp", `${compExportStem}.lsp`);
     const expLspBtn = tb.querySelector("#rs-btn-exp-lsp");
     if (expLspBtn) expLspBtn.onclick = triggerExpLsp;

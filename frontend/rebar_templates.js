@@ -595,6 +595,9 @@
       preferredMode: input.preferredMode || null,
       studioComp: stComp,
       studioState: input.studioState ? JSON.parse(JSON.stringify(input.studioState)) : null,
+      customShape3D: Array.isArray(input.customShape3D)
+        ? JSON.parse(JSON.stringify(input.customShape3D))
+        : ((input.studioState && Array.isArray(input.studioState.customShape3D)) ? JSON.parse(JSON.stringify(input.studioState.customShape3D)) : []),
       sprayGroups: topSpray,
       customSprayGroups: topCustomSpray,
       customGroups3D: enrichedCgs,
@@ -1689,14 +1692,14 @@
           autoOptEv &&
           chosenEv.weightKg < autoOptEv.weightKg - 1
         );
-        if (autoOptMatch && !customBeatsAutoOpt) {
-          selMode = "auto_optimized";
-          chosenTpl = autoOptMatch;
-          chosenEv = autoOptEv;
-        } else if (stdDefEntry && userCfg.mode !== "force_auto") {
+        if (stdDefEntry && userCfg.mode !== "force_auto") {
           selMode = "default";
           chosenTpl = stdDefEntry.tpl;
           chosenEv = stdDefEntry.ev;
+        } else if (autoOptMatch && !customBeatsAutoOpt) {
+          selMode = "auto_optimized";
+          chosenTpl = autoOptMatch;
+          chosenEv = autoOptEv;
         } else if (chosenTpl && chosenTpl.custom && chosenEv) {
           chosenTpl = _applyAutoEvToCustomTemplate(chosenTpl, chosenEv, dem, activeStudioComp);
         }

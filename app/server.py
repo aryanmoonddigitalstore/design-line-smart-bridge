@@ -1332,36 +1332,22 @@ def api_rebar_studio_export_all_zip(payload: dict[str, Any] | None = None) -> St
 
 @app.post("/api/rebar-studio/import-lsp")
 def api_rebar_studio_import_lsp(payload: dict[str, Any]) -> dict[str, Any]:
-    """Import a rule-governed or standalone AutoCAD `.lsp` file as a Custom Rebar Template for ANY of the 13 components."""
+    """Import a Pure 3D Component Shape + 3D Rebar AutoLISP (`.lsp`) template for ANY of the 13 components (Zero 2D!)."""
     try:
-        from app.rebar_autolisp_engine import parse_imported_lsp_to_template, render_component_lsp_bundle
+        from app.rebar_3d_template_lsp import parse_imported_3d_template_lsp
         lsp_text = str(payload.get("lsp_text") or payload.get("content") or "")
-        fb_comp = str(payload.get("component") or payload.get("activeComp") or "psci_girder")
-        fname = str(payload.get("filename") or f"Custom_{fb_comp}.lsp")
+        fb_comp = str(payload.get("component") or payload.get("activeComp") or "abutment")
+        fname = str(payload.get("filename") or f"3D_TEMPLATE_{fb_comp.upper()}.lsp")
         save_custom = payload.get("save_as_custom", True) is not False
         set_def = bool(payload.get("set_as_default", False))
-        parsed = parse_imported_lsp_to_template(lsp_text, filename=fname, fallback_comp=fb_comp)
+        parsed = parse_imported_3d_template_lsp(lsp_text, filename=fname, fallback_comp=fb_comp)
         tpl = parsed["template"]
         if payload.get("custom_name"):
             tpl["name"] = str(payload["custom_name"]).strip()
         store_snap = None
         if save_custom:
             store_snap = rebar_template_store.upsert_custom_template(tpl, set_as_default=set_def)
-        bundle = render_component_lsp_bundle(
-            {
-                "component": tpl["studioComp"],
-                "params": tpl["defaultParams"],
-                "cover_mm": tpl["cover"],
-                "concreteGrade": tpl["concreteGrade"],
-                "steelGrade": tpl["steelGrade"],
-                "templateName": tpl["name"],
-                "layers": tpl["studioState"]["layers"],
-            },
-            theme=str(payload.get("theme") or "dark"),
-        )
         parsed["store"] = store_snap
-        parsed["sd_svg"] = bundle["svg_text"]
-        parsed["sd_audit"] = bundle["audit"]
         return parsed
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1369,16 +1355,12 @@ def api_rebar_studio_import_lsp(payload: dict[str, Any]) -> dict[str, Any]:
 
 @app.post("/api/rebar-studio/export-lsp")
 def api_rebar_studio_export_lsp(payload: dict[str, Any]) -> StreamingResponse:
-    """Export parametric 21-layer ACI-colored Hybrid `DL-SD AutoLISP (.lsp)` for ANY of the 13 bridge components."""
+    """Export 100% Pure 3D Component Concrete Shape + 3D Rebar AutoLISP (`DL-3D-TEMPLATE-LSP-2.0`, 1:1 mm, Zero 2D!)."""
     try:
-        from app.rebar_autolisp_engine import generate_component_parametric_lsp
-        cid = str((payload or {}).get("component") or (payload or {}).get("activeComp") or "psci_girder").strip().lower()
-        lsp_str = generate_component_parametric_lsp(payload or {})
-        if cid == "psci_girder":
-            sp_m = round(float(((payload or {}).get("params") or {}).get("span", 44500)) / 1000.0, 1)
-            fname = f"REINFORCEMENT_DETAILS_{sp_m}m_PSC_L_GIRDER.lsp"
-        else:
-            fname = f"REINFORCEMENT_DETAILS_{cid.upper()}.lsp"
+        from app.rebar_3d_template_lsp import generate_component_3d_template_lsp
+        cid = str((payload or {}).get("component") or (payload or {}).get("activeComp") or "abutment").strip().lower()
+        lsp_str = generate_component_3d_template_lsp(payload or {})
+        fname = f"3D_TEMPLATE_{cid.upper()}.lsp"
         return StreamingResponse(
             io.BytesIO(lsp_str.encode("utf-8")),
             media_type="text/plain; charset=utf-8",
