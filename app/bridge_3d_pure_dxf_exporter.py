@@ -1699,10 +1699,10 @@ def _build_3d_rebar_cages(
             for d_i in range(1, n_int_d + 1):
                 xg_stations.append((x_brg0 + (x_brg1 - x_brg0) * d_i / float(n_int_d + 1), False))
             for xd, is_end in xg_stations:
-                bw_xg = (320.0 if btype == "psci" else 350.0) if is_end else (250.0 if btype == "psci" else 280.0)
+                bw_xg = (400.0 if btype == "psci" else 350.0) if is_end else (300.0 if btype == "psci" else 280.0)
                 _emit_component(
                     "cross_girder",
-                    {"cgL": cg_l_mm, "cgB": bw_xg, "cgD": h_xg_mm},
+                    {"cgL": cg_l_mm, "cgW": bw_xg, "cgB": bw_xg, "cgD": h_xg_mm},
                     lambda xm, ym, zm, xdc=xd, ymc=y_mid_g, zbx=z_bot_xg: (xdc + ym + (ymc + xm) * skew_tan, ymc + xm, zbx + zm),
                     bucket_key="super",
                     max_draw_per_group=20,
@@ -1794,9 +1794,17 @@ def _build_3d_rebar_cages(
         z_af_top = float(ab["z_afnd_top"])
         z_ab_cbot = float(ab["z_ab_cap_bot"])
         h_ab = max(1800.0, z_ab_cbot - z_af_top)
+        ab_p_emit = {"abL": W, "abH": h_ab, "abT": float(ctx.abut_stem_t_mm or 1000.0), "capH": float(ctx.abut_cap_h_mm or (600.0 if btype == "psci" else 900.0))}
+        if btype == "psci":
+            ab_p_emit.update({
+                "frontProj": 100.0, "corbB": 900.0, "dirtWallT": 300.0,
+                "dirtWallH": max(1600.0, min(3200.0, D_sup + 200.0)),
+                "returnWallL": 4500.0, "rwTopT": 450.0, "rwBotT": 850.0,
+                "hasSub01Details": True,
+            })
         _emit_component(
             "abutment",
-            {"abL": W, "abH": h_ab, "abT": float(ctx.abut_stem_t_mm or 900.0), "capH": float(ctx.abut_cap_h_mm or 900.0)},
+            ab_p_emit,
             lambda xm, ym, zm, xac=xa, sb=sgn_b, z0a=z_af_top: (xac + sb * xm + ym * skew_tan, ym, z0a + zm),
             bucket_key="abut",
             max_draw_per_group=28,
@@ -1806,9 +1814,15 @@ def _build_3d_rebar_cages(
         af_h = float(ctx.abut_cap_fnd_h_mm or 1200.0)
         z_af_bot = z_af_top - af_h
         if "open" in fnd_kind_a or "raft" in fnd_kind_a:
+            of_p_emit = {"ftX": af_w, "ftY": af_l, "ftD": af_h}
+            if btype == "psci":
+                of_p_emit.update({
+                    "isSlopedRaft": True, "edgeD": max(500.0, round(0.5 * af_h, 1)),
+                    "toeL": round(0.20 * af_w, 1), "stemT": float(ctx.abut_stem_t_mm or 1000.0),
+                })
             _emit_component(
                 "open_footing",
-                {"ftX": af_w, "ftY": af_l, "ftD": af_h},
+                of_p_emit,
                 lambda xm, ym, zm, xac=(xa + sgn_b * 200.0), zb=z_af_bot: (xac + xm + ym * skew_tan, ym, zb + zm),
                 bucket_key="found",
                 max_draw_per_group=24,

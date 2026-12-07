@@ -1719,7 +1719,24 @@ def _point_concrete_defect_mm(cid: str, params: dict[str, Any], cov: float, pt: 
 
     if cid == "abutment":
         L_a, H_a, T_a = float(params.get("abL", 8500)), float(params.get("abH", 5000)), float(params.get("abT", 1000))
-        if abs(y) > 0.5 * L_a - min_c or x < -0.5 * T_a - 720.0 or x > 0.5 * T_a + 140.0 or z < min_c or z > H_a + 2700.0 - min_c:
+        has_sub01 = bool(params.get("hasSub01Details")) or float(params.get("returnWallL", 0) or 0) > 0
+        cap_h = float(params.get("capH", 600.0 if has_sub01 else 700.0))
+        corb_b = float(params.get("corbB", 900.0 if has_sub01 else 700.0))
+        front_p = float(params.get("frontProj", 100.0))
+        dw_h = float(params.get("dirtWallH", 2520.0 if has_sub01 else 1950.0))
+        z_max = H_a + cap_h + dw_h - min(min_c, 32.0)  # IRC:112 dirt wall / top parapet uses 45mm cover (tol 13mm)
+        # Check return walls (both ends y = ±L_a/2 extending rearwards by returnWallL)
+        if has_sub01:
+            rw_l = float(params.get("returnWallL", 4500.0))
+            rw_bt = float(params.get("rwBotT", 850.0))
+            in_rw = (
+                (0.5 * L_a - rw_bt - 40.0 <= abs(y) <= 0.5 * L_a - min_c + 15.0)
+                and (-0.5 * T_a - corb_b - rw_l + min_c - 20.0 <= x <= -0.5 * T_a + 120.0)
+                and (min_c <= z <= z_max)
+            )
+            if in_rw:
+                return None
+        if abs(y) > 0.5 * L_a - min_c + 15.0 or x < -0.5 * T_a - corb_b - 25.0 or x > 0.5 * T_a + front_p + 45.0 or z < min_c or z > z_max:
             return f"({x:.0f},{y:.0f},{z:.0f}mm) protrudes outside abutment/cap/dirt-wall envelope"
         return None
 

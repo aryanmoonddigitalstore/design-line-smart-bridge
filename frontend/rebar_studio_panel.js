@@ -303,6 +303,9 @@
       { role: "curtailed", label: "Top Hogging / Longitudinal Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#f59e0b" },
       { role: "top_bar", label: "Free-Edge / Kerb Stiffening Beam Bars", mode: "count", shape: "21 (U-Bar)", color: "#06b6d4" },
       { role: "deck_tr", label: "Transverse Distribution 2-Mat (>=20% Main)", mode: "spacing", shape: "00 (Straight)", color: "#3b82f6" },
+      { role: "deck_tr_top", label: "Deck Slab Top Transverse Main Mat (d1)", mode: "spacing", shape: "21 (U-Bar)", color: "#3b82f6" },
+      { role: "deck_tr_bot", label: "Deck Slab Bottom Transverse Main Mat (d3)", mode: "spacing", shape: "21 (U-Bar)", color: "#2563eb" },
+      { role: "end_edge", label: "Expansion-Joint End & Edge U-Hairpins (d7/d8)", mode: "spacing", shape: "21 (U-Bar)", color: "#14b8a6" },
       { role: "end_burst", label: "End-Zone PT Anchorage Bursting Ties (135°)", mode: "spacing", shape: "51 (135° Tie)", color: "#8b5cf6" },
       { role: "haunch", label: "M40 New Jersey Crash Barrier Profiled Loops (IRC:5)", mode: "spacing", shape: "21 (U-Bar)", color: "#10b981" },
       { role: "cb_long", label: "M40 Crash Barrier Longitudinal Bars (8/Side)", mode: "count", shape: "00 (Straight)", color: "#0ea5e9" },
@@ -350,14 +353,24 @@
       { role: "tie", label: "Bored Pile 3-Zone Helical Spiral (135° Hooks)", mode: "spacing", shape: "77 (Helical)", color: "#3b82f6" },
     ],
     abutment: [
-      { role: "main", label: "Earth-Face Stem Verticals (50% Cut-Off)", mode: "spacing", shape: "11 (L-Hook)", color: "#ef4444" },
-      { role: "curtailed", label: "River/Stream-Face Stem Verticals (L-Hook)", mode: "spacing", shape: "11 (L-Hook)", color: "#f59e0b" },
+      { role: "main", label: "Earth-Face Stem Verticals (s1/s1a 50% Cut-Off)", mode: "spacing", shape: "11 (L-Hook)", color: "#ef4444" },
+      { role: "curtailed", label: "River/Front-Face Stem Verticals (s1b L-Hook)", mode: "spacing", shape: "11 (L-Hook)", color: "#f59e0b" },
+      { role: "end_vert", label: "Shaft Transverse End-Face Verticals (s2)", mode: "count", shape: "21 (U-Bar)", color: "#fb923c" },
       { role: "tie", label: "Both-Face Full-Height Horizontal Binders", mode: "spacing", shape: "11 (L-Hook)", color: "#3b82f6" },
-      { role: "link", label: "Through-Stem 135° Shear & Anti-Buckling Links", mode: "spacing", shape: "31 (Crosstie)", color: "#a855f7" },
-      { role: "top_bar", label: "Abutment Seat Cap Top & Bot Longitudinal Bars", mode: "count", shape: "21 (U-Bar)", color: "#06b6d4" },
-      { role: "cap_tie", label: "Abutment Seat Cap Closed 135° Shear Stirrups", mode: "spacing", shape: "51 (135° Tie)", color: "#ec4899" },
-      { role: "haunch", label: "Corbel-Safe Dirt-Wall U-Bars + Bracket", mode: "spacing", shape: "21 (U-Bar)", color: "#10b981" },
-      { role: "dw_dist", label: "Dirt-Wall Both-Face Horizontal Distribution", mode: "spacing", shape: "00 (Straight)", color: "#84cc16" },
+      { role: "earth_horz", label: "Earth-Face Horizontal Binder U-Bars (s3)", mode: "spacing", shape: "11 (L-Hook)", color: "#3b82f6" },
+      { role: "front_horz", label: "Front/Other-Face Horizontal Binders (s3a)", mode: "spacing", shape: "11 (L-Hook)", color: "#60a5fa" },
+      { role: "link", label: "Through-Stem 135° Shear & Anti-Buckling Links (s4)", mode: "spacing", shape: "31 (Crosstie)", color: "#a855f7" },
+      { role: "top_bar", label: "Abutment Seat Cap Top & Bot Longitudinal Bars (c1/c2)", mode: "count", shape: "21 (U-Bar)", color: "#06b6d4" },
+      { role: "cap_side", label: "Abutment Cap Front & Rear Face Skin U-Bars (c3/c4)", mode: "count", shape: "21 (U-Bar)", color: "#22d3ee" },
+      { role: "cap_tie", label: "Abutment Seat Cap Closed 135° Shear Stirrups (c5)", mode: "spacing", shape: "51 (135° Tie)", color: "#ec4899" },
+      { role: "haunch", label: "Corbel-Safe Dirt-Wall Earth-Face Verticals (d1)", mode: "spacing", shape: "21 (U-Bar)", color: "#10b981" },
+      { role: "dw_front", label: "Dirt-Wall Front-Face Verticals & Bracket Diagonal (d2/d8)", mode: "spacing", shape: "11 (L-Hook)", color: "#34d399" },
+      { role: "dw_dist", label: "Dirt-Wall Both-Face Horizontal Distribution (d3..d7)", mode: "spacing", shape: "00 (Straight)", color: "#84cc16" },
+      { role: "ped_vert", label: "Bearing Pedestal Orthogonal Vertical U-Bars (p1/p2)", mode: "spacing", shape: "21 (U-Bar)", color: "#e11d48" },
+      { role: "ped_tie", label: "Bearing Pedestal Horizontal Ties & Mesh (p3/m1)", mode: "spacing", shape: "51 (135° Tie)", color: "#f43f5e" },
+      { role: "ret_vert", label: "Return Wall Earth & Outer Face Verticals (r2/r3/r3a)", mode: "spacing", shape: "11 (L-Hook)", color: "#14b8a6" },
+      { role: "ret_horz", label: "Return Wall Earth & Outer Face Horizontals (r1/r4..r11)", mode: "spacing", shape: "11 (L-Hook)", color: "#0d9488" },
+      { role: "stopper_cage", label: "Seismic Stoppers Anchor & Stirrup Cages (Ts/Ls/m2)", mode: "spacing", shape: "51 (135° Tie)", color: "#eab308" },
     ],
     psci_girder: [
       { role: "pt_tendon", label: "Splayed Parabolic PT Cables (12T15.2 / 19T15.2 LRPC)", mode: "count", shape: "PT (Parabolic)", color: "#d946ef" },
@@ -860,6 +873,17 @@
         state.params.abL = clamp(W_mm, 6000, 14000);
         state.params.abH = clamp(Math.round((ab.H || 5.0) * 1000), 2800, 9500);
         state.params.abT = clamp(Math.round((ab.ts || 1.0) * 1000), 600, 1600);
+        if (String((pObj && pObj.type) || "").toLowerCase() === "psci") {
+          state.params.hasSub01Details = true;
+          state.params.capH = 600;
+          state.params.frontProj = 100;
+          state.params.corbB = 900;
+          state.params.dirtWallT = 300;
+          state.params.dirtWallH = clamp(Math.round((((S && (S.Dsup || S.D)) || 2.52)) * 1000), 1600, 3200);
+          state.params.returnWallL = 4500;
+          state.params.rwTopT = 450;
+          state.params.rwBotT = 850;
+        }
       } else if (cid === "psci_girder") {
         const gLenMm = Math.max(16000, L_mm - 500);
         const isLongPsc = L_mm >= 35000;
@@ -881,12 +905,19 @@
       } else if (cid === "cross_girder") {
         state.params.cgL = clamp(W_mm - 1800, 3000, 12000);
         state.params.cgD = clamp(Math.round((((S && (S.Dsup || S.D)) || pObj.Dman || 1.6) - ((S && S.ds) || 0.24)) * 1000), 700, 2200);
+        state.params.cgW = String((pObj && pObj.type) || "").toLowerCase() === "psci" ? 400 : 350;
       } else if (cid === "open_footing") {
         const f = (pier && pier.fnd) || (ab && ab.f);
         if (f) {
-          state.params.ftX = clamp(Math.round((f.B || f.Lx || 4.8) * 1000), 2800, 9000);
+          state.params.ftX = clamp(Math.round((f.B || f.Lx || 4.8) * 1000), 2800, 14000);
           state.params.ftY = clamp(Math.round((f.L || f.Ly || W_mm / 1000) * 1000), 4000, 14000);
-          state.params.ftD = clamp(Math.round((f.t || f.tc || 1.2) * 1000), 700, 2200);
+          state.params.ftD = clamp(Math.round((f.t || f.tc || 1.2) * 1000), 700, 2400);
+        }
+        if (String((pObj && pObj.type) || "").toLowerCase() === "psci") {
+          state.params.isSlopedRaft = true;
+          state.params.edgeD = Math.max(500, Math.round(0.5 * (state.params.ftD || 2000)));
+          state.params.toeL = Math.round(0.20 * (state.params.ftX || 12500));
+          state.params.stemT = clamp(Math.round(((ab && ab.ts) || 1.0) * 1000), 700, 1600);
         }
       } else if (cid === "well_caisson") {
         const f = (pier && pier.fnd) || (ab && ab.f);
@@ -1695,19 +1726,58 @@
       idealRadius = Math.max(9.5, Math.max(lx, ly) * 1.6);
     } else if (cid === "abutment") {
       const L = p.abL / 1000, H = p.abH / 1000, T = p.abT / 1000;
-      const capH = 0.90, dwH = 1.80, dwT = 0.35, corbB = 0.42;
-      const yCapMid = H + 0.5 * capH;
+      const hasSub01 = Boolean(p.hasSub01Details);
+      const capH = (p.capH || (hasSub01 ? 600 : 900)) / 1000;
+      const dwH = (p.dirtWallH || (hasSub01 ? 2520 : 1800)) / 1000;
+      const dwT = (p.dirtWallT || (hasSub01 ? 300 : 350)) / 1000;
+      const corbB = (p.corbB || (hasSub01 ? 900 : 420)) / 1000;
+      const frontP = (p.frontProj || (hasSub01 ? 100 : 150)) / 1000;
+      const yCapMid = H + (hasSub01 ? 0.35 : 0.5) * capH;
       const shape = new THREE.Shape();
-      shape.moveTo(0, 0); shape.lineTo(T, 0); shape.lineTo(T, H); shape.lineTo(T + 0.15, yCapMid);
-      shape.lineTo(T + 0.15, H + capH); shape.lineTo(-corbB + dwT, H + capH); shape.lineTo(-corbB + dwT, H + capH + dwH);
+      shape.moveTo(0, 0); shape.lineTo(T, 0); shape.lineTo(T, H); shape.lineTo(T + frontP, yCapMid);
+      shape.lineTo(T + frontP, H + capH); shape.lineTo(-corbB + dwT, H + capH); shape.lineTo(-corbB + dwT, H + capH + dwH);
       shape.lineTo(-corbB, H + capH + dwH); shape.lineTo(-corbB, H + capH + dwH - 0.30);
-      shape.lineTo(-corbB - 0.32, H + capH + dwH - 0.30); shape.lineTo(-corbB - 0.32, H + capH + dwH - 0.52);
-      shape.lineTo(-corbB, H + capH + dwH - 0.78); shape.lineTo(-corbB, yCapMid); shape.lineTo(0, H); shape.closePath();
+      shape.lineTo(-corbB - 0.30, H + capH + dwH - 0.30); shape.lineTo(-corbB - 0.30, H + capH + dwH - 0.60);
+      shape.lineTo(-corbB, H + capH + dwH - 0.90); shape.lineTo(-corbB, yCapMid); shape.lineTo(0, H); shape.closePath();
       const exGeo = new THREE.ExtrudeGeometry(shape, { depth: L, bevelEnabled: false });
       exGeo.translate(-T / 2, 0, -L / 2);
       addConcMesh(exGeo, 0, 0, 0, true);
-      threeCtx.target.set(0, (H + capH) * 0.5, 0);
-      idealRadius = Math.max(10.5, L * 1.15);
+      if (hasSub01) {
+        // SUB01: 3 Bearing Pedestals (900x900x375), 2 Outer Long. + 2 Inner Trans. Seismic Stoppers, & Both-Side Tapered Full-Depth Return Walls!
+        const spG = Math.min(3.0, (L - 2.0) / 2);
+        const xPed = -0.05 * T;
+        [-spG, 0, spG].forEach(zPed => {
+          addConcBox(rg, 0.90, 0.375, 0.90, xPed, H + capH + 0.1875, zPed, concMat);
+        });
+        const xSt = -0.5 * T - corbB + dwT + 0.32;
+        [-0.5 * L + 0.68, +0.5 * L - 0.68].forEach(zLs => {
+          addConcBox(rg, 0.52, 1.20, 0.75, xSt, H + capH + 0.60, zLs, concMat);
+        });
+        [-0.5 * spG, +0.5 * spG].forEach(zTs => {
+          addConcBox(rg, 0.70, 0.55, 0.80, xSt + 0.12, H + capH + 0.275, zTs, concMat);
+        });
+        const rwL = (p.returnWallL || 4500) / 1000;
+        const rwTopT = (p.rwTopT || 450) / 1000;
+        const rwBotT = (p.rwBotT || 850) / 1000;
+        const rwH = H + capH + dwH;
+        const xRw0 = -0.5 * T - corbB;
+        [-1, 1].forEach(side => {
+          const rwSh = new THREE.Shape();
+          if (side < 0) {
+            rwSh.moveTo(-0.5 * L, 0); rwSh.lineTo(-0.5 * L + rwBotT, 0);
+            rwSh.lineTo(-0.5 * L + rwTopT, rwH); rwSh.lineTo(-0.5 * L, rwH); rwSh.closePath();
+          } else {
+            rwSh.moveTo(0.5 * L - rwBotT, 0); rwSh.lineTo(0.5 * L, 0);
+            rwSh.lineTo(0.5 * L, rwH); rwSh.lineTo(0.5 * L - rwTopT, rwH); rwSh.closePath();
+          }
+          const rwGeo = new THREE.ExtrudeGeometry(rwSh, { depth: rwL, bevelEnabled: false });
+          rwGeo.rotateY(-Math.PI / 2);
+          rwGeo.translate(xRw0, 0, 0);
+          addConcMesh(rwGeo, 0, 0, 0, true);
+        });
+      }
+      threeCtx.target.set(hasSub01 ? -1.4 : 0, (H + capH + (hasSub01 ? 0.5 * dwH : 0)) * 0.5, 0);
+      idealRadius = Math.max(hasSub01 ? 13.5 : 10.5, L * (hasSub01 ? 1.45 : 1.15));
     } else if (cid === "psci_girder") {
       // Authentic 3-Zone Precast PSC L-Girder (Zone 1: Solid End-Blocks -> Zone 2: Stepped Web Taper -> Zone 3: Bulb-I Mid-Span + Ghost Deck Interface)
       const W = (p.deckW || 8400) / 1000, D = (p.girderD || 3020) / 1000, wb = (p.webB || 300) / 1000, bulbW = (p.bulbW || 900) / 1000;
@@ -1845,12 +1915,32 @@
       threeCtx.target.set(0, cd / 2 + 0.15, 0); idealRadius = Math.max(7.8, deckW_cg * 1.25);
     } else if (cid === "open_footing") {
       const fx = (p.ftX || 4800) / 1000, fyW = (p.ftY || 8200) / 1000, fd = (p.ftD || 1200) / 1000, pedW = (p.pedW || 1600) / 1000;
-      addConcBox(rg, fx, fd, fyW, 0, fd / 2, 0, concMat);
-      addConcBox(rg, pedW, 0.55, fyW * 0.65, 0, fd + 0.275, 0, concMat);
-      // 150 mm M15 PCC levelling course under open footing (06/12 ASTRA DXF)
       const pccMat = new THREE.MeshPhysicalMaterial({ color: 0x94a3b8, transparent: true, opacity: Math.min(0.24, effOpac), depthWrite: false });
-      addConcBox(rg, fx + 0.20, 0.15, fyW + 0.20, 0, -0.075, 0, pccMat);
-      threeCtx.target.set(0, fd * 0.6, 0); idealRadius = Math.max(9.5, Math.max(fx, fyW) * 1.25);
+      if (p.isSlopedRaft) {
+        // Authentic SUB01 / FDN01 Asymmetric Sloped Tapered Raft (2000->1000mm, Toe 2500 + Stem 1000 + Heel 9000) + 100mm M15 PCC!
+        const ed = (p.edgeD || 0.5 * (p.ftD || 2000)) / 1000;
+        const toeL = (p.toeL || 0.20 * (p.ftX || 12500)) / 1000;
+        const stemT = (p.stemT || 1000) / 1000;
+        const xSt0 = -0.5 * fx + toeL, xSt1 = xSt0 + stemT;
+        const rfSh = new THREE.Shape();
+        rfSh.moveTo(-0.5 * fx, 0);
+        rfSh.lineTo(+0.5 * fx, 0);
+        rfSh.lineTo(+0.5 * fx, ed);
+        rfSh.lineTo(xSt1, fd);
+        rfSh.lineTo(xSt0, fd);
+        rfSh.lineTo(-0.5 * fx, ed);
+        rfSh.closePath();
+        const rfGeo = new THREE.ExtrudeGeometry(rfSh, { depth: fyW, bevelEnabled: false });
+        rfGeo.translate(0, 0, -0.5 * fyW);
+        addConcMesh(rfGeo, 0, 0, 0, true);
+        addConcBox(rg, stemT, 0.70, fyW, 0.5 * (xSt0 + xSt1), fd + 0.35, 0, concMat);
+        addConcBox(rg, fx + 0.30, 0.10, fyW + 0.30, 0, -0.05, 0, pccMat);
+      } else {
+        addConcBox(rg, fx, fd, fyW, 0, fd / 2, 0, concMat);
+        addConcBox(rg, pedW, 0.55, fyW * 0.65, 0, fd + 0.275, 0, concMat);
+        addConcBox(rg, fx + 0.20, 0.15, fyW + 0.20, 0, -0.075, 0, pccMat);
+      }
+      threeCtx.target.set(0, fd * 0.6, 0); idealRadius = Math.max(10.5, Math.max(fx, fyW) * 1.25);
     } else if (cid === "well_caisson") {
       // Authentic Circular Well Caisson: Solid Well Cap + Hollow Steining + Tapered 37° Well Curb & Cutting Edge (IRC:78)
       const wd = (p.wellDia || 7000) / 1000, stT = (p.steinT || 1100) / 1000, wh = (p.wellH || 14000) / 1000, cd = (p.capD || 1800) / 1000;

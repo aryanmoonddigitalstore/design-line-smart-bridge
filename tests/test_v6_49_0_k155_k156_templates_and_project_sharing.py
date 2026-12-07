@@ -22,7 +22,7 @@ from app.server import app
 
 def test_k155_default_3d_templates_match_15sheet_lsp_and_patch_e2e():
     """Verify all 6 Consultant PSC 3D templates have 1:1 LSP names/marks, export GAD & bar data, and compile 16/16 sheets."""
-    assert APP_VERSION.startswith("6.49.")
+    assert APP_VERSION.startswith(("6.49.", "6.50."))
     assert BASE_HTML_PATH.stat().st_size == 809_216
     html_out = build_wrapped_html()
     assert f"/static/project_workspace.js?v={APP_VERSION}" in html_out

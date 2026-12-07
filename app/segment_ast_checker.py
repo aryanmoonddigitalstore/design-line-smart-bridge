@@ -249,6 +249,21 @@ def slice_spray_groups_ast_at_station(
     contributing_marks: list[str] = []
 
     z_split = float(meta["z_split"])
+    if studio_comp == "open_footing" and bool((params or {}).get("isSlopedRaft")):
+        fx_s = max(1000.0, float((params or {}).get("ftX", 12500.0)))
+        fd_s = max(500.0, float((params or {}).get("ftD", 2000.0)))
+        ed_s = max(300.0, float((params or {}).get("edgeD", 0.5 * fd_s)))
+        toe_s = max(500.0, float((params or {}).get("toeL", 0.20 * fx_s)))
+        stm_s = max(400.0, float((params or {}).get("stemT", 1000.0)))
+        x_from_toe = max(0.0, min(fx_s, eff_coord - s0))
+        if x_from_toe < toe_s:
+            h_loc_s = ed_s + (fd_s - ed_s) * (x_from_toe / max(1.0, toe_s))
+        elif x_from_toe <= toe_s + stm_s:
+            h_loc_s = fd_s
+        else:
+            heel_s = max(1.0, fx_s - toe_s - stm_s)
+            h_loc_s = fd_s - (fd_s - ed_s) * ((x_from_toe - toe_s - stm_s) / heel_s)
+        z_split = 0.50 * h_loc_s
     divisor = max(1.0, float(meta["divisor"]))
     window_half = min(650.0, max(350.0, 0.06 * span_len))
     # Keep the full stirrup-sampling window strictly inside [s0 + cover, s1 - cover] so support faces (0.0L / 1.0L)
@@ -332,9 +347,12 @@ def slice_spray_groups_ast_at_station(
 
         # Flexural / Axial bars piercing the cross-section plane at `eff_coord`
         group_hit = False
-        for poly in polys:
+        a_bar_pri = PI * (dia ** 2) / 4.0 if role != "pt_tendon" else a_bar
+        a_bar_alt = PI * (alt_dia ** 2) / 4.0 if (alt_dia > 0 and role != "pt_tendon") else a_bar_pri
+        for poly_i, poly in enumerate(polys):
             if len(poly) < 2:
                 continue
+            a_use = a_bar if role == "pt_tendon" else (a_bar_alt if (alt_dia > 0 and (poly_i % 2 == 1)) else a_bar_pri)
             # Find first segment of the polyline crossing `eff_coord` along `ai`
             for k in range(len(poly) - 1):
                 p0, p1 = poly[k], poly[k + 1]
@@ -349,18 +367,18 @@ def slice_spray_groups_ast_at_station(
                     if ax == "z":
                         # Vertical member: split by face (x < 0 vs x >= 0) and accumulate total perimeter steel
                         if px <= 0.0:
-                            ast_bot_raw += a_bar * scale_cnt
+                            ast_bot_raw += a_use * scale_cnt
                             n_bot_raw += 1
                         else:
-                            ast_top_raw += a_bar * scale_cnt
+                            ast_top_raw += a_use * scale_cnt
                             n_top_raw += 1
                     else:
                         # Horizontal beam / slab / cap: split by bottom (tension sag) vs top (hogging)
                         if pz < z_split:
-                            ast_bot_raw += a_bar * scale_cnt
+                            ast_bot_raw += a_use * scale_cnt
                             n_bot_raw += 1
                         else:
-                            ast_top_raw += a_bar * scale_cnt
+                            ast_top_raw += a_use * scale_cnt
                             n_top_raw += 1
                     group_hit = True
                     break  # count each continuous bar once per section cut
@@ -1406,6 +1424,11 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
             cw_m = max(2.0, float(prms.get("cellW", 4000)) / 1000.0)
             mu_peak = round(55.0 * cw_m, 1)
             vu_peak = round(2.6 * mu_peak / cw_m, 1)
+        elif studio_comp == "open_footing" and bool(prms.get("isSlopedRaft")):
+            # Retaining Abutment Cantilever Sloped Raft (SUB01/FDN01): Toe (bottom tension) + Heel (top tension)
+            toe_m = max(1.0, float(prms.get("toeL", 2500.0)) / 1000.0)
+            mu_peak = round(min(1450.0, 220.0 * toe_m * toe_m), 1)
+            vu_peak = round(2.2 * mu_peak / max(1.5, toe_m), 1)
         else:  # pile_cap, open_footing
             mu_peak = round(140.0 * span_m, 1)
             vu_peak = round(2.8 * mu_peak / span_m, 1)
@@ -1467,6 +1490,27 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
                     # Cantilever pier / well seismic moment (max at base r=0.0, ~25% at top)
                     f_z = 0.25 + 0.75 * (1.0 - r)
                     stations_input.append({"ratio": r, "mu_pos": mu_peak * f_z, "mu_neg": 0.0, "vu": vu_peak, "pu": pu_peak * (0.85 + 0.15 * (1.0 - r))})
+            elif studio_comp == "open_footing" and bool(prms.get("isSlopedRaft")):
+                # Retaining Abutment Sloped Raft: Toe (r <= r_st0) = upward soil reaction (bottom tension),
+                # Heel (r >= r_st1) = downward backfill overburden (top tension), tapering to 0 at free tips!
+                fx_s = max(1000.0, float(prms.get("ftX", 12500.0)))
+                toe_s = max(500.0, float(prms.get("toeL", 0.20 * fx_s)))
+                stm_s = max(400.0, float(prms.get("stemT", 1000.0)))
+                r_st0 = toe_s / fx_s
+                r_st1 = (toe_s + stm_s) / fx_s
+                if r <= r_st0:
+                    arm = r / max(0.05, r_st0)
+                    mu_pos_r = mu_peak * (arm ** 2)
+                    mu_neg_r = 0.0
+                elif r <= r_st1:
+                    mu_pos_r = mu_peak * 0.85
+                    mu_neg_r = mu_peak * 1.15
+                else:
+                    arm = max(0.0, (1.0 - r) / max(0.05, 1.0 - r_st1))
+                    mu_pos_r = 0.0
+                    mu_neg_r = mu_peak * 1.35 * (arm ** 2)
+                vu_r = vu_peak * (0.35 + 0.65 * max(0.0, 1.0 - abs(r - 0.5 * (r_st0 + r_st1)) * 2.0))
+                stations_input.append({"ratio": r, "mu_pos": mu_pos_r, "mu_neg": mu_neg_r, "vu": vu_r, "pu": 0.0})
             else:
                 # Beam / Slab parabolic BMD (simply-supported OR continuous hogging at ends)
                 if is_continuous:
@@ -1486,6 +1530,21 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
         vu_v = float(rec.get("vu", 0.0))
         pu_v = float(rec.get("pu", 0.0))
 
+        d_eff_loc = d_eff
+        if studio_comp == "open_footing" and bool(prms.get("isSlopedRaft")):
+            fx_s = max(1000.0, float(prms.get("ftX", 12500.0)))
+            fd_s = max(500.0, float(prms.get("ftD", 2000.0)))
+            ed_s = max(300.0, float(prms.get("edgeD", 0.5 * fd_s)))
+            toe_s = max(500.0, float(prms.get("toeL", 0.20 * fx_s)))
+            stm_s = max(400.0, float(prms.get("stemT", 1000.0)))
+            x_ft = r * fx_s
+            if x_ft < toe_s:
+                h_loc_s = ed_s + (fd_s - ed_s) * (x_ft / max(1.0, toe_s))
+            elif x_ft <= toe_s + stm_s:
+                h_loc_s = fd_s
+            else:
+                h_loc_s = fd_s - (fd_s - ed_s) * ((x_ft - toe_s - stm_s) / max(1.0, fx_s - toe_s - stm_s))
+            d_eff_loc = max(350.0, h_loc_s - cov - 16.0)
         sl = slice_spray_groups_ast_at_station(studio_comp, prms, cov, sgroups, r, evaluated_cache=ev_cache)
         if studio_comp == "well_caisson":
             # IRC:78 Cl. 708.2.5: Hollow steining ring area Ag_ring = pi*(Ro^2 - Ri^2), min 0.12% vertical steel
@@ -1503,20 +1562,20 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
             ast_prov_b = sl["ast_prov_total_mm2"]
             ast_req_t, ast_prov_t = 0.0, 0.0
         elif studio_comp == "abutment":
-            ast_req_b = calc_irc112_flex_ast_mm2(mu_p, b_fl, d_eff, fck, fy)
+            ast_req_b = calc_irc112_flex_ast_mm2(mu_p, b_fl, d_eff_loc, fck, fy)
             ast_prov_b = max(sl["ast_prov_bot_mm2"], sl["ast_prov_top_mm2"])
             ast_req_t, ast_prov_t = 0.0, 0.0
         elif studio_comp == "pier_cap":
-            ast_req_t = calc_irc112_flex_ast_mm2(mu_n, b_fl, d_eff, fck, fy)
-            ast_req_b = calc_irc112_flex_ast_mm2(mu_p, b_fl, d_eff, fck, fy)
+            ast_req_t = calc_irc112_flex_ast_mm2(mu_n, b_fl, d_eff_loc, fck, fy)
+            ast_req_b = calc_irc112_flex_ast_mm2(mu_p, b_fl, d_eff_loc, fck, fy)
             ast_prov_b, ast_prov_t = sl["ast_prov_bot_mm2"], sl["ast_prov_top_mm2"]
         else:
-            ast_req_b = calc_irc112_flex_ast_mm2(mu_p, b_fl, d_eff, fck, fy, is_pt=is_pt, bt_mm=bw)
-            ast_req_t = calc_irc112_flex_ast_mm2(mu_n, bw, d_eff, fck, fy, is_pt=is_pt, min_steel=(mu_n > 5.0), bt_mm=b_fl)
+            ast_req_b = calc_irc112_flex_ast_mm2(mu_p, b_fl, d_eff_loc, fck, fy, is_pt=is_pt, bt_mm=bw, min_steel=(mu_p > 5.0 or not (studio_comp == "open_footing" and bool(prms.get("isSlopedRaft")))))
+            ast_req_t = calc_irc112_flex_ast_mm2(mu_n, bw, d_eff_loc, fck, fy, is_pt=is_pt, min_steel=(mu_n > 5.0), bt_mm=b_fl)
             ast_prov_b, ast_prov_t = sl["ast_prov_bot_mm2"], sl["ast_prov_top_mm2"]
 
         is_slab_wall = studio_comp in ("solid_slab", "open_footing", "pile_cap", "box_2cell", "abutment")
-        asv_req = calc_irc112_shear_asv_over_s_mm2_m(vu_v, bw, d_eff, fck, fy, is_slab_or_wall=is_slab_wall)
+        asv_req = calc_irc112_shear_asv_over_s_mm2_m(vu_v, bw, d_eff_loc, fck, fy, is_slab_or_wall=is_slab_wall)
         dc_b = ast_req_b / max(1.0, ast_prov_b)
         dc_t = (ast_req_t / max(1.0, ast_prov_t)) if ast_req_t > 1.0 else 0.0
         dc_sh = (asv_req / max(1.0, sl["asv_over_s_prov_mm2_m"])) if (asv_req > 1.0 and sl["asv_over_s_prov_mm2_m"] > 0) else (99.0 if asv_req > 1.0 and not is_slab_wall else 0.0)

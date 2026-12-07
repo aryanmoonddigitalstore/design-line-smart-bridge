@@ -452,6 +452,10 @@ def export_complete_bridge_handover_pack(payload: dict[str, Any], out_root: Path
         st_q["hysd_sub_mt"] = sub_mt
         st_q["hysd_fnd_mt"] = fnd_mt
         st_q["total_hysd_mt"] = tot_mt
+        if btype not in ("psci", "psc_igirder", "box", "psc_box", "extra", "cs"):
+            st_q["pt_strand_mt"] = 0.0
+        elif tot_pt_kg > 0:
+            st_q["pt_strand_mt"] = round(tot_pt_kg / 1000.0, 3)
 
     ho_data["artifacts"]["dxf_3d_concrete_only_file"] = "01_3D_BIM/Bridge_3D_Concrete_Only.dxf"
     ho_data["artifacts"]["dxf_preview_png_file"] = "01_3D_BIM/Bridge_3D_Preview.png"

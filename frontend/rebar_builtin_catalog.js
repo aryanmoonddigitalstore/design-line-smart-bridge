@@ -2327,7 +2327,7 @@
     "defaultParams": {
       "cgL": 6200,
       "cgD": 1350,
-      "cgW": 350
+      "cgW": 400
     },
     "studioState": {
       "activeComp": "cross_girder",
@@ -2416,12 +2416,12 @@
         {
           "mark": "c2",
           "role": "deck_cont",
-          "desc": "Outer Cantilever Overhang & Top Continuity Bars (c2 T25)",
+          "desc": "Outer Cantilever Overhang & Top Continuity Bars (c2 4-T25)",
           "shape": "21 (U-Bar)",
           "dia": 25,
           "altDia": 0,
-          "mode": "spacing",
-          "qty": 150,
+          "mode": "count",
+          "qty": 4,
           "visible": true,
           "color": "#ec4899"
         }
@@ -3455,7 +3455,7 @@
     "maxSpacingMm": 200,
     "concreteGrade": "M40",
     "steelGrade": "Fe500D",
-    "cover": 40,
+    "cover": 45,
     "desc": "1:1 Consultant S07 Cast-in-Situ Deck Slab: transverse main d1(top)/d3(bot) T12@100, longitudinal dist d2/d2a/d2b(top) & d4/d4a(bot) T10@150, cantilever edge d5/d5a(4-T16) & end trimming d6/d6a(8/10-T16), end/edge U-bars d7/d7a/d8(T12) + M40 crash barrier.",
     "defaultParams": {
       "slW": 8500,
@@ -3466,7 +3466,7 @@
       "activeComp": "solid_slab",
       "concreteGrade": "M40",
       "steelGrade": "Fe500D",
-      "cover": 40,
+      "cover": 45,
       "activePattern": "uniform_straight",
       "cutRatio": 0.0,
       "stirrupZone": "uniform",
@@ -3497,8 +3497,8 @@
         },
         {
           "mark": "d1",
-          "role": "deck_tr",
-          "desc": "Top & Bot Transverse Main Bars (d1 Top / d3 Bot T12@100 + d7/d7a/d8 Edge)",
+          "role": "deck_tr_top",
+          "desc": "Top Transverse Main U-Bars (d1 T12 @100 c/c)",
           "shape": "21 (U-Bar)",
           "dia": 12,
           "altDia": 0,
@@ -3508,9 +3508,21 @@
           "color": "#3b82f6"
         },
         {
+          "mark": "d3",
+          "role": "deck_tr_bot",
+          "desc": "Bottom Transverse Main U-Bars (d3 T12 @100 c/c)",
+          "shape": "21 (U-Bar)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 100,
+          "visible": true,
+          "color": "#6366f1"
+        },
+        {
           "mark": "d5",
           "role": "top_bar",
-          "desc": "Cantilever Edge & End Overhang Bars (d5/d5a 4-T16 + d6/d6a T16)",
+          "desc": "Cantilever Edge Longitudinal Bars (d5 Top 4-T16 + d5a Bot 4-T16)",
           "shape": "21 (U-Bar)",
           "dia": 16,
           "altDia": 0,
@@ -3518,6 +3530,18 @@
           "qty": 8,
           "visible": true,
           "color": "#06b6d4"
+        },
+        {
+          "mark": "d7",
+          "role": "end_edge",
+          "desc": "Expansion-Joint & Cantilever Edge U-Hairpins (d7/d7a T12@150 + d8@200 + d6/d6a)",
+          "shape": "21 (U-Bar)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 150,
+          "visible": true,
+          "color": "#ec4899"
         },
         {
           "mark": "CB1",
@@ -5986,10 +6010,14 @@
     "cover": 75,
     "desc": "1:1 Consultant FDN01/SUB02 Raft/Open Footing: bottom f2(T32)/f2a(T20)@290 alt + f1(T12@125), top haunch f4(T32)/f4a(T25)@145 alt + f3(T16@125), side skin f5/f6(T12), vertical shear links f7(T10@290) & stem starter dowels s1/s1a/s1b(T20@100).",
     "defaultParams": {
-      "ftX": 4800,
-      "ftY": 8200,
-      "ftD": 1200,
-      "pedW": 1600
+      "ftX": 12500,
+      "ftY": 8400,
+      "ftD": 2000,
+      "pedW": 1600,
+      "edgeD": 1000,
+      "toeL": 2500,
+      "stemT": 1000,
+      "isSlopedRaft": true
     },
     "studioState": {
       "activeComp": "open_footing",
@@ -6063,24 +6091,24 @@
         {
           "mark": "s1",
           "role": "skin",
-          "desc": "Abutment/Pier Stem Starter L-Dowels (s1/s1a Earth + s1b Front, T20 @100)",
+          "desc": "Abutment Stem Starter L-Dowels (s1/s1a Earth + s1b Front, T20 @100 c/c)",
           "shape": "11 (L-Hook)",
           "dia": 20,
           "altDia": 0,
-          "mode": "count",
-          "qty": 24,
+          "mode": "spacing",
+          "qty": 100,
           "visible": true,
           "color": "#10b981"
         },
         {
           "mark": "f7",
           "role": "ped_tie",
-          "desc": "Vertical Shear & Mat-Tie Links / Pedestal Stirrups (f7 T10 @290 c/c)",
+          "desc": "Vertical Two-Way Shear & Mat-Tie Links (f7 T10 @290×290 c/c)",
           "shape": "51 (135° Tie)",
           "dia": 10,
           "altDia": 0,
           "mode": "spacing",
-          "qty": 200,
+          "qty": 290,
           "visible": true,
           "color": "#3b82f6"
         }
@@ -7003,9 +7031,18 @@
     "cover": 75,
     "desc": "1:1 Consultant SUB02/SUB03 Wall Abutment: shaft s1/s1a(T20@100 earth cut-off), s1b(T20@100 front), s2(T16 end), s3/s3a(horz), s4(T10@200 links), cap c1..c4(T16) + c5(8L T12@150), dirt wall d1..d8, pedestal p1/p2(T32)+p3(T10)+m1(8Ø), return r1..r11 & stoppers Ts/Ls.",
     "defaultParams": {
-      "abL": 8500,
-      "abH": 5000,
-      "abT": 1000
+      "abL": 8400,
+      "abH": 3643,
+      "abT": 1000,
+      "capH": 600,
+      "frontProj": 100,
+      "corbB": 900,
+      "dirtWallT": 300,
+      "dirtWallH": 2520,
+      "returnWallL": 4500,
+      "rwTopT": 450,
+      "rwBotT": 850,
+      "hasSub01Details": true
     },
     "studioState": {
       "activeComp": "abutment",
@@ -7031,7 +7068,7 @@
         {
           "mark": "s1b",
           "role": "curtailed",
-          "desc": "Front/Other-Face Vertical Stem Bars (s1b T20 @100 + s2 End-Face T16)",
+          "desc": "Front/Other-Face Vertical Stem Bars (s1b T20 @100 c/c)",
           "shape": "11 (L-Hook)",
           "dia": 20,
           "altDia": 0,
@@ -7041,9 +7078,21 @@
           "color": "#f59e0b"
         },
         {
+          "mark": "s2",
+          "role": "end_vert",
+          "desc": "Shaft Transverse End-Face Vertical C-Bars (s2 T16, 2×10 Nos)",
+          "shape": "21 (U-Bar)",
+          "dia": 16,
+          "altDia": 0,
+          "mode": "count",
+          "qty": 20,
+          "visible": true,
+          "color": "#fb923c"
+        },
+        {
           "mark": "s3",
-          "role": "tie",
-          "desc": "Both-Face Horizontal Binder U-Bars (s3 Earth T20 @100 / s3a Front T12 @100)",
+          "role": "earth_horz",
+          "desc": "Earth-Face Horizontal Binder U-Bars (s3 T20 @100 c/c)",
           "shape": "11 (L-Hook)",
           "dia": 20,
           "altDia": 0,
@@ -7051,6 +7100,20 @@
           "qty": 100,
           "visible": true,
           "color": "#3b82f6",
+          "endPitchMm": 100,
+          "midPitchMm": 100
+        },
+        {
+          "mark": "s3a",
+          "role": "front_horz",
+          "desc": "Front/Other-Face Horizontal Binder U-Bars (s3a T12 @100 c/c)",
+          "shape": "11 (L-Hook)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 100,
+          "visible": true,
+          "color": "#60a5fa",
           "endPitchMm": 100,
           "midPitchMm": 100
         },
@@ -7069,14 +7132,26 @@
         {
           "mark": "c1",
           "role": "top_bar",
-          "desc": "Abutment Cap Top/Bot Longitudinal U-Bars (c1/c2 13 Nos + c3/c4 Side, T16)",
+          "desc": "Abutment Cap Top & Bot Longitudinal U-Bars (c1 13 Nos + c2 13 Nos, T16)",
           "shape": "21 (U-Bar)",
           "dia": 16,
           "altDia": 0,
           "mode": "count",
-          "qty": 13,
+          "qty": 26,
           "visible": true,
           "color": "#06b6d4"
+        },
+        {
+          "mark": "c3",
+          "role": "cap_side",
+          "desc": "Abutment Cap Front & Rear Face Skin U-Bars (c3 3 Nos + c4 3 Nos, T16)",
+          "shape": "21 (U-Bar)",
+          "dia": 16,
+          "altDia": 0,
+          "mode": "count",
+          "qty": 6,
+          "visible": true,
+          "color": "#22d3ee"
         },
         {
           "mark": "c5",
@@ -7093,7 +7168,7 @@
         {
           "mark": "d1",
           "role": "haunch",
-          "desc": "Dirt-Wall Earth/Front Verticals & Corbel Bracket (d1 T16 / d2 T12 @100 + d7/d8)",
+          "desc": "Dirt-Wall Earth-Face Verticals & Anchor Legs (d1 T16 @100 c/c)",
           "shape": "21 (U-Bar)",
           "dia": 16,
           "altDia": 0,
@@ -7103,9 +7178,21 @@
           "color": "#10b981"
         },
         {
+          "mark": "d2",
+          "role": "dw_front",
+          "desc": "Dirt-Wall Front-Face Verticals & Bracket Diagonal (d2 T12 @100 + d8)",
+          "shape": "11 (L-Hook)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 100,
+          "visible": true,
+          "color": "#34d399"
+        },
+        {
           "mark": "d3",
           "role": "dw_dist",
-          "desc": "Dirt-Wall Horizontal Dist., Crown & Stirrups (d3/d4 T10 @150 + d5 T16 + d6)",
+          "desc": "Dirt-Wall Horizontal Dist., Crown & Stirrups (d3/d4 T10 @150 + d5/d6/d7)",
           "shape": "00 (Straight)",
           "dia": 10,
           "altDia": 0,
@@ -7113,6 +7200,66 @@
           "qty": 150,
           "visible": true,
           "color": "#84cc16"
+        },
+        {
+          "mark": "p1",
+          "role": "ped_vert",
+          "desc": "Bearing Pedestal Orthogonal Vertical U-Bars (p1/p2 T32 @100 c/c)",
+          "shape": "21 (U-Bar)",
+          "dia": 32,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 100,
+          "visible": true,
+          "color": "#e11d48"
+        },
+        {
+          "mark": "p3",
+          "role": "ped_tie",
+          "desc": "Bearing Pedestal Horizontal Ties & Mesh (p3 T10 @150 + m1 8Ø @75)",
+          "shape": "51 (135° Tie)",
+          "dia": 10,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 150,
+          "visible": true,
+          "color": "#f43f5e"
+        },
+        {
+          "mark": "r3",
+          "role": "ret_vert",
+          "desc": "Return Wall Earth & Outer Face Verticals (r3 T20/r3a T25 + r2/r2a T12 @100)",
+          "shape": "11 (L-Hook)",
+          "dia": 20,
+          "altDia": 25,
+          "mode": "spacing",
+          "qty": 100,
+          "visible": true,
+          "color": "#14b8a6"
+        },
+        {
+          "mark": "r5",
+          "role": "ret_horz",
+          "desc": "Return Wall Earth & Outer Face Horizontals (r5 T20/r4 T12 @100 + r1/r6/r7..r11)",
+          "shape": "11 (L-Hook)",
+          "dia": 20,
+          "altDia": 12,
+          "mode": "spacing",
+          "qty": 100,
+          "visible": true,
+          "color": "#0d9488"
+        },
+        {
+          "mark": "Ts1",
+          "role": "stopper_cage",
+          "desc": "Seismic Stoppers Anchor & Stirrup Cages (Ts1..Ts4, Ls1..Ls4 T20/T10@150 + m2)",
+          "shape": "51 (135° Tie)",
+          "dia": 10,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 150,
+          "visible": true,
+          "color": "#eab308"
         }
       ]
     }
