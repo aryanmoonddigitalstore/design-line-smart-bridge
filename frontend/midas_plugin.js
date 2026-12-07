@@ -2865,7 +2865,15 @@
             ${sW.length ? ` · <span style="color:#b45309;font-weight:700">⚠ ${sW.length} Shape Warning</span>` : ` · <span style="color:#0f766e;font-weight:700">✓ All Shapes Valid</span>`}
           </div>
           <button type="button" class="m-btn sm" id="m-ho-open-shapes">📐 Shapes</button>
-        </div>`;
+        </div>
+        ${(String((snap.P && snap.P.type) || "psci").toLowerCase() === "psci") ? `
+        <div style="margin-top:8px;padding:8px 12px;border-radius:8px;background:#eef2ff;border:1px solid #c7d2fe;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:11.8px">
+          <div>
+            <b style="color:#312e81">★ Default 2D Drawing Templates (Template-Fill-First):</b>
+            <span style="color:#1e293b">Consultant 15-Sheet PSC I-Girder Pack (<b>16 Ready-Made .LSP</b>: GAD01–02, S01–S10, SUB01–03, FDN01 · Rebar Defaults: PI-01, CG-01, AB-01, OF-01)</span>
+          </div>
+          <span class="m-badge ok">16/16 Ready · Auto-Included in ZIP</span>
+        </div>` : ""}`;
       })()}
 
       ${hr ? `

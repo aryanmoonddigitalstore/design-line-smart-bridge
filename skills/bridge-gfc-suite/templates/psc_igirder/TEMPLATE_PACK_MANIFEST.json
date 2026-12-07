@@ -1,0 +1,213 @@
+{
+  "schema_version": "1.0.0",
+  "pack_id": "PSC_CONSULTANT_15SHEET_STD",
+  "display_name": "Consultant 15-Sheet PSC I-Girder GFC Pack (16 Ready-Made .LSP — Default)",
+  "mode": "template_fill_first",
+  "layout_immutable": true,
+  "is_default_for_bridge_types": ["psci", "psc_igirder"],
+  "template_dir_rel": "templates/psc_igirder",
+  "handover_bundle_folder": "05_Ready_Made_LSP_Templates",
+  "rebar_studio_default_templates": {
+    "psci_girder": "PI-01",
+    "cross_girder": "CG-01",
+    "abutment": "AB-01",
+    "open_footing": "OF-01",
+    "pile_cap": "PL-01",
+    "pier_rect": "PR-01",
+    "pier_circ": "CR-01",
+    "pier_cap": "PC-01"
+  },
+  "pre_known_patch_rules": {
+    "do_not_change": [
+      "Sheet border, A1 titleblock grid, view coordinates, and scale ratios",
+      "Verified consultant AutoLISP drafting structure and layer hierarchy",
+      "Existing bar-mark bubble geometry and IS:2502 BBS table layout"
+    ],
+    "always_patch_from_handover": [
+      "project_meta: project_title, client_name, consultant_name, chainage_km, drawing_prefix, issue_date, revision, drawn/designed/checked/approved",
+      "materials_and_soil: fck_girder_mpa, fck_deck_mpa, fck_sub_mpa, rebar_grade, seismic.zone, soil.sbc_net_kpa",
+      "geometry_3d.levels_and_hydraulics: frl_m, gl_m, founding_rl_m, hfl_m, soffit_rl_m",
+      "geometry_3d: span_exp_m, deck_width_m, n_girders, girder_spacing_m, overhang_m (text/notes/annotations)",
+      "midas_analysis.bearing_schedule_full: live SLS & ULS bearing force tables on S10",
+      "bbs_by_component / Bridge_3D_BIM.dxf: 3D design bar dia, spacing & steel quantities synced into BBS notes & manifests"
+    ]
+  },
+  "sheets": [
+    {
+      "id": "GAD01",
+      "tier": 3,
+      "folder": "03_Foundation_and_GAD",
+      "file": "GAD01_45M_SPAN_PSC_GIRDER_GAD_SH1.lsp",
+      "cmd": "GADSH1",
+      "title": "General Arrangement Drawing Sh-1 (Elevation & Half Plan)",
+      "has_bbs": false,
+      "linked_rebar_template": "PI-01",
+      "patch_targets": ["titleblock", "levels_and_soil", "materials_and_seismic", "span_width_text"]
+    },
+    {
+      "id": "GAD02",
+      "tier": 3,
+      "folder": "03_Foundation_and_GAD",
+      "file": "GAD02_45M_SPAN_PSC_GIRDER_GAD_SH2.lsp",
+      "cmd": "GADSH2",
+      "title": "General Arrangement Drawing Sh-2 (Cross-Section & Notes)",
+      "has_bbs": false,
+      "linked_rebar_template": "PI-01",
+      "patch_targets": ["titleblock", "levels_and_soil", "materials_and_seismic", "span_width_text"]
+    },
+    {
+      "id": "S01",
+      "tier": 1,
+      "folder": "01_Superstructure",
+      "file": "S01_DIMENSION_DETAIL_OF_LONGITUDINAL_GIRDER.lsp",
+      "cmd": "LGIRDERDIM",
+      "title": "Dimension Detail of Longitudinal Girder",
+      "has_bbs": false,
+      "linked_rebar_template": "PI-01",
+      "patch_targets": ["titleblock", "materials_and_seismic", "span_width_text"]
+    },
+    {
+      "id": "S02",
+      "tier": 1,
+      "folder": "01_Superstructure",
+      "file": "S02_DIMENSION_DETAIL_OF_SUPERSTRUCTURE_SH1.lsp",
+      "cmd": "SUPERDIM1",
+      "title": "Dimension Detail of Superstructure Sh-1",
+      "has_bbs": false,
+      "linked_rebar_template": "PI-01",
+      "patch_targets": ["titleblock", "materials_and_seismic", "span_width_text"]
+    },
+    {
+      "id": "S03",
+      "tier": 1,
+      "folder": "01_Superstructure",
+      "file": "S03_DIMENSION_DETAIL_OF_SUPERSTRUCTURE_SH2.lsp",
+      "cmd": "SUPERDIM2",
+      "title": "Dimension Detail of Superstructure Sh-2",
+      "has_bbs": false,
+      "linked_rebar_template": "PI-01",
+      "patch_targets": ["titleblock", "materials_and_seismic", "span_width_text"]
+    },
+    {
+      "id": "S04",
+      "tier": 1,
+      "folder": "01_Superstructure",
+      "file": "S04_CABLE_PROFILE_SH1.lsp",
+      "cmd": "CABLEPROF1",
+      "title": "Cable Profile Sh-1 (Elevation & Plan Splay)",
+      "has_bbs": false,
+      "linked_rebar_template": "PI-01",
+      "patch_targets": ["titleblock", "materials_and_seismic", "span_width_text"]
+    },
+    {
+      "id": "S05",
+      "tier": 1,
+      "folder": "01_Superstructure",
+      "file": "S05_CABLE_PROFILE_SH2_END_BLOCK.lsp",
+      "cmd": "ENDBLOCK",
+      "title": "Cable Profile Sh-2 / End Block Reinf. & BBS",
+      "has_bbs": true,
+      "linked_rebar_template": "PI-01",
+      "patch_targets": ["titleblock", "materials_and_seismic", "rebar_bbs_sync"]
+    },
+    {
+      "id": "S06",
+      "tier": 1,
+      "folder": "01_Superstructure",
+      "file": "S06_RF_DETAILS_OF_L_GIRDER.lsp",
+      "cmd": "LGIRDER",
+      "title": "RF Details of L-Girder & BBS",
+      "has_bbs": true,
+      "linked_rebar_template": "PI-01",
+      "patch_targets": ["titleblock", "materials_and_seismic", "s06_drg_refs", "rebar_bbs_sync"]
+    },
+    {
+      "id": "S07",
+      "tier": 1,
+      "folder": "01_Superstructure",
+      "file": "S07_RF_DETAILS_OF_DECK_SLAB.lsp",
+      "cmd": "DECKSLAB",
+      "title": "RF Details of Deck Slab & BBS",
+      "has_bbs": true,
+      "linked_rebar_template": "PI-01",
+      "patch_targets": ["titleblock", "materials_and_seismic", "rebar_bbs_sync"]
+    },
+    {
+      "id": "S08",
+      "tier": 1,
+      "folder": "01_Superstructure",
+      "file": "S08_RF_DETAILS_OF_END_CROSS_GIRDER.lsp",
+      "cmd": "ENDXGIRDER",
+      "title": "RF Details of End Cross Girder & BBS",
+      "has_bbs": true,
+      "linked_rebar_template": "CG-01",
+      "patch_targets": ["titleblock", "materials_and_seismic", "rebar_bbs_sync"]
+    },
+    {
+      "id": "S09",
+      "tier": 1,
+      "folder": "01_Superstructure",
+      "file": "S09_RF_DETAILS_OF_INTERMEDIATE_CROSS_GIRDER.lsp",
+      "cmd": "INTXGIRDER",
+      "title": "RF Details of Intermediate Cross Girder & BBS",
+      "has_bbs": true,
+      "linked_rebar_template": "CG-01",
+      "patch_targets": ["titleblock", "materials_and_seismic", "rebar_bbs_sync"]
+    },
+    {
+      "id": "S10",
+      "tier": 1,
+      "folder": "01_Superstructure",
+      "file": "S10_BEARING_FORCE_AND_LAYOUT.lsp",
+      "cmd": "BRGFORCE",
+      "title": "Bearing Force & Layout (Live MIDAS SLS/ULS Tables)",
+      "has_bbs": false,
+      "linked_rebar_template": "PI-01",
+      "patch_targets": ["titleblock", "materials_and_seismic", "live_bearing_forces"]
+    },
+    {
+      "id": "SUB01",
+      "tier": 2,
+      "folder": "02_Substructure",
+      "file": "SUB01_DIMENSION_DETAIL_OF_ABUTMENT.lsp",
+      "cmd": "ABUTDIM",
+      "title": "Dimension Detail of Abutment",
+      "has_bbs": false,
+      "linked_rebar_template": "AB-01",
+      "patch_targets": ["titleblock", "levels_and_soil", "materials_and_seismic"]
+    },
+    {
+      "id": "SUB02",
+      "tier": 2,
+      "folder": "02_Substructure",
+      "file": "SUB02_RF_DETAIL_OF_ABUTMENT_SH1.lsp",
+      "cmd": "ABUTRF1",
+      "title": "RF Detail of Abutment Sh-1 & BBS",
+      "has_bbs": true,
+      "linked_rebar_template": "AB-01",
+      "patch_targets": ["titleblock", "materials_and_seismic", "rebar_bbs_sync"]
+    },
+    {
+      "id": "SUB03",
+      "tier": 2,
+      "folder": "02_Substructure",
+      "file": "SUB03_RF_DETAIL_OF_ABUTMENT_SH2.lsp",
+      "cmd": "ABUTRF2",
+      "title": "RF Detail of Abutment Sh-2 (Return Wall & Stoppers) & BBS",
+      "has_bbs": true,
+      "linked_rebar_template": "AB-01",
+      "patch_targets": ["titleblock", "materials_and_seismic", "rebar_bbs_sync"]
+    },
+    {
+      "id": "FDN01",
+      "tier": 3,
+      "folder": "03_Foundation_and_GAD",
+      "file": "FDN01_RAFT_OPEN_FOUNDATION_MODULE.lsp",
+      "cmd": "RAFTFDN",
+      "title": "Raft / Open Foundation of Abutment & BBS",
+      "has_bbs": true,
+      "linked_rebar_template": "OF-01",
+      "patch_targets": ["titleblock", "levels_and_soil", "materials_and_seismic", "rebar_bbs_sync"]
+    }
+  ]
+}

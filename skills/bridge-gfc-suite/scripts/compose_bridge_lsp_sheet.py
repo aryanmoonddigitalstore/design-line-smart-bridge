@@ -216,18 +216,20 @@ def compose_bridge_lsp(
                 style["titleblock"]["tower_x_split_mm"] = round(float(style["titleblock"]["tower_x_split_mm"]) * sx_r, 1)
     ho = json.loads(handover_json_path.read_text(encoding="utf-8")) if (handover_json_path and handover_json_path.is_file()) else {}
     pm = ho.get("project_meta") or {}
-    gm = ho.get("geometry") or {}
-    mt = ho.get("materials") or {}
-    hy = ho.get("hydraulics_and_levels") or {}
+    gm = ho.get("geometry_3d") or ho.get("geometry") or {}
+    mt = ho.get("materials_and_soil") or ho.get("materials") or {}
+    hy = gm.get("levels_and_hydraulics") or ho.get("hydraulics_and_levels") or {}
 
-    proj_title = str(pm.get("project_title") or "PROPOSED PSC I-GIRDER BRIDGE")
+    proj_title = str(pm.get("project_title") or "PROPOSED BRIDGE PROJECT")
     client_name = str(pm.get("client_name") or "HIGHWAY / INFRASTRUCTURE AUTHORITY")
     consultant_name = str(pm.get("consultant_name") or "DESIGN LINE CONSULTANCY SERVICES")
     drg_prefix = str(pm.get("drawing_prefix") or "DLCS/BRG/GFC")
     span_m = float(gm.get("span_exp_m") or gm.get("span_c2c_m") or 45.0)
-    width_m = float(gm.get("overall_width_m") or 8.4)
-    conc_grade = str(mt.get("girder_concrete") or "M50") + " / " + str(mt.get("deck_concrete") or "M40")
-    steel_grade = str(mt.get("rebar_grade") or "Fe500D")
+    width_m = float(gm.get("deck_width_m") or gm.get("overall_width_m") or 8.5)
+    fck_g_v = mt.get("fck_girder_mpa")
+    fck_d_v = mt.get("fck_deck_mpa")
+    conc_grade = (f"M{int(round(float(fck_g_v)))} / M{int(round(float(fck_d_v or fck_g_v)))}" if fck_g_v else (str(mt.get("girder_concrete") or "M40") + " / " + str(mt.get("deck_concrete") or "M35")))
+    steel_grade = str(mt.get("rebar_grade") or "Fe550D")
 
     code_slug = (sheet_code or f"BRG_{drawing_type.upper()[:10]}").upper()
     cmd_name = re.sub(r"[^A-Z0-9]", "", code_slug)[:12] or "BRGSHEET"

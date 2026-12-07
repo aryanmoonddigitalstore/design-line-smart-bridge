@@ -139,7 +139,8 @@ def compose_gad_from_3d_dxf(
     ms = ho.get("materials_and_soil") or {}
     hy = gm.get("levels_and_hydraulics") or ho.get("hydraulics_and_levels") or {}
     cs = ho.get("component_shapes") or gm.get("component_shapes") or {}
-    fam = canonical_bridge_family(str(ho.get("bridge_family") or ""), str(ho.get("bridge_type_code") or ""))
+    _code_use = str(ho.get("bridge_type_code") or ho.get("bridge_family") or "")
+    fam = canonical_bridge_family(_code_use, _code_use)
     rule_bundle = get_rules_for(fam, "gad")
 
     # Prefer `Bridge_3D_Concrete_Only.dxf` if caller passed full `Bridge_3D_BIM.dxf` and concrete-only sits alongside it
@@ -203,6 +204,9 @@ def compose_gad_from_3d_dxf(
     is_river = hfl_raw is not None and str(hy.get("crossing_mode") or "").lower().find("dry") < 0
     hfl_m = float(hfl_raw) if is_river else None
     scour_m = float(hy["scour_rl_m"]) if (is_river and hy.get("scour_rl_m") is not None) else None
+    if scour_m is not None and scour_m < gl_m - 25.0 and 0.1 <= scour_m <= 25.0:
+        # Guard: if handover stored scour depth (e.g. 1.51 m) instead of Scour RL, convert cleanly relative to GL!
+        scour_m = round(gl_m - scour_m, 3)
     # Convert RLs to exact DXF Z-mm coordinates relative to GL = 0.0
     z_hfl = (hfl_m - gl_m) * 1000.0 if hfl_m is not None else None
     z_scour = (scour_m - gl_m) * 1000.0 if scour_m is not None else None
@@ -255,12 +259,16 @@ def compose_gad_from_3d_dxf(
         wx1 = wx1 - xs_w - 5.0 * sf
 
     # Compute uniform horizontal scale for BOTH Elevation & Half-Plan so A1 / Piers / A2 align vertically 1:1!
-    x_min_w = min(v_elev["bbox_uv"][0], v_plan["bbox_uv"][0]) - 2200.0
-    x_max_w = max(v_elev["bbox_uv"][2], v_plan["bbox_uv"][2]) + 2200.0
+    has_qcone_plan = str(cs.get("wing_wall_type") or "return_parallel") == "return_parallel" and bool(cs.get("wing_stone_pitching"))
+    h_cone_plan_mm = max(1500.0, z_deck_top - z_gl)
+    r_trans_plan_mm = min(2.0 * h_cone_plan_mm, 8500.0) if has_qcone_plan else 0.0
+    ap_w_plan_mm = 1150.0 if has_qcone_plan else 0.0
+    x_min_w = min(v_elev["bbox_uv"][0], v_plan["bbox_uv"][0]) - (3400.0 if has_qcone_plan else 2200.0)
+    x_max_w = max(v_elev["bbox_uv"][2], v_plan["bbox_uv"][2]) + (3400.0 if has_qcone_plan else 2200.0)
     z_min_w = min(v_elev["bbox_uv"][1], z_fdn_bot) - 1000.0
     z_max_w = max(v_elev["bbox_uv"][3], z_deck_top + 1100.0)
     y_min_w = v_plan["bbox_uv"][1]
-    y_max_w = v_plan["bbox_uv"][3]
+    y_max_w = max(v_plan["bbox_uv"][3], (0.5 * W_mm + r_trans_plan_mm + ap_w_plan_mm + 1600.0) if has_qcone_plan else v_plan["bbox_uv"][3])
 
     left_rail_pad = max(28.0, 50.0 * sf)
     right_pad = max(18.0, 32.0 * sf)
@@ -400,7 +408,7 @@ def compose_gad_from_3d_dxf(
         for cx in cols[1:-1]:
             lines.append(f'  (dl-line "TITLEBLOCK" {cx:.2f} {ty0:.2f} {cx:.2f} {ty1:.2f})')
         th_tb = max(1.65, 2.25 * sf)
-        lines.append(f'  (dl-text "TITLEBLOCK_TEXT" {cols[0] + 3.0:.2f} {ty0 + 0.68 * (ty1 - ty0):.2f} {th_tb:.2f} "PROJECT: {_esc(proj_title[:64])}" 0.0 0 2 0.84)')
+        lines.append(f'  (dl-text "TITLEBLOCK_TEXT" {cols[0] + 3.0:.2f} {ty0 + 0.68 * (ty1 - ty0):.2f} {th_tb:.2f} "PROJECT: {_esc(proj_title[:78])}" 0.0 0 2 0.80)')
         lines.append(f'  (dl-text "TITLEBLOCK_TEXT" {cols[0] + 3.0:.2f} {ty0 + 0.28 * (ty1 - ty0):.2f} {max(1.45, 1.95 * sf):.2f} "DRG: GENERAL ARRANGEMENT — COMPLETE ELEVATION & HALF-FULL / HALF-SECTIONAL PLAN (3D DXF)" 0.0 0 2 0.84)')
         lines.append(f'  (dl-text "TITLEBLOCK_TEXT" {cols[1] + 3.0:.2f} {ty0 + 0.68 * (ty1 - ty0):.2f} {max(1.5, 2.0 * sf):.2f} "SCALE: 1:{int(round(scale))} ({paper_name}) | DRG: {_esc(drg_no)}" 0.0 0 2 0.82)')
         lines.append(f'  (dl-text "TITLEBLOCK_TEXT" {cols[1] + 3.0:.2f} {ty0 + 0.28 * (ty1 - ty0):.2f} {max(1.4, 1.85 * sf):.2f} "{_esc(cross_str)} | STYLE: {_esc(style["style_id"])}" 0.0 0 2 0.82)')
@@ -481,7 +489,7 @@ def compose_gad_from_3d_dxf(
         datum_entries.append((sz(z_hfl), "HFL", hfl_m, "WATER"))
     if is_river and z_scour is not None and scour_m is not None:
         datum_entries.append((sz(z_scour), "SCOUR", scour_m, "CONCRETE_HIDDEN"))
-    datum_entries.sort(key=lambda t: t[0])
+    datum_entries.sort(key=lambda t: t[2])
     min_rl_gap = max(3.6, 4.8 * sf)
     last_y = -9999.0
     for ry_s, lbl, rl_v, d_lay in datum_entries:
@@ -530,14 +538,16 @@ def compose_gad_from_3d_dxf(
         h_cone_mm = max(1500.0, z_deck_top - z_gl)
         rw_l_mm = max(3500.0, float(gm.get("approach_slab_len_m") or 3.5) * 1000.0 + 400.0)
         r_long_mm = min(1.5 * h_cone_mm, rw_l_mm + 450.0)
-        r_trans_mm = min(2.0 * h_cone_mm, 11000.0)
-        ap_w_mm = 1250.0
+        r_trans_mm = min(2.0 * h_cone_mm, 8500.0)
+        ap_w_mm = 1150.0
         for ab_x_w, sgn_b in ((a1_x, -1.0), (a2_x, 1.0)):
             x_piv_w = ab_x_w + sgn_b * rw_l_mm
             y_piv_w = 0.5 * W_mm  # Half Top Plan (Y >= 0)
+            # Approach slab label in Half Top Plan
+            lines.append(f'  (dl-text "TEXT_LABELS" {sx(ab_x_w + sgn_b * 0.52 * rw_l_mm):.2f} {sy(0.24 * W_mm):.2f} {max(1.2, 1.55 * sf):.2f} "RCC APPROACH SLAB" 0.0 1 2 0.78)')
             # Radial 1:1.5 stone pitching slope rays + Curved Toe Wall + Outer Boulder Apron Arc
             toe_pts, apr_pts = [], []
-            n_q = 14
+            n_q = 16
             for kq in range(n_q + 1):
                 th = (kq / n_q) * (0.5 * math.pi)
                 xt = x_piv_w - sgn_b * r_long_mm * math.sin(th)
@@ -546,7 +556,7 @@ def compose_gad_from_3d_dxf(
                 ya_o = y_piv_w + (r_trans_mm + ap_w_mm) * math.cos(th)
                 toe_pts.append((sx(xt), sy(yt)))
                 apr_pts.append((sx(xa_o), sy(ya_o)))
-                if 0 < kq < n_q and kq % 2 == 0:
+                if 0 < kq < n_q:
                     lines.append(f'  (dl-line "EARTH" {sx(x_piv_w):.2f} {sy(y_piv_w):.2f} {sx(xt):.2f} {sy(yt):.2f})')
                 if kq < n_q:
                     # Stone cobble hatching ticks inside outer boulder apron band
@@ -555,7 +565,15 @@ def compose_gad_from_3d_dxf(
             apr_str = " ".join(f"(list {px:.2f} {py:.2f})" for px, py in apr_pts)
             lines.append(f'  (dl-poly "CONCRETE" (list {toe_str}) nil)')
             lines.append(f'  (dl-poly "EARTH" (list {apr_str}) nil)')
-            lines.append(f'  (dl-text "EARTH" {sx(x_piv_w - sgn_b * 0.45 * r_long_mm):.2f} {sy(y_piv_w + 0.55 * r_trans_mm):.2f} {max(1.25, 1.65 * sf):.2f} "1:1.5 PITCHING + BOULDER APRON" 0.0 1 2 0.78)')
+            # Parallel 1:2 approach embankment slope lines extending outward behind x_piv_w (matching Consultant Half Top Plan!)
+            x_emb_ext = x_piv_w + sgn_b * 2600.0
+            lines.append(f'  (dl-line "EARTH" {sx(x_piv_w):.2f} {sy(y_piv_w):.2f} {sx(x_emb_ext):.2f} {sy(y_piv_w):.2f})')
+            lines.append(f'  (dl-line "EARTH" {sx(x_piv_w):.2f} {sy(y_piv_w + r_trans_mm):.2f} {sx(x_emb_ext):.2f} {sy(y_piv_w + r_trans_mm):.2f})')
+            for ke in range(1, 5):
+                xe_l = x_piv_w + sgn_b * (ke / 5.0) * 2600.0
+                lines.append(f'  (dl-line "HATCHING" {sx(xe_l):.2f} {sy(y_piv_w):.2f} {sx(xe_l):.2f} {sy(y_piv_w + r_trans_mm):.2f})')
+            lines.append(f'  (dl-text "EARTH" {sx(x_piv_w - sgn_b * 0.42 * r_long_mm):.2f} {sy(y_piv_w + 0.56 * r_trans_mm):.2f} {max(1.2, 1.55 * sf):.2f} "1:1.5 STONE PITCHING" 0.0 1 2 0.78)')
+            lines.append(f'  (dl-text "EARTH" {sx(x_piv_w + sgn_b * 1300.0):.2f} {sy(y_piv_w + 0.50 * r_trans_mm):.2f} {max(1.15, 1.45 * sf):.2f} "1:2" 0.0 1 2 0.78)')
 
     # Half-Plan Zone Labels & Bearing Articulation Tags (IRC GAD-PLAN-02 & GAD-BRG-05)
     lines.append(f'  (dl-text "TEXT_LABELS" {cx_sheet:.2f} {sy(0.5 * W_mm) + max(2.2, 3.5 * sf):.2f} {th_lbl:.2f} "HALF TOP PLAN (CARRIAGEWAY {cw_mm / 1000.0:.2f}m | 2.5% CAMBER | IRC:5 CRASH BARRIER)" 0.0 1 0 0.84)')

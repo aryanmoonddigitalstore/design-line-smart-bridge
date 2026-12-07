@@ -1837,6 +1837,16 @@ def api_stage3_download_bridge_skill():
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/stage3/drawing-templates")
+def api_stage3_drawing_templates():
+    """Return the unified 1:1 App<->Skill Ready-Made 2D AutoLISP Drawing Template Pack Manifest (K-154)."""
+    manifest_p = Path(__file__).resolve().parent.parent / "skills" / "bridge-gfc-suite" / "templates" / "psc_igirder" / "TEMPLATE_PACK_MANIFEST.json"
+    if not manifest_p.is_file():
+        return {"ok": False, "packs": []}
+    data = json.loads(manifest_p.read_text(encoding="utf-8"))
+    return {"ok": True, "default_psc_pack": data, "packs": [data]}
+
+
 @app.post("/api/stage3/generate-design-report")
 def api_stage3_generate_design_report(payload: dict[str, Any], request: Request) -> dict[str, Any]:
     """Generate Submission-Grade Bridge Design Report (.docx + .pdf + .xlsx + .zip + MIDAS Civil NX outputs)."""

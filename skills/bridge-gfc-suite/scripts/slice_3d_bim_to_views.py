@@ -910,10 +910,11 @@ def get_bridge_preset_views(
     g = model.ho.get("geometry_3d") or model.ho.get("geometry") or {}
     span_mm = float(g.get("span_exp_m") or g.get("span_c2c_m") or 45.0) * 1000.0
     n_spans = int(g.get("n_spans") or 1)
-    deck_bb = model.layer_bbox(["CONC_DECK", "CONC_GIRDER", "STEEL_GIRDER"])
+    girder_bb = model.layer_bbox(["CONC_GIRDER", "STEEL_GIRDER", "STEEL_TRUSS", "STEEL_ARCH", "CONC_BARRIER"])
+    deck_bb = girder_bb or model.layer_bbox(["CONC_DECK"])
     x_deck_0 = deck_bb[0] if deck_bb else 0.0
     mid_x = x_deck_0 + 0.5 * span_mm
-    end_x = x_deck_0 + min(900.0, 0.04 * span_mm)
+    end_x = x_deck_0 + max(550.0, min(900.0, 0.05 * span_mm))
     qtr_x = x_deck_0 + 0.25 * span_mm
     dt = drawing_type.strip().lower()
     outer_y_rng = model.detect_outer_girder_y_range()

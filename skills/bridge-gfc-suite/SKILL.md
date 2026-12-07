@@ -11,6 +11,22 @@ This skill is a **100% self-contained, deterministic Indian Bridge Engineering p
 
 ---
 
+## 0A. PRIMARY ARCHITECTURE — Template-Fill-First Mode (`K-154`, HIGHEST PRIORITY!)
+
+**Raw 3D-to-2D slicing NEVER replaces a verified consultant 2D AutoLISP drawing template!**
+1. **Check `selected_drawing_template_pack` in `bridge_3d_handover.json` AND `05_Ready_Made_LSP_Templates/` FIRST:**
+   - For **PSC I-Girder (`psci`)** bridges, the Design Line Smart Bridge App **default-selects** the unified **`PSC_CONSULTANT_15SHEET_STD`** pack (**16 Ready-Made Consultant `.lsp` Templates**: `GAD01`, `GAD02`, `S01..S10`, `SUB01..SUB03`, `FDN01` + `TEMPLATE_PACK_MANIFEST.json`, linked 1:1 with Rebar Studio defaults `PI-01`, `CG-01`, `AB-01`, `OF-01`) and bundles them directly inside `Bridge_Handover_Pack/05_Ready_Made_LSP_Templates/`.
+   - **Rule (`layout_immutable: true`):** NEVER redraw, overwrite, or replace those ready-made `.lsp` templates by slicing 3D geometry! **Fill/patch ONLY the pre-known project specifications** via `scripts/build_psc_gfc_pack.py`:
+     - Titleblock (`project_title`, `client_name`, `consultant_name`, `chainage_km`, `drawing_prefix`, `issue_date`, `drg_no`),
+     - Levels & Soil (`frl_m`, `gl_m`, `founding_rl_m`, `sbc_net_kpa`),
+     - Concrete, Rebar & Seismic Zone (`M{fck_g}`, `Fe550D`/`Fe500D`, `ZONE-{z}`),
+     - Span/Width text labels, `S06` Reference Drawing Numbers, Live MIDAS/Stage-1 Bearing Forces (`S10`), and 3D BIM Rebar specs (`bbs_by_component`).
+   - Run `build_psc_gfc_pack.py` directly on the handover pack — it reads `05_Ready_Made_LSP_Templates/`, applies the exact surgical patches, compiles all 16 sheets (`0` DXF errors), and outputs **`TEMPLATE_PATCH_REPORT.json`** + `MASTER_BBS.json/csv`!
+2. **When to Use 3D-Concrete-DXF GAD / 3D-BIM Composer (`compose_a3_gad_elev_halfplan.py` / `compose_tbeam_lgirder_rf.py` / `compose_bridge_lsp_sheet.py`):**
+   - Use ONLY when `selected_drawing_template_pack.mode != "template_fill_first"` (e.g., bridge families that do not yet have a ready-made 15-sheet `.lsp` pack, or when the user explicitly requests a custom 3D-projected GAD or new template style).
+
+---
+
 ## 0. Mandatory Interactive Consultant Conversation Protocol (DO NOT SKIP!)
 
 **Never blindly batch-dump 16 drawings + 4 reports without first talking to the user like a Senior Indian Bridge Consultant!** Follow this crisp 3-phase conversation workflow:

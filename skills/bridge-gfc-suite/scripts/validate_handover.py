@@ -182,7 +182,10 @@ def validate_handover_dict(data: dict[str, Any], base_dir: Path | None = None) -
         for ak, av in art.items():
             if isinstance(av, str) and av.strip():
                 ap_chk = (base_dir / av).resolve()
-                if not ap_chk.is_file():
+                if ak.endswith("_dir"):
+                    if not ap_chk.is_dir():
+                        errors.append(f"Artifact dir '{ak}' points to missing directory: {av}")
+                elif not ap_chk.is_file():
                     errors.append(f"Artifact file '{ak}' points to missing path: {av}")
             elif isinstance(av, list):
                 for rel_item in av:

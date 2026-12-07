@@ -162,3 +162,40 @@ def test_k149_portable_skill_zip_contents_and_isolated_execution() -> None:
         assert gad_l["ok"] is True and gad_l["dxf_errors"] == 0 and gad_l["style_id"] == "custom_learned_test"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_k154_psc_template_fill_first_parity():
+    """K-154 (v6.48.0): Verify 1:1 App<->Skill 16-sheet PSC I-Girder Template-Fill-First default parity."""
+    client = TestClient(app)
+    r_tpl = client.get("/api/stage3/drawing-templates")
+    assert r_tpl.status_code == 200
+    d_tpl = r_tpl.json()
+    assert d_tpl["ok"] is True
+    pack = d_tpl["default_psc_pack"]
+    assert pack["pack_id"] == "PSC_CONSULTANT_15SHEET_STD"
+    assert pack["mode"] == "template_fill_first"
+    assert pack["layout_immutable"] is True
+    assert len(pack["sheets"]) == 16
+
+    r_psc = client.post("/api/stage3/export-handover-pack", json={
+        "P": {"type": "psci", "spans": 2, "total": 70.0, "width": 12.0, "cw": 7.5, "nG": 4, "found": "open", "zone": 4, "sbcOv": 300},
+        "title_meta": {"project_title": "TEST 2x35m PSC I-GIRDER K154", "client": "PWD HARYANA"},
+        "auto_attach_latest_midas": False,
+    })
+    assert r_psc.status_code == 200
+    d_psc = r_psc.json()
+    assert d_psc["ok"] is True
+    assert d_psc["gate0_validation"]["ok"] is True
+
+    zip_path = GENERATED_GFC_DIR / d_psc["sub_dir"] / d_psc["zip_filename"]
+    with zipfile.ZipFile(zip_path) as zf:
+        names = zf.namelist()
+        lsp_in_05 = [n for n in names if "05_Ready_Made_LSP_Templates/" in n and n.endswith(".lsp")]
+        assert len(lsp_in_05) >= 17, f"Expected 16 sheet .lsp + AUTO_PLOT_PDF.lsp, got {len(lsp_in_05)}"
+        assert any(n.endswith("05_Ready_Made_LSP_Templates/TEMPLATE_PACK_MANIFEST.json") for n in names)
+        ho_entry = [n for n in names if n.endswith("bridge_3d_handover.json")][0]
+        ho = json.loads(zf.read(ho_entry).decode("utf-8"))
+        sel = ho.get("selected_drawing_template_pack") or {}
+        assert sel.get("pack_id") == "PSC_CONSULTANT_15SHEET_STD"
+        assert sel.get("is_default_selected") is True
+        assert sel.get("sheets_bundled") == 16
