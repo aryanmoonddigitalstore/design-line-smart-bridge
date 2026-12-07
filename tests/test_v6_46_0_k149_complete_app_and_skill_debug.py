@@ -37,7 +37,7 @@ MASTER_HTML = Path(r"C:\Users\LAPTOP PC\Downloads\Design Line Smart Bridge.html"
 
 
 def test_v646_version_and_master_html_untouched() -> None:
-    assert APP_VERSION == "6.46.0"
+    assert tuple(int(x) for x in APP_VERSION.split(".")) >= (6, 46, 0)
     if MASTER_HTML.is_file():
         assert MASTER_HTML.stat().st_size == 809216
 

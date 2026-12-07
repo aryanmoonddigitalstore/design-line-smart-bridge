@@ -5506,6 +5506,8 @@
         const wwType = shp.wing_wall_type || "return_parallel";
         const rwBotStyle = shp.return_wall_bottom || "sloped";
         const wTopProf = shp.wing_top_profile || "sloped";
+        const wBaseProf = shp.wing_base_profile || "stepped";
+        const wFndSec = shp.wing_footing_section || "t_shaped";
         const wSlopeRatio = clamp(Number(shp.wing_slope_ratio || 1.5), 1.25, 2.50);
         const rwTapered = shp.return_wall_section !== "uniform";
         const rwThkTop = abSpec.return_wall_thk_m || 0.45;
@@ -5519,74 +5521,63 @@
         const zFndShoulder = abSpec.foundation.cap_bot_rl_m + Math.max(0.35, fndH * clamp(Number(shp.footing_edge_ratio || 0.50), 0.35, 0.80));
         const rwLenAuto = Math.max(2.2, abSpec.return_wall_len_m || 3.8);
 
-        if (wwType === "splayed_30" || wwType === "splayed_45" || wwType === "straight_90") {
+        if (wwType === "splayed_30" || wwType === "splayed_45" || wwType === "straight_90" || wwType === "l_shaped") {
           const is90 = wwType === "straight_90";
+          const isLShaped = wwType === "l_shaped";
           const angRad = (wwType === "splayed_30" ? 30 : wwType === "splayed_45" ? 45 : 90) * PI / 180;
           const wLen = clamp(rwLenAuto, 2.5, 12.0);
-          // Start flare flush at rear outer corner of Dirt Wall (uDwBack) + monolithic stub bridging to Stem!
+          // Start flush at rear outer corner of Dirt Wall (uDwBack) + monolithic stub bridging cleanly to Stem!
           const uRoot = uDwBack;
           const zFndBotAb = Number(abSpec.foundation.cap_bot_rl_m);
           const isOpenFnd = abSpec.foundation.kind !== "pile" && abSpec.foundation.kind !== "well";
-          // Ground-founded strip footing on bank soil (NEVER dragged 6m deep down to underwater scour pile-cap RL!)
-          const footH = isOpenFnd ? clamp(fndH * 0.65, 0.50, 0.90) : 0.60;
-          const zFndBotW = isOpenFnd
-            ? Math.max(zFndBotAb, abSpec.gl_m - 2.40)
-            : (abSpec.gl_m - 1.45);
-          const zWallBase = zFndBotW + footH;
-          const topFlatLen = Math.min(0.85, wLen * 0.18);
-          const zTipMin = Math.max(abSpec.gl_m + 0.55, zWallBase + 1.05);
-          const zTipSloped = Math.max(zTipMin, zRwTop - Math.max(0, wLen - topFlatLen) / wSlopeRatio);
-          const zTipTop = wTopProf === "level" ? zRwTop : zTipSloped;
-          const hRootW = Math.max(1.2, zRwTop - zWallBase);
-          const footToe = 0.55;
+          const footH = isOpenFnd ? clamp(fndH * 0.65, 0.55, 0.85) : 0.60;
 
-          const thkBotAtZ = zTopLoc => {
+          // K-151: IRC:78 BOTTOM STEPPED FOUNDATION!
+          // Root footing on Open Footings starts 100% FLUSH at Abutment Founding RL (zFndBotAb) — ZERO floating air gap!
+          // Steps UP cleanly at the BOTTOM (<= 1V:2H IRC:78 dispersion rule) toward bank level as wall moves into bank soil!
+          const zRootFndBot = (isOpenFnd && wBaseProf !== "bank_level")
+            ? zFndBotAb
+            : (abSpec.gl_m - 1.55);
+          const zTargetBankBot = Math.max(zRootFndBot, abSpec.gl_m - 1.25);
+          const dZRise = wBaseProf === "stepped" ? Math.max(0, zTargetBankBot - zRootFndBot) : 0;
+          const nFndSteps = dZRise > 0.35 ? clamp(Math.ceil(dZRise / 0.80) + 1, 2, 4) : 1;
+          const maxRisePerStep = nFndSteps > 1 ? Math.min(dZRise / (nFndSteps - 1), 0.50 * (wLen / nFndSteps)) : 0;
+
+          // Footing section: Inverted-T (outer toe + inner heel) vs L-Shaped Base (inward heel ONLY, 0 outer toe!)
+          const footToeOut = wFndSec === "l_shaped" ? 0.0 : 0.50;
+          const footHeelIn = wFndSec === "l_shaped" ? 1.05 : 0.60;
+          const fW = rwThkBot + footToeOut + footHeelIn;
+
+          const zWallBase0 = zRootFndBot + footH;
+          const hRootW = Math.max(1.2, zRwTop - zWallBase0);
+
+          const thkBotAtLoc = (zTopLoc, zBaseLoc) => {
             if (!rwTapered) return rwThkTop;
-            const hLoc = Math.max(0.8, zTopLoc - zWallBase);
-            return rwThkTop + (rwThkBot - rwThkTop) * clamp(hLoc / hRootW, 0.32, 1.0);
+            const hLoc = Math.max(0.8, zTopLoc - zBaseLoc);
+            return rwThkTop + (rwThkBot - rwThkTop) * clamp(hLoc / hRootW, 0.30, 1.0);
           };
 
           [-1, +1].forEach(side => {
             const vRoot = side * hWDeck * secSkew;
-            const du = is90 ? 0.0 : (sgn * Math.cos(angRad));
-            const dv = side * Math.sin(angRad);
-            // Unit inward normal: for splayed -> toward backfill/centerline; for straight_90 -> toward stem (-sgn) so rear is flush with uDwBack!
-            const nu = is90 ? (-sgn) : (sgn * Math.sin(angRad));
-            const nv = is90 ? 0.0 : (-side * Math.cos(angRad));
-
-            // 0. Monolithic bridge stub closing gap between Stem front/rear & Dirt Wall corner (0mm gap!)
-            const vOutS = vRoot;
-            const vInS = side * (hWDeck - rwThkTop) * secSkew;
-            const vInSB = side * (hWDeck - rwThkBot) * secSkew;
-            const uStubA = Math.min(uStemB - sgn * 0.25, uDwBack);
-            const uStubB = Math.max(uStemB - sgn * 0.25, uDwBack);
-            if (uStubB - uStubA > 0.05) {
-              const gStub = buildChannelLoftedSolid(xa, [uStubA, uStubB], () => [
-                [Math.min(vInSB, vOutS), zWallBase], [Math.max(vInSB, vOutS), zWallBase],
-                [Math.max(vInS, vOutS), zRwTop], [Math.min(vInS, vOutS), zRwTop],
-              ]);
-              const gStubFlat = gStub.toNonIndexed();
-              gStubFlat.computeVertexNormals();
-              addSolid(gStubFlat, mats.subConc);
-            }
 
             // Helper: flat-shaded 8-vertex trapezoidal solid with GUARANTEED OUTWARD FACE WINDING on all 4 corners!
-            const addWingSeg = (ua, va, zaTop, ub, vb, zbTop, thkBotA, thkBotB, thkTopSeg, zBotSeg, matSeg, compTagSeg) => {
+            const addWingSeg = (ua, va, zaTop, ub, vb, zbTop, thkBotA, thkBotB, thkTopSeg, zBotSeg, nuS, nvS, matSeg, compTagSeg) => {
+              if (Math.hypot(ub - ua, vb - va) < 0.03 || Math.max(zaTop, zbTop) <= zBotSeg + 0.02) return;
               const prevT = activeCompTag;
               if (compTagSeg) activeCompTag = compTagSeg;
               const pts8 = [
                 mapChannelPt(xa, ua, va, zBotSeg),
                 mapChannelPt(xa, ub, vb, zBotSeg),
-                mapChannelPt(xa, ub + nu * thkBotB, vb + nv * thkBotB, zBotSeg),
-                mapChannelPt(xa, ua + nu * thkBotA, va + nv * thkBotA, zBotSeg),
+                mapChannelPt(xa, ub + nuS * thkBotB, vb + nvS * thkBotB, zBotSeg),
+                mapChannelPt(xa, ua + nuS * thkBotA, va + nvS * thkBotA, zBotSeg),
                 mapChannelPt(xa, ua, va, zaTop),
                 mapChannelPt(xa, ub, vb, zbTop),
-                mapChannelPt(xa, ub + nu * thkTopSeg, vb + nv * thkTopSeg, zbTop),
-                mapChannelPt(xa, ua + nu * thkTopSeg, va + nv * thkTopSeg, zaTop),
+                mapChannelPt(xa, ub + nuS * thkTopSeg, vb + nvS * thkTopSeg, zbTop),
+                mapChannelPt(xa, ua + nuS * thkTopSeg, va + nvS * thkTopSeg, zaTop),
               ];
               const posS = [];
               pts8.forEach(p => posS.push(p.x, p.y, p.z));
-              const det2 = (ub - ua) * nv - (vb - va) * nu;
+              const det2 = (ub - ua) * nvS - (vb - va) * nuS;
               const baseIdx = [
                 0, 3, 2, 0, 2, 1,  4, 5, 6, 4, 6, 7,
                 0, 1, 5, 0, 5, 4,  1, 2, 6, 1, 6, 5,
@@ -5607,38 +5598,129 @@
               activeCompTag = prevT;
             };
 
-            const uFlat = uRoot + du * topFlatLen;
-            const vFlat = vRoot + dv * topFlatLen;
-            const uTip = uRoot + du * wLen;
-            const vTip = vRoot + dv * wLen;
-
-            if (wTopProf === "stepped") {
-              // 3-Tier Stepped Coping Wing Wall (IRC/PWD Masonry-Style Steps following 1:S_H envelope)
-              const s1 = topFlatLen + (wLen - topFlatLen) * 0.50;
-              const uMid = uRoot + du * s1;
-              const vMid = vRoot + dv * s1;
-              const zMidTop = 0.5 * (zRwTop + zTipTop);
-              const tB0 = thkBotAtZ(zRwTop), tB1 = thkBotAtZ(zMidTop), tB2 = thkBotAtZ(zTipTop);
-              addWingSeg(uRoot, vRoot, zRwTop, uFlat, vFlat, zRwTop, tB0, tB0, rwThkTop, zWallBase, mats.subConc, "wing");
-              addWingSeg(uFlat, vFlat, zMidTop, uMid, vMid, zMidTop, tB1, tB1, rwThkTop, zWallBase, mats.subConc, "wing");
-              addWingSeg(uMid, vMid, zTipTop, uTip, vTip, zTipTop, tB2, tB2, rwThkTop, zWallBase, mats.subConc, "wing");
-            } else {
-              // 1A. Horizontal Top Shoulder Segment flush with bridge barrier top!
-              const tBRoot = thkBotAtZ(zRwTop);
-              const tBTip = thkBotAtZ(zTipTop);
-              addWingSeg(uRoot, vRoot, zRwTop, uFlat, vFlat, zRwTop, tBRoot, tBRoot, rwThkTop, zWallBase, mats.subConc, "wing");
-              // 1B. Main Wing Wall Stem sloping smoothly at exact 1:S_H (or Level Full-Height)
-              addWingSeg(uFlat, vFlat, zRwTop, uTip, vTip, zTipTop, tBRoot, tBTip, rwThkTop, zWallBase, mats.subConc, "wing");
+            // 0. Monolithic bridge stub closing gap between Stem & Dirt Wall outer corner — seated FLUSH at zWallBase0 (0mm float!)
+            const vOutS = vRoot;
+            const vInS = side * (hWDeck - rwThkTop) * secSkew;
+            const vInSB = side * (hWDeck - rwThkBot) * secSkew;
+            const uStubA = Math.min(uStemB - sgn * 0.25, uDwBack);
+            const uStubB = Math.max(uStemB - sgn * 0.25, uDwBack);
+            if (uStubB - uStubA > 0.05) {
+              const gStub = buildChannelLoftedSolid(xa, [uStubA, uStubB], () => [
+                [Math.min(vInSB, vOutS), zWallBase0], [Math.max(vInSB, vOutS), zWallBase0],
+                [Math.max(vInS, vOutS), zRwTop], [Math.min(vInS, vOutS), zRwTop],
+              ]);
+              const gStubFlat = gStub.toNonIndexed();
+              gStubFlat.computeVertexNormals();
+              addSolid(gStubFlat, mats.subConc);
             }
 
-            // 2. Grounded Continuous Strip Footing + 150mm PCC Leveling Pad!
-            const uF0 = uRoot - nu * footToe;
-            const vF0 = vRoot - nv * footToe;
-            const uF1 = uTip - nu * footToe + du * 0.35;
-            const vF1 = vTip - nv * footToe + dv * 0.35;
-            const fW = rwThkBot + 2 * footToe;
-            addWingSeg(uF0, vF0, zWallBase, uF1, vF1, zWallBase, fW, fW, fW, zFndBotW, mats.fndConc, "found");
-            addWingSeg(uF0 - nu * 0.15, vF0 - nv * 0.15, zFndBotW, uF1 - nu * 0.15 + du * 0.12, vF1 - nv * 0.15 + dv * 0.12, zFndBotW, fW + 0.30, fW + 0.30, fW + 0.30, zFndBotW - 0.15, mats.pccMat, "found");
+            // Build piecewise-linear Wing Wall Path (Single straight arm for Splayed/90°, or 2-Arm L-Shaped Return+Wing!)
+            const arms = [];
+            if (isLShaped) {
+              const lArm1 = clamp(Math.max(3.50, abSpec.approach_slab_len_m || 3.5), 2.5, Math.max(2.8, wLen * 0.55));
+              const lArm2 = Math.max(2.0, wLen - lArm1);
+              const uCorner = uRoot + sgn * lArm1;
+              // Arm 1: Parallel Return along Approach Slab (Level top at zRwTop, inward normal toward road centerline)
+              arms.push({
+                s0: 0, s1: lArm1, u0: uRoot, v0: vRoot, du: sgn, dv: 0, nu: 0, nv: -side, levelOnly: true,
+              });
+              // Arm 2: 90° Outward L-Wing arm flaring perpendicular into embankment (Smooth 1:S_H sloped coping!)
+              arms.push({
+                s0: lArm1, s1: lArm1 + lArm2, u0: uCorner, v0: vRoot, du: 0, dv: side, nu: -sgn, nv: 0, levelOnly: false,
+              });
+            } else {
+              const du = is90 ? 0.0 : (sgn * Math.cos(angRad));
+              const dv = side * Math.sin(angRad);
+              const nu = is90 ? (-sgn) : (sgn * Math.sin(angRad));
+              const nv = is90 ? 0.0 : (-side * Math.cos(angRad));
+              arms.push({ s0: 0, s1: wLen, u0: uRoot, v0: vRoot, du, dv, nu, nv, levelOnly: false });
+            }
+
+            const totalPathLen = arms[arms.length - 1].s1;
+            const topFlatLen = isLShaped ? arms[0].s1 : Math.min(0.85, totalPathLen * 0.18);
+            const zTipFndBotFinal = zRootFndBot + (nFndSteps - 1) * maxRisePerStep;
+            const zTipMin = Math.max(abSpec.gl_m + 0.55, zTipFndBotFinal + footH + 0.95);
+            const zTipSloped = Math.max(zTipMin, zRwTop - Math.max(0, totalPathLen - topFlatLen) / wSlopeRatio);
+
+            const zTopAtS = s => {
+              if (wTopProf === "level" || s <= topFlatLen) return zRwTop;
+              const uFrac = clamp((s - topFlatLen) / Math.max(0.25, totalPathLen - topFlatLen), 0, 1);
+              if (wTopProf === "stepped") {
+                // Gentle 4-step masonry coping following 1:S_H envelope (NEVER a 3.5m vertical cliff at root!)
+                const nTopSteps = 4;
+                const kSt = Math.min(nTopSteps - 1, Math.floor(uFrac * nTopSteps));
+                return zRwTop - ((kSt + 0.5) / nTopSteps) * (zRwTop - zTipSloped);
+              }
+              return zRwTop - uFrac * (zRwTop - zTipSloped);
+            };
+
+            const fndBotAtStepIdx = idx => zRootFndBot + clamp(idx, 0, nFndSteps - 1) * maxRisePerStep;
+
+            // Render each arm cleanly subdivided at foundation steps + top-slope breakpoints!
+            arms.forEach((arm, armIdx) => {
+              const armLen = arm.s1 - arm.s0;
+              const bpSet = new Set([arm.s0, arm.s1]);
+              if (topFlatLen > arm.s0 + 0.08 && topFlatLen < arm.s1 - 0.08) bpSet.add(topFlatLen);
+              for (let ti = 1; ti < nFndSteps; ti++) {
+                const sStep = (ti / nFndSteps) * totalPathLen;
+                if (sStep > arm.s0 + 0.08 && sStep < arm.s1 - 0.08) bpSet.add(sStep);
+              }
+              if (wTopProf === "stepped" && !arm.levelOnly) {
+                for (let ks = 1; ks < 4; ks++) {
+                  const sT = topFlatLen + (ks / 4) * Math.max(0.2, totalPathLen - topFlatLen);
+                  if (sT > arm.s0 + 0.08 && sT < arm.s1 - 0.08) bpSet.add(sT);
+                }
+              }
+              const bps = Array.from(bpSet).sort((a, b) => a - b);
+              let prevFndBot = null;
+
+              for (let bi = 0; bi < bps.length - 1; bi++) {
+                const sA = bps[bi], sB = bps[bi + 1];
+                const sMid = 0.5 * (sA + sB);
+                const locA = sA - arm.s0, locB = sB - arm.s0;
+                const ua = arm.u0 + arm.du * locA, va = arm.v0 + arm.dv * locA;
+                const ub = arm.u0 + arm.du * locB, vb = arm.v0 + arm.dv * locB;
+
+                const stepIdx = Math.min(nFndSteps - 1, Math.floor((sMid / Math.max(0.1, totalPathLen)) * nFndSteps));
+                const zFndBotSeg = fndBotAtStepIdx(stepIdx);
+                const zBaseSeg = zFndBotSeg + footH;
+
+                const zaTop = arm.levelOnly ? zRwTop : (wTopProf === "stepped" ? zTopAtS(sMid) : zTopAtS(sA));
+                const zbTop = arm.levelOnly ? zRwTop : (wTopProf === "stepped" ? zTopAtS(sMid) : zTopAtS(sB));
+                const tbA = thkBotAtLoc(zaTop, zBaseSeg);
+                const tbB = thkBotAtLoc(zbTop, zBaseSeg);
+
+                // 1. Wing Wall Stem Segment (seated directly on its stepped foundation tier!)
+                addWingSeg(ua, va, zaTop, ub, vb, zbTop, tbA, tbB, rwThkTop, zBaseSeg, arm.nu, arm.nv, mats.subConc, "wing");
+
+                // 2. Stepped Strip Footing Tier + Solid Vertical Step Riser Key (watertight 0mm daylight crack!)
+                const isLastGlobal = (armIdx === arms.length - 1) && (bi === bps.length - 2);
+                const extStart = (bi === 0 && armIdx > 0) ? -footHeelIn * 0.55 : (prevFndBot != null && zFndBotSeg > prevFndBot + 0.05 ? -0.35 : 0.0);
+                const extEnd = isLastGlobal ? 0.35 : 0.0;
+                const uF0 = ua + arm.du * extStart - arm.nu * footToeOut;
+                const vF0 = va + arm.dv * extStart - arm.nv * footToeOut;
+                const uF1 = ub + arm.du * extEnd - arm.nu * footToeOut;
+                const vF1 = vb + arm.dv * extEnd - arm.nv * footToeOut;
+                addWingSeg(uF0, vF0, zBaseSeg, uF1, vF1, zBaseSeg, fW, fW, fW, zFndBotSeg, arm.nu, arm.nv, mats.fndConc, "found");
+
+                // Watertight vertical concrete step riser joining lower foundation step cleanly to upper step!
+                if (prevFndBot != null && zFndBotSeg > prevFndBot + 0.05) {
+                  const uR0 = ua - arm.du * 0.35 - arm.nu * footToeOut;
+                  const vR0 = va - arm.dv * 0.35 - arm.nv * footToeOut;
+                  const uR1 = ua + arm.du * 0.15 - arm.nu * footToeOut;
+                  const vR1 = va + arm.dv * 0.15 - arm.nv * footToeOut;
+                  addWingSeg(uR0, vR0, zFndBotSeg + 0.05, uR1, vR1, zFndBotSeg + 0.05, fW, fW, fW, prevFndBot, arm.nu, arm.nv, mats.fndConc, "found");
+                }
+
+                // 3. 150mm PCC Leveling Pad directly under each stepped footing tier
+                addWingSeg(
+                  uF0 - arm.nu * 0.15 - arm.du * 0.10, vF0 - arm.nv * 0.15 - arm.dv * 0.10, zFndBotSeg,
+                  uF1 - arm.nu * 0.15 + arm.du * 0.10, vF1 - arm.nv * 0.15 + arm.dv * 0.10, zFndBotSeg,
+                  fW + 0.30, fW + 0.30, fW + 0.30, zFndBotSeg - 0.15, arm.nu, arm.nv, mats.pccMat, "found"
+                );
+                prevFndBot = zFndBotSeg;
+              }
+            });
           });
         } else if (wwType !== "none") {
           [-1, +1].forEach(side => {
@@ -5705,86 +5787,8 @@
             }
           });
 
-          // Optional GAD-1 Stone Rip-Rap Slope Apron (ONLY in siteGroup/earth with warm rocky finish — NEVER a grey concrete cone!)
-          if (shp.wing_stone_pitching) {
-            const hCone = Math.max(1.2, abSpec.frl_m - Math.min(abSpec.gl_m, zFndTop + 0.35));
-            const rLong = clamp(1.5 * hCone, 2.2, 4.8);
-            const rTrans = clamp(1.65 * hCone, 2.4, 5.2);
-            const zTopCone = abSpec.frl_m - 0.30;
-            const zBotCone = Math.min(abSpec.gl_m, zFndTop + 0.35);
-            const uConePivot = rwBotStyle === "full_depth"
-              ? ((Math.abs(uFndHeelEdge - uStemB) > 1.2) ? uFndHeelEdge : (uDwBack + sgn * rwLenAuto))
-              : (uDwBack + sgn * Math.min(rwLenAuto, 3.5));
-            const matPitch = new THREE.MeshStandardMaterial({
-              color: 0xa39886, roughness: 0.95, metalness: 0.02, side: THREE.DoubleSide, clippingPlanes: clipArr,
-            });
-            const matToe = new THREE.MeshStandardMaterial({
-              color: 0x78716c, roughness: 0.90, metalness: 0.04, side: THREE.DoubleSide, clippingPlanes: clipArr,
-            });
-            [-1, +1].forEach(side => {
-              const vCorner = side * hWDeck * secSkew;
-              const nSeg = 10;
-              const posQ = [], idxQ = [];
-              const apex = mapChannelPt(xa, uConePivot, vCorner, zTopCone);
-              const baseCtr = mapChannelPt(xa, uConePivot, vCorner, zBotCone);
-              posQ.push(apex.x, apex.y, apex.z, baseCtr.x, baseCtr.y, baseCtr.z);
-              for (let k = 0; k <= nSeg; k++) {
-                const th = (k / nSeg) * (PI / 2);
-                const uRim = uConePivot - sgn * rLong * Math.sin(th);
-                const vRim = vCorner + side * rTrans * Math.cos(th);
-                const pRim = mapChannelPt(xa, uRim, vRim, zBotCone);
-                posQ.push(pRim.x, pRim.y, pRim.z);
-              }
-              for (let k = 0; k < nSeg; k++) {
-                const r0 = 2 + k, r1 = 2 + k + 1;
-                idxQ.push(0, r0, r1, 1, r1, r0);
-              }
-              idxQ.push(0, 1, 2, 0, 2 + nSeg, 1);
-              const gCone = new THREE.BufferGeometry();
-              gCone.setAttribute("position", new THREE.Float32BufferAttribute(posQ, 3));
-              gCone.setIndex(idxQ);
-              const gConeFlat = gCone.toNonIndexed();
-              gConeFlat.computeVertexNormals();
-              const mCone = new THREE.Mesh(gConeFlat, matPitch);
-              mCone.userData.siteKey = "earth";
-              mCone.visible = Boolean(state3d.showEarth);
-              state3d.siteGroup.add(mCone);
-
-              const posT = [], idxT = [];
-              const toeW = 0.38, toeH = 0.48;
-              for (let k = 0; k <= nSeg; k++) {
-                const th = (k / nSeg) * (PI / 2);
-                const sT = Math.sin(th), cT = Math.cos(th);
-                const uIn = uConePivot - sgn * Math.max(0.4, rLong - toeW) * sT;
-                const vIn = vCorner + side * Math.max(0.4, rTrans - toeW) * cT;
-                const uOut = uConePivot - sgn * (rLong + 0.10) * sT;
-                const vOut = vCorner + side * (rTrans + 0.10) * cT;
-                const p0 = mapChannelPt(xa, uIn, vIn, zBotCone - toeH);
-                const p1 = mapChannelPt(xa, uOut, vOut, zBotCone - toeH);
-                const p2 = mapChannelPt(xa, uOut, vOut, zBotCone + 0.06);
-                const p3 = mapChannelPt(xa, uIn, vIn, zBotCone + 0.06);
-                posT.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z);
-                if (k < nSeg) {
-                  const a = k * 4, b = (k + 1) * 4;
-                  idxT.push(
-                    a + 0, b + 0, b + 1, a + 0, b + 1, a + 1,
-                    a + 1, b + 1, b + 2, a + 1, b + 2, a + 2,
-                    a + 2, b + 2, b + 3, a + 2, b + 3, a + 3,
-                    a + 3, b + 3, b + 0, a + 3, b + 0, a + 0
-                  );
-                }
-              }
-              const gToe = new THREE.BufferGeometry();
-              gToe.setAttribute("position", new THREE.Float32BufferAttribute(posT, 3));
-              gToe.setIndex(idxT);
-              const gToeFlat = gToe.toNonIndexed();
-              gToeFlat.computeVertexNormals();
-              const mToe = new THREE.Mesh(gToeFlat, matToe);
-              mToe.userData.siteKey = "earth";
-              mToe.visible = Boolean(state3d.showEarth);
-              state3d.siteGroup.add(mToe);
-            });
-          }
+          // Quarter-Cone Stone Pitching + Curved RCC Toe Wall + Cobblestone Boulder Apron is built
+          // cleanly inside Section F (Site/Terrain) with exact hs.bed_fn() terrain hugging & 1:2 grass tangent join!
         }
 
         buildFoundation3D(xa, abSpec.foundation, abSpec.name, {
@@ -5854,7 +5858,14 @@
     const hs = geo.hydraulics_site;
     const xMinSite = hs.min_ch_m != null ? hs.min_ch_m : (geo.x0_chainage_m - 12.0);
     const xMaxSite = hs.max_ch_m != null ? hs.max_ch_m : (geo.x0_chainage_m + geo.total_length_m + 12.0);
-    const yHalfSite = Math.max(W * 1.55, 13.5, geo.bridge_type === "susp" || geo.bridge_type === "cs" ? geo.longspan_spec.pylon_dist_m * 1.15 : 0);
+    const maxEmbH = (geo.abutments && geo.abutments.length)
+      ? Math.max(...geo.abutments.map(a => Math.max(2.0, a.frl_m - a.gl_m)))
+      : 4.5;
+    const yHalfSite = clamp(
+      Math.max(W * 1.65, 14.5, W / 2 + 2.0 * maxEmbH + 2.6, geo.bridge_type === "susp" || geo.bridge_type === "cs" ? geo.longspan_spec.pylon_dist_m * 1.15 : 0),
+      14.5,
+      28.0
+    );
     let activeSiteKey = "earth";
 
     function tagSiteObj(obj, sKey) {
@@ -6125,47 +6136,257 @@
             const embSts = rawEmbSts.sort((a, b) => a - b).filter((v, i, arr) => i === 0 || v - arr[i - 1] > 0.08);
 
             const isParallelRet = wwTypeSite === "return_parallel";
+            const isLShapedRet = wwTypeSite === "l_shaped";
             const isSplayedRet = wwTypeSite === "splayed_30" || wwTypeSite === "splayed_45" || wwTypeSite === "straight_90";
             const splAng = wwTypeSite === "splayed_30" ? (30 * PI / 180) : (wwTypeSite === "splayed_45" ? (45 * PI / 180) : (90 * PI / 180));
-            const sSlopeSite = clamp(Number(shp.wing_slope_ratio || 1.5), 1.25, 2.50);
-            const wallLongSite = isSplayedRet ? (rwLenSite * Math.cos(splAng)) : wallSpanSite;
+            const useQuarterCone = isParallelRet && Boolean(shp.wing_stone_pitching);
+            // Match Consultant Half Top Plan: 1:2.0 transverse embankment slope when Quarter-Cone Stone Pitching is ON!
+            const sSlopeSite = useQuarterCone ? 2.0 : clamp(Number(shp.wing_slope_ratio || 1.5), 1.25, 2.50);
+            const lArm1Site = isLShapedRet ? clamp(Math.max(3.50, abSpec.approach_slab_len_m || 3.5), 2.5, Math.max(2.8, rwLenSite * 0.55)) : wallSpanSite;
+            const wallLongSite = isSplayedRet ? (rwLenSite * Math.cos(splAng)) : lArm1Site;
+            const xWingEndSite = xDwBack + sgn * wallLongSite * secSkew;
+            if (isSplayedRet && xWingEndSite > xEmbA + 0.15 && xWingEndSite < xEmbB - 0.15) {
+              embSts.push(xWingEndSite);
+              embSts.sort((a, b) => a - b);
+            }
 
             const embGeom = buildLoftedSolid(embSts, xCh => {
               const zGl = hs.bed_fn(xCh);
               const zCrest = Math.max(zGl + 0.05, abSpec.frl_m - 0.08);
               const fillH = Math.max(0.05, zCrest - zGl);
               const distBehind = Math.max(0, (xCh - xDwBack) * sgn);
-              const fullToe = Math.min(yHalfSite * 0.98, W / 2 + sSlopeSite * fillH);
+              const fullToe = Math.min(yHalfSite * 0.94, W / 2 + sSlopeSite * fillH);
               const innerRetY = Math.max(Wc / 2 + 0.15, W / 2 - rwThkSite - 0.06);
               let yTopHalf = W / 2;
               let yBotHalf = fullToe;
 
-              if (isParallelRet) {
-                if (rwBotSite === "full_depth") {
-                  // Full-depth Box-U Return Wall: earth strictly contained INSIDE walls up to wall end, then flares at 1:S_H!
-                  if (distBehind <= wallSpanSite - 0.05) {
+              if (isParallelRet || isLShapedRet) {
+                const effSpan = isLShapedRet ? lArm1Site : wallSpanSite;
+                if (useQuarterCone || rwBotSite === "full_depth" || isLShapedRet) {
+                  // Strictly contained inside Parallel Return / L-Arm1 up to effSpan; at xRetEnd meets 1:2 Quarter-Cone / 1:S_H slope FLUSH!
+                  if (distBehind <= effSpan - 0.04) {
                     yTopHalf = innerRetY;
                     yBotHalf = innerRetY;
-                  } else if (distBehind < wallSpanSite + 1.4) {
-                    const blend = clamp((distBehind - wallSpanSite) / 1.4, 0, 1);
+                  } else if (!useQuarterCone && distBehind < effSpan + 1.2) {
+                    const blend = clamp((distBehind - effSpan) / 1.2, 0, 1);
                     yTopHalf = innerRetY + (W / 2 - innerRetY) * blend;
                     yBotHalf = innerRetY + (fullToe - innerRetY) * blend;
                   }
                 } else {
-                  // Open Cantilever Return Wall (sloped/stepped): crest tucked inside return wall, natural 1:S_H grass toe spills cleanly underneath!
+                  // Open Cantilever Return Wall (pitching OFF): natural 1:S_H grass toe spills cleanly underneath!
                   const blendT = clamp(distBehind / Math.max(1.5, wallSpanSite * 0.85), 0, 1);
                   yTopHalf = innerRetY + (W / 2 - innerRetY) * blendT;
                   yBotHalf = Math.min(fullToe, Math.max(innerRetY + 0.6, innerRetY + (fullToe - innerRetY) * Math.max(0.45, blendT)));
                 }
-              } else if (isSplayedRet && wallLongSite > 0.3 && distBehind < wallLongSite) {
-                // Keep approach embankment tucked neatly INSIDE the flared splayed wing wall inner face!
-                const maxWingY = W / 2 + distBehind * Math.tan(Math.min(splAng, 1.15)) - rwThkSite * 1.10;
-                yBotHalf = Math.min(fullToe, Math.max(innerRetY, maxWingY));
-                yTopHalf = Math.min(W / 2 - 0.06, yBotHalf);
+              } else if (isSplayedRet && wallLongSite > 0.3 && distBehind <= wallLongSite + 0.15) {
+                // Keep approach embankment tucked neatly INSIDE the splayed wing wall's inner battered face so concrete outer face stays 100% crisp!
+                const wallOuterY = W / 2 + distBehind * Math.tan(Math.min(splAng, 1.15));
+                const maxWingInY = Math.max(innerRetY, wallOuterY - Math.max(rwThkSite, 0.78) - 0.18);
+                yBotHalf = Math.min(fullToe, maxWingInY);
+                yTopHalf = Math.min(innerRetY, yBotHalf);
               }
               return [[-yBotHalf, zGl], [+yBotHalf, zGl], [+yTopHalf, zCrest], [-yTopHalf, zCrest]];
             }, true);
-            addSiteMesh(embGeom, isParallelRet ? matEmbGrass : matEmbGrass, "earth");
+            addSiteMesh(embGeom, matEmbGrass, "earth");
+
+            // K-152: AUTHENTIC QUARTER-CONE STONE PITCHING (1:1.5 Long / 1:2.0 Trans) + CURVED RCC TOE WALL + COBBLESTONE BOULDER APRON!
+            if (useQuarterCone) {
+              if (!window._dlPitchingMats) {
+                const mkStoneTex = (isApron) => {
+                  const c = document.createElement("canvas");
+                  c.width = 256; c.height = 256;
+                  const g = c.getContext("2d");
+                  g.fillStyle = isApron ? "#57534e" : "#78716c";
+                  g.fillRect(0, 0, 256, 256);
+                  const cols = isApron ? 9 : 8, rows = isApron ? 9 : 12;
+                  const cw = 256 / cols, ch = 256 / rows;
+                  const palette = isApron
+                    ? ["#a8a29e", "#94a3b8", "#b4a99a", "#78716c", "#cbd5e1", "#8c8275"]
+                    : ["#b8afa2", "#a39887", "#c4bbb0", "#8f8578", "#ada395", "#9b9388"];
+                  let seed = isApron ? 137 : 42;
+                  const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+                  for (let r = 0; r < rows; r++) {
+                    const offX = (r % 2) * (cw * 0.48);
+                    for (let k = -1; k <= cols; k++) {
+                      const cx = k * cw + offX + cw * 0.5 + (rnd() - 0.5) * cw * 0.22;
+                      const cy = r * ch + ch * 0.5 + (rnd() - 0.5) * ch * 0.18;
+                      const rx = cw * (isApron ? 0.40 : 0.44) * (0.85 + rnd() * 0.22);
+                      const ry = ch * (isApron ? 0.39 : 0.42) * (0.85 + rnd() * 0.22);
+                      g.fillStyle = palette[Math.floor(rnd() * palette.length)];
+                      g.beginPath();
+                      if (isApron) {
+                        g.ellipse(cx, cy, rx, ry, (rnd() - 0.5) * 0.8, 0, Math.PI * 2);
+                      } else {
+                        g.roundRect ? g.roundRect(cx - rx, cy - ry, rx * 2, ry * 2, 4) : g.rect(cx - rx, cy - ry, rx * 2, ry * 2);
+                      }
+                      g.fill();
+                      g.strokeStyle = isApron ? "#3f3b37" : "#4f4a44";
+                      g.lineWidth = isApron ? 2.4 : 1.8;
+                      g.stroke();
+                    }
+                  }
+                  const tex = new THREE.CanvasTexture(c);
+                  tex.wrapS = THREE.RepeatWrapping;
+                  tex.wrapT = THREE.RepeatWrapping;
+                  tex.repeat.set(isApron ? 6 : 4, isApron ? 1.5 : 3);
+                  return tex;
+                };
+                window._dlPitchingMats = { stoneTex: mkStoneTex(false), apronTex: mkStoneTex(true) };
+              }
+              const matStonePitch = new THREE.MeshStandardMaterial({
+                map: window._dlPitchingMats.stoneTex, color: 0xe7e0d5, roughness: 0.92, metalness: 0.02,
+                transparent: isXrayEarth, opacity: isXrayEarth ? 0.30 : 0.98, side: THREE.DoubleSide, clippingPlanes: clipArr,
+              });
+              const matToeWall = new THREE.MeshStandardMaterial({
+                color: 0x94a3b8, roughness: 0.80, metalness: 0.05,
+                transparent: isXrayEarth, opacity: isXrayEarth ? 0.35 : 0.98, side: THREE.DoubleSide, clippingPlanes: clipArr,
+              });
+              const matBoulderApron = new THREE.MeshStandardMaterial({
+                map: window._dlPitchingMats.apronTex, color: 0xd6cfc7, roughness: 0.96, metalness: 0.02,
+                transparent: isXrayEarth, opacity: isXrayEarth ? 0.32 : 0.99, side: THREE.DoubleSide, clippingPlanes: clipArr,
+              });
+
+              const xStemFront = abSpec.chainage_m - sgn * (abSpec.stem_thk_m / 2) * secSkew;
+              const zTopCone = abSpec.frl_m - 0.10;
+              const zGlPivot = hs.bed_fn(xRetEnd);
+              const hCone = Math.max(1.2, zTopCone - zGlPivot);
+              // Exact Consultant Half Top Plan geometry: 1:1.5 longitudinal reaching A1 front + 1:2.0 transverse meeting 1:2 grass slope!
+              const distToA1Front = Math.max(2.2, Math.abs(xRetEnd - xStemFront) + 0.30);
+              const rLong = clamp(Math.min(1.5 * hCone, distToA1Front), 2.2, distToA1Front);
+              const rTrans = clamp(2.0 * hCone, 2.5, Math.max(2.8, yHalfSite * 0.94 - W / 2));
+              const apronW = 1.25;
+              const toeW = 0.42;
+              const nSegQ = 24;
+
+              [-1, +1].forEach(side => {
+                const yPivot = side * (W / 2);
+                const xArc = (rL, rT, th) => xRetEnd - sgn * rL * Math.sin(th);
+                const yArc = (rL, rT, th) => yPivot + side * rT * Math.cos(th);
+
+                // A. 24-Segment Hand-Packed Stone Pitching Quarter-Cone Shell (UV-mapped stone courses + terrain-hugging rim!)
+                const posQ = [], uvQ = [], idxQ = [];
+                const nRings = 6;
+                for (let ri = 0; ri <= nRings; ri++) {
+                  const fr = ri / nRings;
+                  for (let k = 0; k <= nSegQ; k++) {
+                    const th = (k / nSegQ) * (PI / 2);
+                    const px = xArc(rLong * fr, rTrans * fr, th);
+                    const py = yArc(rLong * fr, rTrans * fr, th);
+                    const zRimBed = hs.bed_fn(px);
+                    const pz = zTopCone * (1 - fr) + (zRimBed + 0.08) * fr;
+                    const vPt = mapPt(px, py, pz, true);
+                    posQ.push(vPt.x, vPt.y, vPt.z);
+                    uvQ.push((k / nSegQ) * 2.0, fr * 1.6);
+                  }
+                }
+                const stride = nSegQ + 1;
+                for (let ri = 0; ri < nRings; ri++) {
+                  for (let k = 0; k < nSegQ; k++) {
+                    const a = ri * stride + k, b = a + 1, c = (ri + 1) * stride + k, d = c + 1;
+                    idxQ.push(a, c, d, a, d, b);
+                  }
+                }
+                const gPitch = new THREE.BufferGeometry();
+                gPitch.setAttribute("position", new THREE.Float32BufferAttribute(posQ, 3));
+                gPitch.setAttribute("uv", new THREE.Float32BufferAttribute(uvQ, 2));
+                gPitch.setIndex(idxQ);
+                gPitch.computeVertexNormals();
+                const mPitch = new THREE.Mesh(gPitch, matStonePitch);
+                state3d.siteGroup.add(tagSiteObj(mPitch, "earth"));
+
+                // Subtle radial stone-pitching slope guide ribs (visible in plan & isometric!)
+                for (let kr = 1; kr < 8; kr++) {
+                  const th = (kr / 8) * (PI / 2);
+                  const px1 = xArc(rLong, rTrans, th), py1 = yArc(rLong, rTrans, th);
+                  addSitePolyline([[xRetEnd, yPivot, zTopCone + 0.03], [px1, py1, hs.bed_fn(px1) + 0.11]], 0x57534e, 0.42, "earth");
+                }
+
+                // Helper: Curved extruded ring along the quarter-ellipse (used for Curved RCC Toe Wall + Cobblestone Apron!)
+                const buildCurvedBand = (rLIn, rTIn, rLOut, rTOut, zTopOff, zBotOff, matBand, uvRepU) => {
+                  const posB = [], uvB = [], idxB = [];
+                  for (let k = 0; k <= nSegQ; k++) {
+                    const th = (k / nSegQ) * (PI / 2);
+                    const xi = xArc(rLIn, rTIn, th), yi = yArc(rLIn, rTIn, th);
+                    const xo = xArc(rLOut, rTOut, th), yo = yArc(rLOut, rTOut, th);
+                    const zB = 0.5 * (hs.bed_fn(xi) + hs.bed_fn(xo));
+                    const p0 = mapPt(xi, yi, zB + zBotOff, true);
+                    const p1 = mapPt(xo, yo, zB + zBotOff, true);
+                    const p2 = mapPt(xo, yo, zB + zTopOff, true);
+                    const p3 = mapPt(xi, yi, zB + zTopOff, true);
+                    posB.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z);
+                    const uT = (k / nSegQ) * uvRepU;
+                    uvB.push(uT, 0, uT, 1, uT, 1, uT, 0);
+                    if (k < nSegQ) {
+                      const a = k * 4, b = (k + 1) * 4;
+                      idxB.push(
+                        a + 3, a + 2, b + 2, a + 3, b + 2, b + 3, // Top visible surface
+                        a + 1, b + 1, b + 2, a + 1, b + 2, a + 2, // Outer face
+                        a + 0, a + 3, b + 3, a + 0, b + 3, b + 0, // Inner face
+                        a + 0, b + 0, b + 1, a + 0, b + 1, a + 1  // Bottom face
+                      );
+                    }
+                  }
+                  const gB = new THREE.BufferGeometry();
+                  gB.setAttribute("position", new THREE.Float32BufferAttribute(posB, 3));
+                  gB.setAttribute("uv", new THREE.Float32BufferAttribute(uvB, 2));
+                  gB.setIndex(idxB);
+                  gB.computeVertexNormals();
+                  const mB = new THREE.Mesh(gB, matBand);
+                  state3d.siteGroup.add(tagSiteObj(mB, "earth"));
+                };
+
+                // B. Curved RCC Toe Wall (0.42m wide, buried 0.75m below bed + 0.16m neat concrete curb above bed!)
+                buildCurvedBand(
+                  Math.max(0.5, rLong - toeW * 0.5), Math.max(0.5, rTrans - toeW * 0.5),
+                  rLong + toeW * 0.5, rTrans + toeW * 0.5,
+                  0.16, -0.75, matToeWall, 2.0
+                );
+
+                // C. Curved Cobblestone / Launching Boulder Apron Band (1.25m wide outer cobblestone ring — MoRTH Cl. 2504!)
+                const rLApIn = rLong + toeW * 0.45, rTApIn = rTrans + toeW * 0.45;
+                const rLApOut = rLApIn + apronW, rTApOut = rTApIn + apronW;
+                buildCurvedBand(rLApIn, rTApIn, rLApOut, rTApOut, 0.14, -0.35, matBoulderApron, 4.5);
+
+                // Crisp dark border polylines outlining Toe Wall & outer Boulder Apron edge for instant blueprint readability!
+                const toeLinePts = [], apLinePts = [];
+                for (let k = 0; k <= nSegQ; k++) {
+                  const th = (k / nSegQ) * (PI / 2);
+                  const xt = xArc(rLong, rTrans, th), yt = yArc(rLong, rTrans, th);
+                  const xaO = xArc(rLApOut, rTApOut, th), yaO = yArc(rLApOut, rTApOut, th);
+                  toeLinePts.push([xt, yt, hs.bed_fn(xt) + 0.19]);
+                  apLinePts.push([xaO, yaO, hs.bed_fn(xaO) + 0.17]);
+                }
+                addSitePolyline(toeLinePts, 0x334155, 0.82, "earth");
+                addSitePolyline(apLinePts, 0x44403c, 0.78, "earth");
+
+                // 3D Cobblestone / River Boulder relief pebbles scattered along the curved Launching Apron band!
+                const cobGeo = new THREE.DodecahedronGeometry(0.24, 0);
+                cobGeo.scale(1.25, 0.65, 1.05);
+                const matCob = new THREE.MeshStandardMaterial({
+                  color: 0x9c958c, roughness: 0.94, metalness: 0.02,
+                  transparent: isXrayEarth, opacity: isXrayEarth ? 0.30 : 0.98, clippingPlanes: clipArr,
+                });
+                const nCobbles = 28;
+                const cobInst = new THREE.InstancedMesh(cobGeo, matCob, nCobbles);
+                const dummyC = new THREE.Object3D();
+                for (let ci = 0; ci < nCobbles; ci++) {
+                  const thC = ((ci + 0.5) / nCobbles) * (PI / 2);
+                  const lane = (ci % 2 === 0) ? 0.32 : 0.72;
+                  const rLC = rLApIn + apronW * lane;
+                  const rTC = rTApIn + apronW * lane;
+                  const xc = xArc(rLC, rTC, thC), yc = yArc(rLC, rTC, thC);
+                  const pc = mapPt(xc, yc, hs.bed_fn(xc) + 0.14, true);
+                  dummyC.position.copy(pc);
+                  dummyC.rotation.set(0, thC + (ci * 0.7), 0);
+                  const sc = 0.85 + ((ci * 37) % 10) * 0.04;
+                  dummyC.scale.set(sc, sc * 0.78, sc * 1.1);
+                  dummyC.updateMatrix();
+                  cobInst.setMatrixAt(ci, dummyC.matrix);
+                }
+                cobInst.instanceMatrix.needsUpdate = true;
+                state3d.siteGroup.add(tagSiteObj(cobInst, "earth"));
+              });
+            }
 
             // Bituminous approach road starting cleanly right after the Approach Slab!
             const xAsphStart = xDwBack + sgn * abSpec.approach_slab_len_m;

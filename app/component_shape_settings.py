@@ -30,15 +30,17 @@ DEFAULT_COMPONENT_SHAPES: dict[str, Any] = {
     "abut_approach_corbel": True,               # True | False (300x300 45 deg corbel)
     "approach_slab_len_m": 3.5,                 # 0..6.0 (standard IRC 3.5m)
     # 3. Abutment Wing Walls & Return Walls
-    "wing_wall_type": "return_parallel",        # "return_parallel" | "splayed_30" | "splayed_45" | "straight_90" | "none"
+    "wing_wall_type": "return_parallel",        # "return_parallel" | "splayed_30" | "splayed_45" | "straight_90" | "l_shaped" | "none"
     "return_wall_bottom": "sloped",             # "sloped" (Cantilever 1:1.5) | "stepped" | "full_depth" (Seated on Heel)
-    "wing_top_profile": "sloped",               # "sloped" (1:S_H Coping) | "stepped" | "level" (for splayed/straight wings)
+    "wing_top_profile": "sloped",               # "sloped" (Smooth 1:S_H Coping) | "level" | "stepped" (Gentle 4-Step Coping)
+    "wing_base_profile": "stepped",             # "stepped" (IRC:78 Bottom Stepped Fdn from Abut Fdn RL -> Bank) | "uniform_abut" | "bank_level"
+    "wing_footing_section": "t_shaped",         # "t_shaped" (Inverted-T Toe+Heel) | "l_shaped" (Inward Heel-Only L-Footing, Zero Outer Toe)
     "wing_slope_ratio": 1.5,                    # 1.5 (IRC 1:1.5) | 1.75 | 2.0 (Soft Soil 1:2.0)
     "return_wall_section": "tapered",           # "tapered" (450->750/850mm) | "uniform"
     "wing_len_mode": "auto",                    # "auto" (IRC rule) | "manual"
     "wing_len_manual_m": 4.0,                   # 2.5..12.0 when wing_len_mode == "manual"
     "wing_top_thk_mm": 450,                     # 300..600
-    "wing_stone_pitching": False,               # True = Quarter-Cone 1:1.5 stone pitching & toe wall (parallel return only)
+    "wing_stone_pitching": True,                # True = Quarter-Cone 1:1.5/1:2 Stone Pitching + Curved Toe Wall + Boulder Apron (parallel return)
     # 4. Pier Cap & Pier Shaft
     "pier_cap_profile": "curved",               # "curved" (Concave OT Arch) | "chamfered" (Linear Taper) | "flat"
     "pier_wall_cutwater": "semicircular",       # "semicircular" | "pointed" (60 deg) | "square"
@@ -61,7 +63,7 @@ COMPONENT_SHAPE_PRESETS: dict[str, dict[str, Any]] = {
     },
     "katra_sub01_boxu": {
         "label": "Katra / SUB01 Box-U",
-        "desc": "Sloped raft footing with extended heel, 45° haunch cap, full-depth solid tapered return wall seated cleanly on footing heel.",
+        "desc": "Sloped raft footing with extended heel, 45° haunch cap, full-depth parallel return wall + 1:1.5/1:2 Quarter-Cone Stone Pitching & Curved Boulder Apron.",
         "overrides": {
             **DEFAULT_COMPONENT_SHAPES,
             "preset": "katra_sub01_boxu",
@@ -71,14 +73,14 @@ COMPONENT_SHAPE_PRESETS: dict[str, dict[str, Any]] = {
             "wing_wall_type": "return_parallel",
             "return_wall_bottom": "full_depth",
             "return_wall_section": "tapered",
-            "wing_stone_pitching": False,
+            "wing_stone_pitching": True,
             "pier_cap_profile": "chamfered",
             "pier_wall_cutwater": "semicircular",
         },
     },
     "pwd_sub01_chamfered": {
         "label": "River / Splayed 30° Wing",
-        "desc": "Sloped footings, curved OT cap, auto-sized 30° flared sloped-top wing walls with strip footing & pointed 60° river pier cutwaters.",
+        "desc": "Sloped footings, curved OT cap, auto-sized 30° flared smooth-sloped wing walls on IRC:78 bottom stepped foundation & pointed 60° pier cutwaters.",
         "overrides": {
             **DEFAULT_COMPONENT_SHAPES,
             "preset": "pwd_sub01_chamfered",
@@ -86,6 +88,8 @@ COMPONENT_SHAPE_PRESETS: dict[str, dict[str, Any]] = {
             "abut_cap_front_proj_mm": 220,
             "abut_cap_front_auto": True,
             "wing_wall_type": "splayed_30",
+            "wing_top_profile": "sloped",
+            "wing_base_profile": "stepped",
             "return_wall_bottom": "full_depth",
             "return_wall_section": "tapered",
             "wing_stone_pitching": False,
@@ -127,9 +131,11 @@ _VALID_ENUMS: dict[str, tuple[str, ...]] = {
     "footing_profile": ("sloped", "stepped", "flat"),
     "footing_abut_symmetry": ("asymmetric", "symmetric"),
     "abut_cap_profile": ("curved", "chamfered", "flat"),
-    "wing_wall_type": ("return_parallel", "splayed_30", "splayed_45", "straight_90", "none"),
+    "wing_wall_type": ("return_parallel", "splayed_30", "splayed_45", "straight_90", "l_shaped", "none"),
     "return_wall_bottom": ("sloped", "stepped", "full_depth"),
     "wing_top_profile": ("sloped", "stepped", "level"),
+    "wing_base_profile": ("stepped", "uniform_abut", "bank_level"),
+    "wing_footing_section": ("t_shaped", "l_shaped"),
     "return_wall_section": ("tapered", "uniform"),
     "wing_len_mode": ("auto", "manual"),
     "pier_cap_profile": ("curved", "chamfered", "flat"),
@@ -206,12 +212,12 @@ def compute_auto_abutment_wall_dims(
                 rw_len_m = round(max(max(3.50, appr_len_m), min(4.80, 0.55 * h_emb + 1.25)), 3)
             else:
                 rw_len_m = round(max(2.50, min(6.00, float(shp["wing_len_manual_m"]))), 3)
-    elif ww_type in ("splayed_30", "splayed_45", "straight_90"):
+    elif ww_type in ("splayed_30", "splayed_45", "straight_90", "l_shaped"):
         if auto_on:
             # True IRC:78 Embankment Slope Geometry: horizontal top landing (0.8m) + (H_drop * slope_ratio)
-            # where H_drop = (FRL + 0.9m barrier) - (GL + 0.65m end newel) = H_emb + 0.25m
+            # For l_shaped: Arm 1 covers approach slab (3.5..4.5m), Arm 2 flares 90 deg outward for embankment slope!
             h_drop = max(1.4, h_emb + 0.25)
-            l_req = 0.80 + h_drop * slope_ratio
+            l_req = (max(3.50, appr_len_m) + min(6.5, h_drop * slope_ratio * 0.65)) if ww_type == "l_shaped" else (0.80 + h_drop * slope_ratio)
             rw_len_m = round(max(4.00, min(12.00, l_req)), 3)
         else:
             rw_len_m = round(max(2.50, min(12.00, float(shp["wing_len_manual_m"]))), 3)
@@ -344,14 +350,24 @@ def validate_component_shape_combinations(
             "fix_patch": {"return_wall_bottom": "sloped"},
         })
 
-    # 3. Spill-Through Abutment + Splayed Retaining Wing Wall
-    if abut_type == "spill" and shp["wing_wall_type"] in ("splayed_30", "splayed_45", "straight_90"):
+    # 3. Spill-Through Abutment + Full-Height Splayed / L-Shaped Retaining Wing Wall
+    if abut_type == "spill" and shp["wing_wall_type"] in ("splayed_30", "splayed_45", "straight_90", "l_shaped"):
         warnings.append({
             "level": "warning",
             "code": "SPILL_ABUT_SPLAYED_WING",
-            "title": "Spill-Through Abutment with Full-Height Splayed Wing Wall",
-            "detail": "Open spill-through abutments normally use short cantilevered return walls rather than full-height earth-retaining splayed wing walls.",
+            "title": "Spill-Through Abutment with Full-Height Retaining Wing Wall",
+            "detail": "Open spill-through abutments normally use short cantilevered return walls rather than full-height earth-retaining splayed/L-shaped wing walls.",
             "fix_patch": {"wing_wall_type": "return_parallel", "return_wall_bottom": "sloped"},
+        })
+
+    # 3B. Open Footing Abutment + Independent Shallow Bank Footing on Splayed/L-Wing -> warn about undermining/differential settlement!
+    if abut_fnd == "open" and shp["wing_wall_type"] in ("splayed_30", "splayed_45", "straight_90", "l_shaped") and shp.get("wing_base_profile") == "bank_level":
+        warnings.append({
+            "level": "warning",
+            "code": "OPEN_ABUT_SHALLOW_WING_FDN",
+            "title": "Shallow Bank Wing Footing next to Deeper Open Abutment Footing",
+            "detail": "Per IRC:78, wing wall footing adjacent to an Open Footing abutment must start flush at the Abutment Founding RL and step up safely (≤ 1V:2H) toward bank soil.",
+            "fix_patch": {"wing_base_profile": "stepped"},
         })
 
     # 4. Pile / Well Foundation + Sloped Open Footing
@@ -507,6 +523,9 @@ def compute_shape_adjusted_quantities(
     wing_fnd_v = 0.0
     wing_pcc_v = 0.0
     rw_len_eff = 0.0
+    pitching_area_m2 = 0.0
+    toe_wall_m3 = 0.0
+    boulder_apron_m3 = 0.0
     if n_abuts > 0:
         if abut_fnd == "open":
             v_a1, vf_a1 = _frustum_vol(a_fnd_w, a_fnd_l, a_stem_t + 2.0 * collar_m, a_fnd_l - 0.4, a_fnd_h, shp["footing_profile"])
@@ -555,17 +574,39 @@ def compute_shape_adjusted_quantities(
                 h_root = min(h_abut * 0.72, 3.8)
                 h_tip = max(1.25, h_root - rw_len_eff / 1.65)
                 wing_wall_v = 4.0 * rw_len_eff * 0.5 * (h_root + h_tip) * t_avg
-        elif ww_type in ("splayed_30", "splayed_45", "straight_90") and rw_len_eff > 0.1:
-            top_flat = min(0.85, rw_len_eff * 0.22)
-            h_root = h_abut + 0.85
-            h_tip = max(1.35, min(h_root - 1.15, h_emb * 0.35 + 1.0))
+        elif ww_type in ("splayed_30", "splayed_45", "straight_90", "l_shaped") and rw_len_eff > 0.1:
+            top_flat = max(3.5, ab_dims["approach_slab_len_m"]) if ww_type == "l_shaped" else min(0.85, rw_len_eff * 0.20)
+            w_slope = max(1.25, min(2.50, float(shp.get("wing_slope_ratio") or 1.5)))
+            w_base_p = str(shp.get("wing_base_profile") or "stepped")
+            w_top_p = str(shp.get("wing_top_profile") or "sloped")
+            # True stepped-foundation wall height: deep at abutment root, stepping up toward bank toe!
+            h_root = (h_abut + 0.85) if (abut_fnd == "open" and w_base_p != "bank_level") else (h_emb + 1.55)
+            h_end_base_rise = max(0.0, (gl_m - 1.35) - (a_fnd_top_rl - a_fnd_h)) if (abut_fnd == "open" and w_base_p == "stepped") else 0.0
+            h_tip_top_drop = 0.0 if w_top_p == "level" else max(0.0, (rw_len_eff - top_flat) / w_slope)
+            h_tip = max(1.15, h_root - h_tip_top_drop - h_end_base_rise)
             area_side = top_flat * h_root + max(0.0, rw_len_eff - top_flat) * 0.5 * (h_root + h_tip)
             wing_wall_v = 4.0 * area_side * t_avg
-            # Grounded continuous strip footing + 150mm PCC under all 4 splayed wing walls!
+            # Stepped / uniform continuous strip footing + riser keys + 150mm PCC under all 4 splayed wing walls!
             f_w = ab_dims["rw_t_bot_m"] + 1.10
-            f_h = 0.60
-            wing_fnd_v = 4.0 * (rw_len_eff + 0.35) * f_w * f_h
-            wing_pcc_v = 4.0 * (rw_len_eff + 0.50) * (f_w + 0.30) * 0.15
+            f_h = max(0.55, min(0.85, a_fnd_h * 0.65)) if abut_fnd == "open" else 0.60
+            riser_extra = (0.35 * h_end_base_rise * f_w) if h_end_base_rise > 0.35 else 0.0
+            wing_fnd_v = 4.0 * ((rw_len_eff + 0.35) * f_w * f_h + riser_extra)
+            wing_pcc_v = 4.0 * (rw_len_eff + 0.55) * (f_w + 0.30) * 0.15
+
+        # Optional Quarter-Cone Stone Pitching (1:1.5 long / 1:2 trans) + Curved RCC Toe Wall + Launching Boulder Apron
+        pitching_area_m2 = 0.0
+        toe_wall_m3 = 0.0
+        boulder_apron_m3 = 0.0
+        if ww_type == "return_parallel" and shp.get("wing_stone_pitching"):
+            h_cone = max(1.2, h_emb)
+            r_long = min(1.5 * h_cone, max(2.2, rw_len_eff + 0.8))
+            r_trans = min(2.0 * h_cone, 14.0)
+            arc_q = 0.25 * math.pi * (3.0 * (r_long + r_trans) - math.sqrt((3.0 * r_long + r_trans) * (r_long + 3.0 * r_trans)))
+            slant_l = math.hypot(0.5 * (r_long + r_trans), h_cone)
+            pitching_area_m2 = 4.0 * (0.5 * arc_q * slant_l)
+            toe_wall_m3 = 4.0 * arc_q * 0.45 * 0.95
+            boulder_apron_m3 = 4.0 * arc_q * 1.30 * 0.45
+            wing_fnd_v += toe_wall_m3
 
     sub_shaped_m3 = p_fnd_v + p_cap_v + a_fnd_v + a_cap_v + wing_wall_v + wing_fnd_v
     sub_flat_baseline_m3 = p_fnd_flat_v + p_cap_flat_v + a_fnd_flat_v + a_cap_flat_v + wing_wall_v + wing_fnd_v
@@ -585,6 +626,9 @@ def compute_shape_adjusted_quantities(
         "wing_strip_footings_m3": round(wing_fnd_v, 2),
         "wing_pcc_m3": round(wing_pcc_v, 2),
         "wing_wall_len_m": round(rw_len_eff, 2),
+        "quarter_cone_pitching_m2": round(pitching_area_m2 if n_abuts > 0 else 0.0, 1),
+        "curved_toe_wall_m3": round(toe_wall_m3 if n_abuts > 0 else 0.0, 2),
+        "boulder_apron_m3": round(boulder_apron_m3 if n_abuts > 0 else 0.0, 2),
         "shaped_substructure_m3": round(sub_shaped_m3, 2),
         "flat_baseline_m3": round(sub_flat_baseline_m3, 2),
         "delta_vs_flat_m3": round(delta_conc_m3, 2),

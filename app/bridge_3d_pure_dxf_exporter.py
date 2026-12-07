@@ -51,6 +51,8 @@ LAYER_SPECS: list[tuple[str, int, int, str]] = [
     ("CONC_FOUNDATION", 251, 15, "Continuous"),
     ("CONC_PILES", 253, 13, "Continuous"),
     ("CONC_PCC", 254, 9, "Continuous"),
+    ("CONC_TOE_WALL", 8, 13, "Continuous"),
+    ("EARTH_PITCHING", 32, 9, "Continuous"),
     ("BEARINGS", 30, 15, "Continuous"),
     ("PT_CABLES", 40, 20, "Continuous"),
     ("REBAR_GIRDER_MAIN", 1, 18, "Continuous"),
@@ -1057,36 +1059,45 @@ def _build_3d_concrete_bridge(
         # Abutment Stem Wall
         sc.add_box(xa - 0.5 * ab_t, xa + 0.5 * ab_t, -hW, hW, z_afnd_top, z_ab_cap_bot, "CONC_ABUTMENT", skew_tan)
 
-        # Twin Wing Walls / Return Walls — Monolithic 0mm Attachment + IRC Auto-Sized + Exact 1:S_H Slope!
+        # Twin Wing Walls / Return Walls — Monolithic 0mm Attachment + IRC:78 Bottom Stepped Foundation + Exact 1:S_H Slope!
         ww_type = shp["wing_wall_type"]
         z_rw_top = z_deck_top + bh_cb
         z_fnd_sh = (z_afnd_top - ab_fnd_h) + max(350.0, ab_fnd_h * float(shp["footing_edge_ratio"]))
         x_fnd_heel_edge = xa + fnd_u_off + sgn_back * (0.5 * ab_fnd_w)
         rw_bot_style = shp["return_wall_bottom"]
         w_top_prof = str(shp.get("wing_top_profile") or "sloped")
+        w_base_prof = str(shp.get("wing_base_profile") or "stepped")
+        w_fnd_sec = str(shp.get("wing_footing_section") or "t_shaped")
         w_slope_ratio = max(1.25, min(2.50, float(shp.get("wing_slope_ratio") or 1.5)))
-        if ww_type in ("splayed_30", "splayed_45", "straight_90") and rw_len > 1000.0:
+        if ww_type in ("splayed_30", "splayed_45", "straight_90", "l_shaped") and rw_len > 1000.0:
             is_90 = ww_type == "straight_90"
+            is_l_sh = ww_type == "l_shaped"
             ang_rad = math.radians(30.0 if ww_type == "splayed_30" else (45.0 if ww_type == "splayed_45" else 90.0))
             w_len_mm = max(2500.0, min(12000.0, rw_len))
-            top_flat_mm = min(850.0, w_len_mm * 0.18)
             x_root_w = x_dw1
-            foot_h_w = max(500.0, min(900.0, ab_fnd_h * 0.65)) if is_ab_open else 600.0
-            z_wfnd_bot = max(z_afnd_top - ab_fnd_h, -2400.0) if is_ab_open else -1450.0
-            z_wbase = z_wfnd_bot + foot_h_w
-            z_tip_min = max(550.0, z_wbase + 1050.0)
-            z_tip_sloped = max(z_tip_min, z_rw_top - max(0.0, w_len_mm - top_flat_mm) / w_slope_ratio)
-            z_tip_top = z_rw_top if w_top_prof == "level" else z_tip_sloped
-            foot_toe_w = 550.0
-            h_root_w = max(1200.0, z_rw_top - z_wbase)
+            z_fnd_bot_ab = z_afnd_top - ab_fnd_h
+            foot_h_w = max(550.0, min(850.0, ab_fnd_h * 0.65)) if is_ab_open else 600.0
+            # K-151: Root footing FLUSH at Abutment Founding RL on open footings (0mm air gap), stepping UP <= 1V:2H toward bank!
+            z_root_fnd_bot = z_fnd_bot_ab if (is_ab_open and w_base_prof != "bank_level") else -1550.0
+            z_target_bank = max(z_root_fnd_bot, -1250.0)
+            dz_rise = max(0.0, z_target_bank - z_root_fnd_bot) if w_base_prof == "stepped" else 0.0
+            n_fnd_steps = max(2, min(4, int(math.ceil(dz_rise / 800.0)) + 1)) if dz_rise > 350.0 else 1
+            step_rise_mm = min(dz_rise / (n_fnd_steps - 1), 0.50 * (w_len_mm / n_fnd_steps)) if n_fnd_steps > 1 else 0.0
+            foot_toe_out = 0.0 if w_fnd_sec == "l_shaped" else 500.0
+            foot_heel_in = 1050.0 if w_fnd_sec == "l_shaped" else 600.0
+            f_w = rw_t_bot + foot_toe_out + foot_heel_in
+            z_wbase0 = z_root_fnd_bot + foot_h_w
+            h_root_w = max(1200.0, z_rw_top - z_wbase0)
 
-            def _thk_bot_z(z_loc: float) -> float:
+            def _thk_bot_loc(z_t: float, z_b: float) -> float:
                 if shp["return_wall_section"] == "uniform":
                     return rw_t
-                h_loc = max(800.0, z_loc - z_wbase)
-                return rw_t + (rw_t_bot - rw_t) * max(0.32, min(1.0, h_loc / h_root_w))
+                h_loc = max(800.0, z_t - z_b)
+                return rw_t + (rw_t_bot - rw_t) * max(0.30, min(1.0, h_loc / h_root_w))
 
             def _add_wing_seg(xa0: float, ya0: float, za_t: float, xb0: float, yb0: float, zb_t: float, tb_a: float, tb_b: float, tt_s: float, zb_s: float, lay_s: str, nx_s: float, ny_s: float) -> None:
+                if math.hypot(xb0 - xa0, yb0 - ya0) < 30.0 or max(za_t, zb_t) <= zb_s + 20.0:
+                    return
                 v_s = [
                     (xa0 + ya0 * skew_tan, ya0, zb_s),
                     (xb0 + yb0 * skew_tan, yb0, zb_s),
@@ -1109,40 +1120,90 @@ def _build_3d_concrete_bridge(
 
             for y_side in (-1.0, 1.0):
                 y_rt = y_side * hW
-                # Monolithic transition stub bridging Stem to Dirt Wall outer corner (0mm gap!)
+                # Monolithic transition stub bridging Stem to Dirt Wall outer corner — seated FLUSH at z_wbase0 (0mm float!)
                 y_s0 = y_side * (hW - rw_t) if y_side > 0 else -hW
                 y_s1 = hW if y_side > 0 else -(hW - rw_t)
                 x_sa, x_sb_stub = min(x_sb - sgn_back * 250.0, x_dw1), max(x_sb - sgn_back * 250.0, x_dw1)
                 if x_sb_stub - x_sa > 50.0:
-                    sc.add_box(x_sa, x_sb_stub, y_s0, y_s1, z_wbase, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
+                    sc.add_box(x_sa, x_sb_stub, y_s0, y_s1, z_wbase0, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
 
-                dx_u = 0.0 if is_90 else (sgn_back * math.cos(ang_rad))
-                dy_v = y_side * math.sin(ang_rad)
-                nx_u = (-sgn_back) if is_90 else (sgn_back * math.sin(ang_rad))
-                ny_v = 0.0 if is_90 else (-y_side * math.cos(ang_rad))
-                x_flt = x_root_w + dx_u * top_flat_mm
-                y_flt = y_rt + dy_v * top_flat_mm
-                x_tip = x_root_w + dx_u * w_len_mm
-                y_tip = y_rt + dy_v * w_len_mm
-                if w_top_prof == "stepped":
-                    s1 = top_flat_mm + 0.50 * (w_len_mm - top_flat_mm)
-                    x_mid_w, y_mid_w = x_root_w + dx_u * s1, y_rt + dy_v * s1
-                    z_mid_top = 0.5 * (z_rw_top + z_tip_top)
-                    _add_wing_seg(x_root_w, y_rt, z_rw_top, x_flt, y_flt, z_rw_top, _thk_bot_z(z_rw_top), _thk_bot_z(z_rw_top), rw_t, z_wbase, "CONC_ABUTMENT", nx_u, ny_v)
-                    _add_wing_seg(x_flt, y_flt, z_mid_top, x_mid_w, y_mid_w, z_mid_top, _thk_bot_z(z_mid_top), _thk_bot_z(z_mid_top), rw_t, z_wbase, "CONC_ABUTMENT", nx_u, ny_v)
-                    _add_wing_seg(x_mid_w, y_mid_w, z_tip_top, x_tip, y_tip, z_tip_top, _thk_bot_z(z_tip_top), _thk_bot_z(z_tip_top), rw_t, z_wbase, "CONC_ABUTMENT", nx_u, ny_v)
+                arms_w: list[dict[str, Any]] = []
+                if is_l_sh:
+                    l_arm1 = max(2500.0, min(max(2800.0, w_len_mm * 0.55), max(3500.0, appr_len_mm)))
+                    l_arm2 = max(2000.0, w_len_mm - l_arm1)
+                    x_cor = x_root_w + sgn_back * l_arm1
+                    arms_w.append({"s0": 0.0, "s1": l_arm1, "x0": x_root_w, "y0": y_rt, "dx": sgn_back, "dy": 0.0, "nx": 0.0, "ny": -y_side, "lvl": True})
+                    arms_w.append({"s0": l_arm1, "s1": l_arm1 + l_arm2, "x0": x_cor, "y0": y_rt, "dx": 0.0, "dy": y_side, "nx": -sgn_back, "ny": 0.0, "lvl": False})
                 else:
-                    _add_wing_seg(x_root_w, y_rt, z_rw_top, x_flt, y_flt, z_rw_top, _thk_bot_z(z_rw_top), _thk_bot_z(z_rw_top), rw_t, z_wbase, "CONC_ABUTMENT", nx_u, ny_v)
-                    _add_wing_seg(x_flt, y_flt, z_rw_top, x_tip, y_tip, z_tip_top, _thk_bot_z(z_rw_top), _thk_bot_z(z_tip_top), rw_t, z_wbase, "CONC_ABUTMENT", nx_u, ny_v)
-                f_w = rw_t_bot + 2.0 * foot_toe_w
-                _add_wing_seg(x_root_w - nx_u * foot_toe_w, y_rt - ny_v * foot_toe_w, z_wbase, x_tip - nx_u * foot_toe_w + dx_u * 350.0, y_tip - ny_v * foot_toe_w + dy_v * 350.0, z_wbase, f_w, f_w, f_w, z_wfnd_bot, "CONC_FOUNDATION", nx_u, ny_v)
+                    dx_u = 0.0 if is_90 else (sgn_back * math.cos(ang_rad))
+                    dy_v = y_side * math.sin(ang_rad)
+                    nx_u = (-sgn_back) if is_90 else (sgn_back * math.sin(ang_rad))
+                    ny_v = 0.0 if is_90 else (-y_side * math.cos(ang_rad))
+                    arms_w.append({"s0": 0.0, "s1": w_len_mm, "x0": x_root_w, "y0": y_rt, "dx": dx_u, "dy": dy_v, "nx": nx_u, "ny": ny_v, "lvl": False})
+
+                tot_path = arms_w[-1]["s1"]
+                top_flat_mm = arms_w[0]["s1"] if is_l_sh else min(850.0, tot_path * 0.18)
+                z_tip_fnd_final = z_root_fnd_bot + (n_fnd_steps - 1) * step_rise_mm
+                z_tip_min = max(550.0, z_tip_fnd_final + foot_h_w + 950.0)
+                z_tip_sloped = max(z_tip_min, z_rw_top - max(0.0, tot_path - top_flat_mm) / w_slope_ratio)
+
+                def _z_top_at_s(sv: float) -> float:
+                    if w_top_prof == "level" or sv <= top_flat_mm:
+                        return z_rw_top
+                    uf = max(0.0, min(1.0, (sv - top_flat_mm) / max(250.0, tot_path - top_flat_mm)))
+                    if w_top_prof == "stepped":
+                        kst = min(3, int(uf * 4.0))
+                        return z_rw_top - ((kst + 0.5) / 4.0) * (z_rw_top - z_tip_sloped)
+                    return z_rw_top - uf * (z_rw_top - z_tip_sloped)
+
+                for arm_i, arm in enumerate(arms_w):
+                    bps = {arm["s0"], arm["s1"]}
+                    if arm["s0"] + 80.0 < top_flat_mm < arm["s1"] - 80.0:
+                        bps.add(top_flat_mm)
+                    for ti in range(1, n_fnd_steps):
+                        st_s = (ti / n_fnd_steps) * tot_path
+                        if arm["s0"] + 80.0 < st_s < arm["s1"] - 80.0:
+                            bps.add(st_s)
+                    if w_top_prof == "stepped" and not arm["lvl"]:
+                        for ks in range(1, 4):
+                            st_t = top_flat_mm + (ks / 4.0) * max(200.0, tot_path - top_flat_mm)
+                            if arm["s0"] + 80.0 < st_t < arm["s1"] - 80.0:
+                                bps.add(st_t)
+                    bp_list = sorted(bps)
+                    prev_fb: float | None = None
+                    for bi in range(len(bp_list) - 1):
+                        s_a, s_b = bp_list[bi], bp_list[bi + 1]
+                        s_m = 0.5 * (s_a + s_b)
+                        la, lb = s_a - arm["s0"], s_b - arm["s0"]
+                        xa0, ya0 = arm["x0"] + arm["dx"] * la, arm["y0"] + arm["dy"] * la
+                        xb0, yb0 = arm["x0"] + arm["dx"] * lb, arm["y0"] + arm["dy"] * lb
+                        st_idx = min(n_fnd_steps - 1, int((s_m / max(100.0, tot_path)) * n_fnd_steps))
+                        z_fb = z_root_fnd_bot + st_idx * step_rise_mm
+                        z_bs = z_fb + foot_h_w
+                        za_t = z_rw_top if arm["lvl"] else (_z_top_at_s(s_m) if w_top_prof == "stepped" else _z_top_at_s(s_a))
+                        zb_t = z_rw_top if arm["lvl"] else (_z_top_at_s(s_m) if w_top_prof == "stepped" else _z_top_at_s(s_b))
+                        _add_wing_seg(xa0, ya0, za_t, xb0, yb0, zb_t, _thk_bot_loc(za_t, z_bs), _thk_bot_loc(zb_t, z_bs), rw_t, z_bs, "CONC_ABUTMENT", arm["nx"], arm["ny"])
+                        is_last_seg = (arm_i == len(arms_w) - 1) and (bi == len(bp_list) - 2)
+                        ext0 = (-foot_heel_in * 0.55) if (bi == 0 and arm_i > 0) else (-350.0 if (prev_fb is not None and z_fb > prev_fb + 50.0) else 0.0)
+                        ext1 = 350.0 if is_last_seg else 0.0
+                        xf0 = xa0 + arm["dx"] * ext0 - arm["nx"] * foot_toe_out
+                        yf0 = ya0 + arm["dy"] * ext0 - arm["ny"] * foot_toe_out
+                        xf1 = xb0 + arm["dx"] * ext1 - arm["nx"] * foot_toe_out
+                        yf1 = yb0 + arm["dy"] * ext1 - arm["ny"] * foot_toe_out
+                        _add_wing_seg(xf0, yf0, z_bs, xf1, yf1, z_bs, f_w, f_w, f_w, z_fb, "CONC_FOUNDATION", arm["nx"], arm["ny"])
+                        if prev_fb is not None and z_fb > prev_fb + 50.0:
+                            _add_wing_seg(xa0 - arm["dx"] * 350.0 - arm["nx"] * foot_toe_out, ya0 - arm["dy"] * 350.0 - arm["ny"] * foot_toe_out, z_fb + 50.0, xa0 + arm["dx"] * 150.0 - arm["nx"] * foot_toe_out, ya0 + arm["dy"] * 150.0 - arm["ny"] * foot_toe_out, z_fb + 50.0, f_w, f_w, f_w, prev_fb, "CONC_FOUNDATION", arm["nx"], arm["ny"])
+                        _add_wing_seg(xf0 - arm["nx"] * 150.0, yf0 - arm["ny"] * 150.0, z_fb, xf1 - arm["nx"] * 150.0, yf1 - arm["ny"] * 150.0, z_fb, f_w + 300.0, f_w + 300.0, f_w + 300.0, z_fb - 150.0, "CONC_PCC", arm["nx"], arm["ny"])
+                        prev_fb = z_fb
         elif ww_type != "none" and rw_len > 1000.0:
+            x_ret_end_mm = x_dw1 + sgn_back * rw_len
             for y_side in (-1.0, 1.0):
                 y_r0 = y_side * (hW - rw_t) if y_side > 0 else -hW
                 y_r1 = hW if y_side > 0 else -(hW - rw_t)
                 if rw_bot_style == "full_depth":
                     x_by_len = x_dw1 + sgn_back * rw_len
                     x_end_fd = (min(x_fnd_heel_edge, x_by_len) if sgn_back < 0 else max(x_fnd_heel_edge, x_by_len)) if (is_ab_open and abs(x_fnd_heel_edge - x_sb) > 1200.0) else x_by_len
+                    x_ret_end_mm = x_end_fd
                     z_base_fd = min(z_afnd_top, z_fnd_sh + 50.0) if is_ab_open else min(z_afnd_top, -850.0)
                     sc.add_box(min(x_sf, x_end_fd), max(x_sf, x_end_fd), y_r0, y_r1, z_base_fd, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
                 elif rw_bot_style == "stepped":
@@ -1161,6 +1222,54 @@ def _build_3d_concrete_bridge(
                     sc.add_extruded_xz_along_y(y_r0, y_r1, [
                         (x_anc, z_b_rt), (x_dw1, z_b_rt), (x_end_c, z_b_tip), (x_end_c, z_rw_top), (x_anc, z_rw_top),
                     ], "CONC_ABUTMENT", skew_tan, record_preview=False)
+
+            # K-152: Quarter-Cone Stone Pitching (1:1.5 long / 1:2.0 trans) + Curved RCC Toe Wall & Cobblestone Apron in 3D DXF!
+            if shp.get("wing_stone_pitching"):
+                z_top_cone = z_frl - 120.0
+                z_bot_cone = 0.0
+                h_cone = max(1200.0, z_top_cone - z_bot_cone)
+                r_long = min(1.5 * h_cone, max(2200.0, abs(x_ret_end_mm - x_sf) + 300.0))
+                r_trans = min(2.0 * h_cone, 14000.0)
+                n_q = 16
+                for y_side in (-1.0, 1.0):
+                    y_piv = y_side * hW
+                    # Quarter-cone pitching mesh on EARTH_PITCHING
+                    v_p = [(x_ret_end_mm + y_piv * skew_tan, y_piv, z_top_cone)]
+                    for kq in range(n_q + 1):
+                        th = (kq / n_q) * (0.5 * PI)
+                        xr = x_ret_end_mm - sgn_back * r_long * math.sin(th)
+                        yr = y_piv + y_side * r_trans * math.cos(th)
+                        v_p.append((xr + yr * skew_tan, yr, z_bot_cone + 80.0))
+                    f_p = [(0, 1 + kq, 2 + kq) for kq in range(n_q)]
+                    mp = sc.msp.add_mesh(dxfattribs={"layer": "EARTH_PITCHING"})
+                    with mp.edit_data() as mdp:
+                        mdp.vertices = v_p
+                        mdp.faces = f_p
+                    sc._bump("EARTH_PITCHING")
+                    # Curved RCC Toe Wall + Launching Boulder Apron band on CONC_TOE_WALL
+                    v_t: list[tuple[float, float, float]] = []
+                    f_t: list[tuple[int, ...]] = []
+                    for kq in range(n_q + 1):
+                        th = (kq / n_q) * (0.5 * PI)
+                        s_t, c_t = math.sin(th), math.cos(th)
+                        xi = x_ret_end_mm - sgn_back * max(400.0, r_long - 200.0) * s_t
+                        yi = y_piv + y_side * max(400.0, r_trans - 200.0) * c_t
+                        xo = x_ret_end_mm - sgn_back * (r_long + 1450.0) * s_t
+                        yo = y_piv + y_side * (r_trans + 1450.0) * c_t
+                        v_t.extend([
+                            (xi + yi * skew_tan, yi, z_bot_cone - 450.0),
+                            (xo + yo * skew_tan, yo, z_bot_cone - 450.0),
+                            (xo + yo * skew_tan, yo, z_bot_cone + 150.0),
+                            (xi + yi * skew_tan, yi, z_bot_cone + 150.0),
+                        ])
+                        if kq < n_q:
+                            a0, b0 = kq * 4, (kq + 1) * 4
+                            f_t.extend([(a0 + 3, a0 + 2, b0 + 2, b0 + 3), (a0 + 1, b0 + 1, b0 + 2, a0 + 2), (a0, b0, b0 + 1, a0 + 1), (a0, a0 + 3, b0 + 3, b0)])
+                    mt = sc.msp.add_mesh(dxfattribs={"layer": "CONC_TOE_WALL"})
+                    with mt.edit_data() as mdt:
+                        mdt.vertices = v_t
+                        mdt.faces = f_t
+                    sc._bump("CONC_TOE_WALL")
 
         # Abutment Foundation (asymmetric toe/heel offset into backfill for open/raft footings!)
         _add_foundation(

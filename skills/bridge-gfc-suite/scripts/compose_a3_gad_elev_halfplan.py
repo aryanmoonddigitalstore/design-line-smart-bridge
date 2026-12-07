@@ -525,6 +525,38 @@ def compose_gad_from_3d_dxf(
         p1, p2 = seg["p1"], seg["p2"]
         lines.append(f'  (dl-line "{cad_lay}" {sx(p1[0]):.2f} {sy(p1[1]):.2f} {sx(p2[0]):.2f} {sy(p2[1]):.2f})')
 
+    # K-152: Consultant-Standard Quarter-Cone Stone Pitching (1:1.5 / 1:2) + Curved Toe Wall & Boulder Apron in Half-Top Plan!
+    if str(cs.get("wing_wall_type") or "return_parallel") == "return_parallel" and bool(cs.get("wing_stone_pitching")):
+        h_cone_mm = max(1500.0, z_deck_top - z_gl)
+        rw_l_mm = max(3500.0, float(gm.get("approach_slab_len_m") or 3.5) * 1000.0 + 400.0)
+        r_long_mm = min(1.5 * h_cone_mm, rw_l_mm + 450.0)
+        r_trans_mm = min(2.0 * h_cone_mm, 11000.0)
+        ap_w_mm = 1250.0
+        for ab_x_w, sgn_b in ((a1_x, -1.0), (a2_x, 1.0)):
+            x_piv_w = ab_x_w + sgn_b * rw_l_mm
+            y_piv_w = 0.5 * W_mm  # Half Top Plan (Y >= 0)
+            # Radial 1:1.5 stone pitching slope rays + Curved Toe Wall + Outer Boulder Apron Arc
+            toe_pts, apr_pts = [], []
+            n_q = 14
+            for kq in range(n_q + 1):
+                th = (kq / n_q) * (0.5 * math.pi)
+                xt = x_piv_w - sgn_b * r_long_mm * math.sin(th)
+                yt = y_piv_w + r_trans_mm * math.cos(th)
+                xa_o = x_piv_w - sgn_b * (r_long_mm + ap_w_mm) * math.sin(th)
+                ya_o = y_piv_w + (r_trans_mm + ap_w_mm) * math.cos(th)
+                toe_pts.append((sx(xt), sy(yt)))
+                apr_pts.append((sx(xa_o), sy(ya_o)))
+                if 0 < kq < n_q and kq % 2 == 0:
+                    lines.append(f'  (dl-line "EARTH" {sx(x_piv_w):.2f} {sy(y_piv_w):.2f} {sx(xt):.2f} {sy(yt):.2f})')
+                if kq < n_q:
+                    # Stone cobble hatching ticks inside outer boulder apron band
+                    lines.append(f'  (dl-line "HATCHING" {sx(xt):.2f} {sy(yt):.2f} {sx(xa_o):.2f} {sy(ya_o):.2f})')
+            toe_str = " ".join(f"(list {px:.2f} {py:.2f})" for px, py in toe_pts)
+            apr_str = " ".join(f"(list {px:.2f} {py:.2f})" for px, py in apr_pts)
+            lines.append(f'  (dl-poly "CONCRETE" (list {toe_str}) nil)')
+            lines.append(f'  (dl-poly "EARTH" (list {apr_str}) nil)')
+            lines.append(f'  (dl-text "EARTH" {sx(x_piv_w - sgn_b * 0.45 * r_long_mm):.2f} {sy(y_piv_w + 0.55 * r_trans_mm):.2f} {max(1.25, 1.65 * sf):.2f} "1:1.5 PITCHING + BOULDER APRON" 0.0 1 2 0.78)')
+
     # Half-Plan Zone Labels & Bearing Articulation Tags (IRC GAD-PLAN-02 & GAD-BRG-05)
     lines.append(f'  (dl-text "TEXT_LABELS" {cx_sheet:.2f} {sy(0.5 * W_mm) + max(2.2, 3.5 * sf):.2f} {th_lbl:.2f} "HALF TOP PLAN (CARRIAGEWAY {cw_mm / 1000.0:.2f}m | 2.5% CAMBER | IRC:5 CRASH BARRIER)" 0.0 1 0 0.84)')
     lines.append(f'  (dl-text "TEXT_LABELS" {cx_sheet:.2f} {sy(-0.5 * W_mm) - max(3.5, 5.2 * sf):.2f} {th_lbl:.2f} "HALF SECTIONAL PLAN BELOW SOFFIT (GIRDERS, DIAPHRAGMS, BEARINGS, SUBSTRUCTURE & FOOTINGS)" 0.0 1 0 0.84)')

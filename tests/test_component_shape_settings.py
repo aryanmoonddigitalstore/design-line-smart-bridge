@@ -29,12 +29,18 @@ def test_component_shape_normalizer_and_presets():
     assert boxu["preset"] == "katra_sub01_boxu"
     assert boxu["abut_cap_profile"] == "chamfered"
     assert boxu["return_wall_bottom"] == "full_depth"
-    assert boxu["wing_stone_pitching"] is False
+    assert boxu["wing_stone_pitching"] is True
 
     river = normalize_component_shape_settings({"preset": "pwd_sub01_chamfered"})
     assert river["preset"] == "pwd_sub01_chamfered"
     assert river["wing_wall_type"] == "splayed_30"
+    assert river["wing_base_profile"] == "stepped"
     assert river["pier_wall_cutwater"] == "pointed"
+
+    lsh = normalize_component_shape_settings({"wing_wall_type": "l_shaped", "wing_footing_section": "l_shaped"})
+    assert lsh["wing_wall_type"] == "l_shaped"
+    assert lsh["wing_footing_section"] == "l_shaped"
+    assert lsh["wing_base_profile"] == "stepped"
 
     # Auto IRC wall sizing rules: cantilever strictly covers 3.5m approach slab + dirt wall + cap back (3.5..4.8m), never 12m floating!
     ad_cant = compute_auto_abutment_wall_dims(
@@ -116,10 +122,10 @@ def test_3d_dxf_exporter_honors_all_component_shape_presets(tmp_path: Path):
         assert Path(res["preview_png_path"]).is_file()
         assert res["entity_counts"]["concrete_meshes"] > 20
 
-    # Also verify all 5 Wing Wall layouts produce 0 DXF audit errors
-    for ww in ("return_parallel", "splayed_30", "splayed_45", "straight_90", "none"):
+    # Also verify all 6 Wing Wall layouts (incl. L-Shaped & Quarter-Cone Pitching) produce 0 DXF audit errors
+    for ww in ("return_parallel", "splayed_30", "splayed_45", "straight_90", "l_shaped", "none"):
         res_w = export_pure_3d_bridge_dxf(
-            {**base_payload, "component_shapes": {"wing_wall_type": ww}, "bridge_name": f"Test_ww_{ww}"},
+            {**base_payload, "component_shapes": {"wing_wall_type": ww, "wing_base_profile": "stepped", "wing_stone_pitching": ww == "return_parallel"}, "bridge_name": f"Test_ww_{ww}"},
             out_dir=tmp_path / f"ww_{ww}",
         )
         assert res_w["ok"] is True
@@ -153,8 +159,14 @@ def test_combination_warnings_and_shape_adjusted_quantities():
     q_nhai = compute_shape_adjusted_quantities(ctx, {"preset": "nhai_irc_standard"})
     q_flat = compute_shape_adjusted_quantities(ctx, {"preset": "compact_flat_box"})
     q_splay = compute_shape_adjusted_quantities(ctx, {"preset": "pwd_sub01_chamfered"})
+    q_lsh = compute_shape_adjusted_quantities(ctx, {"wing_wall_type": "l_shaped", "wing_base_profile": "stepped"})
     assert q_nhai["delta_vs_flat_m3"] < -10.0
     assert q_flat["delta_vs_flat_m3"] == 0.0
     assert q_nhai["wing_return_walls_m3"] > 5.0
+    assert q_nhai["quarter_cone_pitching_m2"] > 20.0
+    assert q_nhai["curved_toe_wall_m3"] > 2.0
+    assert q_nhai["boulder_apron_m3"] > 2.0
     assert q_splay["wing_strip_footings_m3"] > 5.0
     assert q_splay["wing_pcc_m3"] > 1.0
+    assert q_lsh["wing_return_walls_m3"] > 10.0
+    assert q_lsh["wing_strip_footings_m3"] > 5.0

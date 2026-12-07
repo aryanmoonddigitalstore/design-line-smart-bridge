@@ -28,12 +28,14 @@
     wing_wall_type: "return_parallel",
     return_wall_bottom: "sloped",
     wing_top_profile: "sloped",
+    wing_base_profile: "stepped",
+    wing_footing_section: "t_shaped",
     wing_slope_ratio: 1.5,
     return_wall_section: "tapered",
     wing_len_mode: "auto",
     wing_len_manual_m: 4.0,
     wing_top_thk_mm: 450,
-    wing_stone_pitching: false,
+    wing_stone_pitching: true,
     pier_cap_profile: "curved",
     pier_wall_cutwater: "semicircular",
     pier_col_collar: true,
@@ -60,7 +62,7 @@
         wing_wall_type: "return_parallel",
         return_wall_bottom: "full_depth",
         return_wall_section: "tapered",
-        wing_stone_pitching: false,
+        wing_stone_pitching: true,
         pier_cap_profile: "chamfered",
         pier_wall_cutwater: "semicircular",
       }),
@@ -73,6 +75,8 @@
         abut_cap_front_proj_mm: 220,
         abut_cap_front_auto: true,
         wing_wall_type: "splayed_30",
+        wing_top_profile: "sloped",
+        wing_base_profile: "stepped",
         return_wall_bottom: "full_depth",
         return_wall_section: "tapered",
         wing_stone_pitching: false,
@@ -112,9 +116,11 @@
     footing_profile: ["sloped", "stepped", "flat"],
     footing_abut_symmetry: ["asymmetric", "symmetric"],
     abut_cap_profile: ["curved", "chamfered", "flat"],
-    wing_wall_type: ["return_parallel", "splayed_30", "splayed_45", "straight_90", "none"],
+    wing_wall_type: ["return_parallel", "splayed_30", "splayed_45", "straight_90", "l_shaped", "none"],
     return_wall_bottom: ["sloped", "stepped", "full_depth"],
     wing_top_profile: ["sloped", "stepped", "level"],
+    wing_base_profile: ["stepped", "uniform_abut", "bank_level"],
+    wing_footing_section: ["t_shaped", "l_shaped"],
     return_wall_section: ["tapered", "uniform"],
     wing_len_mode: ["auto", "manual"],
     pier_cap_profile: ["curved", "chamfered", "flat"],
@@ -237,13 +243,16 @@
           : clamp(shp.wing_len_manual_m, 2.50, 6.00);
         ruleNote = `Cantilever 1:${slopeRatio.toFixed(2).replace(/\.00$/, ".0")} (IRC:78)`;
       }
-    } else if (wwType === "splayed_30" || wwType === "splayed_45" || wwType === "straight_90") {
-      // Exact 1:S_H coping slope length: 0.80m top shoulder + (H_drop * slopeRatio)
+    } else if (wwType === "splayed_30" || wwType === "splayed_45" || wwType === "straight_90" || wwType === "l_shaped") {
+      // Exact 1:S_H coping slope length: 0.80m top shoulder + (H_drop * slopeRatio); L-shaped = Arm1 (Approach) + Arm2 (90 deg Wing)
       const hDrop = Math.max(1.4, hEmb + 0.25);
-      rwLenM = autoOn
-        ? clamp(0.80 + hDrop * slopeRatio, 4.00, 12.00)
-        : clamp(shp.wing_len_manual_m, 2.50, 12.00);
-      ruleNote = `1:${slopeRatio.toFixed(2).replace(/\.00$/, ".0")} Slope Coping (L = 0.8 + ${slopeRatio.toFixed(1)}×H_drop)`;
+      const lAuto = wwType === "l_shaped"
+        ? clamp(Math.max(3.50, apprLenM) + Math.min(6.5, hDrop * slopeRatio * 0.65), 4.50, 12.00)
+        : clamp(0.80 + hDrop * slopeRatio, 4.00, 12.00);
+      rwLenM = autoOn ? lAuto : clamp(shp.wing_len_manual_m, 2.50, 12.00);
+      ruleNote = wwType === "l_shaped"
+        ? `L-Shaped: Arm1 ${Math.max(3.50, apprLenM).toFixed(1)}m Return + 90° Sloped Wing (1:${slopeRatio.toFixed(1)})`
+        : `Smooth 1:${slopeRatio.toFixed(2).replace(/\.00$/, ".0")} Top + IRC:78 Stepped Bottom Fdn`;
     } else {
       ruleNote = "Open Spill-Through (No Walls)";
     }
@@ -323,7 +332,7 @@
     const s = cfg || current;
     const fLbl = s.footing_profile === "sloped" ? "Sloped Footing" : s.footing_profile === "stepped" ? "Stepped Footing" : "Flat Footing";
     const aLbl = s.abut_cap_profile === "curved" ? "Curved OT Cap" : s.abut_cap_profile === "chamfered" ? "45° Haunch Cap" : "Flat Cap";
-    const wMap = { return_parallel: "Parallel Return", splayed_30: "Splayed 30° Wing", splayed_45: "Splayed 45° Wing", straight_90: "Straight 90° Wing", none: "No Wing" };
+    const wMap = { return_parallel: "Parallel Return", splayed_30: "Splayed 30° Wing", splayed_45: "Splayed 45° Wing", straight_90: "Straight 90° Wing", l_shaped: "L-Shaped Wing", none: "No Wing" };
     const bLbl = s.bearing_style === "auto" ? "Auto POT/Elasto" : s.bearing_style === "pot_ptfe" ? "POT-PTFE" : "Elastomeric";
     return [fLbl, aLbl, wMap[s.wing_wall_type] || "Return Wall", bLbl, s.auto_size_rules ? "IRC Auto-Size" : "Custom Size"];
   }
@@ -355,14 +364,19 @@
     rw_stepped: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="46" y="7" width="8" height="25" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><polygon points="14,7 46,7 46,24 30,24 30,17 14,17" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
     rw_full: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="10" y="26" width="48" height="6" fill="#93c5fd" stroke="#1e40af" stroke-width="1.3"/><rect x="12" y="7" width="40" height="19" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5"/></svg>`,
 
+    wb_stepped: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="50" y="6" width="7" height="27" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><polygon points="8,19 42,7 50,7 50,30 37,30 37,26 23,26 23,22 8,22" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/><path d="M7,22 H23 V26 H37 V30 H52 V33 H35 V29 H21 V25 H7 Z" fill="#93c5fd" stroke="#1e40af" stroke-width="1.1" stroke-linejoin="round"/></svg>`,
+    wb_uniform: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="50" y="6" width="7" height="27" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><polygon points="8,19 42,7 50,7 50,29 8,29" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/><rect x="6" y="29" width="48" height="4" fill="#93c5fd" stroke="#1e40af" stroke-width="1.1"/></svg>`,
+    wb_bank: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="50" y="6" width="7" height="27" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><polygon points="8,19 42,7 48,7 48,22 8,22" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/><rect x="6" y="22" width="43" height="3.5" fill="#93c5fd" stroke="#1e40af" stroke-width="1.1"/></svg>`,
+
     wt_sloped: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="48" y="6" width="8" height="26" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><polygon points="10,22 40,8 48,8 48,28 10,28" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/><rect x="8" y="28" width="44" height="4" fill="#93c5fd" stroke="#1e40af" stroke-width="1.1"/></svg>`,
-    wt_stepped: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="48" y="6" width="8" height="26" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><polygon points="10,21 26,21 26,14 38,14 38,8 48,8 48,28 10,28" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/><rect x="8" y="28" width="44" height="4" fill="#93c5fd" stroke="#1e40af" stroke-width="1.1"/></svg>`,
+    wt_stepped: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="48" y="6" width="8" height="26" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><polygon points="10,22 20,22 20,18 30,18 30,13 39,13 39,8 48,8 48,28 10,28" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/><rect x="8" y="28" width="44" height="4" fill="#93c5fd" stroke="#1e40af" stroke-width="1.1"/></svg>`,
     wt_level: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="48" y="6" width="8" height="26" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><rect x="10" y="8" width="38" height="20" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5"/><rect x="8" y="28" width="44" height="4" fill="#93c5fd" stroke="#1e40af" stroke-width="1.1"/></svg>`,
 
     ww_return: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="26" y="10" width="8" height="16" fill="#93c5fd" stroke="#1e40af" stroke-width="1.4"/><rect x="34" y="10" width="24" height="3.2" fill="#1e40af"/><rect x="34" y="22.8" width="24" height="3.2" fill="#1e40af"/></svg>`,
     ww_splay30: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="26" y="10" width="8" height="16" fill="#93c5fd" stroke="#1e40af" stroke-width="1.4"/><polygon points="34,10 58,3 59.5,5.8 34,13.2" fill="#1e40af"/><polygon points="34,26 58,33 59.5,30.2 34,22.8" fill="#1e40af"/></svg>`,
     ww_splay45: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="26" y="10" width="8" height="16" fill="#93c5fd" stroke="#1e40af" stroke-width="1.4"/><polygon points="34,10 52,1 54.5,3.5 34,13.5" fill="#1e40af"/><polygon points="34,26 52,35 54.5,32.5 34,22.5" fill="#1e40af"/></svg>`,
     ww_straight: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="28" y="10" width="8" height="16" fill="#93c5fd" stroke="#1e40af" stroke-width="1.4"/><rect x="30" y="2" width="4" height="8" fill="#1e40af"/><rect x="30" y="26" width="4" height="8" fill="#1e40af"/></svg>`,
+    ww_lshaped: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="22" y="11" width="8" height="14" fill="#93c5fd" stroke="#1e40af" stroke-width="1.4"/><path d="M30,11 H47 V3 H50.5 V14.2 H30 Z" fill="#1e40af"/><path d="M30,25 H47 V33 H50.5 V21.8 H30 Z" fill="#1e40af"/></svg>`,
     ww_none: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="28" y="10" width="12" height="16" fill="#93c5fd" stroke="#1e40af" stroke-width="1.4" stroke-dasharray="2,2"/></svg>`,
 
     brg_auto: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="14" y="8" width="40" height="3.5" fill="#1e40af"/><ellipse cx="34" cy="17" rx="13" ry="5" fill="#93c5fd" stroke="#1e40af" stroke-width="1.5"/><rect x="14" y="21" width="40" height="3.5" fill="#1e40af"/><polygon points="12,25 56,25 59,32 9,32" fill="#dbeafe" stroke="#1e40af" stroke-width="1.4"/></svg>`,
@@ -397,7 +411,7 @@
       .dl-shp-card-hdr{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:800;color:var(--ink,#0f172a)}
       .dl-shp-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
       .dl-shp-choices.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
-      .dl-shp-choices.cols-5{grid-template-columns:repeat(5,minmax(0,1fr))}
+      .dl-shp-choices.cols-5{grid-template-columns:repeat(3,minmax(0,1fr))}
       @media(max-width:740px){.dl-shp-choices.cols-5{grid-template-columns:repeat(2,minmax(0,1fr))}}
       .dl-shp-opt{border:1.5px solid var(--line,#cbd5e1);border-radius:8px;padding:8px 6px;background:var(--bg,#f8fafc);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;transition:all .14s}
       .dl-shp-opt:hover{border-color:#3b82f6;background:#eff6ff}
@@ -573,6 +587,15 @@
         fix_patch: { auto_size_rules: true, wing_len_mode: "auto" },
       });
     }
+    if (ctx.abut_fnd === "open" && (shp.wing_wall_type === "splayed_30" || shp.wing_wall_type === "splayed_45" || shp.wing_wall_type === "straight_90" || shp.wing_wall_type === "l_shaped") && shp.wing_base_profile === "bank_level") {
+      warns.push({
+        level: "warning",
+        code: "OPEN_ABUT_SHALLOW_WING_FDN",
+        title: "Shallow Bank Wing Footing next to Deeper Open Abutment Footing",
+        detail: "Per IRC:78, wing wall footing next to an Open Footing abutment should start flush at Abutment Founding RL and step up safely (≤ 1V:2H).",
+        fix_patch: { wing_base_profile: "stepped" },
+      });
+    }
     if ((shp.wing_wall_type === "splayed_30" || shp.wing_wall_type === "splayed_45" || shp.wing_wall_type === "straight_90") && (!shp.auto_size_rules || shp.wing_len_mode === "manual") && Number(shp.wing_len_manual_m) < Math.max(3.0, 1.15 * (ctx.h_emb_m || 4.5))) {
       warns.push({
         level: "warning",
@@ -664,6 +687,7 @@
       aCapFlatV = nAbuts * acFlat1;
 
       const wwT = shp.wing_wall_type;
+      let pitchAreaM2 = 0, toeWallM3 = 0, apronM3 = 0;
       if (wwT === "return_parallel" && rwLenEff > 0.1) {
         if (shp.return_wall_bottom === "full_depth") {
           wingWallV = 4 * rwLenEff * (hAb + 0.90) * tAvg;
@@ -674,14 +698,36 @@
           const hR = Math.min(hAb * 0.72, 3.8), hT = Math.max(1.25, hR - rwLenEff / 1.65);
           wingWallV = 4 * rwLenEff * 0.5 * (hR + hT) * tAvg;
         }
-      } else if ((wwT === "splayed_30" || wwT === "splayed_45" || wwT === "straight_90") && rwLenEff > 0.1) {
-        const topF = Math.min(0.85, rwLenEff * 0.22);
-        const hR = hAb + 0.85, hT = Math.max(1.35, Math.min(hR - 1.15, hEmb * 0.35 + 1.0));
+        if (shp.wing_stone_pitching) {
+          const hC = Math.max(1.2, hEmb);
+          const rL = Math.min(1.5 * hC, Math.max(2.2, rwLenEff + 0.8));
+          const rT = Math.min(2.0 * hC, 14.0);
+          const arcQ = 0.25 * Math.PI * (3 * (rL + rT) - Math.sqrt((3 * rL + rT) * (rL + 3 * rT)));
+          const slantL = Math.hypot(0.5 * (rL + rT), hC);
+          pitchAreaM2 = 4 * 0.5 * arcQ * slantL;
+          toeWallM3 = 4 * arcQ * 0.45 * 0.95;
+          apronM3 = 4 * arcQ * 1.30 * 0.45;
+          wingFndV += toeWallM3;
+        }
+      } else if ((wwT === "splayed_30" || wwT === "splayed_45" || wwT === "straight_90" || wwT === "l_shaped") && rwLenEff > 0.1) {
+        const topF = wwT === "l_shaped" ? Math.max(3.5, abD.approach_slab_len_m || 3.5) : Math.min(0.85, rwLenEff * 0.20);
+        const wSlope = clamp(Number(shp.wing_slope_ratio || 1.5), 1.25, 2.50);
+        const wBaseP = shp.wing_base_profile || "stepped";
+        const wTopP = shp.wing_top_profile || "sloped";
+        const glM = ctx.gl_m || 105.0;
+        const aFndTop = ctx.abut_fnd_top_rl_m || (glM - 1.5);
+        const hR = (ctx.abut_fnd === "open" && wBaseP !== "bank_level") ? (hAb + 0.85) : (hEmb + 1.55);
+        const baseRise = (ctx.abut_fnd === "open" && wBaseP === "stepped") ? Math.max(0, (glM - 1.35) - (aFndTop - aFH)) : 0;
+        const topDrop = wTopP === "level" ? 0 : Math.max(0, (rwLenEff - topF) / wSlope);
+        const hT = Math.max(1.15, hR - topDrop - baseRise);
         wingWallV = 4 * (topF * hR + Math.max(0, rwLenEff - topF) * 0.5 * (hR + hT)) * tAvg;
         const fW = abD.rw_t_bot_m + 1.10;
-        wingFndV = 4 * (rwLenEff + 0.35) * fW * 0.60;
-        wingPccV = 4 * (rwLenEff + 0.50) * (fW + 0.30) * 0.15;
+        const fH = ctx.abut_fnd === "open" ? clamp(aFH * 0.65, 0.55, 0.85) : 0.60;
+        const riserV = baseRise > 0.35 ? (0.35 * baseRise * fW) : 0;
+        wingFndV = 4 * ((rwLenEff + 0.35) * fW * fH + riserV);
+        wingPccV = 4 * (rwLenEff + 0.55) * (fW + 0.30) * 0.15;
       }
+      ctx._pitchAreaM2 = pitchAreaM2; ctx._toeWallM3 = toeWallM3; ctx._apronM3 = apronM3;
     }
 
     const subShaped = pFndV + pCapV + aFndV + aCapV + wingWallV + wingFndV;
@@ -701,6 +747,9 @@
       wing_strip_footings_m3: r2(wingFndV),
       wing_pcc_m3: r2(wingPccV),
       wing_wall_len_m: r2(rwLenEff),
+      quarter_cone_pitching_m2: Math.round((ctx._pitchAreaM2 || 0) * 10) / 10,
+      curved_toe_wall_m3: r2(ctx._toeWallM3 || 0),
+      boulder_apron_m3: r2(ctx._apronM3 || 0),
       shaped_substructure_m3: r2(subShaped),
       flat_baseline_m3: r2(subFlat),
       delta_vs_flat_m3: r2(dConc),
@@ -798,7 +847,8 @@
       if (activeTab === "wings") {
         const isParallel = draft.wing_wall_type === "return_parallel";
         const isNone = draft.wing_wall_type === "none";
-        const isSplayed = draft.wing_wall_type === "splayed_30" || draft.wing_wall_type === "splayed_45" || draft.wing_wall_type === "straight_90";
+        const isLShaped = draft.wing_wall_type === "l_shaped";
+        const isSplayed = draft.wing_wall_type === "splayed_30" || draft.wing_wall_type === "splayed_45" || draft.wing_wall_type === "straight_90" || isLShaped;
         const isManualLen = draft.wing_len_mode === "manual" || !draft.auto_size_rules;
         return `
           <div class="dl-shp-card">
@@ -808,6 +858,7 @@
               { val: "splayed_30", label: "Splayed 30°", svg: SVG.ww_splay30 },
               { val: "splayed_45", label: "Splayed 45°", svg: SVG.ww_splay45 },
               { val: "straight_90", label: "Straight 90°", svg: SVG.ww_straight },
+              { val: "l_shaped", label: "L-Shaped Return+Wing", svg: SVG.ww_lshaped },
               { val: "none", label: "None", svg: SVG.ww_none },
             ], draft, "cols-5")}
             ${!isNone ? `
@@ -815,11 +866,19 @@
                 { val: "sloped", label: "Cantilever Sloped Bottom", svg: SVG.rw_sloped },
                 { val: "stepped", label: "Cantilever Stepped", svg: SVG.rw_stepped },
                 { val: "full_depth", label: "Full-Depth on Heel (GAD-1)", svg: SVG.rw_full },
-              ], draft) : renderChoiceCards("wing_top_profile", [
-                { val: "sloped", label: `Sloped Coping (1:${Number(draft.wing_slope_ratio || 1.5).toFixed(2).replace(/\.00$/, ".0")})`, svg: SVG.wt_sloped },
-                { val: "stepped", label: "Stepped Coping", svg: SVG.wt_stepped },
-                { val: "level", label: "Level Full-Height Top", svg: SVG.wt_level },
+              ], draft) : `
+              <div style="font-size:11px;font-weight:800;color:#334155;margin-top:2px">Bottom Foundation Profile (Steps belong in Foundation — IRC:78)</div>
+              ${renderChoiceCards("wing_base_profile", [
+                { val: "stepped", label: "Stepped Foundation (IRC Std)", svg: SVG.wb_stepped },
+                { val: "uniform_abut", label: "Uniform at Abutment Fdn RL", svg: SVG.wb_uniform },
+                { val: "bank_level", label: "Independent Bank Footing", svg: SVG.wb_bank },
               ], draft)}
+              <div style="font-size:11px;font-weight:800;color:#334155;margin-top:2px">Top Coping Profile</div>
+              ${renderChoiceCards("wing_top_profile", [
+                { val: "sloped", label: `Smooth Sloped (1:${Number(draft.wing_slope_ratio || 1.5).toFixed(2).replace(/\.00$/, ".0")})`, svg: SVG.wt_sloped },
+                { val: "level", label: "Level Full-Height Top", svg: SVG.wt_level },
+                { val: "stepped", label: "Gentle 4-Step Coping", svg: SVG.wt_stepped },
+              ], draft)}`}
               <div class="dl-shp-ctrl-grid">
                 <div class="dl-shp-ctrl">
                   <div class="dl-shp-ctrl-top">
@@ -854,6 +913,16 @@
                     <option value="uniform" ${draft.return_wall_section === "uniform" ? "selected" : ""}>Uniform Thickness</option>
                   </select>
                 </div>
+                ${isSplayed ? `<div class="dl-shp-ctrl">
+                  <div class="dl-shp-ctrl-top">
+                    <span>Strip Footing Section</span>
+                    <span class="dl-shp-ctrl-val">${draft.wing_footing_section === "l_shaped" ? "L-Base (Heel Only)" : "Inverted-T"}</span>
+                  </div>
+                  <select data-select-key="wing_footing_section">
+                    <option value="t_shaped" ${draft.wing_footing_section !== "l_shaped" ? "selected" : ""}>Inverted-T Base (Toe + Heel)</option>
+                    <option value="l_shaped" ${draft.wing_footing_section === "l_shaped" ? "selected" : ""}>L-Shaped Base (Inward Heel Only, 0 Outer Toe)</option>
+                  </select>
+                </div>` : ""}
                 <div class="dl-shp-ctrl">
                   <div class="dl-shp-ctrl-top">
                     <span>Top Thickness (Base ${Math.round(autoD.rw_t_bot_m * 1000)} mm)</span>
@@ -864,8 +933,8 @@
               </div>
               ${isParallel ? `
               <div class="dl-shp-toggles">
-                <label class="dl-shp-chk"><input type="checkbox" data-bool-key="wing_stone_pitching" ${draft.wing_stone_pitching ? "checked" : ""}> 1:1.5 Quarter-Cone Stone Pitching &amp; Toe Wall (GAD-1)</label>
-              </div>` : `<div style="font-size:11px;color:#0f766e;font-weight:600">✓ Splayed / Straight Wing Walls sit on a grounded strip footing + 150mm PCC pad and retain the 1:${Number(draft.wing_slope_ratio || 1.5).toFixed(2).replace(/\.00$/, ".0")} embankment directly.</div>`}
+                <label class="dl-shp-chk"><input type="checkbox" data-bool-key="wing_stone_pitching" ${draft.wing_stone_pitching ? "checked" : ""}> Quarter-Cone Stone Pitching (1:1.5 / 1:2) + Curved Toe Wall &amp; Boulder Apron (GAD-1)</label>
+              </div>` : `<div style="font-size:11px;color:#0f766e;font-weight:600">✓ Root foundation starts flush with Abutment Founding RL (0mm air gap) and steps up safely per IRC:78 (≤ 1V:2H) while top coping slopes smoothly at 1:${Number(draft.wing_slope_ratio || 1.5).toFixed(2).replace(/\.00$/, ".0")}.</div>`}
             ` : ""}
           </div>`;
       }
@@ -940,7 +1009,7 @@
           <div><span style="color:#64748b">Footings &amp; Caps</span><br><strong style="color:#0f172a">${(qtys.pier_footings_m3 + qtys.pier_caps_m3 + qtys.abut_footings_m3 + qtys.abut_caps_m3).toFixed(1)} m³</strong></div>
           <div><span style="color:#64748b">Wing/Return Walls</span><br><strong style="color:#0f172a">${qtys.wing_return_walls_m3.toFixed(1)} m³${qtys.wing_strip_footings_m3 > 0 ? ` (+${qtys.wing_strip_footings_m3.toFixed(1)} fnd)` : ""}</strong></div>
           <div><span style="color:#64748b">Shape Δ vs Flat Box</span><br><strong style="color:${qtys.delta_vs_flat_m3 <= 0 ? "#0f766e" : "#b45309"}">${qtys.delta_vs_flat_m3 >= 0 ? "+" : ""}${qtys.delta_vs_flat_m3.toFixed(1)} m³ (${qtys.delta_vs_flat_pct >= 0 ? "+" : ""}${qtys.delta_vs_flat_pct}%)</strong></div>
-          <div><span style="color:#64748b">Wing Rebar / PCC</span><br><strong style="color:#0f172a">${qtys.wing_rebar_mt.toFixed(2)} MT${qtys.wing_pcc_m3 > 0 ? ` · ${qtys.wing_pcc_m3.toFixed(1)} m³ PCC` : ""}</strong></div>
+          <div><span style="color:#64748b">Wing Rebar / Protection</span><br><strong style="color:#0f172a">${qtys.wing_rebar_mt.toFixed(2)} MT${qtys.wing_pcc_m3 > 0 ? ` · ${qtys.wing_pcc_m3.toFixed(1)} m³ PCC` : ""}${qtys.quarter_cone_pitching_m2 > 0 ? ` · ${qtys.quarter_cone_pitching_m2.toFixed(0)} m² Pitch / ${qtys.boulder_apron_m3.toFixed(1)} m³ Apron` : ""}</strong></div>
         </div>`;
       ov.innerHTML = `
         <div class="dl-modal-card" style="width:min(880px,96vw);max-height:92vh;display:flex;flex-direction:column;overflow:hidden">
