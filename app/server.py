@@ -1341,6 +1341,24 @@ def api_rebar_studio_preview_bar_change(payload: dict[str, Any]) -> dict[str, An
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.post("/api/stage3/raw-views-ai-compose")
+def api_stage3_raw_views_ai_compose(payload: dict[str, Any]) -> dict[str, Any]:
+    """Dedicated drawing-composer AI: plain-language request -> DRAWING_SPEC -> final raw-view DXF (v6.55.2 - K-176.2)."""
+    try:
+        from app.raw_views_ai_composer import compose_from_request
+        req = dict(payload or {})
+        req["out_dir"] = GENERATED_GFC_DIR
+        res = compose_from_request(req)
+        ts = int(time.time() * 1000)
+        r0 = res.get("result") or {}
+        for key in ("dxf_filename", "png_filename", "pdf_filename", "manifest_filename"):
+            if r0.get(key):
+                r0[key.replace("_filename", "_url")] = f"/gfc-sheets/{r0[key]}?t={ts}"
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/stage3/export-raw-3d-views-dxf")
 def api_stage3_export_raw_3d_views_dxf(payload: dict[str, Any]) -> dict[str, Any]:
     """Export ALL raw 3D->2D orthographic + section views (plan / top / elevation / sections) of the ACTUAL 3D concrete into ONE DXF + view manifest (v6.55.0 - K-176)."""

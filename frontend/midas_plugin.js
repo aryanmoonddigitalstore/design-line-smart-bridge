@@ -2919,7 +2919,8 @@
       </div>
       <div style="font-size:11.8px;color:var(--ink2)">
         Directly exports AutoCAD R2018 <code>.DXF</code> &amp; <code>.PDF</code> sheets (General Arrangement Drawing, Sectional Views &amp; Rebar Detailing + IS:2502 BBS) driven 1:1 by your live 3D concrete model and Steel Decision Board bar sizes.
-        <div id="m-raw-views-filter" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:11.5px"><b style="color:#075985">Include components:</b><label><input type="checkbox" class="m-rv-comp" value="superstructure" checked> Superstructure+Girder</label><label><input type="checkbox" class="m-rv-comp" value="cross_girder" checked> Cross Girders</label><label><input type="checkbox" class="m-rv-comp" value="deck_furniture" checked> Deck Furniture</label><label><input type="checkbox" class="m-rv-comp" value="bearings" checked> Bearings</label><label><input type="checkbox" class="m-rv-comp" value="pier" checked> Pier</label><label><input type="checkbox" class="m-rv-comp" value="foundation" checked> Foundation</label><label><input type="checkbox" class="m-rv-comp" value="abutment" checked> Abutment+Pitching</label><label><input type="checkbox" id="m-rv-hidden" checked> Dotted hidden lines</label></div>
+        <div id="m-raw-views-filter" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:11.5px"><b style="color:#075985">Include components:</b><label><input type="checkbox" class="m-rv-comp" value="superstructure" checked> Superstructure+Girder</label><label><input type="checkbox" class="m-rv-comp" value="cross_girder" checked> Cross Girders</label><label><input type="checkbox" class="m-rv-comp" value="deck_furniture" checked> Deck Furniture</label><label><input type="checkbox" class="m-rv-comp" value="bearings" checked> Bearings</label><label><input type="checkbox" class="m-rv-comp" value="pier" checked> Pier</label><label><input type="checkbox" class="m-rv-comp" value="foundation" checked> Foundation</label><label><input type="checkbox" class="m-rv-comp" value="abutment" checked> Abutment / Return Walls</label><label><input type="checkbox" class="m-rv-comp" value="pitching" checked> Quarter-Cone Pitching</label><label><input type="checkbox" id="m-rv-hidden" checked> Dotted hidden lines</label></div>
+        <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center"><b style="color:#6d28d9">🤖 Drawing Composer AI:</b><input id="m-rv-ai-request" type="text" placeholder="e.g. sirf abutment aur pitching ka elevation + 2 section A1 par, dims ke saath" style="flex:1;min-width:320px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;font-size:11.5px"><button type="button" class="m-btn sm" id="m-btn-raw-ai-compose" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:700">🤖 Make Drawing with AI</button></div>
       </div>
       ${gp ? `
         <div style="margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper)">
@@ -2996,6 +2997,26 @@
     }
 
     // K-175: Direct 3D-Synced GAD + Sectional + Rebar Detailing .DXF Pack, 3D+Rebar DXF, Complete 3D Templates & Steel Decision Board
+    const btnRawAI = document.getElementById("m-btn-raw-ai-compose");
+    if (btnRawAI) {
+      btnRawAI.onclick = async () => {
+        const reqEl = document.getElementById("m-rv-ai-request");
+        const request = (reqEl && reqEl.value || "").trim();
+        if (!request) { if (typeof toast === "function") toast("Type what drawing you want (components / views / sheet / dims).", true); return; }
+        if (window.__dlRawAIBusy) return;
+        window.__dlRawAIBusy = true; btnRawAI.disabled = true; const old = btnRawAI.textContent; btnRawAI.textContent = "🤖 Composing...";
+        try {
+          const snapNow = snapshotStage1();
+          const res = await apiJson("/api/stage3/raw-views-ai-compose", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: snapNow.P, geometry_3d: snapNow.geometry_3d || null, component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null, request: request, preview: false }) });
+          const r0 = res.result || {};
+          if (r0.dxf_url) { const a = document.createElement("a"); a.href = r0.dxf_url; a.download = r0.dxf_filename || "AI_RAW_VIEWS.dxf"; document.body.appendChild(a); a.click(); a.remove(); }
+          if (r0.manifest_url) { try { window.open(r0.manifest_url, "_blank"); } catch (_) {} }
+          if (typeof toast === "function") toast(res.reply || "Drawing composed.");
+        } catch (err) { if (typeof toast === "function") toast("AI compose failed: " + err.message, true); }
+        finally { window.__dlRawAIBusy = false; btnRawAI.disabled = false; btnRawAI.textContent = old; }
+      };
+    }
+
     const btnRawViews = document.getElementById("m-btn-export-raw-3d-views");
     if (btnRawViews) {
       btnRawViews.onclick = async () => {

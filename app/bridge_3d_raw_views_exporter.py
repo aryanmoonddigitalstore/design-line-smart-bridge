@@ -57,7 +57,8 @@ COMPONENT_GROUPS: dict[str, tuple[str, ...]] = {
     "bearings": ("BEARINGS", "CONC_PEDESTAL"),
     "pier": ("CONC_PIER_CAP", "CONC_PIER"),
     "foundation": ("CONC_FOUNDATION", "CONC_PILES", "CONC_PCC"),
-    "abutment": ("CONC_ABUTMENT", "CONC_TOE_WALL", "EARTH_PITCHING"),
+    "abutment": ("CONC_ABUTMENT", "CONC_TOE_WALL"),
+    "pitching": ("EARTH_PITCHING",),
 }
 GROUP_LABELS = {
     "superstructure": "Superstructure (Girder + Deck Slab)",
@@ -66,7 +67,8 @@ GROUP_LABELS = {
     "bearings": "Bearings + Pedestals",
     "pier": "Pier Cap + Pier Shaft",
     "foundation": "Foundation (Piles / Raft / PCC)",
-    "abutment": "Abutment + Return Walls + Pitching",
+    "abutment": "Abutment + Return / Toe Walls",
+    "pitching": "Quarter-Cone Pitching / Apron",
 }
 
 
@@ -683,8 +685,10 @@ def export_raw_3d_views_dxf(payload=None, out_dir=None, dpi=160):
             "polys": meta["polys"], "hatches": meta["hatches"],
         })
 
-    gap_u = txt_h * 14.0
-    gap_v = txt_h * 10.0
+    explode_views = bool(payload.get("explode_views", True))
+    gap_u = txt_h * 24.0
+    gap_v = txt_h * 18.0
+    placed_boxes = []
     col_w = [0.0, 0.0]
     for idx, vm in enumerate(view_meta):
         col_w[idx % 2] = max(col_w[idx % 2], float(vm["width_mm"]))
@@ -696,21 +700,37 @@ def export_raw_3d_views_dxf(payload=None, out_dir=None, dpi=160):
         h = float(vm["height_mm"])
         x = col_x[col]
         y = y_cursor[col] - h
-        msp.add_blockref(vm["block"], (x, y), dxfattribs={"layer": "0"})
+        ins_ref = msp.add_blockref(vm["block"], (x, y), dxfattribs={"layer": "0"})
+        if explode_views:
+            try:
+                ins_ref.explode()
+                vm["exploded"] = True
+            except Exception:
+                vm["exploded"] = False
+        else:
+            vm["exploded"] = False
         vm["insert_xy"] = [round(x, 1), round(y, 1)]
+        _ty = y + h + txt_h * 9.0
+        while any(abs((_ty) - _b[1]) < txt_h * 2.2 and not (_b[2] < x - 50 or _b[0] > x + w + 50) for _b in placed_boxes):
+            _ty += txt_h * 2.4
+        placed_boxes.append((x, _ty, x + w, _ty + txt_h * 0.9))
         msp.add_text(
             _safe_cad_text(str(vm["label"])),
             dxfattribs={"height": txt_h * 0.68, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"},
-        ).set_placement((x + w / 2.0, y + h + txt_h * 6.4), align=TextEntityAlignment.BOTTOM_CENTER)
+        ).set_placement((x + w / 2.0, _ty), align=TextEntityAlignment.BOTTOM_CENTER)
         msp.add_text(
             _safe_cad_text("SCALE 1:%d (A1) / 1:%d (A3)" % (int(vm["scale_hint_A1"]), int(vm["scale_hint_A3"]))),
             dxfattribs={"height": txt_h * 0.40, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"},
-        ).set_placement((x + w / 2.0, y - txt_h * 3.2), align=TextEntityAlignment.TOP_CENTER)
+        ).set_placement((x + w / 2.0, y - txt_h * 6.2), align=TextEntityAlignment.TOP_CENTER)
         try:
             _add_professional_dims(msp, vm, scene, txt_h)
         except Exception:
             pass
-        y_cursor[col] = y - h - gap_v - txt_h * 1.6
+        _txt_top = y + h + txt_h * 7.5
+        _txt_bot = y - txt_h * 6.5
+        for _box_y, _is_top in ((_txt_top, True), (_txt_bot, False), ((x, y), None)):
+            pass
+        y_cursor[col] = y - h - gap_v - txt_h * 3.0
 
     top_y = txt_h * 2.4
     msp.add_text(
