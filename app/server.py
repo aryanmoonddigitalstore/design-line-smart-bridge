@@ -1331,6 +1331,31 @@ def api_rebar_studio_import_complete_3d_lsp_zip(payload: dict[str, Any]) -> dict
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.post("/api/rebar-studio/preview-bar-change")
+def api_rebar_studio_preview_bar_change(payload: dict[str, Any]) -> dict[str, Any]:
+    """Preview + live re-check an engineer's MANUAL bar change (dia / count-size / both) with IRC code warnings (v6.55.0 - K-176)."""
+    try:
+        from app.bar_steel_decision_engine import preview_bar_change
+        return preview_bar_change(payload or {})
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/stage3/export-raw-3d-views-dxf")
+def api_stage3_export_raw_3d_views_dxf(payload: dict[str, Any]) -> dict[str, Any]:
+    """Export ALL raw 3D->2D orthographic + section views (plan / top / elevation / sections) of the ACTUAL 3D concrete into ONE DXF + view manifest (v6.55.0 - K-176)."""
+    try:
+        from app.bridge_3d_raw_views_exporter import export_raw_3d_views_dxf
+        res = export_raw_3d_views_dxf(payload or {}, out_dir=GENERATED_GFC_DIR, dpi=int(payload.get("dpi") or 150))
+        ts = int(time.time() * 1000)
+        for key in ("dxf_filename", "png_filename", "pdf_filename", "manifest_filename"):
+            if res.get(key):
+                res[key.replace("_filename", "_url")] = f"/gfc-sheets/{res[key]}?t={ts}"
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/rebar-studio/export-dxf")
 def api_rebar_studio_export_dxf(payload: dict[str, Any]) -> StreamingResponse:
     try:

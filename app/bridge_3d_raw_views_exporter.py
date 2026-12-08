@@ -1,0 +1,749 @@
+"""Raw 3D -> 2D Orthographic Views Exporter (K-176, v6.55.0).
+
+Kapil Sir's directive (2026-12-08): build the drawing from plan view, top view and elevation of
+the ACTUAL 3D concrete only (hidden/dotted lines allowed), plus sectional views, and let the app
+give ALL of them raw so an internal AI can arrange them per user requirement -- or the user gets
+all raw views in a single DXF file.
+
+Source of truth = the SAME watertight 1:1 mm concrete MESH model that the app exports as
+Bridge_3D_Concrete_Only.dxf / shows in Main 3D (built by app.bridge_3d_pure_dxf_exporter).
+Multi-span, skew, real RL levels, all bridge families are therefore supported exactly.
+
+Views produced:
+  * LONGITUDINAL ELEVATION   (Y-Z, looking along X)
+  * TOP PLAN / TOP VIEW      (Y-X, looking down -Z)
+  * TRANSVERSE END ELEVATION (X-Z, looking along Y)
+  * Cross-sections at user station ratios (real 3D mesh slice + concrete hatch)
+  * Longitudinal section (through web) + horizontal plan cut (through deck)
+
+Hidden-line removal is a real per-view Z-BUFFER over the mesh triangles: every projected edge is
+sampled, its depth compared with the nearest concrete surface at that pixel. Visible edges ->
+CONC_OUTLINE, occluded edges -> CONC_HIDDEN (DASHED / dotted). Each view is written as its own
+AutoCAD BLOCK so an AI (or the user) can insert, move, scale, crop and arrange views inside any
+A1/A2/A3 title block without re-drawing anything.
+
+Output: ONE AutoCAD R2018 DXF (all raw views, 1:1 mm) + RAW_3D_VIEWS manifest JSON (machine
+readable view index for the arranging AI) + PNG/PDF preview.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+import ezdxf
+from ezdxf.enums import TextEntityAlignment
+
+from app.parametric_gfc_context import choose_clean_scale, extract_unified_gfc_context
+from app.rebar_section_slicer_dxf import (
+    _add_hatch_poly,
+    _render_dxf_directly_to_png_and_pdf,
+    _safe_cad_text,
+    _setup_professional_dxf_doc,
+)
+
+PI = math.pi
+_TOL_MM = 2.0
+
+# Logical bridge component groups -> DXF layer prefixes of the 1:1 mm concrete MESH model.
+COMPONENT_GROUPS: dict[str, tuple[str, ...]] = {
+    "superstructure": ("CONC_GIRDER", "CONC_DECK"),
+    "cross_girder": ("CONC_DIAPHRAGM",),
+    "deck_furniture": ("CONC_BARRIER", "WEARING_COAT"),
+    "bearings": ("BEARINGS", "CONC_PEDESTAL"),
+    "pier": ("CONC_PIER_CAP", "CONC_PIER"),
+    "foundation": ("CONC_FOUNDATION", "CONC_PILES", "CONC_PCC"),
+    "abutment": ("CONC_ABUTMENT", "CONC_TOE_WALL", "EARTH_PITCHING"),
+}
+GROUP_LABELS = {
+    "superstructure": "Superstructure (Girder + Deck Slab)",
+    "cross_girder": "Cross Girders / Diaphragms",
+    "deck_furniture": "Deck Furniture (Crash Barrier, Wearing Coat)",
+    "bearings": "Bearings + Pedestals",
+    "pier": "Pier Cap + Pier Shaft",
+    "foundation": "Foundation (Piles / Raft / PCC)",
+    "abutment": "Abutment + Return Walls + Pitching",
+}
+
+
+def _layer_group(layer: str) -> str:
+    lay = str(layer or "").upper()
+    for grp, prefixes in COMPONENT_GROUPS.items():
+        for pfx in prefixes:
+            if lay.startswith(pfx):
+                return grp
+    return "other"
+
+
+# =============================================================================
+# 1. ACTUAL 3D CONCRETE MESH SCENE (same source as Bridge_3D_Concrete_Only.dxf)
+# =============================================================================
+def build_concrete_mesh_scene(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Build the real 1:1 mm concrete MESH model of the complete bridge and return its triangle soup."""
+    payload = payload if isinstance(payload, dict) else {}
+    norm = dict(payload)
+    s1 = payload.get("stage1_result")
+    if isinstance(s1, dict):
+        if "P" not in norm and isinstance(s1.get("P"), dict):
+            norm["P"] = s1["P"]
+        if "res" not in norm:
+            norm["res"] = s1
+
+    from app.bridge_3d_pure_dxf_exporter import _SceneCollector, _build_3d_concrete_bridge
+    from app.component_shape_settings import normalize_component_shape_settings
+    from app.user_settings import load_component_shape_settings
+
+    ctx = extract_unified_gfc_context(norm, skip_live_rebar_eval=True)
+    doc = ezdxf.new("R2018", setup=True)
+    doc.header["$INSUNITS"] = 4
+    doc.header["$MEASUREMENT"] = 1
+    msp = doc.modelspace()
+    sc = _SceneCollector(doc, msp)
+
+    raw_shapes = norm.get("component_shapes")
+    eff_shapes = normalize_component_shape_settings(raw_shapes) if isinstance(raw_shapes, dict) else load_component_shape_settings()
+    z_ref_m = float(getattr(ctx, "lowest_bed_rl_m", 0.0) or 0.0)
+    _build_3d_concrete_bridge(sc, ctx, z_ref_m=z_ref_m, component_shapes=eff_shapes)
+
+    include_groups_in = payload.get("include_components")
+    include_groups = None
+    if isinstance(include_groups_in, list) and include_groups_in:
+        include_groups = {str(g).strip().lower() for g in include_groups_in if str(g).strip()}
+    verts: list[tuple[float, float, float]] = []
+    faces: list[list[int]] = []
+    layer_groups_seen: dict[str, int] = {}
+    excluded_groups: dict[str, int] = {}
+    v_index: dict[tuple[float, float, float], int] = {}
+
+    def _vidx(p: tuple[float, float, float]) -> int:
+        key = (round(float(p[0]), 2), round(float(p[1]), 2), round(float(p[2]), 2))
+        if key not in v_index:
+            v_index[key] = len(verts)
+            verts.append(key)
+        return v_index[key]
+
+    for mesh in msp.query("MESH"):
+        _grp = _layer_group(getattr(mesh.dxf, "layer", ""))
+        layer_groups_seen[_grp] = layer_groups_seen.get(_grp, 0) + 1
+        if include_groups is not None and _grp not in include_groups:
+            excluded_groups[_grp] = excluded_groups.get(_grp, 0) + 1
+            continue
+        mverts = []
+        mfaces = []
+        try:
+            with mesh.edit_data() as md:
+                mverts = [tuple(float(c) for c in v) for v in (md.vertices or [])]
+                mfaces = [list(fc) for fc in (md.faces or [])]
+        except Exception:
+            continue
+        for fc in mfaces:
+            idxs = [_vidx(mverts[i]) for i in fc if 0 <= int(i) < len(mverts)]
+            if len(idxs) >= 3:
+                faces.append(idxs)
+    for face in msp.query("3DFACE"):
+        try:
+            pts = [face.dxf.vtx0, face.dxf.vtx1, face.dxf.vtx2, face.dxf.vtx3]
+            idxs = []
+            for p in pts:
+                t = (float(p[0]), float(p[1]), float(p[2]))
+                if t not in [(verts[i]) for i in idxs]:
+                    idxs.append(_vidx(t))
+            if len(idxs) >= 3:
+                faces.append(idxs)
+        except Exception:
+            continue
+
+    if not verts or not faces:
+        raise RuntimeError("no concrete mesh geometry could be built for this bridge payload")
+
+    xs = [v[0] for v in verts]; ys = [v[1] for v in verts]; zs = [v[2] for v in verts]
+    bbox = (min(xs), max(xs), min(ys), max(ys), min(zs), max(zs))
+
+    edges: set[tuple[int, int]] = set()
+    for f in faces:
+        n = len(f)
+        for i in range(n):
+            a, b = f[i], f[(i + 1) % n]
+            if a != b:
+                edges.add((a, b) if a < b else (b, a))
+
+    return {
+        "verts": verts,
+        "faces": faces,
+        "edges": sorted(edges),
+        "bbox": bbox,
+        "z_ref_m": z_ref_m,
+        "bridge_type": ctx.bridge_type,
+        "family": ctx.family,
+        "n_spans": ctx.n_spans,
+        "total_len_m": round(float(ctx.total_len_mm) / 1000.0, 2),
+        "deck_w_m": round(float(ctx.deck_w_mm) / 1000.0, 2),
+        "frl_m": getattr(ctx, "frl_m", None),
+        "soffit_m": getattr(ctx, "soffit_rl_m", None),
+        "component_groups_present": sorted(layer_groups_seen.keys()),
+        "component_groups_included": sorted(include_groups) if include_groups is not None else sorted(layer_groups_seen.keys()),
+        "component_groups_excluded": sorted(excluded_groups.keys()),
+        "component_group_mesh_counts": layer_groups_seen,
+        "support_x_mm": [float(x) for x in (getattr(ctx, "support_x_mm", None) or [])],
+        "bridge_x0_mm": float(min(getattr(ctx, "support_x_mm", [0.0]) or [0.0])),
+        "bridge_x1_mm": float(max(getattr(ctx, "support_x_mm", [0.0]) or [0.0])),
+        "component_shapes": eff_shapes,
+    }
+
+
+# =============================================================================
+# 2. ORTHOGRAPHIC PROJECTION WITH REAL Z-BUFFER HIDDEN-LINE REMOVAL
+# =============================================================================
+VIEW_SPECS = {
+    # The 1:1 mm concrete MESH model uses X = longitudinal (along spans), Y = transverse
+    # (across deck width), Z = vertical (up). Projections below follow that real convention.
+    "elevation_long": {"u": 0, "v": 2, "d": 1, "front": "min",
+                       "label": "LONGITUDINAL ELEVATION (ACTUAL 3D CONCRETE MESH)"},
+    "top_plan": {"u": 0, "v": 1, "d": 2, "front": "max",
+                 "label": "TOP PLAN / TOP VIEW (ACTUAL 3D CONCRETE MESH)"},
+    "end_elevation": {"u": 1, "v": 2, "d": 0, "front": "min",
+                      "label": "TRANSVERSE / END ELEVATION (ACTUAL 3D CONCRETE MESH)"},
+}
+
+
+def _raster_depth_buffer(proj_verts, faces, u_ax, v_ax, d_ax, umin, umax, vmin, vmax, front_min, res_mm):
+    """Rasterize triangle depth per cell: nearest concrete surface depth for the view."""
+    nx = max(2, int(math.ceil((umax - umin) / res_mm)) + 1)
+    ny = max(2, int(math.ceil((vmax - vmin) / res_mm)) + 1)
+    big = 1.0e18
+    buf = [big] * (nx * ny)
+    for f in faces:
+        if len(f) < 3:
+            continue
+        v0 = f[0]
+        for k in range(1, len(f) - 1):
+            tri = (v0, f[k], f[k + 1])
+            p0, p1, p2 = proj_verts[tri[0]], proj_verts[tri[1]], proj_verts[tri[2]]
+            tu0, tv0 = p0[0], p0[1]
+            tu1, tv1 = p1[0], p1[1]
+            tu2, tv2 = p2[0], p2[1]
+            tmin_u, tmax_u = min(tu0, tu1, tu2), max(tu0, tu1, tu2)
+            tmin_v, tmax_v = min(tv0, tv1, tv2), max(tv0, tv1, tv2)
+            i0 = max(0, int((tmin_u - umin) / res_mm))
+            i1 = min(nx - 1, int((tmax_u - umin) / res_mm) + 1)
+            j0 = max(0, int((tmin_v - vmin) / res_mm))
+            j1 = min(ny - 1, int((tmax_v - vmin) / res_mm) + 1)
+            if i1 < i0 or j1 < j0:
+                continue
+            den = (tv1 - tv2) * (tu0 - tu2) + (tu2 - tu1) * (tv0 - tv2)
+            if abs(den) < 1e-9:
+                continue
+            inv = 1.0 / den
+            for j in range(j0, j1 + 1):
+                cv = vmin + j * res_mm
+                row = j * nx
+                for i in range(i0, i1 + 1):
+                    cu = umin + i * res_mm
+                    w0 = ((tv1 - tv2) * (cu - tu2) + (tu2 - tu1) * (cv - tv2)) * inv
+                    if w0 < -1e-9:
+                        continue
+                    w1 = ((tv2 - tv0) * (cu - tu2) + (tu0 - tu2) * (cv - tv2)) * inv
+                    if w1 < -1e-9:
+                        continue
+                    w2 = 1.0 - w0 - w1
+                    if w2 < -1e-9:
+                        continue
+                    dd = w0 * p0[2] + w1 * p1[2] + w2 * p2[2]
+                    idx = row + i
+                    if front_min:
+                        if dd < buf[idx]:
+                            buf[idx] = dd
+                    else:
+                        if -dd < -buf[idx]:
+                            buf[idx] = dd
+    return buf, nx, ny
+
+
+def _project_view(scene, view_id, include_hidden=True, res_mm=55.0, clip_z_mm=None):
+    """Project the actual concrete mesh into one view with z-buffer hidden-line removal."""
+    spec = VIEW_SPECS[view_id]
+    u_ax, v_ax, d_ax = int(spec["u"]), int(spec["v"]), int(spec["d"])
+    front_min = str(spec["front"]) == "min"
+
+    verts = scene["verts"]
+    proj = []
+    for (x, y, z) in verts:
+        p = [x, y, z]
+        u = p[u_ax]
+        v = p[v_ax]
+        if clip_z_mm is not None and v_ax == 2 and v < clip_z_mm:
+            v = clip_z_mm
+        proj.append((u, v, p[d_ax]))
+
+    us = [p[0] for p in proj]
+    vs = [p[1] for p in proj]
+    umin, umax = min(us), max(us)
+    vmin, vmax = min(vs), max(vs)
+    if umax - umin < 1.0:
+        umax = umin + 1.0
+    if vmax - vmin < 1.0:
+        vmax = vmin + 1.0
+
+    buf, nx, ny = _raster_depth_buffer(proj, scene["faces"], u_ax, v_ax, d_ax, umin, umax, vmin, vmax, front_min, res_mm)
+
+    def hidden_at(u, v, d):
+        i = int((u - umin) / res_mm)
+        j = int((v - vmin) / res_mm)
+        if i < 0 or i >= nx or j < 0 or j >= ny:
+            return False
+        buf_d = buf[j * nx + i]
+        if buf_d > 1.0e17:
+            return False
+        if front_min:
+            return buf_d < d - _TOL_MM
+        return buf_d > d + _TOL_MM
+
+    vis = set()
+    hid = set()
+    step = max(25.0, res_mm * 0.9)
+    for (ia, ib) in scene["edges"]:
+        ua, va, da = proj[ia]
+        ub, vb, db = proj[ib]
+        du, dv = ub - ua, vb - va
+        seg_len = math.hypot(du, dv)
+        if seg_len < 2.0:
+            continue
+        n = max(2, min(1600, int(seg_len / step) + 2))
+        states = []
+        for k in range(n + 1):
+            t = k / float(n)
+            states.append(hidden_at(ua + du * t, va + dv * t, da + (db - da) * t))
+        k0 = 0
+        for k in range(1, n + 2):
+            if k == n + 1 or states[k] != states[k0]:
+                t0, t1 = k0 / float(n), k / float(n)
+                u0, v0 = ua + du * t0, va + dv * t0
+                u1, v1 = ua + du * t1, va + dv * t1
+                if math.hypot(u1 - u0, v1 - v0) >= 2.0:
+                    key = (round(u0, 1), round(v0, 1), round(u1, 1), round(v1, 1))
+                    rev = (key[2], key[3], key[0], key[1])
+                    if states[k0]:
+                        if include_hidden and rev not in vis:
+                            hid.add(key)
+                    else:
+                        if key not in hid:
+                            vis.add(key)
+                k0 = k
+
+    return {
+        "view_id": view_id,
+        "label": _safe_cad_text(spec["label"]),
+        "u_axis": u_ax, "v_axis": v_ax, "depth_axis": d_ax,
+        "visible": sorted(vis),
+        "hidden": sorted(hid),
+        "bbox_2d": (umin, umax, vmin, vmax),
+        "grid": [nx, ny],
+        "clip_z_mm": clip_z_mm,
+    }
+
+
+# =============================================================================
+# 3. REAL 3D MESH SECTION SLICER (concrete-only cut loops + hatch)
+# =============================================================================
+def _mesh_section(scene, axis, coord, u_ax, v_ax, tol=1.5):
+    """Slice the concrete mesh with a plane axis=coord and return closed 2D loops in (u, v)."""
+    verts = scene["verts"]
+    faces = scene["faces"]
+    segs = []
+    for f in faces:
+        if len(f) < 3:
+            continue
+        v0 = f[0]
+        for k in range(1, len(f) - 1):
+            tri = (v0, f[k], f[k + 1])
+            pts = []
+            for (ia, ib) in ((0, 1), (1, 2), (2, 0)):
+                p = verts[tri[ia]]
+                q = verts[tri[ib]]
+                dp = p[axis] - coord
+                dq = q[axis] - coord
+                if abs(dp) < tol:
+                    pts.append(p)
+                if dp * dq < 0.0:
+                    t = dp / (dp - dq)
+                    pts.append((p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t))
+            uniq = []
+            for pt in pts:
+                if not any(abs(pt[0] - q[0]) < tol and abs(pt[1] - q[1]) < tol and abs(pt[2] - q[2]) < tol for q in uniq):
+                    uniq.append(pt)
+            if len(uniq) >= 2:
+                a = (uniq[0][u_ax], uniq[0][v_ax])
+                b = (uniq[-1][u_ax], uniq[-1][v_ax])
+                if math.hypot(a[0] - b[0], a[1] - b[1]) >= tol:
+                    segs.append((a, b))
+
+    def key(p):
+        return (round(p[0] / 2.0) * 2.0, round(p[1] / 2.0) * 2.0)
+
+    adj = {}
+    for (a, b) in segs:
+        ka, kb = key(a), key(b)
+        if ka == kb:
+            continue
+        adj.setdefault(ka, []).append((kb, b))
+        adj.setdefault(kb, []).append((ka, a))
+
+    unused = set()
+    for k, lst in adj.items():
+        for (kb, _) in lst:
+            unused.add((k, kb) if k < kb else (kb, k))
+
+    loops = []
+    guard = 0
+    while unused and guard < 200000:
+        guard += 1
+        (start, nxt) = sorted(unused)[0]
+        unused.discard((start, nxt))
+        loop = [start, nxt]
+        cur = nxt
+        while True:
+            cand = None
+            for (nb, _) in adj.get(cur, []):
+                e = (cur, nb) if cur < nb else (nb, cur)
+                if e in unused:
+                    cand = nb
+                    unused.discard(e)
+                    break
+            if cand is None:
+                break
+            loop.append(cand)
+            cur = cand
+            if cur == start:
+                break
+        if len(loop) >= 4:
+            loops.append([(float(p[0]), float(p[1])) for p in loop[:-1]])
+        elif len(loop) == 3:
+            loops.append([(float(p[0]), float(p[1])) for p in loop])
+    return loops
+
+
+def _poly_area(poly):
+    a = 0.0
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        a += x1 * y2 - x2 * y1
+    return 0.5 * a
+
+
+def _point_in_poly(px, py, poly):
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if (y1 > py) != (y2 > py):
+            xin = (x2 - x1) * (py - y1) / (y2 - y1 + 1e-12) + x1
+            if px < xin:
+                inside = not inside
+    return inside
+
+
+def _build_section_view(scene, view_id, label, axis, coord, u_ax, v_ax):
+    loops = _mesh_section(scene, axis, coord, u_ax, v_ax)
+    if not loops:
+        return None
+    us = [p[0] for lp in loops for p in lp]
+    vs = [p[1] for lp in loops for p in lp]
+    return {
+        "view_id": view_id,
+        "label": _safe_cad_text(label),
+        "kind": "section",
+        "u_axis": u_ax, "v_axis": v_ax,
+        "loops": loops,
+        "bbox_2d": (min(us), max(us), min(vs), max(vs)),
+    }
+
+
+def _draw_section_into_block(blk, view, ox, oy):
+    loops = view["loops"]
+    items = sorted(loops, key=lambda lp: abs(_poly_area(lp)), reverse=True)
+    used = [False] * len(items)
+    n_hatch = 0
+    for i, lp in enumerate(items):
+        if used[i]:
+            continue
+        cx = sum(p[0] for p in lp) / len(lp)
+        cy = sum(p[1] for p in lp) / len(lp)
+        holes = []
+        for j in range(i + 1, len(items)):
+            if used[j]:
+                continue
+            if _point_in_poly(cx, cy, items[j]):
+                holes.append(items[j])
+                used[j] = True
+        pts = [(p[0] - ox, p[1] - oy) for p in lp]
+        try:
+            blk.add_lwpolyline(pts, close=True, dxfattribs={"layer": "CONC_CUT"})
+            hpts = [[(p[0] - ox, p[1] - oy) for p in hp] for hp in holes]
+            _add_hatch_poly(blk, pts, scale=22.0, layer="CONC_HATCH", void_polys=hpts)
+            n_hatch += 1
+        except Exception:
+            continue
+    return len(items), n_hatch
+
+
+# =============================================================================
+# 4. COMPOSER - ONE DXF WITH ALL RAW VIEWS AS BLOCKS + MANIFEST
+# =============================================================================
+def _suggest_scale(w_mm, h_mm, paper_w, paper_h, margin):
+    usable_w = paper_w - 2.0 * margin - 40.0
+    usable_h = paper_h - 2.0 * margin - 90.0
+    raw = max(w_mm / max(1.0, usable_w), h_mm / max(1.0, usable_h))
+    return float(choose_clean_scale(raw, min_scale=5.0, max_scale=2000.0))
+
+
+def _add_break_zigzag(blk, u0, u1, v, amp):
+    n = max(3, int(abs(u1 - u0) / max(60.0, amp * 2.0)))
+    pts = []
+    for i in range(n + 1):
+        u = u0 + (u1 - u0) * i / float(n)
+        pts.append((u, v + (amp if i % 2 else -amp)))
+    try:
+        blk.add_lwpolyline(pts, close=False, dxfattribs={"layer": "BREAK_LINE"})
+    except Exception:
+        pass
+
+
+def export_raw_3d_views_dxf(payload=None, out_dir=None, dpi=160):
+    """Export ALL raw 3D->2D orthographic + section views of the actual 3D concrete into ONE DXF."""
+    payload = payload if isinstance(payload, dict) else {}
+    out_dir = Path(out_dir) if out_dir else (Path(__file__).resolve().parent.parent / "generated_gfc_sheets")
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    include_hidden = bool(payload.get("include_hidden", True))
+    ratios_in = payload.get("sections")
+    ratios = [float(x) for x in ratios_in] if isinstance(ratios_in, list) and ratios_in else [0.08, 0.25, 0.50, 0.75]
+    wanted = payload.get("views") if isinstance(payload.get("views"), list) else None
+    clip_z = payload.get("clip_deep_below_mm")
+    clip_z = float(clip_z) if clip_z is not None else -6000.0
+
+    scene = build_concrete_mesh_scene(payload)
+    title_meta = payload.get("title_meta") if isinstance(payload.get("title_meta"), dict) else {}
+    cad_cfg = payload.get("cad_settings") if isinstance(payload.get("cad_settings"), dict) else None
+
+    views = []
+    for vid in ("elevation_long", "top_plan", "end_elevation"):
+        if wanted is not None and vid not in wanted:
+            continue
+        vw = _project_view(scene, vid, include_hidden=include_hidden, res_mm=55.0, clip_z_mm=(clip_z if vid != "top_plan" else None))
+        if vw:
+            views.append(vw)
+    include_sections = wanted is None or ("sections" in (wanted or [])) or any(str(w).startswith("section") for w in (wanted or []))
+    if include_sections:
+        xmin = float(scene.get("bridge_x0_mm", scene["bbox"][0]))
+        xmax = float(scene.get("bridge_x1_mm", scene["bbox"][1]))
+        span_len = max(1000.0, xmax - xmin)
+        for r in ratios:
+            x_cut = xmin + float(r) * span_len
+            vw = _build_section_view(scene, "section_" + str(int(round(float(r) * 100))).zfill(2),
+                                     "CONCRETE CROSS-SECTION @ %.2f L (X = %.0f mm)" % (float(r), x_cut),
+                                     0, x_cut, 1, 2)
+            if vw:
+                views.append(vw)
+        try:
+            vw = _build_section_view(scene, "long_section",
+                                     "CONCRETE LONGITUDINAL SECTION THROUGH CENTRE (Y = 0 mm)",
+                                     1, 0.0, 0, 2)
+            if vw:
+                views.append(vw)
+        except Exception:
+            pass
+        try:
+            z_soffit_mm = None
+            try:
+                z_soffit_mm = (float(scene.get("soffit_m")) - float(scene.get("z_ref_m"))) * 1000.0
+            except Exception:
+                z_soffit_mm = None
+            if z_soffit_mm is None:
+                z_soffit_mm = scene["bbox"][5] - 600.0
+            vw = _build_section_view(scene, "plan_cut",
+                                     "HORIZONTAL PLAN CUT AT DECK SOFFIT (Z = %.0f mm)" % z_soffit_mm,
+                                     2, z_soffit_mm, 0, 1)
+            if vw:
+                views.append(vw)
+        except Exception:
+            pass
+
+    if not views:
+        return {"ok": False, "error": "no views could be built for this bridge"}
+
+    bbox_all = scene["bbox"]
+    ref_dim = max(3200.0, float(bbox_all[1] - bbox_all[0]), float(bbox_all[3] - bbox_all[2]))
+    doc, msp, txt_h = _setup_professional_dxf_doc(ref_scale_mm=min(ref_dim, 24000.0), cad_settings=cad_cfg)
+
+    view_meta = []
+    for vw in views:
+        vid = str(vw.get("view_id"))
+        blk_name = "RAWVIEW_" + "".join(ch if ch.isalnum() else "_" for ch in vid.upper())[:28]
+        try:
+            blk = doc.blocks.new(name=blk_name)
+        except Exception:
+            continue
+        bb = vw.get("bbox_2d") or (0.0, 1.0, 0.0, 1.0)
+        u0, v0 = float(bb[0]), float(bb[2])
+        if vw.get("kind") == "section":
+            n_poly, n_hatch = _draw_section_into_block(blk, vw, u0, v0)
+            meta = {"segments_visible": 0, "segments_hidden": 0, "polys": n_poly, "hatches": n_hatch}
+        else:
+            nv = nh = 0
+            for (a0, b0, a1, b1) in vw["visible"]:
+                blk.add_line((a0 - u0, b0 - v0), (a1 - u0, b1 - v0), dxfattribs={"layer": "CONC_OUTLINE"})
+                nv += 1
+            for (a0, b0, a1, b1) in vw["hidden"]:
+                blk.add_line((a0 - u0, b0 - v0), (a1 - u0, b1 - v0), dxfattribs={"layer": "CONC_HIDDEN"})
+                nh += 1
+            if vw.get("clip_z_mm") is not None:
+                _add_break_zigzag(blk, 0.0, float(bb[1] - bb[0]), float(vw["clip_z_mm"]) - v0, max(60.0, (bb[1] - bb[0]) * 0.01))
+            meta = {"segments_visible": nv, "segments_hidden": nh, "polys": 0, "hatches": 0}
+        w_mm = max(50.0, float(bb[1] - bb[0]))
+        h_mm = max(50.0, float(bb[3] - bb[2]))
+        view_meta.append({
+            "id": vid, "label": vw.get("label") or vid, "block": blk_name,
+            "width_mm": round(w_mm, 1), "height_mm": round(h_mm, 1),
+            "bbox_2d": [round(float(x), 1) for x in bb],
+            "scale_hint_A3": _suggest_scale(w_mm, h_mm, 420.0, 297.0, 12.0),
+            "scale_hint_A1": _suggest_scale(w_mm, h_mm, 841.0, 594.0, 20.0),
+            "segments_visible": meta["segments_visible"],
+            "segments_hidden": meta["segments_hidden"],
+            "polys": meta["polys"], "hatches": meta["hatches"],
+        })
+
+    gap_u = txt_h * 14.0
+    gap_v = txt_h * 10.0
+    col_w = [0.0, 0.0]
+    for idx, vm in enumerate(view_meta):
+        col_w[idx % 2] = max(col_w[idx % 2], float(vm["width_mm"]))
+    col_x = [0.0, col_w[0] + gap_u]
+    y_cursor = [0.0, 0.0]
+    for idx, vm in enumerate(view_meta):
+        col = idx % 2
+        w = float(vm["width_mm"])
+        h = float(vm["height_mm"])
+        x = col_x[col]
+        y = y_cursor[col] - h
+        msp.add_blockref(vm["block"], (x, y), dxfattribs={"layer": "0"})
+        vm["insert_xy"] = [round(x, 1), round(y, 1)]
+        msp.add_text(
+            _safe_cad_text(vm["id"].upper() + " - " + str(vm["label"])),
+            dxfattribs={"height": txt_h * 0.70, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"},
+        ).set_placement((x, y + txt_h * 0.55), align=TextEntityAlignment.BOTTOM_LEFT)
+        msp.add_text(
+            _safe_cad_text("BLOCK: " + vm["block"] + "   SIZE: %.0f x %.0f mm   SUGGESTED SCALE: A3 1:%.0f / A1 1:%.0f" % (
+                w, h, vm["scale_hint_A3"], vm["scale_hint_A1"])),
+            dxfattribs={"height": txt_h * 0.46, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"},
+        ).set_placement((x, y - txt_h * 0.75), align=TextEntityAlignment.TOP_LEFT)
+        y_cursor[col] = y - h - gap_v - txt_h * 1.6
+
+    top_y = txt_h * 2.4
+    msp.add_text(
+        _safe_cad_text("RAW 3D TO 2D ORTHOGRAPHIC + SECTION VIEWS (ACTUAL 3D CONCRETE) - NO TITLE BLOCK"),
+        dxfattribs={"height": txt_h * 1.15, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"},
+    ).set_placement((0.0, top_y), align=TextEntityAlignment.BOTTOM_LEFT)
+    meta_lines = [
+        "BRIDGE TYPE: " + str(scene.get("bridge_type")).upper() + "  |  SPANS: " + str(scene.get("n_spans")) +
+        "  |  TOTAL LENGTH: %.2f m  |  DECK WIDTH: %.2f m" % (float(scene.get("total_len_m") or 0), float(scene.get("deck_w_m") or 0)),
+        "PROJECT: " + str(title_meta.get("project_title") or "BRIDGE") +
+        "   |   CONSULTANT: " + str(title_meta.get("consultant_name") or "DESIGN LINE CONSULTANCY SERVICES PVT LTD"),
+        "VISIBLE = CONC_OUTLINE (continuous)   |   HIDDEN = CONC_HIDDEN (dashed/dotted)   |   CUT CONCRETE = CONC_CUT + CONC_HATCH",
+        "UNITS: 1:1 MILLIMETRES   |   EACH VIEW IS A NAMED BLOCK - RE-ARRANGE / SCALE / CROP FREELY   |   Z-BUFFER HLR ON REAL 3D MESH",
+    ]
+    for i, ln in enumerate(meta_lines):
+        msp.add_text(_safe_cad_text(ln), dxfattribs={"height": txt_h * 0.50, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"}).set_placement(
+            (0.0, top_y - txt_h * (0.9 + 0.66 * i)), align=TextEntityAlignment.TOP_LEFT)
+
+    idx_top = min((vm["insert_xy"][1] for vm in view_meta), default=0.0) - txt_h * 9.0
+    row_h = txt_h * 1.05
+    msp.add_text("RAW VIEW INDEX (for the arranging AI / consultant)",
+                 dxfattribs={"height": txt_h * 0.72, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"}).set_placement(
+        (0.0, idx_top), align=TextEntityAlignment.BOTTOM_LEFT)
+    hdr = "ID | BLOCK NAME | SIZE (mm) | A3 SCALE | A1 SCALE | VISIBLE | HIDDEN | CUT POLYS"
+    msp.add_text(_safe_cad_text(hdr), dxfattribs={"height": txt_h * 0.44, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"}).set_placement(
+        (0.0, idx_top - row_h * 1.2), align=TextEntityAlignment.TOP_LEFT)
+    for i, vm in enumerate(view_meta):
+        row = "%s | %s | %.0f x %.0f | 1:%.0f | 1:%.0f | %d | %d | %d" % (
+            vm["id"], vm["block"], vm["width_mm"], vm["height_mm"],
+            vm["scale_hint_A3"], vm["scale_hint_A1"], vm["segments_visible"], vm["segments_hidden"], vm["polys"])
+        msp.add_text(_safe_cad_text(row), dxfattribs={"height": txt_h * 0.42, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"}).set_placement(
+            (0.0, idx_top - row_h * (2.15 + i)), align=TextEntityAlignment.TOP_LEFT)
+
+    aud = doc.audit()
+    uid = "%d_%s" % (int(time.time()), uuid.uuid4().hex[:5])
+    stem = "RAW_3D_VIEWS_" + str(scene.get("bridge_type") or "bridge") + "_" + uid
+    dxf_path = out_dir / (stem + ".dxf")
+    png_path = out_dir / (stem + ".png")
+    pdf_path = out_dir / (stem + ".pdf")
+    doc.saveas(str(dxf_path))
+    render_info = {}
+    if bool(payload.get("preview", True)):
+        try:
+            render_info = _render_dxf_directly_to_png_and_pdf(doc, png_path, pdf_path, dpi=dpi)
+        except Exception:
+            pass
+
+    manifest = {
+        "schema": "raw_3d_views/v2",
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "component_filter": {
+            "available_groups": {k: GROUP_LABELS[k] for k in COMPONENT_GROUPS},
+            "included": scene.get("component_groups_included"),
+            "excluded": scene.get("component_groups_excluded"),
+            "mesh_counts": scene.get("component_group_mesh_counts"),
+        },
+        "bridge": {
+            "bridge_type": scene.get("bridge_type"),
+            "family": scene.get("family"),
+            "n_spans": scene.get("n_spans"),
+            "total_len_m": scene.get("total_len_m"),
+            "deck_w_m": scene.get("deck_w_m"),
+            "bbox_mm": [round(float(x), 1) for x in scene["bbox"]],
+            "mesh_vertices": len(scene["verts"]),
+            "mesh_faces": len(scene["faces"]),
+        },
+        "units": "millimetre_1_to_1",
+        "hidden_line_method": "per_view_z_buffer_over_actual_3d_concrete_mesh_triangles",
+        "layers": {"visible": "CONC_OUTLINE", "hidden": "CONC_HIDDEN", "cut": "CONC_CUT",
+                   "hatch": "CONC_HATCH", "break": "BREAK_LINE"},
+        "views": view_meta,
+        "dxf_filename": dxf_path.name,
+        "note": ("Each view is a named AutoCAD BLOCK. Insert, move, scale (clean scales only), crop and compose into any "
+                 "A1/A2/A3 title block. Hidden lines are pre-classified from the real 3D concrete mesh."),
+    }
+    manifest_path = out_dir / (stem + "_MANIFEST.json")
+    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    return {
+        "ok": True,
+        "dxf_path": str(dxf_path),
+        "dxf_filename": dxf_path.name,
+        "png_path": str(png_path) if png_path.exists() else "",
+        "png_filename": png_path.name if png_path.exists() else "",
+        "pdf_path": str(pdf_path) if pdf_path.exists() else "",
+        "pdf_filename": pdf_path.name if pdf_path.exists() else "",
+        "manifest_path": str(manifest_path),
+        "manifest_filename": manifest_path.name,
+        "views": view_meta,
+        "bridge": manifest["bridge"],
+        "component_filter": manifest["component_filter"],
+        "view_count": len(view_meta),
+        "segments_visible": sum(int(v.get("segments_visible") or 0) for v in view_meta),
+        "segments_hidden": sum(int(v.get("segments_hidden") or 0) for v in view_meta),
+        "render": render_info,
+        "audit": {
+            "dxf_version": "R2018",
+            "insunits": 4,
+            "dxf_audit_errors": len(aud.errors),
+            "blocks": [vm["block"] for vm in view_meta],
+            "hidden_line_layer_present": "CONC_HIDDEN" in [ly.dxf.name for ly in doc.layers],
+        },
+    }

@@ -2914,10 +2914,12 @@
           <button type="button" class="m-btn sm" id="m-btn-export-complete-3d-tpl">📦 Complete 3D Templates (.ZIP)</button>
           <button type="button" class="m-btn sm" id="m-btn-import-complete-3d-tpl" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:700">📥 Import 3D Templates (.ZIP/.LSP)</button>
           <button type="button" class="m-btn sm" id="m-btn-open-steel-decision" style="border-color:#0f766e;color:#0f766e;background:#ecfdf5;font-weight:700">📊 Steel Decision Board (All Bars)</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-raw-3d-views" style="border-color:#0369a1;color:#075985;background:#e0f2fe;font-weight:700">🧱 Raw 3D→2D Views — Plan / Top / Elevation / Sections (.DXF)</button>
         </div>
       </div>
       <div style="font-size:11.8px;color:var(--ink2)">
         Directly exports AutoCAD R2018 <code>.DXF</code> &amp; <code>.PDF</code> sheets (General Arrangement Drawing, Sectional Views &amp; Rebar Detailing + IS:2502 BBS) driven 1:1 by your live 3D concrete model and Steel Decision Board bar sizes.
+        <div id="m-raw-views-filter" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:11.5px"><b style="color:#075985">Include components:</b><label><input type="checkbox" class="m-rv-comp" value="superstructure" checked> Superstructure+Girder</label><label><input type="checkbox" class="m-rv-comp" value="cross_girder" checked> Cross Girders</label><label><input type="checkbox" class="m-rv-comp" value="deck_furniture" checked> Deck Furniture</label><label><input type="checkbox" class="m-rv-comp" value="bearings" checked> Bearings</label><label><input type="checkbox" class="m-rv-comp" value="pier" checked> Pier</label><label><input type="checkbox" class="m-rv-comp" value="foundation" checked> Foundation</label><label><input type="checkbox" class="m-rv-comp" value="abutment" checked> Abutment+Pitching</label><label><input type="checkbox" id="m-rv-hidden" checked> Dotted hidden lines</label></div>
       </div>
       ${gp ? `
         <div style="margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper)">
@@ -2994,6 +2996,26 @@
     }
 
     // K-175: Direct 3D-Synced GAD + Sectional + Rebar Detailing .DXF Pack, 3D+Rebar DXF, Complete 3D Templates & Steel Decision Board
+    const btnRawViews = document.getElementById("m-btn-export-raw-3d-views");
+    if (btnRawViews) {
+      btnRawViews.onclick = async () => {
+        if (window.__dlRawViewsBusy) return;
+        window.__dlRawViewsBusy = true;
+        const oldTxt = btnRawViews.textContent;
+        btnRawViews.disabled = true;
+        btnRawViews.textContent = "⏳ Projecting real 3D concrete (1-3 min)...";
+        try {
+          const snapNow = snapshotStage1();
+          const comps = Array.from(document.querySelectorAll(".m-rv-comp")).filter(c => c.checked).map(c => c.value);
+          const hidEl = document.getElementById("m-rv-hidden");
+          const res = await apiJson("/api/stage3/export-raw-3d-views-dxf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: snapNow.P, geometry_3d: snapNow.geometry_3d || null, component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null, include_hidden: hidEl ? hidEl.checked : true, include_components: comps.length ? comps : null, preview: true }) });
+          if (res && res.dxf_url) { const a = document.createElement("a"); a.href = res.dxf_url; a.download = res.dxf_filename || "RAW_3D_VIEWS.dxf"; document.body.appendChild(a); a.click(); a.remove(); }
+          if (typeof toast === "function") toast("✓ " + (res.view_count || 0) + " raw 3D→2D views in ONE DXF (" + (res.segments_visible || 0) + " visible + " + (res.segments_hidden || 0) + " hidden lines) + view manifest");
+        } catch (err) { if (typeof toast === "function") toast("Raw 3D→2D view export failed: " + err.message, true); }
+        finally { window.__dlRawViewsBusy = false; btnRawViews.disabled = false; btnRawViews.textContent = oldTxt; }
+      };
+    }
+
     const btnDirectGfc = document.getElementById("m-btn-export-direct-gfc-dxf");
     if (btnDirectGfc) {
       btnDirectGfc.onclick = async () => {

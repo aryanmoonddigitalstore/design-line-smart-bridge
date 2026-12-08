@@ -3831,6 +3831,7 @@
                   <div style="font-size:14px;font-weight:800;margin-bottom:8px">📊 One-Place All-Components Steel Decision Board</div>
                   <div style="font-size:12px;color:var(--ink2);margin-bottom:12px">Checks every bar of every active component for MORE steel (can reduce dia/spacing) or LESS steel (must increase), with 3D colour, bar code &amp; 1-click Apply.</div>
                   <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-run-decision-board">▶ Run All-Components Bar Steel Check</button>
+                  <button type="button" class="dl-rs-btn" id="rs-btn-custom-bar" style="border-color:#7c3aed;color:#6d28d9;font-weight:700" title="Manual dia / spacing / both change with live IRC re-check, and a new 3D template auto-set as default">✎ Manual Bar Change (Dia / Spacing / Both)</button>
                 </div>`;
               }
               const s = db.summary || {};
@@ -4882,6 +4883,43 @@
       }
     }
 
+    async function openCustomBarChange() {
+      const rows = ((state.decisionBoardResult && state.decisionBoardResult.rows) || []).filter(r => r.status !== "LOCKED");
+      if (!rows.length) { notify("Run the Decision Board first.", true); return; }
+      const mkList = rows.slice(0, 40).map(r => r.component + " | " + r.mark + " | " + r.current_provision).join("\n");
+      const pick = window.prompt("Pick the bar to change (enter bar mark, e.g. s1 / B1 / SL2).\n\n" + mkList, rows[0].mark);
+      if (!pick) return;
+      const row = rows.find(r => r.mark.toLowerCase() === String(pick).trim().toLowerCase()) || rows.find(r => String(pick).trim() && r.component.toLowerCase().includes(String(pick).trim().toLowerCase()));
+      if (!row) { notify("Bar mark not found in the decision board.", true); return; }
+      const modeIn = (window.prompt("Manual bar change for " + row.mark + " (" + row.current_provision + ")\n\nD = dia only, S = spacing / Nos only, B = BOTH", "B") || "").trim().toUpperCase();
+      if (modeIn !== "D" && modeIn !== "S" && modeIn !== "B") return;
+      const diaIn = window.prompt("New dia (mm) for " + row.mark + " — blank keeps " + row.current_dia_mm, String(row.current_dia_mm));
+      const spIn = window.prompt("New spacing / Nos for " + row.mark + " — blank keeps " + row.current_qty_or_spacing, String(row.current_qty_or_spacing));
+      const manual = { mode: modeIn === "D" ? "dia" : (modeIn === "S" ? "count" : "both") };
+      if (modeIn !== "S" && diaIn) manual.new_dia = Number(diaIn);
+      if (modeIn !== "D" && spIn) manual.new_qty = Number(spIn);
+      try {
+        notify("⏳ Re-checking " + row.mark + " against IRC / IS codes...");
+        const pObj = (typeof P !== "undefined" && P) ? P : {};
+        const activeRun = (window.DL_MIDAS && typeof window.DL_MIDAS.getActiveRun === "function") ? window.DL_MIDAS.getActiveRun() : null;
+        const pvRes = await fetch("/api/rebar-studio/preview-bar-change", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: pObj, active_run: activeRun || {}, change: { component: row.component, bridge_component: row.bridge_component, layer_id: row.layer_id, mark: row.mark }, manual }) });
+        const pv = await pvRes.json();
+        if (!pv.ok) throw new Error(pv.detail || "preview failed");
+        const wl = (pv.warnings || []).map(w => (w.severity === "error" ? "⛔ " : "⚠ ") + w.code + ": " + w.message + " [" + (w.clause || "") + "]").join("\n");
+        const msg = "MARK " + pv.mark + " (" + pv.mode_requested.toUpperCase() + " change)\nBEFORE: " + pv.before.provision_text + "  Ast_prov=" + Math.round(pv.before.ast_prov) + "\nAFTER : " + pv.after.provision_text + "  Ast_prov=" + Math.round(pv.after.ast_prov) + "\nRE-CHECK: Ast_req=" + Math.round(pv.recheck.ast_req) + "  D/C=" + pv.recheck.dc + "  STATUS=" + pv.recheck.status + "\nCOLOUR: " + pv.colour.role_name + " / status " + pv.colour.status_label + "\nSTEEL DELTA: " + pv.delta_kg + " kg\n" + (wl ? "\nCODE / IRC CHECKS:\n" + wl : "\nNo code violations.") + "\n\n" + (pv.can_apply ? "Apply this change? (a NEW 3D template will be created and set as default)" : "BLOCKED by Indian code / IRC limits - cannot apply.");
+        if (!window.confirm(msg)) return;
+        if (!pv.can_apply) { notify("⛔ Blocked by IRC/code limits — adjust dia or spacing.", true); return; }
+        const apRes = await fetch("/api/rebar-studio/apply-bar-decision", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decisions: [pv.decision] }) });
+        const ap = await apRes.json();
+        if (!ap.ok) throw new Error(ap.detail || "apply failed");
+        const newTpl = (ap.new_default_templates || [])[0];
+        if (window.DL_REBAR && typeof window.DL_REBAR.loadServerTemplates === "function") { try { await window.DL_REBAR.loadServerTemplates(); } catch (_) {} }
+        syncBridgeStateQuietly(true);
+        notify("✓ " + row.mark + " → " + pv.after.provision_text + (newTpl ? " — NEW 3D template saved & set as DEFAULT: " + newTpl.name : ""));
+        await runBarDecisionBoard();
+      } catch (err) { notify("Custom bar change failed: " + err.message, true); }
+    }
+
     async function applyDecisionRows(rowList) {
       const valid = (rowList || []).filter(r => r && r.proposed_action);
       if (!valid.length) return;
@@ -5032,6 +5070,9 @@
     if (decCompSel) {
       decCompSel.onchange = () => { state.decisionFilterComp = decCompSel.value; rerenderTabbody(); };
     }
+    const customBarBtn = tb.querySelector("#rs-btn-custom-bar");
+    if (customBarBtn) customBarBtn.onclick = () => openCustomBarChange();
+
     tb.querySelectorAll("[data-rs-apply-bar]").forEach(btn => {
       btn.onclick = () => {
         const rid = btn.dataset.rsApplyBar;

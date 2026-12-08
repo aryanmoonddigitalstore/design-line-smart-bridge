@@ -789,6 +789,7 @@ def apply_bar_decisions(payload: dict[str, Any]) -> dict[str, Any]:
 
     applied_components: list[dict[str, Any]] = []
     applied_changes: list[str] = []
+    new_default_templates: list[dict[str, Any]] = []
 
     for (sc, bk), dlist in by_comp.items():
         tpl, _ = _resolve_active_template_for_comp(sc, bk, store_snap, live_overrides.get(sc))
@@ -879,12 +880,37 @@ def apply_bar_decisions(payload: dict[str, Any]) -> dict[str, Any]:
             },
         }
         saved = set_auto_optimized_template(bk, overlay_tpl, overwrite_manual_default=True)
+
+        # K-176: every decided steel change also becomes a REAL reusable 3D template, auto-selected as default
+        new_tpl_info = None
+        try:
+            from app.rebar_template_store import upsert_custom_template
+            dec_lbl = "; ".join(str(n) for n in comp_notes[-3:])[:70]
+            cust_tpl = dict(overlay_tpl)
+            cust_tpl["id"] = "CUST-BARDEC-%s-%d" % (sc.upper(), int(time.time()))
+            cust_tpl["name"] = "Bar-Decision %s (%s) %s" % (COMP_DISPLAY_NAMES.get(sc, sc), dec_lbl, time.strftime("%d-%m %H:%M"))
+            cust_tpl["source"] = "bar_decision"
+            cust_tpl["userExplicitDecision"] = True
+            cust_tpl["tunedChanges"] = comp_notes[-16:]
+            saved_cust = upsert_custom_template(cust_tpl, set_as_default=True)
+            new_tpl_info = {
+                "id": cust_tpl["id"],
+                "name": cust_tpl["name"],
+                "component": sc,
+                "bridge_component": bk,
+                "set_as_default": True,
+                "store": saved_cust,
+            }
+        except Exception:
+            new_tpl_info = None
         applied_components.append({
             "component": sc,
             "bridge_component": bk,
             "total_steel_kg": new_kg,
             "template": saved["template"],
+            "new_3d_template": new_tpl_info,
         })
+        new_default_templates.append(new_tpl_info)
 
     snap_after = get_store_snapshot()
     return {
@@ -895,6 +921,8 @@ def apply_bar_decisions(payload: dict[str, Any]) -> dict[str, Any]:
         "auto_optimized": snap_after["auto_optimized"],
         "default_templates": snap_after["default_templates"],
         "standard_templates_untouched": True,
+        "new_default_templates": [t for t in new_default_templates if t],
+        "new_template_count": len([t for t in new_default_templates if t]),
     }
 
 
@@ -1008,4 +1036,266 @@ def import_complete_3d_lsp_pack_zip(payload: dict[str, Any]) -> dict[str, Any]:
         "imported_count": len(imported),
         "imported": imported,
         "store": snap,
+    }
+
+
+# =============================================================================
+# K-176 (v6.55.0) - MANUAL BAR DECISION (DIA / COUNT-SIZE / BOTH) + LIVE RE-CHECK
+# + INDIAN CODE / IRC COMPLIANCE WARNINGS (min spacing, min reinforcement, etc.)
+# =============================================================================
+_STATUS_COLOURS = {
+    "LESS": "#dc2626",     # red  - unsafe deficit
+    "MORE": "#d97706",     # amber - economical reduction possible
+    "OPTIMAL": "#059669",  # green - safe and economical
+    "LOCKED": "#6b7280",   # grey  - PT / locked
+}
+
+
+def _manual_change_mode(manual):
+    """Normalise the requested manual change mode: dia | count | both."""
+    mode = str((manual or {}).get("mode") or "").strip().lower()
+    has_dia = (manual or {}).get("new_dia") not in (None, "", 0)
+    has_qty = any((manual or {}).get(k) not in (None, "", 0) for k in ("new_qty", "new_spacing", "new_count"))
+    if mode in ("dia", "diameter"):
+        return "dia"
+    if mode in ("count", "size", "nos", "spacing", "bars"):
+        return "count"
+    if mode in ("both", "dia_and_count", "dia_count"):
+        return "both"
+    return "both" if (has_dia and has_qty) else ("dia" if has_dia else "count")
+
+
+def _compliance_warnings(studio_comp, ly_after, params, ast_req, ast_prov, clause_ref=""):
+    """Check an engineer's manual bar change against Indian code / IRC limits (knowledge-base rules)."""
+    warnings = []
+    dia = int(round(float(ly_after.get("dia") or 16)))
+    role = str(ly_after.get("role") or "main").lower()
+    mode = str(ly_after.get("mode") or "spacing").lower()
+    cns = _layer_role_constraints(studio_comp, role)
+
+    if cns.get("locked"):
+        warnings.append({
+            "code": "LOCKED_PT", "severity": "error",
+            "message": "This bar is a prestressed HTS LRPC tendon - it cannot be changed here (locked to the PT profile).",
+            "clause": "IRC:112 / IRC:18 (prestressing)",
+        })
+        return warnings
+
+    if dia not in cns.get("dias", tuple(STD_DIAS)):
+        warnings.append({
+            "code": "NON_STANDARD_DIA", "severity": "warning",
+            "message": "Dia %d mm is non-standard for this bar role; code-practice dias are %s." % (dia, ", ".join(str(d) for d in cns.get("dias", STD_DIAS))),
+            "clause": "IS:1786 / IS:2502 (standard bar sizes)",
+        })
+
+    spacing = None
+    if mode == "spacing":
+        spacing = float(ly_after.get("qty") or 0)
+    if role in ("stirrup", "tie", "link", "shear_loop", "bulb_link"):
+        sp_end = float(ly_after.get("endPitchMm") or spacing or 0)
+        sp_mid = float(ly_after.get("midPitchMm") or sp_end or 0)
+        spacing = sp_end
+        for lbl, sp in (("end zone", sp_end), ("mid zone", sp_mid)):
+            if sp and sp > 300.0:
+                warnings.append({
+                    "code": "STIRRUP_SPACING_MAX", "severity": "warning",
+                    "message": "Stirrup spacing %d mm c/c in %s exceeds 300 mm - check shear zone requirement." % (int(sp), lbl),
+                    "clause": "IRC:112 cl.16.5 / IS:456 26.5.1.5",
+                })
+
+    if spacing and spacing > 0:
+        clear = spacing - dia
+        min_clear = max(float(dia), 25.0)
+        if clear < min_clear - 0.5:
+            warnings.append({
+                "code": "MIN_CLEAR_SPACING", "severity": "error",
+                "message": "Clear spacing between bars = %d mm (%d c/c - %d dia) is below the code minimum %d mm. Increase spacing or reduce dia." % (int(clear), int(spacing), dia, int(min_clear)),
+                "clause": "IRC:112 cl.16.2 (min clear spacing = max bar dia, 25 mm, agg + 5 mm)",
+            })
+        std_sp = cns.get("spacings") or STD_SPACINGS
+        if int(round(spacing)) not in [int(s) for s in std_sp]:
+            warnings.append({
+                "code": "NON_STANDARD_SPACING", "severity": "warning",
+                "message": "Spacing %d mm c/c is not a standard code spacing for this bar role (standard: %s)." % (int(round(spacing)), ", ".join(str(int(s)) for s in std_sp)),
+                "clause": "IS:2502 / consultant drafting practice",
+            })
+
+    if ast_prov + 1e-6 < ast_req:
+        warnings.append({
+            "code": "BELOW_REQUIRED_STEEL", "severity": "error",
+            "message": "Ast_provided = %.0f mm2 is BELOW the required Ast = %.0f mm2 - this change is UNSAFE." % (ast_prov, ast_req),
+            "clause": str(clause_ref or "IRC:112 flexure/shear design"),
+        })
+    elif ast_prov > 1.9 * max(1.0, ast_req):
+        warnings.append({
+            "code": "OVER_PROVIDED", "severity": "warning",
+            "message": "Ast_provided = %.0f mm2 is %.0f %% above Ast_required = %.0f mm2 - safe but uneconomical (steel wastage)." % (ast_prov, (ast_prov / max(1.0, ast_req) - 1.0) * 100.0, ast_req),
+            "clause": "IRC:112 economy / optimisation",
+        })
+    return warnings
+
+
+def _resolve_target_layers(payload, studio_comp, bridge_comp):
+    """Resolve the live (default/custom/overlay) template layers + params for one component."""
+    store_snap = get_store_snapshot()
+    live_overrides = payload.get("studio_overrides") if isinstance(payload.get("studio_overrides"), dict) else {}
+    tpl, tpl_src = _resolve_active_template_for_comp(studio_comp, bridge_comp, store_snap, live_overrides.get(studio_comp))
+    st = tpl.get("studioState") if isinstance(tpl.get("studioState"), dict) else {}
+    base_params = copy.deepcopy(COMPONENT_DEFAULT_PARAMS.get(studio_comp) or {})
+    if isinstance(st.get("params"), dict):
+        base_params.update(st["params"])
+    layers = [copy.deepcopy(ly) for ly in (st.get("layers") or []) if isinstance(ly, dict)]
+    cov = float(st.get("cover") or tpl.get("cover") or tpl.get("coverMm") or 50.0)
+    pat = str(st.get("activePattern") or tpl.get("pattern") or "alternate_curtailed")
+    cut_r = float(st.get("cutRatio") or tpl.get("cutRatio") or 0.20)
+    st_z = str(st.get("stirrupZone") or tpl.get("stirrupZone") or "zoned_3")
+    return tpl, tpl_src, base_params, layers, cov, pat, cut_r, st_z
+
+
+def preview_bar_change(payload: dict[str, Any]) -> dict[str, Any]:
+    """Preview + re-check an engineer's MANUAL bar change (dia / count-size / both) BEFORE applying."""
+    payload = payload if isinstance(payload, dict) else {}
+    req = payload.get("change") if isinstance(payload.get("change"), dict) else {}
+    manual = payload.get("manual") if isinstance(payload.get("manual"), dict) else (req.get("manual") or {})
+    studio_comp = str(req.get("component") or manual.get("component") or "").strip()
+    bridge_comp = str(req.get("bridge_component") or STUDIO_TO_BRIDGE_COMP.get(studio_comp, "rcc_girder"))
+    layer_id = str(req.get("layer_id") or "")
+    mark = str(req.get("mark") or "")
+    if not studio_comp:
+        raise ValueError("component is required for a manual bar change")
+
+    targets, meta = _resolve_active_bridge_targets(payload)
+    fck_map = {sc: fck for (sc, bk, ov, fck) in targets}
+    fck = float(fck_map.get(studio_comp) or 35.0)
+    tpl, tpl_src, base_params, layers, cov, pat, cut_r, st_z = _resolve_target_layers(payload, studio_comp, bridge_comp)
+
+    idx_lay = -1
+    for i, ly in enumerate(layers):
+        if layer_id and str(ly.get("id") or "") == layer_id:
+            idx_lay = i
+            break
+    if idx_lay < 0 and mark:
+        for i, ly in enumerate(layers):
+            if str(ly.get("mark") or "") == mark:
+                idx_lay = i
+                break
+    if idx_lay < 0:
+        raise ValueError("Could not find bar layer '%s' / mark '%s' on component '%s'" % (layer_id, mark, studio_comp))
+
+    before = copy.deepcopy(layers[idx_lay])
+    after = copy.deepcopy(before)
+    mode_req = _manual_change_mode(manual)
+    new_dia = manual.get("new_dia")
+    new_qty = manual.get("new_qty") if manual.get("new_qty") is not None else manual.get("new_spacing")
+    new_qty = new_qty if new_qty is not None else manual.get("new_count")
+    if mode_req in ("dia", "both") and new_dia:
+        after["dia"] = int(round(float(new_dia)))
+        after["altDia"] = 0
+    if mode_req in ("count", "both") and new_qty:
+        q = int(round(float(new_qty)))
+        after["qty"] = q
+        if str(after.get("mode") or "").lower() in ("stirrup", "spacing") or str(after.get("role") or "").lower() in ("stirrup", "tie", "link", "shear_loop", "bulb_link"):
+            after["endPitchMm"] = q
+            if after.get("midPitchMm"):
+                after["midPitchMm"] = max(q, int(round(float(after["midPitchMm"]))))
+
+    layers_after = copy.deepcopy(layers)
+    layers_after[idx_lay] = after
+
+    # Re-run the SAME design demand engine immediately after the change
+    stations = []
+    try:
+        ast_eval = evaluate_studio_segment_ast({
+            "component": studio_comp,
+            "bridge_component": bridge_comp,
+            "params": base_params,
+            "cover": cov,
+            "fck_mpa": fck,
+            "fy_mpa": 500.0,
+            "continuous": meta["continuous"],
+            "seismic_zone": meta["seismic_zone"],
+            "layers": layers_after,
+        })
+        stations = ast_eval.get("stations") or []
+    except Exception:
+        stations = []
+
+    ast_prov_before, unit_s, text_before = _compute_layer_provision(before)
+    ast_prov, _unit_s, text_after = _compute_layer_provision(after)
+    ast_load, ast_min, clause_ref = _compute_layer_demand(studio_comp, after, layers_after, base_params, stations, fck)
+    ast_req = round(max(ast_load, ast_min), 1)
+    dc = round(ast_req / max(1.0, ast_prov), 3)
+    if dc > 1.005:
+        status = "LESS"
+    elif dc < 0.86:
+        status = "MORE"
+    else:
+        status = "OPTIMAL"
+    warnings = _compliance_warnings(studio_comp, after, base_params, ast_req, ast_prov, clause_ref)
+
+    comp_kg_before, _ = _evaluate_layers_weight_kg(studio_comp, base_params, cov, layers, pat, cut_r, st_z)
+    comp_kg_after, _ = _evaluate_layers_weight_kg(studio_comp, base_params, cov, layers_after, pat, cut_r, st_z)
+    delta_kg = round(comp_kg_after - comp_kg_before, 1)
+
+    role_colour = str(after.get("color") or "#ef4444")
+    decision = {
+        "component": studio_comp,
+        "bridge_component": bridge_comp,
+        "layer_id": str(after.get("id") or layer_id),
+        "mark": str(after.get("mark") or mark),
+        "params_used": base_params,
+        "proposed_action": {
+            "change_kind": "manual_" + mode_req,
+            "change_label": "Manual: " + text_after,
+            "new_dia": int(after.get("dia")) if mode_req in ("dia", "both") else None,
+            "new_qty": int(round(float(after.get("qty") or 0))) if mode_req in ("count", "both") else None,
+            "new_spacing": int(round(float(after.get("qty") or 0))) if (mode_req in ("count", "both") and str(after.get("mode") or "").lower() == "spacing") else None,
+            "new_provision_text": text_after,
+            "new_ast_prov": ast_prov,
+            "new_dc": dc,
+            "delta_kg": delta_kg,
+        },
+    }
+    has_error = any(w.get("severity") == "error" for w in warnings)
+    return {
+        "ok": True,
+        "component": studio_comp,
+        "bridge_component": bridge_comp,
+        "component_name": COMP_DISPLAY_NAMES.get(studio_comp, studio_comp),
+        "mark": str(after.get("mark") or mark),
+        "role": str(after.get("role") or "main"),
+        "mode_requested": mode_req,
+        "before": {
+            "dia_mm": int(round(float(before.get("dia") or 16))),
+            "qty_or_spacing": int(round(float(before.get("qty") or 0))),
+            "provision_text": text_before,
+            "ast_prov": ast_prov_before,
+        },
+        "after": {
+            "dia_mm": int(round(float(after.get("dia") or 16))),
+            "qty_or_spacing": int(round(float(after.get("qty") or 0))),
+            "provision_text": text_after,
+            "ast_prov": ast_prov,
+        },
+        "recheck": {
+            "ast_load_req": ast_load,
+            "ast_code_min": ast_min,
+            "ast_req": ast_req,
+            "ast_prov": ast_prov,
+            "dc": dc,
+            "status": status,
+            "clause_ref": clause_ref,
+            "station_label": (stations[-1].get("station_label") if stations else "analytical"),
+        },
+        "colour": {
+            "role_hex": role_colour,
+            "role_name": hex_to_3d_color_name(role_colour),
+            "status_hex": _STATUS_COLOURS.get(status, "#059669"),
+            "status_label": status,
+        },
+        "delta_kg": delta_kg,
+        "warnings": warnings,
+        "can_apply": not has_error,
+        "requires_force": has_error,
+        "decision": decision,
     }
