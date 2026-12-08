@@ -4701,23 +4701,165 @@ body.dl-focus-stage-tab section[aria-label="Results"] {
   box-shadow: none !important;
 }
 
-/* 5. Clean Compact Rebar Studio, Stage-3 4-Column KPIs, Stage-4 Meta & AI Pill Alignment */
+/* 5. Clean Compact Rebar Studio, Proper Page-Fit 3D Import/Export & Steel Decision Board (v6.54.0 — K-175) */
+.dl-rs-wrap {
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  overflow-x: hidden !important;
+}
 .dl-rs-top {
   display: flex !important;
   align-items: center !important;
   justify-content: space-between !important;
-  flex-wrap: nowrap !important;
+  flex-wrap: wrap !important;
   padding: 8px 12px !important;
   gap: 8px !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
 }
 .dl-rs-title {
   display: inline-flex !important;
   align-items: center !important;
-  flex-wrap: nowrap !important;
-  gap: 7px !important;
-  font-size: 13.5px !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+  font-size: 13.2px !important;
   margin: 0 !important;
   min-width: 0 !important;
+  max-width: 100% !important;
+}
+.dl-rs-btns {
+  display: flex !important;
+  align-items: center !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+  max-width: 100% !important;
+}
+.dl-rs-btns .dl-rs-btn {
+  padding: 5px 9px !important;
+  font-size: 11.5px !important;
+  white-space: nowrap !important;
+}
+.dl-rs-grid {
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  grid-template-columns: minmax(205px, 240px) minmax(0, 1fr) !important;
+}
+.dl-rs-center {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  overflow-x: hidden !important;
+}
+.dl-rs-decision-wrap {
+  padding: 12px 14px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.dl-rs-decision-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.dl-rs-decision-kpi {
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.dl-rs-decision-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.8px;
+  table-layout: auto;
+}
+.dl-rs-decision-tbl th,
+.dl-rs-decision-tbl td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  text-align: left;
+  word-wrap: break-word;
+}
+.dl-rs-decision-tbl th {
+  background: #f1f5f9;
+  color: #0f2b46;
+  font-weight: 800;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.25px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.dl-rs-color-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dl-rs-color-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+  border: 1px solid rgba(15, 23, 42, 0.28);
+  flex-shrink: 0;
+}
+.dl-rs-status-less {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #fca5a5;
+  font-weight: 800;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.dl-rs-status-more {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+  font-weight: 800;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.dl-rs-status-opt {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+  font-weight: 800;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.dl-rs-status-lock {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: #f3e8ff;
+  color: #6b21a8;
+  border: 1px solid #d8b4fe;
+  font-weight: 800;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+@media (max-width: 960px) {
+  .dl-rs-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
 }
 @media (min-width: 680px) {
   .nx-summary-grid {

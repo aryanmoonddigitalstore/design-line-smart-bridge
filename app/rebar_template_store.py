@@ -129,9 +129,21 @@ def _read_raw_unlocked() -> dict[str, Any]:
 
 def _write_raw_unlocked(data: dict[str, Any]) -> None:
     STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = STORE_PATH.with_suffix(".tmp")
+    tmp = STORE_PATH.with_name(f"{STORE_PATH.stem}_{int(time.time() * 1000) % 100000}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(STORE_PATH)
+    for attempt in range(6):
+        try:
+            tmp.replace(STORE_PATH)
+            return
+        except PermissionError:
+            if attempt == 5:
+                STORE_PATH.write_text(tmp.read_text(encoding="utf-8"), encoding="utf-8")
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return
+            time.sleep(0.06 * (attempt + 1))
 
 
 def get_store_snapshot() -> dict[str, Any]:

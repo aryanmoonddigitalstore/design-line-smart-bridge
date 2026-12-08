@@ -489,7 +489,12 @@
     _rafCagePending: false,
     showAllShapes: false,
     leftSubTab: "templates", // "templates" (clean template + 3D .LSP import mode per K-140)
-    activeView: "3d",        // "3d" | "bbs" | "ast"
+    activeView: "3d",        // "3d" | "decision" | "bbs" | "ast"
+    decisionBoardResult: null,
+    decisionBoardLoading: false,
+    decisionFilterStatus: "ALL", // "ALL" | "LESS" | "MORE" | "OPTIMAL"
+    decisionFilterComp: "ALL",
+    decisionApplyingId: "",
     cutDepthRatio: 0.50,     // Multi-depth / station slice ratio [0.02..0.98]
     view2dFilter: "secA",    // "secA" | "all" | "plan" | "elevation" | "secB"
     view2dSingleBar: true,   // true = Single Representative Bar + Array Path (IS:2502); false = Full Array
@@ -3669,9 +3674,16 @@
     const showDepthBar = false;
     const show3dControls = state.activeView === "3d";
     const compFileStem = String(state.activeComp || "COMPONENT").toUpperCase();
-    if (!["3d", "bbs", "ast"].includes(state.activeView)) state.activeView = "3d";
+    if (!["3d", "decision", "bbs", "ast"].includes(state.activeView)) state.activeView = "3d";
     state.leftSubTab = "templates";
     state.showAllShapes = false;
+
+    const dbSummary = (state.decisionBoardResult && state.decisionBoardResult.ok) ? state.decisionBoardResult.summary : null;
+    const dbBadgeTxt = dbSummary
+      ? (dbSummary.less_steel_count > 0
+        ? ` (${dbSummary.less_steel_count} Less · ${dbSummary.more_steel_count} More)`
+        : ` (${dbSummary.more_steel_count} More · ${dbSummary.optimal_count} OK)`)
+      : "";
 
     return `<div class="dl-rs-wrap" id="dl-rebar-studio-root">
       <div class="dl-rs-top">
@@ -3681,15 +3693,17 @@
           ${(compRep && compRep.chosenTpl && Array.isArray(compRep.chosenTpl.lspSheetIds) && compRep.chosenTpl.lspSheetIds.length)
             ? `<span class="m-badge" style="background:#eef2ff;color:#3730a3;border:1px solid #a5b4fc;white-space:nowrap" title="Linked 15-Sheet .LSP: ${esc((compRep.chosenTpl.linkedLspTemplates || []).join(", "))}">📐 15-Sheet · ${esc(compRep.chosenTpl.id)} [${esc(compRep.chosenTpl.lspSheetIds.join("/"))}]</span>`
             : (compRep && compRep.chosenTpl
-              ? `<span class="m-badge" style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;white-space:nowrap" title="${esc(compRep.chosenTpl.name || compRep.chosenTpl.id)}">${compRep.mode === "default" ? "★ Default" : (compRep.mode === "auto" ? "⚡ Auto" : "✓ Active")} · ${esc(compRep.chosenTpl.id)}</span>`
+              ? `<span class="m-badge" style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;white-space:nowrap" title="${esc(compRep.chosenTpl.name || compRep.chosenTpl.id)}">${compRep.mode === "default" ? "★ Default" : (compRep.mode === "auto_optimized" ? "✓ Tuned" : (compRep.mode === "auto" ? "⚡ Auto" : "✓ Active"))} · ${esc(compRep.chosenTpl.id)}</span>`
               : "")}
           <span class="m-badge ok" id="rs-hdr-steel-badge" style="white-space:nowrap">${esc(totalBridgeSteelStr)}</span>
         </div>
         <div class="dl-rs-btns">
-          <input type="file" id="rs-inp-lsp-file" accept=".lsp,.txt" style="display:none"/>
-          <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:700" title="Import Pure 3D Component Shape + 3D Rebar AutoLISP (.lsp)">📥 Import 3D .LSP</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-exp-lsp" style="border-color:#0f766e;color:#0f766e;font-weight:700" title="Export Pure 3D Component Concrete Shape + 3D Rebar AutoLISP (1:1 mm, Zero 2D)">📤 Export 3D .LSP</button>
-          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-auto-opt-comp">${state.autoOptLoading ? "⏳..." : "⚡ IRC Check"}</button>
+          <input type="file" id="rs-inp-lsp-file" accept=".lsp,.txt,.zip" style="display:none"/>
+          <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:700" title="Import Single Component 3D .LSP OR Complete Bridge 3D Templates .ZIP Pack">📥 Import 3D (.LSP/.ZIP)</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-lsp" style="border-color:#0f766e;color:#0f766e;font-weight:700" title="Export Current Component Pure 3D Shape + Rebar (.LSP)">📤 Export 3D .LSP</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-complete-3d-zip" style="border-color:#0369a1;color:#0369a1;background:#f0f9ff;font-weight:700" title="Export Complete All-Components Bridge Pure 3D Templates (.ZIP)">📦 Complete 3D (.ZIP)</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-dxf" style="border-color:#b45309;color:#92400e;background:#fffbeb;font-weight:700" title="Export 3D-Synced 2D Multi-View Sectional & Rebar Detailing AutoCAD .DXF">📐 2D GFC .DXF</button>
+          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-open-decision-top" title="Open One-Place All-Components Steel Decision Board (More / Less Steel)">📊 Steel Decisions</button>
         </div>
       </div>
 
@@ -3710,11 +3724,12 @@
           </div>
         </aside>
 
-        <!-- ZONE 2: FULL-WIDTH 3D CAGE VIEWER + 3D BBS + IRC:112 STEEL CHECK -->
+        <!-- ZONE 2: FULL-WIDTH 3D CAGE VIEWER + ONE-PLACE STEEL DECISION BOARD + 3D BBS + IRC:112 CHECK -->
         <section class="dl-rs-center">
           <div class="dl-rs-vbar">
             <div style="display:flex;gap:6px;flex-wrap:wrap">
               <button type="button" class="dl-rs-btn ${state.activeView === "3d" ? "dl-rs-btn-pri" : ""}" data-rs-view="3d">🧊 3D Rebar Cage</button>
+              <button type="button" class="dl-rs-btn ${state.activeView === "decision" ? "dl-rs-btn-pri" : ""}" data-rs-view="decision" id="rs-btn-tab-decision" style="${state.activeView === "decision" ? "" : "border-color:#0f766e;color:#0f766e;font-weight:700"}">📊 Steel Decision Board${esc(dbBadgeTxt)}</button>
               <button type="button" class="dl-rs-btn ${state.activeView === "bbs" ? "dl-rs-btn-pri" : ""}" data-rs-view="bbs" id="rs-btn-tab-bbs">📋 3D BBS (${eng.bbsRows.length})</button>
               <button type="button" class="dl-rs-btn ${state.activeView === "ast" ? "dl-rs-btn-pri" : ""}" data-rs-view="ast" id="rs-btn-tab-ast">🔍 IRC:112 Steel Check</button>
             </div>
@@ -3799,6 +3814,129 @@
             </div>
             <div id="rs-svg-host">${state.activeView === "2d" ? render2DGfcSvg(eng) : ""}</div>
             <div id="rs-d2d-map-host">${state.activeView === "2d" ? renderTemplateDrafting2DMapHtml() : ""}</div>
+          </div>
+
+          <div id="rs-view-decision" style="${state.activeView === "decision" ? "" : "display:none"}">
+            ${(() => {
+              if (state.activeView !== "decision") return "";
+              if (state.decisionBoardLoading) {
+                return `<div class="dl-rs-decision-wrap" style="text-align:center;padding:32px 16px">
+                  <div style="font-size:14px;font-weight:800;color:#0f2b46">⏳ Checking every bar of every active bridge component (MIDAS NX / IRC:112)...</div>
+                  <div style="font-size:12px;color:var(--ink2);margin-top:6px">Comparing Ast_provided vs Ast_required to flag MORE steel (excess) and LESS steel (deficit).</div>
+                </div>`;
+              }
+              const db = state.decisionBoardResult;
+              if (!db || !db.ok || !Array.isArray(db.rows)) {
+                return `<div class="dl-rs-decision-wrap" style="text-align:center;padding:28px 16px">
+                  <div style="font-size:14px;font-weight:800;margin-bottom:8px">📊 One-Place All-Components Steel Decision Board</div>
+                  <div style="font-size:12px;color:var(--ink2);margin-bottom:12px">Checks every bar of every active component for MORE steel (can reduce dia/spacing) or LESS steel (must increase), with 3D colour, bar code &amp; 1-click Apply.</div>
+                  <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-run-decision-board">▶ Run All-Components Bar Steel Check</button>
+                </div>`;
+              }
+              const s = db.summary || {};
+              const allRows = db.rows || [];
+              const filtRows = allRows.filter(r => {
+                if (state.decisionFilterStatus !== "ALL" && r.status !== state.decisionFilterStatus) return false;
+                if (state.decisionFilterComp !== "ALL" && r.component !== state.decisionFilterComp) return false;
+                return true;
+              });
+              const compOpts = (db.components || []).map(c =>
+                `<option value="${esc(c.component)}" ${state.decisionFilterComp === c.component ? "selected" : ""}>${esc(c.component_name)} (${c.bars_checked} bars)</option>`
+              ).join("");
+              const rowsHtml = filtRows.length ? filtRows.map((r, rIdx) => {
+                const stBadge = r.status === "LESS"
+                  ? `<span class="dl-rs-status-less">🔴 LESS STEEL</span>`
+                  : (r.status === "MORE"
+                    ? `<span class="dl-rs-status-more">🟡 MORE STEEL</span>`
+                    : (r.status === "LOCKED"
+                      ? `<span class="dl-rs-status-lock">⚡ PT LOCKED</span>`
+                      : `<span class="dl-rs-status-opt">🟢 OPTIMAL</span>`));
+                const rowBg = r.status === "LESS" ? "background:rgba(254,226,226,0.35)" : (r.status === "MORE" ? "background:rgba(254,243,199,0.28)" : "");
+                const isBusy = state.decisionApplyingId === r.row_id;
+                const actBtn = r.proposed_action
+                  ? `<button type="button" class="dl-rs-btn ${r.status === "LESS" ? "dl-rs-btn-pri" : ""}" data-rs-apply-bar="${esc(r.row_id)}" ${isBusy ? "disabled" : ""} style="${r.status === "LESS" ? "background:#dc2626;border-color:#dc2626;color:#fff" : "border-color:#0f766e;color:#0f766e;background:#ecfdf5;font-weight:700"};padding:4px 9px;font-size:11px;white-space:nowrap">${isBusy ? "⏳..." : esc(r.button_label)}</button>`
+                  : `<span style="font-size:11px;color:#15803d;font-weight:700">${esc(r.button_label)}</span>`;
+                return `<tr style="${rowBg}">
+                  <td style="min-width:130px">
+                    <div style="font-weight:800;color:#0f2b46">${esc(r.component_name)}</div>
+                    <div style="font-size:11px;color:var(--ink2)">${esc(r.part_desc)}</div>
+                  </td>
+                  <td style="white-space:nowrap">
+                    <button type="button" class="dl-rs-color-pill" data-rs-jump-comp="${esc(r.component)}" data-rs-jump-bcomp="${esc(r.bridge_component)}" title="Click to view this bar in 3D">
+                      <span class="dl-rs-color-dot" style="background:${esc(r.color_hex)}"></span>
+                      <span>${esc(r.color_name)}</span>
+                      <code style="background:#f1f5f9;padding:1px 5px;border-radius:4px;color:#0f172a">${esc(r.mark)}</code>
+                    </button>
+                  </td>
+                  <td style="white-space:nowrap">
+                    <div style="font-weight:700;font-family:monospace">${esc(r.current_provision)}</div>
+                    <div style="font-size:10.5px;color:var(--ink2)">Prov ${r.ast_prov} / Req ${r.ast_req} ${esc(r.unit)}</div>
+                  </td>
+                  <td style="white-space:nowrap">
+                    ${stBadge}
+                    <div style="font-size:10.5px;font-family:monospace;margin-top:2px;color:${r.dc > 1 ? "#dc2626" : (r.status === "MORE" ? "#b45309" : "#15803d")}">D/C: ${Math.round(Number(r.dc || 0) * 100)}% (${r.excess_pct >= 0 ? "+" : ""}${r.excess_pct}%)</div>
+                  </td>
+                  <td style="font-size:11.5px;line-height:1.38;color:#1e293b;max-width:390px">${esc(r.decision_statement)}</td>
+                  <td style="text-align:right;white-space:nowrap">${actBtn}</td>
+                </tr>`;
+              }).join("") : `<tr><td colspan="6" style="text-align:center;padding:18px;color:var(--ink2)">No bars match the selected filter.</td></tr>`;
+
+              return `<div class="dl-rs-decision-wrap">
+                <div class="dl-rs-decision-kpis">
+                  <div class="dl-rs-decision-kpi">
+                    <div style="font-size:10.5px;color:var(--ink2);font-weight:700">ACTIVE BRIDGE BARS</div>
+                    <div style="font-size:17px;font-weight:900;color:#0f2b46">${s.total_bars_checked || 0} <span style="font-size:11px;font-weight:600;color:var(--ink2)">across ${s.active_components || 0} comps</span></div>
+                  </div>
+                  <div class="dl-rs-decision-kpi" style="border-color:#fca5a5;background:#fef2f2">
+                    <div style="font-size:10.5px;color:#991b1b;font-weight:800">🔴 LESS STEEL (DEFICIT)</div>
+                    <div style="font-size:17px;font-weight:900;color:#dc2626">${s.less_steel_count || 0} <span style="font-size:11px;font-weight:600">bars need upgrade</span></div>
+                  </div>
+                  <div class="dl-rs-decision-kpi" style="border-color:#fcd34d;background:#fffbeb">
+                    <div style="font-size:10.5px;color:#92400e;font-weight:800">🟡 MORE STEEL (EXCESS)</div>
+                    <div style="font-size:17px;font-weight:900;color:#b45309">${s.more_steel_count || 0} <span style="font-size:11px;font-weight:600">can save ${(s.potential_savings_kg || 0).toFixed(0)} kg</span></div>
+                  </div>
+                  <div class="dl-rs-decision-kpi" style="border-color:#86efac;background:#f0fdf4">
+                    <div style="font-size:10.5px;color:#166534;font-weight:800">🟢 OPTIMAL / SAFE</div>
+                    <div style="font-size:17px;font-weight:900;color:#15803d">${s.optimal_count || 0} <span style="font-size:11px;font-weight:600">bars optimal</span></div>
+                  </div>
+                </div>
+
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper)">
+                  <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+                    <button type="button" class="dl-rs-btn ${state.decisionFilterStatus === "ALL" ? "dl-rs-btn-pri" : ""}" data-rs-dec-filter="ALL" style="padding:4px 8px;font-size:11px">All (${allRows.length})</button>
+                    <button type="button" class="dl-rs-btn ${state.decisionFilterStatus === "LESS" ? "dl-rs-btn-pri" : ""}" data-rs-dec-filter="LESS" style="padding:4px 8px;font-size:11px;border-color:#fca5a5;color:#991b1b">🔴 Less (${s.less_steel_count || 0})</button>
+                    <button type="button" class="dl-rs-btn ${state.decisionFilterStatus === "MORE" ? "dl-rs-btn-pri" : ""}" data-rs-dec-filter="MORE" style="padding:4px 8px;font-size:11px;border-color:#fcd34d;color:#92400e">🟡 More (${s.more_steel_count || 0})</button>
+                    <button type="button" class="dl-rs-btn ${state.decisionFilterStatus === "OPTIMAL" ? "dl-rs-btn-pri" : ""}" data-rs-dec-filter="OPTIMAL" style="padding:4px 8px;font-size:11px;border-color:#86efac;color:#166534">🟢 Optimal (${s.optimal_count || 0})</button>
+                    <select id="rs-dec-comp-filter" style="height:28px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;font-size:11.5px;background:#fff">
+                      <option value="ALL">All Components</option>
+                      ${compOpts}
+                    </select>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                    ${(s.less_steel_count || 0) > 0 ? `<button type="button" class="dl-rs-btn" id="rs-btn-fix-all-less" style="background:#dc2626;border-color:#dc2626;color:#fff;font-weight:700;padding:4px 9px;font-size:11px">🔴 Fix All Less (${s.less_steel_count})</button>` : ""}
+                    ${(s.more_steel_count || 0) > 0 ? `<button type="button" class="dl-rs-btn" id="rs-btn-reduce-all-more" style="background:#0f766e;border-color:#0f766e;color:#fff;font-weight:700;padding:4px 9px;font-size:11px">💰 Reduce All More (${s.more_steel_count})</button>` : ""}
+                    <button type="button" class="dl-rs-btn" id="rs-btn-revert-all-dec" style="padding:4px 9px;font-size:11px">↺ Revert All to Standard</button>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-run-decision-board" style="padding:4px 9px;font-size:11px">↻ Re-Check</button>
+                  </div>
+                </div>
+
+                <div style="overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:#fff">
+                  <table class="dl-rs-decision-tbl">
+                    <thead>
+                      <tr>
+                        <th>Component &amp; Bar Part</th>
+                        <th>3D Colour &amp; Code</th>
+                        <th>Current Bar</th>
+                        <th>Status / D/C</th>
+                        <th>Clear Decision Statement (More / Less Check)</th>
+                        <th style="text-align:right">Click to Apply</th>
+                      </tr>
+                    </thead>
+                    <tbody>${rowsHtml}</tbody>
+                  </table>
+                </div>
+              </div>`;
+            })()}
           </div>
 
           <div id="rs-view-bbs" style="${state.activeView === "bbs" ? "padding:14px;overflow-x:auto" : "display:none"}">
@@ -4710,6 +4848,156 @@
       }
     }
 
+    async function runBarDecisionBoard() {
+      state.decisionBoardLoading = true;
+      rerenderTabbody();
+      try {
+        const { P: pObj } = getBridgeCtx();
+        const activeRun = (window.DL_MIDAS_STATE && window.DL_MIDAS_STATE.activeRun) ? window.DL_MIDAS_STATE.activeRun : null;
+        const studioOverrides = {};
+        if (state.activeComp && Array.isArray(state.layers) && state.layers.length) {
+          studioOverrides[state.activeComp] = {
+            layers: state.layers,
+            params: state.params,
+            cover: state.cover,
+          };
+        }
+        const r = await fetch("/api/rebar-studio/bar-decision-board", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            P: pObj || {},
+            active_run: activeRun || {},
+            studio_overrides: studioOverrides,
+          }),
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) throw new Error(data.detail || "Decision board check failed");
+        state.decisionBoardResult = data;
+      } catch (err) {
+        notify("Bar Steel Decision Board failed: " + err.message);
+      } finally {
+        state.decisionBoardLoading = false;
+        rerenderTabbody();
+      }
+    }
+
+    async function applyDecisionRows(rowList) {
+      const valid = (rowList || []).filter(r => r && r.proposed_action);
+      if (!valid.length) return;
+      state.decisionApplyingId = valid.length === 1 ? valid[0].row_id : "__BATCH__";
+      rerenderTabbody();
+      try {
+        const studioOverrides = {};
+        if (state.activeComp && Array.isArray(state.layers) && state.layers.length) {
+          studioOverrides[state.activeComp] = {
+            layers: state.layers,
+            params: state.params,
+            cover: state.cover,
+          };
+        }
+        const r = await fetch("/api/rebar-studio/apply-bar-decision", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ decisions: valid, studio_overrides: studioOverrides }),
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) throw new Error(data.detail || "Apply bar change failed");
+
+        // Sync updated active component layers live into Studio & Main 3D Bridge!
+        const hitCur = (data.applied_components || []).find(c => c.component === state.activeComp);
+        if (hitCur && hitCur.template && hitCur.template.studioState && Array.isArray(hitCur.template.studioState.layers)) {
+          pushHistory();
+          state.layers = hitCur.template.studioState.layers.map((ly, i) => normalizeLayerBlock(ly, i, state.activeComp));
+          state.activeTemplateId = hitCur.template.id || `BAR_DEC_${state.activeComp.toUpperCase()}`;
+          state.activeTemplateName = hitCur.template.name || state.activeTemplateName;
+          state.customSprayGroups = [];
+        }
+        if (window.DL_REBAR && typeof window.DL_REBAR.setAutoOptimizedMap === "function" && data.auto_optimized) {
+          window.DL_REBAR.setAutoOptimizedMap(data.auto_optimized);
+        } else if (window.DL_REBAR && typeof window.DL_REBAR.loadServerTemplates === "function") {
+          await window.DL_REBAR.loadServerTemplates();
+        }
+        syncBridgeStateQuietly(true);
+        notify(`✓ Automatically updated ${data.applied_count} bar(s): ${(data.applied_changes || []).slice(0, 3).join(" · ")}`);
+        state.decisionApplyingId = "";
+        await runBarDecisionBoard();
+      } catch (err) {
+        state.decisionApplyingId = "";
+        rerenderTabbody();
+        notify("Apply bar decision failed: " + err.message);
+      }
+    }
+
+    async function handleImport3dZipOrLsp(file) {
+      if (!file) return;
+      const nm = String(file.name || "").toLowerCase();
+      if (!nm.endsWith(".zip")) {
+        return handleImportLspFile(file);
+      }
+      try {
+        notify(`⏳ Importing Complete 3D Bridge Template Pack "${file.name}"...`);
+        const arrBuf = await file.arrayBuffer();
+        const bytes = new Uint8Array(arrBuf);
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        }
+        const b64 = btoa(bin);
+        const r = await fetch("/api/rebar-studio/import-complete-3d-lsp-zip", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filename: file.name, zip_base64: b64, set_as_default: true }),
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) throw new Error(data.detail || "ZIP import failed");
+        if (window.DL_REBAR && typeof window.DL_REBAR.loadServerTemplates === "function") {
+          await window.DL_REBAR.loadServerTemplates();
+        }
+        loadBridgeComponentAndTemplate(state.activeBridgeComp, state.activeComp);
+        syncBridgeStateQuietly(true);
+        rerenderTabbody();
+        notify(`✓ Imported Complete 3D Template Pack (${data.imported_count} bridge components loaded & synced to 3D!)`);
+      } catch (err) {
+        notify("Complete 3D ZIP Import failed: " + err.message);
+      }
+    }
+
+    async function exportComplete3dTemplatePackZip() {
+      try {
+        notify("⏳ Exporting Complete All-Components 3D Template Pack (.ZIP)...");
+        const { P: pObj } = getBridgeCtx();
+        const studioOverrides = {};
+        if (state.activeComp && Array.isArray(state.layers) && state.layers.length) {
+          studioOverrides[state.activeComp] = { layers: state.layers, params: state.params, cover: state.cover };
+        }
+        const r = await fetch("/api/rebar-studio/export-complete-3d-lsp-zip", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ P: pObj || {}, studio_overrides: studioOverrides }),
+        });
+        if (!r.ok) {
+          const j = await r.json().catch(() => ({}));
+          throw new Error(j.detail || "Export failed");
+        }
+        const blob = await r.blob();
+        const cd = r.headers.get("Content-Disposition") || "";
+        const m = cd.match(/filename="?([^"]+)"?/i);
+        const fname = m ? m[1] : "Complete_3D_Bridge_Templates.zip";
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        notify(`✓ Exported Complete 3D Template Pack: ${fname}`);
+      } catch (err) {
+        notify("Complete 3D ZIP Export failed: " + err.message);
+      }
+    }
+
     tb.querySelectorAll("[data-rs-view]").forEach(b => {
       b.onclick = () => {
         if (b.dataset.rsView === "mouse") {
@@ -4719,11 +5007,75 @@
         state.activeView = b.dataset.rsView;
         if (state.activeView === "ast") {
           runStudioSegmentAstCheck();
+        } else if (state.activeView === "decision") {
+          runBarDecisionBoard();
         } else {
           rerenderTabbody();
         }
       };
     });
+
+    const openDecTopBtn = tb.querySelector("#rs-btn-open-decision-top");
+    if (openDecTopBtn) {
+      openDecTopBtn.onclick = () => {
+        state.activeView = "decision";
+        runBarDecisionBoard();
+      };
+    }
+    const runDecBtn = tb.querySelector("#rs-btn-run-decision-board");
+    if (runDecBtn) runDecBtn.onclick = () => runBarDecisionBoard();
+
+    tb.querySelectorAll("[data-rs-dec-filter]").forEach(b => {
+      b.onclick = () => { state.decisionFilterStatus = b.dataset.rsDecFilter; rerenderTabbody(); };
+    });
+    const decCompSel = tb.querySelector("#rs-dec-comp-filter");
+    if (decCompSel) {
+      decCompSel.onchange = () => { state.decisionFilterComp = decCompSel.value; rerenderTabbody(); };
+    }
+    tb.querySelectorAll("[data-rs-apply-bar]").forEach(btn => {
+      btn.onclick = () => {
+        const rid = btn.dataset.rsApplyBar;
+        const row = ((state.decisionBoardResult && state.decisionBoardResult.rows) || []).find(x => x.row_id === rid);
+        if (row) applyDecisionRows([row]);
+      };
+    });
+    tb.querySelectorAll("[data-rs-jump-comp]").forEach(btn => {
+      btn.onclick = () => {
+        const sc = btn.dataset.rsJumpComp;
+        const bk = btn.dataset.rsJumpBcomp;
+        state.activeView = "3d";
+        loadBridgeComponentAndTemplate(bk, sc);
+        rerenderTabbody();
+      };
+    });
+    const fixLessBtn = tb.querySelector("#rs-btn-fix-all-less");
+    if (fixLessBtn) {
+      fixLessBtn.onclick = () => {
+        const lessRows = ((state.decisionBoardResult && state.decisionBoardResult.rows) || []).filter(r => r.status === "LESS" && r.proposed_action);
+        applyDecisionRows(lessRows);
+      };
+    }
+    const redMoreBtn = tb.querySelector("#rs-btn-reduce-all-more");
+    if (redMoreBtn) {
+      redMoreBtn.onclick = () => {
+        const moreRows = ((state.decisionBoardResult && state.decisionBoardResult.rows) || []).filter(r => r.status === "MORE" && r.proposed_action);
+        applyDecisionRows(moreRows);
+      };
+    }
+    const revAllDecBtn = tb.querySelector("#rs-btn-revert-all-dec");
+    if (revAllDecBtn) {
+      revAllDecBtn.onclick = async () => {
+        if (window.DL_REBAR && typeof window.DL_REBAR.clearAutoOptimized === "function") {
+          await window.DL_REBAR.clearAutoOptimized("all");
+        } else {
+          await fetch("/api/rebar-studio/auto-optimized/all", { method: "DELETE" });
+        }
+        loadBridgeComponentAndTemplate(state.activeBridgeComp, state.activeComp);
+        syncBridgeStateQuietly(true);
+        notify("↺ Reverted all bar decisions to Pure Standard Built-in Templates.");
+        await runBarDecisionBoard();
+      };
+    }
 
     const runAstBtn = tb.querySelector("#rs-btn-run-seg-ast");
     if (runAstBtn) runAstBtn.onclick = () => runStudioSegmentAstCheck();
@@ -5133,7 +5485,7 @@
       lspInp.onchange = () => {
         const f = lspInp.files && lspInp.files[0];
         lspInp.value = "";
-        if (f) handleImportLspFile(f);
+        if (f) handleImport3dZipOrLsp(f);
       };
     }
     const triggerImpLsp = () => { if (lspInp) lspInp.click(); };
@@ -5141,6 +5493,9 @@
     if (impLspBtn) impLspBtn.onclick = triggerImpLsp;
     const leftImpLspBtn = tb.querySelector("#rs-btn-left-imp-lsp");
     if (leftImpLspBtn) leftImpLspBtn.onclick = triggerImpLsp;
+
+    const expComplete3dBtn = tb.querySelector("#rs-btn-exp-complete-3d-zip");
+    if (expComplete3dBtn) expComplete3dBtn.onclick = () => exportComplete3dTemplatePackZip();
 
     const compExportStem = `3D_TEMPLATE_${String(state.activeComp || "COMPONENT").toUpperCase()}`;
     const triggerExpLsp = () => downloadServerFile("/api/rebar-studio/export-lsp", `${compExportStem}.lsp`);
@@ -5278,12 +5633,25 @@
     }
   });
 
+  function openSteelDecisionBoard() {
+    state.activeView = "decision";
+    state.decisionBoardResult = null;
+    if (window.DL_BRIDGE && typeof window.DL_BRIDGE.switchTab === "function") {
+      window.DL_BRIDGE.switchTab("rebar_tpl");
+    }
+    setTimeout(() => {
+      const btn = document.getElementById("rs-btn-run-decision-board");
+      if (btn) btn.click();
+    }, 80);
+  }
+
   window.DL_REBAR_STUDIO = {
     COMPONENTS,
     getState: () => state,
     isSuppressingExternalRerender: () => Boolean(state._suppressExternalRerender),
     syncFromActiveBridge: loadBridgeComponentAndTemplate,
     openStudioForBridgeComponent,
+    openSteelDecisionBoard,
     jumpToMain3DRebarView,
     saveCurrentManualArrangementAsTemplate,
     computeEngineeringModel,

@@ -1692,7 +1692,11 @@
           autoOptEv &&
           chosenEv.weightKg < autoOptEv.weightKg - 1
         );
-        if (stdDefEntry && userCfg.mode !== "force_auto") {
+        if (autoOptMatch && autoOptMatch.userExplicitDecision) {
+          selMode = "auto_optimized";
+          chosenTpl = autoOptMatch;
+          chosenEv = autoOptEv;
+        } else if (stdDefEntry && userCfg.mode !== "force_auto") {
           selMode = "default";
           chosenTpl = stdDefEntry.tpl;
           chosenEv = stdDefEntry.ev;

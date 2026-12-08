@@ -1286,6 +1286,51 @@ def api_rebar_studio_clear_auto_optimized(component: str) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.post("/api/rebar-studio/bar-decision-board")
+def api_rebar_studio_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
+    """One-place all-components bar-by-bar More/Less Steel Decision Board (v6.54.0 — K-175)."""
+    try:
+        from app.bar_steel_decision_engine import build_bridge_bar_decision_board
+        return build_bridge_bar_decision_board(payload or {})
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/apply-bar-decision")
+def api_rebar_studio_apply_bar_decision(payload: dict[str, Any]) -> dict[str, Any]:
+    """Apply one or more engineer-approved bar dia/spacing changes into non-destructive overlay (v6.54.0 — K-175)."""
+    try:
+        from app.bar_steel_decision_engine import apply_bar_decisions
+        return apply_bar_decisions(payload or {})
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/export-complete-3d-lsp-zip")
+def api_rebar_studio_export_complete_3d_lsp_zip(payload: dict[str, Any]) -> StreamingResponse:
+    """Export Complete Multi-Component Pure 3D `.LSP` Template Pack (.ZIP) for the active bridge (v6.54.0 — K-175)."""
+    try:
+        from app.bar_steel_decision_engine import export_complete_3d_lsp_pack_zip
+        raw_zip, zip_name, _ = export_complete_3d_lsp_pack_zip(payload or {})
+        return StreamingResponse(
+            io.BytesIO(raw_zip),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{zip_name}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rebar-studio/import-complete-3d-lsp-zip")
+def api_rebar_studio_import_complete_3d_lsp_zip(payload: dict[str, Any]) -> dict[str, Any]:
+    """Import Complete Multi-Component Pure 3D `.LSP` Template Pack (.ZIP or single .LSP) (v6.54.0 — K-175)."""
+    try:
+        from app.bar_steel_decision_engine import import_complete_3d_lsp_pack_zip
+        return import_complete_3d_lsp_pack_zip(payload or {})
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/rebar-studio/export-dxf")
 def api_rebar_studio_export_dxf(payload: dict[str, Any]) -> StreamingResponse:
     try:

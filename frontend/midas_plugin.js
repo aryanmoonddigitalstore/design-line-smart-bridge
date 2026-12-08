@@ -2897,7 +2897,57 @@
       ` : ""}
     </div>`;
 
-    // CARD 2: COMPACT SINGLE-ROW AI SKILL CARD
+    // CARD 2: DIRECT 3D-SYNCED AUTOCAD .DXF DRAWINGS (GAD + SECTIONS + REBAR DETAILING) & COMPLETE 3D TEMPLATE PACK (K-175)
+    const gp = state.directGfcPackResult && state.directGfcPackResult.ok ? state.directGfcPackResult : null;
+    html += `<div class="m-card" id="m-stage4-direct-dxf-card" style="padding:16px 20px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3 style="margin:0;font-size:15px;color:#0f2b46">3D-Synced AutoCAD Drawings (.DXF) &amp; Complete 3D Templates</h3>
+          <span class="m-badge ok">Actual 3D Data · GAD · Sections · Rebar BBS</span>
+        </div>
+        <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
+          <input type="file" id="m-inp-complete-3d-zip" accept=".zip,.lsp,.txt" style="display:none"/>
+          <button type="button" class="m-btn primary" id="m-btn-export-direct-gfc-dxf" style="background:#b45309;border-color:#b45309;padding:7px 14px;font-weight:700" ${state.directGfcLoading ? "disabled" : ""}>
+            ${state.directGfcLoading ? "⏳ Generating DXF Pack..." : "📐 Export GAD + Sections + Rebar (.DXF/.PDF)"}
+          </button>
+          <button type="button" class="m-btn sm" id="m-btn-export-3d-rebar-dxf" ${state.direct3dDxfLoading ? "disabled" : ""}>${state.direct3dDxfLoading ? "⏳..." : "🧊 3D Bridge + Rebar (.DXF)"}</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-complete-3d-tpl">📦 Complete 3D Templates (.ZIP)</button>
+          <button type="button" class="m-btn sm" id="m-btn-import-complete-3d-tpl" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:700">📥 Import 3D Templates (.ZIP/.LSP)</button>
+          <button type="button" class="m-btn sm" id="m-btn-open-steel-decision" style="border-color:#0f766e;color:#0f766e;background:#ecfdf5;font-weight:700">📊 Steel Decision Board (All Bars)</button>
+        </div>
+      </div>
+      <div style="font-size:11.8px;color:var(--ink2)">
+        Directly exports AutoCAD R2018 <code>.DXF</code> &amp; <code>.PDF</code> sheets (General Arrangement Drawing, Sectional Views &amp; Rebar Detailing + IS:2502 BBS) driven 1:1 by your live 3D concrete model and Steel Decision Board bar sizes.
+      </div>
+      ${gp ? `
+        <div style="margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper)">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+            <div style="font-size:12.5px">
+              <span class="m-badge ok" style="margin-right:6px">✓ ${(gp.sheets || []).length} AutoCAD .DXF Sheets Ready</span>
+              <b><code>${hEsc(gp.zip_filename || "GFC_Pack.zip")}</code></b>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${gp.zip_url ? `<a class="m-btn sm primary" href="${hEsc(gp.zip_url)}" download="${hEsc(gp.zip_filename || "GFC_DXF_Pack.zip")}" style="background:#b45309;border-color:#b45309">⬇ All Sheets (.ZIP)</a>` : ""}
+              ${gp.csv_url ? `<a class="m-btn sm" href="${hEsc(gp.csv_url)}" download="Master_BBS.csv">📋 BBS (.CSV)</a>` : ""}
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px">
+            ${(gp.sheets || []).map(sh => `
+              <div style="padding:8px;border:1px solid var(--line);border-radius:7px;background:#fff;display:flex;flex-direction:column;gap:6px">
+                <div style="font-size:11.5px;font-weight:800;color:#0f2b46">${hEsc(sh.sheet_id || sh.id || "")} · ${hEsc(sh.title || sh.name || "")}</div>
+                ${sh.png_url ? `<img src="${hEsc(sh.png_url)}" alt="${hEsc(sh.title || "")}" data-m-direct-prev="${hEsc(sh.png_url)}" data-m-direct-title="${hEsc(sh.title || sh.sheet_id || "")}" style="width:100%;height:115px;object-fit:contain;background:#f8fafc;border:1px solid #e2e8f0;border-radius:5px;cursor:pointer"/>` : ""}
+                <div style="display:flex;gap:5px;flex-wrap:wrap">
+                  ${sh.dxf_url ? `<a class="m-btn sm" href="${hEsc(sh.dxf_url)}" download="${hEsc(sh.dxf_filename || "sheet.dxf")}" style="flex:1;text-align:center;font-size:11px;padding:3px 6px">⬇ .DXF</a>` : ""}
+                  ${sh.pdf_url ? `<a class="m-btn sm" href="${hEsc(sh.pdf_url)}" download="${hEsc(sh.sheet_id || "sheet")}.pdf" style="flex:1;text-align:center;font-size:11px;padding:3px 6px">⬇ .PDF</a>` : ""}
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      ` : ""}
+    </div>`;
+
+    // CARD 3: COMPACT SINGLE-ROW AI SKILL CARD
     html += `<div class="m-card" id="m-stage4-skill-card" style="padding:14px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
       <div>
         <div style="display:flex;align-items:center;gap:8px">
@@ -2942,6 +2992,161 @@
     if (hoShpBtn && window.DLComponentShapes && typeof window.DLComponentShapes.openModal === "function") {
       hoShpBtn.onclick = () => window.DLComponentShapes.openModal({ tab: "wings" });
     }
+
+    // K-175: Direct 3D-Synced GAD + Sectional + Rebar Detailing .DXF Pack, 3D+Rebar DXF, Complete 3D Templates & Steel Decision Board
+    const btnDirectGfc = document.getElementById("m-btn-export-direct-gfc-dxf");
+    if (btnDirectGfc) {
+      btnDirectGfc.onclick = async () => {
+        if (state.directGfcLoading) return;
+        state.directGfcLoading = true;
+        renderDrawingsPanel();
+        try {
+          const snapNow = snapshotStage1();
+          const payloadGfc = {
+            P: snapNow.P,
+            R: snapNow.R,
+            geometry_3d: snapNow.geometry_3d || null,
+            active_run: run || null,
+            title_meta: state.gfcMeta,
+            component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null,
+          };
+          const resGfc = await apiJson("/api/stage3/export-gfc-pack", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payloadGfc),
+          });
+          state.directGfcPackResult = resGfc;
+          if (resGfc && resGfc.zip_url) {
+            const a = document.createElement("a");
+            a.href = resGfc.zip_url;
+            a.download = resGfc.zip_filename || "GFC_GAD_Sections_Rebar_DXF.zip";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          }
+          if (typeof toast === "function") toast(`✓ Exported ${(resGfc.sheets || []).length} 3D-Synced AutoCAD .DXF & .PDF Sheets!`);
+        } catch (err) {
+          if (typeof toast === "function") toast("Direct GFC DXF export failed: " + err.message, true);
+        } finally {
+          state.directGfcLoading = false;
+          if (typeof tab !== "undefined" && tab === "drawings") renderDrawingsPanel();
+        }
+      };
+    }
+
+    const btnDirect3dRebar = document.getElementById("m-btn-export-3d-rebar-dxf");
+    if (btnDirect3dRebar) {
+      btnDirect3dRebar.onclick = async () => {
+        if (state.direct3dDxfLoading) return;
+        state.direct3dDxfLoading = true;
+        renderDrawingsPanel();
+        try {
+          const snapNow = snapshotStage1();
+          const res3d = await apiJson("/api/stage3/export-3d-bridge-dxf", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              P: snapNow.P,
+              R: snapNow.R,
+              dxf_mode: "with_rebar",
+              include_rebar: true,
+              component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null,
+            }),
+          });
+          if (res3d && res3d.dxf_url) {
+            const a = document.createElement("a");
+            a.href = res3d.dxf_url;
+            a.download = res3d.dxf_filename || "Bridge_3D_Concrete_and_Rebar.dxf";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          }
+          if (typeof toast === "function") toast(`✓ Exported Full 3D Bridge + Rebar .DXF (${res3d.dxf_filename || "3D.dxf"})`);
+        } catch (err) {
+          if (typeof toast === "function") toast("3D Bridge + Rebar DXF failed: " + err.message, true);
+        } finally {
+          state.direct3dDxfLoading = false;
+          if (typeof tab !== "undefined" && tab === "drawings") renderDrawingsPanel();
+        }
+      };
+    }
+
+    const btnExpComp3d = document.getElementById("m-btn-export-complete-3d-tpl");
+    if (btnExpComp3d) {
+      btnExpComp3d.onclick = async () => {
+        try {
+          const snapNow = snapshotStage1();
+          const r = await fetch("/api/rebar-studio/export-complete-3d-lsp-zip", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ P: snapNow.P }),
+          });
+          if (!r.ok) throw new Error("Export failed");
+          const blob = await r.blob();
+          const cd = r.headers.get("Content-Disposition") || "";
+          const m = cd.match(/filename="?([^"]+)"?/i);
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = m ? m[1] : "Complete_3D_Bridge_Templates.zip";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          if (typeof toast === "function") toast("✓ Exported Complete All-Components 3D Template Pack (.ZIP)");
+        } catch (err) {
+          if (typeof toast === "function") toast("Complete 3D Templates Export failed: " + err.message, true);
+        }
+      };
+    }
+
+    const inpComp3d = document.getElementById("m-inp-complete-3d-zip");
+    const btnImpComp3d = document.getElementById("m-btn-import-complete-3d-tpl");
+    if (btnImpComp3d && inpComp3d) {
+      btnImpComp3d.onclick = () => inpComp3d.click();
+      inpComp3d.onchange = async () => {
+        const f = inpComp3d.files && inpComp3d.files[0];
+        inpComp3d.value = "";
+        if (!f) return;
+        try {
+          const isZip = String(f.name || "").toLowerCase().endsWith(".zip");
+          let reqBody = { filename: f.name, set_as_default: true };
+          if (isZip) {
+            const bytes = new Uint8Array(await f.arrayBuffer());
+            let bin = "";
+            for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+            reqBody.zip_base64 = btoa(bin);
+          } else {
+            reqBody.lsp_text = await f.text();
+          }
+          const resp = await apiJson("/api/rebar-studio/import-complete-3d-lsp-zip", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(reqBody),
+          });
+          if (window.DL_REBAR && typeof window.DL_REBAR.loadServerTemplates === "function") {
+            await window.DL_REBAR.loadServerTemplates();
+          }
+          if (window.DL_3D && typeof window.DL_3D.refresh === "function") window.DL_3D.refresh();
+          if (typeof toast === "function") toast(`✓ Imported ${resp.imported_count} 3D Component Template(s) & synced to 3D Bridge!`);
+        } catch (err) {
+          if (typeof toast === "function") toast("Import 3D Templates failed: " + err.message, true);
+        }
+      };
+    }
+
+    const btnOpenDec = document.getElementById("m-btn-open-steel-decision");
+    if (btnOpenDec) {
+      btnOpenDec.onclick = () => {
+        if (window.DL_REBAR_STUDIO && typeof window.DL_REBAR_STUDIO.openSteelDecisionBoard === "function") {
+          window.DL_REBAR_STUDIO.openSteelDecisionBoard();
+        }
+      };
+    }
+
+    body.querySelectorAll("[data-m-direct-prev]").forEach(imgEl => {
+      imgEl.onclick = () => showLightbox(imgEl.dataset.mDirectPrev, imgEl.dataset.mDirectTitle || "AutoCAD Drawing Preview");
+    });
 
     const prevImg = document.getElementById("m-ho-prev-img");
     if (prevImg && hr && hr.preview_url) {
