@@ -182,6 +182,8 @@ def build_concrete_mesh_scene(payload: dict[str, Any] | None = None) -> dict[str
         "n_spans": ctx.n_spans,
         "total_len_m": round(float(ctx.total_len_mm) / 1000.0, 2),
         "deck_w_m": round(float(ctx.deck_w_mm) / 1000.0, 2),
+        "n_girders": int(getattr(ctx, "n_girders", 0) or 0),
+        "girder_spacing_mm": float(getattr(ctx, "girder_spacing_mm", 0.0) or 0.0),
         "frl_m": getattr(ctx, "frl_m", None),
         "soffit_m": getattr(ctx, "soffit_rl_m", None),
         "component_groups_present": sorted(layer_groups_seen.keys()),
@@ -493,6 +495,68 @@ def _draw_section_into_block(blk, view, ox, oy):
     return len(items), n_hatch
 
 
+def _dim_(msp, p1, p2, base, txt_h, angle=0.0):
+    try:
+        d = msp.add_linear_dim(base=base, p1=p1, p2=p2, dimstyle="PRO_DIM", angle=angle)
+        d.render()
+        return True
+    except Exception:
+        return False
+
+
+def _level_flag_(msp, x, y, label, txt_h, sgn=1.0):
+    try:
+        msp.add_lwpolyline([(x, y), (x - txt_h * 1.1, y + txt_h * 1.5 * sgn), (x + txt_h * 1.1, y + txt_h * 1.5 * sgn)], close=True, dxfattribs={"layer": "LEVEL_FLAG"})
+        msp.add_text(_safe_cad_text(label), dxfattribs={"height": txt_h * 0.55, "style": "ENG_ARIAL", "layer": "LEVEL_FLAG"}).set_placement((x + txt_h * 1.6, y + txt_h * 0.2), align=TextEntityAlignment.MIDDLE_LEFT)
+    except Exception:
+        pass
+
+
+def _add_professional_dims(msp, vm, scene, txt_h):
+    """Add real associative dimensions + RL level flags around one projected view."""
+    x, y = float(vm["insert_xy"][0]), float(vm["insert_xy"][1])
+    w, h = float(vm["width_mm"]), float(vm["height_mm"])
+    bb = vm.get("bbox_2d") or [0, 0, 0, 0]
+    u0, v0 = float(bb[0]), float(bb[2])
+    off = txt_h * 2.8
+    vid = vm["id"]
+    # overall width (below view) + overall height (left of view)
+    _dim_(msp, (x, y - off), (x + w, y - off), (x + w / 2.0, y - off * 1.75), txt_h)
+    _dim_(msp, (x - off, y), (x - off, y + h), (x - off * 1.8, y + h / 2.0), txt_h, angle=90.0)
+    # span / support chain on top for longitudinal views
+    sx = scene.get("support_x_mm") or []
+    if vid in ("elevation_long", "top_plan") and len(sx) >= 2:
+        top = y + h + off
+        for i in range(len(sx) - 1):
+            p1x = x + (float(sx[i]) - u0)
+            p2x = x + (float(sx[i + 1]) - u0)
+            _dim_(msp, (p1x, top), (p2x, top), ((p1x + p2x) / 2.0, top + off * 0.95), txt_h)
+        tx0 = x + (float(sx[0]) - u0)
+        tx1 = x + (float(sx[-1]) - u0)
+        _dim_(msp, (tx0, top + off * 2.4), (tx1, top + off * 2.4), ((tx0 + tx1) / 2.0, top + off * 3.3), txt_h)
+    # deck width on plan
+    if vid == "top_plan" and scene.get("deck_w_m"):
+        hw = float(scene["deck_w_m"]) * 500.0
+        xr = x + w + off
+        _dim_(msp, (xr, y + h / 2.0 - hw), (xr, y + h / 2.0 + hw), (xr + off * 1.6, y + h / 2.0), txt_h, angle=90.0)
+    # RL level flags on elevation
+    if vid == "elevation_long":
+        try:
+            zs = float(scene.get("z_ref_m") or 0.0)
+            zmin = float((scene.get("bbox") or [0, 0, 0, 0, 0, 0])[4])
+            zmax = float((scene.get("bbox") or [0, 0, 0, 0, 0, 0])[5])
+            xf = x + w + off * 3.2
+            for rl_m, lbl in ((scene.get("frl_m"), "F.R.L."), (scene.get("soffit_m"), "SOFFIT"), (None, "BED / FDN")):
+                z_mm = ((float(rl_m) - zs) * 1000.0) if rl_m is not None else zmin
+                yy = y + (z_mm - v0)
+                if z_mm < zmin - 1 or z_mm > zmax + 1:
+                    continue
+                _level_flag_(msp, xf, yy, "%s %.3f" % (lbl, (float(rl_m) if rl_m is not None else (zs + zmin / 1000.0))), txt_h)
+                msp.add_line((x + w + txt_h * 0.4, yy), (xf, yy), dxfattribs={"layer": "LEVEL_FLAG"})
+        except Exception:
+            pass
+
+
 # =============================================================================
 # 4. COMPOSER - ONE DXF WITH ALL RAW VIEWS AS BLOCKS + MANIFEST
 # =============================================================================
@@ -635,14 +699,17 @@ def export_raw_3d_views_dxf(payload=None, out_dir=None, dpi=160):
         msp.add_blockref(vm["block"], (x, y), dxfattribs={"layer": "0"})
         vm["insert_xy"] = [round(x, 1), round(y, 1)]
         msp.add_text(
-            _safe_cad_text(vm["id"].upper() + " - " + str(vm["label"])),
-            dxfattribs={"height": txt_h * 0.70, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"},
-        ).set_placement((x, y + txt_h * 0.55), align=TextEntityAlignment.BOTTOM_LEFT)
+            _safe_cad_text(str(vm["label"])),
+            dxfattribs={"height": txt_h * 0.68, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"},
+        ).set_placement((x + w / 2.0, y + h + txt_h * 6.4), align=TextEntityAlignment.BOTTOM_CENTER)
         msp.add_text(
-            _safe_cad_text("BLOCK: " + vm["block"] + "   SIZE: %.0f x %.0f mm   SUGGESTED SCALE: A3 1:%.0f / A1 1:%.0f" % (
-                w, h, vm["scale_hint_A3"], vm["scale_hint_A1"])),
-            dxfattribs={"height": txt_h * 0.46, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"},
-        ).set_placement((x, y - txt_h * 0.75), align=TextEntityAlignment.TOP_LEFT)
+            _safe_cad_text("SCALE 1:%d (A1) / 1:%d (A3)" % (int(vm["scale_hint_A1"]), int(vm["scale_hint_A3"]))),
+            dxfattribs={"height": txt_h * 0.40, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"},
+        ).set_placement((x + w / 2.0, y - txt_h * 3.2), align=TextEntityAlignment.TOP_CENTER)
+        try:
+            _add_professional_dims(msp, vm, scene, txt_h)
+        except Exception:
+            pass
         y_cursor[col] = y - h - gap_v - txt_h * 1.6
 
     top_y = txt_h * 2.4

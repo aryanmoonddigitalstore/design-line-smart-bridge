@@ -3008,9 +3008,9 @@
           const snapNow = snapshotStage1();
           const comps = Array.from(document.querySelectorAll(".m-rv-comp")).filter(c => c.checked).map(c => c.value);
           const hidEl = document.getElementById("m-rv-hidden");
-          const res = await apiJson("/api/stage3/export-raw-3d-views-dxf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: snapNow.P, geometry_3d: snapNow.geometry_3d || null, component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null, include_hidden: hidEl ? hidEl.checked : true, include_components: comps.length ? comps : null, preview: true }) });
+          const res = await apiJson("/api/stage3/export-raw-3d-views-dxf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: snapNow.P, geometry_3d: snapNow.geometry_3d || null, component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null, include_hidden: hidEl ? hidEl.checked : true, include_components: comps.length ? comps : null, preview: false }) });
           if (res && res.dxf_url) { const a = document.createElement("a"); a.href = res.dxf_url; a.download = res.dxf_filename || "RAW_3D_VIEWS.dxf"; document.body.appendChild(a); a.click(); a.remove(); }
-          if (typeof toast === "function") toast("✓ " + (res.view_count || 0) + " raw 3D→2D views in ONE DXF (" + (res.segments_visible || 0) + " visible + " + (res.segments_hidden || 0) + " hidden lines) + view manifest");
+          if (res.manifest_url) { try { window.open(res.manifest_url, "_blank"); } catch (_) {} } if (typeof toast === "function") toast("✓ " + (res.view_count || 0) + " raw 3D→2D views in ONE DXF (" + (res.segments_visible || 0) + " visible + " + (res.segments_hidden || 0) + " hidden lines) — view manifest opened in new tab");
         } catch (err) { if (typeof toast === "function") toast("Raw 3D→2D view export failed: " + err.message, true); }
         finally { window.__dlRawViewsBusy = false; btnRawViews.disabled = false; btnRawViews.textContent = oldTxt; }
       };
