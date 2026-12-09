@@ -20,7 +20,7 @@ from typing import Any
 
 import httpx
 
-from app import user_settings
+from app import claude_provider, user_settings
 from app.app_paths import BUNDLE_ROOT, DATA_ROOT, is_frozen_runtime
 
 PROJECT_ROOT = BUNDLE_ROOT
@@ -94,6 +94,10 @@ SESSION_ECONOMY_STATS: dict[str, Any] = {
 
 def compute_usage_cost_inr(usage: dict[str, Any]) -> tuple[float, float]:
     """Return (actual_cost_inr, saved_by_kv_cache_inr) for a single LLM call."""
+    if usage.get("provider") == "claude":
+        hit_c = int(usage.get("prompt_cache_hit_tokens") or 0)
+        saved_c = (hit_c / 1_000_000.0) * (claude_provider._PRICE_IN_PER_M - claude_provider._PRICE_CACHE_READ_PER_M)
+        return round(claude_provider.compute_cost_usd(usage) * _USD_TO_INR, 5), round(saved_c * _USD_TO_INR, 5)
     hit = int(usage.get("prompt_cache_hit_tokens") or 0)
     miss = int(usage.get("prompt_cache_miss_tokens") or 0)
     comp = int(usage.get("completion_tokens") or 0)
@@ -187,11 +191,26 @@ def get_llm_status() -> dict[str, Any]:
     ds_ok = bool(cfg["deepseek_key"])
     gm_ok = bool(cfg["gemini_key"])
     ds_cooled = _is_deepseek_cooled_down(cfg["deepseek_key"]) if ds_ok else True
+    cl_cfg = claude_provider.get_config()
+    cl_ok = bool(cl_cfg["key"])
+    if claude_provider.is_active():
+        return {
+            "provider": "claude",
+            "configured": True,
+            "claude_configured": True,
+            "deepseek_configured": ds_ok,
+            "gemini_configured": gm_ok,
+            "failover_active": False,
+            "model": cl_cfg["model"],
+            "base_url": "https://api.anthropic.com",
+            "economy": get_economy_summary(),
+        }
     active_provider = "deepseek" if (ds_ok and not ds_cooled) else ("gemini" if gm_ok else ("deepseek" if ds_ok else "offline_kb"))
     active_model = cfg["deepseek_model"] if active_provider == "deepseek" else ("gemini-2.5-flash" if active_provider == "gemini" else "deterministic_kb")
     return {
         "provider": active_provider,
         "configured": ds_ok or gm_ok,
+        "claude_configured": cl_ok,
         "deepseek_configured": ds_ok,
         "gemini_configured": gm_ok,
         "failover_active": bool(ds_ok and ds_cooled and gm_ok),
@@ -231,14 +250,22 @@ def call_deepseek_json(
     reasoning_effort: str = "low",
     timeout_s: float = 75.0,
 ) -> tuple[dict[str, Any] | None, str]:
-    """Call DeepSeek (with automatic Gemini failover) expecting a JSON object."""
+    """Call Claude (when configured), else DeepSeek, with automatic Gemini failover, expecting a JSON object."""
+    if claude_provider.is_active():
+        cl_txt, cl_mode = claude_provider.json_call(system_prompt, messages, max_tokens=max_tokens, timeout_s=max(timeout_s, 120.0))
+        if cl_txt:
+            parsed = _extract_json_object(cl_txt)
+            if parsed is not None:
+                return parsed, cl_mode
+            return {"reply": cl_txt.strip(), "actions": [], "suggested_next_steps": []}, f"{cl_mode}_text"
     cfg = _get_config()
     ds_key = cfg["deepseek_key"]
     gm_key = cfg["gemini_key"]
     if not ds_key and not gm_key:
         return None, "no_llm_key"
+    messages = _sanitize_for_openai(messages)
 
-    full_msgs = [{"role": "system", "content": system_prompt}, *messages]
+    full_msgs = [{"role": "system", "content": system_prompt}, *_sanitize_for_openai(messages)]
     last_err = "llm_failed"
 
     if ds_key and not _is_deepseek_cooled_down(ds_key):
@@ -333,7 +360,11 @@ def call_deepseek_text(
     max_tokens: int = 8192,
     timeout_s: float = 55.0,
 ) -> str | None:
-    """Call DeepSeek (with automatic Gemini failover) for freeform technical review text."""
+    """Call Claude (when configured), else DeepSeek, with automatic Gemini failover, for freeform technical review text."""
+    if claude_provider.is_active():
+        cl_out = claude_provider.text_call(system_prompt, user_prompt, max_tokens=max_tokens, timeout_s=max(timeout_s, 120.0))
+        if cl_out:
+            return cl_out
     cfg = _get_config()
     ds_key = cfg["deepseek_key"]
     gm_key = cfg["gemini_key"]
@@ -585,9 +616,17 @@ def resolve_thinking_profile(thinking_level: str | None = None) -> dict[str, Any
     return dict(THINKING_LEVEL_PROFILES[norm])
 
 
+def _sanitize_for_openai(msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop Claude's stored content blocks before sending history to an OpenAI-compatible API."""
+    return [
+        {k: v for k, v in m.items() if k != claude_provider.ANTHROPIC_CONTENT_KEY} if isinstance(m, dict) and claude_provider.ANTHROPIC_CONTENT_KEY in m else m
+        for m in msgs
+    ]
+
+
 def _strip_reasoning_for_chat_fallback(msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for m in msgs:
+    for m in _sanitize_for_openai(msgs):
         if isinstance(m, dict) and "reasoning_content" in m:
             mc = dict(m)
             mc.pop("reasoning_content", None)
@@ -608,7 +647,19 @@ def call_deepseek_tools_turn(
     prefer_fast_chat: bool = True,
     timeout_s: float | None = None,
 ) -> tuple[dict[str, Any] | None, str, dict[str, int]]:
-    """Native Function/Tool-Calling turn supporting DeepSeek Primary + Automatic Gemini Failover with KV Prefix Caching."""
+    """Native Function/Tool-Calling turn: Claude (when configured), else DeepSeek, + Automatic Gemini Failover."""
+    if claude_provider.is_active():
+        cl_prof = resolve_thinking_profile(thinking_level)
+        cl_res, cl_mode, cl_usage = claude_provider.tools_turn(
+            system_prompt, messages, tools,
+            level=cl_prof["level"], max_tokens=int(max_tokens or cl_prof["max_tokens"]),
+            timeout_s=float(timeout_s or cl_prof["timeout_s"]),
+        )
+        if cl_usage.get("completion_tokens"):
+            _record_llm_usage(cl_usage)
+        if cl_res is not None:
+            cl_res["content"] = salvage_clean_prose(cl_res["content"])
+            return cl_res, cl_mode, cl_usage
     cfg = _get_config()
     ds_key = cfg["deepseek_key"]
     gm_key = cfg["gemini_key"]
@@ -620,7 +671,7 @@ def call_deepseek_tools_turn(
     is_reasoner = bool(prof["is_reasoner"])
     eff_max_tokens = min(int(max_tokens or prof["max_tokens"]), 8192)
     eff_timeout = float(timeout_s or prof["timeout_s"])
-    full_msgs = [{"role": "system", "content": system_prompt}, *messages]
+    full_msgs = [{"role": "system", "content": system_prompt}, *_sanitize_for_openai(messages)]
     last_err = "llm_failed"
 
     # 1. Primary DeepSeek path (skipped immediately during 402/401 cooldown)
@@ -758,7 +809,25 @@ def stream_deepseek_tools_turn(
     temperature: float | None = 0.2,
     timeout_s: float | None = None,
 ):
-    """Stream live reasoning, tokens, and native tool_calls from DeepSeek with instant Gemini SSE failover."""
+    """Stream live reasoning, tokens, and native tool_calls from Claude (when configured) or DeepSeek, with Gemini SSE failover."""
+    if claude_provider.is_active():
+        cl_prof = resolve_thinking_profile(thinking_level)
+        for ev_type, ev_payload in claude_provider.stream_tools_turn(
+            system_prompt, messages, tools,
+            level=cl_prof["level"], max_tokens=int(max_tokens or cl_prof["max_tokens"]),
+            timeout_s=float(timeout_s or cl_prof["timeout_s"]),
+        ):
+            if ev_type == "turn_end":
+                if ev_payload["usage"].get("completion_tokens"):
+                    _record_llm_usage(ev_payload["usage"])
+                ev_payload["content"] = salvage_clean_prose(ev_payload["content"])
+                yield (ev_type, ev_payload)
+                return
+            if ev_type == "error":
+                if ev_payload["usage"].get("completion_tokens"):
+                    _record_llm_usage(ev_payload["usage"])
+                break  # fall through to DeepSeek / Gemini
+            yield (ev_type, ev_payload)
     cfg = _get_config()
     ds_key = cfg["deepseek_key"]
     gm_key = cfg["gemini_key"]
@@ -771,7 +840,7 @@ def stream_deepseek_tools_turn(
     is_reasoner = bool(prof["is_reasoner"])
     eff_max_tokens = min(int(max_tokens or prof["max_tokens"]), 8192)
     eff_timeout = float(timeout_s or prof["timeout_s"])
-    full_msgs = [{"role": "system", "content": system_prompt}, *messages]
+    full_msgs = [{"role": "system", "content": system_prompt}, *_sanitize_for_openai(messages)]
 
     content_parts: list[str] = []
     reasoning_parts: list[str] = []

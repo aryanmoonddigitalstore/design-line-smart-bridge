@@ -492,6 +492,35 @@
                 <input type="text" id="dl-cfg-prefix" value="${hEsc(s.drawing_prefix || "")}" placeholder="e.g. DLSB-2026">
               </label>
             </div>
+          </div>
+
+          <div class="m-card" style="margin:0">
+            <h3 style="margin-bottom:8px">
+              <span>AI Assistant Model (Claude)</span>
+              <span class="m-badge ${s.anthropic_configured ? "ok" : "warn"}" id="dl-cfg-ai-badge">${s.anthropic_configured ? "Key saved" : "No key"}</span>
+            </h3>
+            <div class="gfc-meta-grid">
+              <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
+                <span>Anthropic API Key ${s.anthropic_configured ? `<small style="color:var(--green)">(Saved: ${hEsc(s.anthropic_key_masked)})</small>` : ""}</span>
+                <input type="password" id="dl-cfg-anthropic-key" placeholder="${s.anthropic_configured ? "Leave blank to keep saved key" : "Paste Anthropic API key"}" autocomplete="off">
+              </label>
+              <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
+                <span>Claude Model</span>
+                <input type="text" id="dl-cfg-claude-model" value="${hEsc(s.claude_model || "claude-opus-5-5")}">
+              </label>
+              <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700">
+                <span>Primary AI Provider</span>
+                <select id="dl-cfg-llm-primary" style="padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--ink)">
+                  <option value="claude" ${s.llm_primary !== "deepseek" ? "selected" : ""}>Claude (DeepSeek / Gemini as backup)</option>
+                  <option value="deepseek" ${s.llm_primary === "deepseek" ? "selected" : ""}>DeepSeek (Gemini as backup)</option>
+                </select>
+              </label>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
+              <button type="button" class="m-btn sm" id="dl-cfg-test-ai">Test AI Connection</button>
+              ${s.anthropic_configured ? `<button type="button" class="m-btn sm" id="dl-cfg-clear-anthropic">Remove Key</button>` : ""}
+              <span id="dl-cfg-ai-msg" style="font-size:12px;color:var(--ink2)">Save the key first, then test.</span>
+            </div>
           </div>`}
 
           ${isLocal ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:4px">
@@ -550,6 +579,9 @@
           consultant_name: ov.querySelector("#dl-cfg-firm")?.value || "DESIGN LINE CONSULTANCY SERVICES PVT LTD",
           client_name: ov.querySelector("#dl-cfg-client")?.value || "",
           drawing_prefix: ov.querySelector("#dl-cfg-prefix")?.value || "",
+          anthropic_api_key: ov.querySelector("#dl-cfg-anthropic-key")?.value || "",
+          claude_model: ov.querySelector("#dl-cfg-claude-model")?.value || "claude-opus-5-5",
+          llm_primary: ov.querySelector("#dl-cfg-llm-primary")?.value || "claude",
           ...(extraFlags || {}),
         };
         const res = await apiJson("/api/settings", {
@@ -574,6 +606,29 @@
 
     const sb = ov.querySelector("#dl-cfg-save");
     if (sb) sb.onclick = () => saveNow();
+
+    const clearAnthropicBtn = ov.querySelector("#dl-cfg-clear-anthropic");
+    if (clearAnthropicBtn) clearAnthropicBtn.onclick = () => saveNow({ clear_anthropic_key: true });
+
+    const testAiBtn = ov.querySelector("#dl-cfg-test-ai");
+    if (testAiBtn) {
+      testAiBtn.onclick = async () => {
+        const msgEl = ov.querySelector("#dl-cfg-ai-msg");
+        testAiBtn.disabled = true;
+        if (msgEl) { msgEl.style.color = "var(--ink2)"; msgEl.textContent = "Testing AI connection..."; }
+        try {
+          const r = await apiJson("/api/settings/test-ai", { method: "POST" });
+          if (msgEl) {
+            msgEl.style.color = r && r.ok ? "var(--green)" : "#dc2626";
+            msgEl.textContent = (r && (r.provider ? r.provider + ": " : "") + (r.detail || "")) || "No response.";
+          }
+        } catch (err) {
+          if (msgEl) { msgEl.style.color = "#dc2626"; msgEl.textContent = err.message; }
+        } finally {
+          testAiBtn.disabled = false;
+        }
+      };
+    }
 
     const testMidasBtn = ov.querySelector("#dl-cfg-test-midas");
     if (testMidasBtn) {

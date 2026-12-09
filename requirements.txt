@@ -18,3 +18,4 @@ psutil>=5.9.8
 midas-civil>=1.8.0
 ifcopenshell>=0.8.0
 google-genai>=1.0.0
+anthropic>=2.18.0,<3
