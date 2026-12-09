@@ -450,7 +450,8 @@ def _build_3d_concrete_bridge(
     hW = 0.5 * W
     ds = float(ctx.slab_thk_mm)
     wc = float(ctx.wc_thk_mm)
-    D_sup = float(ctx.super_depth_mm)
+    # `super_depth_mm` is the designed concrete depth D; the soffit lies D below the deck top, i.e. FRL - wc - D.
+    D_sup = float(ctx.super_depth_mm) + (0.0 if str(ctx.bridge_type or "").lower() in ("boxb", "truss", "arch", "cs", "extra", "susp") else wc)
     skew_tan = float(ctx.tan_skew)
     btype = str(ctx.bridge_type or "tbeam").lower()
 
@@ -1384,7 +1385,8 @@ def _build_3d_rebar_cages(
     btype = str(ctx.bridge_type or "tbeam").lower()
     W = float(ctx.deck_w_mm)
     ds = float(ctx.slab_thk_mm)
-    D_sup = float(ctx.super_depth_mm - ctx.wc_thk_mm)
+    # Designed concrete depth D (`super_depth_mm` excludes the wearing coat for girder / slab decks).
+    D_sup = float(ctx.super_depth_mm) - (float(ctx.wc_thk_mm) if btype in ("boxb", "truss", "arch", "cs", "extra", "susp") else 0.0)
     z_soffit = float(geom_meta["z_soffit"])
     used_templates: dict[str, str] = {}
     used_templates_meta: dict[str, dict[str, Any]] = {}
@@ -1703,6 +1705,8 @@ def _build_3d_rebar_cages(
                 bucket_key="deck",
                 max_draw_per_group=36,
                 girder_deck_slab_mode=True,
+                # Steel plate / box girder decks span transversely between girders: transverse-main SL-06 by default.
+                default_template_id_override="SL-06" if btype in ("splate", "sbox") else None,
             )
 
         # End & Intermediate Cross-Girders / Diaphragms on `psci` and `tbeam`

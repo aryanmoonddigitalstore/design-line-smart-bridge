@@ -1667,7 +1667,8 @@
           psci_girder: "PI-01",
           psc_box_1cell: "PB-01",
           cross_girder: "CG-01",
-          solid_slab: String(p.type || "").toLowerCase() === "psci" ? "SL-06" : "SL-01",
+          // Girder decks span transversely between girders -> transverse-main deck SL-06; solid-slab bridges keep SL-01.
+          solid_slab: ["psci", "tbeam", "splate", "sbox"].includes(String(p.type || "").toLowerCase()) ? "SL-06" : "SL-01",
           box_2cell: "BX-01",
           pier_cap: "PC-01",
           pier_rect: "PR-01",

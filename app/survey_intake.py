@@ -277,6 +277,22 @@ def _map_basic_kv(raw_map: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         "steel_grade": ("steelGrade", str),
         "proposed_frl_m": ("frl", float),
         "frl_m": ("frl", float),
+        "frl": ("frl", float),
+        "proposed_frl": ("frl", float),
+        "frl_rl": ("frl", float),
+        "frl_rl_m": ("frl", float),
+        "road_level": ("frl", float),
+        "road_level_m": ("frl", float),
+        "proposed_road_level": ("frl", float),
+        "proposed_road_level_m": ("frl", float),
+        "finished_road_level": ("frl", float),
+        "finished_road_level_m": ("frl", float),
+        "formation_level": ("frl", float),
+        "formation_level_m": ("frl", float),
+        "road_rl": ("frl", float),
+        "road_rl_m": ("frl", float),
+        "deck_level": ("frl", float),
+        "deck_level_m": ("frl", float),
         "basic_wind_speed_mps": ("wind", int),
         "basic_wind_speed_m_s": ("wind", int),
         "wind_speed": ("wind", int),
@@ -371,8 +387,12 @@ def _map_basic_kv(raw_map: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
 def _parse_survey_rows(headers: list[str], rows: list[list[Any]]) -> list[dict[str, Any]]:
     norm_h = [_norm_key(h) for h in headers]
     ch_i = next((i for i, h in enumerate(norm_h) if any(k in h for k in ("chainage", "ch", "dist", "station", "offset"))), 0 if len(norm_h) >= 2 else -1)
-    gl_i = next((i for i, h in enumerate(norm_h) if any(k in h for k in ("bed", "ngl", "natural", "gl", "ground", "rl", "elev", "level")) and "frl" not in h), 1 if len(norm_h) >= 2 else -1)
-    frl_i = next((i for i, h in enumerate(norm_h) if "frl" in h or "deck_rl" in h or "road_rl" in h), -1)
+    def _is_frl_header(h: str) -> bool:
+        # Proposed road / formation / deck level columns are the FRL, never the ground level.
+        return ("frl" in h or "deck_rl" in h or "road_rl" in h or "road_level" in h or "formation" in h
+                or "finished" in h or "deck_level" in h or "proposed" in h)
+    gl_i = next((i for i, h in enumerate(norm_h) if any(k in h for k in ("bed", "ngl", "natural", "gl", "ground", "rl", "elev", "level")) and not _is_frl_header(h)), 1 if len(norm_h) >= 2 else -1)
+    frl_i = next((i for i, h in enumerate(norm_h) if _is_frl_header(h)), -1)
     rem_i = next((i for i, h in enumerate(norm_h) if any(k in h for k in ("rem", "desc", "note", "point", "label"))), -1)
     if ch_i < 0 or gl_i < 0:
         return []
@@ -508,6 +528,23 @@ def parse_structured_file(filename: str, raw: bytes) -> dict[str, Any]:
                 pts = _parse_survey_rows(headers, data)
                 intake["survey_profile"] = pts
                 intake["notes"].append(f"Parsed {len(pts)} survey cross-section points from CSV.")
+                if not pts:
+                    # Two-column "Parameter, Value" CSV (e.g. FRL, HFL, Total Length): map it like a Project_Basic sheet.
+                    kv = {str(r[0] or "").strip(): (r[1] if len(r) > 1 else None) for r in [headers] + data if r and str(r[0] or "").strip()}
+                    p_map, df = _map_basic_kv(kv)
+                    intake["basic"].update(p_map)
+                    intake["doc_fields"].extend(df)
+                    for k, v in kv.items():
+                        nk = _norm_key(k)
+                        if nk in ("hfl", "hfl_m", "hfl_rl", "hfl_rl_m", "high_flood_level", "high_flood_level_m"):
+                            intake["hydraulics"]["hfl"] = _to_float(v)
+                        elif nk in ("lwl", "lwl_m", "low_water_level", "low_water_level_m"):
+                            intake["hydraulics"]["lwl"] = _to_float(v)
+                        elif "discharge" in nk:
+                            intake["hydraulics"]["dischargeQ"] = _to_float(v)
+                    intake["hydraulics"] = {k: v for k, v in intake["hydraulics"].items() if v is not None}
+                    if p_map:
+                        intake["notes"].append(f"Parsed {len(p_map)} parameter/value rows from CSV.")
         return intake
 
     if ext in (".xlsx", ".xlsm"):
@@ -897,11 +934,25 @@ def derive_site_engineering(intake: dict[str, Any]) -> dict[str, Any]:
             x0 = 0.0
         elif wetted_span_start is None:
             x0 = min_ch
-    frl_default = _to_float(basic.get("frl"))
-    if frl_default is None and pts:
-        frls = [p["frl"] for p in pts if p.get("frl") is not None]
-        if frls:
-            frl_default = sum(frls) / len(frls)
+    # Survey-profile FRL values govern; Project_Basic FRL is only the default "if the FRL column is blank"
+    # (as the sample template states). Using the basic value first replaced a surveyed FRL (e.g. 1640.571) by a
+    # template default (e.g. 100) at every station.
+    frl_basic = _to_float(basic.get("frl"))
+    frl_default = None
+    survey_frls = [p["frl"] for p in pts if p.get("frl") is not None] if pts else []
+    if survey_frls:
+        frl_default = sum(survey_frls) / len(survey_frls)
+        if frl_basic is not None and abs(frl_basic - frl_default) > 0.01:
+            notes.append(
+                f"Proposed FRL taken from the survey profile ({frl_default:.3f} m); Project_Basic FRL {frl_basic:.3f} m "
+                "applies only where the survey FRL column is blank."
+            )
+            if pts:
+                for p_ in pts:
+                    if p_.get("frl") is None:
+                        p_["frl"] = round(frl_basic, 3)
+    elif frl_basic is not None:
+        frl_default = frl_basic
     if frl_default is None and deepest_bed is not None:
         est_h = _to_float(basic.get("H")) or 8.0
         frl_default = deepest_bed + est_h

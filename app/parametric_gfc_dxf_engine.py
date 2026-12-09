@@ -678,7 +678,7 @@ def build_parametric_sh01_gad1(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
         ["Crossing / Hydraulics", (f"River Q={ctx.discharge_m3s:.0f} m3/s | V={ctx.velocity_ms:.2f} m/s" if ctx.is_river else "Dry Crossing / Overpass (No River)")],
         ["F.R.L. / Soffit RL", f"RL {ctx.frl_m:+.2f}m / RL {ctx.soffit_rl_m:+.2f}m"],
         ["H.F.L. / Freeboard" if ctx.is_river else "N.G.L. / Clear Ht", (f"RL {ctx.hfl_m:+.2f}m / FB={ctx.freeboard_m:.2f}m" if ctx.is_river else f"RL {ctx.lowest_bed_rl_m:+.2f}m / {ctx.soffit_rl_m - ctx.lowest_bed_rl_m:.2f}m")],
-        ["Pier / Abut Scour MSL" if ctx.is_river else "Site Scour Status", (f"RL {ctx.pier_scour_rl_m:+.2f}m / RL {ctx.abut_scour_rl_m:+.2f}m" if ctx.is_river else "Not Applicable (Dry Site)")],
+        [("Box Scour MSL" if ctx.family == "box_culvert" else "Pier / Abut Scour MSL") if ctx.is_river else "Site Scour Status", (f"RL {ctx.pier_scour_rl_m:+.2f}m / RL {ctx.abut_scour_rl_m:+.2f}m" if ctx.is_river else "Not Applicable (Dry Site)")],
         ["Foundation System", fnd_summary_str],
         ["Materials (Conc/Steel)", f"M{ctx.fck_super}/M{ctx.fck_sub} | {ctx.rebar_grade}"],
         [
@@ -731,7 +731,129 @@ def build_parametric_sh01_gad1(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
 # =============================================================================
 # SHEET SH02: GAD-2 — CROSS-SECTIONS, TRANSVERSE PIER & ARTICULATION DETAILS
 # =============================================================================
+def _build_sh02_box_culvert(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
+    """GAD sheet 2 for an RCC box bridge: barrel section through all cells, section along the barrel, corner haunch
+    detail and a geometry schedule. A box bridge has no girders, bearings, piers or separate abutments, so none are drawn."""
+    sh = FormalCadSheet(sheet_scale=100.0, drg_no=f"{ctx.title_meta.drawing_prefix}-GAD-102", sheet_no="02 OF 15", cad_settings=ctx.cad_settings)
+    sh.draw_formal_border_and_bottom_strip(
+        ctx.title_meta,
+        "GENERAL ARRANGEMENT DRAWING (SHEET 2 OF 2) - BOX BARREL SECTIONS & HAUNCH DETAIL",
+        scale_label="AS SHOWN",
+    )
+    sh.line((sh.p(295.0), sh.p(28.5)), (sh.p(295.0), sh.p(289.0)), layer="TITLEBLOCK")
+    bc = ctx.box_culvert_mm
+    n_c = max(1, int(round(float(bc.get("n_cells") or ctx.n_spans or 1))))
+    cw, hc = float(bc["cell_w_mm"]), float(bc["cell_h_mm"])
+    ts, tb, tw = float(bc["ts_mm"]), float(bc["tb_mm"]), float(bc["tw_mm"])
+    hn = float(bc.get("haunch_mm") or 0.0)
+    fill = float(bc.get("fill_mm") or 0.0)
+    wc = float(ctx.wc_thk_mm or 0.0)
+    W = n_c * cw + (n_c + 1) * tw
+    H = tb + hc + ts
+    hw = 0.5 * W
+
+    def _cell_poly(x0: float, x1: float, y0: float, y1: float, h: float) -> list[tuple[float, float]]:
+        h = max(0.0, min(h, 0.45 * (x1 - x0), 0.45 * (y1 - y0)))
+        return [(x0 + h, y0), (x1 - h, y0), (x1, y0 + h), (x1, y1 - h), (x1 - h, y1), (x0 + h, y1), (x0, y1 - h), (x0, y0 + h)]
+
+    # ---- VIEW 1: SECTION A-A ACROSS THE CELLS (along the road) ----
+    s_v1 = choose_clean_scale(max((W + 2400.0) / 160.0, (H + fill + 2200.0) / 72.0), min_scale=30.0, max_scale=200.0)
+    vp1 = ViewPort2D(sh, cx_paper=104.0, oy_paper=200.0, view_scale=s_v1)
+    vp1.rect(-hw, 0.0, hw, H, layer="CONC_SECTION")
+    cell_x = []
+    for i in range(n_c):
+        x0 = -hw + tw + i * (cw + tw)
+        cell_x.append((x0, x0 + cw))
+        vp1.poly(_cell_poly(x0, x0 + cw, tb, tb + hc, hn), layer="CONC_OUTLINE", closed=True)
+        vp1.text(x0 + 0.5 * cw, tb + 0.5 * hc, f"CELL {i + 1}", height_paper=1.10, layer="TEXT_MAIN", align="MIDDLE")
+    if fill > 1.0:
+        vp1.hatch_rect(-hw - 600.0, H, hw + 600.0, H + fill, pattern="ANSI31", scale=30.0, layer="HATCH_SOIL")
+        vp1.rect(-hw - 600.0, H, hw + 600.0, H + fill, layer="SUBSTRUCTURE")
+    if wc > 1.0:
+        vp1.rect(-hw - 600.0, H + fill, hw + 600.0, H + fill + wc, layer="WEARING_COAT")
+    vp1.pcc_stipple_rect(-hw - 150.0, -150.0, hw + 150.0, 0.0)
+    vp1.line((0.0, -sh.p(4.0) / vp1.zoom), (0.0, H + fill + wc + sh.p(4.0) / vp1.zoom), layer="CENTERLINE")
+    x_prev = -hw
+    for (x0, x1) in cell_x:
+        vp1.dim_h(x_prev, H, x0, H, H + fill + wc + sh.p(3.4) / vp1.zoom, height_paper=1.10)
+        vp1.dim_h(x0, H, x1, H, H + fill + wc + sh.p(3.4) / vp1.zoom, height_paper=1.10)
+        x_prev = x1
+    vp1.dim_h(x_prev, H, hw, H, H + fill + wc + sh.p(3.4) / vp1.zoom, height_paper=1.10)
+    vp1.dim_h(-hw, H, hw, H, H + fill + wc + sh.p(7.0) / vp1.zoom, height_paper=1.25)
+    vp1.dim_v(hw, 0.0, hw, tb, hw + sh.p(4.0) / vp1.zoom, height_paper=1.10)
+    vp1.dim_v(hw, tb, hw, tb + hc, hw + sh.p(4.0) / vp1.zoom, height_paper=1.10)
+    vp1.dim_v(hw, tb + hc, hw, H, hw + sh.p(4.0) / vp1.zoom, height_paper=1.10)
+    vp1.dim_v(-hw, 0.0, -hw, H, -hw - sh.p(4.0) / vp1.zoom, height_paper=1.20)
+    if fill > 1.0:
+        vp1.dim_v(-hw - 600.0, H, -hw - 600.0, H + fill, -hw - 600.0 - sh.p(4.0) / vp1.zoom, height_paper=1.05)
+    vp1.title_below_paper(146.0, f"SECTION A-A - {n_c}-CELL BOX BARREL ACROSS CELLS", x_paper_override=104.0)
+
+    # ---- VIEW 2: SECTION B-B ALONG THE BARREL (across the carriageway) ----
+    L_b = float(ctx.deck_w_mm)
+    s_v2 = choose_clean_scale(max((L_b + 2400.0) / 160.0, (H + fill + ctx.barrier_h_mm + 2000.0) / 72.0), min_scale=30.0, max_scale=200.0)
+    vp2 = ViewPort2D(sh, cx_paper=104.0, oy_paper=72.0, view_scale=s_v2)
+    hb = 0.5 * L_b
+    vp2.rect(-hb, H - ts, hb, H, layer="CONC_SECTION")
+    vp2.rect(-hb, 0.0, hb, tb, layer="CONC_SECTION")
+    vp2.rect(-hb, tb, hb, H - ts, layer="CONC_HIDDEN")
+    v_top = H + fill
+    if fill > 1.0:
+        vp2.hatch_rect(-hb, H, hb, v_top, pattern="ANSI31", scale=30.0, layer="HATCH_SOIL")
+    for sgn in (-1.0, +1.0):
+        vp2.rect(sgn * hb, v_top, sgn * (hb - ctx.barrier_w_mm), v_top + ctx.barrier_h_mm, layer="CRASH_BARRIER")
+    if wc > 1.0:
+        vp2.rect(-hb + ctx.barrier_w_mm, v_top, hb - ctx.barrier_w_mm, v_top + wc, layer="WEARING_COAT")
+    vp2.pcc_stipple_rect(-hb - 150.0, -150.0, hb + 150.0, 0.0)
+    vp2.dim_h(-hb, v_top + ctx.barrier_h_mm, hb, v_top + ctx.barrier_h_mm, v_top + ctx.barrier_h_mm + sh.p(3.6) / vp2.zoom, height_paper=1.20)
+    vp2.dim_v(hb, 0.0, hb, H, hb + sh.p(4.0) / vp2.zoom, height_paper=1.15)
+    vp2.text(0.0, 0.5 * H, f"BARREL LENGTH {int(round(L_b))} (= OVERALL DECK WIDTH)", height_paper=1.05, layer="DIM_LINE", align="MIDDLE")
+    vp2.title_below_paper(36.5, "SECTION B-B - ALONG BARREL (ACROSS CARRIAGEWAY)", x_paper_override=104.0)
+
+    # ---- VIEW 3: ENLARGED CORNER HAUNCH DETAIL (top-slab / outer-wall junction) ----
+    span_d = max(tw, ts) + max(hn, 200.0) + 700.0
+    s_v3 = choose_clean_scale(span_d / 60.0, min_scale=10.0, max_scale=50.0)
+    vp3 = ViewPort2D(sh, cx_paper=232.0, oy_paper=190.0, view_scale=s_v3)
+    vp3.poly([(0.0, 0.0), (tw, 0.0), (tw, -700.0), (0.0, -700.0)], layer="CONC_SECTION", closed=True)
+    vp3.poly([(0.0, 0.0), (tw + 700.0, 0.0), (tw + 700.0, ts), (0.0, ts)], layer="CONC_SECTION", closed=True)
+    if hn > 1.0:
+        vp3.poly([(tw, 0.0), (tw + hn, 0.0), (tw, -hn)], layer="CONC_SECTION", closed=True)
+        vp3.dim_h(tw, -hn, tw + hn, -hn, -hn - sh.p(3.6) / vp3.zoom, height_paper=1.05)
+    vp3.break_line_v(tw + 700.0, 0.5 * ts, 0.6 * ts)
+    vp3.break_line_h(0.5 * tw, -700.0, 0.6 * tw)
+    vp3.dim_h(0.0, ts, tw, ts, ts + sh.p(3.6) / vp3.zoom, height_paper=1.05)
+    vp3.dim_v(tw + 700.0, 0.0, tw + 700.0, ts, tw + 700.0 + sh.p(3.6) / vp3.zoom, height_paper=1.05)
+    vp3.title_below_paper(146.0, f"DETAIL 'C' - CORNER HAUNCH {int(hn)}x{int(hn)}", x_paper_override=232.0)
+
+    # ---- RIGHT COLUMN: GEOMETRY SCHEDULE + NOTES ----
+    rows = [["ITEM", "VALUE"],
+            ["Number of cells", str(n_c)],
+            ["Clear span of each cell", f"{int(round(cw))} mm"],
+            ["Clear height of cell", f"{int(round(hc))} mm"],
+            ["Top slab thickness", f"{int(round(ts))} mm"],
+            ["Bottom slab thickness", f"{int(round(tb))} mm"],
+            ["Wall thickness (outer & inner)", f"{int(round(tw))} mm"],
+            ["Corner haunch", f"{int(round(hn))} x {int(round(hn))} mm"],
+            ["Earth cushion over top slab", f"{int(round(fill))} mm"],
+            ["Overall width across cells", f"{int(round(W))} mm"],
+            ["Overall height", f"{int(round(H))} mm"],
+            ["Barrel length (deck width)", f"{int(round(L_b))} mm"],
+            ["Wearing coat", f"{int(round(wc))} mm"]]
+    y_after = _draw_table(sh, 298.0, 280.0, "BOX GEOMETRY SCHEDULE:-", [62.0, 46.0], rows, row_h_p=5.0, header_first=True)
+    notes = [
+        "ALL DIMENSIONS IN mm AND LEVELS IN m. LEVELS AS PER SH01 (GAD-101).",
+        "MONOLITHIC RCC BOX: NO BEARINGS, PIERS OR SEPARATE ABUTMENTS.",
+        "REINFORCEMENT OF TOP SLAB, BOTTOM SLAB, WALLS & HAUNCHES ON SH03.",
+        f"M15 PCC LEVELLING COURSE 150 THK BELOW BOTTOM SLAB; CONCRETE M{ctx.fck_super} FOR BOX.",
+        "REBAR LAPS STAGGERED PER IRC:112 CL. 15.2.2 (MAX 50% BARS AT ANY SECTION).",
+    ]
+    sh.draw_notes_and_legend_box(298.0, y_after - 4.0, 111.0, notes, include_rebar_legend=False)
+    auto_deoverlap_sheet_texts(sh)
+    return sh
+
+
 def build_parametric_sh02_gad2(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
+    if ctx.family == "box_culvert" and ctx.box_culvert_mm:
+        return _build_sh02_box_culvert(ctx)
     S = 100.0
     sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-GAD-102", sheet_no="02 OF 15", cad_settings=ctx.cad_settings)
     sh.draw_formal_border_and_bottom_strip(
@@ -1513,6 +1635,12 @@ def build_parametric_sh03_superstructure(ctx: UnifiedBridgeGFCContext) -> Formal
         # ---------------------------------------------------------------------
         st = ctx.steel_spec_mm
         L_half = 0.5 * L_g
+        # Truss / arch / suspension decks: the steel I-sections on this sheet are the deck stringers spanning between
+        # cross girders at the panel points (main truss on SH09), so they are drawn over one panel, not the full span.
+        is_truss_deck = ctx.bridge_type in ("truss", "arch", "susp")
+        if is_truss_deck:
+            n_pan = max(6, int((ctx.truss_spec_mm or {}).get("n_panels") or 8))
+            L_half = 0.5 * (ctx.spans_mm[0] / n_pan)
         D_g = ctx.super_depth_mm
         ds_g = ctx.slab_thk_mm
         tft, tfb, tw_s, bft, bfb = st["tft_mm"], st["tfb_mm"], st["tw_mm"], st["bft_mm"], st["bfb_mm"]
@@ -1561,12 +1689,13 @@ def build_parametric_sh03_superstructure(ctx: UnifiedBridgeGFCContext) -> Formal
         # C/L SYMMETRY on right edge + Callouts + Dims
         vp1.line((ug1, -D_g - sh.p(5.0) / vp1.zoom), (ug1, sh.p(9.5) / vp1.zoom), layer="CENTERLINE")
         vp1.text(ug1, sh.p(10.8) / vp1.zoom, "C/L SYMMETRY (MID-SPAN)", height_paper=1.02, layer="CENTERLINE", align="CENTER")
-        vp1.dim_h(ug0, 0.0, ug1, 0.0, sh.p(7.5) / vp1.zoom, text_override=f"HALF SPAN = {int(round(L_half))} (IS:2062 {ctx.steel_grade})", height_paper=1.20)
+        vp1.dim_h(ug0, 0.0, ug1, 0.0, sh.p(7.5) / vp1.zoom, text_override=(f"HALF PANEL = {int(round(L_half))} (IS:2062 {ctx.steel_grade})" if is_truss_deck else f"HALF SPAN = {int(round(L_half))} (IS:2062 {ctx.steel_grade})"), height_paper=1.20)
         vp1.dim_v(ug0, -D_g, ug0, 0.0, ug0 - sh.p(5.2) / vp1.zoom, height_paper=1.20)
         vp1.bar_callout((ug0 + 0.25 * L_half, v_tfl + 120.0), (ug0 + 0.25 * L_half, sh.p(4.0) / vp1.zoom), "SC1", "DIA 22 STUDS @150/225", "right", radius_paper=1.55)
         vp1.leader_note((u_spl, -0.5 * D_g), (u_spl + 750.0, -D_g - sh.p(6.0) / vp1.zoom), ["HSFG M24 BOLTED FIELD SPLICE"], side="right", height_paper=1.05)
         vp1.leader_note((u_brg + 2.0 * p_step, -0.5 * D_g), (u_brg + 1.6 * p_step, -D_g - sh.p(6.0) / vp1.zoom), [f"VERT. WEB STIFFENERS @{int(round(p_step))}"], side="left", height_paper=1.02)
-        vp1.title_below_paper(184.0, "HALF-SPAN STEEL PLATE GIRDER ELEVATION (STIFFENERS, SPLICE & STUDS)", x_paper_override=152.0)
+        vp1.title_below_paper(184.0, ("DECK STRINGER ELEVATION BETWEEN CROSS GIRDERS (HALF PANEL) - MAIN TRUSS ON SH09" if is_truss_deck
+                                      else "HALF-SPAN STEEL PLATE GIRDER ELEVATION (STIFFENERS, SPLICE & STUDS)"), x_paper_override=152.0)
 
         # ---- BOTTOM-LEFT ([14..186] x [34..174]): MULTI-GIRDER COMPOSITE CROSS-SECTION WITH K-BRACING & JACKS ----
         g_sp = max(2000.0, min(3200.0, float(ctx.girder_spacing_mm or 2500.0)))
@@ -1605,7 +1734,7 @@ def build_parametric_sh03_superstructure(ctx: UnifiedBridgeGFCContext) -> Formal
         vp2.dim_h(u_gL, -D_g, u_gR, -D_g, -D_g - 380.0, height_paper=1.18)
         vp2.dim_v(u_d1, -D_g, u_d1, 0.0, u_d1 + 260.0, height_paper=1.18)
         vp2.dim_v(u_d0, -ds_g, u_d0, 0.0, u_d0 - 240.0, height_paper=1.08)
-        vp2.title_below_paper(36.5, "COMPOSITE MULTI-GIRDER SECTION, K-BRACING & JACKS", x_paper_override=98.0)
+        vp2.title_below_paper(36.5, ("COMPOSITE DECK STRINGER SECTION & BRACING" if is_truss_deck else "COMPOSITE MULTI-GIRDER SECTION, K-BRACING & JACKS"), x_paper_override=98.0)
 
         # Bottom-Right-of-Main ([192..291]): Split Deck Plan + M40 Crash Barrier
         vp3 = ViewPort2D(sh, cx_paper=241.0, oy_paper=142.0, view_scale=choose_clean_scale(ctx.deck_w_mm / 44.0, min_scale=75.0, max_scale=250.0))
@@ -1641,7 +1770,7 @@ def build_parametric_sh03_superstructure(ctx: UnifiedBridgeGFCContext) -> Formal
 
         y_after = sh.draw_vector_bbs_schedule(297.0, 283.0, ctx.bbs_sh03, row_h_p=7.0)
         notes_sc = [
-            f"STRUCTURAL STEEL: IS:2062 {ctx.steel_grade} PLATES — TOP FLG {int(bft)}x{int(tft)}, WEB {int(st['hw_mm'])}x{int(tw_s)}, BOT FLG {int(bfb)}x{int(tfb)}mm.",
+            ("MAIN TRUSS MEMBERS, GUSSETS & CAMBER: SEE SH09. " if is_truss_deck else "") + f"STRUCTURAL STEEL: IS:2062 {ctx.steel_grade} PLATES — TOP FLG {int(bft)}x{int(tft)}, WEB {int(st['hw_mm'])}x{int(tw_s)}, BOT FLG {int(bfb)}x{int(tfb)}mm.",
             "SHEAR CONNECTORS: DIA 22x150mm HEADED NELSON STUDS (IS:11384 / IRC:22), 2-3 ROWS @ 150 END / 225 MID.",
             "ALL FIELD SPLICES WITH M24 10.9 HSFG BOLTS; VERTICAL STIFFENERS WELDED BOTH SIDES OF WEB.",
             f"DECK SLAB M{ctx.fck_super} & M40 CRASH BARRIER; TMT {ctx.rebar_grade}, CLEAR COVER {int(d_cfg.cover_mm)}mm.",
@@ -1870,8 +1999,11 @@ def build_parametric_sh03_superstructure(ctx: UnifiedBridgeGFCContext) -> Formal
     notes_sh03 = [
         opt_note_sh03,
         f"CONCRETE M{ctx.fck_super} (M40 CRASH BARRIERS); TMT {ctx.rebar_grade} PER IS:1786 / IRC:112-2020.",
-        f"CLEAR COVER = {int(g_cfg.cover_mm)}mm IN GIRDERS/BOX WEBS; {int(d_cfg.cover_mm)}mm IN DECK SLAB.",
-        "PROVIDE 32ø SPACER BARS @ 1000 C/C BETWEEN MULTI-LAYER GIRDERS & STAGGER 52d LAPS.",
+        (f"CLEAR COVER = {int(d_cfg.cover_mm)}mm IN SOLID SLAB." if ctx.family == "rcc_slab"
+         else f"CLEAR COVER = {int(g_cfg.cover_mm)}mm IN BOX SLABS & WALLS." if ctx.family == "box_culvert"
+         else f"CLEAR COVER = {int(g_cfg.cover_mm)}mm IN GIRDERS/BOX WEBS; {int(d_cfg.cover_mm)}mm IN DECK SLAB."),
+        ("PROVIDE 32ø SPACER BARS @ 1000 C/C BETWEEN BAR LAYERS & STAGGER 52d LAPS." if ctx.family in ("rcc_slab", "box_culvert")
+         else "PROVIDE 32ø SPACER BARS @ 1000 C/C BETWEEN MULTI-LAYER GIRDERS & STAGGER 52d LAPS."),
     ]
     sh.draw_notes_and_legend_box(297.0, y_after - 3.2, 112.0, notes_sh03, include_rebar_legend=True)
     auto_deoverlap_sheet_texts(sh)
@@ -2343,9 +2475,9 @@ def build_parametric_sh05_abutment_foundation(ctx: UnifiedBridgeGFCContext) -> F
     st_sum = summarize_context_steel(ctx)
     sum_rows = [
         ["SHEET / GROUP", "TONNAGE (MT)"],
-        ["SH03 Superstructure", f"{st_sum['sh03_mt']:.3f} MT"],
-        ["SH04 Pier / Approach", f"{st_sum['sh04_mt']:.3f} MT"],
-        ["SH05 Abut. & Found.", f"{st_sum['sh05_mt']:.3f} MT"],
+        ["Superstructure + Deck", f"{st_sum['super_mt']:.3f} MT"],
+        ["Substructure", f"{st_sum['sub_mt']:.3f} MT"],
+        ["Foundation", f"{st_sum['fnd_mt']:.3f} MT"],
         [f"TOTAL ({ctx.rebar_grade})", f"{st_sum['total_mt']:.3f} MT"],
     ]
     y_st_after = _draw_table(sh, 220.0, 184.0, "TOTAL BRIDGE REBAR:-", [44.0, 27.0], sum_rows, row_h_p=5.2, header_first=True)
@@ -2387,6 +2519,51 @@ SHEET_BUILDERS = {
 }
 
 
+# Sheets that do not belong to a structure type. Every pack used to contain all 15 sheets, so e.g. an RCC solid slab
+# pack carried the PSC post-tensioning end-block sheet (SH11, spirals and I-girder sections) and a box culvert carried
+# bearing and cross-girder sheets.
+#   SH04 pier & cap ............ only when the bridge has piers
+#   SH07 deck plan + end cross-girder ... girder decks only (a solid slab has no separate deck or cross girders)
+#   SH11 PT end-block .......... PSC only
+#   SH12 RCC cross-girder jacking ... RCC T-beam and PSC only (steel bridges use cross-frames, shown on SH09)
+#   SH10 girder shuttering ...... girder / steel bridges only (end-block, web taper and pre-camber of girders)
+#   SH05/SH06/SH09/SH13/SH14/SH15 not for box culverts: a monolithic box has no abutments, separate foundations,
+#                                 bearings or specialist superstructure; its whole geometry is on SH02 and its steel on SH03
+_SHEETS_NOT_FOR_FAMILY: dict[str, set[str]] = {
+    "rcc_slab": {"SH07", "SH10", "SH11", "SH12"},
+    "rcc_tbeam": {"SH11"},
+    "psc_igirder": set(),
+    "psc_box": set(),
+    "steel_composite": {"SH11", "SH12"},
+    "box_culvert": {"SH04", "SH05", "SH06", "SH07", "SH09", "SH10", "SH11", "SH12", "SH13", "SH14", "SH15"},
+}
+
+
+def applicable_sheet_ids(ctx: UnifiedBridgeGFCContext) -> list[str]:
+    """Sheet ids (catalogue order) that apply to the current bridge type and span arrangement."""
+    skip = set(_SHEETS_NOT_FOR_FAMILY.get(str(ctx.family or ""), set()))
+    if int(ctx.n_spans or 1) < 2:
+        skip.add("SH04")
+    return [c["id"] for c in SHEET_CATALOG if c["id"] not in skip]
+
+
+def _renumber_sheet(sh: FormalCadSheet, idx: int, n_total: int) -> None:
+    """Rewrite the title-block 'NN OF 15' text to the position in the type-specific set."""
+    old = str(getattr(sh, "sheet_no", "") or "")
+    new = f"{idx:02d} OF {n_total:02d}"
+    if not old or old == new:
+        return
+    for e in sh.msp.query("TEXT MTEXT"):
+        try:
+            if e.dxftype() == "TEXT" and e.dxf.text == old:
+                e.dxf.text = new
+            elif e.dxftype() == "MTEXT" and e.text == old:
+                e.text = new
+        except Exception:
+            pass
+    sh.sheet_no = new
+
+
 def generate_single_gfc_sheet(
     payload: dict[str, Any] | None,
     sheet_id: str = "SH01",
@@ -2398,7 +2575,11 @@ def generate_single_gfc_sheet(
         sid = "SH01"
 
     ctx = payload if hasattr(payload, "bridge_type") and hasattr(payload, "spans_mm") else extract_unified_gfc_context(payload)
+    applicable = applicable_sheet_ids(ctx)
+    if sid not in applicable:
+        raise ValueError(f"Sheet {sid} does not apply to a {ctx.bridge_type.upper()} bridge with {ctx.n_spans} span(s). Sheets for this bridge: {', '.join(applicable)}.")
     sh = SHEET_BUILDERS[sid](ctx)
+    _renumber_sheet(sh, applicable.index(sid) + 1, len(applicable))
 
     base_dir = Path(out_dir) if out_dir else (Path(__file__).resolve().parent.parent / "generated_gfc_sheets")
     base_dir.mkdir(parents=True, exist_ok=True)
@@ -2435,6 +2616,7 @@ def generate_single_gfc_sheet(
         "png_filename": png_path.name,
         "dxf_filename": dxf_path.name,
         "audit": audit,
+        "applicable_sheets": applicable,
         "steel_summary": steel_sum,
         "cad_settings_applied": ctx.cad_settings,
         "active_templates": {
@@ -2467,9 +2649,13 @@ def generate_complete_5sheet_gfc_pack(
     base_dir.mkdir(parents=True, exist_ok=True)
 
     sheets_out: list[dict[str, Any]] = []
+    applicable = applicable_sheet_ids(ctx)
     for cat in SHEET_CATALOG:
         sid = cat["id"]
+        if sid not in applicable:
+            continue
         sh = SHEET_BUILDERS[sid](ctx)
+        _renumber_sheet(sh, applicable.index(sid) + 1, len(applicable))
         stem = f"{sid}_{cat['code']}_{safe_btype}_{len_tag}"
         dxf_p = base_dir / f"{stem}.dxf"
         pdf_p = base_dir / f"{stem}.pdf"
@@ -2489,17 +2675,17 @@ def generate_complete_5sheet_gfc_pack(
         })
 
     # Write Master IS:2502 BBS CSV + Context JSON (All Reinforcement Sheets SH03..SH15)
-    all_bbs = (
-        [("SH03", r) for r in ctx.bbs_sh03]
-        + [("SH04", r) for r in ctx.bbs_sh04]
-        + [("SH05", r) for r in ctx.bbs_sh05]
-        + [("SH06", r) for r in ctx.bbs_sh06]
-        + [("SH07", r) for r in ctx.bbs_sh07]
-        + [("SH08", r) for r in ctx.bbs_sh08]
-        + [("SH11", r) for r in ctx.bbs_sh11]
-        + [("SH12", r) for r in ctx.bbs_sh12]
-        + [("SH15", r) for r in ctx.bbs_sh13]
-    )
+    all_bbs = [
+        (s_id, r)
+        for s_id, rows_s in (
+            ("SH03", ctx.bbs_sh03), ("SH04", ctx.bbs_sh04), ("SH05", ctx.bbs_sh05), ("SH06", ctx.bbs_sh06),
+            ("SH07", ctx.bbs_sh07), ("SH08", ctx.bbs_sh08), ("SH11", ctx.bbs_sh11), ("SH12", ctx.bbs_sh12),
+            ("SH15", ctx.bbs_sh13),
+        )
+        if s_id in applicable  # schedules of sheets that are not issued for this type are not listed
+        for r in rows_s
+        if not (ctx.family == "box_culvert" and ("pedestal" in r.member_location.lower() or "bearing" in r.member_location.lower()))
+    ]
     csv_path = base_dir / f"MASTER_IS2502_BBS_{safe_btype}_{len_tag}.csv"
     with csv_path.open("w", newline="", encoding="utf-8") as cf:
         wr = csv.writer(cf)
@@ -2552,6 +2738,7 @@ def generate_complete_5sheet_gfc_pack(
         "skew_deg": ctx.skew_deg,
         "midas_verified": ctx.midas_verified,
         "midas_run_id": ctx.midas_run_id,
+        "applicable_sheets": applicable,
         "steel_summary": steel_sum,
         "psci_autolisp_sd": psci_lsp_extra,
         "autolisp_shop_drawings": autolisp_sd_pack,

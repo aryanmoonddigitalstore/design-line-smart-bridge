@@ -133,9 +133,11 @@ def compute_deep_engineering_calcs(
     # 2. Deep Hydraulics & Hydrodynamic Water Current (IRC:5, IRC:6 Cl. 210, IRC:78)
     Q = float(hyd["Q"])
     Pw_lacey = round(4.8 * math.sqrt(max(1.0, Q)), 2) if ctx.is_river else 0.0
-    L_eff_w = round(max(10.0, L_tot * 0.88), 2)
+    L_eff_w = round(float(hyd.get("L_eff") or max(10.0, L_tot * 0.88)), 2)
     depth_flow = round(max(1.5, float(ctx.hfl_m) - float(ctx.bed_m)), 2) if ctx.is_river else 0.0
-    V_mean = round(Q / max(1.0, L_eff_w * max(1.0, depth_flow)), 2) if ctx.is_river else 0.0
+    # Stage-1 velocity V = Q / A over the surveyed section when available (same value the app checks); else the
+    # rectangular estimate Q / (Le x y).
+    V_mean = round(float(hyd.get("V") or 0.0) or (Q / max(1.0, L_eff_w * max(1.0, depth_flow))), 2) if ctx.is_river else 0.0
     V_max = round(math.sqrt(2.0) * V_mean, 2) if ctx.is_river else 0.0
     K_drag = 0.66 if ctx.pier_type != "wall" else 0.78  # Circular / semicircular cutwater
     P_water_kpa = round(0.51 * K_drag * (V_max ** 2), 2) if ctx.is_river else 0.0
@@ -143,7 +145,12 @@ def compute_deep_engineering_calcs(
     # Molesworth Afflux check
     area_unob = max(10.0, L_eff_w * max(1.0, depth_flow))
     area_ob = max(5.0, area_unob - max(0, n_spans - 1) * (float(ctx.pier_dia_mm) / 1000.0) * depth_flow)
-    afflux_m = round(((V_mean ** 2) / 17.85 + 0.015) * ((area_unob / area_ob) ** 2 - 1.0), 3) if ctx.is_river else 0.0
+    if ctx.is_river and float(hyd.get("area_unob") or 0) > 0 and float(hyd.get("area_ob") or 0) > 0:
+        # Same Molesworth evaluation as the app (IRC:SP:13): h = (V^2/17.88 + 0.015)((A/a)^2 - 1)
+        area_unob, area_ob = float(hyd["area_unob"]), float(hyd["area_ob"])
+        afflux_m = round(float(hyd.get("afflux") or 0.0), 3)
+    else:
+        afflux_m = round(((V_mean ** 2) / 17.88 + 0.015) * ((area_unob / area_ob) ** 2 - 1.0), 3) if ctx.is_river else 0.0
 
     # 3. Courbon's Transverse Live Load Distribution across Girders (IRC:6)
     g_xs = [round((gi - (nG - 1) / 2.0) * g_sp, 3) for gi in range(nG)]
@@ -391,7 +398,12 @@ def compute_deep_engineering_calcs(
     tau_c_1way = round(0.12 * min(2.0, 1.0 + math.sqrt(200.0 / d_pcap_mm)) * ((100.0 * 0.0035 * fck_sub) ** (1.0 / 3.0)), 3)
 
     # 11. Diameter-Wise Steel Tonnage Breakdown & Concrete Volumes
-    bbs_all = list(ctx.bbs_sh03) + list(ctx.bbs_sh04) + list(ctx.bbs_sh05)
+    _raw = getattr(ctx, "raw", None)
+    if _raw is not None:
+        from app.parametric_gfc_context import complete_bbs_rows
+        bbs_all = complete_bbs_rows(_raw)
+    else:
+        bbs_all = list(ctx.bbs_sh03) + list(ctx.bbs_sh04) + list(ctx.bbs_sh05)
     dia_map: dict[int, dict[str, float]] = {}
     for r in bbs_all:
         d_mm = int(r.dia_mm)
@@ -817,10 +829,10 @@ def build_detailed_report_chapters(
     if ctx.is_river:
         ch2_blocks.extend([
             ("sub", "2.1 Hydrological Regime, Lacey's Waterway & Scour Depth Derivation (IRC:5 & IRC:78 Cl. 703)"),
-            ("p", f"The bridge spans an alluvial/channel crossing with Design High Flood Level (HFL) at RL {ctx.hfl_m:+.2f} m and Lowest Bed Level at RL {ctx.bed_m:+.2f} m (flow depth y = {hd['depth_flow']:.2f} m). Design flood discharge Q = {hyd['Q']:,.1f} m³/s with Lacey's silt factor f = {hyd['f']:.2f} governs waterway adequacy, afflux, vertical clearance, and maximum scour levels for foundation fixity."),
+            ("p", f"The bridge spans an alluvial/channel crossing with Design High Flood Level (HFL) at RL {ctx.hfl_m:+.2f} m and Lowest Bed Level at RL {ctx.bed_m:+.2f} m (flow depth y = {hd['depth_flow']:.2f} m). Design flood discharge Qf = {hyd['Q']:,.1f} m³/s (input Q = {float(hyd.get('Q_input') or 0):,.1f} m³/s; source: {hyd.get('source', '')}) with Lacey's silt factor f = {hyd['f']:.2f} governs waterway adequacy, afflux, vertical clearance, and maximum scour levels for foundation fixity."),
             ("eq", "Lacey's Scour & Afflux", f"Regime Perimeter Pw = 4.8·√Q = {hd['Pw_lacey']:.2f} m | Effective Linear Waterway Leff = {hd['L_eff']:.2f} m | Discharge Intensity Db = Q / Leff = {hyd['Db']:.2f} m³/s/m → Normal Scour dsm = 1.34·(Db²/f)^(1/3) = {hyd['dsm']:.2f} m → Max Pier Scour = 2.0·dsm = {hyd['scour_pier']:.2f} m (MSL {ctx.pier_scour_rl_m:+.2f} m) | Max Abutment Scour = 1.27·dsm = {hyd['scour_abut']:.2f} m (MSL {ctx.abut_scour_rl_m:+.2f} m) | Molesworth Afflux = {hd['afflux_m']:.3f} m."),
             ("sub", "2.2 Hydrodynamic Water Current Force on Piers (IRC:6-2017 Cl. 210)"),
-            ("p", f"Mean stream velocity V_mean = Q / (Leff × y) = {hd['V_mean']:.2f} m/s; maximum surface velocity at pier nose V_max = √2 · V_mean = {hd['V_max']:.2f} m/s. Per IRC:6 Cl. 210.3, hydrodynamic pressure intensity is triangular from zero at scour/bed to maximum P = 0.51·K·V_max² at HFL (shape drag constant K = {hd['K_drag']:.2f} for circular/cutwater pier)."),
+            ("p", f"Mean stream velocity V_mean = {'Q / A (surveyed section)' if float(hyd.get('V') or 0) > 0 else 'Q / (Leff × y)'} = {hd['V_mean']:.2f} m/s; maximum surface velocity at pier nose V_max = √2 · V_mean = {hd['V_max']:.2f} m/s. Per IRC:6 Cl. 210.3, hydrodynamic pressure intensity is triangular from zero at scour/bed to maximum P = 0.51·K·V_max² at HFL (shape drag constant K = {hd['K_drag']:.2f} for circular/cutwater pier)."),
             ("eq", "Water Current Force", f"Peak Pressure P_max = 0.51 × {hd['K_drag']:.2f} × ({hd['V_max']:.2f})² = {hd['P_water_kpa']:.2f} kN/m² | Total Water Drag Force on Pier F_water = 0.5 × {hd['P_water_kpa']:.2f} × {float(ctx.pier_dia_mm)/1000.0:.2f} × {hd['depth_flow']:.2f} × {ctx.pier_col_count} = {hd['F_water_pier']:.1f} kN (acting at 2/3·y above bed; +20° obliquity transverse component checked per Cl. 210.5)."),
         ])
     else:
@@ -832,10 +844,10 @@ def build_detailed_report_chapters(
     ch2_blocks.extend([
         ("table", ["Hydraulic / Clearance Parameter", "IRC Formula / Clause", "Computed Value", "Code Requirement", "Status"], [
             ["Vertical Clearance (Soffit − HFL/GL)", "IRC:5 Cl. 106.2.1", f"{hyd['vc_avail']:.2f} m", f">= {hyd['vc_req']:.2f} m", "PASS" if hyd["vc_avail"] >= hyd["vc_req"] else "CHECK"],
-            ["Design Discharge Q & Intensity Db", "Db = Q / Leff", f"Q={hyd['Q']:,.0f} m³/s | Db={hyd['Db']:.2f}" if ctx.is_river else "Dry Crossing", "IRC:5 / IRC:78", "PASS"],
+            ["Design Discharge Q & Intensity Db", "Db = Q / Leff", f"Q={hyd['Q']:,.0f} m³/s | Db={hyd['Db']:.2f}" if ctx.is_river else "Dry Crossing", "IRC:5 / IRC:78", ("INFO" if float(hyd['Q']) > 0 else "UNVERIFIED: Q not in the provided input") if ctx.is_river else "N/A"],
             ["Lacey Normal Scour Depth (dsm)", "1.34·(Db²/f)^(1/3)", f"{hyd['dsm']:.2f} m (f={hyd['f']:.2f})" if ctx.is_river else "0.00 m", "IRC:78 Cl. 703.2", "PASS"],
             ["Maximum Scour (Pier / Abutment)", "2.0·dsm / 1.27·dsm", f"{hyd['scour_pier']:.2f} m / {hyd['scour_abut']:.2f} m" if ctx.is_river else "0.00 m", f"Pier MSL {ctx.pier_scour_rl_m:+.2f}m", "PASS"],
-            ["Afflux (Molesworth) & Water Current", "IRC:6 Cl. 210", f"h={hd['afflux_m']:.3f}m | Fw={hd['F_water_pier']:.1f} kN" if ctx.is_river else "N/A (Dry)", "Afflux <= 0.30 m", "PASS"],
+            ["Afflux (Molesworth) & Water Current", "IRC:6 Cl. 210", f"h={hd['afflux_m']:.3f}m | Fw={hd['F_water_pier']:.1f} kN" if ctx.is_river else "N/A (Dry)", "Afflux <= 0.30 m", ("PASS" if hd["afflux_m"] <= 0.30 else "CHECK") if ctx.is_river else "N/A"],
         ], [29, 21, 21, 18, 11], 7.6),
         ("sub", "2.3 Geotechnical Subsurface Basis & Active Earth Pressure (Coulomb & Mononobe-Okabe)"),
         ("p", f"Subsurface foundation design adopts Net Safe Bearing Capacity SBC = {ab['sbc']:.0f} kPa (increased by 25% under seismic load combinations per IRC:78 Cl. 706.3.4) and granular free-draining backfill behind abutments (dry density γ = 18.0 kN/m³, internal friction angle φ = {ab['phi']:.1f}°, wall friction δ = 2/3·φ = {ab['delta']:.1f}°, horizontal seismic coefficient αh = {seis['ah']:.4f}, vertical αv = {seis['av']:.4f})."),
@@ -1550,7 +1562,7 @@ def build_detailed_report_chapters(
         bbs_rows_all.extend(getattr(ctx, "bbs_sh13", []) or [])
 
     ch12_blocks: list[tuple[Any, ...]] = [
-        ("p", f"Total Reinforcement Steel Summary (1:1 Synced with Active Rebar Templates & Stage-3 AutoCAD Drawings): Superstructure (SH03) = {ss['sh03_mt']:.3f} MT  |  Substructure (SH04) = {ss['sh04_mt']:.3f} MT  |  Foundation (SH05) = {ss['sh05_mt']:.3f} MT  |  GRAND TOTAL STEEL = {ss['total_mt']:.3f} MT (Estimated Overall Steel Intensity = {bd['steel_intensity']:.1f} kg/m³ of structural concrete)."),
+        ("p", f"Total Reinforcement Steel Summary (1:1 Synced with Active Rebar Templates & Stage-3 AutoCAD Drawings): Superstructure = {ss['super_mt']:.3f} MT  |  Substructure = {ss['sub_mt']:.3f} MT  |  Foundation = {ss['fnd_mt']:.3f} MT  |  GRAND TOTAL STEEL = {ss['total_mt']:.3f} MT (Estimated Overall Steel Intensity = {bd['steel_intensity']:.1f} kg/m³ of structural concrete)."),
         ("sub", "12.1 Diameter-Wise Reinforcement Steel Tonnage Summary (Procurement Schedule)"),
         ("table", ["Bar Diameter", "Unit Wt (kg/m)", "Total Bar Count (Nos)", "Total Cut Length (m)", "Total Weight (kg)", "Total Weight (MT)"], [
             [f"T{d['dia']} ({d['dia']} mm)", f"{d['dia'] * d['dia'] / 162.2:.3f}", f"{d['bars']:,}", f"{d['len_m']:,.1f}", f"{d['wt_kg']:,.1f}", f"{d['wt_mt']:.3f}"]

@@ -47,6 +47,7 @@ from app.parametric_gfc_context import (
     UnifiedBridgeGFCContext,
     extract_unified_gfc_context,
     summarize_context_steel,
+    complete_bbs_rows,
 )
 from app.segment_ast_checker import _studio_comp_for_bridge_super, evaluate_studio_segment_ast
 from app.user_settings import load_raw_settings
@@ -643,15 +644,36 @@ def _compute_engineering_dossier_data(
     av_vert = round((2.0 / 3.0) * ah_horiz, 4)
 
     # Hydraulics & Scour (IRC:5 & IRC:78-2014 Cl. 703)
-    Q_des = _f(P.get("Q") or res.get("Q") or (res.get("hyd") or {}).get("Q"), 850.0 if ctx.is_river else 0.0)
-    silt_f = _f(P.get("f") or P.get("silt_f"), 1.0)
-    L_waterway = max(L_tot * 0.88, 10.0)
-    Db = (Q_des / L_waterway) if (ctx.is_river and L_waterway > 0) else 0.0
-    dsm = (1.34 * ((Db ** 2) / max(0.4, silt_f)) ** (1.0 / 3.0)) if (ctx.is_river and Db > 0) else 0.0
+    # The Stage-1 engine (`res.siteCtx`) is the reviewed source: Q (input), Qf = Q x factor (IRC:78 Cl. 703.1.1),
+    # V = Q / A from the surveyed section, Le, Lacey dsm, Molesworth afflux and the vertical clearance including afflux.
+    # The report used to recompute these with its own assumptions (Q = 850 m3/s default because it read `P.Q`, silt
+    # factor from `P.f`, Le = 0.88 L, rectangular V), so it disagreed with the app and the drawings.
+    sc_h = res.get("siteCtx") if isinstance(res.get("siteCtx"), dict) else {}
+    hyd_src = "Stage-1 site context"
+    q_in = _f(sc_h.get("qEff"), 0.0) or _f(P.get("dischargeQ"), 0.0)
+    silt_f = _f(P.get("siltF"), 0.0) or 1.0
+    if ctx.is_river and _f(sc_h.get("laceyDsm"), 0.0) > 0 and _f(sc_h.get("qDesign"), 0.0) > 0 and _f(sc_h.get("leEff"), 0.0) > 0:
+        Q_des = _f(sc_h.get("qDesign"), 0.0)
+        L_waterway = _f(sc_h.get("leEff"), 0.0)
+        Db = Q_des / L_waterway
+        dsm = _f(sc_h.get("laceyDsm"), 0.0)
+    elif ctx.is_river and q_in > 0:
+        # Simple (non-survey) mode with a discharge given: same IRC:78 formulas, Le from the bridge length is NOT the
+        # engine's basis, so the result is marked unverified.
+        hyd_src = "Recomputed (no surveyed section): unverified"
+        q_fac = 1.30 if q_in <= 500 else (1.30 - 0.10 * (q_in - 500) / 2500 if q_in <= 3000 else (1.20 - 0.10 * (q_in - 3000) / 7000 if q_in <= 10000 else 1.10))
+        Q_des = q_in * q_fac
+        L_waterway = max(L_tot * 0.88, 10.0)
+        Db = Q_des / L_waterway
+        dsm = 1.34 * ((Db ** 2) / max(0.4, silt_f)) ** (1.0 / 3.0)
+    else:
+        hyd_src = "Not in the provided input" if ctx.is_river else "Dry crossing"
+        Q_des, L_waterway, Db, dsm = 0.0, max(L_tot * 0.88, 10.0), 0.0, 0.0
     scour_pier_calc = round(2.0 * dsm, 2) if ctx.is_river else 0.0
     scour_abut_calc = round(1.27 * dsm, 2) if ctx.is_river else 0.0
     soffit_rl = float(ctx.frl_m) - D_sup - wc
-    vc_avail = round(soffit_rl - float(ctx.hfl_m), 2) if ctx.is_river else round(soffit_rl - float(ctx.bed_m), 2)
+    afflux_sc = _f(sc_h.get("afflux"), 0.0) if ctx.is_river else 0.0
+    vc_avail = round(soffit_rl - float(ctx.hfl_m) - afflux_sc, 2) if ctx.is_river else round(soffit_rl - float(ctx.bed_m), 2)
     # IRC:5 Cl. 106.2.1 minimum vertical clearance table
     if not ctx.is_river:
         vc_req = 5.50  # Highway / ROB minimum clearance
@@ -663,6 +685,8 @@ def _compute_engineering_dossier_data(
         vc_req = 1.20
     else:
         vc_req = 1.50
+    if ctx.is_river and _f(sc_h.get("reqVC"), 0.0) > 0:
+        vc_req = _f(sc_h.get("reqVC"), vc_req)
 
     # Unit Load Calculations (IRC:6-2017)
     gamma_c = 25.0  # kN/m3 RCC / PSC
@@ -774,7 +798,7 @@ def _compute_engineering_dossier_data(
     M_slab_qp = round(M_slab_dl + 0.30 * M_slab_ll, 2)
     sigma_s_slab = round(M_slab_qp * 1e6 / max(1.0, ast_slab_prov * 0.88 * d_slab_eff), 1)
     sr_max_slab = round(3.4 * 40.0 + 0.425 * 0.8 * 0.5 * d_dia / max(0.004, ast_slab_prov / (1000.0 * 2.5 * 48.0)), 1)
-    wk_slab = round(min(0.29, max(0.04, sr_max_slab * max(0.6 * sigma_s_slab, sigma_s_slab - 40.0) / 200000.0)), 3)
+    wk_slab = round(max(0.04, sr_max_slab * max(0.6 * sigma_s_slab, sigma_s_slab - 40.0) / 200000.0), 3)
 
     # Bearing & Expansion Joint (IRC:83)
     n_brg_per_support = max(2, nG)
@@ -891,10 +915,24 @@ def _compute_engineering_dossier_data(
             "source": "IRC:78 Cl. 706",
         }
 
+    slab_trace = dict(getattr(ctx.raw, "slab_steel_trace", None) or {}) if getattr(ctx, "raw", None) is not None else {}
+    if ctx.family == "rcc_slab":
+        for tr in slab_trace.get("rows") or []:
+            req, prov = tr.get("required_mm2_m"), tr.get("drawn_mm2_m")
+            compliance_rows.append({
+                "group": "RCC Solid Slab (IRC:112)",
+                "check": f"{tr.get('item')} - designed {tr.get('designed')}, drawn {tr.get('drawn')}",
+                "demand": (f"Req={req:,.0f} mm²/m" if req is not None else "Not in the provided input"),
+                "limit": (f"Prov={prov:,.0f} mm²/m" if prov is not None else "Not in the provided input"),
+                "dc": round(req / prov, 3) if (req and prov) else 0.0,
+                "status": {"OK": "PASS", "FAIL": "CHECK"}.get(str(tr.get("status")), "UNVERIFIED"),
+                "source": "Stage-1 design vs drawn template",
+            })
     # Always append Deck Slab, Vertical Clearance, Bearing Pedestal, & Abutment Stability Checks
-    compliance_rows.extend([
+    compliance_rows.extend(([] if ctx.family == "rcc_slab" else [
         {"group": "Deck Slab (IRC:112)", "check": f"Deck Slab ULS Flexure ({d_dia}mm @ {d_sp} c/c)", "demand": f"Ast={ast_slab_req:.0f} mm²/m", "limit": f"Prov={ast_slab_prov:.0f} mm²/m", "dc": round(ast_slab_req / max(1.0, ast_slab_prov), 3), "status": "PASS" if ast_slab_req <= ast_slab_prov else "CHECK", "source": "IRC:112 Cl. 8.2"},
         {"group": "Deck Slab (SLS)", "check": "Deck Slab Crack Width (IRC:112 Cl. 12.3.4)", "demand": f"wk = {wk_slab:.3f} mm", "limit": "<= 0.300 mm", "dc": round(wk_slab / 0.30, 3), "status": "PASS" if wk_slab <= 0.30 else "CHECK", "source": "IRC:112 Cl. 12.3.4"},
+    ]) + [
         {"group": "Hydraulics / Clearance", "check": "Vertical Clearance Above HFL / Ground (IRC:5)", "demand": f"Req >= {vc_req:.2f} m", "limit": f"Avail = {vc_avail:.2f} m", "dc": round(vc_req / max(0.1, vc_avail), 3) if vc_avail > 0 else 1.5, "status": "PASS" if vc_avail >= vc_req else "CHECK", "source": "IRC:5 Cl. 106"},
         {"group": "Bearings (IRC:83)", "check": f"Pedestal Local Bearing Stress ({ctx.grade_sub})", "demand": f"{ped_stress_mpa:.2f} MPa", "limit": f"<= {ped_limit_mpa:.2f} MPa", "dc": round(ped_stress_mpa / max(1.0, ped_limit_mpa), 3), "status": "PASS" if ped_stress_mpa <= ped_limit_mpa else "CHECK", "source": "IRC:83 / IRC:112"},
         ab_check_row,
@@ -905,7 +943,9 @@ def _compute_engineering_dossier_data(
     return {
         "materials": {"fck_super": fck_super, "fck_deck": fck_deck, "fck_sub": fck_sub, "fy_rebar": fy_rebar, "fy_steel": fy_steel},
         "seismic": {"zone": zone_int, "Z": Z_val, "I": imp_I, "R": R_sub, "Sa_g": Sa_g, "ah": ah_horiz, "av": av_vert},
-        "hydraulics": {"Q": Q_des, "f": silt_f, "Db": round(Db, 2), "dsm": round(dsm, 2), "scour_pier": scour_pier_calc, "scour_abut": scour_abut_calc, "soffit_rl": round(soffit_rl, 2), "vc_avail": vc_avail, "vc_req": vc_req},
+        "hydraulics": {"Q": Q_des, "Q_input": q_in, "f": silt_f, "Db": round(Db, 2), "dsm": round(dsm, 2), "scour_pier": scour_pier_calc, "scour_abut": scour_abut_calc, "soffit_rl": round(soffit_rl, 2), "vc_avail": vc_avail, "vc_req": vc_req,
+                       "source": hyd_src, "L_eff": round(L_waterway, 2), "V": _f(sc_h.get("vEff"), 0.0), "afflux": afflux_sc,
+                       "area_unob": _f(sc_h.get("areaUnobstructed"), 0.0), "area_ob": _f(sc_h.get("areaObstructed"), 0.0), "q_fac": _f(sc_h.get("qFac"), 0.0)},
         "loads": {"w_slab": w_slab, "w_girder": w_girder_tot, "w_diaph": w_diaph, "w_dl": w_dl_tot, "w_wc": w_wc, "w_cb": w_cb, "w_fp": w_fp, "w_sidl": w_sidl_tot, "imp_a": imp_class_a, "imp_70r": imp_70r, "H_brk": H_brk_total, "H_wind": H_wind_total, "H_seis_x": H_seis_x, "H_seis_y": H_seis_y},
         "super": {"Mu_uls": Mu_uls_g, "Mu_load": Mu_uls_load, "Vu_uls": Vu_uls_g, "Vu_load": Vu_uls_load, "comp_label": super_comp_label, "stations": super_stations, "seg_audit": seg_audit},
         "deck": {"s_eff": round(s_eff, 3), "d_eff": round(d_slab_eff, 1), "M_dl": M_slab_dl, "M_ll": M_slab_ll, "Mu": Mu_slab, "ast_req": ast_slab_req, "ast_prov": ast_slab_prov, "dia": d_dia, "spacing": d_sp, "sigma_s": sigma_s_slab, "wk": wk_slab},
@@ -1757,23 +1797,42 @@ def _build_docx_report(
         add_ch_heading("5", f"Superstructure Design ({ctx.family_label} & Deck Slab)")
         dk = calc["deck"]
         sup = calc["super"]
-        add_sub_heading("5.1 RCC Deck Slab Design (IRC:112-2020 Limit State Flexure & Crack Width)")
-        add_body(
-            f"Deck Slab Thickness ds = {ctx.slab_thk_mm:.0f} mm ({ctx.grade_deck}, Fe{int(calc['materials']['fy_rebar'])}D), "
-            f"effective clear span s_eff = {dk['s_eff']:.3f} m, effective depth d = {dk['d_eff']:.1f} mm (40 mm clear cover). "
-            f"Unfactored DL+SIDL moment M_DL = {dk['M_dl']:.2f} kNm/m; Live Load (Class 70R wheel + impact) M_LL = {dk['M_ll']:.2f} kNm/m. "
-            f"Factored ULS moment Mu = 1.35({dk['M_dl']:.2f}) + 1.50({dk['M_ll']:.2f}) = {dk['Mu']:.2f} kNm/m."
-        )
-        add_table(
-            ["Deck Slab Check", "Formula / Clause", "Demand", "Provided / Limit", "Status"],
-            [
-                ["ULS Flexural Reinforcement", "Ast = Mu / (0.87·fy·0.9d) >= Ast,min", f"{dk['ast_req']:.0f} mm²/m", f"T{dk['dia']} @ {dk['spacing']} c/c ({dk['ast_prov']:.0f} mm²/m)", "PASS" if dk["ast_req"] <= dk["ast_prov"] else "CHECK"],
-                ["SLS Steel Stress (Quasi-Perm.)", "IRC:112 Cl. 12.2 (<= 0.8·fyk)", f"{dk['sigma_s']:.1f} MPa", f"<= {0.8 * calc['materials']['fy_rebar']:.0f} MPa", "PASS"],
-                ["Crack Width (Moderate Exp.)", "IRC:112 Cl. 12.3.4 (wk <= 0.30 mm)", f"wk = {dk['wk']:.3f} mm", "<= 0.300 mm", "PASS" if dk["wk"] <= 0.30 else "CHECK"],
-            ],
-            col_widths_mm=[42, 48, 30, 38, 18],
-            font_pt=8.0,
-        )
+        slab_tr = dict(getattr(ctx.raw, "slab_steel_trace", None) or {}) if getattr(ctx, "raw", None) is not None else {}
+        if ctx.family == "rcc_slab":
+            add_sub_heading("5.1 RCC Solid Slab Reinforcement Trace (Stage-1 Design -> Drawing & BBS)")
+            add_body(
+                f"Design strip 1 m wide, MEd = {_f(slab_tr.get('MEd_kNm_per_m')):,.1f} kNm/m, d = {_f(slab_tr.get('d_eff_mm')):,.0f} mm, "
+                f"Ast,req = {_f(slab_tr.get('ast_req_mm2_m')):,.0f} mm²/m, Ast,min = {_f(slab_tr.get('ast_min_mm2_m')):,.0f} mm²/m. "
+                f"Drawing template: {slab_tr.get('template') or 'Not in the provided input'}."
+            )
+            add_table(
+                ["Reinforcement", "Required (mm²/m)", "Designed", "Drawn / BBS", "Provided (mm²/m)", "Status"],
+                [[str(r.get("item")), (f"{r['required_mm2_m']:,.0f}" if r.get("required_mm2_m") is not None else "Not in the provided input"),
+                  str(r.get("designed")), str(r.get("drawn")),
+                  (f"{r['drawn_mm2_m']:,.0f}" if r.get("drawn_mm2_m") is not None else "Not in the provided input"), str(r.get("status"))]
+                 for r in (slab_tr.get("rows") or [])],
+                col_widths_mm=[44, 24, 26, 28, 24, 22],
+                font_pt=8.0,
+            )
+        else:
+            add_sub_heading("5.1 RCC Deck Slab Design (IRC:112-2020 Limit State Flexure & Crack Width)")
+        if ctx.family != "rcc_slab":
+            add_body(
+                f"Deck Slab Thickness ds = {ctx.slab_thk_mm:.0f} mm ({ctx.grade_deck}, Fe{int(calc['materials']['fy_rebar'])}D), "
+                f"effective clear span s_eff = {dk['s_eff']:.3f} m, effective depth d = {dk['d_eff']:.1f} mm (40 mm clear cover). "
+                f"Unfactored DL+SIDL moment M_DL = {dk['M_dl']:.2f} kNm/m; Live Load (Class 70R wheel + impact) M_LL = {dk['M_ll']:.2f} kNm/m. "
+                f"Factored ULS moment Mu = 1.35({dk['M_dl']:.2f}) + 1.50({dk['M_ll']:.2f}) = {dk['Mu']:.2f} kNm/m."
+            )
+            add_table(
+                ["Deck Slab Check", "Formula / Clause", "Demand", "Provided / Limit", "Status"],
+                [
+                    ["ULS Flexural Reinforcement", "Ast = Mu / (0.87·fy·0.9d) >= Ast,min", f"{dk['ast_req']:.0f} mm²/m", f"T{dk['dia']} @ {dk['spacing']} c/c ({dk['ast_prov']:.0f} mm²/m)", "PASS" if dk["ast_req"] <= dk["ast_prov"] else "CHECK"],
+                    ["SLS Steel Stress (Quasi-Perm.)", "IRC:112 Cl. 12.2 (<= 0.8·fyk)", f"{dk['sigma_s']:.1f} MPa", f"<= {0.8 * calc['materials']['fy_rebar']:.0f} MPa", "PASS" if dk["sigma_s"] <= 0.8 * calc["materials"]["fy_rebar"] else "CHECK"],
+                    ["Crack Width (Moderate Exp.)", "IRC:112 Cl. 12.3.4 (wk <= 0.30 mm)", f"wk = {dk['wk']:.3f} mm", "<= 0.300 mm", "PASS" if dk["wk"] <= 0.30 else "CHECK"],
+                ],
+                col_widths_mm=[42, 48, 30, 38, 18],
+                font_pt=8.0,
+            )
 
         add_sub_heading(f"5.2 Main Girder Design & Segment-Wise Steel Verification ({sup['comp_label']})")
         add_body(
@@ -1952,8 +2011,8 @@ def _build_docx_report(
     ss = calc["steel_summary"]
     add_body(
         f"Total Reinforcement Steel Summary (Synced 1:1 with Active Rebar Templates & Stage-3 AutoCAD Drawings): "
-        f"Superstructure = {ss['sh03_mt']:.3f} MT  |  Substructure = {ss['sh04_mt']:.3f} MT  |  "
-        f"Foundation = {ss['sh05_mt']:.3f} MT  |  GRAND TOTAL = {ss['total_mt']:.3f} MT."
+        f"Superstructure = {ss['super_mt']:.3f} MT  |  Substructure = {ss['sub_mt']:.3f} MT  |  "
+        f"Foundation = {ss['fnd_mt']:.3f} MT  |  GRAND TOTAL = {ss['total_mt']:.3f} MT."
     )
 
     bbs_rows_all = []
@@ -2557,7 +2616,15 @@ def _build_pdf_report(
         add_ch("5", f"Superstructure Design ({ctx.family_label} & Deck Slab)")
         dk = calc["deck"]
         sup = calc["super"]
-        add_p(f"Deck Slab ds={ctx.slab_thk_mm:.0f}mm ({ctx.grade_deck}), s_eff={dk['s_eff']:.3f}m, Mu={dk['Mu']:.2f} kNm/m, Ast_req={dk['ast_req']:.0f} mm²/m vs Provided T{dk['dia']}@{dk['spacing']} c/c ({dk['ast_prov']:.0f} mm²/m), Crack Width wk={dk['wk']:.3f}mm <= 0.300mm.")
+        slab_tr = dict(getattr(ctx.raw, "slab_steel_trace", None) or {}) if getattr(ctx, "raw", None) is not None else {}
+        if ctx.family == "rcc_slab":
+            add_p(f"RCC solid slab main steel: MEd={_f(slab_tr.get('MEd_kNm_per_m')):,.1f} kNm/m, d={_f(slab_tr.get('d_eff_mm')):,.0f} mm, Ast,req={_f(slab_tr.get('ast_req_mm2_m')):,.0f} mm²/m, Ast,min={_f(slab_tr.get('ast_min_mm2_m')):,.0f} mm²/m.")
+            if slab_tr.get("rows"):
+                add_tbl(["Reinforcement", "Required", "Designed", "Drawn / BBS", "Provided", "Status"],
+                        [[str(r.get("item")), (f"{r['required_mm2_m']:,.0f}" if r.get("required_mm2_m") is not None else "Not in the provided input"), str(r.get("designed")), str(r.get("drawn")), (f"{r['drawn_mm2_m']:,.0f}" if r.get("drawn_mm2_m") is not None else "Not in the provided input"), str(r.get("status"))] for r in slab_tr["rows"]],
+                        col_ratios=[26, 14, 15, 15, 14, 16])
+        else:
+            add_p(f"Deck Slab ds={ctx.slab_thk_mm:.0f}mm ({ctx.grade_deck}), s_eff={dk['s_eff']:.3f}m, Mu={dk['Mu']:.2f} kNm/m, Ast_req={dk['ast_req']:.0f} mm²/m vs Provided T{dk['dia']}@{dk['spacing']} c/c ({dk['ast_prov']:.0f} mm²/m), Crack Width wk={dk['wk']:.3f}mm ({'<=' if dk['wk'] <= 0.30 else '>'} 0.300mm).")
         if "bmd_sfd" in figs:
             add_img(figs["bmd_sfd"], "Figure 5.1: Superstructure ULS Bending Moment & Shear Force Envelopes.", max_h_mm=65.0)
         if "segment_ast" in figs:
@@ -2652,7 +2719,7 @@ def _build_pdf_report(
     story.append(PageBreak())
     add_ch("9", "Master Bar Bending Schedule (BBS), BOQ & Drawing Index")
     ss = calc["steel_summary"]
-    add_p(f"Total Steel: Superstructure {ss['sh03_mt']:.3f} MT + Substructure {ss['sh04_mt']:.3f} MT + Foundation {ss['sh05_mt']:.3f} MT = GRAND TOTAL {ss['total_mt']:.3f} MT.")
+    add_p(f"Total Steel: Superstructure {ss['super_mt']:.3f} MT + Substructure {ss['sub_mt']:.3f} MT + Foundation {ss['fnd_mt']:.3f} MT = GRAND TOTAL {ss['total_mt']:.3f} MT.")
     bbs_rows_all = []
     if scope in ("complete", "superstructure"):
         bbs_rows_all.extend(ctx.bbs_sh03)
@@ -2860,7 +2927,7 @@ def _build_xlsx_workbook(
     # Tab 5: Master Bar Bending Schedule (LIVE Excel weight formulas!)
     ws5 = wb.create_sheet("5_Master_BBS")
     _style_sheet(ws5, "CONSOLIDATED IS:2502 BAR BENDING SCHEDULE (LIVE FORMULAS)", ["Bar Mark", "Group", "Member Description", "Dia (mm)", "Arrangement", "Cut Length (mm)", "Total Nos", "Unit Wt (kg/m)", "Total Weight (kg)"])
-    bbs_all = list(ctx.bbs_sh03) + list(ctx.bbs_sh04) + list(ctx.bbs_sh05)
+    bbs_all = complete_bbs_rows(ctx.raw) if getattr(ctx, "raw", None) is not None else list(ctx.bbs_sh03) + list(ctx.bbs_sh04) + list(ctx.bbs_sh05)
     for idx, r in enumerate(bbs_all, start=4):
         vals = [
             r.bar_mark,

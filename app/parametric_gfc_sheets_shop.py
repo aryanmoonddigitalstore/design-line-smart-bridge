@@ -52,7 +52,7 @@ def build_parametric_sh10_shuttering_dims(ctx: UnifiedBridgeGFCContext) -> Forma
     L_g_half = L_half + brg_off
     D_tot = float(ctx.super_depth_mm)
     ds = float(ctx.slab_thk_mm)
-    D_g = max(450.0, D_tot - ds) if ctx.family not in ("solid_slab", "box_culvert") else D_tot
+    D_g = max(450.0, D_tot - ds) if ctx.family not in ("rcc_slab", "box_culvert") else D_tot
     eb_len = min(0.28 * L_half, _safe_float(getattr(ctx, "end_block_len_mm", 1800.0), 1800.0))
     tp_len = min(0.25 * L_half, _safe_float(getattr(ctx, "taper_len_mm", 2000.0), 2000.0))
     bw = float(ctx.web_thk_mm)
@@ -70,7 +70,7 @@ def build_parametric_sh10_shuttering_dims(ctx: UnifiedBridgeGFCContext) -> Forma
 
     # Elevation outline (clean shuttering lines — ZERO rebar clutter!)
     vp1.rect(u0, 0.0, u_mid, D_g, layer="CONC_OUTLINE")
-    if ctx.family not in ("solid_slab", "box_culvert"):
+    if ctx.family not in ("rcc_slab", "box_culvert"):
         vp1.rect(u0, D_g, u_mid, D_tot, layer="CONC_SECTION")
         # Top & bottom flange lines in Zone-3 midspan
         vp1.line((u_tp, 350.0), (u_mid, 350.0), layer="CONC_OUTLINE")
@@ -200,7 +200,7 @@ def build_parametric_sh11_endblock_bursting(ctx: UnifiedBridgeGFCContext) -> For
 
     D_tot = float(ctx.super_depth_mm)
     ds = float(ctx.slab_thk_mm)
-    D_g = max(850.0, D_tot - ds) if ctx.family not in ("solid_slab", "box_culvert") else D_tot
+    D_g = max(850.0, D_tot - ds) if ctx.family not in ("rcc_slab", "box_culvert") else D_tot
     eb_len = max(1200.0, _safe_float(getattr(ctx, "end_block_len_mm", 1800.0), 1800.0))
     brg_off = _safe_float(getattr(ctx, "brg_edge_offset_mm", 750.0), 750.0)
     b_bulb = max(float(ctx.web_thk_mm), float(ctx.bulb_w_mm))

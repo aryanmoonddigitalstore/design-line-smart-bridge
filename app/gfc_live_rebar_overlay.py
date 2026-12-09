@@ -212,6 +212,103 @@ def build_live_bbs_rows_from_eval(
     return rows
 
 
+def build_slab_steel_trace(slab_design: dict[str, Any] | None, slab_eval: dict[str, Any] | None) -> dict[str, Any]:
+    """Required -> designed -> drawn trace for the RCC solid slab main (bottom, longitudinal) and distribution bars.
+
+    `slab_design` comes from the Stage-1 engine (`res.S`); `slab_eval` is the evaluated drawing template. Any value the
+    payload does not carry is reported as "Not in the provided input" and the item stays UNVERIFIED.
+    """
+    NA = "Not in the provided input"
+    sd = slab_design or {}
+    groups = (((slab_eval or {}).get("eval") or {}).get("groups_eval")) or []
+
+    def _grp(role_words: tuple[str, ...]) -> dict[str, Any] | None:
+        for g in groups:
+            if not isinstance(g, dict):
+                continue
+            mk = str(g.get("mark") or "").upper()
+            if mk in role_words:
+                return g
+        return None
+
+    def _per_m(g: dict[str, Any] | None) -> tuple[float | None, int | None, float | None]:
+        if not g:
+            return None, None, None
+        dia = int(round(float(g.get("dia_mm") or 0)))
+        lbl = str(g.get("gap_label") or "")
+        sp = _parse_spacing_mm(lbl)
+        if not sp:
+            m_cc = re.match(r"\s*(\d+(?:\.\d+)?)\s*c/c", lbl)
+            sp = float(m_cc.group(1)) if (m_cc and 35.0 <= float(m_cc.group(1)) <= 1000.0) else None
+        if dia <= 0 or not sp:
+            return None, dia or None, None
+        return round(math.pi / 4.0 * dia * dia * 1000.0 / sp, 0), dia, float(sp)
+
+    main_g, dist_g = _grp(("SL1", "DSL1")), _grp(("SL3", "DSL3"))
+    a_main, d_main, s_main = _per_m(main_g)
+    a_dist, d_dist, s_dist = _per_m(dist_g)
+    a_req = sd.get("ast_req_mm2_m")
+    a_min = sd.get("ast_min_mm2_m")
+    a_des = max(a_req or 0.0, a_min or 0.0) if (a_req is not None or a_min is not None) else None
+
+    rows: list[dict[str, Any]] = []
+    if a_des is None:
+        st_main = "UNVERIFIED"
+        note_main = f"Stage-1 required steel: {NA}."
+    elif a_main is None:
+        st_main = "UNVERIFIED"
+        note_main = f"Drawn main bar spacing: {NA}."
+    else:
+        st_main = "OK" if a_main >= a_des - 0.5 else "FAIL"
+        note_main = f"Drawn {a_main:,.0f} mm2/m vs required max(Ast,req, Ast,min) {a_des:,.0f} mm2/m."
+    rows.append({
+        "item": "Main bottom bars (longitudinal, mid-span)",
+        "required_mm2_m": None if a_des is None else round(a_des, 0),
+        "designed": sd.get("bars_text") or NA,
+        "drawn": (f"T{d_main} @ {int(s_main)} c/c" if a_main is not None else NA),
+        "drawn_mm2_m": a_main,
+        "status": st_main,
+        "note": note_main,
+    })
+    # Distribution steel: the only rule in the provided input is the template text ">=20% Main" (SL-01 layer SL3);
+    # the drawn SL3 is one mat each face, so compare one mat against 20 % of the drawn main steel.
+    if a_main is None or a_dist is None:
+        st_d, note_d, req_d = "UNVERIFIED", f"Distribution bars or main bars: {NA}.", None
+    else:
+        req_d = round(0.20 * a_main, 0)
+        st_d = "OK" if a_dist >= req_d - 0.5 else "FAIL"
+        note_d = "Rule used: '>=20% Main' from the built-in SL-01 template description (only basis in the provided input; IRC clause reference not supplied)."
+    rows.append({
+        "item": "Distribution bars (transverse, per mat)",
+        "required_mm2_m": req_d,
+        "designed": NA,
+        "drawn": (f"T{d_dist} @ {int(s_dist)} c/c" if a_dist is not None else NA),
+        "drawn_mm2_m": a_dist,
+        "status": st_d,
+        "note": note_d,
+    })
+    rows.append({
+        "item": "Top bars / hogging, kerb and skew regions",
+        "required_mm2_m": None,
+        "designed": NA,
+        "drawn": "Template value",
+        "drawn_mm2_m": None,
+        "status": "UNVERIFIED",
+        "note": f"Stage-1 engine designs only the sagging main steel of a simply supported strip; top-face, kerb and skew design: {NA}.",
+    })
+    return {
+        "source_design": "Stage-1 engine res.S" if sd else NA,
+        "MEd_kNm_per_m": sd.get("MEd_kNm_per_m"),
+        "d_eff_mm": sd.get("d_eff_mm"),
+        "ast_req_mm2_m": a_req,
+        "ast_min_mm2_m": a_min,
+        "main_bar_from_design": bool((slab_eval or {}).get("main_bar_from_design")),
+        "template": (slab_eval or {}).get("tpl_label"),
+        "rows": rows,
+        "all_ok": all(r["status"] == "OK" for r in rows[:2]),
+    }
+
+
 def evaluate_bridge_active_rebar_for_gfc(
     ctx: Any,
     user_tpl_cfg: dict[str, Any] | None = None,
@@ -222,18 +319,46 @@ def evaluate_bridge_active_rebar_for_gfc(
     btype = str(ctx.bridge_type or "tbeam").lower()
     W = float(ctx.deck_w_mm)
     ds = float(ctx.slab_thk_mm)
-    D_sup = max(450.0, float(ctx.super_depth_mm - ctx.wc_thk_mm))
+    # `super_depth_mm` is the designed concrete depth D for girder / slab decks (wearing coat is extra, above it).
+    D_sup = max(450.0, float(ctx.super_depth_mm) - (float(ctx.wc_thk_mm) if btype in ("boxb", "truss", "arch", "cs", "extra", "susp") else 0.0))
     L_sp = max(3000.0, float(ctx.spans_mm[0]) - float(ctx.exp_gap_mm or 0.0))
+
+    # Girder decks span TRANSVERSELY between girders, so their main bars run across the bridge. The solid-slab
+    # default SL-01 has its main bars along the span (right for an RCC solid-slab bridge, wrong for a girder deck).
+    # Unless the user picked or edited a deck template, girder bridges use the transverse-main deck template SL-06
+    # (the 3D DXF exporter already does this for PSC I-girders).
+    def _user_chose(comp_key: str) -> bool:
+        cfg = user_tpl_cfg if isinstance(user_tpl_cfg, dict) else {}
+        pt = payload_tpls if isinstance(payload_tpls, dict) else {}
+        if cfg.get(comp_key):
+            return True
+        if isinstance(pt.get(comp_key), dict) and str((pt.get(comp_key) or {}).get("mode") or "auto") != "auto":
+            return True
+        try:
+            from .rebar_template_store import get_store_snapshot as _snap
+            return bool(((_snap() or {}).get("default_templates") or {}).get(comp_key))
+        except Exception:
+            return False
+
+    girder_deck_default = None
+    if btype in ("tbeam", "psci", "splate", "sbox") and not _user_chose("deck_slab"):
+        girder_deck_default = "SL-06"
 
     def _eval_one(comp_key: str, studio_comp: str, params_mm: dict[str, Any], max_vis: int = 180) -> None:
         try:
+            eff_tpls = payload_tpls
+            if comp_key == "deck_slab" and studio_comp == "solid_slab" and girder_deck_default:
+                eff_tpls = dict(payload_tpls or {})
+                eff_tpls["deck_slab"] = {"mode": "manual", "templateId": girder_deck_default}
             prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
                 studio_comp,
                 comp_key,
                 params_mm,
                 user_tpl_cfg=user_tpl_cfg,
-                payload_rebar_templates=payload_tpls,
+                payload_rebar_templates=eff_tpls,
             )
+            if eff_tpls is not payload_tpls:
+                tpl_lbl = f"Built-in Default ({girder_deck_default}) - girder deck, transverse main bars"
             if not sgroups:
                 return
             ev = evaluate_spray_groups_3d(studio_comp, prms, cov, sgroups, max_vis_per_instance=max_vis)
@@ -262,8 +387,49 @@ def evaluate_bridge_active_rebar_for_gfc(
         cell_w = max(1500.0, float(bc.get("cell_w_mm", ctx.spans_mm[0])))
         _eval_one("box_culvert", "box_2cell", {"nCells": n_cells, "cellW": cell_w, "cellH": Hc, "wallT": tw, "barrel": W})
     elif btype == "slab":
-        _eval_one("rcc_girder", "solid_slab", {"slW": W, "slD": D_sup, "slL": L_sp})
-        _eval_one("deck_slab", "solid_slab", {"slW": W, "slD": D_sup, "slL": L_sp})
+        sl_params = {"slW": W, "slD": D_sup, "slL": L_sp}
+        _eval_one("rcc_girder", "solid_slab", sl_params)
+        _eval_one("deck_slab", "solid_slab", sl_params)
+        # The built-in default template carries a fixed main bar (SL1 T25 @ 100) that is not linked to the Stage-1
+        # design. When the user has not chosen or edited a template, draw the main bar the engine designed.
+        sd = getattr(ctx, "slab_design", None) or {}
+        cur = out.get("rcc_girder") or {}
+        if sd.get("bar_dia_mm") and sd.get("bar_spacing_mm") and str(cur.get("tpl_label") or "").startswith("Built-in Default"):
+            from .rebar_studio_engine import default_spec_for_component
+
+            base = default_spec_for_component("solid_slab")
+            layers = [dict(ly) for ly in base["layers"]]
+            for ly in layers:
+                if ly.get("role") == "main" and ly.get("mode") == "spacing":
+                    ly["dia"] = int(sd["bar_dia_mm"])
+                    ly["qty"] = int(round(float(sd["bar_spacing_mm"])))
+            live = {
+                "templateId": base.get("templateId") or "solid_slab",
+                "liveStudioState": {
+                    "activeComp": "solid_slab",
+                    "cover": base.get("cover"),
+                    "layers": layers,
+                    "activePattern": base.get("activePattern"),
+                    "cutRatio": base.get("cutRatio"),
+                    "stirrupZone": base.get("stirrupZone"),
+                },
+            }
+            design_cfg = dict(user_tpl_cfg or {})
+            design_cfg["rcc_girder"] = live
+            design_cfg["deck_slab"] = live
+            saved_cfg = user_tpl_cfg
+            user_tpl_cfg = design_cfg
+            _eval_one("rcc_girder", "solid_slab", sl_params)
+            _eval_one("deck_slab", "solid_slab", sl_params)
+            user_tpl_cfg = saved_cfg
+            for ck in ("rcc_girder", "deck_slab"):
+                if ck in out:
+                    out[ck]["tpl_label"] = f"Built-in Default ({base.get('templateId', 'SL-01')}) - main bar from Stage-1 design"
+                    out[ck]["main_bar_from_design"] = True
+        try:
+            ctx.slab_steel_trace = build_slab_steel_trace(sd, out.get("rcc_girder"))
+        except Exception:
+            ctx.slab_steel_trace = {}
     elif btype in ("box", "extra"):
         pb = ctx.psc_box_mm or {}
         _eval_one(

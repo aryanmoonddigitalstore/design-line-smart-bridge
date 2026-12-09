@@ -495,8 +495,10 @@
         h_emb_m: a0 ? Math.max(1.5, a0.frl_m - a0.gl_m) : 4.5,
       };
     }
-    const r = (typeof window.res !== "undefined" && window.res) ? window.res : {};
-    const P0 = r.P || (typeof window.P !== "undefined" ? window.P : {});
+    let r = {};
+    try { r = (typeof res === "object" && res) ? res : ((typeof window.res !== "undefined" && window.res) ? window.res : {}); } catch (_) { r = {}; }
+    let P0 = r.P;
+    if (!P0) { try { P0 = (typeof P === "object" && P) ? P : (typeof window.P !== "undefined" ? window.P : {}); } catch (_) { P0 = {}; } }
     return {
       bridge_type: String(P0.type || "tbeam").toLowerCase(),
       num_spans: Number(P0.spans || 2),

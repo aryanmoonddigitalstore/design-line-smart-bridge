@@ -133,7 +133,10 @@
     if (window.DL_BRIDGE && typeof window.DL_BRIDGE.snapshotStage1 === "function") {
       return window.DL_BRIDGE.snapshotStage1();
     }
-    return { P: (typeof window.P === "object" && window.P) ? window.P : {}, res: (typeof window.lastRes === "object" && window.lastRes) ? window.lastRes : {} };
+    let pLive = null, rLive = null;
+    try { pLive = (typeof P === "object" && P) ? P : null; } catch (_) {}
+    try { rLive = (typeof res === "object" && res) ? res : null; } catch (_) {}
+    return { P: pLive || ((typeof window.P === "object" && window.P) ? window.P : {}), res: rLive || ((typeof window.lastRes === "object" && window.lastRes) ? window.lastRes : {}) };
   }
 
   function getActiveRunId() {

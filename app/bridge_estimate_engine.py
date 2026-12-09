@@ -31,7 +31,7 @@ from openpyxl.utils import get_column_letter
 from app import sor_rate_engine
 from app.app_paths import GENERATED_GFC_DIR, ensure_runtime_dirs
 from app.branding import branding_for
-from app.parametric_gfc_context import extract_unified_gfc_context, summarize_context_steel
+from app.parametric_gfc_context import complete_bbs_rows, extract_unified_gfc_context, summarize_context_steel
 from app.user_settings import load_raw_settings
 
 _NAVY_FILL = PatternFill("solid", fgColor="0F2B46")
@@ -455,7 +455,7 @@ def compute_detailed_bridge_estimate(
             "cost_per_sqm_inr": round(grand_total / max(1.0, deck_area), 0),
             "cost_per_rm_inr": round(grand_total / max(1.0, L_tot), 0),
         },
-        "bbs_rows": list(raw_ctx.bbs_sh03) + list(raw_ctx.bbs_sh04) + list(raw_ctx.bbs_sh05),
+        "bbs_rows": complete_bbs_rows(raw_ctx),
         "rate_card": rate_card,
     }
 
