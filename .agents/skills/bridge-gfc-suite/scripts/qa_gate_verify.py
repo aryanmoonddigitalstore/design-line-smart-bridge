@@ -18,7 +18,10 @@ from typing import Any
 
 import ezdxf
 from ezdxf import bbox
-import fitz
+try:  # PyMuPDF >= 1.24.3 prints a deprecation warning to stdout on `import fitz`
+    import pymupdf as fitz
+except ImportError:
+    import fitz
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
@@ -126,7 +129,7 @@ def run_qa(handover_json: Path, deliverables_dir: Path) -> dict[str, Any]:
             want_frl = f"{float(((ho.get('geometry_3d') or {}).get('levels_and_hydraulics') or {}).get('frl_m') or 0):.3f}"
             if want_frl not in src:
                 g1_errors.append(f"GAD01: active FRL {want_frl} not injected")
-        if sh["id"] == "S10" and "MIDAS Live" not in src:
+        if sh["id"] == "S10" and "MIDAS Live" not in src and ((ho.get("midas_analysis") or {}).get("bearing_schedule") or {}).get("bearings"):
             g1_errors.append("S10: live MIDAS bearing schedule not injected")
     # Also check Master BBS rows for clean parsed fields
     for brow in bbs.get("bar_marks") or []:
@@ -163,8 +166,9 @@ def run_qa(handover_json: Path, deliverables_dir: Path) -> dict[str, Any]:
 
     # GATE 4: Visual Self-Audit Plates (PNG)
     plates: list[str] = []
+    preferred_ids = ("GAD00", "GAD01", "S01", "S06", "S10", "SUB02", "FDN01", "SUP01", "DCK01", "SUB01")
     for sh in bbs["sheets"]:
-        if sh["id"] in ("S01", "S06", "S10", "SUB02", "FDN01"):
+        if sh["id"] in preferred_ids and len(plates) < 6:
             d = fitz.open(sh["white_pdf_path"])
             out_png = qa_dir / f"QA_DRG_{sh['id']}.png"
             d[0].get_pixmap(matrix=fitz.Matrix(1.4, 1.4), alpha=False).save(str(out_png))

@@ -471,7 +471,10 @@ def import_sor_file_to_kb(
             txt = "\n".join(p.text for p in d.paragraphs)
             extracted.extend(_extract_sor_rows_from_text(txt, default_chapter=stem))
     elif ext == ".pdf":
-        import fitz
+        try:  # PyMuPDF >= 1.24.3 prints a deprecation warning to stdout on `import fitz`
+            import pymupdf as fitz
+        except ImportError:
+            import fitz
 
         doc = fitz.open(stream=raw, filetype="pdf")
         try:

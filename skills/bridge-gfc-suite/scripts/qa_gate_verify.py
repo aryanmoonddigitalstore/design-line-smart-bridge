@@ -18,7 +18,10 @@ from typing import Any
 
 import ezdxf
 from ezdxf import bbox
-import fitz
+try:  # PyMuPDF >= 1.24.3 prints a deprecation warning to stdout on `import fitz`
+    import pymupdf as fitz
+except ImportError:
+    import fitz
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))

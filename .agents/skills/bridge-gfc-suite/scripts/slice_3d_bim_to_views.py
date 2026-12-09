@@ -54,12 +54,108 @@ LAYER_PREFIX = {
     "REBAR_GIRDER_MAIN": "G",
     "REBAR_GIRDER_CURT": "GC",
     "REBAR_GIRDER_STIRRUP": "GS",
+    "REBAR_CROSS_GIRDER": "CG",
     "REBAR_DECK_SLAB": "D",
+    "REBAR_CRASH_BARRIER": "CB",
     "REBAR_ABUTMENT": "AB",
     "REBAR_FOUNDATION": "F",
+    "REBAR_PILES": "PL",
     "REBAR_PIER": "P",
+    "REBAR_PIER_SHAFT": "P",
     "REBAR_PIER_CAP": "PC",
+    "PT_CABLES": "C",
 }
+
+ALL_CONCRETE_AND_STEEL_LAYERS = [
+    "CONC_DECK",
+    "CONC_GIRDER",
+    "CONC_BARRIER",
+    "CONC_DIAPHRAGM",
+    "CONC_PIER_CAP",
+    "CONC_PIER",
+    "CONC_ABUTMENT",
+    "CONC_FOUNDATION",
+    "CONC_PILES",
+    "CONC_PCC",
+    "BEARINGS",
+    "STEEL_GIRDER",
+    "STEEL_TRUSS",
+    "STEEL_ARCH",
+    "CABLES",
+]
+
+
+def _face_normal_newell(verts: list[tuple[float, float, float]], face: list[int]) -> tuple[float, float, float]:
+    """Robust unit outward normal via Newell's method (works for triangles, quads & n-gons)."""
+    nx = ny = nz = 0.0
+    nf = len(face)
+    for i in range(nf):
+        x1, y1, z1 = verts[face[i]]
+        x2, y2, z2 = verts[face[(i + 1) % nf]]
+        nx += (y1 - y2) * (z1 + z2)
+        ny += (z1 - z2) * (x1 + x2)
+        nz += (x1 - x2) * (y1 + y2)
+    mag = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if mag < 1e-12:
+        return (0.0, 0.0, 0.0)
+    return (nx / mag, ny / mag, nz / mag)
+
+
+def _extract_mesh_feature_edges_3d(
+    mesh: dict[str, Any],
+    view_dir: tuple[float, float, float],
+    crease_deg: float = 18.0,
+) -> list[tuple[tuple[float, float, float], tuple[float, float, float]]]:
+    """Extract crisp CAD boundary, sharp-crease (>crease_deg), and curved-silhouette 3D edges from a MESH.
+
+    Eliminates coplanar internal triangulation/tesselation noise while preserving 100% of
+    sloped footings, curved OT caps, semicircular/pointed cutwaters, splayed wing walls,
+    3-zone girders, circular piers/piles/wells, trusses & arches!
+    """
+    verts = mesh["verts"]
+    faces = mesh["faces"]
+    cos_thresh = math.cos(math.radians(crease_deg))
+    vx, vy, vz = view_dir
+
+    face_normals: list[tuple[float, float, float]] = []
+    face_vdot: list[float] = []
+    edge_adj: dict[tuple[int, int], list[int]] = collections.defaultdict(list)
+
+    for fi, f in enumerate(faces):
+        if len(f) < 3:
+            face_normals.append((0.0, 0.0, 0.0))
+            face_vdot.append(0.0)
+            continue
+        n = _face_normal_newell(verts, f)
+        face_normals.append(n)
+        face_vdot.append(n[0] * vx + n[1] * vy + n[2] * vz)
+        nf = len(f)
+        for i in range(nf):
+            a, b = f[i], f[(i + 1) % nf]
+            if a == b:
+                continue
+            ek = (a, b) if a < b else (b, a)
+            edge_adj[ek].append(fi)
+
+    kept: list[tuple[tuple[float, float, float], tuple[float, float, float]]] = []
+    for (a, b), flist in edge_adj.items():
+        keep = False
+        if len(flist) == 1:
+            keep = True
+        else:
+            f0, f1 = flist[0], flist[1]
+            n0, n1 = face_normals[f0], face_normals[f1]
+            dot_nn = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2]
+            if dot_nn < cos_thresh:
+                keep = True
+            else:
+                d0, d1 = face_vdot[f0], face_vdot[f1]
+                # Silhouette / contour edge across smooth curved surfaces (circular piers, curved OT caps, arches)
+                if (d0 * d1 < -1e-6) or ((abs(d0) < 1e-4) != (abs(d1) < 1e-4)):
+                    keep = True
+        if keep:
+            kept.append((verts[a], verts[b]))
+    return kept
 
 
 def validate_bridge_drawing_scope(drawing_type: str, title_or_prompt: str = "") -> tuple[bool, str]:
@@ -247,7 +343,7 @@ class Bim3DModel:
                     "faces": faces,
                     "bbox": (min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)),
                 })
-            elif tp in ("POLYLINE", "LINE") and lay.startswith("REBAR_"):
+            elif tp in ("POLYLINE", "LINE") and (lay.startswith("REBAR_") or lay == "PT_CABLES"):
                 if tp == "POLYLINE":
                     pts = [tuple(float(c) for c in v) for v in e.points()]
                     if len(pts) >= 2 and e.is_closed and pts[0] != pts[-1]:
@@ -557,26 +653,40 @@ class Bim3DModel:
 
         conc_segs: list[dict[str, Any]] = []
         seen_e: set[tuple[Any, ...]] = set()
+        vdir_map = {"XZ": (0.0, 1.0, 0.0), "XY": (0.0, 0.0, 1.0), "YZ": (1.0, 0.0, 0.0)}
+        vdir = vdir_map[plane.upper()]
         for m in self.meshes:
             if c_allow and m["layer"] not in c_allow:
                 continue
             if not self._in_box(m["bbox"], x_range, y_range, z_range):
                 continue
-            verts = m["verts"]
-            for f in m["faces"]:
-                nf = len(f)
-                for i in range(nf):
-                    p1, p2 = verts[f[i]], verts[f[(i + 1) % nf]]
-                    a0 = (round(p1[ui], 1), round(p1[vi], 1))
-                    b0 = (round(p2[ui], 1), round(p2[vi], 1))
-                    clipped = _clip_seg_2d(a0, b0, u_clip, v_clip)
-                    if not clipped:
+            feat_edges = _extract_mesh_feature_edges_3d(m, vdir, crease_deg=18.0)
+            for p1, p2 in feat_edges:
+                # Optional 3D depth-range check along the non-projected axis
+                if plane.upper() == "XY" and z_range is not None:
+                    if max(p1[2], p2[2]) < z_range[0] - 1.0 or min(p1[2], p2[2]) > z_range[1] + 1.0:
                         continue
-                    a, b = clipped
-                    k = (m["layer"], min(a, b), max(a, b))
-                    if k not in seen_e:
-                        seen_e.add(k)
-                        conc_segs.append({"layer": m["layer"], "p1": a, "p2": b})
+                elif plane.upper() == "XZ" and y_range is not None:
+                    if max(p1[1], p2[1]) < y_range[0] - 1.0 or min(p1[1], p2[1]) > y_range[1] + 1.0:
+                        continue
+                elif plane.upper() == "YZ" and x_range is not None:
+                    if max(p1[0], p2[0]) < x_range[0] - 1.0 or min(p1[0], p2[0]) > x_range[1] + 1.0:
+                        continue
+                a0 = (round(p1[ui], 1), round(p1[vi], 1))
+                b0 = (round(p2[ui], 1), round(p2[vi], 1))
+                clipped = _clip_seg_2d(a0, b0, u_clip, v_clip)
+                if not clipped:
+                    continue
+                a, b = clipped
+                if math.dist(a, b) < 2.0:
+                    continue
+                # Quantize to 2mm grid to cleanly merge coincident back-to-back girder/pier edges
+                qa = (int(round(a[0] / 2.0)), int(round(a[1] / 2.0)))
+                qb = (int(round(b[0] / 2.0)), int(round(b[1] / 2.0)))
+                k = (m["layer"], min(qa, qb), max(qa, qb))
+                if k not in seen_e:
+                    seen_e.add(k)
+                    conc_segs.append({"layer": m["layer"], "p1": a, "p2": b})
 
         by_mk: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
         for b in self.bars:
@@ -631,6 +741,143 @@ class Bim3DModel:
             "rebar_polylines": rebar_polys,
         }
 
+    # --- Dynamic 3D Mesh Geometry Introspection Helpers (Works for ALL 12+ Bridge Types!) ---
+    def layer_bbox(self, layers: list[str] | None = None) -> tuple[float, float, float, float, float, float] | None:
+        allow = {x.upper() for x in layers} if layers else None
+        bxs = [m["bbox"] for m in self.meshes if not allow or m["layer"] in allow]
+        if not bxs:
+            return None
+        return (
+            min(b[0] for b in bxs), min(b[1] for b in bxs), min(b[2] for b in bxs),
+            max(b[3] for b in bxs), max(b[4] for b in bxs), max(b[5] for b in bxs),
+        )
+
+    def detect_outer_girder_y_range(self) -> tuple[float, float] | None:
+        g_meshes = [m for m in self.meshes if m["layer"] in ("CONC_GIRDER", "STEEL_GIRDER")]
+        if not g_meshes:
+            return None
+        # Cluster girder Y centers (tolerance 400mm) and select outermost negative-Y girder
+        y_mids = sorted(0.5 * (m["bbox"][1] + m["bbox"][4]) for m in g_meshes)
+        y_outer = y_mids[0]
+        grp = [m["bbox"] for m in g_meshes if abs(0.5 * (m["bbox"][1] + m["bbox"][4]) - y_outer) <= 650.0]
+        if not grp:
+            return None
+        return (min(b[1] for b in grp) - 180.0, max(b[4] for b in grp) + 180.0)
+
+    def detect_abutment_a1_x_range(self) -> tuple[float, float]:
+        ab_m = [m["bbox"] for m in self.meshes if m["layer"] in ("CONC_ABUTMENT", "CONC_FOUNDATION", "CONC_PCC")]
+        if not ab_m:
+            return (-6500.0, 6000.0)
+        all_xmin = min(b[0] for b in ab_m)
+        all_xmax = max(b[3] for b in ab_m)
+        x_mid = 0.5 * (all_xmin + all_xmax)
+        a1_m = [b for b in ab_m if 0.5 * (b[0] + b[3]) < x_mid - 500.0]
+        if not a1_m:
+            return (all_xmin - 400.0, min(all_xmax, all_xmin + 12000.0))
+        return (min(b[0] for b in a1_m) - 400.0, max(b[3] for b in a1_m) + 600.0)
+
+    def detect_pier_x_centers(self) -> list[float]:
+        p_m = [m["bbox"] for m in self.meshes if m["layer"] in ("CONC_PIER", "CONC_PIER_CAP")]
+        if not p_m:
+            return []
+        xs = sorted(0.5 * (b[0] + b[3]) for b in p_m)
+        clusters: list[list[float]] = []
+        for x in xs:
+            if not clusters or abs(x - clusters[-1][-1]) > 2500.0:
+                clusters.append([x])
+            else:
+                clusters[-1].append(x)
+        return [round(sum(c) / len(c), 1) for c in clusters]
+
+    def project_gad_elevation(self, title: str = "1. COMPLETE BRIDGE ELEVATION (FROM 3D CONCRETE DXF)") -> dict[str, Any]:
+        """True 3D-Concrete-DXF Bridge Elevation (`XZ`) preserving exact sloped footings, curved caps, cutwaters & wing walls."""
+        vw = self.project_ortho(
+            "XZ",
+            title=title,
+            conc_layers=ALL_CONCRETE_AND_STEEL_LAYERS,
+            rebar_layers=[],
+        )
+        # Classify hidden/secondary CAD layers cleanly (diaphragms hidden behind girders, bearings on BEARING)
+        for seg in vw["concrete_segments"]:
+            lay = seg["layer"]
+            if lay == "CONC_DIAPHRAGM":
+                seg["cad_layer"] = "CONCRETE_HIDDEN"
+            elif lay == "BEARINGS":
+                seg["cad_layer"] = "BEARING"
+            else:
+                seg["cad_layer"] = "CONCRETE"
+        vw["kind"] = "gad_elevation_3d"
+        return vw
+
+    def project_gad_half_plan(self, title: str = "2. HALF TOP PLAN (Y >= 0) & HALF SECTIONAL PLAN BELOW SOFFIT (Y <= 0)") -> dict[str, Any]:
+        """True IRC Split Half-Plan directly from 3D Concrete DXF:
+          - Upper Half (Y >= 0): Deck, Crash Barrier, Approach, Top of Wing Walls
+          - Lower Half (Y <= 0): Cut below deck soffit showing Girders, Diaphragms, Bearings,
+            Pier Shaft/Cutwater, Abutment Stem, Sloped/Stepped Footing, Piles & PCC (dashed hidden).
+        """
+        full_bb = self.layer_bbox(ALL_CONCRETE_AND_STEEL_LAYERS)
+        ymax_clip = (full_bb[4] + 2000.0) if full_bb else 25000.0
+        ymin_clip = (full_bb[1] - 2000.0) if full_bb else -25000.0
+
+        top_half = self.project_ortho(
+            "XY",
+            title="HALF TOP PLAN",
+            y_range=(0.0, ymax_clip),
+            conc_layers=["CONC_DECK", "CONC_BARRIER", "CONC_ABUTMENT", "STEEL_TRUSS", "STEEL_ARCH", "CABLES"],
+            rebar_layers=[],
+        )
+        bot_half = self.project_ortho(
+            "XY",
+            title="HALF SECTIONAL PLAN",
+            y_range=(ymin_clip, 0.0),
+            conc_layers=[
+                "CONC_GIRDER", "CONC_DIAPHRAGM", "BEARINGS",
+                "CONC_PIER_CAP", "CONC_PIER", "CONC_ABUTMENT",
+                "CONC_FOUNDATION", "CONC_PILES", "CONC_PCC",
+                "STEEL_GIRDER", "STEEL_TRUSS", "STEEL_ARCH",
+            ],
+            rebar_layers=[],
+        )
+        # If bridge is a monolithic solid slab / box culvert without separate girders, include CONC_DECK in lower half too
+        if not bot_half["concrete_segments"]:
+            bot_half = self.project_ortho(
+                "XY",
+                title="HALF SECTIONAL PLAN",
+                y_range=(ymin_clip, 0.0),
+                conc_layers=ALL_CONCRETE_AND_STEEL_LAYERS,
+                rebar_layers=[],
+            )
+
+        merged_segs: list[dict[str, Any]] = []
+        for seg in top_half["concrete_segments"]:
+            s2 = dict(seg)
+            s2["half"] = "top"
+            s2["cad_layer"] = "CONCRETE"
+            merged_segs.append(s2)
+        for seg in bot_half["concrete_segments"]:
+            s2 = dict(seg)
+            s2["half"] = "sectional"
+            lay = s2["layer"]
+            if lay in ("CONC_FOUNDATION", "CONC_PCC", "CONC_PILES"):
+                s2["cad_layer"] = "CONCRETE_HIDDEN"
+            elif lay == "BEARINGS":
+                s2["cad_layer"] = "BEARING"
+            else:
+                s2["cad_layer"] = "CONCRETE"
+            merged_segs.append(s2)
+
+        all_u = [s["p1"][0] for s in merged_segs] + [s["p2"][0] for s in merged_segs]
+        all_v = [s["p1"][1] for s in merged_segs] + [s["p2"][1] for s in merged_segs]
+        return {
+            "kind": "gad_half_plan_3d",
+            "title": title,
+            "plane": "XY",
+            "bbox_uv": [min(all_u), min(all_v), max(all_u), max(all_v)] if all_u else [0.0, -5000.0, 10000.0, 5000.0],
+            "concrete_segments": merged_segs,
+            "rebar_dots": [],
+            "rebar_polylines": [],
+        }
+
     def extract_sheet_bbs(self, views: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Collect 100% view-synced IS:2502 Bar Bending Schedule rows for all rebar marks in `views`."""
         used_marks: set[str] = set()
@@ -660,38 +907,45 @@ def get_bridge_preset_views(
     if not ok:
         raise ValueError(msg)
 
-    g = (model.ho.get("geometry") or {})
+    g = model.ho.get("geometry_3d") or model.ho.get("geometry") or {}
     span_mm = float(g.get("span_exp_m") or g.get("span_c2c_m") or 45.0) * 1000.0
-    mid_x = 0.5 * span_mm
-    end_x = min(900.0, 0.04 * span_mm)
-    qtr_x = 0.25 * span_mm
+    n_spans = int(g.get("n_spans") or 1)
+    girder_bb = model.layer_bbox(["CONC_GIRDER", "STEEL_GIRDER", "STEEL_TRUSS", "STEEL_ARCH", "CONC_BARRIER"])
+    deck_bb = girder_bb or model.layer_bbox(["CONC_DECK"])
+    x_deck_0 = deck_bb[0] if deck_bb else 0.0
+    mid_x = x_deck_0 + 0.5 * span_mm
+    end_x = x_deck_0 + max(550.0, min(900.0, 0.05 * span_mm))
+    qtr_x = x_deck_0 + 0.25 * span_mm
     dt = drawing_type.strip().lower()
+    outer_y_rng = model.detect_outer_girder_y_range()
+    a1_x_rng = model.detect_abutment_a1_x_range()
+    pier_xs = model.detect_pier_x_centers()
 
     if dt == "superstructure_girder":
         v_elev = model.project_ortho(
             "XZ",
-            title="LONGITUDINAL ELEVATION OF PSC I-GIRDER (HALF SPAN SYMMETRICAL)",
-            x_range=(-600.0, mid_x + 500.0),
-            y_range=(-3600.0, -2400.0),
-            conc_layers=["CONC_GIRDER", "CONC_DECK"],
-            rebar_layers=["REBAR_GIRDER_MAIN", "REBAR_GIRDER_CURT", "REBAR_GIRDER_STIRRUP"],
+            title="LONGITUDINAL ELEVATION OF OUTER GIRDER (HALF SPAN)",
+            x_range=(x_deck_0 - 600.0, mid_x + 500.0),
+            y_range=outer_y_rng,
+            conc_layers=["CONC_GIRDER", "CONC_DECK", "STEEL_GIRDER", "STEEL_TRUSS", "STEEL_ARCH"],
+            rebar_layers=["REBAR_GIRDER_MAIN", "REBAR_GIRDER_CURT", "REBAR_GIRDER_STIRRUP", "PT_CABLES"],
             max_bars_per_mark=10,
         )
         v_mid = model.slice_plane(
             "X",
             station_mm if station_mm is not None else mid_x,
             title=f"TYPICAL CROSS-SECTION AT MID-SPAN (X = {int(round(station_mm if station_mm is not None else mid_x))} mm)",
-            y_range=(-3650.0, -2350.0),
-            conc_layers=["CONC_GIRDER", "CONC_DECK"],
-            rebar_layers=["REBAR_GIRDER_MAIN", "REBAR_GIRDER_STIRRUP", "REBAR_DECK_SLAB"],
+            y_range=outer_y_rng,
+            conc_layers=["CONC_GIRDER", "CONC_DECK", "STEEL_GIRDER"],
+            rebar_layers=["REBAR_GIRDER_MAIN", "REBAR_GIRDER_STIRRUP", "REBAR_DECK_SLAB", "PT_CABLES"],
         )
         v_end = model.slice_plane(
             "X",
             end_x,
             title=f"CROSS-SECTION NEAR SUPPORT / END-BLOCK (X = {int(round(end_x))} mm)",
-            y_range=(-3650.0, -2350.0),
-            conc_layers=["CONC_GIRDER", "CONC_DECK", "CONC_DIAPHRAGM"],
-            rebar_layers=["REBAR_GIRDER_MAIN", "REBAR_GIRDER_CURT", "REBAR_GIRDER_STIRRUP", "REBAR_DECK_SLAB"],
+            y_range=outer_y_rng,
+            conc_layers=["CONC_GIRDER", "CONC_DECK", "CONC_DIAPHRAGM", "STEEL_GIRDER"],
+            rebar_layers=["REBAR_GIRDER_MAIN", "REBAR_GIRDER_CURT", "REBAR_GIRDER_STIRRUP", "REBAR_DECK_SLAB", "PT_CABLES"],
         )
         return [v_elev, v_mid, v_end]
 
@@ -700,13 +954,13 @@ def get_bridge_preset_views(
             "X",
             station_mm if station_mm is not None else mid_x,
             title="TRANSVERSE DECK CROSS-SECTION WITH GIRDERS & CRASH BARRIERS",
-            conc_layers=["CONC_GIRDER", "CONC_DECK", "CONC_BARRIER"],
-            rebar_layers=["REBAR_DECK_SLAB", "REBAR_GIRDER_STIRRUP", "REBAR_GIRDER_MAIN"],
+            conc_layers=["CONC_GIRDER", "CONC_DECK", "CONC_BARRIER", "STEEL_GIRDER"],
+            rebar_layers=["REBAR_DECK_SLAB", "REBAR_CRASH_BARRIER", "REBAR_GIRDER_STIRRUP", "REBAR_GIRDER_MAIN"],
         )
         v_plan = model.project_ortho(
             "XY",
             title="DECK SLAB REINFORCEMENT PLAN (TYPICAL BAY)",
-            x_range=(qtr_x - 3000.0, qtr_x + 3000.0),
+            x_range=(qtr_x - min(3000.0, 0.20 * span_mm), qtr_x + min(3000.0, 0.20 * span_mm)),
             conc_layers=["CONC_DECK", "CONC_BARRIER", "CONC_GIRDER"],
             rebar_layers=["REBAR_DECK_SLAB"],
             max_bars_per_mark=14,
@@ -718,37 +972,60 @@ def get_bridge_preset_views(
             "Y",
             0.0,
             title="SECTIONAL ELEVATION OF ABUTMENT A1, DIRT-WALL & FOOTING",
-            x_range=(-6200.0, 5800.0),
-            conc_layers=["CONC_ABUTMENT", "CONC_FOUNDATION", "CONC_PCC", "BEARINGS"],
+            x_range=a1_x_rng,
+            conc_layers=["CONC_ABUTMENT", "CONC_FOUNDATION", "CONC_PILES", "CONC_PCC", "BEARINGS"],
             rebar_layers=["REBAR_ABUTMENT", "REBAR_FOUNDATION"],
         )
         v_front = model.project_ortho(
             "YZ",
-            title="TRANSVERSE ELEVATION OF ABUTMENT STEM, CAP & PEDESTALS",
-            x_range=(-6200.0, 5800.0),
-            conc_layers=["CONC_ABUTMENT", "CONC_FOUNDATION", "BEARINGS"],
+            title="TRANSVERSE ELEVATION OF ABUTMENT STEM, CAP & WING WALLS",
+            x_range=a1_x_rng,
+            conc_layers=["CONC_ABUTMENT", "CONC_FOUNDATION", "CONC_PILES", "BEARINGS"],
             rebar_layers=["REBAR_ABUTMENT"],
             max_bars_per_mark=10,
         )
         return [v_sec, v_front]
 
+    if dt == "substructure_pier":
+        px = station_mm if station_mm is not None else (pier_xs[0] if pier_xs else mid_x)
+        pr_xr = (px - 5000.0, px + 5000.0)
+        v_front = model.project_ortho(
+            "YZ",
+            title=f"TRANSVERSE ELEVATION OF PIER P1 (X = {int(round(px))} mm)",
+            x_range=pr_xr,
+            conc_layers=["CONC_PIER", "CONC_PIER_CAP", "CONC_FOUNDATION", "CONC_PILES", "CONC_PCC", "BEARINGS"],
+            rebar_layers=["REBAR_PIER_CAP", "REBAR_PIER_SHAFT", "REBAR_FOUNDATION"],
+            max_bars_per_mark=10,
+        )
+        v_side = model.project_ortho(
+            "XZ",
+            title=f"LONGITUDINAL ELEVATION OF PIER P1, CAP & FOOTING",
+            x_range=pr_xr,
+            conc_layers=["CONC_PIER", "CONC_PIER_CAP", "CONC_FOUNDATION", "CONC_PILES", "CONC_PCC", "BEARINGS"],
+            rebar_layers=["REBAR_PIER_CAP", "REBAR_PIER_SHAFT", "REBAR_FOUNDATION"],
+            max_bars_per_mark=10,
+        )
+        return [v_front, v_side]
+
     if dt == "foundation":
+        f_bb = model.layer_bbox(["CONC_FOUNDATION", "CONC_PILES", "CONC_PCC"])
+        z_f_rng = (f_bb[2] - 400.0, f_bb[5] + 2200.0) if f_bb else (-5200.0, 1500.0)
         v_plan = model.project_ortho(
             "XY",
-            title="FOUNDATION RAFT / OPEN FOOTING REINFORCEMENT PLAN (A1)",
-            x_range=(-6200.0, 5800.0),
-            conc_layers=["CONC_FOUNDATION", "CONC_PCC", "CONC_ABUTMENT"],
-            rebar_layers=["REBAR_FOUNDATION"],
+            title="FOUNDATION FOOTING / PILE-CAP REINFORCEMENT PLAN (A1)",
+            x_range=a1_x_rng,
+            conc_layers=["CONC_FOUNDATION", "CONC_PILES", "CONC_PCC", "CONC_ABUTMENT"],
+            rebar_layers=["REBAR_FOUNDATION", "REBAR_PILES"],
             max_bars_per_mark=14,
         )
         v_sec = model.slice_plane(
             "Y",
             0.0,
             title="LONGITUDINAL SECTION THROUGH FOUNDATION & ABUTMENT BASE",
-            x_range=(-6200.0, 5800.0),
-            z_range=(-5200.0, 1500.0),
-            conc_layers=["CONC_FOUNDATION", "CONC_PCC", "CONC_ABUTMENT"],
-            rebar_layers=["REBAR_FOUNDATION", "REBAR_ABUTMENT"],
+            x_range=a1_x_rng,
+            z_range=z_f_rng,
+            conc_layers=["CONC_FOUNDATION", "CONC_PILES", "CONC_PCC", "CONC_ABUTMENT"],
+            rebar_layers=["REBAR_FOUNDATION", "REBAR_PILES", "REBAR_ABUTMENT"],
         )
         return [v_plan, v_sec]
 
@@ -756,48 +1033,38 @@ def get_bridge_preset_views(
         v_prof = model.project_ortho(
             "XZ",
             title="POST-TENSIONED PARABOLIC CABLE PROFILE & END-BLOCK ANCHORAGE",
-            x_range=(-600.0, mid_x + 500.0),
-            y_range=(-3600.0, -2400.0),
+            x_range=(x_deck_0 - 600.0, mid_x + 500.0),
+            y_range=outer_y_rng,
             conc_layers=["CONC_GIRDER"],
-            rebar_layers=["REBAR_GIRDER_MAIN", "REBAR_GIRDER_CURT"],
+            rebar_layers=["PT_CABLES", "REBAR_GIRDER_MAIN", "REBAR_GIRDER_CURT"],
             max_bars_per_mark=12,
         )
         v_end = model.slice_plane(
             "X",
-            300.0,
+            x_deck_0 + 300.0,
             title="END-BLOCK ANCHORAGE & BURSTING REINFORCEMENT (X = 300 mm)",
-            y_range=(-3650.0, -2350.0),
+            y_range=outer_y_rng,
             conc_layers=["CONC_GIRDER"],
-            rebar_layers=["REBAR_GIRDER_MAIN", "REBAR_GIRDER_CURT", "REBAR_GIRDER_STIRRUP"],
+            rebar_layers=["PT_CABLES", "REBAR_GIRDER_MAIN", "REBAR_GIRDER_CURT", "REBAR_GIRDER_STIRRUP"],
         )
         v_mid = model.slice_plane(
             "X",
             mid_x,
             title=f"DUCT ARRANGEMENT AT MID-SPAN (X = {int(round(mid_x))} mm)",
-            y_range=(-3650.0, -2350.0),
+            y_range=outer_y_rng,
             conc_layers=["CONC_GIRDER"],
-            rebar_layers=["REBAR_GIRDER_MAIN", "REBAR_GIRDER_STIRRUP"],
+            rebar_layers=["PT_CABLES", "REBAR_GIRDER_MAIN", "REBAR_GIRDER_STIRRUP"],
         )
         return [v_prof, v_end, v_mid]
 
     if dt == "gad":
-        v_elev = model.project_ortho(
-            "XZ",
-            title="GENERAL ARRANGEMENT — LONGITUDINAL ELEVATION",
-            conc_layers=["CONC_GIRDER", "CONC_DECK", "CONC_BARRIER", "CONC_DIAPHRAGM", "BEARINGS", "CONC_ABUTMENT", "CONC_FOUNDATION", "CONC_PCC"],
-            rebar_layers=[],
-        )
-        v_plan = model.project_ortho(
-            "XY",
-            title="GENERAL ARRANGEMENT — PLAN",
-            conc_layers=["CONC_DECK", "CONC_BARRIER", "CONC_GIRDER", "CONC_DIAPHRAGM", "CONC_ABUTMENT", "CONC_FOUNDATION"],
-            rebar_layers=[],
-        )
+        v_elev = model.project_gad_elevation("1. GENERAL ARRANGEMENT — COMPLETE BRIDGE ELEVATION")
+        v_plan = model.project_gad_half_plan("2. HALF TOP PLAN (ABOVE CL) / HALF SECTIONAL PLAN (BELOW CL)")
         v_xs = model.slice_plane(
             "X",
-            mid_x,
-            title=f"TYPICAL SUPERSTRUCTURE CROSS-SECTION (X = {int(round(mid_x))} mm)",
-            conc_layers=["CONC_GIRDER", "CONC_DECK", "CONC_BARRIER"],
+            station_mm if station_mm is not None else mid_x,
+            title=f"3. TYPICAL CROSS-SECTION AT MID-SPAN (X = {int(round(station_mm if station_mm is not None else mid_x))} mm)",
+            conc_layers=["CONC_GIRDER", "CONC_DECK", "CONC_BARRIER", "STEEL_GIRDER", "STEEL_TRUSS", "STEEL_ARCH"],
             rebar_layers=[],
         )
         return [v_elev, v_plan, v_xs]

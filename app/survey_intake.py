@@ -602,7 +602,10 @@ def _extract_raw_text_from_file(filename: str, raw: bytes) -> tuple[str, list[st
     text = ""
     if ext == ".pdf":
         try:
-            import fitz  # PyMuPDF
+            try:  # PyMuPDF >= 1.24.3 prints a deprecation warning to stdout on `import fitz`
+                import pymupdf as fitz  # PyMuPDF
+            except ImportError:
+                import fitz  # PyMuPDF
             doc = fitz.open(stream=raw, filetype="pdf")
             pages = []
             for idx, page in enumerate(doc[:25], 1):

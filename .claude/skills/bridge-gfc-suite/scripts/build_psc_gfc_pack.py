@@ -155,13 +155,17 @@ def _build_live_s10_tables_lisp(ho: dict[str, Any]) -> str | None:
     )
 
 
-def adapt_lsp(sh: dict[str, Any], ho: dict[str, Any], geom_mode: str) -> str:
-    src = (TEMPLATE_DIR / sh["file"]).read_text(encoding="utf-8")
+def adapt_lsp(sh: dict[str, Any], ho: dict[str, Any], geom_mode: str, tpl_dir_override: Path | None = None) -> tuple[str, dict[str, Any]]:
+    src_path = (tpl_dir_override / sh["file"]) if (tpl_dir_override and (tpl_dir_override / sh["file"]).is_file()) else (TEMPLATE_DIR / sh["file"])
+    src = src_path.read_text(encoding="utf-8")
     pm = ho.get("project_meta") or {}
     g = ho.get("geometry_3d") or {}
     ms = ho.get("materials_and_soil") or {}
     hyd = g.get("levels_and_hydraulics") or {}
     soil = ms.get("soil") or {}
+    span_exp_m = float(g.get("span_exp_m") or 45.0)
+    span_lbl = f"{span_exp_m:g}"
+    patches_applied: list[str] = ["titleblock", "drawing_no", "levels_and_soil", "materials_and_seismic"]
 
     prefix = str(pm.get("drawing_prefix") or "DLCS/PSC/2026")
     drg = f"{prefix}/{sh['id']}"
@@ -204,6 +208,10 @@ def adapt_lsp(sh: dict[str, Any], ho: dict[str, Any], geom_mode: str) -> str:
                 line = line.replace("M45", f"M{fck_g}")
         if sh["id"] == "GAD02":
             line = line.replace("SEISMIC ZONE-IV", f"SEISMIC ZONE-{z_rom}")
+        if abs(span_exp_m - 45.0) > 0.25 and ("45 m SPAN" in line or "45M SPAN" in line):
+            line = line.replace("45 m SPAN", f"{span_lbl} m SPAN").replace("45M SPAN", f"{span_lbl}M SPAN")
+            if "span_text" not in patches_applied:
+                patches_applied.append("span_text")
         line = re.sub(r"\bFe[\s-]*415\b", rebar_gr, line)
         line = re.sub(r"\bFe[\s-]*550D?\b", rebar_gr, line)
         # Fill S06 reference drawing placeholders cleanly
@@ -233,6 +241,126 @@ def adapt_lsp(sh: dict[str, Any], ho: dict[str, Any], geom_mode: str) -> str:
 
     out = _inject_drawing_no("".join(out_lines), _lisp_str(drg))
 
+    # K-155: Patch `(setq *DL_PARAMS* '(...))` from `gad_lsp_patch_inputs` without altering layout!
+    gad_in = ho.get("gad_lsp_patch_inputs") or {}
+    dl_params_patched: list[str] = []
+    if gad_in and "(setq *DL_PARAMS*" in out:
+        p_idx = out.find("(setq *DL_PARAMS*")
+        p_end = out.find("))", p_idx)
+        if p_end > p_idx:
+            # Find the closing of the *DL_PARAMS* alist cleanly
+            depth_p, k_p = 0, p_idx
+            while k_p < len(out):
+                ch_p = out[k_p]
+                if ch_p == "(":
+                    depth_p += 1
+                elif ch_p == ")":
+                    depth_p -= 1
+                    if depth_p == 0:
+                        p_end = k_p + 1
+                        break
+                k_p += 1
+            blk_p = out[p_idx:p_end]
+            for pk, pv in gad_in.items():
+                if pv is None or isinstance(pv, (list, dict, bool)):
+                    continue
+                if isinstance(pv, (int, float)):
+                    val_s = str(int(pv)) if isinstance(pv, int) else f"{pv:.3f}".rstrip("0").rstrip(".")
+                    new_blk, cnt_p = re.subn(
+                        rf'(\("{re.escape(pk)}"\s*\.\s*)[-+]?\d+(?:\.\d+)?(\))',
+                        rf'\g<1>{val_s}\g<2>',
+                        blk_p,
+                    )
+                else:
+                    val_s = _lisp_str(str(pv))
+                    new_blk, cnt_p = re.subn(
+                        rf'(\("{re.escape(pk)}"\s*\.\s*)"[^"]*"(\))',
+                        rf'\g<1>"{val_s}"\g<2>',
+                        blk_p,
+                    )
+                if cnt_p > 0 and new_blk != blk_p:
+                    blk_p = new_blk
+                    dl_params_patched.append(pk)
+            if dl_params_patched:
+                out = out[:p_idx] + blk_p + out[p_end:]
+                patches_applied.append(f"dl_params({len(dl_params_patched)})")
+
+    # K-155: Patch `(setq *DL_BARS* '(...))` 1:1 by identical bar mark from `complete_bar_schedule_by_sheet`!
+    sh_bar_info = (ho.get("complete_bar_schedule_by_sheet") or {}).get(sh["id"]) or {}
+    act_tpls = ho.get("active_component_templates") or {}
+    comp_slot = str(sh_bar_info.get("component_slot") or "")
+    if not comp_slot:
+        comp_slot = {
+            "GAD01": "psci_girder", "GAD02": "psci_girder",
+            "S01": "psci_girder", "S02": "psci_girder", "S03": "psci_girder",
+            "S04": "psci_girder", "S05": "psci_girder", "S06": "psci_girder",
+            "S07": "solid_slab", "S08": "cross_girder", "S09": "cross_girder_int",
+            "S10": "psci_girder", "SUB01": "abutment", "SUB02": "abutment",
+            "SUB03": "abutment", "FDN01": "open_footing",
+        }.get(sh["id"], "psci_girder")
+    t_act = act_tpls.get(comp_slot) or {}
+    dl_bars_patched: list[str] = []
+    if sh_bar_info.get("bars") and "(setq *DL_BARS*" in out:
+        b_idx = out.find("(setq *DL_BARS*")
+        depth_b, k_b, b_end = 0, b_idx, b_idx
+        while k_b < len(out):
+            ch_b = out[k_b]
+            if ch_b == ";":
+                nl_b = out.find("\n", k_b)
+                k_b = len(out) if nl_b < 0 else nl_b + 1
+                continue
+            if ch_b == '"':
+                e_b = out.find('"', k_b + 1)
+                k_b = len(out) if e_b < 0 else e_b + 1
+                continue
+            if ch_b == "(":
+                depth_b += 1
+            elif ch_b == ")":
+                depth_b -= 1
+                if depth_b == 0:
+                    b_end = k_b + 1
+                    break
+            k_b += 1
+        if b_end > b_idx:
+            blk_b = out[b_idx:b_end]
+            for brow in sh_bar_info["bars"]:
+                mk_b = str(brow.get("mark") or "").strip()
+                dia_b = int(brow.get("dia_mm") or 0)
+                if not mk_b or dia_b <= 0:
+                    continue
+                # Pattern A (Alist): ("d1" ("dia" . 12) ...)
+                nb1, c1 = re.subn(
+                    rf'(\("{re.escape(mk_b)}"\s+\("dia"\s*\.\s*)\d+(\))',
+                    rf'\g<1>{dia_b}\g<2>',
+                    blk_b,
+                )
+                if c1 > 0:
+                    blk_b = nb1
+                    dl_bars_patched.append(f"{mk_b}:T{dia_b}")
+                    continue
+                # Pattern B (Tuple-7 S06): ("a1"  12 "150 C/C" ...)
+                nb2, c2 = re.subn(
+                    rf'(\("{re.escape(mk_b)}"\s+)\d+(\s+")',
+                    rf'\g<1>{dia_b}\g<2>',
+                    blk_b,
+                )
+                if c2 > 0:
+                    blk_b = nb2
+                    dl_bars_patched.append(f"{mk_b}:T{dia_b}")
+                    continue
+                # Pattern C (Zone-Tuple-7 SUB02/SUB03): ("s1" "ABUT_SHAFT" "EARTH_FACE_L1" 20 ...)
+                nb3, c3 = re.subn(
+                    rf'(\("{re.escape(mk_b)}"\s+"[^"]+"\s+"[^"]+"\s+)\d+(\s+")',
+                    rf'\g<1>{dia_b}\g<2>',
+                    blk_b,
+                )
+                if c3 > 0:
+                    blk_b = nb3
+                    dl_bars_patched.append(f"{mk_b}:T{dia_b}")
+            if dl_bars_patched:
+                out = out[:b_idx] + blk_b + out[b_end:]
+                patches_applied.append(f"dl_bars({len(dl_bars_patched)})")
+
     # Inject Live MIDAS Civil NX Bearing Schedule into S10!
     if sh["id"] == "S10":
         live_s10 = _build_live_s10_tables_lisp(ho)
@@ -241,14 +369,33 @@ def adapt_lsp(sh: dict[str, Any], ho: dict[str, Any], geom_mode: str) -> str:
             m_end = re.search(r";;\s*5\.\s*NOTES", out)
             if m_s10 and m_end and m_end.start() > m_s10.start():
                 out = out[: m_s10.start()] + live_s10 + "\n;; ----------------------------------------------------------------------------\n" + out[m_end.start():]
+                patches_applied.append("live_s10_bearing_tables")
+
+    act_tid = str(t_act.get("template_id") or sh_bar_info.get("template_id") or "")
+    act_tname = str(t_act.get("template_name") or sh_bar_info.get("template_name") or "")
+    tpl_changed = bool(t_act.get("user_overridden", False))
 
     hdr = (
         f";; ============================================================================\n"
-        f";; Generated by bridge-gfc-suite (K-140) | Sheet {sh['id']} | DRG NO: {drg}\n"
+        f";; Generated by bridge-gfc-suite (K-154/K-155 Template-Fill-First) | Sheet {sh['id']} | DRG NO: {drg}\n"
+        f";; Active App Template: {act_tid} — {act_tname} (UserOverridden={tpl_changed})\n"
+        f";; Template Source: {src_path.name} (Layout Immutable) | Patches: {', '.join(patches_applied)}\n"
         f";; Span: {g.get('n_spans', 1)}x{g.get('span_exp_m', 45.0)}m PSC I-Girder | Basis: {geom_mode}\n"
         f";; ============================================================================\n"
     )
-    return hdr + out
+    return hdr + out, {
+        "sheet_id": sh["id"],
+        "template_file": sh["file"],
+        "component_slot": comp_slot,
+        "active_app_template_id": act_tid,
+        "active_app_template_name": act_tname,
+        "template_changed_by_user": tpl_changed,
+        "source_origin": "handover_05_Ready_Made_LSP_Templates" if (tpl_dir_override and (tpl_dir_override / sh["file"]).is_file()) else "skill_templates_psc_igirder",
+        "layout_immutable": True,
+        "dl_params_patched": dl_params_patched,
+        "dl_bars_patched": dl_bars_patched,
+        "patches_applied": patches_applied,
+    }
 
 
 def parse_manifest_bars(lsp_src: str) -> list[dict[str, Any]]:
@@ -381,51 +528,153 @@ def build_gfc_pack(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     geom_mode = val["geometry_mode"]
+    bridge_fam = str(val.get("bridge_family") or "psc_igirder")
     abut_fnd = val["abut_foundation"].lower()
-    active_sheets = [
-        sh for sh in SHEETS
-        if not (sh["id"] == "FDN01" and abut_fnd not in ("open", "raft", "spread", "shallow"))
-    ]
-    if skip_non_rebar:
-        active_sheets = [sh for sh in active_sheets if sh["has_bbs"]]
+    base_pack_dir = handover_json.parent.parent if handover_json.parent.name == "02_Master_Handover" else handover_json.parent
+    art = ho.get("artifacts") or {}
+    dxf_3d_path = None
+    for ak in ("dxf_3d_file", "dxf_3d_concrete_only_file"):
+        if art.get(ak):
+            cand = (base_pack_dir / str(art[ak])).resolve()
+            if cand.is_file() and cand.stat().st_size > 500:
+                dxf_3d_path = cand
+                break
+    dxf_conc_path = None
+    if art.get("dxf_3d_concrete_only_file"):
+        cand_c = (base_pack_dir / str(art["dxf_3d_concrete_only_file"])).resolve()
+        if cand_c.is_file() and cand_c.stat().st_size > 500:
+            dxf_conc_path = cand_c
+    if dxf_conc_path is None:
+        dxf_conc_path = dxf_3d_path
 
     results: list[dict[str, Any]] = []
     bbs_rows: list[dict[str, Any]] = []
 
-    for sh in active_sheets:
-        tier_dir = out_dir / sh["folder"]
-        tier_dir.mkdir(parents=True, exist_ok=True)
-        lsp_text = adapt_lsp(sh, ho, geom_mode)
-        lsp_text = f";; ACTIVE SAVED STYLE: {style['style_id']} ({style['display_name']})\n" + _apply_style_layers_to_lsp(lsp_text, style)
-        lsp_path = tier_dir / sh["file"]
-        lsp_path.write_text(lsp_text, encoding="utf-8")
+    # Dynamic Multi-Bridge 3D-BIM Mode for ALL non-PSCI bridge families (T-Beam, Slab, Box Culvert, Steel, Truss, Arch, etc.)!
+    if bridge_fam != "psc_igirder":
+        if not dxf_3d_path:
+            raise RuntimeError(f"Dynamic 3D-BIM drawing generation for '{bridge_fam}' requires 01_3D_BIM/Bridge_3D_BIM.dxf in the handover pack.")
+        from compose_a3_gad_elev_halfplan import compose_gad_from_3d_dxf
+        from compose_bridge_lsp_sheet import compose_bridge_lsp
 
-        comp_dir = out_dir / "04_Compiled_DXF_and_PDF" / sh["id"]
-        comp_dir.mkdir(parents=True, exist_ok=True)
-        vr = verify_and_render(str(lsp_path), sh["cmd"], str(comp_dir))
-        if vr["dxf_errors"] != 0:
-            raise RuntimeError(f"{sh['id']} compiled with {vr['dxf_errors']} DXF errors!")
+        n_spans = int(val.get("n_spans") or 1)
+        dyn_plan = [
+            ("GAD01", 3, "03_Foundation_and_GAD", "gad", "General Arrangement Drawing (3D Concrete DXF)", False),
+            ("SUP01", 1, "01_Superstructure", "superstructure_girder", "Superstructure Elevation & Sections", True),
+            ("DCK01", 1, "01_Superstructure", "deck_slab", "Deck Slab & Crash Barrier Details", True),
+            ("SUB01", 2, "02_Substructure", "substructure_abutment", "Abutment & Wing Wall Details", True),
+        ]
+        if n_spans >= 2 and bridge_fam != "rcc_box_culvert":
+            dyn_plan.append(("PIER01", 2, "02_Substructure", "substructure_pier", "Pier Cap & Shaft Details", True))
+        dyn_plan.append(("FDN01", 3, "03_Foundation_and_GAD", "foundation", "Foundation Plan & Section Details", True))
 
-        bars = parse_manifest_bars(lsp_text) if sh["has_bbs"] else []
-        for b in bars:
-            bbs_rows.append({"sheet_id": sh["id"], "sheet_title": sh["title"], **b})
+        for sid, tier_i, fld, dtype, ttl, has_bbs_flag in dyn_plan:
+            tier_dir = out_dir / fld
+            tier_dir.mkdir(parents=True, exist_ok=True)
+            if dtype == "gad":
+                comp_res = compose_gad_from_3d_dxf(
+                    dxf_conc_path or dxf_3d_path,
+                    handover_json,
+                    tier_dir,
+                    style_id=style["style_id"],
+                    paper=str((style.get("sheet") or {}).get("paper_name") or "A1"),
+                    tables=True,
+                    include_section=True,
+                    filename_stem=f"{sid}_{bridge_fam.upper()}_3D_GAD",
+                    sheet_code=sid,
+                )
+            else:
+                comp_res = compose_bridge_lsp(
+                    dxf_3d_path,
+                    handover_json,
+                    tier_dir,
+                    drawing_type=dtype,
+                    style_id=style["style_id"],
+                    sheet_code=sid,
+                    custom_title=ttl,
+                )
+            lsp_p = Path(comp_res["lsp_path"])
+            bars = parse_manifest_bars(lsp_p.read_text(encoding="utf-8")) if has_bbs_flag else []
+            for b in bars:
+                bbs_rows.append({"sheet_id": sid, "sheet_title": ttl, **b})
+            results.append({
+                "id": sid,
+                "tier": tier_i,
+                "folder": fld,
+                "title": ttl,
+                "cmd": sid,
+                "has_bbs": bool(bars),
+                "manifest_bar_count": len(bars),
+                "entities": int(comp_res.get("entities") or 0),
+                "dims": int(comp_res.get("dims") or 0),
+                "dxf_errors": int(comp_res.get("dxf_errors") or 0),
+                "lsp_path": str(lsp_p),
+                "dxf_path": comp_res["dxf_path"],
+                "white_pdf_path": comp_res["white_pdf"],
+                "white_png_path": comp_res["white_png"],
+            })
+    else:
+        # K-154 Template-Fill-First: Prefer ready-made .lsp templates bundled directly by the App in 05_Ready_Made_LSP_Templates/
+        ho_tpl_dir = base_pack_dir / "05_Ready_Made_LSP_Templates"
+        tpl_dir_use = ho_tpl_dir if ho_tpl_dir.is_dir() else None
+        patch_report_rows: list[dict[str, Any]] = []
 
-        results.append({
-            "id": sh["id"],
-            "tier": sh["tier"],
-            "folder": sh["folder"],
-            "title": sh["title"],
-            "cmd": sh["cmd"],
-            "has_bbs": sh["has_bbs"],
-            "manifest_bar_count": len(bars),
-            "entities": vr["entities"],
-            "dims": vr["dims"],
-            "dxf_errors": vr["dxf_errors"],
-            "lsp_path": str(lsp_path),
-            "dxf_path": vr["dxf_path"],
-            "white_pdf_path": vr["white_pdf"],
-            "white_png_path": vr["white_png"],
-        })
+        active_sheets = [
+            sh for sh in SHEETS
+            if not (sh["id"] == "FDN01" and abut_fnd not in ("open", "raft", "spread", "shallow"))
+        ]
+        if skip_non_rebar:
+            active_sheets = [sh for sh in active_sheets if sh["has_bbs"]]
+
+        for sh in active_sheets:
+            tier_dir = out_dir / sh["folder"]
+            tier_dir.mkdir(parents=True, exist_ok=True)
+            lsp_text, patch_meta = adapt_lsp(sh, ho, geom_mode, tpl_dir_override=tpl_dir_use)
+            patch_report_rows.append(patch_meta)
+            lsp_text = f";; ACTIVE SAVED STYLE: {style['style_id']} ({style['display_name']})\n" + _apply_style_layers_to_lsp(lsp_text, style)
+            lsp_path = tier_dir / sh["file"]
+            lsp_path.write_text(lsp_text, encoding="utf-8")
+
+            comp_dir = out_dir / "04_Compiled_DXF_and_PDF" / sh["id"]
+            comp_dir.mkdir(parents=True, exist_ok=True)
+            vr = verify_and_render(str(lsp_path), sh["cmd"], str(comp_dir))
+            if vr["dxf_errors"] != 0:
+                raise RuntimeError(f"{sh['id']} compiled with {vr['dxf_errors']} DXF errors!")
+
+            bars = parse_manifest_bars(lsp_text) if sh["has_bbs"] else []
+            for b in bars:
+                bbs_rows.append({"sheet_id": sh["id"], "sheet_title": sh["title"], **b})
+
+            results.append({
+                "id": sh["id"],
+                "tier": sh["tier"],
+                "folder": sh["folder"],
+                "title": sh["title"],
+                "cmd": sh["cmd"],
+                "has_bbs": sh["has_bbs"],
+                "manifest_bar_count": len(bars),
+                "entities": vr["entities"],
+                "dims": vr["dims"],
+                "dxf_errors": vr["dxf_errors"],
+                "lsp_path": str(lsp_path),
+                "dxf_path": vr["dxf_path"],
+                "white_pdf_path": vr["white_pdf"],
+                "white_png_path": vr["white_png"],
+            })
+
+        # Write machine-readable K-154 Template Patch Report so engineer sees exact surgical changes made (0 layout changes!)
+        sel_pack = ho.get("selected_drawing_template_pack") or {}
+        (out_dir / "TEMPLATE_PATCH_REPORT.json").write_text(
+            json.dumps({
+                "mode": "template_fill_first",
+                "pack_id": sel_pack.get("pack_id", "PSC_CONSULTANT_15SHEET_STD"),
+                "layout_immutable": True,
+                "rebar_studio_default_templates": sel_pack.get("rebar_studio_default_templates", {}),
+                "sheets_patched": len(patch_report_rows),
+                "sheets": patch_report_rows,
+            }, indent=2),
+            encoding="utf-8",
+        )
 
     ap_src = TEMPLATE_DIR / "AUTO_PLOT_PDF.lsp"
     if ap_src.exists():
