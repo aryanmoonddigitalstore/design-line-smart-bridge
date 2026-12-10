@@ -87,10 +87,17 @@
     return `${prefix}_${Math.random().toString(36).slice(2, 8)}`;
   }
 
+  // The Stage-1 state `P` is a top-level `let` in the main page script, so it is NOT a `window` property.
+  function liveP() {
+    try { if (typeof P === "object" && P) return P; } catch (_) {}
+    return (typeof window.P === "object" && window.P) ? window.P : null;
+  }
+
   function detectActiveBridgeType() {
     try {
-      if (typeof window.P === "object" && window.P && window.P.type) {
-        return String(window.P.type).toLowerCase().trim();
+      const pLive = liveP();
+      if (pLive && pLive.type) {
+        return String(pLive.type).toLowerCase().trim();
       }
       if (window.DL_3D && typeof window.DL_3D.extractCanonicalGeometry === "function") {
         const g = window.DL_3D.extractCanonicalGeometry();
@@ -105,7 +112,8 @@
     let geometry_3d = {};
     let rebar_templates = {};
     try {
-      if (typeof window.P === "object" && window.P) bridge_params = deepClone(window.P);
+      const pLive = liveP();
+      if (pLive) bridge_params = deepClone(pLive);
     } catch (_) {}
     try {
       if (window.DL_3D && typeof window.DL_3D.extractCanonicalGeometry === "function") {

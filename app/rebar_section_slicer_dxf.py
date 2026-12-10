@@ -2908,7 +2908,15 @@ def _draw_professional_view_into_msp(
                 _add_level_flag(msp, origin_u, flag_x, origin_v + h_v, f"{top_lbl} ({top_rl:+.2f}m)", txt_h, side="left")
             _add_level_flag(msp, origin_u, flag_x, origin_v, f"{bot_lbl} ({bot_rl:+.2f}m)", txt_h, side="left")
         else:
-            frl_m = float((scene.get("bridge_params") or {}).get("frl") or 100.0)
+            # FRL from the live 3D geometry (what the GAD/GFC sheets use), then the Stage-1 input, never a fixed datum.
+            _g3 = scene.get("geometry_3d") or {}
+            _ab = [a for a in (_g3.get("abutments") or []) if isinstance(a, dict) and a.get("frl_m") is not None]
+            _sp = [s for s in (_g3.get("spans") or []) if isinstance(s, dict) and s.get("frl_start_m") is not None]
+            _frl_src = _ab[0].get("frl_m") if _ab else (_sp[0].get("frl_start_m") if _sp else (scene.get("bridge_params") or {}).get("frl"))
+            try:
+                frl_m = float(_frl_src)
+            except (TypeError, ValueError):
+                frl_m = float(scene.get("rl_origin_m") or 0.0) + h_v / 1000.0
             _add_level_flag(msp, origin_u, flag_x, origin_v + h_v, f"TOP LVL ({frl_m:+.2f}m)", txt_h, side="left")
             _add_level_flag(msp, origin_u, flag_x, origin_v, f"BASE LVL ({(frl_m - h_v/1000.0):+.2f}m)", txt_h, side="left")
 

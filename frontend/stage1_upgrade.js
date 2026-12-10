@@ -435,15 +435,18 @@
     const hasPiers = sx.length > 2;
     const effTot = sx.length >= 2 ? Math.max(1, sx[sx.length - 1] - sx[0]) : (+p.total || 60);
 
-    const deepestBed = pts ? Math.min(...pts.map(pt => pt.gl)) : 0;
-    const refScourBed = pts ? deepestBed : 0;
+    // Simple (no survey) mode: levels are built from the height H above a flat bed. When the user gives a road FRL,
+    // shift that whole relative model so the FRL is the input value (bed RL = FRL - H). Box culverts keep their own datum.
+    const simpleDatum = (!pts && numOk(p.frl) && p.type !== "boxb") ? +((+p.frl) - (+p.H || 8)).toFixed(3) : 0;
+    const deepestBed = pts ? Math.min(...pts.map(pt => pt.gl)) : simpleDatum;
+    const refScourBed = pts ? deepestBed : simpleDatum;
 
     const ptFrls = pts ? pts.map(pt => pt.frl).filter(numOk).map(Number) : [];
     const hasVaryingPtFrl = ptFrls.length >= 2 && (Math.max(...ptFrls) - Math.min(...ptFrls) > 1e-4);
     const allSameUniformPtFrl = !!(pts && ptFrls.length === pts.length && !hasVaryingPtFrl);
     const frlDef = pts
       ? (numOk(p.frl) ? +p.frl : (ptFrls.length ? ptFrls[0] : (deepestBed + (+p.H || 8))))
-      : (+p.H || 8);
+      : (+p.H || 8) + simpleDatum;
     const preferGlobalFrl = !!(allSameUniformPtFrl && numOk(p.frl) && Math.abs(+p.frl - ptFrls[0]) > 1e-4);
     const effFrlPts = pts
       ? pts.map(pt => ({ ch: pt.ch, frl: (!preferGlobalFrl && numOk(pt.frl)) ? +pt.frl : frlDef }))
@@ -452,7 +455,7 @@
     const hfl = p.river
       ? (pts
           ? (numOk(p.hfl) ? +p.hfl : +Math.min(frlDef - Math.max(1.8, (D_eff || 1.8) + reqVCBase + affluxInit), deepestBed + 0.72 * Math.max(2.0, maxSurveyGl - deepestBed)).toFixed(2))
-          : clamp(Math.min(2.5, (+p.H || 8) * 0.35), 0.4, 2.5))
+          : simpleDatum + clamp(Math.min(2.5, (+p.H || 8) * 0.35), 0.4, 2.5))
       : null;
     const lwl = p.river ? (pts && numOk(p.lwl) ? +p.lwl : (hfl != null ? hfl - (pts ? 3.0 : 1.5) : null)) : null;
 
@@ -544,8 +547,8 @@
       ? +(1.34 * Math.pow((qDesign / leEff) ** 2 / Math.max(0.4, f), 1 / 3)).toFixed(3)
       : null;
 
-    const a1Gl = pts ? interpProfile(pts, x0, "gl") : 0;
-    const a2Gl = pts ? interpProfile(pts, x0 + effTot, "gl") : 0;
+    const a1Gl = pts ? interpProfile(pts, x0, "gl") : simpleDatum;
+    const a2Gl = pts ? interpProfile(pts, x0 + effTot, "gl") : simpleDatum;
     const bankMinGl = Math.min(a1Gl, a2Gl);
     // IRC:78-2014 Cl. 703.2.2 (Pier = 2.00 d_sm when piers exist) & Cl. 703.3.1 (Abutment = 1.27 d_sm protected approach, 2.00 d_sm spill-through)
     const abutScourMult = p.abutType === "spill" ? 2.0 : 1.27;
@@ -644,7 +647,7 @@
       const ch = x0 + xRel;
       const isAbut = i === 0 || i === sx.length - 1;
       const name = i === 0 ? "A1" : (i === sx.length - 1 ? "A2" : "P" + i);
-      const gl = pts ? interpProfile(pts, ch, "gl") : 0;
+      const gl = pts ? interpProfile(pts, ch, "gl") : simpleDatum;
       let frlI;
       if (pts) {
         const baseFrl = interpProfile(effFrlPts, ch, "frl") ?? frlDef;
@@ -656,7 +659,7 @@
           frlI = baseFrl;
         }
       } else {
-        frlI = Hat(xRel);
+        frlI = Hat(xRel) + simpleDatum;
       }
       const hLoc = pts ? Math.max(2.5, frlI - gl) : Hat(xRel);
       const soffit = frlI - wcT - (D_eff || 1.6);
@@ -757,7 +760,7 @@
       reqVC, availVC, wettedWidth, wettedArea, wConv, yMax, yMean, waterLeftCh, waterRightCh,
       regimeWidth, qEff, vEff, hydModeEff, laceyDsm, qDesign, qFac, leEff, scourModeEff: useAutoScour ? "auto" : "manual", scourZoneEff: zone, scourProfile,
       scour: effScour, effScour, pierScourRL, abutScourRL, dPierBelowHfl, dAbutBelowHfl, laceyPierScourRL, laceyAbutScourRL,
-      maxPierH, deepestBed, floodH_eff, supportLevels, approachSuggestion, frlDef, minSafeFrl, dEffUsed, wcUsed,
+      maxPierH, deepestBed, floodH_eff, supportLevels, approachSuggestion, frlDef, minSafeFrl, dEffUsed, wcUsed, simpleDatum,
     };
   }
 
@@ -1637,11 +1640,87 @@
     return R;
   }
 
+  // RCC solid slab: steel trace (required -> selected bar -> provided) and the minimum-steel check on PROVIDED steel.
+  // The base engine compared Ast,min with the REQUIRED Ast, so a slab whose bars already exceed Ast,min was reported
+  // as FAIL whenever the flexural demand was below the minimum (e.g. 6 m span, D = 1.10 m: 1,131 < 1,615 mm2/m while
+  // the selected bars give 2,011 mm2/m). The effective depth is recomputed exactly as the base engine does.
+  function _fixSlabSteelTrace(R, P0) {
+    if (!R || R.type !== "slab" || !R.barFit || !Number.isFinite(R.MEd)) return R;
+    try {
+      const fck = +P0.fckG;
+      const d0 = (R.D - 0.075) * 1000;
+      const fl0 = rcFlex(R.MEd, 1000, d0, fck);
+      const b0 = slabBars(Math.max(fl0.Ast, astMin(1000, d0, fck)), { maxLayers: 2 });
+      const d = b0.lose > 0 ? d0 - b0.lose : d0;
+      let bf = R.barFit;
+      const astReq = Number.isFinite(R.Ast) ? R.Ast : Infinity;
+      const aMin = astMin(1000, d, fck);
+      // Bar selection review: the base rule takes the smallest bar whose pitch just reaches the 100 mm pouring
+      // minimum, so the spacing check always sits at its limit. For a single layer, prefer the next bar size that
+      // leaves at least 25 mm more pitch (same layer count, so d is unchanged); keep the base choice if none does.
+      if (bf && bf.ok && bf.layers === 1 && Number.isFinite(astReq)) {
+        const need = Math.max(astReq, aMin);
+        const minPOf = dia => Math.max(100, dia + Math.max(dia, CLEAR_MIN));
+        if (bf.s < minPOf(bf.dia) + 25) {
+          for (const dia of [12, 16, 20, 25, 32].filter(x => x > bf.dia)) {
+            const s = Math.min(300, Math.floor(1000 * BAR_A(dia) / need / 25) * 25);
+            if (s >= minPOf(dia) + 25) {
+              const oldTxt = R.bars;
+              bf = { ok: true, dia, s, layers: 1, lose: 0, text: `Ø${dia} @ ${s} c/c`, Ast: 1000 * BAR_A(dia) / s, clearAct: s - dia };
+              R.barFit = bf;
+              R.bars = bf.text;
+              const iS = R.checks.findIndex(c => /^Bar spacing for concrete pouring/.test(c.label));
+              if (iS >= 0) {
+                const c0 = R.checks[iS];
+                R.checks[iS] = chk("Superstructure", c0.label, minPOf(dia) / s, R.bars,
+                  "pitch ≥ " + minPOf(dia) + " mm, clear ≥ " + Math.max(dia, CLEAR_MIN) + " mm",
+                  `Bars at ${s} mm pitch (${s - dia} mm clear) leave room for the needle vibrator and aggregate.`,
+                  `Lightest bar at the 100 mm minimum pitch was ${oldTxt}; Ø${dia} @ ${s} c/c is selected instead to keep at least 25 mm margin on the pouring pitch with the same steel demand ${f0(need)} mm²/m.`);
+              }
+              R.checks.forEach((c, k) => {
+                if (k !== iS && typeof c.demand === "string" && c.demand.includes(oldTxt)) c.demand = c.demand.split(oldTxt).join(R.bars);
+                ["note", "steps"].forEach(f => { if (typeof c[f] === "string" && c[f].includes(oldTxt)) c[f] = c[f].split(oldTxt).join(R.bars); });
+              });
+              break;
+            }
+          }
+        }
+      }
+      const astProv = bf.ok ? +bf.Ast : 0;
+      R.dEff = d;
+      R.AstReq = astReq;
+      R.AstMin = aMin;
+      R.AstDesign = Math.max(astReq, aMin);
+      R.AstProv = astProv;
+      R.barDia = bf.dia;
+      R.barS = bf.s;
+      R.barLayers = bf.layers;
+      const i = R.checks.findIndex(c => /^Minimum tension steel/.test(c.label));
+      if (i >= 0) {
+        R.checks[i] = chk("Superstructure", "Minimum tension steel (IRC:112 cl. 16.5.1.1)",
+          astProv > 0 ? aMin / astProv : Infinity,
+          f0(astProv) + " mm²/m provided", "≥ " + f0(aMin) + " mm²/m",
+          `Checked on the provided bars ${R.bars}. Ast,req (ULS) = ${f0(astReq)} mm²/m.`,
+          `Ast,min = max(0.26 fctm/fyk b d, 0.0013 b d) with b = 1000 mm, d = ${f0(d)} mm, fck = ${fck} MPa = ${f0(aMin)} mm²/m. Provided ${R.bars} = ${f0(astProv)} mm²/m.`);
+      }
+      R.checks.push(chk("Superstructure", "Main bottom steel provided vs required (per m width)",
+        astProv > 0 ? R.AstDesign / astProv : Infinity,
+        f0(astProv) + " mm²/m (" + R.bars + ")", "≥ " + f0(R.AstDesign) + " mm²/m",
+        "Provided = selected bar area per metre; required = max(ULS Ast, Ast,min).",
+        `Ast,req = ${f0(astReq)} mm²/m, Ast,min = ${f0(aMin)} mm²/m, d = ${f0(d)} mm. Provided Ø${bf.dia} @ ${bf.s} c/c${bf.layers > 1 ? " × " + bf.layers + " layers" : ""} = ${f0(astProv)} mm²/m.`));
+      // Steel estimate from the provided main bars (base engine used the required Ast).
+      const kgProv = astProv * 0.00785 * 1.5 * P0.W * R.L;
+      if (astProv > 0 && Number.isFinite(kgProv)) R.steelKgPerSpan = kgProv;
+    } catch (_) { /* keep base result */ }
+    return R;
+  }
+
   const _origDesignSuper = typeof designSuper === "function" ? designSuper : null;
   if (_origDesignSuper) {
     window.designSuper = function designSuper(P0, L, cont, D, E) {
       if (P0.type === "splate" || P0.type === "sbox") return window.designSteelGirder(P0, L, cont, D, E);
       if (P0.type === "truss") return window.designTruss(P0, L, D, E);
+      if (P0.type === "slab") return _fixSlabSteelTrace(_origDesignSuper(P0, L, cont, D, E), P0);
       const hasDsOv = P0 && P0.type !== "slab" && numOk(P0.midasDsOv) && +P0.midasDsOv > 0.12;
       const hasNgOv = P0 && (P0.type === "tbeam" || P0.type === "psci") && numOk(P0.midasNgOv) && +P0.midasNgOv >= 2;
       if (!hasDsOv && !hasNgOv) return _appendStage1PscTransferChecks(_origDesignSuper(P0, L, cont, D, E), P0);
@@ -2934,6 +3013,39 @@
     return sg;
   }
 
+  // ---- Direct span entry (metres, decimals allowed, no snapping) ----
+  // `spanEach` / `mainDirect` are typed fields. They write P.total (= span x number of spans) / P.main exactly, so the
+  // value carries through save/reopen, recalculation, Auto Correct (which never changes spans) and export.
+  const _r3 = v => Math.round(+v * 1000) / 1000;
+  function syncDirectSpanFields(p) {
+    if (!p) return;
+    if (numOk(p.total) && +p.spans >= 1) p.spanEach = _r3(+p.total / +p.spans);
+    if (numOk(p.main)) p.mainDirect = _r3(+p.main);
+  }
+  window.DL_SPAN_DIRECT = { sync: syncDirectSpanFields };
+  if (typeof SECTIONS !== "undefined") {
+    const sSpan = SECTIONS.find(s => Array.isArray(s[2]) && s[2].some(f => f.k === "spans"));
+    if (sSpan) {
+      const iSp = sSpan[2].findIndex(f => f.k === "spans");
+      sSpan[2].splice(iSp + 1, 0, {
+        k: "spanEach", t: "num", l: "Span length (m), typed",
+        show: () => !isLong() && !isBoxB() && P.spanMode !== "custom" && profileModeOf(P) !== "approach",
+        ph: () => String(_r3((+P.total || 0) / Math.max(1, +P.spans || 1))),
+        hint: () => `Type the span in metres (decimals allowed, e.g. 24.5). Total = ${P.spans} × ${_r3((+P.total || 0) / Math.max(1, +P.spans || 1))} = ${_r3(P.total)} m.`,
+      });
+    }
+    const sMain = SECTIONS.find(s => Array.isArray(s[2]) && s[2].some(f => f.k === "main"));
+    if (sMain) {
+      const iMn = sMain[2].findIndex(f => f.k === "main");
+      sMain[2].splice(iMn + 1, 0, {
+        k: "mainDirect", t: "num", l: "Main span (m), typed",
+        show: () => isLong(),
+        ph: () => String(_r3(+P.main || 0)),
+        hint: () => "Type the main span in metres (decimals allowed); the slider above moves in 5 m steps.",
+      });
+    }
+  }
+
   if (typeof SECTIONS !== "undefined") {
     const sCross = SECTIONS.find(s => s[0] === "Crossing");
     if (sCross) {
@@ -3010,7 +3122,7 @@
       );
       sCross[2].push(
         {
-          k: "frl", t: "num", l: "Proposed Road FRL (m)", ph: () => "109.5", show: () => P.crossingMode === "survey" && !isBoxB(),
+          k: "frl", t: "num", l: "Proposed Road FRL (m)", ph: () => "109.5", show: () => !isBoxB(),
           hint: () => {
             if (!res || !res.siteCtx) return "Finished Road Level (deck top).";
             const sc = res.siteCtx;
@@ -4100,6 +4212,17 @@
   const _origSetP = typeof setP === "function" ? setP : null;
   if (_origSetP) {
     window.setP = function setP(k, v) {
+      if (k === "spanEach" || k === "mainDirect") {
+        if (!(numOk(v) && +v > 0)) { P[k] = v; return; }  // blank / partial typing: keep current geometry
+        const x = _r3(+v);
+        P[k] = x;
+        if (k === "spanEach") {
+          P.spanAuto = false;
+          P.spanMode = "equal";
+          return setP("total", _r3(x * Math.max(1, +P.spans || 1)));
+        }
+        return setP("main", x);
+      }
       const prevFrl = P.frl;
       const wasAuto = Boolean(P.spanAuto);
       const wasRwAuto = Boolean(P.rwAuto);
@@ -4214,6 +4337,7 @@
       if (k === "type" && P.crossingMode === "survey" && P.rwType !== "none" && P.rwAuto === true) {
         applyAutoRwFromSurvey(P);
       }
+      syncDirectSpanFields(P);
       // Guard single-span / zero-pier & reduced-span per-pier overrides cleanly
       pruneStalePierOverrides(P);
       if (!hasPiersNow()) {
@@ -4411,8 +4535,67 @@
       fails: r.checks.filter(c => c.status === "fail").length + (r.S && r.S.pass === false && !r.checks.some(c => c.status === "fail") ? 1 : 0),
       warns: r.checks.filter(c => c.status === "warn").length,
       total: r.total || 0,
+      maxU: r.checks.reduce((m, c) => Math.max(m, Number.isFinite(+c.util) ? +c.util : 0), 0),
     };
   };
+
+  // ---- Auto Correct type lock ----
+  // Auto Correct may only try fixes inside the structure types and span arrangement the user selected. A change of
+  // bridge type, span lengths/number, pier type, abutment type or foundation type is never applied automatically; it
+  // stays available as an option in the "Fix it" tab, where the user picks it.
+  const _AC_LOCK_KEYS = ["type", "typeMode", "pier", "abutType", "total", "spans", "spanMode", "spanAuto", "main"];
+  const _foundFamily = f => {
+    const s = String(f == null ? "" : f);
+    return s.startsWith("pile") ? "pile" : s;
+  };
+  function _acLockViolation(p, ap) {
+    if (!ap || typeof ap !== "object") return null;
+    for (const k of _AC_LOCK_KEYS) {
+      if (k in ap && JSON.stringify(ap[k]) !== JSON.stringify(p[k])) return k;
+    }
+    for (const k of Object.keys(ap)) {
+      if (/^(spanLen|spanType)\d+$/.test(k) && JSON.stringify(ap[k]) !== JSON.stringify(p[k])) return k;
+    }
+    const curPier = p.foundPier || p.found, curAbut = p.foundAbut || p.found;
+    if ("found" in ap && _foundFamily(ap.found) !== _foundFamily(p.found)) return "found";
+    if ("foundPier" in ap && _foundFamily(ap.foundPier) !== _foundFamily(curPier)) return "foundPier";
+    if ("foundAbut" in ap && _foundFamily(ap.foundAbut) !== _foundFamily(curAbut)) return "foundAbut";
+    return null;
+  }
+  window.DL_AC_LOCK = { keys: _AC_LOCK_KEYS.slice(), violation: _acLockViolation };
+
+  // In-type trials Auto Correct adds on top of the generic variants: deeper superstructure in steps.
+  function _acInTypeTrials(p, r) {
+    const out = [];
+    const t = p.type;
+    if (["slab", "tbeam", "psci", "box", "splate", "sbox", "truss"].includes(t)) {
+      const D0 = (r && r.S && Number.isFinite(+r.S.D)) ? +r.S.D : (+p.Dman || 0);
+      if (D0 > 0) {
+        [0.10, 0.20, 0.30, 0.50].forEach(dd => {
+          const D1 = Math.round((D0 + dd) * 100) / 100;
+          out.push({ label: `Increase superstructure depth ${D0.toFixed(2)} → ${D1.toFixed(2)} m (same type)`, apply: { dAuto: false, Dman: D1 } });
+        });
+      }
+    }
+    // Abutment founding level below the scour limit: lower the SAME foundation type to the required RL.
+    const ab = { afRlL: null, afRlR: null };
+    ((r && r.checks) || []).forEach(c => {
+      if (c.status !== "fail" || !/Founding Level/i.test(c.label || "")) return;
+      const m = String(c.cap || "").match(/RL\s*(-?\d+(?:\.\d+)?)/);
+      if (!m) return;
+      const rl = Math.floor((+m[1] - 0.05) * 100) / 100;
+      if (/^A1\b/.test(c.label)) ab.afRlL = rl;
+      else if (/^A2\b/.test(c.label)) ab.afRlR = rl;
+    });
+    if (ab.afRlL != null || ab.afRlR != null) {
+      const ap = {};
+      if (ab.afRlL != null) ap.afRlL = ab.afRlL;
+      if (ab.afRlR != null) ap.afRlR = ab.afRlR;
+      const fa = p.foundAbut || p.found;
+      out.push({ label: `Lower abutment ${fa} foundation to the scour-safe founding RL (${[ap.afRlL, ap.afRlR].filter(v => v != null).map(v => v.toFixed(2)).join(" / ")} m), same type`, apply: ap });
+    }
+    return out;
+  }
 
   // Canonical, deterministic patch applier used identically by startFix preview, [data-fix-v4] click, startFound, Compare A-D & AI Copilot!
   function preparePatchedP(baseP, ap) {
@@ -5406,9 +5589,7 @@
     const combo1 = {
       dAuto: true,
       steelSecAuto: true,
-      found: "auto",
-      foundPier: "auto",
-      foundAbut: "auto",
+      // Foundation TYPES are kept exactly as selected; only manual foundation sizes are reset to the IRC:78 auto size.
       _clearFoundSizes: "both",
       fckG: Math.max(+P.fckG || 35, expM),
       fckD: Math.min(50, Math.max(+P.fckD || 35, expM)),
@@ -5417,12 +5598,25 @@
     if (P.crossingMode === "survey" && res.siteCtx && res.siteCtx.minSafeFrl != null && numOk(P.frl) && +P.frl < res.siteCtx.minSafeFrl) {
       combo1.frl = +(res.siteCtx.minSafeFrl + 0.15).toFixed(2);
     }
-    if (P.crossingMode === "survey" && P.river && res.siteCtx && res.siteCtx.reqClearWaterway > (res.siteCtx.clearWaterwayProvided || P.total) + 0.2) {
-      combo1.spanAuto = true;
-    }
-    const allTrials = [{ label: "Complete Auto-Design Sync (Depth + Foundations + Grades + Clearance)", apply: combo1 }]
+    // Waterway shortfall is NOT fixed by re-choosing spans (the span arrangement is the user's); it is reported instead.
+    const allTrials0 = [{ label: "Complete Auto-Design Sync (Depth + Foundation sizes + Grades + Clearance)", apply: combo1 }]
+      .concat(_acInTypeTrials(P, res))
       .concat(cands)
-      .concat([{ label: "Auto Foundations + 20% Safety Margin", apply: Object.assign({}, combo1, { fm: Math.max(20, P.fm || 0) }) }]);
+      .concat([{ label: "Auto foundation sizes + 20% Safety Margin", apply: Object.assign({}, combo1, { fm: Math.max(20, P.fm || 0) }) }]);
+    const skipped = [];
+    const allTrials = allTrials0.filter(v => {
+      const k = _acLockViolation(P, v.apply);
+      if (k) skipped.push({ label: v.label, key: k });
+      return !k;
+    });
+    const beforeP = JSON.parse(JSON.stringify(P));
+    const govOf = r => {
+      const ch = (r.checks || []).slice().sort((a, b) => (+b.util || 0) - (+a.util || 0))[0];
+      return ch ? { group: ch.group, label: ch.label, util: +ch.util || 0, demand: ch.demand, cap: ch.cap, status: ch.status } : null;
+    };
+    const badOf = r => (r.checks || []).filter(c => c.status !== "ok").map(c => ({ group: c.group, label: c.label, util: +c.util || 0, demand: c.demand, cap: c.cap, status: c.status }));
+    const typeSnap = p => ({ type: p.type, spans: p.spans, total: p.total, pier: p.pier, abutType: p.abutType, foundPier: p.foundPier || p.found, foundAbut: p.foundAbut || p.found });
+    const baseRep = { sc: baseSc, gov: govOf(res), bad: badOf(res), types: typeSnap(P) };
 
     let best = null;
     for (const v of allTrials) {
@@ -5440,7 +5634,17 @@
       } catch (_) {}
     }
 
+    const changedInputs = p2 => Object.keys(p2).filter(k => !k.startsWith("_") && JSON.stringify(p2[k]) !== JSON.stringify(beforeP[k]))
+      .filter(k => !/^(rebarTplCfg|pierCapTops)$/.test(k))
+      .slice(0, 14)
+      .map(k => ({ key: k, before: beforeP[k], after: p2[k] }));
     if (best) {
+      const r2b = analyzeAny(best.p2, R, A);
+      window.__dlAutoCorrectReport = {
+        ok: true, label: best.label, tried: allTrials.length, skipped, before: baseRep,
+        after: { sc: best.sc, gov: govOf(r2b), bad: badOf(r2b), types: typeSnap(best.p2) },
+        changed: changedInputs(best.p2), at: Date.now(),
+      };
       P = best.p2;
       if (typeof fixState !== "undefined") fixState.key = "";
       if (typeof foundState !== "undefined") foundState.key = "";
@@ -5454,12 +5658,40 @@
       }
       return true;
     }
+    // Nothing inside the selected types improved the design: keep the types and show what is unresolved.
+    window.__dlAutoCorrectReport = {
+      ok: false, label: "No in-type change improved the design", tried: allTrials.length, skipped,
+      before: baseRep, after: baseRep, changed: [], at: Date.now(),
+    };
     // If single/combo variant wasn't enough, switch to Fix it tab where pair-search runs
     tab = "fix";
     renderTabs();
     renderBody();
     if (typeof toast === "function") toast("Opened 'Fix it' multi-parameter search for deeper alternatives.");
     return false;
+  }
+
+  function _autoCorrectReportHTML() {
+    const rp = window.__dlAutoCorrectReport;
+    if (!rp || Date.now() - rp.at > 30 * 60 * 1000) return "";
+    const pct = u => `${f0((+u || 0) * 100)} %`;
+    const fmtV = v => (v === null || v === undefined || v === "") ? "auto / blank" : (typeof v === "number" ? String(Math.round(v * 1000) / 1000) : String(v));
+    const govTxt = g => g ? `${esc(g.group)} – ${esc(g.label)}: ${esc(g.demand)} vs ${esc(g.cap)} (${pct(g.util)})` : "-";
+    const tb = rp.before.types, ta = rp.after.types;
+    const typeRows = Object.keys(tb).map(k => `<tr><td>${esc(k)}</td><td>${esc(fmtV(tb[k]))}</td><td>${esc(fmtV(ta[k]))}</td><td>${JSON.stringify(tb[k]) === JSON.stringify(ta[k]) ? "kept" : "<b style='color:var(--red)'>CHANGED</b>"}</td></tr>`).join("");
+    const chRows = rp.changed.map(c => `<tr><td>${esc(c.key)}</td><td>${esc(fmtV(c.before))}</td><td>${esc(fmtV(c.after))}</td></tr>`).join("");
+    const unres = rp.after.bad.map(c => `<li>${esc(c.group)} – ${esc(c.label)}: ${esc(c.demand)} vs ${esc(c.cap)} (${pct(c.util)}, ${c.status === "fail" ? "fails" : "near limit"})</li>`).join("");
+    return `<div class="dl-ac-report" style="border:1px solid var(--line,#cbd5e1);border-radius:8px;padding:8px 10px;margin:6px 0 10px">
+      <div style="font-weight:800">Auto Correct result: ${esc(rp.label)}</div>
+      <div style="font-size:12px;margin:3px 0">${rp.tried} in-type trials run; ${rp.skipped.length} options that would change a selected type or the spans were not applied (see Fix it tab).</div>
+      <table style="font-size:12px;margin:4px 0"><tr><th></th><th>Before</th><th>After</th></tr>
+        <tr><td>Failing checks</td><td>${rp.before.sc.fails}</td><td>${rp.after.sc.fails}</td></tr>
+        <tr><td>Near-limit checks</td><td>${rp.before.sc.warns}</td><td>${rp.after.sc.warns}</td></tr>
+        <tr><td>Governing check</td><td>${govTxt(rp.before.gov)}</td><td>${govTxt(rp.after.gov)}</td></tr></table>
+      <table style="font-size:12px;margin:4px 0"><tr><th>Selected type</th><th>Before</th><th>After</th><th></th></tr>${typeRows}</table>
+      ${chRows ? `<table style="font-size:12px;margin:4px 0"><tr><th>Input changed</th><th>Before</th><th>After</th></tr>${chRows}</table>` : ""}
+      ${unres ? `<div style="font-size:12px;font-weight:700;margin-top:4px">Still unresolved (types kept):</div><ul style="font-size:12px;margin:2px 0 0 16px">${unres}</ul>` : ""}
+    </div>`;
   }
 
   let _dlQuickPatchRegistry = [];
@@ -5492,6 +5724,7 @@
     if (r.notes && r.notes.length) {
       h += r.notes.map(n => `<p class="note" style="color:var(--amber)">${esc(n)}</p>`).join("");
     }
+    h += _autoCorrectReportHTML();
 
     for (const [g, list] of groups) {
       h += `<div class="grp">${esc(g)}</div>`;
@@ -5517,7 +5750,7 @@
               </span>
             </div>
             <div class="bar ${c.status}"><i style="width:${(u * 100).toFixed(1)}%"></i></div>
-            <div class="dc"><span>Demand: <b>${esc(c.demand)}</b></span><span>Limit / Capacity: <b>${esc(c.cap)}</b></span></div>
+            <div class="dc"><span>Demand: <b>${esc(c.demand)}</b></span><span>Limit / Capacity: <b>${esc(c.cap)}</b></span><span>Margin: <b>${f0((1 - (+c.util || 0)) * 100)} %</b></span></div>
           </summary>
           <div class="more dl-chk-detail-box">
             <div class="dl-chk-sec">

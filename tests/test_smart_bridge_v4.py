@@ -6233,7 +6233,8 @@ def test_v6_36_k113_consultant_exceeding_15sheet_gfc_deep_proof_and_midas(tmp_pa
 
     # 4. Full 15-Sheet Contractor Shop GFC Pack (SH01..SH15) — 0 DXF Errors, Inside A3, 0 Overlaps
     pack = generate_complete_gfc_pack(pay_45m, out_dir=tmp_path / "gfc15", dpi=95)
-    assert pack["ok"] is True and len(pack["sheets"]) == 15
+    # single-span PSC: the pier sheet SH04 is not issued
+    assert pack["ok"] is True and len(pack["sheets"]) == 14 and "SH04" not in [x["sheet_id"] for x in pack["sheets"]]
     for si in pack["sheets"]:
         assert si["audit"]["dxf_audit_errors"] == 0, f"{si['sheet_id']} DXF errors"
         assert si["audit"]["within_a3_border"] is True, f"{si['sheet_id']} outside A3"

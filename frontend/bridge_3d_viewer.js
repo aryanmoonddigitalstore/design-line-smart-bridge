@@ -373,8 +373,13 @@
       const tH = Math.max(4.5, Number(S.trussH || S.D || (totalLen / nS) * 0.12));
       D_sup = isThrough ? r3(wcThk + ds + 0.58) : (tH + 0.90);
     } else {
-      D_sup = Math.max(ds + 0.25, Number(S.Dsup || S.D || P.Dman || 1.65));
+      // Stage-1 D is the CONCRETE depth (self-weight = D x 25 kN/m3, wearing coat carried separately), while the
+      // 3D model measures every girder / slab depth down from FRL. Add the wearing coat so the drawn concrete
+      // depth equals the designed D (previously the concrete was drawn 65 mm thinner than designed).
+      D_sup = Math.max(ds + 0.25, Number(S.Dsup || S.D || P.Dman || 1.65)) + wcThk;
     }
+    // Depth types whose D_sup above is measured from FRL including the wearing coat but whose design D is concrete only.
+    const supDepthHasWc = !(btype === "boxb" || btype === "arch" || btype === "truss" || btype === "cs" || btype === "extra" || btype === "susp");
 
     // Multi-girder / Steel / Box / Truss / Long-Span specifics
     const nG = Math.max(
@@ -494,10 +499,12 @@
 
     const maxFrl = Math.max(...rawSls.map(s => s.frl_m));
     const pts = scCtx && Array.isArray(scCtx.pts) && scCtx.pts.length >= 2 ? scCtx.pts : null;
+    // Simple-mode level datum from Stage-1 (bed RL = input FRL - H); 0 keeps the legacy relative model.
+    const simpleDatum = (!pts && scCtx && Number.isFinite(Number(scCtx.simpleDatum))) ? Number(scCtx.simpleDatum) : 0;
     const estSimpleHfl = P.river
-      ? (scCtx && scCtx.hfl != null ? Number(scCtx.hfl) : Math.min(maxFrl - (btype === "boxb" ? 0.9 : D_sup + 0.9), -1.2 + Math.max(2.2, (maxFrl + 1.2) * 0.48)))
-      : 0.0;
-    const simpleBankRL = P.river ? Math.min(maxFrl - 1.25, Math.max(0.95, estSimpleHfl + 0.90)) : 0.0;
+      ? (scCtx && scCtx.hfl != null ? Number(scCtx.hfl) : Math.min(maxFrl - (btype === "boxb" ? 0.9 : D_sup + 0.9), simpleDatum - 1.2 + Math.max(2.2, (maxFrl - simpleDatum + 1.2) * 0.48)))
+      : simpleDatum;
+    const simpleBankRL = P.river ? Math.min(maxFrl - 1.25, Math.max(simpleDatum + 0.95, estSimpleHfl + 0.90)) : simpleDatum;
     const bedAtCh = ch => {
       if (pts) {
         const sorted = pts.slice().sort((a, b) => a.ch - b.ch);
@@ -510,9 +517,9 @@
           }
         }
       }
-      if (!P.river) return 0;
+      if (!P.river) return simpleDatum;
       const t = (ch - (x0Geo + spanX[0])) / Math.max(1, totalLen);
-      const bedLow = -1.2;
+      const bedLow = simpleDatum - 1.2;
       if (t <= 0.04 || t >= 0.96) return simpleBankRL;
       if (t <= 0.22) return simpleBankRL - ((t - 0.04) / 0.18) * (simpleBankRL - bedLow);
       if (t >= 0.78) return simpleBankRL - ((0.96 - t) / 0.18) * (simpleBankRL - bedLow);
@@ -524,7 +531,7 @@
     const sitePad = Math.max(12.0, Math.min(80.0, totalLen * 0.12));
     const minSiteCh = pts ? Math.min(pts[0].ch, x0Bridge - sitePad) : (x0Bridge - sitePad);
     const maxSiteCh = pts ? Math.max(pts[pts.length - 1].ch, xEndBridge + sitePad) : (xEndBridge + sitePad);
-    const deepestBed = pts ? Math.min(...pts.map(p => p.gl)) : (P.river ? -1.2 : 0.0);
+    const deepestBed = pts ? Math.min(...pts.map(p => p.gl)) : (simpleDatum + (P.river ? -1.2 : 0.0));
     const effScour = scCtx && scCtx.effScour != null ? Number(scCtx.effScour) : (P.river ? Number(P.scour || 3.0) : 0.0);
     const pierScourRL = scCtx && scCtx.pierScourRL != null ? Number(scCtx.pierScourRL) : (deepestBed - effScour);
     const abutScourRL = scCtx && scCtx.abutScourRL != null
@@ -624,7 +631,7 @@
       const stp = spanArr && spanArr[i] && spanArr[i].type ? spanArr[i].type : btype;
       const Di = stp === "boxb" || stp === "arch" || stp === "truss" || isLongSpan
         ? D_sup
-        : Math.max(ds + 0.25, Number((spanArr && spanArr[i] && spanArr[i].D) || (btype === "slab" ? S.D : D_sup)) || D_sup);
+        : Math.max(ds + 0.25 + wcThk, (spanArr && spanArr[i] && Number(spanArr[i].D) > 0) ? Number(spanArr[i].D) + wcThk : (btype === "slab" && Number(S.D) > 0 ? Number(S.D) + wcThk : D_sup));
 
       const xBrgStart = i === 0 ? ch1 : (ch1 + pierTwinBrgOffset);
       const xBrgEnd = i === nS - 1 ? ch2 : (ch2 - pierTwinBrgOffset);
@@ -981,7 +988,8 @@
         crash_barrier_h_m: cbH,
         slab_thk_m: r3(ds),
         wearing_coat_m: r3(wcThk),
-        D_super_m: r3(D_sup),
+        // Exported as the designed concrete depth D (consumers draw sections from deck top / add the wearing coat).
+        D_super_m: r3(supDepthHasWc ? D_sup - wcThk : D_sup),
       },
       tbeam_girder: {
         num_girders: nG,

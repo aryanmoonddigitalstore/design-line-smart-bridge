@@ -351,6 +351,9 @@ class UnifiedBridgeGFCContext:
     steel_verification: dict[str, Any] = field(default_factory=dict)
     bearings_by_support: dict[str, dict[str, Any]] = field(default_factory=dict)
     cad_settings: dict[str, Any] = field(default_factory=dict)
+    # Stage-1 RCC solid-slab design (required -> selected -> provided) forwarded from the engine (`res.S`)
+    slab_design: dict[str, Any] = field(default_factory=dict)
+    slab_steel_trace: dict[str, Any] = field(default_factory=dict)
 
 
 def _num(val: Any, default: float) -> float:
@@ -620,6 +623,38 @@ def _extract_rebar_component_cfg(
         worst_segment_dc=worst_seg_dc,
         tuned_changes=tuned_chgs,
     )
+
+
+def _slab_design_from_res(btype: str, S_res: dict[str, Any]) -> dict[str, Any]:
+    """Stage-1 solid-slab main steel as designed by the engine (`res.S`), or {} when not available.
+
+    Keys are those written by `frontend/stage1_upgrade.js::_fixSlabSteelTrace` (AstReq, AstMin, AstProv, barDia,
+    barS, barLayers, dEff) plus the base engine's `MEd`, `D` and `bars`.
+    """
+    if btype != "slab" or not isinstance(S_res, dict):
+        return {}
+    try:
+        dia = int(round(float(S_res.get("barDia") or 0)))
+        sp = float(S_res.get("barS") or 0)
+    except (TypeError, ValueError):
+        return {}
+    if dia <= 0 or sp <= 0:
+        return {}
+    out: dict[str, Any] = {
+        "bar_dia_mm": dia,
+        "bar_spacing_mm": sp,
+        "bar_layers": int(S_res.get("barLayers") or 1),
+        "bars_text": str(S_res.get("bars") or ""),
+    }
+    for k_src, k_dst in (("MEd", "MEd_kNm_per_m"), ("dEff", "d_eff_mm"), ("AstReq", "ast_req_mm2_m"),
+                         ("AstMin", "ast_min_mm2_m"), ("AstProv", "ast_prov_mm2_m"), ("D", "D_m")):
+        try:
+            v = float(S_res.get(k_src))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(v):
+            out[k_dst] = v
+    return out
 
 
 def extract_unified_gfc_context(
@@ -952,7 +987,7 @@ def extract_unified_gfc_context(
             frl_src = g_abut0.get("frl_m") if g_abut0 else g_pier0.get("frl_m")
         frl_m = round(_num(frl_src, _num(P.get("H"), 8.0)), 3)
         soff_src = g_pier0.get("z_soffit_m") if (g_pier0 and g_pier0.get("z_soffit_m") is not None) else (g_abut0.get("z_soffit_m") if g_abut0 else None)
-        soffit_rl_m = round(_num(soff_src, frl_m - super_depth_mm / 1000.0), 3)
+        soffit_rl_m = round(_num(soff_src, frl_m - (super_depth_mm + (0.0 if family == "box_culvert" else wc_thk_mm)) / 1000.0), 3)
         lowest_bed_rl_m = round(_num(g_hyd.get("deepest_bed_rl_m"), -1.2 if is_river else 0.0), 3)
         bank_gl_m = round(_num(g_abut0.get("gl_m") if g_abut0 else None, 0.8 if is_river else 0.0), 3)
         if is_river and g_hyd.get("hfl_rl_m") is not None:
@@ -1047,7 +1082,8 @@ def extract_unified_gfc_context(
         raw_frl = _num(explicit_frl if explicit_frl is not None else P.get("H"), 100.0)
         datum_shift = (100.0 - raw_frl) if (explicit_frl is None and raw_frl < 45.0) else 0.0
         frl_m = round(raw_frl + datum_shift, 3)
-        soffit_rl_m = round(frl_m - super_depth_mm / 1000.0, 3)
+        # Soffit = FRL - wearing coat - designed concrete depth D (box culverts carry their own fill/cover depth).
+        soffit_rl_m = round(frl_m - (super_depth_mm + (0.0 if family == "box_culvert" else wc_thk_mm)) / 1000.0, 3)
         clr_h_m = _clamp(_num(P.get("H"), 8.0), 4.5, 22.0)
         explicit_bed = P.get("bed") if P.get("bed") is not None else P.get("bedRL")
         lowest_bed_rl_m = round(_num(explicit_bed, frl_m - clr_h_m - 1.4), 3)
@@ -1062,6 +1098,11 @@ def extract_unified_gfc_context(
         scour_d_m = _clamp(_num(P.get("scour"), 3.2 if n_spans > 1 else 2.2), 1.0, 9.0) if is_river else 0.0
         pier_scour_rl_m = round(lowest_bed_rl_m - scour_d_m, 3) if is_river else lowest_bed_rl_m
         abut_scour_rl_m = round(lowest_bed_rl_m - 0.65 * scour_d_m, 3) if is_river else bank_gl_m
+        # Use the Stage-1 engine's scour levels when it computed them, so drawings match the app's checks.
+        sc_s1 = res.get("siteCtx") if isinstance(res.get("siteCtx"), dict) else {}
+        if is_river and sc_s1.get("pierScourRL") is not None and sc_s1.get("abutScourRL") is not None:
+            pier_scour_rl_m = round(_num(sc_s1.get("pierScourRL"), pier_scour_rl_m), 3)
+            abut_scour_rl_m = round(_num(sc_s1.get("abutScourRL"), abut_scour_rl_m), 3)
 
         def _norm_p_fnd(val: Any, fallback: str = "pile") -> str:
             ks = str(val or "").lower().strip()
@@ -1617,8 +1658,10 @@ def extract_unified_gfc_context(
         scour_breaks_m=scour_breaks_m,
         pier_founding_rl_m=pier_founding_rl_m,
         abut_founding_rl_m=abut_founding_rl_m,
-        discharge_m3s=_num(P.get("dischargeQ") or P.get("Q"), 380.0),
-        velocity_ms=_num(P.get("floodV") or P.get("vel"), 2.40),
+        discharge_m3s=_num((res.get("siteCtx") or {}).get("qEff") if isinstance(res.get("siteCtx"), dict) else None, _num(P.get("dischargeQ") or P.get("Q"), 380.0)),
+        # Stage-1 velocity V = Q / A of the surveyed section (the value the app checks); the typed flood velocity is
+        # only used by the engine in "from velocity" mode or when no section is surveyed.
+        velocity_ms=_num((res.get("siteCtx") or {}).get("vEff") if isinstance(res.get("siteCtx"), dict) else None, _num(P.get("floodV") or P.get("vel"), 2.40)),
         base_chainage_m=base_chainage_m,
         fck_super=fck_super,
         fck_sub=fck_sub,
@@ -1658,6 +1701,7 @@ def extract_unified_gfc_context(
         midas_envelopes=midas_envelopes,
         steel_verification=steel_verification,
         bearings_by_support=bearings_by_support,
+        slab_design=_slab_design_from_res(btype, S_res),
         cad_settings=__import__("app.cad_2d_settings", fromlist=["resolve_cad_2d_settings"]).resolve_cad_2d_settings(
             payload.get("cad_settings") if isinstance(payload.get("cad_settings"), dict) else None
         ),
@@ -1750,7 +1794,7 @@ def _sync_live_bbs_from_active_templates(ctx: UnifiedBridgeGFCContext) -> None:
             ctx.bbs_sh06 = fn6
 
     # SH07: Deck Slab + Cross-Girder BBS
-    dk7 = build_live_bbs_rows_from_eval(lre.get("deck_slab"), "DECK_SLAB", num_members=ctx.n_spans, steel_grade=gr, exclude_subdomains={"crash_barrier"}, max_rows=3, mark_prefix="D")
+    dk7 = build_live_bbs_rows_from_eval(lre.get("deck_slab"), "DECK_SLAB", num_members=ctx.n_spans, steel_grade=gr, exclude_subdomains={"crash_barrier"}, max_rows=5, mark_prefix="D")  # 5 rows: SL-06 lists both transverse main mats (d1 top, d3 bottom) after the two distribution mats
     cg7 = build_live_bbs_rows_from_eval(lre.get("cross_girder"), "SUPERSTRUCTURE", num_members=2 * ctx.n_spans, steel_grade=gr, max_rows=4)
     if dk7 or cg7:
         ctx.bbs_sh07 = (dk7 or [r for r in ctx.bbs_sh07 if r.sheet_group == "DECK_SLAB"][:2]) + (cg7 or [r for r in ctx.bbs_sh07 if r.sheet_group == "SUPERSTRUCTURE"][:4])
@@ -2318,8 +2362,105 @@ def _populate_parametric_bbs_schedules(ctx: UnifiedBridgeGFCContext) -> None:
     ]
 
 
+def complete_bbs_rows(ctx: UnifiedBridgeGFCContext) -> list[BBSRow]:
+    """Every bar group of the bridge exactly once, for steel totals (estimate, report, BBS CSV totals).
+
+    The per-sheet schedules (`bbs_sh03..07`) are trimmed with `max_rows` to fit the drawing table, repeat the same
+    component on two sheets (deck slab on SH03 and SH07, foundation on SH05 and SH06) and keep the crash barrier on
+    SH03 and SH08. Summing them dropped trimmed groups (e.g. cross girders, F4..F6, pile cage) and double-counted others.
+    Here each live template component is expanded in full once; parametric-only rows (end block, pedestal, dirt/return
+    wall, misc SH08 items) are added once. Without a live evaluation the old sheet sum is kept, minus duplicate marks.
+    """
+    from .gfc_live_rebar_overlay import build_live_bbs_rows_from_eval
+
+    lre = ctx.live_rebar_eval or {}
+    if not lre:
+        seen: set[tuple[str, str]] = set()
+        out_fb: list[BBSRow] = []
+        for r in list(ctx.bbs_sh03) + list(ctx.bbs_sh04) + list(ctx.bbs_sh05) + list(ctx.bbs_sh08):
+            key = (r.bar_mark.upper(), r.member_location.strip().lower()[:12])
+            if r.bar_mark.upper().startswith("CB"):
+                key = (r.bar_mark.upper(), "cb")
+            if key in seen:
+                continue
+            seen.add(key)
+            out_fb.append(r)
+        return out_fb
+
+    gr = ctx.rebar_grade
+    n_sp = max(1, int(ctx.n_spans or 1))
+    n_piers = max(0, n_sp - 1) if ctx.family != "box_culvert" else 0
+    n_fnds = 2 + n_piers
+    big = 10 ** 6
+    # component -> (members, sheet group); member counts as used by `_sync_live_bbs_from_active_templates`
+    members = {
+        "box_culvert": (1, "SUPERSTRUCTURE"),
+        "rcc_girder": (n_sp, "SUPERSTRUCTURE"),
+        "deck_slab": (n_sp, "DECK_SLAB"),
+        "cross_girder": (2 * n_sp, "SUPERSTRUCTURE"),
+        "pier_cap": (n_piers, "SUBSTRUCTURE"),
+        "pier_stem": (n_piers, "SUBSTRUCTURE"),
+        "abutment": (2, "SUBSTRUCTURE"),
+        "foundation": (n_fnds, "FOUNDATION"),
+    }
+    rows: list[BBSRow] = []
+    live_fnd_has_pile = False
+    for comp, (n_mem, grp) in members.items():
+        if comp not in lre or n_mem <= 0:
+            continue
+        if comp == "deck_slab" and ctx.family == "rcc_slab":
+            continue  # the solid slab IS the superstructure: the same template is evaluated twice
+        if ctx.family == "box_culvert" and comp != "box_culvert":
+            continue  # a monolithic box has no separate abutments, piers, foundations or girders: the box template holds all its steel
+        # As on the drawing sheets: the girder's own deck-slab sub-domain (e.g. TB-01 D1/D2) is NOT counted with the
+        # girder when a separate deck-slab component is evaluated, so the deck mats are counted exactly once.
+        excl = {"deck_slab", "crash_barrier"} if (comp == "rcc_girder" and ctx.family != "rcc_slab" and "deck_slab" in lre) else None
+        comp_rows = build_live_bbs_rows_from_eval(
+            lre[comp], grp, num_members=n_mem, steel_grade=gr, max_rows=big,
+            mark_prefix="D" if comp == "deck_slab" else "", exclude_subdomains=excl,
+        )
+        if comp == "foundation":
+            live_fnd_has_pile = any(("pile" in r.member_location.lower()) or r.shape_code == "SH_77_HELICAL_SPIRAL" for r in comp_rows)
+        # Crash barrier is counted once, from the parametric SH08 rows below.
+        rows.extend(r for r in comp_rows if not r.bar_mark.upper().startswith("CB") and "crash barrier" not in r.member_location.lower())
+
+    # Parametric-only groups that have no live template equivalent.
+    extra_prefixes_03 = ("EB",)
+    extra_prefixes_04 = ("PD",)
+    extra_prefixes_05 = ("DW", "RW") + (() if live_fnd_has_pile else ("PL",))
+    if "rcc_girder" not in lre and "deck_slab" not in lre and "box_culvert" not in lre:
+        rows.extend(r for r in ctx.bbs_sh03 if not r.bar_mark.upper().startswith("CB"))
+    else:
+        rows.extend(r for r in ctx.bbs_sh03 if r.bar_mark.upper().startswith(extra_prefixes_03))
+    extras: list[BBSRow] = []
+    if ctx.family == "box_culvert":
+        # Box bridge: only crash barrier / approach slab / drainage rows from SH08 (no bearing pedestals, abutments or piers).
+        extras.extend(r for r in ctx.bbs_sh08 if "pedestal" not in r.member_location.lower() and "bearing" not in r.member_location.lower())
+    elif n_piers == 0 or not ("pier_cap" in lre or "pier_stem" in lre):
+        # 1-span bridges: SH04 holds parametric approach slab / diaphragm rows, not the pier templates.
+        extras.extend(ctx.bbs_sh04)
+    else:
+        extras.extend(r for r in ctx.bbs_sh04 if r.bar_mark.upper().startswith(extra_prefixes_04))
+    if ctx.family == "box_culvert":
+        pass  # box walls & bottom slab are in the box template; SH05 abutment / raft rows would double count them
+    elif not ("abutment" in lre or "foundation" in lre):
+        extras.extend(ctx.bbs_sh05)
+    else:
+        extras.extend(r for r in ctx.bbs_sh05 if r.bar_mark.upper().startswith(extra_prefixes_05))
+    if ctx.family != "box_culvert":
+        extras.extend(ctx.bbs_sh08)
+    seen: set[tuple[str, str]] = set()
+    for r in extras:
+        key = (r.bar_mark.upper(), "cb" if r.bar_mark.upper().startswith("CB") else r.member_location.strip().lower()[:12])
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(r)
+    return rows
+
+
 def summarize_context_steel(ctx: UnifiedBridgeGFCContext) -> dict[str, Any]:
-    all_rows = list(ctx.bbs_sh03) + list(ctx.bbs_sh04) + list(ctx.bbs_sh05) + list(ctx.bbs_sh08)
+    all_rows = complete_bbs_rows(ctx)
     by_dia, tot_kg, tot_mt = summarize_bbs_by_diameter(all_rows)
     _, sh03_kg, sh03_mt = summarize_bbs_by_diameter(ctx.bbs_sh03)
     _, sh04_kg, sh04_mt = summarize_bbs_by_diameter(ctx.bbs_sh04)
@@ -2330,7 +2471,17 @@ def summarize_context_steel(ctx: UnifiedBridgeGFCContext) -> dict[str, Any]:
     _, _, sh11_mt = summarize_bbs_by_diameter(ctx.bbs_sh11)
     _, _, sh12_mt = summarize_bbs_by_diameter(ctx.bbs_sh12)
     _, _, sh13_mt = summarize_bbs_by_diameter(ctx.bbs_sh13)
+    grp_kg = {"super": 0.0, "sub": 0.0, "fnd": 0.0, "misc": 0.0}
+    for r in all_rows:
+        g = str(r.sheet_group or "").upper()
+        k = "super" if g in ("SUPERSTRUCTURE", "DECK_SLAB") else ("sub" if g == "SUBSTRUCTURE" else ("fnd" if g == "FOUNDATION" else "misc"))
+        grp_kg[k] += float(r.total_wt_kg)
     return {
+        "complete_rows": len(all_rows),
+        "super_mt": round(grp_kg["super"] / 1000.0, 3),
+        "sub_mt": round(grp_kg["sub"] / 1000.0, 3),
+        "fnd_mt": round(grp_kg["fnd"] / 1000.0, 3),
+        "misc_mt": round(grp_kg["misc"] / 1000.0, 3),
         "by_diameter_kg": by_dia,
         "sh03_mt": sh03_mt,
         "sh04_mt": sh04_mt,

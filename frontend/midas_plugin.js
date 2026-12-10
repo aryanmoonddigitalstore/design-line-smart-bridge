@@ -1329,8 +1329,20 @@
     }
 
     // 6. Active Formal A3 GFC Sheets (15-Sheet Contractor Shop-Grade Pack: hide Pier SH04 on 1-span/box, hide non-culvert sheets on box culvert)
-    const boxSkipIds = new Set(["SH07", "SH12", "SH13", "SH14", "SH15"]);
-    const gfcSheets = GFC_SHEETS_DEF.filter(s => (hasPier || s.id !== "SH04") && (!isBoxCulvert || !boxSkipIds.has(s.id)));
+    // Same per-type sheet set as the server (app/parametric_gfc_dxf_engine.py `_SHEETS_NOT_FOR_FAMILY`).
+    const fam = isBoxCulvert ? "box_culvert"
+      : (["box", "extra", "cs"].includes(bt) ? "psc_box"
+        : (bt === "psci" ? "psc_igirder" : (isSteelComp ? "steel_composite" : (bt === "slab" ? "rcc_slab" : "rcc_tbeam"))));
+    const skipByFam = {
+      rcc_slab: ["SH07", "SH10", "SH11", "SH12"],
+      rcc_tbeam: ["SH11"],
+      psc_igirder: [],
+      psc_box: [],
+      steel_composite: ["SH11", "SH12"],
+      box_culvert: ["SH04", "SH05", "SH06", "SH07", "SH09", "SH10", "SH11", "SH12", "SH13", "SH14", "SH15"],
+    };
+    const typeSkip = new Set(skipByFam[fam] || []);
+    const gfcSheets = GFC_SHEETS_DEF.filter(s => (hasPier || s.id !== "SH04") && !typeSkip.has(s.id));
 
     return {
       bridgeType: bt,
@@ -1425,6 +1437,12 @@
       af.kind || "",
       af.n_total || "",
       h.is_river ? "R" : "D",
+      // Hydraulic results: a change of Q, silt factor, HFL or survey moves these, so exports made before are flagged stale.
+      h.hfl_rl_m || "",
+      h.pier_scour_rl_m || "",
+      h.abut_scour_rl_m || "",
+      (snap && snap.res && snap.res.siteCtx && snap.res.siteCtx.afflux != null) ? snap.res.siteCtx.afflux : "",
+      (snap && snap.res && snap.res.siteCtx && snap.res.siteCtx.vEff != null) ? snap.res.siteCtx.vEff : "",
       sp0.frl_start_m || "",
       rbSig,
       (window.DL_CAD_SETTINGS && typeof window.DL_CAD_SETTINGS.getSignature === "function") ? window.DL_CAD_SETTINGS.getSignature() : "",

@@ -102,7 +102,7 @@ def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadS
     if fk == "well":
         d_out = ctx.well_outer_d_mm
         d_in = ctx.well_inner_d_mm
-        s_v1 = choose_clean_scale(max((d_out + 2400.0) / 140.0, (d_out + 2200.0) / 86.0), min_scale=25.0, max_scale=125.0)
+        s_v1 = choose_clean_scale(max((d_out + 2400.0) / 140.0, (d_out + 2200.0) / 86.0), min_scale=25.0, max_scale=250.0)
         vp1 = ViewPort2D(sh, cx_paper=96.0, oy_paper=232.0, view_scale=s_v1)
         vp1.circle((0.0, 0.0), 0.5 * d_out, layer="FOUNDATION")
         vp1.circle((0.0, 0.0), 0.5 * d_in, layer="CONC_HIDDEN")
@@ -117,7 +117,7 @@ def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadS
         vp1.dim_h(-0.5 * d_out, 0.5 * d_out, 0.5 * d_out, 0.5 * d_out, 0.5 * d_out + 600.0, height_paper=1.30)
         vp1.title_below_paper(176.0, f"WELL FOUNDATION PLAN (OD {int(d_out)} / ID {int(d_in)})", x_paper_override=96.0)
     else:
-        s_v1 = choose_clean_scale(max((cap_l + 2400.0) / 148.0, (cap_w + 2000.0) / 80.0), min_scale=25.0, max_scale=125.0)
+        s_v1 = choose_clean_scale(max((cap_l + 2400.0) / 148.0, (cap_w + 2000.0) / 80.0), min_scale=25.0, max_scale=250.0)
         vp1 = ViewPort2D(sh, cx_paper=96.0, oy_paper=232.0, view_scale=s_v1)
         hl, hw = 0.5 * cap_l, 0.5 * cap_w
         vp1.rect(-hl, -hw, hl, hw, layer="FOUNDATION")
@@ -307,11 +307,28 @@ def build_parametric_sh07_deck_cross_girder(ctx: UnifiedBridgeGFCContext) -> For
     # Top Half (y > 0): TOP MAT dashed bars + D1/D2 callouts
     vp1.line((-0.30 * hl, 120.0), (-0.30 * hl, hw - 100.0), layer="REBAR_TOP_DASH")
     vp1.line((-hl + 200.0, 0.55 * hw), (hl - 200.0, 0.55 * hw), layer="REBAR_TOP_DASH")
-    vp1.text(0.18 * hl, 0.72 * hw, f"HALF TOP MAT: D1 T{d_cfg.main_dia_mm}@{int(d_cfg.main_spacing_mm)} + D2 T{d_cfg.sec_dia_mm}@{int(d_cfg.sec_spacing_mm)}", height_paper=1.12, layer="TEXT_MAIN", align="MIDDLE")
+    # Mat labels from the deck template actually drawn/scheduled (live evaluation), so the plan callouts match the BBS.
+    # SL-06 girder decks: transverse main d1 (top) / d3 (bottom) + longitudinal distribution d2 (top) / d4 (bottom).
+    _dk_sg = {str(g.get("mark") or "").lower(): g for g in (((ctx.live_rebar_eval or {}).get("deck_slab") or {}).get("spray_groups") or []) if isinstance(g, dict)}
+
+    def _bar_txt(mk: str) -> str:
+        g = _dk_sg.get(mk) or {}
+        gap = g.get("gap")
+        if isinstance(gap, dict):
+            gap = gap.get("gap_mm") if str(gap.get("mode") or "gap") == "gap" else None
+        return f"T{int(g.get('dia_mm') or 0)}@{int(float(gap))}" if (g.get("dia_mm") and isinstance(gap, (int, float)) and gap > 0) else f"T{int(g.get('dia_mm') or 0)}"
+
+    if all(k in _dk_sg for k in ("d1", "d2", "d3", "d4")):
+        top_mat_txt = f"HALF TOP MAT: D1 {_bar_txt('d1')} TRANSVERSE MAIN + D2 {_bar_txt('d2')} LONG. DIST."
+        bot_mat_txt = f"HALF BOTTOM MAT: D3 {_bar_txt('d3')} TRANSVERSE MAIN + D4 {_bar_txt('d4')} LONG. DIST."
+    else:
+        top_mat_txt = f"HALF TOP MAT: D1 T{d_cfg.main_dia_mm}@{int(d_cfg.main_spacing_mm)} + D2 T{d_cfg.sec_dia_mm}@{int(d_cfg.sec_spacing_mm)}"
+        bot_mat_txt = f"HALF BOTTOM MAT: D1 T{d_cfg.main_dia_mm}@{int(d_cfg.main_spacing_mm)} + D2 T{d_cfg.sec_dia_mm}@{int(d_cfg.sec_spacing_mm)}"
+    vp1.text(0.18 * hl, 0.72 * hw, top_mat_txt, height_paper=1.12, layer="TEXT_MAIN", align="MIDDLE")
     # Bottom Half (y < 0): BOTTOM MAT solid bars
     vp1.line((0.28 * hl, -120.0), (0.28 * hl, -hw + 100.0), layer="REBAR_MAIN")
     vp1.line((-hl + 200.0, -0.55 * hw), (hl - 200.0, -0.55 * hw), layer="REBAR_SEC")
-    vp1.text(-0.18 * hl, -0.72 * hw, f"HALF BOTTOM MAT: D1 T{d_cfg.main_dia_mm}@{int(d_cfg.main_spacing_mm)} + D2 T{d_cfg.sec_dia_mm}@{int(d_cfg.sec_spacing_mm)}", height_paper=1.12, layer="TEXT_MAIN", align="MIDDLE")
+    vp1.text(-0.18 * hl, -0.72 * hw, bot_mat_txt, height_paper=1.12, layer="TEXT_MAIN", align="MIDDLE")
     # Drainage spouts @ edges
     for xsp in (-0.25 * hl, 0.25 * hl):
         vp1.circle((xsp, hw - ctx.barrier_w_mm - 120.0), 80.0, layer="WATER_LEVEL")
@@ -439,54 +456,60 @@ def build_parametric_sh08_misc_master_bbs(ctx: UnifiedBridgeGFCContext) -> Forma
     vp2.title_below_paper(172.0, f"APPROACH SLAB DETAIL ({int(ap_l)}x{int(ap_t)} - IRC:SP:13)", x_paper_override=212.0)
 
     # ---- VIEW 3 (Bottom-Left): 007 BEARING PEDESTAL & ANTI-SPLITTING MESH DETAIL (1:15) ----
+    # A monolithic box bridge has no bearings, pedestals or expansion joints: views 3 and 4 are not drawn for it.
+    is_box = ctx.family == "box_culvert"
     vp3 = ViewPort2D(sh, cx_paper=82.0, oy_paper=102.0, view_scale=15.0)
-    ps = max(575.0, float(ctx.ped_size_mm))
-    hp = 0.5 * ps
-    vp3.rect(-hp, -hp, hp, hp, layer="CONC_OUTLINE")
-    # 575x575 T8 @ 75 c/c Welded Anti-Splitting Grid Mesh (007 Sample Drawing Standard!)
-    gm = hp - 45.0
-    for k_g in range(-3, 4):
-        gv = k_g * (gm / 3.2)
-        vp3.line((-gm, gv), (gm, gv), layer="REBAR_SEC")
-        vp3.line((gv, -gm), (gv, gm), layer="REBAR_SEC")
-    # Bearing footprint dashed inside pedestal
-    hb = 0.5 * min(ps - 140.0, float(ctx.brg_size_mm))
-    vp3.rect(-hb, -hb, hb, hb, layer="BEARING")
-    vp3.dim_h(-hp, hp, hp, hp, hp + 140.0, height_paper=1.18)
-    vp3.bar_callout((gm, 0.0), (hp + 200.0, 120.0), "BM1", "3x T8@75 MESH", "right")
-    vp3.bar_callout((-gm, -gm), (hp + 200.0, -140.0), "PC7", "T12@100 CAGE", "right")
-    vp3.title_below_paper(36.0, f"BEARING PEDESTAL MESH PLAN ({int(ps)}x{int(ps)} - 007 STD)", x_paper_override=82.0)
+    if is_box:
+        vp3 = None
+    else:
+        ps = max(575.0, float(ctx.ped_size_mm))
+        hp = 0.5 * ps
+        vp3.rect(-hp, -hp, hp, hp, layer="CONC_OUTLINE")
+        # 575x575 T8 @ 75 c/c Welded Anti-Splitting Grid Mesh (007 Sample Drawing Standard!)
+        gm = hp - 45.0
+        for k_g in range(-3, 4):
+            gv = k_g * (gm / 3.2)
+            vp3.line((-gm, gv), (gm, gv), layer="REBAR_SEC")
+            vp3.line((gv, -gm), (gv, gm), layer="REBAR_SEC")
+        # Bearing footprint dashed inside pedestal
+        hb = 0.5 * min(ps - 140.0, float(ctx.brg_size_mm))
+        vp3.rect(-hb, -hb, hb, hb, layer="BEARING")
+        vp3.dim_h(-hp, hp, hp, hp, hp + 140.0, height_paper=1.18)
+        vp3.bar_callout((gm, 0.0), (hp + 200.0, 120.0), "BM1", "3x T8@75 MESH", "right")
+        vp3.bar_callout((-gm, -gm), (hp + 200.0, -140.0), "PC7", "T12@100 CAGE", "right")
+        vp3.title_below_paper(36.0, f"BEARING PEDESTAL MESH PLAN ({int(ps)}x{int(ps)} - 007 STD)", x_paper_override=82.0)
 
-    # ---- VIEW 4 (Bottom-Mid): STRIP-SEAL EXPANSION JOINT & CI DRAINAGE SPOUT (1:10) ----
-    vp4 = ViewPort2D(sh, cx_paper=222.0, oy_paper=102.0, view_scale=10.0)
-    # Left & Right Deck Recesses + 80mm Strip Seal Profile + Anchor Loops
-    vp4.rect(-480.0, -260.0, -40.0, 0.0, layer="CONC_SECTION")
-    vp4.rect(40.0, -260.0, 480.0, 0.0, layer="CONC_SECTION")
-    # Elastomeric strip-seal gland
-    vp4.poly([(-40.0, -15.0), (0.0, -65.0), (40.0, -15.0)], layer="BEARING")
-    # Anchor loop bars
-    vp4.poly([(-40.0, -80.0), (-260.0, -80.0), (-260.0, -170.0), (-40.0, -170.0)], layer="REBAR_MAIN")
-    vp4.poly([(40.0, -80.0), (260.0, -80.0), (260.0, -170.0), (40.0, -170.0)], layer="REBAR_MAIN")
-    vp4.dim_h(-40.0, 0.0, 40.0, 0.0, 110.0, text_override=f"{int(max(40, ctx.exp_gap_mm))} GAP", height_paper=1.15)
-    vp4.text(0.0, -340.0, "STRIP-SEAL EXP. JOINT (IRC:SP:69) + DIA 100 CI SPOUT @ 6m c/c", height_paper=1.08, layer="TEXT_MAIN", align="MIDDLE")
-    vp4.title_below_paper(36.0, "EXPANSION JOINT & DRAINAGE SPOUT (1:10)", x_paper_override=222.0)
+        # ---- VIEW 4 (Bottom-Mid): STRIP-SEAL EXPANSION JOINT & CI DRAINAGE SPOUT (1:10) ----
+        vp4 = ViewPort2D(sh, cx_paper=222.0, oy_paper=102.0, view_scale=10.0)
+        # Left & Right Deck Recesses + 80mm Strip Seal Profile + Anchor Loops
+        vp4.rect(-480.0, -260.0, -40.0, 0.0, layer="CONC_SECTION")
+        vp4.rect(40.0, -260.0, 480.0, 0.0, layer="CONC_SECTION")
+        # Elastomeric strip-seal gland
+        vp4.poly([(-40.0, -15.0), (0.0, -65.0), (40.0, -15.0)], layer="BEARING")
+        # Anchor loop bars
+        vp4.poly([(-40.0, -80.0), (-260.0, -80.0), (-260.0, -170.0), (-40.0, -170.0)], layer="REBAR_MAIN")
+        vp4.poly([(40.0, -80.0), (260.0, -80.0), (260.0, -170.0), (40.0, -170.0)], layer="REBAR_MAIN")
+        vp4.dim_h(-40.0, 0.0, 40.0, 0.0, 110.0, text_override=f"{int(max(40, ctx.exp_gap_mm))} GAP", height_paper=1.15)
+        vp4.text(0.0, -340.0, "STRIP-SEAL EXP. JOINT (IRC:SP:69) + DIA 100 CI SPOUT @ 6m c/c", height_paper=1.08, layer="TEXT_MAIN", align="MIDDLE")
+        vp4.title_below_paper(36.0, "EXPANSION JOINT & DRAINAGE SPOUT (1:10)", x_paper_override=222.0)
 
     # ---- RIGHT COLUMN [297..409]: MASTER BRIDGE STEEL SUMMARY + SH08 BBS ----
     st_sum = summarize_context_steel(ctx)
     ms_rows = [
         ["SHEET / COMPONENT", "STEEL (MT)"],
-        ["SH03 Superstructure", f"{st_sum['sh03_mt']:.3f}"],
-        ["SH04 Pier & Pier Cap", f"{st_sum['sh04_mt']:.3f}"],
-        ["SH05 Abut. & Found.", f"{st_sum['sh05_mt']:.3f}"],
-        ["SH08 Misc (CB/Ap/Ped)", f"{st_sum['sh08_mt']:.3f}"],
+        ["Superstructure + Deck", f"{st_sum['super_mt']:.3f}"],
+        ["Substructure", f"{st_sum['sub_mt']:.3f}"],
+        ["Foundation", f"{st_sum['fnd_mt']:.3f}"],
         ["TOTAL BRIDGE REBAR", f"{st_sum['total_mt']:.3f} MT"],
     ]
     y_m_after = _draw_table_ext(sh, 297.0, 283.0, "MASTER BRIDGE STEEL SUMMARY (ALL SHEETS):-", [68.0, 40.0], ms_rows, row_h_p=4.5, header_first=True)
-    y_b_after = sh.draw_vector_bbs_schedule(297.0, y_m_after - 3.5, ctx.bbs_sh08, row_h_p=6.8, title="SH08 MISC DETAILS BBS (IS:2502):-")
+    rows_sh08 = [r for r in ctx.bbs_sh08 if not is_box or ("pedestal" not in r.member_location.lower() and "bearing" not in r.member_location.lower())]
+    y_b_after = sh.draw_vector_bbs_schedule(297.0, y_m_after - 3.5, rows_sh08, row_h_p=6.8, title="SH08 MISC DETAILS BBS (IS:2502):-")
     notes_sh08 = [
         "CRASH BARRIER: M40 CONCRETE, IRC:5 NEW JERSEY PROFILE (100 kN VEHICLE IMPACT VERIFIED).",
         "APPROACH SLAB: 3.50m x 300mm M30 CONCRETE OVER 150mm PCC ON COMPACTED GRANULAR SUB-BASE.",
-        "BEARING PEDESTAL: M40 CONCRETE WITH 3 LAYERS T8 @ 75 c/c WELDED ANTI-SPLITTING MESH.",
+        ("BOX BRIDGE: MONOLITHIC, NO BEARINGS OR EXPANSION JOINTS; DRAINAGE THROUGH CUSHION & WEEP HOLES." if is_box
+         else "BEARING PEDESTAL: M40 CONCRETE WITH 3 LAYERS T8 @ 75 c/c WELDED ANTI-SPLITTING MESH."),
     ]
     sh.draw_notes_and_legend_box(297.0, max(54.0, y_b_after - 3.0), 108.0, notes_sh08, include_rebar_legend=False)
     auto_deoverlap_sheet_texts(sh)
