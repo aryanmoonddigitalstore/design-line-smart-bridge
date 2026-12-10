@@ -17,7 +17,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import fitz
+try:  # PyMuPDF >= 1.24.3 prints a deprecation warning to stdout on `import fitz`
+    import pymupdf as fitz
+except ImportError:
+    import fitz
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt

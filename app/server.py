@@ -481,9 +481,12 @@ def api_test_ai_connection(request: Request) -> dict[str, Any]:
     if not st.get("configured"):
         return {
             "ok": False,
-            "detail": "No DeepSeek or Gemini API key configured yet. Paste your key above and click Save.",
+            "detail": "No Claude, DeepSeek or Gemini API key configured yet. Paste your key above and click Save.",
             "ai_status": st,
         }
+    if st.get("provider") == "claude":
+        from app import claude_provider
+        return claude_provider.test_connection()
     try:
         cfg = llm_provider._get_config()
         if cfg.get("deepseek_key"):

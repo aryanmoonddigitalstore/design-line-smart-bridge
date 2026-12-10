@@ -464,7 +464,10 @@ def _inspect_pdf_bytes(raw: bytes, max_pages: int = 30) -> dict[str, Any]:
     pages: list[dict[str, Any]] = []
     total_pages = 0
     try:
-        import fitz
+        try:  # PyMuPDF >= 1.24.3 prints a deprecation warning to stdout on `import fitz`
+            import pymupdf as fitz
+        except ImportError:
+            import fitz
 
         doc = fitz.open(stream=raw, filetype="pdf")
         try:
@@ -920,7 +923,10 @@ def inspect_uploaded_file(
         vision_notes: list[dict[str, Any]] = []
         if (use_vision_ocr or pd["needs_vision"]) and (gemini_api_key or llm_provider.get_gemini_api_key(gemini_api_key)):
             try:
-                import fitz
+                try:  # PyMuPDF >= 1.24.3 prints a deprecation warning to stdout on `import fitz`
+                    import pymupdf as fitz
+                except ImportError:
+                    import fitz
 
                 doc = fitz.open(stream=raw, filetype="pdf")
                 try:

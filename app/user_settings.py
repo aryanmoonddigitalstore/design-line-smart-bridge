@@ -1,7 +1,7 @@
 """Persistent Per-PC User Settings Manager (v6.0 — K-66).
 
 Allows any user on any installed PC to configure:
-  - DeepSeek / Gemini AI API keys, model & base URL
+  - Anthropic Claude / DeepSeek / Gemini AI API keys, model & base URL
   - MIDAS Civil NX optional manual Endpoint & MAPI-Key override (or Auto Registry)
   - Firm / Consultant Titleblock defaults (Consultant Name, Client Name, Drawing Prefix)
 
@@ -23,6 +23,9 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "deepseek_model": "deepseek-chat",
     "deepseek_base_url": "https://api.deepseek.com",
     "gemini_api_key": "",
+    "anthropic_api_key": "",
+    "claude_model": "claude-opus-5-5",
+    "llm_primary": "claude",  # "claude" (when an Anthropic key is set) | "deepseek"
     "midas_mode": "auto",  # "auto" (Windows Registry) | "manual"
     "midas_base_url": "",
     "midas_mapi_key": "",
@@ -248,6 +251,10 @@ def get_public_settings() -> dict[str, Any]:
         "deepseek_base_url": raw["deepseek_base_url"] or "https://api.deepseek.com",
         "gemini_configured": bool(raw["gemini_api_key"]),
         "gemini_key_masked": _mask_secret(raw["gemini_api_key"]),
+        "anthropic_configured": bool(raw["anthropic_api_key"]),
+        "anthropic_key_masked": _mask_secret(raw["anthropic_api_key"]),
+        "claude_model": raw["claude_model"] or "claude-opus-5-5",
+        "llm_primary": "deepseek" if raw["llm_primary"] == "deepseek" else "claude",
         "midas_mode": "manual" if raw["midas_mode"] == "manual" else "auto",
         "midas_base_url": raw["midas_base_url"],
         "midas_key_configured": bool(raw["midas_mapi_key"]),
@@ -276,6 +283,17 @@ def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
             cur["gemini_api_key"] = ""
         elif isinstance(patch.get("gemini_api_key"), str) and patch["gemini_api_key"].strip():
             cur["gemini_api_key"] = patch["gemini_api_key"].strip()
+
+        if patch.get("clear_anthropic_key"):
+            cur["anthropic_api_key"] = ""
+        elif isinstance(patch.get("anthropic_api_key"), str) and patch["anthropic_api_key"].strip():
+            cur["anthropic_api_key"] = patch["anthropic_api_key"].strip()
+
+        if "claude_model" in patch and isinstance(patch["claude_model"], str):
+            cur["claude_model"] = patch["claude_model"].strip() or "claude-opus-5-5"
+
+        if "llm_primary" in patch:
+            cur["llm_primary"] = "deepseek" if str(patch["llm_primary"]).strip().lower() == "deepseek" else "claude"
 
         if patch.get("clear_midas_key"):
             cur["midas_mapi_key"] = ""

@@ -1,0 +1,176 @@
+{
+  "schema_version": "1.0",
+  "total_documents": 32,
+  "categories": {
+    "01_indian_bridge_codes": [
+      {
+        "file": "01_indian_bridge_codes/irc_05_morth_geometry_boq.md",
+        "title": "IRC:5 & MoRTH Section 100-2700 \u2014 Highway Bridge Geometry, Clearances, Freeboard & BOQ Norms",
+        "size_kb": 3.9
+      },
+      {
+        "file": "01_indian_bridge_codes/irc_06_2017_loads_seismic.md",
+        "title": "IRC:6-2017 \u2014 Bridge Live Loads (Class A, 70R, SV), Seismic Zones II-V, Wind, Thermal & Braking",
+        "size_kb": 4.0
+      },
+      {
+        "file": "01_indian_bridge_codes/irc_22_24_steel_composite.md",
+        "title": "IRC:22-2015 & IRC:24-2010 \u2014 Composite Steel-Concrete & Structural Steel Bridge Design",
+        "size_kb": 3.7
+      },
+      {
+        "file": "01_indian_bridge_codes/irc_78_83_substructure_bearings.md",
+        "title": "IRC:78-2014 & IRC:83 (Parts II/III/IV) \u2014 Substructure, Scour, Foundations, Wing Walls & POT/Elastomeric Bearings",
+        "size_kb": 3.6
+      },
+      {
+        "file": "01_indian_bridge_codes/irc_112_2020_concrete_psc.md",
+        "title": "IRC:112-2020 \u2014 Limit State Design of RCC & Prestressed Concrete Highway Bridges (Covers, Ld, Losses, ULS/SLS)",
+        "size_kb": 4.2
+      },
+      {
+        "file": "01_indian_bridge_codes/irc_sp114_is2502_sp34_rebar_detailing.md",
+        "title": "IRC:SP:114-2018, IS:2502 & SP:34 \u2014 Seismic Bridge Detailing, Plastic Hinges, Bar Bending Shapes & Hook Allowances",
+        "size_kb": 7.0
+      }
+    ],
+    "02_bridge_types_12": [
+      {
+        "file": "02_bridge_types_12/00_irc_bridge_type_and_sizing_decision_matrix.md",
+        "title": "IRC Bridge Type Selection & Preliminary Sizing Decision Matrix (All 12 Types)",
+        "size_kb": 4.1
+      },
+      {
+        "file": "02_bridge_types_12/bt_slab_rcc_solid_slab.md",
+        "title": "Bridge Type 01 \u2014 RCC Solid Slab Bridge (3-24 m)",
+        "size_kb": 3.8
+      },
+      {
+        "file": "02_bridge_types_12/bt_tbeam_rcc_tbeam.md",
+        "title": "Bridge Type 02 \u2014 RCC T-Beam & Slab Bridge (8-35 m)",
+        "size_kb": 3.6
+      },
+      {
+        "file": "02_bridge_types_12/bt_psci_psc_igirder.md",
+        "title": "Bridge Type 03 \u2014 PSC I-Girder Composite Bridge (15-65 m)",
+        "size_kb": 4.5
+      },
+      {
+        "file": "02_bridge_types_12/bt_box_psc_box_girder.md",
+        "title": "Bridge Type 04 \u2014 PSC Box Girder Bridge (22-160 m)",
+        "size_kb": 4.0
+      },
+      {
+        "file": "02_bridge_types_12/bt_boxb_rcc_box_culvert.md",
+        "title": "Bridge Type 05 \u2014 RCC Monolithic Box Culvert (1.5-15 m)",
+        "size_kb": 3.7
+      },
+      {
+        "file": "02_bridge_types_12/bt_splate_steel_plate_girder.md",
+        "title": "Bridge Type 06 \u2014 Composite Steel Plate Girder Bridge (12-65 m)",
+        "size_kb": 4.0
+      },
+      {
+        "file": "02_bridge_types_12/bt_sbox_steel_box_girder.md",
+        "title": "Bridge Type 07 \u2014 Composite Steel Box Girder Bridge (18-130 m)",
+        "size_kb": 3.6
+      },
+      {
+        "file": "02_bridge_types_12/bt_truss_steel_truss.md",
+        "title": "Bridge Type 08 \u2014 Through/Semi-Through Steel Truss Bridge (20-180 m)",
+        "size_kb": 4.1
+      },
+      {
+        "file": "02_bridge_types_12/bt_arch_bowstring_tied_arch.md",
+        "title": "Bridge Type 09 \u2014 Bowstring / Tied Arch Bridge (25-260 m)",
+        "size_kb": 3.8
+      },
+      {
+        "file": "02_bridge_types_12/bt_extra_extradosed.md",
+        "title": "Bridge Type 10 \u2014 Extradosed Cable-Supported Bridge (50-320 m)",
+        "size_kb": 3.7
+      },
+      {
+        "file": "02_bridge_types_12/bt_cs_cable_stayed.md",
+        "title": "Bridge Type 11 \u2014 Cable-Stayed Bridge (80-700 m)",
+        "size_kb": 4.0
+      },
+      {
+        "file": "02_bridge_types_12/bt_susp_suspension.md",
+        "title": "Bridge Type 12 \u2014 Suspension Bridge (120-2200 m)",
+        "size_kb": 4.2
+      }
+    ],
+    "03_sor_and_costing": [
+      {
+        "file": "03_sor_and_costing/haryana_hsr_gmda_fob_sor_rates.md",
+        "title": "Haryana HSR Chapter 27 (Bridges) & GMDA FOB Schedule of Rates",
+        "size_kb": 4.7
+      },
+      {
+        "file": "03_sor_and_costing/jk_jammu_sor_bridge_rates.md",
+        "title": "Jammu & Kashmir PW(R&B) JKSOR 2022-24 Bridge Schedule of Rates",
+        "size_kb": 10.4
+      }
+    ],
+    "04_drafting_and_rebar_rules": [
+      {
+        "file": "04_drafting_and_rebar_rules/00_permanent_expert_core_kb.md",
+        "title": "Senior Bridge Engineering Expert Core Rules & Verification Standards",
+        "size_kb": 16.6
+      },
+      {
+        "file": "04_drafting_and_rebar_rules/00_permanent_report_ai_core_kb.md",
+        "title": "4-Volume Consultant Design Calculation Report Engineering Blueprint",
+        "size_kb": 2.5
+      },
+      {
+        "file": "04_drafting_and_rebar_rules/00_permanent_template_ai_core_kb.md",
+        "title": "Parametric 3D/2D Bridge Rebar Template & Detailing Standards",
+        "size_kb": 15.3
+      },
+      {
+        "file": "04_drafting_and_rebar_rules/rebar_studio_3d_to_2d_gfc_blueprint.md",
+        "title": "3D-to-2D GFC Slicing, Projection & Bar-Schedule Parity Blueprint",
+        "size_kb": 15.2
+      }
+    ],
+    "05_midas_and_fea": [
+      {
+        "file": "05_midas_and_fea/midas_civil_nx_api_and_modeling.md",
+        "title": "MIDAS Civil NX Grillage, Construction Stage & Moving Load Modeling Guide",
+        "size_kb": 3.2
+      },
+      {
+        "file": "05_midas_and_fea/midas_cim_v210_and_cad_id_manual.md",
+        "title": "MIDAS CIM V210 & CAD Infra-Design (CAD ID) Drafting Workflow",
+        "size_kb": 5.2
+      },
+      {
+        "file": "05_midas_and_fea/nx_pack_kb_02_civil_nx_rest_api_master_reference.md",
+        "title": "MIDAS Civil NX REST API Master Reference",
+        "size_kb": 3.7
+      },
+      {
+        "file": "05_midas_and_fea/nx_pack_kb_03_civil_nx_http_400_500_error_atlas_and_fixes.md",
+        "title": "MIDAS Civil NX Error Atlas & Diagnostic Fixes",
+        "size_kb": 7.9
+      },
+      {
+        "file": "05_midas_and_fea/nx_pack_kb_04_closed_loop_failure_to_fix_design_playbook.md",
+        "title": "Closed-Loop Structural Failure-to-Fix Optimization Playbook",
+        "size_kb": 5.2
+      },
+      {
+        "file": "05_midas_and_fea/nx_pack_kb_05_soil_structure_interaction_py_tz_wells_bearings.md",
+        "title": "Soil-Structure Interaction (p-y, t-z Springs, Well Caissons & Bearings)",
+        "size_kb": 4.5
+      },
+      {
+        "file": "05_midas_and_fea/smart_bridge_app_master_manual.md",
+        "title": "Design Line Smart Bridge App Master Architecture & Handover Guide",
+        "size_kb": 5.9
+      }
+    ]
+  }
+}

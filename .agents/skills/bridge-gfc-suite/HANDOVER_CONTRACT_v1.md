@@ -19,7 +19,8 @@ This document is the **single source of truth** shared between:
 ```text
 Bridge_Handover_Pack/
 ├── 01_3D_BIM/
-│   └── Bridge_3D_BIM.dxf              # 1:1 mm Pure 3D Concrete + Active/Imported Rebar BIM
+│   ├── Bridge_3D_BIM.dxf              # 1:1 mm Pure 3D Concrete + Active/Imported Rebar BIM
+│   └── Bridge_3D_Concrete_Only.dxf    # Lightweight 1:1 mm Pure 3D Concrete Model (Primary source for True 3D-DXF GAD!)
 ├── 02_Master_Handover/
 │   └── bridge_3d_handover.json        # Strict schema v1.0 (this contract)
 ├── 03_MIDAS_Raw/
@@ -37,7 +38,8 @@ Bridge_Handover_Pack/
 | Key | Required | Purpose | Consumed By |
 |---|:---:|---|---|
 | `schema_version` | Yes (`"1.0"`) | Contract version lock | `validate_handover.py` |
-| `bridge_family` | Yes (`"psc_igirder"`) | Selects template library tier | All 3 Skill engines |
+| `bridge_family` | Yes (all 12+ types: `psc_igirder`, `rcc_tbeam`, `rcc_solid_slab`, `psc_box_girder`, `rcc_box_culvert`, `steel_plate_girder`, `steel_box_girder`, `steel_truss`, `bowstring_arch`, `extradosed`, `cable_stayed`, `suspension`, or custom) | Selects template / dynamic 3D-BIM drawing pipeline & IRC drafting rules | All Skill engines |
+| `component_shapes` | Recommended | Active 3D component shapes (footings, curved/chamfered caps, splayed/cantilever/Box-U wing walls, slope ratio, cutwaters) synced 1:1 with `Bridge_3D_Concrete_Only.dxf` | 3D-Concrete GAD + Report + BOQ |
 | `project_meta` | Yes | Title block, Cover pages, Headers, Drg Prefix | Drawings + Report + BOQ |
 | `geometry_3d` | Yes | Exact spans, cross-section, girder, abutment, pier, foundation, hydraulics/levels | Drawings + Report + BOQ |
 | `materials_and_soil` | Yes | `fck`, `fyk`, LRPC `fpu`, exposure, covers, soil `φ/δ/μ/SBC`, seismic `Z/I/R` | Drawings + Report + BOQ |
