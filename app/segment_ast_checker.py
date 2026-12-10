@@ -167,7 +167,7 @@ def _component_section_meta(studio_comp: str, params: dict[str, Any]) -> dict[st
         n_g = max(1, int(p.get("nGirders", 3)))
         span = float(p.get("span", 18000))
         d_tot = float(p.get("girderD", 1600))
-        return {"axis": "y", "s0": -0.5 * span, "s1": 0.5 * span, "z_split": 0.50 * d_tot, "divisor": float(n_g), "unit": "mm²/girder"}
+        return {"axis": "y", "s0": -0.5 * span, "s1": 0.5 * span, "z_split": 0.50 * d_tot, "divisor": float(n_g), "unit": "mm²/girder", "z_lo": 0.0, "z_hi": d_tot}
     if cid == "psci_girder":
         n_g = max(1, int(p.get("nGirders", 4)))
         span = float(p.get("span", 28000))
@@ -176,12 +176,12 @@ def _component_section_meta(studio_comp: str, params: dict[str, Any]) -> dict[st
     if cid == "psc_box_1cell":
         span = float(p.get("span", 35000))
         d_tot = float(p.get("boxD", 2100))
-        return {"axis": "y", "s0": -0.5 * span, "s1": 0.5 * span, "z_split": 0.50 * d_tot, "divisor": 1.0, "unit": "mm²/box"}
+        return {"axis": "y", "s0": -0.5 * span, "s1": 0.5 * span, "z_split": 0.50 * d_tot, "divisor": 1.0, "unit": "mm²/box", "z_lo": 0.0, "z_hi": d_tot}
     if cid == "solid_slab":
         span = float(p.get("slL", 10000))
         w_m = max(1.0, float(p.get("slW", 8500)) / 1000.0)
         d_tot = float(p.get("slD", 750))
-        return {"axis": "y", "s0": -0.5 * span, "s1": 0.5 * span, "z_split": 0.50 * d_tot, "divisor": w_m, "unit": "mm²/m"}
+        return {"axis": "y", "s0": -0.5 * span, "s1": 0.5 * span, "z_split": 0.50 * d_tot, "divisor": w_m, "unit": "mm²/m", "z_lo": 0.0, "z_hi": d_tot}
     if cid == "box_2cell":
         tw = 2.0 * float(p.get("cellW", 4000)) + 3.0 * float(p.get("wallT", 450))
         th = float(p.get("cellH", 3500)) + 2.0 * float(p.get("wallT", 450))
@@ -209,12 +209,12 @@ def _component_section_meta(studio_comp: str, params: dict[str, Any]) -> dict[st
         pc_x = float(p.get("pcX", 5400))
         pc_d = float(p.get("pcD", 1600))
         pc_y_m = max(1.0, float(p.get("pcY", 9000)) / 1000.0)
-        return {"axis": "x", "s0": -0.5 * pc_x, "s1": 0.5 * pc_x, "z_split": 0.50 * pc_d, "divisor": pc_y_m, "unit": "mm²/m"}
+        return {"axis": "x", "s0": -0.5 * pc_x, "s1": 0.5 * pc_x, "z_split": 0.50 * pc_d, "divisor": pc_y_m, "unit": "mm²/m", "z_lo": 0.0, "z_hi": pc_d}
     # open_footing
     ft_x = float(p.get("ftX", 4800))
     ft_d = float(p.get("ftD", 1200))
     ft_y_m = max(1.0, float(p.get("ftY", 8200)) / 1000.0)
-    return {"axis": "x", "s0": -0.5 * ft_x, "s1": 0.5 * ft_x, "z_split": 0.50 * ft_d, "divisor": ft_y_m, "unit": "mm²/m"}
+    return {"axis": "x", "s0": -0.5 * ft_x, "s1": 0.5 * ft_x, "z_split": 0.50 * ft_d, "divisor": ft_y_m, "unit": "mm²/m", "z_lo": 0.0, "z_hi": ft_d}
 
 
 def slice_spray_groups_ast_at_station(
@@ -265,6 +265,15 @@ def slice_spray_groups_ast_at_station(
             h_loc_s = fd_s - (fd_s - ed_s) * ((x_from_toe - toe_s - stm_s) / heel_s)
         z_split = 0.50 * h_loc_s
     divisor = max(1.0, float(meta["divisor"]))
+    # Concrete depth envelope of THIS member (horizontal members only). Bars lying wholly outside it — e.g. pedestal
+    # ties / starter cages above an open footing or pile cap, crash-barrier bars above a deck, pile hoops below a cap —
+    # are NOT part of this section's flexural or shear steel and must never be counted as Ast_prov / Asv_prov.
+    z_lo_env = meta.get("z_lo")
+    z_hi_env = meta.get("z_hi")
+    has_env = ax != "z" and z_lo_env is not None and z_hi_env is not None
+
+    def _in_depth(zv: float) -> bool:
+        return (not has_env) or (float(z_lo_env) - 1.0 <= zv <= float(z_hi_env) + 1.0)
     window_half = min(650.0, max(350.0, 0.06 * span_len))
     # Keep the full stirrup-sampling window strictly inside [s0 + cover, s1 - cover] so support faces (0.0L / 1.0L)
     # never under-count shear steel by extending past the end of the concrete member into empty air!
@@ -321,6 +330,8 @@ def slice_spray_groups_ast_at_station(
                     vals = [float(pt[ai]) for pt in poly]
                     if (max(vals) - min(vals)) > max_trans_spread:
                         continue
+                    if not _in_depth(0.5 * (min(float(pt[2]) for pt in poly) + max(float(pt[2]) for pt in poly))):
+                        continue
                     c_ax = 0.5 * (min(vals) + max(vals))
                     if win_lo <= c_ax <= win_hi:
                         in_win_coords.append(c_ax)
@@ -364,6 +375,8 @@ def slice_spray_groups_ast_at_station(
                     t = (eff_coord - v0) / dv
                     px = float(p0[0]) + t * (float(p1[0]) - float(p0[0]))
                     pz = float(p0[2]) + t * (float(p1[2]) - float(p0[2]))
+                    if not _in_depth(pz):
+                        continue  # bar crosses the cut plane outside this member's concrete depth
                     if ax == "z":
                         # Vertical member: split by face (x < 0 vs x >= 0) and accumulate total perimeter steel
                         if px <= 0.0:

@@ -4059,7 +4059,7 @@
                 </div>
                 <table class="tbl">
                   <thead>
-                    <tr><th>Station</th><th class="num">Mu+ (kNm)</th><th class="num">Vu (kN)</th><th class="num">Ast_req</th><th class="num">Ast_prov</th><th class="num">Asv/s req</th><th class="num">Asv/s prov</th><th class="num">D/C</th><th>Status / Note</th></tr>
+                    <tr><th>Station</th><th class="num">Mu+ (kNm)</th><th class="num">Vu (kN)</th><th class="num">Ast_req Bot</th><th class="num">Ast_prov Bot</th><th class="num">Ast_req Top</th><th class="num">Ast_prov Top</th><th class="num">Asv/s req</th><th class="num">Asv/s prov</th><th class="num">D/C</th><th>Status / Note</th></tr>
                   </thead>
                   <tbody>
                     ${(sa.stations || []).map(st => `<tr style="${st.status !== "PASS" ? "background:rgba(220,38,38,0.08)" : ""}">
@@ -4068,6 +4068,8 @@
                       <td class="num mono">${Number(st.Vu_kN || 0).toFixed(0)}</td>
                       <td class="num mono">${Number(st.ast_req_bot || 0).toFixed(0)}</td>
                       <td class="num mono"><b>${Number(st.ast_prov_bot || 0).toFixed(0)}</b></td>
+                      <td class="num mono">${Number(st.ast_req_top || 0).toFixed(0)}</td>
+                      <td class="num mono"><b>${Number(st.ast_prov_top || 0).toFixed(0)}</b></td>
                       <td class="num mono">${Number(st.asv_req_mm2_m || 0).toFixed(0)}</td>
                       <td class="num mono">${Number(st.asv_prov_mm2_m || 0).toFixed(0)}</td>
                       <td class="num mono">${Math.round(Number(st.dc || 0) * 100)}%</td>
