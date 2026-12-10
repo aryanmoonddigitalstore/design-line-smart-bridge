@@ -3192,7 +3192,10 @@ def generate_bridge_design_report_pack(
     # 3. Render representative PDF pages (Cover, TOC, Loads/MIDAS, Girder, Final BBS) to PNG previews via PyMuPDF
     preview_pngs: list[str] = []
     try:
-        import fitz
+        try:  # PyMuPDF >= 1.24.3 prints a deprecation warning to stdout on `import fitz`
+            import pymupdf as fitz
+        except ImportError:
+            import fitz
         with fitz.open(str(pdf_path)) as pdoc:
             pdf_pages = len(pdoc)
             n_p = len(pdoc)

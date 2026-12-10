@@ -17,7 +17,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import fitz
+try:  # PyMuPDF >= 1.24.3 prints a deprecation warning to stdout on `import fitz`
+    import pymupdf as fitz
+except ImportError:
+    import fitz
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -179,9 +182,9 @@ def render_engineering_plots(ho: dict[str, Any], fig_dir: Path) -> dict[str, Pat
     # Fig 4: Bearing Reactions & Abutment Base Pressure
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 3.6), dpi=200)
     if brgs:
-        bids = [f"{b['bearing_id']}\n({b['support']}-{b['articulation']})" for b in brgs]
-        v_sls = [_f(b.get("sls_vmax_kN")) for b in brgs]
-        v_uls = [_f(b.get("uls_vmax_kN")) for b in brgs]
+        bids = [f"{b.get('bearing_id') or b.get('id', 'B')}\n({b.get('support', 'A1')}-{b.get('articulation') or b.get('type', 'BRG')})" for b in brgs]
+        v_sls = [_f(b.get("sls_vmax_kN", b.get("Fz_max_sls_kN"))) for b in brgs]
+        v_uls = [_f(b.get("uls_vmax_kN", b.get("Fz_max_uls_kN"))) for b in brgs]
         xi = range(len(bids))
         ax1.bar([i - 0.18 for i in xi], v_sls, width=0.35, color="#2563eb", label="SLS Vmax (kN)")
         ax1.bar([i + 0.18 for i in xi], v_uls, width=0.35, color="#b91c1c", label="ULS Vmax (kN)")
@@ -426,6 +429,12 @@ def build_all_reports(handover_json: Path, out_dir: Path, bbs_json: Path | None 
         raise RuntimeError(f"Handover validation failed: {val['errors']}")
 
     bbs = json.loads(bbs_json.read_text(encoding="utf-8")) if (bbs_json and bbs_json.is_file()) else {}
+    is_v12_demand_only = str(ho.get("rebar_mode") or "").startswith("concrete_and_midas_demand")
+    if is_v12_demand_only and not bbs:
+        raise RuntimeError(
+            "STAGE-1 DRAWINGS REQUIRED FIRST (K-170): Generate the 2D GFC Drawings & Drawing BBS (`00_MASTER_DRAWING_BBS.json`) "
+            "in Stage 1 FIRST, and pass `--bbs <00_MASTER_DRAWING_BBS.json>` so the Design Report syncs 100% with the Drawings!"
+        )
     out_dir.mkdir(parents=True, exist_ok=True)
     figs = render_engineering_plots(ho, out_dir / "_figures")
 
@@ -437,7 +446,24 @@ def build_all_reports(handover_json: Path, out_dir: Path, bbs_json: Path | None 
     ma = ho["midas_analysis"]
     sup = ma["superstructure_envelopes"]
     sub = ma["substructure_and_foundation"]
-    est = ho["estimate_inputs"]
+    est = dict(ho["estimate_inputs"])
+    est["steel_quantities_mt"] = dict(est.get("steel_quantities_mt") or {})
+    if isinstance(bbs.get("steel_quantities_mt"), dict):
+        for k_st in ("hysd_fnd_mt", "hysd_sub_mt", "hysd_super_mt", "total_hysd_mt"):
+            if bbs["steel_quantities_mt"].get(k_st) is not None:
+                est["steel_quantities_mt"][k_st] = float(bbs["steel_quantities_mt"][k_st])
+    if not bbs.get("bar_marks") and isinstance(bbs.get("bars"), list):
+        bbs["bar_marks"] = [
+            {
+                "sheet_id": str(b.get("component", "GFC")).upper(),
+                "mark": b.get("mark", ""),
+                "dia_mm": b.get("dia_mm", ""),
+                "spacing_or_nos": f"{b.get('spacing', '')} ({b.get('nos', '')} Nos)",
+                "shape": b.get("shape_type", ""),
+                "role": f"Cut Len = {b.get('cut_len_mm', '')} mm",
+            }
+            for b in bbs["bars"]
+        ]
     brgs = (ma.get("bearing_schedule") or {}).get("bearings") or []
 
     # ---- VOLUME 1: SUPERSTRUCTURE PSC I-GIRDER ----
@@ -577,8 +603,20 @@ def build_all_reports(handover_json: Path, out_dir: Path, bbs_json: Path | None 
         {"type": "h1", "text": "2.0 Complete SLS & ULS Bearing Force Summary (1:1 Synced with Drawing S10)"},
         {"type": "table", "headers": ["ID", "Supp.", "Type", "DL+SIDL", "LL_NV", "LL_SV", "SLS Vmax", "SLS Vmin", "ULS Vmax", "ULS HL", "ULS HT", "Δx (mm)"],
          "rows": [
-             [b["bearing_id"], b["support"], b["articulation"], b["dl_sidl_kN"], b["ll_nv_kN"], b["ll_sv_kN"],
-              b["sls_vmax_kN"], b["sls_vmin_kN"], b["uls_vmax_kN"], b["uls_hl_kN"], b["uls_ht_kN"], b["dx_mm"]]
+             [
+                 b.get("bearing_id") or b.get("id", ""),
+                 b.get("support", ""),
+                 b.get("articulation") or b.get("type", ""),
+                 b.get("dl_sidl_kN", b.get("Fz_dl_sidl_kN", "—")),
+                 b.get("ll_nv_kN", "—"),
+                 b.get("ll_sv_kN", "—"),
+                 b.get("sls_vmax_kN", b.get("Fz_max_sls_kN", "—")),
+                 b.get("sls_vmin_kN", b.get("Fz_min_sls_kN", "—")),
+                 b.get("uls_vmax_kN", b.get("Fz_max_uls_kN", "—")),
+                 b.get("uls_hl_kN", b.get("Fx_seismic_uls_kN", "—")),
+                 b.get("uls_ht_kN", b.get("Fy_seismic_uls_kN", "—")),
+                 b.get("dx_mm", b.get("dx_sls_mm", "—")),
+             ]
              for b in brgs
          ]},
     ]
@@ -678,8 +716,8 @@ def build_all_reports(handover_json: Path, out_dir: Path, bbs_json: Path | None 
             "total_structural_concrete_cum": est["concrete_volumes_cum"]["total_structural_concrete_cum"],
             "total_hysd_mt": est["steel_quantities_mt"]["total_hysd_mt"],
             "pt_strand_mt": est["steel_quantities_mt"]["pt_strand_mt"],
-            "max_bearing_uls_V_kN": max((_f(b.get("uls_vmax_kN")) for b in brgs), default=0.0),
-            "max_bearing_sls_V_kN": max((_f(b.get("sls_vmax_kN")) for b in brgs), default=0.0),
+            "max_bearing_uls_V_kN": max((_f(b.get("uls_vmax_kN", b.get("Fz_max_uls_kN"))) for b in brgs), default=0.0),
+            "max_bearing_sls_V_kN": max((_f(b.get("sls_vmax_kN", b.get("Fz_max_sls_kN"))) for b in brgs), default=0.0),
         },
     }
     (out_dir / "00_REPORT_SUMMARY_METRICS.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")

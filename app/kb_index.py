@@ -683,7 +683,10 @@ def extract_text_from_bytes(filename: str, raw: bytes) -> str:
     if ext == ".pdf":
         parts: list[str] = []
         try:
-            import fitz
+            try:  # PyMuPDF >= 1.24.3 prints a deprecation warning to stdout on `import fitz`
+                import pymupdf as fitz
+            except ImportError:
+                import fitz
 
             with fitz.open(stream=raw, filetype="pdf") as doc:
                 for i, page in enumerate(doc, 1):

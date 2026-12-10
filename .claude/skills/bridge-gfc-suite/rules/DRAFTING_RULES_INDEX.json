@@ -1,0 +1,246 @@
+{
+  "schema_version": "1.0",
+  "description": "Extensible Indian Bridge Engineering 2D Drafting & Detailing Rules Registry (IRC:5, IRC:6, IRC:22, IRC:24, IRC:78, IRC:83, IRC:89, IRC:112, IRC:SP:114, IS:2502, SP:34, MoRTH 5th Rev). Drives professional 2D annotations, symbols, covers, lap lengths, seismic hooks, and General Notes beyond raw 3D DXF slicing.",
+  "clear_covers_mm": {
+    "moderate":    {"superstructure": 40, "deck": 40, "substructure": 50, "foundation": 75, "piles": 75},
+    "severe":      {"superstructure": 45, "deck": 45, "substructure": 55, "foundation": 75, "piles": 75},
+    "very_severe": {"superstructure": 50, "deck": 50, "substructure": 65, "foundation": 75, "piles": 75},
+    "extreme":     {"superstructure": 75, "deck": 75, "substructure": 75, "foundation": 75, "piles": 75}
+  },
+  "development_length_factors_ld_over_dia": {
+    "M25": {"Fe500D": 57, "Fe550D": 63, "Fe415": 47},
+    "M30": {"Fe500D": 51, "Fe550D": 56, "Fe415": 42},
+    "M35": {"Fe500D": 47, "Fe550D": 52, "Fe415": 39},
+    "M40": {"Fe500D": 43, "Fe550D": 47, "Fe415": 36},
+    "M45": {"Fe500D": 40, "Fe550D": 44, "Fe415": 33},
+    "M50": {"Fe500D": 38, "Fe550D": 42, "Fe415": 31},
+    "M55": {"Fe500D": 36, "Fe550D": 40, "Fe415": 30},
+    "M60": {"Fe500D": 34, "Fe550D": 38, "Fe415": 28}
+  },
+  "gad_drafting_rules": [
+    {
+      "id": "GAD-RL-01",
+      "code_ref": "IRC:5 Cl. 106 & MoRTH Standard Plans",
+      "title": "Mandatory Vertical RL Datum Callouts with Triangle Ticks",
+      "rule": "Every Bridge Elevation MUST display RL datum markers with inverted triangle ticks on a dedicated left/right datum rail: FRL, Deck Soffit RL, Bearing Seat RL (if bearings present), HFL & LWL (if river crossing), GL / Bed RL, Max Scour RL (if river crossing), and Founding RL.",
+      "enabled": true
+    },
+    {
+      "id": "GAD-PLAN-02",
+      "code_ref": "IRC:5 / Consultant GAD Standard",
+      "title": "Split Half-Top Plan & Half-Sectional Plan along Bridge Centerline",
+      "rule": "Plan view MUST be split along Bridge C/L (Y=0): Upper half (Y>=0) shows Half Top Plan (carriageway, 2.5% camber arrows, IRC:5 crash barriers, footpaths, drainage spouts, expansion joints, approach slab, wing wall top); Lower half (Y<=0) shows Half Sectional Plan cut below soffit (girders, cross-diaphragms, bearing articulation symbols FX/LG/TG/FR, pier shafts with cutwaters, abutment stem, sloped/stepped open footings or pile caps/piles/wells).",
+      "enabled": true
+    },
+    {
+      "id": "GAD-HYD-03",
+      "code_ref": "IRC:5 Cl. 106.2.1 & IRC:78",
+      "title": "Hydraulic Symbols, Vertical Clearance / Freeboard & Scour Protection",
+      "rule": "For River/Canal crossings show blue dashed HFL line with wave ticks, flow direction arrow, vertical clearance >= IRC:5 Table 106.1 (min 600..1500 mm by discharge Q), and boulder pitching / launching apron on 1:1.5 embankment slopes. For Dry/Highway/ROB crossings omit HFL/LWL/Scour and annotate minimum vertical clearance (5.5m NH / 6.25m ROB).",
+      "enabled": true
+    },
+    {
+      "id": "GAD-ABUT-04",
+      "code_ref": "IRC:78 Cl. 710 & MoRTH Sec. 2206 / 2504",
+      "title": "Abutment Backfill, Filter Media, Weep Holes & Approach Slab",
+      "rule": "Behind every abutment stem & wing/return wall show 600mm thick graded stone filter media, dia 100mm PVC weep holes @ 1000mm c/c staggered (starting 300mm above LWL/GL), 1:1.5 compacted embankment slope with stone pitching, and 3500mm x 300mm RCC approach slab resting on 150mm M15 PCC levelling course.",
+      "enabled": true
+    },
+    {
+      "id": "GAD-BRG-05",
+      "code_ref": "IRC:83 (Part II/III/IV) & IRC:SP:69",
+      "title": "Bearing Articulation Symbols & Strip-Seal Expansion Joints",
+      "rule": "Indicate bearing articulation clearly at each support line (FX = Fixed, LG = Longitudinal Guided, TG = Transverse Guided, FR = Free Sliding) and show strip-seal/modular expansion joints at A1/A2 and expansion piers.",
+      "enabled": true
+    },
+    {
+      "id": "GAD-DIM-06",
+      "code_ref": "IS:962 & IRC CAD Standards",
+      "title": "Multi-Tier Native Associative Dimensions & Support Grid Bubbles",
+      "rule": "Provide support grid bubbles (A1, P1..Pn, A2) on centerline extensions, Tier-1 c/c bearing & footing/pier step dimensions, Tier-2 effective span & total expansion length dimensions, plus vertical clear height & founding depth dimensions.",
+      "enabled": true
+    }
+  ],
+  "rebar_drafting_rules": [
+    {
+      "id": "RBR-PARITY-01",
+      "code_ref": "IS:2502 / SP:34 / K-139",
+      "title": "100% View Bar-Mark to Vector Bar-Shape Schedule Parity",
+      "rule": "Every bar mark called out in any 2D view MUST appear in the sheet IS:2502 Bar Bending Schedule table with matching dia, spacing/nos, cut length, and scaled vector bending shape; zero orphan bubbles and zero unscheduled bars.",
+      "enabled": true
+    },
+    {
+      "id": "RBR-SEIS-02",
+      "code_ref": "IRC:112 Cl. 17.2 & IRC:SP:114",
+      "title": "Seismic Plastic-Hinge Confinement & 135-deg Hooks",
+      "rule": "In Seismic Zones III/IV/V all closed stirrups & confining links MUST show 135-deg seismic hooks with extension >= max(10*db, 75mm). Pier/column plastic hinge zones (max(D, H/6, 450mm)) require transverse links @ <= min(100mm, 6*db, D/4).",
+      "enabled": true
+    },
+    {
+      "id": "RBR-LAP-03",
+      "code_ref": "IRC:112 Cl. 15.2.5",
+      "title": "Staggered Splices, Couplers & Chair Bars",
+      "rule": "Not more than 50% of main bars shall be lapped at any single cross-section; lap centers staggered by >= 1.3*Ld. Mechanical couplers required for dia >= 28mm in congestion zones. Provide 12/16mm dia chair bars @ 1000mm c/c both ways for top mats in slabs & footings.",
+      "enabled": true
+    },
+    {
+      "id": "RBR-CALLOUT-04",
+      "code_ref": "Consultant CAD Standard",
+      "title": "Non-Overlapping Orthogonal Comb-Leaders & Aligned Callout Rails",
+      "rule": "Place bar-mark bubbles on aligned left/right rails outside concrete profiles with orthogonal comb-leaders; never cross leader lines over dimension text or concrete hatching.",
+      "enabled": true
+    }
+  ],
+  "bridge_type_rules": {
+    "psc_igirder": {
+      "display_name": "PSC I-Girder Composite Bridge",
+      "governing_codes": ["IRC:5", "IRC:6-2017", "IRC:112-2020", "IRC:78-2014", "IRC:83", "IS:2502"],
+      "typical_span_m": [15, 65],
+      "is_prestressed": true,
+      "has_bearings": true,
+      "default_views_gad": ["elevation", "half_plan", "cross_section"],
+      "key_notes": [
+        "PRESTRESSING: 15.2mm DIA 7-PLY LOW RELAXATION LRPC STRANDS (1860 MPa, IS:14268) IN CORRUGATED HDPE DUCTS.",
+        "CONCRETE STRENGTH AT STAGE-1 STRESSING >= 0.80*fck (MIN 40 MPa); GROUT DUCTS WITHIN 48 HRS OF STRESSING.",
+        "PRECAST 3-ZONE I-GIRDERS (END-BLOCK + TAPER + MID-SPAN BULB) WITH CAST-IN-SITU DECK & CROSS DIAPHRAGMS."
+      ]
+    },
+    "rcc_tbeam": {
+      "display_name": "RCC T-Beam & Slab Bridge",
+      "governing_codes": ["IRC:5", "IRC:6-2017", "IRC:112-2020", "IRC:78-2014", "IRC:83", "IS:2502"],
+      "typical_span_m": [8, 35],
+      "is_prestressed": false,
+      "has_bearings": true,
+      "default_views_gad": ["elevation", "half_plan", "cross_section"],
+      "key_notes": [
+        "MONOLITHIC CAST-IN-SITU RCC T-BEAM GIRDERS, CROSS DIAPHRAGMS & DECK SLAB (IRC:112-2020).",
+        "PROVIDE CURTAILMENT OF BOTTOM TENSION BARS BEYOND L/6 WITH FULL DEVELOPMENT LENGTH Ld PER IRC:112 CL. 15.2.",
+        "BEARINGS: ELASTOMERIC / POT-PTFE BEARINGS PER IRC:83 ON LEVELLED PEDESTALS WITH SEISMIC STOPPERS."
+      ]
+    },
+    "rcc_solid_slab": {
+      "display_name": "RCC Solid Slab Bridge",
+      "governing_codes": ["IRC:5", "IRC:6-2017", "IRC:112-2020", "IRC:78-2014", "IRC:83", "IS:2502"],
+      "typical_span_m": [3, 24],
+      "is_prestressed": false,
+      "has_bearings": true,
+      "default_views_gad": ["elevation", "half_plan", "cross_section"],
+      "key_notes": [
+        "CAST-IN-SITU RCC SOLID SLAB SUPERSTRUCTURE WITH INTEGRAL EDGE STIFFENING UNDER CRASH BARRIERS.",
+        "TRANSVERSE DISTRIBUTION STEEL >= 20% OF MAIN FLEXURAL STEEL (IRC:112 CL. 16.6.1).",
+        "PROVIDE 12mm DIA CHAIR BARS @ 1000mm C/C BOTH WAYS TO MAINTAIN TOP MAT EFFECTIVE DEPTH."
+      ]
+    },
+    "psc_box_girder": {
+      "display_name": "PSC Box Girder Bridge",
+      "governing_codes": ["IRC:5", "IRC:6-2017", "IRC:112-2020", "IRC:78-2014", "IRC:83", "IS:2502"],
+      "typical_span_m": [22, 160],
+      "is_prestressed": true,
+      "has_bearings": true,
+      "default_views_gad": ["elevation", "half_plan", "cross_section"],
+      "key_notes": [
+        "POST-TENSIONED SINGLE/MULTI-CELL BOX GIRDER WITH END DIAPHRAGMS, INSPECTION MANHOLES & VENT HOLES.",
+        "WEB & SOFFIT HAUNCHES TO ACCOMMODATE CONTINUITY / PARABOLIC TENDON ANCHORAGE BLISTERS.",
+        "INTERNAL DRAINAGE HOLES (100mm DIA) AT LOW POINTS OF BOX CELL SOFFIT SLAB."
+      ]
+    },
+    "rcc_box_culvert": {
+      "display_name": "RCC Monolithic Box Culvert",
+      "governing_codes": ["IRC:5", "IRC:6-2017", "IRC:112-2020", "IRC:SP:13", "IS:2502"],
+      "typical_span_m": [1.5, 15],
+      "is_prestressed": false,
+      "has_bearings": false,
+      "default_views_gad": ["elevation", "half_plan", "cross_section"],
+      "key_notes": [
+        "MONOLITHIC RCC BOX BARREL WITH 300x300mm CORNER HAUNCHES & INTEGRAL 30-DEG SPLAYED WING WALLS.",
+        "FLEXIBLE APRON & CUT-OFF / CURTAIN WALLS ON U/S & D/S SIDES PER IRC:SP:13 / IRC:89.",
+        "NO BEARINGS REQUIRED; 150mm M15 PCC LEVELLING COURSE BELOW BOTTOM RAFT & WING WALL FOOTINGS."
+      ]
+    },
+    "steel_plate_girder": {
+      "display_name": "Composite Steel Plate Girder Bridge",
+      "governing_codes": ["IRC:5", "IRC:6-2017", "IRC:22-2015", "IRC:24-2010", "IRC:112-2020", "IRC:83"],
+      "typical_span_m": [12, 65],
+      "is_prestressed": false,
+      "has_bearings": true,
+      "default_views_gad": ["elevation", "half_plan", "cross_section"],
+      "key_notes": [
+        "STRUCTURAL STEEL E350BR (IS:2062) WELDED PLATE GIRDERS WITH VERTICAL/BEARING STIFFENERS & CROSS BRACING.",
+        "COMPOSITE ACTION VIA HEADED SHEAR STUDS / ISMC CHANNEL CONNECTORS PER IRC:22-2015.",
+        "CORROSION PROTECTION: EPOXY ZINC-RICH PRIMER + MIO INTERMEDIATE + PU TOP COAT (MIN 300 MICRONS DFT)."
+      ]
+    },
+    "steel_box_girder": {
+      "display_name": "Composite Steel Box Girder Bridge",
+      "governing_codes": ["IRC:5", "IRC:6-2017", "IRC:22-2015", "IRC:24-2010", "IRC:83"],
+      "typical_span_m": [18, 130],
+      "is_prestressed": false,
+      "has_bearings": true,
+      "default_views_gad": ["elevation", "half_plan", "cross_section"],
+      "key_notes": [
+        "STRUCTURAL STEEL E350BR/E410 CLOSED/TUB COMPOSITE BOX GIRDERS WITH INTERNAL DIAPHRAGM FRAMES.",
+        "COMPOSITE RCC DECK CONNECTED VIA SHEAR STUDS DESIGNED FOR FATIGUE & ULS HORIZONTAL SHEAR (IRC:22)."
+      ]
+    },
+    "steel_truss": {
+      "display_name": "Through / Semi-Through Steel Truss Bridge",
+      "governing_codes": ["IRC:5", "IRC:6-2017", "IRC:24-2010", "IRC:22-2015", "IRC:83"],
+      "typical_span_m": [20, 180],
+      "is_prestressed": false,
+      "has_bearings": true,
+      "default_views_gad": ["elevation", "half_plan", "cross_section"],
+      "key_notes": [
+        "STRUCTURAL STEEL E350BR WARREN/PRATT TRUSS WITH HSFG BOLTED (CLASS 10.9) GUSSET CONNECTIONS.",
+        "PRE-CAMBER EQUAL TO FULL DEAD LOAD + 50% LIVE LOAD DEFLECTION PER IRC:24 CL. 512.",
+        "MIN VERTICAL CLEARANCE >= 5.5m CLEAR ABOVE ROADWAY SURFACE TO PORTAL / TOP LATERAL BRACING."
+      ]
+    },
+    "bowstring_arch": {
+      "display_name": "Bowstring / Tied Arch Bridge",
+      "governing_codes": ["IRC:5", "IRC:6-2017", "IRC:24-2010", "IRC:112-2020", "IRC:83"],
+      "typical_span_m": [25, 260],
+      "is_prestressed": false,
+      "has_bearings": true,
+      "default_views_gad": ["elevation", "half_plan", "cross_section"],
+      "key_notes": [
+        "STEEL/CFST PARABOLIC ARCH RIBS WITH TIE GIRDER, OVERHEAD WIND BRACING & HIGH-TENSILE HANGERS.",
+        "HANGER ANCHORAGES DESIGNED FOR FATIGUE & SINGLE-HANGER REPLACEMENT LOAD CASE."
+      ]
+    },
+    "extradosed": {
+      "display_name": "Extradosed Cable-Supported Bridge",
+      "governing_codes": ["IRC:5", "IRC:6-2017", "IRC:112-2020", "IRC:SP:136", "IRC:83"],
+      "typical_span_m": [50, 320],
+      "is_prestressed": true,
+      "has_bearings": true,
+      "default_views_gad": ["elevation", "half_plan", "cross_section"],
+      "key_notes": [
+        "EXTRADOSED PSC BOX DECK WITH LOW PYLONS (H/L ~ 1/10 TO 1/8) & SADDLE/ANCHORAGE STAY CABLES.",
+        "STAY STRESS RANGE VERIFIED FOR FATIGUE (<= 140 MPa) & STAY REPLACEMENT PER PTI/FIB."
+      ]
+    },
+    "cable_stayed": {
+      "display_name": "Cable-Stayed Bridge",
+      "governing_codes": ["IRC:5", "IRC:6-2017", "IRC:112-2020", "IRC:24-2010", "IRC:83"],
+      "typical_span_m": [80, 700],
+      "is_prestressed": true,
+      "has_bearings": true,
+      "default_views_gad": ["elevation", "half_plan", "cross_section"],
+      "key_notes": [
+        "MULTI-STAY CABLE-STAYED BRIDGE WITH AERODYNAMIC DECK, H/A-PYLON & REPLACEABLE STAY CABLES.",
+        "WIND TUNNEL / BUFFETING & CABLE LOSS CHECK PER IRC:6 & PTI RECOMMENDATIONS."
+      ]
+    },
+    "suspension": {
+      "display_name": "Suspension Bridge",
+      "governing_codes": ["IRC:5", "IRC:6-2017", "IRC:24-2010", "IRC:83"],
+      "typical_span_m": [120, 2200],
+      "is_prestressed": false,
+      "has_bearings": true,
+      "default_views_gad": ["elevation", "half_plan", "cross_section"],
+      "key_notes": [
+        "MAIN SUSPENSION CABLES, VERTICAL SUSPENDER HANGERS, GRAVITY ANCHORAGES & STIFFENING TRUSS/BOX DECK."
+      ]
+    }
+  }
+}

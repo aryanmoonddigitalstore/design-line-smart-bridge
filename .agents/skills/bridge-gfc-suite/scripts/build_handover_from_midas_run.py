@@ -606,14 +606,28 @@ def build_handover_from_midas_run(
     s1_raw = spec.get("stage1_raw") if isinstance(spec.get("stage1_raw"), dict) else {}
     s_obj = s1_raw.get("S") if isinstance(s1_raw.get("S"), dict) else (spec.get("S") if isinstance(spec.get("S"), dict) else {})
     p_spec = s1_raw.get("P") if isinstance(s1_raw.get("P"), dict) else (spec.get("P") if isinstance(spec.get("P"), dict) else {})
-    n_g = int(
+    btype_raw = str(spec.get("bridge_type") or rm.get("bridge_type") or p_spec.get("type") or "psci").strip().lower()
+    from validate_handover import canonical_bridge_family  # local import to avoid cycle
+    bridge_fam = canonical_bridge_family(btype_raw, btype_raw)
+    is_psc_fam = bridge_fam in ("psc_igirder", "psc_box_girder", "extradosed", "cable_stayed")
+
+    n_g_raw = (
         ov.get("n_girders")
-        or spec.get("nG")
-        or spec.get("n_girders")
-        or s_obj.get("nG")
-        or p_spec.get("nG")
-        or (3 if W <= 9.5 else 4)
+        if ov.get("n_girders") is not None
+        else (
+            spec.get("nG")
+            if spec.get("nG") is not None
+            else (
+                spec.get("n_girders")
+                if spec.get("n_girders") is not None
+                else (s_obj.get("nG") if s_obj.get("nG") is not None else p_spec.get("nG"))
+            )
+        )
     )
+    if bridge_fam in ("rcc_solid_slab", "rcc_box_culvert"):
+        n_g = 0
+    else:
+        n_g = int(n_g_raw) if (n_g_raw is not None and int(n_g_raw) > 0) else (3 if W <= 9.5 else 4)
     D_g = _f(spec.get("D_girder_m") or s_obj.get("Dg"), 2.80)
     slab_thk_m_raw = spec.get("slab_thk_m") if spec.get("slab_thk_m") is not None else spec.get("ds_m")
     t_s = _f(slab_thk_m_raw, 0.22) * 1000.0
@@ -764,15 +778,37 @@ def build_handover_from_midas_run(
     }
 
     sec_props = compute_psc_section_properties(geom, fck_g, fck_d)
-    pt = compute_cable_profiles_and_losses(
-        geom,
-        {"n_cables": int(spec.get("n_cables") or 6), "strands_per_cable": int(spec.get("strands_per_cable") or 16)},
-        sec_props,
-        fck_g,
-    )
+    if is_psc_fam:
+        pt = compute_cable_profiles_and_losses(
+            geom,
+            {"n_cables": int(spec.get("n_cables") or 6), "strands_per_cable": int(spec.get("strands_per_cable") or 16)},
+            sec_props,
+            fck_g,
+        )
+        pt["is_prestressed"] = True
+    else:
+        pt = {
+            "is_prestressed": False,
+            "system_label": f"Non-Prestressed ({bridge_fam.replace('_', ' ').title()})",
+            "n_cables": 0,
+            "strands_per_cable": 0,
+            "fpu_mpa": 0.0,
+            "strand_area_mm2": 0.0,
+            "jacking_ratio": 0.0,
+            "total_jacking_force_kN": 0.0,
+            "total_effective_force_mid_kN": 0.0,
+            "strand_weight_per_girder_kg": 0.0,
+            "cables": [],
+        }
     outer_st, inner_st = compute_outer_inner_station_envelopes(geom, sec_props, fs)
     abut_des = compute_abutment_stability_and_design(geom, mat_soil, fs)
     est = compute_3d_quantities(geom, sec_props, pt)
+    brg_sched_full = fs.get("bearing_schedule_full") or {}
+    brg_list_live = brg_sched_full.get("bearings") if isinstance(brg_sched_full, dict) else None
+    if isinstance(brg_list_live, list):
+        est["ancillary_quantities"]["n_bearings"] = len(brg_list_live)
+    if not is_psc_fam:
+        est["steel_quantities_mt"]["pt_strand_mt"] = 0.0
     sor_sched_in = str(ov.get("sor_schedule") or "haryana_hsr_ch27").strip()
     if sor_sched_in == "haryana_hsr_2024":
         sor_sched_in = "haryana_hsr_ch27"
@@ -782,7 +818,7 @@ def build_handover_from_midas_run(
         ov.get("project_title")
         or p_spec.get("project_name")
         or spec.get("project_name")
-        or f"CONSTRUCTION OF {n_sp}x{L_exp:.1f}m SPAN PSC I-GIRDER DOUBLE LANE BRIDGE"
+        or f"CONSTRUCTION OF {n_sp}x{L_exp:.1f}m SPAN {bridge_fam.replace('_', ' ').upper()} BRIDGE"
     ).strip()
 
     proj_meta = {
@@ -792,21 +828,22 @@ def build_handover_from_midas_run(
         "project_title": raw_proj_title,
         "location_status": str(ov.get("location_status") or "GOOD FOR CONSTRUCTION"),
         "chainage_km": str(ov.get("chainage_km") or "Ch. 0+000"),
-        "drawing_prefix": str(ov.get("drawing_prefix") or "DLCS/PSC/2026"),
+        "drawing_prefix": str(ov.get("drawing_prefix") or "DLCS/BRG/2026"),
         "drawn_by": str(ov.get("drawn_by") or "DLCS"),
         "designed_by": str(ov.get("designed_by") or "SBE"),
         "checked_by": str(ov.get("checked_by") or "CHE"),
         "approved_by": str(ov.get("approved_by") or "CC"),
         "issue_date": str(ov.get("issue_date") or datetime.now().strftime("%b %Y").upper()),
         "revision": "R0",
-        "design_codes": ["IRC:6-2017", "IRC:112-2020", "IRC:78-2014", "IRC:83 (Part II/III/IV)", "IRC:SP:114-2018", "IRC:SP:105", "IS:2502"],
+        "design_codes": ["IRC:5", "IRC:6-2017", "IRC:112-2020", "IRC:78-2014", "IRC:83 (Part II/III/IV)", "IRC:SP:114-2018", "IS:2502"],
     }
 
     handover = {
         "schema_version": "1.0",
         "exported_at": datetime.now(timezone.utc).isoformat(),
-        "app_version": "6.40.0",
-        "bridge_family": "psc_igirder",
+        "app_version": "6.46.0",
+        "bridge_family": bridge_fam,
+        "bridge_type_code": btype_raw,
         "project_meta": proj_meta,
         "geometry_3d": geom,
         "section_properties": sec_props,

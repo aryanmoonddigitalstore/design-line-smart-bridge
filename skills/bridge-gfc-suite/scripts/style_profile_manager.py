@@ -133,7 +133,10 @@ def _apply_sheet_geometry(prof: dict[str, Any], w_mm: float, h_mm: float, layout
 
 
 def _extract_from_pdf(pdf_path: Path, out_dir: Path) -> dict[str, Any]:
-    import fitz
+    try:  # PyMuPDF >= 1.24.3 prints a deprecation warning to stdout on `import fitz`
+        import pymupdf as fitz
+    except ImportError:
+        import fitz
 
     doc = fitz.open(str(pdf_path))
     page = doc[0]
@@ -373,7 +376,10 @@ def learn_style_from_sample(
         shutil.copy2(primary, out_dir / "reference_sheet.png")
         w_img, h_img = 841.0, 594.0
         try:
-            import fitz
+            try:  # PyMuPDF >= 1.24.3 prints a deprecation warning to stdout on `import fitz`
+                import pymupdf as fitz
+            except ImportError:
+                import fitz
             pix = fitz.Pixmap(str(primary))
             if pix.width > 0 and pix.height > 0:
                 ratio = max(pix.width, pix.height) / min(pix.width, pix.height)
