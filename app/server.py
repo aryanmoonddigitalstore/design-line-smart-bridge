@@ -1916,17 +1916,181 @@ def api_component_native_rebar_3d_cage(comp_id: str, payload: dict[str, Any]) ->
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.post("/api/components/tbeam_3g/bar-registry")
+def api_tbeam_bar_registry(payload: dict[str, Any]) -> dict[str, Any]:
+    """K-217: Return live RCC Bulb-T Girder, Cross Girder & Deck Slab Master Bar Registry."""
+    try:
+        from app.component_template_bundle import get_tbeam_live_registry
+        p = payload or {}
+        return get_tbeam_live_registry(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/tbeam_3g/export-sheet-dxf")
+def api_tbeam_export_sheet_dxf(payload: dict[str, Any]) -> StreamingResponse:
+    """K-217: Export one live RCC T-Girder Superstructure Native AutoCAD R2018 DXF sheet."""
+    try:
+        from app.component_template_bundle import export_tbeam_single_dxf
+        p = payload or {}
+        raw, fname = export_tbeam_single_dxf(
+            sheet_id=str(p.get("sheet_id") or "01_TGirder_GAD_and_Concrete_Dimensions"),
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+        )
+        return StreamingResponse(io.BytesIO(raw), media_type="application/dxf", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/tbeam_3g/export-native-zip")
+def api_tbeam_export_native_zip(payload: dict[str, Any]) -> StreamingResponse:
+    """K-217: Export all 4 RCC T-Girder Superstructure Native AutoCAD R2018 DXFs + Registry (.ZIP)."""
+    try:
+        from app.component_template_bundle import export_tbeam_native_pack_zip
+        p = payload or {}
+        raw_zip, fname, _summary = export_tbeam_native_pack_zip(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            include_white_pdfs=bool(p.get("include_white_pdfs", False)),
+        )
+        return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/tbeam_complete_bridge/export-master-pack-zip")
+def api_tbeam_complete_bridge_export_zip(payload: dict[str, Any]) -> StreamingResponse:
+    """K-217: Export Complete RCC T-Girder Bridge Pack (Superstructure + Elastomeric Bearing + Shared Pile/Open Abutment + Shared Wall Pier)."""
+    try:
+        from app.component_template_bundle import export_complete_tbeam_bridge_zip
+        p = payload or {}
+        raw_zip, fname, _summary = export_complete_tbeam_bridge_zip(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            include_white_pdfs=bool(p.get("include_white_pdfs", False)),
+        )
+        return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/elastomeric_bearing/export-sheet-dxf")
+def api_elastomeric_bearing_export_dxf(payload: dict[str, Any]) -> StreamingResponse:
+    try:
+        from app.component_template_bundle import export_elastomeric_bearing_single_dxf
+        p = payload or {}
+        raw, fname = export_elastomeric_bearing_single_dxf(
+            sheet_id=str(p.get("sheet_id") or ""),
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+        )
+        return StreamingResponse(io.BytesIO(raw), media_type="application/dxf", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/elastomeric_bearing/export-native-zip")
+def api_elastomeric_bearing_export_zip(payload: dict[str, Any]) -> StreamingResponse:
+    try:
+        from app.component_template_bundle import export_elastomeric_bearing_native_pack_zip
+        p = payload or {}
+        raw_zip, fname, _s = export_elastomeric_bearing_native_pack_zip(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            include_white_pdfs=bool(p.get("include_white_pdfs", False)),
+        )
+        return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/{sub_comp}/export-sheet-dxf")
+def api_shared_substructure_export_dxf(sub_comp: str, payload: dict[str, Any]) -> StreamingResponse:
+    """K-217: Shared Pile Abutment (`pile_abutment`) & Shared Pile+Cutwater Wall Pier (`pile_pier`/`pier_rect`/`pier_cap`/`pile_cap`) DXF export."""
+    try:
+        from app.component_template_bundle import (
+            export_pile_abutment_single_dxf,
+            export_pile_pier_single_dxf,
+        )
+        p = payload or {}
+        sid = str(p.get("sheet_id") or "")
+        app_P = p.get("P") if isinstance(p.get("P"), dict) else None
+        app_res = p.get("res") if isinstance(p.get("res"), dict) else None
+        live_params = p.get("params") if isinstance(p.get("params"), dict) else None
+        overrides = p.get("overrides") if isinstance(p.get("overrides"), dict) else None
+        if sub_comp == "pile_abutment" or (sub_comp == "pile_cap" and "Abutment" in sid):
+            raw, fname = export_pile_abutment_single_dxf(sid, app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides)
+        elif sub_comp in ("pile_pier", "pier_rect", "pier_cap", "pile_cap"):
+            raw, fname = export_pile_pier_single_dxf(sid, app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides)
+        else:
+            raise ValueError(f"Unsupported shared component DXF export: {sub_comp}")
+        return StreamingResponse(io.BytesIO(raw), media_type="application/dxf", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/{sub_comp}/export-native-zip")
+def api_shared_substructure_export_zip(sub_comp: str, payload: dict[str, Any]) -> StreamingResponse:
+    """K-217: Shared Pile Abutment (`pile_abutment`) & Shared Pile+Cutwater Wall Pier (`pile_pier`/`pier_rect`/`pier_cap`/`pile_cap`) ZIP export."""
+    try:
+        from app.component_template_bundle import (
+            export_pile_abutment_native_pack_zip,
+            export_pile_pier_native_pack_zip,
+        )
+        p = payload or {}
+        app_P = p.get("P") if isinstance(p.get("P"), dict) else None
+        app_res = p.get("res") if isinstance(p.get("res"), dict) else None
+        live_params = p.get("params") if isinstance(p.get("params"), dict) else None
+        overrides = p.get("overrides") if isinstance(p.get("overrides"), dict) else None
+        inc_pdf = bool(p.get("include_white_pdfs", False))
+        if sub_comp == "pile_abutment":
+            raw_zip, fname, _s = export_pile_abutment_native_pack_zip(app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides, include_white_pdfs=inc_pdf)
+        elif sub_comp in ("pile_pier", "pier_rect", "pier_cap", "pile_cap"):
+            raw_zip, fname, _s = export_pile_pier_native_pack_zip(app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides, include_white_pdfs=inc_pdf)
+        else:
+            raise ValueError(f"Unsupported shared component ZIP export: {sub_comp}")
+        return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/components/{comp_id}/export-sheet-pdf")
 def api_native_component_export_sheet_pdf(comp_id: str, payload: dict[str, Any]) -> StreamingResponse:
-    """Export ANY of the 15 Named Native AutoCAD R2018 Sheets (all 5 PSC Bridge components) as a crisp A1 Vector White .PDF."""
+    """Export ANY Native AutoCAD R2018 Sheet (PSC + RCC T-Girder + Shared Pile Abutment/Pier + Elastomeric Bearing) as a crisp A1 Vector White .PDF."""
     try:
         import tempfile
         from app.component_template_bundle import (
             export_abutment_single_dxf,
             export_cross_girder_single_dxf,
             export_deck_slab_single_dxf,
+            export_elastomeric_bearing_single_dxf,
             export_gad_bearing_single_dxf,
+            export_pile_abutment_single_dxf,
+            export_pile_pier_single_dxf,
             export_psc_lgirder_single_dxf,
+            export_tbeam_single_dxf,
         )
         from app.components.psc_l_girder_parametric import render_dxf_white_png_and_pdf
 
@@ -1939,7 +2103,26 @@ def api_native_component_export_sheet_pdf(comp_id: str, payload: dict[str, Any])
         overrides = p.get("overrides") if isinstance(p.get("overrides"), dict) else None
         sid = str(p.get("sheet_id") or "")
 
-        if comp_id == "psci_girder":
+        if comp_id == "tbeam_3g":
+            raw_dxf, dxf_name = export_tbeam_single_dxf(
+                sheet_id=sid or "02_TGirder_Longitudinal_Rebar_and_Sections",
+                app_P=app_P, app_res=app_res, live_params=live_params, live_layers=live_layers, live_cover=live_cover, overrides=overrides,
+            )
+        elif comp_id == "elastomeric_bearing":
+            raw_dxf, dxf_name = export_elastomeric_bearing_single_dxf(
+                sheet_id=sid, app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
+            )
+        elif comp_id == "pile_abutment" or (comp_id == "pile_cap" and "Abutment" in sid):
+            raw_dxf, dxf_name = export_pile_abutment_single_dxf(
+                sheet_id=sid or "01_Abutment_Pile_and_PileCap_Rebar",
+                app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
+            )
+        elif comp_id in ("pile_pier", "pier_rect", "pier_cap", "pile_cap"):
+            raw_dxf, dxf_name = export_pile_pier_single_dxf(
+                sheet_id=sid or "02_Wall_Pier_Cutwater_and_Flared_PierCap_Rebar",
+                app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
+            )
+        elif comp_id == "psci_girder":
             raw_dxf, dxf_name = export_psc_lgirder_single_dxf(
                 sheet_id=sid or "02_L_Girder_Reinforcement_Details",
                 app_P=app_P, app_res=app_res, live_params=live_params, live_layers=live_layers, live_cover=live_cover, overrides=overrides,

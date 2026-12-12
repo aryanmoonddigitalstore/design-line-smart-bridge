@@ -84,13 +84,20 @@ def test_03_new_ai_server_tools_and_client_actions_execute_cleanly():
     sh_ab = ai_copilot._exec_server_tool("inspect_psc_shapes_and_124_bars", {"comp_id": "abutment", "include_bars": True}, cites, seen, req=req)
     assert sh_ab["ok"] is True and sh_ab["bar_count_2d"] == 55 and sh_ab["bar_count_3d"] == 55 and len(sh_ab["bars"]) == 55
 
-    # 4. Incompatible Pile Abutment cleanly reported as Coming Soon
+    # 4. Shared Pile Abutment (AB-02 + PF-01) is supported (K-217), while Well Foundation Abutment is cleanly Coming Soon!
     req_pile = CopilotChatRequest(
         message="Check shapes",
         stage1_snapshot={"P": {"type": "psci", "foundAbut": "pile", "abutType": "wall"}, "res": {}},
     )
     sh_pile = ai_copilot._exec_server_tool("inspect_psc_shapes_and_124_bars", {"comp_id": "abutment"}, cites, seen, req=req_pile)
-    assert sh_pile["ok"] is True and sh_pile["shape_compatibility"]["abutment"]["supported"] is False
+    assert sh_pile["ok"] is True and sh_pile["shape_compatibility"]["abutment"]["supported"] is True
+
+    req_well = CopilotChatRequest(
+        message="Check shapes",
+        stage1_snapshot={"P": {"type": "psci", "foundAbut": "well", "abutType": "wall"}, "res": {}},
+    )
+    sh_well = ai_copilot._exec_server_tool("inspect_psc_shapes_and_124_bars", {"comp_id": "abutment"}, cites, seen, req=req_well)
+    assert sh_well["ok"] is True and sh_well["shape_compatibility"]["abutment"]["supported"] is False
 
     # 5. Client action translations for update_component_shapes & export_deliverable(psc_15sheet_zip)
     act_shp = ai_copilot._translate_client_tool_call("update_component_shapes", {"patch": {"footing_profile": "sloped"}})

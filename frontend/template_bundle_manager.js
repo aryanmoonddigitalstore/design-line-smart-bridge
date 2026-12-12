@@ -120,6 +120,13 @@
         if (r === "gad_elevation_plan") return "GAD Sh-1 (Elev & Plan)";
         if (r === "gad_section_details") return "GAD Sh-2 (Sec 1-1 & Notes)";
         if (r === "bearing_layout_forces") return "Bearing Layout & Forces";
+        if (r === "cross_girder_rebar") return "Cross Girder & Diaphragm";
+        if (r === "deck_slab_rebar") return "Deck Slab & Crash Barrier";
+        if (r === "bearing_pedestal_detail") return "Elastomeric Bearing (IRC:83-II)";
+        if (r === "pile_and_pilecap_rebar") return "Abutment Piles & Pile Cap";
+        if (r === "wall_abutment_return_dirt") return "Wall Abut., Return & Dirt Wall";
+        if (r === "pier_pile_and_cap") return "Pier Piles & Pile Cap (PG2)";
+        if (r === "wall_pier_and_piercap") return "Cutwater Wall Pier & Flared Cap";
         if (r === "main_rebar_sections") return "Main Rebar & Sections";
         if (r === "shear_details_bbs") return "Stirrups & IS:2502 BBS";
         return (title || `View ${idx + 1}`).split("—")[0].trim().slice(0, 26);
@@ -139,9 +146,14 @@
           </select>`
         : `<span style="font-size:11.5px;font-weight:700;color:#0f2b46">${esc(bundle.bundle_name)}</span>`;
 
-      const isNativeComp = Boolean(rendered.native_engine && (compId === "psci_girder" || compId === "cross_girder" || compId === "solid_slab" || compId === "abutment" || compId === "psc_gad_bearings"));
+      const _NATIVE_COMP_IDS = new Set([
+        "psci_girder", "cross_girder", "solid_slab", "abutment", "psc_gad_bearings",
+        "tbeam_3g", "elastomeric_bearing", "pile_abutment", "pile_pier", "pier_rect", "pier_cap", "pile_cap",
+      ]);
+      const isNativeComp = Boolean(rendered.native_engine && _NATIVE_COMP_IDS.has(compId));
       const isSuperPsc = compId === "psci_girder" || compId === "cross_girder" || compId === "solid_slab";
       const isPscFamily = isSuperPsc || compId === "abutment" || compId === "psc_gad_bearings";
+      const isTbeamFamily = compId === "tbeam_3g" || compId === "elastomeric_bearing";
       const nSt = rendered.native_stats || {};
       const regBars = (rendered.bar_registry && Array.isArray(rendered.bar_registry.bars)) ? rendered.bar_registry.bars : [];
       const isComingSoon = Boolean(rendered.coming_soon && !rendered.native_engine);
@@ -155,7 +167,11 @@
 
       const zipLabel = (compId === "cross_girder" || compId === "abutment" || compId === "psc_gad_bearings")
         ? "📦 Native 3D + 3×2D (.ZIP)"
-        : (compId === "solid_slab" ? "📦 Native 3D + 2×2D (.ZIP)" : "📦 Native 3D + 4×2D (.ZIP)");
+        : (compId === "elastomeric_bearing"
+            ? "📦 Native Bearing (.ZIP)"
+            : ((compId === "solid_slab" || compId === "pile_abutment" || compId === "pile_pier" || compId === "pier_rect" || compId === "pier_cap" || compId === "pile_cap")
+                ? "📦 Native 2×2D (.ZIP)"
+                : "📦 Native 3D + 4×2D (.ZIP)"));
       const hideGadToggle = Boolean(ctx && ctx.hideGadToggle);
       const gadToggleBtnHtml = hideGadToggle
         ? ""
@@ -163,8 +179,10 @@
             ? (_state.gadReturnCtx ? `<button type="button" class="dl-rs-btn" id="tb-btn-back-from-gad" style="border-color:#475569;color:#334155;font-weight:700;padding:4px 9px;font-size:11.5px">← Back to Component</button>` : "")
             : (isPscFamily ? `<button type="button" class="dl-rs-btn" id="tb-btn-open-gad" style="border-color:#7c3aed;color:#6d28d9;font-weight:700;padding:4px 9px;font-size:11.5px" title="Preview Full-Bridge GAD SH-1, GAD SH-2 & Spherical Bearing Force Schedule (3×2D AutoCAD R2018)">🗺️ GAD &amp; Bearings (3×2D)</button>` : ""));
       const pscMasterBtnHtml = (isPscFamily && !hideGadToggle)
-        ? `<button type="button" class="dl-rs-btn" id="tb-btn-psc-15sheet-zip" style="border-color:#047857;color:#047857;font-weight:700;padding:4px 9px;font-size:11.5px" title="Export ALL 5 PSC Bridge Components (5×3D BIM + ALL 15 Named 2D AutoCAD R2018 DXFs + 124-Bar Master BBS CSV + Bearing Force Schedule)">📦 Complete 15-Sheet Bridge (.ZIP)</button>`
-        : "";
+        ? `<button type="button" class="dl-rs-btn" id="tb-btn-psc-15sheet-zip" style="border-color:#047857;color:#047857;font-weight:700;padding:4px 9px;font-size:11.5px" title="Export ALL PSC Bridge Components (5×3D BIM + ALL Named 2D AutoCAD R2018 DXFs + Master BBS CSV)">📦 Complete Bridge (.ZIP)</button>`
+        : ((isTbeamFamily && !hideGadToggle)
+            ? `<button type="button" class="dl-rs-btn" id="tb-btn-tbeam-master-zip" style="border-color:#047857;color:#047857;font-weight:700;padding:4px 9px;font-size:11.5px" title="Export Complete RCC T-Girder Bridge Pack (Superstructure + Elastomeric Bearing + Shared Pile/Open Abutment + Shared Wall Pier)">📦 Complete T-Girder Bridge (.ZIP)</button>`
+            : "");
       const regBtnLbl = compId === "psc_gad_bearings" ? `📋 Bearing Schedule (${regBars.length})` : `📋 Bar Registry (${regBars.length})`;
       const nativeActionBtns = isNativeComp
         ? `${gadToggleBtnHtml}
@@ -336,6 +354,20 @@
             }, `PSC_Complete_Bridge_5x3D_and_15x2D_Master_Pack.zip`);
           } catch (e) { alert("Complete 15-Sheet Bridge Pack export failed: " + (e && e.message || e)); }
           finally { psc15ZipBtn.disabled = false; psc15ZipBtn.textContent = oldTxt; }
+        };
+      }
+      const tbMasterBtn = hostEl.querySelector("#tb-btn-tbeam-master-zip");
+      if (tbMasterBtn) {
+        tbMasterBtn.onclick = async () => {
+          tbMasterBtn.disabled = true;
+          const oldTxt = tbMasterBtn.textContent;
+          tbMasterBtn.textContent = "⏳ Building RCC T-Girder Master Pack...";
+          try {
+            await _downloadPostBinary(`/api/components/tbeam_complete_bridge/export-master-pack-zip`, {
+              P: Pobj, res: Robj, params: {},
+            }, `RCC_TBeam_Complete_Bridge_Master_Pack.zip`);
+          } catch (e) { alert("T-Girder Bridge Pack export failed: " + (e && e.message || e)); }
+          finally { tbMasterBtn.disabled = false; tbMasterBtn.textContent = oldTxt; }
         };
       }
       const regToggleBtn = hostEl.querySelector("#tb-btn-toggle-reg");
