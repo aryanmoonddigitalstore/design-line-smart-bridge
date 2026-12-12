@@ -3028,14 +3028,15 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           P: snapNow.P,
-          res: snapNow.R,
+          res: snapNow.res || snapNow.R || {},
+          geometry_3d: snapNow.geometry_3d || null,
           gad_components: state.gadComponents,
           gad_custom_notes: state.gadCustomNotes,
           title_meta: state.gfcMeta,
         }),
       });
       state.gadStdResult = res;
-      state.gadStdSig = _computeLive3DSignature(snapNow) + "|" + JSON.stringify(state.gadComponents) + "|" + (state.gadCustomNotes || []).join(";");
+      state.gadStdSig = _computeLive3DSignature(snapNow) + "|" + JSON.stringify(snapNow.P || {}) + "|" + JSON.stringify(state.gadComponents) + "|" + (state.gadCustomNotes || []).join(";");
       if (typeof toast === "function") toast("✓ Standard Parametric 2D GAD (SH-01 & SH-02) refreshed!");
     } catch (err) {
       if (typeof toast === "function") toast("Standard GAD render failed: " + err.message, true);
@@ -3056,7 +3057,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           P: snapNow.P,
-          res: snapNow.R,
+          res: snapNow.res || snapNow.R || {},
+          geometry_3d: snapNow.geometry_3d || null,
           gad_components: state.gadComponents,
           component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null,
           title_meta: state.gfcMeta,
@@ -3085,7 +3087,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           P: snapNow.P,
-          res: snapNow.R,
+          res: snapNow.res || snapNow.R || {},
+          geometry_3d: snapNow.geometry_3d || null,
           run_id: run && run.run_id ? run.run_id : "",
           report_scope: state.reportScope || "complete",
           report_options: {
@@ -3125,7 +3128,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           P: snapNow.P,
-          res: snapNow.R,
+          res: snapNow.res || snapNow.R || {},
+          geometry_3d: snapNow.geometry_3d || null,
           sor_id: state.estSorId || "jk_jammu_sor_2022_24",
           gst_pct: Number(state.estGstPct ?? 18),
           contingency_pct: Number(state.estContPct ?? 3),
@@ -3233,11 +3237,28 @@
     const hr = state.handoverResult && state.handoverResult.ok ? state.handoverResult : null;
     const hrStale = Boolean(hr && state.handoverSig && state.handoverSig !== live3DSig);
     const curSor = (!state.handoverSorId || state.handoverSorId === "haryana_hsr_2024") ? "haryana_hsr_ch27" : state.handoverSorId;
+    const res0 = snap.res || {};
+    const g3d0 = snap.geometry_3d || {};
     const btRaw = String(P0.type || P0.bridgeType || "psci").toUpperCase();
     const nSp = Math.max(1, Number(P0.spans || P0.nSpans || 1));
     const spanM = Number(P0.span || (P0.total ? P0.total / nSp : 0) || (btRaw === "PSCI" ? 45 : 18));
-    const deckW = Number(P0.W || P0.deckW || 12);
-    const fndLbl = String(P0.foundAbut || P0.af || "open").toLowerCase().includes("pile") ? "Pile Fdn" : "Open Footing";
+    const deckW = Number(res0.W || (g3d0.deck_w_mm ? g3d0.deck_w_mm / 1000 : 0) || P0.W || P0.deckW || 12);
+    const _fndName = (v) => {
+      const s = String(v || "open").toLowerCase();
+      if (s.includes("well")) return "Well Fdn";
+      if (s.includes("pile")) return "Pile Fdn";
+      if (s.includes("raft")) return "Raft Fdn";
+      return "Open Footing";
+    };
+    const fAb = _fndName(P0.foundAbut || P0.af || P0.found || "open");
+    const fPr = _fndName(P0.foundPier || P0.pf || P0.foundAbut || P0.af || "open");
+    const fndLbl = (nSp > 1 && fAb !== fPr) ? `Abut: ${fAb} / Pier: ${fPr}` : fAb;
+    // Auto-sync Footpath chip whenever Stage-1 P.foot changes (user can still toggle manually afterwards!)
+    const s1FootVal = P0.foot != null ? (Number(P0.foot) > 0) : Boolean(P0.footpath);
+    if (state._lastStage1Foot !== s1FootVal) {
+      state._lastStage1Foot = s1FootVal;
+      if (state.gadComponents) state.gadComponents.footpath = s1FootVal;
+    }
     const curTab = state.exportTab || "gad";
     const activeGadCount = Object.values(state.gadComponents || {}).filter(Boolean).length;
     const compPack = _getBridgeAwareComponentTabs(snap);
@@ -3670,8 +3691,8 @@
     const btn3d2dGad = document.getElementById("m-btn-3d2d-gad-render");
     if (btn3d2dGad) btn3d2dGad.onclick = () => _run3dTo2dGadRender();
 
-    // Auto-render Standard GAD on first open of Tab 1 (or when bridge parameters changed!)
-    const curGadSig = live3DSig + "|" + JSON.stringify(state.gadComponents) + "|" + (state.gadCustomNotes || []).join(";");
+    // Auto-render Standard GAD on first open of Tab 1 (or when ANY Stage-1 bridge variable changed!)
+    const curGadSig = live3DSig + "|" + JSON.stringify(snap.P || {}) + "|" + JSON.stringify(state.gadComponents) + "|" + (state.gadCustomNotes || []).join(";");
     if (curTab === "gad" && (state.gadMode || "standard") === "standard" && !state.gadStdLoading && (!state.gadStdResult || state.gadStdSig !== curGadSig)) {
       _runStandardGadRender();
     }

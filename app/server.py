@@ -2981,6 +2981,7 @@ def api_export_standard_gad_render(payload: dict[str, Any]) -> dict[str, Any]:
         req = dict(payload or {})
         app_P = req.get("P") if isinstance(req.get("P"), dict) else {}
         app_res = req.get("res") if isinstance(req.get("res"), dict) else {}
+        geometry_3d = req.get("geometry_3d") if isinstance(req.get("geometry_3d"), dict) else None
         gad_comps = req.get("gad_components") if isinstance(req.get("gad_components"), dict) else None
         meta = req.get("title_meta") if isinstance(req.get("title_meta"), dict) else (req.get("meta") if isinstance(req.get("meta"), dict) else None)
         custom_notes = req.get("gad_custom_notes") if isinstance(req.get("gad_custom_notes"), list) else None
@@ -2994,7 +2995,8 @@ def api_export_standard_gad_render(payload: dict[str, Any]) -> dict[str, Any]:
             gad_components=gad_comps,
             meta=meta,
             custom_notes=custom_notes,
-            render_previews=True,
+            geometry_3d=geometry_3d,
+            render_previews=bool(req.get("render_previews", True)),
         )
         ts = int(time.time() * 1000)
         zip_name = f"Standard_GAD_{str(pack.get('bridge_type') or 'BRIDGE').upper()}_{sub}.zip"
@@ -3034,15 +3036,27 @@ def api_export_standard_gad_render(payload: dict[str, Any]) -> dict[str, Any]:
             "component_catalog": pack["component_catalog"],
             "spec": {
                 "n_spans": pack["spec"]["n_spans"],
+                "spans_mm": pack["spec"]["spans_mm"],
                 "span_m": pack["spec"]["span_m"],
                 "L_tot_m": pack["spec"]["L_tot_m"],
                 "deck_w_mm": pack["spec"]["deck_w_mm"],
                 "cw_w_mm": pack["spec"]["cw_w_mm"],
+                "deck_t_mm": pack["spec"]["deck_t_mm"],
+                "D_girder_mm": pack["spec"]["D_girder_mm"],
                 "D_tot_mm": pack["spec"]["D_tot_mm"],
+                "n_girders": pack["spec"]["n_girders"],
+                "pier_type": pack["spec"]["pier_type"],
+                "abut_type": pack["spec"]["abut_type"],
+                "found_pier": pack["spec"]["found_pier"],
+                "found_abut": pack["spec"]["found_abut"],
+                "fnd_summary": pack["spec"]["fnd_summary"],
+                "skew_deg": pack["spec"]["skew_deg"],
                 "is_pile": pack["spec"]["is_pile"],
                 "frl": pack["spec"]["frl"],
                 "hfl": pack["spec"]["hfl"],
                 "fdn_rl": pack["spec"]["fdn_rl"],
+                "abut_fdn_rl": pack["spec"]["abut_fdn_rl"],
+                "pier_fdn_rl": pack["spec"]["pier_fdn_rl"],
                 "brg_label": pack["spec"]["brg_label"],
             },
             "sheets": sheets_api,
