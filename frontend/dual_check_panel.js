@@ -47,6 +47,14 @@
         if (Number(S.bw) > 0) out._liveS_bw = Number(S.bw);
         if (Number(S.nG) > 0) out._liveS_nG = Number(S.nG);
         if (Number(S.nStr) > 0) out._liveS_nStr = Number(S.nStr);
+        if (S.steelGrade) out._liveS_steelGrade = String(S.steelGrade);
+        const secS = S.sec || S;
+        if (Number(secS.hw) > 0) out._liveS_hw = Number(secS.hw);
+        if (Number(secS.tw) > 0) out._liveS_tw_mm = Math.round(Number(secS.tw) < 0.2 ? Number(secS.tw) * 1000 : Number(secS.tw));
+        if (Number(secS.bft) > 0) out._liveS_bft_mm = Math.round(Number(secS.bft) < 5 ? Number(secS.bft) * 1000 : Number(secS.bft));
+        if (Number(secS.tft) > 0) out._liveS_tft_mm = Math.round(Number(secS.tft) < 0.2 ? Number(secS.tft) * 1000 : Number(secS.tft));
+        if (Number(secS.bfb) > 0) out._liveS_bfb_mm = Math.round(Number(secS.bfb) < 5 ? Number(secS.bfb) * 1000 : Number(secS.bfb));
+        if (Number(secS.tfb) > 0) out._liveS_tfb_mm = Math.round(Number(secS.tfb) < 0.2 ? Number(secS.tfb) * 1000 : Number(secS.tfb));
       }
       const pier = r && r.pier ? r.pier : null;
       if (pier) {
@@ -94,11 +102,22 @@
     if (!patch || typeof patch !== "object") return;
     const liveP = _getLiveP();
     const cleanPatch = {};
+    const STRING_KEYS = new Set(["steelGrade", "rebarGrade", "exposure", "foundPier", "foundAbut", "found"]);
+    const STEEL_PLATE_KEYS = ["stWebThkMm", "stTopFlgWMm", "stTopFlgThkMm", "stBotFlgWMm", "stBotFlgThkMm"];
     Object.keys(patch).forEach(k => {
       const v = patch[k];
       if (typeof v === "boolean") cleanPatch[k] = v;
+      else if (STRING_KEYS.has(k) && typeof v === "string" && v.trim()) cleanPatch[k] = v.trim();
       else if (v !== "" && v != null && !Number.isNaN(Number(v))) cleanPatch[k] = Number(v);
     });
+    if (STEEL_PLATE_KEYS.some(k => cleanPatch[k] != null)) {
+      cleanPatch.steelSecAuto = false;
+    }
+    // Sync single-span abutment pile overrides when user edits pfN / pfD
+    if (Number(liveP.spans || 1) <= 1) {
+      if (cleanPatch.pfN != null && cleanPatch.afN == null) cleanPatch.afN = cleanPatch.pfN;
+      if (cleanPatch.pfD != null && cleanPatch.afD == null) cleanPatch.afD = cleanPatch.pfD;
+    }
     // K-198 / K-202: Applying Overall Superstructure Depth (Dman / dOv) switches Stage-1 to manual depth (dAuto=false)
     // and sets Dman + dOv cleanly without leaving a stale P.girderDepth (all 3 PSC engines derive Dg = D_overall - ds automatically!).
     if (cleanPatch.Dman != null || cleanPatch.dOv != null) {
@@ -335,16 +354,27 @@
       ? `<span class="dl-dc-stage-pill is-midas">STAGE 2 · POST-MIDAS CIVIL NX CHECK</span>`
       : `<span class="dl-dc-stage-pill is-prelim">STAGE 1 · PRELIMINARY DESIGN CHECK</span>`;
 
-    const vettingPill = mast && mast.using_midas_vetted_ast
-      ? `<span class="dl-dc-vet-pill is-vetted">✓ Vetting Source: MIDAS Civil NX IRC:112 Design (${esc(mast.filename || "Live API")})</span>`
-      : `<span class="dl-dc-vet-pill is-fallback">ℹ Ast_req Source: Preliminary IRC:112 (Fallback) — Import MIDAS Design Ast for Vetting</span>`;
+    let vettingPill = "";
+    if (mast && mast.using_midas_vetted_ast) {
+      vettingPill = `<span class="dl-dc-vet-pill is-vetted">✓ Vetting Source: MIDAS Civil NX IRC:112 Design (${esc(mast.filename || "Live API")})</span>`;
+    } else if (isMidas && mast && (mast.using_midas_fea_forces || mast.has_live_midas_run)) {
+      vettingPill = `<span class="dl-dc-vet-pill is-vetted">✓ Post-MIDAS Source: Live MIDAS Civil NX 3D FEA (${(mast.fea_verified_components || []).length} Component(s) Checked)</span>`;
+    } else if (isMidas) {
+      vettingPill = `<span class="dl-dc-vet-pill is-fallback">⚠ Awaiting MIDAS Run — Run Civil NX Verification above or Import MIDAS Ast_req (showing Preliminary IRC estimate)</span>`;
+    } else {
+      vettingPill = `<span class="dl-dc-vet-pill is-fallback">ℹ Stage-1 Preliminary Check (${cc && cc.is_steel_superstructure ? "IRC:22 / IRC:24 / IS:800 + IRC:112 / IRC:78" : "IRC:112 / IRC:6 / IRC:78"})</span>`;
+    }
+
+    const sec1Title = (cc && cc.is_steel_superstructure)
+      ? "🏗️ Concrete & Structural Steel Checks"
+      : "🧱 Concrete Checks";
 
     let html = `<div class="dl-dc-panel" data-dc-stage="${esc(stageKey)}">
       <div class="dl-dc-hdr">
         <div class="dl-dc-hdr-left">
           ${stageBadge}
-          <h4 class="dl-dc-title">Transparent Concrete &amp; Steel Check &amp; Correction Panel</h4>
-          <div class="dl-dc-sub">Every check is transparent. Input boxes are <b>pre-filled with auto-recommended safe values</b> — click <b>Apply</b> directly OR edit any dimension, grade, dia, or spacing freely. All 3D, Paired 2D Sheets, BBS &amp; Checks auto-update.</div>
+          <h4 class="dl-dc-title">Transparent Concrete, Structural Steel &amp; Rebar Check Panel</h4>
+          <div class="dl-dc-sub">Every check before &amp; after MIDAS is transparent. Input boxes are <b>pre-filled with auto-recommended safe values</b> — click <b>Apply</b> directly OR edit any dimension, steel grade/plate, bar dia, or spacing freely. All 3D, Paired 2D Sheets, BBS &amp; Checks auto-update.</div>
         </div>
         <div class="dl-dc-hdr-actions">
           <input type="file" class="dl-dc-ast-file" accept=".csv,.xlsx,.xlsm,.json" style="display:none"/>
@@ -357,9 +387,10 @@
       <div class="dl-dc-source-bar">
         ${vettingPill}
         ${sum ? `<div class="dl-dc-kpis">
-          <span class="dl-dc-kpi ${sum.concrete_fail_count > 0 ? "is-fail" : "is-ok"}">Concrete: ${sum.concrete_fail_count > 0 ? `${sum.concrete_fail_count} Fail` : "All Safe"}</span>
-          <span class="dl-dc-kpi ${sum.less_steel_count > 0 ? "is-fail" : "is-ok"}">Steel Less: ${sum.less_steel_count}</span>
-          <span class="dl-dc-kpi is-warn">Steel More: ${sum.more_steel_count}</span>
+          ${sum.structural_steel_count > 0 ? `<span class="dl-dc-kpi ${sum.structural_steel_fail_count > 0 ? "is-fail" : "is-ok"}">Struct. Steel: ${sum.structural_steel_fail_count > 0 ? `${sum.structural_steel_fail_count} Fail` : "Safe"}</span>` : ""}
+          <span class="dl-dc-kpi ${sum.concrete_fail_count > 0 ? "is-fail" : "is-ok"}">Member Checks: ${sum.concrete_fail_count > 0 ? `${sum.concrete_fail_count} Fail` : "All Safe"}</span>
+          <span class="dl-dc-kpi ${sum.less_steel_count > 0 ? "is-fail" : "is-ok"}">Rebar Less: ${sum.less_steel_count}</span>
+          <span class="dl-dc-kpi is-warn">Rebar More: ${sum.more_steel_count}</span>
           <span class="dl-dc-kpi is-ok">Optimal: ${sum.optimal_count}</span>
         </div>` : ""}
       </div>`;
@@ -385,19 +416,19 @@
     const sLess = sum ? sum.less_steel_count : 0;
     const sMore = sum ? sum.more_steel_count : 0;
     html += `<div class="dl-dc-tabs">
-      <button type="button" class="dl-dc-tab ${st.subTab === "all" ? "is-on" : ""}" data-dc-sub="all">All Checks (Concrete + Steel)</button>
-      <button type="button" class="dl-dc-tab ${st.subTab === "concrete" ? "is-on" : ""}" data-dc-sub="concrete">🧱 Concrete Checks (${cc ? cc.rows.length : 0}${cFail ? ` · ${cFail} Fail` : ""})</button>
-      <button type="button" class="dl-dc-tab ${st.subTab === "steel" ? "is-on" : ""}" data-dc-sub="steel">🔩 Bar-by-Bar Steel (${data.rows.length}${sLess ? ` · ${sLess} Less` : ""}${sMore ? ` · ${sMore} More` : ""})</button>
+      <button type="button" class="dl-dc-tab ${st.subTab === "all" ? "is-on" : ""}" data-dc-sub="all">All Checks (Member + Rebar)</button>
+      <button type="button" class="dl-dc-tab ${st.subTab === "concrete" ? "is-on" : ""}" data-dc-sub="concrete">${sec1Title} (${cc ? cc.rows.length : 0}${cFail ? ` · ${cFail} Fail` : ""})</button>
+      <button type="button" class="dl-dc-tab ${st.subTab === "steel" ? "is-on" : ""}" data-dc-sub="steel">🔩 Bar-by-Bar Rebar (${data.rows.length}${sLess ? ` · ${sLess} Less` : ""}${sMore ? ` · ${sMore} More` : ""})</button>
     </div>`;
 
     // =========================================================================
-    // PART 1: CONCRETE DIMENSIONS & GRADES CHECK TABLE (PRE-FILLED EDITABLE)
+    // PART 1: CONCRETE & STRUCTURAL STEEL MEMBER CHECK TABLE (PRE-FILLED EDITABLE)
     // =========================================================================
     if (st.subTab === "all" || st.subTab === "concrete") {
       const cRows = (cc && Array.isArray(cc.rows)) ? cc.rows : [];
       html += `<div class="dl-dc-sec">
         <div class="dl-dc-sec-hdr">
-          <span>🧱 1. Concrete Dimensions, Grades &amp; Stability (${cRows.length} Checks)</span>
+          <span>${sec1Title}, Dimensions, Grades &amp; Stability (${cRows.length} Checks)</span>
           <span class="dl-dc-sec-note">Edit any pre-filled value or click Apply directly — cascades automatically to 3D, Rebar, 2D &amp; Checks.</span>
         </div>
         <div class="dl-dc-table-wrap">
@@ -413,26 +444,35 @@
             </thead>
             <tbody>
               ${cRows.map(r => {
+                const isStRow = r.category === "structural_steel";
                 const badge = r.status === "FAIL"
                   ? `<span class="dl-dc-pill is-fail">🔴 FAIL</span>`
                   : (r.status === "EXCESS" ? `<span class="dl-dc-pill is-warn">🟡 EXCESS</span>` : `<span class="dl-dc-pill is-ok">🟢 SAFE</span>`);
                 const fieldsHtml = (r.editable_fields || []).map(f => {
+                  const isStr = f.value_type === "string" || (Array.isArray(f.options) && f.options.some(o => Number.isNaN(Number(o))));
                   if (f.type === "select" && Array.isArray(f.options)) {
+                    const pfx = f.prefix != null ? String(f.prefix) : (isStr ? "" : "M");
                     return `<label class="dl-dc-inp-grp"><span>${esc(f.label)}</span>
-                      <select class="dl-dc-inp" data-cf-key="${esc(f.key)}">
-                        ${f.options.map(opt => `<option value="${esc(opt)}" ${Number(opt) === Number(f.recommended_value) ? "selected" : ""}>M${esc(opt)}</option>`).join("")}
+                      <select class="dl-dc-inp" data-cf-key="${esc(f.key)}" data-cf-type="${isStr ? "string" : "number"}">
+                        ${f.options.map(opt => {
+                          const isSel = isStr ? (String(opt) === String(f.recommended_value)) : (Number(opt) === Number(f.recommended_value));
+                          return `<option value="${esc(opt)}" ${isSel ? "selected" : ""}>${esc(pfx)}${esc(opt)}</option>`;
+                        }).join("")}
                       </select>
                     </label>`;
                   }
                   return `<label class="dl-dc-inp-grp"><span>${esc(f.label)}</span>
-                    <input type="number" class="dl-dc-inp" data-cf-key="${esc(f.key)}" value="${esc(f.recommended_value)}" min="${esc(f.min)}" max="${esc(f.max)}" step="${esc(f.step)}" style="width:74px"/>
+                    <input type="number" class="dl-dc-inp" data-cf-key="${esc(f.key)}" data-cf-type="number" value="${esc(f.recommended_value)}" min="${esc(f.min)}" max="${esc(f.max)}" step="${esc(f.step)}" style="width:74px"/>
                   </label>`;
                 }).join("");
+                const subPills = Array.isArray(r.sub_checks) && r.sub_checks.length
+                  ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${r.sub_checks.map(sc => `<span class="dl-dc-micro" style="padding:1px 5px;border-radius:4px;border:1px solid ${sc.status === "FAIL" ? "#ef4444" : "#cbd5e1"};color:${sc.status === "FAIL" ? "#b91c1c" : "var(--ink2)"}">${esc(sc.name)}: ${(Number(sc.dc || 0) * 100).toFixed(0)}%</span>`).join("")}</div>`
+                  : "";
                 return `<tr class="dl-dc-row-${esc(String(r.status || "ok").toLowerCase())}" data-conc-row="${esc(r.row_id)}">
-                  <td>${badge}<div class="dl-dc-micro">D/C ${Number(r.dc || 0).toFixed(2)}</div></td>
+                  <td>${badge}<div class="dl-dc-micro">D/C ${Number(r.dc || 0).toFixed(2)}</div>${isStRow ? `<div class="dl-dc-micro" style="color:#0369a1;font-weight:700">🏗️ STEEL</div>` : ""}</td>
                   <td><b>${esc(r.component_name)}</b><div class="dl-dc-micro">${esc(r.check_name)}</div><div class="dl-dc-src">${esc(r.source_label)}</div></td>
                   <td class="mono" style="font-size:11px"><div>${esc(r.demand_text)}</div><div style="color:var(--ink2)">${esc(r.capacity_text)}</div></td>
-                  <td style="font-size:11.5px;line-height:1.4">${esc(r.statement)}<div class="dl-dc-cascade">⚡ ${esc(r.cascade_note)}</div></td>
+                  <td style="font-size:11.5px;line-height:1.4">${esc(r.statement)}${subPills}<div class="dl-dc-cascade">⚡ ${esc(r.cascade_note)}</div></td>
                   <td>
                     <div class="dl-dc-edit-box">
                       ${fieldsHtml}
@@ -498,6 +538,19 @@
                   ? `<span class="dl-dc-src is-vetted">✓ ${esc(r.force_source)}</span>`
                   : `<span class="dl-dc-src">${esc(r.force_source)}</span>`;
                 const isBusy = st.applyingId === r.row_id || st.applyingId === "__ALL__";
+                const mz = r.mid_zone_check;
+                const mzHtml = mz
+                  ? `<div class="dl-dc-micro" style="color:${mz.status === "FAIL" ? "#b91c1c" : "var(--ink2)"}">Mid @${esc(mz.mid_pitch_mm)} c/c: ${Number(mz.asv_mid_prov || 0).toFixed(0)}/${Number(mz.asv_mid_req || 0).toFixed(0)} (D/C ${Number(mz.dc_mid || 0).toFixed(2)})</div>`
+                  : "";
+                const errWarns = (r.compliance_warnings || []).filter(w => w && w.severity === "error" && w.code !== "LOCKED_PT" && w.code !== "BELOW_REQUIRED_STEEL");
+                const warnHtml = errWarns.length
+                  ? `<div style="margin-top:3px;display:flex;flex-wrap:wrap;gap:3px">${errWarns.map(w => `<span style="font-size:10px;padding:1px 5px;border-radius:4px;background:#fef2f2;color:#b91c1c;border:1px solid #fca5a5" title="${esc(w.message)}">⚠ ${esc(w.code)}</span>`).join("")}</div>`
+                  : "";
+                const midEditHtml = (!ed.locked && ed.edit_kind === "stirrup" && ed.rec_mid_pitch_mm != null)
+                  ? `<label class="dl-dc-inp-grp"><span>Mid c/c</span>
+                      <input type="number" class="dl-dc-inp dl-dc-bar-mid" value="${esc(ed.rec_mid_pitch_mm)}" min="50" max="300" step="5" style="width:58px"/>
+                    </label>`
+                  : "";
                 const editControls = ed.locked
                   ? `<span class="dl-dc-micro">PT Tendon Locked</span>`
                   : `<div class="dl-dc-edit-box">
@@ -506,9 +559,10 @@
                           ${(ed.allowed_dias || [8, 10, 12, 16, 20, 25, 28, 32]).map(d => `<option value="${d}" ${Number(d) === Number(ed.rec_dia_mm || r.current_dia_mm) ? "selected" : ""}>${d}Ø</option>`).join("")}
                         </select>
                       </label>
-                      <label class="dl-dc-inp-grp"><span>${esc(ed.qty_unit || "mm c/c")}</span>
-                        <input type="number" class="dl-dc-inp dl-dc-bar-qty" value="${esc(ed.rec_qty_or_spacing || r.current_qty_or_spacing)}" min="${esc(ed.min_qty_or_spacing || 50)}" max="${esc(ed.max_qty_or_spacing || 300)}" step="${esc(ed.step_qty_or_spacing || 5)}" style="width:66px"/>
+                      <label class="dl-dc-inp-grp"><span>${esc(ed.edit_kind === "stirrup" ? "End c/c" : (ed.qty_unit || "mm c/c"))}</span>
+                        <input type="number" class="dl-dc-inp dl-dc-bar-qty" value="${esc(ed.rec_qty_or_spacing || r.current_qty_or_spacing)}" min="${esc(ed.min_qty_or_spacing || 50)}" max="${esc(ed.max_qty_or_spacing || 300)}" step="${esc(ed.step_qty_or_spacing || 5)}" style="width:62px"/>
                       </label>
+                      ${midEditHtml}
                       <button type="button" class="m-btn sm ${r.status === "LESS" ? "primary" : ""}" data-dc-apply-bar="${esc(r.row_id)}" ${isBusy ? "disabled" : ""}>${isBusy ? "⏳" : "✓ Apply"}</button>
                     </div>`;
                 return `<tr class="dl-dc-row-${esc(String(r.status || "ok").toLowerCase())}" data-bar-row="${esc(r.row_id)}">
@@ -525,9 +579,10 @@
                   <td class="mono" style="font-size:11px">
                     <div><b>${esc(r.current_provision)}</b></div>
                     <div>Prov ${Number(r.ast_prov || 0).toFixed(0)} / Req ${Number(r.ast_req || 0).toFixed(0)} ${esc(r.unit)}</div>
+                    ${mzHtml}
                     <div>${srcTag}</div>
                   </td>
-                  <td style="font-size:11.5px;line-height:1.4">${esc(r.decision_statement)}</td>
+                  <td style="font-size:11.5px;line-height:1.4">${esc(r.decision_statement)}${warnHtml}</td>
                   <td>${editControls}</td>
                 </tr>`;
               }).join("")}
@@ -583,7 +638,7 @@
       };
     }
 
-    // Concrete Apply (reads user's exact edited input values — pre-filled with recommendation)
+    // Concrete & Structural Steel Apply (reads user's exact edited input values — pre-filled with recommendation)
     host.querySelectorAll(".dl-dc-apply-conc").forEach(btn => {
       btn.onclick = () => {
         const tr = btn.closest("tr");
@@ -591,13 +646,15 @@
         const patch = {};
         tr.querySelectorAll("[data-cf-key]").forEach(inp => {
           const k = inp.getAttribute("data-cf-key");
-          if (k) patch[k] = Number(inp.value);
+          if (!k) return;
+          const vType = inp.getAttribute("data-cf-type");
+          patch[k] = (vType === "string") ? String(inp.value || "").trim() : Number(inp.value);
         });
         _applyConcreteCascade(patch);
       };
     });
 
-    // Single Bar Steel Apply (reads user's exact edited Dia + Spacing/Count from inputs!)
+    // Single Bar Steel Apply (reads user's exact edited Dia + Spacing/Count + Mid-Pitch from inputs!)
     host.querySelectorAll("[data-dc-apply-bar]").forEach(btn => {
       btn.onclick = () => {
         const rid = btn.getAttribute("data-dc-apply-bar");
@@ -606,12 +663,14 @@
         if (!row || !tr) return;
         const diaEl = tr.querySelector(".dl-dc-bar-dia");
         const qtyEl = tr.querySelector(".dl-dc-bar-qty");
+        const midEl = tr.querySelector(".dl-dc-bar-mid");
         const newDia = diaEl ? Number(diaEl.value) : row.current_dia_mm;
         const newQtyOrSp = qtyEl ? Number(qtyEl.value) : row.current_qty_or_spacing;
         const ed = row.editable_defaults || {};
         const act = { new_dia: newDia };
         if (ed.edit_kind === "count") act.new_count = newQtyOrSp;
         else act.new_spacing = newQtyOrSp;
+        if (midEl && Number(midEl.value) >= 50) act.new_midPitchMm = Number(midEl.value);
 
         _applySteelCascade([{
           row_id: row.row_id,

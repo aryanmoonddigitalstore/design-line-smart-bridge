@@ -1489,29 +1489,35 @@ def _exec_server_tool(
             rows = board.get("rows") or []
             if comp_filter:
                 rows = [r for r in rows if comp_filter in str(r.get("component") or "").lower() or comp_filter in str(r.get("bridge_component") or "").lower()]
-            compact_rows = [
-                {
+            compact_rows = []
+            for r in rows[:45]:
+                pa = r.get("proposed_action") if isinstance(r.get("proposed_action"), dict) else {}
+                ed = r.get("editable_defaults") if isinstance(r.get("editable_defaults"), dict) else {}
+                compact_rows.append({
                     "component": r.get("component"),
                     "bridge_component": r.get("bridge_component"),
                     "template_id": r.get("template_id"),
+                    "layer_id": r.get("layer_id"),
                     "mark": r.get("mark"),
                     "role": r.get("role"),
                     "status": r.get("status"),
-                    "current": r.get("current_spec"),
-                    "recommended": r.get("recommended_spec"),
-                    "target_dia": r.get("recommended_dia"),
-                    "target_qty": r.get("recommended_qty"),
-                    "mode": r.get("mode"),
+                    "dc": r.get("dc"),
+                    "current": r.get("current_provision"),
+                    "recommended": pa.get("new_provision_text"),
+                    "target_dia": ed.get("rec_dia_mm"),
+                    "target_qty": ed.get("rec_qty_or_spacing"),
+                    "mode": ed.get("edit_kind") or r.get("current_mode"),
                     "ast_req": r.get("ast_req"),
                     "ast_prov": r.get("ast_prov"),
-                    "delta_kg": r.get("delta_kg"),
-                }
-                for r in rows[:45]
-            ]
+                    "unit": r.get("unit"),
+                    "mid_zone_check": r.get("mid_zone_check"),
+                    "delta_kg": pa.get("delta_kg"),
+                    "force_source": r.get("force_source"),
+                })
             return {
                 "ok": True,
                 "phase": board.get("stage", phase),
-                "concrete_checks": board.get("concrete_checks") or [],
+                "concrete_checks": board.get("concrete_checks") or {},
                 "summary": board.get("summary") or {},
                 "total_rows": len(rows),
                 "rows": compact_rows,
@@ -1524,8 +1530,9 @@ def _exec_server_tool(
             from app.bar_steel_decision_engine import apply_bar_decisions, build_bridge_bar_decision_board
             snap = req.stage1_snapshot if req and isinstance(req.stage1_snapshot, dict) else {}
             phase = str(args.get("phase") or "preliminary").strip().lower()
-            decs = [d for d in (args.get("decisions") or []) if isinstance(d, dict)]
-            if bool(args.get("apply_all_failing", False)) and not decs:
+            raw_decs = [d for d in (args.get("decisions") or []) if isinstance(d, dict)]
+            decs: list[dict[str, Any]] = []
+            if bool(args.get("apply_all_failing", False)) and not raw_decs:
                 run_ctx = _load_run_context(req.active_run_id) if (req and req.active_run_id) else None
                 b_pay: dict[str, Any] = {
                     "P": snap.get("P") if isinstance(snap.get("P"), dict) else {},
@@ -1536,15 +1543,41 @@ def _exec_server_tool(
                     b_pay["active_run"] = run_ctx
                 board = build_bridge_bar_decision_board(b_pay)
                 for r in (board.get("rows") or []):
-                    if str(r.get("status") or "").lower() == "less" and r.get("recommended_dia"):
+                    pa = r.get("proposed_action") if isinstance(r.get("proposed_action"), dict) else None
+                    if str(r.get("status") or "").lower() == "less" and pa:
                         decs.append({
                             "component": r.get("component"),
                             "bridge_component": r.get("bridge_component"),
                             "template_id": r.get("template_id"),
+                            "layer_id": r.get("layer_id"),
                             "mark": r.get("mark"),
-                            "target_dia": r.get("recommended_dia"),
-                            "target_qty": r.get("recommended_qty"),
-                            "mode": r.get("mode") or "spacing",
+                            "params_used": r.get("params_used"),
+                            "proposed_action": pa,
+                        })
+            else:
+                for d in raw_decs:
+                    if isinstance(d.get("proposed_action"), dict):
+                        decs.append(d)
+                    else:
+                        pa: dict[str, Any] = {}
+                        if d.get("target_dia") is not None or d.get("new_dia") is not None:
+                            pa["new_dia"] = d.get("new_dia") if d.get("new_dia") is not None else d.get("target_dia")
+                        m_d = str(d.get("mode") or "spacing").lower()
+                        q_d = d.get("new_qty") if d.get("new_qty") is not None else d.get("target_qty")
+                        if q_d is not None:
+                            if m_d == "count":
+                                pa["new_count"] = q_d
+                            else:
+                                pa["new_spacing"] = q_d
+                        if d.get("new_midPitchMm") is not None:
+                            pa["new_midPitchMm"] = d.get("new_midPitchMm")
+                        decs.append({
+                            "component": d.get("component"),
+                            "bridge_component": d.get("bridge_component"),
+                            "template_id": d.get("template_id"),
+                            "layer_id": d.get("layer_id"),
+                            "mark": d.get("mark"),
+                            "proposed_action": pa,
                         })
             steel_out = None
             if decs:

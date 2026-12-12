@@ -54,7 +54,13 @@ _COMP_ALIASES: dict[str, str] = {
     "solid_slab": "solid_slab",
     "deck": "solid_slab",
     "deck_slab": "solid_slab",
+    "cross_girder_int": "cross_girder_int",
+    "int_cross_girder": "cross_girder_int",
+    "intermediate_cross_girder": "cross_girder_int",
+    "int_diaphragm": "cross_girder_int",
+    "intermediate_diaphragm": "cross_girder_int",
     "cross_girder": "cross_girder",
+    "end_cross_girder": "cross_girder",
     "diaphragm": "cross_girder",
     "box_culvert": "box_2cell",
     "box_2cell": "box_2cell",
@@ -133,8 +139,12 @@ def normalize_component_key(raw: Any, bridge_type: str = "") -> str:
         if c == "tbeam_3g" and str(bridge_type or "").lower() in ("box", "extra"):
             return "psc_box_1cell"
         return c
-    for k, v in _COMP_ALIASES.items():
+    for k, v in sorted(_COMP_ALIASES.items(), key=lambda kv: -len(kv[0])):
         if k in s:
+            if v == "tbeam_3g" and str(bridge_type or "").lower() == "psci":
+                return "psci_girder"
+            if v == "tbeam_3g" and str(bridge_type or "").lower() in ("box", "extra"):
+                return "psc_box_1cell"
             return v
     return s
 
@@ -350,13 +360,16 @@ def resolve_component_midas_ast(
     studio_comp: str,
     active_run: dict[str, Any] | None = None,
     explicit_map: dict[str, Any] | None = None,
+    bridge_comp: str | None = None,
+    include_uploaded_store: bool = True,
 ) -> dict[str, Any] | None:
-    """Resolve vetted MIDAS Civil NX IRC:112 Design Ast_req for a studio component.
+    """Resolve vetted MIDAS Civil NX IRC:112 Design Ast_req for a studio/bridge component.
 
     Priority:
-      1. Explicit per-request `midas_design_ast[studio_comp]`
-      2. Live `active_run["midas_design_ast"][studio_comp]` or `active_run["rc_design_ast"][studio_comp]`
+      1. Explicit per-request `midas_design_ast[bridge_comp or studio_comp]`
+      2. Live `active_run["midas_design_ast"]` / `active_run["rc_design_ast"]` / `final_summary["midas_design_ast"]`
       3. Persisted uploaded MIDAS Design Table store (`knowledge_base/midas_design_ast_store.json`)
+         when `include_uploaded_store=True`
     Returns None when no direct MIDAS Ast_req is present (caller falls back to IRC:112 calculation).
     """
     candidates: list[tuple[dict[str, Any], str]] = []
@@ -371,39 +384,50 @@ def resolve_component_midas_ast(
         if isinstance(fs, dict) and isinstance(fs.get("midas_design_ast"), dict):
             candidates.append((fs["midas_design_ast"], "MIDAS Civil NX IRC:112 Design (Live API)"))
 
-    store = load_midas_ast_store()
-    if isinstance(store.get("components"), dict) and store["components"]:
-        fname = str(store.get("filename") or "").strip()
-        lbl = f"MIDAS Civil NX IRC:112 Design ({fname})" if fname else "MIDAS Civil NX IRC:112 Design"
-        candidates.append((store["components"], lbl))
+    if include_uploaded_store:
+        store = load_midas_ast_store()
+        if isinstance(store.get("components"), dict) and store["components"]:
+            fname = str(store.get("filename") or "").strip()
+            lbl = f"MIDAS Civil NX IRC:112 Design ({fname})" if fname else "MIDAS Civil NX IRC:112 Design"
+            candidates.append((store["components"], lbl))
 
-    for cmap, default_lbl in candidates:
-        for raw_k, entry in cmap.items():
-            if normalize_component_key(raw_k) != studio_comp:
-                continue
-            if not isinstance(entry, dict):
-                continue
-            sts = entry.get("stations") if isinstance(entry.get("stations"), list) else []
-            bot_pk = _safe_float(entry.get("ast_req_bot_peak") or entry.get("ast_req_bot"), 0.0)
-            top_pk = _safe_float(entry.get("ast_req_top_peak") or entry.get("ast_req_top"), 0.0)
-            asv_pk = _safe_float(entry.get("asv_req_peak") or entry.get("asv_req_mm2_m"), 0.0)
-            cu_pk = _safe_float(entry.get("concrete_util_peak") or entry.get("concrete_util"), 0.0)
-            if sts:
-                bot_pk = max(bot_pk, max(_safe_float(s.get("ast_req_bot"), 0.0) for s in sts if isinstance(s, dict)))
-                top_pk = max(top_pk, max(_safe_float(s.get("ast_req_top"), 0.0) for s in sts if isinstance(s, dict)))
-                asv_pk = max(asv_pk, max(_safe_float(s.get("asv_req_mm2_m"), 0.0) for s in sts if isinstance(s, dict)))
-                cu_pk = max(cu_pk, max(_safe_float(s.get("concrete_util"), 0.0) for s in sts if isinstance(s, dict)))
-            if bot_pk > 0 or top_pk > 0 or asv_pk > 0:
-                return {
-                    "vetted": True,
-                    "source_label": str(entry.get("source_label") or default_lbl),
-                    "ast_req_bot_peak": round(bot_pk, 1),
-                    "ast_req_top_peak": round(top_pk, 1),
-                    "asv_req_peak": round(asv_pk, 1),
-                    "concrete_util_peak": round(cu_pk, 3),
-                    "crack_w_max_mm": round(_safe_float(entry.get("crack_w_max_mm"), 0.0), 3),
-                    "stations": sts,
-                }
+    target_keys: list[str] = []
+    if bridge_comp:
+        nk_b = normalize_component_key(bridge_comp)
+        if nk_b:
+            target_keys.append(nk_b)
+    if studio_comp and studio_comp not in target_keys:
+        target_keys.append(studio_comp)
+
+    for target_k in target_keys:
+        for cmap, default_lbl in candidates:
+            for raw_k, entry in cmap.items():
+                if normalize_component_key(raw_k) != target_k:
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                sts = entry.get("stations") if isinstance(entry.get("stations"), list) else []
+                bot_pk = _safe_float(entry.get("ast_req_bot_peak") or entry.get("ast_req_bot"), 0.0)
+                top_pk = _safe_float(entry.get("ast_req_top_peak") or entry.get("ast_req_top"), 0.0)
+                asv_pk = _safe_float(entry.get("asv_req_peak") or entry.get("asv_req_mm2_m"), 0.0)
+                cu_pk = _safe_float(entry.get("concrete_util_peak") or entry.get("concrete_util"), 0.0)
+                if sts:
+                    bot_pk = max(bot_pk, max(_safe_float(s.get("ast_req_bot"), 0.0) for s in sts if isinstance(s, dict)))
+                    top_pk = max(top_pk, max(_safe_float(s.get("ast_req_top"), 0.0) for s in sts if isinstance(s, dict)))
+                    asv_pk = max(asv_pk, max(_safe_float(s.get("asv_req_mm2_m"), 0.0) for s in sts if isinstance(s, dict)))
+                    cu_pk = max(cu_pk, max(_safe_float(s.get("concrete_util"), 0.0) for s in sts if isinstance(s, dict)))
+                if bot_pk > 0 or top_pk > 0 or asv_pk > 0 or cu_pk > 0:
+                    return {
+                        "vetted": True,
+                        "source_label": str(entry.get("source_label") or default_lbl),
+                        "ast_req_bot_peak": round(bot_pk, 1),
+                        "ast_req_top_peak": round(top_pk, 1),
+                        "asv_req_peak": round(asv_pk, 1),
+                        "concrete_util_peak": round(cu_pk, 3),
+                        "crack_w_max_mm": round(_safe_float(entry.get("crack_w_max_mm"), 0.0), 3),
+                        "unit": str(entry.get("unit") or ""),
+                        "stations": sts,
+                    }
     return None
 
 
@@ -424,6 +448,20 @@ def get_midas_ast_summary() -> dict[str, Any]:
 # K-180: DUAL-STAGE CONCRETE CHECK & PRE-FILLED EDITABLE RECOMMENDATION ENGINE
 # =============================================================================
 STD_GRADES = [25, 30, 35, 40, 45, 50, 55, 60]
+STD_STEEL_GRADES = ["E250", "E350", "E410", "E450"]
+STEEL_SUPER_TYPES = ("splate", "sbox", "truss", "arch", "susp", "cs")
+
+
+def _next_steel_grade(cur_grade: str) -> str:
+    g = str(cur_grade or "E350").strip().upper()
+    if g not in STD_STEEL_GRADES:
+        g = "E350"
+    idx = STD_STEEL_GRADES.index(g)
+    return STD_STEEL_GRADES[min(len(STD_STEEL_GRADES) - 1, idx + 1)]
+
+
+def _steel_grade_fy(cur_grade: str) -> float:
+    return {"E250": 250.0, "E350": 350.0, "E410": 410.0, "E450": 450.0}.get(str(cur_grade or "E350").strip().upper(), 350.0)
 
 
 def _next_grade(cur: float, min_g: float = 30.0) -> int:
@@ -447,14 +485,16 @@ def build_concrete_check_rows(
     stage1_checks: list[dict[str, Any]] | None = None,
     midas_ast_map: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build transparent concrete dimension/grade/stability checks with pre-filled editable inputs.
+    """Build transparent Concrete & Structural Steel dimension/grade/stability checks with pre-filled editable inputs.
 
-    Works for BOTH:
-      - `stage == "preliminary"` (Stage 1 design parameters + live Stage-1 checks)
-      - `stage == "post_midas"`  (MIDAS Civil NX FEA concrete stress/deflection/bearing/reactions + RC Design util)
+    Works accurately & completely for BOTH:
+      - `stage == "preliminary"` (Stage 1 IRC:112 / IRC:78 / IRC:22 / IRC:24 / IS:800 checks + live P)
+      - `stage == "post_midas"`  (Real MIDAS Civil NX 3D FEA checks: stress, LTB, web shear, studs, fatigue,
+                                  PSC CS1/CS3/SLS, deflection, pier P-M, abutment & foundation bearing/piles)
     """
     st = "post_midas" if str(stage or "").lower() in ("post_midas", "midas", "stage2") else "preliminary"
     bt = str(P.get("type") or P.get("bridgeType") or "tbeam").lower()
+    is_steel_super = bt in STEEL_SUPER_TYPES
     n_spans = max(1, int(_safe_float(P.get("spans") or P.get("nSpans"), 2)))
     if P.get("total"):
         total_len = max(4.0, _safe_float(P.get("total"), 18.0 * n_spans))
@@ -467,13 +507,17 @@ def build_concrete_check_rows(
         span_m = 18.0
     deck_w = max(4.25, _safe_float(P.get("W"), 8.5))
     fck_g = int(round(_safe_float(P.get("fckG"), 35)))
+    fck_d = int(round(_safe_float(P.get("fckD"), fck_g if bt not in ("splate", "sbox", "truss", "arch", "susp", "cs") else 35)))
     fck_s = int(round(_safe_float(P.get("fckS"), 35)))
     ds_m = _safe_float(P.get("midasDsOv") or P.get("_liveS_ds") or P.get("ds"), 0.22)
-    n_g = max(2, int(_safe_float(P.get("midasNgOv") or P.get("nG") or P.get("nGirders"), 4 if deck_w >= 10.5 else 3)))
+    n_g = max(2, int(_safe_float(P.get("midasNgOv") or P.get("_liveS_nG") or P.get("nG") or P.get("nGirders"), 4 if deck_w >= 10.5 else 3)))
+    sp_m = max(1.5, deck_w / max(2, n_g))
+    h_pier_m = max(3.5, _safe_float(P.get("_livePierH") or P.get("H"), 7.5))
+    zone_i = max(2, min(5, int(_safe_float(P.get("zone"), 3))))
+    sbc_kpa = max(100.0, _safe_float(P.get("sbc") or P.get("SBC"), 220.0))
 
-    # Typical depth defaults by bridge family (IRC:112 / IRC:21 / IRC:22 span/depth ratios)
-    # K-198: Respect Stage-1 dAuto vs manual Dman! In dAuto=True mode ALWAYS read live Stage-1 S.D (never stale dOv/Dman!).
-    ld_ratio = {"slab": 16.0, "tbeam": 12.0, "psci": 17.5, "box": 18.5, "splate": 16.0, "sbox": 18.0, "boxb": 10.0}.get(bt, 14.0)
+    # Typical depth defaults by bridge family (IRC:112 / IRC:21 / IRC:22 / IRC:24 span/depth ratios)
+    ld_ratio = {"slab": 16.0, "tbeam": 12.0, "psci": 17.5, "box": 18.5, "splate": 16.0, "sbox": 18.0, "truss": 8.5, "arch": 6.0, "boxb": 10.0}.get(bt, 14.0)
     d_auto_flag = P.get("dAuto")
     auto_fallback_d = round(max(0.55, span_m / ld_ratio), 2)
     if d_auto_flag is True:
@@ -487,20 +531,23 @@ def build_concrete_check_rows(
     cur_dg = round(max(0.40, cur_depth - ds_m), 2) if is_girder_slab else cur_depth
 
     fs = (active_run.get("final_summary") if isinstance(active_run, dict) and isinstance(active_run.get("final_summary"), dict) else {})
+    fs_checks = [c for c in (fs.get("checks") or []) if isinstance(c, dict)]
     has_midas = bool(isinstance(active_run, dict) and (active_run.get("run_id") or fs))
+    has_uploaded_ast = bool(midas_ast_map or get_midas_ast_summary().get("has_uploaded_midas_ast"))
     midas_worst_dc = _safe_float(fs.get("worst_dc") or (active_run or {}).get("worst_dc"), 0.0)
-    midas_defl_mm = abs(_safe_float(fs.get("max_sls_deflection_mm") or fs.get("max_deflection_mm"), 0.0))
-    defl_lim_mm = round((span_m * 1000.0) / 800.0, 1)
+    midas_defl_mm = abs(_safe_float(fs.get("max_ll_deflection_mm") or fs.get("max_sls_deflection_mm") or fs.get("max_deflection_mm"), 0.0))
+    defl_lim_mm = round(_safe_float(fs.get("deflection_limit_mm"), (span_m * 1000.0) / (600.0 if bt in ("splate", "sbox", "truss") else 800.0)), 1)
 
-    # Index any Stage-1 failing checks by label keyword for exact fidelity
     s1_list = stage1_checks if isinstance(stage1_checks, list) else []
 
-    def _find_s1_util(keywords: tuple[str, ...]) -> tuple[float, str, str]:
+    def _find_s1_util(keywords: tuple[str, ...], exclude: tuple[str, ...] = ()) -> tuple[float, str, str]:
         best_u, best_dem, best_cap = 0.0, "", ""
         for c in s1_list:
             if not isinstance(c, dict):
                 continue
-            lbl = str(c.get("label") or "").lower()
+            lbl = (str(c.get("group") or "") + " " + str(c.get("label") or "")).lower()
+            if exclude and any(ex in lbl for ex in exclude):
+                continue
             if any(k in lbl for k in keywords):
                 u = _safe_float(c.get("util"), 0.0)
                 if u >= best_u:
@@ -509,114 +556,491 @@ def build_concrete_check_rows(
                     best_cap = str(c.get("cap") or "")
         return round(best_u, 3), best_dem, best_cap
 
+    def _find_midas_check(ids: tuple[str, ...] = (), keywords: tuple[str, ...] = (), exclude: tuple[str, ...] = ()) -> tuple[float, str, str, str]:
+        """Return `(worst_dc, demand, limit, label)` from real MIDAS Civil NX `final_summary['checks']`.
+
+        Matches exact `ids` first; only falls back to `keywords` (respecting `exclude`) when no exact id matched,
+        so e.g. `pier_foundation` NEVER pollutes `pier_strength`!
+        """
+        best_dc, best_dem, best_lim, best_lbl = 0.0, "", "", ""
+        if not fs_checks:
+            return 0.0, "", "", ""
+        id_set = {x.lower() for x in ids}
+        matched_by_id = False
+        if id_set:
+            for c in fs_checks:
+                cid = str(c.get("id") or "").lower()
+                if cid in id_set:
+                    matched_by_id = True
+                    dc_v = _safe_float(c.get("dc"), 0.0)
+                    if dc_v >= best_dc:
+                        best_dc = dc_v
+                        best_dem = str(c.get("demand") or "")
+                        best_lim = str(c.get("limit") or "")
+                        best_lbl = str(c.get("label") or "")
+        if not matched_by_id and keywords:
+            for c in fs_checks:
+                lbl_l = (str(c.get("group") or "") + " " + str(c.get("label") or "")).lower()
+                if exclude and any(ex in lbl_l for ex in exclude):
+                    continue
+                if any(k in lbl_l for k in keywords):
+                    dc_v = _safe_float(c.get("dc"), 0.0)
+                    if dc_v >= best_dc:
+                        best_dc = dc_v
+                        best_dem = str(c.get("demand") or "")
+                        best_lim = str(c.get("limit") or "")
+                        best_lbl = str(c.get("label") or "")
+        return round(best_dc, 3), best_dem, best_lim, best_lbl
+
     rows: list[dict[str, Any]] = []
-    source_tag = "MIDAS Civil NX FEA + IRC:112" if (st == "post_midas" and has_midas) else "Preliminary IRC:112 / IRC:78"
-
-    # 1. Superstructure Depth & Girder Concrete Grade
-    sup_u, sup_dem, sup_cap = _find_s1_util(("superstructure", "girder", "slab", "flexure", "depth", "deflection", "l/d"))
-    sup_studio = "psci_girder" if bt == "psci" else ("psc_box_1cell" if bt in ("box", "extra") else ("solid_slab" if bt == "slab" else "tbeam_3g"))
-    midas_sup_ast = resolve_component_midas_ast(sup_studio, active_run=active_run, explicit_map=midas_ast_map)
     if st == "post_midas":
-        if midas_sup_ast and midas_sup_ast.get("concrete_util_peak", 0) > 0:
-            sup_u = max(sup_u, float(midas_sup_ast["concrete_util_peak"]))
-        if midas_worst_dc > 0:
-            sup_u = max(sup_u, midas_worst_dc)
-        if midas_defl_mm > 0 and defl_lim_mm > 0:
-            sup_u = max(sup_u, round(midas_defl_mm / defl_lim_mm, 3))
+        if has_midas:
+            source_tag = "MIDAS Civil NX 3D FEA"
+        elif has_uploaded_ast:
+            source_tag = "MIDAS Civil NX IRC:112 Design"
+        else:
+            source_tag = "Awaiting MIDAS Run (Preliminary IRC Est.)"
+    else:
+        source_tag = "Preliminary IRC:22 / IRC:24 / IS:800" if is_steel_super else "Preliminary IRC:112 / IRC:78"
 
-    if sup_u <= 0:
-        sup_u = round(req_depth / max(0.30, cur_depth), 3)
+    # =========================================================================
+    # 1. SUPERSTRUCTURE CHECK: STRUCTURAL STEEL (splate/sbox/truss/arch/susp)
+    #    OR CONCRETE / PSC (tbeam/psci/box/extra/slab/boxb)
+    # =========================================================================
+    if is_steel_super:
+        steel_grade = str(P.get("steelGrade") or P.get("_liveS_steelGrade") or "E350").strip().upper()
+        if steel_grade not in STD_STEEL_GRADES:
+            steel_grade = "E350"
+        fy_nom = _steel_grade_fy(steel_grade)
+        hw_m = max(0.55, _safe_float(P.get("_liveS_hw"), max(0.60, cur_dg - 0.05)))
+        tw_mm = int(round(_safe_float(P.get("stWebThkMm") or P.get("_liveS_tw_mm"), 16 if span_m <= 28 else 20)))
+        bft_mm = int(round(_safe_float(P.get("stTopFlgWMm") or P.get("_liveS_bft_mm"), 420 if span_m <= 28 else 500)))
+        tft_mm = int(round(_safe_float(P.get("stTopFlgThkMm") or P.get("_liveS_tft_mm"), 22 if span_m <= 28 else 28)))
+        bfb_mm = int(round(_safe_float(P.get("stBotFlgWMm") or P.get("_liveS_bfb_mm"), 500 if span_m <= 28 else 600)))
+        tfb_mm = int(round(_safe_float(P.get("stBotFlgThkMm") or P.get("_liveS_tfb_mm"), 28 if span_m <= 28 else 36)))
+        if tw_mm < 8:
+            tw_mm = int(round(tw_mm * 1000))
+        if bft_mm < 100:
+            bft_mm = int(round(bft_mm * 1000))
+        if bfb_mm < 100:
+            bfb_mm = int(round(bfb_mm * 1000))
+        if tft_mm < 8:
+            tft_mm = int(round(tft_mm * 1000))
+        if tfb_mm < 8:
+            tfb_mm = int(round(tfb_mm * 1000))
 
-    sup_status = "FAIL" if sup_u > 1.0 else ("EXCESS" if sup_u < 0.58 and cur_depth > req_depth * 1.25 else "OK")
-    rec_depth = _round_step(cur_depth * max(1.12, min(1.35, sup_u ** 0.55)), 0.05) if sup_status == "FAIL" else (
-        _round_step(max(req_depth, cur_depth * 0.90), 0.05) if sup_status == "EXCESS" else cur_depth
-    )
-    min_grade = 40 if bt in ("psci", "box", "extra") else 30
-    rec_fck_g = _next_grade(fck_g, min_grade) if (sup_status == "FAIL" or fck_g < min_grade) else fck_g
-    if fck_g < min_grade:
-        sup_status = "FAIL"
+        # Run or read REAL IRC:22 / IRC:24 / IS:800 structural steel verification
+        st_ver = (fs.get("steel_verification") if (st == "post_midas" and isinstance(fs.get("steel_verification"), dict)) else None)
+        if st_ver is None and bt in ("splate", "sbox", "truss"):
+            try:
+                from app.steel_design_verifier import verify_steel_composite, verify_steel_truss
+                spec_v = {
+                    "bridge_type": bt,
+                    "L_eff_m": span_m,
+                    "deck_width_m": deck_w,
+                    "nG": n_g,
+                    "girder_spacing_m": sp_m,
+                    "ds_m": ds_m,
+                    "hw_m": hw_m,
+                    "tw_m": tw_mm / 1000.0,
+                    "bft_m": bft_mm / 1000.0,
+                    "tft_m": tft_mm / 1000.0,
+                    "bfb_m": bfb_mm / 1000.0,
+                    "tfb_m": tfb_mm / 1000.0,
+                    "fckD": fck_d,
+                    "fckG": fck_g,
+                    "fy_mpa": fy_nom,
+                    "n_panels": max(6, int(round(span_m / 4.5))),
+                    "truss_h_m": max(4.5, cur_depth if bt == "truss" else span_m / 8.5),
+                    "truss_bt_m": deck_w + 0.8,
+                    "st_shear_conn": str(P.get("stShearConn") or "stud22"),
+                }
+                if bt in ("splate", "sbox"):
+                    vz_fs = _safe_float((fs.get("max_uls_Fz_kN") or {}).get("value") if isinstance(fs.get("max_uls_Fz_kN"), dict) else fs.get("max_uls_Fz_kN"), 0.0) if st == "post_midas" else 0.0
+                    my_fs = _safe_float((fs.get("max_uls_My_kNm") or {}).get("value") if isinstance(fs.get("max_uls_My_kNm"), dict) else fs.get("max_uls_My_kNm"), 0.0) if st == "post_midas" else 0.0
+                    st_ver = verify_steel_composite(spec_v, vu_kn=vz_fs, mu_knm=my_fs, source_tag=source_tag)
+                else:
+                    st_ver = verify_steel_truss(spec_v, source_tag=source_tag)
+            except Exception:
+                st_ver = None
 
-    rec_dg = round(max(0.40, rec_depth - ds_m), 2) if is_girder_slab else rec_depth
-    cur_depth_desc = (
-        f"Overall Depth D = {cur_depth:.2f} m (Girder Dg = {cur_dg:.2f} m + Deck Slab {ds_m:.2f} m)"
-        if is_girder_slab else f"Overall Depth D = {cur_depth:.2f} m"
-    )
-    rec_depth_desc = (
-        f"{rec_depth:.2f} m (Girder Dg = {rec_dg:.2f} m + Slab {ds_m:.2f} m)"
-        if is_girder_slab else f"{rec_depth:.2f} m"
-    )
-    cur_bw = _safe_float(P.get("bw") or P.get("_liveS_bw") or P.get("midasBwOv"), 0.30 if bt == "psci" else 0.35)
-    if cur_bw > 10.0:
-        cur_bw = round(cur_bw / 1000.0, 2)
-    min_bw = 0.25 if bt == "psci" else 0.30
-    rec_bw = _round_step(max(min_bw, cur_bw + 0.05), 0.05) if (sup_status == "FAIL" or cur_bw < min_bw) else cur_bw
-    sup_editable = [
-        {"key": "Dman", "label": "Overall D (m)", "unit": "m", "type": "number", "current_value": cur_depth, "recommended_value": rec_depth, "min": 0.40, "max": 5.50, "step": 0.05},
-        {"key": "fckG", "label": "Grade", "unit": "MPa", "type": "select", "current_value": fck_g, "recommended_value": rec_fck_g, "options": STD_GRADES},
-    ]
-    if is_girder_slab:
-        sup_editable.insert(1, {"key": "bw", "label": "Web bw (m)", "unit": "m", "type": "number", "current_value": round(cur_bw, 2), "recommended_value": round(rec_bw, 2), "min": 0.20, "max": 0.80, "step": 0.05})
-    rows.append({
-        "row_id": f"{st}:concrete:superstructure",
-        "component": sup_studio,
-        "component_name": f"Superstructure ({bt.upper()} · {span_m:.1f} m span)",
-        "check_name": "Overall Depth (Dg + Slab), Web Width & Grade" if is_girder_slab else "Section Depth, Deflection & Concrete Grade",
-        "status": sup_status,
-        "dc": round(sup_u, 3),
-        "demand_text": sup_dem or (f"Defl {midas_defl_mm:.1f} mm / D/C {sup_u:.2f}" if (st == "post_midas" and midas_defl_mm > 0) else f"Req Overall D ≥ {req_depth:.2f} m · M{min_grade}+"),
-        "capacity_text": sup_cap or (f"Cur Overall D = {cur_depth:.2f} m (Dg {cur_dg:.2f} + Slab {ds_m:.2f}) · bw {cur_bw:.2f} m · M{fck_g}" if is_girder_slab else f"Cur D = {cur_depth:.2f} m · M{fck_g} (Lim {defl_lim_mm:.0f} mm)"),
-        "source_label": (midas_sup_ast["source_label"] if (st == "post_midas" and midas_sup_ast) else source_tag),
-        "statement": (
-            f"Superstructure {cur_depth_desc} fails/near-limit (D/C = {sup_u:.2f}). Increase Overall D to {rec_depth_desc} "
-            f"and/or upgrade grade M{fck_g} → M{rec_fck_g} (editable below), then click Apply."
-            if sup_status == "FAIL" else
-            (f"Superstructure {cur_depth_desc} is oversized (D/C = {sup_u:.2f}). Overall D can optionally be economized to {rec_depth_desc}."
-             if sup_status == "EXCESS" else
-             f"{cur_depth_desc} & grade (M{fck_g}) are SAFE (D/C = {sup_u:.2f}). You may still edit Overall D, bw & Apply.")
-        ),
-        "editable_fields": sup_editable,
-        "cascade_note": "Auto-updates Stage-1 Dman/bw (Girder Dg = D − Slab), 3D Concrete, 3D Rebar Cage, Paired 2D Sheets (01..04), BBS & BOQ",
-    })
+        # Row 1A: Primary Structural Steel Flexure / Stress / Depth / Grade
+        st_u_s1, st_dem_s1, st_cap_s1 = _find_s1_util(("steel", "flange", "girder", "chord", "truss", "arch", "deflection", "flexure"), exclude=("deck slab", "pier", "abutment", "foundation", "pile"))
+        st_u_nx, st_dem_nx, st_cap_nx, _ = _find_midas_check(ids=("girder_stress", "deflection", "cable_tension"), keywords=("structural steel stress", "steel member", "deflection")) if st == "post_midas" else (0.0, "", "", "")
 
-    # 2. Deck Slab Thickness (for girder bridges)
-    if bt in ("tbeam", "psci", "splate", "sbox", "truss"):
-        ds_u, ds_dem, ds_cap = _find_s1_util(("deck slab", "punching", "slab thickness"))
-        min_ds = 0.22 if deck_w >= 8.5 else 0.20
-        if ds_u <= 0:
-            ds_u = round(min_ds / max(0.15, ds_m), 3)
-        ds_status = "FAIL" if (ds_u > 1.0 or ds_m < 0.20) else ("EXCESS" if ds_m > 0.30 and ds_u < 0.65 else "OK")
-        rec_ds = _round_step(max(min_ds, ds_m + 0.025), 0.01) if ds_status == "FAIL" else (
-            0.25 if ds_status == "EXCESS" else ds_m
+        st_cs4_dc = 0.0
+        st_cs4_dem, st_cs4_cap = "", ""
+        if isinstance(st_ver, dict):
+            if st_ver.get("kind") == "steel_composite":
+                cs4_info = st_ver.get("cs4_composite") or {}
+                st_cs4_dc = _safe_float(cs4_info.get("steel_dc"), 0.0)
+                if st_cs4_dc > 0:
+                    st_cs4_dem = f"σ_steel = {_safe_float(cs4_info.get('sigma_steel_MPa'), 0.0):.1f} MPa"
+                    st_cs4_cap = f"≤ f_yd = {_safe_float(cs4_info.get('fyd_MPa'), fy_nom / 1.10):.1f} MPa ({steel_grade})"
+            elif st_ver.get("kind") == "steel_truss":
+                sched = st_ver.get("member_schedule") or []
+                if sched:
+                    worst_m = max(sched, key=lambda m: _safe_float(m.get("dc_pm"), 0.0))
+                    st_cs4_dc = _safe_float(worst_m.get("dc_pm"), 0.0)
+                    st_cs4_dem = f"{worst_m.get('member', 'Chord')}: KL/r={_safe_float(worst_m.get('KL_r'), 0):.0f}, D/C={st_cs4_dc:.2f}"
+                    st_cs4_cap = f"{worst_m.get('section', '')} ({steel_grade}, Cap {_safe_float(worst_m.get('Pd_comp_kN'), 0):.0f} kN)"
+
+        if st == "post_midas" and has_midas:
+            st_u = max(st_u_nx, st_cs4_dc)
+            if midas_defl_mm > 0 and defl_lim_mm > 0:
+                st_u = max(st_u, round(midas_defl_mm / defl_lim_mm, 3))
+            if st_u <= 0 and midas_worst_dc > 0 and not fs_checks:
+                st_u = midas_worst_dc
+            st_dem = st_dem_nx or st_cs4_dem or (f"Defl {midas_defl_mm:.1f} mm / D/C {st_u:.2f}" if midas_defl_mm > 0 else f"D/C = {st_u:.2f}")
+            st_cap = st_cap_nx or st_cs4_cap or f"IS:2062 {steel_grade} · Overall D={cur_depth:.2f} m"
+        else:
+            st_u = max(st_u_s1, st_cs4_dc, round(req_depth / max(0.40, cur_depth), 3))
+            st_dem = st_dem_s1 or st_cs4_dem or f"Req D ≥ {req_depth:.2f} m · {steel_grade}"
+            st_cap = st_cap_s1 or st_cs4_cap or f"Cur D={cur_depth:.2f} m · {steel_grade} (fyd={fy_nom/1.10:.0f} MPa)"
+
+        st_status = "FAIL" if st_u > 1.0 else ("EXCESS" if st_u < 0.55 and cur_depth > req_depth * 1.25 else "OK")
+        rec_sgrade = _next_steel_grade(steel_grade) if st_status == "FAIL" else steel_grade
+        rec_sdepth = _round_step(cur_depth * max(1.12, min(1.30, st_u ** 0.5)), 0.05) if st_status == "FAIL" else (
+            _round_step(max(req_depth, cur_depth * 0.90), 0.05) if st_status == "EXCESS" else cur_depth
         )
+        rec_tfb = min(60, tfb_mm + (6 if st_status == "FAIL" else 0))
+        rec_bfb = min(900, bfb_mm + (50 if st_status == "FAIL" else 0))
+        rec_tw = min(40, tw_mm + (2 if st_status == "FAIL" else 0))
+
+        st_fields: list[dict[str, Any]] = [
+            {"key": "steelGrade", "label": "Steel Grade", "unit": "", "type": "select", "value_type": "string", "prefix": "", "current_value": steel_grade, "recommended_value": rec_sgrade, "options": STD_STEEL_GRADES},
+            {"key": "Dman", "label": "Overall D (m)", "unit": "m", "type": "number", "current_value": cur_depth, "recommended_value": rec_sdepth, "min": 0.60, "max": 12.0, "step": 0.05},
+        ]
+        if bt in ("splate", "sbox"):
+            st_fields.extend([
+                {"key": "stBotFlgWMm", "label": "Bot Flg W (mm)", "unit": "mm", "type": "number", "current_value": bfb_mm, "recommended_value": rec_bfb, "min": 250, "max": 1000, "step": 25},
+                {"key": "stBotFlgThkMm", "label": "Bot Flg t (mm)", "unit": "mm", "type": "number", "current_value": tfb_mm, "recommended_value": rec_tfb, "min": 12, "max": 60, "step": 2},
+                {"key": "stWebThkMm", "label": "Web tw (mm)", "unit": "mm", "type": "number", "current_value": tw_mm, "recommended_value": rec_tw, "min": 10, "max": 40, "step": 2},
+            ])
+
         rows.append({
-            "row_id": f"{st}:concrete:deck_slab",
-            "component": "solid_slab",
-            "component_name": "Deck Slab (IRC:112 / Class 70R Punching)",
-            "check_name": "Deck Slab Thickness",
-            "status": ds_status,
-            "dc": round(ds_u, 3),
-            "demand_text": ds_dem or f"Min t ≥ {min_ds*1000:.0f} mm",
-            "capacity_text": ds_cap or f"Cur t = {ds_m*1000:.0f} mm",
+            "row_id": f"{st}:steel:superstructure",
+            "category": "structural_steel",
+            "component": bt,
+            "component_name": f"Structural Steel Superstructure ({bt.upper()} · {span_m:.1f} m span)",
+            "check_name": "IS:2062 / IRC:22 / IRC:24 Steel Grade, Bending Stress & Deflection",
+            "status": st_status,
+            "dc": round(st_u, 3),
+            "demand_text": st_dem,
+            "capacity_text": st_cap,
             "source_label": source_tag,
             "statement": (
-                f"Deck slab thickness ({ds_m*1000:.0f} mm) is inadequate (D/C = {ds_u:.2f}). Increase to {rec_ds*1000:.0f} mm (or edit value) and click Apply."
+                f"Structural steel girder ({steel_grade}, D={cur_depth:.2f} m) FAILS/over-stressed (D/C = {st_u:.2f}). "
+                f"Upgrade to {rec_sgrade}, D={rec_sdepth:.2f} m" + (f", Bot Flg {rec_bfb}×{rec_tfb} mm, Web {rec_tw} mm" if bt in ("splate", "sbox") else "") + " and click Apply."
+                if st_status == "FAIL" else
+                f"Structural steel girder ({steel_grade}, D={cur_depth:.2f} m) is SAFE (D/C = {st_u:.2f}). Edit steel grade or plate dims freely."
+            ),
+            "editable_fields": st_fields,
+            "cascade_note": "Auto-updates Stage-1 Structural Steel Grade/Plates (steelSecAuto=false), 3D Steel Girder, Tonnage BOQ & Checks",
+        })
+
+        # Row 1B: Composite Plate/Box Detailed Steel Stability (CS2 LTB + Slender-Web Shear + Shear Studs + Fatigue)
+        if bt in ("splate", "sbox") and isinstance(st_ver, dict) and st_ver.get("kind") == "steel_composite":
+            cs2 = st_ver.get("cs2_ltb") or {}
+            wsh = st_ver.get("web_shear") or {}
+            sc_v = st_ver.get("shear_connectors") or {}
+            fat = st_ver.get("fatigue") or {}
+            stf = st_ver.get("stiffeners") or {}
+            ws = st_ver.get("weld_and_splice") or {}
+            sub_items = [
+                ("CS2 Unshored LTB", _safe_float(cs2.get("dc"), 0.0), f"σ={_safe_float(cs2.get('sigma_cs2_MPa'),0):.1f}/{_safe_float(cs2.get('fbd_cs2_MPa'),0):.1f} MPa (χ={_safe_float(cs2.get('chi_LT'),1):.2f})"),
+                ("Web Shear Buckling", _safe_float(wsh.get("dc"), 0.0), f"Vu={_safe_float(wsh.get('Vu_kN'),0):.0f}/Vd={_safe_float(wsh.get('Vd_kN'),0):.0f} kN (d/tw={_safe_float(wsh.get('d_over_tw'),0):.0f})"),
+                ("IRC:22 Shear Studs", _safe_float(sc_v.get("dc"), 0.0), f"q={_safe_float(sc_v.get('q_uls_kN_m'),0):.0f} kN/m ({sc_v.get('label','Studs')} @{sc_v.get('pitch_end_mm',150)} c/c)"),
+                ("Bearing Stiffener", _safe_float(stf.get("bearing_dc"), 0.0), f"Pd={_safe_float(stf.get('bearing_cap_kN'),0):.0f} kN"),
+                ("SAW Weld & Splice", max(_safe_float(ws.get("weld_dc"), 0.0), _safe_float(ws.get("splice_dc"), 0.0)), f"{ws.get('weld_leg_mm',8)}mm Weld / {ws.get('n_bolts_flange_side',8)}×M24"),
+                ("40t Fatigue (Cat 71)", _safe_float(fat.get("dc"), 0.0), f"Δσ={_safe_float(fat.get('dsigma_MPa'),0):.1f}/{_safe_float(fat.get('limit_MPa'),61.7):.1f} MPa"),
+            ]
+            gov_lbl, gov_dc, gov_txt = max(sub_items, key=lambda x: x[1])
+            det_status = "FAIL" if gov_dc > 1.0 else "OK"
+            rec_bft = min(850, bft_mm + (50 if _safe_float(cs2.get("dc"), 0.0) > 1.0 else 0))
+            rec_tft = min(50, tft_mm + (4 if _safe_float(cs2.get("dc"), 0.0) > 1.0 else 0))
+            rec_tw2 = min(40, tw_mm + (4 if _safe_float(wsh.get("dc"), 0.0) > 1.0 else 0))
+            rows.append({
+                "row_id": f"{st}:steel:composite_stability",
+                "category": "structural_steel",
+                "component": bt,
+                "component_name": f"Steel Girder LTB, Web Buckling, Studs & Fatigue ({steel_grade})",
+                "check_name": "IRC:22 / IRC:24 / IS:800 CS2 LTB + Slender Web + Studs + Splice + Fatigue",
+                "status": det_status,
+                "dc": round(gov_dc, 3),
+                "demand_text": f"Gov: {gov_lbl} ({gov_txt})",
+                "capacity_text": f"Top Flg {bft_mm}×{tft_mm} · Web {int(hw_m*1000)}×{tw_mm} · Studs @{sc_v.get('pitch_end_mm',150)}/{sc_v.get('pitch_mid_mm',225)} c/c",
+                "source_label": source_tag,
+                "statement": (
+                    f"Composite steel detail check FAILS at {gov_lbl} (D/C = {gov_dc:.2f}). "
+                    f"Increase top flange to {rec_bft}×{rec_tft} mm and/or web thickness to {rec_tw2} mm and click Apply."
+                    if det_status == "FAIL" else
+                    f"All 6 composite steel checks (CS2 LTB, Web Shear, Shear Studs, Stiffeners, Weld/Splice, Fatigue) are SAFE (governing {gov_lbl} D/C = {gov_dc:.2f})."
+                ),
+                "editable_fields": [
+                    {"key": "stTopFlgWMm", "label": "Top Flg W (mm)", "unit": "mm", "type": "number", "current_value": bft_mm, "recommended_value": rec_bft, "min": 250, "max": 900, "step": 25},
+                    {"key": "stTopFlgThkMm", "label": "Top Flg t (mm)", "unit": "mm", "type": "number", "current_value": tft_mm, "recommended_value": rec_tft, "min": 12, "max": 50, "step": 2},
+                    {"key": "stWebThkMm", "label": "Web tw (mm)", "unit": "mm", "type": "number", "current_value": tw_mm, "recommended_value": rec_tw2, "min": 10, "max": 40, "step": 2},
+                ],
+                "cascade_note": "Auto-updates CS2 LTB stiffness, web slenderness d/tw, shear studs & steel tonnage live",
+                "sub_checks": [{"name": n, "dc": round(d, 3), "detail": t, "status": "PASS" if d <= 1.0 else "FAIL"} for n, d, t in sub_items],
+            })
+        elif bt == "truss" and isinstance(st_ver, dict) and st_ver.get("kind") == "steel_truss":
+            sched = st_ver.get("member_schedule") or []
+            gs = st_ver.get("gusset_summary") or {}
+            worst_m = max(sched, key=lambda m: _safe_float(m.get("dc_pm"), 0.0)) if sched else {}
+            tr_dc = _safe_float(worst_m.get("dc_pm"), 0.0)
+            tr_status = "FAIL" if tr_dc > 1.0 else "OK"
+            rows.append({
+                "row_id": f"{st}:steel:truss_members",
+                "category": "structural_steel",
+                "component": "truss",
+                "component_name": f"Steel Truss Member Buckling & Gussets ({len(sched)} Groups)",
+                "check_name": "IS:800 Cl. 7.1.2 / 9.3 Member P-M, KL/r & M24 HSFG Gussets",
+                "status": tr_status,
+                "dc": round(tr_dc, 3),
+                "demand_text": f"Gov: {worst_m.get('member','Chord')} KL/r={_safe_float(worst_m.get('KL_r'),0):.1f}, χ={_safe_float(worst_m.get('chi'),1):.2f}",
+                "capacity_text": f"Twin {gs.get('gusset_thk_mm',20)}mm Gusset · {gs.get('bolt_spec','M24 10.9 HSFG')} · Camber +{st_ver.get('camber_mm',45)}mm",
+                "source_label": source_tag,
+                "statement": (
+                    f"Truss member {worst_m.get('member','Chord')} FAILS P-M/buckling (D/C = {tr_dc:.2f}). Upgrade steel grade to {rec_sgrade} or deepen truss to {rec_sdepth:.2f} m."
+                    if tr_status == "FAIL" else
+                    f"All {len(sched)} truss member groups & gusset connections are SAFE (worst {worst_m.get('member','Chord')} D/C = {tr_dc:.2f})."
+                ),
+                "editable_fields": [
+                    {"key": "steelGrade", "label": "Steel Grade", "unit": "", "type": "select", "value_type": "string", "prefix": "", "current_value": steel_grade, "recommended_value": rec_sgrade, "options": STD_STEEL_GRADES},
+                    {"key": "Dman", "label": "Truss Depth (m)", "unit": "m", "type": "number", "current_value": cur_depth, "recommended_value": rec_sdepth, "min": 3.0, "max": 14.0, "step": 0.25},
+                ],
+                "cascade_note": "Auto-updates Truss Chord/Diagonal axial forces, KL/r buckling, gusset bolts & tonnage",
+            })
+    else:
+        # Concrete / PSC Superstructure
+        sup_u_s1, sup_dem_s1, sup_cap_s1 = _find_s1_util(("superstructure", "girder", "slab", "flexure", "depth", "deflection", "l/d", "box"), exclude=("deck slab", "pier", "abutment", "foundation", "pile"))
+        sup_studio = "psci_girder" if bt == "psci" else ("psc_box_1cell" if bt in ("box", "extra") else ("solid_slab" if bt == "slab" else ("box_2cell" if bt == "boxb" else "tbeam_3g")))
+        midas_sup_ast = resolve_component_midas_ast(sup_studio, active_run=active_run, explicit_map=midas_ast_map, include_uploaded_store=(st == "post_midas"))
+
+        if st == "post_midas":
+            nx_sup_u, nx_sup_dem, nx_sup_cap, _ = _find_midas_check(ids=("girder_stress", "girder_shear", "deflection", "sls_crack_width"))
+            sup_u = nx_sup_u
+            if midas_sup_ast and midas_sup_ast.get("concrete_util_peak", 0) > 0:
+                sup_u = max(sup_u, float(midas_sup_ast["concrete_util_peak"]))
+            if midas_defl_mm > 0 and defl_lim_mm > 0:
+                sup_u = max(sup_u, round(midas_defl_mm / defl_lim_mm, 3))
+            # Backward-compatible fallback when caller passed only worst_dc without per-check list
+            if sup_u <= 0 and midas_worst_dc > 0 and not fs_checks:
+                sup_u = midas_worst_dc
+            if sup_u <= 0:
+                sup_u = max(sup_u_s1, round(req_depth / max(0.30, cur_depth), 3))
+            sup_dem = nx_sup_dem or (f"Defl {midas_defl_mm:.1f} mm / D/C {sup_u:.2f}" if midas_defl_mm > 0 else (sup_dem_s1 or f"D/C = {sup_u:.2f}"))
+            sup_cap = nx_sup_cap or sup_cap_s1
+        else:
+            sup_u = sup_u_s1 if sup_u_s1 > 0 else round(req_depth / max(0.30, cur_depth), 3)
+            sup_dem, sup_cap = sup_dem_s1, sup_cap_s1
+
+        sup_status = "FAIL" if sup_u > 1.0 else ("EXCESS" if sup_u < 0.58 and cur_depth > req_depth * 1.25 else "OK")
+        rec_depth = _round_step(cur_depth * max(1.12, min(1.35, sup_u ** 0.55)), 0.05) if sup_status == "FAIL" else (
+            _round_step(max(req_depth, cur_depth * 0.90), 0.05) if sup_status == "EXCESS" else cur_depth
+        )
+        min_grade = 40 if bt in ("psci", "box", "extra") else 30
+        rec_fck_g = _next_grade(fck_g, min_grade) if (sup_status == "FAIL" or fck_g < min_grade) else fck_g
+        if fck_g < min_grade:
+            sup_status = "FAIL"
+
+        rec_dg = round(max(0.40, rec_depth - ds_m), 2) if is_girder_slab else rec_depth
+        cur_depth_desc = (
+            f"Overall Depth D = {cur_depth:.2f} m (Girder Dg = {cur_dg:.2f} m + Deck Slab {ds_m:.2f} m)"
+            if is_girder_slab else f"Overall Depth D = {cur_depth:.2f} m"
+        )
+        rec_depth_desc = (
+            f"{rec_depth:.2f} m (Girder Dg = {rec_dg:.2f} m + Slab {ds_m:.2f} m)"
+            if is_girder_slab else f"{rec_depth:.2f} m"
+        )
+        cur_bw = _safe_float(P.get("bw") or P.get("_liveS_bw") or P.get("midasBwOv"), 0.30 if bt == "psci" else 0.35)
+        if cur_bw > 10.0:
+            cur_bw = round(cur_bw / 1000.0, 2)
+        min_bw = 0.25 if bt == "psci" else 0.30
+        rec_bw = _round_step(max(min_bw, cur_bw + 0.05), 0.05) if (sup_status == "FAIL" or cur_bw < min_bw) else cur_bw
+        sup_editable = [
+            {"key": "Dman", "label": "Overall D (m)", "unit": "m", "type": "number", "current_value": cur_depth, "recommended_value": rec_depth, "min": 0.40, "max": 5.50, "step": 0.05},
+            {"key": "fckG", "label": "Grade", "unit": "MPa", "type": "select", "prefix": "M", "current_value": fck_g, "recommended_value": rec_fck_g, "options": STD_GRADES},
+        ]
+        if is_girder_slab:
+            sup_editable.insert(1, {"key": "bw", "label": "Web bw (m)", "unit": "m", "type": "number", "current_value": round(cur_bw, 2), "recommended_value": round(rec_bw, 2), "min": 0.20, "max": 0.80, "step": 0.05})
+        rows.append({
+            "row_id": f"{st}:concrete:superstructure",
+            "category": "concrete",
+            "component": sup_studio,
+            "component_name": f"Superstructure ({bt.upper()} · {span_m:.1f} m span)",
+            "check_name": "Overall Depth (Dg + Slab), Web Width & Grade" if is_girder_slab else "Section Depth, Deflection & Concrete Grade",
+            "status": sup_status,
+            "dc": round(sup_u, 3),
+            "demand_text": sup_dem or (f"Defl {midas_defl_mm:.1f} mm / D/C {sup_u:.2f}" if (st == "post_midas" and midas_defl_mm > 0) else f"Req Overall D ≥ {req_depth:.2f} m · M{min_grade}+"),
+            "capacity_text": sup_cap or (f"Cur Overall D = {cur_depth:.2f} m (Dg {cur_dg:.2f} + Slab {ds_m:.2f}) · bw {cur_bw:.2f} m · M{fck_g}" if is_girder_slab else f"Cur D = {cur_depth:.2f} m · M{fck_g} (Lim {defl_lim_mm:.0f} mm)"),
+            "source_label": (midas_sup_ast["source_label"] if (st == "post_midas" and midas_sup_ast) else source_tag),
+            "statement": (
+                f"Superstructure {cur_depth_desc} fails/near-limit (D/C = {sup_u:.2f}). Increase Overall D to {rec_depth_desc} "
+                f"and/or upgrade grade M{fck_g} → M{rec_fck_g} (editable below), then click Apply."
+                if sup_status == "FAIL" else
+                (f"Superstructure {cur_depth_desc} is oversized (D/C = {sup_u:.2f}). Overall D can optionally be economized to {rec_depth_desc}."
+                 if sup_status == "EXCESS" else
+                 f"{cur_depth_desc} & grade (M{fck_g}) are SAFE (D/C = {sup_u:.2f}). You may still edit Overall D, bw & Apply.")
+            ),
+            "editable_fields": sup_editable,
+            "cascade_note": "Auto-updates Stage-1 Dman/bw (Girder Dg = D − Slab), 3D Concrete, 3D Rebar Cage, Paired 2D Sheets (01..04), BBS & BOQ",
+        })
+
+        # 1B. PSC Prestress Transfer (CS1) & SLS Compression / Crack-Width Check (psci / box / extra)
+        if bt in ("psci", "box", "extra"):
+            fci_r = max(0.65, min(0.95, _safe_float(P.get("fciRatio"), 0.80)))
+            fci_mpa = round(fci_r * fck_g, 1)
+            lim_tr = round(0.50 * fci_mpa, 2)
+            lim_sls = round(0.48 * fck_g, 2)
+            psc_nx_u, psc_nx_dem, psc_nx_lim, psc_nx_lbl = _find_midas_check(ids=("psc_transfer_stress", "psc_stage2_stress", "psc_sls_rare_comp", "sls_crack_width")) if st == "post_midas" else (0.0, "", "", "")
+            psc_s1_u, psc_s1_dem, psc_s1_cap = _find_s1_util(("prestress", "transfer", "tendon", "fibre", "crack", "tension"))
+            if st == "post_midas" and psc_nx_u > 0:
+                psc_u, psc_dem, psc_cap = psc_nx_u, psc_nx_dem, psc_nx_lim
+            elif psc_s1_u > 0:
+                psc_u, psc_dem, psc_cap = psc_s1_u, psc_s1_dem, psc_s1_cap
+            else:
+                # Honest analytical PSC fibre stress ratio vs span/depth & concrete grade
+                est_sig_sls = round(min(lim_sls * 1.15, 0.36 * fck_g * (req_depth / max(0.50, cur_depth)) ** 1.3), 2)
+                psc_u = round(est_sig_sls / max(1.0, lim_sls), 3)
+                psc_dem = f"Est. σ_c = {est_sig_sls:.1f} MPa (f_ci={fci_mpa:.1f} MPa)"
+                psc_cap = f"≤ 0.48·fck = {lim_sls:.1f} MPa (CS1 ≤ {lim_tr:.1f} MPa)"
+            if fck_g < 40:
+                psc_u = max(psc_u, round(40.0 / max(20.0, fck_g), 3))
+            psc_status = "FAIL" if psc_u > 1.0 else "OK"
+            rec_fck_psc = _next_grade(fck_g, 45 if span_m >= 30 else 40) if psc_status == "FAIL" else fck_g
+            rec_fci = round(min(0.90, fci_r + 0.05), 2) if psc_status == "FAIL" else fci_r
+            rows.append({
+                "row_id": f"{st}:concrete:psc_prestress",
+                "category": "concrete",
+                "component": sup_studio,
+                "component_name": f"PSC Fibre Stress & Transfer Check (M{fck_g}, f_ci={fci_mpa:.0f} MPa)",
+                "check_name": "IRC:112 Cl. 7.9.2 Transfer (0.50·fci) & Cl. 12.2 SLS Rare (0.48·fck)",
+                "status": psc_status,
+                "dc": round(psc_u, 3),
+                "demand_text": psc_dem,
+                "capacity_text": psc_cap,
+                "source_label": source_tag,
+                "statement": (
+                    f"PSC prestress/SLS fibre compression check FAILS (D/C = {psc_u:.2f}). Upgrade girder grade M{fck_g} → M{rec_fck_psc} or release ratio f_ci/f_ck → {rec_fci:.2f}."
+                    if psc_status == "FAIL" else
+                    f"PSC transfer (CS1) & serviceability (SLS Rare) concrete stresses are SAFE (D/C = {psc_u:.2f}, M{fck_g}, f_ci={fci_r:.2f}·fck)."
+                ),
+                "editable_fields": [
+                    {"key": "fckG", "label": "Girder Grade", "unit": "MPa", "type": "select", "prefix": "M", "current_value": fck_g, "recommended_value": rec_fck_psc, "options": [40, 45, 50, 55, 60]},
+                    {"key": "fciRatio", "label": "f_ci / f_ck", "unit": "", "type": "number", "current_value": fci_r, "recommended_value": rec_fci, "min": 0.70, "max": 0.92, "step": 0.02},
+                ],
+                "cascade_note": "Auto-updates PSC Transfer f_ci, Stage-1/Stage-2 stressing stresses, cable losses & Checks",
+            })
+
+        # 1C. Box Culvert Soil Bearing & Wall/Slab Thickness Check (boxb)
+        if bt == "boxb":
+            box_u_nx, box_dem_nx, box_lim_nx, _ = _find_midas_check(ids=("abut_foundation",), keywords=("box raft", "soil bearing", "sbc")) if st == "post_midas" else (0.0, "", "", "")
+            box_u_s1, box_dem_s1, box_cap_s1 = _find_s1_util(("bearing", "sbc", "soil", "raft", "wall"))
+            q_est_box = round((cur_depth * 25.0 * 0.45 + 22.0 + 35.0), 1)
+            box_u = box_u_nx if (st == "post_midas" and box_u_nx > 0) else (box_u_s1 if box_u_s1 > 0 else round(q_est_box / max(100.0, 1.25 * sbc_kpa), 3))
+            box_status = "FAIL" if box_u > 1.0 else "OK"
+            rows.append({
+                "row_id": f"{st}:concrete:box_bearing",
+                "category": "concrete",
+                "component": "box_2cell",
+                "component_name": "Box Culvert Base Raft Soil Bearing (IRC:78 Winkler)",
+                "check_name": "Base Raft Bearing Pressure vs Safe Bearing Capacity",
+                "status": box_status,
+                "dc": round(box_u, 3),
+                "demand_text": box_dem_nx or box_dem_s1 or f"q_base ≈ {q_est_box:.0f} kPa",
+                "capacity_text": box_lim_nx or box_cap_s1 or f"≤ {1.25 * sbc_kpa:.0f} kPa (1.25×SBC)",
+                "source_label": source_tag,
+                "statement": (
+                    f"Box culvert base soil pressure exceeds SBC (D/C = {box_u:.2f}). Increase box grade or widen barrel/apron."
+                    if box_status == "FAIL" else
+                    f"Box culvert base raft bearing pressure is SAFE (D/C = {box_u:.2f})."
+                ),
+                "editable_fields": [
+                    {"key": "fckG", "label": "Box Grade", "unit": "MPa", "type": "select", "prefix": "M", "current_value": fck_g, "recommended_value": _next_grade(fck_g, 35) if box_status == "FAIL" else fck_g, "options": STD_GRADES},
+                ],
+                "cascade_note": "Auto-updates Box Culvert concrete grade, Winkler soil check & 3D/2D Rebar",
+            })
+
+    # =========================================================================
+    # 2. DECK SLAB THICKNESS & CONCRETE GRADE (ALL GIRDER / STEEL / TRUSS BRIDGES)
+    # =========================================================================
+    if bt in ("tbeam", "psci", "splate", "sbox", "truss", "arch", "cs", "susp"):
+        ds_u_s1, ds_dem_s1, ds_cap_s1 = _find_s1_util(("deck slab", "punching", "slab thickness"))
+        ds_u_nx, ds_dem_nx, ds_lim_nx, _ = _find_midas_check(ids=("slab_stress",), keywords=("part 2 deck slab", "deck slab")) if st == "post_midas" else (0.0, "", "", "")
+        midas_ds_ast = resolve_component_midas_ast("solid_slab", active_run=active_run, explicit_map=midas_ast_map, bridge_comp="deck_slab", include_uploaded_store=(st == "post_midas"))
+        min_ds = 0.22 if (deck_w >= 8.5 or sp_m >= 2.6) else 0.20
+        min_fck_d = 35 if bt in ("psci", "splate", "sbox") else 30
+        if st == "post_midas" and (ds_u_nx > 0 or (midas_ds_ast and midas_ds_ast.get("concrete_util_peak", 0) > 0)):
+            ds_u = max(ds_u_nx, float((midas_ds_ast or {}).get("concrete_util_peak") or 0.0), round(min_ds / max(0.15, ds_m), 3) if ds_m < min_ds else 0.0)
+            ds_dem = ds_dem_nx or f"Min t ≥ {min_ds*1000:.0f} mm · M{min_fck_d}+"
+            ds_cap = ds_lim_nx or f"Cur t = {ds_m*1000:.0f} mm · M{fck_d}"
+        else:
+            ds_u = ds_u_s1 if ds_u_s1 > 0 else round(min_ds / max(0.15, ds_m), 3)
+            ds_dem = ds_dem_s1 or f"Min t ≥ {min_ds*1000:.0f} mm · M{min_fck_d}+"
+            ds_cap = ds_cap_s1 or f"Cur t = {ds_m*1000:.0f} mm · M{fck_d}"
+        ds_status = "FAIL" if (ds_u > 1.0 or ds_m < 0.20 or fck_d < min_fck_d) else ("EXCESS" if ds_m > 0.30 and ds_u < 0.65 else "OK")
+        rec_ds = _round_step(max(min_ds, ds_m + 0.025), 0.01) if (ds_u > 1.0 or ds_m < 0.20) else (
+            0.25 if ds_status == "EXCESS" else ds_m
+        )
+        rec_fck_d = _next_grade(fck_d, min_fck_d) if (ds_status == "FAIL" or fck_d < min_fck_d) else fck_d
+        rows.append({
+            "row_id": f"{st}:concrete:deck_slab",
+            "category": "concrete",
+            "component": "solid_slab",
+            "component_name": f"RCC Deck Slab (IRC:112 / Class 70R Punching · M{fck_d})",
+            "check_name": "Deck Slab Thickness, Compression & Concrete Grade",
+            "status": ds_status,
+            "dc": round(ds_u, 3),
+            "demand_text": ds_dem,
+            "capacity_text": ds_cap,
+            "source_label": (midas_ds_ast["source_label"] if (st == "post_midas" and midas_ds_ast) else source_tag),
+            "statement": (
+                f"Deck slab ({ds_m*1000:.0f} mm, M{fck_d}) is inadequate (D/C = {ds_u:.2f}). Increase to {rec_ds*1000:.0f} mm and/or M{rec_fck_d} and click Apply."
                 if ds_status == "FAIL" else
-                f"Deck slab thickness ({ds_m*1000:.0f} mm) is SAFE (D/C = {ds_u:.2f}). Edit thickness if desired."
+                f"Deck slab ({ds_m*1000:.0f} mm, M{fck_d}) is SAFE (D/C = {ds_u:.2f}). Edit thickness or grade if desired."
             ),
             "editable_fields": [
                 {"key": "ds", "label": "Slab t (m)", "unit": "m", "type": "number", "current_value": round(ds_m, 3), "recommended_value": round(rec_ds, 3), "min": 0.18, "max": 0.45, "step": 0.01},
+                {"key": "fckD", "label": "Deck Grade", "unit": "MPa", "type": "select", "prefix": "M", "current_value": fck_d, "recommended_value": rec_fck_d, "options": STD_GRADES},
             ],
-            "cascade_note": "Auto-updates 3D Deck Concrete, Deck Slab Rebar, Superstructure DL, Paired 2D Sheets & BOQ",
+            "cascade_note": "Auto-updates 3D Deck Concrete, Deck Slab Rebar (SL-06), Superstructure DL, Paired 2D Sheets & BOQ",
         })
 
-    # 3. Pier Shaft & Substructure Grade (multi-span bridges)
+    # =========================================================================
+    # 3. PIER SHAFT & CAP CONCRETE CHECK (MULTI-SPAN NON-BOXB)
+    # =========================================================================
     if n_spans > 1 and bt != "boxb":
-        pier_u, pier_dem, pier_cap = _find_s1_util(("pier", "column", "p-m", "slenderness"))
-        pier_dia = _safe_float(P.get("pierD") or P.get("pDia"), 1.2)
+        pier_type = str(P.get("pier") or "circ").lower()
+        pier_sc = "pier_rect" if pier_type in ("wall", "hammer", "rect") else "pier_circ"
+        pier_dia = _safe_float(P.get("pierD") or P.get("pDia") or P.get("_livePierD"), 1.2)
         if pier_dia > 10.0:
             pier_dia = round(pier_dia / 1000.0, 2)
-        if pier_u <= 0:
-            pier_u = 0.72
+        pier_u_s1, pier_dem_s1, pier_cap_s1 = _find_s1_util(("pier", "column", "p-m", "slenderness"), exclude=("foundation", "pile", "footing", "bearing", "scour"))
+        pier_u_nx, pier_dem_nx, pier_lim_nx, _ = _find_midas_check(ids=("pier_strength",), keywords=("pier", "biaxial p-m", "wall pier")) if st == "post_midas" else (0.0, "", "", "")
+        midas_pier_ast = resolve_component_midas_ast(pier_sc, active_run=active_run, explicit_map=midas_ast_map, bridge_comp="pier_stem", include_uploaded_store=(st == "post_midas"))
+
+        if st == "post_midas" and (pier_u_nx > 0 or (midas_pier_ast and midas_pier_ast.get("concrete_util_peak", 0) > 0)):
+            pier_u = max(pier_u_nx, float((midas_pier_ast or {}).get("concrete_util_peak") or 0.0))
+            pier_dem = pier_dem_nx or f"MIDAS Pier P-M D/C = {pier_u:.2f}"
+            pier_cap = pier_lim_nx or f"Dia/Thk {pier_dia:.2f} m · M{fck_s}"
+        elif pier_u_s1 > 0:
+            pier_u, pier_dem, pier_cap = pier_u_s1, pier_dem_s1, pier_cap_s1
+        else:
+            # Honest analytical IRC:112 axial + seismic bending concrete utilization (NO hardcoded 0.72!)
+            ag_pier = (math.pi * pier_dia * pier_dia / 4.0) if pier_sc == "pier_circ" else (pier_dia * max(3.0, deck_w * 0.7))
+            n_cols = 2 if (pier_sc == "pier_circ" and deck_w >= 8.5) else 1
+            pu_est_kn = 1.45 * (span_m * deck_w * (22.0 + 4.5 * cur_depth) + 1800.0) / n_cols
+            mu_est_knm = pu_est_kn * (0.04 * zone_i) * max(3.0, h_pier_m * 0.65)
+            fcd_s = 0.446 * fck_s
+            n_rd_kn = 0.48 * fcd_s * ag_pier * 1000.0
+            m_rd_knm = 0.14 * fcd_s * ag_pier * pier_dia * 1000.0
+            pier_u = round(min(2.5, (pu_est_kn / max(100.0, n_rd_kn)) ** 1.2 + (mu_est_knm / max(100.0, m_rd_knm)) ** 1.2), 3)
+            pier_dem = f"Est. Pu={pu_est_kn:.0f} kN, Mu={mu_est_knm:.0f} kNm (Z{zone_i})"
+            pier_cap = f"{n_cols}×{pier_dia:.2f} m · M{fck_s} (NRd={n_rd_kn:.0f} kN)"
+
         pier_status = "FAIL" if pier_u > 1.0 else ("EXCESS" if pier_u < 0.45 and pier_dia > 1.5 else "OK")
         rec_pdia = _round_step(pier_dia * max(1.12, min(1.30, pier_u ** 0.5)), 0.1) if pier_status == "FAIL" else (
             _round_step(max(1.0, pier_dia - 0.2), 0.1) if pier_status == "EXCESS" else pier_dia
@@ -624,14 +1048,15 @@ def build_concrete_check_rows(
         rec_fck_s = _next_grade(fck_s, 35) if pier_status == "FAIL" else fck_s
         rows.append({
             "row_id": f"{st}:concrete:pier",
-            "component": "pier_circ",
+            "category": "concrete",
+            "component": pier_sc,
             "component_name": f"Pier Shaft & Cap ({n_spans - 1} Pier{'s' if n_spans > 2 else ''})",
-            "check_name": "Pier Concrete Section & Grade (IRC:112 P-M)",
+            "check_name": "Pier Concrete Section & Grade (IRC:112 Biaxial P-M)",
             "status": pier_status,
             "dc": round(pier_u, 3),
             "demand_text": pier_dem or f"D/C = {pier_u:.2f}",
             "capacity_text": pier_cap or f"Dia/Thk {pier_dia:.2f} m · M{fck_s}",
-            "source_label": source_tag,
+            "source_label": (midas_pier_ast["source_label"] if (st == "post_midas" and midas_pier_ast) else source_tag),
             "statement": (
                 f"Pier concrete section fails (D/C = {pier_u:.2f}). Increase pier dia/thickness {pier_dia:.2f} m → {rec_pdia:.2f} m "
                 f"and/or grade M{fck_s} → M{rec_fck_s}, then click Apply."
@@ -640,77 +1065,173 @@ def build_concrete_check_rows(
             ),
             "editable_fields": [
                 {"key": "pierD", "label": "Pier Dia (m)", "unit": "m", "type": "number", "current_value": pier_dia, "recommended_value": rec_pdia, "min": 0.80, "max": 3.50, "step": 0.10},
-                {"key": "fckS", "label": "Sub Grade", "unit": "MPa", "type": "select", "current_value": fck_s, "recommended_value": rec_fck_s, "options": STD_GRADES},
+                {"key": "fckS", "label": "Sub Grade", "unit": "MPa", "type": "select", "prefix": "M", "current_value": fck_s, "recommended_value": rec_fck_s, "options": STD_GRADES},
             ],
             "cascade_note": "Auto-updates 3D Pier & Cap Concrete, Pier Rebar Cage, Seismic Stiffness, Paired 2D Sheets & BOQ",
         })
 
-    # 4. Abutment & Foundation Concrete Check (Scour / Bearing Pressure / Pile Depth)
+    # =========================================================================
+    # 4. ABUTMENT CONCRETE STEM & EARTH-PRESSURE STABILITY (NON-BOXB)
+    # =========================================================================
     if bt != "boxb":
-        fdn_u, fdn_dem, fdn_cap = _find_s1_util(("foundation", "bearing", "footing", "pile", "scour", "abutment", "sliding", "overturning"))
+        cur_abt = _safe_float(P.get("abT") or P.get("_liveAbT"), 1.5 if bt == "psci" else 1.0)
+        if cur_abt > 10.0:
+            cur_abt = round(cur_abt / 1000.0, 2)
+        cur_abh = max(3.5, _safe_float(P.get("_liveAbH") or P.get("abH") or P.get("H"), 7.2))
+        if cur_abh > 40.0:
+            cur_abh = round(cur_abh / 1000.0, 2)
+        ab_u_s1, ab_dem_s1, ab_cap_s1 = _find_s1_util(("abutment", "sliding", "overturning", "stem"))
+        ab_u_nx, ab_dem_nx, ab_lim_nx, _ = _find_midas_check(ids=("abut_strength", "abut_sliding", "abut_overturning"), keywords=("abutment stem", "sliding", "overturning")) if st == "post_midas" else (0.0, "", "", "")
+        midas_ab_ast = resolve_component_midas_ast("abutment", active_run=active_run, explicit_map=midas_ast_map, bridge_comp="abutment", include_uploaded_store=(st == "post_midas"))
+        if st == "post_midas" and (ab_u_nx > 0 or (midas_ab_ast and midas_ab_ast.get("concrete_util_peak", 0) > 0)):
+            ab_u = max(ab_u_nx, float((midas_ab_ast or {}).get("concrete_util_peak") or 0.0))
+            ab_dem = ab_dem_nx or f"MIDAS Abutment D/C = {ab_u:.2f}"
+            ab_cap = ab_lim_nx or f"Stem t = {cur_abt:.2f} m · M{fck_s}"
+        elif ab_u_s1 > 0:
+            ab_u, ab_dem, ab_cap = ab_u_s1, ab_dem_s1, ab_cap_s1
+        else:
+            # Honest analytical IRC:6 / IRC:78 Rankine active earth pressure shear & concrete crushing check
+            v_ep = 1.50 * (0.5 * 0.33 * 18.0 * cur_abh * cur_abh + 0.33 * 21.6 * cur_abh + 25.0)
+            d_ab = max(0.45, cur_abt - 0.09)
+            v_rdc_ab = (0.12 * min(2.0, 1.0 + math.sqrt(200.0 / (d_ab * 1000.0))) * ((100.0 * 0.004 * fck_s) ** (1.0 / 3.0))) * 1000.0 * d_ab
+            ab_u = round(min(2.2, v_ep / max(80.0, v_rdc_ab)), 3)
+            ab_dem = f"V_ep = {v_ep:.0f} kN/m (H={cur_abh:.1f} m)"
+            ab_cap = f"VRd,c = {v_rdc_ab:.0f} kN/m (t={cur_abt:.2f} m, M{fck_s})"
+        ab_status = "FAIL" if ab_u > 1.0 else "OK"
+        rec_abt = _round_step(cur_abt + 0.2, 0.1) if ab_status == "FAIL" else cur_abt
+        rec_fck_ab = _next_grade(fck_s, 35) if ab_status == "FAIL" else fck_s
+        rows.append({
+            "row_id": f"{st}:concrete:abutment",
+            "category": "concrete",
+            "component": "abutment",
+            "component_name": f"Abutment Stem & Cap (H={cur_abh:.1f} m, t={cur_abt:.2f} m)",
+            "check_name": "IRC:6 / IRC:78 Earth Pressure Shear, Sliding & Overturning",
+            "status": ab_status,
+            "dc": round(ab_u, 3),
+            "demand_text": ab_dem,
+            "capacity_text": ab_cap,
+            "source_label": (midas_ab_ast["source_label"] if (st == "post_midas" and midas_ab_ast) else source_tag),
+            "statement": (
+                f"Abutment stem/stability check FAILS (D/C = {ab_u:.2f}). Increase stem thickness {cur_abt:.2f} m → {rec_abt:.2f} m or grade M{fck_s} → M{rec_fck_ab}."
+                if ab_status == "FAIL" else
+                f"Abutment stem & stability check is SAFE (D/C = {ab_u:.2f}, t={cur_abt:.2f} m, M{fck_s})."
+            ),
+            "editable_fields": [
+                {"key": "abT", "label": "Abut Stem t (m)", "unit": "m", "type": "number", "current_value": round(cur_abt, 2), "recommended_value": round(rec_abt, 2), "min": 0.6, "max": 3.0, "step": 0.1},
+                {"key": "fckS", "label": "Sub Grade", "unit": "MPa", "type": "select", "prefix": "M", "current_value": fck_s, "recommended_value": rec_fck_ab, "options": STD_GRADES},
+            ],
+            "cascade_note": "Auto-updates 3D Abutment Shaft/Cap, Abutment Rebar (AB-01), Paired 2D Sheets & BOQ",
+        })
+
+    # =========================================================================
+    # 5. FOUNDATION BEARING / PILE / WELL & SCOUR GRIP CHECK (NON-BOXB)
+    # =========================================================================
+    if bt != "boxb":
         found_type = str(P.get("foundAbut") or P.get("foundPier") or P.get("found") or "pile").lower()
-        if fdn_u <= 0:
-            fdn_u = 0.78
+        fdn_comp = "well_caisson" if "well" in found_type else ("open_footing" if ("open" in found_type or "raft" in found_type) else "pile_cap")
+        fdn_u_s1, fdn_dem_s1, fdn_cap_s1 = _find_s1_util(("foundation", "bearing", "footing", "pile", "scour", "well", "uplift"))
+        fdn_u_nx, fdn_dem_nx, fdn_lim_nx, _ = _find_midas_check(ids=("pier_foundation", "abut_foundation", "bearing_uplift"), keywords=("pile safe load", "bearing pressure", "foundation", "well caisson")) if st == "post_midas" else (0.0, "", "", "")
+        midas_fdn_ast = resolve_component_midas_ast(fdn_comp, active_run=active_run, explicit_map=midas_ast_map, bridge_comp="foundation", include_uploaded_store=(st == "post_midas"))
+
+        if st == "post_midas" and (fdn_u_nx > 0 or (midas_fdn_ast and midas_fdn_ast.get("concrete_util_peak", 0) > 0)):
+            fdn_u = max(fdn_u_nx, float((midas_fdn_ast or {}).get("concrete_util_peak") or 0.0))
+            fdn_dem = fdn_dem_nx or f"MIDAS Foundation D/C = {fdn_u:.2f}"
+            fdn_cap = fdn_lim_nx or "IRC:78 Safe Bearing / Pile Capacity"
+        elif fdn_u_s1 > 0:
+            fdn_u, fdn_dem, fdn_cap = fdn_u_s1, fdn_dem_s1, fdn_cap_s1
+        else:
+            # Honest analytical IRC:78 preliminary bearing / pile utilization (NO hardcoded 0.78!)
+            p_sup_sls = (0.65 * span_m * deck_w * (22.0 + 4.5 * cur_depth) + 1200.0)
+            if fdn_comp == "open_footing":
+                b_f = max(4.2, _safe_float(P.get("afB") or P.get("pfB"), 0.55 * max(5.0, _safe_float(P.get("H"), 7.5)) + 2.5))
+                l_f = max(deck_w, _safe_float(P.get("afL") or P.get("pfL"), deck_w + 1.5))
+                q_app = round((p_sup_sls / max(10.0, b_f * l_f)) * 1.35, 1)
+                fdn_u = round(min(2.2, q_app / max(100.0, sbc_kpa)), 3)
+                fdn_dem = f"q_max ≈ {q_app:.0f} kPa ({b_f:.1f}×{l_f:.1f} m)"
+                fdn_cap = f"≤ SBC {sbc_kpa:.0f} kPa (IRC:78)"
+            elif fdn_comp == "well_caisson":
+                w_d = max(5.0, _safe_float(P.get("pfD"), 6.5))
+                q_well = round((p_sup_sls * 1.25) / max(15.0, math.pi * w_d * w_d / 4.0), 1)
+                fdn_u = round(min(2.2, q_well / max(150.0, 1.4 * sbc_kpa)), 3)
+                fdn_dem = f"q_base ≈ {q_well:.0f} kPa (Ø{w_d:.1f} m)"
+                fdn_cap = f"≤ {1.4 * sbc_kpa:.0f} kPa (IRC:78 Cl. 708)"
+            else:
+                cur_piled_est = _safe_float(P.get("pfD") or P.get("afD") or P.get("pileD"), 1.0)
+                cur_pilen_est = max(2, int(_safe_float(P.get("pfN") or P.get("afN") or P.get("pfNP") or P.get("nPiles"), 4)))
+                q_pile_safe = max(1400.0, 2600.0 * (cur_piled_est ** 1.8))
+                p_per_pile = round(p_sup_sls * 1.15 / cur_pilen_est, 0)
+                fdn_u = round(min(2.2, p_per_pile / q_pile_safe), 3)
+                fdn_dem = f"{p_per_pile:.0f} kN/pile ({cur_pilen_est}×Ø{cur_piled_est:.1f} m)"
+                fdn_cap = f"≤ Q_safe {q_pile_safe:.0f} kN/pile (IRC:78)"
+
         fdn_status = "FAIL" if fdn_u > 1.0 else "OK"
 
-        if "open" in found_type or "raft" in found_type:
+        if fdn_comp == "open_footing":
             cur_afdf = _safe_float(P.get("afDf"), 3.0)
             rec_afdf = _round_step(cur_afdf + 1.0, 0.5) if fdn_status == "FAIL" else cur_afdf
-            cur_aft = _safe_float(P.get("afT"), 1.2)
+            cur_aft = _safe_float(P.get("afT") or P.get("_liveFndD"), 1.2)
             rec_aft = _round_step(cur_aft + 0.25, 0.1) if fdn_status == "FAIL" else cur_aft
             fdn_fields = [
                 {"key": "afDf", "label": "Founding Depth (m)", "unit": "m", "type": "number", "current_value": cur_afdf, "recommended_value": rec_afdf, "min": 1.5, "max": 15.0, "step": 0.25},
                 {"key": "afT", "label": "Footing Thk (m)", "unit": "m", "type": "number", "current_value": cur_aft, "recommended_value": rec_aft, "min": 0.6, "max": 3.0, "step": 0.1},
             ]
-            fdn_comp = "open_footing"
+        elif fdn_comp == "well_caisson":
+            cur_wd = _safe_float(P.get("pfD"), 6.5)
+            rec_wd = _round_step(cur_wd + 0.5, 0.5) if fdn_status == "FAIL" else cur_wd
+            cur_wdf = _safe_float(P.get("pfDf"), 12.0)
+            rec_wdf = _round_step(cur_wdf + 1.5, 0.5) if fdn_status == "FAIL" else cur_wdf
+            fdn_fields = [
+                {"key": "pfD", "label": "Well Dia (m)", "unit": "m", "type": "number", "current_value": cur_wd, "recommended_value": rec_wd, "min": 4.0, "max": 12.0, "step": 0.5},
+                {"key": "pfDf", "label": "Sinking Depth (m)", "unit": "m", "type": "number", "current_value": cur_wdf, "recommended_value": rec_wdf, "min": 6.0, "max": 35.0, "step": 0.5},
+            ]
         else:
-            cur_piled = _safe_float(P.get("pileD") or P.get("pfD"), 1.0)
+            cur_piled = _safe_float(P.get("pfD") or P.get("afD") or P.get("pileD"), 1.0)
             rec_piled = _round_step(cur_piled + 0.2, 0.1) if fdn_status == "FAIL" else cur_piled
-            cur_pilen = max(2, int(_safe_float(P.get("pfNP") or P.get("nPiles"), 4)))
+            cur_pilen = max(2, int(_safe_float(P.get("pfN") or P.get("afN") or P.get("pfNP") or P.get("nPiles"), 4)))
             rec_pilen = cur_pilen + 2 if fdn_status == "FAIL" else cur_pilen
             fdn_fields = [
                 {"key": "pfD", "label": "Pile Dia (m)", "unit": "m", "type": "number", "current_value": cur_piled, "recommended_value": rec_piled, "min": 0.6, "max": 2.0, "step": 0.1},
-                {"key": "pfNP", "label": "Piles / Support", "unit": "Nos", "type": "number", "current_value": cur_pilen, "recommended_value": rec_pilen, "min": 2, "max": 16, "step": 1},
+                {"key": "pfN", "label": "Piles / Support", "unit": "Nos", "type": "number", "current_value": cur_pilen, "recommended_value": rec_pilen, "min": 2, "max": 16, "step": 1},
             ]
-            fdn_comp = "pile_cap"
-
-        cur_abt = _safe_float(P.get("abT") or P.get("_liveAbT"), 1.5 if bt == "psci" else 1.0)
-        if cur_abt > 10.0:
-            cur_abt = round(cur_abt / 1000.0, 2)
-        rec_abt = _round_step(cur_abt + 0.2, 0.1) if fdn_status == "FAIL" else cur_abt
-        fdn_fields.append({"key": "abT", "label": "Abut Shaft Thk (m)", "unit": "m", "type": "number", "current_value": round(cur_abt, 2), "recommended_value": round(rec_abt, 2), "min": 0.6, "max": 3.0, "step": 0.1})
 
         rows.append({
             "row_id": f"{st}:concrete:foundation",
+            "category": "concrete",
             "component": fdn_comp,
-            "component_name": f"Foundation & Abutment ({found_type.upper()})",
-            "check_name": "Foundation Concrete Size, Scour & Bearing (IRC:78)",
+            "component_name": f"Foundation ({found_type.upper()} · IRC:78)",
+            "check_name": "Foundation Bearing Pressure / Pile Load & Scour Grip",
             "status": fdn_status,
             "dc": round(fdn_u, 3),
-            "demand_text": fdn_dem or f"D/C = {fdn_u:.2f}",
-            "capacity_text": fdn_cap or f"IRC:78 Safe Bearing & Scour Grip",
-            "source_label": source_tag,
+            "demand_text": fdn_dem,
+            "capacity_text": fdn_cap,
+            "source_label": (midas_fdn_ast["source_label"] if (st == "post_midas" and midas_fdn_ast) else source_tag),
             "statement": (
-                f"Foundation/Abutment check fails (D/C = {fdn_u:.2f}). Pre-filled safe increase ready below — edit if desired and click Apply."
+                f"Foundation check FAILS (D/C = {fdn_u:.2f}). Pre-filled safe increase ready below — edit if desired and click Apply."
                 if fdn_status == "FAIL" else
-                f"Foundation & Abutment concrete check is SAFE (D/C = {fdn_u:.2f}). Edit dimensions anytime."
+                f"Foundation bearing/capacity check is SAFE (D/C = {fdn_u:.2f}). Edit dimensions anytime."
             ),
             "editable_fields": fdn_fields,
-            "cascade_note": "Auto-updates 3D Foundation & Pile/Footing Rebar, Scour Levels, Paired 2D Sheets, BBS & BOQ",
+            "cascade_note": "Auto-updates 3D Foundation & Pile/Footing Rebar (OF-01/PL-01), Scour Levels, Paired 2D Sheets, BBS & BOQ",
         })
 
     n_fail = sum(1 for r in rows if r["status"] == "FAIL")
     n_excess = sum(1 for r in rows if r["status"] == "EXCESS")
     n_ok = sum(1 for r in rows if r["status"] == "OK")
+    st_rows = [r for r in rows if r.get("category") == "structural_steel"]
+    st_fail = sum(1 for r in st_rows if r["status"] == "FAIL")
 
     return {
         "stage": st,
         "source_label": source_tag,
+        "has_live_midas_run": has_midas,
+        "is_steel_superstructure": is_steel_super,
         "summary": {
             "total_checks": len(rows),
             "fail_count": n_fail,
             "excess_count": n_excess,
             "ok_count": n_ok,
+            "structural_steel_count": len(st_rows),
+            "structural_steel_fail_count": st_fail,
         },
         "rows": rows,
     }

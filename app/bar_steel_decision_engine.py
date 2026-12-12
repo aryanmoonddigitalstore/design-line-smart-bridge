@@ -118,21 +118,24 @@ def _bar_area_mm2(dia: float, alt_dia: float = 0.0) -> float:
 
 
 def _parse_fy_mpa(P: dict[str, Any]) -> float:
-    if P.get("fy") is not None:
-        try:
-            v = float(P["fy"])
-            if 250.0 <= v <= 700.0:
-                return v
-        except Exception:
-            pass
-    for k in ("rebarGrade", "steelGrade"):
-        raw = P.get(k)
-        if raw:
-            digits = "".join(ch for ch in str(raw) if ch.isdigit())
+    """Parse HYSD reinforcement yield strength fy (MPa) — NEVER confuse with structural steel E250/E350!"""
+    for k in ("fy_rebar", "rebarFy", "fy"):
+        if P.get(k) is not None:
+            try:
+                v = float(P[k])
+                if 400.0 <= v <= 700.0:
+                    return v
+            except Exception:
+                pass
+    raw = P.get("rebarGrade")
+    if raw:
+        s = str(raw).strip()
+        if not s.upper().startswith("E"):
+            digits = "".join(ch for ch in s if ch.isdigit())
             if len(digits) >= 3:
                 try:
                     v = float(digits[:3])
-                    if 250.0 <= v <= 700.0:
+                    if 400.0 <= v <= 700.0:
                         return v
                 except Exception:
                     pass
@@ -374,12 +377,20 @@ def _resolve_active_template_for_comp(
     return copy.deepcopy(std), "builtin_standard"
 
 
+def _is_stirrup_role(studio_comp: str, role: str) -> bool:
+    """Return True if this layer represents transverse shear stirrups / ties / spirals (NOT wall vertical flexure)."""
+    r = str(role or "main").lower()
+    if studio_comp == "box_2cell" and r == "tie":
+        return False  # BX-01 C3 is Wall Vertical Flexural bars, not shear stirrups!
+    return r in ("tie", "stirrup", "shear_loop", "hinge_hoop", "diamond_tie", "cap_tie", "ped_tie")
+
+
 def _layer_role_constraints(studio_comp: str, role: str) -> dict[str, Any]:
     """Return practical Indian highway bar diameter & spacing bounds for a layer role."""
     r = str(role or "main").lower()
     if r in ("pt_tendon", "prestress", "tendon"):
         return {"locked": True, "dias": (15,), "spacings": (100,), "kind": "pt"}
-    if r in ("tie", "stirrup", "shear_loop", "hinge_hoop", "diamond_tie"):
+    if _is_stirrup_role(studio_comp, r):
         is_girder = studio_comp in ("tbeam_3g", "psci_girder", "psc_box_1cell", "pier_cap", "cross_girder")
         return {
             "locked": False,
@@ -387,7 +398,7 @@ def _layer_role_constraints(studio_comp: str, role: str) -> dict[str, Any]:
             "spacings": (75, 100, 125, 150, 175, 200),
             "kind": "stirrup",
         }
-    if r in ("main",):
+    if r in ("main",) or (studio_comp == "box_2cell" and r == "tie"):
         is_heavy = studio_comp in ("tbeam_3g", "psci_girder", "psc_box_1cell", "pier_cap", "pier_circ", "pier_rect", "well_caisson")
         return {
             "locked": False,
@@ -395,30 +406,34 @@ def _layer_role_constraints(studio_comp: str, role: str) -> dict[str, Any]:
             "spacings": (100, 125, 150, 175, 200),
             "kind": "main",
         }
-    if r in ("curtailed", "top_bar"):
+    if r in ("curtailed", "top_bar", "deck_tr_top", "deck_tr_bot", "deck_cont", "ped_vert", "ret_vert"):
         return {
             "locked": False,
             "dias": (12, 16, 20, 25, 28, 32),
             "spacings": (100, 125, 150, 175, 200),
             "kind": "flex_secondary",
         }
-    if r in ("deck_tr", "earth_horz", "front_horz", "end_vert", "haunch", "inner_ring"):
+    if r in ("deck_tr", "earth_horz", "front_horz", "end_vert", "haunch", "inner_ring", "ret_horz", "dw_front", "eb_outer_skin", "cap_side"):
         return {
             "locked": False,
             "dias": (10, 12, 16, 20, 25),
             "spacings": (100, 125, 150, 175, 200),
             "kind": "secondary",
         }
-    # skin, link, tf_hairpin, tf_soffit, cb_long, chair_link, jack_mesh
+    # skin, link, tf_hairpin, tf_soffit, cb_long, cb_loop, chair_link, jack_mesh, end_edge, bulb_side, bulb_link, bearing_mesh, etc.
     return {
         "locked": False,
-        "dias": (8, 10, 12, 16, 20),
+        "dias": (8, 10, 12, 16, 20, 25) if (studio_comp == "pile_cap" and r == "skin") else (8, 10, 12, 16, 20),
         "spacings": (100, 125, 150, 175, 200, 250),
         "kind": "detail",
     }
 
 
-def _compute_layer_provision(ly: dict[str, Any]) -> tuple[float, str, str]:
+def _compute_layer_provision(
+    ly: dict[str, Any],
+    studio_comp: str = "",
+    fy_mpa: float = 500.0,
+) -> tuple[float, str, str]:
     """Return `(provided_value, unit_str, current_desc_str)` for a single bar layer."""
     dia = int(round(float(ly.get("dia") or 16)))
     alt_dia = int(round(float(ly.get("altDia") or 0)))
@@ -427,7 +442,14 @@ def _compute_layer_provision(ly: dict[str, Any]) -> tuple[float, str, str]:
     area1 = _bar_area_mm2(dia, alt_dia)
     dia_lbl = f"{dia}Ø/{alt_dia}Ø" if alt_dia > 0 else f"{dia}Ø"
 
-    if role in ("tie", "stirrup", "shear_loop", "hinge_hoop", "diamond_tie"):
+    if role in ("pt_tendon", "prestress", "tendon"):
+        n_cab = max(1, int(round(float(ly.get("qty") or 4))))
+        strands_c = max(7, int(ly.get("strands_per_cable") or (19 if studio_comp in ("psci_girder", "psc_box_1cell") else 12)))
+        fyd_r = max(300.0, float(fy_mpa or 500.0) / 1.15)
+        ap_eq = n_cab * strands_c * 140.0 * (1406.4 / fyd_r)
+        return round(ap_eq, 1), "mm² (PT eq)", f"{n_cab}×{strands_c}T15.2 LRPC"
+
+    if _is_stirrup_role(studio_comp, role):
         legs = max(2, int(round(float(ly.get("legs") or 2))))
         ep = max(50, int(round(float(ly.get("endPitchMm") or ly.get("qty") or 125))))
         mp = max(ep, int(round(float(ly.get("midPitchMm") or ep))))
@@ -443,6 +465,50 @@ def _compute_layer_provision(ly: dict[str, Any]) -> tuple[float, str, str]:
     return round(area1 * (1000.0 / sp), 1), "mm²/m", f"{dia_lbl} @ {sp} mm c/c"
 
 
+def _compute_stirrup_mid_provision(ly: dict[str, Any], studio_comp: str = "") -> tuple[float, int]:
+    """Return `(asv_mid_mm2_m, mid_pitch_mm)` for stirrups/ties, accounting for 4L->2L mid-web transition on PSC I-Girder."""
+    dia = int(round(float(ly.get("dia") or 12)))
+    alt_dia = int(round(float(ly.get("altDia") or 0)))
+    area1 = _bar_area_mm2(dia, alt_dia)
+    legs = max(2, int(round(float(ly.get("legs") or 2))))
+    role = str(ly.get("role") or "tie").lower()
+    ep = max(50, int(round(float(ly.get("endPitchMm") or ly.get("qty") or 125))))
+    mp = max(ep, int(round(float(ly.get("midPitchMm") or ep))))
+    # PI-01 a1 transitions from 4L in thick end-block to 2L in thin I-web mid-zone!
+    mid_legs = 2 if (studio_comp == "psci_girder" and role == "tie" and legs >= 4 and mp > ep) else legs
+    return round((mid_legs * area1) * (1000.0 / mp), 1), mp
+
+
+def _effective_width_m_for_unit_conversion(studio_comp: str, params: dict[str, Any]) -> float:
+    """Return exact member width (m) for converting between total-section mm² and per-metre mm²/m."""
+    p = params or {}
+    if studio_comp == "abutment":
+        return max(1.0, float(p.get("abL") or 10500.0) / 1000.0)
+    if studio_comp == "solid_slab":
+        return max(1.0, float(p.get("slW") or 8500.0) / 1000.0)
+    if studio_comp == "open_footing":
+        return max(1.0, float(p.get("ftY") or 8200.0) / 1000.0)
+    if studio_comp == "pile_cap":
+        return max(1.0, float(p.get("pcY") or 9000.0) / 1000.0)
+    if studio_comp == "box_2cell":
+        return max(1.0, float(p.get("barrel") or 10500.0) / 1000.0)
+    if studio_comp == "pier_cap":
+        return max(1.0, float(p.get("capW") or 1800.0) / 1000.0)
+    if studio_comp == "cross_girder":
+        return max(0.3, float(p.get("cgW") or p.get("cgB") or 350.0) / 1000.0)
+    if studio_comp in ("tbeam_3g", "psci_girder"):
+        return max(0.25, float(p.get("webB") or 350.0) / 1000.0)
+    if studio_comp == "psc_box_1cell":
+        return max(1.0, float(p.get("deckW") or 12000.0) / 1000.0)
+    if studio_comp == "pier_circ":
+        return max(1.0, PI * float(p.get("dia") or 1400.0) / 1000.0)
+    if studio_comp == "pier_rect":
+        return max(1.0, 2.0 * (float(p.get("bx") or 1200.0) + float(p.get("by") or 1000.0)) / 1000.0)
+    if studio_comp == "well_caisson":
+        return max(2.0, PI * float(p.get("wellDia") or 7000.0) / 1000.0)
+    return 1.0
+
+
 def _compute_layer_demand(
     studio_comp: str,
     ly: dict[str, Any],
@@ -451,93 +517,295 @@ def _compute_layer_demand(
     stations: list[dict[str, Any]],
     fck_mpa: float,
     fy_mpa: float = 500.0,
+    station_unit: str = "",
+    bridge_comp: str = "",
+    template_id: str = "",
 ) -> tuple[float, float, str]:
-    """Compute `(ast_load_req, ast_code_min, clause_note)` in the SAME unit as `_compute_layer_provision(ly)`."""
+    """Compute `(ast_load_req, ast_code_min, clause_note)` in the EXACT same unit as `_compute_layer_provision(ly)`."""
     role = str(ly.get("role") or "main").lower()
     mode = str(ly.get("mode") or "spacing").lower()
+    mark_l = str(ly.get("mark") or "").lower()
+    desc_l = str(ly.get("desc") or "").lower()
+
+    # Determine explicit unit of station demands (ZERO blind numeric threshold guessing!)
+    su_l = str(station_unit or "").lower()
+    if "/m" in su_l:
+        st_is_per_m = True
+    elif any(tok in su_l for tok in ("/girder", "/box", "/cap", "/diaph", "/pier", "/well")):
+        st_is_per_m = False
+    else:
+        st_is_per_m = studio_comp in ("solid_slab", "box_2cell", "abutment", "pile_cap", "open_footing")
+
+    w_conv_m = _effective_width_m_for_unit_conversion(studio_comp, params)
+
+    def _to_layer_unit(val: float, want_per_m: bool) -> float:
+        if val <= 0.0:
+            return 0.0
+        if want_per_m == st_is_per_m:
+            return val
+        return (val / w_conv_m) if want_per_m else (val * w_conv_m)
 
     bot_peak = max((float(s.get("ast_req_bot", 0.0)) for s in stations), default=1200.0)
+    tot_eq_peak = max((float(s.get("ast_req_total_eq", s.get("ast_req_bot", 0.0))) for s in stations), default=bot_peak)
     top_peak = max((float(s.get("ast_req_top", 0.0)) for s in stations), default=0.0)
     sh_end = max(
         (float(s.get("asv_req_mm2_m", 0.0)) for s in stations if float(s.get("ratio", 0.5)) <= 0.26 or float(s.get("ratio", 0.5)) >= 0.74),
         default=max((float(s.get("asv_req_mm2_m", 0.0)) for s in stations), default=450.0),
     )
+    sh_mid = max(
+        (float(s.get("asv_req_mm2_m", 0.0)) for s in stations if 0.26 < float(s.get("ratio", 0.5)) < 0.74),
+        default=round(0.45 * sh_end, 1),
+    )
 
-    bw = float(params.get("webB") or params.get("cgW") or params.get("abT") or params.get("wallT") or 400.0)
+    bw = float(params.get("webB") or params.get("cgW") or params.get("cgB") or params.get("abT") or params.get("wallT") or 400.0)
     D_tot = float(
         params.get("girderD") or params.get("boxD") or params.get("capD") or params.get("cgD")
         or params.get("slD") or params.get("pcD") or params.get("ftD") or params.get("abT") or 1200.0
     )
     slab_t = float(params.get("slabT") or params.get("slD") or 225.0)
     fctm = 0.30 * (max(25.0, fck_mpa) ** (2.0 / 3.0))
-    fy_eff = max(250.0, float(fy_mpa or 500.0))
+    fy_eff = max(400.0, float(fy_mpa or 500.0))
+    fyd_eff = fy_eff / 1.15
     rho_min_flex = max(0.0013, 0.26 * (fctm / fy_eff))
+    is_sl06 = (template_id == "SL-06") or (
+        studio_comp == "solid_slab" and any(str(x.get("role") or "").lower() in ("deck_tr_top", "deck_tr_bot") for x in all_layers)
+    )
 
-    # Count companion flexural layers sharing bottom or top tension
+    # PT Tendons: honest ULS flexural demand (equivalent HYSD area)
+    if role in ("pt_tendon", "prestress", "tendon"):
+        return round(tot_eq_peak, 1), round(max(1200.0, 0.50 * tot_eq_peak), 1), "IRC:112 Cl. 8.2 / IRC:18 PSC ULS Flexure"
+
+    # Count companion flexural layers sharing primary tension
     bot_peers = [x for x in all_layers if str(x.get("role", "")).lower() in ("main", "curtailed") and x.get("visible", True) is not False]
     top_peers = [x for x in all_layers if str(x.get("role", "")).lower() in ("top_bar",) and x.get("visible", True) is not False]
 
-    if role in ("tie", "stirrup", "shear_loop", "hinge_hoop", "diamond_tie"):
+    # 1. Transverse Shear Stirrups, Ties, Spirals & Composite Interface Loops
+    if _is_stirrup_role(studio_comp, role):
         rho_w_min = 0.072 * math.sqrt(max(25.0, fck_mpa)) / fy_eff
-        asv_min = max(320.0, rho_w_min * min(bw, 600.0) * 1000.0)
+        bw_shear = (2.0 * float(params.get("webT", 420.0))) if studio_comp == "psc_box_1cell" else min(bw, 1000.0)
+        asv_min = max(320.0, rho_w_min * min(bw_shear, 600.0) * 1000.0)
+        if studio_comp == "pile_cap" and (mark_l.startswith("pp") or "pile" in desc_l or "spiral" in desc_l):
+            # IRC:78 Cl. 709.3.2 Bored Pile Helical Confinement Spiral (>= 0.2% volumetric ratio / pitch <= 150 mm)
+            pile_d = max(600.0, float(params.get("pileDia") or 1200.0))
+            asv_pile_min = max(450.0, 0.0005 * pile_d * 1000.0)
+            return round(max(asv_pile_min, sh_end * 0.5), 1), round(asv_pile_min, 1), "IRC:78 Cl. 709.3.2 Bored Pile Helical Spiral"
         if role in ("hinge_hoop", "diamond_tie"):
             asv_min = max(asv_min, 520.0)
             load_v = max(sh_end * 0.65, asv_min)
-            return round(load_v, 1), round(asv_min, 1), "IRC:112 Cl. 17.2 Seismic Confinement"
-        return round(sh_end, 1), round(asv_min, 1), "IRC:112 Cl. 10.3.2 Shear Stirrups"
+            return round(load_v, 1), round(asv_min, 1), "IRC:112 Cl. 17.2 / IRC:SP:114 Seismic Confinement"
+        if role == "shear_loop":
+            # IRC:112 Cl. 10.3.4 Composite Deck-to-Girder Interface Shear Connectors
+            asv_int_min = max(340.0, 0.0012 * min(bw_shear, 500.0) * 1000.0)
+            return round(max(0.72 * sh_end, asv_int_min), 1), round(asv_int_min, 1), "IRC:112 Cl. 10.3.4 Composite Interface Shear"
+        if role in ("cap_tie", "ped_tie"):
+            asv_c_min = max(340.0, rho_w_min * min(bw, 500.0) * 1000.0)
+            return round(max(asv_c_min, 0.55 * sh_end), 1), round(asv_c_min, 1), "IRC:112 Cl. 16.5.2 Cap / Pedestal Shear Ties"
+        return round(sh_end, 1), round(asv_min, 1), "IRC:112 Cl. 10.3.2 Shear Stirrups (End & Mid)"
 
+    # 2. PSC / Composite Deck Slab SL-06 Specific Transverse Main & Longitudinal Distribution Roles
+    if is_sl06:
+        d_eff_sl = max(140.0, slab_t - 40.0 - 8.0)
+        ast_min_sl = max(rho_min_flex * 1000.0 * d_eff_sl, 340.0)
+        if role == "deck_tr_top":
+            req_t = max(_to_layer_unit(top_peak, True), 0.90 * _to_layer_unit(bot_peak, True))
+            return round(req_t, 1), round(ast_min_sl, 1), "IRC:112 Deck Slab Top Transverse Hogging (Class 70R)"
+        if role == "deck_tr_bot":
+            req_b = _to_layer_unit(bot_peak, True)
+            return round(req_b, 1), round(ast_min_sl, 1), "IRC:112 Deck Slab Bottom Transverse Sagging (Class 70R)"
+        if role in ("main", "curtailed"):
+            # SL-06 d4 (bot) & d2 (top) are LONGITUDINAL DISTRIBUTION mats (>= 20% of transverse main per IRC:112 Cl. 16.6.1.1)
+            gov_tr = max(_to_layer_unit(bot_peak, True), _to_layer_unit(top_peak, True))
+            req_dist = max(0.20 * gov_tr, ast_min_sl)
+            return round(req_dist, 1), round(ast_min_sl, 1), "IRC:112 Cl. 16.6.1.1 Deck Longitudinal Distribution (≥20% Main)"
+
+    # 3. Pier Cap (PC-01): Primary Tension Is TOP CANTILEVER HOGGING (PC1 main + PC2 top_bar), Soffit Is PC3 curtailed!
+    if studio_comp == "pier_cap":
+        cap_w = float(params.get("capW") or 1800.0)
+        d_cap = max(500.0, float(params.get("capD") or 1500.0) - 75.0)
+        ast_min_cap = max(rho_min_flex * cap_w * d_cap, 1200.0)
+        top_hog_req = _to_layer_unit(max(top_peak, bot_peak), mode != "count")
+        bot_sof_req = _to_layer_unit(min(bot_peak, 0.40 * max(top_peak, bot_peak)), mode != "count")
+        if role == "main":
+            peer_top = sum(_compute_layer_provision(x, studio_comp, fy_eff)[0] for x in top_peers if x is not ly and str(x.get("mode", "")).lower() == "count")
+            ast_load = max(0.60 * top_hog_req, top_hog_req - peer_top) if peer_top > 0 else top_hog_req
+            return round(ast_load, 1), round(ast_min_cap, 1), "IRC:112 Pier Cap Top Cantilever Hogging (Layer-1)"
+        if role == "top_bar":
+            main_top_prov = sum(_compute_layer_provision(x, studio_comp, fy_eff)[0] for x in all_layers if str(x.get("role", "")).lower() == "main" and x.get("visible", True) is not False)
+            ast_load = max(0.30 * top_hog_req, top_hog_req - main_top_prov)
+            return round(ast_load, 1), round(0.40 * ast_min_cap, 1), "IRC:112 Pier Cap Top Cantilever Hogging (Layer-2)"
+        if role == "curtailed":
+            return round(bot_sof_req, 1), round(0.45 * ast_min_cap, 1), "IRC:112 Pier Cap Bottom Soffit Flexure"
+
+    # 4. Open Footing / Sloped Raft (OF-01): f2 (main)=Toe Bot, f4 (curtailed)=Heel Top, f1/f3=Longitudinal Dist!
+    if studio_comp == "open_footing":
+        d_ft = max(350.0, min(D_tot, 1400.0) - 90.0)
+        ast_min_ft = max(rho_min_flex * 1000.0 * min(d_ft, 900.0), 480.0)
+        bot_m = _to_layer_unit(bot_peak, True)
+        top_m = _to_layer_unit(top_peak, True)
+        if role == "main":
+            return round(bot_m, 1), round(ast_min_ft, 1), "IRC:78 / IRC:112 Footing Bottom Main Flexure (Toe)"
+        if role == "curtailed":
+            # OF-01 f4 is Top Transverse Sloped Haunch Main U-Mat -> MUST check against Heel top_peak!
+            req_top = top_m if top_m > 10.0 else (0.50 * bot_m)
+            return round(req_top, 1), round(ast_min_ft, 1), "IRC:78 / IRC:112 Footing Top Main Flexure (Heel Overburden)"
+        if role in ("deck_tr", "top_bar"):
+            gov_ft = max(bot_m, top_m)
+            return round(max(0.20 * gov_ft, ast_min_ft * 0.70), 1), round(ast_min_ft * 0.65, 1), "IRC:112 Footing Distribution Mat (≥20% Main)"
+        if role == "skin" and ("starter" in desc_l or mark_l.startswith("s1")):
+            return round(max(bot_m * 0.65, ast_min_ft), 1), round(ast_min_ft, 1), "IRC:78 Abutment Stem Starter Dowels"
+
+    # 5. Pile Cap & Bored Piles (PL-01): F1/F2 Bottom Mats, F3/F4 Top Mats, PP1 Bored Pile Verticals (>= 0.4% Ag)!
+    if studio_comp == "pile_cap":
+        d_pc = max(500.0, min(D_tot, 1600.0) - 95.0)
+        ast_min_pc = max(rho_min_flex * 1000.0 * min(d_pc, 950.0), 550.0)
+        bot_m = _to_layer_unit(bot_peak, True)
+        top_m = _to_layer_unit(top_peak, True)
+        if role == "skin" and mode == "count" and (mark_l.startswith("pp") or "pile" in desc_l):
+            # IRC:78 Cl. 709.3.2 Bored Pile Min Longitudinal Steel >= 0.4% of Pile Gross Area Ag!
+            pile_d = max(600.0, float(params.get("pileDia") or 1200.0))
+            ag_pile = PI * pile_d * pile_d / 4.0
+            ast_pile_min = 0.004 * ag_pile
+            ast_pile_load = max(ast_pile_min, 0.006 * ag_pile)
+            return round(ast_pile_load, 1), round(ast_pile_min, 1), f"IRC:78 Cl. 709.3.2 Bored Pile Min 0.4% Ag (Ø{int(pile_d)}mm)"
+        if role == "main":
+            return round(bot_m, 1), round(ast_min_pc, 1), "IRC:78 Pile Cap Bottom X-Dir Main (Strut-Tie)"
+        if role == "deck_tr":
+            return round(max(0.85 * bot_m, ast_min_pc), 1), round(ast_min_pc, 1), "IRC:78 Pile Cap Bottom Y-Dir Main (Strut-Tie)"
+        if role in ("curtailed", "top_bar"):
+            return round(max(top_m, 0.25 * bot_m), 1), round(0.50 * ast_min_pc, 1), "IRC:78 Pile Cap Top Uplift & Shrinkage Mat"
+
+    # 6. Box Culvert (BX-01): Wall Verticals (`C3` role="tie") & Support Cross-Links (`C6` role="link")
+    if studio_comp == "box_2cell":
+        wt = max(250.0, float(params.get("wallT") or 450.0))
+        d_bx = max(180.0, wt - 60.0)
+        ast_min_bx = max(rho_min_flex * 1000.0 * d_bx, 420.0)
+        bot_m = _to_layer_unit(bot_peak, True)
+        top_m = _to_layer_unit(top_peak, True)
+        if role == "tie":
+            return round(max(0.65 * max(bot_m, top_m), ast_min_bx), 1), round(ast_min_bx, 1), "IRC:112 Box Culvert Wall Vertical Flexure"
+        if role == "link" and ("shear" in desc_l or mark_l == "c6"):
+            return round(max(sh_end, 340.0), 1), 320.0, "IRC:112 Box Culvert Support Shear Links"
+
+    # 7. Abutment (AB-01): Stem Earth/Front Vert + Horz Dist + Dirt Wall + Return Wall
+    if studio_comp == "abutment":
+        ab_t = max(450.0, float(params.get("abT") or 1000.0))
+        ab_h_m = max(3.5, float(params.get("abH") or 7200.0) / 1000.0)
+        bot_m = _to_layer_unit(bot_peak, True)
+        ast_min_ab_v = max(0.0012 * 1000.0 * min(ab_t, 1200.0), 480.0)
+        if role == "main":
+            return round(bot_m, 1), round(ast_min_ab_v, 1), "IRC:78 / IRC:112 Abutment Earth-Face Stem Vertical"
+        if role == "curtailed":
+            return round(max(0.30 * bot_m, ast_min_ab_v), 1), round(ast_min_ab_v, 1), "IRC:112 Cl. 16.6.2 Abutment Front-Face Stem Vertical"
+        if role in ("earth_horz", "front_horz"):
+            ast_h_req = max(0.25 * bot_m if role == "earth_horz" else 0.15 * bot_m, 0.0010 * 1000.0 * min(ab_t, 1000.0), 360.0)
+            ast_h_min = max(0.0010 * 1000.0 * min(ab_t, 800.0), 340.0)
+            return round(ast_h_req, 1), round(ast_h_min, 1), "IRC:112 Cl. 16.6.2 Abutment Horizontal Dist. (≥25% Main)"
+        if role == "haunch" and ("dirt" in desc_l or mark_l == "d1"):
+            # Dirt wall cantilever active earth pressure + braking (h_dw ~ 2.4 m, t_dw ~ 350 mm)
+            m_dw = 1.50 * (0.33 * 18.0 * (2.4 ** 3) / 6.0 + 0.33 * 21.6 * (2.4 ** 2) / 2.0 + 20.0 * 2.4)
+            ast_dw = (m_dw * 1.0e6) / max(1.0, fyd_eff * 0.85 * 290.0)
+            return round(max(ast_dw, 520.0), 1), 450.0, "IRC:6 / IRC:78 Dirt Wall Cantilever Earth Pressure"
+        if role == "ret_vert":
+            # Return wall cantilever active earth pressure (h_ret ~ 0.65 * abH, t_ret ~ 450 mm)
+            h_ret = max(2.5, min(6.0, 0.60 * ab_h_m))
+            m_ret = 1.50 * (0.33 * 18.0 * (h_ret ** 3) / 6.0 + 0.33 * 21.6 * (h_ret ** 2) / 2.0)
+            ast_ret = (m_ret * 1.0e6) / max(1.0, fyd_eff * 0.85 * 390.0)
+            return round(max(ast_ret, 650.0), 1), 520.0, "IRC:78 Return Wall Cantilever Vertical Steel"
+        if role == "ret_horz":
+            return round(max(0.25 * 950.0, 480.0), 1), 420.0, "IRC:112 Cl. 16.6.2 Return Wall Horizontal Distribution"
+
+    # 8. General Main Flexural / Axial Steel
     if role == "main":
         if mode == "count":
-            # If a curtailed layer exists in same girder, main carries through-span (at least 55% of peak, plus residual after curtailed)
-            other_bot_prov = sum(_compute_layer_provision(x)[0] for x in bot_peers if x is not ly and str(x.get("mode", "")).lower() == "count")
-            ast_load = max(0.55 * bot_peak, bot_peak - other_bot_prov) if other_bot_prov > 0 else bot_peak
+            other_bot_prov = sum(_compute_layer_provision(x, studio_comp, fy_eff)[0] for x in bot_peers if x is not ly and str(x.get("mode", "")).lower() == "count")
+            bot_cnt = _to_layer_unit(bot_peak, False)
+            ast_load = max(0.55 * bot_cnt, bot_cnt - other_bot_prov) if other_bot_prov > 0 else bot_cnt
             if studio_comp in ("pier_circ", "pier_rect", "well_caisson"):
-                ag = (PI * (float(params.get("dia", 1400)) ** 2) / 4.0) if studio_comp == "pier_circ" else (float(params.get("bx", 1200)) * float(params.get("by", 1000)))
-                ast_min = max(0.008 * ag * 0.72, 1600.0)
-                return round(max(ast_load, ast_min * 0.9), 1), round(ast_min, 1), "IRC:112 Cl. 16.2 Pier Min 0.8% Ag"
+                if studio_comp == "pier_circ":
+                    ag = PI * (float(params.get("dia", 1400)) ** 2) / 4.0
+                elif studio_comp == "well_caisson":
+                    ro_w = 0.5 * float(params.get("wellDia", 7000))
+                    ri_w = max(500.0, ro_w - float(params.get("steinT", 1100)))
+                    ag = PI * (ro_w * ro_w - ri_w * ri_w)
+                else:
+                    ag = float(params.get("bx", 1200)) * float(params.get("by", 1000))
+                inner_prov = sum(
+                    _compute_layer_provision(x, studio_comp, fy_eff)[0]
+                    for x in all_layers
+                    if str(x.get("role", "")).lower() == "inner_ring" and x.get("visible", True) is not False
+                )
+                min_rho_c = 0.0012 if studio_comp == "well_caisson" else 0.008
+                ast_min_tot = max(min_rho_c * ag, 1600.0)
+                ast_min = max(ast_min_tot - inner_prov, 0.70 * ast_min_tot)
+                ast_load_p = max(bot_cnt - inner_prov, 0.72 * bot_cnt) if inner_prov > 0 else bot_cnt
+                cl_s = "IRC:78 Cl. 708.2.5 Well Steining Min 0.12% Ag" if studio_comp == "well_caisson" else "IRC:112 Cl. 16.2 Pier Min 0.8% Ag"
+                return round(max(ast_load_p, ast_min), 1), round(ast_min, 1), cl_s
             ast_min = max(rho_min_flex * bw * max(300.0, D_tot - 60.0), 800.0)
             return round(ast_load, 1), round(ast_min, 1), "IRC:112 Cl. 16.5.1.1 Main Flexure"
-        # Spacing mode (slab / wall / footing / box culvert): per-metre demand
-        w_m = max(1.0, float(params.get("abL") or params.get("slW") or params.get("ftY") or params.get("pcY") or params.get("barrel") or 1000.0) / 1000.0)
-        ast_load_m = bot_peak if bot_peak <= 6000.0 else (bot_peak / w_m)
+        # Spacing mode (solid slab / box culvert): exact unit conversion!
+        ast_load_m = _to_layer_unit(bot_peak, True)
         eff_t = min(D_tot, 1000.0)
         ast_min_m = max(rho_min_flex * 1000.0 * max(180.0, eff_t - 60.0), 450.0)
         return round(ast_load_m, 1), round(ast_min_m, 1), "IRC:112 / IRC:78 Main Tension per m"
 
+    # 9. Curtailed / Secondary Flexural Steel
     if role == "curtailed":
         if mode == "count":
-            main_prov = sum(_compute_layer_provision(x)[0] for x in bot_peers if x is not ly and str(x.get("mode", "")).lower() == "count")
-            ast_load = max(0.0, bot_peak - main_prov)
+            bot_cnt = _to_layer_unit(bot_peak, False)
+            main_prov = sum(_compute_layer_provision(x, studio_comp, fy_eff)[0] for x in bot_peers if x is not ly and str(x.get("mode", "")).lower() == "count")
+            ast_load = max(0.0, bot_cnt - main_prov)
             ast_min = max(0.25 * rho_min_flex * bw * max(300.0, D_tot - 60.0), 600.0)
             return round(ast_load, 1), round(ast_min, 1), "IRC:112 Cl. 16.5.1 Curtailed Midspan Tension"
-        w_m = max(1.0, float(params.get("abL") or params.get("slW") or params.get("ftY") or params.get("pcY") or 1000.0) / 1000.0)
-        ast_load_m = (0.72 * bot_peak) if bot_peak <= 6000.0 else (0.72 * bot_peak / w_m)
+        bot_m = _to_layer_unit(bot_peak, True)
+        top_m = _to_layer_unit(top_peak, True)
+        ast_load_m = top_m if top_m > 10.0 else (0.55 * bot_m)
         ast_min_m = max(0.0012 * 1000.0 * min(D_tot, 800.0), 420.0)
         return round(ast_load_m, 1), round(ast_min_m, 1), "IRC:112 Secondary / Opposite-Face Flexure"
 
-    if role == "top_bar":
+    # 10. Top Hogging / Continuity Bars
+    if role in ("top_bar", "deck_cont"):
         if mode == "count":
             share = max(1, len(top_peers))
-            ast_load = top_peak / share
+            ast_load = _to_layer_unit(top_peak, False) / share
             ast_min = max(0.0010 * bw * max(300.0, D_tot - 60.0), 450.0)
             return round(ast_load, 1), round(ast_min, 1), "IRC:112 Cl. 16.5.1 Top Hogging / Hanger"
-        ast_load_m = top_peak if top_peak <= 4000.0 else (top_peak / 4.0)
+        ast_load_m = _to_layer_unit(top_peak, True)
         ast_min_m = max(0.0012 * 1000.0 * min(slab_t, 500.0), 360.0)
         return round(ast_load_m, 1), round(ast_min_m, 1), "IRC:112 Top Continuity / Crack Control"
 
-    if role == "deck_tr":
-        ast_load_m = max(580.0, 0.0024 * 1000.0 * max(180.0, slab_t - 45.0))
-        ast_min_m = max(rho_min_flex * 1000.0 * max(180.0, slab_t - 45.0), 340.0)
-        return round(ast_load_m, 1), round(ast_min_m, 1), "IRC:112 Annex B-3 Deck / Transverse Main"
+    # 11. Transverse Deck Slab / Distribution Steel (`deck_tr`, `deck_tr_top`, `deck_tr_bot`)
+    if role in ("deck_tr", "deck_tr_top", "deck_tr_bot"):
+        d_sl = max(140.0, slab_t - 45.0)
+        ast_min_m = max(rho_min_flex * 1000.0 * d_sl, 340.0)
+        if studio_comp == "tbeam_3g":
+            # T-Beam integral deck slab transverse wheel-load bending from actual girder spacing!
+            sp_tb = max(1.6, float(params.get("deckW") or 9500.0) / 1000.0 / max(2, int(params.get("nGirders") or 3)))
+            w_dl_tb = 1.35 * (slab_t / 1000.0 * 25.0) + 1.75 * (0.065 * 22.0)
+            b_eff_tb = max(1.5, 0.85 + 2.0 * 0.065 + 0.55 * sp_tb)
+            m_tr_tb = max(28.0, w_dl_tb * sp_tb * sp_tb / 10.0 + 1.50 * 0.80 * (125.0 * sp_tb / 4.0) / b_eff_tb)
+            ast_load_m = max(ast_min_m, (m_tr_tb * 1.0e6) / max(1.0, fyd_eff * 0.88 * d_sl))
+        elif studio_comp == "solid_slab":
+            if bridge_comp == "deck_slab":
+                ast_load_m = max(_to_layer_unit(bot_peak, True), _to_layer_unit(top_peak, True), ast_min_m)
+            else:
+                ast_load_m = max(0.20 * _to_layer_unit(bot_peak, True), ast_min_m)
+        else:
+            ast_load_m = max(0.20 * _to_layer_unit(bot_peak, True), 0.0020 * 1000.0 * d_sl, ast_min_m)
+        return round(ast_load_m, 1), round(ast_min_m, 1), "IRC:112 Annex B-3 / Cl. 16.6 Deck Transverse Steel"
 
-    if role in ("skin", "earth_horz", "front_horz", "end_vert", "inner_ring"):
+    # 12. Web Side-Face Skin & Deep-Beam Crack-Control Steel (IRC:112 Cl. 16.5.5)
+    if role in ("skin", "eb_outer_skin", "earth_horz", "front_horz", "end_vert", "inner_ring", "cap_side"):
         if mode == "count":
+            if D_tot > 1000.0 and studio_comp in ("tbeam_3g", "psci_girder", "psc_box_1cell", "pier_cap", "cross_girder"):
+                # IRC:112 Cl. 16.5.5: side-face reinforcement >= 0.10% of web area bw*D when D > 1000 mm
+                ast_min = max(0.0010 * bw * D_tot, 450.0)
+                return round(ast_min, 1), round(ast_min, 1), f"IRC:112 Cl. 16.5.5 Deep Web Skin (D={int(D_tot)}mm > 1000mm)"
             ast_min = max(0.0010 * bw * max(400.0, D_tot), 450.0)
             return round(ast_min * 0.90, 1), round(ast_min, 1), "IRC:112 Cl. 16.5.5 Side-Face Skin Steel"
         ast_min_m = max(0.0012 * 1000.0 * min(D_tot, 600.0), 340.0)
         return round(ast_min_m * 0.95, 1), round(ast_min_m, 1), "IRC:112 Cl. 16.6.2 Horizontal / Skin Steel"
 
-    # link, haunch, cb_long, tf_hairpin, tf_soffit, chair_link, jack_mesh
+    # 13. Detailing, Haunch, Crash Barrier, Hairpin, Mesh & Edge Bars
     if mode == "count":
         ast_min = 380.0
         return round(ast_min * 0.9, 1), round(ast_min, 1), "IRC:112 / SP:34 Nominal Detailing Steel"
@@ -573,31 +841,67 @@ def _propose_bar_change(
     ast_prov: float,
     ast_req: float,
     base_comp_kg: float,
+    asv_mid_req: float = 0.0,
+    max_stirrup_pitch_mm: float = 300.0,
+    fy_mpa: float = 500.0,
 ) -> dict[str, Any]:
-    """Find the single cleanest, safest dia or spacing change for this exact bar layer."""
+    """Find the single cleanest, safest dia or spacing change for this exact bar layer (incl. stirrup mid-zone!)."""
     cns = _layer_role_constraints(studio_comp, str(ly.get("role") or "main"))
     if cns["locked"]:
         return {"status": "LOCKED", "action": None}
 
-    dc_now = ast_req / max(1.0, ast_prov)
     dia_now = int(round(float(ly.get("dia") or 16)))
     mode = str(ly.get("mode") or "spacing").lower()
     is_stirrup = cns["kind"] == "stirrup"
     sp_now = int(round(float((ly.get("endPitchMm") if is_stirrup else ly.get("qty")) or 150)))
     mid_now = int(round(float(ly.get("midPitchMm") or sp_now))) if is_stirrup else sp_now
 
-    def _eval_candidate(new_dia: int, new_sp: int, change_kind: str, change_label: str) -> dict[str, Any]:
+    dc_now = ast_req / max(1.0, ast_prov)
+    if is_stirrup:
+        asv_mid_now, mp_now = _compute_stirrup_mid_provision(ly, studio_comp)
+        dc_mid_now = (asv_mid_req / max(1.0, asv_mid_now)) if asv_mid_req > 0 else 0.0
+        if mp_now > max_stirrup_pitch_mm + 0.5:
+            dc_mid_now = max(dc_mid_now, mp_now / max(100.0, max_stirrup_pitch_mm))
+        dc_now = max(dc_now, dc_mid_now)
+
+    def _eval_candidate(new_dia: int, new_sp: int, change_kind: str, change_label: str, force_mid_sp: int | None = None) -> dict[str, Any]:
         cand_ly = copy.deepcopy(ly)
         cand_ly["dia"] = new_dia
         cand_ly["altDia"] = 0
         if is_stirrup:
             cand_ly["endPitchMm"] = new_sp
             cand_ly["qty"] = new_sp
-            cand_ly["midPitchMm"] = max(new_sp, min(200, int(round((new_sp * 1.4) / 25.0) * 25))) if mid_now > sp_now else new_sp
+            if force_mid_sp is not None:
+                cand_mid = max(new_sp, min(int(max_stirrup_pitch_mm), force_mid_sp))
+            else:
+                cand_mid = max(new_sp, min(int(min(250, max_stirrup_pitch_mm)), int(round((new_sp * 1.4) / 25.0) * 25))) if mid_now > sp_now else new_sp
+            # Ensure midPitchMm also satisfies mid-span shear requirement!
+            if asv_mid_req > 0:
+                cand_ly["midPitchMm"] = cand_mid
+                am_p, _ = _compute_stirrup_mid_provision(cand_ly, studio_comp)
+                if am_p < asv_mid_req * 1.01:
+                    for ms_try in sorted(cns["spacings"], reverse=True):
+                        if ms_try <= int(max_stirrup_pitch_mm) and ms_try >= new_sp:
+                            cand_ly["midPitchMm"] = ms_try
+                            am_t, _ = _compute_stirrup_mid_provision(cand_ly, studio_comp)
+                            if am_t >= asv_mid_req * 1.01:
+                                break
+                    else:
+                        cand_ly["midPitchMm"] = new_sp
+            else:
+                cand_ly["midPitchMm"] = cand_mid
         elif mode == "spacing":
             cand_ly["qty"] = new_sp
-        new_prov, unit_s, new_desc = _compute_layer_provision(cand_ly)
-        new_dc = round(ast_req / max(1.0, new_prov), 3)
+        new_prov, unit_s, new_desc = _compute_layer_provision(cand_ly, studio_comp, fy_mpa)
+        new_dc_end = ast_req / max(1.0, new_prov)
+        new_dc_mid = 0.0
+        if is_stirrup:
+            am_new, mp_new = _compute_stirrup_mid_provision(cand_ly, studio_comp)
+            if asv_mid_req > 0:
+                new_dc_mid = asv_mid_req / max(1.0, am_new)
+            if mp_new > max_stirrup_pitch_mm + 0.5:
+                new_dc_mid = max(new_dc_mid, mp_new / max(100.0, max_stirrup_pitch_mm))
+        new_dc = round(max(new_dc_end, new_dc_mid), 3)
         cand_layers = copy.deepcopy(all_layers)
         cand_layers[layer_idx] = cand_ly
         new_comp_kg, _ = _evaluate_layers_weight_kg(studio_comp, params, cover, cand_layers, pattern, cut_ratio, stirrup_zone)
@@ -617,9 +921,17 @@ def _propose_bar_change(
             "cost_delta_inr": round(delta_kg * STEEL_RATE_INR_PER_KG, 0),
         }
 
-    # CASE 1: LESS STEEL (DEFICIT -> D/C > 1.00) -> MUST INCREASE DIA OR TIGHTEN SPACING!
+    # CASE 1: LESS STEEL (DEFICIT -> D/C > 1.00) -> MUST INCREASE DIA OR TIGHTEN SPACING (END & MID)!
     if dc_now > 1.005:
         cands: list[dict[str, Any]] = []
+        # If ONLY mid-zone stirrup failed while end-zone passed, offer tightening midPitchMm cleanly!
+        if is_stirrup and (ast_req / max(1.0, ast_prov)) <= 0.99:
+            for ms in sorted(cns["spacings"], reverse=True):
+                if ms < mid_now and ms >= sp_now and ms <= int(max_stirrup_pitch_mm):
+                    ev = _eval_candidate(dia_now, sp_now, "tighten_spacing", f"Tighten mid-zone spacing {mid_now}→{ms} c/c", force_mid_sp=ms)
+                    if ev["new_dc"] <= 0.99:
+                        cands.append(ev)
+                        break
         for nd in cns["dias"]:
             if nd > dia_now:
                 ev = _eval_candidate(nd, sp_now, "increase_dia", f"Increase dia {dia_now}→{nd} mm")
@@ -643,7 +955,7 @@ def _propose_bar_change(
                 cand_ly["dia"] = max_d
                 cand_ly["altDia"] = 0
                 cand_ly["qty"] = need_q
-                new_prov, _, new_desc = _compute_layer_provision(cand_ly)
+                new_prov, _, new_desc = _compute_layer_provision(cand_ly, studio_comp, fy_mpa)
                 cand_layers = copy.deepcopy(all_layers)
                 cand_layers[layer_idx] = cand_ly
                 new_comp_kg, _ = _evaluate_layers_weight_kg(studio_comp, params, cover, cand_layers, pattern, cut_ratio, stirrup_zone)
@@ -682,7 +994,7 @@ def _propose_bar_change(
         # Also test spacing widening for spacing/stirrup bars
         if is_stirrup or mode == "spacing":
             for ns in sorted(cns["spacings"]):
-                if ns > sp_now:
+                if ns > sp_now and ns <= int(max_stirrup_pitch_mm):
                     ev = _eval_candidate(dia_now, ns, "widen_spacing", f"Widen spacing {sp_now}→{ns} c/c")
                     if ev["new_dc"] <= 0.98 and ev["delta_kg"] < -1.0:
                         cands.append(ev)
@@ -703,7 +1015,18 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
     active_run = payload.get("active_run") if isinstance(payload.get("active_run"), dict) else {}
     fs_summary = active_run.get("final_summary") if isinstance(active_run.get("final_summary"), dict) else {}
     seg_audit = fs_summary.get("segment_ast_audit") if isinstance(fs_summary.get("segment_ast_audit"), dict) else {}
-    audit_by_studio = {str(c.get("studio_comp")): c for c in (seg_audit.get("components") or []) if isinstance(c, dict) and c.get("studio_comp")}
+    # Index MIDAS segment_ast_audit by BOTH (component_key, studio_comp) AND studio_comp so deck_slab & cross_girder_int NEVER collide!
+    audit_by_pair: dict[tuple[str, str], dict[str, Any]] = {}
+    audit_by_studio: dict[str, dict[str, Any]] = {}
+    for c in (seg_audit.get("components") or []):
+        if not isinstance(c, dict) or not c.get("studio_comp"):
+            continue
+        sc_a = str(c.get("studio_comp"))
+        bk_a = str(c.get("component_key") or "")
+        if bk_a:
+            audit_by_pair[(bk_a, sc_a)] = c
+        if sc_a not in audit_by_studio:
+            audit_by_studio[sc_a] = c
 
     rows: list[dict[str, Any]] = []
     comp_summaries: list[dict[str, Any]] = []
@@ -716,6 +1039,7 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
     n_locked = 0
 
     stage = str(payload.get("stage") or ("post_midas" if (isinstance(active_run, dict) and (active_run.get("run_id") or active_run.get("final_summary"))) else "preliminary"))
+    is_post_midas = stage.lower() in ("post_midas", "midas", "stage2")
     midas_design_ast = payload.get("midas_design_ast") if isinstance(payload.get("midas_design_ast"), dict) else None
     stage1_checks = payload.get("stage1_checks") if isinstance(payload.get("stage1_checks"), list) else None
     P_dict = payload.get("P") if isinstance(payload.get("P"), dict) else {}
@@ -725,13 +1049,14 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
         pref_tid = pref_map.get((sc, bk))
         live_ov_for_slot = live_overrides.get(bk) or (live_overrides.get(sc) if bk != "cross_girder_int" else None)
         tpl, tpl_src = _resolve_active_template_for_comp(sc, bk, store_snap, live_ov_for_slot, preferred_template_id=pref_tid)
+        tpl_id_eff = str(tpl.get("base_template_id") or tpl.get("baseTemplateId") or tpl.get("id") or sc)
         st = tpl.get("studioState") if isinstance(tpl.get("studioState"), dict) else {}
         base_params = copy.deepcopy(COMPONENT_DEFAULT_PARAMS.get(sc) or {})
         if isinstance(st.get("params"), dict):
             base_params.update(st["params"])
         base_params.update(p_ov)
-        if tpl_src == "live_studio" and (live_overrides.get(sc) or {}).get("cover") is not None:
-            cov = float(live_overrides[sc]["cover"])
+        if tpl_src == "live_studio" and (live_overrides.get(bk) or live_overrides.get(sc) or {}).get("cover") is not None:
+            cov = float((live_overrides.get(bk) or live_overrides.get(sc))["cover"])
         elif meta.get("clear_cover") is not None:
             cov = float(meta["clear_cover"])
         else:
@@ -742,12 +1067,20 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
         st_z = str(st.get("stirrupZone") or tpl.get("stirrupZone") or "zoned_3")
         layers = [copy.deepcopy(ly) for ly in (st.get("layers") or []) if isinstance(ly, dict) and ly.get("visible", True) is not False]
 
-        # K-177: Primary Vetting Source = MIDAS Civil NX Direct IRC:112 Design Ast_req (if available)
-        midas_ast = resolve_component_midas_ast(sc, active_run=active_run, explicit_map=midas_design_ast)
-        aud = audit_by_studio.get(sc)
+        # K-177 / K-216: Clean Preliminary vs Post-MIDAS provenance!
+        # Preliminary stays cleanly Preliminary (unless explicit per-request map passed);
+        # Post-MIDAS reads live MIDAS Civil NX FEA + live/uploaded MIDAS IRC:112 Design Ast!
+        midas_ast = resolve_component_midas_ast(
+            sc,
+            active_run=(active_run if is_post_midas else None),
+            explicit_map=midas_design_ast,
+            bridge_comp=bk,
+            include_uploaded_store=is_post_midas,
+        )
+        aud = (audit_by_pair.get((bk, sc)) or audit_by_studio.get(sc)) if is_post_midas else None
         st_forces = None
         ast_vetted = False
-        force_source = "Preliminary IRC:112 (Fallback)"
+        force_source = "Awaiting MIDAS Run (Preliminary IRC:112)" if is_post_midas else "Preliminary IRC:112 / IRC:6 / IRC:78"
         if aud and isinstance(aud.get("stations"), list) and aud["stations"]:
             st_forces = [
                 {
@@ -759,8 +1092,9 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                 }
                 for s in aud["stations"]
             ]
-            force_source = "MIDAS Civil NX FEA → IRC:112"
+            force_source = "MIDAS Civil NX 3D FEA → IRC:112"
 
+        station_unit = ""
         try:
             ast_eval = evaluate_studio_segment_ast({
                 "component": sc,
@@ -771,16 +1105,21 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                 "fy_mpa": fy_c,
                 "continuous": meta["continuous"],
                 "seismic_zone": meta["seismic_zone"],
+                "bridge_span_m": meta["span_m"],
+                "deck_w_m": meta["deck_w_m"],
                 "layers": layers,
                 "station_forces": st_forces,
             })
             stations = ast_eval.get("stations") or []
+            station_unit = str(ast_eval.get("unit") or "")
         except Exception:
             stations = []
 
         if midas_ast:
             ast_vetted = True
             force_source = str(midas_ast.get("source_label") or "MIDAS Civil NX IRC:112 Design")
+            if midas_ast.get("unit"):
+                station_unit = str(midas_ast["unit"])
             m_sts = midas_ast.get("stations") or []
             if m_sts:
                 stations = [
@@ -813,6 +1152,17 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
             comp_disp = COMP_DISPLAY_NAMES.get(sc, sc)
         c_less = c_more = c_opt = 0
 
+        # Effective depth for IRC:112 Cl. 16.5.2 max stirrup pitch = min(0.75*d, 300 mm)
+        D_comp_mm = float(
+            base_params.get("girderD") or base_params.get("boxD") or base_params.get("capD") or base_params.get("cgD")
+            or base_params.get("slD") or base_params.get("pcD") or base_params.get("ftD") or base_params.get("abT") or 1000.0
+        )
+        max_st_pitch_comp = min(300.0, max(150.0, 0.75 * max(200.0, D_comp_mm - cov)))
+        sh_mid_comp = max(
+            (float(s.get("asv_req_mm2_m", 0.0)) for s in stations if 0.26 < float(s.get("ratio", 0.5)) < 0.74),
+            default=0.0,
+        )
+
         for idx, ly in enumerate(layers):
             mark = str(ly.get("mark") or ly.get("id") or f"B{idx + 1}")
             ly_id = str(ly.get("id") or f"L{idx + 1}")
@@ -820,25 +1170,68 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
             role = str(ly.get("role") or "main").lower()
             col_hex = str(ly.get("color") or "#ef4444")
             col_name = hex_to_3d_color_name(col_hex)
+            is_st_ly = _is_stirrup_role(sc, role)
 
-            ast_prov, unit_s, cur_text = _compute_layer_provision(ly)
-            ast_load, ast_min, clause_ref = _compute_layer_demand(sc, ly, layers, base_params, stations, fck_c, fy_mpa=fy_c)
+            ast_prov, unit_s, cur_text = _compute_layer_provision(ly, sc, fy_c)
+            ast_load, ast_min, clause_ref = _compute_layer_demand(
+                sc, ly, layers, base_params, stations, fck_c,
+                fy_mpa=fy_c, station_unit=station_unit, bridge_comp=bk, template_id=tpl_id_eff,
+            )
             ast_req = round(max(ast_load, ast_min), 1)
-            dc = round(ast_req / max(1.0, ast_prov), 3) if role != "pt_tendon" else 0.85
+            dc_end = ast_req / max(1.0, ast_prov)
+
+            # Mid-zone shear stirrup check (IRC:112 Cl. 10.3.2 & Cl. 16.5.2 max spacing <= min(0.75d, 300mm))
+            mid_zone_info = None
+            asv_mid_req_use = 0.0
+            if is_st_ly:
+                asv_mid_prov, mid_pitch_i = _compute_stirrup_mid_provision(ly, sc)
+                if role == "shear_loop":
+                    asv_mid_req_use = round(max(0.72 * sh_mid_comp, ast_min), 1)
+                elif role in ("hinge_hoop", "diamond_tie"):
+                    asv_mid_req_use = round(max(0.65 * sh_mid_comp, ast_min), 1)
+                else:
+                    asv_mid_req_use = round(max(sh_mid_comp, ast_min), 1)
+                dc_mid = asv_mid_req_use / max(1.0, asv_mid_prov)
+                if mid_pitch_i > max_st_pitch_comp + 0.5:
+                    dc_mid = max(dc_mid, mid_pitch_i / max(100.0, max_st_pitch_comp))
+                dc = round(max(dc_end, dc_mid), 3)
+                mid_zone_info = {
+                    "mid_pitch_mm": mid_pitch_i,
+                    "max_code_pitch_mm": int(round(max_st_pitch_comp)),
+                    "asv_mid_prov": asv_mid_prov,
+                    "asv_mid_req": asv_mid_req_use,
+                    "dc_end": round(dc_end, 3),
+                    "dc_mid": round(dc_mid, 3),
+                    "status": "PASS" if dc_mid <= 1.005 else "FAIL",
+                }
+            else:
+                dc = round(dc_end, 3)
+
             excess_pct = round(((ast_prov - ast_req) / max(1.0, ast_req)) * 100.0, 1)
 
-            prop = _propose_bar_change(sc, ly, layers, idx, base_params, cov, pat, cut_r, st_z, ast_prov, ast_req, comp_kg)
+            prop = _propose_bar_change(
+                sc, ly, layers, idx, base_params, cov, pat, cut_r, st_z,
+                ast_prov, ast_req, comp_kg,
+                asv_mid_req=asv_mid_req_use,
+                max_stirrup_pitch_mm=max_st_pitch_comp,
+                fy_mpa=fy_c,
+            )
             status = prop["status"]
             act = prop["action"]
+            row_warnings = _compliance_warnings(sc, ly, base_params, ast_req, ast_prov, clause_ref, all_layers=layers, fy_mpa=fy_c, mid_zone_info=mid_zone_info)
 
             if status == "LESS":
                 n_less += 1
                 c_less += 1
                 tot_deficit_add_kg += max(0.0, float((act or {}).get("delta_kg") or 0.0))
+                mid_note = (
+                    f" [Mid-zone @{mid_zone_info['mid_pitch_mm']} c/c D/C={mid_zone_info['dc_mid']:.2f}]"
+                    if (mid_zone_info and mid_zone_info["dc_mid"] > 1.005) else ""
+                )
                 if act and act["change_kind"] == "increase_dia":
                     stmt = (
                         f"The {desc} of {comp_disp} is currently {cur_text}, 3D colour is {col_name}, "
-                        f"bar code is {mark} — LESS steel (D/C = {dc:.2f}, unsafe). "
+                        f"bar code is {mark} — LESS steel (D/C = {dc:.2f}, unsafe){mid_note}. "
                         f"Increase dia from {int(ly.get('dia', 16))} mm to {act['new_dia']} mm "
                         f"({act['new_provision_text']}, new D/C = {act['new_dc']:.2f} SAFE). If yes, click Apply."
                     )
@@ -846,15 +1239,15 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                 elif act and act["change_kind"] == "tighten_spacing":
                     stmt = (
                         f"The {desc} of {comp_disp} is currently {cur_text}, 3D colour is {col_name}, "
-                        f"bar code is {mark} — LESS steel (D/C = {dc:.2f}, unsafe). "
-                        f"Tighten spacing to {act['new_spacing']} mm c/c "
-                        f"({act['new_provision_text']}, new D/C = {act['new_dc']:.2f} SAFE). If yes, click Apply."
+                        f"bar code is {mark} — LESS steel (D/C = {dc:.2f}, unsafe){mid_note}. "
+                        f"Tighten spacing to {act['new_provision_text']} "
+                        f"(new D/C = {act['new_dc']:.2f} SAFE). If yes, click Apply."
                     )
                     btn_lbl = f"✓ Yes · {act['new_spacing']} c/c"
                 else:
                     stmt = (
                         f"The {desc} of {comp_disp} is currently {cur_text}, 3D colour is {col_name}, "
-                        f"bar code is {mark} — LESS steel (D/C = {dc:.2f}). "
+                        f"bar code is {mark} — LESS steel (D/C = {dc:.2f}){mid_note}. "
                         f"Upgrade to {act['new_provision_text'] if act else 'heavier bar'}. If yes, click Apply."
                     )
                     btn_lbl = "✓ Yes · Fix Bar"
@@ -882,9 +1275,10 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                     btn_lbl = f"✓ Yes · {cur_sp_v} → {act['new_spacing']} c/c"
             elif status == "LOCKED":
                 n_locked += 1
+                pt_warn = f" ⚠ PT ULS flexure D/C = {dc:.2f} > 1.00 — increase PT cables/strands or deepen girder!" if dc > 1.005 else f" (PT ULS flexure D/C = {dc:.2f} SAFE)"
                 stmt = (
                     f"The {desc} of {comp_disp} ({cur_text}, 3D colour: {col_name}, code: {mark}) is a "
-                    f"Prestressed HTS LRPC Tendon — locked to PT profile."
+                    f"Prestressed HTS LRPC Tendon — locked to PT profile.{pt_warn}"
                 )
                 btn_lbl = "PT Locked"
             else:
@@ -898,7 +1292,7 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
 
             cur_dia_i = int(round(float(ly.get("dia") or 16)))
             cur_mode_s = str(ly.get("mode") or "spacing").lower()
-            is_stirrup_r = role in ("tie", "stirrup", "shear_loop", "hinge_hoop", "diamond_tie")
+            is_stirrup_r = is_st_ly
             cur_qty_i = int(round(float((ly.get("endPitchMm") or ly.get("qty") or 125) if is_stirrup_r else (ly.get("qty") or 150))))
             rec_dia_i = int(round(float(act["new_dia"]))) if (act and act.get("new_dia") is not None) else cur_dia_i
             if is_stirrup_r:
@@ -922,6 +1316,7 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                 "template_source": tpl_src,
                 "force_source": force_source,
                 "ast_vetted": ast_vetted,
+                "station_unit": station_unit,
                 "layer_id": ly_id,
                 "layer_index": idx,
                 "mark": mark,
@@ -940,6 +1335,8 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                 "ast_req": ast_req,
                 "unit": unit_s,
                 "dc": dc,
+                "mid_zone_check": mid_zone_info,
+                "compliance_warnings": row_warnings,
                 "excess_pct": excess_pct,
                 "clause_ref": clause_ref,
                 "status": status,
@@ -953,6 +1350,8 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                     "rec_dia_mm": rec_dia_i,
                     "current_qty_or_spacing": cur_qty_i,
                     "rec_qty_or_spacing": rec_qty_i,
+                    "current_mid_pitch_mm": mid_zone_info["mid_pitch_mm"] if mid_zone_info else None,
+                    "rec_mid_pitch_mm": int(round(float(act["new_midPitchMm"]))) if (act and act.get("new_midPitchMm") is not None) else (mid_zone_info["mid_pitch_mm"] if mid_zone_info else None),
                     "allowed_dias": list(STD_DIAS),
                     "min_qty_or_spacing": 2 if edit_kind == "count" else 50,
                     "max_qty_or_spacing": 60 if edit_kind == "count" else 300,
@@ -980,7 +1379,7 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
     _prio = {"LESS": 0, "MORE": 1, "OPTIMAL": 2, "LOCKED": 3}
     rows_sorted = sorted(rows, key=lambda r: (_prio.get(r["status"], 9), r["component_name"], r["layer_index"]))
 
-    # K-180: Dual-Stage Concrete Checks (Preliminary or Post-MIDAS) with pre-filled editable inputs
+    # K-180 / K-216: Dual-Stage Concrete & Structural Steel Checks (Preliminary or Post-MIDAS)
     concrete_board = build_concrete_check_rows(
         P_dict,
         stage=stage,
@@ -989,9 +1388,13 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
         midas_ast_map=midas_design_ast,
     )
     vetted_comps = [c["component"] for c in comp_summaries if "MIDAS Civil NX IRC:112 Design" in str(c.get("force_source") or "")]
+    fea_comps = [c["component"] for c in comp_summaries if "MIDAS Civil NX 3D FEA" in str(c.get("force_source") or "")]
     midas_ast_status = get_midas_ast_summary()
     midas_ast_status["vetted_active_components"] = vetted_comps
+    midas_ast_status["fea_verified_components"] = fea_comps
     midas_ast_status["using_midas_vetted_ast"] = bool(vetted_comps)
+    midas_ast_status["using_midas_fea_forces"] = bool(fea_comps)
+    midas_ast_status["has_live_midas_run"] = bool(concrete_board.get("has_live_midas_run"))
 
     return {
         "ok": True,
@@ -1010,6 +1413,9 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
             "concrete_fail_count": concrete_board["summary"]["fail_count"],
             "concrete_excess_count": concrete_board["summary"]["excess_count"],
             "concrete_ok_count": concrete_board["summary"]["ok_count"],
+            "structural_steel_count": concrete_board["summary"].get("structural_steel_count", 0),
+            "structural_steel_fail_count": concrete_board["summary"].get("structural_steel_fail_count", 0),
+            "compliance_error_count": sum(1 for r in rows if any(w.get("severity") == "error" for w in (r.get("compliance_warnings") or []))),
             "current_total_steel_kg": round(tot_current_kg, 1),
             "potential_savings_kg": round(tot_potential_save_kg, 1),
             "deficit_addition_kg": round(tot_deficit_add_kg, 1),
@@ -1099,7 +1505,7 @@ def apply_bar_decisions(payload: dict[str, Any]) -> dict[str, Any]:
             old_dia = int(round(float(matched_ly.get("dia") or 16)))
             old_qty = int(round(float(matched_ly.get("qty") or 150)))
             role_m = str(matched_ly.get("role") or "main").lower()
-            is_st_m = role_m in ("tie", "stirrup", "shear_loop", "hinge_hoop", "diamond_tie")
+            is_st_m = _is_stirrup_role(sc, role_m)
             has_zoned_pitches = (matched_ly.get("endPitchMm") is not None) or (matched_ly.get("midPitchMm") is not None)
             orig_ep = float(matched_ly.get("endPitchMm") or old_qty or 150)
             orig_mp = float(matched_ly.get("midPitchMm") or orig_ep)
@@ -1368,8 +1774,18 @@ def _manual_change_mode(manual):
     return "both" if (has_dia and has_qty) else ("dia" if has_dia else "count")
 
 
-def _compliance_warnings(studio_comp, ly_after, params, ast_req, ast_prov, clause_ref=""):
-    """Check an engineer's manual bar change against Indian code / IRC limits (knowledge-base rules)."""
+def _compliance_warnings(
+    studio_comp,
+    ly_after,
+    params,
+    ast_req,
+    ast_prov,
+    clause_ref="",
+    all_layers=None,
+    fy_mpa: float = 500.0,
+    mid_zone_info: dict[str, Any] | None = None,
+):
+    """Check a bar layer against Indian code / IRC:112 / IRC:78 / IRC:SP:114 limits."""
     warnings = []
     dia = int(round(float(ly_after.get("dia") or 16)))
     role = str(ly_after.get("role") or "main").lower()
@@ -1377,11 +1793,18 @@ def _compliance_warnings(studio_comp, ly_after, params, ast_req, ast_prov, claus
     cns = _layer_role_constraints(studio_comp, role)
 
     if cns.get("locked"):
-        warnings.append({
-            "code": "LOCKED_PT", "severity": "error",
-            "message": "This bar is a prestressed HTS LRPC tendon - it cannot be changed here (locked to the PT profile).",
-            "clause": "IRC:112 / IRC:18 (prestressing)",
-        })
+        if ast_prov + 1e-6 < ast_req:
+            warnings.append({
+                "code": "PT_FLEXURE_DEFICIT", "severity": "error",
+                "message": "PT tendon equivalent capacity (%.0f mm2) is below ULS flexure demand (%.0f mm2) — increase cables/strands or deepen girder." % (ast_prov, ast_req),
+                "clause": "IRC:112 Cl. 8.2 / IRC:18 (PT flexure)",
+            })
+        else:
+            warnings.append({
+                "code": "LOCKED_PT", "severity": "error",
+                "message": "This bar is a prestressed HTS LRPC tendon - it cannot be changed here (locked to the PT profile).",
+                "clause": "IRC:112 / IRC:18 (prestressing)",
+            })
         return warnings
 
     if dia not in cns.get("dias", tuple(STD_DIAS)):
@@ -1394,17 +1817,34 @@ def _compliance_warnings(studio_comp, ly_after, params, ast_req, ast_prov, claus
     spacing = None
     if mode == "spacing":
         spacing = float(ly_after.get("qty") or 0)
-    if role in ("stirrup", "tie", "link", "shear_loop", "bulb_link"):
+    is_st = _is_stirrup_role(studio_comp, role)
+    if is_st:
         sp_end = float(ly_after.get("endPitchMm") or spacing or 0)
         sp_mid = float(ly_after.get("midPitchMm") or sp_end or 0)
         spacing = sp_end
+        max_lim = float((mid_zone_info or {}).get("max_code_pitch_mm") or 300.0)
         for lbl, sp in (("end zone", sp_end), ("mid zone", sp_mid)):
-            if sp and sp > 300.0:
+            if sp and sp > max_lim + 0.5:
                 warnings.append({
-                    "code": "STIRRUP_SPACING_MAX", "severity": "warning",
-                    "message": "Stirrup spacing %d mm c/c in %s exceeds 300 mm - check shear zone requirement." % (int(sp), lbl),
-                    "clause": "IRC:112 cl.16.5 / IS:456 26.5.1.5",
+                    "code": "STIRRUP_SPACING_MAX", "severity": "error" if sp > 300.0 else "warning",
+                    "message": "Stirrup spacing %d mm c/c in %s exceeds IRC:112 max limit %d mm (min 0.75d, 300mm)." % (int(sp), lbl, int(max_lim)),
+                    "clause": "IRC:112 Cl. 16.5.2 (max stirrup spacing)",
                 })
+        if studio_comp in ("pier_circ", "pier_rect") and sp_end > 150.0:
+            warnings.append({
+                "code": "SEISMIC_HINGE_PITCH", "severity": "error",
+                "message": "Pier plastic-hinge tie/spiral pitch %d mm exceeds IRC:SP:114 seismic confinement limit 150 mm." % int(sp_end),
+                "clause": "IRC:112 Cl. 17.2 / IRC:SP:114 (plastic hinge confinement)",
+            })
+        if mid_zone_info and mid_zone_info.get("dc_mid", 0.0) > 1.005:
+            warnings.append({
+                "code": "MID_ZONE_SHEAR_DEFICIT", "severity": "error",
+                "message": "Mid-zone stirrup @%d mm c/c provides %.0f mm2/m < required %.0f mm2/m (D/C=%.2f)." % (
+                    int(mid_zone_info["mid_pitch_mm"]), float(mid_zone_info["asv_mid_prov"]),
+                    float(mid_zone_info["asv_mid_req"]), float(mid_zone_info["dc_mid"]),
+                ),
+                "clause": "IRC:112 Cl. 10.3.2 / Cl. 16.5.2 (mid-span shear)",
+            })
 
     if spacing and spacing > 0:
         clear = spacing - dia
@@ -1415,6 +1855,12 @@ def _compliance_warnings(studio_comp, ly_after, params, ast_req, ast_prov, claus
                 "message": "Clear spacing between bars = %d mm (%d c/c - %d dia) is below the code minimum %d mm. Increase spacing or reduce dia." % (int(clear), int(spacing), dia, int(min_clear)),
                 "clause": "IRC:112 cl.16.2 (min clear spacing = max bar dia, 25 mm, agg + 5 mm)",
             })
+        if (not is_st) and spacing > 300.0:
+            warnings.append({
+                "code": "MAX_BAR_SPACING", "severity": "warning",
+                "message": "Bar spacing %d mm c/c exceeds 300 mm maximum crack-control spacing." % int(spacing),
+                "clause": "IRC:112 Cl. 16.6.1 (max bar spacing)",
+            })
         std_sp = cns.get("spacings") or STD_SPACINGS
         if int(round(spacing)) not in [int(s) for s in std_sp]:
             warnings.append({
@@ -1423,16 +1869,32 @@ def _compliance_warnings(studio_comp, ly_after, params, ast_req, ast_prov, claus
                 "clause": "IS:2502 / consultant drafting practice",
             })
 
+    # IRC:112 Cl. 16.2.2 Maximum longitudinal steel <= 4.0% Ag on Pier columns/walls
+    if studio_comp in ("pier_circ", "pier_rect") and role == "main" and mode == "count":
+        ag_p = (PI * (float(params.get("dia", 1400)) ** 2) / 4.0) if studio_comp == "pier_circ" else (float(params.get("bx", 1200)) * float(params.get("by", 1000)))
+        tot_long = ast_prov + sum(
+            _compute_layer_provision(x, studio_comp, fy_mpa)[0]
+            for x in (all_layers or [])
+            if x is not ly_after and str(x.get("role", "")).lower() == "inner_ring" and x.get("visible", True) is not False
+        )
+        rho_p = tot_long / max(1.0, ag_p)
+        if rho_p > 0.04:
+            warnings.append({
+                "code": "PIER_MAX_STEEL_4PCT", "severity": "error",
+                "message": "Total pier longitudinal steel ratio %.2f%% exceeds IRC:112 Cl. 16.2.2 maximum 4.0%% Ag (congestion risk)." % (rho_p * 100.0),
+                "clause": "IRC:112 Cl. 16.2.2 (max column steel 4% Ag)",
+            })
+
     if ast_prov + 1e-6 < ast_req:
         warnings.append({
             "code": "BELOW_REQUIRED_STEEL", "severity": "error",
-            "message": "Ast_provided = %.0f mm2 is BELOW the required Ast = %.0f mm2 - this change is UNSAFE." % (ast_prov, ast_req),
+            "message": "Ast_provided = %.0f is BELOW the required Ast = %.0f - this arrangement is UNSAFE." % (ast_prov, ast_req),
             "clause": str(clause_ref or "IRC:112 flexure/shear design"),
         })
     elif ast_prov > 1.9 * max(1.0, ast_req):
         warnings.append({
             "code": "OVER_PROVIDED", "severity": "warning",
-            "message": "Ast_provided = %.0f mm2 is %.0f %% above Ast_required = %.0f mm2 - safe but uneconomical (steel wastage)." % (ast_prov, (ast_prov / max(1.0, ast_req) - 1.0) * 100.0, ast_req),
+            "message": "Ast_provided = %.0f is %.0f %% above Ast_required = %.0f - safe but uneconomical (steel wastage)." % (ast_prov, (ast_prov / max(1.0, ast_req) - 1.0) * 100.0, ast_req),
             "clause": "IRC:112 economy / optimisation",
         })
     return warnings
@@ -1501,7 +1963,7 @@ def preview_bar_change(payload: dict[str, Any]) -> dict[str, Any]:
         q = int(round(float(new_qty)))
         after["qty"] = q
         role_a = str(after.get("role") or "").lower()
-        is_st_a = role_a in ("tie", "stirrup", "shear_loop", "hinge_hoop", "diamond_tie")
+        is_st_a = _is_stirrup_role(studio_comp, role_a)
         if is_st_a:
             after["endPitchMm"] = q
             if after.get("midPitchMm"):
@@ -1522,8 +1984,27 @@ def preview_bar_change(payload: dict[str, Any]) -> dict[str, Any]:
     layers_after = copy.deepcopy(layers)
     layers_after[idx_lay] = after
 
-    # Re-run the SAME design demand engine immediately after the change
+    # Re-run the SAME design demand engine (Preliminary OR Post-MIDAS!) immediately after the change
+    fy_eff = float(meta.get("fy_mpa") or 500.0)
+    active_run = payload.get("active_run") if isinstance(payload.get("active_run"), dict) else {}
+    stage_p = str(payload.get("stage") or ("post_midas" if (active_run.get("run_id") or active_run.get("final_summary")) else "preliminary"))
+    is_pm_p = stage_p.lower() in ("post_midas", "midas", "stage2")
+    midas_design_ast = payload.get("midas_design_ast") if isinstance(payload.get("midas_design_ast"), dict) else None
+    fs_sum = active_run.get("final_summary") if isinstance(active_run.get("final_summary"), dict) else {}
+    seg_aud = fs_sum.get("segment_ast_audit") if isinstance(fs_sum.get("segment_ast_audit"), dict) else {}
+    aud_match = None
+    if is_pm_p:
+        for c_a in (seg_aud.get("components") or []):
+            if isinstance(c_a, dict) and str(c_a.get("studio_comp")) == studio_comp and (not c_a.get("component_key") or str(c_a.get("component_key")) == bridge_comp):
+                aud_match = c_a
+                break
+    st_forces_p = [
+        {"ratio": float(s.get("ratio", 0.5)), "mu_pos": float(s.get("Mu_pos_kNm", 0.0)), "mu_neg": float(s.get("Mu_neg_kNm", 0.0)), "vu": float(s.get("Vu_kN", 0.0)), "pu": float(s.get("Pu_kN", 0.0))}
+        for s in (aud_match.get("stations") or [])
+    ] if (aud_match and isinstance(aud_match.get("stations"), list) and aud_match["stations"]) else None
+
     stations = []
+    station_unit = ""
     try:
         ast_eval = evaluate_studio_segment_ast({
             "component": studio_comp,
@@ -1531,27 +2012,64 @@ def preview_bar_change(payload: dict[str, Any]) -> dict[str, Any]:
             "params": base_params,
             "cover": cov,
             "fck_mpa": fck,
-            "fy_mpa": 500.0,
+            "fy_mpa": fy_eff,
             "continuous": meta["continuous"],
             "seismic_zone": meta["seismic_zone"],
+            "bridge_span_m": meta["span_m"],
+            "deck_w_m": meta["deck_w_m"],
             "layers": layers_after,
+            "station_forces": st_forces_p,
         })
         stations = ast_eval.get("stations") or []
+        station_unit = str(ast_eval.get("unit") or "")
     except Exception:
         stations = []
 
-    ast_prov_before, unit_s, text_before = _compute_layer_provision(before)
-    ast_prov, _unit_s, text_after = _compute_layer_provision(after)
-    ast_load, ast_min, clause_ref = _compute_layer_demand(studio_comp, after, layers_after, base_params, stations, fck)
+    midas_ast_p = resolve_component_midas_ast(
+        studio_comp, active_run=(active_run if is_pm_p else None),
+        explicit_map=midas_design_ast, bridge_comp=bridge_comp, include_uploaded_store=is_pm_p,
+    )
+    if midas_ast_p:
+        if midas_ast_p.get("unit"):
+            station_unit = str(midas_ast_p["unit"])
+        m_sts = midas_ast_p.get("stations") or []
+        stations = [
+            {
+                "ratio": float(ms.get("ratio", 0.5)),
+                "ast_req_bot": float(ms.get("ast_req_bot") or midas_ast_p.get("ast_req_bot_peak") or 0.0),
+                "ast_req_top": float(ms.get("ast_req_top") or midas_ast_p.get("ast_req_top_peak") or 0.0),
+                "asv_req_mm2_m": float(ms.get("asv_req_mm2_m") or midas_ast_p.get("asv_req_peak") or 0.0),
+            }
+            for ms in m_sts
+        ] if m_sts else [
+            {"ratio": r_v, "ast_req_bot": float(midas_ast_p.get("ast_req_bot_peak") or 0.0), "ast_req_top": float(midas_ast_p.get("ast_req_top_peak") or 0.0), "asv_req_mm2_m": float(midas_ast_p.get("asv_req_peak") or 0.0)}
+            for r_v in (0.0, 0.25, 0.50, 0.75, 1.0)
+        ]
+
+    tpl_id_eff = str(tpl.get("base_template_id") or tpl.get("baseTemplateId") or tpl.get("id") or studio_comp)
+    ast_prov_before, unit_s, text_before = _compute_layer_provision(before, studio_comp, fy_eff)
+    ast_prov, _unit_s, text_after = _compute_layer_provision(after, studio_comp, fy_eff)
+    ast_load, ast_min, clause_ref = _compute_layer_demand(
+        studio_comp, after, layers_after, base_params, stations, fck,
+        fy_mpa=fy_eff, station_unit=station_unit, bridge_comp=bridge_comp, template_id=tpl_id_eff,
+    )
     ast_req = round(max(ast_load, ast_min), 1)
     dc = round(ast_req / max(1.0, ast_prov), 3)
+    mid_zone_p = None
+    if _is_stirrup_role(studio_comp, str(after.get("role") or "")):
+        am_p, mp_p = _compute_stirrup_mid_provision(after, studio_comp)
+        sh_mid_p = max((float(s.get("asv_req_mm2_m", 0.0)) for s in stations if 0.26 < float(s.get("ratio", 0.5)) < 0.74), default=0.0)
+        asv_mid_req_p = round(max(sh_mid_p, ast_min), 1)
+        dc_mid_p = round(asv_mid_req_p / max(1.0, am_p), 3)
+        dc = round(max(dc, dc_mid_p), 3)
+        mid_zone_p = {"mid_pitch_mm": mp_p, "max_code_pitch_mm": 300, "asv_mid_prov": am_p, "asv_mid_req": asv_mid_req_p, "dc_mid": dc_mid_p}
     if dc > 1.005:
         status = "LESS"
     elif dc < 0.86:
         status = "MORE"
     else:
         status = "OPTIMAL"
-    warnings = _compliance_warnings(studio_comp, after, base_params, ast_req, ast_prov, clause_ref)
+    warnings = _compliance_warnings(studio_comp, after, base_params, ast_req, ast_prov, clause_ref, all_layers=layers_after, fy_mpa=fy_eff, mid_zone_info=mid_zone_p)
 
     comp_kg_before, _ = _evaluate_layers_weight_kg(studio_comp, base_params, cov, layers, pat, cut_r, st_z)
     comp_kg_after, _ = _evaluate_layers_weight_kg(studio_comp, base_params, cov, layers_after, pat, cut_r, st_z)

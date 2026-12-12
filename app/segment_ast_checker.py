@@ -242,6 +242,8 @@ def slice_spray_groups_ast_at_station(
     groups_eval = ev.get("groups_eval") or []
 
     ast_bot_raw = 0.0
+    ast_bot_rebar_raw = 0.0
+    ast_bot_pt_raw = 0.0
     ast_top_raw = 0.0
     n_bot_raw = 0
     n_top_raw = 0
@@ -389,9 +391,15 @@ def slice_spray_groups_ast_at_station(
                         # Horizontal beam / slab / cap: split by bottom (tension sag) vs top (hogging)
                         if pz < z_split:
                             ast_bot_raw += a_use * scale_cnt
+                            if role == "pt_tendon":
+                                ast_bot_pt_raw += a_use * scale_cnt
+                            else:
+                                ast_bot_rebar_raw += a_use * scale_cnt
                             n_bot_raw += 1
                         else:
                             ast_top_raw += a_use * scale_cnt
+                            if role == "pt_tendon":
+                                ast_bot_pt_raw += a_use * scale_cnt
                             n_top_raw += 1
                     group_hit = True
                     break  # count each continuous bar once per section cut
@@ -399,6 +407,8 @@ def slice_spray_groups_ast_at_station(
             contributing_marks.append(str(ge.get("mark") or ""))
 
     ast_bot = round(ast_bot_raw / divisor, 1)
+    ast_bot_rebar = round(ast_bot_rebar_raw / divisor, 1)
+    ast_pt_eq = round(ast_bot_pt_raw / divisor, 1)
     ast_top = round(ast_top_raw / divisor, 1)
     asv_over_s = round(asv_over_s_raw / divisor, 1)
     return {
@@ -407,6 +417,8 @@ def slice_spray_groups_ast_at_station(
         "axis": ax,
         "unit": meta["unit"],
         "ast_prov_bot_mm2": ast_bot,
+        "ast_prov_bot_rebar_mm2": ast_bot_rebar,
+        "ast_prov_pt_eq_mm2": ast_pt_eq,
         "ast_prov_top_mm2": ast_top,
         "ast_prov_total_mm2": round(ast_bot + ast_top, 1),
         "n_bars_bot": round(n_bot_raw / divisor, 1),
@@ -781,24 +793,34 @@ def evaluate_civil_nx_segment_ast(
                 vu = b_rec["vu"] * f_norm
 
                 ast_req_bot = calc_irc112_flex_ast_mm2(mu_pos, b_flex, d_eff, fck_g, fy, is_pt=is_pt, bt_mm=bw_shear)
+                ast_req_total_eq = calc_irc112_flex_ast_mm2(mu_pos, b_flex, d_eff, fck_g, fy, is_pt=False, bt_mm=bw_shear) if is_pt else ast_req_bot
                 ast_req_top = calc_irc112_flex_ast_mm2(mu_neg, bw_shear, d_eff, fck_g, fy, is_pt=is_pt, min_steel=(mu_neg > 5.0), bt_mm=bw_shear)
                 asv_req = calc_irc112_shear_asv_over_s_mm2_m(vu, bw_shear, d_eff, fck_g, fy, is_slab_or_wall=is_slab_like)
 
                 sl = slice_spray_groups_ast_at_station(sup_studio, prms, cov, sgroups, r, evaluated_cache=ev_cache)
+                ast_prov_bot_rebar = float(sl.get("ast_prov_bot_rebar_mm2", sl["ast_prov_bot_mm2"]))
+                ast_prov_pt_eq = float(sl.get("ast_prov_pt_eq_mm2", 0.0))
                 ast_prov_bot_eff = float(sl["ast_prov_bot_mm2"])
                 ast_prov_top_eff = float(sl["ast_prov_top_mm2"])
                 if is_cont_sup and sup_studio in ("tbeam_3g", "psci_girder", "psc_box_1cell"):
                     # Include effective composite deck slab top mat steel within effective flange width b_flex over continuous supports
                     ast_prov_top_eff += 0.0025 * b_flex * ds_mm
                 if is_pt:
-                    # Include modeled parabolic post-tensioning cables (1860 MPa LRPC, fpd=1525 MPa) equivalent flexural capacity (Built-in, Custom .LSP, or Auto-Optimized!)
+                    # Honest IRC:112 Cl. 8.2 + Cl. 16.5 PSC dual flexure check (NO PT double-counting!):
+                    #   1. Total ULS Flexure: (PT equivalent steel + untensioned bottom rebar) vs full Mu_pos demand `ast_req_total_eq`
+                    #   2. Minimum Untensioned Bonded Steel: `ast_prov_bot_rebar` vs `ast_req_bot` (0.16*Mu or min bonded)
                     pt_eval_g = next((g for g in (ev_cache.get("groups_eval") or []) if str(g.get("role") or "").lower() == "pt_tendon"), None)
                     n_cab_m = max(2, int(round(float(pt_eval_g["sprayed_count"]) / max(1, n_g if sup_studio == "psci_girder" else 1)))) if pt_eval_g else max(4, int(getattr(spec, "n_cables", 4)))
                     n_str_m = max(7, int(pt_eval_g.get("strands_per_cable") or 12)) if pt_eval_g else max(12, int(getattr(spec, "strands_per_cable", 15)))
                     par_eff = 0.55 + 0.45 * (4.0 * r * (1.0 - r))
-                    ap_eq_mm2 = n_cab_m * n_str_m * 140.0 * (1525.0 / max(300.0, fy / 1.15)) * par_eff
-                    ast_prov_bot_eff = max(ast_prov_bot_eff, ap_eq_mm2)
-                dc_bot = ast_req_bot / max(1.0, ast_prov_bot_eff)
+                    ap_eq_mm2 = n_cab_m * n_str_m * 140.0 * (1406.4 / max(300.0, fy / 1.15)) * par_eff
+                    ast_prov_pt_eq = max(ast_prov_pt_eq, ap_eq_mm2)
+                    ast_prov_bot_eff = ast_prov_bot_rebar + ast_prov_pt_eq
+                    dc_pt_tot = ast_req_total_eq / max(1.0, ast_prov_bot_eff)
+                    dc_rebar_min = (ast_req_bot / max(1.0, ast_prov_bot_rebar)) if ast_prov_bot_rebar > 0 else 1.5
+                    dc_bot = max(dc_pt_tot, dc_rebar_min)
+                else:
+                    dc_bot = ast_req_bot / max(1.0, ast_prov_bot_eff)
                 dc_top = (ast_req_top / max(1.0, ast_prov_top_eff)) if ast_req_top > 1.0 else 0.0
                 dc_sh = (asv_req / max(1.0, sl["asv_over_s_prov_mm2_m"])) if (not is_slab_like and sl["asv_over_s_prov_mm2_m"] > 0) else 0.0
                 dc_seg = round(max(dc_bot, dc_top, dc_sh), 3)
@@ -810,7 +832,10 @@ def evaluate_civil_nx_segment_ast(
                     "Vu_kN": round(vu, 1),
                     "Pu_kN": round(b_rec["pu"], 1),
                     "ast_req_bot": round(ast_req_bot, 0),
+                    "ast_req_total_eq": round(ast_req_total_eq, 0),
                     "ast_prov_bot": round(ast_prov_bot_eff, 0),
+                    "ast_prov_bot_rebar": round(ast_prov_bot_rebar, 0),
+                    "ast_prov_pt_eq": round(ast_prov_pt_eq, 0),
                     "ast_req_top": round(ast_req_top, 0),
                     "ast_prov_top": round(sl["ast_prov_top_mm2"], 0),
                     "asv_req_mm2_m": round(asv_req, 0),
@@ -1383,15 +1408,34 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
     studio_comp = str(payload.get("component") or "tbeam_3g").strip()
     bridge_comp = str(payload.get("bridge_component") or "").strip() or None
     params_in = payload.get("params") if isinstance(payload.get("params"), dict) else None
-    cover_in = payload.get("cover_mm")
+    cover_in = payload.get("cover_mm") if payload.get("cover_mm") is not None else payload.get("cover")
     spray_in = payload.get("spray_groups") if isinstance(payload.get("spray_groups"), list) else None
+    layers_in = payload.get("layers") if isinstance(payload.get("layers"), list) else None
     fck = max(25.0, float(payload.get("fck_mpa") or 35.0))
     fy = max(415.0, float(payload.get("fy_mpa") or 500.0))
     is_continuous = bool(payload.get("continuous", False))
+    seismic_zone = max(2, min(5, int(float(payload.get("seismic_zone") or 3))))
 
-    prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
-        studio_comp, bridge_comp, params_in, float(cover_in) if cover_in is not None else None, spray_in
-    )
+    if spray_in is None and layers_in:
+        base_d = default_spec_for_component(studio_comp)
+        prms = dict(base_d["params"])
+        if params_in:
+            for k, v in params_in.items():
+                if v is not None:
+                    prms[k] = v
+        cov = float(cover_in if cover_in is not None else base_d.get("cover_mm", base_d.get("cover", 50.0)))
+        vis_layers = [ly for ly in layers_in if isinstance(ly, dict) and ly.get("visible", True) is not False]
+        sgroups = compile_layers_to_spray_groups(
+            studio_comp, prms, cov, vis_layers,
+            str(payload.get("activePattern") or base_d.get("activePattern", "alternate_curtailed")),
+            float(payload.get("cutRatio") if payload.get("cutRatio") is not None else base_d.get("cutRatio", 0.20)),
+            str(payload.get("stirrupZone") or base_d.get("stirrupZone", "zoned_3")),
+        )
+        tpl_lbl = f"Live Layers ({studio_comp})"
+    else:
+        prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
+            studio_comp, bridge_comp, params_in, float(cover_in) if cover_in is not None else None, spray_in
+        )
     ev_cache = evaluate_spray_groups_3d(studio_comp, prms, cov, sgroups, max_vis_per_instance=500)
     meta = _component_section_meta(studio_comp, prms)
 
@@ -1403,31 +1447,50 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
 
     is_pt = studio_comp in ("psci_girder", "psc_box_1cell")
     is_vertical = meta["axis"] == "z"
+    is_deck_slab_panel = (studio_comp == "solid_slab" and bridge_comp == "deck_slab")
     span_m = max(2.0, (meta["s1"] - meta["s0"]) / 1000.0)
+    bridge_span_ctx = max(6.0, float(payload.get("bridge_span_m") or span_m))
+    deck_w_ctx = max(4.5, float(payload.get("deck_w_m") or prms.get("deckW", prms.get("slW", prms.get("abL", 10500.0))) / 1000.0))
+    zone_mult = {2: 0.75, 3: 1.00, 4: 1.35, 5: 1.80}.get(seismic_zone, 1.0)
 
     # Sensible IRC:6 default design envelopes if caller did not supply live Civil NX forces
     if mu_peak <= 0:
         if studio_comp == "tbeam_3g":
-            mu_peak = round(165.0 * span_m * 1.15, 1)
+            n_g_tb = max(2, int(prms.get("nGirders", 3)))
+            sp_fac = max(0.75, min(1.5, (deck_w_ctx / n_g_tb) / 2.8))
+            mu_peak = round(165.0 * span_m * 1.15 * sp_fac, 1)
             vu_peak = round(4.2 * mu_peak / span_m, 1)
         elif studio_comp == "psci_girder":
-            mu_peak = round(230.0 * span_m * 1.10, 1)
+            n_g_pi = max(2, int(prms.get("nGirders", 4)))
+            sp_fac = max(0.75, min(1.5, (deck_w_ctx / n_g_pi) / 2.6))
+            mu_peak = round(230.0 * span_m * 1.10 * sp_fac, 1)
             vu_peak = round(4.2 * mu_peak / span_m, 1)
         elif studio_comp == "psc_box_1cell":
-            mu_peak = round(750.0 * span_m * 1.10, 1)
+            w_fac = max(0.75, min(1.8, deck_w_ctx / 10.5))
+            mu_peak = round(750.0 * span_m * 1.10 * w_fac, 1)
             vu_peak = round(4.2 * mu_peak / span_m, 1)
+        elif is_deck_slab_panel:
+            # IRC:6 Class 70R / Class A transverse deck slab wheel-load bending (continuous over girders!)
+            ds_m_loc = max(0.18, float(prms.get("slD", 225.0)) / 1000.0)
+            w_dl_s = 1.35 * (ds_m_loc * 25.0) + 1.75 * (0.065 * 22.0)
+            b_eff_ll = max(1.5, 0.85 + 2.0 * 0.065 + 0.55 * span_m)
+            m_ll = 1.50 * 0.80 * (125.0 * span_m / 4.0) / b_eff_ll
+            mu_peak = round(max(28.0, w_dl_s * (span_m ** 2) / 10.0 + m_ll), 1)
+            vu_peak = round(max(55.0, 2.8 * mu_peak / max(1.2, span_m)), 1)
         elif studio_comp == "solid_slab":
             mu_peak = round(48.0 * span_m, 1)
             vu_peak = round(3.8 * mu_peak / span_m, 1)
         elif studio_comp == "pier_cap":
-            mu_peak = round(420.0 * span_m, 1)
+            span_fac = max(0.70, min(2.2, bridge_span_ctx / 22.0))
+            mu_peak = round(420.0 * span_m * span_fac, 1)
             vu_peak = round(3.2 * mu_peak / max(2.5, span_m * 0.4), 1)
         elif studio_comp == "cross_girder":
             mu_peak = round(55.0 * span_m, 1)
             vu_peak = round(2.5 * mu_peak / span_m, 1)
         elif studio_comp in ("pier_rect", "pier_circ", "well_caisson"):
-            pu_peak = 6500.0 if studio_comp != "well_caisson" else 14500.0
-            mu_peak = 1950.0 if studio_comp != "well_caisson" else 5200.0
+            span_fac = max(0.65, min(2.2, (bridge_span_ctx * deck_w_ctx) / (22.0 * 10.5)))
+            pu_peak = round((6500.0 if studio_comp != "well_caisson" else 14500.0) * span_fac, 1)
+            mu_peak = round((1950.0 if studio_comp != "well_caisson" else 5200.0) * span_fac * zone_mult, 1)
             vu_peak = round(mu_peak / max(3.0, span_m * 0.65), 1)
         elif studio_comp == "abutment":
             mu_peak = round(0.33 * 18.0 * 1.5 * (span_m ** 3) / 6.0 + 0.33 * 21.6 * 1.5 * (span_m ** 2) / 2.0, 1)
@@ -1524,6 +1587,13 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
                     mu_neg_r = mu_peak * 1.35 * (arm ** 2)
                 vu_r = vu_peak * (0.35 + 0.65 * max(0.0, 1.0 - abs(r - 0.5 * (r_st0 + r_st1)) * 2.0))
                 stations_input.append({"ratio": r, "mu_pos": mu_pos_r, "mu_neg": mu_neg_r, "vu": vu_r, "pu": 0.0})
+            elif is_deck_slab_panel:
+                # Bridge deck slab is ALWAYS continuous transversely over girders + cantilever overhang (real top hogging + bot sagging!)
+                dist_mid = abs(r - 0.5) * 2.0
+                mu_pos_r = mu_peak * max(0.25, 1.0 - 0.75 * (dist_mid ** 1.4))
+                mu_neg_r = (mu_peak * 1.08) * max(0.20, dist_mid ** 1.3)
+                vu_r = vu_peak * (0.35 + 0.65 * dist_mid)
+                stations_input.append({"ratio": r, "mu_pos": mu_pos_r, "mu_neg": mu_neg_r, "vu": vu_r, "pu": 0.0})
             else:
                 # Beam / Slab parabolic BMD (simply-supported OR continuous hogging at ends)
                 if is_continuous:
@@ -1587,9 +1657,18 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
             ast_req_t = calc_irc112_flex_ast_mm2(mu_n, bw, d_eff_loc, fck, fy, is_pt=is_pt, min_steel=(mu_n > 5.0), bt_mm=b_fl)
             ast_prov_b, ast_prov_t = sl["ast_prov_bot_mm2"], sl["ast_prov_top_mm2"]
 
+        ast_req_total_eq = calc_irc112_flex_ast_mm2(mu_p, b_fl, d_eff_loc, fck, fy, is_pt=False, bt_mm=bw) if is_pt else ast_req_b
+        ast_prov_b_rebar = float(sl.get("ast_prov_bot_rebar_mm2", ast_prov_b))
+        ast_prov_pt_eq = float(sl.get("ast_prov_pt_eq_mm2", 0.0))
+
         is_slab_wall = studio_comp in ("solid_slab", "open_footing", "pile_cap", "box_2cell", "abutment")
         asv_req = calc_irc112_shear_asv_over_s_mm2_m(vu_v, bw, d_eff_loc, fck, fy, is_slab_or_wall=is_slab_wall)
-        dc_b = ast_req_b / max(1.0, ast_prov_b)
+        if is_pt:
+            dc_pt_tot = ast_req_total_eq / max(1.0, ast_prov_b_rebar + ast_prov_pt_eq)
+            dc_rebar_min = (ast_req_b / max(1.0, ast_prov_b_rebar)) if ast_prov_b_rebar > 0 else 1.5
+            dc_b = max(dc_pt_tot, dc_rebar_min)
+        else:
+            dc_b = ast_req_b / max(1.0, ast_prov_b)
         dc_t = (ast_req_t / max(1.0, ast_prov_t)) if ast_req_t > 1.0 else 0.0
         dc_sh = (asv_req / max(1.0, sl["asv_over_s_prov_mm2_m"])) if (asv_req > 1.0 and sl["asv_over_s_prov_mm2_m"] > 0) else (99.0 if asv_req > 1.0 and not is_slab_wall else 0.0)
         dc_seg = round(max(dc_b, dc_t, dc_sh), 3)
@@ -1611,7 +1690,10 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
             "Vu_kN": round(vu_v, 1),
             "Pu_kN": round(pu_v, 1),
             "ast_req_bot": round(ast_req_b, 0),
+            "ast_req_total_eq": round(ast_req_total_eq, 0),
             "ast_prov_bot": round(ast_prov_b, 0),
+            "ast_prov_bot_rebar": round(ast_prov_b_rebar, 0),
+            "ast_prov_pt_eq": round(ast_prov_pt_eq, 0),
             "ast_req_top": round(ast_req_t, 0),
             "ast_prov_top": round(ast_prov_t, 0),
             "asv_req_mm2_m": round(asv_req, 0),
