@@ -50,7 +50,7 @@ def cad_pl(msp, pts, layer: str = "CONC_OUTLINE", closed: bool = False, close: b
     return _cad_pl_raw(msp, pts, layer=layer, close=bool(closed or close), const_width=float(const_width or 0.0))
 
 
-def cad_solid_tri(msp, p1, p2=None, p3=None, layer: str = "TEXT_DIM"):
+def cad_solid_tri(msp, p1, p2=None, p3=None, layer: str = "CONC_OUTLINE"):
     if p2 is None:
         return _cad_solid_tri_raw(msp, p1, layer=layer)
     return _cad_solid_tri_raw(msp, [p1, p2, p3], layer=layer)
@@ -247,10 +247,10 @@ def _build_bearing_force_schedule(
     }
 
     titles = {
-        "B1": ("FX", "FIXED SPHERICAL BEARING (B1)", "FIXED SPHERICAL BEARING (B1)", False, False),
-        "B2": ("LG", "LONGITUDINAL GUIDED SPHERICAL BEARING (B2)", "LONGITUDINAL GUIDED SPHERICAL BEARING (B2)", True, False),
-        "B3": ("TG", "TRANSVERSE GUIDED SPHERICAL BEARING (B3)", "TRANSVERSE GUIDED SPHERICAL BEARING (B3)", False, True),
-        "B4": ("FR", "FREE SLIDING SPHERICAL BEARING (B4)", "FREE SLIDING SPHERICAL BEARING (B4)", True, True),
+        "B1": ("FX", "FIXED SPHERICAL BEARING (FX / B1)", "FIXED SPHERICAL BEARING (FX / B1)", False, False),
+        "B2": ("LG", "LONGITUDINAL GUIDED SPHERICAL BEARING (LG / B2)", "LONGITUDINAL GUIDED SPHERICAL BEARING (LG / B2)", True, False),
+        "B3": ("TG", "TRANSVERSE GUIDED SPHERICAL BEARING (TG / B3)", "TRANSVERSE GUIDED SPHERICAL BEARING (TG / B3)", False, True),
+        "B4": ("FR", "FREE SLIDING SPHERICAL BEARING (FR / B4)", "FREE SLIDING SPHERICAL BEARING (FR / B4)", True, True),
     }
 
     sls_groups: list[dict[str, Any]] = []
@@ -648,12 +648,39 @@ def generate_gad_3d_assembly_dxf(spec: dict[str, Any], out_path: Path) -> dict[s
 
 def _draw_level_triangle(msp, x: float, y: float, label_lines: list[str], align_right: bool = False):
     """Standard Indian Bridge inverted filled level datum triangle with crisp text above."""
-    cad_line(msp, x - 6.0, y, x + 6.0, y, layer="TEXT_DIM")
-    cad_solid_tri(msp, (x, y), (x - 2.3, y + 3.8), (x + 2.3, y + 3.8), layer="TEXT_DIM")
+    cad_line(msp, x - 6.0, y, x + 6.0, y, layer="CONC_OUTLINE")
+    cad_solid_tri(msp, (x, y), (x - 2.3, y + 3.8), (x + 2.3, y + 3.8), layer="CONC_OUTLINE")
     al = TextEntityAlignment.BOTTOM_RIGHT if align_right else TextEntityAlignment.BOTTOM_CENTER
     base_y = y + 4.4
     for idx, ln in enumerate(reversed(label_lines)):
-        cad_text(msp, ln, x, base_y + idx * 3.1, h=1.85, layer="TEXT_DIM", align=al)
+        cad_text(msp, ln, x, base_y + idx * 3.1, h=1.80, layer="TEXT_NOTE", align=al)
+
+
+def _draw_spherical_bearing_assembly(msp, cx: float, y_bot: float, w: float, h: float):
+    """Draw a crisp closed mechanical spherical bearing assembly (top plate + spherical calotte + bottom sole plate).
+    Uses registered CONC_OUTLINE + PT_ANCHOR layers so girders NEVER appear to float above invisible white slots!
+    """
+    h = max(1.6, float(h))
+    w = max(2.4, float(w))
+    t_pl = max(0.45, h * 0.24)
+    y_mid0 = y_bot + t_pl
+    y_mid1 = y_bot + h - t_pl
+    w_core = w * 0.78
+    # Bottom sole plate + Top masonry/sliding plate (closed crisp dark outlines)
+    cad_rect(msp, cx - w * 0.5, y_bot, w, t_pl, layer="CONC_OUTLINE")
+    cad_rect(msp, cx - w * 0.5, y_mid1, w, t_pl, layer="CONC_OUTLINE")
+    # Middle spherical calotte housing & sliding interface
+    cad_rect(msp, cx - w_core * 0.5, y_mid0, w_core, max(0.5, y_mid1 - y_mid0), layer="CONC_OUTLINE")
+    # Mechanical calotte arc/chevron & plate steel diagonals on PT_ANCHOR
+    ym = 0.5 * (y_mid0 + y_mid1)
+    cad_pl(
+        msp,
+        [(cx - w_core * 0.45, y_mid1), (cx, y_mid0 + 0.15 * (y_mid1 - y_mid0)), (cx + w_core * 0.45, y_mid1)],
+        layer="PT_ANCHOR",
+    )
+    cad_line(msp, cx - w * 0.45, y_bot, cx + w * 0.45, y_bot + t_pl, layer="PT_ANCHOR")
+    cad_line(msp, cx - w * 0.45, y_mid1, cx + w * 0.45, y_bot + h, layer="PT_ANCHOR")
+    cad_line(msp, cx - w_core * 0.45, ym, cx + w_core * 0.45, ym, layer="PT_ANCHOR")
 
 
 def _draw_earth_ground_tri(msp, cx: float, y: float, w: float = 11.0):
@@ -666,7 +693,7 @@ def _draw_earth_ground_tri(msp, cx: float, y: float, w: float = 11.0):
         cad_line(msp, cx + hw - d, y - h, cx + hw - d - h, y, layer="CONC_HIDDEN")
 
 
-def _draw_bearing_symbol(msp, cx: float, cy: float, btype: str, r: float = 2.6, show_label: bool = True, lbl_dx: float = 6.5, lbl_dy: float = 4.2):
+def _draw_bearing_symbol(msp, cx: float, cy: float, btype: str, r: float = 2.6, show_label: bool = True, lbl_dx: float = 6.5, lbl_dy: float = 4.2, label_text: str | None = None):
     """Crisp IRC:83 Spherical Bearing vector symbol: FX, TG (vertical arrows), LG (horiz arrows), FR (4-way arrows)."""
     cad_circle(msp, cx, cy, r, layer="CONC_OUTLINE")
     cad_line(msp, cx - r * 1.15, cy, cx + r * 1.15, cy, layer="CENTERLINE")
@@ -688,7 +715,9 @@ def _draw_bearing_symbol(msp, cx: float, cy: float, btype: str, r: float = 2.6, 
         cad_line(msp, cx - r, cy, cx - r - arr_len * 0.5, cy, layer="CONC_OUTLINE")
         cad_solid_tri(msp, (cx - r - arr_len, cy), (cx - r - arr_len * 0.35, cy + arr_w), (cx - r - arr_len * 0.35, cy - arr_w), layer="CONC_OUTLINE")
     if show_label:
-        cad_text(msp, btype, cx + lbl_dx, cy + lbl_dy, h=2.6, layer="TEXT_TITLE", align=TextEntityAlignment.BOTTOM_CENTER)
+        lbl = label_text if label_text is not None else btype
+        al = TextEntityAlignment.BOTTOM_LEFT if lbl_dx >= 0 else TextEntityAlignment.BOTTOM_RIGHT
+        cad_text(msp, lbl, cx + lbl_dx, cy + lbl_dy, h=2.1, layer="TEXT_TITLE", align=al)
 
 
 def _draw_support_oval(msp, cx: float, cy: float, label: str, rx: float = 9.5, ry: float = 5.2):
@@ -716,7 +745,7 @@ def _draw_quarter_cone_plan(msp, cx: float, cy: float, R: float, sign_y: int):
     cad_pl(msp, inner_pts, layer="CONC_OUTLINE")
     # Stone pitching band hatch between inner & outer arc
     band_poly = outer_pts + list(reversed(inner_pts))
-    cad_hatch_polygon(msp, band_poly, pattern="GRAVEL", scale=0.45, layer="HATCH_CONC")
+    cad_hatch_polygon(msp, band_poly, pattern="GRAVEL", scale=0.45, layer="CONC_HATCH")
     # Radial 1:1.5 alternating long/short slope hachures from corner (cx, cy) outward to r_in
     for k in range(1, 14):
         ang = math.radians(90.0 * k / 14.0) * sign_y
@@ -895,7 +924,6 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
         cad_line(msp, x_heel_e, y_ftg_e, x_heel_e, y_frl, layer="CONC_OUTLINE")
         cad_line(msp, x_heel_e, y_frl, x_dw_out, y_frl, layer="CONC_OUTLINE")
         # Stone pitching 1.5:1 sloped band
-        slope_dx = abs(x_heel_e - x_sh_out)
         pitch_t = 2.0
         sp_poly = [
             (x_heel_e, y_frl),
@@ -904,16 +932,16 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
             (x_heel_e, y_frl - pitch_t),
         ]
         cad_pl(msp, sp_poly, layer="CONC_OUTLINE", closed=True)
-        cad_hatch_polygon(msp, sp_poly, pattern="GRAVEL", scale=0.35, layer="HATCH_CONC")
+        cad_hatch_polygon(msp, sp_poly, pattern="GRAVEL", scale=0.35, layer="CONC_HATCH")
         # Slope triangle "1.5 / 1"
         mx_s = 0.5 * (x_heel_e + x_sh_out)
         my_s = 0.5 * (y_frl + y_gl) + 2.2
-        cad_line(msp, mx_s - sgn * 4.5, my_s, mx_s + sgn * 4.5, my_s, layer="TEXT_DIM")
-        cad_line(msp, mx_s - sgn * 4.5, my_s, mx_s - sgn * 4.5, my_s - 3.0, layer="TEXT_DIM")
-        cad_text(msp, "1.5", mx_s, my_s + 0.8, h=1.45, layer="TEXT_DIM", align=TextEntityAlignment.BOTTOM_CENTER)
-        cad_text(msp, "1", mx_s - sgn * 6.0, my_s - 1.5, h=1.45, layer="TEXT_DIM", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_line(msp, mx_s - sgn * 4.5, my_s, mx_s + sgn * 4.5, my_s, layer="CONC_OUTLINE")
+        cad_line(msp, mx_s - sgn * 4.5, my_s, mx_s - sgn * 4.5, my_s - 3.0, layer="CONC_OUTLINE")
+        cad_text(msp, "1.5", mx_s, my_s + 0.8, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
+        cad_text(msp, "1", mx_s - sgn * 6.0, my_s - 1.5, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
 
-        # Approach Slab (3500 x 300) + Crash barrier over approach
+        # Approach Slab (3500 x 300) + Crash barrier over approach (bottom strictly flush with road top y_frl!)
         app_w_s = float(spec["approach_L"]) * sc
         app_h_s = max(1.1, float(spec["approach_t"]) * sc)
         x_app0 = x_dw_out if sgn == 1 else (x_dw_out - app_w_s)
@@ -931,9 +959,11 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
             yb_h = y_gl + (1.5 if hi % 2 == 1 else (y_frl - y_gl) * 0.35)
             cad_line(msp, xh, yb_h, xh, y_frl, layer="CONC_HIDDEN")
 
-        # Pedestal + Spherical Bearing under girder
-        cad_rect(msp, x_cl - 2.2, y_cap_t, 4.4, max(1.6, (y_g_bot - y_cap_t) * 0.65), layer="CONC_OUTLINE")
-        cad_rect(msp, x_cl - 1.6, y_g_bot - max(1.0, (y_g_bot - y_cap_t) * 0.35), 3.2, max(1.0, (y_g_bot - y_cap_t) * 0.35), layer="TEXT_DIM")
+        # Pedestal + Crisp Closed Mechanical Spherical Bearing under girder
+        ped_h_vis = max(1.6, (y_g_bot - y_cap_t) * 0.62)
+        brg_h_vis = max(1.2, (y_g_bot - y_cap_t) - ped_h_vis)
+        cad_rect(msp, x_cl - 2.2, y_cap_t, 4.4, ped_h_vis, layer="CONC_OUTLINE")
+        _draw_spherical_bearing_assembly(msp, x_cl, y_cap_t + ped_h_vis, 3.2, brg_h_vis)
 
         # Support Centerlines & Oval Bubble (A1 / A2)
         cad_line(msp, x_exp, y_cap_b, x_exp, 550.0, layer="CENTERLINE")
@@ -954,10 +984,10 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     for sp_i in range(n_sp):
         sx0 = x_a1_exp + (sp_i * L_sp + float(spec["exp_gap"]) * 0.5) * sc
         sx1 = x_a1_exp + ((sp_i + 1) * L_sp - float(spec["exp_gap"]) * 0.5) * sc
-        # Deck Slab, Wearing Coat & Crash Barrier
+        # Deck Slab, Wearing Coat & Crash Barrier (closed cleanly flush with road top y_frl!)
         cad_rect(msp, sx0, y_ds_b, sx1 - sx0, y_wc_b - y_ds_b, layer="CONC_OUTLINE")
-        cad_line(msp, sx0, y_frl, sx1, y_frl, layer="CONC_OUTLINE")
-        cad_line(msp, sx0, y_cb_t, sx1, y_cb_t, layer="CONC_OUTLINE")
+        cad_rect(msp, sx0, y_wc_b, sx1 - sx0, y_frl - y_wc_b, layer="CONC_OUTLINE")
+        cad_rect(msp, sx0, y_frl, sx1 - sx0, y_cb_t - y_frl, layer="CONC_OUTLINE")
         # Girder profile + flange/bulb edges
         cad_rect(msp, sx0, y_g_bot, sx1 - sx0, y_ds_b - y_g_bot, layer="CONC_OUTLINE")
         cad_line(msp, sx0, y_ds_b - (float(spec["tf_edge"]) + float(spec["tf_haunch"])) * sc, sx1, y_ds_b - (float(spec["tf_edge"]) + float(spec["tf_haunch"])) * sc, layer="CONC_HIDDEN")
@@ -976,11 +1006,11 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
         cad_rect(msp, smid - 1.2, y_g_bot + 0.8, 2.4, y_ds_b - y_g_bot - 0.8, layer="CONC_OUTLINE")
         # Span label inside girder
         if sp_i == 0:
-            cad_text(msp, "PRECAST PSC GIRDER", sx0 + (sx1 - sx0) * 0.30, 0.5 * (y_g_bot + y_ds_b), h=1.85, layer="TEXT_DIM", align=TextEntityAlignment.MIDDLE_CENTER)
+            cad_text(msp, "PRECAST PSC GIRDER", sx0 + (sx1 - sx0) * 0.30, 0.5 * (y_g_bot + y_ds_b), h=1.80, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
 
-    # Detail 'A' callout box around A1 support
-    cad_rect(msp, x_a1_exp - 18.0, y_cap_b - 4.0, 50.0, y_cb_t - y_cap_b + 10.0, layer="CONC_HIDDEN")
-    cad_leader_arrow(msp, x_a1_exp + 32.0, y_cap_b + 10.0, x_a1_exp + 44.0, y_cap_b + 2.0, "'A'", h=2.8)
+    # Detail 'A' callout box around A1 support (compact so all callout leaders stay strictly OUTSIDE!)
+    cad_rect(msp, x_a1_exp - 18.0, y_cap_b - 4.0, 44.0, y_cb_t - y_cap_b + 8.0, layer="CONC_HIDDEN")
+    cad_leader_arrow(msp, x_a1_exp + 26.0, y_cap_b + 10.0, x_a1_exp + 38.0, y_cap_b + 2.0, "DETAIL 'A'", h=2.1)
 
     # Elevation Dimensions (Native AutoCAD ACI 150!)
     cad_dim_h(msp, x_a1_exp, x_a2_exp, 542.0, 536.0, f"{int(round(L_tot))} C/C OF EXP. GAP", h=1.85)
@@ -994,22 +1024,28 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     cad_dim_h_narrow_arrows(msp, x_a1_exp, x_b1, 530.0, 524.0, f"{int(round(brg_e))}", h=1.55, text_side="left")
     cad_dim_h_narrow_arrows(msp, x_b2, x_a2_exp, 530.0, 524.0, f"{int(round(brg_e))}", h=1.55, text_side="right")
 
-    # Elevation Callouts
+    # Elevation Callouts (routed strictly OUTSIDE Detail 'A' dashed box!)
     cad_leader_arrow(msp, x_a1_exp, 542.0, x_a1_exp - 18.0, 542.0, "C/L OF EXP. JOINT", h=1.65)
     cad_leader_arrow(msp, x_b1, 521.0, x_b1 + 14.0, 521.0, "C/L OF BRG.", h=1.65)
     cad_leader_arrow(msp, x_a2_exp, 542.0, x_a2_exp + 18.0, 542.0, "C/L OF EXP. JOINT", h=1.65)
     cad_leader_arrow(msp, x_b2, 521.0, x_b2 - 14.0, 521.0, "C/L OF BRG.", h=1.65, align=TextEntityAlignment.MIDDLE_RIGHT)
-    cad_leader_arrow(msp, x_a1_exp - 10.0, y_cb_t, x_a1_exp - 26.0, y_cb_t + 8.0, "RCC CRASH BARRIER (TYP.)", h=1.6)
-    cad_leader_arrow(msp, x_a1_exp, y_frl + 1.0, x_a1_exp + 18.0, y_frl + 14.0, f"{int(round(exp_gap))}mm EXP. JOINT", h=1.6)
-    # Footing dims on A2 (L_toe + ab_t + L_heel = L_ftg, edge + rise)
+    # Route RCC CRASH BARRIER cleanly on bridge span well right of Detail 'A' box (x_a1_exp + 26)
+    x_cb_tip = min(x_mid - 12.0, x_a1_exp + 44.0)
+    cad_leader_arrow(msp, x_cb_tip, y_cb_t, x_cb_tip + 10.0, y_cb_t + 11.0, "RCC CRASH BARRIER (TYP.)", h=1.55)
+    # Route EXP. JOINT cleanly at A2 (outside Detail 'A' dashed box!)
+    cad_leader_arrow(msp, x_a2_exp, y_frl + 1.0, x_a2_exp + 14.0, y_cb_t + 11.0, f"{int(round(exp_gap))}mm EXP. JOINT", h=1.55)
+    # Footing dims on A2 (L_toe + ab_t + L_heel = L_ftg — keep 2500 centered cleanly inside its footing span!)
     x_a2_cl = x_a2_exp - brg_e * sc
     x_a2_shi = x_a2_cl - ab_t * 0.5 * sc
     x_a2_sho = x_a2_cl + ab_t * 0.5 * sc
     x_a2_toe = x_a2_shi - L_toe * sc
     x_a2_heel = x_a2_sho + L_heel * sc
-    cad_dim_h_narrow_arrows(msp, x_a2_toe, x_a2_shi, y_fnd - 9.0, y_fnd - 1.0, f"{int(round(L_toe))}", h=1.5, text_side="left")
-    cad_dim_h_narrow_arrows(msp, x_a2_shi, x_a2_sho, y_fnd - 9.0, y_fnd - 1.0, f"{int(round(ab_t))}", h=1.45, text_side="center")
-    cad_dim_h(msp, x_a2_sho, x_a2_heel, y_fnd - 9.0, y_fnd - 1.0, f"{int(round(L_heel))}", h=1.55)
+    if abs(x_a2_shi - x_a2_toe) >= 8.5:
+        cad_dim_h(msp, x_a2_toe, x_a2_shi, y_fnd - 9.0, y_fnd - 1.0, f"{int(round(L_toe))}", h=1.45)
+    else:
+        cad_dim_h_narrow_arrows(msp, x_a2_toe, x_a2_shi, y_fnd - 9.0, y_fnd - 1.0, f"{int(round(L_toe))}", h=1.40, text_side="left")
+    cad_dim_h(msp, x_a2_shi, x_a2_sho, y_fnd - 9.0, y_fnd - 1.0, f"{int(round(ab_t))}", h=1.35)
+    cad_dim_h(msp, x_a2_sho, x_a2_heel, y_fnd - 9.0, y_fnd - 1.0, f"{int(round(L_heel))}", h=1.50)
     cad_dim_h(msp, x_a2_toe, x_a2_heel, y_fnd - 18.0, y_fnd - 1.0, f"{int(round(L_ftg))}", h=1.65)
     cad_dim_v(msp, y_fnd, y_ftg_e, x_a2_toe - 8.0, x_a2_toe, f"{int(round(ftg_e))}", h=1.45, left=True)
     cad_dim_v(msp, y_ftg_e, y_ftg_m, x_a2_toe - 15.0, x_a2_shi, f"{int(round(ftg_m - ftg_e))}", h=1.45, left=True)
@@ -1055,8 +1091,8 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     cad_rect(msp, x_emb_l, y_pb, x_a1_exp - x_emb_l, W * sc, layer="CONC_OUTLINE")
     cad_jagged_break_line(msp, x_emb_l, y_pb - R_cone - 3.0, x_emb_l, y_pt + R_cone + 3.0, layer="CONC_OUTLINE")
     cad_line(msp, x_app_l, y_pb, x_app_l, y_pt, layer="CONC_OUTLINE")
-    cad_text(msp, "RCC APPROACH", 0.5 * (x_app_l + x_a1_exp) - 1.8, y_pc, h=1.55, layer="TEXT_DIM", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
-    cad_text(msp, "SLAB", 0.5 * (x_app_l + x_a1_exp) + 1.8, y_pc, h=1.55, layer="TEXT_DIM", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
+    cad_text(msp, "RCC APPROACH", 0.5 * (x_app_l + x_a1_exp) - 1.8, y_pc, h=1.50, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
+    cad_text(msp, "SLAB", 0.5 * (x_app_l + x_a1_exp) + 1.8, y_pc, h=1.50, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
     # Approach embankment 1:2 hachures top & bottom
     for sy in (1, -1):
         ye0 = y_pt if sy == 1 else y_pb
@@ -1065,10 +1101,10 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
         for hi in range(1, 8):
             xh = x_emb_l + (x_cone_c - x_emb_l) * hi / 8.0
             cad_line(msp, xh, ye0, xh, ye0 + sy * R_cone * (0.95 if hi % 2 == 1 else 0.55), layer="CONC_HIDDEN")
-        cad_text(msp, "1:2", 0.5 * (x_emb_l + x_cone_c), ye0 + sy * R_cone * 0.45, h=1.45, layer="TEXT_DIM", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_text(msp, "1:2", 0.5 * (x_emb_l + x_cone_c), ye0 + sy * R_cone * 0.45, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
         # OUTWARD Quarter-Cone Embankment (EXPERIENCE.md Lesson 12!)
         _draw_quarter_cone_plan(msp, x_cone_c, ye0, R_cone, sy)
-        cad_text(msp, "1:1.5", x_cone_c + R_cone * 0.55, ye0 + sy * 4.5, h=1.45, layer="TEXT_DIM", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_text(msp, "1:1.5", x_cone_c + R_cone * 0.55, ye0 + sy * 4.5, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
 
     # Left half bridge deck (x_a1_exp .. x_mid)
     cad_rect(msp, x_a1_exp, y_pb, x_mid - x_a1_exp, W * sc, layer="CONC_OUTLINE")
@@ -1082,7 +1118,7 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
         cad_line(msp, x_a1_exp, yg - float(spec["bw_mid"]) * 0.5 * sc, x_mid, yg - float(spec["bw_mid"]) * 0.5 * sc, layer="CONC_HIDDEN")
         # Bearing pedestal square at A1
         cad_rect(msp, x_b1 - 2.2, yg - 2.2, 4.4, 4.4, layer="CONC_OUTLINE")
-        cad_hatch_polygon(msp, [(x_b1 - 1.6, yg - 1.6), (x_b1 + 1.6, yg - 1.6), (x_b1 + 1.6, yg + 1.6), (x_b1 - 1.6, yg + 1.6)], pattern="ANSI31", scale=0.4, layer="HATCH_STEEL")
+        cad_hatch_polygon(msp, [(x_b1 - 1.6, yg - 1.6), (x_b1 + 1.6, yg - 1.6), (x_b1 + 1.6, yg + 1.6), (x_b1 - 1.6, yg + 1.6)], pattern="ANSI31", scale=0.4, layer="PT_ANCHOR")
     # Drainage Spouts @ 5000 (TYP.) along both kerbs
     dr_sp_s = float(spec["drain_sp"]) * sc
     sp_xs = []
@@ -1095,17 +1131,19 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
             cad_line(msp, cx_dr - 1.2, ysp - 1.2, cx_dr + 1.2, ysp + 1.2, layer="CONC_HIDDEN")
             cad_line(msp, cx_dr - 1.2, ysp + 1.2, cx_dr + 1.2, ysp - 1.2, layer="CONC_HIDDEN")
         cx_dr += dr_sp_s
+    # Move 5000 (TYP.) drainage spout dim cleanly OUTSIDE above top deck edge!
     if len(sp_xs) >= 2:
-        y_sp_bay = y_pc + (0.5 * (gxs[-2] + gxs[-1]) * sc if len(gxs) >= 2 else 0.35 * hcw_s)
-        cad_dim_h(msp, sp_xs[0], sp_xs[1], y_sp_bay, y_pc + hcw_s - 2.0, f"{int(round(spec['drain_sp']))} (TYP.)", h=1.45)
+        cad_dim_h(msp, sp_xs[0], sp_xs[1], y_pt + 10.0, y_pc + hcw_s, f"{int(round(spec['drain_sp']))} (TYP.)", h=1.45)
 
-    # Plan Left Dims (Deck Width, Carriageway, Sg)
-    cad_dim_v(msp, y_pb, y_pt, x_emb_l + 8.0, x_emb_l + 14.0, f"{int(round(W))} DECK WIDTH", h=1.55, left=True)
-    cad_dim_v(msp, y_pc - hcw_s, y_pc + hcw_s, x_app_l - 6.0, x_app_l, f"{int(round(cw))} CARRIAGEWAY", h=1.50, left=True)
+    # Plan Left Dims (Deck Width & Carriageway cleanly OUTSIDE embankment break line x_emb_l!)
+    x_cw_dim = max(25.0, x_emb_l - 8.5)
+    x_dw_dim = max(16.0, x_emb_l - 18.5)
+    cad_dim_v(msp, y_pc - hcw_s, y_pc + hcw_s, x_cw_dim, x_emb_l, f"{int(round(cw))} CARRIAGEWAY", h=1.45, left=True)
+    cad_dim_v(msp, y_pb, y_pt, x_dw_dim, x_emb_l, f"{int(round(W))} DECK WIDTH", h=1.50, left=True)
     for gi in range(len(gxs) - 1):
         cad_dim_v(msp, y_pc + gxs[gi] * sc, y_pc + gxs[gi + 1] * sc, x_mid + 6.0, x_mid + 1.0, f"{int(round(Sg))}", h=1.45, left=False)
-    cad_leader_arrow(msp, x_a1_exp + 18.0, y_pt - 1.2, x_a1_exp + 30.0, y_pt + 16.0, "CRASH BARRIER", h=1.55)
-    cad_leader_arrow(msp, x_a1_exp + 18.0, y_pb + 1.2, x_a1_exp + 30.0, y_pb - 16.0, "CRASH BARRIER", h=1.55)
+    cad_leader_arrow(msp, x_mid - 26.0, y_pt - 1.0, x_mid - 38.0, y_pt + 19.0, "CRASH BARRIER", h=1.50, align=TextEntityAlignment.MIDDLE_RIGHT)
+    cad_leader_arrow(msp, x_a1_exp + 18.0, y_pb + 1.0, x_a1_exp + 30.0, y_pb - 16.0, "CRASH BARRIER", h=1.50)
 
     # --- CENTER SPLIT DIVIDER (HALF TOP PLAN | HALF BOTTOM PLAN) ---
     cad_line(msp, x_mid, y_pb - 68.0, x_mid, y_pt + 42.0, layer="CENTERLINE")
@@ -1118,9 +1156,68 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     cad_text(msp, "HALF BOTTOM PLAN", x_mid + 38.0, y_div + 3.0, h=2.2, layer="TEXT_TITLE", align=TextEntityAlignment.BOTTOM_CENTER)
     cad_title_underlined(msp, "PLAN", f"(SCALE {sc_label})", x_mid, y_div - 12.0, h=2.6)
 
-    # --- RIGHT HALF: HALF BOTTOM PLAN (SECTION 1-1 Cut + A2 Foundation & Solid Return Wall Plan) ---
-    x_sec_cut = x_mid + 38.0
+    # --- RIGHT HALF: HALF BOTTOM PLAN (Continuous Girder Soffits, Cross Diaphragms, Bearings, Connected 1-1 Cut Line & A2 Foundation!) ---
+    # Continuous deck soffit edges from midspan CL to A2 expansion line
+    cad_line(msp, x_mid, y_pt, x_a2_exp, y_pt, layer="CONC_OUTLINE")
+    cad_line(msp, x_mid, y_pb, x_a2_exp, y_pb, layer="CONC_OUTLINE")
+    cad_line(msp, x_a2_exp, y_pb, x_a2_exp, y_pt, layer="CONC_OUTLINE")
+
+    # Continuous bottom-view girder soffits (bottom bulb -> taper -> end-block) & bearings at A2
+    hb_b_s = float(spec["bf_bot"]) * 0.5 * sc
+    hb_e_s = float(spec["bw_end"]) * 0.5 * sc
+    eb_s_p = float(spec["end_block_L"]) * sc
+    tp_s_p = float(spec["taper_L"]) * sc
+    x_a2_eb = max(x_mid + 6.0, x_a2_exp - eb_s_p)
+    x_a2_tp = max(x_mid + 2.0, x_a2_eb - tp_s_p)
+    for gy in gxs:
+        yg = y_pc + gy * sc
+        cad_line(msp, x_mid, yg, x_a2_exp, yg, layer="CENTERLINE")
+        for sy in (-1.0, 1.0):
+            # Continuous girder soffit edge from midspan CL through taper to A2 end block
+            pts_soff = [
+                (x_mid, yg + sy * hb_b_s),
+                (x_a2_tp, yg + sy * hb_b_s),
+                (x_a2_eb, yg + sy * hb_e_s),
+                (x_a2_exp, yg + sy * hb_e_s),
+            ]
+            cad_pl(msp, pts_soff, layer="CONC_OUTLINE")
+        # Bearing pedestal + spherical bearing box at A2 (x_b2)
+        cad_rect(msp, x_b2 - 2.4, yg - 2.4, 4.8, 4.8, layer="CONC_OUTLINE")
+        cad_hatch_polygon(
+            msp,
+            [(x_b2 - 1.7, yg - 1.7), (x_b2 + 1.7, yg - 1.7), (x_b2 + 1.7, yg + 1.7), (x_b2 - 1.7, yg + 1.7)],
+            pattern="ANSI31",
+            scale=0.4,
+            layer="PT_ANCHOR",
+        )
+
+    # Cross Diaphragms in HALF BOTTOM PLAN (mid-span right half, intermediate quarter diaphragm, and A2 end diaphragm!)
+    xg_half_t = max(1.0, 300.0 * 0.5 * sc)
+    diaph_xs = [x_mid + xg_half_t, x_b2]
+    if (x_a2_toe - x_mid) > 36.0:
+        diaph_xs.insert(1, x_mid + 0.50 * (x_b2 - x_mid))
+    for gi in range(len(gxs) - 1):
+        yg0 = y_pc + gxs[gi] * sc + hb_b_s
+        yg1 = y_pc + gxs[gi + 1] * sc - hb_b_s
+        if yg1 > yg0 + 0.4:
+            for xd in diaph_xs:
+                x_d0 = x_mid if abs(xd - (x_mid + xg_half_t)) < 0.2 else (xd - xg_half_t)
+                w_d = xg_half_t if abs(xd - (x_mid + xg_half_t)) < 0.2 else (2.0 * xg_half_t)
+                cad_rect(msp, x_d0, yg0, w_d, yg1 - yg0, layer="CONC_OUTLINE")
+
+    # Intermediate piers in right half for multi-span bridges
+    for pi in range(1, n_sp):
+        xp = x_a1_exp + pi * L_sp * sc
+        if xp > x_mid + 2.0:
+            cad_rect(msp, xp - 1200.0 * sc, y_pb, 2400.0 * sc, W * sc, layer="CONC_OUTLINE")
+
+    # Connected Section 1-1 Cut Line + Top/Bottom Cut Arrows across deck & girders!
+    x_sec_cut = x_mid + max(18.0, min(42.0, (x_a2_toe - x_mid) * 0.55))
+    cad_line(msp, x_sec_cut, y_pb - 22.0, x_sec_cut, y_pt + 22.0, layer="CENTERLINE")
+    cad_line(msp, x_sec_cut, y_pb - 22.0, x_sec_cut, y_pb - 14.0, layer="CONC_OUTLINE")
+    cad_line(msp, x_sec_cut, y_pt + 14.0, x_sec_cut, y_pt + 22.0, layer="CONC_OUTLINE")
     cad_cut_marker(msp, "1", x_sec_cut, y_pt + 22.0, y_pb - 22.0, direction=1)
+
     # A2 Sloped Open Raft Footing + Shaft + Solid Return Walls (100% synced L_toe + ab_t + L_heel = L_ftg!)
     cad_rect(msp, x_a2_toe, y_pb, x_a2_heel - x_a2_toe, W * sc, layer="CONC_OUTLINE")
     cad_rect(msp, x_a2_shi, y_pb, x_a2_sho - x_a2_shi, W * sc, layer="CONC_OUTLINE")
@@ -1132,53 +1229,89 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     cad_line(msp, x_a2_sho, y_pt - rw_t_s - h_ret_s, x_a2_sho + h_ret_s, y_pt - rw_t_s, layer="CONC_OUTLINE")
     cad_line(msp, x_a2_sho, y_pb + rw_t_s + h_ret_s, x_a2_sho + h_ret_s, y_pb + rw_t_s, layer="CONC_OUTLINE")
     cad_leader_arrow(msp, x_a2_sho + 8.0, y_pt, x_a2_sho + 20.0, y_pt + 24.0, "RCC SOLID RETURN WALL (TYP.)", h=1.55)
-    cad_dim_v(msp, y_pb, y_pt, x_a2_toe - 8.0, x_a2_toe, f"{int(round(W))}", h=1.55, left=True)
-    cad_dim_h_narrow_arrows(msp, x_a2_toe, x_a2_shi, y_pb - 9.0, y_pb - 1.0, f"{int(round(L_toe))}", h=1.45, text_side="left")
-    cad_dim_h_narrow_arrows(msp, x_a2_shi, x_a2_sho, y_pb - 9.0, y_pb - 1.0, f"{int(round(ab_t))}", h=1.20, text_side="center")
-    cad_dim_h(msp, x_a2_sho, x_a2_heel, y_pb - 9.0, y_pb - 1.0, f"{int(round(L_heel))}", h=1.50)
+    # Place A2 width dim on RIGHT side of A2 heel (never crossing continuous girders!)
+    cad_dim_v(msp, y_pb, y_pt, x_a2_heel + 10.0, x_a2_heel, f"{int(round(W))}", h=1.50, left=False)
+    if abs(x_a2_shi - x_a2_toe) >= 8.5:
+        cad_dim_h(msp, x_a2_toe, x_a2_shi, y_pb - 9.0, y_pb - 1.0, f"{int(round(L_toe))}", h=1.40)
+    else:
+        cad_dim_h_narrow_arrows(msp, x_a2_toe, x_a2_shi, y_pb - 9.0, y_pb - 1.0, f"{int(round(L_toe))}", h=1.35, text_side="left")
+    cad_dim_h(msp, x_a2_shi, x_a2_sho, y_pb - 9.0, y_pb - 1.0, f"{int(round(ab_t))}", h=1.25)
+    cad_dim_h(msp, x_a2_sho, x_a2_heel, y_pb - 9.0, y_pb - 1.0, f"{int(round(L_heel))}", h=1.45)
     cad_dim_h(msp, x_a2_toe, x_a2_heel, y_pb - 18.0, y_pb - 1.0, f"{int(round(L_ftg))}", h=1.60)
 
     # =========================================================================
-    # VIEW 3 (TOP-RIGHT): LEGEND:-
+    # VIEW 3 (TOP-RIGHT): CRISP FRAMED ENGINEERING LEGEND PANEL (SYMBOLS + ABBREVIATIONS!)
     # =========================================================================
-    lx, ly = 655.0, 560.0
-    cad_text(msp, "LEGEND:-", lx, ly, h=2.4, layer="TEXT_TITLE")
-    cad_line(msp, lx, ly - 1.2, lx + 24.0, ly - 1.2, layer="TEXT_TITLE")
+    lx0, ly_top, lw_box, lh_box = 636.0, 568.0, 188.0, 214.0
+    cad_rect(msp, lx0, ly_top - lh_box, lw_box, lh_box, layer="TITLE_BLOCK")
+    cad_rect(msp, lx0, ly_top - 10.0, lw_box, 10.0, layer="TITLE_BLOCK")
+    cad_text(msp, "LEGEND:-  SYMBOLS & ABBREVIATIONS", lx0 + lw_box * 0.5, ly_top - 5.0, h=2.0, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+
+    # Part A: Graphical Engineering Symbols (6 key GAD items!)
+    sym_y = ly_top - 17.5
+    sym_step = 11.5
+    # 1. RCC Approach Slab
+    cad_rect(msp, lx0 + 6.0, sym_y - 2.6, 16.0, 5.2, layer="CONC_OUTLINE")
+    cad_line(msp, lx0 + 8.0, sym_y, lx0 + 20.0, sym_y, layer="CONC_HIDDEN")
+    cad_text(msp, "RCC APPROACH SLAB (300mm THK.)", lx0 + 28.0, sym_y, h=1.50, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+    sym_y -= sym_step
+    # 2. Stone Pitching (1:1.5)
+    cad_rect(msp, lx0 + 6.0, sym_y - 2.6, 16.0, 5.2, layer="CONC_OUTLINE")
+    cad_hatch_polygon(msp, [(lx0 + 6.0, sym_y - 2.6), (lx0 + 22.0, sym_y - 2.6), (lx0 + 22.0, sym_y + 2.6), (lx0 + 6.0, sym_y + 2.6)], pattern="GRAVEL", scale=0.35, layer="CONC_HATCH")
+    cad_text(msp, "STONE PITCHING / QUADRANTS (1:1.5)", lx0 + 28.0, sym_y, h=1.50, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+    sym_y -= sym_step
+    # 3. Spherical Bearing (FX/LG/TG/FR)
+    _draw_bearing_symbol(msp, lx0 + 14.0, sym_y, "FR", r=1.8, show_label=False)
+    cad_text(msp, "SPHERICAL BEARING (FX / LG / TG / FR)", lx0 + 28.0, sym_y, h=1.50, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+    sym_y -= sym_step
+    # 4. Drainage Spout
+    cad_rect(msp, lx0 + 11.0, sym_y - 2.2, 6.0, 4.4, layer="CONC_OUTLINE")
+    cad_line(msp, lx0 + 11.0, sym_y - 2.2, lx0 + 17.0, sym_y + 2.2, layer="CONC_HIDDEN")
+    cad_line(msp, lx0 + 11.0, sym_y + 2.2, lx0 + 17.0, sym_y - 2.2, layer="CONC_HIDDEN")
+    cad_text(msp, f"DRAINAGE SPOUT (@ {int(round(spec['drain_sp']))}mm C/C)", lx0 + 28.0, sym_y, h=1.50, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+    sym_y -= sym_step
+    # 5. Expansion Joint
+    cad_rect(msp, lx0 + 8.0, sym_y - 2.5, 12.0, 5.0, layer="CONC_OUTLINE")
+    cad_line(msp, lx0 + 8.0, sym_y - 2.5, lx0 + 20.0, sym_y + 2.5, layer="PT_ANCHOR")
+    cad_line(msp, lx0 + 8.0, sym_y + 2.5, lx0 + 20.0, sym_y - 2.5, layer="PT_ANCHOR")
+    cad_text(msp, f"EXPANSION JOINT ({int(round(exp_gap))}mm STRIP SEAL)", lx0 + 28.0, sym_y, h=1.50, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+    sym_y -= sym_step
+    # 6. FRL / HFL / GL Level Datum
+    cad_line(msp, lx0 + 8.0, sym_y - 2.0, lx0 + 20.0, sym_y - 2.0, layer="CONC_OUTLINE")
+    cad_solid_tri(msp, (lx0 + 14.0, sym_y - 2.0), (lx0 + 11.8, sym_y + 1.8), (lx0 + 16.2, sym_y + 1.8), layer="CONC_OUTLINE")
+    cad_text(msp, "F.R.L / H.F.L / G.L / FDN. DATUM", lx0 + 28.0, sym_y, h=1.50, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+
+    # Separator line before Abbreviations table
+    y_sep = sym_y - 6.8
+    cad_line(msp, lx0, y_sep, lx0 + lw_box, y_sep, layer="TITLE_BLOCK")
     legend_items = [
         ("F.R.L", "FINISHED ROAD LEVEL"),
         ("H.F.L", "HIGH FLOOD LEVEL"),
-        ("C/L", "CENTER LINE"),
-        ("LVL.", "LEVEL"),
-        ("TYP.", "TYPICAL"),
-        ("THK.", "THICKNESS"),
-        ("C/C", "CENTER TO CENTER"),
-        ("G.L", "GROUND LEVEL"),
-        ("LBL.", "LOWEST BED LEVEL"),
-        ("M.S.L", "MAXIMUM SCOUR LEVEL"),
-        ("MIN.", "MINIMUM"),
-        ("FDN.", "FOUNDING LEVEL"),
-        ("EXP.", "EXPANSION"),
-        ("BRG.", "BEARING"),
-        ("FX", "FIXED BEARING"),
-        ("TG", "TRANSVERSE GUIDED BEARING"),
-        ("LG", "LONGITUDINAL GUIDED BEARING"),
-        ("FR", "FREE SLIDING BEARING"),
+        ("G.L / FDN.", "GROUND / FOUNDING LEVEL"),
+        ("C/L / C/C", "CENTER LINE / CENTER TO CENTER"),
+        ("TYP. / THK.", "TYPICAL / THICKNESS"),
+        ("EXP. / BRG.", "EXPANSION / BEARING"),
+        ("FX (B1)", "FIXED SPHERICAL BEARING"),
+        ("LG (B2)", "LONGITUDINAL GUIDED BEARING"),
+        ("TG (B3)", "TRANSVERSE GUIDED BEARING"),
+        ("FR (B4)", "FREE SLIDING BEARING"),
         ("LHS / RHS", "LEFT / RIGHT HAND SIDE"),
         ("U/S / D/S", "UPSTREAM / DOWNSTREAM"),
     ]
     for idx, (k_txt, v_txt) in enumerate(legend_items):
-        ry = ly - 7.5 - idx * 6.5
-        cad_text(msp, k_txt, lx, ry, h=1.55, layer="TEXT_DIM")
-        cad_text(msp, ":", lx + 26.0, ry, h=1.55, layer="TEXT_DIM")
-        cad_text(msp, v_txt, lx + 31.0, ry, h=1.55, layer="TEXT_DIM")
+        ry = y_sep - 6.8 - idx * 9.6
+        cad_text(msp, k_txt, lx0 + 6.0, ry, h=1.45, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_LEFT)
+        cad_text(msp, ":", lx0 + 44.0, ry, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_text(msp, v_txt, lx0 + 48.0, ry, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
 
     # =========================================================================
     # VIEW 4 (BOTTOM-RIGHT): CROSS SECTION OF PSC GIRDER (AT SUPPORT & AT MID SPAN)
     # =========================================================================
     sc_g = min(1.0 / 32.0, 96.0 / max(1000.0, Dg))
+    sc_g_lbl = f"1:{int(round(1.0 / sc_g))}"
     y_gs0 = 152.0
-    cx_sup = 678.0
-    cx_mid = 760.0
+    cx_sup = 674.0
+    cx_mid = 764.0
     _draw_psc_girder_profile(msp, cx_sup, y_gs0, sc_g, spec, is_support=True)
     _draw_psc_girder_profile(msp, cx_mid, y_gs0, sc_g, spec, is_support=False)
 
@@ -1190,25 +1323,37 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     tbe_s = float(spec["tb_edge"]) * sc_g
     tbh_s = float(spec["tb_haunch"]) * sc_g
 
-    # Support dims (exact parametric tf_haunch_end — fixes PDF typo "29"!)
+    # Support dims (exact parametric tf_haunch_end — cleanly called out with leader when narrow so ZERO smashed witness lines!)
     tfh_e_s = float(spec["tf_haunch_end"]) * sc_g
     cad_dim_h(msp, cx_sup - ht_s, cx_sup + ht_s, y_gs0 + Dg_s + 8.0, y_gs0 + Dg_s, f"{int(round(spec['bf_top']))}", h=1.55)
     cad_dim_h(msp, cx_sup - float(spec["bw_end"]) * 0.5 * sc_g, cx_sup + float(spec["bw_end"]) * 0.5 * sc_g, y_gs0 - 8.0, y_gs0, f"{int(round(spec['bw_end']))}", h=1.55)
-    cad_dim_v(msp, y_gs0 + Dg_s - tfe_s, y_gs0 + Dg_s, cx_sup + ht_s + 6.5, cx_sup + ht_s, f"{int(round(spec['tf_edge']))}", h=1.35, left=False)
-    if tfh_e_s > 0.15:
-        cad_dim_v(msp, y_gs0 + Dg_s - tfe_s - tfh_e_s, y_gs0 + Dg_s - tfe_s, cx_sup + ht_s + 12.5, cx_sup + ht_s, f"{spec['tf_haunch_end']:g}", h=1.25, left=False, outside_shift=-3.2)
-    cad_dim_v(msp, y_gs0, y_gs0 + Dg_s, cx_sup + ht_s + 20.0, cx_sup + ht_s, f"{int(round(Dg))}", h=1.55, left=False)
+    cad_dim_v(msp, y_gs0 + Dg_s - tfe_s, y_gs0 + Dg_s, cx_sup + ht_s + 6.5, cx_sup + ht_s, f"{int(round(spec['tf_edge']))}", h=1.35, left=False, outside_shift=2.6)
+    if tfh_e_s >= 2.8:
+        cad_dim_v(msp, y_gs0 + Dg_s - tfe_s - tfh_e_s, y_gs0 + Dg_s - tfe_s, cx_sup + ht_s + 13.0, cx_sup + ht_s, f"{spec['tf_haunch_end']:g}", h=1.25, left=False, outside_shift=-2.8)
+    elif tfh_e_s > 0.05:
+        cad_leader_arrow(
+            msp,
+            cx_sup - ht_s + 1.2,
+            y_gs0 + Dg_s - tfe_s - 0.5 * tfh_e_s,
+            cx_sup - ht_s - 9.0,
+            y_gs0 + Dg_s - tfe_s - 7.0,
+            f"HAUNCH {spec['tf_haunch_end']:g}",
+            h=1.35,
+            align=TextEntityAlignment.MIDDLE_RIGHT,
+        )
+    cad_dim_v(msp, y_gs0, y_gs0 + Dg_s, cx_sup + ht_s + 18.0, cx_sup + ht_s, f"{int(round(Dg))}", h=1.55, left=False)
 
-    # Mid-span dims
+    # Mid-span dims (cleanly staggered 150 / 100 and left-side horizontal web width 300!)
     cad_dim_h(msp, cx_mid - ht_s, cx_mid + ht_s, y_gs0 + Dg_s + 8.0, y_gs0 + Dg_s, f"{int(round(spec['bf_top']))}", h=1.55)
     cad_dim_h(msp, cx_mid - hb_s, cx_mid + hb_s, y_gs0 - 8.0, y_gs0, f"{int(round(spec['bf_bot']))}", h=1.55)
-    cad_dim_h_narrow_arrows(msp, cx_mid - float(spec["bw_mid"]) * 0.5 * sc_g, cx_mid + float(spec["bw_mid"]) * 0.5 * sc_g, y_gs0 + Dg_s * 0.5, y_gs0 + Dg_s * 0.5, f"{int(round(spec['bw_mid']))}", h=1.45, text_side="right")
-    cad_dim_v(msp, y_gs0 + Dg_s - tfe_s, y_gs0 + Dg_s, cx_mid + ht_s + 6.5, cx_mid + ht_s, f"{int(round(spec['tf_edge']))}", h=1.35, left=False)
-    cad_dim_v(msp, y_gs0 + Dg_s - tfe_s - tfh_s, y_gs0 + Dg_s - tfe_s, cx_mid + ht_s + 12.5, cx_mid + ht_s, f"{int(round(spec['tf_haunch']))}", h=1.30, left=False, outside_shift=-3.0)
-    cad_dim_v(msp, y_gs0 + tbe_s + tbh_s, y_gs0 + Dg_s - tfe_s - tfh_s, cx_mid + ht_s + 6.5, cx_mid + ht_s, f"{int(round(spec['web_h']))}", h=1.45, left=False)
-    cad_dim_v(msp, y_gs0 + tbe_s, y_gs0 + tbe_s + tbh_s, cx_mid + ht_s + 6.5, cx_mid + ht_s, f"{int(round(spec['tb_haunch']))}", h=1.35, left=False)
-    cad_dim_v(msp, y_gs0, y_gs0 + tbe_s, cx_mid + ht_s + 6.5, cx_mid + ht_s, f"{int(round(spec['tb_edge']))}", h=1.35, left=False)
-    cad_dim_v(msp, y_gs0, y_gs0 + Dg_s, cx_mid + ht_s + 20.0, cx_mid + ht_s, f"{int(round(Dg))}", h=1.55, left=False)
+    # Clean horizontal web width 300 placed in the open left space between Support & Mid-Span sections!
+    cad_dim_h_narrow_arrows(msp, cx_mid - float(spec["bw_mid"]) * 0.5 * sc_g, cx_mid + float(spec["bw_mid"]) * 0.5 * sc_g, y_gs0 + Dg_s * 0.48, y_gs0 + Dg_s * 0.48, f"{int(round(spec['bw_mid']))}", h=1.45, text_side="left")
+    cad_dim_v(msp, y_gs0 + Dg_s - tfe_s, y_gs0 + Dg_s, cx_mid + ht_s + 6.5, cx_mid + ht_s, f"{int(round(spec['tf_edge']))}", h=1.35, left=False, outside_shift=3.2)
+    cad_dim_v(msp, y_gs0 + Dg_s - tfe_s - tfh_s, y_gs0 + Dg_s - tfe_s, cx_mid + ht_s + 13.5, cx_mid + ht_s, f"{int(round(spec['tf_haunch']))}", h=1.30, left=False, outside_shift=-3.2)
+    cad_dim_v(msp, y_gs0 + tbe_s + tbh_s, y_gs0 + Dg_s - tfe_s - tfh_s, cx_mid + ht_s + 6.5, cx_mid + ht_s, f"{int(round(spec['web_h']))}", h=1.40, left=False)
+    cad_dim_v(msp, y_gs0 + tbe_s, y_gs0 + tbe_s + tbh_s, cx_mid + ht_s + 6.5, cx_mid + ht_s, f"{int(round(spec['tb_haunch']))}", h=1.30, left=False)
+    cad_dim_v(msp, y_gs0, y_gs0 + tbe_s, cx_mid + ht_s + 13.5, cx_mid + ht_s, f"{int(round(spec['tb_edge']))}", h=1.30, left=False, outside_shift=-2.8)
+    cad_dim_v(msp, y_gs0, y_gs0 + Dg_s, cx_mid + ht_s + 21.5, cx_mid + ht_s, f"{int(round(Dg))}", h=1.55, left=False)
 
     cad_text(msp, "AT SUPPORT", cx_sup, y_gs0 - 19.0, h=1.9, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_line(msp, cx_sup - 15.0, y_gs0 - 20.5, cx_sup + 15.0, y_gs0 - 20.5, layer="TEXT_TITLE")
@@ -1217,7 +1362,7 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     cad_title_underlined(
         msp,
         f"CROSS SECTION OF PSC GIRDER (FOR {span_m:g}m. SPAN)",
-        "(SCALE 1:50)",
+        f"(SCALE {sc_g_lbl})",
         0.5 * (cx_sup + cx_mid),
         y_gs0 - 30.0,
         h=2.05,
@@ -1255,23 +1400,27 @@ def generate_gad_sheet_02(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     ab_t = float(spec["ab_t"])
     cap_w = float(spec["cap_w"])
 
+    tot_h_mm = ftg_m + H_sh + cap_d + H_dw + 950.0
+    sc1 = min(1.0 / 54.0, 200.0 / max(1.0, W), 192.0 / max(1.0, tot_h_mm))
+    sc2 = min(1.0 / 35.0, 118.0 / max(1.0, cap_d + H_dw))
+    sc1_lbl = f"1:{int(round(1.0 / sc1))}"
+    sc2_lbl = f"1:{int(round(1.0 / sc2))}"
+
     draw_a1_border_and_titleblock(
         msp,
         title=f"GENERAL ARRANGEMENT DRAWING — SECTION 1-1, DETAIL-'A' & NOTES ({n_sp}x{span_m:g}m)",
         subtitle="BRIDGE CROSS-SECTION, ABUTMENT EXP. JOINT DETAIL & NOTES",
         dwg_no="AIC-PSC-GAD-02",
-        scale_txt="1:75",
+        scale_txt=f"{sc1_lbl} / {sc2_lbl}",
         sheet_meta=f"W={int(round(W))}mm ({n_g}G @ {int(round(Sg))} C/C) | FRL {spec['frl_m']:.3f}m | ZONE-{spec['seismic_zone']}",
         project_title="PSC I-GIRDER BRIDGE — GENERAL ARRANGEMENT",
     )
 
     # =========================================================================
-    # VIEW 1 (TOP-LEFT): SECTION 1-1 (SCALE 1:75, M-27 100% SAFE FOR 2..6 GIRDERS!)
+    # VIEW 1 (TOP-LEFT): SECTION 1-1 (DYNAMIC SCALE, M-27 100% SAFE FOR 2..6 GIRDERS!)
     # =========================================================================
-    tot_h_mm = ftg_m + H_sh + cap_d + H_dw + 950.0
-    sc1 = min(1.0 / 54.0, 210.0 / max(1.0, W), 212.0 / max(1.0, tot_h_mm))
-    cx1 = 228.0
-    y1_fnd = 330.0
+    cx1 = 224.0
+    y1_fnd = 342.0
     hw1 = W * 0.5 * sc1
     hcw1 = cw * 0.5 * sc1
     cb_s = cb_w * sc1
@@ -1286,12 +1435,12 @@ def generate_gad_sheet_02(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     y1_wc_edge = y1_frl - camber_drop
     y1_ds_edge = y1_wc_edge - (wc + ds) * sc1
     y1_g_bot = y1_ds_edge - Dg * sc1
-    y1_ped_t = y1_g_bot - 120.0 * sc1
+    y1_ped_t = y1_g_bot - max(2.4, 150.0 * sc1)
 
     # 100mm PCC Levelling Course + Sloped Footing + Wall Abutment + Cap
-    pcc_h = max(1.6, float(spec["pcc_t"]) * sc1)
+    pcc_h = max(1.8, float(spec["pcc_t"]) * sc1)
     cad_rect(msp, cx1 - hw1 - 2.2, y1_fnd - pcc_h, 2.0 * hw1 + 4.4, pcc_h, layer="CONC_OUTLINE")
-    cad_hatch_polygon(msp, [(cx1 - hw1 - 2.2, y1_fnd - pcc_h), (cx1 + hw1 + 2.2, y1_fnd - pcc_h), (cx1 + hw1 + 2.2, y1_fnd), (cx1 - hw1 - 2.2, y1_fnd)], pattern="GRAVEL", scale=0.35, layer="HATCH_CONC")
+    cad_hatch_polygon(msp, [(cx1 - hw1 - 2.2, y1_fnd - pcc_h), (cx1 + hw1 + 2.2, y1_fnd - pcc_h), (cx1 + hw1 + 2.2, y1_fnd), (cx1 - hw1 - 2.2, y1_fnd)], pattern="GRAVEL", scale=0.35, layer="CONC_HATCH")
     cad_rect(msp, cx1 - hw1, y1_fnd, 2.0 * hw1, y1_ftg_m - y1_fnd, layer="CONC_OUTLINE")
     cad_line(msp, cx1 - hw1, y1_ftg_e, cx1 + hw1, y1_ftg_e, layer="CONC_OUTLINE")
     cad_rect(msp, cx1 - hw1, y1_ftg_m, 2.0 * hw1, y1_cap_b - y1_ftg_m, layer="CONC_OUTLINE")
@@ -1342,15 +1491,16 @@ def generate_gad_sheet_02(spec: dict[str, Any], out_path: Path) -> dict[str, Any
         # Inclined Drainage Spout under kerb
         cad_pl(msp, [(xi, y1_wc_edge - 0.5), (xi + sgn * 2.5, y1_wc_edge - 0.5), (xi + sgn * 7.5, y1_ds_edge - 6.0), (xi + sgn * 5.8, y1_ds_edge - 6.5)], layer="CONC_OUTLINE", closed=True)
 
-    # ALL n_girders (2..6) strictly inside deck_w (M-27 guaranteed!) + Pedestals + Bearings
+    # ALL n_girders (2..6) strictly inside deck_w (M-27 guaranteed!) + Pedestals + Crisp Closed Spherical Bearings!
     pb_s = min(float(spec["ped_b"]) * sc1, Sg * 0.44 * sc1)
     for gi, gx in enumerate(gxs):
         xg_c = cx1 + gx * sc1
         _draw_psc_girder_profile(msp, xg_c, y1_g_bot, sc1, spec, is_support=False)
         cad_line(msp, xg_c, y1_cap_b - 4.0, xg_c, y1_ds_edge + 2.0, layer="CENTERLINE")
-        # Pedestal + Bearing
-        cad_rect(msp, xg_c - pb_s * 0.5, y1_cap_t, pb_s, max(2.2, y1_ped_t - y1_cap_t), layer="CONC_OUTLINE")
-        cad_rect(msp, xg_c - pb_s * 0.32, y1_ped_t, pb_s * 0.64, max(1.4, y1_g_bot - y1_ped_t), layer="TEXT_DIM")
+        # Pedestal + Crisp Closed Mechanical Spherical Bearing Assembly (never floats!)
+        ped_h_actual = max(2.2, y1_ped_t - y1_cap_t)
+        cad_rect(msp, xg_c - pb_s * 0.5, y1_cap_t, pb_s, ped_h_actual, layer="CONC_OUTLINE")
+        _draw_spherical_bearing_assembly(msp, xg_c, y1_cap_t + ped_h_actual, pb_s * 0.68, max(2.0, y1_g_bot - (y1_cap_t + ped_h_actual)))
 
     # Seismic Stoppers (ANSI31 hatched): 2 outer transverse + (n_g - 1) inner longitudinal stoppers with C/L OF JACK arrows!
     st_h_s = max(8.0, float(spec["ts_h"]) * sc1)
@@ -1358,21 +1508,21 @@ def generate_gad_sheet_02(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     for sgn in (-1, 1):
         xs0 = (cx1 - hw1) if sgn == -1 else (cx1 + hw1 - ts_w_s)
         cad_rect(msp, xs0, y1_cap_t, ts_w_s, st_h_s, layer="CONC_OUTLINE")
-        cad_hatch_polygon(msp, [(xs0, y1_cap_t), (xs0 + ts_w_s, y1_cap_t), (xs0 + ts_w_s, y1_cap_t + st_h_s), (xs0, y1_cap_t + st_h_s)], pattern="ANSI31", scale=0.85, layer="HATCH_STEEL")
+        cad_hatch_polygon(msp, [(xs0, y1_cap_t), (xs0 + ts_w_s, y1_cap_t), (xs0 + ts_w_s, y1_cap_t + st_h_s), (xs0, y1_cap_t + st_h_s)], pattern="ANSI31", scale=0.85, layer="PT_ANCHOR")
     ls_l_s = min(float(spec["ls_l"]) * sc1, max(4.5, (Sg - float(spec["bf_bot"])) * 0.55 * sc1))
     for bi in range(n_g - 1):
         xb_mid = cx1 + 0.5 * (gxs[bi] + gxs[bi + 1]) * sc1
         cad_rect(msp, xb_mid - ls_l_s * 0.5, y1_cap_t, ls_l_s, st_h_s, layer="CONC_OUTLINE")
-        cad_hatch_polygon(msp, [(xb_mid - ls_l_s * 0.5, y1_cap_t), (xb_mid + ls_l_s * 0.5, y1_cap_t), (xb_mid + ls_l_s * 0.5, y1_cap_t + st_h_s), (xb_mid - ls_l_s * 0.5, y1_cap_t + st_h_s)], pattern="ANSI31", scale=0.85, layer="HATCH_STEEL")
+        cad_hatch_polygon(msp, [(xb_mid - ls_l_s * 0.5, y1_cap_t), (xb_mid + ls_l_s * 0.5, y1_cap_t), (xb_mid + ls_l_s * 0.5, y1_cap_t + st_h_s), (xb_mid - ls_l_s * 0.5, y1_cap_t + st_h_s)], pattern="ANSI31", scale=0.85, layer="PT_ANCHOR")
         # Bold upward C/L OF JACK arrow in every bay
         cad_line(msp, xb_mid, y1_cap_b - 5.0, xb_mid, y1_cap_t + st_h_s + 2.0, layer="CENTERLINE")
         cad_solid_tri(msp, (xb_mid, y1_cap_t + st_h_s * 0.85), (xb_mid - 1.5, y1_cap_t + st_h_s * 0.45), (xb_mid + 1.5, y1_cap_t + st_h_s * 0.45), layer="CONC_OUTLINE")
 
     # Section 1-1 Centerline, Slope Arrows, Dimensions & Labels
     cad_line(msp, cx1, y1_ds_edge, cx1, y1_frl + 15.0, layer="CENTERLINE")
-    cad_text(msp, "C/L OF STRUCTURE", cx1 + 2.0, y1_frl + 12.5, h=1.55, layer="TEXT_DIM")
-    cad_text(msp, f"SLOPE {spec['camber_pct']:.1f}%", cx1 - hcw1 * 0.5, y1_frl + 6.5, h=1.45, layer="TEXT_DIM", align=TextEntityAlignment.BOTTOM_CENTER)
-    cad_text(msp, f"SLOPE {spec['camber_pct']:.1f}%", cx1 + hcw1 * 0.5, y1_frl + 6.5, h=1.45, layer="TEXT_DIM", align=TextEntityAlignment.BOTTOM_CENTER)
+    cad_text(msp, "C/L OF STRUCTURE", cx1 + 2.0, y1_frl + 12.5, h=1.55, layer="TEXT_NOTE")
+    cad_text(msp, f"SLOPE {spec['camber_pct']:.1f}%", cx1 - hcw1 * 0.5, y1_frl + 6.5, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
+    cad_text(msp, f"SLOPE {spec['camber_pct']:.1f}%", cx1 + hcw1 * 0.5, y1_frl + 6.5, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
 
     y_top_d = y1_wc_edge + 900.0 * sc1 + 8.0
     cad_dim_h(msp, cx1 - hcw1, cx1 + hcw1, y_top_d + 6.0, y1_wc_edge + 900.0 * sc1, f"{int(round(cw))} CARRIAGEWAY", h=1.55)
@@ -1380,12 +1530,12 @@ def generate_gad_sheet_02(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     cad_dim_h_narrow_arrows(msp, cx1 - hw1, cx1 - hcw1, y_top_d + 6.0, y1_wc_edge + 900.0 * sc1, f"{int(round(cb_w))}", h=1.4, text_side="left")
     cad_dim_h_narrow_arrows(msp, cx1 + hcw1, cx1 + hw1, y_top_d + 6.0, y1_wc_edge + 900.0 * sc1, f"{int(round(cb_w))}", h=1.4, text_side="right")
 
-    # Girder spacing, Jack spacing, Return wall & Footing dims
+    # Girder spacing, Jack spacing, Return wall & Footing dims (W placed cleanly BELOW PCC levelling course!)
     cad_dim_h(msp, cx1 + gxs[0] * sc1, cx1 + gxs[1] * sc1, 0.5 * (y1_g_bot + y1_ds_edge), y1_g_bot + 10.0, f"{int(round(Sg))} (TYP.)", h=1.45)
     cad_dim_h(msp, cx1 + 0.5 * (gxs[-2] + gxs[-1]) * sc1, cx1 + gxs[-1] * sc1, y1_cap_b - 9.0, y1_cap_b, f"{int(round(Sg * 0.5))} (TYP.)", h=1.4)
     cad_dim_v(msp, y1_g_bot, y1_ds_edge, cx1 + gxs[-1] * sc1 - float(spec["bf_top"]) * 0.5 * sc1 - 6.0, cx1 + gxs[-1] * sc1, f"{int(round(Dg))}", h=1.45, left=True)
-    cad_dim_h(msp, cx1 - hw1, cx1 + hw1, y1_fnd + 5.5, y1_fnd + 5.5, f"{int(round(W))}", h=1.45)
-    cad_text(msp, "RCC WALL TYPE ABUTMENT", cx1, y1_ftg_m - 6.0, h=1.65, layer="TEXT_DIM", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_dim_h(msp, cx1 - hw1, cx1 + hw1, y1_fnd - pcc_h - 9.5, y1_fnd - pcc_h, f"{int(round(W))}", h=1.50)
+    cad_text(msp, "RCC WALL TYPE ABUTMENT", cx1, y1_ftg_m - 6.0, h=1.60, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_dim_v(msp, y1_fnd, y1_ftg_e, cx1 + hw1 + 7.0, cx1 + hw1, f"{int(round(ftg_e))}", h=1.4, left=False)
     cad_dim_v(msp, y1_ftg_e, y1_ftg_m, cx1 + hw1 + 7.0, cx1 + hw1, f"{int(round(ftg_m - ftg_e))}", h=1.4, left=False)
     cad_dim_v(msp, y1_fnd, y1_ftg_m, cx1 + hw1 + 15.0, cx1 + hw1, f"{int(round(ftg_m))}", h=1.45, left=False)
@@ -1410,13 +1560,12 @@ def generate_gad_sheet_02(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     _draw_level_triangle(msp, x1_lvl, y1_gl, [f"GL={spec['gl_rl']:.3f}M"])
     _draw_level_triangle(msp, x1_lvl, y1_fnd, [f"FDN={spec['fnd_rl']:.3f}M"])
 
-    cad_title_underlined(msp, "SECTION 1-1", "(SCALE 1:75)", cx1, 304.0, h=2.5)
+    cad_title_underlined(msp, "SECTION 1-1", f"(SCALE {sc1_lbl})", cx1, 315.0, h=2.4)
 
     # =========================================================================
-    # VIEW 2 (BOTTOM-LEFT): DETAIL-'A' (ABUTMENT CAP, BEARING, EXP. JOINT, APPROACH SLAB & FILTER MEDIA)
+    # VIEW 2 (BOTTOM-LEFT): DETAIL-'A' (SHIFTED UP +16mm -> TITLE CLEANLY ABOVE y>=72, TRUE SCALE!)
     # =========================================================================
-    sc2 = 1.0 / 34.0
-    x2_sh_l = 212.0  # Abutment shaft back (earth) face
+    x2_sh_l = 204.0  # Abutment shaft back (earth) face
     x2_sh_r = x2_sh_l + ab_t * sc2
     x2_cl = 0.5 * (x2_sh_l + x2_sh_r)
     x2_cap_l = x2_sh_l - float(spec["cap_back_proj"]) * sc2
@@ -1426,14 +1575,14 @@ def generate_gad_sheet_02(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     x2_g_end = x2_dw_r + float(spec["exp_gap"]) * sc2
     x2_g_cut = x2_g_end + 4800.0 * sc2
 
-    y2_sh_bot = 92.0
-    y2_cap_b = 128.0
+    y2_sh_bot = 108.0
+    y2_cap_b = 138.0
     y2_cap_t = y2_cap_b + cap_d * sc2
     y2_frl = y2_cap_t + H_dw * sc2
     y2_wc_b = y2_frl - wc * sc2
     y2_ds_b = y2_wc_b - ds * sc2
     y2_g_bot = y2_ds_b - Dg * sc2
-    y2_ped_t = y2_g_bot - 140.0 * sc2
+    y2_ped_t = y2_g_bot - max(3.2, 160.0 * sc2)
 
     # Abutment Shaft (with jagged bottom cut) + Cap + Dirt Wall + Approach Bracket
     cad_line(msp, x2_sh_l, y2_sh_bot, x2_sh_l, y2_cap_b, layer="CONC_OUTLINE")
@@ -1480,13 +1629,13 @@ def generate_gad_sheet_02(spec: dict[str, Any], out_path: Path) -> dict[str, Any
         (x2_sh_l - fm_s, y2_cap_b),
     ]
     cad_pl(msp, fm_poly, layer="CONC_OUTLINE", closed=True)
-    cad_hatch_polygon(msp, fm_poly, pattern="HONEY", scale=0.68, layer="HATCH_CONC")
+    cad_hatch_polygon(msp, fm_poly, pattern="HONEY", scale=0.68, layer="CONC_HATCH")
 
     cad_rect(msp, x2_cap_l - app_show, y2_frl - app_t_s, app_show - 0.6, app_t_s, layer="CONC_OUTLINE")
     cad_rect(msp, x2_cap_l - app_show - 2.0, y2_pcc_bot, app_show - brk_w_s + 2.0, app_p_s, layer="CONC_OUTLINE")
-    cad_hatch_polygon(msp, [(x2_cap_l - app_show - 2.0, y2_pcc_bot), (x2_cap_l - brk_w_s, y2_pcc_bot), (x2_cap_l - brk_w_s, y2_frl - app_t_s), (x2_cap_l - app_show - 2.0, y2_frl - app_t_s)], pattern="GRAVEL", scale=0.32, layer="HATCH_CONC")
+    cad_hatch_polygon(msp, [(x2_cap_l - app_show - 2.0, y2_pcc_bot), (x2_cap_l - brk_w_s, y2_pcc_bot), (x2_cap_l - brk_w_s, y2_frl - app_t_s), (x2_cap_l - app_show - 2.0, y2_frl - app_t_s)], pattern="GRAVEL", scale=0.32, layer="CONC_HATCH")
 
-    # 40mm Expansion Joint + Precast Girder + Taper + Deck Slab + Wearing Coat + Pedestal + Spherical Bearing + Seismic Stopper
+    # 40mm Expansion Joint + Precast Girder + Taper + Deck Slab + Wearing Coat + Pedestal + Crisp Spherical Bearing + Seismic Stopper
     cad_rect(msp, x2_dw_r, y2_ds_b, x2_g_end - x2_dw_r, y2_frl - y2_ds_b, layer="CONC_OUTLINE")
     cad_line(msp, x2_dw_r, y2_ds_b, x2_g_end, y2_frl, layer="CONC_HIDDEN")
     cad_line(msp, x2_dw_r, y2_frl, x2_g_end, y2_ds_b, layer="CONC_HIDDEN")
@@ -1495,54 +1644,57 @@ def generate_gad_sheet_02(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     cad_rect(msp, x2_g_end, y2_g_bot, x2_g_cut - x2_g_end, y2_ds_b - y2_g_bot, layer="CONC_OUTLINE")
     cad_line(msp, x2_g_end, y2_ds_b - 250.0 * sc2, x2_g_cut, y2_ds_b - 250.0 * sc2, layer="CONC_HIDDEN")
     cad_line(msp, x2_g_end, y2_g_bot + 450.0 * sc2, x2_g_cut, y2_g_bot + 450.0 * sc2, layer="CONC_HIDDEN")
-    # Girder taper vertical shading lines & right jagged break (keep clear of 2800 depth dim!)
+    # Girder taper vertical shading lines & right jagged break
     x_eb2 = x2_g_end + float(spec["end_block_L"]) * sc2
-    x_tp2 = min(x2_g_cut - 24.0, x_eb2 + float(spec["taper_L"]) * sc2)
+    x_tp2 = min(x2_g_cut - 10.0, x_eb2 + float(spec["taper_L"]) * sc2)
     for ti in range(6):
         xt = x_eb2 + (x_tp2 - x_eb2) * ti / 5.0
         cad_line(msp, xt, y2_g_bot + 1.0, xt, y2_ds_b - 1.0, layer="CONC_HIDDEN")
     cad_jagged_break_line(msp, x2_g_cut, y2_g_bot - 4.0, x2_g_cut, y2_frl + 4.0, layer="CONC_OUTLINE")
-    # Pedestal, Spherical Bearing & Seismic Stopper (cleanly separated, zero overlap!)
+    # Pedestal, Crisp Closed Spherical Bearing Assembly & Seismic Stopper (cleanly separated, zero overlap!)
     x2_ped_l = x2_cl - 450.0 * sc2
-    cad_rect(msp, x2_ped_l, y2_cap_t, 900.0 * sc2, max(3.0, y2_ped_t - y2_cap_t), layer="CONC_OUTLINE")
-    cad_rect(msp, x2_cl - 260.0 * sc2, y2_ped_t, 520.0 * sc2, max(2.2, y2_g_bot - y2_ped_t), layer="TEXT_DIM")
+    ped2_h = max(3.0, y2_ped_t - y2_cap_t)
+    cad_rect(msp, x2_ped_l, y2_cap_t, 900.0 * sc2, ped2_h, layer="CONC_OUTLINE")
+    _draw_spherical_bearing_assembly(msp, x2_cl, y2_cap_t + ped2_h, 540.0 * sc2, max(2.8, y2_g_bot - (y2_cap_t + ped2_h)))
     st_w_show = max(4.5, min(float(spec["ls_w"]) * sc2, x2_ped_l - x2_dw_r - 0.6))
     cad_rect(msp, x2_dw_r, y2_cap_t, st_w_show, float(spec["ls_h"]) * sc2, layer="CONC_OUTLINE")
-    cad_hatch_polygon(msp, [(x2_dw_r, y2_cap_t), (x2_dw_r + st_w_show, y2_cap_t), (x2_dw_r + st_w_show, y2_cap_t + float(spec["ls_h"]) * sc2), (x2_dw_r, y2_cap_t + float(spec["ls_h"]) * sc2)], pattern="ANSI31", scale=0.85, layer="HATCH_STEEL")
+    cad_hatch_polygon(msp, [(x2_dw_r, y2_cap_t), (x2_dw_r + st_w_show, y2_cap_t), (x2_dw_r + st_w_show, y2_cap_t + float(spec["ls_h"]) * sc2), (x2_dw_r, y2_cap_t + float(spec["ls_h"]) * sc2)], pattern="ANSI31", scale=0.85, layer="PT_ANCHOR")
 
-    # Centerlines & Native AutoCAD Dimensions on DETAIL-'A' (100% clear of filter media hatch!)
+    # Centerlines & Native AutoCAD Dimensions on DETAIL-'A' (2800 cleanly OUTSIDE right deck/cut edge!)
     cad_line(msp, x2_exp, y2_cap_t, x2_exp, y2_frl + 24.0, layer="CENTERLINE")
     cad_line(msp, x2_cl, y2_sh_bot, x2_cl, y2_frl + 18.0, layer="CENTERLINE")
-    cad_text(msp, "C/L OF EXP. JOINT", x2_exp + 1.5, y2_frl + 22.0, h=1.45, layer="TEXT_DIM")
-    cad_text(msp, "C/L OF BEARING", x2_cl + 1.5, y2_frl + 15.5, h=1.45, layer="TEXT_DIM")
+    cad_text(msp, "C/L OF EXP. JOINT", x2_exp + 1.5, y2_frl + 22.0, h=1.45, layer="TEXT_NOTE")
+    cad_text(msp, "C/L OF BEARING", x2_cl + 1.5, y2_frl + 15.5, h=1.45, layer="TEXT_NOTE")
     cad_dim_h(msp, x2_exp, x2_cl, y2_frl + 9.0, y2_frl, f"{int(round(spec['brg_to_exp']))}", h=1.45)
-    cad_dim_v(msp, y2_g_bot, y2_ds_b, x2_g_cut - 10.0, x2_g_cut - 2.0, f"{int(round(Dg))}", h=1.55, left=True)
+    # 2800 (Dg) placed strictly OUTSIDE right cut edge (never inside web!)
+    cad_dim_v(msp, y2_g_bot, y2_ds_b, x2_g_cut + 11.0, x2_g_cut, f"{int(round(Dg))}", h=1.55, left=False)
     cad_dim_v(msp, y2_cap_b, y2_cap_t, x2_cap_r + 10.0, x2_cap_r, f"{int(round(cap_d))}", h=1.45, left=False)
-    cad_dim_v(msp, y2_cap_t, y2_g_bot, x2_cap_r + 50.0, x2_cap_r + 2.0, f"{int(round(spec['ped_h_min']))}(MIN.)", h=1.35, left=False)
+    cad_dim_v(msp, y2_cap_t, y2_g_bot, x2_cap_r + 22.0, x2_cap_r + 2.0, f"{int(round(spec['ped_h_min']))}(MIN.)", h=1.30, left=False)
     cad_dim_h(msp, x2_cap_l, x2_sh_l, y2_sh_bot - 7.5, y2_sh_bot, f"{int(round(spec['cap_back_proj']))}", h=1.4)
     cad_dim_h(msp, x2_sh_l, x2_sh_r, y2_sh_bot - 7.5, y2_sh_bot, f"{int(round(ab_t))}", h=1.45)
     cad_dim_h_narrow_arrows(msp, x2_sh_r, x2_cap_r, y2_sh_bot - 7.5, y2_sh_bot, f"{int(round(spec['cap_front_proj']))}", h=1.35, text_side="right")
     cad_dim_h(msp, x2_cap_l, x2_cap_r, y2_sh_bot - 15.5, y2_sh_bot, f"{int(round(cap_w))}", h=1.5)
 
-    # Crisp Detail-'A' Callout Leaders — 100% parallel & ZERO leader/dim crossings!
-    cad_leader_arrow(msp, x2_cap_l - 1.0, y2_frl, 152.0, y2_frl + 11.0, "10mm BITUMINOUS JOINT FILLER", h=1.4, align=TextEntityAlignment.MIDDLE_RIGHT)
-    cad_leader_arrow(msp, x2_cap_l - 54.0, y2_frl - app_t_s * 0.5, 118.0, y2_frl - 15.0, f"{int(round(spec['approach_t']))} THK. RCC APPROACH SLAB", h=1.4, align=TextEntityAlignment.MIDDLE_RIGHT)
-    cad_leader_arrow(msp, x2_cap_l - 34.0, y2_frl - app_t_s - app_p_s * 0.5, 118.0, y2_frl - 27.0, f"{int(round(spec['approach_pcc']))} THK. LEVELLING COURSE", h=1.4, align=TextEntityAlignment.MIDDLE_RIGHT)
-    cad_leader_arrow(msp, x2_sh_l - fm_s, y2_sh_bot + 16.0, 152.0, y2_sh_bot + 16.0, f"{int(round(spec['filter_t']))}mm THK. FILTER MEDIA", h=1.45, align=TextEntityAlignment.MIDDLE_RIGHT)
+    # Crisp Detail-'A' Callout Leaders — Approach Slab routed cleanly FROM ABOVE (ZERO gravel hatch crossing!)
+    cad_leader_arrow(msp, x2_cap_l - 0.8, y2_frl, x2_cap_l - 16.0, y2_frl + 20.0, "10mm BITUMINOUS JOINT FILLER", h=1.4, align=TextEntityAlignment.MIDDLE_RIGHT)
+    cad_leader_arrow(msp, x2_cap_l - 48.0, y2_frl, x2_cap_l - 62.0, y2_frl + 10.0, f"{int(round(spec['approach_t']))} THK. RCC APPROACH SLAB", h=1.4, align=TextEntityAlignment.MIDDLE_RIGHT)
+    cad_leader_arrow(msp, x2_cap_l - 50.0, y2_pcc_bot, x2_cap_l - 64.0, y2_pcc_bot - 9.0, f"{int(round(spec['approach_pcc']))} THK. LEVELLING COURSE", h=1.4, align=TextEntityAlignment.MIDDLE_RIGHT)
+    cad_leader_arrow(msp, x2_sh_l - fm_s, y2_sh_bot + 16.0, x2_sh_l - fm_s - 22.0, y2_sh_bot + 16.0, f"{int(round(spec['filter_t']))}mm THK. FILTER MEDIA", h=1.45, align=TextEntityAlignment.MIDDLE_RIGHT)
     cad_leader_arrow(msp, x2_g_end + 22.0, y2_frl, x2_g_end + 48.0, y2_frl + 18.0, f"{int(round(wc))}mm THK. WEARING COURSE", h=1.4)
     cad_leader_arrow(msp, x2_g_end + 38.0, y2_ds_b + 3.0, x2_g_end + 48.0, y2_frl + 9.0, f"CAST-IN-SITU DECK SLAB ({int(round(ds))}mm)", h=1.4)
-    cad_leader_arrow(msp, x2_cl + 260.0 * sc2, y2_ped_t + 1.5, x2_cap_r + 11.0, 0.5 * (y2_cap_t + y2_g_bot), "SPHERICAL BEARING", h=1.4)
-    cad_leader_arrow(msp, x2_sh_r, y2_sh_bot + 14.0, x2_cap_r + 30.0, y2_sh_bot + 14.0, "RCC WALL TYPE ABUTMENT", h=1.45)
-    cad_text(msp, "PRECAST PSC GIRDER", x2_g_end + 14.0, 0.5 * (y2_g_bot + y2_ds_b), h=1.55, layer="TEXT_DIM")
+    cad_leader_arrow(msp, x2_cl + 270.0 * sc2, y2_cap_t + ped2_h + 1.5, x2_cap_r + 38.0, y2_cap_t + ped2_h + 2.0, "SPHERICAL BEARING", h=1.4)
+    cad_leader_arrow(msp, x2_sh_r, y2_sh_bot + 14.0, x2_cap_r + 28.0, y2_sh_bot + 14.0, "RCC WALL TYPE ABUTMENT", h=1.45)
+    cad_text(msp, "PRECAST PSC GIRDER", x2_g_end + 14.0, 0.5 * (y2_g_bot + y2_ds_b), h=1.55, layer="TEXT_NOTE")
 
-    cad_title_underlined(msp, "DETAIL-'A'", "(SCALE 1:75)", 228.0, 66.0, h=2.5)
+    cad_title_underlined(msp, "DETAIL-'A'", f"(SCALE {sc2_lbl})", 224.0, 78.0, h=2.4)
 
     # =========================================================================
-    # VIEW 3 (RIGHT HALF): ALL 21 LIVE IRC / MoRTH GENERAL NOTES
+    # VIEW 3 (RIGHT HALF): CRISP FRAMED NOTES PANEL (ALL 21 LIVE IRC / MoRTH GENERAL NOTES)
     # =========================================================================
-    nx, ny = 468.0, 566.0
-    cad_text(msp, "NOTES:-", nx, ny, h=2.8, layer="TEXT_TITLE")
-    cad_line(msp, nx, ny - 1.5, nx + 26.0, ny - 1.5, layer="TEXT_TITLE")
+    np_x, np_top, np_w, np_h = 456.0, 574.0, 369.0, 508.0
+    cad_rect(msp, np_x, np_top - np_h, np_w, np_h, layer="TITLE_BLOCK")
+    cad_rect(msp, np_x, np_top - 12.0, np_w, 12.0, layer="TITLE_BLOCK")
+    cad_text(msp, "NOTES:-  GENERAL SPECIFICATIONS & DESIGN BASIS (IRC / MoRTH)", np_x + np_w * 0.5, np_top - 6.0, h=2.3, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
 
     notes = [
         "1. ALL DIMENSIONS ARE IN MILLIMETERS & LEVELS IN METERS UNLESS OTHERWISE MENTIONED.",
@@ -1575,10 +1727,10 @@ def generate_gad_sheet_02(spec: dict[str, Any], out_path: Path) -> dict[str, Any
         f"20. SAFE BEARING CAPACITY ASSUMED AT FOUNDING LEVEL IS {spec['sbc_tm2']:g} t/m2 (VERIFY BEFORE EXECUTION).",
         "21. FOR INSPECTION PLATFORM / LADDER & MISCELLANEOUS DETAILS, REFER TO DETAILED DRAWINGS.",
     ]
-    cy_n = ny - 10.0
+    cy_n = np_top - 22.0
     for ln in notes:
-        cad_text(msp, ln, nx, cy_n, h=1.78, layer="TEXT_NOTE")
-        cy_n -= 10.5 if ln.startswith("   ") else 13.5
+        cad_text(msp, ln, np_x + 7.0, cy_n, h=1.82, layer="TEXT_NOTE")
+        cy_n -= 13.0 if ln.startswith("   ") else 16.5
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(str(out_path))
@@ -1600,17 +1752,17 @@ def _draw_bearing_force_table(
     # Total width = 296 mm -> fits TWO tables side-by-side in x=18..620 cleanly!
     cols = [
         ("LC", 16.0),
-        ("LOAD COMBINATION", 82.0),
-        ("Vmax", 17.0),
-        ("Vmin", 17.0),
-        ("HL", 17.0),
-        ("HT", 17.0),
-        ("L-Irr", 18.0),
-        ("L-Rev", 18.0),
-        ("T-Irr", 18.0),
-        ("T-Rev", 18.0),
-        ("R-Irr", 20.0),
-        ("R-Rev", 20.0),
+        ("LOAD CASE DESCRIPTION", 82.0),
+        ("MAX", 17.0),
+        ("MIN", 17.0),
+        ("LONG", 17.0),
+        ("TRANS", 17.0),
+        ("+", 18.0),
+        ("-", 18.0),
+        ("+", 18.0),
+        ("-", 18.0),
+        ("LONG", 20.0),
+        ("TRANS", 20.0),
     ]
     tot_w = sum(w for _, w in cols)
     xs = [x0]
@@ -1639,11 +1791,11 @@ def _draw_bearing_force_table(
         cad_text(msp, glbl, 0.5 * (xs[i0] + xs[i1]), y - h_g * 0.5, h=1.40, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
     y -= h_g
 
-    # Sub-header row
+    # Sub-header row — strictly on registered TEXT_TITLE layer so ALL 12 headers render crisp black!
     cad_rect(msp, x0, y - h_s, tot_w, h_s, layer="TITLE_BLOCK")
     for ci, (cname, _) in enumerate(cols):
         cad_line(msp, xs[ci], y, xs[ci], y - h_s, layer="TITLE_BLOCK")
-        cad_text(msp, cname, 0.5 * (xs[ci] + xs[ci + 1]), y - h_s * 0.5, h=1.35, layer="TEXT_DIM", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_text(msp, cname, 0.5 * (xs[ci] + xs[ci + 1]), y - h_s * 0.5, h=1.35, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
     y -= h_s
 
     # Data rows (4 bearing groups × (1 title + 5 LC rows) = 24 rows, solid crisp TABLE_GRID!)
@@ -1693,91 +1845,95 @@ def generate_gad_sheet_03_bearings(spec: dict[str, Any], out_path: Path) -> dict
     ovh = float(spec["cantilever_ovh"])
     bs = spec["bearing_schedule"]
 
+    # Uniform ISOTROPIC plan scale across BOTH X and Y (zero anisotropic distortion!)
+    sc_p = min(500.0 / max(1.0, L_tot), 114.0 / max(1.0, W), 1.0 / 75.0)
+    sc_p_lbl = f"1:{int(round(1.0 / sc_p))}"
+
     draw_a1_border_and_titleblock(
         msp,
         title=f"DETAIL OF SPHERICAL BEARING LAYOUT & FORCE SCHEDULE (SPAN {n_sp}x{span_m:g}m)",
-        subtitle="BEARING ARRANGEMENT (FX/TG/LG/FR) & IRC:83 FORCE TABLES",
+        subtitle="BEARING ARRANGEMENT (FX/LG/TG/FR) & IRC:83 FORCE TABLES",
         dwg_no="AIC-PSC-BRG-03",
-        scale_txt="1:100",
+        scale_txt=sc_p_lbl,
         sheet_meta=f"W={int(round(W))}mm ({n_g}G) | {bs['total_bearings_per_span']} BRGS/SPAN | ZONE-{spec['seismic_zone']}",
         project_title="PSC I-GIRDER BRIDGE — SPHERICAL BEARINGS",
     )
 
     # =========================================================================
-    # VIEW 1 (TOP): PLAN SHOWING ARRANGEMENT OF BEARINGS (SCALE 1:100)
+    # VIEW 1 (TOP-LEFT/CENTER): PLAN SHOWING ARRANGEMENT OF BEARINGS (UNIFORM ISOTROPIC SCALE!)
     # =========================================================================
-    # Fit L_tot into 610 mm max width (1:75..1:100 on 1x45m, scales cleanly for multi-span!)
-    sc_x = min(600.0 / max(1.0, L_tot), 1.0 / 74.0)
-    sc_y = min(112.0 / max(1.0, W), 1.0 / 74.0)
-    x_l = 356.0 - (L_tot * 0.5) * sc_x
-    x_r = 356.0 + (L_tot * 0.5) * sc_x
-    y_c = 442.0
-    hw_s = (W * 0.5) * sc_y
+    x_c_plan = 306.0
+    x_l = x_c_plan - (L_tot * 0.5) * sc_p
+    x_r = x_c_plan + (L_tot * 0.5) * sc_p
+    y_c = 448.0
+    hw_s = (W * 0.5) * sc_p
     y_t = y_c + hw_s
     y_b = y_c - hw_s
+
+    sym_to_full = {"FX": "FX/B1", "LG": "LG/B2", "TG": "TG/B3", "FR": "FR/B4"}
 
     # Outer deck plan rectangle
     cad_rect(msp, x_l, y_b, x_r - x_l, y_t - y_b, layer="CONC_OUTLINE")
     # Support ovals & bearing symbols across ALL spans
     for sp_i in range(n_sp):
-        xs0 = x_l + sp_i * L_sp * sc_x
-        xs1 = x_l + (sp_i + 1) * L_sp * sc_x
-        xb1 = xs0 + brg_e * sc_x
-        xb2 = xs1 - brg_e * sc_x
-        cad_line(msp, xs0, y_b - 8.0, xs0, 550.0, layer="CENTERLINE")
-        cad_line(msp, xb1, y_b - 6.0, xb1, 535.0, layer="CENTERLINE")
-        cad_line(msp, xb2, y_b - 6.0, xb2, 535.0, layer="CENTERLINE")
+        xs0 = x_l + sp_i * L_sp * sc_p
+        xs1 = x_l + (sp_i + 1) * L_sp * sc_p
+        xb1 = xs0 + brg_e * sc_p
+        xb2 = xs1 - brg_e * sc_p
+        cad_line(msp, xs0, y_b - 8.0, xs0, 552.0, layer="CENTERLINE")
+        cad_line(msp, xb1, y_b - 6.0, xb1, 537.0, layer="CENTERLINE")
+        cad_line(msp, xb2, y_b - 6.0, xb2, 537.0, layer="CENTERLINE")
         if sp_i == n_sp - 1:
-            cad_line(msp, xs1, y_b - 8.0, xs1, 550.0, layer="CENTERLINE")
+            cad_line(msp, xs1, y_b - 8.0, xs1, 552.0, layer="CENTERLINE")
         if sp_i == 0:
-            _draw_support_oval(msp, xs0, 559.0, "A1")
+            _draw_support_oval(msp, xs0, 560.0, "A1")
         else:
-            _draw_support_oval(msp, xs0, 559.0, f"P{sp_i}")
+            _draw_support_oval(msp, xs0, 560.0, f"P{sp_i}")
         if sp_i == n_sp - 1:
-            _draw_support_oval(msp, xs1, 559.0, "A2")
+            _draw_support_oval(msp, xs1, 560.0, "A2")
 
-        # Girder centerlines & Bearing Symbols (FX/TG on left end, LG/FR on right end)
-        sym_r = max(2.1, min(3.2, (Sg * sc_y) * 0.14))
+        # Girder centerlines & Bearing Symbols (consistent FX/B1, TG/B3 on left; LG/B2, FR/B4 on right!)
+        sym_r = max(2.0, min(3.0, (Sg * sc_p) * 0.14))
         for gi, gy in enumerate(gxs):
-            yg = y_c + gy * sc_y
+            yg = y_c + gy * sc_p
             if sp_i == 0:
-                cad_line(msp, x_l - 4.0, yg, x_r + 14.0, yg, layer="CENTERLINE")
+                cad_line(msp, x_l - 4.0, yg, x_r + 12.0, yg, layer="CENTERLINE")
             b1_t = spec["a1_bearing_types"][gi]
             b2_t = spec["a2_bearing_types"][gi]
-            _draw_bearing_symbol(msp, xb1, yg, b1_t, r=sym_r, show_label=True, lbl_dx=8.5, lbl_dy=2.2)
-            _draw_bearing_symbol(msp, xb2, yg, b2_t, r=sym_r, show_label=True, lbl_dx=-8.5, lbl_dy=2.2)
+            _draw_bearing_symbol(msp, xb1, yg, b1_t, r=sym_r, show_label=True, lbl_dx=6.0, lbl_dy=1.6, label_text=sym_to_full[b1_t])
+            _draw_bearing_symbol(msp, xb2, yg, b2_t, r=sym_r, show_label=True, lbl_dx=-6.0, lbl_dy=1.6, label_text=sym_to_full[b2_t])
 
-    # Top Horizontal Dims (Fixed typo "EXP. JOINT TO EXP. JOINT" + explicit 750 brg_to_exp dims at both ends!)
-    cad_dim_h(msp, x_l, x_r, 543.0, 537.0, f"{int(round(L_tot))} EXP. JOINT TO EXP. JOINT", h=1.85)
+    # Top Horizontal Dims (explicit brg_to_exp dims at both ends!)
+    cad_dim_h(msp, x_l, x_r, 545.0, 539.0, f"{int(round(L_tot))} EXP. JOINT TO EXP. JOINT", h=1.80)
     if n_sp == 1:
-        cad_dim_h(msp, x_l + brg_e * sc_x, x_r - brg_e * sc_x, 531.0, 525.0, f"{int(round(L_cc))} (C/C OF BEARING)", h=1.80)
+        cad_dim_h(msp, x_l + brg_e * sc_p, x_r - brg_e * sc_p, 533.0, 527.0, f"{int(round(L_cc))} (C/C OF BEARING)", h=1.75)
     else:
         for sp_i in range(n_sp):
-            cad_dim_h(msp, x_l + sp_i * L_sp * sc_x, x_l + (sp_i + 1) * L_sp * sc_x, 531.0, 525.0, f"{int(round(L_sp))}", h=1.65)
-    cad_dim_h_narrow_arrows(msp, x_l, x_l + brg_e * sc_x, 531.0, 525.0, f"{int(round(brg_e))}", h=1.45, text_side="left")
-    cad_dim_h_narrow_arrows(msp, x_r - brg_e * sc_x, x_r, 531.0, 525.0, f"{int(round(brg_e))}", h=1.45, text_side="right")
+            cad_dim_h(msp, x_l + sp_i * L_sp * sc_p, x_l + (sp_i + 1) * L_sp * sc_p, 533.0, 527.0, f"{int(round(L_sp))}", h=1.60)
+    cad_dim_h_narrow_arrows(msp, x_l, x_l + brg_e * sc_p, 533.0, 527.0, f"{int(round(brg_e))}", h=1.45, text_side="left")
+    cad_dim_h_narrow_arrows(msp, x_r - brg_e * sc_p, x_r, 533.0, 527.0, f"{int(round(brg_e))}", h=1.45, text_side="right")
 
     # C/L OF EXP. JOINT & C/L OF BRG. Callout arrows
-    cad_leader_arrow(msp, x_l, 522.0, x_l + 16.0, 522.0, "C/L OF EXP. JOINT", h=1.55)
-    cad_leader_arrow(msp, x_l + brg_e * sc_x, 513.0, x_l + brg_e * sc_x + 16.0, 513.0, "C/L OF BRG.", h=1.55)
-    cad_leader_arrow(msp, x_r, 522.0, x_r - 16.0, 522.0, "C/L OF EXP. JOINT", h=1.55, align=TextEntityAlignment.MIDDLE_RIGHT)
-    cad_leader_arrow(msp, x_r - brg_e * sc_x, 513.0, x_r - brg_e * sc_x - 16.0, 513.0, "C/L OF BRG.", h=1.55, align=TextEntityAlignment.MIDDLE_RIGHT)
+    cad_leader_arrow(msp, x_l, 524.0, x_l + 16.0, 524.0, "C/L OF EXP. JOINT", h=1.50)
+    cad_leader_arrow(msp, x_l + brg_e * sc_p, 515.0, x_l + brg_e * sc_p + 16.0, 515.0, "C/L OF BRG.", h=1.50)
+    cad_leader_arrow(msp, x_r, 524.0, x_r - 16.0, 524.0, "C/L OF EXP. JOINT", h=1.50, align=TextEntityAlignment.MIDDLE_RIGHT)
+    cad_leader_arrow(msp, x_r - brg_e * sc_p, 515.0, x_r - brg_e * sc_p - 16.0, 515.0, "C/L OF BRG.", h=1.50, align=TextEntityAlignment.MIDDLE_RIGHT)
 
     # Left vertical Deck Width dim + Horizontal centered C/L OF DECK + Right vertical Bearing Spacing chain
-    cad_dim_v(msp, y_b, y_t, x_l - 14.0, x_l, f"{int(round(W))} DECK WIDTH", h=1.65, left=True)
+    cad_dim_v(msp, y_b, y_t, max(20.0, x_l - 13.0), x_l, f"{int(round(W))} DECK WIDTH", h=1.60, left=True)
     cad_line(msp, x_l - 4.0, y_c, x_r + 4.0, y_c, layer="CENTERLINE")
-    cad_text(msp, "C/L OF DECK", 0.5 * (x_l + x_r), y_c + 2.2, h=1.65, layer="TEXT_DIM", align=TextEntityAlignment.BOTTOM_CENTER)
+    cad_text(msp, "C/L OF DECK", 0.5 * (x_l + x_r), y_c + 2.4, h=1.65, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
     # Right bearing spacing chain
-    cad_dim_v(msp, y_c + gxs[-1] * sc_y, y_t, x_r + 12.0, x_r, f"{int(round(ovh))}", h=1.45, left=False)
+    cad_dim_v(msp, y_c + gxs[-1] * sc_p, y_t, x_r + 11.0, x_r, f"{int(round(ovh))}", h=1.40, left=False)
     for gi in range(n_g - 1):
-        cad_dim_v(msp, y_c + gxs[gi] * sc_y, y_c + gxs[gi + 1] * sc_y, x_r + 12.0, x_r, f"{int(round(Sg))}", h=1.45, left=False)
-    cad_dim_v(msp, y_b, y_c + gxs[0] * sc_y, x_r + 12.0, x_r, f"{int(round(ovh))}", h=1.45, left=False)
-    # C/L OF BEARING labels (adaptive spacing for 2..6 girders)
+        cad_dim_v(msp, y_c + gxs[gi] * sc_p, y_c + gxs[gi + 1] * sc_p, x_r + 11.0, x_r, f"{int(round(Sg))}", h=1.40, left=False)
+    cad_dim_v(msp, y_b, y_c + gxs[0] * sc_p, x_r + 11.0, x_r, f"{int(round(ovh))}", h=1.40, left=False)
+    # C/L OF BEARING labels (adaptive spacing for 2..6 girders, strictly clear of right column x=634!)
     for gi, gy in enumerate(gxs):
         if n_g <= 4 or gi in (0, n_g // 2, n_g - 1):
-            cad_text(msp, "C/L OF BRG.", x_r + 22.0, y_c + gy * sc_y, h=1.35, layer="TEXT_DIM", align=TextEntityAlignment.MIDDLE_LEFT)
+            cad_text(msp, "C/L OF BRG.", min(604.0, x_r + 20.0), y_c + gy * sc_p, h=1.32, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
 
-    cad_title_underlined(msp, "PLAN SHOWING ARRANGEMENT OF BEARINGS", "(SCALE 1:100)", 356.0, 366.0, h=2.6)
+    cad_title_underlined(msp, "PLAN SHOWING ARRANGEMENT OF BEARINGS", f"(SCALE {sc_p_lbl})", x_c_plan, 368.0, h=2.5)
 
     # =========================================================================
     # VIEW 2 & 3 (BOTTOM-LEFT & CENTER): SLS & ULS BEARING FORCE TABLES
@@ -1786,78 +1942,90 @@ def generate_gad_sheet_03_bearings(spec: dict[str, Any], out_path: Path) -> dict
     _draw_bearing_force_table(msp, 326.0, 344.0, "SUMMARY OF FORCES FOR ULTIMATE LOAD FACTORS (ULS):", bs["uls"])
 
     # =========================================================================
-    # VIEW 4 (RIGHT COLUMN): 12 NOTES + GENERAL DATA + LEGEND TABLE
+    # VIEW 4 (FULL-HEIGHT RIGHT COLUMN x=634..825): NOTES + GENERAL DATA + LEGEND TABLE
     # =========================================================================
-    rx = 636.0
-    cad_text(msp, "NOTES:-", rx, 342.0, h=2.1, layer="TEXT_TITLE")
-    cad_line(msp, rx, 340.8, rx + 20.0, 340.8, layer="TEXT_TITLE")
+    rx, rw_col = 634.0, 191.0
+
+    # --- Panel 1 (TOP-RIGHT y=384..574): NOTES:- Framed Panel ---
+    y_nt_top, h_nt = 574.0, 190.0
+    cad_rect(msp, rx, y_nt_top - h_nt, rw_col, h_nt, layer="TITLE_BLOCK")
+    cad_rect(msp, rx, y_nt_top - 10.0, rw_col, 10.0, layer="TITLE_BLOCK")
+    cad_text(msp, "NOTES:-  SPHERICAL BEARING SPECS", rx + rw_col * 0.5, y_nt_top - 5.0, h=1.95, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
     brg_notes = [
-        "1. ALL DIMENSIONS ARE IN MILLIMETRES UNLESS SPECIFIED.",
-        "2. DESIGN, MATERIAL, ACCEPTANCE & INSTALLATION PER",
-        "   IRC:83 (PART IV)-2014 & MoRTH SPEC. (5TH REV.).",
-        "3. OBTAIN BEARINGS ONLY FROM MoRTH APPROVED SUPPLIER.",
+        "1. ALL DIMENSIONS ARE IN MM UNLESS SPECIFIED.",
+        "2. DESIGN, MATERIAL, TESTING & INSTALLATION PER",
+        "   IRC:83 (PART IV)-2018 & MoRTH SPEC. (5TH REV.).",
+        "3. PROCURE BEARINGS FROM MoRTH APPROVED SUPPLIER.",
         "4. INSTALL ONLY UNDER MANUFACTURER SUPERVISION.",
-        "5. FOR DESIGN LOADS, MOVEMENTS & ROTATIONS SEE TABLES.",
+        "5. DESIGN LOADS, MOVEMENTS & ROTATIONS PER TABLES.",
         "6. SUBMIT DETAILED SHOP DRAWINGS FOR APPROVAL.",
         "7. FURNISH ACCEPTANCE TEST CERTIFICATES BEFORE USE.",
         "8. PROVIDE ERECTION CLAMPS & ALIGNMENT TEMPLATES.",
-        "9. USE NON-SHRINK FLOWING GROUT (MIN. 80 MPa STRENGTH).",
-        "10. PLACE ALL BEARINGS IN TRULY HORIZONTAL PLANE ONLY.",
+        "9. USE NON-SHRINK FLOWING GROUT (MIN. 80 MPa).",
+        "10. PLACE ALL BEARINGS IN TRULY HORIZONTAL PLANE.",
         "11. BEARINGS SHALL CONFORM TO LATEST MoRTH SPECS.",
         "12. MIN. 10 YEARS TROUBLE-FREE WARRANTY REQUIRED.",
     ]
-    yn = 335.0
+    yn = y_nt_top - 18.0
     for ln in brg_notes:
-        cad_text(msp, ln, rx, yn, h=1.28, layer="TEXT_NOTE")
-        yn -= 5.8
+        cad_text(msp, ln, rx + 5.0, yn, h=1.42, layer="TEXT_NOTE")
+        yn -= 11.2 if ln.startswith("   ") else 13.0
 
-    # GENERAL DATA bordered box
-    y_gd_top = 248.0
-    cad_rect(msp, rx, y_gd_top - 42.0, 184.0, 42.0, layer="TITLE_BLOCK")
-    cad_text(msp, "GENERAL DATA:", rx + 4.0, y_gd_top - 6.0, h=1.85, layer="TEXT_TITLE")
-    cad_line(msp, rx + 4.0, y_gd_top - 7.4, rx + 42.0, y_gd_top - 7.4, layer="TEXT_TITLE")
-    cad_text(msp, f"1. STRUCTURE IS LOCATED IN SEISMIC ZONE-{spec['seismic_zone']}", rx + 4.0, y_gd_top - 14.0, h=1.4, layer="TEXT_DIM")
-    cad_text(msp, "2. GRADE OF CONCRETE:", rx + 4.0, y_gd_top - 20.5, h=1.4, layer="TEXT_DIM")
+    # --- Panel 2 (MID-RIGHT y=250..374): GENERAL DATA Framed Panel (ZERO blank gap!) ---
+    y_gd_top, h_gd = 374.0, 124.0
+    cad_rect(msp, rx, y_gd_top - h_gd, rw_col, h_gd, layer="TITLE_BLOCK")
+    cad_rect(msp, rx, y_gd_top - 10.0, rw_col, 10.0, layer="TITLE_BLOCK")
+    cad_text(msp, "GENERAL DATA:", rx + rw_col * 0.5, y_gd_top - 5.0, h=1.95, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_text(msp, f"1. SEISMIC ZONE : ZONE-{spec['seismic_zone']} (IRC:6-2017)", rx + 5.0, y_gd_top - 18.0, h=1.48, layer="TEXT_NOTE")
+    cad_text(msp, f"2. BRIDGE SPAN  : {n_sp} x {span_m:g} m ({n_g} GIRDERS)", rx + 5.0, y_gd_top - 29.0, h=1.48, layer="TEXT_NOTE")
+    cad_text(msp, f"3. MOVEMENTS    : LONG +/-{bs['disp_long_mm']}mm | TRANS +/-{bs['disp_trans_mm']}mm", rx + 5.0, y_gd_top - 40.0, h=1.48, layer="TEXT_NOTE")
+    cad_text(msp, f"4. ROTATIONS    : SLS +{bs['rot_irrev_rad']:.3f} / {bs['rot_rev_rad']:.3f} rad", rx + 5.0, y_gd_top - 51.0, h=1.48, layer="TEXT_NOTE")
+    cad_line(msp, rx + 4.0, y_gd_top - 59.0, rx + rw_col - 4.0, y_gd_top - 59.0, layer="TABLE_GRID")
+    cad_text(msp, "CONCRETE GRADES:", rx + 5.0, y_gd_top - 68.0, h=1.60, layer="TEXT_TITLE")
     for gi_gd, (gd_lbl, gd_val) in enumerate([
-        ("ABUTMENT CAP", f"M{spec['fck_sub']}"),
-        ("PEDESTAL", f"M{spec['fck_ped']}"),
-        ("SUPERSTRUCTURE", f"M{spec['fck_girder']} / M{spec['fck_deck']}"),
+        ("ABUTMENT / PIER CAP", f"M{spec['fck_sub']}"),
+        ("BEARING PEDESTAL", f"M{spec['fck_ped']}"),
+        ("PSC GIRDER / DECK", f"M{spec['fck_girder']} / M{spec['fck_deck']}"),
+        ("TOTAL BEARINGS", f"{bs['total_bearings_per_span']}/SPAN ({bs['total_bearings_per_span'] * n_sp} BRIDGE)"),
     ]):
-        y_gr = y_gd_top - 26.5 - gi_gd * 5.5
-        cad_text(msp, gd_lbl, rx + 10.0, y_gr, h=1.35, layer="TEXT_NOTE")
-        cad_text(msp, ":", rx + 48.0, y_gr, h=1.35, layer="TEXT_NOTE")
-        cad_text(msp, gd_val, rx + 53.0, y_gr, h=1.35, layer="TEXT_NOTE")
+        y_gr = y_gd_top - 80.0 - gi_gd * 11.0
+        cad_text(msp, gd_lbl, rx + 8.0, y_gr, h=1.42, layer="TEXT_NOTE")
+        cad_text(msp, ":", rx + 76.0, y_gr, h=1.42, layer="TEXT_NOTE")
+        cad_text(msp, gd_val, rx + 81.0, y_gr, h=1.42, layer="TEXT_TITLE")
 
-    # LEGEND:- bordered table (FX, TG, LG, FR + live counts per span!)
-    y_lg_top = 192.0
-    cad_text(msp, "LEGEND:-", rx, y_lg_top + 4.0, h=1.95, layer="TEXT_TITLE")
-    cad_line(msp, rx, y_lg_top + 2.7, rx + 22.0, y_lg_top + 2.7, layer="TEXT_TITLE")
-    lw = [16.0, 22.0, 100.0, 46.0]
+    # --- Panel 3 (BOTTOM-RIGHT y=68..240): LEGEND:- Framed Table (Consistent FX/B1..FR/B4!) ---
+    y_lg_top = 240.0
+    cad_rect(msp, rx, y_lg_top - 10.0, rw_col, 10.0, layer="TITLE_BLOCK")
+    cad_text(msp, "LEGEND:-  BEARING DESIGNATIONS", rx + rw_col * 0.5, y_lg_top - 5.0, h=1.90, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    lw = [28.0, 24.0, 99.0, 40.0]
     lxs = [rx, rx + lw[0], rx + lw[0] + lw[1], rx + lw[0] + lw[1] + lw[2], rx + sum(lw)]
-    lh_hdr, lh_row = 12.0, 22.0
-    cad_rect(msp, rx, y_lg_top - lh_hdr, sum(lw), lh_hdr, layer="TITLE_BLOCK")
-    cad_text(msp, "TYPE", 0.5 * (lxs[0] + lxs[1]), y_lg_top - 6.0, h=1.3, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_text(msp, "SYM.", 0.5 * (lxs[1] + lxs[2]), y_lg_top - 6.0, h=1.3, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_text(msp, "DESCRIPTION", 0.5 * (lxs[2] + lxs[3]), y_lg_top - 6.0, h=1.3, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_text(msp, "NO. / SPAN", 0.5 * (lxs[3] + lxs[4]), y_lg_top - 6.0, h=1.3, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    lh_hdr, lh_row = 12.0, 36.0
+    y_lh = y_lg_top - 10.0
+    cad_rect(msp, rx, y_lh - lh_hdr, sum(lw), lh_hdr, layer="TITLE_BLOCK")
+    for vx in lxs[1:-1]:
+        cad_line(msp, vx, y_lh, vx, y_lh - lh_hdr, layer="TITLE_BLOCK")
+    cad_text(msp, "TYPE", 0.5 * (lxs[0] + lxs[1]), y_lh - 6.0, h=1.35, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_text(msp, "SYM.", 0.5 * (lxs[1] + lxs[2]), y_lh - 6.0, h=1.35, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_text(msp, "DESCRIPTION", 0.5 * (lxs[2] + lxs[3]), y_lh - 6.0, h=1.35, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_text(msp, "NO./SPAN", 0.5 * (lxs[3] + lxs[4]), y_lh - 6.0, h=1.35, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
 
     leg_rows = [
-        ("FX", "SPHERICAL TYPE FIXED", "BEARING", bs["counts_per_span"]["FX"]),
-        ("TG", "SPHERICAL TYPE TRANSVERSE", "GUIDED BEARING", bs["counts_per_span"]["TG"]),
-        ("LG", "SPHERICAL TYPE LONGITUDINAL", "GUIDED BEARING", bs["counts_per_span"]["LG"]),
-        ("FR", "SPHERICAL TYPE FREE", "SLIDING BEARING", bs["counts_per_span"]["FR"]),
+        ("FX / B1", "FX", "SPHERICAL TYPE FIXED", "BEARING (FX / B1)", bs["counts_per_span"]["FX"]),
+        ("LG / B2", "LG", "SPHERICAL TYPE LONG.", "GUIDED BEARING (LG / B2)", bs["counts_per_span"]["LG"]),
+        ("TG / B3", "TG", "SPHERICAL TYPE TRANS.", "GUIDED BEARING (TG / B3)", bs["counts_per_span"]["TG"]),
+        ("FR / B4", "FR", "SPHERICAL TYPE FREE", "SLIDING BEARING (FR / B4)", bs["counts_per_span"]["FR"]),
     ]
-    yl = y_lg_top - lh_hdr
-    for sym, d1, d2, cnt in leg_rows:
+    yl = y_lh - lh_hdr
+    for desig, sym, d1, d2, cnt in leg_rows:
         cad_rect(msp, rx, yl - lh_row, sum(lw), lh_row, layer="TITLE_BLOCK")
         for vx in lxs[1:-1]:
             cad_line(msp, vx, yl, vx, yl - lh_row, layer="TITLE_BLOCK")
         yc_r = yl - lh_row * 0.5
-        cad_text(msp, sym, 0.5 * (lxs[0] + lxs[1]), yc_r, h=1.8, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_text(msp, desig, 0.5 * (lxs[0] + lxs[1]), yc_r, h=1.60, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
         _draw_bearing_symbol(msp, 0.5 * (lxs[1] + lxs[2]), yc_r, sym, r=2.6, show_label=False)
-        cad_text(msp, d1, lxs[2] + 3.0, yc_r + 2.4, h=1.32, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
-        cad_text(msp, d2, lxs[2] + 3.0, yc_r - 2.6, h=1.32, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
-        cad_text(msp, str(cnt), 0.5 * (lxs[3] + lxs[4]), yc_r, h=1.9, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_text(msp, d1, lxs[2] + 3.0, yc_r + 3.2, h=1.35, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+        cad_text(msp, d2, lxs[2] + 3.0, yc_r - 3.2, h=1.35, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+        cad_text(msp, str(cnt), 0.5 * (lxs[3] + lxs[4]), yc_r, h=1.95, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
         yl -= lh_row
 
     out_path.parent.mkdir(parents=True, exist_ok=True)

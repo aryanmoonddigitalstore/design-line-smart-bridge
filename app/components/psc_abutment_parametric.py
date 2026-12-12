@@ -64,7 +64,9 @@ def create_consultant_dxf():
     return new_consultant_dxf()
 
 
-def cad_hatch_polygon(msp, pts, pattern: str = "ANSI31", scale: float = 1.5, layer: str = "HATCH_STEEL"):
+def cad_hatch_polygon(msp, pts, pattern: str = "ANSI31", scale: float = 1.5, layer: str = "CONC_HATCH"):
+    if layer in ("HATCH_STEEL", "HATCH_CONC", "HATCH_DIAPH"):
+        layer = "CONC_HATCH"
     try:
         h = msp.add_hatch(dxfattribs={"layer": layer})
         h.set_pattern_fill(pattern, scale=scale)
@@ -74,8 +76,12 @@ def cad_hatch_polygon(msp, pts, pattern: str = "ANSI31", scale: float = 1.5, lay
 
 
 def cad_cut_arrow(msp, x: float, y: float, label: str, pointing_right: bool = True):
+    """Draw ONE single vertical section-cut marker (never duplicated!)."""
     d = 1 if pointing_right else -1
-    cad_cut_marker(msp, label, x, y, y, direction=d)
+    cad_line(msp, x, y - 2.8, x, y + 2.8, layer="TEXT_TITLE")
+    tip_x = x + d * 4.8
+    cad_solid_tri(msp, [(x, y + 1.6), (tip_x, y), (x, y - 1.6)], layer="TEXT_TITLE")
+    cad_text(msp, str(label), tip_x + d * 2.5, y, h=2.6, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
 
 
 def draw_a1_border_and_titleblock(
@@ -101,12 +107,18 @@ def draw_a1_border_and_titleblock(
     cad_text(msp, "DATE", 40, 14, h=1.8, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_text(msp, "DESCRIPTION OF REVISIONS", 88, 14, h=1.65, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_text(msp, "R0", 19, 22, h=1.8, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_text(msp, "LIVE", 40, 22, h=1.7, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_text(msp, "100% PARAMETRIC APP-DRIVEN", 88, 22, h=1.6, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_text(msp, "GFC", 40, 22, h=1.7, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_text(msp, "ISSUED FOR CONSTRUCTION", 88, 22, h=1.6, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_text(msp, "PROJECT:", 130, 45, h=1.7, layer="TEXT_NOTE")
-    cad_text(msp, project_title, 130, 35, h=2.1, layer="TEXT_TITLE")
-    cad_text(msp, subtitle[:80], 130, 25, h=1.55, layer="TEXT_NOTE")
-    cad_text(msp, sheet_meta[:80], 130, 15, h=1.55, layer="TEXT_NOTE")
+    s_proj = str(project_title or "")
+    h_proj = 2.1 if len(s_proj) <= 50 else max(1.35, 2.1 * 50.0 / len(s_proj))
+    cad_text(msp, s_proj, 130, 35, h=h_proj, layer="TEXT_TITLE")
+    s_sub = str(subtitle or "")
+    h_sub = 1.55 if len(s_sub) <= 68 else max(1.18, 1.55 * 68.0 / len(s_sub))
+    cad_text(msp, s_sub, 130, 25, h=h_sub, layer="TEXT_NOTE")
+    s_meta = str(sheet_meta or "")
+    h_meta = 1.55 if len(s_meta) <= 68 else max(1.18, 1.55 * 68.0 / len(s_meta))
+    cad_text(msp, s_meta, 130, 15, h=h_meta, layer="TEXT_NOTE")
     cad_text(msp, "CONSULTANT:", 300, 45, h=1.7, layer="TEXT_NOTE")
     cad_text(msp, "AAKLAN INFRA CONSULTANCY", 382, 31, h=3.2, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_text(msp, "CIVIL & BRIDGE ENGINEERING CONSULTANCY · HISAR", 382, 20, h=1.8, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
@@ -117,7 +129,9 @@ def draw_a1_border_and_titleblock(
     for idx, (k, v) in enumerate((("DESIGNED BY", "BRIDGE ENGINEER"), ("CHECKED BY", "SR. ENGINEER"), ("APPROVED BY", "CONSULTANT"), ("SCALE", scale_txt))):
         ym = 45 - idx * 10
         cad_text(msp, k, 475, ym, h=1.55, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
-        cad_text(msp, v, 540, ym, h=1.65, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+        v_s = str(v or "")
+        h_v = 1.65 if len(v_s) <= 22 else max(1.25, 1.65 * 22.0 / len(v_s))
+        cad_text(msp, v_s, 540, ym, h=h_v, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
     cad_line(msp, 625, 22, 831, 22, layer="TABLE_GRID")
     cad_text(msp, "DRAWING TITLE:", 630, 45, h=1.65, layer="TEXT_NOTE")
     # Clean word-boundary wrapping (never slice a word mid-letter!)
@@ -142,8 +156,8 @@ ABUTMENT_NAMED_SHEETS: list[dict[str, Any]] = [
         "sheet_role": "concrete_dimensions",
         "sheet_title": "Abutment Footing, Shaft, Cap, Return Wall & Seismic Stoppers — Concrete Dimensions",
         "show_rebar": False,
-        "scale_hint": "1:60 / 1:75 / 1:40",
-        "scale": "1:60 / 1:75 / 1:40",
+        "scale_hint": "1:60 / 1:75 / 1:40 / 1:5",
+        "scale": "1:60 / 1:75 / 1:40 / 1:5",
         "ref_pdf": "DIMENSION DETAIL OF ABUTMENT.pdf",
     },
     {
@@ -424,7 +438,7 @@ def build_psc_abutment_spec(
                     d_ov["nos"] = nv
                 continue
             if lmk == "Ts1" and mode_l == "spacing":
-                # In AB-01, Ts1 (mode=spacing, 10Ø@150) is the Seismic Stopper Stirrup Cage -> sync Ts2, Ts3, Ls3, Ls4!
+                # In AB-01, Ts1 (mode=spacing, 10 DIA @ 150) is the Seismic Stopper Stirrup Cage -> sync Ts2, Ts3, Ls3, Ls4!
                 for tk in ("Ts2", "Ts3", "Ls3", "Ls4"):
                     d_ov = bov.setdefault(tk, {})
                     if ly.get("dia"):
@@ -554,7 +568,7 @@ def build_psc_abutment_spec(
     f7_qty = _cnt_sp(L_toe + L_heel - 400.0, sp) * _cnt_sp(deck_w - 2 * cov_f, sp)
     f7_avg_h = 0.5 * (ftg_d_edge + ftg_d_max) - 2 * cov_f
     _add("f7", "Footing", d, sp, f7_qty, f7_avg_h + 220.0,
-         "180° Shear Link", f"10Ø LINKS {sp}x{sp} C/C", "Footing vertical shear & chair links")
+         "180° Shear Link", f"10 DIA LINKS {sp}x{sp} C/C", "Footing vertical shear & chair links")
 
     # --- B. ABUTMENT SHAFT (7 marks: s1..s4) ---
     H_s1 = ftg_d_max + H_shaft_clr + cap_d - cov_f - cov_c
@@ -580,7 +594,7 @@ def build_psc_abutment_spec(
     d, sp, _ = _bd("s4", 10, 200)
     s4_qty = _cnt_sp(deck_w - 2 * cov_s, sp) * _cnt_sp(H_shaft_clr, sp)
     _add("s4", "Shaft", d, sp, s4_qty, (ab_t - 2 * cov_s) + 200.0,
-         "135° Cross-Link", f"10Ø LINKS {sp}x{sp} C/C", "Shaft horizontal wall cross-ties")
+         "135° Cross-Link", f"10 DIA LINKS {sp}x{sp} C/C", "Shaft horizontal wall cross-ties")
 
     # --- C. ABUTMENT CAP (5 marks: c1..c5) ---
     d, _, nos = _bd("c1", 16, None, 13)
@@ -598,7 +612,7 @@ def build_psc_abutment_spec(
     d, sp, _ = _bd("c5", 12, 150)
     c5_perim = 2.0 * ((cap_w - 2 * cov_c) + (cap_d - 2 * cov_c)) + 3.0 * (2.0 * (0.28 * (cap_w - 2 * cov_c) + (cap_d - 2 * cov_c))) + 640.0
     _add("c5", "Abutment Cap", d, sp, _cnt_sp(deck_w - 2 * cov_c, sp), c5_perim,
-         "8-Leg Closed Stirrups", f"12Ø 8L @ {sp} C/C", "Cap 8-legged shear & punching stirrups")
+         "8-Leg Closed Stirrups", f"12 DIA 8L @ {sp} C/C", "Cap 8-legged shear & punching stirrups")
 
     # --- D. DIRT WALL & BRACKET (8 marks: d1..d8) ---
     H_d1 = H_dw + cap_d - 2 * cov_c
@@ -620,7 +634,7 @@ def build_psc_abutment_spec(
     d, sp, _ = _bd("d6", 10, 500)
     d6_perim = 2.0 * ((dw_t + brk_w - 2 * cov_c) + 220.0) + 160.0
     _add("d6", "Dirt Wall", d, sp, 3 * _cnt_sp(deck_w - 2 * cov_c, sp), d6_perim,
-         "2-Leg Horiz. Stirrup (3 Layers)", f"10Ø 2L @ {sp} C/C (3 LAYERS)", "Approach bracket staggered horizontal stirrups")
+         "2-Leg Horiz. Stirrup (3 Layers)", f"10 DIA 2L @ {sp} C/C (3 LAYERS)", "Approach bracket staggered horizontal stirrups")
     d, _, nos = _bd("d7", 12, None, 5)
     _add("d7", "Dirt Wall", d, None, nos, deck_w - 2 * cov_c,
          "Straight", f"{nos} NOS.", "Approach slab bracket longitudinal bars")
@@ -677,10 +691,10 @@ def build_psc_abutment_spec(
          "Anchored U-Loop (500 Legs)", f"{nos} NOS. / STOPPER", "Transverse seismic stopper primary vertical U-bars")
     d, sp, _ = _bd("Ts2", 10, 150)
     _add("Ts2", f"Trans. Stopper ({n_ts} Nos.)", d, sp, n_ts * _cnt_sp(ts_h + 300.0, sp), 2.0 * ((ts_l - 2 * cov_c) + (ts_w - 2 * cov_c)) + 180.0,
-         "2-Leg Closed Stirrup", f"10Ø 2L @ {sp} C/C", "Transverse stopper outer closed stirrups")
+         "2-Leg Closed Stirrup", f"10 DIA 2L @ {sp} C/C", "Transverse stopper outer closed stirrups")
     d, sp, _ = _bd("Ts3", 10, 150)
     _add("Ts3", f"Trans. Stopper ({n_ts} Nos.)", d, sp, n_ts * _cnt_sp(ts_h + 300.0, sp), 2.0 * ((ts_l - 2 * cov_c) + (ts_w - 2 * cov_c)) + 360.0,
-         "4-Leg Cruciform Stirrups", f"10Ø 4L @ {sp} C/C", "Transverse stopper inner cruciform stirrups")
+         "4-Leg Cruciform Stirrups", f"10 DIA 4L @ {sp} C/C", "Transverse stopper inner cruciform stirrups")
     d, _, nos = _bd("Ts4", 16, None, 3)
     _add("Ts4", f"Trans. Stopper ({n_ts} Nos.)", d, None, n_ts * nos, 2.0 * (ts_h + 400.0 - cov_c) + (ts_w - 2 * cov_c),
          "Inv. U-Bar", f"{nos} NOS. / STOPPER", "Transverse stopper secondary face U-bars")
@@ -693,32 +707,32 @@ def build_psc_abutment_spec(
          "Inv. U-Bar", f"{nos} NOS. / STOPPER", "Longitudinal stopper front-edge U-bars")
     d, sp, _ = _bd("Ls3", 10, 150)
     _add("Ls3", f"Long. Stopper ({n_ls} Nos.)", d, sp, n_ls * _cnt_sp(ls_h + 400.0, sp), 2.0 * ((ls_w + dw_t - 2 * cov_c) + (ls_l - 2 * cov_c)) + 180.0,
-         "2-Leg Closed Stirrup", f"10Ø 2L @ {sp} C/C", "Longitudinal stopper outer stirrups (tied to dirt wall)")
+         "2-Leg Closed Stirrup", f"10 DIA 2L @ {sp} C/C", "Longitudinal stopper outer stirrups (tied to dirt wall)")
     d, sp, _ = _bd("Ls4", 10, 150)
     _add("Ls4", f"Long. Stopper ({n_ls} Nos.)", d, sp, n_ls * _cnt_sp(ls_h + 400.0, sp), 2.0 * (2.0 * ((ls_w + dw_t - 2 * cov_c) + 0.42 * (ls_l - 2 * cov_c)) + 160.0),
-         "4-Leg Twin Stirrups", f"10Ø 4L @ {sp} C/C", "Longitudinal stopper twin inner stirrups")
+         "4-Leg Twin Stirrups", f"10 DIA 4L @ {sp} C/C", "Longitudinal stopper twin inner stirrups")
 
     # Bearing Pedestals (n_girders pedestals) & Meshes m1, m2
     d, sp, _ = _bd("P1", 32, 100)
     p1_n = _cnt_sp(ped_l - 2 * cov_c, sp)
     _add("P1", f"Bearing Pedestal ({n_ped} Nos.)", d, sp, n_ped * p1_n, 2.0 * (ped_h_max + 500.0 - cov_c) + (ped_b - 2 * cov_c),
-         "Inv. U-Bar (500 Embed)", f"32Ø @ {sp} C/C (L-L)", "Pedestal longitudinal splitting U-bars")
+         "Inv. U-Bar (500 Embed)", f"32 DIA @ {sp} C/C (L-L)", "Pedestal longitudinal splitting U-bars")
     d, sp, _ = _bd("P2", 32, 100)
     p2_n = _cnt_sp(ped_b - 2 * cov_c, sp)
     _add("P2", f"Bearing Pedestal ({n_ped} Nos.)", d, sp, n_ped * p2_n, 2.0 * (ped_h_max + 500.0 - cov_c) + (ped_l - 2 * cov_c),
-         "Inv. U-Bar (500 Embed)", f"32Ø @ {sp} C/C (T-T)", "Pedestal transverse splitting U-bars")
+         "Inv. U-Bar (500 Embed)", f"32 DIA @ {sp} C/C (T-T)", "Pedestal transverse splitting U-bars")
     d, sp, _ = _bd("P3", 10, 150)
     _add("P3", f"Bearing Pedestal ({n_ped} Nos.)", d, sp, n_ped * _cnt_sp(ped_h_max + 450.0, sp), 2.0 * ((ped_b - 2 * cov_c) + (ped_l - 2 * cov_c)) + 160.0,
-         "Closed Binder Hoop", f"10Ø @ {sp} C/C", "Pedestal horizontal confinement binders")
+         "Closed Binder Hoop", f"10 DIA @ {sp} C/C", "Pedestal horizontal confinement binders")
 
     m1_w = 550.0
     m1_cut = 2.0 * (8.0 * m1_w + 7.0 * 75.0 * 1.57)
     _add("m1", f"Pedestal Mesh ({n_ped}x2 Layers)", 8, 75, n_ped * 2, m1_cut,
-         "Serpentine Mesh 550x550", "8Ø MESH 550x550 (2 LAYERS)", "Bearing pedestal bursting dispersion mesh (MS S250)")
+         "Serpentine Mesh 550x550", "8 DIA MESH 550x550 (2 LAYERS)", "Bearing pedestal bursting dispersion mesh (MS S250)")
     m2_w = 450.0
     m2_cut = 2.0 * (7.0 * m2_w + 6.0 * 75.0 * 1.57)
     _add("m2", f"Jack Mesh ({n_jack}x2 Layers)", 8, 75, n_jack * 2, m2_cut,
-         "Serpentine Mesh 450x450", "8Ø MESH 450x450 (2 LAYERS)", "Abutment cap jacking bursting mesh (MS S250)")
+         "Serpentine Mesh 450x450", "8 DIA MESH 450x450 (2 LAYERS)", "Abutment cap jacking bursting mesh (MS S250)")
 
     return {
         "component_id": "abutment",
@@ -1568,14 +1582,16 @@ def _draw_serpentine_mesh(msp, x0: float, y0: float, side_p: float, n_spaces: in
         (x0 + side_p, y0 + r), (x0 + side_p, y0 + side_p - r, BULGE_90_CCW),
         (x0 + side_p - r, y0 + side_p), (x0 + r, y0 + side_p, BULGE_90_CCW),
         (x0, y0 + side_p - r), (x0, y0 + r, BULGE_90_CCW),
-    ], layer="REBAR_MESH", close=True, const_width=0.22)
+    ], layer="REBAR_MESH", close=True)
     step = (side_p - 2.0 * edge_p) / max(1, n_spaces)
+    i_start = 1 if edge_p <= 0.5 else 0
+    i_end = n_spaces if edge_p <= 0.5 else (n_spaces + 1)
     # Vertical serpentine bars
-    for i in range(n_spaces + 1):
+    for i in range(i_start, i_end):
         xv = x0 + edge_p + i * step
         cad_line(msp, xv, y0 + 0.3, xv, y0 + side_p - 0.3, layer="REBAR_MESH")
     # Horizontal serpentine bars
-    for j in range(n_spaces + 1):
+    for j in range(i_start, i_end):
         yh = y0 + edge_p + j * step
         cad_line(msp, x0 + 0.3, yh, x0 + side_p - 0.3, yh, layer="REBAR_MESH")
 
@@ -1588,7 +1604,7 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
         title="DIMENSION DETAIL OF ABUTMENT FOOTING, SHAFT, CAP, RETURN WALL & SEISMIC STOPPERS",
         subtitle=f"{spec['span_m']:.1f}m SPAN PSC BRIDGE · W={int(spec['deck_w'])}mm · {spec['n_girders']} GIRDERS · {spec['grade_conc']} / {spec['grade_steel']}",
         dwg_no="AIC-ABUT-01",
-        scale_txt="1:60 / 1:75 / 1:40",
+        scale_txt="1:60 / 1:75 / 1:40 / 1:5",
         sheet_meta=f"FRL {spec['frl_m']:.3f}m · CAP {spec['cap_top_rl']:.3f}m · FND {spec['fnd_rl']:.3f}m",
     )
 
@@ -1606,15 +1622,15 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
     # =========================================================================
     # VIEW 1 (TOP-LEFT): SECTION A-A (LONGITUDINAL SECTION, SCALE 1:60)
     # =========================================================================
-    sc_a = min(1.0 / 60.0, 212.0 / max(12500.0, L_ftg + 400.0), 156.0 / max(9500.0, H_tot + 600.0))
-    ax0, ay0 = 56.0, 412.0  # x=0 of footing toe, y=0 at founding level
+    sc_a = min(1.0 / 60.0, 212.0 / max(12500.0, L_ftg + 400.0), 152.0 / max(9500.0, H_tot + 600.0))
+    ax0, ay0 = 56.0, 408.0  # x=0 of footing toe, y=0 at founding level
     x_cl_a = ax0 + (L_toe + ha) * sc_a
     y_fm = ay0 + fm * sc_a
     y_cb = ay0 + (fm + Hs) * sc_a
     y_ct = ay0 + (fm + Hs + cap_d) * sc_a
     y_frl = ay0 + H_tot * sc_a
 
-    # PCC M15 leveling course (stippled)
+    # PCC M15 leveling course (clean fine ANSI31 concrete hatch — ZERO AR-CONC stray triangles!)
     pcc_poly = [
         (ax0 - pcc_p * sc_a, ay0 - pcc_t * sc_a),
         (ax0 + (L_ftg + pcc_p) * sc_a, ay0 - pcc_t * sc_a),
@@ -1622,7 +1638,7 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
         (ax0 - pcc_p * sc_a, ay0),
     ]
     cad_pl(msp, pcc_poly, layer="CONC_OUTLINE", close=True)
-    cad_hatch_polygon(msp, pcc_poly, pattern="AR-CONC", scale=0.35, layer="HATCH_CONC")
+    cad_hatch_polygon(msp, pcc_poly, pattern="ANSI31", scale=0.65, layer="CONC_HATCH")
 
     # Sloped open raft footing + horizontal slope lines
     ftg_pts = [
@@ -1686,11 +1702,11 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
     ]
     cad_pl(msp, ls_poly, layer="CONC_OUTLINE", close=True)
     cad_hatch_polygon(msp, ls_poly, pattern="ANSI31", scale=1.6, layer="HATCH_STEEL")
-    # C/L Expansion joint line
+    # C/L Expansion joint line (cleanly stopping below upper dim chain!)
     x_exp = x_cl_a + spec["brg_to_exp"] * sc_a
-    cad_line(msp, x_exp, y_ct, x_exp, y_frl + 18.0, layer="CENTERLINE")
+    cad_line(msp, x_exp, y_ct, x_exp, y_frl + 5.0, layer="CENTERLINE")
 
-    # Section A-A Native AutoCAD Dimensions (ACI 150, sleek arrows, zero overlap!)
+    # Section A-A Native AutoCAD Dimensions (ACI 150, sleek arrows, ZERO concrete/leader crossings!)
     cad_dim_h(msp, ax0, x_cl_a - ha * sc_a, ay0 + (fm + 350.0) * sc_a, ay0 + fm * sc_a, f"{int(L_toe)}", h=1.8)
     cad_dim_h(msp, x_cl_a + ha * sc_a, ax0 + L_ftg * sc_a, ay0 + (fm + 350.0) * sc_a, ay0 + fm * sc_a, f"{int(L_heel)}", h=1.8)
     cad_dim_h(msp, ax0, ax0 + L_ftg * sc_a, ay0 - 11.5, ay0 - pcc_t * sc_a, f"{int(L_ftg)}", h=1.9)
@@ -1698,14 +1714,17 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
     cad_dim_v(msp, ay0 + fe * sc_a, y_fm, ax0 - 7.5, ax0, f"{int(fm - fe)}", h=1.7, left=True)
     cad_dim_v(msp, ay0, y_fm, ax0 - 15.0, ax0, f"{int(fm)}", h=1.8, left=True)
     cad_dim_v(msp, y_cb, y_ct, x_cap_l - 8.0, x_cap_l, f"{int(cap_d)}", h=1.65, left=True)
-    cad_dim_h(msp, x_cap_l, x_cl_a, y_frl + 11.0, y_ct, f"{int(spec['front_to_brg'])}", h=1.65)
-    cad_dim_h(msp, x_cl_a, x_dw_f, y_frl + 11.0, y_ct, f"{int(spec['brg_to_dw_face'])}", h=1.65)
-    cad_dim_h_narrow_arrows(msp, x_dw_f, x_dw_b, y_frl + 4.5, y_frl, f"{int(dw_t)}", side="right", h=1.45)
-    cad_dim_h(msp, x_cap_l, x_cap_r, y_cb - 11.5, y_cb, f"{int(cap_w)}", h=1.65)
-    # Clean callouts
-    cad_leader_arrow(msp, x_cl_a - ped_p * 0.2, y_ct + ph_p, x_cap_l - 12.0, y_frl - 10.0, x_cap_l - 22.0,
+    # Start 600 & 770 extension lines cleanly ABOVE bearing, pedestal & both leaders; Tier-2 cap_w (1670) cleanly above Tier-1!
+    y_brg_ldr = min(y_frl - 18.0, y_ct + ph_p + 12.0)
+    y_ext_top = max(y_brg_ldr + 6.5, y_frl - 10.0)
+    cad_dim_h(msp, x_cap_l, x_cl_a, y_frl + 7.5, y_ext_top, f"{int(spec['front_to_brg'])}", h=1.60)
+    cad_dim_h(msp, x_cl_a, x_dw_f, y_frl + 7.5, y_ext_top, f"{int(spec['brg_to_dw_face'])}", h=1.60)
+    cad_dim_h_narrow_arrows(msp, x_dw_f, x_dw_b, y_frl + 7.5, y_frl, f"{int(dw_t)}", side="right", h=1.45)
+    cad_dim_h(msp, x_cap_l, x_cap_r, y_frl + 15.0, y_frl + 7.5, f"{int(cap_w)}", h=1.65)
+    # Clean callouts (routed strictly BELOW y_ext_top so ZERO leaders cross the 600 extension line!)
+    cad_leader_arrow(msp, x_cl_a - ped_p * 0.32, y_ct + ph_p * 0.88, x_cap_l - 10.0, y_brg_ldr, x_cap_l - 18.0,
                      ["POT-PTFE / SPHERICAL", "BEARING (TYP.)"], h=1.45)
-    cad_leader_arrow(msp, x_cl_a - ped_p * 0.45, y_ct + ph_p * 0.4, x_cap_l - 12.0, y_ct + 14.0, x_cap_l - 22.0,
+    cad_leader_arrow(msp, x_cl_a - ped_p * 0.50, y_ct + ph_p * 0.35, x_cap_l - 10.0, y_ct + 2.5, x_cap_l - 18.0,
                      ["BEARING PEDESTAL", f"({int(spec['ped_h_min'])} MIN.)"], h=1.45)
     cad_leader_arrow(msp, x_dw_b, y_ct + H_dw * 0.42 * sc_a, x_dw_b + 14.0, y_ct + H_dw * 0.42 * sc_a, x_dw_b + 20.0,
                      ["DIRT WALL", f"({int(dw_t)} THK, H={int(H_dw)})"], h=1.45)
@@ -1737,24 +1756,29 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
         (px0 + fp_w, py0 + fp_h - rt_p), (px0 + fp_w, py0 + fp_h), (xs_l, py0 + fp_h),
     ]
     cad_pl(msp, u_poly, layer="CONC_OUTLINE", close=True)
-    cad_hatch_polygon(msp, u_poly, pattern="AR-CONC", scale=0.45, layer="HATCH_CONC")
-    # Centerlines + Section A-A cut arrows
-    cad_line(msp, px0 - 24.5, py0 + fp_h / 2.0, px0 + fp_w + 10.0, py0 + fp_h / 2.0, layer="CENTERLINE")
-    cad_line(msp, xs_l + ab_t * sc_p * 0.5, py0 - 6.0, xs_l + ab_t * sc_p * 0.5, py0 + fp_h + 8.0, layer="CENTERLINE")
-    cad_cut_arrow(msp, px0 - 28.5, py0 + fp_h / 2.0, "A", pointing_right=True)
-    cad_text(msp, "TRAFFIC DIRECTION  ==>", px0 + fp_w * 0.45, py0 + fp_h + 10.5, h=1.9, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    # Centerlines + Clean Section Cut Callouts: A-A (both ends, up-pointing, clear of 12000 dim!), B-B (shaft), C-C (return wall)!
+    x_sh_cl = xs_l + ab_t * sc_p * 0.5
+    cad_line(msp, px0 - 24.0, py0 + fp_h / 2.0, px0 + fp_w + 5.0, py0 + fp_h / 2.0, layer="CENTERLINE")
+    cad_line(msp, x_sh_cl, py0 - 19.5, x_sh_cl, py0 + fp_h + 6.0, layer="CENTERLINE")
+    cad_cut_marker_horiz(msp, "A", px0 - 24.0, py0 + fp_h / 2.0, up=True)
+    cad_cut_marker_horiz(msp, "A", px0 + fp_w + 5.0, py0 + fp_h / 2.0, up=True)
+    cad_cut_marker(msp, "B", x_sh_cl, py0 + fp_h + 5.5, py0 - 19.5, direction=1)
+    x_c_cut = xs_r + (L_heel * 0.55) * sc_p
+    cad_line(msp, x_c_cut, py0 + fp_h - rt_p - 6.0, x_c_cut, py0 + fp_h + 5.5, layer="CONC_HIDDEN")
+    cad_cut_marker(msp, "C", x_c_cut, py0 + fp_h + 5.5, py0 + fp_h - rt_p - 6.0, direction=1)
+    cad_text(msp, "TRAFFIC DIRECTION  ==>", px0 + fp_w * 0.45, py0 + fp_h + 13.5, h=1.9, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_dim_v(msp, py0, py0 + fp_h, px0 - 11.5, px0, f"{int(W)} (TOTAL ABUTMENT LENGTH)", h=1.8, left=True)
     cad_dim_h(msp, px0, xs_l, py0 - 7.5, py0, f"{int(L_toe)}", h=1.7)
     cad_dim_h(msp, xs_l, xs_r, py0 - 7.5, py0, f"{int(ab_t)}", h=1.7)
     cad_dim_h(msp, xs_r, px0 + fp_w, py0 - 7.5, py0, f"{int(L_heel)}", h=1.7)
     cad_dim_h(msp, px0, px0 + fp_w, py0 - 14.5, py0, f"{int(L_ftg)}", h=1.85)
-    cad_leader_arrow(msp, xs_r + hh_p * 0.5, py0 + fp_h - rt_p - hh_p * 0.5, px0 + fp_w + 10.0, py0 + fp_h - 8.0, px0 + fp_w + 16.0,
+    cad_leader_arrow(msp, xs_r + hh_p * 0.5, py0 + fp_h - rt_p - hh_p * 0.5, xs_r + hh_p + 10.0, py0 + fp_h - rt_p - 15.0, px0 + fp_w + 16.0,
                      [f"HAUNCH {int(spec['haunch_ret'])}x{int(spec['haunch_ret'])}"], h=1.45)
-    cad_leader_arrow(msp, xs_l + ab_t * sc_p * 0.5, py0 + fp_h * 0.62, px0 + fp_w + 10.0, py0 + fp_h * 0.62, px0 + fp_w + 16.0,
+    cad_leader_arrow(msp, x_sh_cl, py0 + fp_h * 0.62, px0 + fp_w + 10.0, py0 + fp_h * 0.62, px0 + fp_w + 16.0,
                      ["ABUTMENT SHAFT"], h=1.45)
     cad_leader_arrow(msp, px0 + fp_w * 0.65, py0 + fp_h * 0.35, px0 + fp_w + 10.0, py0 + fp_h * 0.35, px0 + fp_w + 16.0,
                      ["ABUTMENT FOOTING"], h=1.45)
-    cad_title_underlined(msp, "PLAN SHOWING DIMENSION DETAIL OF ABUTMENT FOOTING", "(SCALE 1:75)", px0 + fp_w * 0.5, py0 - 23.0, h=2.15)
+    cad_title_underlined(msp, "PLAN SHOWING DIMENSION DETAIL OF ABUTMENT FOOTING", "(SCALE 1:75)", px0 + fp_w * 0.5, py0 - 27.5, h=2.15)
 
     # =========================================================================
     # VIEW 3 (TOP-CENTER): SECTION B-B (TRANSVERSE ELEVATION, SCALE 1:75)
@@ -1824,13 +1848,26 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
         (cx_c, cy0), (cx_c + rt_bp, cy0), (cx_c + rt_bp, cy0 + H_tot * sc_c),
         (cx_c + rt_bp - rt_tp, cy0 + H_tot * sc_c),
     ], layer="CONC_OUTLINE", close=True)
+    fl_h_p = (H_tot - 400.0) * sc_c
     fl_poly = [
         (cx_c - fl_p, cy0), (cx_c, cy0),
-        (cx_c + rt_bp - rt_tp, cy0 + (H_tot - 400.0) * sc_c),
-        (cx_c + rt_bp - rt_tp - fl_p, cy0 + (H_tot - 400.0) * sc_c),
+        (cx_c + rt_bp - rt_tp, cy0 + fl_h_p),
+        (cx_c + rt_bp - rt_tp - fl_p, cy0 + fl_h_p),
     ]
     cad_pl(msp, fl_poly, layer="CONC_OUTLINE", close=True)
-    cad_hatch_polygon(msp, fl_poly, pattern="AR-CONC", scale=0.22, layer="HATCH_CONC")
+    # Clean strictly-clipped filter media hatch + interior gravel pebbles (ZERO spillover across sloped concrete boundary!)
+    cad_hatch_polygon(msp, fl_poly, pattern="ANSI37", scale=0.95, layer="CONC_HATCH")
+    n_peb_rows = max(6, int(fl_h_p // 7.0))
+    for ri in range(1, n_peb_rows):
+        tf = ri / float(n_peb_rows)
+        yf = cy0 + tf * fl_h_p
+        x_fl_r = cx_c + tf * (rt_bp - rt_tp)
+        x_fl_l = x_fl_r - fl_p
+        r_peb = min(0.55, max(0.28, fl_p * 0.14))
+        if (x_fl_r - x_fl_l) >= 2.0 * r_peb + 1.4:
+            x_peb = (x_fl_l + x_fl_r) * 0.5 + ((0.18 * fl_p) if (ri % 2 == 0) else (-0.18 * fl_p))
+            x_peb = max(x_fl_l + r_peb + 0.6, min(x_fl_r - r_peb - 0.6, x_peb))
+            cad_circle(msp, x_peb, yf, r_peb, layer="CONC_HATCH")
     cad_rect(msp, cx_c - 3.0, cy0 - pcc_t * sc_c, rt_bp + 6.0, pcc_t * sc_c, layer="CONC_OUTLINE")
     # Sloped 1:20 weep holes
     for k in range(1, 5):
@@ -1898,7 +1935,14 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
     cad_pl(msp, ls_box, layer="CONC_OUTLINE", close=True)
     cad_hatch_polygon(msp, ls_box, pattern="ANSI31", scale=1.3, layer="HATCH_STEEL")
     cad_dim_h(msp, ls_box[0][0], ls_box[1][0], ly0 + 1500.0 * sc_st + 6.5, ls_box[2][1], f"{int(spec['ls_w'])}", h=1.65)
-    cad_dim_v(msp, ls_box[0][1], ls_box[2][1], ls_box[1][0] + 6.0, ls_box[1][0], f"{int(spec['ls_l'])}", h=1.65, left=False)
+    cad_dim_v(msp, ls_box[0][1], ls_box[2][1], ls_box[1][0] + dw_t * sc_st + 6.0, ls_box[1][0], f"{int(spec['ls_l'])}", h=1.65, left=False)
+    # Section X-X cut callout across Longitudinal Stopper plan
+    y_x_cut = 0.5 * (ls_box[0][1] + ls_box[2][1])
+    x_x_l = lx0 - 6.5
+    x_x_r = ls_box[1][0] + dw_t * sc_st + 16.5
+    cad_line(msp, x_x_l, y_x_cut, x_x_r, y_x_cut, layer="CONC_HIDDEN")
+    cad_cut_marker_horiz(msp, "X", x_x_l, y_x_cut, up=True)
+    cad_cut_marker_horiz(msp, "X", x_x_r, y_x_cut, up=True)
     cad_title_underlined(msp, "LONGITUDINAL SEISMIC STOPPER", "(SCALE 1:40)", lx0 + 22.0, ly0 - 12.0, h=1.95)
 
     # Section X-X (Longitudinal Stopper Elevation)
@@ -1929,11 +1973,17 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
     cad_dim_h(msp, ts_box[0][0], ts_box[1][0], ts_box[2][1] + 5.5, ts_box[2][1], f"{int(spec['ts_l'])}", h=1.65)
     cad_dim_v(msp, ts_box[0][1], ts_box[2][1], ts_box[1][0] + 6.0, ts_box[1][0], f"{int(spec['ts_w'])}", h=1.65, left=False)
     cad_dim_h(msp, tx0 + 6.5, tx0 + 6.5 + spec["ped_b"] * sc_st, ty0 - 5.5, ty0 + 2.0, f"{int(spec['ped_b'])}", h=1.6)
-    cad_title_underlined(msp, "TRANSVERSE SEISMIC STOPPER", "(SCALE 1:40)", tx0 + 22.0, ty0 - 15.0, h=1.95)
+    # Section Y-Y cut callout vertically through Transverse Stopper & Pedestal plan
+    x_y_cut = 0.5 * (ts_box[0][0] + ts_box[1][0])
+    cad_line(msp, x_y_cut, ty0 - 10.5, x_y_cut, ts_box[2][1] + 11.5, layer="CONC_HIDDEN")
+    cad_cut_marker(msp, "Y", x_y_cut, ts_box[2][1] + 11.5, ty0 - 10.5, direction=1)
+    cad_title_underlined(msp, "TRANSVERSE SEISMIC STOPPER", "(SCALE 1:40)", tx0 + 22.0, ty0 - 19.5, h=1.95)
 
     yx0, yy0 = 456.0, 118.0
     cad_rect(msp, yx0, yy0, 1700.0 * sc_st, 280.0 * sc_st, layer="CONC_OUTLINE")
-    cad_rect(msp, yx0 + 180.0 * sc_st, yy0 + 280.0 * sc_st, 600.0 * sc_st, 200.0 * sc_st, layer="PT_ANCHOR")
+    # Bearing pedestal rectangle beneath cyan bearing (consistent with SECTION X-X!)
+    cad_rect(msp, yx0 + 180.0 * sc_st, yy0 + 280.0 * sc_st, 600.0 * sc_st, 200.0 * sc_st, layer="CONC_OUTLINE")
+    cad_rect(msp, yx0 + 290.0 * sc_st, yy0 + 480.0 * sc_st, 380.0 * sc_st, 120.0 * sc_st, layer="PT_ANCHOR")
     yy_st = [
         (yx0 + 920.0 * sc_st, yy0 + 280.0 * sc_st),
         (yx0 + (920.0 + spec["ts_w"]) * sc_st, yy0 + 280.0 * sc_st),
@@ -1944,7 +1994,7 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
     cad_hatch_polygon(msp, yy_st, pattern="ANSI31", scale=1.3, layer="HATCH_STEEL")
     cad_dim_h(msp, yy_st[0][0], yy_st[1][0], yy_st[2][1] + 5.5, yy_st[2][1], f"{int(spec['ts_w'])}", h=1.65)
     cad_dim_v(msp, yy_st[0][1], yy_st[2][1], yy_st[1][0] + 7.5, yy_st[1][0], f"{int(spec['ts_h'])} (MIN.)", h=1.65, left=False)
-    cad_title_underlined(msp, "SECTION Y-Y", "(SCALE 1:40)", yx0 + 26.0, yy0 - 15.0, h=1.95)
+    cad_title_underlined(msp, "SECTION Y-Y", "(SCALE 1:40)", yx0 + 26.0, yy0 - 19.5, h=1.95)
 
     # =========================================================================
     # VIEW 8 (BOTTOM-RIGHT): ELASTOMER PAD + PEDESTAL / LEVELS TABLES + NOTES
@@ -2051,25 +2101,25 @@ def _draw_bar_schedule_table(
         sw = col_ws[3] - 7.0
         sy = ym
         if sh_kind == "u_up":
-            cad_pl(msp, [(sx, sy + 2.2), (sx, sy - 1.8), (sx + sw, sy - 1.8), (sx + sw, sy + 2.2)], layer="REBAR_MAIN", const_width=0.22)
+            cad_pl(msp, [(sx, sy + 2.2), (sx, sy - 1.8), (sx + sw, sy - 1.8), (sx + sw, sy + 2.2)], layer="REBAR_MAIN")
         elif sh_kind == "u_dn":
-            cad_pl(msp, [(sx, sy - 2.2), (sx, sy + 1.8), (sx + sw, sy + 1.8), (sx + sw, sy - 2.2)], layer="REBAR_MAIN", const_width=0.22)
+            cad_pl(msp, [(sx, sy - 2.2), (sx, sy + 1.8), (sx + sw, sy + 1.8), (sx + sw, sy - 2.2)], layer="REBAR_MAIN")
         elif sh_kind == "l_up":
-            cad_pl(msp, [(sx, sy - 1.6), (sx + sw, sy - 1.6), (sx + sw, sy + 2.2)], layer="REBAR_MAIN", const_width=0.22)
+            cad_pl(msp, [(sx, sy - 1.6), (sx + sw, sy - 1.6), (sx + sw, sy + 2.2)], layer="REBAR_MAIN")
         elif sh_kind == "sloped_u":
-            cad_pl(msp, [(sx, sy - 2.2), (sx, sy + 0.5), (sx + sw * 0.3, sy + 2.0), (sx + sw * 0.7, sy + 2.0), (sx + sw, sy + 0.5), (sx + sw, sy - 2.2)], layer="REBAR_MAIN", const_width=0.22)
+            cad_pl(msp, [(sx, sy - 2.2), (sx, sy + 0.5), (sx + sw * 0.3, sy + 2.0), (sx + sw * 0.7, sy + 2.0), (sx + sw, sy + 0.5), (sx + sw, sy - 2.2)], layer="REBAR_MAIN")
         elif sh_kind == "sloped_l":
-            cad_pl(msp, [(sx, sy - 2.2), (sx, sy + 0.5), (sx + sw * 0.35, sy + 2.0), (sx + sw * 0.85, sy + 2.0)], layer="REBAR_MAIN", const_width=0.22)
+            cad_pl(msp, [(sx, sy - 2.2), (sx, sy + 0.5), (sx + sw * 0.35, sy + 2.0), (sx + sw * 0.85, sy + 2.0)], layer="REBAR_MAIN")
         elif sh_kind == "z_vert":
-            cad_pl(msp, [(sx + sw * 0.25, sy - 2.5), (sx + sw * 0.5, sy - 2.5), (sx + sw * 0.5, sy + 2.5), (sx + sw * 0.75, sy + 2.5)], layer="REBAR_MAIN", const_width=0.22)
+            cad_pl(msp, [(sx + sw * 0.25, sy - 2.5), (sx + sw * 0.5, sy - 2.5), (sx + sw * 0.5, sy + 2.5), (sx + sw * 0.75, sy + 2.5)], layer="REBAR_MAIN")
         elif sh_kind == "l_vert":
-            cad_pl(msp, [(sx + sw * 0.3, sy - 2.5), (sx + sw * 0.55, sy - 2.5), (sx + sw * 0.55, sy + 2.5)], layer="REBAR_MAIN", const_width=0.22)
+            cad_pl(msp, [(sx + sw * 0.3, sy - 2.5), (sx + sw * 0.55, sy - 2.5), (sx + sw * 0.55, sy + 2.5)], layer="REBAR_MAIN")
         elif sh_kind == "u_vert":
-            cad_pl(msp, [(sx + sw * 0.65, sy - 2.5), (sx + sw * 0.4, sy - 2.5), (sx + sw * 0.4, sy + 2.5), (sx + sw * 0.65, sy + 2.5)], layer="REBAR_MAIN", const_width=0.22)
+            cad_pl(msp, [(sx + sw * 0.65, sy - 2.5), (sx + sw * 0.4, sy - 2.5), (sx + sw * 0.4, sy + 2.5), (sx + sw * 0.65, sy + 2.5)], layer="REBAR_MAIN")
         elif sh_kind == "link_v":
-            cad_pl(msp, [(sx + sw * 0.45, sy + 2.4), (sx + sw * 0.55, sy + 2.4), (sx + sw * 0.55, sy - 2.4), (sx + sw * 0.45, sy - 2.4)], layer="REBAR_STIRRUP", const_width=0.20)
+            cad_pl(msp, [(sx + sw * 0.45, sy + 2.4), (sx + sw * 0.55, sy + 2.4), (sx + sw * 0.55, sy - 2.4), (sx + sw * 0.45, sy - 2.4)], layer="REBAR_STIRRUP")
         elif sh_kind == "link_h":
-            cad_pl(msp, [(sx + 1.5, sy - 0.8), (sx + 0.5, sy + 0.6), (sx + sw - 0.5, sy + 0.6), (sx + sw - 1.5, sy - 0.8)], layer="REBAR_STIRRUP", const_width=0.20)
+            cad_pl(msp, [(sx + 1.5, sy - 0.8), (sx + 0.5, sy + 0.6), (sx + sw - 0.5, sy + 0.6), (sx + sw - 1.5, sy - 0.8)], layer="REBAR_STIRRUP")
         elif sh_kind == "stirrup_8":
             cad_stirrup_single_pl(msp, sx + 1.5, sy - 2.4, sw - 3.0, 4.8, r=0.6, layer="REBAR_STIRRUP")
             for fx in (0.30, 0.50, 0.70):
@@ -2080,9 +2130,9 @@ def _draw_bar_schedule_table(
             cad_stirrup_single_pl(msp, sx + 4.5, sy - 2.4, sw - 9.0, 4.8, r=0.5, layer="REBAR_STIRRUP")
             cad_stirrup_single_pl(msp, sx + 2.0, sy - 1.3, sw - 4.0, 2.6, r=0.4, layer="REBAR_STIRRUP")
         elif sh_kind == "brk_loop":
-            cad_pl(msp, [(sx + sw * 0.35, sy + 2.2), (sx + sw * 0.72, sy + 2.2), (sx + sw * 0.72, sy + 0.6), (sx + sw * 0.35, sy - 1.4), (sx + sw * 0.35, sy - 2.4)], layer="REBAR_MAIN", const_width=0.22)
+            cad_pl(msp, [(sx + sw * 0.35, sy + 2.2), (sx + sw * 0.72, sy + 2.2), (sx + sw * 0.72, sy + 0.6), (sx + sw * 0.35, sy - 1.4), (sx + sw * 0.35, sy - 2.4)], layer="REBAR_MAIN")
         elif sh_kind == "haunch_45":
-            cad_pl(msp, [(sx + 2.0, sy - 2.0), (sx + sw * 0.4, sy - 2.0), (sx + sw * 0.65, sy + 0.6), (sx + sw * 0.65, sy + 2.2)], layer="REBAR_MAIN", const_width=0.22)
+            cad_pl(msp, [(sx + 2.0, sy - 2.0), (sx + sw * 0.4, sy - 2.0), (sx + sw * 0.65, sy + 0.6), (sx + sw * 0.65, sy + 2.2)], layer="REBAR_MAIN")
         else:
             cad_line(msp, sx + 1.0, sy, sx + sw - 1.0, sy, layer="REBAR_MAIN")
     return y_top - tot_h
@@ -2097,7 +2147,7 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         subtitle=f"{spec['span_m']:.1f}m SPAN · {spec['grade_conc']} / {spec['grade_steel']} · COVERS {int(spec['cov_f'])}/{int(spec['cov_s'])}/{int(spec['cov_c'])}mm",
         dwg_no="AIC-ABUT-02",
         scale_txt="1:75 / 1:50 / 1:25",
-        sheet_meta=f"29 MAIN MARKS (f1..f7, s1..s4, c1..c5, d1..d8, P1..P3)",
+        sheet_meta="29 MAIN MARKS (f1..f7, s1..s4, c1..c5, d1..d8) + BEARING PEDESTAL",
     )
 
     W = spec["deck_w"]
@@ -2130,12 +2180,12 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     x_fl_out, x_fr_out = ax0 + cf_p, ax0 + L_ftg * sc_a - cf_p
     x_fl_in, x_fr_in = x_fl_out + f_sep, x_fr_out - f_sep
     # Footing bottom f2 (inner up-legs stopping cleanly below f4!) + curtailed f2a (45° tick +500 past back shaft face!)
-    cad_pl(msp, [(x_fl_in, y_fe - cf_p - 1.2), (x_fl_in, ay0 + cf_p), (x_fr_in, ay0 + cf_p), (x_fr_in, y_fe - cf_p - 1.2)], layer="REBAR_MAIN", const_width=0.30)
+    cad_pl(msp, [(x_fl_in, y_fe - cf_p - 1.2), (x_fl_in, ay0 + cf_p), (x_fr_in, ay0 + cf_p), (x_fr_in, y_fe - cf_p - 1.2)], layer="REBAR_MAIN")
     x_f2a_end = x_cl + (ha + 500.0) * sc_a
     cad_line(msp, x_f2a_end - 1.5, ay0 + cf_p, x_f2a_end + 1.5, ay0 + cf_p + 3.2, layer="REBAR_MAIN")
     # Footing top sloped f4 (outer down-legs!) + curtailed f4a (45° tick +500 past front shaft face!)
     cad_pl(msp, [(x_fl_out, ay0 + cf_p + 1.2), (x_fl_out, y_fe - cf_p), (x_cl - ha * sc_a, y_fm - cf_p),
-                 (x_cl + ha * sc_a, y_fm - cf_p), (x_fr_out, y_fe - cf_p), (x_fr_out, ay0 + cf_p + 1.2)], layer="REBAR_MAIN", const_width=0.30)
+                 (x_cl + ha * sc_a, y_fm - cf_p), (x_fr_out, y_fe - cf_p), (x_fr_out, ay0 + cf_p + 1.2)], layer="REBAR_MAIN")
     x_f4a_end = x_cl - (ha + 500.0) * sc_a
     # Exact sloped f4 Y helper for toe/heel arrows (0.00 mm gap on ANY slope/thickness!)
     def _y_f4_sloped(x_s: float) -> float:
@@ -2157,16 +2207,16 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
             cad_dot(msp, xe, y_f5_lo + k * (y_f5_hi - y_f5_lo) / 2.0, r=0.52, layer="REBAR_MAIN")
     for xf7 in (ax0 + L_toe * 0.55 * sc_a, x_cl + (ha + L_heel * 0.45) * sc_a):
         y_f7_top = _y_f4_sloped(xf7) - 0.8
-        cad_pl(msp, [(xf7 - 1.0, y_f7_top), (xf7, y_f7_top), (xf7, ay0 + cf_p + 0.4), (xf7 - 1.0, ay0 + cf_p + 0.4)], layer="REBAR_STIRRUP", const_width=0.22)
+        cad_pl(msp, [(xf7 - 1.0, y_f7_top), (xf7, y_f7_top), (xf7, ay0 + cf_p + 0.4), (xf7 - 1.0, ay0 + cf_p + 0.4)], layer="REBAR_STIRRUP")
     # Shaft vertical s1, s1a (2nd layer curtailed w/ 135° tick), s1b + s4 cross-links + s3/s3a dots
     cs_p = max(1.2, cov_s * sc_a)
     cad_pl(msp, [(x_cl + ha * sc_a - cs_p + 4.5, ay0 + cf_p + 3.5), (x_cl + ha * sc_a - cs_p, ay0 + cf_p + 3.5),
-                 (x_cl + ha * sc_a - cs_p, y_ct - cs_p), (x_cl + ha * sc_a - cs_p - 4.5, y_ct - cs_p)], layer="REBAR_MAIN", const_width=0.30)
+                 (x_cl + ha * sc_a - cs_p, y_ct - cs_p), (x_cl + ha * sc_a - cs_p - 4.5, y_ct - cs_p)], layer="REBAR_MAIN")
     y_s1a_top = y_fm + Hs * 0.62 * sc_a
     cad_pl(msp, [(x_cl + ha * sc_a - cs_p - 2.0, ay0 + cf_p + 5.0), (x_cl + ha * sc_a - cs_p - 2.0, y_s1a_top),
-                 (x_cl + ha * sc_a - cs_p - 3.6, y_s1a_top + 1.6)], layer="REBAR_MAIN", const_width=0.26)
+                 (x_cl + ha * sc_a - cs_p - 3.6, y_s1a_top + 1.6)], layer="REBAR_MAIN")
     cad_pl(msp, [(x_cl - ha * sc_a + cs_p - 3.5, ay0 + cf_p + 3.5), (x_cl - ha * sc_a + cs_p, ay0 + cf_p + 3.5),
-                 (x_cl - ha * sc_a + cs_p, y_ct - cs_p), (x_cl - ha * sc_a + cs_p + 3.5, y_ct - cs_p)], layer="REBAR_MAIN", const_width=0.30)
+                 (x_cl - ha * sc_a + cs_p, y_ct - cs_p), (x_cl - ha * sc_a + cs_p + 3.5, y_ct - cs_p)], layer="REBAR_MAIN")
     # K-185 distribution tracks & outside callout bubbles (M-14, M-15 & exact 0.00mm arrow landing!)
     cad_k185_dist_track(msp, ay0 - 6.5, [x_fl_out, x_fr_out], end_arrow=True)
     cad_callout_bubble(msp, "f1", ax0 + L_ftg * sc_a * 0.45, ay0 - 13.5, ax0 + L_ftg * sc_a * 0.45, ay0 - 6.5, r=2.5, arrow=False)
@@ -2201,30 +2251,39 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     xs_l, xs_r = px0 + L_toe * sc_p, px0 + (L_toe + ab_t) * sc_p
     cad_line(msp, xs_l, py0, xs_l, py0 + ph, layer="CONC_HIDDEN")
     cad_line(msp, xs_r, py0, xs_r, py0 + ph, layer="CONC_HIDDEN")
-    # K-185 representative single bars + perpendicular-stop distribution tracks!
+    # K-185 representative single bars + perimeter f5/f6 side-face bars + perpendicular-stop distribution tracks!
+    # Perimeter side-face bars f5 (toe/heel) & f6 (left/right) so (f5)/(f6) leaders point directly onto actual red bars!
+    cad_rect(msp, px0 + 2.0, py0 + 2.0, pw - 4.0, ph - 4.0, layer="REBAR_MAIN")
     # f2 (bottom long full), f2a (bottom curtailed +500 past back shaft), f4 (top long full), f4a (top curtailed +500 past front shaft)
     y_f2a, y_f4, y_f4a, y_f2 = py0 + ph * 0.78, py0 + ph * 0.60, py0 + ph * 0.45, py0 + ph * 0.30
-    cad_pl(msp, [(px0 + 2.0, y_f2a), (xs_r + 500.0 * sc_p, y_f2a)], layer="REBAR_MAIN", const_width=0.30)
-    cad_pl(msp, [(px0 + 2.0, y_f4), (px0 + pw - 2.0, y_f4)], layer="REBAR_MAIN", const_width=0.32)
-    cad_pl(msp, [(xs_l - 500.0 * sc_p, y_f4a), (px0 + pw - 2.0, y_f4a)], layer="REBAR_MAIN", const_width=0.30)
-    cad_pl(msp, [(px0 + 2.0, y_f2), (px0 + pw - 2.0, y_f2)], layer="REBAR_MAIN", const_width=0.32)
-    # f1 & f3 transverse rep bars + horizontal dist tracks
+    cad_pl(msp, [(px0 + 2.0, y_f2a), (xs_r + 500.0 * sc_p, y_f2a)], layer="REBAR_MAIN")
+    cad_pl(msp, [(px0 + 2.0, y_f4), (px0 + pw - 2.0, y_f4)], layer="REBAR_MAIN")
+    cad_pl(msp, [(xs_l - 500.0 * sc_p, y_f4a), (px0 + pw - 2.0, y_f4a)], layer="REBAR_MAIN")
+    cad_pl(msp, [(px0 + 2.0, y_f2), (px0 + pw - 2.0, y_f2)], layer="REBAR_MAIN")
+    # f1 & f3 transverse rep bars + horizontal dist tracks with crisp open intersection circles (zero stray side dots!)
     x_f1, x_f3 = px0 + pw * 0.38, px0 + pw * 0.72
-    cad_k185_thick_rep_bar(msp, x_f1, py0 + 2.0, py0 + ph - 2.0, layer="REBAR_STIRRUP", width=0.28)
-    cad_k185_thick_rep_bar(msp, x_f3, py0 + 2.0, py0 + ph - 2.0, layer="REBAR_STIRRUP", width=0.28)
-    cad_k185_dist_track(msp, py0 + ph * 0.14, [px0 + 2.0, px0 + pw - 2.0], end_arrow=True)
-    cad_k185_dist_track(msp, py0 + ph * 0.22, [px0 + 2.0, px0 + pw - 2.0], end_arrow=True)
-    cad_k185_dist_callout(msp, "f1", x_f1, py0 + ph * 0.14, px0 + pw + 12.0, py0 + ph * 0.14, dot_side=1, r=2.5)
-    cad_k185_dist_callout(msp, "f3", x_f3, py0 + ph * 0.22, px0 + pw + 12.0, py0 + ph * 0.22, dot_side=1, r=2.5)
-    # Vertical distribution tracks for f2a, f4a, f4, f2 with outside top bubbles!
-    for mk_i, (mk, xv, yv) in enumerate((("f2a", px0 + 18.0, y_f2a), ("f4a", xs_r + 16.0, y_f4a), ("f4", px0 + pw * 0.62, y_f4), ("f2", px0 + pw - 22.0, y_f2))):
+    cad_k185_thick_rep_bar(msp, x_f1, py0 + 2.0, py0 + ph - 2.0, layer="REBAR_STIRRUP", width=0.0)
+    cad_k185_thick_rep_bar(msp, x_f3, py0 + 2.0, py0 + ph - 2.0, layer="REBAR_STIRRUP", width=0.0)
+    for mk_h, x_rep_h, y_tr_h in (("f1", x_f1, py0 + ph * 0.14), ("f3", x_f3, py0 + ph * 0.22)):
+        cad_k185_dist_track(msp, y_tr_h, [px0 + 2.0, px0 + pw - 2.0], end_arrow=True)
+        cad_circle(msp, x_rep_h, y_tr_h, 0.85, layer="CALLOUT_BUBBLE")
+        cad_line(msp, px0 + pw - 2.0, y_tr_h, px0 + pw + 12.0 - 2.5, y_tr_h, layer="CALLOUT_BUBBLE")
+        cad_circle(msp, px0 + pw + 12.0, y_tr_h, 2.5, layer="CALLOUT_BUBBLE")
+        cad_text(msp, mk_h, px0 + pw + 12.0, y_tr_h, h=1.80, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    # Vertical distribution tracks for f2a, f4a, f4, f2 cleanly clear of both 500 (TYP.) dimensions!
+    x_tr_f2a = px0 + min(9.5, max(5.5, (xs_l - px0 - 500.0 * sc_p) * 0.42))
+    x_tr_f4a = xs_r + max(24.0, 500.0 * sc_p + 18.0)
+    x_tr_f4 = max(x_tr_f4a + 18.0, px0 + pw * 0.68)
+    x_tr_f2 = px0 + pw - 18.0
+    for mk, xv, yv in (("f2a", x_tr_f2a, y_f2a), ("f4a", x_tr_f4a, y_f4a), ("f4", x_tr_f4, y_f4), ("f2", x_tr_f2, y_f2)):
         cad_k185_dist_track_v(msp, xv, py0 + 2.0, py0 + ph - 2.0)
         cad_circle(msp, xv, yv, 1.0, layer="CALLOUT_BUBBLE")
         cad_callout_bubble(msp, mk, xv, py0 + ph + 10.5, xv, py0 + ph - 2.0, r=2.5, arrow=False)
     cad_callout_bubble(msp, "f5", px0 - 11.0, py0 + ph * 0.55, px0 + 2.0, py0 + ph * 0.55, r=2.5)
     cad_callout_bubble(msp, "f6", px0 + pw * 0.50, py0 - 10.0, px0 + pw * 0.50, py0 + 2.0, r=2.5)
-    cad_dim_h_narrow_arrows(msp, xs_r, xs_r + 500.0 * sc_p, y_f2a + 6.0, y_f2a, "500 (TYP.)", side="left", h=1.45)
-    cad_dim_h_narrow_arrows(msp, xs_l - 500.0 * sc_p, xs_l, y_f4a + 6.0, y_f4a, "500 (TYP.)", side="right", h=1.45)
+    # Route BOTH 500 (TYP.) dims away from the vertical dashed shaft face lines (xs_l / xs_r)!
+    cad_dim_h_narrow_arrows(msp, xs_r, xs_r + 500.0 * sc_p, y_f2a + 6.0, y_f2a, "500 (TYP.)", side="right", h=1.45)
+    cad_dim_h_narrow_arrows(msp, xs_l - 500.0 * sc_p, xs_l, y_f4a + 6.0, y_f4a, "500 (TYP.)", side="left", h=1.45)
     cad_text(msp, "TRAFFIC DIRECTION  ==>", px0 + pw * 0.5, py0 + ph + 18.5, h=1.75, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_title_underlined(msp, "PLAN OF ABUTMENT FOOTING", "(SCALE 1:75 · SHEAR LINKS OMITTED FOR CLARITY)", px0 + pw * 0.5, py0 - 20.0, h=2.05)
 
@@ -2241,13 +2300,15 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     cad_callout_bubble(msp, "c5", hx0 + hw_cap * 0.55, hy0 + hh_cap + 15.0, hx0 + hw_cap * 0.55, hy0 + hh_cap + 7.5, r=2.5, arrow=False)
     cad_callout_bubble(msp, "c1", hx0 + hw_cap * 0.80, hy0 + hh_cap + 15.0, hx0 + hw_cap * 0.80, hy0 + hh_cap - 2.5, r=2.5)
     cad_callout_bubble(msp, "c2", hx0 + hw_cap * 0.45, hy0 - 9.0, hx0 + hw_cap * 0.45, hy0 + 2.5, r=2.5)
-    # Paired (c3)+(c4) callout with crisp rim clearance (no cramped "c3/c4" text!)
+    # Well-separated paired (c3) — + — (c4) callout with leader terminating cleanly at (c3) bottom rim (never crossing '+'!)
     x_c34 = hx0 + hw_cap * 0.25
     y_c34 = hy0 + hh_cap + 15.0
-    cad_callout_bubble(msp, "c3", x_c34 - 4.0, y_c34, x_c34, hy0 + hh_cap * 0.5, r=2.5)
-    cad_text(msp, "+", x_c34, y_c34, h=1.7, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_circle(msp, x_c34 + 4.0, y_c34, 2.5, layer="CALLOUT_BUBBLE")
-    cad_text(msp, "c4", x_c34 + 4.0, y_c34, h=1.65, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_callout_bubble(msp, "c3", x_c34 - 6.0, y_c34, x_c34 - 6.0, hy0 + hh_cap * 0.5, r=2.5)
+    cad_line(msp, x_c34 - 3.5, y_c34, x_c34 - 1.25, y_c34, layer="CALLOUT_BUBBLE")
+    cad_text(msp, "+", x_c34, y_c34, h=2.0, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_line(msp, x_c34 + 1.25, y_c34, x_c34 + 3.5, y_c34, layer="CALLOUT_BUBBLE")
+    cad_circle(msp, x_c34 + 6.0, y_c34, 2.5, layer="CALLOUT_BUBBLE")
+    cad_text(msp, "c4", x_c34 + 6.0, y_c34, h=1.80, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_title_underlined(msp, "SECTION H-H (ABUTMENT CAP)", "(SCALE 1:50)", hx0 + hw_cap * 0.5, hy0 - 15.0, h=1.95)
 
     # SECTION B-B (Shaft horizontal section: s1 1st layer, s1a 2nd layer, s1b front, s2 ends, s3/s3a, s4 links!)
@@ -2269,9 +2330,16 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         cad_dot(msp, xj, by0 + 3.2, r=0.55, layer="REBAR_MAIN")          # s2 bot
         cad_dot(msp, xj, by0 + bh_s - 3.2, r=0.55, layer="REBAR_MAIN")   # s2 top
     cad_k185_dist_track_v(msp, bx0 + bw_s * 0.48, by0 + 4.5, by0 + bh_s - 4.5)
-    cad_callout_bubble(msp, "s1", bx0 + bw_s + 16.0, by0 + bh_s * 0.68, bx0 + bw_s - 3.2, by0 + bh_s * 0.68, r=2.5)
-    cad_callout_bubble(msp, "s1a", bx0 + bw_s + 16.0, by0 + bh_s * 0.56, bx0 + bw_s - 6.2, by0 + bh_s * 0.56, r=2.5)
-    cad_text(msp, "1st / 2nd LAYER", bx0 + bw_s + 22.0, by0 + bh_s * 0.62, h=1.35, layer="TEXT_NOTE")
+    y_s1_b = by0 + bh_s * 0.68
+    y_s1a_b = by0 + bh_s * 0.56
+    cad_callout_bubble(msp, "s1", bx0 + bw_s + 16.0, y_s1_b, bx0 + bw_s - 3.2, y_s1_b, r=2.5)
+    cad_callout_bubble(msp, "s1a", bx0 + bw_s + 16.0, y_s1a_b, bx0 + bw_s - 6.2, y_s1a_b, r=2.5)
+    # Clean bracket tying (s1) & (s1a) bubbles to "1st / 2nd LAYER" note!
+    x_s1_brk = bx0 + bw_s + 19.6
+    y_s1_mid = 0.5 * (y_s1_b + y_s1a_b)
+    cad_pl(msp, [(x_s1_brk, y_s1_b), (x_s1_brk + 2.4, y_s1_b), (x_s1_brk + 2.4, y_s1a_b), (x_s1_brk, y_s1a_b)], layer="CALLOUT_BUBBLE")
+    cad_line(msp, x_s1_brk + 2.4, y_s1_mid, x_s1_brk + 5.0, y_s1_mid, layer="CALLOUT_BUBBLE")
+    cad_text(msp, "1st / 2nd LAYER", x_s1_brk + 6.0, y_s1_mid, h=1.40, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
     cad_callout_bubble(msp, "s3", bx0 + bw_s + 16.0, by0 + bh_s * 0.40, bx0 + bw_s - 2.2, by0 + bh_s * 0.40, r=2.5)
     cad_callout_bubble(msp, "s1b", bx0 - 14.0, by0 + bh_s * 0.66, bx0 + 3.2, by0 + bh_s * 0.66, r=2.5)
     cad_callout_bubble(msp, "s3a", bx0 - 14.0, by0 + bh_s * 0.52, bx0 + 2.2, by0 + bh_s * 0.52, r=2.5)
@@ -2286,14 +2354,22 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     cw_p, ch_p = 74.0, 185.0
     cad_rect(msp, cx0, cy0, cw_p, ch_p, layer="CONC_OUTLINE")
     cad_rect(msp, cx0 + 4.0, cy0 + 4.0, cw_p - 8.0, ch_p - 8.0, layer="REBAR_MAIN")
-    cad_k185_thick_rep_bar(msp, cx0 + cw_p * 0.38, cy0 + 4.0, cy0 + ch_p - 4.0, layer="REBAR_MAIN", width=0.30)
-    cad_k185_thick_rep_bar(msp, cx0 + cw_p * 0.54, cy0 + 4.0, cy0 + ch_p - 4.0, layer="REBAR_MAIN", width=0.30)
+    x_c2_rep = cx0 + cw_p * 0.38
+    x_c1_rep = cx0 + cw_p * 0.54
+    cad_pl(msp, [(x_c2_rep, cy0 + 4.0), (x_c2_rep, cy0 + ch_p - 4.0)], layer="REBAR_MAIN")
+    cad_pl(msp, [(x_c1_rep, cy0 + 4.0), (x_c1_rep, cy0 + ch_p - 4.0)], layer="REBAR_MAIN")
     cad_line(msp, cx0 + 4.0, cy0 + ch_p * 0.62, cx0 + cw_p - 4.0, cy0 + ch_p * 0.62, layer="REBAR_STIRRUP")
-    cad_k185_dist_track(msp, cy0 + ch_p * 0.28, [cx0 + 4.0, cx0 + cw_p - 4.0], end_arrow=True)
-    cad_k185_dist_track(msp, cy0 + ch_p * 0.48, [cx0 + 4.0, cx0 + cw_p - 4.0], end_arrow=True)
+    y_tr_c1 = cy0 + ch_p * 0.28
+    y_tr_c2 = cy0 + ch_p * 0.48
+    cad_k185_dist_track(msp, y_tr_c1, [cx0 + 4.0, cx0 + cw_p - 4.0], end_arrow=True)
+    cad_k185_dist_track(msp, y_tr_c2, [cx0 + 4.0, cx0 + cw_p - 4.0], end_arrow=True)
     cad_k185_dist_track_v(msp, cx0 + 16.0, cy0 + 4.0, cy0 + ch_p - 4.0)
-    cad_k185_dist_callout(msp, "c1", cx0 + cw_p * 0.54, cy0 + ch_p * 0.28, cx0 - 12.0, cy0 + ch_p * 0.28, dot_side=-1, r=2.5)
-    cad_k185_dist_callout(msp, "c2", cx0 + cw_p * 0.38, cy0 + ch_p * 0.48, cx0 - 12.0, cy0 + ch_p * 0.48, dot_side=-1, r=2.5)
+    # Clean open circles directly on (c1) & (c2) vertical rep bars + clean horizontal track extensions (ZERO stray side ticks!)
+    for mk_c, x_rep_c, y_tr_c in (("c1", x_c1_rep, y_tr_c1), ("c2", x_c2_rep, y_tr_c2)):
+        cad_circle(msp, x_rep_c, y_tr_c, 0.90, layer="CALLOUT_BUBBLE")
+        cad_line(msp, cx0 + 4.0, y_tr_c, cx0 - 12.0 + 2.5, y_tr_c, layer="CALLOUT_BUBBLE")
+        cad_circle(msp, cx0 - 12.0, y_tr_c, 2.5, layer="CALLOUT_BUBBLE")
+        cad_text(msp, mk_c, cx0 - 12.0, y_tr_c, h=1.80, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_callout_bubble(msp, "c3", cx0 - 12.0, cy0 + ch_p * 0.38, cx0 + 4.0, cy0 + ch_p * 0.38, r=2.5)
     cad_callout_bubble(msp, "c4", cx0 + cw_p + 12.0, cy0 + ch_p * 0.72, cx0 + cw_p - 4.0, cy0 + ch_p * 0.72, r=2.5)
     cad_callout_bubble(msp, "c5", cx0 + 16.0, cy0 + ch_p + 10.5, cx0 + 16.0, cy0 + ch_p - 4.0, r=2.5, arrow=False)
@@ -2336,8 +2412,8 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         cad_dot(msp, dx0 + cc_p + 0.9, yj, r=0.60, layer="REBAR_MAIN")           # c3
         cad_dot(msp, dx0 + dw_cap - cc_p - 0.9, yj, r=0.60, layer="REBAR_MAIN")  # c4
     # Dirt wall d1 (earth back, outer crest) & d2 (front, cleanly staggered 0.65mm inside crest — ZERO overlap!) + d5 (3 crest dots) + d6 + d7 + FIXED (d8)!
-    cad_pl(msp, [(x_dwb - cc_p - 6.0, dy0 + cc_p + 2.0), (x_dwb - cc_p, dy0 + cc_p + 2.0), (x_dwb - cc_p, y_top_dw - cc_p), (x_dwb - cc_p - 4.0, y_top_dw - cc_p)], layer="REBAR_MAIN", const_width=0.30)
-    cad_pl(msp, [(x_dwf + cc_p - 3.5, dy0 + cc_p + 2.8), (x_dwf + cc_p, dy0 + cc_p + 2.8), (x_dwf + cc_p, y_top_dw - cc_p - 0.65), (x_dwf + cc_p + 3.5, y_top_dw - cc_p - 0.65)], layer="REBAR_MAIN", const_width=0.28)
+    cad_pl(msp, [(x_dwb - cc_p - 6.0, dy0 + cc_p + 2.0), (x_dwb - cc_p, dy0 + cc_p + 2.0), (x_dwb - cc_p, y_top_dw - cc_p), (x_dwb - cc_p - 4.0, y_top_dw - cc_p)], layer="REBAR_MAIN")
+    cad_pl(msp, [(x_dwf + cc_p - 3.5, dy0 + cc_p + 2.8), (x_dwf + cc_p, dy0 + cc_p + 2.8), (x_dwf + cc_p, y_top_dw - cc_p - 0.65), (x_dwf + cc_p + 3.5, y_top_dw - cc_p - 0.65)], layer="REBAR_MAIN")
     for j in range(3):
         cad_dot(msp, x_dwf + cc_p + 1.0 + j * (dw_w - 2 * cc_p - 2.0) / 2.0, y_top_dw - cc_p - 1.45, r=0.58, layer="REBAR_MAIN")  # d5
     # Bracket inclined loop d8 (100% fixed from PDF typo 8b -> d8!)
@@ -2347,7 +2423,7 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     cad_pl(msp, [
         (x_dwf + cc_p, yb_t), (x_dwb + spec["brk_w"] * sc_d - cc_p, yb_t),
         (x_dwb + spec["brk_w"] * sc_d - cc_p, yb_b), (x_dwf + cc_p, yb_s),
-    ], layer="REBAR_MAIN", const_width=0.28)
+    ], layer="REBAR_MAIN")
     for k in range(3):
         yk = yb_t - k * 5.2
         cad_line(msp, x_dwf + cc_p, yk, x_dwb + spec["brk_w"] * sc_d - cc_p - k * 2.5, yk, layer="REBAR_STIRRUP")  # d6
@@ -2401,8 +2477,8 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         cad_dot(msp, pd_x + off, pd_y + pd_s - 4.2, r=0.7, layer="REBAR_MAIN")
         cad_dot(msp, pd_x + 4.2, pd_y + off, r=0.7, layer="REBAR_MAIN")
         cad_dot(msp, pd_x + pd_s - 4.2, pd_y + off, r=0.7, layer="REBAR_MAIN")
-    cad_dim_h(msp, pd_x, pd_x + pd_s, pd_y + pd_s + 6.5, pd_y + pd_s, f"b0+300 ({int(spec['ped_b'])})", h=1.55)
-    cad_dim_v(msp, pd_y, pd_y + pd_s, pd_x - 6.5, pd_x, f"l0+300 ({int(spec['ped_l'])})", h=1.55, left=True)
+    cad_dim_h(msp, pd_x, pd_x + pd_s, pd_y + pd_s + 6.5, pd_y + pd_s, f"{int(spec['ped_b'])}", h=1.55)
+    cad_dim_v(msp, pd_y, pd_y + pd_s, pd_x - 6.5, pd_x, f"{int(spec['ped_l'])}", h=1.55, left=True)
     cad_title_underlined(msp, "BEARING PEDESTAL PLAN", "(SCALE 1:25)", pd_x + pd_s * 0.5, pd_y - 10.0, h=1.8)
 
     # Section I-I of Bearing Pedestal (with horizontal cyan binders + crisp DIA labels!)
@@ -2517,22 +2593,26 @@ def generate_sheet_03_return_stoppers(spec: dict[str, Any], out_path: Path) -> d
                  (xr_s + (cap_bp - dw_t) * sc_r, yr_ct), (rx0 + (L_toe - cap_fp) * sc_r, yr_ct),
                  (rx0 + (L_toe - cap_fp) * sc_r, ry0 + (fm + Hs) * sc_r),
                  (rx0 + L_toe * sc_r, ry0 + (fm + Hs) * sc_r), (rx0 + L_toe * sc_r, yr_fm), (rx0, yr_fe)], layer="CONC_OUTLINE", close=True)
-    cad_line(msp, xr_s, yr_fm, xr_e, yr_fe, layer="CONC_HIDDEN")
+    cad_pl(msp, [(rx0 + L_toe * sc_r, yr_fm), (xr_s, yr_fm), (xr_e, yr_fe)], layer="CONC_HIDDEN")
     # Return wall rep bars: r1/r2a/r3a start strictly INSIDE dirt wall front face (x_dw_front_r — zero protrusion!)
     x_dw_front_r = xr_s + (cap_bp - dw_t) * sc_r + 2.0
-    cad_pl(msp, [(x_dw_front_r, yr_frl - 12.0), (x_dw_front_r, yr_frl - 2.5), (xr_e - 2.5, yr_frl - 2.5), (xr_e - 2.5, yr_frl - 18.0)], layer="REBAR_MAIN", const_width=0.30)  # r1
+    cad_pl(msp, [(x_dw_front_r, yr_frl - 12.0), (x_dw_front_r, yr_frl - 2.5), (xr_e - 2.5, yr_frl - 2.5), (xr_e - 2.5, yr_frl - 18.0)], layer="REBAR_MAIN")  # r1
     cad_line(msp, x_dw_front_r, yr_ct + (yr_frl - yr_ct) * 0.55, xr_e - 2.5, yr_ct + (yr_frl - yr_ct) * 0.55, layer="REBAR_MAIN")  # r2a
     cad_line(msp, x_dw_front_r, yr_ct + (yr_frl - yr_ct) * 0.35, xr_e - 2.5, yr_ct + (yr_frl - yr_ct) * 0.35, layer="REBAR_STIRRUP")  # r3a
     cad_line(msp, rx0 + L_toe * sc_r + 2.5, yr_fm + (yr_ct - yr_fm) * 0.58, xr_e - 2.5, yr_fm + (yr_ct - yr_fm) * 0.58, layer="REBAR_MAIN")  # r2
     cad_line(msp, rx0 + L_toe * sc_r + 2.5, yr_fm + (yr_ct - yr_fm) * 0.40, xr_e - 2.5, yr_fm + (yr_ct - yr_fm) * 0.40, layer="REBAR_STIRRUP")  # r3
-    cad_k185_thick_rep_bar(msp, xr_s + (xr_e - xr_s) * 0.36, ry0 + 3.0, yr_frl - 2.5, layer="REBAR_MAIN", width=0.28)     # r4
-    cad_k185_thick_rep_bar(msp, xr_s + (xr_e - xr_s) * 0.24, ry0 + 3.0, yr_frl - 2.5, layer="REBAR_STIRRUP", width=0.28)  # r5
-    cad_k185_thick_rep_bar(msp, xr_e - 3.0, ry0 + 3.0, yr_frl - 2.5, layer="REBAR_MAIN", width=0.28)                      # r6
-    # K-185 distribution tracks + outside bubbles!
-    cad_k185_dist_track(msp, yr_fm + 22.0, [xr_s + 3.0, xr_e - 3.0], end_arrow=True)
-    cad_k185_dist_track(msp, yr_fm + 11.0, [xr_s + 3.0, xr_e - 3.0], end_arrow=True)
-    cad_k185_dist_callout(msp, "r4", xr_s + (xr_e - xr_s) * 0.36, yr_fm + 22.0, xr_e + 14.0, yr_fm + 22.0, dot_side=1, r=2.5)
-    cad_k185_dist_callout(msp, "r5", xr_s + (xr_e - xr_s) * 0.24, yr_fm + 11.0, xr_e + 14.0, yr_fm + 11.0, dot_side=1, r=2.5)
+    x_r4_rep = xr_s + (xr_e - xr_s) * 0.36
+    x_r5_rep = xr_s + (xr_e - xr_s) * 0.24
+    cad_pl(msp, [(x_r4_rep, ry0 + 3.0), (x_r4_rep, yr_frl - 2.5)], layer="REBAR_MAIN")     # r4
+    cad_pl(msp, [(x_r5_rep, ry0 + 3.0), (x_r5_rep, yr_frl - 2.5)], layer="REBAR_STIRRUP")  # r5
+    cad_pl(msp, [(xr_e - 3.0, ry0 + 3.0), (xr_e - 3.0, yr_frl - 2.5)], layer="REBAR_MAIN")  # r6
+    # K-185 distribution tracks + crisp open circles on r4/r5 vertical rep bars (ZERO stray side ticks!)
+    for mk_rw, x_rep_rw, y_tr_rw in (("r4", x_r4_rep, yr_fm + 22.0), ("r5", x_r5_rep, yr_fm + 11.0)):
+        cad_k185_dist_track(msp, y_tr_rw, [xr_s + 3.0, xr_e - 3.0], end_arrow=True)
+        cad_circle(msp, x_rep_rw, y_tr_rw, 0.90, layer="CALLOUT_BUBBLE")
+        cad_line(msp, xr_e - 3.0, y_tr_rw, xr_e + 14.0 - 2.5, y_tr_rw, layer="CALLOUT_BUBBLE")
+        cad_circle(msp, xr_e + 14.0, y_tr_rw, 2.5, layer="CALLOUT_BUBBLE")
+        cad_text(msp, mk_rw, xr_e + 14.0, y_tr_rw, h=1.80, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_callout_bubble(msp, "r1", x_dw_front_r + 12.0, yr_frl + 11.0, x_dw_front_r + 12.0, yr_frl - 2.5, r=2.5)
     cad_callout_bubble(msp, "r2a", x_dw_front_r + 36.0, yr_frl + 11.0, x_dw_front_r + 36.0, yr_ct + (yr_frl - yr_ct) * 0.55, r=2.5)
     cad_callout_bubble(msp, "r3a", x_dw_front_r + 60.0, yr_frl + 11.0, x_dw_front_r + 60.0, yr_ct + (yr_frl - yr_ct) * 0.35, r=2.5)
@@ -2555,10 +2635,10 @@ def generate_sheet_03_return_stoppers(spec: dict[str, Any], out_path: Path) -> d
     # r5 earth face vertical + bottom anchor into footing; r4 outer vertical + bottom anchor
     xr_in = gx0 + gw_ftg + 2.2
     xr_out = gx0 + gw_ftg + gw_ret - 2.2
-    cad_pl(msp, [(gx0 + 18.0, gy0 + 2.8), (xr_in, gy0 + 2.8), (xr_in + 3.2, gy0 + gh_ftg + gh_ret - 2.5)], layer="REBAR_MAIN", const_width=0.30)
-    cad_pl(msp, [(gx0 + 34.0, gy0 + 2.8), (xr_out, gy0 + 2.8), (xr_out, gy0 + gh_ftg + gh_ret - 2.5)], layer="REBAR_MAIN", const_width=0.28)
+    cad_pl(msp, [(gx0 + 18.0, gy0 + 2.8), (xr_in, gy0 + 2.8), (xr_in + 3.2, gy0 + gh_ftg + gh_ret - 2.5)], layer="REBAR_MAIN")
+    cad_pl(msp, [(gx0 + 34.0, gy0 + 2.8), (xr_out, gy0 + 2.8), (xr_out, gy0 + gh_ftg + gh_ret - 2.5)], layer="REBAR_MAIN")
     # Crest capping U-bar r1 across top of Return Wall so (r1) arrow lands dead-on the steel!
-    cad_pl(msp, [(xr_in + 3.2, gy0 + gh_ftg + gh_ret - 7.0), (xr_in + 3.2, gy0 + gh_ftg + gh_ret - 2.5), (xr_out, gy0 + gh_ftg + gh_ret - 2.5), (xr_out, gy0 + gh_ftg + gh_ret - 7.0)], layer="REBAR_MAIN", const_width=0.26)
+    cad_pl(msp, [(xr_in + 3.2, gy0 + gh_ftg + gh_ret - 7.0), (xr_in + 3.2, gy0 + gh_ftg + gh_ret - 2.5), (xr_out, gy0 + gh_ftg + gh_ret - 2.5), (xr_out, gy0 + gh_ftg + gh_ret - 7.0)], layer="REBAR_MAIN")
     # Through-wall link r11 + vertical distribution tracks for r3a/r3 (left) & r2a/r2 (right — UPRIGHT!)
     y_split = gy0 + gh_ftg + gh_ret * 0.65
     cad_line(msp, xr_in + 1.0, gy0 + gh_ftg + 26.0, xr_out, gy0 + gh_ftg + 26.0, layer="REBAR_STIRRUP")
@@ -2594,13 +2674,30 @@ def generate_sheet_03_return_stoppers(spec: dict[str, Any], out_path: Path) -> d
             (jx0 + wall_w + jh, jy0 + jw_ret), (jx0 + wall_w, jy0 + jw_ret + jh),
             (jx0 + wall_w, jy0 + 92.0), (jx0, jy0 + 92.0),
         ], layer="CONC_OUTLINE", close=True)
-        # Main horizontal bars (earth face inner & outer face) + 45° diagonal haunch bar (r10 / r8) + r9/r7 dots + r11 link + FIXED (r6) free-end dots!
-        cad_pl(msp, [(jx0 + 2.0, jy0 + 2.2), (jx0 + wall_w + jl_ret - 2.2, jy0 + 2.2), (jx0 + wall_w + jl_ret - 2.2, jy0 + jw_ret - 2.2),
-                     (jx0 + wall_w - 2.0, jy0 + jw_ret - 2.2), (jx0 + wall_w - 2.0, jy0 + jw_ret + 16.0)], layer="REBAR_MAIN", const_width=0.28)
-        cad_pl(msp, [(jx0 + 2.5, jy0 + jw_ret + 26.0), (jx0 + 2.5, jy0 + jw_ret + jh + 8.0),
-                     (jx0 + wall_w + jh + 14.0, jy0 + 2.5), (jx0 + wall_w + jh + 24.0, jy0 + 2.5)], layer="REBAR_MAIN", const_width=0.28)
-        cad_dot(msp, jx0 + wall_w + jh * 0.35, jy0 + jw_ret + jh * 0.65, r=0.65, layer="REBAR_MAIN")
-        cad_dot(msp, jx0 + wall_w + jh * 0.68, jy0 + jw_ret + jh * 0.32, r=0.65, layer="REBAR_MAIN")
+        # Main horizontal bars (outer & inner faces strictly inside wall cover!) + 45° diagonal haunch bar (r10 / r8) strictly INSIDE haunch by clear cover + r9/r7 dots!
+        cov_j = 2.0
+        cad_pl(msp, [
+            (jx0 + cov_j, jy0 + cov_j), (jx0 + wall_w + jl_ret - cov_j, jy0 + cov_j),
+            (jx0 + wall_w + jl_ret - cov_j, jy0 + jw_ret - cov_j),
+            (jx0 + cov_j, jy0 + jw_ret - cov_j), (jx0 + cov_j, jy0 + jw_ret + 22.0),
+        ], layer="REBAR_MAIN")
+        # Exact mathematical inward clear-cover offset perpendicular to the 45° haunch hypotenuse (u + v = jh -> u + v = jh - cov_h*sqrt(2)):
+        # Guarantees 100% concrete containment in BOTH thin dirt wall (SECTION F-F) and thick shaft (SECTION E-E)!
+        s_in = max(2.2, jh - cov_j * math.sqrt(2.0))
+        x_h_v = jx0 + wall_w - cov_j
+        y_h_h = jy0 + jw_ret - cov_j
+        cad_pl(msp, [
+            (x_h_v, jy0 + jw_ret + jh + 18.0),
+            (x_h_v, jy0 + jw_ret + s_in + cov_j),
+            (jx0 + wall_w + s_in + cov_j, y_h_h),
+            (jx0 + wall_w + jh + 22.0, y_h_h),
+        ], layer="REBAR_MAIN")
+        # Two vertical corner haunch bars (r9 / r7) strictly INSIDE the diagonal bar (perpendicular cover > 2.7 mm inside concrete!)
+        s_dot = max(1.2, s_in - 1.1)
+        dot1_x, dot1_y = jx0 + wall_w + 0.25 * s_dot, jy0 + jw_ret + 0.75 * s_dot
+        dot2_x, dot2_y = jx0 + wall_w + 0.75 * s_dot, jy0 + jw_ret + 0.25 * s_dot
+        cad_dot(msp, dot1_x, dot1_y, r=0.62, layer="REBAR_MAIN")
+        cad_dot(msp, dot2_x, dot2_y, r=0.62, layer="REBAR_MAIN")
         for k in range(4):
             cad_dot(msp, jx0 + wall_w + jl_ret - 3.0, jy0 + 2.6 + k * (jw_ret - 5.2) / 3.0, r=0.55, layer="REBAR_MAIN")  # r6
         cad_line(msp, jx0 + wall_w + jl_ret * 0.55, jy0 + 2.0, jx0 + wall_w + jl_ret * 0.55, jy0 + jw_ret - 2.0, layer="REBAR_STIRRUP")
@@ -2608,10 +2705,10 @@ def generate_sheet_03_return_stoppers(spec: dict[str, Any], out_path: Path) -> d
         cad_k185_dist_track(msp, jy0 - 9.0, [jx0 + wall_w + 3.0, jx0 + wall_w + jl_ret - 3.0], end_arrow=True)
         cad_callout_bubble(msp, "r5", jx0 + wall_w + jl_ret * 0.55, jy0 + jw_ret + 30.0, jx0 + wall_w + jl_ret * 0.55, jy0 + jw_ret + 22.0, r=2.4, arrow=False)
         cad_callout_bubble(msp, "r4", jx0 + wall_w + jl_ret * 0.55, jy0 - 16.0, jx0 + wall_w + jl_ret * 0.55, jy0 - 9.0, r=2.4, arrow=False)
-        cad_callout_bubble(msp, m_in, jx0 + wall_w + jl_ret * 0.80, jy0 + jw_ret + 12.0, jx0 + wall_w + jl_ret * 0.80, jy0 + jw_ret - 2.2, r=2.4)
-        cad_callout_bubble(msp, m_out, jx0 + wall_w + jl_ret * 0.80, jy0 - 16.0, jx0 + wall_w + jl_ret * 0.80, jy0 + 2.2, r=2.4)
-        cad_callout_bubble(msp, m_h, jx0 - 10.0, jy0 + jw_ret + 22.0, jx0 + 2.5, jy0 + jw_ret + 22.0, r=2.4)
-        cad_callout_bubble(msp, m_hv, jx0 + wall_w + jh + 10.0, jy0 + jw_ret + 12.0, jx0 + wall_w + jh * 0.5, jy0 + jw_ret + jh * 0.5, r=2.4)
+        cad_callout_bubble(msp, m_in, jx0 + wall_w + jl_ret * 0.80, jy0 + jw_ret + 12.0, jx0 + wall_w + jl_ret * 0.80, jy0 + jw_ret - cov_j, r=2.4)
+        cad_callout_bubble(msp, m_out, jx0 + wall_w + jl_ret * 0.80, jy0 - 16.0, jx0 + wall_w + jl_ret * 0.80, jy0 + cov_j, r=2.4)
+        cad_callout_bubble(msp, m_h, jx0 - 10.0, jy0 + jw_ret + jh + 14.0, x_h_v, jy0 + jw_ret + jh + 14.0, r=2.4)
+        cad_callout_bubble(msp, m_hv, jx0 + wall_w + jh + 10.0, jy0 + jw_ret + 12.0, dot2_x, dot2_y, r=2.4)
         cad_callout_bubble(msp, "r11", jx0 + wall_w + jl_ret * 0.45, jy0 + jw_ret + 12.0, jx0 + wall_w + jl_ret * 0.55, jy0 + jw_ret * 0.5, r=2.4)
         cad_callout_bubble(msp, "r6", jx0 + wall_w + jl_ret + 10.0, jy0 + jw_ret * 0.5, jx0 + wall_w + jl_ret - 3.0, jy0 + jw_ret * 0.5, r=2.4)
         cad_title_underlined(msp, title_j, "(SCALE 1:50)", jx0 + (wall_w + jl_ret) * 0.48, jy0 - 25.0, h=1.8)
@@ -2619,18 +2716,22 @@ def generate_sheet_03_return_stoppers(spec: dict[str, Any], out_path: Path) -> d
     # =========================================================================
     # VIEWS 5 & 6 (BOTTOM-CENTER): LONGITUDINAL & TRANSVERSE SEISMIC STOPPER REBAR (1:25)
     # =========================================================================
-    # Longitudinal Stopper Section I-I + Plan
+    # Longitudinal Stopper Section I-I (with abutment-cap top concrete face + jagged break envelope around 600 embedment!)
     lx0, ly0 = 368.0, 260.0
     cad_rect(msp, lx0, ly0, 38.0, 42.0, layer="CONC_OUTLINE")
-    cad_rect(msp, lx0 + 38.0, ly0 - 14.0, 14.0, 72.0, layer="CONC_OUTLINE")  # Dirt wall
-    cad_pl(msp, [(lx0 + 3.0, ly0 - 12.0), (lx0 + 3.0, ly0 + 39.0), (lx0 + 49.0, ly0 + 39.0), (lx0 + 49.0, ly0 + 28.0)], layer="REBAR_MAIN", const_width=0.28)
+    cad_rect(msp, lx0 + 38.0, ly0 - 16.0, 14.0, 74.0, layer="CONC_OUTLINE")  # Dirt wall continuing into cap
+    # Abutment cap concrete envelope enclosing the 600mm embedment leg (not floating in empty air!)
+    cad_line(msp, lx0 - 10.0, ly0, lx0, ly0, layer="CONC_OUTLINE")
+    cad_jagged_break_line(msp, lx0 - 10.0, ly0 - 16.0, lx0 - 10.0, ly0)
+    cad_jagged_break_line(msp, lx0 - 10.0, ly0 - 16.0, lx0 + 52.0, ly0 - 16.0)
+    cad_pl(msp, [(lx0 + 3.0, ly0 - 12.0), (lx0 + 3.0, ly0 + 39.0), (lx0 + 49.0, ly0 + 39.0), (lx0 + 49.0, ly0 + 28.0)], layer="REBAR_MAIN")
     for k in range(4):
         cad_line(msp, lx0 + 3.0, ly0 + 8.0 + k * 9.0, lx0 + 49.0, ly0 + 8.0 + k * 9.0, layer="REBAR_STIRRUP")
     cad_dim_v(msp, ly0 - 12.0, ly0, lx0 + 28.0, lx0 + 18.0, "600", h=1.45, left=False)
     cad_callout_bubble(msp, "Ls1", lx0 - 11.0, ly0 + 14.0, lx0 + 3.0, ly0 + 14.0, r=2.4)
     cad_callout_bubble(msp, "Ls3", lx0 - 11.0, ly0 + 26.0, lx0 + 14.0, ly0 + 26.0, r=2.6)
     cad_callout_bubble(msp, "Ls4", lx0 - 11.0, ly0 + 35.0, lx0 + 22.0, ly0 + 35.0, r=2.6)
-    cad_title_underlined(msp, "SECTION AT I-I (LONG. STOPPER)", "(SCALE 1:25)", lx0 + 24.0, ly0 - 20.0, h=1.75)
+    cad_title_underlined(msp, "SECTION AT I-I (LONG. STOPPER)", "(SCALE 1:25)", lx0 + 24.0, ly0 - 23.5, h=1.75)
 
     lpx, lpy = 368.0, 128.0
     cad_rect(msp, lpx, lpy, 36.0, 62.0, layer="CONC_OUTLINE")
@@ -2641,25 +2742,35 @@ def generate_sheet_03_return_stoppers(spec: dict[str, Any], out_path: Path) -> d
     for k in range(5):
         cad_dot(msp, lpx + 3.5, lpy + 5.0 + k * 13.0, r=0.65, layer="REBAR_MAIN")
         cad_dot(msp, lpx + 46.5, lpy + 5.0 + k * 13.0, r=0.65, layer="REBAR_MAIN")
+    # Intermediate Ls2 red vertical bars along top & bottom faces (actual red bar targets for (Ls2)!)
+    for x_ls2 in (lpx + 15.0, lpx + 28.0):
+        cad_dot(msp, x_ls2, lpy + 3.7, r=0.65, layer="REBAR_MAIN")
+        cad_dot(msp, x_ls2, lpy + 58.3, r=0.65, layer="REBAR_MAIN")
     cad_callout_bubble(msp, "Ls1", lpx - 11.0, lpy + 31.0, lpx + 3.5, lpy + 31.0, r=2.4)
-    cad_callout_bubble(msp, "Ls2", lpx + 18.0, lpy + 70.0, lpx + 18.0, lpy + 59.5, r=2.4)
+    cad_callout_bubble(msp, "Ls3", lpx - 11.0, lpy + 19.0, lpx + 2.5, lpy + 19.0, r=2.4)
+    cad_callout_bubble(msp, "Ls2", lpx + 15.0, lpy + 70.0, lpx + 15.0, lpy + 58.3, r=2.4)
     # Point (Ls4) dead-on top horizontal leg (lpy + 50.0) of inner cyan Ls4 stirrup!
     cad_callout_bubble(msp, "Ls4", lpx - 11.0, lpy + 50.0, lpx + 14.0, lpy + 50.0, r=2.4)
     cad_title_underlined(msp, "PLAN OF LONG. SEISMIC STOPPER", "(SCALE 1:25)", lpx + 24.0, lpy - 16.0, h=1.75)
 
-    # Transverse Stopper Section H-H + Plan
+    # Transverse Stopper Section H-H (with abutment-cap top concrete face + jagged break envelope around 400 embedment!)
     tx0, ty0 = 528.0, 260.0
     cad_rect(msp, tx0, ty0, 32.0, 46.0, layer="CONC_OUTLINE")
-    cad_pl(msp, [(tx0 - 8.0, ty0 - 12.0), (tx0 + 3.0, ty0 - 12.0), (tx0 + 3.0, ty0 + 43.0), (tx0 + 29.0, ty0 + 43.0), (tx0 + 29.0, ty0 - 12.0)], layer="REBAR_MAIN", const_width=0.28)
+    cad_line(msp, tx0 - 14.0, ty0, tx0, ty0, layer="CONC_OUTLINE")
+    cad_line(msp, tx0 + 32.0, ty0, tx0 + 40.0, ty0, layer="CONC_OUTLINE")
+    cad_jagged_break_line(msp, tx0 - 14.0, ty0 - 16.0, tx0 - 14.0, ty0)
+    cad_jagged_break_line(msp, tx0 + 40.0, ty0 - 16.0, tx0 + 40.0, ty0)
+    cad_jagged_break_line(msp, tx0 - 14.0, ty0 - 16.0, tx0 + 40.0, ty0 - 16.0)
+    cad_pl(msp, [(tx0 - 8.0, ty0 - 12.0), (tx0 + 3.0, ty0 - 12.0), (tx0 + 3.0, ty0 + 43.0), (tx0 + 29.0, ty0 + 43.0), (tx0 + 29.0, ty0 - 12.0)], layer="REBAR_MAIN")
     for k in range(4):
         cad_line(msp, tx0 + 3.0, ty0 + 8.0 + k * 10.0, tx0 + 29.0, ty0 + 8.0 + k * 10.0, layer="REBAR_STIRRUP")
-    cad_dim_v(msp, ty0 - 12.0, ty0, tx0 - 14.0, tx0 - 8.0, "400", h=1.45, left=True)
+    cad_dim_v(msp, ty0 - 12.0, ty0, tx0 - 20.0, tx0 - 8.0, "400", h=1.45, left=True)
     cad_callout_bubble(msp, "Ts1", tx0 - 11.0, ty0 + 36.0, tx0 + 3.0, ty0 + 36.0, r=2.4)
     # Point (Ts2) & (Ts3) dead-on cyan horizontal stirrups at ty0 + 28.0 & ty0 + 18.0!
     cad_callout_bubble(msp, "Ts2", tx0 - 11.0, ty0 + 28.0, tx0 + 12.0, ty0 + 28.0, r=2.6)
     cad_callout_bubble(msp, "Ts3", tx0 - 11.0, ty0 + 18.0, tx0 + 16.0, ty0 + 18.0, r=2.6)
     cad_callout_bubble(msp, "Ts4", tx0 + 44.0, ty0 + 32.0, tx0 + 29.0, ty0 + 32.0, r=2.4)
-    cad_title_underlined(msp, "SECTION AT H-H (TRANS. STOPPER)", "(SCALE 1:25)", tx0 + 16.0, ty0 - 20.0, h=1.75)
+    cad_title_underlined(msp, "SECTION AT H-H (TRANS. STOPPER)", "(SCALE 1:25)", tx0 + 16.0, ty0 - 23.5, h=1.75)
 
     tpx, tpy = 522.0, 128.0
     cad_rect(msp, tpx, tpy, 44.0, 48.0, layer="CONC_OUTLINE")
@@ -2669,21 +2780,27 @@ def generate_sheet_03_return_stoppers(spec: dict[str, Any], out_path: Path) -> d
     for k in range(4):
         cad_dot(msp, tpx + 4.0, tpy + 5.0 + k * 12.5, r=0.65, layer="REBAR_MAIN")
         cad_dot(msp, tpx + 40.0, tpy + 5.0 + k * 12.5, r=0.65, layer="REBAR_MAIN")
+    # 3 intermediate Ts4 red vertical bar dots along top & bottom faces (actual red targets for (Ts4)!)
+    for x_ts4 in (tpx + 14.0, tpx + 22.0, tpx + 30.0):
+        cad_dot(msp, x_ts4, tpy + 4.1, r=0.65, layer="REBAR_MAIN")
+        cad_dot(msp, x_ts4, tpy + 43.9, r=0.65, layer="REBAR_MAIN")
+    cad_callout_bubble(msp, "Ts1", tpx - 11.0, tpy + 17.5, tpx + 4.0, tpy + 17.5, r=2.4)
+    # Point (Ts2) to outer cyan stirrup loop, (Ts3) to inner cyan cruciform stirrup leg, (Ts4) to top middle red vertical bar dot!
     cad_callout_bubble(msp, "Ts2", tpx - 11.0, tpy + 28.0, tpx + 3.0, tpy + 28.0, r=2.4)
-    cad_callout_bubble(msp, "Ts3", tpx + 55.0, tpy + 28.0, tpx + 41.0, tpy + 28.0, r=2.4)
-    cad_callout_bubble(msp, "Ts4", tpx + 22.0, tpy + 56.0, tpx + 22.0, tpy + 45.0, r=2.4)
+    cad_callout_bubble(msp, "Ts3", tpx + 55.0, tpy + 38.0, tpx + 31.0, tpy + 38.0, r=2.4)
+    cad_callout_bubble(msp, "Ts4", tpx + 22.0, tpy + 56.0, tpx + 22.0, tpy + 43.9, r=2.4)
     cad_title_underlined(msp, "PLAN OF TRANS. SEISMIC STOPPER", "(SCALE 1:25)", tpx + 22.0, tpy - 16.0, h=1.75)
 
     # =========================================================================
-    # VIEW 7 (MID-RIGHT): 8Ø MESH 'm1' (550x550) & 8Ø MESH 'm2' (450x450)
+    # VIEW 7 (MID-RIGHT): 8 DIA MESH 'm1' (550x550) & 8 DIA MESH 'm2' (450x450)
     # =========================================================================
-    _draw_serpentine_mesh(msp, 502.0, 360.0, 44.0, 6, 3.0)
-    cad_dim_h(msp, 502.0, 546.0, 411.0, 404.0, "550 (75 C/C)", h=1.55)
+    _draw_serpentine_mesh(msp, 502.0, 360.0, 44.0, 6, 4.0)
+    cad_dim_h(msp, 502.0, 546.0, 411.0, 404.0, "550 (50+6@75+50)", h=1.45)
     cad_dim_v(msp, 360.0, 404.0, 496.0, 502.0, "550", h=1.55, left=True)
     cad_title_underlined(msp, "8 DIA MESH 'm1' (2 LAYERS)", "(AT BEARING PEDESTALS · 1:20)", 524.0, 349.0, h=1.65)
 
-    _draw_serpentine_mesh(msp, 576.0, 366.0, 38.0, 6, 0.4)
-    cad_dim_h(msp, 576.0, 614.0, 411.0, 404.0, "450 (6x75)", h=1.55)
+    _draw_serpentine_mesh(msp, 576.0, 366.0, 38.0, 6, 0.0)
+    cad_dim_h(msp, 576.0, 614.0, 411.0, 404.0, "450 (6@75)", h=1.55)
     cad_dim_v(msp, 366.0, 404.0, 570.0, 576.0, "450", h=1.55, left=True)
     cad_title_underlined(msp, "8 DIA MESH 'm2' (2 LAYERS)", "(AT JACK LOCATIONS · 1:15)", 595.0, 349.0, h=1.65)
 

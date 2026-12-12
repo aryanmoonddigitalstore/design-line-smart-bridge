@@ -103,7 +103,7 @@ def test_04_live_fastapi_2d_3d_pdf_and_complete_bridge_zip_endpoints():
     client = TestClient(app)
 
     r_h = client.get("/api/health")
-    assert r_h.status_code == 200 and r_h.json()["app_version"] == "6.69.0" == APP_VERSION
+    assert r_h.status_code == 200 and r_h.json()["app_version"] == APP_VERSION
 
     # 1. Live 2D Renders (All 3 Sheets!)
     for sdef in COMPOSITE_STEEL_NAMED_SHEETS:

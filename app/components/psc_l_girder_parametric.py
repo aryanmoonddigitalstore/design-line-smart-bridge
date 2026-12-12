@@ -67,22 +67,22 @@ _REF_45M_STATIONS_X = [
     11950, 10950, 9950, 8950, 7950, 6950, 5950, 4950, 3950, 2950, 0,
 ]
 _REF_45M_CABLES = [
-    {"no": 1, "strands": 19, "uts": 1860, "jack_T": 397.704, "elong_mm": 134.897, "len_m": 46.201, "angle_deg": 0.380,
+    {"no": 1, "strands": 19, "uts": 1860, "jack_T": 385.812, "elong_mm": 134.897, "len_m": 46.201, "angle_deg": 0.380,
      "y": [250.0, 242.37, 235.75, 229.13, 222.50, 215.87, 209.25, 202.63, 196.00, 189.37, 182.74, 176.11, 169.49, 162.86, 156.23, 149.61, 144.28, 141.36, 140.34, 140.34, 140.34],
      "z": [200.0] * 21},
-    {"no": 2, "strands": 19, "uts": 1860, "jack_T": 397.704, "elong_mm": 134.897, "len_m": 46.201, "angle_deg": 0.380,
+    {"no": 2, "strands": 19, "uts": 1860, "jack_T": 385.812, "elong_mm": 134.897, "len_m": 46.201, "angle_deg": 0.380,
      "y": [250.0, 242.37, 235.75, 229.13, 222.50, 215.87, 209.25, 202.63, 196.00, 189.37, 182.74, 176.11, 169.49, 162.86, 156.23, 149.61, 144.28, 141.36, 140.34, 140.34, 140.34],
      "z": [-200.0] * 21},
-    {"no": 3, "strands": 19, "uts": 1860, "jack_T": 384.635, "elong_mm": 155.839, "len_m": 46.241, "angle_deg": 3.046,
+    {"no": 3, "strands": 19, "uts": 1860, "jack_T": 385.812, "elong_mm": 155.839, "len_m": 46.241, "angle_deg": 3.046,
      "y": [1050.0, 988.78, 928.56, 869.37, 811.19, 754.03, 697.89, 642.77, 588.67, 535.59, 483.53, 432.49, 382.47, 333.47, 285.49, 238.53, 196.76, 162.26, 140.34, 140.34, 140.34],
      "z": [0.0] * 21},
-    {"no": 4, "strands": 19, "uts": 1860, "jack_T": 382.437, "elong_mm": 156.814, "len_m": 46.258, "angle_deg": 3.547,
+    {"no": 4, "strands": 19, "uts": 1860, "jack_T": 385.812, "elong_mm": 156.814, "len_m": 46.258, "angle_deg": 3.547,
      "y": [1400.0, 1328.76, 1258.71, 1189.84, 1122.15, 1055.64, 990.31, 926.16, 863.19, 801.40, 740.79, 681.36, 623.11, 566.04, 510.15, 455.44, 408.88, 371.56, 346.60, 340.00, 340.00],
      "z": [0.0] * 21},
-    {"no": 5, "strands": 12, "uts": 1860, "jack_T": 242.564, "elong_mm": 156.628, "len_m": 46.283, "angle_deg": 4.048,
+    {"no": 5, "strands": 12, "uts": 1860, "jack_T": 243.671, "elong_mm": 156.628, "len_m": 46.283, "angle_deg": 4.048,
      "y": [1750.0, 1668.65, 1588.72, 1510.21, 1433.12, 1357.45, 1283.20, 1210.37, 1138.96, 1068.97, 1000.40, 933.25, 867.52, 803.21, 740.32, 678.85, 626.64, 584.60, 553.20, 540.00, 540.00],
      "z": [0.0] * 21},
-    {"no": 6, "strands": 12, "uts": 1860, "jack_T": 242.564, "elong_mm": 156.643, "len_m": 46.303, "angle_deg": 4.547,
+    {"no": 6, "strands": 12, "uts": 1860, "jack_T": 243.671, "elong_mm": 156.643, "len_m": 46.303, "angle_deg": 4.547,
      "y": [2100.0, 2008.60, 1918.80, 1830.60, 1744.00, 1659.00, 1575.60, 1493.80, 1413.60, 1335.00, 1258.00, 1182.60, 1108.80, 1036.60, 966.00, 897.00, 838.60, 790.20, 754.40, 740.00, 740.00],
      "z": [0.0] * 21},
 ]
@@ -248,8 +248,8 @@ def _generate_parametric_cables(
         ys_cab[0] = round(y_end, 2)
         ys_cab[-1] = round(y_mid, 2)
 
-        # True IRC:112 Cl. 7.9.3.2 strand jacking force & friction+wobble elongation
-        jack_T = round(st_k * 20.24 * (1.0 - 0.006 * max(0, k - 2)), 3)
+        # True IRC:112 Cl. 7.9.3.2 strand jacking force (0.765 * UTS * n_strands * 140mm² / 9810) & friction+wobble elongation
+        jack_T = round((0.765 * float(uts) * float(st_k) * 140.0) / 9810.0, 3)
         mu_f, k_wob = 0.17, 0.002
         loss_exp = mu_f * ang_rad + k_wob * (L_half / 1000.0)
         mean_factor = (1.0 - math.exp(-loss_exp)) / max(1e-6, loss_exp)
@@ -882,7 +882,7 @@ def build_psc_lgirder_spec(
             "pitch": sp_pitch,
             "turns": 9 if strands_per_cable >= 19 else 8,
             "length": 540.0 if strands_per_cable >= 19 else 480.0,
-            "system": f"{strands_per_cable}T13",
+            "system": f"{strands_per_cable}T15",
         },
         "endblock_schedule": [],
     }
@@ -909,8 +909,8 @@ def build_psc_lgirder_spec(
         {"mark": "g1",  "dia": bv["g1"]["dia"],  "spec": f"{bv['g1']['count']} NOS",                                                               "shape": "straight",       "note": ""},
         {"mark": "h1",  "dia": bv["h1"]["dia"],  "spec": f"2x{bv['h1']['count_per_face']} NOS (EQ. SPACE)",                                        "shape": "crank_web",      "note": ""},
         {"mark": "i1",  "dia": bv["i1"]["dia"],  "spec": f"2x{bv['i1']['count_per_face']} NOS (EQ. SPACE)",                                        "shape": "straight",       "note": ""},
-        {"mark": "j1",  "dia": bv["j1"]["dia"],  "spec": f"{int(bv['j1']['spacing'])} C/C ALT. WITH a1",                                           "shape": "bulb_loop",      "note": "150"},
-        {"mark": "j2",  "dia": bv["j2"]["dia"],  "spec": f"{int(bv['j2']['spacing'])} C/C ALT. WITH a2",                                           "shape": "bulb_loop",      "note": "150"},
+        {"mark": "j1",  "dia": bv["j1"]["dia"],  "spec": f"{int(bv['j1']['spacing'])} C/C (MID BOT BULB)",                                         "shape": "bulb_loop",      "note": "150"},
+        {"mark": "j2",  "dia": bv["j2"]["dia"],  "spec": f"{int(bv['j2']['spacing'])} C/C (TRANS. BULB)",                                          "shape": "bulb_loop",      "note": "150"},
         {"mark": "j3",  "dia": bv["j3"]["dia"],  "spec": f"{int(bv['j3']['spacing'])} C/C ALT. WITH a3",                                           "shape": "bulb_loop",      "note": "150"},
         {"mark": "k1",  "dia": bv["k1"]["dia"],  "spec": f"2x{bv['k1']['count_per_face']} NOS",                                                    "shape": "straight",       "note": ""},
         {"mark": "k1a", "dia": bv["k1a"]["dia"], "spec": f"2x{bv['k1a']['count_per_face']} NOS",                                                   "shape": "straight",       "note": ""},
@@ -1789,14 +1789,10 @@ def generate_sheet01_concrete_dimensions(spec: dict[str, Any], out_path: Path) -
     cad_dim_h(msp, cx2 - ht_s, cx2 + ht_s, ys0 + D_s + 10.5, ys0 + D_s, f"{int(round(spec['bf_top']))}", h=2.25)
     cad_dim_h(msp, cx2 - he_s, cx2 + he_s, ys0 - 10.5, ys0, f"{int(round(spec['bw_end']))}", h=2.25)
     cad_dim_v(msp, ys0, ys0 + D_s, cx2 - ht_s - 18.0, cx2 - ht_s, f"{int(round(D))}", h=2.25, left=True)
-    cad_dim_v(msp, ys0 + D_s - tfe_s, ys0 + D_s, cx2 + ht_s + 15.0, cx2 + ht_s, f"{int(round(spec['tf_edge']))}", h=1.85, left=False)
-    if spec["tf_haunch_end"] >= 1.0:
-        lbl_ch = f"{spec['tf_haunch_end']:.1f}" if abs(spec["tf_haunch_end"] - round(spec["tf_haunch_end"])) > 0.05 else f"{int(round(spec['tf_haunch_end']))}"
-        cad_dim_v(msp, ys0 + D_s - tfe_s - tfhe_s, ys0 + D_s - tfe_s, cx2 + ht_s + 7.5, cx2 + he_s, lbl_ch, h=1.80, left=False, outside_shift=-2.8)
-    # Steep Reference-PDF elbow scaled dynamically to D_s -> ZERO crossing of 150, 14.5, OR PRE-CAST PORTION OF on ANY span (16m..60m)!
-    dy_top_elb = min(34.0, max(12.0, D_s * 0.22))
-    cad_leader_arrow(msp, cx2 + ht_s * 0.28, ys0 + D_s, cx2 + ht_s + 4.5, ys0 + D_s - dy_top_elb, cx2 + ht_s + 19.0, ["TOP SURFACE SHALL BE", "ROUGHENED FOR CONSTRUCTION", "JOINT BEFORE INITIAL SETTING"], h=1.80)
-    cad_leader_arrow(msp, cx2 + ht_s * 0.96, ys0 + D_s * 0.44, cx2 + ht_s + 15.0, ys0 + D_s * 0.44, cx2 + ht_s + 19.0, ["PRE-CAST PORTION OF", "END CROSS GIRDER"], h=1.80)
+    cad_dim_v(msp, ys0 + D_s - tfe_s, ys0 + D_s, cx2 + ht_s + 13.0, cx2 + ht_s, f"{int(round(spec['tf_edge']))}", h=1.85, left=False)
+    # Route top-surface roughening leader UP-RIGHT cleanly above 1000 dim (matching Sec 3-3 & 4-4 — NEVER cutting down through concrete!)
+    cad_leader_arrow(msp, cx2 + ht_s * 0.35, ys0 + D_s, cx2 + ht_s * 0.35 + 4.0, ys0 + D_s + 19.0, cx2 + ht_s + 18.0, ["TOP SURFACE SHALL BE", "ROUGHENED FOR CONSTRUCTION", "JOINT BEFORE INITIAL SETTING"], h=1.80)
+    cad_leader_arrow(msp, cx2 + ht_s * 0.96, ys0 + D_s * 0.48, cx2 + ht_s + 15.0, ys0 + D_s * 0.48, cx2 + ht_s + 19.0, ["PRE-CAST PORTION OF", "END CROSS GIRDER"], h=1.80)
     cad_leader_arrow(msp, cx2 + he_s * 0.55, ys0 + D_s * 0.24, cx2 + ht_s + 15.0, ys0 + D_s * 0.24, cx2 + ht_s + 19.0, ["PRE CAST PSC", "LONGITUDINAL GIRDER"], h=1.80)
     cad_title_underlined(msp, "SECTION 2-2", "(SCALE 1:25)", cx2, ys0 - 23.0, h=3.0)
 
@@ -1816,47 +1812,46 @@ def generate_sheet01_concrete_dimensions(spec: dict[str, Any], out_path: Path) -
         h3 = msp.add_hatch(dxfattribs={"layer": "CONC_HATCH"})
         h3.set_pattern_fill("ANSI37", scale=1.55)
         h3.paths.add_polyline_path(dpts, is_closed=True)
-    cad_dim_h(msp, cx3 - ht_s, cx3 + ht_s, ys0 + D_s + 10.5, ys0 + D_s, f"{int(round(spec['bf_top']))}", h=2.25)
-    cad_dim_h(msp, cx3 - hb_s, cx3 + hb_s, ys0 - 10.5, ys0, f"{int(round(spec['bf_bot']))}", h=2.25)
-    # 350 | 300 | 350 top flange wing + web dims & 300 | 300 bottom haunch dims (Crops 13 & 15!)
-    y_wdim = ys0 + D_s - tfe_s - tfh_s - 7.5
-    cad_dim_h(msp, cx3 - ht_s, cx3 - hw_s, y_wdim, ys0 + D_s - tfe_s, str(top_wing_mm), h=1.85)
-    cad_dim_h(msp, cx3 - hw_s, cx3 + hw_s, y_wdim, ys0 + D_s - tfe_s - tfh_s, f"{int(round(spec['bw_mid']))}", h=1.85)
-    cad_dim_h(msp, cx3 + hw_s, cx3 + ht_s, y_wdim, ys0 + D_s - tfe_s, str(top_wing_mm), h=1.85)
-    y_bdim = ys0 + tbe_s + tbh_s + 7.0
-    cad_dim_h(msp, cx3 - hb_s, cx3 - hw_s, y_bdim, ys0 + tbe_s, str(bot_wing_mm), h=1.85)
-    cad_dim_h(msp, cx3 + hw_s, cx3 + hb_s, y_bdim, ys0 + tbe_s, str(bot_wing_mm), h=1.85)
-    # Full depth + right flange/haunch/bulb vertical dims (ALL upright bottom-to-top, ZERO collision!)
+    # K-219 FIX: Place 350|300|350 & 300|300 dims CLEANLY OUTSIDE concrete & diagonal cross-hatching (ZERO buried dims, ZERO ext-line pokes into flanges!)
+    cad_dim_h(msp, cx3 - ht_s, cx3 - hw_s, ys0 + D_s + 5.8, ys0 + D_s, str(top_wing_mm), h=1.80)
+    cad_dim_h(msp, cx3 - hw_s, cx3 + hw_s, ys0 + D_s + 5.8, ys0 + D_s, f"{int(round(spec['bw_mid']))}", h=1.80)
+    cad_dim_h(msp, cx3 + hw_s, cx3 + ht_s, ys0 + D_s + 5.8, ys0 + D_s, str(top_wing_mm), h=1.80)
+    cad_dim_h(msp, cx3 - ht_s, cx3 + ht_s, ys0 + D_s + 13.0, ys0 + D_s, f"{int(round(spec['bf_top']))}", h=2.20)
+    cad_dim_h(msp, cx3 - hb_s, cx3 - hw_s, ys0 - 5.8, ys0, str(bot_wing_mm), h=1.80)
+    cad_dim_h(msp, cx3 - hw_s, cx3 + hw_s, ys0 - 5.8, ys0, f"{int(round(spec['bw_mid']))}", h=1.80)
+    cad_dim_h(msp, cx3 + hw_s, cx3 + hb_s, ys0 - 5.8, ys0, str(bot_wing_mm), h=1.80)
+    cad_dim_h(msp, cx3 - hb_s, cx3 + hb_s, ys0 - 13.2, ys0, f"{int(round(spec['bf_bot']))}", h=2.20)
+    # Full depth + right flange/haunch/bulb vertical dims (anchored at outer face cx3+ht_s — NEVER slashing across hatching!)
     cad_dim_v(msp, ys0, ys0 + D_s, cx3 - ht_s - 14.0, cx3 - ht_s, f"{int(round(D))}", h=2.25, left=True)
     cad_dim_v(msp, ys0 + D_s - tfe_s, ys0 + D_s, cx3 + ht_s + 15.0, cx3 + ht_s, f"{int(round(spec['tf_edge']))}", h=1.85, left=False)
-    cad_dim_v(msp, ys0 + D_s - tfe_s - tfh_s, ys0 + D_s - tfe_s, cx3 + ht_s + 7.5, cx3 + hw_s, f"{int(round(spec['tf_haunch']))}", h=1.80, left=False, outside_shift=-2.4)
+    cad_dim_v(msp, ys0 + D_s - tfe_s - tfh_s, ys0 + D_s - tfe_s, cx3 + ht_s + 7.5, cx3 + ht_s, f"{int(round(spec['tf_haunch']))}", h=1.80, left=False, outside_shift=-2.6)
     cad_dim_v(msp, ys0, ys0 + tbe_s, cx3 + hb_s + 9.5, cx3 + hb_s, f"{int(round(spec['tb_edge']))}", h=1.9, left=False)
     cad_dim_v(msp, ys0 + tbe_s, ys0 + tbe_s + tbh_s, cx3 + hb_s + 9.5, cx3 + hb_s, f"{int(round(spec['tb_haunch']))}", h=1.9, left=False)
-    # Route top-surface roughening leader UP-RIGHT cleanly above 1000/150/100/350 dims (ZERO dim crossing!)
-    cad_leader_arrow(msp, cx3 + ht_s * 0.60, ys0 + D_s, cx3 + ht_s + 5.0, ys0 + D_s + 14.5, cx3 + ht_s + 19.0, ["TOP SURFACE SHALL BE", "ROUGHENED FOR CONSTRUCTION", "JOINT BEFORE INITIAL SETTING"], h=1.80)
+    # Route top-surface roughening leader UP-RIGHT cleanly above 1000 dim (ZERO crossing of right 1000 ext line!)
+    cad_leader_arrow(msp, cx3 + ht_s * 0.35, ys0 + D_s, cx3 + ht_s * 0.35 + 4.0, ys0 + D_s + 19.5, cx3 + ht_s + 19.0, ["TOP SURFACE SHALL BE", "ROUGHENED FOR CONSTRUCTION", "JOINT BEFORE INITIAL SETTING"], h=1.80)
     cad_leader_arrow(msp, cx3 + (hw_s + hb_s) * 0.55, ys0 + D_s * 0.46, cx3 + ht_s + 15.0, ys0 + D_s * 0.46, cx3 + ht_s + 19.0, ["PRE-CAST PORTION OF", "INTERMEDIATE CROSS GIRDER"], h=1.80)
     cad_leader_arrow(msp, cx3 + hw_s * 0.45, ys0 + D_s * 0.25, cx3 + ht_s + 15.0, ys0 + D_s * 0.25, cx3 + ht_s + 19.0, ["PRE CAST PSC", "LONGITUDINAL GIRDER"], h=1.80)
-    cad_title_underlined(msp, "SECTION 3-3", "(SCALE 1:25)", cx3, ys0 - 23.0, h=3.0)
+    cad_title_underlined(msp, "SECTION 3-3", "(SCALE 1:25)", cx3, ys0 - 24.5, h=3.0)
 
     # --- SECTION 4-4 (MID-SPAN BULB-I — CROPS 16 & 17 — WIDE CLEAR CORRIDOR BEFORE NOTES!) ---
     cx4 = 486.0
     cad_pl(msp, [(cx4 + p[0] * sc_s, ys0 + p[1] * sc_s) for p in p_bi], layer="CONC_OUTLINE", close=True)
-    cad_dim_h(msp, cx4 - ht_s, cx4 + ht_s, ys0 + D_s + 10.5, ys0 + D_s, f"{int(round(spec['bf_top']))}", h=2.25)
-    cad_dim_h(msp, cx4 - hb_s, cx4 + hb_s, ys0 - 10.5, ys0, f"{int(round(spec['bf_bot']))}", h=2.25)
-    cad_dim_h(msp, cx4 - ht_s, cx4 - hw_s, y_wdim, ys0 + D_s - tfe_s, str(top_wing_mm), h=1.85)
-    cad_dim_h(msp, cx4 - hw_s, cx4 + hw_s, y_wdim, ys0 + D_s - tfe_s - tfh_s, f"{int(round(spec['bw_mid']))}", h=1.85)
-    cad_dim_h(msp, cx4 + hw_s, cx4 + ht_s, y_wdim, ys0 + D_s - tfe_s, str(top_wing_mm), h=1.85)
-    cad_dim_h(msp, cx4 - hb_s, cx4 - hw_s, y_bdim, ys0 + tbe_s, str(bot_wing_mm), h=1.85)
-    cad_dim_h(msp, cx4 + hw_s, cx4 + hb_s, y_bdim, ys0 + tbe_s, str(bot_wing_mm), h=1.85)
+    cad_dim_h(msp, cx4 - ht_s, cx4 - hw_s, ys0 + D_s + 5.8, ys0 + D_s, str(top_wing_mm), h=1.80)
+    cad_dim_h(msp, cx4 - hw_s, cx4 + hw_s, ys0 + D_s + 5.8, ys0 + D_s, f"{int(round(spec['bw_mid']))}", h=1.80)
+    cad_dim_h(msp, cx4 + hw_s, cx4 + ht_s, ys0 + D_s + 5.8, ys0 + D_s, str(top_wing_mm), h=1.80)
+    cad_dim_h(msp, cx4 - ht_s, cx4 + ht_s, ys0 + D_s + 13.0, ys0 + D_s, f"{int(round(spec['bf_top']))}", h=2.20)
+    cad_dim_h(msp, cx4 - hb_s, cx4 - hw_s, ys0 - 5.8, ys0, str(bot_wing_mm), h=1.80)
+    cad_dim_h(msp, cx4 - hw_s, cx4 + hw_s, ys0 - 5.8, ys0, f"{int(round(spec['bw_mid']))}", h=1.80)
+    cad_dim_h(msp, cx4 + hw_s, cx4 + hb_s, ys0 - 5.8, ys0, str(bot_wing_mm), h=1.80)
+    cad_dim_h(msp, cx4 - hb_s, cx4 + hb_s, ys0 - 13.2, ys0, f"{int(round(spec['bf_bot']))}", h=2.20)
     cad_dim_v(msp, ys0, ys0 + D_s, cx4 - ht_s - 14.0, cx4 - ht_s, f"{int(round(D))}", h=2.25, left=True)
     cad_dim_v(msp, ys0 + D_s - tfe_s, ys0 + D_s, cx4 + ht_s + 15.0, cx4 + ht_s, f"{int(round(spec['tf_edge']))}", h=1.85, left=False)
-    cad_dim_v(msp, ys0 + D_s - tfe_s - tfh_s, ys0 + D_s - tfe_s, cx4 + ht_s + 7.5, cx4 + hw_s, f"{int(round(spec['tf_haunch']))}", h=1.80, left=False, outside_shift=-2.4)
+    cad_dim_v(msp, ys0 + D_s - tfe_s - tfh_s, ys0 + D_s - tfe_s, cx4 + ht_s + 7.5, cx4 + ht_s, f"{int(round(spec['tf_haunch']))}", h=1.80, left=False, outside_shift=-2.6)
     cad_dim_v(msp, ys0, ys0 + tbe_s, cx4 + hb_s + 9.5, cx4 + hb_s, f"{int(round(spec['tb_edge']))}", h=1.9, left=False)
     cad_dim_v(msp, ys0 + tbe_s, ys0 + tbe_s + tbh_s, cx4 + hb_s + 9.5, cx4 + hb_s, f"{int(round(spec['tb_haunch']))}", h=1.9, left=False)
-    # Route top-surface roughening leader UP-RIGHT cleanly above 1000/150/100/350 dims (ZERO dim crossing!)
-    cad_leader_arrow(msp, cx4 + ht_s * 0.60, ys0 + D_s, cx4 + ht_s + 5.0, ys0 + D_s + 14.5, cx4 + ht_s + 19.0, ["TOP SURFACE SHALL BE", "ROUGHENED FOR CONSTRUCTION", "JOINT BEFORE INITIAL SETTING"], h=1.85)
+    cad_leader_arrow(msp, cx4 + ht_s * 0.35, ys0 + D_s, cx4 + ht_s * 0.35 + 4.0, ys0 + D_s + 19.5, cx4 + ht_s + 19.0, ["TOP SURFACE SHALL BE", "ROUGHENED FOR CONSTRUCTION", "JOINT BEFORE INITIAL SETTING"], h=1.85)
     cad_leader_arrow(msp, cx4 + hw_s * 0.45, ys0 + D_s * 0.34, cx4 + ht_s + 15.0, ys0 + D_s * 0.34, cx4 + ht_s + 19.0, ["PRE CAST PSC", "LONGITUDINAL GIRDER"], h=1.85)
-    cad_title_underlined(msp, "SECTION 4-4", "(SCALE 1:25)", cx4, ys0 - 23.0, h=3.0)
+    cad_title_underlined(msp, "SECTION 4-4", "(SCALE 1:25)", cx4, ys0 - 24.5, h=3.0)
 
     # --- GENERAL NOTES (CROP 10 & CROP 19 — RIGHT BAND WITH 42mm CLEAR CORRIDOR FROM SEC 4-4!) ---
     nx, ny = 640.0, 326.0
@@ -2026,9 +2021,16 @@ def _draw_rf_section_single_polylines(msp, spec: dict[str, Any], cx: float, y0: 
     if mode in ("AA", "BB"):
         cad_stirrup_single_pl(msp, cx, hw2, y0 + cov * sc, y_deck_proj, rf=0.85, layer="REBAR_STIRRUP", double_hook=True)
 
-    # 2. SINGLE CONTINUOUS LWPOLYLINE Top Shear X-Loop (e1/e2/e3) — legs strictly inside bw_mid-2c (hw2)!
+    # 2. SINGLE CONTINUOUS LWPOLYLINE Top Shear X-Loop (e1/e2/e3) — adapts dynamically to actual section profile (AA rectangular end-block vs BB taper vs CC/DD bulb-I)!
     y_e_side = y_tfe + cov * sc
-    y_e_cross = y_tfh - 14.0 * sc
+    if mode == "AA":
+        # Rectangular 900mm End-Block: gentle 14.5mm flange step (NO fake deep 100mm midspan V-haunch plunging into solid concrete!)
+        y_e_cross = y_tfe - max(spec["tf_haunch_end"], 18.0) * sc
+    elif mode == "BB":
+        # Taper section: keep bottom slope strictly inside actual tapered haunch concrete soffit!
+        y_e_cross = y_tfh + 24.0 * sc
+    else:
+        y_e_cross = y_tfh - 14.0 * sc
     y_e_leg_bot = y_e_cross - 190.0 * sc
     x_e_leg = hw2 * 0.54
     m_e_slope = (y_e_side - y_e_cross) / max(1.0, ht_in)
@@ -2377,31 +2379,35 @@ def generate_sheet02_reinforcement_details(spec: dict[str, Any], out_path: Path)
     cad_circle(msp, x_i1_v, y_i1_rep, 0.72, layer="CALLOUT_BUBBLE")
 
     # ALL TOP BUBBLES STRICTLY ABOVE WEARING COAT CONCRETE (y_bub_top = y_wc + 7.2) + ANTI-COLLISION X-PACKING!
+    # K-219 FIX: Keep (a3) & (a2) strictly clear of vertical zone-dim extension lines (x_z1, x_z2, x_z3)!
     y_bub_top = y_wc + 7.2
     r_b = 2.2
     top_specs = [
         (xr_e3 + 2.0, 9.8, 3.0),      # 0: (d3)+(e3)
         (x_h1_v, 3.0, 3.0),           # 1: (h1) vertical path in thick End-Block
-        (xr_a3 + 5.8, 3.0, 3.0),      # 2: (a3) cleanly right of x_dot & (h1)
+        (x_z1 + 8.0, 3.0, 3.0),       # 2: (a3) strictly RIGHT of x_z1 ext line (ZERO piercing!)
         (xr_e2 + 2.0, 9.8, 3.0),      # 3: (d2)+(e2)
-        (xr_a2 + 5.8, 3.0, 3.0),      # 4: (a2)
-        (x_z3 + 12.0, 2.8, 2.8),      # 5: (b1)
-        (x_z3 + 22.0, 2.8, 2.8),      # 6: (c1)
-        (x_i1_v, 2.8, 2.8),           # 7: (i1) vertical path in pure thin web!
+        (x_z3 + 6.5, 3.0, 3.0),       # 4: (a2) strictly RIGHT of x_z3 ext line (ZERO piercing!)
+        (x_z3 + 16.0, 2.8, 2.8),      # 5: (b1)
+        (x_z3 + 26.0, 2.8, 2.8),      # 6: (c1)
+        (x_i1_v + 4.0, 2.8, 2.8),     # 7: (i1) vertical path in pure thin web!
         (xr_e1 + 2.0, 9.8, 3.0),      # 8: (d1)+(e1)
         (xr_a1 + 5.8, 3.0, 3.0),      # 9: (a1)
     ]
     txs = _pack_bubble_xs(top_specs, x0 + 2.0, x0 + w_h - 32.0)
 
-    cad_k185_dist_callout(msp, "e3", xr_e3, y_dist_top, txs[0], y_bub_top, dot_side=1, r=r_b, paired_left_mark="d3")
+    # K-219: Keep paired (d3)/(d2)/(d1) bubbles explicitly tied with short leader bar to top-flange transverse bars!
+    for idx_de, m_e, m_d, xr_de in ((0, "e3", "d3", xr_e3), (3, "e2", "d2", xr_e2), (8, "e1", "d1", xr_e1)):
+        cad_k185_dist_callout(msp, m_e, xr_de, y_dist_top, txs[idx_de], y_bub_top, dot_side=1, r=r_b, paired_left_mark=m_d)
+        x_d_bub = txs[idx_de] - r_b - 4.6 - r_b
+        cad_line(msp, x_d_bub, y_bub_top - r_b, x_d_bub, y_b1_el + 0.5, layer="CALLOUT_BUBBLE")
+        cad_dot(msp, x_d_bub, y_b1_el + 0.5, r=0.40, layer="CALLOUT_BUBBLE")
     cad_callout_bubble(msp, "h1", txs[1], y_bub_top, x_h1_v, y_w_hi_el, r=r_b, arrow=False)
     cad_k185_dist_callout(msp, "a3", xr_a3, y_dist_mid, txs[2], y_bub_top, dot_side=1, r=r_b)
-    cad_k185_dist_callout(msp, "e2", xr_e2, y_dist_top, txs[3], y_bub_top, dot_side=1, r=r_b, paired_left_mark="d2")
     cad_k185_dist_callout(msp, "a2", xr_a2, y_dist_mid, txs[4], y_bub_top, dot_side=1, r=r_b)
     cad_callout_bubble(msp, "b1", txs[5], y_bub_top, txs[5], y_b1_el, r=r_b, arrow=True)
     cad_callout_bubble(msp, "c1", txs[6], y_bub_top, txs[6], y_c1_el, r=r_b, arrow=True)
     cad_callout_bubble(msp, "i1", txs[7], y_bub_top, x_i1_v, y_w_hi_el, r=r_b, arrow=False)
-    cad_k185_dist_callout(msp, "e1", xr_e1, y_dist_top, txs[8], y_bub_top, dot_side=1, r=r_b, paired_left_mark="d1")
     cad_k185_dist_callout(msp, "a1", xr_a1, y_dist_mid, txs[9], y_bub_top, dot_side=1, r=r_b)
     cad_leader_arrow(msp, x0 + w_h - 24.0, y_wc, x0 + w_h - 24.0, y_bub_top, x0 + w_h - 19.0, ["DECK SLAB"], h=1.7)
 
@@ -2519,9 +2525,10 @@ def generate_sheet02_reinforcement_details(spec: dict[str, Any], out_path: Path)
     cad_pl(msp, [(xb_r - xg_bar_off, y_wp - hp_e - xg_ext), (xb_r - xg_bar_off, y_wp + hp_e + xg_ext)], layer="REBAR_MAIN", const_width=0.28)
     cad_pl(msp, [(x_ix_l + max(0.8, (x0 + w_h - x_ix_l) * 0.42), y_wp - hp_e - xg_ext * 0.85), (x_ix_l + max(0.8, (x0 + w_h - x_ix_l) * 0.42), y_wp + hp_e + xg_ext * 0.85)], layer="REBAR_MAIN", const_width=0.26)
 
-    # Outer Cranked h1 Bars with EXACT 0.000-deg-kink tangent circular corner & hook bends (Ref Image 7!) + Inner Straight i1 Bars!
+    # Outer Cranked h1 Bars with EXACT 0.000-deg-kink tangent circular corner & hook bends + Inner Straight i1 Bars!
     y_h1_o = hp_e - max(0.95, spec["cover_mm"] * sc_e * 1.15)
-    y_i1_i = max(0.8, hp_w - max(0.65, spec["cover_mm"] * sc_e * 0.9))
+    y_i1_i = max(0.8, hp_w - max(0.85, spec["cover_mm"] * sc_e * 1.05))
+    y_h1_mid = min(hp_w - 0.55, y_i1_i + 0.25)  # strictly INSIDE concrete cover in thin web!
     web_gap = max(1.8, y_h1_o - y_i1_i)
     r_b = min(0.70, max(0.32, web_gap * 0.13))
     h_leg = min(0.85, max(0.30, web_gap * 0.14))
@@ -2531,33 +2538,32 @@ def generate_sheet02_reinforcement_details(spec: dict[str, Any], out_path: Path)
         hook_pts = _h1_end_hook_bulge_pts(x_h1_end, y_wp + sgn * y_h1_o, -float(sgn), r_b, h_leg, L_tail, tail_deg=20.0)
         cad_pl(msp, hook_pts + [
             (x_z1, y_wp + sgn * y_h1_o, 0.0),
-            (x_z2, y_wp + sgn * (y_i1_i + 0.35), 0.0),
-            (x_k1a_end, y_wp + sgn * (y_i1_i + 0.35), 0.0),
-        ], layer="REBAR_MAIN", const_width=0.26)
+            (x_z2, y_wp + sgn * y_h1_mid, 0.0),
+            (x_k1a_end, y_wp + sgn * y_h1_mid, 0.0),
+        ], layer="REBAR_MAIN")
         # Straight full-span inner i1 bar
-        cad_pl(msp, [(x0 + 2.8, y_wp + sgn * y_i1_i), (x0 + w_h, y_wp + sgn * y_i1_i)], layer="REBAR_MAIN", const_width=0.24)
+        cad_pl(msp, [(x0 + 2.8, y_wp + sgn * y_i1_i), (x0 + w_h, y_wp + sgn * y_i1_i)], layer="REBAR_MAIN")
 
-    # Crisp Twin-Arrow Callouts for (h1) & (i1) in End-Block (TOP):
-    # Stagger (h1) cleanly LEFT & (i1) cleanly RIGHT so ZERO horizontal branch ever crosses a bubble circle!
-    x_h1_t1 = xb_r + max(3.5, 0.26 * (x_z1 - xb_r))
+    # Crisp Twin-Arrow Callouts for (h1) & (i1) in End-Block (TOP) — cleanly RIGHT of End-XG concrete wall (ZERO collision!)
+    x_h1_t1 = xb_r + max(6.0, 0.34 * (x_z1 - xb_r))
     x_h1_t2 = x_h1_t1 + 2.4
-    x_i1_t1 = xb_r + max(9.5, 0.66 * (x_z1 - xb_r))
+    x_i1_t1 = xb_r + max(13.5, 0.72 * (x_z1 - xb_r))
     x_i1_t2 = x_i1_t1 + 2.4
-    _draw_twin_arrow_callout(msp, "h1", x_h1_t1 - 5.2, y_wp + hp_e + 11.5, x_h1_t1, y_wp - y_h1_o, x_h1_t2, y_wp + y_h1_o, r=2.15)
-    _draw_twin_arrow_callout(msp, "i1", x_i1_t2 + 5.2, y_wp + hp_e + 11.5, x_i1_t1, y_wp - y_i1_i, x_i1_t2, y_wp + y_i1_i, r=2.15)
+    _draw_twin_arrow_callout(msp, "h1", x_h1_t1 - 2.5, y_wp + hp_e + 12.0, x_h1_t1, y_wp - y_h1_o, x_h1_t2, y_wp + y_h1_o, r=2.15)
+    _draw_twin_arrow_callout(msp, "i1", x_i1_t2 + 5.2, y_wp + hp_e + 12.0, x_i1_t1, y_wp - y_i1_i, x_i1_t2, y_wp + y_i1_i, r=2.15)
 
-    # Lap end 135° tick on h1 + bottom twin-arrow (i1) in pure thin web!
-    cad_k189_end_tick_callout(msp, "h1", x_k1a_end, y_wp - (y_i1_i + 0.35), x_k1a_end + 10.0, y_wp - hp_e - 8.0, tick_dx=1.5, tick_dy=-1.5, r=2.15)
-    x_i1_w1 = x_k1a_end + 22.0
+    # Lap end 135° tick on h1 pointing INWARD (+1.2) so ZERO red stub ever pokes outside bottom concrete edge!
+    cad_k189_end_tick_callout(msp, "h1", x_k1a_end, y_wp - y_h1_mid, x_k1a_end + 11.0, y_wp - hp_e - 8.5, tick_dx=1.1, tick_dy=1.1, r=2.15)
+    x_i1_w1 = x_k1a_end + 24.0
     x_i1_w2 = x_i1_w1 + 2.4
-    _draw_twin_arrow_callout(msp, "i1", x_i1_w2 + 5.5, y_wp - hp_e - 8.0, x_i1_w1, y_wp + y_i1_i, x_i1_w2, y_wp - y_i1_i, r=2.15)
+    _draw_twin_arrow_callout(msp, "i1", x_i1_w2 + 5.5, y_wp - hp_e - 8.5, x_i1_w1, y_wp + y_i1_i, x_i1_w2, y_wp - y_i1_i, r=2.15)
 
     cad_text(msp, "DOWEL BARS FOR END CROSS & INTERMEDIATE GIRDER SHALL BE LEFT", x_z2 + 10.0, y_wp + hp_e + 10.5, h=1.50, layer="TEXT_NOTE")
     cad_text(msp, "IN POSITION WHILE CASTING LONGITUDINAL GIRDER (SEE CROSS GIRDER DRG.)", x_z2 + 10.0, y_wp + hp_e + 7.2, h=1.50, layer="TEXT_NOTE")
 
-    cad_dim_h(msp, x0, x_z1, y_wp - hp_e - 14.5, y_wp - hp_e, f"{int(z1)}", h=1.7)
-    cad_dim_h(msp, x_z1, x_z2, y_wp - hp_e - 14.5, y_wp - hp_e, f"{int(spec['L_taper'])}", h=1.7)
-    cad_dim_h_narrow_arrows(msp, x_z2, x_k1a_end, y_wp - hp_e - 14.5, y_wp - hp_e, f"{int(lap_k)}", side="right", h=1.55)
+    cad_dim_h(msp, x0, x_z1, y_wp - hp_e - 15.0, y_wp - hp_e, f"{int(z1)}", h=1.7)
+    cad_dim_h(msp, x_z1, x_z2, y_wp - hp_e - 15.0, y_wp - hp_e, f"{int(spec['L_taper'])}", h=1.7)
+    cad_dim_h(msp, x_z2, x_k1a_end, y_wp - hp_e - 15.0, y_wp - hp_e, f"{int(lap_k)}", h=1.50)
     cad_title_underlined(msp, "HALF PLAN SHOWING WEB REINF. DETAILS OF LONGITUDINAL GIRDER", "(SCALE 1:75)", x0 + w_h / 2.0, y_wp - hp_e - 27.5, h=2.5)
 
     # --- VIEW 3: HALF PLAN BOTTOM FLANGE (K-185 + K-189 + NON-OVERLAPPING PACKED BUBBLES + NATIVE DIMS!) ---
@@ -2584,11 +2590,20 @@ def generate_sheet02_reinforcement_details(spec: dict[str, Any], out_path: Path)
         (xr_bp_j1 + 22.0, 2.4, 2.4),                 # 5: g1
         (xr_bp_j1 + 38.0, 2.4, 2.4),                 # 6: k1 right
     ]
-    bpx = _pack_bubble_xs(bp_specs, x0 + 4.0, x0 + w_h - 6.0)
+    # K-219 FIX: Keep K-189 135° ticks strictly INWARD (-1.3) inside bottom flange concrete & uncross (j2)/(k1a) leaders!
+    bpx = _pack_bubble_xs([
+        (x0 + 0.5 * (x_z1 - x0), 2.4, 2.4),          # 0: k1a left
+        (x_k1_start - 5.0, 2.4, 2.4),                # 1: k1 lap 135°
+        (x_k1a_end - 1.5, 2.4, 2.4),                 # 2: k1a lap 135° (cleanly left of j2!)
+        (xr_bp_j2 + 6.5, 2.4, 2.4),                  # 3: j2 (cleanly right of k1a -> ZERO leader crossing!)
+        (xr_bp_j1 + 3.0, 2.4, 2.4),                  # 4: j1
+        (xr_bp_j1 + 22.0, 2.4, 2.4),                 # 5: g1
+        (xr_bp_j1 + 38.0, 2.4, 2.4),                 # 6: k1 right
+    ], x0 + 4.0, x0 + w_h - 6.0)
     cad_callout_bubble(msp, "k1a", bpx[0], y_bp_top, bpx[0], y_bp + 0.82 * hp_b, r=2.15, arrow=True)
-    cad_k189_end_tick_callout(msp, "k1", x_k1_start, y_bp + 0.82 * hp_b, bpx[1], y_bp_top, tick_dx=-1.5, tick_dy=1.5, r=2.15)
-    cad_k185_dist_callout(msp, "j2", xr_bp_j2, y_bp, bpx[2], y_bp_top, dot_side=1, r=2.15)
-    cad_k189_end_tick_callout(msp, "k1a", x_k1a_end, y_bp + 0.82 * hp_b, bpx[3], y_bp_top, tick_dx=1.5, tick_dy=1.5, r=2.15)
+    cad_k189_end_tick_callout(msp, "k1", x_k1_start, y_bp + 0.82 * hp_b, bpx[1], y_bp_top, tick_dx=-1.2, tick_dy=-1.2, r=2.15)
+    cad_k189_end_tick_callout(msp, "k1a", x_k1a_end, y_bp + 0.82 * hp_b, bpx[2], y_bp_top, tick_dx=1.2, tick_dy=-1.2, r=2.15)
+    cad_k185_dist_callout(msp, "j2", xr_bp_j2, y_bp, bpx[3], y_bp_top, dot_side=1, r=2.15)
     cad_k185_dist_callout(msp, "j1", xr_bp_j1, y_bp, bpx[4], y_bp_top, dot_side=1, r=2.15)
     cad_callout_bubble(msp, "g1", bpx[5], y_bp_top, bpx[5], y_bp + 0.16 * hp_b, r=2.15, arrow=True)
     cad_callout_bubble(msp, "k1", bpx[6], y_bp_top, bpx[6], y_bp + 0.82 * hp_b, r=2.15, arrow=True)
@@ -2659,7 +2674,7 @@ def generate_sheet02_reinforcement_details(spec: dict[str, Any], out_path: Path)
         f"4. CLEAR COVER TO OUTERMOST STEEL: {int(spec['cover_mm'])} mm.",
         "5. LAP LENGTH = 56 x DIA, STAGGERED (MAX 50% AT ONE SECTION).",
         "6. ANCHORAGE LENGTH = 35 x DIA. ALL LINKS HAVE 135 DEG HOOKS.",
-        "7. ALL REBARS = SINGLE CONTINUOUS POLYLINES; ALL DIMS = NATIVE CAD.",
+        "7. LIFTING STRAPS & SHEAR KEYS SHALL BE PROVIDED AS PER DESIGN.",
     )):
         cad_text(msp, ln, tx0, ny - 6.5 - i * 6.4, h=1.65, layer="TEXT_NOTE")
 
@@ -2672,7 +2687,7 @@ def generate_sheet02_reinforcement_details(spec: dict[str, Any], out_path: Path)
 # =============================================================================
 def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path:
     doc, msp = new_consultant_dxf()
-    cad_draw_a1_frame_and_titleblock(msp, spec, "CABLE PROFILE FOR PSC BEAM SUPERSTRUCTURE", f"{spec['drg_prefix']}-03", "1:50 / 1:40")
+    cad_draw_a1_frame_and_titleblock(msp, spec, "CABLE PROFILE FOR PSC BEAM SUPERSTRUCTURE", f"{spec['drg_prefix']}-03", "1:50 / 1:40 / 1:20")
 
     L_half, D = spec["L_total"] / 2.0, spec["D"]
     sc_c = min(1.0 / 40.0, 354.0 / max(1000.0, L_half), 50.0 / max(500.0, D))
@@ -2703,18 +2718,18 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
     for cab, by_p in zip(left_cabs, packed_ly):
         y_end_pt = y_e0 + float(cab["y"][0]) * sc_c
         ang_rad = math.radians(float(cab["angle_deg"]))
-        # Project short horizontal reference & exact tangent emergence ray left of anchorage (matching REF_S3_01 1:1!)
+        # Project short horizontal reference & exact tangent emergence ray left of anchorage (ZERO text/cable overlap!)
         ray_l = 12.0
         cad_line(msp, x0 - ray_l, y_end_pt, x0, y_end_pt, layer="CALLOUT_BUBBLE")
         cad_line(msp, x0 - ray_l, y_end_pt + ray_l * math.tan(ang_rad), x0, y_end_pt, layer="PT_CABLE")
-        cad_text(msp, f"{cab['angle_deg']:.3f}\u00b0", x0 - 2.0, y_end_pt + max(1.6, ray_l * 0.48 * math.tan(ang_rad) + 1.2), h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
+        cad_text(msp, f"{cab['angle_deg']:.3f}\u00b0", x0 - 1.5, y_end_pt + ray_l * math.tan(ang_rad) + 1.9, h=1.28, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
         if cab["no"] == 1:
-            _boxed_cable_bubble("1", x0 - 28.5, by_p + 2.5, r=2.0)
-            _boxed_cable_bubble("2", x0 - 28.5, by_p - 2.6, r=2.0)
-            cad_line(msp, x0 - 26.15, by_p + 2.5, x0 - 18.0, y_end_pt, layer="CALLOUT_BUBBLE")
+            _boxed_cable_bubble("1", x0 - 29.0, by_p + 3.0, r=2.0)
+            _boxed_cable_bubble("2", x0 - 29.0, by_p - 2.2, r=2.0)
+            cad_line(msp, x0 - 26.65, by_p + 3.0, x0 - 18.0, y_end_pt, layer="CALLOUT_BUBBLE")
         else:
-            _boxed_cable_bubble(str(cab["no"]), x0 - 28.5, by_p, r=2.0)
-            cad_line(msp, x0 - 26.15, by_p, x0 - 18.0, y_end_pt, layer="CALLOUT_BUBBLE")
+            _boxed_cable_bubble(str(cab["no"]), x0 - 29.0, by_p, r=2.0)
+            cad_line(msp, x0 - 26.65, by_p, x0 - 18.0, y_end_pt, layer="CALLOUT_BUBBLE")
 
     # Dynamic Native Vertical Dimensions at Left Anchorage & Right Mid-Span!
     end_ys = sorted({round(float(c["y"][0]), 1) for c in cables})
@@ -2722,23 +2737,22 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
     for ey in end_ys:
         cad_dim_v(msp, y_e0 + prev_y * sc_c, y_e0 + ey * sc_c, x0 - 18.0, x0, f"{int(round(ey - prev_y))}", h=1.4, left=True)
         prev_y = ey
-    cad_dim_v(msp, y_e0, y_e0 + h_e, x0 - 38.0, x0, f"{int(D)}", h=1.9, left=True)
+    cad_dim_v(msp, y_e0, y_e0 + h_e, x0 - 42.0, x0, f"{int(D)}", h=1.9, left=True)
 
-    # Right Mid-Span Cable Levels: HORIZONTAL (0°) Non-Colliding Native Dims + Stepped Dogleg Leaders + MID SPAN + X/Y Axes (Ref Sheet 03 1:1!)
+    # Right Mid-Span Cable Levels: HORIZONTAL (0°) Non-Colliding Native Dims + Stepped Dogleg Leaders + MID SPAN + X/Y Axes
     mid_groups: dict[float, list[int]] = {}
     for cab in cables:
         ym_val = round(float(cab["y"][-1]), 1)
         mid_groups.setdefault(ym_val, []).append(int(cab["no"]))
     mid_ys = sorted(mid_groups.keys())
-    x_dim_m = x0 + w_h + 3.8
+    x_dim_m = x0 + w_h + 6.5
     r_mb = 2.0
     prev_m = 0.0
     min_gap_m = min([((mid_ys[i] - (0.0 if i == 0 else mid_ys[i - 1])) * sc_c) for i in range(len(mid_ys))] or [3.0])
-    h_md = min(1.30, max(0.85, min_gap_m * 0.56))
+    h_md = min(1.30, max(0.85, min_gap_m * 0.54))
     for my in mid_ys:
         y1_m, y2_m = y_e0 + prev_m * sc_c, y_e0 + my * sc_c
         gap_mm_val = int(round(my - prev_m))
-        # Native AutoCAD DIMENSION with horizontal 0° text shifted cleanly RIGHT of compact tick line (ZERO crushing!)
         d_mid = msp.add_linear_dim(
             base=(x_dim_m, 0.5 * (y1_m + y2_m)),
             p1=(x0 + w_h, y1_m),
@@ -2760,13 +2774,12 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
             },
             dxfattribs={"layer": "DIMENSIONS"},
         )
-        # In angle=90° dim coords, (0.0, -3.4) shifts strictly RIGHT (+X in world) with ZERO vertical drift!
-        d_mid.shift_text(0.0, -3.4)
+        d_mid.shift_text(0.0, -4.4)
         d_mid.render()
         prev_m = my
 
-    # Stepped Dogleg Leaders connecting EVERY mid-span cable level straight from C/L to its circle (1)(2)(3), (4), (5), (6)!
-    x_bub_base = x_dim_m + 14.5
+    # Stepped Dogleg Leaders strictly CLEAR of 200/140 dim text!
+    x_bub_base = x_dim_m + 18.5
     n_upper_grp = max(1, len(mid_ys) - 1)
     y_bub_cursor = y_e0 + mid_ys[0] * sc_c
     max_row_x = x_bub_base
@@ -2802,11 +2815,11 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
                 cad_text(msp, str(c_no), bx_k, y_row, h=1.45, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
             y_bub_cursor = y_row
 
-    # MID SPAN arrow flag below soffit + X / Y coordinate sign convention symbol (Ref Sheet 03 1:1!)
-    y_ms_flag = y_e0 - 4.8
-    cad_line(msp, x0 + w_h, y_ms_flag, x0 + w_h + 15.5, y_ms_flag, layer="CALLOUT_BUBBLE")
+    # MID SPAN arrow flag cleanly RIGHT of C/L (ZERO C/L line crossing text!)
+    y_ms_flag = y_e0 - 5.2
+    cad_line(msp, x0 + w_h, y_ms_flag, x0 + w_h + 18.0, y_ms_flag, layer="CALLOUT_BUBBLE")
     cad_solid_tri(msp, [(x0 + w_h, y_ms_flag), (x0 + w_h + 2.2, y_ms_flag + 0.42), (x0 + w_h + 2.2, y_ms_flag - 0.42)], layer="CALLOUT_BUBBLE")
-    cad_text(msp, "MID SPAN", x0 + w_h + 3.0, y_ms_flag + 1.5, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+    cad_text(msp, "MID SPAN", x0 + w_h + 4.8, y_ms_flag + 1.7, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
 
     x_org = max_row_x + 12.5
     y_org = y_e0 + 2.2
@@ -2854,11 +2867,11 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
         cad_pl(msp, pts_h, layer="CALLOUT_BUBBLE", close=True)
         cad_text(msp, str(mark_txt), hx, hy, h=1.35, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
 
-    def _inv_tri_cable_bubble(mark_txt: str, tx: float, ty: float, r: float = 2.1):
-        """Inverted triangle marker (▽ = END OF CURVE / START OF STRAIGHT ANCHORAGE, Ref Sheet 03 1:1!)."""
-        pts_t = [(tx - r, ty + r * 0.72), (tx + r, ty + r * 0.72), (tx, ty - r * 0.95)]
+    def _inv_tri_cable_bubble(mark_txt: str, tx: float, ty: float, r: float = 2.35):
+        """Crisp circular/triangle end-of-curve marker (generous interior padding so digits never clip!)."""
+        pts_t = [(tx - r, ty + r * 0.78), (tx + r, ty + r * 0.78), (tx, ty - r * 1.02)]
         cad_pl(msp, pts_t, layer="CALLOUT_BUBBLE", close=True)
-        cad_text(msp, str(mark_txt), tx, ty + r * 0.16, h=1.20, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_text(msp, str(mark_txt), tx, ty + r * 0.24, h=1.18, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
 
     # Bottom Tangent-Point Hexagons (⬡) at X = x_flat_12 (Cables 1&2) & X = x_flat_upper (Cables 3..n)!
     x_fl_12 = float(ckx.get("x_flat_12", round(0.178 * L_half, 0)))
@@ -2912,9 +2925,9 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
     for t_idx, cab in enumerate(cables):
         col_t = t_idx % 2
         row_t = t_idx // 2
-        tx_t = xx_st - 1.8 + col_t * 3.8
-        ty_t = y_hex_flag - 3.2 - row_t * 3.3
-        _inv_tri_cable_bubble(str(cab["no"]), tx_t, ty_t, r=1.75)
+        tx_t = xx_st - 2.4 + col_t * 5.0
+        ty_t = y_hex_flag - 3.8 - row_t * 4.4
+        _inv_tri_cable_bubble(str(cab["no"]), tx_t, ty_t, r=2.25)
 
     cad_title_underlined(msp, "CABLE PROFILE IN ELEVATION", "(SCALE 1:50)", x0 + w_h / 2.0, y_e0 - 21.5, h=2.55)
 
@@ -2992,16 +3005,16 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
     cad_text(msp, "(+) Z", xb_l - 1.2, y_pc + hp_top + 3.2, h=1.55, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
     cad_text(msp, "(-) Z", xb_l - 1.2, y_pc - hp_top - 3.2, h=1.55, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
 
-    # All Cable Plan Polylines
+    # All Cable Plan Polylines (const_width=0 -> all 6 cables plot crisply in vivid magenta!)
     for cab in cables:
         pts = [(x0 + rec_d + (L_half - float(xs_st[i])) * sc_c * ((w_h - rec_d) / max(1.0, w_h)), y_pc + float(cab["z"][i]) * sc_c) for i in range(len(xs_st))]
-        cad_pl(msp, pts, layer="PT_CABLE", const_width=0.22)
+        cad_pl(msp, pts, layer="PT_CABLE")
 
-    # Left Z-offset horizontal 0° compact dimensions (200 | 200 — ZERO text touching!) + Boxed-circle Cable End Markers!
-    cad_line(msp, x0 - 18.0, y_pc + z_p_plan, x0 + rec_d, y_pc + z_p_plan, layer="CENTERLINE")
-    cad_line(msp, x0 - 18.0, y_pc - z_p_plan, x0 + rec_d, y_pc - z_p_plan, layer="CENTERLINE")
+    # Left Z-offset horizontal 0° compact dimensions (200 | 200 — ZERO text/tick overlap!) + Boxed-circle Cable End Markers!
+    cad_line(msp, x0 - 20.0, y_pc + z_p_plan, x0 + rec_d, y_pc + z_p_plan, layer="CENTERLINE")
+    cad_line(msp, x0 - 20.0, y_pc - z_p_plan, x0 + rec_d, y_pc - z_p_plan, layer="CENTERLINE")
     z_mm_lbl = str(int(round(abs(float(cables[0]["z"][0])))))
-    x_zdim_l = x0 - 8.0
+    x_zdim_l = x0 - 10.5
     for zy1, zy2 in ((y_pc, y_pc + z_p_plan), (y_pc - z_p_plan, y_pc)):
         d_zl = msp.add_linear_dim(
             base=(x_zdim_l, 0.5 * (zy1 + zy2)),
@@ -3013,18 +3026,18 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
             override={"dimtxt": 1.25, "dimasz": 0.0, "dimtsz": 0.65, "dimtih": 1, "dimtoh": 1, "dimtad": 0, "dimtmove": 2, "dimexo": 0.4, "dimexe": 0.5},
             dxfattribs={"layer": "DIMENSIONS"},
         )
-        d_zl.shift_text(0.0, 3.4)
+        d_zl.shift_text(0.0, 4.4)
         d_zl.render()
-    _boxed_cable_bubble("1", x0 - 22.0, y_pc + max(3.6, z_p_plan + 0.4), r=1.85)
-    _boxed_cable_bubble("2", x0 - 22.0, y_pc - max(3.6, z_p_plan + 0.4), r=1.85)
+    _boxed_cable_bubble("1", x0 - 25.0, y_pc + max(4.2, z_p_plan + 0.8), r=1.85)
+    _boxed_cable_bubble("2", x0 - 25.0, y_pc - max(4.2, z_p_plan + 0.8), r=1.85)
     upper_nos = [str(c["no"]) for c in cables if c["no"] >= 3]
     for idx_u, mk_u in enumerate(reversed(upper_nos)):
-        _boxed_cable_bubble(mk_u, x0 - 28.0 - idx_u * 4.8, y_pc, r=1.85)
-    cad_text(msp, "C/L OF GIRDER", x0 - 30.5 - len(upper_nos) * 4.8, y_pc + 2.0, h=1.55, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
-    # Right Mid-Span Plan: C/L OF SYMMETRY + Horizontal Z-Offsets (200|200) + (1)(2) & (3..n) + (+)Z / (-)Z Axis (Ref Sheet 03 1:1!)
+        _boxed_cable_bubble(mk_u, x0 - 31.5 - idx_u * 5.2, y_pc, r=1.85)
+    cad_text(msp, "C/L OF GIRDER", x0 - 34.5 - len(upper_nos) * 5.2, y_pc + 2.0, h=1.55, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
+    # Right Mid-Span Plan: C/L OF SYMMETRY + Horizontal Z-Offsets (200|200) + (1)(2) & (3..n) + (+)Z / (-)Z Axis
     cad_line(msp, x0 + w_h, y_pc - hp_top - 4.0, x0 + w_h, y_pc + hp_top + 9.0, layer="CENTERLINE")
     cad_text(msp, "C/L OF SYMMETRY", x0 + w_h - 1.0, y_pc + hp_top + 10.5, h=1.55, layer="TEXT_TITLE", align=TextEntityAlignment.RIGHT)
-    x_zdim_r = x0 + w_h + 3.2
+    x_zdim_r = x0 + w_h + 5.5
     for zy1, zy2 in ((y_pc, y_pc + z_p_plan), (y_pc - z_p_plan, y_pc)):
         d_zr = msp.add_linear_dim(
             base=(x_zdim_r, 0.5 * (zy1 + zy2)),
@@ -3036,9 +3049,9 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
             override={"dimtxt": 1.25, "dimasz": 0.0, "dimtsz": 0.65, "dimtih": 1, "dimtoh": 1, "dimtad": 0, "dimtmove": 2, "dimexo": 0.4, "dimexe": 0.5},
             dxfattribs={"layer": "DIMENSIONS"},
         )
-        d_zr.shift_text(0.0, -3.4)
+        d_zr.shift_text(0.0, -4.4)
         d_zr.render()
-    x_pr_b = x_zdim_r + 12.0
+    x_pr_b = x_zdim_r + 14.0
     cad_circle(msp, x_pr_b, y_pc + max(2.8, z_p_plan), 1.85, layer="CALLOUT_BUBBLE")
     cad_text(msp, "1", x_pr_b, y_pc + max(2.8, z_p_plan), h=1.35, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_circle(msp, x_pr_b, y_pc - max(2.8, z_p_plan), 1.85, layer="CALLOUT_BUBBLE")
@@ -3092,8 +3105,9 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
             if (is_end and cab["no"] >= 3) or ((not is_end) and cab["no"] >= 4):
                 cad_callout_bubble(msp, str(cab["no"]), vx - 24.0, cy_c, cx_c, cy_c, r=2.1, arrow=True)
         edge_rem = int(round((spec["bw_end"] if is_end else spec["bf_bot"]) / 2.0 - z_p))
+        y_dim_bot_sec = vy0 - 6.5 if is_end else vy0 - 15.5
         for xA, xB, lbl in ((vx - hb_v, vx - zp_s, str(edge_rem)), (vx - zp_s, vx, str(int(z_p))), (vx, vx + zp_s, str(int(z_p))), (vx + zp_s, vx + hb_v, str(edge_rem))):
-            cad_dim_h(msp, xA, xB, vy0 - 6.5, vy0, lbl, h=1.35, above=False)
+            cad_dim_h(msp, xA, xB, y_dim_bot_sec, vy0, lbl, h=1.35, above=False)
         if is_end:
             y12 = vy0 + float(cables[0]["y"][0]) * sc_v
             cad_callout_bubble(msp, "2", vx - 24.0, y12, vx - zp_s, y12, r=2.1, arrow=True)
@@ -3109,8 +3123,9 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
             for my in mid_ys:
                 cad_dim_v(msp, vy0 + prev_m * sc_v, vy0 + my * sc_v, vx + 23.0, vx + hb_v, f"{int(round(my - prev_m))}", h=1.45, left=False)
                 prev_m = my
-            y_b_mid = vy0 - 15.0
-            for lbl_m, cx_m, bx_m, sgn_m in (("1", vx - zp_s, vx - 15.5, -1), ("3", vx, vx, 0), ("2", vx + zp_s, vx + 15.5, 1)):
+            # K-219: Place (1), (3), (2) bubbles CLEANLY ABOVE the 250|200|200|250 dim (ZERO leader crossing dim text!)
+            y_b_mid = vy0 - 7.0
+            for lbl_m, cx_m, bx_m, sgn_m in (("1", vx - zp_s, vx - 16.5, -1), ("3", vx, vx, 0), ("2", vx + zp_s, vx + 16.5, 1)):
                 cad_circle(msp, bx_m, y_b_mid, 2.05, layer="CALLOUT_BUBBLE")
                 cad_text(msp, lbl_m, bx_m, y_b_mid, h=1.5, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
                 y_cab_m = vy0 + float(cables[0]["y"][-1]) * sc_v
@@ -3118,7 +3133,7 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
                     cad_line(msp, cx_m, y_cab_m - 1.9, cx_m, y_b_mid + 2.05, layer="CALLOUT_BUBBLE")
                 else:
                     cad_pl(msp, [(cx_m, y_cab_m - 1.9), (cx_m, y_b_mid), (bx_m - sgn_m * 2.05, y_b_mid)], layer="CALLOUT_BUBBLE")
-        cad_title_underlined(msp, ttl, "(SCALE 1:40)", vx, vy0 - 23.5, h=2.35)
+        cad_title_underlined(msp, ttl, "(SCALE 1:40)", vx, vy0 - 25.5, h=2.35)
 
     # --- TABLE 1: CABLE ORDINATES TABLE ---
     tx0, ty0 = 22.0, 366.0
@@ -3320,7 +3335,7 @@ def _draw_trumpet_wedges_spiral_duct(
             _pt(0.0, sgn * (pl_h * 0.56)),
         ]
         cad_pl(msp, shell, layer="PT_ANCHOR", close=True)
-        h_tr = msp.add_hatch(dxfattribs={"layer": "HATCH_DIAPH"})
+        h_tr = msp.add_hatch(dxfattribs={"layer": "CONC_HATCH"})
         h_tr.set_pattern_fill("ANSI31", scale=max(0.35, min(0.75, sc * 5.0)))
         h_tr.paths.add_polyline_path(shell, is_closed=True)
 
@@ -3369,7 +3384,7 @@ def _draw_chamfered_endblock_poly(bf_top: float, tf_edge: float, bw_end: float, 
 
 def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> Path:
     doc, msp = new_consultant_dxf()
-    cad_draw_a1_frame_and_titleblock(msp, spec, "DETAILS OF END BLOCK & ANCHORAGE REINFORCEMENT", f"{spec['drg_prefix']}-04", "1:15 / 1:7")
+    cad_draw_a1_frame_and_titleblock(msp, spec, "DETAILS OF END BLOCK & ANCHORAGE REINFORCEMENT", f"{spec['drg_prefix']}-04", "1:15 / 1:7 / 1:20")
 
     D = float(spec["D"])
     bf_top = float(spec["bf_top"])
@@ -3479,9 +3494,9 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
         cad_dim_v(msp, y0_top + prev_y * sc_eb, y0_top + ey * sc_eb, vx + ht_eb + 7.5, vx + ht_eb, f"{int(round(ey - prev_y))}", h=1.50, left=False)
         prev_y = ey
     cad_dim_v(msp, y0_top, y0_top + D * sc_eb, vx + ht_eb + 15.5, vx + ht_eb, f"{int(round(D))}", h=1.85, left=False)
-    cad_title_underlined(msp, "VIEW AT SUPPORT", "(SCALE 1:15)", vx, y0_top - 25.0, h=2.45)
-    # Section A-A cut markers: top ABOVE bf_top dim, bottom cleanly BELOW title (Ref 1:1!)
-    cad_cut_marker(msp, "A", vx, y0_top + D * sc_eb + 15.5, y0_top - 36.0, direction=-1)
+    # K-219: Place bottom Section A-A cut marker cleanly ABOVE VIEW AT SUPPORT title (never stranded below title!)
+    cad_cut_marker(msp, "A", vx, y0_top + D * sc_eb + 15.5, y0_top - 22.0, direction=-1)
+    cad_title_underlined(msp, "VIEW AT SUPPORT", "(SCALE 1:15)", vx, y0_top - 32.0, h=2.45)
 
     # =========================================================================
     # VIEW 2: SECTION AT A-A (100% SINGLE-SOURCE VARIABLE-DRIVEN BARS 1, 1a, 2, 2a, 3, 4, 5 & CABLE-FREE M1!)
@@ -3568,9 +3583,9 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
     leg_1_s = min(eb_w - 6.0, b1["leg_mm"] * sc_eb)
     leg_4_s = min(eb_w - rec_d - 10.0, b4["leg_mm"] * sc_eb)
 
-    # Bar 1 (front of recess, full-height vertical U-bar) & Bar 1a (upper cheek vertical L-bar w/ 135° end tick!)
-    x_b1 = ax0 + max(2.0, b1["x_vert"] * sc_eb)
-    x_b1a = x_b1 + 2.2  # offset slightly for clear visibility beside Bar 1 in elevation
+    # K-219: Route Bar 1 & Bar 1a vertical legs strictly BEHIND the open anchorage recess pockets (never slashing across jacking recesses!)
+    x_b1 = ax0 + rec_d + 1.8
+    x_b1a = x_b1 + 2.2
     cad_pl(msp, [(x_b1 + leg_1_s, y_bar_top), (x_b1, y_bar_top), (x_b1, y_bar_bot), (x_b1 + leg_1_s, y_bar_bot)], layer="REBAR_MAIN")
     cad_pl(msp, [(x_b1a + leg_1_s - 2.2, y_bar_top - 0.8), (x_b1a, y_bar_top - 0.8), (x_b1a, y_bar1a_bot), (x_b1a + 2.3, y_bar1a_bot - 2.3)], layer="REBAR_MAIN")
 
@@ -3699,10 +3714,12 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
     for im in range(len(m1_xs_st) - 1):
         cad_dim_h(msp, m1_xs_aa[im], m1_xs_aa[im + 1], y0_top - 18.0, y0_top, f"{int(round(m1_xs_st[im + 1] - m1_xs_st[im]))}", h=1.40, above=False)
 
-    # Epoxy mortar recess note box
+    # Epoxy mortar recess note box + clean leader arrow pointing directly to the bottom anchorage recess!
     cad_rect(msp, ax0 - 74.0, y0_top - 22.5, 68.0, 18.5, layer="TEXT_NOTE")
     for li, ln in enumerate(("RECESS SHALL BE FILLED WITH", "EPOXY MORTAR OR EQUIVALENT", "MATERIAL AFTER STRESSING,", "GROUTING & CUTTING STRANDS.")):
         cad_text(msp, ln, ax0 - 72.0, y0_top - 7.5 - li * 4.1, h=1.35, layer="TEXT_NOTE")
+    cad_pl(msp, [(ax0 - 6.0, y0_top - 4.0), (ax0 - 2.5, y0_top - 4.0), (ax0 + rec_d * 0.45, y_c1_aa - pl_h_eb * 0.4)], layer="CALLOUT_BUBBLE")
+    cad_solid_tri(msp, [(ax0 + rec_d * 0.45, y_c1_aa - pl_h_eb * 0.4), (ax0 + rec_d * 0.45 - 1.2, y_c1_aa - pl_h_eb * 0.4 - 1.4), (ax0 + rec_d * 0.45 + 0.1, y_c1_aa - pl_h_eb * 0.4 - 1.7)], layer="CALLOUT_BUBBLE")
     cad_title_underlined(msp, "SECTION AT A-A", "(SHOWING ANCHORAGE REINF. DETAIL · SCALE 1:15)", ax0 + eb_w / 2.0, y0_top - 29.0, h=2.40)
 
     # =========================================================================
@@ -3791,10 +3808,10 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
             if not two_cones:
                 yf_in = yc_mid + sgn_f * z1a_p
                 cad_pl(msp, [(x1_p, yf), (x1_p, yf_in), (bx + rec_p + 10.0, yf_in - sgn_f * 2.0)], layer="CONC_HIDDEN")
-        # GIRDER REINF. leaders (top & bottom)
+        # GIRDER REINF. leaders (top & bottom — generous vertical clearance from MESH TYPE 'M1'!)
         x_gr_l = bx + st_xs_p[-1] + 2.5
-        cad_pl(msp, [(x_gr_l, yc_mid + z1_p), (x_gr_l, by + bh_p + stub_h + 4.0), (x_gr_l + 10.0, by + bh_p + stub_h + 4.0)], layer="CALLOUT_BUBBLE")
-        cad_text(msp, "GIRDER REINF.", x_gr_l + 11.0, by + bh_p + stub_h + 4.0, h=1.40, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+        cad_pl(msp, [(x_gr_l, yc_mid + z1_p), (x_gr_l, by + bh_p + stub_h + 6.5), (x_gr_l + 10.0, by + bh_p + stub_h + 6.5)], layer="CALLOUT_BUBBLE")
+        cad_text(msp, "GIRDER REINF.", x_gr_l + 11.0, by + bh_p + stub_h + 6.5, h=1.40, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
         cad_pl(msp, [(x_gr_l, yc_mid - z1_p), (x_gr_l, by - stub_h - 6.0), (x_gr_l + 8.0, by - stub_h - 6.0)], layer="CALLOUT_BUBBLE")
         cad_text(msp, "GIRDER REINF.", x_gr_l + 9.0, by - stub_h - 6.0, h=1.40, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
 
@@ -3806,8 +3823,8 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
         if not two_cones:
             hw_2_p = min(z1_p - 1.8, max(sp_r_p + 1.8, b2["half_w"] * sc_plan))
             y_u_lo, y_u_hi = yc_mid - hw_2_p, yc_mid + hw_2_p
-            cad_pl(msp, [(x2_e_p, y_u_hi), (x2_f_p, y_u_hi), (x2_f_p, y_u_lo), (x2_e_p, y_u_lo)], layer="REBAR_MAIN", const_width=0.28)
-            cad_callout_bubble(msp, "2", bx + st_xs_p[3], by - stub_h - 5.5, bx + st_xs_p[3], y_u_lo, r=1.85, arrow=True)
+            cad_pl(msp, [(x2_e_p, y_u_hi), (x2_f_p, y_u_hi), (x2_f_p, y_u_lo), (x2_e_p, y_u_lo)], layer="REBAR_MAIN")
+            cad_callout_bubble(msp, "2", bx + st_xs_p[3] - 2.6, by - stub_h - 5.5, bx + st_xs_p[3] - 2.6, y_u_lo, r=1.85, arrow=True)
             # Bars 1 & 1a (top & bottom!) + Bar 3 tucked snugly inside front corners of Bar 2!
             for sgn_f in (-1.0, 1.0):
                 y_1 = yc_mid + sgn_f * z1_p
@@ -3825,8 +3842,8 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
         else:
             hw_2a_p = min(z1_p - 1.4, max(z_p * sc_plan + sp_r_p + 1.4, b2a["half_w"] * sc_plan))
             y_2a_lo, y_2a_hi = yc_mid - hw_2a_p, yc_mid + hw_2a_p
-            cad_pl(msp, [(x2_e_p, y_2a_hi), (x2_f_p, y_2a_hi), (x2_f_p, y_2a_lo), (x2_e_p, y_2a_lo)], layer="REBAR_MAIN", const_width=0.28)
-            cad_callout_bubble(msp, "2a", bx + st_xs_p[3], by - stub_h - 5.5, bx + st_xs_p[3], y_2a_lo, r=1.85, arrow=True)
+            cad_pl(msp, [(x2_e_p, y_2a_hi), (x2_f_p, y_2a_hi), (x2_f_p, y_2a_lo), (x2_e_p, y_2a_lo)], layer="REBAR_MAIN")
+            cad_callout_bubble(msp, "2a", bx + st_xs_p[3] - 2.6, by - stub_h - 5.5, bx + st_xs_p[3] - 2.6, y_2a_lo, r=1.85, arrow=True)
             # Bar 1 at front corners + 4 Nos Bar 4 (2 outer corners inside Bar 2a + 2 center between spirals)!
             for y_1 in (yc_mid - z1_p, yc_mid + z1_p):
                 cad_dot(msp, x1_p, y_1, r=0.72, layer="REBAR_MAIN")
@@ -3888,13 +3905,9 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
     # TRUE 180° semicircular vertical & horizontal serpentine polylines (r_max=18 -> full smooth arches!)
     cad_serpentine_vert_single_pl(msp, xs_m1, ys_m1[0], ys_m1[-1], r_max=18.0, layer="REBAR_MESH")
     cad_serpentine_horiz_single_pl(msp, ys_m1, xs_m1[0], xs_m1[-1], layer="REBAR_MESH")
-    # Outer top & bottom closing horizontal legs + neat 180° end-hooks at top-left, top-right & bottom-left (Ref M1 1:1!)
+    # Outer top & bottom closing horizontal legs (clean flush serpentine perimeter — ZERO stray folded corner loops!)
     cad_line(msp, xs_m1[0], ys_m1[-1], xs_m1[-1], ys_m1[-1], layer="REBAR_MESH")
     cad_line(msp, xs_m1[0], ys_m1[0], xs_m1[-1], ys_m1[0], layer="REBAR_MESH")
-    rhk = max(1.0, min(1.8, (xs_m1[1] - xs_m1[0]) * 0.22))
-    cad_pl(msp, [(xs_m1[0], ys_m1[-1] - rhk, BULGE_180_CW), (xs_m1[0] + 2 * rhk, ys_m1[-1] - rhk, 0.0), (xs_m1[0] + 2 * rhk, ys_m1[-1] - 2.6 * rhk, 0.0)], layer="REBAR_MESH")
-    cad_pl(msp, [(xs_m1[-1], ys_m1[-1] - rhk, BULGE_180_CCW), (xs_m1[-1] - 2 * rhk, ys_m1[-1] - rhk, 0.0), (xs_m1[-1] - 2 * rhk, ys_m1[-1] - 2.4 * rhk, 0.0)], layer="REBAR_MESH")
-    cad_pl(msp, [(xs_m1[0], ys_m1[0] + rhk, BULGE_180_CCW), (xs_m1[0] + 2 * rhk, ys_m1[0] + rhk, 0.0)], layer="REBAR_MESH")
 
     for cab in cables:
         z_m1 = -z_p if cab["no"] == 1 else (z_p if cab["no"] == 2 else float(cab["z"][0]))
@@ -3988,29 +4001,33 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
     cad_pl(msp, [
         (cs_cx - st_hw + 0.9, yc_bot + cr_h), (cs_cx - st_hw + 0.9, yc_bot),
         (cs_cx + st_hw - 0.9, yc_bot), (cs_cx + st_hw - 0.9, yc_bot + cr_h),
-    ], layer="REBAR_MAIN", const_width=0.35)
+    ], layer="REBAR_MAIN")
     # Zigzag tack-weld / binding wire marks along both vertical cradle legs
     for sgn_w in (-1.0, 1.0):
         xw = cs_cx + sgn_w * (st_hw - 0.2)
         zz = [(xw + sgn_w * (1.1 if k % 2 == 0 else -1.1), yc_bot + 1.5 + k * (cr_h - 3.0) / 8.0) for k in range(9)]
         cad_pl(msp, zz, layer="CALLOUT_BUBBLE")
-    # Cable cross-section sitting cleanly on U-cradle (proportional to duct_od_mm!)
-    r_cab_cs = max(2.8, min(st_hw - 2.2, (float(cs10["duct_od_mm"]) / 2.0) * cs_sc * 1.15))
-    cad_dot(msp, cs_cx, yc_bot + r_cab_cs + 0.6, r=r_cab_cs, layer="PT_CABLE")
+    # Hollow HDPE duct circle + 7 concentric HTS strand dots (matching Sheet 03 — NEVER a solid magenta blob!)
+    r_cab_cs = max(3.2, min(st_hw - 1.8, (float(cs10["duct_od_mm"]) / 2.0) * cs_sc * 1.15))
+    cy_cab_cs = yc_bot + r_cab_cs + 0.6
+    cad_circle(msp, cs_cx, cy_cab_cs, r_cab_cs, layer="PT_CABLE")
+    cad_dot(msp, cs_cx, cy_cab_cs, r=0.45, layer="PT_CABLE")
+    for ang_s in range(0, 360, 60):
+        cad_dot(msp, cs_cx + (r_cab_cs * 0.50) * math.cos(math.radians(ang_s)), cy_cab_cs + (r_cab_cs * 0.50) * math.sin(math.radians(ang_s)), r=0.45, layer="PT_CABLE")
     # Callouts: STIRRUPS (twin arrow), CABLE, 10 DIA @ 1000 C/C APPROX., and variable vertical leg dim!
     cad_line(msp, cs_cx - st_hw, cs_y0 + cs_h - 5.5, cs_cx + cs_hw + 10.0, cs_y0 + cs_h - 5.5, layer="CALLOUT_BUBBLE")
     cad_solid_tri(msp, [(cs_cx - st_hw, cs_y0 + cs_h - 5.5), (cs_cx - st_hw + 1.8, cs_y0 + cs_h - 5.1), (cs_cx - st_hw + 1.8, cs_y0 + cs_h - 5.9)], layer="CALLOUT_BUBBLE")
     cad_solid_tri(msp, [(cs_cx + st_hw, cs_y0 + cs_h - 5.5), (cs_cx + st_hw + 1.8, cs_y0 + cs_h - 5.1), (cs_cx + st_hw + 1.8, cs_y0 + cs_h - 5.9)], layer="CALLOUT_BUBBLE")
     cad_text(msp, "STIRRUPS", cs_cx + cs_hw + 11.5, cs_y0 + cs_h - 5.5, h=1.55, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
-    cad_pl(msp, [(cs_cx, yc_bot + 2.0 * r_cab_cs + 0.8), (cs_cx, cs_y0 + cs_h - 14.0), (cs_cx + cs_hw + 10.0, cs_y0 + cs_h - 14.0)], layer="CALLOUT_BUBBLE")
-    cad_solid_tri(msp, [(cs_cx, yc_bot + 2.0 * r_cab_cs + 0.8), (cs_cx - 0.35, yc_bot + 2.0 * r_cab_cs + 2.6), (cs_cx + 0.35, yc_bot + 2.0 * r_cab_cs + 2.6)], layer="CALLOUT_BUBBLE")
+    cad_pl(msp, [(cs_cx, cy_cab_cs + r_cab_cs + 0.2), (cs_cx, cs_y0 + cs_h - 14.0), (cs_cx + cs_hw + 10.0, cs_y0 + cs_h - 14.0)], layer="CALLOUT_BUBBLE")
+    cad_solid_tri(msp, [(cs_cx, cy_cab_cs + r_cab_cs + 0.2), (cs_cx - 0.35, cy_cab_cs + r_cab_cs + 2.0), (cs_cx + 0.35, cy_cab_cs + r_cab_cs + 2.0)], layer="CALLOUT_BUBBLE")
     cad_text(msp, "CABLE", cs_cx + cs_hw + 11.5, cs_y0 + cs_h - 14.0, h=1.55, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
     cad_pl(msp, [(cs_cx - 3.5, yc_bot), (cs_cx - 3.5, yc_bot - 9.0), (cs_cx + cs_hw + 10.0, yc_bot - 9.0)], layer="CALLOUT_BUBBLE")
     cad_solid_tri(msp, [(cs_cx - 3.5, yc_bot), (cs_cx - 3.85, yc_bot - 1.8), (cs_cx - 3.15, yc_bot - 1.8)], layer="CALLOUT_BUBBLE")
     cad_text(msp, f"{cs10['dia']} DIA @ {int(round(cs10['pitch_mm']))} C/C", cs_cx + cs_hw + 11.5, yc_bot - 8.2, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
     cad_text(msp, "APPROX.", cs_cx + cs_hw + 11.5, yc_bot - 11.2, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
     cad_dim_v(msp, yc_bot, yc_bot + cr_h, cs_cx - cs_hw - 6.5, cs_cx - cs_hw, f"{int(round(cs10['leg_h_mm']))}", h=1.40, left=True)
-    cad_title_underlined(msp, "TYPICAL DETAIL OF SUPPORTING", "ARRANGEMENT FOR CABLES (SCALE 1:20)", cs_cx + 12.0, cs_y0 - 9.5, h=1.95)
+    cad_title_underlined(msp, "CABLE SUPPORTING ARRANGEMENT", "(TYPICAL DETAIL · SCALE 1:20)", cs_cx + 12.0, cs_y0 - 9.5, h=1.85)
 
     # =========================================================================
     # VIEW 7B: DETAIL OF SPIRAL (SMOOTH PARALLEL HELICAL COILS — ZERO SOLID BOWTIES!)

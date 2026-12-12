@@ -43,14 +43,14 @@ CAD_LAYERS: dict[str, tuple[int, str, int]] = {
     "CONC_HIDDEN":    (8,   "DASHED",     13),
     "CONC_HATCH":     (9,   "CONTINUOUS", 9),
     "CENTERLINE":     (8,   "CENTER",     9),
-    "DIMENSIONS":     (150, "CONTINUOUS", 13),
-    "REBAR_MAIN":     (1,   "CONTINUOUS", 25),
-    "REBAR_STIRRUP":  (4,   "CONTINUOUS", 20),
-    "REBAR_MESH":     (3,   "CONTINUOUS", 20),
-    "STEEL_MAIN":     (5,   "CONTINUOUS", 25),
-    "STEEL_STIFF":    (140, "CONTINUOUS", 18),
-    "PT_CABLE":       (6,   "CONTINUOUS", 30),
-    "PT_ANCHOR":      (140, "CONTINUOUS", 20),
+    "DIMENSIONS":     (150, "CONTINUOUS", 15),
+    "REBAR_MAIN":     (1,   "CONTINUOUS", 35),
+    "REBAR_STIRRUP":  (4,   "CONTINUOUS", 25),
+    "REBAR_MESH":     (3,   "CONTINUOUS", 25),
+    "STEEL_MAIN":     (5,   "CONTINUOUS", 30),
+    "STEEL_STIFF":    (140, "CONTINUOUS", 20),
+    "PT_CABLE":       (6,   "CONTINUOUS", 40),
+    "PT_ANCHOR":      (140, "CONTINUOUS", 22),
     "CALLOUT_BUBBLE": (7,   "CONTINUOUS", 13),
     "TEXT_TITLE":     (7,   "CONTINUOUS", 20),
     "TEXT_NOTE":      (7,   "CONTINUOUS", 13),
@@ -78,7 +78,7 @@ def new_consultant_dxf() -> tuple[Any, Any]:
         doc.styles.add("AIC_TXT", font="arial.ttf")
     if "AIC_DIM_TXT" not in doc.styles:
         st = doc.styles.add("AIC_DIM_TXT", font="arial.ttf")
-        st.dxf.width = 0.88
+        st.dxf.width = 0.96
 
     # Native AutoCAD DIMSTYLE 1: Consultant Sleek Closed-Filled Arrow Dimension (matches Reference PDF 1:1!)
     if "AIC_ARCH_DIM" not in doc.dimstyles:
@@ -121,8 +121,8 @@ def new_consultant_dxf() -> tuple[Any, Any]:
     if "AIC_DIM_SM" not in doc.dimstyles:
         ds3 = doc.dimstyles.new("AIC_DIM_SM")
         ds3.dxf.dimtxsty = "AIC_DIM_TXT"
-        ds3.dxf.dimtxt = 1.85
-        ds3.dxf.dimasz = 1.65
+        ds3.dxf.dimtxt = 2.05
+        ds3.dxf.dimasz = 1.70
         ds3.dxf.dimtsz = 0.0
         ds3.dxf.dimexo = 1.0
         ds3.dxf.dimexe = 1.2
@@ -238,7 +238,11 @@ def cad_pl(
             else:
                 fmt_pts.append((float(p[0]), float(p[1]), float(p[2])))
     pl = msp.add_lwpolyline(fmt_pts, format="xyb", close=close, dxfattribs={"layer": layer})
-    if const_width > 0.0:
+    # K-219 PERMANENT FIX: NEVER set const_width > 0 on REBAR_* or PT_CABLE LWPOLYLINEs!
+    # Combining const_width>0 with rounded mandrel bulges causes ribbon-clipping that drops straight
+    # segments, and thin const_width ribbons (<0.35mm) vanish at A1 plot DPI. Use ISO BYLAYER lineweight instead!
+    ly_str = str(layer)
+    if const_width > 0.0 and not (ly_str.startswith("REBAR_") or ly_str == "PT_CABLE"):
         pl.dxf.const_width = float(const_width)
     return pl
 
@@ -272,6 +276,18 @@ def cad_solid_tri(msp, pts: Sequence[tuple[float, float]], layer: str = "TEXT_TI
     return msp.add_solid(p, dxfattribs={"layer": layer, "color": 256})
 
 
+def _sanitize_cad_text(text: Any) -> str:
+    """Replace Unicode diameter symbols (Ø/ø/Φ) that render as solid black blobs in DXF/Matplotlib with clean ASCII 'DIA'."""
+    s = str(text)
+    if any(ch in s for ch in ("\u00d8", "\u00f8", "\u03a6", "\u03c6")):
+        for ch in ("\u00d8", "\u00f8", "\u03a6", "\u03c6"):
+            s = s.replace(f" {ch}", " DIA").replace(ch, " DIA")
+        while "  " in s:
+            s = s.replace("  ", " ")
+        s = s.replace("DIAx", "DIA x ").replace("DIA@", "DIA @").replace("DIA)", " DIA)")
+    return s
+
+
 def cad_text(
     msp,
     text: str,
@@ -283,7 +299,7 @@ def cad_text(
     rot: float = 0.0,
 ):
     t = msp.add_text(
-        str(text),
+        _sanitize_cad_text(text),
         dxfattribs={
             "height": float(h),
             "layer": layer,
@@ -296,11 +312,13 @@ def cad_text(
 
 
 def cad_title_underlined(msp, title: str, subtitle: str, cx: float, y: float, h: float = 2.8):
-    cad_text(msp, title, cx, y, h=h, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    w_est = len(title) * h * 0.92
-    cad_line(msp, cx - w_est / 2.0, y - h * 0.85, cx + w_est / 2.0, y - h * 0.85, layer="TEXT_TITLE")
+    clean_t = _sanitize_cad_text(title)
+    cad_text(msp, clean_t, cx, y, h=h, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    w_est = len(clean_t) * h * 0.88
+    cad_line(msp, cx - w_est / 2.0, y - h * 0.88, cx + w_est / 2.0, y - h * 0.88, layer="TEXT_TITLE")
     if subtitle:
-        cad_text(msp, subtitle, cx, y - h * 1.62, h=h * 0.74, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+        # K-219: Generous clearance (2.10*h) so subtitle NEVER touches or collides with the title underline!
+        cad_text(msp, _sanitize_cad_text(subtitle), cx, y - h * 2.10, h=h * 0.72, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
 
 
 # -----------------------------------------------------------------------------
@@ -322,6 +340,7 @@ def cad_dim_h(
         x1, x2 = x2, x1
     if abs(x2 - x1) < 0.05:
         return None
+    text_val = _sanitize_cad_text(text_val)
     use_style = "AIC_DIM_SM" if h <= 1.95 and style == "AIC_ARCH_DIM" else style
     # ISO standard: dimension text ALWAYS sits cleanly ABOVE the dim line (dimtad=1) for crisp readability!
     ovr: dict[str, Any] = {
@@ -367,6 +386,7 @@ def cad_dim_v(
         y1, y2 = y2, y1
     if abs(y2 - y1) < 0.05:
         return None
+    text_val = _sanitize_cad_text(text_val)
     use_style = "AIC_DIM_SM" if h <= 1.95 and style == "AIC_ARCH_DIM" else style
     ovr: dict[str, Any] = {
         "dimtxt": float(h),
@@ -413,6 +433,7 @@ def cad_dim_h_narrow_arrows(
     h: float = 2.1,
 ):
     """Emit ONE TRUE Native AutoCAD `DIMENSION` with sleek closed outside arrows & clean outside text for narrow widths (300/400/50/75)."""
+    label_text = _sanitize_cad_text(label_text)
     if x_right < x_left:
         x_left, x_right = x_right, x_left
     txt_w = len(str(label_text)) * h * 0.62
@@ -697,7 +718,9 @@ def cad_callout_bubble(
             layer="CALLOUT_BUBBLE",
         )
     cad_circle(msp, bx, by, r, layer="CALLOUT_BUBBLE")
-    cad_text(msp, str(mark), bx, by, h=1.80, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    m_txt = str(mark)
+    h_bub = 1.48 if len(m_txt) >= 3 else 1.80
+    cad_text(msp, m_txt, bx, by, h=h_bub, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
     if suffix:
         cad_text(msp, suffix, bx + r + 1.1, by, h=1.65, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
 
@@ -781,13 +804,16 @@ def cad_k185_dist_callout(
         y_jog = y_bub - dy_v * (r + 1.4)
         cad_pl(msp, [(x_dot, y_dist), (x_dot, y_jog), (x_bub, y_jog), (x_bub, y_bub - dy_v * r)], layer="CALLOUT_BUBBLE")
     cad_circle(msp, x_bub, y_bub, r, layer="CALLOUT_BUBBLE")
-    cad_text(msp, str(mark), x_bub, y_bub, h=1.80, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    m_txt = str(mark)
+    h_bub = 1.48 if len(m_txt) >= 3 else 1.80
+    cad_text(msp, m_txt, x_bub, y_bub, h=h_bub, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
     if paired_left_mark:
         x_plus = x_bub - r - 2.3
         x_left = x_plus - 2.3 - r
         cad_text(msp, "+", x_plus, y_bub, h=1.75, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
         cad_circle(msp, x_left, y_bub, r, layer="CALLOUT_BUBBLE")
-        cad_text(msp, str(paired_left_mark), x_left, y_bub, h=1.80, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+        pm_txt = str(paired_left_mark)
+        cad_text(msp, pm_txt, x_left, y_bub, h=(1.48 if len(pm_txt) >= 3 else 1.80), layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
 
 
 def cad_k189_end_tick_callout(
@@ -845,8 +871,8 @@ def cad_draw_a1_frame_and_titleblock(
     cad_text(msp, "DATE", 40, 14, h=1.8, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_text(msp, "DESCRIPTION OF REVISIONS", 88, 14, h=1.7, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_text(msp, "R0", 19, 22, h=1.8, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_text(msp, "LIVE", 40, 22, h=1.7, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_text(msp, "100% PARAMETRIC APP-DRIVEN", 88, 22, h=1.65, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_text(msp, "GFC", 40, 22, h=1.7, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_text(msp, "ISSUED FOR CONSTRUCTION", 88, 22, h=1.65, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
 
     # Project box (125..295)
     cad_text(msp, "PROJECT:", 130, 45, h=1.8, layer="TEXT_NOTE")

@@ -3,9 +3,9 @@
 Built from 100% Vector DXF + Zoomed 4-Part / 8-Part Vision Research of:
   - 001 General Arrangements.dxf
   - 002 Dimension Details.dxf
-  - 003 Reinforcement Details.dxf (19 Bar Marks 01..13a + Mesh Type-A + 32Ø Spacer + 4x12.7mm Lifting Hook)
+  - 003 Reinforcement Details.dxf (19 Bar Marks 01..13a + Mesh Type-A + 32 DIA Spacer + 4x12.7mm Lifting Hook)
   - 004 Girder with Lifting Lugs.dxf
-  - 005 Cross Girder.dxf (12 Bar Marks 1..11a + 2-Layer 8Ø Jack Mesh + 100t Jack Pockets)
+  - 005 Cross Girder.dxf (12 Bar Marks 1..11a + 2-Layer 8 DIA Jack Mesh + 100t Jack Pockets)
   - 006 Deck Slab.dxf (18 Bar Marks 1..15 incl. M40 Crash Barrier + Staggered 600mm Laps)
   - GAD Plan and Elevation Sections for 3/4/5-Girder.dxf (MoRTH Parametric Multi-Girder GAD + Camber Table 1)
 
@@ -35,6 +35,7 @@ from app.components.cad_native_primitives import (
     cad_callout_bubble,
     cad_circle,
     cad_cut_marker,
+    cad_cut_marker_horiz,
     cad_dim_h,
     cad_dim_v,
     cad_dot,
@@ -294,9 +295,9 @@ def build_tbeam_spec(
     xg_H = round(D_total - diaph_bot_clr)
     xg_bars: dict[str, dict[str, Any]] = {
         "1": {"dia": 32, "count": 3, "spec": "3 NOS.", "shape": "u_down", "cut_len": round(deck_w - 2 * cover + 300), "desc": "End Diaphragm Top Row-1 Full Bars (150mm hooks)"},
-        "2": {"dia": 32, "count": 2, "spec": "2 NOS.", "shape": "l_up", "cut_len": round(girder_spacing + 1900), "desc": "Outer Bay Top Row-2 Main Bars (150mm end hook)"},
+        "2": {"dia": 32, "count": 2, "spec": "2 NOS.", "shape": "u_down", "cut_len": round(girder_spacing + 1900), "desc": "Outer Bay Top Row-2 U-Bars (150mm end hooks)"},
         "3": {"dia": 32, "count": 2, "spec": "2 NOS.", "shape": "straight", "cut_len": round(girder_spacing + 1900), "desc": "Inner Bay Top Row-2 Main Bars"},
-        "5": {"dia": 20, "count": 3, "spec": "3 NOS.", "shape": "l_up", "cut_len": round(girder_spacing + 1900 + 400), "desc": "Outer Bay Bottom Row-1 Bars (400mm end hook)"},
+        "5": {"dia": 20, "count": 3, "spec": "3 NOS.", "shape": "u_up", "cut_len": round(girder_spacing + 1900 + 400), "desc": "Outer Bay Bottom Row-1 U-Bars (400mm end hooks)"},
         "6": {"dia": 20, "count": 3, "spec": "3 NOS.", "shape": "straight", "cut_len": round(girder_spacing + 1900), "desc": "Inner Bay Bottom Row-1 Bars"},
         "7": {"dia": 20, "count": 2, "spec": "2 NOS.", "shape": "straight", "cut_len": round(girder_spacing + 1900), "desc": "Outer Bay Bottom Row-2 Bars (230mm above Row-1)"},
         "8": {"dia": 20, "count": 2, "spec": "2 NOS.", "shape": "straight", "cut_len": round(girder_spacing + 1900), "desc": "Inner Bay Bottom Row-2 Bars"},
@@ -311,24 +312,24 @@ def build_tbeam_spec(
     # Deck Slab & Crash Barrier 18-Mark Bars (006 Deck Slab.dxf)
     L_slab = round(L_cc_exp - 40.0)
     ds_bars: dict[str, dict[str, Any]] = {
-        "1": {"dia": 12, "spacing": 110, "count": int(L_slab // 110) + 1, "spec": "12Ø @ 110 C/C", "shape": "u_down", "cut_len": round(deck_w - 2 * cover + 200), "desc": "Transverse Top Main Bar (100mm hooks, 600mm staggered lap)"},
-        "1a": {"dia": 12, "spacing": 110, "count": int(L_slab // 220) + 1, "spec": "12Ø @ 110 C/C", "shape": "u_down", "cut_len": round(cant_ovh + 1000 + 200), "desc": "Cantilever Overhang Extra Top Bar (+1000mm past girder)"},
-        "2": {"dia": 12, "spacing": 110, "count": int(L_slab // 110) + 1, "spec": "12Ø @ 110 C/C", "shape": "u_up", "cut_len": round(deck_w - 2 * cover + 200), "desc": "Transverse Bottom Main Bar (100mm hooks, 600mm staggered lap)"},
-        "3": {"dia": 10, "count": 2 * 4 * n_girders, "spec": "2x4 - 10Ø / GIRDER", "shape": "straight", "cut_len": round(L_slab - 2 * cover), "desc": "Longitudinal Girder-Top Haunch Bars"},
-        "4": {"dia": 10, "spacing": 200, "count": int(deck_w // 200) + 1, "spec": "10Ø @ 200 C/C", "shape": "u_down", "cut_len": round(L_slab - 2 * cover + 400), "desc": "Longitudinal Top Distribution Bars (200mm end hooks)"},
-        "5": {"dia": 10, "spacing": 200, "count": int(deck_w // 200) + 1, "spec": "10Ø @ 200 C/C", "shape": "straight", "cut_len": round(L_slab - 2 * cover), "desc": "Longitudinal Bottom Distribution Bars"},
-        "6": {"dia": 8, "spacing": 200, "count": n_girders * int(L_slab // 200), "spec": "8Ø @ 200 C/C", "shape": "v_haunch", "cut_len": 1400, "desc": "Transverse Girder Haunch V-Bars (700+700)"},
-        "7": {"dia": 16, "count": 6, "spec": "3-16Ø BOTH SIDES", "shape": "u_down", "cut_len": round(L_slab - 2 * cover + 400), "desc": "Fascia Cantilever Edge Top Longitudinal Bars (<=150c/c)"},
-        "7a": {"dia": 16, "count": 6, "spec": "3-16Ø BOTH SIDES", "shape": "straight", "cut_len": round(L_slab - 2 * cover), "desc": "Fascia Cantilever Edge Bottom Longitudinal Bars"},
-        "7b": {"dia": 16, "count": 6, "spec": "3-16Ø BOTH SIDES", "shape": "cranked", "cut_len": round(cant_ovh + 800), "desc": "Fascia Haunch Cranked Bottom Bar (200+600)"},
-        "8": {"dia": 10, "spacing": 200, "count": 2 * int(deck_w // 200), "spec": "10Ø @ 200 C/C", "shape": "l_down", "cut_len": 3200, "desc": "End-Zone Top Continuity/Hogging Bar (200 hook + 3000)"},
-        "9": {"dia": 10, "spacing": 200, "count": int(deck_w // 200), "spec": "10Ø @ 200 C/C", "shape": "straight", "cut_len": 4000, "desc": "Mid-Span / Continuity Top Extra Bar (4000mm)"},
-        "10": {"dia": 16, "count": 4, "spec": "2-16Ø BOTH ENDS", "shape": "straight", "cut_len": round(deck_w - 2 * cover), "desc": "Expansion Joint Pocket Top Transverse Edge Bars"},
-        "11": {"dia": 16, "count": 4, "spec": "2-16Ø BOTH ENDS", "shape": "straight", "cut_len": round(deck_w - 2 * cover), "desc": "Expansion Joint Pocket Bottom Transverse Edge Bars"},
-        "12": {"dia": 12, "spacing": 200, "count": 2 * int(deck_w // 200), "spec": "12Ø @ 200 C/C", "shape": "cranked", "cut_len": 2000, "desc": "End Thickened-Slab Haunch Cranked Bar (Sec D-D/E-E)"},
-        "13": {"dia": 12, "count": 22, "spec": "11-12Ø / END", "shape": "u_up", "cut_len": round(deck_w - 2 * cover + 200), "desc": "End Thickened-Slab Bottom Transverse Bars (100mm hooks)"},
-        "14": {"dia": 12, "count": 26, "spec": "13-12Ø / SIDE", "shape": "straight", "cut_len": round(L_slab - 2 * cover), "desc": "M40 RCC Crash Barrier Longitudinal Bars (Both Sides)"},
-        "15": {"dia": 12, "spacing": 150, "count": 2 * (int(L_slab // 150) + 1), "spec": "12Ø @ 150 C/C", "shape": "cb_loop", "cut_len": 2550, "desc": "M40 RCC Crash Barrier Closed Loop (500/800 Deck Anchor)"},
+        "1": {"dia": 12, "spacing": 110, "count": int(L_slab // 110) + 1, "spec": "12 DIA @ 110 C/C", "shape": "u_down", "cut_len": round(deck_w - 2 * cover + 200), "desc": "Transverse Top Main Bar (100mm hooks, 600mm staggered lap)"},
+        "1a": {"dia": 12, "spacing": 110, "count": int(L_slab // 220) + 1, "spec": "12 DIA @ 110 C/C", "shape": "u_down", "cut_len": round(cant_ovh + 1000 + 200), "desc": "Cantilever Overhang Extra Top Bar (+1000mm past girder)"},
+        "2": {"dia": 12, "spacing": 110, "count": int(L_slab // 110) + 1, "spec": "12 DIA @ 110 C/C", "shape": "u_up", "cut_len": round(deck_w - 2 * cover + 200), "desc": "Transverse Bottom Main Bar (100mm hooks, 600mm staggered lap)"},
+        "3": {"dia": 10, "count": 2 * 4 * n_girders, "spec": "2x4 - 10 DIA / GIRDER", "shape": "straight", "cut_len": round(L_slab - 2 * cover), "desc": "Longitudinal Girder-Top Haunch Bars"},
+        "4": {"dia": 10, "spacing": 200, "count": int(deck_w // 200) + 1, "spec": "10 DIA @ 200 C/C", "shape": "u_down", "cut_len": round(L_slab - 2 * cover + 400), "desc": "Longitudinal Top Distribution Bars (200mm end hooks)"},
+        "5": {"dia": 10, "spacing": 200, "count": int(deck_w // 200) + 1, "spec": "10 DIA @ 200 C/C", "shape": "straight", "cut_len": round(L_slab - 2 * cover), "desc": "Longitudinal Bottom Distribution Bars"},
+        "6": {"dia": 8, "spacing": 200, "count": n_girders * int(L_slab // 200), "spec": "8 DIA @ 200 C/C", "shape": "v_haunch", "cut_len": 1400, "desc": "Transverse Girder Haunch V-Bars (700+700)"},
+        "7": {"dia": 16, "count": 6, "spec": "3-16 DIA BOTH SIDES", "shape": "u_down", "cut_len": round(L_slab - 2 * cover + 400), "desc": "Fascia Cantilever Edge Top Longitudinal Bars (<=150c/c)"},
+        "7a": {"dia": 16, "count": 6, "spec": "3-16 DIA BOTH SIDES", "shape": "straight", "cut_len": round(L_slab - 2 * cover), "desc": "Fascia Cantilever Edge Bottom Longitudinal Bars"},
+        "7b": {"dia": 16, "count": 6, "spec": "3-16 DIA BOTH SIDES", "shape": "cranked", "cut_len": round(cant_ovh + 800), "desc": "Fascia Haunch Cranked Bottom Bar (200+600)"},
+        "8": {"dia": 10, "spacing": 200, "count": 2 * int(deck_w // 200), "spec": "10 DIA @ 200 C/C", "shape": "l_down", "cut_len": 3200, "desc": "End-Zone Top Continuity/Hogging Bar (200 hook + 3000)"},
+        "9": {"dia": 10, "spacing": 200, "count": int(deck_w // 200), "spec": "10 DIA @ 200 C/C", "shape": "straight", "cut_len": 4000, "desc": "Mid-Span / Continuity Top Extra Bar (4000mm)"},
+        "10": {"dia": 16, "count": 4, "spec": "2-16 DIA BOTH ENDS", "shape": "straight", "cut_len": round(deck_w - 2 * cover), "desc": "Expansion Joint Pocket Top Transverse Edge Bars"},
+        "11": {"dia": 16, "count": 4, "spec": "2-16 DIA BOTH ENDS", "shape": "straight", "cut_len": round(deck_w - 2 * cover), "desc": "Expansion Joint Pocket Bottom Transverse Edge Bars"},
+        "12": {"dia": 12, "spacing": 200, "count": 2 * int(deck_w // 200), "spec": "12 DIA @ 200 C/C", "shape": "cranked", "cut_len": 2000, "desc": "End Thickened-Slab Haunch Cranked Bar (Sec D-D/E-E)"},
+        "13": {"dia": 12, "count": 22, "spec": "11-12 DIA / END", "shape": "u_up", "cut_len": round(deck_w - 2 * cover + 200), "desc": "End Thickened-Slab Bottom Transverse Bars (100mm hooks)"},
+        "14": {"dia": 12, "count": 26, "spec": "13-12 DIA / SIDE", "shape": "straight", "cut_len": round(L_slab - 2 * cover), "desc": "M40 RCC Crash Barrier Longitudinal Bars (Both Sides)"},
+        "15": {"dia": 12, "spacing": 150, "count": 2 * (int(L_slab // 150) + 1), "spec": "12 DIA @ 150 C/C", "shape": "cb_loop", "cut_len": 2550, "desc": "M40 RCC Crash Barrier Closed Loop (500/800 Deck Anchor)"},
     }
 
     return {
@@ -507,7 +508,7 @@ def build_tbeam_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
         for x in (bot_xs[1], bot_xs[-2]):
             _add("2b", [(x, y2b_0, z_r2), (x, L - y2b_0, z_r2)], d_bot, "#fb923c")
 
-    # 2. 32Ø Spacer Bars @ 1000 c/c between Row 1 and Row 2
+    # 2. 32 DIA Spacer Bars @ 1000 c/c between Row 1 and Row 2
     z_sp = 0.5 * (z_r1 + z_r2)
     y_sp = L_end * 0.5
     while y_sp <= L - L_end * 0.5 + 1.0:
@@ -611,7 +612,7 @@ def build_tbeam_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
         _emit_transverse_station(y_cur, False, False)
         y_cur += s_m
 
-    # 6. 8Ø Bearing Mesh Type-A (2 Layers @ 450x450) + Lifting Hooks (4x12.7mm Strand) at Both Bearings
+    # 6. 8 DIA Bearing Mesh Type-A (2 Layers @ 450x450) + Lifting Hooks (4x12.7mm Strand) at Both Bearings
     a_b = float(spec["a_brg"])
     for y_brg in (a_b, L - a_b):
         for lay_i, zm in enumerate((z_r1 + 26.0, z_r2 + 28.0)):
@@ -701,7 +702,10 @@ def _draw_schedule_table(msp, x0: float, y_top: float, col_ws: list[float], titl
         elif shp == "l_up":
             cad_pl(msp, [(sx0 + 10.0, sy1), (sx0 + 10.0, sy0), (sx0 + sw - 10.0, sy0)], layer="REBAR_MAIN", fillet_r=0.7)
         elif shp == "stirrup_2l":
-            _cad_stirrup_cx(msp, sx0 + sw * 0.5, min(14.0, sw * 0.28), sy0, sy1, rf=0.6, layer="REBAR_STIRRUP", double_hook=True)
+            # Tall narrow vertical stirrup (height > width) with crisp 135-deg seismic hooks!
+            sh_st = row_h * 0.78
+            hw_st = min(4.2, max(2.2, sh_st * 0.24))
+            _cad_stirrup_cx(msp, sx0 + sw * 0.5, hw_st, ym - sh_st * 0.5, ym + sh_st * 0.5, rf=0.75, layer="REBAR_STIRRUP", double_hook=True)
         elif shp == "trap_6leg":
             xm = sx0 + sw * 0.5
             w_top = min(22.0, sw * 0.42)
@@ -735,8 +739,24 @@ def _draw_schedule_table(msp, x0: float, y_top: float, col_ws: list[float], titl
         elif shp == "cranked":
             cad_pl(msp, [(sx0 + 8.0, sy1), (sx0 + 8.0, sy0), (sx0 + sw * 0.52, sy0), (sx0 + sw * 0.72, sy1), (sx0 + sw - 8.0, sy1)], layer="REBAR_MAIN", fillet_r=0.6)
         elif shp == "cb_loop":
+            # Exact crash barrier loop with BOTH horizontal deck-slab starter anchorage legs (500 / 800)!
             xm = sx0 + sw * 0.5
-            cad_pl(msp, [(xm - 5.0, sy0), (xm - 3.8, sy1), (xm + 1.2, sy1), (xm + 3.0, sy0 + 3.2), (xm + 5.8, sy0 + 1.6), (xm + 5.8, sy0), (xm - 5.0, sy0)], layer="REBAR_STIRRUP", fillet_r=0.4)
+            yb_st = sy0 + 1.0
+            cad_pl(
+                msp,
+                [
+                    (xm + 1.5, yb_st),
+                    (xm - 6.5, yb_st),
+                    (xm - 5.5, sy1),
+                    (xm - 1.2, sy1),
+                    (xm + 1.2, yb_st + (sy1 - yb_st) * 0.42),
+                    (xm + 4.8, yb_st + (sy1 - yb_st) * 0.20),
+                    (xm + 4.8, sy0 - 0.5),
+                    (xm + 11.0, sy0 - 0.5),
+                ],
+                layer="REBAR_STIRRUP",
+                fillet_r=0.45,
+            )
         else:
             cad_pl(msp, [(sx0 + 10.0, ym), (sx0 + sw - 10.0, ym)], layer="REBAR_MAIN", fillet_r=0.0)
         y -= row_h
@@ -864,7 +884,7 @@ def generate_sheet_01_gad_dimensions(spec: dict[str, Any], out_path: Path) -> di
     cad_dim_h(msp, ex0 + (L_g - L_end) * sc_e, ex0 + ew, ey0 - 12.0, ey0, f"{int(L_end)}", style="AIC_DIM_SM")
     cad_dim_h(msp, ex0, ex0 + ew, ey0 - 23.0, ey0, f"OVERALL GIRDER LENGTH = {int(L_g)}")
     cad_dim_v(msp, ey0, ey0 + eh_g, ex0 - 12.0, ex0, f"{int(D_g)}", left=True)
-    cad_dim_v(msp, ey0 + eh_g, ey0 + eh_g + eh_sl, ex0 - 12.0, ex0, f"{int(t_sl)}", left=True, style="AIC_DIM_SM")
+    cad_dim_v(msp, ey0 + eh_g, ey0 + eh_g + eh_sl, ex0 - 12.0, ex0, f"{int(t_sl)}", left=True, style="AIC_DIM_SM", outside_shift=3.8)
     cad_dim_v(msp, ey0, ey0 + eh_g + eh_sl, ex0 - 23.0, ex0, f"{int(D_tot)}", left=True)
     cad_title_underlined(msp, "SECTIONAL ELEVATION A-A (WITH LIFTING LUGS)", "(SCALE 1:75)", ex0 + ew * 0.5, ey0 - 33.0, h=2.1)
 
@@ -900,12 +920,25 @@ def generate_sheet_01_gad_dimensions(spec: dict[str, Any], out_path: Path) -> di
                 (px0 + pw, gy + sgn * hb_p),
             ]
             cad_pl(msp, pts_w, layer="CONC_HIDDEN")
-    # Transverse dimension chain on right of Plan
+    # Section Cut Lines & Arrows A-A (longitudinal along girder) & B-B (transverse at midspan)
+    y_cut_a = py0 + (dw * 0.5 + spec["girder_xs"][0]) * sc_p
+    cad_line(msp, px0 - 11.0, y_cut_a, px0 + pw + 8.0, y_cut_a, layer="CONC_HIDDEN")
+    cad_cut_marker_horiz(msp, "A", px0 - 11.0, y_cut_a, up=True)
+    cad_cut_marker_horiz(msp, "A", px0 + pw + 8.0, y_cut_a, up=True)
+    x_cut_b = px0 + pw * 0.5
+    cad_line(msp, x_cut_b, py0 - 10.0, x_cut_b, py0 + ph + 9.0, layer="CONC_HIDDEN")
+    cad_cut_marker(msp, "B", x_cut_b, py0 + ph + 8.0, py0 - 9.0, direction=-1)
+    # Longitudinal Plan Dimensions (500, 18024, 500 & 19024) cleanly ABOVE plan!
+    cad_dim_h(msp, px0, px0 + a_b * sc_p, py0 + ph + 16.0, py0 + ph, f"{int(a_b)}", style="AIC_DIM_SM")
+    cad_dim_h(msp, px0 + a_b * sc_p, px0 + (L_g - a_b) * sc_p, py0 + ph + 16.0, py0 + ph, f"C/C OF BEARING = {int(L_cc)}")
+    cad_dim_h(msp, px0 + (L_g - a_b) * sc_p, px0 + pw, py0 + ph + 16.0, py0 + ph, f"{int(a_b)}", style="AIC_DIM_SM")
+    cad_dim_h(msp, px0, px0 + pw, py0 + ph + 28.0, py0 + ph, f"OVERALL LENGTH = {int(L_g)}")
+    # Transverse dimension chain on right of Plan (offset clear of A-A cut marker!)
     ys_dim = [py0] + [py0 + (dw * 0.5 + gx) * sc_p for gx in spec["girder_xs"]] + [py0 + ph]
     vals_dim = [int(spec["cant_ovh"])] + [int(spec["girder_spacing"])] * (len(spec["girder_xs"]) - 1) + [int(spec["cant_ovh"])]
     for i in range(len(vals_dim)):
-        cad_dim_v(msp, ys_dim[i], ys_dim[i + 1], px0 + pw + 12.0, px0 + pw, f"{vals_dim[i]}", left=False, style="AIC_DIM_SM")
-    cad_dim_v(msp, py0, py0 + ph, px0 + pw + 25.0, px0 + pw, f"{int(dw)}", left=False)
+        cad_dim_v(msp, ys_dim[i], ys_dim[i + 1], px0 + pw + 17.0, px0 + pw, f"{vals_dim[i]}", left=False, style="AIC_DIM_SM")
+    cad_dim_v(msp, py0, py0 + ph, px0 + pw + 29.0, px0 + pw, f"{int(dw)}", left=False)
     cad_title_underlined(msp, f"TOP PLAN ({spec['n_girders']}-GIRDER SUPERSTRUCTURE)", "(SCALE 1:75)", px0 + pw * 0.5, py0 - 20.0, h=2.1)
 
     # --- VIEW 3 (TOP-RIGHT): CROSS-SECTION B-B AT MID-SPAN ---
@@ -944,8 +977,17 @@ def generate_sheet_01_gad_dimensions(spec: dict[str, Any], out_path: Path) -> di
     cad_dim_h(msp, mcx - mbf * 0.5, mcx + mbf * 0.5, my0 + md + 11.0, my0 + md, f"{int(spec['bf_top'])}")
     cad_dim_h(msp, mcx - mbb * 0.5, mcx + mbb * 0.5, my0 - 11.0, my0, f"{int(spec['bw_bulb'])}")
     cad_dim_h(msp, mcx - mbw * 0.5, mcx + mbw * 0.5, my0 + md * 0.48, my0 + md * 0.48, f"{int(spec['bw_mid'])}", style="AIC_DIM_SM")
-    cad_dim_v(msp, my0, my0 + float(spec["h_bulb_vert"]) * sc_d, mcx - mbf * 0.5 - 11.0, mcx - mbb * 0.5, f"{int(spec['h_bulb_vert'])}", left=True, style="AIC_DIM_SM")
-    cad_dim_v(msp, my0 + float(spec["h_bulb_vert"]) * sc_d, my0 + (float(spec["h_bulb_vert"]) + float(spec["h_bulb_splay"])) * sc_d, mcx - mbf * 0.5 - 11.0, mcx - mbb * 0.5, f"{int(spec['h_bulb_splay'])}", left=True, style="AIC_DIM_SM")
+    # Complete staggered vertical profile dims on left (bottom bulb 250 + splay 150 + web + top haunch 100 + top flange 150!)
+    hbv_s = float(spec["h_bulb_vert"]) * sc_d
+    hbs_s = float(spec["h_bulb_splay"]) * sc_d
+    tt_s = float(spec["t_top_avg"]) * sc_d
+    hth_s = float(spec["h_top_haunch"]) * sc_d
+    web_clr_mm = int(round(D_g - float(spec["h_bulb_vert"]) - float(spec["h_bulb_splay"]) - float(spec["t_top_avg"]) - float(spec["h_top_haunch"])))
+    cad_dim_v(msp, my0, my0 + hbv_s, mcx - mbf * 0.5 - 9.5, mcx - mbb * 0.5, f"{int(spec['h_bulb_vert'])}", left=True, style="AIC_DIM_SM")
+    cad_dim_v(msp, my0 + hbv_s, my0 + hbv_s + hbs_s, mcx - mbf * 0.5 - 18.5, mcx - mbb * 0.5, f"{int(spec['h_bulb_splay'])}", left=True, style="AIC_DIM_SM")
+    cad_dim_v(msp, my0 + hbv_s + hbs_s, my0 + md - tt_s - hth_s, mcx - mbf * 0.5 - 9.5, mcx - mbw * 0.5, f"{web_clr_mm}", left=True, style="AIC_DIM_SM")
+    cad_dim_v(msp, my0 + md - tt_s - hth_s, my0 + md - tt_s, mcx - mbf * 0.5 - 18.5, mcx - mbf * 0.5, f"{int(spec['h_top_haunch'])}", left=True, style="AIC_DIM_SM", outside_shift=-2.8)
+    cad_dim_v(msp, my0 + md - tt_s, my0 + md, mcx - mbf * 0.5 - 9.5, mcx - mbf * 0.5, f"{int(spec['t_top_avg'])}", left=True, style="AIC_DIM_SM", outside_shift=3.4)
     cad_dim_v(msp, my0, my0 + md, mcx + mbf * 0.5 + 12.0, mcx + mbf * 0.5, f"{int(D_g)}", left=False)
     cad_title_underlined(msp, "MID SECTION OF GIRDER", "(SCALE 1:25)", mcx, my0 - 25.0, h=1.85)
 
@@ -960,12 +1002,24 @@ def generate_sheet_01_gad_dimensions(spec: dict[str, Any], out_path: Path) -> di
     hx0, hy0 = 730.0, 260.0
     cad_rect(msp, hx0, hy0, 68.0, 92.0, layer="CONC_OUTLINE")
     cad_rect(msp, hx0 - 6.0, hy0 + 92.0, 80.0, 14.0, layer="CONC_HIDDEN")
-    # Figure-8 Crossed 4x12.7mm Lifting Strand + Metal Saddle
-    cad_pl(msp, [(hx0 + 14.0, hy0 + 16.0), (hx0 + 28.0, hy0 + 16.0), (hx0 + 44.0, hy0 + 96.0), (hx0 + 34.0, hy0 + 103.0), (hx0 + 24.0, hy0 + 96.0), (hx0 + 40.0, hy0 + 16.0), (hx0 + 54.0, hy0 + 16.0)], layer="PT_ANCHOR", const_width=0.32)
+    # Figure-8 Crossed 4x12.7mm Lifting Strand with SMOOTH UPWARD semicircular arc bulge top (+BULGE_180_CCW)!
+    cad_pl(
+        msp,
+        [
+            (hx0 + 14.0, hy0 + 16.0, 0.0),
+            (hx0 + 28.0, hy0 + 16.0, 0.0),
+            (hx0 + 42.0, hy0 + 96.0, BULGE_180_CCW),
+            (hx0 + 26.0, hy0 + 96.0, 0.0),
+            (hx0 + 40.0, hy0 + 16.0, 0.0),
+            (hx0 + 54.0, hy0 + 16.0, 0.0),
+        ],
+        layer="PT_ANCHOR",
+    )
     cad_dim_v(msp, hy0, hy0 + 16.0, hx0 - 10.0, hx0, "200", left=True, style="AIC_DIM_SM")
-    cad_dim_v(msp, hy0 + 92.0, hy0 + 103.0, hx0 + 76.0, hx0 + 68.0, "180", left=False, style="AIC_DIM_SM")
-    cad_dim_h(msp, hx0 + 14.0, hx0 + 28.0, hy0 - 10.0, hy0 + 16.0, "250", style="AIC_DIM_SM")
-    cad_dim_h(msp, hx0 + 40.0, hx0 + 54.0, hy0 - 10.0, hy0 + 16.0, "250", style="AIC_DIM_SM")
+    cad_dim_v(msp, hy0 + 92.0, hy0 + 104.0, hx0 + 76.0, hx0 + 68.0, "180", left=False, style="AIC_DIM_SM")
+    # Start 250 dim extension lines strictly at/below concrete soffit (never cutting up through concrete!)
+    cad_dim_h(msp, hx0 + 14.0, hx0 + 28.0, hy0 - 11.0, hy0, "250", style="AIC_DIM_SM")
+    cad_dim_h(msp, hx0 + 40.0, hx0 + 54.0, hy0 - 11.0, hy0, "250", style="AIC_DIM_SM")
     cad_title_underlined(msp, "LIFTING HOOK (4x12.7 STRAND)", "(SCALE 1:20)", hx0 + 34.0, hy0 - 22.0, h=1.7)
 
     # Table 1: Schedule of Dimensions & Dead Load Camber + Construction Methodology Notes
@@ -1008,10 +1062,10 @@ def generate_sheet_02_longitudinal_rebar(spec: dict[str, Any], out_path: Path) -
     draw_a1_border_and_titleblock(
         msp,
         title="RCC T-GIRDER LONGITUDINAL REINFORCEMENT — ELEVATION, PLANS, SEC A-D & SCHEDULE",
-        subtitle=f"L={int(spec['L_girder'])}mm · D={int(spec['D_girder'])}mm · {spec['girder_bars']['01']['count']}+{spec['girder_bars']['02']['count']}+{spec['girder_bars']['2a']['count']}+{spec['girder_bars']['2b']['count']} NOS. {spec['girder_bars']['01']['dia']}Ø BOT",
+        subtitle=f"L={int(spec['L_girder'])}mm · D={int(spec['D_girder'])}mm · {spec['girder_bars']['01']['count']}+{spec['girder_bars']['02']['count']}+{spec['girder_bars']['2a']['count']}+{spec['girder_bars']['2b']['count']} NOS. {spec['girder_bars']['01']['dia']} DIA BOT",
         dwg_no="AIC/TB-01/SH-02",
         scale_txt="1:25 / 1:20 / 1:10",
-        sheet_meta=f"19 BAR MARKS (01..13a) + MESH-A + 32Ø SPACERS · STEEL = {reg['steel_kg_per_girder']:,.1f} kg/GIRDER",
+        sheet_meta=f"19 BAR MARKS (01..13a) + MESH-A + 32 DIA SPACERS · STEEL = {reg['steel_kg_per_girder']:,.1f} kg/GIRDER",
         project_title="RCC T-GIRDER BRIDGE — SUPERSTRUCTURE",
     )
 
@@ -1022,27 +1076,32 @@ def generate_sheet_02_longitudinal_rebar(spec: dict[str, Any], out_path: Path) -
     D_g = float(spec["D_girder"])
     gb = spec["girder_bars"]
 
-    # --- VIEW 1 (TOP-LEFT): HALF ELEVATION OF LONGITUDINAL GIRDER (K-185 MARKING!) ---
-    sc_e = min(520.0 / L_half, 86.0 / D_g)
-    ex0, ey0 = 42.0, 446.0
+    # --- VIEW 1 (TOP-LEFT): HALF ELEVATION OF LONGITUDINAL GIRDER (K-185 MARKING + CAST-IN-SITU DECK OUTLINE!) ---
+    sc_e = min(520.0 / L_half, 80.0 / D_g)
+    ex0, ey0 = 42.0, 444.0
     ew = L_half * sc_e
     eh = D_g * sc_e
+    eh_sl = max(7.5, float(spec["deck_t"]) * sc_e)
     cad_rect(msp, ex0, ey0, ew, eh, layer="CONC_OUTLINE")
+    # Dashed cast-in-situ deck slab outline above girder so projecting stirrups sit legally inside concrete!
+    cad_rect(msp, ex0, ey0 + eh, ew, eh_sl, layer="CONC_HIDDEN")
+    cad_leader_arrow(msp, ex0 + ew - 65.0, ey0 + eh + eh_sl, ex0 + ew - 55.0, ey0 + eh + eh_sl + 24.0, ex0 + ew - 48.0, ["CAST-IN-SITU DECK SLAB (DASHED)"], h=1.45)
     # Centerline of Bearing & Centerline of Symmetry
     xb = ex0 + a_b * sc_e
     x_e1 = ex0 + L_end * sc_e
     x_t1 = ex0 + (L_end + L_tap) * sc_e
-    cad_line(msp, xb, ey0 - 10.0, xb, ey0 + eh + 24.0, layer="CENTERLINE")
-    cad_text(msp, "CL OF BEARING", xb, ey0 + eh + 26.0, h=1.6, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_line(msp, ex0 + ew, ey0 - 12.0, ex0 + ew, ey0 + eh + 24.0, layer="CENTERLINE")
-    cad_text(msp, "CL OF SYMMETRY", ex0 + ew, ey0 + eh + 26.0, h=1.6, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+    y_top_cl = ey0 + eh + eh_sl + 28.0
+    cad_line(msp, xb, ey0 - 10.0, xb, y_top_cl - 2.0, layer="CENTERLINE")
+    cad_text(msp, "CL OF BEARING", xb, y_top_cl, h=1.55, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_line(msp, ex0 + ew, ey0 - 12.0, ex0 + ew, y_top_cl - 2.0, layer="CENTERLINE")
+    cad_text(msp, "CL OF SYMMETRY", ex0 + ew, y_top_cl, h=1.55, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
     # Zone hidden lines (NO cluttering taper vertical hatch!)
     cad_line(msp, x_e1, ey0, x_e1, ey0 + eh, layer="CONC_HIDDEN")
     cad_line(msp, x_t1, ey0, x_t1, ey0 + eh, layer="CONC_HIDDEN")
-    # Bottom main bars 01, 02, 2a, 2b (single continuous LWPOLYLINEs!)
+    # Bottom main bars 01, 02, 2a, 2b (single continuous LWPOLYLINEs — ZERO const_width on REBAR_MAIN!)
     y_01 = ey0 + 3.5
     y_02 = ey0 + 7.2
-    cad_pl(msp, [(ex0 + 2.2, y_01 + 18.0), (ex0 + 2.2, y_01), (ex0 + ew, y_01)], layer="REBAR_MAIN", const_width=0.30)
+    cad_pl(msp, [(ex0 + 2.2, y_01 + 18.0), (ex0 + 2.2, y_01), (ex0 + ew, y_01)], layer="REBAR_MAIN")
     cad_pl(msp, [(ex0 + 4.4, y_02 + 18.0), (ex0 + 4.4, y_02), (ex0 + ew, y_02)], layer="REBAR_MAIN")
     x_2a = max(ex0 + 18.0, x_t1 - float(spec["L_dev_bot"]) * sc_e)
     cad_pl(msp, [(x_2a, y_02 + 4.0), (x_t1, y_02 + 1.4), (ex0 + ew, y_02 + 1.4)], layer="REBAR_MAIN")
@@ -1061,46 +1120,56 @@ def generate_sheet_02_longitudinal_rebar(spec: dict[str, Any], out_path: Path) -
     # Bearing Mesh Type-A (2 layers over bearing)
     for dy_m in (10.5, 13.5):
         cad_line(msp, xb - 11.0, ey0 + dy_m, xb + 11.0, ey0 + dy_m, layer="REBAR_MESH")
-    # K-185 Single Representative Bars + Distribution Tracks with Perpendicular Stop Ticks!
-    # Zone 1 (End): 11 + 12a
-    x_rep1 = ex0 + L_end * 0.55 * sc_e
-    cad_k185_thick_rep_bar(msp, x_rep1, ey0 + 2.5, ey0 + eh + 5.5, layer="REBAR_STIRRUP")
+    # K-185 Single Representative Bars (projecting legally inside dashed deck slab, strictly clear of cut markers D/C/B/A!)
+    y_st_top = ey0 + eh + eh_sl * 0.65
+    y_bub_top = ey0 + eh + eh_sl + 15.0
+    # Zone 1 (End): 11 + 12a (rep bar well left of Cut D!)
+    x_rep1 = ex0 + L_end * 0.36 * sc_e
+    cad_pl(msp, [(x_rep1, ey0 + 2.5), (x_rep1, y_st_top)], layer="REBAR_STIRRUP")
     cad_k185_dist_track(msp, ey0 + eh * 0.62, [ex0 + 3.0, x_e1 - 1.5], end_arrow=True)
-    cad_k185_dist_callout(msp, "11", x_rep1, ey0 + eh * 0.62, x_rep1 - 10.0, ey0 + eh + 14.0, r=3.0)
-    # Zone 2 (Taper): 11+10a+5a+12a
-    x_rep2 = 0.5 * (x_e1 + x_t1)
-    cad_k185_thick_rep_bar(msp, x_rep2, ey0 + 2.5, ey0 + eh + 5.5, layer="REBAR_STIRRUP")
+    cad_k185_dist_callout(msp, "11", x_rep1, ey0 + eh * 0.62, x_rep1 + 12.0, y_bub_top, r=2.9)
+    # Zone 2 (Taper): 10a + 5a (rep bar well left of Cut C!)
+    x_rep2 = x_e1 + (x_t1 - x_e1) * 0.32
+    cad_pl(msp, [(x_rep2, ey0 + 2.5), (x_rep2, y_st_top)], layer="REBAR_STIRRUP")
     cad_k185_dist_track(msp, ey0 + eh * 0.62, [x_e1 + 1.5, x_t1 - 1.5], end_arrow=True)
-    cad_k185_dist_callout(msp, "10a", x_rep2, ey0 + eh * 0.62, x_rep2, ey0 + eh + 14.0, r=3.0)
+    cad_k185_dist_callout(msp, "10a", x_rep2, ey0 + eh * 0.62, x_rep2 - 8.0, y_bub_top, r=2.9)
     cad_k185_dist_track(msp, ey0 + eh * 0.28, [x_e1 + 1.5, x_t1 - 1.5], end_arrow=True)
     cad_k185_dist_callout(msp, "5a", x_rep2, ey0 + eh * 0.28, x_rep2 + 12.0, ey0 - 13.0, r=2.8)
     # Zone 3 (Mid-Span): 10 + 12 + 05
     x_rep3 = x_t1 + (ex0 + ew - x_t1) * 0.48
     x_rep3b = x_rep3 + 16.0
-    cad_k185_thick_rep_bar(msp, x_rep3, ey0 + 2.5, ey0 + eh + 5.5, layer="REBAR_STIRRUP")
-    cad_k185_thick_rep_bar(msp, x_rep3b, ey0 + 2.5, ey0 + eh * 0.35, layer="REBAR_STIRRUP")
+    cad_pl(msp, [(x_rep3, ey0 + 2.5), (x_rep3, y_st_top)], layer="REBAR_STIRRUP")
+    cad_pl(msp, [(x_rep3b, ey0 + 2.5), (x_rep3b, ey0 + eh * 0.35)], layer="REBAR_STIRRUP")
     cad_k185_dist_track(msp, ey0 + eh * 0.62, [x_t1 + 1.5, ex0 + ew - 1.5], end_arrow=True)
-    cad_k185_dist_callout(msp, "10", x_rep3, ey0 + eh * 0.62, x_rep3 - 10.0, ey0 + eh + 14.0, r=3.0)
+    cad_k185_dist_callout(msp, "10", x_rep3, ey0 + eh * 0.62, x_rep3 - 10.0, y_bub_top, r=2.9)
     cad_k185_dist_track(msp, ey0 + eh * 0.28, [x_t1 + 1.5, ex0 + ew - 1.5], end_arrow=True)
     cad_k185_dist_callout(msp, "05", x_rep3b, ey0 + eh * 0.28, x_rep3b + 12.0, ey0 - 13.0, r=2.8)
-    # Vertical side-face distribution tracks for 09 (end) & 08 (mid)
-    cad_pl(msp, [(ex0 + 3.0, ey0 + eh * 0.44), (x_t1 + 35.0, ey0 + eh * 0.44)], layer="REBAR_MAIN", const_width=0.30)
-    cad_k185_dist_track_v(msp, ex0 + L_end * 0.32 * sc_e, ey0 + eh * 0.22, ey0 + eh * 0.78)
-    cad_k185_dist_callout(msp, "09", ex0 + L_end * 0.32 * sc_e, ey0 + eh * 0.44, ex0 - 12.0, ey0 + eh * 0.44, r=2.8)
-    cad_pl(msp, [(x_e1 + 4.0, ey0 + eh * 0.46), (ex0 + ew, ey0 + eh * 0.46)], layer="REBAR_MAIN", const_width=0.30)
-    cad_k185_dist_track_v(msp, x_t1 + (ex0 + ew - x_t1) * 0.72, ey0 + eh * 0.22, ey0 + eh * 0.78)
-    cad_k185_dist_callout(msp, "08", x_t1 + (ex0 + ew - x_t1) * 0.72, ey0 + eh * 0.46, x_t1 + (ex0 + ew - x_t1) * 0.72 + 12.0, ey0 + eh + 14.0, r=2.8)
-    # Outside bubbles for 6a, 06, 07, 01, 02, 2a, 2b
-    cad_callout_bubble(msp, "6a", ex0 + 22.0, ey0 + eh + 14.0, ex0 + 22.0, y_06, r=2.8)
-    cad_callout_bubble(msp, "06", x_rep3 + 22.0, ey0 + eh + 14.0, x_rep3 + 22.0, y_06, r=2.8)
-    cad_callout_bubble(msp, "07", x_rep3 + 38.0, ey0 + eh + 14.0, x_rep3 + 38.0, y_07, r=2.8)
-    cad_callout_bubble(msp, "01", ex0 + 38.0, ey0 - 13.0, ex0 + 38.0, y_01, r=2.8)
-    cad_callout_bubble(msp, "02", ex0 + 54.0, ey0 - 13.0, ex0 + 54.0, y_02, r=2.8)
+    # Vertical side-face distribution tracks for 09 (end) & 08 (mid) — ZERO const_width!
+    cad_pl(msp, [(ex0 + 3.0, ey0 + eh * 0.44), (x_t1 + 35.0, ey0 + eh * 0.44)], layer="REBAR_MAIN")
+    cad_k185_dist_track_v(msp, ex0 + L_end * 0.22 * sc_e, ey0 + eh * 0.22, ey0 + eh * 0.78)
+    cad_k185_dist_callout(msp, "09", ex0 + L_end * 0.22 * sc_e, ey0 + eh * 0.44, ex0 - 12.0, ey0 + eh * 0.44, r=2.8)
+    cad_pl(msp, [(x_e1 + 4.0, ey0 + eh * 0.46), (ex0 + ew, ey0 + eh * 0.46)], layer="REBAR_MAIN")
+    cad_k185_dist_track_v(msp, x_t1 + (ex0 + ew - x_t1) * 0.74, ey0 + eh * 0.22, ey0 + eh * 0.78)
+    cad_k185_dist_callout(msp, "08", x_t1 + (ex0 + ew - x_t1) * 0.74, ey0 + eh * 0.46, x_t1 + (ex0 + ew - x_t1) * 0.74 + 12.0, y_bub_top, r=2.8)
+    # Outside bubbles for 6a, 7a, 06, 07, 01, 02, 2a, 2b (ALL end & mid marks clearly referenced!)
+    cad_callout_bubble(msp, "6a", ex0 + 18.0, y_bub_top, ex0 + 18.0, y_06, r=2.8)
+    cad_callout_bubble(msp, "7a", ex0 + 62.0, y_bub_top, ex0 + 62.0, y_07, r=2.8)
+    cad_callout_bubble(msp, "06", x_rep3 + 18.0, y_bub_top, x_rep3 + 18.0, y_06, r=2.8)
+    cad_callout_bubble(msp, "07", x_rep3 + 34.0, y_bub_top, x_rep3 + 34.0, y_07, r=2.8)
+    cad_callout_bubble(msp, "01", ex0 + 36.0, ey0 - 13.0, ex0 + 36.0, y_01, r=2.8)
+    cad_callout_bubble(msp, "02", ex0 + 52.0, ey0 - 13.0, ex0 + 52.0, y_02, r=2.8)
     cad_callout_bubble(msp, "2a", x_2a + 10.0, ey0 - 13.0, x_2a + 10.0, y_02 + 2.5, r=2.8)
     cad_callout_bubble(msp, "2b", x_2b + 12.0, ey0 - 13.0, x_2b + 12.0, y_02 + 5.0, r=2.8)
-    # Section Cut Markers D, C, B, A
-    for lbl, sx_c in (("D", ex0 + L_end * 0.65 * sc_e), ("C", x_rep2), ("B", x_t1 + float(spec["c2_off_from_taper"]) * 0.55 * sc_e), ("A", ex0 + ew - 32.0)):
-        cad_cut_marker(msp, lbl, sx_c, ey0 - 2.0, ey0 + eh + 2.0, direction=-1)
+    # Section Cut Vertical Dashed Lines + Cut Markers D, C, B, A (strictly offset clear of rep bars 11 & 10a!)
+    cut_xs = [
+        ("D", ex0 + L_end * 0.80 * sc_e),
+        ("C", x_e1 + (x_t1 - x_e1) * 0.78),
+        ("B", x_t1 + float(spec["c2_off_from_taper"]) * 0.55 * sc_e),
+        ("A", ex0 + ew - 24.0),
+    ]
+    for lbl, sx_c in cut_xs:
+        cad_line(msp, sx_c, ey0 - 4.0, sx_c, ey0 + eh + eh_sl + 5.0, layer="CONC_HIDDEN")
+        cad_cut_marker(msp, lbl, sx_c, ey0 + eh + eh_sl + 4.5, ey0 - 3.5, direction=-1)
     # Curtailment dimensions
     cad_dim_h(msp, x_t1, x_2b_s, ey0 - 24.0, ey0, f"{int(spec['c2_off_from_taper'])}", style="AIC_DIM_SM")
     cad_dim_h(msp, x_2b_s, ex0 + ew, ey0 - 24.0, ey0, f"{int(spec['c2_from_cl'])}")
@@ -1150,7 +1219,7 @@ def generate_sheet_02_longitudinal_rebar(spec: dict[str, Any], out_path: Path) -
     cad_callout_bubble(msp, "08", x_wx + 12.0, wcy + hb_w + 11.0, x_wx + 12.0, wcy + hw_w - 1.5, r=2.6)
     cad_title_underlined(msp, "PLAN SHOWING WEB REINF. (TOP) AT END — X-LAP", "(SCALE 1:35)", wp_x + wp_l * 0.5, wp_y - 22.0, h=1.8)
 
-    # --- VIEW 4 (BOTTOM-CENTER): 4 SECTIONS A-A, B-B, C-C, D-D (EXACT CURTAILMENT!) ---
+    # --- VIEW 4 (BOTTOM-CENTER): 4 SECTIONS A-A, B-B, C-C, D-D (EXACT CURTAILMENT & EXACT LEADER SNAPPING!) ---
     sc_sec = min(46.0 / float(spec["bf_top"]), 112.0 / D_g)
     sec_defs = [
         ("SECTION A-A", "(MID-SPAN · 1:20)", 275.0, False, True, True, "05", "10", "12", "13", "08"),
@@ -1158,7 +1227,7 @@ def generate_sheet_02_longitudinal_rebar(spec: dict[str, Any], out_path: Path) -
         ("SECTION C-C", "(TAPER · 1:20)", 441.0, False, False, False, "5a", "10a", "12a", "13a", "08+09"),
         ("SECTION D-D", "(END BLK · 1:20)", 524.0, True, False, False, "", "11", "12a", "13a", "09"),
     ]
-    sy_sec = 215.0
+    sy_sec = 228.0
     for stitle, ssub, scx, is_e, has_2a, has_2b, mk_b, mk_st, mk_t, mk_h, mk_w in sec_defs:
         sd = _draw_bulb_t_section_outline(msp, scx, sy_sec, sc_sec, spec, is_end=is_e)
         # Cast-in-situ deck slab top slice (dashed)
@@ -1167,12 +1236,12 @@ def generate_sheet_02_longitudinal_rebar(spec: dict[str, Any], out_path: Path) -
         # Stirrup projecting into deck slab (single continuous LWPOLYLINE!)
         hw_st = (float(spec["bw_bulb"]) if is_e else float(spec["bw_mid"])) * 0.5 * sc_sec - 2.2
         _cad_stirrup_cx(msp, scx, hw_st, sy_sec + 2.2, sy_sec + sd + float(spec["deck_t"]) * sc_sec * 0.65, rf=0.8, layer="REBAR_STIRRUP", double_hook=True)
-        # Hourglass bottom bulb link (05/5a) & top flange link (12/12a)
+        # Hourglass bottom bulb link (05/5a) & top flange link (12/12a) + hairpin (13/13a)
         hb_in = float(spec["bw_bulb"]) * 0.5 * sc_sec - 2.2
         hf_in = mbf * 0.5 - 2.2
+        z_hbv = sy_sec + float(spec["h_bulb_vert"]) * sc_sec
+        z_nk = sy_sec + (float(spec["h_bulb_vert"]) + float(spec["h_bulb_splay"]) + 120.0) * sc_sec
         if not is_e:
-            z_hbv = sy_sec + float(spec["h_bulb_vert"]) * sc_sec
-            z_nk = sy_sec + (float(spec["h_bulb_vert"]) + float(spec["h_bulb_splay"]) + 120.0) * sc_sec
             cad_pl(msp, [
                 (scx - hw_st, z_nk + 12.0), (scx - hw_st, z_nk),
                 (scx + hb_in, z_hbv), (scx + hb_in, sy_sec + 2.2),
@@ -1187,36 +1256,68 @@ def generate_sheet_02_longitudinal_rebar(spec: dict[str, Any], out_path: Path) -
             (scx - hf_in, sy_sec + sd - 2.0), (scx - hf_in, z_t2),
             (scx + hw_st, z_tn), (scx + hw_st, z_tn - 10.0),
         ], layer="REBAR_STIRRUP")
+        # Top Flange 180-deg Hairpin U-Link (13 mid / 13a end+taper) drawn explicitly!
+        z_hp = sy_sec + sd - 4.8
+        cad_pl(msp, [
+            (scx - hf_in + 6.0, z_hp - 1.6), (scx - hf_in + 0.6, z_hp - 1.6),
+            (scx - hf_in + 0.6, z_hp), (scx + hf_in - 0.6, z_hp),
+            (scx + hf_in - 0.6, z_hp - 1.6), (scx + hf_in - 6.0, z_hp - 1.6),
+        ], layer="REBAR_STIRRUP", fillet_r=0.5)
         # Bottom Main Bars Row 1 (01) + Spacer Bar + Row 2 (02 + optional 2a/2b)
         zr1 = sy_sec + float(spec["bot_edge"]) * sc_sec
         zr2 = zr1 + 2.0 * float(gb["01"]["dia"]) * sc_sec
         for x_mm in spec["bot_xs"]:
             cad_dot(msp, scx + x_mm * sc_sec, zr1, r=0.85, layer="REBAR_MAIN")
-        # 32Ø Spacer bar horizontal strip
+        # 32 DIA Spacer bar horizontal strip
         cad_line(msp, scx - hb_in + 1.0, 0.5 * (zr1 + zr2), scx + hb_in - 1.0, 0.5 * (zr1 + zr2), layer="REBAR_MESH")
         # Row 2 active bars by section!
         cad_dot(msp, scx + spec["bot_xs"][0] * sc_sec, zr2, r=0.85, layer="REBAR_MAIN")
         cad_dot(msp, scx + spec["bot_xs"][-1] * sc_sec, zr2, r=0.85, layer="REBAR_MAIN")
+        x_2a_dot = None
+        x_2b_dot = None
         if has_2a and len(spec["bot_xs"]) >= 4:
-            cad_dot(msp, scx + spec["bot_xs"][len(spec["bot_xs"]) // 2 - 1] * sc_sec, zr2, r=0.85, layer="REBAR_MAIN")
+            x_2a_dot = scx + spec["bot_xs"][len(spec["bot_xs"]) // 2 - 1] * sc_sec
+            cad_dot(msp, x_2a_dot, zr2, r=0.85, layer="REBAR_MAIN")
             cad_dot(msp, scx + spec["bot_xs"][len(spec["bot_xs"]) // 2] * sc_sec, zr2, r=0.85, layer="REBAR_MAIN")
         if has_2b and len(spec["bot_xs"]) >= 6:
-            cad_dot(msp, scx + spec["bot_xs"][1] * sc_sec, zr2, r=0.85, layer="REBAR_MAIN")
+            x_2b_dot = scx + spec["bot_xs"][1] * sc_sec
+            cad_dot(msp, x_2b_dot, zr2, r=0.85, layer="REBAR_MAIN")
             cad_dot(msp, scx + spec["bot_xs"][-2] * sc_sec, zr2, r=0.85, layer="REBAR_MAIN")
+        # Web side-face dots (08/09) on both faces
+        for wi in range(4):
+            wy = z_nk + 4.0 + wi * max(4.0, (z_tn - z_nk - 8.0) / 3.0)
+            cad_dot(msp, scx - hw_st + 1.2, wy, r=0.55, layer="REBAR_MAIN")
+            cad_dot(msp, scx + hw_st - 1.2, wy, r=0.55, layer="REBAR_MAIN")
         # Top Flange Bars (6 nos.)
         for ti in range(6):
             tx = scx - hf_in + 1.5 + ti * (2 * hf_in - 3.0) / 5.0
-            cad_dot(msp, tx, sy_sec + sd - 3.0, r=0.65, layer="REBAR_MAIN")
-        # Clean Outside Callouts
+            cad_dot(msp, tx, sy_sec + sd - 2.9, r=0.65, layer="REBAR_MAIN")
+        # Clean Outside Callouts with EXACT mathematical bar-snap coordinates!
         cad_callout_bubble(msp, mk_st, scx - mbf * 0.5 - 11.0, sy_sec + sd * 0.54, scx - hw_st, sy_sec + sd * 0.54, r=2.6)
-        cad_callout_bubble(msp, mk_t, scx - mbf * 0.5 - 11.0, sy_sec + sd - 4.0, scx - hf_in, sy_sec + sd - 4.0, r=2.6)
+        # (12)/(12a): snap squarely onto sloped cyan top flange link leg (NEVER on red top dot!)
+        t12 = 0.22
+        x12_tip = (scx - hf_in) + t12 * ((scx + hw_st) - (scx - hf_in))
+        y12_tip = z_t2 + t12 * (z_tn - z_t2)
+        cad_callout_bubble(msp, mk_t, scx - mbf * 0.5 - 11.0, y12_tip, x12_tip, y12_tip, r=2.6)
+        # (13)/(13a): snap directly onto top flange cyan hairpin bar on top-right!
+        cad_callout_bubble(msp, mk_h, scx + mbf * 0.5 + 11.0, z_hp, scx + hf_in - 0.6, z_hp, r=2.5)
+        # (01) & (02) bottom bars
         cad_callout_bubble(msp, "01", scx + mbf * 0.5 + 11.0, zr1, scx + spec["bot_xs"][-1] * sc_sec, zr1, r=2.4)
-        cad_callout_bubble(msp, "02", scx + mbf * 0.5 + 11.0, zr2 + 4.0, scx + spec["bot_xs"][-1] * sc_sec, zr2, r=2.4)
+        cad_callout_bubble(msp, "02", scx + mbf * 0.5 + 11.0, zr2 + 4.5, scx + spec["bot_xs"][-1] * sc_sec, zr2, r=2.4)
+        # (2a) & (2b) explicit callouts cleanly on LEFT side of bottom bulb (ZERO overlap with 05 on right!)
+        if has_2a and x_2a_dot is not None:
+            cad_callout_bubble(msp, "2a", scx - mbf * 0.5 - 11.0, zr2 + 8.5, x_2a_dot, zr2, r=2.4)
+        if has_2b and x_2b_dot is not None:
+            cad_callout_bubble(msp, "2b", scx - mbf * 0.5 - 11.0, zr2 - 0.5, x_2b_dot, zr2, r=2.4)
+        # (05)/(5a): extend tip inward squarely onto cyan bulb hourglass leg (NEVER stopping on black concrete chamfer!)
         if mk_b:
-            cad_callout_bubble(msp, mk_b, scx + mbf * 0.5 + 11.0, sy_sec + sd * 0.25, scx + hb_in * 0.7, sy_sec + sd * 0.22, r=2.4)
+            t05 = 0.24
+            x05_tip = (scx + hb_in) + t05 * ((scx - hw_st) - (scx + hb_in))
+            y05_tip = z_hbv + t05 * (z_nk - z_hbv)
+            cad_callout_bubble(msp, mk_b, scx + mbf * 0.5 + 11.0, y05_tip + 3.0, x05_tip, y05_tip, r=2.4)
         cad_title_underlined(msp, stitle, ssub, scx, sy_sec - 15.0, h=1.7)
 
-    # --- VIEW 5 (BOTTOM-LEFT-MID): 8Ø MESH TYPE-A (450x450) ---
+    # --- VIEW 5 (BOTTOM-LEFT): 8 DIA MESH TYPE-A (450x450) ---
     mx0, my0, msz = 55.0, 82.0, 42.0
     for gi in range(6):
         off = 3.5 + gi * (msz - 7.0) / 5.0
@@ -1224,7 +1325,24 @@ def generate_sheet_02_longitudinal_rebar(spec: dict[str, Any], out_path: Path) -
         cad_line(msp, mx0 + off, my0, mx0 + off, my0 + msz, layer="REBAR_MESH")
     cad_dim_h(msp, mx0, mx0 + msz, my0 + msz + 8.0, my0 + msz, "450 (5@75+2x37.5)", style="AIC_DIM_SM")
     cad_dim_v(msp, my0, my0 + msz, mx0 - 9.0, mx0, "450", left=True, style="AIC_DIM_SM")
-    cad_title_underlined(msp, "8Ø MESH TYPE-A (2 LAYERS)", "(ABOVE BEARINGS · 1:10)", mx0 + msz * 0.5, my0 - 11.0, h=1.6)
+    cad_title_underlined(msp, "8 DIA MESH TYPE-A (2 LAYERS)", "(ABOVE BEARINGS · 1:10)", mx0 + msz * 0.5, my0 - 11.0, h=1.6)
+
+    # --- VIEW 6 (LOWER-CENTER VOID x=162..596, y=64..148): CONCISE GIRDER DETAILING NOTES ---
+    gn_x, gn_top, gn_w, gn_h = 162.0, 148.0, 434.0, 84.0
+    cad_rect(msp, gn_x, gn_top - gn_h, gn_w, gn_h, layer="TITLE_BLOCK")
+    cad_rect(msp, gn_x, gn_top - 9.5, gn_w, 9.5, layer="TITLE_BLOCK")
+    cad_text(msp, "LONGITUDINAL GIRDER REINFORCEMENT & DETAILING NOTES (IRC:112 / IS:2502)", gn_x + gn_w * 0.5, gn_top - 4.8, h=1.75, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    g_notes = [
+        f"1. CONCRETE GRADE: PRECAST GIRDER M{spec['fck_girder']}, CAST-IN-SITU DECK SLAB M{spec['fck_deck']}; STEEL: {spec['grade_steel']} (IS:1786).",
+        f"2. CLEAR COVER TO OUTERMOST REINFORCEMENT = {int(spec['cover'])}mm ALL AROUND (SEVERE EXPOSURE, IRC:112).",
+        f"3. DEVELOPMENT / CURTAILMENT ANCHORAGE LENGTH = 36D = {int(spec['L_dev_bot'])}mm FOR {gb['01']['dia']} DIA BOTTOM FLEXURAL BARS.",
+        f"4. STAGGER LAPS OF TOP BARS (06/6a, 07/7a) OVER {int(spec['L_lap_top'])}mm; X-CROSS LAP WEB BARS (09) OVER {int(spec['L_lap_web'])}mm.",
+        "5. PROVIDE 32 DIA SPACER BARS @ 1000mm C/C BETWEEN ROW-1 (01) AND ROW-2 (02/2a/2b) BOTTOM MAIN BARS.",
+        "6. VERTICAL STIRRUPS (10, 10a, 11) PROJECT INTO CAST-IN-SITU DECK SLAB AS COMPOSITE INTERFACE SHEAR KEYS.",
+        "7. PROVIDE 2 LAYERS OF 8 DIA @ 75 C/C MESH TYPE-A (450x450mm) OVER BOTH BEARING ZONES ABOVE ROW-1/ROW-2 BARS.",
+    ]
+    for ni, nln in enumerate(g_notes):
+        cad_text(msp, nln, gn_x + 6.0, gn_top - 16.5 - ni * 10.2, h=1.42, layer="TEXT_NOTE")
 
     # --- RIGHT SIDE: COMPLETE 19-MARK SCHEDULE OF REINFORCEMENT (003) ---
     s_rows = [(mk, str(b["dia"]), str(b["spec"]), str(b["shape"])) for mk, b in gb.items()]
@@ -1248,7 +1366,7 @@ def generate_sheet_03_cross_girder(spec: dict[str, Any], out_path: Path) -> dict
         subtitle=f"DECK {int(spec['deck_w'])}mm · {spec['n_girders']} GIRDERS @ {int(spec['girder_spacing'])} C/C · DIAPHRAGM {int(spec['diaph_end_t'])}x{int(spec['xg_H'])}mm",
         dwg_no="AIC/TB-01/SH-03",
         scale_txt="1:25 / 1:15 / 1:10",
-        sheet_meta=f"13 BAR MARKS (1..11a) + 2-LAYER 8Ø JACK MESH · MIN JACK 100t · STEEL = {reg['steel_kg_per_end_diaphragm']:,.1f} kg/DIAPH.",
+        sheet_meta=f"13 BAR MARKS (1..11a) + 2-LAYER 8 DIA JACK MESH · MIN JACK 100t · STEEL = {reg['steel_kg_per_end_diaphragm']:,.1f} kg/DIAPH.",
         project_title="RCC T-GIRDER BRIDGE — SUPERSTRUCTURE",
     )
 
@@ -1257,7 +1375,7 @@ def generate_sheet_03_cross_girder(spec: dict[str, Any], out_path: Path) -> dict
     D_tot = float(spec["D_total"])
     xb = spec["xg_bars"]
 
-    # --- VIEW 1 (TOP-LEFT): FULL END DIAPHRAGM ELEVATION WITH JACK PADS ---
+    # --- VIEW 1 (TOP-LEFT): FULL END DIAPHRAGM ELEVATION WITH JACK PADS & A-A / B-B CUT MARKS ---
     sc_e = min(530.0 / dw, 96.0 / (D_tot + 500.0))
     ex0, ey0 = 42.0, 442.0
     ew = dw * sc_e
@@ -1269,77 +1387,143 @@ def generate_sheet_03_cross_girder(spec: dict[str, Any], out_path: Path) -> dict
         gbw = float(spec["bw_bulb"]) * sc_e
         cad_rect(msp, gcx - gbw * 0.5, ey0 - float(spec["diaph_bot_clr"]) * sc_e, gbw, D_tot * sc_e, layer="CONC_HIDDEN")
         cad_line(msp, gcx, ey0 - 14.0, gcx, ey0 + eh + 16.0, layer="CENTERLINE")
-    # Main longitudinal diaphragm bars (1, 2/3 top; 5/6, 7/8 bottom; 11/11a side-face)
-    cad_pl(msp, [(ex0 + 2.0, ey0 + eh - 10.0), (ex0 + 2.0, ey0 + eh - 2.5), (ex0 + ew - 2.0, ey0 + eh - 2.5), (ex0 + ew - 2.0, ey0 + eh - 10.0)], layer="REBAR_MAIN", const_width=0.30)
+    # Main longitudinal diaphragm bars (1 & 2 top U-down; 5 bottom U-up; 7 bottom straight — ZERO const_width!)
+    cad_pl(msp, [(ex0 + 2.0, ey0 + eh - 10.0), (ex0 + 2.0, ey0 + eh - 2.5), (ex0 + ew - 2.0, ey0 + eh - 2.5), (ex0 + ew - 2.0, ey0 + eh - 10.0)], layer="REBAR_MAIN")
     cad_pl(msp, [(ex0 + 3.5, ey0 + eh - 12.0), (ex0 + 3.5, ey0 + eh - 7.5), (ex0 + ew - 3.5, ey0 + eh - 7.5), (ex0 + ew - 3.5, ey0 + eh - 12.0)], layer="REBAR_MAIN")
     cad_pl(msp, [(ex0 + 2.5, ey0 + 18.0), (ex0 + 2.5, ey0 + 2.8), (ex0 + ew - 2.5, ey0 + 2.8), (ex0 + ew - 2.5, ey0 + 18.0)], layer="REBAR_MAIN")
     cad_pl(msp, [(ex0 + 5.0, ey0 + 9.5), (ex0 + ew - 5.0, ey0 + 9.5)], layer="REBAR_MAIN")
-    # K-185 Stirrup distribution tracks in outer & inner bays + Jacking Arrows
+    # K-185 Stirrup distribution tracks in EVERY bay (left outer, inner, right outer!) + Cut Marks A-A & B-B + 9a/9b!
     gxs_sheet = [ex0 + (dw * 0.5 + gx) * sc_e for gx in spec["girder_xs"]]
-    for bi in range(len(gxs_sheet) - 1):
+    n_bays = len(gxs_sheet) - 1
+    for bi in range(n_bays):
         b0 = gxs_sheet[bi] + float(spec["bw_bulb"]) * 0.5 * sc_e
         b1 = gxs_sheet[bi + 1] - float(spec["bw_bulb"]) * 0.5 * sc_e
         bm = 0.5 * (b0 + b1)
-        is_outer = (bi == 0 or bi == len(gxs_sheet) - 2)
-        cad_k185_thick_rep_bar(msp, bm, ey0 + 2.5, ey0 + eh - 2.5, layer="REBAR_STIRRUP")
+        is_outer = (bi == 0 or bi == n_bays - 1)
+        # Draw crisp representative cyan vertical stirrup in ALL bays (no const_width!)
+        cad_pl(msp, [(bm, ey0 + 2.5), (bm, ey0 + eh - 2.5)], layer="REBAR_STIRRUP")
         cad_k185_dist_track(msp, ey0 + eh * 0.52, [b0 + 2.0, b1 - 2.0], end_arrow=True)
         cad_k185_dist_callout(msp, "9" if is_outer else "10", bm, ey0 + eh * 0.52, bm, ey0 + eh + 14.0, r=2.8)
-        # Jack locations 400mm clear from girder face with 2-layer mesh dots
+        # Section Cut A-A (left outer bay) & B-B (inner bay) — dashed line + arrows cleanly offset from bm!
+        if bi == 0:
+            x_ca = b0 + (b1 - b0) * 0.25
+            cad_line(msp, x_ca, ey0 - 4.0, x_ca, ey0 + eh + 4.5, layer="CONC_HIDDEN")
+            cad_cut_marker(msp, "A", x_ca, ey0 + eh + 4.0, ey0 - 4.0, direction=-1)
+        elif bi == 1:
+            x_cb = b0 + (b1 - b0) * 0.25
+            cad_line(msp, x_cb, ey0 - 4.0, x_cb, ey0 + eh + 4.5, layer="CONC_HIDDEN")
+            cad_cut_marker(msp, "B", x_cb, ey0 + eh + 4.0, ey0 - 4.0, direction=-1)
+        # High-shear girder-face stirrup (9a) & Precast-to-Diaphragm U-hairpin coupler (9b) callouts cleanly on right outer bay!
+        if bi == n_bays - 1:
+            x_9a = b0 + 7.5
+            cad_pl(msp, [(x_9a, ey0 + 2.5), (x_9a, ey0 + eh - 2.5)], layer="REBAR_STIRRUP")
+            cad_callout_bubble(msp, "9a", x_9a - 4.0, ey0 + eh + 14.0, x_9a, ey0 + eh * 0.72, r=2.6)
+            x_9b = b1 - 3.0
+            cad_pl(msp, [(x_9b + 8.0, ey0 + eh * 0.34), (x_9b - 6.0, ey0 + eh * 0.34), (x_9b - 6.0, ey0 + eh * 0.22), (x_9b + 8.0, ey0 + eh * 0.22)], layer="REBAR_STIRRUP", fillet_r=0.5)
+            cad_callout_bubble(msp, "9b", x_9b + 12.0, ey0 - 15.0, x_9b - 2.0, ey0 + eh * 0.22, r=2.6)
+        # Jack locations 400mm clear from girder face with 2-layer mesh lines
         for jx in (b0 + 10.0, b1 - 10.0):
             cad_leader_arrow(msp, jx, ey0, jx, ey0 - 12.0, jx + 5.0, ["CL JACK"], h=1.35)
             cad_line(msp, jx - 6.0, ey0 + 4.5, jx + 6.0, ey0 + 4.5, layer="REBAR_MESH")
-    cad_callout_bubble(msp, "1", ex0 + 28.0, ey0 + eh + 14.0, ex0 + 28.0, ey0 + eh - 2.5, r=2.8)
-    cad_callout_bubble(msp, "2", ex0 + 46.0, ey0 + eh + 14.0, ex0 + 46.0, ey0 + eh - 7.5, r=2.8)
-    cad_callout_bubble(msp, "5", ex0 + 28.0, ey0 - 15.0, ex0 + 28.0, ey0 + 2.8, r=2.8)
-    cad_callout_bubble(msp, "7", ex0 + 46.0, ey0 - 15.0, ex0 + 46.0, ey0 + 9.5, r=2.8)
+    cad_callout_bubble(msp, "1", ex0 + 22.0, ey0 + eh + 14.0, ex0 + 22.0, ey0 + eh - 2.5, r=2.8)
+    cad_callout_bubble(msp, "2", ex0 + 38.0, ey0 + eh + 14.0, ex0 + 38.0, ey0 + eh - 7.5, r=2.8)
+    cad_callout_bubble(msp, "5", ex0 + 22.0, ey0 - 15.0, ex0 + 22.0, ey0 + 2.8, r=2.8)
+    cad_callout_bubble(msp, "7", ex0 + 38.0, ey0 - 15.0, ex0 + 38.0, ey0 + 9.5, r=2.8)
     cad_dim_h(msp, ex0, ex0 + ew, ey0 + eh + 24.0, ey0 + eh, f"OVERALL DIAPHRAGM LENGTH = {int(dw)}")
     cad_dim_v(msp, ey0, ey0 + eh, ex0 - 12.0, ex0, f"{int(xg_h)}", left=True)
     cad_title_underlined(msp, "REINFORCEMENT DETAIL OF END DIAPHRAGM (WITH 100t JACK LOCATIONS)", "(SCALE 1:25)", ex0 + ew * 0.5, ey0 - 28.0, h=2.0)
 
-    # --- VIEW 2 (BOTTOM-LEFT): SECTIONS A-A (OUTER BAY) & B-B (INNER BAY) ---
+    # --- VIEW 2 (BOTTOM-LEFT): SECTIONS A-A (OUTER BAY) & B-B (INNER BAY) WITH 135-DEG SEISMIC HOOKS! ---
     sc_s = min(38.0 / float(spec["diaph_end_t"]), 145.0 / xg_h)
     sw_d = float(spec["diaph_end_t"]) * sc_s
     sh_d = xg_h * sc_s
     for idx_s, (stitle, cx_s, m_t2, m_b1, m_b2, m_st, m_sf) in enumerate((
-        ("SECTION A-A (OUTER BAY)", 86.0, "2", "5", "7", "9", "11"),
-        ("SECTION B-B (INNER BAY)", 202.0, "3", "6", "8", "10", "11a"),
+        ("SECTION A-A (OUTER BAY)", 90.0, "2", "5", "7", "9", "11"),
+        ("SECTION B-B (INNER BAY)", 206.0, "3", "6", "8", "10", "11a"),
     )):
         sy_d = 155.0
         cad_rect(msp, cx_s - sw_d * 0.5, sy_d, sw_d, sh_d, layer="CONC_OUTLINE")
-        # Expansion joint pocket recess [X] at outer top corner
-        cad_rect(msp, cx_s - sw_d * 0.5 - 12.0, sy_d + sh_d - 16.0, 12.0, 16.0, layer="CONC_OUTLINE")
-        cad_line(msp, cx_s - sw_d * 0.5 - 12.0, sy_d + sh_d - 16.0, cx_s - sw_d * 0.5, sy_d + sh_d, layer="CONC_HIDDEN")
-        cad_line(msp, cx_s - sw_d * 0.5 - 12.0, sy_d + sh_d, cx_s - sw_d * 0.5, sy_d + sh_d - 16.0, layer="CONC_HIDDEN")
-        _cad_stirrup_cx(msp, cx_s, sw_d * 0.5 - 2.4, sy_d + 2.4, sy_d + sh_d - 2.4, rf=0.8, layer="REBAR_STIRRUP", double_hook=True)
+        # Expansion joint pocket recess [X] at outer top corner + clean label!
+        px_rec = cx_s - sw_d * 0.5 - 12.0
+        py_rec = sy_d + sh_d - 16.0
+        cad_rect(msp, px_rec, py_rec, 12.0, 16.0, layer="CONC_OUTLINE")
+        cad_line(msp, px_rec, py_rec, cx_s - sw_d * 0.5, sy_d + sh_d, layer="CONC_HIDDEN")
+        cad_line(msp, px_rec, sy_d + sh_d, cx_s - sw_d * 0.5, py_rec, layer="CONC_HIDDEN")
+        cad_leader_arrow(msp, px_rec + 5.0, sy_d + sh_d, px_rec - 4.0, sy_d + sh_d + 11.0, px_rec - 8.0, ["EXP. JOINT", "RECESS"], h=1.30)
+        # Closed cyan stirrup with crisp visible 135-deg seismic hooks emerging cleanly past top-right corner bar!
+        hw_st_d = sw_d * 0.5 - 2.4
+        y_st_t = sy_d + sh_d - 2.4
+        _cad_stirrup_cx(msp, cx_s, hw_st_d, sy_d + 2.4, y_st_t, rf=1.5, layer="REBAR_STIRRUP", double_hook=True)
+        # Explicit 135-deg seismic hook tails extending 5.2mm into core at 225-deg so unmistakably visible past corner dot!
+        r_hk = 1.5
+        s45 = math.sqrt(0.5)
+        ox_hk, oy_hk = cx_s + hw_st_d - r_hk, y_st_t - r_hk
+        l_tail = 5.2
+        cad_pl(msp, [(ox_hk + r_hk * s45, oy_hk - r_hk * s45), (ox_hk + r_hk * s45 - l_tail * s45, oy_hk - r_hk * s45 - l_tail * s45)], layer="REBAR_STIRRUP")
+        cad_pl(msp, [(ox_hk - r_hk * s45, oy_hk + r_hk * s45), (ox_hk - r_hk * s45 - l_tail * s45, oy_hk + r_hk * s45 - l_tail * s45)], layer="REBAR_STIRRUP")
         # 3 top bars (1), 2 second-row (2/3), 4+4 side-face (11/11a), 2 bot-2 (7/8), 3 bot-1 (5/6)
+        x_bar_off = sw_d * 0.5 - 4.2
         for dx_f in (-1.0, 0.0, 1.0):
-            cad_dot(msp, cx_s + dx_f * (sw_d * 0.5 - 4.2), sy_d + sh_d - 4.2, r=1.0, layer="REBAR_MAIN")
-            cad_dot(msp, cx_s + dx_f * (sw_d * 0.5 - 4.2), sy_d + 4.2, r=0.95, layer="REBAR_MAIN")
+            cad_dot(msp, cx_s + dx_f * x_bar_off, sy_d + sh_d - 4.2, r=0.95, layer="REBAR_MAIN")
+            cad_dot(msp, cx_s + dx_f * x_bar_off, sy_d + 4.2, r=0.95, layer="REBAR_MAIN")
+        sf_ys = [sy_d + 36.0 + fi * (sh_d - 70.0) / 3.0 for fi in range(4)]
         for dx_f in (-1.0, 1.0):
-            cad_dot(msp, cx_s + dx_f * (sw_d * 0.5 - 4.2), sy_d + sh_d - 18.0, r=0.95, layer="REBAR_MAIN")
-            cad_dot(msp, cx_s + dx_f * (sw_d * 0.5 - 4.2), sy_d + 22.0, r=0.90, layer="REBAR_MAIN")
-            for fi in range(4):
-                fy = sy_d + 36.0 + fi * (sh_d - 70.0) / 3.0
-                cad_dot(msp, cx_s + dx_f * (sw_d * 0.5 - 4.2), fy, r=0.72, layer="REBAR_MAIN")
-        cad_callout_bubble(msp, "1", cx_s + sw_d * 0.5 + 14.0, sy_d + sh_d - 4.2, cx_s + sw_d * 0.5 - 4.2, sy_d + sh_d - 4.2, r=2.6)
-        cad_callout_bubble(msp, m_t2, cx_s + sw_d * 0.5 + 14.0, sy_d + sh_d - 18.0, cx_s + sw_d * 0.5 - 4.2, sy_d + sh_d - 18.0, r=2.6)
-        cad_callout_bubble(msp, m_st, cx_s + sw_d * 0.5 + 14.0, sy_d + sh_d * 0.52, cx_s + sw_d * 0.5 - 2.4, sy_d + sh_d * 0.52, r=2.6)
-        cad_callout_bubble(msp, m_b2, cx_s + sw_d * 0.5 + 14.0, sy_d + 22.0, cx_s + sw_d * 0.5 - 4.2, sy_d + 22.0, r=2.6)
-        cad_callout_bubble(msp, m_b1, cx_s + sw_d * 0.5 + 14.0, sy_d + 4.2, cx_s + sw_d * 0.5 - 4.2, sy_d + 4.2, r=2.6)
-        cad_callout_bubble(msp, m_sf, cx_s - sw_d * 0.5 - 16.0, sy_d + sh_d * 0.45, cx_s - sw_d * 0.5 + 4.2, sy_d + sh_d * 0.45, r=2.6)
+            cad_dot(msp, cx_s + dx_f * x_bar_off, sy_d + sh_d - 18.0, r=0.95, layer="REBAR_MAIN")
+            cad_dot(msp, cx_s + dx_f * x_bar_off, sy_d + 22.0, r=0.90, layer="REBAR_MAIN")
+            for fy in sf_ys:
+                cad_dot(msp, cx_s + dx_f * x_bar_off, fy, r=0.72, layer="REBAR_MAIN")
+        cad_callout_bubble(msp, "1", cx_s + sw_d * 0.5 + 14.0, sy_d + sh_d - 4.2, cx_s + x_bar_off, sy_d + sh_d - 4.2, r=2.6)
+        cad_callout_bubble(msp, m_t2, cx_s + sw_d * 0.5 + 14.0, sy_d + sh_d - 18.0, cx_s + x_bar_off, sy_d + sh_d - 18.0, r=2.6)
+        cad_callout_bubble(msp, m_st, cx_s + sw_d * 0.5 + 14.0, sy_d + sh_d * 0.52, cx_s + hw_st_d, sy_d + sh_d * 0.52, r=2.6)
+        cad_callout_bubble(msp, m_b2, cx_s + sw_d * 0.5 + 14.0, sy_d + 22.0, cx_s + x_bar_off, sy_d + 22.0, r=2.6)
+        cad_callout_bubble(msp, m_b1, cx_s + sw_d * 0.5 + 14.0, sy_d + 4.2, cx_s + x_bar_off, sy_d + 4.2, r=2.6)
+        # Snap (11)/(11a) arrow tip mathematically dead-center onto red side-face dot sf_ys[1]!
+        cad_callout_bubble(msp, m_sf, cx_s - sw_d * 0.5 - 16.0, sf_ys[1], cx_s - x_bar_off, sf_ys[1], r=2.6)
         cad_dim_h(msp, cx_s - sw_d * 0.5, cx_s + sw_d * 0.5, sy_d - 11.0, sy_d, f"{int(spec['diaph_end_t'])}")
         cad_title_underlined(msp, stitle, "(SCALE 1:15)", cx_s, sy_d - 22.0, h=1.8)
 
-    # --- VIEW 3 (BOTTOM-MID): 2-LAYER 8Ø JACK MESH DETAILS (450x450 & 300x225) ---
-    for mx0, my0, mw, mh, lbl, dtxt in (
-        (305.0, 210.0, 44.0, 44.0, "8Ø JACK MESH (450x450 · 2 LAYERS)", "450 (75 c/c)"),
-        (305.0, 120.0, 36.0, 27.0, "8Ø DIAPH. JACK MESH (300x225 · 2 LAYERS)", "300 (75 c/c)"),
-    ):
-        for gi in range(5):
-            cad_line(msp, mx0, my0 + 3.0 + gi * (mh - 6.0) / 4.0, mx0 + mw, my0 + 3.0 + gi * (mh - 6.0) / 4.0, layer="REBAR_MESH")
-            cad_line(msp, mx0 + 3.0 + gi * (mw - 6.0) / 4.0, my0, mx0 + 3.0 + gi * (mw - 6.0) / 4.0, my0 + mh, layer="REBAR_MESH")
-        cad_dim_h(msp, mx0, mx0 + mw, my0 + mh + 8.0, my0 + mh, dtxt, style="AIC_DIM_SM")
-        cad_title_underlined(msp, lbl, "(SCALE 1:10)", mx0 + mw * 0.5, my0 - 11.0, h=1.55)
+    # --- VIEW 3 (BOTTOM-MID): 2-LAYER 8 DIA JACK MESH DETAILS (450x450 SQUARE & TRUE 300x225 RECTANGLE!) ---
+    # 1. 450x450 Jack Mesh (6 vertical x 6 horizontal bars)
+    mx1, my1, mw1, mh1 = 308.0, 214.0, 44.0, 44.0
+    for gi in range(6):
+        cad_line(msp, mx1, my1 + 3.0 + gi * (mh1 - 6.0) / 5.0, mx1 + mw1, my1 + 3.0 + gi * (mh1 - 6.0) / 5.0, layer="REBAR_MESH")
+        cad_line(msp, mx1 + 3.0 + gi * (mw1 - 6.0) / 5.0, my1, mx1 + 3.0 + gi * (mw1 - 6.0) / 5.0, my1 + mh1, layer="REBAR_MESH")
+    cad_dim_h(msp, mx1, mx1 + mw1, my1 + mh1 + 8.0, my1 + mh1, "450 (5@75+2x37.5)", style="AIC_DIM_SM")
+    cad_dim_v(msp, my1, my1 + mh1, mx1 - 9.0, mx1, "450", left=True, style="AIC_DIM_SM")
+    cad_title_underlined(msp, "8 DIA JACK MESH (450x450 · 2 LAYERS)", "(SCALE 1:10)", mx1 + mw1 * 0.5, my1 - 11.0, h=1.55)
+
+    # 2. 300x225 Diaphragm Jack Mesh (TRUE 4:3 rectangle: 5 vertical x 4 horizontal bars + vertical 225 dim!)
+    mx2, my2, mw2, mh2 = 310.0, 118.0, 40.0, 30.0
+    for gi in range(5):
+        cad_line(msp, mx2 + 3.0 + gi * (mw2 - 6.0) / 4.0, my2, mx2 + 3.0 + gi * (mw2 - 6.0) / 4.0, my2 + mh2, layer="REBAR_MESH")
+    for gj in range(4):
+        cad_line(msp, mx2, my2 + 3.0 + gj * (mh2 - 6.0) / 3.0, mx2 + mw2, my2 + 3.0 + gj * (mh2 - 6.0) / 3.0, layer="REBAR_MESH")
+    cad_dim_h(msp, mx2, mx2 + mw2, my2 + mh2 + 8.0, my2 + mh2, "300 (4@75 c/c)", style="AIC_DIM_SM")
+    cad_dim_v(msp, my2, my2 + mh2, mx2 - 9.0, mx2, "225", left=True, style="AIC_DIM_SM")
+    cad_title_underlined(msp, "8 DIA DIAPH. JACK MESH (300x225 · 2 LAYERS)", "(SCALE 1:10)", mx2 + mw2 * 0.5, my2 - 11.0, h=1.55)
+
+    # --- VIEW 4 (LOWER-MID-RIGHT): END DIAPHRAGM & JACKING NOTES PANEL ---
+    dn_x, dn_top, dn_w, dn_h = 398.0, 312.0, 196.0, 224.0
+    cad_rect(msp, dn_x, dn_top - dn_h, dn_w, dn_h, layer="TITLE_BLOCK")
+    cad_rect(msp, dn_x, dn_top - 10.0, dn_w, 10.0, layer="TITLE_BLOCK")
+    cad_text(msp, "END DIAPHRAGM & JACKING NOTES", dn_x + dn_w * 0.5, dn_top - 5.0, h=1.65, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    d_notes = [
+        f"1. CONCRETE: M{spec['fck_girder']} | STEEL: {spec['grade_steel']}.",
+        f"2. CLEAR COVER = {int(spec['cover'])}mm ALL AROUND.",
+        "3. PROVIDE 135-DEG SEISMIC HOOKS ON ALL",
+        "   CLOSED STIRRUPS (9, 9a, 10) PER IRC:112.",
+        "4. MINIMUM JACKING CAPACITY = 100 TONNES",
+        "   PER JACK LOCATION (400mm FROM GIRDER).",
+        "5. PLACE 2 LAYERS OF 8 DIA @ 75 C/C JACK",
+        "   MESH DIRECTLY OVER ALL JACK PADS.",
+        "6. INSTALL COUPLER U-TIES (9b) THROUGH",
+        "   PRECAST GIRDER WEB SLEEVES BEFORE POUR.",
+        "7. STAGGER ALL BAR LAPS BY MIN. 50%.",
+        "8. MARK JACKING POINTS PERMANENTLY ON",
+        "   DIAPHRAGM SOFFIT AFTER DESHUTTERING.",
+    ]
+    for di_n, dln in enumerate(d_notes):
+        cad_text(msp, dln, dn_x + 5.0, dn_top - 20.0 - di_n * 15.2, h=1.42, layer="TEXT_NOTE")
 
     # --- RIGHT SIDE: COMPLETE 13-MARK CROSS GIRDER SCHEDULE (005) ---
     x_rows = [(mk, str(b["dia"]), str(b["spec"]), str(b["shape"])) for mk, b in xb.items()]
@@ -1372,90 +1556,209 @@ def generate_sheet_04_deck_slab(spec: dict[str, Any], out_path: Path) -> dict[st
     t_sl = float(spec["deck_t"])
     db = spec["ds_bars"]
 
-    # --- VIEW 1 (TOP-LEFT): TRANSVERSE SECTION B-B OF DECK SLAB OVER GIRDERS (NO HATCH!) ---
+    # --- VIEW 1 (TOP-LEFT): TRANSVERSE SECTION B-B OF DECK SLAB OVER GIRDERS (T-FLANGES + EXACT LEADER SNAP!) ---
     sc_s = min(500.0 / dw, 38.0 / t_sl)
     sx0, sy0 = 46.0, 492.0
     sw = dw * sc_s
     sh = max(14.0, t_sl * sc_s)
     cad_rect(msp, sx0, sy0, sw, sh, layer="CONC_OUTLINE")
-    for gx in spec["girder_xs"]:
-        gcx = sx0 + (dw * 0.5 + gx) * sc_s
-        gbw = float(spec["bw_mid"]) * sc_s
-        cad_rect(msp, gcx - gbw * 0.5, sy0 - 20.0, gbw, 20.0, layer="CONC_OUTLINE")
-        cad_line(msp, gcx, sy0 - 26.0, gcx, sy0 + sh + 8.0, layer="CENTERLINE")
-    # Transverse Top (1/1a) & Bottom (2) continuous LWPOLYLINEs + Haunch V-bar (6)
+    g_cxs_s = [sx0 + (dw * 0.5 + gx) * sc_s for gx in spec["girder_xs"]]
+    g_bf_s = float(spec["bf_top"]) * sc_s
+    g_bw_s = float(spec["bw_mid"]) * sc_s
+    g_tf_s = max(4.5, float(spec["t_top_avg"]) * sc_s)
+    g_th_s = max(3.5, float(spec["h_top_haunch"]) * sc_s)
+    for gcx in g_cxs_s:
+        # True T-girder top flange + haunch chamfer + web stub under deck slab!
+        t_stub = [
+            (gcx - g_bf_s * 0.5, sy0),
+            (gcx - g_bf_s * 0.5, sy0 - g_tf_s),
+            (gcx - g_bw_s * 0.5, sy0 - g_tf_s - g_th_s),
+            (gcx - g_bw_s * 0.5, sy0 - 20.0),
+            (gcx + g_bw_s * 0.5, sy0 - 20.0),
+            (gcx + g_bw_s * 0.5, sy0 - g_tf_s - g_th_s),
+            (gcx + g_bf_s * 0.5, sy0 - g_tf_s),
+            (gcx + g_bf_s * 0.5, sy0),
+        ]
+        cad_pl(msp, t_stub, layer="CONC_OUTLINE", close=False)
+        cad_line(msp, gcx, sy0 - 24.0, gcx, sy0 + sh + 6.0, layer="CENTERLINE")
+        # Haunch V-bar (6) + Girder-top longitudinal haunch dots (3)
+        cad_pl(msp, [(gcx - g_bf_s * 0.45, sy0 + 1.8), (gcx, sy0 - g_tf_s * 0.65), (gcx + g_bf_s * 0.45, sy0 + 1.8)], layer="REBAR_STIRRUP", fillet_r=0.4)
+        for dx_3 in (-g_bf_s * 0.28, g_bf_s * 0.28):
+            cad_dot(msp, gcx + dx_3, sy0 - g_tf_s * 0.42, r=0.52, layer="REBAR_MAIN")
+    # Transverse Top (1) & Bottom (2) continuous LWPOLYLINEs
     cad_pl(msp, [(sx0 + 2.0, sy0 + 2.0), (sx0 + 2.0, sy0 + sh - 2.2), (sx0 + sw - 2.0, sy0 + sh - 2.2), (sx0 + sw - 2.0, sy0 + 2.0)], layer="REBAR_MAIN")
     cad_pl(msp, [(sx0 + 3.5, sy0 + sh - 2.5), (sx0 + 3.5, sy0 + 2.5), (sx0 + sw - 3.5, sy0 + 2.5), (sx0 + sw - 3.5, sy0 + sh - 2.5)], layer="REBAR_MAIN")
-    # Longitudinal distribution dots (4 top, 5 bottom)
-    for di in range(18):
-        dx = sx0 + 12.0 + di * (sw - 24.0) / 17.0
-        cad_dot(msp, dx, sy0 + sh - 3.6, r=0.55, layer="REBAR_STIRRUP")
-        cad_dot(msp, dx, sy0 + 3.8, r=0.55, layer="REBAR_STIRRUP")
-    cad_callout_bubble(msp, "1", sx0 + sw * 0.28, sy0 + sh + 16.0, sx0 + sw * 0.28, sy0 + sh - 2.2, r=2.8)
-    cad_callout_bubble(msp, "4", sx0 + sw * 0.48, sy0 + sh + 16.0, sx0 + sw * 0.48, sy0 + sh - 3.6, r=2.8)
-    cad_callout_bubble(msp, "2", sx0 + sw * 0.35, sy0 - 18.0, sx0 + sw * 0.35, sy0 + 2.5, r=2.8)
-    cad_callout_bubble(msp, "5", sx0 + sw * 0.55, sy0 - 18.0, sx0 + sw * 0.55, sy0 + 3.8, r=2.8)
-    cad_dim_h(msp, sx0, sx0 + sw, sy0 + sh + 28.0, sy0 + sh, f"DECK WIDTH = {int(dw)}")
+    # Cantilever Overhang Extra Top Bar (1a) + Fascia Cranked Bottom Bar (7b) + Fascia Edge Longitudinal Dots (7, 7a)
+    x_1a_end = min(sx0 + sw * 0.40, g_cxs_s[0] + 1000.0 * sc_s)
+    cad_pl(msp, [(sx0 + 2.6, sy0 + 4.0), (sx0 + 2.6, sy0 + sh - 1.3), (x_1a_end, sy0 + sh - 1.3)], layer="REBAR_MAIN")
+    cad_pl(msp, [(sx0 + sw - 2.6, sy0 + 4.0), (sx0 + sw - 2.6, sy0 + sh - 1.3), (sx0 + sw - (x_1a_end - sx0), sy0 + sh - 1.3)], layer="REBAR_MAIN")
+    # Fascia edge longitudinal dots (7 top, 7a bottom) & cranked bar (7b) at both cantilevers
+    for xi_f in (sx0 + 4.5, sx0 + 7.5, sx0 + 10.5):
+        cad_dot(msp, xi_f, sy0 + sh - 3.6, r=0.58, layer="REBAR_MAIN")
+        cad_dot(msp, xi_f, sy0 + 4.0, r=0.58, layer="REBAR_MAIN")
+    x_7b_k = sx0 + 18.0
+    cad_pl(msp, [(sx0 + 4.5, sy0 + 5.5), (x_7b_k, sy0 + 5.5), (x_7b_k + 8.0, sy0 + 1.6), (g_cxs_s[0], sy0 + 1.6)], layer="REBAR_MAIN")
+    # Longitudinal distribution dots (4 top, 5 bottom) — store exact X coordinates for 0.0mm leader snap!
+    dx_dots = [sx0 + 16.0 + di * (sw - 32.0) / 17.0 for di in range(18)]
+    for dx_d in dx_dots:
+        cad_dot(msp, dx_d, sy0 + sh - 3.6, r=0.55, layer="REBAR_STIRRUP")
+        cad_dot(msp, dx_d, sy0 + 3.8, r=0.55, layer="REBAR_STIRRUP")
+    # Clean non-overlapping outside bubbles snapping DEAD-CENTER on exact bars/dots!
+    cad_callout_bubble(msp, "7", sx0 + 7.5, sy0 + sh + 15.0, sx0 + 7.5, sy0 + sh - 3.6, r=2.5)
+    cad_callout_bubble(msp, "1a", sx0 + 26.0, sy0 + sh + 15.0, sx0 + 26.0, sy0 + sh - 1.3, r=2.5)
+    cad_callout_bubble(msp, "1", sx0 + sw * 0.30, sy0 + sh + 15.0, sx0 + sw * 0.30, sy0 + sh - 2.2, r=2.6)
+    cad_callout_bubble(msp, "4", dx_dots[8], sy0 + sh + 15.0, dx_dots[8], sy0 + sh - 3.6, r=2.6)
+    cad_callout_bubble(msp, "7a", sx0 + 7.5, sy0 - 16.0, sx0 + 7.5, sy0 + 4.0, r=2.5)
+    cad_callout_bubble(msp, "7b", x_7b_k + 4.0, sy0 - 16.0, x_7b_k + 4.0, sy0 + 3.5, r=2.5)
+    cad_callout_bubble(msp, "2", sx0 + sw * 0.32, sy0 - 16.0, sx0 + sw * 0.32, sy0 + 2.5, r=2.6)
+    cad_callout_bubble(msp, "5", dx_dots[10], sy0 - 16.0, dx_dots[10], sy0 + 3.8, r=2.6)
+    # Girder haunch callouts (6 & 3) on rightmost inner girder
+    g_ref_i = max(0, len(g_cxs_s) - 2)
+    cad_callout_bubble(msp, "6", g_cxs_s[g_ref_i] + g_bf_s * 0.5 + 10.0, sy0 - 16.0, g_cxs_s[g_ref_i] + g_bf_s * 0.25, sy0 - g_tf_s * 0.20, r=2.5)
+    cad_callout_bubble(msp, "3", g_cxs_s[-1] - g_bf_s * 0.5 - 10.0, sy0 - 16.0, g_cxs_s[-1] - g_bf_s * 0.28, sy0 - g_tf_s * 0.42, r=2.5)
+    # Top Deck Width dim + Bottom Girder Spacing Dim Chain!
+    cad_dim_h(msp, sx0, sx0 + sw, sy0 + sh + 26.0, sy0 + sh, f"DECK WIDTH = {int(dw)}")
+    xs_gdim = [sx0] + g_cxs_s + [sx0 + sw]
+    v_gdim = [int(spec["cant_ovh"])] + [int(spec["girder_spacing"])] * (len(g_cxs_s) - 1) + [int(spec["cant_ovh"])]
+    for gi_d in range(len(v_gdim)):
+        cad_dim_h(msp, xs_gdim[gi_d], xs_gdim[gi_d + 1], sy0 - 27.0, sy0 - 20.0, f"{v_gdim[gi_d]}", style="AIC_DIM_SM")
     cad_dim_v(msp, sy0, sy0 + sh, sx0 - 11.0, sx0, f"{int(t_sl)}", left=True, style="AIC_DIM_SM")
-    cad_title_underlined(msp, "SECTION B-B (TRANSVERSE DECK SLAB REINFORCEMENT)", "(SCALE 1:50)", sx0 + sw * 0.5, sy0 - 30.0, h=1.95)
+    cad_title_underlined(msp, "SECTION B-B (TRANSVERSE DECK SLAB REINFORCEMENT)", "(SCALE 1:50)", sx0 + sw * 0.5, sy0 - 38.0, h=1.95)
 
-    # --- VIEW 2 (MID-LEFT): HALF TOP / HALF BOTTOM PLAN OF DECK SLAB ---
-    sc_p = min(350.0 / L_sl, 155.0 / dw)
-    px0, py0 = 46.0, 252.0
+    # --- VIEW 2 (MID-LEFT): HALF TOP / HALF BOTTOM PLAN OF DECK SLAB (ALL 4 REP BARS + GIRDER CLs + DIMS + B-B/D-D CUTS!) ---
+    sc_p = min(345.0 / L_sl, 148.0 / dw)
+    px0, py0 = 48.0, 246.0
     pw, ph = L_sl * sc_p, dw * sc_p
     cad_rect(msp, px0, py0, pw, ph, layer="CONC_OUTLINE")
     cad_line(msp, px0 + pw * 0.5, py0 - 6.0, px0 + pw * 0.5, py0 + ph + 6.0, layer="CENTERLINE")
-    # Left half: Top Bars (1 + 4 + 8) via K-185 tracks; Right half: Bottom Bars (2 + 5)
-    cad_k185_thick_rep_bar(msp, px0 + pw * 0.24, py0 + 2.5, py0 + ph - 2.5, layer="REBAR_MAIN")
-    cad_k185_dist_track(msp, py0 + ph * 0.65, [px0 + 3.0, px0 + pw * 0.5 - 2.0], end_arrow=True)
-    cad_k185_dist_callout(msp, "1", px0 + pw * 0.24, py0 + ph * 0.65, px0 + pw * 0.24, py0 + ph + 13.0, r=2.8)
-    cad_k185_thick_rep_bar(msp, px0 + pw * 0.76, py0 + 2.5, py0 + ph - 2.5, layer="REBAR_MAIN")
-    cad_k185_dist_track(msp, py0 + ph * 0.65, [px0 + pw * 0.5 + 2.0, px0 + pw - 3.0], end_arrow=True)
-    cad_k185_dist_callout(msp, "2", px0 + pw * 0.76, py0 + ph * 0.65, px0 + pw * 0.76, py0 + ph + 13.0, r=2.8)
-    cad_pl(msp, [(px0 + 2.5, py0 + ph * 0.32), (px0 + pw * 0.5 - 2.0, py0 + ph * 0.32)], layer="REBAR_STIRRUP", const_width=0.30)
+    # All longitudinal girder centerlines across Plan!
+    for gx in spec["girder_xs"]:
+        gy = py0 + (dw * 0.5 + gx) * sc_p
+        cad_line(msp, px0 - 3.0, gy, px0 + pw + 3.0, gy, layer="CENTERLINE")
+    # Crisp representative bars intersecting K-185 track crossing circles for ALL 4 bars (1, 2, 4, 5 — ZERO const_width!)
+    # Bar 1 (Top transverse main) & Bar 2 (Bottom transverse main)
+    cad_pl(msp, [(px0 + pw * 0.24, py0 + 2.5), (px0 + pw * 0.24, py0 + ph - 2.5)], layer="REBAR_MAIN")
+    cad_k185_dist_track(msp, py0 + ph * 0.66, [px0 + 3.0, px0 + pw * 0.5 - 2.0], end_arrow=True)
+    cad_k185_dist_callout(msp, "1", px0 + pw * 0.24, py0 + ph * 0.66, px0 + pw * 0.24, py0 + ph + 11.0, r=2.7)
+    cad_pl(msp, [(px0 + pw * 0.76, py0 + 2.5), (px0 + pw * 0.76, py0 + ph - 2.5)], layer="REBAR_MAIN")
+    cad_k185_dist_track(msp, py0 + ph * 0.66, [px0 + pw * 0.5 + 2.0, px0 + pw - 3.0], end_arrow=True)
+    cad_k185_dist_callout(msp, "2", px0 + pw * 0.76, py0 + ph * 0.66, px0 + pw * 0.76, py0 + ph + 11.0, r=2.7)
+    # Bar 4 (Top longitudinal dist) & Bar 5 (Bottom longitudinal dist)
+    cad_pl(msp, [(px0 + 2.5, py0 + ph * 0.34), (px0 + pw * 0.5 - 2.0, py0 + ph * 0.34)], layer="REBAR_STIRRUP")
     cad_k185_dist_track_v(msp, px0 + pw * 0.14, py0 + 2.5, py0 + ph - 2.5)
-    cad_k185_dist_callout(msp, "4", px0 + pw * 0.14, py0 + ph * 0.32, px0 - 12.0, py0 + ph * 0.32, r=2.6)
-    cad_pl(msp, [(px0 + pw * 0.5 + 2.0, py0 + ph * 0.32), (px0 + pw - 2.5, py0 + ph * 0.32)], layer="REBAR_STIRRUP", const_width=0.30)
+    cad_k185_dist_callout(msp, "4", px0 + pw * 0.14, py0 + ph * 0.34, px0 + pw * 0.08, py0 - 10.0, r=2.6)
+    cad_pl(msp, [(px0 + pw * 0.5 + 2.0, py0 + ph * 0.34), (px0 + pw - 2.5, py0 + ph * 0.34)], layer="REBAR_STIRRUP")
     cad_k185_dist_track_v(msp, px0 + pw * 0.86, py0 + 2.5, py0 + ph - 2.5)
-    cad_k185_dist_callout(msp, "5", px0 + pw * 0.86, py0 + ph * 0.32, px0 + pw + 12.0, py0 + ph * 0.32, r=2.6)
-    cad_text(msp, "HALF TOP REINFORCEMENT", px0 + pw * 0.25, py0 - 7.0, h=1.6, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_text(msp, "HALF BOTTOM REINFORCEMENT", px0 + pw * 0.75, py0 - 7.0, h=1.6, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_title_underlined(msp, "DECK SLAB REINFORCEMENT PLAN (HALF TOP / HALF BOTTOM)", "(SCALE 1:75)", px0 + pw * 0.5, py0 - 17.0, h=1.9)
+    cad_k185_dist_callout(msp, "5", px0 + pw * 0.86, py0 + ph * 0.34, px0 + pw + 12.0, py0 + ph * 0.34, r=2.6)
+    # End-Zone Hogging Top Bar (8) & Mid-Span Continuity Extra Top Bar (9) in Top Half Plan!
+    cad_pl(msp, [(px0 + 2.5, py0 + ph * 0.84), (px0 + 48.0, py0 + ph * 0.84)], layer="REBAR_MAIN")
+    cad_callout_bubble(msp, "8", px0 + 34.0, py0 + ph + 11.0, px0 + 34.0, py0 + ph * 0.84, r=2.5)
+    cad_pl(msp, [(px0 + pw * 0.38, py0 + ph * 0.84), (px0 + pw * 0.50 - 2.0, py0 + ph * 0.84)], layer="REBAR_MAIN")
+    cad_callout_bubble(msp, "9", px0 + pw * 0.44, py0 + ph + 11.0, px0 + pw * 0.44, py0 + ph * 0.84, r=2.5)
+    # Section Cut Markers B-B (transverse) & D-D (longitudinal at left expansion joint)!
+    x_cb_p = px0 + pw * 0.62
+    cad_line(msp, x_cb_p, py0 - 5.0, x_cb_p, py0 + ph + 5.0, layer="CONC_HIDDEN")
+    cad_cut_marker(msp, "B", x_cb_p, py0 + ph + 4.5, py0 - 4.5, direction=-1)
+    y_cd_p = py0 + ph * 0.74
+    cad_line(msp, px0 - 6.0, y_cd_p, px0 + 36.0, y_cd_p, layer="CONC_HIDDEN")
+    cad_cut_marker_horiz(msp, "D", px0 - 6.0, y_cd_p, up=False)
+    cad_cut_marker_horiz(msp, "D", px0 + 36.0, y_cd_p, up=False)
+    # Span & Width dimensions on Plan
+    cad_dim_h(msp, px0, px0 + pw, py0 + ph + 23.0, py0 + ph, f"SLAB LENGTH = {int(L_sl)}")
+    cad_dim_v(msp, py0, py0 + ph, px0 - 15.0, px0, f"{int(dw)}", left=True)
+    cad_text(msp, "HALF TOP REINFORCEMENT", px0 + pw * 0.25, py0 - 7.5, h=1.55, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_text(msp, "HALF BOTTOM REINFORCEMENT", px0 + pw * 0.75, py0 - 7.5, h=1.55, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_title_underlined(msp, "DECK SLAB REINFORCEMENT PLAN (HALF TOP / HALF BOTTOM)", "(SCALE 1:75)", px0 + pw * 0.5, py0 - 20.0, h=1.9)
 
-    # --- VIEW 3 (BOTTOM-LEFT): SECTION D-D AT EXPANSION JOINT THICKENED END SLAB ---
-    dx0, dy0 = 46.0, 118.0
+    # --- VIEW 3 (BOTTOM-LEFT): SECTION D-D AT EXPANSION JOINT THICKENED END SLAB (EXACT BARS 10, 11, 12, 13 + DIMS!) ---
+    dx0, dy0 = 56.0, 116.0
     cad_pl(msp, [(dx0, dy0 + 18.0), (dx0 + 175.0, dy0 + 18.0), (dx0 + 175.0, dy0 + 4.0), (dx0 + 82.0, dy0 + 4.0), (dx0 + 55.0, dy0 - 6.0), (dx0, dy0 - 6.0)], layer="CONC_OUTLINE", close=True)
+    # Expansion-joint recess box (200 x 125mm)
     cad_rect(msp, dx0, dy0 + 9.0, 14.0, 9.0, layer="CONC_HIDDEN")
+    # Top continuity bar (8)
     cad_pl(msp, [(dx0 + 16.0, dy0 + 15.5), (dx0 + 172.0, dy0 + 15.5)], layer="REBAR_MAIN")
-    cad_pl(msp, [(dx0 + 3.0, dy0 + 8.0), (dx0 + 3.0, dy0 - 3.5), (dx0 + 55.0, dy0 - 3.5), (dx0 + 82.0, dy0 + 14.0), (dx0 + 115.0, dy0 + 14.0)], layer="REBAR_MAIN")
-    cad_callout_bubble(msp, "10", dx0 + 7.0, dy0 + 28.0, dx0 + 7.0, dy0 + 16.5, r=2.6)
-    cad_callout_bubble(msp, "8", dx0 + 52.0, dy0 + 28.0, dx0 + 52.0, dy0 + 15.5, r=2.6)
-    cad_callout_bubble(msp, "12", dx0 + 78.0, dy0 - 14.0, dx0 + 72.0, dy0 + 6.0, r=2.6)
-    cad_callout_bubble(msp, "13", dx0 + 32.0, dy0 - 14.0, dx0 + 32.0, dy0 - 3.5, r=2.6)
-    cad_title_underlined(msp, "SECTION D-D (THICKENED END SLAB & EXP. JOINT)", "(SCALE 1:25)", dx0 + 88.0, dy0 - 26.0, h=1.75)
+    # Cranked thickened-slab haunch bar (12)
+    cad_pl(msp, [(dx0 + 3.0, dy0 + 7.5), (dx0 + 3.0, dy0 - 3.6), (dx0 + 55.0, dy0 - 3.6), (dx0 + 82.0, dy0 + 13.8), (dx0 + 118.0, dy0 + 13.8)], layer="REBAR_MAIN")
+    # Red transverse expansion-joint edge bar dots (10 top adjacent to recess, 11 bottom below recess)
+    for x10 in (dx0 + 17.5, dx0 + 21.5):
+        cad_dot(msp, x10, dy0 + 15.5, r=0.72, layer="REBAR_MAIN")
+        cad_dot(msp, x10, dy0 - 1.5, r=0.72, layer="REBAR_MAIN")
+    # Red transverse thickened-slab bottom bar dots (13) strictly separate above horizontal leg of (12)!
+    x13_dots = [dx0 + 28.0 + k * 6.0 for k in range(5)]
+    for x13 in x13_dots:
+        cad_dot(msp, x13, dy0 - 1.5, r=0.68, layer="REBAR_MAIN")
+    # Exact mathematical leader snaps!
+    cad_callout_bubble(msp, "10", dx0 + 22.0, dy0 + 29.0, dx0 + 17.5, dy0 + 15.5, r=2.6)
+    cad_callout_bubble(msp, "8", dx0 + 58.0, dy0 + 29.0, dx0 + 58.0, dy0 + 15.5, r=2.6)
+    cad_callout_bubble(msp, "11", dx0 + 14.0, dy0 - 15.0, dx0 + 17.5, dy0 - 1.5, r=2.6)
+    cad_callout_bubble(msp, "13", x13_dots[2], dy0 - 15.0, x13_dots[2], dy0 - 1.5, r=2.6)
+    # Snap (12) mathematically ON the sloped segment (55,-3.6)->(82,13.8) at t=0.55!
+    t12_d = 0.55
+    x12_d = dx0 + 55.0 + t12_d * (82.0 - 55.0)
+    y12_d = dy0 - 3.6 + t12_d * (13.8 - (-3.6))
+    cad_callout_bubble(msp, "12", dx0 + 82.0, dy0 - 15.0, x12_d, y12_d, r=2.6)
+    # Slab, Thickened End & Recess Dimensions!
+    cad_dim_v(msp, dy0 - 6.0, dy0 + 18.0, dx0 - 11.0, dx0, f"{int(t_sl + 140)}", left=True, style="AIC_DIM_SM")
+    cad_dim_v(msp, dy0 + 4.0, dy0 + 18.0, dx0 + 186.0, dx0 + 175.0, f"{int(t_sl)}", left=False, style="AIC_DIM_SM")
+    cad_dim_h(msp, dx0, dx0 + 14.0, dy0 + 25.0, dy0 + 18.0, "200", style="AIC_DIM_SM")
+    cad_dim_v(msp, dy0 + 9.0, dy0 + 18.0, dx0 - 21.0, dx0, "125", left=True, style="AIC_DIM_SM", outside_shift=3.0)
+    cad_title_underlined(msp, "SECTION D-D (THICKENED END SLAB & EXP. JOINT)", "(SCALE 1:25)", dx0 + 88.0, dy0 - 27.0, h=1.75)
 
-    # --- VIEW 4 (MID-RIGHT-INNER): M40 RCC CRASH BARRIER DETAIL + STAGGERED 600mm LAP ---
-    cbx, cby = 458.0, 265.0
+    # --- VIEW 4 (MID-RIGHT-INNER): M40 RCC CRASH BARRIER DETAIL (13 DOTS STRICTLY INSIDE LINK 15, ZERO DIM COLLISION!) ---
+    cbx, cby = 466.0, 265.0
     cb_poly = [(cbx, cby), (cbx + 48.0, cby), (cbx + 48.0, cby + 16.0), (cbx + 32.0, cby + 36.0), (cbx + 22.0, cby + 92.0), (cbx + 4.0, cby + 92.0), (cbx, cby)]
     cad_pl(msp, cb_poly, layer="CONC_OUTLINE", close=True)
     cad_rect(msp, cbx, cby - 20.0, 68.0, 20.0, layer="CONC_OUTLINE")
-    # Closed Loop Bar 15 anchored into deck slab
-    cad_pl(msp, [(cbx + 4.0, cby - 16.0), (cbx + 6.5, cby + 88.0), (cbx + 19.5, cby + 88.0), (cbx + 29.0, cby + 35.0), (cbx + 44.0, cby + 15.0), (cbx + 44.0, cby - 16.0), (cbx + 64.0, cby - 16.0)], layer="REBAR_STIRRUP")
-    for k in range(6):
-        cad_dot(msp, cbx + 7.5 + k * 0.5, cby + 8.0 + k * 14.5, r=0.85, layer="REBAR_MAIN")
-        cad_dot(msp, cbx + 36.0 - k * 3.0, cby + 14.0 + k * 13.5, r=0.85, layer="REBAR_MAIN")
-    cad_callout_bubble(msp, "14", cbx - 12.0, cby + 65.0, cbx + 9.0, cby + 65.0, r=2.6)
-    cad_callout_bubble(msp, "15", cbx + 54.0, cby + 58.0, cbx + 26.0, cby + 58.0, r=2.6)
-    cad_dim_v(msp, cby, cby + 92.0, cbx - 12.0, cbx, "900", left=True, style="AIC_DIM_SM")
-    cad_dim_h(msp, cbx, cbx + 48.0, cby - 28.0, cby - 20.0, f"{int(spec['cb_w'])}")
-    cad_title_underlined(msp, "M40 CRASH BARRIER REINF.", "(SCALE 1:20)", cbx + 26.0, cby - 38.0, h=1.75)
+    # Closed Loop Bar (15) with BOTH deck-slab starter anchorage legs (matching Schedule cb_loop 1:1!)
+    cad_pl(
+        msp,
+        [
+            (cbx + 26.0, cby - 14.0),
+            (cbx + 4.0, cby - 14.0),
+            (cbx + 6.5, cby + 88.0),
+            (cbx + 19.5, cby + 88.0),
+            (cbx + 29.0, cby + 35.0),
+            (cbx + 44.0, cby + 15.0),
+            (cbx + 44.0, cby - 16.0),
+            (cbx + 64.0, cby - 16.0),
+        ],
+        layer="REBAR_STIRRUP",
+    )
 
-    # Staggered 600mm Lap Detail for Bars 1 & 2
-    lx, ly = 446.0, 128.0
-    cad_pl(msp, [(lx, ly + 12.0), (lx + 68.0, ly + 12.0)], layer="REBAR_MAIN")
-    cad_pl(msp, [(lx + 42.0, ly + 15.0), (lx + 112.0, ly + 15.0)], layer="REBAR_MAIN")
-    cad_dim_h(msp, lx + 42.0, lx + 68.0, ly + 23.0, ly + 15.0, "600 (STAGGERED LAP)", style="AIC_DIM_SM")
-    cad_title_underlined(msp, "LAP DETAILS FOR BAR MARK 1 & 2", "(MAX 50% AT ONE SECTION)", lx + 56.0, ly - 6.0, h=1.65)
+    def _x_link_left(y_val: float) -> float:
+        t_y = max(0.0, min(1.0, (y_val - cby) / 88.0))
+        return cbx + 4.0 + t_y * 2.5
+
+    def _x_link_right(y_val: float) -> float:
+        dy_v = y_val - cby
+        if dy_v <= 15.0:
+            return cbx + 44.0
+        if dy_v <= 35.0:
+            return cbx + 44.0 + ((dy_v - 15.0) / 20.0) * (29.0 - 44.0)
+        return cbx + 29.0 + (min(53.0, dy_v - 35.0) / 53.0) * (19.5 - 29.0)
+
+    # Exact 13 longitudinal red dots (6 left face + 7 right face = 13 NOS. matching BBS Row 14!) strictly INSIDE link (15)!
+    left_ys = [cby + 8.0 + k * 15.4 for k in range(6)]
+    right_ys = [cby + 8.0, cby + 20.0, cby + 34.5, cby + 48.0, cby + 61.0, cby + 73.5, cby + 85.0]
+    for ly_d in left_ys:
+        cad_dot(msp, _x_link_left(ly_d) + 1.65, ly_d, r=0.80, layer="REBAR_MAIN")
+    for ry_d in right_ys:
+        cad_dot(msp, _x_link_right(ry_d) - 1.65, ry_d, r=0.80, layer="REBAR_MAIN")
+    # Place 900 dim cleanly on LEFT (cbx - 10.0) and BOTH (14) & (15) bubbles cleanly on RIGHT (ZERO collision!)
+    y_14_tgt = right_ys[5]
+    cad_callout_bubble(msp, "14", cbx + 58.0, y_14_tgt + 3.0, _x_link_right(y_14_tgt) - 1.65, y_14_tgt, r=2.6)
+    y_15_tgt = cby + 54.0
+    cad_callout_bubble(msp, "15", cbx + 58.0, y_15_tgt, _x_link_right(y_15_tgt), y_15_tgt, r=2.6)
+    cad_dim_v(msp, cby, cby + 92.0, cbx - 10.0, cbx, "900", left=True, style="AIC_DIM_SM")
+    cad_dim_h(msp, cbx, cbx + 48.0, cby - 28.0, cby - 20.0, f"{int(spec['cb_w'])}")
+    cad_title_underlined(msp, "M40 CRASH BARRIER REINF.", "(SCALE 1:20 · 13-12 DIA LONG.)", cbx + 26.0, cby - 38.0, h=1.75)
+
+    # Staggered 600mm Lap Detail for Bars 1 & 2 (wide 40mm overlap + lifted dim text strictly clear of witness lines!)
+    lx, ly = 444.0, 124.0
+    cad_pl(msp, [(lx, ly + 12.0), (lx + 76.0, ly + 12.0)], layer="REBAR_MAIN")
+    cad_pl(msp, [(lx + 36.0, ly + 15.5), (lx + 114.0, ly + 15.5)], layer="REBAR_MAIN")
+    cad_dim_h(msp, lx + 36.0, lx + 76.0, ly + 27.0, ly + 15.5, "600 (STAGGERED LAP)", style="AIC_DIM_SM")
+    cad_title_underlined(msp, "LAP DETAILS FOR BAR MARK 1 & 2", "(MAX 50% AT ONE SECTION)", lx + 57.0, ly - 5.0, h=1.65)
 
     # --- RIGHT SIDE: COMPLETE 18-MARK DECK SLAB & CRASH BARRIER SCHEDULE (006) ---
     d_rows = [(mk, str(b["dia"]), str(b["spec"]), str(b["shape"])) for mk, b in db.items()]

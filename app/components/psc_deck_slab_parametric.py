@@ -412,7 +412,7 @@ def build_psc_deck_slab_spec(
         {"mark": "d2b", "dia": bars["d2b"]["dia"], "spec": f"{int(bars['d2b']['spacing'])} C/C", "shape": "l_down_alt", "leg": f"{int(bars['d2b']['leg'])}", "sub": "(ALTERNATIVE WITH d2)"},
         {"mark": "d3",  "dia": bars["d3"]["dia"],  "spec": f"{int(bars['d3']['spacing'])} C/C", "shape": "u_up", "leg": f"{int(bars['d3']['leg'])}"},
         {"mark": "d4",  "dia": bars["d4"]["dia"],  "spec": f"{int(bars['d4']['spacing'])} C/C", "shape": "u_up", "leg": f"{int(bars['d4']['leg'])}"},
-        {"mark": "d4a", "dia": bars["d4a"]["dia"], "spec": f"{int(bars['d4a']['spacing'])} C/C", "shape": "crank_up", "leg": f"{int(bars['d4a']['leg'])}"},
+        {"mark": "d4a", "dia": bars["d4a"]["dia"], "spec": f"{int(bars['d4a']['spacing'])} C/C", "shape": "crank_up", "leg": f"{int(bars['d4a']['leg'])}", "lap": f"{int(bars['d4a']['lap'])}"},
         {"mark": "d5",  "dia": bars["d5"]["dia"],  "spec": f"{bars['d5']['count']} NOS.", "shape": "u_down", "leg": f"{int(bars['d5']['leg'])}"},
         {"mark": "d5a", "dia": bars["d5a"]["dia"], "spec": f"{bars['d5a']['count']} NOS.", "shape": "crank_double", "leg": f"{int(bars['d5a']['leg'])}"},
         {"mark": "d6",  "dia": bars["d6"]["dia"],  "spec": f"{bars['d6']['count']} NOS.", "shape": "u_down", "leg": f"{int(bars['d6']['leg'])}"},
@@ -1020,8 +1020,13 @@ def _draw_deck_schedule_table(msp, rows: list[dict[str, Any]], x0: float, y_top:
                 cad_text(msp, leg, sx - 17.5, ym + 1.8, h=1.40, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
             cad_text(msp, str(r["sub"]), sx, ym - 3.6, h=1.32, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
         elif sh == "crank_up":
-            cad_pl(msp, [(sx - 15.0, ym + 2.6), (sx - 15.0, ym - 2.5), (sx - 2.0, ym - 2.5), (sx + 16.0, ym + 2.6)], layer="REBAR_MAIN")
-            cad_text(msp, leg, sx - 16.5, ym, h=1.40, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
+            cad_pl(msp, [
+                (sx - 16.0, ym + 2.6), (sx - 16.0, ym - 2.5), (sx - 6.0, ym - 2.5),
+                (sx + 1.5, ym + 1.4), (sx + 14.5, ym + 1.4), (sx + 16.5, ym + 3.0),
+            ], layer="REBAR_MAIN")
+            cad_text(msp, leg, sx - 17.5, ym, h=1.40, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
+            lap_txt = str(r.get("lap") or "750")
+            cad_text(msp, lap_txt, sx + 8.0, ym - 1.4, h=1.30, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
         elif sh == "crank_double":
             cad_pl(msp, [
                 (sx - 16.0, ym + 2.6), (sx - 16.0, ym - 2.4), (sx - 11.0, ym - 2.4),
@@ -1054,6 +1059,58 @@ def _draw_deck_schedule_table(msp, rows: list[dict[str, Any]], x0: float, y_top:
 # =============================================================================
 # 5. SHEET 01: DECK SLAB & SUPERSTRUCTURE CONCRETE DIMENSIONS (SH-1 + CRASH BARRIER!)
 # =============================================================================
+def _cad_dim_v_pts(
+    msp,
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    x_line: float,
+    text_val: str,
+    h: float = 1.55,
+):
+    """Emit ONE TRUE Native AutoCAD Vertical DIMENSION anchored at independent (x1,y1) and (x2,y2) vertices."""
+    if p2[1] < p1[1]:
+        p1, p2 = p2, p1
+    if abs(p2[1] - p1[1]) < 0.05:
+        return None
+    use_style = "AIC_DIM_SM" if h <= 1.95 else "AIC_ARCH_DIM"
+    ovr: dict[str, Any] = {
+        "dimtxt": float(h),
+        "dimasz": round(max(1.35, min(2.3, h * 0.90)), 2),
+        "dimclrd": 256,
+        "dimclre": 256,
+        "dimclrt": 256,
+        "dimtad": 1,
+        "dimtih": 0,
+        "dimtoh": 0,
+        "dimtmove": 2,
+    }
+    dim = msp.add_linear_dim(
+        base=(float(x_line), 0.5 * (p1[1] + p2[1])),
+        p1=(float(p1[0]), float(p1[1])),
+        p2=(float(p2[0]), float(p2[1])),
+        angle=90.0,
+        dimstyle=use_style,
+        override=ovr,
+        text=str(text_val),
+        dxfattribs={"layer": "DIMENSIONS"},
+    )
+    dim.render()
+    return dim
+
+
+def _cad_paired_bubble_rhs(msp, x1: float, y: float, r: float, mark2: str):
+    """Draw a crisp horizontal connector '— + —' and paired right bubble next to a bubble centered at (x1, y)."""
+    x_plus = x1 + r + 2.5
+    x2 = x_plus + 2.5 + r
+    cad_line(msp, x1 + r, y, x_plus - 1.25, y, layer="CALLOUT_BUBBLE")
+    cad_text(msp, "+", x_plus, y, h=2.0, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_line(msp, x_plus + 1.25, y, x2 - r, y, layer="CALLOUT_BUBBLE")
+    cad_circle(msp, x2, y, r, layer="CALLOUT_BUBBLE")
+    m_txt = str(mark2)
+    h_bub = 1.48 if len(m_txt) >= 3 else 1.75
+    cad_text(msp, m_txt, x2, y, h=h_bub, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+
+
 def generate_sheet_01_deck_concrete_dims(spec: dict[str, Any], out_path: Path) -> dict[str, Any]:
     """Generate Sheet 01: Superstructure Plan, Longitudinal Elevation (Sec 1-1), Sec A-A Overhang & Crash Barrier."""
     doc, msp = new_consultant_dxf()
@@ -1159,20 +1216,33 @@ def generate_sheet_01_deck_concrete_dims(spec: dict[str, Any], out_path: Path) -
     if len(dr_xs) >= 2:
         cad_dim_h(msp, dr_xs[0], dr_xs[1], yc_p - hw_p - 9.0, yc_p - hw_p, f"{int(drain_p)} (TYP.) DRAINAGE SPOUTS", h=1.55)
 
-    # Plan native dimensions: Left Deck Width / Carriageway / CB + Right Girder Spacings + Top Total Length
-    cad_dim_h(msp, x_l, x_r, yc_p + hw_p + 12.0, yc_p + hw_p, f"{int(L)} EXP. JOINT TO EXP. JOINT", h=2.0)
+    # Plan native dimensions: Left Deck Width / Carriageway / CB + Right Closed Girder-Spacing Chain + Top Total Length
+    cad_dim_h(msp, x_l, x_r, yc_p + hw_p + 15.0, yc_p + hw_p, f"{int(L)} EXP. JOINT TO EXP. JOINT", h=2.0)
     cad_dim_v(msp, yc_p - hw_p, yc_p + hw_p, x_l - 26.0, x_l, f"{int(W)} DECK WIDTH", h=1.85, left=True)
     cad_dim_v(msp, yc_p - cw_hp, yc_p + cw_hp, x_l - 13.0, x_l, f"{int(cw)} CARRIAGEWAY", h=1.75, left=True)
     cad_dim_v(msp, yc_p + cw_hp, yc_p + hw_p, x_l - 13.0, x_l, f"{int(cb_w)}", h=1.45, left=True, outside_shift=4.5)
     cad_dim_v(msp, yc_p - hw_p, yc_p - cw_hp, x_l - 13.0, x_l, f"{int(cb_w)}", h=1.45, left=True, outside_shift=-4.5)
+    cant_w = float(spec["cantilever_w"])
+    cant_p = cant_w * sc_p
+    cad_dim_v(msp, yc_p - hw_p, yc_p + gxs[0] * sc_p, x_r + 14.0, x_r, f"{int(round(cant_w))}", h=1.65, left=False, outside_shift=(-4.5 if cant_p < 7.0 else 0.0))
     for bi in range(len(gxs) - 1):
-        cad_dim_v(msp, yc_p + gxs[bi] * sc_p, yc_p + gxs[bi + 1] * sc_p, x_r + 14.0, x_r, f"{int(Sg)}", h=1.75, left=False)
-    # Section Cut Markers (1-1, A-A) + clean callouts
+        cad_dim_v(msp, yc_p + gxs[bi] * sc_p, yc_p + gxs[bi + 1] * sc_p, x_r + 14.0, x_r, f"{int(round(Sg))}", h=1.75, left=False)
+    cad_dim_v(msp, yc_p + gxs[-1] * sc_p, yc_p + hw_p, x_r + 14.0, x_r, f"{int(round(cant_w))}", h=1.65, left=False, outside_shift=(4.5 if cant_p < 7.0 else 0.0))
+    # Section Cut Markers: 1-1 full longitudinal + A-A at LEFT overhang end (matching SECTION A-A left-to-right!)
     cad_cut_marker_horiz(msp, "1", x_l - 38.0, yc_p, up=True)
     cad_cut_marker_horiz(msp, "1", x_r + 28.0, yc_p, up=True)
-    cad_cut_marker_horiz(msp, "A", x_r - 22.0, yc_p + hw_p + 5.5, up=True)
-    cad_cut_marker_horiz(msp, "A", x_r + 4.0, yc_p + hw_p + 5.5, up=True)
-    cad_leader_arrow(msp, x_l + 95.0, yc_p + hw_p - 1.5, x_l + 108.0, yc_p + hw_p + 18.0, x_l + 135.0, ["RCC CRASH BARRIER (TYP.)"], h=1.60)
+    y_bay_mid = yc_p + 0.5 * (gxs[-2] + gxs[-1]) * sc_p
+    y_bay_hi = yc_p + (gxs[-1] - bf_top / 2.0) * sc_p
+    y_cut_a = y_bay_mid + 4.8 if (y_bay_hi - y_bay_mid >= 9.0) else y_bay_mid
+    if abs(y_cut_a - yc_p) < 6.0:
+        y_cut_a = yc_p + min(12.0, max(7.5, hw_p * 0.28))
+    x_a_l = x_l - 8.2
+    x_a_r = max(x_l + 24.0, x_b1 + (end_w / 2.0 + 750.0) * sc_p)
+    cad_line(msp, x_a_l, y_cut_a, x_a_r, y_cut_a, layer="CONC_HIDDEN")
+    cad_cut_marker_horiz(msp, "A", x_a_l, y_cut_a, up=True)
+    cad_cut_marker_horiz(msp, "A", x_a_r, y_cut_a, up=True)
+    x_cb_l = x_l + min(95.0, L * sc_p * 0.22)
+    cad_leader_arrow(msp, x_cb_l, yc_p + hw_p - 1.5, x_cb_l + 8.0, yc_p + hw_p + 6.5, x_cb_l + 22.0, ["RCC CRASH BARRIER (TYP.)"], h=1.60)
     cad_leader_arrow(msp, x_cl, yc_p + 6.0, x_cl + 22.0, yc_p + 6.0, x_cl + 45.0, ["CAST-IN-SITU RCC", "INTERMEDIATE CROSS GIRDER"], h=1.55)
     cad_title_underlined(msp, "SUPERSTRUCTURE PLAN", "(SCALE 1:100)", x_cl, yc_p - hw_p - 16.0, h=2.45)
 
@@ -1224,7 +1294,7 @@ def generate_sheet_01_deck_concrete_dims(spec: dict[str, Any], out_path: Path) -
     # VIEW 4 (BOTTOM-MID): DETAIL OF IRC:5 RCC CRASH BARRIER (SCALE 1:15)
     # =========================================================================
     sc_cb = 1.0 / 12.5
-    cb_x, cb_y = 385.0, 98.0
+    cb_x, cb_y = 385.0, 116.0
     # Deck slab stub + Crash barrier profile (100% variable-driven cb_w!)
     cb_stub_w = max(750.0, cb_w + 300.0)
     cb_top_w = cb_w * (175.0 / 450.0)
@@ -1241,15 +1311,19 @@ def generate_sheet_01_deck_concrete_dims(spec: dict[str, Any], out_path: Path) -
     cad_line(msp, cb_x, cb_y - dt * sc_cb, cb_x, cb_y, layer="CONC_OUTLINE")
     cad_jagged_break_line(msp, cb_x + cb_stub_w * sc_cb, cb_y - dt * sc_cb - 3.0, cb_x + cb_stub_w * sc_cb, cb_y + wc * sc_cb + 5.0)
     _draw_crash_barrier_2d(msp, cb_x, cb_y, sc_cb, side=-1, cb_w_mm=cb_w)
-    # Dimensions of New Jersey IRC:5 Crash Barrier!
+    # Dimensions of New Jersey IRC:5 Crash Barrier (ext lines anchored at EXACT right sloped-face knee vertices — ZERO lines inside concrete!)
     cad_dim_v(msp, cb_y, cb_y + 1000.0 * sc_cb, cb_x - 14.0, cb_x, "1000", h=1.75, left=True)
     cad_dim_v(msp, cb_y - dt * sc_cb, cb_y, cb_x - 14.0, cb_x, f"{int(dt)}", h=1.65, left=True)
     cad_dim_h(msp, cb_x, cb_x + cb_top_w * sc_cb, cb_y + 1000.0 * sc_cb + 7.5, cb_y + 1000.0 * sc_cb, f"{int(round(cb_top_w))}", h=1.65)
     cad_dim_h(msp, cb_x, cb_x + cb_w * sc_cb, cb_y - dt * sc_cb - 8.5, cb_y - dt * sc_cb, f"{int(cb_w)}", h=1.75)
     x_cb_dim_r = cb_x + cb_stub_w * sc_cb + 12.0
-    cad_dim_v(msp, cb_y, cb_y + 150.0 * sc_cb, x_cb_dim_r, cb_x + cb_w * sc_cb, "150", h=1.55, left=False)
-    cad_dim_v(msp, cb_y + 150.0 * sc_cb, cb_y + 325.0 * sc_cb, x_cb_dim_r, cb_x + cb_mid_w * sc_cb, "175", h=1.55, left=False)
-    cad_dim_v(msp, cb_y + 325.0 * sc_cb, cb_y + 1000.0 * sc_cb, x_cb_dim_r, cb_x + cb_top_w * sc_cb, "675", h=1.55, left=False)
+    p_cb_base = (cb_x + cb_stub_w * sc_cb, cb_y)
+    p_cb_k1 = (cb_x + cb_w * sc_cb, cb_y + 150.0 * sc_cb)
+    p_cb_k2 = (cb_x + cb_mid_w * sc_cb, cb_y + 325.0 * sc_cb)
+    p_cb_top = (cb_x + cb_top_w * sc_cb, cb_y + 1000.0 * sc_cb)
+    _cad_dim_v_pts(msp, p_cb_base, p_cb_k1, x_cb_dim_r, "150", h=1.55)
+    _cad_dim_v_pts(msp, p_cb_k1, p_cb_k2, x_cb_dim_r, "175", h=1.55)
+    _cad_dim_v_pts(msp, p_cb_k2, p_cb_top, x_cb_dim_r, "675", h=1.55)
     cad_title_underlined(msp, "DETAIL OF RCC CRASH BARRIER", "(SCALE 1:15 · IRC:5 NEW JERSEY)", cb_x + 28.0, cb_y - dt * sc_cb - 21.0, h=2.25)
 
     # =========================================================================
@@ -1287,7 +1361,7 @@ def _draw_d2_d4_overlapping_end_bars(
     sc_v: float,
     bar_sep: float = 0.65,
     y_d2_min_limit: float | None = None,
-    const_width: float = 0.28,
+    const_width: float = 0.0,
 ) -> float:
     """Draw SEPARATE overlapping L-bent d2+d2a (outer 90° down-leg) and d4 (inner 90° up-leg) matching RF DETAILS OF DECK SLAB.pdf 1:1!
     Returns x_d4_in (d4 inner vertical leg X) so face dot yf1 sits snugly inside d4's bottom-left corner."""
@@ -1383,9 +1457,30 @@ def _draw_d6_8dot_comb(
         cad_line(msp, bot_xs[2], yb6a + 4.5, bot_xs[3], yb6a + 4.5, layer="CALLOUT_BUBBLE")
         cad_line(msp, xm6a, yb6a + 4.5, xm6a, yb6a + 2.6, layer="CALLOUT_BUBBLE")
         cad_circle(msp, xm6a, yb6a, 2.6, layer="CALLOUT_BUBBLE")
-        cad_text(msp, "d6a", xm6a, yb6a, h=1.60, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_text(msp, "d6a", xm6a, yb6a, h=1.48, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
 
     return top_xs, bot_xs
+
+
+def _plan_cut_marker_ys(spec: dict[str, Any], y_mid: float, hw_p: float, sc_y: float) -> tuple[float, float, float, float]:
+    """Compute exact (y_e, y_c, g_mid, y_a) cut marker Y positions for ANY n_girders = 2..6."""
+    W = float(spec["deck_w"])
+    cb_w = float(spec["cb_w"])
+    gxs = [float(x) for x in spec["girder_xs"]]
+    bf_top = float(spec["bf_top"])
+    g_top = y_mid + gxs[-1] * sc_y
+    g_bot = y_mid + gxs[0] * sc_y
+    y_cb_inner_top = y_mid + (W / 2.0 - cb_w) * sc_y
+    y_e = y_cb_inner_top - 0.58 * max(2.0, (y_cb_inner_top - (g_top + (bf_top / 2.0) * sc_y)))
+    if len(gxs) == 2:
+        g_mid = g_top
+        y_c = y_mid + 0.14 * hw_p
+        y_a = y_mid - 0.20 * hw_p
+    else:
+        g_mid = y_mid + gxs[len(gxs) // 2] * sc_y
+        y_c = 0.5 * (g_top + g_mid)
+        y_a = 0.5 * (g_mid + g_bot)
+    return y_e, y_c, g_mid, y_a
 
 
 def _draw_plan_base(
@@ -1450,18 +1545,7 @@ def _draw_plan_base(
             ], layer="CONC_HIDDEN")
 
     # ALL 5 Section Cut Markers (A, B, C, D, E) cleanly separated & clear of red d5/d5a edge bars for ANY n_girders = 2..6!
-    g_top = y_mid + gxs[-1] * sc_y
-    g_bot = y_mid + gxs[0] * sc_y
-    y_cb_inner_top = y_mid + (W / 2.0 - cb_w) * sc_y
-    y_e = y_cb_inner_top - 0.58 * max(2.0, (y_cb_inner_top - (g_top + (bf_top / 2.0) * sc_y)))
-    if len(gxs) == 2:
-        g_mid = g_top
-        y_c = y_mid + 0.14 * hw_p
-        y_a = y_mid - 0.20 * hw_p
-    else:
-        g_mid = y_mid + gxs[len(gxs) // 2] * sc_y
-        y_c = 0.5 * (g_top + g_mid)
-        y_a = 0.5 * (g_mid + g_bot)
+    y_e, y_c, g_mid, y_a = _plan_cut_marker_ys(spec, y_mid, hw_p, sc_y)
     for lbl, yk, x_r_cut in (("E", y_e, x_taper - 4.0), ("C", y_c, x_taper - 4.0), ("D", g_mid, x_taper - 4.0), ("A", y_a, x_cl + 5.0)):
         cad_cut_marker_horiz(msp, lbl, x0 - left_cut_offset, yk, up=True)
         cad_cut_marker_horiz(msp, lbl, x_r_cut, yk, up=True)
@@ -1546,11 +1630,13 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         sc_v=dt_aa / max(150.0, dt),
         bar_sep=0.48,
         y_d2_min_limit=y_bar_b - 0.25,
-        const_width=0.28,
+        const_width=0.0,
     )
-    # K-189 135° end ticks for d2a (6500 from left) and d2b (2850 from C/L) cleanly on top bar y_bar_t!
-    cad_k189_end_tick_callout(msp, "d2a", x_d2a_end, y_bar_t, x_d2a_end + 14.0, ay_top + 16.0, tick_dx=-1.8, tick_dy=-1.8, r=2.6)
-    cad_k189_end_tick_callout(msp, "d2b", x_d2b_start, y_bar_t, x_d2b_start - 14.0, ay_top + 16.0, tick_dx=-1.8, tick_dy=-1.8, r=2.6)
+    # K-189 135° end ticks for d2a (6500 from left) and d2b (2850 from C/L) with arrow tips snapped DEAD-ON top red bar y_bar_t!
+    cad_pl(msp, [(x_d2a_end, y_bar_t), (x_d2a_end - 1.8, y_bar_t - 1.8)], layer="REBAR_MAIN")
+    cad_callout_bubble(msp, "d2a", x_d2a_end + 14.0, ay_top + 16.0, x_d2a_end, y_bar_t, r=2.6)
+    cad_pl(msp, [(x_d2b_start, y_bar_t), (x_d2b_start + 1.8, y_bar_t - 1.8)], layer="REBAR_MAIN")
+    cad_callout_bubble(msp, "d2b", x_d2b_start - 14.0, ay_top + 16.0, x_d2b_start, y_bar_t, r=2.6)
 
     # d7 C-hairpin STRICTLY BELOW d4 inside thickened lip anchoring smoothly down End-XG far face!
     d7_in_aa = max(2.2, min(xg_w_aa * 0.52, float(b["d7"]["bot_into_xg"]) * sc_aa_x * 1.45))
@@ -1563,7 +1649,6 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
             (x_cov_aa, y_d7_t_aa), (x_aa_xgr - cov_aa, y_d7_t_aa), (x_aa_xgr - cov_aa, y_aa_stem + 1.2),
         ],
         layer="REBAR_MESH",
-        const_width=0.26,
         fillet_r=min(1.15, 0.45 * max(1.0, y_d7_t_aa - y_d7_b_aa)),
     )
     cad_callout_bubble(msp, "d7", ax0 - 14.0, y_aa_lip - 12.0, ax0 + 0.5 * lip_o_aa, y_d7_b_aa, r=2.6)
@@ -1594,19 +1679,15 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     # (d2)+(d2a) left (ALWAYS strictly right of End-XG inner face on ANY span 12..60m!)
     x_l2a = max(x_aa_xgr + 12.0, ax0 + 28.0)
     cad_callout_bubble(msp, "d2", x_l2a + 6.5, ay_top + 16.0, x_l2a, y_bar_t, r=2.5)
-    cad_text(msp, "+", x_l2a + 11.4, ay_top + 16.0, h=1.7, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_circle(msp, x_l2a + 16.3, ay_top + 16.0, 2.5, layer="CALLOUT_BUBBLE")
-    cad_text(msp, "d2a", x_l2a + 16.3, ay_top + 16.0, h=1.6, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    _cad_paired_bubble_rhs(msp, x_l2a + 6.5, ay_top + 16.0, 2.5, "d2a")
     # Mid (d2) & (d4)
     x_mid_aa = ax0 + aa_len * 0.62
     cad_callout_bubble(msp, "d2", x_mid_aa + 6.0, ay_top + 16.0, x_mid_aa, y_bar_t, r=2.5)
     cad_callout_bubble(msp, "d4", x_mid_aa + 6.0, y_aa_bot - 12.0, x_mid_aa, y_bar_b, r=2.5)
     # Right (d2)+(d2b)
-    x_r2b = 0.5 * (x_d2b_start + x_aa_cl) - 4.0
+    x_r2b = 0.5 * (x_d2b_start + x_aa_cl) - 5.0
     cad_callout_bubble(msp, "d2", x_r2b + 5.5, ay_top + 16.0, x_r2b, y_bar_t, r=2.5)
-    cad_text(msp, "+", x_r2b + 10.4, ay_top + 16.0, h=1.7, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_circle(msp, x_r2b + 15.3, ay_top + 16.0, 2.5, layer="CALLOUT_BUBBLE")
-    cad_text(msp, "d2b", x_r2b + 15.3, ay_top + 16.0, h=1.6, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    _cad_paired_bubble_rhs(msp, x_r2b + 5.5, ay_top + 16.0, 2.5, "d2b")
     cad_title_underlined(msp, "SECTION A-A", "(SCALE 1:50)", ax0 + aa_len * 0.50, y_aa_stem + 2.0, h=2.45)
 
     # =========================================================================
@@ -1674,12 +1755,12 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         (x_d1_l, _y_bb_top(x_d1_l) - cov_b),
         (bx_c, _y_bb_top(bx_c) - cov_b),
         (x_d1_r, _y_bb_top(x_d1_r) - cov_b),
-    ], layer="REBAR_MAIN", const_width=0.28, fillet_r=0.90)
+    ], layer="REBAR_MAIN", fillet_r=0.90)
     cad_pl(msp, [
         (x_d1_l, _y_bb_bot(x_d1_l) + cov_b),
         (bx_c, _y_bb_bot(bx_c) + cov_b),
         (x_d1_r, _y_bb_bot(x_d1_r) + cov_b),
-    ], layer="REBAR_MAIN", const_width=0.28, fillet_r=0.90)
+    ], layer="REBAR_MAIN", fillet_r=0.90)
 
     # ACTUAL GREEN d8 HORIZONTAL U-HAIRPIN INSIDE BOTH CANTILEVER CONCRETE EDGES + cambered d5/d5a dots + diagonal (d8) arrow!
     d8_fillet = min(1.35, 0.42 * max(1.6, dt_b - 2.0 * cov_b))
@@ -1694,7 +1775,7 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
             (x_d8_out, _y_bb_top(x_d8_out) - cov_b),
             (x_d8_out, _y_bb_bot(x_d8_out) + cov_b),
             (x_d8_end, _y_bb_bot(x_d8_end) + cov_b),
-        ], layer="REBAR_MESH", const_width=0.34, fillet_r=d8_fillet)
+        ], layer="REBAR_MESH", fillet_r=d8_fillet)
 
         # Independent counts for d5 (top) & d5a (bot) evenly pitched with the 5th boundary dot at x_cb_in!
         n5_t = max(2, int(b["d5"]["count"]))
@@ -1733,10 +1814,9 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         cad_text(msp, "d5", x_b5, y_comb_t, h=1.65, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
         cad_line(msp, min(xs_5b[0], xs_5b[-1], x_b5 - sgn * 2.5), y_comb_b, max(xs_5b[0], xs_5b[-1], x_b5 - sgn * 2.5), y_comb_b, layer="CALLOUT_BUBBLE")
         cad_circle(msp, x_b5, y_comb_b, 2.5, layer="CALLOUT_BUBBLE")
-        cad_text(msp, "d5a", x_b5, y_comb_b, h=1.55, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_text(msp, "d5a", x_b5, y_comb_b, h=1.48, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
 
-        # Sleek DIAGONAL (d8) leader landing DIRECTLY on the actual green d8 hairpin top leg (between 4th d5 dot & x_cb_in)
-        # + cambered inward-opening rounded detached d8 symbol (⊂ left, ⊃ right) right underneath!
+        # Sleek DIAGONAL (d8) leader landing DIRECTLY on the actual green d8 hairpin top leg inside the concrete cantilever tip!
         x_d8_b = x_cb_in - sgn * max(13.5, cb_wb * 1.15)
         y_d8_b = _y_bb_top(x_d8_b) + 21.5
         # Target point strictly on green d8 top leg: midpoint of last d5 dot & x_cb_in, clamped inside [x_d8_out, x_d8_end]!
@@ -1758,27 +1838,18 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         ], layer="CALLOUT_BUBBLE")
         cad_circle(msp, x_d8_b, y_d8_b, r_d8, layer="CALLOUT_BUBBLE")
         cad_text(msp, "d8", x_d8_b, y_d8_b, h=1.65, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-        # Detached green d8 U-hairpin symbol tilted gently at exact camber slope!
-        dy_sym_slope = (cam / 100.0) * cam_k * 8.5
-        x_sym_out = x_d8_b + sgn * 4.0
-        x_sym_in = x_d8_b - sgn * 5.2
-        y_sym_top_o = y_d8_b - 6.0
-        y_sym_bot_o = y_d8_b - 9.6
-        cad_pl(msp, [
-            (x_sym_in, y_sym_top_o + dy_sym_slope),
-            (x_sym_out, y_sym_top_o),
-            (x_sym_out, y_sym_bot_o),
-            (x_sym_in, y_sym_bot_o + dy_sym_slope),
-        ], layer="REBAR_MESH", const_width=0.28, fillet_r=0.95)
 
-    # (d2)+(d2a) top track & (d4) bottom track strictly between TRUE-SCALE Crash Barrier inner faces + CONNECTED stems!
+    # (d2) — + — (d2a) top track & (d4) bottom track strictly between TRUE-SCALE Crash Barrier inner faces + CONNECTED stems!
+    y_bb_top_bub = by0 + dt_b + 45.0
     cad_k185_dist_track(msp, by0 + dt_b + 38.0, [x_cw_l, x_cw_r], end_arrow=True)
-    cad_line(msp, bx_c, by0 + dt_b + 38.0, bx_c, by0 + dt_b + 42.5, layer="CALLOUT_BUBBLE")
-    cad_circle(msp, bx_c - 6.0, by0 + dt_b + 45.0, 2.6, layer="CALLOUT_BUBBLE")
-    cad_text(msp, "d2", bx_c - 6.0, by0 + dt_b + 45.0, h=1.7, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_text(msp, "+", bx_c, by0 + dt_b + 45.0, h=1.8, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_circle(msp, bx_c + 6.0, by0 + dt_b + 45.0, 2.6, layer="CALLOUT_BUBBLE")
-    cad_text(msp, "d2a", bx_c + 6.0, by0 + dt_b + 45.0, h=1.6, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_line(msp, bx_c, by0 + dt_b + 38.0, bx_c, y_bb_top_bub - 1.5, layer="CALLOUT_BUBBLE")
+    cad_circle(msp, bx_c - 6.0, y_bb_top_bub, 2.6, layer="CALLOUT_BUBBLE")
+    cad_text(msp, "d2", bx_c - 6.0, y_bb_top_bub, h=1.7, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_line(msp, bx_c - 3.4, y_bb_top_bub, bx_c - 1.25, y_bb_top_bub, layer="CALLOUT_BUBBLE")
+    cad_text(msp, "+", bx_c, y_bb_top_bub, h=2.0, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_line(msp, bx_c + 1.25, y_bb_top_bub, bx_c + 3.4, y_bb_top_bub, layer="CALLOUT_BUBBLE")
+    cad_circle(msp, bx_c + 6.0, y_bb_top_bub, 2.6, layer="CALLOUT_BUBBLE")
+    cad_text(msp, "d2a", bx_c + 6.0, y_bb_top_bub, h=1.48, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
 
     cad_k185_dist_track(msp, by0 - 28.0, [x_cw_l, x_cw_r], end_arrow=True)
     cad_line(msp, bx_c + 34.0, by0 - 28.0, bx_c + 34.0, by0 - 20.5 - 2.6, layer="CALLOUT_BUBBLE")
@@ -1837,7 +1908,7 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         sc_v=sc_d,
         bar_sep=0.68,
         y_d2_min_limit=max(y_e_d4a_bot + 4.0, y_eb - 2.6),
-        const_width=0.28,
+        const_width=0.0,
     )
     # Cranked d4a bar strictly BELOW d4 following tapered soffit for exact b["d4a"]["lap"] (750mm) + 135° tick!
     cad_pl(
@@ -1847,7 +1918,6 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
             (x_e_xgl, y_e_d4a_bot), (x_e_xgr, y_eb - 0.9), (x_d4a_end, y_eb - 0.9),
         ],
         layer="REBAR_MESH",
-        const_width=0.28,
         fillet_r=1.35,
     )
     # 8 d6 dots (4 top on d2 + 1 face tucked inside d4 corner + 1 face inside d4a leg + 2 outer bot) + 2 d6a inner bot dots!
@@ -1883,11 +1953,9 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     cad_line(msp, x_e_xgr + 19.0, y_e_bot - 22.0, x_e_xgr + 19.0, y_e_bot - 16.0 - 2.6, layer="CALLOUT_BUBBLE")
     cad_circle(msp, x_e_xgr + 19.0, y_e_bot - 16.0, 2.6, layer="CALLOUT_BUBBLE")
     cad_text(msp, "d3", x_e_xgr + 19.0, y_e_bot - 16.0, h=1.7, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_callout_bubble(msp, "d2", x_e_xgr + 12.0, ey_top + 13.0, x_e_xgr + 7.0, y_et, r=2.4)
-    cad_text(msp, "+", x_e_xgr + 16.6, ey_top + 13.0, h=1.6, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_circle(msp, x_e_xgr + 21.2, ey_top + 13.0, 2.4, layer="CALLOUT_BUBBLE")
-    cad_text(msp, "d2a", x_e_xgr + 21.2, ey_top + 13.0, h=1.5, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_callout_bubble(msp, "d4", x_e_brk - 8.0, y_e_bot - 15.0, x_e_brk - 15.0, y_eb, r=2.4)
+    cad_callout_bubble(msp, "d2", x_e_xgr + 12.0, ey_top + 13.0, x_e_xgr + 6.0, y_et, r=2.4)
+    _cad_paired_bubble_rhs(msp, x_e_xgr + 12.0, ey_top + 13.0, 2.4, "d2a")
+    cad_callout_bubble(msp, "d4", x_e_brk - 6.0, y_e_bot - 15.0, x_e_brk - 15.0, y_eb, r=2.4)
     cad_title_underlined(msp, "SECTION E-E", "(SCALE 1:25)", ex0 + 54.0, y_e_lip - 32.0, h=2.4)
 
     # =========================================================================
@@ -1922,7 +1990,6 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
             (x_c_xgr - cov_d, y_ct - 0.45), (x_c_xgr - cov_d, y_c_stem),
         ],
         layer="REBAR_STIRRUP",
-        const_width=0.22,
         fillet_r=1.0,
     )
     # Separate overlapping L-bent d2+d2a (outer down-leg) & d4 (inner up-leg) — 1:1 Reference PDF Section C-C!
@@ -1937,7 +2004,7 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         sc_v=sc_d,
         bar_sep=0.68,
         y_d2_min_limit=y_cb - 0.30,
-        const_width=0.28,
+        const_width=0.0,
     )
     # d7 C-hairpin: bot_into_xg (150mm) into End-XG + vert_leg (400mm) downward tail inside far face of End-XG!
     cad_pl(
@@ -1947,7 +2014,6 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
             (cx0 + cov_d, y_d7_top), (x_c_xgr - cov_d - 1.5, y_d7_top), (x_c_xgr - cov_d - 1.5, y_d7_tail),
         ],
         layer="REBAR_MESH",
-        const_width=0.30,
         fillet_r=1.35,
     )
     # 8 d6 dots (face dots snugly tucked inside d4 bottom-left corner & d7 top-left corner!) + 2 d6a inner bot dots!
@@ -1985,11 +2051,9 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     cad_line(msp, x_c_xgr + 19.0, y_c_bot - 19.0, x_c_xgr + 19.0, y_c_bot - 12.5 - 2.6, layer="CALLOUT_BUBBLE")
     cad_circle(msp, x_c_xgr + 19.0, y_c_bot - 12.5, 2.6, layer="CALLOUT_BUBBLE")
     cad_text(msp, "d3", x_c_xgr + 19.0, y_c_bot - 12.5, h=1.7, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_callout_bubble(msp, "d2", x_c_xgr + 16.0, cy_top + 12.5, x_c_xgr + 10.0, y_ct, r=2.4)
-    cad_text(msp, "+", x_c_xgr + 20.6, cy_top + 12.5, h=1.6, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_circle(msp, x_c_xgr + 25.2, cy_top + 12.5, 2.4, layer="CALLOUT_BUBBLE")
-    cad_text(msp, "d2a", x_c_xgr + 25.2, cy_top + 12.5, h=1.5, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_callout_bubble(msp, "d4", x_c_brk - 8.0, y_c_bot - 12.5, x_c_brk - 15.0, y_cb, r=2.4)
+    cad_callout_bubble(msp, "d2", x_c_xgr + 16.0, cy_top + 12.5, x_c_xgr + 9.0, y_ct, r=2.4)
+    _cad_paired_bubble_rhs(msp, x_c_xgr + 16.0, cy_top + 12.5, 2.4, "d2a")
+    cad_callout_bubble(msp, "d4", x_c_brk - 6.0, y_c_bot - 12.5, x_c_brk - 15.0, y_cb, r=2.4)
     cad_leader_arrow(msp, x_c_xgr - cov_d, y_c_stem + 8.0, x_c_xgr + 14.0, y_c_stem + 8.0, x_c_xgr + 18.0,
                      ["END CROSS GIRDER REINF.", "REFER SEPARATE DRAWING"], h=1.40)
     cad_title_underlined(msp, "SECTION C-C", "(SCALE 1:25)", cx0 + 50.0, y_c_stem - 10.0, h=2.4)
@@ -2029,7 +2093,6 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
             (x_d_xgr - cov_d, y_dt - 0.45), (x_d_xgr - cov_d, y_d_stem),
         ],
         layer="REBAR_STIRRUP",
-        const_width=0.22,
         fillet_r=1.0,
     )
     # Separate overlapping L-bent d2+d2a (outer down-leg) & d4 (inner up-leg) — 1:1 Reference PDF Section D-D!
@@ -2044,7 +2107,7 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         sc_v=sc_d,
         bar_sep=0.68,
         y_d2_min_limit=y_db - 0.30,
-        const_width=0.28,
+        const_width=0.0,
     )
     # d7a C-hairpin SNUGLY BELOW d4 (clearly visible!), short front bottom leg ahead of precast girder + inner_proj (400mm) past End-XG + 135° tick!
     y_d7a_top = y_db - 1.05
@@ -2057,7 +2120,6 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
             (dx0 + cov_d, y_d7a_top), (x_d7a_end, y_d7a_top),
         ],
         layer="REBAR_MESH",
-        const_width=0.30,
         fillet_r=1.35,
     )
     # 8 d6 dots (yf1 tucked snugly inside d4 bottom-left corner, yf2 inside d7a vertical leg — NO d6a over precast girder!)
@@ -2073,14 +2135,14 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         cad_line(msp, xx_g, y_dt - 1.5, xx_g, dy_top + 26.0, layer="CALLOUT_BUBBLE")
     cad_line(msp, xg_d2_xs[0] - 5.0, dy_top + 26.0, xg_d2_xs[-1], dy_top + 26.0, layer="CALLOUT_BUBBLE")
     cad_text(msp, "END CROSS GIRDER REINF.", xg_d2_xs[0] - 7.0, dy_top + 26.0, h=1.50, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
-    # LONGITUDINAL GIRDER REINF. twin-arrow leader at top right pointing to BOTH dashed rebar lines!
-    x_lg_arr = x_d_brk - 7.0
+    # LONGITUDINAL GIRDER REINF. twin-arrow leader at top right pointing to BOTH dashed rebar lines (cleanly clear of (d4)!)
+    x_lg_arr = x_d_brk - 22.0
     cad_leader_arrow(msp, x_lg_arr, y_d_bot - 4.5, x_lg_arr, dy_top + 38.0, x_d_xgl + 25.0,
                      ["LONGITUDINAL GIRDER REINF.", "REFER SEPARATE DRAWING"], h=1.45)
     cad_line(msp, x_lg_arr, y_d_bot - 4.5, x_lg_arr, y_d_bot - 7.5, layer="CALLOUT_BUBBLE")
     cad_solid_tri(msp, [(x_lg_arr, y_d_bot - 7.5), (x_lg_arr - 0.7, y_d_bot - 5.6), (x_lg_arr + 0.7, y_d_bot - 5.6)], layer="CALLOUT_BUBBLE")
 
-    cad_k189_end_tick_callout(msp, "d7a", x_d7a_end, y_d7a_top, x_d7a_end + 8.0, y_d_bot - 22.0, tick_dx=2.0, tick_dy=2.0, r=2.5, bar_layer="REBAR_MESH")
+    cad_k189_end_tick_callout(msp, "d7a", x_d7a_end, y_d7a_top, x_d7a_end + 11.5, y_d_bot - 22.0, tick_dx=2.0, tick_dy=2.0, r=2.5, bar_layer="REBAR_MESH")
     cad_callout_bubble(msp, "d7a", dx0 - 5.0, y_d_lip - 18.0, 0.5 * (d_bot_xs[0] + d_bot_xs[1]), y_d7a_bot, r=2.5)
     cad_dim_h(msp, x_d_xgr, x_d7a_end, y_d_bot - 12.5, y_d_bot, f"{int(b['d7a']['inner_proj'])}", h=1.60)
     # d1, d3 dots + tracks + CONNECTED stems + d2+d2a, d4
@@ -2099,11 +2161,9 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     cad_line(msp, x_d_xgr + 15.0, y_d_bot - 28.0, x_d_xgr + 15.0, y_d_bot - 21.0 - 2.6, layer="CALLOUT_BUBBLE")
     cad_circle(msp, x_d_xgr + 15.0, y_d_bot - 21.0, 2.6, layer="CALLOUT_BUBBLE")
     cad_text(msp, "d3", x_d_xgr + 15.0, y_d_bot - 21.0, h=1.7, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_callout_bubble(msp, "d2", x_d_xgr + 15.0, dy_top + 11.5, x_d_xgr + 9.0, y_dt, r=2.4)
-    cad_text(msp, "+", x_d_xgr + 19.6, dy_top + 11.5, h=1.6, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_circle(msp, x_d_xgr + 24.2, dy_top + 11.5, 2.4, layer="CALLOUT_BUBBLE")
-    cad_text(msp, "d2a", x_d_xgr + 24.2, dy_top + 11.5, h=1.5, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_callout_bubble(msp, "d4", x_d_brk - 7.0, y_d_bot - 12.5, x_d_brk - 14.0, y_db, r=2.4)
+    cad_callout_bubble(msp, "d2", x_d_xgr + 15.0, dy_top + 11.5, x_d_xgr + 8.5, y_dt, r=2.4)
+    _cad_paired_bubble_rhs(msp, x_d_xgr + 15.0, dy_top + 11.5, 2.4, "d2a")
+    cad_callout_bubble(msp, "d4", x_d_brk - 4.5, y_d_bot - 12.5, x_d_brk - 13.5, y_db, r=2.4)
     cad_leader_arrow(msp, x_d_xgr - cov_d, y_d_stem + 7.0, x_d_xgr + 14.0, y_d_stem + 7.0, x_d_xgr + 18.0, ["END CROSS GIRDER REINF."], h=1.40)
     cad_title_underlined(msp, "SECTION D-D", "(SCALE 1:25)", dx0 + 50.0, y_d_stem - 10.0, h=2.4)
 
@@ -2119,23 +2179,26 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     hw_p = W_p / 2.0
     cw_hp = (cw / 2.0) * sc_py
 
-    # 4 vertical d6 bars inside left overhang lip + 4-prong comb -> (d6) cleanly below Cut Marker A!
+    # 4 vertical d6 bars inside left overhang lip + 4-prong comb with dots on actual bars -> (d6) cleanly below Cut Marker A!
     d6_pxs = [p1_x0 + 1.4 + k * max(1.2, (x1_xgl - p1_x0 - 2.2) / 3.0) for k in range(4)]
     for x6 in d6_pxs:
-        cad_pl(msp, [(x6, p_ymid - hw_p + 1.0), (x6, p_ymid + hw_p - 1.0)], layer="REBAR_MAIN", const_width=0.25)
+        cad_pl(msp, [(x6, p_ymid - hw_p + 1.0), (x6, p_ymid + hw_p - 1.0)], layer="REBAR_MAIN")
     y_d6_c = p_ymid - hw_p * 0.56
     for ki, x6 in enumerate(d6_pxs):
+        cad_dot(msp, x6, y_d6_c - ki * 1.1, r=0.40, layer="CALLOUT_BUBBLE")
         cad_pl(msp, [(x6, y_d6_c - ki * 1.1), (p1_x0 - 9.0, y_d6_c - ki * 1.1)], layer="CALLOUT_BUBBLE")
     cad_line(msp, p1_x0 - 9.0, y_d6_c, p1_x0 - 9.0, y_d6_c - 8.0, layer="CALLOUT_BUBBLE")
     cad_circle(msp, p1_x0 - 9.0, y_d6_c - 10.6, 2.6, layer="CALLOUT_BUBBLE")
     cad_text(msp, "d6", p1_x0 - 9.0, y_d6_c - 10.6, h=1.65, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
 
-    # 4 horizontal d5 bars along TOP & BOTTOM Crash Barrier edges + 4-prong combs + d8 500 hairpins & tracks!
+    # 4 horizontal d5 bars strictly inside TOP & BOTTOM Crash Barrier edges + 4-prong combs + d8 500 hairpins & tracks!
+    cb_strip_p = max(3.2, cb_w * sc_py)
     for sgn in (1.0, -1.0):
         y_edge = p_ymid + sgn * hw_p
-        ys_5 = [y_edge - sgn * (1.5 + k * max(1.0, (cb_w * sc_py - 2.2) / max(1, b["d5"]["count"] - 1))) for k in range(b["d5"]["count"])]
+        n5_p = max(2, int(b["d5"]["count"]))
+        ys_5 = [y_edge - sgn * (0.85 + k * max(0.75, (cb_strip_p - 1.55) / max(1, n5_p - 1))) for k in range(n5_p)]
         for y5 in ys_5:
-            cad_pl(msp, [(p1_x0 + 1.0, y5), (x1_cl, y5)], layer="REBAR_MAIN", const_width=0.25)
+            cad_pl(msp, [(p1_x0 + 1.0, y5), (x1_cl, y5)], layer="REBAR_MAIN")
         # 4-prong comb -> (d5) (scales cleanly for ANY d5 count!)
         x_c5 = p1_x0 + half_L_p * 0.42
         y_b5 = y_edge + sgn * 15.0
@@ -2149,7 +2212,7 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         # d8 single vertical variable-length rep bar + horizontal full-length track + exact crossing circle AT x_d8_rep!
         x_d8_rep = p1_x0 + half_L_p * 0.35
         len_d8 = max(3.5, b["d8"]["leg"] * sc_py)
-        cad_k185_thick_rep_bar(msp, x_d8_rep, y_edge - sgn * len_d8, y_edge, layer="REBAR_MESH", width=0.35)
+        cad_k185_thick_rep_bar(msp, x_d8_rep, y_edge - sgn * len_d8, y_edge, layer="REBAR_MESH", width=0.0)
         cad_dim_v(msp, min(y_edge, y_edge - sgn * len_d8), max(y_edge, y_edge - sgn * len_d8), x_d8_rep + 6.5, x_d8_rep, f"{int(b['d8']['leg'])}", h=1.45, left=False, outside_shift=sgn * 11.5)
         y_tr_d8 = y_edge + sgn * 5.0
         cad_k185_dist_track(msp, y_tr_d8, [p1_x0, x1_cl], end_arrow=True)
@@ -2162,16 +2225,16 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     y_d2b_rep = p_ymid - hw_p * 0.28
     x_d2a_e = p1_x0 + float(b["d2a"]["length"]) * sc_px
     x_d2b_s = x1_cl - float(b["d2b"]["half_length"]) * sc_px
-    cad_pl(msp, [(p1_x0 + 1.0, y_d2_rep), (x1_cl, y_d2_rep)], layer="REBAR_MAIN", const_width=0.32)
-    cad_pl(msp, [(p1_x0 + 1.0, y_d2a_rep), (x_d2a_e, y_d2a_rep)], layer="REBAR_MAIN", const_width=0.32)
-    cad_pl(msp, [(x_d2b_s, y_d2b_rep), (x1_cl, y_d2b_rep)], layer="REBAR_MAIN", const_width=0.32)
+    cad_pl(msp, [(p1_x0 + 1.0, y_d2_rep), (x1_cl, y_d2_rep)], layer="REBAR_MAIN")
+    cad_pl(msp, [(p1_x0 + 1.0, y_d2a_rep), (x_d2a_e, y_d2a_rep)], layer="REBAR_MAIN")
+    cad_pl(msp, [(x_d2b_s, y_d2b_rep), (x1_cl, y_d2b_rep)], layer="REBAR_MAIN")
     cad_dim_h(msp, p1_x0, x_d2a_e, y_d2a_rep + 5.5, y_d2a_rep, f"{int(b['d2a']['length'])}", h=1.60)
     cad_dim_h(msp, x_d2b_s, x1_cl, y_d2b_rep + 5.5, y_d2b_rep, f"{int(b['d2b']['half_length'])}", h=1.60)
 
-    # Vertical distribution tracks for d2a, d2, d2b strictly across carriageway (-cw_hp .. +cw_hp)
+    # Vertical distribution tracks for d2a, d2, d2b strictly across carriageway (-cw_hp .. +cw_hp) with generous elbow >= r + 2 mm!
     for x_tr, y_hit, mk, x_bub_off in (
-        (p1_x0 + 18.0, y_d2a_rep, "d2a", 6.0),
-        (p1_x0 + 30.0, y_d2_rep,  "d2",  8.0),
+        (p1_x0 + 15.0, y_d2a_rep, "d2a", 8.0),
+        (p1_x0 + 34.0, y_d2_rep,  "d2",  8.0),
         (x1_cl - 22.0, y_d2b_rep, "d2b", -9.0),
     ):
         cad_k185_dist_track_v(msp, x_tr, p_ymid - cw_hp, p_ymid + cw_hp)
@@ -2180,7 +2243,7 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
 
     # d1 (single vertical thick transverse bar + horizontal distribution track strictly clear of cut marker D!)
     x_d1_rep = p1_x0 + half_L_p * 0.60
-    cad_k185_thick_rep_bar(msp, x_d1_rep, p_ymid - hw_p + 1.0, p_ymid + hw_p - 1.0, layer="REBAR_STIRRUP", width=0.36)
+    cad_k185_thick_rep_bar(msp, x_d1_rep, p_ymid - hw_p + 1.0, p_ymid + hw_p - 1.0, layer="REBAR_STIRRUP", width=0.0)
     y_tr_d1 = p_ymid - hw_p * 0.08
     cad_k185_dist_track(msp, y_tr_d1, [x1_xgr, x1_cl], end_arrow=True)
     cad_k185_dist_callout(msp, "d1", x_d1_rep, y_tr_d1, x_d1_rep - 10.0, p_ymid + hw_p + 15.0, dot_side=-1, r=2.6)
@@ -2194,8 +2257,8 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
 
     # 2 continuous outer d6 bars (full width!) + segmented inner d6a (2 per cant & bay!)
     x_d6_b1, x_d6_b2 = p2_x0 + 1.3, p2_x0 + 2.7
-    cad_pl(msp, [(x_d6_b1, p_ymid - hw_p + 1.0), (x_d6_b1, p_ymid + hw_p - 1.0)], layer="REBAR_MAIN", const_width=0.25)
-    cad_pl(msp, [(x_d6_b2, p_ymid - hw_p + 1.0), (x_d6_b2, p_ymid + hw_p - 1.0)], layer="REBAR_MAIN", const_width=0.25)
+    cad_pl(msp, [(x_d6_b1, p_ymid - hw_p + 1.0), (x_d6_b1, p_ymid + hw_p - 1.0)], layer="REBAR_MAIN")
+    cad_pl(msp, [(x_d6_b2, p_ymid - hw_p + 1.0), (x_d6_b2, p_ymid + hw_p - 1.0)], layer="REBAR_MAIN")
     # Build transverse intervals dynamically for ANY n_girders: [Cant_Bot, G0, Bay0, G1, ..., Cant_Top]
     x_d6a_1, x_d6a_2 = p2_x0 + 4.2, p2_x0 + 5.6
     y_g_edges = [(p_ymid + (gx - bw_end / 2.0) * sc_py, p_ymid + (gx + bw_end / 2.0) * sc_py) for gx in gxs]
@@ -2206,11 +2269,11 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     # Cantilever zones (d4a placed cleanly in open cantilever strip between d5a and outer girder + d6a!)
     cant_zones = [(p_ymid - hw_p + 1.2, y_g_edges[0][0] - 0.8), (y_g_edges[-1][1] + 0.8, p_ymid + hw_p - 1.2)]
     for idx_cz, (y_lo, y_hi) in enumerate(cant_zones):
-        cad_pl(msp, [(x_d6a_1, y_lo), (x_d6a_1, y_hi)], layer="REBAR_MAIN", const_width=0.24)
-        cad_pl(msp, [(x_d6a_2, y_lo), (x_d6a_2, y_hi)], layer="REBAR_MAIN", const_width=0.24)
+        cad_pl(msp, [(x_d6a_1, y_lo), (x_d6a_1, y_hi)], layer="REBAR_MAIN")
+        cad_pl(msp, [(x_d6a_2, y_lo), (x_d6a_2, y_hi)], layer="REBAR_MAIN")
         # Keep green d4a rep bar cleanly inside open strip clear of red d5a crash-barrier bars!
         ym_z = (y_hi - 0.35 * (y_hi - y_lo)) if idx_cz == 0 else (y_lo + 0.35 * (y_hi - y_lo))
-        cad_pl(msp, [(p2_x0 + 1.0, ym_z), (x_d4a_plan_end, ym_z)], layer="REBAR_MESH", const_width=0.30)
+        cad_pl(msp, [(p2_x0 + 1.0, ym_z), (x_d4a_plan_end, ym_z)], layer="REBAR_MESH")
         cad_k185_dist_track_v(msp, x2_xgl + 2.0, y_lo, y_hi)
         cad_circle(msp, x2_xgl + 2.0, ym_z, 0.75, layer="CALLOUT_BUBBLE")
     cad_callout_bubble(msp, "d4a", p2_x0 - 11.5, p_ymid + hw_p + 14.0, x2_xgl + 2.0, cant_zones[1][1], r=2.4, arrow=False)
@@ -2219,10 +2282,10 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     # Interior bays (d7 + d6a — cleanly inside x = p2_x0 - 11.5, ZERO overlap with cut markers at -26.5!)
     for bi in range(len(y_g_edges) - 1):
         y_lo, y_hi = y_g_edges[bi][1] + 0.8, y_g_edges[bi + 1][0] - 0.8
-        cad_pl(msp, [(x_d6a_1, y_lo), (x_d6a_1, y_hi)], layer="REBAR_MAIN", const_width=0.24)
-        cad_pl(msp, [(x_d6a_2, y_lo), (x_d6a_2, y_hi)], layer="REBAR_MAIN", const_width=0.24)
+        cad_pl(msp, [(x_d6a_1, y_lo), (x_d6a_1, y_hi)], layer="REBAR_MAIN")
+        cad_pl(msp, [(x_d6a_2, y_lo), (x_d6a_2, y_hi)], layer="REBAR_MAIN")
         ym_z = 0.5 * (y_lo + y_hi)
-        cad_pl(msp, [(p2_x0 + 1.0, ym_z), (x_d7_plan_end, ym_z)], layer="REBAR_MESH", const_width=0.30)
+        cad_pl(msp, [(p2_x0 + 1.0, ym_z), (x_d7_plan_end, ym_z)], layer="REBAR_MESH")
         cad_k185_dist_track_v(msp, x2_xgl + 2.0, y_lo, y_hi)
         cad_circle(msp, x2_xgl + 2.0, ym_z, 0.75, layer="CALLOUT_BUBBLE")
         cad_callout_bubble(msp, "d7", p2_x0 - 11.5, ym_z + 4.5, x2_xgl + 2.0, ym_z + 4.5, r=2.4, arrow=False)
@@ -2231,18 +2294,21 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     # Girder end-block seats (d7a)
     for y_lo, y_hi in y_g_edges:
         ym_g = 0.5 * (y_lo + y_hi)
-        cad_pl(msp, [(p2_x0 + 1.0, ym_g), (x_d7a_plan_end, ym_g)], layer="REBAR_MESH", const_width=0.30)
+        cad_pl(msp, [(p2_x0 + 1.0, ym_g), (x_d7a_plan_end, ym_g)], layer="REBAR_MESH")
         cad_k185_dist_track_v(msp, x2_xgl + 2.0, y_lo + 0.6, y_hi - 0.6)
         cad_circle(msp, x2_xgl + 2.0, ym_g, 0.75, layer="CALLOUT_BUBBLE")
         cad_callout_bubble(msp, "d7a", p2_x0 - 11.5, ym_g, x2_xgl + 2.0, ym_g, r=2.4, arrow=False)
-    cad_callout_bubble(msp, "d6", p2_x0 - 11.5, cant_zones[0][1] - 0.5, x_d6_b1, cant_zones[0][1] - 0.5, r=2.4, arrow=False)
+    # Place (d6) cleanly inside bottom cantilever zone clear of bottom (d7a) bubble!
+    y_d6_bot = min(0.5 * (y_g_edges[0][0] + y_g_edges[0][1]) - 6.2, 0.5 * (cant_zones[0][0] + cant_zones[0][1]))
+    cad_callout_bubble(msp, "d6", p2_x0 - 11.5, y_d6_bot, x_d6_b1, y_d6_bot, r=2.4, arrow=False)
 
-    # 4 horizontal d5a bars along TOP & BOTTOM Crash Barrier edges + d8 500 hairpins & tracks!
+    # 4 horizontal d5a bars strictly inside TOP & BOTTOM Crash Barrier edges + d8 500 hairpins & tracks!
     for sgn in (1.0, -1.0):
         y_edge = p_ymid + sgn * hw_p
-        ys_5 = [y_edge - sgn * (1.5 + k * max(1.0, (cb_w * sc_py - 2.2) / max(1, b["d5a"]["count"] - 1))) for k in range(b["d5a"]["count"])]
+        n5a_p = max(2, int(b["d5a"]["count"]))
+        ys_5 = [y_edge - sgn * (0.85 + k * max(0.75, (cb_strip_p - 1.55) / max(1, n5a_p - 1))) for k in range(n5a_p)]
         for y5 in ys_5:
-            cad_pl(msp, [(p2_x0 + 1.0, y5), (x2_cl, y5)], layer="REBAR_MAIN", const_width=0.25)
+            cad_pl(msp, [(p2_x0 + 1.0, y5), (x2_cl, y5)], layer="REBAR_MAIN")
         x_c5 = p2_x0 + half_L_p * 0.42
         y_b5 = y_edge + sgn * 15.0
         for ki, y5 in enumerate(ys_5):
@@ -2251,10 +2317,10 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         x_c5_end = max(x_c5 + 15.0, x_c5 + max(0, len(ys_5) - 1) * 2.4 + 3.0)
         cad_line(msp, x_c5, y_b5, x_c5_end, y_b5, layer="CALLOUT_BUBBLE")
         cad_circle(msp, x_c5_end + 2.6, y_b5, 2.6, layer="CALLOUT_BUBBLE")
-        cad_text(msp, "d5a", x_c5_end + 2.6, y_b5, h=1.55, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_text(msp, "d5a", x_c5_end + 2.6, y_b5, h=1.48, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
         x_d8_rep = p2_x0 + half_L_p * 0.35
         len_d8 = max(3.5, b["d8"]["leg"] * sc_py)
-        cad_k185_thick_rep_bar(msp, x_d8_rep, y_edge - sgn * len_d8, y_edge, layer="REBAR_MESH", width=0.35)
+        cad_k185_thick_rep_bar(msp, x_d8_rep, y_edge - sgn * len_d8, y_edge, layer="REBAR_MESH", width=0.0)
         cad_dim_v(msp, min(y_edge, y_edge - sgn * len_d8), max(y_edge, y_edge - sgn * len_d8), x_d8_rep + 6.5, x_d8_rep, f"{int(b['d8']['leg'])}", h=1.45, left=False, outside_shift=sgn * 11.5)
         y_tr_d8 = y_edge + sgn * 5.0
         cad_k185_dist_track(msp, y_tr_d8, [p2_x0, x2_cl], end_arrow=True)
@@ -2263,15 +2329,28 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
 
     # d4 (bottom longitudinal rep bar running ALL THE WAY to exp. lip cover p2_x0 + 1.0!) & d3 transverse track!
     y_d4_rep = p_ymid + hw_p * 0.16
-    cad_pl(msp, [(p2_x0 + 1.0, y_d4_rep), (x2_cl, y_d4_rep)], layer="REBAR_MAIN", const_width=0.32)
+    cad_pl(msp, [(p2_x0 + 1.0, y_d4_rep), (x2_cl, y_d4_rep)], layer="REBAR_MAIN")
     x_tr_d4 = x2_cl - 22.0
     cad_k185_dist_track_v(msp, x_tr_d4, p_ymid - cw_hp, p_ymid + cw_hp)
     cad_circle(msp, x_tr_d4, y_d4_rep, 0.85, layer="CALLOUT_BUBBLE")
     cad_callout_bubble(msp, "d4", x_tr_d4 - 8.0, p_ymid + hw_p + 15.0, x_tr_d4, p_ymid + cw_hp, r=2.5, arrow=False)
 
     x_d3_rep = x2_cl - 12.0
-    cad_k185_thick_rep_bar(msp, x_d3_rep, p_ymid - hw_p + 1.0, p_ymid + hw_p - 1.0, layer="REBAR_STIRRUP", width=0.36)
-    y_tr_d3 = p_ymid + hw_p * 0.32
+    cad_k185_thick_rep_bar(msp, x_d3_rep, p_ymid - hw_p + 1.0, p_ymid + hw_p - 1.0, layer="REBAR_STIRRUP", width=0.0)
+    # Dynamically choose y_tr_d3 with MAXIMUM clearance from ALL section cut markers (E, C, D, A) & y_d4_rep!
+    _cut_ys = _plan_cut_marker_ys(spec, p_ymid, hw_p, sc_py)
+    _d3_cands = [
+        p_ymid - hw_p * 0.34,
+        p_ymid - hw_p * 0.52,
+        p_ymid + hw_p * 0.44,
+        p_ymid - hw_p * 0.18,
+        p_ymid + hw_p * 0.22,
+    ]
+    def _d3_clearance(yc_t: float) -> float:
+        # Cut markers span [yk - 0.5, yk + 4.5] vertically -> measure clearance to that band!
+        c_cuts = min(min(abs(yc_t - yk), abs(yc_t - (yk + 2.2))) for yk in _cut_ys)
+        return min(c_cuts, abs(yc_t - y_d4_rep))
+    y_tr_d3 = max(_d3_cands, key=_d3_clearance)
     cad_k185_dist_track(msp, y_tr_d3, [x2_xgr, x2_cl], end_arrow=True)
     cad_circle(msp, x_d3_rep, y_tr_d3, 0.85, layer="CALLOUT_BUBBLE")
     cad_line(msp, x2_cl, y_tr_d3, x2_cl + 13.0, y_tr_d3, layer="CALLOUT_BUBBLE")
