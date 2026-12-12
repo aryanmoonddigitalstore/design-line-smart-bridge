@@ -2939,7 +2939,7 @@ async def api_sor_upload(
 
 @app.post("/api/stage3/generate-detailed-estimate")
 def api_stage3_generate_detailed_estimate(payload: dict[str, Any]) -> dict[str, Any]:
-    """Generate 7-Sheet Live-Formula PWD/Jammu SOR Bridge Estimate (.xlsx + .pdf + .docx)."""
+    """Generate 9-Sheet Live-Formula MoRTH Bill 6A/6B & State SOR Bridge Estimate (.xlsx + .pdf + .docx)."""
     try:
         from app.bridge_estimate_engine import generate_detailed_estimate_pack
         req = dict(payload or {})
@@ -2953,6 +2953,131 @@ def api_stage3_generate_detailed_estimate(payload: dict[str, Any]) -> dict[str, 
             carriage_lead_pct=float(req.get("carriage_lead_pct") if req.get("carriage_lead_pct") is not None else 0.0),
             rate_overrides=req.get("rate_overrides") if isinstance(req.get("rate_overrides"), dict) else None,
         )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# =============================================================================
+# STAGE-4 PROFESSIONAL CONSULTANT EXPORT HUB: STANDARD GAD, 3D->2D GAD & EXPORT AI (v6.72.0 — K-222)
+# =============================================================================
+@app.get("/api/export/gad-catalog")
+def api_export_gad_catalog() -> dict[str, Any]:
+    from app.components.universal_standard_gad_parametric import DEFAULT_GAD_COMPONENTS, GAD_COMPONENT_CATALOG, STANDARD_GAD_SHEETS
+    return {
+        "ok": True,
+        "default_components": dict(DEFAULT_GAD_COMPONENTS),
+        "component_catalog": list(GAD_COMPONENT_CATALOG),
+        "sheets": list(STANDARD_GAD_SHEETS),
+    }
+
+
+@app.post("/api/export/standard-gad/render")
+def api_export_standard_gad_render(payload: dict[str, Any]) -> dict[str, Any]:
+    """Render Variable-Driven Standard 2D GAD (SH-01 & SH-02) with 14 Live Component Toggles -> DXF + White PDF + PNG + ZIP."""
+    try:
+        import zipfile
+        from app.components.universal_standard_gad_parametric import build_complete_standard_gad_pack
+
+        req = dict(payload or {})
+        app_P = req.get("P") if isinstance(req.get("P"), dict) else {}
+        app_res = req.get("res") if isinstance(req.get("res"), dict) else {}
+        gad_comps = req.get("gad_components") if isinstance(req.get("gad_components"), dict) else None
+        meta = req.get("title_meta") if isinstance(req.get("title_meta"), dict) else (req.get("meta") if isinstance(req.get("meta"), dict) else None)
+        custom_notes = req.get("gad_custom_notes") if isinstance(req.get("gad_custom_notes"), list) else None
+
+        sub = f"StdGAD_{int(time.time())}_{uuid.uuid4().hex[:5]}"
+        out_dir = GENERATED_GFC_DIR / sub
+        pack = build_complete_standard_gad_pack(
+            out_dir,
+            app_P=app_P,
+            app_res=app_res,
+            gad_components=gad_comps,
+            meta=meta,
+            custom_notes=custom_notes,
+            render_previews=True,
+        )
+        ts = int(time.time() * 1000)
+        zip_name = f"Standard_GAD_{str(pack.get('bridge_type') or 'BRIDGE').upper()}_{sub}.zip"
+        zip_path = out_dir / zip_name
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            for sh in pack.get("sheets") or []:
+                for k_ext in ("dxf", "pdf"):
+                    fp = Path(str(sh.get(k_ext) or ""))
+                    if fp.is_file():
+                        zf.write(fp, arcname=fp.name)
+
+        sheets_api: list[dict[str, Any]] = []
+        for sh in pack.get("sheets") or []:
+            dxf_n = Path(str(sh.get("dxf") or "")).name if sh.get("dxf") else ""
+            pdf_n = Path(str(sh.get("pdf") or "")).name if sh.get("pdf") else ""
+            png_n = Path(str(sh.get("png") or "")).name if sh.get("png") else ""
+            sheets_api.append({
+                "sheet_id": sh.get("sheet_id"),
+                "sheet_title": sh.get("sheet_title"),
+                "scale_hint": sh.get("scale_hint"),
+                "dxf_url": f"/gfc-sheets/{sub}/{dxf_n}?t={ts}" if dxf_n else "",
+                "pdf_url": f"/gfc-sheets/{sub}/{pdf_n}?t={ts}" if pdf_n else "",
+                "png_url": f"/gfc-sheets/{sub}/{png_n}?t={ts}" if png_n else "",
+                "dxf_filename": dxf_n,
+                "pdf_filename": pdf_n,
+                "audit_errors": int(sh.get("dxf_audit_errors") or 0),
+                "text_oob": int(sh.get("text_oob") or 0),
+                "native_dimensions": int(sh.get("native_dimensions") or 0),
+            })
+
+        return {
+            "ok": True,
+            "mode": "standard_parametric_gad",
+            "bridge_type": pack["bridge_type"],
+            "family_label": pack["family_label"],
+            "components": pack["components"],
+            "component_catalog": pack["component_catalog"],
+            "spec": {
+                "n_spans": pack["spec"]["n_spans"],
+                "span_m": pack["spec"]["span_m"],
+                "L_tot_m": pack["spec"]["L_tot_m"],
+                "deck_w_mm": pack["spec"]["deck_w_mm"],
+                "cw_w_mm": pack["spec"]["cw_w_mm"],
+                "D_tot_mm": pack["spec"]["D_tot_mm"],
+                "is_pile": pack["spec"]["is_pile"],
+                "frl": pack["spec"]["frl"],
+                "hfl": pack["spec"]["hfl"],
+                "fdn_rl": pack["spec"]["fdn_rl"],
+                "brg_label": pack["spec"]["brg_label"],
+            },
+            "sheets": sheets_api,
+            "zip_url": f"/gfc-sheets/{sub}/{zip_name}?t={ts}",
+            "zip_filename": zip_name,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/export/3d-to-2d-gad")
+def api_export_3d_to_2d_gad(payload: dict[str, Any]) -> dict[str, Any]:
+    """Generate an A1 Consultant-Formatted 2D GAD directly from the LIVE 3D Concrete Bridge Model."""
+    try:
+        from app.bridge_3d_raw_views_exporter import export_3d_to_2d_formatted_gad
+
+        req = dict(payload or {})
+        sub = f"GAD3D2D_{int(time.time())}_{uuid.uuid4().hex[:5]}"
+        out_dir = GENERATED_GFC_DIR / sub
+        res = export_3d_to_2d_formatted_gad(req, out_dir=out_dir, dpi=170)
+        ts = int(time.time() * 1000)
+        res["dxf_url"] = f"/gfc-sheets/{sub}/{res['dxf_filename']}?t={ts}" if res.get("dxf_filename") else ""
+        res["pdf_url"] = f"/gfc-sheets/{sub}/{res['pdf_filename']}?t={ts}" if res.get("pdf_filename") else ""
+        res["png_url"] = f"/gfc-sheets/{sub}/{res['png_filename']}?t={ts}" if res.get("png_filename") else ""
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/export/ai-assistant")
+def api_export_ai_assistant(payload: dict[str, Any]) -> dict[str, Any]:
+    """Stage-4 Export AI Assistant: edit Standard GAD components/variables/notes, Report volumes/chapters, and BOQ options."""
+    try:
+        from app.export_ai_assistant import process_export_ai_command
+        return process_export_ai_command(payload)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

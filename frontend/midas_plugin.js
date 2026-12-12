@@ -86,6 +86,52 @@
     reportLoading: false,
     reportResult: null,
     reportSig: "",
+    // Stage-4 Professional Consultant Export Hub (K-222, v6.72.0)
+    exportTab: "gad",
+    exportMetaOpen: false,
+    exportAiOpen: true,
+    exportAdvOpen: false,
+    gadMode: "standard",
+    gadComponents: {
+      superstructure: true,
+      cross_girders: true,
+      crash_barrier: true,
+      footpath: false,
+      approach_slab: true,
+      return_walls: true,
+      stone_pitching: true,
+      filter_media: true,
+      bearings: true,
+      seismic_stoppers: true,
+      drainage_spouts: true,
+      foundation: true,
+      hydraulic_levels: true,
+      girder_inset_and_legend: true,
+    },
+    gadCustomNotes: [],
+    gadStdLoading: false,
+    gadStdResult: null,
+    gadStdSig: "",
+    gad3d2dLoading: false,
+    gad3d2dResult: null,
+    reportDetailLevel: "comprehensive",
+    reportChapters: ["0","1","2","3","4","5","6","7","8","9","10","11","12","13","A","B","C","D","E"],
+    reportCustomNotes: [],
+    estSorId: "jk_jammu_sor_2022_24",
+    estGstPct: 18,
+    estContPct: 3,
+    estQcPct: 1,
+    estLeadPct: 0,
+    estLoading: false,
+    estResult: null,
+    exportAiBusy: false,
+    exportAiMessages: [
+      {
+        role: "ai",
+        text: "Welcome to Export AI Assistant! Edit your Standard GAD (variable-connected), switch to 3D→2D GAD, customize your 50+ page Design Report, or update BOQ Estimate rates in English or Hindi.",
+        actions: [],
+      },
+    ],
   };
 
   function hEsc(s) {
@@ -2893,203 +2939,744 @@
     }
   }
 
+  const _EXPORT_GAD_CATALOG = [
+    { key: "superstructure", label: "Superstructure & Deck", group: "Super" },
+    { key: "cross_girders", label: "Cross Girders", group: "Super" },
+    { key: "crash_barrier", label: "Crash Barrier", group: "Super" },
+    { key: "footpath", label: "Footpath & Ducts", group: "Super" },
+    { key: "drainage_spouts", label: "Drainage Spouts", group: "Super" },
+    { key: "bearings", label: "Bearings & Pedestals", group: "Sub" },
+    { key: "seismic_stoppers", label: "Seismic Stoppers", group: "Sub" },
+    { key: "approach_slab", label: "Approach Slab", group: "Sub" },
+    { key: "return_walls", label: "Return & Dirt Walls", group: "Sub" },
+    { key: "filter_media", label: "Filter & Weep Holes", group: "Sub" },
+    { key: "foundation", label: "Foundation (Pile/Open)", group: "Fdn" },
+    { key: "stone_pitching", label: "Stone Pitching & Toe", group: "Fdn" },
+    { key: "hydraulic_levels", label: "Hydraulics & Scour", group: "Info" },
+    { key: "girder_inset_and_legend", label: "Girder Inset & Legend", group: "Info" },
+  ];
+
+  const _EXPORT_REPORT_CHAPTERS = [
+    ["0", "Ch.0 TOC & Scorecard"], ["1", "Ch.1 Overview & Codes"], ["2", "Ch.2 Hydraulics & Scour"],
+    ["3", "Ch.3 IRC:6 Loads"], ["4", "Ch.4 3D FEA / MIDAS"], ["5", "Ch.5 Deck & Barrier"],
+    ["6", "Ch.6 Main Girder"], ["7", "Ch.7 Cross-Girder & Brg"], ["8", "Ch.8 Pier & Cap"],
+    ["9", "Ch.9 Abutment & Stopper"], ["10", "Ch.10 Foundation"], ["11", "Ch.11 Durability & QA/QC"],
+    ["12", "Ch.12 Master BBS & BOQ"], ["13", "Ch.13 Cost Estimate"],
+    ["A", "Annex A: 11-Stn Stress"], ["B", "Annex B: Moving Loads"],
+    ["C", "Annex C: Bearing Matrix"], ["D", "Annex D: 12-Combo Sub"], ["E", "Annex E: MoRTH Bill 6"],
+  ];
+
+  function _getBridgeAwareComponentTabs(snap) {
+    const P0 = (snap && snap.P) || {};
+    const bt = String(P0.type || P0.bridgeType || "psci").toLowerCase();
+    const nSp = Math.max(1, Number(P0.spans || P0.nSpans || 1));
+    const fndStr = String(P0.foundAbut || P0.af || P0.found || "open").toLowerCase();
+    const isPile = fndStr.includes("pile");
+    const abComp = isPile ? ["pile_abutment", "📐 Pile Abutment (2×2D)"] : ["abutment", "📐 Open Abutment (3×2D)"];
+    const prComp = nSp > 1 ? [["pile_pier", "📐 Pile Pier & Cap (2×2D)"]] : [];
+
+    if (bt === "tbeam") {
+      return {
+        packTitle: "RCC Bulb-T Girder Bridge GFC Suite (AutoCAD R2018)",
+        zipEndpoint: "/api/components/tbeam_complete_bridge/export-master-pack-zip",
+        zipFilename: "RCC_TBeam_Complete_Bridge_Master_Pack.zip",
+        tabs: [
+          ["tbeam_3g", "📐 1. Bulb-T Girder (3×2D)"],
+          ["elastomeric_bearing", "📐 2. Elastomeric Brg (1×2D)"],
+          ["solid_slab", "📐 3. Deck Slab (2×2D)"],
+          abComp,
+          ...prComp,
+        ],
+      };
+    }
+    if (bt === "splate" || bt === "sbox") {
+      return {
+        packTitle: "Composite Steel Girder Bridge GFC Suite (AutoCAD R2018)",
+        zipEndpoint: "/api/components/composite_steel_complete_bridge/export-master-pack-zip",
+        zipFilename: "Composite_Steel_Complete_Bridge_Master_Pack.zip",
+        tabs: [
+          ["composite_steel_girder", "📐 1. Steel Girder & Deck (3×2D)"],
+          ["elastomeric_bearing", "📐 2. Bearing & Pedestal (1×2D)"],
+          abComp,
+          ...prComp,
+        ],
+      };
+    }
+    return {
+      packTitle: "PSC I-Girder 15-Sheet Bridge GFC Suite (AutoCAD R2018)",
+      zipEndpoint: "/api/components/psc_complete_bridge/export-15sheet-pack-zip",
+      zipFilename: "PSC_Complete_Bridge_5x3D_and_15x2D_Master_Pack.zip",
+      tabs: [
+        ["psci_girder", "📐 1. L-Girder (4×2D)"],
+        ["cross_girder", "📐 2. Cross-Girder (3×2D)"],
+        ["solid_slab", "📐 3. Deck Slab (2×2D)"],
+        abComp,
+        ["psc_gad_bearings", "🗺️ 5. Bearing & GAD (3×2D)"],
+        ...prComp,
+      ],
+    };
+  }
+
+  async function _runStandardGadRender() {
+    if (state.gadStdLoading) return;
+    state.gadStdLoading = true;
+    renderDrawingsPanel();
+    try {
+      const snapNow = snapshotStage1();
+      const res = await apiJson("/api/export/standard-gad/render", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          P: snapNow.P,
+          res: snapNow.R,
+          gad_components: state.gadComponents,
+          gad_custom_notes: state.gadCustomNotes,
+          title_meta: state.gfcMeta,
+        }),
+      });
+      state.gadStdResult = res;
+      state.gadStdSig = _computeLive3DSignature(snapNow) + "|" + JSON.stringify(state.gadComponents) + "|" + (state.gadCustomNotes || []).join(";");
+      if (typeof toast === "function") toast("✓ Standard Parametric 2D GAD (SH-01 & SH-02) refreshed!");
+    } catch (err) {
+      if (typeof toast === "function") toast("Standard GAD render failed: " + err.message, true);
+    } finally {
+      state.gadStdLoading = false;
+      if (typeof tab !== "undefined" && tab === "drawings") renderDrawingsPanel();
+    }
+  }
+
+  async function _run3dTo2dGadRender() {
+    if (state.gad3d2dLoading) return;
+    state.gad3d2dLoading = true;
+    renderDrawingsPanel();
+    try {
+      const snapNow = snapshotStage1();
+      const res = await apiJson("/api/export/3d-to-2d-gad", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          P: snapNow.P,
+          res: snapNow.R,
+          gad_components: state.gadComponents,
+          component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null,
+          title_meta: state.gfcMeta,
+          include_hidden: true,
+        }),
+      });
+      state.gad3d2dResult = res;
+      if (typeof toast === "function") toast("✓ Live 3D → 2D Projected A1 GAD ready (.DXF + White .PDF)!");
+    } catch (err) {
+      if (typeof toast === "function") toast("3D → 2D GAD failed: " + err.message, true);
+    } finally {
+      state.gad3d2dLoading = false;
+      if (typeof tab !== "undefined" && tab === "drawings") renderDrawingsPanel();
+    }
+  }
+
+  async function _runStage4DesignReport() {
+    if (state.reportLoading) return;
+    state.reportLoading = true;
+    renderDrawingsPanel();
+    try {
+      const snapNow = snapshotStage1();
+      const run = (state.activeRun && _runMatchesActiveBridge(state.activeRun)) ? state.activeRun : null;
+      const res = await apiJson("/api/stage3/generate-design-report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          P: snapNow.P,
+          res: snapNow.R,
+          run_id: run && run.run_id ? run.run_id : "",
+          report_scope: state.reportScope || "complete",
+          report_options: {
+            volume_mode: state.reportScope || "complete",
+            detail_level: state.reportDetailLevel || "comprehensive",
+            include_chapters: state.reportChapters,
+            custom_notes: state.reportCustomNotes || [],
+          },
+          sor_id: state.estSorId || "jk_jammu_sor_2022_24",
+          gst_pct: Number(state.estGstPct ?? 18),
+          contingency_pct: Number(state.estContPct ?? 3),
+          qc_pct: Number(state.estQcPct ?? 1),
+          carriage_lead_pct: Number(state.estLeadPct ?? 0),
+          title_meta: state.gfcMeta,
+          report_meta: { ...state.gfcMeta, ...state.reportMeta },
+        }),
+      });
+      state.reportResult = res;
+      state.reportSig = _computeLive3DSignature(snapNow);
+      if (typeof toast === "function") toast(`✓ Consultant Design Report Ready (${res.pdf_pages || 0} pages · DOCX + PDF + XLSX + ZIP)!`);
+    } catch (err) {
+      if (typeof toast === "function") toast("Design Report generation failed: " + err.message, true);
+    } finally {
+      state.reportLoading = false;
+      if (typeof tab !== "undefined" && tab === "drawings") renderDrawingsPanel();
+    }
+  }
+
+  async function _runStage4DetailedEstimate() {
+    if (state.estLoading) return;
+    state.estLoading = true;
+    renderDrawingsPanel();
+    try {
+      const snapNow = snapshotStage1();
+      const res = await apiJson("/api/stage3/generate-detailed-estimate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          P: snapNow.P,
+          res: snapNow.R,
+          sor_id: state.estSorId || "jk_jammu_sor_2022_24",
+          gst_pct: Number(state.estGstPct ?? 18),
+          contingency_pct: Number(state.estContPct ?? 3),
+          qc_pct: Number(state.estQcPct ?? 1),
+          carriage_lead_pct: Number(state.estLeadPct ?? 0),
+          report_meta: state.gfcMeta,
+        }),
+      });
+      state.estResult = res;
+      const cr = res && res.estimate && res.estimate.financials ? res.estimate.financials.grand_total_crore : 0;
+      if (typeof toast === "function") toast(`✓ 9-Sheet MoRTH BOQ Estimate Ready (Rs. ${Number(cr).toFixed(2)} Cr)!`);
+    } catch (err) {
+      if (typeof toast === "function") toast("BOQ Estimate failed: " + err.message, true);
+    } finally {
+      state.estLoading = false;
+      if (typeof tab !== "undefined" && tab === "drawings") renderDrawingsPanel();
+    }
+  }
+
+  async function _sendExportAiPrompt(text) {
+    const msg = String(text || "").trim();
+    if (!msg || state.exportAiBusy) return;
+    state.exportAiMessages.push({ role: "user", text: msg, actions: [] });
+    state.exportAiBusy = true;
+    renderDrawingsPanel();
+    try {
+      const snapNow = snapshotStage1();
+      const res = await apiJson("/api/export/ai-assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: msg,
+          P: snapNow.P,
+          gad_components: state.gadComponents,
+          gad_custom_notes: state.gadCustomNotes,
+          report_options: {
+            volume_mode: state.reportScope || "complete",
+            detail_level: state.reportDetailLevel || "comprehensive",
+            include_chapters: state.reportChapters,
+            custom_notes: state.reportCustomNotes || [],
+          },
+          estimate_options: {
+            sor_id: state.estSorId,
+            gst_pct: state.estGstPct,
+            contingency_pct: state.estContPct,
+            qc_pct: state.estQcPct,
+            carriage_lead_pct: state.estLeadPct,
+          },
+          meta: state.gfcMeta,
+        }),
+      });
+      if (res.gad_components) state.gadComponents = { ...state.gadComponents, ...res.gad_components };
+      if (res.gad_mode) state.gadMode = res.gad_mode;
+      if (Array.isArray(res.gad_custom_notes)) state.gadCustomNotes = res.gad_custom_notes;
+      if (res.report_options) {
+        if (res.report_options.volume_mode) state.reportScope = res.report_options.volume_mode;
+        if (res.report_options.detail_level) state.reportDetailLevel = res.report_options.detail_level;
+        if (Array.isArray(res.report_options.include_chapters)) state.reportChapters = res.report_options.include_chapters;
+        if (Array.isArray(res.report_options.custom_notes)) state.reportCustomNotes = res.report_options.custom_notes;
+      }
+      if (res.estimate_options) {
+        if (res.estimate_options.sor_id) state.estSorId = res.estimate_options.sor_id;
+        if (res.estimate_options.gst_pct != null) state.estGstPct = res.estimate_options.gst_pct;
+        if (res.estimate_options.contingency_pct != null) state.estContPct = res.estimate_options.contingency_pct;
+        if (res.estimate_options.qc_pct != null) state.estQcPct = res.estimate_options.qc_pct;
+        if (res.estimate_options.carriage_lead_pct != null) state.estLeadPct = res.estimate_options.carriage_lead_pct;
+      }
+      if (res.meta_updates && typeof res.meta_updates === "object") {
+        Object.assign(state.gfcMeta, res.meta_updates);
+      }
+      // Apply live bridge geometry variable edits directly into global P (connected to Standard GAD!)
+      if (res.param_updates && typeof res.param_updates === "object" && Object.keys(res.param_updates).length && typeof P !== "undefined") {
+        Object.assign(P, res.param_updates);
+        try { if (typeof run === "function") run(); } catch (_) {}
+      }
+      if (res.active_tab) state.exportTab = res.active_tab;
+      state.exportAiMessages.push({
+        role: "ai",
+        text: res.reply || "Updated!",
+        actions: Array.isArray(res.actions_taken) ? res.actions_taken : [],
+      });
+      state.exportAiBusy = false;
+      renderDrawingsPanel();
+
+      // Auto-trigger requested refresh/generation cleanly!
+      if (res.trigger_action === "render_standard_gad") _runStandardGadRender();
+      else if (res.trigger_action === "render_3d_to_2d_gad") _run3dTo2dGadRender();
+      else if (res.trigger_action === "generate_report") _runStage4DesignReport();
+      else if (res.trigger_action === "generate_estimate") _runStage4DetailedEstimate();
+    } catch (err) {
+      state.exportAiMessages.push({ role: "ai", text: "Error: " + err.message, actions: [] });
+      state.exportAiBusy = false;
+      renderDrawingsPanel();
+    }
+  }
+
   function renderDrawingsPanel() {
     const body = document.getElementById("tabbody");
     if (!body) return;
     const snap = snapshotStage1();
+    const P0 = snap.P || {};
     const run = (state.activeRun && _runMatchesActiveBridge(state.activeRun)) ? state.activeRun : null;
     const activeMidasId = run && run.run_id ? run.run_id : "";
     const live3DSig = _computeLive3DSignature(snap);
     const hr = state.handoverResult && state.handoverResult.ok ? state.handoverResult : null;
     const hrStale = Boolean(hr && state.handoverSig && state.handoverSig !== live3DSig);
-    const impStore = (typeof window !== "undefined" && window.DL_IMPORTED_LSP_STORE) ? window.DL_IMPORTED_LSP_STORE : {};
-    const impCount = Object.keys(impStore).length;
     const curSor = (!state.handoverSorId || state.handoverSorId === "haryana_hsr_2024") ? "haryana_hsr_ch27" : state.handoverSorId;
+    const btRaw = String(P0.type || P0.bridgeType || "psci").toUpperCase();
+    const nSp = Math.max(1, Number(P0.spans || P0.nSpans || 1));
+    const spanM = Number(P0.span || (P0.total ? P0.total / nSp : 0) || (btRaw === "PSCI" ? 45 : 18));
+    const deckW = Number(P0.W || P0.deckW || 12);
+    const fndLbl = String(P0.foundAbut || P0.af || "open").toLowerCase().includes("pile") ? "Pile Fdn" : "Open Footing";
+    const curTab = state.exportTab || "gad";
+    const activeGadCount = Object.values(state.gadComponents || {}).filter(Boolean).length;
+    const compPack = _getBridgeAwareComponentTabs(snap);
+    const validCompIds = compPack.tabs.map(t => t[0]);
+    const curComp = validCompIds.includes(state.native15Comp) ? state.native15Comp : validCompIds[0];
+    state.native15Comp = curComp;
 
     const readyPrompt =
-      "Read Bridge_Handover_Pack/00_CLIENT_AI_MASTER_INSTRUCTIONS.md FIRST. (1) First explain this bridge design, present/absent components, MIDAS/IRC structural safety results, and our 2-Stage plan clearly to me. (2) STAGE 1 (FIRST): Read 02_Master_Handover/COMPONENT_CONCRETE_AND_MIDAS_EXPLAINED.md and bridge_3d_handover.json, and generate the complete AutoCAD .LSP, R2018 .DXF, White .PDF drawings and 00_MASTER_DRAWING_BBS.json matching my attached Sample Drawing (0.0 mm concrete protrusion, Safe Load Ast vs IRC Min Ast). (3) STAGE 2 (ONLY AFTER STAGE-1 DRAWINGS & BBS ARE COMPLETE): Using 05_Report_and_Estimate_Material/ + 00_MASTER_DRAWING_BBS.json, generate the Complete Design Calculation Report and Complete Cost Estimate / BOQ matching my attached Sample Report and Sample Estimate 1:1.";
+      "Read Bridge_Handover_Pack/00_CLIENT_AI_MASTER_INSTRUCTIONS.md FIRST and generate matching GFC drawings, Design Report, and BOQ.";
 
-    let html = `<div class="midas-wrap">`;
+    let html = `<div class="midas-wrap" style="gap:12px">`;
 
-    // CARD 0 (TOP OF STAGE-3): NATIVE 15-SHEET PSC BRIDGE GFC & GAD SUITE (ALL 5 COMPONENTS · 100% PARAMETRIC AUTOCAD R2018 · V6)
-    const n15Tabs = [
-      ["psc_gad_bearings", "🗺️ 1. GAD & Bearings (3×2D)"],
-      ["psci_girder",      "📐 2. L-Girder (4×2D)"],
-      ["cross_girder",     "📐 3. Cross-Girder (3×2D)"],
-      ["solid_slab",       "📐 4. Deck Slab (2×2D)"],
-      ["abutment",         "📐 5. Abutment (3×2D)"],
-    ];
-    const curN15 = state.native15Comp || "psc_gad_bearings";
-    html += `<div class="m-card" id="m-stage3-native15-card" style="padding:16px 20px;border:1.5px solid #047857;background:#ffffff">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <h3 style="margin:0;font-size:15.5px;color:#0f2b46">Native 15-Sheet Bridge GFC &amp; GAD Suite (5 Components · AutoCAD R2018)</h3>
-          <span class="m-badge ok">5×3D BIM · 15 Named 2D Sheets · 124-Bar BBS · IRC:83</span>
+    // 1. EXECUTIVE TOP HEADER BAR (ZERO CLUTTER!)
+    html += `<div class="m-card" style="padding:12px 16px;border:1px solid #cbd5e1;background:linear-gradient(135deg,#f8fafc 0%,#ffffff 100%)">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <div style="font-size:15.5px;font-weight:800;color:#0f2b46;letter-spacing:-0.01em">🏛️ Consultant Delivery &amp; Export Hub</div>
+          <span class="m-badge ok" style="font-weight:700">${hEsc(btRaw)} · ${nSp}×${spanM.toFixed(1).replace(/\.0$/,"")}m · W=${deckW.toFixed(1)}m · ${fndLbl}</span>
+          <span class="m-badge ${activeMidasId ? "ok" : ""}">${activeMidasId ? `✓ MIDAS Synced (${hEsc(activeMidasId)})` : "Stage-1 & 3D Synced"}</span>
         </div>
-        <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
-          <button type="button" class="m-btn primary" id="m-btn-stage3-15sheet-zip" style="background:#047857;border-color:#047857;padding:7px 14px;font-weight:700" ${state.native15ZipLoading ? "disabled" : ""}>
-            ${state.native15ZipLoading ? "⏳ Building 15-Sheet Master Pack..." : "📦 Download Complete 15-Sheet Bridge (.ZIP)"}
+        <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="m-btn sm" id="m-exp-toggle-meta" style="${state.exportMetaOpen ? "background:#0f2b46;color:#fff;border-color:#0f2b46" : ""}">
+            📝 Project &amp; Titleblock ${state.exportMetaOpen ? "▴" : "▾"}
           </button>
-          <button type="button" class="m-btn sm" id="m-btn-stage3-15sheet-pdfzip" style="border-color:#b91c1c;color:#b91c1c;background:#fef2f2;font-weight:700" ${state.native15ZipLoading ? "disabled" : ""}>
-            📄 15-Sheet DXF + White PDFs (.ZIP)
+          <button type="button" class="m-btn sm" id="m-exp-toggle-ai" style="${state.exportAiOpen ? "background:#4338ca;color:#fff;border-color:#4338ca;font-weight:700" : "border-color:#4338ca;color:#4338ca;background:#eef2ff;font-weight:700"}">
+            🤖 Export AI Assistant ${state.exportAiOpen ? "● ON" : "○ Open"}
           </button>
         </div>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid #e2e8f0">
-        ${n15Tabs.map(([cid, lbl]) => {
-          const active = curN15 === cid;
-          return `<button type="button" class="m-btn sm" data-m-n15-comp="${hEsc(cid)}" style="${active ? "background:#0f2b46;color:#fff;border-color:#0f2b46;font-weight:800" : "background:#f8fafc;color:#0f2b46;border-color:#cbd5e1;font-weight:600"}">${lbl}</button>`;
+      ${state.exportMetaOpen ? `
+        <div class="gfc-meta-grid" style="margin-top:12px;padding-top:12px;border-top:1px solid #e2e8f0">
+          <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Project Title</label><input type="text" id="m-ho-proj" value="${hEsc(state.gfcMeta.project_title)}" placeholder="Auto from Bridge Spec"></div>
+          <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Client / Authority</label><input type="text" id="m-ho-client" value="${hEsc(state.gfcMeta.client_name)}" placeholder="PWD (B&amp;R) / NHAI"></div>
+          <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Consultant Firm</label><input type="text" id="m-ho-cons" value="${hEsc(state.gfcMeta.consultant_name)}" placeholder="AAKLAN INFRA CONSULTANCY"></div>
+          <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Drawing Prefix</label><input type="text" id="m-ho-pref" value="${hEsc(state.gfcMeta.drawing_prefix)}" placeholder="AIC/BRG/2026"></div>
+        </div>
+      ` : ""}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid #e2e8f0">
+        ${[
+          ["gad", `🗺️ 1. 2D GAD Drawings (${activeGadCount}/14)`],
+          ["components", `📐 2. Component GFC Drawings`],
+          ["report", `📘 3. Design Report${state.reportResult && state.reportResult.pdf_pages ? ` (${state.reportResult.pdf_pages}p)` : ""}`],
+          ["boq", `💰 4. BOQ & Cost Estimate${state.estResult && state.estResult.estimate ? ` (₹${Number(state.estResult.estimate.financials.grand_total_crore).toFixed(2)} Cr)` : ""}`],
+        ].map(([tid, lbl]) => {
+          const on = curTab === tid;
+          return `<button type="button" class="m-btn sm" data-m-exp-tab="${tid}" style="padding:7px 14px;border-radius:8px;${on ? "background:#0f2b46;color:#fff;border-color:#0f2b46;font-weight:800;box-shadow:0 2px 6px rgba(15,43,70,0.18)" : "background:#ffffff;color:#334155;border-color:#cbd5e1;font-weight:600"}">${lbl}</button>`;
         }).join("")}
       </div>
-      <div id="m-stage3-native15-host" style="min-height:220px"><div style="padding:20px;text-align:center;color:#64748b;font-size:12px">⏳ Loading live AutoCAD R2018 drawing sheet…</div></div>
     </div>`;
 
-    // CARD 1: CLEAN 3D CONCRETE & EXPLAINED MIDAS DEMAND HANDOVER EXPORT (ZERO 3D REBAR!)
-    html += `<div class="m-card" id="m-stage4-handover-card" style="padding:16px 20px">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <h3 style="margin:0;font-size:15.5px;color:#0f2b46">Bridge Concrete &amp; MIDAS Explained Handover</h3>
-          <span class="m-badge ${activeMidasId ? "ok" : ""}">${activeMidasId ? `MIDAS Linked · ${hEsc(activeMidasId)}` : "Stage-1 + IRC Demand Synced"}</span>
-          <span class="m-badge ok">Schema v1.2 · Zero 3D Steel</span>
+    // 2. MAIN WORKSPACE GRID (LEFT: ACTIVE DELIVERY TAB | RIGHT: DOCKED EXPORT AI CHATBOT)
+    html += `<div style="display:grid;grid-template-columns:${state.exportAiOpen ? "minmax(0,1fr) 335px" : "minmax(0,1fr)"};gap:12px;align-items:start">`;
+
+    // LEFT COLUMN: TAB CONTENT
+    html += `<div style="display:flex;flex-direction:column;gap:12px;min-width:0">`;
+
+    if (curTab === "gad") {
+      const gm = state.gadMode || "standard";
+      const sRes = state.gadStdResult && state.gadStdResult.ok ? state.gadStdResult : null;
+      const g3Res = state.gad3d2dResult && state.gad3d2dResult.ok ? state.gad3d2dResult : null;
+      html += `<div class="m-card" id="m-exp-gad-card" style="padding:16px 18px;border:1.5px solid #047857;background:#ffffff">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <button type="button" class="m-btn sm" data-m-gad-mode="standard" style="${gm === "standard" ? "background:#047857;color:#fff;border-color:#047857;font-weight:800" : "background:#f8fafc;color:#0f2b46;border-color:#cbd5e1"}">
+              📐 Standard Variable GAD (SH-01 &amp; SH-02)
+            </button>
+            <button type="button" class="m-btn sm" data-m-gad-mode="3d_to_2d" style="${gm === "3d_to_2d" ? "background:#0369a1;color:#fff;border-color:#0369a1;font-weight:800" : "background:#f8fafc;color:#0f2b46;border-color:#cbd5e1"}">
+              🧊 Live 3D → 2D Projected GAD (Actual 3D Model)
+            </button>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${gm === "standard" ? `
+              <button type="button" class="m-btn sm primary" id="m-btn-std-gad-render" style="background:#047857;border-color:#047857;font-weight:700" ${state.gadStdLoading ? "disabled" : ""}>
+                ${state.gadStdLoading ? "⏳ Rendering SH-01 & SH-02..." : "🔄 Refresh Standard GAD"}
+              </button>
+              ${sRes && sRes.zip_url ? `<a class="m-btn sm primary" href="${hEsc(sRes.zip_url)}" download="${hEsc(sRes.zip_filename || "Standard_GAD.zip")}" style="background:#0f2b46;border-color:#0f2b46;text-decoration:none;font-weight:700">📦 Download Both Sheets (.ZIP)</a>` : ""}
+            ` : `
+              <button type="button" class="m-btn sm primary" id="m-btn-3d2d-gad-render" style="background:#0369a1;border-color:#0369a1;font-weight:700" ${state.gad3d2dLoading ? "disabled" : ""}>
+                ${state.gad3d2dLoading ? "⏳ Projecting 3D Concrete..." : "🧊 Generate 3D → 2D A1 GAD (.DXF + .PDF)"}
+              </button>
+              ${g3Res && g3Res.dxf_url ? `<a class="m-btn sm" href="${hEsc(g3Res.dxf_url)}" download="${hEsc(g3Res.dxf_filename)}" style="text-decoration:none;font-weight:700">⬇ .DXF</a>` : ""}
+              ${g3Res && g3Res.pdf_url ? `<a class="m-btn sm" href="${hEsc(g3Res.pdf_url)}" download="${hEsc(g3Res.pdf_filename)}" style="border-color:#b91c1c;color:#b91c1c;background:#fef2f2;text-decoration:none;font-weight:700">⬇ White .PDF</a>` : ""}
+            `}
+          </div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <button type="button" class="m-btn primary" id="m-btn-export-handover-zip" style="background:#0f766e;border-color:#0f766e;padding:8px 16px;font-weight:700" ${state.handoverLoading ? "disabled" : ""}>
-            ${state.handoverLoading ? "⏳ Exporting..." : "📦 Export Handover Pack (.ZIP)"}
+
+        <div style="padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;margin-bottom:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px">
+            <div style="font-size:11.8px;font-weight:800;color:#0f2b46">🧩 Add / Remove GAD Components <span style="font-weight:500;color:#64748b">(100% variable-connected standard layout — toggle any item live)</span></div>
+            <div style="display:flex;gap:5px">
+              <button type="button" class="m-btn sm" id="m-gad-preset-all" style="font-size:10.5px;padding:2px 8px">All 14 ON</button>
+              <button type="button" class="m-btn sm" id="m-gad-preset-min" style="font-size:10.5px;padding:2px 8px">Minimal (5)</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px">
+            ${_EXPORT_GAD_CATALOG.map(it => {
+              const on = Boolean(state.gadComponents && state.gadComponents[it.key]);
+              return `<button type="button" data-m-gad-comp="${it.key}" style="cursor:pointer;font-size:11px;padding:4px 9px;border-radius:999px;border:1px solid ${on ? "#047857" : "#cbd5e1"};background:${on ? "#ecfdf5" : "#ffffff"};color:${on ? "#065f46" : "#64748b"};font-weight:${on ? "700" : "500"};transition:all .15s">
+                ${on ? "✓" : "+"} ${hEsc(it.label)}
+              </button>`;
+            }).join("")}
+          </div>
+          ${(state.gadCustomNotes || []).length ? `
+            <div style="margin-top:8px;font-size:11px;color:#334155;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+              <b>Custom GAD Notes:</b>
+              ${state.gadCustomNotes.map((nt, i) => `<span style="background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;padding:2px 7px;border-radius:6px">${hEsc(nt)} <span data-m-rm-gnote="${i}" style="cursor:pointer;font-weight:800;margin-left:4px">×</span></span>`).join("")}
+            </div>
+          ` : ""}
+        </div>
+
+        ${gm === "standard" ? (
+          state.gadStdLoading ? `<div style="padding:36px;text-align:center;color:#047857;font-size:13px;font-weight:600">⏳ Generating variable-driven Standard GAD SH-01 &amp; SH-02 (AutoCAD R2018 + White A1 PDF)...</div>` :
+          sRes ? `
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px">
+              ${(sRes.sheets || []).map(sh => `
+                <div style="border:1px solid #cbd5e1;border-radius:10px;background:#fff;overflow:hidden;display:flex;flex-direction:column">
+                  <div style="padding:8px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;gap:6px">
+                    <div style="font-size:12px;font-weight:800;color:#0f2b46">${hEsc(sh.sheet_title)}</div>
+                    <span class="m-badge ok" style="font-size:10px">0 OOB · ${sh.native_dimensions || 0} Dims</span>
+                  </div>
+                  ${sh.png_url ? `<img src="${hEsc(sh.png_url)}" alt="${hEsc(sh.sheet_title)}" data-m-direct-prev="${hEsc(sh.png_url)}" data-m-direct-title="${hEsc(sh.sheet_title)}" style="width:100%;height:260px;object-fit:contain;background:#ffffff;cursor:zoom-in;padding:6px"/>` : ""}
+                  <div style="padding:8px 10px;background:#f8fafc;border-top:1px solid #e2e8f0;display:flex;gap:6px">
+                    ${sh.dxf_url ? `<a class="m-btn sm primary" href="${hEsc(sh.dxf_url)}" download="${hEsc(sh.dxf_filename)}" style="flex:1;text-align:center;background:#0f2b46;border-color:#0f2b46;text-decoration:none;font-weight:700">⬇ AutoCAD .DXF</a>` : ""}
+                    ${sh.pdf_url ? `<a class="m-btn sm" href="${hEsc(sh.pdf_url)}" download="${hEsc(sh.pdf_filename)}" style="flex:1;text-align:center;border-color:#b91c1c;color:#b91c1c;background:#fef2f2;text-decoration:none;font-weight:700">⬇ White A1 .PDF</a>` : ""}
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          ` : `<div style="padding:28px;text-align:center;color:#64748b;font-size:12.5px">Click <b>🔄 Refresh Standard GAD</b> to render live SH-01 &amp; SH-02 sheets from your active bridge variables.</div>`
+        ) : (
+          state.gad3d2dLoading ? `<div style="padding:36px;text-align:center;color:#0369a1;font-size:13px;font-weight:600">⏳ Projecting live 3D concrete bridge model (Elevation + Top Plan + End Elevation + Mid-Span Slice) onto A1 sheet...</div>` :
+          g3Res ? `
+            <div style="border:1px solid #bae6fd;border-radius:10px;background:#fff;overflow:hidden">
+              <div style="padding:8px 12px;background:#f0f9ff;border-bottom:1px solid #bae6fd;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+                <div style="font-size:12.5px;font-weight:800;color:#075985">🧊 Live 3D → 2D Projected A1 GAD — ${hEsc(g3Res.dxf_filename)}</div>
+                <span class="m-badge ok">Z-Buffer HLR · 0 OOB · ${(g3Res.component_groups_included || []).length} Concrete Groups</span>
+              </div>
+              ${g3Res.png_url ? `<img src="${hEsc(g3Res.png_url)}" alt="3D to 2D Projected A1 GAD" data-m-direct-prev="${hEsc(g3Res.png_url)}" data-m-direct-title="Live 3D → 2D Projected A1 GAD" style="width:100%;max-height:420px;object-fit:contain;background:#ffffff;cursor:zoom-in;padding:8px"/>` : ""}
+            </div>
+          ` : `<div style="padding:32px;text-align:center;background:#f0f9ff;border:1px dashed #7dd3fc;border-radius:10px;color:#075985;font-size:12.5px">Click <b>🧊 Generate 3D → 2D A1 GAD</b> to project your live 3D concrete model directly into an A1-bordered, dimensioned GAD (.DXF + White .PDF). Active component chips above filter the 3D concrete groups automatically!</div>`
+        )}
+      </div>`;
+    }
+
+    if (curTab === "components") {
+      html += `<div class="m-card" id="m-stage3-native15-card" style="padding:16px 18px;border:1.5px solid #047857;background:#ffffff">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <h3 style="margin:0;font-size:15px;color:#0f2b46">${hEsc(compPack.packTitle)}</h3>
+            <span class="m-badge ok">Bridge-Type Synced · 100% Parametric BBS</span>
+          </div>
+          <div style="display:flex;gap:7px;flex-wrap:wrap">
+            <button type="button" class="m-btn primary sm" id="m-btn-stage3-15sheet-zip" style="background:#047857;border-color:#047857;font-weight:700" ${state.native15ZipLoading ? "disabled" : ""}>
+              ${state.native15ZipLoading ? "⏳ Building Master Pack..." : "📦 Download Complete Pack (.ZIP)"}
+            </button>
+            <button type="button" class="m-btn sm" id="m-btn-stage3-15sheet-pdfzip" style="border-color:#b91c1c;color:#b91c1c;background:#fef2f2;font-weight:700" ${state.native15ZipLoading ? "disabled" : ""}>
+              📄 All DXF + White PDFs (.ZIP)
+            </button>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid #e2e8f0">
+          ${compPack.tabs.map(([cid, lbl]) => {
+            const active = curComp === cid;
+            return `<button type="button" class="m-btn sm" data-m-n15-comp="${hEsc(cid)}" style="${active ? "background:#0f2b46;color:#fff;border-color:#0f2b46;font-weight:800" : "background:#f8fafc;color:#0f2b46;border-color:#cbd5e1;font-weight:600"}">${lbl}</button>`;
+          }).join("")}
+        </div>
+        <div id="m-stage3-native15-host" style="min-height:240px"><div style="padding:20px;text-align:center;color:#64748b;font-size:12px">⏳ Loading live AutoCAD R2018 component sheet…</div></div>
+      </div>`;
+    }
+
+    if (curTab === "report") {
+      const rr = state.reportResult && state.reportResult.ok ? state.reportResult : null;
+      const curScope = state.reportScope || "complete";
+      const curDepth = state.reportDetailLevel || "comprehensive";
+      html += `<div class="m-card" id="m-exp-report-card" style="padding:16px 18px;border:1.5px solid #1d4ed8;background:#ffffff">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+          <div>
+            <h3 style="margin:0;font-size:15.5px;color:#0f2b46">📘 Consultant Design Calculation Report (IRC / MoRTH Submission)</h3>
+            <div style="font-size:11.8px;color:#64748b;margin-top:2px">Editable Word (.DOCX), Print-Ready Vector (.PDF), Formula Excel (.XLSX) &amp; Complete Submission (.ZIP)</div>
+          </div>
+          <button type="button" class="m-btn primary" id="m-btn-exp-gen-report" style="background:#1d4ed8;border-color:#1d4ed8;padding:8px 16px;font-weight:800" ${state.reportLoading ? "disabled" : ""}>
+            ${state.reportLoading ? "⏳ Generating Multi-Page Report..." : "📘 Generate Design Report (.DOCX + .PDF + .ZIP)"}
           </button>
-          <button type="button" class="m-btn sm" id="m-btn-export-ho-conc" ${state.handoverLoading ? "disabled" : ""}>🧊 3D Concrete (.DXF)</button>
-          <button type="button" class="m-btn sm" id="m-btn-export-ho-guide" ${state.handoverLoading ? "disabled" : ""}>📘 Antigravity / Claude Guide (.MD)</button>
-          <button type="button" class="m-btn sm" id="m-btn-export-ho-md" ${state.handoverLoading ? "disabled" : ""}>📄 Explained Dossier (.MD)</button>
-          <button type="button" class="m-btn sm" id="m-btn-export-ho-json" ${state.handoverLoading ? "disabled" : ""}>📋 Handover (.JSON)</button>
         </div>
-      </div>
 
-      <div class="gfc-meta-grid">
-        <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Project Title</label><input type="text" id="m-ho-proj" value="${hEsc(state.gfcMeta.project_title)}" placeholder="Auto"></div>
-        <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Client</label><input type="text" id="m-ho-client" value="${hEsc(state.gfcMeta.client_name)}" placeholder="PWD (B&amp;R) / NHAI"></div>
-        <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Consultant</label><input type="text" id="m-ho-cons" value="${hEsc(state.gfcMeta.consultant_name)}" placeholder="DESIGN LINE CONSULTANCY SERVICES"></div>
-        <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Drawing Prefix</label><input type="text" id="m-ho-pref" value="${hEsc(state.gfcMeta.drawing_prefix)}" placeholder="DLCS/BRG/26"></div>
-        <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">SOR Basis</label>
-          <select id="m-ho-sor">
-            <option value="haryana_hsr_ch27" ${curSor === "haryana_hsr_ch27" ? "selected" : ""}>Haryana HSR</option>
-            <option value="jk_jammu_sor_2022_24" ${curSor === "jk_jammu_sor_2022_24" ? "selected" : ""}>J&amp;K SOR</option>
-          </select>
-        </div>
-      </div>
-      ${(() => {
-        const sQ = snap.shape_adjusted_quantities;
-        const sW = (snap.shape_combination_warnings || []).filter(w => w.level === "warning" || w.level === "error");
-        const sLbl = window.DLComponentShapes && window.DLComponentShapes.getPresetLabel ? window.DLComponentShapes.getPresetLabel(snap.component_shapes) : "NHAI / IRC Standard";
-        return `<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:${sW.length ? "#fffbeb" : "#f0fdf4"};border:1px solid ${sW.length ? "#f59e0b" : "#bbf7d0"};display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:11.8px">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;margin-bottom:12px">
           <div>
-            <b>📐 Output Synced Shapes (${hEsc(sLbl)}):</b>
-            ${sQ ? `Footings+Caps <b>${(sQ.pier_footings_m3 + sQ.pier_caps_m3 + sQ.abut_footings_m3 + sQ.abut_caps_m3).toFixed(1)} m³</b> · Wing/Return Walls <b>${sQ.wing_return_walls_m3.toFixed(1)} m³</b> (${sQ.wing_rebar_mt.toFixed(2)} MT) · Shape Δ <b>${sQ.delta_vs_flat_m3 >= 0 ? "+" : ""}${sQ.delta_vs_flat_m3.toFixed(1)} m³</b>` : ""}
-            ${sW.length ? ` · <span style="color:#b45309;font-weight:700">⚠ ${sW.length} Shape Warning</span>` : ` · <span style="color:#0f766e;font-weight:700">✓ All Shapes Valid</span>`}
+            <label style="font-size:11px;font-weight:700;color:#0f2b46;display:block;margin-bottom:4px">Report Volume / Scope</label>
+            <select id="m-exp-rep-scope" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px">
+              <option value="complete" ${curScope === "complete" ? "selected" : ""}>Complete Bridge Submission Report (All Volumes)</option>
+              <option value="superstructure" ${curScope === "superstructure" ? "selected" : ""}>Vol. 1 — Superstructure &amp; Deck Slab Only</option>
+              <option value="substructure" ${curScope === "substructure" ? "selected" : ""}>Vol. 2 — Substructure &amp; Foundation Only</option>
+              <option value="bearings_bbs" ${curScope === "bearings_bbs" ? "selected" : ""}>Vol. 3 — Bearings, IS:2502 BBS &amp; BOQ</option>
+            </select>
           </div>
-          <button type="button" class="m-btn sm" id="m-ho-open-shapes">📐 Shapes</button>
-        </div>
-        <div style="margin-top:8px;padding:8px 12px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:11.8px">
           <div>
-            <b style="color:#065f46">🧊 2-Stage Handover Pack (100% Concrete + Explained MIDAS Demand + Report &amp; Estimate Material · Zero App 3D Steel):</b>
-            <span style="color:#1e293b">Bundles <code>Bridge_3D_Concrete_Only.dxf</code> (0 rebar), <code>COMPONENT_CONCRETE_AND_MIDAS_EXPLAINED.md</code>, <code>05_Report_and_Estimate_Material/</code> (Calculation Dossier + Measurement Sheet + SOR Cards), &amp; Portable Toolkit so <b>Antigravity / Claude</b> builds <b>Stage-1 Drawings &amp; BBS</b> from your Sample Drawing FIRST, and <b>Stage-2 Complete Report &amp; Estimate</b> from your Sample Report &amp; Sample Estimate AFTER!</span>
+            <label style="font-size:11px;font-weight:700;color:#0f2b46;display:block;margin-bottom:4px">Calculation Depth</label>
+            <select id="m-exp-rep-depth" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px">
+              <option value="comprehensive" ${curDepth === "comprehensive" ? "selected" : ""}>Comprehensive Proof-Check (45–65+ pp · Ch. 0–13 + Annex A–E)</option>
+              <option value="executive" ${curDepth === "executive" ? "selected" : ""}>Executive Summary Report (~30 pp · Ch. 0–13)</option>
+            </select>
           </div>
-          <span class="m-badge ok">Antigravity &amp; Claude Ready</span>
-        </div>`;
-      })()}
-
-      ${hr ? `
-        <div style="margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper)">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:${hr.preview_url ? "10px" : "0"}">
-            <div style="font-size:12.5px">
-              <span class="m-badge ${hrStale ? "warn" : "ok"}" style="margin-right:6px">${hrStale ? "Outdated" : "✓ Schema v1.2 Verified"}</span>
-              <b><code>${hEsc(hr.zip_filename)}</code></b> <span style="color:var(--ink2)">(${hr.zip_size_kb} KB · ${hr.entity_counts ? hr.entity_counts.concrete_meshes : 0} Concrete Meshes · 0 Rebar Entities · ${(hr.present_components || []).length} Explained Components)</span>
-            </div>
-            <div style="display:inline-flex;gap:6px;flex-wrap:wrap">
-              <a class="m-btn sm primary" href="${hEsc(hr.zip_url)}" download="${hEsc(hr.zip_filename)}" style="background:#0f766e;border-color:#0f766e">Save .ZIP</a>
-              <a class="m-btn sm" href="${hEsc(hr.dxf_conc_url)}" download="${hEsc(hr.dxf_conc_filename)}">Concrete .DXF</a>
-              ${hr.client_ai_guide_url ? `<a class="m-btn sm" href="${hEsc(hr.client_ai_guide_url)}" download="${hEsc(hr.client_ai_guide_filename)}">AI Guide .MD</a>` : ""}
-              ${hr.explained_md_url ? `<a class="m-btn sm" href="${hEsc(hr.explained_md_url)}" download="${hEsc(hr.explained_md_filename)}">Explained .MD</a>` : ""}
-              <a class="m-btn sm" href="${hEsc(hr.handover_json_url)}" download="${hEsc(hr.handover_json_filename)}">.JSON</a>
+          <div>
+            <label style="font-size:11px;font-weight:700;color:#0f2b46;display:block;margin-bottom:4px">Add Custom Report Note (Optional)</label>
+            <div style="display:flex;gap:5px">
+              <input type="text" id="m-exp-rep-note-inp" placeholder="e.g. Verify SBC 280 kPa at site" style="flex:1;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px"/>
+              <button type="button" class="m-btn sm" id="m-exp-rep-note-add">+ Add</button>
             </div>
           </div>
-          ${hr.preview_url ? `<div class="gfc-preview-frame"><img src="${hEsc(hr.preview_url)}" alt="3D Bridge Concrete Model Preview" id="m-ho-prev-img" style="max-height:340px;object-fit:contain;margin:0 auto;display:block"></div>` : ""}
         </div>
-      ` : ""}
-    </div>`;
 
-    // CARD 2: DIRECT 3D-SYNCED AUTOCAD .DXF DRAWINGS (GAD + SECTIONS + REBAR DETAILING) & COMPLETE 3D TEMPLATE PACK (K-175)
-    const gp = state.directGfcPackResult && state.directGfcPackResult.ok ? state.directGfcPackResult : null;
-    html += `<div class="m-card" id="m-stage4-direct-dxf-card" style="padding:16px 20px">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <h3 style="margin:0;font-size:15px;color:#0f2b46">3D-Synced AutoCAD Drawings (.DXF) &amp; Complete 3D Templates</h3>
-          <span class="m-badge ok">Actual 3D Data · GAD · Sections · Rebar BBS</span>
+        <details style="margin-bottom:12px;border:1px solid #e2e8f0;border-radius:8px;padding:8px 12px;background:#fff">
+          <summary style="cursor:pointer;font-size:11.8px;font-weight:700;color:#334155">📑 Select Chapters &amp; Proof-Check Annexes (${(state.reportChapters || []).length}/${_EXPORT_REPORT_CHAPTERS.length} selected)</summary>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+            ${_EXPORT_REPORT_CHAPTERS.map(([cid, clbl]) => {
+              const on = (state.reportChapters || []).includes(cid);
+              return `<label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:3px 8px;border-radius:6px;border:1px solid ${on ? "#93c5fd" : "#e2e8f0"};background:${on ? "#eff6ff" : "#f8fafc"};cursor:pointer">
+                <input type="checkbox" class="m-exp-rep-ch" value="${cid}" ${on ? "checked" : ""}/> ${hEsc(clbl)}
+              </label>`;
+            }).join("")}
+          </div>
+        </details>
+
+        ${(state.reportCustomNotes || []).length ? `
+          <div style="margin-bottom:10px;font-size:11.2px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <b>Custom Report Notes:</b>
+            ${state.reportCustomNotes.map((nt, i) => `<span style="background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;padding:2px 8px;border-radius:6px">${hEsc(nt)} <span data-m-rm-rnote="${i}" style="cursor:pointer;font-weight:800;margin-left:4px">×</span></span>`).join("")}
+          </div>
+        ` : ""}
+
+        ${rr ? `
+          <div style="padding:12px 14px;border-radius:10px;border:1px solid #bfdbfe;background:#eff6ff">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <span class="m-badge ok" style="font-weight:800">✓ ${rr.pdf_pages || 0} Submission Pages Ready</span>
+                <span class="m-badge ${rr.all_pass ? "ok" : "warn"}">${rr.checks_count || 0} IRC Checks ${rr.all_pass ? "PASS" : "REVIEW"}</span>
+                <span style="font-size:11.8px;color:#334155"><b>Steel:</b> ${Number(rr.total_steel_mt || 0).toFixed(2)} MT · <b>Chapters:</b> ${(rr.chapters_included || []).length}</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <a class="m-btn sm primary" href="${hEsc(rr.pdf_url)}" download="${hEsc(rr.pdf_filename)}" style="background:#b91c1c;border-color:#b91c1c;text-decoration:none;font-weight:700">📄 Download .PDF (${rr.pdf_size_kb} KB)</a>
+                <a class="m-btn sm primary" href="${hEsc(rr.docx_url)}" download="${hEsc(rr.docx_filename)}" style="background:#1d4ed8;border-color:#1d4ed8;text-decoration:none;font-weight:700">📝 Word .DOCX (${rr.docx_size_kb} KB)</a>
+                <a class="m-btn sm" href="${hEsc(rr.xlsx_url)}" download="${hEsc(rr.xlsx_filename)}" style="border-color:#047857;color:#047857;background:#ecfdf5;text-decoration:none;font-weight:700">📊 Excel .XLSX</a>
+                <a class="m-btn sm" href="${hEsc(rr.zip_url)}" download="${hEsc(rr.zip_filename)}" style="text-decoration:none;font-weight:700">📦 Complete .ZIP</a>
+              </div>
+            </div>
+            ${(rr.preview_urls || []).length ? `
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px">
+                ${rr.preview_urls.map((u, idx) => `<img src="${hEsc(u)}" alt="Report Page Preview" data-m-direct-prev="${hEsc(u)}" data-m-direct-title="Design Calculation Report Preview #${idx + 1}" style="width:100%;height:150px;object-fit:contain;background:#fff;border:1px solid #cbd5e1;border-radius:6px;cursor:zoom-in;padding:3px"/>`).join("")}
+              </div>
+            ` : ""}
+          </div>
+        ` : `<div style="padding:26px;text-align:center;border:1px dashed #93c5fd;border-radius:10px;background:#f8fafc;color:#475569;font-size:12.5px">Select your Volume &amp; Depth above and click <b>📘 Generate Design Report</b> (or ask the Export AI Assistant on the right) to build your full 45–65+ page IRC Calculation Report.</div>`}
+      </div>`;
+    }
+
+    if (curTab === "boq") {
+      const er = state.estResult && state.estResult.ok ? state.estResult : null;
+      const fin = er && er.estimate ? er.estimate.financials : null;
+      const pts = er && er.estimate ? (er.estimate.part_totals || []) : [];
+      html += `<div class="m-card" id="m-exp-boq-card" style="padding:16px 18px;border:1.5px solid #b45309;background:#ffffff">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+          <div>
+            <h3 style="margin:0;font-size:15.5px;color:#0f2b46">💰 MoRTH Bill 6A/6B BOQ &amp; Detailed Bridge Cost Estimate</h3>
+            <div style="font-size:11.8px;color:#64748b;margin-top:2px">9-Sheet Live-Formula Excel (.XLSX) + Submission Estimate (.PDF) + Editable Word (.DOCX) · Synced 1:1 with 3D BBS</div>
+          </div>
+          <button type="button" class="m-btn primary" id="m-btn-exp-gen-est" style="background:#b45309;border-color:#b45309;padding:8px 16px;font-weight:800" ${state.estLoading ? "disabled" : ""}>
+            ${state.estLoading ? "⏳ Computing 9-Sheet BOQ..." : "💰 Generate Detailed BOQ Estimate"}
+          </button>
         </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;padding:10px 12px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;margin-bottom:12px">
+          <div style="grid-column:span 2">
+            <label style="font-size:11px;font-weight:700;color:#78350f;display:block;margin-bottom:3px">Active SOR Schedule</label>
+            <select id="m-exp-est-sor" style="width:100%;padding:5px 8px;border:1px solid #fcd34d;border-radius:6px;font-size:12px;background:#fff">
+              <option value="jk_jammu_sor_2022_24" ${state.estSorId === "jk_jammu_sor_2022_24" ? "selected" : ""}>J&amp;K Jammu SOR 2022–24 (Default)</option>
+              <option value="haryana_hsr_2021" ${state.estSorId === "haryana_hsr_2021" ? "selected" : ""}>Haryana HSR Schedule of Rates</option>
+              <option value="morth_standard_sor" ${state.estSorId === "morth_standard_sor" ? "selected" : ""}>MoRTH / NHAI Standard Data Book</option>
+            </select>
+          </div>
+          <div><label style="font-size:11px;font-weight:700;color:#78350f;display:block;margin-bottom:3px">GST (%)</label><input type="number" step="0.5" id="m-exp-est-gst" value="${state.estGstPct}" style="width:100%;padding:5px 7px;border:1px solid #fcd34d;border-radius:6px;font-size:12px"/></div>
+          <div><label style="font-size:11px;font-weight:700;color:#78350f;display:block;margin-bottom:3px">Contingency (%)</label><input type="number" step="0.5" id="m-exp-est-cont" value="${state.estContPct}" style="width:100%;padding:5px 7px;border:1px solid #fcd34d;border-radius:6px;font-size:12px"/></div>
+          <div><label style="font-size:11px;font-weight:700;color:#78350f;display:block;margin-bottom:3px">QC Testing (%)</label><input type="number" step="0.5" id="m-exp-est-qc" value="${state.estQcPct}" style="width:100%;padding:5px 7px;border:1px solid #fcd34d;border-radius:6px;font-size:12px"/></div>
+          <div><label style="font-size:11px;font-weight:700;color:#78350f;display:block;margin-bottom:3px">Lead / Hilly (%)</label><input type="number" step="0.5" id="m-exp-est-lead" value="${state.estLeadPct}" style="width:100%;padding:5px 7px;border:1px solid #fcd34d;border-radius:6px;font-size:12px"/></div>
+        </div>
+
+        ${er && fin ? `
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:12px">
+            <div style="padding:10px 12px;border-radius:8px;background:#fef3c7;border:1px solid #f59e0b"><div style="font-size:10.5px;color:#92400e;font-weight:700">GRAND TOTAL (INCL. GST)</div><div style="font-size:17px;font-weight:900;color:#78350f">₹ ${Number(fin.grand_total_crore).toFixed(2)} Cr</div><div style="font-size:10.5px;color:#92400e">₹ ${Number(fin.grand_total_lakh).toFixed(1)} Lakh</div></div>
+            <div style="padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1"><div style="font-size:10.5px;color:#475569;font-weight:700">CIVIL WORKS BASE</div><div style="font-size:16px;font-weight:800;color:#0f2b46">₹ ${(Number(fin.civil_works_inr)/1e5).toFixed(1)} L</div><div style="font-size:10.5px;color:#64748b">${er.estimate.items_count || 0} SOR Items · ${er.estimate.measurements_count || 0} Take-offs</div></div>
+            <div style="padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1"><div style="font-size:10.5px;color:#475569;font-weight:700">COST / SQM DECK</div><div style="font-size:16px;font-weight:800;color:#0f2b46">₹ ${Math.round(Number(fin.cost_per_sqm_inr || 0)).toLocaleString()}</div><div style="font-size:10.5px;color:#64748b">per m² bridge deck</div></div>
+            <div style="padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1"><div style="font-size:10.5px;color:#475569;font-weight:700">COST / RUNNING METER</div><div style="font-size:16px;font-weight:800;color:#0f2b46">₹ ${(Number(fin.cost_per_rm_inr || 0)/1e5).toFixed(2)} L/m</div><div style="font-size:10.5px;color:#64748b">incl. GST &amp; contingencies</div></div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+            <a class="m-btn sm primary" href="${hEsc(er.xlsx_url)}" download style="background:#047857;border-color:#047857;text-decoration:none;font-weight:800">📊 Download 9-Sheet Live Excel (.XLSX)</a>
+            <a class="m-btn sm primary" href="${hEsc(er.pdf_url)}" download style="background:#b91c1c;border-color:#b91c1c;text-decoration:none;font-weight:700">📄 Submission Estimate (.PDF)</a>
+            <a class="m-btn sm" href="${hEsc(er.docx_url)}" download style="border-color:#1d4ed8;color:#1d4ed8;background:#eff6ff;text-decoration:none;font-weight:700">📝 Editable Word (.DOCX)</a>
+          </div>
+          ${pts.length ? `
+            <table style="width:100%;border-collapse:collapse;font-size:11.5px;background:#fff;border:1px solid #e2e8f0">
+              <thead><tr style="background:#0f2b46;color:#fff"><th style="padding:6px 8px;text-align:left">Bridge Work Part (MoRTH Bill 6A / 6B)</th><th style="padding:6px 8px;text-align:right">Amount (₹ Lakh)</th><th style="padding:6px 8px;text-align:right">Share (%)</th></tr></thead>
+              <tbody>
+                ${pts.map(p => `<tr style="border-bottom:1px solid #e2e8f0"><td style="padding:5px 8px">${hEsc(p.part)}</td><td style="padding:5px 8px;text-align:right;font-weight:700">₹ ${Number(p.amount_lakh || 0).toFixed(2)} L</td><td style="padding:5px 8px;text-align:right">${Number(p.pct_of_civil || 0).toFixed(1)}%</td></tr>`).join("")}
+              </tbody>
+            </table>
+          ` : ""}
+        ` : `<div style="padding:26px;text-align:center;border:1px dashed #fcd34d;border-radius:10px;background:#fffbeb;color:#92400e;font-size:12.5px">Click <b>💰 Generate Detailed BOQ Estimate</b> to compute your 9-Sheet live-formula MoRTH Bill 6A/6B Excel workbook, multi-page PDF, and Word estimate.</div>`}
+      </div>`;
+    }
+
+    // COLLAPSIBLE ADVANCED BIM / 3D DXF / HANDOVER TOOLS (CLOSED BY DEFAULT — ZERO CLUTTER!)
+    html += `<details id="m-exp-adv-drawer" ${state.exportAdvOpen ? "open" : ""} style="border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;padding:10px 14px">
+      <summary style="cursor:pointer;font-size:12.2px;font-weight:700;color:#475569;user-select:none">
+        ⚙ Advanced BIM, 3D Concrete DXF, Raw 3D→2D Views &amp; External AI Handover Tools (Click to expand)
+      </summary>
+      <div style="margin-top:12px;display:flex;flex-direction:column;gap:10px">
         <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
           <input type="file" id="m-inp-complete-3d-zip" accept=".zip,.lsp,.txt" style="display:none"/>
-          <button type="button" class="m-btn primary" id="m-btn-export-direct-gfc-dxf" style="background:#b45309;border-color:#b45309;padding:7px 14px;font-weight:700" ${state.directGfcLoading ? "disabled" : ""}>
-            ${state.directGfcLoading ? "⏳ Generating DXF Pack..." : "📐 Export GAD + Sections + Rebar (.DXF/.PDF)"}
-          </button>
-          <button type="button" class="m-btn sm" id="m-btn-export-3d-rebar-dxf" ${state.direct3dDxfLoading ? "disabled" : ""}>${state.direct3dDxfLoading ? "⏳..." : "🧊 3D Bridge + Rebar (.DXF)"}</button>
-          <button type="button" class="m-btn sm" id="m-btn-export-complete-3d-tpl">📦 Complete 3D Templates (.ZIP)</button>
-          <button type="button" class="m-btn sm" id="m-btn-import-complete-3d-tpl" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:700">📥 Import 3D Templates (.ZIP/.LSP)</button>
-          <button type="button" class="m-btn sm" id="m-btn-open-steel-decision" style="border-color:#0f766e;color:#0f766e;background:#ecfdf5;font-weight:700">📊 Steel Decision Board (All Bars)</button>
-          <button type="button" class="m-btn sm" id="m-btn-export-raw-3d-views" style="border-color:#0369a1;color:#075985;background:#e0f2fe;font-weight:700">🧱 Raw 3D→2D Views — Plan / Top / Elevation / Sections (.DXF)</button>
+          <button type="button" class="m-btn sm primary" id="m-btn-export-handover-zip" style="background:#0f766e;border-color:#0f766e" ${state.handoverLoading ? "disabled" : ""}>${state.handoverLoading ? "⏳..." : "📦 Concrete + MIDAS Handover (.ZIP)"}</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-ho-conc">🧊 3D Concrete (.DXF)</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-3d-rebar-dxf" ${state.direct3dDxfLoading ? "disabled" : ""}>🧊 3D Bridge + Rebar (.DXF)</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-raw-3d-views">🧱 Raw 3D→2D Unformatted Views (.DXF)</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-direct-gfc-dxf" ${state.directGfcLoading ? "disabled" : ""}>📐 Legacy 3D-Synced GFC (.ZIP)</button>
+          <button type="button" class="m-btn sm" id="m-btn-open-steel-decision">📊 Steel Decision Board</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-complete-3d-tpl">📦 3D Templates (.ZIP)</button>
+          <button type="button" class="m-btn sm" id="m-btn-import-complete-3d-tpl">📥 Import 3D Templates</button>
+          <a class="m-btn sm" id="m-btn-download-bridge-skill" href="/api/stage3/download-bridge-skill" download="bridge-gfc-suite.zip" style="text-decoration:none">⬇ AI Skill Pack (.ZIP)</a>
+          <button type="button" class="m-btn sm" id="m-btn-copy-skill-prompt">📋 Copy AI Prompt</button>
         </div>
+        ${hr ? `<div style="font-size:11.5px;color:#334155">Latest Handover: <b><code>${hEsc(hr.zip_filename)}</code></b> (${hr.zip_size_kb} KB) ${hrStale ? "<span class='m-badge warn'>Outdated</span>" : ""} · <a href="${hEsc(hr.zip_url)}" download>Download .ZIP</a> · <a href="${hEsc(hr.dxf_conc_url)}" download>Concrete .DXF</a></div>` : ""}
       </div>
-      <div style="font-size:11.8px;color:var(--ink2)">
-        Directly exports AutoCAD R2018 <code>.DXF</code> &amp; <code>.PDF</code> sheets (General Arrangement Drawing, Sectional Views &amp; Rebar Detailing + IS:2502 BBS) driven 1:1 by your live 3D concrete model and Steel Decision Board bar sizes.
-        <div id="m-raw-views-filter" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:11.5px"><b style="color:#075985">Include components:</b><label><input type="checkbox" class="m-rv-comp" value="superstructure" checked> Superstructure+Girder</label><label><input type="checkbox" class="m-rv-comp" value="cross_girder" checked> Cross Girders</label><label><input type="checkbox" class="m-rv-comp" value="deck_furniture" checked> Deck Furniture</label><label><input type="checkbox" class="m-rv-comp" value="bearings" checked> Bearings</label><label><input type="checkbox" class="m-rv-comp" value="pier" checked> Pier</label><label><input type="checkbox" class="m-rv-comp" value="foundation" checked> Foundation</label><label><input type="checkbox" class="m-rv-comp" value="abutment" checked> Abutment / Return Walls</label><label><input type="checkbox" class="m-rv-comp" value="pitching" checked> Quarter-Cone Pitching</label><label><input type="checkbox" id="m-rv-hidden" checked> Dotted hidden lines</label></div>
-        <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center"><b style="color:#6d28d9">🤖 Drawing Composer AI:</b><input id="m-rv-ai-request" type="text" placeholder="e.g. sirf abutment aur pitching ka elevation + 2 section A1 par, dims ke saath" style="flex:1;min-width:320px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;font-size:11.5px"><button type="button" class="m-btn sm" id="m-btn-raw-ai-compose" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:700">🤖 Make Drawing with AI</button></div>
-      </div>
-      ${gp ? `
-        <div style="margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper)">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
-            <div style="font-size:12.5px">
-              <span class="m-badge ok" style="margin-right:6px">✓ ${(gp.sheets || []).length} AutoCAD .DXF Sheets Ready</span>
-              <b><code>${hEsc(gp.zip_filename || "GFC_Pack.zip")}</code></b>
-            </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
-              ${gp.zip_url ? `<a class="m-btn sm primary" href="${hEsc(gp.zip_url)}" download="${hEsc(gp.zip_filename || "GFC_DXF_Pack.zip")}" style="background:#b45309;border-color:#b45309">⬇ All Sheets (.ZIP)</a>` : ""}
-              ${gp.csv_url ? `<a class="m-btn sm" href="${hEsc(gp.csv_url)}" download="Master_BBS.csv">📋 BBS (.CSV)</a>` : ""}
-            </div>
-          </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px">
-            ${(gp.sheets || []).map(sh => `
-              <div style="padding:8px;border:1px solid var(--line);border-radius:7px;background:#fff;display:flex;flex-direction:column;gap:6px">
-                <div style="font-size:11.5px;font-weight:800;color:#0f2b46">${hEsc(sh.sheet_id || sh.id || "")} · ${hEsc(sh.title || sh.name || "")}</div>
-                ${sh.png_url ? `<img src="${hEsc(sh.png_url)}" alt="${hEsc(sh.title || "")}" data-m-direct-prev="${hEsc(sh.png_url)}" data-m-direct-title="${hEsc(sh.title || sh.sheet_id || "")}" style="width:100%;height:115px;object-fit:contain;background:#f8fafc;border:1px solid #e2e8f0;border-radius:5px;cursor:pointer"/>` : ""}
-                <div style="display:flex;gap:5px;flex-wrap:wrap">
-                  ${sh.dxf_url ? `<a class="m-btn sm" href="${hEsc(sh.dxf_url)}" download="${hEsc(sh.dxf_filename || "sheet.dxf")}" style="flex:1;text-align:center;font-size:11px;padding:3px 6px">⬇ .DXF</a>` : ""}
-                  ${sh.pdf_url ? `<a class="m-btn sm" href="${hEsc(sh.pdf_url)}" download="${hEsc(sh.sheet_id || "sheet")}.pdf" style="flex:1;text-align:center;font-size:11px;padding:3px 6px">⬇ .PDF</a>` : ""}
-                </div>
-              </div>
-            `).join("")}
-          </div>
-        </div>
-      ` : ""}
-    </div>`;
+    </details>`;
 
-    // CARD 3: COMPACT SINGLE-ROW AI SKILL CARD
-    html += `<div class="m-card" id="m-stage4-skill-card" style="padding:14px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
-      <div>
-        <div style="display:flex;align-items:center;gap:8px">
-          <strong style="font-size:14.5px;color:#0f2b46">AI Skill Pack · <code>bridge-gfc-suite</code></strong>
-          <span class="m-badge ok">Antigravity &amp; Claude Code</span>
-        </div>
-        <div style="font-size:12px;color:var(--ink2);margin-top:3px">2D GFC Drawings (.LSP / .DXF / .PDF) · Learned Styles · 4-Vol Design Report · BOQ Estimate</div>
-      </div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <button type="button" class="m-btn sm" id="m-btn-copy-skill-prompt">📋 Copy Prompt</button>
-        <a class="m-btn primary" id="m-btn-download-bridge-skill" href="/api/stage3/download-bridge-skill" download="bridge-gfc-suite.zip" style="background:#4338ca;border-color:#4338ca;padding:8px 16px;font-weight:700;text-decoration:none">
-          ⬇ Download Skill (.ZIP)
-        </a>
-      </div>
-    </div>`;
+    html += `</div>`; // End Left Column
 
-    html += `</div>`;
+    // RIGHT COLUMN: DOCKED EXPORT AI ASSISTANT CHATBOT
+    if (state.exportAiOpen) {
+      html += `<div class="m-card" id="m-exp-ai-dock" style="padding:12px 14px;border:1.5px solid #4338ca;background:#ffffff;display:flex;flex-direction:column;gap:8px;position:sticky;top:12px;margin-bottom:58px">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #e2e8f0;padding-bottom:8px">
+          <div>
+            <div style="font-size:13.5px;font-weight:800;color:#312e81">🤖 Export AI Assistant</div>
+            <div style="font-size:10.5px;color:#64748b">Live-edit GAD · Report · BOQ (EN / हिंदी)</div>
+          </div>
+          <button type="button" class="m-btn sm" id="m-exp-ai-close" style="padding:2px 7px;font-size:11px">✕</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px">
+          ${[
+            ["+ Footpath", "Add footpath to standard GAD"],
+            ["− Pitching", "Remove stone pitching from GAD"],
+            ["🧊 3D→2D GAD", "Switch to 3D to 2D GAD and generate"],
+            ["📘 Super Report", "Make superstructure only design report and generate"],
+            ["💰 GST 12%", "Set GST 12% and generate BOQ estimate"],
+          ].map(([chipLbl, promptTxt]) => `<button type="button" data-m-exp-ai-chip="${hEsc(promptTxt)}" style="cursor:pointer;font-size:10.5px;padding:3px 7px;border-radius:999px;border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;font-weight:600">${chipLbl}</button>`).join("")}
+        </div>
+        <div id="m-exp-ai-feed" style="max-height:360px;min-height:200px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:6px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:11.6px">
+          ${(state.exportAiMessages || []).map(m => `
+            <div style="align-self:${m.role === "user" ? "flex-end" : "flex-start"};max-width:94%;padding:8px 10px;border-radius:9px;background:${m.role === "user" ? "#312e81" : "#ffffff"};color:${m.role === "user" ? "#ffffff" : "#1e293b"};border:1px solid ${m.role === "user" ? "#312e81" : "#cbd5e1"};white-space:pre-line;line-height:1.4">
+              ${hEsc(m.text)}
+              ${(m.actions && m.actions.length) ? `<div style="margin-top:5px;display:flex;flex-direction:column;gap:2px">${m.actions.map(a => `<span style="font-size:10.3px;color:#047857;font-weight:700">✓ ${hEsc(a)}</span>`).join("")}</div>` : ""}
+            </div>
+          `).join("")}
+          ${state.exportAiBusy ? `<div style="font-size:11px;color:#4338ca;font-weight:600">⏳ Applying your command...</div>` : ""}
+        </div>
+        <div style="display:flex;gap:6px">
+          <input type="text" id="m-exp-ai-input" placeholder="e.g. footpath jod do, pitching hatao..." style="flex:1;padding:7px 9px;border:1px solid #cbd5e1;border-radius:7px;font-size:11.8px" ${state.exportAiBusy ? "disabled" : ""}/>
+          <button type="button" class="m-btn sm primary" id="m-exp-ai-send" style="background:#4338ca;border-color:#4338ca;font-weight:700;padding:6px 12px" ${state.exportAiBusy ? "disabled" : ""}>Send</button>
+        </div>
+      </div>`;
+    }
+
+    html += `</div></div>`; // End Grid & Wrap
     body.innerHTML = html;
 
-    // Wire CARD 0: Native 15-Sheet Bridge GFC & GAD Suite right inside Stage-3!
+    // Auto-scroll Export AI chat feed
+    const aiFeed = document.getElementById("m-exp-ai-feed");
+    if (aiFeed) aiFeed.scrollTop = aiFeed.scrollHeight;
+
+    // Wire Header & Tab Switching
+    const tMeta = document.getElementById("m-exp-toggle-meta");
+    if (tMeta) tMeta.onclick = () => { state.exportMetaOpen = !state.exportMetaOpen; renderDrawingsPanel(); };
+    const tAi = document.getElementById("m-exp-toggle-ai");
+    if (tAi) tAi.onclick = () => { state.exportAiOpen = !state.exportAiOpen; renderDrawingsPanel(); };
+    const cAi = document.getElementById("m-exp-ai-close");
+    if (cAi) cAi.onclick = () => { state.exportAiOpen = false; renderDrawingsPanel(); };
+    const advDet = document.getElementById("m-exp-adv-drawer");
+    if (advDet) advDet.ontoggle = () => { state.exportAdvOpen = advDet.open; };
+
+    body.querySelectorAll("[data-m-exp-tab]").forEach(btn => {
+      btn.onclick = () => {
+        state.exportTab = btn.getAttribute("data-m-exp-tab") || "gad";
+        renderDrawingsPanel();
+      };
+    });
+
+    // Wire Tab 1: 2D GAD Controls (Standard Variable GAD + 14 Component Chips + Live 3D->2D GAD)
+    body.querySelectorAll("[data-m-gad-mode]").forEach(btn => {
+      btn.onclick = () => {
+        state.gadMode = btn.getAttribute("data-m-gad-mode") || "standard";
+        renderDrawingsPanel();
+      };
+    });
+    body.querySelectorAll("[data-m-gad-comp]").forEach(btn => {
+      btn.onclick = () => {
+        const k = btn.getAttribute("data-m-gad-comp");
+        if (!k) return;
+        state.gadComponents[k] = !state.gadComponents[k];
+        if (state.gadMode === "standard") _runStandardGadRender();
+        else renderDrawingsPanel();
+      };
+    });
+    const pAll = document.getElementById("m-gad-preset-all");
+    if (pAll) pAll.onclick = () => {
+      _EXPORT_GAD_CATALOG.forEach(it => { state.gadComponents[it.key] = true; });
+      if (state.gadMode === "standard") _runStandardGadRender(); else renderDrawingsPanel();
+    };
+    const pMin = document.getElementById("m-gad-preset-min");
+    if (pMin) pMin.onclick = () => {
+      const core = new Set(["superstructure", "bearings", "foundation", "hydraulic_levels", "girder_inset_and_legend"]);
+      _EXPORT_GAD_CATALOG.forEach(it => { state.gadComponents[it.key] = core.has(it.key); });
+      if (state.gadMode === "standard") _runStandardGadRender(); else renderDrawingsPanel();
+    };
+    body.querySelectorAll("[data-m-rm-gnote]").forEach(el => {
+      el.onclick = () => {
+        const idx = Number(el.getAttribute("data-m-rm-gnote"));
+        state.gadCustomNotes.splice(idx, 1);
+        _runStandardGadRender();
+      };
+    });
+    const btnStdGad = document.getElementById("m-btn-std-gad-render");
+    if (btnStdGad) btnStdGad.onclick = () => _runStandardGadRender();
+    const btn3d2dGad = document.getElementById("m-btn-3d2d-gad-render");
+    if (btn3d2dGad) btn3d2dGad.onclick = () => _run3dTo2dGadRender();
+
+    // Auto-render Standard GAD on first open of Tab 1 (or when bridge parameters changed!)
+    const curGadSig = live3DSig + "|" + JSON.stringify(state.gadComponents) + "|" + (state.gadCustomNotes || []).join(";");
+    if (curTab === "gad" && (state.gadMode || "standard") === "standard" && !state.gadStdLoading && (!state.gadStdResult || state.gadStdSig !== curGadSig)) {
+      _runStandardGadRender();
+    }
+
+    // Wire Tab 2: Bridge-Type-Aware Component GFC Drawings
     const _mountStage3Native15 = (compKey) => {
       const host = document.getElementById("m-stage3-native15-host");
       if (!host) return;
@@ -3101,19 +3688,17 @@
       const snapNow = snapshotStage1();
       const P_now = snapNow.P || {};
       const R_now = snapNow.R || {};
-      // K-213: Pull REAL live Studio override map + resolved active 3D shape template ID!
       const studioOvMap = (window.DL_REBAR_STUDIO && typeof window.DL_REBAR_STUDIO.getLiveStudioOverrideMap === "function")
-        ? window.DL_REBAR_STUDIO.getLiveStudioOverrideMap()
-        : {};
+        ? window.DL_REBAR_STUDIO.getLiveStudioOverrideMap() : {};
       const cEntry = studioOvMap[compKey] || null;
       const liveLayers = (cEntry && Array.isArray(cEntry.layers)) ? cEntry.layers : [];
       const liveParams = (cEntry && cEntry.params && typeof cEntry.params === "object") ? cEntry.params : {};
-      const liveCov = (cEntry && cEntry.cover != null) ? Number(cEntry.cover) : (compKey === "cross_girder" ? 45 : ((compKey === "psci_girder" || compKey === "solid_slab") ? 40 : 50));
+      const liveCov = (cEntry && cEntry.cover != null) ? Number(cEntry.cover) : (compKey === "cross_girder" ? 45 : ((compKey === "psci_girder" || compKey === "solid_slab" || compKey === "tbeam_3g") ? 40 : 50));
       let activeTemplateId = "";
       try {
         if (window.DL_REBAR && typeof window.DL_REBAR.resolveForBridge === "function") {
           const rb = window.DL_REBAR.resolveForBridge(R_now, P_now);
-          const bkMap = { psci_girder: "rcc_girder", cross_girder: "cross_girder", solid_slab: "deck_slab", abutment: "abutment" };
+          const bkMap = { psci_girder: "rcc_girder", tbeam_3g: "rcc_girder", composite_steel_girder: "steel_girder", cross_girder: "cross_girder", solid_slab: "deck_slab", abutment: "abutment", pile_abutment: "abutment", pile_pier: "pier" };
           const bk0 = bkMap[compKey];
           const chosen = rb && rb.resolved && bk0 && rb.resolved[bk0];
           if (chosen && chosen.id) activeTemplateId = String(chosen.id);
@@ -3130,61 +3715,108 @@
         fixedComponent: true,
       });
     };
-    body.querySelectorAll("[data-m-n15-comp]").forEach(btn => {
-      btn.onclick = () => {
-        const cid = btn.getAttribute("data-m-n15-comp");
-        if (!cid) return;
-        state.native15Comp = cid;
-        body.querySelectorAll("[data-m-n15-comp]").forEach(b2 => {
-          const on = b2.getAttribute("data-m-n15-comp") === cid;
-          b2.style.background = on ? "#0f2b46" : "#f8fafc";
-          b2.style.color = on ? "#fff" : "#0f2b46";
-          b2.style.borderColor = on ? "#0f2b46" : "#cbd5e1";
-          b2.style.fontWeight = on ? "800" : "600";
-        });
-        _mountStage3Native15(cid);
+    if (curTab === "components") {
+      body.querySelectorAll("[data-m-n15-comp]").forEach(btn => {
+        btn.onclick = () => {
+          const cid = btn.getAttribute("data-m-n15-comp");
+          if (!cid) return;
+          state.native15Comp = cid;
+          body.querySelectorAll("[data-m-n15-comp]").forEach(b2 => {
+            const on = b2.getAttribute("data-m-n15-comp") === cid;
+            b2.style.background = on ? "#0f2b46" : "#f8fafc";
+            b2.style.color = on ? "#fff" : "#0f2b46";
+            b2.style.borderColor = on ? "#0f2b46" : "#cbd5e1";
+            b2.style.fontWeight = on ? "800" : "600";
+          });
+          _mountStage3Native15(cid);
+        };
+      });
+      const _dlMasterPackZip = async (includePdfs) => {
+        if (state.native15ZipLoading) return;
+        state.native15ZipLoading = true;
+        renderDrawingsPanel();
+        try {
+          const snapNow = snapshotStage1();
+          const r = await fetch(compPack.zipEndpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ P: snapNow.P, res: snapNow.R, include_white_pdfs: Boolean(includePdfs) }),
+          });
+          if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+          const blob = await r.blob();
+          const cd = r.headers.get("Content-Disposition") || "";
+          const m = cd.match(/filename="([^"]+)"/i);
+          const fname = (m && m[1]) || compPack.zipFilename;
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = fname;
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+          if (typeof toast === "function") toast(`✓ Downloaded ${fname}`);
+        } catch (err) {
+          if (typeof toast === "function") toast("Master Pack failed: " + err.message, true);
+        } finally {
+          state.native15ZipLoading = false;
+          if (typeof tab !== "undefined" && tab === "drawings") renderDrawingsPanel();
+        }
+      };
+      const btn15Zip = document.getElementById("m-btn-stage3-15sheet-zip");
+      if (btn15Zip) btn15Zip.onclick = () => _dlMasterPackZip(false);
+      const btn15PdfZip = document.getElementById("m-btn-stage3-15sheet-pdfzip");
+      if (btn15PdfZip) btn15PdfZip.onclick = () => _dlMasterPackZip(true);
+      _mountStage3Native15(curComp);
+    }
+
+    // Wire Tab 3: Design Calculation Report
+    const rScopeEl = document.getElementById("m-exp-rep-scope");
+    if (rScopeEl) rScopeEl.onchange = e => { state.reportScope = e.target.value; };
+    const rDepthEl = document.getElementById("m-exp-rep-depth");
+    if (rDepthEl) rDepthEl.onchange = e => { state.reportDetailLevel = e.target.value; };
+    body.querySelectorAll(".m-exp-rep-ch").forEach(cb => {
+      cb.onchange = () => {
+        state.reportChapters = Array.from(body.querySelectorAll(".m-exp-rep-ch")).filter(x => x.checked).map(x => x.value);
       };
     });
-    const _dlStage315SheetZip = async (includePdfs) => {
-      if (state.native15ZipLoading) return;
-      state.native15ZipLoading = true;
-      const b1 = document.getElementById("m-btn-stage3-15sheet-zip");
-      const b2 = document.getElementById("m-btn-stage3-15sheet-pdfzip");
-      if (b1) { b1.disabled = true; b1.textContent = "⏳ Building 5×3D + 15×2D Master Pack..."; }
-      if (b2) { b2.disabled = true; }
-      try {
-        const snapNow = snapshotStage1();
-        const r = await fetch("/api/components/psc_complete_bridge/export-15sheet-pack-zip", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ P: snapNow.P, res: snapNow.R, include_white_pdfs: Boolean(includePdfs) }),
-        });
-        if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
-        const blob = await r.blob();
-        const cd = r.headers.get("Content-Disposition") || "";
-        const m = cd.match(/filename="([^"]+)"/i);
-        const fname = (m && m[1]) || "PSC_Complete_Bridge_5x3D_and_15x2D_Master_Pack.zip";
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = fname;
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
-        if (typeof toast === "function") toast(`✓ Downloaded ${fname}`);
-      } catch (err) {
-        if (typeof toast === "function") toast("15-Sheet Master Pack failed: " + err.message, true);
-      } finally {
-        state.native15ZipLoading = false;
-        if (b1) { b1.disabled = false; b1.textContent = "📦 Download Complete 15-Sheet Bridge (.ZIP)"; }
-        if (b2) { b2.disabled = false; }
-      }
+    const rNoteAdd = document.getElementById("m-exp-rep-note-add");
+    if (rNoteAdd) rNoteAdd.onclick = () => {
+      const inp = document.getElementById("m-exp-rep-note-inp");
+      const v = (inp && inp.value || "").trim();
+      if (v) { state.reportCustomNotes.push(v); renderDrawingsPanel(); }
     };
-    const btn15Zip = document.getElementById("m-btn-stage3-15sheet-zip");
-    if (btn15Zip) btn15Zip.onclick = () => _dlStage315SheetZip(false);
-    const btn15PdfZip = document.getElementById("m-btn-stage3-15sheet-pdfzip");
-    if (btn15PdfZip) btn15PdfZip.onclick = () => _dlStage315SheetZip(true);
-    _mountStage3Native15(curN15);
+    body.querySelectorAll("[data-m-rm-rnote]").forEach(el => {
+      el.onclick = () => { state.reportCustomNotes.splice(Number(el.getAttribute("data-m-rm-rnote")), 1); renderDrawingsPanel(); };
+    });
+    const btnGenRep = document.getElementById("m-btn-exp-gen-report");
+    if (btnGenRep) btnGenRep.onclick = () => _runStage4DesignReport();
 
+    // Wire Tab 4: BOQ & Cost Estimate
+    const bindNum = (id, key) => {
+      const el = document.getElementById(id);
+      if (el) el.onchange = e => { state[key] = Number(e.target.value || 0); };
+    };
+    const eSor = document.getElementById("m-exp-est-sor");
+    if (eSor) eSor.onchange = e => { state.estSorId = e.target.value; };
+    bindNum("m-exp-est-gst", "estGstPct");
+    bindNum("m-exp-est-cont", "estContPct");
+    bindNum("m-exp-est-qc", "estQcPct");
+    bindNum("m-exp-est-lead", "estLeadPct");
+    const btnGenEst = document.getElementById("m-btn-exp-gen-est");
+    if (btnGenEst) btnGenEst.onclick = () => _runStage4DetailedEstimate();
+
+    // Wire Export AI Chatbot
+    const aiSend = document.getElementById("m-exp-ai-send");
+    const aiInp = document.getElementById("m-exp-ai-input");
+    if (aiSend && aiInp) {
+      const goAi = () => { const v = aiInp.value.trim(); if (v) { aiInp.value = ""; _sendExportAiPrompt(v); } };
+      aiSend.onclick = goAi;
+      aiInp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); goAi(); } };
+    }
+    body.querySelectorAll("[data-m-exp-ai-chip]").forEach(btn => {
+      btn.onclick = () => _sendExportAiPrompt(btn.getAttribute("data-m-exp-ai-chip"));
+    });
+
+    // Wire Metadata Inputs & Advanced Drawer Legacy Power Tools
     const bindHoMeta = (id, key) => {
       const el = document.getElementById(id);
       if (el) el.onchange = e => { state.gfcMeta[key] = e.target.value; };
@@ -3193,44 +3825,11 @@
     bindHoMeta("m-ho-client", "client_name");
     bindHoMeta("m-ho-cons", "consultant_name");
     bindHoMeta("m-ho-pref", "drawing_prefix");
-    const sorSel = document.getElementById("m-ho-sor");
-    if (sorSel) sorSel.onchange = e => { state.handoverSorId = e.target.value; };
 
     const btnZip = document.getElementById("m-btn-export-handover-zip");
     if (btnZip) btnZip.onclick = () => exportBridgeHandoverPack({ downloadTarget: "zip" });
     const btnConc = document.getElementById("m-btn-export-ho-conc");
     if (btnConc) btnConc.onclick = () => exportBridgeHandoverPack({ downloadTarget: "dxf_conc" });
-    const btnMd = document.getElementById("m-btn-export-ho-md");
-    if (btnMd) btnMd.onclick = () => exportBridgeHandoverPack({ downloadTarget: "md" });
-    const btnGuide = document.getElementById("m-btn-export-ho-guide");
-    if (btnGuide) btnGuide.onclick = () => exportBridgeHandoverPack({ downloadTarget: "guide" });
-    const btnJson = document.getElementById("m-btn-export-ho-json");
-    if (btnJson) btnJson.onclick = () => exportBridgeHandoverPack({ downloadTarget: "json" });
-    const hoShpBtn = document.getElementById("m-ho-open-shapes");
-    if (hoShpBtn && window.DLComponentShapes && typeof window.DLComponentShapes.openModal === "function") {
-      hoShpBtn.onclick = () => window.DLComponentShapes.openModal({ tab: "wings" });
-    }
-
-    // K-175: Direct 3D-Synced GAD + Sectional + Rebar Detailing .DXF Pack, 3D+Rebar DXF, Complete 3D Templates & Steel Decision Board
-    const btnRawAI = document.getElementById("m-btn-raw-ai-compose");
-    if (btnRawAI) {
-      btnRawAI.onclick = async () => {
-        const reqEl = document.getElementById("m-rv-ai-request");
-        const request = (reqEl && reqEl.value || "").trim();
-        if (!request) { if (typeof toast === "function") toast("Type what drawing you want (components / views / sheet / dims).", true); return; }
-        if (window.__dlRawAIBusy) return;
-        window.__dlRawAIBusy = true; btnRawAI.disabled = true; const old = btnRawAI.textContent; btnRawAI.textContent = "🤖 Composing...";
-        try {
-          const snapNow = snapshotStage1();
-          const res = await apiJson("/api/stage3/raw-views-ai-compose", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: snapNow.P, geometry_3d: snapNow.geometry_3d || null, component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null, request: request, preview: false }) });
-          const r0 = res.result || {};
-          if (r0.dxf_url) { const a = document.createElement("a"); a.href = r0.dxf_url; a.download = r0.dxf_filename || "AI_RAW_VIEWS.dxf"; document.body.appendChild(a); a.click(); a.remove(); }
-          if (r0.manifest_url) { try { window.open(r0.manifest_url, "_blank"); } catch (_) {} }
-          if (typeof toast === "function") toast(res.reply || "Drawing composed.");
-        } catch (err) { if (typeof toast === "function") toast("AI compose failed: " + err.message, true); }
-        finally { window.__dlRawAIBusy = false; btnRawAI.disabled = false; btnRawAI.textContent = old; }
-      };
-    }
 
     const btnRawViews = document.getElementById("m-btn-export-raw-3d-views");
     if (btnRawViews) {
@@ -3238,16 +3837,13 @@
         if (window.__dlRawViewsBusy) return;
         window.__dlRawViewsBusy = true;
         const oldTxt = btnRawViews.textContent;
-        btnRawViews.disabled = true;
-        btnRawViews.textContent = "⏳ Projecting real 3D concrete (1-3 min)...";
+        btnRawViews.disabled = true; btnRawViews.textContent = "⏳ Projecting 3D...";
         try {
           const snapNow = snapshotStage1();
-          const comps = Array.from(document.querySelectorAll(".m-rv-comp")).filter(c => c.checked).map(c => c.value);
-          const hidEl = document.getElementById("m-rv-hidden");
-          const res = await apiJson("/api/stage3/export-raw-3d-views-dxf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: snapNow.P, geometry_3d: snapNow.geometry_3d || null, component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null, include_hidden: hidEl ? hidEl.checked : true, include_components: comps.length ? comps : null, preview: false }) });
+          const res = await apiJson("/api/stage3/export-raw-3d-views-dxf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: snapNow.P, geometry_3d: snapNow.geometry_3d || null, component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null, include_hidden: true, preview: false }) });
           if (res && res.dxf_url) { const a = document.createElement("a"); a.href = res.dxf_url; a.download = res.dxf_filename || "RAW_3D_VIEWS.dxf"; document.body.appendChild(a); a.click(); a.remove(); }
-          if (res.manifest_url) { try { window.open(res.manifest_url, "_blank"); } catch (_) {} } if (typeof toast === "function") toast("✓ " + (res.view_count || 0) + " raw 3D→2D views in ONE DXF (" + (res.segments_visible || 0) + " visible + " + (res.segments_hidden || 0) + " hidden lines) — view manifest opened in new tab");
-        } catch (err) { if (typeof toast === "function") toast("Raw 3D→2D view export failed: " + err.message, true); }
+          if (typeof toast === "function") toast("✓ Raw 3D→2D views exported!");
+        } catch (err) { if (typeof toast === "function") toast("Raw 3D→2D failed: " + err.message, true); }
         finally { window.__dlRawViewsBusy = false; btnRawViews.disabled = false; btnRawViews.textContent = oldTxt; }
       };
     }
@@ -3260,35 +3856,16 @@
         renderDrawingsPanel();
         try {
           const snapNow = snapshotStage1();
-          const payloadGfc = {
-            P: snapNow.P,
-            R: snapNow.R,
-            geometry_3d: snapNow.geometry_3d || null,
-            active_run: run || null,
-            title_meta: state.gfcMeta,
-            component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null,
-          };
           const resGfc = await apiJson("/api/stage3/export-gfc-pack", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payloadGfc),
+            body: JSON.stringify({ P: snapNow.P, R: snapNow.R, geometry_3d: snapNow.geometry_3d || null, active_run: run || null, title_meta: state.gfcMeta, component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null }),
           });
           state.directGfcPackResult = resGfc;
-          if (resGfc && resGfc.zip_url) {
-            const a = document.createElement("a");
-            a.href = resGfc.zip_url;
-            a.download = resGfc.zip_filename || "GFC_GAD_Sections_Rebar_DXF.zip";
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-          }
-          if (typeof toast === "function") toast(`✓ Exported ${(resGfc.sheets || []).length} 3D-Synced AutoCAD .DXF & .PDF Sheets!`);
-        } catch (err) {
-          if (typeof toast === "function") toast("Direct GFC DXF export failed: " + err.message, true);
-        } finally {
-          state.directGfcLoading = false;
-          if (typeof tab !== "undefined" && tab === "drawings") renderDrawingsPanel();
-        }
+          if (resGfc && resGfc.zip_url) { const a = document.createElement("a"); a.href = resGfc.zip_url; a.download = resGfc.zip_filename || "GFC_Pack.zip"; document.body.appendChild(a); a.click(); a.remove(); }
+          if (typeof toast === "function") toast("✓ Legacy 3D-Synced GFC Pack exported!");
+        } catch (err) { if (typeof toast === "function") toast("GFC export failed: " + err.message, true); }
+        finally { state.directGfcLoading = false; if (typeof tab !== "undefined" && tab === "drawings") renderDrawingsPanel(); }
       };
     }
 
@@ -3303,29 +3880,12 @@
           const res3d = await apiJson("/api/stage3/export-3d-bridge-dxf", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              P: snapNow.P,
-              R: snapNow.R,
-              dxf_mode: "with_rebar",
-              include_rebar: true,
-              component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null,
-            }),
+            body: JSON.stringify({ P: snapNow.P, R: snapNow.R, dxf_mode: "with_rebar", include_rebar: true, component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null }),
           });
-          if (res3d && res3d.dxf_url) {
-            const a = document.createElement("a");
-            a.href = res3d.dxf_url;
-            a.download = res3d.dxf_filename || "Bridge_3D_Concrete_and_Rebar.dxf";
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-          }
-          if (typeof toast === "function") toast(`✓ Exported Full 3D Bridge + Rebar .DXF (${res3d.dxf_filename || "3D.dxf"})`);
-        } catch (err) {
-          if (typeof toast === "function") toast("3D Bridge + Rebar DXF failed: " + err.message, true);
-        } finally {
-          state.direct3dDxfLoading = false;
-          if (typeof tab !== "undefined" && tab === "drawings") renderDrawingsPanel();
-        }
+          if (res3d && res3d.dxf_url) { const a = document.createElement("a"); a.href = res3d.dxf_url; a.download = res3d.dxf_filename || "Bridge_3D_Concrete_and_Rebar.dxf"; document.body.appendChild(a); a.click(); a.remove(); }
+          if (typeof toast === "function") toast("✓ Full 3D Bridge + Rebar .DXF exported!");
+        } catch (err) { if (typeof toast === "function") toast("3D DXF failed: " + err.message, true); }
+        finally { state.direct3dDxfLoading = false; if (typeof tab !== "undefined" && tab === "drawings") renderDrawingsPanel(); }
       };
     }
 
@@ -3334,27 +3894,14 @@
       btnExpComp3d.onclick = async () => {
         try {
           const snapNow = snapshotStage1();
-          const r = await fetch("/api/rebar-studio/export-complete-3d-lsp-zip", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ P: snapNow.P }),
-          });
+          const r = await fetch("/api/rebar-studio/export-complete-3d-lsp-zip", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: snapNow.P }) });
           if (!r.ok) throw new Error("Export failed");
           const blob = await r.blob();
-          const cd = r.headers.get("Content-Disposition") || "";
-          const m = cd.match(/filename="?([^"]+)"?/i);
           const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = m ? m[1] : "Complete_3D_Bridge_Templates.zip";
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
+          const a = document.createElement("a"); a.href = url; a.download = "Complete_3D_Bridge_Templates.zip"; document.body.appendChild(a); a.click(); a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 4000);
-          if (typeof toast === "function") toast("✓ Exported Complete All-Components 3D Template Pack (.ZIP)");
-        } catch (err) {
-          if (typeof toast === "function") toast("Complete 3D Templates Export failed: " + err.message, true);
-        }
+          if (typeof toast === "function") toast("✓ Exported Complete 3D Template Pack (.ZIP)");
+        } catch (err) { if (typeof toast === "function") toast("Export failed: " + err.message, true); }
       };
     }
 
@@ -3363,8 +3910,7 @@
     if (btnImpComp3d && inpComp3d) {
       btnImpComp3d.onclick = () => inpComp3d.click();
       inpComp3d.onchange = async () => {
-        const f = inpComp3d.files && inpComp3d.files[0];
-        inpComp3d.value = "";
+        const f = inpComp3d.files && inpComp3d.files[0]; inpComp3d.value = "";
         if (!f) return;
         try {
           const isZip = String(f.name || "").toLowerCase().endsWith(".zip");
@@ -3374,42 +3920,25 @@
             let bin = "";
             for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
             reqBody.zip_base64 = btoa(bin);
-          } else {
-            reqBody.lsp_text = await f.text();
-          }
-          const resp = await apiJson("/api/rebar-studio/import-complete-3d-lsp-zip", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(reqBody),
-          });
-          if (window.DL_REBAR && typeof window.DL_REBAR.loadServerTemplates === "function") {
-            await window.DL_REBAR.loadServerTemplates();
-          }
+          } else { reqBody.lsp_text = await f.text(); }
+          const resp = await apiJson("/api/rebar-studio/import-complete-3d-lsp-zip", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reqBody) });
+          if (window.DL_REBAR && typeof window.DL_REBAR.loadServerTemplates === "function") await window.DL_REBAR.loadServerTemplates();
           if (window.DL_3D && typeof window.DL_3D.refresh === "function") window.DL_3D.refresh();
-          if (typeof toast === "function") toast(`✓ Imported ${resp.imported_count} 3D Component Template(s) & synced to 3D Bridge!`);
-        } catch (err) {
-          if (typeof toast === "function") toast("Import 3D Templates failed: " + err.message, true);
-        }
+          if (typeof toast === "function") toast(`✓ Imported ${resp.imported_count} 3D Template(s)!`);
+        } catch (err) { if (typeof toast === "function") toast("Import failed: " + err.message, true); }
       };
     }
 
     const btnOpenDec = document.getElementById("m-btn-open-steel-decision");
     if (btnOpenDec) {
       btnOpenDec.onclick = () => {
-        if (window.DL_REBAR_STUDIO && typeof window.DL_REBAR_STUDIO.openSteelDecisionBoard === "function") {
-          window.DL_REBAR_STUDIO.openSteelDecisionBoard();
-        }
+        if (window.DL_REBAR_STUDIO && typeof window.DL_REBAR_STUDIO.openSteelDecisionBoard === "function") window.DL_REBAR_STUDIO.openSteelDecisionBoard();
       };
     }
 
     body.querySelectorAll("[data-m-direct-prev]").forEach(imgEl => {
-      imgEl.onclick = () => showLightbox(imgEl.dataset.mDirectPrev, imgEl.dataset.mDirectTitle || "AutoCAD Drawing Preview");
+      imgEl.onclick = () => showLightbox(imgEl.dataset.mDirectPrev, imgEl.dataset.mDirectTitle || "Consultant Deliverable Preview");
     });
-
-    const prevImg = document.getElementById("m-ho-prev-img");
-    if (prevImg && hr && hr.preview_url) {
-      prevImg.onclick = () => showLightbox(hr.preview_url, `3D Bridge BIM — ${hr.zip_filename}`);
-    }
 
     const copyBtn = document.getElementById("m-btn-copy-skill-prompt");
     if (copyBtn) {
@@ -3417,7 +3946,7 @@
         try {
           await navigator.clipboard.writeText(readyPrompt);
           copyBtn.textContent = "✓ Copied";
-          setTimeout(() => { copyBtn.textContent = "📋 Copy Prompt"; }, 1800);
+          setTimeout(() => { copyBtn.textContent = "📋 Copy AI Prompt"; }, 1800);
         } catch (_) {}
       };
     }

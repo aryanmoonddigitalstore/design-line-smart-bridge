@@ -834,3 +834,278 @@ def export_raw_3d_views_dxf(payload=None, out_dir=None, dpi=160):
             "hidden_line_layer_present": "CONC_HIDDEN" in [ly.dxf.name for ly in doc.layers],
         },
     }
+
+
+# =============================================================================
+# 5. A1 CONSULTANT-FORMATTED 3D -> 2D PROJECTED GAD SHEET (K-222, v6.72.0)
+# =============================================================================
+def _map_gad_components_to_3d_groups(gad_components: dict[str, Any] | None) -> list[str] | None:
+    """Translate 14 user-facing Standard GAD toggles into 3D concrete mesh COMPONENT_GROUPS."""
+    if not isinstance(gad_components, dict) or not gad_components:
+        return None
+    out: list[str] = []
+    if gad_components.get("superstructure", True):
+        out.append("superstructure")
+    if gad_components.get("cross_girders", True):
+        out.append("cross_girder")
+    if gad_components.get("crash_barrier", True) or gad_components.get("footpath", False):
+        out.append("deck_furniture")
+    if gad_components.get("bearings", True) or gad_components.get("seismic_stoppers", True):
+        out.append("bearings")
+    if gad_components.get("superstructure", True) or gad_components.get("foundation", True):
+        out.append("pier")
+    if gad_components.get("foundation", True):
+        out.append("foundation")
+    if gad_components.get("return_walls", True) or gad_components.get("approach_slab", True) or gad_components.get("foundation", True):
+        out.append("abutment")
+    if gad_components.get("stone_pitching", True):
+        out.append("pitching")
+    return out or ["superstructure"]
+
+
+def _place_projected_view_in_box(
+    msp,
+    vw: dict[str, Any],
+    x0: float,
+    y0: float,
+    box_w: float,
+    box_h: float,
+    fixed_scale: float | None = None,
+) -> dict[str, Any]:
+    """Scale & draw a projected 3D->2D view or section slice cleanly inside an A1 paper zone."""
+    from app.components.cad_native_primitives import cad_line, cad_pl
+    from app.components.psc_abutment_parametric import cad_hatch_polygon
+
+    bb = vw.get("bbox_2d") or (0.0, 1000.0, 0.0, 1000.0)
+    u0, u1, v0, v1 = float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3])
+    w_mm = max(100.0, u1 - u0)
+    h_mm = max(100.0, v1 - v0)
+    sc = fixed_scale if fixed_scale is not None else min(box_w / w_mm, box_h / h_mm)
+    sc = min(sc, box_w / w_mm, box_h / h_mm)
+    draw_w = w_mm * sc
+    draw_h = h_mm * sc
+    ox = x0 + 0.5 * (box_w - draw_w)
+    oy = y0 + 0.5 * (box_h - draw_h)
+
+    n_vis = n_hid = n_poly = 0
+    if vw.get("kind") == "section":
+        for poly in (vw.get("polys") or []):
+            pts = [(ox + (float(p[0]) - u0) * sc, oy + (float(p[1]) - v0) * sc) for p in poly]
+            if len(pts) >= 3:
+                cad_pl(msp, pts, layer="CONC_OUTLINE", close=True)
+                try:
+                    cad_hatch_polygon(msp, pts, pattern="ANSI31", scale=2.6, layer="CONC_HATCH")
+                except Exception:
+                    pass
+                n_poly += 1
+        for (a0, b0, a1, b1) in (vw.get("segments") or []):
+            cad_line(msp, ox + (a0 - u0) * sc, oy + (b0 - v0) * sc, ox + (a1 - u0) * sc, oy + (b1 - v0) * sc, layer="CONC_OUTLINE")
+            n_vis += 1
+    else:
+        for (a0, b0, a1, b1) in (vw.get("hidden") or []):
+            cad_line(msp, ox + (a0 - u0) * sc, oy + (b0 - v0) * sc, ox + (a1 - u0) * sc, oy + (b1 - v0) * sc, layer="CONC_HIDDEN")
+            n_hid += 1
+        for (a0, b0, a1, b1) in (vw.get("visible") or []):
+            cad_line(msp, ox + (a0 - u0) * sc, oy + (b0 - v0) * sc, ox + (a1 - u0) * sc, oy + (b1 - v0) * sc, layer="CONC_OUTLINE")
+            n_vis += 1
+
+    return {
+        "ox": ox,
+        "oy": oy,
+        "draw_w": draw_w,
+        "draw_h": draw_h,
+        "scale": sc,
+        "scale_inv": max(1, int(round(1.0 / max(1e-6, sc)))),
+        "w_mm": w_mm,
+        "h_mm": h_mm,
+        "u0": u0,
+        "v0": v0,
+        "segments_visible": n_vis,
+        "segments_hidden": n_hid,
+        "polys": n_poly,
+    }
+
+
+def export_3d_to_2d_formatted_gad(
+    payload: dict[str, Any] | None = None,
+    out_dir: Path | str | None = None,
+    dpi: int = 180,
+) -> dict[str, Any]:
+    """Build a Consultant A1-Formatted 2D GAD directly by projecting the LIVE 3D Concrete Model (K-222).
+
+    Arranges 3D->2D Elevation, Top Plan, End Elevation and Mid-Span Concrete Slice cleanly inside
+    an A1 Border & Title Block with native dimensions, RL datum flags, Salient Data table,
+    AutoCAD R2018 .dxf, White Vector .pdf, and Preview .png.
+    """
+    from app.components.cad_native_primitives import (
+        cad_dim_h,
+        cad_dim_v,
+        cad_line,
+        cad_rect,
+        cad_solid_tri,
+        cad_text,
+        cad_title_underlined,
+        new_consultant_dxf,
+    )
+    from app.components.psc_abutment_parametric import draw_a1_border_and_titleblock
+    from app.components.tbeam_girder_parametric import _audit_sheet_stats
+
+    payload = dict(payload) if isinstance(payload, dict) else {}
+    out_dir = Path(out_dir) if out_dir else (Path(__file__).resolve().parent.parent / "generated_gfc_sheets")
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    gad_comps = payload.get("gad_components")
+    if isinstance(gad_comps, dict) and "include_components" not in payload:
+        payload["include_components"] = _map_gad_components_to_3d_groups(gad_comps)
+
+    include_hidden = bool(payload.get("include_hidden", True))
+    clip_z = payload.get("clip_deep_below_mm")
+    clip_z = float(clip_z) if clip_z is not None else -7500.0
+
+    scene = build_concrete_mesh_scene(payload)
+    title_meta = payload.get("title_meta") if isinstance(payload.get("title_meta"), dict) else {}
+    project_title = str(title_meta.get("project_title") or "BRIDGE GENERAL ARRANGEMENT (3D -> 2D PROJECTED)").strip()
+    client_name = str(title_meta.get("client_name") or "NHAI / PWD / STATE HIGHWAY AUTHORITY").strip()
+    dwg_prefix = str(title_meta.get("dwg_no_prefix") or "AIC/BRG/2026").strip()
+
+    vw_elev = _project_view(scene, "elevation_long", include_hidden=include_hidden, res_mm=65.0, clip_z_mm=clip_z)
+    vw_plan = _project_view(scene, "top_plan", include_hidden=include_hidden, res_mm=65.0, clip_z_mm=None)
+    vw_end = _project_view(scene, "end_elevation", include_hidden=include_hidden, res_mm=55.0, clip_z_mm=clip_z)
+
+    xmin = float(scene.get("bridge_x0_mm", scene["bbox"][0]))
+    xmax = float(scene.get("bridge_x1_mm", scene["bbox"][1]))
+    # Pick mid-point of Span 1 (not an intermediate pier axis!) for the 3D concrete deck+girder slice
+    supp_xs = scene.get("support_x_mm") or [xmin, xmax]
+    x_mid = 0.5 * (float(supp_xs[0]) + float(supp_xs[1])) if len(supp_xs) >= 2 else 0.5 * (xmin + xmax)
+    vw_sec = None
+    try:
+        vw_sec = _build_section_view(scene, "section_50", "MID-SPAN 3D CONCRETE SLICE (0.50 L)", 0, x_mid, 1, 2)
+    except Exception:
+        vw_sec = None
+
+    doc, msp = new_consultant_dxf()
+    bt_lbl = str(scene.get("bridge_type") or "BRIDGE").upper()
+    n_sp = int(scene.get("n_spans") or 1)
+    tot_l = float(scene.get("total_len_m") or 0.0)
+    dk_w = float(scene.get("deck_w_m") or 0.0)
+
+    draw_a1_border_and_titleblock(
+        msp,
+        title=f"LIVE 3D -> 2D PROJECTED GAD — {bt_lbl} BRIDGE",
+        subtitle=f"SPANS: {n_sp} | TOTAL LENGTH: {tot_l:.2f}m | DECK WIDTH: {dk_w:.2f}m | Z-BUFFER HLR",
+        dwg_no=f"{dwg_prefix}/GAD-3D2D-01",
+        scale_txt="AUTO-FIT A1",
+        sheet_meta=f"ACTUAL 3D CONCRETE PROJECTION | VISIBLE + HIDDEN LINES | {client_name}",
+        project_title=project_title,
+    )
+
+    placed: dict[str, Any] = {}
+    shared_sc = None
+    if vw_elev and vw_plan:
+        bb_e = vw_elev["bbox_2d"]
+        bb_p = vw_plan["bbox_2d"]
+        sc_e = min(465.0 / max(1000.0, bb_e[1] - bb_e[0]), 162.0 / max(1000.0, bb_e[3] - bb_e[2]))
+        sc_p = min(465.0 / max(1000.0, bb_p[1] - bb_p[0]), 138.0 / max(1000.0, bb_p[3] - bb_p[2]))
+        shared_sc = min(sc_e, sc_p)
+
+    # Zone A (Top-Left): Longitudinal Elevation
+    if vw_elev:
+        pe = _place_projected_view_in_box(msp, vw_elev, 48.0, 365.0, 465.0, 162.0, fixed_scale=shared_sc)
+        placed["elevation_long"] = pe
+        cad_dim_h(msp, pe["ox"], pe["ox"] + pe["draw_w"], pe["oy"] + pe["draw_h"] + 13.0, pe["oy"] + pe["draw_h"], f"{int(round(pe['w_mm']))} OVERALL LENGTH", h=1.7)
+        cad_dim_v(msp, pe["oy"], pe["oy"] + pe["draw_h"], pe["ox"] - 12.0, pe["ox"], f"{int(round(pe['h_mm']))} HT.", h=1.55)
+        # RL Markers on Right of Elevation
+        z_ref_m = float(scene.get("z_ref_m") or 0.0)
+        rx_rl = pe["ox"] + pe["draw_w"] + 6.0
+        prev_rl_y = 9999.0
+        for rl_val, tag in ((scene.get("frl_m"), "F.R.L."), (scene.get("soffit_m"), "SOFFIT")):
+            if rl_val is None:
+                continue
+            z_mm = (float(rl_val) - z_ref_m) * 1000.0
+            yy = min(prev_rl_y - 6.0, pe["oy"] + (z_mm - pe["v0"]) * pe["scale"])
+            if pe["oy"] - 8.0 <= yy <= pe["oy"] + pe["draw_h"] + 8.0:
+                cad_solid_tri(msp, [(rx_rl, yy), (rx_rl - 1.5, yy + 2.4), (rx_rl + 1.5, yy + 2.4)], layer="CONC_OUTLINE")
+                cad_line(msp, rx_rl - 4.0, yy, rx_rl + 32.0, yy, layer="DIMENSIONS")
+                cad_text(msp, f"{tag}={float(rl_val):.3f}m", rx_rl + 2.5, yy + 1.0, h=1.48, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_LEFT)
+                prev_rl_y = yy
+        cad_title_underlined(msp, "LONGITUDINAL ELEVATION (3D CONCRETE MESH)", f"(SCALE 1:{pe['scale_inv']})", pe["ox"] + 0.5 * pe["draw_w"], pe["oy"] - 12.0, h=2.3)
+
+    # Zone B (Bottom-Left): Top Plan View
+    if vw_plan:
+        pp = _place_projected_view_in_box(msp, vw_plan, 48.0, 128.0, 465.0, 140.0, fixed_scale=shared_sc)
+        placed["top_plan"] = pp
+        cad_dim_h(msp, pp["ox"], pp["ox"] + pp["draw_w"], pp["oy"] + pp["draw_h"] + 12.0, pp["oy"] + pp["draw_h"], f"{int(round(pp['w_mm']))} OVERALL PLAN LENGTH", h=1.65)
+        cad_dim_v(msp, pp["oy"], pp["oy"] + pp["draw_h"], pp["ox"] - 12.0, pp["ox"], f"{int(round(pp['h_mm']))} W", h=1.55)
+        cad_title_underlined(msp, "TOP PLAN VIEW (3D CONCRETE MESH)", f"(SCALE 1:{pp['scale_inv']})", pp["ox"] + 0.5 * pp["draw_w"], pp["oy"] - 14.0, h=2.3)
+
+    # Zone C (Top-Right): Transverse / End Elevation
+    if vw_end:
+        pd = _place_projected_view_in_box(msp, vw_end, 592.0, 365.0, 210.0, 162.0)
+        placed["end_elevation"] = pd
+        cad_dim_h(msp, pd["ox"], pd["ox"] + pd["draw_w"], pd["oy"] + pd["draw_h"] + 13.0, pd["oy"] + pd["draw_h"], f"{int(round(pd['w_mm']))} WIDTH", h=1.6)
+        cad_dim_v(msp, pd["oy"], pd["oy"] + pd["draw_h"], pd["ox"] - 11.0, pd["ox"], f"{int(round(pd['h_mm']))}", h=1.5)
+        cad_title_underlined(msp, "END / TRANSVERSE ELEVATION", f"(SCALE 1:{pd['scale_inv']})", pd["ox"] + 0.5 * pd["draw_w"], pd["oy"] - 12.0, h=2.2)
+
+    # Zone D1 (Middle-Right): Mid-Span 3D Concrete Cross-Section Slice
+    if vw_sec and (vw_sec.get("polys") or vw_sec.get("segments")):
+        ps = _place_projected_view_in_box(msp, vw_sec, 592.0, 198.0, 210.0, 108.0)
+        placed["section_50"] = ps
+        cad_dim_h(msp, ps["ox"], ps["ox"] + ps["draw_w"], ps["oy"] + ps["draw_h"] + 10.0, ps["oy"] + ps["draw_h"], f"{int(round(ps['w_mm']))} DECK W", h=1.5)
+        cad_title_underlined(msp, "MID-SPAN 3D CONCRETE SLICE (0.50 L)", f"(SCALE 1:{ps['scale_inv']})", ps["ox"] + 0.5 * ps["draw_w"], ps["oy"] - 11.0, h=2.0)
+
+    # Zone D2 (Bottom-Right above Titleblock): 3D Projection Salient Metadata Box
+    bx0, by0, bw, bh = 588.0, 74.0, 224.0, 96.0
+    cad_rect(msp, bx0, by0, bw, bh, layer="TABLE_GRID")
+    cad_text(msp, "3D -> 2D PROJECTION SUMMARY", bx0 + bw * 0.5, by0 + bh - 5.5, h=1.95, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_line(msp, bx0, by0 + bh - 11.0, bx0 + bw, by0 + bh - 11.0, layer="TABLE_GRID")
+    incl_grps = ", ".join(scene.get("component_groups_included") or [])
+    rows_3d = [
+        ("BRIDGE FAMILY", f"{bt_lbl} ({scene.get('family') or ''})"),
+        ("SPANS / LENGTH", f"{n_sp} SPAN(S) | L = {tot_l:.2f} m"),
+        ("DECK / GIRDERS", f"W = {dk_w:.2f} m | {scene.get('n_girders') or '-'} GIRDERS"),
+        ("F.R.L. / SOFFIT", f"{scene.get('frl_m') or '-'} m / {scene.get('soffit_m') or '-'} m"),
+        ("3D MESH ENGINE", f"{len(scene['verts'])} VERTS | {len(scene['faces'])} FACES"),
+        ("HLR LINE MODE", "VISIBLE SOLID + HIDDEN DASHED"),
+        ("ACTIVE GROUPS", incl_grps[:38].upper() or "ALL CONCRETE"),
+        ("UNITS / FORMAT", "A1 AUTOCAD R2018 + WHITE PDF"),
+    ]
+    for idx_r, (rk, rv) in enumerate(rows_3d):
+        yr = by0 + bh - 16.5 - idx_r * 9.5
+        cad_text(msp, rk, bx0 + 4.0, yr, h=1.42, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_LEFT)
+        cad_text(msp, f": {rv}", bx0 + 68.0, yr, h=1.38, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+
+    uid = "%d_%s" % (int(time.time()), uuid.uuid4().hex[:5])
+    stem = f"GAD_3D_TO_2D_{str(scene.get('bridge_type') or 'bridge').upper()}_{uid}"
+    dxf_path = out_dir / f"{stem}.dxf"
+    png_path = out_dir / f"{stem}.png"
+    pdf_path = out_dir / f"{stem}.pdf"
+    doc.saveas(str(dxf_path))
+    stats = _audit_sheet_stats(doc, dxf_path)
+
+    render_info = {}
+    try:
+        render_info = _render_dxf_directly_to_png_and_pdf(doc, png_path, pdf_path, dpi=dpi)
+    except Exception as exc:
+        render_info = {"error": str(exc)}
+
+    return {
+        "ok": True,
+        "mode": "3d_to_2d_formatted_gad",
+        "dxf_path": str(dxf_path),
+        "dxf_filename": dxf_path.name,
+        "png_path": str(png_path) if png_path.exists() else "",
+        "png_filename": png_path.name if png_path.exists() else "",
+        "pdf_path": str(pdf_path) if pdf_path.exists() else "",
+        "pdf_filename": pdf_path.name if pdf_path.exists() else "",
+        "bridge": {
+            "bridge_type": scene.get("bridge_type"),
+            "family": scene.get("family"),
+            "n_spans": n_sp,
+            "total_len_m": tot_l,
+            "deck_w_m": dk_w,
+        },
+        "component_groups_included": scene.get("component_groups_included") or [],
+        "placed_views": placed,
+        "audit": stats,
+        "render": render_info,
+    }

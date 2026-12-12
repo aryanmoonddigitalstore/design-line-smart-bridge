@@ -1,0 +1,25 @@
+# Deep Research Spec (K-222): Universal Variable-Driven Standard 2D GAD, Live 3D→2D GAD, Multi-Page Consultant Design Report & Sample-Matched BOQ Estimate
+
+## 1. Reference GAD Drawings Studied (Full-Sheet + 4-Quadrant Zoomed Crops)
+1. **PSC I-Girder GAD (2 Sheets):** `45 M SPAN PSC GIRDER  GAD SH-1.pdf` & `GAD SH-2.pdf`
+   - **SH-1 Views:** Longitudinal Elevation (A1/A2, 45000 c/c Exp, 43500 c/c Brg, 750 end, 40mm Exp Joint, Crash Barrier, Precast PSC Girder, 1:1.5 slope, Open Raft 2500+1000+9000 + 100mm Levelling Course, FRL/Cap Top/GL/FDN RL triangles) · Split Plan (`HALF TOP PLAN` left with 8400 Deck / 7500 C/W / 450 CB / Approach Slab / Quarter-Cone 1:1.5 & 1:2 Stone Pitching / Drainage Spouts @ 5000 c/c / Girder Framing; `HALF BOTTOM PLAN` right with Footing Plan & Solid Return Walls + Section `1-1` cut arrows) · Girder Cross-Sections (`AT SUPPORT` & `AT MID SPAN`) · `LEGEND:-`.
+   - **SH-2 Views:** `SECTION 1-1` (Transverse Cross-Section with 2.5% crossfall camber, Crash Barriers, Drip Course, Drainage Spouts, Girders @ spacing, Bearings & Pedestals, `CL OF JACK`, Longitudinal+Transverse Seismic Stoppers, Wall Abutment, Staggered Weep Holes @ 1000 c/c, Footing + 100mm Levelling Course, Right-Side RL markers) · `DETAIL-'A'` (Enlarged Bearing Seat, Dirt Wall, 40mm Exp Joint, 65mm Wearing Coat, 300mm Approach Slab + 150 PCC, 600mm Filter Media, Bearing & Pedestal) · 21 Variable-Driven `NOTES:-`.
+2. **RCC Girder / Minor Bridge GAD:** `MNB-GAD-210+012-100-100.pdf` & `DLC-MNB-241+300-GAD-100-DETAIL.pdf`
+   - Adds: `TYPICAL C/S OF TOE WALL (STONE PITCHING)` inset · Footpath (`1500`) + RCC Railing (`500`) option · `PROPOSED FRL / FOUNDATION LEVEL / CHAINAGE` RL Band Table beneath Elevation · `U/S -> D/S` Flow Direction Arrow in Plan · `Calculation of Scour Depth (IRC:SP:13)` Hydraulic Table (`HFL`, `Q`, `Q_fdn`, `L_eff`, `q`, `d50`, `Ksf`, `dsm`, `Scour Pier`, `Scour Abutment`) · Box Culvert `CURTAIN WALL (U/S & D/S)` + Floor Apron.
+3. **Composite Steel Plate Girder GAD:** `01/02/04/05 ASTRA Composite GAD DXFs`
+   - Multi-Span Elevation (Steel Plate Girders with stiffeners & field splices, Bored Piles + Pile Cap, Cutwater Wall Pier, Approach Slabs) · Split Top Roadway Plan & Structural Steel Framing Plan (K-Bracing + End XG) · Transverse Section with Welded Steel I-Girders, Concrete Haunch, Shear Studs, Footpath Utility Ducts & POT-PTFE Bearings.
+
+## 2. 14 Live Toggleable Standard GAD Components (`gad_components`)
+`superstructure`, `cross_girders`, `crash_barrier`, `footpath`, `approach_slab`, `return_walls`, `stone_pitching`, `filter_media`, `bearings`, `seismic_stoppers`, `drainage_spouts`, `foundation`, `hydraulic_levels`, `girder_inset_and_legend`.
+All layout rules remain consultant-standard while **100% of dimensions, levels, spans, pier/pile counts, concrete/steel grades, bearing types, and notes derive dynamically from live bridge variables** (`P`, `res`, `component_shapes`).
+
+## 3. Sample Multi-Page Consultant Design Reports Studied (1,019 Pages Across 8 Volumes)
+- `Superstructure 45m span.pdf` (270 pp): Section Properties (Support/Taper/Mid, Short/Long-term), Load Calculations, Stage I+II Prestress Losses per cable (Friction/Wobble/Slip/Elastic/Creep/Shrinkage/Relaxation), 10-Station SLS Rare/Frequent/QSP (`γsup=1.1`, `γinf=0.9`, ±Thermal), ULS Flexure & Shear (`Vc/Vns/cotθ`), End-Block Anchorage Zone, Diaphragms.
+- `Deck Slab design.pdf` (15 pp): 6 IRC:6 Wheel Dispersion Loadings (Class A/70R/Bogie), Permanent+LL Moment Summary, ULS Flexural & Dist. Rebar, SLS Stress & Crack Width (`wk <= 0.30mm`), Two-Way Punching Shear at `2d` & Loaded Face.
+- `Bearing 45m span.pdf` (17 pp): Permanent/LL/Braking/Friction/Seismic Bearing Reactions, Thermal/Shrinkage/Creep Movements, SLS & ULS Bearing Schedule (`B1/FX..B4/FR`).
+- `Substructure Abutment A1 & A2.pdf` (196 pp) + `Abutment 210+012.pdf` (64 pp) + `Baramullah Substructre SC @26m.pdf` (140 pp): Active & Dynamic Seismic Earth Pressure (`Mononobe-Okabe`), Wind, 12-Case Overturning/Sliding/Base Pressure Stability Matrix (LWL/HFL, Non-Seismic/Seismic/Span Dislodged), Shaft/Toe/Heel/Pile Cap/Pile/Dirt Wall/Return Wall/Seismic Stopper Design.
+- `DESIGN_SUPER L=26M W=8.5M- ZONE V.pdf` (110 pp): Composite Steel Modular Ratio (`m=7.5`), Non-Composite vs Composite Stress Envelope, Shear Studs (IRC:22), Web Buckling & Stiffeners, HSFG Bolted Field Splices (IS:4000), Differential Temperature, Cross Girder & K-Bracing.
+
+## 4. Sample BOQ & Cost Estimate Workbooks Studied
+- `BoQ for RCC Girder Type Bridges.xlsx` (146 BOQ items, 13 sheets) & `BoQ for Composite Flyover-ROB-RUB.xlsx` (147 BOQ items, 13 sheets):
+  `Reinforcement_Input` (`kg/m³` benchmarks per component) · `List of Structures` · `MoRTH Bill No. 6A/6B Itemized BOQ` (Excavation, Backfilling, Filter Media, PCC, Piles + Load/Integrity Tests, Foundation/Substructure/Superstructure Concrete & HYSD Steel, Prestressing/Structural Steel, Bearings, Crash Barrier, Wearing Coat, Exp. Joints, Drainage Spouts, Approach Slab, River Protection) · `Detailed Measurement Sheet (No × L × B × D = Qty)` · `Abstract of Cost` + `General Abstract (GST/Contingencies/QC/Cost per m²/rm)`.

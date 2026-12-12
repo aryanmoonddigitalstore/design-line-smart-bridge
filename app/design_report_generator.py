@@ -3103,9 +3103,16 @@ def generate_bridge_design_report_pack(
     """Generate Complete Professional Bridge Design Report (.docx + .pdf + .xlsx + .zip + preview PNGs)."""
     ensure_runtime_dirs()
     req = dict(payload or {})
-    scope = str(req.get("report_scope") or "complete").strip().lower()
-    if scope not in ("complete", "superstructure", "substructure"):
+    ropts = dict(req.get("report_options") or {}) if isinstance(req.get("report_options"), dict) else {}
+    scope = str(ropts.get("volume_mode") or req.get("report_scope") or "complete").strip().lower()
+    if scope not in ("complete", "superstructure", "substructure", "bearings_bbs"):
         scope = "complete"
+    if "detail_level" not in ropts and req.get("detail_level"):
+        ropts["detail_level"] = req.get("detail_level")
+    if "include_chapters" not in ropts and isinstance(req.get("include_chapters"), list):
+        ropts["include_chapters"] = req.get("include_chapters")
+    if "custom_notes" not in ropts and isinstance(req.get("custom_notes"), list):
+        ropts["custom_notes"] = req.get("custom_notes")
 
     raw_ctx = extract_unified_gfc_context(req)
     ctx = _adapt_ctx(raw_ctx)
@@ -3182,6 +3189,7 @@ def generate_bridge_design_report_pack(
         figs,
         estimate_data=estimate_data,
         ai_narrative=ai_narrative,
+        report_options=ropts,
     )
 
     # 2. Build Editable Word (.docx), Print-Ready Vector PDF (.pdf) [26+ Pages], & Formula-Linked Excel (.xlsx)
@@ -3221,6 +3229,8 @@ def generate_bridge_design_report_pack(
     return {
         "ok": True,
         "report_scope": scope,
+        "detail_level": str(ropts.get("detail_level") or "comprehensive"),
+        "chapters_included": [str(c.get("ch_num") or "") for c in chapters],
         "out_dir": str(base_out),
         "docx_path": str(docx_path),
         "docx_filename": docx_path.name,
