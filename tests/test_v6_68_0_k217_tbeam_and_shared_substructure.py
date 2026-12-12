@@ -164,8 +164,8 @@ def test_03_shared_substructure_works_for_both_tbeam_and_psci_with_strict_shape_
     assert ctb.check_component_shape_2d_compatibility("abutment", TBEAM_18M_PILE_P, "AB-02")["supported"] is True
     assert ctb.check_component_shape_2d_compatibility("abutment", PSC_2SPAN_PILE_P, "AB-02")["supported"] is True
     assert ctb.check_component_shape_2d_compatibility("abutment", PSC_2SPAN_PILE_P, None)["supported"] is True
-    # Mismatched Open template AB-01 on Pile bridge or Well foundation still safely blocked!
-    assert ctb.check_component_shape_2d_compatibility("abutment", PSC_2SPAN_PILE_P, "AB-01")["supported"] is False
+    # K-228: Substructure auto-adapts AB-01/AB-02 to active 3D foundation; Well foundation still routes cleanly!
+    assert ctb.check_component_shape_2d_compatibility("abutment", PSC_2SPAN_PILE_P, "AB-01")["supported"] is True
     assert ctb.check_component_shape_2d_compatibility("abutment", {**PSC_2SPAN_PILE_P, "foundAbut": "well"}, "AB-02")["supported"] is False
 
     # Shared Cutwater Wall Pier & Pile Cap & Elastomeric Bearing supported for BOTH tbeam AND psci!
@@ -176,8 +176,8 @@ def test_03_shared_substructure_works_for_both_tbeam_and_psci_with_strict_shape_
         assert ctb.check_component_shape_2d_compatibility("pile_cap", P_bridge, "PL-01")["supported"] is True
         assert ctb.check_component_shape_2d_compatibility("elastomeric_bearing", P_bridge)["supported"] is True
 
-    # Circular pier cleanly blocked on Wall Pier engine
-    assert ctb.check_component_shape_2d_compatibility("pier_rect", {**PSC_2SPAN_PILE_P, "pierType": "circ"}, "CR-01")["supported"] is False
+    # K-228: Circular pier (circ/CR-01) is now natively supported in the unified 3D-to-2D pier engine!
+    assert ctb.check_component_shape_2d_compatibility("pier_rect", {**PSC_2SPAN_PILE_P, "pierType": "circ"}, "CR-01")["supported"] is True
 
 
 def test_04_live_fastapi_2d_3d_pdf_and_master_zip_endpoints_for_tbeam_and_pile_psci():
@@ -270,4 +270,4 @@ def test_05_protected_base_html_and_ajay_kundu_invariants():
     if base_html.is_file():
         assert base_html.stat().st_size == 809216
     assert len(TBEAM_NAMED_SHEETS) == 4
-    assert build_tbeam_bar_registry(build_tbeam_spec(TBEAM_18M_PILE_P))["total_marks"] == 50
+    assert build_tbeam_bar_registry(build_tbeam_spec(TBEAM_18M_PILE_P))["total_marks"] == 51

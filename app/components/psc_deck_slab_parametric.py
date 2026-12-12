@@ -101,16 +101,24 @@ def _wt_per_m(dia: int) -> float:
     return _UNIT_WT.get(int(dia), round((float(dia) ** 2) / 162.2, 3))
 
 
-def _camber_drop(x_mm: float, camber_pct: float) -> float:
-    return abs(float(x_mm)) * (float(camber_pct) / 100.0)
+def _camber_drop(x_mm: float, camber_pct: float, camber_type: str = "two_way", half_w: float = 4200.0) -> float:
+    s = float(camber_pct) / 100.0
+    ct = str(camber_type or "two_way").strip().lower()
+    if ct == "one_way_left":
+        # HIGH on Right (+half_w -> drop 0), slopes continuously DOWN to Left (-half_w -> drop s*2*half_w)
+        return max(0.0, (float(half_w) - float(x_mm)) * s)
+    if ct == "one_way_right":
+        # HIGH on Left (-half_w -> drop 0), slopes continuously DOWN to Right (+half_w -> drop s*2*half_w)
+        return max(0.0, (float(x_mm) + float(half_w)) * s)
+    return abs(float(x_mm)) * s
 
 
-def _deck_top_y(x_mm: float, D: float, deck_t: float, camber_pct: float) -> float:
-    return float(D) + float(deck_t) - _camber_drop(x_mm, camber_pct)
+def _deck_top_y(x_mm: float, D: float, deck_t: float, camber_pct: float, camber_type: str = "two_way", half_w: float = 4200.0) -> float:
+    return float(D) + float(deck_t) - _camber_drop(x_mm, camber_pct, camber_type=camber_type, half_w=half_w)
 
 
-def _deck_bot_y(x_mm: float, D: float, camber_pct: float) -> float:
-    return float(D) - _camber_drop(x_mm, camber_pct)
+def _deck_bot_y(x_mm: float, D: float, camber_pct: float, camber_type: str = "two_way", half_w: float = 4200.0) -> float:
+    return float(D) - _camber_drop(x_mm, camber_pct, camber_type=camber_type, half_w=half_w)
 
 
 # =============================================================================
@@ -173,7 +181,13 @@ def build_psc_deck_slab_spec(
     deck_t = _f_mm("deck_t", 230.0 if abs(span_m - 45.0) < 0.3 else 225.0, "slD", "slabT", "deckT", "midasDsOv", "ds", "_liveS_ds")
     deck_t = max(200.0, min(350.0, deck_t))
     wc_t = _f_mm("wc_t", 65.0)
-    camber_pct = _f("camber_pct", 2.5, "camber")
+    shp_ds = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else (P.get("component_shapes") if isinstance(P.get("component_shapes"), dict) else {})
+    deck_camber_type = str(ov.get("deck_camber_type") or shp_ds.get("deck_camber_type") or P.get("deck_camber_type") or "two_way").strip().lower()
+    if deck_camber_type not in ("two_way", "one_way_left", "one_way_right"):
+        deck_camber_type = "two_way"
+    camber_pct = _f("camber_pct", float(shp_ds.get("deck_camber_pct") or 2.5), "camber")
+    if str(shp_ds.get("deck_overhang_profile") or "").lower() == "flat_uniform":
+        camber_pct = 0.0
     cover_mm = _f("cover_mm", 40.0, "clearCover", "cover", "coverMm", "coverG")
     cover_mm = max(25.0, min(75.0, cover_mm))
 
@@ -451,6 +465,7 @@ def build_psc_deck_slab_spec(
         "deck_t": deck_t,
         "wc_t": wc_t,
         "camber_pct": camber_pct,
+        "deck_camber_type": deck_camber_type,
         "cover_mm": cover_mm,
         "end_xg_w": end_xg_w,
         "int_xg_w": int_xg_w,
@@ -1711,14 +1726,16 @@ def generate_sheet_02_deck_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     dt_b = max(7.2, dt * sc_b * 1.50)  # crisp legible thickness showing top/bot mats + d8 hairpin + cambered dots!
     wc_b = max(1.0, float(spec["wc_t"]) * sc_b * 1.10)
     cam_k = 1.8
+    dct_bb = str(spec.get("deck_camber_type") or "two_way").lower()
 
     def _y_bb_bot(x_s: float) -> float:
-        return by0 - _camber_drop((x_s - bx_c) / sc_b, cam) * sc_b * cam_k
+        x_m = (x_s - bx_c) / sc_b
+        return by0 - _camber_drop(x_m, cam, camber_type=dct_bb, half_w=hw) * sc_b * (1.1 if dct_bb != "two_way" else cam_k)
 
     def _y_bb_top(x_s: float) -> float:
         return _y_bb_bot(x_s) + dt_b
 
-    cam_drop_b = _camber_drop(hw, cam) * sc_b * cam_k
+    cam_drop_b = max(_camber_drop(-hw, cam, camber_type=dct_bb, half_w=hw), _camber_drop(hw, cam, camber_type=dct_bb, half_w=hw)) * sc_b * (1.1 if dct_bb != "two_way" else cam_k)
     x_cw_l = bx_c - (hw_b - cb_wb)
     x_cw_r = bx_c + (hw_b - cb_wb)
     # Cambered Deck Slab + Wearing Coat + TRUE-SCALE (sc_b) IRC:5 Crash Barriers landing cleanly on cambered deck top!

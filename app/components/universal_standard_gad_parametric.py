@@ -269,6 +269,8 @@ def build_standard_gad_spec(
             "pier_wall_cutwater": "semicircular",
             "pier_col_collar": True,
             "deck_overhang_profile": "tapered_camber",
+            "deck_camber_type": "two_way",
+            "deck_camber_pct": 2.5,
             "psc_girder_profile": "3zone",
             "box_culvert_haunches": True,
         }
@@ -424,7 +426,23 @@ def build_standard_gad_spec(
     )
     deck_t_mm = round(max(180.0, min(350.0, deck_t_raw * (1000.0 if deck_t_raw < 10.0 else 1.0))))
     wc_t_mm = round(_f(P.get("wcT") or (getattr(ctx, "wc_thk_mm", 0.0) if ctx else 0.0), 65.0))
-    camber_pct = round(_f(P.get("camber"), 2.0 if (bt == "tbeam" and deck_w_mm >= 15000.0) else 2.5), 2)
+    deck_camber_type = str(
+        shapes.get("deck_camber_type")
+        or P.get("deck_camber_type")
+        or P.get("deckCamberType")
+        or "two_way"
+    ).strip().lower()
+    if deck_camber_type not in ("two_way", "one_way_left", "one_way_right"):
+        deck_camber_type = "two_way"
+    camber_pct = round(
+        _f(
+            P.get("camber") if P.get("camber") is not None else shapes.get("deck_camber_pct"),
+            2.5,
+        ),
+        2,
+    )
+    if str(shapes.get("deck_overhang_profile") or "").lower() == "flat_uniform":
+        camber_pct = 0.0
 
     # Exact Girder Depth (clean 50mm standard engineering depth — NEVER 2790 or 1469!)
     d_man = _f(P.get("Dman") or P.get("dOv") or (S_res.get("Dsup") if P.get("dAuto") is False else 0.0) or S_res.get("D") or S_res.get("h") or (G3.get("girder_depth_mm") if G3 else 0.0), 0.0)
@@ -740,7 +758,15 @@ def build_standard_gad_spec(
             if n_footpaths == 1
             else (f" + 2x{int(fp_w_mm)}mm FOOTPATH + 2x{int(rail_w_mm)}mm RCC RAILING" if n_footpaths == 2 else "")
         ) + ").",
-        f"7. CROSSFALL CAMBER = {camber_pct:g}% BOTH WAYS FROM CL. WEARING COAT = {int(wc_t_mm)}mm (40mm BC + 25mm MASTIC).",
+        (
+            f"7. CROSSFALL CAMBER = {camber_pct:g}% ONE-WAY DOWN TO LEFT (TWIN LHS BRIDGE). WEARING COAT = {int(wc_t_mm)}mm (40mm BC + 25mm MASTIC)."
+            if deck_camber_type == "one_way_left"
+            else (
+                f"7. CROSSFALL CAMBER = {camber_pct:g}% ONE-WAY DOWN TO RIGHT (TWIN RHS BRIDGE). WEARING COAT = {int(wc_t_mm)}mm (40mm BC + 25mm MASTIC)."
+                if deck_camber_type == "one_way_right"
+                else f"7. CROSSFALL CAMBER = {camber_pct:g}% BOTH WAYS FROM CL. WEARING COAT = {int(wc_t_mm)}mm (40mm BC + 25mm MASTIC)."
+            )
+        ),
         f"8. BEARINGS: {brg_label} ON M40 PEDESTALS ({int(ped_h_mm)}mm MIN. CLEARANCE)." if comps["bearings"] else "8. MONOLITHIC / INTEGRAL FRAME CONNECTION.",
         f"9. EXPANSION JOINT: {int(exp_gap_mm)}mm STRIP-SEAL EXPANSION JOINT PER IRC:SP:69-2011.",
         f"10. SUBSTRUCTURE: {abut_lbl} ({abut_cap_profile.upper()} CAP, t={int(ab_t_mm)}mm)" + (f" & {pier_lbl} ({pier_cap_profile.upper()} CAP, t={int(pier_t_mm)}mm)." if n_spans > 1 else "."),
@@ -750,7 +776,15 @@ def build_standard_gad_spec(
         f"14. {int(approach_l_mm)}mm LONG x {int(approach_t_mm)}mm THK. M30 APPROACH SLAB ON {int(app_pcc_t_mm)}mm M15 PCC AT BOTH ENDS." if comps["approach_slab"] else "14. APPROACH PAVEMENT TRANSITION PER HIGHWAY DRAWINGS.",
         f"15. WING / SLOPE PROTECTION: {wing_lbl} | {int(pitch_t_mm)}mm PITCHING ON {int(pitch_filt_mm)}mm FILTER + {int(toe_w_mm)}x{int(toe_d_mm)} TOE WALL & {int(apron_w_mm)}mm APRON." if comps["stone_pitching"] else f"15. WING WALLS: {wing_lbl}.",
         f"16. SEISMIC DESIGN: ZONE-{zone} PER IRC:6-2017 & IRC:SP:114-2018. DUCTILE DETAILING MANDATORY.",
-        "17. DRAINAGE SPOUTS @ 5000mm C/C WITH DRIP COURSE ALONG BOTH CANTILEVER EDGES (MoRTH CL. 2705)." if comps["drainage_spouts"] else "17. SURFACE DRAINAGE ROUTED TO END CATCH-PITS.",
+        (
+            "17. DRAINAGE SPOUTS @ 5000mm C/C ALONG LOW-SIDE (LEFT/U/S) GUTTER WITH 25mm DRIP COURSE (MoRTH CL. 2705)."
+            if (comps["drainage_spouts"] and deck_camber_type == "one_way_left")
+            else (
+                "17. DRAINAGE SPOUTS @ 5000mm C/C ALONG LOW-SIDE (RIGHT/D/S) GUTTER WITH 25mm DRIP COURSE (MoRTH CL. 2705)."
+                if (comps["drainage_spouts"] and deck_camber_type == "one_way_right")
+                else ("17. DRAINAGE SPOUTS @ 5000mm C/C WITH 25mm DRIP COURSE ALONG BOTH CANTILEVER EDGES (MoRTH CL. 2705)." if comps["drainage_spouts"] else "17. SURFACE DRAINAGE ROUTED TO END CATCH-PITS.")
+            )
+        ),
         "18. CONFIRMATORY GEOTECHNICAL BORING, SBC / PILE LOAD TEST & SITE LEVELS SHALL BE VERIFIED BEFORE EXECUTION.",
     ]
     if isinstance(custom_notes, list):
@@ -804,6 +838,7 @@ def build_standard_gad_spec(
         "tb_e_mm": tb_e_mm,
         "web_h_mm": web_h_mm,
         "camber_pct": camber_pct,
+        "deck_camber_type": deck_camber_type,
         "pier_type": pier_type,
         "pier_lbl": pier_lbl,
         "pier_n_cols": pier_n_cols,
@@ -2123,14 +2158,24 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
                 sp0_ds_xs = xs_sp
             y_ds_top = pl_yc + pl_hw - (spec["left_side_mm"] / spec["deck_w_mm"]) * pl_dw - 1.5
             y_ds_bot = pl_yc - pl_hw + (spec["right_side_mm"] / spec["deck_w_mm"]) * pl_dw + 1.5
+            dct_pl = spec.get("deck_camber_type", "two_way")
+            ds_y_list = (
+                (y_ds_top,) if dct_pl == "one_way_left"
+                else ((y_ds_bot,) if dct_pl == "one_way_right" else (y_ds_bot, y_ds_top))
+            )
             for x_ds in xs_sp:
-                for y_ds in (y_ds_bot, y_ds_top):
+                for y_ds in ds_y_list:
                     cad_rect(msp, x_ds - 1.3, y_ds - 1.1, 2.6, 2.2, layer="CONC_OUTLINE")
                     cad_line(msp, x_ds - 1.3, y_ds - 1.1, x_ds + 1.3, y_ds + 1.1, layer="CONC_HIDDEN")
                     cad_circle(msp, x_ds, y_ds, r=0.55, layer="CONC_OUTLINE")
         if len(sp0_ds_xs) >= 2:
-            y_ds_dim = pl_yc - pl_hw + (spec["right_side_mm"] / spec["deck_w_mm"]) * pl_dw + 6.0
-            cad_dim_h(msp, sp0_ds_xs[0], sp0_ds_xs[1], y_ds_dim, y_ds_dim - 4.0, "5000 (TYP.)", h=1.15)
+            dct_pl = spec.get("deck_camber_type", "two_way")
+            if dct_pl == "one_way_left":
+                y_ds_dim = pl_yc + pl_hw - (spec["left_side_mm"] / spec["deck_w_mm"]) * pl_dw - 6.0
+                cad_dim_h(msp, sp0_ds_xs[0], sp0_ds_xs[1], y_ds_dim, y_ds_dim + 4.0, "5000 (TYP.)", h=1.15)
+            else:
+                y_ds_dim = pl_yc - pl_hw + (spec["right_side_mm"] / spec["deck_w_mm"]) * pl_dw + 6.0
+                cad_dim_h(msp, sp0_ds_xs[0], sp0_ds_xs[1], y_ds_dim, y_ds_dim - 4.0, "5000 (TYP.)", h=1.15)
 
     # RCC Approach Slab (cleanly stopping at `el_x0 - half_gap_p` so A1 Expansion Joint Gap is crisp & unmistakable!)
     ap_pl_w = max(11.0, min(17.5, spec["approach_l_mm"] * sc_e * 1.15))
@@ -2527,10 +2572,20 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
     wc_p = max(0.8, spec["wc_t_mm"] * sc_x)
     dg_p = max(14.0, spec["D_girder_mm"] * sc_x) if bt not in ("slab", "boxb") else max(10.0, spec["D_tot_mm"] * sc_x)
     cam_slope = spec["camber_pct"] / 100.0
+    dct_s1 = spec.get("deck_camber_type", "two_way")
+    is_one_way_s1 = dct_s1 in ("one_way_left", "one_way_right")
     x_crown = cx + spec["cw_mid_mm"] * sc_x
+    # Visual slope exaggeration cap in Section 1-1 so 1-way slope is crisp & legible without colliding with top labels
+    cam_vis = min(0.045, cam_slope * (1.35 if is_one_way_s1 else 1.0))
 
     def _dk_top_x(x_paper: float) -> float:
-        return y_frl - cam_slope * abs(x_paper - x_crown)
+        if dct_s1 == "one_way_left":
+            # HIGH on Right (+hw_p -> y_frl), slopes continuously DOWN to Left (-hw_p)
+            return y_frl - cam_vis * ((cx + hw_p) - x_paper)
+        if dct_s1 == "one_way_right":
+            # HIGH on Left (-hw_p -> y_frl), slopes continuously DOWN to Right (+hw_p)
+            return y_frl - cam_vis * (x_paper - (cx - hw_p))
+        return y_frl - cam_vis * abs(x_paper - x_crown)
 
     def _dk_soff(x_mm: float) -> float:
         return _dk_top_x(cx + x_mm * sc_x) - dt_p
@@ -2539,7 +2594,12 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
     y_dk_r = _dk_top_x(cx + hw_p)
     y_dk_edge = min(y_dk_l, y_dk_r)
 
-    y_g_bot = y_dk_edge - dt_p - (dg_p if bt not in ("slab", "boxb") else 0.0)
+    if is_one_way_s1 and spec["girder_xs"]:
+        # Each girder keeps constant depth `dg_p`, so lowest girder sits at `y_g_bot_min` and higher girders step up!
+        g_soff_min = min(_dk_soff(gx_mm) for gx_mm in spec["girder_xs"])
+        y_g_bot = g_soff_min - (dg_p if bt not in ("slab", "boxb") else 0.0)
+    else:
+        y_g_bot = y_dk_edge - dt_p - (dg_p if bt not in ("slab", "boxb") else 0.0)
     brg_st_p = max(4.5, (spec["ped_h_mm"] + spec["brg_h_mm"]) * sc_x * 1.15) if c["bearings"] else 0.0
     y_cap_top = y_g_bot - brg_st_p
     h_stem_p = max(28.0, min(58.0, (spec["cap_top_rl"] - spec["abut_cap_top_fnd_rl"]) * 1000.0 * sc_x))
@@ -2561,27 +2621,56 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
     x_cw_r = cx + spec["cw_right_mm"] * sc_x
 
     if c["superstructure"]:
-        # Deck Slab + Wearing Coat peaking at true Carriageway Crown `x_crown`!
-        cad_pl(msp, [
-            (cx - hw_p, y_dk_l - dt_p), (cx - hw_p, y_dk_l), (x_crown, y_frl),
-            (cx + hw_p, y_dk_r), (cx + hw_p, y_dk_r - dt_p), (x_crown, y_frl - dt_p),
-        ], layer="CONC_OUTLINE", close=True)
-        cad_pl(msp, [
-            (x_cw_l, _dk_top_x(x_cw_l) + wc_p),
-            (x_crown, y_frl + wc_p),
-            (x_cw_r, _dk_top_x(x_cw_r) + wc_p),
-        ], layer="CONC_HIDDEN")
-
-        # Outward Directional Crossfall Slope Arrows strictly inside Carriageway halves!
-        half_cw_l = max(8.0, x_crown - x_cw_l)
-        half_cw_r = max(8.0, x_cw_r - x_crown)
-        for sgn, h_sp in ((-1.0, half_cw_l), (1.0, half_cw_r)):
-            xs_a = x_crown + sgn * 0.22 * h_sp
-            xs_b = x_crown + sgn * 0.65 * h_sp
-            ys_a = y_frl + 3.8
-            cad_line(msp, xs_a, ys_a, xs_b, ys_a - 1.2, layer="TEXT_NOTE")
-            cad_solid_tri(msp, [(xs_b, ys_a - 1.2), (xs_b - sgn * 2.2, ys_a - 0.5), (xs_b - sgn * 2.0, ys_a - 1.8)], layer="TEXT_NOTE")
-            cad_text(msp, f"{spec['camber_pct']:g}%", 0.5 * (xs_a + xs_b), ys_a + 0.6, h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
+        # Deck Slab + Wearing Coat (honors 2-Way Crown OR 1-Way Continuous Twin-Bridge Slope + 25mm Drip Course Notches!)
+        drip_d = 0.65 if c["drainage_spouts"] else 0.0
+        drip_x = 1.6
+        if is_one_way_s1:
+            dk_poly = [
+                (cx - hw_p, y_dk_l - dt_p), (cx - hw_p, y_dk_l),
+                (cx + hw_p, y_dk_r), (cx + hw_p, y_dk_r - dt_p),
+            ]
+            if drip_d > 0:
+                dk_poly.extend([
+                    (cx + hw_p - drip_x, y_dk_r - dt_p), (cx + hw_p - drip_x - 0.5, y_dk_r - dt_p + drip_d),
+                    (cx + hw_p - drip_x - 1.2, y_dk_r - dt_p),
+                    (cx - hw_p + drip_x + 1.2, y_dk_l - dt_p), (cx - hw_p + drip_x + 0.5, y_dk_l - dt_p + drip_d),
+                    (cx - hw_p + drip_x, y_dk_l - dt_p),
+                ])
+            cad_pl(msp, dk_poly, layer="CONC_OUTLINE", close=True)
+            cad_pl(msp, [
+                (x_cw_l, _dk_top_x(x_cw_l) + wc_p),
+                (x_cw_r, _dk_top_x(x_cw_r) + wc_p),
+            ], layer="CONC_HIDDEN")
+            # Single One-Way Crossfall Slope Arrow (pointing strictly toward the LOW side!)
+            sgn_ow = -1.0 if dct_s1 == "one_way_left" else 1.0
+            xs_a = cx - sgn_ow * 0.24 * (x_cw_r - x_cw_l)
+            xs_b = cx + sgn_ow * 0.24 * (x_cw_r - x_cw_l)
+            ys_a = _dk_top_x(xs_a) + 4.0
+            ys_b = _dk_top_x(xs_b) + 4.0
+            cad_line(msp, xs_a, ys_a, xs_b, ys_b, layer="TEXT_NOTE")
+            cad_solid_tri(msp, [(xs_b, ys_b), (xs_b - sgn_ow * 2.4, ys_b + 0.8), (xs_b - sgn_ow * 2.2, ys_b - 0.8)], layer="TEXT_NOTE")
+            ow_lbl = f"{spec['camber_pct']:g}% SLOPE (1-WAY {'LHS' if dct_s1 == 'one_way_left' else 'RHS'})"
+            cad_text(msp, ow_lbl, 0.5 * (xs_a + xs_b), max(ys_a, ys_b) + 0.9, h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
+        else:
+            cad_pl(msp, [
+                (cx - hw_p, y_dk_l - dt_p), (cx - hw_p, y_dk_l), (x_crown, y_frl),
+                (cx + hw_p, y_dk_r), (cx + hw_p, y_dk_r - dt_p), (x_crown, y_frl - dt_p),
+            ], layer="CONC_OUTLINE", close=True)
+            cad_pl(msp, [
+                (x_cw_l, _dk_top_x(x_cw_l) + wc_p),
+                (x_crown, y_frl + wc_p),
+                (x_cw_r, _dk_top_x(x_cw_r) + wc_p),
+            ], layer="CONC_HIDDEN")
+            # Outward Directional Crossfall Slope Arrows strictly inside Carriageway halves!
+            half_cw_l = max(8.0, x_crown - x_cw_l)
+            half_cw_r = max(8.0, x_cw_r - x_crown)
+            for sgn, h_sp in ((-1.0, half_cw_l), (1.0, half_cw_r)):
+                xs_a = x_crown + sgn * 0.22 * h_sp
+                xs_b = x_crown + sgn * 0.65 * h_sp
+                ys_a = y_frl + 3.8
+                cad_line(msp, xs_a, ys_a, xs_b, ys_a - 1.2, layer="TEXT_NOTE")
+                cad_solid_tri(msp, [(xs_b, ys_a - 1.2), (xs_b - sgn * 2.2, ys_a - 0.5), (xs_b - sgn * 2.0, ys_a - 1.8)], layer="TEXT_NOTE")
+                cad_text(msp, f"{spec['camber_pct']:g}%", 0.5 * (xs_a + xs_b), ys_a + 0.6, h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
 
         # TRUE IRC:5 FOOTPATH (0 / 1 / 2 SIDES!) & CRASH BARRIER — ZERO AIR GAP, ZERO RAIL WHISKERS!
         cb_p = max(4.2, spec["cb_w_mm"] * sc_x)
@@ -2636,46 +2725,64 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
                     (xo + s * cb_p * 0.38, y_ed + cb_h), (xo, y_ed + cb_h),
                 ], layer="CONC_OUTLINE", close=True)
 
-        # Inclined Drainage Spouts starting STRICTLY at both Carriageway Kerb Gutters (ZERO floating off-deck starts!)
+        # Inclined Drainage Spouts: LOW SIDE ONLY for 1-Way Crossfall (001 / Twin Bridge GAD), BOTH Kerb Gutters for 2-Way Crown!
         if c["drainage_spouts"]:
-            for sgn, x_gutter in ((-1.0, x_cw_l + 0.8), (1.0, x_cw_r - 0.8)):
+            spout_sides = (
+                ((-1.0, x_cw_l + 0.8),) if dct_s1 == "one_way_left"
+                else (((1.0, x_cw_r - 0.8),) if dct_s1 == "one_way_right" else ((-1.0, x_cw_l + 0.8), (1.0, x_cw_r - 0.8)))
+            )
+            for sgn, x_gutter in spout_sides:
                 y_gtop = _dk_top_x(x_gutter)
                 cad_line(msp, x_gutter, y_gtop, x_gutter + sgn * 4.2, y_gtop - dt_p - 5.0, layer="CONC_OUTLINE")
                 cad_line(msp, x_gutter + sgn * 1.1, y_gtop, x_gutter + sgn * 5.3, y_gtop - dt_p - 5.0, layer="CONC_OUTLINE")
 
-        # Main Girders (100% FLUSH-SEATED TO SLOPED CAMBERED DECK SOFFIT ON BOTH CORNERS!) + Diaphragm/Bracing + Bearings + Stoppers
+        # Main Girders (100% FLUSH-SEATED TO SLOPED CAMBERED DECK SOFFIT + STEPPED PEDESTALS UNDER 1-WAY SLOPE!)
         if spec["n_girders"] >= 2:
             g_xs_p = [cx + gx_mm * sc_x for gx_mm in spec["girder_xs"]]
             ped_w_s = max(6.5, 650.0 * sc_x)
             bfb_s = max(5.2, spec["bw_bot_mm"] * sc_x)
-            # Cross-Girder / End Diaphragm or Steel K/X Cross-Bracing connecting all girders!
+            g_bots_p = [
+                (_dk_soff(gx_mm) - dg_p if is_one_way_s1 else y_g_bot)
+                for gx_mm in spec["girder_xs"]
+            ]
+            # Cross-Girder / End Diaphragm (Stepped Soffit matching 001 Sec C-C under 1-way slope!) or Steel K/X Bracing
             if c["cross_girders"]:
                 if bt in ("splate", "sbox"):
                     for gi in range(len(g_xs_p) - 1):
                         xa, xb = g_xs_p[gi] + 2.5, g_xs_p[gi + 1] - 2.5
-                        ya, yb = y_g_bot + 2.0, y_dk_edge - dt_p - 2.5
-                        cad_line(msp, xa, ya, xb, ya, layer="CONC_OUTLINE")
-                        cad_line(msp, xa, yb, xb, yb, layer="CONC_OUTLINE")
-                        cad_line(msp, xa, ya, xb, yb, layer="CONC_OUTLINE")
-                        cad_line(msp, xa, yb, xb, ya, layer="CONC_OUTLINE")
+                        ya0, ya1 = g_bots_p[gi] + 2.0, g_bots_p[gi + 1] + 2.0
+                        yb0, yb1 = _dk_soff(spec["girder_xs"][gi]) - 2.5, _dk_soff(spec["girder_xs"][gi + 1]) - 2.5
+                        cad_line(msp, xa, ya0, xb, ya1, layer="CONC_OUTLINE")
+                        cad_line(msp, xa, yb0, xb, yb1, layer="CONC_OUTLINE")
+                        cad_line(msp, xa, ya0, xb, yb1, layer="CONC_OUTLINE")
+                        cad_line(msp, xa, yb0, xb, ya1, layer="CONC_OUTLINE")
                 else:
-                    cad_rect(msp, g_xs_p[0], y_g_bot + 1.5, g_xs_p[-1] - g_xs_p[0], max(4.0, (y_dk_edge - dt_p) - y_g_bot - 1.5), layer="CONC_HIDDEN")
+                    for gi in range(len(g_xs_p) - 1):
+                        yb_d = min(g_bots_p[gi], g_bots_p[gi + 1]) + 1.5
+                        yt_l = _dk_soff(spec["girder_xs"][gi])
+                        yt_r = _dk_soff(spec["girder_xs"][gi + 1])
+                        cad_pl(msp, [
+                            (g_xs_p[gi], yb_d), (g_xs_p[gi + 1], yb_d),
+                            (g_xs_p[gi + 1], yt_r), (g_xs_p[gi], yt_l),
+                        ], layer="CONC_HIDDEN", close=True)
 
-            for gx_mm, gx in zip(spec["girder_xs"], g_xs_p):
+            brg_h_fixed = brg_st_p * 0.44
+            for gx_mm, gx, yg_b in zip(spec["girder_xs"], g_xs_p, g_bots_p):
                 y_sof_c = _dk_soff(gx_mm)
                 y_sof_l = _dk_soff(gx_mm - 0.5 * spec["bf_top_mm"])
                 y_sof_r = _dk_soff(gx_mm + 0.5 * spec["bf_top_mm"])
-                _draw_girder_cambered_seated(msp, gx, y_g_bot, y_sof_c, spec, sc_x, y_deck_soff_l=y_sof_l, y_deck_soff_r=y_sof_r)
+                _draw_girder_cambered_seated(msp, gx, yg_b, y_sof_c, spec, sc_x, y_deck_soff_l=y_sof_l, y_deck_soff_r=y_sof_r)
                 cad_line(msp, gx, y_cap_top - 3.5, gx, y_sof_c + 2.0, layer="CENTERLINE")
                 if c["bearings"]:
-                    _draw_mech_bearing(msp, gx, y_cap_top, ped_w=ped_w_s, ped_h=brg_st_p * 0.56, brg_h=brg_st_p * 0.44)
+                    ped_h_i = max(2.2, (yg_b - y_cap_top) - brg_h_fixed)
+                    _draw_mech_bearing(msp, gx, y_cap_top, ped_w=ped_w_s, ped_h=ped_h_i, brg_h=brg_h_fixed)
 
             # Girder C/C Spacing Chain placed cleanly clear of X-bracing center!
-            y_gdim = y_g_bot + (0.80 if bt in ("splate", "sbox") else 0.52) * dg_p
+            y_gdim = min(g_bots_p) + (0.80 if bt in ("splate", "sbox") else 0.52) * dg_p
             if len(g_xs_p) >= 2:
                 cad_dim_h(msp, g_xs_p[0], g_xs_p[1], y_gdim, y_gdim, f"{int(spec['g_sp_mm'])} (TYP.)", h=1.32)
                 cad_dim_h(msp, cx - hw_p, g_xs_p[0], y_gdim, y_gdim, f"{int(spec['ovh_mm'])}", h=1.18)
-            cad_dim_v(msp, y_g_bot, _dk_soff(spec["girder_xs"][-1]), g_xs_p[-1] + 9.0, g_xs_p[-1] + 3.0, str(int(spec["D_girder_mm"])), h=1.25)
+            cad_dim_v(msp, g_bots_p[-1], _dk_soff(spec["girder_xs"][-1]), g_xs_p[-1] + 9.0, g_xs_p[-1] + 3.0, str(int(spec["D_girder_mm"])), h=1.25)
 
             # ZERO-COLLISION Seismic Stoppers (Clamped strictly clear of BOTH Pedestal AND Girder Bottom Bulb + Crisp ANSI31 0.80 Hatch!)
             if c["seismic_stoppers"]:

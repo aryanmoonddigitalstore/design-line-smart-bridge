@@ -34,6 +34,7 @@ from app.components.cad_native_primitives import (
     new_consultant_dxf,
 )
 from app.components.psc_abutment_parametric import draw_a1_border_and_titleblock
+from app.components.tbeam_girder_parametric import _draw_serpentine_mesh
 
 
 ELASTOMERIC_BEARING_NAMED_SHEETS: list[dict[str, Any]] = [
@@ -362,28 +363,20 @@ def generate_sheet_01_elastomeric_bearing(spec: dict[str, Any], out_path: Path) 
     n_by_d = max(5, int((mb_L - 30) // spec["mesh_pitch"]) + 1)
     cov_b_rem = round(0.5 * (mb_B - (n_bx_d - 1) * spec["mesh_pitch"]), 1)
     cov_l_rem = round(0.5 * (mb_L - (n_by_d - 1) * spec["mesh_pitch"]), 1)
-    # Draw Bearing Mesh with true rectangular proportion (mb_B wide x mb_L tall)
+    # Draw Bearing Mesh with true rectangular proportion + continuous serpentine S-bend hairpin loops (007 exact match!)
     sc_m = min(74.0 / max(1.0, mb_B), 96.0 / max(1.0, mb_L))
     mb_w, mb_h = mb_B * sc_m, mb_L * sc_m
     mx0, my0 = 516.0, 418.0
-    for gi in range(n_bx_d):
-        off_x = 3.5 + gi * (mb_w - 7.0) / max(1, n_bx_d - 1)
-        cad_line(msp, mx0 + off_x, my0, mx0 + off_x, my0 + mb_h, layer="REBAR_MESH")
-    for gj in range(n_by_d):
-        off_y = 3.5 + gj * (mb_h - 7.0) / max(1, n_by_d - 1)
-        cad_line(msp, mx0, my0 + off_y, mx0 + mb_w, my0 + off_y, layer="REBAR_MESH")
+    _draw_serpentine_mesh(msp, mx0, my0, mb_w, mb_h, n_bx_d, n_by_d, layer="REBAR_MESH", margin_frac=0.06)
     cad_dim_h(msp, mx0, mx0 + mb_w, my0 + mb_h + 10.0, my0 + mb_h, f"{mb_B} ({n_bx_d-1}@{spec['mesh_pitch']}+2x{cov_b_rem:g})", style="AIC_DIM_SM")
     cad_dim_v(msp, my0, my0 + mb_h, mx0 - 10.0, mx0, f"{mb_L} ({n_by_d-1}@{spec['mesh_pitch']}+2x{cov_l_rem:g})", left=True, style="AIC_DIM_SM")
     cad_title_underlined(msp, f"8 DIA BEARING MESH ({mb_B}x{mb_L})", f"(2 LAYERS · 8 DIA @ {spec['mesh_pitch']} C/C · COV {spec['cover_ped']}mm)", mx0 + mb_w * 0.5, my0 - 12.0, h=1.60)
 
-    # Jack Mesh (425x425 square)
+    # Jack Mesh (425x425 square continuous serpentine S-bend hairpin loops — 007 exact match!)
     jx0, jy0, jsz = 672.0, 434.0, 64.0
     jval = int(spec["mesh_j_size"])
     n_gj = max(5, int((jval - 50) // spec["mesh_pitch"]) + 1)
-    for gi in range(n_gj):
-        off = 4.0 + gi * (jsz - 8.0) / max(1, n_gj - 1)
-        cad_line(msp, jx0, jy0 + off, jx0 + jsz, jy0 + off, layer="REBAR_MESH")
-        cad_line(msp, jx0 + off, jy0, jx0 + off, jy0 + jsz, layer="REBAR_MESH")
+    _draw_serpentine_mesh(msp, jx0, jy0, jsz, jsz, n_gj, n_gj, layer="REBAR_MESH", margin_frac=0.07)
     cad_dim_h(msp, jx0, jx0 + jsz, jy0 + jsz + 10.0, jy0 + jsz, f"{jval} (25+{n_gj-1}@{spec['mesh_pitch']}+25)", style="AIC_DIM_SM")
     cad_dim_v(msp, jy0, jy0 + jsz, jx0 - 10.0, jx0, f"{jval}", left=True, style="AIC_DIM_SM")
     cad_title_underlined(msp, "DETAILS OF 8 DIA MESH (BELOW JACK)", f"(2 LAYERS · 8 DIA @ {spec['mesh_pitch']} C/C · 1:10)", jx0 + jsz * 0.5, jy0 - 12.0, h=1.60)

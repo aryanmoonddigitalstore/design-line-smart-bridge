@@ -50,7 +50,9 @@ DEFAULT_COMPONENT_SHAPES: dict[str, Any] = {
     "pedestal_chamfer": True,                   # True | False (45 deg top edge bevel)
     # 6. Superstructure & Culverts
     "psc_girder_profile": "3zone",              # "3zone" (End-Block + Taper + Bulb-I) | "uniform"
-    "deck_overhang_profile": "tapered_camber",  # "tapered_camber" (2.5% camber + tapered soffit) | "flat_uniform"
+    "deck_overhang_profile": "tapered_camber",  # "tapered_camber" (camber + tapered soffit) | "flat_uniform"
+    "deck_camber_type": "two_way",              # "two_way" (Crowned Both Ways) | "one_way_left" (Twin LHS) | "one_way_right" (Twin RHS)
+    "deck_camber_pct": 2.5,                     # 1.5..4.0 (% crossfall slope, IRC:73 standard 2.5%)
     "end_diaph_jack_pads": True,                # True | False (integral jacking pedestals)
     "box_culvert_haunches": True,               # True | False (300x300 45 deg haunches + 30 deg wing walls)
 }
@@ -143,6 +145,7 @@ _VALID_ENUMS: dict[str, tuple[str, ...]] = {
     "bearing_style": ("auto", "pot_ptfe", "spherical", "elastomeric"),
     "psc_girder_profile": ("3zone", "uniform"),
     "deck_overhang_profile": ("tapered_camber", "flat_uniform"),
+    "deck_camber_type": ("two_way", "one_way_left", "one_way_right"),
 }
 
 _BOOL_KEYS: tuple[str, ...] = (
@@ -264,6 +267,7 @@ def normalize_component_shape_settings(raw: dict[str, Any] | None) -> dict[str, 
         ("wing_len_manual_m", 2.5, 12.0, 2),
         ("wing_slope_ratio", 1.25, 2.50, 2),
         ("approach_slab_len_m", 0.0, 6.0, 2),
+        ("deck_camber_pct", 1.5, 4.0, 2),
     ):
         if k in raw and raw[k] is not None:
             try:
@@ -290,6 +294,37 @@ def normalize_component_shape_settings(raw: dict[str, Any] | None) -> dict[str, 
             break
     out["preset"] = matched_preset
     return out
+
+
+def deck_crossfall_offset_mm(
+    x_mm: float,
+    deck_w_mm: float,
+    camber_type: str = "two_way",
+    camber_pct: float = 2.5,
+    girder_x_min_mm: float | None = None,
+    girder_x_max_mm: float | None = None,
+    overhang_profile: str = "tapered_camber",
+) -> float:
+    """Exact deck top elevation offset (mm) at transverse coordinate x_mm (0 = bridge CL, - = Left, + = Right).
+
+    - two_way: peaks at x=0 (0 mm), slopes down symmetrically at -s*|x| toward both left & right edges.
+    - one_way_left: twin LHS bridge — slopes DOWN toward Left (-W/2), HIGH on Right (+W/2).
+      Referenced to low outer girder (girder_x_min_mm) so lowest girder lift == 0 and higher girders step UP cleanly.
+    - one_way_right: twin RHS bridge — slopes DOWN toward Right (+W/2), HIGH on Left (-W/2).
+      Referenced to low outer girder (girder_x_max_mm) so lowest girder lift == 0 and higher girders step UP cleanly.
+    """
+    if str(overhang_profile or "").lower() == "flat_uniform":
+        return 0.0
+    s = max(0.0, min(0.06, float(camber_pct or 2.5) / 100.0))
+    ct = str(camber_type or "two_way").strip().lower()
+    half_w = 0.5 * float(deck_w_mm)
+    gx_min = float(girder_x_min_mm) if girder_x_min_mm is not None else -0.75 * half_w
+    gx_max = float(girder_x_max_mm) if girder_x_max_mm is not None else +0.75 * half_w
+    if ct == "one_way_left":
+        return s * (float(x_mm) - gx_min)
+    if ct == "one_way_right":
+        return s * (gx_max - float(x_mm))
+    return -s * abs(float(x_mm))
 
 
 def validate_component_shape_combinations(

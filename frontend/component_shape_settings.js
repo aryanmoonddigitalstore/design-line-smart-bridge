@@ -43,6 +43,8 @@
     pedestal_chamfer: true,
     psc_girder_profile: "3zone",
     deck_overhang_profile: "tapered_camber",
+    deck_camber_type: "two_way",
+    deck_camber_pct: 2.5,
     end_diaph_jack_pads: true,
     box_culvert_haunches: true,
   };
@@ -128,6 +130,7 @@
     bearing_style: ["auto", "pot_ptfe", "spherical", "elastomeric"],
     psc_girder_profile: ["3zone", "uniform"],
     deck_overhang_profile: ["tapered_camber", "flat_uniform"],
+    deck_camber_type: ["two_way", "one_way_left", "one_way_right"],
   };
 
   const BOOL_KEYS = [
@@ -166,6 +169,7 @@
         ["wing_len_manual_m", 2.5, 12.0, 10],
         ["wing_slope_ratio", 1.25, 2.50, 100],
         ["approach_slab_len_m", 0.0, 6.0, 10],
+        ["deck_camber_pct", 1.5, 4.0, 10],
       ].forEach(([k, lo, hi, mul]) => {
         if (raw[k] != null) {
           const nv = Number(raw[k]);
@@ -334,7 +338,8 @@
     const aLbl = s.abut_cap_profile === "curved" ? "Curved OT Cap" : s.abut_cap_profile === "chamfered" ? "45° Haunch Cap" : "Flat Cap";
     const wMap = { return_parallel: "Parallel Return", splayed_30: "Splayed 30° Wing", splayed_45: "Splayed 45° Wing", straight_90: "Straight 90° Wing", l_shaped: "L-Shaped Wing", none: "No Wing" };
     const bLbl = s.bearing_style === "auto" ? "Auto (Input)" : s.bearing_style === "pot_ptfe" ? "POT-PTFE" : s.bearing_style === "spherical" ? "Spherical" : "Elastomeric";
-    return [fLbl, aLbl, wMap[s.wing_wall_type] || "Return Wall", bLbl, s.auto_size_rules ? "IRC Auto-Size" : "Custom Size"];
+    const cLbl = s.deck_camber_type === "one_way_left" ? `1-Way Left (${Number(s.deck_camber_pct || 2.5).toFixed(1)}%)` : s.deck_camber_type === "one_way_right" ? `1-Way Right (${Number(s.deck_camber_pct || 2.5).toFixed(1)}%)` : `2-Way Crown (${Number(s.deck_camber_pct || 2.5).toFixed(1)}%)`;
+    return [fLbl, aLbl, wMap[s.wing_wall_type] || "Return Wall", bLbl, cLbl, s.auto_size_rules ? "IRC Auto-Size" : "Custom Size"];
   }
 
   function getPresetLabel(cfg) {
@@ -389,6 +394,9 @@
 
     dk_camber: `<svg viewBox="0 0 68 36" width="68" height="36"><polygon points="5,13 34,8 63,13 63,18 49,22 19,22 5,18" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/><rect x="19" y="22" width="5" height="9" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><rect x="44" y="22" width="5" height="9" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/></svg>`,
     dk_flat: `<svg viewBox="0 0 68 36" width="68" height="36"><rect x="5" y="11" width="58" height="8" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5"/><rect x="19" y="19" width="5" height="11" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><rect x="44" y="19" width="5" height="11" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/></svg>`,
+    dk_two_way: `<svg viewBox="0 0 68 36" width="68" height="36"><polygon points="5,14 34,8 63,14 63,20 34,14 5,20" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/><line x1="34" y1="3" x2="34" y2="33" stroke="#94a3b8" stroke-dasharray="2,2" stroke-width="1"/><path d="M29,7 L14,10 M39,7 L54,10" stroke="#dc2626" stroke-width="1.4" stroke-linecap="round"/><rect x="16" y="20" width="5" height="10" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><rect x="47" y="20" width="5" height="10" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/></svg>`,
+    dk_one_left: `<svg viewBox="0 0 68 36" width="68" height="36"><polygon points="5,17 63,8 63,14 5,23" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/><path d="M54,6 L14,12" stroke="#dc2626" stroke-width="1.6" stroke-linecap="round"/><polygon points="10,13 16,10 16,14" fill="#dc2626"/><rect x="16" y="21" width="5" height="9" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><rect x="47" y="16" width="5" height="14" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><line x1="6" y1="31" x2="62" y2="31" stroke="#0f766e" stroke-width="1.4"/></svg>`,
+    dk_one_right: `<svg viewBox="0 0 68 36" width="68" height="36"><polygon points="5,8 63,17 63,23 5,14" fill="#dbeafe" stroke="#1e40af" stroke-width="1.5" stroke-linejoin="round"/><path d="M14,6 L54,12" stroke="#dc2626" stroke-width="1.6" stroke-linecap="round"/><polygon points="58,13 52,10 52,14" fill="#dc2626"/><rect x="16" y="16" width="5" height="14" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><rect x="47" y="21" width="5" height="9" fill="#93c5fd" stroke="#1e40af" stroke-width="1.2"/><line x1="6" y1="31" x2="62" y2="31" stroke="#0f766e" stroke-width="1.4"/></svg>`,
   };
 
   function injectStylesOnce() {
@@ -981,6 +989,25 @@
               { val: "tapered_camber", label: "Camber + Taper", svg: SVG.dk_camber },
               { val: "flat_uniform", label: "Flat Deck", svg: SVG.dk_flat },
             ], draft, "cols-2")}
+          </div>
+          <div style="border-top:1px solid var(--line,#e2e8f0);padding-top:9px;margin-top:2px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+              <span style="font-size:11.5px;font-weight:800;color:#0f172a">🛣️ Deck Slab Top Crossfall / Camber Direction (Single vs Twin LHS/RHS Bridge)</span>
+              <span class="m-badge" style="font-size:10px">${draft.deck_camber_type === "one_way_left" ? "1-Way LHS (Low Left)" : draft.deck_camber_type === "one_way_right" ? "1-Way RHS (Low Right)" : "2-Way Crowned"}</span>
+            </div>
+            ${renderChoiceCards("deck_camber_type", [
+              { val: "two_way", label: "2-Way Crown (Both Sides)", svg: SVG.dk_two_way },
+              { val: "one_way_left", label: "1-Way Slope Left (Twin LHS)", svg: SVG.dk_one_left },
+              { val: "one_way_right", label: "1-Way Slope Right (Twin RHS)", svg: SVG.dk_one_right },
+            ], draft)}
+            <div class="dl-shp-ctrl" style="margin-top:8px">
+              <div class="dl-shp-ctrl-top">
+                <span>Deck Crossfall Slope (%)</span>
+                <span class="dl-shp-ctrl-val" data-val-for="deck_camber_pct">${Number(draft.deck_camber_pct || 2.5).toFixed(1)} %</span>
+              </div>
+              <input type="range" min="1.5" max="4.0" step="0.5" value="${Number(draft.deck_camber_pct || 2.5)}" data-range-key="deck_camber_pct" ${draft.deck_overhang_profile === "flat_uniform" ? "disabled" : ""}>
+              <div style="font-size:10.5px;color:#475569">${draft.deck_camber_type === "two_way" ? "Crowned at Bridge CL with drainage spouts on BOTH sides." : "1-Way twin-carriageway crossfall: girders stay constant depth, bearing pedestals step up smoothly across cap, drainage spouts on LOW side only!"}</div>
+            </div>
           </div>
           <div class="dl-shp-toggles">
             <label class="dl-shp-chk"><input type="checkbox" data-bool-key="pedestal_chamfer" ${draft.pedestal_chamfer ? "checked" : ""}> 45° Chamfered Pedestals</label>
