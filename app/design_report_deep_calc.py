@@ -8,7 +8,7 @@ Strict Engineering Integrity:
   - 100% deterministic IRC:5, IRC:6-2017, IRC:112-2020, IRC:78-2014, IRC:83,
     IRC:SP:114-2018, IRC:22/24, IS:2911, IS:2502 & MoRTH 5th Rev. derivations.
   - NEVER fabricates MIDAS Civil NX outputs when `midas["attached"]` is False.
-  - Strictly Consultancy Lane (zero SDO / MICADA / personal office references).
+  - Strictly Consultancy Lane (zero government or personal office references).
 """
 
 from __future__ import annotations
@@ -1964,9 +1964,9 @@ def _build_comprehensive_submission_annexes(
             is_fixed_line = (s_idx == 0)
             for gi in range(1, nG + 1):
                 if is_fixed_line:
-                    b_kind = "FX (Fixed)" if gi == 1 else "TG (Trans. Guided)"
+                    b_kind = "FIXED (FX)" if gi == 1 else "TG (Trans. Guided)"
                 else:
-                    b_kind = "LG (Long. Guided)" if gi == 1 else "FR (Free All-Dir)"
+                    b_kind = "LG (Long. Guided)" if gi == 1 else "FREE SLIDING (FR)"
                 mult = 1.08 if gi in (1, nG) else 0.96
                 brg_rows.append([
                     f"{s_nm}-G{gi}", s_nm, b_kind,

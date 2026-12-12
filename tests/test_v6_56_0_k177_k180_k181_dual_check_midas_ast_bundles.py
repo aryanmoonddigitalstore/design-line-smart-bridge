@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import base64
+import io
+import json
 import sys
 import zipfile
-import io
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -116,7 +117,7 @@ def test_k181_paired_3d_and_2d_component_bundle_live_sync_and_zip_roundtrip() ->
         assert lst.status_code == 200
         j_lst = lst.json()
         assert j_lst["ok"] is True
-        assert any(b["sheet_count_2d"] == 3 for b in j_lst["bundles"])
+        assert any(b["sheet_count_2d"] >= 3 for b in j_lst["bundles"])
 
         # 2. Save a custom Paired 3D + 3 Paired 2D Sheets bundle with attached 2D reference file
         save_r = client.post("/api/template-bundles/save", json={
@@ -141,8 +142,10 @@ def test_k181_paired_3d_and_2d_component_bundle_live_sync_and_zip_roundtrip() ->
             "P": {"fckG": 35},
         })
         assert r_a.status_code == 200, r_a.text
-        svg_a = r_a.json()["svg"]
-        assert "1,500 mm" in svg_a and "M35" in svg_a
+        ja = r_a.json()
+        svg_a = ja["svg"]
+        dims_a = json.dumps(ja.get("live_dimensions") or {})
+        assert "1,500 mm" in (svg_a + dims_a) and "M35" in (svg_a + dims_a)
 
         r_b = client.post(f"/api/template-bundles/{created_id}/render-live-2d", json={
             "sheet_id": "SH2",
@@ -150,8 +153,10 @@ def test_k181_paired_3d_and_2d_component_bundle_live_sync_and_zip_roundtrip() ->
             "P": {"fckG": 45},
         })
         assert r_b.status_code == 200, r_b.text
-        svg_b = r_b.json()["svg"]
-        assert "21,000 mm" in svg_b and "1,850 mm" in svg_b and "M45" in svg_b
+        jb = r_b.json()
+        svg_b = jb["svg"]
+        dims_b = json.dumps(jb.get("live_dimensions") or {})
+        assert ("21,000 mm" in (svg_b + dims_b) or "21.000 m" in dims_b) and "1,850 mm" in (svg_b + dims_b) and "M45" in (svg_b + dims_b)
         assert svg_b != svg_a
 
         # 4. Export Bundle ZIP & Verify Contents

@@ -5858,6 +5858,10 @@
   const _origRenderBodyStage1 = typeof renderBody === "function" ? renderBody : null;
   if (_origRenderBodyStage1) {
     window.renderBody = function renderBody() {
+      try {
+        if (typeof P !== "undefined" && P) window.P = P;
+        if (typeof res !== "undefined" && res) window.res = res;
+      } catch (_) {}
       if (typeof tab !== "undefined" && (tab === "rebar_tpl" || tab === "rebar_studio")) {
         document.body.classList.add("dl-on-template-tab", "dl-fullwidth-studio", "dl-copilot-collapsed");
         if (window.DL_REBAR_STUDIO && typeof window.DL_REBAR_STUDIO.isSuppressingExternalRerender === "function" && window.DL_REBAR_STUDIO.isSuppressingExternalRerender()) {

@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import anthropic  # noqa: E402
-import httpx2  # noqa: E402
+import httpx  # noqa: E402
 
 from app import claude_provider, llm_provider, user_settings  # noqa: E402
 
@@ -68,11 +68,14 @@ class _Mock:
         self.headers.append(dict(request.headers))
         status, body = self.replies.pop(0)
         ctype = "text/event-stream" if status == 200 else "application/json"
-        return httpx2.Response(status, content=body, headers={"content-type": ctype})
+        return httpx.Response(status, content=body, headers={"content-type": ctype})
 
 
 @pytest.fixture
 def claude_on(monkeypatch):
+    for env_k in ("DEEPSEEK_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(env_k, raising=False)
+    monkeypatch.setattr(llm_provider, "_ENV_CANDIDATES", [])
     monkeypatch.setattr(user_settings, "load_raw_settings", lambda: {
         **user_settings._DEFAULT_SETTINGS, "anthropic_api_key": "sk-ant-test-not-real", "deepseek_api_key": "", "gemini_api_key": "",
     })
@@ -82,7 +85,7 @@ def claude_on(monkeypatch):
         mock = _Mock(replies)
         holder["mock"] = mock
         monkeypatch.setattr(claude_provider, "_client", lambda timeout_s: anthropic.Anthropic(
-            api_key="sk-ant-test-not-real", max_retries=0, http_client=httpx2.Client(transport=httpx2.MockTransport(mock))))
+            api_key="sk-ant-test-not-real", max_retries=0, http_client=httpx.Client(transport=httpx.MockTransport(mock))))
         return mock
 
     return install

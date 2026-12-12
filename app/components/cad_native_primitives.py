@@ -852,7 +852,7 @@ def cad_draw_a1_frame_and_titleblock(
     drg_no: str,
     scale_txt: str,
 ):
-    """Standard A1 Consultant Sheet Border & Title Block (Aaklan Infra Consultancy — ZERO SDO/MICADA identity!)."""
+    """Standard A1 Consultant Sheet Border & Title Block (Aaklan Infra Consultancy — pure consultancy branding!)."""
     cad_rect(msp, 0, 0, SHEET_W, SHEET_H, layer="SHEET_BORDER")
     cad_rect(msp, 10, 10, SHEET_W - 20, SHEET_H - 20, layer="SHEET_BORDER")
     cad_rect(msp, 10, 10, SHEET_W - 20, 40, layer="TITLE_BLOCK")

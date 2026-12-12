@@ -312,8 +312,12 @@ def slice_spray_groups_ast_at_station(
         sprayed_cnt = max(len(polys), int(ge.get("sprayed_count") or len(polys)))
         scale_cnt = float(sprayed_cnt) / max(1.0, float(len(polys)))
 
-        if role in ("bulb_link", "end_burst", "tf_hairpin", "shear_loop", "bearing_mesh") or (studio_comp == "psci_girder" and role == "haunch"):
-            # Local confinement / flange hairpins / bearing mesh / anchorage bursting spirals (not primary web shear or longitudinal flexural area)
+        if (
+            role in ("bulb_link", "end_burst", "tf_hairpin", "shear_loop", "bearing_mesh")
+            or (studio_comp == "psci_girder" and role == "haunch")
+            or (studio_comp in ("open_footing", "pile_cap") and role == "skin")
+        ):
+            # Local confinement / flange hairpins / bearing mesh / anchorage bursting spirals / vertical stem starter dowels
             continue
 
         if role in ("tie", "diamond_tie", "link"):

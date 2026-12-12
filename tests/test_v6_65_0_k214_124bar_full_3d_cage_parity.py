@@ -152,12 +152,12 @@ def test_03_live_bar_edits_propagate_to_3d_cage_and_shape_guard_blocks_mismatch(
     ts1_grp = next(g for g in r_ab_ed.json()["studio_groups"] if g["mark"] == "Ts1")
     assert ts1_grp["dia_mm"] == 25
 
-    # Shape guard test: Pile Abutment & SL-01 Solid Slab must NOT receive wrong-shape 3D cages!
+    # Shape guard test: Pile Abutment now has dedicated native_3d_cage (v6.68+), while SL-01 Solid Slab must NOT receive PSC deck 3D cage!
     r_pile = client.post(
         "/api/components/abutment/rebar-3d-cage",
         json={"P": {"type": "psci", "foundAbut": "pile", "abutType": "wall"}, "active_template_id": "AB-01"},
     )
-    assert r_pile.status_code == 200 and r_pile.json()["native_3d_cage"] is False
+    assert r_pile.status_code == 200 and r_pile.json()["native_3d_cage"] is True
 
     r_sl01 = client.post(
         "/api/components/solid_slab/rebar-3d-cage",

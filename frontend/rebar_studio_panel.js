@@ -1620,7 +1620,7 @@
   const _native3DCageCache = { key: "", data: null, pendingKey: "", timer: null };
 
   function _buildNative3DCageKey(cid, p) {
-    const P_live = (typeof window !== "undefined" && window.P) ? window.P : {};
+    const P_live = (typeof P !== "undefined" && P) ? P : ((typeof window !== "undefined" && window.P) ? window.P : {});
     const shapeCfg = (typeof window !== "undefined" && window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
       ? window.DLComponentShapes.get() : {};
     const layersSig = (state.layers || []).map(l => `${l.mark || l.id}:${l.dia}:${l.qty}:${l.endPitchMm || ""}:${l.midPitchMm || ""}:${l.visible !== false ? 1 : 0}`).join("|");
@@ -1649,8 +1649,8 @@
     _native3DCageCache.pendingKey = key;
     if (_native3DCageCache.timer) clearTimeout(_native3DCageCache.timer);
     _native3DCageCache.timer = setTimeout(() => {
-      const P_live = (typeof window !== "undefined" && window.P) ? window.P : {};
-      const res_live = (typeof window !== "undefined" && window.res) ? window.res : {};
+      const P_live = (typeof P !== "undefined" && P) ? P : ((typeof window !== "undefined" && window.P) ? window.P : {});
+      const res_live = (typeof res !== "undefined" && res) ? res : ((typeof window !== "undefined" && window.res) ? window.res : {});
       const shapeCfg = (typeof window !== "undefined" && window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
         ? window.DLComponentShapes.get() : {};
       fetch(`/api/components/${encodeURIComponent(cid)}/rebar-3d-cage`, {
@@ -2225,7 +2225,8 @@
         // Exact SUB01 v3: 3 Bearing Pedestals (210/285/210) + Live 3D Bearings (POT-PTFE / Elastomeric / Spherical) = 350/425/350 mm!
         const spG = Math.min(3.0, (L - 2.0) / 2);
         const xBrg = 0.5 * T + frontP - 0.65; // 650mm from front nose
-        const liveBrgRaw = String((window.P && window.P.brgType) || p.brgType || "auto").toLowerCase();
+        const _pBrgObj = (typeof P !== "undefined" && P) ? P : (typeof window !== "undefined" ? window.P : null);
+        const liveBrgRaw = String((_pBrgObj && _pBrgObj.brgType) || p.brgType || "auto").toLowerCase();
         const activeBrgKind = liveBrgRaw === "elastomeric" ? "elastomeric" : (liveBrgRaw === "spherical" ? "spherical" : "pot_ptfe");
         const brgH_m = activeBrgKind === "elastomeric" ? 0.08 : (activeBrgKind === "spherical" ? 0.19 : 0.14);
         const steelMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.32 });

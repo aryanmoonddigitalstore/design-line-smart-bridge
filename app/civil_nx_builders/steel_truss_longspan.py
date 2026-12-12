@@ -656,8 +656,14 @@ def build_longspan_bridge(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[
 
     all_sup_eids = edge_eids + cross_fb_eids + track_eids + arch_rib_eids + cable_eids
     real_3d_eids = all_sup_eids + sub_meta["visible_sub_eids"]
+    clean_sub_meta = dict(sub_meta)
+    if isinstance(clean_sub_meta.get("tower_top_nids"), dict):
+        clean_sub_meta["tower_top_nids"] = {
+            (f"{k[0]}_{k[1]}" if isinstance(k, tuple) else str(k)): v
+            for k, v in clean_sub_meta["tower_top_nids"].items()
+        }
     return {
-        **sub_meta,
+        **clean_sub_meta,
         "support_nodes": sub_meta["support_nodes"],
         "check_disp_nodes": [300 + mid_pidx, 100 + mid_pidx, 200 + mid_pidx],
         "main_eids": edge_eids + arch_rib_eids,

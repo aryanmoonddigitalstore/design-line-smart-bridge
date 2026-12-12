@@ -724,6 +724,24 @@ Read Bridge_Handover_Pack/00_CLIENT_AI_MASTER_INSTRUCTIONS.md FIRST.
     shutil.copy2(explained_md_path, work_dir / standalone_md_name)
     shutil.copy2(client_ai_guide_path, work_dir / standalone_guide_name)
 
+    # Optional user-supplied 3D Component AutoLISP files (`04_Imported_3D_LSP/`)
+    imported_lsp_count = 0
+    raw_imp_lsps = payload.get("imported_lsp_files")
+    if isinstance(raw_imp_lsps, dict) and raw_imp_lsps:
+        imp_dir = pack_dir / "04_Imported_3D_LSP"
+        imp_dir.mkdir(parents=True, exist_ok=True)
+        for comp_k, info_l in raw_imp_lsps.items():
+            if isinstance(info_l, dict) and info_l.get("content"):
+                fn_l = Path(str(info_l.get("filename") or f"{comp_k}_3D_Template.lsp")).name
+                if not fn_l.lower().endswith(".lsp"):
+                    fn_l += ".lsp"
+                (imp_dir / fn_l).write_text(str(info_l["content"]), encoding="utf-8", newline="\n")
+                imported_lsp_count += 1
+            elif isinstance(info_l, str) and info_l.strip():
+                fn_l = f"{comp_k}_3D_Template.lsp"
+                (imp_dir / fn_l).write_text(info_l, encoding="utf-8", newline="\n")
+                imported_lsp_count += 1
+
     # 6. Zip `pack_dir` cleanly (removing `_midas_src` temp staging)
     if tmp_run_dir.exists():
         shutil.rmtree(tmp_run_dir, ignore_errors=True)
@@ -756,7 +774,7 @@ Read Bridge_Handover_Pack/00_CLIENT_AI_MASTER_INSTRUCTIONS.md FIRST.
         "entity_counts": dxf_conc_res["entity_counts"],
         "present_components": present_comps,
         "total_rebar_kg": 0.0,
-        "imported_lsp_count": 0,
+        "imported_lsp_count": imported_lsp_count,
         "project_title": ho_data["project_meta"]["project_title"],
     }
 

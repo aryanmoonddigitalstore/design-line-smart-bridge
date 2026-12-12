@@ -854,6 +854,7 @@ def _propose_bar_change(
     asv_mid_req: float = 0.0,
     max_stirrup_pitch_mm: float = 300.0,
     fy_mpa: float = 500.0,
+    peer_check_ctx: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Find the single cleanest, safest dia or spacing change for this exact bar layer (incl. stirrup mid-zone!)."""
     cns = _layer_role_constraints(studio_comp, str(ly.get("role") or "main"))
@@ -932,7 +933,39 @@ def _propose_bar_change(
             "new_dc": new_dc,
             "delta_kg": delta_kg,
             "cost_delta_inr": round(delta_kg * STEEL_RATE_INR_PER_KG, 0),
+            "_cand_ly": cand_ly,
         }
+
+    def _peers_stay_safe_with(cand_ly_obj: dict[str, Any]) -> bool:
+        if not peer_check_ctx or is_stirrup:
+            return True
+        cand_layers = copy.deepcopy(all_layers)
+        cand_layers[layer_idx] = cand_ly_obj
+        for p_idx, p_ly in enumerate(cand_layers):
+            if p_idx == layer_idx or p_ly.get("visible", True) is False:
+                continue
+            p_role = str(p_ly.get("role") or "main").lower()
+            if _is_stirrup_role(studio_comp, p_role):
+                continue
+            p_prov, _, _ = _compute_layer_provision(p_ly, studio_comp, fy_mpa)
+            p_load, p_min, _ = _compute_layer_demand(
+                studio_comp,
+                p_ly,
+                cand_layers,
+                params,
+                peer_check_ctx["stations"],
+                peer_check_ctx["fck_c"],
+                fy_mpa=fy_mpa,
+                station_unit=peer_check_ctx["station_unit"],
+                bridge_comp=peer_check_ctx["bridge_comp"],
+                template_id=peer_check_ctx["template_id"],
+            )
+            if max(p_load, p_min) / max(1.0, p_prov) > 0.99:
+                return False
+        return True
+
+    def _strip_internal(ev_obj: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in ev_obj.items() if not k.startswith("_")}
 
     # CASE 1: LESS STEEL (DEFICIT -> D/C > 1.00) -> MUST INCREASE DIA, TIGHTEN SPACING, COMBO, OR UPGRADE LEGS (NEVER NO-OP LOOP)!
     if dc_now > 1.005:
@@ -1027,28 +1060,28 @@ def _propose_bar_change(
                 cands.append(_eval_candidate(max_d, min_s, "increase_dia_and_spacing", f"Upgrade to {max_d}Ø" + (f" @ {min_s} c/c" if mode == "spacing" else "")))
         # Pick smallest safe weight increase
         best = min(cands, key=lambda c: (0 if c["new_dc"] <= 0.99 else 1, c["delta_kg"]))
-        return {"status": "LESS", "action": best}
+        return {"status": "LESS", "action": _strip_internal(best)}
 
-    # CASE 2: MORE STEEL (EXCESS -> check if reducing dia OR widening spacing stays strictly SAFE <= 0.98!)
+    # CASE 2: MORE STEEL (EXCESS -> check if reducing dia OR widening spacing stays strictly SAFE <= 0.98 AND keeps all coupled peer layers SAFE!)
     if dc_now < 0.86:
         cands = []
         # Prefer diameter step-down first (exact Kapil Sir example: "reduced in dia from 16 to 12")
         for nd in sorted(cns["dias"], reverse=True):
             if nd < dia_now:
                 ev = _eval_candidate(nd, sp_now, "reduce_dia", f"Reduce dia {dia_now}→{nd} mm")
-                if ev["new_dc"] <= 0.98 and ev["delta_kg"] < -1.0:
+                if ev["new_dc"] <= 0.98 and ev["delta_kg"] < -1.0 and _peers_stay_safe_with(ev["_cand_ly"]):
                     cands.append(ev)
         # Also test spacing widening for spacing/stirrup bars
         if is_stirrup or mode == "spacing":
             for ns in sorted(cns["spacings"]):
                 if ns > sp_now and ns <= int(max_stirrup_pitch_mm):
                     ev = _eval_candidate(dia_now, ns, "widen_spacing", f"Widen spacing {sp_now}→{ns} c/c")
-                    if ev["new_dc"] <= 0.98 and ev["delta_kg"] < -1.0:
+                    if ev["new_dc"] <= 0.98 and ev["delta_kg"] < -1.0 and _peers_stay_safe_with(ev["_cand_ly"]):
                         cands.append(ev)
         if cands:
             # Pick maximum safe steel saving (ties prefer clean dia reduction)
             best = min(cands, key=lambda c: (c["delta_kg"], 0 if c["change_kind"] == "reduce_dia" else 1))
-            return {"status": "MORE", "action": best}
+            return {"status": "MORE", "action": _strip_internal(best)}
 
     return {"status": "OPTIMAL", "action": None}
 
@@ -1209,6 +1242,14 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
             (float(s.get("asv_req_mm2_m", 0.0)) for s in stations if 0.26 < float(s.get("ratio", 0.5)) < 0.74),
             default=0.0,
         )
+        working_layers = copy.deepcopy(layers)
+        peer_ctx = {
+            "stations": stations,
+            "fck_c": fck_c,
+            "station_unit": station_unit,
+            "bridge_comp": bk,
+            "template_id": tpl_id_eff,
+        }
 
         for idx, ly in enumerate(layers):
             mark = str(ly.get("mark") or ly.get("id") or f"B{idx + 1}")
@@ -1257,14 +1298,31 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
             excess_pct = round(((ast_prov - ast_req) / max(1.0, ast_req)) * 100.0, 1)
 
             prop = _propose_bar_change(
-                sc, ly, layers, idx, base_params, cov, pat, cut_r, st_z,
+                sc, ly, working_layers, idx, base_params, cov, pat, cut_r, st_z,
                 ast_prov, ast_req, comp_kg,
                 asv_mid_req=asv_mid_req_use,
                 max_stirrup_pitch_mm=max_st_pitch_comp,
                 fy_mpa=fy_c,
+                peer_check_ctx=peer_ctx,
             )
             status = prop["status"]
             act = prop["action"]
+            if act and status in ("LESS", "MORE"):
+                w_ly = working_layers[idx]
+                if act.get("new_dia") is not None:
+                    w_ly["dia"] = int(act["new_dia"])
+                    w_ly["altDia"] = 0
+                if act.get("new_legs") is not None and is_st_ly:
+                    w_ly["legs"] = int(act["new_legs"])
+                if act.get("new_endPitchMm") is not None:
+                    w_ly["endPitchMm"] = int(act["new_endPitchMm"])
+                    w_ly["qty"] = int(act["new_endPitchMm"])
+                if act.get("new_midPitchMm") is not None:
+                    w_ly["midPitchMm"] = int(act["new_midPitchMm"])
+                if act.get("new_spacing") is not None and not is_st_ly and str(w_ly.get("mode", "spacing")).lower() != "count":
+                    w_ly["qty"] = int(act["new_spacing"])
+                elif act.get("new_qty") is not None and str(w_ly.get("mode", "spacing")).lower() == "count":
+                    w_ly["qty"] = int(act["new_qty"])
             row_warnings = _compliance_warnings(sc, ly, base_params, ast_req, ast_prov, clause_ref, all_layers=layers, fy_mpa=fy_c, mid_zone_info=mid_zone_info)
 
             if status == "LESS":

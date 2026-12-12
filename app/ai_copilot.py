@@ -908,6 +908,22 @@ def _plan_deterministic_actions(req: CopilotChatRequest) -> tuple[list[dict[str,
             "params": {"preset_id": preset_id},
         })
         meta["explicit_ui_request"] = True
+    elif not is_q and any(
+        k in low
+        for k in (
+            "design ", "set ", "change ", "make ", "update ", "switch ", "configure ",
+            "create a ", "build a ", "बनाओ", "करो", "रखो", "बदलो",
+        )
+    ):
+        s1_det_patch = _extract_site_and_structural_patch(msg, low, cur_p)
+        if s1_det_patch:
+            actions.append({
+                "type": "update_stage1_setu",
+                "label": "Update Stage-1 Bridge Parameters",
+                "params": {"patch": s1_det_patch},
+                "background": False,
+            })
+            meta["explicit_ui_request"] = True
 
     if any(k in low for k in ("inspect run", "open run", "load run", "show run")):
         rid = _find_best_run_id(low)
@@ -2115,13 +2131,20 @@ def handle_copilot_chat(req: CopilotChatRequest) -> dict[str, Any]:
             # Already spoke AND emitted client/background actions; no extra hop needed unless silent!
             break
 
-    # Merge explicit deterministic actions if LLM didn't emit that action type yet
+    # Merge explicit deterministic actions if LLM didn't emit that action type yet (and backfill omitted deterministic Stage-1 keys!)
     if req.tool_feedback is None and meta.get("explicit_ui_request") and not gap_req:
         seen_tp = {a["type"] for a in client_actions}
         for da in det_actions:
             if da["type"] not in seen_tp:
                 client_actions.append(da)
                 seen_tp.add(da["type"])
+            elif da["type"] == "update_stage1_setu":
+                da_patch = (da.get("params") or {}).get("patch") or {}
+                for ca in client_actions:
+                    if ca.get("type") == "update_stage1_setu":
+                        ca_patch = ca.setdefault("params", {}).setdefault("patch", {})
+                        for dk, dv in da_patch.items():
+                            ca_patch.setdefault(dk, dv)
 
     reply_txt = "\n\n".join(p for p in final_prose_parts if p).strip()
     reply_txt = llm_provider.salvage_clean_prose(reply_txt)
@@ -2357,6 +2380,18 @@ def stream_copilot_chat(req: CopilotChatRequest) -> Generator[str, None, None]:
                 client_actions.append(da)
                 seen_tp.add(da["type"])
                 yield _sse_pack("bg_task" if da.get("background") else "client_action", da)
+            elif da["type"] == "update_stage1_setu":
+                da_patch = (da.get("params") or {}).get("patch") or {}
+                for ca in client_actions:
+                    if ca.get("type") == "update_stage1_setu":
+                        ca_patch = ca.setdefault("params", {}).setdefault("patch", {})
+                        added_any = False
+                        for dk, dv in da_patch.items():
+                            if dk not in ca_patch:
+                                ca_patch[dk] = dv
+                                added_any = True
+                        if added_any:
+                            yield _sse_pack("client_action", ca)
 
     reply_txt = llm_provider.salvage_clean_prose("\n\n".join(p for p in all_prose_parts if p).strip())
     if not reply_txt:

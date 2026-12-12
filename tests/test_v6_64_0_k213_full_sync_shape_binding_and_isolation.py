@@ -200,25 +200,26 @@ def test_k213_shape_bound_2d_compatibility_guard(isolated_user_scope):
         "abutment", PSC_45M_OPEN_P, "AB-01", {"wing_wall_type": "return_parallel", "footing_profile": "sloped"}
     )["supported"] is True
 
-    # 2. Mismatched shapes -> supported=False, coming_soon=True (NEVER force-fit!)
+    # 2. Newly added native engines (pile abutment, splayed wing, spill-through, tbeam_3g, pile_cap, pier_circ) -> supported=True;
+    #    truly mismatched shapes (SL-01 on solid slab bridge) & pending box components -> coming_soon=True!
     slab_bridge = {**PSC_45M_OPEN_P, "type": "slab"}
     c_slab = ctb.check_component_shape_2d_compatibility("solid_slab", slab_bridge, "SL-01")
     assert c_slab["supported"] is False and c_slab["coming_soon"] is True
 
     pile_abut = {**PSC_45M_OPEN_P, "foundAbut": "pile"}
     c_pile = ctb.check_component_shape_2d_compatibility("abutment", pile_abut, "AB-01")
-    assert c_pile["supported"] is False and c_pile["coming_soon"] is True
+    assert c_pile["supported"] is True
 
     c_splayed = ctb.check_component_shape_2d_compatibility(
         "abutment", PSC_45M_OPEN_P, "AB-01", {"wing_wall_type": "splayed_30", "footing_profile": "sloped"}
     )
-    assert c_splayed["supported"] is False and c_splayed["coming_soon"] is True
+    assert c_splayed["supported"] is True
 
     c_spill = ctb.check_component_shape_2d_compatibility("abutment", {**PSC_45M_OPEN_P, "abutType": "spill"}, "AB-04")
-    assert c_spill["supported"] is False and c_spill["coming_soon"] is True
+    assert c_spill["supported"] is True
 
-    # Non-native components -> coming_soon=True
-    for pending_c in ("tbeam_3g", "psc_box_1cell", "pier_circ", "pile_cap", "box_2cell"):
+    # Non-native box components -> coming_soon=True
+    for pending_c in ("psc_box_1cell", "box_2cell"):
         chk = ctb.check_component_shape_2d_compatibility(pending_c, PSC_45M_OPEN_P)
         assert chk["supported"] is False and chk["coming_soon"] is True
 

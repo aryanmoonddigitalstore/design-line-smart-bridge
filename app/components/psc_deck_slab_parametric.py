@@ -19,7 +19,7 @@ Guarantees (10-Point Pre-Delivery Gate — M-01..M-25):
     + open intersection ring `○` + solid dot `●` -> clean external callout bubbles.
   - `K-189` 135° angled end-bend ticks for `d2a`, `d2b`, `d4a`, `d7a` with arrow directly to end!
   - 100% 3D concrete containment (`0` protrusions) and `ezdxf.audit().errors == 0`.
-  - Pure Consultancy Lane branding: AAKLAN INFRA CONSULTANCY (zero SDO/MICADA text).
+  - Pure Consultancy Lane branding: AAKLAN INFRA CONSULTANCY (zero government office text).
 """
 
 from __future__ import annotations

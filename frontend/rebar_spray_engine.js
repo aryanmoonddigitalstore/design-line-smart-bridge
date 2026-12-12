@@ -2430,7 +2430,7 @@
                 }
                 polylinesAll.push(sprayedBar);
                 if (legMult >= 2 && extraW > 70) {
-                  polylinesAll.push(innerWebLoop.map(([ix, iy, iz]) => [ix, +(iy + 5).toFixed(1), iz]));
+                  polylinesAll.push(innerWebLoop.map(([ix, iy, iz]) => [ix, iy, iz]));
                 }
               } else {
                 polylinesAll.push(sprayedBar);

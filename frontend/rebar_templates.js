@@ -507,7 +507,7 @@
     } catch (_) {}
   }
 
-  async function loadServerTemplates() {
+  async function loadServerTemplates(opts) {
     if (typeof fetch !== "function") return;
     try {
       const r = await fetch("/api/rebar-studio/templates");
@@ -542,7 +542,7 @@
         _autoOptimizedMap = { ...j.auto_optimized };
       }
       _serverHydrated = true;
-      if (window.DL_3D && typeof window.DL_3D.refresh === "function") {
+      if (!(opts && opts.skip3dRefresh) && window.DL_3D && typeof window.DL_3D.refresh === "function") {
         try { window.DL_3D.refresh(); } catch (_) {}
       }
     } catch (_) {}

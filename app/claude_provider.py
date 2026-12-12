@@ -252,7 +252,7 @@ def _request_kwargs(system_prompt: str, messages: list[dict[str, Any]], tools: l
         "output_config": {"effort": _EFFORT_BY_LEVEL.get(level, "medium")},
         "cache_control": {"type": "ephemeral"},
         "betas": [_FALLBACK_BETA],
-        "fallbacks": "default",
+        "extra_body": {"fallbacks": "default"},
     }
     a_tools = convert_tools(tools, eager=eager)
     if a_tools:

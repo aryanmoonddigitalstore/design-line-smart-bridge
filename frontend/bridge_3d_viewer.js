@@ -1115,13 +1115,13 @@
     return { peds, stoppers, noseH, flatCap };
   }
 
-  // K-214: Single-Source 124/124 Native PSC Bridge 3D Rebar Cage Cache (Synced 1:1 with ALL 15 Named 2D Sheets!)
-  const _nativePscCagesCache = { key: "", data: null, pendingKey: "", version: 0 };
+  // K-214 / K-234: Single-Source 124/124 Native PSC Bridge 3D Rebar Cage Cache (Debounced + Abortable!)
+  const _nativePscCagesCache = { key: "", data: null, pendingKey: "", version: 0, timer: null, abortCtrl: null };
 
   function _getOrFetchNativePscBridgeCages(geo) {
     if (!geo || geo.bridge_type !== "psci" || typeof fetch !== "function") return null;
-    const P_live = (typeof window !== "undefined" && window.P) ? window.P : {};
-    const res_live = (typeof window !== "undefined" && window.res) ? window.res : {};
+    const P_live = (typeof P !== "undefined" && P) ? P : ((typeof window !== "undefined" && window.P) ? window.P : {});
+    const res_live = (typeof res !== "undefined" && res) ? res : ((typeof window !== "undefined" && window.res) ? window.res : {});
     const shapeCfg = Object.assign(
       {},
       geo.component_shapes || {},
@@ -1129,6 +1129,11 @@
         ? window.DLComponentShapes.get() : {}
     );
     const rbMap = (geo.rebar_templates && geo.rebar_templates.byComponent) || {};
+    const _tplRev = entry => {
+      const t = entry && entry.chosenTpl;
+      if (!t) return "";
+      return `${t.id || ""}:${t.updatedAt || t.createdAt || ""}:${(t.sprayGroups || []).length}`;
+    };
     const activeTids = {
       psci_girder: (rbMap.rcc_girder && rbMap.rcc_girder.chosenTpl && rbMap.rcc_girder.chosenTpl.id) || "",
       cross_girder: (rbMap.cross_girder && rbMap.cross_girder.chosenTpl && rbMap.cross_girder.chosenTpl.id) || "CG-01",
@@ -1136,6 +1141,12 @@
       solid_slab: (rbMap.deck_slab && rbMap.deck_slab.chosenTpl && rbMap.deck_slab.chosenTpl.id) || "SL-06",
       abutment: (rbMap.abutment && rbMap.abutment.chosenTpl && rbMap.abutment.chosenTpl.id) || "AB-01",
     };
+    const activeRev = [
+      _tplRev(rbMap.rcc_girder),
+      _tplRev(rbMap.cross_girder),
+      _tplRev(rbMap.deck_slab),
+      _tplRev(rbMap.abutment),
+    ].join("|");
     const key = [
       _nativePscCagesCache.version,
       geo.total_length_m,
@@ -1148,36 +1159,56 @@
       P_live.abutType || P_live.abut || "",
       JSON.stringify(shapeCfg),
       JSON.stringify(activeTids),
+      activeRev,
     ].join("::");
     if (_nativePscCagesCache.key === key && _nativePscCagesCache.data) {
       return _nativePscCagesCache.data;
     }
-    if (_nativePscCagesCache.pendingKey === key) return null;
+    if (_nativePscCagesCache.pendingKey === key) return _nativePscCagesCache.data;
+    if (_nativePscCagesCache.timer) {
+      clearTimeout(_nativePscCagesCache.timer);
+      _nativePscCagesCache.timer = null;
+    }
+    if (_nativePscCagesCache.abortCtrl) {
+      try { _nativePscCagesCache.abortCtrl.abort(); } catch (_) {}
+      _nativePscCagesCache.abortCtrl = null;
+    }
     _nativePscCagesCache.pendingKey = key;
-    fetch("/api/components/psc_complete_bridge/rebar-3d-cages", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        P: P_live,
-        res: res_live,
-        shape_cfg: shapeCfg,
-        active_template_ids: activeTids,
-      }),
-    })
-      .then(r => (r.ok ? r.json() : null))
-      .then(data => {
-        if (_nativePscCagesCache.pendingKey !== key) return;
-        _nativePscCagesCache.pendingKey = "";
-        if (data && data.ok && data.components) {
-          _nativePscCagesCache.key = key;
-          _nativePscCagesCache.data = data;
-          if (state3d.mode === "3d") refreshFromLiveStage1(false);
-        }
+    _nativePscCagesCache.timer = setTimeout(() => {
+      _nativePscCagesCache.timer = null;
+      if (_nativePscCagesCache.pendingKey !== key) return;
+      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      _nativePscCagesCache.abortCtrl = ctrl;
+      fetch("/api/components/psc_complete_bridge/rebar-3d-cages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl ? ctrl.signal : undefined,
+        body: JSON.stringify({
+          P: P_live,
+          res: res_live,
+          shape_cfg: shapeCfg,
+          active_template_ids: activeTids,
+        }),
       })
-      .catch(() => {
-        if (_nativePscCagesCache.pendingKey === key) _nativePscCagesCache.pendingKey = "";
-      });
-    return null;
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (_nativePscCagesCache.pendingKey !== key) return;
+          _nativePscCagesCache.pendingKey = "";
+          _nativePscCagesCache.abortCtrl = null;
+          if (data && data.ok && data.components) {
+            _nativePscCagesCache.key = key;
+            _nativePscCagesCache.data = data;
+            if (state3d.mode === "3d") refreshFromLiveStage1(false);
+          }
+        })
+        .catch(() => {
+          if (_nativePscCagesCache.pendingKey === key) {
+            _nativePscCagesCache.pendingKey = "";
+            _nativePscCagesCache.abortCtrl = null;
+          }
+        });
+    }, 60);
+    return _nativePscCagesCache.data;
   }
 
   function buildIS2502RebarModel(geo, includeFullPolylines) {

@@ -14,7 +14,7 @@ Guarantees (10-Point Pre-Delivery Gate — M-01..M-25):
   - `K-185` single representative bar + thin distribution path with mandatory perpendicular stop ticks (`|` / `—`)
     + open intersection ring `○` + solid dot `●` -> clean external callout bubbles (ZERO bubbles inside concrete!).
   - 100% 3D concrete containment (`0` out-of-bounds rebar vertices) and `ezdxf.audit().errors == 0`.
-  - Pure Consultancy Lane branding: AAKLAN INFRA CONSULTANCY (zero SDO/MICADA text).
+  - Pure Consultancy Lane branding: AAKLAN INFRA CONSULTANCY (zero government office text).
 """
 
 from __future__ import annotations

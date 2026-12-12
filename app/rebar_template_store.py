@@ -232,9 +232,21 @@ def upsert_custom_template(tpl: dict[str, Any], set_as_default: bool = False) ->
 
     with _STORE_LOCK:
         data = _read_raw_unlocked()
-        items = [t for t in data["custom_templates"] if str(t.get("id")) != tid]
+        src_tag = str(clean_tpl.get("source") or "")
+        sc_tag = str(clean_tpl.get("studioComp") or "")
+        nm_tag = str(clean_tpl.get("name") or "")
+        items = [
+            t for t in data["custom_templates"]
+            if str(t.get("id")) != tid
+            and not (
+                src_tag == "autolisp_3d_import"
+                and str(t.get("source") or "") == "autolisp_3d_import"
+                and str(t.get("studioComp") or "") == sc_tag
+                and str(t.get("name") or "") == nm_tag
+            )
+        ]
         items.insert(0, clean_tpl)
-        data["custom_templates"] = items[:120]
+        data["custom_templates"] = items[:60]
         if set_as_default:
             data["default_templates"][comp] = tid
         _write_raw_unlocked(data)

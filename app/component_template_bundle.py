@@ -484,15 +484,15 @@ def check_component_shape_2d_compatibility(
         abut_type = str(p_d.get("abutType") or p_d.get("abut") or "").strip().lower()
         found_ab = _eff_fnd("foundAbut", "af", ab_r)
         is_pile_abut = "pile" in found_ab
-        if abut_type and abut_type not in ("wall", "cantilever", "solid", "rcc_wall", "cfort", "counterfort"):
-            reasons.append(f"Active abutment shape '{abut_type}' does not match Wall / Counterfort Abutment + Dirt Wall + Return Walls (AB-01 / AB-02).")
+        if abut_type and abut_type not in ("wall", "cantilever", "solid", "rcc_wall", "cfort", "counterfort", "spill", "spill_through"):
+            reasons.append(f"Active abutment shape '{abut_type}' does not match Wall / Counterfort / Spill-Through Abutment + Dirt Wall + Return Walls (AB-01..AB-04).")
         if not is_pile_abut and found_ab and not ("open" in found_ab or "raft" in found_ab):
             reasons.append(f"Active foundation type '{found_ab.upper()}' does not match Open/Raft (OF-01) or Pile (PF-01) Abutment (Well Foundation Abutment 2D sheets coming soon).")
     elif cid == "pile_abutment":
         abut_type = str(p_d.get("abutType") or p_d.get("abut") or "").strip().lower()
         found_ab = _eff_fnd("foundAbut", "af", ab_r)
-        if abut_type and abut_type not in ("wall", "cantilever", "solid", "rcc_wall", "cfort", "counterfort"):
-            reasons.append(f"Active abutment shape '{abut_type}' does not match Wall-Type Pile Abutment (AB-02).")
+        if abut_type and abut_type not in ("wall", "cantilever", "solid", "rcc_wall", "cfort", "counterfort", "spill", "spill_through"):
+            reasons.append(f"Active abutment shape '{abut_type}' does not match Wall / Spill-Through Pile Abutment (AB-02 / AB-04).")
         if found_ab and "pile" not in found_ab:
             reasons.append(f"Active foundation '{found_ab.upper()}' is not Pile Foundation (use Open/Raft Abutment AB-01 instead).")
     elif cid in ("pile_pier", "pier_rect", "pier_circ", "pier_cap"):

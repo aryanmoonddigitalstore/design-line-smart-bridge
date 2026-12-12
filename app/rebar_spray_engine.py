@@ -3348,7 +3348,7 @@ def evaluate_spray_groups_3d(
                                 ]
                             polylines_all.append(sprayed_bar)
                             if leg_mult >= 2 and extra_w > 70.0:
-                                polylines_all.append([(ix, round(iy + 5.0, 1), iz) for ix, iy, iz in inner_web_loop])
+                                polylines_all.append([(ix, iy, iz) for ix, iy, iz in inner_web_loop])
                         else:
                             polylines_all.append(sprayed_bar)
                         if sg.get("mirror_x"):

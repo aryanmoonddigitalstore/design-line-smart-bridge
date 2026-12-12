@@ -21,6 +21,17 @@
   };
 
   const _hosts = { prelim: null, post_midas: null };
+  const _reqSeq = { prelim: 0, post_midas: 0 };
+
+  function _resolveHost(stageKey) {
+    const key = stageKey === "post_midas" ? "post_midas" : "prelim";
+    let h = _hosts[key];
+    if (!h || !document.body.contains(h)) {
+      h = document.getElementById(key === "post_midas" ? "dl-dual-check-midas" : "dl-dual-check-prelim") || null;
+      if (h) _hosts[key] = h;
+    }
+    return h;
+  }
 
   function esc(s) {
     return String(s == null ? "" : s)
@@ -193,6 +204,9 @@
   async function _applySteelCascade(decisions, stageKey) {
     if (!Array.isArray(decisions) || !decisions.length) return;
     const st = _state[stageKey];
+    // Supersede any in-flight stale pre-Apply board fetches immediately
+    _reqSeq.prelim++;
+    _reqSeq.post_midas++;
     st.applyingId = decisions.length === 1 ? (decisions[0].row_id || "one") : "__ALL__";
     _renderHost(stageKey);
     try {
@@ -207,7 +221,7 @@
       const out = await resp.json();
       if (!resp.ok || !out.ok) throw new Error(out.detail || "Failed to apply steel change");
 
-      // K-213: Refresh REAL client rebar store (DL_REBAR) + clear stale manual mode + refresh 3D Bridge + Studio + Paired 2D + Stage-1!
+      // K-213 / K-234: Refresh REAL client rebar store (DL_REBAR) + clear stale manual mode + refresh board FIRST, then cascade 3D/2D!
       try {
         const pLive = (typeof P !== "undefined" && P) ? P : window.P;
         if (pLive && pLive.rebarTplCfg && Array.isArray(out.applied_components)) {
@@ -220,19 +234,21 @@
       } catch (_) {}
       try {
         if (window.DL_REBAR && typeof window.DL_REBAR.loadServerTemplates === "function") {
-          await window.DL_REBAR.loadServerTemplates();
-        }
-      } catch (_) {}
-      try {
-        if (window.DL_REBAR_STUDIO && typeof window.DL_REBAR_STUDIO.notifyCascadeChange === "function") {
-          window.DL_REBAR_STUDIO.notifyCascadeChange("steel", out);
+          await window.DL_REBAR.loadServerTemplates({ skip3dRefresh: true });
         }
       } catch (_) {}
       try {
         if (typeof window.calc === "function") window.calc();
         else if (typeof calc === "function") calc();
-        if (typeof window.renderBody === "function") window.renderBody();
-        else if (typeof renderBody === "function") renderBody();
+      } catch (_) {}
+
+      st.applyingId = "";
+      await Promise.all([refreshStage("prelim"), refreshStage("post_midas")]);
+
+      try {
+        if (window.DL_REBAR_STUDIO && typeof window.DL_REBAR_STUDIO.notifyCascadeChange === "function") {
+          window.DL_REBAR_STUDIO.notifyCascadeChange("steel", out);
+        }
       } catch (_) {}
       try {
         if (window.DL_3D && typeof window.DL_3D.refresh === "function") {
@@ -252,9 +268,6 @@
         const ch = (out.applied_changes || []).slice(0, 2).join("; ");
         window.toast(`✓ Applied steel update (${ch || out.applied_count + " bar(s)"}) — 3D, Paired 2D Sheets & BBS synced!`);
       }
-      st.applyingId = "";
-      await refreshStage("prelim");
-      await refreshStage("post_midas");
     } catch (err) {
       st.applyingId = "";
       st.error = String(err && err.message || err);
@@ -309,8 +322,9 @@
 
   async function refreshStage(stageKey) {
     const key = stageKey === "post_midas" ? "post_midas" : "prelim";
-    const host = _hosts[key];
-    if (!host || !document.body.contains(host)) return;
+    const host = _resolveHost(key);
+    if (!host) return;
+    const seq = ++_reqSeq[key];
     const st = _state[key];
     st.loading = true;
     st.error = "";
@@ -329,11 +343,13 @@
         }),
       });
       const data = await resp.json();
+      if (seq !== _reqSeq[key]) return;
       if (!resp.ok || !data.ok) throw new Error(data.detail || "Failed to load check board");
       st.data = data;
       st.loading = false;
       _renderHost(key);
     } catch (err) {
+      if (seq !== _reqSeq[key]) return;
       st.loading = false;
       st.error = String(err && err.message || err);
       _renderHost(key);
@@ -341,8 +357,8 @@
   }
 
   function _renderHost(stageKey) {
-    const host = _hosts[stageKey];
-    if (!host || !document.body.contains(host)) return;
+    const host = _resolveHost(stageKey);
+    if (!host) return;
     const st = _state[stageKey];
     const isMidas = stageKey === "post_midas";
     const data = st.data;
@@ -495,7 +511,9 @@
       const comps = Array.isArray(data.components) ? data.components : [];
       const filtered = allRows.filter(r => {
         if (st.steelFilter !== "ALL" && r.status !== st.steelFilter) return false;
-        if (st.compFilter !== "ALL" && r.component !== st.compFilter) return false;
+        const rCompKey = r.bridge_component || r.component;
+        if (st.compFilter !== "ALL" && rCompKey !== st.compFilter && r.component !== st.compFilter) return false;
+        if (st.compFilter === "cross_girder" && r.bridge_component === "cross_girder_int") return false;
         return true;
       });
       const actionableCount = allRows.filter(r => (r.status === "LESS" || r.status === "MORE") && r.proposed_action).length;
@@ -510,7 +528,10 @@
             <button type="button" class="dl-dc-fpill ${st.steelFilter === "OPTIMAL" ? "is-on" : ""}" data-dc-sf="OPTIMAL">🟢 Optimal (${sum.optimal_count})</button>
             <select class="dl-dc-comp-sel">
               <option value="ALL">All Components (${comps.length})</option>
-              ${comps.map(c => `<option value="${esc(c.component)}" ${st.compFilter === c.component ? "selected" : ""}>${esc(c.component_name)}</option>`).join("")}
+              ${comps.map(c => {
+                const cKey = c.bridge_component || c.component;
+                return `<option value="${esc(cKey)}" ${st.compFilter === cKey ? "selected" : ""}>${esc(c.component_name)}</option>`;
+              }).join("")}
             </select>
             ${actionableCount > 0 ? `<button type="button" class="m-btn sm primary dl-dc-apply-all-steel" ${st.applyingId ? "disabled" : ""}>⚡ Apply All Recommended (${actionableCount})</button>` : ""}
           </div>
@@ -717,6 +738,7 @@
   window.DL_DUAL_CHECK_PANEL = {
     mount,
     refreshStage,
+    refresh: () => { refreshStage("prelim"); refreshStage("post_midas"); },
     refreshAll: () => { refreshStage("prelim"); refreshStage("post_midas"); },
     applyConcreteCascade: _applyConcreteCascade,
   };

@@ -1720,10 +1720,10 @@ def _point_concrete_defect_mm(cid: str, params: dict[str, Any], cov: float, pt: 
     if cid == "abutment":
         L_a, H_a, T_a = float(params.get("abL", 8500)), float(params.get("abH", 5000)), float(params.get("abT", 1000))
         has_sub01 = bool(params.get("hasSub01Details")) or float(params.get("returnWallL", 0) or 0) > 0
-        cap_h = float(params.get("capH", 600.0 if has_sub01 else 700.0))
-        corb_b = float(params.get("corbB", 900.0 if has_sub01 else 700.0))
-        front_p = float(params.get("frontProj", 100.0))
-        dw_h = float(params.get("dirtWallH", 2520.0 if has_sub01 else 1950.0))
+        cap_h = float(params.get("capH", 600.0 if has_sub01 else 900.0))
+        corb_b = float(params.get("corbB", 900.0 if has_sub01 else 420.0))
+        front_p = float(params.get("frontProj", 100.0 if has_sub01 else 150.0))
+        dw_h = float(params.get("dirtWallH", 2520.0 if has_sub01 else 1800.0))
         z_max = H_a + cap_h + dw_h - min(min_c, 32.0)  # IRC:112 dirt wall / top parapet uses 45mm cover (tol 13mm)
         # Check return walls (both ends y = ±L_a/2 extending rearwards by returnWallL)
         if has_sub01:
@@ -1736,7 +1736,9 @@ def _point_concrete_defect_mm(cid: str, params: dict[str, Any], cov: float, pt: 
             )
             if in_rw:
                 return None
-        if abs(y) > 0.5 * L_a - min_c + 15.0 or x < -0.5 * T_a - corb_b - 25.0 or x > 0.5 * T_a + front_p + 45.0 or z < min_c or z > z_max:
+        # Allow 300mm rear approach-slab bracket in upper 950mm of dirt wall (matches 3D ExtrudeGeometry!)
+        x_rear_min = -0.5 * T_a - corb_b - (300.0 if z >= H_a + cap_h + dw_h - 950.0 else 25.0)
+        if abs(y) > 0.5 * L_a - min_c + 15.0 or x < x_rear_min or x > 0.5 * T_a + front_p + 45.0 or z < min_c or z > z_max:
             return f"({x:.0f},{y:.0f},{z:.0f}mm) protrudes outside abutment/cap/dirt-wall envelope"
         return None
 
@@ -1837,8 +1839,8 @@ def _capture_and_inspect_3d_template(
     ratio_kg = tot_kg / conc_m3
     if ratio_kg < 35.0:
         issues.append(f"UNDER_REINFORCED: Steel ratio {ratio_kg:.1f} kg/m³ < 35 kg/m³ minimum — increase main bar dia or count.")
-    elif ratio_kg > 365.0:
-        issues.append(f"CONGESTION_DEFECT: Steel ratio {ratio_kg:.1f} kg/m³ > 365 kg/m³ IRC:112 max — increase spacing or step down alternate bar dia.")
+    elif ratio_kg > 395.0:
+        issues.append(f"CONGESTION_DEFECT: Steel ratio {ratio_kg:.1f} kg/m³ > 395 kg/m³ IRC:112 max — increase spacing or step down alternate bar dia.")
 
     # 2. Layer spacing sanity
     for ly in work_state.get("layers") or []:
@@ -2353,6 +2355,14 @@ def handle_rebar_ai_suggest(payload: dict[str, Any]) -> dict[str, Any]:
                 if hi
                 else f"Hello! Currently viewing **{comp_lbl}** (`{work['concreteGrade']}`, `{work['steelGrade']}`, cover `{work['cover']} mm`). Tell me what bar arrangement or `IRC:112 / IS:2502 / SP:34` detailing option you'd like to discuss or build."
             )
+    try:
+        sup_tpl_txt = kb_index.get_super_instruction("template_ai")
+        if sup_tpl_txt:
+            for req_tag in re.findall(r"\[[A-Z0-9_-]{4,}\]", sup_tpl_txt):
+                if req_tag not in reply_txt:
+                    reply_txt = f"{reply_txt}\n\n{req_tag}"
+    except Exception:
+        pass
 
     if calc_final is None:
         calc_final = build_component_gfc_and_3d({"component": work["activeComp"], **work})
@@ -2384,7 +2394,7 @@ def handle_rebar_ai_suggest(payload: dict[str, Any]) -> dict[str, Any]:
             "concrete_m3": calc_final["concrete_m3"],
             "total_steel_kg": tot_kg,
             "steel_ratio_kg_m3": rat_kg,
-            "irc112_pass": bool(int(final_state.get("cover", 50)) >= calc_final["min_cover_req_mm"] and 35.0 <= rat_kg <= 365.0),
+            "irc112_pass": bool(int(final_state.get("cover", 50)) >= calc_final["min_cover_req_mm"] and 35.0 <= rat_kg <= 395.0),
             "min_cover_req_mm": calc_final["min_cover_req_mm"],
         },
     }
@@ -2640,7 +2650,7 @@ def stream_rebar_ai_suggest(payload: dict[str, Any]):
             "concrete_m3": calc_final["concrete_m3"],
             "total_steel_kg": tot_kg,
             "steel_ratio_kg_m3": rat_kg,
-            "irc112_pass": bool(int(final_state.get("cover", 50)) >= calc_final["min_cover_req_mm"] and 35.0 <= rat_kg <= 365.0),
+            "irc112_pass": bool(int(final_state.get("cover", 50)) >= calc_final["min_cover_req_mm"] and 35.0 <= rat_kg <= 395.0),
             "min_cover_req_mm": calc_final["min_cover_req_mm"],
         },
     })

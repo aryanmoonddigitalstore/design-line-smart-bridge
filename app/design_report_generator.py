@@ -13,7 +13,7 @@ Strict Engineering Integrity Rules:
   - NEVER fabricates MIDAS results: when no live MIDAS run is linked, explicitly badges report as
     "Stage-1 Analytical Design (Awaiting Live MIDAS Civil NX Verification)" and runs deterministic
     IRC:6 / IRC:112 / IRC:78 / IRC:83 calculations.
-  - Strictly Consultancy Lane (zero SDO/MICADA/government personal office references).
+  - Strictly Consultancy Lane (zero government or personal office references).
 """
 
 from __future__ import annotations

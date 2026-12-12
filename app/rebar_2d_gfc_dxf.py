@@ -159,92 +159,115 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
         }
 
     if cid == "psci_girder":
-        W = float(p.get("deckW", 8500))
-        D = float(p.get("girderD", 1850))
-        sT = float(p.get("slabT", 225))
-        wB = float(p.get("webB", 220))
-        bulbW = float(p.get("bulbW", 680))
-        L = float(p.get("span", 30000))
-        nG = int(_clamp(round(float(p.get("nGirders", 4))), 2, 6))
-        hw, hl = 0.5 * W, 0.5 * L
-        gxs = _girder_xs(W, nG, bulbW, p)
-        top_fw = max(bulbW * 0.92, wB + 320.0)
+        W = float(p.get("deckW", 8400))
+        D = float(p.get("girderD", 2720))
+        wB = float(p.get("webB", 300))
+        bulbW = float(p.get("bulbW", 900))
+        sT = float(p.get("slabT", 220))
+        L = float(p.get("span", 44500))
+        nG = max(2, int(round(float(p.get("nGirders", 4)))))
         h_beam = max(600.0, D - sT)
-        z_bot = min(260.0, round(0.16 * h_beam))
-        z_bot_h = z_bot + 160.0
-        z_top_f = h_beam - 140.0
-        z_top_h = z_top_f - 120.0
+        hw, hl = 0.5 * W, 0.5 * L
+        eb_len = min(max(1200.0, float(p.get("endBlockL") or min(2300.0, 0.08 * L))), 0.22 * L)
+        tap_len = min(max(1000.0, float(p.get("taperL") or min(2000.0, 0.07 * L))), 0.20 * L)
+        if isinstance(p.get("girderYmm"), list) and len(p["girderYmm"]) >= 2:
+            gxs = [float(v) for v in p["girderYmm"]]
+        else:
+            sp_g = float(p["girderSp"]) if p.get("girderSp") else (W - 1800.0) / max(1, nG - 1)
+            gxs = [-0.5 * (nG - 1) * sp_g + i * sp_g for i in range(nG)]
+        top_fw = float(p.get("topFlangeW") or max(bulbW, wB + 340.0))
+        z_bot = float(min(260, round(0.12 * h_beam)))
+        z_bot_h = float(min(460, z_bot + 190.0))
+        z_top_f = float(h_beam - min(150, round(0.07 * h_beam)))
+        z_top_h = float(z_top_f - min(120, round(0.05 * h_beam)))
 
-        cbW, cbH = 450.0, 950.0
-        topCbW, kneeCbW = round(0.38 * cbW), round(0.52 * cbW)
-        deck_cb = [
-            (-hw, D - sT), (hw, D - sT), (hw, D + cbH), (hw - topCbW, D + cbH), (hw - kneeCbW, D + 330.0), (hw - cbW, D + 75.0), (hw - cbW, D),
-            (-hw + cbW, D), (-hw + cbW, D + 75.0), (-hw + kneeCbW, D + 330.0), (-hw + topCbW, D + cbH), (-hw, D + cbH),
+        def _build_outlines_for_web_w(cur_wb: float) -> list[list[tuple[float, float]]]:
+            outs: list[list[tuple[float, float]]] = []
+            for gx in gxs:
+                if cur_wb >= bulbW - 8.0:
+                    outs.append([
+                        (gx - 0.5 * top_fw, h_beam), (gx + 0.5 * top_fw, h_beam),
+                        (gx + 0.5 * top_fw, z_top_f), (gx + 0.5 * bulbW, z_top_h),
+                        (gx + 0.5 * bulbW, 0.0), (gx - 0.5 * bulbW, 0.0),
+                        (gx - 0.5 * bulbW, z_top_h), (gx - 0.5 * top_fw, z_top_f),
+                    ])
+                else:
+                    outs.append([
+                        (gx - 0.5 * top_fw, h_beam), (gx + 0.5 * top_fw, h_beam),
+                        (gx + 0.5 * top_fw, z_top_f), (gx + 0.5 * cur_wb, z_top_h),
+                        (gx + 0.5 * cur_wb, z_bot_h), (gx + 0.5 * bulbW, z_bot),
+                        (gx + 0.5 * bulbW, 0.0), (gx - 0.5 * bulbW, 0.0),
+                        (gx - 0.5 * bulbW, z_bot), (gx - 0.5 * cur_wb, z_bot_h),
+                        (gx - 0.5 * cur_wb, z_top_h), (gx - 0.5 * top_fw, z_top_f),
+                    ])
+            return outs
+
+        mid_out = _build_outlines_for_web_w(wB)
+        end_out = _build_outlines_for_web_w(bulbW)
+        g_sp = round(abs(gxs[1] - gxs[0])) if len(gxs) >= 2 else 0
+        dH_sec: list[dict[str, Any]] = [
+            {"a": gxs[0] - 0.5 * top_fw, "b": gxs[-1] + 0.5 * top_fw, "v": h_beam + 160.0, "side": "top", "tier": 1, "lbl": f"{nG} Girders · tf={_fmt_mm(top_fw)}"},
         ]
-        mid_out = [deck_cb]
-        for gx in gxs:
-            mid_out.append([
-                (gx - 0.5 * top_fw, h_beam), (gx + 0.5 * top_fw, h_beam),
-                (gx + 0.5 * top_fw, z_top_f), (gx + 0.5 * wB, z_top_h),
-                (gx + 0.5 * wB, z_bot_h), (gx + 0.5 * bulbW, z_bot),
-                (gx + 0.5 * bulbW, 0.0), (gx - 0.5 * bulbW, 0.0),
-                (gx - 0.5 * bulbW, z_bot), (gx - 0.5 * wB, z_bot_h),
-                (gx - 0.5 * wB, z_top_h), (gx - 0.5 * top_fw, z_top_f),
-            ])
-        end_out = [deck_cb] + [
-            _rect_poly(gx - 0.5 * bulbW, 0.0, gx + 0.5 * bulbW, h_beam) for gx in gxs
-        ]
-        dH_sec = [
-            {"a": -hw, "b": hw, "v": D + cbH, "side": "top", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"},
-            {"a": gxs[0] - 0.5 * bulbW, "b": gxs[0] + 0.5 * bulbW, "v": 0.0, "side": "bot", "tier": 2, "lbl": f"bulb={_fmt_mm(bulbW)}"},
-        ]
-        if len(gxs) >= 2:
-            dH_sec.append({"a": gxs[0], "b": gxs[1], "v": 0.0, "side": "bot", "tier": 1, "lbl": f"S = {_fmt_mm(gxs[1] - gxs[0])}"})
+        if g_sp > 0:
+            dH_sec.append({"a": gxs[0], "b": gxs[1], "v": 0.0, "side": "bot", "tier": 1, "lbl": f"c/c {_fmt_mm(g_sp)}"})
+        dH_sec.append({"a": gxs[0] - 0.5 * bulbW, "b": gxs[0] + 0.5 * bulbW, "v": 0.0, "side": "bot", "tier": 2, "lbl": f"bulb={_fmt_mm(bulbW)} / web={_fmt_mm(wB)}"})
         dV_sec = [
-            {"a": 0.0, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
-            {"a": D - sT, "b": D, "u": hw, "side": "right", "tier": 1, "lbl": f"ts={_fmt_mm(sT)}"},
+            {"a": 0.0, "b": h_beam, "u": gxs[0] - 0.5 * top_fw, "side": "left", "tier": 1, "lbl": f"H_precast = {_fmt_mm(h_beam)}"},
         ]
         return {
-            "title": f"PRECAST PSC I-GIRDER / BULB-T + DECK ({nG} GIRDERS)",
+            "title": "PRECAST 3-ZONE PSC L-GIRDER / I-BEAM (+ INTERFACE LOOPS)",
             "plan": {
-                "title": "PLAN VIEW (DECK & PSC GIRDERS)",
+                "title": "PLAN VIEW (3-ZONE PRECAST L-GIRDERS: END-BLOCK · TAPER · MID)",
                 "uAxis": 1, "vAxis": 0,
-                "outlines": [_rect_poly(-hl, -hw, hl, hw)],
-                "dashed": [_rect_poly(-hl, gx - 0.5 * bulbW, hl, gx + 0.5 * bulbW) for gx in gxs],
-                "dimsH": [{"a": -hl, "b": hl, "v": hw, "side": "top", "tier": 1, "lbl": f"SPAN L = {_fmt_mm(L)}"}],
-                "dimsV": [{"a": -hw, "b": hw, "u": -hl, "side": "left", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
+                "outlines": [_rect_poly(-hl, gx - 0.5 * top_fw, hl, gx + 0.5 * top_fw) for gx in gxs],
+                "dashed": [
+                    *[_rect_poly(-hl + eb_len + tap_len, gx - 0.5 * wB, hl - eb_len - tap_len, gx + 0.5 * wB) for gx in gxs],
+                    *[_rect_poly(-hl, gx - 0.5 * bulbW, -hl + eb_len, gx + 0.5 * bulbW) for gx in gxs],
+                    *[_rect_poly(hl - eb_len, gx - 0.5 * bulbW, hl, gx + 0.5 * bulbW) for gx in gxs],
+                ],
+                "dimsH": [
+                    {"a": -hl, "b": hl, "v": hw, "side": "top", "tier": 1, "lbl": f"GIRDER L = {_fmt_mm(L)}"},
+                    {"a": -hl, "b": -hl + eb_len, "v": -hw, "side": "bot", "tier": 1, "lbl": f"EB={_fmt_mm(eb_len)}"},
+                    {"a": -hl + eb_len, "b": -hl + eb_len + tap_len, "v": -hw, "side": "bot", "tier": 1, "lbl": f"TAP={_fmt_mm(tap_len)}"},
+                ],
+                "dimsV": [{"a": gxs[0] - 0.5 * top_fw, "b": gxs[-1] + 0.5 * top_fw, "u": -hl, "side": "left", "tier": 1, "lbl": f"W_g = {_fmt_mm(gxs[-1] - gxs[0] + top_fw)}"}],
                 "cutA": {"u": 0.0, "lbl": "A"},
-                "cutB": {"u": -0.46 * L, "lbl": "B"},
+                "cutB": {"u": -hl + 0.5 * eb_len, "lbl": "B"},
             },
             "elevation": {
-                "title": "LONGITUDINAL ELEVATION (WEB, BULB & END-BLOCK)",
+                "title": "LONGITUDINAL ELEVATION (3-ZONE END-BLOCK · TAPER · MID-SPAN)",
                 "uAxis": 1, "vAxis": 2,
-                "outlines": [_rect_poly(-hl, 0.0, hl, D)],
+                "outlines": [_rect_poly(-hl, 0.0, hl, h_beam)],
                 "dashed": [
-                    [(-hl, D - sT), (hl, D - sT)],
-                    [(-hl, z_bot), (hl, z_bot)],
-                    [(-hl + 0.08 * L, 0.0), (-hl + 0.08 * L, h_beam)],
-                    [(hl - 0.08 * L, 0.0), (hl - 0.08 * L, h_beam)],
+                    [(-hl, h_beam + sT), (hl, h_beam + sT)],
+                    [(-hl + eb_len, 0.0), (-hl + eb_len, h_beam)],
+                    [(-hl + eb_len + tap_len, z_bot_h), (-hl + eb_len + tap_len, z_top_h)],
+                    [(hl - eb_len, 0.0), (hl - eb_len, h_beam)],
+                    [(hl - eb_len - tap_len, z_bot_h), (hl - eb_len - tap_len, z_top_h)],
+                    [(-hl + eb_len, z_bot), (hl - eb_len, z_bot)],
                 ],
-                "dimsH": [{"a": -hl, "b": hl, "v": D, "side": "top", "tier": 1, "lbl": f"SPAN L = {_fmt_mm(L)}"}],
+                "dimsH": [
+                    {"a": -hl, "b": hl, "v": h_beam + sT, "side": "top", "tier": 1, "lbl": f"GIRDER L = {_fmt_mm(L)}"},
+                    {"a": -hl, "b": -hl + eb_len, "v": 0.0, "side": "bot", "tier": 1, "lbl": f"EB={_fmt_mm(eb_len)}"},
+                    {"a": -hl + eb_len, "b": -hl + eb_len + tap_len, "v": 0.0, "side": "bot", "tier": 1, "lbl": f"TAP={_fmt_mm(tap_len)}"},
+                ],
                 "dimsV": [
-                    {"a": 0.0, "b": D, "u": -hl, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
-                    {"a": D - sT, "b": D, "u": hl, "side": "right", "tier": 1, "lbl": f"ts={_fmt_mm(sT)}"},
+                    {"a": 0.0, "b": h_beam, "u": -hl, "side": "left", "tier": 1, "lbl": f"H={_fmt_mm(h_beam)}"},
                 ],
                 "cutA": {"u": 0.0, "lbl": "A"},
-                "cutB": {"u": -0.46 * L, "lbl": "B"},
+                "cutB": {"u": -hl + 0.5 * eb_len, "lbl": "B"},
                 "zonedAxisLen": L, "zonedU0": -hl,
             },
             "secA": {
-                "title": "SECTION A-A (AT MID-SPAN — I-SECTION)",
-                "normalAxis": 1, "coordMm": 0.0, "bandMm": 240.0, "uAxis": 0, "vAxis": 2,
+                "title": "SECTION A-A (MID-SPAN BULB-I SECTION)",
+                "normalAxis": 1, "coordMm": 0.0, "bandMm": 220.0, "uAxis": 0, "vAxis": 2,
                 "outlines": mid_out, "voids": [], "dimsH": dH_sec, "dimsV": dV_sec,
             },
             "secB": {
-                "title": "SECTION B-B (AT END-BLOCK — ANCHORAGE ZONE)",
-                "normalAxis": 1, "coordMm": -0.46 * L, "bandMm": 240.0, "uAxis": 0, "vAxis": 2,
+                "title": "SECTION B-B (SOLID END-BLOCK & BURSTING ZONE)",
+                "normalAxis": 1, "coordMm": -hl + 0.5 * eb_len, "bandMm": 240.0, "uAxis": 0, "vAxis": 2,
                 "outlines": end_out, "voids": [], "dimsH": dH_sec, "dimsV": dV_sec,
-                "forceChangeReason": f"Solid End-Block width {_fmt_mm(bulbW)} mm (vs web {_fmt_mm(wB)} mm) + Anchorage Bursting Cage",
+                "forceChangeReason": f"Solid End-Block width {_fmt_mm(bulbW)} mm (vs web {_fmt_mm(wB)} mm) + Anchorage Bursting Zone",
             },
         }
 
