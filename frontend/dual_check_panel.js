@@ -1,0 +1,636 @@
+/* Dual-Stage Transparent Concrete & Steel Check + Correction Panel (v6.56.0 — K-177 & K-180).
+ *
+ * Mounts transparently at TWO stages:
+ *   1. Stage 1 (Preliminary Design — inside Checks tab)
+ *   2. Stage 2 (Post-MIDAS Civil NX Output — inside MIDAS tab)
+ *
+ * Features:
+ *   - K-177: MIDAS Civil NX Direct IRC:112 Ast_req Primary Vetting Source (upload .CSV/.XLSX/.JSON
+ *            or auto-read from live MIDAS run), with clear Vetted vs Fallback badge.
+ *   - K-180: Concrete + Steel BOTH checked transparently with PRE-FILLED EDITABLE INPUTS
+ *            (auto-recommended safe value ready for 1-click Apply, OR edit any Dia/Spacing/Dimension freely).
+ *   - Full Auto-Cascade Propagation: Applying Concrete or Steel updates P, 3D Bridge, 3D Rebar Studio,
+ *     Paired 2D Sheets, BBS, Estimate, Checks, and refreshes the board live.
+ */
+(function () {
+  "use strict";
+
+  const _state = {
+    prelim: { data: null, loading: false, error: "", subTab: "all", steelFilter: "ALL", compFilter: "ALL", applyingId: "" },
+    post_midas: { data: null, loading: false, error: "", subTab: "all", steelFilter: "ALL", compFilter: "ALL", applyingId: "" },
+  };
+
+  const _hosts = { prelim: null, post_midas: null };
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function _getLiveP() {
+    let out = {};
+    try {
+      if (typeof P !== "undefined" && P && typeof P === "object") out = Object.assign({}, P);
+    } catch (_) {}
+    if (!Object.keys(out).length && window.P && typeof window.P === "object") out = Object.assign({}, window.P);
+    // Attach true Stage-1 calculated superstructure & substructure dims so Checks & Steel Board never show stale values!
+    try {
+      const r = window._dlLastRes || (typeof lastRes !== "undefined" ? lastRes : null);
+      const S = r && r.S ? r.S : null;
+      if (S) {
+        if (Number(S.Dsup || S.D) > 0) out._liveS_D = Number(S.Dsup || S.D);
+        if (Number(S.Dg) > 0) out._liveS_Dg = Number(S.Dg);
+        if (Number(S.ds) > 0) out._liveS_ds = Number(S.ds);
+        if (Number(S.bw) > 0) out._liveS_bw = Number(S.bw);
+        if (Number(S.nG) > 0) out._liveS_nG = Number(S.nG);
+        if (Number(S.nStr) > 0) out._liveS_nStr = Number(S.nStr);
+      }
+      const pier = r && r.pier ? r.pier : null;
+      if (pier) {
+        if (pier.best && Number(pier.best.d) > 0) out._livePierD = Number(pier.best.d);
+        if (Number((pier.best && pier.best.hcol) || pier.H) > 0) out._livePierH = Number((pier.best && pier.best.hcol) || pier.H);
+        if (Number(pier.capD) > 0) out._liveCapD = Number(pier.capD);
+        if (pier.fnd && Number(pier.fnd.tc || pier.fnd.t) > 0) out._liveFndD = Number(pier.fnd.tc || pier.fnd.t);
+      }
+      const ab = r && r.ab ? r.ab : null;
+      if (ab) {
+        if (Number(ab.H) > 0) out._liveAbH = Number(ab.H);
+        if (Number(ab.ts) > 0) out._liveAbT = Number(ab.ts);
+        if (!out._liveFndD && ab.f && Number(ab.f.tc || ab.f.t) > 0) out._liveFndD = Number(ab.f.tc || ab.f.t);
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  function _getActiveMidasRun() {
+    if (window.DL_MIDAS && typeof window.DL_MIDAS.getActiveRun === "function") {
+      try { return window.DL_MIDAS.getActiveRun() || null; } catch (_) {}
+    }
+    if (window._dlLastMidasRun && typeof window._dlLastMidasRun === "object") return window._dlLastMidasRun;
+    return null;
+  }
+
+  function _getStage1Checks() {
+    try {
+      if (window._dlLastRes && Array.isArray(window._dlLastRes.checks)) return window._dlLastRes.checks;
+      if (typeof lastRes !== "undefined" && lastRes && Array.isArray(lastRes.checks)) return lastRes.checks;
+    } catch (_) {}
+    return [];
+  }
+
+  function _getStudioOverrides() {
+    try {
+      if (window.DL_REBAR_STUDIO && typeof window.DL_REBAR_STUDIO.getLiveStudioOverrideMap === "function") {
+        return window.DL_REBAR_STUDIO.getLiveStudioOverrideMap() || {};
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  async function _applyConcreteCascade(patch) {
+    if (!patch || typeof patch !== "object") return;
+    const liveP = _getLiveP();
+    const cleanPatch = {};
+    Object.keys(patch).forEach(k => {
+      const v = patch[k];
+      if (typeof v === "boolean") cleanPatch[k] = v;
+      else if (v !== "" && v != null && !Number.isNaN(Number(v))) cleanPatch[k] = Number(v);
+    });
+    // K-198 / K-202: Applying Overall Superstructure Depth (Dman / dOv) switches Stage-1 to manual depth (dAuto=false)
+    // and sets Dman + dOv cleanly without leaving a stale P.girderDepth (all 3 PSC engines derive Dg = D_overall - ds automatically!).
+    if (cleanPatch.Dman != null || cleanPatch.dOv != null) {
+      const dOvVal = Number(cleanPatch.Dman != null ? cleanPatch.Dman : cleanPatch.dOv);
+      cleanPatch.dAuto = false;
+      cleanPatch.Dman = dOvVal;
+      cleanPatch.dOv = dOvVal;
+      try { if (typeof P !== "undefined" && P) delete P.girderDepth; if (window.P) delete window.P.girderDepth; } catch (_) {}
+    }
+    if (cleanPatch.ds != null) {
+      cleanPatch.midasDsOv = Number(cleanPatch.ds);
+      try { if (typeof P !== "undefined" && P) delete P.girderDepth; if (window.P) delete window.P.girderDepth; } catch (_) {}
+    }
+    if (!Object.keys(cleanPatch).length) return;
+
+    // 1. Apply to live P & UI controls via existing Stage-1 / MIDAS patchers
+    if (window.DL_STAGE1 && typeof window.DL_STAGE1.applyPatch === "function") {
+      window.DL_STAGE1.applyPatch(cleanPatch);
+    } else if (typeof window.applySetuPatch === "function") {
+      window.applySetuPatch(cleanPatch);
+    } else {
+      try {
+        if (typeof P !== "undefined" && P) Object.assign(P, cleanPatch);
+        if (window.P) Object.assign(window.P, cleanPatch);
+      } catch (_) {}
+      Object.keys(cleanPatch).forEach(k => {
+        if (typeof window.setP === "function") {
+          try { window.setP(k, cleanPatch[k]); } catch (_) {}
+        }
+        const el = document.getElementById(k) || document.querySelector(`[data-k="${k}"]`);
+        if (el) {
+          if (el.type === "checkbox") el.checked = Boolean(cleanPatch[k]);
+          else el.value = String(cleanPatch[k]);
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      });
+      if (typeof window.go === "function") window.go();
+      else if (typeof go === "function") go();
+    }
+
+    // 2. Cascade to 3D Rebar Studio, Main 3D Viewer & Paired 2D Sheets
+    try {
+      if (window.DL_REBAR_STUDIO && typeof window.DL_REBAR_STUDIO.notifyCascadeChange === "function") {
+        window.DL_REBAR_STUDIO.notifyCascadeChange("concrete", cleanPatch);
+      }
+    } catch (_) {}
+    try {
+      if (window.DL_3D_BRIDGE && typeof window.DL_3D_BRIDGE.refresh === "function") {
+        window.DL_3D_BRIDGE.refresh();
+      }
+    } catch (_) {}
+    try {
+      if (window.DL_TEMPLATE_BUNDLE_MGR && typeof window.DL_TEMPLATE_BUNDLE_MGR.refreshVisible === "function") {
+        window.DL_TEMPLATE_BUNDLE_MGR.refreshVisible();
+      }
+    } catch (_) {}
+
+    if (typeof window.toast === "function") {
+      const summary = Object.entries(cleanPatch).map(([k, v]) => `${k}=${v}`).join(", ");
+      window.toast(`✓ Applied concrete change (${summary}) — 3D, Rebar, Paired 2D Sheets & Checks auto-updated!`);
+    }
+
+    // 3. Re-fetch both mounted check panels immediately so user sees FAIL -> PASS live
+    await refreshStage("prelim");
+    await refreshStage("post_midas");
+  }
+
+  async function _applySteelCascade(decisions, stageKey) {
+    if (!Array.isArray(decisions) || !decisions.length) return;
+    const st = _state[stageKey];
+    st.applyingId = decisions.length === 1 ? (decisions[0].row_id || "one") : "__ALL__";
+    _renderHost(stageKey);
+    try {
+      const resp = await fetch("/api/rebar-studio/apply-bar-decision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decisions,
+          studio_overrides: _getStudioOverrides(),
+        }),
+      });
+      const out = await resp.json();
+      if (!resp.ok || !out.ok) throw new Error(out.detail || "Failed to apply steel change");
+
+      // Refresh client rebar store + 3D Bridge + Rebar Studio + Paired 2D Sheets + BBS + Estimate
+      try {
+        if (window.DL_REBAR_TPL && typeof window.DL_REBAR_TPL.syncFromServer === "function") {
+          await window.DL_REBAR_TPL.syncFromServer();
+        }
+      } catch (_) {}
+      try {
+        if (window.DL_REBAR_STUDIO && typeof window.DL_REBAR_STUDIO.notifyCascadeChange === "function") {
+          window.DL_REBAR_STUDIO.notifyCascadeChange("steel", out);
+        }
+      } catch (_) {}
+      try {
+        if (typeof window.go === "function") window.go();
+        else if (typeof go === "function") go();
+      } catch (_) {}
+      try {
+        if (window.DL_TEMPLATE_BUNDLE_MGR && typeof window.DL_TEMPLATE_BUNDLE_MGR.refreshVisible === "function") {
+          window.DL_TEMPLATE_BUNDLE_MGR.refreshVisible();
+        }
+      } catch (_) {}
+
+      if (typeof window.toast === "function") {
+        const ch = (out.applied_changes || []).slice(0, 2).join("; ");
+        window.toast(`✓ Applied steel update (${ch || out.applied_count + " bar(s)"}) — 3D, Paired 2D Sheets & BBS synced!`);
+      }
+      st.applyingId = "";
+      await refreshStage("prelim");
+      await refreshStage("post_midas");
+    } catch (err) {
+      st.applyingId = "";
+      st.error = String(err && err.message || err);
+      _renderHost(stageKey);
+    }
+  }
+
+  async function _uploadMidasDesignAst(file, stageKey) {
+    if (!file) return;
+    const st = _state[stageKey];
+    st.loading = true;
+    st.error = "";
+    _renderHost(stageKey);
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      const b64 = btoa(bin);
+      const Pobj = _getLiveP();
+      const resp = await fetch("/api/midas/import-design-ast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: file.name,
+          content_b64: b64,
+          bridge_type: String(Pobj.type || ""),
+        }),
+      });
+      const out = await resp.json();
+      if (!resp.ok || !out.ok) throw new Error(out.detail || "Could not parse MIDAS Design Ast file");
+      if (typeof window.toast === "function") {
+        window.toast(`✓ Imported MIDAS Civil NX IRC:112 Ast_req for ${(out.imported_components || []).length} component(s)!`);
+      }
+      await refreshStage("prelim");
+      await refreshStage("post_midas");
+    } catch (err) {
+      st.loading = false;
+      st.error = String(err && err.message || err);
+      _renderHost(stageKey);
+    }
+  }
+
+  async function _clearMidasDesignAst(stageKey) {
+    try {
+      await fetch("/api/midas/design-ast", { method: "DELETE" });
+      if (typeof window.toast === "function") window.toast("Cleared uploaded MIDAS Ast_req — reverted to Preliminary IRC:112 fallback.");
+      await refreshStage("prelim");
+      await refreshStage("post_midas");
+    } catch (_) {}
+  }
+
+  async function refreshStage(stageKey) {
+    const key = stageKey === "post_midas" ? "post_midas" : "prelim";
+    const host = _hosts[key];
+    if (!host || !document.body.contains(host)) return;
+    const st = _state[key];
+    st.loading = true;
+    st.error = "";
+    _renderHost(key);
+
+    try {
+      const resp = await fetch("/api/rebar-studio/bar-decision-board", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          stage: key === "post_midas" ? "post_midas" : "preliminary",
+          P: _getLiveP(),
+          active_run: key === "post_midas" ? _getActiveMidasRun() : null,
+          stage1_checks: _getStage1Checks(),
+          studio_overrides: _getStudioOverrides(),
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.detail || "Failed to load check board");
+      st.data = data;
+      st.loading = false;
+      _renderHost(key);
+    } catch (err) {
+      st.loading = false;
+      st.error = String(err && err.message || err);
+      _renderHost(key);
+    }
+  }
+
+  function _renderHost(stageKey) {
+    const host = _hosts[stageKey];
+    if (!host || !document.body.contains(host)) return;
+    const st = _state[stageKey];
+    const isMidas = stageKey === "post_midas";
+    const data = st.data;
+    const cc = data && data.concrete_checks ? data.concrete_checks : null;
+    const sum = data && data.summary ? data.summary : null;
+    const mast = data && data.midas_ast_status ? data.midas_ast_status : null;
+
+    const stageBadge = isMidas
+      ? `<span class="dl-dc-stage-pill is-midas">STAGE 2 · POST-MIDAS CIVIL NX CHECK</span>`
+      : `<span class="dl-dc-stage-pill is-prelim">STAGE 1 · PRELIMINARY DESIGN CHECK</span>`;
+
+    const vettingPill = mast && mast.using_midas_vetted_ast
+      ? `<span class="dl-dc-vet-pill is-vetted">✓ Vetting Source: MIDAS Civil NX IRC:112 Design (${esc(mast.filename || "Live API")})</span>`
+      : `<span class="dl-dc-vet-pill is-fallback">ℹ Ast_req Source: Preliminary IRC:112 (Fallback) — Import MIDAS Design Ast for Vetting</span>`;
+
+    let html = `<div class="dl-dc-panel" data-dc-stage="${esc(stageKey)}">
+      <div class="dl-dc-hdr">
+        <div class="dl-dc-hdr-left">
+          ${stageBadge}
+          <h4 class="dl-dc-title">Transparent Concrete &amp; Steel Check &amp; Correction Panel</h4>
+          <div class="dl-dc-sub">Every check is transparent. Input boxes are <b>pre-filled with auto-recommended safe values</b> — click <b>Apply</b> directly OR edit any dimension, grade, dia, or spacing freely. All 3D, Paired 2D Sheets, BBS &amp; Checks auto-update.</div>
+        </div>
+        <div class="dl-dc-hdr-actions">
+          <input type="file" class="dl-dc-ast-file" accept=".csv,.xlsx,.xlsm,.json" style="display:none"/>
+          <button type="button" class="m-btn sm dl-dc-btn-import-ast" style="border-color:#0f766e;color:#0f766e;font-weight:700" title="Import MIDAS Civil NX IRC:112 RC/PSC Design Result Table (.CSV / .XLSX / .JSON)">📥 Import MIDAS Ast_req</button>
+          ${(mast && mast.has_uploaded_midas_ast) ? `<button type="button" class="m-btn sm dl-dc-btn-clear-ast" title="Clear uploaded MIDAS Ast_req">✕ Clear MIDAS Ast</button>` : ""}
+          <button type="button" class="m-btn sm dl-dc-btn-refresh">↻ Refresh</button>
+        </div>
+      </div>
+
+      <div class="dl-dc-source-bar">
+        ${vettingPill}
+        ${sum ? `<div class="dl-dc-kpis">
+          <span class="dl-dc-kpi ${sum.concrete_fail_count > 0 ? "is-fail" : "is-ok"}">Concrete: ${sum.concrete_fail_count > 0 ? `${sum.concrete_fail_count} Fail` : "All Safe"}</span>
+          <span class="dl-dc-kpi ${sum.less_steel_count > 0 ? "is-fail" : "is-ok"}">Steel Less: ${sum.less_steel_count}</span>
+          <span class="dl-dc-kpi is-warn">Steel More: ${sum.more_steel_count}</span>
+          <span class="dl-dc-kpi is-ok">Optimal: ${sum.optimal_count}</span>
+        </div>` : ""}
+      </div>`;
+
+    if (st.error) {
+      html += `<div class="dl-dc-err">⚠ ${esc(st.error)}</div>`;
+    }
+    if (st.loading && !data) {
+      html += `<div class="dl-dc-loading">⏳ Checking Concrete dimensions &amp; every active component's Steel bars...</div></div>`;
+      host.innerHTML = html;
+      _bindHostEvents(stageKey);
+      return;
+    }
+    if (!data) {
+      html += `<div class="dl-dc-loading"><button type="button" class="m-btn sm primary dl-dc-btn-refresh">▶ Run Concrete &amp; Steel Check</button></div></div>`;
+      host.innerHTML = html;
+      _bindHostEvents(stageKey);
+      return;
+    }
+
+    // Sub-tab selector: All | Concrete | Steel
+    const cFail = cc ? cc.summary.fail_count : 0;
+    const sLess = sum ? sum.less_steel_count : 0;
+    const sMore = sum ? sum.more_steel_count : 0;
+    html += `<div class="dl-dc-tabs">
+      <button type="button" class="dl-dc-tab ${st.subTab === "all" ? "is-on" : ""}" data-dc-sub="all">All Checks (Concrete + Steel)</button>
+      <button type="button" class="dl-dc-tab ${st.subTab === "concrete" ? "is-on" : ""}" data-dc-sub="concrete">🧱 Concrete Checks (${cc ? cc.rows.length : 0}${cFail ? ` · ${cFail} Fail` : ""})</button>
+      <button type="button" class="dl-dc-tab ${st.subTab === "steel" ? "is-on" : ""}" data-dc-sub="steel">🔩 Bar-by-Bar Steel (${data.rows.length}${sLess ? ` · ${sLess} Less` : ""}${sMore ? ` · ${sMore} More` : ""})</button>
+    </div>`;
+
+    // =========================================================================
+    // PART 1: CONCRETE DIMENSIONS & GRADES CHECK TABLE (PRE-FILLED EDITABLE)
+    // =========================================================================
+    if (st.subTab === "all" || st.subTab === "concrete") {
+      const cRows = (cc && Array.isArray(cc.rows)) ? cc.rows : [];
+      html += `<div class="dl-dc-sec">
+        <div class="dl-dc-sec-hdr">
+          <span>🧱 1. Concrete Dimensions, Grades &amp; Stability (${cRows.length} Checks)</span>
+          <span class="dl-dc-sec-note">Edit any pre-filled value or click Apply directly — cascades automatically to 3D, Rebar, 2D &amp; Checks.</span>
+        </div>
+        <div class="dl-dc-table-wrap">
+          <table class="dl-dc-table">
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>Component &amp; Check</th>
+                <th>Demand vs Capacity</th>
+                <th>Transparent Decision</th>
+                <th>Editable Values (Pre-Filled) &amp; Apply</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${cRows.map(r => {
+                const badge = r.status === "FAIL"
+                  ? `<span class="dl-dc-pill is-fail">🔴 FAIL</span>`
+                  : (r.status === "EXCESS" ? `<span class="dl-dc-pill is-warn">🟡 EXCESS</span>` : `<span class="dl-dc-pill is-ok">🟢 SAFE</span>`);
+                const fieldsHtml = (r.editable_fields || []).map(f => {
+                  if (f.type === "select" && Array.isArray(f.options)) {
+                    return `<label class="dl-dc-inp-grp"><span>${esc(f.label)}</span>
+                      <select class="dl-dc-inp" data-cf-key="${esc(f.key)}">
+                        ${f.options.map(opt => `<option value="${esc(opt)}" ${Number(opt) === Number(f.recommended_value) ? "selected" : ""}>M${esc(opt)}</option>`).join("")}
+                      </select>
+                    </label>`;
+                  }
+                  return `<label class="dl-dc-inp-grp"><span>${esc(f.label)}</span>
+                    <input type="number" class="dl-dc-inp" data-cf-key="${esc(f.key)}" value="${esc(f.recommended_value)}" min="${esc(f.min)}" max="${esc(f.max)}" step="${esc(f.step)}" style="width:74px"/>
+                  </label>`;
+                }).join("");
+                return `<tr class="dl-dc-row-${esc(String(r.status || "ok").toLowerCase())}" data-conc-row="${esc(r.row_id)}">
+                  <td>${badge}<div class="dl-dc-micro">D/C ${Number(r.dc || 0).toFixed(2)}</div></td>
+                  <td><b>${esc(r.component_name)}</b><div class="dl-dc-micro">${esc(r.check_name)}</div><div class="dl-dc-src">${esc(r.source_label)}</div></td>
+                  <td class="mono" style="font-size:11px"><div>${esc(r.demand_text)}</div><div style="color:var(--ink2)">${esc(r.capacity_text)}</div></td>
+                  <td style="font-size:11.5px;line-height:1.4">${esc(r.statement)}<div class="dl-dc-cascade">⚡ ${esc(r.cascade_note)}</div></td>
+                  <td>
+                    <div class="dl-dc-edit-box">
+                      ${fieldsHtml}
+                      <button type="button" class="m-btn sm ${r.status === "FAIL" ? "primary" : ""} dl-dc-apply-conc">✓ Apply</button>
+                    </div>
+                  </td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+    }
+
+    // =========================================================================
+    // PART 2: BAR-BY-BAR STEEL CHECK TABLE (PRE-FILLED EDITABLE DIA + SPACING)
+    // =========================================================================
+    if (st.subTab === "all" || st.subTab === "steel") {
+      const allRows = Array.isArray(data.rows) ? data.rows : [];
+      const comps = Array.isArray(data.components) ? data.components : [];
+      const filtered = allRows.filter(r => {
+        if (st.steelFilter !== "ALL" && r.status !== st.steelFilter) return false;
+        if (st.compFilter !== "ALL" && r.component !== st.compFilter) return false;
+        return true;
+      });
+      const actionableCount = allRows.filter(r => (r.status === "LESS" || r.status === "MORE") && r.proposed_action).length;
+
+      html += `<div class="dl-dc-sec">
+        <div class="dl-dc-sec-hdr">
+          <span>🔩 2. All-Components Bar-by-Bar Steel Check (${filtered.length} of ${allRows.length} Bars)</span>
+          <div class="dl-dc-filters">
+            <button type="button" class="dl-dc-fpill ${st.steelFilter === "ALL" ? "is-on" : ""}" data-dc-sf="ALL">All (${allRows.length})</button>
+            <button type="button" class="dl-dc-fpill ${st.steelFilter === "LESS" ? "is-on" : ""}" data-dc-sf="LESS">🔴 Less (${sum.less_steel_count})</button>
+            <button type="button" class="dl-dc-fpill ${st.steelFilter === "MORE" ? "is-on" : ""}" data-dc-sf="MORE">🟡 More (${sum.more_steel_count})</button>
+            <button type="button" class="dl-dc-fpill ${st.steelFilter === "OPTIMAL" ? "is-on" : ""}" data-dc-sf="OPTIMAL">🟢 Optimal (${sum.optimal_count})</button>
+            <select class="dl-dc-comp-sel">
+              <option value="ALL">All Components (${comps.length})</option>
+              ${comps.map(c => `<option value="${esc(c.component)}" ${st.compFilter === c.component ? "selected" : ""}>${esc(c.component_name)}</option>`).join("")}
+            </select>
+            ${actionableCount > 0 ? `<button type="button" class="m-btn sm primary dl-dc-apply-all-steel" ${st.applyingId ? "disabled" : ""}>⚡ Apply All Recommended (${actionableCount})</button>` : ""}
+          </div>
+        </div>
+        <div class="dl-dc-table-wrap">
+          <table class="dl-dc-table">
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>Component &amp; Bar (3D Colour · Code)</th>
+                <th>Current &amp; Ast (Prov / Req)</th>
+                <th>Transparent Decision Statement</th>
+                <th>Editable Dia &amp; Spacing/Nos (Pre-Filled) · Apply</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filtered.map(r => {
+                const ed = r.editable_defaults || {};
+                const pill = r.status === "LESS"
+                  ? `<span class="dl-dc-pill is-fail">🔴 LESS</span>`
+                  : (r.status === "MORE"
+                    ? `<span class="dl-dc-pill is-warn">🟡 MORE</span>`
+                    : (r.status === "LOCKED" ? `<span class="dl-dc-pill">🔒 PT</span>` : `<span class="dl-dc-pill is-ok">🟢 OPTIMAL</span>`));
+                const srcTag = r.ast_vetted
+                  ? `<span class="dl-dc-src is-vetted">✓ ${esc(r.force_source)}</span>`
+                  : `<span class="dl-dc-src">${esc(r.force_source)}</span>`;
+                const isBusy = st.applyingId === r.row_id || st.applyingId === "__ALL__";
+                const editControls = ed.locked
+                  ? `<span class="dl-dc-micro">PT Tendon Locked</span>`
+                  : `<div class="dl-dc-edit-box">
+                      <label class="dl-dc-inp-grp"><span>Dia</span>
+                        <select class="dl-dc-inp dl-dc-bar-dia">
+                          ${(ed.allowed_dias || [8, 10, 12, 16, 20, 25, 28, 32]).map(d => `<option value="${d}" ${Number(d) === Number(ed.rec_dia_mm || r.current_dia_mm) ? "selected" : ""}>${d}Ø</option>`).join("")}
+                        </select>
+                      </label>
+                      <label class="dl-dc-inp-grp"><span>${esc(ed.qty_unit || "mm c/c")}</span>
+                        <input type="number" class="dl-dc-inp dl-dc-bar-qty" value="${esc(ed.rec_qty_or_spacing || r.current_qty_or_spacing)}" min="${esc(ed.min_qty_or_spacing || 50)}" max="${esc(ed.max_qty_or_spacing || 300)}" step="${esc(ed.step_qty_or_spacing || 5)}" style="width:66px"/>
+                      </label>
+                      <button type="button" class="m-btn sm ${r.status === "LESS" ? "primary" : ""}" data-dc-apply-bar="${esc(r.row_id)}" ${isBusy ? "disabled" : ""}>${isBusy ? "⏳" : "✓ Apply"}</button>
+                    </div>`;
+                return `<tr class="dl-dc-row-${esc(String(r.status || "ok").toLowerCase())}" data-bar-row="${esc(r.row_id)}">
+                  <td>${pill}<div class="dl-dc-micro">D/C ${Number(r.dc || 0).toFixed(2)}</div></td>
+                  <td>
+                    <b>${esc(r.component_name)}</b>
+                    <div class="dl-dc-micro">${esc(r.part_desc)}</div>
+                    <div class="dl-dc-bar-id">
+                      <span class="dl-dc-dot" style="background:${esc(r.color_hex)}"></span>
+                      <span>${esc(r.color_name)}</span>
+                      <span class="dl-dc-code">${esc(r.mark)}</span>
+                    </div>
+                  </td>
+                  <td class="mono" style="font-size:11px">
+                    <div><b>${esc(r.current_provision)}</b></div>
+                    <div>Prov ${Number(r.ast_prov || 0).toFixed(0)} / Req ${Number(r.ast_req || 0).toFixed(0)} ${esc(r.unit)}</div>
+                    <div>${srcTag}</div>
+                  </td>
+                  <td style="font-size:11.5px;line-height:1.4">${esc(r.decision_statement)}</td>
+                  <td>${editControls}</td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+    }
+
+    html += `</div>`;
+    host.innerHTML = html;
+    _bindHostEvents(stageKey);
+  }
+
+  function _bindHostEvents(stageKey) {
+    const host = _hosts[stageKey];
+    if (!host) return;
+    const st = _state[stageKey];
+
+    const refBtn = host.querySelector(".dl-dc-btn-refresh");
+    if (refBtn) refBtn.onclick = () => refreshStage(stageKey);
+
+    const impBtn = host.querySelector(".dl-dc-btn-import-ast");
+    const fileInp = host.querySelector(".dl-dc-ast-file");
+    if (impBtn && fileInp) {
+      impBtn.onclick = () => { fileInp.value = ""; fileInp.click(); };
+      fileInp.onchange = () => {
+        if (fileInp.files && fileInp.files[0]) _uploadMidasDesignAst(fileInp.files[0], stageKey);
+      };
+    }
+    const clrBtn = host.querySelector(".dl-dc-btn-clear-ast");
+    if (clrBtn) clrBtn.onclick = () => _clearMidasDesignAst(stageKey);
+
+    host.querySelectorAll("[data-dc-sub]").forEach(btn => {
+      btn.onclick = () => {
+        st.subTab = btn.getAttribute("data-dc-sub") || "all";
+        _renderHost(stageKey);
+      };
+    });
+
+    host.querySelectorAll("[data-dc-sf]").forEach(btn => {
+      btn.onclick = () => {
+        st.steelFilter = btn.getAttribute("data-dc-sf") || "ALL";
+        _renderHost(stageKey);
+      };
+    });
+
+    const compSel = host.querySelector(".dl-dc-comp-sel");
+    if (compSel) {
+      compSel.onchange = () => {
+        st.compFilter = compSel.value || "ALL";
+        _renderHost(stageKey);
+      };
+    }
+
+    // Concrete Apply (reads user's exact edited input values — pre-filled with recommendation)
+    host.querySelectorAll(".dl-dc-apply-conc").forEach(btn => {
+      btn.onclick = () => {
+        const tr = btn.closest("tr");
+        if (!tr) return;
+        const patch = {};
+        tr.querySelectorAll("[data-cf-key]").forEach(inp => {
+          const k = inp.getAttribute("data-cf-key");
+          if (k) patch[k] = Number(inp.value);
+        });
+        _applyConcreteCascade(patch);
+      };
+    });
+
+    // Single Bar Steel Apply (reads user's exact edited Dia + Spacing/Count from inputs!)
+    host.querySelectorAll("[data-dc-apply-bar]").forEach(btn => {
+      btn.onclick = () => {
+        const rid = btn.getAttribute("data-dc-apply-bar");
+        const row = (st.data && st.data.rows || []).find(x => x.row_id === rid);
+        const tr = btn.closest("tr");
+        if (!row || !tr) return;
+        const diaEl = tr.querySelector(".dl-dc-bar-dia");
+        const qtyEl = tr.querySelector(".dl-dc-bar-qty");
+        const newDia = diaEl ? Number(diaEl.value) : row.current_dia_mm;
+        const newQtyOrSp = qtyEl ? Number(qtyEl.value) : row.current_qty_or_spacing;
+        const ed = row.editable_defaults || {};
+        const act = { new_dia: newDia };
+        if (ed.edit_kind === "count") act.new_count = newQtyOrSp;
+        else act.new_spacing = newQtyOrSp;
+
+        _applySteelCascade([{
+          row_id: row.row_id,
+          component: row.component,
+          bridge_component: row.bridge_component,
+          layer_id: row.layer_id,
+          mark: row.mark,
+          params_used: row.params_used,
+          proposed_action: act,
+        }], stageKey);
+      };
+    });
+
+    // Apply All Recommended Steel
+    const allBtn = host.querySelector(".dl-dc-apply-all-steel");
+    if (allBtn) {
+      allBtn.onclick = () => {
+        const rows = (st.data && st.data.rows || []).filter(r => (r.status === "LESS" || r.status === "MORE") && r.proposed_action);
+        if (!rows.length) return;
+        _applySteelCascade(rows.map(r => ({
+          row_id: r.row_id,
+          component: r.component,
+          bridge_component: r.bridge_component,
+          layer_id: r.layer_id,
+          mark: r.mark,
+          params_used: r.params_used,
+          proposed_action: r.proposed_action,
+        })), stageKey);
+      };
+    }
+  }
+
+  function mount(hostEl, stageKey) {
+    if (!hostEl) return;
+    const key = stageKey === "post_midas" ? "post_midas" : "prelim";
+    _hosts[key] = hostEl;
+    _renderHost(key);
+    refreshStage(key);
+  }
+
+  window.DL_DUAL_CHECK_PANEL = {
+    mount,
+    refreshStage,
+    refreshAll: () => { refreshStage("prelim"); refreshStage("post_midas"); },
+    applyConcreteCascade: _applyConcreteCascade,
+  };
+})();

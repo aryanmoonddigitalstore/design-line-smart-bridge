@@ -282,14 +282,19 @@ def set_auto_optimized_template(
 
 
 def clear_auto_optimized_template(component: str | None = None) -> dict[str, Any]:
-    """Clear auto-optimized overlay for one bridge component (or all when component is None / 'all')."""
+    """Clear auto-optimized overlay (and any CUST-BARDEC-* auto-pinned default) for one component or 'all'."""
     comp = str(component or "").strip()
     with _STORE_LOCK:
         data = _read_raw_unlocked()
         if not comp or comp.lower() == "all":
             data["auto_optimized"] = {}
+            for ck, tid in list((data.get("default_templates") or {}).items()):
+                if str(tid or "").startswith("CUST-BARDEC-"):
+                    data["default_templates"].pop(ck, None)
         else:
             data["auto_optimized"].pop(comp, None)
+            if str((data.get("default_templates") or {}).get(comp) or "").startswith("CUST-BARDEC-"):
+                data["default_templates"].pop(comp, None)
         _write_raw_unlocked(data)
         return {
             "ok": True,

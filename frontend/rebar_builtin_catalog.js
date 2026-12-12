@@ -3455,18 +3455,18 @@
     "maxSpacingMm": 200,
     "concreteGrade": "M40",
     "steelGrade": "Fe500D",
-    "cover": 45,
+    "cover": 40,
     "desc": "1:1 Consultant S07 Cast-in-Situ Deck Slab: transverse main d1(top)/d3(bot) T12@100, longitudinal dist d2/d2a/d2b(top) & d4/d4a(bot) T10@150, cantilever edge d5/d5a(4-T16) & end trimming d6/d6a(8/10-T16), end/edge U-bars d7/d7a/d8(T12) + M40 crash barrier.",
     "defaultParams": {
-      "slW": 8500,
-      "slD": 750,
-      "slL": 10000
+      "slW": 8400,
+      "slD": 230,
+      "slL": 45000
     },
     "studioState": {
       "activeComp": "solid_slab",
       "concreteGrade": "M40",
       "steelGrade": "Fe500D",
-      "cover": 45,
+      "cover": 40,
       "activePattern": "uniform_straight",
       "cutRatio": 0.0,
       "stirrupZone": "uniform",
@@ -7032,14 +7032,14 @@
     "desc": "1:1 Consultant SUB02/SUB03 Wall Abutment: shaft s1/s1a(T20@100 earth cut-off), s1b(T20@100 front), s2(T16 end), s3/s3a(horz), s4(T10@200 links), cap c1..c4(T16) + c5(8L T12@150), dirt wall d1..d8, pedestal p1/p2(T32)+p3(T10)+m1(8Ø), return r1..r11 & stoppers Ts/Ls.",
     "defaultParams": {
       "abL": 8400,
-      "abH": 3643,
+      "abH": 4243,
       "abT": 1000,
       "capH": 600,
       "frontProj": 100,
       "corbB": 900,
       "dirtWallT": 300,
-      "dirtWallH": 2520,
-      "returnWallL": 4500,
+      "dirtWallH": 3522,
+      "returnWallL": 9000,
       "rwTopT": 450,
       "rwBotT": 850,
       "hasSub01Details": true
@@ -7299,8 +7299,8 @@
     "cover": 75,
     "desc": "100% full-height uniform T28 earth-face bars without mid-height cut-offs — simplest BBS and ideal for shorter or surcharge-heavy abutments.",
     "defaultParams": {
-      "abL": 8500,
-      "abH": 5000,
+      "abL": 8400,
+      "abH": 4243,
       "abT": 1000
     },
     "studioState": {
@@ -7423,8 +7423,8 @@
     "cover": 75,
     "desc": "Heavy T32/T25 @ 110 mm earth face, T25 stream face, 3-zone horizontal binders, dense T12 @ 110 mm through-stem links & T20 dirt-wall hairpins.",
     "defaultParams": {
-      "abL": 8500,
-      "abH": 5000,
+      "abL": 8400,
+      "abH": 4243,
       "abT": 1000
     },
     "studioState": {
@@ -7547,8 +7547,8 @@
     "cover": 75,
     "desc": "Upgraded 14-T28 heavy longitudinal abutment seat-cap U-bars with balanced front/back stem faces for heavy POT-PTFE bearing reactions.",
     "defaultParams": {
-      "abL": 8500,
-      "abH": 5000,
+      "abL": 8400,
+      "abH": 4243,
       "abT": 1000
     },
     "studioState": {

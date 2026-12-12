@@ -22,6 +22,8 @@
     gfcSheetId: "SH01",
     gfcDetailsOpen: true,
     outputsSubTab: "drawings",
+    native15Comp: "psc_gad_bearings",
+    native15ZipLoading: false,
     bridgeLspComponent: "",
     bridgeLspTheme: "dark",
     bridgeLspLoading: false,
@@ -2596,6 +2598,9 @@
       html += `</div>`; // End Card 2
     }
 
+    // K-177 & K-180: Dedicated Stage-2 Post-MIDAS Concrete + Steel Transparent Check & Correction Panel
+    html += `<div id="dl-dual-check-midas" style="margin:12px 0"></div>`;
+
     // Collapsible Previous Runs Archive
     if (state.runs.length > 0) {
       html += `<details class="nx-adv">
@@ -2615,6 +2620,12 @@
 
     html += `</div>`;
     body.innerHTML = html;
+    window._dlLastMidasRun = run || null;
+
+    const dualMidasEl = document.getElementById("dl-dual-check-midas");
+    if (dualMidasEl && window.DL_DUAL_CHECK_PANEL) {
+      window.DL_DUAL_CHECK_PANEL.mount(dualMidasEl, "post_midas");
+    }
 
     // Bind events cleanly
     const refStBtn = document.getElementById("m-refresh-status");
@@ -2900,6 +2911,39 @@
 
     let html = `<div class="midas-wrap">`;
 
+    // CARD 0 (TOP OF STAGE-3): NATIVE 15-SHEET PSC BRIDGE GFC & GAD SUITE (ALL 5 COMPONENTS · 100% PARAMETRIC AUTOCAD R2018 · V6)
+    const n15Tabs = [
+      ["psc_gad_bearings", "🗺️ 1. GAD & Bearings (3×2D)"],
+      ["psci_girder",      "📐 2. L-Girder (4×2D)"],
+      ["cross_girder",     "📐 3. Cross-Girder (3×2D)"],
+      ["solid_slab",       "📐 4. Deck Slab (2×2D)"],
+      ["abutment",         "📐 5. Abutment (3×2D)"],
+    ];
+    const curN15 = state.native15Comp || "psc_gad_bearings";
+    html += `<div class="m-card" id="m-stage3-native15-card" style="padding:16px 20px;border:1.5px solid #047857;background:#ffffff">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3 style="margin:0;font-size:15.5px;color:#0f2b46">Native 15-Sheet Bridge GFC &amp; GAD Suite (5 Components · AutoCAD R2018)</h3>
+          <span class="m-badge ok">5×3D BIM · 15 Named 2D Sheets · 124-Bar BBS · IRC:83</span>
+        </div>
+        <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="m-btn primary" id="m-btn-stage3-15sheet-zip" style="background:#047857;border-color:#047857;padding:7px 14px;font-weight:700" ${state.native15ZipLoading ? "disabled" : ""}>
+            ${state.native15ZipLoading ? "⏳ Building 15-Sheet Master Pack..." : "📦 Download Complete 15-Sheet Bridge (.ZIP)"}
+          </button>
+          <button type="button" class="m-btn sm" id="m-btn-stage3-15sheet-pdfzip" style="border-color:#b91c1c;color:#b91c1c;background:#fef2f2;font-weight:700" ${state.native15ZipLoading ? "disabled" : ""}>
+            📄 15-Sheet DXF + White PDFs (.ZIP)
+          </button>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid #e2e8f0">
+        ${n15Tabs.map(([cid, lbl]) => {
+          const active = curN15 === cid;
+          return `<button type="button" class="m-btn sm" data-m-n15-comp="${hEsc(cid)}" style="${active ? "background:#0f2b46;color:#fff;border-color:#0f2b46;font-weight:800" : "background:#f8fafc;color:#0f2b46;border-color:#cbd5e1;font-weight:600"}">${lbl}</button>`;
+        }).join("")}
+      </div>
+      <div id="m-stage3-native15-host" style="min-height:220px"><div style="padding:20px;text-align:center;color:#64748b;font-size:12px">⏳ Loading live AutoCAD R2018 drawing sheet…</div></div>
+    </div>`;
+
     // CARD 1: CLEAN 3D CONCRETE & EXPLAINED MIDAS DEMAND HANDOVER EXPORT (ZERO 3D REBAR!)
     html += `<div class="m-card" id="m-stage4-handover-card" style="padding:16px 20px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
@@ -3044,6 +3088,89 @@
 
     html += `</div>`;
     body.innerHTML = html;
+
+    // Wire CARD 0: Native 15-Sheet Bridge GFC & GAD Suite right inside Stage-3!
+    const _mountStage3Native15 = (compKey) => {
+      const host = document.getElementById("m-stage3-native15-host");
+      if (!host) return;
+      const mgr = window.DL_TEMPLATE_BUNDLE_MGR;
+      if (!mgr || typeof mgr.renderPaired2DSheetsView !== "function") {
+        host.innerHTML = `<div style="padding:18px;color:#b91c1c;font-size:12.5px">Template bundle viewer is initializing — please refresh.</div>`;
+        return;
+      }
+      const snapNow = snapshotStage1();
+      const P_now = snapNow.P || {};
+      const byC = (P_now.rebarTplCfg && P_now.rebarTplCfg.byComponent) ? P_now.rebarTplCfg.byComponent : {};
+      // Resolve live active Rebar Studio layers & cover for this component if configured!
+      const cfgKeyMap = { psci_girder: "girder", cross_girder: "cross_girder", solid_slab: "deck_slab", abutment: "abutment" };
+      const cEntry = byC[compKey] || byC[cfgKeyMap[compKey]] || null;
+      const liveLayers = (cEntry && Array.isArray(cEntry.layers)) ? cEntry.layers : [];
+      const liveParams = (cEntry && cEntry.params && typeof cEntry.params === "object") ? cEntry.params : {};
+      const liveCov = (cEntry && cEntry.cover != null) ? Number(cEntry.cover) : (compKey === "cross_girder" ? 45 : ((compKey === "psci_girder" || compKey === "solid_slab") ? 40 : 50));
+      mgr.renderPaired2DSheetsView(host, {
+        component: compKey,
+        params: liveParams,
+        layers: liveLayers,
+        cover: liveCov,
+        res: snapNow.R || {},
+        hideGadToggle: true,
+        fixedComponent: true,
+      });
+    };
+    body.querySelectorAll("[data-m-n15-comp]").forEach(btn => {
+      btn.onclick = () => {
+        const cid = btn.getAttribute("data-m-n15-comp");
+        if (!cid) return;
+        state.native15Comp = cid;
+        body.querySelectorAll("[data-m-n15-comp]").forEach(b2 => {
+          const on = b2.getAttribute("data-m-n15-comp") === cid;
+          b2.style.background = on ? "#0f2b46" : "#f8fafc";
+          b2.style.color = on ? "#fff" : "#0f2b46";
+          b2.style.borderColor = on ? "#0f2b46" : "#cbd5e1";
+          b2.style.fontWeight = on ? "800" : "600";
+        });
+        _mountStage3Native15(cid);
+      };
+    });
+    const _dlStage315SheetZip = async (includePdfs) => {
+      if (state.native15ZipLoading) return;
+      state.native15ZipLoading = true;
+      const b1 = document.getElementById("m-btn-stage3-15sheet-zip");
+      const b2 = document.getElementById("m-btn-stage3-15sheet-pdfzip");
+      if (b1) { b1.disabled = true; b1.textContent = "⏳ Building 5×3D + 15×2D Master Pack..."; }
+      if (b2) { b2.disabled = true; }
+      try {
+        const snapNow = snapshotStage1();
+        const r = await fetch("/api/components/psc_complete_bridge/export-15sheet-pack-zip", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ P: snapNow.P, res: snapNow.R, include_white_pdfs: Boolean(includePdfs) }),
+        });
+        if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+        const blob = await r.blob();
+        const cd = r.headers.get("Content-Disposition") || "";
+        const m = cd.match(/filename="([^"]+)"/i);
+        const fname = (m && m[1]) || "PSC_Complete_Bridge_5x3D_and_15x2D_Master_Pack.zip";
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+        if (typeof toast === "function") toast(`✓ Downloaded ${fname}`);
+      } catch (err) {
+        if (typeof toast === "function") toast("15-Sheet Master Pack failed: " + err.message, true);
+      } finally {
+        state.native15ZipLoading = false;
+        if (b1) { b1.disabled = false; b1.textContent = "📦 Download Complete 15-Sheet Bridge (.ZIP)"; }
+        if (b2) { b2.disabled = false; }
+      }
+    };
+    const btn15Zip = document.getElementById("m-btn-stage3-15sheet-zip");
+    if (btn15Zip) btn15Zip.onclick = () => _dlStage315SheetZip(false);
+    const btn15PdfZip = document.getElementById("m-btn-stage3-15sheet-pdfzip");
+    if (btn15PdfZip) btn15PdfZip.onclick = () => _dlStage315SheetZip(true);
+    _mountStage3Native15(curN15);
 
     const bindHoMeta = (id, key) => {
       const el = document.getElementById(id);

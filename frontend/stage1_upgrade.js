@@ -5704,6 +5704,7 @@
       g[1].push(c);
     });
 
+    window._dlLastRes = r;
     const nFail = r.checks.filter(c => c.status === "fail").length;
     const nWarn = r.checks.filter(c => c.status === "warn").length;
     const nOk = r.checks.length - nFail - nWarn;
@@ -5725,6 +5726,7 @@
       h += r.notes.map(n => `<p class="note" style="color:var(--amber)">${esc(n)}</p>`).join("");
     }
     h += _autoCorrectReportHTML();
+    h += `<div id="dl-dual-check-prelim" style="margin:10px 0 14px"></div>`;
 
     for (const [g, list] of groups) {
       h += `<div class="grp">${esc(g)}</div>`;
@@ -5807,6 +5809,10 @@
   function bindChecksInteractiveEvents() {
     const tb = document.getElementById("tabbody");
     if (!tb) return;
+    const dualEl = document.getElementById("dl-dual-check-prelim");
+    if (dualEl && window.DL_DUAL_CHECK_PANEL) {
+      window.DL_DUAL_CHECK_PANEL.mount(dualEl, "prelim");
+    }
     const autoBtn = document.getElementById("dl-autocorrect-btn");
     if (autoBtn) autoBtn.onclick = () => runInstantStage1AutoCorrect();
     const expBtn = document.getElementById("dl-chk-expand-all");
@@ -6360,9 +6366,22 @@
     return { ok: true, count_tested: results.length, req_waterway_m: +reqW.toFixed(1), ranked: dedup.slice(0, 6) };
   }
 
+  function applyStage1CascadePatch(pat) {
+    if (!pat || typeof pat !== "object") return false;
+    P = preparePatchedP(P, pat);
+    if (typeof fixState !== "undefined") fixState.key = "";
+    keepBody = false;
+    if (typeof calc === "function") calc();
+    if (typeof renderInputs === "function") renderInputs();
+    if (typeof renderBody === "function") renderBody();
+    window.dispatchEvent(new CustomEvent("dl:context-changed"));
+    return true;
+  }
+
   window.DL_STAGE1 = {
     SAMPLE_SURVEY_PTS, SAMPLE_BOREHOLE, findHflCrossings, computeSectionHydraulics, pierObstructionWidth, computeMinWaterway, computeAutoSpanLayout, applyAutoSpanLayout,
     computeSiteContext, computeBoreholeSoil, preparePatchedP, pruneStalePierOverrides,
+    applyPatch: applyStage1CascadePatch,
     applyParsedIntake, runExpertResearch, runInstantStage1AutoCorrect,
     pinCompareOption, pinPatchToCompare, pinResearchToCompare,
     restoreCompareOption, removeCompareOption, clearCompareOptions,

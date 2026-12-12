@@ -54,7 +54,7 @@ COMPONENT_DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     "pile_cap": {"pcX": 5400, "pcY": 5400, "pcD": 1600, "pileDia": 1200, "pileLen": 12000},
     "open_footing": {"ftX": 4800, "ftY": 8200, "ftD": 1200, "pedW": 1600},
     "well_caisson": {"wellDia": 7000, "steinT": 1100, "wellH": 14000, "capD": 1800},
-    "abutment": {"abL": 8500, "abH": 5000, "abT": 1000},
+    "abutment": {"abL": 8400, "abH": 4243, "abT": 1000},
 }
 
 
@@ -716,10 +716,11 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         bridge_keys=["deck_slab", "psci_deck"],
         curtail_share=0.0, cut_min=0.0, cut_max=0.0, cut_ratio=0.0,
         hook_type="90", stirrup_zone="uniform", allowed_dias=[10, 12, 16, 20],
-        min_sp=90, max_sp=200, concrete_grade="M40", cover=45,
+        min_sp=90, max_sp=200, concrete_grade="M40", cover=40,
         linked_lsp_templates=["S07_RF_DETAILS_OF_DECK_SLAB.lsp"],
         lsp_sheet_ids=["S07"],
         consultant_pack_id="PSC_CONSULTANT_15SHEET_STD",
+        default_params_override={"slW": 8400, "slD": 230, "slL": 45000},
         desc="1:1 Consultant S07 Cast-in-Situ Deck Slab: transverse main d1(top)/d3(bot) T12@100, longitudinal dist d2/d2a/d2b(top) & d4/d4a(bot) T10@150, cantilever edge d5/d5a(4-T16) & end trimming d6/d6a(8/10-T16), end/edge U-bars d7/d7a/d8(T12) + M40 crash barrier.",
         layers=[
             _ly("d4", "main", "Bottom Longitudinal Distribution Mat (d4 @150 + d4a Cranked End Haunch)", "21 (U-Bar)", 10, "spacing", 150, "#ef4444"),
@@ -1315,10 +1316,10 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         consultant_pack_id="PSC_CONSULTANT_15SHEET_STD",
         desc="1:1 Consultant SUB02/SUB03 Wall Abutment: shaft s1/s1a(T20@100 earth cut-off), s1b(T20@100 front), s2(T16 end), s3/s3a(horz), s4(T10@200 links), cap c1..c4(T16) + c5(8L T12@150), dirt wall d1..d8, pedestal p1/p2(T32)+p3(T10)+m1(8Ø), return r1..r11 & stoppers Ts/Ls.",
         default_params_override={
-            "abL": 8400, "abH": 3643, "abT": 1000,
+            "abL": 8400, "abH": 4243, "abT": 1000,
             "capH": 600, "frontProj": 100, "corbB": 900,
-            "dirtWallT": 300, "dirtWallH": 2520,
-            "returnWallL": 4500, "rwTopT": 450, "rwBotT": 850,
+            "dirtWallT": 300, "dirtWallH": 3522,
+            "returnWallL": 9000, "rwTopT": 450, "rwBotT": 850,
             "hasSub01Details": True,
         },
         layers=[

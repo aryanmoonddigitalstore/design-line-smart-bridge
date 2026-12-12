@@ -42,6 +42,8 @@ knowledge_base/kb_index.sqlite-*
 knowledge_base/user_docs/
 knowledge_base/super_instructions.json
 knowledge_base/rebar_templates_store.json
+knowledge_base/component_template_bundles.json
+knowledge_base/midas_design_ast_store.json
 knowledge_base/midas_ai_training_pack/
 knowledge_base/midas_api_manual/
 

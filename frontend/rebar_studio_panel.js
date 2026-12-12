@@ -49,11 +49,11 @@
     },
     solid_slab: {
       id: "solid_slab", name: "RCC Solid Slab Deck + Crash Barrier", short: "Deck / Solid Slab", bridgeKey: "deck_slab",
-      defaultCover: 45,
+      defaultCover: 40,
       params: [
-        { key: "slW", label: "Deck Width W (mm)", min: 6500, max: 14000, step: 250, val: 8500 },
-        { key: "slD", label: "Slab Thickness D (mm)", min: 220, max: 1100, step: 20, val: 750 },
-        { key: "slL", label: "Span Length L (mm)", min: 4000, max: 16000, step: 500, val: 10000 },
+        { key: "slW", label: "Deck Width W (mm)", min: 6500, max: 18000, step: 250, val: 8500 },
+        { key: "slD", label: "Slab Thickness D (mm)", min: 200, max: 1100, step: 10, val: 230 },
+        { key: "slL", label: "Span Length L (mm)", min: 4000, max: 60000, step: 500, val: 45000 },
       ],
       defaultLayers: () => [
         { id: "L1", mark: "SL1", role: "main", desc: "Bottom Main Longitudinal (50% 45° Cranked)", shape: "41 (45° Crank)", dia: 25, altDia: 0, mode: "spacing", qty: 100, visible: true, color: "#ef4444" },
@@ -170,12 +170,12 @@
       defaultCover: 40,
       params: [
         { key: "deckW", label: "Bridge Deck Width W (mm)", min: 6500, max: 16000, step: 200, val: 8400 },
-        { key: "girderD", label: "Composite Depth D (mm)", min: 1300, max: 3500, step: 20, val: 3020 },
+        { key: "girderD", label: "Composite Depth D (mm)", min: 1200, max: 3600, step: 20, val: 3020 },
         { key: "webB", label: "Mid-Web Width bw (mm)", min: 220, max: 500, step: 10, val: 300 },
         { key: "bulbW", label: "Bottom Bulb / End-Block Width (mm)", min: 500, max: 1200, step: 20, val: 900 },
         { key: "topFlangeW", label: "Top Flange Width btf (mm)", min: 650, max: 1400, step: 25, val: 1000 },
         { key: "slabT", label: "Deck Slab ts (mm)", min: 180, max: 360, step: 10, val: 220 },
-        { key: "span", label: "Girder Length L (mm)", min: 16000, max: 55000, step: 500, val: 44500 },
+        { key: "span", label: "Girder Length L (mm)", min: 11500, max: 55000, step: 500, val: 44500 },
         { key: "endBlockL", label: "Solid End-Block L_eb (mm)", min: 1200, max: 3200, step: 100, val: 2300 },
         { key: "taperL", label: "Web Taper Zone L_tap (mm)", min: 1000, max: 3000, step: 100, val: 2000 },
         { key: "nGirders", label: "No. of L-Girders", min: 2, max: 6, step: 1, val: 3 },
@@ -223,9 +223,9 @@
       id: "cross_girder", name: "RCC End / Int Cross-Girder & Diaphragm", short: "Cross-Girder", bridgeKey: "cross_girder",
       defaultCover: 45,
       params: [
-        { key: "cgL", label: "Clear Width L (mm)", min: 3000, max: 12000, step: 250, val: 6200 },
-        { key: "cgD", label: "Diaphragm Depth D (mm)", min: 700, max: 2200, step: 50, val: 1350 },
-        { key: "cgW", label: "Diaphragm Width b (mm)", min: 250, max: 600, step: 25, val: 350 },
+        { key: "cgL", label: "Clear Width L (mm)", min: 3000, max: 16000, step: 250, val: 6200 },
+        { key: "cgD", label: "Diaphragm Depth D (mm)", min: 700, max: 3200, step: 20, val: 2540 },
+        { key: "cgW", label: "Diaphragm Width b (mm)", min: 250, max: 600, step: 25, val: 400 },
       ],
       defaultLayers: () => [
         { id: "L1", mark: "CG1", role: "main", desc: "Bottom Main Flexural & Jacking U-Bars", shape: "21 (U-Bar)", dia: 25, altDia: 0, mode: "count", qty: 6, visible: true, color: "#ef4444" },
@@ -819,7 +819,8 @@
 
     const compDef = COMPONENTS[cid];
     state.activeComp = cid;
-    state.cover = compDef.defaultCover;
+    const pCov = (pObj && (Number(pObj.clearCover) || Number(pObj.coverG))) || 0;
+    state.cover = (pCov >= 25 && pCov <= 100) ? pCov : compDef.defaultCover;
     state.params = {};
     compDef.params.forEach(pm => { state.params[pm.key] = pm.val; });
     state.layers = compDef.defaultLayers().map((ly, i) => normalizeLayerBlock(ly, i, cid));
@@ -828,29 +829,39 @@
     state.customGroups3D = [];
 
     if (pObj) {
-      const fckVal = (cid === "tbeam_3g" || cid === "solid_slab") ? (pObj.fckG || pObj.fckD || 35) : (pObj.fckS || 35);
-      state.concreteGrade = "M" + clamp(Math.round(Number(fckVal) / 5) * 5, 30, 50);
-      state.steelGrade = String(pObj.rebarGrade || "Fe500D").includes("550") ? "Fe550D" : "Fe500D";
+      const isPsciType = String(pObj.type || "").toLowerCase() === "psci";
+      const isSupGirder = ["tbeam_3g", "psci_girder", "psc_box_1cell"].includes(cid) || (cid === "cross_girder" && !isPsciType);
+      const fckVal = isSupGirder
+        ? (pObj.fckG || pObj.fckD || 35)
+        : ((cid === "solid_slab" || cid === "cross_girder") ? (pObj.fckD || 40) : (pObj.fckS || 35));
+      state.concreteGrade = "M" + clamp(Math.round(Number(fckVal) / 5) * 5, 25, 60);
+      const rgStr = String(pObj.rebarGrade || "Fe500D");
+      state.steelGrade = rgStr.includes("550") ? "Fe550D" : (rgStr.includes("415") ? "Fe415" : "Fe500D");
 
       const W_mm = Math.round((pObj.W || 8.5) * 1000);
-      const span_m = (r && r.Lmax) || (pObj.total && r && r.nS ? pObj.total / r.nS : 18);
+      const span_m = (r && r.Lmax) || (pObj.total && (pObj.spans || (r && r.nS)) ? pObj.total / (pObj.spans || (r && r.nS)) : 18);
       const L_mm = Math.round(span_m * 1000);
+      // K-198/K-199: Respect Stage-1 dAuto vs manual Dman/dOv + live S.D across ALL superstructure components!
+      const liveDepthM = (pObj.dAuto === false && Number(pObj.Dman || pObj.dOv) > 0)
+        ? Number(pObj.Dman || pObj.dOv)
+        : ((S && (S.Dsup || S.D)) || Number(pObj.Dman || pObj.dOv) || 0);
+      const liveDsM = Number(pObj.midasDsOv || (S && S.ds) || pObj.ds || 0);
 
       if (cid === "tbeam_3g") {
         state.params.deckW = clamp(W_mm, 6500, 16000);
         state.params.span = clamp(L_mm, 10000, 32000);
-        state.params.girderD = clamp(Math.round(((S && (S.Dsup || S.D)) || pObj.Dman || 1.6) * 1000), 1000, 2800);
-        state.params.webB = clamp(Math.round(((S && S.bw) || 0.40) * 1000), 300, 650);
-        state.params.slabT = clamp(Math.round(((pObj.midasDsOv || (S && S.ds) || 0.225)) * 1000), 200, 360);
+        state.params.girderD = clamp(Math.round((liveDepthM || 1.6) * 1000), 1000, 2800);
+        state.params.webB = clamp(Math.round(((S && S.bw) || pObj.bw || 0.40) * 1000), 300, 650);
+        state.params.slabT = clamp(Math.round((liveDsM || 0.225) * 1000), 200, 360);
         state.params.nGirders = clamp(Math.round(pObj.midasNgOv || (S && S.nG) || 3), 2, 6);
       } else if (cid === "solid_slab") {
-        state.params.slW = clamp(W_mm, 6500, 14000);
-        state.params.slL = clamp(L_mm, 4000, 16000);
+        state.params.slW = clamp(W_mm, 6500, 18000);
+        state.params.slL = clamp(L_mm, 4000, 60000);
         const isDeckOnGirder = pObj.type !== "slab";
         const dSl = isDeckOnGirder
-          ? ((pObj.midasDsOv || (S && S.ds) || 0.24) * 1000)
-          : (((S && S.D) || pObj.Dman || 0.75) * 1000);
-        state.params.slD = clamp(Math.round(dSl), 220, 1100);
+          ? ((liveDsM || 0.23) * 1000)
+          : ((liveDepthM || 0.75) * 1000);
+        state.params.slD = clamp(Math.round(dSl), 200, 1100);
       } else if (cid === "box_2cell") {
         if (sk && pObj.type === "boxb") {
           state.params.cellW = clamp(Math.round((sk.Bc || 4.0) * 1000), 2000, 6000);
@@ -859,11 +870,11 @@
         }
         state.params.barrel = clamp(W_mm, 7500, 20000);
       } else if (cid === "pier_circ" && pier && pier.best) {
-        state.params.dia = clamp(Math.round((pier.best.d || 1.4) * 1000), 800, 3200);
+        state.params.dia = clamp(Math.round((Number(pObj.pierD) || pier.best.d || 1.4) * 1000), 800, 3200);
         state.params.hz = clamp(Math.round((pier.best.hcol || pier.H || 6.5) * 1000), 2500, 16000);
       } else if (cid === "pier_rect" && pier && pier.best) {
         state.params.bx = clamp(Math.round((pier.best.Lw || pier.best.b || 1.8) * 1000), 600, 4000);
-        state.params.by = clamp(Math.round((pier.best.d || 1.0) * 1000), 600, 3000);
+        state.params.by = clamp(Math.round((Number(pObj.pierD) || pier.best.d || 1.0) * 1000), 600, 3000);
         state.params.hz = clamp(Math.round((pier.best.hcol || pier.H || 6.0) * 1000), 2500, 16000);
       } else if (cid === "pier_cap") {
         state.params.capL = clamp(W_mm - 500, 5000, 14000);
@@ -875,7 +886,7 @@
           state.params.pcX = clamp(Math.round((f.Lx || 5.4) * 1000), 3000, 11000);
           state.params.pcY = clamp(Math.round((f.Ly || 5.4) * 1000), 3000, 11000);
           state.params.pcD = clamp(Math.round((f.tc || 1.6) * 1000), 1000, 2600);
-          state.params.pileDia = clamp(Math.round((f.Dp || 1.2) * 1000), 800, 2000);
+          state.params.pileDia = clamp(Math.round((Number(pObj.pfD) || f.Dp || 1.2) * 1000), 800, 2000);
         }
       } else if (cid === "abutment" && ab) {
         state.params.abL = clamp(W_mm, 6000, 14000);
@@ -887,40 +898,42 @@
           state.params.frontProj = 100;
           state.params.corbB = 900;
           state.params.dirtWallT = 300;
-          state.params.dirtWallH = clamp(Math.round((((S && (S.Dsup || S.D)) || 2.52)) * 1000), 1600, 3250);
+          state.params.dirtWallH = clamp(Math.round((liveDepthM || 2.52) * 1000), 1600, 3250);
           state.params.returnWallL = 9000;
           state.params.rwTopT = 450;
           state.params.rwBotT = 850;
         }
         state.params.brgType = String((pObj && pObj.brgType) || "auto");
       } else if (cid === "psci_girder") {
-        const gLenMm = Math.max(16000, L_mm - 500);
+        const gLenMm = Math.max(11500, L_mm - 500);
         const isLongPsc = L_mm >= 35000;
-        state.params.deckW = clamp(W_mm, 6500, 16000);
-        state.params.span = clamp(gLenMm, 16000, 55000);
-        state.params.girderD = clamp(Math.round(((S && (S.Dsup || S.D)) || pObj.Dman || (isLongPsc ? 3.02 : 1.95)) * 1000), 1300, 3500);
-        state.params.webB = clamp(Math.round(((S && S.bw) || (isLongPsc ? 0.30 : 0.28)) * 1000), 220, 500);
-        state.params.bulbW = clamp(isLongPsc ? 900 : 750, 500, 1200);
-        state.params.topFlangeW = clamp(isLongPsc ? 1000 : 850, 650, 1400);
-        state.params.slabT = clamp(Math.round(((pObj.midasDsOv || (S && S.ds) || 0.22)) * 1000), 180, 360);
-        state.params.endBlockL = clamp(isLongPsc ? 2300 : 1800, 1200, 3200);
-        state.params.taperL = clamp(isLongPsc ? 2000 : 1500, 1000, 3000);
-        state.params.nGirders = clamp(Math.round(pObj.midasNgOv || (S && S.nG) || (W_mm <= 9200 ? 3 : 4)), 2, 6);
+        const pscDepthM = liveDepthM || (Number(pObj.girderDepth) > 0 ? (Number(pObj.girderDepth) + (liveDsM || 0.23)) : (isLongPsc ? 3.03 : 1.95));
+        state.params.deckW = clamp(W_mm, 6500, 18000);
+        state.params.span = clamp(gLenMm, 11500, 55000);
+        state.params.girderD = clamp(Math.round(pscDepthM * 1000), 1200, 3600);
+        state.params.webB = clamp(Math.round(((S && S.bw) || pObj.bw || 0.30) * 1000), 220, 500);
+        state.params.bulbW = clamp(Number(pObj.bw_end) || 900, 500, 1200);
+        state.params.topFlangeW = clamp(Number(pObj.bf_top) || 1000, 650, 1400);
+        state.params.slabT = clamp(Math.round((liveDsM || 0.23) * 1000), 180, 360);
+        state.params.endBlockL = clamp(Number(pObj.L_end_solid) || (isLongPsc ? 2300 : 1800), 1200, 3200);
+        state.params.taperL = clamp(Number(pObj.L_taper) || (isLongPsc ? 2000 : 1500), 1000, 3000);
+        state.params.nGirders = clamp(Math.round(pObj.midasNgOv || (S && S.nG) || (W_mm <= 9500 ? 3 : 4)), 2, 6);
       } else if (cid === "psc_box_1cell") {
         state.params.deckW = clamp(W_mm, 7500, 16500);
         state.params.span = clamp(L_mm, 22000, 65000);
-        state.params.boxD = clamp(Math.round(((S && (S.Dsup || S.D)) || pObj.Dman || 2.1) * 1000), 1500, 4200);
+        state.params.boxD = clamp(Math.round((liveDepthM || 2.1) * 1000), 1500, 4200);
         state.params.botW = clamp(Math.round(W_mm * 0.50), 3400, 9000);
       } else if (cid === "cross_girder") {
-        state.params.cgL = clamp(W_mm - 1800, 3000, 12000);
-        state.params.cgD = clamp(Math.round((((S && (S.Dsup || S.D)) || pObj.Dman || 1.6) - ((S && S.ds) || 0.24)) * 1000), 700, 2200);
-        state.params.cgW = String((pObj && pObj.type) || "").toLowerCase() === "psci" ? 400 : 350;
+        const dgMm = Math.round(((liveDepthM || 1.6) - (liveDsM || 0.23)) * 1000);
+        state.params.cgL = clamp(W_mm - 1800, 3000, 16000);
+        state.params.cgD = clamp(isPsciType ? Math.max(700, dgMm - 260) : dgMm, 700, 3200);
+        state.params.cgW = isPsciType ? 400 : 350;
       } else if (cid === "open_footing") {
         const f = (pier && pier.fnd) || (ab && ab.f);
         if (f) {
           state.params.ftX = clamp(Math.round((f.B || f.Lx || 4.8) * 1000), 2800, 14000);
           state.params.ftY = clamp(Math.round((f.L || f.Ly || W_mm / 1000) * 1000), 4000, 14000);
-          state.params.ftD = clamp(Math.round((f.t || f.tc || 1.2) * 1000), 700, 2400);
+          state.params.ftD = clamp(Math.round((Number(pObj.afT) || f.t || f.tc || 1.2) * 1000), 700, 2400);
         }
         if (String((pObj && pObj.type) || "").toLowerCase() === "psci") {
           state.params.isSlopedRaft = true;
@@ -3671,44 +3684,33 @@
     const curCutRatio = clamp(Number(state.cutDepthRatio != null ? state.cutDepthRatio : 0.50), 0.02, 0.98);
     const cutPosMm = Math.round(curCutRatio * axisLenMm);
     const cutPct = Math.round(curCutRatio * 100);
-    const showDepthBar = false;
     const show3dControls = state.activeView === "3d";
-    const compFileStem = String(state.activeComp || "COMPONENT").toUpperCase();
-    if (!["3d", "decision", "bbs", "ast"].includes(state.activeView)) state.activeView = "3d";
+    if (!["3d", "paired_2d", "bbs", "decision", "ast"].includes(state.activeView)) state.activeView = "3d";
     state.leftSubTab = "templates";
     state.showAllShapes = false;
-
-    const dbSummary = (state.decisionBoardResult && state.decisionBoardResult.ok) ? state.decisionBoardResult.summary : null;
-    const dbBadgeTxt = dbSummary
-      ? (dbSummary.less_steel_count > 0
-        ? ` (${dbSummary.less_steel_count} Less · ${dbSummary.more_steel_count} More)`
-        : ` (${dbSummary.more_steel_count} More · ${dbSummary.optimal_count} OK)`)
-      : "";
 
     return `<div class="dl-rs-wrap" id="dl-rebar-studio-root">
       <div class="dl-rs-top">
         <div class="dl-rs-title">
           <button type="button" class="dl-rs-btn dl-rs-btn-back" id="rs-btn-back-bridge">&larr; Design</button>
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(comp.short || comp.name)}</span>
-          ${(compRep && compRep.chosenTpl && Array.isArray(compRep.chosenTpl.lspSheetIds) && compRep.chosenTpl.lspSheetIds.length)
-            ? `<span class="m-badge" style="background:#eef2ff;color:#3730a3;border:1px solid #a5b4fc;white-space:nowrap" title="Linked 15-Sheet .LSP: ${esc((compRep.chosenTpl.linkedLspTemplates || []).join(", "))}">📐 15-Sheet · ${esc(compRep.chosenTpl.id)} [${esc(compRep.chosenTpl.lspSheetIds.join("/"))}]</span>`
-            : (compRep && compRep.chosenTpl
-              ? `<span class="m-badge" style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;white-space:nowrap" title="${esc(compRep.chosenTpl.name || compRep.chosenTpl.id)}">${compRep.mode === "default" ? "★ Default" : (compRep.mode === "auto_optimized" ? "✓ Tuned" : (compRep.mode === "auto" ? "⚡ Auto" : "✓ Active"))} · ${esc(compRep.chosenTpl.id)}</span>`
-              : "")}
+          ${(compRep && compRep.chosenTpl)
+            ? `<span class="m-badge" style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;white-space:nowrap" title="${esc(compRep.chosenTpl.name || compRep.chosenTpl.id)}">${compRep.mode === "default" ? "★ Default" : (compRep.mode === "auto_optimized" ? "✓ Tuned" : (compRep.mode === "auto" ? "⚡ Auto" : "✓ Active"))} · ${esc(compRep.chosenTpl.id)}</span>`
+            : ""}
           <span class="m-badge ok" id="rs-hdr-steel-badge" style="white-space:nowrap">${esc(totalBridgeSteelStr)}</span>
         </div>
         <div class="dl-rs-btns">
           <input type="file" id="rs-inp-lsp-file" accept=".lsp,.txt,.zip" style="display:none"/>
-          <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:700" title="Import Single Component 3D .LSP OR Complete Bridge 3D Templates .ZIP Pack">📥 Import 3D (.LSP/.ZIP)</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-exp-lsp" style="border-color:#0f766e;color:#0f766e;font-weight:700" title="Export Current Component Pure 3D Shape + Rebar (.LSP)">📤 Export 3D .LSP</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-exp-complete-3d-zip" style="border-color:#0369a1;color:#0369a1;background:#f0f9ff;font-weight:700" title="Export Complete All-Components Bridge Pure 3D Templates (.ZIP)">📦 Complete 3D (.ZIP)</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-exp-dxf" style="border-color:#b45309;color:#92400e;background:#fffbeb;font-weight:700" title="Export 3D-Synced 2D Multi-View Sectional & Rebar Detailing AutoCAD .DXF">📐 2D GFC .DXF</button>
-          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-open-decision-top" title="Open One-Place All-Components Steel Decision Board (More / Less Steel)">📊 Steel Decisions</button>
+          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-manage-bundle" title="Add or manage Paired Component Template Bundle (1× 3D + 2–3 Live-Synced 2D Sheets)">➕ Add / Manage Bundle (3D+2D)</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:700" title="Import 3D .LSP or Complete 3D .ZIP Pack">📥 Import 3D</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-complete-3d-zip" style="border-color:#0369a1;color:#0369a1;background:#f0f9ff;font-weight:700" title="Export Complete All-Components 3D Templates (.ZIP)">📦 Export 3D</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-dxf" style="border-color:#b45309;color:#92400e;background:#fffbeb;font-weight:700" title="Export 3D-Synced 2D Multi-View AutoCAD .DXF">📐 2D .DXF</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-jump-checks" style="border-color:#0f766e;color:#0f766e;font-weight:700" title="Open Dedicated Preliminary / Post-MIDAS Concrete & Steel Check Panel">🔍 Checks Panel ↗</button>
         </div>
       </div>
 
       <div class="dl-rs-grid">
-        <!-- ZONE 1: CLEAN LEFT RAIL — BRIDGE COMPONENTS & 3D REBAR TEMPLATES + .LSP IMPORT ONLY -->
+        <!-- ZONE 1: CLEAN LEFT RAIL — BRIDGE COMPONENTS & ACTIVE TEMPLATES -->
         <aside class="dl-rs-left">
           <div class="dl-rs-sec-hdr">
             <span>Components</span>
@@ -3724,14 +3726,15 @@
           </div>
         </aside>
 
-        <!-- ZONE 2: FULL-WIDTH 3D CAGE VIEWER + ONE-PLACE STEEL DECISION BOARD + 3D BBS + IRC:112 CHECK -->
+        <!-- ZONE 2: CLEAN FOCUSED VIEWPORT — 3D TEMPLATE | PAIRED 2D SHEETS (2-3) | MOUSE EDITOR | LIVE BBS -->
         <section class="dl-rs-center">
           <div class="dl-rs-vbar">
             <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button type="button" class="dl-rs-btn ${state.activeView === "3d" ? "dl-rs-btn-pri" : ""}" data-rs-view="3d">🧊 3D Rebar Cage</button>
-              <button type="button" class="dl-rs-btn ${state.activeView === "decision" ? "dl-rs-btn-pri" : ""}" data-rs-view="decision" id="rs-btn-tab-decision" style="${state.activeView === "decision" ? "" : "border-color:#0f766e;color:#0f766e;font-weight:700"}">📊 Steel Decision Board${esc(dbBadgeTxt)}</button>
-              <button type="button" class="dl-rs-btn ${state.activeView === "bbs" ? "dl-rs-btn-pri" : ""}" data-rs-view="bbs" id="rs-btn-tab-bbs">📋 3D BBS (${eng.bbsRows.length})</button>
-              <button type="button" class="dl-rs-btn ${state.activeView === "ast" ? "dl-rs-btn-pri" : ""}" data-rs-view="ast" id="rs-btn-tab-ast">🔍 IRC:112 Steel Check</button>
+              <button type="button" class="dl-rs-btn ${state.activeView === "3d" ? "dl-rs-btn-pri" : ""}" data-rs-view="3d" id="rs-btn-tab-3d">🧊 3D Template</button>
+              <button type="button" class="dl-rs-btn ${state.activeView === "paired_2d" ? "dl-rs-btn-pri" : ""}" data-rs-view="paired_2d" id="rs-btn-tab-paired2d" style="${state.activeView === "paired_2d" ? "" : "border-color:#0369a1;color:#0369a1;font-weight:700"}">📐 Paired 2D Views (Live Sync)</button>
+              <button type="button" class="dl-rs-btn" data-rs-view="mouse" id="rs-btn-tab-mouse" title="Open Full-Screen Visual Mouse Bar Editor">✏️ Mouse Bar Editor</button>
+              <button type="button" class="dl-rs-btn ${state.activeView === "bbs" ? "dl-rs-btn-pri" : ""}" data-rs-view="bbs" id="rs-btn-tab-bbs">📋 Live 3D BBS (${eng.bbsRows.length})</button>
+              <button type="button" class="dl-rs-btn ${state.activeView === "ast" ? "dl-rs-btn-pri" : ""}" data-rs-view="ast" id="rs-btn-tab-ast" title="Segment-by-Segment Steel Check (Bot & Top Mat Ast)">📊 Segment Ast</button>
             </div>
             <div style="${show3dControls ? "display:flex;align-items:center;gap:6px;font-size:12px;flex-wrap:wrap" : "display:none"}">
               <span>Concrete</span>
@@ -3743,77 +3746,16 @@
             </div>
           </div>
 
-          <div class="dl-rs-depthbar" id="rs-depth-bar" style="${showDepthBar ? "" : "display:none"}">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <span style="font-weight:800;color:#0e7490">✂ Section Cut Depth / Station:</span>
-              <span id="rs-cutdepth-lbl" style="font-family:monospace;font-weight:800;padding:2px 8px;border-radius:6px;background:#ecfeff;border:1px solid #67e8f9;color:#0f172a">${cutPosMm.toLocaleString()} mm (${cutPct}% of ${axisLenMm.toLocaleString()} mm)</span>
-            </div>
-            <input type="range" id="rs-inp-cutdepth" min="2" max="98" step="1" value="${cutPct}" style="flex:1;min-width:160px;accent-color:#06b6d4"/>
-            <div style="display:flex;gap:4px;flex-wrap:wrap">
-              <button type="button" class="dl-rs-btn" style="padding:3px 8px;font-size:11px" data-rs-cutpreset="0.04">End (4%)</button>
-              <button type="button" class="dl-rs-btn" style="padding:3px 8px;font-size:11px" data-rs-cutpreset="0.10">Taper (10%)</button>
-              <button type="button" class="dl-rs-btn" style="padding:3px 8px;font-size:11px" data-rs-cutpreset="0.25">L/4 (25%)</button>
-              <button type="button" class="dl-rs-btn" style="padding:3px 8px;font-size:11px" data-rs-cutpreset="0.50">Mid (50%)</button>
-              <button type="button" class="dl-rs-btn" style="padding:3px 8px;font-size:11px" data-rs-cutpreset="0.88">Far (88%)</button>
-            </div>
-          </div>
-
-          <div id="rs-view-3d" style="${(state.activeView === "3d" || state.activeView === "split") ? "" : "display:none"}">
-            <div class="${state.activeView === "split" ? "dl-rs-split" : ""}">
-              <div class="dl-rs-3dhost" id="rs-three-host"></div>
-              ${state.activeView === "split" ? `
-                <div class="dl-rs-split-right">
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;padding:4px 8px;border-radius:6px;background:rgba(30,41,59,0.88);color:#e2e8f0;font-size:11.5px">
-                    <span>📐 <b>2D Cross-Section at Cyan 3D Cut Plane</b></span>
-                    <div style="display:flex;gap:4px">
-                      <button type="button" class="dl-rs-btn" style="padding:2px 8px;font-size:10.5px;${state.splitRightMode !== "all" ? "border-color:#06b6d4;color:#06b6d4" : ""}" data-rs-split-2d="secA">Section Cut</button>
-                      <button type="button" class="dl-rs-btn" style="padding:2px 8px;font-size:10.5px;${state.splitRightMode === "all" ? "border-color:#06b6d4;color:#06b6d4" : ""}" data-rs-split-2d="all">All Views</button>
-                      <button type="button" class="dl-rs-btn" style="padding:2px 8px;font-size:10.5px" id="rs-split-theme-btn">${state.view2dTheme === "dark" ? "🌙 Dark" : "📄 White"}</button>
-                    </div>
-                  </div>
-                  <div id="rs-split-svg-host" style="flex:1;min-height:0">${render2DGfcSvg(eng, state.splitRightMode === "all" ? "all" : "secA")}</div>
-                </div>
-              ` : ""}
-            </div>
+          <div id="rs-view-3d" style="${state.activeView === "3d" ? "" : "display:none"}">
+            <div class="dl-rs-3dhost" id="rs-three-host"></div>
             <div class="dl-rs-legend" id="rs-live-legend">
               <span style="font-size:11.5px;font-weight:700;color:var(--ink2)">3D Bars (${steelSplitTxt} · ${eng.ratioKgM3.toFixed(1)} kg/m³ · <b style="color:${eng.ircOk ? "#059669" : "#d97706"}">${eng.ircOk ? "IRC:112 PASS" : "CHECK"}</b>):</span>
               ${legendHtml}
             </div>
           </div>
 
-          <div id="rs-view-lsp-sd" style="${state.activeView === "lsp_sd" ? "padding:12px" : "display:none"}">
-            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--paper)">
-              <div style="font-size:12.5px;font-weight:800;color:var(--ink)">
-                🎯 21-Layer Colored Parametric AutoLISP Shop Drawing — <span style="color:var(--green)">${esc(comp.name)}</span>
-                <span style="font-size:11px;font-weight:600;color:var(--ink2);margin-left:6px">(Elevation · Plan · Multi-Zone Sections · Schedule of Reinforcement · IS:2502 BBS)</span>
-              </div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap">
-                <button type="button" class="dl-rs-btn" id="rs-lsp-toggle-theme" style="padding:4px 10px;font-size:11.5px;font-weight:700">${_effectivePsciSdTheme() === "dark" ? "🌙 Dark AutoCAD" : "📄 White Print"}</button>
-                <button type="button" class="dl-rs-btn" id="rs-lsp-save-svg" style="padding:4px 10px;font-size:11.5px">⬇ Save SVG</button>
-              </div>
-            </div>
-            <div id="rs-lsp-svg-host">${state.activeView === "lsp_sd" ? render2DGfcSvg(eng, "lsp_sd") : ""}</div>
-          </div>
-
-          <div id="rs-view-2d" style="${state.activeView === "2d" ? "padding:12px" : "display:none"}">
-            <div id="rs-2d-toolbar" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:10px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--paper)">
-              <div style="display:flex;gap:5px;flex-wrap:wrap">
-                <button type="button" class="dl-rs-btn ${state.view2dFilter === "all" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="all">▦ All Views</button>
-                <button type="button" class="dl-rs-btn ${state.view2dFilter === "secA" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="secA">Section A-A (Live Cut)</button>
-                <button type="button" class="dl-rs-btn ${state.view2dFilter === "secB" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="secB">Section B-B</button>
-                <button type="button" class="dl-rs-btn ${state.view2dFilter === "elevation" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="elevation">Elevation</button>
-                <button type="button" class="dl-rs-btn ${state.view2dFilter === "plan" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px" data-rs-2dview="plan">Plan</button>
-                ${state.activeComp === "solid_slab" ? `<button type="button" class="dl-rs-btn ${state.view2dFilter === "detailCB" ? "dl-rs-btn-pri" : ""}" style="padding:4px 9px;font-size:11.5px;border-color:#059669;font-weight:700" data-rs-2dview="detailCB">🔍 Detail X (Crash Barrier)</button>` : ""}
-              </div>
-              <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
-                <button type="button" class="dl-rs-btn" id="rs-2d-cad-settings" style="padding:4px 9px;font-size:11.5px;border-color:#0f2b46;color:#0f2b46;font-weight:800">⚙ CAD Style</button>
-                <button type="button" class="dl-rs-btn" id="rs-2d-toggle-single" style="padding:4px 9px;font-size:11.5px;border-color:#0284c7;color:#0369a1;font-weight:700">${state.view2dSingleBar !== false ? "🧭 Single Bar + Path ✓" : "▦ Full Bar Array"}</button>
-                <button type="button" class="dl-rs-btn" id="rs-2d-toggle-theme" style="padding:4px 9px;font-size:11.5px">${state.view2dTheme === "dark" ? "🌙 Dark CAD" : "📄 White Print"}</button>
-                <button type="button" class="dl-rs-btn" id="rs-2d-save-svg" style="padding:4px 9px;font-size:11.5px">⬇ Save SVG</button>
-              </div>
-            </div>
-            <div id="rs-svg-host">${state.activeView === "2d" ? render2DGfcSvg(eng) : ""}</div>
-            <div id="rs-d2d-map-host">${state.activeView === "2d" ? renderTemplateDrafting2DMapHtml() : ""}</div>
+          <div id="rs-view-paired-2d" style="${state.activeView === "paired_2d" ? "padding:10px" : "display:none"}">
+            <div id="rs-paired-2d-host"></div>
           </div>
 
           <div id="rs-view-decision" style="${state.activeView === "decision" ? "" : "display:none"}">
@@ -4173,6 +4115,24 @@
     const lspSvgHost = document.getElementById("rs-lsp-svg-host");
     if (lspSvgHost && state.activeView === "lsp_sd") {
       lspSvgHost.innerHTML = render2DGfcSvg(eng, "lsp_sd");
+    }
+    if (state.activeView === "paired_2d" && window.DL_TEMPLATE_BUNDLE_MGR) {
+      const p2dHost = document.getElementById("rs-paired-2d-host");
+      if (p2dHost) {
+        clearTimeout(state._p2dDebounceTimer);
+        state._p2dDebounceTimer = setTimeout(() => {
+          const { res: rLive } = getBridgeCtx();
+          const cMeta = COMPONENTS[state.activeComp] || { name: state.activeComp };
+          window.DL_TEMPLATE_BUNDLE_MGR.renderPaired2DSheetsView(p2dHost, {
+            component: state.activeComp,
+            componentName: cMeta.name || state.activeComp,
+            params: Object.assign({}, state.params || {}),
+            layers: Array.isArray(state.layers) ? state.layers : [],
+            cover: state.cover != null ? state.cover : 40,
+            res: rLive || {},
+          });
+        }, 420);
+      }
     }
     const cutLbl = document.getElementById("rs-cutdepth-lbl");
     if (cutLbl) {
@@ -4855,7 +4815,16 @@
       state.decisionBoardLoading = true;
       rerenderTabbody();
       try {
-        const { P: pObj } = getBridgeCtx();
+        const { P: pRaw, res: rLive } = getBridgeCtx();
+        const pObj = Object.assign({}, pRaw || {});
+        const S0 = rLive && rLive.S ? rLive.S : null;
+        if (S0) {
+          if (Number(S0.Dsup || S0.D) > 0) pObj._liveS_D = Number(S0.Dsup || S0.D);
+          if (Number(S0.Dg) > 0) pObj._liveS_Dg = Number(S0.Dg);
+          if (Number(S0.ds) > 0) pObj._liveS_ds = Number(S0.ds);
+          if (Number(S0.bw) > 0) pObj._liveS_bw = Number(S0.bw);
+          if (Number(S0.nG) > 0) pObj._liveS_nG = Number(S0.nG);
+        }
         const activeRun = (window.DL_MIDAS_STATE && window.DL_MIDAS_STATE.activeRun) ? window.DL_MIDAS_STATE.activeRun : null;
         const studioOverrides = {};
         if (state.activeComp && Array.isArray(state.layers) && state.layers.length) {
@@ -4869,7 +4838,7 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            P: pObj || {},
+            P: pObj,
             active_run: activeRun || {},
             studio_overrides: studioOverrides,
           }),
@@ -5036,6 +5005,49 @@
       } catch (err) {
         notify("Complete 3D ZIP Export failed: " + err.message);
       }
+    }
+
+    function _currentBundleCtx() {
+      const cMeta = COMPONENTS[state.activeComp] || { name: state.activeComp };
+      const { res: rLive } = getBridgeCtx();
+      return {
+        component: state.activeComp,
+        componentName: cMeta.name || state.activeComp,
+        params: Object.assign({}, state.params || {}),
+        layers: Array.isArray(state.layers) ? state.layers : [],
+        cover: state.cover != null ? state.cover : (state.activeComp === "psci_girder" ? 40 : 50),
+        res: rLive || {},
+      };
+    }
+
+    if (state.activeView === "paired_2d" && window.DL_TEMPLATE_BUNDLE_MGR) {
+      const p2dHost = tb.querySelector("#rs-paired-2d-host");
+      if (p2dHost) window.DL_TEMPLATE_BUNDLE_MGR.renderPaired2DSheetsView(p2dHost, _currentBundleCtx());
+    }
+
+    const manageBundleBtn = tb.querySelector("#rs-btn-manage-bundle");
+    if (manageBundleBtn && window.DL_TEMPLATE_BUNDLE_MGR) {
+      manageBundleBtn.onclick = () => {
+        window.DL_TEMPLATE_BUNDLE_MGR.openBundleModal(_currentBundleCtx(), () => {
+          state.activeView = "paired_2d";
+          rerenderTabbody();
+        });
+      };
+    }
+
+    const jumpChecksBtn = tb.querySelector("#rs-btn-jump-checks");
+    if (jumpChecksBtn) {
+      jumpChecksBtn.onclick = () => {
+        if (window.DL_BRIDGE && typeof window.DL_BRIDGE.switchTab === "function") {
+          window.DL_BRIDGE.switchTab("checks");
+        } else if (typeof switchTab === "function") {
+          switchTab("checks");
+        }
+        setTimeout(() => {
+          const el = document.getElementById("dl-dual-check-prelim");
+          if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 120);
+      };
     }
 
     tb.querySelectorAll("[data-rs-view]").forEach(b => {
@@ -5688,9 +5700,35 @@
     }, 80);
   }
 
+  function getLiveStudioOverrideMap() {
+    if (!state.activeComp || !Array.isArray(state.layers) || !state.layers.length) return {};
+    const out = {};
+    out[state.activeComp] = {
+      params: Object.assign({}, state.params || {}),
+      cover: state.cover != null ? state.cover : 50,
+      layers: state.layers,
+    };
+    return out;
+  }
+
+  function notifyCascadeChange(kind, detail) {
+    state.initializedFromBridge = false;
+    state.decisionBoardResult = null;
+    if (typeof document !== "undefined" && document.getElementById("dl-rebar-studio-root")) {
+      try {
+        loadBridgeComponentAndTemplate(state.activeBridgeComp || "rcc_girder", state.activeComp);
+        rerenderTabbody();
+      } catch (_) {}
+    } else if (window.DL_TEMPLATE_BUNDLE_MGR && typeof window.DL_TEMPLATE_BUNDLE_MGR.refreshVisible === "function") {
+      try { window.DL_TEMPLATE_BUNDLE_MGR.refreshVisible(); } catch (_) {}
+    }
+  }
+
   window.DL_REBAR_STUDIO = {
     COMPONENTS,
     getState: () => state,
+    getLiveStudioOverrideMap,
+    notifyCascadeChange,
     isSuppressingExternalRerender: () => Boolean(state._suppressExternalRerender),
     syncFromActiveBridge: loadBridgeComponentAndTemplate,
     openStudioForBridgeComponent,

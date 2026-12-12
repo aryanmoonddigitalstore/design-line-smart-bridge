@@ -42,6 +42,11 @@ from app.rebar_template_store import (
     upsert_custom_template,
 )
 from app.segment_ast_checker import evaluate_studio_segment_ast
+from app.midas_ast_source import (
+    build_concrete_check_rows,
+    get_midas_ast_summary,
+    resolve_component_midas_ast,
+)
 
 PI = math.pi
 STD_DIAS = (8, 10, 12, 16, 20, 25, 28, 32)
@@ -112,39 +117,129 @@ def _bar_area_mm2(dia: float, alt_dia: float = 0.0) -> float:
     return PI * dia * dia / 4.0
 
 
+def _parse_fy_mpa(P: dict[str, Any]) -> float:
+    if P.get("fy") is not None:
+        try:
+            v = float(P["fy"])
+            if 250.0 <= v <= 700.0:
+                return v
+        except Exception:
+            pass
+    for k in ("rebarGrade", "steelGrade"):
+        raw = P.get(k)
+        if raw:
+            digits = "".join(ch for ch in str(raw) if ch.isdigit())
+            if len(digits) >= 3:
+                try:
+                    v = float(digits[:3])
+                    if 250.0 <= v <= 700.0:
+                        return v
+                except Exception:
+                    pass
+    return 500.0
+
+
 def _resolve_active_bridge_targets(payload: dict[str, Any]) -> tuple[list[tuple[str, str, dict[str, Any], float]], dict[str, Any]]:
     """Return active `(studio_comp, bridge_comp, params_override, fck_mpa)` list for the live bridge."""
     P = payload.get("P") if isinstance(payload.get("P"), dict) else {}
     active_run = payload.get("active_run") if isinstance(payload.get("active_run"), dict) else {}
     rm = active_run.get("resolved_model") if isinstance(active_run.get("resolved_model"), dict) else {}
 
-    bt = str(P.get("type") or rm.get("bridge_type") or "tbeam").lower()
-    n_spans = max(1, int(float(P.get("spans") or rm.get("n_spans") or 2)))
-    total_len = float(P.get("total") or rm.get("total_length_m") or (18.0 * n_spans))
-    span_m = max(4.0, total_len / n_spans)
+    bt = str(P.get("type") or P.get("bridgeType") or rm.get("bridge_type") or "tbeam").lower()
+    n_spans = max(1, int(float(P.get("spans") or P.get("nSpans") or rm.get("n_spans") or 2)))
+    if P.get("total") or rm.get("total_length_m"):
+        total_len = float(P.get("total") or rm.get("total_length_m") or (18.0 * n_spans))
+        span_m = max(4.0, total_len / n_spans)
+    elif P.get("span"):
+        span_m = max(4.0, float(P.get("span")))
+        total_len = span_m * n_spans
+    else:
+        total_len = 18.0 * n_spans
+        span_m = 18.0
     deck_w = float(P.get("W") or rm.get("deck_width_m") or 8.5)
     fck_g = float(P.get("fckG") or 35.0)
     fck_d = float(P.get("fckD") or fck_g)
     fck_s = float(P.get("fckS") or 35.0)
-    ds_mm = round(max(180.0, float(P.get("ds") or 0.22) * 1000.0))
+    fy_mpa = _parse_fy_mpa(P)
+
+    def _to_mm(val: Any) -> float | None:
+        if val is None or val == "":
+            return None
+        try:
+            v = float(val)
+            if v <= 0:
+                return None
+            return round(v * 1000.0 if v < 20.0 else v)
+        except Exception:
+            return None
+
+    ds_raw = P.get("midasDsOv") or P.get("_liveS_ds") or P.get("ds") or 0.22
+    ds_mm = max(180.0, _to_mm(ds_raw) or 220.0)
+
+    # K-198/K-199: Exact Overall Superstructure Depth D sync (respects dAuto vs manual Dman/dOv!)
+    d_auto_flag = P.get("dAuto")
+    if d_auto_flag is True:
+        d_ov_mm = _to_mm(P.get("_liveS_D") or P.get("dSup"))
+    else:
+        d_ov_mm = _to_mm(P.get("Dman") or P.get("dOv") or P.get("_liveS_D") or P.get("dSup") or P.get("girderD_m"))
+    bw_mm = _to_mm(P.get("bw") or P.get("_liveS_bw") or P.get("webB"))
+    clear_cover = None
+    for ck in ("clearCover", "coverG", "cover_mm"):
+        if P.get(ck) is not None:
+            try:
+                cv = float(P[ck])
+                if 20.0 <= cv <= 120.0:
+                    clear_cover = cv
+                    break
+            except Exception:
+                pass
+
     pier_type = str(P.get("pier") or "circ").lower()
     found_pier = str(P.get("foundPier") or P.get("found") or "pile").lower()
     found_abut = str(P.get("foundAbut") or P.get("found") or found_pier).lower()
-    n_g = max(2, int(float(P.get("midasNgOv") or P.get("nG") or (4 if deck_w >= 10.5 else 3))))
+    n_g = max(2, int(float(P.get("midasNgOv") or P.get("_liveS_nG") or P.get("nG") or P.get("nGirders") or (4 if deck_w >= 10.5 else 3))))
 
     targets: list[tuple[str, str, dict[str, Any], float]] = []
     if bt == "tbeam":
-        targets.append(("tbeam_3g", "rcc_girder", {"span": round(span_m * 1000), "deckW": round(deck_w * 1000), "nGirders": n_g}, fck_g))
+        tb_p: dict[str, Any] = {"span": round(span_m * 1000), "deckW": round(deck_w * 1000), "nGirders": n_g, "slabT": ds_mm}
+        if d_ov_mm:
+            tb_p["girderD"] = d_ov_mm
+        if bw_mm:
+            tb_p["webB"] = bw_mm
+        targets.append(("tbeam_3g", "rcc_girder", tb_p, fck_g))
         targets.append(("solid_slab", "deck_slab", {"slL": round(max(1800, (deck_w / n_g) * 1000)), "slW": round(deck_w * 1000), "slD": ds_mm}, fck_d))
-        targets.append(("cross_girder", "cross_girder", {"cgL": round(max(3500, (deck_w - 1.4) * 1000))}, fck_g))
+        cg_p: dict[str, Any] = {"cgL": round(max(3500, (deck_w - 1.4) * 1000))}
+        if d_ov_mm:
+            cg_p["cgD"] = round(max(700.0, d_ov_mm - ds_mm))
+        targets.append(("cross_girder", "cross_girder", cg_p, fck_g))
     elif bt == "psci":
-        targets.append(("psci_girder", "rcc_girder", {"span": round(span_m * 1000), "deckW": round(deck_w * 1000), "nGirders": n_g}, fck_g))
+        psc_p: dict[str, Any] = {
+            "span": round(max(11500.0, span_m * 1000.0 - 500.0)),
+            "deckW": round(deck_w * 1000),
+            "nGirders": n_g,
+            "slabT": ds_mm,
+        }
+        if d_ov_mm:
+            psc_p["girderD"] = d_ov_mm
+        if bw_mm:
+            psc_p["webB"] = bw_mm
+        targets.append(("psci_girder", "rcc_girder", psc_p, fck_g))
         targets.append(("solid_slab", "deck_slab", {"slL": round(max(1800, (deck_w / n_g) * 1000)), "slW": round(deck_w * 1000), "slD": ds_mm}, fck_d))
-        targets.append(("cross_girder", "cross_girder", {"cgL": round(max(3500, (deck_w - 1.4) * 1000))}, fck_g))
+        cg_p = {"cgL": round(max(3500, (deck_w - 1.4) * 1000)), "cgW": 400}
+        if d_ov_mm:
+            cg_p["cgD"] = round(max(700.0, d_ov_mm - ds_mm))
+        # Cast-in-situ Cross Girder uses cast-in-situ Deck/Diaphragm concrete grade fck_d (e.g. M40), NOT precast girder M50!
+        targets.append(("cross_girder", "cross_girder", cg_p, fck_d))
     elif bt in ("box", "extra"):
-        targets.append(("psc_box_1cell", "rcc_girder", {"span": round(span_m * 1000), "deckW": round(deck_w * 1000)}, fck_g))
+        bx_p: dict[str, Any] = {"span": round(span_m * 1000), "deckW": round(deck_w * 1000)}
+        if d_ov_mm:
+            bx_p["boxD"] = d_ov_mm
+        targets.append(("psc_box_1cell", "rcc_girder", bx_p, fck_g))
     elif bt == "slab":
-        targets.append(("solid_slab", "rcc_girder", {"slL": round(span_m * 1000), "slW": round(deck_w * 1000)}, fck_g))
+        sl_p: dict[str, Any] = {"slL": round(span_m * 1000), "slW": round(deck_w * 1000)}
+        if d_ov_mm:
+            sl_p["slD"] = d_ov_mm
+        targets.append(("solid_slab", "rcc_girder", sl_p, fck_g))
     elif bt == "boxb":
         targets.append(("box_2cell", "box_culvert", {"barrel": round(deck_w * 1000)}, fck_g))
     else:
@@ -152,18 +247,55 @@ def _resolve_active_bridge_targets(payload: dict[str, Any]) -> tuple[list[tuple[
 
     if bt != "boxb":
         if n_spans > 1:
-            targets.append(("pier_cap", "pier_cap", {"capL": round(deck_w * 1000)}, fck_s))
+            pc_ov: dict[str, Any] = {"capL": round(deck_w * 1000)}
+            cap_d_mm = _to_mm(P.get("_liveCapD") or P.get("capD"))
+            if cap_d_mm:
+                pc_ov["capD"] = cap_d_mm
+            targets.append(("pier_cap", "pier_cap", pc_ov, fck_s))
             p_sc = "pier_rect" if pier_type in ("wall", "hammer", "rect") else "pier_circ"
-            targets.append((p_sc, "pier_stem", {}, fck_s))
+            p_ov: dict[str, Any] = {}
+            pier_d_mm = _to_mm(P.get("pierD") or P.get("pDia") or P.get("_livePierD"))
+            pier_h_mm = _to_mm(P.get("_livePierH") or P.get("pierH"))
+            if pier_d_mm:
+                if p_sc == "pier_circ":
+                    p_ov["dia"] = pier_d_mm
+                else:
+                    p_ov["by"] = pier_d_mm
+            if pier_h_mm:
+                p_ov["hz"] = pier_h_mm
+            targets.append((p_sc, "pier_stem", p_ov, fck_s))
         f_sc = "well_caisson" if "well" in found_abut else ("open_footing" if ("open" in found_abut or "raft" in found_abut) else "pile_cap")
-        targets.append((f_sc, "foundation", {}, fck_s))
-        targets.append(("abutment", "abutment", {"abL": round(deck_w * 1000)}, fck_s))
+        f_ov: dict[str, Any] = {}
+        if f_sc == "pile_cap":
+            pf_d_mm = _to_mm(P.get("pfD") or P.get("pileD"))
+            pc_d_mm = _to_mm(P.get("_liveFndD") or P.get("pcD"))
+            if pf_d_mm:
+                f_ov["pileDia"] = pf_d_mm
+            if pc_d_mm:
+                f_ov["pcD"] = pc_d_mm
+        elif f_sc == "open_footing":
+            af_t_mm = _to_mm(P.get("afT") or P.get("_liveFndD"))
+            if af_t_mm:
+                f_ov["ftD"] = af_t_mm
+        targets.append((f_sc, "foundation", f_ov, fck_s))
+        ab_ov: dict[str, Any] = {"abL": round(deck_w * 1000)}
+        ab_h_mm = _to_mm(P.get("_liveAbH") or P.get("abH"))
+        ab_t_mm = _to_mm(P.get("_liveAbT") or P.get("abT"))
+        if ab_h_mm:
+            ab_ov["abH"] = ab_h_mm
+        if ab_t_mm:
+            ab_ov["abT"] = ab_t_mm
+        targets.append(("abutment", "abutment", ab_ov, fck_s))
 
     meta = {
         "bridge_type": bt,
         "n_spans": n_spans,
         "span_m": round(span_m, 2),
         "deck_w_m": round(deck_w, 2),
+        "fy_mpa": fy_mpa,
+        "clear_cover": clear_cover,
+        "overall_depth_mm": d_ov_mm,
+        "deck_slab_mm": ds_mm,
         "continuous": bool(P.get("cont", False)),
         "seismic_zone": int(float(P.get("zone") or 3)),
     }
@@ -290,6 +422,7 @@ def _compute_layer_demand(
     params: dict[str, Any],
     stations: list[dict[str, Any]],
     fck_mpa: float,
+    fy_mpa: float = 500.0,
 ) -> tuple[float, float, str]:
     """Compute `(ast_load_req, ast_code_min, clause_note)` in the SAME unit as `_compute_layer_provision(ly)`."""
     role = str(ly.get("role") or "main").lower()
@@ -309,14 +442,15 @@ def _compute_layer_demand(
     )
     slab_t = float(params.get("slabT") or params.get("slD") or 225.0)
     fctm = 0.30 * (max(25.0, fck_mpa) ** (2.0 / 3.0))
-    rho_min_flex = max(0.0013, 0.26 * (fctm / 500.0))
+    fy_eff = max(250.0, float(fy_mpa or 500.0))
+    rho_min_flex = max(0.0013, 0.26 * (fctm / fy_eff))
 
     # Count companion flexural layers sharing bottom or top tension
     bot_peers = [x for x in all_layers if str(x.get("role", "")).lower() in ("main", "curtailed") and x.get("visible", True) is not False]
     top_peers = [x for x in all_layers if str(x.get("role", "")).lower() in ("top_bar",) and x.get("visible", True) is not False]
 
     if role in ("tie", "stirrup", "shear_loop", "hinge_hoop", "diamond_tie"):
-        rho_w_min = 0.072 * math.sqrt(max(25.0, fck_mpa)) / 500.0
+        rho_w_min = 0.072 * math.sqrt(max(25.0, fck_mpa)) / fy_eff
         asv_min = max(320.0, rho_w_min * min(bw, 600.0) * 1000.0)
         if role in ("hinge_hoop", "diamond_tie"):
             asv_min = max(asv_min, 520.0)
@@ -553,6 +687,11 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
     n_opt = 0
     n_locked = 0
 
+    stage = str(payload.get("stage") or ("post_midas" if (isinstance(active_run, dict) and (active_run.get("run_id") or active_run.get("final_summary"))) else "preliminary"))
+    midas_design_ast = payload.get("midas_design_ast") if isinstance(payload.get("midas_design_ast"), dict) else None
+    stage1_checks = payload.get("stage1_checks") if isinstance(payload.get("stage1_checks"), list) else None
+    P_dict = payload.get("P") if isinstance(payload.get("P"), dict) else {}
+
     for sc, bk, p_ov, fck_c in targets:
         tpl, tpl_src = _resolve_active_template_for_comp(sc, bk, store_snap, live_overrides.get(sc))
         st = tpl.get("studioState") if isinstance(tpl.get("studioState"), dict) else {}
@@ -560,15 +699,24 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
         if isinstance(st.get("params"), dict):
             base_params.update(st["params"])
         base_params.update(p_ov)
-        cov = float(st.get("cover") or tpl.get("cover") or tpl.get("coverMm") or 50.0)
+        if tpl_src == "live_studio" and (live_overrides.get(sc) or {}).get("cover") is not None:
+            cov = float(live_overrides[sc]["cover"])
+        elif meta.get("clear_cover") is not None:
+            cov = float(meta["clear_cover"])
+        else:
+            cov = float(st.get("cover") or tpl.get("cover") or tpl.get("coverMm") or 50.0)
+        fy_c = float(meta.get("fy_mpa") or 500.0)
         pat = str(st.get("activePattern") or tpl.get("pattern") or "alternate_curtailed")
         cut_r = float(st.get("cutRatio") or tpl.get("cutRatio") or 0.20)
         st_z = str(st.get("stirrupZone") or tpl.get("stirrupZone") or "zoned_3")
         layers = [copy.deepcopy(ly) for ly in (st.get("layers") or []) if isinstance(ly, dict) and ly.get("visible", True) is not False]
 
+        # K-177: Primary Vetting Source = MIDAS Civil NX Direct IRC:112 Design Ast_req (if available)
+        midas_ast = resolve_component_midas_ast(sc, active_run=active_run, explicit_map=midas_design_ast)
         aud = audit_by_studio.get(sc)
         st_forces = None
-        force_source = "IRC:112 / IRC:6 Analytical"
+        ast_vetted = False
+        force_source = "Preliminary IRC:112 (Fallback)"
         if aud and isinstance(aud.get("stations"), list) and aud["stations"]:
             st_forces = [
                 {
@@ -580,7 +728,7 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                 }
                 for s in aud["stations"]
             ]
-            force_source = "Live MIDAS Civil NX FEA"
+            force_source = "MIDAS Civil NX FEA → IRC:112"
 
         try:
             ast_eval = evaluate_studio_segment_ast({
@@ -589,7 +737,7 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                 "params": base_params,
                 "cover": cov,
                 "fck_mpa": fck_c,
-                "fy_mpa": 500.0,
+                "fy_mpa": fy_c,
                 "continuous": meta["continuous"],
                 "seismic_zone": meta["seismic_zone"],
                 "layers": layers,
@@ -598,6 +746,31 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
             stations = ast_eval.get("stations") or []
         except Exception:
             stations = []
+
+        if midas_ast:
+            ast_vetted = True
+            force_source = str(midas_ast.get("source_label") or "MIDAS Civil NX IRC:112 Design")
+            m_sts = midas_ast.get("stations") or []
+            if m_sts:
+                stations = [
+                    {
+                        "ratio": float(ms.get("ratio", 0.5)),
+                        "ast_req_bot": float(ms.get("ast_req_bot") or midas_ast.get("ast_req_bot_peak") or 0.0),
+                        "ast_req_top": float(ms.get("ast_req_top") or midas_ast.get("ast_req_top_peak") or 0.0),
+                        "asv_req_mm2_m": float(ms.get("asv_req_mm2_m") or midas_ast.get("asv_req_peak") or 0.0),
+                    }
+                    for ms in m_sts
+                ]
+            else:
+                stations = [
+                    {
+                        "ratio": r_v,
+                        "ast_req_bot": float(midas_ast.get("ast_req_bot_peak") or 0.0),
+                        "ast_req_top": float(midas_ast.get("ast_req_top_peak") or 0.0),
+                        "asv_req_mm2_m": float(midas_ast.get("asv_req_peak") or 0.0),
+                    }
+                    for r_v in (0.0, 0.25, 0.50, 0.75, 1.0)
+                ]
 
         comp_kg, by_mark_kg = _evaluate_layers_weight_kg(sc, base_params, cov, layers, pat, cut_r, st_z)
         tot_current_kg += comp_kg
@@ -613,7 +786,7 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
             col_name = hex_to_3d_color_name(col_hex)
 
             ast_prov, unit_s, cur_text = _compute_layer_provision(ly)
-            ast_load, ast_min, clause_ref = _compute_layer_demand(sc, ly, layers, base_params, stations, fck_c)
+            ast_load, ast_min, clause_ref = _compute_layer_demand(sc, ly, layers, base_params, stations, fck_c, fy_mpa=fy_c)
             ast_req = round(max(ast_load, ast_min), 1)
             dc = round(ast_req / max(1.0, ast_prov), 3) if role != "pt_tendon" else 0.85
             excess_pct = round(((ast_prov - ast_req) / max(1.0, ast_req)) * 100.0, 1)
@@ -687,6 +860,23 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                 )
                 btn_lbl = "✓ Optimal"
 
+            cur_dia_i = int(round(float(ly.get("dia") or 16)))
+            cur_mode_s = str(ly.get("mode") or "spacing").lower()
+            is_stirrup_r = role in ("tie", "stirrup", "shear_loop", "hinge_hoop", "diamond_tie")
+            cur_qty_i = int(round(float((ly.get("endPitchMm") or ly.get("qty") or 125) if is_stirrup_r else (ly.get("qty") or 150))))
+            rec_dia_i = int(round(float(act["new_dia"]))) if (act and act.get("new_dia") is not None) else cur_dia_i
+            if is_stirrup_r:
+                rec_qty_i = int(round(float(act["new_endPitchMm"]))) if (act and act.get("new_endPitchMm") is not None) else (
+                    int(round(float(act["new_spacing"]))) if (act and act.get("new_spacing") is not None) else cur_qty_i
+                )
+                edit_kind = "stirrup"
+            elif cur_mode_s == "count":
+                rec_qty_i = int(round(float(act["new_qty"]))) if (act and act.get("new_qty") is not None) else cur_qty_i
+                edit_kind = "count"
+            else:
+                rec_qty_i = int(round(float(act["new_spacing"]))) if (act and act.get("new_spacing") is not None) else cur_qty_i
+                edit_kind = "spacing"
+
             rows.append({
                 "row_id": f"{sc}:{ly_id}:{mark}",
                 "component": sc,
@@ -695,6 +885,7 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                 "template_id": str(tpl.get("id") or sc),
                 "template_source": tpl_src,
                 "force_source": force_source,
+                "ast_vetted": ast_vetted,
                 "layer_id": ly_id,
                 "layer_index": idx,
                 "mark": mark,
@@ -702,9 +893,9 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                 "role": role,
                 "color_hex": col_hex,
                 "color_name": col_name,
-                "current_dia_mm": int(round(float(ly.get("dia") or 16))),
-                "current_mode": str(ly.get("mode") or "spacing"),
-                "current_qty_or_spacing": int(round(float(ly.get("qty") or 150))),
+                "current_dia_mm": cur_dia_i,
+                "current_mode": cur_mode_s,
+                "current_qty_or_spacing": cur_qty_i,
                 "current_provision": cur_text,
                 "bar_weight_kg": round(float(by_mark_kg.get(mark, 0.0)), 1),
                 "ast_prov": ast_prov,
@@ -719,6 +910,19 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                 "decision_statement": stmt,
                 "button_label": btn_lbl,
                 "proposed_action": act,
+                "editable_defaults": {
+                    "locked": status == "LOCKED",
+                    "edit_kind": edit_kind,
+                    "current_dia_mm": cur_dia_i,
+                    "rec_dia_mm": rec_dia_i,
+                    "current_qty_or_spacing": cur_qty_i,
+                    "rec_qty_or_spacing": rec_qty_i,
+                    "allowed_dias": list(STD_DIAS),
+                    "min_qty_or_spacing": 2 if edit_kind == "count" else 50,
+                    "max_qty_or_spacing": 60 if edit_kind == "count" else 300,
+                    "step_qty_or_spacing": 1 if edit_kind == "count" else 5,
+                    "qty_unit": "Nos" if edit_kind == "count" else "mm c/c",
+                },
                 "params_used": base_params,
             })
 
@@ -740,10 +944,26 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
     _prio = {"LESS": 0, "MORE": 1, "OPTIMAL": 2, "LOCKED": 3}
     rows_sorted = sorted(rows, key=lambda r: (_prio.get(r["status"], 9), r["component_name"], r["layer_index"]))
 
+    # K-180: Dual-Stage Concrete Checks (Preliminary or Post-MIDAS) with pre-filled editable inputs
+    concrete_board = build_concrete_check_rows(
+        P_dict,
+        stage=stage,
+        active_run=active_run,
+        stage1_checks=stage1_checks,
+        midas_ast_map=midas_design_ast,
+    )
+    vetted_comps = [c["component"] for c in comp_summaries if "MIDAS Civil NX IRC:112 Design" in str(c.get("force_source") or "")]
+    midas_ast_status = get_midas_ast_summary()
+    midas_ast_status["vetted_active_components"] = vetted_comps
+    midas_ast_status["using_midas_vetted_ast"] = bool(vetted_comps)
+
     return {
         "ok": True,
+        "stage": concrete_board["stage"],
         "bridge_meta": meta,
         "standard_templates_untouched": True,
+        "midas_ast_status": midas_ast_status,
+        "concrete_checks": concrete_board,
         "summary": {
             "active_components": len(comp_summaries),
             "total_bars_checked": len(rows),
@@ -751,6 +971,9 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
             "more_steel_count": n_more,
             "optimal_count": n_opt,
             "locked_count": n_locked,
+            "concrete_fail_count": concrete_board["summary"]["fail_count"],
+            "concrete_excess_count": concrete_board["summary"]["excess_count"],
+            "concrete_ok_count": concrete_board["summary"]["ok_count"],
             "current_total_steel_kg": round(tot_current_kg, 1),
             "potential_savings_kg": round(tot_potential_save_kg, 1),
             "deficit_addition_kg": round(tot_deficit_add_kg, 1),
@@ -827,18 +1050,30 @@ def apply_bar_decisions(payload: dict[str, Any]) -> dict[str, Any]:
 
             old_dia = int(round(float(matched_ly.get("dia") or 16)))
             old_qty = int(round(float(matched_ly.get("qty") or 150)))
+            role_m = str(matched_ly.get("role") or "main").lower()
+            is_st_m = role_m in ("tie", "stirrup", "shear_loop", "hinge_hoop", "diamond_tie")
             if act.get("new_dia") is not None:
-                matched_ly["dia"] = int(round(float(act["new_dia"])))
+                matched_ly["dia"] = max(6, min(40, int(round(float(act["new_dia"])))))
                 matched_ly["altDia"] = 0
             if act.get("new_endPitchMm") is not None:
-                matched_ly["endPitchMm"] = int(round(float(act["new_endPitchMm"])))
-                matched_ly["qty"] = matched_ly["endPitchMm"]
+                ep_v = max(50, min(350, int(round(float(act["new_endPitchMm"])))))
+                matched_ly["endPitchMm"] = ep_v
+                matched_ly["qty"] = ep_v
             if act.get("new_midPitchMm") is not None:
-                matched_ly["midPitchMm"] = int(round(float(act["new_midPitchMm"])))
-            if act.get("new_spacing") is not None and str(matched_ly.get("mode", "")).lower() == "spacing":
-                matched_ly["qty"] = int(round(float(act["new_spacing"])))
+                matched_ly["midPitchMm"] = max(50, min(400, int(round(float(act["new_midPitchMm"])))))
+            if act.get("new_spacing") is not None:
+                sp_v = max(50, min(350, int(round(float(act["new_spacing"])))))
+                if is_st_m:
+                    matched_ly["endPitchMm"] = sp_v
+                    matched_ly["qty"] = sp_v
+                    if act.get("new_midPitchMm") is None:
+                        matched_ly["midPitchMm"] = max(sp_v, min(250, int(round(sp_v * 1.4 / 25.0) * 25)))
+                elif str(matched_ly.get("mode", "spacing")).lower() != "count":
+                    matched_ly["qty"] = sp_v
+            if act.get("new_count") is not None:
+                matched_ly["qty"] = max(1, min(80, int(round(float(act["new_count"])))))
             elif act.get("new_qty") is not None:
-                matched_ly["qty"] = int(round(float(act["new_qty"])))
+                matched_ly["qty"] = max(1, int(round(float(act["new_qty"]))))
 
             note = f"{matched_ly.get('mark', target_mk)}: {old_dia}Ø/{old_qty} → {matched_ly.get('dia')}Ø/{matched_ly.get('qty')}"
             comp_notes.append(note)

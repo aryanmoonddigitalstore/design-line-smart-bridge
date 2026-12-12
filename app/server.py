@@ -1344,6 +1344,593 @@ def api_rebar_studio_preview_bar_change(payload: dict[str, Any]) -> dict[str, An
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+# =============================================================================
+# K-177: MIDAS CIVIL NX DIRECT IRC:112 Ast_req PRIMARY VETTING SOURCE ENDPOINTS
+# =============================================================================
+@app.get("/api/midas/design-ast")
+def api_midas_design_ast_status() -> dict[str, Any]:
+    """Return current MIDAS Civil NX direct IRC:112 Ast_req store status."""
+    from app.midas_ast_source import get_midas_ast_summary
+    return {"ok": True, **get_midas_ast_summary()}
+
+
+@app.post("/api/midas/import-design-ast")
+def api_midas_import_design_ast(payload: dict[str, Any]) -> dict[str, Any]:
+    """Import MIDAS Civil NX RC/PSC Design Result Table (.csv / .xlsx / .json) as Primary Vetting Ast_req (K-177)."""
+    try:
+        import base64 as _b64
+        from app.midas_ast_source import parse_midas_design_ast_upload
+
+        fname = str((payload or {}).get("filename") or "midas_design_ast.csv")
+        bt = str((payload or {}).get("bridge_type") or "")
+        if (payload or {}).get("content_b64"):
+            raw = _b64.b64decode(str(payload["content_b64"]))
+        elif (payload or {}).get("content_text") is not None:
+            raw = str(payload["content_text"]).encode("utf-8")
+        else:
+            raise ValueError("Provide 'content_b64' or 'content_text'.")
+        return parse_midas_design_ast_upload(fname, raw, bridge_type=bt)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/midas/design-ast")
+def api_midas_clear_design_ast() -> dict[str, Any]:
+    """Clear uploaded MIDAS Civil NX Design Ast_req store (returns to Preliminary IRC:112 fallback)."""
+    from app.midas_ast_source import clear_midas_ast_store
+    return {"ok": True, "store": clear_midas_ast_store()}
+
+
+# =============================================================================
+# K-181: PAIRED 3D + 2–3 PARAMETRIC 2D COMPONENT TEMPLATE BUNDLE ENDPOINTS
+# =============================================================================
+@app.get("/api/template-bundles")
+def api_list_template_bundles(component: str | None = None, component_id: str | None = None) -> dict[str, Any]:
+    """List all Paired 3D + 2–3 Parametric 2D Component Template Bundles (K-181)."""
+    from app.component_template_bundle import list_component_bundles
+    return list_component_bundles(component_id=component or component_id)
+
+
+@app.post("/api/template-bundles/save")
+def api_save_template_bundle(payload: dict[str, Any]) -> dict[str, Any]:
+    """Create or update a Paired 3D + 2–3 Parametric 2D Component Bundle (K-181)."""
+    try:
+        from app.component_template_bundle import save_component_bundle
+        return save_component_bundle(payload or {})
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/template-bundles/active")
+def api_set_active_template_bundle(payload: dict[str, Any]) -> dict[str, Any]:
+    """Pin an active paired bundle for a bridge component."""
+    try:
+        from app.component_template_bundle import set_active_bundle
+        comp_id = str((payload or {}).get("component_id") or "").strip()
+        bundle_id = str((payload or {}).get("bundle_id") or "").strip()
+        return set_active_bundle(comp_id, bundle_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/template-bundles/import")
+def api_import_template_bundle(payload: dict[str, Any]) -> dict[str, Any]:
+    """Import a Paired 3D + 2D Component Bundle (.json or .zip) (K-181)."""
+    try:
+        import base64 as _b64
+        from app.component_template_bundle import import_component_bundle_bytes
+
+        fname = str((payload or {}).get("filename") or "bundle.json")
+        if (payload or {}).get("content_b64"):
+            raw = _b64.b64decode(str(payload["content_b64"]))
+        elif (payload or {}).get("content_text") is not None:
+            raw = str(payload["content_text"]).encode("utf-8")
+        else:
+            raise ValueError("Provide 'content_b64' or 'content_text'.")
+        return import_component_bundle_bytes(fname, raw)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/template-bundles/{bundle_id}/export-zip")
+def api_export_template_bundle_zip(bundle_id: str) -> StreamingResponse:
+    """Export complete Paired 3D + 2–3 2D Component Bundle as .ZIP (K-181)."""
+    try:
+        from app.component_template_bundle import export_component_bundle_zip
+        raw_zip, fname = export_component_bundle_zip(bundle_id)
+        return StreamingResponse(
+            io.BytesIO(raw_zip),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/template-bundles/{bundle_id}/render-live-2d")
+def api_render_bundle_live_2d(bundle_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Render one Paired 2D Sheet using LIVE 3D concrete & rebar parameters (100% auto-sync)."""
+    try:
+        from app.component_template_bundle import render_bundle_sheet_live_sync
+        p = payload or {}
+        return render_bundle_sheet_live_sync(
+            bundle_id=bundle_id,
+            sheet_id=str(p.get("sheet_id") or "SH1"),
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            res=p.get("res") if isinstance(p.get("res"), dict) else None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/template-bundles/{bundle_id}")
+def api_delete_template_bundle(bundle_id: str) -> dict[str, Any]:
+    """Delete a user-created Paired Component Bundle."""
+    try:
+        from app.component_template_bundle import delete_component_bundle
+        return delete_component_bundle(bundle_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# =============================================================================
+# K-185..K-192: COMPONENT #1 (PSC L-GIRDER) 100% VARIABLE-DRIVEN NATIVE AUTOCAD ENGINE
+# =============================================================================
+@app.post("/api/components/psci_girder/bar-registry")
+def api_psc_lgirder_bar_registry(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return live 29-Bar Master Bar Registry (K-186 + K-188 + K-192) computed directly from App state."""
+    try:
+        from app.component_template_bundle import get_psc_lgirder_live_registry
+        p = payload or {}
+        return get_psc_lgirder_live_registry(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/psci_girder/export-sheet-dxf")
+def api_psc_lgirder_export_sheet_dxf(payload: dict[str, Any]) -> StreamingResponse:
+    """Export one live Named 2D Native AutoCAD R2018 DXF (or 3D Model DXF) directly from live App variables."""
+    try:
+        from app.component_template_bundle import export_psc_lgirder_single_dxf
+        p = payload or {}
+        raw, fname = export_psc_lgirder_single_dxf(
+            sheet_id=str(p.get("sheet_id") or "01_L_Girder_Concrete_Dimensions"),
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+        )
+        return StreamingResponse(
+            io.BytesIO(raw),
+            media_type="application/dxf",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/psci_girder/export-native-zip")
+def api_psc_lgirder_export_native_zip(payload: dict[str, Any]) -> StreamingResponse:
+    """Export complete 100% variable-driven 3D Model DXF + 4 Named 2D Native AutoCAD DXFs + 29-Bar Registry (.ZIP)."""
+    try:
+        from app.component_template_bundle import export_psc_lgirder_native_pack_zip
+        p = payload or {}
+        raw_zip, fname, _summary = export_psc_lgirder_native_pack_zip(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            include_white_pdfs=bool(p.get("include_white_pdfs", False)),
+        )
+        return StreamingResponse(
+            io.BytesIO(raw_zip),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# =============================================================================
+# K-200: COMPONENT #2 (PSC CROSS GIRDER & DIAPHRAGM) 100% VARIABLE-DRIVEN NATIVE CAD ENGINE
+# =============================================================================
+@app.post("/api/components/cross_girder/bar-registry")
+def api_cross_girder_bar_registry(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return live 26-Bar Master Bar Registry (End Cross Girder + Intermediate Diaphragm — K-200)."""
+    try:
+        from app.component_template_bundle import get_cross_girder_live_registry
+        p = payload or {}
+        return get_cross_girder_live_registry(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/cross_girder/export-sheet-dxf")
+def api_cross_girder_export_sheet_dxf(payload: dict[str, Any]) -> StreamingResponse:
+    """Export one live Named 2D Native AutoCAD R2018 DXF (or 3D BIM DXF) for Cross Girder & Diaphragm."""
+    try:
+        from app.component_template_bundle import export_cross_girder_single_dxf
+        p = payload or {}
+        raw, fname = export_cross_girder_single_dxf(
+            sheet_id=str(p.get("sheet_id") or "02_End_Cross_Girder_Reinforcement_Details"),
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+        )
+        return StreamingResponse(
+            io.BytesIO(raw),
+            media_type="application/dxf",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/cross_girder/export-native-zip")
+def api_cross_girder_export_native_zip(payload: dict[str, Any]) -> StreamingResponse:
+    """Export complete 100% variable-driven 3D Model DXF + 3 Named 2D Native AutoCAD DXFs + 26-Bar Registry (.ZIP)."""
+    try:
+        from app.component_template_bundle import export_cross_girder_native_pack_zip
+        p = payload or {}
+        raw_zip, fname, _summary = export_cross_girder_native_pack_zip(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            include_white_pdfs=bool(p.get("include_white_pdfs", False)),
+        )
+        return StreamingResponse(
+            io.BytesIO(raw_zip),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# =============================================================================
+# K-201: COMPONENT #3 (PSC DECK SLAB & CRASH BARRIER) 100% VARIABLE-DRIVEN NATIVE CAD ENGINE
+# =============================================================================
+@app.post("/api/components/solid_slab/bar-registry")
+def api_solid_slab_bar_registry(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return live 14-Bar Master Bar Registry (Cast-in-Situ RCC Deck Slab & Crash Barrier — K-201)."""
+    try:
+        from app.component_template_bundle import get_deck_slab_live_registry
+        p = payload or {}
+        return get_deck_slab_live_registry(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/solid_slab/export-sheet-dxf")
+def api_solid_slab_export_sheet_dxf(payload: dict[str, Any]) -> StreamingResponse:
+    """Export one live Named 2D Native AutoCAD R2018 DXF (or 3D BIM DXF) for Deck Slab & Crash Barrier."""
+    try:
+        from app.component_template_bundle import export_deck_slab_single_dxf
+        p = payload or {}
+        raw, fname = export_deck_slab_single_dxf(
+            sheet_id=str(p.get("sheet_id") or "02_Deck_Slab_Reinforcement_Details"),
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+        )
+        return StreamingResponse(
+            io.BytesIO(raw),
+            media_type="application/dxf",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/solid_slab/export-native-zip")
+def api_solid_slab_export_native_zip(payload: dict[str, Any]) -> StreamingResponse:
+    """Export complete 100% variable-driven 3D Model DXF + 2 Named 2D Native AutoCAD DXFs + 14-Bar Registry (.ZIP)."""
+    try:
+        from app.component_template_bundle import export_deck_slab_native_pack_zip
+        p = payload or {}
+        raw_zip, fname, _summary = export_deck_slab_native_pack_zip(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            include_white_pdfs=bool(p.get("include_white_pdfs", False)),
+        )
+        return StreamingResponse(
+            io.BytesIO(raw_zip),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/psc_superstructure/export-full-pack-zip")
+def api_psc_superstructure_export_full_pack_zip(payload: dict[str, Any]) -> StreamingResponse:
+    """Export Complete Unified PSC Superstructure Pack: 3×3D BIM DXFs + 9×2D Native AutoCAD DXFs + 69-Bar Combined BBS CSV (.ZIP)."""
+    try:
+        from app.component_template_bundle import export_complete_psc_superstructure_zip
+        p = payload or {}
+        raw_zip, fname, _summary = export_complete_psc_superstructure_zip(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            include_white_pdfs=bool(p.get("include_white_pdfs", False)),
+        )
+        return StreamingResponse(
+            io.BytesIO(raw_zip),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# =============================================================================
+# K-203/K-204: COMPONENT #4 (PSC ABUTMENT, RETURN WALL, OPEN RAFT & STOPPERS) NATIVE CAD ENGINE
+# =============================================================================
+@app.post("/api/components/abutment/bar-registry")
+def api_abutment_bar_registry(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return live 55-Bar Master Bar Registry (PSC Abutment, Dirt Wall, Solid Return Wall, Open Raft & Stoppers)."""
+    try:
+        from app.component_template_bundle import get_abutment_live_registry
+        p = payload or {}
+        return get_abutment_live_registry(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/abutment/export-sheet-dxf")
+def api_abutment_export_sheet_dxf(payload: dict[str, Any]) -> StreamingResponse:
+    """Export one live Named 2D Native AutoCAD R2018 DXF (or 3D BIM DXF) for Component #4 Abutment."""
+    try:
+        from app.component_template_bundle import export_abutment_single_dxf
+        p = payload or {}
+        raw, fname = export_abutment_single_dxf(
+            sheet_id=str(p.get("sheet_id") or "01_Abutment_Concrete_Dimensions_and_Stoppers"),
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+        )
+        return StreamingResponse(
+            io.BytesIO(raw),
+            media_type="application/dxf",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/abutment/export-native-zip")
+def api_abutment_export_native_zip(payload: dict[str, Any]) -> StreamingResponse:
+    """Export complete 100% variable-driven 3D Model DXF + 3 Named 2D Native AutoCAD DXFs + 55-Bar Registry (.ZIP)."""
+    try:
+        from app.component_template_bundle import export_abutment_native_pack_zip
+        p = payload or {}
+        raw_zip, fname, _summary = export_abutment_native_pack_zip(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            include_white_pdfs=bool(p.get("include_white_pdfs", False)),
+        )
+        return StreamingResponse(
+            io.BytesIO(raw_zip),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# =============================================================================
+# K-205: COMPONENT #5 (PSC BRIDGE COMPLETE GAD SH-1/SH-2 & SPHERICAL BEARING FORCES) + 15-SHEET MASTER PACK
+# =============================================================================
+@app.post("/api/components/psc_gad_bearings/bar-registry")
+def api_psc_gad_bearings_registry(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return live Full-Bridge GAD & Spherical Bearing Force Schedule (IRC:83 Part-IV)."""
+    try:
+        from app.component_template_bundle import get_gad_bearing_live_registry
+        p = payload or {}
+        return get_gad_bearing_live_registry(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/psc_gad_bearings/export-sheet-dxf")
+def api_psc_gad_bearings_export_sheet_dxf(payload: dict[str, Any]) -> StreamingResponse:
+    """Export one live Named GAD / Bearing 2D Native AutoCAD R2018 DXF (or Complete 3D Assembly DXF)."""
+    try:
+        from app.component_template_bundle import export_gad_bearing_single_dxf
+        p = payload or {}
+        raw, fname = export_gad_bearing_single_dxf(
+            sheet_id=str(p.get("sheet_id") or "01_Bridge_GAD_Elevation_Plan_and_Girder_Sections"),
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+        )
+        return StreamingResponse(
+            io.BytesIO(raw),
+            media_type="application/dxf",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/psc_gad_bearings/export-native-zip")
+def api_psc_gad_bearings_export_native_zip(payload: dict[str, Any]) -> StreamingResponse:
+    """Export complete Component #5 Pack: Full 3D Bridge Assembly DXF + 3 Named GAD & Bearing 2D DXFs + Force Schedule (.ZIP)."""
+    try:
+        from app.component_template_bundle import export_gad_bearing_native_pack_zip
+        p = payload or {}
+        raw_zip, fname, _summary = export_gad_bearing_native_pack_zip(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            include_white_pdfs=bool(p.get("include_white_pdfs", False)),
+        )
+        return StreamingResponse(
+            io.BytesIO(raw_zip),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/psc_complete_bridge/export-15sheet-pack-zip")
+def api_psc_complete_bridge_export_15sheet_zip(payload: dict[str, Any]) -> StreamingResponse:
+    """Export ONE Master Consultant Submission Pack: ALL 5 Components (5×3D BIM + ALL 15 Named 2D AutoCAD R2018 DXFs + 124-Bar BBS CSV + Bearing Force Schedule)."""
+    try:
+        from app.component_template_bundle import export_complete_15sheet_psc_bridge_zip
+        p = payload or {}
+        raw_zip, fname, _summary = export_complete_15sheet_psc_bridge_zip(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            include_white_pdfs=bool(p.get("include_white_pdfs", False)),
+        )
+        return StreamingResponse(
+            io.BytesIO(raw_zip),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/{comp_id}/export-sheet-pdf")
+def api_native_component_export_sheet_pdf(comp_id: str, payload: dict[str, Any]) -> StreamingResponse:
+    """Export ANY of the 15 Named Native AutoCAD R2018 Sheets (all 5 PSC Bridge components) as a crisp A1 Vector White .PDF."""
+    try:
+        import tempfile
+        from app.component_template_bundle import (
+            export_abutment_single_dxf,
+            export_cross_girder_single_dxf,
+            export_deck_slab_single_dxf,
+            export_gad_bearing_single_dxf,
+            export_psc_lgirder_single_dxf,
+        )
+        from app.components.psc_l_girder_parametric import render_dxf_white_png_and_pdf
+
+        p = payload or {}
+        app_P = p.get("P") if isinstance(p.get("P"), dict) else None
+        app_res = p.get("res") if isinstance(p.get("res"), dict) else None
+        live_params = p.get("params") if isinstance(p.get("params"), dict) else None
+        live_layers = p.get("layers") if isinstance(p.get("layers"), list) else None
+        live_cover = float(p["cover"]) if p.get("cover") is not None else None
+        overrides = p.get("overrides") if isinstance(p.get("overrides"), dict) else None
+        sid = str(p.get("sheet_id") or "")
+
+        if comp_id == "psci_girder":
+            raw_dxf, dxf_name = export_psc_lgirder_single_dxf(
+                sheet_id=sid or "02_Rebar_Details_of_Longitudinal_Girder",
+                app_P=app_P, app_res=app_res, live_params=live_params, live_layers=live_layers, live_cover=live_cover, overrides=overrides,
+            )
+        elif comp_id == "cross_girder":
+            raw_dxf, dxf_name = export_cross_girder_single_dxf(
+                sheet_id=sid or "02_End_Cross_Girder_Rebar_Details",
+                app_P=app_P, app_res=app_res, live_params=live_params, live_layers=live_layers, live_cover=live_cover, overrides=overrides,
+            )
+        elif comp_id == "solid_slab":
+            raw_dxf, dxf_name = export_deck_slab_single_dxf(
+                sheet_id=sid or "02_Deck_Slab_Reinforcement_Details",
+                app_P=app_P, app_res=app_res, live_params=live_params, live_layers=live_layers, live_cover=live_cover, overrides=overrides,
+            )
+        elif comp_id == "abutment":
+            raw_dxf, dxf_name = export_abutment_single_dxf(
+                sheet_id=sid or "02_Abutment_Footing_Shaft_Cap_and_DirtWall_Rebar",
+                app_P=app_P, app_res=app_res, live_params=live_params, live_layers=live_layers, live_cover=live_cover, overrides=overrides,
+            )
+        elif comp_id == "psc_gad_bearings":
+            raw_dxf, dxf_name = export_gad_bearing_single_dxf(
+                sheet_id=sid or "01_Bridge_GAD_Elevation_Plan_and_Girder_Sections",
+                app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
+            )
+        else:
+            raise ValueError(f"Unsupported native PDF component: {comp_id}")
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            dxf_p = td_p / (dxf_name or f"{sid or comp_id}.dxf")
+            png_p = td_p / "sheet.png"
+            pdf_p = td_p / f"{dxf_p.stem}.pdf"
+            dxf_p.write_bytes(raw_dxf)
+            render_dxf_white_png_and_pdf(dxf_p, png_p, pdf_p)
+            pdf_bytes = pdf_p.read_bytes()
+            pdf_name = pdf_p.name
+
+        return StreamingResponse(
+            io.BytesIO(pdf_bytes),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{pdf_name}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/stage3/raw-views-ai-compose")
 def api_stage3_raw_views_ai_compose(payload: dict[str, Any]) -> dict[str, Any]:
     """Dedicated drawing-composer AI: plain-language request -> DRAWING_SPEC -> final raw-view DXF (v6.55.2 - K-176.2)."""
