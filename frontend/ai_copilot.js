@@ -296,6 +296,81 @@
             ? `Generated all 5 Formal 2D AutoCAD R2018 GFC Drawings + BBS (${gRes.zip_filename || "ZIP"}, Total Rebar ${gRes.steel_summary?.total_mt ?? "-"} MT)`
             : `Generated Formal 2D AutoCAD GFC Sheet ${gRes.sheet_id || pr.sheet_id} (Scale 1:${gRes.sheet_scale || "-"}, 0 overlaps)`)
           : "Could not generate 2D GFC drawings";
+      } else if (tp === "update_component_shapes") {
+        if (window.DLComponentShapes) {
+          const resShp = pr.preset_id && typeof window.DLComponentShapes.applyPreset === "function"
+            ? await window.DLComponentShapes.applyPreset(pr.preset_id)
+            : (typeof window.DLComponentShapes.set === "function" ? await window.DLComponentShapes.set(pr.patch || {}) : null);
+          ok = Boolean(resShp);
+          data = resShp;
+          if (window.DL_3D && typeof window.DL_3D.refresh === "function") window.DL_3D.refresh();
+          if (window.DL_TEMPLATE_BUNDLE_MGR && typeof window.DL_TEMPLATE_BUNDLE_MGR.refreshVisible === "function") window.DL_TEMPLATE_BUNDLE_MGR.refreshVisible();
+          summary = ok ? `Updated 3D/2D Component Shapes (${JSON.stringify(pr.preset_id || pr.patch || {}).slice(0, 80)})` : "Component shape update failed";
+        } else {
+          summary = "Component Shapes module unavailable";
+        }
+      } else if (tp === "sync_dual_check_and_3d") {
+        if (window.DL_REBAR && typeof window.DL_REBAR.loadServerTemplates === "function") {
+          await window.DL_REBAR.loadServerTemplates();
+        }
+        if (window.DL_REBAR_STUDIO && typeof window.DL_REBAR_STUDIO.notifyCascadeChange === "function") {
+          window.DL_REBAR_STUDIO.notifyCascadeChange("steel", pr);
+        }
+        if (window.DL_3D && typeof window.DL_3D.refresh === "function") {
+          window.DL_3D.refresh();
+        }
+        if (window.DL_TEMPLATE_BUNDLE_MGR && typeof window.DL_TEMPLATE_BUNDLE_MGR.refreshVisible === "function") {
+          window.DL_TEMPLATE_BUNDLE_MGR.refreshVisible();
+        }
+        if (window.DL_DUAL_CHECK_PANEL && typeof window.DL_DUAL_CHECK_PANEL.refresh === "function") {
+          window.DL_DUAL_CHECK_PANEL.refresh();
+        }
+        ok = true;
+        summary = `Synced Dual-Check changes (${pr.applied_bars || 0} bar(s)) live to 3D Studio, Full-Bridge 3D & all 15 Named 2D Sheets`;
+      } else if (tp === "export_psc_native") {
+        const s1 = bridge.snapshotStage1 ? bridge.snapshotStage1() : {};
+        const kNat = String(pr.kind || "psc_15sheet_zip");
+        const cidNat = String(pr.comp_id || "psci_girder");
+        const sidNat = String(pr.sheet_id || "");
+        let url = "/api/components/psc_complete_bridge/export-15sheet-pack-zip";
+        let defaultName = "PSC_Complete_Bridge_15Sheets_Native_Pack.zip";
+        const body = { P: s1.P || {}, res: s1.res || {} };
+        if (kNat === "psc_component_zip") {
+          url = `/api/components/${encodeURIComponent(cidNat)}/export-native-zip`;
+          defaultName = `PSC_${cidNat}_Native_Pack.zip`;
+        } else if (kNat === "psc_sheet_pdf") {
+          url = `/api/components/${encodeURIComponent(cidNat)}/export-sheet-pdf`;
+          defaultName = `${sidNat || cidNat}_White_A1.pdf`;
+          if (sidNat) body.sheet_id = sidNat;
+        } else if (kNat === "psc_sheet_dxf") {
+          url = `/api/components/${encodeURIComponent(cidNat)}/export-sheet-dxf`;
+          defaultName = `${sidNat || cidNat}.dxf`;
+          if (sidNat) body.sheet_id = sidNat;
+        }
+        const resp = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!resp.ok) {
+          const errTxt = await resp.text();
+          throw new Error(errTxt.slice(0, 180) || `HTTP ${resp.status}`);
+        }
+        const blob = await resp.blob();
+        const cd = resp.headers.get("Content-Disposition") || "";
+        const mFn = cd.match(/filename="?([^";]+)"?/i);
+        const fname = mFn ? mFn[1] : defaultName;
+        const aEl = document.createElement("a");
+        const blobUrl = URL.createObjectURL(blob);
+        aEl.href = blobUrl;
+        aEl.download = fname;
+        document.body.appendChild(aEl);
+        aEl.click();
+        aEl.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+        ok = true;
+        data = { filename: fname, bytes: blob.size, kind: kNat };
+        summary = `Downloaded ${fname} (${Math.round(blob.size / 1024)} KB)`;
       }
     } catch (err) {
       summary = `Error: ${err.message}`;

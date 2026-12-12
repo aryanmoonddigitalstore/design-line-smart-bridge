@@ -1,48 +1,47 @@
-# Design Line Smart Bridge Studio v4.0 — Master App & Engineering Manual
+# Design Line Smart Bridge Studio v6.66 — Complete Master App & Operations Manual
+Code_Ref: IRC:5 | IRC:6 | IRC:78 | IRC:83 | IRC:112 | IRC:22 | IRC:24 | IRC:SP:13 | IRC:SP:114 | IS:2502 | SP:34 | MoRTH
 
-## 1. Studio Overview & Three-Stage Workflow
-Design Line Smart Bridge v4.0 runs an integrated private civil-engineering consultancy workflow across three stages:
-- **Stage 1 (Survey-Driven SETU & PSC Detailed Concept):** Evaluates 12 IRC highway bridge types across Crossing topography, Hydraulics, Approaches, Deck geometry, Borehole geotechnical logs, Substructure/Foundations/Bearings, Materials/Exposure, and MIDAS Smart Defaults.
-- **Stage 2 (Live Silent MIDAS Civil NX v9.7.5 Open REST API):** Builds full 3D FE models in KN/M/KJ/C units, runs static/moving/modal/seismic/construction-stage analysis, extracts `/post/TABLE` checks, refines failing sections automatically, and exports `.mcb`/`.mct`.
-- **Stage 3 (Manual MIDAS CIM V210 + CAD INFRA-DESIGN V210):** Generates verified IFC4 solids (`bad_geo=0`), official CIM CSV user sections, alignment CSV/LandXML, 1:1 mm DXFs, Params & BOQ Excel, and optional APPLOAD LISP helpers for manual CAD sheet assembly.
+## 1. Complete 4-Stage Studio Overview (Pure Consultancy Workflow — Aaklan Infra Consultancy)
+Design Line Smart Bridge Studio (`v6.66`) runs an integrated end-to-end civil bridge engineering workflow:
+1. **Stage 1 — Survey-Driven Preliminary Design & Dual Check (Preliminary Concrete + Steel):**
+   - Evaluates **12 IRC Highway Bridge Types** (`slab`, `tbeam`, `psci`, `box`, `splate`, `sbox`, `truss`, `boxb`, `arch`, `extra`, `cs`, `susp`) across Crossing/Survey Profile, Hydraulics & Scour, Approaches, Deck Geometry & Skew, Borehole Logs, Substructure/Foundations/Bearings, Materials/Exposure, and MIDAS Smart Defaults.
+   - Includes **Preliminary Concrete & Steel Check Panel (`Dual Check`)**: transparently checks concrete dimensions/grades (`Dman, bw, ds, abT, fckG/fckD/fckS`) AND per-bar reinforcement (`dia`, `spacing`/`count`) with user-editable inputs + auto-recommended fixes that apply everywhere simultaneously!
+2. **Stage 2 — Live MIDAS Civil NX 3D FEA & Post-MIDAS Dual Check:**
+   - Builds 1:1 full-3D hybrid FEA models (`PLATE` deck + eccentric girders + 3D `SOLID` substructure + twin simply-supported pier bearings + `NSPR` springs strictly below IRC:78 Scour MSL + `STYP bSELFWEIGHT=True, SMASS=1`, 1-pass default / max 2 smart passes).
+   - **Post-MIDAS Concrete & Steel Check Panel (`Dual Check`):** Reads verified Civil NX element forces & `Ast_req`, checks BOTH concrete capacity and every bar mark transparently, lets the engineer accept auto-fixes or edit values freely, and cascades changes directly to Stage-1 BOQ, 3D Rebar Studio, Main 3D Bridge Viewer, and all 15 Named 2D Sheets!
+3. **3D Rebar Template Studio & Paired 3D+2D Bundle Manager (`Rebar Templates` Tab):**
+   - Interactive Three.js WebGL 3D cage viewer + **55+ Verified Builtin Templates** (`PI-01..04`, `CG-01..04`, `SL-01..06`, `AB-01..04`, `OF-01..04`, `TB-01..05`, `PB-01..04`, `BX-01..04`, `PC-01..04`, `PR-01..04`, `CR-01..04`, `PL-01..04`, `WL-01..04`).
+   - **100% 2D ↔ 3D Native Rebar Cages (`124/124` Bar Marks):** On shape-compatible PSC I-Girder components, renders the EXACT 100% 2D-matched 3D rebar cage (`29+PT1` L-Girder, `26` Cross-Girder, `14+CB1/CB2` Deck Slab, `55` Abutment + Open Raft) with `✓ 100% 2D↔3D Native Cage` badge and `0` protrusions!
+   - **`📊 Segment Ast` Tab:** Verifies BOTH bottom tension steel (`Ast_req` vs `Ast_prov`) AND top mat / Open Footing sloped depth envelope steel (`Ast_req Top` vs `Ast_prov Top`) station-by-station!
+   - **Dedicated `✦ Template AI`:** Edits/creates bar arrangements via `Bar Line + Array Path + Gap` (`define_rebar_spray_template`) with live 3D visual feedback.
+4. **Stage 3 — Final Native AutoCAD R2018 2D Drawings, White A1 PDFs, 15-Sheet Master ZIP & Handover Pack:**
+   - **5 Shape-Locked Native PSC Bridge Components -> 15 Named 2D AutoCAD R2018 `.dxf` Sheets + 5×3D BIM `.dxf` + Crisp White A1 Vector `.pdf` + 124-Bar Master IS:2502 BBS `.csv` + Spherical Bearing Force Schedule** (`15-Sheet Master Pack .zip`).
+   - **Strict Specific Component Shape Binding:** Only renders Native 2D sheets when the active concrete & rebar shape matches 1:1 (`PI-01..04`, `CG-01/CG-03`, `SL-06`, `AB-01 + OF-01`, `PSC_GAD_SPHERICAL`); non-matching shapes cleanly show `"Native 2D AutoCAD Drawing for this Specific Component Shape — Coming Soon"`.
+   - **Complete Bridge Handover Pack (.zip):** Exports `3D Concrete & Rebar BIM .dxf` + `bridge_3d_handover.json` + live MIDAS Civil NX analysis + CIM V210 IFC/CSV files.
 
-## 2. Stage-1 Six Input Sections & MIDAS Smart Defaults
-### 2.1 Crossing (Simple Flat Bed vs Survey Profile Chainage–RL)
-- **Simple Mode:** Rapid sizing from total length `8–400 m`, `1–12` spans (`Equal` or `Custom, span by span`), longitudinal profile (`Level`, `Constant grade %`, `Approach inclined`), deck height `H`, and `River` (scour depth) vs `Dry gap`.
-- **Survey Profile Mode:** Chainage vs GL/Bed RL vs Proposed FRL cross-section + Hydraulics (`HFL`, `LWL`, `Discharge Q`, `Silt factor f`, `Flood velocity V`, `Afflux`).
-  - Automatic IRC:5 minimum vertical clearance: `0.60 m` (`Q <= 30`), `0.90 m` (`30 < Q <= 300`), `1.20 m` (`300 < Q <= 3000`), `1.50 m` (`Q > 3000`), or `5.50 m` for dry road crossings.
-  - Lacey regime width `Lw = 4.8 * sqrt(Q)` and normal scour `d_sm = 1.34 * (q^2 / f)^(1/3)`, pier max scour `2.0 * d_sm` below HFL.
+## 2. Component Shape Settings (`⚙ Settings -> Component Shapes`)
+Controls concrete 3D/2D shapes globally via `window.DLComponentShapes`:
+- `psc_girder_profile`: `"3zone"` (3-Zone Bulb-I End Block + Taper + Mid I — Native 2D supported!) vs uniform/other profiles.
+- `footing_profile`: `"sloped"` (Sloped Open/Raft Footing — Native 2D `AB-01 + OF-01` supported!) vs `"stepped"` / `"flat"` (Coming Soon).
+- `wing_wall_type`: `"return_parallel"` (Parallel Tapered Return Walls — Native 2D `AB-01` Sheet 3 supported!) vs `"splayed_30"` / `"splayed_45"` / `"none"` (Coming Soon).
+- `abut_cap_profile`: `"curved"` / `"flat"`; `abut_seismic_stoppers`: `true` / `false`.
+- `pier_cap_profile`: `"curved"` / `"hammer"` / `"flat"`.
 
-### 2.2 Approach Retaining Walls
-- Supports `None`, `RCC Cantilever` (economical up to ~6.5–7.0 m), and `RE Wall (IRC:SP:102)` (up to ~12 m).
-- When Survey Profile includes left/right approach chainages (`FRL - GL > 1.5 m`), computes approach fill heights and offers 1-click Survey Wall Auto-Suggestion.
+## 3. Workspace Tabs & Navigation Keys (`switch_tab`)
+- `checks` (Stage-1 IRC Checks + Preliminary Dual Check + Pro P-M Plot)
+- `loads` (IRC:6 Loads, Footpath LL, Buoyancy, Seismic)
+- `found` (Pier vs Abutment Foundations, Founding RL Schedule, Plan/Section)
+- `fix` (Auto-Correct & Multi-Option Optimizer)
+- `summary` (Design Summary & Support Levels Schedule)
+- `cost` (BOQ, Approach Slab, Rate Analysis)
+- `rates` (SOR Rates Reference — J&K PW(R&B) Jammu SOR / Haryana HSR)
+- `compare` (Compare Design Options A–D)
+- `rebar_tpl` (Full-Width 3D Rebar Template Studio + Paired 2D Sheets + `📊 Segment Ast` + `✦ Template AI`)
+- `midas` (Stage-2 Live MIDAS Civil NX + Post-MIDAS Dual Check + Stage-3 Native 15-Sheet Drawings & Handover Pack)
+- `kb` (Indexed SQLite FTS5 Knowledge Base & Upload Custom Codes/SORs)
 
-### 2.3 Deck & Live Load
-- **12 Superstructure Types:** `slab` (4–12 m), `tbeam` (10–25 m), `psci` (24–45 m), `box` (35–100 m), `splate` (20–70 m), `sbox` (40–150 m), `truss` (30–150 m), `boxb` (3–14 m per cell, max 8 cells), plus long-span `cs`, `extra`, `susp`, `arch`.
-- **Skew Angle (`0°–45°`):** Effective skewed span scales as `L / cos(theta)`, increasing girder demand, obtuse-corner shear warnings above `15°`, expansion joint length, and abutment width.
-- **IRC Live Load Class:** `std` (Class A + 70R), `heavy` (Class A + 70R + Special Vehicle SV 385 t), or `rural` (Class A only).
-- Footpath live load (`4 kN/m²`, IRC:6) applies when footpaths `> 0`.
-
-### 2.4 Ground, Borehole Log & Seismic
-- **Simple Stratum** (`rock`, `dense`, `medium`, `soft`) + custom overrides (`sbcOv`, `phiOv`, `cOv`).
-- **Borehole Log Mode:** Multi-layer depth strata (`From–To m`, soil/rock description, `SPT N`, unit weight `gamma`, `phi`, `c`, `SBC`, `RQD %`, `GWT` depth) driving foundation bearing/pile friction, liquefaction risk flag (`SPT N < 15` saturated sand/silt within top 15 m below GWT), open/raft buoyancy, Seismic Zone `II–V`, Importance `1.0 / 1.2`, and Basic Wind Speed `Vb` (`33–50 m/s`).
-
-### 2.5 Substructure, Bearings & Materials
-- **Piers:** Multi-column circular, Single column, Hammerhead, Solid wall.
-- **Abutments:** Cantilever/Solid Wall, Spill-through (open columns), Counterfort.
-- **Separate Pier & Abutment Foundations:** Select `Auto` (cheapest passing among Open, Raft, Ø1.0/1.2/1.5/2.0 m Piles, Well) or specify distinct foundations for Piers and Abutments.
-- **Bearings (IRC:83):** `Auto`, `Elastomeric`, `POT-PTFE`, or `Spherical`.
-- **Approach Slabs:** Standard `2 × 3.5 m × 300 mm` RCC over `150 mm` M15 PCC included by default.
-- **Materials & Exposure (IRC:112 Table 14.2):** `M25–M60` concrete, `Fe500D / Fe550D` rebar, `E250 / E350` structural steel; enforces minimum concrete grade by Exposure (`Moderate`, `Severe`, `Very Severe`, `Extreme`).
-
-### 2.6 Five MIDAS Smart Defaults
-- Span End Overhang (`c/c EJ - c/c Bearing` / 2, default `0.60 m`), Bearing Restraint Scheme (`Auto / Elastomeric Spring / Fixed Centre Pier`), Uniform Thermal Range (`±20°C`), Intermediate Diaphragms (`0=Auto`), Deck Slab thickness / Wearing Coat (`65 mm`) / Pedestal+Bearing Height (`0.55 m`), Horizontal Curve Radius `R` & Crossfall/Superelevation (`2.5%`).
-
-## 3. Sample Inputs, Universal Upload & Tabs 1–8
-- **Without AI (100% Deterministic):** Download 6-sheet Excel template (`Sample Excel Input`) or CSV (`Chainage_m, Natural_GL_or_Bed_RL_m, Proposed_FRL_m`), fill completely OR partially, and click `Upload Survey / Input`.
-- **With AI (DeepSeek Server-Side):** Upload any PDF/DOCX/TXT/CSV geotechnical, hydraulic, survey, or SOR document inside Toolbar or Bottom-Right Expert AI Chat; AI extracts fields into Stage-1 schema cleanly without inventing values.
-- **Decision Tabs:** `Checks` (+ Hydraulics, Skew, Exposure, Borehole, Pro P–M plot), `Loads` (+ Footpath LL, Buoyancy, Stage-2 markers), `Foundation` (Pier vs Abutment buttons + Founding RL schedule + Pro plan/section), `Fix it` (guardrailed optimizer testing span increase/decrease, FRL, depth goals, exposure grades, separate foundations), `Design summary` (+ Support Levels Schedule & 1-click `Send to PSC detailed`), `Cost` (Approach Slab + M55/M60 + Rate Analysis), `Rates` (SOR reference + reset fix), `Compare A/B` (preserved).
-
-## 4. Autonomous Expert AI (Bottom-Right Copilot)
-- Uses server-side DeepSeek AI + SQLite FTS5 Knowledge Base + live app state.
-- Supports **Find Best Bridge & Dimensions** multi-option sweep testing candidate bridge types, span counts, depth goals, and foundations under Hydraulic Clearance & Exposure rules, ranking passing solutions by `(fails, warnings, cost)` and applying the winner with 1-click alternatives.
+## 4. Multi-Provider AI, Voice & Cloud Multi-User Mode
+- **AI Providers (`⚙ Settings`):** Supports **Anthropic Claude (`claude-opus-5-5` / configured model)**, **DeepSeek**, and **Gemini** (automatic fallback chain with zero API key exposure).
+- **Voice Controls:** Both Main Bridge AI and Rebar Template AI support `🎙 Speak` (Hindi/English voice input), `🔊 Listen`, and `🔊 Auto` read-aloud.
+- **Super Instructions (`⚡ Rules`):** Unlimited highest-priority custom user instructions per AI scope (`main_ai`, `template_ai`, `report_ai`).
+- **Cloud Mode (`https://bridge.aakalaninfra.com`):** Full authentication gate + per-user isolated storage (`/data/user_stores/<user_id>/`) for rebar templates, MIDAS forces, and component template bundles.

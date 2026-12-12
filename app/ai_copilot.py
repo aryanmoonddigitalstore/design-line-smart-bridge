@@ -305,13 +305,129 @@ COPILOT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "export_deliverable",
-            "description": "Export Complete 3D Bridge Handover Pack ('handover_pack' = 3D BIM .dxf + bridge_3d_handover.json + Live MIDAS Civil NX Analysis .zip), Stage-1 summary ('xlsx', 'csv', 'save'), Sample Input ('sample_xlsx'), or CIM ZIP ('cim_zip').",
+            "description": (
+                "Export live bridge deliverables directly from the app: "
+                "'psc_15sheet_zip' (Complete 15-Sheet Native AutoCAD R2018 2D DXFs + 5x3D BIM DXFs + 124-Bar Master BBS CSV + Bearing Force Schedule ZIP for shape-compatible PSC I-Girder bridges), "
+                "'psc_component_zip' (Single PSC component Native 3D + Named 2D DXF ZIP; pass comp_id), "
+                "'psc_sheet_pdf' (Crisp White A1 Vector PDF of one Named PSC 2D Sheet; pass comp_id & optional sheet_id), "
+                "'psc_sheet_dxf' (Single Named 2D AutoCAD R2018 DXF; pass comp_id & optional sheet_id), "
+                "'handover_pack' (Complete 3D BIM .dxf + bridge_3d_handover.json + Live MIDAS Civil NX Analysis .zip), "
+                "Stage-1 summary ('xlsx', 'csv', 'save'), Sample Input ('sample_xlsx'), or CIM ZIP ('cim_zip')."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": ["handover_pack", "xlsx", "csv", "save", "sample_xlsx", "cim_zip"]},
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "psc_15sheet_zip",
+                            "psc_component_zip",
+                            "psc_sheet_pdf",
+                            "psc_sheet_dxf",
+                            "handover_pack",
+                            "xlsx",
+                            "csv",
+                            "save",
+                            "sample_xlsx",
+                            "cim_zip",
+                        ],
+                    },
+                    "comp_id": {
+                        "type": "string",
+                        "enum": ["psci_girder", "cross_girder", "solid_slab", "abutment", "psc_gad_bearings"],
+                        "description": "Required for psc_component_zip, psc_sheet_pdf, and psc_sheet_dxf.",
+                    },
+                    "sheet_id": {
+                        "type": "string",
+                        "description": "Optional Named 2D sheet_id (e.g. '02_L_Girder_Reinforcement_Details', '02_Deck_Slab_Reinforcement_Details', '02_Abutment_Footing_Shaft_Cap_Reinforcement').",
+                    },
                 },
                 "required": ["kind"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_dual_concrete_steel_check",
+            "description": (
+                "Run the app's Dual Concrete & Steel Check Board (Preliminary Design OR Post-MIDAS Civil NX) on the live bridge. "
+                "Returns exact transparent concrete checks (Dman, bw, ds, abT, fckG/fckD/fckS) AND per-bar steel decisions "
+                "(mark, dia, spacing/count, Ast_req vs Ast_prov, status, auto-recommended fix) across all active bridge components."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "phase": {"type": "string", "enum": ["preliminary", "post_midas"], "description": "Check phase (default 'preliminary', or 'post_midas' after MIDAS Civil NX run)."},
+                    "comp_id": {"type": "string", "description": "Optional component filter (e.g. 'psci_girder', 'cross_girder', 'solid_slab', 'abutment', 'open_footing')."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "apply_dual_check_fix",
+            "description": (
+                "Apply transparent Steel Bar Decisions (dia, spacing/qty, or apply_all_failing=true) AND/OR Concrete upgrades "
+                "(Dman, midasDsOv, fckG, fckD, fckS) from the Dual Check Board, cascading changes 1:1 to Stage-1 BOQ, "
+                "3D Rebar Studio, Main Full-Bridge 3D Viewer, and all 15 Named 2D AutoCAD Sheets."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "phase": {"type": "string", "enum": ["preliminary", "post_midas"]},
+                    "apply_all_failing": {"type": "boolean", "description": "If true, automatically applies recommended fixes to all currently insufficient ('less') bars from the Dual Check Board."},
+                    "decisions": {
+                        "type": "array",
+                        "description": "Explicit bar decisions [{component, bridge_component, mark, target_dia, target_qty, mode, template_id}].",
+                        "items": {"type": "object"},
+                    },
+                    "concrete_patch": {"type": "object", "description": "Optional Stage-1 P concrete dimension/grade patch (e.g. {'Dman': 3.1, 'dAuto': false, 'fckG': 50})."},
+                    "label": {"type": "string"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "inspect_psc_shapes_and_124_bars",
+            "description": (
+                "Check Specific Component Shape <-> 3D <-> 2D compatibility across all 5 PSC I-Girder components "
+                "('psci_girder', 'cross_girder', 'solid_slab', 'abutment', 'psc_gad_bearings'), report which shapes have "
+                "Native 2D AutoCAD Sheets vs 'Coming Soon', and optionally inspect the live 124/124 Master Bar Registry & 3D Cage counts."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "comp_id": {
+                        "type": "string",
+                        "enum": ["psci_girder", "cross_girder", "solid_slab", "abutment", "psc_gad_bearings", "all"],
+                        "description": "Component to inspect (default 'all' for full 5-component compatibility summary).",
+                    },
+                    "include_bars": {"type": "boolean", "description": "If true and comp_id is a specific component, return all individual bar marks (dia, spacing/count, cut length, steel kg)."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_component_shapes",
+            "description": (
+                "Update 3D & 2D Concrete Component Shape Settings (window.DLComponentShapes): "
+                "psc_girder_profile ('3zone'|'uniform'), footing_profile ('sloped'|'stepped'|'flat'), "
+                "wing_wall_type ('return_parallel'|'splayed_30'|'splayed_45'|'none'), abut_cap_profile ('curved'|'flat'), "
+                "pier_cap_profile ('curved'|'hammer'|'flat'), abut_seismic_stoppers (bool), or apply a preset_id."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "label": {"type": "string"},
+                    "patch": {"type": "object", "description": "Component shape key-value overrides."},
+                    "preset_id": {"type": "string", "description": "Optional preset ID to apply instead of partial patch."},
+                },
             },
         },
     },
@@ -488,6 +604,9 @@ _SERVER_TOOL_NAMES = frozenset({
     "generate_bridge_input_file",
     "list_sor_schedules",
     "lookup_sor_rate",
+    "run_dual_concrete_steel_check",
+    "apply_dual_check_fix",
+    "inspect_psc_shapes_and_124_bars",
 })
 
 
@@ -888,13 +1007,14 @@ def _extract_sanitized_bridge_directives() -> str:
 
 
 _FILE_DOC_TOOLS_GUIDE = (
-    "\n\n## UPLOADED FILES, EXCEL EXTRACTION, BRIDGE INPUT GENERATION & HANDOVER ARCHITECTURE (K-140)\n"
+    "\n\n## UPLOADED FILES, DUAL CHECKS, 15-SHEET NATIVE AUTOCAD DRAWINGS & HANDOVER ARCHITECTURE (v6.66)\n"
     "- Uploaded files are staged quietly (NEVER auto-run). Check `[ATTACHED UPLOADED FILES]` or call `list_uploaded_files`.\n"
     "- For Excel (`.xlsx`/`.xlsm`) or CSV/TSV files, ALWAYS call `extract_excel_data` to inspect sheets, merged cells, formulas, tables, and numbers accurately — NEVER guess cell values.\n"
     "- For Word (`.docx`), PDF, AutoCAD `.dxf`, MIDAS `.mct`, JSON, images, or text, call `inspect_uploaded_file`.\n"
     "- When the user wants to prepare or apply bridge inputs from ANY uploaded file(s), call `extract_bridge_inputs_from_files` (set `apply_to_design=true` if they want it loaded into the app).\n"
     "- When the user asks for a standardized Bridge Input File (Excel/JSON/CSV) from extracted data or active design, call `generate_bridge_input_file`.\n"
-    "- **IMPORTANT ROLE BOUNDARY (NO IN-APP REPORT GENERATION):** Report-making, final 2D GFC drawings, and submission BOQ dossiers are NOT generated inside this Inbuilt AI chat. Instead, this App exports the complete **3D BIM `.dxf` + `bridge_3d_handover.json` + Live MIDAS Civil NX Analysis Pack (`Bridge_Handover_Pack.zip`)** (`export_deliverable(kind='handover_pack')` or Tab 4: **Handover & AI Skill**), which the user runs in **Google Antigravity** or **Claude Code** with the **`bridge-gfc-suite`** Skill Pack (downloadable from Tab 4). If asked to write/compile a report, politely explain this workflow and offer to open Tab 4 or export the Handover Pack.\n"
+    "- **DUAL CONCRETE & STEEL CHECKS (Preliminary + Post-MIDAS):** Call `run_dual_concrete_steel_check` to inspect exact live concrete dimension/grade checks (`Dman, bw, ds, abT, fck`) and per-bar steel decisions (`dia, spacing/count, Ast_req vs Ast_prov`), and call `apply_dual_check_fix` to apply bar or concrete fixes with instant 3D + 2D + BOQ cascade!\n"
+    "- **NATIVE 15-SHEET PSC AUTOCAD R2018 DRAWINGS + 124/124 2D↔3D REBAR CAGES (BUILT DIRECTLY INSIDE THE APP):** Call `inspect_psc_shapes_and_124_bars` to verify Specific Component Shape compatibility (`PI-01..04`, `CG-01/CG-03`, `SL-06`, `AB-01 + OF-01`, `PSC_GAD_SPHERICAL`) or list exact live bars (`29+PT1 / 26 / 14+CB / 55 = 124/124`). Use `update_component_shapes` to adjust concrete shapes (`footing_profile`, `wing_wall_type`, `psc_girder_profile`), and use `export_deliverable` (`psc_15sheet_zip`, `psc_component_zip`, `psc_sheet_pdf`, `psc_sheet_dxf`, or `handover_pack`) to download live AutoCAD R2018 `.dxf` / White A1 `.pdf` / `.zip` deliverables directly! For shapes not yet having a dedicated Native 2D engine (e.g., Solid Slab `SL-01`, Pile/Well Abutment, Splayed Wing, Flat Footing, T-Beam, PSC Box, Pier, Pile Cap), state clearly that Native 2D sheets for that specific shape are 'Coming Soon' and offer the 3D BIM Handover Pack.\n"
     "- For Schedule of Rates (SOR) lookups (J&K PW(R&B) Jammu SOR, Haryana HSR, or uploaded State SORs), call `list_sor_schedules` or `lookup_sor_rate`."
 )
 
@@ -1030,6 +1150,24 @@ def _build_compact_design_context(
         ]
     if snap.get("rebar_economy"):
         ctx["rebar_templates"] = snap["rebar_economy"]
+    comp_shapes = snap.get("component_shapes") if isinstance(snap.get("component_shapes"), dict) else None
+    if comp_shapes:
+        ctx["component_shapes"] = {
+            k: comp_shapes.get(k)
+            for k in ("psc_girder_profile", "footing_profile", "wing_wall_type", "abut_cap_profile", "pier_cap_profile", "abut_seismic_stoppers")
+            if comp_shapes.get(k) is not None
+        }
+        try:
+            from app.component_template_bundle import check_component_shape_2d_compatibility
+            bt_live = str(cur_p.get("type") or "").strip().lower()
+            if bt_live == "psci":
+                compat_sum = {}
+                for cid_c in ("psci_girder", "cross_girder", "solid_slab", "abutment", "psc_gad_bearings"):
+                    ck = check_component_shape_2d_compatibility(cid_c, P=cur_p, shape_cfg=comp_shapes)
+                    compat_sum[cid_c] = "native_2d_and_3d_ready" if ck.get("supported") else f"coming_soon ({'; '.join(ck.get('mismatch_reasons') or [])[:90]})"
+                ctx["native_psc_2d_3d_status"] = compat_sum
+        except Exception:
+            pass
 
     # CRITICAL FIX (K-38): Only attach a Civil NX run if its bridge_type matches the active Stage-1 bridge!
     if run_ctx and run_ctx.get("final_summary"):
@@ -1332,6 +1470,173 @@ def _exec_server_tool(
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
+    if name == "run_dual_concrete_steel_check":
+        try:
+            from app.bar_steel_decision_engine import build_bridge_bar_decision_board
+            snap = req.stage1_snapshot if req and isinstance(req.stage1_snapshot, dict) else {}
+            phase = str(args.get("phase") or "preliminary").strip().lower()
+            comp_filter = str(args.get("comp_id") or "").strip().lower()
+            run_ctx = _load_run_context(req.active_run_id) if (req and req.active_run_id) else None
+            board_payload: dict[str, Any] = {
+                "P": snap.get("P") if isinstance(snap.get("P"), dict) else {},
+                "res": snap.get("res") if isinstance(snap.get("res"), dict) else {},
+                "stage": phase,
+                "stage1_checks": ((snap.get("design_output") or {}).get("checks") or (snap.get("res") or {}).get("checks") or []),
+            }
+            if phase == "post_midas" and run_ctx:
+                board_payload["active_run"] = run_ctx
+            board = build_bridge_bar_decision_board(board_payload)
+            rows = board.get("rows") or []
+            if comp_filter:
+                rows = [r for r in rows if comp_filter in str(r.get("component") or "").lower() or comp_filter in str(r.get("bridge_component") or "").lower()]
+            compact_rows = [
+                {
+                    "component": r.get("component"),
+                    "bridge_component": r.get("bridge_component"),
+                    "template_id": r.get("template_id"),
+                    "mark": r.get("mark"),
+                    "role": r.get("role"),
+                    "status": r.get("status"),
+                    "current": r.get("current_spec"),
+                    "recommended": r.get("recommended_spec"),
+                    "target_dia": r.get("recommended_dia"),
+                    "target_qty": r.get("recommended_qty"),
+                    "mode": r.get("mode"),
+                    "ast_req": r.get("ast_req"),
+                    "ast_prov": r.get("ast_prov"),
+                    "delta_kg": r.get("delta_kg"),
+                }
+                for r in rows[:45]
+            ]
+            return {
+                "ok": True,
+                "phase": board.get("stage", phase),
+                "concrete_checks": board.get("concrete_checks") or [],
+                "summary": board.get("summary") or {},
+                "total_rows": len(rows),
+                "rows": compact_rows,
+            }
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    if name == "apply_dual_check_fix":
+        try:
+            from app.bar_steel_decision_engine import apply_bar_decisions, build_bridge_bar_decision_board
+            snap = req.stage1_snapshot if req and isinstance(req.stage1_snapshot, dict) else {}
+            phase = str(args.get("phase") or "preliminary").strip().lower()
+            decs = [d for d in (args.get("decisions") or []) if isinstance(d, dict)]
+            if bool(args.get("apply_all_failing", False)) and not decs:
+                run_ctx = _load_run_context(req.active_run_id) if (req and req.active_run_id) else None
+                b_pay: dict[str, Any] = {
+                    "P": snap.get("P") if isinstance(snap.get("P"), dict) else {},
+                    "res": snap.get("res") if isinstance(snap.get("res"), dict) else {},
+                    "stage": phase,
+                }
+                if phase == "post_midas" and run_ctx:
+                    b_pay["active_run"] = run_ctx
+                board = build_bridge_bar_decision_board(b_pay)
+                for r in (board.get("rows") or []):
+                    if str(r.get("status") or "").lower() == "less" and r.get("recommended_dia"):
+                        decs.append({
+                            "component": r.get("component"),
+                            "bridge_component": r.get("bridge_component"),
+                            "template_id": r.get("template_id"),
+                            "mark": r.get("mark"),
+                            "target_dia": r.get("recommended_dia"),
+                            "target_qty": r.get("recommended_qty"),
+                            "mode": r.get("mode") or "spacing",
+                        })
+            steel_out = None
+            if decs:
+                steel_out = apply_bar_decisions({"decisions": decs, "P": snap.get("P") or {}, "res": snap.get("res") or {}})
+            conc_patch = _sanitize_stage1_patch(args.get("concrete_patch") if isinstance(args.get("concrete_patch"), dict) else {})
+            if client_actions_acc is not None:
+                if conc_patch:
+                    client_actions_acc.append({
+                        "type": "update_stage1_setu",
+                        "label": str(args.get("label") or "Apply Concrete Dimension/Grade Upgrade"),
+                        "params": {"patch": conc_patch},
+                        "background": False,
+                    })
+                if steel_out or conc_patch:
+                    client_actions_acc.append({
+                        "type": "sync_dual_check_and_3d",
+                        "label": str(args.get("label") or f"Cascade Dual-Check Fix ({len(decs)} bar(s)) to 3D & 2D"),
+                        "params": {"applied_bars": len(decs), "has_concrete_patch": bool(conc_patch)},
+                        "background": False,
+                    })
+            return {
+                "ok": True,
+                "applied_bars_count": len(decs),
+                "steel_result": {
+                    "applied_changes": (steel_out or {}).get("applied_changes") or [],
+                    "applied_components": [c.get("component") for c in ((steel_out or {}).get("applied_components") or []) if isinstance(c, dict)],
+                } if steel_out else None,
+                "concrete_patch_queued": conc_patch,
+            }
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    if name == "inspect_psc_shapes_and_124_bars":
+        try:
+            from app.component_template_bundle import (
+                check_component_shape_2d_compatibility,
+                get_abutment_live_registry,
+                get_component_native_3d_rebar_cage,
+                get_cross_girder_live_registry,
+                get_deck_slab_live_registry,
+                get_gad_bearing_live_registry,
+                get_psc_lgirder_live_registry,
+            )
+            snap = req.stage1_snapshot if req and isinstance(req.stage1_snapshot, dict) else {}
+            cur_p_s = snap.get("P") if isinstance(snap.get("P"), dict) else {}
+            cur_res_s = snap.get("res") if isinstance(snap.get("res"), dict) else {}
+            s_cfg = snap.get("component_shapes") if isinstance(snap.get("component_shapes"), dict) else None
+            cid = str(args.get("comp_id") or "all").strip()
+            inc_bars = bool(args.get("include_bars", False))
+            all_cids = ("psci_girder", "cross_girder", "solid_slab", "abutment", "psc_gad_bearings")
+            compat_map = {
+                c: check_component_shape_2d_compatibility(c, P=cur_p_s, shape_cfg=s_cfg)
+                for c in (all_cids if cid == "all" else (cid,))
+            }
+            out: dict[str, Any] = {"ok": True, "shape_compatibility": compat_map}
+            if cid != "all" and cid in all_cids:
+                reg_fn = {
+                    "psci_girder": get_psc_lgirder_live_registry,
+                    "cross_girder": get_cross_girder_live_registry,
+                    "solid_slab": get_deck_slab_live_registry,
+                    "abutment": get_abutment_live_registry,
+                    "psc_gad_bearings": get_gad_bearing_live_registry,
+                }[cid]
+                reg_res = reg_fn(app_P=cur_p_s, app_res=cur_res_s)
+                reg_inner = reg_res.get("registry") or {}
+                out["named_sheets"] = [
+                    {"sheet_id": s.get("sheet_id"), "sheet_title": s.get("sheet_title"), "scale": s.get("scale_hint") or s.get("scale")}
+                    for s in (reg_res.get("named_sheets") or [])
+                ]
+                bars_list = reg_inner.get("bars") or []
+                out["bar_count_2d"] = len(bars_list)
+                if cid != "psc_gad_bearings":
+                    c3d = get_component_native_3d_rebar_cage(cid, app_P=cur_p_s, app_res=cur_res_s, shape_cfg=s_cfg)
+                    out["native_3d_cage"] = bool(c3d.get("native_3d_cage"))
+                    out["bar_count_3d"] = int(c3d.get("mark_count") or 0)
+                if inc_bars and bars_list:
+                    out["bars"] = [
+                        {
+                            "mark": b.get("mark"),
+                            "dia_mm": b.get("dia_mm") or b.get("dia"),
+                            "spacing_spec": b.get("spacing_spec") or b.get("spacing_mm"),
+                            "qty": b.get("count_per_girder") or b.get("qty_per_abutment") or b.get("qty_per_span"),
+                            "cut_length_mm": b.get("cut_length_mm"),
+                            "steel_kg": b.get("steel_kg") or b.get("total_weight_kg"),
+                            "function": b.get("function") or b.get("structural_function"),
+                        }
+                        for b in bars_list[:60]
+                    ]
+            return out
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
     return {"ok": False, "error": f"Unknown server tool '{name}'."}
 
 
@@ -1487,8 +1792,34 @@ def _translate_client_tool_call(name: str, args: dict[str, Any]) -> dict[str, An
             "params": {k: v for k, v in args.items() if k in ("slot", "from_research", "count")},
             "background": False,
         }
+    if name == "update_component_shapes":
+        patch = args.get("patch") if isinstance(args.get("patch"), dict) else {}
+        preset_id = str(args.get("preset_id") or "").strip()
+        if not patch and not preset_id:
+            return None
+        return {
+            "type": "update_component_shapes",
+            "label": str(args.get("label") or (f"Apply Shape Preset ({preset_id})" if preset_id else "Update 3D/2D Component Shapes")),
+            "params": {"patch": patch, "preset_id": preset_id},
+            "background": False,
+        }
     if name == "export_deliverable":
         k = str(args.get("kind") or "handover_pack")
+        if k in ("psc_15sheet_zip", "psc_component_zip", "psc_sheet_pdf", "psc_sheet_dxf"):
+            cid = str(args.get("comp_id") or "psci_girder").strip()
+            sid = str(args.get("sheet_id") or "").strip()
+            lbl_map = {
+                "psc_15sheet_zip": "Export Complete 15-Sheet PSC Native AutoCAD + 5×3D Master Pack (.zip)",
+                "psc_component_zip": f"Export Native 3D + 2D AutoCAD Pack ({cid}) (.zip)",
+                "psc_sheet_pdf": f"Export White A1 Vector PDF ({cid}{' · ' + sid if sid else ''})",
+                "psc_sheet_dxf": f"Export Native AutoCAD R2018 DXF ({cid}{' · ' + sid if sid else ''})",
+            }
+            return {
+                "type": "export_psc_native",
+                "label": lbl_map[k],
+                "params": {"kind": k, "comp_id": cid, "sheet_id": sid},
+                "background": False,
+            }
         if k == "handover_pack":
             return {
                 "type": "export_handover_pack",

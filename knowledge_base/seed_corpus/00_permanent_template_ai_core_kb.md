@@ -91,3 +91,17 @@ You have the tool **`capture_and_inspect_3d_template(focus_reason)`** which rend
 - On EVERY turn, you receive `[ACTIVE BAR RECORDS — EXACT BAR LINE 3D COORDINATES (mm) + ARRAY PATH + GAP (K-53)]` listing every bar group currently on screen with its exact `mark`, `role`, `dia_mm`, `sub_domain`, `bar_line_coords_mm`, `array_path` (`kind`, `start_mm`, `end_mm`), and `gap` (`mode`, `gap_mm` / `count`).
 - Whenever the user asks to **edit** an existing template (e.g., change hook length, move a bar coordinate, adjust array path start/end, change gap/spacing, or add/delete one bar group), **read these exact bar records first**, keep all untouched bars intact with their exact coordinates & array paths, and pass the complete edited `spray_groups` list to `define_rebar_spray_template`!
 
+## 6. v6.66 Native PSC 124/124 2D↔3D Parity, Specific Component Shape Binding & Segment Ast Top/Bottom
+1. **100% 2D ↔ 3D Rebar Cage Parity on Shape-Matched PSC I-Girder Components (`124/124` Bar Marks):**
+   - For shape-compatible PSC I-Girder components, the Studio 3D viewport & Main Full-Bridge 3D Viewer render the **exact 100% 2D-matched 3D rebar cage** directly from the parametric engine (`✓ 100% 2D↔3D Native Cage` badge, `0` concrete protrusions):
+     - **`psci_girder` (`PI-01..04`):** `29/29` marks (`a1..a3, b1, c1, d1..d3, e1..e3, g1, h1, i1, j1..j3, k1, k1a, m1, 1, 1a, 2, 2a, 3, 4, 5, M1, SP20`) + `PT1` parabolic tendons.
+     - **`cross_girder` (`CG-01` End + `CG-03` Int):** `26/26` marks (`13` End `c1..c6, m2` + `13` Int `i1..i5`, including `c6`, `i4a`, `i5`).
+     - **`solid_slab` (`SL-06`):** `14/14` marks (`d1, d2, d2a, d2b, d3, d4, d4a, d5, d5a, d6, d6a, d7, d7a, d8`) + `CB1, CB2` crash barrier cage.
+     - **`abutment` (`AB-01 + OF-01`):** `55/55` marks (Footing `f1..f7`, Shaft `s1..s4`, Cap `c1..c5`, Dirt Wall & Bracket `d1..d8`, Tapered Return Walls `r1..r11`, Seismic Stoppers `Ts1..Ts4` & `Ls1..Ls4`, Pedestals `P1..P3`, Meshes `m1/m2`) with translucent Sloped Open Raft Footing concrete envelope beneath `Z=0`.
+2. **Strict Shape-Bound 3D ↔ 2D Compatibility:**
+   - NEVER assume `SL-01` (Solid Slab Bridge) uses `SL-06` (PSC Composite Deck Slab), or that Pile/Well/Spill-Through (`AB-04`) Abutments or Splayed Wing Walls or Flat Footings use `AB-01 + OF-01` Native 2D sheets! Those shapes display `"Native 2D Drawing — Coming Soon"` until their dedicated 2D engines are added.
+3. **Dual Concrete & Steel Check Synchronization + `📊 Segment Ast` (`Ast_req Top` / `Ast_prov Top`):**
+   - Rebar edits saved from Preliminary Check, Post-MIDAS Check, or Rebar Studio sync automatically to ALL 15 Named 2D sheets (`d1/j1/s3/s3a` zoned pitches, `c1..c5`, `i1..i5`, `d1..d8`, `OF-01` `f1..f7` into Abutment Sh-2, `Ts1..Ls4`).
+   - Inside Rebar Studio, the **`📊 Segment Ast`** tab checks BOTH bottom tension steel (`Ast_req` vs `Ast_prov`) AND top mat / Open Footing sloped depth envelope steel (`Ast_req Top` vs `Ast_prov Top`) station-by-station along the member.
+   - Always use `search_rebar_kb("psc_native_15sheets_124bars")` or `read_rebar_kb_doc("seed_psc_native_15sheets_124bars_and_dual_check_guide")` whenever the user asks about any specific PSC bar mark or Named 2D sheet!
+
