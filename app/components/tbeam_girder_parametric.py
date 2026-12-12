@@ -126,7 +126,7 @@ def build_tbeam_spec(
     ov = overrides if isinstance(overrides, dict) else {}
 
     n_spans = max(1, int(ov.get("n_spans") or P.get("spans") or P.get("num_spans") or 1))
-    raw_span = ov.get("span_m") or P.get("span") or P.get("span_m")
+    raw_span = ov.get("span_m") or ov.get("span") or P.get("span") or P.get("span_m")
     if raw_span is None and P.get("total"):
         raw_span = float(P["total"]) / float(n_spans)
     span_m = float(raw_span or 18.024)
@@ -135,7 +135,7 @@ def build_tbeam_spec(
     span_m = max(8.0, min(32.0, span_m))
     L_cc_brg = round(span_m * 1000.0)
 
-    n_girders = max(2, min(6, int(ov.get("n_girders") or P.get("nG") or P.get("nGirders") or P.get("girders") or 4)))
+    n_girders = max(2, min(6, int(ov.get("n_girders") or ov.get("nGirders") or P.get("nG") or P.get("nGirders") or P.get("girders") or 4)))
 
     deck_w = float(ov.get("deck_w") or ov.get("deckW") or P.get("deckW") or P.get("W") or P.get("w") or 12000.0)
     if deck_w < 100.0:
@@ -161,7 +161,7 @@ def build_tbeam_spec(
     girder_xs = [round(-0.5 * (n_girders - 1) * girder_spacing + i * girder_spacing, 1) for i in range(n_girders)]
 
     # Depths & 3-Zone Bulb-T profile
-    deck_t = float(ov.get("deck_t") or ov.get("slD") or P.get("ds") or P.get("slabT") or P.get("deckT") or 210.0)
+    deck_t = float(ov.get("deck_t") or ov.get("slabT") or ov.get("slD") or P.get("ds") or P.get("slabT") or P.get("deckT") or 210.0)
     if deck_t < 10.0:
         deck_t *= 1000.0
     deck_t = round(max(180.0, min(320.0, deck_t)))
@@ -177,13 +177,13 @@ def build_tbeam_spec(
     else:
         D_girder = round(max(950.0, D_total - deck_t))
 
-    bf_top = round(float(ov.get("bf_top") or P.get("topFlangeW") or 800.0))
+    bf_top = round(float(ov.get("bf_top") or ov.get("topFlangeW") or P.get("topFlangeW") or 800.0))
     bw_mid = float(ov.get("bw_mid") or ov.get("webB") or P.get("bw") or P.get("webT") or 300.0)
     if bw_mid < 10.0:
         bw_mid *= 1000.0
     bw_mid = round(bw_mid)
-    bw_bulb = round(float(ov.get("bw_bulb") or P.get("botFlangeW") or max(550.0, bw_mid + 325.0)))
-    if abs(bw_mid - 300.0) < 1 and not ov.get("bw_bulb") and not P.get("botFlangeW"):
+    bw_bulb = round(float(ov.get("bw_bulb") or ov.get("bulbW") or P.get("botFlangeW") or max(550.0, bw_mid + 325.0)))
+    if abs(bw_mid - 300.0) < 1 and not ov.get("bw_bulb") and not ov.get("bulbW") and not P.get("botFlangeW"):
         bw_bulb = 625.0
     h_bulb_vert = round(float(ov.get("h_bulb_vert") or 250.0))
     h_bulb_splay = round(float(ov.get("h_bulb_splay") or 150.0))
@@ -516,14 +516,23 @@ def build_tbeam_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
         y_sp += 1000.0
 
     # 3. Top Flange Bars 06 (mid) & 6a (end L-bent) + Haunch Bars 07 & 7a
+    #    Strict 3-zone concrete containment: bars inside end-block width (|x| <= bw_bulb/2 - cov - 12) drop 350-400mm
+    #    down into the solid end-block; outer flange wing bars bend horizontally inward inside top flange thickness!
     z_top = D - cov - 10.0
     top_xs = [-bf * 0.5 + cov + 18.0 + i * ((bf - 2 * cov - 36.0) / 5.0) for i in range(6)]
     y_lap_a = L_end + L_tap - 0.5 * float(spec["L_lap_top"])
     y_lap_b = L_end + L_tap + 0.5 * float(spec["L_lap_top"])
+    x_eb_lim = bb * 0.5 - cov - 12.0
     for x in top_xs:
         _add("06", [(x, y_lap_a, z_top), (x, L - y_lap_a, z_top)], gb["06"]["dia"], "#2563eb")
-        _add("6a", [(x, cov, z_top - 400.0), (x, cov, z_top - 14.0), (x, y_lap_b, z_top - 14.0)], gb["6a"]["dia"], "#1d4ed8")
-        _add("6a", [(x, L - y_lap_b, z_top - 14.0), (x, L - cov, z_top - 14.0), (x, L - cov, z_top - 400.0)], gb["6a"]["dia"], "#1d4ed8")
+        if abs(x) <= x_eb_lim:
+            _add("6a", [(x, cov, z_top - 400.0), (x, cov, z_top - 14.0), (x, y_lap_b, z_top - 14.0)], gb["6a"]["dia"], "#1d4ed8")
+            _add("6a", [(x, L - y_lap_b, z_top - 14.0), (x, L - cov, z_top - 14.0), (x, L - cov, z_top - 400.0)], gb["6a"]["dia"], "#1d4ed8")
+        else:
+            sgn_x = 1.0 if x >= 0 else -1.0
+            x_in_hk = x - sgn_x * min(180.0, abs(x) * 0.55)
+            _add("6a", [(x_in_hk, cov, z_top - 14.0), (x, cov, z_top - 14.0), (x, y_lap_b, z_top - 14.0)], gb["6a"]["dia"], "#1d4ed8")
+            _add("6a", [(x, L - y_lap_b, z_top - 14.0), (x, L - cov, z_top - 14.0), (x_in_hk, L - cov, z_top - 14.0)], gb["6a"]["dia"], "#1d4ed8")
 
     haunch_pts = [
         (-bf * 0.5 + cov + 15.0, D - t_top + 25.0),
@@ -533,8 +542,14 @@ def build_tbeam_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
     ]
     for hx, hz in haunch_pts:
         _add("07", [(hx, y_lap_a, hz), (hx, L - y_lap_a, hz)], 10, "#3b82f6")
-        _add("7a", [(hx, cov + 15.0, hz - 350.0), (hx, cov + 15.0, hz), (hx, y_lap_b, hz)], 10, "#1e40af")
-        _add("7a", [(hx, L - y_lap_b, hz), (hx, L - cov - 15.0, hz), (hx, L - cov - 15.0, hz - 350.0)], 10, "#1e40af")
+        if abs(hx) <= x_eb_lim:
+            _add("7a", [(hx, cov + 15.0, hz - 350.0), (hx, cov + 15.0, hz), (hx, y_lap_b, hz)], 10, "#1e40af")
+            _add("7a", [(hx, L - y_lap_b, hz), (hx, L - cov - 15.0, hz), (hx, L - cov - 15.0, hz - 350.0)], 10, "#1e40af")
+        else:
+            sgn_h = 1.0 if hx >= 0 else -1.0
+            hx_in = hx - sgn_h * min(160.0, abs(hx) * 0.50)
+            _add("7a", [(hx_in, cov + 15.0, hz), (hx, cov + 15.0, hz), (hx, y_lap_b, hz)], 10, "#1e40af")
+            _add("7a", [(hx, L - y_lap_b, hz), (hx, L - cov - 15.0, hz), (hx_in, L - cov - 15.0, hz)], 10, "#1e40af")
 
     # 4. Web Side-Face Bars 08 (Mid) & 09 (End -> Taper -> X-Cross Lap 1500mm)
     z_wf0 = hb_v + hb_s + 60.0
@@ -620,21 +635,41 @@ def build_tbeam_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
                 off = -187.5 + gi * 75.0
                 _add("MESH_A", [(-225.0, y_brg + off, zm), (225.0, y_brg + off, zm)], 8, "#059669", "REBAR_MESH")
                 _add("MESH_A", [(off, y_brg - 225.0, zm + 8.0), (off, y_brg + 225.0, zm + 8.0)], 8, "#059669", "REBAR_MESH")
-        # Crossed Figure-8 Lifting Hook
+        # Crossed Figure-8 Lifting Hook (strictly inside D + deck_t envelope)
+        z_hk_top = min(D + 180.0, D + deck_t - 25.0)
+        z_hk_sh = min(D + 140.0, z_hk_top - 25.0)
         _add("HOOK", [
             (0.0, y_brg - 280.0, 200.0), (0.0, y_brg - 80.0, 200.0),
-            (0.0, y_brg + 90.0, D + 140.0), (0.0, y_brg, D + 180.0),
-            (0.0, y_brg - 90.0, D + 140.0), (0.0, y_brg + 80.0, 200.0), (0.0, y_brg + 280.0, 200.0),
+            (0.0, y_brg + 90.0, z_hk_sh), (0.0, y_brg, z_hk_top),
+            (0.0, y_brg - 90.0, z_hk_sh), (0.0, y_brg + 80.0, 200.0), (0.0, y_brg + 280.0, 200.0),
         ], 13, "#d97706", "PT_ANCHOR")
 
-    # Containment Verification (0 protrusions outside girder concrete + deck projection envelope!)
+    # Exact 3-Zone Bulb-T Concrete Polygon Containment Verification (0 protrusions at EVERY (x, y, z)!)
+    def _exact_half_w(y_v: float, z_v: float) -> float:
+        if z_v > D:
+            return float(spec["deck_w"]) * 0.5
+        hw_w = _web_half_width_at(y_v, spec)
+        hb_h = bb * 0.5
+        hf_h = bf * 0.5
+        if z_v <= hb_v:
+            return max(hw_w, hb_h)
+        if z_v <= hb_v + hb_s:
+            t_s = (z_v - hb_v) / max(1.0, hb_s)
+            return max(hw_w, hb_h + t_s * (hw_w - hb_h))
+        if z_v >= D - t_top:
+            return max(hw_w, hf_h)
+        if z_v >= D - t_top - h_th:
+            t_s = (z_v - (D - t_top - h_th)) / max(1.0, h_th)
+            return max(hw_w, hw_w + t_s * (hf_h - hw_w))
+        return hw_w
+
     protrusions = 0
     for g in groups.values():
         for poly in g["polylines_raw_mm"]:
             for x, y, z in poly:
                 if y < 0.0 or y > L or z < 0.0 or z > D + deck_t:
                     protrusions += 1
-                elif abs(x) > max(bf, bb) * 0.5:
+                elif abs(x) > _exact_half_w(y, z) + 0.5:
                     protrusions += 1
 
     studio_groups = []

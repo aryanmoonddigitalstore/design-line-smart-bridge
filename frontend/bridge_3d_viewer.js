@@ -1451,6 +1451,54 @@
           syncedTemplates.rcc_girder = { id: "PI-01", name: `Native 2D↔3D PSC L-Girder (${lgPack.mark_count}/29 + PT1)`, studioComp: "psci_girder" };
         }
 
+        // K-221: RCC Bulb-T Longitudinal Girder (22/22 marks across EVERY girder in EVERY span, 1:1 with Bulb-T Concrete!)
+        const tbPack = nativeComps.tbeam_3g;
+        if (btNow === "tbeam" && tbPack && tbPack.native_3d_cage && Array.isArray(tbPack.studio_groups) && tbPack.studio_groups.length) {
+          const gYs = (tb && Array.isArray(tb.girder_y_m) && tb.girder_y_m.length) ? tb.girder_y_m : [-3.0, 0.0, 3.0];
+          const cD = tbPack.concrete_dims_mm || {};
+          const L_nat = Math.max(2000, Number(cD.L_girder || 19024));
+          const D_nat = Math.max(600, Number(cD.D_girder || 1590));
+          const bBulbNat = Math.max(350, Number(cD.bw_bulb || 625));
+          const bBulbLiveMm = Math.max(350, Math.round(((tb && tb.bulb_w_m) || 0.625) * 1000));
+          const xScTb = Math.min(1.0, bBulbLiveMm / bBulbNat);
+          tbPack.studio_groups.forEach(sg => {
+            const polysOut = [];
+            geo.spans.forEach((spn, spIdx) => {
+              if (!includeFullPolylines && spIdx > 0) return;
+              const xMidS = 0.5 * (spn.x_girder_start_m + spn.x_girder_end_m);
+              const LgMm = Math.max(2000, Math.round((spn.L_girder_m - 0.04) * 1000));
+              const DgMm = Math.max(600, Math.round((spn.D_total_m - wcThk - ds) * 1000));
+              const frlMid = 0.5 * (spn.frl_start_m + spn.frl_end_m);
+              const zBotS = frlMid - spn.D_total_m;
+              const ySc = LgMm / L_nat;
+              const zSc = DgMm / D_nat;
+              gYs.forEach(gy => {
+                (sg.polylines_3d_mm || []).forEach(poly => {
+                  if (Array.isArray(poly) && poly.length >= 2) {
+                    polysOut.push({
+                      applySkew: true,
+                      pts: poly.map(([xm, ym, zm]) => [xMidS + (ym * ySc) / 1000, Number(gy) + (xm * xScTb) / 1000, zBotS + (zm * zSc) / 1000]),
+                    });
+                  }
+                });
+              });
+            });
+            registerBarGroup({
+              source_mark: sg.mark,
+              component: "rcc_girder",
+              bucket: "super",
+              description: `[Native 2D↔3D RCC Bulb-T Girder] Mark ${sg.mark}`,
+              is2502_shape: "2D-Synced 3D",
+              role: _nativeRoleFor("tbeam_3g", sg),
+              dia_mm: Number(sg.dia_mm || 16),
+              total_bars: Math.max(1, polysOut.length),
+              cover_mm: 40,
+            }, polysOut);
+          });
+          syncedBySpray.add("rcc_girder");
+          syncedTemplates.rcc_girder = { id: "TB-01", name: `Native 2D↔3D RCC Bulb-T (${tbPack.mark_count}/22 Marks)`, studioComp: "tbeam_3g" };
+        }
+
         // K-214.2: PSC Deck Slab & Crash Barriers (14/14 marks + CB1/CB2 across EVERY span!)
         const dsPack = nativeComps.solid_slab;
         if (dsPack && dsPack.native_3d_cage && Array.isArray(dsPack.studio_groups) && dsPack.studio_groups.length) {
@@ -1545,18 +1593,22 @@
           syncedTemplates.cross_girder = { id: "CG-01+CG-03", name: "Native 2D↔3D Cross Girders (26/26 Marks)", studioComp: "cross_girder" };
         }
 
-        // K-214.4: PSC Wall Abutment + Open Raft + Return Walls + Dirt Wall + Stoppers + Pedestals (55/55 marks!)
+        // K-214.4 + K-221: Wall Abutment (AB-01 Open Raft OR AB-02 Shared Pile Abutment — exact Z-datum aligned!)
         const abPack = nativeComps.abutment;
         const wallAbtsNative = (geo.abutments || []).filter(ab => ab && ab.abutment_type !== "spill");
         if (wallAbtsNative.length && abPack && abPack.native_3d_cage && Array.isArray(abPack.studio_groups) && abPack.studio_groups.length) {
+          const isPileAbEng = String(abPack.abutment_engine || "") === "AB-02+PF-01";
+          const dPcapNatM = ((abPack.concrete_dims_mm && abPack.concrete_dims_mm.D_pcap) || 1800) / 1000;
           abPack.studio_groups.forEach(sg => {
-            const isFtgMark = /^f\d/i.test(String(sg.mark || ""));
+            const isFtgMark = isPileAbEng ? /^P\d/i.test(String(sg.mark || "")) : /^f\d/i.test(String(sg.mark || ""));
             const polysOut = [];
             wallAbtsNative.forEach((abSpec, aIdx) => {
               if (!includeFullPolylines && aIdx > 0) return;
               const xa = abSpec.chainage_m;
               const sgn = abSpec.backfill_sgn;
-              const zBaseA = abSpec.foundation ? abSpec.foundation.cap_top_rl_m : 0;
+              const capTopRl = abSpec.foundation ? abSpec.foundation.cap_top_rl_m : 0;
+              const capThkM = abSpec.foundation ? Number(abSpec.foundation.cap_thk_m || abSpec.foundation.thk_m || dPcapNatM) : dPcapNatM;
+              const zBaseA = isPileAbEng ? (capTopRl - capThkM) : capTopRl;
               (sg.polylines_3d_mm || []).forEach(poly => {
                 if (Array.isArray(poly) && poly.length >= 2) {
                   polysOut.push({
@@ -1580,7 +1632,11 @@
           });
           nativeAbutFootingDone = true;
           syncedBySpray.add("abutment");
-          syncedTemplates.abutment = { id: "AB-01+OF-01", name: `Native 2D↔3D Abutment (${abPack.mark_count}/55 Marks)`, studioComp: "abutment" };
+          syncedTemplates.abutment = {
+            id: isPileAbEng ? "AB-02+PF-01" : "AB-01+OF-01",
+            name: `Native 2D↔3D ${isPileAbEng ? "Pile " : ""}Abutment (${abPack.mark_count} Marks)`,
+            studioComp: "abutment",
+          };
         }
       }
 
@@ -4349,25 +4405,27 @@
         });
       }
 
-      // ---- 1. `tbeam` : 5-Zone Lofted RCC Bulb-T Girder + Skewed/Staggered Cross-Girders ----
+      // ---- 1. `tbeam` : 5-Zone Lofted Precast RCC Bulb-T Girder (Bottom Bulb + Top Flange + End Blocks) + Cross-Girders ----
       activeCompTag = "girder";
       if (stp === "tbeam") {
-        const Leb = Math.min(1.20, Math.max(0.75, Lg * 0.072));
-        const Lfl = Math.min(0.65, Lg * 0.045);
+        const Leb = Math.min(1.80, Math.max(0.95, Lg * 0.093));
+        const Lfl = Math.min(1.00, Math.max(0.65, Lg * 0.052));
         const rawSts = [xS, xS + Leb, xS + Leb + Lfl, (xS + xE) / 2, xE - Leb - Lfl, xE - Leb, xE];
-        const bw = tb.web_bw_m, bBulb = tb.bulb_w_m, hBulb = tb.bulb_h_m, hSplay = tb.bulb_splay_h_m, wHn = tb.haunch_w_m, hHn = tb.haunch_h_m;
+        const bw = tb.web_bw_m, bBulb = tb.bulb_w_m, hBulb = tb.bulb_h_m, hSplay = tb.bulb_splay_h_m;
+        const bTop = Math.max(bBulb + 0.14, 0.78), tTop = 0.15, hTopHn = Math.max(0.10, tb.haunch_h_m || 0.10);
 
         tb.girder_y_m.forEach(yg => {
           const gGeom = buildLoftedSolid(rawSts, (xCh, si) => {
             const zSlabBot = frlAt(xCh) - wcThk - ds;
             const zBot = frlAt(xCh) - D;
             const wWeb = (si <= 1 || si >= 5) ? bBulb : bw;
-            const wTop = wWeb / 2 + wHn, wBot = bBulb / 2, wMid = wWeb / 2;
+            const wTop = bTop / 2, wBot = bBulb / 2, wMid = wWeb / 2;
             return [
               [yg - wBot, zBot], [yg + wBot, zBot], [yg + wBot, zBot + hBulb],
-              [yg + wMid, zBot + hBulb + hSplay], [yg + wMid, zSlabBot - hHn],
-              [yg + wTop, zSlabBot], [yg - wTop, zSlabBot],
-              [yg - wMid, zSlabBot - hHn], [yg - wMid, zBot + hBulb + hSplay], [yg - wBot, zBot + hBulb],
+              [yg + wMid, zBot + hBulb + hSplay], [yg + wMid, zSlabBot - tTop - hTopHn],
+              [yg + wTop, zSlabBot - tTop], [yg + wTop, zSlabBot],
+              [yg - wTop, zSlabBot], [yg - wTop, zSlabBot - tTop],
+              [yg - wMid, zSlabBot - tTop - hTopHn], [yg - wMid, zBot + hBulb + hSplay], [yg - wBot, zBot + hBulb],
             ];
           }, true);
           addSolid(gGeom, mats.girderConc);

@@ -160,9 +160,10 @@
     if (tp !== "susp") {
       list.push("deck_slab");
     }
-    // Pure steel girder/truss/arch/suspension/composite-steel-cable-stayed girders are structural steel — NEVER show RCC girder templates for them!
-    const isSteelSuper = tp === "splate" || tp === "sbox" || tp === "truss" || tp === "arch" || tp === "susp" || (tp === "cs" && p.csDeck === "comp");
-    if (!isSteelSuper) {
+    // Pure truss/arch/suspension/steel-cable-stayed girders have no RCC/composite girder studio card;
+    // Composite Steel Plate/Box bridges (`splate`, `sbox`) expose `composite_steel_girder` (CSG-01 + Composite Deck)!
+    const isPureSteelNoGirder = tp === "truss" || tp === "arch" || tp === "susp" || (tp === "cs" && p.csDeck === "comp");
+    if (!isPureSteelNoGirder) {
       list.push("rcc_girder");
     }
     if (tp === "tbeam" || tp === "psci") {
@@ -210,6 +211,7 @@
     if (compKey === "rcc_girder") {
       if (bt === "slab") return "solid_slab";
       if (bt === "psci") return "psci_girder";
+      if (bt === "splate" || bt === "sbox" || bt === "composite") return "composite_steel_girder";
       if (bt === "box" || bt === "extra" || (bt === "cs" && p.csDeck !== "comp")) return "psc_box_1cell";
       return "tbeam_3g";
     }
@@ -1662,9 +1664,11 @@
         chosenEv = optimizeTemplate(defMatch, dem, prefOv);
       } else {
         // K-155/K-158: Auto-select each component's Built-In Standard Default (100% synced with Python 3D DXF Exporter & 15-Sheet PSC Pack) unless user clicked Auto Economical (`force_auto`)!
+        const abFndKindNow = String((r && r.ab && r.ab.f && r.ab.f.kind) || p.foundAbut || p.af || p.found || "").toLowerCase();
         const BUILTIN_DEFAULT_BY_STUDIO = {
           tbeam_3g: "TB-01",
           psci_girder: "PI-01",
+          composite_steel_girder: "CSG-01",
           psc_box_1cell: "PB-01",
           cross_girder: "CG-01",
           // Girder decks span transversely between girders -> transverse-main deck SL-06; solid-slab bridges keep SL-01.
@@ -1676,7 +1680,7 @@
           pile_cap: "PL-01",
           open_footing: "OF-01",
           well_caisson: "WL-01",
-          abutment: "AB-01",
+          abutment: abFndKindNow.includes("pile") ? "AB-02" : "AB-01",
         };
         const stdDefId = BUILTIN_DEFAULT_BY_STUDIO[activeStudioComp] || "";
         const stdDefEntry = stdDefId ? ranked.find(x => x.tpl && x.tpl.id === stdDefId) : null;

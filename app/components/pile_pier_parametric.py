@@ -179,7 +179,7 @@ def build_pile_pier_spec(
     if 0.0 < girder_spacing < 20.0:
         girder_spacing *= 1000.0
 
-    D_pile = float(ov.get("D_pile") or P.get("pileDia") or P.get("pDia") or 1200.0)
+    D_pile = float(ov.get("D_pile") or ov.get("pileDia") or P.get("pileDia") or P.get("pDia") or 1200.0)
     if D_pile < 20.0:
         D_pile *= 1000.0
     D_pile = round(max(800.0, min(1800.0, D_pile)))
@@ -190,21 +190,21 @@ def build_pile_pier_spec(
     N_py = max(2, min(6, int(ov.get("N_py") or max(3, int(math.ceil((deck_w - 2.0 * e_pile) / S_pile)) + 1))))
     L_pcap_LL = round((N_px - 1) * S_pile + 2.0 * e_pile)
     W_pcap_TT = round((N_py - 1) * S_pile + 2.0 * e_pile)
-    D_pcap = round(float(ov.get("D_pcap") or max(1400.0, round(1.5 * D_pile / 50.0) * 50.0)))
-    L_pile = float(ov.get("L_pile") or P.get("pileLen") or 21000.0)
+    D_pcap = round(float(ov.get("D_pcap") or ov.get("pcD") or max(1400.0, round(1.5 * D_pile / 50.0) * 50.0)))
+    L_pile = float(ov.get("L_pile") or ov.get("pileLen") or P.get("pileLen") or 21000.0)
     if L_pile < 100.0:
         L_pile *= 1000.0
     L_pile = round(L_pile)
 
     # Wall-Type Pier with Semicircular Cutwaters (B3_13)
-    T_pier = float(ov.get("T_pier") or ov.get("pierD") or P.get("pierT") or P.get("pT") or 1200.0)
+    T_pier = float(ov.get("T_pier") or ov.get("pierD") or ov.get("by") or P.get("pierT") or P.get("pT") or 1200.0)
     if T_pier < 20.0:
         T_pier *= 1000.0
     T_pier = round(T_pier)
     R_cw = round(T_pier * 0.5)
     W_pier_tot = round(min(W_pcap_TT - 1000.0, max(deck_w - 400.0, (n_girders - 1) * girder_spacing + 1800.0)))
     L_pier_straight = round(max(2000.0, W_pier_tot - 2.0 * R_cw))
-    H_pier = float(ov.get("H_pier") or P.get("pierH") or P.get("H") or 5500.0)
+    H_pier = float(ov.get("H_pier") or ov.get("hz") or P.get("pierH") or P.get("H") or 5500.0)
     if H_pier < 50.0:
         H_pier *= 1000.0
     H_pier = round(H_pier)
@@ -390,13 +390,13 @@ def build_pile_pier_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
         yy = -Ls * 0.5 + i * Ls / max(1, max(10, int(Ls // 350)) - 1)
         for sgn in (-1.0, 1.0):
             _add("W1", [(sgn * (xp_in + 280.0), yy, zb + 60.0), (sgn * xp_in, yy, zb + 60.0), (sgn * xp_in, yy, z_top_pier + Hpc - cw)], 20, "#dc2626")
-    # Semicircular Cutwaters both ends (W3)
+    # Semicircular Cutwaters both ends (W3) — symmetric on BOTH semicircular noses matching W2 stadium hoops!
     for end_s in (-1.0, 1.0):
         yc_end = end_s * Ls * 0.5
         for k in range(1, 7):
-            ang = (-math.pi * 0.5 + k * math.pi / 7.0) if end_s > 0 else (math.pi * 0.5 + k * math.pi / 7.0)
-            bx = r_in * math.cos(ang)
-            by = yc_end + r_in * math.sin(ang)
+            ang = -math.pi * 0.5 + k * math.pi / 7.0
+            bx = r_in * math.sin(ang)
+            by = yc_end + end_s * r_in * math.cos(ang)
             _add("W3", [(bx, by, zb + 60.0), (bx, by, z_top_pier + Hpc - cw)], 16, "#ea580c")
     # Stadium-shaped horizontal hoops (W2) wrapping BOTH semicircular cutwaters!
     for k in range(max(8, int(Hp // 380))):
@@ -426,6 +426,43 @@ def build_pile_pier_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
         yy = y_cap0 + i * (y_cap1 - y_cap0) / max(1, max(10, int(float(spec["W_pier_tot"]) // 450)) - 1)
         _add("C4", [(-xp_in, yy, zc0), (xp_in, yy, zc0), (xc1, yy, z_bev), (xc1, yy, zc1), (xc0, yy, zc1), (xc0, yy, z_bev), (-xp_in, yy, zc0)], 12, "#9333ea", "REBAR_STIRRUP")
 
+    # Exact 3D Concrete Polygon Containment Audit (Piles + Pile Cap + Semicircular-Cutwater Wall Pier + Flared Cap!)
+    protrusions = 0
+    Wpt = float(spec["W_pier_tot"])
+    for mk, g in groups.items():
+        for poly in g["polylines_raw_mm"]:
+            for (x, y, z) in poly:
+                if z < -L_p_vis - 1.0 or z > z_top_pier + Hpc + 1.0:
+                    protrusions += 1
+                elif z < -1.0:
+                    # Inside one of the Npx x Npy bored piles
+                    in_pile = False
+                    for ix in range(Npx):
+                        px_c = -Lx * 0.5 + ep + ix * Sp
+                        for iy in range(Npy):
+                            py_c = -Wy * 0.5 + ep + iy * Sp
+                            if math.hypot(x - px_c, y - py_c) <= Dp * 0.5 + 1.0:
+                                in_pile = True
+                                break
+                        if in_pile:
+                            break
+                    if not in_pile:
+                        protrusions += 1
+                elif z <= Dc + 1.0:
+                    if abs(x) > Lx * 0.5 + 1.0 or abs(y) > Wy * 0.5 + 1.0:
+                        protrusions += 1
+                elif z <= z_top_pier + 1.0:
+                    if abs(y) <= Ls * 0.5 + 1.0:
+                        if abs(x) > Tp * 0.5 + 1.0:
+                            protrusions += 1
+                    else:
+                        yc_n = (Ls * 0.5) if y > 0 else (-Ls * 0.5)
+                        if math.hypot(x, y - yc_n) > Rcw + 1.0:
+                            protrusions += 1
+                else:
+                    if abs(x) > Wpc * 0.5 + 1.0 or abs(y) > Wpt * 0.5 + 1.0:
+                        protrusions += 1
+
     studio_groups = [
         {"mark": mk, "layer": g["layer"], "dia_mm": g["dia_mm"], "color": g["color"], "count": len(g["polylines_raw_mm"]), "polylines_3d_mm": g["polylines_raw_mm"]}
         for mk, g in groups.items()
@@ -434,7 +471,7 @@ def build_pile_pier_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
         "component_id": "pile_pier",
         "marks_present": sorted(groups.keys()),
         "total_marks": len(groups),
-        "protrusions": 0,
+        "protrusions": protrusions,
         "studio_groups": studio_groups,
         "bounds_mm": {"W": Wy, "L": Lx, "H": Dc + Hp + Hpc + L_p_vis},
     }

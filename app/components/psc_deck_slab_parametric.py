@@ -809,36 +809,47 @@ def build_deck_slab_3d_rebar_cage(spec: dict[str, Any], include_crash_barrier: b
                     (xx, y_top_7a, z_face + end_sgn * (lip_o + end_w + d7a_proj)),
                 ])
 
-    # 5. Crash Barrier 3D Rebar (CB1 profiled stirrups + CB2 8 longitudinal bars/side on separate layer REBAR_CB!)
+    # 5. Crash Barrier 3D Rebar (CB1 profiled stirrups + CB2 8 longitudinal bars/side — EXACT IRC:5 NJ slope containment!)
     if include_crash_barrier:
         cb_h = 950.0
-        cb_top_w = 175.0
         n_cb_st = max(14, min(36, int(round(L / 1200.0)) + 1))
+
+        def _nj_w_at(dz_a: float) -> float:
+            if dz_a <= 75.0:
+                return cb_w
+            if dz_a <= 330.0:
+                t_b = (dz_a - 75.0) / (330.0 - 75.0)
+                return cb_w * (1.0 - t_b * (1.0 - 0.52))
+            t_u = min(1.0, (dz_a - 330.0) / max(1.0, cb_h - 330.0))
+            return cb_w * (0.52 - t_u * (0.52 - 0.38))
+
         for sgn in (-1.0, 1.0):
             x_out = sgn * (hw - cov)
-            x_in_b = sgn * (hw - cb_w + cov)
-            x_in_t = sgn * (hw - cb_top_w + cov)
+            x_in_toe = sgn * (hw - cb_w + cov)
+            x_in_knee = sgn * (hw - _nj_w_at(330.0) + cov)
+            x_in_top = sgn * (hw - _nj_w_at(cb_h - cov) + cov)
             y_base = _deck_top_y(sgn * (hw - cb_w / 2.0), D, dt, cam)
             y_anch = _deck_bot_y(sgn * (hw - cb_w / 2.0), D, cam) + cov + 20.0
-            y_mid1 = y_base + 275.0
+            y_toe = y_base + 75.0
+            y_knee = y_base + 330.0
             y_top = y_base + cb_h - cov
             for kc in range(n_cb_st):
                 zz = cov + 150.0 + kc * (L - 2 * cov - 300.0) / max(1, n_cb_st - 1)
                 _add("CB1", [
-                    (x_in_b, y_anch, zz), (x_in_b, y_mid1, zz),
-                    (x_in_t, y_top, zz), (x_out, y_top, zz),
-                    (x_out, y_anch, zz),
+                    (x_in_toe, y_anch, zz), (x_in_toe, y_toe, zz),
+                    (x_in_knee, y_knee, zz), (x_in_top, y_top, zz),
+                    (x_out, y_top, zz), (x_out, y_anch, zz),
                 ])
-            # 8 longitudinal CB2 bars distributed along outer & inner faces of each crash barrier
+            # 8 longitudinal CB2 bars distributed strictly along outer & exact sloped inner NJ faces
             cb2_pts = [
                 (x_out - sgn * 14.0, y_base + 120.0),
                 (x_out - sgn * 14.0, y_base + 380.0),
                 (x_out - sgn * 14.0, y_base + 650.0),
                 (x_out - sgn * 14.0, y_top - 16.0),
-                (x_in_t + sgn * 14.0, y_top - 16.0),
-                (x_in_t + sgn * 14.0, y_base + 650.0),
-                (x_in_b + sgn * 14.0, y_base + 380.0),
-                (x_in_b + sgn * 14.0, y_base + 120.0),
+                (sgn * (hw - _nj_w_at(cb_h - cov - 16.0) + cov + 14.0), y_top - 16.0),
+                (sgn * (hw - _nj_w_at(650.0) + cov + 14.0), y_base + 650.0),
+                (sgn * (hw - _nj_w_at(380.0) + cov + 14.0), y_base + 380.0),
+                (sgn * (hw - _nj_w_at(120.0) + cov + 14.0), y_base + 120.0),
             ]
             for cx, cy in cb2_pts:
                 _add("CB2", [(cx, cy, cov), (cx, cy, L - cov)])

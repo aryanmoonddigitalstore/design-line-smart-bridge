@@ -468,7 +468,7 @@ def check_component_shape_2d_compatibility(
             reasons.append(f"Active 3D template '{tid}' is a Solid Slab Bridge shape, whereas Native 2D Sheet 01–02 is shape-locked to Composite Deck Slab (SL-06).")
     elif cid == "abutment":
         abut_type = str(p_d.get("abutType") or p_d.get("abut") or "").strip().lower()
-        found_ab = str(p_d.get("foundAbut") or p_d.get("found") or "").strip().lower()
+        found_ab = str(p_d.get("foundAbut") or p_d.get("af") or p_d.get("found") or "").strip().lower()
         is_pile_abut = "pile" in found_ab
         if abut_type and abut_type not in ("wall", "cantilever", "solid", "rcc_wall"):
             reasons.append(f"Active abutment shape '{abut_type}' does not match Wall Abutment + Dirt Wall + Return Walls (AB-01 / AB-02).")
@@ -1019,7 +1019,8 @@ def get_abutment_live_registry(
 def _is_pile_foundation_P(app_P: dict[str, Any] | None, key: str = "foundAbut") -> bool:
     if not isinstance(app_P, dict):
         return False
-    val = str(app_P.get(key) or app_P.get("found") or "").strip().lower()
+    alt_k = "af" if key == "foundAbut" else ("pf" if key == "foundPier" else "")
+    val = str(app_P.get(key) or (app_P.get(alt_k) if alt_k else "") or app_P.get("found") or "").strip().lower()
     return "pile" in val
 
 
@@ -3092,10 +3093,22 @@ def get_component_native_3d_rebar_cage(
             "studio_groups": cage["studio_groups"],
             "concrete_dims_mm": {
                 "L_slab": float(spec["L_slab"]),
+                "L_steel": float(spec["L_steel"]),
                 "D_steel": float(spec["D_steel"]),
                 "deck_t": float(spec["deck_t"]),
                 "D_total": float(spec["D_total"]),
                 "deck_w": float(spec["deck_w"]),
+                "cb_w": float(spec["cb_w"]),
+                "bf_top": float(spec["bf_top"]),
+                "tf_top": float(spec["tf_top"]),
+                "bf_bot": float(spec["bf_bot"]),
+                "tf_bot": float(spec["tf_bot"]),
+                "tw": float(spec["tw"]),
+                "brg_to_exp": float(spec["brg_to_exp"]),
+                "exp_gap": float(spec["exp_gap"]),
+                "end_xg_D": float(spec["end_xg_D"]),
+                "n_kframes": int(spec["n_kframes"]),
+                "stud_h": float(spec["stud_h"]),
                 "n_girders": int(spec["n_girders"]),
                 "girder_spacing": float(spec["girder_spacing"]),
                 "girder_xs": [float(x) for x in spec["girder_xs"]],
@@ -3118,13 +3131,22 @@ def get_component_native_3d_rebar_cage(
             "studio_groups": cage["studio_groups"],
             "concrete_dims_mm": {
                 "L_girder": float(spec["L_girder"]),
+                "L_end_solid": float(spec["L_end_solid"]),
+                "L_taper": float(spec["L_taper"]),
+                "a_brg": float(spec["a_brg"]),
                 "D_girder": float(spec["D_girder"]),
                 "D_total": float(spec["D_total"]),
                 "deck_t": float(spec["deck_t"]),
                 "deck_w": float(spec["deck_w"]),
+                "cb_w": float(spec["cb_w"]),
                 "bf_top": float(spec["bf_top"]),
                 "bw_mid": float(spec["bw_mid"]),
                 "bw_bulb": float(spec["bw_bulb"]),
+                "h_bulb_vert": float(spec["h_bulb_vert"]),
+                "h_bulb_splay": float(spec["h_bulb_splay"]),
+                "t_top_avg": float(spec["t_top_avg"]),
+                "h_top_haunch": float(spec["h_top_haunch"]),
+                "h_top_haunch_end": float(spec["h_top_haunch_end"]),
                 "n_girders": int(spec["n_girders"]),
                 "girder_spacing": float(spec["girder_spacing"]),
                 "girder_xs": [float(x) for x in spec["girder_xs"]],
@@ -3179,14 +3201,25 @@ def get_component_native_3d_rebar_cage(
                 "W_pcap_TT": float(spec["W_pcap_TT"]),
                 "D_pcap": float(spec["D_pcap"]),
                 "D_pile": float(spec["D_pile"]),
+                "S_pile": float(spec["S_pile"]),
+                "e_pile": float(spec["e_pile"]),
+                "N_px": int(spec["N_px"]),
+                "N_py": int(spec["N_py"]),
+                "L_pile_vis": float(min(4500.0, float(spec["L_pile"]))),
                 "n_piles": int(spec["n_piles"]),
                 "T_stem": float(spec["T_stem"]),
                 "H_stem": float(spec["H_stem"]),
                 "W_abut": float(spec["W_abut"]),
                 "W_cap": float(spec["W_cap"]),
                 "H_cap": float(spec["H_cap"]),
+                "H_cap_bevel": float(spec["H_cap_bevel"]),
+                "H_cap_vert": float(spec["H_cap_vert"]),
                 "T_dirt": float(spec["T_dirt"]),
                 "H_dirt": float(spec["H_dirt"]),
+                "T_ret": float(spec["T_ret"]),
+                "L_ret": float(spec["L_ret"]),
+                "corbel_proj": float(spec["corbel_proj"]),
+                "corbel_h": float(spec["corbel_h"]),
             },
         }
 
@@ -3212,12 +3245,26 @@ def get_component_native_3d_rebar_cage(
                 "W_pcap_TT": float(spec["W_pcap_TT"]),
                 "D_pcap": float(spec["D_pcap"]),
                 "D_pile": float(spec["D_pile"]),
+                "S_pile": float(spec["S_pile"]),
+                "e_pile": float(spec["e_pile"]),
+                "N_px": int(spec["N_px"]),
+                "N_py": int(spec["N_py"]),
+                "L_pile_vis": float(min(4500.0, float(spec["L_pile"]))),
                 "n_piles": int(spec["n_piles"]),
                 "T_pier": float(spec["T_pier"]),
+                "R_cw": float(spec["R_cw"]),
+                "L_pier_straight": float(spec["L_pier_straight"]),
                 "W_pier_tot": float(spec["W_pier_tot"]),
                 "H_pier": float(spec["H_pier"]),
                 "W_piercap_LL": float(spec["W_piercap_LL"]),
                 "H_piercap": float(spec["H_piercap"]),
+                "H_piercap_bevel": float(spec["H_piercap_bevel"]),
+                "H_piercap_vert": float(spec["H_piercap_vert"]),
+                "ped_L_LL": float(spec["ped_L_LL"]),
+                "ped_W_TT": float(spec["ped_W_TT"]),
+                "ped_H": float(spec["ped_H"]),
+                "n_girders": int(spec["n_girders"]),
+                "girder_spacing": float(spec["girder_spacing"]),
             },
         }
 
@@ -3236,10 +3283,18 @@ def get_component_native_3d_rebar_cage(
             "studio_groups": cage["studio_groups"],
             "concrete_dims_mm": {
                 "L": float(spec.get("L_total") or cage["bounds_mm"]["L"]),
+                "L_end_solid": float(spec.get("L_end_solid") or 2300.0),
+                "L_taper": float(spec.get("L_taper") or 2000.0),
                 "D": float(spec.get("D") or 2800.0),
+                "deck_t": float(spec.get("deck_t") or 220.0),
+                "deck_proj": float(spec.get("deck_proj") or 160.0),
                 "bf_top": float(spec.get("bf_top") or 1000.0),
                 "bw_end": float(spec.get("bw_end") or 900.0),
                 "bw_mid": float(spec.get("bw_mid") or 300.0),
+                "tf_edge": float(spec.get("tf_edge") or 150.0),
+                "tf_haunch": float(spec.get("tf_haunch") or 150.0),
+                "tb_edge": float(spec.get("tb_edge") or 250.0),
+                "tb_haunch": float(spec.get("tb_haunch") or 300.0),
                 "n_girders": int(spec.get("n_girders") or 3),
                 "deck_w": float(spec.get("deck_w") or 8400.0),
                 "girder_spacing": float(spec.get("girder_spacing") or 3000.0),

@@ -253,6 +253,25 @@
         { id: "L6", mark: "OF6", role: "skin", desc: "Pier Starter Dowels (90° L-Base on Bot Mat)", shape: "11 (L-Hook)", dia: 25, altDia: 0, mode: "count", qty: 20, visible: true, color: "#10b981" },
       ],
     },
+    composite_steel_girder: {
+      id: "composite_steel_girder", name: "Composite Steel Plate Girder & RCC Deck", short: "Composite Steel Girder", bridgeKey: "rcc_girder",
+      defaultCover: 40,
+      params: [
+        { key: "deckW", label: "Deck Width W (mm)", min: 6500, max: 18000, step: 250, val: 11850 },
+        { key: "girderD", label: "Steel Girder Depth Ds (mm)", min: 1000, max: 3200, step: 50, val: 2100 },
+        { key: "slabT", label: "Composite Deck Slab ts (mm)", min: 200, max: 320, step: 10, val: 250 },
+        { key: "span", label: "Span Length L (mm)", min: 12000, max: 60000, step: 500, val: 36000 },
+        { key: "nGirders", label: "No. of Steel Girders", min: 2, max: 6, step: 1, val: 4 },
+      ],
+      defaultLayers: () => [
+        { id: "L1", mark: "DS-1", role: "deck_tr", desc: "Composite Deck Top Transverse Main U-Bars", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#dc2626" },
+        { id: "L2", mark: "DS-2", role: "main", desc: "Composite Deck Bottom Transverse Main U-Bars", shape: "21 (U-Bar)", dia: 16, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#2563eb" },
+        { id: "L3", mark: "DS-4", role: "top_bar", desc: "Deck Top Longitudinal Distribution Bars", shape: "21 (U-Bar)", dia: 12, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#16a34a" },
+        { id: "L4", mark: "DS-5", role: "link", desc: "Deck Bottom Longitudinal Distribution Bars", shape: "00 (Straight)", dia: 12, altDia: 0, mode: "spacing", qty: 150, visible: true, color: "#0284c7" },
+        { id: "L5", mark: "DS-15", role: "cb_loop", desc: "M40 New Jersey Crash Barrier Stirrups (IRC:5)", shape: "21 (U-Bar)", dia: 12, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#ec4899" },
+        { id: "L6", mark: "DS-14", role: "cb_long", desc: "M40 Crash Barrier Longitudinal Bars", shape: "00 (Straight)", dia: 12, altDia: 0, mode: "count", qty: 10, visible: true, color: "#db2777" },
+      ],
+    },
     well_caisson: {
       id: "well_caisson", name: "Circular Hollow RCC Well Foundation & Cap", short: "Well Foundation", bridgeKey: "foundation",
       defaultCover: 75,
@@ -426,6 +445,14 @@
       { role: "top_bar", label: "Solid Well Cap Y-Dir Heavy 2-Mat", mode: "spacing", shape: "21 (U-Bar)", color: "#a855f7" },
       { role: "curb_diag", label: "37° Tapered Well Curb Cutting-Edge Diagonals", mode: "count", shape: "11 (L-Hook)", color: "#ec4899" },
       { role: "rad_link", label: "Radial Through-Steining Bond Cross-Links", mode: "count", shape: "31 (Crosstie)", color: "#84cc16" },
+    ],
+    composite_steel_girder: [
+      { role: "deck_tr", label: "Composite Deck Top Transverse Main U-Bars (DS-1)", mode: "spacing", shape: "21 (U-Bar)", color: "#dc2626" },
+      { role: "main", label: "Composite Deck Bottom Transverse Main U-Bars (DS-2)", mode: "spacing", shape: "21 (U-Bar)", color: "#2563eb" },
+      { role: "top_bar", label: "Deck Top Longitudinal Distribution Bars (DS-4)", mode: "spacing", shape: "21 (U-Bar)", color: "#16a34a" },
+      { role: "link", label: "Deck Bottom Longitudinal Distribution Bars (DS-5)", mode: "spacing", shape: "00 (Straight)", color: "#0284c7" },
+      { role: "cb_loop", label: "M40 New Jersey Crash Barrier Stirrups (DS-15)", mode: "spacing", shape: "21 (U-Bar)", color: "#ec4899" },
+      { role: "cb_long", label: "M40 Crash Barrier Longitudinal Bars (DS-14)", mode: "count", shape: "00 (Straight)", color: "#db2777" },
     ],
   };
 
@@ -782,6 +809,7 @@
     if (bridgeCompKey === "rcc_girder") {
       if (bt === "slab") return "solid_slab";
       if (bt === "psci") return "psci_girder";
+      if (bt === "splate" || bt === "sbox" || bt === "composite") return "composite_steel_girder";
       if (bt === "box" || bt === "extra" || (bt === "cs" && pObj && pObj.csDeck !== "comp")) return "psc_box_1cell";
       return "tbeam_3g";
     }
@@ -851,9 +879,16 @@
         state.params.deckW = clamp(W_mm, 6500, 16000);
         state.params.span = clamp(L_mm, 10000, 32000);
         state.params.girderD = clamp(Math.round((liveDepthM || 1.6) * 1000), 1000, 2800);
-        state.params.webB = clamp(Math.round(((S && S.bw) || pObj.bw || 0.40) * 1000), 300, 650);
-        state.params.slabT = clamp(Math.round((liveDsM || 0.225) * 1000), 200, 360);
-        state.params.nGirders = clamp(Math.round(pObj.midasNgOv || (S && S.nG) || 3), 2, 6);
+        state.params.webB = clamp(Math.round(((S && S.bw) || pObj.bw || 0.30) * 1000), 250, 650);
+        state.params.slabT = clamp(Math.round((liveDsM || 0.21) * 1000), 180, 360);
+        state.params.nGirders = clamp(Math.round(pObj.midasNgOv || (S && S.nG) || pObj.nG || 4), 2, 6);
+      } else if (cid === "composite_steel_girder") {
+        state.params.deckW = clamp(W_mm, 6500, 18000);
+        state.params.span = clamp(L_mm, 12000, 60000);
+        const steelDsMm = liveDepthM ? Math.round((liveDepthM - (liveDsM || 0.25)) * 1000) : 2100;
+        state.params.girderD = clamp(steelDsMm, 1000, 3200);
+        state.params.slabT = clamp(Math.round((liveDsM || 0.25) * 1000), 200, 320);
+        state.params.nGirders = clamp(Math.round(pObj.midasNgOv || (S && S.nG) || pObj.nG || 4), 2, 6);
       } else if (cid === "solid_slab") {
         state.params.slW = clamp(W_mm, 6500, 18000);
         state.params.slL = clamp(L_mm, 4000, 60000);
@@ -1086,6 +1121,10 @@
       const webH = Math.max(400, p.girderD - p.slabT);
       concVol = ((p.deckW * p.slabT + nG * p.webB * webH) * p.span) / 1e9;
       spanOrH = p.span; widthMm = p.deckW; depthMm = p.girderD;
+    } else if (cid === "composite_steel_girder") {
+      const dsC = p.slabT || 250, wC = p.deckW || 11850, lC = p.span || 36000;
+      concVol = (wC * dsC * lC) / 1e9;
+      spanOrH = lC; widthMm = wC; depthMm = dsC;
     } else if (cid === "psci_girder") {
       concVol = (window.DL_REBAR_SPRAY && typeof window.DL_REBAR_SPRAY.concreteVolumeM3 === "function")
         ? window.DL_REBAR_SPRAY.concreteVolumeM3("psci_girder", p)
@@ -1587,11 +1626,13 @@
     const layersSig = (state.layers || []).map(l => `${l.mark || l.id}:${l.dia}:${l.qty}:${l.endPitchMm || ""}:${l.midPitchMm || ""}:${l.visible !== false ? 1 : 0}`).join("|");
     return [
       cid,
-      state.activeTplId || "",
+      state.activeTemplateId || "",
       state.cover || 50,
       P_live.type || "",
       P_live.foundAbut || P_live.found || "",
+      P_live.foundPier || P_live.found || "",
       P_live.abutType || P_live.abut || "",
+      P_live.pierType || P_live.pier || "",
       JSON.stringify(p || {}),
       JSON.stringify(shapeCfg || {}),
       layersSig,
@@ -1621,7 +1662,7 @@
           params: p || {},
           layers: state.layers || [],
           cover: Number(state.cover) || 50,
-          active_template_id: state.activeTplId || "",
+          active_template_id: state.activeTemplateId || "",
           shape_cfg: shapeCfg,
           include_footing: true,
           include_crash_barrier: true,
@@ -1698,6 +1739,15 @@
     let spanVisScale = 1.0;
     const pLenPileCap = 3.2;
 
+    // Resolve Unified 2D<->3D Native Rebar Cage BEFORE building 3D concrete envelopes (K-221) so concrete
+    // geometry ALWAYS matches the exact bar cage dimensions (0.0 mm drift across ALL templates & bridge types!).
+    const visP = cid === "pile_cap" ? { ...p, pileLen: pLenPileCap * 1000 } : p;
+    const nativeCage = (!previewOpts || !previewOpts.forceSprayOnly) ? _getOrFetchNative3DCage(cid, visP) : null;
+    const usedNative3D = Boolean(nativeCage && nativeCage.native_3d_cage && Array.isArray(nativeCage.studio_groups) && nativeCage.studio_groups.length > 0);
+    const cDims = usedNative3D ? (nativeCage.concrete_dims_mm || {}) : {};
+    const isNativePilePier = usedNative3D && String(nativeCage.pier_engine || "") === "PR-01+PF-02";
+    const isNativePileAbut = usedNative3D && String(nativeCage.abutment_engine || "") === "AB-02+PF-01";
+
     // Helper to append IRC:5 Fig. 7 / MoRTH Type-A New Jersey Profiled Crash Barriers on BOTH Deck Edges
     const addCrashBarriers3D = (deckW_m, deckTop_m, len_m, cbW_m = 0.45, cbH_m = 0.95, zCenter_m = 0) => {
       [-1, 1].forEach(sgn => {
@@ -1717,7 +1767,179 @@
       });
     };
 
-    // 1. Build crisp semi-transparent 3D Concrete Envelopes (Imported Custom 3D .LSP Shape OR Built-in 13 Bridge Components!)
+    // Helper: Build exact 3-Zone Precast Bulb-T / Bulb-I Girder (End-Block -> 3-Step Taper -> Mid-Span Bulb-I)
+    const add3ZoneBulbGirder3D = (gx, len_m, eb_m, tap_m, Dg_m, topFw_m, wb_m, bulbW_m, zBot_m, zBotH_m, zTopF_m, zTopH_m) => {
+      const midLen = Math.max(0.4, len_m - 2 * (eb_m + tap_m));
+      const makeProf = wWebHere => {
+        const wCl = Math.max(wb_m, Math.min(Math.max(bulbW_m, topFw_m), wWebHere));
+        const sh = new THREE.Shape();
+        sh.moveTo(gx - 0.5 * topFw_m, Dg_m);
+        sh.lineTo(gx + 0.5 * topFw_m, Dg_m);
+        sh.lineTo(gx + 0.5 * topFw_m, zTopF_m);
+        sh.lineTo(gx + 0.5 * wCl, zTopH_m);
+        sh.lineTo(gx + 0.5 * wCl, zBotH_m);
+        sh.lineTo(gx + 0.5 * bulbW_m, zBot_m);
+        sh.lineTo(gx + 0.5 * bulbW_m, 0);
+        sh.lineTo(gx - 0.5 * bulbW_m, 0);
+        sh.lineTo(gx - 0.5 * bulbW_m, zBot_m);
+        sh.lineTo(gx - 0.5 * wCl, zBotH_m);
+        sh.lineTo(gx - 0.5 * wCl, zTopH_m);
+        sh.lineTo(gx - 0.5 * topFw_m, zTopF_m);
+        sh.closePath();
+        return sh;
+      };
+      const midGeo = new THREE.ExtrudeGeometry(makeProf(wb_m), { depth: midLen, bevelEnabled: false });
+      midGeo.translate(0, 0, -midLen / 2);
+      addConcMesh(midGeo, 0, 0, 0, true);
+      for (let ts = 0; ts < 3; ts++) {
+        const segD = Math.max(0.05, tap_m / 3);
+        const wTap = bulbW_m + ((ts + 0.5) / 3) * (wb_m - bulbW_m);
+        const tapL = new THREE.ExtrudeGeometry(makeProf(wTap), { depth: segD, bevelEnabled: false });
+        tapL.translate(0, 0, -0.5 * len_m + eb_m + ts * segD);
+        addConcMesh(tapL, 0, 0, 0, true);
+        const tapR = new THREE.ExtrudeGeometry(makeProf(wTap), { depth: segD, bevelEnabled: false });
+        tapR.translate(0, 0, 0.5 * len_m - eb_m - (ts + 1) * segD);
+        addConcMesh(tapR, 0, 0, 0, true);
+      }
+      const ebL = new THREE.ExtrudeGeometry(makeProf(bulbW_m), { depth: eb_m, bevelEnabled: false });
+      ebL.translate(0, 0, -0.5 * len_m);
+      addConcMesh(ebL, 0, 0, 0, true);
+      const ebR = new THREE.ExtrudeGeometry(makeProf(bulbW_m), { depth: eb_m, bevelEnabled: false });
+      ebR.translate(0, 0, 0.5 * len_m - eb_m);
+      addConcMesh(ebR, 0, 0, 0, true);
+    };
+
+    // Helper: Exact Shared Pile + Pile Cap + Semicircular-Cutwater Wall Pier + Flared Pier Cap (`PR-01+PF-02`)
+    const addNativePilePierConcrete3D = cd => {
+      const Lx = (cd.L_pcap_LL || 5100) / 1000, Wy = (cd.W_pcap_TT || 12300) / 1000, Dc = (cd.D_pcap || 1800) / 1000;
+      const Dp = (cd.D_pile || 1200) / 1000, Sp = (cd.S_pile || 3600) / 1000, ep = (cd.e_pile || 750) / 1000;
+      const Npx = Math.max(2, Math.round(cd.N_px || 2)), Npy = Math.max(2, Math.round(cd.N_py || 4));
+      const LpVis = (cd.L_pile_vis || 4500) / 1000;
+      const Tp = (cd.T_pier || 1200) / 1000, Rcw = (cd.R_cw || Tp * 0.5) / 1000;
+      const Ls = (cd.L_pier_straight || 9000) / 1000, Wpt = (cd.W_pier_tot || (Ls + 2 * Rcw)) / 1000;
+      const Hp = (cd.H_pier || 5500) / 1000;
+      const Wpc = (cd.W_piercap_LL || 2200) / 1000, Hpc = (cd.H_piercap || 750) / 1000;
+      const Hbev = (cd.H_piercap_bevel || 450) / 1000;
+      // 1. Bored Piles (-LpVis .. 0)
+      for (let ix = 0; ix < Npx; ix++) {
+        const px = -0.5 * Lx + ep + ix * Sp;
+        for (let iy = 0; iy < Npy; iy++) {
+          const pz = -0.5 * Wy + ep + iy * Sp;
+          addConcMesh(new THREE.CylinderGeometry(Dp * 0.5, Dp * 0.5, LpVis, 24), px, -0.5 * LpVis, pz, false);
+        }
+      }
+      // 2. Pile Cap (0 .. Dc)
+      addConcBox(rg, Lx, Dc, Wy, 0, 0.5 * Dc, 0, concMat);
+      // 3. Semicircular-Cutwater Wall Pier Stadium Extrusion (Dc .. Dc + Hp)
+      // Three.js Shape in (x, y) rotated -PI/2 around X maps shape(x, y) -> world(x, z_ext, -y)
+      const stSh = new THREE.Shape();
+      const segs = 16;
+      for (let k = 0; k <= segs; k++) {
+        const a = -0.5 * Math.PI + (k * Math.PI) / segs;
+        const sx = Rcw * Math.sin(a), sy = 0.5 * Ls + Rcw * Math.cos(a);
+        if (k === 0) stSh.moveTo(sx, sy); else stSh.lineTo(sx, sy);
+      }
+      for (let k = 0; k <= segs; k++) {
+        const a = 0.5 * Math.PI + (k * Math.PI) / segs;
+        stSh.lineTo(Rcw * Math.sin(a), -0.5 * Ls + Rcw * Math.cos(a));
+      }
+      stSh.closePath();
+      const stGeo = new THREE.ExtrudeGeometry(stSh, { depth: Hp, bevelEnabled: false });
+      stGeo.rotateX(-Math.PI / 2);
+      stGeo.translate(0, Dc, 0);
+      addConcMesh(stGeo, 0, 0, 0, true);
+      // 4. Flared Pier Cap (Dc + Hp .. Dc + Hp + Hpc) along Z = -Wpt/2 .. +Wpt/2
+      const pcSh = new THREE.Shape();
+      pcSh.moveTo(-0.5 * Tp, Dc + Hp);
+      pcSh.lineTo(0.5 * Tp, Dc + Hp);
+      pcSh.lineTo(0.5 * Wpc, Dc + Hp + Hbev);
+      pcSh.lineTo(0.5 * Wpc, Dc + Hp + Hpc);
+      pcSh.lineTo(-0.5 * Wpc, Dc + Hp + Hpc);
+      pcSh.lineTo(-0.5 * Wpc, Dc + Hp + Hbev);
+      pcSh.closePath();
+      const pcGeo = new THREE.ExtrudeGeometry(pcSh, { depth: Wpt, bevelEnabled: false });
+      pcGeo.translate(0, 0, -0.5 * Wpt);
+      addConcMesh(pcGeo, 0, 0, 0, true);
+      // 5. Bearing Pedestals on Pier Cap Top
+      const nPed = Math.max(2, Math.round(cd.n_girders || 4));
+      const spPed = (cd.girder_spacing || 2850) / 1000;
+      const pedL = (cd.ped_L_LL || 2000) / 1000, pedW = (cd.ped_W_TT || 1000) / 1000, pedH = (cd.ped_H || 300) / 1000;
+      for (let gi = 0; gi < nPed; gi++) {
+        const pz = -0.5 * (nPed - 1) * spPed + gi * spPed;
+        if (Math.abs(pz) + 0.5 * pedW <= 0.5 * Wpt + 0.05) {
+          addConcBox(rg, Math.min(pedL, Wpc - 0.1), pedH, pedW, 0, Dc + Hp + Hpc + 0.5 * pedH, pz, concMat);
+        }
+      }
+      const totH = Dc + Hp + Hpc;
+      threeCtx.target.set(0, 0.5 * (totH - LpVis * 0.5), 0);
+      idealRadius = Math.max(13.5, Math.max(Wy, totH + LpVis) * 1.18);
+    };
+
+    // Helper: Exact Shared Pile + Pile Cap + Wall Abutment + Solid Return Walls + Dirt Wall (`AB-02+PF-01`)
+    const addNativePileAbutmentConcrete3D = cd => {
+      const Lx = (cd.L_pcap_LL || 8700) / 1000, Wy = (cd.W_pcap_TT || 12300) / 1000, Dc = (cd.D_pcap || 1800) / 1000;
+      const Dp = (cd.D_pile || 1200) / 1000, Sp = (cd.S_pile || 3600) / 1000, ep = (cd.e_pile || 750) / 1000;
+      const Npx = Math.max(2, Math.round(cd.N_px || 3)), Npy = Math.max(2, Math.round(cd.N_py || 4));
+      const LpVis = (cd.L_pile_vis || 4500) / 1000;
+      const Ts = (cd.T_stem || 1200) / 1000, Hs = (cd.H_stem || 5200) / 1000, Wa = (cd.W_abut || 11850) / 1000;
+      const Wc = (cd.W_cap || 1650) / 1000, Hc = (cd.H_cap || 600) / 1000, Hbev = (cd.H_cap_bevel || 300) / 1000;
+      const Td = (cd.T_dirt || 300) / 1000, Hd = (cd.H_dirt || 2150) / 1000;
+      const Tr = (cd.T_ret || 500) / 1000, Lr = (cd.L_ret || 3750) / 1000;
+      const cbP = (cd.corbel_proj || 200) / 1000, cbH = (cd.corbel_h || 300) / 1000;
+      // 1. Bored Piles (-LpVis .. 0)
+      for (let ix = 0; ix < Npx; ix++) {
+        const px = -0.5 * Lx + ep + ix * Sp;
+        for (let iy = 0; iy < Npy; iy++) {
+          const pz = -0.5 * Wy + ep + iy * Sp;
+          addConcMesh(new THREE.CylinderGeometry(Dp * 0.5, Dp * 0.5, LpVis, 24), px, -0.5 * LpVis, pz, false);
+        }
+      }
+      // 2. Pile Cap (0 .. Dc)
+      addConcBox(rg, Lx, Dc, Wy, 0, 0.5 * Dc, 0, concMat);
+      // 3. Wall Stem + Flared Abutment Cap + Dirt Wall + Approach Corbel (extruded across Wa)
+      const abSh = new THREE.Shape();
+      abSh.moveTo(-0.5 * Ts, Dc);
+      abSh.lineTo(0.5 * Ts, Dc);
+      abSh.lineTo(0.5 * Ts, Dc + Hs);
+      abSh.lineTo(0.5 * Wc, Dc + Hs + Hbev);
+      abSh.lineTo(0.5 * Wc, Dc + Hs + Hc);
+      abSh.lineTo(-0.5 * Wc + Td, Dc + Hs + Hc);
+      abSh.lineTo(-0.5 * Wc + Td, Dc + Hs + Hc + Hd);
+      abSh.lineTo(-0.5 * Wc, Dc + Hs + Hc + Hd);
+      abSh.lineTo(-0.5 * Wc, Dc + Hs + Hc + Hd - 0.30);
+      abSh.lineTo(-0.5 * Wc - cbP, Dc + Hs + Hc + Hd - 0.30);
+      abSh.lineTo(-0.5 * Wc - cbP, Dc + Hs + Hc + Hd - 0.30 - cbH);
+      abSh.lineTo(-0.5 * Wc, Dc + Hs + Hc + Hd - 0.30 - cbH - cbP);
+      abSh.lineTo(-0.5 * Wc, Dc + Hs + Hbev);
+      abSh.lineTo(-0.5 * Ts, Dc + Hs);
+      abSh.closePath();
+      const abGeo = new THREE.ExtrudeGeometry(abSh, { depth: Wa, bevelEnabled: false });
+      abGeo.translate(0, 0, -0.5 * Wa);
+      addConcMesh(abGeo, 0, 0, 0, true);
+      // 4. Solid Parallel Return Walls on BOTH ends + 450x450 Corner Haunches (matching Bars 24..29 1:1!)
+      const rwH = Hs + Hc + Hd;
+      const rwLen = Math.min(Lr, Math.max(1.5, 0.5 * Lx - 0.5 * Ts));
+      [-1, 1].forEach(side => {
+        const zCtr = side * (0.5 * Wa - 0.5 * Tr);
+        addConcBox(rg, rwLen, rwH, Tr, -0.5 * Ts - 0.5 * rwLen, Dc + 0.5 * rwH, zCtr, concMat);
+        // 450x450 Corner Haunch between stem earth face (-Ts/2) and return wall inner face
+        const zIn = side * (0.5 * Wa - Tr);
+        const hSh = new THREE.Shape();
+        hSh.moveTo(-0.5 * Ts, -zIn);
+        hSh.lineTo(-0.5 * Ts - 0.45, -zIn);
+        hSh.lineTo(-0.5 * Ts, -(zIn - side * 0.45));
+        hSh.closePath();
+        const hGeo = new THREE.ExtrudeGeometry(hSh, { depth: rwH, bevelEnabled: false });
+        hGeo.rotateX(-Math.PI / 2);
+        hGeo.translate(0, Dc, 0);
+        addConcMesh(hGeo, 0, 0, 0, true);
+      });
+      const totH = Dc + Hs + Hc + Hd;
+      threeCtx.target.set(-0.8, 0.5 * (totH - LpVis * 0.4), 0);
+      idealRadius = Math.max(15.5, Math.max(Wy, Lx, totH + LpVis) * 1.15);
+    };
+
+    // 1. Build crisp semi-transparent 3D Concrete Envelopes (Imported Custom 3D .LSP Shape OR Built-in Bridge Components!)
     if (Array.isArray(state.customShape3D) && state.customShape3D.length > 0) {
       let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, minZ = 1e9, maxZ = -1e9;
       const trackPt = (tx, ty, tz) => {
@@ -1784,6 +2006,8 @@
         threeCtx.target.set(0.5 * (minX + maxX), 0.5 * (minY + maxY), 0.5 * (minZ + maxZ));
         idealRadius = Math.max(6.0, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 1.15);
       }
+    } else if (isNativePilePier && (cid === "pier_rect" || cid === "pier_cap" || cid === "pile_cap" || cid === "pile_pier")) {
+      addNativePilePierConcrete3D(cDims);
     } else if (cid === "pier_rect") {
       const bx = p.bx / 1000, by = p.by / 1000, hz = p.hz / 1000;
       addConcBox(rg, bx, hz, by, 0, hz / 2, 0, concMat);
@@ -1795,37 +2019,96 @@
       threeCtx.target.set(0, hz / 2, 0);
       idealRadius = Math.max(6.5, hz * 1.45);
     } else if (cid === "tbeam_3g") {
-      // Multi-Girder RCC T-Beam with 45° Web-to-Slab Haunches (150x150mm) + IRC:5 New Jersey Crash Barriers (002 Dimension Details.dxf)
-      const W = p.deckW / 1000, D = p.girderD / 1000, wb = p.webB / 1000, st = p.slabT / 1000;
-      const L_full = Math.max(1.0, p.span / 1000);
-      const L = Math.min(L_full, 12.0);
+      // K-221: Authentic 3-Zone Precast RCC Bulb-T Girders (Solid End-Block -> Taper -> Bulb-T) + Composite Deck Slab + NJ Crash Barriers!
+      // Matches 002 Dimension Details.dxf & build_tbeam_3d_rebar_cage 1:1 with ZERO bars outside concrete!
+      const W = ((usedNative3D && cDims.deck_w) || p.deckW || 8500) / 1000;
+      const st = ((usedNative3D && cDims.deck_t) || p.slabT || 210) / 1000;
+      const Dg = usedNative3D && cDims.D_girder
+        ? cDims.D_girder / 1000
+        : Math.max(0.75, ((p.girderD || 1600) / 1000) - st);
+      const Dtot = Dg + st;
+      const wb = ((usedNative3D && cDims.bw_mid) || p.webB || 300) / 1000;
+      const bulbW = ((usedNative3D && cDims.bw_bulb) || Math.max(550, wb * 1000 + 325)) / 1000;
+      const topFw = ((usedNative3D && cDims.bf_top) || Math.max(800, bulbW * 1000 + 150)) / 1000;
+      const L_full = Math.max(1.0, ((usedNative3D && cDims.L_girder) || p.span || 18000) / 1000);
+      const L = Math.min(L_full, 15.0);
       spanVisScale = L / L_full;
-      const nG = Math.max(2, Math.round(p.nGirders || 3));
-      const webH = Math.max(0.4, D - st);
-      const spG = (W - 1.6) / Math.max(1, nG - 1);
-      const gxs = Array.from({ length: nG }, (_, i) => -0.5 * (nG - 1) * spG + i * spG);
-      const hh = Math.min(0.15, Math.max(0.08, 0.40 * wb));
-      const tbShape = new THREE.Shape();
-      tbShape.moveTo(-W / 2, D);
-      tbShape.lineTo(W / 2, D);
-      tbShape.lineTo(W / 2, webH);
-      for (let i = gxs.length - 1; i >= 0; i--) {
-        const gx = gxs[i];
-        tbShape.lineTo(gx + 0.5 * wb + hh, webH);
-        tbShape.lineTo(gx + 0.5 * wb, webH - hh);
-        tbShape.lineTo(gx + 0.5 * wb, 0);
-        tbShape.lineTo(gx - 0.5 * wb, 0);
-        tbShape.lineTo(gx - 0.5 * wb, webH - hh);
-        tbShape.lineTo(gx - 0.5 * wb - hh, webH);
-      }
-      tbShape.lineTo(-W / 2, webH);
-      tbShape.closePath();
-      const tbGeo = new THREE.ExtrudeGeometry(tbShape, { depth: L, bevelEnabled: false });
-      tbGeo.translate(0, 0, -L / 2);
-      addConcMesh(tbGeo, 0, 0, 0, true);
-      addCrashBarriers3D(W, D, L);
-      threeCtx.target.set(0, D / 2 + 0.2, 0);
-      idealRadius = Math.max(10.5, W * 1.25);
+      const ebLen = Math.min(((usedNative3D && cDims.L_end_solid) || 1778) / 1000, 0.22 * L_full) * spanVisScale;
+      const tapLen = Math.min(((usedNative3D && cDims.L_taper) || 975) / 1000, 0.18 * L_full) * spanVisScale;
+      const hbV = ((usedNative3D && cDims.h_bulb_vert) || 250) / 1000;
+      const hbS = ((usedNative3D && cDims.h_bulb_splay) || 150) / 1000;
+      const tTop = ((usedNative3D && cDims.t_top_avg) || 150) / 1000;
+      const hTh = ((usedNative3D && cDims.h_top_haunch) || 100) / 1000;
+      const nG = Math.max(2, Math.round((usedNative3D && cDims.n_girders) || p.nGirders || 4));
+      const gxs = (usedNative3D && Array.isArray(cDims.girder_xs) && cDims.girder_xs.length >= 2)
+        ? cDims.girder_xs.map(v => Number(v) / 1000)
+        : Array.from({ length: nG }, (_, i) => {
+            const sp = (W - 1.6) / Math.max(1, nG - 1);
+            return -0.5 * (nG - 1) * sp + i * sp;
+          });
+      // 1. All nG 3-Zone Bulb-T Precast Concrete Girders (Y = 0 .. Dg)
+      gxs.forEach(gx => {
+        add3ZoneBulbGirder3D(gx, L, ebLen, tapLen, Dg, topFw, wb, bulbW, hbV, hbV + hbS, Dg - tTop, Dg - tTop - hTh);
+      });
+      // 2. Composite Cast-in-Situ Deck Slab (Y = Dg .. Dg + st) + IRC:5 New Jersey Crash Barriers
+      addConcBox(rg, W, st, L, 0, Dg + 0.5 * st, 0, concMat);
+      const cbW_tb = ((usedNative3D && cDims.cb_w) || 450) / 1000;
+      addCrashBarriers3D(W, Dtot, L, cbW_tb, 0.90);
+      threeCtx.target.set(0, Dtot * 0.5 + 0.15, 0);
+      idealRadius = Math.max(11.5, Math.max(W, L) * 1.15);
+    } else if (cid === "composite_steel_girder") {
+      // K-221: Authentic Welded Steel Plate I-Girders + End XG + K-Bracing + Composite RCC Deck Slab + NJ Crash Barriers!
+      const W = ((usedNative3D && cDims.deck_w) || p.deckW || 11850) / 1000;
+      const Ds = ((usedNative3D && cDims.D_steel) || p.girderD || 2100) / 1000;
+      const st = ((usedNative3D && cDims.deck_t) || p.slabT || 250) / 1000;
+      const Dtot = Ds + st;
+      const L_full = Math.max(1.0, ((usedNative3D && cDims.L_slab) || p.span || 36000) / 1000);
+      const L = Math.min(L_full, 15.0);
+      spanVisScale = L / L_full;
+      const bfT = ((usedNative3D && cDims.bf_top) || 500) / 1000;
+      const tfT = ((usedNative3D && cDims.tf_top) || 25) / 1000;
+      const bfB = ((usedNative3D && cDims.bf_bot) || 600) / 1000;
+      const tfB = ((usedNative3D && cDims.tf_bot) || 32) / 1000;
+      const twS = ((usedNative3D && cDims.tw) || 16) / 1000;
+      const hWeb = Math.max(0.4, Ds - tfT - tfB);
+      const nG = Math.max(2, Math.round((usedNative3D && cDims.n_girders) || p.nGirders || 4));
+      const gxs = (usedNative3D && Array.isArray(cDims.girder_xs) && cDims.girder_xs.length >= 2)
+        ? cDims.girder_xs.map(v => Number(v) / 1000)
+        : Array.from({ length: nG }, (_, i) => {
+            const sp = (W - 1.9) / Math.max(1, nG - 1);
+            return -0.5 * (nG - 1) * sp + i * sp;
+          });
+      const steelPlateMat = new THREE.MeshStandardMaterial({
+        color: 0x3b82f6,
+        transparent: true,
+        opacity: Math.max(0.32, Math.min(0.68, effOpac + 0.18)),
+        metalness: 0.55,
+        roughness: 0.35,
+      });
+      const addSteelBox = (sx, sy, sz, x, y, z) => {
+        const g = new THREE.BoxGeometry(sx, sy, sz);
+        const m = new THREE.Mesh(g, steelPlateMat);
+        m.position.set(x, y, z);
+        m.userData = { kind: "concrete" };
+        rg.add(m);
+        const ed = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.6 }));
+        ed.position.set(x, y, z);
+        ed.userData = { kind: "conc_edge" };
+        rg.add(ed);
+      };
+      const brgOff = (((usedNative3D && cDims.brg_to_exp) || 500) - 0.5 * ((usedNative3D && cDims.exp_gap) || 50)) / 1000 * spanVisScale;
+      const LsteelVis = Math.max(1.0, L - 2 * brgOff);
+      gxs.forEach(gx => {
+        addSteelBox(bfB, tfB, LsteelVis, gx, 0.5 * tfB, 0);
+        addSteelBox(twS, hWeb, LsteelVis, gx, tfB + 0.5 * hWeb, 0);
+        addSteelBox(bfT, tfT, LsteelVis, gx, Ds - 0.5 * tfT, 0);
+      });
+      // Composite RCC Deck Slab (Y = Ds .. Dtot) + IRC:5 NJ Crash Barriers
+      addConcBox(rg, W, st, L, 0, Ds + 0.5 * st, 0, concMat);
+      const cbW_cs = ((usedNative3D && cDims.cb_w) || 500) / 1000;
+      addCrashBarriers3D(W, Dtot, L, cbW_cs, 0.90);
+      threeCtx.target.set(0, Dtot * 0.55, 0);
+      idealRadius = Math.max(12.5, Math.max(W, L) * 1.15);
     } else if (cid === "box_2cell") {
       // True nCells RCC Box Culvert with 45° Internal Corner Haunches (300x300mm, HRRDA_GAD2.dxf)
       const nC = Math.max(1, Math.min(4, Math.round(p.nCells || 2)));
@@ -1887,14 +2170,18 @@
       });
       threeCtx.target.set(0, pLen * 0.75, 0);
       idealRadius = Math.max(9.5, Math.max(lx, ly) * 1.6);
+    } else if (cid === "abutment" && isNativePileAbut) {
+      addNativePileAbutmentConcrete3D(cDims);
     } else if (cid === "abutment") {
-      const L = p.abL / 1000, H = p.abH / 1000, T = p.abT / 1000;
-      const hasSub01 = Boolean(p.hasSub01Details);
-      const capH = (p.capH || (hasSub01 ? 600 : 900)) / 1000;
-      const dwH = (p.dirtWallH || (hasSub01 ? 2520 : 1800)) / 1000;
-      const dwT = (p.dirtWallT || (hasSub01 ? 300 : 350)) / 1000;
-      const corbB = (p.corbB || (hasSub01 ? 900 : 420)) / 1000;
-      const frontP = (p.frontProj || (hasSub01 ? 100 : 150)) / 1000;
+      const hasSub01 = Boolean(p.hasSub01Details || usedNative3D);
+      const L = ((usedNative3D && cDims.deck_w) || p.abL || 8500) / 1000;
+      const H = ((usedNative3D && cDims.H_shaft_clr) || p.abH || 5000) / 1000;
+      const T = ((usedNative3D && cDims.ab_t) || p.abT || 1000) / 1000;
+      const capH = ((usedNative3D && cDims.cap_d) || p.capH || (hasSub01 ? 600 : 900)) / 1000;
+      const dwH = ((usedNative3D && cDims.H_dw) || p.dirtWallH || (hasSub01 ? 2520 : 1800)) / 1000;
+      const dwT = ((usedNative3D && cDims.dw_t) || p.dirtWallT || (hasSub01 ? 300 : 350)) / 1000;
+      const corbB = ((usedNative3D && cDims.cap_back_proj) || p.corbB || (hasSub01 ? 900 : 420)) / 1000;
+      const frontP = ((usedNative3D && cDims.cap_front_proj) || p.frontProj || (hasSub01 ? 100 : 150)) / 1000;
       const yCapMid = H + (hasSub01 ? 0.35 : 0.5) * capH;
       const rearHaunchX = hasSub01 ? Math.min(0.57, Math.max(0.15, corbB - dwT)) : 0;
       const rearHaunchZ = hasSub01 ? 0.60 : 0;
@@ -1919,10 +2206,10 @@
       addConcMesh(exGeo, 0, 0, 0, true);
       if (hasSub01) {
         // K-214: Also draw translucent Sloped Open Raft Footing concrete envelope beneath Z=0 so ALL 55/55 marks (f1..f7) sit strictly inside concrete!
-        const lToeM = Number((p.toeL || 2500)) / 1000;
-        const lHeelM = Number((p.returnWallL || 9000)) / 1000;
-        const fmM = Number((p.ftD || 2000)) / 1000;
-        const feM = Number((p.edgeD || 1000)) / 1000;
+        const lToeM = Number((usedNative3D && cDims.L_toe) || p.toeL || 2500) / 1000;
+        const lHeelM = Number((usedNative3D && cDims.L_heel) || p.returnWallL || 9000) / 1000;
+        const fmM = Number((usedNative3D && cDims.ftg_d_max) || p.ftD || 2000) / 1000;
+        const feM = Number((usedNative3D && cDims.ftg_d_edge) || p.edgeD || 1000) / 1000;
         const ftgSh = new THREE.Shape();
         // Studio X: +X = Front/Toe, -X = Back/Heel; Y = vertical (0 at Shaft Base -> -fmM at Founding Level)
         ftgSh.moveTo(0.5 * T + lToeM, -fmM);
@@ -1983,9 +2270,9 @@
           addConcBox(rg, 0.74, 0.138, 0.014, xBrg, H + capH + 0.55 - 0.094, zTs - sgn * 0.357, elPadMat);
         });
         // 2 Monolithic Tapered Return Walls (flush from Shaft Earth Face -T/2, ZERO 900mm gap!) + 300x300 Corner Haunches
-        const rwL = (p.returnWallL || 9000) / 1000;
-        const rwTopT = (p.rwTopT || 450) / 1000;
-        const rwBotT = (p.rwBotT || 850) / 1000;
+        const rwL = ((usedNative3D && cDims.L_heel) || p.returnWallL || 9000) / 1000;
+        const rwTopT = ((usedNative3D && cDims.ret_t_top) || p.rwTopT || 450) / 1000;
+        const rwBotT = ((usedNative3D && cDims.ret_t_bot) || p.rwBotT || 850) / 1000;
         const rwH = H + capH + dwH;
         const xShaftBack = -0.5 * T;
         const xCapBack = -0.5 * T - corbB;
@@ -2033,62 +2320,42 @@
       threeCtx.target.set(hasSub01 ? -2.2 : 0, (H + capH + (hasSub01 ? 0.5 * dwH : 0)) * 0.5, 0);
       idealRadius = Math.max(hasSub01 ? 16.5 : 10.5, L * (hasSub01 ? 1.85 : 1.15));
     } else if (cid === "psci_girder") {
-      // Authentic 3-Zone Precast PSC L-Girder (Zone 1: Solid End-Blocks -> Zone 2: Stepped Web Taper -> Zone 3: Bulb-I Mid-Span + Ghost Deck Interface)
-      const W = (p.deckW || 8400) / 1000, D = (p.girderD || 3020) / 1000, wb = (p.webB || 300) / 1000, bulbW = (p.bulbW || 900) / 1000;
-      const topFw = (p.topFlangeW || Math.max(p.bulbW || 900, (p.webB || 300) + 340)) / 1000;
-      const st = (p.slabT || 220) / 1000;
-      const L_full = (p.span || 44500) / 1000, L = Math.min(L_full, 15.0), nG = Math.max(2, p.nGirders || 3), webH = Math.max(0.6, D - st);
+      // Authentic 3-Zone Precast PSC L-Girder (exact 1:1 with `cDims` + subtle translucent Composite Deck Interface!)
+      const W = ((usedNative3D && cDims.deck_w) || p.deckW || 8400) / 1000;
+      const st = ((usedNative3D && cDims.deck_t) || p.slabT || 220) / 1000;
+      const webH = (usedNative3D && cDims.D) ? (cDims.D / 1000) : Math.max(0.6, ((p.girderD || 3020) / 1000) - st);
+      const D = webH + st;
+      const wb = ((usedNative3D && cDims.bw_mid) || p.webB || 300) / 1000;
+      const bulbW = ((usedNative3D && cDims.bw_end) || p.bulbW || 900) / 1000;
+      const topFw = ((usedNative3D && cDims.bf_top) || p.topFlangeW || Math.max(p.bulbW || 900, (p.webB || 300) + 340)) / 1000;
+      const L_full = ((usedNative3D && cDims.L) || p.span || 44500) / 1000;
+      const L = Math.min(L_full, 15.0);
       spanVisScale = L / L_full;
-      const bulbH = Math.min(0.46, Math.max(0.28, 0.22 * webH));
-      const tfH = Math.min(0.26, Math.max(0.16, 0.14 * webH));
-      const zBot = 0.46 * bulbH, zBotH = bulbH;
-      const zTopF = webH - 0.62 * tfH, zTopH = webH - tfH;
-      const spG = (W - 1.6) / Math.max(1, nG - 1);
-      const ebLen = Math.min((p.endBlockL || 2300) / 1000, 0.22 * L_full) * spanVisScale;
-      const tapLen = Math.min((p.taperL || 2000) / 1000, 0.20 * L_full) * spanVisScale;
-      const midLen = Math.max(0.6, L - 2 * (ebLen + tapLen));
-      for (let gi = 0; gi < nG; gi++) {
-        const gx = -0.5 * (nG - 1) * spG + gi * spG;
-        const makeLProfile = wWebHere => {
-          const sh = new THREE.Shape();
-          sh.moveTo(gx - 0.5 * topFw, webH);
-          sh.lineTo(gx + 0.5 * topFw, webH);
-          sh.lineTo(gx + 0.5 * topFw, zTopF);
-          sh.lineTo(gx + 0.5 * wWebHere, zTopH);
-          sh.lineTo(gx + 0.5 * wWebHere, zBotH);
-          sh.lineTo(gx + 0.5 * bulbW, zBot);
-          sh.lineTo(gx + 0.5 * bulbW, 0);
-          sh.lineTo(gx - 0.5 * bulbW, 0);
-          sh.lineTo(gx - 0.5 * bulbW, zBot);
-          sh.lineTo(gx - 0.5 * wWebHere, zBotH);
-          sh.lineTo(gx - 0.5 * wWebHere, zTopH);
-          sh.lineTo(gx - 0.5 * topFw, zTopF);
-          sh.closePath();
-          return sh;
-        };
-        // Zone 3: Mid-Span Bulb-I Section
-        const midGeo = new THREE.ExtrudeGeometry(makeLProfile(wb), { depth: midLen, bevelEnabled: false });
-        midGeo.translate(0, 0, -midLen / 2);
-        addConcMesh(midGeo, 0, 0, 0, true);
-        // Zone 2: Tapered Web Transition (3 stepped segments each side for crisp 3D taper!)
-        for (let ts = 0; ts < 3; ts++) {
-          const segD = tapLen / 3;
-          const wTapHere = bulbW + ((ts + 0.5) / 3) * (wb - bulbW);
-          const tapGeoL = new THREE.ExtrudeGeometry(makeLProfile(wTapHere), { depth: segD, bevelEnabled: false });
-          tapGeoL.translate(0, 0, -0.5 * L + ebLen + ts * segD);
-          addConcMesh(tapGeoL, 0, 0, 0, true);
-          const tapGeoR = new THREE.ExtrudeGeometry(makeLProfile(wTapHere), { depth: segD, bevelEnabled: false });
-          tapGeoR.translate(0, 0, 0.5 * L - ebLen - (ts + 1) * segD);
-          addConcMesh(tapGeoR, 0, 0, 0, true);
-        }
-        // Zone 1: Solid End-Blocks with Top Flange
-        const ebGeoL = new THREE.ExtrudeGeometry(makeLProfile(bulbW), { depth: ebLen, bevelEnabled: false });
-        ebGeoL.translate(0, 0, -0.5 * L);
-        addConcMesh(ebGeoL, 0, 0, 0, true);
-        const ebGeoR = new THREE.ExtrudeGeometry(makeLProfile(bulbW), { depth: ebLen, bevelEnabled: false });
-        ebGeoR.translate(0, 0, 0.5 * L - ebLen);
-        addConcMesh(ebGeoR, 0, 0, 0, true);
-      }
+      const zBot = ((usedNative3D && cDims.tb_edge) || 250) / 1000;
+      const zBotH = zBot + (((usedNative3D && cDims.tb_haunch) || 300) / 1000);
+      const zTopF = webH - (((usedNative3D && cDims.tf_edge) || 150) / 1000);
+      const zTopH = zTopF - (((usedNative3D && cDims.tf_haunch) || 150) / 1000);
+      const nG = Math.max(2, Math.round((usedNative3D && cDims.n_girders) || p.nGirders || 3));
+      const gxs = (usedNative3D && Array.isArray(cDims.girder_xs) && cDims.girder_xs.length >= 2)
+        ? cDims.girder_xs.map(v => Number(v) / 1000)
+        : Array.from({ length: nG }, (_, i) => {
+            const sp = (W - 1.6) / Math.max(1, nG - 1);
+            return -0.5 * (nG - 1) * sp + i * sp;
+          });
+      const ebLen = Math.min(((usedNative3D && cDims.L_end_solid) || p.endBlockL || 2300) / 1000, 0.22 * L_full) * spanVisScale;
+      const tapLen = Math.min(((usedNative3D && cDims.L_taper) || p.taperL || 2000) / 1000, 0.20 * L_full) * spanVisScale;
+      gxs.forEach(gx => {
+        add3ZoneBulbGirder3D(gx, L, ebLen, tapLen, webH, topFw, wb, bulbW, zBot, zBotH, zTopF, zTopH);
+      });
+      // Subtle translucent Composite Deck Interface slab (encloses projecting composite shear stirrups a1..a3 / e1..e3!)
+      const deckGhostMat = new THREE.MeshStandardMaterial({
+        color: 0x94a3b8,
+        transparent: true,
+        opacity: Math.min(0.12, effOpac * 0.5),
+        visible: effOpac > 0.01,
+        depthWrite: false,
+      });
+      addConcBox(rg, W, st, L, 0, webH + 0.5 * st, 0, deckGhostMat);
       threeCtx.target.set(0, D / 2 + 0.2, 0); idealRadius = Math.max(11.5, W * 1.3);
     } else if (cid === "psc_box_1cell") {
       // Authentic Single-Cell Sloped-Web PSC Box Girder with Tapered Cantilevers + 45° Internal Haunches + Crash Barriers
@@ -2211,52 +2478,104 @@
       addConcMesh(new THREE.LatheGeometry(lathePts, 36), 0, 0, 0, false);
       threeCtx.target.set(0, (wh + cd) * 0.5, 0); idealRadius = Math.max(16.0, (wh + cd) * 1.15);
     } else {
-      const W = p.slW / 1000, D = p.slD / 1000;
-      const L_full = Math.max(1.0, p.slL / 1000);
+      const W = ((usedNative3D && cDims.deck_w) || p.slW || 8500) / 1000;
+      const D = ((usedNative3D && cDims.deck_t) || p.slD || 230) / 1000;
+      const L_full = Math.max(1.0, ((usedNative3D && cDims.L_slab) || p.slL || 18000) / 1000);
       const L = Math.min(L_full, 10.0);
       spanVisScale = L / L_full;
-      addConcBox(rg, W, D, L, 0, D / 2, 0, concMat);
-      // True IRC:5-2015 Fig. 7 / MoRTH Type-A New Jersey Profiled Crash Barriers on BOTH Left & Right Edges!
-      const cbW = (p.cbW || 450) / 1000;
+      const cbW = ((usedNative3D && cDims.cb_w) || p.cbW || 450) / 1000;
       const cbH = (p.cbH || 950) / 1000;
-      addCrashBarriers3D(W, D, L, cbW, cbH);
+      const camPct = usedNative3D ? Number(cDims.camber_pct || 2.5) : 0;
+      const camDrop = (camPct / 100) * (W / 2);
+      const lipO = usedNative3D ? ((Number(cDims.lip_overhang || 500) / 1000) * spanVisScale) : 0;
+      const lipD = usedNative3D ? (Number(cDims.lip_depth || 380) / 1000) : D;
+      if (usedNative3D && camPct > 0.01) {
+        // Exact 2.5% Cambered Composite Deck Slab + Thickened Expansion-Joint End Lips (matching d1..d8 + CB1/CB2 1:1!)
+        const slSh = new THREE.Shape();
+        slSh.moveTo(-W / 2, -camDrop);
+        slSh.lineTo(0, 0);
+        slSh.lineTo(W / 2, -camDrop);
+        slSh.lineTo(W / 2, D - camDrop);
+        slSh.lineTo(0, D);
+        slSh.lineTo(-W / 2, D - camDrop);
+        slSh.closePath();
+        const slGeo = new THREE.ExtrudeGeometry(slSh, { depth: L, bevelEnabled: false });
+        slGeo.translate(0, 0, -L / 2);
+        addConcMesh(slGeo, 0, 0, 0, true);
+        if (lipO > 0.02 && lipD > D + 0.02) {
+          const lipDrop = lipD - D;
+          const lipSh = new THREE.Shape();
+          lipSh.moveTo(-W / 2, -camDrop - lipDrop);
+          lipSh.lineTo(0, -lipDrop);
+          lipSh.lineTo(W / 2, -camDrop - lipDrop);
+          lipSh.lineTo(W / 2, -camDrop);
+          lipSh.lineTo(0, 0);
+          lipSh.lineTo(-W / 2, -camDrop);
+          lipSh.closePath();
+          const lipGeoL = new THREE.ExtrudeGeometry(lipSh, { depth: lipO, bevelEnabled: false });
+          lipGeoL.translate(0, 0, -L / 2);
+          addConcMesh(lipGeoL, 0, 0, 0, true);
+          const lipGeoR = new THREE.ExtrudeGeometry(lipSh, { depth: lipO, bevelEnabled: false });
+          lipGeoR.translate(0, 0, L / 2 - lipO);
+          addConcMesh(lipGeoR, 0, 0, 0, true);
+        }
+        const yCbBase = D - (camPct / 100) * (W / 2 - cbW / 2);
+        addCrashBarriers3D(W, yCbBase, L, cbW, cbH);
+      } else {
+        addConcBox(rg, W, D, L, 0, D / 2, 0, concMat);
+        addCrashBarriers3D(W, D, L, cbW, cbH);
+      }
       threeCtx.target.set(0, D / 2 + 0.35, 0);
       idealRadius = Math.max(9.5, W * 1.2);
     }
 
-    // 2. Unified 100% 2D<->3D Native Rebar Cage (for shape-compatible PSC components: 29/26/14/55 = 124/124 marks!)
-    //    Falls back smoothly to `DL_REBAR_SPRAY` for all non-PSC / incompatible shapes (zero blank flash!).
-    const visP = cid === "pile_cap" ? { ...p, pileLen: pLenPileCap * 1000 } : p;
+    // 2. Unified 100% 2D<->3D Native Rebar Cage (Zero Python<->JS Concrete-vs-Rebar Drift!)
+    //    Falls back smoothly to `DL_REBAR_SPRAY` for non-native / incompatible shapes.
     const toThreePt = pt => {
-      const yOff = cid === "pile_cap" ? pLenPileCap : 0;
+      const yOff = (cid === "pile_cap" && !isNativePilePier) ? pLenPileCap : 0;
       return [Number(pt[0]) / 1000, Number(pt[2]) / 1000 + yOff, (Number(pt[1]) / 1000) * spanVisScale];
     };
-    const nativeCage = (!previewOpts || !previewOpts.forceSprayOnly) ? _getOrFetchNative3DCage(cid, visP) : null;
-    const usedNative3D = Boolean(nativeCage && nativeCage.native_3d_cage && Array.isArray(nativeCage.studio_groups) && nativeCage.studio_groups.length > 0);
     if (usedNative3D) {
-      const cDims = nativeCage.concrete_dims_mm || {};
       if (cid === "psci_girder") {
-        // Replicate the exact 29-mark + PT1 single-girder native 3D cage into EVERY girder drawn in Studio!
-        const nG_st = Math.max(2, Number(visP.nGirders || cDims.n_girders || 3));
-        const W_st = Number(visP.deckW || cDims.deck_w || 8400);
-        const spG_st = (W_st - 1600) / Math.max(1, nG_st - 1);
-        const D_st = Math.max(600, Number(visP.girderD || 3020) - Number(visP.slabT || 220));
-        const D_nat = Math.max(600, Number(cDims.D || D_st));
-        const L_st = Math.max(2000, Number(visP.span || cDims.L || 44500));
-        const L_nat = Math.max(2000, Number(cDims.L || L_st));
-        const zScaleG = D_st / D_nat;
-        const yScaleG = L_st / L_nat;
-        for (let gi = 0; gi < nG_st; gi++) {
-          const gxMm = -0.5 * (nG_st - 1) * spG_st + gi * spG_st;
+        // Replicate exact 29-mark + PT1 single-girder native 3D cage into EVERY L-Girder drawn in Studio!
+        const gxsMm = (Array.isArray(cDims.girder_xs) && cDims.girder_xs.length >= 2)
+          ? cDims.girder_xs.map(Number)
+          : (() => {
+              const nG_st = Math.max(2, Number(visP.nGirders || cDims.n_girders || 3));
+              const W_st = Number(cDims.deck_w || visP.deckW || 8400);
+              const spG_st = (W_st - 1600) / Math.max(1, nG_st - 1);
+              return Array.from({ length: nG_st }, (_, gi) => -0.5 * (nG_st - 1) * spG_st + gi * spG_st);
+            })();
+        gxsMm.forEach(gxMm => {
           nativeCage.studio_groups.forEach(sg => {
             const col = sg.color || "#38bdf8";
             (sg.polylines_3d_mm || []).forEach(poly => {
               if (Array.isArray(poly) && poly.length >= 2) {
-                pushPoly(col, poly.map(pt => toThreePt([Number(pt[0]) + gxMm, Number(pt[1]) * yScaleG, Number(pt[2]) * zScaleG])));
+                pushPoly(col, poly.map(pt => toThreePt([Number(pt[0]) + gxMm, Number(pt[1]), Number(pt[2])])));
               }
             });
           });
-        }
+        });
+      } else if (cid === "tbeam_3g") {
+        // K-221: Replicate exact 22-mark Bulb-T single-girder native 3D cage into EVERY Bulb-T Girder at exact `girder_xs`!
+        const gxsMm = (Array.isArray(cDims.girder_xs) && cDims.girder_xs.length >= 2)
+          ? cDims.girder_xs.map(Number)
+          : (() => {
+              const nG_st = Math.max(2, Number(cDims.n_girders || visP.nGirders || 4));
+              const W_st = Number(cDims.deck_w || visP.deckW || 8500);
+              const spG_st = (W_st - 1600) / Math.max(1, nG_st - 1);
+              return Array.from({ length: nG_st }, (_, gi) => -0.5 * (nG_st - 1) * spG_st + gi * spG_st);
+            })();
+        gxsMm.forEach(gxMm => {
+          nativeCage.studio_groups.forEach(sg => {
+            const col = sg.color || "#38bdf8";
+            (sg.polylines_3d_mm || []).forEach(poly => {
+              if (Array.isArray(poly) && poly.length >= 2) {
+                pushPoly(col, poly.map(pt => toThreePt([Number(pt[0]) + gxMm, Number(pt[1]), Number(pt[2])])));
+              }
+            });
+          });
+        });
       } else if (cid === "cross_girder") {
         const clSt = Number(visP.cgL || 6200);
         const cdSt = Number(visP.cgD || 1350);
@@ -2277,7 +2596,7 @@
           });
         });
       } else {
-        // `solid_slab` (14/14 + CB1/CB2) & `abutment` (55/55 full cage) map 1:1 in Studio canonical mm!
+        // `solid_slab`, `abutment` (AB-01 & AB-02), `pile_pier`/`pier_rect`/`pier_cap`/`pile_cap` (PR-01), `composite_steel_girder` map 1:1!
         nativeCage.studio_groups.forEach(sg => {
           const col = sg.color || "#38bdf8";
           (sg.polylines_3d_mm || []).forEach(poly => {
@@ -2493,18 +2812,23 @@
             issues.push(`3D_WEBGL_RADIAL_PROTRUSION: Bar radius ${(Math.hypot(vx, vz) * 1000).toFixed(0)}mm > circular pier R=${(p.dia / 2).toFixed(0)}mm.`);
             compDefectLogged = true;
           } else if (cid === "tbeam_3g") {
-            const W = p.deckW / 1000, D = p.girderD / 1000, wb = p.webB / 1000, st = p.slabT / 1000;
-            const webH = Math.max(0.4, D - st);
-            const nG = Math.max(2, Math.round(p.nGirders || 3));
-            const spG = (W - 1.6) / Math.max(1, nG - 1);
-            if (vy < webH - 0.018) {
-              let inAnyWeb = false;
-              for (let g = 0; g < nG; g++) {
-                const gx = -0.5 * (nG - 1) * spG + g * spG;
-                if (Math.abs(vx - gx) <= wb / 2 + 0.018) { inAnyWeb = true; break; }
+            const natC = _native3DCageCache.data && _native3DCageCache.data.component_id === "tbeam_3g" ? _native3DCageCache.data.concrete_dims_mm : null;
+            const W = ((natC && natC.deck_w) || p.deckW || 8500) / 1000;
+            const st = ((natC && natC.deck_t) || p.slabT || 210) / 1000;
+            const Dg = (natC && natC.D_girder) ? (natC.D_girder / 1000) : Math.max(0.4, (p.girderD / 1000) - st);
+            const wb = ((natC && natC.bw_mid) || p.webB || 300) / 1000;
+            const bMax = Math.max(((natC && natC.bw_bulb) || (wb * 1000 + 325)) / 1000, ((natC && natC.bf_top) || 800) / 1000);
+            const nG = Math.max(2, Math.round((natC && natC.n_girders) || p.nGirders || 3));
+            const gxs = (natC && Array.isArray(natC.girder_xs) && natC.girder_xs.length >= 2)
+              ? natC.girder_xs.map(v => Number(v) / 1000)
+              : Array.from({ length: nG }, (_, g) => -0.5 * (nG - 1) * ((W - 1.6) / Math.max(1, nG - 1)) + g * ((W - 1.6) / Math.max(1, nG - 1)));
+            if (vy < Dg - 0.018) {
+              let inAnyGirder = false;
+              for (let g = 0; g < gxs.length; g++) {
+                if (Math.abs(vx - gxs[g]) <= bMax / 2 + 0.018) { inAnyGirder = true; break; }
               }
-              if (!inAnyWeb) {
-                issues.push(`3D_WEBGL_OPEN_AIR: Bar at x=${(vx * 1000).toFixed(0)}mm, height=${(vy * 1000).toFixed(0)}mm hangs in open air outside T-beam webs!`);
+              if (!inAnyGirder) {
+                issues.push(`3D_WEBGL_OPEN_AIR: Bar at x=${(vx * 1000).toFixed(0)}mm, height=${(vy * 1000).toFixed(0)}mm hangs in open air outside Bulb-T girders!`);
                 compDefectLogged = true;
               }
             }
@@ -2839,8 +3163,9 @@
           if (id === "box_2cell") return bt === "box";
           if (id === "solid_slab") return bt === "slab" || bt === "voided";
           if (id === "psci_girder") return bt === "psci";
+          if (id === "composite_steel_girder") return bt === "splate" || bt === "sbox" || bt === "composite";
           if (id === "psc_box_1cell") return bt === "pscbox" || bt === "balcant";
-          if (id === "tbeam_3g") return bt === "tbeam" || bt === "splate" || bt === "sbox" || bt === "arch" || bt === "truss" || bt === "cstay" || bt === "susp";
+          if (id === "tbeam_3g") return bt === "tbeam" || bt === "arch" || bt === "truss" || bt === "cstay" || bt === "susp";
           if (id === "open_footing") return String(pObj.foundPier || pObj.found || "").includes("open") || String(pObj.foundAbut || "").includes("open");
           if (id === "well_caisson") return String(pObj.foundPier || pObj.found || "").includes("well") || String(pObj.foundAbut || "").includes("well");
           if (id === "pile_cap") return !String(pObj.foundPier || pObj.found || "").includes("open") && !String(pObj.foundPier || pObj.found || "").includes("well");

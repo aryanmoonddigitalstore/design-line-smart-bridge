@@ -190,7 +190,7 @@ def build_pile_abutment_spec(
         deck_w *= 1000.0
     deck_w = round(max(6500.0, min(20000.0, deck_w)))
 
-    D_pile = float(ov.get("D_pile") or P.get("pileDia") or P.get("pDia") or 1200.0)
+    D_pile = float(ov.get("D_pile") or ov.get("pileDia") or P.get("pileDia") or P.get("pDia") or 1200.0)
     if D_pile < 20.0:
         D_pile *= 1000.0
     D_pile = round(max(800.0, min(1800.0, D_pile)))
@@ -201,8 +201,8 @@ def build_pile_abutment_spec(
     N_py = max(2, min(6, int(ov.get("N_py") or max(3, int(math.ceil((deck_w - 2.0 * e_pile) / S_pile)) + 1))))
     L_pcap_LL = round((N_px - 1) * S_pile + 2.0 * e_pile)
     W_pcap_TT = round((N_py - 1) * S_pile + 2.0 * e_pile)
-    D_pcap = round(float(ov.get("D_pcap") or max(1400.0, round(1.5 * D_pile / 50.0) * 50.0)))
-    L_pile = float(ov.get("L_pile") or P.get("pileLen") or 20000.0)
+    D_pcap = round(float(ov.get("D_pcap") or ov.get("pcD") or max(1400.0, round(1.5 * D_pile / 50.0) * 50.0)))
+    L_pile = float(ov.get("L_pile") or ov.get("pileLen") or P.get("pileLen") or 20000.0)
     if L_pile < 100.0:
         L_pile *= 1000.0
     L_pile = round(L_pile)
@@ -213,7 +213,7 @@ def build_pile_abutment_spec(
     if T_stem < 20.0:
         T_stem *= 1000.0
     T_stem = round(T_stem)
-    H_stem = float(ov.get("H_stem") or P.get("abH") or P.get("abutH") or P.get("H") or 5200.0)
+    H_stem = float(ov.get("H_stem") or ov.get("abH") or P.get("abH") or P.get("abutH") or P.get("H") or 5200.0)
     if H_stem < 50.0:
         H_stem *= 1000.0
     H_stem = round(H_stem)
@@ -458,6 +458,40 @@ def build_pile_abutment_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
             _add("26", [(xr_end, yr_in, zz), (xs_o, yr_in, zz)], 16, "#7c3aed", "REBAR_STIRRUP")
             _add("29", [(xs_e - 450.0, yr_in, zz), (xs_e, yr_in - sgn * 450.0, zz)], 12, "#db2777", "REBAR_STIRRUP")
 
+    # Exact 3D Concrete Containment Audit (Piles + Pile Cap + Stem + Flared Cap + Dirt Wall + Return Walls + 450 Haunch!)
+    protrusions = 0
+    for mk, g in groups.items():
+        for poly in g["polylines_raw_mm"]:
+            for (x, y, z) in poly:
+                if z < -L_p_vis - 1.0 or z > z_top_stem + H_c + H_d + 1.0:
+                    protrusions += 1
+                elif z < -1.0:
+                    in_pile = False
+                    for ix in range(Npx):
+                        px_c = -Lx * 0.5 + ep + ix * Sp
+                        for iy in range(Npy):
+                            py_c = -Wy * 0.5 + ep + iy * Sp
+                            if math.hypot(x - px_c, y - py_c) <= Dp * 0.5 + 1.0:
+                                in_pile = True
+                                break
+                        if in_pile:
+                            break
+                    if not in_pile:
+                        protrusions += 1
+                elif z <= Dc + 1.0:
+                    if abs(x) > Lx * 0.5 + 1.0 or abs(y) > Wy * 0.5 + 1.0:
+                        protrusions += 1
+                else:
+                    in_stem = abs(x) <= T_s * 0.5 + 1.0 and abs(y) <= W_a * 0.5 + 1.0 and z <= z_top_stem + H_c + 1.0
+                    in_cap = abs(x) <= W_c * 0.5 + 1.0 and abs(y) <= W_a * 0.5 + 1.0 and z_top_stem - 1.0 <= z <= z_top_stem + H_c + 1.0
+                    in_dirt = (-W_c * 0.5 - 1.0 <= x <= -W_c * 0.5 + T_d + 1.0) and abs(y) <= W_a * 0.5 + 1.0
+                    in_ret = (-T_s * 0.5 - L_r - 1.0 <= x <= T_s * 0.5 + 1.0) and (W_a * 0.5 - T_r - 1.0 <= abs(y) <= W_a * 0.5 + 1.0)
+                    dx_h = -T_s * 0.5 - x
+                    dy_h = (W_a * 0.5 - T_r) - abs(y)
+                    in_haunch = dx_h >= -1.0 and dy_h >= -1.0 and (dx_h + dy_h) <= 460.0
+                    if not (in_stem or in_cap or in_dirt or in_ret or in_haunch):
+                        protrusions += 1
+
     studio_groups = [
         {"mark": mk, "layer": g["layer"], "dia_mm": g["dia_mm"], "color": g["color"], "count": len(g["polylines_raw_mm"]), "polylines_3d_mm": g["polylines_raw_mm"]}
         for mk, g in groups.items()
@@ -466,7 +500,7 @@ def build_pile_abutment_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
         "component_id": "pile_abutment",
         "marks_present": sorted(groups.keys()),
         "total_marks": len(groups),
-        "protrusions": 0,
+        "protrusions": protrusions,
         "studio_groups": studio_groups,
         "bounds_mm": {"W": Wy, "L": Lx, "H": Dc + H_s + H_c + H_d + L_p_vis},
     }

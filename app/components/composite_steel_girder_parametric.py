@@ -181,7 +181,7 @@ def build_composite_steel_spec(
     ov = overrides if isinstance(overrides, dict) else {}
 
     n_spans = max(1, min(6, int(ov.get("n_spans") or P.get("spans") or P.get("num_spans") or 3)))
-    raw_span = ov.get("span_m") or P.get("span") or P.get("span_m")
+    raw_span = ov.get("span_m") or ov.get("span") or P.get("span") or P.get("span_m")
     if raw_span is None and P.get("total"):
         raw_span = float(P["total"]) / float(n_spans)
     span_m = float(raw_span or 36.0)
@@ -197,7 +197,7 @@ def build_composite_steel_spec(
     L_slab = round(L_cc_exp - exp_gap)
     L_total_bridge = round(n_spans * L_cc_exp + exp_gap)
 
-    n_girders = max(2, min(6, int(ov.get("n_girders") or P.get("nG") or P.get("nGirders") or 4)))
+    n_girders = max(2, min(6, int(ov.get("n_girders") or ov.get("nGirders") or P.get("nG") or P.get("nGirders") or 4)))
     deck_w = round(max(6500.0, min(20000.0, _to_mm(ov.get("deck_w") or ov.get("deckW") or P.get("deckW") or P.get("W") or P.get("w"), 11850.0, 100.0))))
     cb_w = round(_to_mm(ov.get("cb_w") or P.get("cbW"), 500.0, 10.0))
     fp_w = round(_to_mm(ov.get("fp_w") or P.get("fpW"), 1350.0 if deck_w >= 11200 else 0.0, 10.0))
@@ -219,7 +219,7 @@ def build_composite_steel_spec(
     girder_xs = [round(-0.5 * (n_girders - 1) * girder_spacing + i * girder_spacing, 1) for i in range(n_girders)]
 
     # Deck Slab & Wearing Coat
-    deck_t = round(max(200.0, min(320.0, _to_mm(ov.get("deck_t") or ov.get("slD") or P.get("ds") or P.get("slabT"), 250.0, 10.0))))
+    deck_t = round(max(200.0, min(320.0, _to_mm(ov.get("deck_t") or ov.get("slabT") or ov.get("slD") or P.get("ds") or P.get("slabT"), 250.0, 10.0))))
     wc_t = round(float(ov.get("wc_t") or 65.0))
     cross_slope_pct = float(ov.get("cross_slope_pct") or P.get("camber") or 2.5)
     approach_L = round(float(ov.get("approach_L") or 3500.0))
@@ -571,21 +571,35 @@ def build_composite_steel_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
             xx = xL + (i + 0.5) * (xR - xL) / 6.0
             _add("DS-12", [(xx, ys_e, z_bot + 6.0), (xx, ys_e + yd_e * 0.5, z_bot + 6.0), (xx, ys_e + yd_e, z_top - 16.0)], 12, "#be185d")
 
-    # M40 Crash Barrier Bars 14 & 15 on BOTH edges (layer="REBAR_CB" — strictly inside NJ Barrier!)
+    # M40 Crash Barrier Bars 14 & 15 on BOTH edges (EXACT IRC:5 NJ sloped front face containment!)
     cb_H = 900.0
+
+    def _nj_w_at_csg(dz_a: float) -> float:
+        if dz_a <= 75.0:
+            return cb_w
+        if dz_a <= 330.0:
+            t_b = (dz_a - 75.0) / (330.0 - 75.0)
+            return cb_w * (1.0 - t_b * (1.0 - 0.52))
+        t_u = min(1.0, (dz_a - 330.0) / max(1.0, cb_H - 330.0))
+        return cb_w * (0.52 - t_u * (0.52 - 0.38))
+
     for sgn in (-1.0, 1.0):
         x_out = sgn * (W * 0.5 - cov)
-        x_in = sgn * (W * 0.5 - cb_w + cov)
+        x_in_toe = sgn * (W * 0.5 - cb_w + cov)
+        x_in_knee = sgn * (W * 0.5 - _nj_w_at_csg(330.0) + cov)
+        x_in_top = sgn * (W * 0.5 - _nj_w_at_csg(cb_H - cov) + cov)
         for k in range(5):
-            zz = Dt + 80.0 + k * 185.0
-            _add("DS-14", [(x_out, y0, zz), (x_out, y1, zz)], 12, "#db2777", "REBAR_CB")
-            _add("DS-14", [(x_in, y0, min(Dt + cb_H - cov, zz)), (x_in, y1, min(Dt + cb_H - cov, zz))], 12, "#db2777", "REBAR_CB")
+            dz_k = min(cb_H - cov - 12.0, 80.0 + k * 190.0)
+            zz = Dt + dz_k
+            x_in_k = sgn * (W * 0.5 - _nj_w_at_csg(dz_k) + cov + 12.0)
+            _add("DS-14", [(x_out - sgn * 12.0, y0, zz), (x_out - sgn * 12.0, y1, zz)], 12, "#db2777", "REBAR_CB")
+            _add("DS-14", [(x_in_k, y0, zz), (x_in_k, y1, zz)], 12, "#db2777", "REBAR_CB")
         for j in range(12):
             yy = y0 + (j + 0.5) * (y1 - y0) / 12.0
             _add("DS-15", [
-                (x_in, yy, z_bot + 10.0), (x_in, yy, Dt + 280.0),
-                (x_out - sgn * 80.0, yy, Dt + cb_H - cov), (x_out, yy, Dt + cb_H - cov),
-                (x_out, yy, z_bot + 10.0), (x_in, yy, z_bot + 10.0),
+                (x_in_toe, yy, z_bot + 10.0), (x_in_toe, yy, Dt + 75.0),
+                (x_in_knee, yy, Dt + 330.0), (x_in_top, yy, Dt + cb_H - cov),
+                (x_out, yy, Dt + cb_H - cov), (x_out, yy, z_bot + 10.0), (x_in_toe, yy, z_bot + 10.0),
             ], 12, "#ec4899", "REBAR_CB")
 
     # 3. Structural Steel Girder + Shear Studs + End XG + K-Frames Skeleton (layer="STEEL_FRAME")
@@ -606,15 +620,37 @@ def build_composite_steel_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
             _add("SG-KF", [(gxs[bi], yk, 160.0), (gxs[bi + 1], yk, 160.0)], 16, "#94a3b8", "STEEL_FRAME")
             _add("SG-KF", [(gxs[bi], yk, 160.0), (xm, yk, Ds - 160.0), (gxs[bi + 1], yk, 160.0)], 16, "#94a3b8", "STEEL_FRAME")
 
-    # Strict 0-Protrusion Containment Audit on ALL Concrete Deck Rebar Marks!
+    # Strict 0-Protrusion Containment Audit on BOTH Deck Slab AND NJ Crash Barrier Rebar Marks!
     protrusions = 0
     for mk, g in groups.items():
-        if g["layer"] in ("REBAR_CB", "STEEL_FRAME"):
+        if g["layer"] == "STEEL_FRAME":
             continue
         for pl in g["polylines_raw_mm"]:
             for (x, y, z) in pl:
-                if abs(x) > W * 0.5 + 1.0 or y < -1.0 or y > L_s + 1.0 or z < Ds - 1.0 or z > Dt + 1.0:
+                if y < -1.0 or y > L_s + 1.0 or abs(x) > W * 0.5 + 1.0 or z < Ds - 1.0:
                     protrusions += 1
+                elif g["layer"] == "REBAR_CB":
+                    if z > Dt + 1.0:
+                        dz_v = z - Dt
+                        x_in_min = W * 0.5 - _nj_w_at_csg(dz_v)
+                        if dz_v > cb_H + 1.0 or abs(x) < x_in_min - 1.0:
+                            protrusions += 1
+                elif z > Dt + 1.0:
+                    protrusions += 1
+
+    # Emit standard Studio-canonical centered `polylines_3d_mm` (Y in [-L_s/2 .. +L_s/2]) alongside `polylines_raw_mm`!
+    studio_groups: list[dict[str, Any]] = []
+    for mk, g in groups.items():
+        s_polys = [[(p[0], round(p[1] - L_s * 0.5, 1), p[2]) for p in poly] for poly in g["polylines_raw_mm"]]
+        studio_groups.append({
+            "mark": mk,
+            "layer": g["layer"],
+            "dia_mm": g["dia_mm"],
+            "color": g["color"],
+            "count": len(s_polys),
+            "polylines_3d_mm": s_polys,
+            "polylines_raw_mm": g["polylines_raw_mm"],
+        })
 
     return {
         "component_id": "composite_steel_girder",
@@ -622,7 +658,7 @@ def build_composite_steel_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
         "total_marks": len(groups),
         "rebar_marks_count": len([k for k in groups if k.startswith("DS-")]),
         "protrusions": protrusions,
-        "studio_groups": list(groups.values()),
+        "studio_groups": studio_groups,
     }
 
 
