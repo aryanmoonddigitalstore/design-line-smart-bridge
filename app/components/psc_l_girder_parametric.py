@@ -1152,8 +1152,28 @@ def _pack_bubble_xs(desired: list[tuple[float, float, float]], x_min: float, x_m
     return xs
 
 
-def generate_3d_model_dxf(spec: dict[str, Any], out_path: Path) -> Path:
-    doc, msp = new_consultant_dxf()
+_LG_MARK_COLORS: dict[str, str] = {
+    "a1": "#3b82f6", "a2": "#2563eb", "a3": "#1d4ed8",
+    "b1": "#06b6d4", "c1": "#0ea5e9",
+    "d1": "#14b8a6", "d2": "#0d9488", "d3": "#0f766e",
+    "e1": "#f59e0b", "e2": "#d97706", "e3": "#b45309",
+    "g1": "#ef4444", "h1": "#10b981", "i1": "#22c55e",
+    "j1": "#84cc16", "j2": "#65a30d", "j3": "#4d7c0f",
+    "k1": "#ec4899", "k1a": "#db2777",
+    "m1": "#a855f7", "M1": "#9333ea", "SP20": "#f97316", "PT1": "#fbbf24",
+    "1": "#f43f5e", "1a": "#fb7185", "2": "#e11d48", "2a": "#be123c",
+    "3": "#c026d3", "4": "#a21caf", "5": "#7c3aed",
+}
+
+
+def build_lgirder_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
+    """Single-Source-of-Truth 3D Rebar Cage for PSC L-Girder — ALL 29 2D Bar Marks + PT1 Tendons!
+
+    Coordinate convention (raw DXF mm):
+      X = Transverse (-bf_top/2 .. +bf_top/2)
+      Y = Longitudinal (0 .. L_total)
+      Z = Vertical (0 .. D + deck_proj)
+    """
     L, D = float(spec["L_total"]), float(spec["D"])
     L_end, L_tap = float(spec["L_end_solid"]), float(spec["L_taper"])
     z3 = L_end + L_tap + float(spec["L_trans_zone"])
@@ -1163,6 +1183,256 @@ def generate_3d_model_dxf(spec: dict[str, Any], out_path: Path) -> Path:
     ht_in, hb_in = spec["bf_top"] / 2.0 - cov, spec["bf_bot"] / 2.0 - cov
     he_in, hw_in_mid = spec["bw_end"] / 2.0 - cov, spec["bw_mid"] / 2.0 - cov
     bv = spec["bars"]
+    eb_sched_dia = {str(r.get("mark")): int(r.get("dia", 12)) for r in (spec.get("endblock_schedule") or [])}
+
+    groups: dict[str, dict[str, Any]] = {}
+
+    def _add_poly(mark: str, pts: list[tuple[float, float, float]], layer: str, dia_override: int | None = None):
+        g = groups.get(mark)
+        if g is None:
+            if dia_override is not None:
+                dia_v = int(dia_override)
+            elif mark in bv:
+                dia_v = int(bv[mark]["dia"])
+            elif mark in eb_sched_dia:
+                dia_v = eb_sched_dia[mark]
+            elif mark == "m1":
+                dia_v = int(spec["mesh_m1"]["dia"])
+            elif mark == "SP20":
+                dia_v = int(spec["spiral_spec"]["dia"])
+            elif mark == "PT1":
+                dia_v = 15
+            else:
+                dia_v = 12
+            g = {
+                "mark": mark,
+                "layer": layer,
+                "dia_mm": dia_v,
+                "color": _LG_MARK_COLORS.get(mark, "#38bdf8"),
+                "polylines_raw_mm": [],
+            }
+            groups[mark] = g
+        g["polylines_raw_mm"].append([(round(float(p[0]), 1), round(float(p[1]), 1), round(float(p[2]), 1)) for p in pts])
+
+    # 1. Longitudinal 3D Rebar (b1, c1, g1, i1, h1, k1, k1a — 100% 6x-zoom verified positions & cover containment!)
+    for x in _b1_lateral_offsets_mm(ht_in, hw_in_mid, bv["b1"]["count"]):
+        _add_poly("b1", [(x, cov, D - cov - 16.0), (x, L - cov, D - cov - 16.0)], "REBAR_MAIN")
+    nc1 = max(2, bv["c1"]["count_per_side"])
+    c1_ts = _c1_progressive_t_values(nc1)
+    for side in (-1, 1):
+        for t_f in c1_ts:
+            x_c = side * (ht_in * t_f)
+            z_c = (D - tf_e - tf_h - 14.0) + ((D - tf_e + cov) - (D - tf_e - tf_h - 14.0)) * t_f + 16.0
+            hw_c = girder_half_width_at(spec, L / 2.0, z_c) - cov - 6.0
+            x_c = math.copysign(min(abs(x_c), max(30.0, hw_c)), side)
+            _add_poly("c1", [(x_c, cov, z_c), (x_c, L - cov, z_c)], "REBAR_MAIN")
+    for x in _g1_lateral_offsets_mm(hb_in, hw_in_mid, bv["g1"]["count"]):
+        _add_poly("g1", [(x, cov, cov + 16.0), (x, L - cov, cov + 16.0)], "REBAR_MAIN")
+
+    n_i1 = max(4, bv["i1"]["count_per_face"])
+    n_h1 = max(4, bv["h1"]["count_per_face"])
+    z_w_lo, z_w_hi = _web_h1_i1_z_bounds_mm(spec)
+    for side in (-1, 1):
+        for r in range(n_i1):
+            z = z_w_lo + r * (z_w_hi - z_w_lo) / (n_i1 - 1)
+            _add_poly("i1", [(side * (hw_in_mid - 12.0), cov, z), (side * (hw_in_mid - 12.0), L - cov, z)], "REBAR_MAIN")
+        for r in range(n_h1):
+            z = z_w_lo + r * (z_w_hi - z_w_lo) / (n_h1 - 1)
+            xo, xi = side * (he_in - 12.0), side * (hw_in_mid - 12.0)
+            xhook = side * max(40.0, he_in - 140.0)
+            _add_poly("h1", [(xhook, cov, z), (xo, cov, z), (xo, L_end, z), (xi, L_end + L_tap, z), (xi, L_end + L_tap + lap_k, z)], "REBAR_MAIN")
+            _add_poly("h1", [(xhook, L - cov, z), (xo, L - cov, z), (xo, L - L_end, z), (xi, L - L_end - L_tap, z), (xi, L - L_end - L_tap - lap_k, z)], "REBAR_MAIN")
+        # k1 (6/face: 2 lower vertical web + 3 sloped haunch + 1 outer bottom bulb side corner)
+        k1_step_v = min(65.0, max(28.0, (z_w_lo - (tb_e + tb_h)) * 0.45))
+        k1_yz_pairs: list[tuple[float, float]] = [
+            (hw_in_mid - 12.0, tb_e + tb_h + k1_step_v * 1.45),
+            (hw_in_mid - 12.0, tb_e + tb_h + k1_step_v * 0.35),
+        ]
+        for t_s in (0.46, 0.68, 0.88):
+            zk = (tb_e + tb_h + 18.0) - ((tb_e + tb_h + 18.0) - (tb_e - cov)) * t_s - 14.0
+            xk_abs = min(hb_in * t_s, max(40.0, girder_half_width_at(spec, L / 2.0, zk) - cov - 12.0))
+            k1_yz_pairs.append((xk_abs, zk))
+        k1_yz_pairs.append((hb_in - 12.0, max(cov + 45.0, tb_e - cov)))
+        for xk_abs, zk in k1_yz_pairs:
+            _add_poly("k1", [(side * xk_abs, L_end + L_tap - lap_k, zk), (side * xk_abs, L - L_end - L_tap + lap_k, zk)], "REBAR_MAIN")
+        # k1a (6 tight lower bars directly below h1 down to bottom bulb haunch, cranked across Taper + 600 lap!)
+        nk1a = max(2, bv["k1a"]["count_per_face"])
+        z_k1a_bot_3d = max(cov + 70.0, tb_e - cov + 25.0)
+        z_k1a_top_3d = max(z_k1a_bot_3d + 110.0, z_w_lo - max(45.0, (z_w_hi - z_w_lo) / max(1, n_h1 - 1) * 0.68))
+        for i in range(nk1a):
+            zk = z_k1a_bot_3d + i * (z_k1a_top_3d - z_k1a_bot_3d) / max(1, nk1a - 1)
+            xo = side * (he_in - 12.0)
+            xi = side * max(40.0, girder_half_width_at(spec, L / 2.0, zk) - cov - 12.0)
+            _add_poly("k1a", [(xo, cov, zk), (xo, L_end, zk), (xi, L_end + L_tap, zk), (xi, L_end + L_tap + lap_k, zk)], "REBAR_MAIN")
+            _add_poly("k1a", [(xo, L - cov, zk), (xo, L - L_end, zk), (xi, L - L_end - L_tap, zk), (xi, L - L_end - L_tap - lap_k, zk)], "REBAR_MAIN")
+
+    # 2. 3D Closed Stirrups (a3/a2/a1, d3/d2/d1, e3/e2/e1, j3/j2/j1) — tagged with exact zone marks!
+    x_a3_start = max(float(spec["mesh_M1_x_stations"][-1]) + 100.0, float(spec["recess_d"]) + 550.0)
+    y_st = x_a3_start
+    idx_st = 0
+    while y_st < L - x_a3_start + 1.0:
+        dist_end = min(y_st, L - y_st)
+        if dist_end <= L_end:
+            hw, step, is_4l, z_idx = he_in, bv["a3"]["spacing"], bv["a3"]["legs"] >= 4, "3"
+        elif dist_end <= L_end + L_tap:
+            frac = (dist_end - L_end) / max(1.0, L_tap)
+            hw, step, is_4l, z_idx = he_in * (1 - frac) + hw_in_mid * frac, bv["a3"]["spacing"], bv["a3"]["legs"] >= 4, "3"
+        elif dist_end <= z3:
+            hw, step, is_4l, z_idx = hw_in_mid, bv["a2"]["spacing"], False, "2"
+        else:
+            hw, step, is_4l, z_idx = hw_in_mid, bv["a1"]["spacing"], False, "1"
+        _add_poly(f"a{z_idx}", [(-hw, y_st, cov), (hw, y_st, cov), (hw, y_st, D + h_proj), (-hw, y_st, D + h_proj), (-hw, y_st, cov)], "REBAR_STIRRUP")
+        if is_4l and (hw - hw_in_mid) >= 35.0:
+            _add_poly("a3", [(-hw_in_mid, y_st, cov), (hw_in_mid, y_st, cov), (hw_in_mid, y_st, D + h_proj), (-hw_in_mid, y_st, D + h_proj), (-hw_in_mid, y_st, cov)], "REBAR_STIRRUP")
+        if idx_st % 2 == 0 or dist_end <= L_end:
+            ze_sd = D - tf_e + cov
+            ze_cr = D - tf_e - tf_h - 14.0
+            x_el = hw_in_mid * 0.54
+            ze_leg = ze_cr - ((ze_sd - ze_cr) / max(1.0, ht_in)) * x_el
+            _add_poly(f"e{z_idx}", [
+                (-x_el, y_st, ze_leg - 150.0), (-x_el, y_st, ze_leg),
+                (ht_in, y_st, ze_sd), (ht_in, y_st, D + h_proj), (-ht_in, y_st, D + h_proj), (-ht_in, y_st, ze_sd),
+                (x_el, y_st, ze_leg), (x_el, y_st, ze_leg - 150.0),
+            ], "REBAR_STIRRUP")
+            y_d = min(L - cov - 20.0, y_st + 15.0)
+            _add_poly(f"d{z_idx}", [
+                (-ht_in + 12.0, y_d, D - cov), (ht_in - 12.0, y_d, D - cov),
+                (ht_in - 12.0, y_d, ze_sd + 10.0), (0.0, y_d, ze_cr + 10.0),
+                (-ht_in + 12.0, y_d, ze_sd + 10.0), (-ht_in + 12.0, y_d, D - cov),
+            ], "REBAR_STIRRUP")
+            if dist_end > L_end + 10.0:
+                y_j = min(L - cov - 20.0, y_st + 15.0)
+                zj_sd = tb_e - cov
+                zj_cr = tb_e + tb_h + 18.0
+                x_jl = hw_in_mid * 0.54
+                zj_leg = zj_cr + ((zj_cr - zj_sd) / max(1.0, hb_in)) * x_jl
+                _add_poly(f"j{z_idx}", [
+                    (-x_jl, y_j, zj_leg + 150.0), (-x_jl, y_j, zj_leg),
+                    (hb_in, y_j, zj_sd), (hb_in, y_j, cov), (-hb_in, y_j, cov), (-hb_in, y_j, zj_sd),
+                    (x_jl, y_j, zj_leg), (x_jl, y_j, zj_leg + 150.0),
+                ], "REBAR_STIRRUP")
+        y_st += step
+        idx_st += 1
+
+    # 3. End-Block Anchorage Bars 1, 1a, 2, 2a, 3, 4, 5 (100% single-source-of-truth from compute_endblock_rebar_geometry!)
+    eb = spec.get("endblock_geom") or compute_endblock_rebar_geometry(spec)
+    b1, b1a, b2, b2a, b3, b4, b5 = eb["bar_1"], eb["bar_1a"], eb["bar_2"], eb["bar_2a"], eb["bar_3"], eb["bar_4"], eb["bar_5"]
+    z_eb_top_3d = D + min(h_proj, float(spec["deck_t"]) - cov)
+    for end_sgn, y_base in ((1.0, 0.0), (-1.0, L)):
+        for sgn in (-1.0, 1.0):
+            x1 = sgn * min(he_in - 4.0, b1["z_abs"])
+            y1_s, y1_e = y_base + end_sgn * b1["x_vert"], y_base + end_sgn * (b1["x_vert"] + b1["leg_mm"])
+            _add_poly("1", [(x1, y1_e, b1["y_bot"]), (x1, y1_s, b1["y_bot"]), (x1, y1_s, z_eb_top_3d), (x1, y1_e, z_eb_top_3d)], "REBAR_MAIN")
+            x1a = sgn * min(he_in - 40.0, b1a["z_abs"])
+            y1a_s, y1a_e = y_base + end_sgn * b1a["x_vert"], y_base + end_sgn * (b1a["x_vert"] + b1a["leg_mm"])
+            _add_poly("1a", [(x1a, y1a_s, b1a["y_bot"]), (x1a, y1a_s, z_eb_top_3d), (x1a, y1a_e, z_eb_top_3d)], "REBAR_MAIN")
+            x3 = sgn * min(he_in - 30.0, b3["z_abs"])
+            y3 = y_base + end_sgn * b3["x"]
+            _add_poly("3", [(x3, y3, b3["y_bot"]), (x3, y3, min(D - cov, b3["y_top"]))], "REBAR_MAIN")
+
+        hw2 = min(he_in - 12.0, b2["half_w"])
+        y2_f = y_base + end_sgn * b2["x_front"]
+        y2_e = y_base + end_sgn * (b2["x_front"] + b2["leg_mm"])
+        for inst in b2["instances"]:
+            z_s = min(D - cov - 15.0, max(cov + 15.0, inst["y_start"]))
+            z_e = min(D - cov - 15.0, max(cov + 15.0, inst["y_start"] - b2["leg_mm"] * math.tan(math.radians(inst["ang_deg"]))))
+            _add_poly("2", [(-hw2, y2_e, z_e), (-hw2, y2_f, z_s), (hw2, y2_f, z_s), (hw2, y2_e, z_e)], "REBAR_MAIN")
+
+        hw2a = min(he_in - 12.0, b2a["half_w"])
+        y2a_f = y_base + end_sgn * b2a["x_front"]
+        y2a_e = y_base + end_sgn * (b2a["x_front"] + b2a["leg_mm"])
+        for z_s_raw in (b2a["y_top_start"], b2a["y_bot_start"]):
+            z_s = min(D - cov - 15.0, max(cov + 15.0, z_s_raw))
+            z_e = min(D - cov - 15.0, max(cov + 15.0, z_s_raw - b2a["leg_mm"] * math.tan(math.radians(b2a["ang_deg"]))))
+            _add_poly("2a", [(-hw2a, y2a_e, z_e), (-hw2a, y2a_f, z_s), (hw2a, y2a_f, z_s), (hw2a, y2a_e, z_e)], "REBAR_MAIN")
+
+        y4_f = y_base + end_sgn * b4["x"]
+        y4_e = y_base + end_sgn * (b4["x"] + b4["leg_mm"])
+        for z4_v in b4["z_list"]:
+            x4 = max(-he_in + 10.0, min(he_in - 10.0, z4_v))
+            _add_poly("4", [(x4, y4_e, b4["y_bot"]), (x4, y4_f, b4["y_bot"]), (x4, y4_f, min(D - cov, b4["y_top"]))], "REBAR_MAIN")
+
+        hw5 = min(he_in, b5["z_abs"])
+        for x5_mm in b5["x_stations"]:
+            y5 = y_base + end_sgn * x5_mm
+            _add_poly("5", [(-hw5, y5, b5["y_bot"]), (hw5, y5, b5["y_bot"]), (hw5, y5, z_eb_top_3d), (-hw5, y5, z_eb_top_3d), (-hw5, y5, b5["y_bot"])], "REBAR_STIRRUP")
+
+    # 4. 3D Continuous Serpentine Mesh 'm1', Bursting Mesh 'M1' & Helical Spirals 'SP20'
+    m1 = spec["mesh_m1"]
+    m1_w, m1_p = float(m1["width"]), float(m1["pitch"])
+    n_m1 = int(m1_w // m1_p) + 1
+    sp = spec["spiral_spec"]
+    for end_sgn, y_base in ((1.0, 0.0), (-1.0, L)):
+        y_m1_s = y_base + end_sgn * max(cov + 20.0, spec["end_overhang"] - m1_w / 2.0)
+        y_m1_e = y_m1_s + end_sgn * m1_w
+        for zm in (cov + 30.0, cov + 90.0):
+            px_s, py_s = [], []
+            for k in range(n_m1):
+                xm = -m1_w / 2.0 + k * m1_p
+                px_s.extend([(xm, y_m1_s, zm), (xm, y_m1_e, zm)] if k % 2 == 0 else [(xm, y_m1_e, zm), (xm, y_m1_s, zm)])
+                ym = y_m1_s + end_sgn * (k * m1_p)
+                py_s.extend([(-m1_w / 2.0, ym, zm), (m1_w / 2.0, ym, zm)] if k % 2 == 0 else [(m1_w / 2.0, ym, zm), (-m1_w / 2.0, ym, zm)])
+            _add_poly("m1", px_s, "REBAR_MESH")
+            _add_poly("m1", py_s, "REBAR_MESH")
+        for ym_off in spec["mesh_M1_x_stations"]:
+            ym_pos = y_base + end_sgn * float(ym_off)
+            hx_k, hy_k = compute_m1_mesh_grid(spec, x_station_mm=float(ym_off))
+            pv, ph = [], []
+            for k, xm in enumerate(hx_k):
+                pv.extend([(xm, ym_pos, hy_k[0]), (xm, ym_pos, hy_k[-1])] if k % 2 == 0 else [(xm, ym_pos, hy_k[-1]), (xm, ym_pos, hy_k[0])])
+            for k, zm in enumerate(hy_k):
+                ph.extend([(hx_k[0], ym_pos, zm), (hx_k[-1], ym_pos, zm)] if k % 2 == 0 else [(hx_k[-1], ym_pos, zm), (hx_k[0], ym_pos, zm)])
+            _add_poly("M1", pv, "REBAR_MESH")
+            _add_poly("M1", ph, "REBAR_MESH")
+        for cab in spec["cables"]:
+            cx0, cz0 = float(cab["z"][0]), float(cab["y"][0])
+            ang = math.radians(float(cab["angle_deg"]))
+            r_sp = float(sp["coil_od"]) / 2.0
+            n_t = int(sp["turns"])
+            sp_pts = []
+            for s_i in range(n_t * 12 + 1):
+                th = (s_i / 12.0) * 2.0 * math.pi
+                dy_l = 180.0 + (s_i / (n_t * 12.0)) * float(sp["length"])
+                sx = max(-he_in + 10.0, min(he_in - 10.0, cx0 + r_sp * math.cos(th)))
+                sz = max(cov + 10.0, min(D - cov - 10.0, cz0 - dy_l * math.tan(ang) + r_sp * math.sin(th)))
+                sp_pts.append((sx, y_base + end_sgn * dy_l, sz))
+            _add_poly("SP20", sp_pts, "PT_ANCHOR")
+
+    # 5. All Symmetric 3D Parabolic PT Cables
+    xs_half = spec["cable_x_stations"]
+    for cab in spec["cables"]:
+        pts_left = [(float(cab["z"][i]), L / 2.0 - float(xs_half[i]), float(cab["y"][i])) for i in range(len(xs_half))]
+        pts_right = [(float(cab["z"][i]), L / 2.0 + float(xs_half[i]), float(cab["y"][i])) for i in range(len(xs_half) - 2, -1, -1)]
+        _add_poly("PT1", pts_left + pts_right, "PT_CABLE")
+
+    # Studio-centered canonical mm coords: X=trans, Y=long centered (-L/2..+L/2), Z=vert (0..D+h_proj)
+    studio_groups: list[dict[str, Any]] = []
+    for mk, g in groups.items():
+        studio_polys = [[(p[0], round(p[1] - L / 2.0, 1), p[2]) for p in poly] for poly in g["polylines_raw_mm"]]
+        studio_groups.append({
+            "mark": mk,
+            "layer": g["layer"],
+            "dia_mm": g["dia_mm"],
+            "color": g["color"],
+            "count": len(studio_polys),
+            "polylines_3d_mm": studio_polys,
+        })
+    return {
+        "component_id": "psci_girder",
+        "marks_present": sorted(groups.keys()),
+        "total_marks": len(groups),
+        "raw_groups": groups,
+        "studio_groups": studio_groups,
+        "bounds_mm": {"W": float(spec["bf_top"]), "L": L, "H": D + h_proj},
+    }
+
+
+def generate_3d_model_dxf(spec: dict[str, Any], out_path: Path) -> Path:
+    doc, msp = new_consultant_dxf()
+    L, D = float(spec["L_total"]), float(spec["D"])
+    L_end, L_tap = float(spec["L_end_solid"]), float(spec["L_taper"])
+    tf_e, tf_h, tf_he = float(spec["tf_edge"]), float(spec["tf_haunch"]), float(spec["tf_haunch_end"])
+    tb_e, tb_h = float(spec["tb_edge"]), float(spec["tb_haunch"])
 
     # 1. 3D Concrete sections along Y (0 .. L)
     stations_y = [0.0, L_end, L_end + L_tap, L / 2.0, L - L_end - L_tap, L - L_end, L]
@@ -1195,208 +1465,12 @@ def generate_3d_model_dxf(spec: dict[str, Any], out_path: Path) -> Path:
                 ):
                     msp.add_line((sgn * xe, ye, ze), (sgn * xb, yb, zb), dxfattribs={"layer": "CONC_OUTLINE"})
 
-    # 2. Longitudinal 3D Rebar (100% 6x-zoom verified positions & cover containment!)
-    for x in _b1_lateral_offsets_mm(ht_in, hw_in_mid, bv["b1"]["count"]):
-        msp.add_polyline3d([(x, cov, D - cov - 16.0), (x, L - cov, D - cov - 16.0)], dxfattribs={"layer": "REBAR_MAIN"})
-    nc1 = max(2, bv["c1"]["count_per_side"])
-    c1_ts = _c1_progressive_t_values(nc1)
-    for side in (-1, 1):
-        for t_f in c1_ts:
-            x_c = side * (ht_in * t_f)
-            z_c = (D - tf_e - tf_h - 14.0) + ((D - tf_e + cov) - (D - tf_e - tf_h - 14.0)) * t_f + 16.0
-            hw_c = girder_half_width_at(spec, L / 2.0, z_c) - cov - 6.0
-            x_c = math.copysign(min(abs(x_c), max(30.0, hw_c)), side)
-            msp.add_polyline3d([(x_c, cov, z_c), (x_c, L - cov, z_c)], dxfattribs={"layer": "REBAR_MAIN"})
-    for x in _g1_lateral_offsets_mm(hb_in, hw_in_mid, bv["g1"]["count"]):
-        msp.add_polyline3d([(x, cov, cov + 16.0), (x, L - cov, cov + 16.0)], dxfattribs={"layer": "REBAR_MAIN"})
-
-    n_i1 = max(4, bv["i1"]["count_per_face"])
-    n_h1 = max(4, bv["h1"]["count_per_face"])
-    z_w_lo, z_w_hi = _web_h1_i1_z_bounds_mm(spec)
-    for side in (-1, 1):
-        for r in range(n_i1):
-            z = z_w_lo + r * (z_w_hi - z_w_lo) / (n_i1 - 1)
-            msp.add_polyline3d([(side * (hw_in_mid - 12.0), cov, z), (side * (hw_in_mid - 12.0), L - cov, z)], dxfattribs={"layer": "REBAR_MAIN"})
-        for r in range(n_h1):
-            z = z_w_lo + r * (z_w_hi - z_w_lo) / (n_h1 - 1)
-            xo, xi = side * (he_in - 12.0), side * (hw_in_mid - 12.0)
-            xhook = side * max(40.0, he_in - 140.0)
-            msp.add_polyline3d([(xhook, cov, z), (xo, cov, z), (xo, L_end, z), (xi, L_end + L_tap, z), (xi, L_end + L_tap + lap_k, z)], dxfattribs={"layer": "REBAR_MAIN"})
-            msp.add_polyline3d([(xhook, L - cov, z), (xo, L - cov, z), (xo, L - L_end, z), (xi, L - L_end - L_tap, z), (xi, L - L_end - L_tap - lap_k, z)], dxfattribs={"layer": "REBAR_MAIN"})
-        # k1 (6x-verified: 2 lower vertical web + 3 sloped haunch + 1 outer bottom bulb side corner = 6/face!)
-        k1_step_v = min(65.0, max(28.0, (z_w_lo - (tb_e + tb_h)) * 0.45))
-        k1_yz_pairs: list[tuple[float, float]] = [
-            (hw_in_mid - 12.0, tb_e + tb_h + k1_step_v * 1.45),
-            (hw_in_mid - 12.0, tb_e + tb_h + k1_step_v * 0.35),
-        ]
-        for t_s in (0.46, 0.68, 0.88):
-            zk = (tb_e + tb_h + 18.0) - ((tb_e + tb_h + 18.0) - (tb_e - cov)) * t_s - 14.0
-            xk_abs = min(hb_in * t_s, max(40.0, girder_half_width_at(spec, L / 2.0, zk) - cov - 12.0))
-            k1_yz_pairs.append((xk_abs, zk))
-        k1_yz_pairs.append((hb_in - 12.0, max(cov + 45.0, tb_e - cov)))
-        for xk_abs, zk in k1_yz_pairs:
-            msp.add_polyline3d([(side * xk_abs, L_end + L_tap - lap_k, zk), (side * xk_abs, L - L_end - L_tap + lap_k, zk)], dxfattribs={"layer": "REBAR_MAIN"})
-        # k1a (6x-verified: 6 tight lower bars directly below h1 down to bottom bulb haunch, cranked across Taper + 600 lap!)
-        nk1a = max(2, bv["k1a"]["count_per_face"])
-        z_k1a_bot_3d = max(cov + 70.0, tb_e - cov + 25.0)
-        z_k1a_top_3d = max(z_k1a_bot_3d + 110.0, z_w_lo - max(45.0, (z_w_hi - z_w_lo) / max(1, n_h1 - 1) * 0.68))
-        for i in range(nk1a):
-            zk = z_k1a_bot_3d + i * (z_k1a_top_3d - z_k1a_bot_3d) / max(1, nk1a - 1)
-            xo = side * (he_in - 12.0)
-            xi = side * max(40.0, girder_half_width_at(spec, L / 2.0, zk) - cov - 12.0)
-            msp.add_polyline3d([(xo, cov, zk), (xo, L_end, zk), (xi, L_end + L_tap, zk), (xi, L_end + L_tap + lap_k, zk)], dxfattribs={"layer": "REBAR_MAIN"})
-            msp.add_polyline3d([(xo, L - cov, zk), (xo, L - L_end, zk), (xi, L - L_end - L_tap, zk), (xi, L - L_end - L_tap - lap_k, zk)], dxfattribs={"layer": "REBAR_MAIN"})
-
-    # 3. 3D Closed Stirrups (a3/a2/a1 — Fix a3-1 inner=bw_mid-2c, Fix a3-2 starts after M1!), d (+15mm stagger), e, j (+15mm alt. bar!)
-    x_a3_start = max(float(spec["mesh_M1_x_stations"][-1]) + 100.0, float(spec["recess_d"]) + 550.0)
-    y_st = x_a3_start
-    idx_st = 0
-    while y_st < L - x_a3_start + 1.0:
-        dist_end = min(y_st, L - y_st)
-        if dist_end <= L_end:
-            hw, step, is_4l = he_in, bv["a3"]["spacing"], bv["a3"]["legs"] >= 4
-        elif dist_end <= L_end + L_tap:
-            frac = (dist_end - L_end) / max(1.0, L_tap)
-            hw, step, is_4l = he_in * (1 - frac) + hw_in_mid * frac, bv["a3"]["spacing"], bv["a3"]["legs"] >= 4
-        elif dist_end <= z3:
-            hw, step, is_4l = hw_in_mid, bv["a2"]["spacing"], False
-        else:
-            hw, step, is_4l = hw_in_mid, bv["a1"]["spacing"], False
-        msp.add_polyline3d([(-hw, y_st, cov), (hw, y_st, cov), (hw, y_st, D + h_proj), (-hw, y_st, D + h_proj), (-hw, y_st, cov)], dxfattribs={"layer": "REBAR_STIRRUP"})
-        # Fix a3-1: Inner ring locked to constant bw_mid-2c (hw_in_mid), with taper-tail clash guard!
-        if is_4l and (hw - hw_in_mid) >= 35.0:
-            msp.add_polyline3d([(-hw_in_mid, y_st, cov), (hw_in_mid, y_st, cov), (hw_in_mid, y_st, D + h_proj), (-hw_in_mid, y_st, D + h_proj), (-hw_in_mid, y_st, cov)], dxfattribs={"layer": "REBAR_STIRRUP"})
-        if idx_st % 2 == 0 or dist_end <= L_end:
-            ze_sd = D - tf_e + cov
-            ze_cr = D - tf_e - tf_h - 14.0
-            x_el = hw_in_mid * 0.54
-            ze_leg = ze_cr - ((ze_sd - ze_cr) / max(1.0, ht_in)) * x_el
-            msp.add_polyline3d([
-                (-x_el, y_st, ze_leg - 150.0), (-x_el, y_st, ze_leg),
-                (ht_in, y_st, ze_sd), (ht_in, y_st, D + h_proj), (-ht_in, y_st, D + h_proj), (-ht_in, y_st, ze_sd),
-                (x_el, y_st, ze_leg), (x_el, y_st, ze_leg - 150.0),
-            ], dxfattribs={"layer": "REBAR_STIRRUP"})
-            # Fix d-1: d1/d2/d3 closed top-flange tie inside precast girder (NO deck proj), +15mm X-staggered from e!
-            y_d = min(L - cov - 20.0, y_st + 15.0)
-            msp.add_polyline3d([
-                (-ht_in + 12.0, y_d, D - cov), (ht_in - 12.0, y_d, D - cov),
-                (ht_in - 12.0, y_d, ze_sd + 10.0), (0.0, y_d, ze_cr + 10.0),
-                (-ht_in + 12.0, y_d, ze_sd + 10.0), (-ht_in + 12.0, y_d, D - cov),
-            ], dxfattribs={"layer": "REBAR_STIRRUP"})
-            # Fix j-1: j3 starts strictly after L_end (ZERO in solid End-Block!), +15mm X-stagger ("ALT. BAR")!
-            if dist_end > L_end + 10.0:
-                y_j = min(L - cov - 20.0, y_st + 15.0)
-                zj_sd = tb_e - cov
-                zj_cr = tb_e + tb_h + 18.0
-                x_jl = hw_in_mid * 0.54
-                zj_leg = zj_cr + ((zj_cr - zj_sd) / max(1.0, hb_in)) * x_jl
-                msp.add_polyline3d([
-                    (-x_jl, y_j, zj_leg + 150.0), (-x_jl, y_j, zj_leg),
-                    (hb_in, y_j, zj_sd), (hb_in, y_j, cov), (-hb_in, y_j, cov), (-hb_in, y_j, zj_sd),
-                    (x_jl, y_j, zj_leg), (x_jl, y_j, zj_leg + 150.0),
-                ], dxfattribs={"layer": "REBAR_STIRRUP"})
-        y_st += step
-        idx_st += 1
-
-    # 3B. End-Block Anchorage Bars 1, 1a, 2 (horiz inclined!), 2a (wide horiz inclined!), 3, 4, 5 (7 full-height stirrups!)
-    # 100% single-source-of-truth from compute_endblock_rebar_geometry(spec) -> ZERO discrepancy between 3D & Sheet 04!
-    eb = spec.get("endblock_geom") or compute_endblock_rebar_geometry(spec)
-    b1, b1a, b2, b2a, b3, b4, b5 = eb["bar_1"], eb["bar_1a"], eb["bar_2"], eb["bar_2a"], eb["bar_3"], eb["bar_4"], eb["bar_5"]
-    z_eb_top_3d = D + min(h_proj, float(spec["deck_t"]) - cov)
-    for end_sgn, y_base in ((1.0, 0.0), (-1.0, L)):
-        # Bar 1 (2 Nos/end vertical U-bar in front of recess at outer corners) & Bar 1a (2 Nos/end upper cheek L-bar)
-        for sgn in (-1.0, 1.0):
-            x1 = sgn * min(he_in - 4.0, b1["z_abs"])
-            y1_s, y1_e = y_base + end_sgn * b1["x_vert"], y_base + end_sgn * (b1["x_vert"] + b1["leg_mm"])
-            msp.add_polyline3d([(x1, y1_e, b1["y_bot"]), (x1, y1_s, b1["y_bot"]), (x1, y1_s, z_eb_top_3d), (x1, y1_e, z_eb_top_3d)], dxfattribs={"layer": "REBAR_MAIN"})
-            x1a = sgn * min(he_in - 40.0, b1a["z_abs"])
-            y1a_s, y1a_e = y_base + end_sgn * b1a["x_vert"], y_base + end_sgn * (b1a["x_vert"] + b1a["leg_mm"])
-            msp.add_polyline3d([(x1a, y1a_s, b1a["y_bot"]), (x1a, y1a_s, z_eb_top_3d), (x1a, y1a_e, z_eb_top_3d)], dxfattribs={"layer": "REBAR_MAIN"})
-            # Bar 3 (2 Nos/end vertical bar inside Bar 2 front corners flanking upper cones 3..n only!)
-            x3 = sgn * min(he_in - 30.0, b3["z_abs"])
-            y3 = y_base + end_sgn * b3["x"]
-            msp.add_polyline3d([(x3, y3, b3["y_bot"]), (x3, y3, min(D - cov, b3["y_top"]))], dxfattribs={"layer": "REBAR_MAIN"})
-
-        # Bar 2 (2*n_upper Nos/end: HORIZONTAL INCLINED U-BARS wrapping TOP & BOTTOM of EVERY upper spiral 3..n!)
-        hw2 = min(he_in - 12.0, b2["half_w"])
-        y2_f = y_base + end_sgn * b2["x_front"]
-        y2_e = y_base + end_sgn * (b2["x_front"] + b2["leg_mm"])
-        for inst in b2["instances"]:
-            z_s = min(D - cov - 15.0, max(cov + 15.0, inst["y_start"]))
-            z_e = min(D - cov - 15.0, max(cov + 15.0, inst["y_start"] - b2["leg_mm"] * math.tan(math.radians(inst["ang_deg"]))))
-            msp.add_polyline3d([(-hw2, y2_e, z_e), (-hw2, y2_f, z_s), (hw2, y2_f, z_s), (hw2, y2_e, z_e)], dxfattribs={"layer": "REBAR_MAIN"})
-
-        # Bar 2a (2 Nos/end: WIDE HORIZONTAL INCLINED U-BARS wrapping BOTH lower spirals 1 & 2, 1 ABOVE + 1 BELOW!)
-        hw2a = min(he_in - 12.0, b2a["half_w"])
-        y2a_f = y_base + end_sgn * b2a["x_front"]
-        y2a_e = y_base + end_sgn * (b2a["x_front"] + b2a["leg_mm"])
-        for z_s_raw in (b2a["y_top_start"], b2a["y_bot_start"]):
-            z_s = min(D - cov - 15.0, max(cov + 15.0, z_s_raw))
-            z_e = min(D - cov - 15.0, max(cov + 15.0, z_s_raw - b2a["leg_mm"] * math.tan(math.radians(b2a["ang_deg"]))))
-            msp.add_polyline3d([(-hw2a, y2a_e, z_e), (-hw2a, y2a_f, z_s), (hw2a, y2a_f, z_s), (hw2a, y2a_e, z_e)], dxfattribs={"layer": "REBAR_MAIN"})
-
-        # Bar 4 (4 Nos/end: 2 outer + 2 inner vertical L-bars flanking lower cones 1 & 2 with bottom horizontal leg!)
-        y4_f = y_base + end_sgn * b4["x"]
-        y4_e = y_base + end_sgn * (b4["x"] + b4["leg_mm"])
-        for z4_v in b4["z_list"]:
-            x4 = max(-he_in + 10.0, min(he_in - 10.0, z4_v))
-            msp.add_polyline3d([(x4, y4_e, b4["y_bot"]), (x4, y4_f, b4["y_bot"]), (x4, y4_f, min(D - cov, b4["y_top"]))], dxfattribs={"layer": "REBAR_MAIN"})
-
-        # Bar 5 (7 Nos/end: FULL-HEIGHT VERTICAL CLOSED BURSTING STIRRUPS at exact variable x_stations!)
-        hw5 = min(he_in, b5["z_abs"])
-        for x5_mm in b5["x_stations"]:
-            y5 = y_base + end_sgn * x5_mm
-            msp.add_polyline3d([(-hw5, y5, b5["y_bot"]), (hw5, y5, b5["y_bot"]), (hw5, y5, z_eb_top_3d), (-hw5, y5, z_eb_top_3d), (-hw5, y5, b5["y_bot"])], dxfattribs={"layer": "REBAR_STIRRUP"})
-
-    # 4. 3D Continuous Serpentine Mesh 'm1', Bursting Mesh 'M1' & Helical Spirals (each ONE continuous POLYLINE3D!)
-    hx_m1, hy_m1 = compute_m1_mesh_grid(spec)
-    m1 = spec["mesh_m1"]
-    m1_w, m1_p = float(m1["width"]), float(m1["pitch"])
-    n_m1 = int(m1_w // m1_p) + 1
-    sp = spec["spiral_spec"]
-    for end_sgn, y_base in ((1.0, 0.0), (-1.0, L)):
-        y_m1_s = y_base + end_sgn * max(cov + 20.0, spec["end_overhang"] - m1_w / 2.0)
-        y_m1_e = y_m1_s + end_sgn * m1_w
-        for zm in (cov + 30.0, cov + 90.0):
-            # Continuous serpentine X & Y polylines for bearing mesh m1!
-            px_s, py_s = [], []
-            for k in range(n_m1):
-                xm = -m1_w / 2.0 + k * m1_p
-                px_s.extend([(xm, y_m1_s, zm), (xm, y_m1_e, zm)] if k % 2 == 0 else [(xm, y_m1_e, zm), (xm, y_m1_s, zm)])
-                ym = y_m1_s + end_sgn * (k * m1_p)
-                py_s.extend([(-m1_w / 2.0, ym, zm), (m1_w / 2.0, ym, zm)] if k % 2 == 0 else [(m1_w / 2.0, ym, zm), (-m1_w / 2.0, ym, zm)])
-            msp.add_polyline3d(px_s, dxfattribs={"layer": "REBAR_MESH"})
-            msp.add_polyline3d(py_s, dxfattribs={"layer": "REBAR_MESH"})
-        for ym_off in spec["mesh_M1_x_stations"]:
-            ym_pos = y_base + end_sgn * float(ym_off)
-            hx_k, hy_k = compute_m1_mesh_grid(spec, x_station_mm=float(ym_off))
-            pv, ph = [], []
-            for k, xm in enumerate(hx_k):
-                pv.extend([(xm, ym_pos, hy_k[0]), (xm, ym_pos, hy_k[-1])] if k % 2 == 0 else [(xm, ym_pos, hy_k[-1]), (xm, ym_pos, hy_k[0])])
-            for k, zm in enumerate(hy_k):
-                ph.extend([(hx_k[0], ym_pos, zm), (hx_k[-1], ym_pos, zm)] if k % 2 == 0 else [(hx_k[-1], ym_pos, zm), (hx_k[0], ym_pos, zm)])
-            msp.add_polyline3d(pv, dxfattribs={"layer": "REBAR_MESH"})
-            msp.add_polyline3d(ph, dxfattribs={"layer": "REBAR_MESH"})
-        for cab in spec["cables"]:
-            cx0, cz0 = float(cab["z"][0]), float(cab["y"][0])
-            ang = math.radians(float(cab["angle_deg"]))
-            r_sp = float(sp["coil_od"]) / 2.0
-            n_t = int(sp["turns"])
-            sp_pts = []
-            for s_i in range(n_t * 12 + 1):
-                th = (s_i / 12.0) * 2.0 * math.pi
-                dy_l = 180.0 + (s_i / (n_t * 12.0)) * float(sp["length"])
-                sx = max(-he_in + 10.0, min(he_in - 10.0, cx0 + r_sp * math.cos(th)))
-                sz = max(cov + 10.0, min(D - cov - 10.0, cz0 - dy_l * math.tan(ang) + r_sp * math.sin(th)))
-                sp_pts.append((sx, y_base + end_sgn * dy_l, sz))
-            msp.add_polyline3d(sp_pts, dxfattribs={"layer": "PT_ANCHOR"})
-
-    # 5. All Symmetric 3D Parabolic PT Cables
-    xs_half = spec["cable_x_stations"]
-    for cab in spec["cables"]:
-        pts_left = [(float(cab["z"][i]), L / 2.0 - float(xs_half[i]), float(cab["y"][i])) for i in range(len(xs_half))]
-        pts_right = [(float(cab["z"][i]), L / 2.0 + float(xs_half[i]), float(cab["y"][i])) for i in range(len(xs_half) - 2, -1, -1)]
-        msp.add_polyline3d(pts_left + pts_right, dxfattribs={"layer": "PT_CABLE"})
+    # 2. Emit ALL 29 2D-Synced Bar Marks + PT1 Cables from Single-Source-of-Truth 3D Rebar Cage!
+    cage = build_lgirder_3d_rebar_cage(spec)
+    for g in cage["raw_groups"].values():
+        ly = g["layer"]
+        for pts in g["polylines_raw_mm"]:
+            msp.add_polyline3d(pts, dxfattribs={"layer": ly})
 
     doc.saveas(str(out_path))
     return out_path

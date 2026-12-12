@@ -31,8 +31,10 @@ from typing import Any
 
 from app.app_paths import KB_DATA_DIR
 from app.bar_steel_decision_engine import COMP_DISPLAY_NAMES
+from app.cloud_user_context import scoped_store_path
 from app.components.psc_abutment_parametric import (
     ABUTMENT_NAMED_SHEETS,
+    build_abutment_3d_rebar_cage,
     build_abutment_bar_registry,
     build_complete_abutment_pack,
     build_psc_abutment_spec,
@@ -41,6 +43,7 @@ from app.components.psc_abutment_parametric import (
 from app.components.psc_cross_girder_parametric import (
     CROSS_GIRDER_NAMED_SHEETS,
     build_complete_cross_girder_pack,
+    build_cross_girder_3d_rebar_cage,
     build_cross_girder_bar_registry,
     build_psc_cross_girder_spec,
     generate_single_cross_girder_sheet,
@@ -48,6 +51,7 @@ from app.components.psc_cross_girder_parametric import (
 from app.components.psc_deck_slab_parametric import (
     DECK_SLAB_NAMED_SHEETS,
     build_complete_deck_slab_pack,
+    build_deck_slab_3d_rebar_cage,
     build_deck_slab_bar_registry,
     build_psc_deck_slab_spec,
     generate_single_deck_slab_sheet,
@@ -62,6 +66,7 @@ from app.components.psc_gad_bearing_parametric import (
 from app.components.psc_l_girder_parametric import (
     PSC_LGIRDER_NAMED_SHEETS,
     build_complete_psc_lgirder_pack,
+    build_lgirder_3d_rebar_cage,
     build_master_bar_registry,
     build_psc_lgirder_spec,
     generate_single_named_sheet,
@@ -184,24 +189,203 @@ def _default_2d_sheets_for(comp_id: str) -> list[dict[str, Any]]:
     return out
 
 
-def _resolve_saved_overlay_for_comp(comp_id: str) -> tuple[list[dict[str, Any]] | None, float | None]:
-    """Read any user-applied Steel Decision Board overlay for `comp_id` when caller omits `live_layers`."""
+# =============================================================================
+# K-213: STRICT SHAPE-BOUND 3D <-> 2D REGISTRY (Never force-fit bars into wrong concrete shape!)
+# =============================================================================
+NATIVE_2D_SHAPE_REGISTRY: dict[str, dict[str, Any]] = {
+    "psci_girder": {
+        "has_native_2d": True,
+        "supported_bridge_types": ("psci",),
+        "supported_template_ids": ("PI-01", "PI-02", "PI-03", "PI-04"),
+        "supported_shape_label": "3-Zone Bulb-I Precast PSC Longitudinal Girder (PI-01..PI-04)",
+    },
+    "cross_girder": {
+        "has_native_2d": True,
+        "supported_bridge_types": ("psci",),
+        "supported_template_ids": ("CG-01", "CG-02", "CG-03", "CG-04"),
+        "supported_shape_label": "PSC End & Intermediate Cast-in-Situ Cross Girders (CG-01 + CG-03)",
+    },
+    "solid_slab": {
+        "has_native_2d": True,
+        "supported_bridge_types": ("psci", "tbeam", "splate", "sbox"),
+        "supported_template_ids": ("SL-06",),
+        "supported_shape_label": "PSC Composite Cast-in-Situ Deck Slab + M40 Crash Barrier (SL-06)",
+    },
+    "abutment": {
+        "has_native_2d": True,
+        "supported_bridge_types": ("psci", "tbeam", "box", "splate", "sbox"),
+        "supported_template_ids": ("AB-01", "OF-01"),
+        "supported_shape_label": "Wall Abutment + Tapered Parallel Return Walls + Sloped Open/Raft Footing (AB-01 + OF-01)",
+    },
+    "psc_gad_bearings": {
+        "has_native_2d": True,
+        "supported_bridge_types": ("psci",),
+        "supported_template_ids": ("PSC_GAD_SPHERICAL",),
+        "supported_shape_label": "PSC I-Girder Full-Bridge GAD & Spherical/Elastomeric Bearings",
+    },
+}
+
+
+def check_component_shape_2d_compatibility(
+    comp_id: str,
+    P: dict[str, Any] | None = None,
+    active_template_id: str | None = None,
+    shape_cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Verify whether the current concrete/rebar shape has a 1:1 matched Native 2D AutoCAD engine (K-213).
+
+    Returns `{supported, coming_soon, component_id, active_shape_summary, supported_shape_label, mismatch_reasons}`.
+    Guarantees bars are NEVER force-fitted onto an incompatible concrete shape!
+    """
+    cid = str(comp_id or "").strip()
+    reg = NATIVE_2D_SHAPE_REGISTRY.get(cid)
+    p_d = P if isinstance(P, dict) else {}
+    s_cfg = shape_cfg if isinstance(shape_cfg, dict) else (p_d.get("componentShapes") if isinstance(p_d.get("componentShapes"), dict) else {})
+    bt = str(p_d.get("type") or p_d.get("bridgeType") or "").strip().lower()
+    tid = str(active_template_id or "").strip()
+    # Normalize bar-decision derived custom IDs cleanly to their base shape family
+    tid_upper = tid.upper()
+
+    if not reg:
+        cname = COMP_DISPLAY_NAMES.get(cid, cid)
+        return {
+            "supported": False,
+            "coming_soon": True,
+            "has_native_2d_engine": False,
+            "component_id": cid,
+            "active_shape_summary": f"{cname}" + (f" ({tid})" if tid else ""),
+            "supported_shape_label": "Native 2D AutoCAD R2018 Drawing — Coming Soon for this component shape",
+            "mismatch_reasons": [f"Dedicated Native 2D AutoCAD R2018 sheets for '{cname}' are scheduled to be added soon."],
+        }
+
+    reasons: list[str] = []
+    if cid == "psci_girder":
+        if bt and bt not in reg["supported_bridge_types"]:
+            reasons.append(f"Active bridge type is '{bt.upper()}', whereas this 2D engine is shape-locked to PSC I-Girder (3-Zone Bulb-I).")
+        if tid and not (tid_upper.startswith("PI-") or "PSCI_GIRDER" in tid_upper or "BAR_DEC_PSCI" in tid_upper):
+            reasons.append(f"Selected 3D rebar shape '{tid}' does not match PSC Bulb-I Girder (PI-01..PI-04).")
+        gp = str(s_cfg.get("psc_girder_profile") or "").strip().lower()
+        if gp and gp not in ("3zone", "bulb_i"):
+            reasons.append(f"Girder concrete profile '{gp}' does not match 3-Zone Precast Bulb-I Girder (End Block + Taper + Mid I).")
+    elif cid == "cross_girder":
+        if bt and bt not in reg["supported_bridge_types"]:
+            reasons.append(f"Active bridge type is '{bt.upper()}', whereas this 2D engine is shape-locked to PSC End & Intermediate Cross Girders.")
+        if tid and not (tid_upper.startswith("CG-") or "CROSS_GIRDER" in tid_upper):
+            reasons.append(f"Selected 3D rebar shape '{tid}' does not match Cross Girder (CG-01/CG-03).")
+    elif cid == "solid_slab":
+        if bt == "slab":
+            reasons.append("Active bridge type is Solid Slab Bridge (not Composite Deck Slab on PSC Girders). Solid Slab Native 2D sheets are coming soon.")
+        if tid_upper in ("SL-01", "SL-02", "SL-03", "SL-04", "SL-05"):
+            reasons.append(f"Active 3D template '{tid}' is a Solid Slab Bridge shape, whereas Native 2D Sheet 01–02 is shape-locked to PSC Composite Deck Slab (SL-06).")
+    elif cid == "abutment":
+        abut_type = str(p_d.get("abutType") or p_d.get("abut") or "").strip().lower()
+        found_ab = str(p_d.get("foundAbut") or p_d.get("found") or "").strip().lower()
+        if abut_type and abut_type not in ("wall", "cantilever", "solid", "rcc_wall"):
+            reasons.append(f"Active abutment shape '{abut_type}' does not match Wall Abutment + Dirt Wall + Parallel Return Walls (AB-01).")
+        if found_ab and not ("open" in found_ab or "raft" in found_ab):
+            reasons.append(f"Active foundation type '{found_ab.upper()}' does not match Sloped Open/Raft Footing (OF-01) drawn in Abutment Sheet 2 (Pile/Well Abutment 2D sheets coming soon).")
+        if tid_upper in ("AB-02", "AB-03", "AB-04"):
+            reasons.append(f"Active 3D template '{tid}' does not match Consultant Wall Abutment (AB-01).")
+        wing_t = str(s_cfg.get("wing_wall_type") or "").strip().lower()
+        if wing_t and wing_t != "return_parallel":
+            reasons.append(f"Active wing/return wall shape '{wing_t}' does not match Parallel Tapered Return Walls (AB-01 Sheet 3).")
+        ftg_p = str(s_cfg.get("footing_profile") or "").strip().lower()
+        if ftg_p and ftg_p != "sloped":
+            reasons.append(f"Active footing concrete profile '{ftg_p}' does not match Sloped Open/Raft Footing (OF-01 Sheet 2).")
+    elif cid == "psc_gad_bearings":
+        if bt and bt not in reg["supported_bridge_types"]:
+            reasons.append(f"Active bridge type '{bt.upper()}' does not match PSC I-Girder GAD & Bearings (Native 2D GAD for {bt.upper()} coming soon).")
+
+    active_parts = []
+    if bt:
+        active_parts.append(f"Bridge={bt.upper()}")
+    if tid:
+        active_parts.append(f"Template={tid}")
+    if cid == "abutment":
+        fa = str(p_d.get("foundAbut") or p_d.get("found") or "").strip()
+        if fa:
+            active_parts.append(f"Foundation={fa.upper()}")
+        ww = str(s_cfg.get("wing_wall_type") or "").strip()
+        if ww:
+            active_parts.append(f"Wing={ww}")
+        fp = str(s_cfg.get("footing_profile") or "").strip()
+        if fp:
+            active_parts.append(f"Footing={fp}")
+
+    return {
+        "supported": len(reasons) == 0,
+        "coming_soon": len(reasons) > 0,
+        "has_native_2d_engine": True,
+        "component_id": cid,
+        "active_shape_summary": " · ".join(active_parts) if active_parts else reg["supported_shape_label"],
+        "supported_shape_label": reg["supported_shape_label"],
+        "mismatch_reasons": reasons,
+    }
+
+
+def _resolve_saved_overlay_for_comp(
+    comp_id: str,
+    bridge_comp: str | None = None,
+) -> tuple[list[dict[str, Any]] | None, float | None]:
+    """Read any user-applied Steel Decision Board overlay OR pinned custom Studio template for `comp_id`."""
     try:
         snap = get_store_snapshot()
-        auto_map = snap.get("auto_optimized") if isinstance(snap, dict) else None
+        if not isinstance(snap, dict):
+            return None, None
+
+        def _is_compatible_deck_overlay(tpl_obj: dict[str, Any]) -> bool:
+            if comp_id != "solid_slab":
+                return True
+            base_id = str(tpl_obj.get("base_template_id") or tpl_obj.get("baseTemplateId") or tpl_obj.get("id") or "").upper()
+            if base_id in ("SL-01", "SL-02", "SL-03", "SL-04", "SL-05"):
+                return False
+            return True
+
+        # 1. Explicit Preliminary / Post-MIDAS Steel Decision Board overlay
+        auto_map = snap.get("auto_optimized")
         if isinstance(auto_map, dict):
-            for _bk, ao in auto_map.items():
-                if not isinstance(ao, dict):
+            # Exact bridge_comp slot match first (essential for cross_girder vs cross_girder_int!)
+            if bridge_comp and isinstance(auto_map.get(bridge_comp), dict):
+                ao = auto_map[bridge_comp]
+                if str(ao.get("studioComp") or "") == comp_id and (ao.get("userExplicitDecision") or ao.get("midasOptimized")) and _is_compatible_deck_overlay(ao):
+                    st = ao.get("studioState") if isinstance(ao.get("studioState"), dict) else {}
+                    lys = st.get("layers")
+                    if isinstance(lys, list) and lys:
+                        cov = st.get("cover") if st.get("cover") is not None else ao.get("cover")
+                        return copy.deepcopy(lys), (float(cov) if cov is not None else None)
+            if not bridge_comp:
+                for bk_k, ao in auto_map.items():
+                    if bk_k == "cross_girder_int":
+                        continue
+                    if not isinstance(ao, dict) or str(ao.get("studioComp") or "") != comp_id:
+                        continue
+                    if not (ao.get("userExplicitDecision") or ao.get("midasOptimized")) or not _is_compatible_deck_overlay(ao):
+                        continue
+                    st = ao.get("studioState") if isinstance(ao.get("studioState"), dict) else {}
+                    lys = st.get("layers")
+                    if isinstance(lys, list) and lys:
+                        cov = st.get("cover") if st.get("cover") is not None else ao.get("cover")
+                        return copy.deepcopy(lys), (float(cov) if cov is not None else None)
+
+        # 2. Pinned user-customized Rebar Studio default template (`default_templates` -> `custom_templates`)
+        def_map = snap.get("default_templates")
+        custom_list = snap.get("custom_templates")
+        if isinstance(def_map, dict) and isinstance(custom_list, list):
+            target_bks = [bridge_comp] if bridge_comp else [k for k in def_map.keys() if k != "cross_girder_int"]
+            for bk_k in target_bks:
+                pinned_id = def_map.get(bk_k)
+                if not pinned_id:
                     continue
-                if str(ao.get("studioComp") or "") != comp_id:
-                    continue
-                if not (ao.get("userExplicitDecision") or ao.get("midasOptimized")):
-                    continue
-                st = ao.get("studioState") if isinstance(ao.get("studioState"), dict) else {}
-                lys = st.get("layers")
-                if isinstance(lys, list) and lys:
-                    cov = st.get("cover") if st.get("cover") is not None else ao.get("cover")
-                    return copy.deepcopy(lys), (float(cov) if cov is not None else None)
+                for ct in custom_list:
+                    if not isinstance(ct, dict) or str(ct.get("id")) != str(pinned_id):
+                        continue
+                    if str(ct.get("studioComp") or "") != comp_id or not _is_compatible_deck_overlay(ct):
+                        continue
+                    st = ct.get("studioState") if isinstance(ct.get("studioState"), dict) else {}
+                    lys = st.get("layers")
+                    if isinstance(lys, list) and lys:
+                        cov = st.get("cover") if st.get("cover") is not None else ct.get("cover")
+                        return copy.deepcopy(lys), (float(cov) if cov is not None else None)
     except Exception:
         pass
     return None, None
@@ -322,18 +506,28 @@ def _merge_cross_girder_live_overrides(
     live_cover: float | None = None,
     overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Combine live 3D Studio params, layers, cover & explicit Dual-Check bar overrides for Cross Girder & Diaphragm."""
+    """Combine live 3D Studio params, layers, cover & Dual-Check overrides for BOTH End-XG (CG-01) & Int-XG (CG-03)."""
     merged: dict[str, Any] = {}
     if isinstance(live_params, dict):
         merged.update(live_params)
+    combined_layers: list[dict[str, Any]] = []
     if live_layers is None or (isinstance(live_layers, list) and not live_layers):
-        saved_layers, saved_cov = _resolve_saved_overlay_for_comp("cross_girder")
-        if saved_layers:
-            merged["layers"] = saved_layers
+        saved_end, saved_cov = _resolve_saved_overlay_for_comp("cross_girder", bridge_comp="cross_girder")
+        if saved_end:
+            combined_layers.extend(saved_end)
         if live_cover is None and saved_cov is not None:
             merged["cover_mm"] = float(saved_cov)
     else:
-        merged["layers"] = copy.deepcopy(live_layers)
+        combined_layers.extend(copy.deepcopy(live_layers))
+    # K-213: Always also merge saved Intermediate Cross Girder (CG-03, i1..i5) bar decisions if not already in live_layers!
+    existing_mks = {str(ly.get("mark") or "").strip() for ly in combined_layers if isinstance(ly, dict)}
+    saved_int, _ = _resolve_saved_overlay_for_comp("cross_girder", bridge_comp="cross_girder_int")
+    if saved_int:
+        for ly in saved_int:
+            if isinstance(ly, dict) and str(ly.get("mark") or "").strip() not in existing_mks:
+                combined_layers.append(ly)
+    if combined_layers:
+        merged["layers"] = combined_layers
     if live_cover is not None:
         merged["cover_mm"] = float(live_cover)
     if isinstance(overrides, dict):
@@ -534,24 +728,41 @@ def export_deck_slab_native_pack_zip(
         return buf.getvalue(), fname, summary
 
 
+_FOOTING_MARKS = frozenset({"f1", "f2", "f2a", "f3", "f4", "f4a", "f5", "f6", "f7"})
+
+
 def _merge_abutment_live_overrides(
     live_params: dict[str, Any] | None = None,
     live_layers: list[dict[str, Any]] | None = None,
     live_cover: float | None = None,
     overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Combine live 3D Studio params, layers, cover & explicit Dual-Check bar overrides for Abutment (Component #4)."""
+    """Combine live 3D Studio params, layers, cover & Dual-Check overrides for Abutment (AB-01) + Open Footing (OF-01)."""
     merged: dict[str, Any] = {}
     if isinstance(live_params, dict):
         merged.update(live_params)
+    combined_layers: list[dict[str, Any]] = []
     if live_layers is None or (isinstance(live_layers, list) and not live_layers):
-        saved_layers, saved_cov = _resolve_saved_overlay_for_comp("abutment")
+        saved_layers, saved_cov = _resolve_saved_overlay_for_comp("abutment", bridge_comp="abutment")
         if saved_layers:
-            merged["layers"] = saved_layers
+            combined_layers.extend(saved_layers)
         if live_cover is None and saved_cov is not None:
             merged["cover_mm"] = float(saved_cov)
     else:
-        merged["layers"] = copy.deepcopy(live_layers)
+        combined_layers.extend(copy.deepcopy(live_layers))
+    # K-213: ALWAYS merge Open/Raft Footing (OF-01) bar decisions (f1..f7) into Abutment Sheet 2!
+    # Exclude OF-01's `s1` starter mark so it never clobbers AB-01's `s1` earth-face shaft vertical.
+    existing_mks = {str(ly.get("mark") or "").strip() for ly in combined_layers if isinstance(ly, dict)}
+    ftg_layers, _ = _resolve_saved_overlay_for_comp("open_footing", bridge_comp="foundation")
+    if ftg_layers:
+        for ly in ftg_layers:
+            if not isinstance(ly, dict):
+                continue
+            mk = str(ly.get("mark") or "").strip()
+            if mk in _FOOTING_MARKS and mk not in existing_mks:
+                combined_layers.append(ly)
+    if combined_layers:
+        merged["layers"] = combined_layers
     if live_cover is not None:
         merged["cover_mm"] = float(live_cover)
     if isinstance(overrides, dict):
@@ -727,7 +938,7 @@ def export_complete_15sheet_psc_bridge_zip(
     app_P: dict[str, Any] | None = None,
     app_res: dict[str, Any] | None = None,
     live_params: dict[str, Any] | None = None,
-    live_cover: float | None = None,
+    live_cover: float | dict[str, float] | None = None,
     overrides: dict[str, Any] | None = None,
     include_white_pdfs: bool = False,
 ) -> tuple[bytes, str, dict[str, Any]]:
@@ -736,10 +947,13 @@ def export_complete_15sheet_psc_bridge_zip(
     """
     import csv as _csv
 
-    ov_lg = _merge_psc_live_overrides(live_params, None, live_cover, overrides)
-    ov_xg = _merge_cross_girder_live_overrides(live_params, None, live_cover, overrides)
-    ov_ds = _merge_deck_slab_live_overrides(live_params, None, live_cover, overrides)
-    ov_ab = _merge_abutment_live_overrides(live_params, None, live_cover, overrides)
+    # K-213: NEVER broadcast a single component's cover (e.g. Abutment 75mm) onto L-Girder/Deck/XG!
+    # Only apply per-component covers when caller passes a dict map; otherwise each component uses its own code/saved cover.
+    cov_map = live_cover if isinstance(live_cover, dict) else {}
+    ov_lg = _merge_psc_live_overrides(live_params, None, cov_map.get("psci_girder"), overrides)
+    ov_xg = _merge_cross_girder_live_overrides(live_params, None, cov_map.get("cross_girder"), overrides)
+    ov_ds = _merge_deck_slab_live_overrides(live_params, None, cov_map.get("solid_slab"), overrides)
+    ov_ab = _merge_abutment_live_overrides(live_params, None, cov_map.get("abutment"), overrides)
     ov_gd = dict(live_params or {})
     if isinstance(overrides, dict):
         ov_gd.update(overrides)
@@ -754,6 +968,7 @@ def export_complete_15sheet_psc_bridge_zip(
 
         n_g = int(sum_xg["n_girders"])
         n_sp = int(sum_gd["n_spans"])
+        n_int_xg = 1 if float(sum_gd["span_m"]) <= 30.0 else 3
         reg_lg = json.loads(Path(sum_lg["master_bar_registry"]).read_text(encoding="utf-8"))
         reg_xg = json.loads(Path(sum_xg["master_bar_registry"]).read_text(encoding="utf-8"))
         reg_ds = json.loads(Path(sum_ds["master_bar_registry"]).read_text(encoding="utf-8"))
@@ -763,15 +978,21 @@ def export_complete_15sheet_psc_bridge_zip(
         w = _csv.writer(csv_buf)
         w.writerow(["Component", "Mark", "Dia (mm)", "Legs", "Spacing (mm)", "Qty/Unit", "Units", "Total Qty", "Cut (mm)", "Unit Wt (kg)", "Total Bridge Wt (kg)", "Shape", "Function"])
         total_bridge_kg = 0.0
-        for comp_lbl, reg, mult in (
+        for comp_lbl, reg, base_mult in (
             ("01_PSC_L_Girder", reg_lg, n_g * n_sp),
             ("02_Cross_Girder_Diaphragm", reg_xg, n_sp),
             ("03_Deck_Slab_Crash_Barrier", reg_ds, n_sp),
             ("04_Abutment_Return_Raft", reg_ab, 2),
         ):
             for b in (reg.get("bars") or []):
-                qty_u = int(b.get("count_per_girder") or b.get("qty_per_abutment") or 0)
+                qty_u = int(b.get("count_per_girder") or b.get("qty_per_abutment") or b.get("qty_per_span") or 0)
                 wt_u = float(b.get("total_weight_kg") or b.get("steel_kg") or 0.0)
+                # K-213: Exact Cross-Girder bridge count = 2 End Cross Girders + n_int_xg Intermediate Diaphragms per span!
+                if comp_lbl == "02_Cross_Girder_Diaphragm":
+                    mk_xg = str(b.get("mark") or "").strip().lower()
+                    mult = (n_int_xg * n_sp) if mk_xg.startswith("i") else (2 * n_sp)
+                else:
+                    mult = base_mult
                 wt_tot = round(wt_u * mult, 2)
                 total_bridge_kg += wt_tot
                 w.writerow([
@@ -948,11 +1169,16 @@ def _make_default_bundle(comp_id: str) -> dict[str, Any]:
     }
 
 
+def _active_bundles_store_path() -> Path:
+    return scoped_store_path(BUNDLES_STORE_PATH)
+
+
 def _load_custom_bundles_store() -> dict[str, Any]:
-    if not BUNDLES_STORE_PATH.exists():
+    sp = _active_bundles_store_path()
+    if not sp.exists():
         return {"schema": BUNDLE_SCHEMA, "active_by_comp": {}, "bundles": []}
     try:
-        data = json.loads(BUNDLES_STORE_PATH.read_text(encoding="utf-8"))
+        data = json.loads(sp.read_text(encoding="utf-8"))
         if isinstance(data, dict) and isinstance(data.get("bundles"), list):
             data.setdefault("active_by_comp", {})
             return data
@@ -962,22 +1188,23 @@ def _load_custom_bundles_store() -> dict[str, Any]:
 
 
 def _save_custom_bundles_store(store: dict[str, Any]) -> dict[str, Any]:
-    BUNDLES_STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    sp = _active_bundles_store_path()
+    sp.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "schema": BUNDLE_SCHEMA,
         "updated_at": int(time.time()),
         "active_by_comp": store.get("active_by_comp") if isinstance(store.get("active_by_comp"), dict) else {},
         "bundles": store.get("bundles") if isinstance(store.get("bundles"), list) else [],
     }
-    tmp = BUNDLES_STORE_PATH.with_name(f".{BUNDLES_STORE_PATH.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    tmp = sp.with_name(f".{sp.name}.{os.getpid()}.{time.time_ns()}.tmp")
     tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     for attempt in range(6):
         try:
-            tmp.replace(BUNDLES_STORE_PATH)
+            tmp.replace(sp)
             break
         except PermissionError:
             if attempt == 5:
-                BUNDLES_STORE_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                sp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
                 try:
                     tmp.unlink(missing_ok=True)
                 except Exception:
@@ -1239,11 +1466,14 @@ def render_bundle_sheet_live_sync(
     live_cover: float | None = None,
     P: dict[str, Any] | None = None,
     res: dict[str, Any] | None = None,
+    active_template_id: str | None = None,
+    shape_cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Render one paired 2D sheet from a bundle using LIVE concrete + 3D rebar parameters.
 
-    Guarantees 100% live 1:1 sync: any change to Concrete Dimensions/Grade or Bar Dia/Spacing/Count
-    immediately updates the rendered 2D sheet SVG, dimension callouts, and IS:2502 BBS table.
+    Guarantees 100% live 1:1 sync & strict Specific-Shape coupling (K-213):
+      - Any change to Concrete Dimensions/Grade or Bar Dia/Spacing/Count immediately updates the 2D sheet.
+      - Never force-fits a mismatched 2D concrete drawing onto a different component shape.
     """
     b = get_bundle_by_id(bundle_id)
     if not b:
@@ -1254,6 +1484,46 @@ def render_bundle_sheet_live_sync(
     sheet = next((s for s in sheets if str(s.get("sheet_id")) == str(sheet_id)), sheets[0] if sheets else None)
     if not sheet:
         raise KeyError(f"Sheet '{sheet_id}' not found in bundle '{bundle_id}'.")
+
+    # K-213: Strict Specific Component Shape <-> 2D Drawing Compatibility Check!
+    shape_compat = check_component_shape_2d_compatibility(
+        comp_id, P=P, active_template_id=active_template_id, shape_cfg=shape_cfg
+    )
+    if comp_id in NATIVE_2D_SHAPE_REGISTRY and not shape_compat["supported"]:
+        reasons_li = "".join(
+            f'<li style="margin:4px 0;color:#7c2d12">{_hesc(r)}</li>'
+            for r in (shape_compat.get("mismatch_reasons") or [])
+        )
+        notice_html = (
+            '<div style="background:linear-gradient(180deg,#fffbeb 0%,#fef3c7 100%);border:2px dashed #d97706;'
+            'border-radius:12px;padding:24px 26px;max-width:860px;margin:14px auto;font-family:Segoe UI,Arial,sans-serif;color:#1e293b">'
+            '<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">'
+            '<span style="font-size:24px">🚧</span>'
+            '<div>'
+            '<div style="font-size:15px;font-weight:800;color:#92400e">Native 2D AutoCAD Drawing for this Specific Component Shape — Coming Soon</div>'
+            f'<div style="font-size:12px;color:#78350f;margin-top:2px">Active Shape: <b>{_hesc(shape_compat["active_shape_summary"])}</b></div>'
+            '</div></div>'
+            '<div style="background:#ffffff;border:1px solid #fde68a;border-radius:8px;padding:12px 14px;font-size:12.5px;line-height:1.55">'
+            '<div style="font-weight:700;color:#0f2b46;margin-bottom:4px">Why a mismatched 2D drawing is NOT shown here (Shape-Fit Safety Rule):</div>'
+            f'<ul style="margin:4px 0 8px 18px;padding:0">{reasons_li}</ul>'
+            f'<div style="color:#065f46;font-weight:700;margin-top:6px">✓ Currently verified 1:1 Native 2D Shape for this slot: {_hesc(shape_compat["supported_shape_label"])}</div>'
+            '<div style="color:#475569;margin-top:6px">3D Concrete + 3D Rebar Modeling, Segment Ast Check &amp; Steel Decision Board continue working normally for your active shape. Dedicated Native 2D AutoCAD sheets for this shape will be added soon.</div>'
+            '</div></div>'
+        )
+        return {
+            "ok": True,
+            "native_engine": False,
+            "coming_soon": True,
+            "shape_compatibility": shape_compat,
+            "bundle_id": bundle_id,
+            "component_id": comp_id,
+            "sheet": {k: v for k, v in sheet.items() if k != "source_file_text"},
+            "live_dimensions": {"Active Shape": shape_compat["active_shape_summary"], "2D Status": "Coming Soon for this Shape"},
+            "total_steel_kg": 0.0,
+            "concrete_vol_m3": 0.0,
+            "bar_registry": None,
+            "svg": notice_html,
+        }
 
     params = copy.deepcopy(COMPONENT_DEFAULT_PARAMS.get(comp_id) or {})
     if isinstance(t3d.get("params"), dict):
@@ -1308,6 +1578,7 @@ def render_bundle_sheet_live_sync(
         return {
             "ok": True,
             "native_engine": True,
+            "shape_compatibility": shape_compat,
             "bundle_id": bundle_id,
             "component_id": comp_id,
             "sheet": {k: v for k, v in sheet.items() if k != "source_file_text"},
@@ -1361,6 +1632,7 @@ def render_bundle_sheet_live_sync(
         return {
             "ok": True,
             "native_engine": True,
+            "shape_compatibility": shape_compat,
             "bundle_id": bundle_id,
             "component_id": comp_id,
             "sheet": {k: v for k, v in sheet.items() if k != "source_file_text"},
@@ -1410,6 +1682,7 @@ def render_bundle_sheet_live_sync(
         return {
             "ok": True,
             "native_engine": True,
+            "shape_compatibility": shape_compat,
             "bundle_id": bundle_id,
             "component_id": comp_id,
             "sheet": {k: v for k, v in sheet.items() if k != "source_file_text"},
@@ -1463,6 +1736,7 @@ def render_bundle_sheet_live_sync(
         return {
             "ok": True,
             "native_engine": True,
+            "shape_compatibility": shape_compat,
             "bundle_id": bundle_id,
             "component_id": comp_id,
             "sheet": {k: v for k, v in sheet.items() if k != "source_file_text"},
@@ -1509,6 +1783,7 @@ def render_bundle_sheet_live_sync(
         return {
             "ok": True,
             "native_engine": True,
+            "shape_compatibility": shape_compat,
             "bundle_id": bundle_id,
             "component_id": comp_id,
             "sheet": {k: v for k, v in sheet.items() if k != "source_file_text"},
@@ -1672,6 +1947,9 @@ def render_bundle_sheet_live_sync(
 
     return {
         "ok": True,
+        "native_engine": False,
+        "coming_soon": True,
+        "shape_compatibility": shape_compat,
         "bundle_id": bundle_id,
         "component_id": comp_id,
         "sheet": {k: v for k, v in sheet.items() if k != "source_file_text"},
@@ -1681,4 +1959,220 @@ def render_bundle_sheet_live_sync(
         "concrete_vol_m3": conc_m3,
         "bbs_rows": bbs_rows,
         "svg": "".join(svg_parts),
+    }
+
+
+# =============================================================================
+# K-214: UNIFIED 124/124 2D <-> 3D REBAR CAGE API (SINGLE SOURCE OF TRUTH FOR WEBGL 3D!)
+# =============================================================================
+def get_component_native_3d_rebar_cage(
+    comp_id: str,
+    app_P: dict[str, Any] | None = None,
+    app_res: dict[str, Any] | None = None,
+    live_params: dict[str, Any] | None = None,
+    live_layers: list[dict[str, Any]] | None = None,
+    live_cover: float | None = None,
+    overrides: dict[str, Any] | None = None,
+    active_template_id: str | None = None,
+    shape_cfg: dict[str, Any] | None = None,
+    variant: str | None = None,
+    include_footing: bool = True,
+    include_crash_barrier: bool = True,
+) -> dict[str, Any]:
+    """Return exact 100% 2D-matched 3D rebar cage polylines (in Studio canonical mm) for shape-compatible PSC components.
+
+    Zero Python <-> JS geometry drift: Rebar Studio 3D and Full-Bridge 3D Viewer render the exact same 124/124
+    bar marks that appear in the 2D AutoCAD R2018 sheets & 3D BIM DXFs!
+    """
+    cid = str(comp_id or "").strip()
+    shape_compat = check_component_shape_2d_compatibility(
+        cid,
+        P=app_P,
+        active_template_id=active_template_id,
+        shape_cfg=shape_cfg,
+    )
+    if not shape_compat.get("supported"):
+        return {
+            "ok": True,
+            "native_3d_cage": False,
+            "component_id": cid,
+            "shape_compatibility": shape_compat,
+            "marks": [],
+            "mark_count": 0,
+            "studio_groups": [],
+        }
+
+    if cid == "psci_girder":
+        ov = _merge_psc_live_overrides(live_params, live_layers, live_cover, overrides)
+        spec = build_psc_lgirder_spec(app_P=app_P, app_res=app_res, overrides=ov)
+        cage = build_lgirder_3d_rebar_cage(spec)
+        return {
+            "ok": True,
+            "native_3d_cage": True,
+            "component_id": cid,
+            "shape_compatibility": shape_compat,
+            "marks": cage["marks_present"],
+            "mark_count": len([m for m in cage["marks_present"] if m != "PT1"]),
+            "total_groups": len(cage["studio_groups"]),
+            "studio_groups": cage["studio_groups"],
+            "concrete_dims_mm": {
+                "L": float(spec.get("L_total") or cage["bounds_mm"]["L"]),
+                "D": float(spec.get("D") or 2800.0),
+                "bf_top": float(spec.get("bf_top") or 1000.0),
+                "bw_end": float(spec.get("bw_end") or 900.0),
+                "bw_mid": float(spec.get("bw_mid") or 300.0),
+                "n_girders": int(spec.get("n_girders") or 3),
+                "deck_w": float(spec.get("deck_w") or 8400.0),
+                "girder_spacing": float(spec.get("girder_spacing") or 3000.0),
+                "girder_xs": [float(x) for x in (spec.get("girder_xs") or [-3000.0, 0.0, 3000.0])],
+            },
+        }
+
+    if cid == "cross_girder":
+        ov = _merge_cross_girder_live_overrides(live_params, live_layers, live_cover, overrides)
+        spec = build_psc_cross_girder_spec(app_P=app_P, app_res=app_res, overrides=ov)
+        tid_u = str(active_template_id or "").upper()
+        eff_var = str(variant or ("int" if ("CG-03" in tid_u or "INT" in tid_u) else "end")).lower()
+        cage = build_cross_girder_3d_rebar_cage(spec, variant=eff_var)
+        return {
+            "ok": True,
+            "native_3d_cage": True,
+            "component_id": cid,
+            "variant": eff_var,
+            "shape_compatibility": shape_compat,
+            "marks": [g["mark"] for g in cage["studio_groups"]],
+            "all_2d_marks": cage["marks_present"],
+            "mark_count": len(cage["studio_groups"]),
+            "total_groups": len(cage["studio_groups"]),
+            "studio_groups": cage["studio_groups"],
+            "concrete_dims_mm": {
+                "deck_w": float(spec["deck_w"]),
+                "D": float(spec["D"]),
+                "deck_t": float(spec["deck_t"]),
+                "end_xg_w": float(spec["end_xg_w"]),
+                "int_xg_w": float(spec["int_xg_w"]),
+                "clr_end": float(spec.get("xg_end_bot_clr") or 250.0),
+                "clr_int": float(spec.get("xg_int_bot_clr") or 250.0),
+                "H_end": float(spec["D"]) + float(spec["deck_t"]) - float(spec.get("xg_end_bot_clr") or 250.0),
+                "H_int": float(spec["D"]) + float(spec["deck_t"]) - float(spec.get("xg_int_bot_clr") or 250.0),
+            },
+        }
+
+    if cid == "solid_slab":
+        ov = _merge_deck_slab_live_overrides(live_params, live_layers, live_cover, overrides)
+        spec = build_psc_deck_slab_spec(app_P=app_P, app_res=app_res, overrides=ov)
+        cage = build_deck_slab_3d_rebar_cage(spec, include_crash_barrier=include_crash_barrier)
+        return {
+            "ok": True,
+            "native_3d_cage": True,
+            "component_id": cid,
+            "shape_compatibility": shape_compat,
+            "marks": cage["marks"],
+            "mark_count": int(cage["mark_count"]),
+            "total_groups": len(cage["studio_groups"]),
+            "studio_groups": cage["studio_groups"],
+            "concrete_dims_mm": {
+                "L_slab": float(spec["L_slab"]),
+                "deck_w": float(spec["deck_w"]),
+                "deck_t": float(spec["deck_t"]),
+                "cb_w": float(spec["cb_w"]),
+                "lip_overhang": float(spec["lip_overhang"]),
+                "lip_depth": float(spec["lip_depth"]),
+                "camber_pct": float(spec["camber_pct"]),
+            },
+        }
+
+    if cid == "abutment":
+        ov = _merge_abutment_live_overrides(live_params, live_layers, live_cover, overrides)
+        spec = build_psc_abutment_spec(app_P=app_P, app_res=app_res, overrides=ov)
+        cage = build_abutment_3d_rebar_cage(spec)
+        s_groups = cage["studio_groups"]
+        if not include_footing:
+            s_groups = [g for g in s_groups if g["mark"] not in _FOOTING_MARKS]
+        return {
+            "ok": True,
+            "native_3d_cage": True,
+            "component_id": cid,
+            "shape_compatibility": shape_compat,
+            "marks": [g["mark"] for g in s_groups],
+            "mark_count": len(s_groups),
+            "total_groups": len(s_groups),
+            "studio_groups": s_groups,
+            "concrete_dims_mm": {
+                "deck_w": float(spec["deck_w"]),
+                "ab_t": float(spec["ab_t"]),
+                "H_shaft_clr": float(spec["H_shaft_clr"]),
+                "cap_d": float(spec["cap_d"]),
+                "cap_w": float(spec["cap_w"]),
+                "cap_front_proj": float(spec["cap_front_proj"]),
+                "cap_back_proj": float(spec["cap_back_proj"]),
+                "dw_t": float(spec["dw_t"]),
+                "H_dw": float(spec["H_dw"]),
+                "L_toe": float(spec["L_toe"]),
+                "L_heel": float(spec["L_heel"]),
+                "L_ftg": float(spec["L_ftg"]),
+                "ftg_d_edge": float(spec["ftg_d_edge"]),
+                "ftg_d_max": float(spec["ftg_d_max"]),
+                "ret_t_top": float(spec["ret_t_top"]),
+                "ret_t_bot": float(spec["ret_t_bot"]),
+            },
+        }
+
+    return {
+        "ok": True,
+        "native_3d_cage": False,
+        "component_id": cid,
+        "shape_compatibility": shape_compat,
+        "marks": [],
+        "mark_count": 0,
+        "studio_groups": [],
+    }
+
+
+def get_psc_complete_bridge_3d_rebar_cages(
+    app_P: dict[str, Any] | None = None,
+    app_res: dict[str, Any] | None = None,
+    shape_cfg: dict[str, Any] | None = None,
+    active_template_ids: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Single round-trip batch builder returning ALL 4 PSC I-Girder Bridge 3D rebar cages (124/124 marks + PT1 + CB1/CB2)."""
+    tids = active_template_ids if isinstance(active_template_ids, dict) else {}
+    lg = get_component_native_3d_rebar_cage(
+        "psci_girder", app_P=app_P, app_res=app_res,
+        active_template_id=tids.get("psci_girder"), shape_cfg=shape_cfg,
+    )
+    xg_end = get_component_native_3d_rebar_cage(
+        "cross_girder", app_P=app_P, app_res=app_res,
+        active_template_id=tids.get("cross_girder") or "CG-01", shape_cfg=shape_cfg, variant="end",
+    )
+    xg_int = get_component_native_3d_rebar_cage(
+        "cross_girder", app_P=app_P, app_res=app_res,
+        active_template_id=tids.get("cross_girder_int") or "CG-03", shape_cfg=shape_cfg, variant="int",
+    )
+    ds = get_component_native_3d_rebar_cage(
+        "solid_slab", app_P=app_P, app_res=app_res,
+        active_template_id=tids.get("solid_slab") or "SL-06", shape_cfg=shape_cfg, include_crash_barrier=True,
+    )
+    ab = get_component_native_3d_rebar_cage(
+        "abutment", app_P=app_P, app_res=app_res,
+        active_template_id=tids.get("abutment") or "AB-01", shape_cfg=shape_cfg, include_footing=True,
+    )
+    total_2d_marks = (
+        int(lg.get("mark_count") or 0)
+        + int(xg_end.get("mark_count") or 0)
+        + int(xg_int.get("mark_count") or 0)
+        + int(ds.get("mark_count") or 0)
+        + int(ab.get("mark_count") or 0)
+    )
+    return {
+        "ok": True,
+        "bridge_type": "psci",
+        "total_2d_marks_in_3d": total_2d_marks,
+        "components": {
+            "psci_girder": lg,
+            "cross_girder_end": xg_end,
+            "cross_girder_int": xg_int,
+            "solid_slab": ds,
+            "abutment": ab,
+        },
     }

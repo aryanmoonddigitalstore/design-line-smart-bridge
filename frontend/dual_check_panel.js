@@ -135,8 +135,10 @@
           el.dispatchEvent(new Event("change", { bubbles: true }));
         }
       });
-      if (typeof window.go === "function") window.go();
-      else if (typeof go === "function") go();
+      if (typeof window.calc === "function") window.calc();
+      else if (typeof calc === "function") calc();
+      if (typeof window.renderBody === "function") window.renderBody();
+      else if (typeof renderBody === "function") renderBody();
     }
 
     // 2. Cascade to 3D Rebar Studio, Main 3D Viewer & Paired 2D Sheets
@@ -146,9 +148,12 @@
       }
     } catch (_) {}
     try {
-      if (window.DL_3D_BRIDGE && typeof window.DL_3D_BRIDGE.refresh === "function") {
-        window.DL_3D_BRIDGE.refresh();
+      if (window.DL_3D && typeof window.DL_3D.refresh === "function") {
+        window.DL_3D.refresh();
       }
+    } catch (_) {}
+    try {
+      window.dispatchEvent(new CustomEvent("dl:context-changed", { detail: { kind: "concrete", patch: cleanPatch } }));
     } catch (_) {}
     try {
       if (window.DL_TEMPLATE_BUNDLE_MGR && typeof window.DL_TEMPLATE_BUNDLE_MGR.refreshVisible === "function") {
@@ -183,10 +188,20 @@
       const out = await resp.json();
       if (!resp.ok || !out.ok) throw new Error(out.detail || "Failed to apply steel change");
 
-      // Refresh client rebar store + 3D Bridge + Rebar Studio + Paired 2D Sheets + BBS + Estimate
+      // K-213: Refresh REAL client rebar store (DL_REBAR) + clear stale manual mode + refresh 3D Bridge + Studio + Paired 2D + Stage-1!
       try {
-        if (window.DL_REBAR_TPL && typeof window.DL_REBAR_TPL.syncFromServer === "function") {
-          await window.DL_REBAR_TPL.syncFromServer();
+        const pLive = (typeof P !== "undefined" && P) ? P : window.P;
+        if (pLive && pLive.rebarTplCfg && Array.isArray(out.applied_components)) {
+          out.applied_components.forEach(ac => {
+            if (ac && ac.bridge_component && pLive.rebarTplCfg[ac.bridge_component]) {
+              pLive.rebarTplCfg[ac.bridge_component] = { mode: "auto", templateId: "", customSizing: false };
+            }
+          });
+        }
+      } catch (_) {}
+      try {
+        if (window.DL_REBAR && typeof window.DL_REBAR.loadServerTemplates === "function") {
+          await window.DL_REBAR.loadServerTemplates();
         }
       } catch (_) {}
       try {
@@ -195,8 +210,18 @@
         }
       } catch (_) {}
       try {
-        if (typeof window.go === "function") window.go();
-        else if (typeof go === "function") go();
+        if (typeof window.calc === "function") window.calc();
+        else if (typeof calc === "function") calc();
+        if (typeof window.renderBody === "function") window.renderBody();
+        else if (typeof renderBody === "function") renderBody();
+      } catch (_) {}
+      try {
+        if (window.DL_3D && typeof window.DL_3D.refresh === "function") {
+          window.DL_3D.refresh();
+        }
+      } catch (_) {}
+      try {
+        window.dispatchEvent(new CustomEvent("dl:context-changed", { detail: { kind: "steel", applied: out.applied_changes || [] } }));
       } catch (_) {}
       try {
         if (window.DL_TEMPLATE_BUNDLE_MGR && typeof window.DL_TEMPLATE_BUNDLE_MGR.refreshVisible === "function") {
@@ -592,6 +617,7 @@
           row_id: row.row_id,
           component: row.component,
           bridge_component: row.bridge_component,
+          template_id: row.template_id,
           layer_id: row.layer_id,
           mark: row.mark,
           params_used: row.params_used,
@@ -610,6 +636,7 @@
           row_id: r.row_id,
           component: r.component,
           bridge_component: r.bridge_component,
+          template_id: r.template_id,
           layer_id: r.layer_id,
           mark: r.mark,
           params_used: r.params_used,

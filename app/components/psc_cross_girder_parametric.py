@@ -358,13 +358,15 @@ def build_psc_cross_girder_spec(
 
     # Map live 3D Studio `cross_girder` layers (CG1/CG2/CG3/CG4 OR direct marks c1..c6, m2, i1..i5!)
     if isinstance(ov.get("layers"), list):
+        present_mks = {str(ly.get("mark") or "").strip() for ly in ov["layers"] if isinstance(ly, dict) and ly.get("visible") is not False}
         for ly in ov["layers"]:
-            if not isinstance(ly, dict):
+            if not isinstance(ly, dict) or ly.get("visible") is False:
                 continue
             mk = str(ly.get("mark") or "").strip()
             if not mk:
                 continue
             dia_v = int(round(float(ly["dia"]))) if ly.get("dia") is not None else None
+            alt_dia_v = int(round(float(ly["altDia"]))) if ly.get("altDia") not in (None, 0, "") else 0
             mode = str(ly.get("mode") or "").lower()
             qty_v = float(ly["qty"]) if ly.get("qty") is not None else None
             legs_v = int(round(float(ly["legs"]))) if ly.get("legs") is not None else None
@@ -395,6 +397,112 @@ def build_psc_cross_girder_spec(
                     if dia_v:
                         bov.setdefault(tm, {}).setdefault("dia", dia_v)
                     bov.setdefault(tm, {}).setdefault("spacing", sp_v)
+            # K-213: Exact 1:1 mapping for CG-01 End Cross Girder marks (c1..c6, m2) & CG-03 Int XG marks (i1..i5)!
+            elif mk == "c3":
+                cnt_pl = max(1, int(round(qty_v / 2.0))) if (mode == "count" and qty_v is not None) else None
+                for tm in ("c3", "c3a"):
+                    if tm == "c3a" and "c3a" in present_mks:
+                        continue
+                    d_ent = bov.setdefault(tm, {})
+                    if dia_v is not None:
+                        d_ent.setdefault("dia", dia_v)
+                    if cnt_pl is not None:
+                        d_ent.setdefault("count_per_layer", cnt_pl)
+            elif mk == "c1":
+                d_ent = bov.setdefault("c1", {})
+                if dia_v is not None:
+                    d_ent.setdefault("dia", dia_v)
+                if mode == "count" and qty_v is not None:
+                    d_ent.setdefault("count", max(1, int(round(qty_v))))
+                if "c1a" not in present_mks:
+                    d_1a = bov.setdefault("c1a", {})
+                    if alt_dia_v > 0:
+                        d_1a.setdefault("dia", alt_dia_v)
+                    elif dia_v is not None:
+                        d_1a.setdefault("dia", dia_v)
+                    if mode == "count" and qty_v is not None:
+                        d_1a.setdefault("count", max(1, int(round(qty_v))))
+            elif mk == "c4":
+                sp_c4 = None
+                if mode == "spacing" or (qty_v is not None and qty_v >= 40.0):
+                    sp_c4 = float(ly.get("endPitchMm") or qty_v or 200.0)
+                elif mode == "count" and qty_v is not None and qty_v > 0:
+                    # CG-01 default qty=8 -> exact 200.0 c/c; user editing qty scales spacing proportionally!
+                    sp_c4 = round(max(75.0, min(300.0, 200.0 * 8.0 / qty_v)) / 25.0) * 25.0
+                for tm in ("c4", "c4a", "c4b", "c4c"):
+                    if tm != "c4" and tm in present_mks:
+                        continue
+                    d_ent = bov.setdefault(tm, {})
+                    if dia_v is not None:
+                        d_ent.setdefault("dia", dia_v)
+                    if sp_c4 is not None:
+                        d_ent.setdefault("spacing", sp_c4)
+            elif mk == "c5":
+                sp_c5 = float(ly.get("endPitchMm") or qty_v or 125.0) if (ly.get("endPitchMm") or qty_v) else None
+                for tm in ("c5", "c5a"):
+                    if tm == "c5a" and "c5a" in present_mks:
+                        continue
+                    d_ent = bov.setdefault(tm, {})
+                    if dia_v is not None:
+                        d_ent.setdefault("dia", dia_v)
+                    if legs_v is not None:
+                        d_ent.setdefault("legs", max(2, legs_v))
+                    if sp_c5 is not None and tm == "c5":
+                        d_ent.setdefault("spacing", sp_c5)
+            elif mk == "i1":
+                cnt_i1 = max(1, int(round(qty_v / 2.0))) if (mode == "count" and qty_v is not None and qty_v >= 4.0) else (max(1, int(round(qty_v))) if (mode == "count" and qty_v is not None) else None)
+                for tm in ("i1", "i1a"):
+                    if tm == "i1a" and "i1a" in present_mks:
+                        continue
+                    d_ent = bov.setdefault(tm, {})
+                    if dia_v is not None:
+                        d_ent.setdefault("dia", dia_v)
+                    if cnt_i1 is not None:
+                        d_ent.setdefault("count", cnt_i1)
+            elif mk == "i2":
+                cnt_i2 = max(1, int(round(qty_v / 2.0))) if (mode == "count" and qty_v is not None and qty_v >= 4.0) else (max(1, int(round(qty_v))) if (mode == "count" and qty_v is not None) else None)
+                d_i2 = bov.setdefault("i2", {})
+                if dia_v is not None:
+                    d_i2.setdefault("dia", dia_v)
+                if cnt_i2 is not None:
+                    d_i2.setdefault("count", cnt_i2)
+                for tm in ("i2a", "i2b", "i2c"):
+                    if tm in present_mks:
+                        continue
+                    d_sub = bov.setdefault(tm, {})
+                    if alt_dia_v > 0:
+                        d_sub.setdefault("dia", alt_dia_v)
+                    elif dia_v is not None:
+                        d_sub.setdefault("dia", dia_v)
+                    if cnt_i2 is not None:
+                        d_sub.setdefault("count", cnt_i2)
+            elif mk == "i3":
+                sp_i3 = None
+                if mode == "spacing" or (qty_v is not None and qty_v >= 40.0):
+                    sp_i3 = float(ly.get("endPitchMm") or qty_v or 250.0)
+                elif mode == "count" and qty_v is not None and qty_v > 0:
+                    # CG-03 default qty=8 -> exact 250.0 c/c; user editing qty scales spacing proportionally!
+                    sp_i3 = round(max(100.0, min(350.0, 250.0 * 8.0 / qty_v)) / 25.0) * 25.0
+                for tm in ("i3", "i3a", "i3b", "i3c"):
+                    if tm != "i3" and tm in present_mks:
+                        continue
+                    d_ent = bov.setdefault(tm, {})
+                    if dia_v is not None:
+                        d_ent.setdefault("dia", dia_v)
+                    if sp_i3 is not None:
+                        d_ent.setdefault("spacing", sp_i3)
+            elif mk == "i4":
+                sp_i4 = float(ly.get("endPitchMm") or qty_v or 125.0) if (ly.get("endPitchMm") or qty_v) else None
+                for tm in ("i4", "i4a"):
+                    if tm == "i4a" and "i4a" in present_mks:
+                        continue
+                    d_ent = bov.setdefault(tm, {})
+                    if dia_v is not None:
+                        d_ent.setdefault("dia", dia_v)
+                    if legs_v is not None:
+                        d_ent.setdefault("legs", max(2, legs_v))
+                    if sp_i4 is not None and tm == "i4":
+                        d_ent.setdefault("spacing", sp_i4)
             else:
                 d_ent = bov.setdefault(mk, {})
                 if dia_v is not None:
@@ -682,9 +790,26 @@ def _add_3d_box_wireframe(msp, x0: float, x1: float, y0: float, y1: float, z0: f
         msp.add_line(c[a], c[b], dxfattribs={"layer": layer})
 
 
-def generate_3d_cross_girder_dxf(spec: dict[str, Any], out_path: Path) -> dict[str, Any]:
-    """Generate TRUE 3D Concrete + Single-Polyline Rebar BIM DXF for BOTH End-XG (Z=0) & Int-Diaphragm (Z=+4500mm)."""
-    doc, msp = new_consultant_dxf()
+_XG_MARK_COLORS: dict[str, str] = {
+    "c1": "#06b6d4", "c1a": "#0891b2", "c2": "#ec4899",
+    "c3": "#ef4444", "c3a": "#dc2626",
+    "c4": "#10b981", "c4a": "#059669", "c4b": "#34d399", "c4c": "#047857",
+    "c5": "#3b82f6", "c5a": "#1d4ed8", "c6": "#f59e0b", "m2": "#a855f7",
+    "i1": "#06b6d4", "i1a": "#0891b2",
+    "i2": "#ef4444", "i2a": "#f97316", "i2b": "#dc2626", "i2c": "#ea580c",
+    "i3": "#10b981", "i3a": "#059669", "i3b": "#34d399", "i3c": "#047857",
+    "i4": "#3b82f6", "i4a": "#1d4ed8", "i5": "#f59e0b",
+}
+
+
+def build_cross_girder_3d_rebar_cage(spec: dict[str, Any], variant: str = "both") -> dict[str, Any]:
+    """Single-Source-of-Truth 3D Rebar Cage for PSC Cross Girders — ALL 26 2D Bar Marks (13 End-XG + 13 Int-XG)!
+
+    Raw DXF coordinate convention:
+      X = Transverse (-W/2 .. +W/2)
+      Y = Vertical (0 .. D + deck_t)
+      Z = Longitudinal (End-XG centered at Z=0; Int-XG centered at Z=+4500 mm)
+    """
     W = float(spec["deck_w"])
     D = float(spec["D"])
     deck_t = float(spec["deck_t"])
@@ -700,16 +825,289 @@ def generate_3d_cross_girder_dxf(spec: dict[str, Any], out_path: Path) -> dict[s
     eb = spec["end_bars"]
     ib = spec["int_bars"]
 
-    def _p3(pts: list[tuple[float, float, float]], layer: str):
-        msp.add_polyline3d(pts, dxfattribs={"layer": layer})
+    groups: dict[str, dict[str, Any]] = {}
+
+    def _add_poly(mark: str, pts: list[tuple[float, float, float]], layer: str, assembly: str):
+        g = groups.get(mark)
+        if g is None:
+            src = eb.get(mark) or ib.get(mark) or {}
+            g = {
+                "mark": mark,
+                "layer": layer,
+                "assembly": assembly,
+                "dia_mm": int(src.get("dia", 12)),
+                "color": _XG_MARK_COLORS.get(mark, "#38bdf8"),
+                "polylines_raw_mm": [],
+            }
+            groups[mark] = g
+        g["polylines_raw_mm"].append([(round(float(p[0]), 1), round(float(p[1]), 1), round(float(p[2]), 1)) for p in pts])
 
     # =========================================================================
-    # ASSEMBLY A: END CROSS GIRDER (Centered at Z = 0, span along X = -W/2..+W/2)
+    # ASSEMBLY A: END CROSS GIRDER (13 Marks: c1, c1a, c2, c3, c3a, c4..c4c, c5, c5a, c6, m2)
     # =========================================================================
     z_end0 = 0.0
     hz_e = end_w / 2.0
     hz_e_in = hz_e - cov - eb["c5"]["dia"]
-    # Concrete outlines: deck slab + End-XG bays + precast L-girder End-Block stubs
+    x_e_l, x_e_r = -W / 2.0 + cov, W / 2.0 - cov
+
+    for mk, y_drop in (("c1", 0.0), ("c1a", 62.0)):
+        n_bars = eb[mk]["count"]
+        leg_dn = min(eb[mk]["leg"], deck_t + 60.0)
+        for k in range(n_bars):
+            zf = z_end0 - hz_e_in + (2.0 * hz_e_in) * (k / max(1, n_bars - 1))
+            y_cl = _deck_top_y(0.0, D, deck_t, cam) - cov - 16.0 - y_drop
+            y_end = _deck_top_y(x_e_r, D, deck_t, cam) - cov - 16.0 - y_drop
+            y_tip = max(_deck_top_y(x_e_r, D, deck_t, cam) - deck_t + cov * 0.7, y_end - leg_dn)
+            _add_poly(mk, [(x_e_l, y_tip, zf), (x_e_l, y_end, zf), (0.0, y_cl, zf), (x_e_r, y_end, zf), (x_e_r, y_tip, zf)], "REBAR_MAIN", "end")
+
+    for sgn in (-1.0, 1.0):
+        gx_out = gxs[0] if sgn < 0 else gxs[-1]
+        x_tip = sgn * (W / 2.0 - cov)
+        x_in = gx_out - sgn * (bw_end / 2.0 + eb["c2"]["proj"])
+        y_tip_bot = _deck_top_y(x_tip, D, deck_t, cam) - deck_t + cov
+        y_tip_top = min(_deck_top_y(x_tip, D, deck_t, cam) - cov, y_tip_bot + eb["c2"]["leg"])
+        y_in_bot = _deck_top_y(x_in, D, deck_t, cam) - deck_t + cov
+        for k in range(eb["c2"]["count"]):
+            zf = z_end0 - hz_e_in + (2.0 * hz_e_in) * (k / max(1, eb["c2"]["count"] - 1))
+            _add_poly("c2", [(x_tip, y_tip_top, zf), (x_tip, y_tip_bot, zf), (x_in, y_in_bot, zf)], "REBAR_MAIN", "end")
+
+    for lyr_idx, y_off in enumerate((0.0, 56.0)):
+        for sgn in (-1.0, 1.0):
+            gx_out = gxs[0] if sgn < 0 else gxs[-1]
+            x_out = gx_out + sgn * (bw_end / 2.0 - cov)
+            x_proj = gx_out - sgn * (bw_end / 2.0 + eb["c3"]["proj"])
+            y_out = (_girder_top_y(gx_out, D, cam) - D) + clr_e + cov + y_off
+            y_proj = (_girder_top_y(x_proj, D, cam) - D) + clr_e + cov + y_off
+            for k in range(eb["c3"]["count_per_layer"]):
+                zf = z_end0 - hz_e_in + (2.0 * hz_e_in) * (k / max(1, eb["c3"]["count_per_layer"] - 1))
+                _add_poly("c3", [(x_out, y_out + eb["c3"]["leg"], zf), (x_out, y_out, zf), (x_proj, y_proj, zf)], "REBAR_MAIN", "end")
+        for gx_in in gxs[1:-1]:
+            xl = gx_in - bw_end / 2.0 - eb["c3a"]["proj"]
+            xr = gx_in + bw_end / 2.0 + eb["c3a"]["proj"]
+            yl = (_girder_top_y(xl, D, cam) - D) + clr_e + cov + y_off
+            yc = (_girder_top_y(gx_in, D, cam) - D) + clr_e + cov + y_off
+            yr = (_girder_top_y(xr, D, cam) - D) + clr_e + cov + y_off
+            for k in range(eb["c3a"]["count_per_layer"]):
+                zf = z_end0 - hz_e_in + (2.0 * hz_e_in) * (k / max(1, eb["c3a"]["count_per_layer"] - 1))
+                _add_poly("c3a", [(xl, yl, zf), (gx_in, yc, zf), (xr, yr, zf)], "REBAR_MAIN", "end")
+
+    y_c4_bot = clr_e + cov + 150.0
+    y_c4_top = D - _camber_drop(gxs[-1], cam) - 120.0
+    n_rows_c4 = max(4, int((y_c4_top - y_c4_bot) // (eb["c4"]["spacing"] * 0.5)) + 1)
+    c4_y_rows: list[float] = []
+    for r_i in range(n_rows_c4):
+        yr = y_c4_bot + r_i * (y_c4_top - y_c4_bot) / max(1, n_rows_c4 - 1)
+        c4_y_rows.append(yr)
+        is_long = (r_i % 2 == 0)
+        p_out = eb["c4"]["proj"] if is_long else eb["c4a"]["proj"]
+        p_in = eb["c4c"]["proj"] if is_long else eb["c4b"]["proj"]
+        mk_out = "c4" if is_long else "c4a"
+        mk_in = "c4c" if is_long else "c4b"
+        for sgn in (-1.0, 1.0):
+            gx_out = gxs[0] if sgn < 0 else gxs[-1]
+            x_out = gx_out + sgn * (bw_end / 2.0 - cov)
+            x_end = gx_out - sgn * (bw_end / 2.0 + p_out)
+            _add_poly(mk_out, [(x_end, yr, z_end0 - hz_e_in), (x_out, yr, z_end0 - hz_e_in), (x_out, yr, z_end0 + hz_e_in), (x_end, yr, z_end0 + hz_e_in)], "REBAR_MAIN", "end")
+        for gx_in in gxs[1:-1]:
+            for zf in (z_end0 - hz_e_in, z_end0 + hz_e_in):
+                _add_poly(mk_in, [(gx_in - bw_end / 2.0 - p_in, yr, zf), (gx_in + bw_end / 2.0 + p_in, yr, zf)], "REBAR_MAIN", "end")
+
+    for bi in range(len(gxs) - 1):
+        xa = gxs[bi] + bw_end / 2.0 + float(spec["nib_w"]) + 50.0
+        xb = gxs[bi + 1] - bw_end / 2.0 - float(spec["nib_w"]) - 50.0
+        n_st = max(2, int((xb - xa) // eb["c5"]["spacing"]) + 1)
+        for k in range(n_st):
+            xs = xa + k * (xb - xa) / max(1, n_st - 1)
+            yb = (_girder_top_y(xs, D, cam) - D) + clr_e + cov
+            yt = _deck_top_y(xs, D, deck_t, cam) - cov
+            _add_poly("c5", [
+                (xs, yb, z_end0 - hz_e + cov), (xs, yb, z_end0 + hz_e - cov),
+                (xs, yt, z_end0 + hz_e - cov), (xs, yt, z_end0 - hz_e + cov),
+                (xs, yb, z_end0 - hz_e + cov),
+            ], "REBAR_STIRRUP", "end")
+        # c6: Staggered 180° horizontal web cross-tie links tying both faces of c4/c4a/c4b/c4c across End-XG thickness!
+        sp_c6 = max(150.0, float(eb["c6"]["spacing"]))
+        n_c6 = max(3, int((xb - xa) // sp_c6) + 1)
+        for r_idx, yr in enumerate(c4_y_rows[::2]):
+            for k6 in range(n_c6):
+                if (k6 + r_idx) % 2 != 0:
+                    continue
+                x6 = xa + k6 * (xb - xa) / max(1, n_c6 - 1)
+                hk6 = min(60.0, max(30.0, (xb - xa) * 0.04))
+                x6_h = min(xb - 10.0, x6 + hk6)
+                _add_poly("c6", [
+                    (x6_h, yr, z_end0 - hz_e_in), (x6, yr, z_end0 - hz_e_in),
+                    (x6, yr, z_end0 + hz_e_in), (x6_h, yr, z_end0 + hz_e_in),
+                ], "REBAR_STIRRUP", "end")
+        # Mesh Type 'm2' (2 horizontal layers at bay center = Jacking Location!)
+        xm_c = 0.5 * (gxs[bi] + gxs[bi + 1])
+        m2 = eb["m2"]
+        hm2 = m2["width"] / 2.0
+        for y_off_m2 in m2["z_offsets"]:
+            ym = (_girder_top_y(xm_c, D, cam) - D) + clr_e + y_off_m2
+            for k_m in range(5):
+                off = -hm2 + m2["edge"] + k_m * m2["pitch"]
+                _add_poly("m2", [(xm_c + off, ym, z_end0 - hm2), (xm_c + off, ym, z_end0 + hm2)], "REBAR_MESH", "end")
+                _add_poly("m2", [(xm_c - hm2, ym, z_end0 + off), (xm_c + hm2, ym, z_end0 + off)], "REBAR_MESH", "end")
+
+    # c5a: Precast nib stirrups adjacent to every girder web
+    for gx in gxs:
+        for sgn in (-1.0, 1.0):
+            xs = gx + sgn * (bw_end / 2.0 + float(spec["nib_w"]) * 0.5)
+            yb = (_girder_top_y(gx, D, cam) - D) + clr_e + cov
+            yt = _deck_top_y(xs, D, deck_t, cam) - cov
+            _add_poly("c5a", [
+                (xs, yb, z_end0 - hz_e + cov), (xs, yb, z_end0 + hz_e - cov),
+                (xs, yt, z_end0 + hz_e - cov), (xs, yt, z_end0 - hz_e + cov),
+                (xs, yb, z_end0 - hz_e + cov),
+            ], "REBAR_STIRRUP", "end")
+
+    # =========================================================================
+    # ASSEMBLY B: INTERMEDIATE CROSS GIRDER (13 Marks: i1, i1a, i2..i2c, i3..i3c, i4, i4a, i5)
+    # =========================================================================
+    z_int0 = 4500.0
+    hz_i = int_w / 2.0
+    hz_i_in = hz_i - cov - ib["i4"]["dia"]
+
+    for mk, y_drop in (("i1", 0.0), ("i1a", 58.0)):
+        n_bars = ib[mk]["count"]
+        leg_dn = min(ib[mk]["leg"], deck_t - cov)
+        for k in range(n_bars):
+            zf = z_int0 - hz_i_in + (2.0 * hz_i_in) * (k / max(1, n_bars - 1))
+            y_cl = _deck_top_y(0.0, D, deck_t, cam) - cov - 14.0 - y_drop
+            y_end = _deck_top_y(x_e_r, D, deck_t, cam) - cov - 14.0 - y_drop
+            _add_poly(mk, [(x_e_l, y_end - leg_dn, zf), (x_e_l, y_end, zf), (0.0, y_cl, zf), (x_e_r, y_end, zf), (x_e_r, y_end - leg_dn, zf)], "REBAR_MAIN", "int")
+
+    for mk_o, mk_i, y_off in (("i2", "i2b", 0.0), ("i2a", "i2c", 56.0)):
+        for sgn in (-1.0, 1.0):
+            gx_out = gxs[0] if sgn < 0 else gxs[-1]
+            x_out = gx_out + sgn * (float(spec["bf_bot"]) / 2.0 - cov)
+            x_proj = gx_out - sgn * (bf_top / 2.0 + ib[mk_o]["proj"])
+            y_out = (_girder_top_y(gx_out, D, cam) - D) + clr_i + cov + y_off
+            y_proj = (_girder_top_y(x_proj, D, cam) - D) + clr_i + cov + y_off
+            for k in range(ib[mk_o]["count"]):
+                zf = z_int0 - hz_i_in + (2.0 * hz_i_in) * (k / max(1, ib[mk_o]["count"] - 1))
+                _add_poly(mk_o, [(x_out, y_out, zf), (x_proj, y_proj, zf)], "REBAR_MAIN", "int")
+        for gx_in in gxs[1:-1]:
+            xl = gx_in - bf_top / 2.0 - ib[mk_i]["proj"]
+            xr = gx_in + bf_top / 2.0 + ib[mk_i]["proj"]
+            yl = (_girder_top_y(xl, D, cam) - D) + clr_i + cov + y_off
+            yc = (_girder_top_y(gx_in, D, cam) - D) + clr_i + cov + y_off
+            yr = (_girder_top_y(xr, D, cam) - D) + clr_i + cov + y_off
+            for k in range(ib[mk_i]["count"]):
+                zf = z_int0 - hz_i_in + (2.0 * hz_i_in) * (k / max(1, ib[mk_i]["count"] - 1))
+                _add_poly(mk_i, [(xl, yl, zf), (gx_in, yc, zf), (xr, yr, zf)], "REBAR_MAIN", "int")
+
+    y_i3_bot = clr_i + cov + 150.0
+    y_i3_top = D - _camber_drop(gxs[-1], cam) - 140.0
+    n_rows_i3 = max(4, int((y_i3_top - y_i3_bot) // (ib["i3"]["spacing"] * 0.5)) + 1)
+    i3_y_rows: list[float] = []
+    for r_i in range(n_rows_i3):
+        yr = y_i3_bot + r_i * (y_i3_top - y_i3_bot) / max(1, n_rows_i3 - 1)
+        i3_y_rows.append(yr)
+        is_long = (r_i % 2 == 0)
+        p_out = ib["i3"]["proj"] if is_long else ib["i3a"]["proj"]
+        p_in = ib["i3c"]["proj"] if is_long else ib["i3b"]["proj"]
+        mk_out = "i3" if is_long else "i3a"
+        mk_in = "i3c" if is_long else "i3b"
+        for sgn in (-1.0, 1.0):
+            gx_out = gxs[0] if sgn < 0 else gxs[-1]
+            x_out = gx_out + sgn * (float(spec["bf_bot"]) / 2.0 - cov)
+            x_end = gx_out - sgn * (bf_top / 2.0 + p_out)
+            _add_poly(mk_out, [(x_end, yr, z_int0 - hz_i_in), (x_out, yr, z_int0 - hz_i_in), (x_out, yr, z_int0 + hz_i_in), (x_end, yr, z_int0 + hz_i_in)], "REBAR_MAIN", "int")
+        for gx_in in gxs[1:-1]:
+            for zf in (z_int0 - hz_i_in, z_int0 + hz_i_in):
+                _add_poly(mk_in, [(gx_in - bf_top / 2.0 - p_in, yr, zf), (gx_in + bf_top / 2.0 + p_in, yr, zf)], "REBAR_MAIN", "int")
+
+    for bi in range(len(gxs) - 1):
+        xa = gxs[bi] + bf_top / 2.0 + 50.0
+        xb = gxs[bi + 1] - bf_top / 2.0 - 50.0
+        n_st = max(2, int((xb - xa) // ib["i4"]["spacing"]) + 1)
+        for k in range(n_st):
+            xs = xa + k * (xb - xa) / max(1, n_st - 1)
+            yb = (_girder_top_y(xs, D, cam) - D) + clr_i + cov
+            yt = _deck_top_y(xs, D, deck_t, cam) - cov
+            _add_poly("i4", [
+                (xs, yb, z_int0 - hz_i + cov), (xs, yb, z_int0 + hz_i - cov),
+                (xs, yt, z_int0 + hz_i - cov), (xs, yt, z_int0 - hz_i + cov),
+                (xs, yb, z_int0 - hz_i + cov),
+            ], "REBAR_STIRRUP", "int")
+        # i4a: 2 precast ear stirrups flanking each bay face near girder web!
+        for x_ear in (xa - 30.0, xb + 30.0):
+            yb_e = (_girder_top_y(x_ear, D, cam) - D) + clr_i + cov
+            yt_e = _deck_top_y(x_ear, D, deck_t, cam) - cov
+            _add_poly("i4a", [
+                (x_ear, yb_e, z_int0 - hz_i + cov), (x_ear, yb_e, z_int0 + hz_i - cov),
+                (x_ear, yt_e, z_int0 + hz_i - cov), (x_ear, yt_e, z_int0 - hz_i + cov),
+                (x_ear, yb_e, z_int0 - hz_i + cov),
+            ], "REBAR_STIRRUP", "int")
+        # i5: Staggered 180° horizontal web cross-tie links tying both faces of i3..i3c across Int-XG thickness!
+        sp_i5 = max(150.0, float(ib["i5"]["spacing"]))
+        n_i5 = max(3, int((xb - xa) // sp_i5) + 1)
+        for r_idx, yr in enumerate(i3_y_rows[::2]):
+            for k5 in range(n_i5):
+                if (k5 + r_idx) % 2 != 0:
+                    continue
+                x5 = xa + k5 * (xb - xa) / max(1, n_i5 - 1)
+                hk5 = min(55.0, max(25.0, (xb - xa) * 0.04))
+                x5_h = min(xb - 10.0, x5 + hk5)
+                _add_poly("i5", [
+                    (x5_h, yr, z_int0 - hz_i_in), (x5, yr, z_int0 - hz_i_in),
+                    (x5, yr, z_int0 + hz_i_in), (x5_h, yr, z_int0 + hz_i_in),
+                ], "REBAR_STIRRUP", "int")
+
+    # Studio canonical mm coords: X=trans (-W/2..+W/2), Y=long local (centered at 0), Z=vert (0..H_xg)
+    v_mode = str(variant or "both").lower()
+    studio_groups: list[dict[str, Any]] = []
+    for mk, g in groups.items():
+        asm = g["assembly"]
+        if v_mode == "end" and asm != "end":
+            continue
+        if v_mode == "int" and asm != "int":
+            continue
+        z_ref = z_end0 if asm == "end" else (z_int0 if v_mode == "int" else z_end0)
+        y_base_off = clr_e if asm == "end" else clr_i
+        studio_polys = [
+            [(p[0], round(p[2] - z_ref, 1), round(max(0.0, p[1] - y_base_off), 1)) for p in poly]
+            for poly in g["polylines_raw_mm"]
+        ]
+        studio_groups.append({
+            "mark": mk,
+            "layer": g["layer"],
+            "assembly": asm,
+            "dia_mm": g["dia_mm"],
+            "color": g["color"],
+            "count": len(studio_polys),
+            "polylines_3d_mm": studio_polys,
+        })
+
+    return {
+        "component_id": "cross_girder",
+        "marks_present": sorted(groups.keys()),
+        "total_marks": len(groups),
+        "raw_groups": groups,
+        "studio_groups": studio_groups,
+        "bounds_mm": {"W": W, "L": end_w if v_mode == "end" else (int_w if v_mode == "int" else 5000.0), "H": (D + deck_t) - clr_e},
+    }
+
+
+def generate_3d_cross_girder_dxf(spec: dict[str, Any], out_path: Path) -> dict[str, Any]:
+    """Generate TRUE 3D Concrete + Single-Polyline Rebar BIM DXF for BOTH End-XG (Z=0) & Int-Diaphragm (Z=+4500mm)."""
+    doc, msp = new_consultant_dxf()
+    W = float(spec["deck_w"])
+    D = float(spec["D"])
+    deck_t = float(spec["deck_t"])
+    cam = float(spec["camber_pct"])
+    gxs = [float(x) for x in spec["girder_xs"]]
+    bw_end = float(spec["bw_end"])
+    bf_top = float(spec["bf_top"])
+    end_w = float(spec["end_xg_w"])
+    int_w = float(spec["int_xg_w"])
+    clr_e = float(spec["xg_end_bot_clr"])
+    clr_i = float(spec["xg_int_bot_clr"])
+
+    # Concrete outlines: Assembly A (End-XG at Z=0) + Assembly B (Int-XG at Z=+4500)
+    z_end0, hz_e = 0.0, end_w / 2.0
     _add_3d_box_wireframe(msp, -W / 2.0, W / 2.0, D - _camber_drop(W / 2.0, cam), D + deck_t, z_end0 - hz_e, z_end0 + hz_e, "CONC_OUTLINE")
     for gx in gxs:
         gy_top = _girder_top_y(gx, D, cam)
@@ -720,113 +1118,7 @@ def generate_3d_cross_girder_dxf(spec: dict[str, Any], out_path: Path) -> dict[s
         yb_lo = min(_girder_top_y(gxs[bi], D, cam), _girder_top_y(gxs[bi + 1], D, cam)) - D + clr_e
         _add_3d_box_wireframe(msp, xa, xb, yb_lo, D, z_end0 - hz_e, z_end0 + hz_e, "CONC_OUTLINE")
 
-    # c1 & c1a (Full-width top cambered inverted-U bars, 4 Nos each!)
-    x_e_l, x_e_r = -W / 2.0 + cov, W / 2.0 - cov
-    for mk, y_drop in (("c1", 0.0), ("c1a", 62.0)):
-        n_bars = eb[mk]["count"]
-        leg_dn = min(eb[mk]["leg"], deck_t + 60.0)
-        for k in range(n_bars):
-            zf = z_end0 - hz_e_in + (2.0 * hz_e_in) * (k / max(1, n_bars - 1))
-            y_cl = _deck_top_y(0.0, D, deck_t, cam) - cov - 16.0 - y_drop
-            y_end = _deck_top_y(x_e_r, D, deck_t, cam) - cov - 16.0 - y_drop
-            y_tip = max(_deck_top_y(x_e_r, D, deck_t, cam) - deck_t + cov * 0.7, y_end - leg_dn)
-            _p3([(x_e_l, y_tip, zf), (x_e_l, y_end, zf), (0.0, y_cl, zf), (x_e_r, y_end, zf), (x_e_r, y_tip, zf)], "REBAR_MAIN")
-
-    # c2 (Outer cantilever bottom L-bars projecting 500mm past inner face of outer girder!)
-    for sgn in (-1.0, 1.0):
-        gx_out = gxs[0] if sgn < 0 else gxs[-1]
-        x_tip = sgn * (W / 2.0 - cov)
-        x_in = gx_out - sgn * (bw_end / 2.0 + eb["c2"]["proj"])
-        y_tip_bot = _deck_top_y(x_tip, D, deck_t, cam) - deck_t + cov
-        y_tip_top = min(_deck_top_y(x_tip, D, deck_t, cam) - cov, y_tip_bot + eb["c2"]["leg"])
-        y_in_bot = _deck_top_y(x_in, D, deck_t, cam) - deck_t + cov
-        for k in range(eb["c2"]["count"]):
-            zf = z_end0 - hz_e_in + (2.0 * hz_e_in) * (k / max(1, eb["c2"]["count"] - 1))
-            _p3([(x_tip, y_tip_top, zf), (x_tip, y_tip_bot, zf), (x_in, y_in_bot, zf)], "REBAR_MAIN")
-
-    # c3 (Outer girders, 2 layers × 3 bars) & c3a (Interior girders, 2 layers × 3 bars)
-    for lyr_idx, y_off in enumerate((0.0, 56.0)):
-        # c3 outer left & right
-        for sgn in (-1.0, 1.0):
-            gx_out = gxs[0] if sgn < 0 else gxs[-1]
-            x_out = gx_out + sgn * (bw_end / 2.0 - cov)
-            x_proj = gx_out - sgn * (bw_end / 2.0 + eb["c3"]["proj"])
-            y_out = (_girder_top_y(gx_out, D, cam) - D) + clr_e + cov + y_off
-            y_proj = (_girder_top_y(x_proj, D, cam) - D) + clr_e + cov + y_off
-            for k in range(eb["c3"]["count_per_layer"]):
-                zf = z_end0 - hz_e_in + (2.0 * hz_e_in) * (k / max(1, eb["c3"]["count_per_layer"] - 1))
-                _p3([(x_out, y_out + eb["c3"]["leg"], zf), (x_out, y_out, zf), (x_proj, y_proj, zf)], "REBAR_MAIN")
-        # c3a interior girders
-        for gx_in in gxs[1:-1]:
-            xl = gx_in - bw_end / 2.0 - eb["c3a"]["proj"]
-            xr = gx_in + bw_end / 2.0 + eb["c3a"]["proj"]
-            yl = (_girder_top_y(xl, D, cam) - D) + clr_e + cov + y_off
-            yc = (_girder_top_y(gx_in, D, cam) - D) + clr_e + cov + y_off
-            yr = (_girder_top_y(xr, D, cam) - D) + clr_e + cov + y_off
-            for k in range(eb["c3a"]["count_per_layer"]):
-                zf = z_end0 - hz_e_in + (2.0 * hz_e_in) * (k / max(1, eb["c3a"]["count_per_layer"] - 1))
-                _p3([(xl, yl, zf), (gx_in, yc, zf), (xr, yr, zf)], "REBAR_MAIN")
-
-    # c4/c4a (Outer horizontal U-bars) & c4b/c4c (Interior straight B/F bars)
-    y_c4_bot = clr_e + cov + 150.0
-    y_c4_top = D - _camber_drop(gxs[-1], cam) - 120.0
-    n_rows_c4 = max(4, int((y_c4_top - y_c4_bot) // (eb["c4"]["spacing"] * 0.5)) + 1)
-    for r_i in range(n_rows_c4):
-        yr = y_c4_bot + r_i * (y_c4_top - y_c4_bot) / max(1, n_rows_c4 - 1)
-        is_long = (r_i % 2 == 0)
-        p_out = eb["c4"]["proj"] if is_long else eb["c4a"]["proj"]
-        p_in = eb["c4c"]["proj"] if is_long else eb["c4b"]["proj"]
-        for sgn in (-1.0, 1.0):
-            gx_out = gxs[0] if sgn < 0 else gxs[-1]
-            x_out = gx_out + sgn * (bw_end / 2.0 - cov)
-            x_end = gx_out - sgn * (bw_end / 2.0 + p_out)
-            _p3([(x_end, yr, z_end0 - hz_e_in), (x_out, yr, z_end0 - hz_e_in), (x_out, yr, z_end0 + hz_e_in), (x_end, yr, z_end0 + hz_e_in)], "REBAR_MAIN")
-        for gx_in in gxs[1:-1]:
-            for zf in (z_end0 - hz_e_in, z_end0 + hz_e_in):
-                _p3([(gx_in - bw_end / 2.0 - p_in, yr, zf), (gx_in + bw_end / 2.0 + p_in, yr, zf)], "REBAR_MAIN")
-
-    # c5 (Closed bay stirrups @ 125 c/c) & c5a (Precast nib stirrups)
-    for bi in range(len(gxs) - 1):
-        xa = gxs[bi] + bw_end / 2.0 + float(spec["nib_w"]) + 50.0
-        xb = gxs[bi + 1] - bw_end / 2.0 - float(spec["nib_w"]) - 50.0
-        n_st = max(2, int((xb - xa) // eb["c5"]["spacing"]) + 1)
-        for k in range(n_st):
-            xs = xa + k * (xb - xa) / max(1, n_st - 1)
-            yb = (_girder_top_y(xs, D, cam) - D) + clr_e + cov
-            yt = _deck_top_y(xs, D, deck_t, cam) - cov
-            _p3([
-                (xs, yb, z_end0 - hz_e + cov), (xs, yb, z_end0 + hz_e - cov),
-                (xs, yt, z_end0 + hz_e - cov), (xs, yt, z_end0 - hz_e + cov),
-                (xs, yb, z_end0 - hz_e + cov),
-            ], "REBAR_STIRRUP")
-        # Mesh Type 'm2' (2 horizontal layers at bay center = Jacking Location!)
-        xm_c = 0.5 * (gxs[bi] + gxs[bi + 1])
-        m2 = eb["m2"]
-        hm2 = m2["width"] / 2.0
-        for y_off_m2 in m2["z_offsets"]:
-            ym = (_girder_top_y(xm_c, D, cam) - D) + clr_e + y_off_m2
-            for k_m in range(5):
-                off = -hm2 + m2["edge"] + k_m * m2["pitch"]
-                _p3([(xm_c + off, ym, z_end0 - hm2), (xm_c + off, ym, z_end0 + hm2)], "REBAR_MESH")
-                _p3([(xm_c - hm2, ym, z_end0 + off), (xm_c + hm2, ym, z_end0 + off)], "REBAR_MESH")
-
-    for gx in gxs:
-        for sgn in (-1.0, 1.0):
-            xs = gx + sgn * (bw_end / 2.0 + float(spec["nib_w"]) * 0.5)
-            yb = (_girder_top_y(gx, D, cam) - D) + clr_e + cov
-            yt = _deck_top_y(xs, D, deck_t, cam) - cov
-            _p3([
-                (xs, yb, z_end0 - hz_e + cov), (xs, yb, z_end0 + hz_e - cov),
-                (xs, yt, z_end0 + hz_e - cov), (xs, yt, z_end0 - hz_e + cov),
-                (xs, yb, z_end0 - hz_e + cov),
-            ], "REBAR_STIRRUP")
-
-    # =========================================================================
-    # ASSEMBLY B: INTERMEDIATE CROSS GIRDER / DIAPHRAGM (Offset at Z = +4500 mm)
-    # =========================================================================
-    z_int0 = 4500.0
-    hz_i = int_w / 2.0
-    hz_i_in = hz_i - cov - ib["i4"]["dia"]
+    z_int0, hz_i = 4500.0, int_w / 2.0
     _add_3d_box_wireframe(msp, -W / 2.0, W / 2.0, D - _camber_drop(W / 2.0, cam), D + deck_t, z_int0 - hz_i, z_int0 + hz_i, "CONC_OUTLINE")
     for bi in range(len(gxs) - 1):
         xa = gxs[bi] + bf_top / 2.0
@@ -834,69 +1126,12 @@ def generate_3d_cross_girder_dxf(spec: dict[str, Any], out_path: Path) -> dict[s
         yb_lo = min(_girder_top_y(gxs[bi], D, cam), _girder_top_y(gxs[bi + 1], D, cam)) - D + clr_i
         _add_3d_box_wireframe(msp, xa, xb, yb_lo, D, z_int0 - hz_i, z_int0 + hz_i, "CONC_OUTLINE")
 
-    # i1 & i1a (Full-width top cambered inverted-U bars, 3 Nos each!)
-    for mk, y_drop in (("i1", 0.0), ("i1a", 58.0)):
-        n_bars = ib[mk]["count"]
-        leg_dn = min(ib[mk]["leg"], deck_t - cov)
-        for k in range(n_bars):
-            zf = z_int0 - hz_i_in + (2.0 * hz_i_in) * (k / max(1, n_bars - 1))
-            y_cl = _deck_top_y(0.0, D, deck_t, cam) - cov - 14.0 - y_drop
-            y_end = _deck_top_y(x_e_r, D, deck_t, cam) - cov - 14.0 - y_drop
-            _p3([(x_e_l, y_end - leg_dn, zf), (x_e_l, y_end, zf), (0.0, y_cl, zf), (x_e_r, y_end, zf), (x_e_r, y_end - leg_dn, zf)], "REBAR_MAIN")
-
-    # i2/i2a (Outer girders) & i2b/i2c (Interior girders)
-    for mk_o, mk_i, y_off in (("i2", "i2b", 0.0), ("i2a", "i2c", 56.0)):
-        for sgn in (-1.0, 1.0):
-            gx_out = gxs[0] if sgn < 0 else gxs[-1]
-            x_out = gx_out + sgn * (float(spec["bf_bot"]) / 2.0 - cov)
-            x_proj = gx_out - sgn * (bf_top / 2.0 + ib[mk_o]["proj"])
-            y_out = (_girder_top_y(gx_out, D, cam) - D) + clr_i + cov + y_off
-            y_proj = (_girder_top_y(x_proj, D, cam) - D) + clr_i + cov + y_off
-            for k in range(ib[mk_o]["count"]):
-                zf = z_int0 - hz_i_in + (2.0 * hz_i_in) * (k / max(1, ib[mk_o]["count"] - 1))
-                _p3([(x_out, y_out, zf), (x_proj, y_proj, zf)], "REBAR_MAIN")
-        for gx_in in gxs[1:-1]:
-            xl = gx_in - bf_top / 2.0 - ib[mk_i]["proj"]
-            xr = gx_in + bf_top / 2.0 + ib[mk_i]["proj"]
-            yl = (_girder_top_y(xl, D, cam) - D) + clr_i + cov + y_off
-            yc = (_girder_top_y(gx_in, D, cam) - D) + clr_i + cov + y_off
-            yr = (_girder_top_y(xr, D, cam) - D) + clr_i + cov + y_off
-            for k in range(ib[mk_i]["count"]):
-                zf = z_int0 - hz_i_in + (2.0 * hz_i_in) * (k / max(1, ib[mk_i]["count"] - 1))
-                _p3([(xl, yl, zf), (gx_in, yc, zf), (xr, yr, zf)], "REBAR_MAIN")
-
-    # i3/i3a & i3b/i3c side-face horizontal web dowels
-    y_i3_bot = clr_i + cov + 150.0
-    y_i3_top = D - _camber_drop(gxs[-1], cam) - 140.0
-    n_rows_i3 = max(4, int((y_i3_top - y_i3_bot) // (ib["i3"]["spacing"] * 0.5)) + 1)
-    for r_i in range(n_rows_i3):
-        yr = y_i3_bot + r_i * (y_i3_top - y_i3_bot) / max(1, n_rows_i3 - 1)
-        is_long = (r_i % 2 == 0)
-        p_out = ib["i3"]["proj"] if is_long else ib["i3a"]["proj"]
-        p_in = ib["i3c"]["proj"] if is_long else ib["i3b"]["proj"]
-        for sgn in (-1.0, 1.0):
-            gx_out = gxs[0] if sgn < 0 else gxs[-1]
-            x_out = gx_out + sgn * (float(spec["bf_bot"]) / 2.0 - cov)
-            x_end = gx_out - sgn * (bf_top / 2.0 + p_out)
-            _p3([(x_end, yr, z_int0 - hz_i_in), (x_out, yr, z_int0 - hz_i_in), (x_out, yr, z_int0 + hz_i_in), (x_end, yr, z_int0 + hz_i_in)], "REBAR_MAIN")
-        for gx_in in gxs[1:-1]:
-            for zf in (z_int0 - hz_i_in, z_int0 + hz_i_in):
-                _p3([(gx_in - bf_top / 2.0 - p_in, yr, zf), (gx_in + bf_top / 2.0 + p_in, yr, zf)], "REBAR_MAIN")
-
-    # i4 (Closed diaphragm bay stirrups @ 125 c/c) & i4a (2 tilted stirrups per precast ear)
-    for bi in range(len(gxs) - 1):
-        xa = gxs[bi] + bf_top / 2.0 + 50.0
-        xb = gxs[bi + 1] - bf_top / 2.0 - 50.0
-        n_st = max(2, int((xb - xa) // ib["i4"]["spacing"]) + 1)
-        for k in range(n_st):
-            xs = xa + k * (xb - xa) / max(1, n_st - 1)
-            yb = (_girder_top_y(xs, D, cam) - D) + clr_i + cov
-            yt = _deck_top_y(xs, D, deck_t, cam) - cov
-            _p3([
-                (xs, yb, z_int0 - hz_i + cov), (xs, yb, z_int0 + hz_i - cov),
-                (xs, yt, z_int0 + hz_i - cov), (xs, yt, z_int0 - hz_i + cov),
-                (xs, yb, z_int0 - hz_i + cov),
-            ], "REBAR_STIRRUP")
+    # Emit ALL 26 2D-Synced Bar Marks from Single-Source-of-Truth 3D Rebar Cage!
+    cage = build_cross_girder_3d_rebar_cage(spec, variant="both")
+    for g in cage["raw_groups"].values():
+        ly = g["layer"]
+        for pts in g["polylines_raw_mm"]:
+            msp.add_polyline3d(pts, dxfattribs={"layer": ly})
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(str(out_path))

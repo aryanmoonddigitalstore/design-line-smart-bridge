@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from app.app_paths import KB_DATA_DIR
+from app.cloud_user_context import scoped_store_path
 
 MIDAS_AST_STORE_PATH = KB_DATA_DIR / "midas_design_ast_store.json"
 
@@ -150,11 +151,16 @@ def _parse_station_ratio(raw: Any) -> float:
     return 0.50
 
 
+def _active_midas_ast_path() -> Path:
+    return scoped_store_path(MIDAS_AST_STORE_PATH)
+
+
 def load_midas_ast_store() -> dict[str, Any]:
-    if not MIDAS_AST_STORE_PATH.exists():
+    sp = _active_midas_ast_path()
+    if not sp.exists():
         return {"schema": "midas_design_ast_v1", "updated_at": 0, "filename": "", "source_note": "", "components": {}}
     try:
-        data = json.loads(MIDAS_AST_STORE_PATH.read_text(encoding="utf-8"))
+        data = json.loads(sp.read_text(encoding="utf-8"))
         if isinstance(data, dict) and isinstance(data.get("components"), dict):
             return data
     except Exception:
@@ -163,7 +169,8 @@ def load_midas_ast_store() -> dict[str, Any]:
 
 
 def save_midas_ast_store(data: dict[str, Any]) -> dict[str, Any]:
-    MIDAS_AST_STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    sp = _active_midas_ast_path()
+    sp.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "schema": "midas_design_ast_v1",
         "updated_at": int(time.time()),
@@ -171,15 +178,15 @@ def save_midas_ast_store(data: dict[str, Any]) -> dict[str, Any]:
         "source_note": str(data.get("source_note") or "MIDAS Civil NX IRC:112 Design"),
         "components": data.get("components") if isinstance(data.get("components"), dict) else {},
     }
-    tmp = MIDAS_AST_STORE_PATH.with_name(f".{MIDAS_AST_STORE_PATH.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    tmp = sp.with_name(f".{sp.name}.{os.getpid()}.{time.time_ns()}.tmp")
     tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     for attempt in range(6):
         try:
-            tmp.replace(MIDAS_AST_STORE_PATH)
+            tmp.replace(sp)
             break
         except PermissionError:
             if attempt == 5:
-                MIDAS_AST_STORE_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                sp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
                 try:
                     tmp.unlink(missing_ok=True)
                 except Exception:
@@ -538,15 +545,26 @@ def build_concrete_check_rows(
         f"{rec_depth:.2f} m (Girder Dg = {rec_dg:.2f} m + Slab {ds_m:.2f} m)"
         if is_girder_slab else f"{rec_depth:.2f} m"
     )
+    cur_bw = _safe_float(P.get("bw") or P.get("_liveS_bw") or P.get("midasBwOv"), 0.30 if bt == "psci" else 0.35)
+    if cur_bw > 10.0:
+        cur_bw = round(cur_bw / 1000.0, 2)
+    min_bw = 0.25 if bt == "psci" else 0.30
+    rec_bw = _round_step(max(min_bw, cur_bw + 0.05), 0.05) if (sup_status == "FAIL" or cur_bw < min_bw) else cur_bw
+    sup_editable = [
+        {"key": "Dman", "label": "Overall D (m)", "unit": "m", "type": "number", "current_value": cur_depth, "recommended_value": rec_depth, "min": 0.40, "max": 5.50, "step": 0.05},
+        {"key": "fckG", "label": "Grade", "unit": "MPa", "type": "select", "current_value": fck_g, "recommended_value": rec_fck_g, "options": STD_GRADES},
+    ]
+    if is_girder_slab:
+        sup_editable.insert(1, {"key": "bw", "label": "Web bw (m)", "unit": "m", "type": "number", "current_value": round(cur_bw, 2), "recommended_value": round(rec_bw, 2), "min": 0.20, "max": 0.80, "step": 0.05})
     rows.append({
         "row_id": f"{st}:concrete:superstructure",
         "component": sup_studio,
         "component_name": f"Superstructure ({bt.upper()} · {span_m:.1f} m span)",
-        "check_name": "Overall Depth (Dg + Slab), Deflection & Grade" if is_girder_slab else "Section Depth, Deflection & Concrete Grade",
+        "check_name": "Overall Depth (Dg + Slab), Web Width & Grade" if is_girder_slab else "Section Depth, Deflection & Concrete Grade",
         "status": sup_status,
         "dc": round(sup_u, 3),
         "demand_text": sup_dem or (f"Defl {midas_defl_mm:.1f} mm / D/C {sup_u:.2f}" if (st == "post_midas" and midas_defl_mm > 0) else f"Req Overall D ≥ {req_depth:.2f} m · M{min_grade}+"),
-        "capacity_text": sup_cap or (f"Cur Overall D = {cur_depth:.2f} m (Dg {cur_dg:.2f} + Slab {ds_m:.2f}) · M{fck_g}" if is_girder_slab else f"Cur D = {cur_depth:.2f} m · M{fck_g} (Lim {defl_lim_mm:.0f} mm)"),
+        "capacity_text": sup_cap or (f"Cur Overall D = {cur_depth:.2f} m (Dg {cur_dg:.2f} + Slab {ds_m:.2f}) · bw {cur_bw:.2f} m · M{fck_g}" if is_girder_slab else f"Cur D = {cur_depth:.2f} m · M{fck_g} (Lim {defl_lim_mm:.0f} mm)"),
         "source_label": (midas_sup_ast["source_label"] if (st == "post_midas" and midas_sup_ast) else source_tag),
         "statement": (
             f"Superstructure {cur_depth_desc} fails/near-limit (D/C = {sup_u:.2f}). Increase Overall D to {rec_depth_desc} "
@@ -554,13 +572,10 @@ def build_concrete_check_rows(
             if sup_status == "FAIL" else
             (f"Superstructure {cur_depth_desc} is oversized (D/C = {sup_u:.2f}). Overall D can optionally be economized to {rec_depth_desc}."
              if sup_status == "EXCESS" else
-             f"{cur_depth_desc} & grade (M{fck_g}) are SAFE (D/C = {sup_u:.2f}). You may still edit Overall D & Apply.")
+             f"{cur_depth_desc} & grade (M{fck_g}) are SAFE (D/C = {sup_u:.2f}). You may still edit Overall D, bw & Apply.")
         ),
-        "editable_fields": [
-            {"key": "Dman", "label": "Overall D (m)", "unit": "m", "type": "number", "current_value": cur_depth, "recommended_value": rec_depth, "min": 0.40, "max": 5.50, "step": 0.05},
-            {"key": "fckG", "label": "Grade", "unit": "MPa", "type": "select", "current_value": fck_g, "recommended_value": rec_fck_g, "options": STD_GRADES},
-        ],
-        "cascade_note": "Auto-updates Stage-1 Dman (Girder Dg = D − Slab), 3D Concrete, 3D Rebar Cage, Paired 2D Sheets (01..04), BBS & BOQ",
+        "editable_fields": sup_editable,
+        "cascade_note": "Auto-updates Stage-1 Dman/bw (Girder Dg = D − Slab), 3D Concrete, 3D Rebar Cage, Paired 2D Sheets (01..04), BBS & BOQ",
     })
 
     # 2. Deck Slab Thickness (for girder bridges)
@@ -658,6 +673,12 @@ def build_concrete_check_rows(
                 {"key": "pfNP", "label": "Piles / Support", "unit": "Nos", "type": "number", "current_value": cur_pilen, "recommended_value": rec_pilen, "min": 2, "max": 16, "step": 1},
             ]
             fdn_comp = "pile_cap"
+
+        cur_abt = _safe_float(P.get("abT") or P.get("_liveAbT"), 1.5 if bt == "psci" else 1.0)
+        if cur_abt > 10.0:
+            cur_abt = round(cur_abt / 1000.0, 2)
+        rec_abt = _round_step(cur_abt + 0.2, 0.1) if fdn_status == "FAIL" else cur_abt
+        fdn_fields.append({"key": "abT", "label": "Abut Shaft Thk (m)", "unit": "m", "type": "number", "current_value": round(cur_abt, 2), "recommended_value": round(rec_abt, 2), "min": 0.6, "max": 3.0, "step": 0.1})
 
         rows.append({
             "row_id": f"{st}:concrete:foundation",

@@ -83,21 +83,33 @@ _CLOUD_AI_QUOTA_PATHS = {
 
 @app.middleware("http")
 async def cloud_multi_user_gate(request: Request, call_next: Any) -> Response:
-    """Enforce subscription authentication & per-user AI quota ONLY when `DL_CLOUD_MODE=1`."""
+    """Enforce subscription authentication, per-user disk store isolation & AI quota when `DL_CLOUD_MODE=1`."""
     if not cloud_auth.is_cloud_mode():
         return await call_next(request)
     path = request.url.path
     if path in _CLOUD_PUBLIC_EXACT or path.startswith("/static/"):
         return await call_next(request)
+    scope_token = None
     if path.startswith("/api/"):
         try:
             user = cloud_auth.require_cloud_user(request)
             request.state.cloud_user = user
+            from app.cloud_user_context import set_cloud_user_scope
+            uid = user.get("id") or user.get("email") or user.get("username")
+            scope_token = set_cloud_user_scope(uid)
             if request.method.upper() == "POST" and path in _CLOUD_AI_QUOTA_PATHS:
                 cloud_auth.check_and_consume_ai_quota(user)
         except HTTPException as exc:
+            if scope_token is not None:
+                from app.cloud_user_context import reset_cloud_user_scope
+                reset_cloud_user_scope(scope_token)
             return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
-    return await call_next(request)
+    try:
+        return await call_next(request)
+    finally:
+        if scope_token is not None:
+            from app.cloud_user_context import reset_cloud_user_scope
+            reset_cloud_user_scope(scope_token)
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 app.mount("/runs", StaticFiles(directory=str(RUNS_DIR)), name="runs")
 app.mount("/gfc-sheets", StaticFiles(directory=str(GENERATED_GFC_DIR)), name="gfc_sheets")
@@ -1461,6 +1473,8 @@ def api_render_bundle_live_2d(bundle_id: str, payload: dict[str, Any]) -> dict[s
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
             P=p.get("P") if isinstance(p.get("P"), dict) else None,
             res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            active_template_id=str(p.get("active_template_id") or "") or None,
+            shape_cfg=p.get("shape_cfg") if isinstance(p.get("shape_cfg"), dict) else None,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1844,11 +1858,12 @@ def api_psc_complete_bridge_export_15sheet_zip(payload: dict[str, Any]) -> Strea
     try:
         from app.component_template_bundle import export_complete_15sheet_psc_bridge_zip
         p = payload or {}
+        raw_cov_15 = p.get("cover_map") if isinstance(p.get("cover_map"), dict) else (p.get("cover") if isinstance(p.get("cover"), dict) else None)
         raw_zip, fname, _summary = export_complete_15sheet_psc_bridge_zip(
             app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
             app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
-            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            live_cover=raw_cov_15,
             overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
@@ -1856,6 +1871,46 @@ def api_psc_complete_bridge_export_15sheet_zip(payload: dict[str, Any]) -> Strea
             io.BytesIO(raw_zip),
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/psc_complete_bridge/rebar-3d-cages")
+def api_psc_complete_bridge_rebar_3d_cages(payload: dict[str, Any]) -> dict[str, Any]:
+    """K-214: Return ALL 4 PSC I-Girder Bridge 100% 2D-matched 3D rebar cages (124/124 marks + PT1 + CB1/CB2) in one batch for Full-Bridge 3D Viewer."""
+    try:
+        from app.component_template_bundle import get_psc_complete_bridge_3d_rebar_cages
+        p = payload or {}
+        return get_psc_complete_bridge_3d_rebar_cages(
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            shape_cfg=p.get("shape_cfg") if isinstance(p.get("shape_cfg"), dict) else None,
+            active_template_ids=p.get("active_template_ids") if isinstance(p.get("active_template_ids"), dict) else None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/components/{comp_id}/rebar-3d-cage")
+def api_component_native_rebar_3d_cage(comp_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """K-214: Return exact 100% 2D-matched 3D rebar cage polylines for a single shape-compatible PSC component (Rebar Studio 3D)."""
+    try:
+        from app.component_template_bundle import get_component_native_3d_rebar_cage
+        p = payload or {}
+        return get_component_native_3d_rebar_cage(
+            comp_id=comp_id,
+            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
+            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
+            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
+            live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
+            live_cover=float(p["cover"]) if p.get("cover") is not None else None,
+            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            active_template_id=str(p.get("active_template_id") or "").strip() or None,
+            shape_cfg=p.get("shape_cfg") if isinstance(p.get("shape_cfg"), dict) else None,
+            variant=str(p.get("variant") or "").strip() or None,
+            include_footing=bool(p.get("include_footing", True)),
+            include_crash_barrier=bool(p.get("include_crash_barrier", True)),
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1886,12 +1941,12 @@ def api_native_component_export_sheet_pdf(comp_id: str, payload: dict[str, Any])
 
         if comp_id == "psci_girder":
             raw_dxf, dxf_name = export_psc_lgirder_single_dxf(
-                sheet_id=sid or "02_Rebar_Details_of_Longitudinal_Girder",
+                sheet_id=sid or "02_L_Girder_Reinforcement_Details",
                 app_P=app_P, app_res=app_res, live_params=live_params, live_layers=live_layers, live_cover=live_cover, overrides=overrides,
             )
         elif comp_id == "cross_girder":
             raw_dxf, dxf_name = export_cross_girder_single_dxf(
-                sheet_id=sid or "02_End_Cross_Girder_Rebar_Details",
+                sheet_id=sid or "02_End_Cross_Girder_Reinforcement_Details",
                 app_P=app_P, app_res=app_res, live_params=live_params, live_layers=live_layers, live_cover=live_cover, overrides=overrides,
             )
         elif comp_id == "solid_slab":

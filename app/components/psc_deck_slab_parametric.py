@@ -325,6 +325,11 @@ def build_psc_deck_slab_spec(
                 if mk_l == "d5" and ("d5a" in name_l or "+" in name_l):
                     targets = ("d5", "d5a")
                     split_pair_count = True
+                elif mk_l == "d6" and "d6a" in name_l:
+                    targets = ("d6",)
+                    # Keep d6a's independent count (10 Nos), but inherit d6 dia unless d6a is explicitly overridden!
+                    if ly.get("dia"):
+                        bar_ov.setdefault("d6a", {}).setdefault("dia", int(round(float(ly["dia"]))))
                 elif mk_l == "d7" and "d7a" in name_l:
                     targets = ("d7", "d7a")
                 elif mk_l == "d2" and ("d2a" in name_l or "d2b" in name_l):
@@ -597,9 +602,13 @@ def _add_3d_box(msp, x0, x1, y0, y1, z0, z1, layer="CONC_OUTLINE"):
         msp.add_line(c[a], c[b], dxfattribs={"layer": layer})
 
 
-def generate_3d_deck_slab_dxf(spec: dict[str, Any], out_path: Path) -> dict[str, Any]:
-    """Generate True 3D BIM DXF of Cast-in-Situ Deck Slab + Crash Barriers + ALL 14 Rebar Groups (d1..d8)."""
-    doc, msp = new_consultant_dxf()
+def build_deck_slab_3d_rebar_cage(spec: dict[str, Any], include_crash_barrier: bool = True) -> dict[str, Any]:
+    """Single Source of Truth: Build ALL 14/14 Deck Slab 2D Bar Marks (d1..d8) + Crash Barrier (CB1, CB2) in True 3D!
+
+    Raw DXF coords: (x=transverse [-W/2..+W/2], y=vertical [D-lip_d..D+dt+1000], z=longitudinal [0..L_slab]).
+    Studio / Bridge 3D canonical coords: [xm=trans, ym=long centered [-L/2..+L/2], zm=vert [y-D]].
+    100% concrete containment guaranteed (`0` protrusions).
+    """
     L = float(spec["L_slab"])
     W = float(spec["deck_w"])
     hw = W / 2.0
@@ -615,86 +624,82 @@ def generate_3d_deck_slab_dxf(spec: dict[str, Any], out_path: Path) -> dict[str,
     bw_end = float(spec["bw_end"])
     b = spec["bars"]
 
-    def _p3(pts: list[tuple[float, float, float]], layer: str):
-        pl = msp.add_polyline3d(pts, dxfattribs={"layer": layer})
-        return pl
+    _MARK_META: dict[str, tuple[str, str, str]] = {
+        "d1":  ("REBAR_MAIN",    "#2563eb", "Top Transverse Main (Inv-U)"),
+        "d2":  ("REBAR_STIRRUP", "#059669", "Top Longitudinal Distribution"),
+        "d2a": ("REBAR_MAIN",    "#0d9488", "Top Longitudinal End-Zone Extra"),
+        "d2b": ("REBAR_MAIN",    "#0284c7", "Top Longitudinal Mid-Span Extra"),
+        "d3":  ("REBAR_MAIN",    "#dc2626", "Bottom Transverse Main (U-Bar)"),
+        "d4":  ("REBAR_STIRRUP", "#f59e0b", "Bottom Longitudinal Distribution"),
+        "d4a": ("REBAR_MAIN",    "#ea580c", "End Overhang Cantilever Cranked Bar"),
+        "d5":  ("REBAR_MAIN",    "#7c3aed", "Crash Barrier Edge Top Longitudinal"),
+        "d5a": ("REBAR_MAIN",    "#9333ea", "Crash Barrier Edge Bot Cranked"),
+        "d6":  ("REBAR_MAIN",    "#ec4899", "Exp. Joint Lip Full-Width Bars"),
+        "d6a": ("REBAR_MAIN",    "#db2777", "Exp. Joint Lip Inner Bottom Bars"),
+        "d7":  ("REBAR_MESH",    "#06b6d4", "Exp. Joint C-Hairpin (Interior Bays)"),
+        "d7a": ("REBAR_MESH",    "#0891b2", "Exp. Joint C-Hairpin (Over Girders)"),
+        "d8":  ("REBAR_MESH",    "#14b8a6", "Cantilever Edge Horizontal U-Hairpin"),
+        "CB1": ("REBAR_CB",      "#d97706", "Crash Barrier Profiled Stirrups"),
+        "CB2": ("REBAR_CB",      "#b45309", "Crash Barrier Longitudinal Bars"),
+    }
 
-    # Coordinate convention: X = Transverse (-W/2 .. +W/2), Y = Vertical (Elevation), Z = Longitudinal (0 .. L_slab)
-    # 1. Concrete Envelope: Cambered Deck Slab + Thickened End Overhangs + Both IRC:5 Crash Barriers
-    y_edge_b = _deck_bot_y(hw, D, cam)
-    y_edge_t = _deck_top_y(hw, D, dt, cam)
-    y_cl_b = _deck_bot_y(0.0, D, cam)
-    y_cl_t = _deck_top_y(0.0, D, dt, cam)
-    # Main deck slab ridges & edges along Z = 0..L
-    for z in (0.0, lip_o, L - lip_o, L):
-        _p3([(-hw, y_edge_b, z), (-hw, y_edge_t, z), (0.0, y_cl_t, z), (hw, y_edge_t, z), (hw, y_edge_b, z), (0.0, y_cl_b, z), (-hw, y_edge_b, z)], "CONC_OUTLINE")
-    for px, py in ((-hw, y_edge_b), (-hw, y_edge_t), (0.0, y_cl_t), (hw, y_edge_t), (hw, y_edge_b), (0.0, y_cl_b)):
-        msp.add_line((px, py, 0.0), (px, py, L), dxfattribs={"layer": "CONC_OUTLINE"})
-    # Thickened overhang boxes at Z = 0..lip_o and Z = L-lip_o..L
-    for z0, z1 in ((0.0, lip_o), (L - lip_o, L)):
-        _add_3d_box(msp, -hw, hw, y_edge_t - lip_d, y_edge_b, z0, z1, "CONC_OUTLINE")
-    # Both Crash Barriers along Z = 0..L
-    for sgn in (-1.0, 1.0):
-        x_o = sgn * hw
-        x_i = sgn * (hw - cb_w)
-        _add_3d_box(msp, min(x_o, x_i), max(x_o, x_i), y_edge_t, y_edge_t + 1000.0, 0.0, L, "CONC_OUTLINE")
+    groups_raw: dict[str, list[list[tuple[float, float, float]]]] = {}
 
-    # 2. Rebar Groups (sampled cleanly for crisp lightweight 3D BIM inspection with ZERO protrusions!)
-    # d1 (Top transverse) & d3 (Bot transverse) along Z between End-XGs
+    def _add(mk: str, pts: list[tuple[float, float, float]]):
+        if len(pts) >= 2:
+            groups_raw.setdefault(mk, []).append([(float(p[0]), float(p[1]), float(p[2])) for p in pts])
+
+    # 1. d1 (Top transverse) & d3 (Bot transverse) along Z between End-XGs
     z_xg1 = lip_o + end_w + 50.0
     z_xg2 = L - lip_o - end_w - 50.0
     n_z_rep = max(12, min(46, int((z_xg2 - z_xg1) // 1000.0) + 1))
     for k in range(n_z_rep):
         zz = z_xg1 + k * (z_xg2 - z_xg1) / max(1, n_z_rep - 1)
         x_l, x_r = -hw + cov, hw - cov
-        # d1 top inverted-U
         yt_e = _deck_top_y(x_r, D, dt, cam) - cov - 6.0
         yt_c = _deck_top_y(0.0, D, dt, cam) - cov - 6.0
         yl_d = max(_deck_bot_y(x_r, D, cam) + cov, yt_e - b["d1"]["leg"])
-        _p3([(x_l, yl_d, zz), (x_l, yt_e, zz), (0.0, yt_c, zz), (x_r, yt_e, zz), (x_r, yl_d, zz)], "REBAR_MAIN")
-        # d3 bot upright-U
+        _add("d1", [(x_l, yl_d, zz), (x_l, yt_e, zz), (0.0, yt_c, zz), (x_r, yt_e, zz), (x_r, yl_d, zz)])
+
         yb_e = _deck_bot_y(x_r, D, cam) + cov + 6.0
         yb_c = _deck_bot_y(0.0, D, cam) + cov + 6.0
         yl_u = min(_deck_top_y(x_r, D, dt, cam) - cov, yb_e + b["d3"]["leg"])
-        _p3([(x_l, yl_u, zz), (x_l, yb_e, zz), (0.0, yb_c, zz), (x_r, yb_e, zz), (x_r, yl_u, zz)], "REBAR_MAIN")
+        _add("d3", [(x_l, yl_u, zz), (x_l, yb_e, zz), (0.0, yb_c, zz), (x_r, yb_e, zz), (x_r, yl_u, zz)])
 
-    # d2 (Top long.), d2a (End-zone top), d2b (Mid-span top), d4 (Bot long.) across carriageway
+    # 2. d2, d2a, d2b, d4 across carriageway
     n_x_rep = max(8, min(20, int((W - 2 * cb_w) // 450.0) + 1))
     for k in range(n_x_rep):
         xx = -(hw - cb_w - 60.0) + k * (2.0 * (hw - cb_w - 60.0)) / max(1, n_x_rep - 1)
         yt = _deck_top_y(xx, D, dt, cam) - cov - 18.0
         yb = _deck_bot_y(xx, D, cam) + cov + 18.0
-        y_lip_b = _deck_top_y(xx, D, dt, cam) - lip_d + cov + 16.0
-        # d2 full top (u_down with variable d2 leg, clamped cleanly inside slab depth so never clashing with d7!)
         y_d2_bot3 = max(yb, yt - float(b["d2"]["leg"]))
-        _p3([(xx, y_d2_bot3, cov), (xx, yt, cov), (xx, yt, L - cov), (xx, y_d2_bot3, L - cov)], "REBAR_STIRRUP")
-        # d2a both ends (l_down with variable d2a leg)
+        _add("d2", [(xx, y_d2_bot3, cov), (xx, yt, cov), (xx, yt, L - cov), (xx, y_d2_bot3, L - cov)])
+
         L_2a = min(L * 0.42, float(b["d2a"]["length"]))
         y_d2a_bot3 = max(yb, yt - float(b["d2a"]["leg"]))
-        _p3([(xx + 25.0, y_d2a_bot3, cov), (xx + 25.0, yt, cov), (xx + 25.0, yt, L_2a)], "REBAR_MAIN")
-        _p3([(xx + 25.0, y_d2a_bot3, L - cov), (xx + 25.0, yt, L - cov), (xx + 25.0, yt, L - L_2a)], "REBAR_MAIN")
-        # d2b mid-span
+        _add("d2a", [(xx + 25.0, y_d2a_bot3, cov), (xx + 25.0, yt, cov), (xx + 25.0, yt, L_2a)])
+        _add("d2a", [(xx + 25.0, y_d2a_bot3, L - cov), (xx + 25.0, yt, L - cov), (xx + 25.0, yt, L - L_2a)])
+
         L_2b = min(L * 0.25, float(b["d2b"]["half_length"]))
-        _p3([(xx - 25.0, yt, L / 2.0 - L_2b), (xx - 25.0, yt, L / 2.0 + L_2b)], "REBAR_MAIN")
-        # d4 bottom longitudinal (u_up with variable d4 leg tucked cleanly inside d2 outer leg at cov + 16mm!)
+        _add("d2b", [(xx - 25.0, yt, L / 2.0 - L_2b), (xx - 25.0, yt, L / 2.0 + L_2b)])
+
         y_d4_up = min(yt - 16.0, yb + float(b["d4"]["leg"]))
         z_d4_end = cov + 16.0
-        _p3([(xx, y_d4_up, z_d4_end), (xx, yb, z_d4_end), (xx, yb, L - z_d4_end), (xx, y_d4_up, L - z_d4_end)], "REBAR_STIRRUP")
+        _add("d4", [(xx, y_d4_up, z_d4_end), (xx, yb, z_d4_end), (xx, yb, L - z_d4_end), (xx, y_d4_up, L - z_d4_end)])
 
-    # d5 & d5a (4 top + 4 bot longitudinal edge bars under BOTH Crash Barriers!)
+    # 3. d5, d5a & d8 along BOTH Crash Barrier cantilever edges
     for sgn in (-1.0, 1.0):
         for k5 in range(b["d5"]["count"]):
             xx = sgn * (hw - cov - 25.0 - k5 * ((cb_w - cov - 50.0) / max(1, b["d5"]["count"] - 1)))
             yt = _deck_top_y(xx, D, dt, cam) - cov - 16.0
             yb = _deck_bot_y(xx, D, cam) + cov + 16.0
             yb_lip = _deck_top_y(xx, D, dt, cam) - lip_d + cov + 16.0
-            _p3([(xx, yb_lip, cov), (xx, yt, cov), (xx, yt, L - cov), (xx, yb_lip, L - cov)], "REBAR_MAIN")
-            _p3([
+            _add("d5", [(xx, yb_lip, cov), (xx, yt, cov), (xx, yt, L - cov), (xx, yb_lip, L - cov)])
+            _add("d5a", [
                 (xx, yb_lip + 90.0, cov), (xx, yb_lip, cov), (xx, yb_lip, lip_o),
                 (xx, yb, lip_o + end_w), (xx, yb, L - lip_o - end_w),
                 (xx, yb_lip, L - lip_o), (xx, yb_lip, L - cov), (xx, yb_lip + 90.0, L - cov),
-            ], "REBAR_MAIN")
-        # d8 cantilever edge U-hairpins along BOTH edges (clamped safely inside hw - cov)!
+            ])
         d8_in_off = min(hw - cov - 20.0, float(b["d8"]["leg"]))
         n_d8_3d = max(14, min(32, int(round(L / max(800.0, float(b["d8"]["spacing"]) * 6.0))) + 1))
         for kz in range(n_d8_3d):
@@ -705,11 +710,11 @@ def generate_3d_deck_slab_dxf(spec: dict[str, Any], out_path: Path) -> dict[str,
             yb_o = _deck_bot_y(x_out, D, cam) + cov + 8.0
             yt_i = _deck_top_y(x_in, D, dt, cam) - cov - 8.0
             yb_i = _deck_bot_y(x_in, D, cam) + cov + 8.0
-            _p3([(x_in, yt_i, zz), (x_out, yt_o, zz), (x_out, yb_o, zz), (x_in, yb_i, zz)], "REBAR_MESH")
+            _add("d8", [(x_in, yt_i, zz), (x_out, yt_o, zz), (x_out, yb_o, zz), (x_in, yb_i, zz)])
 
-    # d6 (8 continuous full-width bars at BOTH ends!) & d7/d7a/d4a end-overhang bars
+    # 4. End Overhang Bars at BOTH Ends: d6, d6a, d4a (cantilevers), d7 (bays), d7a (over girders)
     for end_sgn, z_face in ((1.0, 0.0), (-1.0, L)):
-        # 4 top + 2 face + 2 bot d6 bars spanning full width (-hw+cov .. +hw-cov)
+        # d6: 4 top + 2 face + 2 bot continuous full-width bars
         d6_coords = [
             (cov + 20.0, -cov - 12.0), (cov + 120.0, -cov - 12.0), (cov + 220.0, -cov - 12.0), (cov + 320.0, -cov - 12.0),
             (cov + 16.0, -lip_d * 0.42), (cov + 16.0, -lip_d * 0.68),
@@ -718,27 +723,211 @@ def generate_3d_deck_slab_dxf(spec: dict[str, Any], out_path: Path) -> dict[str,
         for dz_loc, dy_from_top in d6_coords:
             zz = z_face + end_sgn * dz_loc
             x_l, x_r = -hw + cov, hw - cov
-            _p3([
+            _add("d6", [
                 (x_l, _deck_top_y(x_l, D, dt, cam) + dy_from_top, zz),
                 (0.0, _deck_top_y(0.0, D, dt, cam) + dy_from_top, zz),
                 (x_r, _deck_top_y(x_r, D, dt, cam) + dy_from_top, zz),
-            ], "REBAR_MAIN")
-        # d4a in cantilevers, d7 in bays, d7a over girders (representative 3D bars strictly below d4!)
+            ])
+
+        # d6a: Inner bottom thickened end-lip bars (2 rows in each cantilever w/ 100mm L-hook + 2 rows in each bay)
+        d6a_dzs = (min(lip_o - cov - 15.0, cov + 230.0), min(lip_o - cov - 5.0, cov + 340.0))
+        outer_g = max(abs(x) for x in gxs) if gxs else (hw - 1200.0)
+        for dz_6a in d6a_dzs:
+            zz = z_face + end_sgn * dz_6a
+            for sgn in (-1.0, 1.0):
+                x_e = sgn * (hw - cov)
+                x_g = sgn * min(hw - cov - 120.0, outer_g + bw_end / 2.0 + cov)
+                y_e = _deck_top_y(x_e, D, dt, cam) - lip_d + cov + 24.0
+                y_g = _deck_top_y(x_g, D, dt, cam) - lip_d + cov + 24.0
+                y_hk = min(_deck_top_y(x_e, D, dt, cam) - cov - 10.0, y_e + float(b["d6a"]["leg"]))
+                _add("d6a", [(x_e, y_hk, zz), (x_e, y_e, zz), (x_g, y_g, zz)])
+            for bi in range(len(gxs) - 1):
+                xa = gxs[bi] + bw_end / 2.0 + cov
+                xb = gxs[bi + 1] - bw_end / 2.0 - cov
+                if xb - xa > 120.0:
+                    ya = _deck_top_y(xa, D, dt, cam) - lip_d + cov + 24.0
+                    yb_b = _deck_top_y(xb, D, dt, cam) - lip_d + cov + 24.0
+                    _add("d6a", [(xa, ya, zz), (xb, yb_b, zz)])
+
+        # d4a: Cranked bottom cantilever end-overhang bars (BOTH cantilevers, Sec E-E)
+        d4a_lap = float(b["d4a"].get("lap", 750.0))
+        d4a_leg = float(b["d4a"].get("leg", 200.0))
+        for sgn in (-1.0, 1.0):
+            x_in_c = outer_g + bw_end / 2.0 + 70.0
+            x_out_c = hw - cb_w - 40.0
+            if x_out_c <= x_in_c + 40.0:
+                x_in_c = max(outer_g + 100.0, hw - cb_w - 300.0)
+                x_out_c = hw - cov - 60.0
+            n_4a = 3
+            for k4 in range(n_4a):
+                xx = sgn * (x_in_c + (x_out_c - x_in_c) * k4 / max(1, n_4a - 1))
+                yb_s = _deck_bot_y(xx, D, cam) + cov + 18.0
+                yt_s = _deck_top_y(xx, D, dt, cam) - cov - 18.0
+                yb_l = _deck_top_y(xx, D, dt, cam) - lip_d + cov + 20.0
+                y_up = min(yt_s, yb_l + d4a_leg)
+                _add("d4a", [
+                    (xx, y_up, z_face + end_sgn * (cov + 22.0)),
+                    (xx, yb_l, z_face + end_sgn * (cov + 22.0)),
+                    (xx, yb_l, z_face + end_sgn * lip_o),
+                    (xx, yb_s, z_face + end_sgn * (lip_o + end_w)),
+                    (xx, yb_s, z_face + end_sgn * (lip_o + end_w + d4a_lap)),
+                ])
+
+        # d7: Expansion-joint C-hairpins across ALL interior bays (3 bars per bay!)
         for bi in range(len(gxs) - 1):
-            xm = 0.5 * (gxs[bi] + gxs[bi + 1])
-            yb_d4 = _deck_bot_y(xm, D, cam) + cov + 18.0
-            y_d7_t = yb_d4 - 30.0
-            yb_l = _deck_top_y(xm, D, dt, cam) - lip_d + cov + 24.0
-            _p3([
-                (xm, yb_l, z_face + end_sgn * (lip_o + float(b["d7"]["bot_into_xg"]))),
-                (xm, yb_l, z_face + end_sgn * (cov + 20.0)),
-                (xm, y_d7_t, z_face + end_sgn * (cov + 20.0)),
-                (xm, y_d7_t, z_face + end_sgn * (lip_o + end_w - cov)),
-            ], "REBAR_MESH")
+            x_bay0 = gxs[bi] + bw_end / 2.0 + 120.0
+            x_bay1 = gxs[bi + 1] - bw_end / 2.0 - 120.0
+            xs_d7 = [0.5 * (gxs[bi] + gxs[bi + 1])] if x_bay1 <= x_bay0 else [
+                x_bay0 + (x_bay1 - x_bay0) * j / 2.0 for j in range(3)
+            ]
+            for xm in xs_d7:
+                yb_d4 = _deck_bot_y(xm, D, cam) + cov + 18.0
+                y_d7_t = min(_deck_top_y(xm, D, dt, cam) - cov - 26.0, yb_d4 - 28.0)
+                yb_l = _deck_top_y(xm, D, dt, cam) - lip_d + cov + 24.0
+                _add("d7", [
+                    (xm, yb_l, z_face + end_sgn * (lip_o + float(b["d7"]["bot_into_xg"]))),
+                    (xm, yb_l, z_face + end_sgn * (cov + 20.0)),
+                    (xm, y_d7_t, z_face + end_sgn * (cov + 20.0)),
+                    (xm, y_d7_t, z_face + end_sgn * (lip_o + end_w - cov)),
+                    (xm, max(yb_l, y_d7_t - 180.0), z_face + end_sgn * (lip_o + end_w - cov)),
+                ])
+
+        # d7a: Over-girder expansion-joint C-hairpins over EVERY girder end-block (3 bars/girder, strictly inside slab!)
+        d7a_bot = min(lip_o - cov - 25.0, float(b["d7a"].get("bot_leg", 250.0)))
+        d7a_proj = float(b["d7a"].get("inner_proj", 400.0))
+        for gx in gxs:
+            span_g = max(120.0, bw_end - 2.0 * cov - 120.0)
+            for jg in range(3):
+                xx = gx - span_g / 2.0 + span_g * jg / 2.0
+                yb_l = _deck_top_y(xx, D, dt, cam) - lip_d + cov + 28.0
+                # Top leg runs into main slab past lip_o+end_w so MUST sit strictly inside main slab depth [deck_bot+cov .. deck_top-cov]!
+                y_top_7a = min(_deck_top_y(xx, D, dt, cam) - cov - 28.0, _deck_bot_y(xx, D, cam) + cov + 32.0)
+                _add("d7a", [
+                    (xx, yb_l, z_face + end_sgn * (cov + 24.0 + d7a_bot)),
+                    (xx, yb_l, z_face + end_sgn * (cov + 24.0)),
+                    (xx, y_top_7a, z_face + end_sgn * (cov + 24.0)),
+                    (xx, y_top_7a, z_face + end_sgn * (lip_o + end_w + d7a_proj)),
+                ])
+
+    # 5. Crash Barrier 3D Rebar (CB1 profiled stirrups + CB2 8 longitudinal bars/side on separate layer REBAR_CB!)
+    if include_crash_barrier:
+        cb_h = 950.0
+        cb_top_w = 175.0
+        n_cb_st = max(14, min(36, int(round(L / 1200.0)) + 1))
+        for sgn in (-1.0, 1.0):
+            x_out = sgn * (hw - cov)
+            x_in_b = sgn * (hw - cb_w + cov)
+            x_in_t = sgn * (hw - cb_top_w + cov)
+            y_base = _deck_top_y(sgn * (hw - cb_w / 2.0), D, dt, cam)
+            y_anch = _deck_bot_y(sgn * (hw - cb_w / 2.0), D, cam) + cov + 20.0
+            y_mid1 = y_base + 275.0
+            y_top = y_base + cb_h - cov
+            for kc in range(n_cb_st):
+                zz = cov + 150.0 + kc * (L - 2 * cov - 300.0) / max(1, n_cb_st - 1)
+                _add("CB1", [
+                    (x_in_b, y_anch, zz), (x_in_b, y_mid1, zz),
+                    (x_in_t, y_top, zz), (x_out, y_top, zz),
+                    (x_out, y_anch, zz),
+                ])
+            # 8 longitudinal CB2 bars distributed along outer & inner faces of each crash barrier
+            cb2_pts = [
+                (x_out - sgn * 14.0, y_base + 120.0),
+                (x_out - sgn * 14.0, y_base + 380.0),
+                (x_out - sgn * 14.0, y_base + 650.0),
+                (x_out - sgn * 14.0, y_top - 16.0),
+                (x_in_t + sgn * 14.0, y_top - 16.0),
+                (x_in_t + sgn * 14.0, y_base + 650.0),
+                (x_in_b + sgn * 14.0, y_base + 380.0),
+                (x_in_b + sgn * 14.0, y_base + 120.0),
+            ]
+            for cx, cy in cb2_pts:
+                _add("CB2", [(cx, cy, cov), (cx, cy, L - cov)])
+
+    # Convert raw (x=trans, y=vert, z=long) -> Studio canonical [xm=trans, ym=long-L/2, zm=vert-D]
+    mark_order = ["d1", "d2", "d2a", "d2b", "d3", "d4", "d4a", "d5", "d5a", "d6", "d6a", "d7", "d7a", "d8"]
+    if include_crash_barrier:
+        mark_order += ["CB1", "CB2"]
+
+    studio_groups: list[dict[str, Any]] = []
+    for mk in mark_order:
+        raw_polys = groups_raw.get(mk, [])
+        if not raw_polys:
+            continue
+        layer_nm, col_hex, desc_txt = _MARK_META[mk]
+        dia_val = int(b[mk]["dia"]) if mk in b else (12 if mk == "CB1" else 10)
+        studio_polys = [
+            [[round(pt[0], 1), round(pt[2] - L / 2.0, 1), round(pt[1] - D, 1)] for pt in poly]
+            for poly in raw_polys
+        ]
+        studio_groups.append({
+            "mark": mk,
+            "name": f"{mk} — {desc_txt}",
+            "layer": layer_nm,
+            "dia_mm": dia_val,
+            "color": col_hex,
+            "count": len(studio_polys),
+            "polylines_3d_mm": studio_polys,
+        })
+
+    return {
+        "component_id": "solid_slab",
+        "marks": [g["mark"] for g in studio_groups],
+        "mark_count": len([m for m in mark_order if m in b and m in groups_raw]),
+        "total_marks_including_cb": len(studio_groups),
+        "raw_groups": groups_raw,
+        "mark_meta": _MARK_META,
+        "studio_groups": studio_groups,
+    }
+
+
+def generate_3d_deck_slab_dxf(spec: dict[str, Any], out_path: Path) -> dict[str, Any]:
+    """Generate True 3D BIM DXF of Cast-in-Situ Deck Slab + Crash Barriers + ALL 14 Rebar Groups (d1..d8) + CB1/CB2."""
+    doc, msp = new_consultant_dxf()
+    if "REBAR_CB" not in doc.layers:
+        doc.layers.add("REBAR_CB", color=30)
+    L = float(spec["L_slab"])
+    W = float(spec["deck_w"])
+    hw = W / 2.0
+    cb_w = float(spec["cb_w"])
+    D = float(spec["D"])
+    dt = float(spec["deck_t"])
+    cam = float(spec["camber_pct"])
+    lip_o = float(spec["lip_overhang"])
+    lip_d = float(spec["lip_depth"])
+
+    def _p3(pts: list[tuple[float, float, float]], layer: str):
+        return msp.add_polyline3d(pts, dxfattribs={"layer": layer})
+
+    # Coordinate convention: X = Transverse (-W/2 .. +W/2), Y = Vertical (Elevation), Z = Longitudinal (0 .. L_slab)
+    # 1. Concrete Envelope: Cambered Deck Slab + Thickened End Overhangs + Both IRC:5 Crash Barriers
+    y_edge_b = _deck_bot_y(hw, D, cam)
+    y_edge_t = _deck_top_y(hw, D, dt, cam)
+    y_cl_b = _deck_bot_y(0.0, D, cam)
+    y_cl_t = _deck_top_y(0.0, D, dt, cam)
+    for z in (0.0, lip_o, L - lip_o, L):
+        _p3([(-hw, y_edge_b, z), (-hw, y_edge_t, z), (0.0, y_cl_t, z), (hw, y_edge_t, z), (hw, y_edge_b, z), (0.0, y_cl_b, z), (-hw, y_edge_b, z)], "CONC_OUTLINE")
+    for px, py in ((-hw, y_edge_b), (-hw, y_edge_t), (0.0, y_cl_t), (hw, y_edge_t), (hw, y_edge_b), (0.0, y_cl_b)):
+        msp.add_line((px, py, 0.0), (px, py, L), dxfattribs={"layer": "CONC_OUTLINE"})
+    for z0, z1 in ((0.0, lip_o), (L - lip_o, L)):
+        _add_3d_box(msp, -hw, hw, y_edge_t - lip_d, y_edge_b, z0, z1, "CONC_OUTLINE")
+    for sgn in (-1.0, 1.0):
+        x_o = sgn * hw
+        x_i = sgn * (hw - cb_w)
+        _add_3d_box(msp, min(x_o, x_i), max(x_o, x_i), y_edge_t, y_edge_t + 1000.0, 0.0, L, "CONC_OUTLINE")
+
+    # 2. Emit ALL 14/14 Deck Slab Marks + CB1/CB2 directly from Single-Source 3D Rebar Cage!
+    cage = build_deck_slab_3d_rebar_cage(spec, include_crash_barrier=True)
+    for mk, polys in cage["raw_groups"].items():
+        layer_nm = cage["mark_meta"][mk][0]
+        for poly in polys:
+            _p3(poly, layer_nm)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(str(out_path))
-    return verify_3d_deck_slab_containment(spec, out_path)
+    res = verify_3d_deck_slab_containment(spec, out_path)
+    res["marks_in_3d"] = cage["marks"]
+    res["mark_count_3d"] = cage["mark_count"]
+    return res
 
 
 def verify_3d_deck_slab_containment(spec: dict[str, Any], dxf_path: Path) -> dict[str, Any]:

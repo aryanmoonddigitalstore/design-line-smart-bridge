@@ -200,6 +200,7 @@ def _resolve_active_bridge_targets(payload: dict[str, Any]) -> tuple[list[tuple[
     n_g = max(2, int(float(P.get("midasNgOv") or P.get("_liveS_nG") or P.get("nG") or P.get("nGirders") or (4 if deck_w >= 10.5 else 3))))
 
     targets: list[tuple[str, str, dict[str, Any], float]] = []
+    preferred_templates: dict[tuple[str, str], str] = {}
     if bt == "tbeam":
         tb_p: dict[str, Any] = {"span": round(span_m * 1000), "deckW": round(deck_w * 1000), "nGirders": n_g, "slabT": ds_mm}
         if d_ov_mm:
@@ -224,12 +225,21 @@ def _resolve_active_bridge_targets(payload: dict[str, Any]) -> tuple[list[tuple[
         if bw_mm:
             psc_p["webB"] = bw_mm
         targets.append(("psci_girder", "rcc_girder", psc_p, fck_g))
+        preferred_templates[("psci_girder", "rcc_girder")] = "PI-01"
+        # K-213: PSC I-Girder composite deck slab MUST bind strictly to SL-06 (d1..d8), NEVER Solid Slab SL-01!
         targets.append(("solid_slab", "deck_slab", {"slL": round(max(1800, (deck_w / n_g) * 1000)), "slW": round(deck_w * 1000), "slD": ds_mm}, fck_d))
+        preferred_templates[("solid_slab", "deck_slab")] = "SL-06"
         cg_p = {"cgL": round(max(3500, (deck_w - 1.4) * 1000)), "cgW": 400}
         if d_ov_mm:
             cg_p["cgD"] = round(max(700.0, d_ov_mm - ds_mm))
         # Cast-in-situ Cross Girder uses cast-in-situ Deck/Diaphragm concrete grade fck_d (e.g. M40), NOT precast girder M50!
         targets.append(("cross_girder", "cross_girder", cg_p, fck_d))
+        preferred_templates[("cross_girder", "cross_girder")] = "CG-01"
+        # K-213: Also include Intermediate Cross Girder (CG-03, i1..i5) so Sheet 3 is 100% checkable & editable!
+        cg_int_p = dict(cg_p)
+        cg_int_p["cgW"] = 300
+        targets.append(("cross_girder", "cross_girder_int", cg_int_p, fck_d))
+        preferred_templates[("cross_girder", "cross_girder_int")] = "CG-03"
     elif bt in ("box", "extra"):
         bx_p: dict[str, Any] = {"span": round(span_m * 1000), "deckW": round(deck_w * 1000)}
         if d_ov_mm:
@@ -298,6 +308,7 @@ def _resolve_active_bridge_targets(payload: dict[str, Any]) -> tuple[list[tuple[
         "deck_slab_mm": ds_mm,
         "continuous": bool(P.get("cont", False)),
         "seismic_zone": int(float(P.get("zone") or 3)),
+        "preferred_templates": preferred_templates,
     }
     return targets, meta
 
@@ -307,10 +318,15 @@ def _resolve_active_template_for_comp(
     bridge_comp: str,
     store_snap: dict[str, Any],
     live_override: dict[str, Any] | None = None,
+    preferred_template_id: str | None = None,
 ) -> tuple[dict[str, Any], str]:
-    """Resolve currently active template (live studio override -> explicit bar decision -> custom default -> standard builtin)."""
+    """Resolve currently active template (live studio override -> explicit bar decision -> custom default -> shape-bound builtin)."""
+    pref_b = get_builtin_by_id(str(preferred_template_id)) if preferred_template_id else None
+    if isinstance(pref_b, dict) and str(pref_b.get("studioComp") or studio_comp) != studio_comp:
+        pref_b = None
+
     if isinstance(live_override, dict) and isinstance(live_override.get("layers"), list) and live_override["layers"]:
-        base_b = get_default_builtin_for_component(studio_comp) or {}
+        base_b = pref_b or get_default_builtin_for_component(studio_comp) or {}
         tpl = copy.deepcopy(base_b)
         tpl["studioComp"] = studio_comp
         tpl["component"] = bridge_comp
@@ -326,7 +342,11 @@ def _resolve_active_template_for_comp(
     if isinstance(ao, dict) and str(ao.get("studioComp") or studio_comp) == studio_comp:
         st_l = (ao.get("studioState") or {}).get("layers")
         if isinstance(st_l, list) and st_l and (ao.get("userExplicitDecision") or ao.get("midasOptimized")):
-            return copy.deepcopy(ao), "applied_decision"
+            # If a shape-bound preferred template (e.g. SL-06 for PSC deck slab) is required,
+            # ignore stale overlays derived from an incompatible shape (e.g. SL-01 solid slab)!
+            ao_base = str(ao.get("base_template_id") or ao.get("baseTemplateId") or "")
+            if not (preferred_template_id == "SL-06" and ao_base in ("SL-01", "SL-02", "SL-03", "SL-04", "SL-05")):
+                return copy.deepcopy(ao), "applied_decision"
 
     def_map = store_snap.get("default_templates") or {}
     custom_list = store_snap.get("custom_templates") or []
@@ -335,10 +355,18 @@ def _resolve_active_template_for_comp(
         for ct in custom_list:
             if str(ct.get("id")) == str(pinned_id) and str(ct.get("studioComp") or studio_comp) == studio_comp:
                 if isinstance((ct.get("studioState") or {}).get("layers"), list) and ct["studioState"]["layers"]:
-                    return copy.deepcopy(ct), "custom_default"
+                    ct_base = str(ct.get("base_template_id") or ct.get("baseTemplateId") or "")
+                    if not (preferred_template_id == "SL-06" and ct_base in ("SL-01", "SL-02", "SL-03", "SL-04", "SL-05")):
+                        return copy.deepcopy(ct), "custom_default"
         bt_p = get_builtin_by_id(str(pinned_id))
         if isinstance(bt_p, dict) and str(bt_p.get("studioComp") or studio_comp) == studio_comp:
-            return copy.deepcopy(bt_p), "builtin_default"
+            if not (preferred_template_id == "SL-06" and str(bt_p.get("id")) in ("SL-01", "SL-02", "SL-03", "SL-04", "SL-05")):
+                return copy.deepcopy(bt_p), "builtin_default"
+
+    if isinstance(pref_b, dict):
+        out_p = copy.deepcopy(pref_b)
+        out_p["component"] = bridge_comp
+        return out_p, "builtin_shape_matched"
 
     std = get_default_builtin_for_component(studio_comp)
     if not isinstance(std, dict):
@@ -692,8 +720,11 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
     stage1_checks = payload.get("stage1_checks") if isinstance(payload.get("stage1_checks"), list) else None
     P_dict = payload.get("P") if isinstance(payload.get("P"), dict) else {}
 
+    pref_map = meta.get("preferred_templates") if isinstance(meta.get("preferred_templates"), dict) else {}
     for sc, bk, p_ov, fck_c in targets:
-        tpl, tpl_src = _resolve_active_template_for_comp(sc, bk, store_snap, live_overrides.get(sc))
+        pref_tid = pref_map.get((sc, bk))
+        live_ov_for_slot = live_overrides.get(bk) or (live_overrides.get(sc) if bk != "cross_girder_int" else None)
+        tpl, tpl_src = _resolve_active_template_for_comp(sc, bk, store_snap, live_ov_for_slot, preferred_template_id=pref_tid)
         st = tpl.get("studioState") if isinstance(tpl.get("studioState"), dict) else {}
         base_params = copy.deepcopy(COMPONENT_DEFAULT_PARAMS.get(sc) or {})
         if isinstance(st.get("params"), dict):
@@ -774,7 +805,12 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
 
         comp_kg, by_mark_kg = _evaluate_layers_weight_kg(sc, base_params, cov, layers, pat, cut_r, st_z)
         tot_current_kg += comp_kg
-        comp_disp = COMP_DISPLAY_NAMES.get(sc, sc)
+        if bk == "cross_girder_int":
+            comp_disp = "Intermediate Cross Girder / Diaphragm (CG-03)"
+        elif bk == "cross_girder" and str(tpl.get("id") or "") == "CG-01":
+            comp_disp = "End Cross Girder / Diaphragm (CG-01)"
+        else:
+            comp_disp = COMP_DISPLAY_NAMES.get(sc, sc)
         c_less = c_more = c_opt = 0
 
         for idx, ly in enumerate(layers):
@@ -878,7 +914,7 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                 edit_kind = "spacing"
 
             rows.append({
-                "row_id": f"{sc}:{ly_id}:{mark}",
+                "row_id": f"{bk}:{sc}:{ly_id}:{mark}" if bk == "cross_girder_int" else f"{sc}:{ly_id}:{mark}",
                 "component": sc,
                 "bridge_component": bk,
                 "component_name": comp_disp,
@@ -1015,7 +1051,19 @@ def apply_bar_decisions(payload: dict[str, Any]) -> dict[str, Any]:
     new_default_templates: list[dict[str, Any]] = []
 
     for (sc, bk), dlist in by_comp.items():
-        tpl, _ = _resolve_active_template_for_comp(sc, bk, store_snap, live_overrides.get(sc))
+        pref_tid = None
+        for d0 in dlist:
+            cand_tid = str(d0.get("template_id") or "").strip()
+            if cand_tid and get_builtin_by_id(cand_tid) is not None:
+                pref_tid = cand_tid
+                break
+        if not pref_tid and bk == "cross_girder_int":
+            pref_tid = "CG-03"
+        elif not pref_tid and sc == "solid_slab" and bk == "deck_slab":
+            if any(str(d0.get("mark") or "").lower().startswith("d") for d0 in dlist):
+                pref_tid = "SL-06"
+        live_ov_for_slot = live_overrides.get(bk) or (live_overrides.get(sc) if bk != "cross_girder_int" else None)
+        tpl, _ = _resolve_active_template_for_comp(sc, bk, store_snap, live_ov_for_slot, preferred_template_id=pref_tid)
         st = tpl.setdefault("studioState", {})
         layers = [copy.deepcopy(ly) for ly in (st.get("layers") or []) if isinstance(ly, dict)]
         base_params = copy.deepcopy(COMPONENT_DEFAULT_PARAMS.get(sc) or {})
@@ -1052,6 +1100,9 @@ def apply_bar_decisions(payload: dict[str, Any]) -> dict[str, Any]:
             old_qty = int(round(float(matched_ly.get("qty") or 150)))
             role_m = str(matched_ly.get("role") or "main").lower()
             is_st_m = role_m in ("tie", "stirrup", "shear_loop", "hinge_hoop", "diamond_tie")
+            has_zoned_pitches = (matched_ly.get("endPitchMm") is not None) or (matched_ly.get("midPitchMm") is not None)
+            orig_ep = float(matched_ly.get("endPitchMm") or old_qty or 150)
+            orig_mp = float(matched_ly.get("midPitchMm") or orig_ep)
             if act.get("new_dia") is not None:
                 matched_ly["dia"] = max(6, min(40, int(round(float(act["new_dia"])))))
                 matched_ly["altDia"] = 0
@@ -1067,9 +1118,22 @@ def apply_bar_decisions(payload: dict[str, Any]) -> dict[str, Any]:
                     matched_ly["endPitchMm"] = sp_v
                     matched_ly["qty"] = sp_v
                     if act.get("new_midPitchMm") is None:
-                        matched_ly["midPitchMm"] = max(sp_v, min(250, int(round(sp_v * 1.4 / 25.0) * 25)))
+                        if abs(orig_mp - orig_ep) < 1.0:
+                            matched_ly["midPitchMm"] = sp_v
+                        else:
+                            matched_ly["midPitchMm"] = max(sp_v, min(250, int(round(sp_v * 1.4 / 25.0) * 25)))
                 elif str(matched_ly.get("mode", "spacing")).lower() != "count":
                     matched_ly["qty"] = sp_v
+                    # K-213: Also update endPitchMm & midPitchMm on zoned non-stirrup layers (d1, j1, s3, s3a)!
+                    if has_zoned_pitches:
+                        if abs(orig_mp - orig_ep) < 1.0:
+                            matched_ly["endPitchMm"] = sp_v
+                            matched_ly["midPitchMm"] = sp_v
+                        else:
+                            # e.g. d1/j1 (orig 100/200): midPitchMm tracks user spacing exact, endPitchMm scales proportionally!
+                            ratio_ep = max(0.4, min(1.0, orig_ep / max(1.0, orig_mp)))
+                            matched_ly["midPitchMm"] = sp_v
+                            matched_ly["endPitchMm"] = max(50, min(sp_v, int(round((sp_v * ratio_ep) / 25.0) * 25)))
             if act.get("new_count") is not None:
                 matched_ly["qty"] = max(1, min(80, int(round(float(act["new_count"])))))
             elif act.get("new_qty") is not None:
@@ -1082,8 +1146,9 @@ def apply_bar_decisions(payload: dict[str, Any]) -> dict[str, Any]:
         st["layers"] = layers
         new_kg, _ = _evaluate_layers_weight_kg(sc, base_params, cov, layers, pat, cut_r, st_z)
         base_id = str(tpl.get("base_template_id") or tpl.get("baseTemplateId") or tpl.get("id") or sc)
+        slot_tag = f"{bk.upper()}_{sc.upper()}" if bk == "cross_girder_int" else sc.upper()
         overlay_tpl = {
-            "id": f"BAR_DEC_{sc.upper()}",
+            "id": f"BAR_DEC_{slot_tag}",
             "name": f"Bar-Decision Tuned ({base_id})",
             "component": bk,
             "comp": bk,
@@ -1116,14 +1181,14 @@ def apply_bar_decisions(payload: dict[str, Any]) -> dict[str, Any]:
         }
         saved = set_auto_optimized_template(bk, overlay_tpl, overwrite_manual_default=True)
 
-        # K-176: every decided steel change also becomes a REAL reusable 3D template, auto-selected as default
+        # K-176 + K-213: One canonical deduplicated reusable 3D template per slot (no timestamp spam!)
         new_tpl_info = None
         try:
             from app.rebar_template_store import upsert_custom_template
             dec_lbl = "; ".join(str(n) for n in comp_notes[-3:])[:70]
             cust_tpl = dict(overlay_tpl)
-            cust_tpl["id"] = "CUST-BARDEC-%s-%d" % (sc.upper(), int(time.time()))
-            cust_tpl["name"] = "Bar-Decision %s (%s) %s" % (COMP_DISPLAY_NAMES.get(sc, sc), dec_lbl, time.strftime("%d-%m %H:%M"))
+            cust_tpl["id"] = f"CUST-BARDEC-{slot_tag}"
+            cust_tpl["name"] = "Bar-Decision %s (%s)" % (COMP_DISPLAY_NAMES.get(sc, sc), dec_lbl)
             cust_tpl["source"] = "bar_decision"
             cust_tpl["userExplicitDecision"] = True
             cust_tpl["tunedChanges"] = comp_notes[-16:]
@@ -1169,9 +1234,12 @@ def export_complete_3d_lsp_pack_zip(payload: dict[str, Any]) -> tuple[bytes, str
 
     buf = io.BytesIO()
     manifest_items: list[dict[str, Any]] = []
+    pref_map = meta.get("preferred_templates") if isinstance(meta.get("preferred_templates"), dict) else {}
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for sc, bk, p_ov, fck_c in targets:
-            tpl, tpl_src = _resolve_active_template_for_comp(sc, bk, store_snap, live_overrides.get(sc))
+            pref_tid = pref_map.get((sc, bk))
+            live_ov_for_slot = live_overrides.get(bk) or (live_overrides.get(sc) if bk != "cross_girder_int" else None)
+            tpl, tpl_src = _resolve_active_template_for_comp(sc, bk, store_snap, live_ov_for_slot, preferred_template_id=pref_tid)
             st = tpl.get("studioState") if isinstance(tpl.get("studioState"), dict) else {}
             base_params = copy.deepcopy(COMPONENT_DEFAULT_PARAMS.get(sc) or {})
             if isinstance(st.get("params"), dict):
@@ -1370,11 +1438,12 @@ def _compliance_warnings(studio_comp, ly_after, params, ast_req, ast_prov, claus
     return warnings
 
 
-def _resolve_target_layers(payload, studio_comp, bridge_comp):
+def _resolve_target_layers(payload, studio_comp, bridge_comp, preferred_template_id: str | None = None):
     """Resolve the live (default/custom/overlay) template layers + params for one component."""
     store_snap = get_store_snapshot()
     live_overrides = payload.get("studio_overrides") if isinstance(payload.get("studio_overrides"), dict) else {}
-    tpl, tpl_src = _resolve_active_template_for_comp(studio_comp, bridge_comp, store_snap, live_overrides.get(studio_comp))
+    live_ov = live_overrides.get(bridge_comp) or (live_overrides.get(studio_comp) if bridge_comp != "cross_girder_int" else None)
+    tpl, tpl_src = _resolve_active_template_for_comp(studio_comp, bridge_comp, store_snap, live_ov, preferred_template_id=preferred_template_id)
     st = tpl.get("studioState") if isinstance(tpl.get("studioState"), dict) else {}
     base_params = copy.deepcopy(COMPONENT_DEFAULT_PARAMS.get(studio_comp) or {})
     if isinstance(st.get("params"), dict):
@@ -1402,7 +1471,9 @@ def preview_bar_change(payload: dict[str, Any]) -> dict[str, Any]:
     targets, meta = _resolve_active_bridge_targets(payload)
     fck_map = {sc: fck for (sc, bk, ov, fck) in targets}
     fck = float(fck_map.get(studio_comp) or 35.0)
-    tpl, tpl_src, base_params, layers, cov, pat, cut_r, st_z = _resolve_target_layers(payload, studio_comp, bridge_comp)
+    pref_map = meta.get("preferred_templates") if isinstance(meta.get("preferred_templates"), dict) else {}
+    pref_tid = req.get("template_id") or pref_map.get((studio_comp, bridge_comp))
+    tpl, tpl_src, base_params, layers, cov, pat, cut_r, st_z = _resolve_target_layers(payload, studio_comp, bridge_comp, preferred_template_id=pref_tid)
 
     idx_lay = -1
     for i, ly in enumerate(layers):
@@ -1429,10 +1500,24 @@ def preview_bar_change(payload: dict[str, Any]) -> dict[str, Any]:
     if mode_req in ("count", "both") and new_qty:
         q = int(round(float(new_qty)))
         after["qty"] = q
-        if str(after.get("mode") or "").lower() in ("stirrup", "spacing") or str(after.get("role") or "").lower() in ("stirrup", "tie", "link", "shear_loop", "bulb_link"):
+        role_a = str(after.get("role") or "").lower()
+        is_st_a = role_a in ("tie", "stirrup", "shear_loop", "hinge_hoop", "diamond_tie")
+        if is_st_a:
             after["endPitchMm"] = q
             if after.get("midPitchMm"):
-                after["midPitchMm"] = max(q, int(round(float(after["midPitchMm"]))))
+                orig_ep = float(before.get("endPitchMm") or before.get("qty") or q)
+                orig_mp = float(before.get("midPitchMm") or orig_ep)
+                after["midPitchMm"] = q if abs(orig_mp - orig_ep) < 1.0 else max(q, min(250, int(round(q * 1.4 / 25.0) * 25)))
+        elif str(after.get("mode") or "").lower() == "spacing" and (after.get("endPitchMm") is not None or after.get("midPitchMm") is not None):
+            orig_ep = float(before.get("endPitchMm") or before.get("qty") or q)
+            orig_mp = float(before.get("midPitchMm") or orig_ep)
+            if abs(orig_mp - orig_ep) < 1.0:
+                after["endPitchMm"] = q
+                after["midPitchMm"] = q
+            else:
+                ratio_ep = max(0.4, min(1.0, orig_ep / max(1.0, orig_mp)))
+                after["midPitchMm"] = q
+                after["endPitchMm"] = max(50, min(q, int(round((q * ratio_ep) / 25.0) * 25)))
 
     layers_after = copy.deepcopy(layers)
     layers_after[idx_lay] = after

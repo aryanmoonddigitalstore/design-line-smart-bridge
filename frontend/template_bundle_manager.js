@@ -87,6 +87,10 @@
       } catch (_) {}
       const _pscDefaultCov = compId === "cross_girder" ? 45 : ((compId === "psci_girder" || compId === "solid_slab") ? 40 : 50);
       const effCover = (ctx && ctx.cover != null) ? ctx.cover : (Number(Pobj.clearCover || Pobj.coverG) || _pscDefaultCov);
+      const shapeCfg = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
+        ? window.DLComponentShapes.get()
+        : null;
+      const activeTemplateId = (ctx && (ctx.activeTemplateId || ctx.templateId)) || "";
       const renderResp = await fetch(`/api/template-bundles/${encodeURIComponent(bundle.bundle_id)}/render-live-2d`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -97,6 +101,8 @@
           cover: effCover,
           P: Pobj,
           res: Robj,
+          active_template_id: activeTemplateId || null,
+          shape_cfg: shapeCfg,
         }),
       });
       const rendered = await renderResp.json();
@@ -138,11 +144,14 @@
       const isPscFamily = isSuperPsc || compId === "abutment" || compId === "psc_gad_bearings";
       const nSt = rendered.native_stats || {};
       const regBars = (rendered.bar_registry && Array.isArray(rendered.bar_registry.bars)) ? rendered.bar_registry.bars : [];
+      const isComingSoon = Boolean(rendered.coming_soon && !rendered.native_engine);
       const nativeBadgeHtml = isNativeComp
         ? (compId === "psc_gad_bearings"
-            ? `<span class="dl-dc-vet-pill is-vetted" style="font-size:10.5px;padding:2px 8px">✓ Native AutoCAD R2018 · ${Number(nSt.native_dimensions || 0)} Dims · Full GAD &amp; IRC:83 · 0 Errors</span>`
-            : `<span class="dl-dc-vet-pill is-vetted" style="font-size:10.5px;padding:2px 8px">✓ Native AutoCAD R2018 · ${Number(nSt.native_dimensions || 0)} Dims · ${Number(nSt.rebar_polylines || 0)} Bulge-PLs · 0 Errors</span>`)
-        : `<span class="dl-dc-vet-pill is-vetted" style="font-size:10.5px;padding:2px 8px">✓ Auto-Synced Live with 3D Concrete &amp; Steel</span>`;
+            ? `<span class="dl-dc-vet-pill is-vetted" style="font-size:10.5px;padding:2px 8px">✓ Shape-Matched Native AutoCAD R2018 · ${Number(nSt.native_dimensions || 0)} Dims · Full GAD &amp; IRC:83 · 0 Errors</span>`
+            : `<span class="dl-dc-vet-pill is-vetted" style="font-size:10.5px;padding:2px 8px">✓ Shape-Matched Native AutoCAD R2018 · ${Number(nSt.native_dimensions || 0)} Dims · ${Number(nSt.rebar_polylines || 0)} Bulge-PLs · 0 Errors</span>`)
+        : (isComingSoon
+            ? `<span class="dl-dc-vet-pill" style="font-size:10.5px;padding:2px 8px;background:#fef3c7;color:#92400e;border:1px solid #f59e0b">🚧 Native 2D Drawing for this Component Shape — Coming Soon</span>`
+            : `<span class="dl-dc-vet-pill is-vetted" style="font-size:10.5px;padding:2px 8px">✓ Auto-Synced Live with 3D Concrete &amp; Steel</span>`);
 
       const zipLabel = (compId === "cross_girder" || compId === "abutment" || compId === "psc_gad_bearings")
         ? "📦 Native 3D + 3×2D (.ZIP)"
@@ -321,8 +330,9 @@
           const oldTxt = psc15ZipBtn.textContent;
           psc15ZipBtn.textContent = "⏳ Building 5×3D + 15×2D Master Pack...";
           try {
+            // K-213: NEVER broadcast a single component's cover (e.g. Abutment 75mm) onto L-Girder/Deck/XG!
             await _downloadPostBinary(`/api/components/psc_complete_bridge/export-15sheet-pack-zip`, {
-              P: Pobj, res: Robj, params: (ctx && ctx.params) || {}, cover: effCover,
+              P: Pobj, res: Robj, params: {},
             }, `PSC_Complete_Bridge_5x3D_and_15x2D_Master_Pack.zip`);
           } catch (e) { alert("Complete 15-Sheet Bridge Pack export failed: " + (e && e.message || e)); }
           finally { psc15ZipBtn.disabled = false; psc15ZipBtn.textContent = oldTxt; }

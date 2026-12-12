@@ -148,12 +148,13 @@ def test_v663_real_app_integration_sheet_pdf_stage3_and_js_parity():
 
     client = TestClient(app)
 
-    # 1. Cache-buster bumped so default http://127.0.0.1:8769/ loads v6.63.2 without ?bust=
+    # 1. Cache-buster bumped so default http://127.0.0.1:8769/ loads latest APP_VERSION without ?bust=
+    from app.app_paths import APP_VERSION
     r_root = client.get("/")
     assert r_root.status_code == 200
-    assert "?v=6.63.2" in r_root.text
-    assert "/static/template_bundle_manager.js?v=6.63.2" in r_root.text
-    assert "/static/midas_plugin.js?v=6.63.2" in r_root.text
+    assert f"?v={APP_VERSION}" in r_root.text
+    assert f"/static/template_bundle_manager.js?v={APP_VERSION}" in r_root.text
+    assert f"/static/midas_plugin.js?v={APP_VERSION}" in r_root.text
 
     # 2. Single-sheet White Vector PDF export works for ALL 5 native PSC components!
     P = {"span": 45.0, "nG": 4, "cw": 7.5}

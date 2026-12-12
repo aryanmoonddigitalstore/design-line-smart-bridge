@@ -3100,19 +3100,32 @@
       }
       const snapNow = snapshotStage1();
       const P_now = snapNow.P || {};
-      const byC = (P_now.rebarTplCfg && P_now.rebarTplCfg.byComponent) ? P_now.rebarTplCfg.byComponent : {};
-      // Resolve live active Rebar Studio layers & cover for this component if configured!
-      const cfgKeyMap = { psci_girder: "girder", cross_girder: "cross_girder", solid_slab: "deck_slab", abutment: "abutment" };
-      const cEntry = byC[compKey] || byC[cfgKeyMap[compKey]] || null;
+      const R_now = snapNow.R || {};
+      // K-213: Pull REAL live Studio override map + resolved active 3D shape template ID!
+      const studioOvMap = (window.DL_REBAR_STUDIO && typeof window.DL_REBAR_STUDIO.getLiveStudioOverrideMap === "function")
+        ? window.DL_REBAR_STUDIO.getLiveStudioOverrideMap()
+        : {};
+      const cEntry = studioOvMap[compKey] || null;
       const liveLayers = (cEntry && Array.isArray(cEntry.layers)) ? cEntry.layers : [];
       const liveParams = (cEntry && cEntry.params && typeof cEntry.params === "object") ? cEntry.params : {};
       const liveCov = (cEntry && cEntry.cover != null) ? Number(cEntry.cover) : (compKey === "cross_girder" ? 45 : ((compKey === "psci_girder" || compKey === "solid_slab") ? 40 : 50));
+      let activeTemplateId = "";
+      try {
+        if (window.DL_REBAR && typeof window.DL_REBAR.resolveForBridge === "function") {
+          const rb = window.DL_REBAR.resolveForBridge(R_now, P_now);
+          const bkMap = { psci_girder: "rcc_girder", cross_girder: "cross_girder", solid_slab: "deck_slab", abutment: "abutment" };
+          const bk0 = bkMap[compKey];
+          const chosen = rb && rb.resolved && bk0 && rb.resolved[bk0];
+          if (chosen && chosen.id) activeTemplateId = String(chosen.id);
+        }
+      } catch (_) {}
       mgr.renderPaired2DSheetsView(host, {
         component: compKey,
         params: liveParams,
         layers: liveLayers,
         cover: liveCov,
-        res: snapNow.R || {},
+        res: R_now,
+        activeTemplateId,
         hideGadToggle: true,
         fixedComponent: true,
       });

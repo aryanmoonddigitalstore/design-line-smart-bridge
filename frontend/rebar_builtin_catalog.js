@@ -3532,9 +3532,21 @@
           "color": "#06b6d4"
         },
         {
+          "mark": "d6",
+          "role": "top_bar",
+          "desc": "Expansion-Joint End Trimming Bars (d6 8-T16 + d6a 10-T16)",
+          "shape": "21 (U-Bar)",
+          "dia": 16,
+          "altDia": 0,
+          "mode": "count",
+          "qty": 8,
+          "visible": true,
+          "color": "#8b5cf6"
+        },
+        {
           "mark": "d7",
           "role": "end_edge",
-          "desc": "Expansion-Joint & Cantilever Edge U-Hairpins (d7/d7a T12@150 + d8@200 + d6/d6a)",
+          "desc": "Expansion-Joint End Edge U-Hairpins (d7/d7a T12 @150 c/c)",
           "shape": "21 (U-Bar)",
           "dia": 12,
           "altDia": 0,
@@ -3542,6 +3554,18 @@
           "qty": 150,
           "visible": true,
           "color": "#ec4899"
+        },
+        {
+          "mark": "d8",
+          "role": "end_edge",
+          "desc": "Cantilever Outer Edge Horizontal U-Hairpins (d8 T12 @200 c/c)",
+          "shape": "21 (U-Bar)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 200,
+          "visible": true,
+          "color": "#14b8a6"
         },
         {
           "mark": "CB1",

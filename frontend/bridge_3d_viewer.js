@@ -1115,6 +1115,71 @@
     return { peds, stoppers, noseH, flatCap };
   }
 
+  // K-214: Single-Source 124/124 Native PSC Bridge 3D Rebar Cage Cache (Synced 1:1 with ALL 15 Named 2D Sheets!)
+  const _nativePscCagesCache = { key: "", data: null, pendingKey: "", version: 0 };
+
+  function _getOrFetchNativePscBridgeCages(geo) {
+    if (!geo || geo.bridge_type !== "psci" || typeof fetch !== "function") return null;
+    const P_live = (typeof window !== "undefined" && window.P) ? window.P : {};
+    const res_live = (typeof window !== "undefined" && window.res) ? window.res : {};
+    const shapeCfg = Object.assign(
+      {},
+      geo.component_shapes || {},
+      (typeof window !== "undefined" && window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
+        ? window.DLComponentShapes.get() : {}
+    );
+    const rbMap = (geo.rebar_templates && geo.rebar_templates.byComponent) || {};
+    const activeTids = {
+      psci_girder: (rbMap.rcc_girder && rbMap.rcc_girder.chosenTpl && rbMap.rcc_girder.chosenTpl.id) || "",
+      cross_girder: (rbMap.cross_girder && rbMap.cross_girder.chosenTpl && rbMap.cross_girder.chosenTpl.id) || "CG-01",
+      cross_girder_int: "CG-03",
+      solid_slab: (rbMap.deck_slab && rbMap.deck_slab.chosenTpl && rbMap.deck_slab.chosenTpl.id) || "SL-06",
+      abutment: (rbMap.abutment && rbMap.abutment.chosenTpl && rbMap.abutment.chosenTpl.id) || "AB-01",
+    };
+    const key = [
+      _nativePscCagesCache.version,
+      geo.total_length_m,
+      geo.spans ? geo.spans.length : 1,
+      geo.deck ? geo.deck.overall_width_m : 8.4,
+      geo.deck ? geo.deck.slab_thk_m : 0.23,
+      P_live.Dman || P_live.dOv || "",
+      P_live.nGirders || "",
+      P_live.foundAbut || P_live.found || "",
+      P_live.abutType || P_live.abut || "",
+      JSON.stringify(shapeCfg),
+      JSON.stringify(activeTids),
+    ].join("::");
+    if (_nativePscCagesCache.key === key && _nativePscCagesCache.data) {
+      return _nativePscCagesCache.data;
+    }
+    if (_nativePscCagesCache.pendingKey === key) return null;
+    _nativePscCagesCache.pendingKey = key;
+    fetch("/api/components/psc_complete_bridge/rebar-3d-cages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        P: P_live,
+        res: res_live,
+        shape_cfg: shapeCfg,
+        active_template_ids: activeTids,
+      }),
+    })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (_nativePscCagesCache.pendingKey !== key) return;
+        _nativePscCagesCache.pendingKey = "";
+        if (data && data.ok && data.components) {
+          _nativePscCagesCache.key = key;
+          _nativePscCagesCache.data = data;
+          if (state3d.mode === "3d") refreshFromLiveStage1(false);
+        }
+      })
+      .catch(() => {
+        if (_nativePscCagesCache.pendingKey === key) _nativePscCagesCache.pendingKey = "";
+      });
+    return null;
+  }
+
   function buildIS2502RebarModel(geo, includeFullPolylines) {
     const W = geo.deck.overall_width_m;
     const ds = geo.deck.slab_thk_m;
@@ -1323,6 +1388,202 @@
         )
       );
 
+      // K-214: Native 100% 2D<->3D PSC I-Girder Bridge Rebar Cages (ALL 124/124 Bar Marks + PT1 + CB1/CB2!)
+      const nativePscPack = btNow === "psci" ? _getOrFetchNativePscBridgeCages(geo) : null;
+      const nativeComps = (nativePscPack && nativePscPack.components) || null;
+      let nativeAbutFootingDone = false;
+
+      const _nativeRoleFor = (compId, sg) => {
+        const mk = String(sg.mark || "");
+        const ly = String(sg.layer || "").toUpperCase();
+        if (mk === "PT1" || ly.includes("PT_CABLE")) return "tendon";
+        if (ly.includes("STIRRUP") || ly.includes("MESH") || ly.includes("PT_ANCHOR") || mk === "c5" || mk === "f7" || mk === "s4" || mk === "r11") return "stirrup";
+        if (compId === "solid_slab" || ly.includes("REBAR_CB")) return "dist";
+        if (compId === "abutment") return "sub";
+        return "main";
+      };
+
+      if (nativeComps) {
+        // K-214.1: PSC Longitudinal Girder (29/29 marks + PT1 across EVERY girder in EVERY span!)
+        const lgPack = nativeComps.psci_girder;
+        if (lgPack && lgPack.native_3d_cage && Array.isArray(lgPack.studio_groups) && lgPack.studio_groups.length) {
+          const gYs = (tb && Array.isArray(tb.girder_y_m) && tb.girder_y_m.length) ? tb.girder_y_m : [-3.0, 0.0, 3.0];
+          const cD = lgPack.concrete_dims_mm || {};
+          const L_nat = Math.max(2000, Number(cD.L || 44500));
+          const D_nat = Math.max(600, Number(cD.D || 2800));
+          lgPack.studio_groups.forEach(sg => {
+            const polysOut = [];
+            const isPt = sg.mark === "PT1";
+            geo.spans.forEach((spn, spIdx) => {
+              if (!includeFullPolylines && spIdx > 0) return;
+              const xMidS = 0.5 * (spn.x_girder_start_m + spn.x_girder_end_m);
+              const LgMm = Math.max(2000, Math.round((spn.L_girder_m - 0.04) * 1000));
+              const DgMm = Math.max(600, Math.round((spn.D_total_m - wcThk - ds) * 1000));
+              const frlMid = 0.5 * (spn.frl_start_m + spn.frl_end_m);
+              const zBotS = frlMid - spn.D_total_m;
+              const ySc = LgMm / L_nat;
+              const zSc = DgMm / D_nat;
+              gYs.forEach(gy => {
+                (sg.polylines_3d_mm || []).forEach(poly => {
+                  if (Array.isArray(poly) && poly.length >= 2) {
+                    polysOut.push({
+                      applySkew: true,
+                      pts: poly.map(([xm, ym, zm]) => [xMidS + (ym * ySc) / 1000, Number(gy) + xm / 1000, zBotS + (zm * zSc) / 1000]),
+                    });
+                  }
+                });
+              });
+            });
+            if (isPt) ptTendonsFromSpray = true;
+            registerBarGroup({
+              source_mark: sg.mark,
+              component: isPt ? "pt_tendon" : "rcc_girder",
+              bucket: "super",
+              description: `[Native 2D↔3D PSC L-Girder] Mark ${sg.mark}`,
+              is2502_shape: isPt ? "PT (Parabolic)" : "2D-Synced 3D",
+              role: _nativeRoleFor("psci_girder", sg),
+              dia_mm: isPt ? 75 : Number(sg.dia_mm || 16),
+              total_bars: Math.max(1, polysOut.length),
+              cover_mm: 40,
+            }, polysOut);
+          });
+          syncedBySpray.add("rcc_girder");
+          syncedTemplates.rcc_girder = { id: "PI-01", name: `Native 2D↔3D PSC L-Girder (${lgPack.mark_count}/29 + PT1)`, studioComp: "psci_girder" };
+        }
+
+        // K-214.2: PSC Deck Slab & Crash Barriers (14/14 marks + CB1/CB2 across EVERY span!)
+        const dsPack = nativeComps.solid_slab;
+        if (dsPack && dsPack.native_3d_cage && Array.isArray(dsPack.studio_groups) && dsPack.studio_groups.length) {
+          const cD = dsPack.concrete_dims_mm || {};
+          const W_nat = Math.max(2000, Number(cD.deck_w || W * 1000));
+          const L_nat = Math.max(2000, Number(cD.L_slab || 44960));
+          dsPack.studio_groups.forEach(sg => {
+            const polysOut = [];
+            geo.spans.forEach((spn, spIdx) => {
+              if (!includeFullPolylines && spIdx > 0) return;
+              const xMidS = 0.5 * (spn.x_girder_start_m + spn.x_girder_end_m);
+              const LgMm = Math.max(2000, Math.round((spn.L_girder_m - 0.04) * 1000));
+              const frlMid = 0.5 * (spn.frl_start_m + spn.frl_end_m);
+              const zBaseD = frlMid - wcThk - ds;
+              const xSc = (W * 1000) / W_nat;
+              const ySc = LgMm / L_nat;
+              (sg.polylines_3d_mm || []).forEach(poly => {
+                if (Array.isArray(poly) && poly.length >= 2) {
+                  polysOut.push({
+                    applySkew: true,
+                    pts: poly.map(([xm, ym, zm]) => [xMidS + (ym * ySc) / 1000, (xm * xSc) / 1000, zBaseD + zm / 1000]),
+                  });
+                }
+              });
+            });
+            registerBarGroup({
+              source_mark: sg.mark,
+              component: (sg.mark === "CB1" || sg.mark === "CB2") ? "crash_barrier" : "deck_slab",
+              bucket: "deck",
+              description: `[Native 2D↔3D Deck Slab] ${sg.name || sg.mark}`,
+              is2502_shape: "2D-Synced 3D",
+              role: _nativeRoleFor("solid_slab", sg),
+              dia_mm: Number(sg.dia_mm || 12),
+              total_bars: Math.max(1, polysOut.length),
+              cover_mm: 40,
+            }, polysOut);
+          });
+          slabCrashBarrierFromSpray = true;
+          syncedBySpray.add("deck_slab");
+          syncedTemplates.deck_slab = { id: "SL-06", name: `Native 2D↔3D Deck Slab (${dsPack.mark_count}/14 + CB)`, studioComp: "solid_slab" };
+        }
+
+        // K-214.3: PSC End & Intermediate Cross Girders (13/13 End + 13/13 Int = 26/26 marks!)
+        const xgEndPack = nativeComps.cross_girder_end;
+        const xgIntPack = nativeComps.cross_girder_int;
+        if (xgEndPack && xgEndPack.native_3d_cage && Array.isArray(xgEndPack.studio_groups) && xgEndPack.studio_groups.length) {
+          const allXgEntries = [
+            { pack: xgEndPack, isEndTarget: true },
+            ...(xgIntPack && xgIntPack.native_3d_cage && Array.isArray(xgIntPack.studio_groups) ? [{ pack: xgIntPack, isEndTarget: false }] : []),
+          ];
+          allXgEntries.forEach(({ pack, isEndTarget }) => {
+            const cD = pack.concrete_dims_mm || {};
+            const H_nat = Math.max(400, Number(isEndTarget ? cD.H_end : cD.H_int) || 2650);
+            const W_nat = Math.max(2000, Number(cD.deck_w || W * 1000));
+            pack.studio_groups.forEach(sg => {
+              const polysOut = [];
+              geo.spans.forEach((spn, spIdx) => {
+                if (!includeFullPolylines && spIdx > 0) return;
+                const frlMid = 0.5 * (spn.frl_start_m + spn.frl_end_m);
+                const hXg = Math.max(0.50, spn.D_total_m - wcThk - 0.25);
+                const zBotX = frlMid - wcThk - hXg;
+                const xSc = (W * 1000) / W_nat;
+                const zSc = (hXg * 1000) / H_nat;
+                const xLocs = isEndTarget
+                  ? [spn.x_brg_start_m, spn.x_brg_end_m]
+                  : Array.from({ length: spn.n_int_diaph || 3 }, (_, di) => spn.x_brg_start_m + (spn.L_eff_brg_m * (di + 1)) / ((spn.n_int_diaph || 3) + 1));
+                xLocs.forEach(xd => {
+                  (sg.polylines_3d_mm || []).forEach(poly => {
+                    if (Array.isArray(poly) && poly.length >= 2) {
+                      polysOut.push({
+                        applySkew: true,
+                        pts: poly.map(([xm, ym, zm]) => [xd + ym / 1000, (xm * xSc) / 1000, zBotX + (zm * zSc) / 1000]),
+                      });
+                    }
+                  });
+                });
+              });
+              registerBarGroup({
+                source_mark: sg.mark,
+                component: "cross_girder",
+                bucket: "super",
+                description: `[Native 2D↔3D ${isEndTarget ? "End" : "Int"} Cross-Girder] Mark ${sg.mark}`,
+                is2502_shape: "2D-Synced 3D",
+                role: _nativeRoleFor("cross_girder", sg),
+                dia_mm: Number(sg.dia_mm || 16),
+                total_bars: Math.max(1, polysOut.length),
+                cover_mm: 40,
+              }, polysOut);
+            });
+          });
+          syncedBySpray.add("cross_girder");
+          syncedTemplates.cross_girder = { id: "CG-01+CG-03", name: "Native 2D↔3D Cross Girders (26/26 Marks)", studioComp: "cross_girder" };
+        }
+
+        // K-214.4: PSC Wall Abutment + Open Raft + Return Walls + Dirt Wall + Stoppers + Pedestals (55/55 marks!)
+        const abPack = nativeComps.abutment;
+        const wallAbtsNative = (geo.abutments || []).filter(ab => ab && ab.abutment_type !== "spill");
+        if (wallAbtsNative.length && abPack && abPack.native_3d_cage && Array.isArray(abPack.studio_groups) && abPack.studio_groups.length) {
+          abPack.studio_groups.forEach(sg => {
+            const isFtgMark = /^f\d/i.test(String(sg.mark || ""));
+            const polysOut = [];
+            wallAbtsNative.forEach((abSpec, aIdx) => {
+              if (!includeFullPolylines && aIdx > 0) return;
+              const xa = abSpec.chainage_m;
+              const sgn = abSpec.backfill_sgn;
+              const zBaseA = abSpec.foundation ? abSpec.foundation.cap_top_rl_m : 0;
+              (sg.polylines_3d_mm || []).forEach(poly => {
+                if (Array.isArray(poly) && poly.length >= 2) {
+                  polysOut.push({
+                    applySkew: true,
+                    pts: poly.map(([xm, ym, zm]) => [xa - sgn * (xm / 1000), ym / 1000, zBaseA + zm / 1000]),
+                  });
+                }
+              });
+            });
+            registerBarGroup({
+              source_mark: sg.mark,
+              component: isFtgMark ? "foundation" : "abutment",
+              bucket: isFtgMark ? "found" : "abut",
+              description: `[Native 2D↔3D Abutment] ${sg.name || sg.mark}`,
+              is2502_shape: "2D-Synced 3D",
+              role: _nativeRoleFor("abutment", sg),
+              dia_mm: Number(sg.dia_mm || 16),
+              total_bars: Math.max(1, polysOut.length),
+              cover_mm: isFtgMark ? 75 : 50,
+            }, polysOut);
+          });
+          nativeAbutFootingDone = true;
+          syncedBySpray.add("abutment");
+          syncedTemplates.abutment = { id: "AB-01+OF-01", name: `Native 2D↔3D Abutment (${abPack.mark_count}/55 Marks)`, studioComp: "abutment" };
+        }
+      }
+
       // 1. BOX CULVERT (`boxb`)
       if (btNow === "boxb" && geo.box_culvert_spec) {
         const bc = geo.box_culvert_spec;
@@ -1353,7 +1614,7 @@
         }
       } else {
         // 2. SUPERSTRUCTURE RCC / PSC GIRDER (`tbeam`, `psci`, `box`, `extra`, concrete `cs`)
-        if (isGirderRccBridge && rbMap.rcc_girder) {
+        if (isGirderRccBridge && rbMap.rcc_girder && !syncedBySpray.has("rcc_girder")) {
           const isPsci = btNow === "psci";
           const isPscBox = btNow === "box" || btNow === "extra" || btNow === "cs";
           const evalComp = isPscBox ? "psc_box_1cell" : (isPsci ? "psci_girder" : "tbeam_3g");
@@ -1439,7 +1700,7 @@
           btNow === "psci" ||
           explicitDeckOverride
         );
-        if (btNow !== "susp" && rbMap.deck_slab) {
+        if (btNow !== "susp" && rbMap.deck_slab && !syncedBySpray.has("deck_slab")) {
           const isSolidSlabBridge = btNow === "slab";
           const filterDeck = needSeparateDeckSpray
             ? null
@@ -1487,7 +1748,7 @@
         }
 
         // 4. CROSS-GIRDERS / DIAPHRAGMS (`tbeam` & `psci`)
-        if ((btNow === "tbeam" || btNow === "psci") && tb && Array.isArray(tb.girder_y_m) && tb.girder_y_m.length >= 2 && rbMap.cross_girder) {
+        if ((btNow === "tbeam" || btNow === "psci") && tb && Array.isArray(tb.girder_y_m) && tb.girder_y_m.length >= 2 && rbMap.cross_girder && !syncedBySpray.has("cross_girder")) {
           const yMinG = Math.min(...tb.girder_y_m);
           const yMaxG = Math.max(...tb.girder_y_m);
           const yMidG = 0.5 * (yMinG + yMaxG);
@@ -1643,13 +1904,13 @@
               stemHalfU: (pr.col_dia_m || 1.2) / 2,
               stemHalfV: pr.pier_type === "wall" ? ((pr.wall_len_skew_m || pr.wall_len_trans_m * geo.sec_skew) / 2) : ((pr.col_dia_m || 1.2) / 2),
             })),
-            ...(geo.abutments || []).map(ab => ({
+            ...(nativeAbutFootingDone ? [] : (geo.abutments || []).map(ab => ({
               x: ab.chainage_m,
               f: ab.foundation,
               isAbut: true,
               stemHalfU: (ab.stem_thk_m || 1.0) / 2,
               stemHalfV: ((ab.seat_width_trans_m || geo.deck.overall_width_m) / 2) * geo.sec_skew,
-            })),
+            }))),
           ].filter(item => item && item.f);
           const mappedByGroup = [];
           let tplMeta = null;
@@ -1790,7 +2051,7 @@
 
         // 8. ABUTMENTS (Wall / Counterfort -> `abutment`)
         const wallAbts = (geo.abutments || []).filter(ab => ab && ab.abutment_type !== "spill");
-        if (wallAbts.length && rbMap.abutment) {
+        if (wallAbts.length && rbMap.abutment && !syncedBySpray.has("abutment")) {
           const mappedByGroup = [];
           let tplMeta = null;
           let covMeta = 75;
@@ -7456,9 +7717,11 @@
     });
 
     window.addEventListener("dl:context-changed", () => {
+      _nativePscCagesCache.version++;
       if (state3d.mode === "3d") refreshFromLiveStage1(false);
     });
     window.addEventListener("dl-component-shapes-changed", () => {
+      _nativePscCagesCache.version++;
       if (state3d.mode === "3d") refreshFromLiveStage1(false);
     });
   }
@@ -7476,7 +7739,7 @@
       syncToolbarUI();
       applyRebarVisibilityFilters();
     },
-    refresh: () => refreshFromLiveStage1(false),
+    refresh: () => { _nativePscCagesCache.version++; refreshFromLiveStage1(false); },
     capturePngDataUrl: () => (state3d.renderer ? state3d.renderer.domElement.toDataURL("image/png") : null),
   };
 

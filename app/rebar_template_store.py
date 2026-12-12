@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from app.app_paths import BUNDLE_ROOT, REBAR_STORE_PATH, ensure_runtime_dirs
+from app.cloud_user_context import scoped_store_path
 
 PROJECT_ROOT = BUNDLE_ROOT
 STORE_PATH = REBAR_STORE_PATH
@@ -25,6 +26,7 @@ VALID_BRIDGE_COMPONENTS = (
     "deck_slab",
     "rcc_girder",
     "cross_girder",
+    "cross_girder_int",
     "box_culvert",
     "pier_cap",
     "pier_stem",
@@ -108,11 +110,16 @@ def enrich_custom_groups_norm(
     return out
 
 
+def _active_store_path() -> Path:
+    return scoped_store_path(STORE_PATH)
+
+
 def _read_raw_unlocked() -> dict[str, Any]:
-    if not STORE_PATH.exists():
+    sp = _active_store_path()
+    if not sp.exists():
         return {"custom_templates": [], "default_templates": {}, "auto_optimized": {}}
     try:
-        data = json.loads(STORE_PATH.read_text(encoding="utf-8"))
+        data = json.loads(sp.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             return {"custom_templates": [], "default_templates": {}, "auto_optimized": {}}
         ct = data.get("custom_templates")
@@ -128,16 +135,17 @@ def _read_raw_unlocked() -> dict[str, Any]:
 
 
 def _write_raw_unlocked(data: dict[str, Any]) -> None:
-    STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = STORE_PATH.with_name(f"{STORE_PATH.stem}_{int(time.time() * 1000) % 100000}.tmp")
+    sp = _active_store_path()
+    sp.parent.mkdir(parents=True, exist_ok=True)
+    tmp = sp.with_name(f"{sp.stem}_{int(time.time() * 1000) % 100000}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     for attempt in range(6):
         try:
-            tmp.replace(STORE_PATH)
+            tmp.replace(sp)
             return
         except PermissionError:
             if attempt == 5:
-                STORE_PATH.write_text(tmp.read_text(encoding="utf-8"), encoding="utf-8")
+                sp.write_text(tmp.read_text(encoding="utf-8"), encoding="utf-8")
                 try:
                     tmp.unlink(missing_ok=True)
                 except OSError:
