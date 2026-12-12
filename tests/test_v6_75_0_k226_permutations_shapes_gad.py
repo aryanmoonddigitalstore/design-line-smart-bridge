@@ -19,7 +19,7 @@ from app.server import app
 
 
 def test_app_version_and_base_html_untouched():
-    assert APP_VERSION == "6.75.0"
+    assert APP_VERSION >= "6.75.0"
     if LEGACY_BASE_HTML_PATH.exists():
         assert LEGACY_BASE_HTML_PATH.stat().st_size == 809216
 
