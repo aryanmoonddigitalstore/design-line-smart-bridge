@@ -197,9 +197,18 @@ def _resolve_active_bridge_targets(payload: dict[str, Any]) -> tuple[list[tuple[
             except Exception:
                 pass
 
-    pier_type = str(P.get("pier") or "circ").lower()
-    found_pier = str(P.get("foundPier") or P.get("found") or "pile").lower()
-    found_abut = str(P.get("foundAbut") or P.get("found") or found_pier).lower()
+    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
+    _st3d = resolve_bridge_3d_to_2d_state(
+        app_P=P,
+        app_res=payload.get("res") if isinstance(payload.get("res"), dict) else (payload.get("R") if isinstance(payload.get("R"), dict) else None),
+        geometry_3d=payload.get("geometry_3d") if isinstance(payload.get("geometry_3d"), dict) else None,
+        component_shapes=payload.get("component_shapes") if isinstance(payload.get("component_shapes"), dict) else None,
+        default_pier="circ",
+        default_found="pile",
+    )
+    pier_type = _st3d["pier_type"]
+    found_pier = _st3d["found_pier"]
+    found_abut = _st3d["found_abut"]
     n_g = max(2, int(float(P.get("midasNgOv") or P.get("_liveS_nG") or P.get("nG") or P.get("nGirders") or (4 if deck_w >= 10.5 else 3))))
 
     targets: list[tuple[str, str, dict[str, Any], float]] = []

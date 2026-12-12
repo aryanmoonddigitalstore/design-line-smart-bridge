@@ -237,6 +237,17 @@ def build_psc_abutment_spec(
     if span_m > 200.0:
         span_m = round(span_m / 1000.0, 3)
 
+    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
+    s_cfg_in = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else None
+    resolved_ab = resolve_bridge_3d_to_2d_state(
+        app_P=P, app_res=res, component_shapes=s_cfg_in,
+        default_pier="wall", default_found="open",
+    )
+    abut_type_k = str(ov.get("abut_type") or resolved_ab["abut_type"] or "wall").lower()
+    abut_cap_prof_k = str(ov.get("abut_cap_profile") or resolved_ab["abut_cap_profile"] or "curved").lower()
+    wing_wall_type_k = str(ov.get("wing_wall_type") or resolved_ab["wing_wall_type"] or "return_parallel").lower()
+    footing_profile_k = str(ov.get("footing_profile") or resolved_ab["footing_profile"] or "sloped").lower()
+
     deck_w = _f_mm("deck_w", 8400.0, "deckW", "W", "deck_width_m", "abL")
     deck_w = max(5500.0, min(18000.0, deck_w))
     cb_w = _f_mm("cb_w", 450.0, "cbW")
@@ -754,6 +765,10 @@ def build_psc_abutment_spec(
 
     return {
         "component_id": "abutment",
+        "abut_type": abut_type_k,
+        "abut_cap_profile": abut_cap_prof_k,
+        "wing_wall_type": wing_wall_type_k,
+        "footing_profile": footing_profile_k,
         "span_m": round(span_m, 3),
         "deck_w": round(deck_w, 1),
         "cb_w": round(cb_w, 1),

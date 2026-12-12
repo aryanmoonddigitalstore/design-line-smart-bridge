@@ -301,6 +301,16 @@
         window.DL_3D.refresh();
       }
     } catch (_) {}
+    // K-231: Immediately re-render Stage-1 Inline 2D SVG (Cross-Section, Elevation & Foundation Plan) on ANY shape change!
+    try {
+      const rLive = (typeof res !== "undefined" && res) ? res : null;
+      const skEl = document.getElementById("sketch");
+      if (skEl && rLive && (typeof tab === "undefined" || tab !== "psc")) {
+        if (rLive.long && typeof window.sketchLong === "function") skEl.innerHTML = window.sketchLong(rLive);
+        else if (rLive.P && rLive.P.type === "boxb" && typeof window.sketchBox === "function") skEl.innerHTML = window.sketchBox(rLive);
+        else if (typeof window.sketch === "function") skEl.innerHTML = window.sketch(rLive);
+      }
+    } catch (_) {}
   }
 
   async function syncFromServer() {

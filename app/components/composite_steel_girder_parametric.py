@@ -180,6 +180,13 @@ def build_composite_steel_spec(
     P = app_P if isinstance(app_P, dict) else {}
     ov = overrides if isinstance(overrides, dict) else {}
 
+    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
+    s_cfg_in = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else None
+    resolved_csg = resolve_bridge_3d_to_2d_state(
+        app_P=P, app_res=app_res, component_shapes=s_cfg_in,
+        default_pier="wall", default_found="pile",
+    )
+
     n_spans = max(1, min(6, int(ov.get("n_spans") or P.get("spans") or P.get("num_spans") or 3)))
     raw_span = ov.get("span_m") or ov.get("span") or P.get("span") or P.get("span_m")
     if raw_span is None and P.get("total"):
@@ -200,8 +207,18 @@ def build_composite_steel_spec(
     n_girders = max(2, min(6, int(ov.get("n_girders") or ov.get("nGirders") or P.get("nG") or P.get("nGirders") or 4)))
     deck_w = round(max(6500.0, min(20000.0, _to_mm(ov.get("deck_w") or ov.get("deckW") or P.get("deckW") or P.get("W") or P.get("w"), 11850.0, 100.0))))
     cb_w = round(_to_mm(ov.get("cb_w") or P.get("cbW"), 500.0, 10.0))
-    fp_w = round(_to_mm(ov.get("fp_w") or P.get("fpW"), 1350.0 if deck_w >= 11200 else 0.0, 10.0))
-    cw_w = round(max(5500.0, deck_w - 2.0 * cb_w - fp_w))
+    # Honor live Stage-1 foot_count (0 / 1 LEFT / 2 BOTH) strictly; fallback only when neither P.foot nor ov specifies
+    if ov.get("foot_count") is not None:
+        foot_count = max(0, min(2, int(ov["foot_count"])))
+    elif "foot" in P and P.get("foot") is not None:
+        foot_count = resolved_csg["foot_count"]
+    else:
+        foot_count = 1 if deck_w >= 11200.0 else 0
+    if foot_count == 0:
+        fp_w = 0.0
+    else:
+        fp_w = round(_to_mm(ov.get("fp_w") or P.get("fpW") or resolved_csg["foot_w_mm"], 1350.0, 10.0))
+    cw_w = round(max(5500.0, deck_w - 2.0 * cb_w - foot_count * fp_w))
 
     # Transverse Girder Spacing (M-27 safe containment across 2..6 girders!)
     girder_spacing = _to_mm(ov.get("girder_spacing") or P.get("gSpace"), 0.0, 20.0)
@@ -221,7 +238,16 @@ def build_composite_steel_spec(
     # Deck Slab & Wearing Coat
     deck_t = round(max(200.0, min(320.0, _to_mm(ov.get("deck_t") or ov.get("slabT") or ov.get("slD") or P.get("ds") or P.get("slabT"), 250.0, 10.0))))
     wc_t = round(float(ov.get("wc_t") or 65.0))
-    cross_slope_pct = float(ov.get("cross_slope_pct") or P.get("camber") or 2.5)
+    cross_slope_pct = float(ov.get("cross_slope_pct") or resolved_csg["deck_camber_pct"] or P.get("camber") or 2.5)
+    deck_camber_type = str(ov.get("deck_camber_type") or resolved_csg["deck_camber_type"] or "two_way").lower()
+    pier_type = str(ov.get("pier_type") or resolved_csg["pier_type"] or "wall").lower()
+    pier_n_cols = int(ov.get("pier_n_cols") or resolved_csg["pier_n_cols"] or 2)
+    pier_wall_cutwater = str(ov.get("pier_wall_cutwater") or resolved_csg["pier_wall_cutwater"] or "semicircular").lower()
+    pier_cap_profile = str(ov.get("pier_cap_profile") or resolved_csg["pier_cap_profile"] or "curved").lower()
+    found_pier = str(ov.get("found_pier") or resolved_csg["found_pier"] or "pile").lower()
+    found_abut = str(ov.get("found_abut") or resolved_csg["found_abut"] or "pile").lower()
+    abut_type = str(ov.get("abut_type") or resolved_csg["abut_type"] or "wall").lower()
+    footing_profile = str(ov.get("footing_profile") or resolved_csg["footing_profile"] or "sloped").lower()
     approach_L = round(float(ov.get("approach_L") or 3500.0))
     approach_t = round(float(ov.get("approach_t") or 300.0))
 
@@ -396,6 +422,7 @@ def build_composite_steel_spec(
         "deck_w": deck_w,
         "cw_w": cw_w,
         "cb_w": cb_w,
+        "foot_count": foot_count,
         "fp_w": fp_w,
         "girder_spacing": girder_spacing,
         "cant_ovh": cant_ovh,
@@ -403,6 +430,15 @@ def build_composite_steel_spec(
         "deck_t": deck_t,
         "wc_t": wc_t,
         "cross_slope_pct": cross_slope_pct,
+        "deck_camber_type": deck_camber_type,
+        "pier_type": pier_type,
+        "pier_n_cols": pier_n_cols,
+        "pier_wall_cutwater": pier_wall_cutwater,
+        "pier_cap_profile": pier_cap_profile,
+        "found_pier": found_pier,
+        "found_abut": found_abut,
+        "abut_type": abut_type,
+        "footing_profile": footing_profile,
         "approach_L": approach_L,
         "approach_t": approach_t,
         "D_steel": D_steel,
@@ -461,7 +497,6 @@ def build_composite_steel_spec(
         "fck_sub": fck_sub,
         "grade_rebar": grade_rebar,
         "cover": cover,
-        "found_abut": str(P.get("foundAbut") or P.get("found") or "pile").lower(),
         "deck_bars": deck_bars,
     }
 
@@ -740,28 +775,62 @@ def generate_sheet_01_composite_gad(spec: dict[str, Any], out_path: Path) -> dic
     cad_line(msp, x_brg_start - 14.0, y_bed, x_right_end + 14.0, y_bed, layer="CONC_HIDDEN")
     cad_text(msp, "BED LEVEL", x_lvl_lbl, y_bed + 2.2, h=1.35, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
 
+    p_type_c = str(spec.get("pier_type") or "wall").lower()
+    p_cw_c = str(spec.get("pier_wall_cutwater") or "semicircular").lower()
+    fp_c = str(spec.get("found_pier") or "pile").lower()
+    fa_c = str(spec.get("found_abut") or "pile").lower()
+    ftg_prof_c = str(spec.get("footing_profile") or "sloped").lower()
     for idx in range(vis_spans + 1):
         xs_c = x_brg_start + idx * sp_s
         is_abut = idx == 0 or idx == vis_spans
+        fk_loc = fa_c if is_abut else fp_c
         lbl_sup = f"A1" if idx == 0 else (f"A2" if idx == vis_spans else f"P{idx}")
         cad_circle(msp, xs_c, y_frl + 24.0, 4.2, layer="TEXT_TITLE")
         cad_text(msp, lbl_sup, xs_c, y_frl + 24.0, h=1.8, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
-        cad_line(msp, xs_c, y_frl + 19.8, xs_c, y_st_bot - 52.0, layer="CENTERLINE")
+        cad_line(msp, xs_c, y_frl + 19.8, xs_c, y_st_bot - (52.0 if fk_loc in ("pile", "well") else 38.0), layer="CENTERLINE")
         # POT-PTFE Bearing Blocks cleanly seated between girder soffit and cap top!
         if idx > 0:
             cad_rect(msp, xs_c - 4.2, y_st_bot - 2.2, 2.8, 2.2, layer="REBAR_MAIN")
         if idx < vis_spans:
             cad_rect(msp, xs_c + 1.4, y_st_bot - 2.2, 2.8, 2.2, layer="REBAR_MAIN")
-        # Cap + Stem + Pile Cap + Bored Piles
-        cap_w = 10.0 if is_abut else 12.0
+        # Cap + 3D-Synced Stem + 3D-Synced Foundation (Pile / Well / Open / Raft!)
+        cap_w = 10.0 if is_abut else (14.5 if p_type_c == "hammer" else 12.0)
         cad_rect(msp, xs_c - cap_w * 0.5, y_st_bot - 6.7, cap_w, 4.5, layer="CONC_OUTLINE")
         cad_rect(msp, xs_c - 3.6, y_st_bot - 26.0, 7.2, 19.3, layer="CONC_OUTLINE")
+        if not is_abut:
+            if p_type_c == "wall":
+                if p_cw_c != "square":
+                    cad_line(msp, xs_c - 1.8, y_st_bot - 26.0, xs_c - 1.8, y_st_bot - 6.7, layer="CONC_HIDDEN")
+                    cad_line(msp, xs_c + 1.8, y_st_bot - 26.0, xs_c + 1.8, y_st_bot - 6.7, layer="CONC_HIDDEN")
+                cad_text(msp, "WALL", xs_c + 4.4, y_st_bot - 16.5, h=1.15, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT, rot=90.0)
+            elif p_type_c == "multi":
+                cad_line(msp, xs_c + 4.3, y_st_bot - 26.0, xs_c + 4.3, y_st_bot - 6.7, layer="CONC_HIDDEN")
+                cad_text(msp, f"{int(spec.get('pier_n_cols') or 2)}xCOL", xs_c + 5.2, y_st_bot - 16.5, h=1.15, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT, rot=90.0)
+            elif p_type_c == "hammer":
+                cad_text(msp, "HAMMER", xs_c + 4.4, y_st_bot - 16.5, h=1.15, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT, rot=90.0)
+            else:
+                cad_text(msp, "1xCOL", xs_c + 4.4, y_st_bot - 16.5, h=1.15, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT, rot=90.0)
         pc_w = 24.0 if is_abut else 16.0
-        cad_rect(msp, xs_c - pc_w * 0.5, y_st_bot - 34.0, pc_w, 8.0, layer="CONC_OUTLINE")
-        n_pr = 3 if is_abut else 2
-        for pi in range(n_pr):
-            px = xs_c - pc_w * 0.36 + pi * (pc_w * 0.72 / max(1, n_pr - 1))
-            cad_rect(msp, px - 1.8, y_st_bot - 52.0, 3.6, 18.0, layer="CONC_OUTLINE")
+        if fk_loc == "well":
+            cad_rect(msp, xs_c - pc_w * 0.55, y_st_bot - 34.0, pc_w * 1.1, 8.0, layer="CONC_OUTLINE")
+            cad_rect(msp, xs_c - pc_w * 0.48, y_st_bot - 52.0, pc_w * 0.96, 18.0, layer="CONC_OUTLINE")
+            cad_rect(msp, xs_c - pc_w * 0.30, y_st_bot - 50.0, pc_w * 0.60, 16.0, layer="CONC_HIDDEN")
+        elif fk_loc in ("open", "raft"):
+            if ftg_prof_c == "flat":
+                cad_rect(msp, xs_c - pc_w * 0.5, y_st_bot - 34.0, pc_w, 8.0, layer="CONC_OUTLINE")
+            else:
+                cad_pl(msp, [
+                    (xs_c - pc_w * 0.5, y_st_bot - 34.0), (xs_c + pc_w * 0.5, y_st_bot - 34.0),
+                    (xs_c + pc_w * 0.5, y_st_bot - 30.0), (xs_c + 4.5, y_st_bot - 26.0),
+                    (xs_c - 4.5, y_st_bot - 26.0), (xs_c - pc_w * 0.5, y_st_bot - 30.0),
+                ], layer="CONC_OUTLINE", close=True)
+            cad_rect(msp, xs_c - pc_w * 0.54, y_st_bot - 35.4, pc_w * 1.08, 1.4, layer="CONC_HIDDEN")
+        else:
+            cad_rect(msp, xs_c - pc_w * 0.5, y_st_bot - 34.0, pc_w, 8.0, layer="CONC_OUTLINE")
+            n_pr = 3 if is_abut else 2
+            for pi in range(n_pr):
+                px = xs_c - pc_w * 0.36 + pi * (pc_w * 0.72 / max(1, n_pr - 1))
+                cad_rect(msp, px - 1.8, y_st_bot - 52.0, 3.6, 18.0, layer="CONC_OUTLINE")
 
     # Compact girder depth dim ("2100") cleanly shifted above extension line so it NEVER slashes extension lines!
     cad_dim_v(
@@ -812,7 +881,8 @@ def generate_sheet_01_composite_gad(spec: dict[str, Any], out_path: Path) -> dic
             cad_line(msp, cx, y_outer_bot, cx, y_mid, layer="STEEL_STIFF")
     cad_dim_v(msp, py0, py0 + pl_h, px0 - 11.0, px0, f"W = {int(W)}", left=True)
     # Place BOTH half-plan labels in completely open whitespace bands (ZERO cross-frame line strikes!)
-    cad_text(msp, f"HALF ROADWAY PLAN (CRASH BARRIERS + FOOTPATH + {int(spec['exp_gap'])}mm STRIP SEAL EXP. JOINT)", px0 + pl_w * 0.5, py0 + pl_h + 4.8, h=1.48, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    fp_hdr_txt = f"{int(spec.get('foot_count') or 0)}x FOOTPATH + " if int(spec.get("foot_count") or 0) > 0 else ""
+    cad_text(msp, f"HALF ROADWAY PLAN (CRASH BARRIERS + {fp_hdr_txt}{int(spec['exp_gap'])}mm STRIP SEAL EXP. JOINT)", px0 + pl_w * 0.5, py0 + pl_h + 4.8, h=1.48, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_text(msp, f"HALF STEEL FRAMING PLAN ({n_g} GIRDERS @ {int(spec['girder_spacing'])} C/C + 2 END XG + {int(spec['n_kframes'])} K-FRAMES/SPAN)", px0 + pl_w * 0.5, py0 - 4.8, h=1.48, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_title_underlined(msp, "TOP ROADWAY & STRUCTURAL STEEL FRAMING PLAN", "(04 TOP PLAN · SCALE 1:200)", px0 + pl_w * 0.5, py0 - 16.5, h=1.85)
 
@@ -826,39 +896,67 @@ def generate_sheet_01_composite_gad(spec: dict[str, Any], out_path: Path) -> dic
     d_girder_s = max(21.0, Ds * sc_x)
     ys_b_ref = yd_b - d_girder_s
     drop = xw * (float(spec["cross_slope_pct"]) / 100.0)
+    dct_c = str(spec.get("deck_camber_type") or "two_way").lower()
+    fp_cnt_c = int(spec.get("foot_count") if spec.get("foot_count") is not None else (1 if float(spec["fp_w"]) > 100.0 else 0))
     cb_s = max(5.5, float(spec["cb_w"]) * sc_x)
     xg_d_s = max(11.0, float(spec["end_xg_D"]) * sc_x)
 
+    def _deck_dy_csg(u_frac: float) -> float:
+        # u_frac in [0.0 (left edge) .. 1.0 (right edge)]
+        if dct_c == "one_way_left":
+            return u_frac * drop
+        if dct_c == "one_way_right":
+            return (1.0 - u_frac) * drop
+        # Two-way crowned at u_frac=0.5 (height +0.5*drop at center, 0 at both edges)
+        return (0.5 - abs(u_frac - 0.5)) * drop
+
     def _draw_deck_cb_fp(x0_s: float):
-        # Sloped Deck Slab + Left & Right M40 Crash Barriers + Raised Footpath with 3 Utility Ducts (identical in 4-4 & 5-5!)
-        cad_pl(msp, [(x0_s, yd_b), (x0_s + xw, yd_b + drop), (x0_s + xw, yd_t + drop), (x0_s, yd_t)], layer="CONC_OUTLINE", close=True)
+        # 3D-Synced 2-Way OR 1-Way Cambered Deck Slab + Crash Barriers + Footpaths (0 / 1 LEFT / 2 BOTH)!
+        if dct_c in ("one_way_left", "one_way_right"):
+            cad_pl(msp, [
+                (x0_s, yd_b + _deck_dy_csg(0.0)), (x0_s + xw, yd_b + _deck_dy_csg(1.0)),
+                (x0_s + xw, yd_t + _deck_dy_csg(1.0)), (x0_s, yd_t + _deck_dy_csg(0.0)),
+            ], layer="CONC_OUTLINE", close=True)
+        else:
+            cad_pl(msp, [
+                (x0_s, yd_b), (x0_s + 0.5 * xw, yd_b + 0.5 * drop), (x0_s + xw, yd_b),
+                (x0_s + xw, yd_t), (x0_s + 0.5 * xw, yd_t + 0.5 * drop), (x0_s, yd_t),
+            ], layer="CONC_OUTLINE", close=True)
         # Left Crash Barrier
-        y_l_cb = yd_t + (cb_s / xw) * drop
-        cad_pl(msp, [(x0_s, yd_t), (x0_s + cb_s, y_l_cb), (x0_s + cb_s * 0.45, yd_t + 14.0), (x0_s, yd_t + 14.0)], layer="CONC_OUTLINE", close=True)
+        y_l0 = yd_t + _deck_dy_csg(0.0)
+        y_l_cb = yd_t + _deck_dy_csg(cb_s / xw)
+        cad_pl(msp, [(x0_s, y_l0), (x0_s + cb_s, y_l_cb), (x0_s + cb_s * 0.45, y_l0 + 14.0), (x0_s, y_l0 + 14.0)], layer="CONC_OUTLINE", close=True)
         # Right Crash Barrier
-        y_r_cb = yd_t + ((xw - cb_s) / xw) * drop
-        cad_pl(msp, [(x0_s + xw, yd_t + drop), (x0_s + xw - cb_s, y_r_cb), (x0_s + xw - cb_s * 0.45, yd_t + drop + 14.0), (x0_s + xw, yd_t + drop + 14.0)], layer="CONC_OUTLINE", close=True)
-        # Right Raised Footpath Block + 3 Circular Utility Ducts (flush with sloped deck top!)
-        if float(spec["fp_w"]) > 100.0:
+        y_r0 = yd_t + _deck_dy_csg(1.0)
+        y_r_cb = yd_t + _deck_dy_csg((xw - cb_s) / xw)
+        cad_pl(msp, [(x0_s + xw, y_r0), (x0_s + xw - cb_s, y_r_cb), (x0_s + xw - cb_s * 0.45, y_r0 + 14.0), (x0_s + xw, y_r0 + 14.0)], layer="CONC_OUTLINE", close=True)
+        # Canonical Raised Footpath(s): 1 FP = LEFT ONLY, 2 FP = BOTH SIDES, 0 = NONE!
+        if fp_cnt_c >= 1 and float(spec["fp_w"]) > 100.0:
             fp_s = float(spec["fp_w"]) * sc_x
-            x_fp0 = x0_s + xw - cb_s - fp_s
-            x_fp1 = x0_s + xw - cb_s
-            y_fp0 = yd_t + ((x_fp0 - x0_s) / xw) * drop
-            y_fp1 = yd_t + ((x_fp1 - x0_s) / xw) * drop
-            cad_pl(msp, [(x_fp0, y_fp0), (x_fp1, y_fp1), (x_fp1, y_fp1 + 5.2), (x_fp0, y_fp0 + 5.2)], layer="CONC_OUTLINE", close=True)
+            # Left Footpath (always present when fp_cnt_c >= 1)
+            xl0, xl1 = x0_s + cb_s, x0_s + cb_s + fp_s
+            yl0, yl1 = yd_t + _deck_dy_csg((xl0 - x0_s) / xw), yd_t + _deck_dy_csg((xl1 - x0_s) / xw)
+            cad_pl(msp, [(xl0, yl0), (xl1, yl1), (xl1, yl1 + 5.2), (xl0, yl0 + 5.2)], layer="CONC_OUTLINE", close=True)
             for di in range(3):
-                xd = x_fp0 + fp_s * (0.25 + di * 0.25)
-                yd_d = yd_t + ((xd - x0_s) / xw) * drop + 2.6
-                cad_circle(msp, xd, yd_d, 1.1, layer="CONC_HIDDEN")
+                xd = xl0 + fp_s * (0.25 + di * 0.25)
+                cad_circle(msp, xd, yd_t + _deck_dy_csg((xd - x0_s) / xw) + 2.6, 1.1, layer="CONC_HIDDEN")
+            # Right Footpath (ONLY when fp_cnt_c >= 2!)
+            if fp_cnt_c >= 2:
+                xr0, xr1 = x0_s + xw - cb_s - fp_s, x0_s + xw - cb_s
+                yr0, yr1 = yd_t + _deck_dy_csg((xr0 - x0_s) / xw), yd_t + _deck_dy_csg((xr1 - x0_s) / xw)
+                cad_pl(msp, [(xr0, yr0), (xr1, yr1), (xr1, yr1 + 5.2), (xr0, yr0 + 5.2)], layer="CONC_OUTLINE", close=True)
+                for di in range(3):
+                    xd = xr0 + fp_s * (0.25 + di * 0.25)
+                    cad_circle(msp, xd, yd_t + _deck_dy_csg((xd - x0_s) / xw) + 2.6, 1.1, layer="CONC_HIDDEN")
 
     _draw_deck_cb_fp(cx0)
     bf_s = max(7.0, float(spec["bf_bot"]) * sc_x)
     y_cap_top = ys_b_ref - 9.0
-    # Compute stepped girder elevations matching exact 2.5% cross-slope + solid concrete haunches (ZERO air gap!)
+    # Compute girder elevations matching exact 2-way or 1-way cross-slope + solid concrete haunches (ZERO air gap!)
     g_elevs_44 = []
     for gx in spec["girder_xs"]:
         xg_x = xc + gx * sc_x
-        y_soff = yd_b + ((xg_x - cx0) / xw) * drop
+        y_soff = yd_b + _deck_dy_csg((xg_x - cx0) / xw)
         y_tf_top = y_soff - 1.0  # 1.0mm concrete haunch cleanly bridges top flange to sloped soffit!
         y_bf_bot = y_tf_top - d_girder_s
         g_elevs_44.append((xg_x, y_soff, y_tf_top, y_bf_bot))
@@ -866,8 +964,8 @@ def generate_sheet_01_composite_gad(spec: dict[str, Any], out_path: Path) -> dic
     jack_arrow_ref = None
     for gi, (xg_x, y_soff, y_tf_top, y_bf_bot) in enumerate(g_elevs_44):
         # Solid Concrete Haunch bridging steel top flange to sloped deck soffit!
-        y_soff_l = yd_b + ((xg_x - bf_s * 0.50 - cx0) / xw) * drop
-        y_soff_r = yd_b + ((xg_x + bf_s * 0.50 - cx0) / xw) * drop
+        y_soff_l = yd_b + _deck_dy_csg((xg_x - bf_s * 0.50 - cx0) / xw)
+        y_soff_r = yd_b + _deck_dy_csg((xg_x + bf_s * 0.50 - cx0) / xw)
         cad_pl(msp, [(xg_x - bf_s * 0.45, y_tf_top), (xg_x + bf_s * 0.45, y_tf_top), (xg_x + bf_s * 0.52, y_soff_r), (xg_x - bf_s * 0.52, y_soff_l)], layer="CONC_OUTLINE", close=True)
         # Stepped I-Girder section
         cad_rect(msp, xg_x - bf_s * 0.5, y_bf_bot, bf_s, 1.8, layer="STEEL_MAIN")
@@ -910,15 +1008,15 @@ def generate_sheet_01_composite_gad(spec: dict[str, Any], out_path: Path) -> dic
     g_elevs_55 = []
     for gx in spec["girder_xs"]:
         xg_x = mxc + gx * sc_x
-        y_soff = yd_b + ((xg_x - mx0) / xw) * drop
+        y_soff = yd_b + _deck_dy_csg((xg_x - mx0) / xw)
         y_tf_top = y_soff - 1.0
         y_bf_bot = y_tf_top - d_girder_s
         g_elevs_55.append((xg_x, y_soff, y_tf_top, y_bf_bot))
 
     for gi, (xg_x, y_soff, y_tf_top, y_bf_bot) in enumerate(g_elevs_55):
         # Solid Concrete Haunch + Stepped I-Girder + Headed Shear Studs (matching Section 4-4!)
-        y_soff_l = yd_b + ((xg_x - bf_s * 0.50 - mx0) / xw) * drop
-        y_soff_r = yd_b + ((xg_x + bf_s * 0.50 - mx0) / xw) * drop
+        y_soff_l = yd_b + _deck_dy_csg((xg_x - bf_s * 0.50 - mx0) / xw)
+        y_soff_r = yd_b + _deck_dy_csg((xg_x + bf_s * 0.50 - mx0) / xw)
         cad_pl(msp, [(xg_x - bf_s * 0.45, y_tf_top), (xg_x + bf_s * 0.45, y_tf_top), (xg_x + bf_s * 0.52, y_soff_r), (xg_x - bf_s * 0.52, y_soff_l)], layer="CONC_OUTLINE", close=True)
         cad_rect(msp, xg_x - bf_s * 0.5, y_bf_bot, bf_s, 1.8, layer="STEEL_MAIN")
         cad_rect(msp, xg_x - bf_s * 0.45, y_tf_top - 1.6, bf_s * 0.9, 1.6, layer="STEEL_MAIN")

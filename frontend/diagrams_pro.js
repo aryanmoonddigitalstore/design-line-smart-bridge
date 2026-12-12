@@ -148,9 +148,16 @@
     const wcThk = (P.midasWcMm || 65) / 1000;
     const isSteel = STEEL_TYPES.includes(t) || t === "truss" || t === "susp" || t === "arch" || isCompCS;
 
+    // Read live Component Shapes so Stage-1 2D Cross-Section matches 3D Viewer 1:1 (camber, pier type, cutwater, cap profile!)
+    const shpLive = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get() : {};
+    const camType = String(shpLive.deck_camber_type || "two_way").toLowerCase();
+    const camPct = Math.max(0, Math.min(6, Number(shpLive.deck_camber_pct != null ? shpLive.deck_camber_pct : 2.5)));
+    const hasPierSil = !isBoxCulv && (r.nS || 1) >= 2 && Boolean(r.pier);
+
     const infoY = py0 + ph - 72;
     const yDeck = isOverhead ? (py0 + 122) : (py0 + 102);
-    const maxStructH = Math.max(44, infoY - 38 - yDeck);
+    const pierBandH = hasPierSil ? 38 : 0;
+    const maxStructH = Math.max(38, infoY - 38 - pierBandH - yDeck);
     const sc = Math.min(22, (pw - 128) / Math.max(4.5, W), maxStructH / Math.max(1.1, D + (isBoxCulv ? (sk.hf || 0.3) : 0.1)));
     const cx = px0 + pw / 2;
     const Xcs = m => cx + m * sc;
@@ -209,10 +216,19 @@
       drawCB(xCWR, 1);
     }
 
-    // 2.5% Cambered Asphalt Wearing Coat (skip bridge wearing coat when box culvert sits under >= 0.5 m embankment fill)
+    // 2-Way Crown OR 1-Way Twin-Bridge Sloped Asphalt Wearing Coat (1:1 synced with 3D Viewer & Standard GAD!)
     const xRoadMid = (xCWL + xCWR) / 2;
+    const camDropPx = clamp((camPct / 100) * (Wc / 2) * sc * 1.4, 1.2, 4.2);
     if (showBarriers) {
-      o += `<polygon points="${xCWL.toFixed(1)},${yDeck} ${xRoadMid.toFixed(1)},${(yDeck - crownPx).toFixed(1)} ${xCWR.toFixed(1)},${yDeck} ${xCWR.toFixed(1)},${(yDeck - wcPx).toFixed(1)} ${xRoadMid.toFixed(1)},${(yDeck - wcPx - crownPx).toFixed(1)} ${xCWL.toFixed(1)},${(yDeck - wcPx).toFixed(1)}" fill="#475569" stroke="var(--sketch)" stroke-width="0.7"/>`;
+      if (camType === "one_way_left") {
+        // HIGH on Right (+W/2), slopes continuously DOWN toward Left (-W/2)
+        o += `<polygon points="${xCWL.toFixed(1)},${yDeck} ${xCWR.toFixed(1)},${(yDeck - camDropPx).toFixed(1)} ${xCWR.toFixed(1)},${(yDeck - wcPx - camDropPx).toFixed(1)} ${xCWL.toFixed(1)},${(yDeck - wcPx).toFixed(1)}" fill="#475569" stroke="var(--sketch)" stroke-width="0.7"/>`;
+      } else if (camType === "one_way_right") {
+        // HIGH on Left (-W/2), slopes continuously DOWN toward Right (+W/2)
+        o += `<polygon points="${xCWL.toFixed(1)},${(yDeck - camDropPx).toFixed(1)} ${xCWR.toFixed(1)},${yDeck} ${xCWR.toFixed(1)},${(yDeck - wcPx).toFixed(1)} ${xCWL.toFixed(1)},${(yDeck - wcPx - camDropPx).toFixed(1)}" fill="#475569" stroke="var(--sketch)" stroke-width="0.7"/>`;
+      } else {
+        o += `<polygon points="${xCWL.toFixed(1)},${yDeck} ${xRoadMid.toFixed(1)},${(yDeck - crownPx).toFixed(1)} ${xCWR.toFixed(1)},${yDeck} ${xCWR.toFixed(1)},${(yDeck - wcPx).toFixed(1)} ${xRoadMid.toFixed(1)},${(yDeck - wcPx - crownPx).toFixed(1)} ${xCWL.toFixed(1)},${(yDeck - wcPx).toFixed(1)}" fill="#475569" stroke="var(--sketch)" stroke-width="0.7"/>`;
+      }
     } else {
       o += `<line x1="${xL.toFixed(1)}" y1="${yDeck}" x2="${xR.toFixed(1)}" y2="${yDeck}" stroke="var(--sketch)" stroke-width="1.8"/>`;
     }
@@ -441,17 +457,82 @@
         bottomAnnot = `Centered · Ovh ${f2d(ovh_m)}m`;
       }
 
+      const camLbl = camType === "one_way_left" ? `1-Way L ${f1d(camPct)}%` : camType === "one_way_right" ? `1-Way R ${f1d(camPct)}%` : `Camber ${f1d(camPct)}%`;
       if (t === "tbeam") {
         specL1 = `${nG} RCC T-Beams @ ${f2d(sp_m)} m c/c · Ovh ${f2d(ovh_m)} m`;
-        specL2 = `Web ${f0d(((S && S.bw) || 0.35) * 1000)} mm · Slab ${f0d(ds * 1000)} mm · WC ${f0d(wcThk * 1000)} mm · Camber 2.5%`;
+        specL2 = `Web ${f0d(((S && S.bw) || 0.35) * 1000)} mm · Slab ${f0d(ds * 1000)} mm · WC ${f0d(wcThk * 1000)} mm · ${camLbl}`;
       } else if (t === "psci") {
         const cab = S && S.nStr ? Math.ceil(S.nStr / 19) : 0;
         specL1 = `${nG} PSC I-Girders @ ${f2d(sp_m)} m c/c · Ovh ${f2d(ovh_m)} m`;
-        specL2 = `Web 300mm · Slab ${f0d(ds * 1000)}mm · ${S && S.nStr ? `${S.nStr} Strands (${cab}c)` : "Post-Tensioned"} · WC ${f0d(wcThk * 1000)}mm`;
+        specL2 = `Web 300mm · Slab ${f0d(ds * 1000)}mm · ${S && S.nStr ? `${S.nStr} Strands (${cab}c)` : "Post-Tensioned"} · ${camLbl}`;
       } else if (sec) {
         specL1 = `${nG} ${t === "sbox" ? "Steel Boxes" : "Steel Plate Girders"} @ ${f2d(sp_m)} m c/c · Ovh ${f2d(ovh_m)} m`;
-        specL2 = `Web ${f0d(sec.hw * 1000)}×${f0d(sec.tw * 1000)} · TF ${f0d(sec.bft * 1000)}×${f0d(sec.tft * 1000)} · BF ${f0d(sec.bfb * 1000)}×${f0d(sec.tfb * 1000)} · Ds ${f0d(ds * 1000)}`;
+        specL2 = `Web ${f0d(sec.hw * 1000)}×${f0d(sec.tw * 1000)} · TF ${f0d(sec.bft * 1000)}×${f0d(sec.tft * 1000)} · Ds ${f0d(ds * 1000)} · ${camLbl}`;
       }
+    }
+
+    // 3D-Synced Transverse Substructure / Pier Silhouette right below girders on multi-span bridges (K-231!)
+    if (hasPierSil) {
+      const pRef = (r.piers && r.piers[0]) || r.pier || {};
+      const ptRaw = String(pRef.ptype || P.pier || "multi").toLowerCase();
+      const cwStyle = String(shpLive.pier_wall_cutwater || "semicircular").toLowerCase();
+      const capProf = String(shpLive.pier_cap_profile || "curved").toLowerCase();
+      const hasCollar = shpLive.pier_col_collar !== false;
+      const yCapTopS = yBot + 29;
+      const capHs = 8, stemHs = Math.max(12, Math.min(20, infoY - 12 - (yCapTopS + capHs)));
+      const capWfull = Math.max(46, (W - 0.6) * sc);
+      const xCapL = cx - capWfull / 2, xCapR = cx + capWfull / 2;
+      const yCapBotS = yCapTopS + capHs;
+      const yStemBotS = yCapBotS + stemHs;
+      const drawCapSil = (stemWpx) => {
+        if (capProf === "flat" || ptRaw === "wall" || stemWpx >= capWfull - 6) {
+          o += `<rect x="${xCapL.toFixed(1)}" y="${yCapTopS.toFixed(1)}" width="${capWfull.toFixed(1)}" height="${capHs}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1"/>`;
+        } else {
+          const ySh = yCapTopS + capHs * 0.45;
+          o += `<polygon points="${xCapL.toFixed(1)},${yCapTopS.toFixed(1)} ${xCapR.toFixed(1)},${yCapTopS.toFixed(1)} ${xCapR.toFixed(1)},${ySh.toFixed(1)} ${(cx + stemWpx / 2).toFixed(1)},${yCapBotS.toFixed(1)} ${(cx - stemWpx / 2).toFixed(1)},${yCapBotS.toFixed(1)} ${xCapL.toFixed(1)},${ySh.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1"/>`;
+        }
+      };
+      let pSilLbl = "";
+      if (ptRaw === "wall") {
+        const wWallPx = Math.max(42, capWfull * 0.90);
+        drawCapSil(wWallPx);
+        o += `<rect x="${(cx - wWallPx / 2).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${wWallPx.toFixed(1)}" height="${stemHs.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.1"/>`;
+        if (cwStyle !== "square") {
+          const cwPx = clamp(wWallPx * 0.14, 5, 14);
+          o += `<line x1="${(cx - wWallPx / 2 + cwPx).toFixed(1)}" y1="${yCapBotS.toFixed(1)}" x2="${(cx - wWallPx / 2 + cwPx).toFixed(1)}" y2="${yStemBotS.toFixed(1)}" stroke="var(--sketch)" stroke-width="0.85" stroke-dasharray="2.5 1.5"/>`;
+          o += `<line x1="${(cx + wWallPx / 2 - cwPx).toFixed(1)}" y1="${yCapBotS.toFixed(1)}" x2="${(cx + wWallPx / 2 - cwPx).toFixed(1)}" y2="${yStemBotS.toFixed(1)}" stroke="var(--sketch)" stroke-width="0.85" stroke-dasharray="2.5 1.5"/>`;
+        }
+        pSilLbl = `WALL PIER (${cwStyle === "pointed" ? "60° Pointed" : cwStyle === "square" ? "Square" : "Semicirc."} Cutwater)`;
+      } else if (ptRaw === "hammer") {
+        const wHamPx = clamp(capWfull * 0.42, 20, capWfull * 0.52);
+        drawCapSil(wHamPx);
+        o += `<rect x="${(cx - wHamPx / 2).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${wHamPx.toFixed(1)}" height="${stemHs.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.1"/>`;
+        pSilLbl = `HAMMERHEAD PIER (${capProf} cap)`;
+      } else if (ptRaw === "single" || ptRaw === "circ") {
+        const dCol = clamp((pRef.best?.d || 1.4) * sc, 9, 18);
+        drawCapSil(dCol);
+        o += `<rect x="${(cx - dCol / 2).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${dCol.toFixed(1)}" height="${stemHs.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.1"/>`;
+        if (hasCollar) {
+          o += `<rect x="${(cx - dCol * 0.62).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${(dCol * 1.24).toFixed(1)}" height="2.4" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="0.8"/>`;
+          o += `<rect x="${(cx - dCol * 0.62).toFixed(1)}" y="${(yStemBotS - 2.4).toFixed(1)}" width="${(dCol * 1.24).toFixed(1)}" height="2.4" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="0.8"/>`;
+        }
+        pSilLbl = `SINGLE CIRCULAR PIER (Ø${f2d(pRef.best?.d || 1.4)}m)`;
+      } else {
+        const ncS = Math.max(2, Math.min(5, Number(pRef.nCol || P.pierCols || 2)));
+        const dCol = clamp((pRef.best?.d || 1.2) * sc, 7.5, 14);
+        const spanC = Math.max(dCol * 2, capWfull - 2.2 * dCol);
+        drawCapSil(spanC + dCol);
+        for (let ic = 0; ic < ncS; ic++) {
+          const xcc = cx - spanC / 2 + (ic * spanC) / Math.max(1, ncS - 1);
+          o += `<rect x="${(xcc - dCol / 2).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${dCol.toFixed(1)}" height="${stemHs.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.05"/>`;
+          if (hasCollar) {
+            o += `<rect x="${(xcc - dCol * 0.62).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${(dCol * 1.24).toFixed(1)}" height="2.2" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="0.75"/>`;
+            o += `<rect x="${(xcc - dCol * 0.62).toFixed(1)}" y="${(yStemBotS - 2.2).toFixed(1)}" width="${(dCol * 1.24).toFixed(1)}" height="2.2" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="0.75"/>`;
+          }
+        }
+        pSilLbl = `MULTI-COL PIER (${ncS}×Ø${f2d(pRef.best?.d || 1.2)}m)`;
+      }
+      o += `<text x="${cx.toFixed(1)}" y="${(yStemBotS + 8.5).toFixed(1)}" font-size="7.4" font-weight="800" text-anchor="middle" fill="var(--ink2)">${escS(pSilLbl)}</text>`;
     }
 
     // Centerline (CL) & Crisp Non-Overlapping Dimensions (CL cleanly above Overall W!)
@@ -661,7 +742,14 @@
         const zTop = hasCapTopOv ? Number(o2.capTopRl) : (o2.foundingRl != null ? (o2.foundingRl + tf) : (glLocal - Math.max(0.5, Math.min((f.Df || 2.0) - tf, 2.0))));
         topY = Math.min(axB - h - 5, Math.max(minTopY != null ? minTopY : 0, hasCapTopOv ? 0 : (py(glLocal) + 2), py(zTop)));
         leftX = fx - w / 2; rightX = fx + w / 2;
-        svg += `<rect x="${leftX.toFixed(1)}" y="${topY.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" ${concS}/>`;
+        const ftgP = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get().footing_profile : "sloped";
+        if (ftgP === "flat") {
+          svg += `<rect x="${leftX.toFixed(1)}" y="${topY.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" ${concS}/>`;
+        } else {
+          const he = h * 0.52, sW = (o2.stemW || 10) + 3;
+          const xSL = Math.max(leftX + 2, baseCx - sW / 2), xSR = Math.min(rightX - 2, baseCx + sW / 2);
+          svg += `<polygon points="${leftX.toFixed(1)},${(topY + h).toFixed(1)} ${rightX.toFixed(1)},${(topY + h).toFixed(1)} ${rightX.toFixed(1)},${(topY + h - he).toFixed(1)} ${xSR.toFixed(1)},${topY.toFixed(1)} ${xSL.toFixed(1)},${topY.toFixed(1)} ${leftX.toFixed(1)},${(topY + h - he).toFixed(1)}" ${concS}/>`;
+        }
         svg += `<rect x="${(leftX - 2).toFixed(1)}" y="${(topY + h).toFixed(1)}" width="${(w + 4).toFixed(1)}" height="2.8" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.6"/>`;
       } else {
         const tc = f.tc || 1.4;
@@ -871,21 +959,37 @@
           s += `<rect x="${(cxP - bwP / 2).toFixed(1)}" y="${yBotDeck.toFixed(1)}" width="${bwP.toFixed(1)}" height="${brgPx.toFixed(1)}" fill="var(--steelDark)" stroke="var(--sketch)" stroke-width="0.8"/>`;
         }
         const yCapT = yBotDeck + brgPx;
-        if (ptype === "hammer") {
-          // Tapered cantilevered hammerhead cap sloping cleanly down to stem
-          const yShoulder = yCapT + capH * 0.42;
+        const shpEl = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get() : {};
+        const cwEl = String(shpEl.pier_wall_cutwater || "semicircular").toLowerCase();
+        const pcEl = String(shpEl.pier_cap_profile || "curved").toLowerCase();
+        const colCollarEl = shpEl.pier_col_collar !== false;
+        if (ptype === "hammer" || (ptype !== "wall" && pcEl !== "flat")) {
+          const yShoulder = yCapT + capH * 0.45;
           s += `<polygon points="${(cxP - capW / 2).toFixed(1)},${yCapT.toFixed(1)} ${(cxP + capW / 2).toFixed(1)},${yCapT.toFixed(1)} ${(cxP + capW / 2).toFixed(1)},${yShoulder.toFixed(1)} ${(cxP + pw / 2).toFixed(1)},${yShaftTop.toFixed(1)} ${(cxP - pw / 2).toFixed(1)},${yShaftTop.toFixed(1)} ${(cxP - capW / 2).toFixed(1)},${yShoulder.toFixed(1)}" ${concS}/>`;
         } else {
           s += `<rect x="${(cxP - capW / 2).toFixed(1)}" y="${yCapT.toFixed(1)}" width="${capW.toFixed(1)}" height="${capH.toFixed(1)}" ${concS}/>`;
         }
         s += `<rect x="${(cxP - pw / 2).toFixed(1)}" y="${yShaftTop.toFixed(1)}" width="${pw.toFixed(1)}" height="${shaftH.toFixed(1)}" ${concS}/>`;
-        if (ptype === "multi") {
-          // Subtle hidden-column dashed centerline distinguishing multi-column frame in side elevation
+        if (ptype === "wall") {
+          if (cwEl !== "square") {
+            s += `<line x1="${(cxP - pw * 0.25).toFixed(1)}" y1="${(yShaftTop + 1).toFixed(1)}" x2="${(cxP - pw * 0.25).toFixed(1)}" y2="${(fRes.topY - 1).toFixed(1)}" stroke="var(--sketch)" stroke-opacity=".48" stroke-width="0.8" stroke-dasharray="2.5 2"/>`;
+            s += `<line x1="${(cxP + pw * 0.25).toFixed(1)}" y1="${(yShaftTop + 1).toFixed(1)}" x2="${(cxP + pw * 0.25).toFixed(1)}" y2="${(fRes.topY - 1).toFixed(1)}" stroke="var(--sketch)" stroke-opacity=".48" stroke-width="0.8" stroke-dasharray="2.5 2"/>`;
+          }
+        } else if (ptype === "multi") {
           s += `<line x1="${cxP.toFixed(1)}" y1="${(yShaftTop + 1).toFixed(1)}" x2="${cxP.toFixed(1)}" y2="${(fRes.topY - 1).toFixed(1)}" stroke="var(--sketch)" stroke-opacity=".42" stroke-width="0.8" stroke-dasharray="3 2"/>`;
-        } else if (ptype === "single") {
+          if (colCollarEl && shaftH > 10) {
+            s += `<rect x="${(cxP - pw * 0.62).toFixed(1)}" y="${yShaftTop.toFixed(1)}" width="${(pw * 1.24).toFixed(1)}" height="2.4" ${concS}/>`;
+            s += `<rect x="${(cxP - pw * 0.62).toFixed(1)}" y="${(fRes.topY - 2.4).toFixed(1)}" width="${(pw * 1.24).toFixed(1)}" height="2.4" ${concS}/>`;
+          }
+        } else if (ptype === "single" || ptype === "circ") {
           s += `<line x1="${(cxP - pw * 0.22).toFixed(1)}" y1="${(yShaftTop + 1).toFixed(1)}" x2="${(cxP - pw * 0.22).toFixed(1)}" y2="${(fRes.topY - 1).toFixed(1)}" stroke="var(--panel)" stroke-opacity=".48" stroke-width="1"/>`;
+          if (colCollarEl && shaftH > 10) {
+            s += `<rect x="${(cxP - pw * 0.62).toFixed(1)}" y="${yShaftTop.toFixed(1)}" width="${(pw * 1.24).toFixed(1)}" height="2.4" ${concS}/>`;
+            s += `<rect x="${(cxP - pw * 0.62).toFixed(1)}" y="${(fRes.topY - 2.4).toFixed(1)}" width="${(pw * 1.24).toFixed(1)}" height="2.4" ${concS}/>`;
+          }
         }
-        s += `<text x="${cxP.toFixed(1)}" y="${axB + 13}" font-size="9" font-weight="800" text-anchor="middle" fill="var(--ink)">${escS(sl.name)}</text>`;
+        const pKindBadge = ptype === "wall" ? "Wall" : ptype === "hammer" ? "Hammer" : (ptype === "single" || ptype === "circ") ? "1-Col" : `${p.nCol || P.pierCols || 2}-Col`;
+        s += `<text x="${cxP.toFixed(1)}" y="${axB + 13}" font-size="8.6" font-weight="800" text-anchor="middle" fill="var(--ink)">${escS(sl.name)} (${pKindBadge})</text>`;
         if (sl.founding_rl_m != null) {
           const pTag = sl.is_manual_pier_h && sl.pier_shaft_h_m != null
             ? ` · H=${f1d(sl.pier_shaft_h_m)}m`
@@ -1447,9 +1551,50 @@
         s += `<circle cx="${cx}" cy="${yw}" r="${((f.D || 5) / 2) * scP}" fill="var(--panel)" stroke="var(--sketch)" stroke-width="1.4"/>`;
         s += `<circle cx="${cx}" cy="${yw}" r="${((f.di || 3.5) / 2) * scP}" fill="var(--earth)" stroke="var(--sketch)" stroke-dasharray="3 2"/>`;
       }
-    } else {
-      const swP = Math.max(6, Math.min(pw * scP * 0.28, 20));
-      s += `<rect x="${cx - swP / 2}" y="${cy - (ph * scP) * 0.42}" width="${swP}" height="${(ph * scP) * 0.84}" fill="none" stroke="var(--sketch)" stroke-dasharray="3 2" stroke-width="1"/>`;
+    }
+    // Draw exact 3D-synced Pier or Abutment Stem Footprint on EVERY Foundation Plan (Pile, Well, Open, Raft — K-231!)
+    {
+      const shpF = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get() : {};
+      const swP = Math.max(7, Math.min(pw * scP * 0.26, 20));
+      const hPl = ph * scP;
+      if (isAbutF) {
+        const abT = String((typeof P !== "undefined" && P && P.abutType) || "wall").toLowerCase();
+        if (abT === "spill") {
+          [-0.32, 0, 0.32].forEach(frac => {
+            s += `<circle cx="${cx}" cy="${(cy + frac * hPl).toFixed(1)}" r="${(swP * 0.48).toFixed(1)}" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="1.15"/>`;
+          });
+        } else {
+          s += `<rect x="${(cx - swP / 2).toFixed(1)}" y="${(cy - hPl * 0.44).toFixed(1)}" width="${swP.toFixed(1)}" height="${(hPl * 0.88).toFixed(1)}" fill="var(--concrete)" fill-opacity=".55" stroke="var(--ink)" stroke-width="1.15"/>`;
+          if (abT === "counterfort" || abT === "cfort") {
+            const cfW = Math.max(8, pw * scP * 0.28);
+            [-0.30, 0, 0.30].forEach(frac => {
+              s += `<rect x="${(cx - swP / 2 - cfW).toFixed(1)}" y="${(cy + frac * hPl - 2.5).toFixed(1)}" width="${cfW.toFixed(1)}" height="5" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="0.95"/>`;
+            });
+          }
+        }
+      } else {
+        const pT = String((rLive && rLive.pier && rLive.pier.ptype) || (typeof P !== "undefined" && P && P.pier) || "wall").toLowerCase();
+        const cwF = String(shpF.pier_wall_cutwater || "semicircular").toLowerCase();
+        if (pT === "single" || pT === "circ") {
+          s += `<circle cx="${cx}" cy="${cy}" r="${(swP * 0.58).toFixed(1)}" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="1.2"/>`;
+        } else if (pT === "multi") {
+          const ncF = Math.max(2, Math.min(5, Number((rLive && rLive.pier && rLive.pier.nCol) || (typeof P !== "undefined" && P && P.pierCols) || 2)));
+          const spanF = hPl * 0.62;
+          for (let ic = 0; ic < ncF; ic++) {
+            const ycf = cy - spanF / 2 + (ic * spanF) / Math.max(1, ncF - 1);
+            s += `<circle cx="${cx}" cy="${ycf.toFixed(1)}" r="${(swP * 0.50).toFixed(1)}" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="1.2"/>`;
+          }
+        } else {
+          const wallLenPx = pT === "hammer" ? Math.max(swP * 2.0, hPl * 0.44) : (hPl * 0.84);
+          const rxW = cwF === "square" ? 0 : swP / 2;
+          if (cwF === "pointed") {
+            const prow = swP * 0.72, hs = Math.max(4, wallLenPx / 2 - prow);
+            s += `<polygon points="${cx},${(cy - hs - prow).toFixed(1)} ${(cx + swP / 2).toFixed(1)},${(cy - hs).toFixed(1)} ${(cx + swP / 2).toFixed(1)},${(cy + hs).toFixed(1)} ${cx},${(cy + hs + prow).toFixed(1)} ${(cx - swP / 2).toFixed(1)},${(cy + hs).toFixed(1)} ${(cx - swP / 2).toFixed(1)},${(cy - hs).toFixed(1)}" fill="var(--concrete)" fill-opacity=".62" stroke="var(--ink)" stroke-width="1.2"/>`;
+          } else {
+            s += `<rect x="${(cx - swP / 2).toFixed(1)}" y="${(cy - wallLenPx / 2).toFixed(1)}" width="${swP.toFixed(1)}" height="${wallLenPx.toFixed(1)}" rx="${rxW.toFixed(1)}" ry="${rxW.toFixed(1)}" fill="var(--concrete)" fill-opacity=".62" stroke="var(--ink)" stroke-width="1.2"/>`;
+          }
+        }
+      }
     }
     s += `</g>`;
     if (skDegF > 0) {
@@ -1522,10 +1667,24 @@
   window.pmPlot = proPmPlot;
   window.foundSVG = proFoundSVG;
 
-  if (typeof tab !== "undefined" && tab !== "psc" && typeof res !== "undefined" && res) {
+  function _redrawLive2DSketches() {
     try {
+      const rLive = (typeof res !== "undefined" && res) ? res : null;
+      if (!rLive) return;
       const sk = document.getElementById("sketch");
-      if (sk) sk.innerHTML = res.long ? proSketchLong(res) : proSketch(res);
-    } catch (e) { console.error("[diagrams_pro init]", e); }
+      if (sk && (typeof tab === "undefined" || tab !== "psc")) {
+        if (rLive.long) sk.innerHTML = proSketchLong(rLive);
+        else if (rLive.P && rLive.P.type === "boxb") sk.innerHTML = proSketchBox(rLive);
+        else sk.innerHTML = proSketch(rLive);
+      }
+      if (typeof tab !== "undefined" && tab === "found" && typeof render === "function") {
+        render();
+      }
+    } catch (e) { console.error("[diagrams_pro redraw]", e); }
+  }
+  window.addEventListener("dl-component-shapes-changed", _redrawLive2DSketches);
+
+  if (typeof tab !== "undefined" && tab !== "psc" && typeof res !== "undefined" && res) {
+    _redrawLive2DSketches();
   }
 })();

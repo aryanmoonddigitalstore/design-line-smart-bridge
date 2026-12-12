@@ -196,42 +196,37 @@ def build_pile_pier_spec(
         L_pile *= 1000.0
     L_pile = round(L_pile)
 
-    # 3D-Synced Pier Shape, Cutwater, Cap Profile & Foundation Type (ALL Permutations Connected to Variables!)
+    # 3D-Synced Pier Shape, Cutwater, Cap Profile & Foundation Type (Canonical Resolver — 1:1 3D Parity!)
+    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
     pr_res = (app_res.get("pier") if isinstance(app_res, dict) and isinstance(app_res.get("pier"), dict) else {})
     pr_f_res = (pr_res.get("f") if isinstance(pr_res.get("f"), dict) else {})
-    s_cfg = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else (
-        ov.get("shape_cfg") if isinstance(ov.get("shape_cfg"), dict) else (
-            P.get("componentShapes") if isinstance(P.get("componentShapes"), dict) else {}
-        )
+    s_cfg_in = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else (
+        ov.get("shape_cfg") if isinstance(ov.get("shape_cfg"), dict) else None
     )
-    raw_pt = str(ov.get("pier_type") or P.get("pier") or P.get("pierType") or pr_res.get("ptype") or "wall").strip().lower()
-    if any(k in raw_pt for k in ("multi", "twin", "portal", "vshape", "2col", "3col")):
-        pier_type = "multi"
-    elif "hammer" in raw_pt:
-        pier_type = "hammer"
-    elif any(k in raw_pt for k in ("circ", "round", "single")):
-        pier_type = "circ"
+    resolved = resolve_bridge_3d_to_2d_state(
+        app_P=P, app_res=app_res, component_shapes=s_cfg_in,
+        default_pier="wall", default_found="pile",
+    )
+    s_cfg = resolved["component_shapes"]
+    if ov.get("pier_type"):
+        from app.component_shape_settings import normalize_pier_type
+        pier_type = normalize_pier_type(ov.get("pier_type"), fallback=resolved["pier_type"])
     else:
-        pier_type = "wall"
-    pier_n_cols = max(2, min(5, int(ov.get("pier_n_cols") or pr_res.get("nCol") or P.get("pierCols") or (3 if deck_w >= 13500.0 else 2)))) if pier_type == "multi" else 1
-    pier_wall_cutwater = str(ov.get("pier_wall_cutwater") or s_cfg.get("pier_wall_cutwater") or "semicircular").strip().lower()
+        pier_type = resolved["pier_type"]
+    pier_n_cols = max(2, min(5, int(ov.get("pier_n_cols") or resolved["pier_n_cols"] or (3 if deck_w >= 13500.0 else 2)))) if pier_type == "multi" else 1
+    pier_wall_cutwater = str(ov.get("pier_wall_cutwater") or resolved["pier_wall_cutwater"] or "semicircular").strip().lower()
     if pier_wall_cutwater not in ("semicircular", "pointed", "square"):
         pier_wall_cutwater = "semicircular"
-    pier_cap_profile = str(ov.get("pier_cap_profile") or s_cfg.get("pier_cap_profile") or "chamfered").strip().lower()
+    pier_cap_profile = str(ov.get("pier_cap_profile") or resolved["pier_cap_profile"] or "curved").strip().lower()
     if pier_cap_profile not in ("curved", "chamfered", "flat"):
-        pier_cap_profile = "chamfered"
-    raw_fp = str(ov.get("found_pier") or P.get("foundPier") or P.get("pf") or "").strip().lower()
-    if not raw_fp or raw_fp == "auto":
-        raw_fp = str(pr_res.get("kind") or pr_f_res.get("kind") or P.get("foundAbut") or P.get("found") or "pile").strip().lower()
-    if "well" in raw_fp:
-        found_pier = "well"
-    elif "raft" in raw_fp:
-        found_pier = "raft"
-    elif "open" in raw_fp or "spread" in raw_fp:
-        found_pier = "open"
+        pier_cap_profile = "curved"
+    pier_col_collar = bool(ov.get("pier_col_collar") if ov.get("pier_col_collar") is not None else resolved["pier_col_collar"])
+    if ov.get("found_pier"):
+        from app.component_shape_settings import normalize_found_kind
+        found_pier = normalize_found_kind(ov.get("found_pier"), fallback=resolved["found_pier"])
     else:
-        found_pier = "pile"
-    footing_profile = str(ov.get("footing_profile") or s_cfg.get("footing_profile") or "sloped").strip().lower()
+        found_pier = resolved["found_pier"]
+    footing_profile = str(ov.get("footing_profile") or resolved["footing_profile"] or "sloped").strip().lower()
     if footing_profile not in ("sloped", "stepped", "flat"):
         footing_profile = "sloped"
     footing_edge_ratio = max(0.35, min(0.85, float(ov.get("footing_edge_ratio") or s_cfg.get("footing_edge_ratio") or 0.50)))
@@ -242,14 +237,16 @@ def build_pile_pier_spec(
     well_stein = round(max(800.0, well_outer_d * 0.14))
     well_inner_d = round(max(2000.0, well_outer_d - 2.0 * well_stein))
 
-    # Wall / Circular / Multi-Column Pier Geometry
+    # Wall / Hammerhead / Circular / Multi-Column Pier Geometry
     T_pier = float(ov.get("T_pier") or ov.get("pierD") or ov.get("by") or P.get("pierT") or P.get("pT") or 1200.0)
     if T_pier < 20.0:
         T_pier *= 1000.0
     T_pier = round(T_pier)
     R_cw = round(T_pier * 0.5)
     W_pier_tot = round(min(W_pcap_TT - 1000.0, max(deck_w - 400.0, (n_girders - 1) * girder_spacing + 1800.0)))
-    L_pier_straight = round(max(2000.0, W_pier_tot - 2.0 * R_cw))
+    # Hammerhead stem is an elongated central cutwater stem (~2700 + T_pier, ~40-48% of cap length), NEVER a thin single pole!
+    W_pier_stem = round(min(W_pier_tot * 0.62, max(2.2 * T_pier, 2700.0 + T_pier))) if pier_type == "hammer" else W_pier_tot
+    L_pier_straight = round(max(600.0 if pier_type == "hammer" else 2000.0, W_pier_stem - 2.0 * R_cw))
     H_pier = float(ov.get("H_pier") or ov.get("hz") or P.get("pierH") or P.get("H") or 5500.0)
     if H_pier < 50.0:
         H_pier *= 1000.0
@@ -328,12 +325,14 @@ def build_pile_pier_spec(
         "T_pier": T_pier,
         "R_cw": R_cw,
         "W_pier_tot": W_pier_tot,
+        "W_pier_stem": W_pier_stem,
         "L_pier_straight": L_pier_straight,
         "H_pier": H_pier,
         "pier_type": pier_type,
         "pier_n_cols": pier_n_cols,
         "pier_wall_cutwater": pier_wall_cutwater,
         "pier_cap_profile": pier_cap_profile,
+        "pier_col_collar": pier_col_collar,
         "found_pier": found_pier,
         "footing_profile": footing_profile,
         "footing_edge_ratio": footing_edge_ratio,
@@ -423,49 +422,93 @@ def build_pile_pier_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
         zp = zb + 180.0 + k * (zt - zb - 360.0) / 4.0
         _add("P5", [(x0, y0, zp), (x1, y0, zp), (x1, y1, zp), (x0, y1, zp), (x0, y0, zp)], 16, "#0284c7", "REBAR_STIRRUP")
 
-    # 2. Pier Bored Piles (P6, P7, P8)
-    r_cage = Dp * 0.5 - float(spec["cov_pile"]) - 15.0
-    for ix in range(Npx):
-        px = -Lx * 0.5 + ep + ix * Sp
-        for iy in range(Npy):
-            py = -Wy * 0.5 + ep + iy * Sp
-            for bi in range(12):
-                ang = bi * (2.0 * math.pi / 12.0)
-                bx, by = px + r_cage * math.cos(ang), py + r_cage * math.sin(ang)
-                _add("P6", [(bx, by, -L_p_vis), (bx, by, 1000.0), (px + (r_cage - 200.0) * math.cos(ang), py + (r_cage - 200.0) * math.sin(ang), 1000.0)], 20, "#b91c1c")
-            for zp in (-250.0, -750.0, -1800.0, -3200.0):
-                ring = [(px + r_cage * math.cos(k * math.pi / 8.0), py + r_cage * math.sin(k * math.pi / 8.0), zp) for k in range(17)]
-                _add("P7" if zp > -1100.0 else "P8", ring, 12 if zp > -1100.0 else 10, "#059669", "REBAR_STIRRUP")
+    # 2. Foundation Below Cap (Synced 1:1 with found_pier: pile | well | open | raft!)
+    fp_kind_3d = str(spec.get("found_pier") or "pile").lower()
+    pt_3d = str(spec.get("pier_type") or "wall").lower()
+    cw_3d = str(spec.get("pier_wall_cutwater") or "semicircular").lower()
+    if fp_kind_3d == "pile":
+        r_cage = Dp * 0.5 - float(spec["cov_pile"]) - 15.0
+        for ix in range(Npx):
+            px = -Lx * 0.5 + ep + ix * Sp
+            for iy in range(Npy):
+                py = -Wy * 0.5 + ep + iy * Sp
+                for bi in range(12):
+                    ang = bi * (2.0 * math.pi / 12.0)
+                    bx, by = px + r_cage * math.cos(ang), py + r_cage * math.sin(ang)
+                    _add("P6", [(bx, by, -L_p_vis), (bx, by, 1000.0), (px + (r_cage - 200.0) * math.cos(ang), py + (r_cage - 200.0) * math.sin(ang), 1000.0)], 20, "#b91c1c")
+                for zp in (-250.0, -750.0, -1800.0, -3200.0):
+                    ring = [(px + r_cage * math.cos(k * math.pi / 8.0), py + r_cage * math.sin(k * math.pi / 8.0), zp) for k in range(17)]
+                    _add("P7" if zp > -1100.0 else "P8", ring, 12 if zp > -1100.0 else 10, "#059669", "REBAR_STIRRUP")
+    elif fp_kind_3d == "well":
+        r_wo = 0.5 * float(spec.get("well_outer_d") or 6500.0)
+        r_wi = 0.5 * float(spec.get("well_inner_d") or 4600.0)
+        r_wm = 0.5 * (r_wo + r_wi)
+        for bi in range(20):
+            ang = bi * (2.0 * math.pi / 20.0)
+            _add("P6", [(r_wm * math.cos(ang), r_wm * math.sin(ang), -L_p_vis), (r_wm * math.cos(ang), r_wm * math.sin(ang), Dc - cp)], 20, "#b91c1c")
+        for zp in (-400.0, -1400.0, -2600.0, -3800.0):
+            ring = [(r_wm * math.cos(k * math.pi / 12.0), r_wm * math.sin(k * math.pi / 12.0), zp) for k in range(25)]
+            _add("P7", ring, 12, "#059669", "REBAR_STIRRUP")
 
-    # 3. Semicircular-Cutwater Wall Pier Verticals (W1, W3) & Full Stadium Hoops (W2)
+    # 3. 3D-Synced Pier Shaft Cage (wall | hammer | multi | circ)
     xp_in = Tp * 0.5 - cw
     r_in = Rcw - cw
     z_top_pier = Dc + Hp
-    # Straight faces
-    for i in range(max(10, int(Ls // 350))):
-        yy = -Ls * 0.5 + i * Ls / max(1, max(10, int(Ls // 350)) - 1)
-        for sgn in (-1.0, 1.0):
-            _add("W1", [(sgn * (xp_in + 280.0), yy, zb + 60.0), (sgn * xp_in, yy, zb + 60.0), (sgn * xp_in, yy, z_top_pier + Hpc - cw)], 20, "#dc2626")
-    # Semicircular Cutwaters both ends (W3) — symmetric on BOTH semicircular noses matching W2 stadium hoops!
-    for end_s in (-1.0, 1.0):
-        yc_end = end_s * Ls * 0.5
-        for k in range(1, 7):
-            ang = -math.pi * 0.5 + k * math.pi / 7.0
-            bx = r_in * math.sin(ang)
-            by = yc_end + end_s * r_in * math.cos(ang)
-            _add("W3", [(bx, by, zb + 60.0), (bx, by, z_top_pier + Hpc - cw)], 16, "#ea580c")
-    # Stadium-shaped horizontal hoops (W2) wrapping BOTH semicircular cutwaters!
-    for k in range(max(8, int(Hp // 380))):
-        zz = Dc + 150.0 + k * (Hp - 300.0) / max(1, max(8, int(Hp // 380)) - 1)
-        stadium = []
-        for s in range(9):
-            a = -math.pi * 0.5 + s * math.pi / 8.0
-            stadium.append((r_in * math.sin(a), Ls * 0.5 + r_in * math.cos(a), zz))
-        for s in range(9):
-            a = math.pi * 0.5 + s * math.pi / 8.0
-            stadium.append((r_in * math.sin(a), -Ls * 0.5 + r_in * math.cos(a), zz))
-        stadium.append(stadium[0])
-        _add("W2", stadium, 16, "#0284c7", "REBAR_STIRRUP")
+    W_stem_3d = float(spec.get("W_pier_stem") or spec["W_pier_tot"])
+    col_ys_3d: list[float] = []
+    if pt_3d == "circ":
+        col_ys_3d = [0.0]
+        for bi in range(16):
+            ang = bi * (2.0 * math.pi / 16.0)
+            bx, by = r_in * math.cos(ang), r_in * math.sin(ang)
+            _add("W1", [(bx, by, zb + 60.0), (bx, by, z_top_pier + Hpc - cw)], 20, "#dc2626")
+        for k in range(max(8, int(Hp // 380))):
+            zz = Dc + 150.0 + k * (Hp - 300.0) / max(1, max(8, int(Hp // 380)) - 1)
+            ring = [(r_in * math.cos(s * math.pi / 8.0), r_in * math.sin(s * math.pi / 8.0), zz) for s in range(17)]
+            _add("W2", ring, 16, "#0284c7", "REBAR_STIRRUP")
+    elif pt_3d == "multi":
+        nc_3d = max(2, min(5, int(spec.get("pier_n_cols") or 2)))
+        span_c_3d = max(2.0 * Tp, float(spec["W_pier_tot"]) - 2.0 * Tp)
+        col_ys_3d = [-0.5 * span_c_3d + ic * (span_c_3d / max(1, nc_3d - 1)) for ic in range(nc_3d)]
+        for yc_3d in col_ys_3d:
+            for bi in range(12):
+                ang = bi * (2.0 * math.pi / 12.0)
+                bx, by = r_in * math.cos(ang), yc_3d + r_in * math.sin(ang)
+                _add("W1", [(bx, by, zb + 60.0), (bx, by, z_top_pier + Hpc - cw)], 20, "#dc2626")
+            for k in range(max(8, int(Hp // 380))):
+                zz = Dc + 150.0 + k * (Hp - 300.0) / max(1, max(8, int(Hp // 380)) - 1)
+                ring = [(r_in * math.cos(s * math.pi / 8.0), yc_3d + r_in * math.sin(s * math.pi / 8.0), zz) for s in range(17)]
+                _add("W2", ring, 16, "#0284c7", "REBAR_STIRRUP")
+    else:
+        # Wall Pier or Hammerhead Elongated Cutwater Stem (Ls = L_pier_straight already synced to W_pier_stem!)
+        n_st_b = max(6 if pt_3d == "hammer" else 10, int(Ls // 350))
+        for i in range(n_st_b):
+            yy = -Ls * 0.5 + i * Ls / max(1, n_st_b - 1)
+            for sgn in (-1.0, 1.0):
+                _add("W1", [(sgn * (xp_in + 280.0), yy, zb + 60.0), (sgn * xp_in, yy, zb + 60.0), (sgn * xp_in, yy, z_top_pier + Hpc - cw)], 20, "#dc2626")
+        if cw_3d != "square":
+            for end_s in (-1.0, 1.0):
+                yc_end = end_s * Ls * 0.5
+                for k in range(1, 7):
+                    ang = -math.pi * 0.5 + k * math.pi / 7.0
+                    bx = r_in * math.sin(ang)
+                    by = yc_end + end_s * r_in * math.cos(ang)
+                    _add("W3", [(bx, by, zb + 60.0), (bx, by, z_top_pier + Hpc - cw)], 16, "#ea580c")
+        for k in range(max(8, int(Hp // 380))):
+            zz = Dc + 150.0 + k * (Hp - 300.0) / max(1, max(8, int(Hp // 380)) - 1)
+            if cw_3d == "square":
+                hy_sq = 0.5 * W_stem_3d - cw
+                hoop = [(-xp_in, -hy_sq, zz), (xp_in, -hy_sq, zz), (xp_in, hy_sq, zz), (-xp_in, hy_sq, zz), (-xp_in, -hy_sq, zz)]
+            else:
+                hoop = []
+                for s in range(9):
+                    a = -math.pi * 0.5 + s * math.pi / 8.0
+                    hoop.append((r_in * math.sin(a), Ls * 0.5 + r_in * math.cos(a), zz))
+                for s in range(9):
+                    a = math.pi * 0.5 + s * math.pi / 8.0
+                    hoop.append((r_in * math.sin(a), -Ls * 0.5 + r_in * math.cos(a), zz))
+                hoop.append(hoop[0])
+            _add("W2", hoop, 16, "#0284c7", "REBAR_STIRRUP")
 
     # 4. Flared Pier Cap Top/Bot Longitudinal (C1, C2) & 6-Legged Trapezoidal Closed Stirrups (C4)!
     xc0, xc1 = -Wpc * 0.5 + cw, Wpc * 0.5 - cw
@@ -491,24 +534,40 @@ def build_pile_pier_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
                 if z < -L_p_vis - 1.0 or z > z_top_pier + Hpc + 1.0:
                     protrusions += 1
                 elif z < -1.0:
-                    # Inside one of the Npx x Npy bored piles
-                    in_pile = False
-                    for ix in range(Npx):
-                        px_c = -Lx * 0.5 + ep + ix * Sp
-                        for iy in range(Npy):
-                            py_c = -Wy * 0.5 + ep + iy * Sp
-                            if math.hypot(x - px_c, y - py_c) <= Dp * 0.5 + 1.0:
-                                in_pile = True
+                    if fp_kind_3d == "well":
+                        r_wo = 0.5 * float(spec.get("well_outer_d") or 6500.0)
+                        if math.hypot(x, y) > r_wo + 1.0:
+                            protrusions += 1
+                    elif fp_kind_3d == "pile":
+                        in_pile = False
+                        for ix in range(Npx):
+                            px_c = -Lx * 0.5 + ep + ix * Sp
+                            for iy in range(Npy):
+                                py_c = -Wy * 0.5 + ep + iy * Sp
+                                if math.hypot(x - px_c, y - py_c) <= Dp * 0.5 + 1.0:
+                                    in_pile = True
+                                    break
+                            if in_pile:
                                 break
-                        if in_pile:
-                            break
-                    if not in_pile:
+                        if not in_pile:
+                            protrusions += 1
+                    else:
                         protrusions += 1
                 elif z <= Dc + 1.0:
-                    if abs(x) > Lx * 0.5 + 1.0 or abs(y) > Wy * 0.5 + 1.0:
+                    if fp_kind_3d == "well":
+                        r_wo_c = 0.5 * float(spec.get("well_outer_d") or 6500.0)
+                        if not (math.hypot(x, y) <= r_wo_c + 1.0 or (abs(x) <= Lx * 0.5 + 1.0 and abs(y) <= Wy * 0.5 + 1.0)):
+                            protrusions += 1
+                    elif abs(x) > Lx * 0.5 + 1.0 or abs(y) > Wy * 0.5 + 1.0:
                         protrusions += 1
                 elif z <= z_top_pier + 1.0:
-                    if abs(y) <= Ls * 0.5 + 1.0:
+                    if pt_3d in ("circ", "multi"):
+                        if not any(math.hypot(x, y - yc_v) <= Rcw + 1.0 for yc_v in (col_ys_3d or [0.0])):
+                            protrusions += 1
+                    elif cw_3d == "square":
+                        if abs(x) > Tp * 0.5 + 1.0 or abs(y) > 0.5 * W_stem_3d + 1.0:
+                            protrusions += 1
+                    elif abs(y) <= Ls * 0.5 + 1.0:
                         if abs(x) > Tp * 0.5 + 1.0:
                             protrusions += 1
                     else:
@@ -534,18 +593,19 @@ def build_pile_pier_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
 
 
 def _draw_pier_footprint_on_plan(msp, pcx_m: float, pcy_m: float, spec: dict[str, Any], sc: float):
-    """Draw exact 3D-synced pier shaft outline on Sheet 01 Plan (semicircular / pointed / square wall / circular / multi-col)."""
+    """Draw exact 3D-synced pier shaft outline on Sheet 01 Plan (semicircular / pointed / square wall / hammerhead / circular / multi-col)."""
     pt = str(spec.get("pier_type") or "wall").lower()
     cw = str(spec.get("pier_wall_cutwater") or "semicircular").lower()
     r_s = float(spec["R_cw"]) * sc
     ls_s = float(spec["L_pier_straight"]) * sc * 0.5
-    wp_s = float(spec["W_pier_tot"]) * sc
-    if pt in ("circ", "hammer"):
+    wp_s = float(spec.get("W_pier_stem") or spec["W_pier_tot"]) * sc
+    if pt == "circ":
         cad_circle(msp, pcx_m, pcy_m, r=max(r_s * 1.15, 5.5), layer="CONC_OUTLINE")
     elif pt == "multi":
         nc = max(2, min(5, int(spec.get("pier_n_cols") or 2)))
-        r_c = max(4.2, min(r_s, wp_s / (2.4 * nc)))
-        span_y = max(2.0 * r_c, wp_s - 2.0 * r_c)
+        w_tot_s = float(spec["W_pier_tot"]) * sc
+        r_c = max(4.2, min(r_s, w_tot_s / (2.4 * nc)))
+        span_y = max(2.0 * r_c, w_tot_s - 2.0 * r_c)
         for ic in range(nc):
             yc = pcy_m - 0.5 * span_y + ic * (span_y / max(1, nc - 1))
             cad_circle(msp, pcx_m, yc, r=r_c, layer="CONC_OUTLINE")
@@ -553,7 +613,7 @@ def _draw_pier_footprint_on_plan(msp, pcx_m: float, pcy_m: float, spec: dict[str
         cad_rect(msp, pcx_m - r_s, pcy_m - 0.5 * wp_s, 2.0 * r_s, wp_s, layer="CONC_OUTLINE")
     elif cw == "pointed":
         prow = r_s * 1.732
-        hs = max(r_s, 0.5 * wp_s - prow)
+        hs = max(r_s * 0.5, 0.5 * wp_s - prow)
         cad_pl(msp, [
             (pcx_m, pcy_m - hs - prow), (pcx_m + r_s, pcy_m - hs), (pcx_m + r_s, pcy_m + hs),
             (pcx_m, pcy_m + hs + prow), (pcx_m - r_s, pcy_m + hs), (pcx_m - r_s, pcy_m - hs),
@@ -579,7 +639,7 @@ def generate_sheet_01_pier_pile_cap(spec: dict[str, Any], out_path: Path) -> dic
     is_well_fnd = fp_kind == "well"
     pier_tag = (
         f"MULTI-COL ({int(spec.get('pier_n_cols') or 2)}x{int(spec['T_pier'])} DIA) PIER" if pt == "multi"
-        else (f"HAMMERHEAD CIRCULAR PIER ({int(spec['T_pier'])} DIA)" if pt == "hammer"
+        else (f"HAMMERHEAD PIER ({int(spec['T_pier'])}x{int(spec.get('W_pier_stem') or spec['W_pier_tot'])}mm)" if pt == "hammer"
               else (f"CIRCULAR COLUMN PIER ({int(spec['T_pier'])} DIA)" if pt == "circ"
                     else f"{cw.upper()} CUTWATER WALL PIER ({int(spec['T_pier'])}x{int(spec['W_pier_tot'])}mm)"))
     )
@@ -673,9 +733,17 @@ def generate_sheet_01_pier_pile_cap(spec: dict[str, Any], out_path: Path) -> dic
     cad_rect(msp, tx0 - 2.0, ty0 - 2.5, tw + 4.0, 2.5, layer="CONC_HIDDEN")
     wp_s = float(spec["W_pier_tot"]) * sc
     p_off = (tw - wp_s) * 0.5
-    if pt in ("circ", "hammer"):
+    if pt == "circ":
         cad_rect(msp, tx0 + 0.5 * (tw - tp_s), ty0 + eh, tp_s, 26.0, layer="CONC_OUTLINE")
         cad_line(msp, tx0 + 0.5 * tw, ty0 + eh, tx0 + 0.5 * tw, ty0 + eh + 28.0, layer="CENTERLINE")
+    elif pt == "hammer":
+        wh_s = float(spec.get("W_pier_stem") or (2700.0 + float(spec["T_pier"]))) * sc
+        cad_rect(msp, tx0 + 0.5 * (tw - wh_s), ty0 + eh, wh_s, 26.0, layer="CONC_OUTLINE")
+        cad_line(msp, tx0 + 0.5 * tw, ty0 + eh, tx0 + 0.5 * tw, ty0 + eh + 28.0, layer="CENTERLINE")
+        if cw != "square":
+            cw_s = min(wh_s * 0.28, float(spec["R_cw"]) * sc)
+            cad_line(msp, tx0 + 0.5 * (tw - wh_s) + cw_s, ty0 + eh, tx0 + 0.5 * (tw - wh_s) + cw_s, ty0 + eh + 26.0, layer="CONC_HIDDEN")
+            cad_line(msp, tx0 + 0.5 * (tw + wh_s) - cw_s, ty0 + eh, tx0 + 0.5 * (tw + wh_s) - cw_s, ty0 + eh + 26.0, layer="CONC_HIDDEN")
     elif pt == "multi":
         nc = max(2, min(5, int(spec.get("pier_n_cols") or 2)))
         c_w = max(8.0, min(tp_s, wp_s / (1.8 * nc)))
@@ -865,7 +933,7 @@ def generate_sheet_02_wall_pier_and_cap(spec: dict[str, Any], out_path: Path) ->
     cap_prof = str(spec.get("pier_cap_profile") or "chamfered").lower()
     pier_hdr = (
         f"MULTI-COLUMN ({int(spec.get('pier_n_cols') or 2)}x{int(spec['T_pier'])} DIA) PIER" if pt == "multi"
-        else (f"HAMMERHEAD PIER ({int(spec['T_pier'])} DIA)" if pt == "hammer"
+        else (f"HAMMERHEAD PIER ({int(spec['T_pier'])}x{int(spec.get('W_pier_stem') or spec['W_pier_tot'])}mm)" if pt == "hammer"
               else (f"CIRCULAR COLUMN PIER ({int(spec['T_pier'])} DIA)" if pt == "circ"
                     else f"WALL-TYPE PIER ({cw.upper()} CUTWATERS)"))
     )
@@ -984,10 +1052,18 @@ def generate_sheet_02_wall_pier_and_cap(spec: dict[str, Any], out_path: Path) ->
     tw_p = float(spec["W_pier_tot"]) * sc_t
     th_c = Hpc * sc_t
     cad_rect(msp, tx0, ty0, tw_p, th_c, layer="CONC_OUTLINE")
-    if pt in ("circ", "hammer"):
+    if pt == "circ":
         cw_col = max(16.0, Tp * sc_t * 1.15)
         cad_rect(msp, tx0 + 0.5 * (tw_p - cw_col), ty0 - 45.0, cw_col, 45.0, layer="CONC_OUTLINE")
         cad_line(msp, tx0 + 0.5 * tw_p, ty0 - 48.0, tx0 + 0.5 * tw_p, ty0 + th_c + 8.0, layer="CENTERLINE")
+    elif pt == "hammer":
+        wh_t = max(32.0, min(tw_p * 0.58, float(spec.get("W_pier_stem") or (2700.0 + Tp)) * sc_t))
+        cad_rect(msp, tx0 + 0.5 * (tw_p - wh_t), ty0 - 45.0, wh_t, 45.0, layer="CONC_OUTLINE")
+        cad_line(msp, tx0 + 0.5 * tw_p, ty0 - 48.0, tx0 + 0.5 * tw_p, ty0 + th_c + 8.0, layer="CENTERLINE")
+        if cw != "square":
+            cw_st = min(wh_t * 0.28, float(spec["R_cw"]) * sc_t)
+            cad_line(msp, tx0 + 0.5 * (tw_p - wh_t) + cw_st, ty0 - 45.0, tx0 + 0.5 * (tw_p - wh_t) + cw_st, ty0, layer="CONC_HIDDEN")
+            cad_line(msp, tx0 + 0.5 * (tw_p + wh_t) - cw_st, ty0 - 45.0, tx0 + 0.5 * (tw_p + wh_t) - cw_st, ty0, layer="CONC_HIDDEN")
     elif pt == "multi":
         nc = max(2, min(5, int(spec.get("pier_n_cols") or 2)))
         cw_col = max(12.0, min(Tp * sc_t, tw_p / (1.8 * nc)))
@@ -1020,14 +1096,15 @@ def generate_sheet_02_wall_pier_and_cap(spec: dict[str, Any], out_path: Path) ->
     cad_callout_bubble(msp, "C2", tx0 + tw_p + 15.0, ty0 + 2.2, tx0 + tw_p - 3.5, ty0 + 2.2, r=2.7)
     cad_title_underlined(msp, "ELEVATION OF FLARED PIER CAP ALONG T-T AXIS", "(SCALE 1:50)", tx0 + tw_p * 0.5, ty0 - 58.0, h=1.85)
 
-    # --- VIEW 3 (BOTTOM-LEFT): 3D-SYNCED PIER SHAFT REINF. PLAN (STADIUM / POINTED / SQUARE / CIRCULAR / MULTI-COL!) ---
+    # --- VIEW 3 (BOTTOM-LEFT): 3D-SYNCED PIER SHAFT REINF. PLAN (STADIUM / POINTED / SQUARE / HAMMERHEAD / CIRCULAR / MULTI-COL!) ---
     px0, py0 = 56.0, 212.0
-    sc_st = min(210.0 / float(spec["W_pier_tot"]), 36.0 / Tp)
+    W_plan_stem = float(spec.get("W_pier_stem") or spec["W_pier_tot"]) if pt == "hammer" else float(spec["W_pier_tot"])
+    sc_st = min(210.0 / max(1500.0, W_plan_stem), 36.0 / Tp)
     r_st = float(spec["R_cw"]) * sc_st
     ls_st = float(spec["L_pier_straight"]) * sc_st
     pcx_st = px0 + r_st + ls_st * 0.5
     pcy_st = py0 + r_st
-    if pt in ("circ", "hammer"):
+    if pt == "circ":
         r_cc = max(24.0, min(32.0, r_st * 1.45))
         cad_circle(msp, pcx_st, pcy_st, r=r_cc, layer="CONC_OUTLINE")
         cad_circle(msp, pcx_st, pcy_st, r=r_cc - 2.6, layer="REBAR_STIRRUP")
@@ -1068,12 +1145,13 @@ def generate_sheet_02_wall_pier_and_cap(spec: dict[str, Any], out_path: Path) ->
             cad_dot(msp, xx, pcy_st - r_cw_dot, r=0.75, layer="REBAR_MAIN")
             if i % 2 == 0 and 0 < i < 15:
                 cad_pl(msp, [(xx - 2.0, pcy_st + r_cw_dot - 1.8), (xx - 2.0, pcy_st + r_cw_dot + 1.1), (xx, pcy_st + r_cw_dot + 1.1), (xx, pcy_st - r_cw_dot - 1.1), (xx + 2.0, pcy_st - r_cw_dot - 1.1), (xx + 2.0, pcy_st - r_cw_dot + 1.8)], layer="REBAR_STIRRUP", fillet_r=0.55)
-        cad_dim_h(msp, pcx_st - hw_sq, pcx_st + hw_sq, pcy_st + r_st + 14.0, pcy_st + r_st, f"TOTAL PIER = {int(spec['W_pier_tot'])} (SQUARE WALL)")
+        stem_lbl_p = "HAMMERHEAD PIER" if pt == "hammer" else "SQUARE WALL PIER"
+        cad_dim_h(msp, pcx_st - hw_sq, pcx_st + hw_sq, pcy_st + r_st + 14.0, pcy_st + r_st, f"{'HAMMERHEAD' if pt == 'hammer' else 'TOTAL'} PIER = {int(W_plan_stem)} (SQUARE)")
         cad_dim_v(msp, pcy_st - r_st, pcy_st + r_st, pcx_st - hw_sq - 12.0, pcx_st - hw_sq, f"{int(Tp)}", left=True)
         cad_callout_bubble(msp, "P1", sq_xs[3], pcy_st - r_st - 13.0, sq_xs[3], pcy_st - r_cw_dot, r=2.7)
         cad_callout_bubble(msp, "P2", sq_xs[7], pcy_st - r_st - 13.0, sq_xs[7], pcy_st - (r_st - 2.2), r=2.7)
         cad_callout_bubble(msp, "P4", sq_xs[10], pcy_st - r_st - 13.0, sq_xs[10], pcy_st, r=2.7)
-        cad_title_underlined(msp, "PLAN SHOWING REINF. IN SQUARE WALL PIER", "(CLOSED RECT. HOOPS & CROSS-LINKS · 1:50)", pcx_st, pcy_st - r_st - 26.0, h=1.85)
+        cad_title_underlined(msp, f"PLAN SHOWING REINF. IN {stem_lbl_p}", "(CLOSED RECT. HOOPS & CROSS-LINKS · 1:50)", pcx_st, pcy_st - r_st - 26.0, h=1.85)
     elif cw == "pointed":
         prow_st = r_st * 1.60
         hs_p = max(12.0, 0.5 * ls_st + r_st - prow_st)
@@ -1101,13 +1179,13 @@ def generate_sheet_02_wall_pier_and_cap(spec: dict[str, Any], out_path: Path) ->
             cad_dot(msp, pcx_st - hs_p - f_p * (prow_st - 4.5), pcy_st - (1.0 - f_p) * r_cw_dot, r=0.72, layer="REBAR_MAIN")
         cad_dot(msp, pcx_st + hs_p + prow_st - 4.8, pcy_st, r=0.75, layer="REBAR_MAIN")
         cad_dot(msp, pcx_st - hs_p - prow_st + 4.8, pcy_st, r=0.75, layer="REBAR_MAIN")
-        cad_dim_h(msp, pcx_st - hs_p - prow_st, pcx_st + hs_p + prow_st, pcy_st + r_st + 14.0, pcy_st + r_st, f"TOTAL PIER = {int(spec['W_pier_tot'])} (60 DEG POINTED CUTWATER)")
+        cad_dim_h(msp, pcx_st - hs_p - prow_st, pcx_st + hs_p + prow_st, pcy_st + r_st + 14.0, pcy_st + r_st, f"{'HAMMERHEAD' if pt == 'hammer' else 'TOTAL'} PIER = {int(W_plan_stem)} (60 DEG POINTED CUTWATER)")
         cad_dim_v(msp, pcy_st - r_st, pcy_st + r_st, pcx_st - hs_p - prow_st - 12.0, pcx_st - hs_p - prow_st, f"{int(Tp)}", left=True)
         cad_callout_bubble(msp, "P1", straight_xs[2], pcy_st - r_st - 13.0, straight_xs[2], pcy_st - r_cw_dot, r=2.7)
         cad_callout_bubble(msp, "P2", straight_xs[6], pcy_st - r_st - 13.0, straight_xs[6], pcy_st - (r_st - 2.2), r=2.7)
         cad_callout_bubble(msp, "P4", straight_xs[9], pcy_st - r_st - 13.0, straight_xs[9], pcy_st, r=2.7)
         cad_callout_bubble(msp, "P3", pcx_st + hs_p + prow_st + 12.0, pcy_st - r_st - 10.0, pcx_st + hs_p + prow_st - 4.8, pcy_st, r=2.7)
-        cad_title_underlined(msp, "PLAN SHOWING REINF. IN POINTED CUTWATER PIER", "(60 DEG PROW HOOPS & NOSE BARS P3 · 1:50)", pcx_st, pcy_st - r_st - 26.0, h=1.85)
+        cad_title_underlined(msp, f"PLAN SHOWING REINF. IN {'HAMMERHEAD' if pt == 'hammer' else 'POINTED CUTWATER'} PIER", "(60 DEG PROW HOOPS & NOSE BARS P3 · 1:50)", pcx_st, pcy_st - r_st - 26.0, h=1.85)
     else:
         # Semicircular Curved Water-Face Wall Pier (Stadium Concrete + Stadium Hoop P2 + Straight P1 + Cutwater Nose Dots P3 + Links P4!)
         outer_pts, hoop_pts = [], []
@@ -1144,13 +1222,13 @@ def generate_sheet_02_wall_pier_and_cap(spec: dict[str, Any], out_path: Path) ->
             cw_right_dots.append((rx_d, ry_d))
             a_l = math.pi * 0.5 + k * math.pi / 11.0
             cad_dot(msp, pcx_st - ls_st * 0.5 + r_cw_dot * math.cos(a_l), pcy_st + r_cw_dot * math.sin(a_l), r=0.75, layer="REBAR_MAIN")
-        cad_dim_h(msp, pcx_st - ls_st * 0.5 - r_st, pcx_st + ls_st * 0.5 + r_st, pcy_st + r_st + 14.0, pcy_st + r_st, f"TOTAL PIER = {int(spec['W_pier_tot'])} ({int(spec['R_cw'])} + {int(spec['L_pier_straight'])} + {int(spec['R_cw'])})")
+        cad_dim_h(msp, pcx_st - ls_st * 0.5 - r_st, pcx_st + ls_st * 0.5 + r_st, pcy_st + r_st + 14.0, pcy_st + r_st, f"{'HAMMERHEAD' if pt == 'hammer' else 'TOTAL'} PIER = {int(W_plan_stem)} ({int(spec['R_cw'])} + {int(spec['L_pier_straight'])} + {int(spec['R_cw'])})")
         cad_dim_v(msp, pcy_st - r_st, pcy_st + r_st, pcx_st - ls_st * 0.5 - r_st - 12.0, pcx_st - ls_st * 0.5 - r_st, f"{int(Tp)}", left=True)
         cad_callout_bubble(msp, "P1", straight_xs[3], pcy_st - r_st - 13.0, straight_xs[3], pcy_st - r_cw_dot, r=2.7)
         cad_callout_bubble(msp, "P2", straight_xs[7], pcy_st - r_st - 13.0, straight_xs[7], pcy_st - r_hoop, r=2.7)
         cad_callout_bubble(msp, "P4", straight_xs[10], pcy_st - r_st - 13.0, straight_xs[10], pcy_st, r=2.7)
         cad_callout_bubble(msp, "P3", pcx_st + ls_st * 0.5 + r_st + 14.0, pcy_st - r_st - 10.0, cw_right_dots[2][0], cw_right_dots[2][1], r=2.7)
-        cad_title_underlined(msp, "PLAN SHOWING REINF. IN WALL-TYPE PIER (STADIUM HOOPS)", "(10 CUTWATER BARS P3 EACH END · 1:50)", pcx_st, pcy_st - r_st - 26.0, h=1.85)
+        cad_title_underlined(msp, f"PLAN SHOWING REINF. IN {'HAMMERHEAD' if pt == 'hammer' else 'WALL-TYPE'} PIER (STADIUM HOOPS)", "(10 CUTWATER BARS P3 EACH END · 1:50)", pcx_st, pcy_st - r_st - 26.0, h=1.85)
 
     # --- VIEW 4 (BOTTOM-MID): PEDESTAL SECTION E-E WITH TOP PIER CAP SLAB + L-HOOKED STARTERS (C5) & 8 DIA MESH (C8)! ---
     epx, epy = 345.0, 222.0

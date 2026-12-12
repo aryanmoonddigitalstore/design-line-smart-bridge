@@ -2208,13 +2208,23 @@
           : `Single Span — Full-Height 3D SOLID Wall Abutments (A1 & A2)`;
     const pf0 = (g3d.piers && g3d.piers[0] && g3d.piers[0].foundation) || null;
     const af0 = (g3d.abutments && g3d.abutments[0] && g3d.abutments[0].foundation) || null;
+    const _fmtFndObj = (fo, defDiaMm) => {
+      if (!fo) return "Auto IRC:78";
+      const fk = String(fo.kind || "open").toLowerCase();
+      if (fk === "pile") {
+        const cnt = Math.max(1, Number(fo.n_long || 2) * Number(fo.n_trans || 3));
+        const dmm = Math.round(Number(fo.Dp || (defDiaMm / 1000)) * 1000);
+        return `${cnt}×Ø${dmm}mm Piles`;
+      }
+      if (fk === "well") return `Well Ø${Number(fo.D_outer || 6.0).toFixed(1)}m`;
+      if (fk === "raft") return "Raft Footing";
+      return "Open Footing";
+    };
     const fndDesc = isBoxCulvert
       ? `Monolithic Base Raft on Winkler Soil Springs (IRC:78 SBC)`
       : pf0
-        ? (pf0.kind === "pile"
-          ? `Pier/Tower: ${pf0.n_long * pf0.n_trans}×Ø${Math.round(pf0.Dp * 1000)}mm Piles · Abut: ${af0 ? af0.n_long * af0.n_trans : 6}×Ø${af0 ? Math.round(af0.Dp * 1000) : 1000}mm`
-          : `Foundation: ${String(pf0.kind || "open").toUpperCase()} Footing + Scour Springs`)
-        : (af0 && af0.kind === "pile" ? `Abutment: ${af0.n_long * af0.n_trans}×Ø${Math.round(af0.Dp * 1000)}mm Bored Piles` : `Auto IRC:78 3D Foundation`);
+        ? `Pier/Tower: ${_fmtFndObj(pf0, 1200)} · Abut: ${_fmtFndObj(af0, 1000)}`
+        : (af0 ? `Abutment: ${_fmtFndObj(af0, 1000)}` : `Auto IRC:78 3D Foundation`);
 
     let html = `<div class="midas-wrap">`;
 
@@ -2992,7 +3002,7 @@
     const rawPT = String(P0.pier || P0.pierType || (res0.pier && res0.pier.ptype) || "wall").toLowerCase();
     const pierName = rawPT.includes("multi") ? "Multi-Col Pier"
       : (rawPT.includes("hammer") ? "Hammerhead Pier"
-        : (rawPT.includes("circ") ? "Circular Pier"
+        : ((rawPT.includes("circ") || rawPT.includes("single")) ? "Circular Pier"
           : (shp0.pier_wall_cutwater === "pointed" ? "Pointed Wall Pier"
             : (shp0.pier_wall_cutwater === "square" ? "Square Wall Pier" : "Cutwater Wall Pier"))));
     const prFndTag = fPrL.includes("well") ? "Well" : (fPrL.includes("pile") ? "Pile" : (fPrL.includes("raft") ? "Raft" : "Open"));
@@ -3042,8 +3052,8 @@
 
   function _getLiveCompShapes() {
     try {
-      if (window.DL_COMP_SHAPES && typeof window.DL_COMP_SHAPES.get === "function") {
-        return window.DL_COMP_SHAPES.get();
+      if (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") {
+        return window.DLComponentShapes.get();
       }
     } catch (_) {}
     return null;
@@ -3271,12 +3281,12 @@
     const hr = state.handoverResult && state.handoverResult.ok ? state.handoverResult : null;
     const hrStale = Boolean(hr && state.handoverSig && state.handoverSig !== live3DSig);
     const curSor = (!state.handoverSorId || state.handoverSorId === "haryana_hsr_2024") ? "haryana_hsr_ch27" : state.handoverSorId;
-    const res0 = snap.res || {};
+    const res0 = snap.res || snap.R || {};
     const g3d0 = snap.geometry_3d || {};
     const btRaw = String(P0.type || P0.bridgeType || "psci").toUpperCase();
     const nSp = Math.max(1, Number(P0.spans || P0.nSpans || 1));
     const spanM = Number(P0.span || (P0.total ? P0.total / nSp : 0) || (btRaw === "PSCI" ? 45 : 18));
-    const deckW = Number(res0.W || (g3d0.deck_w_mm ? g3d0.deck_w_mm / 1000 : 0) || P0.W || P0.deckW || 12);
+    const deckW = Number(res0.W || (g3d0.deck && g3d0.deck.overall_width_m) || (g3d0.deck_w_mm ? g3d0.deck_w_mm / 1000 : 0) || P0.W || P0.deckW || 12);
     const _fndName = (v) => {
       const s = String(v || "open").toLowerCase();
       if (s.includes("well")) return "Well Fdn";
@@ -3800,7 +3810,7 @@
           const r = await fetch(compPack.zipEndpoint, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ P: snapNow.P, res: snapNow.R, component_shapes: _getLiveCompShapes(), include_white_pdfs: Boolean(includePdfs) }),
+            body: JSON.stringify({ P: snapNow.P, res: snapNow.res || snapNow.R || {}, geometry_3d: snapNow.geometry_3d || null, component_shapes: _getLiveCompShapes(), include_white_pdfs: Boolean(includePdfs) }),
           });
           if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
           const blob = await r.blob();
@@ -3900,7 +3910,7 @@
         btnRawViews.disabled = true; btnRawViews.textContent = "⏳ Projecting 3D...";
         try {
           const snapNow = snapshotStage1();
-          const res = await apiJson("/api/stage3/export-raw-3d-views-dxf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: snapNow.P, geometry_3d: snapNow.geometry_3d || null, component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null, include_hidden: true, preview: false }) });
+          const res = await apiJson("/api/stage3/export-raw-3d-views-dxf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: snapNow.P, res: snapNow.res || snapNow.R || {}, geometry_3d: snapNow.geometry_3d || null, component_shapes: _getLiveCompShapes(), include_hidden: true, preview: false }) });
           if (res && res.dxf_url) { const a = document.createElement("a"); a.href = res.dxf_url; a.download = res.dxf_filename || "RAW_3D_VIEWS.dxf"; document.body.appendChild(a); a.click(); a.remove(); }
           if (typeof toast === "function") toast("✓ Raw 3D→2D views exported!");
         } catch (err) { if (typeof toast === "function") toast("Raw 3D→2D failed: " + err.message, true); }
@@ -3919,7 +3929,7 @@
           const resGfc = await apiJson("/api/stage3/export-gfc-pack", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ P: snapNow.P, R: snapNow.R, geometry_3d: snapNow.geometry_3d || null, active_run: run || null, title_meta: state.gfcMeta, component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null }),
+            body: JSON.stringify({ P: snapNow.P, R: snapNow.res || snapNow.R || {}, res: snapNow.res || snapNow.R || {}, geometry_3d: snapNow.geometry_3d || null, active_run: run || null, title_meta: state.gfcMeta, component_shapes: _getLiveCompShapes() }),
           });
           state.directGfcPackResult = resGfc;
           if (resGfc && resGfc.zip_url) { const a = document.createElement("a"); a.href = resGfc.zip_url; a.download = resGfc.zip_filename || "GFC_Pack.zip"; document.body.appendChild(a); a.click(); a.remove(); }
@@ -3940,7 +3950,7 @@
           const res3d = await apiJson("/api/stage3/export-3d-bridge-dxf", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ P: snapNow.P, R: snapNow.R, dxf_mode: "with_rebar", include_rebar: true, component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null }),
+            body: JSON.stringify({ P: snapNow.P, R: snapNow.res || snapNow.R || {}, res: snapNow.res || snapNow.R || {}, geometry_3d: snapNow.geometry_3d || null, dxf_mode: "with_rebar", include_rebar: true, component_shapes: _getLiveCompShapes() }),
           });
           if (res3d && res3d.dxf_url) { const a = document.createElement("a"); a.href = res3d.dxf_url; a.download = res3d.dxf_filename || "Bridge_3D_Concrete_and_Rebar.dxf"; document.body.appendChild(a); a.click(); a.remove(); }
           if (typeof toast === "function") toast("✓ Full 3D Bridge + Rebar .DXF exported!");

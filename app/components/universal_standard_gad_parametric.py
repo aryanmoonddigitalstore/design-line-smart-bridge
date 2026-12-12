@@ -249,33 +249,18 @@ def build_standard_gad_spec(
     G3 = dict(geometry_3d) if isinstance(geometry_3d, dict) else None
     M = dict(meta) if isinstance(meta, dict) else {}
 
-    # Load & sanitize live Component Shapes (`Settings -> Component Shapes`) — Single Source of Truth with 3D Viewer!
-    try:
-        from app.component_shape_settings import DEFAULT_COMPONENT_SHAPES, sanitize_component_shapes
-        shapes_src = dict(component_shapes) if isinstance(component_shapes, dict) else (dict(P_raw["component_shapes"]) if isinstance(P_raw.get("component_shapes"), dict) else {})
-        shapes = sanitize_component_shapes(shapes_src)
-    except Exception:
-        shapes = {
-            "footing_profile": "sloped",
-            "footing_abut_symmetry": "asymmetric",
-            "footing_edge_ratio": 0.50,
-            "footing_collar_mm": 220,
-            "abut_cap_profile": "curved",
-            "wing_wall_type": "return_parallel",
-            "return_wall_bottom": "sloped",
-            "wing_slope_ratio": 1.5,
-            "wing_stone_pitching": True,
-            "pier_cap_profile": "curved",
-            "pier_wall_cutwater": "semicircular",
-            "pier_col_collar": True,
-            "deck_overhang_profile": "tapered_camber",
-            "deck_camber_type": "two_way",
-            "deck_camber_pct": 2.5,
-            "psc_girder_profile": "3zone",
-            "box_culvert_haunches": True,
-        }
-        if isinstance(component_shapes, dict):
-            shapes.update({k: v for k, v in component_shapes.items() if v is not None})
+    # Load & sanitize live Component Shapes + Canonical 3D-to-2D State Resolver (K-231 — Single Source of Truth with 3D Viewer!)
+    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
+
+    _sync_pre = resolve_bridge_3d_to_2d_state(
+        app_P=P_raw,
+        app_res=R_raw,
+        geometry_3d=G3,
+        component_shapes=component_shapes,
+        default_pier="wall",
+        default_found="open",
+    )
+    shapes = dict(_sync_pre["shapes"])
 
     # Normalize snake_case test aliases cleanly into canonical Stage-1 P keys BEFORE Unified Context extraction!
     P = dict(P_raw)
@@ -536,29 +521,24 @@ def build_standard_gad_spec(
     pr_res = R_raw.get("pier") if isinstance(R_raw.get("pier"), dict) else (R_raw.get("piers")[0] if isinstance(R_raw.get("piers"), list) and R_raw.get("piers") and isinstance(R_raw.get("piers")[0], dict) else {})
     pr_f_res = pr_res.get("f") if isinstance(pr_res.get("f"), dict) else {}
 
-    # Substructure Types & Independent Foundations (Pier vs Abutment — 100% synced with Stage-1 auto & manual!)
-    raw_pt_in = P.get("pier") or pr_res.get("ptype") or (getattr(ctx, "pier_type", None) if ctx else None)
-    pier_type = "pylon" if bt in ("cs", "extra", "susp") else _norm_pier_type(raw_pt_in, "wall")
-    abut_type = _norm_abut_type(P.get("abut") or P.get("abutType") or (getattr(ctx, "abut_type", None) if ctx else None), "wall")
-    pier_n_cols = max(1, int(_f(pr_res.get("nCol") or (getattr(ctx, "pier_n_cols", None) if ctx else None), 2 if pier_type == "multi" else 1)))
+    # Substructure Types & Independent Foundations (Pier vs Abutment — 100% locked to Canonical 3D-to-2D State Resolver, K-231!)
+    _sync_live = resolve_bridge_3d_to_2d_state(
+        app_P=P,
+        app_res=R_raw,
+        geometry_3d=G3,
+        component_shapes=shapes,
+        default_pier="wall",
+        default_found="open",
+    )
+    pier_type = "pylon" if bt in ("cs", "extra", "susp") else _sync_live["pier_type"]
+    abut_type = _sync_live["abut_type"]
+    pier_n_cols = int(_sync_live["pier_n_cols"]) if pier_type == "multi" else (2 if pier_type == "pylon" else 1)
 
     if bt == "boxb":
         found_abut = found_pier = "raft"
     else:
-        base_f = _norm_fnd(P.get("found") or P.get("foundType") or P.get("fnd"), "open")
-        ab_res_kind = _norm_fnd(ab_res.get("kind") or ab_f_res.get("kind"), "")
-        pr_res_kind = _norm_fnd(pr_res.get("kind") or pr_f_res.get("kind"), "")
-        found_abut = _norm_fnd(P.get("foundAbut"), ab_res_kind or (getattr(ctx, "abut_found_kind", None) if ctx else None) or base_f)
-        found_pier = _norm_fnd(P.get("foundPier"), pr_res_kind or (getattr(ctx, "pier_found_kind", None) if ctx else None) or found_abut)
-        # Honor explicit non-auto P overrides cleanly!
-        fa_exp = P_raw.get("foundAbut") or P_raw.get("af") or P_raw.get("fdn_type")
-        fp_exp = P_raw.get("foundPier") or P_raw.get("pf")
-        if fa_exp and str(fa_exp).strip().lower() != "auto":
-            found_abut = _norm_fnd(fa_exp, found_abut)
-        if fp_exp and str(fp_exp).strip().lower() != "auto":
-            found_pier = _norm_fnd(fp_exp, found_pier)
-        elif fa_exp and str(fa_exp).strip().lower() != "auto" and not pr_res_kind:
-            found_pier = found_abut
+        found_abut = _sync_live["found_abut"]
+        found_pier = _sync_live["found_pier"]
 
     is_pile_abut = (found_abut == "pile")
     is_pile_pier = (found_pier == "pile")
@@ -1313,7 +1293,7 @@ def _draw_pier_shaft_plan(
         if hatch:
             cad_hatch_polygon(msp, pts, pattern="ANSI31", scale=hatch_scale, layer="CONC_HATCH")
 
-    if pt in ("circ", "single", "hammer"):
+    if pt in ("circ", "single"):
         rc = max(3.2, r * 1.15)
         if is_half_right:
             pts_c = [(cx + rc * math.cos(-0.5 * math.pi + k * math.pi / 16.0), cy + rc * math.sin(-0.5 * math.pi + k * math.pi / 16.0)) for k in range(17)]
@@ -1325,6 +1305,35 @@ def _draw_pier_shaft_plan(
                 cad_hatch_polygon(msp, pts_c, pattern="ANSI31", scale=hatch_scale, layer="CONC_HATCH")
             if col_collar:
                 cad_circle(msp, cx, cy, r=rc * 1.18, layer="CONC_HIDDEN")
+        return
+
+    if pt == "hammer":
+        # Exact 3D Hammerhead Elongated Cutwater Stem (2.7m + T_pier ~ 42% of transverse cap length, NOT a tiny pole! K-231)
+        pl_ham = max(3.2 * r, min(0.46 * float(pl_tot), max(0.38 * float(pl_tot), 4.0 * r)))
+        if cw == "square":
+            hh = 0.5 * pl_ham
+            x0w = cx if is_half_right else (cx - r)
+            _draw_poly([(x0w, cy - hh), (cx + r, cy - hh), (cx + r, cy + hh), (x0w, cy + hh)])
+        elif cw == "pointed":
+            prow = r * 1.45
+            hs = max(0.6 * r, 0.5 * pl_ham - prow)
+            if is_half_right:
+                _draw_poly([(cx, cy - hs - prow), (cx + r, cy - hs), (cx + r, cy + hs), (cx, cy + hs + prow)])
+            else:
+                _draw_poly([
+                    (cx, cy - hs - prow), (cx + r, cy - hs), (cx + r, cy + hs),
+                    (cx, cy + hs + prow), (cx - r, cy + hs), (cx - r, cy - hs),
+                ])
+        else:
+            hs = max(0.6 * r, 0.5 * pl_ham - r)
+            if is_half_right:
+                pts_b = [(cx + r * math.cos(-0.5 * math.pi + k * (0.5 * math.pi) / 8.0), cy - hs + r * math.sin(-0.5 * math.pi + k * (0.5 * math.pi) / 8.0)) for k in range(9)]
+                pts_t = [(cx + r * math.cos(k * (0.5 * math.pi) / 8.0), cy + hs + r * math.sin(k * (0.5 * math.pi) / 8.0)) for k in range(9)]
+                _draw_poly(pts_b + pts_t)
+            else:
+                pts_t = [(cx + r * math.cos(k * math.pi / 14.0), cy + hs + r * math.sin(k * math.pi / 14.0)) for k in range(15)]
+                pts_b = [(cx + r * math.cos(math.pi + k * math.pi / 14.0), cy - hs + r * math.sin(math.pi + k * math.pi / 14.0)) for k in range(15)]
+                _draw_poly(pts_t + pts_b)
         return
 
     if pt in ("multi", "portal", "vshape"):
@@ -1869,19 +1878,36 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
         pr_cap_prof = spec["pier_cap_profile"]
         for p_i in range(1, n_sp):
             px = axes_x[p_i]
-            # Pier Shaft + Optional Base Collar + Profiled Cap (`curved` / `chamfered` / `flat`)!
-            cap_h_p = 5.4 if spec["pier_type"] == "hammer" else 4.2
-            cap_w_p = pr_w_p * (2.5 if spec["pier_type"] == "hammer" else 1.85)
-            sh_w_p = pr_w_p * (0.90 if spec["pier_type"] in ("circ", "single", "multi") else 1.0)
-            cad_rect(msp, px - 0.5 * sh_w_p, y_pr_ftg_top, sh_w_p, y_cap_top - y_pr_ftg_top - cap_h_p, layer="CONC_OUTLINE")
+            # Pier Shaft + Optional Base Collar + Profiled Cap (`curved` / `chamfered` / `flat`) + Unmistakable Pier-Type Tag!
+            cap_h_p = 5.6 if spec["pier_type"] == "hammer" else (3.6 if spec["pier_type"] == "wall" else 4.2)
+            cap_w_p = pr_w_p * (2.6 if spec["pier_type"] == "hammer" else 1.85)
+            sh_w_p = pr_w_p * (0.90 if spec["pier_type"] in ("circ", "single", "multi") else (1.10 if spec["pier_type"] == "wall" else 1.0))
+            y_sh_top = y_cap_top - cap_h_p
+            cad_rect(msp, px - 0.5 * sh_w_p, y_pr_ftg_top, sh_w_p, y_sh_top - y_pr_ftg_top, layer="CONC_OUTLINE")
             if spec["pier_type"] == "wall":
-                # Cutwater projection lines (hidden for semicircular/pointed, clean for square)
+                # Cutwater projection vertical tangent lines (semicircular/pointed nose seen end-on) + unmistakable WALL PIER tag!
                 if spec["pier_wall_cutwater"] != "square":
-                    cad_line(msp, px - 0.28 * sh_w_p, y_pr_ftg_top, px - 0.28 * sh_w_p, y_cap_top - cap_h_p, layer="CONC_HIDDEN")
-                    cad_line(msp, px + 0.28 * sh_w_p, y_pr_ftg_top, px + 0.28 * sh_w_p, y_cap_top - cap_h_p, layer="CONC_HIDDEN")
-            elif spec["pier_type"] in ("circ", "single", "multi") and spec["pier_col_collar"]:
-                # Base Pedestal / Splash Collar at column-footing junction!
-                cad_rect(msp, px - 0.62 * sh_w_p, y_pr_ftg_top, 1.24 * sh_w_p, 2.4, layer="CONC_OUTLINE")
+                    cad_line(msp, px - 0.30 * sh_w_p, y_pr_ftg_top, px - 0.30 * sh_w_p, y_sh_top, layer="CONC_HIDDEN")
+                    cad_line(msp, px + 0.30 * sh_w_p, y_pr_ftg_top, px + 0.30 * sh_w_p, y_sh_top, layer="CONC_HIDDEN")
+                if p_i == 1:
+                    cad_text(msp, "WALL PIER", px + 0.5 * sh_w_p + 1.8, 0.5 * (y_pr_ftg_top + y_sh_top), h=1.08, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT, rot=90.0)
+            elif spec["pier_type"] == "hammer":
+                if spec["pier_wall_cutwater"] != "square":
+                    cad_line(msp, px - 0.28 * sh_w_p, y_pr_ftg_top, px - 0.28 * sh_w_p, y_sh_top, layer="CONC_HIDDEN")
+                    cad_line(msp, px + 0.28 * sh_w_p, y_pr_ftg_top, px + 0.28 * sh_w_p, y_sh_top, layer="CONC_HIDDEN")
+                if p_i == 1:
+                    cad_text(msp, "HAMMERHEAD", px + 0.5 * sh_w_p + 1.8, 0.5 * (y_pr_ftg_top + y_sh_top), h=1.05, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT, rot=90.0)
+            elif spec["pier_type"] in ("circ", "single", "multi"):
+                if spec["pier_type"] == "multi":
+                    # Hidden depth centerline showing rear column(s) behind front column
+                    cad_line(msp, px, y_pr_ftg_top + 1.0, px, y_sh_top - 1.0, layer="CONC_HIDDEN")
+                if spec["pier_col_collar"]:
+                    # Base Starter Plinth Collar + Top Capital Neck Collar matching 3D 1:1!
+                    cad_rect(msp, px - 0.64 * sh_w_p, y_pr_ftg_top, 1.28 * sh_w_p, 2.2, layer="CONC_OUTLINE")
+                    cad_rect(msp, px - 0.64 * sh_w_p, y_sh_top - 2.0, 1.28 * sh_w_p, 2.0, layer="CONC_OUTLINE")
+                if p_i == 1:
+                    p_el_tag = f"{spec['pier_n_cols']}xCOL" if spec["pier_type"] == "multi" else "1xCOL"
+                    cad_text(msp, p_el_tag, px + 0.64 * sh_w_p + 1.8, 0.5 * (y_pr_ftg_top + y_sh_top), h=1.08, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT, rot=90.0)
             _draw_pier_cap_elev(msp, px, sh_w_p, cap_w_p, y_cap_top, cap_h_p, pr_cap_prof)
             if c["bearings"]:
                 for s_b in (-1.0, 1.0):
@@ -1986,7 +2012,13 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
     pl_yc = 184.0
     pl_dw = max(44.0, min(78.0, spec["deck_w_mm"] * sc_e * 1.38))
     pl_hw = 0.5 * pl_dw
-    pl_xm = el_xc
+    # On even-span bridges (e.g. 2-span, 4-span), offset split line cleanly LEFT of center pier so the COMPLETE Pier Shaft & Foundation is 100% unclipped in Bottom Plan (K-231)!
+    if n_sp >= 2 and n_sp % 2 == 0 and bt != "boxb":
+        mid_pi_x = axes_x[n_sp // 2]
+        sp_left_w = mid_pi_x - axes_x[n_sp // 2 - 1]
+        pl_xm = mid_pi_x - max(18.0, min(26.0, 0.26 * sp_left_w))
+    else:
+        pl_xm = el_xc
     skew_rad = math.radians(max(-35.0, min(35.0, spec["skew_deg"])))
     dx_sk = pl_hw * math.tan(skew_rad)
     # Exact orthographic alignment between Elevation & Plan for A1 Stem, Bearing & Stone Pitching Quarter-Cone (Image 4 REF!)
@@ -2438,9 +2470,16 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
                     col_collar=bool(spec.get("pier_col_collar", False)),
                 )
 
-    # Section 1-1 Cut Markers (Correctly placed in Right Half pointing RIGHT ▶ 1!)
-    x_cut1 = min(el_x1 - 20.0, pl_xm + 0.42 * (el_x1 - pl_xm))
+    # Section 1-1 Cut Marker (Abutment) + Section 2-2 Cut Marker (at Pier P1 on Multi-Span Bridges — K-231!)
+    x_cut1 = min(el_x1 - 20.0, max(pl_xm + 16.0, el_x1 - 0.30 * (el_x1 - pl_xm)))
     cad_cut_marker(msp, "1", x_cut1, pl_yc + pl_hw + 14.0, pl_yc - pl_hw - 14.0, direction=1)
+    if n_sp >= 2 and bt != "boxb":
+        # Pick first intermediate pier cleanly inside Bottom Plan half for Section 2-2 marker
+        pier_cut_xs = [axes_x[k] for k in range(1, n_sp) if axes_x[k] > pl_xm + 2.0]
+        x_cut2 = (pier_cut_xs[0] + 0.5 * pr_w_p + 5.5) if pier_cut_xs else (axes_x[1] + 6.0)
+        if abs(x_cut2 - x_cut1) < 16.0:
+            x_cut2 = max(pl_xm + 6.0, x_cut1 - 18.0)
+        cad_cut_marker(msp, "2", x_cut2, pl_yc + pl_hw + 14.0, pl_yc - pl_hw - 14.0, direction=-1)
 
     # Full Deck Width & Carriageway Dimensions cleanly to the LEFT of Approach Embankment Break Line (ZERO skew-line touch!)
     x_left_edge = min(_sk(x_emb_pl, pl_yc - pl_hw)[0], _sk(x_emb_pl, pl_yc + pl_hw)[0])
@@ -2534,17 +2573,344 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
     return {"sheet_id": "GAD_SH01_Elevation_Plan_and_Girder_Sections", "dxf": str(out_path), "scale_inv": sc_e_inv, **stats}
 
 
+def _draw_pier_section_22(msp, spec: dict[str, Any], cx: float, y_frl: float, max_half_w: float = 72.0):
+    """Draw 100% 3D-Synced Transverse SECTION 2-2 (AT PIER) on GAD SH-02 (K-231).
+    Shows FULL-WIDTH Wall Pier (with Semicircular/Pointed/Square cutwaters), Multi-Column (2..5 cols + collars),
+    Single Circular Column (+ collar), or Hammerhead Elongated Stem + Deep Tapered Cap, plus independent Pier Foundation!
+    """
+    c = spec["components"]
+    bt = spec["bridge_type"]
+    pt = spec["pier_type"]
+    cw_style = spec["pier_wall_cutwater"]
+    cap_prof = spec["pier_cap_profile"]
+    ftg_prof = spec["footing_profile"]
+
+    h_tot_p = max(5500.0, (spec["frl"] - spec["pier_cap_bot_rl"]) * 1000.0 + (2200.0 if spec["is_pile_pier"] else 600.0))
+    sc_inv = _snap_clean_scale_inv(max(spec["deck_w_mm"] / (2.0 * max_half_w), h_tot_p / 150.0), min_inv=50, max_inv=250)
+    sc = 1.0 / float(sc_inv)
+    hw_p = min(max_half_w, 0.5 * spec["deck_w_mm"] * sc)
+    sc = (2.0 * hw_p) / max(1000.0, spec["deck_w_mm"])
+
+    dt_p = max(2.8, spec["deck_t_mm"] * sc)
+    wc_p = max(0.8, spec["wc_t_mm"] * sc)
+    dg_p = max(12.0, spec["D_girder_mm"] * sc) if bt not in ("slab", "boxb") else max(9.0, spec["D_tot_mm"] * sc)
+    dct = spec.get("deck_camber_type", "two_way")
+    cam_slope = spec["camber_pct"] / 100.0
+    is_1w = dct in ("one_way_left", "one_way_right")
+    cam_vis = min(0.045, cam_slope * (1.35 if is_1w else 1.0))
+    x_crown = cx + spec["cw_mid_mm"] * sc
+
+    def _dk_top(xp: float) -> float:
+        if dct == "one_way_left":
+            return y_frl - cam_vis * ((cx + hw_p) - xp)
+        if dct == "one_way_right":
+            return y_frl - cam_vis * (xp - (cx - hw_p))
+        return y_frl - cam_vis * abs(xp - x_crown)
+
+    def _dk_soff(x_mm: float) -> float:
+        return _dk_top(cx + x_mm * sc) - dt_p
+
+    y_dk_l, y_dk_r = _dk_top(cx - hw_p), _dk_top(cx + hw_p)
+    if is_1w and spec["girder_xs"]:
+        y_g_bot = min(_dk_soff(gx_mm) for gx_mm in spec["girder_xs"]) - (dg_p if bt not in ("slab", "boxb") else 0.0)
+    else:
+        y_g_bot = min(y_dk_l, y_dk_r) - dt_p - (dg_p if bt not in ("slab", "boxb") else 0.0)
+
+    brg_st_p = max(3.6, min(6.5, (spec["ped_h_mm"] + spec["brg_h_mm"]) * sc * 1.45)) if c["bearings"] else 0.0
+    y_cap_top = y_g_bot - brg_st_p
+    cap_h_p = max(6.8, min(14.5, (1850.0 if pt == "hammer" else (950.0 if pt == "wall" else 1350.0)) * sc * 1.25))
+    y_cap_bot = y_cap_top - cap_h_p
+    h_stem_p = max(34.0, min(58.0, (spec["cap_top_rl"] - spec["pier_cap_top_fnd_rl"]) * 1000.0 * sc))
+    y_ftg_top = y_cap_bot - h_stem_p
+    ftg_h_p = max(8.5, min(15.5, spec["pier_ftg_d_mm"] * sc * 1.15))
+    y_ftg_bot = y_ftg_top - ftg_h_p
+
+    # Centerline (broken cleanly around Pier label & mid-dim so CL NEVER strikes text!)
+    y_cl_lo = y_ftg_bot - (20.0 if (spec["is_pile_pier"] or spec["is_well_pier"]) else 4.0)
+    y_stem_mid = 0.5 * (y_ftg_top + y_cap_bot)
+    if pt in ("wall", "hammer"):
+        cad_line(msp, cx, y_cl_lo, cx, y_ftg_top + 3.2, layer="CENTERLINE")
+        cad_line(msp, cx, y_stem_mid + 3.6, cx, y_frl + 13.0, layer="CENTERLINE")
+    else:
+        cad_line(msp, cx, y_cl_lo, cx, y_frl + 13.0, layer="CENTERLINE")
+    cad_text(msp, "CL PIER", cx, y_frl + 14.0, h=1.22, layer="TEXT_TITLE", align=TextEntityAlignment.BOTTOM_CENTER)
+
+    # Cambered Deck Slab + Wearing Coat + 0/1/2 Footpaths + Crash Barriers
+    if c["superstructure"]:
+        if is_1w:
+            cad_pl(msp, [
+                (cx - hw_p, y_dk_l), (cx + hw_p, y_dk_r),
+                (cx + hw_p, y_dk_r - dt_p), (cx - hw_p, y_dk_l - dt_p),
+            ], layer="CONC_OUTLINE", close=True)
+        else:
+            cad_pl(msp, [
+                (cx - hw_p, y_dk_l), (x_crown, y_frl), (cx + hw_p, y_dk_r),
+                (cx + hw_p, y_dk_r - dt_p), (x_crown, y_frl - dt_p), (cx - hw_p, y_dk_l - dt_p),
+            ], layer="CONC_OUTLINE", close=True)
+        x_cw_l = cx - hw_p + spec["left_side_mm"] * sc
+        x_cw_r = cx + hw_p - spec["right_side_mm"] * sc
+        if is_1w:
+            cad_line(msp, x_cw_l, _dk_top(x_cw_l) + wc_p, x_cw_r, _dk_top(x_cw_r) + wc_p, layer="CONC_OUTLINE")
+        else:
+            cad_pl(msp, [(x_cw_l, _dk_top(x_cw_l) + wc_p), (x_crown, y_frl + wc_p), (x_cw_r, _dk_top(x_cw_r) + wc_p)], layer="CONC_OUTLINE")
+        cb_s = max(3.0, spec["cb_w_mm"] * sc)
+        rl_s = max(1.8, spec["rail_w_mm"] * sc)
+        fp_s = max(7.0, spec["fp_w_mm"] * sc)
+        if c["crash_barrier"]:
+            for x_cb_in, s_dir in ((x_cw_l, -1.0), (x_cw_r, 1.0)):
+                yb_c = _dk_top(x_cb_in)
+                cad_pl(msp, [
+                    (x_cb_in, yb_c), (x_cb_in + s_dir * cb_s, yb_c),
+                    (x_cb_in + s_dir * cb_s, yb_c + 6.5), (x_cb_in + s_dir * cb_s * 0.45, yb_c + 6.5),
+                    (x_cb_in + s_dir * cb_s * 0.35, yb_c + 2.2),
+                ], layer="CONC_OUTLINE", close=True)
+        if c["footpath"]:
+            for s_fp, has_f in ((-1.0, spec["has_fp_left"]), (1.0, spec["has_fp_right"])):
+                if not has_f:
+                    continue
+                x_ed = cx + s_fp * hw_p
+                x_f0 = x_ed - s_fp * rl_s
+                x_f1 = x_f0 - s_fp * fp_s
+                yf = _dk_top(0.5 * (x_f0 + x_f1))
+                cad_rect(msp, min(x_f0, x_f1), yf, abs(x_f1 - x_f0), 2.4, layer="CONC_OUTLINE")
+                cad_rect(msp, min(x_ed, x_f0), yf, rl_s, 7.2, layer="CONC_OUTLINE")
+
+        # Main Girders + Bearings seated cleanly on Pier Cap
+        if spec["n_girders"] >= 2 and bt not in ("slab", "boxb"):
+            g_xs_p = [cx + gx_mm * sc for gx_mm in spec["girder_xs"]]
+            g_bots = [(_dk_soff(gx_mm) - dg_p) if is_1w else y_g_bot for gx_mm in spec["girder_xs"]]
+            ped_w_s = max(4.2, min(9.5, max(spec["bw_bot_mm"], 650.0) * sc * 0.95))
+            brg_h_fix = brg_st_p * 0.44
+            for gx_mm, gx, yg_b in zip(spec["girder_xs"], g_xs_p, g_bots):
+                _draw_girder_cambered_seated(msp, gx, yg_b, _dk_soff(gx_mm), spec, sc,
+                                             y_deck_soff_l=_dk_soff(gx_mm - 0.5 * spec["bf_top_mm"]),
+                                             y_deck_soff_r=_dk_soff(gx_mm + 0.5 * spec["bf_top_mm"]))
+                if c["bearings"]:
+                    ped_h_i = max(2.0, (yg_b - y_cap_top) - brg_h_fix)
+                    _draw_mech_bearing(msp, gx, y_cap_top, ped_w=ped_w_s, ped_h=ped_h_i, brg_h=brg_h_fix)
+
+    # 3D-SYNCED TRANSVERSE PIER CAP + PIER SHAFT (100% MATCHING LIVE 3D VIEWER!)
+    cap_hw = max(hw_p * 0.90, (0.5 * (spec["n_girders"] - 1) * spec["g_sp_mm"] + 850.0) * sc if spec["n_girders"] >= 2 else hw_p * 0.88)
+    cap_hw = min(hw_p + 2.0, cap_hw)
+    col_d_p = max(6.8, min(14.5, spec["pier_t_mm"] * sc * 1.15))
+
+    if pt == "wall":
+        # WALL PIER: FULL-WIDTH solid wall shaft + flush full-width rectangular transverse pier cap + cutwater facet lines!
+        wall_hw = max(cap_hw * 0.92, cap_hw - 3.5)
+        cad_rect(msp, cx - cap_hw, y_cap_bot, 2.0 * cap_hw, cap_h_p, layer="CONC_OUTLINE")
+        cad_rect(msp, cx - wall_hw, y_ftg_top, 2.0 * wall_hw, y_cap_bot - y_ftg_top, layer="CONC_OUTLINE")
+        # Show semicircular / pointed cutwater end geometry cleanly in transverse elevation!
+        cw_w = max(3.5, min(wall_hw * 0.22, 0.5 * col_d_p * (1.45 if cw_style == "pointed" else 1.0)))
+        if cw_style != "square":
+            for sgn_cw in (-1.0, 1.0):
+                x_cw_j = cx + sgn_cw * (wall_hw - cw_w)
+                cad_line(msp, x_cw_j, y_ftg_top, x_cw_j, y_cap_bot, layer="CONC_OUTLINE")
+                if cw_style == "semicircular":
+                    # Shading tangent lines showing curved semicircular water-face end!
+                    cad_line(msp, cx + sgn_cw * (wall_hw - 0.55 * cw_w), y_ftg_top, cx + sgn_cw * (wall_hw - 0.55 * cw_w), y_cap_bot, layer="CONC_HIDDEN")
+                    cad_line(msp, cx + sgn_cw * (wall_hw - 0.22 * cw_w), y_ftg_top, cx + sgn_cw * (wall_hw - 0.22 * cw_w), y_cap_bot, layer="CONC_HIDDEN")
+                else:
+                    # Pointed 60° prow ridge line
+                    cad_line(msp, cx + sgn_cw * (wall_hw - 0.40 * cw_w), y_ftg_top, cx + sgn_cw * (wall_hw - 0.40 * cw_w), y_cap_bot, layer="CONC_HIDDEN")
+        cw_tag = "SEMICIRC. CUTWATER" if cw_style == "semicircular" else ("60 DEG POINTED CW" if cw_style == "pointed" else "SQUARE WALL")
+        cad_text(msp, f"RCC WALL PIER ({cw_tag})", cx, 0.5 * (y_ftg_top + y_cap_bot), h=1.22, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_dim_h(msp, cx - wall_hw, cx + wall_hw, y_ftg_top + 6.5, y_ftg_top, f"WALL L={int(spec['deck_w_mm'] - 600)} x {int(spec['pier_t_mm'])}", h=1.12)
+    elif pt == "hammer":
+        # HAMMERHEAD PIER: Deep cantilevered arched/chamfered/flat cap + central elongated hammerhead stem (~40% width)!
+        ham_hw = max(12.0, min(cap_hw * 0.46, 0.5 * (2700.0 + spec["pier_t_mm"]) * sc))
+        _draw_pier_cap_elev(msp, cx, 2.0 * ham_hw, 2.0 * cap_hw, y_cap_top, cap_h_p, cap_prof)
+        cad_rect(msp, cx - ham_hw, y_ftg_top, 2.0 * ham_hw, y_cap_bot - y_ftg_top, layer="CONC_OUTLINE")
+        if cw_style != "square":
+            cw_h = max(2.8, min(ham_hw * 0.35, 0.5 * col_d_p))
+            cad_line(msp, cx - ham_hw + cw_h, y_ftg_top, cx - ham_hw + cw_h, y_cap_bot, layer="CONC_HIDDEN")
+            cad_line(msp, cx + ham_hw - cw_h, y_ftg_top, cx + ham_hw - cw_h, y_cap_bot, layer="CONC_HIDDEN")
+        cad_text(msp, f"HAMMERHEAD ({int(2700 + spec['pier_t_mm'])}x{int(spec['pier_t_mm'])})", cx, 0.5 * (y_ftg_top + y_cap_bot), h=1.12, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+    elif pt == "multi":
+        # MULTI-COLUMN PIER: N circular columns + optional base plinth & capital collars + cantilevered arched/chamfered/flat cap!
+        nc = max(2, min(5, int(spec["pier_n_cols"] or 2)))
+        span_c = max(2.2 * col_d_p, 2.0 * cap_hw - 2.2 * col_d_p - 12.0)
+        col_xs = [cx - 0.5 * span_c + ic * (span_c / max(1, nc - 1)) for ic in range(nc)]
+        outer_w = (col_xs[-1] - col_xs[0]) + col_d_p
+        _draw_pier_cap_elev(msp, cx, outer_w, 2.0 * cap_hw, y_cap_top, cap_h_p, cap_prof)
+        for xc_i in col_xs:
+            cad_rect(msp, xc_i - 0.5 * col_d_p, y_ftg_top, col_d_p, y_cap_bot - y_ftg_top, layer="CONC_OUTLINE")
+            cad_line(msp, xc_i, y_ftg_top - 2.0, xc_i, y_cap_top + 2.0, layer="CENTERLINE")
+            if spec["pier_col_collar"]:
+                cad_rect(msp, xc_i - 0.62 * col_d_p, y_ftg_top, 1.24 * col_d_p, 2.4, layer="CONC_OUTLINE")
+                cad_rect(msp, xc_i - 0.62 * col_d_p, y_cap_bot - 2.4, 1.24 * col_d_p, 2.4, layer="CONC_OUTLINE")
+        cad_dim_h(msp, col_xs[0], col_xs[-1], y_ftg_top + 10.0, y_ftg_top, f"{nc}x{int(spec['pier_t_mm'])} DIA COLS", h=1.12)
+    else:
+        # SINGLE CIRCULAR COLUMN PIER: 1 central circular column (+ collar) + wide cantilevered arched/chamfered/flat cap!
+        _draw_pier_cap_elev(msp, cx, col_d_p, 2.0 * cap_hw, y_cap_top, cap_h_p, cap_prof)
+        cad_rect(msp, cx - 0.5 * col_d_p, y_ftg_top, col_d_p, y_cap_bot - y_ftg_top, layer="CONC_OUTLINE")
+        if spec["pier_col_collar"]:
+            cad_rect(msp, cx - 0.62 * col_d_p, y_ftg_top, 1.24 * col_d_p, 2.4, layer="CONC_OUTLINE")
+            cad_rect(msp, cx - 0.62 * col_d_p, y_cap_bot - 2.4, 1.24 * col_d_p, 2.4, layer="CONC_OUTLINE")
+        cad_text(msp, f"SINGLE COL {int(spec['pier_t_mm'])} DIA", cx + 0.5 * col_d_p + 2.5, 0.5 * (y_ftg_top + y_cap_bot), h=1.15, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+
+    # INDEPENDENT PIER FOUNDATION IN SECTION 2-2 (Pile / Well / Open / Raft!)
+    if c["foundation"]:
+        if spec["is_pile_pier"]:
+            pc_hw = cap_hw + 4.5
+            cad_rect(msp, cx - pc_hw, y_ftg_bot, 2.0 * pc_hw, ftg_h_p, layer="CONC_OUTLINE")
+            nt = spec["pier_pile_n_trans"]
+            pw_s = max(4.2, min(8.2, spec["pier_pile_dia_mm"] * sc))
+            p_xs = [(cx - pc_hw + 7.5) + ip * (2.0 * pc_hw - 15.0) / max(1, nt - 1) for ip in range(nt)]
+            _draw_broken_pcc_around_piles(msp, cx - pc_hw - 1.2, cx + pc_hw + 1.2, y_ftg_bot, 1.5, p_xs, pw_s)
+            for px_s in p_xs:
+                cad_rect(msp, px_s - 0.5 * pw_s, y_ftg_bot - 16.0, pw_s, 16.0, layer="CONC_OUTLINE")
+                cad_pl(msp, [(px_s - 0.5 * pw_s, y_ftg_bot), (px_s - 0.5 * pw_s, y_ftg_bot + 1.4), (px_s + 0.5 * pw_s, y_ftg_bot + 1.4), (px_s + 0.5 * pw_s, y_ftg_bot)], layer="CONC_HIDDEN")
+                cad_line(msp, px_s, y_ftg_bot - 18.0, px_s, y_ftg_bot + ftg_h_p + 1.5, layer="CENTERLINE")
+                cad_jagged_break_line(msp, px_s - 0.6 * pw_s, y_ftg_bot - 16.0, px_s + 0.6 * pw_s, y_ftg_bot - 16.0, layer="CONC_OUTLINE")
+            if len(p_xs) >= 2:
+                cad_dim_h(msp, p_xs[0], p_xs[1], y_ftg_bot - 22.0, y_ftg_bot - 16.0, f"{int(spec['pile_sp_mm'])} C/C", h=1.12)
+        elif spec["is_well_pier"]:
+            wd_s = max(24.0, min(2.0 * cap_hw * 0.80, spec["well_outer_d_mm"] * sc))
+            st_s = max(3.2, wd_s * 0.16)
+            # Full-width Well Cap Tie-Beam spans ALL multi-col / wall shafts cleanly (ZERO floating outer columns!)
+            req_wcap_s = max(1.12 * wd_s, (2.0 * cap_hw * 0.96 if pt in ("wall", "multi") else 1.12 * wd_s))
+            cad_rect(msp, cx - 0.5 * req_wcap_s, y_ftg_bot, req_wcap_s, ftg_h_p, layer="CONC_OUTLINE")
+            cad_rect(msp, cx - 0.5 * wd_s, y_ftg_bot - 18.0, wd_s, 18.0, layer="CONC_OUTLINE")
+            cad_rect(msp, cx - 0.5 * wd_s + st_s, y_ftg_bot - 14.0, wd_s - 2.0 * st_s, 14.0, layer="CONC_HIDDEN")
+            cad_dim_h(msp, cx - 0.5 * wd_s, cx + 0.5 * wd_s, y_ftg_bot - 23.0, y_ftg_bot - 18.0, f"WELL O.D. {int(spec['well_outer_d_mm'])}", h=1.12)
+        else:
+            ftg_hw = cap_hw + 5.0
+            sh_base_w = (2.0 * (cap_hw * 0.92)) if pt == "wall" else (2.0 * max(12.0, cap_hw * 0.44) if pt == "hammer" else (col_d_p if pt == "circ" else 2.0 * cap_hw * 0.72))
+            _draw_tapered_footing_elev(
+                msp, cx, min(2.0 * ftg_hw - 6.0, sh_base_w), cx - ftg_hw, cx + ftg_hw,
+                y_ftg_bot, y_ftg_top, profile=ftg_prof, collar_p=2.2, edge_ratio=spec["footing_edge_ratio"],
+                pcc_h=1.6, pcc_ovh=1.5,
+            )
+            cad_dim_v(msp, y_ftg_bot, y_ftg_top, cx + ftg_hw + 5.5, cx + ftg_hw, str(int(spec["pier_ftg_d_mm"])), h=1.15)
+
+    cad_dim_h(msp, cx - cap_hw, cx + cap_hw, y_frl + 22.0, y_frl + 9.0, f"PIER CAP {int(spec['deck_w_mm'] - 600)} ({cap_prof.upper()})", h=1.22)
+    y_t2 = y_ftg_bot - (28.0 if (spec["is_pile_pier"] or spec["is_well_pier"]) else 12.0)
+    cad_title_underlined(msp, f"SECTION 2-2 (AT PIER — {spec['pier_lbl']})", f"({spec['found_pier'].upper()} FDN · SCALE 1:{sc_inv})", cx, y_t2, h=1.95)
+
+
+def _draw_compact_foundation_plan(
+    msp,
+    spec: dict[str, Any],
+    fcx: float,
+    fcy: float,
+    box_w: float,
+    box_h: float,
+    is_pier: bool,
+):
+    """Draw a crisp 3D-synced Pier OR Abutment Foundation & Hatched Shaft Plan inside a target paper box (K-231)."""
+    fk = spec["found_pier"] if is_pier else spec["found_abut"]
+    if fk == "well":
+        wr_o = min(box_w, box_h) * 0.36
+        wr_i = wr_o * (spec["well_inner_d_mm"] / max(1000.0, spec["well_outer_d_mm"]))
+        cad_line(msp, fcx - wr_o - 6.0, fcy, fcx + wr_o + 6.0, fcy, layer="CENTERLINE")
+        cad_line(msp, fcx, fcy - wr_o - 6.0, fcx, fcy + wr_o + 6.0, layer="CENTERLINE")
+        cad_circle(msp, fcx, fcy, r=wr_o, layer="CONC_OUTLINE")
+        cad_circle(msp, fcx, fcy, r=wr_i, layer="CONC_OUTLINE")
+        cad_circle(msp, fcx, fcy, r=wr_o * 1.06, layer="CONC_HIDDEN")
+        if is_pier:
+            _draw_pier_shaft_plan(
+                msp, fcx, fcy, pw=max(5.5, wr_o * 0.24), pl_tot=wr_o * 1.48,
+                pier_type=spec["pier_type"], cutwater=spec["pier_wall_cutwater"],
+                n_cols=spec["pier_n_cols"], is_half_right=False, hatch=True, hatch_scale=1.6,
+                col_collar=bool(spec.get("pier_col_collar", False)),
+            )
+        else:
+            st_pts = [(fcx - 3.5, fcy - wr_o * 0.65), (fcx + 3.5, fcy - wr_o * 0.65), (fcx + 3.5, fcy + wr_o * 0.65), (fcx - 3.5, fcy + wr_o * 0.65)]
+            cad_pl(msp, st_pts, layer="CONC_OUTLINE", close=True)
+            cad_hatch_polygon(msp, st_pts, pattern="ANSI31", scale=1.8, layer="CONC_HATCH")
+        cad_dim_h(msp, fcx - wr_o, fcx + wr_o, fcy + wr_o + 9.0, fcy + wr_o, f"O.D. {int(spec['well_outer_d_mm'])}", h=1.15)
+        ttl = "WELL FOUNDATION PLAN (AT PIER)" if is_pier else "WELL FOUNDATION PLAN (AT ABUTMENT)"
+        sub_w = f"({spec['pier_type'].upper()}/{spec['pier_wall_cutwater'].upper()} · DREDGE {int(spec['well_inner_d_mm'])})" if is_pier else f"(DREDGE {int(spec['well_inner_d_mm'])})"
+        cad_title_underlined(msp, ttl, sub_w, fcx, fcy - wr_o - 14.0, h=1.38)
+        return
+
+    if is_pier:
+        fl_mm = spec["pier_pc_l_mm"]
+        fw_mm = spec["deck_w_mm"] + (1000.0 if fk == "pile" else 400.0)
+    else:
+        fl_mm = spec["abut_pc_l_mm"] if fk == "pile" else (spec["L_toe_mm"] + spec["ab_t_mm"] + spec["L_heel_mm"])
+        fw_mm = spec["deck_w_mm"] + (1000.0 if fk == "pile" else 0.0)
+
+    sc_p = min((box_w - 34.0) / max(1500.0, fl_mm), (box_h - 44.0) / max(3000.0, fw_mm))
+    fp_w = max(28.0, min(box_w - 32.0, fl_mm * sc_p))
+    fp_h = max(48.0, min(box_h - 42.0, fw_mm * sc_p))
+    x0_f, y0_f = fcx - 0.5 * fp_w, fcy - 0.5 * fp_h
+    cad_rect(msp, x0_f, y0_f, fp_w, fp_h, layer="CONC_OUTLINE")
+    cad_rect(msp, x0_f - 1.2, y0_f - 1.2, fp_w + 2.4, fp_h + 2.4, layer="CONC_HIDDEN")
+    cad_line(msp, x0_f - 5.0, fcy, x0_f + fp_w + 5.0, fcy, layer="CENTERLINE")
+    cad_line(msp, fcx, y0_f - 5.0, fcx, y0_f + fp_h + 5.0, layer="CENTERLINE")
+
+    if fk == "pile":
+        nl = spec["pier_pile_n_long"] if is_pier else spec["abut_pile_n_long"]
+        nt = spec["pier_pile_n_trans"] if is_pier else spec["abut_pile_n_trans"]
+        pdia = spec["pier_pile_dia_mm"] if is_pier else spec["abut_pile_dia_mm"]
+        pr_f = max(2.2, min(4.8, 0.5 * pdia * sc_p))
+        pxs_f = [x0_f + (0.17 + i * (0.66 / max(1, nl - 1))) * fp_w for i in range(nl)]
+        pys_f = [y0_f + (0.14 + j * (0.72 / max(1, nt - 1))) * fp_h for j in range(nt)]
+        for cx_p in pxs_f:
+            for cy_p in pys_f:
+                cad_circle(msp, cx_p, cy_p, r=pr_f, layer="CONC_OUTLINE")
+                cad_line(msp, cx_p - pr_f - 0.8, cy_p, cx_p + pr_f + 0.8, cy_p, layer="CENTERLINE")
+                cad_line(msp, cx_p, cy_p - pr_f - 0.8, cx_p, cy_p + pr_f + 0.8, layer="CENTERLINE")
+
+    if is_pier:
+        st_w = max(5.8, min(fp_w * 0.36, spec["pier_t_mm"] * sc_p * 1.15))
+        _draw_pier_shaft_plan(
+            msp, fcx, fcy, pw=st_w, pl_tot=fp_h * 0.86,
+            pier_type=spec["pier_type"], cutwater=spec["pier_wall_cutwater"],
+            n_cols=spec["pier_n_cols"], is_half_right=False, hatch=True, hatch_scale=1.6,
+            col_collar=bool(spec.get("pier_col_collar", False)),
+        )
+        pier_tag = f"{spec['pier_type'].upper()}/{spec['pier_wall_cutwater'].upper()}"
+        sub_txt = (
+            f"{spec['pier_pile_n_long']}x{spec['pier_pile_n_trans']} PILES {int(spec['pier_pile_dia_mm'])} DIA · {pier_tag}"
+            if fk == "pile" else f"{spec['footing_profile'].upper()} {fk.upper()} · {pier_tag}"
+        )
+        ttl_txt = (
+            "PILE CAP PLAN (AT PIER)"
+            if fk == "pile" else ("RAFT FOOTING PLAN (AT PIER)" if fk == "raft" else "OPEN FOOTING PLAN (AT PIER)")
+        )
+    else:
+        tot_fl = max(1000.0, spec["L_toe_mm"] + spec["ab_t_mm"] + spec["L_heel_mm"])
+        x_st = fcx - 0.5 * max(5.2, spec["ab_t_mm"] * sc_p) if fk == "pile" else (x0_f + fp_w * (spec["L_toe_mm"] / tot_fl))
+        st_w = max(5.2, min(fp_w * 0.30, spec["ab_t_mm"] * sc_p))
+        if spec["abut_type"] == "spill":
+            for fy_c in (-0.34, 0.0, 0.34):
+                cad_circle(msp, x_st + 0.5 * st_w, fcy + fy_c * fp_h, r=max(2.6, 0.5 * st_w), layer="CONC_OUTLINE")
+        else:
+            st_pts = [(x_st, y0_f + 1.5), (x_st + st_w, y0_f + 1.5), (x_st + st_w, y0_f + fp_h - 1.5), (x_st, y0_f + fp_h - 1.5)]
+            cad_pl(msp, st_pts, layer="CONC_OUTLINE", close=True)
+            cad_hatch_polygon(msp, st_pts, pattern="ANSI31", scale=2.0, layer="CONC_HATCH")
+            if spec["abut_type"] == "cfort":
+                cf_len = max(4.0, (x0_f + fp_w - (x_st + st_w)) * 0.78)
+                for fy_c in (-0.30, 0.0, 0.30):
+                    cad_rect(msp, x_st + st_w, fcy + fy_c * fp_h - 1.4, cf_len, 2.8, layer="CONC_OUTLINE")
+        sub_txt = (
+            f"{spec['abut_pile_n_long']}x{spec['abut_pile_n_trans']} PILES {int(spec['abut_pile_dia_mm'])} DIA · {spec['abut_type'].upper()}"
+            if fk == "pile" else f"{spec['footing_profile'].upper()} {fk.upper()} · {spec['abut_type'].upper()} ABUT"
+        )
+        ttl_txt = (
+            "PILE CAP PLAN (AT ABUTMENT)"
+            if fk == "pile" else ("RAFT FOOTING PLAN (ABUTMENT)" if fk == "raft" else "OPEN FOOTING PLAN (ABUTMENT)")
+        )
+
+    cad_dim_h(msp, x0_f, x0_f + fp_w, y0_f + fp_h + 9.0, y0_f + fp_h, f"{int(fl_mm)}", h=1.12)
+    cad_dim_v(msp, y0_f, y0_f + fp_h, x0_f + fp_w + 8.0, x0_f + fp_w, f"{int(fw_mm)}", h=1.12)
+    cad_title_underlined(msp, ttl_txt, f"({sub_txt})", fcx, y0_f - 12.0, h=1.36)
+
+
 # =============================================================================
-# SHEET 2: STANDARD GAD SH-02 — SECTION 1-1, DETAIL-'A', TOE WALL, SCOUR TABLE & NOTES
+# SHEET 2: STANDARD GAD SH-02 — SECTION 1-1, SECTION 2-2 (PIER), DETAIL-'A', TOE WALL, SCOUR & NOTES
 # =============================================================================
 def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str, Any]:
     doc, msp = new_consultant_dxf()
     c = spec["components"]
     bt = spec["bridge_type"]
+    has_pier_sec22 = (spec["n_spans"] >= 2 and bt != "boxb")
 
     # Clean Standard Metric Scale for Section 1-1 & Foundation Plan (NEVER 1:61 / 1:73 / 1:65!)
     h_tot_sec_mm = max(5500.0, (spec["frl"] - spec["abut_cap_bot_rl"]) * 1000.0 + (2200.0 if spec["is_pile_abut"] else 600.0))
-    sc_x_inv = _snap_clean_scale_inv(max(spec["deck_w_mm"] / 180.0, h_tot_sec_mm / 158.0), min_inv=50, max_inv=200)
+    sc_x_inv = _snap_clean_scale_inv(max(spec["deck_w_mm"] / (152.0 if has_pier_sec22 else 180.0), h_tot_sec_mm / 155.0), min_inv=50, max_inv=200)
     sc_x = 1.0 / float(sc_x_inv)
 
     # Compute Foundation Plan Scale cleanly up front for Titleblock sync!
@@ -2556,7 +2922,11 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
 
     draw_a1_border_and_titleblock(
         msp,
-        title="GENERAL ARRANGEMENT DRAWING (SH-2) — SECTION 1-1, FOUNDATION PLAN, DETAIL-'A' & NOTES",
+        title=(
+            "GENERAL ARRANGEMENT DRAWING (SH-2) — SEC 1-1 (ABUT), SEC 2-2 (PIER), PLANS & NOTES"
+            if has_pier_sec22
+            else "GENERAL ARRANGEMENT DRAWING (SH-2) — SECTION 1-1, FOUNDATION PLAN, DETAIL-'A' & NOTES"
+        ),
         subtitle=f"{spec['n_spans']}x{spec['span_m']:g}m {spec['family_short']} | W={int(spec['deck_w_mm'])}mm | {spec['brg_short']}",
         dwg_no=f"{spec['dwg_prefix']}/GAD-SH-02",
         scale_txt=f"1:{sc_x_inv} / 1:{sc_f_inv} / 1:50",
@@ -2565,7 +2935,7 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
     )
 
     # --- VIEW 1 (TOP-LEFT): SECTION 1-1 (100% SCALED, EXACT 0/1/2 FOOTPATHS, ZERO COLLISION STOPPERS!) ---
-    cx = 148.0
+    cx = 136.0 if has_pier_sec22 else 148.0
     hw_p = 0.5 * spec["deck_w_mm"] * sc_x
     y_frl = 516.0
     dt_p = max(3.0, spec["deck_t_mm"] * sc_x)
@@ -2932,8 +3302,10 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
     y_sec_title = y_cap_bot - (30.0 if (spec["is_pile_abut"] or spec["is_well_abut"]) else 14.0)
     cad_title_underlined(msp, f"SECTION 1-1 ({spec['abut_lbl']})", f"(SCALE 1:{sc_x_inv})", cx, y_sec_title, h=2.2)
 
-    # --- VIEW 1B (TOP-CENTER): 100% VARIABLE-SCALED FOUNDATION PLAN (PILE CAP / WELL / OPEN / RAFT!) ---
-    if c["foundation"]:
+    # --- VIEW 1B (TOP-CENTER): ON MULTI-SPAN -> FULL 3D-SYNCED SECTION 2-2 (AT PIER); ON SINGLE-SPAN -> FOUNDATION PLAN! ---
+    if has_pier_sec22:
+        _draw_pier_section_22(msp, spec, cx=386.0, y_frl=516.0, max_half_w=70.0)
+    elif c["foundation"]:
         fcx, fcy = 396.0, 418.0
         if fnd_show_kind == "well":
             # Concentric Well Foundation Plan (Steining + Dredge Hole + Pier Cutwater Wall)
@@ -3339,32 +3711,61 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
         cad_text(msp, f"{int(spec['pitch_t_mm'])} STONE PITCHING + {int(spec['pitch_filt_mm'])} FILTER (1:{sr_tw:g})", tw_x0 + 36.0, sy_b + 4.5, h=1.28, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
         cad_title_underlined(msp, "TYPICAL C/S OF TOE WALL (STONE PITCHING)", "(SCALE 1:50)", tw_x0 + 28.0, tw_y0 - 14.5, h=1.9)
 
-    # --- VIEW 4 (RIGHT HALF): COMPLETE VARIABLE-DRIVEN GENERAL NOTES ---
+    # --- VIEW 4 (RIGHT HALF): VARIABLE-DRIVEN GENERAL NOTES + (ON MULTI-SPAN) SIDE-BY-SIDE PIER & ABUTMENT PLANS (K-231!) ---
     nx0 = 486.0
     ny_top = 560.0
-    cad_rect(msp, nx0 - 4.0, 88.0, 324.0, ny_top - 84.0, layer="TABLE_GRID")
-    cad_text(msp, "GENERAL NOTES:-", nx0 + 2.0, ny_top - 2.0, h=2.5, layer="TEXT_TITLE", align=TextEntityAlignment.TOP_LEFT)
-    cad_line(msp, nx0 - 4.0, ny_top - 10.0, nx0 + 320.0, ny_top - 10.0, layer="TABLE_GRID")
-    yn = ny_top - 15.5
-    max_chars = 88
-    for nt in spec["notes"]:
-        words = nt.split()
-        cur = ""
-        lines_w = []
-        for w in words:
-            if len(cur) + len(w) + 1 <= max_chars:
-                cur = f"{cur} {w}".strip()
-            else:
+    if has_pier_sec22 and c["foundation"]:
+        notes_bot_y = 318.0
+        cad_rect(msp, nx0 - 4.0, notes_bot_y, 324.0, ny_top - notes_bot_y, layer="TABLE_GRID")
+        cad_text(msp, "GENERAL NOTES:-", nx0 + 2.0, ny_top - 2.0, h=2.3, layer="TEXT_TITLE", align=TextEntityAlignment.TOP_LEFT)
+        cad_line(msp, nx0 - 4.0, ny_top - 9.0, nx0 + 320.0, ny_top - 9.0, layer="TABLE_GRID")
+        yn = ny_top - 13.5
+        max_chars = 96
+        for nt in spec["notes"]:
+            words = nt.split()
+            cur = ""
+            lines_w = []
+            for w in words:
+                if len(cur) + len(w) + 1 <= max_chars:
+                    cur = f"{cur} {w}".strip()
+                else:
+                    lines_w.append(cur)
+                    cur = "    " + w
+            if cur:
                 lines_w.append(cur)
-                cur = "    " + w
-        if cur:
-            lines_w.append(cur)
-        for lw in lines_w:
-            if yn < 94.0:
-                break
-            cad_text(msp, lw, nx0 + 2.0, yn, h=1.48, layer="TEXT_NOTE", align=TextEntityAlignment.TOP_LEFT)
-            yn -= 4.7
-        yn -= 2.0
+            for lw in lines_w:
+                if yn < notes_bot_y + 4.5:
+                    break
+                cad_text(msp, lw, nx0 + 2.0, yn, h=1.32, layer="TEXT_NOTE", align=TextEntityAlignment.TOP_LEFT)
+                yn -= 4.0
+            yn -= 1.3
+        # Bottom-Right Dual 3D-Synced Foundation & Shaft Plans: LEFT = PIER PLAN, RIGHT = ABUTMENT PLAN!
+        _draw_compact_foundation_plan(msp, spec, fcx=562.0, fcy=202.0, box_w=146.0, box_h=178.0, is_pier=True)
+        _draw_compact_foundation_plan(msp, spec, fcx=724.0, fcy=202.0, box_w=146.0, box_h=178.0, is_pier=False)
+    else:
+        cad_rect(msp, nx0 - 4.0, 88.0, 324.0, ny_top - 84.0, layer="TABLE_GRID")
+        cad_text(msp, "GENERAL NOTES:-", nx0 + 2.0, ny_top - 2.0, h=2.5, layer="TEXT_TITLE", align=TextEntityAlignment.TOP_LEFT)
+        cad_line(msp, nx0 - 4.0, ny_top - 10.0, nx0 + 320.0, ny_top - 10.0, layer="TABLE_GRID")
+        yn = ny_top - 15.5
+        max_chars = 88
+        for nt in spec["notes"]:
+            words = nt.split()
+            cur = ""
+            lines_w = []
+            for w in words:
+                if len(cur) + len(w) + 1 <= max_chars:
+                    cur = f"{cur} {w}".strip()
+                else:
+                    lines_w.append(cur)
+                    cur = "    " + w
+            if cur:
+                lines_w.append(cur)
+            for lw in lines_w:
+                if yn < 94.0:
+                    break
+                cad_text(msp, lw, nx0 + 2.0, yn, h=1.48, layer="TEXT_NOTE", align=TextEntityAlignment.TOP_LEFT)
+                yn -= 4.7
+            yn -= 2.0
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(str(out_path))

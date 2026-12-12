@@ -195,6 +195,11 @@ def build_concrete_mesh_scene(payload: dict[str, Any] | None = None) -> dict[str
         "support_x_mm": [float(x) for x in (getattr(ctx, "support_x_mm", None) or [])],
         "bridge_x0_mm": float(min(getattr(ctx, "support_x_mm", [0.0]) or [0.0])),
         "bridge_x1_mm": float(max(getattr(ctx, "support_x_mm", [0.0]) or [0.0])),
+        "pier_type": str(getattr(ctx, "pier_type", "wall") or "wall"),
+        "pier_n_cols": int(getattr(ctx, "pier_n_cols", 2) or 2),
+        "abut_type": str(getattr(ctx, "abut_type", "wall") or "wall"),
+        "foot_count": int(getattr(ctx, "foot_count", 0) or 0),
+        "deck_camber_type": str(getattr(ctx, "deck_camber_type", "two_way") or "two_way"),
         "component_shapes": eff_shapes,
     }
 
@@ -348,6 +353,46 @@ def _project_view(scene, view_id, include_hidden=True, res_mm=55.0, clip_z_mm=No
         "grid": [nx, ny],
         "clip_z_mm": clip_z_mm,
     }
+
+
+def _project_pier_transverse_view(scene, x_pier_mm, half_window_mm=3400.0, include_hidden=True, res_mm=55.0, clip_z_mm=None):
+    """Project an UNOCCLUDED 3D->2D Transverse Elevation sliced cleanly around Pier P1 (K-231).
+
+    Standard full-bridge `end_elevation` looks from behind Abutment A1 + Wing Walls, which completely
+    hides intermediate piers. Filtering the 3D concrete mesh to `|x - x_pier| <= half_window_mm` shows
+    the EXACT 3D Wall Pier + Cutwater / Multi-Col / Single Col / Hammerhead + Pier Cap + Foundation!
+    """
+    verts = scene["verts"]
+    x_lo = float(x_pier_mm) - float(half_window_mm)
+    x_hi = float(x_pier_mm) + float(half_window_mm)
+    sub_faces = []
+    sub_edges: set[tuple[int, int]] = set()
+    used_v: set[int] = set()
+    for f in scene["faces"]:
+        if len(f) < 3:
+            continue
+        xs_f = [verts[i][0] for i in f]
+        cx_f = sum(xs_f) / float(len(xs_f))
+        if (x_lo <= cx_f <= x_hi) or (min(xs_f) <= x_pier_mm <= max(xs_f)):
+            sub_faces.append(f)
+            nf = len(f)
+            for i in range(nf):
+                a, b = f[i], f[(i + 1) % nf]
+                used_v.add(a)
+                if a != b:
+                    sub_edges.add((a, b) if a < b else (b, a))
+    if not sub_faces or not used_v:
+        return None
+    idx_map = {old_i: new_i for new_i, old_i in enumerate(sorted(used_v))}
+    sub_scene = {
+        "verts": [verts[old_i] for old_i in sorted(used_v)],
+        "faces": [[idx_map[i] for i in f] for f in sub_faces],
+        "edges": sorted((idx_map[a], idx_map[b]) for (a, b) in sub_edges),
+    }
+    vw = _project_view(sub_scene, "end_elevation", include_hidden=include_hidden, res_mm=res_mm, clip_z_mm=clip_z_mm)
+    vw["view_id"] = "pier_transverse_elevation"
+    vw["label"] = _safe_cad_text("PIER TRANSVERSE ELEVATION (3D->2D AT P1)")
+    return vw
 
 
 # =============================================================================
@@ -889,7 +934,8 @@ def _place_projected_view_in_box(
 
     n_vis = n_hid = n_poly = 0
     if vw.get("kind") == "section":
-        for poly in (vw.get("polys") or []):
+        sec_loops = vw.get("loops") or vw.get("polys") or []
+        for poly in sec_loops:
             pts = [(ox + (float(p[0]) - u0) * sc, oy + (float(p[1]) - v0) * sc) for p in poly]
             if len(pts) >= 3:
                 cad_pl(msp, pts, layer="CONC_OUTLINE", close=True)
@@ -970,13 +1016,23 @@ def export_3d_to_2d_formatted_gad(
 
     vw_elev = _project_view(scene, "elevation_long", include_hidden=include_hidden, res_mm=65.0, clip_z_mm=clip_z)
     vw_plan = _project_view(scene, "top_plan", include_hidden=include_hidden, res_mm=65.0, clip_z_mm=None)
-    vw_end = _project_view(scene, "end_elevation", include_hidden=include_hidden, res_mm=55.0, clip_z_mm=clip_z)
 
     xmin = float(scene.get("bridge_x0_mm", scene["bbox"][0]))
     xmax = float(scene.get("bridge_x1_mm", scene["bbox"][1]))
     # Pick mid-point of Span 1 (not an intermediate pier axis!) for the 3D concrete deck+girder slice
     supp_xs = scene.get("support_x_mm") or [xmin, xmax]
     x_mid = 0.5 * (float(supp_xs[0]) + float(supp_xs[1])) if len(supp_xs) >= 2 else 0.5 * (xmin + xmax)
+    is_multi_span = int(scene.get("n_spans") or 1) >= 2 and str(scene.get("family") or "") != "box_culvert" and len(supp_xs) >= 3
+    vw_end = None
+    end_view_title = "END / TRANSVERSE ELEVATION"
+    if is_multi_span:
+        min_sp = min(abs(float(supp_xs[i + 1]) - float(supp_xs[i])) for i in range(len(supp_xs) - 1))
+        hw_pier = max(2400.0, min(3800.0, 0.25 * min_sp))
+        vw_end = _project_pier_transverse_view(scene, float(supp_xs[1]), half_window_mm=hw_pier, include_hidden=include_hidden, res_mm=55.0, clip_z_mm=clip_z)
+        if vw_end:
+            end_view_title = f"PIER P1 TRANSVERSE ELEVATION ({str(scene.get('pier_type') or 'PIER').upper()})"
+    if not vw_end:
+        vw_end = _project_view(scene, "end_elevation", include_hidden=include_hidden, res_mm=55.0, clip_z_mm=clip_z)
     vw_sec = None
     try:
         vw_sec = _build_section_view(scene, "section_50", "MID-SPAN 3D CONCRETE SLICE (0.50 L)", 0, x_mid, 1, 2)
@@ -1038,16 +1094,18 @@ def export_3d_to_2d_formatted_gad(
         cad_dim_v(msp, pp["oy"], pp["oy"] + pp["draw_h"], pp["ox"] - 12.0, pp["ox"], f"{int(round(pp['h_mm']))} W", h=1.55)
         cad_title_underlined(msp, "TOP PLAN VIEW (3D CONCRETE MESH)", f"(SCALE 1:{pp['scale_inv']})", pp["ox"] + 0.5 * pp["draw_w"], pp["oy"] - 14.0, h=2.3)
 
-    # Zone C (Top-Right): Transverse / End Elevation
+    # Zone C (Top-Right): Unoccluded Pier P1 Transverse Elevation (multi-span) or End Elevation (1-span)
     if vw_end:
         pd = _place_projected_view_in_box(msp, vw_end, 592.0, 365.0, 210.0, 162.0)
         placed["end_elevation"] = pd
+        if is_multi_span:
+            placed["pier_transverse_elevation"] = pd
         cad_dim_h(msp, pd["ox"], pd["ox"] + pd["draw_w"], pd["oy"] + pd["draw_h"] + 13.0, pd["oy"] + pd["draw_h"], f"{int(round(pd['w_mm']))} WIDTH", h=1.6)
         cad_dim_v(msp, pd["oy"], pd["oy"] + pd["draw_h"], pd["ox"] - 11.0, pd["ox"], f"{int(round(pd['h_mm']))}", h=1.5)
-        cad_title_underlined(msp, "END / TRANSVERSE ELEVATION", f"(SCALE 1:{pd['scale_inv']})", pd["ox"] + 0.5 * pd["draw_w"], pd["oy"] - 12.0, h=2.2)
+        cad_title_underlined(msp, end_view_title, f"(SCALE 1:{pd['scale_inv']})", pd["ox"] + 0.5 * pd["draw_w"], pd["oy"] - 12.0, h=2.05)
 
     # Zone D1 (Middle-Right): Mid-Span 3D Concrete Cross-Section Slice
-    if vw_sec and (vw_sec.get("polys") or vw_sec.get("segments")):
+    if vw_sec and (vw_sec.get("loops") or vw_sec.get("polys") or vw_sec.get("segments")):
         ps = _place_projected_view_in_box(msp, vw_sec, 592.0, 198.0, 210.0, 108.0)
         placed["section_50"] = ps
         cad_dim_h(msp, ps["ox"], ps["ox"] + ps["draw_w"], ps["oy"] + ps["draw_h"] + 10.0, ps["oy"] + ps["draw_h"], f"{int(round(ps['w_mm']))} DECK W", h=1.5)
@@ -1059,13 +1117,16 @@ def export_3d_to_2d_formatted_gad(
     cad_text(msp, "3D -> 2D PROJECTION SUMMARY", bx0 + bw * 0.5, by0 + bh - 5.5, h=1.95, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_line(msp, bx0, by0 + bh - 11.0, bx0 + bw, by0 + bh - 11.0, layer="TABLE_GRID")
     incl_grps = ", ".join(scene.get("component_groups_included") or [])
+    pt_lbl = str(scene.get("pier_type") or "wall").upper()
+    ab_lbl = str(scene.get("abut_type") or "wall").upper()
+    cm_lbl = str(scene.get("deck_camber_type") or "two_way").upper()
     rows_3d = [
         ("BRIDGE FAMILY", f"{bt_lbl} ({scene.get('family') or ''})"),
         ("SPANS / LENGTH", f"{n_sp} SPAN(S) | L = {tot_l:.2f} m"),
-        ("DECK / GIRDERS", f"W = {dk_w:.2f} m | {scene.get('n_girders') or '-'} GIRDERS"),
+        ("DECK / FOOTPATH", f"W={dk_w:.2f}m | FP:{scene.get('foot_count', 0)} | {cm_lbl}"),
+        ("PIER / ABUTMENT", f"PIER:{pt_lbl} | ABUT:{ab_lbl}"),
         ("F.R.L. / SOFFIT", f"{scene.get('frl_m') or '-'} m / {scene.get('soffit_m') or '-'} m"),
         ("3D MESH ENGINE", f"{len(scene['verts'])} VERTS | {len(scene['faces'])} FACES"),
-        ("HLR LINE MODE", "VISIBLE SOLID + HIDDEN DASHED"),
         ("ACTIVE GROUPS", incl_grps[:38].upper() or "ALL CONCRETE"),
         ("UNITS / FORMAT", "A1 AUTOCAD R2018 + WHITE PDF"),
     ]

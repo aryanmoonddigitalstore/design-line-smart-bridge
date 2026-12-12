@@ -495,8 +495,8 @@ def check_component_shape_2d_compatibility(
             reasons.append(f"Active abutment shape '{abut_type}' does not match Wall-Type Pile Abutment (AB-02).")
         if found_ab and "pile" not in found_ab:
             reasons.append(f"Active foundation '{found_ab.upper()}' is not Pile Foundation (use Open/Raft Abutment AB-01 instead).")
-    elif cid in ("pile_pier", "pier_rect", "pier_cap"):
-        # K-228: Universal 3D-Synced Pier Engine natively supports wall (semicircular/pointed/square), circ, multi, hammer + pile/open/raft/well + curved/chamfered/flat cap!
+    elif cid in ("pile_pier", "pier_rect", "pier_circ", "pier_cap"):
+        # K-228/K-231: Universal 3D-Synced Pier Engine natively supports wall (semicircular/pointed/square), circ/single, multi, hammer + pile/open/raft/well + curved/chamfered/flat cap!
         pass
     elif cid == "pile_cap":
         found_any = " ".join(x for x in (_eff_fnd("foundAbut", "af", ab_r), _eff_fnd("foundPier", "pf", pr_r)) if x).strip()
@@ -2399,6 +2399,8 @@ def render_bundle_sheet_live_sync(
         if csg_sid not in valid_csg_ids:
             csg_sid = COMPOSITE_STEEL_NAMED_SHEETS[0]["sheet_id"]
         ov = _merge_composite_steel_live_overrides(live_params, visible_layers, live_cover if live_cover is not None else cover, None)
+        if isinstance(shape_cfg, dict):
+            ov["component_shapes"] = shape_cfg
         spec = build_composite_steel_spec(app_P=P, app_res=res, overrides=ov)
         reg = build_composite_steel_registry(spec)
         with tempfile.TemporaryDirectory(prefix="csg_live_") as td:
@@ -2564,11 +2566,14 @@ def render_bundle_sheet_live_sync(
             ) if png_b64 else "",
         }
 
-    # Live Shared Pile + Pile Cap + Semicircular-Cutwater Wall Pier & Flared Cap (PR-01 + PF-02) — works for BOTH T-Girder & PSC!
-    if comp_id in ("pile_pier", "pier_rect", "pier_cap", "pile_cap"):
+    # Live Shared Pile + Pile Cap + 3D-Synced Pier & Cap (PR-01 + PF-02) — works for ALL Pier Types & Bridges!
+    if comp_id in ("pile_pier", "pier_rect", "pier_circ", "pier_cap", "pile_cap"):
         req_sid = str(sheet.get("sheet_id") or "")
         if comp_id == "pile_cap" and req_sid == PILE_ABUTMENT_NAMED_SHEETS[0]["sheet_id"]:
-            spec = build_pile_abutment_spec(app_P=P, app_res=res, overrides=dict(live_params or {}))
+            ov_pab_c = dict(live_params or {})
+            if isinstance(shape_cfg, dict):
+                ov_pab_c["component_shapes"] = shape_cfg
+            spec = build_pile_abutment_spec(app_P=P, app_res=res, overrides=ov_pab_c)
             reg = build_pile_abutment_bar_registry(spec)
             with tempfile.TemporaryDirectory(prefix="pcap_ab_live_") as td:
                 dxf_p = Path(td) / f"{req_sid}.dxf"
@@ -2585,7 +2590,7 @@ def render_bundle_sheet_live_sync(
         else:
             valid_ppr_ids = {s["sheet_id"] for s in PILE_PIER_NAMED_SHEETS}
             ppr_sid = req_sid if req_sid in valid_ppr_ids else (
-                PILE_PIER_NAMED_SHEETS[1]["sheet_id"] if comp_id in ("pier_rect", "pier_cap") else PILE_PIER_NAMED_SHEETS[0]["sheet_id"]
+                PILE_PIER_NAMED_SHEETS[1]["sheet_id"] if comp_id in ("pier_rect", "pier_circ", "pier_cap") else PILE_PIER_NAMED_SHEETS[0]["sheet_id"]
             )
             ov_ppr = dict(live_params or {})
             if isinstance(shape_cfg, dict):
@@ -2849,6 +2854,8 @@ def render_bundle_sheet_live_sync(
         if gd_sid not in valid_gd_ids:
             gd_sid = GAD_BEARING_NAMED_SHEETS[0]["sheet_id"]
         ov = dict(live_params or {})
+        if isinstance(shape_cfg, dict):
+            ov["component_shapes"] = shape_cfg
         spec = build_psc_gad_bearing_spec(app_P=P, app_res=res, overrides=ov)
         reg = build_gad_bearing_registry(spec)
         with tempfile.TemporaryDirectory(prefix="gad_live_") as td:
@@ -3237,10 +3244,12 @@ def get_component_native_3d_rebar_cage(
             },
         }
 
-    if cid in ("pile_pier", "pier_rect", "pier_cap", "pile_cap"):
+    if cid in ("pile_pier", "pier_rect", "pier_circ", "pier_cap", "pile_cap"):
         ov = dict(live_params or {})
         if isinstance(overrides, dict):
             ov.update(overrides)
+        if isinstance(shape_cfg, dict) and "component_shapes" not in ov:
+            ov["component_shapes"] = shape_cfg
         spec = build_pile_pier_spec(app_P=app_P, app_res=app_res, overrides=ov)
         cage = build_pile_pier_3d_rebar_cage(spec)
         return {

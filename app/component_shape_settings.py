@@ -671,3 +671,222 @@ def compute_shape_adjusted_quantities(
         "wing_rebar_mt": round(wing_rebar_mt, 2),
         "delta_rebar_mt": round(delta_rebar_mt, 2),
     }
+
+
+# =============================================================================
+# SINGLE CANONICAL 3D-TO-2D BRIDGE STATE RESOLVER (K-231 / v6.79.0)
+# Guarantees 1:1 shape, pier, abutment, foundation, footpath & camber parity
+# across ALL 6 2D engines, Pure 3D DXF, 3D->2D Projected GAD & Steel Checks!
+# =============================================================================
+def normalize_pier_type(raw: Any, fallback: str = "multi", bridge_type: str = "") -> str:
+    """Normalize ANY Stage-1 / 3D / API pier string into canonical `{wall, multi, circ, hammer, pylon}`."""
+    bt = str(bridge_type or "").strip().lower()
+    if bt in ("cs", "extra", "susp"):
+        return "pylon"
+    s = str(raw or "").strip().lower()
+    if not s or s == "auto":
+        return fallback
+    if "pylon" in s or "tower" in s:
+        return "pylon"
+    if "hammer" in s or "t-pier" in s or "cant" in s:
+        return "hammer"
+    if any(k in s for k in ("multi", "twin", "portal", "vshape", "2col", "3col", "4col")):
+        return "multi"
+    if any(k in s for k in ("single", "circ", "round", "col", "pole")):
+        return "circ"
+    if any(k in s for k in ("wall", "solid", "rect", "cutwater")):
+        return "wall"
+    return fallback
+
+
+def normalize_abut_type(raw: Any, fallback: str = "wall") -> str:
+    """Normalize ANY Stage-1 / 3D / API abutment string into canonical `{wall, spill, cfort}`."""
+    s = str(raw or "").strip().lower()
+    if not s or s == "auto":
+        return fallback
+    if "spill" in s or "open_col" in s or "col" in s:
+        return "spill"
+    if "cfort" in s or "counter" in s:
+        return "cfort"
+    return "wall"
+
+
+def normalize_found_kind(raw: Any, fallback: str = "open") -> str:
+    """Normalize ANY foundation string into canonical `{open, raft, pile, well}`."""
+    s = str(raw or "").strip().lower()
+    if not s or s == "auto":
+        return fallback
+    if "well" in s or "caisson" in s:
+        return "well"
+    if "pile" in s:
+        return "pile"
+    if "raft" in s or "mat" in s:
+        return "raft"
+    if any(k in s for k in ("open", "spread", "shallow", "foot")):
+        return "open"
+    return fallback
+
+
+def resolve_bridge_3d_to_2d_state(
+    app_P: dict[str, Any] | None = None,
+    app_res: dict[str, Any] | None = None,
+    geometry_3d: dict[str, Any] | None = None,
+    component_shapes: dict[str, Any] | None = None,
+    default_pier: str = "multi",
+    default_found: str = "open",
+) -> dict[str, Any]:
+    """Single Source of Truth mapping live 3D bridge state (`geometry_3d`, `P`, `res`, `component_shapes`)
+    to exact 2D drawing enums, dimensions, and Component Shape flags.
+    """
+    P = app_P if isinstance(app_P, dict) else {}
+    R = app_res if isinstance(app_res, dict) else {}
+    G3 = geometry_3d if isinstance(geometry_3d, dict) else {}
+
+    bt = str(G3.get("bridge_type") or P.get("type") or P.get("bridgeType") or "psci").strip().lower()
+    g_piers = G3.get("piers") if isinstance(G3.get("piers"), list) else []
+    g_abuts = G3.get("abutments") if isinstance(G3.get("abutments"), list) else []
+    g_p0 = g_piers[0] if (g_piers and isinstance(g_piers[0], dict)) else {}
+    g_a0 = g_abuts[0] if (g_abuts and isinstance(g_abuts[0], dict)) else {}
+
+    r_pr = R.get("pier") if isinstance(R.get("pier"), dict) else (
+        R.get("piers")[0] if (isinstance(R.get("piers"), list) and R.get("piers") and isinstance(R.get("piers")[0], dict)) else {}
+    )
+    r_pr_f = r_pr.get("fnd") if isinstance(r_pr.get("fnd"), dict) else (r_pr.get("f") if isinstance(r_pr.get("f"), dict) else {})
+    r_ab = R.get("ab") if isinstance(R.get("ab"), dict) else (R.get("abL") if isinstance(R.get("abL"), dict) else {})
+    r_ab_f = r_ab.get("f") if isinstance(r_ab.get("f"), dict) else (r_ab.get("fnd") if isinstance(r_ab.get("fnd"), dict) else {})
+
+    # 1. Component Shape Settings (explicit arg -> geometry_3d -> P -> saved user_settings -> defaults)
+    raw_shp = None
+    for cand in (component_shapes, G3.get("component_shapes"), P.get("component_shapes"), P.get("componentShapes")):
+        if isinstance(cand, dict) and cand:
+            raw_shp = cand
+            break
+    if raw_shp is None:
+        try:
+            from app.user_settings import load_component_shape_settings
+            raw_shp = load_component_shape_settings()
+        except Exception:
+            raw_shp = None
+    shapes = normalize_component_shape_settings(raw_shp)
+
+    # 2. Pier Type (exact parity with bridge_3d_viewer.js:789 — explicit P.pier / geometry_3d / res.pier.ptype!)
+    p_explicit_pt = P.get("pier") or P.get("pierType") or P.get("pt")
+    g_pt = g_p0.get("pier_type")
+    r_pt = r_pr.get("ptype")
+    if p_explicit_pt and str(p_explicit_pt).strip().lower() not in ("", "auto"):
+        raw_pt = p_explicit_pt
+    elif g_pt:
+        raw_pt = g_pt
+    elif r_pt:
+        raw_pt = r_pt
+    else:
+        raw_pt = default_pier
+    pier_type = normalize_pier_type(raw_pt, fallback=default_pier, bridge_type=bt)
+
+    # Deck width estimate in mm for multi-col auto count parity with bridge_3d_viewer.js:792
+    w_raw = G3.get("deck_w_m") or P.get("W") or P.get("deckW") or P.get("w") or 10.5
+    try:
+        w_f = float(w_raw)
+        deck_w_m = w_f / 1000.0 if w_f > 60.0 else w_f
+    except Exception:
+        deck_w_m = 10.5
+    if pier_type == "multi":
+        g_cols = g_p0.get("n_cols") or (len(g_p0.get("col_y_m") or []) if isinstance(g_p0.get("col_y_m"), list) else 0)
+        pier_n_cols = max(2, min(5, int(round(float(g_cols or r_pr.get("nCol") or P.get("pierCols") or max(2, round((deck_w_m - 1.2) / 3.8)))))))
+    elif pier_type == "pylon":
+        pier_n_cols = 2
+    else:
+        pier_n_cols = 1
+
+    # 3. Abutment Type (`wall` | `spill` | `cfort`)
+    p_explicit_at = P.get("abutType") or P.get("abut") or P.get("at")
+    raw_at = p_explicit_at if (p_explicit_at and str(p_explicit_at).strip().lower() not in ("", "auto")) else (
+        g_a0.get("abutment_type") or r_ab.get("abutType") or "wall"
+    )
+    abut_type = normalize_abut_type(raw_at, fallback="wall")
+
+    # 4. Independent Foundations (Pier vs Abutment — handles `auto` cleanly via geometry_3d & Stage-1 res!)
+    if bt == "boxb":
+        found_pier = found_abut = "raft"
+    else:
+        g_pf_kind = (g_p0.get("foundation") or {}).get("kind") if isinstance(g_p0.get("foundation"), dict) else ""
+        g_af_kind = (g_a0.get("foundation") or {}).get("kind") if isinstance(g_a0.get("foundation"), dict) else ""
+        r_pf_kind = r_pr_f.get("kind") or r_pr.get("kind") or ""
+        r_af_kind = r_ab_f.get("kind") or r_ab.get("kind") or ""
+        base_f = normalize_found_kind(P.get("found") or P.get("foundType") or P.get("fnd"), default_found)
+
+        fa_raw = P.get("foundAbut") or P.get("af") or P.get("fdn_type") or P.get("abutFnd")
+        if fa_raw and str(fa_raw).strip().lower() != "auto":
+            found_abut = normalize_found_kind(fa_raw, base_f)
+        else:
+            found_abut = normalize_found_kind(g_af_kind or r_af_kind or base_f, default_found)
+
+        fp_raw = P.get("foundPier") or P.get("pf") or P.get("pierFnd")
+        if fp_raw and str(fp_raw).strip().lower() != "auto":
+            found_pier = normalize_found_kind(fp_raw, found_abut)
+        elif g_pf_kind or r_pf_kind:
+            found_pier = normalize_found_kind(g_pf_kind or r_pf_kind, found_abut)
+        else:
+            found_pier = found_abut
+
+    # 5. Footpaths (0 / 1 / 2 — Canonical 3D rule: 1 footpath = LEFT / U/S side ONLY!)
+    n_footpaths = 0
+    if "foot" in P and P.get("foot") is not None:
+        try:
+            n_footpaths = max(0, min(2, int(round(float(P["foot"])))))
+        except Exception:
+            n_footpaths = 0
+    elif G3.get("footpath_count") is not None:
+        try:
+            n_footpaths = max(0, min(2, int(round(float(G3["footpath_count"])))))
+        except Exception:
+            n_footpaths = 0
+    elif P.get("footpath") or P.get("hasFootpath"):
+        n_footpaths = 2
+    foot_w_mm = 0.0
+    if n_footpaths > 0:
+        fw_raw = P.get("footWOv") or P.get("fpW") or G3.get("footpath_w_m") or 1.5
+        try:
+            fw_v = float(fw_raw)
+            foot_w_mm = round(fw_v * 1000.0 if fw_v < 20.0 else fw_v, 1)
+        except Exception:
+            foot_w_mm = 1500.0
+
+    # 6. Deck Cross-Slope / Camber Mode (`two_way` | `one_way_left` | `one_way_right`)
+    dct_raw = str(P.get("deck_camber_type") or P.get("deckCamberType") or shapes.get("deck_camber_type") or "two_way").strip().lower()
+    if dct_raw not in ("two_way", "one_way_left", "one_way_right"):
+        dct_raw = "two_way"
+    try:
+        cam_pct = float(P.get("deck_camber_pct") or P.get("camber") or shapes.get("deck_camber_pct") or 2.5)
+        cam_pct = max(1.0, min(5.0, cam_pct))
+    except Exception:
+        cam_pct = 2.5
+
+    return {
+        "bridge_type": bt,
+        "pier_type": pier_type,
+        "pier_n_cols": pier_n_cols,
+        "abut_type": abut_type,
+        "found_pier": found_pier,
+        "found_abut": found_abut,
+        "n_footpaths": n_footpaths,
+        "foot_count": n_footpaths,
+        "foot_w_mm": foot_w_mm,
+        "has_fp_left": n_footpaths >= 1,
+        "has_fp_right": n_footpaths >= 2,
+        "deck_camber_type": dct_raw,
+        "deck_camber_pct": cam_pct,
+        "pier_wall_cutwater": shapes["pier_wall_cutwater"],
+        "pier_cap_profile": shapes["pier_cap_profile"],
+        "pier_col_collar": bool(shapes["pier_col_collar"]),
+        "abut_cap_profile": shapes["abut_cap_profile"],
+        "footing_profile": shapes["footing_profile"],
+        "footing_abut_symmetry": shapes["footing_abut_symmetry"],
+        "footing_edge_ratio": float(shapes["footing_edge_ratio"]),
+        "wing_wall_type": shapes["wing_wall_type"],
+        "return_wall_bottom": shapes["return_wall_bottom"],
+        "wing_slope_ratio": float(shapes["wing_slope_ratio"]),
+        "bearing_style": shapes["bearing_style"],
+        "shapes": shapes,
+        "component_shapes": shapes,
+    }

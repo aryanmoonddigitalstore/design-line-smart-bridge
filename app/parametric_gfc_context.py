@@ -236,6 +236,18 @@ class UnifiedBridgeGFCContext:
     pier_cap_l_trans_mm: float = 7600.0
     pier_cap_h_mm: float = 1350.0
     pier_shaft_h_mm: float = 6000.0
+    pier_wall_cutwater: str = "semicircular"
+    pier_cap_profile: str = "curved"
+    pier_col_collar: bool = True
+
+    abut_type: str = "wall"      # wall, spill, cfort
+    abut_cap_profile: str = "curved"
+    footing_profile: str = "sloped"
+    wing_wall_type: str = "return_parallel"
+    deck_camber_type: str = "two_way"
+    deck_camber_pct: float = 2.5
+    bearing_style: str = "auto"
+    component_shapes: dict[str, Any] = field(default_factory=dict)
 
     abut_stem_t_mm: float = 900.0
     abut_cap_w_mm: float = 1350.0
@@ -946,28 +958,66 @@ def extract_unified_gfc_context(
     )
     brg_stack_mm = float(ped_thk_mm + brg_thk_mm)
 
-    # Substructure (Pier & Abutment — 1:1 Locked to `geometry_3d.piers[0]` & `geometry_3d.abutments[0]`!)
+    # Substructure (Pier & Abutment — 1:1 Locked via Canonical 3D-to-2D State Resolver, K-231!)
+    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
+
+    sync_state = resolve_bridge_3d_to_2d_state(
+        app_P=P,
+        app_res=res,
+        geometry_3d=geo if has_geo else None,
+        component_shapes=payload.get("component_shapes") if isinstance(payload.get("component_shapes"), dict) else None,
+        default_pier="multi",
+        default_found="pile",
+    )
+    pier_type = sync_state["pier_type"]
+    abut_type = sync_state["abut_type"]
+    pier_wall_cutwater = sync_state["pier_wall_cutwater"]
+    pier_cap_profile = sync_state["pier_cap_profile"]
+    pier_col_collar = bool(sync_state["pier_col_collar"])
+    abut_cap_profile = sync_state["abut_cap_profile"]
+    footing_profile = sync_state["footing_profile"]
+    wing_wall_type = sync_state["wing_wall_type"]
+    deck_camber_type = sync_state["deck_camber_type"]
+    deck_camber_pct = float(sync_state["deck_camber_pct"])
+    bearing_style = sync_state["bearing_style"]
+    eff_comp_shapes = dict(sync_state["shapes"])
+
     if has_geo and g_pier0:
-        raw_pt = str(g_pier0.get("pier_type") or "multi").lower().strip()
-        pier_type = raw_pt if raw_pt in ("circ", "multi", "wall", "hammer", "pylon") else "multi"
         pier_col_dia_mm = round(_num(g_pier0.get("col_dia_m"), 1.20) * 1000.0)
-        pier_col_y_mm = [round(_num(y, 0.0) * 1000.0) for y in (g_pier0.get("col_y_m") or [])]
-        pier_n_cols = len(pier_col_y_mm) if pier_col_y_mm else max(1, int(round(_num(g_pier0.get("n_cols"), 2 if pier_type in ("multi", "pylon") else 1))))
+        raw_col_y = [round(_num(y, 0.0) * 1000.0) for y in (g_pier0.get("col_y_m") or [])]
+        if pier_type == "circ":
+            pier_n_cols = 1
+            pier_col_y_mm = [0.0]
+        elif pier_type == "multi":
+            pier_n_cols = len(raw_col_y) if len(raw_col_y) >= 2 else sync_state["pier_n_cols"]
+            if len(raw_col_y) >= 2:
+                pier_col_y_mm = raw_col_y
+            else:
+                _cl_t = round(_num(g_pier0.get("cap_l_trans_m"), max(deck_w_mm / 1000.0 - 0.6, 6.4)) * 1000.0)
+                sp_c = (_cl_t - pier_col_dia_mm - 1100.0) / max(1, pier_n_cols - 1)
+                pier_col_y_mm = [round(-0.5 * (pier_n_cols - 1) * sp_c + k * sp_c) for k in range(pier_n_cols)]
+        elif pier_type == "pylon":
+            pier_n_cols = len(raw_col_y) if len(raw_col_y) >= 2 else 2
+            pier_col_y_mm = raw_col_y if len(raw_col_y) >= 2 else [-round(0.45 * deck_w_mm), +round(0.45 * deck_w_mm)]
+        else:
+            pier_n_cols = 1
+            pier_col_y_mm = [0.0]
         pier_wall_t_mm = round(_num(g_pier0.get("pylon_bl_m") if pier_type == "pylon" else g_pier0.get("col_dia_m"), 1.20) * 1000.0)
-        pier_wall_w_mm = round(_num(g_pier0.get("wall_len_trans_m"), max(deck_w_mm / 1000.0 - 0.9, 4.0)) * 1000.0)
+        if pier_type == "hammer":
+            # Exact 3D hammerhead stem length = 2 * 1.35m straight + col_dia_m (bridge_3d_viewer.js:5792)
+            pier_wall_w_mm = round(2700.0 + pier_wall_t_mm)
+        else:
+            pier_wall_w_mm = round(_num(g_pier0.get("wall_len_trans_m"), max(deck_w_mm / 1000.0 - 0.9, 4.0)) * 1000.0)
         pier_cap_w_long_mm = round(_num(g_pier0.get("cap_w_long_m"), max(pier_col_dia_mm / 1000.0 + 0.85, 2.1)) * 1000.0)
         pier_cap_l_trans_mm = round(_num(g_pier0.get("cap_l_trans_m"), max(deck_w_mm / 1000.0 - 0.6, 6.4)) * 1000.0)
-        pier_cap_h_mm = round(_num(g_pier0.get("cap_h_m"), 1.35) * 1000.0)
+        pier_cap_h_mm = round(_num(g_pier0.get("cap_h_m"), 1.85 if pier_type == "hammer" else (0.85 if pier_type == "wall" else 1.35)) * 1000.0)
     else:
         pier_res = res.get("pier") if isinstance(res.get("pier"), dict) else {}
-        pier_type = str(pier_res.get("ptype") or P.get("pier") or "multi").lower().strip()
-        if pier_type not in ("circ", "multi", "wall", "hammer", "pylon"):
-            pier_type = "multi"
         pier_d_m = _clamp(_num((pier_res.get("best") or {}).get("d") if isinstance(pier_res.get("best"), dict) else P.get("pierD"), 1.25 if avg_span_m <= 24 else 1.50), 1.0, 3.0)
         pier_col_dia_mm = round(pier_d_m * 1000.0)
-        pier_n_cols = max(2, int(round((deck_w_mm - 1200.0) / 3800.0))) if pier_type == "multi" else 1
+        pier_n_cols = sync_state["pier_n_cols"]
         pier_wall_t_mm = round(_clamp(_num(P.get("pierT"), 1.20 if avg_span_m <= 30 else 1.50) * 1000.0, 900.0, 2400.0))
-        pier_wall_w_mm = round(max(deck_w_mm - 1400.0, 5200.0) * sec_skew)
+        pier_wall_w_mm = round(2700.0 + pier_wall_t_mm) if pier_type == "hammer" else round(max(deck_w_mm - 1400.0, 5200.0) * sec_skew)
         pier_cap_w_long_mm = round(max(pier_col_dia_mm + 900.0, 2100.0))
         pier_cap_l_trans_mm = round(max(deck_w_mm - 900.0, 6400.0) * sec_skew)
         pier_cap_h_mm = 1800.0 if pier_type == "hammer" else (950.0 if pier_type == "wall" else 1350.0)
@@ -1121,9 +1171,8 @@ def extract_unified_gfc_context(
         if family == "box_culvert":
             pier_found_kind = abut_found_kind = found_kind = "raft"
         else:
-            base_fk = _norm_p_fnd(P.get("found") or P.get("foundType") or P.get("fnd"), "pile")
-            pier_found_kind = _norm_p_fnd(P.get("foundPier"), base_fk)
-            abut_found_kind = _norm_p_fnd(P.get("foundAbut"), pier_found_kind if P.get("foundPier") else base_fk)
+            pier_found_kind = sync_state["found_pier"]
+            abut_found_kind = sync_state["found_abut"]
             found_kind = pier_found_kind if n_spans >= 2 else abut_found_kind
 
         pier_pile_dia_mm = round(_clamp(_num(P.get("pfD") or P.get("pileD"), 1.20), 0.80, 2.00) * 1000.0)
@@ -1613,6 +1662,17 @@ def extract_unified_gfc_context(
         pier_cap_l_trans_mm=pier_cap_l_trans_mm,
         pier_cap_h_mm=pier_cap_h_mm,
         pier_shaft_h_mm=pier_shaft_h_mm,
+        pier_wall_cutwater=pier_wall_cutwater,
+        pier_cap_profile=pier_cap_profile,
+        pier_col_collar=pier_col_collar,
+        abut_type=abut_type,
+        abut_cap_profile=abut_cap_profile,
+        footing_profile=footing_profile,
+        wing_wall_type=wing_wall_type,
+        deck_camber_type=deck_camber_type,
+        deck_camber_pct=deck_camber_pct,
+        bearing_style=bearing_style,
+        component_shapes=eff_comp_shapes,
         abut_stem_t_mm=abut_stem_t_mm,
         abut_cap_w_mm=abut_cap_w_mm,
         abut_cap_h_mm=abut_cap_h_mm,

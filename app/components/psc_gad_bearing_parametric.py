@@ -314,6 +314,13 @@ def build_psc_gad_bearing_spec(
     res = app_res if isinstance(app_res, dict) else {}
     ov = overrides if isinstance(overrides, dict) else {}
 
+    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
+    s_cfg_in = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else None
+    resolved_gd = resolve_bridge_3d_to_2d_state(
+        app_P=P, app_res=res, component_shapes=s_cfg_in,
+        default_pier="wall", default_found="open",
+    )
+
     ab = build_psc_abutment_spec(app_P=P, app_res=res, overrides=ov)
     xg = build_psc_cross_girder_spec(app_P=P, app_res=res, overrides=ov)
 
@@ -325,7 +332,9 @@ def build_psc_gad_bearing_spec(
     exp_gap = float(ab["exp_gap"])
     deck_w = float(ab["deck_w"])
     cb_w = float(ab["cb_w"])
-    carriageway_w = max(3500.0, round(deck_w - 2.0 * cb_w, 1))
+    foot_count = int(ov.get("foot_count") if ov.get("foot_count") is not None else resolved_gd["foot_count"])
+    foot_w_mm = float(ov.get("foot_w_mm") or resolved_gd["foot_w_mm"] or 1500.0) if foot_count > 0 else 0.0
+    carriageway_w = max(3500.0, round(deck_w - 2.0 * cb_w - foot_count * foot_w_mm, 1))
     n_girders = int(ab["n_girders"])
     Sg = float(ab["girder_spacing"])
     girder_xs = list(ab["girder_xs"])
@@ -344,7 +353,17 @@ def build_psc_gad_bearing_spec(
     tf_haunch_end = round(tf_haunch * max(0.0, bf_top - bw_end) / max(1.0, bf_top - bw_mid), 1)
     deck_t = float(ab["deck_t"])
     wc_t = float(ab["wc_t"])
-    camber_pct = float(ab["camber_pct"])
+    camber_pct = float(ov.get("camber_pct") or resolved_gd["deck_camber_pct"] or ab["camber_pct"])
+    deck_camber_type = str(ov.get("deck_camber_type") or resolved_gd["deck_camber_type"] or "two_way").lower()
+    pier_type = str(ov.get("pier_type") or resolved_gd["pier_type"] or "wall").lower()
+    pier_n_cols = int(ov.get("pier_n_cols") or resolved_gd["pier_n_cols"] or 2)
+    pier_wall_cutwater = str(ov.get("pier_wall_cutwater") or resolved_gd["pier_wall_cutwater"] or "semicircular").lower()
+    pier_cap_profile = str(ov.get("pier_cap_profile") or resolved_gd["pier_cap_profile"] or "curved").lower()
+    pier_col_collar = bool(resolved_gd["pier_col_collar"])
+    found_pier = str(ov.get("found_pier") or resolved_gd["found_pier"] or "open").lower()
+    found_abut = str(ov.get("found_abut") or resolved_gd["found_abut"] or "open").lower()
+    abut_type = str(ov.get("abut_type") or resolved_gd["abut_type"] or "wall").lower()
+    footing_profile = str(ov.get("footing_profile") or resolved_gd["footing_profile"] or "sloped").lower()
 
     # Approach slab, drainage & geotechnical parameters
     approach_L = float(ov.get("approach_L", 3500.0))
@@ -384,8 +403,20 @@ def build_psc_gad_bearing_spec(
         "exp_gap": exp_gap,
         "deck_w": deck_w,
         "cb_w": cb_w,
+        "foot_count": foot_count,
+        "foot_w_mm": foot_w_mm,
         "carriageway_w": carriageway_w,
         "camber_pct": camber_pct,
+        "deck_camber_type": deck_camber_type,
+        "pier_type": pier_type,
+        "pier_n_cols": pier_n_cols,
+        "pier_wall_cutwater": pier_wall_cutwater,
+        "pier_cap_profile": pier_cap_profile,
+        "pier_col_collar": pier_col_collar,
+        "found_pier": found_pier,
+        "found_abut": found_abut,
+        "abut_type": abut_type,
+        "footing_profile": footing_profile,
         "n_girders": n_girders,
         "girder_spacing": Sg,
         "girder_xs": girder_xs,
@@ -970,12 +1001,48 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
         cad_line(msp, x_cl, y_fnd - 4.0, x_cl, 534.0, layer="CENTERLINE")
         _draw_support_oval(msp, x_exp, 558.0, lbl)
 
-    # Intermediate Piers for Multi-Span Bridges (n_spans >= 2)
+    # Intermediate Piers for Multi-Span Bridges (n_spans >= 2 — 1:1 3D-synced pier_type + found_pier!)
+    p_type_g = str(spec.get("pier_type") or "wall").lower()
+    p_cw_g = str(spec.get("pier_wall_cutwater") or "semicircular").lower()
+    fp_g = str(spec.get("found_pier") or "open").lower()
+    ftg_prof_g = str(spec.get("footing_profile") or "sloped").lower()
     for pi in range(1, n_sp):
         xp = x_a1_exp + pi * L_sp * sc
         pd_s = float(spec["pier_dia"]) * sc
-        cad_rect(msp, xp - 2200 * sc, y_fnd, 4400 * sc, ftg_m * sc, layer="CONC_OUTLINE")
+        # Pier Foundation (pile / well / sloped or flat open-raft)
+        if fp_g == "pile":
+            cad_rect(msp, xp - 2200 * sc, y_fnd, 4400 * sc, ftg_m * sc, layer="CONC_OUTLINE")
+            for dx_p in (-1300.0 * sc, +1300.0 * sc):
+                pw_s = max(2.2, 1000.0 * sc)
+                cad_rect(msp, xp + dx_p - 0.5 * pw_s, y_fnd - 18.0, pw_s, 18.0, layer="CONC_OUTLINE")
+        elif fp_g == "well":
+            wd_s = max(14.0, 5800.0 * sc)
+            cad_rect(msp, xp - 0.55 * wd_s, y_fnd, 1.1 * wd_s, ftg_m * sc, layer="CONC_OUTLINE")
+            cad_rect(msp, xp - 0.5 * wd_s, y_fnd - 18.0, wd_s, 18.0, layer="CONC_OUTLINE")
+            cad_rect(msp, xp - 0.34 * wd_s, y_fnd - 16.0, 0.68 * wd_s, 16.0, layer="CONC_HIDDEN")
+        elif ftg_prof_g == "flat":
+            cad_rect(msp, xp - 2200 * sc, y_fnd, 4400 * sc, ftg_m * sc, layer="CONC_OUTLINE")
+        else:
+            cad_pl(msp, [
+                (xp - 2200 * sc, y_fnd), (xp + 2200 * sc, y_fnd),
+                (xp + 2200 * sc, y_ftg_e), (xp + 0.6 * pd_s, y_ftg_m),
+                (xp - 0.6 * pd_s, y_ftg_m), (xp - 2200 * sc, y_ftg_e),
+            ], layer="CONC_OUTLINE", closed=True)
+        # Pier Shaft (differentiated Wall + Cutwater / Hammerhead / Multi-Col / Single Col)
         cad_rect(msp, xp - pd_s * 0.5, y_ftg_m, pd_s, y_cap_b - y_ftg_m, layer="CONC_OUTLINE")
+        if p_type_g == "wall":
+            if p_cw_g != "square":
+                cad_line(msp, xp - 0.25 * pd_s, y_ftg_m, xp - 0.25 * pd_s, y_cap_b, layer="CONC_HIDDEN")
+                cad_line(msp, xp + 0.25 * pd_s, y_ftg_m, xp + 0.25 * pd_s, y_cap_b, layer="CONC_HIDDEN")
+            cad_text(msp, "WALL PIER", xp + 0.5 * pd_s + 1.4, 0.5 * (y_ftg_m + y_cap_b), h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT, rot=90.0)
+        elif p_type_g == "hammer":
+            cad_text(msp, "HAMMERHEAD", xp + 0.5 * pd_s + 1.4, 0.5 * (y_ftg_m + y_cap_b), h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT, rot=90.0)
+        elif p_type_g == "multi":
+            cad_line(msp, xp + 0.5 * pd_s + 0.8, y_ftg_m, xp + 0.5 * pd_s + 0.8, y_cap_b, layer="CONC_HIDDEN")
+            cad_text(msp, f"{int(spec.get('pier_n_cols') or 2)}xCOL", xp + 0.5 * pd_s + 2.2, 0.5 * (y_ftg_m + y_cap_b), h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT, rot=90.0)
+        else:
+            cad_text(msp, "1xCOL", xp + 0.5 * pd_s + 1.4, 0.5 * (y_ftg_m + y_cap_b), h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT, rot=90.0)
+        # Pier Cap (tapered / flat)
         cad_rect(msp, xp - 1200 * sc, y_cap_b, 2400 * sc, cap_d * sc, layer="CONC_OUTLINE")
         cad_line(msp, xp, y_fnd - 4.0, xp, 550.0, layer="CENTERLINE")
         _draw_support_oval(msp, xp, 558.0, f"P{pi}")
@@ -1205,11 +1272,38 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
                 w_d = xg_half_t if abs(xd - (x_mid + xg_half_t)) < 0.2 else (2.0 * xg_half_t)
                 cad_rect(msp, x_d0, yg0, w_d, yg1 - yg0, layer="CONC_OUTLINE")
 
-    # Intermediate piers in right half for multi-span bridges
+    # Intermediate piers in right half for multi-span bridges (3D-synced Pier Shaft + Cutwaters!)
     for pi in range(1, n_sp):
         xp = x_a1_exp + pi * L_sp * sc
         if xp > x_mid + 2.0:
-            cad_rect(msp, xp - 1200.0 * sc, y_pb, 2400.0 * sc, W * sc, layer="CONC_OUTLINE")
+            cad_rect(msp, xp - 1200.0 * sc, y_pb, 2400.0 * sc, W * sc, layer="CONC_HIDDEN")
+            pr_w = max(2.8, float(spec["pier_dia"]) * sc)
+            if p_type_g == "multi":
+                nc_p = max(2, min(5, int(spec.get("pier_n_cols") or 2)))
+                for ic_p in range(nc_p):
+                    y_cp = y_pb + (0.18 + ic_p * (0.64 / max(1, nc_p - 1))) * (W * sc)
+                    cad_circle(msp, xp, y_cp, r=0.5 * pr_w, layer="CONC_OUTLINE")
+            elif p_type_g == "circ":
+                cad_circle(msp, xp, y_pc, r=0.5 * pr_w, layer="CONC_OUTLINE")
+            elif p_type_g == "hammer":
+                hl_h = max(pr_w * 1.4, min(hw_s * 0.65, 0.5 * (2700.0 + float(spec["pier_dia"])) * sc))
+                cad_rect(msp, xp - 0.5 * pr_w, y_pc - hl_h, pr_w, 2.0 * hl_h, layer="CONC_OUTLINE")
+            else:
+                # Wall Pier with semicircular / pointed / square cutwater!
+                hl_w = max(pr_w, hw_s - 0.5 * pr_w)
+                if p_cw_g == "square":
+                    cad_rect(msp, xp - 0.5 * pr_w, y_pc - hw_s * 0.92, pr_w, 1.84 * hw_s, layer="CONC_OUTLINE")
+                elif p_cw_g == "pointed":
+                    prow_p = 0.72 * pr_w
+                    hs_p = max(pr_w * 0.5, hw_s * 0.92 - prow_p)
+                    cad_pl(msp, [
+                        (xp, y_pc - hs_p - prow_p), (xp + 0.5 * pr_w, y_pc - hs_p), (xp + 0.5 * pr_w, y_pc + hs_p),
+                        (xp, y_pc + hs_p + prow_p), (xp - 0.5 * pr_w, y_pc + hs_p), (xp - 0.5 * pr_w, y_pc - hs_p),
+                    ], layer="CONC_OUTLINE", close=True)
+                else:
+                    pts_w = [(xp + 0.5 * pr_w * math.sin(-0.5 * math.pi + k * math.pi / 8.0), y_pc + (hl_w - 0.5 * pr_w) + 0.5 * pr_w * math.cos(-0.5 * math.pi + k * math.pi / 8.0)) for k in range(9)] + \
+                            [(xp + 0.5 * pr_w * math.sin(0.5 * math.pi + k * math.pi / 8.0), y_pc - (hl_w - 0.5 * pr_w) + 0.5 * pr_w * math.cos(0.5 * math.pi + k * math.pi / 8.0)) for k in range(9)]
+                    cad_pl(msp, pts_w, layer="CONC_OUTLINE", close=True)
 
     # Connected Section 1-1 Cut Line + Top/Bottom Cut Arrows across deck & girders!
     x_sec_cut = x_mid + max(18.0, min(42.0, (x_a2_toe - x_mid) * 0.55))
@@ -1472,24 +1566,62 @@ def generate_gad_sheet_02(spec: dict[str, Any], out_path: Path) -> dict[str, Any
         cad_dim_h(msp, wh_xs_top[0], wh_xs_top[1], y_wh2 + 7.5, y_wh2 + 1.2, f"{int(round(spec['weep_sp']))}(TYP.)", h=1.45)
         cad_leader_arrow(msp, wh_xs_top[min(2, len(wh_xs_top) - 1)], y_wh2 - 0.8, cx1 - 24.0, y_wh1 + 5.0, "WEEP HOLES (TYP.)", h=1.45)
 
-    # Cambered Deck Slab + Wearing Coat + IRC:5 Crash Barriers + Drip Course + Drainage Spouts
-    cad_pl(msp, [
-        (cx1 - hw1, y1_ds_edge), (cx1, y1_ds_edge + camber_drop), (cx1 + hw1, y1_ds_edge),
-        (cx1 + hw1, y1_wc_edge), (cx1, y1_frl), (cx1 - hw1, y1_wc_edge),
-    ], layer="CONC_OUTLINE", closed=True)
-    cad_pl(msp, [(cx1 - hcw1, y1_wc_edge + wc * sc1), (cx1, y1_frl + wc * sc1), (cx1 + hcw1, y1_wc_edge + wc * sc1)], layer="CONC_OUTLINE")
+    # Cambered Deck Slab (2-Way Crown OR 1-Way Twin-Bridge Slope) + Wearing Coat + Footpaths (0/1 LEFT/2) + IRC:5 Crash Barriers!
+    dct_s2 = str(spec.get("deck_camber_type") or "two_way").lower()
+    fp_cnt_s2 = int(spec.get("foot_count") or 0)
+    fp_w_s2 = float(spec.get("foot_w_mm") or 0.0) * sc1
+    cam_sl_s2 = (float(spec["camber_pct"]) / 100.0)
+    def _y_dk_s2(x_pt: float) -> float:
+        if dct_s2 == "one_way_left":
+            return y1_frl - cam_sl_s2 * ((cx1 + hw1) - x_pt)
+        if dct_s2 == "one_way_right":
+            return y1_frl - cam_sl_s2 * (x_pt - (cx1 - hw1))
+        return y1_frl - cam_sl_s2 * abs(x_pt - cx1)
+
+    y_tl2, y_tr2 = _y_dk_s2(cx1 - hw1), _y_dk_s2(cx1 + hw1)
+    dt_tot_s2 = (wc + ds) * sc1
+    if dct_s2 in ("one_way_left", "one_way_right"):
+        cad_pl(msp, [
+            (cx1 - hw1, y_tl2 - dt_tot_s2), (cx1 + hw1, y_tr2 - dt_tot_s2),
+            (cx1 + hw1, y_tr2), (cx1 - hw1, y_tl2),
+        ], layer="CONC_OUTLINE", closed=True)
+    else:
+        cad_pl(msp, [
+            (cx1 - hw1, y1_ds_edge), (cx1, y1_ds_edge + camber_drop), (cx1 + hw1, y1_ds_edge),
+            (cx1 + hw1, y1_wc_edge), (cx1, y1_frl), (cx1 - hw1, y1_wc_edge),
+        ], layer="CONC_OUTLINE", closed=True)
+    # Canonical 1-footpath = LEFT (-hw1) side ONLY; 2 footpaths = BOTH sides; 0 = NO footpaths
+    x_cw_l2 = cx1 - hw1 + cb_s + (fp_w_s2 if fp_cnt_s2 >= 1 else 0.0)
+    x_cw_r2 = cx1 + hw1 - cb_s - (fp_w_s2 if fp_cnt_s2 >= 2 else 0.0)
+    if x_cw_r2 <= x_cw_l2 + 10.0:
+        x_cw_l2, x_cw_r2 = cx1 - hcw1, cx1 + hcw1
+    if dct_s2 in ("one_way_left", "one_way_right"):
+        cad_pl(msp, [(x_cw_l2, _y_dk_s2(x_cw_l2) + wc * sc1), (x_cw_r2, _y_dk_s2(x_cw_r2) + wc * sc1)], layer="CONC_OUTLINE")
+    else:
+        cad_pl(msp, [(x_cw_l2, _y_dk_s2(x_cw_l2) + wc * sc1), (cx1, y1_frl + wc * sc1), (x_cw_r2, _y_dk_s2(x_cw_r2) + wc * sc1)], layer="CONC_OUTLINE")
+    if fp_cnt_s2 >= 1 and fp_w_s2 > 2.0:
+        cad_pl(msp, [
+            (cx1 - hw1 + cb_s, _y_dk_s2(cx1 - hw1 + cb_s)), (x_cw_l2, _y_dk_s2(x_cw_l2)),
+            (x_cw_l2, _y_dk_s2(x_cw_l2) + 225.0 * sc1), (cx1 - hw1 + cb_s, _y_dk_s2(cx1 - hw1 + cb_s) + 225.0 * sc1),
+        ], layer="CONC_OUTLINE", closed=True)
+    if fp_cnt_s2 >= 2 and fp_w_s2 > 2.0:
+        cad_pl(msp, [
+            (x_cw_r2, _y_dk_s2(x_cw_r2)), (cx1 + hw1 - cb_s, _y_dk_s2(cx1 + hw1 - cb_s)),
+            (cx1 + hw1 - cb_s, _y_dk_s2(cx1 + hw1 - cb_s) + 225.0 * sc1), (x_cw_r2, _y_dk_s2(x_cw_r2) + 225.0 * sc1),
+        ], layer="CONC_OUTLINE", closed=True)
     for sgn in (-1, 1):
         xe = cx1 + sgn * hw1
-        xi = cx1 + sgn * hcw1
+        xi = xe - sgn * cb_s
+        ye_cb = _y_dk_s2(xe)
         cb_pts = [
-            (xe, y1_wc_edge), (xe, y1_wc_edge + 900.0 * sc1),
-            (xe - sgn * 175.0 * sc1, y1_wc_edge + 900.0 * sc1),
-            (xe - sgn * 250.0 * sc1, y1_wc_edge + 325.0 * sc1),
-            (xi, y1_wc_edge + 125.0 * sc1), (xi, y1_wc_edge),
+            (xe, ye_cb), (xe, ye_cb + 900.0 * sc1),
+            (xe - sgn * 175.0 * sc1, ye_cb + 900.0 * sc1),
+            (xe - sgn * 250.0 * sc1, ye_cb + 325.0 * sc1),
+            (xi, ye_cb + 125.0 * sc1), (xi, ye_cb),
         ]
         cad_pl(msp, cb_pts, layer="CONC_OUTLINE", closed=True)
         # Inclined Drainage Spout under kerb
-        cad_pl(msp, [(xi, y1_wc_edge - 0.5), (xi + sgn * 2.5, y1_wc_edge - 0.5), (xi + sgn * 7.5, y1_ds_edge - 6.0), (xi + sgn * 5.8, y1_ds_edge - 6.5)], layer="CONC_OUTLINE", closed=True)
+        cad_pl(msp, [(xi, ye_cb - 0.5), (xi + sgn * 2.5, ye_cb - 0.5), (xi + sgn * 7.5, y1_ds_edge - 6.0), (xi + sgn * 5.8, y1_ds_edge - 6.5)], layer="CONC_OUTLINE", closed=True)
 
     # ALL n_girders (2..6) strictly inside deck_w (M-27 guaranteed!) + Pedestals + Crisp Closed Spherical Bearings!
     pb_s = min(float(spec["ped_b"]) * sc1, Sg * 0.44 * sc1)
@@ -1521,8 +1653,11 @@ def generate_gad_sheet_02(spec: dict[str, Any], out_path: Path) -> dict[str, Any
     # Section 1-1 Centerline, Slope Arrows, Dimensions & Labels
     cad_line(msp, cx1, y1_ds_edge, cx1, y1_frl + 15.0, layer="CENTERLINE")
     cad_text(msp, "C/L OF STRUCTURE", cx1 + 2.0, y1_frl + 12.5, h=1.55, layer="TEXT_NOTE")
-    cad_text(msp, f"SLOPE {spec['camber_pct']:.1f}%", cx1 - hcw1 * 0.5, y1_frl + 6.5, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
-    cad_text(msp, f"SLOPE {spec['camber_pct']:.1f}%", cx1 + hcw1 * 0.5, y1_frl + 6.5, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
+    if dct_s2 in ("one_way_left", "one_way_right"):
+        cad_text(msp, f"1-WAY SLOPE {spec['camber_pct']:.1f}% ({'LHS' if dct_s2 == 'one_way_left' else 'RHS'})", cx1, y1_frl + 6.5, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
+    else:
+        cad_text(msp, f"SLOPE {spec['camber_pct']:.1f}%", cx1 - hcw1 * 0.5, y1_frl + 6.5, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
+        cad_text(msp, f"SLOPE {spec['camber_pct']:.1f}%", cx1 + hcw1 * 0.5, y1_frl + 6.5, h=1.45, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
 
     y_top_d = y1_wc_edge + 900.0 * sc1 + 8.0
     cad_dim_h(msp, cx1 - hcw1, cx1 + hcw1, y_top_d + 6.0, y1_wc_edge + 900.0 * sc1, f"{int(round(cw))} CARRIAGEWAY", h=1.55)

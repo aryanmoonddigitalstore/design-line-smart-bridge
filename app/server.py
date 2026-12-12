@@ -2997,8 +2997,8 @@ def api_export_standard_gad_render(payload: dict[str, Any]) -> dict[str, Any]:
         comp_shapes = req.get("component_shapes") if isinstance(req.get("component_shapes"), dict) else None
         if comp_shapes is None:
             try:
-                from app.user_settings import load_component_shapes
-                comp_shapes = load_component_shapes()
+                from app.user_settings import load_component_shape_settings
+                comp_shapes = load_component_shape_settings()
             except Exception:
                 comp_shapes = None
         gad_comps = req.get("gad_components") if isinstance(req.get("gad_components"), dict) else None

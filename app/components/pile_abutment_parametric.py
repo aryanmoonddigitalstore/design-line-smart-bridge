@@ -185,6 +185,16 @@ def build_pile_abutment_spec(
     P = app_P if isinstance(app_P, dict) else {}
     ov = overrides if isinstance(overrides, dict) else {}
 
+    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
+    s_cfg_in = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else None
+    resolved_pab = resolve_bridge_3d_to_2d_state(
+        app_P=P, app_res=app_res, component_shapes=s_cfg_in,
+        default_pier="wall", default_found="pile",
+    )
+    abut_type_k = str(ov.get("abut_type") or resolved_pab["abut_type"] or "wall").lower()
+    abut_cap_prof_k = str(ov.get("abut_cap_profile") or resolved_pab["abut_cap_profile"] or "curved").lower()
+    wing_wall_type_k = str(ov.get("wing_wall_type") or resolved_pab["wing_wall_type"] or "return_parallel").lower()
+
     deck_w = float(ov.get("deck_w") or ov.get("abL") or P.get("deckW") or P.get("W") or P.get("w") or 11850.0)
     if deck_w < 100.0:
         deck_w *= 1000.0
@@ -290,6 +300,9 @@ def build_pile_abutment_spec(
     return {
         "component_id": "pile_abutment",
         "shape_code": "AB-02+PF-01",
+        "abut_type": abut_type_k,
+        "abut_cap_profile": abut_cap_prof_k,
+        "wing_wall_type": wing_wall_type_k,
         "deck_w": deck_w,
         "D_pile": D_pile,
         "S_pile": S_pile,

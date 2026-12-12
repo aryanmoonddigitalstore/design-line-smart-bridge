@@ -465,21 +465,98 @@ def _build_3d_concrete_bridge(
     # Crash barrier YZ cross-section (New Jersey / IRC:5 profile, 450mm base x 900mm height)
     bw_cb = max(350.0, float(ctx.barrier_w_mm or 450.0))
     bh_cb = max(750.0, float(ctx.barrier_h_mm or 900.0))
+    fp_cnt = max(0, min(2, int(getattr(ctx, "foot_count", 0) or 0)))
+    fp_w = max(900.0, float(getattr(ctx, "foot_w_mm", 1500.0) or 1500.0)) if fp_cnt > 0 else 0.0
+    camber_type = str(getattr(ctx, "deck_camber_type", "") or shp.get("deck_camber_type") or "two_way").lower()
+    camber_pct = max(0.0, min(6.0, float(getattr(ctx, "deck_camber_pct", 0.0) or shp.get("deck_camber_pct") or 2.5)))
+    cam_slope = camber_pct / 100.0
+    use_camber_dk = shp["deck_overhang_profile"] != "flat_uniform"
 
-    def _barrier_profile(side_sgn: float) -> list[tuple[float, float]]:
-        y_out = side_sgn * hW
-        y_in = side_sgn * (hW - bw_cb)
-        y_top_in = side_sgn * (hW - bw_cb * 0.48)
-        y_knee = side_sgn * (hW - bw_cb * 0.78)
+    def _deck_top_z(y_mm: float) -> float:
+        if not use_camber_dk:
+            return z_deck_top
+        if camber_type == "one_way_left":
+            # HIGH on Right (+hW), slopes continuously DOWN toward Left (-hW)
+            return z_deck_top - cam_slope * max(0.0, hW - float(y_mm))
+        if camber_type == "one_way_right":
+            # HIGH on Left (-hW), slopes continuously DOWN toward Right (+hW)
+            return z_deck_top - cam_slope * max(0.0, float(y_mm) + hW)
+        return z_deck_top - cam_slope * abs(float(y_mm))
+
+    def _barrier_profile(side_sgn: float, y_outer_edge: float | None = None) -> list[tuple[float, float]]:
+        y_out = (side_sgn * hW) if y_outer_edge is None else float(y_outer_edge)
+        y_in = y_out - side_sgn * bw_cb
+        y_top_in = y_out - side_sgn * (bw_cb * 0.48)
+        y_knee = y_out - side_sgn * (bw_cb * 0.78)
+        z_b0 = _deck_top_z(y_out)
+        z_b1 = _deck_top_z(y_in)
+        z_bm = 0.5 * (z_b0 + z_b1)
         pts = [
-            (y_out, z_deck_top),
-            (y_in, z_deck_top),
-            (y_in, z_deck_top + 100.0),
-            (y_knee, z_deck_top + 320.0),
-            (y_top_in, z_deck_top + bh_cb),
-            (y_out, z_deck_top + bh_cb),
+            (y_out, z_b0),
+            (y_in, z_b1),
+            (y_in, z_b1 + 100.0),
+            (y_knee, z_bm + 320.0),
+            (y_top_in, z_bm + bh_cb),
+            (y_out, z_b0 + bh_cb),
         ]
         return pts if side_sgn > 0 else list(reversed(pts))
+
+    def _add_deck_furniture(xa_s: float, xb_s: float) -> None:
+        # Canonical 3D side rule: 1 footpath = LEFT (-hW) side ONLY; 2 footpaths = BOTH sides; 0 = NO footpath
+        for side_sgn in (-1.0, +1.0):
+            has_fp_side = (fp_cnt >= 2) or (fp_cnt == 1 and side_sgn < 0.0)
+            if has_fp_side and fp_w > 200.0:
+                rail_w = 200.0
+                y_out = side_sgn * hW
+                y_rail_in = y_out - side_sgn * rail_w
+                y_fp_in = y_rail_in - side_sgn * fp_w
+                z_out = _deck_top_z(y_out)
+                z_fpi = _deck_top_z(y_fp_in)
+                # Raised footpath slab (225mm kerb height)
+                fp_pts = [
+                    (min(y_rail_in, y_fp_in), min(z_out, z_fpi)),
+                    (max(y_rail_in, y_fp_in), min(z_out, z_fpi)),
+                    (max(y_rail_in, y_fp_in), max(z_out, z_fpi) + 225.0),
+                    (min(y_rail_in, y_fp_in), max(z_out, z_fpi) + 225.0),
+                ]
+                sc.add_extruded_yz_along_x(xa_s, xb_s, fp_pts, "CONC_BARRIER", skew_tan)
+                # Outer pedestrian parapet / railing kerb (1100mm tall)
+                rl_pts = [
+                    (min(y_out, y_rail_in), z_out),
+                    (max(y_out, y_rail_in), z_out),
+                    (max(y_out, y_rail_in), z_out + 1100.0),
+                    (min(y_out, y_rail_in), z_out + 1100.0),
+                ]
+                sc.add_extruded_yz_along_x(xa_s, xb_s, rl_pts, "CONC_BARRIER", skew_tan)
+                # Inner crash barrier separating carriageway & footpath
+                sc.add_extruded_yz_along_x(xa_s, xb_s, _barrier_profile(side_sgn, y_outer_edge=y_fp_in), "CONC_BARRIER", skew_tan)
+            else:
+                sc.add_extruded_yz_along_x(xa_s, xb_s, _barrier_profile(side_sgn), "CONC_BARRIER", skew_tan)
+
+    def _add_cambered_deck_slab(xa_s: float, xb_s: float, outer_gy_v: float, edge_ratio: float = 0.78) -> None:
+        if use_camber_dk:
+            edge_thk = max(180.0, ds * edge_ratio)
+            z_tl = _deck_top_z(-hW)
+            z_tc = _deck_top_z(0.0)
+            z_tr = _deck_top_z(+hW)
+            z_bl_e = z_tl - edge_thk
+            z_br_e = z_tr - edge_thk
+            z_bl_g = _deck_top_z(-outer_gy_v) - ds
+            z_bc_g = z_tc - ds
+            z_br_g = _deck_top_z(+outer_gy_v) - ds
+            if camber_type in ("one_way_left", "one_way_right"):
+                dk_prof = [
+                    (-hW, z_bl_e), (-outer_gy_v, z_bl_g), (+outer_gy_v, z_br_g),
+                    (+hW, z_br_e), (+hW, z_tr), (-hW, z_tl),
+                ]
+            else:
+                dk_prof = [
+                    (-hW, z_bl_e), (-outer_gy_v, z_bl_g), (0.0, z_bc_g), (+outer_gy_v, z_br_g),
+                    (+hW, z_br_e), (+hW, z_tr), (0.0, z_tc), (-hW, z_tl),
+                ]
+            sc.add_extruded_yz_along_x(xa_s, xb_s, dk_prof, "CONC_DECK", skew_tan)
+        else:
+            sc.add_box(xa_s, xb_s, -hW, hW, z_deck_top - ds, z_deck_top, "CONC_DECK", skew_tan)
 
     # Reference centerlines
     sc.msp.add_line(
@@ -555,9 +632,8 @@ def _build_3d_concrete_bridge(
         xs1 = (ch2 + ovh_abut) if si == ctx.n_spans - 1 else (ch2 if ctx.is_continuous else ch2 - 0.5 * ej_gap)
         spans_geom.append((xs0, xs1))
 
-        # Crash barriers (left & right)
-        sc.add_extruded_yz_along_x(xs0, xs1, _barrier_profile(+1.0), "CONC_BARRIER", skew_tan)
-        sc.add_extruded_yz_along_x(xs0, xs1, _barrier_profile(-1.0), "CONC_BARRIER", skew_tan)
+        # Crash barriers & raised footpath(s) synced 1:1 with Stage-1 foot_count (0/1/2) & camber!
+        _add_deck_furniture(xs0, xs1)
 
         if btype == "slab":
             # Solid RCC Slab Deck
@@ -592,23 +668,10 @@ def _build_3d_concrete_bridge(
                     prof_w = list(reversed(prof_w))
                 sc.add_extruded_yz_along_x(xs0, xs1, prof_w, "CONC_GIRDER", skew_tan)
         elif btype == "psci":
-            # Crowned 2.5% Cambered & Tapered Cantilever Deck Slab (or flat uniform)
+            # Crowned 2-Way OR 1-Way Cambered & Tapered Cantilever Deck Slab (or flat uniform)
             g_ys = ctx.girder_y_mm or [-2400.0, 0.0, 2400.0]
             outer_gy = max(abs(float(y)) for y in g_ys) if len(g_ys) > 1 else hW * 0.58
-            use_camber_dk = shp["deck_overhang_profile"] != "flat_uniform"
-            if use_camber_dk:
-                wc_w = float(getattr(ctx, "carriageway_mm", getattr(ctx, "cw_w_mm", 0.0)) or max(4250.0, W - 900.0))
-                z_edge_top = z_deck_top - 0.025 * (0.5 * wc_w)
-                edge_thk = max(180.0, ds * 0.78)
-                z_bot_in = z_deck_top - ds
-                z_bot_edge = z_edge_top - edge_thk
-                dk_prof = [
-                    (-hW, z_bot_edge), (-outer_gy, z_bot_in), (0.0, z_bot_in), (+outer_gy, z_bot_in),
-                    (+hW, z_bot_edge), (+hW, z_edge_top), (0.0, z_deck_top), (-hW, z_edge_top),
-                ]
-                sc.add_extruded_yz_along_x(xs0, xs1, dk_prof, "CONC_DECK", skew_tan)
-            else:
-                sc.add_box(xs0, xs1, -hW, hW, z_deck_top - ds, z_deck_top, "CONC_DECK", skew_tan)
+            _add_cambered_deck_slab(xs0, xs1, outer_gy, edge_ratio=0.78)
 
             bw = max(240.0, float(ctx.web_thk_mm or 300.0))
             bulb_w = max(bw + 240.0, float(ctx.bulb_w_mm or 850.0))
@@ -668,22 +731,38 @@ def _build_3d_concrete_bridge(
                             if yb - ya > 1100.0:
                                 for yj in (ya + 360.0, yb - 360.0):
                                     sc.add_box(dx - h_half, dx + h_half, yj - 200.0, yj + 200.0, z_db - 120.0, z_db, "CONC_DIAPHRAGM", skew_tan, record_preview=False)
-        else:
-            # RCC T-Beam (with cambered deck + 45 deg top fillet haunches + bottom bulb)
+        elif btype in ("splate", "sbox"):
+            # Composite Steel Plate / Steel Box Girder (authentic I-section steel plate girders + haunch + cross frames!)
             g_ys = ctx.girder_y_mm or [-2500.0, 0.0, 2500.0]
             outer_gy = max(abs(float(y)) for y in g_ys) if len(g_ys) > 1 else hW * 0.58
-            if shp["deck_overhang_profile"] != "flat_uniform":
-                wc_w = float(getattr(ctx, "carriageway_mm", getattr(ctx, "cw_w_mm", 0.0)) or max(4250.0, W - 900.0))
-                z_edge_top = z_deck_top - 0.025 * (0.5 * wc_w)
-                edge_thk = max(180.0, ds * 0.80)
-                dk_prof = [
-                    (-hW, z_edge_top - edge_thk), (-outer_gy, z_deck_top - ds), (0.0, z_deck_top - ds),
-                    (+outer_gy, z_deck_top - ds), (+hW, z_edge_top - edge_thk), (+hW, z_edge_top),
-                    (0.0, z_deck_top), (-hW, z_edge_top),
-                ]
-                sc.add_extruded_yz_along_x(xs0, xs1, dk_prof, "CONC_DECK", skew_tan)
-            else:
-                sc.add_box(xs0, xs1, -hW, hW, z_deck_top - ds, z_deck_top, "CONC_DECK", skew_tan)
+            _add_cambered_deck_slab(xs0, xs1, outer_gy, edge_ratio=0.80)
+            st = getattr(ctx, "steel_spec_mm", None) or {}
+            bft = max(300.0, float(st.get("bft_mm", 550.0)))
+            bfb = max(350.0, float(st.get("bfb_mm", 650.0)))
+            tft = max(20.0, float(st.get("tft_mm", 32.0)))
+            tfb = max(25.0, float(st.get("tfb_mm", 40.0)))
+            tw_s = max(14.0, float(st.get("tw_mm", 18.0)))
+            haunch_h = max(40.0, float(st.get("haunch_mm", 75.0)))
+            z_st_top = z_deck_top - ds - haunch_h
+            for yg in g_ys:
+                # Concrete haunch between deck slab soffit and top steel flange
+                sc.add_box(xs0, xs1, yg - 0.5 * bft - 50.0, yg + 0.5 * bft + 50.0, z_st_top, z_deck_top - ds, "CONC_DECK", skew_tan, record_preview=False)
+                # True I-section steel plate girder (Top flange + Steel web + Bottom flange)
+                sc.add_box(xs0, xs1, yg - 0.5 * bft, yg + 0.5 * bft, z_st_top - tft, z_st_top, "CONC_GIRDER", skew_tan)
+                sc.add_box(xs0, xs1, yg - 0.5 * tw_s, yg + 0.5 * tw_s, z_soffit + tfb, z_st_top - tft, "CONC_GIRDER", skew_tan)
+                sc.add_box(xs0, xs1, yg - 0.5 * bfb, yg + 0.5 * bfb, z_soffit, z_soffit + tfb, "CONC_GIRDER", skew_tan)
+            if len(g_ys) >= 2:
+                y_d0, y_d1 = min(g_ys), max(g_ys)
+                L_sp = xs1 - xs0
+                n_cf = max(2, int(round(L_sp / 6000.0)) - 1)
+                cf_xs = [xs0 + 400.0, xs1 - 400.0] + [xs0 + L_sp * (k / (n_cf + 1)) for k in range(1, n_cf + 1)]
+                for dx in cf_xs:
+                    sc.add_box(dx - 80.0, dx + 80.0, y_d0, y_d1, z_soffit + tfb + 120.0, z_st_top - tft - 80.0, "CONC_DIAPHRAGM", skew_tan, record_preview=False)
+        else:
+            # RCC T-Beam (with 2-way or 1-way cambered deck + 45 deg top fillet haunches + bottom bulb)
+            g_ys = ctx.girder_y_mm or [-2500.0, 0.0, 2500.0]
+            outer_gy = max(abs(float(y)) for y in g_ys) if len(g_ys) > 1 else hW * 0.58
+            _add_cambered_deck_slab(xs0, xs1, outer_gy, edge_ratio=0.80)
             bw = max(280.0, float(ctx.web_thk_mm or 400.0))
             hn = 160.0
             for yg in g_ys:
@@ -764,8 +843,15 @@ def _build_3d_concrete_bridge(
         z_fbot = z_ftop - cap_h
         if "well" in fnd_kind:
             wd = max(3500.0, float(ctx.well_outer_d_mm or 6000.0))
-            sc.add_cylinder_z(cx, 0.0, z_fbot, z_ftop, 0.5 * wd, "CONC_FOUNDATION", segs=18)
             sc.add_cylinder_z(cx, 0.0, z_fbot - p_len, z_fbot, 0.5 * wd, "CONC_PILES", segs=18)
+            # If Pier columns / wall extend wider than the circular Well Steining, seat them on a monolithic
+            # full-width Well Cap Tie-Beam so ZERO columns EVER overhang/float in thin air (K-231)!
+            req_wcap_l = max(wd + 400.0, 2.0 * stem_half_y + 700.0)
+            if req_wcap_l > wd + 600.0:
+                wcap_x = max(wd * 0.72, 2.0 * stem_half_x + 1000.0)
+                sc.add_box(cx - 0.5 * wcap_x, cx + 0.5 * wcap_x, -0.5 * req_wcap_l, +0.5 * req_wcap_l, z_fbot, z_ftop, "CONC_FOUNDATION", skew_tan)
+            else:
+                sc.add_cylinder_z(cx, 0.0, z_fbot, z_ftop, 0.5 * wd * 1.06, "CONC_FOUNDATION", segs=18)
             return
 
         x0_f, x1_f = cx - 0.5 * cap_w, cx + 0.5 * cap_w
@@ -904,11 +990,13 @@ def _build_3d_concrete_bridge(
                 ]
             sc.add_extruded_yz_along_x(xp - 0.5 * cap_w_p, xp + 0.5 * cap_w_p, cap_prof_yz, "CONC_PIER_CAP", skew_tan)
 
-        # Pier Shaft(s) + Hydraulic Cutwaters
+        # Pier Shaft(s) + Hydraulic Cutwaters + Column Collars (1:1 synced with Stage-1 3D!)
         pier_hx, pier_hy = 600.0, 2200.0
         if is_wall:
             wt_p = float(ctx.pier_wall_t_mm or 1200.0)
             wl_p = float(ctx.pier_wall_w_mm or cap_l_p * 0.80)
+            if p_type_low == "hammer":
+                wl_p = min(wl_p, 2700.0 + wt_p)
             r_w = 0.5 * wt_p
             hw_w = max(800.0, 0.5 * wl_p - r_w)
             pier_hx, pier_hy = r_w, 0.5 * wl_p
@@ -933,8 +1021,13 @@ def _build_3d_concrete_bridge(
             col_r = 0.5 * float(ctx.pier_col_dia_mm or 1200.0)
             pier_hx = col_r
             pier_hy = max(abs(float(y)) for y in col_ys) + col_r
+            has_collar = bool(shp.get("pier_col_collar", True)) and (z_cap_bot_p - z_pfnd_top > 1200.0)
             for yc in col_ys:
-                sc.add_cylinder_z(xp + yc * skew_tan, yc, z_pfnd_top, z_cap_bot_p, col_r, "CONC_PIER", segs=16)
+                cx_c = xp + yc * skew_tan
+                sc.add_cylinder_z(cx_c, yc, z_pfnd_top, z_cap_bot_p, col_r, "CONC_PIER", segs=16)
+                if has_collar:
+                    sc.add_cylinder_z(cx_c, yc, z_pfnd_top, z_pfnd_top + 280.0, col_r * 1.15, "CONC_PIER", segs=16, record_preview=False)
+                    sc.add_cylinder_z(cx_c, yc, z_cap_bot_p - 280.0, z_cap_bot_p, col_r * 1.15, "CONC_PIER", segs=16, record_preview=False)
 
         # Pier Foundation
         _add_foundation(
@@ -1079,8 +1172,26 @@ def _build_3d_concrete_bridge(
             sc.add_box(min(x_dw1, x_ap_end), max(x_dw1, x_ap_end), -hW, hW, z_frl - 300.0, z_frl, "CONC_DECK", skew_tan, record_preview=False)
             sc.add_box(min(x_dw1, x_ap_end), max(x_dw1, x_ap_end), -hW, hW, z_frl - 450.0, z_frl - 300.0, "CONC_PCC", skew_tan, record_preview=False)
 
-        # Abutment Stem Wall
-        sc.add_box(xa - 0.5 * ab_t, xa + 0.5 * ab_t, -hW, hW, z_afnd_top, z_ab_cap_bot, "CONC_ABUTMENT", skew_tan)
+        # Abutment Stem (Synced 1:1 with Stage-1 abut_type: "wall" | "spill" | "cfort")
+        ab_t_kind = str(getattr(ctx, "abut_type", "wall") or "wall").lower()
+        if ab_t_kind == "spill":
+            sp_r = max(450.0, 0.55 * ab_t)
+            for y_sp in (-0.68 * hW, 0.0, +0.68 * hW):
+                sc.add_cylinder_z(xa + y_sp * skew_tan, y_sp, z_afnd_top, z_ab_cap_bot, sp_r, "CONC_ABUTMENT", segs=16)
+        else:
+            sc.add_box(xa - 0.5 * ab_t, xa + 0.5 * ab_t, -hW, hW, z_afnd_top, z_ab_cap_bot, "CONC_ABUTMENT", skew_tan)
+            if ab_t_kind == "cfort":
+                # 3 rear tapered counterfort buttress webs seated on the heel!
+                x_cf_base = xa + sgn_back * min(0.5 * ab_t + 2400.0, max(0.5 * ab_t + 1200.0, 0.45 * ab_fnd_w))
+                x_cf_top = xa + sgn_back * (0.5 * ab_t + 350.0)
+                cf_prof = [
+                    (xa + sgn_back * 0.5 * ab_t, z_afnd_top),
+                    (x_cf_base, z_afnd_top),
+                    (x_cf_top, z_ab_cap_bot),
+                    (xa + sgn_back * 0.5 * ab_t, z_ab_cap_bot),
+                ]
+                for y_cf in (-0.58 * hW, 0.0, +0.58 * hW):
+                    sc.add_extruded_xz_along_y(y_cf - 225.0, y_cf + 225.0, cf_prof, "CONC_ABUTMENT", skew_tan, record_preview=False)
 
         # Twin Wing Walls / Return Walls — Monolithic 0mm Attachment + IRC:78 Bottom Stepped Foundation + Exact 1:S_H Slope!
         ww_type = shp["wing_wall_type"]

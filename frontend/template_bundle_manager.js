@@ -357,7 +357,7 @@
           try {
             // K-213: NEVER broadcast a single component's cover (e.g. Abutment 75mm) onto L-Girder/Deck/XG!
             await _downloadPostBinary(`/api/components/psc_complete_bridge/export-15sheet-pack-zip`, {
-              P: Pobj, res: Robj, params: {},
+              P: Pobj, res: Robj, params: {}, component_shapes: shapeCfg,
             }, `PSC_Complete_Bridge_5x3D_and_15x2D_Master_Pack.zip`);
           } catch (e) { alert("Complete 15-Sheet Bridge Pack export failed: " + (e && e.message || e)); }
           finally { psc15ZipBtn.disabled = false; psc15ZipBtn.textContent = oldTxt; }
@@ -371,7 +371,7 @@
           tbMasterBtn.textContent = "⏳ Building RCC T-Girder Master Pack...";
           try {
             await _downloadPostBinary(`/api/components/tbeam_complete_bridge/export-master-pack-zip`, {
-              P: Pobj, res: Robj, params: {},
+              P: Pobj, res: Robj, params: {}, component_shapes: shapeCfg,
             }, `RCC_TBeam_Complete_Bridge_Master_Pack.zip`);
           } catch (e) { alert("T-Girder Bridge Pack export failed: " + (e && e.message || e)); }
           finally { tbMasterBtn.disabled = false; tbMasterBtn.textContent = oldTxt; }
@@ -385,7 +385,7 @@
           csgMasterBtn.textContent = "⏳ Building Composite Steel Bridge Pack...";
           try {
             await _downloadPostBinary(`/api/components/composite_steel_complete_bridge/export-master-pack-zip`, {
-              P: Pobj, res: Robj, params: {},
+              P: Pobj, res: Robj, params: {}, component_shapes: shapeCfg,
             }, `Composite_Steel_Complete_Bridge_Master_Pack.zip`);
           } catch (e) { alert("Composite Steel Bridge Pack export failed: " + (e && e.message || e)); }
           finally { csgMasterBtn.disabled = false; csgMasterBtn.textContent = oldTxt; }

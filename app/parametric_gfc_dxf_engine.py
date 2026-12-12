@@ -655,6 +655,59 @@ def build_parametric_sh01_gad1(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
             elif fk == "well":
                 vp2.arc(sk_pt(u_sup, 0.0), 0.5 * ctx.well_outer_d_mm, 180.0, 360.0, layer="FOUNDATION")
 
+            # 1:1 3D-Synced Support Shaft Footprint in Bottom Half Plan (K-231!)
+            if is_ab:
+                ab_t_k = str(getattr(ctx, "abut_type", "wall") or "wall").lower()
+                if ab_t_k == "spill":
+                    r_sp = max(450.0, 0.55 * ctx.abut_stem_t_mm)
+                    vp2.arc(sk_pt(u_sup, 0.0), r_sp, 180.0, 360.0, layer="SUBSTRUCTURE")
+                    vp2.circle(sk_pt(u_sup, -0.68 * hw), r_sp, layer="SUBSTRUCTURE")
+                else:
+                    vp2.poly([
+                        sk_pt(u_sup - 0.5 * ctx.abut_stem_t_mm, -hw),
+                        sk_pt(u_sup + 0.5 * ctx.abut_stem_t_mm, -hw),
+                        sk_pt(u_sup + 0.5 * ctx.abut_stem_t_mm, 0.0),
+                        sk_pt(u_sup - 0.5 * ctx.abut_stem_t_mm, 0.0),
+                    ], layer="SUBSTRUCTURE", closed=True)
+                    if ab_t_k == "cfort":
+                        sgn_b = -1.0 if s_idx == 0 else 1.0
+                        x_cf0 = u_sup + sgn_b * 0.5 * ctx.abut_stem_t_mm
+                        x_cf1 = x_cf0 + sgn_b * min(2200.0, 0.42 * fw)
+                        for y_cf in (-0.58 * hw, -225.0):
+                            vp2.poly([
+                                sk_pt(x_cf0, y_cf - 225.0), sk_pt(x_cf1, y_cf - 225.0),
+                                sk_pt(x_cf1, min(0.0, y_cf + 225.0)), sk_pt(x_cf0, min(0.0, y_cf + 225.0)),
+                            ], layer="SUBSTRUCTURE", closed=True)
+            else:
+                cw_sh = str(getattr(ctx, "pier_wall_cutwater", "semicircular") or "semicircular").lower()
+                if ctx.pier_type in ("wall", "hammer"):
+                    wt_s = float(ctx.pier_wall_t_mm or 1200.0)
+                    wl_s = float(ctx.pier_wall_w_mm or (2700.0 + wt_s if ctx.pier_type == "hammer" else 0.85 * ctx.pier_cap_l_trans_mm))
+                    rt_s = 0.5 * wt_s
+                    hy_s = max(300.0, 0.5 * wl_s - rt_s)
+                    if cw_sh == "square":
+                        vp2.poly([sk_pt(u_sup - rt_s, -0.5 * wl_s), sk_pt(u_sup + rt_s, -0.5 * wl_s),
+                                  sk_pt(u_sup + rt_s, 0.0), sk_pt(u_sup - rt_s, 0.0)], layer="SUBSTRUCTURE", closed=True)
+                    elif cw_sh == "pointed":
+                        nose_s = rt_s * 1.45
+                        vp2.poly([sk_pt(u_sup - rt_s, 0.0), sk_pt(u_sup - rt_s, -hy_s),
+                                  sk_pt(u_sup, -hy_s - nose_s), sk_pt(u_sup + rt_s, -hy_s),
+                                  sk_pt(u_sup + rt_s, 0.0)], layer="SUBSTRUCTURE", closed=True)
+                    else:
+                        vp2.line(sk_pt(u_sup - rt_s, 0.0), sk_pt(u_sup - rt_s, -hy_s), layer="SUBSTRUCTURE")
+                        vp2.line(sk_pt(u_sup + rt_s, 0.0), sk_pt(u_sup + rt_s, -hy_s), layer="SUBSTRUCTURE")
+                        vp2.arc(sk_pt(u_sup, -hy_s), rt_s, 180.0, 360.0, layer="SUBSTRUCTURE")
+                elif ctx.pier_type in ("multi", "pylon"):
+                    rc_s = 0.5 * float(ctx.pier_col_dia_mm or 1200.0)
+                    cys_p = list(ctx.pier_col_y_mm) if ctx.pier_col_y_mm else [-2200.0, 2200.0]
+                    for yc_p in cys_p:
+                        if yc_p < -50.0:
+                            vp2.circle(sk_pt(u_sup, yc_p), rc_s, layer="SUBSTRUCTURE")
+                        elif abs(yc_p) <= 50.0:
+                            vp2.arc(sk_pt(u_sup, 0.0), rc_s, 180.0, 360.0, layer="SUBSTRUCTURE")
+                else:
+                    vp2.arc(sk_pt(u_sup, 0.0), 0.5 * float(ctx.pier_col_dia_mm or 1200.0), 180.0, 360.0, layer="SUBSTRUCTURE")
+
     # Flow Arrow (River crossings only!) & Transverse Deck Width Dimension
     if ctx.is_river:
         u_flw = u0 + 0.72 * ctx.total_len_mm
@@ -865,33 +918,57 @@ def build_parametric_sh02_gad2(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
 
     hw = 0.5 * ctx.deck_w_mm
     hcw = 0.5 * ctx.cway_w_mm
-    camber_mm = round(0.025 * hcw)
+    cam_type = str(getattr(ctx, "deck_camber_type", "two_way") or "two_way").lower()
+    cam_pct = max(0.0, min(6.0, float(getattr(ctx, "deck_camber_pct", 2.5) or 2.5)))
+    cam_slope = cam_pct / 100.0
+    camber_mm = round(cam_slope * hcw)
+
+    def _dk_v(u_val: float) -> float:
+        if cam_type == "one_way_left":
+            # HIGH on Right (+hw), slopes continuously DOWN toward Left (-hw)
+            return cam_slope * (u_val + hw)
+        if cam_type == "one_way_right":
+            # HIGH on Left (-hw), slopes continuously DOWN toward Right (+hw)
+            return cam_slope * (hw - u_val)
+        return camber_mm * max(0.0, 1.0 - abs(u_val) / max(1.0, hw))
 
     # ---- VIEW 1 (Top-Left [14..194] x [180..285] mm): TYPICAL SUPERSTRUCTURE CROSS-SECTION B-B ----
     s_v1 = choose_clean_scale(max((ctx.deck_w_mm + 2400.0) / 150.0, (ctx.super_depth_mm + 2800.0) / 72.0), min_scale=30.0, max_scale=200.0)
     vp1 = ViewPort2D(sh, cx_paper=104.0, oy_paper=246.0, view_scale=s_v1)
 
-    # Deck Slab + 2.5% Camber + Wearing Coat + Footpaths (if present) + M40 Crash Barriers + Soffit Drip Grooves
-    vp1.poly([(-hw, 0.0), (0.0, camber_mm), (hw, 0.0), (hw, -ctx.slab_thk_mm), (-hw, -ctx.slab_thk_mm)], layer="CONC_SECTION", closed=True)
-    # Footpath layout: 1 footpath on right (+hw side), 2 footpaths symmetric on both sides
-    fp_l_w = ctx.foot_w_mm if ctx.foot_count >= 2 else 0.0
-    fp_r_w = ctx.foot_w_mm if ctx.foot_count >= 1 else 0.0
+    # Deck Slab + 2-Way / 1-Way Camber + Wearing Coat + Footpaths (1 FP = LEFT/-hw!) + M40 Crash Barriers + Drip Grooves
+    if cam_type in ("one_way_left", "one_way_right"):
+        vp1.poly([(-hw, _dk_v(-hw)), (hw, _dk_v(hw)), (hw, -ctx.slab_thk_mm), (-hw, -ctx.slab_thk_mm)], layer="CONC_SECTION", closed=True)
+    else:
+        vp1.poly([(-hw, _dk_v(-hw)), (0.0, _dk_v(0.0)), (hw, _dk_v(hw)), (hw, -ctx.slab_thk_mm), (-hw, -ctx.slab_thk_mm)], layer="CONC_SECTION", closed=True)
+    # Canonical 3D side rule: 1 footpath = LEFT (-hw) side ONLY, 2 footpaths = symmetric both sides!
+    fp_l_w = ctx.foot_w_mm if ctx.foot_count >= 1 else 0.0
+    fp_r_w = ctx.foot_w_mm if ctx.foot_count >= 2 else 0.0
     cw_u0 = -hw + ctx.barrier_w_mm + fp_l_w
     cw_u1 = hw - ctx.barrier_w_mm - fp_r_w
     if cw_u1 <= cw_u0 + 500.0:
         cw_u0, cw_u1 = -hcw, hcw
     cw_mid = 0.5 * (cw_u0 + cw_u1)
-    vp1.poly([(cw_u0, 0.0), (cw_mid, camber_mm), (cw_u1, 0.0), (cw_u1, ctx.wc_thk_mm), (cw_mid, camber_mm + ctx.wc_thk_mm), (cw_u0, ctx.wc_thk_mm)],
-             layer="WEARING_COAT", closed=True)
+    if cam_type in ("one_way_left", "one_way_right"):
+        vp1.poly([
+            (cw_u0, _dk_v(cw_u0)), (cw_u1, _dk_v(cw_u1)),
+            (cw_u1, _dk_v(cw_u1) + ctx.wc_thk_mm), (cw_u0, _dk_v(cw_u0) + ctx.wc_thk_mm),
+        ], layer="WEARING_COAT", closed=True)
+    else:
+        vp1.poly([
+            (cw_u0, _dk_v(cw_u0)), (cw_mid, _dk_v(cw_mid)), (cw_u1, _dk_v(cw_u1)),
+            (cw_u1, _dk_v(cw_u1) + ctx.wc_thk_mm), (cw_mid, _dk_v(cw_mid) + ctx.wc_thk_mm), (cw_u0, _dk_v(cw_u0) + ctx.wc_thk_mm),
+        ], layer="WEARING_COAT", closed=True)
     if fp_l_w > 100.0:
-        vp1.rect(-hw + ctx.barrier_w_mm, 0.0, cw_u0, 225.0, layer="APPROACH_SLAB")
+        vp1.rect(-hw + ctx.barrier_w_mm, _dk_v(-hw + ctx.barrier_w_mm), cw_u0, _dk_v(cw_u0) + 225.0, layer="APPROACH_SLAB")
     if fp_r_w > 100.0:
-        vp1.rect(cw_u1, 0.0, hw - ctx.barrier_w_mm, 225.0, layer="APPROACH_SLAB")
+        vp1.rect(cw_u1, _dk_v(cw_u1), hw - ctx.barrier_w_mm, _dk_v(hw - ctx.barrier_w_mm) + 225.0, layer="APPROACH_SLAB")
     for sgn in (-1.0, +1.0):
+        v_cb0 = _dk_v(sgn * hw)
         cb_pts = [
-            (sgn * hw, 0.0), (sgn * (hw - ctx.barrier_w_mm), 12.0),
-            (sgn * (hw - ctx.barrier_w_mm), 185.0), (sgn * (hw - 180.0), 460.0),
-            (sgn * (hw - 120.0), ctx.barrier_h_mm), (sgn * hw, ctx.barrier_h_mm),
+            (sgn * hw, v_cb0), (sgn * (hw - ctx.barrier_w_mm), v_cb0 + 12.0),
+            (sgn * (hw - ctx.barrier_w_mm), v_cb0 + 185.0), (sgn * (hw - 180.0), v_cb0 + 460.0),
+            (sgn * (hw - 120.0), v_cb0 + ctx.barrier_h_mm), (sgn * hw, v_cb0 + ctx.barrier_h_mm),
         ]
         vp1.poly(cb_pts, layer="CRASH_BARRIER", closed=True)
         vp1.arc((sgn * (hw - 90.0), -ctx.slab_thk_mm), 25.0, 0.0, 180.0, layer="CONC_OUTLINE")
@@ -963,7 +1040,12 @@ def build_parametric_sh02_gad2(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
     if ctx.family in ("rcc_tbeam", "psc_igirder"):
         vp1.text(-0.52 * hw, -ctx.super_depth_mm - sh.p(8.2) / vp1.zoom, "HALF SECTION AT SUPPORT / END DIAPHRAGM", height_paper=1.02, layer="DIM_LINE", align="CENTER")
         vp1.text(+0.52 * hw, -ctx.super_depth_mm - sh.p(8.2) / vp1.zoom, "HALF SECTION AT MID-SPAN", height_paper=1.02, layer="DIM_LINE", align="CENTER")
-    vp1.text(0.5 * cw_u1, camber_mm + ctx.wc_thk_mm + sh.p(1.4) / vp1.zoom, f"2.5% SLOPE | {int(ctx.wc_thk_mm)}mm W.C.", height_paper=0.96, layer="TEXT_MAIN", align="CENTER")
+    cam_tag = (
+        f"{cam_pct:g}% 1-WAY {'LHS' if cam_type == 'one_way_left' else 'RHS'} | {int(ctx.wc_thk_mm)}mm W.C."
+        if cam_type in ("one_way_left", "one_way_right")
+        else f"{cam_pct:g}% 2-WAY SLOPE | {int(ctx.wc_thk_mm)}mm W.C."
+    )
+    vp1.text(0.5 * cw_u1, max(_dk_v(-hw), _dk_v(0.0), _dk_v(hw)) + ctx.wc_thk_mm + sh.p(1.4) / vp1.zoom, cam_tag, height_paper=0.96, layer="TEXT_MAIN", align="CENTER")
     vp1.dim_h(-hw, ctx.barrier_h_mm, hw, ctx.barrier_h_mm, ctx.barrier_h_mm + sh.p(6.8) / vp1.zoom, height_paper=1.35)
     vp1.dim_h(cw_u0, ctx.barrier_h_mm, cw_u1, ctx.barrier_h_mm, ctx.barrier_h_mm + sh.p(3.2) / vp1.zoom, height_paper=1.30)
     if len(ctx.girder_y_mm) >= 2 and ctx.family in ("rcc_tbeam", "psc_igirder", "steel_composite"):
@@ -1002,15 +1084,29 @@ def build_parametric_sh02_gad2(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
         for sgn in (-1.0, +1.0):
             vp2.rect(sgn * (hcl - 450.0), v_ct, sgn * hcl, v_ct + 650.0, layer="BEARING")
 
-        vp2.poly([
-            (-hcl + 650.0, v_cb), (-hcl, v_cb + 420.0), (-hcl, v_ct),
-            (hcl, v_ct), (hcl, v_cb + 420.0), (hcl - 650.0, v_cb),
-        ], layer="SUBSTRUCTURE", closed=True)
+        pc_prof = str(getattr(ctx, "pier_cap_profile", "curved") or "curved").lower()
+        cw_sh2 = str(getattr(ctx, "pier_wall_cutwater", "semicircular") or "semicircular").lower()
+        if pc_prof == "flat" or ctx.pier_type == "wall":
+            vp2.rect(-hcl, v_cb, hcl, v_ct, layer="SUBSTRUCTURE")
+        else:
+            vp2.poly([
+                (-hcl + 650.0, v_cb), (-hcl, v_cb + 420.0), (-hcl, v_ct),
+                (hcl, v_ct), (hcl, v_cb + 420.0), (hcl - 650.0, v_cb),
+            ], layer="SUBSTRUCTURE", closed=True)
 
         if ctx.pier_type == "wall":
             hw_wall = 0.5 * ctx.pier_wall_w_mm
             vp2.rect(-hw_wall, v_ft, hw_wall, v_cb, layer="SUBSTRUCTURE")
-            vp2.text(0.0, 0.5 * (v_ft + v_cb), f"WALL PIER ({int(ctx.pier_wall_w_mm)}x{int(ctx.pier_wall_t_mm)})", height_paper=1.22, align="MIDDLE")
+            if cw_sh2 != "square":
+                cw_r = min(0.5 * ctx.pier_wall_t_mm * (1.45 if cw_sh2 == "pointed" else 1.0), 0.30 * hw_wall)
+                for sgn_cw in (-1.0, +1.0):
+                    vp2.line((sgn_cw * (hw_wall - cw_r), v_ft), (sgn_cw * (hw_wall - cw_r), v_cb), layer="CONC_HIDDEN")
+            vp2.text(0.0, 0.5 * (v_ft + v_cb), f"WALL PIER ({int(ctx.pier_wall_w_mm)}x{int(ctx.pier_wall_t_mm)}) [{cw_sh2.upper()}]", height_paper=1.18, align="MIDDLE")
+        elif ctx.pier_type == "hammer":
+            hw_ham = 0.5 * float(ctx.pier_wall_w_mm or (2700.0 + ctx.pier_wall_t_mm))
+            vp2.rect(-hw_ham, v_ft, hw_ham, v_cb, layer="SUBSTRUCTURE")
+            vp2.line((0.0, v_ft - 300.0), (0.0, v_ct + 200.0), layer="CENTERLINE")
+            vp2.text(0.0, 0.5 * (v_ft + v_cb), f"HAMMERHEAD ({int(2.0 * hw_ham)}x{int(ctx.pier_wall_t_mm)})", height_paper=1.16, align="MIDDLE")
         elif ctx.pier_type in ("multi", "pylon") and (len(ctx.pier_col_y_mm) >= 2 or ctx.pier_n_cols >= 2):
             col_ys2 = list(ctx.pier_col_y_mm) if len(ctx.pier_col_y_mm) >= 2 else [
                 -0.5 * (ctx.pier_n_cols - 1) * ((ctx.pier_cap_l_trans_mm - 2.4 * ctx.pier_col_dia_mm) / max(1, ctx.pier_n_cols - 1)) + k * ((ctx.pier_cap_l_trans_mm - 2.4 * ctx.pier_col_dia_mm) / max(1, ctx.pier_n_cols - 1))
@@ -1019,10 +1115,16 @@ def build_parametric_sh02_gad2(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
             rc = 0.5 * (float(ctx.longspan_spec_mm.get("pylon_bt_mm") or ctx.pier_col_dia_mm) if ctx.pier_type == "pylon" else ctx.pier_col_dia_mm)
             for yc in col_ys2:
                 vp2.rect(yc - rc, v_ft, yc + rc, v_cb, layer="SUBSTRUCTURE")
+                if getattr(ctx, "pier_col_collar", True):
+                    vp2.rect(yc - 1.15 * rc, v_ft, yc + 1.15 * rc, v_ft + 260.0, layer="SUBSTRUCTURE")
+                    vp2.rect(yc - 1.15 * rc, v_cb - 260.0, yc + 1.15 * rc, v_cb, layer="SUBSTRUCTURE")
                 vp2.line((yc, v_ft - 300.0), (yc, v_ct + 200.0), layer="CENTERLINE")
         else:
             rc = 0.5 * ctx.pier_col_dia_mm
             vp2.rect(-rc, v_ft, rc, v_cb, layer="SUBSTRUCTURE")
+            if getattr(ctx, "pier_col_collar", True):
+                vp2.rect(-1.15 * rc, v_ft, 1.15 * rc, v_ft + 260.0, layer="SUBSTRUCTURE")
+                vp2.rect(-1.15 * rc, v_cb - 260.0, 1.15 * rc, v_cb, layer="SUBSTRUCTURE")
             vp2.line((0.0, v_ft - 300.0), (0.0, v_ct + 200.0), layer="CENTERLINE")
 
         f_bot2 = _draw_foundation_elev(
@@ -1036,8 +1138,8 @@ def build_parametric_sh02_gad2(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
         u_rdim2 = max(hcl, 0.5 * ctx.pier_cap_fnd_l_mm) + sh.p(4.6) / vp2.zoom
         vp2.dim_v(hcl, v_cb, hcl, v_ct, u_rdim2, height_paper=1.22)
         vp2.dim_v(0.5 * ctx.pier_cap_fnd_l_mm, v_ft - ctx.pier_cap_fnd_h_mm, 0.5 * ctx.pier_cap_fnd_l_mm, v_ft, u_rdim2, height_paper=1.22)
-        if ctx.pier_type != "wall":
-            col_tag = f"{ctx.pier_n_cols}xDIA {int(ctx.pier_col_dia_mm)} PIER" if ctx.pier_n_cols >= 2 else f"DIA {int(ctx.pier_col_dia_mm)} PIER"
+        if ctx.pier_type not in ("wall", "hammer"):
+            col_tag = f"{ctx.pier_n_cols}xDIA {int(ctx.pier_col_dia_mm)} PIER" if ctx.pier_n_cols >= 2 else f"SINGLE DIA {int(ctx.pier_col_dia_mm)} PIER"
             vp2.text(0.0, 0.5 * (v_ft + v_cb), col_tag, height_paper=1.18, layer="DIM_LINE", align="MIDDLE")
         vp2.title_below_paper(36.5, "SECTION C-C - TRANSVERSE SUBSTRUCTURE & FOUNDATION VIEW", x_paper_override=104.0)
     else:
@@ -1067,7 +1169,18 @@ def build_parametric_sh02_gad2(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
             vp2.rect(sgn * (hal - 800.0), v_ct, sgn * hal, v_ct + 700.0, layer="BEARING")
 
         vp2.rect(-hal, v_cb, hal, v_ct, layer="SUBSTRUCTURE")
-        vp2.rect(-hal, v_ft, hal, v_cb, layer="SUBSTRUCTURE")
+        ab_t_v2 = str(getattr(ctx, "abut_type", "wall") or "wall").lower()
+        if ab_t_v2 == "spill":
+            rc_sp = max(450.0, 0.55 * ctx.abut_stem_t_mm)
+            for y_sp in (-0.68 * hal, 0.0, +0.68 * hal):
+                vp2.rect(y_sp - rc_sp, v_ft, y_sp + rc_sp, v_cb, layer="SUBSTRUCTURE")
+            vp2.text(0.0, 0.5 * (v_ft + v_cb), "SPILL-THROUGH ABUTMENT (3 COLS)", height_paper=1.15, layer="DIM_LINE", align="MIDDLE")
+        else:
+            vp2.rect(-hal, v_ft, hal, v_cb, layer="SUBSTRUCTURE")
+            if ab_t_v2 == "cfort":
+                for y_cf in (-0.58 * hal, 0.0, +0.58 * hal):
+                    vp2.rect(y_cf - 225.0, v_ft, y_cf + 225.0, v_cb, layer="CONC_HIDDEN")
+                vp2.text(0.0, 0.5 * (v_ft + v_cb), "COUNTERFORT ABUTMENT", height_paper=1.15, layer="DIM_LINE", align="MIDDLE")
         vp2.line((0.0, v_ft - ctx.abut_cap_fnd_h_mm - 300.0), (0.0, ctx.barrier_h_mm + 200.0), layer="CENTERLINE")
         f_bot2 = _draw_foundation_elev(
             vp2, 0.0, v_ft, ctx.abut_cap_fnd_l_mm, ctx.abut_cap_fnd_h_mm,
@@ -2094,10 +2207,11 @@ def build_parametric_sh04_pier_or_deck(ctx: UnifiedBridgeGFCContext) -> FormalCa
             vp2.line((float(us_c), v_cb + 60.0), (float(us_c), -55.0), layer="REBAR_STIRRUP")
 
         ys_c_draw: list[float] = []
-        if ctx.pier_type == "wall":
-            hw_w = 0.5 * ctx.pier_wall_w_mm
+        cw_sh4 = str(getattr(ctx, "pier_wall_cutwater", "semicircular") or "semicircular").lower()
+        if ctx.pier_type in ("wall", "hammer"):
+            hw_w = 0.5 * float(ctx.pier_wall_w_mm or (2700.0 + ctx.pier_wall_t_mm if ctx.pier_type == "hammer" else 0.85 * ctx.pier_cap_l_trans_mm))
             vp2.rect(-hw_w, v_ft, hw_w, v_cb, layer="SUBSTRUCTURE")
-            for uw_b in range(int(-hw_w + 120.0), int(hw_w - 80.0), 380):
+            for uw_b in range(int(-hw_w + 120.0), int(hw_w - 80.0), max(280, int(2.0 * hw_w / 10.0))):
                 vp2.line((float(uw_b), v_ft), (float(uw_b), v_cb), layer="REBAR_MAIN")
         else:
             rc = 0.5 * (float(ctx.longspan_spec_mm.get("pylon_bt_mm") or ctx.pier_col_dia_mm) if ctx.pier_type == "pylon" else ctx.pier_col_dia_mm)
@@ -2124,33 +2238,45 @@ def build_parametric_sh04_pier_or_deck(ctx: UnifiedBridgeGFCContext) -> FormalCa
         # ---- VIEW 3 & 4 (Middle-Right [218..291] x [34..285] mm): SHAFT CAGE SECTION + CAP SECTION + PEDESTAL ----
         le_ps = ctx.live_rebar_eval.get("pier_stem")
         le_pc = ctx.live_rebar_eval.get("pier_cap")
-        if ctx.pier_type == "wall":
-            s_v3 = choose_clean_scale((ctx.pier_wall_w_mm + 800.0) / 56.0, min_scale=50.0, max_scale=200.0)
+        if ctx.pier_type in ("wall", "hammer"):
+            wl_sh4 = float(ctx.pier_wall_w_mm or (2700.0 + ctx.pier_wall_t_mm if ctx.pier_type == "hammer" else 0.85 * ctx.pier_cap_l_trans_mm))
+            s_v3 = choose_clean_scale((wl_sh4 + 800.0) / 56.0, min_scale=50.0, max_scale=200.0)
             vp3 = ViewPort2D(sh, cx_paper=255.0, oy_paper=242.0, view_scale=s_v3)
-            hw_l = 0.5 * (ctx.pier_wall_w_mm - ctx.pier_wall_t_mm)
             rt = 0.5 * ctx.pier_wall_t_mm
-            # Wall Pier with semicircular cutwaters at ends!
-            vp3.line((-hw_l, -rt), (hw_l, -rt), layer="SUBSTRUCTURE")
-            vp3.line((-hw_l, rt), (hw_l, rt), layer="SUBSTRUCTURE")
-            vp3.arc((-hw_l, 0.0), rt, 90.0, 270.0, layer="SUBSTRUCTURE")
-            vp3.arc((hw_l, 0.0), rt, -90.0, 90.0, layer="SUBSTRUCTURE")
+            hw_l = max(250.0, 0.5 * (wl_sh4 - ctx.pier_wall_t_mm))
+            # Honor 3D cutwater style (semicircular | pointed 60° | square)!
+            if cw_sh4 == "square":
+                vp3.rect(-0.5 * wl_sh4, -rt, 0.5 * wl_sh4, rt, layer="SUBSTRUCTURE")
+                u_ext = 0.5 * wl_sh4
+            elif cw_sh4 == "pointed":
+                nose_4 = rt * 1.45
+                vp3.poly([(-hw_l, -rt), (hw_l, -rt), (hw_l + nose_4, 0.0), (hw_l, rt), (-hw_l, rt), (-hw_l - nose_4, 0.0)],
+                         layer="SUBSTRUCTURE", closed=True)
+                u_ext = hw_l + nose_4
+            else:
+                vp3.line((-hw_l, -rt), (hw_l, -rt), layer="SUBSTRUCTURE")
+                vp3.line((-hw_l, rt), (hw_l, rt), layer="SUBSTRUCTURE")
+                vp3.arc((-hw_l, 0.0), rt, 90.0, 270.0, layer="SUBSTRUCTURE")
+                vp3.arc((hw_l, 0.0), rt, -90.0, 90.0, layer="SUBSTRUCTURE")
+                u_ext = hw_l + rt
             live_wall_ok = False
             if le_ps and le_ps.get("studio_comp") == "pier_rect":
                 hz_w = float((le_ps.get("params_mm") or {}).get("hz") or ctx.pier_shaft_h_mm or 6000.0)
                 sl_w = slice_live_rebar_section_into_vp(
                     vp3, le_ps, cut_axis="z", cut_val=0.18 * hz_w, u_axis="x", v_axis="y",
                     map_uv_fn=lambda ru, rv: (ru, rv),
-                    bounds_uv=(-hw_l - rt, hw_l + rt, -rt, rt),
+                    bounds_uv=(-u_ext, u_ext, -rt, rt),
                 )
                 live_wall_ok = bool(sl_w.get("drawn"))
             if not live_wall_ok:
                 vp3.rect(-hw_l, -rt + 60.0, hw_l, rt - 60.0, layer="REBAR_STIRRUP")
-                for ux in range(int(-hw_l), int(hw_l + 50.0), max(220, int(ctx.pier_wall_w_mm / 14.0))):
+                for ux in range(int(-hw_l), int(hw_l + 50.0), max(220, int(wl_sh4 / 14.0))):
                     vp3.circle((float(ux), rt - 80.0), 22.0, layer="REBAR_DOT", solid_fill=True)
                     vp3.circle((float(ux), -rt + 80.0), 22.0, layer="REBAR_DOT", solid_fill=True)
                     vp3.line((float(ux), -rt + 60.0), (float(ux), rt - 60.0), layer="REBAR_STIRRUP")
-            vp3.dim_h(-hw_l - rt, -rt, hw_l + rt, -rt, -rt - sh.p(4.5) / vp3.zoom, height_paper=1.28)
-            vp3.title_below_paper(208.0, "WALL PIER CUTWATER CAGE PLAN", x_paper_override=255.0)
+            vp3.dim_h(-u_ext, -rt, u_ext, -rt, -rt - sh.p(4.5) / vp3.zoom, height_paper=1.28)
+            ttl_v3 = f"{'HAMMERHEAD' if ctx.pier_type == 'hammer' else 'WALL PIER'} {cw_sh4.upper()} CAGE PLAN"
+            vp3.title_below_paper(208.0, ttl_v3, x_paper_override=255.0)
         else:
             s_v3 = choose_clean_scale((ctx.pier_col_dia_mm + 500.0) / 42.0, min_scale=25.0, max_scale=75.0)
             vp3 = ViewPort2D(sh, cx_paper=255.0, oy_paper=242.0, view_scale=s_v3)
