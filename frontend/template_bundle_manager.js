@@ -127,6 +127,9 @@
         if (r === "wall_abutment_return_dirt") return "Wall Abut., Return & Dirt Wall";
         if (r === "pier_pile_and_cap") return "Pier Piles & Pile Cap (PG2)";
         if (r === "wall_pier_and_piercap") return "Cutwater Wall Pier & Flared Cap";
+        if (r === "composite_gad_sections") return "Composite GAD & Sections";
+        if (r === "steel_girder_fabrication") return "Steel Girder, Splices & Studs";
+        if (r === "composite_deck_rebar") return "Composite Deck & M40 CB Rebar";
         if (r === "main_rebar_sections") return "Main Rebar & Sections";
         if (r === "shear_details_bbs") return "Stirrups & IS:2502 BBS";
         return (title || `View ${idx + 1}`).split("—")[0].trim().slice(0, 26);
@@ -149,11 +152,13 @@
       const _NATIVE_COMP_IDS = new Set([
         "psci_girder", "cross_girder", "solid_slab", "abutment", "psc_gad_bearings",
         "tbeam_3g", "elastomeric_bearing", "pile_abutment", "pile_pier", "pier_rect", "pier_cap", "pile_cap",
+        "composite_steel_girder",
       ]);
       const isNativeComp = Boolean(rendered.native_engine && _NATIVE_COMP_IDS.has(compId));
       const isSuperPsc = compId === "psci_girder" || compId === "cross_girder" || compId === "solid_slab";
       const isPscFamily = isSuperPsc || compId === "abutment" || compId === "psc_gad_bearings";
       const isTbeamFamily = compId === "tbeam_3g" || compId === "elastomeric_bearing";
+      const isCompositeSteelFamily = compId === "composite_steel_girder";
       const nSt = rendered.native_stats || {};
       const regBars = (rendered.bar_registry && Array.isArray(rendered.bar_registry.bars)) ? rendered.bar_registry.bars : [];
       const isComingSoon = Boolean(rendered.coming_soon && !rendered.native_engine);
@@ -165,7 +170,7 @@
             ? `<span class="dl-dc-vet-pill" style="font-size:10.5px;padding:2px 8px;background:#fef3c7;color:#92400e;border:1px solid #f59e0b">🚧 Native 2D Drawing for this Component Shape — Coming Soon</span>`
             : `<span class="dl-dc-vet-pill is-vetted" style="font-size:10.5px;padding:2px 8px">✓ Auto-Synced Live with 3D Concrete &amp; Steel</span>`);
 
-      const zipLabel = (compId === "cross_girder" || compId === "abutment" || compId === "psc_gad_bearings")
+      const zipLabel = (compId === "cross_girder" || compId === "abutment" || compId === "psc_gad_bearings" || compId === "composite_steel_girder")
         ? "📦 Native 3D + 3×2D (.ZIP)"
         : (compId === "elastomeric_bearing"
             ? "📦 Native Bearing (.ZIP)"
@@ -182,7 +187,9 @@
         ? `<button type="button" class="dl-rs-btn" id="tb-btn-psc-15sheet-zip" style="border-color:#047857;color:#047857;font-weight:700;padding:4px 9px;font-size:11.5px" title="Export ALL PSC Bridge Components (5×3D BIM + ALL Named 2D AutoCAD R2018 DXFs + Master BBS CSV)">📦 Complete Bridge (.ZIP)</button>`
         : ((isTbeamFamily && !hideGadToggle)
             ? `<button type="button" class="dl-rs-btn" id="tb-btn-tbeam-master-zip" style="border-color:#047857;color:#047857;font-weight:700;padding:4px 9px;font-size:11.5px" title="Export Complete RCC T-Girder Bridge Pack (Superstructure + Elastomeric Bearing + Shared Pile/Open Abutment + Shared Wall Pier)">📦 Complete T-Girder Bridge (.ZIP)</button>`
-            : "");
+            : ((isCompositeSteelFamily && !hideGadToggle)
+                ? `<button type="button" class="dl-rs-btn" id="tb-btn-csg-master-zip" style="border-color:#047857;color:#047857;font-weight:700;padding:4px 9px;font-size:11.5px" title="Export Complete Composite Steel Plate Girder Bridge Pack (GAD + Steel Fabrication/Splices/Studs + Deck Rebar + Shared Pile/Open Abutment + Shared Wall Pier)">📦 Complete Steel Bridge (.ZIP)</button>`
+                : ""));
       const regBtnLbl = compId === "psc_gad_bearings" ? `📋 Bearing Schedule (${regBars.length})` : `📋 Bar Registry (${regBars.length})`;
       const nativeActionBtns = isNativeComp
         ? `${gadToggleBtnHtml}
@@ -368,6 +375,20 @@
             }, `RCC_TBeam_Complete_Bridge_Master_Pack.zip`);
           } catch (e) { alert("T-Girder Bridge Pack export failed: " + (e && e.message || e)); }
           finally { tbMasterBtn.disabled = false; tbMasterBtn.textContent = oldTxt; }
+        };
+      }
+      const csgMasterBtn = hostEl.querySelector("#tb-btn-csg-master-zip");
+      if (csgMasterBtn) {
+        csgMasterBtn.onclick = async () => {
+          csgMasterBtn.disabled = true;
+          const oldTxt = csgMasterBtn.textContent;
+          csgMasterBtn.textContent = "⏳ Building Composite Steel Bridge Pack...";
+          try {
+            await _downloadPostBinary(`/api/components/composite_steel_complete_bridge/export-master-pack-zip`, {
+              P: Pobj, res: Robj, params: {},
+            }, `Composite_Steel_Complete_Bridge_Master_Pack.zip`);
+          } catch (e) { alert("Composite Steel Bridge Pack export failed: " + (e && e.message || e)); }
+          finally { csgMasterBtn.disabled = false; csgMasterBtn.textContent = oldTxt; }
         };
       }
       const regToggleBtn = hostEl.querySelector("#tb-btn-toggle-reg");

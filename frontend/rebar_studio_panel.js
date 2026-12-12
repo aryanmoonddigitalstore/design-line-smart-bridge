@@ -1576,8 +1576,8 @@
     while (grp.children.length) grp.remove(grp.children[0]);
   }
 
-  // K-214 + K-217: Unified 100% 2D <-> 3D Native Rebar Cage Cache (Zero Python<->JS Geometry Drift!)
-  const _NATIVE_3D_COMPS = new Set(["psci_girder", "cross_girder", "solid_slab", "abutment", "tbeam_3g", "pile_cap", "pier_rect", "pier_cap"]);
+  // K-214 + K-217 + K-218: Unified 100% 2D <-> 3D Native Rebar Cage Cache (Zero Python<->JS Geometry Drift!)
+  const _NATIVE_3D_COMPS = new Set(["psci_girder", "cross_girder", "solid_slab", "abutment", "tbeam_3g", "pile_cap", "pier_rect", "pier_cap", "composite_steel_girder"]);
   const _native3DCageCache = { key: "", data: null, pendingKey: "", timer: null };
 
   function _buildNative3DCageKey(cid, p) {

@@ -186,7 +186,7 @@ def test_04_live_fastapi_2d_3d_pdf_and_master_zip_endpoints_for_tbeam_and_pile_p
 
     # 1. Health & Version
     r_h = client.get("/api/health")
-    assert r_h.status_code == 200 and r_h.json()["app_version"] == "6.68.0" == APP_VERSION
+    assert r_h.status_code == 200 and r_h.json()["app_version"] == APP_VERSION
 
     # 2. Live 2D Renders (T-Beam Sheet 2, Elastomeric Bearing, Shared Pile Abutment on PSC, Shared Pile Pier on PSC)
     r_tb2 = client.post(

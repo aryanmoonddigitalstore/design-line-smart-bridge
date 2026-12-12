@@ -32,6 +32,14 @@ from typing import Any
 from app.app_paths import KB_DATA_DIR
 from app.bar_steel_decision_engine import COMP_DISPLAY_NAMES
 from app.cloud_user_context import scoped_store_path
+from app.components.composite_steel_girder_parametric import (
+    COMPOSITE_STEEL_NAMED_SHEETS,
+    build_complete_composite_steel_pack,
+    build_composite_steel_3d_rebar_cage,
+    build_composite_steel_registry,
+    build_composite_steel_spec,
+    generate_single_composite_steel_sheet,
+)
 from app.components.elastomeric_bearing_parametric import (
     ELASTOMERIC_BEARING_NAMED_SHEETS,
     build_complete_elastomeric_bearing_pack,
@@ -260,7 +268,7 @@ _DEFAULT_2D_SHEETS_BY_COMP: dict[str, list[dict[str, Any]]] = {
         }
         for sh in PILE_ABUTMENT_NAMED_SHEETS
     ],
-    # Dedicated Shared Pile + Cutwater Wall Pier & Flared Cap Assembly (PR-01 + PF-02 — Shared for T-Girder & PSC!)
+    # Dedicated Shared Pile + Cutwater Wall Pier & Flared Cap Assembly (PR-01 + PF-02 — Shared for T-Girder, Composite Steel & PSC!)
     "pile_pier": [
         {
             "sheet_id": sh["sheet_id"],
@@ -273,6 +281,19 @@ _DEFAULT_2D_SHEETS_BY_COMP: dict[str, list[dict[str, Any]]] = {
         }
         for sh in PILE_PIER_NAMED_SHEETS
     ],
+    # Composite Steel Plate Girder Superstructure (Verified 100% Variable-Driven Native AutoCAD Engine — K-218!)
+    "composite_steel_girder": [
+        {
+            "sheet_id": sh["sheet_id"],
+            "sheet_title": sh["sheet_title"],
+            "sheet_role": sh["sheet_role"],
+            "view_mode": "all",
+            "show_rebar": bool(sh.get("show_rebar", False)),
+            "scale_hint": str(sh.get("scale_hint") or "1:100"),
+            "native_engine": True,
+        }
+        for sh in COMPOSITE_STEEL_NAMED_SHEETS
+    ],
 }
 
 _EXTRA_ASSEMBLY_NAMES: dict[str, str] = {
@@ -280,6 +301,7 @@ _EXTRA_ASSEMBLY_NAMES: dict[str, str] = {
     "elastomeric_bearing": "Elastomeric Bearing (IRC:83-II) & Pedestal",
     "pile_abutment": "Pile + Pile Cap + Wall Abutment & Solid Return Wall (AB-02)",
     "pile_pier": "Pile + Pile Cap + Cutwater Wall Pier & Flared Cap (PR-01)",
+    "composite_steel_girder": "Composite Steel Plate Girder Bridge (GAD + Fabrication + Deck Rebar)",
 }
 
 
@@ -378,6 +400,12 @@ NATIVE_2D_SHAPE_REGISTRY: dict[str, dict[str, Any]] = {
         "supported_bridge_types": ("psci",),
         "supported_template_ids": ("PSC_GAD_SPHERICAL",),
         "supported_shape_label": "PSC I-Girder Full-Bridge GAD & Spherical/Elastomeric Bearings",
+    },
+    "composite_steel_girder": {
+        "has_native_2d": True,
+        "supported_bridge_types": ("splate", "sbox", "composite"),
+        "supported_template_ids": ("CSG-01", "SL-06"),
+        "supported_shape_label": "Composite Steel Plate Girder (Welded I-Girder + HSFG Splices + K-Bracing + Shear Studs + M35 Deck Slab & M40 CB)",
     },
 }
 
@@ -486,6 +514,9 @@ def check_component_shape_2d_compatibility(
     elif cid == "psc_gad_bearings":
         if bt and bt not in reg["supported_bridge_types"]:
             reasons.append(f"Active bridge type '{bt.upper()}' does not match PSC I-Girder GAD & Bearings (Native 2D GAD for {bt.upper()} coming soon).")
+    elif cid == "composite_steel_girder":
+        if bt and bt not in reg["supported_bridge_types"]:
+            reasons.append(f"Active bridge type '{bt.upper()}' does not match Composite Steel Plate Girder Superstructure (splate/sbox).")
 
     active_parts = []
     if bt:
@@ -1380,6 +1411,201 @@ def export_complete_tbeam_bridge_zip(
         return buf.getvalue(), f"RCC_TBeam_Complete_Bridge_{total_sheets}x2D_Master_Pack_{tag}.zip", master_summary
 
 
+def _merge_composite_steel_live_overrides(
+    live_params: dict[str, Any] | None = None,
+    live_layers: list[dict[str, Any]] | None = None,
+    live_cover: float | None = None,
+    overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    merged: dict[str, Any] = {}
+    if isinstance(live_params, dict):
+        merged.update(live_params)
+    if live_layers is None or (isinstance(live_layers, list) and not live_layers):
+        saved_layers, saved_cov = _resolve_saved_overlay_for_comp("solid_slab", bridge_comp="deck_slab")
+        if saved_layers:
+            merged["layers"] = saved_layers
+        if live_cover is None and saved_cov is not None:
+            merged["cover_mm"] = float(saved_cov)
+    else:
+        merged["layers"] = copy.deepcopy(live_layers)
+    if live_cover is not None:
+        merged["cover_mm"] = float(live_cover)
+    if isinstance(overrides, dict):
+        for k, v in overrides.items():
+            if k == "bars" and isinstance(v, dict):
+                merged.setdefault("bars", {}).update(v)
+            else:
+                merged[k] = v
+    return merged
+
+
+def get_composite_steel_live_registry(
+    app_P: dict[str, Any] | None = None,
+    app_res: dict[str, Any] | None = None,
+    live_params: dict[str, Any] | None = None,
+    live_layers: list[dict[str, Any]] | None = None,
+    live_cover: float | None = None,
+    overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    ov = _merge_composite_steel_live_overrides(live_params, live_layers, live_cover, overrides)
+    spec = build_composite_steel_spec(app_P=app_P, app_res=app_res, overrides=ov)
+    reg = build_composite_steel_registry(spec)
+    return {"ok": True, "component_id": "composite_steel_girder", "named_sheets": copy.deepcopy(COMPOSITE_STEEL_NAMED_SHEETS), "registry": reg}
+
+
+def export_composite_steel_single_dxf(
+    sheet_id: str,
+    app_P: dict[str, Any] | None = None,
+    app_res: dict[str, Any] | None = None,
+    live_params: dict[str, Any] | None = None,
+    live_layers: list[dict[str, Any]] | None = None,
+    live_cover: float | None = None,
+    overrides: dict[str, Any] | None = None,
+) -> tuple[bytes, str]:
+    ov = _merge_composite_steel_live_overrides(live_params, live_layers, live_cover, overrides)
+    spec = build_composite_steel_spec(app_P=app_P, app_res=app_res, overrides=ov)
+    valid_ids = {s["sheet_id"] for s in COMPOSITE_STEEL_NAMED_SHEETS}
+    sid = sheet_id if sheet_id in valid_ids else COMPOSITE_STEEL_NAMED_SHEETS[0]["sheet_id"]
+    with tempfile.TemporaryDirectory(prefix="csg_dxf_") as td:
+        out_p = Path(td) / f"{sid}.dxf"
+        generate_single_composite_steel_sheet(spec, sid, out_p)
+        raw = out_p.read_bytes()
+    tag = f"{int(spec['n_spans'])}x{int(round(float(spec['span_m'])))}m_{int(spec['n_girders'])}G"
+    return raw, f"{sid}_{tag}.dxf"
+
+
+def export_composite_steel_native_pack_zip(
+    app_P: dict[str, Any] | None = None,
+    app_res: dict[str, Any] | None = None,
+    live_params: dict[str, Any] | None = None,
+    live_layers: list[dict[str, Any]] | None = None,
+    live_cover: float | None = None,
+    overrides: dict[str, Any] | None = None,
+    include_white_pdfs: bool = False,
+) -> tuple[bytes, str, dict[str, Any]]:
+    ov = _merge_composite_steel_live_overrides(live_params, live_layers, live_cover, overrides)
+    with tempfile.TemporaryDirectory(prefix="csg_pack_") as td:
+        summary = build_complete_composite_steel_pack(Path(td), app_P=app_P, app_res=app_res, overrides=ov, render_previews=include_white_pdfs)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            rp = Path(summary["master_bar_registry"])
+            zf.write(rp, rp.name)
+            for sh in summary["sheets"]:
+                dp = Path(sh["dxf"])
+                zf.write(dp, dp.name)
+                if include_white_pdfs and sh.get("pdf") and Path(sh["pdf"]).is_file():
+                    pp = Path(sh["pdf"])
+                    zf.write(pp, f"White_PDF_Previews/{pp.name}")
+            zf.writestr("00_Pack_Verification_Summary.json", json.dumps(summary, indent=2))
+        tag = f"{int(summary['n_spans'])}x{int(round(float(summary['span_m'])))}m_{int(summary['n_girders'])}G_D{int(round(float(summary['D_steel_mm'])))}"
+        return buf.getvalue(), f"Composite_Steel_Girder_3x2D_Native_DXF_{tag}.zip", summary
+
+
+def export_complete_composite_steel_bridge_zip(
+    app_P: dict[str, Any] | None = None,
+    app_res: dict[str, Any] | None = None,
+    live_params: dict[str, Any] | None = None,
+    overrides: dict[str, Any] | None = None,
+    include_white_pdfs: bool = False,
+) -> tuple[bytes, str, dict[str, Any]]:
+    """Export ONE Master Consultant Submission Pack for the ENTIRE Composite Steel Plate Girder Bridge (K-218):
+    3× Composite Steel Superstructure DXFs (GAD + Fabrication/Splices/Studs + 18-Mark Deck Rebar) +
+    Shared Substructure DXFs (2× Pile+Wall Abutment OR 3× Open/Raft Abutment) +
+    Shared 2× Pile+Cutwater Wall Pier DXFs (when multi-span) + Unified Structural Steel & Rebar Master BBS CSV!
+    """
+    import csv as _csv
+
+    P = dict(app_P or {})
+    P.setdefault("type", "splate")
+    n_spans = max(1, int(P.get("spans") or P.get("num_spans") or 3))
+    fa_str = str(P.get("foundAbut") or P.get("found") or "pile").lower()
+    use_open_abut = ("open" in fa_str or "raft" in fa_str) and "pile" not in fa_str
+    ov_csg = _merge_composite_steel_live_overrides(live_params, None, None, overrides)
+    ov_sub = dict(live_params or {})
+    if isinstance(overrides, dict):
+        ov_sub.update(overrides)
+
+    with tempfile.TemporaryDirectory(prefix="csg_full_") as td:
+        td_p = Path(td)
+        sum_csg = build_complete_composite_steel_pack(td_p / "01_csg", app_P=P, app_res=app_res, overrides=ov_csg, render_previews=include_white_pdfs)
+        if use_open_abut:
+            ov_ab = _merge_abutment_live_overrides(live_params, None, None, overrides)
+            sum_ab = build_complete_abutment_pack(td_p / "02_abutment", app_P=P, app_res=app_res, overrides=ov_ab, render_previews=include_white_pdfs)
+            ab_folder = "02_OpenRaft_Wall_Abutment_AB01"
+        else:
+            sum_ab = build_complete_pile_abutment_pack(td_p / "02_abutment", app_P=P, app_res=app_res, overrides=ov_sub, render_previews=include_white_pdfs)
+            ab_folder = "02_Pile_Wall_Abutment_AB02"
+
+        packs: list[tuple[str, dict[str, Any]]] = [
+            ("01_Composite_Steel_Superstructure", sum_csg),
+            (ab_folder, sum_ab),
+        ]
+        sum_pr = None
+        if n_spans > 1:
+            sum_pr = build_complete_pile_pier_pack(td_p / "03_pier", app_P=P, app_res=app_res, overrides=ov_sub, render_previews=include_white_pdfs)
+            packs.append(("03_Pile_Wall_Pier_Cutwater_PR01", sum_pr))
+
+        csv_buf = io.StringIO()
+        w = _csv.writer(csv_buf)
+        w.writerow(["Component", "Mark", "Dia (mm)", "Qty/Unit", "Units", "Total Qty", "Cut (mm)", "Unit Wt (kg)", "Total Bridge Wt (kg)", "Shape", "Function"])
+        total_rebar_kg = 0.0
+        total_marks = 0
+        total_sheets = 0
+        for folder, sm in packs:
+            total_sheets += len(sm["sheets"])
+            rp = sm.get("master_bar_registry")
+            if not rp or not Path(rp).is_file():
+                continue
+            reg = json.loads(Path(rp).read_text(encoding="utf-8"))
+            bars = reg.get("bars") or []
+            total_marks += len(bars)
+            mult = n_spans if folder.startswith("01_") else (2 if folder.startswith("02_") else max(1, n_spans - 1))
+            for b in bars:
+                q_u = int(b.get("count_per_girder") or b.get("qty_per_abutment") or b.get("nos") or 0)
+                w_u = float(b.get("total_weight_kg") or b.get("total_wt_kg") or 0.0)
+                w_tot = round(w_u * mult, 2)
+                total_rebar_kg += w_tot
+                w.writerow([
+                    folder, b.get("mark", ""), b.get("dia_mm", ""), q_u, mult, q_u * mult,
+                    b.get("cut_length_mm", b.get("cut_len_mm", 0)), round(w_u, 2), w_tot,
+                    b.get("shape_code_is2502", b.get("shape", "")), b.get("structural_function", b.get("desc", "")),
+                ])
+
+        total_struct_steel_mt = round(float(sum_csg["total_structural_steel_mt_per_span"]) * n_spans, 2)
+        master_summary = {
+            "ok": all(bool(sm.get("ok")) for _, sm in packs),
+            "bridge_type": "splate",
+            "n_spans": n_spans,
+            "span_m": sum_csg["span_m"],
+            "deck_w_mm": sum_csg["deck_w_mm"],
+            "n_girders": sum_csg["n_girders"],
+            "D_steel_mm": sum_csg["D_steel_mm"],
+            "abutment_type": "AB-01+OF-01 (Open/Raft)" if use_open_abut else "AB-02+PF-01 (Bored Pile + Wall)",
+            "has_wall_pier": sum_pr is not None,
+            "total_2d_named_sheets": total_sheets,
+            "total_bar_marks": total_marks,
+            "total_structural_steel_mt": total_struct_steel_mt,
+            "total_bridge_rebar_kg": round(total_rebar_kg, 2),
+            "total_bridge_rebar_mt": round(total_rebar_kg / 1000.0, 3),
+        }
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("00_Master_Composite_Steel_Bridge_Summary.json", json.dumps(master_summary, indent=2))
+            zf.writestr(f"00_Unified_{total_marks}Bar_Composite_Master_BBS.csv", csv_buf.getvalue())
+            for folder, sm in packs:
+                if sm.get("master_bar_registry") and Path(sm["master_bar_registry"]).is_file():
+                    rp = Path(sm["master_bar_registry"])
+                    zf.write(rp, f"{folder}/{rp.name}")
+                for sh in sm["sheets"]:
+                    dp = Path(sh["dxf"])
+                    zf.write(dp, f"{folder}/{dp.name}")
+                    if include_white_pdfs and sh.get("pdf") and Path(sh["pdf"]).is_file():
+                        pp = Path(sh["pdf"])
+                        zf.write(pp, f"{folder}/White_PDF_Previews/{pp.name}")
+        tag = f"{n_spans}x{int(round(float(sum_csg['span_m'])))}m_{int(sum_csg['n_girders'])}G_W{int(round(float(sum_csg['deck_w_mm'])))}"
+        return buf.getvalue(), f"Composite_Steel_Complete_Bridge_{total_sheets}x2D_Master_Pack_{tag}.zip", master_summary
+
+
 def export_abutment_single_dxf(
     sheet_id: str,
     app_P: dict[str, Any] | None = None,
@@ -2166,6 +2392,50 @@ def render_bundle_sheet_live_sync(
     )
     visible_layers = [ly for ly in layers if isinstance(ly, dict) and ly.get("visible", True) is not False]
 
+    # Live Component #CSG (Composite Steel Plate Girder Superstructure — K-218!): render REAL 1:1 Native AutoCAD R2018 DXF!
+    if comp_id == "composite_steel_girder":
+        valid_csg_ids = {s["sheet_id"] for s in COMPOSITE_STEEL_NAMED_SHEETS}
+        csg_sid = str(sheet.get("sheet_id") or "")
+        if csg_sid not in valid_csg_ids:
+            csg_sid = COMPOSITE_STEEL_NAMED_SHEETS[0]["sheet_id"]
+        ov = _merge_composite_steel_live_overrides(live_params, visible_layers, live_cover if live_cover is not None else cover, None)
+        spec = build_composite_steel_spec(app_P=P, app_res=res, overrides=ov)
+        reg = build_composite_steel_registry(spec)
+        with tempfile.TemporaryDirectory(prefix="csg_live_") as td:
+            dxf_p = Path(td) / f"{csg_sid}.dxf"
+            png_p = Path(td) / f"{csg_sid}.png"
+            generate_single_composite_steel_sheet(spec, csg_sid, dxf_p)
+            stats = render_dxf_white_png_and_pdf(dxf_p, png_p, None)
+            png_b64 = base64.b64encode(png_p.read_bytes()).decode("ascii") if png_p.is_file() else ""
+        live_dims_csg = {
+            "Spans / Total Bridge": f"{int(spec['n_spans'])} × {spec['span_m']:g} m ({int(spec['L_cc_brg']):,} mm C/C Brg)",
+            "Deck Width W": f"{int(spec['deck_w']):,} mm ({int(spec['n_girders'])} Plate Girders @ {int(spec['girder_spacing']):,} c/c)",
+            "Steel Plate Girder": f"D={int(spec['D_steel'])} mm · TF {int(spec['bf_top'])}×{int(spec['tf_top'])} · Web {int(spec['h_web'])}×{int(spec['tw'])} · BF {int(spec['bf_bot'])}×{int(spec['tf_bot'])}",
+            "Steel Grade & Fabrication": f"{spec['steel_grade']} · {spec['steel_weights_kg']['total_span_mt']:.2f} MT/Span · {spec['n_splices']} HSFG Splices · {spec['total_studs_span']} Studs",
+            "Composite Deck & Bearings": f"{int(spec['deck_t'])} mm M{spec['fck_deck']} + {int(spec['wc_t'])} mm WC · {spec['total_bearings_bridge']} POT-PTFE (IRC:83-III)",
+        }
+        conc_vol_csg = round((float(spec["L_slab"]) / 1e3) * (float(spec["deck_w"]) / 1e3) * (float(spec["deck_t"]) / 1e3) * 1.08, 2)
+        return {
+            "ok": True,
+            "native_engine": True,
+            "shape_compatibility": shape_compat,
+            "bundle_id": bundle_id,
+            "component_id": comp_id,
+            "sheet": {k: v for k, v in sheet.items() if k != "source_file_text"},
+            "live_dimensions": live_dims_csg,
+            "total_steel_kg": float(reg.get("total_deck_rebar_kg_per_span") or 0.0),
+            "structural_steel_mt_per_span": float(reg.get("total_structural_steel_mt_per_span") or 0.0),
+            "concrete_vol_m3": conc_vol_csg,
+            "native_stats": stats,
+            "bar_registry": reg,
+            "preview_png_b64": png_b64,
+            "svg": (
+                f'<div style="background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:6px;text-align:center">'
+                f'<img src="data:image/png;base64,{png_b64}" alt="{_hesc(str(sheet.get("sheet_title") or csg_sid))}" '
+                f'style="width:100%;height:auto;display:block;border-radius:4px"/></div>'
+            ) if png_b64 else "",
+        }
+
     # Live Component #T1 (RCC Precast Bulb-T Girder Superstructure — K-217!): render REAL 1:1 Native AutoCAD R2018 DXF sheet!
     if comp_id == "tbeam_3g":
         valid_tb_ids = {s["sheet_id"] for s in TBEAM_NAMED_SHEETS}
@@ -2805,6 +3075,33 @@ def get_component_native_3d_rebar_cage(
             "studio_groups": [],
         }
 
+    if cid == "composite_steel_girder":
+        ov = _merge_composite_steel_live_overrides(live_params, live_layers, live_cover, overrides)
+        spec = build_composite_steel_spec(app_P=app_P, app_res=app_res, overrides=ov)
+        cage = build_composite_steel_3d_rebar_cage(spec)
+        return {
+            "ok": True,
+            "native_3d_cage": True,
+            "component_id": cid,
+            "shape_compatibility": shape_compat,
+            "marks": cage["marks_present"],
+            "mark_count": int(cage["total_marks"]),
+            "rebar_marks_count": int(cage["rebar_marks_count"]),
+            "total_groups": len(cage["studio_groups"]),
+            "protrusions": int(cage["protrusions"]),
+            "studio_groups": cage["studio_groups"],
+            "concrete_dims_mm": {
+                "L_slab": float(spec["L_slab"]),
+                "D_steel": float(spec["D_steel"]),
+                "deck_t": float(spec["deck_t"]),
+                "D_total": float(spec["D_total"]),
+                "deck_w": float(spec["deck_w"]),
+                "n_girders": int(spec["n_girders"]),
+                "girder_spacing": float(spec["girder_spacing"]),
+                "girder_xs": [float(x) for x in spec["girder_xs"]],
+            },
+        }
+
     if cid == "tbeam_3g":
         ov = _merge_tbeam_live_overrides(live_params, live_layers, live_cover, overrides)
         spec = build_tbeam_spec(app_P=app_P, app_res=app_res, overrides=ov)
@@ -3062,6 +3359,29 @@ def get_psc_complete_bridge_3d_rebar_cages(
     bt = str((app_P or {}).get("type") or (app_P or {}).get("bridgeType") or "psci").strip().lower()
     n_spans = max(1, int((app_P or {}).get("spans") or (app_P or {}).get("num_spans") or 1))
     use_pile_ab = _is_pile_foundation_P(app_P, "foundAbut")
+
+    if bt in ("splate", "sbox", "composite"):
+        csg = get_component_native_3d_rebar_cage(
+            "composite_steel_girder", app_P=app_P, app_res=app_res, shape_cfg=shape_cfg,
+        )
+        ab_tid_s = tids.get("abutment") or ("AB-02" if use_pile_ab else "AB-01")
+        ab_s = get_component_native_3d_rebar_cage(
+            "abutment", app_P=app_P, app_res=app_res,
+            active_template_id=ab_tid_s, shape_cfg=shape_cfg, include_footing=True,
+        )
+        comps_s: dict[str, Any] = {"composite_steel_girder": csg, "abutment": ab_s}
+        if n_spans > 1:
+            comps_s["pile_pier"] = get_component_native_3d_rebar_cage(
+                "pile_pier", app_P=app_P, app_res=app_res,
+                active_template_id=tids.get("pier_rect") or "PR-01", shape_cfg=shape_cfg,
+            )
+        total_marks_s = sum(int(c.get("mark_count") or 0) for c in comps_s.values())
+        return {
+            "ok": True,
+            "bridge_type": bt,
+            "total_2d_marks_in_3d": total_marks_s,
+            "components": comps_s,
+        }
 
     if bt == "tbeam":
         tb = get_component_native_3d_rebar_cage(

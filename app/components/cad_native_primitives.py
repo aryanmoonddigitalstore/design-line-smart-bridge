@@ -47,6 +47,8 @@ CAD_LAYERS: dict[str, tuple[int, str, int]] = {
     "REBAR_MAIN":     (1,   "CONTINUOUS", 25),
     "REBAR_STIRRUP":  (4,   "CONTINUOUS", 20),
     "REBAR_MESH":     (3,   "CONTINUOUS", 20),
+    "STEEL_MAIN":     (5,   "CONTINUOUS", 25),
+    "STEEL_STIFF":    (140, "CONTINUOUS", 18),
     "PT_CABLE":       (6,   "CONTINUOUS", 30),
     "PT_ANCHOR":      (140, "CONTINUOUS", 20),
     "CALLOUT_BUBBLE": (7,   "CONTINUOUS", 13),
