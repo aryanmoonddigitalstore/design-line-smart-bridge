@@ -314,10 +314,28 @@ def build_psc_abutment_spec(
     brk_v = _f_mm("brk_v", 300.0)
     brk_sl = _f_mm("brk_sl", 300.0)
 
-    # Sloped Open Raft Footing & Shaft Height
-    ftg_d_edge = _f_mm("ftg_d_edge", 1000.0 if span_m >= 32.0 else 700.0, "edgeD")
+    # 3D-Synced Open / Raft Footing Profile (`sloped` / `stepped` / `flat`) & Shaft Height!
+    s_cfg = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else (
+        ov.get("shape_cfg") if isinstance(ov.get("shape_cfg"), dict) else (
+            P.get("componentShapes") if isinstance(P.get("componentShapes"), dict) else {}
+        )
+    )
+    footing_profile = str(ov.get("footing_profile") or s_cfg.get("footing_profile") or "sloped").strip().lower()
+    if footing_profile not in ("sloped", "stepped", "flat"):
+        footing_profile = "sloped"
+    footing_edge_ratio = max(0.35, min(0.85, float(ov.get("footing_edge_ratio") or s_cfg.get("footing_edge_ratio") or 0.50)))
+    abut_cap_profile = str(ov.get("abut_cap_profile") or s_cfg.get("abut_cap_profile") or "curved").strip().lower()
+    wing_wall_type = str(ov.get("wing_wall_type") or s_cfg.get("wing_wall_type") or P.get("wingWallType") or "return_parallel").strip().lower()
+
     ftg_d_max = _f_mm("ftg_d_max", 2000.0 if span_m >= 32.0 else 1300.0, "ftD", "afT")
-    ftg_d_max = max(ftg_d_edge + 300.0, ftg_d_max)
+    if footing_profile == "flat":
+        ftg_d_edge = ftg_d_max
+    elif ov.get("ftg_d_edge") is not None or ov.get("edgeD") is not None or P.get("edgeD") is not None:
+        ftg_d_edge = _f_mm("ftg_d_edge", round(ftg_d_max * footing_edge_ratio), "edgeD")
+        ftg_d_max = max(ftg_d_edge + 200.0, ftg_d_max)
+    else:
+        ftg_d_edge = round(ftg_d_max * footing_edge_ratio)
+        ftg_d_max = max(ftg_d_edge + 200.0, ftg_d_max)
     L_toe = _f_mm("L_toe", 2500.0 if span_m >= 32.0 else 1800.0, "toeL")
     L_heel = _f_mm("L_heel", 9000.0 if span_m >= 32.0 else 6500.0, "returnWallL", "L_ret")
     L_ftg = round(L_toe + ab_t + L_heel, 1)  # Ref 45m: 2500 + 1000 + 9000 = 12500 mm!
@@ -769,6 +787,9 @@ def build_psc_abutment_spec(
         "L_ftg": round(L_ftg, 1),
         "ftg_d_edge": round(ftg_d_edge, 1),
         "ftg_d_max": round(ftg_d_max, 1),
+        "footing_profile": footing_profile,
+        "abut_cap_profile": abut_cap_profile,
+        "wing_wall_type": wing_wall_type,
         "pcc_t": round(pcc_t, 1),
         "pcc_proj": round(pcc_proj, 1),
         "ret_t_top": round(ret_t_top, 1),

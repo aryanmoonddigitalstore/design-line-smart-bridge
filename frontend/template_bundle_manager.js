@@ -299,7 +299,7 @@
           dxfSingleBtn.disabled = true;
           try {
             await _downloadPostBinary(`/api/components/${encodeURIComponent(compId)}/export-sheet-dxf`, {
-              sheet_id: curSid, P: Pobj, res: Robj, params: (ctx && ctx.params) || {}, layers: (ctx && ctx.layers) || [], cover: effCover,
+              sheet_id: curSid, P: Pobj, res: Robj, params: (ctx && ctx.params) || {}, layers: (ctx && ctx.layers) || [], cover: effCover, component_shapes: shapeCfg,
             }, `${curSid}.dxf`);
           } catch (e) { alert("DXF export failed: " + (e && e.message || e)); }
           finally { dxfSingleBtn.disabled = false; }
@@ -313,7 +313,7 @@
           pdfSingleBtn.textContent = "⏳ PDF...";
           try {
             await _downloadPostBinary(`/api/components/${encodeURIComponent(compId)}/export-sheet-pdf`, {
-              sheet_id: curSid, P: Pobj, res: Robj, params: (ctx && ctx.params) || {}, layers: (ctx && ctx.layers) || [], cover: effCover,
+              sheet_id: curSid, P: Pobj, res: Robj, params: (ctx && ctx.params) || {}, layers: (ctx && ctx.layers) || [], cover: effCover, component_shapes: shapeCfg,
             }, `${curSid}.pdf`);
           } catch (e) { alert("PDF export failed: " + (e && e.message || e)); }
           finally { pdfSingleBtn.disabled = false; pdfSingleBtn.textContent = oldTxt; }
@@ -327,7 +327,7 @@
           nativeZipBtn.textContent = "⏳ Generating Native 3D + 2D DXFs...";
           try {
             await _downloadPostBinary(`/api/components/${encodeURIComponent(compId)}/export-native-zip`, {
-              P: Pobj, res: Robj, params: (ctx && ctx.params) || {}, layers: (ctx && ctx.layers) || [], cover: effCover,
+              P: Pobj, res: Robj, params: (ctx && ctx.params) || {}, layers: (ctx && ctx.layers) || [], cover: effCover, component_shapes: shapeCfg,
             }, `${compId}_Native_3D_and_2D_DXF.zip`);
           } catch (e) { alert("Native ZIP export failed: " + (e && e.message || e)); }
           finally { nativeZipBtn.disabled = false; nativeZipBtn.textContent = oldTxt; }

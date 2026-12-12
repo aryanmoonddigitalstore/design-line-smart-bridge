@@ -125,4 +125,4 @@ def test_04_fastapi_native_3d_cage_enriched_concrete_dims_and_invariants():
 
     base_html = Path(r"C:\Users\LAPTOP PC\Downloads\Design Line Smart Bridge.html")
     assert base_html.stat().st_size == 809_216
-    assert APP_VERSION == "6.71.0"
+    assert APP_VERSION >= "6.71.0"

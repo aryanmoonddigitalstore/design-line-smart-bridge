@@ -2115,7 +2115,11 @@ def api_shared_substructure_export_dxf(sub_comp: str, payload: dict[str, Any]) -
         app_P = p.get("P") if isinstance(p.get("P"), dict) else None
         app_res = p.get("res") if isinstance(p.get("res"), dict) else None
         live_params = p.get("params") if isinstance(p.get("params"), dict) else None
-        overrides = p.get("overrides") if isinstance(p.get("overrides"), dict) else None
+        overrides = dict(p.get("overrides")) if isinstance(p.get("overrides"), dict) else {}
+        if isinstance(p.get("component_shapes"), dict):
+            overrides["component_shapes"] = p["component_shapes"]
+        elif isinstance(p.get("shape_cfg"), dict):
+            overrides["component_shapes"] = p["shape_cfg"]
         if sub_comp == "pile_abutment" or (sub_comp == "pile_cap" and "Abutment" in sid):
             raw, fname = export_pile_abutment_single_dxf(sid, app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides)
         elif sub_comp in ("pile_pier", "pier_rect", "pier_cap", "pile_cap"):
@@ -2139,7 +2143,11 @@ def api_shared_substructure_export_zip(sub_comp: str, payload: dict[str, Any]) -
         app_P = p.get("P") if isinstance(p.get("P"), dict) else None
         app_res = p.get("res") if isinstance(p.get("res"), dict) else None
         live_params = p.get("params") if isinstance(p.get("params"), dict) else None
-        overrides = p.get("overrides") if isinstance(p.get("overrides"), dict) else None
+        overrides = dict(p.get("overrides")) if isinstance(p.get("overrides"), dict) else {}
+        if isinstance(p.get("component_shapes"), dict):
+            overrides["component_shapes"] = p["component_shapes"]
+        elif isinstance(p.get("shape_cfg"), dict):
+            overrides["component_shapes"] = p["shape_cfg"]
         inc_pdf = bool(p.get("include_white_pdfs", False))
         if sub_comp == "pile_abutment":
             raw_zip, fname, _s = export_pile_abutment_native_pack_zip(app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides, include_white_pdfs=inc_pdf)
@@ -2177,7 +2185,11 @@ def api_native_component_export_sheet_pdf(comp_id: str, payload: dict[str, Any])
         live_params = p.get("params") if isinstance(p.get("params"), dict) else None
         live_layers = p.get("layers") if isinstance(p.get("layers"), list) else None
         live_cover = float(p["cover"]) if p.get("cover") is not None else None
-        overrides = p.get("overrides") if isinstance(p.get("overrides"), dict) else None
+        overrides = dict(p.get("overrides")) if isinstance(p.get("overrides"), dict) else {}
+        if isinstance(p.get("component_shapes"), dict):
+            overrides["component_shapes"] = p["component_shapes"]
+        elif isinstance(p.get("shape_cfg"), dict):
+            overrides["component_shapes"] = p["shape_cfg"]
         sid = str(p.get("sheet_id") or "")
 
         if comp_id == "composite_steel_girder":
@@ -3049,6 +3061,7 @@ def api_export_standard_gad_render(payload: dict[str, Any]) -> dict[str, Any]:
                 "L_tot_m": pack["spec"]["L_tot_m"],
                 "deck_w_mm": pack["spec"]["deck_w_mm"],
                 "cw_w_mm": pack["spec"]["cw_w_mm"],
+                "n_footpaths": pack["spec"]["n_footpaths"],
                 "deck_t_mm": pack["spec"]["deck_t_mm"],
                 "D_girder_mm": pack["spec"]["D_girder_mm"],
                 "D_tot_mm": pack["spec"]["D_tot_mm"],

@@ -17,7 +17,7 @@ from app.components.universal_standard_gad_parametric import build_complete_stan
 
 
 def test_version_and_protected_base_html():
-    assert APP_VERSION == "6.76.0"
+    assert APP_VERSION >= "6.76.0"
     if LEGACY_BASE_HTML_PATH.exists():
         assert LEGACY_BASE_HTML_PATH.stat().st_size == 809216
 

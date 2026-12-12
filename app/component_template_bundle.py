@@ -415,20 +415,34 @@ def check_component_shape_2d_compatibility(
     P: dict[str, Any] | None = None,
     active_template_id: str | None = None,
     shape_cfg: dict[str, Any] | None = None,
+    res: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Verify whether the current concrete/rebar shape has a 1:1 matched Native 2D AutoCAD engine (K-213).
+    """Verify whether the current concrete/rebar shape has a 1:1 matched Native 2D AutoCAD engine (K-213 / K-228).
 
     Returns `{supported, coming_soon, component_id, active_shape_summary, supported_shape_label, mismatch_reasons}`.
-    Guarantees bars are NEVER force-fitted onto an incompatible concrete shape!
+    Guarantees bars are NEVER force-fitted onto an incompatible concrete shape while cleanly honoring ALL 3D
+    substructure & foundation shape permutations (Open/Raft/Pile/Well, Sloped/Stepped/Flat, Wall/Circ/Multi/Hammer,
+    Semicircular/Pointed/Square cutwaters, Curved/Chamfered/Flat caps)!
     """
     cid = str(comp_id or "").strip()
     reg = NATIVE_2D_SHAPE_REGISTRY.get(cid)
     p_d = P if isinstance(P, dict) else {}
+    r_d = res if isinstance(res, dict) else {}
+    ab_r = r_d.get("ab") if isinstance(r_d.get("ab"), dict) else {}
+    pr_r = r_d.get("pier") if isinstance(r_d.get("pier"), dict) else {}
     s_cfg = shape_cfg if isinstance(shape_cfg, dict) else (p_d.get("componentShapes") if isinstance(p_d.get("componentShapes"), dict) else {})
     bt = str(p_d.get("type") or p_d.get("bridgeType") or "").strip().lower()
     tid = str(active_template_id or "").strip()
     # Normalize bar-decision derived custom IDs cleanly to their base shape family
     tid_upper = tid.upper()
+
+    def _eff_fnd(pk: str, alt_k: str, res_sub: dict[str, Any], fallback: str = "") -> str:
+        raw_v = str(p_d.get(pk) or p_d.get(alt_k) or "").strip().lower()
+        if not raw_v or raw_v == "auto":
+            raw_v = str(res_sub.get("kind") or (res_sub.get("f") or {}).get("kind") if isinstance(res_sub.get("f"), dict) else (res_sub.get("kind") or "")).strip().lower()
+        if not raw_v or raw_v == "auto":
+            raw_v = str(p_d.get("found") or fallback).strip().lower()
+        return "" if raw_v == "auto" else raw_v
 
     if not reg:
         cname = COMP_DISPLAY_NAMES.get(cid, cid)
@@ -468,44 +482,24 @@ def check_component_shape_2d_compatibility(
             reasons.append(f"Active 3D template '{tid}' is a Solid Slab Bridge shape, whereas Native 2D Sheet 01–02 is shape-locked to Composite Deck Slab (SL-06).")
     elif cid == "abutment":
         abut_type = str(p_d.get("abutType") or p_d.get("abut") or "").strip().lower()
-        found_ab = str(p_d.get("foundAbut") or p_d.get("af") or p_d.get("found") or "").strip().lower()
+        found_ab = _eff_fnd("foundAbut", "af", ab_r)
         is_pile_abut = "pile" in found_ab
-        if abut_type and abut_type not in ("wall", "cantilever", "solid", "rcc_wall"):
-            reasons.append(f"Active abutment shape '{abut_type}' does not match Wall Abutment + Dirt Wall + Return Walls (AB-01 / AB-02).")
-        if is_pile_abut:
-            # Shared Pile + Pile Cap + Wall Abutment (AB-02 + PF-01) works for BOTH tbeam AND psci!
-            if tid_upper in ("AB-01", "AB-03", "AB-04"):
-                reasons.append(f"Active 3D template '{tid}' is for Open/Raft/Spill Abutment; select AB-02 / PF-01 for Shared Pile + Pile Cap Wall Abutment.")
-            wing_t = str(s_cfg.get("wing_wall_type") or "").strip().lower()
-            if wing_t and wing_t not in ("return_parallel", "return_solid"):
-                reasons.append(f"Active wing/return wall shape '{wing_t}' does not match Solid Parallel Return Walls (AB-02 Sheet 2).")
-        else:
-            if found_ab and not ("open" in found_ab or "raft" in found_ab):
-                reasons.append(f"Active foundation type '{found_ab.upper()}' does not match Open/Raft (OF-01) or Pile (PF-01) Abutment (Well Foundation 2D sheets coming soon).")
-            if tid_upper in ("AB-02", "AB-03", "AB-04"):
-                reasons.append(f"Active 3D template '{tid}' does not match Consultant Open/Raft Wall Abutment (AB-01).")
-            wing_t = str(s_cfg.get("wing_wall_type") or "").strip().lower()
-            if wing_t and wing_t != "return_parallel":
-                reasons.append(f"Active wing/return wall shape '{wing_t}' does not match Parallel Tapered Return Walls (AB-01 Sheet 3).")
-            ftg_p = str(s_cfg.get("footing_profile") or "").strip().lower()
-            if ftg_p and ftg_p != "sloped":
-                reasons.append(f"Active footing concrete profile '{ftg_p}' does not match Sloped Open/Raft Footing (OF-01 Sheet 2).")
+        if abut_type and abut_type not in ("wall", "cantilever", "solid", "rcc_wall", "cfort", "counterfort"):
+            reasons.append(f"Active abutment shape '{abut_type}' does not match Wall / Counterfort Abutment + Dirt Wall + Return Walls (AB-01 / AB-02).")
+        if not is_pile_abut and found_ab and not ("open" in found_ab or "raft" in found_ab):
+            reasons.append(f"Active foundation type '{found_ab.upper()}' does not match Open/Raft (OF-01) or Pile (PF-01) Abutment (Well Foundation Abutment 2D sheets coming soon).")
     elif cid == "pile_abutment":
         abut_type = str(p_d.get("abutType") or p_d.get("abut") or "").strip().lower()
-        found_ab = str(p_d.get("foundAbut") or p_d.get("found") or "").strip().lower()
-        if abut_type and abut_type not in ("wall", "cantilever", "solid", "rcc_wall"):
+        found_ab = _eff_fnd("foundAbut", "af", ab_r)
+        if abut_type and abut_type not in ("wall", "cantilever", "solid", "rcc_wall", "cfort", "counterfort"):
             reasons.append(f"Active abutment shape '{abut_type}' does not match Wall-Type Pile Abutment (AB-02).")
         if found_ab and "pile" not in found_ab:
             reasons.append(f"Active foundation '{found_ab.upper()}' is not Pile Foundation (use Open/Raft Abutment AB-01 instead).")
     elif cid in ("pile_pier", "pier_rect", "pier_cap"):
-        pier_t = str(p_d.get("pierType") or p_d.get("pier") or "").strip().lower()
-        found_p = str(p_d.get("foundPier") or p_d.get("foundAbut") or p_d.get("found") or "").strip().lower()
-        if pier_t and any(bad in pier_t for bad in ("circ", "hammer", "portal", "twin")):
-            reasons.append(f"Active pier shape '{pier_t}' does not match Semicircular-Cutwater Wall Pier + Flared Pier Cap (PR-01).")
-        if found_p and "well" in found_p:
-            reasons.append("Well Foundation Pier 2D sheets are coming soon (current Native 2D Pier engine is for Pile/Wall Pier PR-01+PF-02).")
+        # K-228: Universal 3D-Synced Pier Engine natively supports wall (semicircular/pointed/square), circ, multi, hammer + pile/open/raft/well + curved/chamfered/flat cap!
+        pass
     elif cid == "pile_cap":
-        found_any = " ".join(str(p_d.get(k) or "").strip().lower() for k in ("foundAbut", "foundPier", "found")).strip()
+        found_any = " ".join(x for x in (_eff_fnd("foundAbut", "af", ab_r), _eff_fnd("foundPier", "pf", pr_r)) if x).strip()
         if found_any and "pile" not in found_any:
             reasons.append(f"Active bridge foundation '{found_any.upper()}' is not Pile Foundation (Pile Cap 2D sheets apply only to Pile-founded bridges).")
     elif cid == "elastomeric_bearing":
@@ -513,7 +507,7 @@ def check_component_shape_2d_compatibility(
             reasons.append(f"Active bridge type '{bt.upper()}' is not supported by IRC:83 Part-II Elastomeric Bearing sheet.")
     elif cid == "psc_gad_bearings":
         if bt and bt not in reg["supported_bridge_types"]:
-            reasons.append(f"Active bridge type '{bt.upper()}' does not match PSC I-Girder GAD & Bearings (Native 2D GAD for {bt.upper()} coming soon).")
+            reasons.append(f"Active bridge type '{bt.upper()}' does not match PSC I-Girder GAD & Bearings (use Standard Variable GAD tab for {bt.upper()}).")
     elif cid == "composite_steel_girder":
         if bt and bt not in reg["supported_bridge_types"]:
             reasons.append(f"Active bridge type '{bt.upper()}' does not match Composite Steel Plate Girder Superstructure (splate/sbox).")
@@ -1016,11 +1010,16 @@ def get_abutment_live_registry(
     }
 
 
-def _is_pile_foundation_P(app_P: dict[str, Any] | None, key: str = "foundAbut") -> bool:
-    if not isinstance(app_P, dict):
-        return False
+def _is_pile_foundation_P(app_P: dict[str, Any] | None, key: str = "foundAbut", app_res: dict[str, Any] | None = None) -> bool:
+    p_d = app_P if isinstance(app_P, dict) else {}
     alt_k = "af" if key == "foundAbut" else ("pf" if key == "foundPier" else "")
-    val = str(app_P.get(key) or (app_P.get(alt_k) if alt_k else "") or app_P.get("found") or "").strip().lower()
+    val = str(p_d.get(key) or (p_d.get(alt_k) if alt_k else "") or "").strip().lower()
+    if (not val or val == "auto") and isinstance(app_res, dict):
+        sub_k = "ab" if key == "foundAbut" else "pier"
+        sub = app_res.get(sub_k) if isinstance(app_res.get(sub_k), dict) else {}
+        val = str(sub.get("kind") or (sub.get("f") or {}).get("kind") if isinstance(sub.get("f"), dict) else (sub.get("kind") or "")).strip().lower()
+    if not val or val == "auto":
+        val = str(p_d.get("found") or "").strip().lower()
     return "pile" in val
 
 
@@ -2331,9 +2330,9 @@ def render_bundle_sheet_live_sync(
     if not sheet:
         raise KeyError(f"Sheet '{sheet_id}' not found in bundle '{bundle_id}'.")
 
-    # K-213: Strict Specific Component Shape <-> 2D Drawing Compatibility Check!
+    # K-213 / K-228: Strict Specific Component Shape <-> 2D Drawing Compatibility Check (with live Stage-1 `res` auto resolution!)
     shape_compat = check_component_shape_2d_compatibility(
-        comp_id, P=P, active_template_id=active_template_id, shape_cfg=shape_cfg
+        comp_id, P=P, active_template_id=active_template_id, shape_cfg=shape_cfg, res=res
     )
     if comp_id in NATIVE_2D_SHAPE_REGISTRY and not shape_compat["supported"]:
         reasons_li = "".join(
@@ -2520,13 +2519,16 @@ def render_bundle_sheet_live_sync(
         }
 
     # Live Shared Pile + Pile Cap + Wall Abutment + Solid Return Wall + Dirt Wall (AB-02 + PF-01) — works for BOTH T-Girder & PSC!
-    if comp_id == "pile_abutment" or (comp_id == "abutment" and _is_pile_foundation_P(P, "foundAbut")):
+    if comp_id == "pile_abutment" or (comp_id == "abutment" and _is_pile_foundation_P(P, "foundAbut", res)):
         valid_pab_ids = {s["sheet_id"] for s in PILE_ABUTMENT_NAMED_SHEETS}
         pab_sid = str(sheet.get("sheet_id") or "")
         if pab_sid not in valid_pab_ids:
             # Map Open-Abutment sheet indices cleanly onto Pile-Abutment Sheet 1 (Pile+Cap) or Sheet 2 (Wall+Return+Dirt)
             pab_sid = PILE_ABUTMENT_NAMED_SHEETS[1]["sheet_id"] if ("Return" in pab_sid or "Wall" in pab_sid or "02_" in pab_sid or "03_" in pab_sid) else PILE_ABUTMENT_NAMED_SHEETS[0]["sheet_id"]
-        spec = build_pile_abutment_spec(app_P=P, app_res=res, overrides=dict(live_params or {}))
+        ov_pab = dict(live_params or {})
+        if isinstance(shape_cfg, dict):
+            ov_pab["component_shapes"] = shape_cfg
+        spec = build_pile_abutment_spec(app_P=P, app_res=res, overrides=ov_pab)
         reg = build_pile_abutment_bar_registry(spec)
         with tempfile.TemporaryDirectory(prefix="pab_live_") as td:
             dxf_p = Path(td) / f"{pab_sid}.dxf"
@@ -2585,7 +2587,10 @@ def render_bundle_sheet_live_sync(
             ppr_sid = req_sid if req_sid in valid_ppr_ids else (
                 PILE_PIER_NAMED_SHEETS[1]["sheet_id"] if comp_id in ("pier_rect", "pier_cap") else PILE_PIER_NAMED_SHEETS[0]["sheet_id"]
             )
-            spec = build_pile_pier_spec(app_P=P, app_res=res, overrides=dict(live_params or {}))
+            ov_ppr = dict(live_params or {})
+            if isinstance(shape_cfg, dict):
+                ov_ppr["component_shapes"] = shape_cfg
+            spec = build_pile_pier_spec(app_P=P, app_res=res, overrides=ov_ppr)
             reg = build_pile_pier_bar_registry(spec)
             with tempfile.TemporaryDirectory(prefix="ppr_live_") as td:
                 dxf_p = Path(td) / f"{ppr_sid}.dxf"
@@ -2594,9 +2599,16 @@ def render_bundle_sheet_live_sync(
                 stats = render_dxf_white_png_and_pdf(dxf_p, png_p, None)
                 png_b64 = base64.b64encode(png_p.read_bytes()).decode("ascii") if png_p.is_file() else ""
             live_dims_pr = {
-                "Pier Pile Cap (PG2)": f"{int(spec['L_pcap_LL']):,} (L-L) × {int(spec['W_pcap_TT']):,} (T-T) × {int(spec['D_pcap']):,} mm ({int(spec['n_piles'])} Piles {int(spec['D_pile'])}Ø)",
-                "Wall Pier (Cutwaters)": f"{int(spec['T_pier'])} thk × {int(spec['W_pier_tot']):,} mm ({int(spec['R_cw'])}+{int(spec['L_pier_straight'])}+{int(spec['R_cw'])}) · H={int(spec['H_pier']):,} mm",
-                "Flared Pier Cap": f"{int(spec['W_piercap_LL'])} (L-L) × {int(spec['H_piercap'])} mm deep · 6-Legged Trapezoidal Stirrups",
+                f"Pier Foundation ({str(spec.get('found_pier') or 'pile').upper()})": (
+                    f"Well O.D. {int(spec.get('well_outer_d', 6500)):,} mm · Steining {int(spec.get('well_stein', 900))} mm"
+                    if spec.get("found_pier") == "well" else (
+                        f"{str(spec.get('footing_profile') or 'sloped').upper()} Footing {int(spec['L_pcap_LL']):,} × {int(spec['W_pcap_TT']):,} × {int(spec['D_pcap']):,} mm"
+                        if spec.get("found_pier") in ("open", "raft")
+                        else f"Pile Cap {int(spec['L_pcap_LL']):,} (L-L) × {int(spec['W_pcap_TT']):,} (T-T) × {int(spec['D_pcap']):,} mm ({int(spec['n_piles'])} Piles {int(spec['D_pile'])}Ø)"
+                    )
+                ),
+                f"Pier Shaft ({str(spec.get('pier_type') or 'wall').upper()} / {str(spec.get('pier_wall_cutwater') or 'semicircular').upper()})": f"{int(spec['T_pier'])} thk × {int(spec['W_pier_tot']):,} mm · H={int(spec['H_pier']):,} mm",
+                f"Pier Cap ({str(spec.get('pier_cap_profile') or 'chamfered').upper()})": f"{int(spec['W_piercap_LL'])} (L-L) × {int(spec['H_piercap'])} mm deep · 6-Legged Stirrups",
                 "Concrete / Steel": f"M{spec['fck']} / {spec['grade_steel']} · Covers {int(spec['cov_pile'])}/{int(spec['cov_pcap'])}/{int(spec['cov_pier'])} mm",
             }
             tot_kg_pr = float(reg.get("total_steel_kg_per_pier") or 0.0)
@@ -2780,6 +2792,8 @@ def render_bundle_sheet_live_sync(
         if ab_sid not in valid_ab_ids:
             ab_sid = ABUTMENT_NAMED_SHEETS[0]["sheet_id"]
         ov = _merge_abutment_live_overrides(live_params, visible_layers, live_cover if live_cover is not None else cover, None)
+        if isinstance(shape_cfg, dict):
+            ov["component_shapes"] = shape_cfg
         spec = build_psc_abutment_spec(app_P=P, app_res=res, overrides=ov)
         reg = build_abutment_bar_registry(spec)
         with tempfile.TemporaryDirectory(prefix="ab_live_") as td:

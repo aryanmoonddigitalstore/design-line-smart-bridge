@@ -515,11 +515,11 @@ def render_cloud_login_page() -> str:
     <form id="login-form">
       <div class="fld">
         <label for="em">Subscriber Email</label>
-        <input type="email" id="em" required autocomplete="username" placeholder="engineer@company.com">
+        <input type="email" id="em" name="subscriber_email" required autocomplete="email" placeholder="engineer@company.com">
       </div>
       <div class="fld">
         <label for="pw">Password</label>
-        <input type="password" id="pw" required autocomplete="current-password" placeholder="Enter your password">
+        <input type="password" id="pw" name="subscriber_password" required autocomplete="current-password" placeholder="Enter your password">
       </div>
       <button type="submit" class="btn" id="submit-btn">Sign In</button>
     </form>
@@ -538,34 +538,82 @@ function showMsg(txt, isWarn) {{
   const t = isWarn ? okEl : errEl;
   t.textContent = txt; t.style.display = "block";
 }}
+// Clear browser password-manager autofill if it accidentally filled MIDAS URL into Subscriber Email
+setTimeout(() => {{
+  const emEl = document.getElementById("em");
+  const pwEl = document.getElementById("pw");
+  if (emEl && /^https?:\\/\\//i.test((emEl.value || "").trim())) {{
+    emEl.value = "";
+    if (pwEl) pwEl.value = "";
+  }}
+}}, 120);
 const gBtn = document.getElementById("dl-google-btn");
 if (gBtn && FB_CFG.enabled && typeof firebase !== "undefined") {{
   if (!firebase.apps.length) firebase.initializeApp(FB_CFG);
+  const oldHtml = gBtn.innerHTML;
+  async function completeFirebaseUser(user) {{
+    const idToken = await user.getIdToken(true);
+    const r = await fetch("/api/auth/firebase", {{
+      method: "POST",
+      headers: {{ "Content-Type": "application/json" }},
+      body: JSON.stringify({{ id_token: idToken }})
+    }});
+    const j = await r.json().catch(() => ({{}}));
+    if (!r.ok) {{
+      showMsg(j.detail || ("Sign-in failed (HTTP " + r.status + ")"), r.status === 403);
+      gBtn.disabled = false; gBtn.innerHTML = oldHtml;
+      return;
+    }}
+    window.location.replace("/");
+  }}
+  // Handle return from signInWithRedirect seamlessly (used when browser blocks popups)
+  if (sessionStorage.getItem("dl_fb_redir") === "1") {{
+    gBtn.disabled = true;
+    gBtn.textContent = "Completing Google Sign-In...";
+  }}
+  firebase.auth().getRedirectResult().then(async (res) => {{
+    sessionStorage.removeItem("dl_fb_redir");
+    if (res && res.user) {{
+      gBtn.disabled = true;
+      gBtn.textContent = "Verifying subscription...";
+      await completeFirebaseUser(res.user);
+    }} else if (gBtn.disabled) {{
+      gBtn.disabled = false; gBtn.innerHTML = oldHtml;
+    }}
+  }}).catch((e) => {{
+    sessionStorage.removeItem("dl_fb_redir");
+    gBtn.disabled = false; gBtn.innerHTML = oldHtml;
+    if (e && e.message) showMsg(e.message, false);
+  }});
   gBtn.onclick = async () => {{
     errEl.style.display = "none"; okEl.style.display = "none";
     gBtn.disabled = true;
-    const oldHtml = gBtn.innerHTML;
     gBtn.textContent = "Connecting to Google...";
+    const provider = new firebase.auth.GoogleAuthProvider();
+    provider.setCustomParameters({{ prompt: "select_account" }});
     try {{
-      const provider = new firebase.auth.GoogleAuthProvider();
-      provider.setCustomParameters({{ prompt: "select_account" }});
       const cred = await firebase.auth().signInWithPopup(provider);
-      const idToken = await cred.user.getIdToken(true);
-      const r = await fetch("/api/auth/firebase", {{
-        method: "POST",
-        headers: {{ "Content-Type": "application/json" }},
-        body: JSON.stringify({{ id_token: idToken }})
-      }});
-      const j = await r.json().catch(() => ({{}}));
-      if (!r.ok) {{
-        showMsg(j.detail || ("Sign-in failed (HTTP " + r.status + ")"), r.status === 403);
-        gBtn.disabled = false; gBtn.innerHTML = oldHtml;
-        return;
-      }}
-      window.location.replace("/");
+      await completeFirebaseUser(cred.user);
     }} catch (e) {{
+      const code = (e && e.code) ? String(e.code) : "";
       let m = (e && e.message) ? e.message : "Google Sign-In cancelled.";
-      if (e && e.code === "auth/unauthorized-domain") {{
+      // Seamless automatic redirect fallback when browser/webview/COOP blocks popups!
+      if (
+        code === "auth/popup-blocked" ||
+        code === "auth/operation-not-supported-in-this-environment" ||
+        (code === "auth/cancelled-popup-request" && /popup/i.test(m))
+      ) {{
+        try {{
+          sessionStorage.setItem("dl_fb_redir", "1");
+          gBtn.textContent = "Redirecting to Google...";
+          await firebase.auth().signInWithRedirect(provider);
+          return;
+        }} catch (e2) {{
+          sessionStorage.removeItem("dl_fb_redir");
+          m = (e2 && e2.message) ? e2.message : m;
+        }}
+      }}
+      if (code === "auth/unauthorized-domain") {{
         m = "Domain not yet authorized in Firebase Console: add '" + window.location.hostname + "' under Authentication -> Settings -> Authorized domains.";
       }}
       showMsg(m, false);

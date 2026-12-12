@@ -2968,12 +2968,35 @@
 
   function _getBridgeAwareComponentTabs(snap) {
     const P0 = (snap && snap.P) || {};
+    const res0 = (snap && (snap.res || snap.R)) || {};
+    const shp0 = _getLiveCompShapes() || (P0.componentShapes || {});
     const bt = String(P0.type || P0.bridgeType || "psci").toLowerCase();
     const nSp = Math.max(1, Number(P0.spans || P0.nSpans || 1));
-    const fndStr = String(P0.foundAbut || P0.af || P0.found || "open").toLowerCase();
-    const isPile = fndStr.includes("pile");
-    const abComp = isPile ? ["pile_abutment", "📐 Pile Abutment (2×2D)"] : ["abutment", "📐 Open Abutment (3×2D)"];
-    const prComp = nSp > 1 ? [["pile_pier", "📐 Pile Pier & Cap (2×2D)"]] : [];
+
+    // Resolve TRUE live 3D Foundation & Pier Shape (handles P.foundAbut==="auto" via Stage-1 res.ab.kind / res.pier.kind!)
+    const rawFA = (P0.foundAbut && String(P0.foundAbut).toLowerCase() !== "auto")
+      ? String(P0.foundAbut)
+      : String((res0.ab && res0.ab.kind) || (res0.abL && res0.abL.kind) || P0.af || P0.found || "open");
+    const rawFP = (P0.foundPier && String(P0.foundPier).toLowerCase() !== "auto")
+      ? String(P0.foundPier)
+      : String((res0.pier && res0.pier.kind) || (res0.piers && res0.piers[0] && res0.piers[0].kind) || P0.pf || rawFA);
+    const fAbL = rawFA.toLowerCase();
+    const fPrL = rawFP.toLowerCase();
+    const isPileAb = fAbL.includes("pile");
+    const abFndTag = isPileAb ? "Pile" : (fAbL.includes("raft") ? "Raft" : "Open");
+    const ftgProfTag = shp0.footing_profile ? String(shp0.footing_profile).toUpperCase() : "";
+    const abComp = isPileAb
+      ? ["pile_abutment", "📐 Pile Abutment (2×2D)"]
+      : ["abutment", `📐 ${abFndTag} Abutment${ftgProfTag && ftgProfTag !== "SLOPED" ? " (" + ftgProfTag + ")" : ""} (3×2D)`];
+
+    const rawPT = String(P0.pier || P0.pierType || (res0.pier && res0.pier.ptype) || "wall").toLowerCase();
+    const pierName = rawPT.includes("multi") ? "Multi-Col Pier"
+      : (rawPT.includes("hammer") ? "Hammerhead Pier"
+        : (rawPT.includes("circ") ? "Circular Pier"
+          : (shp0.pier_wall_cutwater === "pointed" ? "Pointed Wall Pier"
+            : (shp0.pier_wall_cutwater === "square" ? "Square Wall Pier" : "Cutwater Wall Pier"))));
+    const prFndTag = fPrL.includes("well") ? "Well" : (fPrL.includes("pile") ? "Pile" : (fPrL.includes("raft") ? "Raft" : "Open"));
+    const prComp = nSp > 1 ? [["pile_pier", `📐 ${pierName} · ${prFndTag} (2×2D)`]] : [];
 
     if (bt === "tbeam") {
       return {
@@ -3266,11 +3289,11 @@
     const fAb = _fndName(_rawFA);
     const fPr = _fndName(_rawFP);
     const fndLbl = (nSp > 1 && fAb !== fPr) ? `Abut: ${fAb} / Pier: ${fPr}` : fAb;
-    // Auto-sync Footpath chip whenever Stage-1 P.foot changes (user can still toggle manually afterwards!)
-    const s1FootVal = P0.foot != null ? (Number(P0.foot) > 0) : Boolean(P0.footpath);
-    if (state._lastStage1Foot !== s1FootVal) {
-      state._lastStage1Foot = s1FootVal;
-      if (state.gadComponents) state.gadComponents.footpath = s1FootVal;
+    // Auto-sync Footpath chip whenever Stage-1 P.foot changes (tracks exact 0 / 1 / 2 sides!)
+    const s1FootCnt = P0.foot != null ? Math.max(0, Math.min(2, Number(P0.foot))) : (P0.footpath ? 2 : 0);
+    if (state._lastStage1Foot !== s1FootCnt) {
+      state._lastStage1Foot = s1FootCnt;
+      if (state.gadComponents) state.gadComponents.footpath = s1FootCnt > 0;
     }
     const curTab = state.exportTab || "gad";
     const activeGadCount = Object.values(state.gadComponents || {}).filter(Boolean).length;
@@ -3369,8 +3392,11 @@
           <div style="display:flex;flex-wrap:wrap;gap:6px">
             ${_EXPORT_GAD_CATALOG.map(it => {
               const on = Boolean(state.gadComponents && state.gadComponents[it.key]);
+              const dynLbl = (it.key === "footpath" && on)
+                ? (s1FootCnt === 1 ? "Footpath (1 Side)" : "Footpath (2 Sides)")
+                : it.label;
               return `<button type="button" data-m-gad-comp="${it.key}" style="cursor:pointer;font-size:11px;padding:4px 9px;border-radius:999px;border:1px solid ${on ? "#047857" : "#cbd5e1"};background:${on ? "#ecfdf5" : "#ffffff"};color:${on ? "#065f46" : "#64748b"};font-weight:${on ? "700" : "500"};transition:all .15s">
-                ${on ? "✓" : "+"} ${hEsc(it.label)}
+                ${on ? "✓" : "+"} ${hEsc(dynLbl)}
               </button>`;
             }).join("")}
           </div>
@@ -3774,7 +3800,7 @@
           const r = await fetch(compPack.zipEndpoint, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ P: snapNow.P, res: snapNow.R, include_white_pdfs: Boolean(includePdfs) }),
+            body: JSON.stringify({ P: snapNow.P, res: snapNow.R, component_shapes: _getLiveCompShapes(), include_white_pdfs: Boolean(includePdfs) }),
           });
           if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
           const blob = await r.blob();

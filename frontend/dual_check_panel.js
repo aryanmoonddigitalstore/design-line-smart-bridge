@@ -671,6 +671,7 @@
         if (ed.edit_kind === "count") act.new_count = newQtyOrSp;
         else act.new_spacing = newQtyOrSp;
         if (midEl && Number(midEl.value) >= 50) act.new_midPitchMm = Number(midEl.value);
+        if (row.proposed_action && row.proposed_action.new_legs != null) act.new_legs = Number(row.proposed_action.new_legs);
 
         _applySteelCascade([{
           row_id: row.row_id,

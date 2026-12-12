@@ -394,7 +394,8 @@ def _layer_role_constraints(studio_comp: str, role: str) -> dict[str, Any]:
         is_girder = studio_comp in ("tbeam_3g", "psci_girder", "psc_box_1cell", "pier_cap", "cross_girder")
         return {
             "locked": False,
-            "dias": (12, 16) if is_girder else (10, 12, 16),
+            # Heavy bridge shear members (Pier Cap, Cross Girder, I/T/Box Girder) can safely step up to 20Ø/25Ø when 16Ø@75 is insufficient!
+            "dias": (12, 16, 20, 25) if is_girder else (10, 12, 16, 20),
             "spacings": (75, 100, 125, 150, 175, 200),
             "kind": "stirrup",
         }
@@ -864,10 +865,12 @@ def _propose_bar_change(
             dc_mid_now = max(dc_mid_now, mp_now / max(100.0, max_stirrup_pitch_mm))
         dc_now = max(dc_now, dc_mid_now)
 
-    def _eval_candidate(new_dia: int, new_sp: int, change_kind: str, change_label: str, force_mid_sp: int | None = None) -> dict[str, Any]:
+    def _eval_candidate(new_dia: int, new_sp: int, change_kind: str, change_label: str, force_mid_sp: int | None = None, new_legs: int | None = None) -> dict[str, Any]:
         cand_ly = copy.deepcopy(ly)
         cand_ly["dia"] = new_dia
         cand_ly["altDia"] = 0
+        if is_stirrup and new_legs is not None:
+            cand_ly["legs"] = max(2, int(new_legs))
         if is_stirrup:
             cand_ly["endPitchMm"] = new_sp
             cand_ly["qty"] = new_sp
@@ -910,6 +913,7 @@ def _propose_bar_change(
             "change_kind": change_kind,
             "change_label": change_label,
             "new_dia": new_dia,
+            "new_legs": int(cand_ly["legs"]) if (is_stirrup and new_legs is not None) else None,
             "new_spacing": new_sp if (is_stirrup or mode == "spacing") else None,
             "new_endPitchMm": cand_ly.get("endPitchMm") if is_stirrup else None,
             "new_midPitchMm": cand_ly.get("midPitchMm") if is_stirrup else None,
@@ -921,7 +925,7 @@ def _propose_bar_change(
             "cost_delta_inr": round(delta_kg * STEEL_RATE_INR_PER_KG, 0),
         }
 
-    # CASE 1: LESS STEEL (DEFICIT -> D/C > 1.00) -> MUST INCREASE DIA OR TIGHTEN SPACING (END & MID)!
+    # CASE 1: LESS STEEL (DEFICIT -> D/C > 1.00) -> MUST INCREASE DIA, TIGHTEN SPACING, COMBO, OR UPGRADE LEGS (NEVER NO-OP LOOP)!
     if dc_now > 1.005:
         cands: list[dict[str, Any]] = []
         # If ONLY mid-zone stirrup failed while end-zone passed, offer tightening midPitchMm cleanly!
@@ -945,6 +949,15 @@ def _propose_bar_change(
                     if ev["new_dc"] <= 0.99:
                         cands.append(ev)
                         break
+            # Also check combined (larger dia + optimal spacing) so heavy Pier Cap/Girder shear picks e.g. 4L-25Ø@100 (less congestion & lighter than 25Ø@75)!
+            for nd in cns["dias"]:
+                if nd > dia_now:
+                    for ns in sorted(cns["spacings"], reverse=True):
+                        if ns <= int(max_stirrup_pitch_mm):
+                            ev = _eval_candidate(nd, ns, "increase_dia_and_spacing", f"Upgrade to {nd}Ø @ {ns} c/c")
+                            if ev["new_dc"] <= 0.99:
+                                cands.append(ev)
+                                break
         if not cands:
             if not is_stirrup and mode == "count":
                 # Already at max dia (e.g. 32Ø) -> safely increment bar count (e.g. 4 Nos -> 5 Nos)
@@ -964,6 +977,7 @@ def _propose_bar_change(
                     "change_kind": "increase_count",
                     "change_label": f"Increase to {need_q} Nos × {max_d}Ø",
                     "new_dia": max_d,
+                    "new_legs": None,
                     "new_spacing": None,
                     "new_endPitchMm": None,
                     "new_midPitchMm": None,
@@ -974,10 +988,34 @@ def _propose_bar_change(
                     "delta_kg": dkg,
                     "cost_delta_inr": round(dkg * STEEL_RATE_INR_PER_KG, 0),
                 })
+            elif is_stirrup:
+                # Extreme shear: step up stirrup legs (e.g. 4L -> 6L -> 8L) so Apply ALWAYS clears D/C <= 0.99!
+                cur_legs = max(2, int(round(float(ly.get("legs") or 2))))
+                found_leg = False
+                for try_legs in (cur_legs + 2, cur_legs + 4, 8):
+                    if try_legs <= cur_legs or try_legs > 8:
+                        continue
+                    for nd in cns["dias"]:
+                        if nd >= dia_now:
+                            for ns in sorted(cns["spacings"], reverse=True):
+                                if ns <= int(max_stirrup_pitch_mm):
+                                    ev = _eval_candidate(nd, ns, "increase_legs", f"Upgrade to {try_legs}L-{nd}Ø @ {ns} c/c", new_legs=try_legs)
+                                    if ev["new_dc"] <= 0.99:
+                                        cands.append(ev)
+                                        found_leg = True
+                                        break
+                            if found_leg:
+                                break
+                    if found_leg:
+                        break
+                if not cands:
+                    max_d = max(cns["dias"])
+                    min_s = min(cns["spacings"])
+                    cands.append(_eval_candidate(max_d, min_s, "increase_legs", f"Upgrade to {min(8, cur_legs + 2)}L-{max_d}Ø @ {min_s} c/c", new_legs=min(8, cur_legs + 2)))
             else:
                 max_d = max(cns["dias"])
-                min_s = min(cns["spacings"]) if (is_stirrup or mode == "spacing") else sp_now
-                cands.append(_eval_candidate(max_d, min_s, "increase_dia_and_spacing", f"Upgrade to {max_d}Ø" + (f" @ {min_s} c/c" if (is_stirrup or mode == "spacing") else "")))
+                min_s = min(cns["spacings"]) if mode == "spacing" else sp_now
+                cands.append(_eval_candidate(max_d, min_s, "increase_dia_and_spacing", f"Upgrade to {max_d}Ø" + (f" @ {min_s} c/c" if mode == "spacing" else "")))
         # Pick smallest safe weight increase
         best = min(cands, key=lambda c: (0 if c["new_dc"] <= 0.99 else 1, c["delta_kg"]))
         return {"status": "LESS", "action": best}
@@ -1512,6 +1550,8 @@ def apply_bar_decisions(payload: dict[str, Any]) -> dict[str, Any]:
             if act.get("new_dia") is not None:
                 matched_ly["dia"] = max(6, min(40, int(round(float(act["new_dia"])))))
                 matched_ly["altDia"] = 0
+            if act.get("new_legs") is not None and is_st_m:
+                matched_ly["legs"] = max(2, min(8, int(round(float(act["new_legs"])))))
             if act.get("new_endPitchMm") is not None:
                 ep_v = max(50, min(350, int(round(float(act["new_endPitchMm"])))))
                 matched_ly["endPitchMm"] = ep_v

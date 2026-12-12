@@ -160,11 +160,11 @@
           </p>
           <div class="dl-cl-field">
             <label for="dl-mm-url">MIDAS Civil NX Base URL</label>
-            <input type="text" id="dl-mm-url" value="${esc(u.midas_base_url || "https://moa-engineers.midasit.com/civil")}">
+            <input type="text" id="dl-mm-url" name="midas_api_url_noautofill" autocomplete="off" data-lpignore="true" value="${esc(u.midas_base_url || "https://moa-engineers.midasit.com/civil")}">
           </div>
           <div class="dl-cl-field">
             <label for="dl-mm-key">Your Personal MAPI-Key ${u.midas_key_configured ? `<span style="color:#166534">(Saved: ${esc(u.midas_key_masked)})</span>` : "(Not set yet)"}</label>
-            <input type="password" id="dl-mm-key" placeholder="Paste your MAPI-Key (leave blank to keep existing)">
+            <input type="password" id="dl-mm-key" name="midas_mapi_key_noautofill" autocomplete="new-password" data-lpignore="true" placeholder="Paste your MAPI-Key (leave blank to keep existing)">
           </div>
           <div id="dl-mm-msg" style="font-size:12px;margin:8px 0;min-height:18px;font-weight:600"></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
