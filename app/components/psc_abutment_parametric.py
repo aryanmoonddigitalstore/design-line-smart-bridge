@@ -2253,23 +2253,30 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
                  (x_cl + ha * sc_a - cs_p - 3.6, y_s1a_top + 1.6)], layer="REBAR_MAIN")
     cad_pl(msp, [(x_cl - ha * sc_a + cs_p - 3.5, ay0 + cf_p + 3.5), (x_cl - ha * sc_a + cs_p, ay0 + cf_p + 3.5),
                  (x_cl - ha * sc_a + cs_p, y_ct - cs_p), (x_cl - ha * sc_a + cs_p + 3.5, y_ct - cs_p)], layer="REBAR_MAIN")
-    # K-185 distribution tracks & outside callout bubbles (M-14, M-15 & exact 0.00mm arrow landing!)
+    # K-185 distribution tracks & outside callout bubbles (M-14, M-15: guaranteed non-overlapping spacing on ALL footing sizes!)
     cad_k185_dist_track(msp, ay0 - 6.5, [x_fl_out, x_fr_out], end_arrow=True)
-    cad_callout_bubble(msp, "f1", ax0 + L_ftg * sc_a * 0.45, ay0 - 13.5, ax0 + L_ftg * sc_a * 0.45, ay0 - 6.5, r=2.5, arrow=False)
-    cad_callout_bubble(msp, "f2", ax0 + L_ftg * sc_a * 0.72, ay0 - 13.5, ax0 + L_ftg * sc_a * 0.72, ay0 + cf_p, r=2.5)
-    cad_callout_bubble(msp, "f2a", x_f2a_end + 12.0, ay0 - 13.5, x_f2a_end, ay0 + cf_p + 1.5, r=2.5)
-    x_f4_hit = x_cl + (ha + L_heel * 0.28) * sc_a
-    cad_callout_bubble(msp, "f4", x_f4_hit, y_fm + 14.0, x_f4_hit, _y_f4_sloped(x_f4_hit), r=2.5)
+    x_f1_b = ax0 + L_ftg * sc_a * 0.26
+    x_f2a_b = max(x_f1_b + 10.5, x_f2a_end + 10.0)
+    x_f2_b = max(x_f2a_b + 10.5, ax0 + L_ftg * sc_a * 0.74)
+    cad_callout_bubble(msp, "f1", x_f1_b, ay0 - 13.5, x_f1_b, ay0 - 6.5, r=2.5, arrow=False)
+    cad_callout_bubble(msp, "f2a", x_f2a_b, ay0 - 13.5, x_f2a_end, ay0 + cf_p + 1.5, r=2.5)
+    cad_callout_bubble(msp, "f2", x_f2_b, ay0 - 13.5, x_f2_b, ay0 + cf_p, r=2.5)
+    x_s3_bub = x_cl + ha * sc_a + 15.0
+    y_s3_bub = y_fm + max(19.0, Hs * 0.36 * sc_a)
+    x_f4_hit = x_cl + (ha + L_heel * 0.36) * sc_a
+    x_f4_bub = max(x_s3_bub + 12.5, x_f4_hit)
+    cad_callout_bubble(msp, "f4", x_f4_bub, y_fm + 11.5, x_f4_hit, _y_f4_sloped(x_f4_hit), r=2.5)
     cad_callout_bubble(msp, "f4a", x_f4a_end - 22.0, y_fm + 4.5, x_f4a_end, y_f4a_hit, r=2.5)
     y_f5_mid = 0.5 * (ay0 + cf_p + 1.3 + max(ay0 + cf_p + 3.3, y_fe - cf_p - 1.8))
     cad_callout_bubble(msp, "f5", ax0 - 12.0, y_f5_mid, x_fl_in + 0.90, y_f5_mid, r=2.5)
-    x_f7_hit = x_cl + (ha + L_heel * 0.45) * sc_a
-    cad_callout_bubble(msp, "f7", x_f7_hit + 10.0, y_fm + 22.0, x_f7_hit, _y_f4_sloped(x_f7_hit) - 0.8, r=2.5)
-    cad_callout_bubble(msp, "s1", x_cl + ha * sc_a + 18.0, y_cb - 8.0, x_cl + ha * sc_a - cs_p, y_cb - 8.0, r=2.5)
-    cad_callout_bubble(msp, "s1a", x_cl + ha * sc_a + 18.0, y_s1a_top + 2.0, x_cl + ha * sc_a - cs_p - 2.0, y_s1a_top, r=2.5)
+    x_f7_hit = x_cl + (ha + L_heel * 0.52) * sc_a
+    x_f7_bub = max(x_f4_bub + 10.0, x_f7_hit + 6.0)
+    cad_callout_bubble(msp, "f7", x_f7_bub, y_fm + 22.0, x_f7_hit, _y_f4_sloped(x_f7_hit) - 0.8, r=2.5)
+    cad_callout_bubble(msp, "s1", x_s3_bub, y_cb - 8.0, x_cl + ha * sc_a - cs_p, y_cb - 8.0, r=2.5)
+    cad_callout_bubble(msp, "s1a", x_s3_bub, y_s1a_top + 2.0, x_cl + ha * sc_a - cs_p - 2.0, y_s1a_top, r=2.5)
     cad_callout_bubble(msp, "s1b", x_cl - ha * sc_a - 16.0, y_cb - 12.0, x_cl - ha * sc_a + cs_p, y_cb - 12.0, r=2.5)
-    cad_callout_bubble(msp, "s3", x_cl + ha * sc_a + 18.0, y_fm + Hs * 0.35 * sc_a, x_cl + ha * sc_a - cs_p, y_fm + Hs * 0.35 * sc_a, r=2.5)
-    cad_callout_bubble(msp, "s3a", x_cl - ha * sc_a - 16.0, y_fm + Hs * 0.35 * sc_a, x_cl - ha * sc_a + cs_p, y_fm + Hs * 0.35 * sc_a, r=2.5)
+    cad_callout_bubble(msp, "s3", x_s3_bub, y_s3_bub, x_cl + ha * sc_a - cs_p, y_s3_bub, r=2.5)
+    cad_callout_bubble(msp, "s3a", x_cl - ha * sc_a - 16.0, y_s3_bub, x_cl - ha * sc_a + cs_p, y_s3_bub, r=2.5)
     # Dashed Detail-1 callout box around Cap + Dirt Wall
     cad_rect(msp, x_cl - (ha + cap_fp) * sc_a - 3.5, y_cb - 5.0, (cap_w + 600.0) * sc_a + 7.0, (cap_d + H_dw) * sc_a + 9.0, layer="CONC_HIDDEN")
     cad_callout_bubble(msp, "1", x_cl - ha * sc_a - 18.0, y_ct + 14.0, x_cl - (ha + cap_fp) * sc_a - 3.5, y_ct + 14.0, r=3.4, arrow=False)
@@ -2503,16 +2510,17 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     pd_s = 38.0
     cad_rect(msp, pd_x, pd_y, pd_s, pd_s, layer="CONC_OUTLINE")
     cad_stirrup_single_pl(msp, pd_x + 3.0, pd_y + 3.0, pd_s - 6.0, pd_s - 6.0, r=1.0, layer="REBAR_STIRRUP")
-    # Inner crossed binder grid in pedestal plan (matching PDF!)
+    # Inner crossed binder grid in pedestal plan as unified LWPOLYLINEs + 16 unique perimeter dots (ZERO duplicate corner dots!)
     for f_in in (0.35, 0.65):
-        cad_line(msp, pd_x + pd_s * f_in, pd_y + 3.0, pd_x + pd_s * f_in, pd_y + pd_s - 3.0, layer="REBAR_STIRRUP")
-        cad_line(msp, pd_x + 3.0, pd_y + pd_s * f_in, pd_x + pd_s - 3.0, pd_y + pd_s * f_in, layer="REBAR_STIRRUP")
+        cad_pl(msp, [(pd_x + pd_s * f_in, pd_y + 3.0), (pd_x + pd_s * f_in, pd_y + pd_s - 3.0)], layer="REBAR_STIRRUP")
+        cad_pl(msp, [(pd_x + 3.0, pd_y + pd_s * f_in), (pd_x + pd_s - 3.0, pd_y + pd_s * f_in)], layer="REBAR_STIRRUP")
     for k in range(5):
         off = 4.2 + k * (pd_s - 8.4) / 4.0
         cad_dot(msp, pd_x + off, pd_y + 4.2, r=0.7, layer="REBAR_MAIN")
         cad_dot(msp, pd_x + off, pd_y + pd_s - 4.2, r=0.7, layer="REBAR_MAIN")
-        cad_dot(msp, pd_x + 4.2, pd_y + off, r=0.7, layer="REBAR_MAIN")
-        cad_dot(msp, pd_x + pd_s - 4.2, pd_y + off, r=0.7, layer="REBAR_MAIN")
+        if 0 < k < 4:
+            cad_dot(msp, pd_x + 4.2, pd_y + off, r=0.7, layer="REBAR_MAIN")
+            cad_dot(msp, pd_x + pd_s - 4.2, pd_y + off, r=0.7, layer="REBAR_MAIN")
     cad_dim_h(msp, pd_x, pd_x + pd_s, pd_y + pd_s + 6.5, pd_y + pd_s, f"{int(spec['ped_b'])}", h=1.55)
     cad_dim_v(msp, pd_y, pd_y + pd_s, pd_x - 6.5, pd_x, f"{int(spec['ped_l'])}", h=1.55, left=True)
     cad_title_underlined(msp, "BEARING PEDESTAL PLAN", "(SCALE 1:25)", pd_x + pd_s * 0.5, pd_y - 10.0, h=1.8)

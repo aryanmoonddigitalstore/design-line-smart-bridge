@@ -720,8 +720,11 @@ def generate_sheet_01_pier_pile_cap(spec: dict[str, Any], out_path: Path) -> dic
     y_sf_mid = ey0 + 4.8 + 2.0 * (max(6.0, y_top_mat - ey0 - 7.0)) / 3.0
     cad_dim_h(msp, ex0, ex0 + ew, ey0 + eh + 36.0, ey0 + eh, f"{int(Lx)}")
     cad_dim_v(msp, ey0, ey0 + eh, ex0 - 11.0, ex0, f"{int(Dc)}", left=True)
-    x_gap_ll = ex0 + (ep + 0.5 * Sp) * sc
-    cad_callout_bubble(msp, "1", x_gap_ll, ey0 - 15.0, x_gap_ll, ey0 + 2.2, r=2.6)
+    if is_well_fnd:
+        cad_callout_bubble(msp, "1", ex0 - 15.0, ey0 - 10.0, ex0 + ew * 0.28, ey0 + 2.2, r=2.6)
+    else:
+        x_gap_ll = ex0 + (ep + 0.36 * Sp) * sc if int(spec["N_px"]) == 2 else ex0 + (ep + 0.5 * Sp) * sc
+        cad_callout_bubble(msp, "1", x_gap_ll, ey0 - 15.0, x_gap_ll, ey0 + 2.2, r=2.6)
     cad_callout_bubble(msp, "3", ex0 + ew * 0.72, ey0 + eh + 14.0, ex0 + ew * 0.72, y_top_mat, r=2.6)
     cad_callout_bubble(msp, "5", ex0 + ew + 12.0, y_sf_mid, ex0 + ew - 4.0, y_sf_mid, r=2.5)
     cad_title_underlined(msp, "ELEVATION ALONG L-L AXIS (SECTION B-B)", f"({fp_kind.upper()} · SCALE 1:75)", ex0 + ew * 0.5, ey0 - 60.0, h=1.85)
@@ -779,8 +782,12 @@ def generate_sheet_01_pier_pile_cap(spec: dict[str, Any], out_path: Path) -> dic
         cad_dot(msp, tx0 + 4.0, y_sf, r=0.58, layer="REBAR_STIRRUP")
         cad_dot(msp, tx0 + tw - 4.0, y_sf, r=0.58, layer="REBAR_STIRRUP")
     x_gap_tt = tx0 + (ep + 0.5 * Sp) * sc
-    cad_callout_bubble(msp, "2", x_gap_tt, ty0 - 15.0, x_gap_tt, ty0 + 2.2, r=2.6)
-    cad_callout_bubble(msp, "4", tx0 + tw * 0.65, ty0 + eh + 14.0, tx0 + tw * 0.65, ty0 + eh - 2.2, r=2.6)
+    if is_well_fnd:
+        cad_callout_bubble(msp, "2", tx0 - 14.0, ty0 - 10.0, tx0 + tw * 0.25, ty0 + 2.2, r=2.6)
+    else:
+        cad_callout_bubble(msp, "2", x_gap_tt, ty0 - 15.0, x_gap_tt, ty0 + 2.2, r=2.6)
+    # Bubble (4) strictly OUTSIDE pier concrete (right of cap top, ZERO collision with wall/hammer/multi pier shaft!)
+    cad_callout_bubble(msp, "4", tx0 + tw + 12.0, ty0 + eh + 9.0, tx0 + tw - 9.0, ty0 + eh - 2.2, r=2.6)
     cad_callout_bubble(msp, "5", tx0 + tw + 12.0, y_sf_mid, tx0 + tw - 4.0, y_sf_mid, r=2.5)
     cad_dim_h(msp, tx0, tx0 + tw, ty0 + eh + 36.0, ty0 + eh, f"{int(Wy)}")
     cad_title_underlined(msp, "ELEVATION ALONG T-T AXIS (SECTION A-A)", f"({pier_tag} · 1:75)", tx0 + tw * 0.5, ty0 - 60.0, h=1.80)
@@ -1244,10 +1251,14 @@ def generate_sheet_02_wall_pier_and_cap(spec: dict[str, Any], out_path: Path) ->
         [(epx - 4.0, epy - 9.5), (epx + 3.0, epy - 9.5), (epx + 3.0, epy + 17.0), (epx + 73.0, epy + 17.0), (epx + 73.0, epy - 9.5), (epx + 80.0, epy - 9.5)],
         layer="REBAR_MAIN",
     )
-    # Horizontal closed pedestal tie bars (C7) + 2-layer green 8 DIA bearing mesh (C8)
-    cad_line(msp, epx + 3.5, epy + 6.5, epx + 72.5, epy + 6.5, layer="REBAR_STIRRUP")
-    cad_line(msp, epx + 6.0, epy + 14.5, epx + 70.0, epy + 14.5, layer="REBAR_MESH")
-    cad_line(msp, epx + 6.0, epy + 11.5, epx + 70.0, epy + 11.5, layer="REBAR_MESH")
+    # Horizontal closed pedestal tie bars (C7) + 2-layer green 8 DIA bearing mesh (C8) as unified LWPOLYLINEs (M-13!)
+    cad_pl(msp, [(epx + 3.5, epy + 6.5), (epx + 72.5, epy + 6.5)], layer="REBAR_STIRRUP")
+    cad_pl(msp, [(epx + 6.0, epy + 14.5), (epx + 70.0, epy + 14.5)], layer="REBAR_MESH")
+    cad_pl(msp, [(epx + 6.0, epy + 11.5), (epx + 70.0, epy + 11.5)], layer="REBAR_MESH")
+    for xm_d in range(7):
+        xd_m = epx + 8.0 + xm_d * 10.0
+        cad_dot(msp, xd_m, epy + 14.5, r=0.45, layer="REBAR_MESH")
+        cad_dot(msp, xd_m, epy + 11.5, r=0.45, layer="REBAR_MESH")
     cad_callout_bubble(msp, "C5", epx + 18.0, epy + 31.0, epx + 18.0, epy + 17.0, r=2.6)
     cad_callout_bubble(msp, "C8", epx + 54.0, epy + 31.0, epx + 54.0, epy + 14.5, r=2.6)
     cad_callout_bubble(msp, "C7", epx + 98.0, epy + 6.5, epx + 72.5, epy + 6.5, r=2.6)

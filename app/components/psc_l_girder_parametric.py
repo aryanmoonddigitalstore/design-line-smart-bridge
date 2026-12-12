@@ -2047,8 +2047,9 @@ def _draw_rf_section_single_polylines(msp, spec: dict[str, Any], cx: float, y0: 
         (cx + 0.55, y_e_cross + d_off), (cx + 2.2, y_e_cross + 2.3),
     ], layer="REBAR_STIRRUP")
 
-    # 3. Top longitudinal b1 (4+2+4=10) & c1 (PROGRESSIVE spacing INCREASING toward center, matching Ref 1:1!)
-    b1_xs = [cx + x_mm * sc for x_mm in _b1_lateral_offsets_mm(bf_t / 2.0 - cov, spec["bw_mid"] / 2.0 - cov, bv["b1"]["count"])]
+    # 3. Top longitudinal b1 (4+2+4=10, strictly INSIDE d3 & e3 vertical side legs per M-17/K-229!) & c1 (PROGRESSIVE spacing INCREASING toward center)
+    b1_half_in_mm = max(spec["bw_mid"] / 2.0, (bf_t / 2.0 - cov) - (0.95 / max(1e-4, sc)))
+    b1_xs = [cx + x_mm * sc for x_mm in _b1_lateral_offsets_mm(b1_half_in_mm, spec["bw_mid"] / 2.0 - cov, bv["b1"]["count"])]
     for bx in b1_xs:
         cad_dot(msp, bx, y_d_top - 0.72, r=0.46, layer="REBAR_MAIN")
     nc1 = max(2, bv["c1"]["count_per_side"])
@@ -2382,8 +2383,9 @@ def generate_sheet02_reinforcement_details(spec: dict[str, Any], out_path: Path)
     # K-219 FIX: Keep (a3) & (a2) strictly clear of vertical zone-dim extension lines (x_z1, x_z2, x_z3)!
     y_bub_top = y_wc + 7.2
     r_b = 2.2
+    x_brg_clear_e3 = float(el.get("x_brg_l", x0 + float(spec.get("end_overhang", 500.0)) * sc_e)) + 14.5
     top_specs = [
-        (xr_e3 + 2.0, 9.8, 3.0),      # 0: (d3)+(e3)
+        (max(xr_e3 + 2.0, x_brg_clear_e3), 9.8, 3.0),  # 0: (d3)+(e3) strictly clear of C/L OF BRG. centerline!
         (x_h1_v, 3.0, 3.0),           # 1: (h1) vertical path in thick End-Block
         (x_z1 + 8.0, 3.0, 3.0),       # 2: (a3) strictly RIGHT of x_z1 ext line (ZERO piercing!)
         (xr_e2 + 2.0, 9.8, 3.0),      # 3: (d2)+(e2)
@@ -2590,20 +2592,25 @@ def generate_sheet02_reinforcement_details(spec: dict[str, Any], out_path: Path)
         (xr_bp_j1 + 22.0, 2.4, 2.4),                 # 5: g1
         (xr_bp_j1 + 38.0, 2.4, 2.4),                 # 6: k1 right
     ]
-    # K-219 FIX: Keep K-189 135° ticks strictly INWARD (-1.3) inside bottom flange concrete & uncross (j2)/(k1a) leaders!
+    # K-219 / K-232 FIX: Dynamically sort (k1a) vs (j2) by actual X tip so leaders NEVER cross on short (24m) OR long (45m) spans!
+    j2_left_of_k1a = (xr_bp_j2 < x_k1a_end)
     bpx = _pack_bubble_xs([
-        (x0 + 0.5 * (x_z1 - x0), 2.4, 2.4),          # 0: k1a left
-        (x_k1_start - 5.0, 2.4, 2.4),                # 1: k1 lap 135°
-        (x_k1a_end - 1.5, 2.4, 2.4),                 # 2: k1a lap 135° (cleanly left of j2!)
-        (xr_bp_j2 + 6.5, 2.4, 2.4),                  # 3: j2 (cleanly right of k1a -> ZERO leader crossing!)
-        (xr_bp_j1 + 3.0, 2.4, 2.4),                  # 4: j1
-        (xr_bp_j1 + 22.0, 2.4, 2.4),                 # 5: g1
-        (xr_bp_j1 + 38.0, 2.4, 2.4),                 # 6: k1 right
+        (x0 + 0.5 * (x_z1 - x0), 2.4, 2.4),                                      # 0: k1a left
+        (x_k1_start - 5.0, 2.4, 2.4),                                            # 1: k1 lap 135°
+        ((xr_bp_j2 - 1.5) if j2_left_of_k1a else (x_k1a_end - 1.5), 2.4, 2.4),   # 2: left of (j2, k1a)
+        ((x_k1a_end + 4.5) if j2_left_of_k1a else (xr_bp_j2 + 6.5), 2.4, 2.4),   # 3: right of (j2, k1a)
+        (xr_bp_j1 + 3.0, 2.4, 2.4),                                              # 4: j1
+        (xr_bp_j1 + 22.0, 2.4, 2.4),                                             # 5: g1
+        (xr_bp_j1 + 38.0, 2.4, 2.4),                                             # 6: k1 right
     ], x0 + 4.0, x0 + w_h - 6.0)
     cad_callout_bubble(msp, "k1a", bpx[0], y_bp_top, bpx[0], y_bp + 0.82 * hp_b, r=2.15, arrow=True)
     cad_k189_end_tick_callout(msp, "k1", x_k1_start, y_bp + 0.82 * hp_b, bpx[1], y_bp_top, tick_dx=-1.2, tick_dy=-1.2, r=2.15)
-    cad_k189_end_tick_callout(msp, "k1a", x_k1a_end, y_bp + 0.82 * hp_b, bpx[2], y_bp_top, tick_dx=1.2, tick_dy=-1.2, r=2.15)
-    cad_k185_dist_callout(msp, "j2", xr_bp_j2, y_bp, bpx[3], y_bp_top, dot_side=1, r=2.15)
+    if j2_left_of_k1a:
+        cad_k185_dist_callout(msp, "j2", xr_bp_j2, y_bp, bpx[2], y_bp_top, dot_side=-1, r=2.15)
+        cad_k189_end_tick_callout(msp, "k1a", x_k1a_end, y_bp + 0.82 * hp_b, bpx[3], y_bp_top, tick_dx=1.2, tick_dy=-1.2, r=2.15)
+    else:
+        cad_k189_end_tick_callout(msp, "k1a", x_k1a_end, y_bp + 0.82 * hp_b, bpx[2], y_bp_top, tick_dx=1.2, tick_dy=-1.2, r=2.15)
+        cad_k185_dist_callout(msp, "j2", xr_bp_j2, y_bp, bpx[3], y_bp_top, dot_side=1, r=2.15)
     cad_k185_dist_callout(msp, "j1", xr_bp_j1, y_bp, bpx[4], y_bp_top, dot_side=1, r=2.15)
     cad_callout_bubble(msp, "g1", bpx[5], y_bp_top, bpx[5], y_bp + 0.16 * hp_b, r=2.15, arrow=True)
     cad_callout_bubble(msp, "k1", bpx[6], y_bp_top, bpx[6], y_bp + 0.82 * hp_b, r=2.15, arrow=True)
@@ -2999,7 +3006,13 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
     cad_text(msp, "C/L OF EXP. GAP.", x_exp + 1.2, y_pc + hp_top + xg_ext_c + 8.5, h=1.55, layer="TEXT_NOTE")
     cad_line(msp, x_brg_p, y_pc - hp_top - xg_ext_c - 3.0, x_brg_p, y_pc + hp_top + xg_ext_c + 5.0, layer="CENTERLINE")
     cad_text(msp, "C/L OF BRG.", x_brg_p + 1.2, y_pc + hp_top + xg_ext_c + 3.8, h=1.55, layer="TEXT_NOTE")
-    cad_line(msp, x0 - 52.0, y_pc, x0 + w_h + 6.0, y_pc, layer="CENTERLINE")
+    upper_nos = [str(c["no"]) for c in cables if c["no"] >= 3]
+    x_cl_box_r = x0 - 28.5
+    x_cl_box_l = x0 - 31.5 - max(0, len(upper_nos) - 1) * 5.2 - 2.8
+    # Break C/L OF GIRDER cleanly around [3..n] boxed cable markers so ZERO centerline cuts bubbles (M-15)!
+    if x_cl_box_l > x0 - 52.0:
+        cad_line(msp, x0 - 52.0, y_pc, x_cl_box_l, y_pc, layer="CENTERLINE")
+    cad_line(msp, x_cl_box_r, y_pc, x0 + w_h + 6.0, y_pc, layer="CENTERLINE")
 
     # Clean (+) Z and (-) Z tucked cleanly left of End-XG wall (ZERO overlap with concrete!)
     cad_text(msp, "(+) Z", xb_l - 1.2, y_pc + hp_top + 3.2, h=1.55, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
@@ -3023,14 +3036,13 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
             angle=90.0,
             dimstyle="AIC_DIM_SM",
             text=z_mm_lbl,
-            override={"dimtxt": 1.25, "dimasz": 0.0, "dimtsz": 0.65, "dimtih": 1, "dimtoh": 1, "dimtad": 0, "dimtmove": 2, "dimexo": 0.4, "dimexe": 0.5},
+            override={"dimtxt": 1.25, "dimasz": 1.15, "dimtsz": 0.0, "dimtih": 1, "dimtoh": 1, "dimtad": 0, "dimtmove": 2, "dimexo": 0.4, "dimexe": 0.5},
             dxfattribs={"layer": "DIMENSIONS"},
         )
         d_zl.shift_text(0.0, 4.4)
         d_zl.render()
     _boxed_cable_bubble("1", x0 - 25.0, y_pc + max(4.2, z_p_plan + 0.8), r=1.85)
     _boxed_cable_bubble("2", x0 - 25.0, y_pc - max(4.2, z_p_plan + 0.8), r=1.85)
-    upper_nos = [str(c["no"]) for c in cables if c["no"] >= 3]
     for idx_u, mk_u in enumerate(reversed(upper_nos)):
         _boxed_cable_bubble(mk_u, x0 - 31.5 - idx_u * 5.2, y_pc, r=1.85)
     cad_text(msp, "C/L OF GIRDER", x0 - 34.5 - len(upper_nos) * 5.2, y_pc + 2.0, h=1.55, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
@@ -3046,7 +3058,7 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
             angle=90.0,
             dimstyle="AIC_DIM_SM",
             text=z_mm_lbl,
-            override={"dimtxt": 1.25, "dimasz": 0.0, "dimtsz": 0.65, "dimtih": 1, "dimtoh": 1, "dimtad": 0, "dimtmove": 2, "dimexo": 0.4, "dimexe": 0.5},
+            override={"dimtxt": 1.25, "dimasz": 1.15, "dimtsz": 0.0, "dimtih": 1, "dimtoh": 1, "dimtad": 0, "dimtmove": 2, "dimexo": 0.4, "dimexe": 0.5},
             dxfattribs={"layer": "DIMENSIONS"},
         )
         d_zr.shift_text(0.0, -4.4)
@@ -3087,6 +3099,7 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
         hb_v = (spec["bw_end"] / 2.0 if is_end else spec["bf_bot"] / 2.0) * sc_v
         zp_s = z_p * sc_v
         # Vertical C/L + twin lower cone vertical centerlines (matching Ref Image 2!)
+        x_bub_l = vx - max(24.0, hb_v + 8.5)
         cad_line(msp, vx, vy0 - 2.0, vx, vy0 + D * sc_v + 3.0, layer="CENTERLINE")
         if is_end:
             y12_c = vy0 + float(cables[0]["y"][0]) * sc_v
@@ -3094,7 +3107,8 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
                 cad_line(msp, vx + sx_c, vy0 - 2.0, vx + sx_c, y12_c + pl_half_s + 2.5, layer="CENTERLINE")
             for ey in end_ys:
                 ey_s = vy0 + ey * sc_v
-                cad_line(msp, vx - hb_v - 4.0, ey_s, vx + hb_v + 4.0, ey_s, layer="CENTERLINE")
+                # Stop left horizontal CL cleanly BEFORE x_bub_l so ZERO CL cuts (2)/(3) bubbles on shallow D (M-15)!
+                cad_line(msp, max(x_bub_l + 3.2, vx - hb_v - 3.0), ey_s, vx + hb_v + 4.0, ey_s, layer="CENTERLINE")
         for cab in cables:
             cx_c = vx + float(cab["z"][0 if is_end else -1]) * sc_v
             cy_c = vy0 + float(cab["y"][0 if is_end else -1]) * sc_v
@@ -3103,16 +3117,16 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
             cad_circle(msp, cx_c, cy_c, min(1.7, pl_half_s * 0.52), layer="PT_ANCHOR")
             cad_dot(msp, cx_c, cy_c, r=min(0.75, pl_half_s * 0.25), layer="PT_CABLE")
             if (is_end and cab["no"] >= 3) or ((not is_end) and cab["no"] >= 4):
-                cad_callout_bubble(msp, str(cab["no"]), vx - 24.0, cy_c, cx_c, cy_c, r=2.1, arrow=True)
+                cad_callout_bubble(msp, str(cab["no"]), x_bub_l, cy_c, cx_c, cy_c, r=2.1, arrow=True)
         edge_rem = int(round((spec["bw_end"] if is_end else spec["bf_bot"]) / 2.0 - z_p))
         y_dim_bot_sec = vy0 - 6.5 if is_end else vy0 - 15.5
         for xA, xB, lbl in ((vx - hb_v, vx - zp_s, str(edge_rem)), (vx - zp_s, vx, str(int(z_p))), (vx, vx + zp_s, str(int(z_p))), (vx + zp_s, vx + hb_v, str(edge_rem))):
             cad_dim_h(msp, xA, xB, y_dim_bot_sec, vy0, lbl, h=1.35, above=False)
         if is_end:
             y12 = vy0 + float(cables[0]["y"][0]) * sc_v
-            cad_callout_bubble(msp, "2", vx - 24.0, y12, vx - zp_s, y12, r=2.1, arrow=True)
-            cad_circle(msp, vx - 30.0, y12, 2.1, layer="CALLOUT_BUBBLE")
-            cad_text(msp, "1", vx - 30.0, y12, h=1.55, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+            cad_callout_bubble(msp, "2", x_bub_l, y12, vx - zp_s, y12, r=2.1, arrow=True)
+            cad_circle(msp, x_bub_l - 6.0, y12, 2.1, layer="CALLOUT_BUBBLE")
+            cad_text(msp, "1", x_bub_l - 6.0, y12, h=1.55, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
             prev_e = 0.0
             for ey in end_ys:
                 cad_dim_v(msp, vy0 + prev_e * sc_v, vy0 + ey * sc_v, vx + 23.0, vx + hb_v, f"{int(round(ey - prev_e))}", h=1.45, left=False)
@@ -3905,9 +3919,9 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
     # TRUE 180° semicircular vertical & horizontal serpentine polylines (r_max=18 -> full smooth arches!)
     cad_serpentine_vert_single_pl(msp, xs_m1, ys_m1[0], ys_m1[-1], r_max=18.0, layer="REBAR_MESH")
     cad_serpentine_horiz_single_pl(msp, ys_m1, xs_m1[0], xs_m1[-1], layer="REBAR_MESH")
-    # Outer top & bottom closing horizontal legs (clean flush serpentine perimeter — ZERO stray folded corner loops!)
-    cad_line(msp, xs_m1[0], ys_m1[-1], xs_m1[-1], ys_m1[-1], layer="REBAR_MESH")
-    cad_line(msp, xs_m1[0], ys_m1[0], xs_m1[-1], ys_m1[0], layer="REBAR_MESH")
+    # Outer top & bottom closing horizontal legs as unified LWPOLYLINEs (M-13!)
+    cad_pl(msp, [(xs_m1[0], ys_m1[-1]), (xs_m1[-1], ys_m1[-1])], layer="REBAR_MESH")
+    cad_pl(msp, [(xs_m1[0], ys_m1[0]), (xs_m1[-1], ys_m1[0])], layer="REBAR_MESH")
 
     for cab in cables:
         z_m1 = -z_p if cab["no"] == 1 else (z_p if cab["no"] == 2 else float(cab["z"][0]))
@@ -3991,10 +4005,10 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
     cad_line(msp, cs_cx + cs_hw, cs_y0, cs_cx + cs_hw, cs_y0 + cs_h, layer="CONC_OUTLINE")
     cad_jagged_break_line(msp, cs_cx - cs_hw - 2.0, cs_y0, cs_cx + cs_hw + 2.0, cs_y0, layer="CONC_OUTLINE")
     cad_jagged_break_line(msp, cs_cx - cs_hw - 2.0, cs_y0 + cs_h, cs_cx + cs_hw + 2.0, cs_y0 + cs_h, layer="CONC_OUTLINE")
-    # 2 vertical stirrup legs inside web (exact cover_mm inset!)
+    # 2 vertical stirrup legs inside web as LWPOLYLINEs (M-13!)
     st_hw = max(5.5, cs_hw - max(1.8, float(spec["cover_mm"]) * cs_sc))
-    cad_line(msp, cs_cx - st_hw, cs_y0, cs_cx - st_hw, cs_y0 + cs_h, layer="REBAR_STIRRUP")
-    cad_line(msp, cs_cx + st_hw, cs_y0, cs_cx + st_hw, cs_y0 + cs_h, layer="REBAR_STIRRUP")
+    cad_pl(msp, [(cs_cx - st_hw, cs_y0), (cs_cx - st_hw, cs_y0 + cs_h)], layer="REBAR_STIRRUP")
+    cad_pl(msp, [(cs_cx + st_hw, cs_y0), (cs_cx + st_hw, cs_y0 + cs_h)], layer="REBAR_STIRRUP")
     # U-cradle support bar (10 DIA @ 1000 C/C APPROX., cs10["leg_h_mm"] vertical legs tack-welded to stirrups!)
     yc_bot = cs_y0 + 22.0
     cr_h = max(12.0, min(20.0, float(cs10["leg_h_mm"]) * cs_sc * 1.40))

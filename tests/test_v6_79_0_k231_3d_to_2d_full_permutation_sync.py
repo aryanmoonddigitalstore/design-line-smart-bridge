@@ -287,7 +287,8 @@ def test_frontend_and_server_payload_sync_guards():
     # API smoke check (Health 6.79.0 + Standard GAD + Component Shapes)
     client = TestClient(fastapi_app)
     r_hlth = client.get("/api/health")
-    assert r_hlth.status_code == 200 and r_hlth.json().get("app_version") == "6.79.0"
+    v_parts = tuple(int(x) for x in str(r_hlth.json().get("app_version") or "0.0.0").split(".")[:3])
+    assert r_hlth.status_code == 200 and v_parts >= (6, 79, 0)
 
     r_shp = client.get("/api/settings/component-shapes")
     assert r_shp.status_code == 200 and r_shp.json().get("ok") is True

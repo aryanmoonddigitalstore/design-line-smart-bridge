@@ -3455,7 +3455,7 @@
     "maxSpacingMm": 200,
     "concreteGrade": "M40",
     "steelGrade": "Fe500D",
-    "cover": 40,
+    "cover": 45,
     "desc": "1:1 Consultant S07 Cast-in-Situ Deck Slab: transverse main d1(top)/d3(bot) T12@100, longitudinal dist d2/d2a/d2b(top) & d4/d4a(bot) T10@150, cantilever edge d5/d5a(4-T16) & end trimming d6/d6a(8/10-T16), end/edge U-bars d7/d7a/d8(T12) + M40 crash barrier.",
     "defaultParams": {
       "slW": 8400,
@@ -3466,7 +3466,7 @@
       "activeComp": "solid_slab",
       "concreteGrade": "M40",
       "steelGrade": "Fe500D",
-      "cover": 40,
+      "cover": 45,
       "activePattern": "uniform_straight",
       "cutRatio": 0.0,
       "stirrupZone": "uniform",
@@ -7325,7 +7325,8 @@
     "defaultParams": {
       "abL": 8400,
       "abH": 4243,
-      "abT": 1000
+      "abT": 1000,
+      "hasSub01Details": false
     },
     "studioState": {
       "activeComp": "abutment",
@@ -7449,7 +7450,8 @@
     "defaultParams": {
       "abL": 8400,
       "abH": 4243,
-      "abT": 1000
+      "abT": 1000,
+      "hasSub01Details": false
     },
     "studioState": {
       "activeComp": "abutment",
@@ -7573,7 +7575,8 @@
     "defaultParams": {
       "abL": 8400,
       "abH": 4243,
-      "abT": 1000
+      "abT": 1000,
+      "hasSub01Details": false
     },
     "studioState": {
       "activeComp": "abutment",

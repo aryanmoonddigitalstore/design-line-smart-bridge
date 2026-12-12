@@ -1383,69 +1383,115 @@ def generate_sheet_03_composite_deck_rebar(spec: dict[str, Any], out_path: Path)
         project_title="COMPOSITE STEEL PLATE GIRDER BRIDGE",
     )
 
-    # --- VIEW 1 (TOP-LEFT): SECTION B-B — TRANSVERSE COMPOSITE DECK SLAB ON STEEL GIRDERS ---
+    # --- VIEW 1 (TOP-LEFT): SECTION B-B — TRANSVERSE COMPOSITE DECK SLAB ON STEEL GIRDERS (3D-SYNCED 2-WAY / 1-WAY CAMBER!) ---
     bx0, by0 = 46.0, 488.0
     sc_b = min(350.0 / W, 24.0 / ds)
     bw = W * sc_b
     bh = max(14.0, ds * sc_b)
-    drop_b = bw * (float(spec["cross_slope_pct"]) / 100.0)
-    cad_pl(msp, [(bx0, by0), (bx0 + bw, by0 + drop_b), (bx0 + bw, by0 + bh + drop_b), (bx0, by0 + bh)], layer="CONC_OUTLINE", close=True)
-    # Steel Girder Top Flange & Web stubs beneath composite deck + Headed Shear Studs + Haunch Bars 3 & 6
     bxc = bx0 + bw * 0.5
+    dct_b = str(spec.get("deck_camber_type") or "two_way").lower()
+    slope_b = float(spec["cross_slope_pct"]) / 100.0
+    drop_b = bw * slope_b
+
+    def _y_soff_b(x_p: float) -> float:
+        if dct_b == "one_way_left":
+            return by0 + ((x_p - bx0) / max(1.0, bw)) * drop_b
+        if dct_b == "one_way_right":
+            return by0 + ((bx0 + bw - x_p) / max(1.0, bw)) * drop_b
+        # Two-way symmetric crown peaking at center bxc
+        return by0 + (0.5 * bw - abs(x_p - bxc)) * slope_b
+
+    y_top_max_b = max(_y_soff_b(bx0), _y_soff_b(bxc), _y_soff_b(bx0 + bw)) + bh
+    if dct_b == "two_way":
+        cad_pl(msp, [
+            (bx0, _y_soff_b(bx0)), (bxc, _y_soff_b(bxc)), (bx0 + bw, _y_soff_b(bx0 + bw)),
+            (bx0 + bw, _y_soff_b(bx0 + bw) + bh), (bxc, _y_soff_b(bxc) + bh), (bx0, _y_soff_b(bx0) + bh),
+        ], layer="CONC_OUTLINE", close=True)
+    else:
+        cad_pl(msp, [
+            (bx0, _y_soff_b(bx0)), (bx0 + bw, _y_soff_b(bx0 + bw)),
+            (bx0 + bw, _y_soff_b(bx0 + bw) + bh), (bx0, _y_soff_b(bx0) + bh),
+        ], layer="CONC_OUTLINE", close=True)
+    # Steel Girder Top Flange & Web stubs seated FLUSH below sloped slab soffit via concrete haunch (ZERO flange cutting slab, ZERO air gap!)
     g_b_coords = []
     for gx in spec["girder_xs"]:
         xx = bxc + gx * sc_b
-        y_l = by0 + ((xx - bx0) / bw) * drop_b
+        y_l = _y_soff_b(xx)
+        y_fl_top = min(_y_soff_b(xx - 8.0), _y_soff_b(xx + 8.0)) - 0.6
         g_b_coords.append((xx, y_l))
-        cad_rect(msp, xx - 8.0, y_l - 2.2, 16.0, 2.2, layer="STEEL_MAIN")
-        cad_rect(msp, xx - 1.4, y_l - 18.0, 2.8, 15.8, layer="STEEL_MAIN")
-        # Headed Shear Studs over every steel top flange projecting into deck concrete!
+        # Mortar/concrete haunch cushion connecting horizontal steel flange top flush to sloped slab soffit
+        cad_pl(msp, [
+            (xx - 8.0, y_fl_top), (xx + 8.0, y_fl_top),
+            (xx + 8.0, _y_soff_b(xx + 8.0)), (xx - 8.0, _y_soff_b(xx - 8.0)),
+        ], layer="CONC_OUTLINE", close=True)
+        cad_rect(msp, xx - 8.0, y_fl_top - 2.2, 16.0, 2.2, layer="STEEL_MAIN")
+        cad_rect(msp, xx - 1.4, y_fl_top - 18.0, 2.8, 15.8, layer="STEEL_MAIN")
+        # Headed Shear Studs over every steel top flange projecting cleanly into deck concrete!
         for dsx in (-4.8, 0.0, 4.8):
-            cad_line(msp, xx + dsx, y_l, xx + dsx, y_l + 6.5, layer="STEEL_STIFF")
+            cad_line(msp, xx + dsx, y_fl_top, xx + dsx, y_l + 6.5, layer="STEEL_STIFF")
             cad_dot(msp, xx + dsx, y_l + 6.5, r=0.50, layer="STEEL_STIFF")
         # V-Haunch tie bar (6) over girder flange
-        cad_pl(msp, [(xx - 14.0, y_l + bh - 3.5), (xx, y_l + 2.5), (xx + 14.0, y_l + bh - 3.5)], layer="REBAR_STIRRUP")
+        cad_pl(msp, [(xx - 14.0, _y_soff_b(xx - 14.0) + bh - 3.5), (xx, y_l + 2.5), (xx + 14.0, _y_soff_b(xx + 14.0) + bh - 3.5)], layer="REBAR_STIRRUP")
         for d3x in (-5.0, -1.8, 1.8, 5.0):
-            cad_dot(msp, xx + d3x, y_l + 3.2, r=0.70, layer="REBAR_MAIN")
-    # Main Transverse Top Bar (1: U-Down), Extra Cantilever Top Bar (1a), & Bottom Bar (2: U-Up)
-    cad_pl(msp, [(bx0 + 3.0, by0 + 3.0), (bx0 + 3.0, by0 + bh - 2.6), (bx0 + bw - 3.0, by0 + bh + drop_b - 2.6), (bx0 + bw - 3.0, by0 + drop_b + 3.0)], layer="REBAR_MAIN")
+            cad_dot(msp, xx + d3x, _y_soff_b(xx + d3x) + 3.2, r=0.70, layer="REBAR_MAIN")
+    # Main Transverse Top Bar (1: U-Down), Extra Cantilever Top Bar (1a), & Bottom Bar (2: U-Up) following exact 2-way or 1-way camber!
+    if dct_b == "two_way":
+        cad_pl(msp, [
+            (bx0 + 3.0, _y_soff_b(bx0 + 3.0) + 3.0), (bx0 + 3.0, _y_soff_b(bx0 + 3.0) + bh - 2.6),
+            (bxc, _y_soff_b(bxc) + bh - 2.6),
+            (bx0 + bw - 3.0, _y_soff_b(bx0 + bw - 3.0) + bh - 2.6), (bx0 + bw - 3.0, _y_soff_b(bx0 + bw - 3.0) + 3.0),
+        ], layer="REBAR_MAIN")
+        cad_pl(msp, [
+            (bx0 + 4.5, _y_soff_b(bx0 + 4.5) + bh - 4.0), (bx0 + 4.5, _y_soff_b(bx0 + 4.5) + 2.6),
+            (bxc, _y_soff_b(bxc) + 2.6),
+            (bx0 + bw - 4.5, _y_soff_b(bx0 + bw - 4.5) + 2.6), (bx0 + bw - 4.5, _y_soff_b(bx0 + bw - 4.5) + bh - 4.0),
+        ], layer="REBAR_MAIN")
+    else:
+        cad_pl(msp, [
+            (bx0 + 3.0, _y_soff_b(bx0 + 3.0) + 3.0), (bx0 + 3.0, _y_soff_b(bx0 + 3.0) + bh - 2.6),
+            (bx0 + bw - 3.0, _y_soff_b(bx0 + bw - 3.0) + bh - 2.6), (bx0 + bw - 3.0, _y_soff_b(bx0 + bw - 3.0) + 3.0),
+        ], layer="REBAR_MAIN")
+        cad_pl(msp, [
+            (bx0 + 4.5, _y_soff_b(bx0 + 4.5) + bh - 4.0), (bx0 + 4.5, _y_soff_b(bx0 + 4.5) + 2.6),
+            (bx0 + bw - 4.5, _y_soff_b(bx0 + bw - 4.5) + 2.6), (bx0 + bw - 4.5, _y_soff_b(bx0 + bw - 4.5) + bh - 4.0),
+        ], layer="REBAR_MAIN")
     x1a_end = min(bx0 + bw * 0.32, g_b_coords[0][0] + 22.0)
-    y1a_end = by0 + ((x1a_end - bx0) / bw) * drop_b + bh - 3.8
-    cad_pl(msp, [(bx0 + 4.2, by0 + 4.5), (bx0 + 4.2, by0 + bh - 3.8), (x1a_end, y1a_end)], layer="REBAR_MAIN")
-    cad_pl(msp, [(bx0 + 4.5, by0 + bh - 4.0), (bx0 + 4.5, by0 + 2.6), (bx0 + bw - 4.5, by0 + drop_b + 2.6), (bx0 + bw - 4.5, by0 + bh + drop_b - 4.0)], layer="REBAR_MAIN")
+    cad_pl(msp, [(bx0 + 4.2, _y_soff_b(bx0 + 4.2) + 4.5), (bx0 + 4.2, _y_soff_b(bx0 + 4.2) + bh - 3.8), (x1a_end, _y_soff_b(x1a_end) + bh - 3.8)], layer="REBAR_MAIN")
     # Longitudinal Dist Dots (4: Top) & (5: Bot) — store exact coords so leaders snap DEAD-ON actual dots!
     dot_top_4, dot_bot_5 = [], []
     for k in range(18):
         xx = bx0 + 10.0 + k * (bw - 20.0) / 17.0
-        yl = by0 + ((xx - bx0) / bw) * drop_b
+        yl = _y_soff_b(xx)
         cad_dot(msp, xx, yl + bh - 4.4, r=0.70, layer="REBAR_STIRRUP")
         cad_dot(msp, xx, yl + 4.4, r=0.70, layer="REBAR_STIRRUP")
         dot_top_4.append((xx, yl + bh - 4.4))
         dot_bot_5.append((xx, yl + 4.4))
     # Exact snapped callout bubbles: (1), (1a), (3), (4), (2), (5), (6)!
-    cad_callout_bubble(msp, "1a", bx0 + 16.0, by0 + bh + 22.0, bx0 + 16.0, by0 + ((16.0) / bw) * drop_b + bh - 3.8, r=2.7)
-    cad_callout_bubble(msp, "1", bx0 + bw * 0.28, by0 + bh + 22.0, bx0 + bw * 0.28, by0 + bh + drop_b * 0.28 - 2.6, r=2.7)
+    y_bub_top_b = y_top_max_b + 16.0
+    cad_callout_bubble(msp, "1a", bx0 + 16.0, y_bub_top_b, bx0 + 16.0, _y_soff_b(bx0 + 16.0) + bh - 3.8, r=2.7)
+    cad_callout_bubble(msp, "1", bx0 + bw * 0.28, y_bub_top_b, bx0 + bw * 0.28, _y_soff_b(bx0 + bw * 0.28) + bh - 2.6, r=2.7)
     # Bubble (3) snapped directly onto girder-haunch red dot over Girder 2 (or Girder 1)
     g_idx_3 = 1 if len(g_b_coords) > 1 else 0
     gx3, gy3 = g_b_coords[g_idx_3]
-    cad_callout_bubble(msp, "3", gx3 + 10.0, by0 + bh + drop_b * 0.45 + 22.0, gx3 + 1.8, gy3 + 3.2, r=2.7)
+    cad_callout_bubble(msp, "3", gx3 + 10.0, y_bub_top_b, gx3 + 1.8, _y_soff_b(gx3 + 1.8) + 3.2, r=2.7)
     # Bubble (4) snapped directly onto actual top cyan longitudinal dot!
     d4_x, d4_y = dot_top_4[11]
-    cad_callout_bubble(msp, "4", d4_x, by0 + bh + drop_b * 0.65 + 22.0, d4_x, d4_y, r=2.7)
+    cad_callout_bubble(msp, "4", d4_x, y_bub_top_b, d4_x, d4_y, r=2.7)
     # Bubble (6) snapped cleanly onto exact midpoint of right sloped cyan leg of V-bar over Girder 0!
     gx0_v, gy0_v = g_b_coords[0]
-    xv6, yv6 = gx0_v + 7.0, (gy0_v + 2.5) + 0.5 * (bh - 6.0)
+    xv6, yv6 = gx0_v + 7.0, 0.5 * ((gy0_v + 2.5) + (_y_soff_b(gx0_v + 14.0) + bh - 3.5))
     cad_callout_bubble(msp, "6", gx0_v + 22.0, by0 - 14.0, xv6, yv6, r=2.7)
-    cad_callout_bubble(msp, "2", bx0 + bw * 0.50, by0 - 14.0, bx0 + bw * 0.50, by0 + drop_b * 0.50 + 2.6, r=2.7)
+    cad_callout_bubble(msp, "2", bx0 + bw * 0.50, by0 - 14.0, bx0 + bw * 0.50, _y_soff_b(bx0 + bw * 0.50) + 2.6, r=2.7)
     # Bubble (5) snapped directly onto actual bottom cyan longitudinal dot!
     d5_x, d5_y = dot_bot_5[13]
     cad_callout_bubble(msp, "5", d5_x, by0 - 14.0, d5_x, d5_y, r=2.7)
     # Girder spacing dim (2850 C/C) cleanly below steel girder webs!
     if len(g_b_coords) >= 2:
         cad_dim_h(msp, g_b_coords[0][0], g_b_coords[1][0], by0 - 25.0, g_b_coords[0][1] - 18.0, f"{int(spec['girder_spacing'])} C/C", h=1.95, style="AIC_DIM_SM")
-    cad_dim_h(msp, bx0, bx0 + bw, by0 + bh + drop_b + 31.0, by0 + bh + drop_b, f"COMPOSITE DECK WIDTH = {int(W)} ({n_g} STEEL GIRDERS)")
-    cad_dim_v(msp, by0, by0 + bh, bx0 - 12.0, bx0, f"{int(ds)}", left=True, style="AIC_DIM_SM")
-    cad_title_underlined(msp, "SECTION B-B — COMPOSITE DECK SLAB OVER STEEL PLATE GIRDERS", f"({spec['cross_slope_pct']:g}% CROSS-SLOPE · SHEAR STUDS · 1:50)", bxc, by0 - 38.0, h=1.85)
+    cad_dim_h(msp, bx0, bx0 + bw, y_top_max_b + 25.0, _y_soff_b(bx0 + bw) + bh, f"COMPOSITE DECK WIDTH = {int(W)} ({n_g} STEEL GIRDERS)")
+    cad_dim_v(msp, _y_soff_b(bx0), _y_soff_b(bx0) + bh, bx0 - 12.0, bx0, f"{int(ds)}", left=True, style="AIC_DIM_SM")
+    cam_tag = "1-WAY LHS" if dct_b == "one_way_left" else ("1-WAY RHS" if dct_b == "one_way_right" else "2-WAY CROWN")
+    cad_title_underlined(msp, "SECTION B-B — COMPOSITE DECK SLAB OVER STEEL PLATE GIRDERS", f"({spec['cross_slope_pct']:g}% {cam_tag} · SHEAR STUDS · 1:50)", bxc, by0 - 38.0, h=1.85)
 
     # --- VIEW 2 (MID-LEFT): HALF TOP / HALF BOTTOM REINFORCEMENT PLAN (100% SNAPPED K-185 TRACKS & REP BARS!) ---
     px0, py0 = 46.0, 256.0

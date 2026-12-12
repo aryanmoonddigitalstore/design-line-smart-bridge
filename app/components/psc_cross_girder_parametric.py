@@ -1836,7 +1836,8 @@ def generate_sheet_02_end_xg_rebar(spec: dict[str, Any], out_path: Path) -> dict
             cad_pl(msp, [(x_ro - 1.3, ybR + 1.6 + (eb["c3"]["leg"] - 60.0) * sc_e), (x_ro - 1.3, ybR + 1.6), (xL_in + 1.0, ybL + 1.6)], layer="REBAR_MAIN", const_width=0.28)
         # c3a continuous across interior girder (both bays following camber!)
         cad_pl(msp, [(xL_in + 0.8, ybL + 0.8), (xR_in - 0.8, ybR + 0.8)], layer="REBAR_MAIN", const_width=0.26)
-        cad_dim_h(msp, xL_in, xR_in, max(ybL, ybR) + 6.8, max(ybL, ybR) + 1.6, f"{int(eb['c3']['proj'])}", h=1.65)
+        y_dim_c3 = min(max(ybL, ybR) + 5.2, y_r2 - 3.2)
+        cad_dim_h(msp, xL_in, xR_in, y_dim_c3, max(ybL, ybR) + 1.6, f"{int(eb['c3']['proj'])}", h=1.45)
 
         # c5 single crisp representative stirrup strictly INSIDE bottom cover (ZERO poke below soffit!)
         x_st_rep = xL_in + (0.37 if not is_right_bay else 0.63) * (xR_in - xL_in)
@@ -1917,13 +1918,15 @@ def generate_sheet_02_end_xg_rebar(spec: dict[str, Any], out_path: Path) -> dict
         y_c3a_m_bar = y_e + (_girder_top_y(gxm, D, cam) - D + clr_e + cov) * sc_e + 0.4
         cad_callout_bubble(msp, "c3a", cx_e + (gxm - 260.0) * sc_e, y_e - 16.0, cx_e + gxm * sc_e, y_c3a_m_bar, r=2.6)
 
-    # Top bubbles for c1, c1a + Section A-A cut marker shifted cleanly AWAY from Bay-3 mid-bay Jack arrow (1/3 bay, ZERO clash!)
+    # Top bubbles for c1, c1a + Section A-A cut marker cleanly separated (M-15: ZERO leader-in-bubble or cut-marker/c4b clash on 2G..6G!)
     x_sec_a = cx_e + (gxs[len(gxs) // 2] + bw_end / 2.0 + 540.0) * sc_e if len(gxs) >= 3 else cx_e + 16.0
-    x_c1_hit = x_sec_a - 5.5
-    x_c1a_hit = x_sec_a - 8.5
-    cad_callout_bubble(msp, "c1",  x_sec_a - 6.0, y_top_bub + 13.5, x_c1_hit,  y_e + (_deck_top_y((x_c1_hit - cx_e) / sc_e, D, dt, cam) - 45.0) * sc_e, r=2.6)
-    cad_callout_bubble(msp, "c1a", x_sec_a - 7.5, y_top_bub + 6.5,  x_c1a_hit, y_e + (_deck_top_y((x_c1a_hit - cx_e) / sc_e, D, dt, cam) - 105.0) * sc_e, r=2.6)
-    cad_cut_marker(msp, "A", x_sec_a + 1.5, y_top_bub + 10.0, y_e - 12.0, direction=-1)
+    x_c4b_clear = (cx_e + (gxs[len(gxs) // 2] + bw_end * 0.22) * sc_e + 12.5) if len(gxs) >= 3 else (x_sec_a - 14.0)
+    x_c1a_hit = max(x_c4b_clear, x_sec_a - 14.0)
+    x_c1_hit = x_c1a_hit + 7.5
+    x_cut_a = max(x_c1_hit + 13.5, x_sec_a + 7.5)
+    cad_callout_bubble(msp, "c1a", x_c1a_hit, y_top_bub + 7.0,  x_c1a_hit, y_e + (_deck_top_y((x_c1a_hit - cx_e) / sc_e, D, dt, cam) - 105.0) * sc_e, r=2.6)
+    cad_callout_bubble(msp, "c1",  x_c1_hit,  y_top_bub + 13.5, x_c1_hit,  y_e + (_deck_top_y((x_c1_hit - cx_e) / sc_e, D, dt, cam) - 45.0) * sc_e, r=2.6)
+    cad_cut_marker(msp, "A", x_cut_a, y_top_bub + 10.0, y_e - 12.0, direction=-1)
     cad_callout_bubble(msp, "c2", cx_e - (hw + 550.0) * sc_e, y_e + (D - 250.0) * sc_e, cx_e - (hw - 200.0) * sc_e, y_e + (_deck_top_y(-hw + 200.0, D, dt, cam) - dt + 35.0) * sc_e, r=2.6)
     y_c3_l_bar = y_e + (_girder_top_y(gx0, D, cam) - D + clr_e + cov) * sc_e
     cad_callout_bubble(msp, "c3", cx_e + (gx0 - 520.0) * sc_e, y_e - 16.0, cx_e + gx0 * sc_e, y_c3_l_bar, r=2.6)
@@ -2034,7 +2037,7 @@ def generate_sheet_02_end_xg_rebar(spec: dict[str, Any], out_path: Path) -> dict
     y_sf_lo, y_sf_hi = y_b2_s + 5.5, y_soff_s - 3.5
     n_sf_rows = max(6, int(round(((y_sf_hi - y_sf_lo) / max(1e-6, sc_s)) / max(120.0, float(eb["c4"]["spacing"])))) + 1)
     sf_ys = [y_sf_lo + k * (y_sf_hi - y_sf_lo) / max(1, n_sf_rows - 1) for k in range(n_sf_rows)]
-    y_c6 = sf_ys[len(sf_ys) // 2]
+    y_c6 = sf_ys[max(1, len(sf_ys) // 2 - 1)]
     for y_d in sf_ys:
         cad_dot(msp, ax_c - hw_s + 1.0, y_d, r=0.58, layer="REBAR_MAIN")
         cad_dot(msp, ax_c + hw_s - 1.0, y_d, r=0.58, layer="REBAR_MAIN")
@@ -2047,9 +2050,11 @@ def generate_sheet_02_end_xg_rebar(spec: dict[str, Any], out_path: Path) -> dict
     ], layer="REBAR_STIRRUP")
     cad_circle(msp, ax_c, y_c6 + 0.9, 0.9, layer="CALLOUT_BUBBLE")
     cad_callout_bubble(msp, "c6", ax_c - stem_w / 2.0 - 18.0, y_c6, ax_c, y_c6 - 1.0, r=2.8, arrow=False)
-    # 45° inclined double-tick line touching BOTH vertical legs of c5 stirrup (matches Ref PDF E2_Section_AA!)
+    # 45° inclined double-tick line touching BOTH vertical legs of c5 stirrup — strictly BELOW deck soffit concrete (M-15!)
     xc5_b = ax_c - stem_w / 2.0 - 18.0
-    yc5_b = y_c6 + 18.0
+    yc5_b = min(y_c6 + 15.0, y_soff_s - 6.5)
+    if yc5_b < y_c6 + 6.5:
+        yc5_b = y_soff_s - 5.5
     cad_circle(msp, xc5_b, yc5_b, 2.8, layer="CALLOUT_BUBBLE")
     cad_text(msp, "c5", xc5_b, yc5_b, h=1.8, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
     y_leg_l = yc5_b
@@ -2376,7 +2381,8 @@ def generate_sheet_03_int_xg_rebar(spec: dict[str, Any], out_path: Path) -> dict
                 cad_pl(msp, [(x_lap_l, ybL + dy_l + 0.7), (x_r0, ybR + dy_l + 0.7), (x_r0, ybR + dy_l + 0.7 - hk_dn)], layer="REBAR_MAIN")
             else:
                 cad_pl(msp, [(x_lap_l, ybL + dy_l + 0.7), (x_r0, ybR + dy_l + 0.7)], layer="REBAR_MAIN")
-        cad_dim_h(msp, x_lap_l, x_lap_r, max(ybL, ybR) + 6.5, max(ybL, ybR) + 1.5, f"{int(ib['i2']['proj'])}", h=1.65)
+        y_dim_i2 = min(max(ybL, ybR) + 5.2, y_r2 - 3.2)
+        cad_dim_h(msp, x_lap_l, x_lap_r, y_dim_i2, max(ybL, ybR) + 1.5, f"{int(ib['i2']['proj'])}", h=1.45)
 
         # i4 single crisp rep bar strictly INSIDE bottom cover (ZERO poke below soffit!)
         x_st_rep = xL_in + (0.37 if not is_right_bay else 0.63) * (xR_in - xL_in)
@@ -2412,8 +2418,8 @@ def generate_sheet_03_int_xg_rebar(spec: dict[str, Any], out_path: Path) -> dict
     cad_callout_bubble(msp, "i3a", xi3a_r - 8.5, y_top_bub, xi3a_r, y_vd_hi, r=2.6, arrow=False)
     cad_callout_bubble(msp, "i3",  xi3_r + 8.5,  y_top_bub, xi3_r,  y_vd_hi, r=2.6, arrow=False)
     y_i2_r_bar = y_e + (_girder_top_y(gxr, D, cam) - D + clr_i + cov) * sc_e
-    cad_callout_bubble(msp, "i2a", cx_e + (gxr + 520.0) * sc_e, y_e - 11.0, cx_e + (gxr + 120.0) * sc_e, y_i2_r_bar + 1.5, r=2.6)
-    cad_callout_bubble(msp, "i2",  cx_e + (gxr + 220.0) * sc_e, y_e - 18.0, cx_e + gxr * sc_e, y_i2_r_bar, r=2.6)
+    cad_callout_bubble(msp, "i2a", cx_e + (gxr + 520.0) * sc_e, y_e - 14.5, cx_e + (gxr + 120.0) * sc_e, y_i2_r_bar + 1.5, r=2.6)
+    cad_callout_bubble(msp, "i2",  cx_e + (gxr + 220.0) * sc_e, y_e - 20.5, cx_e + gxr * sc_e, y_i2_r_bar, r=2.6)
 
     if len(gxs) >= 3:
         gxm = gxs[len(gxs) // 2]
@@ -2439,8 +2445,8 @@ def generate_sheet_03_int_xg_rebar(spec: dict[str, Any], out_path: Path) -> dict
     cad_callout_bubble(msp, "i1a", x_sec_d - 14.5, y_top_bub + 3.0,  x_i1a_hit, y_e + (_deck_top_y((x_i1a_hit - cx_e) / sc_e, D, dt, cam) - 102.0) * sc_e, r=2.6)
     cad_cut_marker(msp, "D", x_sec_d + 5.5, y_top_bub + 10.0, y_e - 12.0, direction=-1)
     y_i2_l_bar = y_e + (_girder_top_y(gx0, D, cam) - D + clr_i + cov) * sc_e
-    cad_callout_bubble(msp, "i2a", cx_e + (gx0 - 520.0) * sc_e, y_e - 11.0, cx_e + (gx0 - 120.0) * sc_e, y_i2_l_bar + 1.5, r=2.6)
-    cad_callout_bubble(msp, "i2",  cx_e + (gx0 - 220.0) * sc_e, y_e - 18.0, cx_e + gx0 * sc_e, y_i2_l_bar, r=2.6)
+    cad_callout_bubble(msp, "i2a", cx_e + (gx0 - 520.0) * sc_e, y_e - 14.5, cx_e + (gx0 - 120.0) * sc_e, y_i2_l_bar + 1.5, r=2.6)
+    cad_callout_bubble(msp, "i2",  cx_e + (gx0 - 220.0) * sc_e, y_e - 20.5, cx_e + gx0 * sc_e, y_i2_l_bar, r=2.6)
     x_d3_l, x_d3_r = cx_e + (gx0 - bf_top / 2.0 - 160.0) * sc_e, cx_e + (gx0 + bf_top / 2.0 + 160.0) * sc_e
     cad_rect(msp, x_d3_l, y_e - 10.0, x_d3_r - x_d3_l, (D + dt + 260.0) * sc_e + 10.0, layer="CONC_HIDDEN")
     cad_text(msp, '"3"', x_d3_l - 6.0, y_e - 4.0, h=2.1, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_RIGHT)

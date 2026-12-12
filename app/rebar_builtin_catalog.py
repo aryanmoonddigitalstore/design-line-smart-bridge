@@ -716,7 +716,7 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         bridge_keys=["deck_slab", "psci_deck"],
         curtail_share=0.0, cut_min=0.0, cut_max=0.0, cut_ratio=0.0,
         hook_type="90", stirrup_zone="uniform", allowed_dias=[10, 12, 16, 20],
-        min_sp=90, max_sp=200, concrete_grade="M40", cover=40,
+        min_sp=90, max_sp=200, concrete_grade="M40", cover=45,
         linked_lsp_templates=["S07_RF_DETAILS_OF_DECK_SLAB.lsp"],
         lsp_sheet_ids=["S07"],
         consultant_pack_id="PSC_CONSULTANT_15SHEET_STD",
@@ -1353,6 +1353,7 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         curtail_share=0.0, cut_min=0.0, cut_max=0.0, cut_ratio=0.0,
         hook_type="90", stirrup_zone="uniform", allowed_dias=[20, 25, 28, 32],
         min_sp=100, max_sp=180, concrete_grade="M35", cover=75,
+        default_params_override={"hasSub01Details": False},
         desc="100% full-height uniform T28 earth-face bars without mid-height cut-offs — simplest BBS and ideal for shorter or surcharge-heavy abutments.",
         layers=[
             _ly("A1", "main", "Earth-Face Primary Full-Height Verticals (L-Hook)", "11 (L-Hook)", 28, "spacing", 125, "#ef4444"),
@@ -1372,6 +1373,7 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         curtail_share=0.45, cut_min=0.24, cut_max=0.38, cut_ratio=0.30,
         hook_type="135", stirrup_zone="zoned_3", allowed_dias=[25, 28, 32],
         min_sp=90, max_sp=150, concrete_grade="M40", cover=75,
+        default_params_override={"hasSub01Details": False},
         desc="Heavy T32/T25 @ 110 mm earth face, T25 stream face, 3-zone horizontal binders, dense T12 @ 110 mm through-stem links & T20 dirt-wall hairpins.",
         layers=[
             _ly("A1", "main", "Heavy Seismic Earth-Face Verticals (Cut 0.70H)", "11 (L-Hook)", 32, "spacing", 110, "#ef4444", altDia=25),
@@ -1391,6 +1393,7 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         curtail_share=0.0, cut_min=0.0, cut_max=0.0, cut_ratio=0.0,
         hook_type="90", stirrup_zone="uniform", allowed_dias=[20, 25, 28],
         min_sp=100, max_sp=180, concrete_grade="M35", cover=75,
+        default_params_override={"hasSub01Details": False},
         desc="Upgraded 14-T28 heavy longitudinal abutment seat-cap U-bars with balanced front/back stem faces for heavy POT-PTFE bearing reactions.",
         layers=[
             _ly("A1", "main", "Earth-Face Balanced Full-Height Verticals", "11 (L-Hook)", 25, "spacing", 135, "#ef4444"),

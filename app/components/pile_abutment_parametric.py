@@ -594,7 +594,8 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
     # Bubble (2) strictly in the clear inter-pile gap between Pile 1 & Pile 2 (NEVER inside pile concrete!)
     x_gap_tt = tx0 + (ep + 0.5 * Sp) * sc
     cad_callout_bubble(msp, "2", x_gap_tt, ty0 - 15.0, x_gap_tt, ty0 + 2.2, r=2.6)
-    cad_callout_bubble(msp, "4", tx0 + tw * 0.65, ty0 + eh + 14.0, tx0 + tw * 0.65, ty0 + eh - 2.2, r=2.6)
+    # Bubble (4) strictly OUTSIDE abutment stem concrete (M-15!)
+    cad_callout_bubble(msp, "4", tx0 + tw + 12.0, ty0 + eh + 9.0, tx0 + tw - 9.0, ty0 + eh - 2.2, r=2.6)
     cad_callout_bubble(msp, "5", tx0 + tw + 12.0, y_sf_mid, tx0 + tw - 4.0, y_sf_mid, r=2.5)
     cad_title_underlined(msp, "ELEVATION ALONG T-T AXIS (SECTION A-A)", "(SCALE 1:75)", tx0 + tw * 0.5, ty0 - 60.0, h=1.85)
 
@@ -660,7 +661,7 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
     cad_pl(msp, [(px_d + 14.0, py_d + 4.0), (px_d + 14.0, py_d + 165.0), (px_d + 6.0, py_d + 165.0)], layer="REBAR_MAIN")
     # Visual spiral links: dense at top 3m & bottom 3m confinement zones, wider in mid-shaft
     for y_sp in (118.0, 123.0, 128.0, 133.0, 138.0, 34.0, 48.0, 62.0, 76.0, 90.0, 104.0, 7.0, 12.0, 17.0, 22.0):
-        cad_line(msp, px_d - 14.0, py_d + y_sp, px_d + 14.0, py_d + y_sp, layer="REBAR_STIRRUP")
+        cad_pl(msp, [(px_d - 14.0, py_d + y_sp), (px_d + 14.0, py_d + y_sp)], layer="REBAR_STIRRUP")
     # TOP 3m confinement zone (7), MID-SHAFT (8), and BOTTOM 3m confinement zone (7)!
     cad_k185_dist_track_v(msp, px_d, py_d + 115.0, py_d + 141.0)
     cad_k185_dist_callout(msp, "7", px_d, py_d + 128.0, px_d + 30.0, py_d + 128.0, r=2.6)
@@ -749,7 +750,7 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
     # Pedestal on Abutment Cap + inverted-U bar (20) & bearing mesh (21)
     cad_rect(msp, cx - 4.0, yc0 + hc_s, 14.0, 9.0, layer="CONC_OUTLINE")
     cad_pl(msp, [(cx - 2.6, yc0 + hc_s - 3.5), (cx - 2.6, yc0 + hc_s + 7.4), (cx + 8.6, yc0 + hc_s + 7.4), (cx + 8.6, yc0 + hc_s - 3.5)], layer="REBAR_MAIN")
-    cad_line(msp, cx - 1.5, yc0 + hc_s + 5.8, cx + 7.5, yc0 + hc_s + 5.8, layer="REBAR_MESH")
+    cad_pl(msp, [(cx - 1.5, yc0 + hc_s + 5.8), (cx + 7.5, yc0 + hc_s + 5.8)], layer="REBAR_MESH")
     # Rebars 1 (earth), 2 (outer), 3/4 (horizontal dots), 7/9 (dirt wall), 16 (flared cap stirrup)
     cad_pl(msp, [(cx - ts_s * 0.5 - 10.0, y0 + 3.0), (cx - ts_s * 0.5 + 2.0, y0 + 3.0), (cx - ts_s * 0.5 + 2.0, yc0 + hc_s - 2.0)], layer="REBAR_MAIN")
     cad_pl(msp, [(cx + ts_s * 0.5 + 10.0, y0 + 3.0), (cx + ts_s * 0.5 - 2.0, y0 + 3.0), (cx + ts_s * 0.5 - 2.0, yc0 + hc_s - 2.0)], layer="REBAR_MAIN")

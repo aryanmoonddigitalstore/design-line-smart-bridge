@@ -47,7 +47,7 @@ CAD_LAYERS: dict[str, tuple[int, str, int]] = {
     "REBAR_MAIN":     (1,   "CONTINUOUS", 35),
     "REBAR_STIRRUP":  (4,   "CONTINUOUS", 25),
     "REBAR_MESH":     (3,   "CONTINUOUS", 25),
-    "STEEL_MAIN":     (5,   "CONTINUOUS", 30),
+    "STEEL_MAIN":     (150, "CONTINUOUS", 30),
     "STEEL_STIFF":    (140, "CONTINUOUS", 20),
     "PT_CABLE":       (6,   "CONTINUOUS", 40),
     "PT_ANCHOR":      (140, "CONTINUOUS", 22),
@@ -314,8 +314,8 @@ def cad_text(
 def cad_title_underlined(msp, title: str, subtitle: str, cx: float, y: float, h: float = 2.8):
     clean_t = _sanitize_cad_text(title)
     cad_text(msp, clean_t, cx, y, h=h, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    w_est = len(clean_t) * h * 0.88
-    cad_line(msp, cx - w_est / 2.0, y - h * 0.88, cx + w_est / 2.0, y - h * 0.88, layer="TEXT_TITLE")
+    w_est = len(clean_t) * h * 0.92
+    cad_line(msp, cx - w_est / 2.0, y - h * 0.86, cx + w_est / 2.0, y - h * 0.86, layer="TEXT_TITLE")
     if subtitle:
         # K-219: Generous clearance (2.10*h) so subtitle NEVER touches or collides with the title underline!
         cad_text(msp, _sanitize_cad_text(subtitle), cx, y - h * 2.10, h=h * 0.72, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
@@ -533,21 +533,19 @@ def cad_top_xloop_single_pl(
     rf: float = 1.15,
     layer: str = "REBAR_STIRRUP",
 ):
-    """ONE SINGLE CONTINUOUS `LWPOLYLINE` for e1/e2/e3 top shear-connector X-loop with smooth rounded top bends!"""
+    """ONE SINGLE CONTINUOUS `LWPOLYLINE` for e1/e2/e3 top shear-connector X-loop with smooth circular mandrel bends on ALL 6 corners (M-13/M-28)!"""
     r = min(rf, ht_in * 0.25)
-    pts = [
-        (cx - x_e_leg, y_e_leg_bot, 0.0),
-        (cx - x_e_leg, y_e_at_leg, 0.0),
-        (cx + ht_in, y_e_side, 0.0),
-        (cx + ht_in, y_deck_proj - r, BULGE_90_CCW),
-        (cx + ht_in - r, y_deck_proj, 0.0),
-        (cx - ht_in + r, y_deck_proj, BULGE_90_CCW),
-        (cx - ht_in, y_deck_proj - r, 0.0),
-        (cx - ht_in, y_e_side, 0.0),
-        (cx + x_e_leg, y_e_at_leg, 0.0),
-        (cx + x_e_leg, y_e_leg_bot, 0.0),
+    raw_pts = [
+        (cx - x_e_leg, y_e_leg_bot),
+        (cx - x_e_leg, y_e_at_leg),
+        (cx + ht_in, y_e_side),
+        (cx + ht_in, y_deck_proj),
+        (cx - ht_in, y_deck_proj),
+        (cx - ht_in, y_e_side),
+        (cx + x_e_leg, y_e_at_leg),
+        (cx + x_e_leg, y_e_leg_bot),
     ]
-    return cad_pl(msp, pts, layer=layer, close=False)
+    return cad_pl(msp, raw_pts, layer=layer, close=False, fillet_r=r)
 
 
 def cad_bot_xloop_single_pl(
@@ -562,21 +560,19 @@ def cad_bot_xloop_single_pl(
     rf: float = 1.15,
     layer: str = "REBAR_STIRRUP",
 ):
-    """ONE SINGLE CONTINUOUS `LWPOLYLINE` for j1/j2/j3 bottom bulb X-loop with smooth rounded bottom bends!"""
+    """ONE SINGLE CONTINUOUS `LWPOLYLINE` for j1/j2/j3 bottom bulb X-loop with smooth circular mandrel bends on ALL 6 corners (M-13/M-28)!"""
     r = min(rf, hb_in * 0.25)
-    pts = [
-        (cx - x_j_leg, y_j_leg_top, 0.0),
-        (cx - x_j_leg, y_j_at_leg, 0.0),
-        (cx + hb_in, y_j_side, 0.0),
-        (cx + hb_in, y_bot_cov + r, BULGE_90_CW),
-        (cx + hb_in - r, y_bot_cov, 0.0),
-        (cx - hb_in + r, y_bot_cov, BULGE_90_CW),
-        (cx - hb_in, y_bot_cov + r, 0.0),
-        (cx - hb_in, y_j_side, 0.0),
-        (cx + x_j_leg, y_j_at_leg, 0.0),
-        (cx + x_j_leg, y_j_leg_top, 0.0),
+    raw_pts = [
+        (cx - x_j_leg, y_j_leg_top),
+        (cx - x_j_leg, y_j_at_leg),
+        (cx + hb_in, y_j_side),
+        (cx + hb_in, y_bot_cov),
+        (cx - hb_in, y_bot_cov),
+        (cx - hb_in, y_j_side),
+        (cx + x_j_leg, y_j_at_leg),
+        (cx + x_j_leg, y_j_leg_top),
     ]
-    return cad_pl(msp, pts, layer=layer, close=False)
+    return cad_pl(msp, raw_pts, layer=layer, close=False, fillet_r=r)
 
 
 def cad_serpentine_vert_single_pl(
