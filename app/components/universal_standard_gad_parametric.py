@@ -806,15 +806,35 @@ def _draw_mech_bearing(msp, cx: float, y_cap_top: float, ped_w: float, ped_h: fl
     cad_rect(msp, cx - 0.5 * bw, yb + brg_h - tp, bw, tp, layer="CONC_OUTLINE")  # Upper sole plate
 
 
-def _draw_slope_tri(msp, x_mid: float, y_mid: float, sgn_x: float):
-    """Draw standard CAD right-angle embankment slope triangle (1.5 H : 1 V)."""
-    w, h = 5.5, 3.6
-    x0 = x_mid - 0.5 * w * sgn_x
-    x1 = x0 + w * sgn_x
-    y0 = y_mid + 2.0
-    cad_pl(msp, [(x0, y0), (x1, y0), (x1, y0 - h)], layer="CONC_OUTLINE")
-    cad_text(msp, "1.5", 0.5 * (x0 + x1), y0 + 0.8, h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
-    cad_text(msp, "1", x1 + (1.6 if sgn_x > 0 else -1.6), y0 - 0.5 * h, h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+def _draw_slope_tri(msp, x_top: float, y_top: float, x_bot: float, y_bot: float, sgn_out: float):
+    """Draw standard CAD right-angle 1.5H:1V slope triangle strictly ABOVE the stone pitching slope (Image 1 REF!)."""
+    t = 0.42
+    xm = x_top + t * (x_bot - x_top)
+    ym = y_top + t * (y_bot - y_top)
+    s_in = -sgn_out
+    h_leg = 6.0
+    v_leg = 4.0  # exact 1.5 : 1 visual ratio!
+    p0 = (xm, ym + 0.6)
+    p_corner = (xm + s_in * h_leg, ym + 0.6)
+    p_bot = (xm + s_in * h_leg, ym + 0.6 - v_leg)
+    cad_pl(msp, [p0, p_corner, p_bot], layer="CONC_OUTLINE")
+    cad_text(msp, "1.5", 0.5 * (p0[0] + p_corner[0]), p_corner[1] + 0.9, h=1.28, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
+    cad_text(msp, "1", p_corner[0] + s_in * 1.6, 0.5 * (p_corner[1] + p_bot[1]), h=1.28, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+
+
+def _draw_embankment_hachures_v(msp, x0: float, x1: float, y_top: float, y_bot: float):
+    """Draw classic IRC/NHAI alternating long/short vertical embankment slope hachures (`| | | |`) from FRL down to GL."""
+    xl, xr = min(x0, x1), max(x0, x1)
+    w = xr - xl
+    h = max(4.0, y_top - y_bot)
+    if w < 3.0:
+        return
+    step = 2.6
+    n = max(3, int(w // step))
+    for i in range(1, n):
+        xx = xl + i * (w / n)
+        frac = 0.90 if (i % 2 == 1) else 0.50
+        cad_line(msp, xx, y_top, xx, y_top - frac * h, layer="CONC_HIDDEN")
 
 
 def _draw_direction_arrow(msp, x0: float, y: float, label: str, pointing_left: bool):
@@ -958,13 +978,13 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
     L_tot = float(spec["L_tot_mm"])
     bt = spec["bridge_type"]
 
-    # Clean standard metric scale for Elevation & Plan (balanced 55..85% fill of X=72..516!)
-    raw_sc_inv = max(L_tot / 410.0, (spec["frl"] - min(spec["abut_cap_bot_rl"], spec["pier_cap_bot_rl"]) + 4.5) * 1000.0 / 88.0)
+    # Clean standard metric scale for Elevation & Plan (leaves generous room for true 1.5:1 pitching + 1:2 embankment!)
+    raw_sc_inv = max(L_tot / 320.0, (spec["frl"] - min(spec["abut_cap_bot_rl"], spec["pier_cap_bot_rl"]) + 4.5) * 1000.0 / 84.0)
     sc_e_inv = _snap_clean_scale_inv(raw_sc_inv, min_inv=75, max_inv=500)
     sc_e = 1.0 / float(sc_e_inv)
     draw_L = L_tot * sc_e
-    if draw_L > 420.0:
-        sc_e_inv = _snap_clean_scale_inv(L_tot / 405.0, min_inv=100, max_inv=600)
+    if draw_L > 335.0:
+        sc_e_inv = _snap_clean_scale_inv(L_tot / 320.0, min_inv=100, max_inv=600)
         sc_e = 1.0 / float(sc_e_inv)
         draw_L = L_tot * sc_e
 
@@ -989,18 +1009,25 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
     y_frl = 516.0
 
     # Real proportional vertical paper dimensions (strictly clamped to keep zero collision with Datum Band & Plan!)
-    D_sup_p = max(11.0, min(24.0, spec["D_tot_mm"] * sc_e * 1.15))
+    D_sup_p = max(11.0, min(22.0, spec["D_tot_mm"] * sc_e * 1.15))
     y_soff = y_frl - D_sup_p
     y_cb_top = y_frl + (4.5 if c["crash_barrier"] else 0.0)
-    brg_stack_p = max(3.2, min(5.5, (spec["ped_h_mm"] + spec["brg_h_mm"]) * sc_e * 1.6)) if c["bearings"] else 0.0
+    brg_stack_p = max(3.2, min(5.2, (spec["ped_h_mm"] + spec["brg_h_mm"]) * sc_e * 1.6)) if c["bearings"] else 0.0
     y_cap_top = y_soff - brg_stack_p
 
     # True scaled vertical drop from Cap Top to Abutment & Pier Foundation Tops
     h_ab_real = max(2.2, spec["cap_top_rl"] - spec["abut_cap_top_fnd_rl"]) * 1000.0
-    h_ab_p = max(22.0, min(40.0, h_ab_real * sc_e * 1.15))
+    h_ab_p = max(21.0, min(36.0, h_ab_real * sc_e * 1.15))
     y_ab_ftg_top = y_cap_top - h_ab_p
-    ab_ftg_h_p = max(7.0, min(13.0, spec["ftg_d_max_mm"] * sc_e * 1.25))
+    ab_ftg_h_p = max(7.0, min(12.0, spec["ftg_d_max_mm"] * sc_e * 1.25))
     y_ab_cap_bot = y_ab_ftg_top - ab_ftg_h_p
+
+    # Ground Level & Water Level (H.F.L.) calibrated so true 1.5H:1V pitching slope stays crisp & within A1 sheet!
+    y_gl_el = max(y_ab_ftg_top + 6.5, min(y_cap_top - 10.5, y_ab_ftg_top + h_ab_p * 0.36))
+    dy_emb_el = max(16.0, min(38.0, y_frl - y_gl_el))
+    y_gl_el = y_frl - dy_emb_el
+    run_15 = 1.5 * dy_emb_el  # EXACT mathematical 1.5H : 1.0V (33.7 deg) pitching run!
+    y_hfl_el = min(y_cap_top - 4.5, max(y_gl_el + 5.0, y_soff - 7.5))
 
     # Pier cap stepped slightly lower when multi-span river bridge
     pier_drop_p = 5.5 if (n_sp > 1 and spec["is_river"]) else 0.0
@@ -1105,102 +1132,138 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
             cad_text(msp, f"{int(spec['brg_off_mm'])}", el_x0 + 0.5 * b_off_p, y_frl + 17.5, h=1.18, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
             cad_text(msp, f"{int(spec['brg_off_mm'])}", el_x1 - 0.5 * b_off_p, y_frl + 17.5, h=1.18, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
 
-    # Clipped Water Level Line (H.F.L.) ONLY inside clear spans between concrete faces (ZERO piercing shafts!)
-    y_gl_el = y_ab_ftg_top + h_ab_p * 0.32
-    y_hfl_el = min(y_cap_top - 5.0, max(y_gl_el + 5.5, y_soff - 8.0))
+    # Clipped Water Level Line (H.F.L.) & Ground Line (GL) ONLY inside clear spans between concrete faces (ZERO piercing shafts!)
+    # AND place HFL label well clear of DETAIL-'A' leader (in right half of Span 1 or Span 2 if Span 1 narrow)!
     if c["hydraulic_levels"] and spec["is_river"]:
         for s_i in range(n_sp):
-            lx0 = axes_x[s_i] + (0.5 * ab_w_p if s_i == 0 else 0.5 * pr_w_p) + 0.8
-            lx1 = axes_x[s_i + 1] - (0.5 * ab_w_p if s_i == n_sp - 1 else 0.5 * pr_w_p) - 0.8
+            lx0 = (axes_x[0] + b_off_p + 0.5 * ab_w_p + 0.8) if s_i == 0 else (axes_x[s_i] + 0.5 * pr_w_p + 0.8)
+            lx1 = (axes_x[n_sp] - b_off_p - 0.5 * ab_w_p - 0.8) if s_i == n_sp - 1 else (axes_x[s_i + 1] - 0.5 * pr_w_p - 0.8)
             if lx1 > lx0 + 4.0:
                 cad_line(msp, lx0, y_hfl_el, lx1, y_hfl_el, layer="DIMENSIONS")
                 cad_line(msp, lx0, y_gl_el, lx1, y_gl_el, layer="CONC_HIDDEN")
-        xm_w = 0.5 * (axes_x[0] + axes_x[1])
+        sp1_w = axes_x[1] - axes_x[0]
+        if n_sp >= 2 and sp1_w < 115.0:
+            xm_w = 0.5 * (axes_x[1] + axes_x[2])
+        else:
+            xm_w = max(axes_x[0] + b_off_p + 44.0, 0.56 * axes_x[1] + 0.44 * axes_x[0])
+            xm_w = min(xm_w, axes_x[1] - b_off_p - 16.0)
         cad_solid_tri(msp, [(xm_w, y_hfl_el), (xm_w - 1.4, y_hfl_el + 2.2), (xm_w + 1.4, y_hfl_el + 2.2)], layer="DIMENSIONS")
         cad_text(msp, f"HFL {spec['hfl']:.3f}M", xm_w, y_hfl_el + 3.0, h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
         _draw_soil_hatch_sym(msp, xm_w, y_gl_el)
 
-    # Abutments (Wall / Spill-Through / Counterfort) + Foundations (Open / Raft / Pile / Well) + Pitching
-    ret_l_p = max(20.0, min(42.0, spec["L_heel_mm"] * sc_e * 1.05))
+    # Abutments (K-225 REF-Matched: Concentric Stem under CL OF BEARING, Dirt Wall behind CL EXP JOINT, True 1.5:1 Stone Pitching + 1:2 Embankment!)
+    dwt_el = max(1.8, min(3.0, spec["dirt_t_mm"] * sc_e * 1.25))
+    ret_l_p = max(24.0, min(58.0, run_15))
     toe_l_p = max(7.5, min(16.0, spec["L_toe_mm"] * sc_e * 1.05))
+    emb_w_el = 18.0
     for end_i, (ax, sgn_out) in enumerate(((el_x0, -1.0), (el_x1, 1.0))):
+        # Exact structural centerlines:
+        # ax = CL OF EXP. JOINT; x_brg = CL OF BEARING (inside span by brg_off_mm); x_stem = x_brg (CONCENTRIC e=0!)
+        x_exp = ax
+        x_brg = ax - sgn_out * b_off_p
+        x_stem = x_brg
+        x_dw_front = x_exp + sgn_out * 0.45
+        x_dw_back = x_dw_front + sgn_out * dwt_el
+        x_sp_bot = x_stem + sgn_out * 0.5 * ab_w_p
+        x_sp_top = x_sp_bot + sgn_out * run_15
+        if sgn_out < 0:
+            x_sp_top = max(52.0, x_sp_top)
+        else:
+            x_sp_top = min(532.0, x_sp_top)
+
         if bt != "boxb":
+            # Vertical CL OF BEARING through Bearing & Concentric Abutment Stem
+            cad_line(msp, x_brg, y_ab_cap_bot - 2.0, x_brg, y_frl + 15.0, layer="CENTERLINE")
+
             if spec["abut_type"] == "spill":
-                # Spill-Through Open Column Abutment (columns + top beam, slope spills through!)
-                cad_rect(msp, ax - 0.40 * ab_w_p, y_ab_ftg_top, 0.80 * ab_w_p, y_cap_top - y_ab_ftg_top - 4.0, layer="CONC_OUTLINE")
-                cad_rect(msp, ax - 0.72 * ab_w_p, y_cap_top - 4.2, 1.44 * ab_w_p, 4.2, layer="CONC_OUTLINE")
-                cad_text(msp, "SPILL", ax, y_ab_ftg_top + 0.5 * (y_cap_top - y_ab_ftg_top), h=1.15, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
+                cad_rect(msp, x_stem - 0.42 * ab_w_p, y_ab_ftg_top, 0.84 * ab_w_p, y_cap_top - y_ab_ftg_top - 4.0, layer="CONC_OUTLINE")
+                cad_rect(msp, min(x_dw_back, x_stem - sgn_out * 0.65 * ab_w_p), y_cap_top - 4.2, abs((x_stem - sgn_out * 0.65 * ab_w_p) - x_dw_back), 4.2, layer="CONC_OUTLINE")
+                cad_text(msp, "SPILL", x_stem, y_ab_ftg_top + 0.5 * (y_cap_top - y_ab_ftg_top), h=1.15, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
             else:
-                # Solid Wall or Counterfort Abutment Stem + Rear-Haunched Cap + Dirt Wall
-                cad_rect(msp, ax - 0.5 * ab_w_p, y_ab_ftg_top, ab_w_p, y_cap_top - y_ab_ftg_top, layer="CONC_OUTLINE")
+                # Concentric Abutment Stem centered directly beneath Bearing Pedestal (e = 0, Image 1 REF!)
+                cad_rect(msp, x_stem - 0.5 * ab_w_p, y_ab_ftg_top, ab_w_p, y_cap_top - y_ab_ftg_top - 3.2, layer="CONC_OUTLINE")
+                # Rear-Cantilevered Haunched Abutment Cap spanning from Dirt Wall back to Stem front
+                x_cap_f = x_stem - sgn_out * (0.5 * ab_w_p + 1.2)
+                x_cap_r = x_dw_back
                 cad_pl(msp, [
-                    (ax - sgn_out * 0.60 * ab_w_p, y_cap_top),
-                    (ax + sgn_out * 0.85 * ab_w_p, y_cap_top),
-                    (ax + sgn_out * 0.85 * ab_w_p, y_cap_top - 3.6),
-                    (ax + sgn_out * 0.50 * ab_w_p, y_cap_top - 6.0),
-                    (ax - sgn_out * 0.50 * ab_w_p, y_cap_top - 4.0),
-                    (ax - sgn_out * 0.60 * ab_w_p, y_cap_top - 4.0),
+                    (x_cap_f, y_cap_top),
+                    (x_cap_r, y_cap_top),
+                    (x_cap_r, y_cap_top - 2.6),
+                    (x_stem + sgn_out * 0.5 * ab_w_p, y_cap_top - 4.8),
+                    (x_stem - sgn_out * 0.5 * ab_w_p, y_cap_top - 3.2),
+                    (x_cap_f, y_cap_top - 3.2),
                 ], layer="CONC_OUTLINE", close=True)
-                # Dirt wall + Approach corbel
-                x_dw0 = ax + sgn_out * 0.55 * ab_w_p
-                cad_rect(msp, min(x_dw0, x_dw0 + sgn_out * 2.2), y_cap_top, 2.2, y_frl - y_cap_top, layer="CONC_OUTLINE")
+                # Dirt Wall rising from Cap Top to FRL strictly behind Expansion Joint Gap!
+                cad_rect(msp, min(x_dw_front, x_dw_back), y_cap_top, dwt_el, y_frl - y_cap_top, layer="CONC_OUTLINE")
+                # Approach Slab Corbel Bracket behind Dirt Wall
+                cad_pl(msp, [
+                    (x_dw_back, y_frl - 2.4),
+                    (x_dw_back + sgn_out * 2.2, y_frl - 2.4),
+                    (x_dw_back + sgn_out * 2.2, y_frl - 4.0),
+                    (x_dw_back, y_frl - 5.4),
+                ], layer="CONC_OUTLINE", close=True)
                 if spec["abut_type"] == "cfort":
-                    # Counterfort triangular ribs behind abutment stem
-                    x_cf0 = ax + sgn_out * 0.5 * ab_w_p
-                    x_cf1 = x_cf0 + sgn_out * ret_l_p * 0.78
-                    cad_pl(msp, [(x_cf0, y_cap_top - 4.0), (x_cf1, y_ab_ftg_top), (x_cf0, y_ab_ftg_top)], layer="CONC_HIDDEN", close=True)
+                    x_cf0 = x_stem + sgn_out * 0.5 * ab_w_p
+                    x_cf1 = x_cf0 + sgn_out * abs(x_sp_top - x_cf0) * 0.72
+                    cad_pl(msp, [(x_cf0, y_cap_top - 4.8), (x_cf1, y_ab_ftg_top), (x_cf0, y_ab_ftg_top)], layer="CONC_HIDDEN", close=True)
 
             if c["bearings"]:
-                bx_p = ax - sgn_out * b_off_p
-                _draw_mech_bearing(msp, bx_p, y_cap_top, ped_w=4.4, ped_h=brg_stack_p * 0.55, brg_h=brg_stack_p * 0.45)
+                _draw_mech_bearing(msp, x_brg, y_cap_top, ped_w=4.4, ped_h=brg_stack_p * 0.55, brg_h=brg_stack_p * 0.45)
 
-            if c["filter_media"] and spec["abut_type"] != "spill":
-                x_fm0 = ax + sgn_out * (0.55 * ab_w_p + 2.2)
-                x_fm1 = x_fm0 + sgn_out * 4.0
-                # Properly ENCLOSED vertical filter media rectangle!
-                cad_rect(msp, min(x_fm0, x_fm1), y_ab_ftg_top, 4.0, (y_frl - 4.2) - y_ab_ftg_top, layer="CONC_HIDDEN")
-                cad_hatch_polygon(msp, [(x_fm0, y_ab_ftg_top), (x_fm1, y_ab_ftg_top), (x_fm1, y_frl - 4.2), (x_fm0, y_frl - 4.2)], pattern="ANSI31", scale=2.4, layer="CONC_HATCH")
-
-            # Detail-'A' rounded dashed callout enclosure at A1 bearing seat!
+            # Detail-'A' rounded-style dashed callout box cleanly around A1 bearing seat + non-clashing leader!
             if end_i == 0:
-                cad_rect(msp, ax - 11.0, y_cap_top - 5.0, 22.0, (y_frl - y_cap_top) + 8.5, layer="CONC_HIDDEN")
-                cad_leader_arrow(msp, ax + 11.0, y_cap_top + 4.0, ax + 19.0, y_cap_top - 4.0, ax + 24.0, ["DETAIL-'A'"], h=1.45)
+                x_da0 = x_dw_back - 10.0
+                x_da1 = x_brg + 12.0
+                cad_rect(msp, x_da0, y_cap_top - 5.5, x_da1 - x_da0, (y_frl - y_cap_top) + 10.5, layer="CONC_HIDDEN")
+                cad_leader_arrow(msp, x_da1, y_cap_top + 2.5, x_da1 + 7.5, y_cap_top - 3.5, x_da1 + 12.0, ["DETAIL-'A'"], h=1.40)
 
         if c["approach_slab"]:
-            x_ap0 = ax + sgn_out * (0.55 * ab_w_p + 2.2)
-            ap_w_p = max(12.0, min(20.0, spec["approach_l_mm"] * sc_e * 1.15))
+            ap_w_p = max(10.5, min(17.5, spec["approach_l_mm"] * sc_e * 1.15))
+            x_ap0 = x_dw_back
             x_ap1 = x_ap0 + sgn_out * ap_w_p
-            cad_rect(msp, min(x_ap0, x_ap1), y_frl - 2.6, ap_w_p, 2.6, layer="CONC_OUTLINE")
-            cad_rect(msp, min(x_ap0, x_ap1), y_frl - 3.9, ap_w_p, 1.3, layer="CONC_HIDDEN")
+            cad_rect(msp, min(x_ap0, x_ap1), y_frl - 2.4, ap_w_p, 2.4, layer="CONC_OUTLINE")
+            cad_rect(msp, min(x_ap0, x_ap1), y_frl - 3.6, ap_w_p, 1.2, layer="CONC_HIDDEN")
+            if c["crash_barrier"]:
+                cad_pl(msp, [(x_ap0, y_frl), (x_ap1, y_frl), (x_ap1, y_cb_top), (x_ap0, y_cb_top)], layer="CONC_OUTLINE")
+                cad_jagged_break_line(msp, x_ap0 + sgn_out * 1.5, y_frl, x_ap0 + sgn_out * 1.5, y_cb_top, layer="CONC_OUTLINE")
+                if end_i == 0:
+                    cad_leader_arrow(msp, 0.5 * (x_ap0 + x_ap1), y_cb_top, x_ap1 - 8.0, y_cb_top + 7.5, x_ap1 - 14.0, ["RCC CRASH BARRIER (TYP.)"], h=1.22)
             if end_i == 0:
-                cad_dim_h(msp, min(x_ap0, x_ap1), max(x_ap0, x_ap1), y_frl + 9.0, y_frl, f"{int(spec['approach_l_mm'])} APP. SLAB", h=1.25)
-
-        if c["return_walls"]:
-            # Return Wall descends CLEANLY ALL THE WAY DOWN to Footing Top (ZERO floating trapezoid!)
-            x_r0 = ax + sgn_out * 0.5 * ab_w_p
-            x_r1 = x_r0 + sgn_out * ret_l_p
-            cad_pl(msp, [(x_r0, y_frl), (x_r1, y_frl), (x_r1, y_ab_ftg_top), (x_r0, y_ab_ftg_top)], layer="CONC_OUTLINE", close=True)
+                cad_dim_h(msp, min(x_ap0, x_ap1), max(x_ap0, x_ap1), y_frl + 15.5, y_cb_top, f"{int(spec['approach_l_mm'])} APP.", h=1.22)
 
         if c["stone_pitching"]:
-            # Clipped 1:1.5 Stone Pitching strictly on embankment side (STOPPING at abutment face & GL — NEVER piercing shaft!)
-            x_sp_top = ax + sgn_out * (0.5 * ab_w_p + ret_l_p)
-            x_sp_bot = ax + sgn_out * (0.5 * ab_w_p + 0.5) if spec["abut_type"] != "spill" else (ax - sgn_out * toe_l_p * 0.65)
-            cad_line(msp, x_sp_top, y_frl - 3.5, x_sp_bot, y_gl_el, layer="CONC_OUTLINE")
-            cad_line(msp, x_sp_top, y_frl - 5.6, x_sp_bot, y_gl_el - 2.1, layer="CONC_HIDDEN")
-            # Embedded toe key at GL
-            cad_rect(msp, min(x_sp_bot, x_sp_bot + sgn_out * 3.0), y_gl_el - 2.6, 3.0, 2.6, layer="CONC_OUTLINE")
-            _draw_slope_tri(msp, 0.5 * (x_sp_top + x_sp_bot), 0.5 * (y_frl - 3.5 + y_gl_el), sgn_out)
-            # Far outer vertical earth break line
-            x_emb = x_sp_top + sgn_out * 8.0
-            cad_line(msp, x_sp_top, y_frl, x_emb, y_frl, layer="CONC_OUTLINE")
-            cad_jagged_break_line(msp, x_emb, y_gl_el - 2.0, x_emb, y_frl + 1.0, layer="CONC_HIDDEN")
+            x_pt_b = x_sp_bot if spec["abut_type"] != "spill" else (x_stem - sgn_out * toe_l_p * 0.55)
+            thk_p = 2.5
+            cad_line(msp, x_sp_top, y_frl, x_pt_b, y_gl_el, layer="CONC_OUTLINE")
+            cad_line(msp, x_sp_top, y_frl - thk_p, x_pt_b, y_gl_el - thk_p, layer="CONC_OUTLINE")
+            n_st = max(8, int(math.hypot(x_sp_top - x_pt_b, y_frl - y_gl_el) // 4.2))
+            for k_s in range(n_st):
+                t_s = (k_s + 0.5) / n_st
+                xs_b = x_sp_top + t_s * (x_pt_b - x_sp_top)
+                ys_b = y_frl + t_s * (y_gl_el - y_frl) - 0.5 * thk_p
+                cad_circle(msp, xs_b, ys_b, r=0.85, layer="CONC_HIDDEN")
+            toe_k_w = 5.2
+            cad_rect(msp, min(x_pt_b, x_pt_b + sgn_out * toe_k_w), y_gl_el - 4.2, toe_k_w, 4.2, layer="CONC_OUTLINE")
+            cad_hatch_polygon(msp, [
+                (x_pt_b, y_gl_el), (x_pt_b + sgn_out * toe_k_w, y_gl_el),
+                (x_pt_b + sgn_out * toe_k_w, y_gl_el - 4.2), (x_pt_b, y_gl_el - 4.2),
+            ], pattern="ANSI31", scale=1.8, layer="CONC_HATCH")
+            _draw_slope_tri(msp, x_sp_top, y_frl, x_pt_b, y_gl_el, sgn_out)
+            x_emb = x_sp_top + sgn_out * emb_w_el
+            cad_line(msp, x_dw_back, y_frl, x_emb, y_frl, layer="CONC_OUTLINE")
+            cad_line(msp, x_pt_b, y_gl_el, x_emb + sgn_out * 5.0, y_gl_el, layer="CONC_OUTLINE")
+            cad_line(msp, x_sp_top, y_frl, x_sp_top, y_ab_ftg_top if not (spec["is_pile_abut"] or spec["is_well_abut"]) else y_gl_el, layer="CONC_HIDDEN")
+            _draw_embankment_hachures_v(msp, x_sp_top, x_emb, y_frl, y_gl_el)
+            cad_jagged_break_line(msp, x_emb, y_gl_el - 1.5, x_emb, y_frl + 1.5, layer="CONC_OUTLINE")
+        elif c["return_walls"]:
+            cad_rect(msp, min(x_dw_back, x_sp_top), y_ab_ftg_top, abs(x_sp_top - x_dw_back), y_frl - y_ab_ftg_top, layer="CONC_OUTLINE")
 
         if c["foundation"]:
             if spec["is_pile_abut"]:
                 pc_l_p = max(22.0, min(42.0, spec["abut_pc_l_mm"] * sc_e * 1.15))
-                x_pc0 = ax - 0.5 * pc_l_p
+                x_pc0 = x_stem - 0.5 * pc_l_p
                 cad_rect(msp, x_pc0, y_ab_cap_bot, pc_l_p, ab_ftg_h_p, layer="CONC_OUTLINE")
-                cad_rect(msp, x_pc0 - 1.2, y_ab_cap_bot - 1.4, pc_l_p + 2.4, 1.4, layer="CONC_HIDDEN")  # 150 PCC
+                cad_rect(msp, x_pc0 - 1.2, y_ab_cap_bot - 1.4, pc_l_p + 2.4, 1.4, layer="CONC_HIDDEN")
                 p_w = max(3.0, min(5.2, spec["abut_pile_dia_mm"] * sc_e * 1.35))
                 nl = spec["abut_pile_n_long"]
                 for k_p in range(nl):
@@ -1215,27 +1278,26 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
             elif spec["is_well_abut"]:
                 wd_p = max(18.0, min(32.0, spec["well_outer_d_mm"] * sc_e * 1.15))
                 st_p = max(2.6, wd_p * 0.16)
-                cad_rect(msp, ax - 0.55 * wd_p, y_ab_cap_bot, 1.1 * wd_p, ab_ftg_h_p, layer="CONC_OUTLINE")  # Well cap
-                cad_rect(msp, ax - 0.5 * wd_p, y_ab_cap_bot - 20.0, wd_p, 20.0, layer="CONC_OUTLINE")  # Steining
-                cad_rect(msp, ax - 0.5 * wd_p + st_p, y_ab_cap_bot - 16.0, wd_p - 2.0 * st_p, 16.0, layer="CONC_HIDDEN")  # Dredge hole
-                cad_pl(msp, [(ax - 0.5 * wd_p, y_ab_cap_bot - 20.0), (ax - 0.5 * wd_p + st_p, y_ab_cap_bot - 16.0), (ax + 0.5 * wd_p - st_p, y_ab_cap_bot - 16.0), (ax + 0.5 * wd_p, y_ab_cap_bot - 20.0)], layer="CONC_OUTLINE")  # Well curb
+                cad_rect(msp, x_stem - 0.55 * wd_p, y_ab_cap_bot, 1.1 * wd_p, ab_ftg_h_p, layer="CONC_OUTLINE")
+                cad_rect(msp, x_stem - 0.5 * wd_p, y_ab_cap_bot - 20.0, wd_p, 20.0, layer="CONC_OUTLINE")
+                cad_rect(msp, x_stem - 0.5 * wd_p + st_p, y_ab_cap_bot - 16.0, wd_p - 2.0 * st_p, 16.0, layer="CONC_HIDDEN")
+                cad_pl(msp, [(x_stem - 0.5 * wd_p, y_ab_cap_bot - 20.0), (x_stem - 0.5 * wd_p + st_p, y_ab_cap_bot - 16.0), (x_stem + 0.5 * wd_p - st_p, y_ab_cap_bot - 16.0), (x_stem + 0.5 * wd_p, y_ab_cap_bot - 20.0)], layer="CONC_OUTLINE")
             elif spec["found_abut"] == "raft":
-                x_toe = ax - sgn_out * (0.5 * ab_w_p + toe_l_p)
-                x_heel = ax + sgn_out * (0.5 * ab_w_p + ret_l_p)
+                x_toe = x_stem - sgn_out * (0.5 * ab_w_p + toe_l_p)
+                x_heel = x_sp_top
                 cad_rect(msp, min(x_toe, x_heel), y_ab_cap_bot, abs(x_heel - x_toe), ab_ftg_h_p, layer="CONC_OUTLINE")
                 cad_rect(msp, min(x_toe, x_heel) - 1.5, y_ab_cap_bot - 1.6, abs(x_heel - x_toe) + 3.0, 1.6, layer="CONC_HIDDEN")
                 if end_i == 1:
                     tot_f = int(spec["L_toe_mm"] + spec["ab_t_mm"] + spec["L_heel_mm"])
                     cad_dim_h(msp, min(x_toe, x_heel), max(x_toe, x_heel), y_ab_cap_bot - 9.0, y_ab_cap_bot - 1.6, f"RAFT {tot_f} ({int(spec['L_toe_mm'])}+{int(spec['ab_t_mm'])}+{int(spec['L_heel_mm'])})", h=1.25)
             else:
-                # Asymmetric 2-Step Sloped Open Footing + 100mm PCC + Vertical & Horizontal Dims!
-                x_toe = ax - sgn_out * (0.5 * ab_w_p + toe_l_p)
-                x_heel = ax + sgn_out * (0.5 * ab_w_p + ret_l_p)
-                y_ed = y_ab_cap_bot + ab_ftg_h_p * 0.50
+                x_toe = x_stem - sgn_out * (0.5 * ab_w_p + toe_l_p)
+                x_heel = x_sp_top
+                y_ed = y_ab_cap_bot + ab_ftg_h_p * 0.48
                 cad_pl(msp, [
                     (x_toe, y_ab_cap_bot), (x_heel, y_ab_cap_bot), (x_heel, y_ed),
-                    (ax + sgn_out * 0.5 * ab_w_p, y_ab_ftg_top),
-                    (ax - sgn_out * 0.5 * ab_w_p, y_ab_ftg_top), (x_toe, y_ed),
+                    (x_stem + sgn_out * 0.5 * ab_w_p, y_ab_ftg_top),
+                    (x_stem - sgn_out * 0.5 * ab_w_p, y_ab_ftg_top), (x_toe, y_ed),
                 ], layer="CONC_OUTLINE", close=True)
                 cad_rect(msp, min(x_toe, x_heel) - 1.5, y_ab_cap_bot - 1.6, abs(x_heel - x_toe) + 3.0, 1.6, layer="CONC_HIDDEN")
                 if end_i == 1:
@@ -1296,9 +1358,9 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
                     ], layer="CONC_OUTLINE", close=True)
                     cad_rect(msp, px - 13.0, y_pr_cap_bot - 1.3, 26.0, 1.3, layer="CONC_HIDDEN")
 
-    # Right-Side Elevation RL Datum Markers (Proper Separation: Pile Cap Top/Bot vs Founding Level!)
+    # Right-Side Elevation RL Datum Markers (strictly clear of Right Embankment & Legend Box!)
     if c["hydraulic_levels"]:
-        x_rl = min(566.0, el_x1 + ret_l_p + 10.0)
+        x_rl = min(560.0, min(532.0, el_x1 - b_off_p + 0.5 * ab_w_p + run_15) + emb_w_el + 5.0)
         rl_items = [
             (y_frl, f"F.R.L.={spec['frl']:.3f}M"),
             (y_cap_top, f"ABUT CAP TOP={spec['cap_top_rl']:.3f}M"),
@@ -1355,25 +1417,32 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
     cad_title_underlined(msp, "LONGITUDINAL ELEVATION OF PROPOSED BRIDGE", f"(SCALE 1:{sc_e_inv})", el_xc, y_el_title, h=2.3)
 
     # --- ZONE B (BOTTOM-LEFT): SPLIT PLAN (HALF TOP PLAN | HALF BOTTOM PLAN) ---
-    pl_yc = 192.0
-    pl_dw = max(44.0, min(86.0, spec["deck_w_mm"] * sc_e * 1.45))
+    pl_yc = 184.0
+    pl_dw = max(44.0, min(78.0, spec["deck_w_mm"] * sc_e * 1.38))
     pl_hw = 0.5 * pl_dw
     pl_xm = el_xc
     skew_rad = math.radians(max(-35.0, min(35.0, spec["skew_deg"])))
     dx_sk = pl_hw * math.tan(skew_rad)
+    # True orthographic return/quarter-cone horizontal reach aligned with Elevation!
+    L_ret_pl = max(22.0, min(46.0, abs(el_x0 - max(52.0, el_x0 + b_off_p - 0.5 * ab_w_p - run_15))))
+    ry_qc = max(18.0, min(26.0, L_ret_pl * 0.68))
+    emb_w_pl = 16.0
 
     def _sk(x: float, y: float) -> tuple[float, float]:
         return (x + (y - pl_yc) * math.tan(skew_rad), y)
 
     # Longitudinal Centerline & Vertical Split Line
-    cad_line(msp, el_x0 - ret_l_p - 12.0, pl_yc, el_x1 + ret_l_p + 12.0, pl_yc, layer="CENTERLINE")
-    cad_line(msp, pl_xm, pl_yc - pl_hw - 22.0, pl_xm, pl_yc + pl_hw + 22.0, layer="CENTERLINE")
+    cad_line(msp, max(30.0, el_x0 - L_ret_pl - emb_w_pl - 6.0), pl_yc, min(598.0, el_x1 + L_ret_pl + 16.0), pl_yc, layer="CENTERLINE")
+    cad_line(msp, pl_xm, pl_yc - pl_hw - 20.0, pl_xm, pl_yc + pl_hw + (ry_qc + 8.0 if c["stone_pitching"] else 16.0), layer="CENTERLINE")
 
-    # Plan Support Grid Bubbles (A1..A2) cleanly above Plan
+    # Plan Support Grid Bubbles (A1..A2) STRICTLY ABOVE Quarter-Cone Outer Boulder Arc (ZERO overlap, Image 4 REF!)
+    y_qc_outer_top = pl_yc + pl_hw + (ry_qc + 4.5 if c["stone_pitching"] else 4.0)
+    y_dim_pl_top = y_qc_outer_top + 5.5
+    y_bub_pl = y_dim_pl_top + 10.5
     for idx_a, ax in enumerate(axes_x):
         lbl_a = "A1" if idx_a == 0 else ("A2" if idx_a == n_sp else f"P{idx_a}")
-        cad_circle(msp, ax + dx_sk, pl_yc + pl_hw + 25.0, r=4.2, layer="CALLOUT_BUBBLE")
-        cad_text(msp, lbl_a, ax + dx_sk, pl_yc + pl_hw + 25.0, h=1.9, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_circle(msp, ax + dx_sk, y_bub_pl, r=4.2, layer="CALLOUT_BUBBLE")
+        cad_text(msp, lbl_a, ax + dx_sk, y_bub_pl, h=1.9, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
 
     # LEFT HALF (HALF TOP PLAN: el_x0 .. pl_xm) — Skew-Aware Parallelogram!
     cad_pl(msp, [_sk(el_x0, pl_yc - pl_hw), (pl_xm, pl_yc - pl_hw), (pl_xm, pl_yc + pl_hw), _sk(el_x0, pl_yc + pl_hw)], layer="CONC_OUTLINE", close=True)
@@ -1438,8 +1507,8 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
         if len(ds_xs) >= 2:
             cad_dim_h(msp, ds_xs[0], ds_xs[1], pl_yc - pl_hw + 9.0, pl_yc - pl_hw + 4.0, "5000 (TYP.)", h=1.15)
 
-    # RCC Approach Slab with standard diagonal X-lines & clean offset text (ZERO CL collision!)
-    ap_pl_w = max(13.0, min(20.0, spec["approach_l_mm"] * sc_e * 1.15))
+    # RCC Approach Slab + Approach Road Extension + Return Wall Strips (450/300) up to Quarter-Cone Apex (Image 4 REF!)
+    ap_pl_w = max(11.0, min(17.5, spec["approach_l_mm"] * sc_e * 1.15))
     if c["approach_slab"]:
         p_a0 = _sk(el_x0 - ap_pl_w, pl_yc - pl_hw + 2.0)
         p_a1 = _sk(el_x0, pl_yc - pl_hw + 2.0)
@@ -1448,25 +1517,56 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
         cad_pl(msp, [p_a0, p_a1, p_a2, p_a3], layer="CONC_OUTLINE", close=True)
         cad_line(msp, *p_a0, *p_a2, layer="CONC_HIDDEN")
         cad_line(msp, *p_a1, *p_a3, layer="CONC_HIDDEN")
-        cad_text(msp, "RCC APPROACH", el_x0 - 0.5 * ap_pl_w + 0.42 * dx_sk, pl_yc + pl_hw * 0.42, h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
-        cad_text(msp, "SLAB", el_x0 - 0.5 * ap_pl_w - 0.42 * dx_sk, pl_yc - pl_hw * 0.42, h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
-        if not c["stone_pitching"]:
-            cad_dim_h(msp, p_a3[0], p_a2[0], pl_yc + pl_hw + 9.0, pl_yc + pl_hw - 2.0, f"{int(spec['approach_l_mm'])} APP.", h=1.2)
+        cad_text(msp, "RCC APPROACH", el_x0 - 0.5 * ap_pl_w + 0.42 * dx_sk, pl_yc + pl_hw * 0.42, h=1.22, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
+        cad_text(msp, "SLAB", el_x0 - 0.5 * ap_pl_w - 0.42 * dx_sk, pl_yc - pl_hw * 0.42, h=1.22, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
+    # Return Walls & Highway Approach Edges continuing from A1 back past Approach Slab to Quarter-Cone Apex + Embankment Break!
+    x_qc_apex = el_x0 - L_ret_pl
+    x_emb_pl = max(44.0, x_qc_apex - emb_w_pl)
+    for sgn_y in (-1.0, 1.0):
+        y_edge = pl_yc + sgn_y * pl_hw
+        y_rw_in = pl_yc + sgn_y * (pl_hw - 2.0)
+        p_e0, p_e1, p_e2 = _sk(x_emb_pl, y_edge), _sk(x_qc_apex, y_edge), _sk(el_x0, y_edge)
+        cad_line(msp, *p_e0, *p_e2, layer="CONC_OUTLINE")
+        if c["return_walls"]:
+            p_r1, p_r2 = _sk(x_qc_apex, y_rw_in), _sk(el_x0, y_rw_in)
+            cad_line(msp, *p_r1, *p_r2, layer="CONC_OUTLINE")
+            cad_line(msp, *p_e1, *p_r1, layer="CONC_OUTLINE")
 
-    # Quarter-Cone Embankment Pitching with Curved Boulder Border Band + 1:1.5 & 1:2 Slope Labels!
+    # TRUE FORWARD-ARCING QUARTER-CONE (Apex at Return Wall Tail, Arcing FORWARD to A1!) + 1:2 Embankment Slope (Image 4 REF!)
     if c["stone_pitching"]:
-        r_qc = max(20.0, min(32.0, ret_l_p * 0.85))
         for sgn_y in (-1.0, 1.0):
-            cx_q, cy_q = _sk(el_x0, pl_yc + sgn_y * pl_hw)
-            pts_in = [(cx_q - r_qc * math.sin(k * math.pi / 24.0), cy_q + sgn_y * r_qc * math.cos(k * math.pi / 24.0)) for k in range(13)]
-            pts_out = [(cx_q - (r_qc + 3.2) * math.sin(k * math.pi / 24.0), cy_q + sgn_y * (r_qc + 3.2) * math.cos(k * math.pi / 24.0)) for k in range(13)]
+            cx_q, cy_q = _sk(x_qc_apex, pl_yc + sgn_y * pl_hw)
+            rx_q = L_ret_pl
+            ry_q = ry_qc
+            n_seg = 16
+            pts_in = [(cx_q + rx_q * math.sin(k * math.pi / (2.0 * n_seg)), cy_q + sgn_y * ry_q * math.cos(k * math.pi / (2.0 * n_seg))) for k in range(n_seg + 1)]
+            pts_out = [(cx_q + (rx_q + 3.4) * math.sin(k * math.pi / (2.0 * n_seg)), cy_q + sgn_y * (ry_q + 3.4) * math.cos(k * math.pi / (2.0 * n_seg))) for k in range(n_seg + 1)]
             cad_pl(msp, pts_in, layer="CONC_OUTLINE")
             cad_pl(msp, pts_out, layer="CONC_OUTLINE")
-            for k_r in range(1, 12, 2):
-                cad_line(msp, cx_q, cy_q, pts_in[k_r][0], pts_in[k_r][1], layer="CONC_HIDDEN")
-                # Boulder circles along outer toe band
-                cad_circle(msp, 0.5 * (pts_in[k_r][0] + pts_out[k_r][0]), 0.5 * (pts_in[k_r][1] + pts_out[k_r][1]), r=1.1, layer="CONC_OUTLINE")
-            cad_text(msp, "1:1.5", cx_q - r_qc * 0.48, cy_q + sgn_y * r_qc * 0.48, h=1.2, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+            cad_line(msp, *pts_in[0], *pts_out[0], layer="CONC_OUTLINE")
+            cad_line(msp, *pts_in[-1], *pts_out[-1], layer="CONC_OUTLINE")
+            for k_r in range(1, n_seg):
+                frac_ray = 0.90 if (k_r % 2 == 1) else 0.58
+                rx_end = cx_q + frac_ray * (pts_in[k_r][0] - cx_q)
+                ry_end = cy_q + frac_ray * (pts_in[k_r][1] - cy_q)
+                cad_line(msp, cx_q, cy_q, rx_end, ry_end, layer="CONC_HIDDEN")
+                if k_r % 2 == 1:
+                    cad_circle(msp, 0.5 * (pts_in[k_r][0] + pts_out[k_r][0]), 0.5 * (pts_in[k_r][1] + pts_out[k_r][1]), r=1.15, layer="CONC_OUTLINE")
+            y_lbl_15 = cy_q + sgn_y * 3.8
+            cad_line(msp, cx_q + rx_q * 0.48, y_lbl_15, cx_q + rx_q * 0.80, y_lbl_15, layer="TEXT_NOTE")
+            cad_solid_tri(msp, [(cx_q + rx_q * 0.82, y_lbl_15), (cx_q + rx_q * 0.72, y_lbl_15 + 0.8), (cx_q + rx_q * 0.72, y_lbl_15 - 0.8)], layer="TEXT_NOTE")
+            cad_text(msp, "1:1.5", cx_q + rx_q * 0.62, y_lbl_15 + (1.2 if sgn_y > 0 else -1.2), h=1.18, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER if sgn_y > 0 else TextEntityAlignment.TOP_CENTER)
+
+            x_e_l = cx_q - emb_w_pl
+            cad_line(msp, x_e_l, cy_q + sgn_y * ry_q, cx_q, cy_q + sgn_y * ry_q, layer="CONC_OUTLINE")
+            cad_line(msp, cx_q, cy_q, cx_q, cy_q + sgn_y * ry_q, layer="CONC_OUTLINE")
+            n_eh = max(4, int(emb_w_pl // 2.8))
+            for ih in range(1, n_eh):
+                xh = x_e_l + ih * (emb_w_pl / n_eh)
+                f_eh = 0.88 if (ih % 2 == 1) else 0.52
+                cad_line(msp, xh, cy_q, xh, cy_q + sgn_y * f_eh * ry_q, layer="CONC_HIDDEN")
+            cad_text(msp, "1:2", x_e_l + 0.45 * emb_w_pl, cy_q + sgn_y * 0.52 * ry_q, h=1.15, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_jagged_break_line(msp, _sk(x_emb_pl, pl_yc - pl_hw)[0], pl_yc - pl_hw - ry_qc - 2.0, _sk(x_emb_pl, pl_yc + pl_hw)[0], pl_yc + pl_hw + ry_qc + 2.0, layer="CONC_OUTLINE")
 
     # FLOW DIRECTION Arrow (U/S -> D/S) cleanly inside river plan
     if spec["is_river"]:
@@ -1477,14 +1577,14 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
         cad_text(msp, "U/S", xf_ar, pl_yc + pl_hw + 9.0, h=1.7, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
         cad_text(msp, "D/S", xf_ar, pl_yc - pl_hw - 9.0, h=1.7, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
 
-    # RIGHT HALF (HALF BOTTOM PLAN: pl_xm .. el_x1 — True Foundations for ALL Right & Center Piers + A2!)
+    # RIGHT HALF (HALF BOTTOM PLAN: pl_xm .. el_x1 — True Foundations for ALL Right & Center Piers + Concentric A2!)
     cad_pl(msp, [(pl_xm, pl_yc - pl_hw), _sk(el_x1, pl_yc - pl_hw), _sk(el_x1, pl_yc + pl_hw), (pl_xm, pl_yc + pl_hw)], layer="CONC_HIDDEN", close=True)
+    x_a2_stem = el_x1 - b_off_p
     if c["foundation"]:
-        # A2 Foundation Plan
         if spec["is_pile_abut"]:
             pc_w_p = pl_dw + 8.0
             pc_l_p = max(22.0, min(42.0, spec["abut_pc_l_mm"] * sc_e * 1.15))
-            x_pc0 = el_x1 - 0.5 * pc_l_p
+            x_pc0 = x_a2_stem - 0.5 * pc_l_p
             cad_rect(msp, x_pc0, pl_yc - 0.5 * pc_w_p, pc_l_p, pc_w_p, layer="CONC_OUTLINE")
             p_r = max(1.8, min(3.0, 0.5 * spec["abut_pile_dia_mm"] * sc_e * 1.35))
             nl, nt = spec["abut_pile_n_long"], spec["abut_pile_n_trans"]
@@ -1492,39 +1592,36 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
                 px_c = x_pc0 + (0.16 + ix * (0.68 / max(1, nl - 1))) * pc_l_p
                 for iy in range(nt):
                     py_c = (pl_yc - 0.5 * pc_w_p) + (0.16 + iy * (0.68 / max(1, nt - 1))) * pc_w_p
-                    # Buried piles shown cleanly on CONC_HIDDEN (never overlapping return walls!)
                     cad_circle(msp, px_c, py_c, r=p_r, layer="CONC_HIDDEN")
             cad_dim_h(msp, x_pc0, x_pc0 + pc_l_p, pl_yc - 0.5 * pc_w_p - 9.0, pl_yc - 0.5 * pc_w_p, f"{int(spec['abut_pc_l_mm'])} ({nl}x{nt} PILES)", h=1.2)
         elif spec["is_well_abut"]:
             wr_o = max(10.0, min(16.0, 0.5 * spec["well_outer_d_mm"] * sc_e * 1.15))
             wr_i = wr_o * (spec["well_inner_d_mm"] / max(1000.0, spec["well_outer_d_mm"]))
-            cad_circle(msp, el_x1, pl_yc, r=wr_o, layer="CONC_OUTLINE")
-            cad_circle(msp, el_x1, pl_yc, r=wr_i, layer="CONC_HIDDEN")
+            cad_circle(msp, x_a2_stem, pl_yc, r=wr_o, layer="CONC_OUTLINE")
+            cad_circle(msp, x_a2_stem, pl_yc, r=wr_i, layer="CONC_HIDDEN")
         else:
-            x_f0 = el_x1 - toe_l_p - 0.5 * ab_w_p
-            f_len_p = toe_l_p + ab_w_p + ret_l_p
+            x_f0 = x_a2_stem - toe_l_p - 0.5 * ab_w_p
+            f_len_p = toe_l_p + ab_w_p + L_ret_pl
             cad_pl(msp, [_sk(x_f0, pl_yc - pl_hw), _sk(x_f0 + f_len_p, pl_yc - pl_hw), _sk(x_f0 + f_len_p, pl_yc + pl_hw), _sk(x_f0, pl_yc + pl_hw)], layer="CONC_OUTLINE", close=True)
             tot_f = int(spec["L_toe_mm"] + spec["ab_t_mm"] + spec["L_heel_mm"])
             cad_dim_h(msp, x_f0, x_f0 + f_len_p, pl_yc - pl_hw - 9.5, pl_yc - pl_hw, f"{tot_f} ({int(spec['L_toe_mm'])}+{int(spec['ab_t_mm'])}+{int(spec['L_heel_mm'])})", h=1.25)
             cad_dim_v(msp, pl_yc - pl_hw, pl_yc + pl_hw, x_f0 + f_len_p + 10.0, x_f0 + f_len_p, f"{int(spec['deck_w_mm'])}", h=1.25)
 
-        # Hatched A2 Abutment Wall Stem (or Spill Columns / Counterforts!)
         if spec["abut_type"] == "spill":
             for iy in (-0.62, 0.0, 0.62):
-                cad_circle(msp, el_x1, pl_yc + iy * pl_hw, r=max(2.2, 0.45 * ab_w_p), layer="CONC_OUTLINE")
+                cad_circle(msp, x_a2_stem, pl_yc + iy * pl_hw, r=max(2.2, 0.45 * ab_w_p), layer="CONC_OUTLINE")
         else:
-            st_pts = [_sk(el_x1 - 0.5 * ab_w_p, pl_yc - pl_hw), _sk(el_x1 + 0.5 * ab_w_p, pl_yc - pl_hw), _sk(el_x1 + 0.5 * ab_w_p, pl_yc + pl_hw), _sk(el_x1 - 0.5 * ab_w_p, pl_yc + pl_hw)]
+            st_pts = [_sk(x_a2_stem - 0.5 * ab_w_p, pl_yc - pl_hw), _sk(x_a2_stem + 0.5 * ab_w_p, pl_yc - pl_hw), _sk(x_a2_stem + 0.5 * ab_w_p, pl_yc + pl_hw), _sk(x_a2_stem - 0.5 * ab_w_p, pl_yc + pl_hw)]
             cad_pl(msp, st_pts, layer="CONC_OUTLINE", close=True)
             cad_hatch_polygon(msp, st_pts, pattern="ANSI31", scale=2.6, layer="CONC_HATCH")
             if spec["abut_type"] == "cfort":
                 for iy in (-0.55, 0.0, 0.55):
-                    cad_rect(msp, el_x1 + 0.5 * ab_w_p, pl_yc + iy * pl_hw - 1.5, ret_l_p * 0.72, 3.0, layer="CONC_OUTLINE")
+                    cad_rect(msp, x_a2_stem + 0.5 * ab_w_p, pl_yc + iy * pl_hw - 1.5, L_ret_pl * 0.72, 3.0, layer="CONC_OUTLINE")
         if c["return_walls"]:
-            # Return walls seated strictly OUTSIDE pile grid / along outer deck edges!
             for sgn_y in (-1.0, 1.0):
                 ry0 = (pl_yc + pl_hw - 2.6) if sgn_y > 0 else (pl_yc - pl_hw)
-                x_rw0 = el_x1 + 0.5 * ab_w_p
-                cad_rect(msp, x_rw0, ry0, ret_l_p, 2.6, layer="CONC_OUTLINE")
+                x_rw0 = x_a2_stem + 0.5 * ab_w_p
+                cad_rect(msp, x_rw0, ry0, L_ret_pl, 2.6, layer="CONC_OUTLINE")
 
     # ALL Intermediate Piers at OR right of Split Line (`px_p >= pl_xm - 1.0` — fixes missing center pier on 2-span bridges!)
     if n_sp > 1 and bt != "boxb":
@@ -1568,17 +1665,18 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
     x_cut1 = min(el_x1 - 20.0, pl_xm + 0.42 * (el_x1 - pl_xm))
     cad_cut_marker(msp, "1", x_cut1, pl_yc + pl_hw + 14.0, pl_yc - pl_hw - 14.0, direction=1)
 
-    # Full Deck Width & Carriageway Dimensions on Far Left (offset cleanly outside approach slab & skew corner!)
-    x_left_ref = min(_sk(el_x0, pl_yc - pl_hw)[0], _sk(el_x0, pl_yc + pl_hw)[0]) - (ap_pl_w if c["approach_slab"] else 0.0)
-    x_dv1 = max(32.0, x_left_ref - 15.0)
-    cad_dim_v(msp, pl_yc - pl_hw, pl_yc + pl_hw, x_dv1, x_left_ref, f"{int(spec['deck_w_mm'])} DECK WIDTH", h=1.40, outside_shift=0.0)
+    # Full Deck Width & Carriageway Dimensions cleanly to the LEFT of Approach Embankment Break Line (ZERO skew-line touch!)
+    x_left_edge = min(_sk(x_emb_pl, pl_yc - pl_hw)[0], _sk(x_emb_pl, pl_yc + pl_hw)[0])
+    x_dv_deck = max(30.0, x_left_edge - 12.5)
+    x_dv_cw = max(36.0, x_left_edge - 5.0)
+    cad_dim_v(msp, pl_yc - pl_hw, pl_yc + pl_hw, x_dv_deck, x_left_edge, f"{int(spec['deck_w_mm'])} DECK WIDTH", h=1.35, outside_shift=0.0)
     cw_hw_p = pl_hw * (spec["cw_w_mm"] / spec["deck_w_mm"])
-    cad_dim_v(msp, pl_yc - cw_hw_p, pl_yc + cw_hw_p, x_dv1 + 8.0, x_left_ref, f"{int(spec['cw_w_mm'])} CW", h=1.25, outside_shift=0.0)
-    # Overall Bridge Length (placed slightly left of vertical split CL so CL never strikes text!)
-    cad_dim_h(msp, el_x0, el_x1, pl_yc + pl_hw + 16.5, pl_yc + pl_hw, f"{int(L_tot)} C/C OF EXP. JOINT" + (f" (SKEW {spec['skew_deg']:g} DEG)" if abs(spec["skew_deg"]) > 0.1 else ""), h=1.55)
+    cad_dim_v(msp, pl_yc - cw_hw_p, pl_yc + cw_hw_p, x_dv_cw, x_left_edge, f"{int(spec['cw_w_mm'])} CW", h=1.22, outside_shift=0.0)
+    # Overall Bridge Length cleanly ABOVE Quarter-Cone Boulder Arc (ZERO overlap with Quarter-Cone or A1 bubble!)
+    cad_dim_h(msp, el_x0, el_x1, y_dim_pl_top, pl_yc + pl_hw, f"{int(L_tot)} C/C OF EXP. JOINT" + (f" (SKEW {spec['skew_deg']:g} DEG)" if abs(spec["skew_deg"]) > 0.1 else ""), h=1.55)
 
-    # CAD Double-Barb Split Plan Arrows (ZERO crude ASCII `<--` / `-->`!)
-    y_sp_arr = pl_yc - pl_hw - 23.0
+    # CAD Double-Barb Split Plan Arrows (cleanly below bottom quarter-cone!)
+    y_sp_arr = pl_yc - pl_hw - (ry_qc + 9.0 if c["stone_pitching"] else 20.0)
     cad_dot(msp, pl_xm, y_sp_arr, r=1.8, layer="CONC_OUTLINE")
     cad_line(msp, pl_xm - 56.0, y_sp_arr, pl_xm - 3.0, y_sp_arr, layer="TEXT_TITLE")
     cad_solid_tri(msp, [(pl_xm - 56.0, y_sp_arr), (pl_xm - 52.0, y_sp_arr + 1.1), (pl_xm - 52.0, y_sp_arr - 1.1)], layer="TEXT_TITLE")
