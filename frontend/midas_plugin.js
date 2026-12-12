@@ -3017,12 +3017,22 @@
     };
   }
 
+  function _getLiveCompShapes() {
+    try {
+      if (window.DL_COMP_SHAPES && typeof window.DL_COMP_SHAPES.get === "function") {
+        return window.DL_COMP_SHAPES.get();
+      }
+    } catch (_) {}
+    return null;
+  }
+
   async function _runStandardGadRender() {
     if (state.gadStdLoading) return;
     state.gadStdLoading = true;
     renderDrawingsPanel();
     try {
       const snapNow = snapshotStage1();
+      const shapesNow = _getLiveCompShapes();
       const res = await apiJson("/api/export/standard-gad/render", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -3030,13 +3040,14 @@
           P: snapNow.P,
           res: snapNow.res || snapNow.R || {},
           geometry_3d: snapNow.geometry_3d || null,
+          component_shapes: shapesNow,
           gad_components: state.gadComponents,
           gad_custom_notes: state.gadCustomNotes,
           title_meta: state.gfcMeta,
         }),
       });
       state.gadStdResult = res;
-      state.gadStdSig = _computeLive3DSignature(snapNow) + "|" + JSON.stringify(snapNow.P || {}) + "|" + JSON.stringify(state.gadComponents) + "|" + (state.gadCustomNotes || []).join(";");
+      state.gadStdSig = _computeLive3DSignature(snapNow) + "|" + JSON.stringify(snapNow.P || {}) + "|" + JSON.stringify(shapesNow || {}) + "|" + JSON.stringify(state.gadComponents) + "|" + (state.gadCustomNotes || []).join(";");
       if (typeof toast === "function") toast("✓ Standard Parametric 2D GAD (SH-01 & SH-02) refreshed!");
     } catch (err) {
       if (typeof toast === "function") toast("Standard GAD render failed: " + err.message, true);
@@ -3250,8 +3261,10 @@
       if (s.includes("raft")) return "Raft Fdn";
       return "Open Footing";
     };
-    const fAb = _fndName(P0.foundAbut || P0.af || P0.found || "open");
-    const fPr = _fndName(P0.foundPier || P0.pf || P0.foundAbut || P0.af || "open");
+    const _rawFA = (P0.foundAbut && P0.foundAbut !== "auto") ? P0.foundAbut : ((res0.ab && res0.ab.kind) || (res0.abL && res0.abL.kind) || P0.af || P0.found || "open");
+    const _rawFP = (P0.foundPier && P0.foundPier !== "auto") ? P0.foundPier : ((res0.pier && res0.pier.kind) || (res0.piers && res0.piers[0] && res0.piers[0].kind) || P0.pf || _rawFA);
+    const fAb = _fndName(_rawFA);
+    const fPr = _fndName(_rawFP);
     const fndLbl = (nSp > 1 && fAb !== fPr) ? `Abut: ${fAb} / Pier: ${fPr}` : fAb;
     // Auto-sync Footpath chip whenever Stage-1 P.foot changes (user can still toggle manually afterwards!)
     const s1FootVal = P0.foot != null ? (Number(P0.foot) > 0) : Boolean(P0.footpath);
@@ -3691,8 +3704,8 @@
     const btn3d2dGad = document.getElementById("m-btn-3d2d-gad-render");
     if (btn3d2dGad) btn3d2dGad.onclick = () => _run3dTo2dGadRender();
 
-    // Auto-render Standard GAD on first open of Tab 1 (or when ANY Stage-1 bridge variable changed!)
-    const curGadSig = live3DSig + "|" + JSON.stringify(snap.P || {}) + "|" + JSON.stringify(state.gadComponents) + "|" + (state.gadCustomNotes || []).join(";");
+    // Auto-render Standard GAD on first open of Tab 1 (or when ANY Stage-1 bridge variable or Component Shape changed!)
+    const curGadSig = live3DSig + "|" + JSON.stringify(snap.P || {}) + "|" + JSON.stringify(_getLiveCompShapes() || {}) + "|" + JSON.stringify(state.gadComponents) + "|" + (state.gadCustomNotes || []).join(";");
     if (curTab === "gad" && (state.gadMode || "standard") === "standard" && !state.gadStdLoading && (!state.gadStdResult || state.gadStdSig !== curGadSig)) {
       _runStandardGadRender();
     }

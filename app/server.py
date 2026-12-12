@@ -2982,6 +2982,13 @@ def api_export_standard_gad_render(payload: dict[str, Any]) -> dict[str, Any]:
         app_P = req.get("P") if isinstance(req.get("P"), dict) else {}
         app_res = req.get("res") if isinstance(req.get("res"), dict) else {}
         geometry_3d = req.get("geometry_3d") if isinstance(req.get("geometry_3d"), dict) else None
+        comp_shapes = req.get("component_shapes") if isinstance(req.get("component_shapes"), dict) else None
+        if comp_shapes is None:
+            try:
+                from app.user_settings import load_component_shapes
+                comp_shapes = load_component_shapes()
+            except Exception:
+                comp_shapes = None
         gad_comps = req.get("gad_components") if isinstance(req.get("gad_components"), dict) else None
         meta = req.get("title_meta") if isinstance(req.get("title_meta"), dict) else (req.get("meta") if isinstance(req.get("meta"), dict) else None)
         custom_notes = req.get("gad_custom_notes") if isinstance(req.get("gad_custom_notes"), list) else None
@@ -2996,6 +3003,7 @@ def api_export_standard_gad_render(payload: dict[str, Any]) -> dict[str, Any]:
             meta=meta,
             custom_notes=custom_notes,
             geometry_3d=geometry_3d,
+            component_shapes=comp_shapes,
             render_previews=bool(req.get("render_previews", True)),
         )
         ts = int(time.time() * 1000)
@@ -3050,6 +3058,14 @@ def api_export_standard_gad_render(payload: dict[str, Any]) -> dict[str, Any]:
                 "found_pier": pack["spec"]["found_pier"],
                 "found_abut": pack["spec"]["found_abut"],
                 "fnd_summary": pack["spec"]["fnd_summary"],
+                "footing_profile": pack["spec"]["footing_profile"],
+                "footing_collar_mm": pack["spec"]["footing_collar_mm"],
+                "footing_edge_ratio": pack["spec"]["footing_edge_ratio"],
+                "abut_cap_profile": pack["spec"]["abut_cap_profile"],
+                "pier_cap_profile": pack["spec"]["pier_cap_profile"],
+                "pier_wall_cutwater": pack["spec"]["pier_wall_cutwater"],
+                "wing_wall_type": pack["spec"]["wing_wall_type"],
+                "wing_slope_ratio": pack["spec"]["wing_slope_ratio"],
                 "skew_deg": pack["spec"]["skew_deg"],
                 "is_pile": pack["spec"]["is_pile"],
                 "frl": pack["spec"]["frl"],
