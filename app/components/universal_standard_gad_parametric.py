@@ -1525,19 +1525,22 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
                 cad_line(msp, sx0, y_frl - dk_p, sx1, y_frl - dk_p, layer="CONC_OUTLINE")
 
                 if bt in ("splate", "sbox"):
-                    # Top & Bottom steel flange lines + STRICTLY CLIPPED vertical web stiffeners + 3 Bolted Field Splices!
+                    # Top & Bottom steel flange lines + STRICTLY CLIPPED vertical web stiffeners + 4 Bolted Field Splices (01 ASTRA 36m!)
                     fl_p = max(0.9, D_sup_p * 0.08)
                     y_st_bot = y_soff + fl_p
                     y_st_top = y_frl - dk_p - fl_p
                     cad_line(msp, sx0, y_st_bot, sx1, y_st_bot, layer="CONC_OUTLINE")
                     cad_line(msp, sx0, y_st_top, sx1, y_st_top, layer="CONC_OUTLINE")
-                    n_stf = max(6, min(14, int(sp_w_p // 14.0)))
+                    n_stf = max(6, min(16, int(sp_w_p // 12.0)))
                     for k_st in range(1, n_stf):
                         xs_t = sx0 + k_st * sp_w_p / n_stf
                         cad_line(msp, xs_t, y_st_bot, xs_t, y_st_top, layer="CONC_HIDDEN")
-                    for f_sp in (0.25, 0.50, 0.75):
+                    sp_fracs = (0.20, 0.40, 0.60, 0.80) if float(spec.get("max_span_m") or 36.0) >= 32.0 else ((0.25, 0.50, 0.75) if float(spec.get("max_span_m") or 36.0) >= 22.0 else (0.33, 0.67))
+                    for f_sp in sp_fracs:
                         xs_p = sx0 + f_sp * sp_w_p
                         cad_rect(msp, xs_p - 1.3, y_st_bot + 0.4, 2.6, max(2.0, y_st_top - y_st_bot - 0.8), layer="CONC_OUTLINE")
+                        cad_line(msp, xs_p - 1.7, y_soff - 0.35, xs_p + 1.7, y_soff - 0.35, layer="CONC_OUTLINE")
+                        cad_line(msp, xs_p - 1.7, y_frl - dk_p + 0.35, xs_p + 1.7, y_frl - dk_p + 0.35, layer="CONC_OUTLINE")
                 elif bt == "truss":
                     # Open-Web Pratt/Warren Steel Truss rising cleanly above deck!
                     n_pan = max(6, min(12, int(sp_w_p // 18.0)))
@@ -3115,17 +3118,27 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
                 (_dk_soff(gx_mm) - dg_p if is_one_way_s1 else y_g_bot)
                 for gx_mm in spec["girder_xs"]
             ]
-            # Cross-Girder / End Diaphragm (Stepped Soffit matching 001 Sec C-C under 1-way slope!) or Steel K/X Bracing
+            # Cross-Girder / End Diaphragm (Stepped Soffit matching 001 Sec C-C under 1-way slope!) or Sloped Bolted End Jacking XG + K/X Bracing (02 ASTRA!)
             if c["cross_girders"]:
                 if bt in ("splate", "sbox"):
                     for gi in range(len(g_xs_p) - 1):
                         xa, xb = g_xs_p[gi] + 2.5, g_xs_p[gi + 1] - 2.5
                         ya0, ya1 = g_bots_p[gi] + 2.0, g_bots_p[gi + 1] + 2.0
                         yb0, yb1 = _dk_soff(spec["girder_xs"][gi]) - 2.5, _dk_soff(spec["girder_xs"][gi + 1]) - 2.5
-                        cad_line(msp, xa, ya0, xb, ya1, layer="CONC_OUTLINE")
-                        cad_line(msp, xa, yb0, xb, yb1, layer="CONC_OUTLINE")
-                        cad_line(msp, xa, ya0, xb, yb1, layer="CONC_OUTLINE")
-                        cad_line(msp, xa, yb0, xb, ya1, layer="CONC_OUTLINE")
+                        # Sloped Bolted End Jacking Cross-Girder parallel to deck soffit (top ~52% of steel depth) + K/X Bracing!
+                        yxg_b0 = yb0 - max(5.0, (yb0 - ya0) * 0.52)
+                        yxg_b1 = yb1 - max(5.0, (yb1 - ya1) * 0.52)
+                        cad_pl(msp, [(xa, yxg_b0), (xb, yxg_b1), (xb, yb1), (xa, yb0)], layer="CONC_OUTLINE", close=True)
+                        # Upward CL JACK @ 700mm arrows under sloped End Jacking Cross-Girder (02 ASTRA SEC 4-4!)
+                        joff_g = max(3.5, min((xb - xa) * 0.25, 700.0 * sc_x))
+                        for jx_g in (g_xs_p[gi] + joff_g, g_xs_p[gi + 1] - joff_g):
+                            fj_g = (jx_g - xa) / max(1.0, xb - xa)
+                            y_jbg = yxg_b0 + fj_g * (yxg_b1 - yxg_b0)
+                            cad_line(msp, jx_g, y_cap_top + 1.0, jx_g, y_jbg, layer="CENTERLINE")
+                            cad_pl(msp, [(jx_g - 0.9, y_jbg - 2.0), (jx_g, y_jbg), (jx_g + 0.9, y_jbg - 2.0)], layer="REBAR_MAIN")
+                        cad_line(msp, xa, ya0, xb, ya1, layer="CONC_HIDDEN")
+                        cad_line(msp, xa, ya0, 0.5 * (xa + xb), 0.5 * (yxg_b0 + yxg_b1), layer="CONC_HIDDEN")
+                        cad_line(msp, 0.5 * (xa + xb), 0.5 * (yxg_b0 + yxg_b1), xb, ya1, layer="CONC_HIDDEN")
                 else:
                     for gi in range(len(g_xs_p) - 1):
                         yb_d = min(g_bots_p[gi], g_bots_p[gi + 1]) + 1.5

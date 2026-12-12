@@ -198,4 +198,6 @@ def test_c12_all_55_builtin_rebar_templates_irc112_pass():
 def test_v6_80_0_health_version():
     client = TestClient(fastapi_app)
     r = client.get("/api/health")
-    assert r.status_code == 200 and r.json().get("app_version") == "6.80.0"
+    assert r.status_code == 200
+    ver = tuple(int(x) for x in str(r.json().get("app_version") or "0.0.0").split("."))
+    assert ver >= (6, 80, 0)

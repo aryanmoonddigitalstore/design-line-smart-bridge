@@ -797,13 +797,13 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
     )
     for lx_s in (-26.0, -9.0, 9.0, 26.0):
         cad_line(msp, fx + lx_s, y_st_bot + 0.25, fx + lx_s, y_st_top - 0.25, layer="REBAR_STIRRUP")
-    # 12 top dots (Mark 13) + 13 bottom dots (Mark 14 — exact BBS match!) + 2 dots on EACH tapered face (Mark 15!)
+    # 12 top dots (Mark 13) + 13 bottom dots (Mark 14 — exact BBS match!) + 2 dots on EACH tapered face (Mark 15!) — EXACT TANGENT!
     n_top_cap = int(spec["wall_bars"]["13"]["count"])
     n_bot_cap = int(spec["wall_bars"]["14"]["count"])
     for k in range(n_top_cap):
-        cad_dot(msp, fx - 46.0 + k * 92.0 / max(1, n_top_cap - 1), fy + 39.2, r=0.82, layer="REBAR_MAIN")
+        cad_dot(msp, fx - 46.0 + k * 92.0 / max(1, n_top_cap - 1), y_st_top - 0.82, r=0.82, layer="REBAR_MAIN")
     for k in range(n_bot_cap):
-        cad_dot(msp, fx - 31.0 + k * 62.0 / max(1, n_bot_cap - 1), fy + 4.8, r=0.82, layer="REBAR_MAIN")
+        cad_dot(msp, fx - 31.0 + k * 62.0 / max(1, n_bot_cap - 1), y_st_bot + 0.82, r=0.82, layer="REBAR_MAIN")
     for frac_t in (0.35, 0.72):
         xt_in = 33.0 + frac_t * (49.0 - 33.0) - 2.2
         yt_in = y_st_bot + frac_t * ((fy + 22.0) - y_st_bot) + 1.4
@@ -829,7 +829,31 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
         "4. PROVIDE 100 DIA WEEP HOLES @ 1000 C/C STAGGERED WITH FILTER MEDIA.",
     ]
     for ni, nln in enumerate(ab_notes):
-        cad_text(msp, nln, 186.0, 362.0 - ni * 8.2, h=1.48 if ni == 0 else 1.32, layer="TEXT_TITLE" if ni == 0 else "TEXT_NOTE")
+        cad_text(msp, nln, 186.0, 368.0 - ni * 7.8, h=1.45 if ni == 0 else 1.28, layer="TEXT_TITLE" if ni == 0 else "TEXT_NOTE")
+
+    # --- VIEW 2B (MID-CENTER): PEDESTAL SERPENTINE S-BEND MESH DETAIL (MARK 21 — 8 DIA @ 75 C/C — 11 ASTRA ABUT6!) ---
+    amx, amy = 238.0, 276.0
+    amw, amh = 56.0, 36.0
+    nh_a, nv_a = 6, 8
+    dya, dxa = amh / float(nh_a - 1), amw / float(nv_a - 1)
+    pts_ah = []
+    for i in range(nh_a):
+        yy = amy + i * dya
+        if i % 2 == 0:
+            pts_ah.extend([(amx, yy, 0.0), (amx + amw, yy, 1.0 if i < nh_a - 1 else 0.0)])
+        else:
+            pts_ah.extend([(amx + amw, yy, 0.0), (amx, yy, -1.0 if i < nh_a - 1 else 0.0)])
+    msp.add_lwpolyline(pts_ah, format="xyb", dxfattribs={"layer": "REBAR_MESH"})
+    pts_av = []
+    for j in range(nv_a):
+        xx = amx + j * dxa
+        if j % 2 == 0:
+            pts_av.extend([(xx, amy, 0.0), (xx, amy + amh, -1.0 if j < nv_a - 1 else 0.0)])
+        else:
+            pts_av.extend([(xx, amy + amh, 0.0), (xx, amy, 1.0 if j < nv_a - 1 else 0.0)])
+    msp.add_lwpolyline(pts_av, format="xyb", dxfattribs={"layer": "REBAR_MESH"})
+    cad_callout_bubble(msp, "21", amx + amw + 13.0, amy + amh * 0.65, amx + amw, amy + amh * 0.65, r=2.4)
+    cad_title_underlined(msp, "DETAILS OF PEDESTAL MESH (21)", "(8 DIA @ 75 SERPENTINE S-BEND · 1:20)", amx + amw * 0.5, amy - 11.0, h=1.45)
 
     # --- VIEW 3 (BOTTOM-LEFT): PARAMETERIZED JUNCTION DETAILS (ABUTMENT 1200mm vs DIRT WALL 300mm + TRUE COVER HAUNCH BARS!) ---
     sc_j = min(22.0 / max(300.0, float(spec["T_ret"])), 44.0 / max(600.0, T_s))

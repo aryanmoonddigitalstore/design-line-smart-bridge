@@ -1190,7 +1190,7 @@ def generate_sheet_02_wall_pier_and_cap(spec: dict[str, Any], out_path: Path) ->
         cad_dim_v(msp, pcy_st - r_st, pcy_st + r_st, pcx_st - hs_p - prow_st - 12.0, pcx_st - hs_p - prow_st, f"{int(Tp)}", left=True)
         cad_callout_bubble(msp, "P1", straight_xs[2], pcy_st - r_st - 13.0, straight_xs[2], pcy_st - r_cw_dot, r=2.7)
         cad_callout_bubble(msp, "P2", straight_xs[6], pcy_st - r_st - 13.0, straight_xs[6], pcy_st - (r_st - 2.2), r=2.7)
-        cad_callout_bubble(msp, "P4", straight_xs[9], pcy_st - r_st - 13.0, straight_xs[9], pcy_st, r=2.7)
+        cad_callout_bubble(msp, "P4", straight_xs[8], pcy_st - r_st - 13.0, straight_xs[8], pcy_st, r=2.7)
         cad_callout_bubble(msp, "P3", pcx_st + hs_p + prow_st + 12.0, pcy_st - r_st - 10.0, pcx_st + hs_p + prow_st - 4.8, pcy_st, r=2.7)
         cad_title_underlined(msp, f"PLAN SHOWING REINF. IN {'HAMMERHEAD' if pt == 'hammer' else 'POINTED CUTWATER'} PIER", "(60 DEG PROW HOOPS & NOSE BARS P3 · 1:50)", pcx_st, pcy_st - r_st - 26.0, h=1.85)
     else:
@@ -1262,8 +1262,63 @@ def generate_sheet_02_wall_pier_and_cap(spec: dict[str, Any], out_path: Path) ->
     cad_callout_bubble(msp, "C5", epx + 18.0, epy + 31.0, epx + 18.0, epy + 17.0, r=2.6)
     cad_callout_bubble(msp, "C8", epx + 54.0, epy + 31.0, epx + 54.0, epy + 14.5, r=2.6)
     cad_callout_bubble(msp, "C7", epx + 98.0, epy + 6.5, epx + 72.5, epy + 6.5, r=2.6)
-    cad_dim_h(msp, epx, epx + 76.0, epy - 24.0, epy, f"A = {int(spec['ped_L_LL'])}")
-    cad_title_underlined(msp, "SECTION E-E (PEDESTAL & 2-LAYER 8 DIA MESH)", "(SCALE 1:20)", epx + 38.0, epy - 36.0, h=1.7)
+    cad_text(msp, "HEIGHT OF PEDESTAL (H) = VARIES", epx + 38.0, epy - 20.5, h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_dim_h(msp, epx, epx + 76.0, epy - 29.0, epy, f"A = {int(spec['ped_L_LL'])}")
+    cad_title_underlined(msp, "SECTION E-E (PEDESTAL & 2-LAYER 8 DIA MESH)", "(SCALE 1:20)", epx + 38.0, epy - 40.5, h=1.7)
+
+    # --- VIEW 5 (BOTTOM-MID): DETAILS OF MESH — TRUE CONTINUOUS SERPENTINE S-BEND (8 DIA @ 75 C/C — 14 ASTRA PIER3!) ---
+    mx0, my0 = 352.0, 92.0
+    mw_m, mh_m = 68.0, 44.0
+    # Orthogonal 2-layer Continuous Serpentine S-Bend Hairpin Mesh using exact BULGE_180_CCW (1.0) U-turns!
+    n_h_loops = 7
+    n_v_loops = 10
+    dy_m = mh_m / float(n_h_loops - 1)
+    dx_m = mw_m / float(n_v_loops - 1)
+    pts_mh = []
+    for i in range(n_h_loops):
+        yy = my0 + i * dy_m
+        if i % 2 == 0:
+            pts_mh.append((mx0, yy, 0.0))
+            pts_mh.append((mx0 + mw_m, yy, 1.0 if i < n_h_loops - 1 else 0.0))
+        else:
+            pts_mh.append((mx0 + mw_m, yy, 0.0))
+            pts_mh.append((mx0, yy, -1.0 if i < n_h_loops - 1 else 0.0))
+    msp.add_lwpolyline(pts_mh, format="xyb", dxfattribs={"layer": "REBAR_MESH"})
+    pts_mv = []
+    for j in range(n_v_loops):
+        xx = mx0 + j * dx_m
+        if j % 2 == 0:
+            pts_mv.append((xx, my0, 0.0))
+            pts_mv.append((xx, my0 + mh_m, -1.0 if j < n_v_loops - 1 else 0.0))
+        else:
+            pts_mv.append((xx, my0 + mh_m, 0.0))
+            pts_mv.append((xx, my0, 1.0 if j < n_v_loops - 1 else 0.0))
+    msp.add_lwpolyline(pts_mv, format="xyb", dxfattribs={"layer": "REBAR_MESH"})
+    cad_line(msp, mx0 - 5.0, my0 + mh_m * 0.5, mx0 + mw_m + 5.0, my0 + mh_m * 0.5, layer="CENTERLINE")
+    cad_line(msp, mx0 + mw_m * 0.5, my0 - 5.0, mx0 + mw_m * 0.5, my0 + mh_m + 5.0, layer="CENTERLINE")
+    cad_dim_h(msp, mx0, mx0 + mw_m, my0 + mh_m + 12.5, my0 + mh_m + 4.0, f"{int(spec['ped_L_LL'])-100} (75 TYP.)", h=1.55, style="AIC_DIM_SM")
+    cad_dim_v(msp, my0, my0 + mh_m, mx0 - 11.5, mx0 - 4.0, f"{int(spec['ped_W_TT'])-100}", h=1.55, left=True, style="AIC_DIM_SM")
+    cad_callout_bubble(msp, "C8", mx0 + mw_m + 14.0, my0 + mh_m * 0.72, mx0 + mw_m, my0 + mh_m * 0.72, r=2.5)
+    cad_title_underlined(msp, "DETAILS OF MESH (SERPENTINE S-BEND)", "(2 LAYERS 8 DIA @ 75 C/C · 37.5 END · 1:20)", mx0 + mw_m * 0.5, my0 - 14.5, h=1.55)
+
+    # --- VIEW 6 (BOTTOM-LEFT): STAGGERED CROSS-LINKS ARRANGEMENT (LVL. G & LVL. H — 13 ASTRA PIER2!) ---
+    lx0, ly0 = 76.0, 96.0
+    for idx_lv, (bx_l, lbl_lv) in enumerate(((lx0, "SECTION AT LVL. G"), (lx0 + 102.0, "SECTION AT LVL. H"))):
+        cad_rect(msp, bx_l, ly0 + 10.0, 74.0, 26.0, layer="CONC_OUTLINE")
+        for kv in range(6):
+            xv = bx_l + 7.0 + kv * 12.0
+            cad_dot(msp, xv, ly0 + 13.8, r=0.75, layer="REBAR_MAIN")
+            cad_dot(msp, xv, ly0 + 32.2, r=0.75, layer="REBAR_MAIN")
+            if (kv + idx_lv) % 2 == 0:
+                cad_pl(
+                    msp,
+                    [(xv - 2.2, ly0 + 29.8), (xv - 2.2, ly0 + 33.6), (xv, ly0 + 33.6), (xv, ly0 + 12.4), (xv + 2.2, ly0 + 12.4), (xv + 2.2, ly0 + 16.2)],
+                    layer="REBAR_STIRRUP",
+                    fillet_r=0.60,
+                )
+        cad_text(msp, lbl_lv, bx_l + 37.0, ly0 + 4.0, h=1.35, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+    cad_callout_bubble(msp, "P4", lx0 + 188.0, ly0 + 23.0, lx0 + 169.0, ly0 + 23.0, r=2.5)
+    cad_title_underlined(msp, "STAGGERED CROSS-LINKS ARRANGEMENT (LVL. G / LVL. H)", "(10 DIA ALTERNATE STAGGERED @ 236x400 · 1:25)", lx0 + 88.0, ly0 - 11.0, h=1.55)
 
     # --- RIGHT SIDE: UNIQUE-MARK WALL PIER SCHEDULE (P1..P4) + FLARED PIER CAP SCHEDULE (C1..C8) ---
     w_rows = [(mk, str(b["dia"]), str(b["spec"]), str(b["shape"])) for mk, b in spec["pier_bars"].items()]
