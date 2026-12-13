@@ -1031,9 +1031,8 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
         # Pier Shaft (differentiated Wall + Cutwater / Hammerhead / Multi-Col / Single Col)
         cad_rect(msp, xp - pd_s * 0.5, y_ftg_m, pd_s, y_cap_b - y_ftg_m, layer="CONC_OUTLINE")
         if p_type_g == "wall":
-            if p_cw_g != "square":
-                cad_line(msp, xp - 0.25 * pd_s, y_ftg_m, xp - 0.25 * pd_s, y_cap_b, layer="CONC_HIDDEN")
-                cad_line(msp, xp + 0.25 * pd_s, y_ftg_m, xp + 0.25 * pd_s, y_cap_b, layer="CONC_HIDDEN")
+            if p_cw_g == "pointed":
+                cad_line(msp, xp, y_ftg_m, xp, y_cap_b, layer="CONC_HIDDEN")
             cad_text(msp, "WALL PIER", xp + 0.5 * pd_s + 1.4, 0.5 * (y_ftg_m + y_cap_b), h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT, rot=90.0)
         elif p_type_g == "hammer":
             cad_text(msp, "HAMMERHEAD", xp + 0.5 * pd_s + 1.4, 0.5 * (y_ftg_m + y_cap_b), h=1.25, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT, rot=90.0)
@@ -1272,37 +1271,44 @@ def generate_gad_sheet_01(spec: dict[str, Any], out_path: Path) -> dict[str, Any
                 w_d = xg_half_t if abs(xd - (x_mid + xg_half_t)) < 0.2 else (2.0 * xg_half_t)
                 cad_rect(msp, x_d0, yg0, w_d, yg1 - yg0, layer="CONC_OUTLINE")
 
-    # Intermediate piers in right half for multi-span bridges (3D-synced Pier Shaft + Cutwaters!)
+    # Intermediate piers in right half for multi-span bridges (3D-synced Pier Shaft + Cutwaters at girder-governed width!)
+    n_g_pl = max(2, int(spec.get("n_girders") or 4))
+    g_sp_pl = float(spec.get("g_space") or 2850.0)
+    outer_g_pl = (n_g_pl - 1) * g_sp_pl if n_g_pl >= 2 else (W - 1600.0)
+    cap_l_pl_mm = min(W - 400.0, max(outer_g_pl + 1500.0, outer_g_pl + (2000.0 if (W - outer_g_pl) >= 2400.0 else 1600.0)))
     for pi in range(1, n_sp):
         xp = x_a1_exp + pi * L_sp * sc
         if xp > x_mid + 2.0:
-            cad_rect(msp, xp - 1200.0 * sc, y_pb, 2400.0 * sc, W * sc, layer="CONC_HIDDEN")
+            cap_h_pl_s = cap_l_pl_mm * sc
+            cad_rect(msp, xp - 1100.0 * sc, y_pc - 0.5 * cap_h_pl_s, 2200.0 * sc, cap_h_pl_s, layer="CONC_HIDDEN")
             pr_w = max(2.8, float(spec["pier_dia"]) * sc)
             if p_type_g == "multi":
                 nc_p = max(2, min(5, int(spec.get("pier_n_cols") or 2)))
+                sp_col_s = max(2.0 * pr_w, cap_h_pl_s - pr_w - 1100.0 * sc)
                 for ic_p in range(nc_p):
-                    y_cp = y_pb + (0.18 + ic_p * (0.64 / max(1, nc_p - 1))) * (W * sc)
+                    y_cp = (y_pc - 0.5 * sp_col_s) + ic_p * (sp_col_s / max(1, nc_p - 1))
                     cad_circle(msp, xp, y_cp, r=0.5 * pr_w, layer="CONC_OUTLINE")
             elif p_type_g == "circ":
                 cad_circle(msp, xp, y_pc, r=0.5 * pr_w, layer="CONC_OUTLINE")
             elif p_type_g == "hammer":
-                hl_h = max(pr_w * 1.4, min(hw_s * 0.65, 0.5 * (2700.0 + float(spec["pier_dia"])) * sc))
+                hl_h = max(pr_w * 1.4, min(0.32 * cap_h_pl_s, 0.5 * ((5000.0 if cap_l_pl_mm >= 9600.0 else 2700.0) + float(spec["pier_dia"])) * sc))
                 cad_rect(msp, xp - 0.5 * pr_w, y_pc - hl_h, pr_w, 2.0 * hl_h, layer="CONC_OUTLINE")
             else:
-                # Wall Pier with semicircular / pointed / square cutwater!
-                hl_w = max(pr_w, hw_s - 0.5 * pr_w)
+                # Wall Pier with semicircular / pointed / square cutwater flush with girder-governed Pier Cap!
+                hl_w = max(pr_w * 1.05, 0.5 * cap_h_pl_s)
                 if p_cw_g == "square":
-                    cad_rect(msp, xp - 0.5 * pr_w, y_pc - hw_s * 0.92, pr_w, 1.84 * hw_s, layer="CONC_OUTLINE")
+                    cad_rect(msp, xp - 0.5 * pr_w, y_pc - hl_w, pr_w, 2.0 * hl_w, layer="CONC_OUTLINE")
                 elif p_cw_g == "pointed":
-                    prow_p = 0.72 * pr_w
-                    hs_p = max(pr_w * 0.5, hw_s * 0.92 - prow_p)
+                    prow_p = min(0.8 * hl_w, 0.725 * pr_w)
+                    hs_p = max(pr_w * 0.3, hl_w - prow_p)
                     cad_pl(msp, [
                         (xp, y_pc - hs_p - prow_p), (xp + 0.5 * pr_w, y_pc - hs_p), (xp + 0.5 * pr_w, y_pc + hs_p),
                         (xp, y_pc + hs_p + prow_p), (xp - 0.5 * pr_w, y_pc + hs_p), (xp - 0.5 * pr_w, y_pc - hs_p),
                     ], layer="CONC_OUTLINE", close=True)
                 else:
-                    pts_w = [(xp + 0.5 * pr_w * math.sin(-0.5 * math.pi + k * math.pi / 8.0), y_pc + (hl_w - 0.5 * pr_w) + 0.5 * pr_w * math.cos(-0.5 * math.pi + k * math.pi / 8.0)) for k in range(9)] + \
-                            [(xp + 0.5 * pr_w * math.sin(0.5 * math.pi + k * math.pi / 8.0), y_pc - (hl_w - 0.5 * pr_w) + 0.5 * pr_w * math.cos(0.5 * math.pi + k * math.pi / 8.0)) for k in range(9)]
+                    hs_c = max(0.0, hl_w - 0.5 * pr_w)
+                    pts_w = [(xp + 0.5 * pr_w * math.sin(-0.5 * math.pi + k * math.pi / 8.0), y_pc + hs_c + 0.5 * pr_w * math.cos(-0.5 * math.pi + k * math.pi / 8.0)) for k in range(9)] + \
+                            [(xp + 0.5 * pr_w * math.sin(0.5 * math.pi + k * math.pi / 8.0), y_pc - hs_c + 0.5 * pr_w * math.cos(0.5 * math.pi + k * math.pi / 8.0)) for k in range(9)]
                     cad_pl(msp, pts_w, layer="CONC_OUTLINE", close=True)
 
     # Connected Section 1-1 Cut Line + Top/Bottom Cut Arrows across deck & girders!

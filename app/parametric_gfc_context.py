@@ -708,18 +708,22 @@ def extract_unified_gfc_context(
     if g_spans and len(g_spans) >= 1:
         spans_mm = [max(2000.0, round(_num(sp.get("L_c2c_m"), 18.0) * 1000.0)) for sp in g_spans]
     elif btype == "boxb":
-        n_cells = max(1, int(round(_num(sk_res.get("n") or P.get("spans") or payload.get("spans"), 2))))
-        tot_m = max(3.0, _num(P.get("total") or payload.get("total_length_m") or payload.get("L"), n_cells * 5.0))
+        n_cells = max(1, int(round(_num(sk_res.get("n") or P.get("nSpans") or P.get("n_spans") or (P.get("spans") if not isinstance(P.get("spans"), (list, tuple)) else len(P["spans"])) or payload.get("spans"), 2))))
+        tot_m = max(3.0, _num(P.get("total") or P.get("L") or payload.get("total_length_m") or payload.get("L"), n_cells * 5.0))
         cell_w = round((tot_m / n_cells) * 1000.0)
         spans_mm = [cell_w for _ in range(n_cells)]
     else:
-        n_s = max(1, int(round(_num(res.get("nS") or P.get("spans") or payload.get("spans"), 2))))
-        tot_m = max(5.0, _num(P.get("total") or payload.get("total_length_m") or payload.get("L"), n_s * 18.0))
-        if isinstance(res.get("spanX"), list) and len(res["spanX"]) == n_s + 1:
-            sx = [_num(v, 0.0) for v in res["spanX"]]
-            spans_mm = [max(2000.0, round((sx[i + 1] - sx[i]) * 1000.0)) for i in range(n_s)]
+        p_spans_raw = P.get("spans")
+        if isinstance(p_spans_raw, (list, tuple)) and len(p_spans_raw) >= 1 and all(_num(x, -1.0) > 1.0 for x in p_spans_raw):
+            spans_mm = [round(_num(x, 18.0) * (1000.0 if _num(x, 18.0) < 250.0 else 1.0)) for x in p_spans_raw]
         else:
-            spans_mm = [round((tot_m / n_s) * 1000.0) for _ in range(n_s)]
+            n_s = max(1, int(round(_num(res.get("nS") or P.get("nSpans") or P.get("n_spans") or (p_spans_raw if not isinstance(p_spans_raw, (list, tuple)) else len(p_spans_raw)) or payload.get("spans"), 2))))
+            tot_m = max(5.0, _num(P.get("total") or P.get("L") or payload.get("total_length_m") or payload.get("L"), n_s * 18.0))
+            if isinstance(res.get("spanX"), list) and len(res["spanX"]) == n_s + 1:
+                sx = [_num(v, 0.0) for v in res["spanX"]]
+                spans_mm = [max(2000.0, round((sx[i + 1] - sx[i]) * 1000.0)) for i in range(n_s)]
+            else:
+                spans_mm = [round((tot_m / n_s) * 1000.0) for _ in range(n_s)]
 
     n_spans = len(spans_mm)
     support_x_mm = [0.0]
@@ -822,7 +826,7 @@ def extract_unified_gfc_context(
         else:
             girder_y_mm = [round(-0.5 * (n_girders - 1) * girder_spacing_mm + k * girder_spacing_mm) for k in range(n_girders)]
     else:
-        ng_ov = int(round(_num(P.get("midasNgOv"), 0))) if P.get("midasNgOv") else 0
+        ng_ov = int(round(_num(P.get("midasNgOv") or P.get("nG") or P.get("numGirders"), 0))) if (P.get("midasNgOv") or P.get("nG") or P.get("numGirders")) else 0
         if ng_ov >= 2:
             n_girders = ng_ov
         elif S_res.get("nG") and int(round(_num(S_res.get("nG"), 0))) >= 2:
@@ -835,9 +839,14 @@ def extract_unified_gfc_context(
         else:
             n_girders = max(4, int(round((deck_w_mm - 2400.0) / 2850.0)) + 1)
         cant_each_mm = 1200.0 if (n_girders == 3 and 8000.0 <= deck_w_mm <= 9000.0) else 950.0
-        girder_spacing_mm = round(_num(S_res.get("sp"), 0.0) * 1000.0) if (S_res.get("sp") and int(round(_num(S_res.get("nG"), n_girders))) == n_girders) else (
-            round((deck_w_mm - 2.0 * cant_each_mm) / max(1, n_girders - 1)) if n_girders > 1 else 0.0
-        )
+        p_gsp_raw = _num(P.get("gSp") or P.get("gSpace") or P.get("girderSpacing"), 0.0)
+        p_gsp_mm = round(p_gsp_raw * 1000.0) if 0.0 < p_gsp_raw < 25.0 else round(p_gsp_raw)
+        if p_gsp_mm >= 800:
+            girder_spacing_mm = p_gsp_mm
+        elif S_res.get("sp") and int(round(_num(S_res.get("nG"), n_girders))) == n_girders:
+            girder_spacing_mm = round(_num(S_res.get("sp"), 0.0) * 1000.0)
+        else:
+            girder_spacing_mm = round((deck_w_mm - 2.0 * cant_each_mm) / max(1, n_girders - 1)) if n_girders > 1 else 0.0
         girder_y_mm = [round(-0.5 * (n_girders - 1) * girder_spacing_mm + k * girder_spacing_mm) for k in range(n_girders)]
 
     if has_geo and g_tb:
@@ -959,7 +968,7 @@ def extract_unified_gfc_context(
     brg_stack_mm = float(ped_thk_mm + brg_thk_mm)
 
     # Substructure (Pier & Abutment — 1:1 Locked via Canonical 3D-to-2D State Resolver, K-231!)
-    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
+    from app.component_shape_settings import compute_auto_pier_wall_dims, resolve_bridge_3d_to_2d_state
 
     sync_state = resolve_bridge_3d_to_2d_state(
         app_P=P,
@@ -1004,8 +1013,7 @@ def extract_unified_gfc_context(
             pier_col_y_mm = [0.0]
         pier_wall_t_mm = round(_num(g_pier0.get("pylon_bl_m") if pier_type == "pylon" else g_pier0.get("col_dia_m"), 1.20) * 1000.0)
         if pier_type == "hammer":
-            # Exact 3D hammerhead stem length = 2 * 1.35m straight + col_dia_m (bridge_3d_viewer.js:5792)
-            pier_wall_w_mm = round(2700.0 + pier_wall_t_mm)
+            pier_wall_w_mm = round(_num(g_pier0.get("wall_len_trans_m"), (2700.0 + pier_wall_t_mm) / 1000.0) * 1000.0)
         else:
             pier_wall_w_mm = round(_num(g_pier0.get("wall_len_trans_m"), max(deck_w_mm / 1000.0 - 0.9, 4.0)) * 1000.0)
         pier_cap_w_long_mm = round(_num(g_pier0.get("cap_w_long_m"), max(pier_col_dia_mm / 1000.0 + 0.85, 2.1)) * 1000.0)
@@ -1013,19 +1021,39 @@ def extract_unified_gfc_context(
         pier_cap_h_mm = round(_num(g_pier0.get("cap_h_m"), 1.85 if pier_type == "hammer" else (0.85 if pier_type == "wall" else 1.35)) * 1000.0)
     else:
         pier_res = res.get("pier") if isinstance(res.get("pier"), dict) else {}
-        pier_d_m = _clamp(_num((pier_res.get("best") or {}).get("d") if isinstance(pier_res.get("best"), dict) else P.get("pierD"), 1.25 if avg_span_m <= 24 else 1.50), 1.0, 3.0)
-        pier_col_dia_mm = round(pier_d_m * 1000.0)
-        pier_n_cols = sync_state["pier_n_cols"]
-        pier_wall_t_mm = round(_clamp(_num(P.get("pierT"), 1.20 if avg_span_m <= 30 else 1.50) * 1000.0, 900.0, 2400.0))
-        pier_wall_w_mm = round(2700.0 + pier_wall_t_mm) if pier_type == "hammer" else round(max(deck_w_mm - 1400.0, 5200.0) * sec_skew)
-        pier_cap_w_long_mm = round(max(pier_col_dia_mm + 900.0, 2100.0))
-        pier_cap_l_trans_mm = round(max(deck_w_mm - 900.0, 6400.0) * sec_skew)
-        pier_cap_h_mm = 1800.0 if pier_type == "hammer" else (950.0 if pier_type == "wall" else 1350.0)
-        if pier_type == "multi" and pier_n_cols >= 2:
-            sp_c = (pier_cap_l_trans_mm - pier_col_dia_mm - 1100.0) / max(1, pier_n_cols - 1)
-            pier_col_y_mm = [round(-0.5 * (pier_n_cols - 1) * sp_c + k * sp_c) for k in range(pier_n_cols)]
-        else:
-            pier_col_y_mm = [0.0]
+        pier_best = pier_res.get("best") if isinstance(pier_res.get("best"), dict) else {}
+        raw_pt_in = _num(P.get("pierT") or P.get("pierD") or pier_best.get("d"), 0.0)
+        if 0.0 < raw_pt_in < 20.0:
+            raw_pt_in *= 1000.0
+        _auto_pw = compute_auto_pier_wall_dims(
+            bridge_type=btype,
+            deck_w_mm=deck_w_mm,
+            cw_w_mm=cway_w_mm,
+            n_girders=n_girders,
+            g_sp_mm=girder_spacing_mm,
+            max_span_m=max(spans_mm) / 1000.0 if spans_mm else avg_span_m,
+            pier_type=pier_type,
+            pier_n_cols=sync_state["pier_n_cols"],
+            pier_t_mm=raw_pt_in,
+            pier_wall_cutwater=pier_wall_cutwater,
+            found_pier=sync_state["found_pier"],
+            pier_pile_dia_mm=_clamp(_num(P.get("pfD") or P.get("pileD"), 1.20), 0.80, 2.00) * 1000.0,
+            pier_pile_n_long_in=int(round(_num(P.get("pfNl"), 2))),
+            pier_pile_n_trans_in=int(round(_num(P.get("pfNt"), 0))),
+            skew_deg=skew_deg,
+            is_cont=is_cont,
+            pier_brg_off_mm=pier_twin_offset_mm,
+            ped_w_mm=float(ped_size_mm),
+            ped_l_mm=float(ped_size_mm),
+        )
+        pier_col_dia_mm = float(_auto_pw["pier_t_mm"])
+        pier_n_cols = int(_auto_pw["pier_n_cols"])
+        pier_wall_t_mm = float(_auto_pw["pier_t_mm"])
+        pier_wall_w_mm = float(_auto_pw["pier_wall_l_skew_mm"])
+        pier_cap_w_long_mm = float(_auto_pw["pier_cap_w_mm"])
+        pier_cap_l_trans_mm = float(_auto_pw["pier_cap_l_skew_mm"])
+        pier_cap_h_mm = float(_auto_pw["pier_cap_h_mm"])
+        pier_col_y_mm = list(_auto_pw["pier_col_y_mm"])
 
     # Levels, Hydraulics & Foundations (EXACT 3D RLs — ZERO fake +92m shift when `geometry_3d` is supplied!)
     scour_breaks_m: list[float] = []
@@ -1175,10 +1203,10 @@ def extract_unified_gfc_context(
             abut_found_kind = sync_state["found_abut"]
             found_kind = pier_found_kind if n_spans >= 2 else abut_found_kind
 
-        pier_pile_dia_mm = round(_clamp(_num(P.get("pfD") or P.get("pileD"), 1.20), 0.80, 2.00) * 1000.0)
+        pier_pile_dia_mm = round(_auto_pw["pier_pile_dia_mm"])
         abut_pile_dia_mm = round(_clamp(_num(P.get("afD") or P.get("abutPileD"), max(1.00, pier_pile_dia_mm / 1000.0 - 0.20)), 0.80, 1.80) * 1000.0)
-        pier_pile_n_long = max(2, int(round(_num(P.get("pfNl"), 2))))
-        pier_pile_n_trans = max(3, int(math.ceil((deck_w_mm * sec_skew) / (3.0 * pier_pile_dia_mm))))
+        pier_pile_n_long = int(_auto_pw["pier_pile_n_long"])
+        pier_pile_n_trans = int(_auto_pw["pier_pile_n_trans"])
         abut_pile_n_long = max(2, int(round(_num(P.get("afNl"), 2))))
         abut_pile_n_trans = max(3, int(math.ceil((deck_w_mm * sec_skew) / (3.0 * abut_pile_dia_mm))))
         pier_pile_len_mm = round(_clamp(_num(P.get("pfLen") or P.get("pileL"), 15.0), 8.0, 32.0) * 1000.0)
@@ -1202,16 +1230,16 @@ def extract_unified_gfc_context(
         abut_cap_w_mm = round(abut_cap_front_proj_mm + abut_cap_back_proj_mm)
         z_abut_cap_bot_rl = z_pier_cap_top_rl - abut_cap_h_mm / 1000.0
 
-        # Pier Foundation dimensions
+        # Pier Foundation dimensions (1:1 locked to compute_auto_pier_wall_dims!)
         if pier_found_kind in ("open", "raft"):
-            pf_b_def = max(4.5, round(0.62 * max(5.0, frl_m - lowest_bed_rl_m), 2))
+            pf_b_def = max(_auto_pw["pier_pc_l_mm"] / 1000.0, round(0.62 * max(5.0, frl_m - lowest_bed_rl_m), 2))
             pier_cap_fnd_w_mm = round(_num(P.get("pfB"), pf_b_def) * 1000.0)
-            pier_cap_fnd_l_mm = round(_num(P.get("pfL"), max(pier_cap_l_trans_mm / 1000.0, deck_w_mm / 1000.0)) * 1000.0)
+            pier_cap_fnd_l_mm = round(_num(P.get("pfL"), _auto_pw["pier_pc_w_mm"] / 1000.0) * 1000.0)
             pier_cap_fnd_h_mm = round(_num(P.get("pfT"), 1.60) * 1000.0)
         else:
-            pier_cap_fnd_w_mm = round(_num(P.get("pfB"), max(4.2, ((pier_pile_n_long - 1) * 3.0 * pier_pile_dia_mm + pier_pile_dia_mm + 900.0) / 1000.0)) * 1000.0)
-            pier_cap_fnd_l_mm = round(_num(P.get("pfL"), max(pier_cap_l_trans_mm / 1000.0, ((pier_pile_n_trans - 1) * 2.8 * pier_pile_dia_mm + pier_pile_dia_mm + 900.0) / 1000.0)) * 1000.0)
-            pier_cap_fnd_h_mm = round(_num(P.get("pfT"), max(1.5, 1.25 * pier_pile_dia_mm / 1000.0)) * 1000.0)
+            pier_cap_fnd_w_mm = round(_num(P.get("pfB"), _auto_pw["pier_pc_l_mm"] / 1000.0) * 1000.0)
+            pier_cap_fnd_l_mm = round(_num(P.get("pfL"), _auto_pw["pier_pc_w_mm"] / 1000.0) * 1000.0)
+            pier_cap_fnd_h_mm = round(_num(P.get("pfT"), max(1.5, 1.5 * pier_pile_dia_mm / 1000.0)) * 1000.0)
 
         # Abutment Foundation dimensions (honors `afB`, `afL`, `afT`, `afDf` for Open/Raft/Pile!)
         af_df_m = _num(P.get("afDf"), 3.2 if abut_found_kind in ("open", "raft") else 1.2)

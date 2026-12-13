@@ -865,9 +865,8 @@ def generate_sheet_01_composite_gad(spec: dict[str, Any], out_path: Path) -> dic
         cad_rect(msp, xs_c - 3.6, y_st_bot - 26.0, 7.2, 19.3, layer="CONC_OUTLINE")
         if not is_abut:
             if p_type_c == "wall":
-                if p_cw_c != "square":
-                    cad_line(msp, xs_c - 1.8, y_st_bot - 26.0, xs_c - 1.8, y_st_bot - 6.7, layer="CONC_HIDDEN")
-                    cad_line(msp, xs_c + 1.8, y_st_bot - 26.0, xs_c + 1.8, y_st_bot - 6.7, layer="CONC_HIDDEN")
+                if p_cw_c == "pointed":
+                    cad_line(msp, xs_c, y_st_bot - 26.0, xs_c, y_st_bot - 6.7, layer="CONC_HIDDEN")
                 cad_text(msp, "WALL", xs_c + 4.4, y_st_bot - 16.5, h=1.15, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT, rot=90.0)
             elif p_type_c == "multi":
                 cad_line(msp, xs_c + 4.3, y_st_bot - 26.0, xs_c + 4.3, y_st_bot - 6.7, layer="CONC_HIDDEN")

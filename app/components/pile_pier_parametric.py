@@ -197,9 +197,13 @@ def build_pile_pier_spec(
     L_pile = round(L_pile)
 
     # 3D-Synced Pier Shape, Cutwater, Cap Profile & Foundation Type (Canonical Resolver — 1:1 3D Parity!)
-    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
+    from app.component_shape_settings import compute_auto_pier_wall_dims, resolve_bridge_3d_to_2d_state
     pr_res = (app_res.get("pier") if isinstance(app_res, dict) and isinstance(app_res.get("pier"), dict) else {})
-    pr_f_res = (pr_res.get("f") if isinstance(pr_res.get("f"), dict) else {})
+    pr_f_res = (
+        pr_res.get("fnd")
+        if isinstance(pr_res.get("fnd"), dict)
+        else (pr_res.get("f") if isinstance(pr_res.get("f"), dict) else {})
+    )
     s_cfg_in = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else (
         ov.get("shape_cfg") if isinstance(ov.get("shape_cfg"), dict) else None
     )
@@ -237,16 +241,37 @@ def build_pile_pier_spec(
     well_stein = round(max(800.0, well_outer_d * 0.14))
     well_inner_d = round(max(2000.0, well_outer_d - 2.0 * well_stein))
 
-    # Wall / Hammerhead / Circular / Multi-Column Pier Geometry
+    # Wall / Hammerhead / Circular / Multi-Column Pier Geometry (1:1 Locked to Canonical compute_auto_pier_wall_dims!)
     T_pier = float(ov.get("T_pier") or ov.get("pierD") or ov.get("by") or P.get("pierT") or P.get("pT") or 1200.0)
     if T_pier < 20.0:
         T_pier *= 1000.0
     T_pier = round(T_pier)
     R_cw = round(T_pier * 0.5)
-    W_pier_tot = round(min(W_pcap_TT - 1000.0, max(deck_w - 400.0, (n_girders - 1) * girder_spacing + 1800.0)))
-    # Hammerhead stem is an elongated central cutwater stem (~2700 + T_pier, ~40-48% of cap length), NEVER a thin single pole!
-    W_pier_stem = round(min(W_pier_tot * 0.62, max(2.2 * T_pier, 2700.0 + T_pier))) if pier_type == "hammer" else W_pier_tot
-    L_pier_straight = round(max(600.0 if pier_type == "hammer" else 2000.0, W_pier_stem - 2.0 * R_cw))
+    _pw_pp = compute_auto_pier_wall_dims(
+        bridge_type=str(P.get("type") or "splate"),
+        deck_w_mm=deck_w,
+        cw_w_mm=max(4250.0, deck_w - 1000.0),
+        n_girders=n_girders,
+        g_sp_mm=girder_spacing,
+        pier_type=pier_type,
+        pier_n_cols=pier_n_cols,
+        pier_t_mm=T_pier,
+        pier_wall_cutwater=pier_wall_cutwater,
+        found_pier=found_pier,
+        pier_pile_dia_mm=D_pile,
+        pier_pile_n_long_in=int(ov.get("N_px") or P.get("pileRowsPier") or 2),
+        pier_pile_n_trans_in=int(ov.get("N_py") or 0),
+        pile_sp_in_mm=S_pile,
+        pile_edge_in_mm=e_pile,
+    )
+    if not ov.get("N_py"):
+        N_py = int(_pw_pp["pier_pile_n_trans"])
+        W_pcap_TT = round((N_py - 1) * S_pile + 2.0 * e_pile)
+    W_pier_tot = round(float(ov.get("W_pier_tot") or ov.get("bx") or _pw_pp["pier_cap_l_mm"]))
+    W_pier_tot = round(min(W_pcap_TT - 600.0, max(2.2 * T_pier, W_pier_tot)))
+    W_pier_stem = round(float(ov.get("W_pier_stem") or (_pw_pp["pier_wall_l_mm"] if pier_type == "hammer" else W_pier_tot)))
+    nose_pp = 0.0 if pier_wall_cutwater == "square" else (round(R_cw * 1.45) if pier_wall_cutwater == "pointed" else R_cw)
+    L_pier_straight = round(max(600.0 if pier_type == "hammer" else 1600.0, W_pier_stem - 2.0 * nose_pp))
     H_pier = float(ov.get("H_pier") or ov.get("hz") or P.get("pierH") or P.get("H") or 5500.0)
     if H_pier < 50.0:
         H_pier *= 1000.0

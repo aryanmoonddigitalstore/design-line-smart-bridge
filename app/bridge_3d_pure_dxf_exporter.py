@@ -921,11 +921,12 @@ def _build_3d_concrete_bridge(
 
         if p_type_low == "wall":
             wt_p_cap = float(ctx.pier_wall_t_mm or 1200.0)
-            wl_p_cap = float(ctx.pier_wall_w_mm or cap_l_p * 0.80)
+            wl_p_cap = float(ctx.pier_wall_w_mm or cap_l_p)
             r_w_cap = 0.5 * wt_p_cap
-            hw_w_cap = max(800.0, 0.5 * wl_p_cap - r_w_cap)
-            v_wall_tip = hw_w_cap + (r_w_cap * 1.45 if cw_style == "pointed" else r_w_cap)
-            cap_l_eff = max(cap_l_p, 2.0 * (v_wall_tip + 120.0))
+            nose_cap = 0.0 if cw_style == "square" else (r_w_cap * 1.45 if cw_style == "pointed" else r_w_cap)
+            hw_w_cap = max(500.0, 0.5 * wl_p_cap - nose_cap)
+            v_wall_tip = hw_w_cap + nose_cap
+            cap_l_eff = max(cap_l_p, 2.0 * v_wall_tip)
             u_core = min(0.5 * cap_w_p - 80.0, r_w_cap)
             if pc_prof_style == "flat" or 0.5 * cap_w_p <= u_core + 80.0:
                 wcap_xz = [
@@ -994,14 +995,12 @@ def _build_3d_concrete_bridge(
         pier_hx, pier_hy = 600.0, 2200.0
         if is_wall:
             wt_p = float(ctx.pier_wall_t_mm or 1200.0)
-            wl_p = float(ctx.pier_wall_w_mm or cap_l_p * 0.80)
-            if p_type_low == "hammer":
-                wl_p = min(wl_p, 2700.0 + wt_p)
+            wl_p = float(ctx.pier_wall_w_mm or (cap_l_p if p_type_low == "wall" else (5000.0 + wt_p)))
             r_w = 0.5 * wt_p
-            hw_w = max(800.0, 0.5 * wl_p - r_w)
-            pier_hx, pier_hy = r_w, 0.5 * wl_p
+            nose = 0.0 if cw_style == "square" else (r_w * 1.45 if cw_style == "pointed" else r_w)
+            hw_w = max(500.0, 0.5 * wl_p - nose)
+            pier_hx, pier_hy = r_w, hw_w + nose
             if cw_style == "pointed":
-                nose = r_w * 1.45
                 sc.add_plan_prism_z([
                     (xp - r_w - hw_w * skew_tan, -hw_w),
                     (xp - (hw_w + nose) * skew_tan, -hw_w - nose),

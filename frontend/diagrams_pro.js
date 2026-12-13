@@ -480,7 +480,13 @@
       const hasCollar = shpLive.pier_col_collar !== false;
       const yCapTopS = yBot + 29;
       const capHs = 8, stemHs = Math.max(12, Math.min(20, infoY - 12 - (yCapTopS + capHs)));
-      const capWfull = Math.max(46, (W - 0.6) * sc);
+      const nGsil = Math.max(1, (P.midasNgOv >= 1 ? Math.round(+P.midasNgOv) : 0) || (S && S.nG) || (t === "psci" ? 4 : t === "sbox" ? 2 : 3));
+      const spSil = nGsil > 1 ? ((S && S.nG === nGsil && S.sp) ? S.sp : (t === "sbox" ? W / nGsil : (W - (t === "tbeam" || t === "psci" ? 1.9 : 2.0)) / (nGsil - 1))) : 0;
+      const outerSpanM = (t === "slab" || t === "box" || t === "boxculv" || t === "portal")
+        ? Math.max(3.8, W - 1.6)
+        : ((nGsil > 1 && spSil > 0.8) ? (nGsil - 1) * spSil : Math.max(3.8, W - 1.6));
+      const capLm = Number(pRef.best?.Lcap) || Math.min(W - 0.4, outerSpanM + ((W - outerSpanM) >= 2.4 ? 2.0 : 1.6));
+      const capWfull = Math.max(42, capLm * sc);
       const xCapL = cx - capWfull / 2, xCapR = cx + capWfull / 2;
       const yCapBotS = yCapTopS + capHs;
       const yStemBotS = yCapBotS + stemHs;
@@ -494,20 +500,25 @@
       };
       let pSilLbl = "";
       if (ptRaw === "wall") {
-        const wWallPx = Math.max(42, capWfull * 0.90);
+        const dWallM = Number(pRef.best?.d) || 1.2;
+        const wallLm = Number(pRef.Lw) || capLm;
+        const wWallPx = Math.max(38, Math.min(capWfull, wallLm * sc));
         drawCapSil(wWallPx);
         o += `<rect x="${(cx - wWallPx / 2).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${wWallPx.toFixed(1)}" height="${stemHs.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.1"/>`;
         if (cwStyle !== "square") {
-          const cwPx = clamp(wWallPx * 0.14, 5, 14);
+          const noseM = cwStyle === "pointed" ? (0.5 * dWallM * 1.45) : (0.5 * dWallM);
+          const cwPx = clamp(noseM * sc, 3.5, wWallPx * 0.26);
           o += `<line x1="${(cx - wWallPx / 2 + cwPx).toFixed(1)}" y1="${yCapBotS.toFixed(1)}" x2="${(cx - wWallPx / 2 + cwPx).toFixed(1)}" y2="${yStemBotS.toFixed(1)}" stroke="var(--sketch)" stroke-width="0.85" stroke-dasharray="2.5 1.5"/>`;
           o += `<line x1="${(cx + wWallPx / 2 - cwPx).toFixed(1)}" y1="${yCapBotS.toFixed(1)}" x2="${(cx + wWallPx / 2 - cwPx).toFixed(1)}" y2="${yStemBotS.toFixed(1)}" stroke="var(--sketch)" stroke-width="0.85" stroke-dasharray="2.5 1.5"/>`;
         }
-        pSilLbl = `WALL PIER (${cwStyle === "pointed" ? "60° Pointed" : cwStyle === "square" ? "Square" : "Semicirc."} Cutwater)`;
+        pSilLbl = `WALL PIER (${f2d(wallLm)}×${f2d(dWallM)}m · ${cwStyle === "pointed" ? "60° Pointed" : cwStyle === "square" ? "Square" : "Semicirc."} CW)`;
       } else if (ptRaw === "hammer") {
-        const wHamPx = clamp(capWfull * 0.42, 20, capWfull * 0.52);
+        const dHamM = Number(pRef.best?.d) || 1.25;
+        const hamLm = Number(pRef.Lw) || Math.min(0.64 * capLm, (capLm >= 9.6 ? 5.0 : 0.42 * capLm) + dHamM);
+        const wHamPx = clamp(hamLm * sc, 20, capWfull * 0.64);
         drawCapSil(wHamPx);
         o += `<rect x="${(cx - wHamPx / 2).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${wHamPx.toFixed(1)}" height="${stemHs.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.1"/>`;
-        pSilLbl = `HAMMERHEAD PIER (${capProf} cap)`;
+        pSilLbl = `HAMMERHEAD PIER (${f2d(hamLm)}×${f2d(dHamM)}m · ${capProf} cap)`;
       } else if (ptRaw === "single" || ptRaw === "circ") {
         const dCol = clamp((pRef.best?.d || 1.4) * sc, 9, 18);
         drawCapSil(dCol);
@@ -937,15 +948,15 @@
         const Di = isT ? D : (Math.max(spanInfo[i - 1].D || D, spanInfo[i].D || D));
         const yBotDeck = py(sl.frl_m - Di);
         const brgPx = Math.max(3, Math.min(5, 0.35 * scY));
-        const capH = ptype === "wall" ? clamp(0.65 * scY, 4, 7.5) : ptype === "hammer" ? clamp(1.6 * scY, 7, 15) : clamp((p.capD || 1.4) * scY, 5, 13);
+        const capH = ptype === "wall" ? clamp((p.capD || 0.85) * scY, 4.5, 9.5) : ptype === "hammer" ? clamp(1.6 * scY, 7, 15) : clamp((p.capD || 1.4) * scY, 5, 13);
         const pwBase = clamp((b?.d || 1.2) * scX, 6.5, 17);
-        const pw = ptype === "wall" ? clamp(pwBase * 1.35, 9.5, 22) : ptype === "hammer" ? clamp(pwBase * 1.15, 8, 18) : pwBase;
+        const pw = ptype === "wall" ? pwBase : ptype === "hammer" ? clamp(pwBase * 1.05, 7.5, 18) : pwBase;
         const cxP = px(xm);
         const yShaftTop = yBotDeck + brgPx + capH;
         const fRes = drawFound(xm, p.fnd, sl.gl_m, { isAbut: false, stemCenterPx: cxP, stemW: pw, foundingRl: sl.founding_rl_m, capTopRl: sl.cap_top_rl_m, minTopY: yShaftTop + 4 });
         s += fRes.svg;
 
-        const capW = Math.min(fRes.w + 4, Math.max(pw + (ptype === "hammer" ? 12 : ptype === "wall" ? 3 : 7), clamp((b?.bc || 2.4) * scX, 12, 30)));
+        const capW = Math.min(fRes.w + 4, Math.max(pw + (ptype === "hammer" ? 12 : 7), clamp((b?.bc || 2.2) * scX, 14, 30)));
         const shaftH = Math.max(4, fRes.topY - yShaftTop);
         pierMeta.push({ cxP, leftX: Math.min(cxP - capW / 2, fRes.leftX), rightX: Math.max(cxP + capW / 2, fRes.rightX), shaftL: cxP - pw / 2, shaftR: cxP + pw / 2, fRes });
 
@@ -963,7 +974,7 @@
         const cwEl = String(shpEl.pier_wall_cutwater || "semicircular").toLowerCase();
         const pcEl = String(shpEl.pier_cap_profile || "curved").toLowerCase();
         const colCollarEl = shpEl.pier_col_collar !== false;
-        if (ptype === "hammer" || (ptype !== "wall" && pcEl !== "flat")) {
+        if (pcEl !== "flat") {
           const yShoulder = yCapT + capH * 0.45;
           s += `<polygon points="${(cxP - capW / 2).toFixed(1)},${yCapT.toFixed(1)} ${(cxP + capW / 2).toFixed(1)},${yCapT.toFixed(1)} ${(cxP + capW / 2).toFixed(1)},${yShoulder.toFixed(1)} ${(cxP + pw / 2).toFixed(1)},${yShaftTop.toFixed(1)} ${(cxP - pw / 2).toFixed(1)},${yShaftTop.toFixed(1)} ${(cxP - capW / 2).toFixed(1)},${yShoulder.toFixed(1)}" ${concS}/>`;
         } else {
@@ -971,9 +982,8 @@
         }
         s += `<rect x="${(cxP - pw / 2).toFixed(1)}" y="${yShaftTop.toFixed(1)}" width="${pw.toFixed(1)}" height="${shaftH.toFixed(1)}" ${concS}/>`;
         if (ptype === "wall") {
-          if (cwEl !== "square") {
-            s += `<line x1="${(cxP - pw * 0.25).toFixed(1)}" y1="${(yShaftTop + 1).toFixed(1)}" x2="${(cxP - pw * 0.25).toFixed(1)}" y2="${(fRes.topY - 1).toFixed(1)}" stroke="var(--sketch)" stroke-opacity=".48" stroke-width="0.8" stroke-dasharray="2.5 2"/>`;
-            s += `<line x1="${(cxP + pw * 0.25).toFixed(1)}" y1="${(yShaftTop + 1).toFixed(1)}" x2="${(cxP + pw * 0.25).toFixed(1)}" y2="${(fRes.topY - 1).toFixed(1)}" stroke="var(--sketch)" stroke-opacity=".48" stroke-width="0.8" stroke-dasharray="2.5 2"/>`;
+          if (cwEl === "pointed") {
+            s += `<line x1="${cxP.toFixed(1)}" y1="${(yShaftTop + 1).toFixed(1)}" x2="${cxP.toFixed(1)}" y2="${(fRes.topY - 1).toFixed(1)}" stroke="var(--sketch)" stroke-opacity=".48" stroke-width="0.8" stroke-dasharray="2.5 2"/>`;
           }
         } else if (ptype === "multi") {
           s += `<line x1="${cxP.toFixed(1)}" y1="${(yShaftTop + 1).toFixed(1)}" x2="${cxP.toFixed(1)}" y2="${(fRes.topY - 1).toFixed(1)}" stroke="var(--sketch)" stroke-opacity=".42" stroke-width="0.8" stroke-dasharray="3 2"/>`;
@@ -1504,15 +1514,38 @@
   // ---------- Pro Foundation Plan & Elevation GAD (with True Survey Scour & Honest Footing Depth) ----------
   function proFoundSVG(f) {
     if (!f) return "";
-    let pw = f.B || 4, ph = f.Lt || 6, depth = f.Df || f.tf || 1.2, capT = f.tf || 1.2;
-    if (f.kind === "pile") { pw = f.Lx || 5; ph = f.Ly || 5; depth = f.Ltot || 18; capT = f.tc || 1.5; }
-    else if (f.kind === "well") { pw = Math.max(f.capB || 5, f.D || 5); ph = Math.max(f.capL || 6, f.Lt || 6); depth = f.Df || 14; capT = f.capT || 1.5; }
-
-    // Resolve TRUE active scour depth below local GL (Survey IRC:78 Auto Lacey or Simple Manual)
-    let scourVal = 0;
     const rLive = (typeof res !== "undefined" && res) ? res : null;
     const scLive = rLive && rLive.siteCtx;
     const isAbutF = Boolean(rLive && rLive.ab && rLive.ab.f === f);
+    const pTPlan = String((rLive && rLive.pier && rLive.pier.ptype) || (typeof P !== "undefined" && P && P.pier) || "wall").toLowerCase();
+
+    // Road CL is Horizontal -> `pw` = Longitudinal along bridge span (X), `ph` = Transverse across bridge width (Y)!
+    // In Stage-1 designAbut & designPier, `f.Ly` (`f.ny`) is Longitudinal and `f.Lx` (`f.nx`) is Transverse!
+    let pw = f.B || 4, ph = f.Lt || 6, depth = f.Df || f.tf || 1.2, capT = f.tf || 1.2;
+    let nPileLong = 2, nPileTrans = 2;
+    if (f.kind === "pile") {
+      if (isAbutF || pTPlan === "wall" || pTPlan === "multi") {
+        pw = f.Ly || 5.1;
+        ph = f.Lx || 8.7;
+        nPileLong = f.ny || 2;
+        nPileTrans = f.nx || 3;
+      } else {
+        pw = Math.min(f.Lx || 5, f.Ly || 5);
+        ph = Math.max(f.Lx || 5, f.Ly || 5);
+        nPileLong = Math.min(f.nx || 2, f.ny || 2);
+        nPileTrans = Math.max(f.nx || 2, f.ny || 2);
+      }
+      depth = f.Ltot || 18;
+      capT = f.tc || 1.5;
+    } else if (f.kind === "well") {
+      pw = Math.max(f.capB || 5, f.D || 5);
+      ph = Math.max(f.capL || 6, f.Lt || 6);
+      depth = f.Df || 14;
+      capT = f.capT || 1.5;
+    }
+
+    // Resolve TRUE active scour depth below local GL (Survey IRC:78 Auto Lacey or Simple Manual)
+    let scourVal = 0;
     if (scLive && scLive.isSurvey && typeof P !== "undefined" && P && P.river) {
       if (isAbutF && scLive.abutScourRL != null && scLive.supportLevels && scLive.supportLevels.length) {
         const abGlMax = Math.max(scLive.supportLevels[0].gl_m, scLive.supportLevels[scLive.supportLevels.length - 1].gl_m);
@@ -1539,8 +1572,8 @@
     s += `<rect x="${cx - (pw * scP) / 2}" y="${cy - (ph * scP) / 2}" width="${pw * scP}" height="${ph * scP}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.3"/>`;
     if (f.kind === "pile") {
       const sg = 3 * (f.Dp || 1.2), r = Math.max(3, ((f.Dp || 1.2) / 2) * scP);
-      for (let i = 0; i < (f.nx || 2); i++) for (let j = 0; j < (f.ny || 2); j++) {
-        const px0 = cx + (i - ((f.nx || 2) - 1) / 2) * sg * scP, py0 = cy + (j - ((f.ny || 2) - 1) / 2) * sg * scP;
+      for (let i = 0; i < nPileLong; i++) for (let j = 0; j < nPileTrans; j++) {
+        const px0 = cx + (i - (nPileLong - 1) / 2) * sg * scP, py0 = cy + (j - (nPileTrans - 1) / 2) * sg * scP;
         s += `<circle cx="${px0}" cy="${py0}" r="${r}" fill="var(--panel)" stroke="var(--sketch)" stroke-width="1.2"/>`;
         s += `<circle cx="${px0}" cy="${py0}" r="1.4" fill="var(--ink)"/>`;
       }
@@ -1573,25 +1606,29 @@
           }
         }
       } else {
-        const pT = String((rLive && rLive.pier && rLive.pier.ptype) || (typeof P !== "undefined" && P && P.pier) || "wall").toLowerCase();
+        const pT = pTPlan;
         const cwF = String(shpF.pier_wall_cutwater || "semicircular").toLowerCase();
+        const dPierM = Number((rLive && rLive.pier && rLive.pier.best && rLive.pier.best.d) || 1.2);
+        const swTrue = clamp(dPierM * scP, 6.5, pw * scP * 0.45);
         if (pT === "single" || pT === "circ") {
-          s += `<circle cx="${cx}" cy="${cy}" r="${(swP * 0.58).toFixed(1)}" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="1.2"/>`;
+          s += `<circle cx="${cx}" cy="${cy}" r="${(swTrue * 0.5).toFixed(1)}" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="1.2"/>`;
         } else if (pT === "multi") {
           const ncF = Math.max(2, Math.min(5, Number((rLive && rLive.pier && rLive.pier.nCol) || (typeof P !== "undefined" && P && P.pierCols) || 2)));
-          const spanF = hPl * 0.62;
+          const capLmF = Number((rLive && rLive.pier && rLive.pier.best && rLive.pier.best.Lcap) || (ph - 1.2));
+          const spanF = clamp((capLmF - dPierM - 1.1) * scP, swTrue * 1.8, hPl - swTrue - 4);
           for (let ic = 0; ic < ncF; ic++) {
             const ycf = cy - spanF / 2 + (ic * spanF) / Math.max(1, ncF - 1);
-            s += `<circle cx="${cx}" cy="${ycf.toFixed(1)}" r="${(swP * 0.50).toFixed(1)}" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="1.2"/>`;
+            s += `<circle cx="${cx}" cy="${ycf.toFixed(1)}" r="${(swTrue * 0.50).toFixed(1)}" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="1.2"/>`;
           }
         } else {
-          const wallLenPx = pT === "hammer" ? Math.max(swP * 2.0, hPl * 0.44) : (hPl * 0.84);
-          const rxW = cwF === "square" ? 0 : swP / 2;
+          const lwTrueM = Number((rLive && rLive.pier && rLive.pier.Lw) || (pT === "hammer" ? Math.min(ph - 1.2, 5.0 + dPierM) : Math.max(dPierM * 2.2, ph - 1.5)));
+          const wallLenPx = clamp(lwTrueM * scP, swTrue * 1.6, hPl - 4);
+          const rxW = cwF === "square" ? 0 : swTrue / 2;
           if (cwF === "pointed") {
-            const prow = swP * 0.72, hs = Math.max(4, wallLenPx / 2 - prow);
-            s += `<polygon points="${cx},${(cy - hs - prow).toFixed(1)} ${(cx + swP / 2).toFixed(1)},${(cy - hs).toFixed(1)} ${(cx + swP / 2).toFixed(1)},${(cy + hs).toFixed(1)} ${cx},${(cy + hs + prow).toFixed(1)} ${(cx - swP / 2).toFixed(1)},${(cy + hs).toFixed(1)} ${(cx - swP / 2).toFixed(1)},${(cy - hs).toFixed(1)}" fill="var(--concrete)" fill-opacity=".62" stroke="var(--ink)" stroke-width="1.2"/>`;
+            const prow = Math.min(wallLenPx * 0.42, swTrue * 0.725), hs = Math.max(3, wallLenPx / 2 - prow);
+            s += `<polygon points="${cx},${(cy - hs - prow).toFixed(1)} ${(cx + swTrue / 2).toFixed(1)},${(cy - hs).toFixed(1)} ${(cx + swTrue / 2).toFixed(1)},${(cy + hs).toFixed(1)} ${cx},${(cy + hs + prow).toFixed(1)} ${(cx - swTrue / 2).toFixed(1)},${(cy + hs).toFixed(1)} ${(cx - swTrue / 2).toFixed(1)},${(cy - hs).toFixed(1)}" fill="var(--concrete)" fill-opacity=".62" stroke="var(--ink)" stroke-width="1.2"/>`;
           } else {
-            s += `<rect x="${(cx - swP / 2).toFixed(1)}" y="${(cy - wallLenPx / 2).toFixed(1)}" width="${swP.toFixed(1)}" height="${wallLenPx.toFixed(1)}" rx="${rxW.toFixed(1)}" ry="${rxW.toFixed(1)}" fill="var(--concrete)" fill-opacity=".62" stroke="var(--ink)" stroke-width="1.2"/>`;
+            s += `<rect x="${(cx - swTrue / 2).toFixed(1)}" y="${(cy - wallLenPx / 2).toFixed(1)}" width="${swTrue.toFixed(1)}" height="${wallLenPx.toFixed(1)}" rx="${rxW.toFixed(1)}" ry="${rxW.toFixed(1)}" fill="var(--concrete)" fill-opacity=".62" stroke="var(--ink)" stroke-width="1.2"/>`;
           }
         }
       }
@@ -1634,8 +1671,8 @@
       s += `<rect x="${(sx - footWpx / 2 - 2).toFixed(1)}" y="${(yCapTop + capHpx).toFixed(1)}" width="${(footWpx + 4).toFixed(1)}" height="3" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.6"/>`;
       const sg = 3 * (f.Dp || 1.2), wP = clamp((f.Dp || 1.2) * svH, 4.5, 11);
       const lenP = clamp(Math.min(f.Ltot || 15, 35) * svV, 24, H - yCapTop - capHpx - 18);
-      for (let i = 0; i < (f.nx || 2); i++) {
-        const px2 = sx + (i - ((f.nx || 2) - 1) / 2) * Math.min(sg * svH, (footWpx - wP - 6) / Math.max(1, (f.nx || 2) - 1)) - wP / 2;
+      for (let i = 0; i < nPileLong; i++) {
+        const px2 = sx + (i - (nPileLong - 1) / 2) * Math.min(sg * svH, (footWpx - wP - 6) / Math.max(1, nPileLong - 1)) - wP / 2;
         s += `<rect x="${px2.toFixed(1)}" y="${(yCapTop + capHpx).toFixed(1)}" width="${wP.toFixed(1)}" height="${lenP.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1"/>`;
       }
       s += dimV(sx + footWpx / 2 + 10, yCapTop + capHpx, yCapTop + capHpx + lenP, `Le=${f1d(f.Le)}m`, "r");

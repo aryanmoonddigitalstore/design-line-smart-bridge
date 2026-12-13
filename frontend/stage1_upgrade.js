@@ -1123,6 +1123,91 @@
           else P0._activeCapTopBelow = prevOvCap;
         }
       }
+      // K-235 (v6.83.0): Canonical Structural Wall Pier, Hammerhead, Pier Cap & Pier Pile Cap Sizing
+      // (Prevents outer girders overhanging Lcap, unrealistic 400mm/1400mm wall cap, stretching wall under footpaths, or narrow 2x2/2x3 pile cap shorter than Wall Pier!)
+      if (pOut && pOut.best) {
+        const ptLow = String(pOut.ptype || (P0 && P0.pier) || "multi").toLowerCase();
+        const Wcur = Math.max(4.5, Number((P0 && P0.W) || (geo && geo.W) || 8.5));
+        const nG = Number((S && S.nG) || 0);
+        const gSp = Number((S && S.sp) || 0);
+        const bt = String((P0 && P0.type) || "psci").toLowerCase();
+        const outerBrgSpan = (nG >= 2 && gSp >= 0.8 && bt !== "slab" && bt !== "boxb" && bt !== "box")
+          ? (nG - 1) * gSp
+          : ((bt === "box" || bt === "extra") ? Math.max(3.4, Math.min(Wcur - 2.2, Wcur * 0.50)) : Math.max(3.8, Wcur - 1.6));
+        const endMargin = (Wcur - outerBrgSpan) >= 2.40 ? 1.00 : 0.80;
+        const minCapL = outerBrgSpan + 1.15;
+        const maxCapL = Math.max(minCapL, Wcur - 0.40);
+        const capL = Math.round(Math.min(maxCapL, Math.max(minCapL, outerBrgSpan + 2 * endMargin)) * 20) / 20;
+
+        if (ptLow === "wall") {
+          const spanRef = Number((S && S.L) || (geo && geo.L) || 25);
+          const minWallT = spanRef > 36 ? 1.5 : (spanRef > 18 ? 1.2 : 1.0);
+          const dWall = Math.max(Number(pOut.best.d || 1.0), minWallT);
+          pOut.best.d = dWall;
+          pOut.capD = 0.85;
+          pOut.Lw = capL;
+          pOut.best.Lcap = capL;
+          pOut.best.bc = Math.round(Math.max(dWall + 1.00, 2.20) * 20) / 20;
+          const hcolW = Math.max(2.0, Number(pOut.best.hcol || 4.5));
+          pOut.best.Vcol = +(dWall * capL * hcolW).toFixed(3);
+          pOut.best.Vcap = +(pOut.best.bc * capL * pOut.capD * 0.88).toFixed(3);
+          if (pOut.fnd) {
+            const f = pOut.fnd;
+            const ovpW = typeof fov === "function" ? fov(P0, "p") : {};
+            if (f.kind === "pile") {
+              const Dp = f.Dp || 1.2;
+              const sgap = 3 * Dp;
+              const edge = Math.round(Math.max(0.60, 0.625 * Dp) * 20) / 20;
+              const minPcW = capL + 0.60;
+              const nxReq = Math.max(2, Math.ceil(Math.max(0, minPcW - 2 * edge) / sgap) + 1);
+              let nyUse = Math.max(2, Math.min(f.nx || 2, f.ny || 2));
+              let nxUse = Math.max(nxReq, Math.max(f.nx || 2, f.ny || 2));
+              if (ovpW && ovpW.N) {
+                const nMan = Math.max(4, Math.round(ovpW.N));
+                nyUse = Math.max(2, Math.min(3, Math.floor(Math.sqrt(nMan))));
+                nxUse = Math.max(2, Math.ceil(nMan / nyUse));
+              }
+              f.nx = nxUse;
+              f.ny = nyUse;
+              f.n = nxUse * nyUse;
+              f.Lx = +((nxUse - 1) * sgap + 2 * edge).toFixed(2);
+              f.Ly = +((nyUse - 1) * sgap + 2 * edge).toFixed(2);
+              if (f.Qa > 1e-6 && f.N > 0) f.util = f.N / (f.n * f.Qa);
+              const nU = f.nUnits || 1;
+              f.capVol = +(f.Lx * f.Ly * f.tc).toFixed(3);
+              f.vol = +(f.capVol * nU).toFixed(3);
+              f.pileRM = +(f.n * f.Ltot * nU).toFixed(2);
+              f.pileVol = +(f.pileRM * (Math.PI / 4) * Dp * Dp).toFixed(3);
+              f.capForm = +(2 * (f.Lx + f.Ly) * f.tc).toFixed(2);
+              f.form = +(f.capForm * nU).toFixed(2);
+              f.pcc = +((f.Lx + 0.2) * (f.Ly + 0.2) * 0.15 * nU).toFixed(3);
+              f.exc = +((f.Lx + 1) * (f.Ly + 1) * ((f.capTopBelow || 0) + f.tc + 0.3) * 1.15 * nU).toFixed(3);
+              f.ok = f.util <= 1 + 1e-9 && (f.Le || 15) <= 40;
+              if (!(ovpW && (ovpW.N || ovpW.Len))) {
+                f.autoDesc = `${f.n} piles (${f.ny}×${f.nx}), ${f1v(f.Le || 15)} m embedded`;
+              }
+            } else if ((f.kind === "open" || f.kind === "raft") && !(ovpW && ovpW.L)) {
+              const reqLt = Math.ceil((capL + 1.50) * 4 - 1e-9) / 4;
+              if ((f.Lt || 0) < reqLt) {
+                f.Lt = reqLt;
+                const nU = f.nUnits || 1;
+                f.area = f.B * f.Lt;
+                f.vol = f.B * f.Lt * f.tf * nU;
+                f.pcc = (f.B + 0.2) * (f.Lt + 0.2) * 0.15 * nU;
+                f.form = 2 * (f.B + f.Lt) * f.tf * nU;
+              }
+            }
+          }
+        } else if (ptLow === "hammer") {
+          const dHam = Number(pOut.best.d || 1.25);
+          const baseStr = capL >= 9.6 ? 5.0 : Math.max(2.4, Math.round(capL * 0.42 * 20) / 20);
+          pOut.Lw = Math.round(Math.min(0.64 * capL, Math.max(2.4 * dHam, baseStr + dHam)) * 20) / 20;
+          pOut.best.Lcap = capL;
+          pOut.best.bc = Math.round(Math.max(dHam + 0.90, 2.20) * 20) / 20;
+        } else {
+          pOut.best.Lcap = capL;
+        }
+      }
       // Enforce IRC:78-2014 Cl. 705.2.1 minimum 2.0 m grip below Max Scour Level in erodible soil (0.6 m in rock) for Open & Raft footings!
       if (pOut && pOut.fnd && (pOut.fnd.kind === "open" || pOut.fnd.kind === "raft")) {
         const f = pOut.fnd;

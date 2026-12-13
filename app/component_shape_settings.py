@@ -727,6 +727,220 @@ def normalize_found_kind(raw: Any, fallback: str = "open") -> str:
     return fallback
 
 
+def _r50_mm(val: float) -> float:
+    return float(int(round(float(val) / 50.0)) * 50)
+
+
+def compute_auto_pier_wall_dims(
+    *,
+    bridge_type: str = "psci",
+    deck_w_mm: float = 12000.0,
+    cw_w_mm: float = 7500.0,
+    n_girders: int = 4,
+    g_sp_mm: float = 2850.0,
+    max_span_m: float = 30.0,
+    pier_type: str = "wall",
+    pier_n_cols: int = 2,
+    pier_t_mm: float = 0.0,
+    pier_wall_cutwater: str = "semicircular",
+    found_pier: str = "pile",
+    pier_pile_dia_mm: float = 1200.0,
+    pier_pile_n_long_in: int = 0,
+    pier_pile_n_trans_in: int = 0,
+    pile_sp_in_mm: float = 0.0,
+    pile_edge_in_mm: float = 0.0,
+    open_B_in_mm: float = 0.0,
+    open_Lt_in_mm: float = 0.0,
+    skew_deg: float = 0.0,
+    is_cont: bool = False,
+    pier_brg_off_mm: float = 500.0,
+    ped_w_mm: float = 750.0,
+    ped_l_mm: float = 700.0,
+    pier_wall_l_override_mm: float = 0.0,
+    pier_cap_l_override_mm: float = 0.0,
+    pier_cap_w_override_mm: float = 0.0,
+) -> dict[str, Any]:
+    """Canonical IRC / Reference-DXF (01/02/05/13/14 ASTRA + RCC T-Girder GAD) Structural Pier,
+    Pier Cap & Pier Foundation Sizing Law (K-235 / v6.83.0).
+
+    Guarantees 100% dimensional consistency across Stage-1, 3D Viewer, Standard GAD (SH-01 & SH-02),
+    Formal GFC (SH01..SH06), Component GADs, and 3D->2D Projected GAD:
+      - Wall Pier & Pier Cap transverse length is governed by outermost girder/bearing span
+        `(nG - 1) * g_sp + 2 * cap_end_margin` (NEVER blindly `deck_w - 600` stretching out under
+        cantilever footpaths!), while strictly supporting all outer bearings (`>= outer_span + ped_w + 400`).
+      - Wall Pier total tip-to-tip length (`pier_wall_l_mm` = `straight + 2 * cutwater_nose`) sits flush
+        under `pier_cap_l_mm` (`13/14 ASTRA`: `600 + 9350 + 600 = 10550` under `10550` cap), whereas
+        Hammerhead Pier (`pier_type == "hammer"`) uses a compact central cutwater stem (`~6250 mm` under
+        `10500 mm` cantilevered tapered cap, matching `RCC T-Girder GAD`).
+      - Pier Pile Cap transverse width `(nt - 1) * pile_sp + 2 * pile_edge` ALWAYS encloses the full
+        skewed Wall Pier / Multi-Column footprint with `>= 300 mm` clear margin per side (producing
+        exact `5100 x 12300` `2x4` PG2 for `10550` wall & `5100 x 8700` `2x3` PG1 for `8100` wall!).
+    """
+    bt = str(bridge_type or "psci").strip().lower()
+    pt = normalize_pier_type(pier_type, fallback="wall", bridge_type=bt)
+    cw = str(pier_wall_cutwater or "semicircular").strip().lower()
+    if cw not in ("semicircular", "pointed", "square"):
+        cw = "semicircular"
+    fk = normalize_found_kind(found_pier, fallback="pile")
+
+    dw = max(4500.0, float(deck_w_mm or 12000.0))
+    cww = max(3500.0, min(dw - 600.0, float(cw_w_mm or (dw - 1000.0))))
+    sk_abs = min(45.0, abs(float(skew_deg or 0.0)))
+    sk_rad = math.radians(sk_abs)
+    sec_skew = 1.0 / max(0.50, math.cos(sk_rad))
+    tan_skew = math.tan(sk_rad)
+
+    # 1. Pier Shaft Thickness / Column Diameter (mm)
+    if float(pier_t_mm or 0.0) >= 600.0:
+        t_mm = _r50_mm(max(750.0, min(3600.0, float(pier_t_mm))))
+    else:
+        if pt == "wall":
+            t_mm = 1000.0 if max_span_m <= 18.0 else (1200.0 if max_span_m <= 36.0 else 1500.0)
+        elif pt == "hammer":
+            t_mm = 1250.0 if max_span_m <= 28.0 else 1500.0
+        elif pt == "circ":
+            t_mm = 1500.0 if max_span_m <= 28.0 else 1800.0
+        else:
+            t_mm = 1200.0 if max_span_m <= 36.0 else 1500.0
+
+    # 2. Outermost Girder / Bearing Transverse Span (normal to bridge axis, mm)
+    ng = int(n_girders or 0)
+    gsp = float(g_sp_mm or 0.0)
+    if ng >= 2 and gsp >= 800.0 and bt not in ("slab", "boxb", "box"):
+        outer_brg_span_mm = round((ng - 1) * gsp, 1)
+    elif bt in ("box", "extra"):
+        outer_brg_span_mm = _r50_mm(max(3400.0, min(dw - 2200.0, dw * 0.50)))
+    elif bt == "slab":
+        outer_brg_span_mm = _r50_mm(max(3800.0, min(dw - 900.0, cww)))
+    else:
+        outer_brg_span_mm = _r50_mm(max(4000.0, min(dw - 1600.0, cww + 500.0)))
+
+    # 3. Pier Cap Transverse Length (normal & skew, mm)
+    pw_ped = max(550.0, min(1200.0, float(ped_w_mm or 750.0)))
+    pl_ped = max(550.0, min(1200.0, float(ped_l_mm or 700.0)))
+    brg_off = 0.0 if is_cont else max(350.0, min(900.0, float(pier_brg_off_mm or 500.0)))
+
+    end_margin_ideal = 1000.0 if (dw - outer_brg_span_mm) >= 2400.0 else max(750.0, 0.5 * pw_ped + 475.0)
+    min_cap_l = outer_brg_span_mm + max(1100.0, pw_ped + 400.0)
+    max_cap_l = max(min_cap_l, dw - 400.0)
+    ideal_cap_l = outer_brg_span_mm + 2.0 * end_margin_ideal
+    if float(pier_cap_l_override_mm or 0.0) >= min_cap_l:
+        cap_l_mm = _r50_mm(pier_cap_l_override_mm)
+    else:
+        cap_l_mm = _r50_mm(min(max_cap_l, max(min_cap_l, ideal_cap_l)))
+    cap_l_skew_mm = _r50_mm(cap_l_mm * sec_skew + 2.0 * brg_off * tan_skew)
+
+    # 4. Pier Cap Longitudinal Width & Depth (mm)
+    min_cap_w = max(
+        t_mm + (1000.0 if pt == "wall" else 850.0),
+        (2.0 * brg_off + pl_ped + 500.0) if not is_cont else (pl_ped + 900.0),
+        2000.0,
+    )
+    cap_w_mm = _r50_mm(pier_cap_w_override_mm if float(pier_cap_w_override_mm or 0.0) >= t_mm + 300.0 else min_cap_w)
+    cap_h_mm = 1850.0 if pt == "hammer" else (850.0 if pt == "wall" else 1350.0)
+
+    # 5. Wall Pier / Hammerhead / Multi-Col / Single-Col Transverse Shaft Dimensions (mm)
+    r_cw_mm = round(0.5 * t_mm, 1)
+    nose_mm = 0.0 if cw == "square" else (round(r_cw_mm * 1.45) if cw == "pointed" else round(r_cw_mm))
+    nc = max(2, min(6, int(pier_n_cols or 2))) if pt == "multi" else (2 if pt == "pylon" else 1)
+
+    if pt == "wall":
+        # Full-width Wall Pier supporting all girders: tip-to-tip flush with Pier Cap (13/14 ASTRA: 600+9350+600 = 10550!)
+        min_wall_l = max(2.4 * t_mm, outer_brg_span_mm + 2.0 * max(350.0, nose_mm))
+        if float(pier_wall_l_override_mm or 0.0) >= 2.2 * t_mm:
+            wall_l_mm = _r50_mm(max(min_wall_l, min(cap_l_mm, float(pier_wall_l_override_mm))))
+        else:
+            wall_l_mm = cap_l_mm
+        wall_l_skew_mm = _r50_mm(wall_l_mm * sec_skew + (0.0 if float(pier_wall_l_override_mm or 0.0) >= 2.2 * t_mm else 2.0 * brg_off * tan_skew))
+        wall_straight_mm = round(max(1000.0, wall_l_mm - 2.0 * nose_mm))
+        wall_straight_skew_mm = round(max(1000.0, wall_l_skew_mm - 2.0 * nose_mm))
+        col_y_mm = [0.0]
+        shaft_span_skew_mm = wall_l_skew_mm
+    elif pt == "hammer":
+        # Central elongated cutwater stem (~5000 straight + 2*R_cw = 6250 under 10500 cap, RCC T-Girder GAD!)
+        base_str = 5000.0 if cap_l_mm >= 9600.0 else max(2400.0, _r50_mm(0.42 * cap_l_mm))
+        auto_ham_l = _r50_mm(min(0.64 * cap_l_mm, max(2.4 * t_mm, base_str + 2.0 * max(r_cw_mm, nose_mm))))
+        wall_l_mm = _r50_mm(pier_wall_l_override_mm if float(pier_wall_l_override_mm or 0.0) >= 2.0 * t_mm else auto_ham_l)
+        wall_l_skew_mm = _r50_mm(wall_l_mm * sec_skew)
+        wall_straight_mm = round(max(800.0, wall_l_mm - 2.0 * nose_mm))
+        wall_straight_skew_mm = round(max(800.0, wall_l_skew_mm - 2.0 * nose_mm))
+        col_y_mm = [0.0]
+        shaft_span_skew_mm = wall_l_skew_mm
+    elif pt in ("multi", "pylon"):
+        col_span = max(2.2 * t_mm, cap_l_mm - t_mm - 1100.0)
+        sp_c = col_span / float(max(1, nc - 1))
+        col_y_mm = [round(-0.5 * (nc - 1) * sp_c + k * sp_c, 1) for k in range(nc)]
+        wall_l_mm = _r50_mm(col_span + t_mm)
+        wall_l_skew_mm = _r50_mm(col_span * sec_skew + t_mm)
+        wall_straight_mm = wall_l_mm
+        wall_straight_skew_mm = wall_l_skew_mm
+        shaft_span_skew_mm = wall_l_skew_mm
+    else:
+        col_y_mm = [0.0]
+        wall_l_mm = t_mm
+        wall_l_skew_mm = t_mm
+        wall_straight_mm = t_mm
+        wall_straight_skew_mm = t_mm
+        shaft_span_skew_mm = t_mm
+
+    # 6. Pier Foundation Sizing (Pile Cap / Open / Raft / Well — strictly enclosing skewed shaft footprint!)
+    pdia = _r50_mm(max(600.0, min(2500.0, float(pier_pile_dia_mm or 1200.0))))
+    p_sp = _r50_mm(pile_sp_in_mm if float(pile_sp_in_mm or 0.0) >= 2.2 * pdia else max(2500.0, 3.0 * pdia))
+    p_edge = _r50_mm(pile_edge_in_mm if float(pile_edge_in_mm or 0.0) >= 0.5 * pdia else max(600.0, 0.625 * pdia))
+
+    nl = max(2, int(pier_pile_n_long_in or 2))
+    while (nl - 1) * p_sp + 2.0 * p_edge < t_mm + 1000.0 and nl < 5:
+        nl += 1
+    min_pc_w_req = shaft_span_skew_mm + (600.0 if pt in ("wall", "hammer", "multi", "pylon") else 1200.0)
+    nt_req = max(2, int(math.ceil(max(0.0, min_pc_w_req - 2.0 * p_edge) / max(500.0, p_sp))) + 1)
+    nt = max(nt_req, int(pier_pile_n_trans_in or 0))
+    nt = min(8, max(2, nt))
+
+    # Keep outer transverse piles directly overlapping Wall Pier cutwater ends (no unreinforced air gap between wall tip & outer pile!)
+    p_sp_trans = p_sp
+    if pt == "wall" and nt >= 3 and float(pile_sp_in_mm or 0.0) <= 0.0:
+        if 0.5 * (nt - 1) * p_sp - 0.35 * pdia > 0.5 * shaft_span_skew_mm:
+            p_sp_trans = _r50_mm(max(2.5 * pdia, min(p_sp, (shaft_span_skew_mm + 0.50 * pdia) / float(max(1, nt - 1)))))
+
+    if fk == "pile":
+        pc_l_mm = round((nl - 1) * p_sp + 2.0 * p_edge)
+        pc_w_mm = round(max(min_pc_w_req, (nt - 1) * p_sp_trans + 2.0 * p_edge))
+    elif fk == "well":
+        pc_l_mm = _r50_mm(max(5500.0, t_mm + 3600.0))
+        pc_w_mm = _r50_mm(max(pc_l_mm, shaft_span_skew_mm + 900.0))
+    else:
+        pc_l_mm = _r50_mm(max(float(open_B_in_mm or 0.0), t_mm + 3600.0))
+        # On Hammerhead cantilevered caps, Open/Raft Footing provides full transverse lever arm >= cap length (RCC T-Girder GAD: 11000 >= 10500!)
+        min_open_w = max(shaft_span_skew_mm + 1600.0, cap_l_skew_mm if pt == "hammer" else 0.0, pc_l_mm)
+        pc_w_mm = _r50_mm(max(float(open_Lt_in_mm or 0.0), min_open_w))
+
+    return {
+        "pier_type": pt,
+        "pier_n_cols": nc,
+        "pier_t_mm": round(t_mm),
+        "pier_r_cw_mm": r_cw_mm,
+        "pier_wall_nose_mm": round(nose_mm),
+        "outer_brg_span_mm": round(outer_brg_span_mm),
+        "pier_cap_l_mm": round(cap_l_mm),
+        "pier_cap_l_skew_mm": round(cap_l_skew_mm),
+        "pier_cap_w_mm": round(cap_w_mm),
+        "pier_cap_h_mm": round(cap_h_mm),
+        "pier_wall_l_mm": round(wall_l_mm),
+        "pier_wall_l_skew_mm": round(wall_l_skew_mm),
+        "pier_wall_straight_mm": round(wall_straight_mm),
+        "pier_wall_straight_skew_mm": round(wall_straight_skew_mm),
+        "pier_col_y_mm": col_y_mm,
+        "pier_pile_dia_mm": round(pdia),
+        "pile_sp_mm": round(p_sp),
+        "pile_sp_trans_mm": round(p_sp_trans),
+        "pile_edge_mm": round(p_edge),
+        "pier_pile_n_long": nl,
+        "pier_pile_n_trans": nt,
+        "pier_pc_l_mm": round(pc_l_mm),
+        "pier_pc_w_mm": round(pc_w_mm),
+    }
+
+
 def resolve_bridge_3d_to_2d_state(
     app_P: dict[str, Any] | None = None,
     app_res: dict[str, Any] | None = None,

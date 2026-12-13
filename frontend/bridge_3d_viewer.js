@@ -683,13 +683,20 @@
           nxBase = Math.min(4, Math.max(3, Math.ceil(W / Math.max(2.2, 2.6 * Dp))));
           nyLong = Math.max(2, Math.min(4, Math.ceil(totWanted / nxBase)));
         }
-        const nxTrans = (isAbut && Math.abs(skewDeg) > 8) ? Math.max(nxBase, Math.ceil(nxBase * secSkew)) : nxBase;
         const sPitch = 3.0 * Dp;
+        const edgeP = Math.round(Math.max(0.60, 0.625 * Dp) * 20) / 20;
+        let nxTrans = (isAbut && Math.abs(skewDeg) > 8) ? Math.max(nxBase, Math.ceil(nxBase * secSkew)) : nxBase;
+        if (!isAbut && (minLenTrans || 0) > 0) {
+          const nxNeed = Math.max(2, Math.ceil(Math.max(0, (minLenTrans || 0) - 2 * edgeP) / (nUnits > 1 ? 2.5 * Dp : sPitch)) + 1);
+          if (nxTrans < nxNeed) nxTrans = Math.min(8, nxNeed);
+        }
         const rawWLong = isAbut ? Number(f.Ly || 0) : Number(f.Ly && f.Lx ? Math.min(f.Lx, f.Ly) : 0);
         const rawLTrans = isAbut ? Number(f.Lx || 0) : Number(f.Lx && f.Ly ? Math.max(f.Lx, f.Ly) : 0);
-        const capWLong = r3(Math.max(minWidthLong || 0, rawWLong, (nyLong - 1) * sPitch + Dp + 0.9));
-        const minSkewTrans = Math.max(minLenTrans || 0, (isAbut ? (W + 0.8) : (W - 0.6)) * secSkew);
-        const capLTrans = r3(Math.max(rawLTrans, (nxTrans - 1) * (nUnits > 1 ? 2.5 * Dp : sPitch) + Dp + 0.9, minSkewTrans));
+        const capWLong = r3(Math.max(minWidthLong || 0, rawWLong, (nyLong - 1) * sPitch + 2 * edgeP));
+        const minSkewTrans = isAbut
+          ? Math.max(minLenTrans || 0, (W + 0.8) * secSkew)
+          : Math.max(minLenTrans || 0);
+        const capLTrans = r3(Math.max(rawLTrans, (nxTrans - 1) * (nUnits > 1 ? 2.5 * Dp : sPitch) + 2 * edgeP, minSkewTrans));
         const capH = r3(clamp(Number(f.tc || 1.5 * Dp), 1.1, 3.5));
         const capTopRL = slCapTopRL != null ? r3(slCapTopRL) : r3(glLocal);
         const capBotRL = r3(capTopRL - capH);
@@ -799,21 +806,43 @@
           const zCapTop = r3(zSoffit - brgStackH);
           const capH = r3(ptype === "hammer" ? 1.85 : ptype === "wall" ? 0.85 : clamp(Number(pObj.capD || 1.35), 1.1, 1.8));
           const zCapBot = r3(zCapTop - capH);
-          const capWLong = r3(Math.max(dCol + 0.85, pierTwinBrgOffset * 2 + pedL + 0.65));
-          const minTransForBrgs = 2 * maxBrgHalfY + pedW + 0.95 + 2 * pierTwinBrgOffset * Math.abs(Math.sin(skewRad));
-          const capLTrans = r3(Math.max(nG > 1 ? (nG - 1) * sp + 1.50 : W - 0.60, W - 0.60, minTransForBrgs));
-          const capLSkew = r3(capLTrans * secSkew);
+          const capWLong = r3(Math.round(Math.max(dCol + (ptype === "wall" ? 1.00 : 0.85), pierTwinBrgOffset * 2 + pedL + 0.50, 2.00) * 20) / 20);
+          const outerBrgSpan = 2 * maxBrgHalfY;
+          const endMargin = (W - outerBrgSpan) >= 2.40 ? 1.00 : Math.max(0.75, 0.5 * pedW + 0.475);
+          const minTransForBrgs = outerBrgSpan + Math.max(1.10, pedW + 0.40);
+          const maxCapL = Math.max(minTransForBrgs, W - 0.40);
+          const idealCapL = (nG > 1 && btype !== "slab" && btype !== "box" && btype !== "boxb")
+            ? (outerBrgSpan + 2 * endMargin)
+            : Math.min(W - 0.40, Math.max(cw + 0.80, minTransForBrgs));
+          const capLTrans = r3(Math.round(Math.min(maxCapL, Math.max(minTransForBrgs, idealCapL)) * 20) / 20);
+          const capLSkew = r3(Math.round((capLTrans * secSkew + 2 * pierTwinBrgOffset * Math.abs(Math.tan(skewRad))) * 20) / 20);
 
-          const fnd = normFound(pObj.fnd, sl.gl_m, false, sl, capWLong + 0.4, capLSkew);
+          const colSpacing = nCols > 1 ? r3((capLTrans - dCol - 1.10) / (nCols - 1)) : 0;
+          const colY = Array.from({ length: nCols }, (_, c) => r3(-((nCols - 1) * colSpacing) / 2 + c * colSpacing));
+          let wallLenTrans, wallLenSkew;
+          if (ptype === "wall") {
+            // Wall Pier total tip-to-tip length sits flush under Pier Cap (13/14 ASTRA: 600+9350+600 = 10550 under 10550 cap!)
+            wallLenTrans = capLTrans;
+            wallLenSkew = capLSkew;
+          } else if (ptype === "hammer") {
+            const baseStrH = capLTrans >= 9.6 ? 5.0 : Math.max(2.4, Math.round(capLTrans * 0.42 * 20) / 20);
+            wallLenTrans = r3(Math.round(Math.min(0.64 * capLTrans, Math.max(2.4 * dCol, baseStrH + dCol)) * 20) / 20);
+            wallLenSkew = r3(wallLenTrans * secSkew);
+          } else {
+            wallLenTrans = nCols > 1 ? r3((nCols - 1) * colSpacing + dCol) : r3(dCol);
+            wallLenSkew = nCols > 1 ? r3((nCols - 1) * colSpacing * secSkew + dCol) : r3(dCol);
+          }
+
+          const minFndTrans = (ptype === "wall" || ptype === "multi")
+            ? (wallLenSkew + 0.60)
+            : (ptype === "hammer" ? (wallLenSkew + 1.50) : (dCol + 1.50));
+          const fnd = normFound(pObj.fnd, sl.gl_m, false, sl, Math.max(capWLong + 0.4, dCol + 1.2), minFndTrans);
           if (fnd.cap_top_rl_m > zCapBot - 1.2) {
             const newTop = r3(zCapBot - 1.5);
             fnd.cap_top_rl_m = newTop;
             fnd.cap_bot_rl_m = r3(newTop - fnd.cap_h_m);
             if (fnd.toe_rl_m > fnd.cap_bot_rl_m - 0.2) fnd.toe_rl_m = fnd.cap_bot_rl_m;
           }
-
-          const colSpacing = nCols > 1 ? r3((capLTrans - dCol - 1.10) / (nCols - 1)) : 0;
-          const colY = Array.from({ length: nCols }, (_, c) => r3(-((nCols - 1) * colSpacing) / 2 + c * colSpacing));
 
           pierSpecs.push({
             name: sl.name || `P${i}`,
@@ -824,8 +853,8 @@
             n_cols: nCols,
             col_dia_m: r3(dCol),
             col_y_m: colY,
-            wall_len_trans_m: r3(Math.max(4.0, capLTrans - 0.6)),
-            wall_len_skew_m: r3(Math.max(4.0, capLTrans - 0.6) * secSkew),
+            wall_len_trans_m: wallLenTrans,
+            wall_len_skew_m: wallLenSkew,
             cap_w_long_m: capWLong,
             cap_l_trans_m: capLTrans,
             cap_l_skew_m: capLSkew,
@@ -5669,13 +5698,13 @@
 
         if (pr.pier_type === "wall") {
           // WALL PIER: Full-width shaft runs transversely (-vWallTip..+vWallTip) and is narrower longitudinally (±rShaft < ±hWNorm).
-          // Pier Cap MUST sit 100% FLUSH on the entire wall + cutwater top (0mm air gap!) and flare/curve LONGITUDINALLY (±rShaft -> ±hWNorm)!
+          // Pier Cap sits 100% FLUSH on the entire wall + cutwater top (0mm air gap & flush transverse tips per 13/14 ASTRA!) and flares/curves LONGITUDINALLY (±rShaft -> ±hWNorm)!
           const wSkewLen = pr.wall_len_skew_m || pr.wall_len_trans_m * secSkew;
           const rW = rShaft;
-          const hwWall = Math.max(0.8, wSkewLen / 2 - rW);
-          const noseExt = cwStyle === "pointed" ? (rW * 1.45) : rW;
+          const noseExt = cwStyle === "pointed" ? (rW * 1.45) : (cwStyle === "square" ? 0 : rW);
+          const hwWall = Math.max(0.5, wSkewLen / 2 - noseExt);
           const vWallTip = hwWall + noseExt;
-          const vCapHalf = Math.max(hLSkew, vWallTip + 0.12);
+          const vCapHalf = Math.max(hLSkew, vWallTip);
           const capH = Math.max(0.45, pr.z_cap_top_m - pr.z_cap_bot_m);
           const capNoseH = Math.min(capH * 0.52, Math.max(0.32, capH * 0.44));
           const zNoseBot = pr.z_cap_top_m - capNoseH;
@@ -5735,7 +5764,7 @@
         } else {
           // MULTI-COLUMN / HAMMERHEAD / SINGLE-COLUMN PIER: Transverse cantilever soffit starts cleanly OUTSIDE the outer shaft/column face!
           const vOuterCol = pr.pier_type === "hammer"
-            ? (1.35 + (cwStyle === "pointed" ? rShaft * 1.35 : rShaft))
+            ? (0.5 * (pr.wall_len_skew_m || (2.70 + pr.col_dia_m) * secSkew))
             : (pr.col_y_m.length > 1
               ? Math.abs(pr.col_y_m[pr.col_y_m.length - 1]) * secSkew + rShaft
               : rShaft);
@@ -5805,10 +5834,10 @@
         if (pr.pier_type === "wall") {
           const wSkewLen = pr.wall_len_skew_m || pr.wall_len_trans_m * secSkew;
           const rW = pr.col_dia_m / 2;
-          const hwWall = Math.max(0.8, wSkewLen / 2 - rW);
-          pierFootHalfV = wSkewLen / 2;
+          const noseL = cwStyle === "pointed" ? (rW * 1.45) : (cwStyle === "square" ? 0 : rW);
+          const hwWall = Math.max(0.5, wSkewLen / 2 - noseL);
+          pierFootHalfV = hwWall + noseL;
           if (cwStyle === "pointed") {
-            const noseL = rW * 1.45;
             addChannelPlanPrism(xp, [
               [-rW, -hwWall], [0, -hwWall - noseL], [+rW, -hwWall],
               [+rW, +hwWall], [0, +hwWall + noseL], [-rW, +hwWall],
@@ -5822,19 +5851,21 @@
           }
         } else if (pr.pier_type === "hammer") {
           const rH = pr.col_dia_m / 2;
-          pierFootHalfV = 1.35 + rH;
+          const wHamSkew = pr.wall_len_skew_m || (2.70 + pr.col_dia_m) * secSkew;
+          const noseH = cwStyle === "pointed" ? (rH * 1.45) : (cwStyle === "square" ? 0 : rH);
+          const hwHam = Math.max(0.6, wHamSkew / 2 - noseH);
+          pierFootHalfV = hwHam + noseH;
           if (cwStyle === "pointed") {
-            const noseL = rH * 1.35;
             addChannelPlanPrism(xp, [
-              [-rH, -1.35], [0, -1.35 - noseL], [+rH, -1.35],
-              [+rH, +1.35], [0, +1.35 + noseL], [-rH, +1.35],
+              [-rH, -hwHam], [0, -hwHam - noseH], [+rH, -hwHam],
+              [+rH, +hwHam], [0, +hwHam + noseH], [-rH, +hwHam],
             ], zColBot, pr.z_cap_bot_m, mats.subConc);
           } else if (cwStyle === "square") {
-            addChannelBox(xp, -rH, +rH, -1.35 - rH, +1.35 + rH, zColBot, pr.z_cap_bot_m, mats.subConc);
+            addChannelBox(xp, -rH, +rH, -wHamSkew / 2, +wHamSkew / 2, zColBot, pr.z_cap_bot_m, mats.subConc);
           } else {
-            addChannelBox(xp, -rH, +rH, -1.35, +1.35, zColBot, pr.z_cap_bot_m, mats.subConc);
-            addChannelVertCylinder(xp, 0, -1.35, rH, zColBot, pr.z_cap_bot_m, 18, mats.subConc);
-            addChannelVertCylinder(xp, 0, +1.35, rH, zColBot, pr.z_cap_bot_m, 18, mats.subConc);
+            addChannelBox(xp, -rH, +rH, -hwHam, +hwHam, zColBot, pr.z_cap_bot_m, mats.subConc);
+            addChannelVertCylinder(xp, 0, -hwHam, rH, zColBot, pr.z_cap_bot_m, 18, mats.subConc);
+            addChannelVertCylinder(xp, 0, +hwHam, rH, zColBot, pr.z_cap_bot_m, 18, mats.subConc);
           }
         } else {
           const rC = pr.col_dia_m / 2;

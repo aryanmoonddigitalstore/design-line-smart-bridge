@@ -682,14 +682,14 @@ def build_parametric_sh01_gad1(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
                 cw_sh = str(getattr(ctx, "pier_wall_cutwater", "semicircular") or "semicircular").lower()
                 if ctx.pier_type in ("wall", "hammer"):
                     wt_s = float(ctx.pier_wall_t_mm or 1200.0)
-                    wl_s = float(ctx.pier_wall_w_mm or (2700.0 + wt_s if ctx.pier_type == "hammer" else 0.85 * ctx.pier_cap_l_trans_mm))
+                    wl_s = float(ctx.pier_wall_w_mm or (5000.0 + wt_s if ctx.pier_type == "hammer" else ctx.pier_cap_l_trans_mm))
                     rt_s = 0.5 * wt_s
-                    hy_s = max(300.0, 0.5 * wl_s - rt_s)
+                    nose_s = rt_s * 1.45 if cw_sh == "pointed" else (0.0 if cw_sh == "square" else rt_s)
+                    hy_s = max(300.0, 0.5 * wl_s - nose_s)
                     if cw_sh == "square":
                         vp2.poly([sk_pt(u_sup - rt_s, -0.5 * wl_s), sk_pt(u_sup + rt_s, -0.5 * wl_s),
                                   sk_pt(u_sup + rt_s, 0.0), sk_pt(u_sup - rt_s, 0.0)], layer="SUBSTRUCTURE", closed=True)
                     elif cw_sh == "pointed":
-                        nose_s = rt_s * 1.45
                         vp2.poly([sk_pt(u_sup - rt_s, 0.0), sk_pt(u_sup - rt_s, -hy_s),
                                   sk_pt(u_sup, -hy_s - nose_s), sk_pt(u_sup + rt_s, -hy_s),
                                   sk_pt(u_sup + rt_s, 0.0)], layer="SUBSTRUCTURE", closed=True)
