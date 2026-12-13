@@ -1282,6 +1282,14 @@
         } else {
           pOut.best.Lcap = capL;
         }
+        // K-245 (v6.88.0): Honor explicit manual Pier Diameter / Wall Thickness (`P0.pierD` / `P0.pColD`) in Stage-1 & 3D!
+        const manPierD = P0 ? (numOk(P0.pierD) && +P0.pierD > 0.30 ? +P0.pierD : (numOk(P0.pColD) && +P0.pColD > 0.30 ? +P0.pColD : 0)) : 0;
+        if (manPierD > 0.30) {
+          const dClamped = clamp(manPierD, 0.70, 3.00);
+          pOut.best.d = dClamped;
+          pOut.D = dClamped;
+          if (ptLow === "wall") pOut.t = dClamped;
+        }
       }
       // Enforce IRC:78-2014 Cl. 705.2.1 minimum 2.0 m grip below Max Scour Level in erodible soil (0.6 m in rock) for Open & Raft footings!
       if (pOut && pOut.fnd && (pOut.fnd.kind === "open" || pOut.fnd.kind === "raft")) {
@@ -1309,6 +1317,11 @@
     window.designAbut = function designAbut(P0, S, geo) {
       const ab = _origDesignAbut(P0, S, geo);
       if (!ab || !ab.f) return ab;
+      // K-245 (v6.88.0): Honor explicit manual Abutment Stem Thickness (`P0.abT` / `P0.abutT`) in Stage-1 & 3D!
+      const manAbT = P0 ? (numOk(P0.abT) && +P0.abT > 0.30 ? +P0.abT : (numOk(P0.abutT) && +P0.abutT > 0.30 ? +P0.abutT : 0)) : 0;
+      if (manAbT > 0.30) {
+        ab.ts = clamp(manAbT, 0.50, 2.50);
+      }
       const ova = typeof fov === "function" ? fov(P0, "a") : {};
       // 1. Preserve Add-Margin embedment for abutment piles (base HTML L740 shrank Le when ova.m > 1!)
       if (ab.kind === "pile") {
@@ -1923,7 +1936,8 @@
       if (P0.type === "slab") return _fixSlabSteelTrace(_origDesignSuper(P0, L, cont, D, E), P0);
       const hasDsOv = P0 && P0.type !== "slab" && numOk(P0.midasDsOv) && +P0.midasDsOv > 0.12;
       const hasNgOv = P0 && (P0.type === "tbeam" || P0.type === "psci") && numOk(P0.midasNgOv) && +P0.midasNgOv >= 2;
-      if (!hasDsOv && !hasNgOv) return _appendStage1PscTransferChecks(_origDesignSuper(P0, L, cont, D, E), P0);
+      const hasBwOv = P0 && (P0.type === "tbeam" || P0.type === "psci") && numOk(P0.bw) && +P0.bw >= 0.20;
+      if (!hasDsOv && !hasNgOv && !hasBwOv) return _appendStage1PscTransferChecks(_origDesignSuper(P0, L, cont, D, E), P0);
 
       const t = P0.type, W = P0.W, Wc = P0.Wc, fckG = P0.fckG;
       const sagDL = cont ? 0.64 : 1, sagLL = cont ? 0.8 : 1, shF = cont ? 1.15 : 1;
@@ -1938,15 +1952,15 @@
         sp = (W - 1.9) / Math.max(1, nG - 1);
       }
       if (t === "tbeam") {
-        bw = (L <= 16 ? 0.35 : 0.40) + 0.05 * Math.min(lv, 2);
+        bw = hasBwOv ? clamp(+P0.bw, 0.22, 0.90) : ((L <= 16 ? 0.35 : 0.40) + 0.05 * Math.min(lv, 2));
         const hw = Math.max(0.20, D - ds);
         Vmain = nG * bw * hw * L * 1.05; Vdeck = W * ds * L;
         const nx = Math.max(2, Math.ceil(L / 5) + 1); Vcross = nx * 0.30 * 0.7 * hw * (nG - 1) * Math.max(0.3, sp - bw);
         form = (nG * (bw + 2 * hw) * L + Math.max(0, W - nG * bw) * L) * 1.10; stagingArea = W * L;
       } else if (t === "psci") {
-        bw = 0.30; Dg = Math.max(0.35, D - ds); Ag = 0.38 * Dg;
+        bw = hasBwOv ? clamp(+P0.bw, 0.22, 0.70) : 0.30; Dg = Math.max(0.35, D - ds); Ag = (0.38 + Math.max(0, bw - 0.30) * 0.45) * Dg;
         Vmain = nG * Ag * L * 1.04; Vdeck = W * ds * L;
-        const nx = 2 + Math.round(L / 12); Vcross = nx * 0.25 * 0.75 * Dg * (nG - 1) * Math.max(0.3, sp - 0.3);
+        const nx = 2 + Math.round(L / 12); Vcross = nx * 0.25 * 0.75 * Dg * (nG - 1) * Math.max(0.3, sp - bw);
         form = nG * (2 * Dg + 2.4) * L + 0.8 * W * L;
       } else {
         cells = Math.max(1, Math.round((W - 4.4) / 7)) + [0, 0, 0, 1, 2][Math.min(lv, 4)];

@@ -159,7 +159,11 @@ def _axis_index(axis: str) -> int:
     return {"x": 0, "y": 1, "z": 2}.get(str(axis).lower(), 1)
 
 
-def _component_section_meta(studio_comp: str, params: dict[str, Any]) -> dict[str, Any]:
+def _component_section_meta(
+    studio_comp: str,
+    params: dict[str, Any],
+    groups_eval: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Return canonical primary slice axis, span range [s0, s1], neutral split z/x, and normalization divisor."""
     p = params or {}
     cid = str(studio_comp)
@@ -179,8 +183,20 @@ def _component_section_meta(studio_comp: str, params: dict[str, Any]) -> dict[st
         return {"axis": "y", "s0": -0.5 * span, "s1": 0.5 * span, "z_split": 0.50 * d_tot, "divisor": 1.0, "unit": "mm²/box", "z_lo": 0.0, "z_hi": d_tot}
     if cid == "solid_slab":
         span = float(p.get("slL", 10000))
-        w_m = max(1.0, float(p.get("slW", 8500)) / 1000.0)
+        sl_w = float(p.get("slW", 8500))
         d_tot = float(p.get("slD", 750))
+        # K-245 (v6.88.0): Bridge deck slab (SL-06) main flexural bars (`deck_tr_top` d1 & `deck_tr_bot` d3)
+        # run transversely along X (across deck width slW) and are arrayed along Y (panel span slL).
+        # Slice perpendicular to X so `d1` & `d3` are accurately measured per metre length (divisor = slL/1000),
+        # while longitudinal Solid Slab bridges (`SL-01` main bars along Y) keep `axis="y"` (divisor = slW/1000)!
+        is_transverse_deck = bool(groups_eval) and any(
+            str(g.get("role") or "").lower() in ("deck_tr_top", "deck_tr_bot")
+            for g in (groups_eval or [])
+        )
+        if is_transverse_deck:
+            l_m = max(1.0, span / 1000.0)
+            return {"axis": "x", "s0": -0.5 * sl_w, "s1": 0.5 * sl_w, "z_split": 0.50 * d_tot, "divisor": l_m, "unit": "mm²/m", "z_lo": 0.0, "z_hi": d_tot}
+        w_m = max(1.0, sl_w / 1000.0)
         return {"axis": "y", "s0": -0.5 * span, "s1": 0.5 * span, "z_split": 0.50 * d_tot, "divisor": w_m, "unit": "mm²/m", "z_lo": 0.0, "z_hi": d_tot}
     if cid == "box_2cell":
         tw = 2.0 * float(p.get("cellW", 4000)) + 3.0 * float(p.get("wallT", 450))
@@ -226,7 +242,12 @@ def slice_spray_groups_ast_at_station(
     evaluated_cache: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Slice actual 3D sprayed rebar polylines at `station_ratio` (0..1) to compute exact `Ast_prov` & `Asv/s_prov`!"""
-    meta = _component_section_meta(studio_comp, params)
+    ev = evaluated_cache or evaluate_spray_groups_3d(
+        studio_comp, params, cover_mm, spray_groups, max_vis_per_instance=500
+    )
+    groups_eval = ev.get("groups_eval") or []
+
+    meta = _component_section_meta(studio_comp, params, groups_eval=groups_eval)
     ax = meta["axis"]
     ai = _axis_index(ax)
     s0, s1 = float(meta["s0"]), float(meta["s1"])
@@ -235,11 +256,6 @@ def slice_spray_groups_ast_at_station(
     # Clamp inside cover + end-bearing inset (e.g. 150 mm) at 0.00 / 1.00 so end-hooked bars are faithfully caught at support face
     end_inset = max(cover_mm + 95.0, min(220.0, 0.03 * span_len))
     eff_coord = s0 + max(end_inset, min(span_len - end_inset, ratio * span_len))
-
-    ev = evaluated_cache or evaluate_spray_groups_3d(
-        studio_comp, params, cover_mm, spray_groups, max_vis_per_instance=500
-    )
-    groups_eval = ev.get("groups_eval") or []
 
     ast_bot_raw = 0.0
     ast_bot_rebar_raw = 0.0
@@ -266,6 +282,21 @@ def slice_spray_groups_ast_at_station(
             heel_s = max(1.0, fx_s - toe_s - stm_s)
             h_loc_s = fd_s - (fd_s - ed_s) * ((x_from_toe - toe_s - stm_s) / heel_s)
         z_split = 0.50 * h_loc_s
+    elif studio_comp == "pier_cap":
+        # K-245 (v6.88.0): Tapered pier cap soffit slopes UP toward cantilever tips (`_pier_cap_soffit_z`).
+        # Compute local neutral split between local tapered soffit and top face so bottom bars at 0.00L/1.00L
+        # are never misclassified as top bars (previously caused false `ast_prov_bot = 0.0`, D/C = 5345.6!).
+        cap_l_s = max(1000.0, float((params or {}).get("capL", 8500.0)))
+        cap_d_s = max(500.0, float((params or {}).get("capD", 1600.0)))
+        d_tip_s = max(750.0, 0.52 * cap_d_s)
+        r_half_s = 0.22 * cap_l_s
+        ax_pc = abs(eff_coord)
+        if ax_pc <= r_half_s:
+            z_conc_bot = 0.0
+        else:
+            frac_pc = min(1.0, (ax_pc - r_half_s) / max(1.0, 0.5 * cap_l_s - r_half_s))
+            z_conc_bot = frac_pc * (cap_d_s - d_tip_s)
+        z_split = 0.50 * (z_conc_bot + cap_d_s)
     divisor = max(1.0, float(meta["divisor"]))
     # Concrete depth envelope of THIS member (horizontal members only). Bars lying wholly outside it — e.g. pedestal
     # ties / starter cages above an open footing or pile cap, crash-barrier bars above a deck, pile hoops below a cap —
@@ -440,6 +471,7 @@ def _resolve_active_spray_groups_for_component(
     explicit_spray_groups: list[dict[str, Any]] | None = None,
     user_tpl_cfg: dict[str, Any] | None = None,
     payload_rebar_templates: dict[str, Any] | None = None,
+    preferred_template_id: str | None = None,
 ) -> tuple[dict[str, Any], float, list[dict[str, Any]], str]:
     """Load active selected/default template (including live Rebar Studio edits!) or fallback to deterministic default spec."""
     base = default_spec_for_component(studio_comp)
@@ -549,13 +581,23 @@ def _resolve_active_spray_groups_for_component(
             if str(cand_ao.get("studioComp") or (cand_ao.get("studioState") or {}).get("activeComp") or "") == studio_comp:
                 matched = cand_ao
                 is_auto_overlay = True
+        is_pref_builtin = False
+        if not matched and preferred_template_id:
+            cand_pref = get_builtin_by_id(str(preferred_template_id))
+            if cand_pref:
+                matched = cand_pref
+                is_pref_builtin = True
         if matched:
             st = matched.get("studioState") or {}
             if st.get("activeComp") == studio_comp:
                 tpl_label = (
-                    f"Auto-Optimized: {matched.get('name', matched.get('id', studio_comp))}"
-                    if is_auto_overlay
-                    else (f"Selected Template: {matched.get('name', def_id)}" if sel_tid else f"Default Template: {matched.get('name', def_id)}")
+                    f"Built-in Default ({preferred_template_id}: {matched.get('name', studio_comp)})"
+                    if is_pref_builtin
+                    else (
+                        f"Auto-Optimized: {matched.get('name', matched.get('id', studio_comp))}"
+                        if is_auto_overlay
+                        else (f"Selected Template: {matched.get('name', def_id)}" if sel_tid else f"Default Template: {matched.get('name', def_id)}")
+                    )
                 )
                 if st.get("cover"):
                     cover = float(st["cover"])
@@ -629,6 +671,10 @@ def evaluate_civil_nx_segment_ast(
     bt = str(getattr(spec, "bridge_type", "tbeam")).lower()
     L_span_m = max(5.0, float(max(getattr(spec, "span_lengths_m", [18.0]) or [18.0])))
     W_m = max(4.5, float(getattr(spec, "deck_width_m", 10.5)))
+    _st1_raw = getattr(spec, "stage1_raw", None) if isinstance(getattr(spec, "stage1_raw", None), dict) else {}
+    _p_raw = _st1_raw.get("P") if isinstance(_st1_raw.get("P"), dict) else {}
+    _user_tpl_cfg = _p_raw.get("rebarTplCfg") if isinstance(_p_raw.get("rebarTplCfg"), dict) else None
+    _payload_rt = _st1_raw.get("rebar_templates") if isinstance(_st1_raw.get("rebar_templates"), dict) else None
 
     uls_lcs = [
         "ULS_70R(CB:max)", "ULS_70R(CB:min)",
@@ -763,7 +809,9 @@ def evaluate_civil_nx_segment_ast(
                     "barrel": round(W_m * 1000.0),
                 }
 
-            prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(sup_studio, sup_bkey, p_ov)
+            prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
+                sup_studio, sup_bkey, p_ov, user_tpl_cfg=_user_tpl_cfg, payload_rebar_templates=_payload_rt
+            )
             ev_cache = evaluate_spray_groups_3d(sup_studio, prms, cov, sgroups, max_vis_per_instance=500)
             b_flex = 1000.0 if sup_studio in ("solid_slab", "box_2cell") else (W_m * 1000.0 if sup_studio == "psc_box_1cell" else min(2200.0, (W_m / n_g) * 1000.0))
             bw_shear = 1000.0 if sup_studio in ("solid_slab", "box_2cell") else (2.0 * max(350.0, bw_mm) if sup_studio == "psc_box_1cell" else bw_mm)
@@ -893,7 +941,14 @@ def evaluate_civil_nx_segment_ast(
 
         v_deck_uls = round(max(55.0, 2.8 * max(m_hog_base, m_sag_base) / max(1.2, sp_m)), 1)
         p_ov_ds = {"slL": round(sp_m * 1000.0), "slW": round(W_m * 1000.0), "slD": ds_mm}
-        prms_ds, cov_ds, sgroups_ds, tpl_ds = _resolve_active_spray_groups_for_component("solid_slab", "deck_slab", p_ov_ds)
+        prms_ds, cov_ds, sgroups_ds, tpl_ds = _resolve_active_spray_groups_for_component(
+            "solid_slab",
+            "deck_slab",
+            p_ov_ds,
+            user_tpl_cfg=_user_tpl_cfg,
+            payload_rebar_templates=_payload_rt,
+            preferred_template_id="SL-06",
+        )
         cov_ds = min(cov_ds, 40.0)  # IRC:112 Table 14.2 bridge deck slab cover (40mm)
         ev_ds = evaluate_spray_groups_3d("solid_slab", prms_ds, cov_ds, sgroups_ds, max_vis_per_instance=500)
         d_eff_ds = max(125.0, ds_mm - cov_ds - 10.0)
@@ -950,7 +1005,9 @@ def evaluate_civil_nx_segment_ast(
             cap_w_mm = max(1600.0, float(getattr(spec, "pier_cap_w_m", 1.8)) * 1000.0)
             cap_d_mm = max(1100.0, float(getattr(spec, "pier_cap_d_m", 1.4)) * 1000.0)
             p_ov = {"capL": round(W_m * 1000.0), "capW": round(cap_w_mm), "capD": round(cap_d_mm)}
-            prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component("pier_cap", "pier_cap", p_ov)
+            prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
+                "pier_cap", "pier_cap", p_ov, user_tpl_cfg=_user_tpl_cfg, payload_rebar_templates=_payload_rt
+            )
             ev_cache = evaluate_spray_groups_3d("pier_cap", prms, cov, sgroups, max_vis_per_instance=500)
             d_eff = max(600.0, cap_d_mm - cov - 25.0)
             st_rows = []
@@ -1011,7 +1068,9 @@ def evaluate_civil_nx_segment_ast(
                 dia_mm = max(1000.0, float(getattr(spec, "pier_col_dia_m", 1.5)) * 1000.0)
                 bx_mm = by_mm = dia_mm
                 p_ov = {"dia": round(dia_mm), "hz": round(hz_mm)}
-            prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(p_studio, "pier_stem", p_ov)
+            prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
+                p_studio, "pier_stem", p_ov, user_tpl_cfg=_user_tpl_cfg, payload_rebar_templates=_payload_rt
+            )
             ev_cache = evaluate_spray_groups_3d(p_studio, prms, cov, sgroups, max_vis_per_instance=500)
             st_rows = []
             for b_rec in bins_col:
@@ -1063,7 +1122,14 @@ def evaluate_civil_nx_segment_ast(
             cg_d_mm = round(max(800.0, float(getattr(spec, "D_total_m", 1.6)) * 1000.0 - 250.0))
             cg_w_mm = 350.0
             p_ov = {"cgL": cg_l_mm, "cgD": cg_d_mm, "cgW": cg_w_mm}
-            prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component("cross_girder", "cross_girder", p_ov)
+            prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
+                "cross_girder",
+                "cross_girder",
+                p_ov,
+                user_tpl_cfg=_user_tpl_cfg,
+                payload_rebar_templates=_payload_rt,
+                preferred_template_id="CG-01",
+            )
             ev_cache = evaluate_spray_groups_3d("cross_girder", prms, cov, sgroups, max_vis_per_instance=500)
             d_eff = max(450.0, cg_d_mm - cov - 22.0)
             st_rows = []
@@ -1122,7 +1188,9 @@ def evaluate_civil_nx_segment_ast(
         m_ab_base = 1.50 * (ka_ep * gamma_soil * (ab_h_m ** 3) / 6.0 + ka_ep * q_sur * (ab_h_m ** 2) / 2.0 + 0.5 * brk_per_m * ab_h_m)
         v_ab_base = 1.50 * (0.5 * ka_ep * gamma_soil * (ab_h_m ** 2) + ka_ep * q_sur * ab_h_m + 0.5 * brk_per_m)
         p_ov_ab = {"abH": round(ab_h_m * 1000.0), "abL": ab_l_mm, "abT": ab_t_mm}
-        prms_ab, cov_ab, sgroups_ab, tpl_ab = _resolve_active_spray_groups_for_component("abutment", "abutment", p_ov_ab)
+        prms_ab, cov_ab, sgroups_ab, tpl_ab = _resolve_active_spray_groups_for_component(
+            "abutment", "abutment", p_ov_ab, user_tpl_cfg=_user_tpl_cfg, payload_rebar_templates=_payload_rt
+        )
         ev_ab = evaluate_spray_groups_3d("abutment", prms_ab, cov_ab, sgroups_ab, max_vis_per_instance=500)
         d_eff_ab = max(450.0, ab_t_mm - cov_ab - 16.0)
         st_rows_ab = []
@@ -1189,7 +1257,9 @@ def evaluate_civil_nx_segment_ast(
             w_h_mm = round(max(10000.0, (float(getattr(spec, "H_m", 8.0)) + float(getattr(spec, "scour_m", 4.0)) + 4.0) * 1000.0))
             st_t_mm = round(max(900.0, w_dia_mm * 0.16))
             p_ov_f = {"wellDia": w_dia_mm, "wellH": w_h_mm, "steinT": st_t_mm}
-            prms_f, cov_f, sgroups_f, tpl_f = _resolve_active_spray_groups_for_component(f_studio, "foundation", p_ov_f)
+            prms_f, cov_f, sgroups_f, tpl_f = _resolve_active_spray_groups_for_component(
+                f_studio, "foundation", p_ov_f, user_tpl_cfg=_user_tpl_cfg, payload_rebar_templates=_payload_rt
+            )
             ev_f = evaluate_spray_groups_3d(f_studio, prms_f, cov_f, sgroups_f, max_vis_per_instance=500)
             ro_w = 0.5 * w_dia_mm
             ri_w = max(500.0, ro_w - st_t_mm)
@@ -1232,7 +1302,9 @@ def evaluate_civil_nx_segment_ast(
             cap_y_mm = round(max(6500.0, W_m * 1000.0))
             cap_d_mm = round(max(1000.0, float(getattr(spec, "pier_cap_thk_m", 1.5) if n_sp > 1 else getattr(spec, "abut_cap_thk_m", 1.3)) * 1000.0))
             p_ov_f = {"ftX": cap_x_mm, "ftY": cap_y_mm, "ftD": cap_d_mm} if is_open else {"pcX": cap_x_mm, "pcY": cap_y_mm, "pcD": cap_d_mm}
-            prms_f, cov_f, sgroups_f, tpl_f = _resolve_active_spray_groups_for_component(f_studio, "foundation", p_ov_f)
+            prms_f, cov_f, sgroups_f, tpl_f = _resolve_active_spray_groups_for_component(
+                f_studio, "foundation", p_ov_f, user_tpl_cfg=_user_tpl_cfg, payload_rebar_templates=_payload_rt
+            )
             ev_f = evaluate_spray_groups_3d(f_studio, prms_f, cov_f, sgroups_f, max_vis_per_instance=500)
             d_eff_f = max(550.0, cap_d_mm - cov_f - 18.0)
             cant_arm_m = min(3.8, max(1.1, (cap_x_mm / 1000.0 - 1.4) * 0.42))
@@ -1373,6 +1445,33 @@ def evaluate_civil_nx_segment_ast(
     )
     all_ok = (failed_segs == 0) and (total_segs > 0)
 
+    failing_comps_detail: list[dict[str, Any]] = []
+    for c in comp_reports:
+        if c.get("auto_winner_pass"):
+            continue
+        bad_sts = [s for s in (c.get("stations") or []) if s.get("status") != "PASS"]
+        if not bad_sts:
+            continue
+        worst_st = max(bad_sts, key=lambda x: float(x.get("dc") or 0.0))
+        failing_comps_detail.append({
+            "component_key": c.get("component_key"),
+            "studio_comp": c.get("studio_comp"),
+            "label": c.get("label"),
+            "template_used": c.get("template_used"),
+            "unit": c.get("unit") or "mm²",
+            "failed_stations": len(bad_sts),
+            "total_stations": len(c.get("stations") or []),
+            "worst_dc": c.get("worst_dc"),
+            "worst_station": worst_st.get("station_label"),
+            "ast_req_bot": worst_st.get("ast_req_bot"),
+            "ast_prov_bot": worst_st.get("ast_prov_bot"),
+            "ast_req_top": worst_st.get("ast_req_top"),
+            "ast_prov_top": worst_st.get("ast_prov_top"),
+            "asv_req_mm2_m": worst_st.get("asv_req_mm2_m"),
+            "asv_prov_mm2_m": worst_st.get("asv_prov_mm2_m"),
+            "note": worst_st.get("note") or "Steel Deficit",
+        })
+
     audit = {
         "ok": True,
         "source": "live_civil_nx_beamforce",
@@ -1381,20 +1480,29 @@ def evaluate_civil_nx_segment_ast(
         "failed_segments": failed_segs,
         "worst_dc": worst_dc,
         "all_pass": all_ok,
+        "failing_components": failing_comps_detail,
         "components": comp_reports,
     }
     summary["segment_ast_audit"] = audit
 
     if total_segs > 0:
+        fail_names = ", ".join(str(x.get("label") or x.get("component_key") or "") for x in failing_comps_detail[:3])
+        if len(failing_comps_detail) > 3:
+            fail_names += f" +{len(failing_comps_detail) - 3} more"
+        dem_txt = f"Worst D/C = {worst_dc:.2f}" + (
+            f" ({failed_segs} deficit: {fail_names})" if (failed_segs and fail_names) else (f" ({failed_segs} deficit)" if failed_segs else " (All stations OK)")
+        )
         checks.append({
             "id": "segment_ast_check",
+            "category": "rebar_steel",
             "component": "Rebar Verification",
             "group": "Segment-by-Segment Steel (Civil NX vs Sprayed Array)",
             "label": f"Cross-Section Ast_req(x) vs Ast_prov(x) ({total_segs} segments)",
-            "demand": f"Worst D/C = {worst_dc:.2f}" + (f" ({failed_segs} deficit)" if failed_segs else " (All stations OK)"),
+            "demand": dem_txt,
             "limit": "D/C ≤ 1.00 @ all x/L & z/H",
             "dc": worst_dc,
             "status": "PASS" if all_ok else "FAIL",
+            "failing_components": failing_comps_detail,
             "explain": "Checked Civil NX ULS BEAMFORCE (Part I & J) at every station against sliced 3D Sprayed Rebar Array.",
         })
     return audit

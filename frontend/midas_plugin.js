@@ -2377,6 +2377,103 @@
           : `Review the exact failing check(s) below — either adjust the failing member manually, apply the recommended Civil NX rebar option below, or enable "Auto-Resize Failing Members" above.`;
       }
 
+      _nxManualPatchRegistry = [];
+      const _buildTransparentFailBannerItems = () => {
+        const ecoList = (sm.economical_rebar_optimization && Array.isArray(sm.economical_rebar_optimization.components))
+          ? sm.economical_rebar_optimization.components : [];
+        const segAud = sm.segment_ast_audit || {};
+        return failChecks.map(fc => {
+          const diag = classifyCivilNxFailure(fc, spec, sm);
+          const fx = describeCivilNxCardFix(fc, spec);
+          const badgeHtml = `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:800;letter-spacing:.03em;background:${diag.badgeBg};color:${diag.badgeFg};border:1px solid ${diag.badgeBorder};white-space:nowrap">${diag.badgeIcon} ${hEsc(diag.badgeLabel)}</span>`;
+          if (String(fc.id || "") === "segment_ast_check") {
+            let fComps = Array.isArray(fc.failing_components) && fc.failing_components.length ? fc.failing_components : [];
+            if (!fComps.length && Array.isArray(segAud.components)) {
+              fComps = segAud.components.filter(c => !c.auto_winner_pass && !c.all_pass).map(c => {
+                const bads = (c.stations || []).filter(s => s.status !== "PASS");
+                const ws = bads.reduce((a, b) => (Number(b.dc || 0) > Number(a.dc || 0) ? b : a), bads[0] || {});
+                return {
+                  component_key: c.component_key,
+                  studio_comp: c.studio_comp,
+                  label: c.label,
+                  template_used: c.template_used,
+                  unit: c.unit || "mm²",
+                  failed_stations: bads.length,
+                  total_stations: (c.stations || []).length,
+                  worst_dc: c.worst_dc,
+                  worst_station: ws.station_label || "-",
+                  ast_req_bot: ws.ast_req_bot,
+                  ast_prov_bot: ws.ast_prov_bot,
+                  ast_req_top: ws.ast_req_top,
+                  ast_prov_top: ws.ast_prov_top,
+                  asv_req_mm2_m: ws.asv_req_mm2_m,
+                  asv_prov_mm2_m: ws.asv_prov_mm2_m,
+                  note: ws.note || "Rebar Deficit",
+                };
+              });
+            }
+            const subRows = fComps.length ? fComps.map(c => {
+              const ecoIdx = ecoList.findIndex(e => e.component_key === c.component_key && e.studio_comp === c.studio_comp && e.all_pass);
+              const uLbl = c.unit || "mm²";
+              const gaps = [];
+              if (Number(c.ast_req_bot || 0) > Number(c.ast_prov_bot || 0)) {
+                gaps.push(`Bottom Ast: req ${Math.round(c.ast_req_bot)} vs prov ${Math.round(c.ast_prov_bot)} ${uLbl}`);
+              }
+              if (Number(c.ast_req_top || 0) > Number(c.ast_prov_top || 0)) {
+                gaps.push(`Top Ast: req ${Math.round(c.ast_req_top)} vs prov ${Math.round(c.ast_prov_top)} ${uLbl}`);
+              }
+              if (Number(c.asv_req_mm2_m || 0) > Number(c.asv_prov_mm2_m || 0) && Number(c.asv_prov_mm2_m || 0) > 0) {
+                gaps.push(`Shear Asv/s: req ${Math.round(c.asv_req_mm2_m)} vs prov ${Math.round(c.asv_prov_mm2_m)} mm²/m`);
+              }
+              const gapTxt = gaps.length ? gaps.join(" · ") : (c.note || "Bar area below IRC:112 demand");
+              return `<div style="margin-top:6px;padding:8px 10px;border-radius:7px;background:#fff;border:1px solid #fecaca;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                <div style="font-size:12px;line-height:1.45">
+                  <div><b>Component: ${hEsc(c.label || c.component_key)}</b> <span style="color:#64748b">(${hEsc(c.template_used || "Active Rebar")})</span> · <span style="color:#b91c1c;font-weight:700">${c.failed_stations}/${c.total_stations} stations failing · Worst ${Math.round(Number(c.worst_dc || 0) * 100)}% @ ${hEsc(c.worst_station || "-")}</span></div>
+                  <div style="color:#475569;margin-top:2px"><b>Where &amp; Deficit:</b> ${hEsc(gapTxt)} <span style="color:#991b1b">(${hEsc(c.note || "Steel Deficit")})</span></div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  ${ecoIdx >= 0 ? `<button type="button" class="m-btn sm primary" data-nx-apply-opt="${ecoIdx}">✓ Apply Passing Rebar Fix</button>` : ""}
+                  <button type="button" class="m-btn sm primary" data-nx-autofix-rebar="${hEsc(c.studio_comp || "")}">⚡ Auto-Fix Failing Bars</button>
+                  <button type="button" class="m-btn sm" data-nx-jump-dc="${hEsc(c.studio_comp || "ALL")}">↓ Open Bar Table</button>
+                </div>
+              </div>`;
+            }).join("") : `<div style="margin-top:6px;font-size:12px;color:#475569">Inspect the Segment-by-Segment table or Dual Check Panel below and apply bar upgrades. <button type="button" class="m-btn sm primary" data-nx-autofix-rebar="">⚡ Auto-Fix Failing Bars</button> <button type="button" class="m-btn sm" data-nx-jump-dc="ALL">↓ Open Bar Table</button></div>`;
+            return `<div class="nx-fix-item" style="display:block;padding:10px 12px">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                ${badgeHtml}
+                <b>${hEsc(fc.label)}</b>
+                <span style="font-size:12px;color:#991b1b;font-weight:700">(${Math.round(Number(fc.dc || 0) * 100)}% utilization · Limit ${hEsc(fc.limit)})</span>
+              </div>
+              ${subRows}
+            </div>`;
+          }
+          const qBtns = (fx.patches || []).map(pItem => {
+            const idx = _nxManualPatchRegistry.push(pItem.patch) - 1;
+            return `<button type="button" class="m-btn sm primary" data-nx-qpatch="${idx}">✓ ${hEsc(pItem.label)}</button>`;
+          }).join("");
+          const jumpBtn = fx.sec
+            ? `<button type="button" class="m-btn sm" data-nx-jump-sec="${hEsc(fx.sec)}" data-nx-jump-key="${hEsc(fx.key || "")}">✎ Edit ${hEsc(diag.dimShort || fx.sec)}</button>`
+            : "";
+          return `<div class="nx-fix-item" style="display:block;padding:10px 12px">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">
+              <div style="font-size:12.2px;line-height:1.45">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  ${badgeHtml}
+                  <b>${hEsc(diag.partTitle || fc.label)}</b>
+                  <span style="color:#991b1b;font-weight:700">${Math.round(Number(fc.dc || 0) * 100)}% utilization</span>
+                </div>
+                <div style="margin-top:3px;color:#334155"><b>Failing Check:</b> ${hEsc(fc.label)} — Demand <code>${hEsc(fc.demand)}</code> vs Limit <code>${hEsc(fc.limit)}</code></div>
+                <div style="margin-top:2px;color:#475569"><b>Affected Part &amp; Dimension:</b> ${hEsc(diag.dimSummary)}</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                ${qBtns}${jumpBtn}
+                <button type="button" class="m-btn sm" data-nx-jump-dc="ALL">↓ Concrete Check Table</button>
+              </div>
+            </div>
+          </div>`;
+        }).join("");
+      };
+
       html += `<div class="m-card">
         <div class="nx-verdict ${verdictCls}">
           <div class="nx-verdict-hdr">
@@ -2385,6 +2482,7 @@
               <div style="font-size:12.8px;color:var(--ink2);margin-top:4px">${hEsc(verdictSub)}</div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
+              ${!sm.all_pass ? `<button type="button" class="m-btn primary" id="m-nx-banner-autocorrect" ${isRunning ? "disabled" : ""}>⚡ Auto-Correct All Issues in Civil NX</button>` : ""}
               ${hasPatch ? `<button type="button" class="m-btn primary" id="m-apply-nx-patch">✓ Apply Verified Sizes to My Bridge (2D &amp; 3D)</button>` : ""}
               <button type="button" class="m-btn sm" id="m-view-3d-rebar">View Verified 3D Bridge &amp; Rebar</button>
             </div>
@@ -2397,10 +2495,9 @@
             </div>`).join("")}
           </div>` : ""}
 
-          ${!sm.all_pass && failChecks.length > 0 ? `<div class="nx-fix-list">
-            ${failChecks.map(fc => `<div class="nx-fix-item">
-              <b>${hEsc(fc.label)}:</b> Demand <code>${hEsc(fc.demand)}</code> exceeded limit <code>${hEsc(fc.limit)}</code> (${Math.round(Number(fc.dc || 0) * 100)}% utilization).
-            </div>`).join("")}
+          ${!sm.all_pass && failChecks.length > 0 ? `<div class="nx-fix-list" id="m-nx-transparent-diag">
+            <div style="font-size:12px;font-weight:800;color:#7f1d1d;margin-top:2px">Transparent Problem Breakdown (Concrete vs Steel · Exact Part, Dimension / Bar &amp; 1-Click Fix):</div>
+            ${_buildTransparentFailBannerItems()}
           </div>` : ""}
         </div>
 
@@ -2414,7 +2511,7 @@
           </span>
         </h3>
         <div class="nx-check-grid">
-          ${(() => { _nxManualPatchRegistry = []; return ""; })()}${checks.map(c => {
+          ${checks.map(c => {
             const pct = Math.min(100, Math.max(4, Math.round(Number(c.dc || 0) * 100)));
             const realPct = Math.round(Number(c.dc || 0) * 100);
             const barCls = c.status === "FAIL" ? "fail" : (c.status === "WARN" || realPct >= 88 ? "warn" : "");
@@ -2791,14 +2888,63 @@
     body.querySelectorAll(".m-load-run").forEach(el => {
       el.onclick = () => loadSavedRun(el.dataset.run);
     });
+    const triggerAutoCorrectNx = () => {
+      state.autoOptimize = true;
+      state.maxIters = 2;
+      runStage2Pipeline({ auto_optimize: true, max_iters: 2 });
+    };
     const autoCorrNxBtn = document.getElementById("m-nx-autocorrect-btn");
-    if (autoCorrNxBtn) {
-      autoCorrNxBtn.onclick = () => {
-        state.autoOptimize = true;
-        state.maxIters = 2;
-        runStage2Pipeline({ auto_optimize: true, max_iters: 2 });
+    if (autoCorrNxBtn) autoCorrNxBtn.onclick = triggerAutoCorrectNx;
+    const bannerAutoCorrBtn = document.getElementById("m-nx-banner-autocorrect");
+    if (bannerAutoCorrBtn) bannerAutoCorrBtn.onclick = triggerAutoCorrectNx;
+
+    body.querySelectorAll("[data-nx-jump-dc]").forEach(btn => {
+      btn.onclick = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const compKey = btn.dataset.nxJumpDc || "ALL";
+        if (window.DL_DUAL_CHECK_PANEL && typeof window.DL_DUAL_CHECK_PANEL.scrollToPanel === "function") {
+          window.DL_DUAL_CHECK_PANEL.scrollToPanel("post_midas", compKey);
+        } else {
+          const el = document.getElementById("m-nx-dual-check-host") || document.getElementById("m-nx-rebar-options-card");
+          if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
       };
-    }
+    });
+
+    body.querySelectorAll("[data-nx-autofix-rebar]").forEach(btn => {
+      btn.onclick = async e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const compKey = btn.dataset.nxAutofixRebar || "";
+        btn.disabled = true;
+        const origTxt = btn.textContent;
+        btn.textContent = "⏳ Applying Bar Fixes...";
+        try {
+          let applied = 0;
+          if (window.DL_DUAL_CHECK_PANEL && typeof window.DL_DUAL_CHECK_PANEL.applyAllDeficits === "function") {
+            const res = await window.DL_DUAL_CHECK_PANEL.applyAllDeficits("post_midas", compKey);
+            applied = Number((res && res.appliedCount) || 0);
+          }
+          if (applied > 0) {
+            btn.textContent = `✓ Applied (${applied} bar${applied === 1 ? "" : "s"})`;
+            if (typeof toast === "function") toast(`✓ Applied ${applied} bar upgrade(s) to 3D/2D & Rebar Store! Click '▶ Run 3D Check' to re-verify in Civil NX.`);
+          } else {
+            btn.disabled = false;
+            btn.textContent = origTxt;
+            if (window.DL_DUAL_CHECK_PANEL && typeof window.DL_DUAL_CHECK_PANEL.scrollToPanel === "function") {
+              window.DL_DUAL_CHECK_PANEL.scrollToPanel("post_midas", compKey || "ALL");
+            }
+            if (typeof toast === "function") toast("All bars are up to date — click '▶ Run 3D Check' to re-verify in Civil NX.");
+          }
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = origTxt;
+          if (typeof toast === "function") toast("Auto-Fix Rebar failed: " + err.message);
+        }
+      };
+    });
+
     body.querySelectorAll("[data-nx-qpatch]").forEach(btn => {
       btn.onclick = e => {
         e.preventDefault();
@@ -2806,8 +2952,12 @@
         const pat = _nxManualPatchRegistry[+btn.dataset.nxQpatch];
         if (!pat) return;
         applySetuPatch(pat);
+        if (window.DL_3D && typeof window.DL_3D.refresh === "function") window.DL_3D.refresh();
+        if (window.DL_DUAL_CHECK_PANEL && typeof window.DL_DUAL_CHECK_PANEL.refreshAll === "function") {
+          window.DL_DUAL_CHECK_PANEL.refreshAll();
+        }
         renderMidasPanel();
-        if (typeof toast === "function") toast("Applied manual sizing adjustment! Click 'Test & Verify 3D Bridge' to re-verify in Civil NX.");
+        if (typeof toast === "function") toast("✓ Applied concrete/section adjustment to Stage-1, 3D & 2D! Click '▶ Run 3D Check' to re-verify in Civil NX.");
       };
     });
     body.querySelectorAll("[data-nx-jump-sec]").forEach(btn => {
@@ -2834,13 +2984,14 @@
 
     const applySingleEcoOpt = async (c, btn) => {
       const opt = c.recommended_option || {};
+      const bk = c.bridge_component || c.component_key || "rcc_girder";
       if (btn) { btn.disabled = true; btn.textContent = "⏳ Applying..."; }
       const resp = await apiJson("/api/rebar-studio/apply-option", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           component: c.studio_comp || c.component,
-          bridge_component: c.bridge_component || c.component_key || "rcc_girder",
+          bridge_component: bk,
           base_template_id: opt.base_template_id || c.base_template_id,
           base_template_name: opt.base_template_name || c.winner_name,
           name: opt.name || c.winner_name,
@@ -2855,9 +3006,21 @@
           all_pass: opt.all_pass != null ? opt.all_pass : c.all_pass,
           tuned_changes: opt.tuned_changes || c.tuned_changes || [],
           source: c.source || "midas_nx_proposal_applied",
-          overwrite_manual_default: false,
+          overwrite_manual_default: true,
         }),
       });
+      // K-245 (v6.88.0): Clear any stale UI manual template pin on this slot so next MIDAS pass evaluates the newly applied option!
+      try {
+        if (typeof P !== "undefined" && P && P.rebarTplCfg && P.rebarTplCfg[bk]) {
+          delete P.rebarTplCfg[bk];
+        }
+        if (window.P && window.P.rebarTplCfg && window.P.rebarTplCfg[bk]) {
+          delete window.P.rebarTplCfg[bk];
+        }
+      } catch (_) {}
+      if (window.DL_DUAL_CHECK_PANEL && typeof window.DL_DUAL_CHECK_PANEL.refreshAll === "function") {
+        window.DL_DUAL_CHECK_PANEL.refreshAll();
+      }
       if (btn) btn.textContent = "✓ Applied";
       return resp;
     };
@@ -4064,6 +4227,115 @@
   }
 
   let _nxManualPatchRegistry = [];
+  function classifyCivilNxFailure(c, spec, sm) {
+    const cid = String(c.id || "");
+    const bt = String((spec && spec.bridge_type) || (typeof P !== "undefined" ? P.type : "tbeam")).toLowerCase();
+    const isSt = ["splate", "sbox", "truss", "arch", "susp"].includes(bt) || (bt === "cs" && typeof P !== "undefined" && P.csDeck === "comp");
+    const dsMm = Math.round(((spec && spec.ds_m) || 0.22) * 1000);
+    const dTot = Number((spec && spec.D_total_m) || 1.60).toFixed(2);
+    const bwMm = Math.round(((spec && spec.bw_m) || 0.35) * 1000);
+    const fckG = Math.round((spec && spec.fckG) || 35);
+    const fckD = Math.round((spec && spec.fckD) || 35);
+    const fckS = Math.round((spec && spec.fckS) || 35);
+    const nG = (spec && spec.nG) || 3;
+    const stGr = (spec && spec.steel_grade) || "E350";
+    const tfbMm = Math.round(((spec && spec.tfb_m) || 0.025) * 1000);
+    const bfbMm = Math.round(((spec && spec.bfb_m) || 0.45) * 1000);
+    const twMm = Math.round(((spec && spec.tw_m) || 0.016) * 1000);
+
+    if (cid === "segment_ast_check") {
+      return {
+        badgeIcon: "🔩", badgeLabel: "REBAR / STEEL", badgeBg: "#fee2e2", badgeFg: "#991b1b", badgeBorder: "#fca5a5",
+        partTitle: "Reinforcement Steel (Bar Dia / Spacing / Curtailment)",
+        dimSummary: "Concrete section OK — steel bar area Ast_prov is below IRC:112 Ast_req at the failing station(s) listed below.",
+        dimShort: "Rebar Bars",
+      };
+    }
+    if (cid === "slab_stress") {
+      return {
+        badgeIcon: "🧱", badgeLabel: "CONCRETE", badgeBg: "#ffedd5", badgeFg: "#9a3412", badgeBorder: "#fdba74",
+        partTitle: "Deck Slab Concrete",
+        dimSummary: `Deck Slab thickness ds = ${dsMm} mm · Concrete Grade M${fckD} · ${nG} Girders (increase ds, raise fckD, or add +1 girder).`,
+        dimShort: "Deck Slab ds / fckD",
+      };
+    }
+    if (cid === "girder_stress" || cid === "steel_cs2_ltb" || cid === "steel_fatigue" || cid === "truss_pm_buckling") {
+      if (isSt) {
+        return {
+          badgeIcon: "🏗️", badgeLabel: "STRUCTURAL STEEL", badgeBg: "#e0e7ff", badgeFg: "#3730a3", badgeBorder: "#a5b4fc",
+          partTitle: bt === "truss" || bt === "arch" ? "Main Steel Truss / Arch Chords" : "Main Steel Plate / Box Girder",
+          dimSummary: `Steel Grade ${stGr} · Overall Depth D = ${dTot} m · Bot Flange ${bfbMm}×${tfbMm} mm · Web ${twMm} mm.`,
+          dimShort: "Steel Plate / Grade",
+        };
+      }
+      return {
+        badgeIcon: "🧱", badgeLabel: "CONCRETE", badgeBg: "#ffedd5", badgeFg: "#9a3412", badgeBorder: "#fdba74",
+        partTitle: "Main Superstructure Concrete Girder",
+        dimSummary: `Overall Depth D = ${dTot} m · Web Width bw = ${bwMm} mm · Girder Grade M${fckG} · ${nG} Girders.`,
+        dimShort: "Girder D / bw / fckG",
+      };
+    }
+    if (cid === "girder_shear") {
+      if (isSt) {
+        return {
+          badgeIcon: "🏗️", badgeLabel: "STRUCTURAL STEEL", badgeBg: "#e0e7ff", badgeFg: "#3730a3", badgeBorder: "#a5b4fc",
+          partTitle: "Steel Girder Web Shear",
+          dimSummary: `Web Thickness tw = ${twMm} mm · Girder Depth D = ${dTot} m · ${nG} Girders (increase tw or add +1 girder).`,
+          dimShort: "Steel Web tw",
+        };
+      }
+      return {
+        badgeIcon: "🧱", badgeLabel: "CONCRETE", badgeBg: "#ffedd5", badgeFg: "#9a3412", badgeBorder: "#fdba74",
+        partTitle: "Concrete Girder Web Shear (V_Rd,max)",
+        dimSummary: `Web Width bw = ${bwMm} mm · Overall Depth D = ${dTot} m · Concrete Grade M${fckG} · ${nG} Girders.`,
+        dimShort: "Web bw / nG / fckG",
+      };
+    }
+    if (cid === "deflection") {
+      return {
+        badgeIcon: isSt ? "🏗️" : "🧱",
+        badgeLabel: isSt ? "STRUCTURAL STEEL" : "CONCRETE",
+        badgeBg: isSt ? "#e0e7ff" : "#ffedd5",
+        badgeFg: isSt ? "#3730a3" : "#9a3412",
+        badgeBorder: isSt ? "#a5b4fc" : "#fdba74",
+        partTitle: "Superstructure Stiffness (Live-Load Deflection)",
+        dimSummary: `Overall Depth D = ${dTot} m · ${nG} Girders${isSt ? ` · Bot Flange ${bfbMm}×${tfbMm} mm` : ` · Grade M${fckG}`} (increase Depth D or add +1 girder).`,
+        dimShort: "Overall Depth D",
+      };
+    }
+    if (cid === "pier_strength") {
+      const pDia = Number((spec && spec.pier_col_dia_m) || 1.2).toFixed(2);
+      const pWt = Number((spec && spec.pier_wall_t_m) || 1.1).toFixed(2);
+      return {
+        badgeIcon: "🧱", badgeLabel: "CONCRETE", badgeBg: "#ffedd5", badgeFg: "#9a3412", badgeBorder: "#fdba74",
+        partTitle: "Pier Shaft / Column Concrete Section",
+        dimSummary: `Pier Type: ${String((spec && spec.pier_type) || "multi").toUpperCase()} · Dia/Thickness = ${pDia}m / ${pWt}m · Substructure Grade M${fckS}.`,
+        dimShort: "Pier Dia / fckS",
+      };
+    }
+    if (cid === "pier_foundation" || cid === "abut_foundation") {
+      const isP = cid === "pier_foundation";
+      const fk = isP ? ((spec && spec.pier_fnd_kind) || "pile") : ((spec && spec.abut_fnd_kind) || "pile");
+      const dp = isP ? ((spec && spec.pier_pile_dia_m) || 1.0) : ((spec && spec.abut_pile_dia_m) || 1.0);
+      const np = isP ? (((spec && spec.pier_pile_n_long) || 2) * ((spec && spec.pier_pile_n_trans) || 2)) : (((spec && spec.abut_pile_n_long) || 2) * ((spec && spec.abut_pile_n_trans) || 3));
+      const lp = isP ? ((spec && spec.pier_pile_len_m) || 15) : ((spec && spec.abut_pile_len_m) || 12);
+      return {
+        badgeIcon: "⚓", badgeLabel: "FOUNDATION / GEOTECH", badgeBg: "#f3e8ff", badgeFg: "#6b21a8", badgeBorder: "#d8b4fe",
+        partTitle: isP ? "Pier Foundation (Piles / Footing)" : "Abutment Foundation (Piles / Footing)",
+        dimSummary: fk === "pile"
+          ? `${np} × Ø${Math.round(dp * 1000)} mm Piles, Length ${Number(lp).toFixed(1)} m (increase pile count, dia, or embedment length).`
+          : `Foundation Type: ${fk.toUpperCase()} (widen footing B×L, increase founding depth, or switch to piles).`,
+        dimShort: isP ? "Pier Foundation" : "Abutment Foundation",
+      };
+    }
+    return {
+      badgeIcon: "⚙️", badgeLabel: "STRUCTURAL / SEISMIC", badgeBg: "#fef9c3", badgeFg: "#854d0e", badgeBorder: "#fde047",
+      partTitle: c.component || c.label || "Bridge Component",
+      dimSummary: c.explain || `Demand ${c.demand} vs Limit ${c.limit}.`,
+      dimShort: "Settings",
+    };
+  }
+
   function describeCivilNxCardFix(c, spec) {
     const cid = String(c.id || "");
     const bt = String((spec && spec.bridge_type) || (typeof P !== "undefined" ? P.type : "tbeam")).toLowerCase();

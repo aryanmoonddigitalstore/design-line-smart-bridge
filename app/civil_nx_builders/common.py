@@ -300,7 +300,7 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     sup_levels = list(site_ctx.get("supportLevels") or ov.get("support_levels") or [])
     h_gov = _num(site_ctx.get("maxPierH"), 0.0) or _num(P.get("H"), 8.0)
 
-    ds_m = _num(ov.get("ds_m"), _num(P.get("midasDsOv"), 0.0) or (_num(S.get("ds"), 0.22) if res_matches_p else 0.22))
+    ds_m = _num(ov.get("ds_m"), _num(P.get("midasDsOv"), 0.0) or _num(P.get("ds"), 0.0) or (_num(S.get("ds"), 0.22) if res_matches_p else 0.22))
     wc_m = _num(P.get("midasWcMm"), 65.0) / 1000.0
     ovh_m = _num(P.get("midasOverhang"), 0.6)
     skew_deg = _num(P.get("skewDeg"), 0.0)
@@ -311,7 +311,7 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         nG = 1 if btype == "box" else max(2, nG_s or 3)
     else:
         default_ng = 2 if btype == "sbox" else (3 if deck_w <= 9.2 else 4)
-        nG = int(_num(ov.get("nG"), _num(P.get("midasNgOv"), 0) or nG_s or default_ng))
+        nG = int(_num(ov.get("nG"), _num(P.get("midasNgOv"), 0) or _num(P.get("nG"), 0) or nG_s or default_ng))
     if nG < 1:
         nG = 1 if btype == "box" else (2 if btype == "sbox" else 3)
     if ov.get("girder_spacing_m"):
@@ -404,9 +404,12 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     res_af = dict(res_ab.get("f") or {})
 
     pier_type = str(g3d_p0.get("pier_type") or P.get("pier") or "multi").lower()
-    pier_col_dia = _num(g3d_p0.get("col_dia_m"), _num(res_pier.get("D"), _num(P.get("pColD"), 1.20)))
+    # K-245 (v6.88.0): Explicit user/Dual-Check concrete overrides in `P` MUST take priority over stale auto `g3d`/`res`!
+    _p_pier_d = _num(P.get("pierD"), 0.0) or _num(P.get("pColD"), 0.0)
+    pier_col_dia = _p_pier_d if _p_pier_d > 0.30 else _num(g3d_p0.get("col_dia_m"), _num(res_pier.get("D"), 1.20))
     pier_n_cols = max(2, int(_num(g3d_p0.get("n_cols"), _num(res_pier.get("nCol"), 2))))
-    pier_wall_t = _num(g3d_p0.get("stem_thk_m"), _num(res_pier.get("t"), 1.10))
+    _p_wall_t = _num(P.get("pierWallT"), 0.0) or (_p_pier_d if pier_type in ("wall", "hammer") else 0.0)
+    pier_wall_t = _p_wall_t if _p_wall_t > 0.30 else _num(g3d_p0.get("stem_thk_m"), _num(res_pier.get("t"), 1.10))
     pier_cap_w = _num(g3d_p0.get("cap_w_m"), 2.10)
     pier_cap_d = _num(g3d_p0.get("cap_d_m"), 1.25)
 
@@ -421,26 +424,51 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     else:
         pier_fnd_kind = "open"
 
-    pier_pile_d = _num(g3d_pf.get("Dp"), _num(res_pf.get("Dp"), _num(P.get("pfD"), 1.00)))
+    _p_pf_d = _num(P.get("pfD"), 0.0)
+    _g3d_pf_d = _num(g3d_pf.get("Dp"), _num(res_pf.get("Dp"), 1.00))
+    pier_pile_d = _p_pf_d if _p_pf_d > 0.30 else _g3d_pf_d
     pier_nl = max(2, int(_num(g3d_pf.get("n_long"), 2)))
     pier_nt = max(2, int(_num(g3d_pf.get("n_trans"), max(2, round(_num(res_pf.get("n"), 4) / pier_nl)))))
-    pier_plen = _num(g3d_pf.get("Ltot_m"), _num(res_pf.get("Ltot"), _num(P.get("pfLen"), 15.0)))
-    pier_cthk = _num(g3d_pf.get("cap_thk_m"), _num(res_pf.get("tc"), _num(P.get("pfT"), 1.50)))
+    _p_pf_n = int(_num(P.get("pfN"), 0))
+    if _p_pf_n >= 4 and _p_pf_n != pier_nl * pier_nt:
+        pier_nl = 2 if _p_pf_n <= 10 else 3
+        pier_nt = max(2, int(math.ceil(_p_pf_n / float(pier_nl))))
+    _p_pf_len = _num(P.get("pfLen"), 0.0)
+    pier_plen = _p_pf_len if _p_pf_len >= 3.0 else _num(g3d_pf.get("Ltot_m"), _num(res_pf.get("Ltot"), 15.0))
+    _p_pf_t = _num(P.get("pfT"), 0.0)
+    pier_cthk = _p_pf_t if _p_pf_t >= 0.30 else _num(g3d_pf.get("cap_thk_m"), _num(res_pf.get("tc"), 1.50))
     pier_q_safe = _num(res_pf.get("cap"), _num(res_pf.get("Qcap"), 1350.0 if pier_pile_d <= 1.05 else 1950.0))
-    pier_foot_b = _num(g3d_pf.get("cap_w_long_m"), _num(P.get("pfB"), 0.0))
-    pier_foot_l = _num(g3d_pf.get("cap_l_trans_m"), _num(P.get("pfL"), 0.0))
+    if _p_pf_d > 0.30 and _g3d_pf_d > 0.30 and abs(_p_pf_d - _g3d_pf_d) > 0.03:
+        pier_q_safe = round(pier_q_safe * ((_p_pf_d / _g3d_pf_d) ** 1.6), 1)
+    _p_pf_b = _num(P.get("pfB"), 0.0)
+    _p_pf_l = _num(P.get("pfL"), 0.0)
+    pier_foot_b = _p_pf_b if _p_pf_b >= 1.0 else _num(g3d_pf.get("cap_w_long_m"), 0.0)
+    pier_foot_l = _p_pf_l if _p_pf_l >= 1.0 else _num(g3d_pf.get("cap_l_trans_m"), 0.0)
 
     raw_af_kind = str(g3d_af.get("kind") or res_af.get("type") or P.get("foundAbut") or pier_fnd_kind).lower()
     abut_fnd_kind = "pile" if ("pile" in raw_af_kind or raw_af_kind == "auto") else ("well" if "well" in raw_af_kind else ("raft" if "raft" in raw_af_kind else "open"))
-    abut_stem_t = _num(g3d_a0.get("stem_thk_m"), _num(res_ab.get("ts"), _num(P.get("abutT"), 1.00 if h_gov > 7.5 else 0.95)))
-    abut_pile_d = _num(g3d_af.get("Dp"), _num(res_af.get("Dp"), _num(P.get("afD"), 1.00)))
+    _p_ab_t = _num(P.get("abT"), 0.0) or _num(P.get("abutT"), 0.0)
+    abut_stem_t = _p_ab_t if _p_ab_t > 0.30 else _num(g3d_a0.get("stem_thk_m"), _num(res_ab.get("ts"), 1.00 if h_gov > 7.5 else 0.95))
+    _p_af_d = _num(P.get("afD"), 0.0)
+    _g3d_af_d = _num(g3d_af.get("Dp"), _num(res_af.get("Dp"), 1.00))
+    abut_pile_d = _p_af_d if _p_af_d > 0.30 else _g3d_af_d
     abut_nl = max(2, int(_num(g3d_af.get("n_long"), 2)))
     abut_nt = max(2, int(_num(g3d_af.get("n_trans"), max(3, round(_num(res_af.get("n"), 6) / abut_nl)))))
-    abut_plen = _num(g3d_af.get("Ltot_m"), _num(res_af.get("Ltot"), _num(P.get("afLen"), 12.0)))
-    abut_cthk = _num(g3d_af.get("cap_thk_m"), _num(res_af.get("tc"), _num(P.get("afT"), 2.00 if (abut_fnd_kind in ("open", "raft") and span_len_single >= 35.0) else 1.20)))
+    _p_af_n = int(_num(P.get("afN"), 0))
+    if _p_af_n >= 4 and _p_af_n != abut_nl * abut_nt:
+        abut_nl = 2 if _p_af_n <= 10 else 3
+        abut_nt = max(2, int(math.ceil(_p_af_n / float(abut_nl))))
+    _p_af_len = _num(P.get("afLen"), 0.0)
+    abut_plen = _p_af_len if _p_af_len >= 3.0 else _num(g3d_af.get("Ltot_m"), _num(res_af.get("Ltot"), 12.0))
+    _p_af_t = _num(P.get("afT"), 0.0)
+    abut_cthk = _p_af_t if _p_af_t >= 0.30 else _num(g3d_af.get("cap_thk_m"), _num(res_af.get("tc"), 2.00 if (abut_fnd_kind in ("open", "raft") and span_len_single >= 35.0) else 1.20))
     abut_q_safe = _num(res_af.get("cap"), _num(res_af.get("Qcap"), 1300.0 if abut_pile_d <= 1.05 else 1850.0))
-    abut_foot_b = _num(g3d_af.get("cap_w_long_m"), _num(P.get("afB"), round(max(5.5, 0.78 * (h_gov + 3.2)), 2) if abut_fnd_kind in ("open", "raft") else 0.0))
-    abut_foot_l = _num(g3d_af.get("cap_l_trans_m"), _num(P.get("afL"), deck_w if abut_fnd_kind in ("open", "raft") else 0.0))
+    if _p_af_d > 0.30 and _g3d_af_d > 0.30 and abs(_p_af_d - _g3d_af_d) > 0.03:
+        abut_q_safe = round(abut_q_safe * ((_p_af_d / _g3d_af_d) ** 1.6), 1)
+    _p_af_b = _num(P.get("afB"), 0.0)
+    _p_af_l = _num(P.get("afL"), 0.0)
+    abut_foot_b = _p_af_b if _p_af_b >= 1.0 else _num(g3d_af.get("cap_w_long_m"), round(max(5.5, 0.78 * (h_gov + 3.2)), 2) if abut_fnd_kind in ("open", "raft") else 0.0)
+    abut_foot_l = _p_af_l if _p_af_l >= 1.0 else _num(g3d_af.get("cap_l_trans_m"), deck_w if abut_fnd_kind in ("open", "raft") else 0.0)
 
     default_bw = 0.30 if btype == "psci" else 0.40
     default_ncab = 6 if (btype in ("psci", "box") and span_len_single >= 36.0) else (4 if (btype in ("psci", "box") and span_len_single >= 25.0) else max(2, math.ceil(_num(S.get("nStr"), 36) / 12.0)))
@@ -490,7 +518,7 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         xg_tf_m=_num(ov.get("xg_tf_m"), 0.016),
         xg_tw_m=_num(ov.get("xg_tw_m"), 0.012),
         n_panels=n_panels,
-        bw_m=_num(ov.get("bw_m"), _num(S.get("bw"), default_bw)),
+        bw_m=_num(ov.get("bw_m"), (_num(P.get("bw"), 0.0) if _num(P.get("bw"), 0.0) >= 0.18 else _num(S.get("bw"), default_bw))),
         n_cables=int(_num(ov.get("n_cables_per_girder"), default_ncab)),
         strands_per_cable=int(_num(ov.get("strands_per_cable"), default_nstr)),
         cells=cells,

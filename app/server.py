@@ -881,7 +881,14 @@ def start_stage2_run(payload: Stage1Payload, request: Request) -> dict[str, Any]
         JOBS[job_id] = init_job
         _persist_job_state(job_id, init_job)
 
+    from app.cloud_user_context import get_cloud_user_scope, set_cloud_user_scope, reset_cloud_user_scope
+    worker_scope = get_cloud_user_scope() or (
+        (cloud_u.get("id") or cloud_u.get("email") or cloud_u.get("username"))
+        if isinstance(cloud_u, dict) else None
+    )
+
     def worker() -> None:
+        scope_tok = set_cloud_user_scope(worker_scope) if worker_scope is not None else None
         def on_prog(upd: dict[str, Any]) -> None:
             with JOBS_LOCK:
                 if job_id in JOBS:
@@ -900,6 +907,9 @@ def start_stage2_run(payload: Stage1Payload, request: Request) -> dict[str, Any]
             with JOBS_LOCK:
                 JOBS[job_id].update({"state": "failed", "progress_pct": 100, "message": str(exc), "error": str(exc)})
                 _persist_job_state(job_id, JOBS[job_id])
+        finally:
+            if scope_tok is not None:
+                reset_cloud_user_scope(scope_tok)
 
     threading.Thread(target=worker, daemon=True).start()
     return {"ok": True, "job_id": job_id, "run_id": run_id}
@@ -3598,7 +3608,14 @@ def api_fob_midas_run(payload: dict[str, Any], request: Request) -> dict[str, An
         JOBS[job_id] = init_job
         _persist_job_state(job_id, init_job)
 
+    from app.cloud_user_context import get_cloud_user_scope, set_cloud_user_scope, reset_cloud_user_scope
+    fob_worker_scope = get_cloud_user_scope() or (
+        (cloud_u.get("id") or cloud_u.get("email") or cloud_u.get("username"))
+        if isinstance(cloud_u, dict) else None
+    )
+
     def _worker() -> None:
+        scope_tok = set_cloud_user_scope(fob_worker_scope) if fob_worker_scope is not None else None
         def _on_prog(upd: dict[str, Any]) -> None:
             with JOBS_LOCK:
                 if job_id in JOBS:
@@ -3619,6 +3636,9 @@ def api_fob_midas_run(payload: dict[str, Any], request: Request) -> dict[str, An
             with JOBS_LOCK:
                 JOBS[job_id].update({"state": "failed", "progress_pct": 100, "message": str(exc), "error": str(exc)})
                 _persist_job_state(job_id, JOBS[job_id])
+        finally:
+            if scope_tok is not None:
+                reset_cloud_user_scope(scope_tok)
 
     threading.Thread(target=_worker, daemon=True).start()
     return {"ok": True, "job_id": job_id, "state": "queued"}

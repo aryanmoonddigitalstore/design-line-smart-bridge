@@ -982,7 +982,7 @@ def _propose_bar_change(
                 bridge_comp=peer_check_ctx["bridge_comp"],
                 template_id=peer_check_ctx["template_id"],
             )
-            if max(p_load, p_min) / max(1.0, p_prov) > 0.99:
+            if max(p_load, p_min) / max(1.0, p_prov) > 0.95:
                 return False
         return True
 
@@ -990,38 +990,50 @@ def _propose_bar_change(
         return {k: v for k, v in ev_obj.items() if not k.startswith("_")}
 
     # CASE 1: LESS STEEL (DEFICIT -> D/C > 1.00) -> MUST INCREASE DIA, TIGHTEN SPACING, COMBO, OR UPGRADE LEGS (NEVER NO-OP LOOP)!
+    # K-245 (v6.88.0): Target <= 0.96 first (with 0.99 fallback) so analytic Apply stays cleanly <= 1.00 under discrete 3D polyline slicing!
     if dc_now > 1.005:
         cands: list[dict[str, Any]] = []
+        cands_tight: list[dict[str, Any]] = []
         # If ONLY mid-zone stirrup failed while end-zone passed, offer tightening midPitchMm cleanly!
-        if is_stirrup and (ast_req / max(1.0, ast_prov)) <= 0.99:
+        if is_stirrup and (ast_req / max(1.0, ast_prov)) <= 0.96:
             for ms in sorted(cns["spacings"], reverse=True):
                 if ms < mid_now and ms >= sp_now and ms <= int(max_stirrup_pitch_mm):
                     ev = _eval_candidate(dia_now, sp_now, "tighten_spacing", f"Tighten mid-zone spacing {mid_now}→{ms} c/c", force_mid_sp=ms)
-                    if ev["new_dc"] <= 0.99:
+                    if ev["new_dc"] <= 0.96:
                         cands.append(ev)
                         break
+                    elif ev["new_dc"] <= 0.99:
+                        cands_tight.append(ev)
         for nd in cns["dias"]:
             if nd > dia_now:
                 ev = _eval_candidate(nd, sp_now, "increase_dia", f"Increase dia {dia_now}→{nd} mm")
-                if ev["new_dc"] <= 0.99:
+                if ev["new_dc"] <= 0.96:
                     cands.append(ev)
                     break
+                elif ev["new_dc"] <= 0.99:
+                    cands_tight.append(ev)
         if is_stirrup or mode == "spacing":
             for ns in sorted(cns["spacings"], reverse=True):
                 if ns < sp_now:
                     ev = _eval_candidate(dia_now, ns, "tighten_spacing", f"Tighten spacing {sp_now}→{ns} c/c")
-                    if ev["new_dc"] <= 0.99:
+                    if ev["new_dc"] <= 0.96:
                         cands.append(ev)
                         break
+                    elif ev["new_dc"] <= 0.99:
+                        cands_tight.append(ev)
             # Also check combined (larger dia + optimal spacing) so heavy Pier Cap/Girder shear picks e.g. 4L-25Ø@100 (less congestion & lighter than 25Ø@75)!
             for nd in cns["dias"]:
                 if nd > dia_now:
                     for ns in sorted(cns["spacings"], reverse=True):
                         if ns <= int(max_stirrup_pitch_mm):
                             ev = _eval_candidate(nd, ns, "increase_dia_and_spacing", f"Upgrade to {nd}Ø @ {ns} c/c")
-                            if ev["new_dc"] <= 0.99:
+                            if ev["new_dc"] <= 0.96:
                                 cands.append(ev)
                                 break
+                            elif ev["new_dc"] <= 0.99:
+                                cands_tight.append(ev)
+        if not cands and cands_tight:
+            cands = cands_tight
         if not cands:
             if not is_stirrup and mode == "count":
                 # Already at max dia (e.g. 32Ø) -> safely increment bar count (e.g. 4 Nos -> 5 Nos)
@@ -1084,21 +1096,22 @@ def _propose_bar_change(
         best = min(cands, key=lambda c: (0 if c["new_dc"] <= 0.99 else 1, c["delta_kg"]))
         return {"status": "LESS", "action": _strip_internal(best)}
 
-    # CASE 2: MORE STEEL (EXCESS -> check if reducing dia OR widening spacing stays strictly SAFE <= 0.98 AND keeps all coupled peer layers SAFE!)
+    # CASE 2: MORE STEEL (EXCESS -> check if reducing dia OR widening spacing stays strictly SAFE <= 0.94 AND keeps all coupled peer layers SAFE!)
+    # K-245 (v6.88.0): 0.94 ceiling avoids trimming to 0.98 analytic which can become 1.01 under discrete 3D bar slicing!
     if dc_now < 0.86:
         cands = []
         # Prefer diameter step-down first (exact Kapil Sir example: "reduced in dia from 16 to 12")
         for nd in sorted(cns["dias"], reverse=True):
             if nd < dia_now:
                 ev = _eval_candidate(nd, sp_now, "reduce_dia", f"Reduce dia {dia_now}→{nd} mm")
-                if ev["new_dc"] <= 0.98 and ev["delta_kg"] < -1.0 and _peers_stay_safe_with(ev["_cand_ly"]):
+                if ev["new_dc"] <= 0.94 and ev["delta_kg"] < -1.0 and _peers_stay_safe_with(ev["_cand_ly"]):
                     cands.append(ev)
         # Also test spacing widening for spacing/stirrup bars
         if is_stirrup or mode == "spacing":
             for ns in sorted(cns["spacings"]):
                 if ns > sp_now and ns <= int(max_stirrup_pitch_mm):
                     ev = _eval_candidate(dia_now, ns, "widen_spacing", f"Widen spacing {sp_now}→{ns} c/c")
-                    if ev["new_dc"] <= 0.98 and ev["delta_kg"] < -1.0 and _peers_stay_safe_with(ev["_cand_ly"]):
+                    if ev["new_dc"] <= 0.94 and ev["delta_kg"] < -1.0 and _peers_stay_safe_with(ev["_cand_ly"]):
                         cands.append(ev)
         if cands:
             # Pick maximum safe steel saving (ties prefer clean dia reduction)

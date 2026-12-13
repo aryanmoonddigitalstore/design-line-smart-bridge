@@ -389,6 +389,114 @@ def _generate_engineering_commentary(spec: BridgeSpec, summary: dict[str, Any], 
         return base_txt
 
 
+def _auto_apply_failing_rebar_fixes(cur_spec: BridgeSpec, summary: dict[str, Any]) -> list[dict[str, str]]:
+    """K-245 (v6.88.0): When `auto_optimize=True` and `segment_ast_check` fails, apply passing rebar upgrades
+    for every failing component (saving into the active user's scoped store) and return transparent `fix_events`."""
+    seg_audit = summary.get("segment_ast_audit") if isinstance(summary.get("segment_ast_audit"), dict) else {}
+    failing_comps = [
+        c for c in (seg_audit.get("components") or [])
+        if isinstance(c, dict) and not c.get("auto_winner_pass") and not c.get("all_pass")
+    ]
+    if not failing_comps:
+        return []
+
+    eco = summary.get("economical_rebar_optimization") if isinstance(summary.get("economical_rebar_optimization"), dict) else {}
+    eco_by_pair: dict[tuple[str, str], dict[str, Any]] = {}
+    for ec in (eco.get("components") or []):
+        if isinstance(ec, dict):
+            eco_by_pair[(str(ec.get("component_key") or ""), str(ec.get("studio_comp") or ""))] = ec
+
+    fix_events: list[dict[str, str]] = []
+    try:
+        from app.rebar_auto_optimizer import apply_rebar_option
+    except Exception:
+        apply_rebar_option = None  # type: ignore[assignment]
+
+    unresolved_keys: set[tuple[str, str]] = set()
+    for fc in failing_comps:
+        bk = str(fc.get("component_key") or "")
+        sc = str(fc.get("studio_comp") or "")
+        lbl = str(fc.get("label") or bk or sc)
+        wdc = float(fc.get("worst_dc") or 0.0)
+        n_bad = sum(1 for s in (fc.get("stations") or []) if s.get("status") != "PASS")
+        ec = eco_by_pair.get((bk, sc))
+        rec_opt = ec.get("recommended_option") if isinstance(ec, dict) else None
+        if apply_rebar_option and isinstance(ec, dict) and bool(ec.get("all_pass")) and isinstance(rec_opt, dict) and rec_opt.get("layers"):
+            try:
+                apply_rebar_option({
+                    "component": sc,
+                    "bridge_component": bk,
+                    "params": fc.get("params_used") or {},
+                    "base_template_id": rec_opt.get("base_template_id") or ec.get("base_template_id"),
+                    "base_template_name": rec_opt.get("base_template_name") or ec.get("winner_name"),
+                    "name": rec_opt.get("name") or ec.get("winner_name"),
+                    "code_ref": rec_opt.get("code_ref") or "IRC:112-2020",
+                    "change_scope": rec_opt.get("change_scope") or ec.get("change_scope") or "Dia / Spacing",
+                    "pattern": rec_opt.get("pattern"),
+                    "cutRatio": rec_opt.get("cutRatio"),
+                    "stirrupZone": rec_opt.get("stirrupZone"),
+                    "layers": rec_opt.get("layers"),
+                    "custom_spray_groups": rec_opt.get("custom_spray_groups") or [],
+                    "worst_dc": rec_opt.get("worst_dc") if rec_opt.get("worst_dc") is not None else ec.get("worst_dc"),
+                    "all_pass": True,
+                    "tuned_changes": rec_opt.get("tuned_changes") or ec.get("tuned_changes") or [],
+                    "source": "midas_nx_autocorrect",
+                    "overwrite_manual_default": True,
+                })
+                tc_list = rec_opt.get("tuned_changes") or ec.get("tuned_changes") or []
+                tc_txt = "; ".join(str(x) for x in tc_list[:3]) if tc_list else str(ec.get("winner_name") or ec.get("base_template_id") or "IRC:112 Passing Option")
+                fix_events.append({
+                    "component": f"{lbl} (Rebar Steel)",
+                    "issue": f"Worst D/C = {wdc:.2f} ({n_bad} failing station{'s' if n_bad != 1 else ''})",
+                    "fix": f"Upgraded Rebar → {tc_txt} (New D/C = {float(ec.get('worst_dc') or 0.0):.2f})",
+                })
+                continue
+            except Exception:
+                pass
+        unresolved_keys.add((bk, sc))
+
+    # Fallback: use Bar-by-Bar Steel Decision Engine for any remaining failing component(s)
+    if unresolved_keys:
+        try:
+            from app.bar_steel_decision_engine import build_bridge_bar_decision_board, apply_bar_decisions
+            st1_raw = getattr(cur_spec, "stage1_raw", None) if isinstance(getattr(cur_spec, "stage1_raw", None), dict) else {}
+            board = build_bridge_bar_decision_board({
+                "P": dict(st1_raw.get("P") or {}),
+                "res": dict(st1_raw.get("res") or {}),
+                "geometry_3d": dict(st1_raw.get("geometry_3d") or {}),
+                "stage": "post_midas",
+                "active_run": {"final_summary": summary, "final_spec": {"bridge_type": cur_spec.bridge_type}},
+            })
+            less_rows = [
+                r for r in (board.get("rows") or [])
+                if r.get("status") == "LESS" and r.get("proposed_action")
+                and (str(r.get("bridge_component") or ""), str(r.get("component") or "")) in unresolved_keys
+            ]
+            if less_rows:
+                apply_bar_decisions({"decisions": [
+                    {
+                        "component": r["component"],
+                        "bridge_component": r["bridge_component"],
+                        "template_id": r["template_id"],
+                        "layer_id": r["layer_id"],
+                        "mark": r["mark"],
+                        "params_used": r.get("params_used") or {},
+                        "proposed_action": r["proposed_action"],
+                    }
+                    for r in less_rows
+                ]})
+                marks_txt = ", ".join(f"{r.get('mark')} ({(r.get('proposed_action') or {}).get('change_label', 'upgraded')})" for r in less_rows[:4])
+                fix_events.append({
+                    "component": "Rebar Steel Bars (Bar Decision Auto-Fix)",
+                    "issue": f"{len(less_rows)} deficient bar layer{'s' if len(less_rows) != 1 else ''}",
+                    "fix": f"Applied bar upgrades → {marks_txt}",
+                })
+        except Exception:
+            pass
+
+    return fix_events
+
+
 def execute_stage2_pipeline(
     payload: Stage1Payload,
     run_id: str | None = None,
@@ -466,6 +574,22 @@ def execute_stage2_pipeline(
 
             emit(min(80, 34 + (it - 1) * 24), f"{pass_tag}: Evaluating Superstructure, Piers, Abutments & Piles per IRC:112 / IRC:78...")
             summary = extract_and_evaluate(mc, cur_spec, meta, logs)
+
+            # K-245 (v6.88.0): When Auto-Resize/Auto-Correct is enabled and `segment_ast_check` (Rebar Steel) failed,
+            # apply the passing rebar option into the user's scoped store and re-evaluate `segment_ast_check` on the live forces!
+            if opts.auto_optimize and not summary["all_pass"]:
+                seg_chk_now = next((c for c in (summary.get("checks") or []) if c.get("id") == "segment_ast_check"), None)
+                if seg_chk_now and seg_chk_now.get("status") == "FAIL":
+                    steel_fix_evts = _auto_apply_failing_rebar_fixes(cur_spec, summary)
+                    if steel_fix_evts:
+                        all_fix_events.extend(steel_fix_evts)
+                        summary["checks"] = [c for c in (summary.get("checks") or []) if c.get("id") != "segment_ast_check"]
+                        from app.segment_ast_checker import evaluate_civil_nx_segment_ast
+                        evaluate_civil_nx_segment_ast(mc, cur_spec, meta, summary, summary["checks"])
+                        summary["all_pass"] = all(c.get("status") == "PASS" for c in summary["checks"])
+                        summary["worst_dc"] = round(max((float(c.get("dc") or 0.0) for c in summary["checks"]), default=0.0), 3)
+                        log_step(logs, "OPTIMIZER_REBAR", True, 200, "; ".join(f"{e['component']}: {e['fix']}" for e in steel_fix_evts))
+
             final_meta = meta
             final_summary = summary
 

@@ -281,9 +281,11 @@ def set_auto_optimized_template(
     with _STORE_LOCK:
         data = _read_raw_unlocked()
         data["auto_optimized"][comp] = clean_tpl
-        manual_default_present = bool(data["default_templates"].get(comp))
-        if overwrite_manual_default and manual_default_present:
-            # Clear manual override so the newly applied auto-optimized overlay becomes active immediately
+        prev_def = str(data["default_templates"].get(comp) or "")
+        manual_default_present = bool(prev_def)
+        # K-245 (v6.88.0): Clear earlier CUST-BARDEC-* pinned defaults (or any manual default when overwrite_manual_default=True)
+        # so an explicit Apply Option / Auto-Correct rebar fix ALWAYS takes effect immediately on the next MIDAS pass!
+        if manual_default_present and (overwrite_manual_default or prev_def.startswith("CUST-BARDEC-")):
             data["default_templates"].pop(comp, None)
             manual_default_present = False
         _write_raw_unlocked(data)

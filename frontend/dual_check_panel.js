@@ -124,10 +124,36 @@
     if (STEEL_PLATE_KEYS.some(k => cleanPatch[k] != null)) {
       cleanPatch.steelSecAuto = false;
     }
+    // K-245 (v6.88.0): Sync concrete dimension aliases & disable auto-locks so Stage-1, 3D & next MIDAS pass all receive the edit!
+    if (cleanPatch.pierD != null && cleanPatch.pColD == null) cleanPatch.pColD = cleanPatch.pierD;
+    if (cleanPatch.pColD != null && cleanPatch.pierD == null) cleanPatch.pierD = cleanPatch.pColD;
+    if (cleanPatch.abT != null && cleanPatch.abutT == null) cleanPatch.abutT = cleanPatch.abT;
+    if (cleanPatch.abutT != null && cleanPatch.abT == null) cleanPatch.abT = cleanPatch.abutT;
+    if (cleanPatch.pfN != null || cleanPatch.pfD != null || cleanPatch.pfT != null || cleanPatch.pfLen != null || cleanPatch.pfB != null || cleanPatch.pfL != null) {
+      cleanPatch.pfAuto = false;
+    }
+    if (cleanPatch.afN != null || cleanPatch.afD != null || cleanPatch.afT != null || cleanPatch.afLen != null || cleanPatch.afB != null || cleanPatch.afL != null) {
+      cleanPatch.afAuto = false;
+    }
+    const _pileOptForDia = dVal => (dVal <= 1.05 ? "pile10" : (dVal <= 1.35 ? "pile12" : (dVal <= 1.70 ? "pile15" : "pile20")));
+    const _curFP = String(liveP.foundPier || liveP.found || "auto").toLowerCase();
+    const _curFA = String(liveP.foundAbut || liveP.found || "auto").toLowerCase();
+    if (cleanPatch.pfD != null && cleanPatch.foundPier == null && (_curFP.includes("pile") || _curFP === "auto")) {
+      cleanPatch.foundPier = _pileOptForDia(Number(cleanPatch.pfD));
+    }
+    if (cleanPatch.afD != null && cleanPatch.foundAbut == null && (_curFA.includes("pile") || _curFA === "auto")) {
+      cleanPatch.foundAbut = _pileOptForDia(Number(cleanPatch.afD));
+    }
     // Sync single-span abutment pile overrides when user edits pfN / pfD
     if (Number(liveP.spans || 1) <= 1) {
-      if (cleanPatch.pfN != null && cleanPatch.afN == null) cleanPatch.afN = cleanPatch.pfN;
-      if (cleanPatch.pfD != null && cleanPatch.afD == null) cleanPatch.afD = cleanPatch.pfD;
+      if (cleanPatch.pfN != null && cleanPatch.afN == null) { cleanPatch.afN = cleanPatch.pfN; cleanPatch.afAuto = false; }
+      if (cleanPatch.pfD != null && cleanPatch.afD == null) {
+        cleanPatch.afD = cleanPatch.pfD;
+        cleanPatch.afAuto = false;
+        if (cleanPatch.foundAbut == null && (_curFA.includes("pile") || _curFA === "auto")) {
+          cleanPatch.foundAbut = _pileOptForDia(Number(cleanPatch.pfD));
+        }
+      }
     }
     // K-198 / K-202: Applying Overall Superstructure Depth (Dman / dOv) switches Stage-1 to manual depth (dAuto=false)
     // and sets Dman + dOv cleanly without leaving a stale P.girderDepth (all 3 PSC engines derive Dg = D_overall - ds automatically!).
@@ -147,6 +173,8 @@
     // 1. Apply to live P & UI controls via existing Stage-1 / MIDAS patchers
     if (window.DL_STAGE1 && typeof window.DL_STAGE1.applyPatch === "function") {
       window.DL_STAGE1.applyPatch(cleanPatch);
+    } else if (window.DL_BRIDGE && typeof window.DL_BRIDGE.applySetuPatch === "function") {
+      window.DL_BRIDGE.applySetuPatch(cleanPatch);
     } else if (typeof window.applySetuPatch === "function") {
       window.applySetuPatch(cleanPatch);
     } else {
@@ -735,11 +763,53 @@
     refreshStage(key);
   }
 
+  function scrollToPanel(stageKey, compFilter) {
+    const key = stageKey === "post_midas" ? "post_midas" : "prelim";
+    const st = _state[key];
+    if (compFilter && st) {
+      st.compFilter = String(compFilter);
+      _renderHost(key);
+    }
+    const host = _hosts[key];
+    if (host) {
+      host.scrollIntoView({ behavior: "smooth", block: "start" });
+      host.classList.add("dl-input-pulse");
+      setTimeout(() => host.classList.remove("dl-input-pulse"), 2000);
+    }
+  }
+
+  async function applyAllDeficits(stageKey, compFilter) {
+    const key = stageKey === "post_midas" ? "post_midas" : "prelim";
+    const st = _state[key];
+    if (!st.data || !Array.isArray(st.data.rows)) {
+      await refreshStage(key);
+    }
+    const rowsAll = (st.data && Array.isArray(st.data.rows)) ? st.data.rows : [];
+    const wantComp = compFilter && compFilter !== "ALL" ? String(compFilter) : "";
+    const lessRows = rowsAll.filter(r =>
+      r.status === "LESS" && r.proposed_action && (!wantComp || r.component === wantComp || r.bridge_component === wantComp)
+    );
+    if (!lessRows.length) return { appliedCount: 0 };
+    await _applySteelCascade(lessRows.map(r => ({
+      row_id: r.row_id,
+      component: r.component,
+      bridge_component: r.bridge_component,
+      template_id: r.template_id,
+      layer_id: r.layer_id,
+      mark: r.mark,
+      params_used: r.params_used,
+      proposed_action: r.proposed_action,
+    })), key);
+    return { appliedCount: lessRows.length };
+  }
+
   window.DL_DUAL_CHECK_PANEL = {
     mount,
     refreshStage,
     refresh: () => { refreshStage("prelim"); refreshStage("post_midas"); },
     refreshAll: () => { refreshStage("prelim"); refreshStage("post_midas"); },
     applyConcreteCascade: _applyConcreteCascade,
+    scrollToPanel,
+    applyAllDeficits,
   };
 })();
