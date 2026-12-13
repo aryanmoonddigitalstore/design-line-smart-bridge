@@ -158,6 +158,199 @@ class ViewPort2D:
         self.sh.view_title(cx_m, y_paper, title, format_scale_ratio(self.S_view), in_paper=True)
 
 
+def clamped_pile_xs(
+    center_u: float,
+    cap_span: float,
+    pile_dia: float,
+    n_piles: int,
+    pitch_mm: float = 0.0,
+) -> list[float]:
+    """Return exact pile center coordinates along a cap span honoring real pitch while staying strictly inside cap edges."""
+    n = max(1, int(n_piles))
+    if n == 1:
+        return [float(center_u)]
+    max_total_span = max(0.0, float(cap_span) - max(1.25 * float(pile_dia), float(pile_dia) + 400.0))
+    max_pitch = max_total_span / float(n - 1)
+    eff_pitch = min(max_pitch, float(pitch_mm)) if (pitch_mm and float(pitch_mm) > 0.0) else max_pitch
+    return [float(center_u) - 0.5 * (n - 1) * eff_pitch + k * eff_pitch for k in range(n)]
+
+
+def draw_pcc_broken_around_piles(
+    vp: ViewPort2D,
+    u0: float,
+    u1: float,
+    v_bot: float,
+    v_top: float,
+    pile_xs: list[float],
+    pile_r: float,
+) -> None:
+    """Draw 150mm PCC blinding bed broken cleanly around bored pile shafts (never cutting through piles)."""
+    if not pile_xs or pile_r <= 0.0:
+        vp.pcc_stipple_rect(u0, v_bot, u1, v_top)
+        return
+    cur = float(u0)
+    for px in sorted(float(x) for x in pile_xs):
+        seg_end = min(float(u1), px - float(pile_r))
+        if seg_end - cur > 35.0:
+            vp.pcc_stipple_rect(cur, v_bot, seg_end, v_top)
+        cur = max(cur, px + float(pile_r))
+    if float(u1) - cur > 35.0:
+        vp.pcc_stipple_rect(cur, v_bot, float(u1), v_top)
+
+
+def footing_profile_poly(
+    u_left: float,
+    u_right: float,
+    v_bot: float,
+    v_top: float,
+    edge_h: float,
+    stem_u_left: float,
+    stem_u_right: float,
+    footing_profile: str = "sloped",
+) -> list[tuple[float, float]]:
+    """Return closed 2D concrete outline for `flat` / `sloped` / `stepped` open/raft footing.
+
+    Automatically stays flat full-width when the stem covers >= 85% of the footing width (e.g. transverse full-width abutment wall).
+    """
+    ul, ur = float(u_left), float(u_right)
+    vb, vt = float(v_bot), float(v_top)
+    sl = max(ul, min(ur, float(stem_u_left)))
+    sr = max(sl, min(ur, float(stem_u_right)))
+    cap_w = max(100.0, ur - ul)
+    cap_h = max(100.0, vt - vb)
+    eh = min(cap_h, max(450.0, float(edge_h) if edge_h and float(edge_h) > 0.0 else 0.52 * cap_h))
+    prof = str(footing_profile or "sloped").strip().lower()
+    if (sr - sl) >= 0.85 * cap_w or prof == "flat" or eh >= cap_h - 30.0:
+        return [(ul, vb), (ur, vb), (ur, vt), (ul, vt)]
+    if prof == "stepped":
+        step_l = max(ul + 250.0, min(sl - 250.0, 0.5 * (ul + sl))) if (sl - ul) > 520.0 else ul
+        step_r = min(ur - 250.0, max(sr + 250.0, 0.5 * (ur + sr))) if (ur - sr) > 520.0 else ur
+        pts: list[tuple[float, float]] = [(ul, vb), (ur, vb)]
+        if step_r < ur - 10.0:
+            pts.extend([(ur, vb + eh), (step_r, vb + eh), (step_r, vt)])
+        else:
+            pts.append((ur, vt))
+        if step_l > ul + 10.0:
+            pts.extend([(step_l, vt), (step_l, vb + eh), (ul, vb + eh)])
+        else:
+            pts.append((ul, vt))
+        return pts
+    pts = [(ul, vb), (ur, vb)]
+    if ur - sr > 40.0:
+        pts.extend([(ur, vb + eh), (sr, vt)])
+    else:
+        pts.append((ur, vt))
+    if sl - ul > 40.0:
+        pts.extend([(sl, vt), (ul, vb + eh)])
+    else:
+        pts.append((ul, vt))
+    return pts
+
+
+def footing_top_mat_poly(
+    u_left: float,
+    u_right: float,
+    v_bot: float,
+    v_top: float,
+    edge_h: float,
+    stem_u_left: float,
+    stem_u_right: float,
+    footing_profile: str = "sloped",
+    cover: float = 75.0,
+) -> list[tuple[float, float]]:
+    """Return top-mat reinforcement polyline strictly inside `flat` / `sloped` / `stepped` footing concrete with >= cover everywhere."""
+    ul, ur = float(u_left), float(u_right)
+    vb, vt = float(v_bot), float(v_top)
+    sl = max(ul, min(ur, float(stem_u_left)))
+    sr = max(sl, min(ur, float(stem_u_right)))
+    cap_w = max(100.0, ur - ul)
+    cap_h = max(100.0, vt - vb)
+    cov = float(cover)
+    eh = min(cap_h, max(450.0, float(edge_h) if edge_h and float(edge_h) > 0.0 else 0.52 * cap_h))
+    prof = str(footing_profile or "sloped").strip().lower()
+    if (sr - sl) >= 0.85 * cap_w or prof == "flat" or eh >= cap_h - 30.0:
+        hk = min(480.0, max(120.0, cap_h - 2.0 * cov - 50.0))
+        return [(ul + cov, vt - cov - hk), (ul + cov, vt - cov), (ur - cov, vt - cov), (ur - cov, vt - cov - hk)]
+    v_ed_bar = vb + eh - cov
+    hk_e = min(300.0, max(90.0, eh - 2.0 * cov - 30.0))
+    if prof == "stepped":
+        step_l = max(ul + 250.0, min(sl - 250.0, 0.5 * (ul + sl))) if (sl - ul) > 520.0 else ul
+        step_r = min(ur - 250.0, max(sr + 250.0, 0.5 * (ur + sr))) if (ur - sr) > 520.0 else ur
+        pts: list[tuple[float, float]] = []
+        if step_l > ul + 10.0:
+            pts.extend([(ul + cov, v_ed_bar - hk_e), (ul + cov, v_ed_bar), (step_l + cov, v_ed_bar), (step_l + cov, vt - cov)])
+        else:
+            pts.extend([(ul + cov, vt - cov - hk_e), (ul + cov, vt - cov)])
+        if step_r < ur - 10.0:
+            pts.extend([(step_r - cov, vt - cov), (step_r - cov, v_ed_bar), (ur - cov, v_ed_bar), (ur - cov, v_ed_bar - hk_e)])
+        else:
+            pts.extend([(ur - cov, vt - cov), (ur - cov, vt - cov - hk_e)])
+        return pts
+    # Sloped frustum: top mat follows sloped concrete surface linearly from edge to stem shoulders with >= cover!
+    mid_st = 0.5 * (sl + sr)
+    u_kl = min(mid_st, sl + 20.0)
+    u_kr = max(mid_st, sr - 20.0)
+    pts = []
+    if sl - ul > 40.0:
+        pts.extend([(ul + cov, v_ed_bar - hk_e), (ul + cov, v_ed_bar), (u_kl, vt - cov)])
+    else:
+        pts.extend([(ul + cov, vt - cov - hk_e), (ul + cov, vt - cov)])
+    if ur - sr > 40.0:
+        pts.extend([(u_kr, vt - cov), (ur - cov, v_ed_bar), (ur - cov, v_ed_bar - hk_e)])
+    else:
+        pts.extend([(ur - cov, vt - cov), (ur - cov, vt - cov - hk_e)])
+    return pts
+
+
+def pick_bbs_mark_note(
+    bbs_rows: list[BBSRow],
+    preferred_marks: tuple[str, ...] = (),
+    *,
+    sheet_group: str | None = None,
+    keywords: tuple[str, ...] = (),
+    exclude_keywords: tuple[str, ...] = (),
+    shape_codes: tuple[str, ...] = (),
+    fallback_mark: str = "F1",
+    fallback_note: str = "",
+) -> tuple[str, str]:
+    """Pick an EXACT active `(bar_mark, note)` directly from `bbs_rows` so callout bubbles match the sheet BBS 1:1."""
+    rows_all = list(bbs_rows or [])
+    pool = [r for r in rows_all if (not sheet_group or str(r.sheet_group).upper() == sheet_group.upper())] or rows_all
+    if not pool:
+        return (fallback_mark[:3].upper(), fallback_note)
+
+    def _fmt(row: BBSRow) -> tuple[str, str]:
+        mk = str(row.bar_mark).strip().upper()[:3]
+        nt = f"T{int(row.dia_mm)}@{int(row.spacing_mm)}" if row.spacing_mm else f"{int(row.bars_per_member)}-T{int(row.dia_mm)}"
+        return mk, nt
+
+    by_mk = {str(r.bar_mark).strip().upper(): r for r in pool}
+    for pm in preferred_marks:
+        r = by_mk.get(str(pm).strip().upper())
+        if r is not None:
+            return _fmt(r)
+
+    def _ok_excl(r: BBSRow) -> bool:
+        loc = str(r.member_location or "").lower()
+        return not any(ek.lower() in loc for ek in exclude_keywords)
+
+    if shape_codes and keywords:
+        for r in pool:
+            loc = str(r.member_location or "").lower()
+            if _ok_excl(r) and str(r.shape_code) in shape_codes and any(kw.lower() in loc for kw in keywords):
+                return _fmt(r)
+    if keywords:
+        for r in pool:
+            loc = str(r.member_location or "").lower()
+            if _ok_excl(r) and any(kw.lower() in loc for kw in keywords):
+                return _fmt(r)
+    if shape_codes:
+        for r in pool:
+            if _ok_excl(r) and str(r.shape_code) in shape_codes:
+                return _fmt(r)
+    return _fmt(pool[0])
+
+
 @dataclass
 class ComponentRebarConfig:
     comp_key: str
@@ -1237,8 +1430,8 @@ def extract_unified_gfc_context(
         pier_pile_pitch_trans_mm = round(_auto_pw["pile_sp_trans_mm"])
         abut_pile_n_long = int(_live_af["n_long"]) if _live_af["n_long"] > 0 else max(2, int(round(_num(P.get("afNl"), 2))))
         abut_pile_n_trans = int(_live_af["n_trans"]) if _live_af["n_trans"] > 0 else max(3, int(math.ceil((deck_w_mm * sec_skew) / (3.0 * abut_pile_dia_mm))))
-        abut_pile_pitch_long_mm = round(3.0 * abut_pile_dia_mm)
-        abut_pile_pitch_trans_mm = round(3.0 * abut_pile_dia_mm)
+        abut_pile_pitch_long_mm = round(_live_af["pitch_long_mm"] if _live_af.get("pitch_long_mm", 0.0) > 0 else (3.0 * abut_pile_dia_mm))
+        abut_pile_pitch_trans_mm = round(_live_af["pitch_trans_mm"] if _live_af.get("pitch_trans_mm", 0.0) > 0 else (3.0 * abut_pile_dia_mm))
         pier_pile_len_mm = round(_live_pf["pile_len_mm"]) if _live_pf["pile_len_mm"] > 0 else round(_clamp(_num(P.get("pfLen") or P.get("pileL"), 15.0), 8.0, 32.0) * 1000.0)
         abut_pile_len_mm = round(_live_af["pile_len_mm"]) if _live_af["pile_len_mm"] > 0 else round(_clamp(_num(P.get("afLen") or P.get("abutPileL"), 12.0), 8.0, 28.0) * 1000.0)
 
@@ -1416,15 +1609,26 @@ def extract_unified_gfc_context(
         if not isinstance(_sl, dict):
             continue
         sn = str(_sl.get("name") or "").strip().upper()
-        if sn in ("A1", "A2") and sn not in abut_site_meta:
-            abut_site_meta[sn] = {
-                "abut_outside_river": bool(_sl.get("abut_outside_river", False)),
-                "abut_pos_label": str(_sl.get("abut_pos_label") or ("Outside river" if _sl.get("abut_outside_river") else ("Inside river" if is_river else "Dry bank"))),
-                "gl_m": round(_num(_sl.get("gl_m"), bank_gl_m), 3),
-                "founding_rl_m": round(_num(_sl.get("founding_rl_m"), abut_founding_rl_m), 3),
-                "eff_df_m": round(_num(_sl.get("eff_df_m"), _num(_sl.get("gl_m"), bank_gl_m) - _num(_sl.get("founding_rl_m"), abut_founding_rl_m)), 2),
-                "scour_rl_m": None if _sl.get("abut_outside_river") else (_num(_sl.get("scour_rl_m"), abut_scour_rl_m) if _sl.get("scour_rl_m") is not None else None),
-            }
+        if sn in ("A1", "A2"):
+            gl_a_s = round(_num(_sl.get("gl_m"), bank_gl_m), 3)
+            fl_a_s = round(_num(_sl.get("founding_rl_m"), abut_founding_rl_m), 3)
+            fnd_top_a_s = (
+                round(_num(_sl.get("cap_top_rl_m"), abut_fnd_top_rl_m), 3)
+                if _sl.get("cap_top_rl_m") is not None
+                else (round(fl_a_s + abut_cap_fnd_h_mm / 1000.0, 3) if abut_found_kind in ("open", "raft") else abut_fnd_top_rl_m)
+            )
+            if sn not in abut_site_meta:
+                abut_site_meta[sn] = {
+                    "abut_outside_river": bool(_sl.get("abut_outside_river", False)),
+                    "abut_pos_label": str(_sl.get("abut_pos_label") or ("Outside river" if _sl.get("abut_outside_river") else ("Inside river" if is_river else "Dry bank"))),
+                    "gl_m": gl_a_s,
+                    "founding_rl_m": fl_a_s,
+                    "fnd_top_rl_m": fnd_top_a_s,
+                    "eff_df_m": round(_num(_sl.get("eff_df_m"), gl_a_s - fl_a_s), 2),
+                    "scour_rl_m": None if _sl.get("abut_outside_river") else (_num(_sl.get("scour_rl_m"), abut_scour_rl_m) if _sl.get("scour_rl_m") is not None else None),
+                }
+            elif abut_site_meta[sn].get("fnd_top_rl_m") is None:
+                abut_site_meta[sn]["fnd_top_rl_m"] = fnd_top_a_s
         elif sn.startswith("P") and sn[1:].isdigit():
             gl_s = round(_num(_sl.get("gl_m"), lowest_bed_rl_m), 3)
             fl_s = round(_num(_sl.get("founding_rl_m"), pier_founding_rl_m), 3)
@@ -1944,30 +2148,109 @@ def _sync_live_bbs_from_active_templates(ctx: UnifiedBridgeGFCContext) -> None:
         if dk_rows:
             ctx.bbs_sh03 = dk_rows + cb_rows[:1]
 
-    # SH04: Pier Cap + Pier Stem (multi-span bridges; preserve Pedestal PD1!)
+    def _disambiguate_mark(mk: str, used: set[str], prefix_ch: str = "A") -> str:
+        mu = str(mk or "B1").strip().upper()[:3]
+        if mu not in used:
+            return mu
+        cand = f"{prefix_ch}{mu}"[:3]
+        if cand not in used:
+            return cand
+        # Compact 3-char form e.g. PP1 -> AP1, WL1 -> AW1
+        if len(mu) >= 3:
+            cand2 = f"{prefix_ch}{mu[0]}{mu[-1]}"[:3]
+            if cand2 not in used:
+                return cand2
+        for k in range(1, 10):
+            cand3 = f"{prefix_ch}{mu[0]}{k}"[:3]
+            if cand3 not in used:
+                return cand3
+        return f"{prefix_ch}9"
+
+    # SH04: Pier Cap + Pier Stem + Pier Foundation primary mat (multi-span bridges; preserve Pedestal PD1!)
     if ctx.n_spans >= 2 and ctx.family != "box_culvert":
         n_piers = max(1, ctx.n_spans - 1)
         pd_rows = [r for r in ctx.bbs_sh04 if r.bar_mark.upper().startswith("PD")]
-        pc_rows = build_live_bbs_rows_from_eval(lre.get("pier_cap"), "SUBSTRUCTURE", num_members=n_piers, steel_grade=gr, max_rows=4)
-        ps_rows = build_live_bbs_rows_from_eval(lre.get("pier_stem"), "SUBSTRUCTURE", num_members=n_piers, steel_grade=gr, max_rows=4)
+        pc_rows = build_live_bbs_rows_from_eval(lre.get("pier_cap"), "SUBSTRUCTURE", num_members=n_piers, steel_grade=gr, max_rows=8)
+        ps_rows = build_live_bbs_rows_from_eval(lre.get("pier_stem"), "SUBSTRUCTURE", num_members=n_piers, steel_grade=gr, max_rows=8)
+        n_pf_mem = n_piers * (max(1, int(ctx.pier_n_wells)) if ctx.pier_found_kind == "well" else 1)
+        pf_all_04 = build_live_bbs_rows_from_eval(lre.get("foundation"), "FOUNDATION", num_members=n_pf_mem, steel_grade=gr, max_rows=10)
+        pf_mat_04 = [r for r in pf_all_04 if any(w in r.member_location.lower() for w in ("mat", "cap", "foot", "bottom", "top"))]
+        pf_pick_04 = (pf_mat_04[:2] if pf_mat_04 else pf_all_04[:2])
         if pc_rows or ps_rows:
-            ctx.bbs_sh04 = pc_rows + ps_rows + pd_rows[:1]
+            comb_04 = pc_rows + ps_rows + pd_rows[:1]
+            used_04 = {r.bar_mark.upper() for r in comb_04}
+            for fr in pf_pick_04:
+                fr.bar_mark = _disambiguate_mark(fr.bar_mark, used_04, "F")
+                used_04.add(fr.bar_mark.upper())
+                comb_04.append(fr)
+            ctx.bbs_sh04 = comb_04
 
-    # SH05: Abutment + Foundation (preserve BOTH Dirt Wall DW1 & Return Wall RW1 + Bored Pile PL1/PL2 rows so 100% of SH05 callouts match!)
+    # SH05: Abutment (2 Nos) + Abutment Foundation ONLY (2 Nos; NEVER multiply Pier foundation by 2 + n_piers!)
     if ctx.family != "box_culvert":
-        n_fnds = 2 + max(0, ctx.n_spans - 1)
-        dw_rw = [r for r in ctx.bbs_sh05 if r.bar_mark.upper().startswith(("DW", "RW"))]
-        pl_keep = [r for r in ctx.bbs_sh05 if r.bar_mark.upper().startswith("PL")]
-        ab_rows = build_live_bbs_rows_from_eval(lre.get("abutment"), "SUBSTRUCTURE", num_members=2, steel_grade=gr, max_rows=3)
-        fn_rows = build_live_bbs_rows_from_eval(lre.get("foundation"), "FOUNDATION", num_members=n_fnds, steel_grade=gr, max_rows=3)
-        if ab_rows or fn_rows:
-            has_live_pile = any("pile" in r.member_location.lower() or r.shape_code == "SH_77_HELICAL_SPIRAL" for r in fn_rows)
-            ctx.bbs_sh05 = ab_rows + dw_rw + fn_rows + ([] if has_live_pile else pl_keep)
+        dw_rows = [r for r in ctx.bbs_sh05 if r.bar_mark.upper().startswith("DW")]
+        rw_rows = [r for r in ctx.bbs_sh05 if r.bar_mark.upper().startswith("RW")]
+        ab_rows = build_live_bbs_rows_from_eval(
+            lre.get("abutment"),
+            "SUBSTRUCTURE",
+            num_members=2,
+            steel_grade=gr,
+            exclude_subdomains={"pedestal", "stopper"},
+            max_rows=10,
+        )
+        ab_fnd_le = lre.get("abut_foundation") or (lre.get("foundation") if ctx.n_spans < 2 else None)
+        n_ab_fnd_mem = 2 * (max(1, int(ctx.abut_n_wells)) if ctx.abut_found_kind == "well" else 1)
+        fn_ab_rows = build_live_bbs_rows_from_eval(
+            ab_fnd_le,
+            "FOUNDATION",
+            num_members=n_ab_fnd_mem,
+            steel_grade=gr,
+            max_rows=10,
+        )
+        if ab_rows or fn_ab_rows:
+            has_dw_live = any("dirt" in r.member_location.lower() or r.bar_mark.upper().startswith("D") for r in ab_rows)
+            has_rw_live = any("return" in r.member_location.lower() or r.bar_mark.upper().startswith("R") for r in ab_rows)
+            comb_05: list[BBSRow] = list(ab_rows)
+            if not has_dw_live:
+                comb_05.extend(dw_rows[:1])
+            if not has_rw_live:
+                comb_05.extend(rw_rows[:1])
+            used_05 = {r.bar_mark.upper() for r in comb_05}
+            for fr in fn_ab_rows:
+                fr.bar_mark = _disambiguate_mark(fr.bar_mark, used_05, "F")
+                used_05.add(fr.bar_mark.upper())
+                comb_05.append(fr)
+            ctx.bbs_sh05 = comb_05
 
-    # SH06: Foundation Dedicated BBS
-    if "foundation" in lre:
-        n_fnds = 2 + max(0, ctx.n_spans - 1)
-        fn6 = build_live_bbs_rows_from_eval(lre["foundation"], "FOUNDATION", num_members=n_fnds, steel_grade=gr, max_rows=7)
+    # SH06: Foundation Dedicated BBS — Pier Foundations (`n_piers`) & Abutment Foundations (`2`) billed SEPARATELY!
+    n_piers_06 = max(0, ctx.n_spans - 1) if ctx.family != "box_culvert" else 0
+    n_pf_mem_06 = n_piers_06 * (max(1, int(ctx.pier_n_wells)) if ctx.pier_found_kind == "well" else 1)
+    n_af_mem_06 = 2 * (max(1, int(ctx.abut_n_wells)) if ctx.abut_found_kind == "well" else 1)
+    if n_piers_06 >= 1 and ("foundation" in lre or "abut_foundation" in lre):
+        p_rows_06 = build_live_bbs_rows_from_eval(lre.get("foundation"), "FOUNDATION", num_members=n_pf_mem_06, steel_grade=gr, max_rows=10)
+        a_rows_06 = build_live_bbs_rows_from_eval(lre.get("abut_foundation"), "FOUNDATION", num_members=n_af_mem_06, steel_grade=gr, max_rows=10)
+        if p_rows_06 or a_rows_06:
+            comb_06: list[BBSRow] = []
+            used_06: set[str] = set()
+            for pr in p_rows_06:
+                if a_rows_06 and not pr.member_location.lower().startswith("pier"):
+                    pr.member_location = f"Pier {pr.member_location}"[:27].rstrip(" -/,(")
+                used_06.add(pr.bar_mark.upper())
+                comb_06.append(pr)
+            for ar in a_rows_06:
+                if p_rows_06 and not ar.member_location.lower().startswith("abut"):
+                    ar.member_location = f"Abut {ar.member_location}"[:27].rstrip(" -/,(")
+                ar.bar_mark = _disambiguate_mark(ar.bar_mark, used_06, "A")
+                used_06.add(ar.bar_mark.upper())
+                comb_06.append(ar)
+            ctx.bbs_sh06 = comb_06
+    elif "abut_foundation" in lre or "foundation" in lre:
+        fn6 = build_live_bbs_rows_from_eval(
+            lre.get("abut_foundation") or lre.get("foundation"),
+            "FOUNDATION",
+            num_members=n_af_mem_06,
+            steel_grade=gr,
+            max_rows=10,
+        )
         if fn6:
             ctx.bbs_sh06 = fn6
 
@@ -2185,6 +2468,23 @@ def _populate_parametric_bbs_schedules(ctx: UnifiedBridgeGFCContext) -> None:
                 dia_mm=10, straight_len_mm=ctx.ped_size_mm - 80.0,
                 bars_per_member=14, num_members=n_piers * max(2, ctx.n_girders) * 2, spacing_mm=100.0, steel_grade=gr,
             ),
+            (
+                make_double_l_bar(
+                    sheet_group="FOUNDATION", bar_mark="WL5", member_location="Pier Well Cap 2-Way Mat",
+                    dia_mm=max(20, fn_cfg.main_dia_mm), main_span_b_mm=max(1000.0, ctx.well_outer_d_mm - 150.0),
+                    hook_a_mm=min(520.0, max(180.0, ctx.pier_cap_fnd_h_mm - 200.0)),
+                    bars_per_member=max(12, int(math.ceil(ctx.well_outer_d_mm / fn_cfg.main_spacing_mm))) * 2,
+                    num_members=n_piers * max(1, int(ctx.pier_n_wells)), spacing_mm=fn_cfg.main_spacing_mm, steel_grade=gr,
+                )
+                if ctx.pier_found_kind == "well"
+                else make_double_l_bar(
+                    sheet_group="FOUNDATION", bar_mark="F1", member_location="Pier Fnd Cap/Ftg Main Mat",
+                    dia_mm=max(20, fn_cfg.main_dia_mm), main_span_b_mm=max(1000.0, ctx.pier_cap_fnd_w_mm - 150.0),
+                    hook_a_mm=min(520.0, max(180.0, ctx.pier_cap_fnd_h_mm - 200.0)),
+                    bars_per_member=max(14, int(math.ceil(ctx.pier_cap_fnd_l_mm / fn_cfg.main_spacing_mm))),
+                    num_members=n_piers, spacing_mm=fn_cfg.main_spacing_mm, steel_grade=gr,
+                )
+            ),
         ]
     else:
         # 1-Span Bridge / Box Culvert: Approach Slab, Curtain/Toe Wall & Diaphragm R/F Schedule
@@ -2218,15 +2518,134 @@ def _populate_parametric_bbs_schedules(ctx: UnifiedBridgeGFCContext) -> None:
             ),
         ]
 
-    # ---------------- SH05: ABUTMENTS, DIRT WALL, RETURN WALLS & FOUNDATIONS ----------------
+    # ---------------- HELPER: PARAMETRIC FOUNDATION BBS (100% SEPARATE PIER vs ABUTMENT) ----------------
+    def _build_param_foundation_rows(
+        fkind_in: str,
+        cap_w: float,
+        cap_l: float,
+        cap_h: float,
+        pile_dia: float,
+        pile_nl: int,
+        pile_nt: int,
+        pile_len: float,
+        well_od: float,
+        well_id: float,
+        well_len: float,
+        n_wells_per_sup: int,
+        n_supports: int,
+        loc_prefix: str = "",
+        mark_pfx: str = "",
+        compact: bool = False,
+    ) -> list[BBSRow]:
+        fk_l = str(fkind_in or "open").lower()
+        n_sup = max(1, int(n_supports))
+        lp = f"{loc_prefix} " if loc_prefix else ""
+
+        def _mk(base: str) -> str:
+            if not mark_pfx:
+                return base[:3]
+            if len(base) >= 3:
+                return f"{mark_pfx}{base[0]}{base[-1]}"[:3]
+            return f"{mark_pfx}{base}"[:3]
+
+        if fk_l == "well":
+            d_o = max(2500.0, float(well_od or 6000.0))
+            d_i = float(well_id) if (0.0 < float(well_id or 0.0) < d_o - 300.0) else max(1200.0, d_o - 2.0 * max(650.0, 0.14 * d_o))
+            st_t = max(450.0, 0.5 * (d_o - d_i))
+            w_l = max(4000.0, float(well_len or 12000.0))
+            nw_tot = n_sup * max(1, int(n_wells_per_sup or 1))
+            curb_h = min(2000.0, max(1200.0, round(0.28 * d_o), min(2000.0, 0.22 * w_l)))
+            n_out_v = max(24, int(round(math.pi * (d_o - 150.0) / 300.0)))
+            n_in_v = max(20, int(round(math.pi * (d_i + 150.0) / 300.0)))
+            n_diag = max(16, int(round(math.pi * (d_o - st_t) / 450.0)))
+            diag_leg = max(1200.0, round(math.hypot(max(300.0, st_t - 150.0), max(800.0, curb_h - 150.0))))
+            w_rows: list[BBSRow] = [
+                make_l_bend_bar(
+                    sheet_group="FOUNDATION", bar_mark=_mk("WL1"), member_location=f"{lp}Well Outer Steining Vert"[:27],
+                    dia_mm=25, leg_a_mm=round(w_l + cap_h - 150.0), leg_b_mm=260.0,
+                    bars_per_member=n_out_v, num_members=nw_tot, steel_grade=gr,
+                ),
+                make_l_bend_bar(
+                    sheet_group="FOUNDATION", bar_mark=_mk("WL2"), member_location=f"{lp}Well Inner Steining Vert"[:27],
+                    dia_mm=20, leg_a_mm=round(max(1200.0, w_l - curb_h + cap_h - 150.0)), leg_b_mm=260.0,
+                    bars_per_member=n_in_v, num_members=nw_tot, steel_grade=gr,
+                ),
+                make_helical_spiral_bar(
+                    sheet_group="FOUNDATION", bar_mark=_mk("WL3"), member_location=f"{lp}Well Outer Steining Hoops"[:27],
+                    dia_mm=16, core_dia_mm=max(1000.0, d_o - 150.0), pitch_mm=125.0,
+                    zone_height_mm=max(1500.0, w_l - 150.0), num_members=nw_tot, steel_grade=gr,
+                ),
+                make_double_l_bar(
+                    sheet_group="FOUNDATION", bar_mark=_mk("WL5"), member_location=f"{lp}Well Cap 2-Way Mat"[:27],
+                    dia_mm=max(20, fn_cfg.main_dia_mm), main_span_b_mm=max(1000.0, d_o - 150.0),
+                    hook_a_mm=min(520.0, max(180.0, cap_h - 200.0)),
+                    bars_per_member=max(12, int(math.ceil(d_o / max(100.0, fn_cfg.main_spacing_mm)))) * 2,
+                    num_members=nw_tot, spacing_mm=fn_cfg.main_spacing_mm, steel_grade=gr,
+                ),
+                make_l_bend_bar(
+                    sheet_group="FOUNDATION", bar_mark=_mk("WL7"), member_location=f"{lp}37-Deg Curb Cutting Diags"[:27],
+                    dia_mm=16, leg_a_mm=diag_leg, leg_b_mm=450.0,
+                    bars_per_member=n_diag, num_members=nw_tot, steel_grade=gr,
+                ),
+            ]
+            return w_rows
+
+        hk_bot = min(520.0, max(180.0, cap_h - 200.0))
+        hk_top = min(480.0, max(160.0, cap_h - 220.0))
+        n_fx = max(14, int(math.ceil(cap_l / max(100.0, fn_cfg.main_spacing_mm))))
+        n_fy = max(10, int(math.ceil(cap_w / max(100.0, fn_cfg.main_spacing_mm))))
+        n_ft = max(12, int(math.ceil(cap_l / max(100.0, fn_cfg.sec_spacing_mm))))
+        mat_rows: list[BBSRow] = [
+            make_double_l_bar(
+                sheet_group="FOUNDATION", bar_mark=_mk("F1"), member_location=f"{lp}{fk_l.title()} Bot X-Dir U-Mat"[:27],
+                dia_mm=max(20, fn_cfg.main_dia_mm), main_span_b_mm=max(800.0, cap_w - 150.0),
+                hook_a_mm=hk_bot, bars_per_member=n_fx, num_members=n_sup, spacing_mm=fn_cfg.main_spacing_mm, steel_grade=gr,
+            ),
+            make_double_l_bar(
+                sheet_group="FOUNDATION", bar_mark=_mk("F2"), member_location=f"{lp}{fk_l.title()} Bot Y-Dir U-Mat"[:27],
+                dia_mm=max(20, fn_cfg.main_dia_mm), main_span_b_mm=max(800.0, cap_l - 150.0),
+                hook_a_mm=hk_bot, bars_per_member=n_fy, num_members=n_sup, spacing_mm=fn_cfg.main_spacing_mm, steel_grade=gr,
+            ),
+            make_double_l_bar(
+                sheet_group="FOUNDATION", bar_mark=_mk("F3"), member_location=f"{lp}{fk_l.title()} Top Uplift Mat"[:27],
+                dia_mm=max(16, fn_cfg.sec_dia_mm), main_span_b_mm=max(800.0, cap_w - 150.0),
+                hook_a_mm=hk_top, invert_u=True, bars_per_member=n_ft, num_members=n_sup, spacing_mm=fn_cfg.sec_spacing_mm, steel_grade=gr,
+            ),
+        ]
+        if not compact:
+            mat_rows.extend([
+                make_closed_stirrup_135(
+                    sheet_group="FOUNDATION", bar_mark=_mk("F5"), member_location=f"{lp}Side-Face Binders"[:27],
+                    dia_mm=16, width_a_mm=max(600.0, cap_w - 150.0), depth_b_mm=max(600.0, cap_l - 150.0),
+                    bars_per_member=max(4, int(cap_h / 180.0)), num_members=n_sup, spacing_mm=180.0, steel_grade=gr,
+                ),
+                make_straight_bar(
+                    sheet_group="FOUNDATION", bar_mark=_mk("F6"), member_location=f"{lp}Vertical Mat Chairs"[:27],
+                    dia_mm=12, straight_len_mm=max(700.0, cap_h + 150.0),
+                    bars_per_member=20, num_members=n_sup, spacing_mm=300.0, steel_grade=gr,
+                ),
+            ])
+        if fk_l == "pile":
+            tot_p = n_sup * max(1, int(pile_nl)) * max(1, int(pile_nt))
+            mat_rows.extend([
+                make_l_bend_bar(
+                    sheet_group="FOUNDATION", bar_mark=_mk("PP1"), member_location=f"{lp}Pile Main ({fn_cfg.main_count}N)"[:27],
+                    dia_mm=max(20, fn_cfg.main_dia_mm), leg_a_mm=round(pile_len + 750.0), leg_b_mm=450.0,
+                    bars_per_member=fn_cfg.main_count, num_members=tot_p, steel_grade=gr,
+                ),
+                make_helical_spiral_bar(
+                    sheet_group="FOUNDATION", bar_mark=_mk("PP2"), member_location=f"{lp}Pile Helical Spiral"[:27],
+                    dia_mm=max(10, fn_cfg.stirrup_dia_mm), core_dia_mm=max(400.0, pile_dia - 150.0),
+                    pitch_mm=fn_cfg.stirrup_spc_end_mm, zone_height_mm=pile_len,
+                    num_members=tot_p, steel_grade=gr,
+                ),
+            ])
+        return mat_rows
+
+    # ---------------- SH05: ABUTMENTS (2 Nos), DIRT WALL, RETURN WALLS & ABUTMENT FOUNDATIONS ONLY ----------------
     ab_len_trans = ctx.abut_cap_fnd_l_mm
     n_ab_vert = max(20, int(math.ceil(ab_len_trans / ab_cfg.main_spacing_mm)))
     n_ab_hz = max(14, int(math.ceil((ctx.abut_stem_h_mm + ctx.abut_cap_h_mm) / ab_cfg.sec_spacing_mm)))
-    n_fnd_x = max(18, int(math.ceil(ctx.abut_cap_fnd_l_mm / fn_cfg.main_spacing_mm)))
-    n_fnd_y = max(12, int(math.ceil(ctx.abut_cap_fnd_w_mm / fn_cfg.sec_spacing_mm)))
-    tot_abut_piles = (2 * ctx.abut_pile_n_long * ctx.abut_pile_n_trans) if ctx.abut_found_kind == "pile" else 0
-    tot_pier_piles = (max(0, ctx.n_spans - 1) * ctx.pier_pile_n_long * ctx.pier_pile_n_trans) if ctx.pier_found_kind == "pile" else 0
-    tot_all_piles = tot_abut_piles + tot_pier_piles
 
     ctx.bbs_sh05 = [
         make_double_l_bar(
@@ -2253,102 +2672,83 @@ def _populate_parametric_bbs_schedules(ctx: UnifiedBridgeGFCContext) -> None:
             dia_mm=16, leg_a_mm=1450.0, leg_b_mm=1450.0,
             bars_per_member=n_ab_hz * 2, num_members=4, spacing_mm=150.0, steel_grade=gr,
         ),
-        make_double_l_bar(
-            sheet_group="FOUNDATION", bar_mark="FC1", member_location="Fnd Cap/Raft Bot Main Mat",
-            dia_mm=fn_cfg.main_dia_mm, main_span_b_mm=ctx.abut_cap_fnd_w_mm - 150.0,
-            hook_a_mm=max(400.0, ctx.abut_cap_fnd_h_mm - 220.0),
-            bars_per_member=n_fnd_x, num_members=2 + max(0, ctx.n_spans - 1), spacing_mm=fn_cfg.main_spacing_mm, steel_grade=gr,
-        ),
-        make_double_l_bar(
-            sheet_group="FOUNDATION", bar_mark="FC2", member_location="Fnd Cap/Raft Top Mat",
-            dia_mm=fn_cfg.sec_dia_mm, main_span_b_mm=ctx.abut_cap_fnd_l_mm - 150.0,
-            hook_a_mm=max(380.0, ctx.abut_cap_fnd_h_mm - 240.0), invert_u=True,
-            bars_per_member=n_fnd_y, num_members=2 + max(0, ctx.n_spans - 1), spacing_mm=fn_cfg.sec_spacing_mm, steel_grade=gr,
-        ),
-    ]
-    if tot_all_piles > 0:
-        eff_pile_len = round(
-            (tot_abut_piles * ctx.abut_pile_len_mm + tot_pier_piles * ctx.pier_pile_len_mm) / float(tot_all_piles)
-        )
-        eff_pile_dia = round(
-            (tot_abut_piles * ctx.abut_pile_dia_mm + tot_pier_piles * ctx.pier_pile_dia_mm) / float(tot_all_piles)
-        )
-        ctx.bbs_sh05.extend([
-            make_l_bend_bar(
-                sheet_group="FOUNDATION", bar_mark="PL1", member_location=f"Bored Pile Main {fn_cfg.main_count} Nos",
-                dia_mm=fn_cfg.main_dia_mm, leg_a_mm=eff_pile_len + 750.0, leg_b_mm=450.0,
-                bars_per_member=fn_cfg.main_count, num_members=tot_all_piles, steel_grade=gr,
-            ),
-            make_helical_spiral_bar(
-                sheet_group="FOUNDATION", bar_mark="PL2", member_location="Bored Pile Helical Spiral",
-                dia_mm=fn_cfg.stirrup_dia_mm, core_dia_mm=eff_pile_dia - 150.0,
-                pitch_mm=fn_cfg.stirrup_spc_end_mm, zone_height_mm=eff_pile_len,
-                num_members=tot_all_piles, steel_grade=gr,
-            ),
-        ])
+    ] + _build_param_foundation_rows(
+        ctx.abut_found_kind,
+        ctx.abut_cap_fnd_w_mm,
+        ctx.abut_cap_fnd_l_mm,
+        ctx.abut_cap_fnd_h_mm,
+        ctx.abut_pile_dia_mm,
+        ctx.abut_pile_n_long,
+        ctx.abut_pile_n_trans,
+        ctx.abut_pile_len_mm,
+        ctx.abut_well_outer_d_mm,
+        ctx.abut_well_inner_d_mm,
+        ctx.abut_well_len_mm,
+        ctx.abut_n_wells,
+        n_supports=2,
+        loc_prefix="Abut",
+        mark_pfx="",
+        compact=True,
+    )
 
-    # ---------------- SH06: DEDICATED FOUNDATION SETTING-OUT & R/F BBS ----------------
-    n_fnds_tot = 2 + max(0, ctx.n_spans - 1)
-    ctx.bbs_sh06 = [
-        make_double_l_bar(
-            sheet_group="FOUNDATION", bar_mark="F1", member_location="Fnd Cap/Ftg Bot X-Dir U-Mat",
-            dia_mm=max(20, fn_cfg.main_dia_mm), main_span_b_mm=ctx.pier_cap_fnd_w_mm - 150.0,
-            hook_a_mm=max(420.0, ctx.pier_cap_fnd_h_mm - 220.0),
-            bars_per_member=max(16, int(math.ceil(ctx.pier_cap_fnd_l_mm / fn_cfg.main_spacing_mm))),
-            num_members=n_fnds_tot, spacing_mm=fn_cfg.main_spacing_mm, steel_grade=gr,
-        ),
-        make_double_l_bar(
-            sheet_group="FOUNDATION", bar_mark="F2", member_location="Fnd Cap/Ftg Bot Y-Dir U-Mat",
-            dia_mm=max(20, fn_cfg.main_dia_mm), main_span_b_mm=ctx.pier_cap_fnd_l_mm - 150.0,
-            hook_a_mm=max(420.0, ctx.pier_cap_fnd_h_mm - 220.0),
-            bars_per_member=max(12, int(math.ceil(ctx.pier_cap_fnd_w_mm / fn_cfg.main_spacing_mm))),
-            num_members=n_fnds_tot, spacing_mm=fn_cfg.main_spacing_mm, steel_grade=gr,
-        ),
-        make_double_l_bar(
-            sheet_group="FOUNDATION", bar_mark="F3", member_location="Fnd Cap/Ftg Top Uplift Mat",
-            dia_mm=max(16, fn_cfg.sec_dia_mm), main_span_b_mm=ctx.pier_cap_fnd_w_mm - 150.0,
-            hook_a_mm=max(360.0, ctx.pier_cap_fnd_h_mm - 240.0), invert_u=True,
-            bars_per_member=max(14, int(math.ceil(ctx.pier_cap_fnd_l_mm / fn_cfg.sec_spacing_mm))),
-            num_members=n_fnds_tot, spacing_mm=fn_cfg.sec_spacing_mm, steel_grade=gr,
-        ),
-        make_closed_stirrup_135(
-            sheet_group="FOUNDATION", bar_mark="F5", member_location="Side-Face Bursting Binders",
-            dia_mm=16, width_a_mm=ctx.pier_cap_fnd_w_mm - 150.0, depth_b_mm=ctx.pier_cap_fnd_l_mm - 150.0,
-            bars_per_member=max(5, int(ctx.pier_cap_fnd_h_mm / 180.0)), num_members=n_fnds_tot, spacing_mm=180.0, steel_grade=gr,
-        ),
-        make_straight_bar(
-            sheet_group="FOUNDATION", bar_mark="F6", member_location="Vertical Mat-Support Chairs",
-            dia_mm=12, straight_len_mm=max(900.0, ctx.pier_cap_fnd_h_mm + 200.0),
-            bars_per_member=24, num_members=n_fnds_tot, spacing_mm=300.0, steel_grade=gr,
-        ),
-    ]
-    if tot_all_piles > 0:
-        eff_pile_len_6 = round((tot_abut_piles * ctx.abut_pile_len_mm + tot_pier_piles * ctx.pier_pile_len_mm) / float(tot_all_piles))
-        eff_pile_dia_6 = round((tot_abut_piles * ctx.abut_pile_dia_mm + tot_pier_piles * ctx.pier_pile_dia_mm) / float(tot_all_piles))
-        ctx.bbs_sh06.extend([
-            make_l_bend_bar(
-                sheet_group="FOUNDATION", bar_mark="PP1", member_location=f"Bored Pile Main ({fn_cfg.main_count} Nos)",
-                dia_mm=max(20, fn_cfg.main_dia_mm), leg_a_mm=eff_pile_len_6 + 750.0, leg_b_mm=450.0,
-                bars_per_member=fn_cfg.main_count, num_members=tot_all_piles, steel_grade=gr,
-            ),
-            make_helical_spiral_bar(
-                sheet_group="FOUNDATION", bar_mark="PP2", member_location="Bored Pile 3-Zone Helical",
-                dia_mm=max(10, fn_cfg.stirrup_dia_mm), core_dia_mm=eff_pile_dia_6 - 150.0,
-                pitch_mm=fn_cfg.stirrup_spc_end_mm, zone_height_mm=eff_pile_len_6,
-                num_members=tot_all_piles, steel_grade=gr,
-            ),
-        ])
-    elif ctx.pier_found_kind == "well" or ctx.abut_found_kind == "well":
-        ctx.bbs_sh06.extend([
-            make_l_bend_bar(
-                sheet_group="FOUNDATION", bar_mark="WL1", member_location="Well Outer Steining Ring",
-                dia_mm=25, leg_a_mm=12500.0, leg_b_mm=600.0, bars_per_member=64, num_members=n_fnds_tot, steel_grade=gr,
-            ),
-            make_l_bend_bar(
-                sheet_group="FOUNDATION", bar_mark="WL7", member_location="37-Deg Curb Cutting Diags",
-                dia_mm=16, leg_a_mm=2400.0, leg_b_mm=450.0, bars_per_member=32, num_members=n_fnds_tot, steel_grade=gr,
-            ),
-        ])
+    # ---------------- SH06: DEDICATED FOUNDATION SETTING-OUT & R/F BBS (PIER + ABUTMENT SEPARATE!) ----------------
+    if ctx.n_spans >= 2 and ctx.family != "box_culvert":
+        p_rows_fb = _build_param_foundation_rows(
+            ctx.pier_found_kind,
+            ctx.pier_cap_fnd_w_mm,
+            ctx.pier_cap_fnd_l_mm,
+            ctx.pier_cap_fnd_h_mm,
+            ctx.pier_pile_dia_mm,
+            ctx.pier_pile_n_long,
+            ctx.pier_pile_n_trans,
+            ctx.pier_pile_len_mm,
+            ctx.well_outer_d_mm,
+            ctx.well_inner_d_mm,
+            ctx.pier_well_len_mm,
+            ctx.pier_n_wells,
+            n_supports=max(1, ctx.n_spans - 1),
+            loc_prefix="Pier",
+            mark_pfx="",
+            compact=False,
+        )
+        a_rows_fb = _build_param_foundation_rows(
+            ctx.abut_found_kind,
+            ctx.abut_cap_fnd_w_mm,
+            ctx.abut_cap_fnd_l_mm,
+            ctx.abut_cap_fnd_h_mm,
+            ctx.abut_pile_dia_mm,
+            ctx.abut_pile_n_long,
+            ctx.abut_pile_n_trans,
+            ctx.abut_pile_len_mm,
+            ctx.abut_well_outer_d_mm,
+            ctx.abut_well_inner_d_mm,
+            ctx.abut_well_len_mm,
+            ctx.abut_n_wells,
+            n_supports=2,
+            loc_prefix="Abut",
+            mark_pfx="A",
+            compact=True,
+        )
+        ctx.bbs_sh06 = p_rows_fb + a_rows_fb
+    else:
+        ctx.bbs_sh06 = _build_param_foundation_rows(
+            ctx.abut_found_kind,
+            ctx.abut_cap_fnd_w_mm,
+            ctx.abut_cap_fnd_l_mm,
+            ctx.abut_cap_fnd_h_mm,
+            ctx.abut_pile_dia_mm,
+            ctx.abut_pile_n_long,
+            ctx.abut_pile_n_trans,
+            ctx.abut_pile_len_mm,
+            ctx.abut_well_outer_d_mm,
+            ctx.abut_well_inner_d_mm,
+            ctx.abut_well_len_mm,
+            ctx.abut_n_wells,
+            n_supports=2,
+            loc_prefix="",
+            mark_pfx="",
+            compact=False,
+        )
 
     # ---------------- SH07: DECK SLAB (SPLIT PLAN) & END/INT CROSS-GIRDER (100T JACKING) BBS ----------------
     n_dk_tr = max(24, int(math.ceil(L_g / d_cfg.main_spacing_mm)))
@@ -2555,7 +2955,14 @@ def complete_bbs_rows(ctx: UnifiedBridgeGFCContext) -> list[BBSRow]:
     if not lre:
         seen: set[tuple[str, str]] = set()
         out_fb: list[BBSRow] = []
-        for r in list(ctx.bbs_sh03) + list(ctx.bbs_sh04) + list(ctx.bbs_sh05) + list(ctx.bbs_sh08):
+        src_fb = (
+            list(ctx.bbs_sh03)
+            + [r for r in ctx.bbs_sh04 if r.sheet_group != "FOUNDATION"]
+            + [r for r in ctx.bbs_sh05 if r.sheet_group != "FOUNDATION"]
+            + (list(ctx.bbs_sh06) if ctx.family != "box_culvert" else [])
+            + list(ctx.bbs_sh08)
+        )
+        for r in src_fb:
             key = (r.bar_mark.upper(), r.member_location.strip().lower()[:12])
             if r.bar_mark.upper().startswith("CB"):
                 key = (r.bar_mark.upper(), "cb")
@@ -2568,9 +2975,10 @@ def complete_bbs_rows(ctx: UnifiedBridgeGFCContext) -> list[BBSRow]:
     gr = ctx.rebar_grade
     n_sp = max(1, int(ctx.n_spans or 1))
     n_piers = max(0, n_sp - 1) if ctx.family != "box_culvert" else 0
-    n_fnds = 2 + n_piers
+    n_pf_mem = n_piers * (max(1, int(ctx.pier_n_wells)) if ctx.pier_found_kind == "well" else 1)
+    n_af_mem = (2 * (max(1, int(ctx.abut_n_wells)) if ctx.abut_found_kind == "well" else 1)) if ctx.family != "box_culvert" else 0
     big = 10 ** 6
-    # component -> (members, sheet group); member counts as used by `_sync_live_bbs_from_active_templates`
+    # component -> (members, sheet group); separate Pier vs Abutment foundations accurately!
     members = {
         "box_culvert": (1, "SUPERSTRUCTURE"),
         "rcc_girder": (n_sp, "SUPERSTRUCTURE"),
@@ -2578,11 +2986,12 @@ def complete_bbs_rows(ctx: UnifiedBridgeGFCContext) -> list[BBSRow]:
         "cross_girder": (2 * n_sp, "SUPERSTRUCTURE"),
         "pier_cap": (n_piers, "SUBSTRUCTURE"),
         "pier_stem": (n_piers, "SUBSTRUCTURE"),
-        "abutment": (2, "SUBSTRUCTURE"),
-        "foundation": (n_fnds, "FOUNDATION"),
+        "abutment": (2 if ctx.family != "box_culvert" else 0, "SUBSTRUCTURE"),
+        "foundation": (n_pf_mem if n_piers > 0 else (0 if "abut_foundation" in lre else n_af_mem), "FOUNDATION"),
+        "abut_foundation": (n_af_mem, "FOUNDATION"),
     }
     rows: list[BBSRow] = []
-    live_fnd_has_pile = False
+    live_ab_fnd_has_pile = False
     for comp, (n_mem, grp) in members.items():
         if comp not in lre or n_mem <= 0:
             continue
@@ -2595,17 +3004,18 @@ def complete_bbs_rows(ctx: UnifiedBridgeGFCContext) -> list[BBSRow]:
         excl = {"deck_slab", "crash_barrier"} if (comp == "rcc_girder" and ctx.family != "rcc_slab" and "deck_slab" in lre) else None
         comp_rows = build_live_bbs_rows_from_eval(
             lre[comp], grp, num_members=n_mem, steel_grade=gr, max_rows=big,
-            mark_prefix="D" if comp == "deck_slab" else "", exclude_subdomains=excl,
+            mark_prefix="D" if comp == "deck_slab" else ("A" if (comp == "abut_foundation" and n_piers > 0) else ""),
+            exclude_subdomains=excl,
         )
-        if comp == "foundation":
-            live_fnd_has_pile = any(("pile" in r.member_location.lower()) or r.shape_code == "SH_77_HELICAL_SPIRAL" for r in comp_rows)
+        if comp == "abut_foundation" or (comp == "foundation" and n_piers == 0):
+            live_ab_fnd_has_pile = live_ab_fnd_has_pile or any(("pile" in r.member_location.lower()) or r.shape_code == "SH_77_HELICAL_SPIRAL" for r in comp_rows)
         # Crash barrier is counted once, from the parametric SH08 rows below.
         rows.extend(r for r in comp_rows if not r.bar_mark.upper().startswith("CB") and "crash barrier" not in r.member_location.lower())
 
     # Parametric-only groups that have no live template equivalent.
     extra_prefixes_03 = ("EB",)
     extra_prefixes_04 = ("PD",)
-    extra_prefixes_05 = ("DW", "RW") + (() if live_fnd_has_pile else ("PL",))
+    extra_prefixes_05 = ("DW", "RW") + (("PL",) if (ctx.abut_found_kind == "pile" and not live_ab_fnd_has_pile) else ())
     if "rcc_girder" not in lre and "deck_slab" not in lre and "box_culvert" not in lre:
         rows.extend(r for r in ctx.bbs_sh03 if not r.bar_mark.upper().startswith("CB"))
     else:

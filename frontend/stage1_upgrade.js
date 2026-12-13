@@ -864,6 +864,596 @@
     };
   }
 
+  // ---------- 4B-0. Foundation Physics Wrappers (IS:6403 Depth Cap, IS:2911 Pile Groups, IRC:112 Raft/Open, IRC:78 Well & Abutment Stability) ----------
+  const _origBearingCap = typeof bearingCap === "function" ? bearingCap : null;
+  if (_origBearingCap) {
+    window.bearingCap = function bearingCap(P0, B, L, Df, o = {}) {
+      const s = soilOf(P0), FS = 2.5;
+      if (s.key === "rock" && !(P0 && P0.phiOv > 0) && !(P0 && P0.cOv > 0)) {
+        return { applicable: false, qsafe: s.sbc, note: "Rock: the safe bearing capacity comes from the geotechnical report; it is not calculated from φ and c." };
+      }
+      const Buse = Math.max(0.5, +B || 1.0);
+      const Luse = Math.max(Buse, +L || Buse);
+      const DfUse = Math.max(0, +Df || 0);
+      const phi = clamp(+s.phi || 0, 0, 45) * PI / 180;
+      const c = Math.max(0, +s.c || 0);
+      const gam = Math.max(4.0, (+s.gam || 18) - (o && o.sub ? 9.81 : 0));
+      const q = gam * DfUse, tn = Math.tan(phi);
+      const Nq = Math.exp(PI * tn) * Math.pow(Math.tan(PI / 4 + phi / 2), 2);
+      const Nc = (+s.phi || 0) === 0 ? 5.14 : (Nq - 1) / Math.max(1e-6, tn);
+      const Ng = 2 * (Nq + 1) * tn;
+      const Nphi = Math.pow(Math.tan(PI / 4 + phi / 2), 2);
+      const shape = (o && o.shape) || "rect", r = Math.min(1, Buse / Math.max(Luse, Buse));
+      const sc = shape === "circle" ? 1.3 : shape === "strip" ? 1 : 1 + 0.2 * r;
+      const sq = shape === "circle" ? 1.2 : 1;
+      const sg = shape === "circle" ? 0.6 : shape === "strip" ? 1 : 1 - 0.4 * r;
+      // IS:6403 / Meyerhof depth factor cap at Df/B <= 2.0 so deep wells/caissons never get unrealistically inflated dc/dq!
+      const dfRatio = Math.min(2.0, DfUse / Buse);
+      const dc = 1 + 0.2 * dfRatio * Math.sqrt(Nphi);
+      const dq = (+s.phi || 0) > 10 ? 1 + 0.1 * dfRatio * Math.sqrt(Nphi) : 1;
+      const qu = c * Nc * sc * dc + q * Nq * sq * dq + 0.5 * gam * Buse * Ng * sg * dq;
+      const qnu = Math.max(0, qu - q);
+      const qsafe = qnu / FS + q;
+      return { applicable: true, qu, qsafe, Nc, Nq, Ng, phi: s.phi, c, gam, FS, B: Buse, Df: DfUse, shape, dfRatioCapped: DfUse / Buse > 2.0 };
+    };
+  }
+
+  function _pileGridCoords(nx, ny, nActual, Lx, Ly, Dp) {
+    const edge = Math.min(Math.max(0.60, 0.625 * Dp), Math.min(Lx, Ly) * 0.25);
+    const sx = nx > 1 ? Math.min(3 * Dp, Math.max(Dp * 1.1, (Lx - 2 * edge) / (nx - 1))) : 0;
+    const sy = ny > 1 ? Math.min(3 * Dp, Math.max(Dp * 1.1, (Ly - 2 * edge) / (ny - 1))) : 0;
+    const coords = [];
+    if (nActual === nx * ny) {
+      for (let i = 0; i < ny; i++) {
+        const x = (i - (ny - 1) / 2) * sy; // longitudinal along bridge span (Ly)
+        for (let j = 0; j < nx; j++) {
+          const y = (j - (nx - 1) / 2) * sx; // transverse across bridge width (Lx)
+          coords.push([x, y]);
+        }
+      }
+    } else if (nActual === 5 && nx === 3 && ny === 2) {
+      // Quincunx 5-pile layout: 4 corners + 1 center
+      const hx = 0.5 * sy, hy = sx;
+      coords.push([-hx, -hy], [-hx, hy], [0, 0], [hx, -hy], [hx, hy]);
+    } else {
+      // Symmetrical placement keeping exact nActual count
+      const all = [];
+      for (let i = 0; i < ny; i++) {
+        const x = (i - (ny - 1) / 2) * sy;
+        for (let j = 0; j < nx; j++) {
+          const y = (j - (nx - 1) / 2) * sx;
+          all.push([x, y, Math.hypot(x, y)]);
+        }
+      }
+      // Keep outer piles first for moment resistance, drop innermost excess if nActual < nx*ny
+      all.sort((a, b) => b[2] - a[2]);
+      for (let k = 0; k < Math.min(nActual, all.length); k++) coords.push([all[k][0], all[k][1]]);
+    }
+    return { coords, sx, sy, edge };
+  }
+
+  function _evalPileGroupPhysics(P0, f, loads) {
+    if (!f || f.kind !== "pile") return null;
+    const s = soilOf(P0);
+    const fck = Math.max(+(P0 && P0.fckS) || 35, 25);
+    const Dp = Math.max(0.5, +f.Dp || 1.2);
+    const nx = Math.max(1, Math.round(+f.nx || 2));
+    const ny = Math.max(1, Math.round(+f.ny || 2));
+    const n = Math.max(1, Math.round(+f.n || (nx * ny)));
+    const Lx = Math.max(Dp + 0.6, +f.Lx || ((nx - 1) * 3 * Dp + Dp + 1.0));
+    const Ly = Math.max(Dp + 0.6, +f.Ly || ((ny - 1) * 3 * Dp + Dp + 1.0));
+    const tc = Math.max(1.0, +f.tc || Math.max(1.5, 1.5 * Dp));
+    const Le = Math.max(0, +f.Le || 0);
+    const Ls = Math.max(0, +f.Ls || 0);
+    const Ltot = Math.max(2.0, +f.Ltot || (Ls + Le + 0.5));
+    const Qa = Number.isFinite(+f.Qa) && +f.Qa > 0 ? +f.Qa : ((PI * Dp * Le * s.fs + (PI / 4) * Dp * Dp * s.qb) / 2.5);
+
+    const N = Math.max(0, +(loads && loads.N != null ? loads.N : (f.N || 0)));
+    const Nmin = Math.max(0, +(loads && loads.Nmin != null ? loads.Nmin : N * 0.78));
+    const Ml = Math.abs(+(loads && loads.Ml) || 0);
+    const Mt = Math.abs(+(loads && loads.Mt) || 0);
+    const Hl = Math.abs(+(loads && loads.Hl) || 0);
+    const Ht = Math.abs(+(loads && loads.Ht) || 0);
+    const isSeis = Boolean(loads && loads.isSeis);
+    const isRiver = Boolean(loads && loads.isRiver);
+    const cB = Math.max(0.5, +(loads && loads.cB) || 1.2);
+    const cL = Math.max(0.5, +(loads && loads.cL) || Math.max(1.2, Lx * 0.6));
+    const isCircCol = Boolean(loads && loads.isCircCol);
+    const nColCap = Math.max(1, Math.round(+(loads && loads.nCol) || 1));
+
+    // 1. IS:2911 Group Efficiency Factor (Converse-Labarre on friction share in cohesive/mixed soils; 1.0 in rock/dense sand)
+    const { coords, sx, sy, edge } = _pileGridCoords(nx, ny, n, Lx, Ly, Dp);
+    const sEff = Math.max(2.0 * Dp, Math.min(nx > 1 ? sx : 3 * Dp, ny > 1 ? sy : 3 * Dp));
+    let etaG = 1.0;
+    if (n > 1 && s.key !== "rock" && !(s.key === "dense" && (s.c || 0) <= 5)) {
+      const thetaDeg = Math.atan(Dp / sEff) * 180 / PI;
+      const etaCL = clamp(1 - (thetaDeg / 90) * (((nx - 1) * ny + (ny - 1) * nx) / Math.max(1, nx * ny)), 0.65, 1.0);
+      const qSkin = PI * Dp * Le * s.fs;
+      const qEnd = (PI / 4) * Dp * Dp * s.qb;
+      const fricShare = qSkin / Math.max(1, qSkin + qEnd);
+      etaG = +(1 - fricShare * (1 - etaCL)).toFixed(3);
+    }
+    const QaEff = +(Qa * etaG).toFixed(1);
+
+    // 2. Moment Distribution: P_i = N/n ± Ml*x_i/Σx² ± Mt*y_i/Σy²
+    let sumX2 = 0, sumY2 = 0, xMax = 0, yMax = 0;
+    for (const [x, y] of coords) {
+      sumX2 += x * x;
+      sumY2 += y * y;
+      if (Math.abs(x) > xMax) xMax = Math.abs(x);
+      if (Math.abs(y) > yMax) yMax = Math.abs(y);
+    }
+    const dPl = sumX2 > 1e-4 ? (Ml * xMax) / sumX2 : 0;
+    const dPt = sumY2 > 1e-4 ? (Mt * yMax) / sumY2 : 0;
+    const Pavg = N / n;
+    const Pmax = Pavg + dPl + dPt;
+    const Pmin = (Nmin / n) - dPl - dPt;
+
+    // 3. Uplift / Tension Capacity (IS:2911: 70% skin friction / 2.5 + submerged self-weight)
+    const wPileSub = (PI / 4) * Dp * Dp * Math.max(1, Ltot - 0.5) * (isRiver ? 15.2 : 24.0);
+    const Qtens = +((0.70 * PI * Dp * Le * s.fs) / 2.5 + 0.90 * wPileSub).toFixed(1);
+    const inTension = Pmin < 0;
+    const uTens = inTension ? Math.abs(Pmin) / Math.max(1, Qtens) : 0.0;
+
+    // 4. Lateral Pile Capacity per Pile (IS:2911 fixed-head fixity zf, 12mm deflection, Broms soil, RC pile bending)
+    const Htot = Math.hypot(Hl, Ht);
+    const Hpile = Htot / n;
+    const nhBase = s.key === "rock" ? 35000 : s.key === "dense" ? (isRiver ? 9000 : 15000) : s.key === "soft" ? (isRiver ? 800 : 1500) : (isRiver ? 3500 : 6000);
+    const baseSbcRef = (SOIL[s.key] || SOIL.medium).sbc || 220;
+    const nh = clamp(nhBase * Math.sqrt(Math.max(0.3, s.sbc / baseSbcRef)), 600, 45000);
+    const Ep = (typeof ecmOf === "function" ? ecmOf(fck) : (5000 * Math.sqrt(fck))) * 1000; // kN/m²
+    const Ip = (PI * Math.pow(Dp, 4)) / 64;
+    const Tlat = Math.pow((Ep * Ip) / Math.max(500, nh), 0.2);
+    const zf = clamp(2.15 * Tlat, 2.0 * Dp, Math.max(2.0 * Dp, Math.max(4.0, Le) * 0.85));
+    const Leq = Ls + zf;
+    const yAllow = isSeis ? 0.015 : 0.012; // 12 mm normal, 15 mm seismic (IS:2911 / IRC:78)
+    const Hdef = (yAllow * 12 * Ep * Ip) / Math.max(1.0, Math.pow(Leq, 3));
+    const phiR = clamp(+s.phi || 0, 0, 45) * PI / 180;
+    const Kp = Math.pow(Math.tan(PI / 4 + phiR / 2), 2);
+    const gamEff = Math.max(6.0, (+s.gam || 18) - (isRiver ? 9.81 : 0));
+    const LeEffLat = Math.max(2.0 * Dp, Math.min(Le, 4.5 * Dp));
+    const Hsoil = (+s.phi || 0) < 10
+      ? (9 * Math.max(10, +s.c || 20) * Dp * Math.min(LeEffLat, 4.0 * Dp)) / 2.5
+      : (1.5 * gamEff * Kp * Dp * LeEffLat * LeEffLat) / 2.5;
+    // Structural RC pile shaft moment capacity (1.0% Fe500 steel, fixed-head M_pile = 0.55 * H * Leq)
+    const AsPile = 0.01 * (PI / 4) * Dp * Dp;
+    const fydPile = (typeof FY !== "undefined" ? FY : 500) / 1.15;
+    const McapPileUls = 0.50 * AsPile * (fydPile * 1000) * (0.72 * Dp) + 0.10 * Math.max(0, Pavg) * Dp;
+    const Hstruct = (McapPileUls / (isSeis ? 1.2 : 1.5)) / Math.max(0.6, 0.55 * Leq);
+    const Hallow = Math.max(35, Math.min(Hdef, Hsoil * (isSeis ? 1.25 : 1.0), Hstruct));
+    const uLat = Hpile / Hallow;
+
+    // 5. Pile Cap Structural Checks (IRC:112 Flexure, One-Way Shear with 2d/av enhancement, Punching Shear at 2d)
+    const dCapMm = Math.max(400, tc * 1000 - 150);
+    const dm = dCapMm / 1000;
+    const aL = Math.max(0, xMax - cB / 2);
+    const aT = Math.max(0, yMax - cL / 2);
+    const PuRowL = ny > 1 ? (1.5 * Pmax * (n / ny)) : 0;
+    const PuRowT = nx > 1 ? (1.5 * Pmax * (n / nx)) : 0;
+    const MuL = aL > 0 ? (PuRowL * aL) / Math.max(1.0, Lx) : 0;
+    const MuT = aT > 0 ? (PuRowT * aT) / Math.max(1.0, Ly) : 0;
+    const MuCap = Math.max(MuL, MuT, 0.15 * (1.5 * N / Math.max(1, Lx * Ly)) * Math.pow(Math.max(0.4, (Ly - cB) / 2), 2));
+    const flCap = typeof rcFlex === "function" ? rcFlex(MuCap, 1000, dCapMm, fck) : { ok: true, Ast: 1500 };
+    const aMinCap = typeof astMin === "function" ? astMin(1000, dCapMm, fck) : 0.0013 * 1000 * dCapMm;
+    const AstCap = Math.max(Number.isFinite(flCap.Ast) ? flCap.Ast : Infinity, aMinCap);
+    const rhoCap = clamp(AstCap / (1000 * dCapMm), 0.0015, 0.02);
+    const vcCap = typeof vcOf === "function" ? vcOf(dCapMm, rhoCap, fck) : 0.45;
+    // One-way shear on governing cantilever with IRC:112 cl. 10.3.2(5) beta_v = 2d/av (capped 2.5)
+    const govLong = MuL >= MuT;
+    const avGov = Math.max(0.35 * dm, govLong ? aL : aT);
+    const betaV = avGov < 2 * dm ? clamp((2 * dm) / avGov, 1.0, 2.5) : 1.0;
+    const fracOutside = avGov > 0.05 ? clamp((avGov + 0.5 * Dp - 0.5 * dm) / Math.max(0.1, Dp), 0.25, 1.0) : 0.0;
+    const VuCap = govLong
+      ? (aL > 0 ? (PuRowL * fracOutside) / Math.max(1.0, Lx) : 0)
+      : (aT > 0 ? (PuRowT * fracOutside) / Math.max(1.0, Ly) : 0);
+    const VrdCap = vcCap * dCapMm * betaV; // kN/m
+    const uCapShear = VrdCap > 1 ? VuCap / VrdCap : 9.9;
+    // Punching shear around column/stem at 2d (IRC:112 cl. 10.4.3 beta & cl. 10.4.4 2d/a)
+    const cBeff = nColCap > 1 ? cB : cB;
+    const cLeff = nColCap > 1 ? cB : cL;
+    const u1Col = (isCircCol || nColCap > 1) ? PI * (cBeff + 4 * dm) : (2 * (cBeff + cLeff) + 4 * PI * dm);
+    const NuCol = (1.5 * N) / nColCap;
+    const eTotCap = Math.hypot(Ml, Mt) / Math.max(1, N);
+    const betaEcc = clamp(1 + 0.6 * (eTotCap / Math.max(0.4, (cBeff + 4 * dm) / 2)), 1.15, 1.45);
+    // Piles strictly inside the 2d punching cone reduce net punching shear
+    const rCone = (cBeff / 2) + 2 * dm;
+    let pilesInCone = 0;
+    if (nColCap === 1) {
+      for (const [x, y] of coords) {
+        if (isCircCol ? (Math.hypot(x, y) <= rCone) : (Math.abs(x) <= cBeff / 2 + 2 * dm && Math.abs(y) <= cLeff / 2 + 2 * dm)) {
+          pilesInCone++;
+        }
+      }
+    }
+    const VpCol = Math.max(0, NuCol - pilesInCone * (1.5 * Pavg));
+    const aPunMin = Math.max(0.4 * dm, Math.min(aL > 0 ? aL : 2 * dm, aT > 0 ? aT : 2 * dm));
+    const enhPun = clamp((2 * dm) / aPunMin, 1.0, 2.0);
+    const vEdCol = (betaEcc * VpCol) / Math.max(0.1, u1Col * dm * 1000);
+    const vRdCol = vcCap * enhPun;
+    // Corner pile local punching into cap
+    const u1Pile = PI * (Dp + 4 * dm);
+    const vEdPile = (1.5 * Pmax) / Math.max(0.1, u1Pile * dm * 1000);
+    const vRdPile = vcCap * 1.5;
+    const uCapPun = Math.max(vEdCol / Math.max(0.05, vRdCol), vEdPile / Math.max(0.05, vRdPile));
+    const uCapFlex = flCap.ok && Number.isFinite(flCap.Ast) ? Math.min(0.98, flCap.u / 0.456) : 1.35;
+    const uCapMax = Math.max(uCapFlex, uCapShear, uCapPun);
+    const capOk = flCap.ok && uCapShear <= 1.0 && uCapPun <= 1.0;
+
+    // Steel demand for pile cap (bottom + top distribution)
+    const rebarKgCap = Math.max(90 * Lx * Ly * tc, (AstCap * 2.4) * 0.00785 * Lx * Ly * 1.15);
+    const uAxial = QaEff > 1e-6 ? Pmax / QaEff : 9.9;
+    const allowAxial = isSeis ? 1.25 : 1.0;
+
+    const phys = {
+      n, nx, ny, Dp, Lx, Ly, tc, sx, sy, etaG, Qa, QaEff,
+      N, Nmin, Ml, Mt, Hl, Ht, Pavg, Pmax, Pmin, dPl, dPt,
+      Qtens, inTension, uTens,
+      Htot, Hpile, Hallow, zf, Leq, uLat,
+      MuCap, AstCap, dCapMm, VuCap, VrdCap, betaV, uCapFlex, uCapShear,
+      vEdCol, vRdCol, vEdPile, vRdPile, betaEcc, uCapPun, uCapMax, capOk, rebarKgCap,
+      uAxial: uAxial / allowAxial,
+      ok: (uAxial <= allowAxial + 1e-9) && (!inTension || uTens <= 1.0 + 1e-9) && (uLat <= 1.0 + 1e-9) && capOk && Le <= 40,
+    };
+    f.groupPhys = phys;
+    f.etaG = etaG;
+    f.QaEff = QaEff;
+    f.Pmax = +Pmax.toFixed(1);
+    f.Pmin = +Pmin.toFixed(1);
+    f.Qtens = Qtens;
+    f.Hpile = +Hpile.toFixed(1);
+    f.Hallow = +Hallow.toFixed(1);
+    f.capCheck = { Mu: +MuCap.toFixed(1), Vu: +VuCap.toFixed(1), Vrd: +VrdCap.toFixed(1), vEd: +Math.max(vEdCol, vEdPile).toFixed(2), vRd: +(vEdCol / Math.max(0.05, vRdCol) >= vEdPile / Math.max(0.05, vRdPile) ? vRdCol : vRdPile).toFixed(2), uMax: +uCapMax.toFixed(3), ok: capOk };
+    f.util = +(uAxial / allowAxial).toFixed(4);
+    f.rebarKgCap = +rebarKgCap.toFixed(1);
+    return phys;
+  }
+
+  function _verifyOpenFootingStruct(P0, f, o) {
+    if (!f || (f.kind !== "open" && f.kind !== "raft")) return null;
+    const fck = Math.max(+(P0 && P0.fckS) || 35, 25);
+    const B = Math.max(1.0, +f.B || 4.0);
+    const L = Math.max(1.0, +f.Lt || 6.0);
+    const t = Math.max(0.4, +f.tf || 1.2);
+    const qmax = Math.max(0, +f.qmax || 0);
+    const N = Math.max(1, +(o && o.N) || (qmax * B * L * 0.7));
+    const Nu = +(o && o.Nu) || 1.5 * N;
+    const Ml = Math.abs(+(o && o.Ml) || 0);
+    const Mt = Math.abs(+(o && o.Mt) || 0);
+    const cB = Math.max(0.4, +(o && o.cB) || 1.2);
+    const cL = Math.max(0.4, +(o && o.cL) || Math.min(L * 0.8, 4.0));
+    const nCol = Math.max(1, Math.round(+(o && o.nCol) || 1));
+    const singleColD = Math.max(0.4, +(o && o.singleColD) || cB);
+    const isCircCol = Boolean(o && o.isCircCol);
+
+    // Favorable self-weight uses load factor 1.0 (NEVER 1.5!)
+    const qu = Math.max(0, 1.5 * qmax - 1.0 * 25 * t);
+    const d0 = Math.max(250, t * 1000 - 75 - 16 - 16);
+    let projV = Math.max((B - cB) / 2, (L - cL) / 2, 0.3);
+    let Mu = qu * projV * projV / 2, Vq = qu;
+    if (o && o.fill != null) {
+      const toe = 0.25 * B, heel = Math.max(0, B - toe - cB);
+      const qmin = Math.max(0, +(f.qmin != null ? f.qmin : (N / (B * L) - 6 * Ml / (L * B * B))));
+      const qh = qmin + (qmax - qmin) * heel / (2 * B);
+      // Favorable relieving upward soil pressure qh uses factor 1.0 (IRC:6 Table B.2)
+      const net = Math.max(0, 1.35 * (o.fill + 25 * t) - 1.0 * qh);
+      const Mtoe = qu * toe * toe / 2, Mheel = net * heel * heel / 2;
+      if (Mheel > Mtoe) { Mu = Mheel; Vq = net; projV = heel; } else { Mu = Mtoe; Vq = qu; projV = toe; }
+    }
+    let fl = typeof rcFlex === "function" ? rcFlex(Mu, 1000, d0, fck) : { ok: true, Ast: 1200, u: 0.2 };
+    let Ast = Math.max(Number.isFinite(fl.Ast) ? fl.Ast : Infinity, typeof astMin === "function" ? astMin(1000, d0, fck) : 0.0013 * 1000 * d0);
+    let bars = typeof slabBars === "function" ? slabBars(Ast, { maxLayers: 2 }) : { ok: true, lose: 0, dia: 16, s: 150, text: "Ø16 @ 150 c/c" };
+    let d = d0 - (bars.lose || 0);
+    if (bars.lose > 0 && typeof rcFlex === "function") {
+      fl = rcFlex(Mu, 1000, d, fck);
+      Ast = Math.max(Number.isFinite(fl.Ast) ? fl.Ast : Infinity, astMin(1000, d, fck));
+      bars = slabBars(Ast, { maxLayers: 2 });
+    }
+    const rho = clamp(Ast / (1000 * d), 0.0013, 0.02);
+    const vc = typeof vcOf === "function" ? vcOf(d, rho, fck) : 0.45;
+    const Vu = Vq * Math.max(0, projV - d / 1000);
+    const Vrd = vc * d;
+    let vPun = 0, vRun = vc, u1 = 0, betaPun = 1.15;
+    if (o && o.pad) {
+      const dm = d / 1000;
+      const eTot = Math.hypot(Ml, Mt) / Math.max(1, N);
+      betaPun = clamp(1 + 0.6 * (eTot / Math.max(0.35, (singleColD + 4 * dm) / 2)), 1.15, 1.50);
+      const qAvgU = Math.max(0, 1.5 * (N / (B * L)) - 1.0 * 25 * t);
+      // Group rounded control perimeter at 2d
+      const u1Grp = 2 * (cB + cL) + 4 * PI * dm;
+      const A1Grp = cB * cL + 4 * dm * (cB + cL) + PI * Math.pow(2 * dm, 2);
+      const VpGrp = Math.max(0, Nu - qAvgU * Math.min(B * L, A1Grp));
+      const vGrp = (betaPun * VpGrp) / Math.max(0.1, u1Grp * dm * 1000);
+      // Single-column local punching check (for multi-column piers or circular column!)
+      const u1Col = isCircCol ? PI * (singleColD + 4 * dm) : (4 * singleColD + 4 * PI * dm);
+      const A1Col = isCircCol ? (PI / 4) * Math.pow(singleColD + 4 * dm, 2) : (singleColD * singleColD + 8 * dm * singleColD + PI * Math.pow(2 * dm, 2));
+      const VpCol = Math.max(0, (Nu / nCol) - qAvgU * Math.min((B * L) / nCol, A1Col));
+      const vCol = (betaPun * VpCol) / Math.max(0.1, u1Col * dm * 1000);
+      if (vCol >= vGrp) { vPun = vCol; u1 = u1Col; } else { vPun = vGrp; u1 = u1Grp; }
+    }
+    const Astt = Math.max(typeof astMin === "function" ? astMin(1000, d, fck) : 0.0013 * 1000 * d, 0.4 * (Number.isFinite(Ast) ? Ast : 1200));
+    const barsT = typeof slabBars === "function" ? slabBars(Astt, { maxLayers: 1 }) : { ok: true, text: "Ø12 @ 200 c/c" };
+    const uFlex = (fl.ok && Number.isFinite(Ast) && bars.ok) ? Math.min(0.98, fl.u / 0.456) : 1.35;
+    const uShear = Vrd > 1 ? Vu / Vrd : 9.9;
+    const uPun = (o && o.pad) ? (vPun / Math.max(0.05, vRun)) : 0;
+    const ok = fl.ok && Number.isFinite(Ast) && bars.ok && Vu <= Vrd && (!(o && o.pad) || vPun <= vRun);
+    const rebarKg = Math.max(80 * (f.vol || B * L * t), ((Number.isFinite(Ast) ? Ast : 1500) + Astt) * 0.00785 * 2 * B * L * (f.nUnits || 1) * 1.1);
+    const out = { t, d, qu, Mu, Ast, Astt, bars, barsT, fl, vc, Vu, Vrd, vPun, vRun, u1, betaPun, proj: projV, uFlex, uShear, uPun, ok, rebarKg };
+    f.structChk = out;
+    if (f.kind === "open") f.rebarKg = +rebarKg.toFixed(1);
+    return out;
+  }
+
+  const _origDesignRaft = typeof designRaft === "function" ? designRaft : null;
+  if (_origDesignRaft) {
+    window.designRaft = function designRaft(P0, o) {
+      const sb = soilOf(P0), fck = Math.max(+(P0 && P0.fckS) || 35, 25);
+      const grip = sb.key === "rock" ? 0.6 : 2.0;
+      const ov = (o && o.ov) || { m: 1 }, m = ov.m || 1, Mt = (o && o.Mt) || 0, Nu = (o && o.Nu) || 1.5 * o.N;
+      const L0 = Math.max(o.dL || 4, 1), L = ov.L || (m > 1 ? Math.ceil(L0 * m * 4 - 1e-9) / 4 : L0);
+      let B = o.dB || 3, ok = false;
+      for (; B <= 70; B += 0.25) {
+        const q = o.N / (B * L) + 6 * o.Ml / (L * B * B) + 6 * Mt / (B * L * L);
+        if (o.N / (B * L) <= sb.sbc && q <= 1.25 * sb.sbc && 6 * o.Ml / Math.max(1, o.N) <= B && 6 * Mt / Math.max(1, o.N) <= L) { ok = true; break; }
+      }
+      const Bauto = B, Lauto = L0;
+      B = ov.B || (m > 1 ? Math.ceil(B * m * 4 - 1e-9) / 4 : B);
+      const qmax = o.N / (B * L) + 6 * o.Ml / (L * B * B) + 6 * Mt / (B * L * L);
+      const qmin = o.N / (B * L) - 6 * o.Ml / (L * B * B) - 6 * Mt / (B * L * L);
+      ok = o.N / (B * L) <= sb.sbc && qmax <= 1.25 * sb.sbc && 6 * o.Ml / Math.max(1, o.N) <= B && 6 * Mt / Math.max(1, o.N) <= L;
+      const evalT = t => {
+        const tmpF = { kind: "raft", B, Lt: L, tf: t, vol: B * L * t, qmax, qmin, nUnits: 1 };
+        const st = _verifyOpenFootingStruct(P0, tmpF, Object.assign({}, o, { Nu }));
+        return Object.assign({}, st, { good: st.ok });
+      };
+      let sel = null, last = null;
+      for (let t = 0.6; t <= 4.0 + 1e-9; t = Math.round((t + 0.1) * 10) / 10) {
+        last = evalT(t);
+        if (last.good) { sel = last; break; }
+      }
+      const tauto = (sel || last).t;
+      let s;
+      if (ov.T) { s = evalT(ov.T); sel = s.good ? s : null; }
+      else if (m > 1) { s = evalT(Math.min(5, Math.round(tauto * m * 10) / 10)); sel = s.good ? s : null; }
+      else s = sel || last;
+      const t = s.t;
+      const autoRun = (ov.B || ov.L || ov.T || m > 1) ? window.designRaft(P0, Object.assign({}, o, { ov: { m: 1 } })) : null;
+      const Df = ov.Df ? +ov.Df : (o.isRiver ? Math.max(t + 0.8, (o.scour || 0) + grip) : t + 0.8);
+      return {
+        kind: "raft", B, Lt: L, tf: t, Df, vol: B * L * t, exc: (B + 1) * (L + 1) * Df * 1.15, pcc: (B + 0.2) * (L + 0.2) * 0.15, form: 2 * (B + L) * t,
+        qmax, qmin, sbc: sb.sbc, ok: ok && !!sel, area: B * L,
+        rebarKg: s.rebarKg, bars: s.bars, barsT: s.barsT, Ast: s.Ast, Astt: s.Astt, proj: s.proj,
+        Mu: s.Mu, Vu: s.Vu, Vrd: s.Vrd, vPun: s.vPun, vRun: s.vRun, u1: s.u1, betaPun: s.betaPun,
+        pad: !!o.pad, sel: !!sel, d: s.d, cB: o.cB, cL: o.cL, N: o.N, nUnits: 1, pileRM: 0, pileVol: 0,
+        sizeNote: (ov.B || ov.L || ov.T || ov.Df) ? "Size set by you" : m > 1 ? "Auto design plus " + f0v((m - 1) * 100) + " % margin" : "",
+        autoDesc: autoRun ? f2v(autoRun.B) + " × " + f2v(autoRun.Lt) + " × " + f2v(autoRun.tf) + " m" : f2v(Bauto) + " × " + f2v(Lauto) + " × " + f2v(tauto) + " m",
+      };
+    };
+  }
+
+  const _origDesignWell = typeof designWell === "function" ? designWell : null;
+  if (_origDesignWell) {
+    window.designWell = function designWell(P0, o) {
+      const s = soilOf(P0), fck = Math.max(+(P0 && P0.fckS) || 35, 25), rock = s.key === "rock", river = !!o.isRiver, scour = Math.max(0, +(o.scour || 0));
+      const ov = (o && o.ov) || { m: 1 }, m = ov.m || 1;
+      const grip = rock ? 1.0 : Math.max(river ? scour / 3 : 1.5, 2.0), sbcAllow = 1.25 * s.sbc;
+      const bf = river ? (s.key === "dense" ? 1.0 : rock ? 0 : 0.5) : 0;
+      const gp = clamp(+s.phi || 0, 0, 45) * PI / 180;
+      const Kp = Math.pow(Math.tan(PI / 4 + gp / 2), 2);
+      const Ka = Math.pow(Math.tan(PI / 4 - gp / 2), 2);
+      const gsub = Math.max(4.0, (+s.gam || 18) - (river ? 9.81 : 0)), cPass = Math.max(0, +s.c || 0);
+      const Wref = Math.max(+(o.extL || 6), +((P0 && P0.W) || 8.5));
+
+      const evalWell = (nW, D, Df) => {
+        const t = Math.min(1.5, Math.max(0.5, Math.round((0.045 * D + 0.25) * 20) / 20));
+        const di = Math.max(1.5, D - 2 * t), Aann = (PI / 4) * (D * D - di * di), Ain = (PI / 4) * di * di;
+        const Abase = (PI / 4) * D * D, Z = (PI * D * D * D) / 32;
+        const capB = +Math.max((o.extB || 2) + 0.8, D + 0.6).toFixed(2);
+        const capL = +Math.max((o.extL || 4) + 0.8, nW * D + (nW - 1) * 1.0 + 0.6).toFixed(2);
+        const capT = Math.max(1.5, Math.round(Math.min(2.4, 0.22 * D + 0.6) * 10) / 10);
+        const Vcap = capB * capL * capT, hc = 1.8, hp = Math.max(1.5, Math.round(0.25 * di * 10) / 10);
+        const Hs = Math.max(1.0, Df), Vcurb = Aann * hc * 1.3, Vst = Aann * Math.max(0, Hs - hc);
+        const Vplug = Ain * hp, Vsand = Ain * Math.max(0, Hs - hp - 0.3), wSand = river ? 9 : 18;
+        const Wself = (Vst + Vcurb) * 25, Wwell = Wself + Vplug * 24 + Vsand * wSand, Wtot = o.N + Vcap * 25 + nW * Wwell;
+        const Nw = Wtot / nW, U = bf * 9.81 * Abase * (river ? Df : 0), Neff = Math.max(0.3 * Nw, Nw - U);
+        const Mw = (o.Ml + o.Hh * Df) / nW;
+        const qmax = Neff / Abase + Mw / Z, qmin = Neff / Abase - Mw / Z;
+        const bc = window.bearingCap(P0, D, D, Df, { shape: "circle", sub: river }), qaCalc = bc.applicable ? bc.qsafe : Infinity;
+        // Safe non-negative embedment below scour + IRC:78 Appendix-3 net passive-active (Kp - Ka) resistance
+        const de = Math.max(0, Df - scour);
+        // Gross allowable bearing at deep caisson base = 1.25 * (net SBC + overburden γ'·min(de, 2D)), capped by IS:6403 1.25*qsafe
+        const grossSbcAllow = 1.25 * (s.sbc + (rock ? 0 : gsub * Math.min(de, 2.0 * D)));
+        const allow = Math.min(grossSbcAllow, 1.25 * qaCalc);
+        const Mres = nW * (D * (0.70 * gsub * Math.max(0.1, Kp - Ka) * de * de * de / 6 + 1.0 * cPass * Math.sqrt(Kp) * de * de));
+        const Mapp = o.Ml + o.Hh * Df, latFS = Mres / Math.max(1, Mapp);
+        const Zann = (PI / 32) * (Math.pow(D, 4) - Math.pow(di, 4)) / Math.max(0.5, D);
+        const sigSt = (Nw / Math.max(0.1, Aann) + Mw / Math.max(0.1, Zann)) / 1000;
+        const sigAll = Math.min(0.25 * fck, 6.0);
+        const fric = 0.5 * s.fs * PI * D * Math.max(0, Df - 0.5), sinkU = fric / Math.max(1, Wself * 1.5);
+        // Include IRC:78 grip length check in well ok!
+        const gripOk = de >= grip - 1e-6;
+        const ok = qmax <= allow && qmin >= 0 && gripOk && latFS >= 2.0 && sigSt <= sigAll;
+        const conc = nW * (Vst + Vcurb) + Vcap;
+        const cost = conc * 9000 + nW * (PI / 4) * D * D * Hs * 2600 + nW * (Vplug * 7000 + Vsand * 600);
+        return { nW, D, t, di, Df, Hs, hc, hp, grip, Vcurb, Vst, Vplug, Vsand, Vcap, capB, capL, capT, Wself, Wtot, Nw, Neff, U, Mw, qmax, qmin, allow, qaCalc, bc, latFS, Mres, Mapp, sigSt, sigAll, sinkU, ok, gripOk, de, cost };
+      };
+
+      const nWs = ov.NW ? [Math.round(ov.NW)] : (Wref > 15 ? [1, 2, 3] : [1, 2]);
+      let best = null;
+      for (const nW of nWs) {
+        const DminRaw = Math.max(3.0, (o.extB || 2.0) + 0.5, ((o.extL || 4.0) - (nW - 1) * 1.0) / nW + 0.4);
+        // Prevent oversized twin wells (e.g. 20.8m cap under a 12m deck): bound auto D realistically to deck width Wref!
+        const Dlo = Math.ceil(DminRaw * 2) / 2;
+        const Dhi = nW === 1
+          ? Math.max(12.0, Dlo)
+          : Math.max(Dlo, Math.min(8.5, Math.floor(((Wref + 2.5) - (nW - 1) * 1.0) / nW * 2) / 2));
+        const Ds = ov.D ? [+ov.D] : (() => { const a = []; for (let D = Dlo; D <= Dhi + 0.001; D += 0.5) a.push(D); return a; })();
+        for (const D of Ds) {
+          let fin = null;
+          if (ov.Df) fin = evalWell(nW, D, +ov.Df);
+          else {
+            let bestDfCand = null;
+            for (let Df = Math.max(scour + grip, 3.0); Df <= scour + grip + 35 + 1e-9; Df += 0.5) {
+              const cur = evalWell(nW, D, Df);
+              if (cur.ok) { fin = cur; break; }
+              const scoreCur = Math.max(cur.qmax / Math.max(1, cur.allow), 2.0 / Math.max(0.05, cur.latFS), cur.qmin < 0 ? 1.5 : 0);
+              const scoreBest = bestDfCand ? Math.max(bestDfCand.qmax / Math.max(1, bestDfCand.allow), 2.0 / Math.max(0.05, bestDfCand.latFS), bestDfCand.qmin < 0 ? 1.5 : 0) : Infinity;
+              if (scoreCur < scoreBest) bestDfCand = cur;
+            }
+            if (!fin) fin = bestDfCand;
+          }
+          if (fin.ok && (!best || !best.ok || fin.cost < best.cost)) best = fin;
+          else if (!best) best = fin;
+          else if (!best.ok && !fin.ok && (fin.qmax / Math.max(1, fin.allow)) < (best.qmax / Math.max(1, best.allow))) best = fin;
+        }
+      }
+      const auto = best, mSized = !!(ov.NW || ov.D || ov.Df);
+      if (m > 1 && !ov.D && !ov.Df && !ov.NW) best = evalWell(best.nW, Math.ceil(best.D * (1 + (m - 1) / 2) * 2) / 2, Math.ceil(best.Df * m * 2) / 2);
+      const f = best;
+      const rebarKg = 75 * f.nW * f.Vst + 130 * f.nW * f.Vcurb + 100 * f.Vcap;
+      const dredge = f.nW * (PI / 4) * f.D * f.D * f.Hs;
+      const formA = f.nW * (PI * f.D + PI * f.di) * f.Hs * 0.9;
+      return Object.assign(f, {
+        kind: "well", B: f.D, Lt: +(f.nW * f.D + (f.nW - 1) * 1.0).toFixed(2), tf: f.capT,
+        vol: f.nW * (f.Vst + f.Vcurb) + f.Vcap, rebarKg, dredge, form: formA + 2 * (f.capB + f.capL) * f.capT,
+        plugVol: f.nW * f.Vplug, sandVol: f.nW * f.Vsand, capVol: f.Vcap, steinVol: f.nW * (f.Vst + f.Vcurb),
+        scour, sbc: s.sbc, area: f.nW * (PI / 4) * f.D * f.D, pileRM: 0, pileVol: 0, exc: f.capB * f.capL * 1.2, pcc: 0, nUnits: 1, N: o.N, rock,
+        sizeNote: mSized ? "Size set by you" : m > 1 ? "Auto design plus " + f0v((m - 1) * 100) + " % margin" : "",
+        autoDesc: `${auto.nW} × Ø${f1v(auto.D)} m, ${f1v(auto.Df)} m deep`,
+      });
+    };
+  }
+
+  const _origAbutStab = typeof abutStab === "function" ? abutStab : null;
+  if (_origAbutStab) {
+    window.abutStab = function abutStab(P0, S, ab, f) {
+      const s = soilOf(P0);
+      const Wb = (P0.W || 8.5) + 0.5;
+      const Lw2 = (f && f.Lt) ? +f.Lt : (P0.W || 8.5) + 1.0;
+      const B = Math.max(1.5, (f && +f.B) || 4.0);
+      const tfUse = Math.max(0.5, (f && +f.tf) || 1.2);
+      const H = Math.max(2.5, (ab && +ab.H) || 5.0);
+      const ts = Math.max(0.4, (ab && +ab.ts) || 1.0);
+      const volUse = (f && +f.vol > 0) ? +f.vol : (Lw2 * B * tfUse);
+
+      // Actual soil & backfill properties (no hardcoded mu=0.5 on soft clay, no hardcoded 1.2m footing!)
+      const phiBase = clamp(Number.isFinite(+s.phi) ? +s.phi : 30, 0, 45);
+      const phiBf = (s.custom && numOk(P0 && P0.phiOv))
+        ? clamp(+P0.phiOv, 15, 42)
+        : clamp(phiBase >= 15 ? phiBase : 28, 18, 42);
+      const phiBfRad = phiBf * PI / 180;
+      const Ka = Math.pow(Math.tan(PI / 4 - phiBfRad / 2), 2);
+      const gsDry = Number.isFinite(+s.gam) && +s.gam > 10 ? +s.gam : 18.0;
+
+      // Submergence when inside river or GWT is above footing base
+      const gwtZ = s.gwtDepth != null ? +s.gwtDepth : (P0.river ? 0.0 : 99);
+      const abSub = Boolean(
+        (P0.river && P0._abutSubmerged !== false) || (gwtZ < (f && f.Df ? +f.Df : tfUse + 0.8))
+      );
+      const Hs = H + tfUse;
+      const hwSub = abSub ? clamp(P0.river ? Math.min(Hs * 0.55, (+P0.floodH || 2.5) + tfUse) : Math.max(0, (f && f.Df ? +f.Df : tfUse + 0.8) - gwtZ), 0, Hs) : 0;
+      const subFrac = clamp(hwSub / Math.max(1, Hs), 0, 1);
+      const gsEff = gsDry - 9.81 * subFrac * 0.65; // effective weighted unit weight over wall height
+
+      // Spill-through open abutment reduces active earth pressure on stem (0.62x); counterfort adds buttress weight
+      const abType = String((P0 && P0.abutType) || "wall").toLowerCase();
+      const earthMul = abType === "spill" ? 0.62 : 1.0;
+
+      const toe = 0.25 * B, heel = Math.max(0, B - toe - ts);
+      const Hso = 0.5 * Ka * gsEff * Hs * Hs * Wb * earthMul;
+      const Hsu = Ka * gsDry * 1.2 * Hs * Wb * earthMul;
+      // Partial residual hydrostatic thrust if weep holes lag behind flood drawdown (0.25 * hwSub head)
+      const Hw = abSub ? (0.5 * 9.81 * Math.pow(0.25 * hwSub, 2) * Wb * earthMul) : 0;
+      const Ho = Hso + Hsu + Hw;
+      const Mo = Hso * Hs / 3 + Hsu * Hs / 2 + Hw * (0.25 * hwSub / 3);
+
+      // Fix NaN on Long-Span bridges where S.RG / S.RS1 / S.RS2 are undefined!
+      const Rdl = (S && numOk(S.RG) && numOk(S.RS1) && numOk(S.RS2))
+        ? (+S.RG + +S.RS1 + +S.RS2) / 2
+        : (S && numOk(S.Rend) ? (+S.Rend * 0.72) : 400);
+      const gcEff = abSub ? (GC - 9.81 * Math.min(1, hwSub / Math.max(0.5, tfUse)) * 0.5) : GC;
+      const Vcf = (abType === "counterfort" && H > 5.0 && heel > 0.5) ? (Math.max(2, Math.round(Wb / 3.0)) * 0.40 * 0.5 * heel * H) : 0;
+      const W1 = ((ab.Vstem || Wb * H * ts) + (ab.Vdirt || 0.4 * 2.0 * Wb) + Vcf) * GC;
+      const W2 = volUse * gcEff;
+      const W3 = gsEff * heel * H * Wb;
+      const parts = [[Rdl, toe + ts / 2], [W1, toe + ts / 2], [W2, B / 2], [W3, toe + ts + heel / 2]];
+      const N = parts.reduce((a, x) => a + x[0], 0);
+      const Mr = parts.reduce((a, x) => a + x[0] * x[1], 0);
+      const e = B / 2 - (Mr - Mo) / Math.max(1, N);
+
+      // Sliding resistance: mu = min(0.5, tan(phiBase)); cohesive clay (phiBase < 15) adds base adhesion ca*B*L
+      const mu = Math.min(0.50, Math.tan(phiBase * PI / 180));
+      const ca = phiBase < 15 ? Math.min(0.75 * Math.max(0, +s.c || 0), 40) : 0;
+      const Rcoh = ca * B * Lw2;
+      const Rslide = mu * N + Rcoh;
+      const fsSlide = Rslide / Math.max(1, Ho);
+
+      // Seismic case (Mononobe-Okabe, guarded against phi - theta <= 0 NaN!)
+      const Ah = ((typeof ZONE !== "undefined" ? ZONE[P0.zone] : 0.24) / 2) * ((+P0.imp || 1.2) / 2.5) * 2.5;
+      const Av = (2 / 3) * Ah;
+      const th = Math.atan(Ah / Math.max(0.25, 1 - Av));
+      const phiMo = Math.max(th + 0.05, phiBfRad);
+      const del = phiMo / 2;
+      const moInner = Math.max(0, Math.sin(phiMo + del) * Math.sin(phiMo - th) / Math.max(0.05, Math.cos(del + th)));
+      const Kae = Math.pow(Math.cos(phiMo - th), 2) / (Math.cos(th) * Math.cos(del + th) * Math.pow(1 + Math.sqrt(moInner), 2));
+      const Pae = 0.5 * Kae * gsEff * (1 - Av) * Hs * Hs * Wb * earthMul;
+      const dP = Math.max(0, Pae * Math.cos(del) - Hso);
+      const Fi = [W1 * Ah, W2 * Ah, W3 * Ah, Rdl * Ah];
+      const ys = [tfUse + H / 2, tfUse / 2, tfUse + H / 2, tfUse + H];
+      const sumFi = Fi.reduce((a, x) => a + x, 0);
+      const Hs2 = Hso + dP + sumFi + Hw;
+      const Mo2 = Hso * Hs / 3 + dP * 0.6 * Hs + Fi.reduce((a, x, k) => a + x * ys[k], 0) + Hw * (0.25 * hwSub / 3);
+      const N2 = N * (1 - Av), Mr2 = Mr * (1 - Av);
+      const e2 = B / 2 - (Mr2 - Mo2) / Math.max(1, N2);
+      const Rslide2 = mu * N2 + 0.85 * Rcoh;
+      const fsSlide2 = Rslide2 / Math.max(1, Hs2);
+
+      // Eccentric bearing pressures (static & seismic)
+      const qavg = N / (B * Lw2);
+      const qmax_st = Math.abs(e) <= B / 6
+        ? qavg * (1 + (6 * Math.abs(e)) / B)
+        : (2 * N) / (3 * Lw2 * Math.max(0.15 * B, B / 2 - Math.abs(e)));
+      const qmin_st = Math.abs(e) <= B / 6 ? qavg * (1 - (6 * Math.abs(e)) / B) : 0;
+      const qavg2 = N2 / (B * Lw2);
+      const qmax_seis = Math.abs(e2) <= B / 6
+        ? qavg2 * (1 + (6 * Math.abs(e2)) / B)
+        : (2 * N2) / (3 * Lw2 * Math.max(0.15 * B, B / 2 - Math.abs(e2)));
+      const qmin_seis = Math.abs(e2) <= B / 6 ? qavg2 * (1 - (6 * Math.abs(e2)) / B) : 0;
+
+      const fsOT = Mr / Math.max(1, Mo);
+      const fsOT2 = Mr2 / Math.max(1, Mo2);
+      const ok = fsOT >= 2.0 && fsSlide >= 1.5 && Math.abs(e) <= B / 6 && fsOT2 >= 1.5 && fsSlide2 >= 1.25 && Math.abs(e2) <= B / 3;
+      return {
+        Wb, Lw2, Ka, gs: gsEff, gsDry, Hs, toe, heel, Hso, Hsu, Hw, Ho, Mo, Rdl, N, Mr, e,
+        mu, ca, Rcoh, Rslide, fsSlide, fsOT, qmax_st, qmin_st, qmax_seis, qmin_seis,
+        phiBase, phiBf, isSub: abSub, ok,
+        seis: { Ah, Av, Kae, Hs2, Mo2, N2, Mr2, e2, Rslide2, fsSlide2, fsOT2 },
+      };
+    };
+  }
+
+  const _origFoundRows = typeof foundRows === "function" ? foundRows : null;
+  if (_origFoundRows) {
+    window.foundRows = function foundRows(f) {
+      if (!f) return [];
+      const rows = _origFoundRows(f);
+      if (f.kind === "pile") {
+        const nU = Math.max(1, Math.round(f.nUnits || 1));
+        const totN = (f.n || 4) * nU;
+        const shaftM = f.Ltot != null ? Math.max(0, +(f.Ltot - 0.5).toFixed(2)) : ((f.Ls || 0) + (f.Le || 8));
+        for (let i = 0; i < rows.length; i++) {
+          if (rows[i][0] === "Type" && nU > 1) {
+            rows[i][1] = `${totN} bored piles (${nU} × ${f.n}) Ø${f0v((f.Dp || 1.2) * 1000)} mm`;
+          } else if (rows[i][0] === "Pile length below cap") {
+            rows[i][1] = `${f1v(shaftM)} m below cap (${f1v(f.Le || 0)} m embedded, ${f1v(f.Ltot || shaftM + 0.5)} m incl. 0.5m cut-off)`;
+          } else if (rows[i][0] === "Load per pile" && f.Pmax != null) {
+            rows[i][1] = `Pmax ${f0v(f.Pmax)} kN (avg ${f0v((f.N || 0) / Math.max(1, f.n || 1))}) of ${f0v(f.QaEff || f.Qa || 0)} kN${f.etaG && f.etaG < 0.995 ? ` (η=${f2v(f.etaG)})` : ""}`;
+          }
+        }
+      }
+      return rows;
+    };
+  }
+
   const _origHeightProfileFn = typeof heightProfileFn === "function" ? heightProfileFn : null;
   if (_origHeightProfileFn) {
     window.heightProfileFn = function heightProfileFn(P0) {
@@ -964,7 +1554,8 @@
         return { isManual: true, mode: "uniform_df", fRl: +(gl - df).toFixed(3), df: +df.toFixed(2), label: "Manual (Uniform Depth)" };
       }
       if (fP && fP.kind === "pile" && numOk(P0 && P0.pfLen) && +P0.pfLen > 0) {
-        const df = +((fP.capTopBelow || 0) + (fP.tc || 1.5) + (+P0.pfLen) + 0.5).toFixed(2);
+        // 0.5 m cut-off embedment is INSIDE the pile cap (not below toe), matching resolveAbutmentFoundingForSupport & foundDepthBelowGL!
+        const df = +((fP.capTopBelow || 0) + (fP.tc || 1.5) + (+P0.pfLen)).toFixed(2);
         return { isManual: true, mode: "uniform_len", fRl: +(gl - df).toFixed(3), df: df, label: "Manual (Pile Length)" };
       }
     }
@@ -1049,9 +1640,11 @@
     }
     if (targetDf != null && targetDf > 0.3) {
       if (isPileOpt) {
-        if (!numOk(Pcand.pfLen)) {
-          Pcand.pfLen = +Math.max(2.0, targetDf - tcEst - 0.5).toFixed(2);
-        }
+        // Respect explicit pfRl/pfDf/pierDepths over stale pfLen, include capTopBelow, and do NOT subtract 0.5m cut-off!
+        const capBelowEst = numOk(Pcand.pfCapBelow)
+          ? Math.max(0, +Pcand.pfCapBelow)
+          : (numOk(Pcand.pfCapRl) && numOk(refPierGl) ? Math.max(0, +refPierGl - +Pcand.pfCapRl) : (Pcand.river ? 0.0 : 0.50));
+        Pcand.pfLen = +Math.max(2.0, targetDf - capBelowEst - tcEst).toFixed(2);
       } else {
         Pcand.pfDf = +Math.max(0.6, targetDf).toFixed(2);
       }
@@ -1141,19 +1734,34 @@
     const defBelow = isRiver ? 0.0 : 0.50;
     const D = (S && (S.Dsup || S.D)) || 1.8;
     const ptype = String((P0 && P0.pier) || "multi").toLowerCase();
-    const capD = ptype === "multi" ? 1.5 : ptype === "single" ? 1.8 : ptype === "hammer" ? 2.2 : 0.4;
+    const capD = ptype === "multi" ? 1.5 : ptype === "single" ? 1.8 : ptype === "hammer" ? 2.2 : 0.85;
     const brg = 0.6;
     const hBase = (geo && geo.H) || (P0 && P0.H) || 8.0;
     const zCapBotRel = hBase - D - brg - capD; // height of cap bottom above GL
-    const glRef = 0.0;
+    // Resolve TRUE river/site GL datum (never hardcode glRef = 0.0 in Survey mode or custom-FRL mode!)
+    let glRef = 0.0;
+    if (P0 && numOk(P0._refPierGl)) {
+      glRef = +P0._refPierGl;
+    } else if (geo && numOk(geo.gl)) {
+      glRef = +geo.gl;
+    } else if (P0 && P0.crossingMode === "survey" && Array.isArray(P0.surveyPts) && P0.surveyPts.length >= 2) {
+      const gls = P0.surveyPts.map(pt => pt && pt.gl).filter(numOk).map(Number);
+      if (gls.length) glRef = Math.min(...gls);
+    } else if (P0 && numOk(P0.GL)) {
+      glRef = +P0.GL;
+    } else if (P0 && numOk(P0.frl) && P0.type !== "boxb") {
+      glRef = +(+P0.frl - (+P0.H || 8.0)).toFixed(3);
+    }
+    const pierGlMap = (P0 && P0._pierGlMap && typeof P0._pierGlMap === "object") ? P0._pierGlMap : null;
     const vals = [];
     if (P0.pierCapTopMode === "individual" && P0.pierCapTops && typeof P0.pierCapTops === "object") {
       Object.keys(P0.pierCapTops).forEach(k => {
         const e = P0.pierCapTops[k];
         if (!e) return;
+        const glHere = (pierGlMap && numOk(pierGlMap[k])) ? +pierGlMap[k] : glRef;
         if (numOk(e.capBelow)) vals.push(+e.capBelow);
         else if (numOk(e.shaftH) && +e.shaftH > 0) vals.push(+e.shaftH - zCapBotRel);
-        else if (numOk(e.capRl)) vals.push(glRef - (+e.capRl));
+        else if (numOk(e.capRl)) vals.push(glHere - (+e.capRl));
       });
     }
     if (!vals.length) {
@@ -1162,7 +1770,109 @@
       else if (numOk(P0.pfCapRl)) vals.push(glRef - (+P0.pfCapRl));
     }
     if (!vals.length) return null;
-    return { maxBelow: Math.max(...vals), avgBelow: vals.reduce((a, b) => a + b, 0) / vals.length, defBelow };
+    return { maxBelow: Math.max(...vals), avgBelow: vals.reduce((a, b) => a + b, 0) / vals.length, defBelow, glRef };
+  }
+
+  // Re-verify Pier P-M, slenderness, self-weight, and concrete/formwork BOQ whenever post-sizing overrides mutate pier dimensions or base depth!
+  function _recheckPierSection(P0, S, pOut, isRiver) {
+    if (!pOut || !pOut.best || typeof pmCurve !== "function" || typeof mrdAt !== "function") return;
+    const b = pOut.best;
+    const ptLow = String(pOut.ptype || (P0 && P0.pier) || "multi").toLowerCase();
+    const isCirc = Boolean(pOut.isCirc);
+    const nCol = Math.max(1, Math.round(pOut.nCol || 1));
+    const d = Math.max(0.5, +b.d || 1.2);
+    const Lw = Math.max(1.5, +(pOut.Lw || (ptLow === "wall" ? Math.max(4, (P0.W || 8.5) - 2) : 4.0)));
+    const hcol = Math.max(2.0, +b.hcol || 4.5);
+    const Hbase = Math.max(3.0, +b.Hbase || (hcol + 3.0));
+    const baseBelow = +(b.baseBelow || 0);
+    const Lcap = Math.max(2.0, +(b.Lcap || Lw));
+    const bc = Math.max(d + 0.4, +(b.bc || d + 0.8));
+    const capD = Math.max(0.4, +(pOut.capD || 1.4));
+    const fck = Math.max(25, +(P0 && P0.fckS) || 35);
+    const D = (S && (S.Dsup || S.D)) || 1.6;
+
+    if (ptLow === "multi") {
+      b.Vcol = +(nCol * (PI / 4) * d * d * hcol).toFixed(3);
+      b.Vcap = +(bc * capD * Lcap * 0.9).toFixed(3);
+      b.form = +(nCol * PI * d * hcol + 2 * (Lcap + bc) * capD * 0.9 + Lcap * bc).toFixed(2);
+    } else if (ptLow === "single" || ptLow === "circ") {
+      b.Vcol = +((PI / 4) * d * d * hcol).toFixed(3);
+      b.Vcap = +(bc * capD * Lcap * 0.85).toFixed(3);
+      b.form = +(PI * d * hcol + 2 * (Lcap + bc) * capD * 0.85 + Lcap * bc).toFixed(2);
+    } else if (ptLow === "wall") {
+      b.Vcol = +(d * Lw * hcol).toFixed(3);
+      b.Vcap = +(bc * Lw * capD * 0.88).toFixed(3);
+      b.form = +(2 * (Lw + d) * hcol + 2 * (Lw + bc) * capD).toFixed(2);
+    } else {
+      b.Vcol = +(Lw * d * hcol).toFixed(3);
+      b.Vcap = +(Lcap * Math.min(1.6, capD) * bc).toFixed(3);
+      b.form = +(2 * (Lw + d) * hcol + 2 * (Lcap + bc) * Math.min(1.6, capD) + Lcap * bc).toFixed(2);
+    }
+    const Wp = (b.Vcol + b.Vcap) * GC;
+    const RD = pOut.RD || 0, RLL = pOut.RLL || 0, Nu0 = pOut.Nu0 || (1.35 * RD + 1.5 * RLL);
+    const Nbasic = Nu0 + 1.35 * Wp, Nseis = RD + Wp + 0.2 * RLL;
+    const secArea = isCirc ? (PI / 4) * d * d : d * Lw;
+    const sec = isCirc ? { shape: "circ", D: d } : { shape: "rect", b: Lw, h: d };
+    const l0 = 2 * hcol, eadd = (l0 * l0) / (2000 * d), e0 = Math.max(0.02, hcol / 500 + d / 30);
+    const Ah = b.Ah || (((typeof ZONE !== "undefined" ? ZONE[P0.zone] : 0.24) / 2) * ((+P0.imp || 1.2) / 2.5) * 2.5);
+    const Av = (2 / 3) * Ah;
+    const Fbr = b.Fbr || 0, Mbr = Fbr * (Hbase + 1.2);
+    const Ms = Ah * ((RD + 0.2 * RLL) * Hbase + Wp * Hbase / 2);
+    const Lsp = (S && S.L) || 30, pz = typeof windPz === "function" ? windPz(P0) : 1.0;
+    const hDeck = Math.max(1.5, Hbase - D / 2), wpw = isCirc ? nCol * d : d;
+    const FwSup = pz * 2.6 * Lsp * (D + 1.1), FwLive = 3.0 * Lsp, FwPier = pz * 2.4 * wpw * hcol;
+    const Mwind = FwSup * hDeck + FwLive * (Hbase + 1.5) + FwPier * hcol / 2;
+    const Vw = isRiver ? (+P0.floodV > 0 ? +P0.floodV : 3.0) : 0;
+    const hw = b.hw || (+P0.floodH > 0 ? +P0.floodH : Math.max(1, Math.min(0.6 * (Hbase - baseBelow), Hbase - baseBelow - D - 1)));
+    const Kw = isCirc ? 0.66 : 1.5, Ps = 0.052 * Kw * Vw * Vw, Fwc = 0.5 * Ps * hw * wpw, Mwc = Fwc * (baseBelow + hw / 3);
+    const Ntw = 1.35 * ((S && (S.RG + S.RS1)) || RD * 0.9) + 1.75 * ((S && S.RS2) || RD * 0.1) + 1.15 * RLL + 1.35 * Wp;
+    const MEd1 = Math.max(1.5 * Mbr + Nbasic * eadd, Nbasic * e0);
+    const Msr = (isCirc ? 1.044 : 1) * Ms, MEd2 = Math.max(Msr + Nseis * eadd * 0.5, Nseis * e0);
+    const MEd3 = Math.max(1.5 * Mwind + Ntw * eadd, Ntw * e0);
+    const MEd4 = Math.max(1.5 * Mwc + Ntw * eadd, Ntw * e0);
+    const nDiv = isCirc ? nCol : 1;
+    const cN1 = Nbasic / nDiv, cN2 = Nseis / nDiv, cM1 = MEd1 / nDiv, cM2 = MEd2 / nDiv;
+    const cN2a = (Nseis * (1 + Av)) / nDiv, cN2b = ((RD + Wp) * (1 - Av) + 0.2 * RLL) / nDiv;
+    const cN3 = Ntw / nDiv, cM3 = isCirc ? MEd3 / nDiv : 0, cM4 = isCirc && Fwc > 0 ? MEd4 / nDiv : 0;
+
+    let found = null, fit = null;
+    const rhos = typeof RHOS !== "undefined" ? RHOS : [0.008, 0.01, 0.0125, 0.015, 0.02, 0.025, 0.03, 0.04];
+    for (const rho of rhos) {
+      const As = rho * secArea * 1e6, curve = pmCurve(sec, fck, As);
+      const r1 = mrdAt(curve, cN1), r2 = Math.min(mrdAt(curve, cN2), mrdAt(curve, cN2a), mrdAt(curve, cN2b)), r3 = mrdAt(curve, cN3);
+      if (r1 >= cM1 && r2 >= cM2 && r3 >= cM3 && r3 >= cM4) {
+        found = { rho, As, r1, r2, r3, curve };
+        fit = isCirc ? colBarsCirc(As, d * 1000) : colBarsRect(As, Lw * 1000);
+        break;
+      }
+    }
+    if (!fit) {
+      const AsMax = 0.04 * secArea * 1e6;
+      fit = isCirc ? colBarsCirc(AsMax, d * 1000) : colBarsRect(AsMax, Lw * 1000);
+    }
+    Object.assign(b, {
+      Wp, Nbasic, Nseis, MEd1, MEd2, MEd3, MEd4, cN1, cN2, cM1, cM2, cN3, cM3, cM4, cN2a, cN2b,
+      Av, FwSup, FwLive, FwPier, Mwind, Vw, hw, Kw, Ps, Fwc, Mwc, Ntw, hDeck, wpw, secArea, sec,
+      l0, eadd, e0, Mbr, Ms, Fbr, Ah, found, fit, nDiv, MtTot: Math.max(Mwind, Mwc, 0.3 * Ms),
+    });
+    pOut.Wtot = RD + RLL + Wp;
+    pOut.Nunit = (pOut.Wtot * 1.10) / Math.max(1, pOut.nUnits || 1);
+  }
+
+  function _factorPileGrid(nMan) {
+    const nReq = Math.max(1, Math.round(nMan));
+    if (nReq === 1) return { nx: 1, ny: 1, n: 1 };
+    if (nReq === 2) return { nx: 2, ny: 1, n: 2 };
+    if (nReq === 3) return { nx: 3, ny: 1, n: 3 };
+    if (nReq === 4) return { nx: 2, ny: 2, n: 4 };
+    if (nReq === 5) return { nx: 3, ny: 2, n: 5 }; // exact 5-pile quincunx (never silently turns 5 into 6!)
+    for (let d = Math.floor(Math.sqrt(nReq)); d >= 2; d--) {
+      if (nReq % d === 0) return { nx: nReq / d, ny: d, n: nReq };
+    }
+    // Non-factorable prime >= 7: keep exact n = nReq inside compact bounding grid
+    const ny = Math.max(2, Math.min(4, Math.floor(Math.sqrt(nReq))));
+    const nx = Math.max(ny, Math.ceil(nReq / ny));
+    return { nx, ny, n: nReq };
   }
 
   const _origDesignPier = typeof designPier === "function" ? designPier : null;
@@ -1185,128 +1895,261 @@
           else P0._activeCapTopBelow = prevOvCap;
         }
       }
-      // K-235 (v6.83.0): Canonical Structural Wall Pier, Hammerhead, Pier Cap & Pier Pile Cap Sizing
-      // (Prevents outer girders overhanging Lcap, unrealistic 400mm/1400mm wall cap, stretching wall under footpaths, or narrow 2x2/2x3 pile cap shorter than Wall Pier!)
-      if (pOut && pOut.best) {
-        const ptLow = String(pOut.ptype || (P0 && P0.pier) || "multi").toLowerCase();
-        const Wcur = Math.max(4.5, Number((P0 && P0.W) || (geo && geo.W) || 8.5));
-        const nG = Number((S && S.nG) || 0);
-        const gSp = Number((S && S.sp) || 0);
-        const bt = String((P0 && P0.type) || "psci").toLowerCase();
-        const outerBrgSpan = (nG >= 2 && gSp >= 0.8 && bt !== "slab" && bt !== "boxb" && bt !== "box")
-          ? (nG - 1) * gSp
-          : ((bt === "box" || bt === "extra") ? Math.max(3.4, Math.min(Wcur - 2.2, Wcur * 0.50)) : Math.max(3.8, Wcur - 1.6));
-        const endMargin = (Wcur - outerBrgSpan) >= 2.40 ? 1.00 : 0.80;
-        const minCapL = outerBrgSpan + 1.15;
-        const maxCapL = Math.max(minCapL, Wcur - 0.40);
-        const capL = Math.round(Math.min(maxCapL, Math.max(minCapL, outerBrgSpan + 2 * endMargin)) * 20) / 20;
+      if (!pOut || !pOut.best) return pOut;
 
-        if (ptLow === "wall") {
-          const spanRef = Number((S && S.L) || (geo && geo.L) || 25);
-          const minWallT = spanRef > 36 ? 1.5 : (spanRef > 18 ? 1.2 : 1.0);
-          const dWall = Math.max(Number(pOut.best.d || 1.0), minWallT);
-          pOut.best.d = dWall;
-          pOut.capD = 0.85;
-          pOut.Lw = capL;
-          pOut.best.Lcap = capL;
-          pOut.best.bc = Math.round(Math.max(dWall + 1.00, 2.20) * 20) / 20;
-          const hcolW = Math.max(2.0, Number(pOut.best.hcol || 4.5));
-          pOut.best.Vcol = +(dWall * capL * hcolW).toFixed(3);
-          pOut.best.Vcap = +(pOut.best.bc * capL * pOut.capD * 0.88).toFixed(3);
-          if (pOut.fnd) {
-            const f = pOut.fnd;
-            const ovpW = typeof fov === "function" ? fov(P0, "p") : {};
-            if (f.kind === "pile") {
-              const Dp = f.Dp || 1.2;
-              const sgap = 3 * Dp;
-              const edge = Math.round(Math.max(0.60, 0.625 * Dp) * 20) / 20;
-              const minPcW = capL + 0.60;
-              const nxReq = Math.max(2, Math.ceil(Math.max(0, minPcW - 2 * edge) / sgap) + 1);
-              let nyUse = Math.max(2, Math.min(f.nx || 2, f.ny || 2));
-              let nxUse = Math.max(nxReq, Math.max(f.nx || 2, f.ny || 2));
-              if (ovpW && ovpW.N) {
-                const nMan = Math.max(2, Math.round(ovpW.N));
-                let bestNy = 1, bestNx = nMan;
-                if (nMan === 4) { bestNy = 2; bestNx = 2; }
-                else if (nMan >= 6) {
-                  let foundDiv = false;
-                  for (let d = Math.floor(Math.sqrt(nMan)); d >= 2; d--) {
-                    if (nMan % d === 0) { bestNy = d; bestNx = nMan / d; foundDiv = true; break; }
-                  }
-                  if (!foundDiv) {
-                    bestNy = Math.max(2, Math.min(4, Math.floor(Math.sqrt(nMan))));
-                    bestNx = Math.max(bestNy, Math.ceil(nMan / bestNy));
-                  }
-                }
-                nyUse = bestNy;
-                nxUse = bestNx;
-                f.sized = true;
-              }
-              f.nx = nxUse;
-              f.ny = nyUse;
-              f.n = nxUse * nyUse;
-              f.Lx = +((nxUse - 1) * sgap + 2 * edge).toFixed(2);
-              f.Ly = +((nyUse - 1) * sgap + 2 * edge).toFixed(2);
-              if (f.Qa > 1e-6 && f.N > 0) f.util = f.N / (f.n * f.Qa);
-              const nU = f.nUnits || 1;
-              f.capVol = +(f.Lx * f.Ly * f.tc).toFixed(3);
-              f.vol = +(f.capVol * nU).toFixed(3);
-              f.pileRM = +(f.n * f.Ltot * nU).toFixed(2);
-              f.pileVol = +(f.pileRM * (Math.PI / 4) * Dp * Dp).toFixed(3);
-              f.capForm = +(2 * (f.Lx + f.Ly) * f.tc).toFixed(2);
-              f.form = +(f.capForm * nU).toFixed(2);
-              f.pcc = +((f.Lx + 0.2) * (f.Ly + 0.2) * 0.15 * nU).toFixed(3);
-              f.exc = +((f.Lx + 1) * (f.Ly + 1) * ((f.capTopBelow || 0) + f.tc + 0.3) * 1.15 * nU).toFixed(3);
-              f.ok = f.util <= 1 + 1e-9 && (f.Le || 15) <= 40;
-              if (!(ovpW && (ovpW.N || ovpW.Len))) {
-                f.autoDesc = `${f.n} piles (${f.ny}×${f.nx}), ${f1v(f.Le || 15)} m embedded`;
-              }
-            } else if ((f.kind === "open" || f.kind === "raft") && !(ovpW && ovpW.L)) {
-              const reqLt = Math.ceil((capL + 1.50) * 4 - 1e-9) / 4;
-              if ((f.Lt || 0) < reqLt) {
-                f.Lt = reqLt;
-                const nU = f.nUnits || 1;
-                f.area = f.B * f.Lt;
-                f.vol = f.B * f.Lt * f.tf * nU;
-                f.pcc = (f.B + 0.2) * (f.Lt + 0.2) * 0.15 * nU;
-                f.form = 2 * (f.B + f.Lt) * f.tf * nU;
-              }
-            }
-          }
-        } else if (ptLow === "hammer") {
-          const dHam = Number(pOut.best.d || 1.25);
-          const baseStr = capL >= 9.6 ? 5.0 : Math.max(2.4, Math.round(capL * 0.42 * 20) / 20);
-          pOut.Lw = Math.round(Math.min(0.64 * capL, Math.max(2.4 * dHam, baseStr + dHam)) * 20) / 20;
-          pOut.best.Lcap = capL;
-          pOut.best.bc = Math.round(Math.max(dHam + 0.90, 2.20) * 20) / 20;
-        } else {
-          pOut.best.Lcap = capL;
-        }
-        // K-245 (v6.88.0): Honor explicit manual Pier Diameter / Wall Thickness (`P0.pierD` / `P0.pColD`) in Stage-1 & 3D!
-        const manPierD = P0 ? (numOk(P0.pierD) && +P0.pierD > 0.30 ? +P0.pierD : (numOk(P0.pColD) && +P0.pColD > 0.30 ? +P0.pColD : 0)) : 0;
-        if (manPierD > 0.30) {
-          const dClamped = clamp(manPierD, 0.70, 3.00);
+      const ptLow = String(pOut.ptype || (P0 && P0.pier) || "multi").toLowerCase();
+      const Wcur = Math.max(4.5, Number((P0 && P0.W) || (geo && geo.W) || 8.5));
+      const nG = Number((S && S.nG) || 0);
+      const gSp = Number((S && S.sp) || 0);
+      const bt = String((P0 && P0.type) || "psci").toLowerCase();
+      const outerBrgSpan = (nG >= 2 && gSp >= 0.8 && bt !== "slab" && bt !== "boxb" && bt !== "box")
+        ? (nG - 1) * gSp
+        : ((bt === "box" || bt === "extra") ? Math.max(3.4, Math.min(Wcur - 2.2, Wcur * 0.50)) : Math.max(3.8, Wcur - 1.6));
+      const endMargin = (Wcur - outerBrgSpan) >= 2.40 ? 1.00 : 0.80;
+      const minCapL = outerBrgSpan + 1.15;
+      const maxCapL = Math.max(minCapL, Wcur - 0.40);
+      const capL = Math.round(Math.min(maxCapL, Math.max(minCapL, outerBrgSpan + 2 * endMargin)) * 20) / 20;
+      const ovp = typeof fov === "function" ? fov(P0, "p") : {};
+      const sb = soilOf(P0);
+      let pierGeomMutated = false;
+
+      if (ptLow === "wall") {
+        const spanRef = Number((S && S.L) || (geo && geo.L) || 25);
+        const minWallT = spanRef > 36 ? 1.5 : (spanRef > 18 ? 1.2 : 1.0);
+        const dWall = Math.max(Number(pOut.best.d || 1.0), minWallT);
+        pOut.best.d = dWall;
+        pOut.capD = 0.85;
+        pOut.Lw = capL;
+        pOut.best.Lcap = capL;
+        pOut.best.bc = Math.round(Math.max(dWall + 1.00, 2.20) * 20) / 20;
+        pierGeomMutated = true;
+      } else if (ptLow === "hammer") {
+        const dHam = Number(pOut.best.d || 1.25);
+        const baseStr = capL >= 9.6 ? 5.0 : Math.max(2.4, Math.round(capL * 0.42 * 20) / 20);
+        pOut.Lw = Math.round(Math.min(0.64 * capL, Math.max(2.4 * dHam, baseStr + dHam)) * 20) / 20;
+        pOut.best.Lcap = capL;
+        pOut.best.bc = Math.round(Math.max(dHam + 0.90, 2.20) * 20) / 20;
+        pierGeomMutated = true;
+      } else {
+        pOut.best.Lcap = capL;
+      }
+
+      // K-245 (v6.88.0): Honor explicit manual Pier Diameter / Wall Thickness (`P0.pierD` / `P0.pColD`) AND re-verify P-M + BOQ!
+      const manPierD = P0 ? (numOk(P0.pierD) && +P0.pierD > 0.30 ? +P0.pierD : (numOk(P0.pColD) && +P0.pColD > 0.30 ? +P0.pColD : 0)) : 0;
+      if (manPierD > 0.30) {
+        const dClamped = clamp(manPierD, 0.70, 3.00);
+        if (Math.abs(dClamped - (pOut.best.d || 0)) > 1e-3) {
           pOut.best.d = dClamped;
           pOut.D = dClamped;
           if (ptLow === "wall") pOut.t = dClamped;
+          pOut.best.bc = Math.round(Math.max(dClamped + (ptLow === "wall" ? 1.00 : 0.70), 2.00) * 20) / 20;
+          pierGeomMutated = true;
         }
       }
+
       // Enforce IRC:78-2014 Cl. 705.2.1 minimum 2.0 m grip below Max Scour Level in erodible soil (0.6 m in rock) for Open & Raft footings!
-      if (pOut && pOut.fnd && (pOut.fnd.kind === "open" || pOut.fnd.kind === "raft")) {
+      if (pOut.fnd && (pOut.fnd.kind === "open" || pOut.fnd.kind === "raft")) {
         const f = pOut.fnd;
-        const se = computeBoreholeSoil(P0);
-        const soilKey = (se && se.key) || P0.soil;
+        const soilKey = (sb && sb.key) || P0.soil;
         const gripMin = soilKey === "rock" ? 0.6 : 2.0;
-        const ovp = typeof fov === "function" ? fov(P0, "p") : {};
         const reqDf = isRiver ? Math.max(f.tf + 0.8, (scourBelow || 0) + gripMin) : (f.tf + 0.8);
-        const newDf = (ovp && ovp.Df) ? +ovp.Df : Math.max(f.Df || 0, +reqDf.toFixed(2));
-        if (Math.abs(newDf - (f.Df || 0)) > 1e-3) {
+        const oldDf = f.Df || (f.tf + 0.8);
+        const newDf = (ovp && ovp.Df) ? +ovp.Df : Math.max(oldDf, +reqDf.toFixed(2));
+        if (Math.abs(newDf - oldDf) > 1e-3) {
+          const dDf = newDf - oldDf;
           f.Df = newDf;
           f.exc = (f.B + 1) * (f.Lt + 1) * newDf * 1.15 * (f.nUnits || 1);
           if (ovp && ovp.Df) f.sizeNote = "Size set by you";
+          // Deepening open/raft base lengthens buried pier shaft hcol & Hbase for P-M and footing moments!
+          if (dDf > 0.05) {
+            pOut.best.hcol = +((pOut.best.hcol || 4.5) + dDf).toFixed(3);
+            pOut.best.Hbase = +((pOut.best.Hbase || 8.0) + dDf).toFixed(3);
+            pOut.best.baseBelow = +((pOut.best.baseBelow || 0) + dDf).toFixed(3);
+            pierGeomMutated = true;
+          }
         }
         f.gripReq = gripMin;
         f.scourUsed = isRiver ? (scourBelow || 0) : 0;
+      }
+
+      if (pierGeomMutated) {
+        _recheckPierSection(P0, S, pOut, isRiver);
+      }
+
+      // Re-verify and harmonize pier foundation after any pier-geometry / wall / multi-col updates
+      if (pOut.fnd) {
+        const f = pOut.fnd;
+        const b = pOut.best;
+        const MlTot = Math.max(b.Mbr || 0, b.Ms || 0);
+        const MtTot = b.MtTot || Math.max(b.Mwind || 0, b.Mwc || 0, 0.3 * (b.Ms || 0));
+        const HlTot = Math.max(b.Fbr || 0, (b.Ah || 0) * ((pOut.RD || 0) + 0.2 * (pOut.RLL || 0) + (b.Wp || 0)));
+        const HtTot = Math.max((b.FwSup || 0) + (b.FwLive || 0) + (b.FwPier || 0), b.Fwc || 0, 0.3 * HlTot);
+
+        if (f.kind === "pile") {
+          const Dp = f.Dp || 1.2;
+          const sgap = 3 * Dp;
+          const edge = Math.round(Math.max(0.60, 0.625 * Dp) * 20) / 20;
+          const isCombinedMulti = ptLow === "multi" && (f.nUnits || 1) > 1;
+          // [1.9] Multi-column pier uses ONE realistic combined pile cap (nUnits = 1) matching capL (never explodes to 28m!)
+          if (isCombinedMulti) {
+            pOut.nUnits = 1;
+            pOut.Nunit = pOut.Wtot * 1.10;
+            f.nUnits = 1;
+            f.N = pOut.Nunit;
+          } else {
+            f.N = pOut.Nunit;
+          }
+          const nU = f.nUnits || 1;
+          const needWideCap = ptLow === "wall" || ptLow === "multi";
+          const minPcW = needWideCap ? (capL + 0.60) : 0;
+          const maxAutoPcW = Math.max(minPcW + 1.2, Wcur + 2.4);
+
+          const rebuildPileLayout = (nxTry, nyTry, nTry, tcTry, leManual) => {
+            f.nx = nxTry;
+            f.ny = nyTry;
+            f.n = nTry;
+            const rawLx = (nxTry - 1) * sgap + 2 * edge;
+            const rawLy = (nyTry - 1) * sgap + 2 * edge;
+            f.Lx = +(ovp && ovp.L ? +ovp.L : Math.max(minPcW, rawLx)).toFixed(2);
+            f.Ly = +(ovp && ovp.B ? +ovp.B : rawLy).toFixed(2);
+            f.tc = +(ovp && ovp.T ? +ovp.T : tcTry).toFixed(2);
+            const capBotBelow = (f.capTopBelow || 0) + f.tc;
+            f.Ls = isRiver ? +Math.max(0, (scourBelow || 0) - capBotBelow).toFixed(2) : 0;
+            if (leManual != null) {
+              f.Le = +Math.max(0, leManual - f.Ls).toFixed(2);
+              f.Ltot = +(leManual + 0.5).toFixed(2);
+            } else {
+              // Estimate corner pile load for initial embedment sizing
+              const LeEst = pileEmbed(Dp, sb, (f.N * 1.15) / Math.max(1, f.n));
+              f.Le = LeEst;
+              f.Ltot = +(f.Ls + f.Le + 0.5).toFixed(2);
+            }
+            f.Qa = (PI * Dp * f.Le * sb.fs + (PI / 4) * Dp * Dp * sb.qb) / 2.5;
+            const phys = _evalPileGroupPhysics(P0, f, {
+              N: f.N, Nmin: ((pOut.RD || 0) + (b.Wp || 0)) * (1 - (b.Av || 0)) / nU,
+              Ml: MlTot / nU, Mt: MtTot / nU, Hl: HlTot / nU, Ht: HtTot / nU,
+              isSeis: (b.Ms || 0) >= (b.Mbr || 0), isRiver,
+              cB: b.d || 1.2, cL: ptLow === "wall" || ptLow === "hammer" ? (pOut.Lw || capL) : (ptLow === "multi" ? capL : (b.d || 1.2)),
+              isCircCol: pOut.isCirc, nCol: ptLow === "multi" ? pOut.nCol : 1,
+            });
+            // If auto length and Pmax > QaEff, refine Le once directly for true Pmax / etaG!
+            if (leManual == null && phys && phys.Pmax > phys.QaEff * 1.001) {
+              const targetSingleQ = phys.Pmax / Math.max(0.65, phys.etaG || 1.0);
+              const LeRefined = Math.min(40, pileEmbed(Dp, sb, targetSingleQ));
+              if (LeRefined > f.Le + 0.05) {
+                f.Le = LeRefined;
+                f.Ltot = +(f.Ls + f.Le + 0.5).toFixed(2);
+                f.Qa = (PI * Dp * f.Le * sb.fs + (PI / 4) * Dp * Dp * sb.qb) / 2.5;
+                _evalPileGroupPhysics(P0, f, {
+                  N: f.N, Nmin: ((pOut.RD || 0) + (b.Wp || 0)) * (1 - (b.Av || 0)) / nU,
+                  Ml: MlTot / nU, Mt: MtTot / nU, Hl: HlTot / nU, Ht: HtTot / nU,
+                  isSeis: (b.Ms || 0) >= (b.Mbr || 0), isRiver,
+                  cB: b.d || 1.2, cL: ptLow === "wall" || ptLow === "hammer" ? (pOut.Lw || capL) : (ptLow === "multi" ? capL : (b.d || 1.2)),
+                  isCircCol: pOut.isCirc, nCol: ptLow === "multi" ? pOut.nCol : 1,
+                });
+              }
+            }
+            f.capVol = +(f.Lx * f.Ly * f.tc).toFixed(3);
+            f.vol = +(f.capVol * nU).toFixed(3);
+            f.pileRM = +(f.n * f.Ltot * nU).toFixed(2);
+            f.pileVol = +(f.pileRM * (PI / 4) * Dp * Dp).toFixed(3);
+            f.capForm = +(2 * (f.Lx + f.Ly) * f.tc).toFixed(2);
+            f.form = +(f.capForm * nU).toFixed(2);
+            f.pcc = +((f.Lx + 0.2) * (f.Ly + 0.2) * 0.15 * nU).toFixed(3);
+            f.exc = +((f.Lx + 1) * (f.Ly + 1) * ((f.capTopBelow || 0) + f.tc + 0.3) * 1.15 * nU).toFixed(3);
+            f.ok = Boolean(f.groupPhys ? f.groupPhys.ok : (f.util <= 1 + 1e-9 && f.Le <= 40));
+          };
+
+          const manLen = (ovp && ovp.Len) ? +ovp.Len : null;
+          let tcInit = Math.max(1.5, 1.5 * Dp);
+          if (ovp && ovp.N) {
+            const gMan = _factorPileGrid(ovp.N);
+            f.sized = true;
+            rebuildPileLayout(gMan.nx, gMan.ny, gMan.n, tcInit, manLen);
+          } else {
+            // Auto-size grid to satisfy capL span + moment-distributed Pmax, uplift, lateral shear, and cap thickness without exploding width!
+            const nxMinAuto = needWideCap
+              ? clamp(Math.ceil(Math.max(0, minPcW - 2 * edge) / sgap) + 1, 2, Math.max(3, Math.floor((maxAutoPcW - 2 * edge) / sgap) + 1))
+              : Math.max(2, Math.max(f.nx || 2, f.ny || 2));
+            let nxCur = isCombinedMulti ? nxMinAuto : Math.max(nxMinAuto, Math.max(f.nx || 2, f.ny || 2));
+            let nyCur = Math.max(2, Math.min(f.nx || 2, f.ny || 2));
+            if (ovp && ovp.m > 1) {
+              const gM = _factorPileGrid(Math.ceil(nxCur * nyCur * ovp.m));
+              nxCur = Math.max(nxMinAuto, gM.nx);
+              nyCur = Math.max(2, gM.ny);
+            }
+            rebuildPileLayout(nxCur, nyCur, nxCur * nyCur, tcInit, manLen);
+            // If auto layout fails compression/uplift/lateral, step up ny then nx cleanly while keeping cap width bounded!
+            if (!(ovp && (ovp.N || ovp.Len))) {
+              for (let guard = 0; guard < 6 && f.groupPhys && !f.groupPhys.ok; guard++) {
+                if (!f.groupPhys.capOk && !(ovp && ovp.T) && tcInit < 3.4) {
+                  tcInit = +(tcInit + 0.2).toFixed(2);
+                } else if (nyCur < 4 && (f.groupPhys.uAxial > 1 || f.groupPhys.inTension || f.groupPhys.uLat > 1 || f.Le > 30)) {
+                  nyCur++;
+                } else if (nxCur < 6 && ((nxCur) * sgap + 2 * edge <= maxAutoPcW + 2.0) && (f.groupPhys.uAxial > 1 || f.groupPhys.uLat > 1 || f.Le > 30)) {
+                  nxCur++;
+                } else {
+                  break;
+                }
+                rebuildPileLayout(nxCur, nyCur, nxCur * nyCur, tcInit, manLen);
+              }
+              f.autoDesc = `${f.n} piles (${f.ny}×${f.nx}), ${f1v(f.Le || 15)} m embedded`;
+            }
+          }
+        } else if (f.kind === "raft") {
+          // Re-run enhanced designRaft with updated pier loads, wall widening, and single-column local punching data!
+          const dsec = b.d || 1.2;
+          const spc = ptLow === "multi" ? (Wcur - 1) / Math.max(1, pOut.nCol - 1) : 0;
+          const reqLt = ptLow === "wall" ? Math.ceil((capL + 1.50) * 4 - 1e-9) / 4 : (f.Lt || (ptLow === "multi" ? (pOut.nCol - 1) * spc + dsec + 2.0 : Math.max(dsec + 2.0, 4.5)));
+          const cLUse = ptLow === "multi" ? (pOut.nCol - 1) * spc + dsec : (ptLow === "wall" || ptLow === "hammer" ? (pOut.Lw || capL) : dsec);
+          const ovRaft = Object.assign({}, ovp, (!ovp.L && reqLt > (f.Lt || 0)) ? { L: reqLt } : {});
+          const newRaft = window.designRaft(P0, {
+            N: pOut.Wtot * 1.10, Nu: b.Nbasic, Ml: MlTot, Mt: MtTot,
+            dB: Math.max(dsec + 2.0, f.B || 3.5), dL: Math.max(reqLt, f.Lt || 4.5),
+            cB: dsec, cL: cLUse, nCol: ptLow === "multi" ? pOut.nCol : 1, singleColD: dsec, isCircCol: pOut.isCirc,
+            pad: true, isRiver, scour: scourBelow || 0, ov: ovRaft,
+          });
+          newRaft.nUnits = 1;
+          newRaft.gripReq = f.gripReq;
+          newRaft.scourUsed = f.scourUsed;
+          pOut.fnd = newRaft;
+        } else if (f.kind === "open") {
+          const nU = f.nUnits || 1;
+          if (ptLow === "wall" && !(ovp && ovp.L)) {
+            const reqLt = Math.ceil((capL + 1.50) * 4 - 1e-9) / 4;
+            if ((f.Lt || 0) < reqLt) f.Lt = reqLt;
+          }
+          const Mf = MlTot / nU, Mtu = MtTot / nU;
+          f.N = pOut.Nunit;
+          f.area = f.B * f.Lt;
+          f.qmax = f.N / f.area + (6 * Mf) / (f.Lt * f.B * f.B) + (6 * Mtu) / (f.B * f.Lt * f.Lt);
+          f.qmin = f.N / f.area - (6 * Mf) / (f.Lt * f.B * f.B) - (6 * Mtu) / (f.B * f.Lt * f.Lt);
+          const cLOpen = ptLow === "wall" || ptLow === "hammer" ? (pOut.Lw || capL) : (b.d || 1.2);
+          let stOpen = _verifyOpenFootingStruct(P0, f, {
+            N: f.N, Nu: (b.Nbasic || 1.5 * f.N) / nU, Ml: Mf, Mt: Mtu,
+            cB: b.d || 1.2, cL: cLOpen, nCol: nU > 1 ? 1 : (ptLow === "multi" ? pOut.nCol : 1),
+            singleColD: b.d || 1.2, isCircCol: pOut.isCirc, pad: true,
+          });
+          // In auto thickness mode, bump tf if open footing fails flexure/shear/punching!
+          if (!(ovp && ovp.T) && stOpen && !stOpen.ok) {
+            for (let tTry = +(f.tf + 0.1).toFixed(2); tTry <= 3.0; tTry = +(tTry + 0.1).toFixed(2)) {
+              f.tf = tTry;
+              stOpen = _verifyOpenFootingStruct(P0, f, {
+                N: f.N, Nu: (b.Nbasic || 1.5 * f.N) / nU, Ml: Mf, Mt: Mtu,
+                cB: b.d || 1.2, cL: cLOpen, nCol: nU > 1 ? 1 : (ptLow === "multi" ? pOut.nCol : 1),
+                singleColD: b.d || 1.2, isCircCol: pOut.isCirc, pad: true,
+              });
+              if (stOpen.ok) break;
+            }
+          }
+          const gripMin = sb.key === "rock" ? 0.6 : 2.0;
+          if (!(ovp && ovp.Df)) f.Df = isRiver ? Math.max(f.Df || 0, f.tf + 0.8, (scourBelow || 0) + gripMin) : Math.max(f.Df || 0, f.tf + 0.8);
+          f.vol = f.B * f.Lt * f.tf * nU;
+          f.pcc = (f.B + 0.2) * (f.Lt + 0.2) * 0.15 * nU;
+          f.form = 2 * (f.B + f.Lt) * f.tf * nU;
+          f.exc = (f.B + 1) * (f.Lt + 1) * f.Df * 1.15 * nU;
+          f.ok = (f.N / f.area <= sb.sbc) && (f.qmax <= 1.25 * sb.sbc) && (Mf / Math.max(1, f.N) <= f.B / 6) && (Mtu / Math.max(1, f.N) <= f.Lt / 6) && (!stOpen || stOpen.ok);
+        }
       }
       return pOut;
     };
@@ -1317,115 +2160,226 @@
     window.designAbut = function designAbut(P0, S, geo) {
       const ab = _origDesignAbut(P0, S, geo);
       if (!ab || !ab.f) return ab;
-      // K-245 (v6.88.0): Honor explicit manual Abutment Stem Thickness (`P0.abT` / `P0.abutT`) in Stage-1 & 3D!
+      const W = P0.W || 8.5, D = (S && (S.Dsup || S.D)) || 1.6;
+      const sb = soilOf(P0);
+      const ova = typeof fov === "function" ? fov(P0, "a") : {};
+      ab._baseH = ab.H;
+      ab._baseDf = (ab.f && ab.f.Df) || ((ab.f && ab.f.tf ? ab.f.tf : 1.2) + 0.8);
+
+      const recomputeAbutStem = () => {
+        const H = ab.H, ts = ab.ts;
+        ab.Vstem = (W + 0.5) * H * ts;
+        ab.Vdirt = 0.4 * (D + 0.6) * (W + 0.5);
+        ab.Vwing = 2 * 0.4 * (H + D) * Math.max(3, 0.9 * H) * 0.6;
+        ab.Vsuper = ab.Vstem + ab.Vdirt + ab.Vwing;
+        const Wc = ab.Vsuper * GC;
+        ab.Nab = ((S && S.Rend) || 500 + Wc) ? (((S && S.Rend) || 0) + Wc) * 1.6 : ab.Nab;
+        ab.fill = W * H * 0.5 * H;
+        ab.form = 2 * (W + 0.5) * H + 2 * (ab.Vdirt / 0.4) * 1.0 + (ab.Vwing / 0.4) * 2;
+      };
+
+      // K-245 (v6.88.0): Honor explicit manual Abutment Stem Thickness (`P0.abT` / `P0.abutT`) AND recompute stem BOQ & loads!
       const manAbT = P0 ? (numOk(P0.abT) && +P0.abT > 0.30 ? +P0.abT : (numOk(P0.abutT) && +P0.abutT > 0.30 ? +P0.abutT : 0)) : 0;
       if (manAbT > 0.30) {
-        ab.ts = clamp(manAbT, 0.50, 2.50);
+        const tsNew = clamp(manAbT, 0.50, 2.50);
+        if (Math.abs(tsNew - ab.ts) > 1e-3) {
+          ab.ts = tsNew;
+          recomputeAbutStem();
+        }
       }
-      const ova = typeof fov === "function" ? fov(P0, "a") : {};
-      // 1. Preserve Add-Margin embedment for abutment piles (base HTML L740 shrank Le when ova.m > 1!)
+
       if (ab.kind === "pile") {
-        // K-236: When user explicitly sets manual abutment pile count (afN), pick an exact grid (nx >= ny, nx*ny == afN when factorable)
-        // instead of Base HTML locking nx=ceil((W+0.5)/3D) which caused afN=6 to draw 5x2=10 piles!
-        if (ova && ova.N) {
-          const fMan = ab.f;
-          const DpM = fMan.Dp || 1.0;
-          const sgapM = 3 * DpM;
-          const edgeM = Math.round(Math.max(0.60, 0.625 * DpM) * 20) / 20;
-          const nManA = Math.max(2, Math.round(ova.N));
-          let nyA = 1, nxA = nManA;
-          if (nManA === 4) { nyA = 2; nxA = 2; }
-          else if (nManA >= 6) {
-            let foundDivA = false;
-            for (let d = Math.floor(Math.sqrt(nManA)); d >= 2; d--) {
-              if (nManA % d === 0) { nyA = d; nxA = nManA / d; foundDivA = true; break; }
-            }
-            if (!foundDivA) {
-              nyA = Math.max(2, Math.min(4, Math.floor(Math.sqrt(nManA))));
-              nxA = Math.max(nyA, Math.ceil(nManA / nyA));
-            }
-          }
-          fMan.nx = nxA;
-          fMan.ny = nyA;
-          fMan.n = nxA * nyA;
-          fMan.Lx = +Math.max((P0.W || 8.5) + 1.0, (nxA - 1) * sgapM + 2 * edgeM).toFixed(2);
-          fMan.Ly = +Math.max(2 * edgeM, (nyA - 1) * sgapM + 2 * edgeM).toFixed(2);
-          fMan.sized = true;
-          const sAM = soilOf(P0);
-          if (!ova.Len) fMan.Le = pileEmbed(DpM, sAM, (fMan.N || ab.Nab || 0) / fMan.n);
-          fMan.Ltot = +(fMan.Le + 0.5).toFixed(2);
-          fMan.Qa = (PI * DpM * fMan.Le * sAM.fs + (PI / 4) * DpM * DpM * sAM.qb) / 2.5;
-          fMan.util = fMan.Qa > 1e-6 ? (fMan.N || ab.Nab || 0) / (fMan.n * fMan.Qa) : 9.9;
-          fMan.vol = +(fMan.Lx * fMan.Ly * fMan.tc).toFixed(3);
-          fMan.pileRM = +(fMan.n * fMan.Ltot).toFixed(2);
-          fMan.pileVol = +(fMan.pileRM * (PI / 4) * DpM * DpM).toFixed(3);
-          fMan.ok = fMan.util <= 1 + 1e-9 && fMan.Le <= 40;
-        }
-        if (ova && ova.m > 1 && !ova.N && !ova.Len) {
-          const mAuto = /^(\d+)\s+piles,\s*([\d.]+)/.exec(String(ab.f.autoDesc || ""));
-          const leAuto = mAuto ? parseFloat(mAuto[2]) : null;
-          if (Number.isFinite(leAuto) && leAuto > ab.f.Le + 0.05) {
-            const sA = soilOf(P0);
-            const f = ab.f;
-            f.Le = leAuto;
-            f.Ltot = leAuto + 0.5;
-            f.Qa = (PI * f.Dp * f.Le * sA.fs + (PI / 4) * f.Dp * f.Dp * sA.qb) / 2.5;
-            f.util = f.N / (f.n * f.Qa);
-            f.pileRM = f.n * f.Ltot;
-            f.pileVol = f.n * f.Ltot * (PI / 4) * f.Dp * f.Dp;
-            f.ok = f.util <= 1 + 1e-9 && f.Le <= 40;
-          }
-        }
-        // 2. IRC:78-2014 Cl. 709.1.4 Abutment Pile Scour Physics:
-        //    Soil above abutScourRL (Ls) scours away -> ZERO skin friction! Capacity Qa comes strictly from Le below scour, while BOQ prices full Ltot = Ls + Le + 0.5!
         const f = ab.f;
-        const sA = soilOf(P0);
+        const Dp = f.Dp || 1.0;
+        const sgap = 3 * Dp;
+        const edge = Math.round(Math.max(0.60, 0.625 * Dp) * 20) / 20;
         const capBotBelowGL = f.tc || 1.5;
         const scDepthBelowGL = Number(P0._abutScourDepthBelowGL || 0);
         const Ls = +Math.max(0, scDepthBelowGL - capBotBelowGL).toFixed(2);
-        const gripMin = Number(P0._abutGripPile || Math.max(3.5, Math.min(6.0, 3 * (f.Dp || 1.2))));
+        const gripMin = Number(P0._abutGripPile || Math.max(3.5, Math.min(6.0, 3 * Dp)));
         // K-244: Honor manual afDf on Pile Abutments when afLen is not separately specified!
         const effManShaftLen = (ova && ova.Len)
           ? +ova.Len
           : ((ova && ova.Df && +ova.Df > 0) ? Math.max(2.0, +(+ova.Df - (f.capTopBelow || 0) - capBotBelowGL).toFixed(2)) : null);
-        if (effManShaftLen != null) {
-          const Ltot = +(effManShaftLen + 0.5).toFixed(2);
-          const LeEff = scDepthBelowGL > 0.05 ? +Math.max(0, effManShaftLen - Ls).toFixed(2) : +effManShaftLen.toFixed(2);
-          f.Ls = scDepthBelowGL > 0.05 ? Ls : 0;
-          f.Le = LeEff;
-          f.Ltot = Ltot;
-          f.Qa = (PI * f.Dp * LeEff * sA.fs + (PI / 4) * f.Dp * f.Dp * sA.qb) / 2.5;
-          f.util = f.Qa > 1e-6 ? f.N / (f.n * f.Qa) : 9.9;
-          f.pileRM = +(f.n * Ltot).toFixed(2);
-          f.pileVol = +(f.n * Ltot * (PI / 4) * f.Dp * f.Dp).toFixed(3);
-          f.ok = f.util <= 1 + 1e-9 && LeEff <= 40;
-          f.sized = true;
-          if (!f.sizeNote) f.sizeNote = (ova && ova.Len) ? "Size set by you" : `Manual depth ${f1v(+ova.Df)} m (pile ${f1v(Ltot)} m)`;
-        } else if (scDepthBelowGL > 0.05) {
-          const reqEmbedBelowCap = Math.max(0, scDepthBelowGL + gripMin - capBotBelowGL - 0.5);
-          const LeMinBelowScour = Math.max(f.Le, gripMin, reqEmbedBelowCap - Ls);
-          const LeEff = Math.min(40, Math.ceil(LeMinBelowScour * 2 - 1e-6) / 2);
-          const Ltot = +(Ls + LeEff + 0.5).toFixed(2);
-          f.Ls = Ls;
-          f.Le = LeEff;
-          f.Ltot = Ltot;
-          f.Qa = (PI * f.Dp * LeEff * sA.fs + (PI / 4) * f.Dp * f.Dp * sA.qb) / 2.5;
-          f.util = f.N / (f.n * f.Qa);
-          f.pileRM = f.n * Ltot;
-          f.pileVol = f.n * Ltot * (PI / 4) * f.Dp * f.Dp;
-          f.ok = f.util <= 1 + 1e-9 && LeEff <= 40;
-          if (!f.sizeNote && Ls > 0.05) {
-            f.sizeNote = `Includes ${f1v(Ls)} m non-bearing scour zone (IRC:78 Cl. 709.1.4)`;
+
+        // Compute true abutment vertical load, earth thrust & seismic moment at pile cap soffit (never skip stability on piled abutments!)
+        const evalAbutPileLoads = (LxUse, LyUse, tcUse) => {
+          const stAb = window.abutStab(P0, S, ab, { B: LyUse, Lt: LxUse, tf: tcUse, vol: LxUse * LyUse * tcUse, Df: (f.capTopBelow || 0) + tcUse });
+          const RllAb = Math.max(0, ((S && S.Rend) || 0) - (stAb.Rdl || 0));
+          const Nsvc = (stAb.N || 0) + RllAb;
+          const NminSeis = (stAb.seis && stAb.seis.N2) || (stAb.N * 0.8);
+          const MlStat = Math.abs((stAb.Mo || 0) - (stAb.N || 0) * Math.max(0, (stAb.toe || 0) + ab.ts / 2 - LyUse / 2));
+          const MlSeis = Math.abs((stAb.seis && stAb.seis.Mo2) || stAb.Mo || 0);
+          const MlGov = Math.max(stAb.Mo || 0, MlStat, MlSeis * 0.80); // seismic 1.25x allowable -> 0.80x equivalent static
+          const HlGov = Math.max(stAb.Ho || 0, ((stAb.seis && stAb.seis.Hs2) || 0) * 0.80);
+          return { stAb, Nsvc: Math.max(Nsvc, ab.Nab * 0.72), NminSeis, MlGov, HlGov, isSeis: ((stAb.seis && stAb.seis.Hs2) || 0) * 0.80 > (stAb.Ho || 0) };
+        };
+
+        const applyAbutPile = (nxTry, nyTry, nTry, tcTry) => {
+          f.nx = nxTry;
+          f.ny = nyTry;
+          f.n = nTry;
+          f.tc = +(ova && ova.T ? +ova.T : tcTry).toFixed(2);
+          f.Lx = +(ova && ova.L ? +ova.L : Math.max(W + 1.0, (nxTry - 1) * sgap + 2 * edge)).toFixed(2);
+          f.Ly = +(ova && ova.B ? +ova.B : Math.max(2 * edge + Dp, (nyTry - 1) * sgap + 2 * edge)).toFixed(2);
+          const capBotNow = (f.capTopBelow || 0) + f.tc;
+          const LsNow = +Math.max(0, scDepthBelowGL - capBotNow).toFixed(2);
+          const ld = evalAbutPileLoads(f.Lx, f.Ly, f.tc);
+          f.N = +ld.Nsvc.toFixed(1);
+          if (effManShaftLen != null) {
+            const Ltot = +(effManShaftLen + 0.5).toFixed(2);
+            const LeEff = scDepthBelowGL > 0.05 ? +Math.max(0, effManShaftLen - LsNow).toFixed(2) : +effManShaftLen.toFixed(2);
+            f.Ls = scDepthBelowGL > 0.05 ? LsNow : 0;
+            f.Le = LeEff;
+            f.Ltot = Ltot;
+            f.sized = true;
+            if (!f.sizeNote) f.sizeNote = (ova && ova.Len) ? "Size set by you" : `Manual depth ${f1v(+ova.Df)} m (pile ${f1v(Ltot)} m)`;
+          } else {
+            let leNeed = pileEmbed(Dp, sb, (f.N * 1.15) / Math.max(1, f.n));
+            if (ova && ova.m > 1 && !ova.N) {
+              const mAuto = /^(\d+)\s+piles,\s*([\d.]+)/.exec(String(f.autoDesc || ""));
+              if (mAuto && Number.isFinite(parseFloat(mAuto[2]))) leNeed = Math.max(leNeed, parseFloat(mAuto[2]));
+            }
+            if (scDepthBelowGL > 0.05) {
+              // 0.5 m cut-off is inside cap -> physical toe below GL = capBotNow + LsNow + LeEff >= scDepthBelowGL + gripMin
+              const reqShaftBelowCap = Math.max(0, scDepthBelowGL + gripMin - capBotNow);
+              const LeMinBelowScour = Math.max(leNeed, gripMin, reqShaftBelowCap - LsNow);
+              f.Ls = LsNow;
+              f.Le = Math.min(40, Math.ceil(LeMinBelowScour * 2 - 1e-6) / 2);
+              if (!f.sizeNote && LsNow > 0.05) f.sizeNote = `Includes ${f1v(LsNow)} m non-bearing scour zone (IRC:78 Cl. 709.1.4)`;
+            } else {
+              f.Ls = 0;
+              f.Le = Math.min(40, leNeed);
+            }
+            f.Ltot = +(f.Ls + f.Le + 0.5).toFixed(2);
           }
+          f.Qa = (PI * Dp * f.Le * sb.fs + (PI / 4) * Dp * Dp * sb.qb) / 2.5;
+          const phys = _evalPileGroupPhysics(P0, f, {
+            N: f.N, Nmin: ld.NminSeis, Ml: ld.MlGov, Mt: 0, Hl: ld.HlGov, Ht: 0,
+            isSeis: ld.isSeis, isRiver: Boolean(P0.river && P0._abutSubmerged !== false),
+            cB: ab.ts || 1.0, cL: W + 0.5, isCircCol: false, nCol: 1,
+          });
+          // Refine auto pile length for actual corner-pile Pmax & group efficiency!
+          if (effManShaftLen == null && phys && phys.Pmax > phys.QaEff * 1.001) {
+            const leRef = Math.min(40, pileEmbed(Dp, sb, phys.Pmax / Math.max(0.65, phys.etaG || 1.0)));
+            if (leRef > f.Le + 0.05) {
+              f.Le = leRef;
+              f.Ltot = +(f.Ls + f.Le + 0.5).toFixed(2);
+              f.Qa = (PI * Dp * f.Le * sb.fs + (PI / 4) * Dp * Dp * sb.qb) / 2.5;
+              _evalPileGroupPhysics(P0, f, {
+                N: f.N, Nmin: ld.NminSeis, Ml: ld.MlGov, Mt: 0, Hl: ld.HlGov, Ht: 0,
+                isSeis: ld.isSeis, isRiver: Boolean(P0.river && P0._abutSubmerged !== false),
+                cB: ab.ts || 1.0, cL: W + 0.5, isCircCol: false, nCol: 1,
+              });
+            }
+          }
+          f.abStab = ld.stAb;
+          f.vol = +(f.Lx * f.Ly * f.tc).toFixed(3);
+          f.pileRM = +(f.n * f.Ltot).toFixed(2);
+          f.pileVol = +(f.pileRM * (PI / 4) * Dp * Dp).toFixed(3);
+          f.pcc = +((f.Lx + 0.2) * (f.Ly + 0.2) * 0.15).toFixed(3);
+          f.form = +(2 * (f.Lx + f.Ly) * f.tc).toFixed(2);
+          f.exc = +((f.Lx + 1) * (f.Ly + 1) * ((f.capTopBelow || 0) + f.tc + 0.3) * 1.15).toFixed(3);
+          f.ok = Boolean(f.groupPhys ? f.groupPhys.ok : (f.util <= 1 + 1e-9 && f.Le <= 40));
+        };
+
+        let tcAb = f.tc || Math.max(1.5, 1.5 * Dp);
+        if (ova && ova.N) {
+          const gA = _factorPileGrid(ova.N);
+          f.sized = true;
+          applyAbutPile(gA.nx, gA.ny, gA.n, tcAb);
         } else {
-          f.Ls = 0;
+          let nxA = Math.max(2, f.nx || Math.ceil((W + 0.5) / sgap));
+          let nyA = Math.max(2, f.ny || 2);
+          applyAbutPile(nxA, nyA, nxA * nyA, tcAb);
+          if (effManShaftLen == null) {
+            for (let guard = 0; guard < 6 && f.groupPhys && !f.groupPhys.ok; guard++) {
+              if (!f.groupPhys.capOk && !(ova && ova.T) && tcAb < 3.4) tcAb = +(tcAb + 0.2).toFixed(2);
+              else if (nyA < 5 && (f.groupPhys.uAxial > 1 || f.groupPhys.inTension || f.groupPhys.uLat > 1 || f.Le > 30)) nyA++;
+              else if (nxA < Math.max(6, Math.ceil((W + 2.5) / (2.5 * Dp))) && (f.groupPhys.uLat > 1 || f.groupPhys.uAxial > 1)) nxA++;
+              else break;
+              applyAbutPile(nxA, nyA, nxA * nyA, tcAb);
+            }
+          }
         }
-      } else if ((ab.kind === "open" || ab.kind === "raft") && ova && ova.Df) {
+      } else if (ab.kind === "open" || ab.kind === "raft") {
         const f = ab.f;
-        f.Df = +ova.Df;
-        f.excH = +ova.Df;
-        f.exc = (f.B + 1) * ((f.Lt || P0.W + 1) + 1) * f.Df * 1.15;
-        f.sizeNote = "Size set by you";
+        const Lw2 = (ova && ova.L) ? +ova.L : (f.Lt || W + 1.0);
+        let tfUse = (ova && ova.T) ? +ova.T : (f.tf || Math.round(1.2 * (ova.m || 1) * 10) / 10);
+        f.Lt = Lw2;
+        f.tf = tfUse;
+
+        // [1.5] When manual afDf deepens an open/raft abutment, lengthen ab.H so abutStab (Mo ~ H^3) & stem BOQ reflect true buried height!
+        if (ova && ova.Df && +ova.Df > 0) {
+          f.Df = +ova.Df;
+          f.excH = +ova.Df;
+          f.sizeNote = "Size set by you";
+          const dHman = Math.max(0, f.Df - tfUse) - 0.8;
+          if (Math.abs(dHman) > 0.05) {
+            ab.H = +Math.max(3.0, ab._baseH + dHman).toFixed(2);
+            recomputeAbutStem();
+          }
+        }
+
+        // [1.4] Use REAL abutStab (with user afT, actual soil phi/c/gam/submergence, eccentric qmax_st & qmax_seis)!
+        const capAllow = ab.kind === "raft" ? 1.25 * sb.sbc : sb.sbc;
+        if (!(ova && ova.B)) {
+          let Ba = Math.ceil(Math.max(0.6 * ab.H + 1.5, ab.Nab / Math.max(1, sb.sbc * Lw2)) * 4 - 1e-9) / 4;
+          const Bmax = Math.max(1.3 * ab.H + 4.0, Ba + 4.0);
+          for (; Ba <= Bmax + 1e-9; Ba = +(Ba + 0.25).toFixed(2)) {
+            const ftTry = { B: Ba, Lt: Lw2, tf: tfUse, Df: f.Df || (tfUse + 0.8), vol: Lw2 * Ba * tfUse };
+            const stTry = window.abutStab(P0, S, ab, ftTry);
+            if (stTry.ok && stTry.qmax_st <= capAllow && stTry.qmax_seis <= 1.25 * sb.sbc) break;
+          }
+          f.B = Math.ceil(Ba * (ova.m || 1) * 4 - 1e-9) / 4;
+        }
+        f.vol = Lw2 * f.B * tfUse;
+        const stFinal = window.abutStab(P0, S, ab, f);
+        f.qmax = +stFinal.qmax_st.toFixed(1);
+        f.qmin = +stFinal.qmin_st.toFixed(1);
+        f.qmaxSeis = +stFinal.qmax_seis.toFixed(1);
+        f.e = +stFinal.e.toFixed(3);
+        f.e2 = +stFinal.seis.e2.toFixed(3);
+        f.stab = stFinal;
+
+        if (ab.kind === "raft") {
+          const newAbRaft = window.designRaft(P0, {
+            N: stFinal.N, Nu: 1.5 * stFinal.N, Ml: stFinal.Mo, Mt: 0,
+            dB: f.B, dL: Lw2, cB: ab.ts, cL: W + 0.5, pad: false,
+            fill: (stFinal.gs || 18) * ab.H, isRiver: Boolean(stFinal.isSub), scour: 0,
+            ov: Object.assign({}, ova, { B: f.B, L: Lw2 }),
+          });
+          newAbRaft.qmax = f.qmax;
+          newAbRaft.qmin = f.qmin;
+          newAbRaft.qmaxSeis = f.qmaxSeis;
+          newAbRaft.stab = stFinal;
+          if (ova && ova.Df) { newAbRaft.Df = +ova.Df; newAbRaft.exc = (newAbRaft.B + 1) * (newAbRaft.Lt + 1) * newAbRaft.Df * 1.15; }
+          newAbRaft.ok = stFinal.ok && f.qmax <= 1.25 * sb.sbc && f.qmaxSeis <= 1.25 * sb.sbc && newAbRaft.sel;
+          ab.f = newAbRaft;
+        } else {
+          let stOpA = _verifyOpenFootingStruct(P0, f, {
+            N: stFinal.N, Nu: 1.5 * stFinal.N, Ml: stFinal.Mo, Mt: 0,
+            cB: ab.ts, cL: W + 0.5, pad: false, fill: (stFinal.gs || 18) * ab.H,
+          });
+          if (!(ova && ova.T) && stOpA && !stOpA.ok) {
+            for (let tTry = +(tfUse + 0.1).toFixed(2); tTry <= 2.8; tTry = +(tTry + 0.1).toFixed(2)) {
+              f.tf = tTry;
+              f.vol = Lw2 * f.B * tTry;
+              stOpA = _verifyOpenFootingStruct(P0, f, {
+                N: stFinal.N, Nu: 1.5 * stFinal.N, Ml: stFinal.Mo, Mt: 0,
+                cB: ab.ts, cL: W + 0.5, pad: false, fill: (stFinal.gs || 18) * ab.H,
+              });
+              if (stOpA.ok) break;
+            }
+          }
+          if (!(ova && ova.Df)) f.Df = +(f.tf + 0.8).toFixed(2);
+          f.excH = f.Df;
+          f.vol = Lw2 * f.B * f.tf;
+          f.pcc = (f.B + 0.2) * (Lw2 + 0.2) * 0.15;
+          f.form = 2 * (f.B + Lw2) * f.tf;
+          f.exc = (f.B + 1) * (Lw2 + 1) * f.Df * 1.15;
+          f.ok = stFinal.ok && f.qmax <= sb.sbc && f.qmaxSeis <= 1.25 * sb.sbc && (!stOpA || stOpA.ok);
+        }
       }
       return ab;
     };
@@ -2198,16 +3152,24 @@
         if (it.key === "boreS" && it.qty > 0) {
           const isAb = /Abutment/i.test(it.grp || "");
           const fRef = isAb ? (r.ab ? r.ab.f : null) : (r.pier ? r.pier.fnd : r.towerFound);
-          if (fRef && fRef.kind === "pile" && fRef.Ltot > effSoilPre.rockDepth + 0.2) {
-            const soilRatio = clamp(effSoilPre.rockDepth / fRef.Ltot, 0.05, 0.98);
-            const rockRatio = 1 - soilRatio;
-            expandedQ.push(Object.assign({}, it, { qty: +(it.qty * soilRatio).toFixed(2) }));
-            expandedQ.push({
-              grp: it.grp, key: "boreR", Dp: it.Dp || fRef.Dp || 1.2, rock: true,
-              name: String(it.name || "Boring in soil").replace(/in soil/i, "rock socketing (Borehole)"),
-              qty: +(it.qty * rockRatio).toFixed(2), unit: it.unit,
-            });
-            continue;
+          if (fRef && fRef.kind === "pile") {
+            // Subtract pile cap depth (capTopBelow + tc) from rockDepth since pile boring begins at pile cap soffit!
+            const capBotBelow = (fRef.capTopBelow || 0) + (fRef.tc || 1.5);
+            const shaftLen = Math.max(1.0, (fRef.Ltot || 10) - 0.5);
+            const soilShaft = Math.max(0, effSoilPre.rockDepth - capBotBelow);
+            if (shaftLen > soilShaft + 0.2) {
+              const soilRatio = clamp(soilShaft / shaftLen, 0.0, 0.98);
+              const rockRatio = +(1 - soilRatio).toFixed(4);
+              if (soilRatio > 0.01) {
+                expandedQ.push(Object.assign({}, it, { qty: +(it.qty * soilRatio).toFixed(2) }));
+              }
+              expandedQ.push({
+                grp: it.grp, key: "boreR", Dp: it.Dp || fRef.Dp || 1.2, rock: true,
+                name: String(it.name || "Boring in soil").replace(/in soil/i, "rock socketing (Borehole)"),
+                qty: +(it.qty * rockRatio).toFixed(2), unit: it.unit,
+              });
+              continue;
+            }
           }
         }
         expandedQ.push(it);
@@ -2237,6 +3199,14 @@
         sl.is_manual_depth = resA.isManual;
         sl.pier_depth_source = resA.label;
         sl.abut_depth_mode_eff = resA.mode;
+        const sideCapRl = isLeft ? (Pwork.afCapRlL != null ? Pwork.afCapRlL : Pwork.afCapRl) : (Pwork.afCapRlR != null ? Pwork.afCapRlR : Pwork.afCapRl);
+        if (numOk(sideCapRl)) {
+          sl.cap_top_rl_m = +(+sideCapRl).toFixed(3);
+          sl.cap_below_gl_m = +(sl.gl_m - sl.cap_top_rl_m).toFixed(2);
+        } else if (numOk(Pwork.afCapBelow)) {
+          sl.cap_below_gl_m = +(+Pwork.afCapBelow).toFixed(2);
+          sl.cap_top_rl_m = +(sl.gl_m - sl.cap_below_gl_m).toFixed(3);
+        }
         abutResolvedList.push({ sl, isLeft, resA });
       } else {
         const resP = resolvePierDepthForSupport(Pwork, sl, fP, dfP);
@@ -2356,6 +3326,7 @@
 
       if (fP.kind === "pile") {
         const tcP = fP.tc || 1.5;
+        const nUP = Math.max(1, Math.round(fP.nUnits || 1));
         const baseLtot = Math.max(3.5, fP.Ltot || 12.0);
         const perPileLens = pierResolvedList.map(x => {
           const capBot = (x.sl.cap_top_rl_m != null ? x.sl.cap_top_rl_m : x.sl.gl_m) - tcP;
@@ -2369,8 +3340,30 @@
               it.qty = +(it.qty * pileRatio).toFixed(3);
             }
           });
-          fP.Ltot = +(sumLtot / nPr).toFixed(2);
-          fP.pileRM = +((fP.n || 4) * sumLtot).toFixed(1);
+          const avgLtotP = +(sumLtot / nPr).toFixed(2);
+          const avgShaftP = Math.max(1.5, +(avgLtotP - 0.5).toFixed(2));
+          const lsP = fP.Ls || 0;
+          const leEffP = Math.max(0.5, +(avgShaftP - lsP).toFixed(2));
+          const DpP = fP.Dp || 1.2;
+          const sP = soilOf(Pwork);
+          fP.Ltot = avgLtotP;
+          fP.Le = leEffP;
+          // [1.9] Always include fP.nUnits so multi-unit pier pileRM & pileVol are never undercounted!
+          fP.pileRM = +((fP.n || 4) * nUP * sumLtot).toFixed(1);
+          fP.pileVol = +(fP.pileRM * (PI / 4) * DpP * DpP).toFixed(3);
+          fP.Qa = (PI * DpP * leEffP * sP.fs + (PI / 4) * DpP * DpP * sP.qb) / 2.5;
+          if (fP.groupPhys) {
+            _evalPileGroupPhysics(Pwork, fP, {
+              N: fP.groupPhys.N, Nmin: fP.groupPhys.Nmin, Ml: fP.groupPhys.Ml, Mt: fP.groupPhys.Mt,
+              Hl: fP.groupPhys.Hl, Ht: fP.groupPhys.Ht, isRiver: Boolean(Pwork.river),
+              cB: (r.pier && r.pier.best && r.pier.best.d) || 1.2,
+              cL: (r.pier && (r.pier.Lw || (r.pier.best && r.pier.best.Lcap))) || 4.0,
+              isCircCol: Boolean(r.pier && r.pier.isCirc), nCol: (r.pier && r.pier.nCol) || 1,
+            });
+          } else {
+            fP.util = fP.Qa > 1e-6 ? ((fP.N || 0) / Math.max(1, (fP.n || 4) * fP.Qa)) : 9.9;
+          }
+          fP.ok = Boolean(fP.groupPhys ? fP.groupPhys.ok : (fP.util <= 1 + 1e-9 && leEffP <= 40));
         }
         // Also sync Pile Cap pit excavation when Pile Cap Top is lowered below GL!
         const avgCapBelow = pierResolvedList.reduce((a, x) => a + Math.max(0, +(x.sl.cap_below_gl_m || 0)), 0) / nPr;
@@ -2522,8 +3515,10 @@
         const tfA = fA.tf || 1.2;
         const stdSubStemA = 0.8; // Base designAbut builds stem to standard shallow Df0 = tf + 0.8 m
         const avgSubStem = Math.max(0, avgActDfA - tfA);
-        const hRefA = Math.max(3.0, (r.ab && r.ab.H) || Pwork.H || 6.0);
-        const stemRatioA = clamp((hRefA + (avgSubStem - stdSubStemA)) / Math.max(2.0, hRefA), 0.65, 2.5);
+        const baseHAb = (r.ab && r.ab._baseH) || (r.ab && r.ab.H) || Pwork.H || 6.0;
+        const curHAb = Math.max(3.0, (r.ab && r.ab.H) || baseHAb);
+        const targetHAb = +Math.max(3.0, baseHAb + (avgSubStem - stdSubStemA)).toFixed(2);
+        const stemRatioA = clamp(targetHAb / Math.max(2.0, curHAb), 0.65, 2.5);
         if (Math.abs(stemRatioA - 1.0) > 0.008) {
           r.Q.forEach(it => {
             if (it.grp === "Abutments" && it.key !== "fill") {
@@ -2532,6 +3527,35 @@
           });
         }
         fA.Df = avgActDfA;
+        // [1.5] Update ab.H and RE-RUN abutStab & bearing/structural verification whenever manual afRlL/afRlR/afDf deepens open/raft abutment!
+        if (r.ab && Math.abs(targetHAb - curHAb) > 0.05) {
+          const Wab = Pwork.W || 8.5, Dab = (r.S && (r.S.Dsup || r.S.D)) || 1.6;
+          r.ab.H = targetHAb;
+          r.ab.Vstem = (Wab + 0.5) * r.ab.H * r.ab.ts;
+          r.ab.Vwing = 2 * 0.4 * (r.ab.H + Dab) * Math.max(3, 0.9 * r.ab.H) * 0.6;
+          r.ab.Vsuper = r.ab.Vstem + r.ab.Vdirt + r.ab.Vwing;
+          r.ab.Nab = (((r.S && r.S.Rend) || 0) + r.ab.Vsuper * GC) * 1.6;
+          r.ab.fill = Wab * r.ab.H * 0.5 * r.ab.H;
+          r.ab.form = 2 * (Wab + 0.5) * r.ab.H + 2 * (r.ab.Vdirt / 0.4) * 1.0 + (r.ab.Vwing / 0.4) * 2;
+        }
+        if (r.ab && typeof window.abutStab === "function") {
+          const stUpd = window.abutStab(Pwork, r.S, r.ab, fA);
+          fA.qmax = +stUpd.qmax_st.toFixed(1);
+          fA.qmin = +stUpd.qmin_st.toFixed(1);
+          fA.qmaxSeis = +stUpd.qmax_seis.toFixed(1);
+          fA.e = +stUpd.e.toFixed(3);
+          fA.e2 = +stUpd.seis.e2.toFixed(3);
+          fA.stab = stUpd;
+          const stOpUpd = _verifyOpenFootingStruct(Pwork, fA, {
+            N: stUpd.N, Nu: 1.5 * stUpd.N, Ml: stUpd.Mo, Mt: 0,
+            cB: r.ab.ts, cL: (Pwork.W || 8.5) + 0.5, pad: false, fill: (stUpd.gs || 18) * r.ab.H,
+          });
+          if (fA.kind === "raft" && stOpUpd) {
+            fA.Mu = stOpUpd.Mu; fA.Vu = stOpUpd.Vu; fA.Vrd = stOpUpd.Vrd; fA.bars = stOpUpd.bars; fA.barsT = stOpUpd.barsT; fA.d = stOpUpd.d; fA.sel = stOpUpd.ok;
+          }
+          const allowQ = fA.kind === "raft" ? 1.25 * fA.sbc : fA.sbc;
+          fA.ok = stUpd.ok && fA.qmax <= allowQ && fA.qmaxSeis <= 1.25 * fA.sbc && (!stOpUpd || stOpUpd.ok);
+        }
         fA.sizeNote = abutResolvedList.some(x => x.resA.mode.startsWith("individual"))
           ? `Custom abutment RLs (${abutResolvedList.map(x => `${x.sl.name}:${f1v(x.sl.eff_df_m)}m`).join(", ")})`
           : `Manual founding depth ${f1v(avgActDfA)} m`;
@@ -2641,8 +3665,59 @@
       }
     }
 
-    // Full Enhanced Auto Foundation Selection (evaluates IRC:78 2.0m scour grip, bank GL, abutment scour & buoyancy!)
-    if (kind === "norm" && fp === "auto" && !Pwork._inAutoTrial && typeof FOUND_OPTS !== "undefined") {
+    // Full Enhanced Auto Foundation Selection (Norm AND Long-span bridges: evaluates IRC:78 2.0m scour grip, bank GL, liquefaction, buoyancy & cofferdam!)
+    if ((kind === "norm" || kind === "long") && fp === "auto" && !Pwork._inAutoTrial && typeof FOUND_OPTS !== "undefined") {
+      if (kind === "long") {
+        const manPierActiveL = hasManualPierDepth(Pwork);
+        const manAbutActiveL = hasManualAbutDepth(Pwork);
+        const runsL = FOUND_OPTS.map(o => {
+          const pCandL = Object.assign({}, Pwork, {
+            found: o,
+            foundPier: o,
+            foundAbut: fa === "auto" ? o : fa,
+            _auto: fa === "auto" && !manPierActiveL && !manAbutActiveL,
+            _inAutoTrial: true,
+          });
+          ["B", "L", "T", "N", "NW", "D"].forEach(k => { delete pCandL["pf" + k]; });
+          if (!manPierActiveL) { delete pCandL.pfDf; delete pCandL.pfLen; }
+          return _enhancedAnalyze("long", _origAnalyzeLong, pCandL, R0, A0);
+        });
+        const scArrL = runsL.map(rc => {
+          const bad = _enhancedFoundFails(rc);
+          const mu = rc.checks
+            .filter(c => /oundation|^Abutment$/.test(c.group) || /buoyancy|liquefaction/i.test(c.label))
+            .reduce((m, c) => Math.max(m, c.util), 0);
+          return { fails: bad.length, mu, cost: rc.total, bad };
+        });
+        const okIdxL = scArrL.map((s, idx) => (s.fails === 0 ? idx : -1)).filter(idx => idx >= 0);
+        const biL = okIdxL.length
+          ? okIdxL.reduce((a, b) => (scArrL[b].cost < scArrL[a].cost ? b : a))
+          : scArrL.map((_, idx) => idx).reduce((a, b) => (scArrL[b].fails < scArrL[a].fails || (scArrL[b].fails === scArrL[a].fails && scArrL[b].mu < scArrL[a].mu)) ? b : a);
+        const bestL = runsL[biL];
+        bestL.P.found = "auto";
+        bestL.P.foundPier = "auto";
+        bestL.P.foundAbut = fa;
+        bestL.autoFound = {
+          chosen: FOUND_OPTS[biL],
+          anyPass: okIdxL.length > 0,
+          list: runsL.map((rc, idx) => ({
+            o: FOUND_OPTS[idx],
+            label: FOUND_LABEL[FOUND_OPTS[idx]],
+            fails: scArrL[idx].fails,
+            cost: rc.total,
+            ok: scArrL[idx].fails === 0,
+            rows: rc.towerFound ? foundRows(rc.towerFound) : [],
+            abRows: rc.ab ? foundRows(rc.ab.f) : [],
+            failing: scArrL[idx].bad.map(c => c.label),
+          })),
+        };
+        bestL.notes = Array.from(new Set((bestL.notes || []).concat([
+          okIdxL.length
+            ? `Foundation auto-selected: ${FOUND_LABEL[FOUND_OPTS[biL]]}, the cheapest option whose IRC:78 foundation, scour & liquefaction checks all pass.`
+            : `No foundation option passes every foundation check. Closest shown: ${FOUND_LABEL[FOUND_OPTS[biL]]}.`,
+        ]).filter(Boolean)));
+        return bestL;
+      }
       const Ps = Object.assign({}, Pwork);
       Ps.Wc = Ps.wcOv > 0 ? Ps.wcOv : WC_BY_LANES[Ps.lanes];
       Ps.W = Ps.Wc + 1.0 + (Ps.footWOv > 0 ? Ps.footWOv : 1.5) * Ps.foot;
@@ -2741,14 +3816,26 @@
         ? +Math.max(0, ...activeScourAbSls.map(s => s.gl_m - ctx.abutScourRL)).toFixed(2)
         : 0;
       const dScAb = ctx.dAbutBelowHfl || ctx.effScour || 4;
-      const dpHint = fp === "pile10" || fa === "pile10" ? 1.0 : fp === "pile15" || fa === "pile15" ? 1.5 : fp === "pile20" || fa === "pile20" ? 2.0 : 1.2;
+      // [1.10] Separate pier vs abutment pile diameter hint (never let fp override explicit fa!)
+      const faEff = fa === "auto" ? fp : fa;
+      const dpHint = faEff === "pile10" ? 1.0 : faEff === "pile15" ? 1.5 : faEff === "pile20" ? 2.0 : 1.2;
       const gripPileAb = Math.max(3.5, Math.min(6.0, +(Math.max(3 * dpHint, dScAb / 3)).toFixed(2)));
       const surveyHMap = (ctx.isSurvey && ctx.supportLevels.length >= 2)
         ? ctx.supportLevels.map(s => ({ xRel: +(s.chainage_m - ctx.x0).toFixed(3), h: s.height_m }))
         : null;
+      // [1.1] Pass real per-pier GL map & reference GL so _governingCustomCapBelowGL never uses glRef = 0.0 in Survey Mode!
+      const pierGlMap = {};
+      pierSls.forEach(s => { if (s && s.name && numOk(s.gl_m)) pierGlMap[s.name] = +s.gl_m; });
+      const refPierGlVal = pierSls.length
+        ? +(pierSls.reduce((a, s) => a + (+s.gl_m || 0), 0) / pierSls.length).toFixed(3)
+        : (numOk(ctx.deepestBed) ? +ctx.deepestBed : 0.0);
+      const anyAbSubmerged = Boolean(Pwork.river && (!riverAwareLoc || !abSls.length || abSls.some(s => !s.abut_outside_river)));
       const pBuilt = Object.assign({}, Pwork, {
         _skipFoundSync: true,
         _surveyHMap: surveyHMap,
+        _pierGlMap: pierGlMap,
+        _refPierGl: refPierGlVal,
+        _abutSubmerged: anyAbSubmerged,
         _abutScourDepthBelowGL: maxAbScourGL,
         _abutGripPile: gripPileAb,
         H: ctx.isSurvey ? clamp(ctx.maxPierH, 3, 40) : Pwork.H,
@@ -2806,15 +3893,52 @@
 
     if (!Pwork._noSplitMerge && fa !== fp && r.ab && (fp !== "auto" || (r.autoFound && r.autoFound.chosen !== fa))) {
       try {
-        const abRunOpt = fa === "auto" ? "pile12" : fa;
-        const Pab = Object.assign({}, Panalyze, {
-          found: abRunOpt,
-          foundPier: abRunOpt,
-          foundAbut: abRunOpt,
-          _auto: fa === "auto" && !hasManualAbutDepth(Pwork),
-          _noSplitMerge: true,
-        });
-        mergeAbutRun(Pab, `Abutment uses ${FOUND_LABEL[abRunOpt] || abRunOpt}`, null);
+        if (fa === "auto" && typeof FOUND_OPTS !== "undefined") {
+          // [1.10] Mixed auto abutment selection: sweep across FOUND_OPTS to pick cheapest passing abutment instead of hardcoding pile12!
+          const abCands = FOUND_OPTS.map(optA => {
+            const pTry = Object.assign({}, Panalyze, {
+              found: optA,
+              foundPier: optA,
+              foundAbut: optA,
+              _auto: fa === "auto" && !hasManualAbutDepth(Pwork),
+              _noSplitMerge: true,
+              _inAutoTrial: true,
+            });
+            ["B", "L", "T", "N", "NW", "D"].forEach(k => { delete pTry["af" + k]; });
+            if (!hasManualAbutDepth(Pwork)) { delete pTry.afDf; delete pTry.afLen; }
+            const prepCl = prep ? { spanS: (prep.spanS || []).map(Si => Object.assign({}, Si, { checks: (Si.checks || []).slice() })), spanE: prep.spanE, noAlts: true } : undefined;
+            const rTry = _enhancedAnalyze(kind, origFn, pTry, R0, A0, prepCl);
+            const abBad = (rTry.checks || []).filter(c => c.status === "fail" && (c.group === "Abutment" || /Abutment/i.test(c.label || "")));
+            const abMu = (rTry.checks || []).filter(c => c.group === "Abutment").reduce((m, c) => Math.max(m, +c.util || 0), 0);
+            const abCost = ((rTry.byGrp && rTry.byGrp["Abutments"]) || 0) + ((rTry.byGrp && rTry.byGrp["Abutment foundations"]) || 0);
+            return { optA, rTry, fails: abBad.length, mu: abMu, cost: abCost || rTry.total || 1e12 };
+          });
+          const okAb = abCands.filter(x => x.fails === 0);
+          const pickAb = okAb.length
+            ? okAb.reduce((a, b) => (b.cost < a.cost ? b : a))
+            : abCands.reduce((a, b) => (b.fails < a.fails || (b.fails === a.fails && b.mu < a.mu)) ? b : a);
+          if (pickAb && pickAb.rTry && pickAb.rTry.ab) {
+            const rAb = pickAb.rTry;
+            r.ab = rAb.ab;
+            r.abL = rAb.abL || rAb.ab;
+            r.abR = rAb.abR || rAb.ab;
+            const keepAb = c => !(c.group === "Abutment");
+            r.checks = r.checks.filter(keepAb).concat(rAb.checks.filter(c => c.group === "Abutment"));
+            r.Q = r.Q.filter(q => q.grp !== "Abutments" && q.grp !== "Abutment foundations")
+              .concat(rAb.Q.filter(q => q.grp === "Abutments" || q.grp === "Abutment foundations"));
+            if (r.autoFound) r.autoFound.abNote = `Abutment auto-selected: ${FOUND_LABEL[pickAb.optA] || pickAb.optA}`;
+          }
+        } else {
+          const abRunOpt = fa;
+          const Pab = Object.assign({}, Panalyze, {
+            found: abRunOpt,
+            foundPier: abRunOpt,
+            foundAbut: abRunOpt,
+            _auto: fa === "auto" && !hasManualAbutDepth(Pwork),
+            _noSplitMerge: true,
+          });
+          mergeAbutRun(Pab, `Abutment uses ${FOUND_LABEL[abRunOpt] || abRunOpt}`, null);
+        }
       } catch (e) {}
     }
 
@@ -2970,23 +4094,10 @@
       }
     }
 
-    // Abutment Type adjustments (spill-through or counterfort)
+    // Abutment Type BOQ adjustments (spill-through earth-pressure reduction & counterfort mass are already modeled directly inside window.abutStab!)
     if (Pwork.abutType === "spill" && r.ab) {
-      r.checks.forEach(c => {
-        if (c.group === "Abutment" && /Overturning|Sliding|Bearing/.test(c.label)) {
-          c.util = +(c.util * 0.62).toFixed(3);
-          c.status = c.util > 1 ? "fail" : c.util > 0.95 ? "warn" : "ok";
-          c.note = (c.note || "") + " Spill-through open abutment reduces active earth thrust.";
-        }
-      });
       r.Q.forEach(q => { if (q.grp === "Abutments" && (q.key.startsWith("c") || q.key === "fill")) q.qty *= (q.key === "fill" ? 0.55 : 0.72); });
     } else if (Pwork.abutType === "counterfort" && r.ab && r.ab.H > 6.5) {
-      r.checks.forEach(c => {
-        if (c.group === "Abutment" && /Overturning|Sliding/.test(c.label)) {
-          c.util = +(c.util * 0.85).toFixed(3);
-          c.status = c.util > 1 ? "fail" : c.util > 0.95 ? "warn" : "ok";
-        }
-      });
       r.Q.forEach(q => { if (q.grp === "Abutments" && q.key === "rebar") q.qty *= 1.12; });
     }
 
@@ -3112,30 +4223,381 @@
       `IRC:112 Table 14.2 minimum grade for '${Pwork.exposure || "moderate"}' exposure = M${minG}; minimum selected concrete grade = M${minChosen}.`
     ));
 
-    // Borehole & Buoyancy screening
+    // Borehole & Buoyancy screening + Full Stage-1 Foundation Check Sync
     const effSoil = computeBoreholeSoil(Pwork);
-    if (Pwork.river || (effSoil.gwtDepth != null && effSoil.gwtDepth < 4.5)) {
-      const openFnds = [];
-      const fP = r.pier ? r.pier.fnd : null;
-      const fA = r.ab ? r.ab.f : null;
-      if (fP && (fP.kind === "open" || fP.kind === "raft")) openFnds.push({ tag: "Pier", f: fP });
-      if (fA && (fA.kind === "open" || fA.kind === "raft")) openFnds.push({ tag: "Abutment", f: fA });
-      if (openFnds.length) {
-        const worst = openFnds.reduce((a, b) => ((b.f.qmax / Math.max(1, b.f.sbc)) > (a.f.qmax / Math.max(1, a.f.sbc)) ? b : a));
-        const uB = clamp(worst.f.qmax / Math.max(1, worst.f.sbc * 1.1), 0.35, 1.35);
-        r.checks.push(chk(
-          "Geotech / Borehole",
-          `Open/raft submerged buoyancy & sliding check (${openFnds.map(x => x.tag).join(" & ")})`,
-          uB,
-          `q_max = ${f0v(worst.f.qmax)} kPa (${worst.tag})`,
-          `≤ ${f0v(worst.f.sbc * 1.1)} kPa submerged`,
-          "Submerged effective unit weight γ' applied against bearing & sliding under flood/GWT.",
-          `Submerged footing check on ${worst.tag}: q_max = ${f0v(worst.f.qmax)} kPa vs submerged safe bearing ${f0v(worst.f.sbc * 1.1)} kPa.`
+
+    _recalcTotalsAndFounding(r, Pwork, R0, A0, siteCtx);
+
+    // [1.3, 1.4, 1.7, 1.8, 1.9] Sync Pier & Abutment Foundation Checks with Real Physics AFTER final founding depths & BOQ sync!
+    const _replaceOrPushCheck = (grpMatch, labelRx, newChk) => {
+      if (!newChk || !Array.isArray(r.checks)) return;
+      const idx = r.checks.findIndex(c => c.group === grpMatch && labelRx.test(c.label || ""));
+      if (idx >= 0) r.checks[idx] = newChk;
+      else r.checks.push(newChk);
+    };
+
+    // (A) Pier Foundation Checks (Piles: Pmax/QaEff, Uplift, Lateral, Cap IRC:112; Open: Flexure/Shear/Punching; Multi-unit reporting)
+    if (r.pier && r.pier.fnd && Pwork.type !== "boxb") {
+      const fP = r.pier.fnd;
+      if (fP.kind === "pile" && fP.groupPhys) {
+        const gp = fP.groupPhys;
+        const nUP = Math.max(1, Math.round(fP.nUnits || 1));
+        const totPiles = fP.n * nUP;
+        _replaceOrPushCheck("Pier foundation", /^Pile capacity per pile/i, chk(
+          "Pier foundation",
+          "Pile capacity per pile (moment-distributed P_max & IS:2911 η)",
+          gp.uAxial,
+          `P_max = ${f0v(gp.Pmax)} kN (avg ${f0v(gp.Pavg)})`,
+          `${f0v(gp.QaEff)} kN${gp.etaG < 0.995 ? ` (η=${f2v(gp.etaG)})` : ""}`,
+          `${totPiles} bored piles${nUP > 1 ? ` (${nUP}×${fP.n})` : ""} Ø${f0v(fP.Dp * 1000)} mm (${fP.ny}×${fP.nx}), ${f1v(fP.Le)} m embedded; P_i = N/n ± M_l·x/Σx² ± M_t·y/Σy² with IS:2911 group efficiency η = ${f2v(gp.etaG)}.`,
+          `N = ${f0v(gp.N)} kN, M_l = ${f0v(gp.Ml)} kNm (+${f0v(gp.dPl)} kN), M_t = ${f0v(gp.Mt)} kNm (+${f0v(gp.dPt)} kN) → P_max = ${f0v(gp.Pmax)} kN vs Qa,eff = ${f0v(gp.Qa)} × ${f2v(gp.etaG)} = ${f0v(gp.QaEff)} kN.`,
+          gp.uAxial > 1 ? "fail" : null
+        ));
+        _replaceOrPushCheck("Pier foundation", /Pile uplift \/ tension/i, chk(
+          "Pier foundation",
+          "Pile uplift / tension check (P_min, IS:2911)",
+          gp.inTension ? gp.uTens : Math.max(0.15, 1 - clamp(gp.Pmin / Math.max(1, gp.Pavg), 0, 0.85)),
+          gp.inTension ? `Tension ${f0v(Math.abs(gp.Pmin))} kN` : `Comp. ${f0v(gp.Pmin)} kN`,
+          gp.inTension ? `≤ ${f0v(gp.Qtens)} kN uplift` : "≥ 0 kN (no uplift)",
+          gp.inTension
+            ? `Outer pile experiences net uplift under seismic/overturning moment; checked against 70% skin-friction tension capacity + submerged weight (Q_tens = ${f0v(gp.Qtens)} kN).`
+            : "All piles remain in net compression under governing moment combination.",
+          `P_min = N_min/n − ΔP_l − ΔP_t = ${f0v(gp.Pmin)} kN; Q_tens = ${f0v(gp.Qtens)} kN.`,
+          gp.inTension ? (gp.uTens > 1 ? "fail" : "warn") : "ok"
+        ));
+        _replaceOrPushCheck("Pier foundation", /Pile lateral load capacity/i, chk(
+          "Pier foundation",
+          "Pile lateral load capacity per pile (IS:2911 / IRC:78)",
+          gp.uLat,
+          `${f0v(gp.Hpile)} kN / pile`,
+          `≤ ${f0v(gp.Hallow)} kN / pile`,
+          `Total pier lateral shear H = ${f0v(gp.Htot)} kN shared across ${fP.n} piles (fixed-head fixity z_f = ${f1v(gp.zf)} m, L_eq = ${f1v(gp.Leq)} m).`,
+          `Governing minimum of IS:2911 deflection limit, Broms soil lateral capacity, and RC pile shaft bending capacity = ${f0v(gp.Hallow)} kN/pile.`
+        ));
+        _replaceOrPushCheck("Pier foundation", /Pile cap flexure, shear/i, chk(
+          "Pier foundation",
+          "Pile cap flexure, shear & punching (IRC:112)",
+          gp.uCapMax,
+          `M_u=${f0v(gp.MuCap)} kNm/m · V_u=${f0v(gp.VuCap)} kN/m · v_Ed=${f2v(Math.max(gp.vEdCol, gp.vEdPile))} MPa`,
+          `V_Rd=${f0v(gp.VrdCap)} kN/m · v_Rd=${f2v(gp.vRdCol)} MPa (tc=${f2v(fP.tc)}m)`,
+          `IRC:112 pile cap structural verification: flexure (Ast=${f0v(gp.AstCap)} mm²/m), one-way shear (β_v=${f2v(gp.betaV)}), and punching shear at 2d (β=${f2v(gp.betaEcc)}).`,
+          `d = ${f0v(gp.dCapMm)} mm; u_flex=${f2v(gp.uCapFlex)}, u_shear=${f2v(gp.uCapShear)}, u_punch=${f2v(gp.uCapPun)}.`,
+          gp.capOk ? null : "fail"
+        ));
+      } else if (fP.kind === "open" && fP.structChk) {
+        const scO = fP.structChk;
+        _replaceOrPushCheck("Pier foundation", /^Bearing pressure, max edge/i, chk(
+          "Pier foundation",
+          "Bearing pressure, max edge",
+          fP.qmax / Math.max(1, 1.25 * fP.sbc),
+          f0v(fP.qmax) + " kPa",
+          f0v(1.25 * fP.sbc) + " kPa",
+          `Open footing ${f2v(fP.B)} × ${f2v(fP.Lt)} m, ${f2v(fP.tf)} m thick. 25 % increase for seismic and wind (IRC:78).`,
+          `SBC = ${f0v(fP.sbc)} kPa. q_max = ${f0v(fP.qmax)} kPa, q_min = ${f0v(fP.qmin || 0)} kPa.`
+        ));
+        _replaceOrPushCheck("Pier foundation", /Open footing: flexure/i, chk(
+          "Pier foundation",
+          "Open footing: flexure & minimum steel (IRC:112)",
+          scO.uFlex,
+          `M_u = ${f0v(scO.Mu)} kNm/m (${scO.bars.text})`,
+          `Ast ≥ ${f0v(scO.Ast)} mm²/m`,
+          `Favorable self-weight factored at 1.0 (IRC:6 Table B.2). Bottom ${scO.bars.text}, top/dist ${scO.barsT.text}.`,
+          `d = ${f0v(scO.d)} mm, projection = ${f2v(scO.proj)} m.`
+        ));
+        _replaceOrPushCheck("Pier foundation", /Open footing: one-way shear/i, chk(
+          "Pier foundation",
+          "Open footing: one-way shear at d (IRC:112 cl. 10.3.2)",
+          scO.uShear,
+          `${f0v(scO.Vu)} kN/m`,
+          `≤ ${f0v(scO.Vrd)} kN/m`,
+          "One-way concrete shear without links at distance d from column/wall face.",
+          `d = ${f0v(scO.d)} mm, τ_c = ${f2v(scO.vc)} MPa.`
+        ));
+        _replaceOrPushCheck("Pier foundation", /Open footing: punching shear/i, chk(
+          "Pier foundation",
+          "Open footing: punching shear at 2d (IRC:112 cl. 10.4)",
+          scO.uPun,
+          `${f2v(scO.vPun)} MPa`,
+          `≤ ${f2v(scO.vRun)} MPa`,
+          `Rounded control perimeter u_1 = ${f1v(scO.u1)} m at 2d with IRC:112 eccentricity factor β = ${f2v(scO.betaPun)} (includes single-column local check).`,
+          `v_Ed = ${f2v(scO.vPun)} MPa vs v_Rd,c = ${f2v(scO.vRun)} MPa.`
+        ));
+      } else if (fP.kind === "well") {
+        _replaceOrPushCheck("Pier foundation", /^Bearing pressure at the well base/i, chk(
+          "Pier foundation",
+          "Bearing pressure at the well base",
+          fP.qmax / Math.max(1, fP.allow || (1.25 * fP.sbc)),
+          f0v(fP.qmax) + " kPa",
+          f0v(fP.allow || (1.25 * fP.sbc)) + " kPa",
+          `${fP.nW} circular well${fP.nW > 1 ? "s" : ""}, Ø${f1v(fP.D)} m, founded ${f1v(fP.Df)} m below bed (grip ${f1v(fP.de)} m). Gross allowable = 1.25×(SBC + γ'·d_e) capped by IS:6403.`,
+          `q_max = ${f0v(fP.qmax)} kPa, q_min = ${f0v(fP.qmin)} kPa, q_allow = ${f0v(fP.allow)} kPa.`
+        ));
+        _replaceOrPushCheck("Pier foundation", /^Well grip length below scour/i, chk(
+          "Pier foundation",
+          "Well grip length below scour (IRC:78 cl. 705.2)",
+          fP.de <= 0 ? 2.5 : (fP.grip / Math.max(0.1, fP.de)),
+          `${f1v(fP.de)} m`,
+          `≥ ${f1v(fP.grip)} m`,
+          `Safe non-negative embedment d_e = max(0, D_f − scour) = ${f1v(fP.de)} m checked against IRC:78 minimum grip ${f1v(fP.grip)} m.`,
+          `D_f = ${f1v(fP.Df)} m, scour = ${f1v(fP.scour)} m, net (K_p − K_a) lateral FS = ${f2v(fP.latFS)}.`
         ));
       }
     }
 
-    _recalcTotalsAndFounding(r, Pwork, R0, A0, siteCtx);
+    // (B) Abutment Checks (Open/Raft real abutStab + real Df/submerged IS:6403 + Open Struct; Piled Abutment full group/uplift/lateral/cap checks!)
+    if (r.ab && r.ab.f && Pwork.type !== "boxb") {
+      const fA = r.ab.f;
+      const riverAwareAbChk = Pwork.abutRiverAware !== false;
+      const abSlsChk = (siteCtx.supportLevels && siteCtx.supportLevels.length >= 2)
+        ? [siteCtx.supportLevels[0], siteCtx.supportLevels[siteCtx.supportLevels.length - 1]]
+        : [];
+      const anyAbInRiver = !riverAwareAbChk || !abSlsChk.length || abSlsChk.some(s => !s.abut_outside_river);
+      const govDfAb = abSlsChk.length
+        ? Math.max(0.6, Math.min(...abSlsChk.map(s => (Number.isFinite(s.eff_df_m) && s.eff_df_m > 0.2 ? s.eff_df_m : (fA.Df || 2.0)))))
+        : (fA.Df || ((fA.tf || 1.2) + 0.8));
+      const abSubmerged = Boolean((Pwork.river && anyAbInRiver) || (effSoil.gwtDepth != null && effSoil.gwtDepth < govDfAb));
+
+      if (fA.kind === "open" || fA.kind === "raft") {
+        const Pst = Object.assign({}, Pwork, { _abutSubmerged: abSubmerged });
+        const st = window.abutStab(Pst, r.S, r.ab, fA);
+        fA.qmax = +st.qmax_st.toFixed(1);
+        fA.qmin = +st.qmin_st.toFixed(1);
+        fA.qmaxSeis = +st.qmax_seis.toFixed(1);
+        fA.stab = st;
+        const slideNote = st.Rcoh > 0
+          ? `Base μ = ${f2v(st.mu)} (φ=${f0v(st.phiBase)}°) + cohesive adhesion c_a = ${f1v(st.ca)} kPa (R_coh = ${f0v(st.Rcoh)} kN).`
+          : `Base friction μ = min(0.50, tan ${f0v(st.phiBase)}°) = ${f2v(st.mu)} between footing and soil.`;
+
+        _replaceOrPushCheck("Abutment", /^Overturning, dead load/i, chk(
+          "Abutment",
+          "Overturning, dead load (IRC:78, FS ≥ 2.0)",
+          2.0 / Math.max(0.05, st.fsOT),
+          f2v(st.fsOT),
+          "≥ 2.0",
+          `Earth pressure Ka = ${f2v(st.Ka)} (φ_bf=${f0v(st.phiBf)}°, γ=${f1v(st.gs)} kN/m³${st.isSub ? " submerged" : ""}) on H_s = ${f1v(st.Hs)} m (t_f = ${f2v(fA.tf)} m) with 1.2 m surcharge.${Pwork.abutType === "spill" ? " Spill-through open abutment reduces active thrust (0.62×)." : ""}`,
+          `Full width W_b = ${f2v(st.Wb)} m: M_r = ${f0v(st.Mr)} kNm, M_o = ${f0v(st.Mo)} kNm about the toe.`
+        ));
+        _replaceOrPushCheck("Abutment", /^Sliding, dead load/i, chk(
+          "Abutment",
+          "Sliding, dead load (IRC:78, FS ≥ 1.5)",
+          1.5 / Math.max(0.05, st.fsSlide),
+          f2v(st.fsSlide),
+          "≥ 1.5",
+          slideNote,
+          `Full width W_b = ${f2v(st.Wb)} m: H = ${f0v(st.Ho)} kN, N = ${f0v(st.N)} kN, R_slide = ${f0v(st.Rslide)} kN.`
+        ));
+        _replaceOrPushCheck("Abutment", /^Resultant within middle third/i, chk(
+          "Abutment",
+          "Resultant within middle third (e ≤ B/6)",
+          Math.abs(st.e) / Math.max(0.1, fA.B / 6),
+          f2v(Math.abs(st.e)) + " m",
+          "≤ " + f2v(fA.B / 6) + " m",
+          "No tension under the footing under dead load plus earth pressure.",
+          `e = B/2 − (M_r − M_o)/N = ${f2v(st.e)} m; q_max = ${f0v(st.qmax_st)} kPa, q_min = ${f0v(st.qmin_st)} kPa.`
+        ));
+        const se = st.seis;
+        _replaceOrPushCheck("Abutment", /^Overturning, seismic case/i, chk(
+          "Abutment",
+          "Overturning, seismic case (IRC:78, FS ≥ 1.5)",
+          1.5 / Math.max(0.05, se.fsOT2),
+          f2v(se.fsOT2),
+          "≥ 1.5",
+          `Zone ${Pwork.zone}, Ah = ${f2v(se.Ah)}, Av = ${f2v(se.Av)}. Mononobe–Okabe Kae = ${f2v(se.Kae)} (φ_bf=${f0v(st.phiBf)}°) + abutment, backfill & deck inertia.`,
+          `Full width W_b = ${f2v(st.Wb)} m: M_r = ${f0v(se.Mr2)} kNm (weights × (1−Av)); M_o = ${f0v(se.Mo2)} kNm about the toe.`
+        ));
+        _replaceOrPushCheck("Abutment", /^Sliding, seismic case/i, chk(
+          "Abutment",
+          "Sliding, seismic case (IRC:78, FS ≥ 1.25)",
+          1.25 / Math.max(0.05, se.fsSlide2),
+          f2v(se.fsSlide2),
+          "≥ 1.25",
+          slideNote + " Passive resistance ignored.",
+          `Full width W_b = ${f2v(st.Wb)} m: H = ${f0v(se.Hs2)} kN, N = ${f0v(se.N2)} kN, R_slide = ${f0v(se.Rslide2)} kN.`
+        ));
+        _replaceOrPushCheck("Abutment", /^Resultant within the middle two-thirds/i, chk(
+          "Abutment",
+          "Resultant within the middle two-thirds, seismic case (e ≤ B/3)",
+          Math.abs(se.e2) / Math.max(0.1, fA.B / 3),
+          f2v(Math.abs(se.e2)) + " m",
+          "≤ " + f2v(fA.B / 3) + " m",
+          "Seismic case allows resultant within middle two-thirds of base.",
+          `e_seis = ${f2v(se.e2)} m; q_max,seis = ${f0v(st.qmax_seis)} kPa vs 1.25×SBC = ${f0v(1.25 * fA.sbc)} kPa.`
+        ));
+
+        // [1.7] IS:6403 bearingCapCheck using ACTUAL fA.Df (incl. afDf/afRlL/afRlR) and TRUE submerged flag!
+        const abAllowStatic = fA.kind === "raft" ? 1.25 * fA.sbc : fA.sbc;
+        const uEccStatic = st.qmax_st / Math.max(1, abAllowStatic);
+        const uEccSeis = st.qmax_seis / Math.max(1, 1.25 * fA.sbc);
+        const govQForBC = uEccSeis > uEccStatic ? st.qmax_seis : st.qmax_st;
+        const govFacBC = uEccSeis > uEccStatic ? 1.25 : (fA.kind === "raft" ? 1.25 : 1.0);
+        if (typeof bearingCapCheck === "function") {
+          _replaceOrPushCheck(
+            "Abutment",
+            /Bearing pressure against the bearing capacity \(IS 6403\)/i,
+            bearingCapCheck("Abutment", Pwork, govQForBC, Math.min(fA.B, fA.Lt || Pwork.W + 1), Math.max(fA.B, fA.Lt || Pwork.W + 1), govDfAb, "rect", abSubmerged, govFacBC, fA.kind === "raft" ? "raft" : "footing")
+          );
+        }
+        _replaceOrPushCheck("Abutment", /^Bearing pressure$/i, chk(
+          "Abutment",
+          "Bearing pressure (eccentric q_max = N/BL·(1 + 6e/B))",
+          Math.max(uEccStatic, uEccSeis),
+          `Static ${f0v(st.qmax_st)} / Seis ${f0v(st.qmax_seis)} kPa`,
+          `≤ ${f0v(abAllowStatic)} / ${f0v(1.25 * fA.sbc)} kPa`,
+          `${fA.kind === "raft" ? "Raft" : "Open footing"} ${f2v(fA.B)} × ${f2v(fA.Lt)} × ${f2v(fA.tf)} m (Df = ${f2v(govDfAb)} m) under ${f1v(r.ab.H)} m abutment.`,
+          `Static q_max = ${f0v(st.qmax_st)} kPa (q_min = ${f0v(st.qmin_st)} kPa, e = ${f2v(st.e)} m); Seismic q_max = ${f0v(st.qmax_seis)} kPa (e_seis = ${f2v(se.e2)} m).`
+        ));
+        if (fA.kind === "open" && fA.structChk) {
+          const scOA = fA.structChk;
+          _replaceOrPushCheck("Abutment", /Open footing: flexure/i, chk(
+            "Abutment",
+            "Open footing: flexure & minimum steel (IRC:112)",
+            scOA.uFlex,
+            `M_u = ${f0v(scOA.Mu)} kNm/m (${scOA.bars.text})`,
+            `Ast ≥ ${f0v(scOA.Ast)} mm²/m`,
+            `Heel/toe cantilever checked with favorable relieving pressure & self-weight factored at 1.0 (IRC:6 Table B.2).`,
+            `d = ${f0v(scOA.d)} mm, governing arm = ${f2v(scOA.proj)} m.`
+          ));
+          _replaceOrPushCheck("Abutment", /Open footing: one-way shear/i, chk(
+            "Abutment",
+            "Open footing: one-way shear at d (IRC:112 cl. 10.3.2)",
+            scOA.uShear,
+            `${f0v(scOA.Vu)} kN/m`,
+            `≤ ${f0v(scOA.Vrd)} kN/m`,
+            "One-way concrete shear without links on toe/heel cantilever.",
+            `d = ${f0v(scOA.d)} mm, τ_c = ${f2v(scOA.vc)} MPa.`
+          ));
+        }
+      } else if (fA.kind === "pile" && fA.groupPhys) {
+        // Re-sync abutment pile group physics if manual afRlL/afRlR changed Le/Qa during _recalcTotalsAndFounding
+        const gpA = _evalPileGroupPhysics(Pwork, fA, {
+          N: fA.groupPhys.N, Nmin: fA.groupPhys.Nmin, Ml: fA.groupPhys.Ml, Mt: 0,
+          Hl: fA.groupPhys.Hl, Ht: 0, isSeis: fA.groupPhys.Hl > 0, isRiver: abSubmerged,
+          cB: r.ab.ts || 1.0, cL: (Pwork.W || 8.5) + 0.5, isCircCol: false, nCol: 1,
+        });
+        _replaceOrPushCheck("Abutment", /^Pile capacity per pile/i, chk(
+          "Abutment",
+          "Pile capacity per pile (moment-distributed P_max & IS:2911 η)",
+          gpA.uAxial,
+          `P_max = ${f0v(gpA.Pmax)} kN (avg ${f0v(gpA.Pavg)})`,
+          `${f0v(gpA.QaEff)} kN${gpA.etaG < 0.995 ? ` (η=${f2v(gpA.etaG)})` : ""}`,
+          `${fA.n} bored piles Ø${f0v(fA.Dp * 1000)} mm (${fA.ny}×${fA.nx}), ${f1v(fA.Le)} m embedded; includes abutment earth-pressure & seismic overturning moment.`,
+          `N = ${f0v(gpA.N)} kN, M_l = ${f0v(gpA.Ml)} kNm (+${f0v(gpA.dPl)} kN/pile) → P_max = ${f0v(gpA.Pmax)} kN vs Qa,eff = ${f0v(gpA.QaEff)} kN.`,
+          gpA.uAxial > 1 ? "fail" : null
+        ));
+        _replaceOrPushCheck("Abutment", /Pile uplift \/ tension/i, chk(
+          "Abutment",
+          "Pile uplift / tension check (P_min, IS:2911)",
+          gpA.inTension ? gpA.uTens : Math.max(0.15, 1 - clamp(gpA.Pmin / Math.max(1, gpA.Pavg), 0, 0.85)),
+          gpA.inTension ? `Tension ${f0v(Math.abs(gpA.Pmin))} kN` : `Comp. ${f0v(gpA.Pmin)} kN`,
+          gpA.inTension ? `≤ ${f0v(gpA.Qtens)} kN uplift` : "≥ 0 kN (no uplift)",
+          gpA.inTension
+            ? `Heel/rear pile experiences tension under earth pressure + seismic overturning; checked against uplift friction Q_tens = ${f0v(gpA.Qtens)} kN.`
+            : "All abutment piles remain in compression under earth thrust & seismic overturning.",
+          `P_min = ${f0v(gpA.Pmin)} kN; Q_tens = ${f0v(gpA.Qtens)} kN.`,
+          gpA.inTension ? (gpA.uTens > 1 ? "fail" : "warn") : "ok"
+        ));
+        _replaceOrPushCheck("Abutment", /Pile lateral load capacity/i, chk(
+          "Abutment",
+          "Pile lateral earth-thrust & seismic shear (IS:2911 / IRC:78)",
+          gpA.uLat,
+          `${f0v(gpA.Hpile)} kN / pile`,
+          `≤ ${f0v(gpA.Hallow)} kN / pile`,
+          `Total abutment lateral thrust H = ${f0v(gpA.Htot)} kN (earth pressure + surcharge + seismic) across ${fA.n} piles (z_f = ${f1v(gpA.zf)} m).`,
+          `Lateral capacity = min(deflection, Broms soil, pile bending) = ${f0v(gpA.Hallow)} kN/pile.`
+        ));
+        _replaceOrPushCheck("Abutment", /Pile cap flexure, shear/i, chk(
+          "Abutment",
+          "Pile cap flexure, shear & punching (IRC:112)",
+          gpA.uCapMax,
+          `M_u=${f0v(gpA.MuCap)} kNm/m · V_u=${f0v(gpA.VuCap)} kN/m · v_Ed=${f2v(Math.max(gpA.vEdCol, gpA.vEdPile))} MPa`,
+          `V_Rd=${f0v(gpA.VrdCap)} kN/m · v_Rd=${f2v(gpA.vRdCol)} MPa (tc=${f2v(fA.tc)}m)`,
+          `IRC:112 abutment pile cap flexure, one-way shear (β_v=${f2v(gpA.betaV)}) & punching shear (β=${f2v(gpA.betaEcc)}).`,
+          `d = ${f0v(gpA.dCapMm)} mm; u_flex=${f2v(gpA.uCapFlex)}, u_shear=${f2v(gpA.uCapShear)}, u_punch=${f2v(gpA.uCapPun)}.`,
+          gpA.capOk ? null : "fail"
+        ));
+      } else if (fA.kind === "well") {
+        _replaceOrPushCheck("Abutment", /^Bearing pressure at the well base/i, chk(
+          "Abutment",
+          "Bearing pressure at the well base",
+          fA.qmax / Math.max(1, fA.allow || (1.25 * fA.sbc)),
+          f0v(fA.qmax) + " kPa",
+          f0v(fA.allow || (1.25 * fA.sbc)) + " kPa",
+          `${fA.nW} circular well${fA.nW > 1 ? "s" : ""}, Ø${f1v(fA.D)} m, founded ${f1v(fA.Df)} m below bed (grip ${f1v(fA.de)} m). Gross allowable = 1.25×(SBC + γ'·d_e) capped by IS:6403.`,
+          `q_max = ${f0v(fA.qmax)} kPa, q_min = ${f0v(fA.qmin)} kPa, q_allow = ${f0v(fA.allow)} kPa.`
+        ));
+        _replaceOrPushCheck("Abutment", /^Well grip length below scour/i, chk(
+          "Abutment",
+          "Well grip length below scour (IRC:78 cl. 705.2)",
+          fA.de <= 0 ? 2.5 : (fA.grip / Math.max(0.1, fA.de)),
+          `${f1v(fA.de)} m`,
+          `≥ ${f1v(fA.grip)} m`,
+          `Safe non-negative embedment d_e = max(0, D_f − scour) = ${f1v(fA.de)} m checked against IRC:78 minimum grip ${f1v(fA.grip)} m.`,
+          `D_f = ${f1v(fA.Df)} m, scour = ${f1v(fA.scour)} m, net (K_p − K_a) lateral FS = ${f2v(fA.latFS)}.`
+        ));
+      }
+    }
+
+    // [1.6] REAL Submerged Buoyancy, Reduced Bearing & Submerged Sliding Check (NEVER divide by 1.1*sbc!)
+    if (Pwork.river || (effSoil.gwtDepth != null && effSoil.gwtDepth < 4.5)) {
+      const openFnds = [];
+      const fPsub = r.pier ? r.pier.fnd : null;
+      const fAsub = r.ab ? r.ab.f : null;
+      const gwtNow = effSoil.gwtDepth != null ? +effSoil.gwtDepth : (Pwork.river ? 0.0 : 6.0);
+      const riverAwareSub = Pwork.abutRiverAware !== false;
+      const abSlsSub = (siteCtx.supportLevels && siteCtx.supportLevels.length >= 2)
+        ? [siteCtx.supportLevels[0], siteCtx.supportLevels[siteCtx.supportLevels.length - 1]]
+        : [];
+      const anyAbInWaterSub = !riverAwareSub || !abSlsSub.length || abSlsSub.some(s => !s.abut_outside_river);
+
+      if (fPsub && (fPsub.kind === "open" || fPsub.kind === "raft") && (Pwork.river || gwtNow < (fPsub.Df || 2.5))) {
+        const bP = r.pier.best;
+        const hLatP = Math.max(bP.Fbr || 0, (bP.Ah || 0) * ((r.pier.RD || 0) + 0.2 * (r.pier.RLL || 0) + (bP.Wp || 0)), bP.Fwc || 0) / Math.max(1, fPsub.nUnits || 1);
+        openFnds.push({ tag: "Pier", f: fPsub, Wdry: fPsub.N || r.pier.Nunit || 2000, Hlat: hLatP, isRiverLoc: Boolean(Pwork.river) });
+      }
+      if (fAsub && (fAsub.kind === "open" || fAsub.kind === "raft") && ((Pwork.river && anyAbInWaterSub) || gwtNow < (fAsub.Df || 2.5))) {
+        const stAbSub = fAsub.stab || window.abutStab(Pwork, r.S, r.ab, fAsub);
+        openFnds.push({ tag: "Abutment", f: fAsub, Wdry: stAbSub.N || r.ab.Nab || 2000, Hlat: stAbSub.Ho || 500, isRiverLoc: Boolean(Pwork.river && anyAbInWaterSub) });
+      }
+      if (openFnds.length) {
+        const phiB = clamp(+effSoil.phi || 0, 0, 45);
+        const muSub = Math.min(0.50, Math.tan(phiB * PI / 180));
+        const caSub = phiB < 15 ? Math.min(0.75 * Math.max(0, +effSoil.c || 0), 40) : 0;
+        const evalSubFnd = item => {
+          const f = item.f;
+          const B = Math.max(1, f.B || 4), L = Math.max(1, f.Lt || 6), Df = Math.max(0.8, f.Df || (f.tf + 0.8));
+          // IS:6403 water-table reduction: submerged effective unit weight gamma' REDUCES bearing capacity (never increases it!)
+          const bcSub = window.bearingCap(Pwork, Math.min(B, L), Math.max(B, L), Df, { shape: "rect", sub: true });
+          const rwFac = effSoil.key === "rock"
+            ? 0.95
+            : (0.55 + 0.45 * clamp(gwtNow / Math.max(1.0, Df + B), 0, 1));
+          const qAllowSub = effSoil.key === "rock"
+            ? +(f.sbc * 0.95).toFixed(1)
+            : +Math.min(bcSub.applicable ? bcSub.qsafe : (f.sbc * rwFac), f.sbc * rwFac).toFixed(1);
+          // Buoyancy uplift force U = gamma_w * h_sub * (B * L)
+          const hwUplift = item.isRiverLoc
+            ? clamp(Df + Math.min(3.0, (+Pwork.floodH || 2.0)), 0.5, Df + 3.0)
+            : Math.max(0, Df - gwtNow);
+          const upliftU = +(9.81 * hwUplift * B * L).toFixed(1);
+          const Weff = Math.max(0.10 * item.Wdry, item.Wdry - upliftU);
+          const RslideSub = muSub * Weff + caSub * B * L;
+          const fsSlideSub = RslideSub / Math.max(1, item.Hlat);
+          const uBearSub = f.qmax / Math.max(1, qAllowSub);
+          const uSlideSub = 1.5 / Math.max(0.05, fsSlideSub);
+          return Object.assign({}, item, { qAllowSub, upliftU, Weff, fsSlideSub, uBearSub, uSlideSub, uMax: Math.max(uBearSub, uSlideSub) });
+        };
+        const subResults = openFnds.map(evalSubFnd);
+        const worst = subResults.reduce((a, b) => (b.uMax > a.uMax ? b : a));
+        r.checks.push(chk(
+          "Geotech / Borehole",
+          `Open/raft submerged buoyancy & sliding check (${openFnds.map(x => x.tag).join(" & ")})`,
+          +worst.uMax.toFixed(3),
+          `q_max=${f0v(worst.f.qmax)} kPa · FS_sl=${f2v(worst.fsSlideSub)} (${worst.tag})`,
+          `≤ ${f0v(worst.qAllowSub)} kPa sub. · FS_sl ≥ 1.50`,
+          `Submerged effective unit weight γ' reduces allowable bearing from ${f0v(worst.f.sbc)} to ${f0v(worst.qAllowSub)} kPa; buoyancy uplift U = ${f0v(worst.upliftU)} kN reduces effective weight to ${f0v(worst.Weff)} kN against sliding.`,
+          `${worst.tag} (${f2v(worst.f.B)}×${f2v(worst.f.Lt)} m, Df=${f2v(worst.f.Df)} m): u_bearing = ${f0v(worst.f.qmax)}/${f0v(worst.qAllowSub)} = ${f2v(worst.uBearSub)}, U = ${f0v(worst.upliftU)} kN, μ = ${f2v(muSub)}, FS_slide,sub = ${f2v(worst.fsSlideSub)} (u_slide = ${f2v(worst.uSlideSub)}).`
+        ));
+      }
+    }
 
     // Quantitative IS:1893 (Part 1) Annex F / IRC:112 Liquefaction CSR vs CRR + Deep Foundation Mitigation Check (NO hardcoded 98%!)
     if (effSoil.fromBorehole && effSoil.liqLayer && Pwork.type !== "boxb") {

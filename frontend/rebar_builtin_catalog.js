@@ -1,5 +1,5 @@
 /* AUTO-GENERATED 1:1 FROM app/rebar_builtin_catalog.py — DO NOT HAND-EDIT.
- * Design Line Smart Bridge v5.9 — 53 Verified Multi-Arrangement IRC:112 / IS:2502 Templates (13 Components).
+ * Design Line Smart Bridge v6.28 — 55 Verified Multi-Arrangement IRC:112 / IS:2502 Templates (13 Components).
  */
 (function (root) {
   "use strict";
@@ -5458,7 +5458,7 @@
     "concreteGrade": "M35",
     "steelGrade": "Fe500D",
     "cover": 75,
-    "desc": "Complete IRC:78 Pile Cap + Piles: 2-way bottom/top U-mats, side bursting binders, vertical shear/mat chairs, and 4× bored piles with 3-zone helical spirals.",
+    "desc": "Complete IRC:78 Pile Cap + Piles: 2-way bottom/top U-mats, side bursting binders, vertical shear/mat chairs, and bored piles with 3-zone helical spirals.",
     "defaultParams": {
       "pcX": 5400,
       "pcY": 5400,
@@ -5550,7 +5550,7 @@
         {
           "mark": "PP1",
           "role": "skin",
-          "desc": "4×DIA 1200 Bored Pile Verticals (0.87% rho)",
+          "desc": "Bored Pile Main Longitudinal Bars (Full Depth + Cap Hook)",
           "shape": "11 (L-Hook)",
           "dia": 25,
           "altDia": 0,
@@ -5686,9 +5686,21 @@
           "color": "#06b6d4"
         },
         {
+          "mark": "F6",
+          "role": "chair_link",
+          "desc": "Vertical Mat-Support & Punching Shear Chairs",
+          "shape": "31 (Crosstie)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 300,
+          "visible": true,
+          "color": "#84cc16"
+        },
+        {
           "mark": "PP1",
           "role": "skin",
-          "desc": "Bored Pile Verticals (50% Cut-Off Below Fixity)",
+          "desc": "Bored Pile Main Longitudinal Bars (50% Cut-Off Below Fixity + Cap Hook)",
           "shape": "11 (L-Hook)",
           "dia": 25,
           "altDia": 0,
@@ -5824,9 +5836,21 @@
           "color": "#06b6d4"
         },
         {
+          "mark": "F6",
+          "role": "chair_link",
+          "desc": "Vertical Mat-Support & Punching Shear Chairs",
+          "shape": "31 (Crosstie)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 300,
+          "visible": true,
+          "color": "#84cc16"
+        },
+        {
           "mark": "PP1",
           "role": "skin",
-          "desc": "4× Heavy Seismic Full-Depth Bored Pile Cage",
+          "desc": "Seismic Bored Pile Main Longitudinal Bars (Full Depth + Cap Hook)",
           "shape": "11 (L-Hook)",
           "dia": 28,
           "altDia": 0,
@@ -5963,9 +5987,21 @@
           "color": "#06b6d4"
         },
         {
+          "mark": "F6",
+          "role": "chair_link",
+          "desc": "Vertical Mat-Support & Punching Shear Chairs",
+          "shape": "31 (Crosstie)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 300,
+          "visible": true,
+          "color": "#84cc16"
+        },
+        {
           "mark": "PP1",
           "role": "skin",
-          "desc": "4× Major-Bridge T28 Bored Pile Verticals",
+          "desc": "Major-Bridge Bored Pile Main Longitudinal Bars (Full Depth + Cap Hook)",
           "shape": "11 (L-Hook)",
           "dia": 28,
           "altDia": 0,
@@ -6755,6 +6791,30 @@
           "qty": 120,
           "visible": true,
           "color": "#a855f7"
+        },
+        {
+          "mark": "WL7",
+          "role": "curb_diag",
+          "desc": "37° Tapered Well Curb Cutting-Edge Diagonals",
+          "shape": "11 (L-Hook)",
+          "dia": 16,
+          "altDia": 0,
+          "mode": "count",
+          "qty": 32,
+          "visible": true,
+          "color": "#ec4899"
+        },
+        {
+          "mark": "WL8",
+          "role": "rad_link",
+          "desc": "Radial Through-Steining Bond Cross-Links",
+          "shape": "31 (Crosstie)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "count",
+          "qty": 24,
+          "visible": true,
+          "color": "#84cc16"
         }
       ]
     }
@@ -6880,6 +6940,30 @@
           "qty": 125,
           "visible": true,
           "color": "#a855f7"
+        },
+        {
+          "mark": "WL7",
+          "role": "curb_diag",
+          "desc": "37° Tapered Well Curb Cutting-Edge Diagonals",
+          "shape": "11 (L-Hook)",
+          "dia": 16,
+          "altDia": 0,
+          "mode": "count",
+          "qty": 32,
+          "visible": true,
+          "color": "#ec4899"
+        },
+        {
+          "mark": "WL8",
+          "role": "rad_link",
+          "desc": "Radial Through-Steining Bond Cross-Links",
+          "shape": "31 (Crosstie)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "count",
+          "qty": 24,
+          "visible": true,
+          "color": "#84cc16"
         }
       ]
     }
@@ -7006,6 +7090,30 @@
           "qty": 115,
           "visible": true,
           "color": "#a855f7"
+        },
+        {
+          "mark": "WL7",
+          "role": "curb_diag",
+          "desc": "37° Tapered Well Curb Cutting-Edge Diagonals",
+          "shape": "11 (L-Hook)",
+          "dia": 16,
+          "altDia": 0,
+          "mode": "count",
+          "qty": 32,
+          "visible": true,
+          "color": "#ec4899"
+        },
+        {
+          "mark": "WL8",
+          "role": "rad_link",
+          "desc": "Radial Through-Steining Bond Cross-Links",
+          "shape": "31 (Crosstie)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "count",
+          "qty": 24,
+          "visible": true,
+          "color": "#84cc16"
         }
       ]
     }

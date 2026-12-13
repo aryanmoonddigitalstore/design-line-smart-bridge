@@ -98,6 +98,84 @@
     </g>`;
   }
 
+  // Shared CAD helpers for footing profile (flat / sloped / stepped), PCC between piles, zig-zag break lines & well curb bevel
+  function getFootingShapeCfg() {
+    const shp = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get() : {};
+    const profile = String(shp.footing_profile || "sloped").toLowerCase();
+    const edgeRatio = clamp(Number(shp.footing_edge_ratio != null ? shp.footing_edge_ratio : 0.50), 0.25, 0.90);
+    return { profile, edgeRatio };
+  }
+
+  function drawFootingProfileSVG(leftX, rightX, topY, h, stemL, stemR, styleAttrs) {
+    const { profile, edgeRatio } = getFootingShapeCfg();
+    const w = Math.max(4, rightX - leftX);
+    const botY = topY + h;
+    if (profile === "flat" || h < 5 || (stemR - stemL) >= w - 4) {
+      return `<rect x="${leftX.toFixed(1)}" y="${topY.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" ${styleAttrs}/>`;
+    }
+    const he = clamp(h * edgeRatio, 2.5, h - 1.5);
+    const yEdgeTop = botY - he;
+    const xSL = clamp(stemL - 1.5, leftX + 2, rightX - 4);
+    const xSR = clamp(stemR + 1.5, xSL + 2, rightX - 2);
+    if (profile === "stepped") {
+      const stepL = clamp(xSL - Math.max(2.5, (xSL - leftX) * 0.35), leftX + 2, xSL);
+      const stepR = clamp(xSR + Math.max(2.5, (rightX - xSR) * 0.35), xSR, rightX - 2);
+      return `<polygon points="${leftX.toFixed(1)},${botY.toFixed(1)} ${rightX.toFixed(1)},${botY.toFixed(1)} ${rightX.toFixed(1)},${yEdgeTop.toFixed(1)} ${stepR.toFixed(1)},${yEdgeTop.toFixed(1)} ${stepR.toFixed(1)},${topY.toFixed(1)} ${stepL.toFixed(1)},${topY.toFixed(1)} ${stepL.toFixed(1)},${yEdgeTop.toFixed(1)} ${leftX.toFixed(1)},${yEdgeTop.toFixed(1)}" ${styleAttrs}/>`;
+    }
+    return `<polygon points="${leftX.toFixed(1)},${botY.toFixed(1)} ${rightX.toFixed(1)},${botY.toFixed(1)} ${rightX.toFixed(1)},${yEdgeTop.toFixed(1)} ${xSR.toFixed(1)},${topY.toFixed(1)} ${xSL.toFixed(1)},${topY.toFixed(1)} ${leftX.toFixed(1)},${yEdgeTop.toFixed(1)}" ${styleAttrs}/>`;
+  }
+
+  function drawPccBetweenPiles(leftX, rightX, yTop, hPcc, pileSpans) {
+    // Draw PCC blinding strictly OUTSIDE and BETWEEN pile shafts (never cutting across pile concrete!)
+    const sorted = (pileSpans || []).slice().sort((a, b) => a[0] - b[0]);
+    let segs = "", curX = leftX;
+    for (const [pL, pR] of sorted) {
+      if (pL > curX + 0.6) {
+        segs += `<rect x="${curX.toFixed(1)}" y="${yTop.toFixed(1)}" width="${(pL - curX).toFixed(1)}" height="${hPcc.toFixed(1)}" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.5"/>`;
+      }
+      curX = Math.max(curX, pR);
+    }
+    if (rightX > curX + 0.6) {
+      segs += `<rect x="${curX.toFixed(1)}" y="${yTop.toFixed(1)}" width="${(rightX - curX).toFixed(1)}" height="${hPcc.toFixed(1)}" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.5"/>`;
+    }
+    return segs;
+  }
+
+  function drawBreakZigZag(x1, x2, y) {
+    const w = x2 - x1;
+    if (w < 4) return "";
+    const xm = (x1 + x2) / 2, dx = Math.min(3.5, w * 0.14);
+    const pts = `${(x1 - 2).toFixed(1)},${y.toFixed(1)} ${(xm - dx).toFixed(1)},${y.toFixed(1)} ${(xm - dx * 0.35).toFixed(1)},${(y - 3.2).toFixed(1)} ${(xm + dx * 0.35).toFixed(1)},${(y + 3.2).toFixed(1)} ${(xm + dx).toFixed(1)},${y.toFixed(1)} ${(x2 + 2).toFixed(1)},${y.toFixed(1)}`;
+    return `<polyline points="${pts}" fill="none" stroke="var(--panel)" stroke-width="3.2" stroke-linejoin="round"/><polyline points="${pts}" fill="none" stroke="var(--sketch)" stroke-width="1.15" stroke-linejoin="round"/>`;
+  }
+
+  function drawWellShaftSVG(xCenter, yTop, wOuter, wInner, len, truncated) {
+    let out = "";
+    const xL = xCenter - wOuter / 2, xR = xCenter + wOuter / 2;
+    const xIL = xCenter - wInner / 2, xIR = xCenter + wInner / 2;
+    const yBot = yTop + len;
+    const curbH = truncated ? 0 : clamp(len * 0.16, 4.5, 11);
+    const plugH = truncated ? 0 : clamp(len * 0.13, 3.5, 9);
+    // Outer steining shell
+    out += `<rect x="${xL.toFixed(1)}" y="${yTop.toFixed(1)}" width="${wOuter.toFixed(1)}" height="${len.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.15"/>`;
+    // Inner sand-filled dredge hole with 37-degree beveled well curb at bottom
+    const yCurbTop = yBot - curbH;
+    const yPlugTop = yBot - plugH;
+    if (!truncated && len > 12) {
+      // Dredge sand fill above bottom plug
+      out += `<rect x="${xIL.toFixed(1)}" y="${yTop.toFixed(1)}" width="${wInner.toFixed(1)}" height="${Math.max(2, yPlugTop - yTop).toFixed(1)}" fill="var(--earth)" fill-opacity=".82" stroke="var(--sketch)" stroke-width="0.8" stroke-dasharray="3 2"/>`;
+      // Bottom tremie concrete plug (curved/dished top inside inner dredge hole)
+      out += `<polygon points="${xIL.toFixed(1)},${yPlugTop.toFixed(1)} ${xCenter.toFixed(1)},${(yPlugTop - 1.5).toFixed(1)} ${xIR.toFixed(1)},${yPlugTop.toFixed(1)} ${xR.toFixed(1)},${yBot.toFixed(1)} ${xL.toFixed(1)},${yBot.toFixed(1)}" fill="var(--concrete)" fill-opacity=".92" stroke="var(--sketch)" stroke-width="0.85"/>`;
+      // 37-degree beveled cutting-edge well curb (tapered inward from outer base to inner steining wall)
+      out += `<polygon points="${xL.toFixed(1)},${yCurbTop.toFixed(1)} ${xIL.toFixed(1)},${yCurbTop.toFixed(1)} ${xL.toFixed(1)},${yBot.toFixed(1)}" fill="var(--sketch)" fill-opacity=".28" stroke="var(--sketch)" stroke-width="0.9"/>`;
+      out += `<polygon points="${xR.toFixed(1)},${yCurbTop.toFixed(1)} ${xIR.toFixed(1)},${yCurbTop.toFixed(1)} ${xR.toFixed(1)},${yBot.toFixed(1)}" fill="var(--sketch)" fill-opacity=".28" stroke="var(--sketch)" stroke-width="0.9"/>`;
+    } else {
+      out += `<rect x="${xIL.toFixed(1)}" y="${yTop.toFixed(1)}" width="${wInner.toFixed(1)}" height="${Math.max(2, len - 2).toFixed(1)}" fill="var(--earth)" fill-opacity=".82" stroke="var(--sketch)" stroke-width="0.8" stroke-dasharray="3 2"/>`;
+      if (truncated) out += drawBreakZigZag(xL, xR, yBot);
+    }
+    return out;
+  }
+
   const NICE_BRG = { auto: "Auto", elastomeric: "Elastomeric", pot_ptfe: "POT-PTFE", spherical: "Spherical" };
   const NICE_ABUT = { wall: "Cantilever Wall", spill: "Spill-through", counterfort: "Counterfort" };
   const NICE_SPAN_TAG = { slab: "Slab", tbeam: "T-Beam", psci: "PSC-I", box: "PSC Box", splate: "St. Plate", sbox: "St. Box", truss: "Truss" };
@@ -155,9 +233,9 @@
     const hasPierSil = !isBoxCulv && (r.nS || 1) >= 2 && Boolean(r.pier);
 
     const infoY = py0 + ph - 72;
-    const yDeck = isOverhead ? (py0 + 122) : (py0 + 102);
-    const pierBandH = hasPierSil ? 38 : 0;
-    const maxStructH = Math.max(38, infoY - 38 - pierBandH - yDeck);
+    const yDeck = isOverhead ? (py0 + 116) : (py0 + 90);
+    const pierBandH = hasPierSil ? 58 : 0;
+    const maxStructH = Math.max(34, infoY - 34 - pierBandH - yDeck);
     const sc = Math.min(22, (pw - 128) / Math.max(4.5, W), maxStructH / Math.max(1.1, D + (isBoxCulv ? (sk.hf || 0.3) : 0.1)));
     const cx = px0 + pw / 2;
     const Xcs = m => cx + m * sc;
@@ -471,15 +549,18 @@
       }
     }
 
-    // 3D-Synced Transverse Substructure / Pier Silhouette right below girders on multi-span bridges (K-231!)
+    // 3D-Synced Transverse Substructure / Pier + Foundation Silhouette right below girders on multi-span bridges (K-231 + #11!)
     if (hasPierSil) {
       const pRef = (r.piers && r.piers[0]) || r.pier || {};
+      const pFnd = pRef.fnd || (r.pier && r.pier.fnd) || r.towerFound || null;
       const ptRaw = String(pRef.ptype || P.pier || "multi").toLowerCase();
       const cwStyle = String(shpLive.pier_wall_cutwater || "semicircular").toLowerCase();
       const capProf = String(shpLive.pier_cap_profile || "curved").toLowerCase();
       const hasCollar = shpLive.pier_col_collar !== false;
-      const yCapTopS = yBot + 29;
-      const capHs = 8, stemHs = Math.max(12, Math.min(20, infoY - 12 - (yCapTopS + capHs)));
+      const yCapTopS = yBot + 26;
+      const capHs = 7;
+      const fndAvailH = pFnd ? 22 : 0;
+      const stemHs = Math.max(9, Math.min(15, infoY - 12 - fndAvailH - (yCapTopS + capHs)));
       const nGsil = Math.max(1, (P.midasNgOv >= 1 ? Math.round(+P.midasNgOv) : 0) || (S && S.nG) || (t === "psci" ? 4 : t === "sbox" ? 2 : 3));
       const spSil = nGsil > 1 ? ((S && S.nG === nGsil && S.sp) ? S.sp : (t === "sbox" ? W / nGsil : (W - (t === "tbeam" || t === "psci" ? 1.9 : 2.0)) / (nGsil - 1))) : 0;
       const outerSpanM = (t === "slab" || t === "box" || t === "boxculv" || t === "portal")
@@ -498,52 +579,110 @@
           o += `<polygon points="${xCapL.toFixed(1)},${yCapTopS.toFixed(1)} ${xCapR.toFixed(1)},${yCapTopS.toFixed(1)} ${xCapR.toFixed(1)},${ySh.toFixed(1)} ${(cx + stemWpx / 2).toFixed(1)},${yCapBotS.toFixed(1)} ${(cx - stemWpx / 2).toFixed(1)},${yCapBotS.toFixed(1)} ${xCapL.toFixed(1)},${ySh.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1"/>`;
         }
       };
-      let pSilLbl = "";
+      let pSilLbl = "", stemSpanL = cx - 10, stemSpanR = cx + 10;
       if (ptRaw === "wall") {
         const dWallM = Number(pRef.best?.d) || 1.2;
         const wallLm = Number(pRef.Lw) || capLm;
         const wWallPx = Math.max(38, Math.min(capWfull, wallLm * sc));
+        stemSpanL = cx - wWallPx / 2; stemSpanR = cx + wWallPx / 2;
         drawCapSil(wWallPx);
-        o += `<rect x="${(cx - wWallPx / 2).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${wWallPx.toFixed(1)}" height="${stemHs.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.1"/>`;
+        o += `<rect x="${stemSpanL.toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${wWallPx.toFixed(1)}" height="${stemHs.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.1"/>`;
         if (cwStyle !== "square") {
           const noseM = cwStyle === "pointed" ? (0.5 * dWallM * 1.45) : (0.5 * dWallM);
           const cwPx = clamp(noseM * sc, 3.5, wWallPx * 0.26);
-          o += `<line x1="${(cx - wWallPx / 2 + cwPx).toFixed(1)}" y1="${yCapBotS.toFixed(1)}" x2="${(cx - wWallPx / 2 + cwPx).toFixed(1)}" y2="${yStemBotS.toFixed(1)}" stroke="var(--sketch)" stroke-width="0.85" stroke-dasharray="2.5 1.5"/>`;
-          o += `<line x1="${(cx + wWallPx / 2 - cwPx).toFixed(1)}" y1="${yCapBotS.toFixed(1)}" x2="${(cx + wWallPx / 2 - cwPx).toFixed(1)}" y2="${yStemBotS.toFixed(1)}" stroke="var(--sketch)" stroke-width="0.85" stroke-dasharray="2.5 1.5"/>`;
+          o += `<line x1="${(stemSpanL + cwPx).toFixed(1)}" y1="${yCapBotS.toFixed(1)}" x2="${(stemSpanL + cwPx).toFixed(1)}" y2="${yStemBotS.toFixed(1)}" stroke="var(--sketch)" stroke-width="0.85" stroke-dasharray="2.5 1.5"/>`;
+          o += `<line x1="${(stemSpanR - cwPx).toFixed(1)}" y1="${yCapBotS.toFixed(1)}" x2="${(stemSpanR - cwPx).toFixed(1)}" y2="${yStemBotS.toFixed(1)}" stroke="var(--sketch)" stroke-width="0.85" stroke-dasharray="2.5 1.5"/>`;
         }
         pSilLbl = `WALL PIER (${f2d(wallLm)}×${f2d(dWallM)}m · ${cwStyle === "pointed" ? "60° Pointed" : cwStyle === "square" ? "Square" : "Semicirc."} CW)`;
       } else if (ptRaw === "hammer") {
         const dHamM = Number(pRef.best?.d) || 1.25;
         const hamLm = Number(pRef.Lw) || Math.min(0.64 * capLm, (capLm >= 9.6 ? 5.0 : 0.42 * capLm) + dHamM);
         const wHamPx = clamp(hamLm * sc, 20, capWfull * 0.64);
+        stemSpanL = cx - wHamPx / 2; stemSpanR = cx + wHamPx / 2;
         drawCapSil(wHamPx);
-        o += `<rect x="${(cx - wHamPx / 2).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${wHamPx.toFixed(1)}" height="${stemHs.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.1"/>`;
+        o += `<rect x="${stemSpanL.toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${wHamPx.toFixed(1)}" height="${stemHs.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.1"/>`;
         pSilLbl = `HAMMERHEAD PIER (${f2d(hamLm)}×${f2d(dHamM)}m · ${capProf} cap)`;
       } else if (ptRaw === "single" || ptRaw === "circ") {
         const dCol = clamp((pRef.best?.d || 1.4) * sc, 9, 18);
+        stemSpanL = cx - dCol / 2; stemSpanR = cx + dCol / 2;
         drawCapSil(dCol);
-        o += `<rect x="${(cx - dCol / 2).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${dCol.toFixed(1)}" height="${stemHs.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.1"/>`;
+        o += `<rect x="${stemSpanL.toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${dCol.toFixed(1)}" height="${stemHs.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.1"/>`;
         if (hasCollar) {
-          o += `<rect x="${(cx - dCol * 0.62).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${(dCol * 1.24).toFixed(1)}" height="2.4" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="0.8"/>`;
-          o += `<rect x="${(cx - dCol * 0.62).toFixed(1)}" y="${(yStemBotS - 2.4).toFixed(1)}" width="${(dCol * 1.24).toFixed(1)}" height="2.4" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="0.8"/>`;
+          o += `<rect x="${(cx - dCol * 0.62).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${(dCol * 1.24).toFixed(1)}" height="2.2" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="0.8"/>`;
+          o += `<rect x="${(cx - dCol * 0.62).toFixed(1)}" y="${(yStemBotS - 2.2).toFixed(1)}" width="${(dCol * 1.24).toFixed(1)}" height="2.2" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="0.8"/>`;
         }
         pSilLbl = `SINGLE CIRCULAR PIER (Ø${f2d(pRef.best?.d || 1.4)}m)`;
       } else {
         const ncS = Math.max(2, Math.min(5, Number(pRef.nCol || P.pierCols || 2)));
         const dCol = clamp((pRef.best?.d || 1.2) * sc, 7.5, 14);
         const spanC = Math.max(dCol * 2, capWfull - 2.2 * dCol);
+        stemSpanL = cx - spanC / 2 - dCol / 2; stemSpanR = cx + spanC / 2 + dCol / 2;
         drawCapSil(spanC + dCol);
         for (let ic = 0; ic < ncS; ic++) {
           const xcc = cx - spanC / 2 + (ic * spanC) / Math.max(1, ncS - 1);
           o += `<rect x="${(xcc - dCol / 2).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${dCol.toFixed(1)}" height="${stemHs.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.05"/>`;
           if (hasCollar) {
-            o += `<rect x="${(xcc - dCol * 0.62).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${(dCol * 1.24).toFixed(1)}" height="2.2" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="0.75"/>`;
-            o += `<rect x="${(xcc - dCol * 0.62).toFixed(1)}" y="${(yStemBotS - 2.2).toFixed(1)}" width="${(dCol * 1.24).toFixed(1)}" height="2.2" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="0.75"/>`;
+            o += `<rect x="${(xcc - dCol * 0.62).toFixed(1)}" y="${yCapBotS.toFixed(1)}" width="${(dCol * 1.24).toFixed(1)}" height="2.0" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="0.75"/>`;
+            o += `<rect x="${(xcc - dCol * 0.62).toFixed(1)}" y="${(yStemBotS - 2.0).toFixed(1)}" width="${(dCol * 1.24).toFixed(1)}" height="2.0" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="0.75"/>`;
           }
         }
         pSilLbl = `MULTI-COL PIER (${ncS}×Ø${f2d(pRef.best?.d || 1.2)}m)`;
       }
-      o += `<text x="${cx.toFixed(1)}" y="${(yStemBotS + 8.5).toFixed(1)}" font-size="7.4" font-weight="800" text-anchor="middle" fill="var(--ink2)">${escS(pSilLbl)}</text>`;
+
+      // [#11] Foundation Footing / Pile Cap + Piles / Well Caisson directly beneath pier shaft!
+      let yFndBotS = yStemBotS;
+      if (pFnd) {
+        const concSil = `fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="0.95"`;
+        const maxFndW = pw - 36;
+        // Ground horizon line right at foundation top
+        o += `<line x1="${(px0 + 18).toFixed(1)}" y1="${yStemBotS.toFixed(1)}" x2="${(px0 + pw - 18).toFixed(1)}" y2="${yStemBotS.toFixed(1)}" stroke="var(--sketch)" stroke-opacity=".45" stroke-width="0.9" stroke-dasharray="4 2"/>`;
+        if (pFnd.kind === "pile") {
+          const pcLm = Math.max(pFnd.Lx || 6, pFnd.Ly || 6);
+          const pcWpx = clamp(Math.max(stemSpanR - stemSpanL + 10, pcLm * sc), 40, maxFndW);
+          const pcHpx = clamp((pFnd.tc || 1.5) * sc * 0.55, 5.5, 8.5);
+          const xPL = cx - pcWpx / 2, xPR = cx + pcWpx / 2;
+          const nTr = clamp(Math.max(pFnd.nx || 2, pFnd.ny || 2), 2, 6);
+          const pWcs = clamp((pFnd.Dp || 1.2) * sc * 0.48, 3.2, Math.min(7.5, (pcWpx - 8) / (nTr * 1.35)));
+          const pHcs = Math.max(6, Math.min(11, infoY - 12 - (yStemBotS + pcHpx)));
+          o += `<rect x="${xPL.toFixed(1)}" y="${yStemBotS.toFixed(1)}" width="${pcWpx.toFixed(1)}" height="${pcHpx.toFixed(1)}" ${concSil}/>`;
+          const pSpans = [];
+          for (let ip = 0; ip < nTr; ip++) {
+            const xp = nTr === 1 ? (cx - pWcs / 2) : (xPL + 3.5 + ((pcWpx - 7 - pWcs) * ip) / (nTr - 1));
+            pSpans.push([xp, xp + pWcs]);
+            o += `<rect x="${xp.toFixed(1)}" y="${(yStemBotS + pcHpx).toFixed(1)}" width="${pWcs.toFixed(1)}" height="${pHcs.toFixed(1)}" fill="var(--concrete)" stroke="var(--sketch)" stroke-width="0.8"/>`;
+          }
+          o += drawPccBetweenPiles(xPL - 1.5, xPR + 1.5, yStemBotS + pcHpx, 1.8, pSpans);
+          o += drawBreakZigZag(xPL + 2, xPR - 2, yStemBotS + pcHpx + pHcs);
+          yFndBotS = yStemBotS + pcHpx + pHcs;
+          pSilLbl += ` · Piles ${pFnd.n}×Ø${f1d(pFnd.Dp || 1.2)}m`;
+        } else if (pFnd.kind === "well") {
+          const nWcs = Math.max(1, Math.round(pFnd.nW || 1));
+          const capLmW = Math.max(pFnd.capL || 6, pFnd.Lt || 6);
+          const wcWpx = clamp(Math.max(stemSpanR - stemSpanL + 8, capLmW * sc), 40, maxFndW);
+          const wcHpx = 5.5;
+          const xWL = cx - wcWpx / 2;
+          const wLenCs = Math.max(7, Math.min(12, infoY - 12 - (yStemBotS + wcHpx)));
+          o += `<rect x="${xWL.toFixed(1)}" y="${yStemBotS.toFixed(1)}" width="${wcWpx.toFixed(1)}" height="${wcHpx.toFixed(1)}" ${concSil}/>`;
+          const dWpx = clamp((pFnd.D || 5) * sc * 0.72, 12, (wcWpx - (nWcs - 1) * 4 - 4) / nWcs);
+          const diWpx = clamp(dWpx * ((pFnd.di || 3.5) / Math.max(1, pFnd.D || 5)), 5, dWpx - 4);
+          for (let iw = 0; iw < nWcs; iw++) {
+            const xwc = nWcs === 1 ? cx : (cx + (iw - (nWcs - 1) / 2) * Math.min(dWpx + 4, (wcWpx - dWpx - 4) / Math.max(1, nWcs - 1)));
+            o += drawWellShaftSVG(xwc, yStemBotS + wcHpx, dWpx, diWpx, wLenCs, true);
+          }
+          yFndBotS = yStemBotS + wcHpx + wLenCs;
+          pSilLbl += ` · ${nWcs}×Well Ø${f1d(pFnd.D || 5)}m`;
+        } else {
+          const ftLm = Math.max(pFnd.Lt || 6, pFnd.B || 4);
+          const ftWpx = clamp(Math.max(stemSpanR - stemSpanL + 12, ftLm * sc), 44, maxFndW);
+          const ftHpx = clamp((pFnd.tf || 1.2) * sc * 0.65, 6, 11);
+          const xFL = cx - ftWpx / 2, xFR = cx + ftWpx / 2;
+          o += drawFootingProfileSVG(xFL, xFR, yStemBotS, ftHpx, stemSpanL, stemSpanR, concSil);
+          o += `<rect x="${(xFL - 2).toFixed(1)}" y="${(yStemBotS + ftHpx).toFixed(1)}" width="${(ftWpx + 4).toFixed(1)}" height="2.2" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.5"/>`;
+          yFndBotS = yStemBotS + ftHpx + 2.5;
+          pSilLbl += ` · ${pFnd.kind === "raft" ? "Raft" : "Open"} ${f1d(pFnd.B || 4)}×${f1d(pFnd.Lt || 6)}m`;
+        }
+      }
+      o += `<text x="${cx.toFixed(1)}" y="${Math.min(infoY - 3, yFndBotS + 8.5).toFixed(1)}" font-size="7.1" font-weight="800" text-anchor="middle" fill="var(--ink2)">${escS(pSilLbl)}</text>`;
     }
 
     // Centerline (CL) & Crisp Non-Overlapping Dimensions (CL cleanly above Overall W!)
@@ -729,7 +868,8 @@
       let svg = "", topY = py(glLocal - 1.0), leftX = baseCx - 12, rightX = baseCx + 12, w = 24;
 
       const minTopY = o2.minTopY != null ? o2.minTopY : null;
-      const hasCapTopOv = !o2.isAbut && o2.capTopRl != null && Number.isFinite(Number(o2.capTopRl));
+      // [#8] Honor custom capTopRl for BOTH Piers and Abutments!
+      const hasCapTopOv = o2.capTopRl != null && Number.isFinite(Number(o2.capTopRl));
       if (f.kind === "well") {
         w = Math.max(minW, clamp((f.D || 5) * scX, 14, 42));
         const cH = clamp((f.capT || 1.5) * scY, 5, 14);
@@ -738,12 +878,21 @@
         topY = hasCapTopOv
           ? Math.min(axB - cH - 18, Math.max(minTopY != null ? minTopY : axT + 14, axT + 14, py(Number(o2.capTopRl))))
           : Math.min(axB - cH - 18, Math.max(minTopY != null ? minTopY : axT + 14, axT + 14, py(glLocal)));
-        const yTipW = o2.foundingRl != null ? Math.min(axB - 3, py(o2.foundingRl)) : (topY + cH + (f.Df || 10) * scY);
-        const len = Math.max(12, Math.min(axB - topY - cH - 4, yTipW - (topY + cH)));
+        const rawTipW = o2.foundingRl != null ? py(o2.foundingRl) : (topY + cH + (f.Df || 10) * scY);
+        const truncW = rawTipW > axB - 3.5;
+        const yTipW = Math.min(axB - 3, rawTipW);
+        const len = Math.max(12, Math.min(axB - topY - cH - 3.5, yTipW - (topY + cH)));
         leftX = fx - w * 0.56; rightX = fx + w * 0.56;
         svg += `<rect x="${leftX.toFixed(1)}" y="${topY.toFixed(1)}" width="${(w * 1.12).toFixed(1)}" height="${cH.toFixed(1)}" ${concS}/>`;
-        svg += `<rect x="${(fx - w / 2).toFixed(1)}" y="${(topY + cH).toFixed(1)}" width="${w.toFixed(1)}" height="${len.toFixed(1)}" fill="var(--concrete)" fill-opacity=".68" stroke="var(--sketch)" stroke-width="1.1" stroke-dasharray="4 2"/>`;
-        svg += `<rect x="${(fx - w / 2).toFixed(1)}" y="${(topY + cH + len - 3).toFixed(1)}" width="${w.toFixed(1)}" height="3" fill="var(--sketch)" fill-opacity=".35"/>`;
+        const wIn = clamp(w * ((f.di || Math.max(2, (f.D || 5) - 1.4)) / Math.max(1, f.D || 5)), 4, w - 4);
+        svg += drawWellShaftSVG(fx, topY + cH, w, wIn, len, truncW);
+        if ((f.nW || 1) >= 2) {
+          svg += `<text x="${fx.toFixed(1)}" y="${(topY + cH + len * 0.5).toFixed(1)}" font-size="6.4" font-weight="800" text-anchor="middle" fill="var(--ink)" stroke="var(--panel)" stroke-width="2" paint-order="stroke">${f.nW}W</text>`;
+        }
+        if (truncW) {
+          const dfLbl = f.Df != null ? f.Df : (o2.foundingRl != null ? Math.max(1, glLocal - o2.foundingRl) : 14);
+          svg += `<text x="${fx.toFixed(1)}" y="${(topY + cH + len - 4.5).toFixed(1)}" font-size="6.5" font-weight="800" text-anchor="middle" fill="var(--ink)" stroke="var(--panel)" stroke-width="2.2" paint-order="stroke">Df=${f1d(dfLbl)}m</text>`;
+        }
       } else if (f.kind === "open" || f.kind === "raft") {
         const tf = f.tf || 1.2;
         w = Math.max(minW, clamp((f.B || 4) * scX, 18, 48));
@@ -753,19 +902,14 @@
         const zTop = hasCapTopOv ? Number(o2.capTopRl) : (o2.foundingRl != null ? (o2.foundingRl + tf) : (glLocal - Math.max(0.5, Math.min((f.Df || 2.0) - tf, 2.0))));
         topY = Math.min(axB - h - 5, Math.max(minTopY != null ? minTopY : 0, hasCapTopOv ? 0 : (py(glLocal) + 2), py(zTop)));
         leftX = fx - w / 2; rightX = fx + w / 2;
-        const ftgP = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get().footing_profile : "sloped";
-        if (ftgP === "flat") {
-          svg += `<rect x="${leftX.toFixed(1)}" y="${topY.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" ${concS}/>`;
-        } else {
-          const he = h * 0.52, sW = (o2.stemW || 10) + 3;
-          const xSL = Math.max(leftX + 2, baseCx - sW / 2), xSR = Math.min(rightX - 2, baseCx + sW / 2);
-          svg += `<polygon points="${leftX.toFixed(1)},${(topY + h).toFixed(1)} ${rightX.toFixed(1)},${(topY + h).toFixed(1)} ${rightX.toFixed(1)},${(topY + h - he).toFixed(1)} ${xSR.toFixed(1)},${topY.toFixed(1)} ${xSL.toFixed(1)},${topY.toFixed(1)} ${leftX.toFixed(1)},${(topY + h - he).toFixed(1)}" ${concS}/>`;
-        }
+        // [#4] Honor footing_profile (flat / sloped / stepped) & footing_edge_ratio!
+        const sW = (o2.stemW || 10) + 2;
+        svg += drawFootingProfileSVG(leftX, rightX, topY, h, baseCx - sW / 2, baseCx + sW / 2, concS);
         svg += `<rect x="${(leftX - 2).toFixed(1)}" y="${(topY + h).toFixed(1)}" width="${(w + 4).toFixed(1)}" height="2.8" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.6"/>`;
       } else {
         const tc = f.tc || 1.4;
-        const np = clamp(Math.round(Number(f.ny || 2)), 1, 6);
-        const capWLongM = Number(f.Ly || (np > 1 ? ((np - 1) * 3 * (f.Dp || 1.2) + 1.5) : Math.max(2.2, (f.Dp || 1.2) * 2)));
+        const np = clamp(Math.round(Number(o2.isAbut ? (f.ny || 2) : Math.min(f.nx || 2, f.ny || 2))), 1, 6);
+        const capWLongM = Number(o2.isAbut ? (f.Ly || 4.8) : Math.min(f.Lx || 5.1, f.Ly || 5.1)) || (np > 1 ? ((np - 1) * 3 * (f.Dp || 1.2) + 1.5) : Math.max(2.2, (f.Dp || 1.2) * 2));
         w = Math.max(minW, clamp(capWLongM * scX, 18, 68));
         const cH = clamp(tc * scY, 6, 15);
         const shift = o2.isAbut ? (o2.isLeft ? -w * 0.15 : w * 0.15) : 0;
@@ -775,16 +919,26 @@
           : Math.min(axB - cH - 22, Math.max(minTopY != null ? minTopY : 0, py(glLocal) + 1, py(glLocal - 0.35)));
         leftX = fx - w / 2; rightX = fx + w / 2;
         svg += `<rect x="${leftX.toFixed(1)}" y="${topY.toFixed(1)}" width="${w.toFixed(1)}" height="${cH.toFixed(1)}" ${concS}/>`;
-        svg += `<rect x="${(leftX - 1.5).toFixed(1)}" y="${(topY + cH).toFixed(1)}" width="${(w + 3).toFixed(1)}" height="2.2" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.5"/>`;
         const dpM = Number(f.Dp || 1.2);
         const pwP = clamp(Math.max(dpM * scX, 2.4 + dpM * 2.2), 3.2, Math.min(9.5, (w - 4) / Math.max(1, np * 1.15)));
-        const yTip = o2.foundingRl != null ? Math.min(axB - 3, py(o2.foundingRl)) : (topY + cH + (f.Ltot || 16) * scY * 0.72);
-        const len = Math.max(16, Math.min(axB - topY - cH - 3, yTip - (topY + cH)));
+        const shaftLenM = f.Ltot != null ? Math.max(2, f.Ltot - 0.5) : ((f.Ls || 0) + (f.Le || 12));
+        const rawTipP = o2.foundingRl != null ? py(o2.foundingRl) : (topY + cH + shaftLenM * scY);
+        const truncP = rawTipP > axB - 3.5;
+        const yTip = Math.min(axB - 3, rawTipP);
+        const len = Math.max(16, Math.min(axB - topY - cH - 3.5, yTip - (topY + cH)));
+        const pileSpans = [];
         for (let i = 0; i < np; i++) {
           const pxx = np === 1
             ? (fx - pwP / 2)
             : (leftX + 2.5 + ((w - 5 - pwP) * i) / (np - 1));
+          pileSpans.push([pxx, pxx + pwP]);
           svg += `<rect x="${pxx.toFixed(1)}" y="${(topY + cH).toFixed(1)}" width="${pwP.toFixed(1)}" height="${len.toFixed(1)}" fill="var(--concrete)" fill-opacity=".82" stroke="var(--sketch)" stroke-width="0.9"/>`;
+        }
+        // [#8] PCC ONLY between/outside pile shafts (never cutting across piles!) + zig-zag break & depth label when truncated!
+        svg += drawPccBetweenPiles(leftX - 1.5, rightX + 1.5, topY + cH, 2.2, pileSpans);
+        if (truncP) {
+          svg += drawBreakZigZag(leftX + 1, rightX - 1, topY + cH + len);
+          svg += `<text x="${fx.toFixed(1)}" y="${(topY + cH + len - 4.5).toFixed(1)}" font-size="6.4" font-weight="800" text-anchor="middle" fill="var(--ink)" stroke="var(--panel)" stroke-width="2.2" paint-order="stroke">L=${f1d(shaftLenM)}m</text>`;
         }
       }
       return { svg, topY, leftX, rightX, w };
@@ -809,7 +963,7 @@
       const yCapTop = yBotDeck + brgPx;
       const yStemTop = yCapTop + abCapH;
       const abFndHere = (isLeft ? (r.abL && r.abL.f) : (r.abR && r.abR.f)) || (ab && ab.f);
-      const fRes = drawFound(xm, abFndHere, sl.gl_m, { isAbut: true, isLeft, stemCenterPx: stemCx, stemW: abW, foundingRl: sl.founding_rl_m, minTopY: yStemTop + 4 });
+      const fRes = drawFound(xm, abFndHere, sl.gl_m, { isAbut: true, isLeft, stemCenterPx: stemCx, stemW: abW, foundingRl: sl.founding_rl_m, capTopRl: sl.cap_top_rl_m, minTopY: yStemTop + 4 });
       return { idx, sl, isLeft, xm, cx, yTop, yBotDeck, dPxLoc, abW, brgW, brgPx, abCapH, dwX, dwBackX, stemX, stemCx, yCapTop, yStemTop, fRes };
     });
 
@@ -1326,16 +1480,72 @@
     const yScour = Math.min(axB - 14, yBedDeep + 12);
     const yScBank = P.river && effScL > 0 ? Math.min(axB - 20, yGround + 9) : yGround;
 
-    // End Abutments & Tower Pile Foundations Seated BELOW IRC:78 Scour Envelope!
+    // [#9] End Abutments & Tower Foundations Driven by ACTUAL r.ab.f & r.towerFound / r.tower.f (open/raft/pile/well, count, dia, length)!
+    const fAbLong = (r.ab && r.ab.f) || (sk.ab && sk.ab.f) || null;
+    const fTwLong = r.towerFound || sk.towerFound || (r.tower && r.tower.f) || null;
+    const drawLongFoundUnit = (cxF, yCapTop, fObj, stemL, stemR, isAbutL) => {
+      const f = fObj || { kind: isAbutL ? "open" : "pile", B: 5, tf: 1.2, Dp: 1.2, ny: 2, nx: 3, n: 6, Ltot: 18, tc: 1.8 };
+      const kindL = f.kind || (isAbutL ? "open" : "pile");
+      if (kindL === "well") {
+        const dW = f.D || 6, nW = Math.max(1, Math.round(f.nW || 1));
+        const wPx = clamp(Math.max(dW * scX, (stemR - stemL) + 8), 14, 38);
+        const capW = Math.max(wPx + 4, clamp((f.capB || (dW + 1)) * scX, 18, 44));
+        const cH = clamp((f.capT || 1.8) * scV, 5.5, 11);
+        const rawBot = yCapTop + cH + Math.max(6, (f.Df || 16) * scV);
+        const trunc = rawBot > axB - 3.5;
+        const wLen = clamp(Math.min(rawBot, axB - 3.5) - (yCapTop + cH), 10, Math.max(10, axB - yCapTop - cH - 3.5));
+        const wIn = clamp(wPx * ((f.di || Math.max(2, dW - 1.5)) / Math.max(1, dW)), 4, wPx - 4);
+        s += `<rect x="${(cxF - capW / 2).toFixed(1)}" y="${yCapTop.toFixed(1)}" width="${capW.toFixed(1)}" height="${cH.toFixed(1)}" ${concS}/>`;
+        s += drawWellShaftSVG(cxF, yCapTop + cH, wPx, wIn, wLen, trunc);
+        if (nW >= 2) {
+          s += `<text x="${cxF.toFixed(1)}" y="${(yCapTop + cH + wLen * 0.5).toFixed(1)}" font-size="6.4" font-weight="800" text-anchor="middle" fill="var(--ink)" stroke="var(--panel)" stroke-width="2" paint-order="stroke">${nW}×Ø${f1d(dW)}</text>`;
+        }
+        if (trunc) {
+          s += `<text x="${cxF.toFixed(1)}" y="${(yCapTop + cH + wLen - 4.5).toFixed(1)}" font-size="6.2" font-weight="800" text-anchor="middle" fill="var(--ink)" stroke="var(--panel)" stroke-width="2" paint-order="stroke">Df=${f1d(f.Df || 16)}m</text>`;
+        }
+      } else if (kindL === "open" || kindL === "raft") {
+        const bM = f.B || 6, tfM = f.tf || 1.4;
+        const fW = clamp(Math.max(bM * scX, (stemR - stemL) + 10), 18, 46);
+        const fH = clamp(tfM * scV, 6.5, 12);
+        const fxL = cxF - fW / 2, fxR = cxF + fW / 2;
+        s += drawFootingProfileSVG(fxL, fxR, yCapTop, fH, stemL, stemR, concS);
+        s += `<rect x="${(fxL - 1.5).toFixed(1)}" y="${(yCapTop + fH).toFixed(1)}" width="${(fW + 3).toFixed(1)}" height="2.4" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.5"/>`;
+      } else {
+        const dpM = f.Dp || 1.2;
+        const npLong = clamp(Math.round(isAbutL ? (f.ny || 2) : Math.min(f.nx || 3, f.ny || 3)), 1, 6);
+        const capLongM = isAbutL ? (f.Ly || 5) : Math.min(f.Lx || 10, f.Ly || 10);
+        const cW = clamp(Math.max(capLongM * scX, (stemR - stemL) + 10), 18, 48);
+        const cH = clamp((f.tc || 1.8) * scV, 6, 11);
+        const xCL = cxF - cW / 2, xCR = cxF + cW / 2;
+        const shaftM = f.Ltot != null ? Math.max(3, f.Ltot - 0.5) : ((f.Ls || 0) + (f.Le || 16));
+        const rawBot = yCapTop + cH + shaftM * scV;
+        const trunc = rawBot > axB - 3.5;
+        const pH = clamp(Math.min(rawBot, axB - 3.5) - (yCapTop + cH), 10, Math.max(10, axB - yCapTop - cH - 3.5));
+        const pW = clamp(Math.max(dpM * scX, 2.6 + dpM * 1.1), 2.8, Math.min(6.5, (cW - 4) / Math.max(1, npLong * 1.25)));
+        s += `<rect x="${xCL.toFixed(1)}" y="${yCapTop.toFixed(1)}" width="${cW.toFixed(1)}" height="${cH.toFixed(1)}" ${concS}/>`;
+        const spansP = [];
+        for (let i = 0; i < npLong; i++) {
+          const xp = npLong === 1 ? (cxF - pW / 2) : (xCL + 2.5 + ((cW - 5 - pW) * i) / (npLong - 1));
+          spansP.push([xp, xp + pW]);
+          s += `<rect x="${xp.toFixed(1)}" y="${(yCapTop + cH).toFixed(1)}" width="${pW.toFixed(1)}" height="${pH.toFixed(1)}" fill="var(--concrete)" stroke="var(--sketch)" stroke-width="0.8"/>`;
+        }
+        s += drawPccBetweenPiles(xCL - 1.5, xCR + 1.5, yCapTop + cH, 2.0, spansP);
+        if (trunc) {
+          s += drawBreakZigZag(xCL + 1, xCR - 1, yCapTop + cH + pH);
+          s += `<text x="${cxF.toFixed(1)}" y="${(yCapTop + cH + pH - 4.2).toFixed(1)}" font-size="6.1" font-weight="800" text-anchor="middle" fill="var(--ink)" stroke="var(--panel)" stroke-width="2" paint-order="stroke">L=${f1d(shaftM)}m</text>`;
+        }
+      }
+    };
+
     const yFndTop = Math.min(axB - 24, yBedDeep + 6);
-    const yAbFoot = P.river && effScL > 0 ? Math.min(axB - 11, yScBank + 4) : (yGround + 5);
+    const yAbFoot = P.river && effScL > 0 ? Math.min(axB - 20, yScBank + 4) : (yGround + 5);
     const drawEndAbut = (xPx, isL, lbl) => {
-      const abW = 9, dwW = 3.5, fW = 20, brgH = 3.5;
+      const abW = 9, dwW = 3.5, brgH = 3.5;
       const dx = isL ? xPx - 3 - dwW : xPx + 3;
       const sx = isL ? dx : dx - abW + dwW;
-      const fx = isL ? sx - 6 : sx - 5;
-      s += `<rect x="${fx.toFixed(1)}" y="${yAbFoot.toFixed(1)}" width="${fW}" height="7.5" ${concS}/>`;
-      s += `<rect x="${(fx - 1.5).toFixed(1)}" y="${(yAbFoot + 7.5).toFixed(1)}" width="${fW + 3}" height="2.5" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.5"/>`;
+      const stemCxL = sx + abW / 2;
+      const fxC = isL ? stemCxL - 2.5 : stemCxL + 2.5;
+      drawLongFoundUnit(fxC, yAbFoot, fAbLong, sx, sx + abW, true);
       s += `<rect x="${sx.toFixed(1)}" y="${(yDeck + dPx + brgH).toFixed(1)}" width="${abW}" height="${Math.max(4, yAbFoot - yDeck - dPx - brgH).toFixed(1)}" ${concS}/>`;
       s += `<rect x="${dx.toFixed(1)}" y="${yDeck}" width="${dwW}" height="${(dPx + brgH).toFixed(1)}" ${concS}/>`;
       s += `<rect x="${(xPx - 3.5).toFixed(1)}" y="${(yDeck + dPx).toFixed(1)}" width="7" height="${brgH}" fill="var(--steelDark)" stroke="var(--sketch)" stroke-width="0.6"/>`;
@@ -1346,12 +1556,7 @@
     };
     const tw = Math.max((sk.tower ? sk.tower.bl : 4) * scX, 7);
     const drawTowerFnd = (cxT, lbl) => {
-      const cW = Math.max(tw * 2.3, 18), cH = 8.5, pH = Math.min(20, Math.max(10, axB - yFndTop - cH - 4));
-      s += `<rect x="${(cxT - cW / 2).toFixed(1)}" y="${yFndTop.toFixed(1)}" width="${cW.toFixed(1)}" height="${cH}" ${concS}/>`;
-      s += `<rect x="${(cxT - cW / 2 - 1.5).toFixed(1)}" y="${(yFndTop + cH).toFixed(1)}" width="${(cW + 3).toFixed(1)}" height="2" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.5"/>`;
-      [-0.32, 0, 0.32].forEach(u => {
-        s += `<rect x="${(cxT + u * cW - 2).toFixed(1)}" y="${(yFndTop + cH).toFixed(1)}" width="4" height="${pH.toFixed(1)}" fill="var(--concrete)" stroke="var(--sketch)" stroke-width="0.8"/>`;
-      });
+      drawLongFoundUnit(cxT, yFndTop, fTwLong, cxT - tw / 2, cxT + tw / 2, false);
       s += `<text x="${cxT.toFixed(1)}" y="${axB + 14}" font-size="9" font-weight="800" text-anchor="middle" fill="var(--ink)">${lbl}</text>`;
     };
 
@@ -1525,28 +1730,33 @@
     const isAbutF = Boolean(rLive && rLive.ab && rLive.ab.f === f);
     const pTPlan = String((rLive && rLive.pier && rLive.pier.ptype) || (typeof P !== "undefined" && P && P.pier) || "wall").toLowerCase();
 
-    // Road CL is Horizontal -> `pw` = Longitudinal along bridge span (X), `ph` = Transverse across bridge width (Y)!
-    // In Stage-1 designAbut & designPier, `f.Ly` (`f.ny`) is Longitudinal and `f.Lx` (`f.nx`) is Transverse!
-    let pw = f.B || 4, ph = f.Lt || 6, depth = f.Df || f.tf || 1.2, capT = f.tf || 1.2;
+    // [#1] Road CL is Horizontal -> `pw` = Longitudinal along bridge span (X), `ph` = Transverse across bridge width (Y)!
+    // Orient longer pile cap dimension transversely (ph >= pw) regardless of gridFor vs PGROUP nx/ny order, unless user explicitly sets B > L!
+    let pw = f.B || 4, ph = f.Lt || 6, capT = f.tf || 1.2;
     let nPileLong = 2, nPileTrans = 2;
     if (f.kind === "pile") {
-      if (isAbutF || pTPlan === "wall" || pTPlan === "multi") {
-        pw = f.Ly || 5.1;
-        ph = f.Lx || 8.7;
-        nPileLong = f.ny || 2;
-        nPileTrans = f.nx || 3;
+      const rawLx = Number(f.Lx) || 8.7;
+      const rawLy = Number(f.Ly) || 5.1;
+      const rawNx = Math.max(1, Math.round(Number(f.nx) || 3));
+      const rawNy = Math.max(1, Math.round(Number(f.ny) || 2));
+      const userLongWider = isAbutF
+        ? (typeof P !== "undefined" && P && +P.afB > 0 && +P.afL > 0 && +P.afB > +P.afL)
+        : (typeof P !== "undefined" && P && +P.pfB > 0 && +P.pfL > 0 && +P.pfB > +P.pfL);
+      if (userLongWider) {
+        pw = Math.max(rawLx, rawLy);
+        ph = Math.min(rawLx, rawLy);
+        nPileLong = Math.max(rawNx, rawNy);
+        nPileTrans = Math.min(rawNx, rawNy);
       } else {
-        pw = Math.min(f.Lx || 5, f.Ly || 5);
-        ph = Math.max(f.Lx || 5, f.Ly || 5);
-        nPileLong = Math.min(f.nx || 2, f.ny || 2);
-        nPileTrans = Math.max(f.nx || 2, f.ny || 2);
+        pw = Math.min(rawLx, rawLy);
+        ph = Math.max(rawLx, rawLy);
+        nPileLong = Math.min(rawNx, rawNy);
+        nPileTrans = Math.max(rawNx, rawNy);
       }
-      depth = f.Ltot || 18;
       capT = f.tc || 1.5;
     } else if (f.kind === "well") {
       pw = Math.max(f.capB || 5, f.D || 5);
-      ph = Math.max(f.capL || 6, f.Lt || 6);
-      depth = f.Df || 14;
+      ph = Math.max(f.capL || 6, f.Lt || 6, (f.nW || 1) * (f.D || 5) + Math.max(0, (f.nW || 1) - 1) * 1.0 + 0.6);
       capT = f.capT || 1.5;
     }
 
@@ -1565,9 +1775,22 @@
       scourVal = +P.scour;
     }
 
+    // [#7] Resolve TRUE cap top depth below GL from active supportLevels or f.capTopBelow
+    let capTopBelowM = f.kind === "well" ? 0.0 : (Number.isFinite(Number(f.capTopBelow)) ? Number(f.capTopBelow) : ((typeof P !== "undefined" && P && P.river) ? 0.0 : 0.5));
+    if (scLive && Array.isArray(scLive.supportLevels) && scLive.supportLevels.length) {
+      const slMatch = isAbutF
+        ? scLive.supportLevels[0]
+        : (scLive.supportLevels.length >= 3 ? scLive.supportLevels[1] : scLive.supportLevels[0]);
+      if (slMatch && slMatch.cap_top_rl_m != null && Number.isFinite(Number(slMatch.cap_top_rl_m)) && Number.isFinite(Number(slMatch.gl_m))) {
+        capTopBelowM = +(Number(slMatch.gl_m) - Number(slMatch.cap_top_rl_m)).toFixed(2);
+      }
+    }
+
     const W = 520, H = 250;
-    const scP = Math.min(156 / Math.max(1, pw), 132 / Math.max(1, ph)), cx = 128, cy = 124;
     const skDegF = (typeof P !== "undefined" && P && +P.skewDeg > 0) ? +P.skewDeg : 0;
+    const skMargin = skDegF > 0 ? 0.84 : 1.0;
+    const scP = Math.min(152 / Math.max(1, pw), 128 / Math.max(1, ph)) * skMargin;
+    const cx = 128, cy = skDegF > 0 ? 119 : 124;
     let s = `<svg class="foundsvg" viewBox="0 0 ${W} ${H}" style="width:100%;max-width:540px;display:block;border:1px solid var(--line2);border-radius:8px;background:var(--panel)" role="img">
       ${svgDefs()}
       <text x="${cx}" y="18" font-size="10.5" font-weight="800" text-anchor="middle" fill="var(--ink)">PLAN VIEW (${f2d(pw)} × ${f2d(ph)} m${skDegF > 0 ? ` · Skew ${f0d(skDegF)}°` : ""})</text>
@@ -1575,39 +1798,74 @@
       <line x1="255" y1="26" x2="255" y2="${H - 10}" stroke="var(--line2)"/>`;
 
     s += `<g${skDegF > 0 ? ` transform="rotate(${(-Math.min(35, skDegF)).toFixed(1)} ${cx} ${cy})"` : ""}>`;
-    s += `<rect x="${cx - (pw * scP) / 2}" y="${cy - (ph * scP) / 2}" width="${pw * scP}" height="${ph * scP}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.3"/>`;
+    const capWpxP = pw * scP, capHpxP = ph * scP;
+    s += `<rect x="${(cx - capWpxP / 2).toFixed(1)}" y="${(cy - capHpxP / 2).toFixed(1)}" width="${capWpxP.toFixed(1)}" height="${capHpxP.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.3"/>`;
+
     if (f.kind === "pile") {
-      const sg = 3 * (f.Dp || 1.2), r = Math.max(3, ((f.Dp || 1.2) / 2) * scP);
-      for (let i = 0; i < nPileLong; i++) for (let j = 0; j < nPileTrans; j++) {
-        const px0 = cx + (i - (nPileLong - 1) / 2) * sg * scP, py0 = cy + (j - (nPileTrans - 1) / 2) * sg * scP;
-        s += `<circle cx="${px0}" cy="${py0}" r="${r}" fill="var(--panel)" stroke="var(--sketch)" stroke-width="1.2"/>`;
-        s += `<circle cx="${px0}" cy="${py0}" r="1.4" fill="var(--ink)"/>`;
+      // [#2] Compute actual cap-fitted pile pitch so pile circles NEVER protrude outside concrete cap!
+      const dpM = f.Dp || 1.2;
+      const edgeMinM = Math.min(Math.max(0.60, 0.625 * dpM), Math.min(pw, ph) * 0.24);
+      const sgLong = nPileLong > 1 ? Math.min(3 * dpM, Math.max(dpM * 1.05, (pw - 2 * edgeMinM) / (nPileLong - 1))) : 0;
+      const sgTrans = nPileTrans > 1 ? Math.min(3 * dpM, Math.max(dpM * 1.05, (ph - 2 * edgeMinM) / (nPileTrans - 1))) : 0;
+      const rMaxFit = Math.min((capWpxP - 6) / (2 * Math.max(1, nPileLong) + 0.5), (capHpxP - 6) / (2 * Math.max(1, nPileTrans) + 0.5));
+      const rP = clamp((dpM / 2) * scP, 2.5, Math.max(2.5, rMaxFit));
+      const limX = Math.max(0, capWpxP / 2 - rP - 1.5);
+      const limY = Math.max(0, capHpxP / 2 - rP - 1.5);
+      const nActualP = Math.max(1, Math.round(f.n || (nPileLong * nPileTrans)));
+      const ptsPlan = [];
+      if (nActualP === 5 && nPileLong === 2 && nPileTrans === 3) {
+        const hx = Math.min(limX, 0.5 * sgLong * scP), hy = Math.min(limY, sgTrans * scP);
+        ptsPlan.push([cx - hx, cy - hy], [cx - hx, cy + hy], [cx, cy], [cx + hx, cy - hy], [cx + hx, cy + hy]);
+      } else {
+        const allPts = [];
+        for (let i = 0; i < nPileLong; i++) for (let j = 0; j < nPileTrans; j++) {
+          const dx = clamp((i - (nPileLong - 1) / 2) * sgLong * scP, -limX, limX);
+          const dy = clamp((j - (nPileTrans - 1) / 2) * sgTrans * scP, -limY, limY);
+          allPts.push([cx + dx, cy + dy, Math.hypot(dx, dy)]);
+        }
+        if (nActualP < allPts.length) allPts.sort((a, b) => b[2] - a[2]);
+        for (let k = 0; k < Math.min(nActualP, allPts.length); k++) ptsPlan.push([allPts[k][0], allPts[k][1]]);
+      }
+      for (const [px0, py0] of ptsPlan) {
+        s += `<circle cx="${px0.toFixed(1)}" cy="${py0.toFixed(1)}" r="${rP.toFixed(1)}" fill="var(--panel)" stroke="var(--sketch)" stroke-width="1.2"/>`;
+        s += `<circle cx="${px0.toFixed(1)}" cy="${py0.toFixed(1)}" r="1.4" fill="var(--ink)"/>`;
       }
     } else if (f.kind === "well") {
-      const step = (f.D || 5) + 1;
-      for (let i = 0; i < (f.nW || 1); i++) {
-        const yw = cy + (i - ((f.nW || 1) - 1) / 2) * step * scP;
-        s += `<circle cx="${cx}" cy="${yw}" r="${((f.D || 5) / 2) * scP}" fill="var(--panel)" stroke="var(--sketch)" stroke-width="1.4"/>`;
-        s += `<circle cx="${cx}" cy="${yw}" r="${((f.di || 3.5) / 2) * scP}" fill="var(--earth)" stroke="var(--sketch)" stroke-dasharray="3 2"/>`;
+      // [#5] Fit single or twin/multi wells cleanly INSIDE capL (ph) in Plan!
+      const nW = Math.max(1, Math.round(f.nW || 1));
+      const dWell = f.D || 5, diWell = f.di || Math.max(2, dWell - 1.4);
+      const rMaxW = Math.min((dWell / 2) * scP, capWpxP * 0.45, (capHpxP - 6) / (2 * nW + 0.25));
+      const stepPx = nW > 1 ? Math.min((dWell + 1.0) * scP, Math.max(2 * rMaxW + 2, (capHpxP - 2 * rMaxW - 6) / (nW - 1))) : 0;
+      const rInW = rMaxW * (diWell / Math.max(0.5, dWell));
+      for (let i = 0; i < nW; i++) {
+        const yw = cy + (i - (nW - 1) / 2) * stepPx;
+        s += `<circle cx="${cx.toFixed(1)}" cy="${yw.toFixed(1)}" r="${rMaxW.toFixed(1)}" fill="var(--panel)" stroke="var(--sketch)" stroke-width="1.4"/>`;
+        s += `<circle cx="${cx.toFixed(1)}" cy="${yw.toFixed(1)}" r="${rInW.toFixed(1)}" fill="var(--earth)" stroke="var(--sketch)" stroke-dasharray="3 2"/>`;
       }
     }
-    // Draw exact 3D-synced Pier or Abutment Stem Footprint on EVERY Foundation Plan (Pile, Well, Open, Raft — K-231!)
+
+    // [#6] Draw exact 3D-synced Pier or Asymmetric Toe/Heel Abutment Stem Footprint on EVERY Foundation Plan!
+    const tsAbM = Number((rLive && rLive.ab && rLive.ab.ts) || 1.1);
+    const abT = String((typeof P !== "undefined" && P && P.abutType) || "wall").toLowerCase();
     {
       const shpF = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get() : {};
-      const swP = Math.max(7, Math.min(pw * scP * 0.26, 20));
-      const hPl = ph * scP;
+      const swP = clamp(isAbutF ? tsAbM * scP : (pw * scP * 0.24), 7, Math.min(22, capWpxP * 0.36));
+      const hPl = capHpxP;
       if (isAbutF) {
-        const abT = String((typeof P !== "undefined" && P && P.abutType) || "wall").toLowerCase();
+        // Asymmetric cantilever abutment: shorter toe on right (+X, bridge side ~0.25*pw) and longer heel on left (-X, backfill side)
+        const toeOffPx = (0.25 * pw + tsAbM / 2) * scP;
+        const xStemP = clamp(cx + capWpxP / 2 - toeOffPx, cx - capWpxP / 2 + swP / 2 + 4, cx + capWpxP / 2 - swP / 2 - 4);
         if (abT === "spill") {
           [-0.32, 0, 0.32].forEach(frac => {
-            s += `<circle cx="${cx}" cy="${(cy + frac * hPl).toFixed(1)}" r="${(swP * 0.48).toFixed(1)}" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="1.15"/>`;
+            s += `<circle cx="${xStemP.toFixed(1)}" cy="${(cy + frac * hPl).toFixed(1)}" r="${(swP * 0.48).toFixed(1)}" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="1.15"/>`;
           });
         } else {
-          s += `<rect x="${(cx - swP / 2).toFixed(1)}" y="${(cy - hPl * 0.44).toFixed(1)}" width="${swP.toFixed(1)}" height="${(hPl * 0.88).toFixed(1)}" fill="var(--concrete)" fill-opacity=".55" stroke="var(--ink)" stroke-width="1.15"/>`;
+          s += `<rect x="${(xStemP - swP / 2).toFixed(1)}" y="${(cy - hPl * 0.44).toFixed(1)}" width="${swP.toFixed(1)}" height="${(hPl * 0.88).toFixed(1)}" fill="var(--concrete)" fill-opacity=".55" stroke="var(--ink)" stroke-width="1.15"/>`;
           if (abT === "counterfort" || abT === "cfort") {
-            const cfW = Math.max(8, pw * scP * 0.28);
+            const heelAvailPx = Math.max(6, (xStemP - swP / 2) - (cx - capWpxP / 2 + 2));
+            const cfW = Math.min(heelAvailPx, Math.max(8, capWpxP * 0.36));
             [-0.30, 0, 0.30].forEach(frac => {
-              s += `<rect x="${(cx - swP / 2 - cfW).toFixed(1)}" y="${(cy + frac * hPl - 2.5).toFixed(1)}" width="${cfW.toFixed(1)}" height="5" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="0.95"/>`;
+              s += `<rect x="${(xStemP - swP / 2 - cfW).toFixed(1)}" y="${(cy + frac * hPl - 2.5).toFixed(1)}" width="${cfW.toFixed(1)}" height="5" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="0.95"/>`;
             });
           }
         }
@@ -1615,7 +1873,7 @@
         const pT = pTPlan;
         const cwF = String(shpF.pier_wall_cutwater || "semicircular").toLowerCase();
         const dPierM = Number((rLive && rLive.pier && rLive.pier.best && rLive.pier.best.d) || 1.2);
-        const swTrue = clamp(dPierM * scP, 6.5, pw * scP * 0.45);
+        const swTrue = clamp(dPierM * scP, 6.5, capWpxP * 0.45);
         if (pT === "single" || pT === "circ") {
           s += `<circle cx="${cx}" cy="${cy}" r="${(swTrue * 0.5).toFixed(1)}" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="1.2"/>`;
         } else if (pT === "multi") {
@@ -1639,27 +1897,39 @@
         }
       }
     }
+    // [#10] Keep Plan linear dimensions (pw, ph) visible EVEN WHEN skDegF > 0 (rotated cleanly alongside cap edges)!
+    s += dimH(cx - capWpxP / 2, cx + capWpxP / 2, cy + capHpxP / 2 + 14, `${f2d(pw)} m`);
+    s += dimV(cx - capWpxP / 2 - 9, cy - capHpxP / 2, cy + capHpxP / 2, `${f2d(ph)}m`, "l");
     s += `</g>`;
     if (skDegF > 0) {
-      s += `<text x="${cx}" y="${H - 8}" font-size="8.0" font-weight="700" text-anchor="middle" fill="#0284c7">Aligned Parallel to Channel Flow (${f0d(skDegF)}° Skew · Road CL Horizontal →)</text>`;
-    } else {
-      s += dimH(cx - (pw * scP) / 2, cx + (pw * scP) / 2, cy + (ph * scP) / 2 + 16, `${f2d(pw)} m`);
-      s += dimV(cx - (pw * scP) / 2 - 10, cy - (ph * scP) / 2, cy + (ph * scP) / 2, `${f2d(ph)}m`, "l");
+      s += `<text x="${cx}" y="${H - 6}" font-size="7.6" font-weight="700" text-anchor="middle" fill="#0284c7">Aligned Parallel to Flow (${f0d(skDegF)}° Skew · Road CL →)</text>`;
     }
 
-    const sx = 376, topY = 72, wallTop = 32;
-    const dfReal = f.kind === "pile" ? (capT + (f.Ltot || 15)) : f.kind === "well" ? (f.Df || 14) : (f.Df || (capT + 0.8));
+    // ELEVATION & STRATA PANEL
+    const sx = 374, topY = 72, wallTop = 32;
+    const shaftBelowM = f.kind === "pile"
+      ? (f.Ltot != null ? Math.max(2, +(f.Ltot - 0.5).toFixed(2)) : ((f.Ls || 0) + (f.Le || 12)))
+      : 0;
+    const dfReal = f.kind === "pile"
+      ? +(Math.max(0, capTopBelowM) + capT + shaftBelowM).toFixed(2)
+      : f.kind === "well"
+        ? (f.Df || 14)
+        : (f.Df || (capT + 0.8));
     const maxVertM = Math.max(dfReal + 1.5, scourVal > 0 ? scourVal + 2.2 : 4.0);
     const svV = Math.min(24, 134 / Math.max(3, Math.min(maxVertM, 36)));
-    const svH = Math.min(130 / Math.max(1, pw), 18);
+    const nWEl = f.kind === "well" ? Math.max(1, Math.round(f.nW || 1)) : 1;
+    // For twin/multi wells, display transverse elevation across capL (ph) so all wells are visibly drawn side-by-side!
+    const elWidthM = (f.kind === "well" && nWEl >= 2) ? ph : pw;
+    const svH = Math.min(126 / Math.max(1, elWidthM), 18);
     const capHpx = clamp(capT * svV, 7, 22);
-    const footWpx = clamp(pw * svH, 32, 132);
-    const wallW = clamp(footWpx * 0.28, 13, 28);
-    let yCapTop = topY + 6;
-    if (f.kind === "well") yCapTop = topY;
-    else if (f.kind === "pile") yCapTop = topY + 4;
-    else {
-      // Honest Open / Raft footing position using true Df below GL (sits BELOW scour when Df > scour, ABOVE scour when undermined!)
+    const footWpx = clamp(elWidthM * svH, 34, 128);
+    const wallW = clamp(isAbutF ? tsAbM * svH : (footWpx * 0.26), 11, Math.min(28, footWpx * 0.42));
+
+    // [#7] Use actual capTopBelowM for pile/well cap top Y aligned to GL topY!
+    let yCapTop = topY;
+    if (f.kind === "well" || f.kind === "pile") {
+      yCapTop = clamp(topY + capTopBelowM * svV, wallTop + 14, H - capHpx - 34);
+    } else {
       const yFootBot = clamp(topY + Math.min(dfReal, 35) * svV, topY + capHpx + 6, H - 30);
       yCapTop = yFootBot - capHpx;
     }
@@ -1669,35 +1939,103 @@
     s += `<line x1="266" y1="${topY}" x2="508" y2="${topY}" stroke="var(--sketch)" stroke-width="1.6"/>`;
     s += `<text x="270" y="${topY - 4}" font-size="8" font-weight="700" fill="var(--ink2)">GL / Bed</text>`;
 
-    s += `<rect x="${(sx - wallW / 2).toFixed(1)}" y="${wallTop}" width="${wallW.toFixed(1)}" height="${Math.max(8, yCapTop - wallTop).toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.2"/>`;
-    s += `<text x="${(sx + wallW / 2 + 5).toFixed(1)}" y="${wallTop + 13}" font-size="8" font-weight="700" fill="var(--ink)">${isAbutF ? "Abutment Wall" : "Pier Shaft"}</text>`;
+    // [#6] Asymmetric Toe/Heel Abutment Stem + Counterfort Rib + Spill-Through Columns in Elevation!
+    const sxStem = isAbutF
+      ? clamp(sx + footWpx / 2 - (0.25 * pw + tsAbM / 2) * svH, sx - footWpx / 2 + wallW / 2 + 4, sx + footWpx / 2 - wallW / 2 - 4)
+      : sx;
+    const stemLeftX = sxStem - wallW / 2, stemRightX = sxStem + wallW / 2;
+    const stemHpx = Math.max(8, yCapTop - wallTop);
+    if (isAbutF && abT === "spill") {
+      // Spill-through: top cross-cap + twin open columns + sloped backfill
+      const spCapH = clamp(stemHpx * 0.22, 5, 9);
+      s += `<polygon points="${(sx - footWpx / 2).toFixed(1)},${wallTop + spCapH} ${stemRightX.toFixed(1)},${yCapTop.toFixed(1)} ${(sx - footWpx / 2).toFixed(1)},${yCapTop.toFixed(1)}" fill="var(--earth)" fill-opacity=".55"/>`;
+      s += `<rect x="${(stemLeftX - 2).toFixed(1)}" y="${wallTop}" width="${(wallW + 4).toFixed(1)}" height="${spCapH.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.1"/>`;
+      s += `<rect x="${(stemLeftX + wallW * 0.10).toFixed(1)}" y="${(wallTop + spCapH).toFixed(1)}" width="${(wallW * 0.30).toFixed(1)}" height="${Math.max(4, stemHpx - spCapH).toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1"/>`;
+      s += `<rect x="${(stemLeftX + wallW * 0.60).toFixed(1)}" y="${(wallTop + spCapH).toFixed(1)}" width="${(wallW * 0.30).toFixed(1)}" height="${Math.max(4, stemHpx - spCapH).toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1"/>`;
+    } else {
+      if (isAbutF && (abT === "counterfort" || abT === "cfort")) {
+        const heelEdgeX = sx - footWpx / 2 + 3;
+        if (stemLeftX - heelEdgeX >= 5) {
+          s += `<polygon points="${stemLeftX.toFixed(1)},${wallTop + 4} ${stemLeftX.toFixed(1)},${yCapTop.toFixed(1)} ${heelEdgeX.toFixed(1)},${yCapTop.toFixed(1)}" fill="var(--concrete)" fill-opacity=".82" stroke="var(--sketch)" stroke-width="1"/>`;
+        }
+      }
+      s += `<rect x="${stemLeftX.toFixed(1)}" y="${wallTop}" width="${wallW.toFixed(1)}" height="${stemHpx.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.2"/>`;
+    }
+    const stemTag = isAbutF
+      ? (abT === "spill" ? "Spill-Through" : (abT === "counterfort" || abT === "cfort") ? "Counterfort" : "Abutment Stem")
+      : (f.kind === "well" && nWEl >= 2 ? `Pier (${nWEl}×Well)` : "Pier Shaft");
+    s += `<text x="${(stemRightX + 5).toFixed(1)}" y="${wallTop + 12}" font-size="7.8" font-weight="700" fill="var(--ink)">${stemTag}</text>`;
 
-    s += `<rect x="${(sx - footWpx / 2).toFixed(1)}" y="${yCapTop.toFixed(1)}" width="${footWpx.toFixed(1)}" height="${capHpx.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.3"/>`;
+    // Foundation Cap / Footing (honors flat / sloped / stepped profile for open & raft!)
+    const footStyle = `fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.3"`;
+    if (f.kind === "open" || f.kind === "raft") {
+      s += drawFootingProfileSVG(sx - footWpx / 2, sx + footWpx / 2, yCapTop, capHpx, stemLeftX, stemRightX, footStyle);
+    } else {
+      s += `<rect x="${(sx - footWpx / 2).toFixed(1)}" y="${yCapTop.toFixed(1)}" width="${footWpx.toFixed(1)}" height="${capHpx.toFixed(1)}" ${footStyle}/>`;
+    }
+
     if (f.kind === "pile") {
-      s += `<rect x="${(sx - footWpx / 2 - 2).toFixed(1)}" y="${(yCapTop + capHpx).toFixed(1)}" width="${(footWpx + 4).toFixed(1)}" height="3" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.6"/>`;
-      const sg = 3 * (f.Dp || 1.2), wP = clamp((f.Dp || 1.2) * svH, 4.5, 11);
-      const lenP = clamp(Math.min(f.Ltot || 15, 35) * svV, 24, H - yCapTop - capHpx - 18);
+      // [#2, #3, #7] Cap-fitted pile pitch, PCC strictly between piles, actual shaft length L (plus Le if finite & distinct — NEVER NaN!)
+      const dpM = f.Dp || 1.2;
+      const edgeMinM = Math.min(Math.max(0.60, 0.625 * dpM), pw * 0.24);
+      const sgEl = nPileLong > 1 ? Math.min(3 * dpM, Math.max(dpM * 1.05, (pw - 2 * edgeMinM) / (nPileLong - 1))) : 0;
+      const wP = clamp(dpM * svH, 4.5, Math.min(11, (footWpx - 6) / Math.max(1, nPileLong * 1.25)));
+      const rawLenP = shaftBelowM * svV;
+      const maxLenP = H - yCapTop - capHpx - 18;
+      const truncP = rawLenP > maxLenP + 1;
+      const lenP = clamp(rawLenP, 24, maxLenP);
+      const pSpansEl = [];
       for (let i = 0; i < nPileLong; i++) {
-        const px2 = sx + (i - (nPileLong - 1) / 2) * Math.min(sg * svH, (footWpx - wP - 6) / Math.max(1, nPileLong - 1)) - wP / 2;
+        const px2 = sx + (i - (nPileLong - 1) / 2) * Math.min(sgEl * svH, (footWpx - wP - 6) / Math.max(1, nPileLong - 1)) - wP / 2;
+        pSpansEl.push([px2, px2 + wP]);
         s += `<rect x="${px2.toFixed(1)}" y="${(yCapTop + capHpx).toFixed(1)}" width="${wP.toFixed(1)}" height="${lenP.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1"/>`;
       }
-      s += dimV(sx + footWpx / 2 + 10, yCapTop + capHpx, yCapTop + capHpx + lenP, `Le=${f1d(f.Le)}m`, "r");
+      s += drawPccBetweenPiles(sx - footWpx / 2 - 2, sx + footWpx / 2 + 2, yCapTop + capHpx, 2.8, pSpansEl);
+      if (truncP) s += drawBreakZigZag(sx - footWpx / 2 + 2, sx + footWpx / 2 - 2, yCapTop + capHpx + lenP);
+      const leValid = Number.isFinite(Number(f.Le)) && Number(f.Le) > 0;
+      const lenLbl = (leValid && Math.abs(Number(f.Le) - shaftBelowM) > 0.25)
+        ? `L=${f1d(shaftBelowM)}m (Le=${f1d(f.Le)})`
+        : `L=${f1d(shaftBelowM)}m`;
+      s += dimV(sx + footWpx / 2 + 10, yCapTop + capHpx, yCapTop + capHpx + lenP, lenLbl, "r");
     } else if (f.kind === "well") {
-      const wW = clamp((f.D || 5) * svH, 18, footWpx * 0.92);
-      const lenW = clamp(Math.min(f.Df || 14, 35) * svV - capHpx, 24, H - yCapTop - capHpx - 18);
-      s += `<rect x="${(sx - wW / 2).toFixed(1)}" y="${(yCapTop + capHpx).toFixed(1)}" width="${wW.toFixed(1)}" height="${lenW.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.2"/>`;
-      const diW = clamp(wW * ((f.di || 3.5) / Math.max(1, f.D || 5)), 6, wW - 6);
-      s += `<rect x="${(sx - diW / 2).toFixed(1)}" y="${(yCapTop + capHpx).toFixed(1)}" width="${diW.toFixed(1)}" height="${Math.max(4, lenW * 0.78).toFixed(1)}" fill="var(--earth)"/>`;
-      s += dimV(sx + wW / 2 + 10, yCapTop, yCapTop + capHpx + lenW, `Df=${f1d(f.Df)}m`, "r");
+      // [#5] Draw single OR twin/multi wells in Elevation with 37° curb bevel + bottom plug + non-colliding Df dim!
+      const dW = f.D || 5, diW = f.di || Math.max(2, dW - 1.4);
+      const rawLenW = Math.max(2, (f.Df || 14) - capT) * svV;
+      const maxLenW = H - yCapTop - capHpx - 18;
+      const truncW = rawLenW > maxLenW + 1;
+      const lenW = clamp(rawLenW, 24, maxLenW);
+      let wOuterRight = sx + footWpx / 2;
+      if (nWEl >= 2) {
+        const wEach = clamp(dW * svH, 16, (footWpx - (nWEl - 1) * 5 - 6) / nWEl);
+        const diEach = clamp(wEach * (diW / Math.max(1, dW)), 6, wEach - 5);
+        const stepEl = Math.min((dW + 1.0) * svH, Math.max(wEach + 4, (footWpx - wEach - 6) / (nWEl - 1)));
+        for (let iw = 0; iw < nWEl; iw++) {
+          const xw = sx + (iw - (nWEl - 1) / 2) * stepEl;
+          s += drawWellShaftSVG(xw, yCapTop + capHpx, wEach, diEach, lenW, truncW);
+          wOuterRight = Math.max(wOuterRight, xw + wEach / 2);
+        }
+      } else {
+        const wW = clamp(dW * svH, 18, footWpx * 0.92);
+        const diPx = clamp(wW * (diW / Math.max(1, dW)), 6, wW - 6);
+        s += drawWellShaftSVG(sx, yCapTop + capHpx, wW, diPx, lenW, truncW);
+        wOuterRight = Math.max(wOuterRight, sx + wW / 2);
+      }
+      // Offset Df dimension strictly past Math.max(well outer edge, overhanging well cap right edge)!
+      s += dimV(Math.max(wOuterRight, sx + footWpx / 2) + 10, topY, yCapTop + capHpx + lenW, `Df=${f1d(f.Df || 14)}m`, "r");
     } else {
       const yBotF = yCapTop + capHpx;
       s += `<rect x="${(sx - footWpx / 2 - 2).toFixed(1)}" y="${yBotF.toFixed(1)}" width="${(footWpx + 4).toFixed(1)}" height="3.5" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.6"/>`;
       s += dimV(sx + footWpx / 2 + 10, topY, yBotF, `Df=${f1d(dfReal)}m`, "r");
+      if (isAbutF) {
+        s += `<text x="${(sx - footWpx / 2 + 4).toFixed(1)}" y="${(yCapTop - 3).toFixed(1)}" font-size="6.8" font-weight="700" fill="var(--ink2)">Heel</text>`;
+        s += `<text x="${(sx + footWpx / 2 - 4).toFixed(1)}" y="${(yCapTop - 3).toFixed(1)}" font-size="6.8" font-weight="700" text-anchor="end" fill="var(--ink2)">Toe</text>`;
+      }
       const warnAbove = scourVal > 0 && dfReal < scourVal;
-      s += `<text x="${sx}" y="${Math.min(H - 14, yBotF + 15).toFixed(1)}" font-size="8.2" font-weight="700" text-anchor="middle" fill="${warnAbove ? "var(--red)" : "var(--ink)"}">t=${f2d(f.tf)}m · SBC ${f0d(f.sbc)} kPa${warnAbove ? " (ABOVE SCOUR!)" : ""}</text>`;
+      s += `<text x="${sx}" y="${Math.min(H - 12, yBotF + 15).toFixed(1)}" font-size="8.0" font-weight="700" text-anchor="middle" fill="${warnAbove ? "var(--red)" : "var(--ink)"}">t=${f2d(f.tf)}m · SBC ${f0d(f.sbc)} kPa${warnAbove ? " (ABOVE SCOUR!)" : ""}</text>`;
     }
     if (scourVal > 0) {
-      const sy = clamp(topY + Math.min(scourVal, 35) * svV, topY + 12, H - 22);
+      // [#7] Scour line aligned to the exact same GL datum topY and vertical scale svV!
+      const sy = clamp(topY + Math.min(scourVal, 35) * svV, topY + 10, H - 18);
       s += `<line x1="266" y1="${sy.toFixed(1)}" x2="508" y2="${sy.toFixed(1)}" stroke="var(--red)" stroke-width="1.3" stroke-dasharray="6 3"/>`;
       s += `<text x="270" y="${(sy - 3.5).toFixed(1)}" font-size="8" font-weight="700" fill="var(--red)" stroke="var(--earth)" stroke-width="2.2" paint-order="stroke">Scour -${f1d(scourVal)}m</text>`;
     }

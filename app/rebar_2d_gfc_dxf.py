@@ -63,6 +63,92 @@ def _circle_poly(cx: float, cy: float, r: float, segs: int = 48) -> list[tuple[f
     ]
 
 
+def _clip_poly_v_min(pts: list[tuple[float, float]], v_min: float) -> list[list[tuple[float, float]]]:
+    """Clip a 2D polyline [(u, v)] linearly against v >= v_min (NEVER drops vertices and breaks vertical bars!)."""
+    if len(pts) < 2:
+        return []
+    runs: list[list[tuple[float, float]]] = []
+    cur: list[tuple[float, float]] = []
+    for k in range(len(pts) - 1):
+        u0, v0 = float(pts[k][0]), float(pts[k][1])
+        u1, v1 = float(pts[k + 1][0]), float(pts[k + 1][1])
+        in0 = v0 >= v_min - 1e-6
+        in1 = v1 >= v_min - 1e-6
+        if in0 and in1:
+            if not cur:
+                cur.append((u0, v0))
+            cur.append((u1, v1))
+        elif in0 and not in1:
+            denom = v1 - v0
+            t = _clamp((v_min - v0) / denom, 0.0, 1.0) if abs(denom) > 1e-9 else 0.0
+            hit = (u0 + t * (u1 - u0), v_min)
+            if not cur:
+                cur.append((u0, v0))
+            if math.hypot(hit[0] - cur[-1][0], hit[1] - cur[-1][1]) > 0.2:
+                cur.append(hit)
+            if len(cur) >= 2:
+                runs.append(cur)
+            cur = []
+        elif not in0 and in1:
+            denom = v1 - v0
+            t = _clamp((v_min - v0) / denom, 0.0, 1.0) if abs(denom) > 1e-9 else 1.0
+            hit = (u0 + t * (u1 - u0), v_min)
+            cur = [hit]
+            if math.hypot(u1 - hit[0], v1 - hit[1]) > 0.2:
+                cur.append((u1, v1))
+        else:
+            if len(cur) >= 2:
+                runs.append(cur)
+            cur = []
+    if len(cur) >= 2:
+        runs.append(cur)
+    return runs
+
+
+def _extract_inplane_run(
+    poly: list[Any],
+    n_ax: int,
+    u_ax: int,
+    v_ax: int,
+    tol_n: float = 15.0,
+) -> tuple[float, float, list[tuple[float, float]]] | None:
+    """Detect the dominant in-plane run of a bent U/L bar whose return hooks run perpendicular to the cut plane."""
+    if len(poly) < 2:
+        return None
+    best_len = 0.0
+    best_pts: list[tuple[float, float]] = []
+    best_n_vals: list[float] = []
+    cur_pts: list[tuple[float, float]] = []
+    cur_n_vals: list[float] = []
+    cur_len = 0.0
+    for k in range(len(poly) - 1):
+        p0, p1 = poly[k], poly[k + 1]
+        n0, n1 = float(p0[n_ax]), float(p1[n_ax])
+        if abs(n1 - n0) <= tol_n:
+            u0, v0 = float(p0[u_ax]), float(p0[v_ax])
+            u1, v1 = float(p1[u_ax]), float(p1[v_ax])
+            if not cur_pts:
+                cur_pts = [(u0, v0)]
+                cur_n_vals = [n0]
+            cur_pts.append((u1, v1))
+            cur_n_vals.append(n1)
+            cur_len += math.hypot(u1 - u0, v1 - v0)
+        else:
+            if cur_len > best_len and len(cur_pts) >= 2:
+                best_len = cur_len
+                best_pts = cur_pts
+                best_n_vals = cur_n_vals
+            cur_pts, cur_n_vals, cur_len = [], [], 0.0
+    if cur_len > best_len and len(cur_pts) >= 2:
+        best_len = cur_len
+        best_pts = cur_pts
+        best_n_vals = cur_n_vals
+    if best_len < 250.0 or len(best_pts) < 2:
+        return None
+    run_n = 0.5 * (min(best_n_vals) + max(best_n_vals))
+    return (best_len, run_n, best_pts)
+
+
 def _girder_xs(deck_w: float, n_g: int, web_b: float, p: dict[str, Any] | None = None) -> list[float]:
     if isinstance(p, dict):
         ym = p.get("girderYmm")
@@ -691,21 +777,52 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
         pcY = float(p.get("pcY", 5400))
         pcD = float(p.get("pcD", 1600))
         pDia = float(p.get("pileDia", 1200))
-        pLen = min(3800.0, float(p.get("pileLen", 3200)))
+        real_pile_len = float(p.get("pileLen", 3200))
+        vis_pile_len = min(real_pile_len, 3200.0)
+        is_pile_trunc = real_pile_len > vis_pile_len + 1.0
         hx, hy, pr = 0.5 * pcX, 0.5 * pcY, 0.5 * pDia
-        poX = min(1.25 * pDia, hx - 0.85 * pDia)
-        poY = min(1.25 * pDia, hy - 0.85 * pDia)
+        poX = max(0.0, min(1.25 * pDia, hx - 0.85 * pDia))
+        poY = max(0.0, min(1.25 * pDia, hy - 0.85 * pDia))
+        if poX < 0.65 * pDia:
+            poX = 0.0
+        if poY < 0.65 * pDia:
+            poY = 0.0
+        xs_def = [0.0] if poX <= 1e-6 else [-poX, poX]
+        ys_def = [0.0] if poY <= 1e-6 else [-poY, poY]
         raw_c = p.get("pileCentersMm")
         centers = [(float(c[0]), float(c[1])) for c in raw_c] if isinstance(raw_c, list) and raw_c else [
-            (-poX, -poY), (poX, -poY), (-poX, poY), (poX, poY)
+            (cx, cy) for cy in ys_def for cx in xs_def
         ]
-        uniqX = sorted({round(c[0]) for c in centers})
-        elev_out = [_rect_poly(-hx, 0.0, hx, pcD)] + [_rect_poly(cx - pr, -pLen, cx + pr, 0.0) for cx in uniqX]
+        uniqX = sorted({round(c[0], 1) for c in centers})
+        uniqY = sorted({round(c[1], 1) for c in centers})
+        z_embed = min(150.0, 0.25 * pcD)
+        elev_out = [_rect_poly(-hx, 0.0, hx, pcD)] + [_rect_poly(cx - pr, -vis_pile_len, cx + pr, 0.0) for cx in uniqX]
+        elev_dash = [_rect_poly(cx - pr, 0.0, cx + pr, z_embed) for cx in uniqX]
+        break_lines_h = [{"u0": cx - pr, "u1": cx + pr, "v": -vis_pile_len} for cx in uniqX] if is_pile_trunc else []
         pile_cut_y = centers[0][1] if centers else 0.0
         pile_cut_x = centers[0][0] if centers else 0.0
+        sec_b_z = -0.45 * vis_pile_len
         dimsH_plan = [{"a": -hx, "b": hx, "v": hy, "side": "top", "tier": 1, "lbl": f"pcX = {_fmt_mm(pcX)}"}]
         if len(uniqX) >= 2:
             dimsH_plan.append({"a": uniqX[0], "b": uniqX[1], "v": -hy, "side": "bot", "tier": 1, "lbl": f"PITCH={_fmt_mm(uniqX[1] - uniqX[0])}"})
+        pile_len_lbl = f"PILE LENGTH = {_fmt_mm(real_pile_len)} mm"
+        # Anchor Section B-B dimensions cleanly onto the pile circles (NO floating cap dims!)
+        top_pile = max(centers, key=lambda c: (c[1], -abs(c[0])))
+        left_pile = min(centers, key=lambda c: (c[0], abs(c[1])))
+        min_cx = min(c[0] for c in centers)
+        max_cx = max(c[0] for c in centers)
+        min_cy = min(c[1] for c in centers)
+        max_cy = max(c[1] for c in centers)
+        dimsH_secB = [
+            {"a": top_pile[0] - pr, "b": top_pile[0] + pr, "v": max_cy + pr, "side": "top", "tier": 1, "lbl": f"PILE DIA {_fmt_mm(pDia)} (COV 75)"},
+        ]
+        if len(uniqX) >= 2:
+            dimsH_secB.append({"a": uniqX[0], "b": uniqX[1], "v": min_cy - pr, "side": "bot", "tier": 1, "lbl": f"PITCH X={_fmt_mm(uniqX[1] - uniqX[0])}"})
+        dimsV_secB = [
+            {"a": left_pile[1] - pr, "b": left_pile[1] + pr, "u": min_cx - pr, "side": "left", "tier": 1, "lbl": f"DIA {_fmt_mm(pDia)}"},
+        ]
+        if len(uniqY) >= 2:
+            dimsV_secB.append({"a": uniqY[0], "b": uniqY[1], "u": max_cx + pr, "side": "right", "tier": 1, "lbl": f"PITCH Y={_fmt_mm(uniqY[1] - uniqY[0])}"})
         return {
             "title": "RCC PILE CAP + BORED PILE CAGES",
             "plan": {
@@ -715,35 +832,40 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
                 "dashed": [_circle_poly(cx, cy, pr, 28) for cx, cy in centers],
                 "dimsH": dimsH_plan,
                 "dimsV": [{"a": -hy, "b": hy, "u": -hx, "side": "left", "tier": 1, "lbl": f"pcY = {_fmt_mm(pcY)}"}],
-                "cutA": {"v": 0.0, "horiz": True, "lbl": "A"},
-                "cutB": {"u": pile_cut_x, "lbl": "B"},
+                "cutA": {"v": pile_cut_y, "horiz": True, "lbl": "A"},
             },
             "elevation": {
                 "title": "ELEVATION VIEW (PILE CAP & PILE ANCHORAGE)",
                 "uAxis": 0, "vAxis": 2,
-                "outlines": elev_out, "dashed": [],
+                "outlines": elev_out, "dashed": elev_dash,
+                "breakLinesH": break_lines_h,
+                "clipVMin": -vis_pile_len if is_pile_trunc else None,
                 "dimsH": [{"a": -hx, "b": hx, "v": pcD, "side": "top", "tier": 1, "lbl": f"pcX = {_fmt_mm(pcX)}"}],
                 "dimsV": [
                     {"a": 0.0, "b": pcD, "u": -hx, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(pcD)}"},
-                    {"a": -pLen, "b": 0.0, "u": -hx, "side": "left", "tier": 1, "lbl": f"PILE={_fmt_mm(pLen)}"},
+                    {"a": -vis_pile_len, "b": 0.0, "u": -hx, "side": "left", "tier": 1, "lbl": pile_len_lbl},
                 ],
-                "cutA": {"v": 0.5 * pcD, "horiz": True, "lbl": "A"},
-                "cutB": {"v": -0.45 * pLen, "horiz": True, "lbl": "B"},
+                "cutB": {"v": sec_b_z, "horiz": True, "lbl": "B"},
             },
             "secA": {
-                "title": "SECTION A-A (PILE CAP ELEVATION SECTION)",
+                "title": f"SECTION A-A (PILE CAP SECTION @ Y={_fmt_mm(pile_cut_y)})",
                 "normalAxis": 1, "coordMm": pile_cut_y, "bandMm": 280.0, "uAxis": 0, "vAxis": 2,
-                "outlines": elev_out, "voids": [],
+                "outlines": elev_out, "voids": [], "dashed": elev_dash,
+                "breakLinesH": break_lines_h,
+                "clipVMin": -vis_pile_len if is_pile_trunc else None,
                 "dimsH": [{"a": -hx, "b": hx, "v": pcD, "side": "top", "tier": 1, "lbl": f"pcX = {_fmt_mm(pcX)}"}],
-                "dimsV": [{"a": 0.0, "b": pcD, "u": -hx, "side": "left", "tier": 1, "lbl": f"pcD = {_fmt_mm(pcD)}"}],
+                "dimsV": [
+                    {"a": 0.0, "b": pcD, "u": -hx, "side": "left", "tier": 1, "lbl": f"pcD = {_fmt_mm(pcD)}"},
+                    {"a": -vis_pile_len, "b": 0.0, "u": -hx, "side": "left", "tier": 1, "lbl": pile_len_lbl},
+                ],
             },
             "secB": {
-                "title": "SECTION B-B (BORED PILE SHAFT CROSS-SECTION)",
-                "normalAxis": 2, "coordMm": -0.45 * pLen, "bandMm": 260.0, "uAxis": 0, "vAxis": 1,
+                "title": f"SECTION B-B (BORED PILE SHAFT CROSS-SECTION @ Z={_fmt_mm(sec_b_z)})",
+                "normalAxis": 2, "coordMm": sec_b_z, "bandMm": 260.0, "uAxis": 0, "vAxis": 1,
                 "outlines": [_circle_poly(cx, cy, pr, 28) for cx, cy in centers], "voids": [],
-                "dimsH": [{"a": pile_cut_x - pr, "b": pile_cut_x + pr, "v": hy, "side": "top", "tier": 1, "lbl": f"PILE DIA {_fmt_mm(pDia)}"}],
-                "dimsV": [{"a": -hy, "b": hy, "u": -hx, "side": "left", "tier": 1, "lbl": f"pcY = {_fmt_mm(pcY)}"}],
-                "forceChangeReason": f"Pile Cap 2-way mat (depth {_fmt_mm(pcD)} mm) vs Circular Pile Shaft cages (DIA {_fmt_mm(pDia)} mm)",
+                "dimsH": dimsH_secB,
+                "dimsV": dimsV_secB,
+                "forceChangeReason": f"Pile Cap 2-way mat (depth {_fmt_mm(pcD)} mm) vs Circular Pile Shaft cages (DIA {_fmt_mm(pDia)} mm, L={_fmt_mm(real_pile_len)} mm)",
             },
         }
 
@@ -752,19 +874,73 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
         fy = float(p.get("ftY", 8200))
         fd = float(p.get("ftD", 1200))
         pedW = float(p.get("pedW", 1600))
-        hx, hy, hp, pedY, pedH = 0.5 * fx, 0.5 * fy, 0.5 * pedW, 0.325 * fy, 550.0
-        sec_center = [_rect_poly(-hx, 0.0, hx, fd), _rect_poly(-hp, fd, hp, fd + pedH)]
+        prof_raw = str(p.get("footing_profile") or "").strip().lower()
+        if prof_raw in ("flat", "sloped", "stepped"):
+            prof = prof_raw
+        else:
+            prof = "sloped" if bool(p.get("isSlopedRaft")) else "flat"
+        is_sloped = prof == "sloped"
+        is_stepped = prof == "stepped"
+        has_ped = bool(p.get("hasPedestal"))
+        hx, hy = 0.5 * fx, 0.5 * fy
+        edgeD = _clamp(float(p.get("edgeD", 0.5 * fd)), 250.0, fd) if (is_sloped or is_stepped) else fd
+        toeL = _clamp(float(p.get("toeL", 0.20 * fx)), 100.0, max(100.0, fx - 200.0)) if (is_sloped or is_stepped) else 0.5 * max(0.0, fx - pedW)
+        stemT = _clamp(float(p.get("stemT", 1000.0)), 200.0, max(200.0, fx - toeL - 100.0)) if (is_sloped or is_stepped) else pedW
+        x_st0 = -hx + toeL
+        x_st1 = x_st0 + stemT
+        hp, pedY, pedH = 0.5 * pedW, 0.325 * fy, (550.0 if has_ped else 0.0)
+        pcc_t = 150.0
+
+        if is_sloped and edgeD < fd - 5.0:
+            ftg_sec_poly = [(-hx, 0.0), (hx, 0.0), (hx, edgeD), (x_st1, fd), (x_st0, fd), (-hx, edgeD)]
+        elif is_stepped and edgeD < fd - 5.0:
+            x_s0 = -hx + 0.5 * toeL
+            x_s1 = x_st1 + 0.5 * max(100.0, fx - toeL - stemT)
+            ftg_sec_poly = [(-hx, 0.0), (hx, 0.0), (hx, edgeD), (x_s1, edgeD), (x_s1, fd), (x_s0, fd), (x_s0, edgeD), (-hx, edgeD)]
+        else:
+            ftg_sec_poly = _rect_poly(-hx, 0.0, hx, fd)
+
+        pcc_sec = _rect_poly(-hx - pcc_t, -pcc_t, hx + pcc_t, 0.0)
+        pcc_elev = _rect_poly(-hy - pcc_t, -pcc_t, hy + pcc_t, 0.0)
+        sec_center = [ftg_sec_poly, pcc_sec] + ([_rect_poly(-hp, fd, hp, fd + pedH)] if has_ped else [])
+        sec_edge = [ftg_sec_poly, pcc_sec]
+        elev_out = [_rect_poly(-hy, 0.0, hy, fd), pcc_elev] + ([_rect_poly(-pedY, fd, pedY, fd + pedH)] if has_ped else [])
+        elev_dash = [[(-hy, edgeD), (hy, edgeD)]] if ((is_sloped or is_stepped) and edgeD < fd - 5.0) else []
+        plan_dash = [_rect_poly(-hp, -pedY, hp, pedY)] if has_ped else [_rect_poly(x_st0, -hy if is_sloped else -pedY, x_st1, hy if is_sloped else pedY)]
+        prof_tag = "SLOPED RAFT" if is_sloped else ("STEPPED" if is_stepped else "FLAT")
+        title_str = f"OPEN SPREAD FOOTING ({prof_tag})" + (" + PEDESTAL" if has_ped else "")
+
+        dimsH_plan = [{"a": -hx, "b": hx, "v": hy, "side": "top", "tier": 1, "lbl": f"ftX = {_fmt_mm(fx)}"}]
+        if has_ped:
+            dimsH_plan.append({"a": -hp, "b": hp, "v": -hy, "side": "bot", "tier": 1, "lbl": f"PED={_fmt_mm(pedW)}"})
+        elif is_sloped or is_stepped:
+            dimsH_plan.append({"a": -hx, "b": x_st0, "v": -hy, "side": "bot", "tier": 1, "lbl": f"TOE={_fmt_mm(toeL)}"})
+            dimsH_plan.append({"a": x_st0, "b": x_st1, "v": -hy, "side": "bot", "tier": 1, "lbl": f"STEM={_fmt_mm(stemT)}"})
+
+        dimsV_elev = [{"a": 0.0, "b": fd, "u": -hy, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(fd)}"}]
+        if has_ped:
+            dimsV_elev.append({"a": fd, "b": fd + pedH, "u": hy, "side": "right", "tier": 1, "lbl": f"PED={_fmt_mm(pedH)}"})
+        elif (is_sloped or is_stepped) and edgeD < fd - 5.0:
+            dimsV_elev.append({"a": 0.0, "b": edgeD, "u": hy, "side": "right", "tier": 1, "lbl": f"EDGE={_fmt_mm(edgeD)}"})
+        dimsV_elev.append({"a": -pcc_t, "b": 0.0, "u": -hy - pcc_t, "side": "left", "tier": 2, "lbl": "PCC=150"})
+
+        dimsH_secA = [{"a": -hx, "b": hx, "v": fd + pedH, "side": "top", "tier": 1, "lbl": f"ftX = {_fmt_mm(fx)}"}]
+        if has_ped:
+            dimsH_secA.append({"a": -hp, "b": hp, "v": fd + pedH, "side": "top", "tier": 2, "lbl": f"PED={_fmt_mm(pedW)}"})
+        elif is_sloped or is_stepped:
+            dimsH_secA.append({"a": x_st0, "b": x_st1, "v": fd, "side": "top", "tier": 2, "lbl": f"STEM={_fmt_mm(stemT)}"})
+        dimsV_sec = [{"a": 0.0, "b": fd, "u": -hx, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(fd)}"}]
+        if (is_sloped or is_stepped) and edgeD < fd - 5.0:
+            dimsV_sec.append({"a": 0.0, "b": edgeD, "u": hx, "side": "right", "tier": 1, "lbl": f"EDGE={_fmt_mm(edgeD)}"})
+
         return {
-            "title": "OPEN SPREAD FOOTING + PIER/ABUTMENT PEDESTAL",
+            "title": title_str,
             "plan": {
-                "title": "PLAN VIEW (FOOTING MAT & PEDESTAL)",
+                "title": "PLAN VIEW (FOOTING MAT & STEM ZONE)",
                 "uAxis": 0, "vAxis": 1,
                 "outlines": [_rect_poly(-hx, -hy, hx, hy)],
-                "dashed": [_rect_poly(-hp, -pedY, hp, pedY)],
-                "dimsH": [
-                    {"a": -hx, "b": hx, "v": hy, "side": "top", "tier": 1, "lbl": f"ftX = {_fmt_mm(fx)}"},
-                    {"a": -hp, "b": hp, "v": -hy, "side": "bot", "tier": 1, "lbl": f"PED={_fmt_mm(pedW)}"},
-                ],
+                "dashed": plan_dash,
+                "dimsH": dimsH_plan,
                 "dimsV": [{"a": -hy, "b": hy, "u": -hx, "side": "left", "tier": 1, "lbl": f"ftY = {_fmt_mm(fy)}"}],
                 "cutA": {"v": 0.0, "horiz": True, "lbl": "A"},
                 "cutB": {"v": -0.42 * fy, "horiz": True, "lbl": "B"},
@@ -772,92 +948,116 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
             "elevation": {
                 "title": "LONGITUDINAL ELEVATION (ALONG FOOTING LENGTH)",
                 "uAxis": 1, "vAxis": 2,
-                "outlines": [_rect_poly(-hy, 0.0, hy, fd), _rect_poly(-pedY, fd, pedY, fd + pedH)], "dashed": [],
+                "outlines": elev_out, "dashed": elev_dash,
                 "dimsH": [{"a": -hy, "b": hy, "v": fd + pedH, "side": "top", "tier": 1, "lbl": f"ftY = {_fmt_mm(fy)}"}],
-                "dimsV": [
-                    {"a": 0.0, "b": fd, "u": -hy, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(fd)}"},
-                    {"a": fd, "b": fd + pedH, "u": hy, "side": "right", "tier": 1, "lbl": f"PED={_fmt_mm(pedH)}"},
-                ],
+                "dimsV": dimsV_elev,
                 "cutA": {"u": 0.0, "lbl": "A"}, "cutB": {"u": -0.42 * fy, "lbl": "B"},
             },
             "secA": {
-                "title": "SECTION A-A (THROUGH PEDESTAL & STARTERS)",
+                "title": f"SECTION A-A ({prof_tag} PROFILE & STARTERS)",
                 "normalAxis": 1, "coordMm": 0.0, "bandMm": 220.0, "uAxis": 0, "vAxis": 2,
                 "outlines": sec_center, "voids": [],
-                "dimsH": [
-                    {"a": -hx, "b": hx, "v": fd + pedH, "side": "top", "tier": 1, "lbl": f"ftX = {_fmt_mm(fx)}"},
-                    {"a": -hp, "b": hp, "v": fd + pedH, "side": "top", "tier": 2, "lbl": f"PED={_fmt_mm(pedW)}"},
-                ],
-                "dimsV": [{"a": 0.0, "b": fd, "u": -hx, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(fd)}"}],
+                "dimsH": dimsH_secA,
+                "dimsV": dimsV_sec,
             },
             "secB": {
                 "title": "SECTION B-B (OUTER FOOTING EDGE — PURE MAT)",
                 "normalAxis": 1, "coordMm": -0.42 * fy, "bandMm": 220.0, "uAxis": 0, "vAxis": 2,
-                "outlines": [_rect_poly(-hx, 0.0, hx, fd)], "voids": [],
+                "outlines": sec_edge, "voids": [],
                 "dimsH": [{"a": -hx, "b": hx, "v": fd, "side": "top", "tier": 1, "lbl": f"ftX = {_fmt_mm(fx)}"}],
-                "dimsV": [{"a": 0.0, "b": fd, "u": -hx, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(fd)}"}],
-                "forceChangeReason": "Center section carries pedestal + starter dowels; outer edge carries bottom/top mats only",
+                "dimsV": dimsV_sec,
+                "forceChangeReason": "Center section carries stem starter dowels" + (" + pedestal" if has_ped else "") + "; outer edge carries bottom/top mats only",
             },
         }
 
     if cid == "well_caisson":
         wd = float(p.get("wellDia", 7000))
-        stT = float(p.get("steinT", 1100))
+        stT = float(p.get("steinT") or p.get("steiningT") or 1100)
         wh = float(p.get("wellH", 14000))
         cd = float(p.get("capD", 1800))
+        n_wells = max(1, int(round(float(p.get("nWells") or p.get("n_wells") or 1))))
+        well_sp = float(p.get("wellSp") or p.get("wellSpacing") or (wd + 1200.0))
+        well_xs = [(-0.5 * (n_wells - 1) + i) * well_sp for i in range(n_wells)]
         rO = 0.5 * wd
         rI = max(500.0, rO - stT)
-        curbH = min(2000.0, round(0.22 * wh))
+        capDia = max(wd + 400.0, float(p.get("capDia") or (wd + 400.0)))
+        rCap = 0.5 * capDia
+        curbH = min(2000.0, max(1200.0, float(int(math.floor(0.28 * wd + 0.5))), min(2000.0, 0.22 * wh)))
+        curbH = min(curbH, max(900.0, 0.35 * wh))
         rCut = max(rI + 200.0, rO - 180.0)
-        cOut = _circle_poly(0.0, 0.0, rO)
-        cIn = _circle_poly(0.0, 0.0, rI)
+        bot_plug_h = min(wh * 0.25, max(curbH + 400.0, 1800.0))
+        top_plug_h = min(400.0, max(300.0, 0.03 * wh))
+        sec_b_z = wh + 0.15 * cd
+
+        cap_plan_poly = (
+            _circle_poly(0.0, 0.0, rCap)
+            if n_wells == 1
+            else _rect_poly(well_xs[0] - rCap, -rCap, well_xs[-1] + rCap, rCap)
+        )
+        cOuts = [_circle_poly(wx, 0.0, rO) for wx in well_xs]
+        cIns = [_circle_poly(wx, 0.0, rI) for wx in well_xs]
+        elev_cap_x0, elev_cap_x1 = well_xs[0] - rCap, well_xs[-1] + rCap
+        elev_outlines = [_rect_poly(wx - rO, 0.0, wx + rO, wh) for wx in well_xs] + [
+            _rect_poly(elev_cap_x0, wh, elev_cap_x1, wh + cd)
+        ]
+        elev_dashed = []
+        for wx in well_xs:
+            elev_dashed.extend([
+                [(wx - rCut, 0.0), (wx - rI, curbH), (wx - rI, wh)],
+                [(wx + rCut, 0.0), (wx + rI, curbH), (wx + rI, wh)],
+                [(wx - rO, curbH), (wx + rO, curbH)],
+                [(wx - rI, bot_plug_h), (wx + rI, bot_plug_h)],
+                [(wx - rI, wh - top_plug_h), (wx + rI, wh - top_plug_h)],
+            ])
+        dimsH_plan = [
+            {"a": elev_cap_x0, "b": elev_cap_x1, "v": rCap, "side": "top", "tier": 1, "lbl": f"CAP {'L' if n_wells >= 2 else 'DIA'} {_fmt_mm(elev_cap_x1 - elev_cap_x0)}"},
+            {"a": well_xs[0] + rI, "b": well_xs[0] + rO, "v": -rCap, "side": "bot", "tier": 1, "lbl": f"t={_fmt_mm(stT)}"},
+        ]
+        if n_wells >= 2:
+            dimsH_plan.append({"a": well_xs[0], "b": well_xs[1], "v": -rCap, "side": "bot", "tier": 2, "lbl": f"WELL c/c {_fmt_mm(well_sp)}"})
         return {
-            "title": "CIRCULAR WELL CAISSON (STEINING, TAPERED WELL CURB & CAP)",
+            "title": (f"TWIN ({n_wells}x) " if n_wells >= 2 else "") + "CIRCULAR WELL CAISSON (STEINING, 37 DEG CURB, PLUGS & CAP)",
             "plan": {
-                "title": "PLAN VIEW (WELL CAP & HOLLOW STEINING)",
-                "uAxis": 0, "vAxis": 1, "outlines": [cOut], "dashed": [cIn],
-                "dimsH": [
-                    {"a": -rO, "b": rO, "v": rO, "side": "top", "tier": 1, "lbl": f"WELL DIA {_fmt_mm(wd)}"},
-                    {"a": rI, "b": rO, "v": -rO, "side": "bot", "tier": 1, "lbl": f"t={_fmt_mm(stT)}"},
-                ],
-                "dimsV": [{"a": -rO, "b": rO, "u": -rO, "side": "left", "tier": 1, "lbl": f"DIA {_fmt_mm(wd)}"}],
+                "title": "PLAN VIEW (OVERHANGING WELL CAP & HOLLOW STEINING)",
+                "uAxis": 0, "vAxis": 1, "outlines": [cap_plan_poly], "dashed": cOuts + cIns,
+                "dimsH": dimsH_plan,
+                "dimsV": [{"a": -rCap, "b": rCap, "u": elev_cap_x0, "side": "left", "tier": 1, "lbl": f"CAP DIA {_fmt_mm(capDia)}"}],
             },
             "elevation": {
-                "title": "VERTICAL ELEVATION (STEINING, 37° WELL CURB & CAP)",
+                "title": "VERTICAL ELEVATION (STEINING, 37° WELL CURB, PLUGS & OVERHANG CAP)",
                 "uAxis": 0, "vAxis": 2,
-                "outlines": [_rect_poly(-rO, 0.0, rO, wh + cd)],
-                "dashed": [
-                    [(-rCut, 0.0), (-rI, curbH), (-rI, wh)],
-                    [(rCut, 0.0), (rI, curbH), (rI, wh)],
-                    [(-rO, curbH), (rO, curbH)],
-                    [(-rO, wh), (rO, wh)],
+                "outlines": elev_outlines,
+                "dashed": elev_dashed,
+                "dimsH": [
+                    {"a": elev_cap_x0, "b": elev_cap_x1, "v": wh + cd, "side": "top", "tier": 1, "lbl": f"CAP {_fmt_mm(elev_cap_x1 - elev_cap_x0)}"},
+                    {"a": well_xs[0] - rO, "b": well_xs[0] + rO, "v": 0.0, "side": "bot", "tier": 1, "lbl": f"WELL DIA {_fmt_mm(wd)}"},
                 ],
-                "dimsH": [{"a": -rO, "b": rO, "v": wh + cd, "side": "top", "tier": 1, "lbl": f"DIA {_fmt_mm(wd)}"}],
                 "dimsV": [
-                    {"a": 0.0, "b": curbH, "u": rO, "side": "right", "tier": 1, "lbl": f"CURB={_fmt_mm(curbH)}"},
-                    {"a": 0.0, "b": wh, "u": -rO, "side": "left", "tier": 1, "lbl": f"H={_fmt_mm(wh)}"},
-                    {"a": wh, "b": wh + cd, "u": -rO, "side": "left", "tier": 1, "lbl": f"CAP={_fmt_mm(cd)}"},
+                    {"a": 0.0, "b": curbH, "u": elev_cap_x1, "side": "right", "tier": 1, "lbl": f"CURB={_fmt_mm(curbH)}"},
+                    {"a": 0.0, "b": bot_plug_h, "u": elev_cap_x1, "side": "right", "tier": 2, "lbl": f"B.PLUG={_fmt_mm(bot_plug_h)}"},
+                    {"a": 0.0, "b": wh, "u": elev_cap_x0, "side": "left", "tier": 1, "lbl": f"H={_fmt_mm(wh)}"},
+                    {"a": wh, "b": wh + cd, "u": elev_cap_x0, "side": "left", "tier": 1, "lbl": f"CAP={_fmt_mm(cd)}"},
                 ],
                 "cutA": {"v": 0.50 * wh, "horiz": True, "lbl": "A"},
-                "cutB": {"v": wh + 0.50 * cd, "horiz": True, "lbl": "B"},
+                "cutB": {"v": sec_b_z, "horiz": True, "lbl": "B"},
             },
             "secA": {
                 "title": "SECTION A-A (HOLLOW STEINING SECTION)",
                 "normalAxis": 2, "coordMm": 0.50 * wh, "bandMm": 350.0, "uAxis": 0, "vAxis": 1,
-                "outlines": [cOut], "voids": [cIn],
+                "outlines": cOuts, "voids": cIns,
                 "dimsH": [
-                    {"a": -rO, "b": rO, "v": rO, "side": "top", "tier": 1, "lbl": f"DIA {_fmt_mm(wd)}"},
-                    {"a": rI, "b": rO, "v": -rO, "side": "bot", "tier": 1, "lbl": f"t={_fmt_mm(stT)}"},
+                    {"a": well_xs[0] - rO, "b": well_xs[0] + rO, "v": rO, "side": "top", "tier": 1, "lbl": f"DIA {_fmt_mm(wd)}"},
+                    {"a": well_xs[0] + rI, "b": well_xs[0] + rO, "v": -rO, "side": "bot", "tier": 1, "lbl": f"t={_fmt_mm(stT)}"},
                 ],
-                "dimsV": [{"a": -rO, "b": rO, "u": -rO, "side": "left", "tier": 1, "lbl": f"DIA {_fmt_mm(wd)}"}],
+                "dimsV": [{"a": -rO, "b": rO, "u": well_xs[0] - rO, "side": "left", "tier": 1, "lbl": f"DIA {_fmt_mm(wd)}"}],
             },
             "secB": {
                 "title": "SECTION B-B (SOLID WELL CAP MAT)",
-                "normalAxis": 2, "coordMm": wh + 0.50 * cd, "bandMm": 300.0, "uAxis": 0, "vAxis": 1,
-                "outlines": [cOut], "voids": [],
-                "dimsH": [{"a": -rO, "b": rO, "v": rO, "side": "top", "tier": 1, "lbl": f"CAP DIA {_fmt_mm(wd)}"}],
-                "dimsV": [{"a": -rO, "b": rO, "u": -rO, "side": "left", "tier": 1, "lbl": f"DIA {_fmt_mm(wd)}"}],
-                "forceChangeReason": f"Hollow steining ring (t={_fmt_mm(stT)} mm) transitions to solid Well Cap 2-way mat (D={_fmt_mm(cd)} mm)",
+                "normalAxis": 2, "coordMm": sec_b_z, "bandMm": max(350.0, 0.35 * cd), "uAxis": 0, "vAxis": 1,
+                "outlines": [cap_plan_poly], "voids": [], "dashed": cOuts + cIns,
+                "dimsH": [{"a": elev_cap_x0, "b": elev_cap_x1, "v": rCap, "side": "top", "tier": 1, "lbl": f"CAP {_fmt_mm(elev_cap_x1 - elev_cap_x0)}"}],
+                "dimsV": [{"a": -rCap, "b": rCap, "u": elev_cap_x0, "side": "left", "tier": 1, "lbl": f"CAP DIA {_fmt_mm(capDia)}"}],
+                "forceChangeReason": f"Hollow steining ring (t={_fmt_mm(stT)} mm) transitions to solid Well Cap 2-way mat (D={_fmt_mm(cd)} mm, overhang {_fmt_mm(0.5*(capDia-wd))} mm)",
             },
         }
 
@@ -935,6 +1135,7 @@ def slice_groups_at_plane(groups_eval: list[dict[str, Any]], sec_spec: dict[str,
     v_ax = int(sec_spec["vAxis"])
     c_mm = float(sec_spec.get("coordMm", 0.0))
     band = float(sec_spec.get("bandMm", 220.0))
+    clip_v_min = sec_spec.get("clipVMin")
 
     dots: list[dict[str, Any]] = []
     lines: list[dict[str, Any]] = []
@@ -947,16 +1148,87 @@ def slice_groups_at_plane(groups_eval: list[dict[str, Any]], sec_spec: dict[str,
         mark = str(ge.get("mark") or "B")
         dia = float(ge.get("dia_mm") or 16.0)
         role = str(ge.get("role") or "main")
+        sp_spec = ge.get("spray_spec") or {}
+        ap_kind = str(((sp_spec.get("array_path") or {}).get("kind")) or "").lower()
+        d2d_axis = str(((ge.get("drafting_2d") or {}).get("bar_axis")) or "").lower()
+        shape_l = str(ge.get("shape") or "").lower()
+        is_helix = (ap_kind == "helix") or (d2d_axis == "3d_helix") or ("spiral" in shape_l) or ("77" in shape_l) or ("helical" in shape_l)
+        mouse_meta = sp_spec.get("_mouseMeta") if isinstance(sp_spec.get("_mouseMeta"), dict) else {}
+        has_custom_rot = abs(float(mouse_meta.get("rotZDeg") or 0.0)) > 0.5
+
         mark_dots: list[dict[str, Any]] = []
         best_dist = float("inf")
         in_plane_cands: list[tuple[float, list[tuple[float, float]]]] = []
+        fallback_all_in_plane: list[tuple[float, list[tuple[float, float]]]] = []
 
         for poly in polys:
             if not poly or len(poly) < 2:
                 continue
             n_vals = [float(pt[n_ax]) for pt in poly]
+            u_vals = [float(pt[u_ax]) for pt in poly]
+            v_vals = [float(pt[v_ax]) for pt in poly]
             min_n, max_n = min(n_vals), max(n_vals)
-            if (max_n - min_n) > 45.0:
+            span_n = max_n - min_n
+            span_u = max(u_vals) - min(u_vals)
+            span_v = max(v_vals) - min(v_vals)
+            span_uv = math.hypot(span_u, span_v)
+
+            # 1. Helical / Spiral Confinement Tie sliced perpendicular to helix axis -> complete circular hoop ring!
+            if (
+                is_helix
+                and len(poly) >= 12
+                and span_uv > 80.0
+                and span_n > 45.0
+                and abs(n_vals[-1] - n_vals[0]) >= 0.45 * span_n
+            ):
+                closest_idx = min(range(len(poly)), key=lambda k: abs(n_vals[k] - c_mm))
+                closest_d = abs(n_vals[closest_idx] - c_mm)
+                win = min(len(poly), 28)
+                i0 = max(0, closest_idx - win // 2)
+                i1 = min(len(poly) - 1, i0 + win)
+                near_pts = [(u_vals[k], v_vals[k]) for k in range(i0, i1 + 1)]
+                if len(near_pts) >= 6:
+                    cu = sum(q[0] for q in near_pts) / len(near_pts)
+                    cv = sum(q[1] for q in near_pts) / len(near_pts)
+                    avg_r = sum(math.hypot(q[0] - cu, q[1] - cv) for q in near_pts) / len(near_pts)
+                    if avg_r >= 35.0:
+                        ring_pts = [
+                            (cu + avg_r * math.cos(2.0 * PI * k / 36.0), cv + avg_r * math.sin(2.0 * PI * k / 36.0))
+                            for k in range(37)
+                        ]
+                        fallback_all_in_plane.append((closest_d, ring_pts))
+                        if closest_d <= max(band, 350.0):
+                            in_plane_cands.append((closest_d, ring_pts))
+                            if closest_d < best_dist:
+                                best_dist = closest_d
+                continue
+
+            # 2. Z-rotated custom 3D polyline -> preserve full 2D shape
+            if has_custom_rot and span_uv > 20.0:
+                mid_n = 0.5 * (min_n + max_n)
+                dist = abs(mid_n - c_mm)
+                pts_2d = [(u_vals[k], v_vals[k]) for k in range(len(poly))]
+                fallback_all_in_plane.append((dist, pts_2d))
+                if dist <= max(band, 0.5 * span_n + 80.0):
+                    in_plane_cands.append((dist, pts_2d))
+                    if dist < best_dist:
+                        best_dist = dist
+                continue
+
+            # 3. In-plane mat / U-bar / L-bar whose main run lies parallel to the cut plane (ignoring short perpendicular return hooks!)
+            if span_n > 45.0:
+                inpl_run = _extract_inplane_run(poly, n_ax, u_ax, v_ax, tol_n=15.0)
+                if inpl_run is not None:
+                    run_len, run_n, run_pts = inpl_run
+                    if run_len >= max(250.0, 2.0 * span_n):
+                        dist_r = abs(run_n - c_mm)
+                        fallback_all_in_plane.append((dist_r, run_pts))
+                        if dist_r <= band:
+                            in_plane_cands.append((dist_r, run_pts))
+                            if dist_r < best_dist:
+                                best_dist = dist_r
+                        continue
+
                 if min_n <= c_mm + 1.0 and max_n >= c_mm - 1.0:
                     for k in range(len(poly) - 1):
                         p0, p1 = poly[k], poly[k + 1]
@@ -966,22 +1238,36 @@ def slice_groups_at_plane(groups_eval: list[dict[str, Any]], sec_spec: dict[str,
                             t = _clamp((c_mm - a0) / denom, 0.0, 1.0) if abs(denom) > 1e-6 else 0.5
                             u = float(p0[u_ax]) + t * (float(p1[u_ax]) - float(p0[u_ax]))
                             v = float(p0[v_ax]) + t * (float(p1[v_ax]) - float(p0[v_ax]))
+                            if clip_v_min is not None and v < float(clip_v_min) - 1.0:
+                                continue
                             if not any(math.hypot(d["u"] - u, d["v"] - v) < 6.0 for d in mark_dots):
                                 mark_dots.append({"u": u, "v": v, "dia": dia, "mark": mark, "role": role})
             else:
                 mid_n = 0.5 * (min_n + max_n)
                 dist = abs(mid_n - c_mm)
+                pts_2d = [(u_vals[k], v_vals[k]) for k in range(len(poly))]
+                fallback_all_in_plane.append((dist, pts_2d))
                 if dist <= band:
-                    pts_2d = [(float(pt[u_ax]), float(pt[v_ax])) for pt in poly]
                     in_plane_cands.append((dist, pts_2d))
                     if dist < best_dist:
                         best_dist = dist
 
-        kept_lines = [
-            {"pts": pts_2d, "dia": dia, "mark": mark, "role": role}
-            for dist, pts_2d in in_plane_cands
-            if abs(dist - best_dist) <= 18.0
-        ]
+        # Wide-spacing / maxVis closest-station fallback (1:1 parity with JS slicer!)
+        if not in_plane_cands and not mark_dots and fallback_all_in_plane:
+            min_all_d = min(d for d, _ in fallback_all_in_plane)
+            wide_limit = max(band * 2.6, 680.0)
+            if min_all_d <= wide_limit:
+                best_dist = min_all_d
+                in_plane_cands = [(d, pts_2d) for d, pts_2d in fallback_all_in_plane if abs(d - min_all_d) <= 24.0]
+
+        kept_lines: list[dict[str, Any]] = []
+        for dist, pts_2d in in_plane_cands:
+            if abs(dist - best_dist) <= 24.0:
+                if clip_v_min is not None:
+                    for sub_pts in _clip_poly_v_min(pts_2d, float(clip_v_min)):
+                        kept_lines.append({"pts": sub_pts, "dia": dia, "mark": mark, "role": role})
+                else:
+                    kept_lines.append({"pts": pts_2d, "dia": dia, "mark": mark, "role": role})
 
         if mark_dots or kept_lines:
             dots.extend(mark_dots)
@@ -1058,7 +1344,17 @@ def build_plan_or_elev_bars(
 ) -> list[dict[str, Any]]:
     u_ax = int(view_spec["uAxis"])
     v_ax = int(view_spec["vAxis"])
+    clip_v_min = view_spec.get("clipVMin")
     items: list[dict[str, Any]] = []
+
+    def _clip_list(bars_in: list[list[tuple[float, float]]]) -> list[list[tuple[float, float]]]:
+        if clip_v_min is None:
+            return bars_in
+        out_c: list[list[tuple[float, float]]] = []
+        v_lo = float(clip_v_min)
+        for pl in bars_in:
+            out_c.extend(_clip_poly_v_min(pl, v_lo))
+        return out_c
 
     for g_idx, ge in enumerate(groups_eval or []):
         polys = ge.get("polylines_3d_mm") or []
@@ -1076,8 +1372,9 @@ def build_plan_or_elev_bars(
 
         if not single_bar_mode:
             step = max(1, math.ceil(len(polys) / 48)) if len(polys) > 48 else 1
-            drawn = [[(float(pt[u_ax]), float(pt[v_ax])) for pt in polys[i]] for i in range(0, len(polys), step)]
-            items.append({"mark": mark, "label": label, "dia": dia, "role": role, "repBars": drawn, "arrayPath": None, "fullArray": True})
+            drawn = _clip_list([[(float(pt[u_ax]), float(pt[v_ax])) for pt in polys[i]] for i in range(0, len(polys), step)])
+            if drawn:
+                items.append({"mark": mark, "label": label, "dia": dia, "role": role, "repBars": drawn, "arrayPath": None, "fullArray": True})
             continue
 
         mid_idx = min(len(polys) - 1, int(len(polys) * 0.35))
@@ -1095,41 +1392,53 @@ def build_plan_or_elev_bars(
                     best_d = d3
                     mid_idx = pi
 
-        rep1 = [(float(pt[u_ax]), float(pt[v_ax])) for pt in (polys[mid_idx] or ge.get("master_bar_mm") or [])]
-        rep_bars = [rep1]
-        if len(polys) >= 2 and len(rep1) >= 2:
+        rep1_raw = [(float(pt[u_ax]), float(pt[v_ax])) for pt in (polys[mid_idx] or ge.get("master_bar_mm") or [])]
+        rep_bars_raw = [rep1_raw]
+        if len(polys) >= 2 and len(rep1_raw) >= 2:
             alt_idx = mid_idx + 1 if mid_idx + 1 < len(polys) else max(0, mid_idx - 1)
             alt_cand = [(float(pt[u_ax]), float(pt[v_ax])) for pt in polys[alt_idx]]
             if len(alt_cand) >= 2:
-                len1 = math.hypot(rep1[-1][0] - rep1[0][0], rep1[-1][1] - rep1[0][1])
+                len1 = math.hypot(rep1_raw[-1][0] - rep1_raw[0][0], rep1_raw[-1][1] - rep1_raw[0][1])
                 len2 = math.hypot(alt_cand[-1][0] - alt_cand[0][0], alt_cand[-1][1] - alt_cand[0][1])
                 if abs(len1 - len2) > 150.0:
-                    rep_bars.append(alt_cand)
+                    rep_bars_raw.append(alt_cand)
+        rep_bars = _clip_list(rep_bars_raw)
+        if not rep_bars:
+            continue
+        rep1 = rep_bars[0]
 
         array_path = None
         if len(ap3) == 2:
             a0 = (float(ap3[0][u_ax]), float(ap3[0][v_ax]))
             a1 = (float(ap3[1][u_ax]), float(ap3[1][v_ax]))
-            ap_len = math.hypot(a1[0] - a0[0], a1[1] - a0[1])
-            if ap_len > 60.0 and rep1:
-                r_mid = rep1[len(rep1) // 2]
-                dx, dy = a1[0] - a0[0], a1[1] - a0[1]
-                t_proj = _clamp(((r_mid[0] - a0[0]) * dx + (r_mid[1] - a0[1]) * dy) / max(1e-6, dx * dx + dy * dy), 0.12, 0.88)
-                gp = ((ge.get("spray_spec") or {}).get("gap") or {})
-                array_path = {
-                    "p0": a0,
-                    "p1": a1,
-                    "tickPt": (a0[0] + t_proj * dx, a0[1] + t_proj * dy),
-                    "lenMm": int(round(ap_len)),
-                    "isZoned": gp.get("mode") == "zoned_gap",
-                    "gapSpec": gp,
-                }
+            real_ap_len = math.hypot(a1[0] - a0[0], a1[1] - a0[1])
+            clipped_ap = _clip_poly_v_min([a0, a1], float(clip_v_min)) if clip_v_min is not None else [[a0, a1]]
+            if clipped_ap and len(clipped_ap[0]) >= 2:
+                ca0, ca1 = clipped_ap[0][0], clipped_ap[0][-1]
+                ap_len_vis = math.hypot(ca1[0] - ca0[0], ca1[1] - ca0[1])
+                if ap_len_vis > 60.0 and rep1:
+                    r_mid = rep1[len(rep1) // 2]
+                    dx, dy = ca1[0] - ca0[0], ca1[1] - ca0[1]
+                    t_proj = _clamp(((r_mid[0] - ca0[0]) * dx + (r_mid[1] - ca0[1]) * dy) / max(1e-6, dx * dx + dy * dy), 0.12, 0.88)
+                    gp = ((ge.get("spray_spec") or {}).get("gap") or {})
+                    array_path = {
+                        "p0": ca0,
+                        "p1": ca1,
+                        "tickPt": (ca0[0] + t_proj * dx, ca0[1] + t_proj * dy),
+                        "lenMm": int(round(real_ap_len)),
+                        "isZoned": gp.get("mode") == "zoned_gap",
+                        "gapSpec": gp,
+                    }
         elif len(ap3) > 2:
             ap_pts = [(float(pt[u_ax]), float(pt[v_ax])) for pt in ap3]
-            xs = [q[0] for q in ap_pts]
-            ys = [q[1] for q in ap_pts]
-            if (max(xs) - min(xs)) > 60.0 or (max(ys) - min(ys)) > 60.0:
-                array_path = {"closedPts": ap_pts, "lenMm": 0, "isRing": True}
+            if clip_v_min is not None:
+                c_ap = _clip_poly_v_min(ap_pts, float(clip_v_min))
+                ap_pts = c_ap[0] if c_ap else []
+            if len(ap_pts) > 2:
+                xs = [q[0] for q in ap_pts]
+                ys = [q[1] for q in ap_pts]
+                if (max(xs) - min(xs)) > 60.0 or (max(ys) - min(ys)) > 60.0:
+                    array_path = {"closedPts": ap_pts, "lenMm": 0, "isRing": True}
 
         items.append({"mark": mark, "label": label, "dia": dia, "role": role, "repBars": rep_bars, "arrayPath": array_path, "fullArray": False})
 
@@ -1138,11 +1447,8 @@ def build_plan_or_elev_bars(
 
 def build_multiview_model_py(payload: dict[str, Any]) -> dict[str, Any]:
     cid = str(payload.get("component") or payload.get("activeComp") or "tbeam_3g")
+    # NEVER mutate `pileLen` before evaluating 3D rebar & BBS! Visual depth truncation happens ONLY on 2D views!
     params = dict(payload.get("params") or {})
-    if cid == "pile_cap" and float(params.get("pileLen", 3200)) > 3800:
-        params_vis = {**params, "pileLen": 3200}
-    else:
-        params_vis = params
     cover_mm = float(payload.get("cover") or payload.get("cover_mm") or MIN_COVER_BY_STUDIO_COMP.get(cid, 50))
     single_bar_mode = payload.get("singleBarMode", True) is not False
 
@@ -1150,7 +1456,7 @@ def build_multiview_model_py(payload: dict[str, Any]) -> dict[str, Any]:
     spray_groups: list[dict[str, Any]] = []
     if "sprayGroups" in payload and isinstance(payload.get("sprayGroups"), list):
         spray_groups = [
-            normalize_raw_spray_group(sg, idx, cid, params_vis, cover_mm)
+            normalize_raw_spray_group(sg, idx, cid, params, cover_mm)
             for idx, sg in enumerate(payload["sprayGroups"])
             if isinstance(sg, dict) and sg.get("visible", True) is not False
         ]
@@ -1159,7 +1465,7 @@ def build_multiview_model_py(payload: dict[str, Any]) -> dict[str, Any]:
         if vis_layers:
             spray_groups = compile_layers_to_spray_groups(
                 cid,
-                params_vis,
+                params,
                 cover_mm,
                 vis_layers,
                 pattern=str(payload.get("activePattern") or payload.get("pattern") or "uniform_straight"),
@@ -1168,17 +1474,17 @@ def build_multiview_model_py(payload: dict[str, Any]) -> dict[str, Any]:
             )
         for idx, csg in enumerate(payload.get("customSprayGroups") or []):
             if isinstance(csg, dict) and csg.get("visible", True) is not False:
-                spray_groups.append(normalize_raw_spray_group(csg, len(spray_groups) + idx, cid, params_vis, cover_mm))
+                spray_groups.append(normalize_raw_spray_group(csg, len(spray_groups) + idx, cid, params, cover_mm))
     else:
         # Fallback to studio default template when caller sends only `component` & `params`
         from app.rebar_studio_engine import default_spec_for_component
         def_spec = default_spec_for_component(cid)
         def_layers = list(def_spec.get("layers") or [])
-        if not params_vis:
-            params_vis = dict(def_spec.get("params") or {})
+        if not params:
+            params = dict(def_spec.get("params") or {})
         spray_groups = compile_layers_to_spray_groups(
             cid,
-            params_vis,
+            params,
             cover_mm,
             def_layers,
             pattern=str(payload.get("activePattern") or "alternate_curtailed"),
@@ -1186,9 +1492,9 @@ def build_multiview_model_py(payload: dict[str, Any]) -> dict[str, Any]:
             stirrup_zone=str(payload.get("stirrupZone") or "zoned_3"),
         )
 
-    ev = evaluate_spray_groups_3d(cid, params_vis, cover_mm, spray_groups, max_vis_per_instance=260)
+    ev = evaluate_spray_groups_3d(cid, params, cover_mm, spray_groups, max_vis_per_instance=260)
     groups_eval = ev.get("groups_eval") or []
-    view_specs = get_component_view_specs(cid, params_vis)
+    view_specs = get_component_view_specs(cid, params)
 
     plan_bars = build_plan_or_elev_bars(groups_eval, view_specs["plan"], single_bar_mode)
     elev_bars = build_plan_or_elev_bars(groups_eval, view_specs["elevation"], single_bar_mode)
@@ -1201,7 +1507,7 @@ def build_multiview_model_py(payload: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "component": cid,
-        "params": params_vis,
+        "params": params,
         "cover_mm": cover_mm,
         "concrete_m3": float(ev.get("concrete_m3") or 0.0),
         "total_steel_kg": float(ev.get("total_steel_kg") or 0.0),
@@ -1274,7 +1580,15 @@ def _ensure_2d_gfc_layers(doc: Any, cad_settings: dict[str, Any] | None = None) 
             if is_mono:
                 lyr.dxf.color = 7
         elif name == "CALLOUTS":
-            apply_layer_color_and_lw(lyr, str(cfg.get("callout_color") or "#1E293B"), 0.15, monochrome=is_mono)
+            co_hex = str(cfg.get("callout_color") or "#1E293B")
+            from app.cad_2d_settings import hex_to_rgb
+            cr, cg, cb = hex_to_rgb(co_hex)
+            if is_mono or (0.299 * cr + 0.587 * cg + 0.114 * cb) < 85.0:
+                lyr.dxf.color = 7
+                lyr.dxf.discard("true_color")
+                lyr.dxf.lineweight = mm_to_dxf_lineweight(0.18)
+            else:
+                apply_layer_color_and_lw(lyr, co_hex, 0.15, monochrome=False)
         elif name == "DIM_LINES":
             apply_layer_color_and_lw(lyr, str(cfg.get("dim_color") or "#0369A1"), 0.13, monochrome=is_mono)
         elif is_mono:
@@ -1516,6 +1830,17 @@ def _draw_panel_dxf(
     for pl in panel_spec.get("dashed") or []:
         pts_p = [(tx(u), ty(v)) for u, v in pl]
         msp.add_lwpolyline(pts_p, close=(len(pts_p) > 2), dxfattribs={"layer": "CONC_HIDDEN"})
+    for bl in panel_spec.get("breakLinesH") or []:
+        x0_b, x1_b, y_b = tx(bl["u0"]), tx(bl["u1"]), ty(bl["v"])
+        xm_b = 0.5 * (x0_b + x1_b)
+        dx_b = max(1.6, min(4.2, abs(x1_b - x0_b) * 0.18))
+        amp_b = 2.0
+        zz_pts = [
+            (x0_b - 2.2, y_b), (xm_b - dx_b, y_b),
+            (xm_b - 0.35 * dx_b, y_b + amp_b), (xm_b + 0.35 * dx_b, y_b - amp_b),
+            (xm_b + dx_b, y_b), (x1_b + 2.2, y_b),
+        ]
+        msp.add_lwpolyline(zz_pts, dxfattribs={"layer": "CONC_OUTLINE"})
 
     # Callback draws bars, array paths, section dots/lines, callouts, zoned dim chain
     draw_cb({"tx": tx, "ty": ty, "sc": sc, "minU": min_u, "maxU": max_u, "minV": min_v, "maxV": max_v, "bx": bx, "by": by, "bw": bw, "bh": bh, "padR": pad_r})
@@ -1802,10 +2127,12 @@ def emit_component_2d_views_to_msp(
                 msp.add_line((cx, by_r + 68.0), (cx, by_r + bh_r - 12.0), dxfattribs={"layer": "BBS_TABLE"})
         msp.add_line((bx_r, y_hdr - 1.5), (bx_r + bbs_w, y_hdr - 1.5), dxfattribs={"layer": "BBS_TABLE"})
 
-        y_row = y_hdr - 11.0
-        for ge in model["groups_eval"]:
-            if y_row < by_r + 74.0:
-                break
+        grp_rows = list(model["groups_eval"] or [])
+        avail_bbs_h = max(40.0, (y_hdr - 2.0) - (by_r + 70.0))
+        row_step = min(11.0, avail_bbs_h / max(1, len(grp_rows)))
+        txt_h_row = min(2.2, max(1.35, row_step * 0.22))
+        y_row = y_hdr - row_step
+        for ge in grp_rows:
             dia = int(round(float(ge.get("dia_mm") or 16)))
             alt = int(round(float(ge.get("alt_dia_mm") or 0)))
             pt_lbl_b = str(ge.get("pt_spec_label") or "")
@@ -1821,13 +2148,13 @@ def emit_component_2d_views_to_msp(
             cx = bx_r
             for c_idx, (val, (_, cw)) in enumerate(zip(vals, cols)):
                 if c_idx == len(cols) - 1:
-                    _draw_bbs_shape_sketch(msp, val, cx + 1.5, y_row + 1.0, 22.0, 9.0)
-                    _add_text(msp, val[:10], cx + 25.0, y_row + 2.8, 1.9, "BBS_TABLE")
+                    _draw_bbs_shape_sketch(msp, val, cx + 1.5, y_row + 0.8, 22.0, max(4.5, row_step - 2.0))
+                    _add_text(msp, val[:10], cx + 25.0, y_row + 0.25 * row_step, max(1.25, txt_h_row * 0.86), "BBS_TABLE")
                 else:
-                    _add_text(msp, val, cx + 2.0, y_row + 2.5, 2.2, "BBS_TABLE")
+                    _add_text(msp, val, cx + 2.0, y_row + 0.23 * row_step, txt_h_row, "BBS_TABLE")
                 cx += cw
-            msp.add_line((bx_r, y_row - 1.0), (bx_r + bbs_w, y_row - 1.0), dxfattribs={"layer": "BBS_TABLE"})
-            y_row -= 11.0
+            msp.add_line((bx_r, y_row - 0.8), (bx_r + bbs_w, y_row - 0.8), dxfattribs={"layer": "BBS_TABLE"})
+            y_row -= row_step
 
         # Total Row & Title Block
         msp.add_line((bx_r, by_r + 68.0), (bx_r + bbs_w, by_r + 68.0), dxfattribs={"layer": "TITLE_BLOCK"})

@@ -237,24 +237,33 @@
 
     if (cid === "pier_circ") {
       const dc = Number(p.dia || 1400), hzC = Number(p.hz || 6500), rc = Math.max(120, 0.5 * dc - cov);
+      const embedC = Math.max(0, Number(p.starterEmbedMm || 0));
       const colYs = (Array.isArray(p.colYmm) && p.colYmm.length) ? p.colYmm.map(Number) : [0];
-      return colYs.map(cxCol => ({ cx: cxCol, cy: 0, z0: cov, wx: 2 * rc, ly: 2 * rc, hz: Math.max(400, hzC - 2 * cov), r_core: rc, dir_x: 1 }));
+      return colYs.map(cxCol => ({ cx: cxCol, cy: 0, z0: cov, wx: 2 * rc, ly: 2 * rc, hz: Math.max(400, hzC - 2 * cov), r_core: rc, dir_x: 1, starter_embed_mm: embedC }));
     }
 
     if (cid === "pier_rect") {
       const bx = Number(p.bx || 1400), by = Number(p.by || 1000), hzR = Number(p.hz || 6000);
-      return [{ cx: 0, cy: 0, z0: cov, wx: Math.max(160, bx - 2 * cov), ly: Math.max(160, by - 2 * cov), hz: Math.max(400, hzR - 2 * cov), r_core: 0.5 * Math.min(bx, by) - cov, dir_x: 1 }];
+      const embedR = Math.max(0, Number(p.starterEmbedMm || 0));
+      return [{ cx: 0, cy: 0, z0: cov, wx: Math.max(160, bx - 2 * cov), ly: Math.max(160, by - 2 * cov), hz: Math.max(400, hzR - 2 * cov), r_core: 0.5 * Math.min(bx, by) - cov, dir_x: 1, starter_embed_mm: embedR }];
     }
 
     if (cid === "pile_cap") {
       const pcx = Number(p.pcX || 5400), pcy = Number(p.pcY || 5400), pcd = Number(p.pcD || 1600), pd = Number(p.pileDia || 1200);
       const pLen = Number(p.pileLen || 12000);
       if (sd === "pile_shaft") {
-        const poX = Math.min(1.25 * pd, 0.5 * pcx - 0.85 * pd), poY = Math.min(1.25 * pd, 0.5 * pcy - 0.85 * pd);
+        const poX = Math.max(0, Math.min(1.25 * pd, 0.5 * pcx - 0.85 * pd));
+        const poY = Math.max(0, Math.min(1.25 * pd, 0.5 * pcy - 0.85 * pd));
         const rcP = Math.max(120, 0.5 * pd - 75);
-        const centers = Array.isArray(p.pileCentersMm) && p.pileCentersMm.length
-          ? p.pileCentersMm
-          : [[-poX, -poY], [+poX, -poY], [-poX, +poY], [+poX, +poY]];
+        let centers;
+        if (Array.isArray(p.pileCentersMm) && p.pileCentersMm.length) {
+          centers = p.pileCentersMm;
+        } else {
+          const xsP = poX < 0.65 * pd ? [0] : [-poX, +poX];
+          const ysP = poY < 0.65 * pd ? [0] : [-poY, +poY];
+          centers = [];
+          ysP.forEach(cyP => xsP.forEach(cxP => centers.push([cxP, cyP])));
+        }
         return centers.map(([cxP, cyP]) => ({
           cx: Number(cxP), cy: Number(cyP), z0: -pLen + 150,
           wx: 2 * rcP, ly: 2 * rcP, hz: pLen - 150 + pcd - cov - 40, r_core: rcP, dir_x: 1,
@@ -365,10 +374,12 @@
 
     if (cid === "open_footing") {
       const fx = Number(p.ftX || 4800), fyW = Number(p.ftY || 8200), fd = Number(p.ftD || 1200), pedW = Number(p.pedW || 1600);
-      const isSloped = Boolean(p.isSlopedRaft);
+      const profRf = String(p.footing_profile || "").trim().toLowerCase();
+      const isSloped = (profRf === "flat" || profRf === "sloped" || profRf === "stepped") ? (profRf === "sloped") : Boolean(p.isSlopedRaft);
+      const hasPed = Boolean(p.hasPedestal);
       const ed = isSloped ? Number(p.edgeD || 0.5 * fd) : fd;
-      const toeL = isSloped ? Number(p.toeL || 0.20 * fx) : 0.5 * (fx - pedW);
-      const stemT = isSloped ? Number(p.stemT || 1000) : pedW;
+      const toeL = isSloped ? clamp(Number(p.toeL || 0.20 * fx), 100, fx - 200) : 0.5 * (fx - pedW);
+      const stemT = isSloped ? clamp(Number(p.stemT || 1000), 200, fx - toeL - 100) : pedW;
       const cxStem = isSloped ? (-0.5 * fx + toeL + 0.5 * stemT) : 0;
       if (sd === "starter_zone") {
         const lySt = Math.max(400, (isSloped ? fyW : 0.65 * fyW) - 2 * cov);
@@ -376,9 +387,12 @@
       }
       if (sd === "footing_ped") {
         if (isSloped) {
-          return [{ cx: 0, cy: 0, z0: cov + 35, wx: Math.max(400, fx - 2 * cov - 120), ly: Math.max(400, fyW - 2 * cov - 120), hz: Math.max(200, ed - 2 * cov - 70), r_core: 0.5 * Math.min(fx, fyW) - cov, dir_x: 1 }];
+          return [{ cx: 0, cy: 0, z0: cov + 35, wx: Math.max(400, fx - 2 * cov - 120), ly: Math.max(400, fyW - 2 * cov - 120), hz: Math.max(200, fd - 2 * cov - 60), r_core: 0.5 * Math.min(fx, fyW) - cov, dir_x: 1, is_sloped_raft: true, edge_d: ed, full_d: fd, toe_l: toeL, stem_t: stemT, fx_full: fx }];
         }
-        return [{ cx: 0, cy: 0, z0: fd + 40, wx: Math.max(280, pedW - 2 * cov), ly: Math.max(380, 0.65 * fyW - 2 * cov), hz: 440, r_core: 0.5 * pedW - cov, dir_x: 1 }];
+        if (hasPed) {
+          return [{ cx: 0, cy: 0, z0: fd + 40, wx: Math.max(280, pedW - 2 * cov), ly: Math.max(380, 0.65 * fyW - 2 * cov), hz: 440, r_core: 0.5 * pedW - cov, dir_x: 1 }];
+        }
+        return [{ cx: 0, cy: 0, z0: cov + 35, wx: Math.max(400, fx - 2 * cov - 120), ly: Math.max(400, fyW - 2 * cov - 120), hz: Math.max(150, fd - 2 * cov - 70), r_core: 0.5 * Math.min(fx, fyW) - cov, dir_x: 1 }];
       }
       if (sd === "raft_edge_skin") {
         return [{ cx: 0, cy: 0, z0: cov + 40, wx: Math.max(400, fx - 2 * cov), ly: Math.max(400, fyW - 2 * cov), hz: Math.max(180, ed - 2 * cov - 80), r_core: 0.5 * Math.min(fx, fyW) - cov, dir_x: 1 }];
@@ -387,14 +401,15 @@
     }
 
     if (cid === "well_caisson") {
-      const wd = Number(p.wellDia || 7000), stT = Number(p.steinT || 1100), wh = Number(p.wellH || 14000), cd = Number(p.capD || 1800);
+      const wd = Number(p.wellDia || 7000), stT = Number(p.steinT || p.steiningT || 1100), wh = Number(p.wellH || 14000), cd = Number(p.capD || 1800);
       const rOut = Math.max(500, 0.5 * wd - cov), rIn = Math.max(350, 0.5 * wd - stT + cov);
+      let curbH = Math.min(2000, Math.max(1200, Math.floor(0.28 * wd + 0.5), Math.min(2000, 0.22 * wh)));
+      curbH = Math.min(curbH, Math.max(900, 0.35 * wh));
       if (sd === "well_cap") return [{ cx: 0, cy: 0, z0: wh + cov, wx: 2 * rOut, ly: 2 * rOut, hz: Math.max(300, cd - 2 * cov), r_core: rOut, dir_x: 1 }];
       if (sd === "well_curb") {
-        const curbH = Math.min(2000, 0.22 * wh);
         return [{ cx: 0, cy: 0, z0: cov + 40, wx: 2 * rOut, ly: 2 * rOut, hz: Math.max(600, curbH - cov - 40), r_core: rOut, dir_x: 1 }];
       }
-      if (sd === "steining_inner") return [{ cx: 0, cy: 0, z0: cov, wx: 2 * rIn, ly: 2 * rIn, hz: Math.max(600, wh + cd - 2 * cov), r_core: rIn, dir_x: 1 }];
+      if (sd === "steining_inner") return [{ cx: 0, cy: 0, z0: curbH, wx: 2 * rIn, ly: 2 * rIn, hz: Math.max(600, wh + cd - cov - curbH), r_core: rIn, dir_x: 1 }];
       return [{ cx: 0, cy: 0, z0: cov, wx: 2 * rOut, ly: 2 * rOut, hz: Math.max(600, wh + cd - 2 * cov), r_core: rOut, dir_x: 1 }];
     }
 
@@ -459,7 +474,8 @@
         { cx: xRwC, cy: +yRw, z0: cov, wx: Math.max(600, rwL - 2 * cov), ly: Math.max(180, rwT - 125), hz: Math.max(600, abh + capH + dwH - 2 * cov), r_core: 0.5 * rwT, dir_x: 1 },
       ];
     }
-    return [{ cx: 0, cy: 0, z0: cov, wx: Math.max(150, abt - 2 * cov), ly: Math.max(400, abl - 2 * cov), hz: Math.max(400, abh + capH - 2 * cov), r_core: 0.5 * abt - cov, dir_x: 1 }];
+    const embedAbD = Math.max(0, Number(p.starterEmbedMm || 0));
+    return [{ cx: 0, cy: 0, z0: cov, wx: Math.max(150, abt - 2 * cov), ly: Math.max(400, abl - 2 * cov), hz: Math.max(400, abh + capH - 2 * cov), r_core: 0.5 * abt - cov, dir_x: 1, starter_embed_mm: embedAbD }];
   }
 
   function closedStirrupNormPoints(plane = "xz", hookMm = 95) {
@@ -704,17 +720,24 @@
           sg.array_path.start = [0, -0.5, 0, 0, 0, 0]; sg.array_path.end = [0, +0.5, 0, 0, 0, 0];
         }
       } else if (cid === "pier_circ") {
+        const embedC = Math.max(0, Number((params || {}).starterEmbedMm || 0));
         if (role === "main" || role === "inner_ring") {
           const rIn = role === "inner_ring" ? 85 : (18 + tOff);
           const hkR = isStr ? 0 : Math.min(240, hk90);
-          sg.bar_line.points = isStr
-            ? [[0.5, 0, 0, -rIn, 0, 0], [0.5, 0, 1, -rIn, 0, 0]]
-            : [[0.5, 0, 0, -rIn - hkR, 0, 0], [0.5, 0, 0, -rIn, 0, 0], [0.5, 0, 1, -rIn, 0, 0], [0.5, 0, 1, -rIn - hkR, 0, 0]];
+          const hkBotC = embedC > 0 ? Math.min(240, Math.max(200, hk90)) : hkR;
+          const dzBotC = -embedC;
+          if (isStr && embedC <= 0) {
+            sg.bar_line.points = [[0.5, 0, 0, -rIn, 0, 0], [0.5, 0, 1, -rIn, 0, 0]];
+          } else if (isStr) {
+            sg.bar_line.points = [[0.5, 0, 0, -rIn - hkBotC, 0, dzBotC], [0.5, 0, 0, -rIn, 0, dzBotC], [0.5, 0, 1, -rIn, 0, 0]];
+          } else {
+            sg.bar_line.points = [[0.5, 0, 0, -rIn - hkBotC, 0, dzBotC], [0.5, 0, 0, -rIn, 0, dzBotC], [0.5, 0, 1, -rIn, 0, 0], [0.5, 0, 1, -rIn - hkR, 0, 0]];
+          }
           if (role === "main" && pattern === "staggered_height_cutoff") {
             const zCut = +clamp(1 - cutR, 0.48, 0.82).toFixed(3);
-            sg.alt_bar_line = isStr
+            sg.alt_bar_line = (isStr && embedC <= 0)
               ? [[0.5, 0, 0, -rIn, 0, 0], [0.5, 0, zCut, -rIn, 0, 0]]
-              : [[0.5, 0, 0, -rIn - hkR, 0, 0], [0.5, 0, 0, -rIn, 0, 0], [0.5, 0, zCut, -rIn, 0, 0]];
+              : [[0.5, 0, 0, -rIn - hkBotC, 0, dzBotC], [0.5, 0, 0, -rIn, 0, dzBotC], [0.5, 0, zCut, -rIn, 0, 0]];
           }
           sg.array_path.kind = "ring"; sg.array_path.radius_offset_mm = rIn; sg.array_path.rotate_with_path = true;
         } else if (role === "diamond_tie") {
@@ -733,12 +756,21 @@
           sg.bar_line.points = [[0.5, 0, 0, 0, 0, 0]];
         }
       } else if (cid === "pier_rect") {
+        const embedR = Math.max(0, Number((params || {}).starterEmbedMm || 0));
         if (role === "main") {
           const hkR = isStr ? 0 : Math.min(220, hk90);
-          sg.bar_line.points = isStr ? [[0, 0, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0]] : [[0, 0, 0, -hkR, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0], [0, 0, 1, -hkR, 0, 0]];
+          const hkBotR = embedR > 0 ? Math.min(220, Math.max(180, hk90)) : hkR;
+          const dzBotR = -embedR;
+          if (isStr && embedR <= 0) {
+            sg.bar_line.points = [[0, 0, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0]];
+          } else if (isStr) {
+            sg.bar_line.points = [[0, 0, 0, -hkBotR, 0, dzBotR], [0, 0, 0, 0, 0, dzBotR], [0, 0, 1, 0, 0, 0]];
+          } else {
+            sg.bar_line.points = [[0, 0, 0, -hkBotR, 0, dzBotR], [0, 0, 0, 0, 0, dzBotR], [0, 0, 1, 0, 0, 0], [0, 0, 1, -hkR, 0, 0]];
+          }
           if (pattern === "staggered_height_cutoff") {
             const zCut = +clamp(1 - cutR, 0.48, 0.82).toFixed(3);
-            sg.alt_bar_line = isStr ? [[0, 0, 0, 0, 0, 0], [0, 0, zCut, 0, 0, 0]] : [[0, 0, 0, -hkR, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, zCut, 0, 0, 0]];
+            sg.alt_bar_line = (isStr && embedR <= 0) ? [[0, 0, 0, 0, 0, 0], [0, 0, zCut, 0, 0, 0]] : [[0, 0, 0, -hkBotR, 0, dzBotR], [0, 0, 0, 0, 0, dzBotR], [0, 0, zCut, 0, 0, 0]];
           }
           sg.array_path.kind = "perimeter_rect"; sg.array_path.rotate_with_path = true;
         } else if (role === "diamond_tie") {
@@ -798,11 +830,22 @@
           sg.gap.mode = "count"; sg.gap.count = Math.max(2, mode === "count" ? Math.floor(qty / 2) : 4);
         }
       } else if (cid === "pile_cap") {
+        const pPc = params || {};
+        const cListPc = Array.isArray(pPc.pileCentersMm) && pPc.pileCentersMm.length ? pPc.pileCentersMm : null;
+        let nRowsX = 2, nRowsY = 2;
+        if (cListPc) {
+          nRowsX = new Set(cListPc.map(c => Math.floor(Number(c[0]) / 100 + 0.5))).size;
+          nRowsY = new Set(cListPc.map(c => Math.floor(Number(c[1]) / 100 + 0.5))).size;
+        } else {
+          const nPPc = Math.floor(Number(pPc.nPiles || 4) + 0.5);
+          nRowsX = nPPc >= 9 ? 3 : 2;
+          nRowsY = nPPc >= 6 ? 3 : 2;
+        }
         if (role === "main") {
           const hkF = isStr ? 0 : Math.min(420, hk90);
           sg.bar_line.points = [[-0.5, 0, 0, 0, 0, hkF + tOff], [-0.5, 0, 0, 0, 0, tOff], [+0.5, 0, 0, 0, 0, tOff], [+0.5, 0, 0, 0, 0, hkF + tOff]];
           sg.array_path.start = [0, -0.5, 0, 0, 0, 0]; sg.array_path.end = [0, +0.5, 0, 0, 0, 0];
-          if (pattern === "band_concentrated") {
+          if (pattern === "band_concentrated" && nRowsY <= 2) {
             sg.gap.mode = "zoned_gap";
             sg.gap.end_gap_mm = Math.max(75, Math.round((qty * 0.82) / 5) * 5);
             sg.gap.mid_gap_mm = Math.min(240, Math.round((qty * 1.45) / 5) * 5);
@@ -812,7 +855,7 @@
           const hkF = isStr ? 0 : Math.min(420, hk90);
           sg.bar_line.points = [[0, -0.5, 0, 0, 0, 28 + hkF + tOff], [0, -0.5, 0, 0, 0, 28 + tOff], [0, +0.5, 0, 0, 0, 28 + tOff], [0, +0.5, 0, 0, 0, 28 + hkF + tOff]];
           sg.array_path.start = [-0.5, 0, 0, 0, 0, 0]; sg.array_path.end = [+0.5, 0, 0, 0, 0, 0];
-          if (pattern === "band_concentrated") {
+          if (pattern === "band_concentrated" && nRowsX <= 2) {
             sg.gap.mode = "zoned_gap";
             sg.gap.end_gap_mm = Math.max(75, Math.round((qty * 0.82) / 5) * 5);
             sg.gap.mid_gap_mm = Math.min(240, Math.round((qty * 1.45) / 5) * 5);
@@ -827,17 +870,20 @@
           sg.bar_line.points = [[0, -0.5, 1, 0, 0, -24 + hkT - tOff], [0, -0.5, 1, 0, 0, -24 - tOff], [0, +0.5, 1, 0, 0, -24 - tOff], [0, +0.5, 1, 0, 0, -24 + hkT - tOff]];
           sg.array_path.start = [-0.5, 0, 0, 0, 0, 0]; sg.array_path.end = [+0.5, 0, 0, 0, 0, 0];
         } else if (role === "skin") {
+          const pdV = Number(pPc.pileDia || 1200);
+          const rCoreP = Math.max(120, 0.5 * pdV - 75);
+          const hkPileIn = Math.floor(Math.min(250, 0.45 * rCoreP) + 0.5);
           sg.bar_line.sub_domain = "pile_shaft"; sg.array_path.sub_domain = "pile_shaft";
           sg.array_path.kind = "ring"; sg.array_path.rotate_with_path = true;
-          sg.bar_line.points = [[0.5, 0, 0, -14, 0, 0], [0.5, 0, 1, -14, 0, 0], [0.5, 0, 1, -250, 0, 0]];
+          sg.bar_line.points = [[0.5, 0, 0, -14, 0, 0], [0.5, 0, 1, -14, 0, 0], [0.5, 0, 1, -hkPileIn, 0, 0]];
           if (pattern === "band_concentrated" || pattern === "staggered_height_cutoff") {
             const zFix = +clamp(cutR + 0.14, 0.30, 0.55).toFixed(3);
-            sg.alt_bar_line = [[0.5, 0, zFix, -14, 0, 0], [0.5, 0, 1, -14, 0, 0], [0.5, 0, 1, -250, 0, 0]];
+            sg.alt_bar_line = [[0.5, 0, zFix, -14, 0, 0], [0.5, 0, 1, -14, 0, 0], [0.5, 0, 1, -hkPileIn, 0, 0]];
           }
         } else if (role === "tie") {
-          const pLenV = Number((params || {}).pileLen || 12000), pcdV = Number((params || {}).pcD || 1500);
+          const pLenV = Number(pPc.pileLen || 12000), pcdV = Number(pPc.pcD || 1600);
           const hzPile = Math.max(500, pLenV - 150 + pcdV - cov - 40);
-          const nzSoffit = +Math.min(0.96, Math.max(0.70, (pLenV - 100) / hzPile)).toFixed(4);
+          const nzSoffit = +Math.min(0.995, Math.max(0.05, (pLenV - 200) / Math.max(1, hzPile))).toFixed(4);
           sg.bar_line.sub_domain = "pile_shaft"; sg.array_path.sub_domain = "pile_shaft";
           sg.array_path.kind = "helix"; sg.array_path.start = [0, 0, 0, 0, 0, +40]; sg.array_path.end = [0, 0, nzSoffit, 0, 0, 0];
           sg.bar_line.points = [[0.5, 0, 0, 0, 0, 0]];
@@ -1188,19 +1234,22 @@
         }
       } else if (cid === "open_footing") {
         const pOf = params || {};
-        const isSlopedRf = Boolean(pOf.isSlopedRaft);
-        const fxRf = Number(pOf.ftX || 12500), fdRf = Number(pOf.ftD || 2000);
+        const profRf = String(pOf.footing_profile || "").trim().toLowerCase();
+        const isSlopedRf = (profRf === "flat" || profRf === "sloped" || profRf === "stepped") ? (profRf === "sloped") : Boolean(pOf.isSlopedRaft);
+        const hasPedRf = Boolean(pOf.hasPedestal);
+        const fxRf = Number(pOf.ftX || 4800), fyRf = Number(pOf.ftY || 8200), fdRf = Number(pOf.ftD || 1200), pedWRf = Number(pOf.pedW || 1600);
         const edRf = isSlopedRf ? Number(pOf.edgeD || 0.5 * fdRf) : fdRf;
-        const toeRf = isSlopedRf ? Number(pOf.toeL || 0.20 * fxRf) : 0;
-        const stemRf = isSlopedRf ? Number(pOf.stemT || 1000) : 0;
-        const nzEd = isSlopedRf ? +clamp((edRf - 2 * cov) / Math.max(200, fdRf - 2 * cov), 0.25, 1.0).toFixed(4) : 1;
-        const nxSt0 = isSlopedRf ? +clamp(-0.5 + toeRf / Math.max(1, fxRf), -0.45, 0.45).toFixed(4) : -0.1;
-        const nxSt1 = isSlopedRf ? +clamp(-0.5 + (toeRf + stemRf) / Math.max(1, fxRf), nxSt0 + 0.04, 0.45).toFixed(4) : 0.1;
+        const toeRf = isSlopedRf ? clamp(Number(pOf.toeL || 0.20 * fxRf), 100, fxRf - 200) : 0;
+        const stemRf = isSlopedRf ? clamp(Number(pOf.stemT || 1000), 200, fxRf - toeRf - 100) : 0;
+        const wxCoreRf = Math.max(400, fxRf - 2 * cov);
+        const nzEd = isSlopedRf ? +clamp((edRf - 2 * cov) / Math.max(1, fdRf - 2 * cov), 0.05, 1.0).toFixed(4) : 1;
+        const nxSt0 = isSlopedRf ? +clamp((-0.5 * fxRf + toeRf) / wxCoreRf, -0.48, 0.46).toFixed(4) : -0.1;
+        const nxSt1 = isSlopedRf ? +clamp((-0.5 * fxRf + toeRf + stemRf) / wxCoreRf, nxSt0 + 0.02, 0.48).toFixed(4) : 0.1;
         if (role === "main") {
           const hkF = isStr ? 0 : Math.min(300, hk90);
           sg.bar_line.points = [[-0.5, 0, 0, 0, 0, hkF + tOff], [-0.5, 0, 0, 0, 0, tOff], [+0.5, 0, 0, 0, 0, tOff], [+0.5, 0, 0, 0, 0, hkF + tOff]];
           if (isSlopedRf && altDia > 0) {
-            const nxCurt = +Math.min(0.42, nxSt1 + 500 / Math.max(1, fxRf)).toFixed(4);
+            const nxCurt = +Math.min(0.42, nxSt1 + 500 / wxCoreRf).toFixed(4);
             sg.alt_bar_line = [[-0.5, 0, 0, 0, 0, hkF + tOff], [-0.5, 0, 0, 0, 0, tOff], [nxCurt, 0, 0, 0, 0, tOff]];
           }
           sg.array_path.start = [0, -0.5, 0, 0, 0, 0]; sg.array_path.end = [0, +0.5, 0, 0, 0, 0];
@@ -1244,10 +1293,27 @@
             sg.bar_line.points = [[-0.5, 0, 1, 0, 0, hkT - tOff], [-0.5, 0, 1, 0, 0, -tOff], [+0.5, 0, 1, 0, 0, -tOff], [+0.5, 0, 1, 0, 0, hkT - tOff]];
           }
           sg.array_path.start = [0, -0.5, 0, 0, 0, 0]; sg.array_path.end = [0, +0.5, 0, 0, 0, 0];
-        } else if (role === "top_bar") { // Top Y-dir U-mat
+        } else if (role === "top_bar") { // Top Y-dir U-mat (rides directly beneath sloped top mat f4!)
           const hkT = isStr ? 0 : -Math.min(260, hk90);
-          const zTb = isSlopedRf ? nzEd : 1;
-          sg.bar_line.points = [[0, -0.5, zTb, 0, 0, -22 + hkT - tOff], [0, -0.5, zTb, 0, 0, -22 - tOff], [0, +0.5, zTb, 0, 0, -22 - tOff], [0, +0.5, zTb, 0, 0, -22 + hkT - tOff]];
+          if (isSlopedRf) {
+            let dF4 = 25;
+            for (const _lyF4 of (layers || [])) {
+              if (_lyF4 && String(_lyF4.role || "").toLowerCase() === "curtailed") {
+                dF4 = nearestDia(_lyF4.dia, 25);
+                break;
+              }
+            }
+            const dropF3 = +(dF4 + 0.5 * dia).toFixed(1);
+            sg.bar_line.points = [
+              [0, -0.5, 1, 0, 0, -dropF3 + hkT - tOff],
+              [0, -0.5, 1, 0, 0, -dropF3 - tOff],
+              [0, +0.5, 1, 0, 0, -dropF3 - tOff],
+              [0, +0.5, 1, 0, 0, -dropF3 + hkT - tOff],
+            ];
+            sg.adapt_sloped_raft_top = true;
+          } else {
+            sg.bar_line.points = [[0, -0.5, 1, 0, 0, -22 + hkT - tOff], [0, -0.5, 1, 0, 0, -22 - tOff], [0, +0.5, 1, 0, 0, -22 - tOff], [0, +0.5, 1, 0, 0, -22 + hkT - tOff]];
+          }
           sg.array_path.start = [-0.5, 0, 0, 0, 0, 0]; sg.array_path.end = [+0.5, 0, 0, 0, 0, 0];
         } else if (role === "link") { // Perimeter side-face binders
           if (isSlopedRf) { sg.bar_line.sub_domain = "raft_edge_skin"; sg.array_path.sub_domain = "raft_edge_skin"; }
@@ -1256,12 +1322,17 @@
         } else if (role === "ped_tie") {
           sg.bar_line.sub_domain = "footing_ped"; sg.array_path.sub_domain = "footing_ped";
           if (isSlopedRf) {
-            sg.bar_line.points = [[0, 0, 0, +70, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0], [0, 0, 1, +70, 0, 0]];
+            sg.bar_line.points = [[0, 0, 0, 0, +70, 0], [0, 0, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0], [0, 0, 1, 0, +70, 0]];
             sg.grid_x_offsets = [-0.40, -0.20, 0, +0.20, +0.40];
             sg.array_path.start = [0, -0.45, 0, 0, 0, 0]; sg.array_path.end = [0, +0.45, 0, 0, 0, 0];
-          } else {
+            sg.adapt_sloped_raft_top = true;
+          } else if (hasPedRf) {
             sg.bar_line.points = closedStirrupNormPoints("xy", hk135);
             sg.array_path.start = [0, 0, 0.08, 0, 0, 0]; sg.array_path.end = [0, 0, 0.92, 0, 0, 0];
+          } else {
+            sg.bar_line.points = [[0, 0, 0, 0, +70, 0], [0, 0, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0], [0, 0, 1, 0, +70, 0]];
+            sg.grid_x_offsets = [-0.36, -0.12, +0.12, +0.36];
+            sg.array_path.start = [0, -0.42, 0, 0, 0, 0]; sg.array_path.end = [0, +0.42, 0, 0, 0, 0];
           }
         } else {
           sg.bar_line.sub_domain = "starter_zone"; sg.array_path.sub_domain = "starter_zone";
@@ -1273,12 +1344,26 @@
           } else {
             sg.array_path.kind = "perimeter_rect"; sg.array_path.rotate_with_path = true;
             sg.bar_line.points = [[0, 0, 0, -240, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0]];
+            if (mode !== "count") {
+              const perimSt = 2 * (Math.max(300, pedWRf - 2 * cov) + Math.max(400, 0.65 * fyRf - 2 * cov));
+              let nStFlat = clamp(Math.floor(perimSt / Math.max(260, qty * 3) + 0.5), 16, 32);
+              nStFlat = nStFlat + (nStFlat % 2);
+              sg.gap.mode = "count";
+              sg.gap.count = nStFlat;
+            }
           }
         }
       } else if (cid === "well_caisson") {
-        const whV = Number((params || {}).wellH || 14000), cdV = Number((params || {}).capD || 1800);
+        const pWl = params || {};
+        const wdV = Number(pWl.wellDia || 7000), stV = Number(pWl.steinT || pWl.steiningT || 1100);
+        const whV = Number(pWl.wellH || 14000), cdV = Number(pWl.capD || 1800);
+        let curbHV = Math.min(2000, Math.max(1200, Math.floor(0.28 * wdV + 0.5), Math.min(2000, 0.22 * whV)));
+        curbHV = Math.min(curbHV, Math.max(900, 0.35 * whV));
         const hzW = Math.max(600, whV + cdV - 2 * cov);
+        const hzWIn = Math.max(600, whV + cdV - cov - curbHV);
         const nzCapSof = +clamp((whV - 90 - cov) / hzW, 0.50, 0.95).toFixed(4);
+        const nzStartIn = +clamp(75 / hzWIn, 0.002, 0.25).toFixed(4);
+        const nzCapSofIn = +clamp((whV - 90 - cov - curbHV) / hzWIn, nzStartIn + 0.05, 0.95).toFixed(4);
         if (role === "main" || role === "inner_ring") {
           const sdW = role === "inner_ring" ? "steining_inner" : "full";
           sg.bar_line.sub_domain = sdW; sg.array_path.sub_domain = sdW;
@@ -1286,7 +1371,7 @@
           if (role === "inner_ring") {
             sg.bar_line.points = isStr ? [[0.5, 0, 0, +18, 0, 0], [0.5, 0, 1, +18, 0, 0]] : [[0.5, 0, 0, +18, 0, 0], [0.5, 0, 1, +18, 0, 0], [0.5, 0, 1, +18 + hkR, 0, 0]];
             if (pattern === "staggered_height_cutoff") {
-              const zCutW = +clamp(1 - cutR, 0.50, nzCapSof - 0.04).toFixed(3);
+              const zCutW = +clamp(1 - cutR, 0.45, nzCapSofIn - 0.04).toFixed(3);
               sg.alt_bar_line = [[0.5, 0, 0, +18, 0, 0], [0.5, 0, zCutW, +18, 0, 0]];
             }
           } else {
@@ -1301,22 +1386,35 @@
           const ptsC = Array.from({ length: 25 }, (_, k) => [+(0.5 * Math.cos((2 * PI * k) / 24)).toFixed(4), +(0.5 * Math.sin((2 * PI * k) / 24)).toFixed(4), 0, 0, 0, 0]);
           ptsC.push([0.46, 0.12, 0, -100, -35, 0]);
           sg.bar_line.points = ptsC; sg.array_path.start = [0, 0, 0.02, 0, 0, 0]; sg.array_path.end = [0, 0, nzCapSof, 0, 0, 0];
-        } else if (role === "link") { // Inner steining full-height circular hoops (tail bends OUTWARD into steining wall!)
+        } else if (role === "link") { // Inner steining circular hoops starting strictly above tapered curb!
           sg.bar_line.sub_domain = "steining_inner"; sg.array_path.sub_domain = "steining_inner";
           const ptsC = Array.from({ length: 25 }, (_, k) => [+(0.5 * Math.cos((2 * PI * k) / 24)).toFixed(4), +(0.5 * Math.sin((2 * PI * k) / 24)).toFixed(4), 0, 0, 0, 0]);
           ptsC.push([0.50, 0.12, 0, +100, +35, 0]);
-          sg.bar_line.points = ptsC; sg.array_path.start = [0, 0, 0.02, 0, 0, 0]; sg.array_path.end = [0, 0, nzCapSof, 0, 0, 0];
+          sg.bar_line.points = ptsC; sg.array_path.start = [0, 0, nzStartIn, 0, 0, 0]; sg.array_path.end = [0, 0, nzCapSofIn, 0, 0, 0];
         } else if (role === "curb_diag") {
-          const stCurb = Math.max(350, Number((params || {}).steinT || 1100) - 2 * cov);
+          const stCurb = Math.max(350, stV - 2 * cov);
           sg.bar_line.sub_domain = "well_curb"; sg.array_path.sub_domain = "well_curb";
           sg.array_path.kind = "ring"; sg.array_path.rotate_with_path = true;
           sg.bar_line.points = [[0.5, 0, 0, -45, 0, 0], [0.5, 0, 1, -+(stCurb * 0.85).toFixed(1), 0, 0]];
           sg.gap.mode = "count"; sg.gap.count = Math.max(24, Math.min(64, qty));
         } else if (role === "rad_link") {
-          const stRad = Math.max(300, Number((params || {}).steinT || 1100) - 2 * cov - 36);
+          const stRad = Math.max(250, stV - 2 * cov - 36);
+          const hkInR = Math.min(55, 0.20 * stRad);
+          const zLoRad = curbHV + 250;
+          const zHiRad = Math.max(zLoRad + 400, whV - 250);
+          const nRingsRad = Math.max(4, Math.min(20, Math.floor((zHiRad - zLoRad) / 750 + 0.5) + 1));
+          const ringZs = Array.from({ length: nRingsRad }, (_, k) =>
+            +clamp(((zLoRad + (k * (zHiRad - zLoRad)) / Math.max(1, nRingsRad - 1)) - cov) / hzW, 0.02, 0.96).toFixed(4)
+          );
           sg.array_path.kind = "ring"; sg.array_path.rotate_with_path = true;
-          sg.bar_line.points = [[0.5, 0, 0.16, -20, 0, 0], [0.5, 0, 0.16, -+stRad.toFixed(1), 0, 0], [0.5, 0, 0.48, -+stRad.toFixed(1), 0, 0], [0.5, 0, 0.48, -20, 0, 0]];
-          sg.gap.mode = "count"; sg.gap.count = Math.max(16, Math.min(48, qty));
+          sg.ring_z_levels_nz = ringZs;
+          sg.bar_line.points = [
+            [0.5, 0, 0, -+(18 + hkInR).toFixed(1), +70, 0],
+            [0.5, 0, 0, -18, 0, 0],
+            [0.5, 0, 0, -+(18 + stRad).toFixed(1), 0, 0],
+            [0.5, 0, 0, -+(18 + stRad - hkInR).toFixed(1), -70, 0],
+          ];
+          sg.gap.mode = "count"; sg.gap.count = Math.max(8, Math.min(24, qty >= 16 ? Math.floor(qty / 2) : qty));
         } else if (role === "top_bar") { // Well cap Y-dir full-chord heavy 2-mat U-bars (bottom + top)!
           sg.bar_line.sub_domain = "well_cap"; sg.array_path.sub_domain = "well_cap";
           const hkWc = isStr ? 0 : Math.min(340, hk90);
@@ -1346,19 +1444,21 @@
         const nzCapB = +clamp((abhV + 70 - cov) / hzAb, 0.65, 0.92).toFixed(4);
         const nzCapT = +clamp((abhV + caphV - cov - 25 - cov) / hzAb, nzCapB + 0.04, 0.98).toFixed(4);
         const hasSub01Ab = Boolean((params || {}).hasSub01Details);
+        const embedAb = Math.max(0, Number((params || {}).starterEmbedMm || 0));
+        const dzBotAb = -embedAb;
         if (role === "main") {
-          sg.bar_line.points = [[-0.5, 0, 0, +320, 0, 0], [-0.5, 0, 0, +tOff, 0, 0], [-0.5, 0, 1, +tOff, 0, 0], [-0.5, 0, 1, +360, 0, 0]];
+          sg.bar_line.points = [[-0.5, 0, 0, +320, 0, dzBotAb], [-0.5, 0, 0, +tOff, 0, dzBotAb], [-0.5, 0, 1, +tOff, 0, 0], [-0.5, 0, 1, +360, 0, 0]];
           if (pattern === "staggered_height_cutoff" || (altDia > 0 && pattern !== "uniform_straight")) {
             const zCutAb = +clamp(1 - Math.max(cutR, pattern === "staggered_height_cutoff" ? 0.34 : cutR), 0.46, 0.82).toFixed(3);
-            sg.alt_bar_line = [[-0.5, 0, 0, +320, 0, 0], [-0.5, 0, 0, +tOff, 0, 0], [-0.5, 0, zCutAb, +tOff, 0, 0]];
+            sg.alt_bar_line = [[-0.5, 0, 0, +320, 0, dzBotAb], [-0.5, 0, 0, +tOff, 0, dzBotAb], [-0.5, 0, zCutAb, +tOff, 0, 0]];
           }
           sg.array_path.start = [0, -0.5, 0, 0, 0, 0]; sg.array_path.end = [0, +0.5, 0, 0, 0, 0];
         } else if (role === "curtailed") {
-          sg.bar_line.points = [[+0.5, 0, 0, -300, 0, 0], [+0.5, 0, 0, -tOff, 0, 0], [+0.5, 0, 1, -tOff, 0, 0], [+0.5, 0, 1, -340, 0, 0]];
+          sg.bar_line.points = [[+0.5, 0, 0, -300, 0, dzBotAb], [+0.5, 0, 0, -tOff, 0, dzBotAb], [+0.5, 0, 1, -tOff, 0, 0], [+0.5, 0, 1, -340, 0, 0]];
           sg.array_path.start = [0, -0.5, 0, 0, 0, 0]; sg.array_path.end = [0, +0.5, 0, 0, 0, 0];
         } else if (role === "end_vert") {
-          sg.bar_line.points = [[0, -0.5, 0, 0, +240, 0], [0, -0.5, 0, 0, 0, 0], [0, -0.5, 1, 0, 0, 0], [0, -0.5, 1, 0, +240, 0]];
-          sg.alt_bar_line = [[0, +0.5, 0, 0, -240, 0], [0, +0.5, 0, 0, 0, 0], [0, +0.5, 1, 0, 0, 0], [0, +0.5, 1, 0, -240, 0]];
+          sg.bar_line.points = [[0, -0.5, 0, 0, +240, dzBotAb], [0, -0.5, 0, 0, 0, dzBotAb], [0, -0.5, 1, 0, 0, 0], [0, -0.5, 1, 0, +240, 0]];
+          sg.alt_bar_line = [[0, +0.5, 0, 0, -240, dzBotAb], [0, +0.5, 0, 0, 0, dzBotAb], [0, +0.5, 1, 0, 0, 0], [0, +0.5, 1, 0, -240, 0]];
           sg.dual_face_pair = true; sg.array_path.start = [-0.42, 0, 0, 0, 0, 0]; sg.array_path.end = [+0.42, 0, 0, 0, 0, 0];
           sg.gap.count = Math.max(2, Math.floor(qty / 2));
         } else if (role === "earth_horz") {
@@ -1536,6 +1636,8 @@
       adapt_pier_cap_soffit: Boolean(rawSg && rawSg.adapt_pier_cap_soffit),
       adapt_circular_chord: Boolean(rawSg && rawSg.adapt_circular_chord),
       adapt_psci_3zone: Boolean(rawSg && rawSg.adapt_psci_3zone),
+      adapt_sloped_raft_top: Boolean(rawSg && rawSg.adapt_sloped_raft_top),
+      ring_z_levels_nz: Array.isArray(rawSg && rawSg.ring_z_levels_nz) && rawSg.ring_z_levels_nz.length ? rawSg.ring_z_levels_nz.map(v => +Number(v).toFixed(4)) : null,
       grid_x_offsets: Array.isArray(rawSg && rawSg.grid_x_offsets) && rawSg.grid_x_offsets.length ? rawSg.grid_x_offsets.map(v => +Number(v).toFixed(4)) : null,
       grid_y_offsets: Array.isArray(rawSg && rawSg.grid_y_offsets) && rawSg.grid_y_offsets.length ? rawSg.grid_y_offsets.map(v => +Number(v).toFixed(4)) : null,
       bar_line: { coord_mode: isMmAbsBl ? "mm_abs" : "norm_core", sub_domain: subDom, points: normPts },
@@ -1740,8 +1842,9 @@
     let y = dom.mirror_y ? (dom.cy + (ny * dom.ly + dy) * Number(dom.dir_y || 1)) : (dom.cy + ny * dom.ly + dy);
     let z = dom.z0 + nz * dom.hz + dz;
     if (clampCore) {
-      const padX = Math.abs(dx) > 120 ? 340 : 16;
-      const zLo = dom.z0 - (dom.mirror_x ? (Number(dom.anch_depth || 0) + 20) : 16);
+      const padX = Math.abs(dx) >= 80 ? 340 : 16;
+      const zEmbed = Number(dom.starter_embed_mm || 0);
+      const zLo = dom.z0 - (dom.mirror_x ? (Number(dom.anch_depth || 0) + 20) : Math.max(16, zEmbed + 16));
       x = clamp(x, dom.cx - 0.5 * dom.wx - padX, dom.cx + 0.5 * dom.wx + padX);
       y = clamp(y, dom.cy - 0.5 * dom.ly - 16, dom.cy + 0.5 * dom.ly + 16);
       z = clamp(z, zLo, dom.z0 + dom.hz + 16);
@@ -1759,6 +1862,21 @@
       const ax = Math.abs(xMm);
       if (ax <= rHalf) return cov;
       return cov + Math.min(1, (ax - rHalf) / Math.max(1, 0.5 * capL - rHalf)) * (capD - dTip);
+    };
+    const slopedRaftTopZ = (xMm, domD) => {
+      const fxS = Number(domD.fx_full || (domD.wx + 2 * cov));
+      const fdS = Number(domD.full_d || (domD.hz + 2 * cov));
+      const edS = Number(domD.edge_d || fdS);
+      const toeS = Number(domD.toe_l || 0.20 * fxS);
+      const stmS = Number(domD.stem_t || 1000);
+      const xL = -0.5 * fxS, xR = +0.5 * fxS, xS0 = xL + toeS, xS1 = xS0 + stmS;
+      if (xMm <= xS0) {
+        const fr = clamp((xMm - xL) / Math.max(1, xS0 - xL), 0, 1);
+        return edS + fr * (fdS - edS);
+      }
+      if (xMm <= xS1) return fdS;
+      const fr = clamp((xR - xMm) / Math.max(1, xR - xS1), 0, 1);
+      return edS + fr * (fdS - edS);
     };
 
     const groupsOut = [];
@@ -1781,6 +1899,7 @@
       let arrayPathMm = [];
       let trueBarCount = 0;
       let sampleCutMm = 0;
+      let exactAltWtKg = 0;
 
       doms.forEach((dom, dIdx) => {
         if (kind === "pt_parabolic") {
@@ -1919,10 +2038,16 @@
             ptsH.push([+(dom.cx + rH * Math.cos(a)).toFixed(1), +(dom.cy + rH * Math.sin(a)).toFixed(1), +z0H.toFixed(1)]);
           }
           let zCur = z0H, ang = 0;
-          const visFloor = Math.max(pitch, hLen / Math.max(60, Number(maxVisPerInstance) || 60));
+          const maxTurnsVis = Math.max(60, Number(maxVisPerInstance) || 60);
+          const trueTurnsVis = gMode === "zoned_gap"
+            ? (0.44 * hLen / Math.max(40, pitch) + 0.56 * hLen / Math.max(40, midPitch))
+            : (hLen / Math.max(40, pitch));
+          const visScale = Math.max(1, trueTurnsVis / maxTurnsVis);
+          const pEndVis = pitch * visScale;
+          const pMidVis = midPitch * visScale;
           while (zCur < z1H - 1) {
             const inHinge = gMode === "zoned_gap" && ((zCur - z0H) < 0.22 * hLen || (z1H - zCur) < 0.22 * hLen);
-            const pHere = Math.max(visFloor, inHinge ? pitch : midPitch);
+            const pHere = inHinge ? pEndVis : pMidVis;
             zCur = Math.min(z1H, zCur + pHere / 14);
             ang += (2 * PI) / 14;
             ptsH.push([+(dom.cx + rH * Math.cos(ang)).toFixed(1), +(dom.cy + rH * Math.sin(ang)).toFixed(1), +zCur.toFixed(1)]);
@@ -1942,13 +2067,20 @@
         if (kind === "ring") {
           const rRing = Math.max(80, dom.r_core - Number(ap.radius_offset_mm || 16));
           const circum = 2 * PI * rRing;
-          const nBars = gMode === "count" ? gp.count : Math.max(6, Math.round(circum / Math.max(75, gp.gap_mm)));
-          trueBarCount += nBars;
+          const nBars = gMode === "count" ? gp.count : Math.max(6, Math.floor(circum / Math.max(75, gp.gap_mm) + 0.5));
+          const zTiers = Array.isArray(sg.ring_z_levels_nz) && sg.ring_z_levels_nz.length ? sg.ring_z_levels_nz : null;
+          const nTiers = zTiers ? zTiers.length : 1;
+          trueBarCount += nBars * nTiers;
           const baseBar = bl.points.map(pt => evalNorm6InDom(pt, { ...dom, cx: 0, cy: 0 }, false));
           const altRingBar = sg.alt_bar_line ? sg.alt_bar_line.map(pt => evalNorm6InDom(pt, { ...dom, cx: 0, cy: 0 }, false)) : null;
-          const avgRingLen = altRingBar ? 0.5 * (polylineLenMm(baseBar) + polylineLenMm(altRingBar)) : polylineLenMm(baseBar);
+          const lenBaseR = polylineLenMm(baseBar);
+          const lenAltR = altRingBar ? polylineLenMm(altRingBar) : lenBaseR;
+          const avgRingLen = altRingBar ? 0.5 * (lenBaseR + lenAltR) : lenBaseR;
           sampleCutMm = Math.max(sampleCutMm, avgRingLen);
-          const visN = Math.min(nBars, maxVisPerInstance);
+          if (altDia > 0) {
+            const totR = nBars * nTiers;
+            exactAltWtKg += Math.floor((totR + 1) / 2) * (lenBaseR / 1000) * unitWtKgM(dia) + Math.floor(totR / 2) * (lenAltR / 1000) * unitWtKgM(altDia);
+          }
           if (dIdx === 0) {
             arrayPathMm = Array.from({ length: 33 }, (_, k) => [
               +(dom.cx + rRing * Math.cos((2 * PI * k) / 32)).toFixed(1),
@@ -1956,12 +2088,32 @@
               +(dom.z0 + 0.5 * dom.hz).toFixed(1),
             ]);
           }
-          for (let i = 0; i < visN; i++) {
-            const ang = (2 * PI * i) / visN, ca = Math.cos(ang), sa = Math.sin(ang);
-            const srcRing = (altRingBar && i % 2 === 1) ? altRingBar : baseBar;
-            const rotBar = srcRing.map(([bx, by, bz]) => [+(dom.cx + bx * ca - by * sa).toFixed(1), +(dom.cy + bx * sa + by * ca).toFixed(1), +bz.toFixed(1)]);
-            polylinesAll.push(rotBar);
-            if (dIdx === 0 && i === 0) masterBarMm = rotBar;
+          if (zTiers) {
+            const visTiersN = Math.min(nTiers, Math.max(2, Math.floor(Number(maxVisPerInstance) / Math.max(4, Math.min(nBars, 8)))));
+            const visTierIdxs = visTiersN >= nTiers
+              ? Array.from({ length: nTiers }, (_, k) => k)
+              : Array.from({ length: visTiersN }, (_, k) => Math.floor((k * (nTiers - 1)) / Math.max(1, visTiersN - 1) + 0.5));
+            const visN = Math.min(nBars, Math.max(4, Math.floor(Number(maxVisPerInstance) / Math.max(1, visTierIdxs.length))));
+            visTierIdxs.forEach((tI, tPos) => {
+              const zShiftT = Number(zTiers[tI]) * dom.hz;
+              const angOffT = (tI % 2 === 1) ? (PI / visN) : 0;
+              for (let i = 0; i < visN; i++) {
+                const ang = (2 * PI * i) / visN + angOffT, ca = Math.cos(ang), sa = Math.sin(ang);
+                const srcRing = (altRingBar && i % 2 === 1) ? altRingBar : baseBar;
+                const rotBar = srcRing.map(([bx, by, bz]) => [+(dom.cx + bx * ca - by * sa).toFixed(1), +(dom.cy + bx * sa + by * ca).toFixed(1), +(bz + zShiftT).toFixed(1)]);
+                polylinesAll.push(rotBar);
+                if (dIdx === 0 && tPos === 0 && i === 0) masterBarMm = rotBar;
+              }
+            });
+          } else {
+            const visN = Math.min(nBars, maxVisPerInstance);
+            for (let i = 0; i < visN; i++) {
+              const ang = (2 * PI * i) / visN, ca = Math.cos(ang), sa = Math.sin(ang);
+              const srcRing = (altRingBar && i % 2 === 1) ? altRingBar : baseBar;
+              const rotBar = srcRing.map(([bx, by, bz]) => [+(dom.cx + bx * ca - by * sa).toFixed(1), +(dom.cy + bx * sa + by * ca).toFixed(1), +bz.toFixed(1)]);
+              polylinesAll.push(rotBar);
+              if (dIdx === 0 && i === 0) masterBarMm = rotBar;
+            }
           }
           return;
         }
@@ -1986,8 +2138,13 @@
           }
           const baseBar = bl.points.map(pt => evalNorm6InDom(pt, { ...dom, cx: 0, cy: 0 }, false));
           const altRectBar = sg.alt_bar_line ? sg.alt_bar_line.map(pt => evalNorm6InDom(pt, { ...dom, cx: 0, cy: 0 }, false)) : null;
-          const avgRectLen = altRectBar ? 0.5 * (polylineLenMm(baseBar) + polylineLenMm(altRectBar)) : polylineLenMm(baseBar);
+          const lenBasePr = polylineLenMm(baseBar);
+          const lenAltPr = altRectBar ? polylineLenMm(altRectBar) : lenBasePr;
+          const avgRectLen = altRectBar ? 0.5 * (lenBasePr + lenAltPr) : lenBasePr;
           sampleCutMm = Math.max(sampleCutMm, avgRectLen);
+          if (altDia > 0) {
+            exactAltWtKg += Math.floor((nBars + 1) / 2) * (lenBasePr / 1000) * unitWtKgM(dia) + Math.floor(nBars / 2) * (lenAltPr / 1000) * unitWtKgM(altDia);
+          }
           if (dIdx === 0) {
             const zc = dom.z0 + 0.5 * dom.hz;
             arrayPathMm = [[dom.cx - hx, dom.cy - hy, zc], [dom.cx + hx, dom.cy - hy, zc], [dom.cx + hx, dom.cy + hy, zc], [dom.cx - hx, dom.cy + hy, zc], [dom.cx - hx, dom.cy - hy, zc]];
@@ -2301,11 +2458,21 @@
         const altBar = sg.alt_bar_line
           ? (bl.coord_mode === "mm_abs" ? sg.alt_bar_line.map(pt => pt.slice(0, 3).map(Number)) : sg.alt_bar_line.map(pt => evalNorm6InDom(pt, dom)))
           : null;
-        let avgLinLen = altBar ? 0.5 * (polylineLenMm(baseBar) + polylineLenMm(altBar)) : polylineLenMm(baseBar);
+        let lenBaseLin = polylineLenMm(baseBar);
+        let lenAltLin = altBar ? polylineLenMm(altBar) : lenBaseLin;
+        let avgLinLen = altBar ? 0.5 * (lenBaseLin + lenAltLin) : lenBaseLin;
         if (sg.adapt_circular_chord) {
           const rCh = Math.max(150, dom.r_core - 15);
           const hkEst = Math.max(0, avgLinLen - 2 * rCh);
           avgLinLen = 0.84 * (2 * rCh) + hkEst;
+          lenBaseLin = 0.84 * (2 * rCh) + Math.max(0, lenBaseLin - 2 * rCh);
+          lenAltLin = 0.84 * (2 * rCh) + Math.max(0, lenAltLin - 2 * rCh);
+        }
+        if (cid === "open_footing" && sg.adapt_sloped_raft_top && sg.role === "ped_tie" && dom.is_sloped_raft) {
+          const gxEval = gridXs ? gridXs.map(v => v * dom.wx) : [0];
+          avgLinLen = gxEval.reduce((acc, gDxE) => acc + Math.max(120, slopedRaftTopZ(dom.cx + gDxE, dom) - cov - 25 - dom.z0) + 140, 0) / gxEval.length;
+          lenBaseLin = avgLinLen;
+          lenAltLin = avgLinLen;
         }
         if (cid === "psci_girder" && sg.adapt_psci_3zone && dom.bulb_wx) {
           const sp3z = Number(dom.sp_len || 44500), eb3z = Number(dom.eb_len || 2300), tap3z = Number(dom.tap_len || 2000), bWx3z = Number(dom.bulb_wx || dom.wx);
@@ -2328,6 +2495,13 @@
         } else {
           trueBarCount += tList.length * legMult * (dualPair ? 2 : 1) * gridMult * mirrorMult;
           sampleCutMm = Math.max(sampleCutMm, avgLinLen);
+          if (altDia > 0 && sg.role !== "pt_tendon") {
+            const nTLin = tList.length;
+            const multLin = legMult * gridMult * mirrorMult;
+            const nEvLin = dualPair ? (nTLin * multLin) : (Math.floor((nTLin + 1) / 2) * multLin);
+            const nOdLin = dualPair ? (nTLin * multLin) : (Math.floor(nTLin / 2) * multLin);
+            exactAltWtKg += nEvLin * (lenBaseLin / 1000) * unitWtKgM(dia) + nOdLin * (lenAltLin / 1000) * unitWtKgM(altDia);
+          }
         }
 
         const midBox = arr => [
@@ -2415,6 +2589,15 @@
                   const zSof = pierCapSoffitZ(xx);
                   zz = bz <= dom.z0 + 60 ? zSof : Math.max(zSof + 40, Math.min(dom.z0 + dom.hz, zz));
                 }
+                if (cid === "open_footing" && sg.adapt_sloped_raft_top && dom.is_sloped_raft) {
+                  const zTopLoc = slopedRaftTopZ(xx, dom);
+                  if (sg.role === "top_bar") {
+                    const zShiftRf = zTopLoc - Number(dom.full_d || (dom.hz + 2 * cov));
+                    zz = Math.max(dom.z0 + 30, zz + zShiftRf);
+                  } else if (sg.role === "ped_tie") {
+                    zz = bz > dom.z0 + 0.5 * dom.hz ? Math.max(dom.z0 + 120, zTopLoc - cov - 25) : dom.z0;
+                  }
+                }
                 return [+xx.toFixed(1), +yy.toFixed(1), +zz.toFixed(1)];
               });
               if (sg.adapt_circular_chord) sprayedBar = applyCircularChord(sprayedBar, px, py);
@@ -2469,8 +2652,17 @@
       const cutM = roundUp25M(sampleCutMm);
       const isPtGrp = sg.role === "pt_tendon" || kind === "pt_parabolic";
       const strandsC = isPtGrp ? Math.max(1, Math.round(Number(sg.strands_per_cable || (cid === "psc_box_1cell" ? 19 : (cid === "solid_slab" ? 7 : 12))))) : 0;
-      const uWt = isPtGrp ? +(strandsC * 1.102).toFixed(3) : +unitWtKgM(effDia).toFixed(3);
-      const wtKg = +(trueBarCount * cutM * uWt).toFixed(2);
+      let uWt, wtKg;
+      if (isPtGrp) {
+        uWt = +(strandsC * 1.102).toFixed(3);
+        wtKg = +(trueBarCount * cutM * uWt).toFixed(2);
+      } else if (altDia > 0 && exactAltWtKg > 0) {
+        wtKg = +exactAltWtKg.toFixed(2);
+        uWt = +(wtKg / Math.max(0.001, trueBarCount * cutM)).toFixed(3);
+      } else {
+        uWt = +unitWtKgM(effDia).toFixed(3);
+        wtKg = +(trueBarCount * cutM * uWt).toFixed(2);
+      }
       totalSteelKg += wtKg;
       const [steelClass, zoneTag] = _classifySteelZone(cid, sg.role, bl.sub_domain);
       if (steelClass === "PRESTRESSED_HTS") ptStrandKg += wtKg;
@@ -2565,7 +2757,8 @@
     }
     if (cid === "pier_circ") {
       const d = Number(p.dia || 1400);
-      return +((PI * (d * 0.5) * (d * 0.5) * Number(p.hz || 6500)) / 1e9).toFixed(2);
+      const colYs = (Array.isArray(p.colYmm) && p.colYmm.length) ? p.colYmm : [0];
+      return +((colYs.length * PI * (d * 0.5) * (d * 0.5) * Number(p.hz || 6500)) / 1e9).toFixed(3);
     }
     if (cid === "box_2cell") {
       const nC = Math.max(1, Math.round(Number(p.nCells || 2)));
@@ -2574,26 +2767,30 @@
       return +(((tw * th - nC * cw * ch) * Number(p.barrel || 12000)) / 1e9).toFixed(2);
     }
     if (cid === "pier_cap") {
-      return +((Number(p.capL || 8500) * Number(p.capW || 2100) * Number(p.capD || 1600) * 0.82) / 1e9).toFixed(2);
+      return +((Number(p.capL || 8500) * Number(p.capW || 2100) * Number(p.capD || 1600) * 0.80) / 1e9).toFixed(3);
     }
     if (cid === "pile_cap") {
-      const nP = Array.isArray(p.pileCentersMm) && p.pileCentersMm.length ? p.pileCentersMm.length : 4;
+      const nP = Array.isArray(p.pileCentersMm) && p.pileCentersMm.length ? p.pileCentersMm.length : Math.max(1, Math.round(Number(p.nPiles || 4)));
       const pd = Number(p.pileDia || 1200), pl = Number(p.pileLen || 12000);
-      return +((Number(p.pcX || 5400) * Number(p.pcY || 5400) * Number(p.pcD || 1600) + nP * PI * (pd * 0.5) * (pd * 0.5) * pl) / 1e9).toFixed(2);
+      return +((Number(p.pcX || 5400) * Number(p.pcY || 5400) * Number(p.pcD || 1600) + nP * PI * (pd * 0.5) * (pd * 0.5) * pl) / 1e9).toFixed(3);
     }
     if (cid === "open_footing") {
       const fx = Number(p.ftX || 4800), fyW = Number(p.ftY || 8200), fd = Number(p.ftD || 1200);
-      if (p.isSlopedRaft) {
-        const ed = Number(p.edgeD || 0.5 * fd), toeL = Number(p.toeL || 0.20 * fx), stemT = Number(p.stemT || 1000);
+      const profRf = String(p.footing_profile || "").trim().toLowerCase();
+      const isSlopedVol = (profRf === "flat" || profRf === "sloped" || profRf === "stepped") ? (profRf === "sloped") : Boolean(p.isSlopedRaft);
+      if (isSlopedVol) {
+        const ed = Number(p.edgeD || 0.5 * fd);
+        const toeL = clamp(Number(p.toeL || 0.20 * fx), 100, fx - 200);
+        const stemT = clamp(Number(p.stemT || 1000), 200, fx - toeL - 100);
         const heelL = Math.max(500, fx - toeL - stemT);
-        return +(((0.5 * (fd + ed) * toeL + fd * stemT + 0.5 * (fd + ed) * heelL) * fyW) / 1e9).toFixed(2);
+        return +(((0.5 * (fd + ed) * toeL + fd * stemT + 0.5 * (fd + ed) * heelL) * fyW) / 1e9).toFixed(3);
       }
-      return +((fx * fyW * fd) / 1e9).toFixed(2);
+      return +((fx * fyW * fd) / 1e9).toFixed(3);
     }
     if (cid === "well_caisson") {
       const ro = Number(p.wellDia || 7000) * 0.5, st = Number(p.steinT || p.steiningT || 1100);
-      const ri = Math.max(600, ro - st);
-      return +(((PI * (ro * ro - ri * ri) * Number(p.wellH || 14000) + PI * ro * ro * Number(p.capD || 1800)) / 1e9)).toFixed(2);
+      const ri = Math.max(500, ro - st);
+      return +(((PI * (ro * ro - ri * ri) * Number(p.wellH || 14000) + PI * ro * ro * Number(p.capD || 1800)) / 1e9)).toFixed(3);
     }
     if (cid === "abutment") {
       const al = Number(p.abL || 8500), ah = Number(p.abH || 5000), at = Number(p.abT || 1000);

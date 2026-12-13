@@ -19,11 +19,20 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from app import rebar_template_store as _rebar_template_store
 from app.rebar_spray_engine import compile_layers_to_spray_groups, evaluate_spray_groups_3d
 from app.rebar_studio_engine import default_spec_for_component
 from app.rebar_template_store import get_store_snapshot
 
 PI = math.pi
+
+
+def _ensure_abut_foundation_store_slot() -> None:
+    if "abut_foundation" not in _rebar_template_store.VALID_BRIDGE_COMPONENTS:
+        _rebar_template_store.VALID_BRIDGE_COMPONENTS = tuple(_rebar_template_store.VALID_BRIDGE_COMPONENTS) + ("abut_foundation",)
+
+
+_ensure_abut_foundation_store_slot()
 
 
 # =============================================================================
@@ -75,6 +84,30 @@ def calc_irc112_flex_ast_mm2(
     return round(max(ast_min, ast), 1)
 
 
+def calc_irc112_vrdc_kn(
+    bw_mm: float,
+    d_eff_mm: float,
+    fck_mpa: float = 35.0,
+    rho_l: float = 0.012,
+    n_comp_kn: float = 0.0,
+    ag_mm2: float = 0.0,
+) -> float:
+    """IRC:112-2020 Cl. 10.3.2(2) concrete shear resistance without shear reinforcement VRd,c (kN).
+
+    Uses IRC:112-2020 coefficient `80.0 * rho * fck` (NOT Eurocode `100.0 * rho * fck`) and minimum
+    shear stress `v_min = 0.031 * k^(3/2) * sqrt(fck)`.
+    """
+    bw = max(180.0, float(bw_mm))
+    d = max(120.0, float(d_eff_mm))
+    fck = max(25.0, float(fck_mpa))
+    k_sz = min(2.0, 1.0 + math.sqrt(200.0 / d))
+    rho = max(0.002, min(0.02, float(rho_l)))
+    sig_cp = min(0.2 * (0.67 * fck / 1.5), max(0.0, n_comp_kn * 1000.0 / max(1.0, ag_mm2))) if ag_mm2 > 0 else 0.0
+    v_rdc_main = 0.12 * k_sz * ((80.0 * rho * fck) ** (1.0 / 3.0))
+    v_min = 0.031 * (k_sz ** 1.5) * math.sqrt(fck)
+    return (max(v_rdc_main, v_min) + 0.15 * sig_cp) * bw * d / 1000.0
+
+
 def calc_irc112_shear_asv_over_s_mm2_m(
     vu_kn: float,
     bw_mm: float,
@@ -99,11 +132,8 @@ def calc_irc112_shear_asv_over_s_mm2_m(
     # Minimum shear steel ratio rho_w,min = 0.072 * sqrt(fck) / fyk (IRC:112 Cl. 16.5.2)
     asv_min_m = (0.072 * math.sqrt(fck) / fy) * bw * 1000.0
 
-    # Concrete shear resistance without stirrups VRd,c
-    k_sz = min(2.0, 1.0 + math.sqrt(200.0 / d))
-    rho = max(0.002, min(0.02, float(rho_l)))
-    sig_cp = min(0.2 * (0.67 * fck / 1.5), max(0.0, n_comp_kn * 1000.0 / max(1.0, ag_mm2))) if ag_mm2 > 0 else 0.0
-    v_rdc_kn = (0.12 * k_sz * ((100.0 * rho * fck) ** (1.0 / 3.0)) + 0.15 * sig_cp) * bw * d / 1000.0
+    # Concrete shear resistance without stirrups VRd,c (IRC:112-2020 Cl. 10.3.2(2))
+    v_rdc_kn = calc_irc112_vrdc_kn(bw, d, fck_mpa=fck, rho_l=rho_l, n_comp_kn=n_comp_kn, ag_mm2=ag_mm2)
 
     vu = abs(float(vu_kn))
     if vu <= v_rdc_kn:
@@ -113,6 +143,326 @@ def calc_irc112_shear_asv_over_s_mm2_m(
     cot_theta = 1.50  # conservative strut angle ~33.7 deg
     asv_req_m = (vu * 1000.0 / max(1.0, z * fyd_v * cot_theta)) * 1000.0
     return round(max(asv_min_m, asv_req_m), 1)
+
+
+def _calc_unmasked_shear_dc(
+    vu_eff_kn: float,
+    asv_req: float,
+    asv_prov: float,
+    vrdc_kn: float,
+    is_slab_or_wall: bool,
+) -> float:
+    """Compute honest one-way shear D/C without ever masking concrete shear failure (Vu > VRd,c) as 0.0."""
+    vu_abs = abs(float(vu_eff_kn))
+    vrdc_safe = max(1.0, float(vrdc_kn))
+    if asv_req > 1.0 and asv_prov > 0.0:
+        return asv_req / max(1.0, asv_prov)
+    if asv_req > 1.0 and asv_prov <= 0.0:
+        if is_slab_or_wall:
+            return max(1.001, vu_abs / vrdc_safe)
+        return 99.0
+    if is_slab_or_wall:
+        return min(0.999, vu_abs / vrdc_safe)
+    return (asv_req / max(1.0, asv_prov)) if asv_prov > 0.0 else 0.0
+
+
+def calc_irc112_punching_shear(
+    vu_kn: float,
+    col_bx_mm: float,
+    col_by_mm: float,
+    d_eff_mm: float,
+    fck_mpa: float = 35.0,
+    rho_l: float = 0.005,
+    beta: float = 1.15,
+    is_circular_col: bool = False,
+    net_reaction_inside_kn: float = 0.0,
+    fnd_x_mm: float = 0.0,
+    fnd_y_mm: float = 0.0,
+) -> dict[str, Any]:
+    """IRC:112-2020 Cl. 10.4 two-way punching shear check (`vEd` vs `vRd,c`) at `2d` critical perimeter."""
+    d = max(150.0, float(d_eff_mm))
+    bx = max(300.0, float(col_bx_mm))
+    by = max(300.0, float(col_by_mm))
+    fck = max(25.0, float(fck_mpa))
+    rho = max(0.002, min(0.02, float(rho_l)))
+    beta_eff = max(1.0, min(1.50, float(beta or 1.15)))
+
+    # IRC:112 Cl. 10.4.2 / 10.4.4(2): footing critical perimeter distance `a <= 2d`
+    a_eff = 2.0 * d
+    if fnd_x_mm > bx + 100.0 and fnd_y_mm > by + 100.0:
+        min_edge_clear = 0.5 * min(float(fnd_x_mm) - bx, float(fnd_y_mm) - by)
+        a_eff = min(2.0 * d, max(0.5 * d, min_edge_clear))
+
+    if is_circular_col:
+        u1 = PI * (bx + 2.0 * a_eff)
+        area_inside = 0.25 * PI * ((bx + 2.0 * a_eff) ** 2)
+    else:
+        u1 = 2.0 * (bx + by) + 2.0 * PI * a_eff
+        area_inside = bx * by + 2.0 * a_eff * (bx + by) + PI * (a_eff ** 2)
+
+    vu_abs = abs(float(vu_kn))
+    if net_reaction_inside_kn > 0.0:
+        v_red = min(0.75 * vu_abs, float(net_reaction_inside_kn))
+    elif fnd_x_mm > bx and fnd_y_mm > by:
+        area_tot = max(area_inside, float(fnd_x_mm) * float(fnd_y_mm))
+        v_red = vu_abs * min(0.65, area_inside / max(1.0, area_tot))
+    else:
+        v_red = 0.0
+    v_net_kn = max(0.25 * vu_abs, vu_abs - v_red)
+
+    v_ed_mpa = (beta_eff * v_net_kn * 1000.0) / max(1.0, u1 * d)
+    k_sz = min(2.0, 1.0 + math.sqrt(200.0 / d))
+    v_rdc_base = max(
+        0.12 * k_sz * ((80.0 * rho * fck) ** (1.0 / 3.0)),
+        0.031 * (k_sz ** 1.5) * math.sqrt(fck),
+    )
+    # Footing/pile-cap enhancement 2d/a per IRC:112 Cl. 10.4.4(2), capped at crushing limit vRd,max
+    v_rd_max = 0.5 * 0.6 * max(0.5, 1.0 - fck / 310.0) * (0.67 * fck / 1.50)
+    v_rdc_mpa = min(v_rd_max, v_rdc_base * (2.0 * d / max(0.5 * d, a_eff)))
+    dc_punch = round(v_ed_mpa / max(0.05, v_rdc_mpa), 3)
+    return {
+        "vEd_mpa": round(v_ed_mpa, 3),
+        "vRd_c_mpa": round(v_rdc_mpa, 3),
+        "u1_mm": round(u1, 0),
+        "a_eff_mm": round(a_eff, 0),
+        "beta": round(beta_eff, 2),
+        "V_net_kN": round(v_net_kn, 1),
+        "dc_punch": dc_punch,
+        "status": "PASS" if dc_punch <= 1.0 else "FAIL",
+        "clause": "IRC:112-2020 Cl. 10.4 (2d Punching Shear)",
+    }
+
+
+def calc_irc78_well_steining_ast_mm2(
+    pu_kn: float,
+    mu_knm: float,
+    well_dia_mm: float,
+    stein_t_mm: float,
+    fck_mpa: float = 35.0,
+    fy_mpa: float = 500.0,
+) -> float:
+    """IRC:78 Cl. 708 hollow circular well steining vertical steel area (mm2) for Pu + Mu.
+
+    Accounts for annular ring section modulus (circular-ring factor ~2.5 instead of 0.5) and axial Pu
+    compression relief / net tension addition, plus IRC:78 Cl. 708.2.5 minimum 0.12% Ag_ring.
+    """
+    w_d = max(3000.0, float(well_dia_mm))
+    st_t = max(500.0, min(0.45 * w_d, float(stein_t_mm)))
+    ro = 0.5 * w_d
+    ri = max(500.0, ro - st_t)
+    ag_ring = PI * (ro * ro - ri * ri)
+    d_mean_m = (ro + ri) / 1000.0
+    fck = max(25.0, float(fck_mpa))
+    fy = max(415.0, float(fy_mpa))
+    fcd = 0.67 * fck / 1.50
+    fyd = fy / 1.15
+
+    ast_min = 0.0012 * ag_ring
+    pu = float(pu_kn)
+    mu = abs(float(mu_knm))
+
+    if pu >= 0.0:
+        p_conc_kn = 0.36 * fcd * ag_ring / 1000.0
+        ast_axial = max(0.0, (pu - p_conc_kn) * 1000.0 / max(1.0, 0.75 * fyd))
+        m_axial_help = min(0.55 * mu, 0.25 * pu * d_mean_m)
+    else:
+        ast_axial = abs(pu) * 1000.0 / max(1.0, fyd)
+        m_axial_help = 0.0
+
+    m_net = max(0.0, mu - m_axial_help)
+    # Uniform circular-ring tension steel requirement (~2.5x single-face equivalent for hollow annulus)
+    ast_flex_ring = 2.5 * (m_net * 1.0e6) / max(1.0, 0.72 * fyd * (0.85 * w_d))
+    return round(min(0.04 * ag_ring, max(ast_min, ast_axial + ast_flex_ring)), 1)
+
+
+def calc_irc78_well_cap_and_curb_checks(
+    pu_well_kn: float,
+    mu_well_knm: float,
+    well_dia_mm: float,
+    stein_t_mm: float,
+    cap_d_mm: float,
+    fck_mpa: float = 35.0,
+    fy_mpa: float = 500.0,
+    cov_mm: float = 75.0,
+    spray_groups: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """IRC:78 Cl. 708.5 Well Cap flexure & Cl. 708.3.4 Well Curb hoop tension checks."""
+    w_d_m = max(3.0, float(well_dia_mm) / 1000.0)
+    st_t_m = max(0.5, float(stein_t_mm) / 1000.0)
+    d_mean_m = max(2.0, w_d_m - st_t_m)
+    d_cap_mm = max(500.0, float(cap_d_mm) - float(cov_mm) - 20.0)
+    fyd = max(415.0, float(fy_mpa)) / 1.15
+
+    # Well cap circular slab moment (IRC:78 Cl. 708.5: simply supported / partially fixed on steining ring)
+    q_cap_kpa = abs(float(pu_well_kn)) / max(4.0, PI * (0.5 * d_mean_m) ** 2)
+    m_cap_knm_m = max(120.0, q_cap_kpa * (d_mean_m ** 2) / 16.0 + 0.12 * abs(float(mu_well_knm)) / max(2.0, d_mean_m))
+    ast_cap_req = calc_irc112_flex_ast_mm2(m_cap_knm_m, 1000.0, d_cap_mm, fck_mpa, fy_mpa)
+
+    # Well curb hoop tension during sinking/cutting-edge bearing (IRC:78 Cl. 708.3.4: >= 72 kg/m3 / hoop steel)
+    t_hoop_kn = max(120.0, 0.25 * (abs(float(pu_well_kn)) / (2.0 * PI)) * 1.25)
+    ast_curb_req = round(max(t_hoop_kn * 1000.0 / fyd, 0.0020 * float(stein_t_mm) * 1000.0), 1)
+
+    ast_cap_prov = 0.0
+    ast_curb_prov = 0.0
+    for g in (spray_groups or []):
+        if not isinstance(g, dict):
+            continue
+        rl = str(g.get("role") or "").lower()
+        mk = str(g.get("mark") or "").lower()
+        dia = float(g.get("dia_mm") or g.get("dia") or 16.0)
+        a_b = PI * (dia ** 2) / 4.0
+        gp = g.get("gap") if isinstance(g.get("gap"), dict) else {}
+        gap_mm = float(gp.get("gap_mm") or g.get("gap_mm") or g.get("endPitchMm") or g.get("qty") or 150.0)
+        if rl in ("deck_tr", "top_bar") or mk in ("wl5", "wl6"):
+            ast_cap_prov = max(ast_cap_prov, a_b * (1000.0 / max(50.0, gap_mm)))
+        elif rl in ("tie", "link") or mk in ("wl3", "wl4"):
+            ast_curb_prov += a_b * (1000.0 / max(50.0, gap_mm))
+        elif rl == "curb_diag" or mk == "wl7":
+            cnt = max(4, int(gp.get("count") or g.get("sprayed_count") or g.get("qty") or 24))
+            ast_curb_prov += (cnt * a_b / max(1.0, PI * d_mean_m)) * 0.65
+
+    dc_cap = round(ast_cap_req / max(1.0, ast_cap_prov), 3) if ast_cap_prov > 0 else 0.0
+    dc_curb = round(ast_curb_req / max(1.0, ast_curb_prov), 3) if ast_curb_prov > 0 else 0.0
+    return {
+        "well_cap": {
+            "Mu_cap_kNm_m": round(m_cap_knm_m, 1),
+            "ast_req_mm2_m": round(ast_cap_req, 0),
+            "ast_prov_mm2_m": round(ast_cap_prov, 0),
+            "dc_cap": dc_cap,
+            "status": "PASS" if dc_cap <= 1.0 else "FAIL",
+            "clause": "IRC:78 Cl. 708.5 Well Cap Flexure",
+        },
+        "well_curb": {
+            "T_hoop_kN": round(t_hoop_kn, 1),
+            "ast_req_mm2_m": round(ast_curb_req, 0),
+            "ast_prov_mm2_m": round(ast_curb_prov, 0),
+            "dc_curb": dc_curb,
+            "status": "PASS" if dc_curb <= 1.0 else "FAIL",
+            "clause": "IRC:78 Cl. 708.3.4 Well Curb Hoop Tension",
+        },
+    }
+
+
+def calc_bored_pile_structural_check(
+    pu_pile_kn: float,
+    mu_pile_knm: float,
+    vu_pile_kn: float,
+    pile_dia_mm: float,
+    fck_mpa: float = 35.0,
+    fy_mpa: float = 500.0,
+    seismic_zone: int = 3,
+    scour_m: float = 0.0,
+    spray_groups: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """IRC:78 Cl. 709.3.2 & IRC:SP:114 Bored Pile vertical steel (PP1 P-M) & helical spiral (PP2 rho_s + shear) check."""
+    d_p = max(600.0, float(pile_dia_mm or 1200.0))
+    ag = PI * d_p * d_p / 4.0
+    cov_p = 75.0
+    d_c = max(300.0, d_p - 2.0 * cov_p)
+    ac = PI * d_c * d_c / 4.0
+    fck = max(25.0, float(fck_mpa))
+    fy = max(415.0, float(fy_mpa))
+    zone_i = max(2, min(5, int(seismic_zone or 3)))
+    scour_eff = max(0.0, float(scour_m or 0.0))
+
+    # IRC:78 Cl. 709.3.2: min 0.4% Ag normal, >= 0.8% Ag for seismic zone IV/V or deep scour / IRC:SP:114 hinge
+    min_rho_pile = 0.008 if (zone_i >= 4 or scour_eff >= 3.0) else 0.004
+    ast_pile_min = round(min_rho_pile * ag, 1)
+    ast_pile_req = calc_irc112_col_pm_ast_mm2(
+        abs(float(pu_pile_kn)),
+        abs(float(mu_pile_knm)),
+        d_p,
+        d_p,
+        is_circular=True,
+        fck_mpa=fck,
+        fy_mpa=fy,
+        min_rho=min_rho_pile,
+    )
+
+    # IRC:78 Cl. 709.3.2 & IRC:SP:114 Cl. 17.2.2 volumetric spiral confinement ratio rho_s = 4*A_sp / (D_c * s)
+    rho_s_min = 0.0020  # 0.2% core volume minimum per IRC:78 Cl. 709.3.2
+    fcd = 0.67 * fck / 1.50
+    axial_ratio = abs(float(pu_pile_kn)) * 1000.0 / max(1.0, ag * fcd)
+    if zone_i >= 4:
+        # IRC:SP:114 Cl. 17.2.2 / IS:13920 ductile spiral confinement in Seismic Zones IV & V
+        z_scale = 1.0 if zone_i == 4 else 1.25
+        rho_s_irc = z_scale * 0.060 * (fck / fy) * (0.5 + 1.25 * min(0.65, axial_ratio))
+        rho_s_core = z_scale * 0.22 * max(0.18, (ag / max(1.0, ac)) - 1.0) * (fck / fy)
+        rho_s_seis = max(rho_s_irc, rho_s_core)
+    elif zone_i == 3:
+        rho_s_seis = 0.032 * (fck / fy) * (0.5 + 1.25 * min(0.55, axial_ratio))
+    else:
+        rho_s_seis = rho_s_min
+    rho_s_req = round(min(0.014, max(rho_s_min, rho_s_seis)), 5)
+    # 2 legs of spiral per pitch s: Asv/s = 2*A_sp / s = 0.5 * rho_s * D_c (mm2/mm -> *1000 mm2/m)
+    asv_s_conf_req = round(0.5 * rho_s_req * d_c * 1000.0, 1)
+    asv_s_conf_min = round(0.5 * rho_s_min * d_c * 1000.0, 1)
+
+    # Pile shaft shear demand (NOT pile cap slab shear!)
+    asv_s_pile_sh = calc_irc112_shear_asv_over_s_mm2_m(
+        abs(float(vu_pile_kn)),
+        d_p,
+        0.80 * d_p,
+        fck_mpa=fck,
+        fy_mpa=fy,
+        rho_l=max(min_rho_pile, ast_pile_req / max(1.0, ag)),
+        n_comp_kn=max(0.0, float(pu_pile_kn)),
+        ag_mm2=ag,
+        is_slab_or_wall=False,
+    )
+    asv_s_pp2_req = round(max(asv_s_conf_req, asv_s_pile_sh), 1)
+
+    # Extract actual PP1 and PP2 provisions from compiled spray groups or layers
+    ast_pp1_prov = 0.0
+    asv_s_pp2_prov = 0.0
+    rho_s_prov = 0.0
+    for g in (spray_groups or []):
+        if not isinstance(g, dict):
+            continue
+        rl = str(g.get("role") or "").lower()
+        mk = str(g.get("mark") or "").lower()
+        dia = float(g.get("dia_mm") or g.get("dia") or 0.0)
+        if dia <= 0.0:
+            continue
+        a_b = PI * (dia ** 2) / 4.0
+        gp = g.get("gap") if isinstance(g.get("gap"), dict) else {}
+        if mk.startswith("pp1") or (rl == "skin" and ("pile" in str(g.get("label") or g.get("desc") or "").lower() or mk.startswith("pp"))):
+            # `sprayed_count` may be total across 4 piles (e.g. 4*20=80) while layer `qty` or `gap.count` is per pile
+            cnt_per_pile = int(gp.get("count") or g.get("qty") or 0)
+            if cnt_per_pile <= 0:
+                tot_sc = int(g.get("sprayed_count") or len(g.get("polylines_3d_mm") or []) or 16)
+                cnt_per_pile = max(6, int(round(tot_sc / 4.0))) if tot_sc >= 36 else tot_sc
+            ast_pp1_prov = max(ast_pp1_prov, round(cnt_per_pile * a_b, 1))
+        elif mk.startswith("pp2") or (rl == "tie" and ("spiral" in str(g.get("label") or g.get("desc") or "").lower() or mk.startswith("pp"))):
+            pitch = float(gp.get("gap_mm") or g.get("gap_mm") or g.get("endPitchMm") or g.get("qty") or 100.0)
+            pitch = max(50.0, pitch)
+            asv_s_pp2_prov = max(asv_s_pp2_prov, round((2.0 * a_b) * (1000.0 / pitch), 1))
+            rho_s_prov = max(rho_s_prov, round((4.0 * a_b) / max(1.0, d_c * pitch), 5))
+
+    dc_pm = round(ast_pile_req / max(1.0, ast_pp1_prov), 3) if ast_pp1_prov > 0 else 0.0
+    dc_sp = round(asv_s_pp2_req / max(1.0, asv_s_pp2_prov), 3) if asv_s_pp2_prov > 0 else 0.0
+    return {
+        "pile_dia_mm": round(d_p, 0),
+        "Pu_pile_kN": round(abs(float(pu_pile_kn)), 1),
+        "Mu_pile_kNm": round(abs(float(mu_pile_knm)), 1),
+        "Vu_pile_kN": round(abs(float(vu_pile_kn)), 1),
+        "min_rho_pile": min_rho_pile,
+        "ast_pile_min_mm2": ast_pile_min,
+        "ast_pile_req_mm2": round(ast_pile_req, 1),
+        "ast_pile_prov_mm2": round(ast_pp1_prov, 1),
+        "dc_pile_pm": dc_pm,
+        "rho_s_min": rho_s_min,
+        "rho_s_req": rho_s_req,
+        "rho_s_prov": rho_s_prov,
+        "asv_s_conf_min_mm2_m": asv_s_conf_min,
+        "asv_s_pile_shear_mm2_m": round(asv_s_pile_sh, 1),
+        "asv_s_pile_req_mm2_m": asv_s_pp2_req,
+        "asv_s_pile_prov_mm2_m": round(asv_s_pp2_prov, 1),
+        "dc_pile_spiral": dc_sp,
+        "worst_dc": round(max(dc_pm, dc_sp), 3),
+        "status": "PASS" if max(dc_pm, dc_sp) <= 1.0 else "FAIL",
+        "clause": "IRC:78 Cl. 709.3.2 & IRC:SP:114 Bored Pile P-M + Helical Confinement",
+    }
 
 
 def calc_irc112_col_pm_ast_mm2(
@@ -690,6 +1040,8 @@ def evaluate_civil_nx_segment_ast(
     deck_strip_eids = list(model_meta.get("deck_strip_eids") or [])
     pier_cap_eids = list(model_meta.get("pier_cap_eids") or [])
     pier_col_eids = list(model_meta.get("pier_col_eids") or [])
+    pier_pile_eids = list(model_meta.get("pier_pile_eids") or [])
+    abut_pile_eids = list(model_meta.get("abut_pile_eids") or [])
     diaph_eids = (list(model_meta.get("end_diaph_eids") or []) + list(model_meta.get("int_diaph_eids") or [])) if bt in ("tbeam", "psci") else []
 
     batch_eids_set: set[int] = set()
@@ -699,6 +1051,8 @@ def evaluate_civil_nx_segment_ast(
     batch_eids_set.update(int(e) for e in deck_strip_eids[:48])
     batch_eids_set.update(int(e) for e in pier_cap_eids)
     batch_eids_set.update(int(e) for e in pier_col_eids)
+    batch_eids_set.update(int(e) for e in pier_pile_eids[:64])
+    batch_eids_set.update(int(e) for e in abut_pile_eids[:64])
     batch_eids_set.update(int(e) for e in diaph_eids[:24])
 
     cached_hdr: list[str] = []
@@ -874,7 +1228,9 @@ def evaluate_civil_nx_segment_ast(
                 else:
                     dc_bot = ast_req_bot / max(1.0, ast_prov_bot_eff)
                 dc_top = (ast_req_top / max(1.0, ast_prov_top_eff)) if ast_req_top > 1.0 else 0.0
-                dc_sh = (asv_req / max(1.0, sl["asv_over_s_prov_mm2_m"])) if (not is_slab_like and sl["asv_over_s_prov_mm2_m"] > 0) else 0.0
+                rho_sup_sh = max(0.002, min(0.02, max(ast_prov_bot_eff, ast_prov_top_eff) / max(1.0, bw_shear * d_eff)))
+                vrdc_sup = calc_irc112_vrdc_kn(bw_shear, d_eff, fck_mpa=fck_g, rho_l=rho_sup_sh)
+                dc_sh = _calc_unmasked_shear_dc(vu, asv_req, sl["asv_over_s_prov_mm2_m"], vrdc_sup, is_slab_like)
                 dc_seg = round(max(dc_bot, dc_top, dc_sh), 3)
                 st_rows.append({
                     "station_label": f"{r:.2f} L ({r * L_span_m:.1f} m)",
@@ -961,11 +1317,13 @@ def evaluate_civil_nx_segment_ast(
             vu_v = round(v_deck_uls * (0.35 + 0.65 * dist_mid), 1)
             ast_req_b = calc_irc112_flex_ast_mm2(mu_pos, 1000.0, d_eff_ds, fck_d, fy)
             ast_req_t = calc_irc112_flex_ast_mm2(mu_neg, 1000.0, d_eff_ds, fck_d, fy)
-            asv_req = calc_irc112_shear_asv_over_s_mm2_m(vu_v, 1000.0, d_eff_ds, fck_d, fy, is_slab_or_wall=True)
             sl = slice_spray_groups_ast_at_station("solid_slab", prms_ds, cov_ds, sgroups_ds, r, evaluated_cache=ev_ds)
+            rho_ds_sh = max(0.002, min(0.02, max(sl["ast_prov_bot_mm2"], sl["ast_prov_top_mm2"]) / max(1.0, 1000.0 * d_eff_ds)))
+            asv_req = calc_irc112_shear_asv_over_s_mm2_m(vu_v, 1000.0, d_eff_ds, fck_d, fy, rho_l=rho_ds_sh, is_slab_or_wall=True)
+            vrdc_ds = calc_irc112_vrdc_kn(1000.0, d_eff_ds, fck_mpa=fck_d, rho_l=rho_ds_sh)
             dc_b = ast_req_b / max(1.0, sl["ast_prov_bot_mm2"])
             dc_t = ast_req_t / max(1.0, sl["ast_prov_top_mm2"])
-            dc_sh = (asv_req / max(1.0, sl["asv_over_s_prov_mm2_m"])) if (asv_req > 1.0 and sl["asv_over_s_prov_mm2_m"] > 0) else 0.0
+            dc_sh = _calc_unmasked_shear_dc(vu_v, asv_req, sl["asv_over_s_prov_mm2_m"], vrdc_ds, True)
             dc_seg = round(max(dc_b, dc_t, dc_sh), 3)
             st_rows_ds.append({
                 "station_label": f"{r:.2f} S_panel ({r * sp_m:.2f} m)",
@@ -1199,11 +1557,13 @@ def evaluate_civil_nx_segment_ast(
             mu_ab = round(m_ab_base * f_z, 1)
             vu_ab = round(v_ab_base * ((1.0 - r) ** 1.5), 1)
             ast_req_ab = calc_irc112_flex_ast_mm2(mu_ab, 1000.0, d_eff_ab, fck_s, fy)
-            asv_req_ab = calc_irc112_shear_asv_over_s_mm2_m(vu_ab, 1000.0, d_eff_ab, fck_s, fy, is_slab_or_wall=True)
             sl = slice_spray_groups_ast_at_station("abutment", prms_ab, cov_ab, sgroups_ab, r, evaluated_cache=ev_ab)
             ast_prov_ab = max(sl["ast_prov_bot_mm2"], sl["ast_prov_top_mm2"])
+            rho_ab_sh = max(0.002, min(0.02, ast_prov_ab / max(1.0, 1000.0 * d_eff_ab)))
+            asv_req_ab = calc_irc112_shear_asv_over_s_mm2_m(vu_ab, 1000.0, d_eff_ab, fck_s, fy, rho_l=rho_ab_sh, is_slab_or_wall=True)
+            vrdc_ab = calc_irc112_vrdc_kn(1000.0, d_eff_ab, fck_mpa=fck_s, rho_l=rho_ab_sh)
             dc_ab = ast_req_ab / max(1.0, ast_prov_ab)
-            dc_sh = (asv_req_ab / max(1.0, sl["asv_over_s_prov_mm2_m"])) if (asv_req_ab > 1.0 and sl["asv_over_s_prov_mm2_m"] > 0) else 0.0
+            dc_sh = _calc_unmasked_shear_dc(vu_ab, asv_req_ab, sl["asv_over_s_prov_mm2_m"], vrdc_ab, True)
             dc_seg = round(max(dc_ab, dc_sh), 3)
             st_rows_ab.append({
                 "station_label": f"{r:.2f} H_stem ({r * ab_h_m:.1f} m)",
@@ -1237,125 +1597,444 @@ def evaluate_civil_nx_segment_ast(
         })
 
     # G. Active Foundation Segment-by-Segment (`pile_cap` / `open_footing` / `well_caisson` — ALL 11 non-boxb bridge types!)
+    #    Multi-span bridges audit BOTH Pier Foundation (`foundation`) AND Abutment Foundation (`abut_foundation`) independently!
     if bt != "boxb":
-        n_sp = max(1, len(getattr(spec, "span_lengths_m", [25.0]) or [25.0]))
-        fnd_kind_raw = str(getattr(spec, "pier_fnd_kind", "") if n_sp > 1 else getattr(spec, "abut_fnd_kind", "")).lower()
-        if not fnd_kind_raw:
-            fnd_kind_raw = str(getattr(spec, "abut_fnd_kind", "pile")).lower()
-        f_studio = "well_caisson" if "well" in fnd_kind_raw else ("open_footing" if ("open" in fnd_kind_raw or "raft" in fnd_kind_raw) else "pile_cap")
+        from app.component_shape_settings import resolve_live_foundation_dims
 
+        n_sp = max(1, len(getattr(spec, "span_lengths_m", [25.0]) or [25.0]))
         sub_ev = summary.get("sub_eval_forces") or summary.get("component_forces") or {}
         eq_fz_tot = max(1200.0, float(summary.get("equilibrium_sum_Fz_kN") or model_meta.get("hand_dl_kn") or 3500.0))
-        pu_sup_uls = max(
-            float((sub_ev.get("pier_shaft") or {}).get("P_uls_kN") or 0.0) * max(1, int(getattr(spec, "pier_n_cols", 2))),
-            1.45 * eq_fz_tot / max(2.0, n_sp + 1.0),
-        )
-        mu_sup_uls = max(float((sub_ev.get("pier_shaft") or {}).get("M_res_kNm") or 0.0), 0.08 * pu_sup_uls * 1.5)
+        zone_i = max(2, min(5, int(getattr(spec, "zone", 3) or 3)))
+        scour_spec = max(0.0, float(getattr(spec, "scour_m", 0.0) or _p_raw.get("scour") or 0.0))
+        _res_raw = _st1_raw.get("res") if isinstance(_st1_raw.get("res"), dict) else None
+        _geo_raw = _st1_raw.get("geometry_3d") if isinstance(_st1_raw.get("geometry_3d"), dict) else None
 
-        if f_studio == "well_caisson":
-            w_dia_mm = round(max(5000.0, min(10000.0, W_m * 750.0)))
-            w_h_mm = round(max(10000.0, (float(getattr(spec, "H_m", 8.0)) + float(getattr(spec, "scour_m", 4.0)) + 4.0) * 1000.0))
-            st_t_mm = round(max(900.0, w_dia_mm * 0.16))
-            p_ov_f = {"wellDia": w_dia_mm, "wellH": w_h_mm, "steinT": st_t_mm}
-            prms_f, cov_f, sgroups_f, tpl_f = _resolve_active_spray_groups_for_component(
-                f_studio, "foundation", p_ov_f, user_tpl_cfg=_user_tpl_cfg, payload_rebar_templates=_payload_rt
-            )
-            ev_f = evaluate_spray_groups_3d(f_studio, prms_f, cov_f, sgroups_f, max_vis_per_instance=500)
-            ro_w = 0.5 * w_dia_mm
-            ri_w = max(500.0, ro_w - st_t_mm)
-            ag_ring = PI * (ro_w * ro_w - ri_w * ri_w)
-            st_rows_f = []
-            for r in [0.0, 0.25, 0.50, 0.75, 1.0]:
-                mu_w = round(max(850.0, mu_sup_uls * (1.0 - 0.55 * r)), 1)
-                vu_w = round(max(250.0, mu_w / max(3.5, w_h_mm / 1000.0 * 0.5)), 1)
-                ast_req_f = round(max(0.0012 * ag_ring, 0.5 * (mu_w * 1.0e6) / max(1.0, 0.72 * (fy / 1.15) * (0.85 * w_dia_mm))), 1)
-                asv_req_f = calc_irc112_shear_asv_over_s_mm2_m(vu_w, 2.0 * st_t_mm, 0.85 * w_dia_mm, fck_s, fy)
-                sl = slice_spray_groups_ast_at_station(f_studio, prms_f, cov_f, sgroups_f, r, evaluated_cache=ev_f)
-                dc_fl = ast_req_f / max(1.0, sl["ast_prov_total_mm2"])
-                dc_sh = (asv_req_f / max(1.0, sl["asv_over_s_prov_mm2_m"])) if sl["asv_over_s_prov_mm2_m"] > 0 else 0.0
-                dc_seg = round(max(dc_fl, dc_sh), 3)
-                st_rows_f.append({
-                    "station_label": f"{r:.2f} H_well ({r * w_h_mm / 1000.0:.1f} m)",
-                    "ratio": r,
-                    "Mu_pos_kNm": mu_w,
-                    "Mu_neg_kNm": 0.0,
-                    "Vu_kN": vu_w,
-                    "Pu_kN": round(pu_sup_uls, 1),
-                    "ast_req_bot": round(ast_req_f, 0),
-                    "ast_prov_bot": round(sl["ast_prov_total_mm2"], 0),
-                    "ast_req_top": 0.0,
-                    "ast_prov_top": 0.0,
-                    "asv_req_mm2_m": round(asv_req_f, 0),
-                    "asv_prov_mm2_m": round(sl["asv_over_s_prov_mm2_m"], 0),
-                    "dc_flex": round(dc_fl, 3),
-                    "dc_shear": round(dc_sh, 3),
-                    "dc": dc_seg,
-                    "status": "PASS" if dc_seg <= 1.0 else "FAIL",
-                    "note": "Well Steining Steel Deficit!" if dc_fl > 1.0 else ("Well Hoop Deficit!" if dc_sh > 1.0 else "OK"),
-                })
-            f_lbl, f_unit = "Well Caisson Steining", "mm²/well"
+        def _audit_one_foundation(is_abut_fnd: bool, comp_key: str) -> None:
+            fdims = resolve_live_foundation_dims(app_P=_p_raw, app_res=_res_raw, geometry_3d=_geo_raw, is_abut=is_abut_fnd)
+            fnd_kind_raw = str(
+                getattr(spec, "abut_fnd_kind" if is_abut_fnd else "pier_fnd_kind", "") or fdims.get("kind") or "pile"
+            ).lower()
+            if not fnd_kind_raw or fnd_kind_raw == "auto":
+                fnd_kind_raw = str(fdims.get("kind") or "pile").lower()
+            f_studio = "well_caisson" if "well" in fnd_kind_raw else ("open_footing" if ("open" in fnd_kind_raw or "raft" in fnd_kind_raw) else "pile_cap")
+            sup_prefix = "Abutment" if is_abut_fnd else "Pier"
+
+            if is_abut_fnd:
+                pu_sup_uls = max(
+                    float((sub_ev.get("abut_stem") or sub_ev.get("abutment") or {}).get("P_uls_kN") or 0.0),
+                    1.45 * eq_fz_tot * (0.50 if n_sp <= 1 else (0.55 / max(1.0, float(n_sp)))),
+                )
+                ab_h_f = max(3.5, min(14.0, float(getattr(spec, "H_m", 7.2)) * 0.72))
+                m_ep_per_m = 1.50 * (0.33 * 18.0 * (ab_h_f ** 3) / 6.0 + 0.33 * 21.6 * (ab_h_f ** 2) / 2.0)
+                mu_sup_uls = max(
+                    float((sub_ev.get("abut_stem") or sub_ev.get("abutment") or {}).get("M_res_kNm") or 0.0),
+                    m_ep_per_m * W_m,
+                    0.08 * pu_sup_uls * 1.5,
+                )
+                scour_f = scour_spec * 0.5
+            else:
+                pu_sup_uls = max(
+                    float((sub_ev.get("pier_shaft") or {}).get("P_uls_kN") or 0.0) * max(1, int(getattr(spec, "pier_n_cols", 2))),
+                    1.45 * eq_fz_tot / max(2.0, n_sp + 1.0),
+                )
+                mu_sup_uls = max(
+                    float((sub_ev.get("pier_shaft") or {}).get("M_res_kNm") or 0.0) * max(1, int(getattr(spec, "pier_n_cols", 1))),
+                    0.06 * zone_i * pu_sup_uls * max(2.5, float(getattr(spec, "H_m", 7.5)) * 0.45),
+                )
+                scour_f = scour_spec
+
+            extra_meta: dict[str, Any] = {}
+            extra_worst_dc = 0.0
+            extra_all_pass = True
+
+            if f_studio == "well_caisson":
+                w_dia_mm = round(
+                    float(fdims["well_outer_d_mm"]) if float(fdims["well_outer_d_mm"]) >= 3000.0
+                    else max(5000.0, min(10000.0, W_m * 750.0))
+                )
+                w_id_mm = float(fdims["well_inner_d_mm"])
+                st_t_mm = round(
+                    max(600.0, 0.5 * (w_dia_mm - w_id_mm)) if (w_id_mm > 500.0 and w_id_mm < w_dia_mm - 800.0)
+                    else max(900.0, w_dia_mm * 0.16)
+                )
+                w_h_mm = round(
+                    float(fdims["well_len_mm"]) if float(fdims["well_len_mm"]) >= 6000.0
+                    else max(10000.0, (float(getattr(spec, "H_m", 8.0)) + scour_f + 4.0) * 1000.0)
+                )
+                cap_d_w_mm = round(
+                    float(fdims["cap_h_mm"]) if float(fdims["cap_h_mm"]) >= 800.0
+                    else max(1500.0, float(getattr(spec, "abut_cap_thk_m" if is_abut_fnd else "pier_cap_thk_m", 1.8)) * 1000.0)
+                )
+                n_wells = max(1, int(fdims.get("n_wells") or 1))
+                pu_well = pu_sup_uls / n_wells
+                mu_well = mu_sup_uls / n_wells
+
+                p_ov_f = {"wellDia": w_dia_mm, "wellH": w_h_mm, "steinT": st_t_mm, "capD": cap_d_w_mm}
+                prms_f, cov_f, sgroups_f, tpl_f = _resolve_active_spray_groups_for_component(
+                    f_studio, comp_key, p_ov_f, user_tpl_cfg=_user_tpl_cfg, payload_rebar_templates=_payload_rt
+                )
+                ev_f = evaluate_spray_groups_3d(f_studio, prms_f, cov_f, sgroups_f, max_vis_per_instance=500)
+                st_rows_f = []
+                for r in [0.0, 0.25, 0.50, 0.75, 1.0]:
+                    mu_w = round(max(850.0, mu_well * (1.0 - 0.55 * r)), 1)
+                    vu_w = round(max(250.0, mu_w / max(3.5, w_h_mm / 1000.0 * 0.5)), 1)
+                    ast_req_f = calc_irc78_well_steining_ast_mm2(pu_well, mu_w, w_dia_mm, st_t_mm, fck_mpa=fck_s, fy_mpa=fy)
+                    asv_req_f = calc_irc112_shear_asv_over_s_mm2_m(vu_w, 2.0 * st_t_mm, 0.85 * w_dia_mm, fck_s, fy)
+                    sl = slice_spray_groups_ast_at_station(f_studio, prms_f, cov_f, sgroups_f, r, evaluated_cache=ev_f)
+                    dc_fl = ast_req_f / max(1.0, sl["ast_prov_total_mm2"])
+                    dc_sh = (asv_req_f / max(1.0, sl["asv_over_s_prov_mm2_m"])) if sl["asv_over_s_prov_mm2_m"] > 0 else (99.0 if asv_req_f > 1.0 else 0.0)
+                    dc_seg = round(max(dc_fl, dc_sh), 3)
+                    st_rows_f.append({
+                        "station_label": f"{r:.2f} H_well ({r * w_h_mm / 1000.0:.1f} m)",
+                        "ratio": r,
+                        "Mu_pos_kNm": mu_w,
+                        "Mu_neg_kNm": 0.0,
+                        "Vu_kN": vu_w,
+                        "Pu_kN": round(pu_well, 1),
+                        "ast_req_bot": round(ast_req_f, 0),
+                        "ast_prov_bot": round(sl["ast_prov_total_mm2"], 0),
+                        "ast_req_top": 0.0,
+                        "ast_prov_top": 0.0,
+                        "asv_req_mm2_m": round(asv_req_f, 0),
+                        "asv_prov_mm2_m": round(sl["asv_over_s_prov_mm2_m"], 0),
+                        "dc_flex": round(dc_fl, 3),
+                        "dc_shear": round(dc_sh, 3),
+                        "dc": dc_seg,
+                        "status": "PASS" if dc_seg <= 1.0 else "FAIL",
+                        "note": "Well Steining Steel Deficit!" if dc_fl > 1.0 else ("Well Hoop Deficit!" if dc_sh > 1.0 else "OK"),
+                    })
+                wc_res = calc_irc78_well_cap_and_curb_checks(
+                    pu_well, mu_well, w_dia_mm, st_t_mm, cap_d_w_mm, fck_s, fy, cov_mm=cov_f, spray_groups=sgroups_f
+                )
+                extra_meta["well_cap_check"] = wc_res["well_cap"]
+                extra_meta["well_curb_check"] = wc_res["well_curb"]
+                extra_worst_dc = max(float(wc_res["well_cap"]["dc_cap"]), float(wc_res["well_curb"]["dc_curb"]))
+                extra_all_pass = (wc_res["well_cap"]["status"] == "PASS") and (wc_res["well_curb"]["status"] == "PASS")
+                f_lbl, f_unit = f"{sup_prefix} Well Caisson Steining ({n_wells}×Ø{w_dia_mm/1000.0:.1f}m)", "mm²/well"
+            else:
+                # Pile Cap OR Open Footing / Sloped Raft: real dimensions, overturning Mu, one-way shear, two-way punching & pile shaft checks!
+                is_open = (f_studio == "open_footing")
+                spec_fb = float(getattr(spec, "abut_foot_b_m" if is_abut_fnd else "pier_foot_b_m", 0.0) or 0.0) * 1000.0
+                spec_fl = float(getattr(spec, "abut_foot_l_m" if is_abut_fnd else "pier_foot_l_m", 0.0) or 0.0) * 1000.0
+                spec_ct = float(getattr(spec, "abut_cap_thk_m" if is_abut_fnd else "pier_cap_thk_m", 1.3 if is_abut_fnd else 1.5) or 1.4) * 1000.0
+
+                if is_open:
+                    cap_x_mm = round(
+                        float(fdims["cap_w_long_mm"]) if float(fdims["cap_w_long_mm"]) >= 2500.0
+                        else (spec_fb if spec_fb >= 2500.0 else max(4200.0, 5200.0 if is_abut_fnd else 4800.0))
+                    )
+                    cap_y_mm = round(
+                        float(fdims["cap_l_trans_mm"]) if float(fdims["cap_l_trans_mm"]) >= 4000.0
+                        else (spec_fl if spec_fl >= 4000.0 else max(6500.0, W_m * 1000.0))
+                    )
+                    cap_d_mm = round(
+                        float(fdims["cap_h_mm"]) if float(fdims["cap_h_mm"]) >= 600.0
+                        else max(900.0, spec_ct)
+                    )
+                    p_ov_f = {"ftX": cap_x_mm, "ftY": cap_y_mm, "ftD": cap_d_mm}
+                else:
+                    pile_dia_mm = round(
+                        float(fdims["pile_dia_mm"]) if float(fdims["pile_dia_mm"]) >= 600.0
+                        else max(800.0, float(getattr(spec, "abut_pile_dia_m" if is_abut_fnd else "pier_pile_dia_m", 1.0 if is_abut_fnd else 1.2)) * 1000.0)
+                    )
+                    n_long_p = max(
+                        2,
+                        int(fdims["n_long"]) if int(fdims.get("n_long") or 0) >= 1
+                        else int(getattr(spec, "abut_pile_n_long" if is_abut_fnd else "pier_pile_n_long", 2) or 2),
+                    )
+                    n_trans_p = max(
+                        2,
+                        int(fdims["n_trans"]) if int(fdims.get("n_trans") or 0) >= 1
+                        else int(getattr(spec, "abut_pile_n_trans" if is_abut_fnd else "pier_pile_n_trans", 3 if is_abut_fnd else 2) or 2),
+                    )
+                    pitch_l_mm = float(fdims["pitch_long_mm"]) if float(fdims.get("pitch_long_mm") or 0.0) >= 2.2 * pile_dia_mm else 3.0 * pile_dia_mm
+                    pitch_t_mm = float(fdims["pitch_trans_mm"]) if float(fdims.get("pitch_trans_mm") or 0.0) >= 2.2 * pile_dia_mm else 3.0 * pile_dia_mm
+                    edge_p_mm = max(600.0, 0.75 * pile_dia_mm)
+                    cap_x_mm = round(
+                        float(fdims["cap_w_long_mm"]) if float(fdims["cap_w_long_mm"]) >= 2500.0
+                        else max(3600.0, (n_long_p - 1) * pitch_l_mm + 2.0 * edge_p_mm)
+                    )
+                    cap_y_mm = round(
+                        float(fdims["cap_l_trans_mm"]) if float(fdims["cap_l_trans_mm"]) >= 4000.0
+                        else max(5500.0, (n_trans_p - 1) * pitch_t_mm + 2.0 * edge_p_mm, W_m * 900.0)
+                    )
+                    cap_d_mm = round(
+                        float(fdims["cap_h_mm"]) if float(fdims["cap_h_mm"]) >= 800.0
+                        else max(1100.0, spec_ct, 1.25 * pile_dia_mm)
+                    )
+                    pile_len_mm = round(
+                        float(fdims["pile_len_mm"]) if float(fdims["pile_len_mm"]) >= 6000.0
+                        else max(10000.0, float(getattr(spec, "abut_pile_len_m" if is_abut_fnd else "pier_pile_len_m", 12.0 if is_abut_fnd else 15.0)) * 1000.0)
+                    )
+                    p_ov_f = {"pcX": cap_x_mm, "pcY": cap_y_mm, "pcD": cap_d_mm, "pileDia": pile_dia_mm, "pileLen": pile_len_mm}
+
+                prms_f, cov_f, sgroups_f, tpl_f = _resolve_active_spray_groups_for_component(
+                    f_studio, comp_key, p_ov_f, user_tpl_cfg=_user_tpl_cfg, payload_rebar_templates=_payload_rt
+                )
+                ev_f = evaluate_spray_groups_3d(f_studio, prms_f, cov_f, sgroups_f, max_vis_per_instance=500)
+                cap_x_m = max(2.5, float(prms_f.get("ftX" if is_open else "pcX", cap_x_mm)) / 1000.0)
+                cap_y_m = max(4.0, float(prms_f.get("ftY" if is_open else "pcY", cap_y_mm)) / 1000.0)
+                cap_d_eff_mm = float(prms_f.get("ftD" if is_open else "pcD", cap_d_mm))
+                d_eff_f = max(400.0, cap_d_eff_mm - cov_f - 18.0)
+                d_eff_m = d_eff_f / 1000.0
+
+                stem_bx_mm = (
+                    max(750.0, float(getattr(spec, "abut_stem_t_m", 1.0) or 1.0) * 1000.0)
+                    if is_abut_fnd
+                    else max(1000.0, float(getattr(spec, "pier_wall_t_m" if str(getattr(spec, "pier_type", "")).lower() in ("wall", "hammer") else "pier_col_dia_m", 1.4) or 1.4) * 1000.0)
+                )
+                stem_by_mm = (
+                    cap_y_mm * 0.92 if is_abut_fnd
+                    else (
+                        max(3000.0, W_m * 750.0) if str(getattr(spec, "pier_type", "")).lower() in ("wall", "hammer")
+                        else stem_bx_mm
+                    )
+                )
+                stem_w_m = stem_bx_mm / 1000.0
+                is_sloped_raft = is_open and bool(prms_f.get("isSlopedRaft"))
+
+                st_rows_f = []
+                if is_sloped_raft:
+                    fx_s = max(2500.0, float(prms_f.get("ftX", cap_x_mm)))
+                    fd_s = max(600.0, float(prms_f.get("ftD", cap_d_eff_mm)))
+                    ed_s = max(350.0, float(prms_f.get("edgeD", 0.55 * fd_s)))
+                    toe_s = max(600.0, float(prms_f.get("toeL", 0.22 * fx_s)))
+                    stm_s = max(500.0, float(prms_f.get("stemT", stem_bx_mm)))
+                    heel_s = max(800.0, fx_s - toe_s - stm_s)
+                    toe_m = toe_s / 1000.0
+                    heel_m = heel_s / 1000.0
+                    r_st0 = toe_s / fx_s
+                    r_st1 = (toe_s + stm_s) / fx_s
+
+                    # True trapezoidal bearing pressure under Pu + Mu overturning
+                    q_avg_u = pu_sup_uls / max(4.0, cap_x_m * cap_y_m)
+                    dq_u = 6.0 * mu_sup_uls / max(4.0, cap_y_m * (cap_x_m ** 2))
+                    q_toe_max = q_avg_u + dq_u
+                    q_heel_min = max(0.0, q_avg_u - dq_u)
+                    q_toe_face = q_toe_max - (q_toe_max - q_heel_min) * (toe_m / cap_x_m)
+                    q_heel_face = q_heel_min + (q_toe_max - q_heel_min) * (heel_m / cap_x_m)
+
+                    m_toe_pk = max(120.0, q_toe_face * (toe_m ** 2) / 2.0 + max(0.0, q_toe_max - q_toe_face) * (toe_m ** 2) / 3.0)
+                    h_fill_m = max(3.5, min(14.0, float(getattr(spec, "H_m", 7.2)) * (0.72 if is_abut_fnd else 0.45)))
+                    t_heel_avg_m = 0.5 * (fd_s + ed_s) / 1000.0
+                    w_heel_down = 1.35 * (18.0 * h_fill_m + 25.0 * t_heel_avg_m) + 1.50 * 21.6
+                    q_heel_relief = 0.85 * 0.5 * (q_heel_min + q_heel_face)  # Conservative relieving soil factor <= 1.0!
+                    w_heel_net = max(45.0, w_heel_down - q_heel_relief)
+                    m_heel_pk = max(140.0, w_heel_net * (heel_m ** 2) / 2.0)
+
+                    for r in [0.0, 0.25, 0.50, 0.75, 1.0]:
+                        x_ft = r * fx_s
+                        if x_ft < toe_s:
+                            h_loc_s = ed_s + (fd_s - ed_s) * (x_ft / max(1.0, toe_s))
+                            arm = r / max(0.05, r_st0)
+                            mu_b = round(m_toe_pk * (arm ** 2), 1)
+                            mu_t = 0.0
+                            l_sh_toe = max(0.0, toe_m - (x_ft / 1000.0) - 0.0)
+                            vu_f = round(max(0.0, 0.5 * (q_toe_max + q_toe_face) * max(0.0, toe_m - max(0.35, (h_loc_s - cov_f) / 1000.0)) * arm), 1)
+                        elif x_ft <= toe_s + stm_s:
+                            h_loc_s = fd_s
+                            mu_b = round(m_toe_pk * 0.90, 1)
+                            mu_t = round(m_heel_pk * 0.90, 1)
+                            vu_f = round(max(
+                                0.5 * (q_toe_max + q_toe_face) * max(0.0, toe_m - d_eff_m),
+                                w_heel_net * max(0.0, heel_m - d_eff_m),
+                            ), 1)
+                        else:
+                            h_loc_s = fd_s - (fd_s - ed_s) * ((x_ft - toe_s - stm_s) / max(1.0, heel_s))
+                            arm = max(0.0, (1.0 - r) / max(0.05, 1.0 - r_st1))
+                            mu_b = 0.0
+                            mu_t = round(m_heel_pk * (arm ** 2), 1)
+                            vu_f = round(w_heel_net * max(0.0, heel_m - max(0.35, (h_loc_s - cov_f) / 1000.0)) * arm, 1)
+
+                        d_loc = max(320.0, h_loc_s - cov_f - 18.0)
+                        ast_req_b = calc_irc112_flex_ast_mm2(mu_b, 1000.0, d_loc, fck_s, fy, min_steel=(mu_b > 5.0))
+                        ast_req_t = calc_irc112_flex_ast_mm2(mu_t, 1000.0, d_loc, fck_s, fy, min_steel=(mu_t > 5.0))
+                        sl = slice_spray_groups_ast_at_station(f_studio, prms_f, cov_f, sgroups_f, r, evaluated_cache=ev_f)
+                        rho_loc = max(0.002, min(0.02, max(sl["ast_prov_bot_mm2"], sl["ast_prov_top_mm2"]) / max(1.0, 1000.0 * d_loc)))
+                        asv_req_f = calc_irc112_shear_asv_over_s_mm2_m(vu_f, 1000.0, d_loc, fck_s, fy, rho_l=rho_loc, is_slab_or_wall=True)
+                        vrdc_loc = calc_irc112_vrdc_kn(1000.0, d_loc, fck_mpa=fck_s, rho_l=rho_loc)
+                        dc_b = (ast_req_b / max(1.0, sl["ast_prov_bot_mm2"])) if ast_req_b > 1.0 else 0.0
+                        dc_t = (ast_req_t / max(1.0, sl["ast_prov_top_mm2"])) if ast_req_t > 1.0 else 0.0
+                        dc_sh = _calc_unmasked_shear_dc(vu_f, asv_req_f, sl["asv_over_s_prov_mm2_m"], vrdc_loc, True)
+                        dc_seg = round(max(dc_b, dc_t, dc_sh), 3)
+                        st_rows_f.append({
+                            "station_label": f"{r:.2f} B_raft ({r * cap_x_m:.1f} m)",
+                            "ratio": r,
+                            "Mu_pos_kNm": mu_b,
+                            "Mu_neg_kNm": mu_t,
+                            "Vu_kN": vu_f,
+                            "Pu_kN": 0.0,
+                            "ast_req_bot": round(ast_req_b, 0),
+                            "ast_prov_bot": round(sl["ast_prov_bot_mm2"], 0),
+                            "ast_req_top": round(ast_req_t, 0),
+                            "ast_prov_top": round(sl["ast_prov_top_mm2"], 0),
+                            "asv_req_mm2_m": round(asv_req_f, 0),
+                            "asv_prov_mm2_m": round(sl["asv_over_s_prov_mm2_m"], 0),
+                            "dc_flex": round(max(dc_b, dc_t), 3),
+                            "dc_shear": round(dc_sh, 3),
+                            "dc": dc_seg,
+                            "status": "PASS" if dc_seg <= 1.0 else "FAIL",
+                            "note": (
+                                "Raft Toe Bottom Mat Deficit!" if dc_b > 1.0 else (
+                                    "Raft Heel Top Mat Deficit!" if dc_t > 1.0 else (
+                                        "Concrete One-Way Shear Failure (Vu > VRd,c)!" if dc_sh > 1.0 else "OK"
+                                    )
+                                )
+                            ),
+                        })
+                else:
+                    if is_open:
+                        # Flat Open Footing / Raft: true q_edge * L_cant^2 / 2 cantilever including overturning Mu_sup!
+                        q_avg_u = pu_sup_uls / max(4.0, cap_x_m * cap_y_m)
+                        dq_u = 6.0 * mu_sup_uls / max(4.0, cap_y_m * (cap_x_m ** 2))
+                        q_max_u = q_avg_u + dq_u
+                        q_min_u = max(0.0, q_avg_u - dq_u)
+                        l_cant_m = max(0.55, 0.5 * (cap_x_m - stem_w_m))
+                        q_face_u = q_avg_u + dq_u * (stem_w_m / max(0.5, cap_x_m))
+                        m_fnd_pk = round(max(120.0, q_face_u * (l_cant_m ** 2) / 2.0 + max(0.0, q_max_u - q_face_u) * (l_cant_m ** 2) / 3.0), 1)
+                        m_top_pk = round(max(0.18 * m_fnd_pk, 1.35 * (cap_d_eff_mm / 1000.0 * 25.0) * (l_cant_m ** 2) / 2.0), 1)
+                        l_sh_m = max(0.0, l_cant_m - d_eff_m)
+                        q_at_d = q_max_u - (q_max_u - q_face_u) * (l_sh_m / max(0.1, l_cant_m))
+                        v_fnd_pk = round(max(0.0, 0.5 * (q_max_u + q_at_d) * l_sh_m), 1)
+                        beta_av = 1.0
+                    else:
+                        # Pile Cap: true outer-pile reaction (Pu/N + Mu*x/sum(x^2)) * lever arm!
+                        p_dia_m = max(0.6, float(prms_f.get("pileDia", 1200.0)) / 1000.0)
+                        n_tot_p = max(2, n_long_p * n_trans_p)
+                        x_rows = [((i - 0.5 * (n_long_p - 1)) * (pitch_l_mm / 1000.0)) for i in range(n_long_p)]
+                        sum_x2 = max(0.5, n_trans_p * sum(xr * xr for xr in x_rows))
+                        x_outer = max(abs(xr) for xr in x_rows) if x_rows else (0.5 * max(1.5, cap_x_m - 1.5 * p_dia_m))
+                        r_pile_max = (pu_sup_uls / n_tot_p) + (mu_sup_uls * x_outer / sum_x2)
+                        r_pile_min = (pu_sup_uls / n_tot_p) - (mu_sup_uls * x_outer / sum_x2)
+                        a_pile_m = max(0.35, x_outer - 0.5 * stem_w_m)
+                        r_row_per_m = (n_trans_p * r_pile_max) / max(3.0, cap_y_m)
+                        m_fnd_pk = round(max(160.0, r_row_per_m * a_pile_m), 1)
+                        m_uplift_pk = (abs(min(0.0, r_pile_min)) * n_trans_p / max(3.0, cap_y_m)) * a_pile_m
+                        m_top_pk = round(max(0.22 * m_fnd_pk, m_uplift_pk), 1)
+                        # IRC:112 Cl. 10.3.2(6) short-shear-span factor a_v / (2d) when outer pile sits within 2d of column face
+                        a_v_m = max(0.25 * d_eff_m, a_pile_m - 0.25 * p_dia_m)
+                        beta_av = min(1.0, max(0.25, a_v_m / max(0.2, 2.0 * d_eff_m)))
+                        v_fnd_pk = round(r_row_per_m * beta_av, 1)
+
+                    r_face = min(0.35, 0.5 * stem_w_m / max(1.0, cap_x_m))
+                    for r in [0.0, 0.25, 0.50, 0.75, 1.0]:
+                        dist_c = abs(r - 0.5) * 2.0  # 0 at stem center, 1 at free edges
+                        if dist_c <= 2.0 * r_face:
+                            cant_f = 1.0
+                        else:
+                            cant_f = max(0.0, (1.0 - dist_c) / max(0.15, 1.0 - 2.0 * r_face)) ** 2
+                        mu_b = round(m_fnd_pk * max(0.15, cant_f), 1)
+                        mu_t = round(m_top_pk * max(0.25, cant_f), 1)
+                        vu_f = round(v_fnd_pk * (0.25 + 0.75 * max(0.0, 1.0 - dist_c * 0.85)), 1)
+                        ast_req_b = calc_irc112_flex_ast_mm2(mu_b, 1000.0, d_eff_f, fck_s, fy)
+                        ast_req_t = calc_irc112_flex_ast_mm2(mu_t, 1000.0, d_eff_f, fck_s, fy, min_steel=(not is_open or mu_t > 140.0))
+                        sl = slice_spray_groups_ast_at_station(f_studio, prms_f, cov_f, sgroups_f, r, evaluated_cache=ev_f)
+                        rho_loc = max(0.002, min(0.02, max(sl["ast_prov_bot_mm2"], sl["ast_prov_top_mm2"]) / max(1.0, 1000.0 * d_eff_f)))
+                        asv_req_f = calc_irc112_shear_asv_over_s_mm2_m(vu_f, 1000.0, d_eff_f, fck_s, fy, rho_l=rho_loc, is_slab_or_wall=True)
+                        vrdc_loc = calc_irc112_vrdc_kn(1000.0, d_eff_f, fck_mpa=fck_s, rho_l=rho_loc)
+                        dc_b = ast_req_b / max(1.0, sl["ast_prov_bot_mm2"])
+                        dc_t = ast_req_t / max(1.0, sl["ast_prov_top_mm2"])
+                        dc_sh = _calc_unmasked_shear_dc(vu_f, asv_req_f, sl["asv_over_s_prov_mm2_m"], vrdc_loc, True)
+                        dc_seg = round(max(dc_b, dc_t, dc_sh), 3)
+                        st_rows_f.append({
+                            "station_label": f"{r:.2f} B_fnd ({r * cap_x_m:.1f} m)",
+                            "ratio": r,
+                            "Mu_pos_kNm": mu_b,
+                            "Mu_neg_kNm": mu_t,
+                            "Vu_kN": vu_f,
+                            "Pu_kN": 0.0,
+                            "ast_req_bot": round(ast_req_b, 0),
+                            "ast_prov_bot": round(sl["ast_prov_bot_mm2"], 0),
+                            "ast_req_top": round(ast_req_t, 0),
+                            "ast_prov_top": round(sl["ast_prov_top_mm2"], 0),
+                            "asv_req_mm2_m": round(asv_req_f, 0),
+                            "asv_prov_mm2_m": round(sl["asv_over_s_prov_mm2_m"], 0),
+                            "dc_flex": round(max(dc_b, dc_t), 3),
+                            "dc_shear": round(dc_sh, 3),
+                            "dc": dc_seg,
+                            "status": "PASS" if dc_seg <= 1.0 else "FAIL",
+                            "note": (
+                                "Foundation Bottom Mat Deficit!" if dc_b > 1.0 else (
+                                    "Foundation Top Mat Deficit!" if dc_t > 1.0 else (
+                                        "Concrete One-Way Shear Failure (Vu > VRd,c)!" if dc_sh > 1.0 else "OK"
+                                    )
+                                )
+                            ),
+                        })
+
+                # IRC:112 Cl. 10.4 Two-Way Punching Shear Check (for BOTH Open Footing & Pile Cap!)
+                sl_mid_f = slice_spray_groups_ast_at_station(f_studio, prms_f, cov_f, sgroups_f, 0.5, evaluated_cache=ev_f)
+                rho_pun = max(0.002, min(0.02, max(sl_mid_f["ast_prov_bot_mm2"], sl_mid_f["ast_prov_top_mm2"]) / max(1.0, 1000.0 * d_eff_f)))
+                n_cols_pun = 1 if (is_abut_fnd or str(getattr(spec, "pier_type", "")).lower() in ("wall", "hammer", "circ")) else max(1, int(getattr(spec, "pier_n_cols", 2)))
+                is_circ_pun = (not is_abut_fnd) and str(getattr(spec, "pier_type", "")).lower() not in ("wall", "hammer", "rect")
+                punch_res = calc_irc112_punching_shear(
+                    pu_sup_uls / n_cols_pun,
+                    stem_bx_mm,
+                    stem_by_mm,
+                    d_eff_f,
+                    fck_mpa=fck_s,
+                    rho_l=rho_pun,
+                    beta=1.15 if not is_abut_fnd else 1.25,
+                    is_circular_col=is_circ_pun,
+                    fnd_x_mm=cap_x_m * 1000.0,
+                    fnd_y_mm=(cap_y_m * 1000.0) / n_cols_pun,
+                )
+                extra_meta["punching_shear"] = punch_res
+                extra_worst_dc = max(extra_worst_dc, float(punch_res["dc_punch"]))
+                if punch_res["status"] != "PASS":
+                    extra_all_pass = False
+
+                # Real Bored Pile PP1 & Helical Spiral PP2 Structural Check (from Civil NX pile EIDs or Stage-1 lateral+scour!)
+                if not is_open:
+                    p_eids = abut_pile_eids if is_abut_fnd else pier_pile_eids
+                    bins_pile = _query_elem_station_envelopes(p_eids[:64], n_bins=5) if p_eids else []
+                    if bins_pile and any(b["pu"] + b["m_res"] + b["vu"] > 1.0 for b in bins_pile):
+                        pu_p_nx = max(b["pu"] for b in bins_pile)
+                        mu_p_nx = max(b["m_res"] for b in bins_pile)
+                        vu_p_nx = max(b["vu"] for b in bins_pile)
+                        pile_src = "civil_nx_pile_beamforce"
+                    else:
+                        n_tot_p2 = max(2, n_long_p * n_trans_p)
+                        pu_p_nx = r_pile_max
+                        lat_r_f = summary.get("lateral_reactions_kN") or {}
+                        h_lat_sup = max(abs(float(lat_r_f.get("BRK_LONG_FX") or 0.0)), 0.05 * zone_i * pu_sup_uls)
+                        vu_p_nx = max(45.0, h_lat_sup / n_tot_p2)
+                        l_fix_m = scour_f + max(2.0, 2.5 * (pile_dia_mm / 1000.0))
+                        mu_p_nx = max(vu_p_nx * l_fix_m * 0.55, 0.08 * pu_p_nx * (pile_dia_mm / 1000.0))
+                        pile_src = "stage1_scour_lateral_equilibrium"
+                    pile_chk = calc_bored_pile_structural_check(
+                        pu_p_nx, mu_p_nx, vu_p_nx, pile_dia_mm, fck_mpa=fck_s, fy_mpa=fy,
+                        seismic_zone=zone_i, scour_m=scour_f, spray_groups=sgroups_f,
+                    )
+                    pile_chk["force_source"] = pile_src
+                    extra_meta["pile_shaft_check"] = pile_chk
+                    extra_worst_dc = max(extra_worst_dc, float(pile_chk["worst_dc"]))
+                    if pile_chk["status"] != "PASS":
+                        extra_all_pass = False
+
+                f_lbl = f"{sup_prefix} {'Open Footing / Raft Mat' if is_open else 'Pile Cap & Bored Piles'}"
+                f_unit = "mm²/m"
+
+            st_worst = max((x["dc"] for x in st_rows_f), default=0.0)
+            rep_dict: dict[str, Any] = {
+                "component_key": comp_key,
+                "studio_comp": f_studio,
+                "label": f_lbl,
+                "template_used": tpl_f,
+                "params_used": prms_f,
+                "unit": f_unit,
+                "worst_dc": round(max(st_worst, extra_worst_dc), 3),
+                "all_pass": all(x["status"] == "PASS" for x in st_rows_f) and extra_all_pass,
+                "stations": st_rows_f,
+            }
+            rep_dict.update(extra_meta)
+            comp_reports.append(rep_dict)
+
+        if n_sp > 1:
+            _audit_one_foundation(is_abut_fnd=False, comp_key="foundation")
+            _audit_one_foundation(is_abut_fnd=True, comp_key="abut_foundation")
         else:
-            # Pile Cap OR Open Footing / Raft: cantilever bending from outer pile row or soil bearing pressure
-            is_open = (f_studio == "open_footing")
-            spec_fb = float(getattr(spec, "pier_foot_b_m", 0.0) if n_sp > 1 else getattr(spec, "abut_foot_b_m", 0.0)) * 1000.0
-            cap_x_mm = round(max(4200.0, spec_fb if (is_open and spec_fb > 1000.0) else (4800.0 if is_open else 5400.0)))
-            cap_y_mm = round(max(6500.0, W_m * 1000.0))
-            cap_d_mm = round(max(1000.0, float(getattr(spec, "pier_cap_thk_m", 1.5) if n_sp > 1 else getattr(spec, "abut_cap_thk_m", 1.3)) * 1000.0))
-            p_ov_f = {"ftX": cap_x_mm, "ftY": cap_y_mm, "ftD": cap_d_mm} if is_open else {"pcX": cap_x_mm, "pcY": cap_y_mm, "pcD": cap_d_mm}
-            prms_f, cov_f, sgroups_f, tpl_f = _resolve_active_spray_groups_for_component(
-                f_studio, "foundation", p_ov_f, user_tpl_cfg=_user_tpl_cfg, payload_rebar_templates=_payload_rt
-            )
-            ev_f = evaluate_spray_groups_3d(f_studio, prms_f, cov_f, sgroups_f, max_vis_per_instance=500)
-            d_eff_f = max(550.0, cap_d_mm - cov_f - 18.0)
-            cant_arm_m = min(3.8, max(1.1, (cap_x_mm / 1000.0 - 1.4) * 0.42))
-            p_per_m = pu_sup_uls / max(4.5, cap_y_mm / 1000.0)
-            m_fnd_pk = round(max(160.0, 0.5 * p_per_m * cant_arm_m * (0.55 if is_open else 0.75)), 1)
-            v_fnd_pk = round(max(180.0, 0.5 * p_per_m * 0.85), 1)
-            st_rows_f = []
-            for r in [0.0, 0.25, 0.50, 0.75, 1.0]:
-                f_prof = 0.25 + 0.75 * (4.0 * r * (1.0 - r))
-                mu_b = round(m_fnd_pk * f_prof, 1)
-                mu_t = round(0.20 * m_fnd_pk, 1)
-                vu_f = round(v_fnd_pk * (0.45 + 0.55 * abs(1.0 - 2.0 * r)), 1)
-                ast_req_b = calc_irc112_flex_ast_mm2(mu_b, 1000.0, d_eff_f, fck_s, fy)
-                ast_req_t = calc_irc112_flex_ast_mm2(mu_t, 1000.0, d_eff_f, fck_s, fy, min_steel=(not is_open or mu_t > 140.0))
-                asv_req_f = calc_irc112_shear_asv_over_s_mm2_m(vu_f, 1000.0, d_eff_f, fck_s, fy, is_slab_or_wall=True)
-                sl = slice_spray_groups_ast_at_station(f_studio, prms_f, cov_f, sgroups_f, r, evaluated_cache=ev_f)
-                dc_b = ast_req_b / max(1.0, sl["ast_prov_bot_mm2"])
-                dc_t = ast_req_t / max(1.0, sl["ast_prov_top_mm2"])
-                dc_sh = (asv_req_f / max(1.0, sl["asv_over_s_prov_mm2_m"])) if (asv_req_f > 1.0 and sl["asv_over_s_prov_mm2_m"] > 0) else 0.0
-                dc_seg = round(max(dc_b, dc_t, dc_sh), 3)
-                st_rows_f.append({
-                    "station_label": f"{r:.2f} B_fnd ({r * cap_x_mm / 1000.0:.1f} m)",
-                    "ratio": r,
-                    "Mu_pos_kNm": mu_b,
-                    "Mu_neg_kNm": mu_t,
-                    "Vu_kN": vu_f,
-                    "Pu_kN": 0.0,
-                    "ast_req_bot": round(ast_req_b, 0),
-                    "ast_prov_bot": round(sl["ast_prov_bot_mm2"], 0),
-                    "ast_req_top": round(ast_req_t, 0),
-                    "ast_prov_top": round(sl["ast_prov_top_mm2"], 0),
-                    "asv_req_mm2_m": round(asv_req_f, 0),
-                    "asv_prov_mm2_m": round(sl["asv_over_s_prov_mm2_m"], 0),
-                    "dc_flex": round(max(dc_b, dc_t), 3),
-                    "dc_shear": round(dc_sh, 3),
-                    "dc": dc_seg,
-                    "status": "PASS" if dc_seg <= 1.0 else "FAIL",
-                    "note": "Foundation Bottom Mat Deficit!" if dc_b > 1.0 else ("Foundation Top Mat Deficit!" if dc_t > 1.0 else "OK"),
-                })
-            f_lbl, f_unit = ("Open Footing / Raft Mat" if is_open else "Pile Cap Structural Mat"), "mm²/m"
-        comp_reports.append({
-            "component_key": "foundation",
-            "studio_comp": f_studio,
-            "label": f_lbl,
-            "template_used": tpl_f,
-            "params_used": prms_f,
-            "unit": f_unit,
-            "worst_dc": round(max((x["dc"] for x in st_rows_f), default=0.0), 3),
-            "all_pass": all(x["status"] == "PASS" for x in st_rows_f),
-            "stations": st_rows_f,
-        })
+            _audit_one_foundation(is_abut_fnd=True, comp_key="foundation")
 
     # H. Generate Reviewable Template / Bar-Dia / Spacing Options Directly from Checked MIDAS Segments (K-68: PROPOSAL-ONLY, never silently modifies 3D/2D!)
     try:
@@ -1556,6 +2235,8 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
     mu_peak = float(payload.get("mu_peak_knm") or 0.0)
     vu_peak = float(payload.get("vu_peak_kn") or 0.0)
     pu_peak = float(payload.get("pu_peak_kn") or 0.0)
+    mu_heel_peak_s = 0.0
+    mu_top_flat_s = 0.0
 
     is_pt = studio_comp in ("psci_girder", "psc_box_1cell")
     is_vertical = meta["axis"] == "z"
@@ -1613,14 +2294,73 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
             mu_peak = round(55.0 * cw_m, 1)
             vu_peak = round(2.6 * mu_peak / cw_m, 1)
         elif studio_comp == "open_footing" and bool(prms.get("isSlopedRaft")):
-            # Retaining Abutment Cantilever Sloped Raft (SUB01/FDN01): Toe (bottom tension) + Heel (top tension)
-            toe_m = max(1.0, float(prms.get("toeL", 2500.0)) / 1000.0)
-            mu_peak = round(min(1450.0, 220.0 * toe_m * toe_m), 1)
-            vu_peak = round(2.2 * mu_peak / max(1.5, toe_m), 1)
-        else:  # pile_cap, open_footing
-            mu_peak = round(140.0 * span_m, 1)
-            vu_peak = round(2.8 * mu_peak / span_m, 1)
-    if vu_peak <= 0:
+            # Retaining Abutment Cantilever Sloped Raft (SUB01/FDN01): real backfill + surcharge + bridge bearing!
+            fx_s = max(2500.0, float(prms.get("ftX", 12500.0)))
+            fy_s = max(4000.0, float(prms.get("ftY", deck_w_ctx * 1000.0)))
+            fd_s = max(600.0, float(prms.get("ftD", 2000.0)))
+            ed_s = max(350.0, float(prms.get("edgeD", 0.55 * fd_s)))
+            toe_m = max(0.6, float(prms.get("toeL", 0.22 * fx_s)) / 1000.0)
+            stm_m = max(0.5, float(prms.get("stemT", 1000.0)) / 1000.0)
+            heel_m = max(1.0, (fx_s / 1000.0) - toe_m - stm_m)
+            ab_h_ctx = max(3.5, min(14.0, float(payload.get("abut_h_m") or (float(prms.get("abH", 0.0)) / 1000.0) or (0.62 * (fx_s / 1000.0)))))
+            pu_sup_s = 1.45 * (0.55 * bridge_span_ctx * deck_w_ctx * 28.0 + 1200.0)
+            mu_ep_s = 1.50 * (0.33 * 18.0 * (ab_h_ctx ** 3) / 6.0 + 0.33 * 21.6 * (ab_h_ctx ** 2) / 2.0) * (fy_s / 1000.0)
+            q_avg_s = pu_sup_s / max(4.0, (fx_s / 1000.0) * (fy_s / 1000.0))
+            dq_s = 6.0 * mu_ep_s / max(4.0, (fy_s / 1000.0) * ((fx_s / 1000.0) ** 2))
+            q_toe_max_s = q_avg_s + dq_s
+            q_heel_min_s = max(0.0, q_avg_s - dq_s)
+            q_toe_face_s = q_toe_max_s - (q_toe_max_s - q_heel_min_s) * (toe_m / (fx_s / 1000.0))
+            q_heel_face_s = q_heel_min_s + (q_toe_max_s - q_heel_min_s) * (heel_m / (fx_s / 1000.0))
+            mu_peak = round(max(120.0, q_toe_face_s * (toe_m ** 2) / 2.0 + max(0.0, q_toe_max_s - q_toe_face_s) * (toe_m ** 2) / 3.0), 1)
+            w_heel_down_s = 1.35 * (18.0 * ab_h_ctx + 25.0 * 0.5 * (fd_s + ed_s) / 1000.0) + 1.50 * 21.6
+            w_heel_net_s = max(45.0, w_heel_down_s - 0.85 * 0.5 * (q_heel_min_s + q_heel_face_s))
+            mu_heel_peak_s = round(max(140.0, w_heel_net_s * (heel_m ** 2) / 2.0), 1)
+            d_eff_s = max(0.35, (fd_s - cov - 16.0) / 1000.0)
+            vu_peak = round(max(
+                0.5 * (q_toe_max_s + q_toe_face_s) * max(0.0, toe_m - d_eff_s),
+                w_heel_net_s * max(0.0, heel_m - d_eff_s),
+            ), 1)
+            pu_peak = round(pu_sup_s, 1)
+        else:  # flat open_footing or pile_cap — real cantilever / outer-pile reaction mechanics!
+            is_open_s = (studio_comp == "open_footing")
+            is_ab_slot = (bridge_comp == "abut_foundation")
+            cap_x_s_m = max(2.5, float(prms.get("ftX" if is_open_s else "pcX", 4800.0 if is_open_s else 5400.0)) / 1000.0)
+            cap_y_s_m = max(4.0, float(prms.get("ftY" if is_open_s else "pcY", deck_w_ctx * 1000.0)) / 1000.0)
+            cap_d_s_m = max(0.6, float(prms.get("ftD" if is_open_s else "pcD", 1200.0 if is_open_s else 1600.0)) / 1000.0)
+            d_eff_s_m = max(0.35, cap_d_s_m - (cov + 16.0) / 1000.0)
+            pu_sup_s = 1.45 * ((0.55 if is_ab_slot else 1.00) * bridge_span_ctx * deck_w_ctx * 28.0 + (1200.0 if is_ab_slot else 1800.0))
+            mu_sup_s = pu_sup_s * (0.05 * zone_mult) * max(2.5, 0.35 * bridge_span_ctx)
+            stem_w_s = max(0.9, float(prms.get("pedW", prms.get("stemT", 1200.0))) / 1000.0)
+            if is_open_s:
+                q_avg_s = pu_sup_s / max(4.0, cap_x_s_m * cap_y_s_m)
+                dq_s = 6.0 * mu_sup_s / max(4.0, cap_y_s_m * (cap_x_s_m ** 2))
+                q_max_s = q_avg_s + dq_s
+                q_face_s = q_avg_s + dq_s * (stem_w_s / cap_x_s_m)
+                l_cant_s = max(0.55, 0.5 * (cap_x_s_m - stem_w_s))
+                mu_peak = round(max(120.0, q_face_s * (l_cant_s ** 2) / 2.0 + max(0.0, q_max_s - q_face_s) * (l_cant_s ** 2) / 3.0), 1)
+                mu_top_flat_s = round(max(0.18 * mu_peak, 1.35 * (cap_d_s_m * 25.0) * (l_cant_s ** 2) / 2.0), 1)
+                l_sh_s = max(0.0, l_cant_s - d_eff_s_m)
+                vu_peak = round(max(0.0, 0.5 * (q_max_s + q_face_s) * l_sh_s), 1)
+            else:
+                p_dia_s = max(0.6, float(prms.get("pileDia", 1200.0)) / 1000.0)
+                n_long_s = max(2, int(round(max(2.0, (cap_x_s_m - 1.2 * p_dia_s) / max(1.8, 3.0 * p_dia_s) + 1.0))))
+                n_trans_s = max(2, int(round(max(2.0, (cap_y_s_m - 1.2 * p_dia_s) / max(1.8, 3.0 * p_dia_s) + 1.0))))
+                n_tot_s = max(4, int(payload.get("n_piles") or (n_long_s * n_trans_s)))
+                pitch_s = max(2.2 * p_dia_s, (cap_x_s_m - 1.5 * p_dia_s) / max(1, n_long_s - 1))
+                x_rows_s = [((i - 0.5 * (n_long_s - 1)) * pitch_s) for i in range(n_long_s)]
+                sum_x2_s = max(0.5, n_trans_s * sum(xr * xr for xr in x_rows_s))
+                x_out_s = max(abs(xr) for xr in x_rows_s) if x_rows_s else max(0.8, 0.5 * cap_x_s_m - 0.75 * p_dia_s)
+                r_p_max = (pu_sup_s / n_tot_s) + (mu_sup_s * x_out_s / sum_x2_s)
+                r_p_min = (pu_sup_s / n_tot_s) - (mu_sup_s * x_out_s / sum_x2_s)
+                a_pile_s = max(0.35, x_out_s - 0.5 * stem_w_s)
+                r_row_m = (n_trans_s * r_p_max) / cap_y_s_m
+                mu_peak = round(max(160.0, r_row_m * a_pile_s), 1)
+                mu_top_flat_s = round(max(0.22 * mu_peak, (abs(min(0.0, r_p_min)) * n_trans_s / cap_y_s_m) * a_pile_s), 1)
+                a_v_s = max(0.25 * d_eff_s_m, a_pile_s - 0.25 * p_dia_s)
+                beta_av_s = min(1.0, max(0.25, a_v_s / max(0.2, 2.0 * d_eff_s_m)))
+                vu_peak = round(r_row_m * beta_av_s, 1)
+            pu_peak = round(pu_sup_s, 1)
+    if vu_peak <= 0 and studio_comp not in ("open_footing", "pile_cap"):
         vu_peak = round(3.5 * mu_peak / span_m, 1)
 
     # Effective dimensions for IRC:112 formulas
@@ -1680,24 +2420,37 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
                     stations_input.append({"ratio": r, "mu_pos": mu_peak * f_z, "mu_neg": 0.0, "vu": vu_peak, "pu": pu_peak * (0.85 + 0.15 * (1.0 - r))})
             elif studio_comp == "open_footing" and bool(prms.get("isSlopedRaft")):
                 # Retaining Abutment Sloped Raft: Toe (r <= r_st0) = upward soil reaction (bottom tension),
-                # Heel (r >= r_st1) = downward backfill overburden (top tension), tapering to 0 at free tips!
+                # Heel (r >= r_st1) = downward backfill overburden + surcharge (top tension), tapering to 0 at free tips!
                 fx_s = max(1000.0, float(prms.get("ftX", 12500.0)))
-                toe_s = max(500.0, float(prms.get("toeL", 0.20 * fx_s)))
+                toe_s = max(500.0, float(prms.get("toeL", 0.22 * fx_s)))
                 stm_s = max(400.0, float(prms.get("stemT", 1000.0)))
                 r_st0 = toe_s / fx_s
                 r_st1 = (toe_s + stm_s) / fx_s
+                m_heel_use = mu_heel_peak_s if mu_heel_peak_s > 0.0 else (mu_peak * 1.15)
                 if r <= r_st0:
                     arm = r / max(0.05, r_st0)
                     mu_pos_r = mu_peak * (arm ** 2)
                     mu_neg_r = 0.0
                 elif r <= r_st1:
-                    mu_pos_r = mu_peak * 0.85
-                    mu_neg_r = mu_peak * 1.15
+                    mu_pos_r = mu_peak * 0.90
+                    mu_neg_r = m_heel_use * 0.90
                 else:
                     arm = max(0.0, (1.0 - r) / max(0.05, 1.0 - r_st1))
                     mu_pos_r = 0.0
-                    mu_neg_r = mu_peak * 1.35 * (arm ** 2)
-                vu_r = vu_peak * (0.35 + 0.65 * max(0.0, 1.0 - abs(r - 0.5 * (r_st0 + r_st1)) * 2.0))
+                    mu_neg_r = m_heel_use * (arm ** 2)
+                vu_r = vu_peak * (0.25 + 0.75 * max(0.0, 1.0 - abs(r - 0.5 * (r_st0 + r_st1)) * 2.0))
+                stations_input.append({"ratio": r, "mu_pos": mu_pos_r, "mu_neg": mu_neg_r, "vu": vu_r, "pu": 0.0})
+            elif studio_comp in ("open_footing", "pile_cap"):
+                # Flat Open Footing / Pile Cap cantilever distribution (peaking at stem/pier face, non-zero top mat moment!)
+                cap_x_loc = max(2500.0, float(prms.get("ftX" if studio_comp == "open_footing" else "pcX", 5000.0)))
+                stem_loc = max(900.0, float(prms.get("pedW", prms.get("stemT", 1200.0))))
+                r_face = min(0.35, 0.5 * stem_loc / cap_x_loc)
+                dist_c = abs(r - 0.5) * 2.0
+                cant_f = 1.0 if dist_c <= 2.0 * r_face else (max(0.0, (1.0 - dist_c) / max(0.15, 1.0 - 2.0 * r_face)) ** 2)
+                m_top_use = mu_top_flat_s if mu_top_flat_s > 0.0 else max(0.20 * mu_peak, 60.0)
+                mu_pos_r = mu_peak * max(0.15, cant_f)
+                mu_neg_r = m_top_use * max(0.25, cant_f)
+                vu_r = vu_peak * (0.25 + 0.75 * max(0.0, 1.0 - dist_c * 0.85))
                 stations_input.append({"ratio": r, "mu_pos": mu_pos_r, "mu_neg": mu_neg_r, "vu": vu_r, "pu": 0.0})
             elif is_deck_slab_panel:
                 # Bridge deck slab is ALWAYS continuous transversely over girders + cantilever overhang (real top hogging + bot sagging!)
@@ -1742,11 +2495,10 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
             d_eff_loc = max(350.0, h_loc_s - cov - 16.0)
         sl = slice_spray_groups_ast_at_station(studio_comp, prms, cov, sgroups, r, evaluated_cache=ev_cache)
         if studio_comp == "well_caisson":
-            # IRC:78 Cl. 708.2.5: Hollow steining ring area Ag_ring = pi*(Ro^2 - Ri^2), min 0.12% vertical steel
-            ro_w = 0.5 * float(prms.get("wellDia", 7000))
-            ri_w = max(500.0, ro_w - float(prms.get("steinT", prms.get("steiningT", 1100))))
-            ag_ring = PI * (ro_w * ro_w - ri_w * ri_w)
-            ast_req_b = round(max(0.0012 * ag_ring, 0.5 * (max(mu_p, mu_n) * 1.0e6) / max(1.0, 0.72 * (fy / 1.15) * (0.85 * 2.0 * ro_w))), 1)
+            # IRC:78 Cl. 708: Hollow circular-ring steining vertical steel (ring factor ~2.5 + axial Pu + 0.12% Ag_ring min)
+            w_dia_loc = float(prms.get("wellDia", 7000))
+            st_t_loc = float(prms.get("steinT", prms.get("steiningT", 1100)))
+            ast_req_b = calc_irc78_well_steining_ast_mm2(pu_v, max(mu_p, mu_n), w_dia_loc, st_t_loc, fck_mpa=fck, fy_mpa=fy)
             ast_prov_b = sl["ast_prov_total_mm2"]
             ast_req_t, ast_prov_t = 0.0, 0.0
         elif studio_comp in ("pier_rect", "pier_circ"):
@@ -1774,15 +2526,20 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
         ast_prov_pt_eq = float(sl.get("ast_prov_pt_eq_mm2", 0.0))
 
         is_slab_wall = studio_comp in ("solid_slab", "open_footing", "pile_cap", "box_2cell", "abutment")
-        asv_req = calc_irc112_shear_asv_over_s_mm2_m(vu_v, bw, d_eff_loc, fck, fy, is_slab_or_wall=is_slab_wall)
+        rho_sh_loc = (
+            max(0.002, min(0.02, max(ast_prov_b, ast_prov_t) / max(1.0, bw * d_eff_loc)))
+            if is_slab_wall else 0.012
+        )
+        asv_req = calc_irc112_shear_asv_over_s_mm2_m(vu_v, bw, d_eff_loc, fck, fy, rho_l=rho_sh_loc, is_slab_or_wall=is_slab_wall)
+        vrdc_loc = calc_irc112_vrdc_kn(bw, d_eff_loc, fck_mpa=fck, rho_l=rho_sh_loc)
         if is_pt:
             dc_pt_tot = ast_req_total_eq / max(1.0, ast_prov_b_rebar + ast_prov_pt_eq)
             dc_rebar_min = (ast_req_b / max(1.0, ast_prov_b_rebar)) if ast_prov_b_rebar > 0 else 1.5
             dc_b = max(dc_pt_tot, dc_rebar_min)
         else:
-            dc_b = ast_req_b / max(1.0, ast_prov_b)
+            dc_b = (ast_req_b / max(1.0, ast_prov_b)) if ast_req_b > 1.0 else 0.0
         dc_t = (ast_req_t / max(1.0, ast_prov_t)) if ast_req_t > 1.0 else 0.0
-        dc_sh = (asv_req / max(1.0, sl["asv_over_s_prov_mm2_m"])) if (asv_req > 1.0 and sl["asv_over_s_prov_mm2_m"] > 0) else (99.0 if asv_req > 1.0 and not is_slab_wall else 0.0)
+        dc_sh = _calc_unmasked_shear_dc(vu_v, asv_req, sl["asv_over_s_prov_mm2_m"], vrdc_loc, is_slab_wall)
         dc_seg = round(max(dc_b, dc_t, dc_sh), 3)
 
         note = "OK"
@@ -1791,7 +2548,7 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
         elif dc_t > 1.0:
             note = "Top Hogging Steel Deficit"
         elif dc_sh > 1.0:
-            note = "Shear Stirrup/Tie Spacing Deficit"
+            note = "Concrete One-Way Shear Failure (Vu > VRd,c)!" if (is_slab_wall and sl["asv_over_s_prov_mm2_m"] <= 0.0) else "Shear Stirrup/Tie Spacing Deficit"
 
         st_rows.append({
             "station_label": f"{r:.2f} {'H' if is_vertical else 'L'} ({r * span_m:.1f} m)",
@@ -1820,7 +2577,7 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
 
     worst_dc = round(max((x["dc"] for x in st_rows), default=0.0), 3)
     failed_cnt = sum(1 for x in st_rows if x["status"] != "PASS")
-    return {
+    out_studio: dict[str, Any] = {
         "ok": True,
         "source": src_lbl,
         "component": studio_comp,
@@ -1834,3 +2591,34 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
         "all_pass": failed_cnt == 0,
         "stations": st_rows,
     }
+    if studio_comp in ("open_footing", "pile_cap"):
+        is_open_p = (studio_comp == "open_footing")
+        fx_p = max(2500.0, float(prms.get("ftX" if is_open_p else "pcX", 5000.0)))
+        fy_p = max(4000.0, float(prms.get("ftY" if is_open_p else "pcY", deck_w_ctx * 1000.0)))
+        sl_mid = slice_spray_groups_ast_at_station(studio_comp, prms, cov, sgroups, 0.5, evaluated_cache=ev_cache)
+        rho_p_s = max(0.002, min(0.02, max(sl_mid["ast_prov_bot_mm2"], sl_mid["ast_prov_top_mm2"]) / max(1.0, 1000.0 * d_eff)))
+        stem_bx_p = max(800.0, float(prms.get("stemT", prms.get("pedW", 1200.0))))
+        stem_by_p = (fy_p * 0.90) if (bool(prms.get("isSlopedRaft")) or bridge_comp == "abut_foundation") else max(stem_bx_p, min(fy_p * 0.75, float(prms.get("pedW", 1600.0))))
+        pu_pun_s = pu_peak if pu_peak > 0 else (1.45 * (0.55 if bridge_comp == "abut_foundation" else 1.0) * bridge_span_ctx * deck_w_ctx * 28.0 + 1400.0)
+        punch_s = calc_irc112_punching_shear(
+            pu_pun_s, stem_bx_p, stem_by_p, d_eff, fck_mpa=fck, rho_l=rho_p_s,
+            beta=1.20 if bridge_comp == "abut_foundation" else 1.15,
+            is_circular_col=False, fnd_x_mm=fx_p, fnd_y_mm=fy_p,
+        )
+        out_studio["punching_shear"] = punch_s
+        if float(punch_s["dc_punch"]) > out_studio["worst_dc"]:
+            out_studio["worst_dc"] = float(punch_s["dc_punch"])
+        if punch_s["status"] != "PASS":
+            out_studio["all_pass"] = False
+    elif studio_comp == "well_caisson":
+        wc_s = calc_irc78_well_cap_and_curb_checks(
+            pu_peak if pu_peak > 0 else 14500.0,
+            mu_peak if mu_peak > 0 else 5200.0,
+            float(prms.get("wellDia", 7000)),
+            float(prms.get("steinT", prms.get("steiningT", 1100))),
+            float(prms.get("capD", 1800)),
+            fck_mpa=fck, fy_mpa=fy, cov_mm=cov, spray_groups=sgroups,
+        )
+        out_studio["well_cap_check"] = wc_s["well_cap"]
+        out_studio["well_curb_check"] = wc_s["well_curb"]
+    return out_studio

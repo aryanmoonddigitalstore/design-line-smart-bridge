@@ -671,13 +671,25 @@
       if (kind === "pile") {
         const Dp = clamp(Number(f.Dp || (isAbut ? 1.0 : 1.2)), 0.8, 2.5);
         const nUnits = (!isAbut && Number(f.nUnits) > 1) ? Math.min(3, Math.round(Number(f.nUnits))) : 1;
-        const isManualGrid = Boolean(f.sized || (isAbut ? Number(P && P.afN) > 0 : Number(P && P.pfN) > 0));
+        const manNl = isAbut ? Number(P && P.afNl) : Number(P && P.pfNl);
+        const manNt = isAbut ? Number(P && P.afNt) : Number(P && P.pfNt);
+        const hasManGridOrient = (Number.isFinite(manNl) && manNl > 0) || (Number.isFinite(manNt) && manNt > 0);
+        const isManualGrid = Boolean(f.sized || hasManGridOrient || (isAbut ? Number(P && P.afN) > 0 : Number(P && P.pfN) > 0));
         // Stage-1 designAbut/designPier convention: f.nx & f.Lx are ALWAYS transverse (bridge width Y),
         // while f.ny & f.Ly are ALWAYS longitudinal (along bridge span X / arch thrust axis)!
-        // Never use Math.min/Math.max on abutment, and honor manual pile count (pfN/afN) without silent bumping (K-236)!
+        // Honor explicit/manual pier & abutment grid orientation without silently rotating 90 deg (K-236 / F-08)!
         const minRowN = isManualGrid ? 1 : 2;
-        let nyLong = Math.max(minRowN, Math.round(Number(isAbut ? (f.ny || 2) : (f.nx && f.ny ? Math.min(f.nx, f.ny) : 2))));
-        const nxRaw = Math.max(minRowN, Math.round(Number(isAbut ? (f.nx || 3) : (f.nx && f.ny ? Math.max(f.nx, f.ny) : 3))));
+        const preserveOrient = isAbut || isManualGrid;
+        let nyLong = Math.max(minRowN, Math.round(Number(
+          (Number.isFinite(manNl) && manNl > 0)
+            ? manNl
+            : (preserveOrient ? (f.ny || 2) : (f.nx && f.ny ? Math.min(f.nx, f.ny) : 2))
+        )));
+        const nxRaw = Math.max(minRowN, Math.round(Number(
+          (Number.isFinite(manNt) && manNt > 0)
+            ? manNt
+            : (preserveOrient ? (f.nx || 3) : (f.nx && f.ny ? Math.max(f.nx, f.ny) : 3))
+        )));
         let nxBase = nUnits > 1 ? nxRaw * nUnits : nxRaw;
         // Keep combined multi-unit pier pile cap compact within bridge width when auto-sized
         if (!isManualGrid && nUnits > 1 && nxBase > 4) {
@@ -692,8 +704,8 @@
           const nxNeed = Math.max(2, Math.ceil(Math.max(0, (minLenTrans || 0) - 2 * edgeP) / (nUnits > 1 ? 2.5 * Dp : sPitch)) + 1);
           if (nxTrans < nxNeed) nxTrans = Math.min(8, nxNeed);
         }
-        const rawWLong = isAbut ? Number(f.Ly || 0) : Number(f.Ly && f.Lx ? Math.min(f.Lx, f.Ly) : 0);
-        const rawLTrans = isAbut ? Number(f.Lx || 0) : Number(f.Lx && f.Ly ? Math.max(f.Lx, f.Ly) : 0);
+        const rawWLong = preserveOrient ? Number(f.Ly || 0) : Number(f.Ly && f.Lx ? Math.min(f.Lx, f.Ly) : 0);
+        const rawLTrans = preserveOrient ? Number(f.Lx || 0) : Number(f.Lx && f.Ly ? Math.max(f.Lx, f.Ly) : 0);
         const capWLong = r3(Math.max(isManualGrid ? 0 : (minWidthLong || 0), rawWLong, (nyLong - 1) * sPitch + 2 * edgeP));
         const minSkewTrans = isManualGrid
           ? 0
@@ -704,7 +716,7 @@
         const capBotRL = r3(capTopRL - capH);
         const manLenIn = isAbut ? Number(P && P.afLen) : Number(P && P.pfLen);
         const rawPileLen = Math.max(3.5, (Number.isFinite(manLenIn) && manLenIn > 0) ? manLenIn : Number(f.Ltot ? Math.max(3.5, f.Ltot - 0.5) : (f.Le || 14.0)));
-        const toeRL = (slFoundRL != null && !(Number.isFinite(manLenIn) && manLenIn > 0 && isAbut))
+        const toeRL = (slFoundRL != null && !(Number.isFinite(manLenIn) && manLenIn > 0))
           ? r3(slFoundRL)
           : r3(capBotRL - rawPileLen);
         const pileLen = r3(Math.max(3.0, capBotRL - toeRL));
@@ -769,6 +781,8 @@
             fnd.cap_top_rl_m = newTop;
             fnd.cap_bot_rl_m = r3(newTop - fnd.cap_h_m);
             if (fnd.toe_rl_m > fnd.cap_bot_rl_m - 0.5) fnd.toe_rl_m = r3(fnd.cap_bot_rl_m - 12.0);
+            if (fnd.kind === "pile") fnd.pile_len_m = r3(Math.max(3.0, fnd.cap_bot_rl_m - fnd.toe_rl_m));
+            else if (fnd.kind === "well") fnd.well_len_m = r3(Math.max(3.0, fnd.cap_bot_rl_m - fnd.toe_rl_m));
           }
           pierSpecs.push({
             name: sl.name || `P${i}`,
@@ -1384,7 +1398,7 @@
         if (rl === "pt_tendon") return "tendon";
         if (rl === "tie" || rl === "diamond_tie" || rl === "bulb_link" || rl === "end_burst" || rl === "link" || rl === "helix" || rl === "stirrup") return "stirrup";
         if (rl === "deck_tr" || rl === "deck_long" || rl === "dist" || rl === "skin" || rl === "haunch" || rl === "cb_long" || sd === "deck_slab" || sd === "crash_barrier") return "dist";
-        if (ck === "pier_cap" || ck === "pier_stem" || ck === "foundation" || ck === "abutment") return "sub";
+        if (ck === "pier_cap" || ck === "pier_stem" || ck === "foundation" || ck === "abut_foundation" || ck === "abutment") return "sub";
         return "main";
       };
 
@@ -1392,13 +1406,56 @@
         const sd = String(((ge.spray_spec || {}).bar_line || {}).sub_domain || "").toLowerCase();
         if (sd === "deck_slab" || sd === "crash_barrier" || ck === "deck_slab") return "deck";
         if (ck === "pier_cap" || ck === "pier_stem") return "pier";
-        if (ck === "foundation") return "found";
+        if (ck === "foundation" || ck === "abut_foundation") return "found";
         if (ck === "abutment") return "abut";
         return "super";
       };
 
-      const buildCompiledSpray = (ck, evalComp, dimsMm, filterFn) => {
-        const spec = getTplStudioSpec(ck);
+      const _getBuiltinCatalog = () => {
+        if (typeof window !== "undefined") {
+          if (window.DL_REBAR && Array.isArray(window.DL_REBAR.BUILTIN_TEMPLATES) && window.DL_REBAR.BUILTIN_TEMPLATES.length) {
+            return window.DL_REBAR.BUILTIN_TEMPLATES;
+          }
+          if (Array.isArray(window.DL_REBAR_BUILTIN_CATALOG) && window.DL_REBAR_BUILTIN_CATALOG.length) {
+            return window.DL_REBAR_BUILTIN_CATALOG;
+          }
+        }
+        return [];
+      };
+
+      const resolveDefaultSpecForStudioComp = (evalComp, preferId) => {
+        const cat = _getBuiltinCatalog();
+        if (!cat.length) return null;
+        const matchComp = t => t && (t.studioComp === evalComp || (t.studioState && t.studioState.activeComp === evalComp));
+        const tpl = (preferId ? cat.find(t => matchComp(t) && t.id === preferId) : null)
+          || cat.find(t => matchComp(t) && t.isDefault)
+          || cat.find(t => matchComp(t));
+        if (!tpl) return null;
+        const st = tpl.studioState && typeof tpl.studioState === "object" ? tpl.studioState : null;
+        const hasLayersField = Boolean(st && Array.isArray(st.layers));
+        const layers = hasLayersField ? st.layers.filter(l => l && l.visible !== false) : [];
+        const rawCustomSpray = Array.isArray(tpl.customSprayGroups) && tpl.customSprayGroups.length
+          ? tpl.customSprayGroups.filter(sg => sg && sg.visible !== false)
+          : (st && Array.isArray(st.customSprayGroups) && st.customSprayGroups.length
+            ? st.customSprayGroups.filter(sg => sg && sg.visible !== false)
+            : (!hasLayersField && Array.isArray(tpl.sprayGroups) ? tpl.sprayGroups.filter(sg => sg && sg.visible !== false) : []));
+        return { tpl, st, hasLayersField, layers, custom3d: [], customSpray: rawCustomSpray };
+      };
+
+      const buildCompiledSpray = (ck, evalComp, dimsMm, filterFn, preferDefaultId) => {
+        let spec = getTplStudioSpec(ck);
+        if (!spec && ck === "abut_foundation") {
+          spec = getTplStudioSpec("foundation");
+        }
+        if (spec) {
+          const specComp = String((spec.tpl && spec.tpl.studioComp) || (spec.st && spec.st.activeComp) || "").trim();
+          if (specComp && evalComp && specComp !== evalComp) {
+            // F-04 guard: NEVER feed mismatched template layers (e.g. PL-01 into open_footing) — fall back to built-in default for evalComp!
+            spec = resolveDefaultSpecForStudioComp(evalComp, preferDefaultId);
+          }
+        } else if (evalComp === "pile_cap" || evalComp === "open_footing" || evalComp === "well_caisson") {
+          spec = resolveDefaultSpecForStudioComp(evalComp, preferDefaultId);
+        }
         if (!spec) return null;
         const st = spec.st || {};
         const tpl = spec.tpl || {};
@@ -1681,17 +1738,53 @@
           syncedTemplates.cross_girder = { id: "CG-01+CG-03", name: "Native 2D↔3D Cross Girders (26/26 Marks)", studioComp: "cross_girder" };
         }
 
-        // K-214.4 + K-221: Wall Abutment (AB-01 Open Raft OR AB-02 Shared Pile Abutment — exact Z-datum aligned!)
+        // K-214.4 + K-221 + F-05: Wall Abutment (AB-01 Open Raft OR AB-02 Shared Pile Abutment — rigid channel skew + full pile depth guard!)
         const abPack = nativeComps.abutment;
         const wallAbtsNative = (geo.abutments || []).filter(ab => ab && ab.abutment_type !== "spill");
         if (wallAbtsNative.length && abPack && abPack.native_3d_cage && Array.isArray(abPack.studio_groups) && abPack.studio_groups.length) {
           const isPileAbEng = String(abPack.abutment_engine || "") === "AB-02+PF-01";
-          const abFndKind0 = String((wallAbtsNative[0] && wallAbtsNative[0].foundation && wallAbtsNative[0].foundation.kind) || "open").toLowerCase();
+          const abFnd0 = wallAbtsNative[0] && wallAbtsNative[0].foundation;
+          const abFndKind0 = String((abFnd0 && abFnd0.kind) || "open").toLowerCase();
           const ftgMatchesLive = (isPileAbEng && abFndKind0 === "pile") || (!isPileAbEng && (abFndKind0 === "open" || abFndKind0 === "raft"));
-          const dPcapNatM = ((abPack.concrete_dims_mm && abPack.concrete_dims_mm.D_pcap) || 1800) / 1000;
+          const cDAb = abPack.concrete_dims_mm || {};
+          const dPcapNatM = (Number(cDAb.D_pcap) || 1800) / 1000;
+          // F-05: Check if native footing cage actually matches live pile depth, grid & dims;
+          // if truncated (e.g. L_pile_vis = 4.5m on a 14m pile) or mismatched, let full-depth spray reinforce the foundation!
+          let nativeFtgValid = ftgMatchesLive;
+          if (nativeFtgValid && abFnd0) {
+            if (isPileAbEng) {
+              const livePileLenMm = Math.round(Number(abFnd0.pile_len_m || 12.0) * 1000);
+              const natPileVisMm = Number(cDAb.L_pile_vis || 0);
+              const natLxMm = Number(cDAb.L_pcap_LL || 0);
+              const natDcMm = Number(cDAb.D_pcap || 0);
+              const natNpx = Number(cDAb.N_px || 0);
+              const natNpy = Number(cDAb.N_py || 0);
+              if (
+                natPileVisMm < livePileLenMm - 500 ||
+                (natLxMm > 0 && Math.abs(natLxMm - abFnd0.cap_w_long_m * 1000) > 350) ||
+                (natDcMm > 0 && Math.abs(natDcMm - abFnd0.cap_h_m * 1000) > 150) ||
+                (natNpx > 0 && natNpx !== Math.round(abFnd0.n_long || 0)) ||
+                (natNpy > 0 && natNpy !== Math.round(abFnd0.n_trans || 0))
+              ) {
+                nativeFtgValid = false;
+              }
+            } else {
+              const natLFtgMm = Number(cDAb.L_ftg || 0);
+              const natDMaxMm = Number(cDAb.ftg_d_max || 0);
+              if (
+                (natLFtgMm > 0 && Math.abs(natLFtgMm - abFnd0.cap_w_long_m * 1000) > 350) ||
+                (natDMaxMm > 0 && Math.abs(natDMaxMm - abFnd0.cap_h_m * 1000) > 150)
+              ) {
+                nativeFtgValid = false;
+              }
+            }
+          }
+          const natOpenCenterShiftM = (!isPileAbEng && Number.isFinite(Number(cDAb.L_heel)) && Number.isFinite(Number(cDAb.L_toe)))
+            ? ((Number(cDAb.L_heel) - Number(cDAb.L_toe)) / 2000)
+            : 0;
           abPack.studio_groups.forEach(sg => {
             const isFtgMark = isPileAbEng ? /^P\d/i.test(String(sg.mark || "")) : /^f\d/i.test(String(sg.mark || ""));
-            if (isFtgMark && !ftgMatchesLive) return;
+            if (isFtgMark && !nativeFtgValid) return;
             const polysOut = [];
             wallAbtsNative.forEach((abSpec, aIdx) => {
               if (!includeFullPolylines && aIdx > 0) return;
@@ -1700,12 +1793,16 @@
               const capTopRl = abSpec.foundation ? abSpec.foundation.cap_top_rl_m : 0;
               const capThkM = abSpec.foundation ? Number(abSpec.foundation.cap_h_m || abSpec.foundation.cap_thk_m || abSpec.foundation.thk_m || dPcapNatM) : dPcapNatM;
               const zBaseA = isPileAbEng ? (capTopRl - capThkM) : capTopRl;
+              const liveUOff = (abSpec.foundation && Number(abSpec.foundation.u_offset_m)) || 0;
+              const uFtgDelta = isFtgMark ? (liveUOff - (isPileAbEng ? 0 : sgn * natOpenCenterShiftM)) : 0;
               (sg.polylines_3d_mm || []).forEach(poly => {
                 if (Array.isArray(poly) && poly.length >= 2) {
-                  polysOut.push({
-                    applySkew: true,
-                    pts: poly.map(([xm, ym, zm]) => [xa - sgn * (xm / 1000), ym / 1000, zBaseA + zm / 1000]),
-                  });
+                  // Rigid channel rotation (pushChanLine == mapChannelPt 1:1 -> zero 2.07m skew escape at 30 deg!)
+                  pushChanLine(
+                    polysOut,
+                    xa,
+                    poly.map(([xm, ym, zm]) => [uFtgDelta - sgn * (xm / 1000), (ym / 1000) * geo.sec_skew, zBaseA + zm / 1000])
+                  );
                 }
               });
             });
@@ -1721,7 +1818,7 @@
               cover_mm: isFtgMark ? 75 : 50,
             }, polysOut);
           });
-          if (ftgMatchesLive) nativeAbutFootingDone = true;
+          if (nativeFtgValid) nativeAbutFootingDone = true;
           syncedBySpray.add("abutment");
           syncedTemplates.abutment = {
             id: isPileAbEng ? "AB-02+PF-01" : "AB-01+OF-01",
@@ -1975,6 +2072,33 @@
           }
         }
 
+        // F-10 helper: Ensure vertical stem main bars anchor cleanly across the cold joint into the foundation cap
+        // (works seamlessly both when `rebar_spray_engine` consumes `starterEmbedMm` and as a graceful fallback before/without it!)
+        const _applyStarterEmbedMm = (poly, ge, embedMm, maxDropMm, covMm) => {
+          if (!Array.isArray(poly) || poly.length < 2 || !(embedMm > 0)) return poly;
+          const rl = String(ge.role || "").toLowerCase();
+          const sd = String(((ge.spray_spec || {}).bar_line || {}).sub_domain || (ge.spray_spec || {}).sub_domain || "").toLowerCase();
+          if ((rl !== "main" && rl !== "curtailed") || (sd && sd !== "full")) return poly;
+          let minZ = Infinity;
+          let maxZ = -Infinity;
+          for (let i = 0; i < poly.length; i++) {
+            const zv = Number(poly[i][2]);
+            if (zv < minZ) minZ = zv;
+            if (zv > maxZ) maxZ = zv;
+          }
+          if (maxZ - minZ < 400) return poly; // skip horizontal bars
+          const dropClamped = Math.max(150, Math.min(embedMm, maxDropMm));
+          if (minZ < -10) {
+            // Engine already extended downward -> clamp so it never punches below cap soffit
+            return poly.map(([px, py, pz]) => [px, py, Math.max(-maxDropMm, pz)]);
+          }
+          if (minZ <= covMm + 45) {
+            // Engine started at +cov -> shift base vertices down into foundation cap to bridge the cold joint!
+            return poly.map(([px, py, pz]) => [px, py, pz <= covMm + 45 ? -dropClamped : pz]);
+          }
+          return poly;
+        };
+
         // 6. PIER STEMS / COLUMNS (all non-pylon piers -> `pier_rect` or `pier_circ`)
         if (stdPiers.length && rbMap.pier_stem) {
           const mappedByGroup = [];
@@ -1985,13 +2109,16 @@
             if (!includeFullPolylines && pIdx > 0) return;
             const xp = pr.chainage_m;
             const zBase = pr.foundation.cap_top_rl_m;
+            const fndCapH = Math.max(0.4, Number((pr.foundation && pr.foundation.cap_h_m) || 1.2));
+            const starterEmbedMm = Math.round(Math.max(250, Math.min(fndCapH - 0.15, 0.90) * 1000));
+            const maxDropMm = Math.max(200, Math.round((fndCapH - 0.10) * 1000));
             const hShMm = Math.round(Math.max(1.2, (pr.z_cap_bot_m || (zBase + pr.shaft_h_m)) - zBase) * 1000);
             const isRectPier = pr.pier_type === "wall" || pr.pier_type === "hammer";
             if (isRectPier) {
               evalCompUsed = "pier_rect";
               const wUMm = Math.round(Math.max(0.6, pr.col_dia_m) * 1000);
               const wVMm = Math.round(Math.max(1.4, pr.wall_len_skew_m || pr.wall_len_trans_m * geo.sec_skew) * 1000);
-              const pack = buildCompiledSpray("pier_stem", "pier_rect", { bx: wVMm, by: wUMm, hz: hShMm });
+              const pack = buildCompiledSpray("pier_stem", "pier_rect", { bx: wVMm, by: wUMm, hz: hShMm, starterEmbedMm });
               if (!pack) return;
               tplMeta = pack.spec.tpl;
               covMeta = pack.covMm;
@@ -2001,15 +2128,16 @@
                 mappedByGroup[gi].meta = ge;
                 mappedByGroup[gi].totalCount += includeFullPolylines ? ge.sprayed_count : (ge.sprayed_count * stdPiers.length);
                 (ge.polylines_3d_mm || []).forEach(poly => {
+                  const embPoly = _applyStarterEmbedMm(poly, ge, starterEmbedMm, maxDropMm, covMeta);
                   const tmp = [];
-                  pushChanLine(tmp, xp, poly.map(([xm, ym, zm]) => [ym / 1000, xm / 1000, zBase + zm / 1000]));
+                  pushChanLine(tmp, xp, embPoly.map(([xm, ym, zm]) => [ym / 1000, xm / 1000, zBase + zm / 1000]));
                   mappedByGroup[gi].polys.push(tmp[0]);
                 });
               });
             } else {
               evalCompUsed = "pier_circ";
               const dColMm = Math.round(Math.max(0.8, pr.col_dia_m) * 1000);
-              const pack = buildCompiledSpray("pier_stem", "pier_circ", { dia: dColMm, hz: hShMm });
+              const pack = buildCompiledSpray("pier_stem", "pier_circ", { dia: dColMm, hz: hShMm, starterEmbedMm });
               if (!pack) return;
               tplMeta = pack.spec.tpl;
               covMeta = pack.covMm;
@@ -2023,8 +2151,9 @@
                   mappedByGroup[gi].meta = ge;
                   mappedByGroup[gi].totalCount += includeFullPolylines ? ge.sprayed_count : (ge.sprayed_count * stdPiers.length * colYs.length);
                   (ge.polylines_3d_mm || []).forEach(poly => {
+                    const embPoly = _applyStarterEmbedMm(poly, ge, starterEmbedMm, maxDropMm, covMeta);
                     const tmp = [];
-                    pushChanLine(tmp, xp, poly.map(([xm, ym, zm]) => [xm / 1000, vCol + ym / 1000, zBase + zm / 1000]));
+                    pushChanLine(tmp, xp, embPoly.map(([xm, ym, zm]) => [xm / 1000, vCol + ym / 1000, zBase + zm / 1000]));
                     mappedByGroup[gi].polys.push(tmp[0]);
                   });
                 });
@@ -2036,35 +2165,79 @@
           }
         }
 
-        // 7. FOUNDATIONS (`pile_cap`, `open_footing`, `well_caisson`)
-        if (rbMap.foundation) {
+        // 7. FOUNDATIONS (`pile_cap`, `open_footing`, `well_caisson`) — F-01, F-02, F-03, F-04, F-06
+        if (rbMap.foundation || rbMap.abut_foundation) {
           const shpF = Object.assign(
-            { footing_profile: "sloped", footing_edge_ratio: 0.50 },
+            { footing_profile: "sloped", footing_edge_ratio: 0.50, pier_wall_cutwater: "semicircular" },
             geo.component_shapes || {},
             (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get() : {}
           );
-          const allFnds = [
-            ...(geo.piers || []).map(pr => ({
+          const cwStyleF = shpF.pier_wall_cutwater || "semicircular";
+          const _computePierStemHalfV = (pr) => {
+            const secS = geo.sec_skew || 1;
+            const rC = (pr.col_dia_m || 1.2) / 2;
+            if (pr.pier_type === "pylon") {
+              const ys = Array.isArray(pr.col_y_m) && pr.col_y_m.length ? pr.col_y_m : [0];
+              return Math.max(...ys.map(y => Math.abs(Number(y) || 0))) * secS + ((pr.pylon_bt_m || pr.col_dia_m || 1.2) / 2);
+            }
+            if (pr.pier_type === "wall") {
+              const wSkewLen = pr.wall_len_skew_m || pr.wall_len_trans_m * secS;
+              const noseL = cwStyleF === "pointed" ? (rC * 1.45) : (cwStyleF === "square" ? 0 : rC);
+              const hwWall = Math.max(0.5, wSkewLen / 2 - noseL);
+              return hwWall + noseL;
+            }
+            if (pr.pier_type === "hammer") {
+              const wHamSkew = pr.wall_len_skew_m || (2.70 + (pr.col_dia_m || 1.2)) * secS;
+              const noseH = cwStyleF === "pointed" ? (rC * 1.45) : (cwStyleF === "square" ? 0 : rC);
+              const hwHam = Math.max(0.6, wHamSkew / 2 - noseH);
+              return hwHam + noseH;
+            }
+            if (Array.isArray(pr.col_y_m) && pr.col_y_m.length > 1) {
+              return Math.max(...pr.col_y_m.map(y => Math.abs(Number(y) || 0))) * secS + rC;
+            }
+            return rC;
+          };
+
+          const pierFndList = (geo.piers || [])
+            .filter(pr => pr && pr.foundation)
+            .map(pr => ({
               x: pr.chainage_m,
               f: pr.foundation,
               isAbut: false,
-              stemHalfU: (pr.col_dia_m || 1.2) / 2,
-              stemHalfV: pr.pier_type === "wall" ? ((pr.wall_len_skew_m || pr.wall_len_trans_m * geo.sec_skew) / 2) : ((pr.col_dia_m || 1.2) / 2),
-            })),
-            ...(nativeAbutFootingDone ? [] : (geo.abutments || []).map(ab => ({
-              x: ab.chainage_m,
-              f: ab.foundation,
-              isAbut: true,
-              stemHalfU: (ab.stem_thk_m || 1.0) / 2,
-              stemHalfV: ((ab.seat_width_trans_m || geo.deck.overall_width_m) / 2) * geo.sec_skew,
-            }))),
-          ].filter(item => item && item.f);
-          const mappedByGroup = [];
-          let tplMeta = null;
-          let covMeta = 75;
-          let evalCompUsed = "pile_cap";
-          allFnds.forEach(({ x, f, isAbut, stemHalfU, stemHalfV }, fIdx) => {
-            if (!includeFullPolylines && fIdx > 0) return;
+              backfillSgn: 1,
+              stemHalfU: (pr.pylon_bl_m || pr.col_dia_m || 1.2) / 2,
+              stemHalfV: _computePierStemHalfV(pr),
+            }));
+          const abutFndList = nativeAbutFootingDone
+            ? []
+            : (geo.abutments || [])
+                .filter(ab => ab && ab.foundation)
+                .map(ab => ({
+                  x: ab.chainage_m,
+                  f: ab.foundation,
+                  isAbut: true,
+                  backfillSgn: Number(ab.backfill_sgn || 1),
+                  stemHalfU: (ab.stem_thk_m || 1.0) / 2,
+                  stemHalfV: ((ab.seat_width_trans_m || geo.deck.overall_width_m) / 2) * geo.sec_skew,
+                }));
+
+          const evalFnds = [];
+          if (includeFullPolylines) {
+            pierFndList.forEach(item => evalFnds.push(Object.assign({}, item, { countMult: 1 })));
+            abutFndList.forEach(item => evalFnds.push(Object.assign({}, item, { countMult: 1 })));
+          } else {
+            if (pierFndList.length) evalFnds.push(Object.assign({}, pierFndList[0], { countMult: pierFndList.length }));
+            if (abutFndList.length) evalFnds.push(Object.assign({}, abutFndList[0], { countMult: abutFndList.length }));
+          }
+
+          // F-04: Separate Pier vs Abutment slots & composite group keys `${evalComp}:${isAbut?"abut":"pier"}:${gi}`
+          // so mixed Pier & Abutment foundations NEVER overwrite each other's BBS marks, counts, or cut lengths!
+          const slotBuckets = {
+            foundation: { map: new Map(), tplMeta: null, covMeta: 75, evalComp: "pile_cap" },
+            abut_foundation: { map: new Map(), tplMeta: null, covMeta: 75, evalComp: "open_footing" },
+          };
+
+          evalFnds.forEach(({ x, f, isAbut, backfillSgn, stemHalfU, stemHalfV, countMult }) => {
             const fKind = String(f.kind || "pile").toLowerCase();
             const isWell = fKind.includes("well");
             const isOpen = fKind.includes("open") || fKind.includes("raft");
@@ -2072,27 +2245,84 @@
             const lFMm = Math.round(Math.max(2.0, f.cap_l_trans_m) * 1000);
             const hFMm = Math.round(Math.max(0.6, f.cap_h_m) * 1000);
             const uOffM = isOpen ? Number(f.u_offset_m || 0) : 0;
+            const fProf = shpF.footing_profile || "sloped";
+            const edgeRatioF = clamp(Number(shpF.footing_edge_ratio || f.edge_ratio || 0.50), 0.35, 0.80);
+            const edgeDMm = Math.round(Math.max(350, hFMm * edgeRatioF));
+            const stemTMm = Math.round(Math.max(500, stemHalfU * 2 * 1000));
+            const isSlopedAbut = Boolean(isOpen && isAbut && fProf === "sloped");
+            const fndSgn = isAbut ? (backfillSgn || 1) : 1;
+            const slotCk = (isAbut && pierFndList.length > 0) ? "abut_foundation" : "foundation";
+            const bkt = slotBuckets[slotCk];
+
+            let evalCompHere = "pile_cap";
             let evF = null;
             let zBaseF = f.cap_bot_rl_m;
+            let covHere = 75;
+            let wellOffsetsV = [0];
+            let wellOutDiaM = 0;
+
             if (isWell) {
-              evalCompUsed = "well_caisson";
-              const wdMm = Math.round(Math.max(3.5, f.Dw || f.cap_w_long_m || 7.0) * 1000);
-              const whMm = Math.round(Math.max(4.0, f.well_h_m || f.Df || 12.0) * 1000);
-              const pack = buildCompiledSpray("foundation", "well_caisson", { wellDia: wdMm, steinT: Math.round(wdMm * 0.16), wellH: whMm, capD: hFMm });
+              evalCompHere = "well_caisson";
+              // F-01: Read actual f.D_outer_m, f.well_len_m, f.D_inner_m -> steinT, and loop ALL f.n_wells!
+              const dOutM = Math.max(3.5, Number(f.D_outer_m || f.Dw || 6.0));
+              wellOutDiaM = dOutM;
+              const wdMm = Math.round(dOutM * 1000);
+              const wellLenM = Math.max(
+                3.0,
+                Number(f.well_len_m || ((f.cap_bot_rl_m != null && f.toe_rl_m != null) ? (f.cap_bot_rl_m - f.toe_rl_m) : 0) || f.well_h_m || f.Df || 12.0)
+              );
+              const whMm = Math.round(wellLenM * 1000);
+              const dInM = Number(f.D_inner_m);
+              const steinTMm = (Number.isFinite(dInM) && dInM > 0.5 && dInM < dOutM - 0.5)
+                ? Math.round(Math.max(350, ((dOutM - dInM) / 2) * 1000))
+                : Math.round(Math.max(350, wdMm * 0.16));
+              const nW = Math.max(1, Math.round(Number(f.n_wells || 1)));
+              const stepVW = nW > 1 ? (dOutM + 1.0) : 0;
+              wellOffsetsV = Array.from({ length: nW }, (_, w) => (w - (nW - 1) / 2) * stepVW);
+              const pack = buildCompiledSpray(slotCk, "well_caisson", { wellDia: wdMm, steinT: steinTMm, wellH: whMm, capD: hFMm }, null, "WL-01");
               if (!pack) return;
-              tplMeta = pack.spec.tpl;
-              covMeta = pack.covMm;
+              bkt.tplMeta = pack.spec.tpl;
+              covHere = pack.covMm;
+              bkt.covMeta = covHere;
+              bkt.evalComp = evalCompHere;
               evF = S_SPRAY.evaluateSprayGroups3D("well_caisson", pack.params, pack.covMm, pack.sprayList, maxVisFnd);
               zBaseF = (f.cap_bot_rl_m || 0) - whMm / 1000;
             } else if (isOpen) {
-              evalCompUsed = "open_footing";
-              const pack = buildCompiledSpray("foundation", "open_footing", { ftX: wFMm, ftY: lFMm, ftD: hFMm });
+              evalCompHere = "open_footing";
+              // F-03: Explicitly override OF-01 sloped-raft defaults on Pier open footings; pass exact sloped params on Abutment!
+              const toeLMm = isAbut
+                ? Math.round(Math.max(200, 0.5 * wFMm - Math.abs(uOffM) * 1000 - 0.5 * stemTMm))
+                : Math.round(Math.max(200, (wFMm - stemTMm) / 2));
+              const openDims = {
+                ftX: wFMm,
+                ftY: lFMm,
+                ftD: hFMm,
+                isSlopedRaft: isSlopedAbut,
+                footing_profile: fProf,
+                edgeD: fProf === "flat" ? hFMm : edgeDMm,
+                toeL: toeLMm,
+                stemT: stemTMm,
+                pedW: stemTMm,
+                hasPedestal: false,
+              };
+              const openFilter = !isAbut
+                ? (sg => {
+                    const rl = String((sg && sg.role) || "").toLowerCase();
+                    const sd = String((((sg && sg.bar_line) || {}).sub_domain) || "").toLowerCase();
+                    // Suppress phantom pedestal hoops on pier open footings where no concrete pedestal exists
+                    if (rl === "ped_tie" || sd === "footing_ped") return false;
+                    return true;
+                  })
+                : null;
+              const pack = buildCompiledSpray(slotCk, "open_footing", openDims, openFilter, isAbut ? "OF-01" : "OF-02");
               if (!pack) return;
-              tplMeta = pack.spec.tpl;
-              covMeta = pack.covMm;
+              bkt.tplMeta = pack.spec.tpl;
+              covHere = pack.covMm;
+              bkt.covMeta = covHere;
+              bkt.evalComp = evalCompHere;
               evF = S_SPRAY.evaluateSprayGroups3D("open_footing", pack.params, pack.covMm, pack.sprayList, maxVisFnd);
             } else {
-              evalCompUsed = "pile_cap";
+              evalCompHere = "pile_cap";
               const pLenMm = Math.round(Math.max(3.0, f.pile_len_m || 10.0) * 1000);
               const nL = Math.max(1, Math.round(f.n_long || 2));
               const nT = Math.max(1, Math.round(f.n_trans || 2));
@@ -2106,40 +2336,44 @@
                   pileCentersMm.push([Math.round(ux), Math.round(vy)]);
                 }
               }
-              const pack = buildCompiledSpray("foundation", "pile_cap", {
+              const pack = buildCompiledSpray(slotCk, "pile_cap", {
                 pcX: wFMm,
                 pcY: lFMm,
                 pcD: hFMm,
                 pileDia: Math.round((f.Dp || 1.2) * 1000),
                 pileLen: pLenMm,
+                nPiles: nL * nT,
                 pileCentersMm,
-              });
+              }, null, "PL-01");
               if (!pack) return;
-              tplMeta = pack.spec.tpl;
-              covMeta = pack.covMm;
+              bkt.tplMeta = pack.spec.tpl;
+              covHere = pack.covMm;
+              bkt.covMeta = covHere;
+              bkt.evalComp = evalCompHere;
               evF = S_SPRAY.evaluateSprayGroups3D("pile_cap", pack.params, pack.covMm, pack.sprayList, maxVisFnd);
             }
             if (!evF) return;
 
             // Analytical sloped/stepped open-footing top envelope for 0.0mm rebar protrusion!
-            const fProf = shpF.footing_profile || "sloped";
             const hwF = f.cap_w_long_m / 2;
             const hlF = f.cap_l_trans_m / 2;
             const u0F = uOffM - hwF, u1F = uOffM + hwF;
             const fHM = Math.max(0.4, f.cap_h_m);
-            const hEdgeM = Math.max(0.35, fHM * clamp(Number(shpF.footing_edge_ratio || 0.50), 0.35, 0.80));
-            const collarM = 0.22;
+            const hEdgeM = Math.max(0.35, fHM * edgeRatioF);
+            const collarM = clamp(Number(shpF.footing_collar_mm || 220) / 1000, 0.15, 0.35);
             const tu0F = clamp(-stemHalfU - collarM, u0F + 0.12, u1F - 0.24);
             const tu1F = clamp(+stemHalfU + collarM, tu0F + 0.24, u1F - 0.12);
-            const tvHalfF = isAbut ? (hlF - Math.min(0.35, Math.max(0.0, (hlF - stemHalfV) * 0.85))) : clamp(stemHalfV + collarM, 0.55, hlF - 0.15);
-            const covM = Math.max(0.06, (covMeta || 75) / 1000);
+            const tvHalfF = isAbut
+              ? (hlF - Math.min(0.35, Math.max(0.0, (hlF - stemHalfV) * 0.85)))
+              : clamp(stemHalfV + collarM, 0.55, hlF - 0.15);
+            const covM = Math.max(0.06, (covHere || 75) / 1000);
             const maxZAt = (uVal, vVal) => {
               if (!isOpen || fProf === "flat") return zBaseF + fHM - covM;
               if (fProf === "stepped") {
-                const inTop = (uVal >= -stemHalfU - 0.55 && uVal <= stemHalfU + 0.55 && Math.abs(vVal) <= (isAbut ? hlF - 0.20 : tvHalfF + 0.25));
+                const inTop = (uVal >= -stemHalfU - 0.55 && uVal <= stemHalfU + 0.55 && Math.abs(vVal) <= (isAbut ? hlF - 0.20 : Math.min(hlF - 0.20, Math.max(0.70, stemHalfV + 0.45))));
                 return zBaseF + (inTop ? fHM : hEdgeM) - covM;
               }
-              // Sloped frustum linear height interpolation along u & v
+              // Sloped frustum linear height interpolation along u & v (1:1 with buildFoundation3D!)
               let fracU = 0;
               if (uVal < tu0F) fracU = clamp((tu0F - uVal) / Math.max(0.05, tu0F - u0F), 0, 1);
               else if (uVal > tu1F) fracU = clamp((uVal - tu1F) / Math.max(0.05, u1F - tu1F), 0, 1);
@@ -2148,51 +2382,167 @@
               return zBaseF + (fHM - fDrop * (fHM - hEdgeM)) - covM;
             };
 
+            const wellLoop = isWell ? wellOffsetsV : [0];
             (evF.groups_eval || []).forEach((ge, gi) => {
-              if (!mappedByGroup[gi]) mappedByGroup[gi] = { meta: ge, totalCount: 0, polys: [] };
-              mappedByGroup[gi].meta = ge;
-              mappedByGroup[gi].totalCount += includeFullPolylines ? ge.sprayed_count : (ge.sprayed_count * allFnds.length);
-              const isStarterGroup = /starter|dowel|ped/i.test(String(ge.name || ge.sub_domain || ""));
-              (ge.polylines_3d_mm || []).forEach(poly => {
-                const tmp = [];
-                let ptsM = poly.map(([xm, ym, zm]) => {
-                  const uM = isStarterGroup ? (xm / 1000) : (uOffM + xm / 1000);
-                  const vM = ym / 1000;
-                  const zM = zBaseF + zm / 1000;
-                  return [uM, vM, zM];
-                });
-                if (isOpen && !isStarterGroup && fProf !== "flat" && ptsM.length >= 2) {
-                  // Subdivide long horizontal top bars at frustum shoulder planes (tu0F, tu1F) so they bend cleanly along the sloped top!
-                  const densified = [];
-                  for (let pi = 0; pi < ptsM.length; pi++) {
-                    const pA = ptsM[pi];
-                    densified.push([pA[0], pA[1], Math.min(pA[2], maxZAt(pA[0], pA[1]))]);
-                    if (pi + 1 < ptsM.length) {
-                      const pB = ptsM[pi + 1];
-                      const du = pB[0] - pA[0];
-                      if (Math.abs(du) > 0.25 && Math.max(pA[2], pB[2]) > zBaseF + hEdgeM - covM) {
-                        const cuts = [tu0F, tu1F]
-                          .map(uc => (uc - pA[0]) / du)
-                          .filter(t => t > 0.02 && t < 0.98)
-                          .sort((a, b) => a - b);
-                        cuts.forEach(tc => {
-                          const ux = pA[0] + tc * du;
-                          const vx = pA[1] + tc * (pB[1] - pA[1]);
-                          const zx = pA[2] + tc * (pB[2] - pA[2]);
-                          densified.push([ux, vx, Math.min(zx, maxZAt(ux, vx))]);
-                        });
+              const grpKey = `${evalCompHere}:${isAbut ? "abut" : "pier"}:${gi}`;
+              if (!bkt.map.has(grpKey)) bkt.map.set(grpKey, { meta: ge, totalCount: 0, polys: [] });
+              const entry = bkt.map.get(grpKey);
+              entry.meta = ge;
+              entry.totalCount += ge.sprayed_count * countMult * wellLoop.length;
+
+              // F-02: Inspect ALL metadata fields (desc, role, mark, name, sub_domain, spray_spec.bar_line.sub_domain)
+              // Note: use word boundary for `ped` so "Sloped" / "Stepped" footing descriptions NEVER false-match as starter/pedestal!
+              const geRole = String(ge.role || "").toLowerCase();
+              const geSd = String(((ge.spray_spec || {}).bar_line || {}).sub_domain || (ge.spray_spec || {}).sub_domain || ge.sub_domain || "").toLowerCase();
+              const isStarterGroup =
+                geRole === "starter" ||
+                geRole === "ped_tie" ||
+                geSd === "starter_zone" ||
+                geSd === "footing_ped" ||
+                /\b(?:starter|dowel|ped|pedestal|stem_starter)\b|starter|dowel|pedestal|ped_tie|footing_ped|stem_starter/i.test(
+                  `${ge.desc || ""} ${ge.role || ""} ${ge.mark || ""} ${ge.name || ""} ${ge.sub_domain || ""} ${geSd}`
+                );
+              // OF-01 f7 vertical two-way shear links span the entire raft (grid_x_offsets [-0.4..+0.4]), NOT a stem starter
+              const isSlabShearLink = isSlopedAbut && geRole === "ped_tie" && /shear|mat-tie/i.test(String(ge.desc || ""));
+              const isTrueStarter = isStarterGroup && !isSlabShearLink;
+
+              wellLoop.forEach((vWellOff, wIdx) => {
+                if (!includeFullPolylines && wIdx > 0) return;
+                (ge.polylines_3d_mm || []).forEach(poly => {
+                  const tmp = [];
+                  let ptsM = poly.map(([xm, ym, zm]) => {
+                    // F-02 + F-03: Flip abutment open-footing xm by backfill_sgn (A1 = -1, A2 = +1);
+                    // keep stem starters aligned at u=0 with ZERO double-offset!
+                    const uM = isOpen
+                      ? ((isTrueStarter && !isSlopedAbut) ? (fndSgn * (xm / 1000)) : (uOffM + fndSgn * (xm / 1000)))
+                      : (uOffM + xm / 1000);
+                    const vM = vWellOff + ym / 1000;
+                    const zM = zBaseF + zm / 1000;
+                    return [uM, vM, zM];
+                  });
+                  if (isOpen && !isTrueStarter && fProf !== "flat" && ptsM.length >= 2) {
+                    // Subdivide long horizontal top bars at BOTH u-shoulders (tu0F, tu1F) AND v-shoulders (-tvHalfF, +tvHalfF)
+                    const densified = [];
+                    const zEdgeBar = zBaseF + hEdgeM - covM;
+                    for (let pi = 0; pi < ptsM.length; pi++) {
+                      const pA = ptsM[pi];
+                      densified.push([pA[0], pA[1], Math.min(pA[2], maxZAt(pA[0], pA[1]))]);
+                      if (pi + 1 < ptsM.length) {
+                        const pB = ptsM[pi + 1];
+                        const du = pB[0] - pA[0];
+                        const dv = pB[1] - pA[1];
+                        if (Math.max(pA[2], pB[2]) > zEdgeBar - 0.02) {
+                          const tCuts = [];
+                          if (Math.abs(du) > 0.20) {
+                            [tu0F, tu1F].forEach(uc => {
+                              const tc = (uc - pA[0]) / du;
+                              if (tc > 0.02 && tc < 0.98) tCuts.push(tc);
+                            });
+                          }
+                          if (Math.abs(dv) > 0.20) {
+                            [-tvHalfF, +tvHalfF].forEach(vc => {
+                              const tc = (vc - pA[1]) / dv;
+                              if (tc > 0.02 && tc < 0.98) tCuts.push(tc);
+                            });
+                          }
+                          tCuts.sort((a, b) => a - b);
+                          tCuts.forEach(tc => {
+                            const ux = pA[0] + tc * du;
+                            const vx = pA[1] + tc * dv;
+                            const zx = pA[2] + tc * (pB[2] - pA[2]);
+                            densified.push([ux, vx, Math.min(zx, maxZAt(ux, vx))]);
+                          });
+                        }
                       }
                     }
+                    ptsM = densified;
                   }
-                  ptsM = densified;
-                }
-                pushChanLine(tmp, x, ptsM);
-                mappedByGroup[gi].polys.push(tmp[0]);
+                  pushChanLine(tmp, x, ptsM);
+                  entry.polys.push(tmp[0]);
+                });
               });
             });
+
+            // F-01: Twin/Multi-Well Rectangular Tie-Beam Cap Reinforcement (longitudinal top/bot U-bars + closed stirrups)
+            if (isWell && wellLoop.length >= 2) {
+              const effCapWM = Math.max(f.cap_w_long_m, wellOutDiaM + 0.40);
+              const hwTie = Math.max(0.40, effCapWM / 2 - covM);
+              const hlTie = Math.max(1.00, f.cap_l_trans_m / 2 - covM);
+              const zBotTie = f.cap_bot_rl_m + covM + 0.030;
+              const zTopTie = f.cap_top_rl_m - covM - 0.030;
+              const uLegTie = Math.min(Math.max(0.18, f.cap_h_m - 2 * covM - 0.12), 0.45);
+              const nTieLongTrue = Math.max(6, Math.round((2 * hwTie) / 0.15) + 1) * 2;
+              const nTieLongVis = includeFullPolylines ? Math.min(18, Math.max(6, Math.round((2 * hwTie) / 0.35) + 1)) : 2;
+              const cutTieLongM = r3(2 * hlTie + 2 * uLegTie);
+              const keyMain = `${evalCompHere}:${isAbut ? "abut" : "pier"}:tie_main`;
+              if (!bkt.map.has(keyMain)) {
+                bkt.map.set(keyMain, {
+                  meta: {
+                    mark: "WT1",
+                    role: "main",
+                    desc: "Twin-Well Tie-Beam Cap Top & Bottom Longitudinal Main U-Bars (T28 @ 150 c/c)",
+                    shape: "21 (U-Bar)",
+                    dia_mm: 28,
+                    cut_length_m: cutTieLongM,
+                    spray_spec: { bar_line: { sub_domain: "well_cap" }, gap: { mode: "gap", gap_mm: 150 } },
+                  },
+                  totalCount: 0,
+                  polys: [],
+                });
+              }
+              const eMain = bkt.map.get(keyMain);
+              eMain.totalCount += nTieLongTrue * countMult;
+              const rTie28 = is2502MandrelRadiusM(28);
+              for (let iu = 0; iu < nTieLongVis; iu++) {
+                const uPos = -hwTie + (2 * hwTie * iu) / Math.max(1, nTieLongVis - 1);
+                pushChanLine(eMain.polys, x, filletPolyline3D([
+                  [uPos, -hlTie, zBotTie + uLegTie], [uPos, -hlTie, zBotTie], [uPos, +hlTie, zBotTie], [uPos, +hlTie, zBotTie + uLegTie],
+                ], rTie28));
+                pushChanLine(eMain.polys, x, filletPolyline3D([
+                  [uPos, -hlTie, zTopTie - uLegTie], [uPos, -hlTie, zTopTie], [uPos, +hlTie, zTopTie], [uPos, +hlTie, zTopTie - uLegTie],
+                ], rTie28));
+              }
+
+              const nTieStirTrue = Math.max(8, Math.round((2 * hlTie) / 0.175) + 1);
+              const nTieStirVis = includeFullPolylines ? Math.min(26, Math.max(8, Math.round((2 * hlTie) / 0.55) + 1)) : 2;
+              const cutTieStirM = r3(2 * (2 * hwTie + Math.max(0.2, zTopTie - zBotTie)) + 0.32);
+              const keyStir = `${evalCompHere}:${isAbut ? "abut" : "pier"}:tie_stir`;
+              if (!bkt.map.has(keyStir)) {
+                bkt.map.set(keyStir, {
+                  meta: {
+                    mark: "WT2",
+                    role: "tie",
+                    desc: "Twin-Well Tie-Beam Cap Closed Shear Stirrups (T16 @ 175 c/c, 135° Hooks)",
+                    shape: "51 (135° Tie)",
+                    dia_mm: 16,
+                    cut_length_m: cutTieStirM,
+                    spray_spec: { bar_line: { sub_domain: "well_cap" }, gap: { mode: "gap", gap_mm: 175 } },
+                  },
+                  totalCount: 0,
+                  polys: [],
+                });
+              }
+              const eStir = bkt.map.get(keyStir);
+              eStir.totalCount += nTieStirTrue * countMult;
+              for (let iv = 0; iv < nTieStirVis; iv++) {
+                const vPos = (-hlTie + 0.15) + ((2 * hlTie - 0.30) * iv) / Math.max(1, nTieStirVis - 1);
+                pushChanLine(
+                  eStir.polys,
+                  x,
+                  makePlanarClosedStirrup135(-hwTie, +hwTie, zBotTie, zTopTie, 16, (uP, zP, wOff) => [uP, vPos + wOff, zP])
+                );
+              }
+            }
           });
-          if (tplMeta) {
-            registerSprayedComponent("foundation", tplMeta, covMeta, mappedByGroup, evalCompUsed, true);
+
+          if (slotBuckets.foundation.tplMeta) {
+            registerSprayedComponent("foundation", slotBuckets.foundation.tplMeta, slotBuckets.foundation.covMeta, Array.from(slotBuckets.foundation.map.values()), slotBuckets.foundation.evalComp, true);
+          }
+          if (slotBuckets.abut_foundation.tplMeta) {
+            registerSprayedComponent("abut_foundation", slotBuckets.abut_foundation.tplMeta, slotBuckets.abut_foundation.covMeta, Array.from(slotBuckets.abut_foundation.map.values()), slotBuckets.abut_foundation.evalComp, true);
+          }
+          if (nativeAbutFootingDone && !pierFndList.length) {
+            syncedBySpray.add("foundation");
           }
         }
 
@@ -2207,6 +2557,9 @@
             const xa = abSpec.chainage_m;
             const sgn = abSpec.backfill_sgn;
             const zBaseA = abSpec.foundation.cap_top_rl_m;
+            const abFndCapH = Math.max(0.4, Number((abSpec.foundation && abSpec.foundation.cap_h_m) || 1.2));
+            const abStarterEmbedMm = Math.round(Math.max(250, Math.min(abFndCapH - 0.15, 0.90) * 1000));
+            const abMaxDropMm = Math.max(200, Math.round((abFndCapH - 0.10) * 1000));
             const hAbMm = Math.round(Math.max(1.8, abSpec.z_cap_bot_m - zBaseA) * 1000);
             const tAbMm = Math.round(Math.max(0.5, abSpec.stem_thk_m * geo.sec_skew) * 1000);
             const capHMm = Math.round(Math.max(0.5, abSpec.cap_h_m || 0.9) * 1000);
@@ -2244,6 +2597,7 @@
               capNoseHMm: Math.round(featA.noseH * 1000),
               pedBoxesMm: featA.peds.map(toSprayBox),
               stopperBoxesMm: shpA.abut_seismic_stoppers === false ? [] : featA.stoppers.map(toSprayBox),
+              starterEmbedMm: abStarterEmbedMm,
             }, sg => {
               const sd = String(((sg && sg.bar_line) || {}).sub_domain || "").toLowerCase();
               if (sd === "return_wall" && (wwTypeA !== "return_parallel" || shpA.wing_wall_type === "none")) return false;
@@ -2258,9 +2612,10 @@
               mappedByGroup[gi].meta = ge;
               mappedByGroup[gi].totalCount += includeFullPolylines ? ge.sprayed_count : (ge.sprayed_count * wallAbts.length);
               (ge.polylines_3d_mm || []).forEach(poly => {
+                const embPoly = _applyStarterEmbedMm(poly, ge, abStarterEmbedMm, abMaxDropMm, covMeta);
                 mappedByGroup[gi].polys.push({
                   applySkew: true,
-                  pts: poly.map(([xm, ym, zm]) => [xa - sgn * (xm / 1000), ym / 1000, zBaseA + zm / 1000]),
+                  pts: embPoly.map(([xm, ym, zm]) => [xa - sgn * (xm / 1000), ym / 1000, zBaseA + zm / 1000]),
                 });
               });
             });
@@ -3233,7 +3588,7 @@
       const abutVertBars = [], abutHorizBars = [];
       const fndMatBars = [], pileVertBars = [], pileSpirals = [];
 
-      function addFoundationRebar(xCenter, fnd) {
+      function addFoundationRebar(xCenter, fnd, fndCtx) {
         const rbFnd = rbMap.foundation && rbMap.foundation.chosen;
         const fndStudio = getTplStudioSpec("foundation");
         const fndMainL = fndStudio ? fndStudio.layers.find(l => l.role === "main") : null;
@@ -3242,38 +3597,103 @@
         const fndCut = rbFnd ? clamp(Number(rbFnd.cutRatio || 0.30), 0.18, 0.48) : 0;
         const diaFnd = (fndMainL && Number(fndMainL.dia)) || (rbFnd ? Number(rbFnd.diaMm || 25) : 25);
         const spFndMm = (fndMainL && fndMainL.mode === "spacing" && Number(fndMainL.qty)) || (rbFnd && rbFnd.spacingMm) || 150;
-        const hw = fnd.cap_w_long_m / 2 - 0.075;
-        const hl = fnd.cap_l_trans_m / 2 - 0.075;
-        const zBot = fnd.cap_bot_rl_m + 0.075;
-        const zTop = fnd.cap_top_rl_m - 0.075;
+        const uOff = Number(fnd.u_offset_m || 0);
+        const covM = 0.075;
+        const hw = fnd.cap_w_long_m / 2 - covM;
+        const hl = fnd.cap_l_trans_m / 2 - covM;
+        const uMin = uOff - hw, uMax = uOff + hw;
+        const zBot = fnd.cap_bot_rl_m + covM;
+        const zTop = fnd.cap_top_rl_m - covM;
         const uLeg = Math.min(fnd.cap_h_m - 0.16, 0.55);
         const R25 = is2502MandrelRadiusM(diaFnd);
         const visStepF = Math.max(0.28, (spFndMm / 1000) * 3.1);
         const nU = includeFullPolylines ? Math.max(5, Math.min(24, Math.round(fnd.cap_w_long_m / visStepF))) : 2;
         const nV = includeFullPolylines ? Math.max(7, Math.min(28, Math.round(fnd.cap_l_trans_m / (visStepF * 1.1)))) : 2;
 
-        // Bottom & Top 2-Way IS:2502 U-Bar Mats (Band-Concentrated over column/pile lines when FD-T2 is active!)
+        // F-09: Sloped/stepped open-footing top envelope so legacy top mats NEVER protrude into air!
+        const isOpenL = fnd.kind !== "pile" && fnd.kind !== "well";
+        const shpL = Object.assign(
+          { footing_profile: "sloped", footing_edge_ratio: 0.50 },
+          geo.component_shapes || {},
+          (typeof window !== "undefined" && window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get() : {}
+        );
+        const fProfL = shpL.footing_profile || "sloped";
+        const fCtxL = fndCtx || {};
+        const fHL = Math.max(0.4, fnd.cap_h_m);
+        const hEdgeL = Math.max(0.35, fHL * clamp(Number(shpL.footing_edge_ratio || fnd.edge_ratio || 0.50), 0.35, 0.80));
+        const collarL = clamp(Number(shpL.footing_collar_mm || 220) / 1000, 0.15, 0.35);
+        const u0Conc = uOff - fnd.cap_w_long_m / 2, u1Conc = uOff + fnd.cap_w_long_m / 2;
+        const hlConc = fnd.cap_l_trans_m / 2;
+        const sHalfUL = Math.max(0.35, Number(fCtxL.stemHalfU || 0.55));
+        const sHalfVL = Math.max(0.45, Number(fCtxL.stemHalfV || (hlConc * 0.55)));
+        const tu0L = clamp(-sHalfUL - collarL, u0Conc + 0.12, u1Conc - 0.24);
+        const tu1L = clamp(+sHalfUL + collarL, tu0L + 0.24, u1Conc - 0.12);
+        const tvHalfL = fCtxL.isAbut
+          ? (hlConc - Math.min(0.35, Math.max(0.0, (hlConc - sHalfVL) * 0.85)))
+          : clamp(sHalfVL + collarL, 0.55, hlConc - 0.15);
+        const maxZLegacy = (uVal, vVal) => {
+          if (!isOpenL || fProfL === "flat") return zTop;
+          if (fProfL === "stepped") {
+            const inTop = (uVal >= -sHalfUL - 0.55 && uVal <= sHalfUL + 0.55 && Math.abs(vVal) <= (fCtxL.isAbut ? hlConc - 0.20 : Math.min(hlConc - 0.20, Math.max(0.70, sHalfVL + 0.45))));
+            return fnd.cap_bot_rl_m + (inTop ? fHL : hEdgeL) - covM;
+          }
+          let fracU = 0;
+          if (uVal < tu0L) fracU = clamp((tu0L - uVal) / Math.max(0.05, tu0L - u0Conc), 0, 1);
+          else if (uVal > tu1L) fracU = clamp((uVal - tu1L) / Math.max(0.05, u1Conc - tu1L), 0, 1);
+          const fracV = Math.abs(vVal) > tvHalfL ? clamp((Math.abs(vVal) - tvHalfL) / Math.max(0.05, hlConc - tvHalfL), 0, 1) : 0;
+          return fnd.cap_bot_rl_m + (fHL - Math.max(fracU, fracV) * (fHL - hEdgeL)) - covM;
+        };
+
+        // Bottom & Top 2-Way IS:2502 U-Bar Mats (shifted by uOff + frustum-clipped on sloped/stepped open footings!)
         for (let i = 0; i < nU; i++) {
           const t0 = i / Math.max(1, nU - 1);
           const tMap = fndBand ? (0.5 + 0.5 * Math.sign(t0 - 0.5) * Math.pow(Math.abs(2 * t0 - 1), 1.32)) : t0;
-          const uPos = -hw + 2 * hw * tMap;
+          const uPos = uMin + 2 * hw * tMap;
+          const zEndV = Math.max(zBot + 0.08, maxZLegacy(uPos, -hl));
+          const bLeg = Math.min(uLeg, Math.max(0.10, zEndV - zBot - 0.04));
           pushChanLine(fndMatBars, xCenter, filletPolyline3D([
-            [uPos, -hl, zBot + uLeg], [uPos, -hl, zBot], [uPos, +hl, zBot], [uPos, +hl, zBot + uLeg],
+            [uPos, -hl, zBot + bLeg], [uPos, -hl, zBot], [uPos, +hl, zBot], [uPos, +hl, zBot + bLeg],
           ], R25));
-          pushChanLine(fndMatBars, xCenter, filletPolyline3D([
-            [uPos, -hl, zTop - uLeg], [uPos, -hl, zTop], [uPos, +hl, zTop], [uPos, +hl, zTop - uLeg],
-          ], R25));
+          if (isOpenL && fProfL !== "flat") {
+            const vNodes = [-hl, -tvHalfL, +tvHalfL, +hl].filter(v => v >= -hl - 1e-3 && v <= +hl + 1e-3);
+            const tLeg = Math.min(uLeg, Math.max(0.08, zEndV - zBot - 0.04));
+            const topPts = [[uPos, -hl, Math.max(zBot + 0.04, zEndV - tLeg)]];
+            vNodes.forEach(vn => topPts.push([uPos, vn, Math.max(zBot + 0.08, maxZLegacy(uPos, vn))]));
+            topPts.push([uPos, +hl, Math.max(zBot + 0.04, Math.max(zBot + 0.08, maxZLegacy(uPos, +hl)) - tLeg)]);
+            pushChanLine(fndMatBars, xCenter, filletPolyline3D(topPts, R25));
+          } else {
+            pushChanLine(fndMatBars, xCenter, filletPolyline3D([
+              [uPos, -hl, zTop - uLeg], [uPos, -hl, zTop], [uPos, +hl, zTop], [uPos, +hl, zTop - uLeg],
+            ], R25));
+          }
         }
         for (let j = 0; j < nV; j++) {
           const t0 = j / Math.max(1, nV - 1);
           const tMap = fndBand ? (0.5 + 0.5 * Math.sign(t0 - 0.5) * Math.pow(Math.abs(2 * t0 - 1), 1.32)) : t0;
           const vPos = -hl + 2 * hl * tMap;
+          const zEndU0 = Math.max(zBot + 0.10, maxZLegacy(uMin, vPos) - 0.025);
+          const zEndU1 = Math.max(zBot + 0.10, maxZLegacy(uMax, vPos) - 0.025);
+          const bLeg0 = Math.min(uLeg, Math.max(0.10, zEndU0 - zBot - 0.04));
+          const bLeg1 = Math.min(uLeg, Math.max(0.10, zEndU1 - zBot - 0.04));
           pushChanLine(fndMatBars, xCenter, filletPolyline3D([
-            [-hw, vPos, zBot + uLeg], [-hw, vPos, zBot + 0.025], [+hw, vPos, zBot + 0.025], [+hw, vPos, zBot + uLeg],
+            [uMin, vPos, zBot + bLeg0], [uMin, vPos, zBot + 0.025], [uMax, vPos, zBot + 0.025], [uMax, vPos, zBot + bLeg1],
           ], R25));
-          pushChanLine(fndMatBars, xCenter, filletPolyline3D([
-            [-hw, vPos, zTop - uLeg], [-hw, vPos, zTop - 0.025], [+hw, vPos, zTop - 0.025], [+hw, vPos, zTop - uLeg],
-          ], R25));
+          if (isOpenL && fProfL !== "flat") {
+            const uNodes = [uMin];
+            if (tu0L > uMin + 0.08 && tu0L < uMax - 0.08) uNodes.push(tu0L);
+            if (tu1L > uMin + 0.08 && tu1L < uMax - 0.08) uNodes.push(tu1L);
+            uNodes.push(uMax);
+            const tLeg0 = Math.min(uLeg, Math.max(0.08, zEndU0 - zBot - 0.04));
+            const tLeg1 = Math.min(uLeg, Math.max(0.08, zEndU1 - zBot - 0.04));
+            const topPts = [[uMin, vPos, Math.max(zBot + 0.04, zEndU0 - tLeg0)]];
+            uNodes.forEach(un => topPts.push([un, vPos, Math.max(zBot + 0.08, maxZLegacy(un, vPos) - 0.025)]));
+            topPts.push([uMax, vPos, Math.max(zBot + 0.04, zEndU1 - tLeg1)]);
+            pushChanLine(fndMatBars, xCenter, filletPolyline3D(topPts, R25));
+          } else {
+            pushChanLine(fndMatBars, xCenter, filletPolyline3D([
+              [uMin, vPos, zTop - uLeg], [uMin, vPos, zTop - 0.025], [uMax, vPos, zTop - 0.025], [uMax, vPos, zTop - uLeg],
+            ], R25));
+          }
         }
 
         // Bored Pile Cages: Straight Longitudinal Bars (0 toe cone kink!) + Radially INWARD 90° Cap L-Hook + Helical 135° Spiral!
@@ -3285,7 +3705,7 @@
           const zAnchTop = Math.min(fnd.cap_bot_rl_m + 0.15 + 47 * 0.025, zTop - 0.025 - 0.05);
           const hookIn = Math.min(is2502Hook90TailM(25), rCage * 1.35);
           for (let ix = 0; ix < fnd.n_long; ix++) {
-            const uN = (ix - (fnd.n_long - 1) / 2) * fnd.pitch_long_m;
+            const uN = uOff + (ix - (fnd.n_long - 1) / 2) * fnd.pitch_long_m;
             for (let iy = 0; iy < fnd.n_trans; iy++) {
               if (!includeFullPolylines && (ix > 0 || iy > 0)) continue;
               const vF = (iy - (fnd.n_trans - 1) / 2) * fnd.pitch_trans_m;
@@ -3331,23 +3751,23 @@
               const cA = Math.cos(ang), sA = Math.sin(ang);
               // Outer face vertical bond bar hooking inward into steining/cap
               pushChanLine(pileVertBars, xCenter, filletPolyline3D([
-                [(rOutC - hkSteining) * cA, vW + (rOutC - hkSteining) * sA, zWellToe],
-                [rOutC * cA, vW + rOutC * sA, zWellToe],
-                [rOutC * cA, vW + rOutC * sA, zWellTop],
-                [(rOutC - hkSteining) * cA, vW + (rOutC - hkSteining) * sA, zWellTop],
+                [uOff + (rOutC - hkSteining) * cA, vW + (rOutC - hkSteining) * sA, zWellToe],
+                [uOff + rOutC * cA, vW + rOutC * sA, zWellToe],
+                [uOff + rOutC * cA, vW + rOutC * sA, zWellTop],
+                [uOff + (rOutC - hkSteining) * cA, vW + (rOutC - hkSteining) * sA, zWellTop],
               ], is2502MandrelRadiusM(20)));
               // Inner face vertical bond bar hooking outward into steining/cap
               if (b % 2 === 0) {
                 pushChanLine(pileVertBars, xCenter, filletPolyline3D([
-                  [(rInC + hkSteining) * cA, vW + (rInC + hkSteining) * sA, zWellToe + 0.04],
-                  [rInC * cA, vW + rInC * sA, zWellToe + 0.04],
-                  [rInC * cA, vW + rInC * sA, zWellTop - 0.04],
-                  [(rInC + hkSteining) * cA, vW + (rInC + hkSteining) * sA, zWellTop - 0.04],
+                  [uOff + (rInC + hkSteining) * cA, vW + (rInC + hkSteining) * sA, zWellToe + 0.04],
+                  [uOff + rInC * cA, vW + rInC * sA, zWellToe + 0.04],
+                  [uOff + rInC * cA, vW + rInC * sA, zWellTop - 0.04],
+                  [uOff + (rInC + hkSteining) * cA, vW + (rInC + hkSteining) * sA, zWellTop - 0.04],
                 ], is2502MandrelRadiusM(16)));
               }
             }
             pushChanLine(pileSpirals, xCenter, makeIS2502SpiralPoints(
-              () => [0, vW],
+              () => [uOff, vW],
               rOutC + 0.012,
               zWellToe + 0.20,
               fnd.cap_bot_rl_m - 0.12,
@@ -3617,7 +4037,12 @@
           });
         }
 
-        addFoundationRebar(xp, pr.foundation);
+        const legacyPierHalfV = pr.pier_type === "wall" || pr.pier_type === "hammer"
+          ? ((pr.wall_len_skew_m || pr.wall_len_trans_m * geo.sec_skew) / 2)
+          : (Array.isArray(pr.col_y_m) && pr.col_y_m.length > 1
+            ? Math.max(...pr.col_y_m.map(y => Math.abs(Number(y) || 0))) * geo.sec_skew + (pr.col_dia_m || 1.2) / 2
+            : (pr.col_dia_m || 1.2) / 2);
+        addFoundationRebar(xp, pr.foundation, { isAbut: false, stemHalfU: (pr.pylon_bl_m || pr.col_dia_m || 1.2) / 2, stemHalfV: legacyPierHalfV });
       });
 
       // 3. Abutments (Wall / Counterfort / Spill-Through) + Dirt-Wall U-Bars + Approach Corbel Bracket + U-Return-Wall Cages!
@@ -3632,7 +4057,9 @@
         const sgn = abSpec.backfill_sgn; // -1 for A1, +1 for A2
         const hWAb = (abSpec.seat_width_trans_m || W) / 2;
         const hWDeck = W / 2;
-        const maxRoadFoot = (abSpec.foundation.cap_w_long_m / 2 - 0.090) * geo.sec_skew;
+        const abUOff = Number(abSpec.foundation.u_offset_m || 0);
+        const maxEarthRoadFoot = Math.max(0.15, (abSpec.foundation.cap_w_long_m / 2) + sgn * abUOff - 0.090) * geo.sec_skew;
+        const maxFrontRoadFoot = Math.max(0.15, (abSpec.foundation.cap_w_long_m / 2) - sgn * abUOff - 0.090) * geo.sec_skew;
         const hW = Math.min(hWAb - 0.08, (abSpec.foundation.cap_l_trans_m / 2 - 0.090) * cosSkew);
         const stemHalfRoad = (abSpec.stem_thk_m / 2 - 0.065) * geo.sec_skew;
         const zBotMat = abSpec.foundation.cap_bot_rl_m + 0.12;
@@ -3647,7 +4074,8 @@
           const nSpCols = Math.max(2, Math.round((2 * hWAb * geo.sec_skew) / 3.4));
           const uCol = Math.max(0.16, abSpec.stem_thk_m / 2 - 0.065);
           const vColHalf = 0.42 - 0.060;
-          const maxUSpill = abSpec.foundation.cap_w_long_m / 2 - 0.090;
+          const uMinSpill = abUOff - (abSpec.foundation.cap_w_long_m / 2 - 0.090);
+          const uMaxSpill = abUOff + (abSpec.foundation.cap_w_long_m / 2 - 0.090);
           const maxVSpill = abSpec.foundation.cap_l_trans_m / 2 - 0.090;
           for (let c = 0; c < nSpCols; c++) {
             const yc = -hWAb + 0.9 + ((2 * hWAb - 1.8) * c) / Math.max(1, nSpCols - 1);
@@ -3655,7 +4083,7 @@
             [[-uCol, -vColHalf], [+uCol, -vColHalf], [+uCol, +vColHalf], [-uCol, +vColHalf], [0, -vColHalf], [0, +vColHalf]].forEach(([du, dv]) => {
               const sU = du > 0 ? 1 : (du < 0 ? -1 : 0);
               const sV = dv >= 0 ? 1 : -1;
-              const uFt = sU !== 0 ? clamp(du + sU * 0.42, -maxUSpill, +maxUSpill) : du;
+              const uFt = sU !== 0 ? clamp(du + sU * 0.42, uMinSpill, uMaxSpill) : du;
               const vFt = sU === 0 ? clamp(vCenter + dv + sV * 0.36, -maxVSpill, +maxVSpill) : (vCenter + dv);
               const uTp = sU !== 0 ? (du - sU * Math.min(0.24, uCol * 1.4)) : du;
               const vTp = sU === 0 ? (vCenter + dv - sV * Math.min(0.24, vColHalf * 1.4)) : (vCenter + dv);
@@ -3688,8 +4116,8 @@
         } else {
           // Cantilever Wall & Counterfort Abutment Stem Vertical & Horizontal Cages!
           const nStemV = includeFullPolylines ? Math.max(8, Math.min(22, Math.round((W * 1000) / Math.max(420, spAbMm * 3.8)))) : 2;
-          const xEarthFoot = xa + sgn * Math.min(stemHalfRoad + 0.65 * geo.sec_skew, maxRoadFoot);
-          const xFrontFoot = xa - sgn * Math.min(stemHalfRoad + 0.50 * geo.sec_skew, maxRoadFoot);
+          const xEarthFoot = xa + sgn * Math.min(stemHalfRoad + 0.65 * geo.sec_skew, maxEarthRoadFoot);
+          const xFrontFoot = xa - sgn * Math.min(stemHalfRoad + 0.50 * geo.sec_skew, maxFrontRoadFoot);
           const xEarthTopHook = xa + sgn * stemHalfRoad - sgn * Math.min(0.32 * geo.sec_skew, stemHalfRoad * 1.5);
           const xFrontTopHook = xa - sgn * stemHalfRoad + sgn * Math.min(0.28 * geo.sec_skew, stemHalfRoad * 1.5);
 
@@ -3857,7 +4285,7 @@
           }
         });
 
-        addFoundationRebar(xa, abSpec.foundation);
+        addFoundationRebar(xa, abSpec.foundation, { isAbut: true, stemHalfU: (abSpec.stem_thk_m || 1.0) / 2, stemHalfV: hWAb * geo.sec_skew });
       });
 
       if (!syncedBySpray.has("pier_cap")) {
@@ -5583,11 +6011,44 @@
       activeCompTag = prevTag;
     }
 
+    function addChannelHollowAnnulus(x0, uNorm, vFlow, rOutBot, rOutTop, rInBot, rInTop, zBot, zTop, segs, mat, group) {
+      const n = Math.max(12, segs || 26);
+      const pos = [], idx = [];
+      const pushRing = (rad, zVal) => {
+        for (let k = 0; k < n; k++) {
+          const ang = (2 * PI * k) / n;
+          const p = mapChannelPt(x0, uNorm + rad * Math.cos(ang), vFlow + rad * Math.sin(ang), zVal);
+          pos.push(p.x, p.y, p.z);
+        }
+      };
+      pushRing(rOutBot, zBot); // 0
+      pushRing(rOutTop, zTop); // 1
+      pushRing(rInTop, zTop);  // 2
+      pushRing(rInBot, zBot);  // 3
+      for (let b = 0; b < 4; b++) {
+        const a0 = b * n;
+        const b0 = ((b + 1) % 4) * n;
+        for (let k = 0; k < n; k++) {
+          const kn = (k + 1) % n;
+          idx.push(a0 + k, a0 + kn, b0 + kn, a0 + k, b0 + kn, b0 + k);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      return addSolid(g, mat, group);
+    }
+
     function buildFoundation3D(xCenter, fnd, labelTag, fndCtx) {
       const prevTag = activeCompTag;
       activeCompTag = "found";
       const ctx = fndCtx || {};
-      const hw = fnd.cap_w_long_m / 2;
+      // F-07: Rectangular well cap width MUST always be >= D_outer_m + 0.40 (never narrower than the well!)
+      const effCapWLong = fnd.kind === "well"
+        ? Math.max(fnd.cap_w_long_m, (fnd.D_outer_m || 0) + 0.40)
+        : fnd.cap_w_long_m;
+      const hw = effCapWLong / 2;
       const hl = fnd.cap_l_trans_m / 2;
       const uOff = Number(fnd.u_offset_m || 0);
       const u0 = uOff - hw, u1 = uOff + hw;
@@ -5650,13 +6111,16 @@
         }
       } else if (fnd.kind === "well") {
         const rOut = fnd.D_outer_m / 2;
+        const rIn = clamp((fnd.D_inner_m || (fnd.D_outer_m - 1.4)) / 2, 0.45, rOut - 0.35);
+        const rShoeIn = Math.max(rIn + 0.08, rOut - 0.14);
         const stepV = fnd.n_wells > 1 ? fnd.D_outer_m + 1.0 : 0;
         const curbH = Math.min(2.0, Math.max(0.9, (fnd.cap_bot_rl_m - fnd.toe_rl_m) * 0.16));
         for (let w = 0; w < fnd.n_wells; w++) {
           const vW = (w - (fnd.n_wells - 1) / 2) * stepV;
-          addChannelVertCylinder(xCenter, uOff, vW, rOut, fnd.toe_rl_m + curbH, fnd.cap_bot_rl_m, 26, mats.fndConc);
-          // Tapered cutting-edge well curb at toe
-          addChannelVertFrustumCyl(xCenter, uOff, vW, rOut * 0.94, rOut * 1.02, fnd.toe_rl_m, fnd.toe_rl_m + curbH, 26, mats.steelBrace);
+          // F-07: Hollow steining with vertical outer wall (rOut) & hollow dredge bore (rIn)
+          addChannelHollowAnnulus(xCenter, uOff, vW, rOut, rOut, rIn, rIn, fnd.toe_rl_m + curbH, fnd.cap_bot_rl_m, 26, mats.fndConc);
+          // IRC:78 well curb: VERTICAL outer face (rOut at toe AND top -> zero WL1 protrusion!) with inner beveled cutting-edge recess
+          addChannelHollowAnnulus(xCenter, uOff, vW, rOut, rOut, rShoeIn, rIn, fnd.toe_rl_m, fnd.toe_rl_m + curbH, 26, mats.steelBrace);
         }
       }
       if (labelTag) {

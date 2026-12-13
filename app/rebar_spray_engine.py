@@ -409,16 +409,18 @@ def concrete_volume_m3(studio_comp: str, params: dict[str, Any]) -> float:
         return (cl * cd * cw_g + (cl + 1200.0) * slab_t * (cw_g + 870.0)) / 1e9
     if cid == "open_footing":
         fx, fy_w, fd = float(p.get("ftX", 4800)), float(p.get("ftY", 8200)), float(p.get("ftD", 1200))
-        if p.get("isSlopedRaft"):
+        prof_rf = str(p.get("footing_profile") or "").strip().lower()
+        is_sloped_vol = (prof_rf == "sloped") if prof_rf in ("flat", "sloped", "stepped") else bool(p.get("isSlopedRaft"))
+        if is_sloped_vol:
             ed = float(p.get("edgeD", 0.5 * fd))
-            toe_l = float(p.get("toeL", 0.20 * fx))
-            stem_t = float(p.get("stemT", 1000.0))
+            toe_l = max(100.0, min(fx - 200.0, float(p.get("toeL", 0.20 * fx))))
+            stem_t = max(200.0, min(fx - toe_l - 100.0, float(p.get("stemT", 1000.0))))
             heel_l = max(500.0, fx - toe_l - stem_t)
             area_x = 0.5 * (fd + ed) * toe_l + fd * stem_t + 0.5 * (fd + ed) * heel_l
             return (area_x * fy_w) / 1e9
         return (fx * fy_w * fd) / 1e9
     if cid == "well_caisson":
-        wd, st_t = float(p.get("wellDia", 7000)), float(p.get("steinT", 1100))
+        wd, st_t = float(p.get("wellDia", 7000)), float(p.get("steinT") or p.get("steiningT") or 1100)
         wh, cd = float(p.get("wellH", 14000)), float(p.get("capD", 1800))
         ro = 0.5 * wd
         ri = max(500.0, ro - st_t)
@@ -631,22 +633,26 @@ def get_sub_domain_instances_mm(
     if cid == "pier_circ":
         d_c, hz_c = float(p.get("dia", 1400)), float(p.get("hz", 6500))
         rc = max(120.0, 0.5 * d_c - cov)
+        embed_c = max(0.0, float(p.get("starterEmbedMm") or 0.0))
         col_ys = [float(v) for v in p["colYmm"]] if (isinstance(p.get("colYmm"), list) and p["colYmm"]) else [0.0]
         return [
             {
                 "cx": cx_col, "cy": 0.0, "z0": cov,
                 "wx": 2.0 * rc, "ly": 2.0 * rc,
                 "hz": max(400.0, hz_c - 2.0 * cov), "r_core": rc, "dir_x": 1.0,
+                "starter_embed_mm": embed_c,
             }
             for cx_col in col_ys
         ]
 
     if cid == "pier_rect":
         bx, by, hz_r = float(p.get("bx", 1400)), float(p.get("by", 1000)), float(p.get("hz", 6000))
+        embed_r = max(0.0, float(p.get("starterEmbedMm") or 0.0))
         return [{
             "cx": 0.0, "cy": 0.0, "z0": cov,
             "wx": max(160.0, bx - 2.0 * cov), "ly": max(160.0, by - 2.0 * cov),
             "hz": max(400.0, hz_r - 2.0 * cov), "r_core": 0.5 * min(bx, by) - cov, "dir_x": 1.0,
+            "starter_embed_mm": embed_r,
         }]
 
     if cid == "pile_cap":
@@ -654,13 +660,15 @@ def get_sub_domain_instances_mm(
         pd = float(p.get("pileDia", 1200))
         p_len = float(p.get("pileLen", 12000))
         if sd == "pile_shaft":
-            po_x = min(1.25 * pd, 0.5 * pcx - 0.85 * pd)
-            po_y = min(1.25 * pd, 0.5 * pcy - 0.85 * pd)
+            po_x = max(0.0, min(1.25 * pd, 0.5 * pcx - 0.85 * pd))
+            po_y = max(0.0, min(1.25 * pd, 0.5 * pcy - 0.85 * pd))
             rc_p = max(120.0, 0.5 * pd - 75.0)
             if isinstance(p.get("pileCentersMm"), list) and p["pileCentersMm"]:
                 centers = [(float(c[0]), float(c[1])) for c in p["pileCentersMm"]]
             else:
-                centers = [(-po_x, -po_y), (+po_x, -po_y), (-po_x, +po_y), (+po_x, +po_y)]
+                xs_p = [0.0] if po_x < 0.65 * pd else [-po_x, +po_x]
+                ys_p = [0.0] if po_y < 0.65 * pd else [-po_y, +po_y]
+                centers = [(cx_p, cy_p) for cy_p in ys_p for cx_p in xs_p]
             return [
                 {
                     "cx": cx_p, "cy": cy_p, "z0": -p_len + 150.0,
@@ -837,18 +845,31 @@ def get_sub_domain_instances_mm(
     if cid == "open_footing":
         fx, fy_w, fd = float(p.get("ftX", 4800)), float(p.get("ftY", 8200)), float(p.get("ftD", 1200))
         ped_w = float(p.get("pedW", 1600))
-        is_sloped = bool(p.get("isSlopedRaft"))
+        prof_rf = str(p.get("footing_profile") or "").strip().lower()
+        is_sloped = (prof_rf == "sloped") if prof_rf in ("flat", "sloped", "stepped") else bool(p.get("isSlopedRaft"))
+        has_ped = bool(p.get("hasPedestal"))
         ed = float(p.get("edgeD", 0.5 * fd)) if is_sloped else fd
-        toe_l = float(p.get("toeL", 0.20 * fx)) if is_sloped else 0.5 * (fx - ped_w)
-        stem_t = float(p.get("stemT", 1000.0)) if is_sloped else ped_w
+        toe_l = max(100.0, min(fx - 200.0, float(p.get("toeL", 0.20 * fx)))) if is_sloped else 0.5 * (fx - ped_w)
+        stem_t = max(200.0, min(fx - toe_l - 100.0, float(p.get("stemT", 1000.0)))) if is_sloped else ped_w
         cx_stem = (-0.5 * fx + toe_l + 0.5 * stem_t) if is_sloped else 0.0
         if sd == "starter_zone":
             ly_st = max(400.0, (fy_w if is_sloped else 0.65 * fy_w) - 2.0 * cov)
             return [{"cx": cx_stem, "cy": 0.0, "z0": cov + 35.0, "wx": max(300.0, stem_t - 2.0 * cov), "ly": ly_st, "hz": max(400.0, fd - cov + 650.0), "r_core": 0.5 * stem_t - cov, "dir_x": 1.0}]
         if sd == "footing_ped":
             if is_sloped:
-                return [{"cx": 0.0, "cy": 0.0, "z0": cov + 35.0, "wx": max(400.0, fx - 2.0 * cov - 120.0), "ly": max(400.0, fy_w - 2.0 * cov - 120.0), "hz": max(200.0, ed - 2.0 * cov - 70.0), "r_core": 0.5 * min(fx, fy_w) - cov, "dir_x": 1.0}]
-            return [{"cx": 0.0, "cy": 0.0, "z0": fd + 40.0, "wx": max(280.0, ped_w - 2.0 * cov), "ly": max(380.0, 0.65 * fy_w - 2.0 * cov), "hz": 440.0, "r_core": 0.5 * ped_w - cov, "dir_x": 1.0}]
+                return [{
+                    "cx": 0.0, "cy": 0.0, "z0": cov + 35.0,
+                    "wx": max(400.0, fx - 2.0 * cov - 120.0), "ly": max(400.0, fy_w - 2.0 * cov - 120.0),
+                    "hz": max(200.0, fd - 2.0 * cov - 60.0), "r_core": 0.5 * min(fx, fy_w) - cov, "dir_x": 1.0,
+                    "is_sloped_raft": True, "edge_d": ed, "full_d": fd, "toe_l": toe_l, "stem_t": stem_t, "fx_full": fx,
+                }]
+            if has_ped:
+                return [{"cx": 0.0, "cy": 0.0, "z0": fd + 40.0, "wx": max(280.0, ped_w - 2.0 * cov), "ly": max(380.0, 0.65 * fy_w - 2.0 * cov), "hz": 440.0, "r_core": 0.5 * ped_w - cov, "dir_x": 1.0}]
+            return [{
+                "cx": 0.0, "cy": 0.0, "z0": cov + 35.0,
+                "wx": max(400.0, fx - 2.0 * cov - 120.0), "ly": max(400.0, fy_w - 2.0 * cov - 120.0),
+                "hz": max(150.0, fd - 2.0 * cov - 70.0), "r_core": 0.5 * min(fx, fy_w) - cov, "dir_x": 1.0,
+            }]
         if sd == "raft_edge_skin":
             return [{"cx": 0.0, "cy": 0.0, "z0": cov + 40.0, "wx": max(400.0, fx - 2.0 * cov), "ly": max(400.0, fy_w - 2.0 * cov), "hz": max(180.0, ed - 2.0 * cov - 80.0), "r_core": 0.5 * min(fx, fy_w) - cov, "dir_x": 1.0}]
         return [{
@@ -859,17 +880,18 @@ def get_sub_domain_instances_mm(
         }]
 
     if cid == "well_caisson":
-        wd, st_t = float(p.get("wellDia", 7000)), float(p.get("steinT", 1100))
+        wd, st_t = float(p.get("wellDia", 7000)), float(p.get("steinT") or p.get("steiningT") or 1100)
         wh, cd = float(p.get("wellH", 14000)), float(p.get("capD", 1800))
         r_out = max(500.0, 0.5 * wd - cov)
         r_in = max(350.0, 0.5 * wd - st_t + cov)
+        curb_h = min(2000.0, max(1200.0, float(int(math.floor(0.28 * wd + 0.5))), min(2000.0, 0.22 * wh)))
+        curb_h = min(curb_h, max(900.0, 0.35 * wh))
         if sd == "well_cap":
             return [{"cx": 0.0, "cy": 0.0, "z0": wh + cov, "wx": 2.0 * r_out, "ly": 2.0 * r_out, "hz": max(300.0, cd - 2.0 * cov), "r_core": r_out, "dir_x": 1.0}]
         if sd == "well_curb":
-            curb_h = min(2000.0, 0.22 * wh)
             return [{"cx": 0.0, "cy": 0.0, "z0": cov + 40.0, "wx": 2.0 * r_out, "ly": 2.0 * r_out, "hz": max(600.0, curb_h - cov - 40.0), "r_core": r_out, "dir_x": 1.0}]
         if sd == "steining_inner":
-            return [{"cx": 0.0, "cy": 0.0, "z0": cov, "wx": 2.0 * r_in, "ly": 2.0 * r_in, "hz": max(600.0, wh + cd - 2.0 * cov), "r_core": r_in, "dir_x": 1.0}]
+            return [{"cx": 0.0, "cy": 0.0, "z0": curb_h, "wx": 2.0 * r_in, "ly": 2.0 * r_in, "hz": max(600.0, wh + cd - cov - curb_h), "r_core": r_in, "dir_x": 1.0}]
         return [{"cx": 0.0, "cy": 0.0, "z0": cov, "wx": 2.0 * r_out, "ly": 2.0 * r_out, "hz": max(600.0, wh + cd - 2.0 * cov), "r_core": r_out, "dir_x": 1.0}]
 
     # abutment
@@ -964,10 +986,12 @@ def get_sub_domain_instances_mm(
             {"cx": x_rw_c, "cy": -y_rw, "z0": cov, "wx": max(600.0, rw_l - 2.0 * cov), "ly": max(180.0, rw_t - 125.0), "hz": max(600.0, abh + cap_h + dw_h - 2.0 * cov), "r_core": 0.5 * rw_t, "dir_x": 1.0},
             {"cx": x_rw_c, "cy": +y_rw, "z0": cov, "wx": max(600.0, rw_l - 2.0 * cov), "ly": max(180.0, rw_t - 125.0), "hz": max(600.0, abh + cap_h + dw_h - 2.0 * cov), "r_core": 0.5 * rw_t, "dir_x": 1.0},
         ]
+    embed_ab_d = max(0.0, float(p.get("starterEmbedMm") or 0.0))
     return [{
         "cx": 0.0, "cy": 0.0, "z0": cov,
         "wx": max(150.0, abt - 2.0 * cov), "ly": max(400.0, abl - 2.0 * cov),
         "hz": max(400.0, abh + cap_h - 2.0 * cov), "r_core": 0.5 * abt - cov, "dir_x": 1.0,
+        "starter_embed_mm": embed_ab_d,
     }]
 
 
@@ -1303,25 +1327,33 @@ def compile_layers_to_spray_groups(
                 sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, 0.0, 0.0]
 
         elif cid == "pier_circ":
+            embed_c = max(0.0, float(p.get("starterEmbedMm") or 0.0))
             if role in ("main", "inner_ring"):
                 r_in = 85.0 if role == "inner_ring" else (18.0 + t_off)
                 hk_r = 0.0 if is_str else min(240.0, hk90)
-                sg["bar_line"]["points"] = (
-                    [[0.5, 0.0, 0.0, -r_in, 0.0, 0.0], [0.5, 0.0, 1.0, -r_in, 0.0, 0.0]]
-                    if is_str else
-                    [
-                        [0.5, 0.0, 0.0, -r_in - hk_r, 0.0, 0.0],
-                        [0.5, 0.0, 0.0, -r_in, 0.0, 0.0],
+                hk_bot_c = min(240.0, max(200.0, hk90)) if embed_c > 0.0 else hk_r
+                dz_bot_c = -embed_c
+                if is_str and embed_c <= 0.0:
+                    sg["bar_line"]["points"] = [[0.5, 0.0, 0.0, -r_in, 0.0, 0.0], [0.5, 0.0, 1.0, -r_in, 0.0, 0.0]]
+                elif is_str:
+                    sg["bar_line"]["points"] = [
+                        [0.5, 0.0, 0.0, -r_in - hk_bot_c, 0.0, dz_bot_c],
+                        [0.5, 0.0, 0.0, -r_in, 0.0, dz_bot_c],
+                        [0.5, 0.0, 1.0, -r_in, 0.0, 0.0],
+                    ]
+                else:
+                    sg["bar_line"]["points"] = [
+                        [0.5, 0.0, 0.0, -r_in - hk_bot_c, 0.0, dz_bot_c],
+                        [0.5, 0.0, 0.0, -r_in, 0.0, dz_bot_c],
                         [0.5, 0.0, 1.0, -r_in, 0.0, 0.0],
                         [0.5, 0.0, 1.0, -r_in - hk_r, 0.0, 0.0],
                     ]
-                )
                 if role == "main" and pattern == "staggered_height_cutoff":
                     z_cut = round(max(0.48, min(0.82, 1.0 - cut_r)), 3)
                     sg["alt_bar_line"] = (
                         [[0.5, 0.0, 0.0, -r_in, 0.0, 0.0], [0.5, 0.0, z_cut, -r_in, 0.0, 0.0]]
-                        if is_str else
-                        [[0.5, 0.0, 0.0, -r_in - hk_r, 0.0, 0.0], [0.5, 0.0, 0.0, -r_in, 0.0, 0.0], [0.5, 0.0, z_cut, -r_in, 0.0, 0.0]]
+                        if (is_str and embed_c <= 0.0) else
+                        [[0.5, 0.0, 0.0, -r_in - hk_bot_c, 0.0, dz_bot_c], [0.5, 0.0, 0.0, -r_in, 0.0, dz_bot_c], [0.5, 0.0, z_cut, -r_in, 0.0, 0.0]]
                     )
                 sg["array_path"]["kind"] = "ring"
                 sg["array_path"]["radius_offset_mm"] = r_in
@@ -1357,19 +1389,23 @@ def compile_layers_to_spray_groups(
                     sg["bar_line"]["points"] = [[0.5, 0.0, 0.0, 0.0, 0.0, 0.0]]
 
         elif cid == "pier_rect":
+            embed_r = max(0.0, float(p.get("starterEmbedMm") or 0.0))
             if role == "main":
                 hk_r = 0.0 if is_str else min(220.0, hk90)
-                sg["bar_line"]["points"] = (
-                    [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]]
-                    if is_str else
-                    [[-0.0, 0.0, 0.0, -hk_r, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0], [-0.0, 0.0, 1.0, -hk_r, 0.0, 0.0]]
-                )
+                hk_bot_r = min(220.0, max(180.0, hk90)) if embed_r > 0.0 else hk_r
+                dz_bot_r = -embed_r
+                if is_str and embed_r <= 0.0:
+                    sg["bar_line"]["points"] = [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]]
+                elif is_str:
+                    sg["bar_line"]["points"] = [[0.0, 0.0, 0.0, -hk_bot_r, 0.0, dz_bot_r], [0.0, 0.0, 0.0, 0.0, 0.0, dz_bot_r], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]]
+                else:
+                    sg["bar_line"]["points"] = [[-0.0, 0.0, 0.0, -hk_bot_r, 0.0, dz_bot_r], [0.0, 0.0, 0.0, 0.0, 0.0, dz_bot_r], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0], [-0.0, 0.0, 1.0, -hk_r, 0.0, 0.0]]
                 if pattern == "staggered_height_cutoff":
                     z_cut = round(max(0.48, min(0.82, 1.0 - cut_r)), 3)
                     sg["alt_bar_line"] = (
                         [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, z_cut, 0.0, 0.0, 0.0]]
-                        if is_str else
-                        [[0.0, 0.0, 0.0, -hk_r, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, z_cut, 0.0, 0.0, 0.0]]
+                        if (is_str and embed_r <= 0.0) else
+                        [[0.0, 0.0, 0.0, -hk_bot_r, 0.0, dz_bot_r], [0.0, 0.0, 0.0, 0.0, 0.0, dz_bot_r], [0.0, 0.0, z_cut, 0.0, 0.0, 0.0]]
                     )
                 sg["array_path"]["kind"] = "perimeter_rect"
                 sg["array_path"]["rotate_with_path"] = True
@@ -1479,12 +1515,20 @@ def compile_layers_to_spray_groups(
                 sg["gap"]["count"] = max(2, qty // 2 if mode == "count" else 4)
 
         elif cid == "pile_cap":
+            c_list_pc = p.get("pileCentersMm") if isinstance(p.get("pileCentersMm"), list) and p["pileCentersMm"] else None
+            if c_list_pc:
+                n_rows_x = len({int(math.floor(float(c[0]) / 100.0 + 0.5)) for c in c_list_pc})
+                n_rows_y = len({int(math.floor(float(c[1]) / 100.0 + 0.5)) for c in c_list_pc})
+            else:
+                n_p_pc = int(math.floor(float(p.get("nPiles", 4)) + 0.5))
+                n_rows_x = 3 if n_p_pc >= 9 else 2
+                n_rows_y = 3 if n_p_pc >= 6 else 2
             if role == "main":
                 hk_f = 0.0 if is_str else min(420.0, hk90)
                 sg["bar_line"]["points"] = [[-0.5, 0.0, 0.0, 0.0, 0.0, hk_f + t_off], [-0.5, 0.0, 0.0, 0.0, 0.0, t_off], [+0.5, 0.0, 0.0, 0.0, 0.0, t_off], [+0.5, 0.0, 0.0, 0.0, 0.0, hk_f + t_off]]
                 sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, 0.0, 0.0]
-                if pattern == "band_concentrated":
+                if pattern == "band_concentrated" and n_rows_y <= 2:
                     sg["gap"]["mode"] = "zoned_gap"
                     sg["gap"]["end_gap_mm"] = max(75, int(math.floor(qty * 0.82 / 5.0 + 0.5) * 5))
                     sg["gap"]["mid_gap_mm"] = min(240, int(math.floor(qty * 1.45 / 5.0 + 0.5) * 5))
@@ -1494,7 +1538,7 @@ def compile_layers_to_spray_groups(
                 sg["bar_line"]["points"] = [[0.0, -0.5, 0.0, 0.0, 0.0, 28.0 + hk_f + t_off], [0.0, -0.5, 0.0, 0.0, 0.0, 28.0 + t_off], [0.0, +0.5, 0.0, 0.0, 0.0, 28.0 + t_off], [0.0, +0.5, 0.0, 0.0, 0.0, 28.0 + hk_f + t_off]]
                 sg["array_path"]["start"] = [-0.5, 0.0, 0.0, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [+0.5, 0.0, 0.0, 0.0, 0.0, 0.0]
-                if pattern == "band_concentrated":
+                if pattern == "band_concentrated" and n_rows_x <= 2:
                     sg["gap"]["mode"] = "zoned_gap"
                     sg["gap"]["end_gap_mm"] = max(75, int(math.floor(qty * 0.82 / 5.0 + 0.5) * 5))
                     sg["gap"]["mid_gap_mm"] = min(240, int(math.floor(qty * 1.45 / 5.0 + 0.5) * 5))
@@ -1510,6 +1554,9 @@ def compile_layers_to_spray_groups(
                 sg["array_path"]["start"] = [-0.5, 0.0, 0.0, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [+0.5, 0.0, 0.0, 0.0, 0.0, 0.0]
             elif role == "skin":  # Bored pile main verticals (optional 50% lower cut-off below fixity in band_concentrated!)
+                pd_v = float(p.get("pileDia", 1200))
+                r_core_p = max(120.0, 0.5 * pd_v - 75.0)
+                hk_pile_in = float(int(math.floor(min(250.0, 0.45 * r_core_p) + 0.5)))
                 sg["bar_line"]["sub_domain"] = "pile_shaft"
                 sg["array_path"]["sub_domain"] = "pile_shaft"
                 sg["array_path"]["kind"] = "ring"
@@ -1517,20 +1564,20 @@ def compile_layers_to_spray_groups(
                 sg["bar_line"]["points"] = [
                     [0.5, 0.0, 0.0, -14.0, 0.0, 0.0],
                     [0.5, 0.0, 1.0, -14.0, 0.0, 0.0],
-                    [0.5, 0.0, 1.0, -250.0, 0.0, 0.0],
+                    [0.5, 0.0, 1.0, -hk_pile_in, 0.0, 0.0],
                 ]
                 if pattern in ("band_concentrated", "staggered_height_cutoff"):
                     z_fix = round(max(0.30, min(0.55, cut_r + 0.14)), 3)
                     sg["alt_bar_line"] = [
                         [0.5, 0.0, z_fix, -14.0, 0.0, 0.0],
                         [0.5, 0.0, 1.0, -14.0, 0.0, 0.0],
-                        [0.5, 0.0, 1.0, -250.0, 0.0, 0.0],
+                        [0.5, 0.0, 1.0, -hk_pile_in, 0.0, 0.0],
                     ]
             elif role == "tie":  # Bored pile spiral (IRC:SP:114 confinement right up to pile-cap soffit!)
                 p_len_v = float(p.get("pileLen", 12000))
-                pcd_v = float(p.get("pcD", 1500))
+                pcd_v = float(p.get("pcD", 1600))
                 hz_pile = max(500.0, p_len_v - 150.0 + pcd_v - cov - 40.0)
-                nz_soffit = round(min(0.96, max(0.70, (p_len_v - 100.0) / hz_pile)), 4)
+                nz_soffit = round(min(0.995, max(0.05, (p_len_v - 200.0) / max(1.0, hz_pile))), 4)
                 sg["bar_line"]["sub_domain"] = "pile_shaft"
                 sg["array_path"]["sub_domain"] = "pile_shaft"
                 sg["array_path"]["kind"] = "helix"
@@ -2003,20 +2050,25 @@ def compile_layers_to_spray_groups(
                 sg["gap"]["count"] = max(2, qty // 2)
 
         elif cid == "open_footing":
-            is_sloped_rf = bool(p.get("isSlopedRaft"))
-            fx_rf = float(p.get("ftX", 12500.0))
-            fd_rf = float(p.get("ftD", 2000.0))
+            prof_rf = str(p.get("footing_profile") or "").strip().lower()
+            is_sloped_rf = (prof_rf == "sloped") if prof_rf in ("flat", "sloped", "stepped") else bool(p.get("isSlopedRaft"))
+            has_ped_rf = bool(p.get("hasPedestal"))
+            fx_rf = float(p.get("ftX", 4800.0))
+            fy_rf = float(p.get("ftY", 8200.0))
+            fd_rf = float(p.get("ftD", 1200.0))
+            ped_w_rf = float(p.get("pedW", 1600.0))
             ed_rf = float(p.get("edgeD", 0.5 * fd_rf)) if is_sloped_rf else fd_rf
-            toe_rf = float(p.get("toeL", 0.20 * fx_rf)) if is_sloped_rf else 0.0
-            stem_rf = float(p.get("stemT", 1000.0)) if is_sloped_rf else 0.0
-            nz_ed = round(max(0.25, min(1.0, (ed_rf - 2.0 * cov) / max(200.0, fd_rf - 2.0 * cov))), 4) if is_sloped_rf else 1.0
-            nx_st0 = round(max(-0.45, min(0.45, -0.5 + toe_rf / max(1.0, fx_rf))), 4) if is_sloped_rf else -0.1
-            nx_st1 = round(max(nx_st0 + 0.04, min(0.45, -0.5 + (toe_rf + stem_rf) / max(1.0, fx_rf))), 4) if is_sloped_rf else 0.1
+            toe_rf = max(100.0, min(fx_rf - 200.0, float(p.get("toeL", 0.20 * fx_rf)))) if is_sloped_rf else 0.0
+            stem_rf = max(200.0, min(fx_rf - toe_rf - 100.0, float(p.get("stemT", 1000.0)))) if is_sloped_rf else 0.0
+            wx_core_rf = max(400.0, fx_rf - 2.0 * cov)
+            nz_ed = round(max(0.05, min(1.0, (ed_rf - 2.0 * cov) / max(1.0, fd_rf - 2.0 * cov))), 4) if is_sloped_rf else 1.0
+            nx_st0 = round(max(-0.48, min(0.46, (-0.5 * fx_rf + toe_rf) / wx_core_rf)), 4) if is_sloped_rf else -0.1
+            nx_st1 = round(max(nx_st0 + 0.02, min(0.48, (-0.5 * fx_rf + toe_rf + stem_rf) / wx_core_rf)), 4) if is_sloped_rf else 0.1
             if role == "main":
                 hk_f = 0.0 if is_str else min(300.0, hk90)
                 sg["bar_line"]["points"] = [[-0.5, 0.0, 0.0, 0.0, 0.0, hk_f + t_off], [-0.5, 0.0, 0.0, 0.0, 0.0, t_off], [+0.5, 0.0, 0.0, 0.0, 0.0, t_off], [+0.5, 0.0, 0.0, 0.0, 0.0, hk_f + t_off]]
                 if is_sloped_rf and alt_dia > 0:
-                    nx_curt = round(min(0.42, nx_st1 + 500.0 / max(1.0, fx_rf)), 4)
+                    nx_curt = round(min(0.42, nx_st1 + 500.0 / wx_core_rf), 4)
                     sg["alt_bar_line"] = [[-0.5, 0.0, 0.0, 0.0, 0.0, hk_f + t_off], [-0.5, 0.0, 0.0, 0.0, 0.0, t_off], [nx_curt, 0.0, 0.0, 0.0, 0.0, t_off]]
                 sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, 0.0, 0.0]
@@ -2058,10 +2110,24 @@ def compile_layers_to_spray_groups(
                     sg["bar_line"]["points"] = [[-0.5, 0.0, 1.0, 0.0, 0.0, hk_t - t_off], [-0.5, 0.0, 1.0, 0.0, 0.0, -t_off], [+0.5, 0.0, 1.0, 0.0, 0.0, -t_off], [+0.5, 0.0, 1.0, 0.0, 0.0, hk_t - t_off]]
                 sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, 0.0, 0.0]
-            elif role == "top_bar":  # Top Y-dir U-mat (kept inside sloped raft height!)
+            elif role == "top_bar":  # Top Y-dir U-mat (rides directly beneath sloped top mat f4!)
                 hk_t = 0.0 if is_str else -min(260.0, hk90)
-                z_tb = nz_ed if is_sloped_rf else 1.0
-                sg["bar_line"]["points"] = [[0.0, -0.5, z_tb, 0.0, 0.0, -22.0 + hk_t - t_off], [0.0, -0.5, z_tb, 0.0, 0.0, -22.0 - t_off], [0.0, +0.5, z_tb, 0.0, 0.0, -22.0 - t_off], [0.0, +0.5, z_tb, 0.0, 0.0, -22.0 + hk_t - t_off]]
+                if is_sloped_rf:
+                    d_f4 = 25.0
+                    for _ly_f4 in (layers or []):
+                        if isinstance(_ly_f4, dict) and str(_ly_f4.get("role") or "").lower() == "curtailed":
+                            d_f4 = float(nearest_dia(_ly_f4.get("dia"), 25))
+                            break
+                    drop_f3 = round(d_f4 + 0.5 * dia, 1)
+                    sg["bar_line"]["points"] = [
+                        [0.0, -0.5, 1.0, 0.0, 0.0, -drop_f3 + hk_t - t_off],
+                        [0.0, -0.5, 1.0, 0.0, 0.0, -drop_f3 - t_off],
+                        [0.0, +0.5, 1.0, 0.0, 0.0, -drop_f3 - t_off],
+                        [0.0, +0.5, 1.0, 0.0, 0.0, -drop_f3 + hk_t - t_off],
+                    ]
+                    sg["adapt_sloped_raft_top"] = True
+                else:
+                    sg["bar_line"]["points"] = [[0.0, -0.5, 1.0, 0.0, 0.0, -22.0 + hk_t - t_off], [0.0, -0.5, 1.0, 0.0, 0.0, -22.0 - t_off], [0.0, +0.5, 1.0, 0.0, 0.0, -22.0 - t_off], [0.0, +0.5, 1.0, 0.0, 0.0, -22.0 + hk_t - t_off]]
                 sg["array_path"]["start"] = [-0.5, 0.0, 0.0, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [+0.5, 0.0, 0.0, 0.0, 0.0, 0.0]
             elif role == "link":  # Perimeter side-face binders (inside vertical toe/heel edge height!)
@@ -2071,18 +2137,24 @@ def compile_layers_to_spray_groups(
                 sg["bar_line"]["points"] = _closed_stirrup_norm_points("xy", hk135)
                 sg["array_path"]["start"] = [0.0, 0.0, 0.22, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [0.0, 0.0, 0.78, 0.0, 0.0, 0.0]
-            elif role == "ped_tie":  # Vertical Two-Way Shear Links (FDN01 f7) or Pedestal Ties
+            elif role == "ped_tie":  # Vertical Two-Way Shear Links (FDN01 f7) or explicit Pedestal Ties
                 sg["bar_line"]["sub_domain"] = "footing_ped"
                 sg["array_path"]["sub_domain"] = "footing_ped"
                 if is_sloped_rf:
-                    sg["bar_line"]["points"] = [[0.0, 0.0, 0.0, +70.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, +70.0, 0.0, 0.0]]
+                    sg["bar_line"]["points"] = [[0.0, 0.0, 0.0, 0.0, +70.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, +70.0, 0.0]]
                     sg["grid_x_offsets"] = [-0.40, -0.20, 0.0, +0.20, +0.40]
                     sg["array_path"]["start"] = [0.0, -0.45, 0.0, 0.0, 0.0, 0.0]
                     sg["array_path"]["end"] = [0.0, +0.45, 0.0, 0.0, 0.0, 0.0]
-                else:
+                    sg["adapt_sloped_raft_top"] = True
+                elif has_ped_rf:
                     sg["bar_line"]["points"] = _closed_stirrup_norm_points("xy", hk135)
                     sg["array_path"]["start"] = [0.0, 0.0, 0.08, 0.0, 0.0, 0.0]
                     sg["array_path"]["end"] = [0.0, 0.0, 0.92, 0.0, 0.0, 0.0]
+                else:
+                    sg["bar_line"]["points"] = [[0.0, 0.0, 0.0, 0.0, +70.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, +70.0, 0.0]]
+                    sg["grid_x_offsets"] = [-0.36, -0.12, +0.12, +0.36]
+                    sg["array_path"]["start"] = [0.0, -0.42, 0.0, 0.0, 0.0, 0.0]
+                    sg["array_path"]["end"] = [0.0, +0.42, 0.0, 0.0, 0.0, 0.0]
             else:  # starter dowels in stem/pier zone (s1/s1a Earth + s1b Front)
                 sg["bar_line"]["sub_domain"] = "starter_zone"
                 sg["array_path"]["sub_domain"] = "starter_zone"
@@ -2096,26 +2168,39 @@ def compile_layers_to_spray_groups(
                     sg["array_path"]["kind"] = "perimeter_rect"
                     sg["array_path"]["rotate_with_path"] = True
                     sg["bar_line"]["points"] = [[0.0, 0.0, 0.0, -240.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]]
+                    if mode != "count":
+                        perim_st = 2.0 * (max(300.0, ped_w_rf - 2.0 * cov) + max(400.0, 0.65 * fy_rf - 2.0 * cov))
+                        n_st_flat = max(16, min(32, int(math.floor(perim_st / max(260.0, float(qty) * 3.0) + 0.5))))
+                        n_st_flat = n_st_flat + (n_st_flat % 2)
+                        sg["gap"]["mode"] = "count"
+                        sg["gap"]["count"] = n_st_flat
 
         elif cid == "well_caisson":
+            wd_v = float(p.get("wellDia", 7000))
+            st_v = float(p.get("steinT") or p.get("steiningT") or 1100)
             wh_v = float(p.get("wellH", 14000))
             cd_v = float(p.get("capD", 1800))
+            curb_h_v = min(2000.0, max(1200.0, float(int(math.floor(0.28 * wd_v + 0.5))), min(2000.0, 0.22 * wh_v)))
+            curb_h_v = min(curb_h_v, max(900.0, 0.35 * wh_v))
             hz_w = max(600.0, wh_v + cd_v - 2.0 * cov)
+            hz_w_in = max(600.0, wh_v + cd_v - cov - curb_h_v)
             nz_cap_sof = round(max(0.50, min(0.95, (wh_v - 90.0 - cov) / hz_w)), 4)
+            nz_start_in = round(max(0.002, min(0.25, 75.0 / hz_w_in)), 4)
+            nz_cap_sof_in = round(max(nz_start_in + 0.05, min(0.95, (wh_v - 90.0 - cov - curb_h_v) / hz_w_in)), 4)
             if role in ("main", "inner_ring"):
                 sd_w = "steining_inner" if role == "inner_ring" else "full"
                 sg["bar_line"]["sub_domain"] = sd_w
                 sg["array_path"]["sub_domain"] = sd_w
                 hk_r = 0.0 if is_str else 260.0
                 if role == "inner_ring":
-                    # Inner steining ring sits at r_in; top 90-deg hook bends OUTWARD (+hk_r) into solid well cap, NEVER into dredge hole!
+                    # Inner steining ring starts strictly above tapered curb (z0 = curb_h); top 90-deg hook bends OUTWARD (+hk_r) into solid well cap!
                     sg["bar_line"]["points"] = (
                         [[0.5, 0.0, 0.0, +18.0, 0.0, 0.0], [0.5, 0.0, 1.0, +18.0, 0.0, 0.0]]
                         if is_str else
                         [[0.5, 0.0, 0.0, +18.0, 0.0, 0.0], [0.5, 0.0, 1.0, +18.0, 0.0, 0.0], [0.5, 0.0, 1.0, +18.0 + hk_r, 0.0, 0.0]]
                     )
                     if pattern == "staggered_height_cutoff":
-                        z_cut_w = round(max(0.50, min(nz_cap_sof - 0.04, 1.0 - cut_r)), 3)
+                        z_cut_w = round(max(0.45, min(nz_cap_sof_in - 0.04, 1.0 - cut_r)), 3)
                         sg["alt_bar_line"] = [[0.5, 0.0, 0.0, +18.0, 0.0, 0.0], [0.5, 0.0, z_cut_w, +18.0, 0.0, 0.0]]
                 else:
                     sg["bar_line"]["points"] = (
@@ -2134,16 +2219,16 @@ def compile_layers_to_spray_groups(
                 sg["bar_line"]["points"] = pts_c
                 sg["array_path"]["start"] = [0.0, 0.0, 0.02, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [0.0, 0.0, nz_cap_sof, 0.0, 0.0, 0.0]
-            elif role == "link":  # Inner steining full-height circular hoops (tail bends OUTWARD into concrete steining wall!)
+            elif role == "link":  # Inner steining circular hoops starting strictly above tapered curb (z >= curb_h + 75mm)!
                 sg["bar_line"]["sub_domain"] = "steining_inner"
                 sg["array_path"]["sub_domain"] = "steining_inner"
                 pts_c = [[round(0.5 * math.cos(2 * PI * k / 24), 4), round(0.5 * math.sin(2 * PI * k / 24), 4), 0.0, 0.0, 0.0, 0.0] for k in range(25)]
                 pts_c.append([0.50, 0.12, 0.0, +100.0, +35.0, 0.0])
                 sg["bar_line"]["points"] = pts_c
-                sg["array_path"]["start"] = [0.0, 0.0, 0.02, 0.0, 0.0, 0.0]
-                sg["array_path"]["end"] = [0.0, 0.0, nz_cap_sof, 0.0, 0.0, 0.0]
+                sg["array_path"]["start"] = [0.0, 0.0, nz_start_in, 0.0, 0.0, 0.0]
+                sg["array_path"]["end"] = [0.0, 0.0, nz_cap_sof_in, 0.0, 0.0, 0.0]
             elif role == "curb_diag":  # 37-deg Tapered Well Curb Cutting-Edge Diagonal Bars (IRC:78 Cl. 708.2)
-                st_curb = max(350.0, float(p.get("steinT", 1100.0)) - 2.0 * cov)
+                st_curb = max(350.0, st_v - 2.0 * cov)
                 sg["bar_line"]["sub_domain"] = "well_curb"
                 sg["array_path"]["sub_domain"] = "well_curb"
                 sg["array_path"]["kind"] = "ring"
@@ -2154,18 +2239,27 @@ def compile_layers_to_spray_groups(
                 ]
                 sg["gap"]["mode"] = "count"
                 sg["gap"]["count"] = max(24, min(64, qty))
-            elif role == "rad_link":  # Radial Steining Bond Ties tying Outer & Inner Vertical Mats (IRC:78)
-                st_rad = max(300.0, float(p.get("steinT", 1100.0)) - 2.0 * cov - 36.0)
+            elif role == "rad_link":  # Horizontal Radial Through-Steining Bond S-Links distributed across full steining height!
+                st_rad = max(250.0, st_v - 2.0 * cov - 36.0)
+                hk_in_r = min(55.0, 0.20 * st_rad)
+                z_lo_rad = curb_h_v + 250.0
+                z_hi_rad = max(z_lo_rad + 400.0, wh_v - 250.0)
+                n_rings_rad = max(4, min(20, int(math.floor((z_hi_rad - z_lo_rad) / 750.0 + 0.5)) + 1))
+                ring_zs = [
+                    round(max(0.02, min(0.96, ((z_lo_rad + (k * (z_hi_rad - z_lo_rad) / max(1, n_rings_rad - 1))) - cov) / hz_w)), 4)
+                    for k in range(n_rings_rad)
+                ]
                 sg["array_path"]["kind"] = "ring"
                 sg["array_path"]["rotate_with_path"] = True
+                sg["ring_z_levels_nz"] = ring_zs
                 sg["bar_line"]["points"] = [
-                    [0.5, 0.0, 0.16, -20.0, 0.0, 0.0],
-                    [0.5, 0.0, 0.16, -round(st_rad, 1), 0.0, 0.0],
-                    [0.5, 0.0, 0.48, -round(st_rad, 1), 0.0, 0.0],
-                    [0.5, 0.0, 0.48, -20.0, 0.0, 0.0],
+                    [0.5, 0.0, 0.0, -round(18.0 + hk_in_r, 1), +70.0, 0.0],
+                    [0.5, 0.0, 0.0, -18.0, 0.0, 0.0],
+                    [0.5, 0.0, 0.0, -round(18.0 + st_rad, 1), 0.0, 0.0],
+                    [0.5, 0.0, 0.0, -round(18.0 + st_rad - hk_in_r, 1), -70.0, 0.0],
                 ]
                 sg["gap"]["mode"] = "count"
-                sg["gap"]["count"] = max(16, min(48, qty))
+                sg["gap"]["count"] = max(8, min(24, qty // 2 if qty >= 16 else qty))
             elif role == "top_bar":  # Well cap Y-dir full-chord heavy 2-mat U-bars (bottom + top)!
                 sg["bar_line"]["sub_domain"] = "well_cap"
                 sg["array_path"]["sub_domain"] = "well_cap"
@@ -2210,20 +2304,22 @@ def compile_layers_to_spray_groups(
             nz_cap_b = round(max(0.65, min(0.92, (abh_v + 70.0 - cov) / hz_ab)), 4)
             nz_cap_t = round(max(nz_cap_b + 0.04, min(0.98, (abh_v + caph_v - cov - 25.0 - cov) / hz_ab)), 4)
             has_sub01_ab = bool(p.get("hasSub01Details"))
+            embed_ab = max(0.0, float(p.get("starterEmbedMm") or 0.0))
+            dz_bot_ab = -embed_ab
             if role == "main":
-                sg["bar_line"]["points"] = [[-0.5, 0.0, 0.0, +320.0, 0.0, 0.0], [-0.5, 0.0, 0.0, +t_off, 0.0, 0.0], [-0.5, 0.0, 1.0, +t_off, 0.0, 0.0], [-0.5, 0.0, 1.0, +360.0, 0.0, 0.0]]
+                sg["bar_line"]["points"] = [[-0.5, 0.0, 0.0, +320.0, 0.0, dz_bot_ab], [-0.5, 0.0, 0.0, +t_off, 0.0, dz_bot_ab], [-0.5, 0.0, 1.0, +t_off, 0.0, 0.0], [-0.5, 0.0, 1.0, +360.0, 0.0, 0.0]]
                 if pattern == "staggered_height_cutoff" or (alt_dia > 0 and pattern != "uniform_straight"):
                     z_cut_ab = round(max(0.46, min(0.82, 1.0 - max(cut_r, 0.34 if pattern == "staggered_height_cutoff" else cut_r))), 3)
-                    sg["alt_bar_line"] = [[-0.5, 0.0, 0.0, +320.0, 0.0, 0.0], [-0.5, 0.0, 0.0, +t_off, 0.0, 0.0], [-0.5, 0.0, z_cut_ab, +t_off, 0.0, 0.0]]
+                    sg["alt_bar_line"] = [[-0.5, 0.0, 0.0, +320.0, 0.0, dz_bot_ab], [-0.5, 0.0, 0.0, +t_off, 0.0, dz_bot_ab], [-0.5, 0.0, z_cut_ab, +t_off, 0.0, 0.0]]
                 sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, 0.0, 0.0]
             elif role == "curtailed":
-                sg["bar_line"]["points"] = [[+0.5, 0.0, 0.0, -300.0, 0.0, 0.0], [+0.5, 0.0, 0.0, -t_off, 0.0, 0.0], [+0.5, 0.0, 1.0, -t_off, 0.0, 0.0], [+0.5, 0.0, 1.0, -340.0, 0.0, 0.0]]
+                sg["bar_line"]["points"] = [[+0.5, 0.0, 0.0, -300.0, 0.0, dz_bot_ab], [+0.5, 0.0, 0.0, -t_off, 0.0, dz_bot_ab], [+0.5, 0.0, 1.0, -t_off, 0.0, 0.0], [+0.5, 0.0, 1.0, -340.0, 0.0, 0.0]]
                 sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, 0.0, 0.0]
             elif role == "end_vert":  # SUB02 s2 — Shaft transverse end-face vertical C-bars (2x10 Nos)
-                sg["bar_line"]["points"] = [[0.0, -0.5, 0.0, 0.0, +240.0, 0.0], [0.0, -0.5, 0.0, 0.0, 0.0, 0.0], [0.0, -0.5, 1.0, 0.0, 0.0, 0.0], [0.0, -0.5, 1.0, 0.0, +240.0, 0.0]]
-                sg["alt_bar_line"] = [[0.0, +0.5, 0.0, 0.0, -240.0, 0.0], [0.0, +0.5, 0.0, 0.0, 0.0, 0.0], [0.0, +0.5, 1.0, 0.0, 0.0, 0.0], [0.0, +0.5, 1.0, 0.0, -240.0, 0.0]]
+                sg["bar_line"]["points"] = [[0.0, -0.5, 0.0, 0.0, +240.0, dz_bot_ab], [0.0, -0.5, 0.0, 0.0, 0.0, dz_bot_ab], [0.0, -0.5, 1.0, 0.0, 0.0, 0.0], [0.0, -0.5, 1.0, 0.0, +240.0, 0.0]]
+                sg["alt_bar_line"] = [[0.0, +0.5, 0.0, 0.0, -240.0, dz_bot_ab], [0.0, +0.5, 0.0, 0.0, 0.0, dz_bot_ab], [0.0, +0.5, 1.0, 0.0, 0.0, 0.0], [0.0, +0.5, 1.0, 0.0, -240.0, 0.0]]
                 sg["dual_face_pair"] = True
                 sg["array_path"]["start"] = [-0.42, 0.0, 0.0, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [+0.42, 0.0, 0.0, 0.0, 0.0, 0.0]
@@ -2491,6 +2587,8 @@ def normalize_raw_spray_group(
         "adapt_pier_cap_soffit": bool(raw_sg.get("adapt_pier_cap_soffit", False)),
         "adapt_circular_chord": bool(raw_sg.get("adapt_circular_chord", False)),
         "adapt_psci_3zone": bool(raw_sg.get("adapt_psci_3zone", False)),
+        "adapt_sloped_raft_top": bool(raw_sg.get("adapt_sloped_raft_top", False)),
+        "ring_z_levels_nz": [round(float(v), 4) for v in raw_sg["ring_z_levels_nz"]] if isinstance(raw_sg.get("ring_z_levels_nz"), list) and raw_sg["ring_z_levels_nz"] else None,
         "grid_x_offsets": [round(float(v), 4) for v in raw_sg["grid_x_offsets"]] if isinstance(raw_sg.get("grid_x_offsets"), list) and raw_sg["grid_x_offsets"] else None,
         "grid_y_offsets": [round(float(v), 4) for v in raw_sg["grid_y_offsets"]] if isinstance(raw_sg.get("grid_y_offsets"), list) and raw_sg["grid_y_offsets"] else None,
         "bar_line": {
@@ -2566,9 +2664,10 @@ def _eval_norm6_in_dom(pt6: list[float], dom: dict[str, float], clamp_core: bool
     z = dom["z0"] + nz * dom["hz"] + dz
 
     if clamp_core:
-        # Allow legitimate anchorage hooks inside adjoining slab/cap when sub_domain is dirt_wall, box_wall, crash_barrier, or pile_shaft
-        pad_x = 340.0 if abs(dx) > 120.0 else 16.0
-        z_lo = dom["z0"] - (float(dom.get("anch_depth", 0.0)) + 20.0 if dom.get("mirror_x") else 16.0)
+        # Allow legitimate anchorage hooks inside adjoining slab/cap/steining when sub_domain is dirt_wall, box_wall, crash_barrier, steining_inner, or pile_shaft
+        pad_x = 340.0 if abs(dx) >= 80.0 else 16.0
+        z_embed = float(dom.get("starter_embed_mm") or 0.0)
+        z_lo = dom["z0"] - (float(dom.get("anch_depth", 0.0)) + 20.0 if dom.get("mirror_x") else max(16.0, z_embed + 16.0))
         x = max(dom["cx"] - 0.5 * dom["wx"] - pad_x, min(dom["cx"] + 0.5 * dom["wx"] + pad_x, x))
         y = max(dom["cy"] - 0.5 * dom["ly"] - 16.0, min(dom["cy"] + 0.5 * dom["ly"] + 16.0, y))
         z = max(z_lo, min(dom["z0"] + dom["hz"] + 16.0, z))
@@ -2606,6 +2705,24 @@ def evaluate_spray_groups_3d(
         frac = min(1.0, (ax - r_half) / max(1.0, 0.5 * cap_l - r_half))
         return cov + frac * (cap_d - d_tip)
 
+    def _sloped_raft_top_z(x_mm: float, dom_d: dict[str, Any]) -> float:
+        fx_s = float(dom_d.get("fx_full") or (dom_d["wx"] + 2.0 * cov))
+        fd_s = float(dom_d.get("full_d") or (dom_d["hz"] + 2.0 * cov))
+        ed_s = float(dom_d.get("edge_d") or fd_s)
+        toe_s = float(dom_d.get("toe_l") or 0.20 * fx_s)
+        stm_s = float(dom_d.get("stem_t") or 1000.0)
+        x_l = -0.5 * fx_s
+        x_r = +0.5 * fx_s
+        x_s0 = x_l + toe_s
+        x_s1 = x_s0 + stm_s
+        if x_mm <= x_s0:
+            fr = max(0.0, min(1.0, (x_mm - x_l) / max(1.0, x_s0 - x_l)))
+            return ed_s + fr * (fd_s - ed_s)
+        if x_mm <= x_s1:
+            return fd_s
+        fr = max(0.0, min(1.0, (x_r - x_mm) / max(1.0, x_r - x_s1)))
+        return ed_s + fr * (fd_s - ed_s)
+
     groups_out: list[dict[str, Any]] = []
     total_steel_kg = 0.0
     hysd_steel_kg = 0.0
@@ -2633,6 +2750,7 @@ def evaluate_spray_groups_3d(
         array_path_mm: list[tuple[float, float, float]] = []
         true_bar_count = 0
         sample_cut_mm = 0.0
+        exact_alt_wt_kg = 0.0
 
         for d_idx, dom in enumerate(doms):
             if kind == "pt_parabolic":
@@ -2789,10 +2907,18 @@ def evaluate_spray_groups_3d(
                     pts_h.append((round(dom["cx"] + r_h * math.cos(a), 1), round(dom["cy"] + r_h * math.sin(a), 1), round(z0_h, 1)))
                 z_cur = z0_h
                 ang = 0.0
-                vis_floor = max(pitch, h_len / max(60.0, float(max_vis_per_instance)))
+                max_turns_vis = max(60.0, float(max_vis_per_instance))
+                true_turns_vis = (
+                    (0.44 * h_len / max(40.0, pitch) + 0.56 * h_len / max(40.0, mid_pitch))
+                    if g_mode == "zoned_gap"
+                    else (h_len / max(40.0, pitch))
+                )
+                vis_scale = max(1.0, true_turns_vis / max_turns_vis)
+                p_end_vis = pitch * vis_scale
+                p_mid_vis = mid_pitch * vis_scale
                 while z_cur < z1_h - 1.0:
                     in_hinge = (g_mode == "zoned_gap") and ((z_cur - z0_h) < 0.22 * h_len or (z1_h - z_cur) < 0.22 * h_len)
-                    p_here = max(vis_floor, pitch if in_hinge else mid_pitch)
+                    p_here = p_end_vis if in_hinge else p_mid_vis
                     dz_step = p_here / 14.0
                     z_cur = min(z1_h, z_cur + dz_step)
                     ang += 2.0 * PI / 14.0
@@ -2811,31 +2937,58 @@ def evaluate_spray_groups_3d(
             if kind == "ring":
                 r_ring = max(80.0, dom["r_core"] - float(ap.get("radius_offset_mm") or 16.0))
                 circum = 2.0 * PI * r_ring
-                n_bars = gp["count"] if g_mode == "count" else max(6, int(round(circum / max(75.0, float(gp["gap_mm"])))))
-                true_bar_count += n_bars
+                n_bars = gp["count"] if g_mode == "count" else max(6, int(math.floor(circum / max(75.0, float(gp["gap_mm"])) + 0.5)))
+                z_tiers = sg.get("ring_z_levels_nz")
+                n_tiers = len(z_tiers) if isinstance(z_tiers, list) and z_tiers else 1
+                true_bar_count += n_bars * n_tiers
                 base_bar = [_eval_norm6_in_dom(pt, {**dom, "cx": 0.0, "cy": 0.0}, clamp_core=False) for pt in bl["points"]]
                 alt_ring_bar = [_eval_norm6_in_dom(pt, {**dom, "cx": 0.0, "cy": 0.0}, clamp_core=False) for pt in alt_pts6] if alt_pts6 else None
-                avg_ring_len = 0.5 * (polyline_len_mm(base_bar) + polyline_len_mm(alt_ring_bar)) if alt_ring_bar else polyline_len_mm(base_bar)
+                len_base_r = polyline_len_mm(base_bar)
+                len_alt_r = polyline_len_mm(alt_ring_bar) if alt_ring_bar else len_base_r
+                avg_ring_len = 0.5 * (len_base_r + len_alt_r) if alt_ring_bar else len_base_r
                 sample_cut_mm = max(sample_cut_mm, avg_ring_len)
-                vis_n = min(n_bars, max_vis_per_instance)
+                if alt_dia > 0:
+                    tot_r = n_bars * n_tiers
+                    exact_alt_wt_kg += ((tot_r + 1) // 2) * (len_base_r / 1000.0) * unit_wt_kg_m(dia) + (tot_r // 2) * (len_alt_r / 1000.0) * unit_wt_kg_m(alt_dia)
                 if d_idx == 0:
                     array_path_mm = [
                         (round(dom["cx"] + r_ring * math.cos(2.0 * PI * k / 32.0), 1), round(dom["cy"] + r_ring * math.sin(2.0 * PI * k / 32.0), 1), round(dom["z0"] + 0.5 * dom["hz"], 1))
                         for k in range(33)
                     ]
-                for i in range(vis_n):
-                    ang = 2.0 * PI * i / vis_n
-                    ca, sa = math.cos(ang), math.sin(ang)
-                    src_ring = alt_ring_bar if (alt_ring_bar is not None and i % 2 == 1) else base_bar
-                    rot_bar: list[tuple[float, float, float]] = []
-                    for bx, by, bz in src_ring:
-                        # `bx` in base_bar is near +r_ring; rotate around (0,0) then shift to (dom.cx, dom.cy)
-                        rx = dom["cx"] + bx * ca - by * sa
-                        ry = dom["cy"] + bx * sa + by * ca
-                        rot_bar.append((round(rx, 1), round(ry, 1), round(bz, 1)))
-                    polylines_all.append(rot_bar)
-                    if d_idx == 0 and i == 0:
-                        master_bar_mm = rot_bar
+                if isinstance(z_tiers, list) and z_tiers:
+                    vis_tiers_n = min(n_tiers, max(2, int(max_vis_per_instance) // max(4, min(n_bars, 8))))
+                    vis_tier_idxs = list(range(n_tiers)) if vis_tiers_n >= n_tiers else [int(math.floor(k * (n_tiers - 1) / max(1, vis_tiers_n - 1) + 0.5)) for k in range(vis_tiers_n)]
+                    vis_n = min(n_bars, max(4, int(max_vis_per_instance) // max(1, len(vis_tier_idxs))))
+                    for t_pos, t_i in enumerate(vis_tier_idxs):
+                        z_shift_t = float(z_tiers[t_i]) * dom["hz"]
+                        ang_off_t = (PI / vis_n) if (t_i % 2 == 1) else 0.0
+                        for i in range(vis_n):
+                            ang = 2.0 * PI * i / vis_n + ang_off_t
+                            ca, sa = math.cos(ang), math.sin(ang)
+                            src_ring = alt_ring_bar if (alt_ring_bar is not None and i % 2 == 1) else base_bar
+                            rot_bar: list[tuple[float, float, float]] = []
+                            for bx, by, bz in src_ring:
+                                rx = dom["cx"] + bx * ca - by * sa
+                                ry = dom["cy"] + bx * sa + by * ca
+                                rot_bar.append((round(rx, 1), round(ry, 1), round(bz + z_shift_t, 1)))
+                            polylines_all.append(rot_bar)
+                            if d_idx == 0 and t_pos == 0 and i == 0:
+                                master_bar_mm = rot_bar
+                else:
+                    vis_n = min(n_bars, max_vis_per_instance)
+                    for i in range(vis_n):
+                        ang = 2.0 * PI * i / vis_n
+                        ca, sa = math.cos(ang), math.sin(ang)
+                        src_ring = alt_ring_bar if (alt_ring_bar is not None and i % 2 == 1) else base_bar
+                        rot_bar = []
+                        for bx, by, bz in src_ring:
+                            # `bx` in base_bar is near +r_ring; rotate around (0,0) then shift to (dom.cx, dom.cy)
+                            rx = dom["cx"] + bx * ca - by * sa
+                            ry = dom["cy"] + bx * sa + by * ca
+                            rot_bar.append((round(rx, 1), round(ry, 1), round(bz, 1)))
+                        polylines_all.append(rot_bar)
+                        if d_idx == 0 and i == 0:
+                            master_bar_mm = rot_bar
                 continue
 
             if kind == "perimeter_rect":
@@ -2859,8 +3012,12 @@ def evaluate_spray_groups_3d(
                     stations.append((+hx, yy, -1.0, 0.0))
                 base_bar = [_eval_norm6_in_dom(pt, {**dom, "cx": 0.0, "cy": 0.0}, clamp_core=False) for pt in bl["points"]]
                 alt_rect_bar = [_eval_norm6_in_dom(pt, {**dom, "cx": 0.0, "cy": 0.0}, clamp_core=False) for pt in alt_pts6] if alt_pts6 else None
-                avg_rect_len = 0.5 * (polyline_len_mm(base_bar) + polyline_len_mm(alt_rect_bar)) if alt_rect_bar else polyline_len_mm(base_bar)
+                len_base_pr = polyline_len_mm(base_bar)
+                len_alt_pr = polyline_len_mm(alt_rect_bar) if alt_rect_bar else len_base_pr
+                avg_rect_len = 0.5 * (len_base_pr + len_alt_pr) if alt_rect_bar else len_base_pr
                 sample_cut_mm = max(sample_cut_mm, avg_rect_len)
+                if alt_dia > 0:
+                    exact_alt_wt_kg += ((n_bars + 1) // 2) * (len_base_pr / 1000.0) * unit_wt_kg_m(dia) + (n_bars // 2) * (len_alt_pr / 1000.0) * unit_wt_kg_m(alt_dia)
                 if d_idx == 0:
                     zc = dom["z0"] + 0.5 * dom["hz"]
                     array_path_mm = [(dom["cx"] - hx, dom["cy"] - hy, zc), (dom["cx"] + hx, dom["cy"] - hy, zc), (dom["cx"] + hx, dom["cy"] + hy, zc), (dom["cx"] - hx, dom["cy"] + hy, zc), (dom["cx"] - hx, dom["cy"] - hy, zc)]
@@ -3194,12 +3351,24 @@ def evaluate_spray_groups_3d(
                 ([(float(pt[0]), float(pt[1]), float(pt[2])) for pt in alt_pts6] if bl.get("coord_mode") == "mm_abs" else [_eval_norm6_in_dom(pt, dom) for pt in alt_pts6])
                 if alt_pts6 else None
             )
-            avg_lin_len = 0.5 * (polyline_len_mm(base_bar) + polyline_len_mm(alt_bar)) if alt_bar else polyline_len_mm(base_bar)
+            len_base_lin = polyline_len_mm(base_bar)
+            len_alt_lin = polyline_len_mm(alt_bar) if alt_bar else len_base_lin
+            avg_lin_len = 0.5 * (len_base_lin + len_alt_lin) if alt_bar else len_base_lin
             if sg.get("adapt_circular_chord"):
                 # True circular-cap chord average (~0.84 * diameter + end U-hooks)
                 r_ch = max(150.0, dom["r_core"] - 15.0)
                 hk_est = max(0.0, avg_lin_len - 2.0 * r_ch)
                 avg_lin_len = 0.84 * (2.0 * r_ch) + hk_est
+                len_base_lin = 0.84 * (2.0 * r_ch) + max(0.0, len_base_lin - 2.0 * r_ch)
+                len_alt_lin = 0.84 * (2.0 * r_ch) + max(0.0, len_alt_lin - 2.0 * r_ch)
+            if cid == "open_footing" and sg.get("adapt_sloped_raft_top") and sg["role"] == "ped_tie" and dom.get("is_sloped_raft"):
+                gx_eval = [v * dom["wx"] for v in grid_xs] if grid_xs else [0.0]
+                avg_lin_len = sum(
+                    max(120.0, _sloped_raft_top_z(dom["cx"] + g_dx_e, dom) - cov - 25.0 - dom["z0"]) + 140.0
+                    for g_dx_e in gx_eval
+                ) / float(len(gx_eval))
+                len_base_lin = avg_lin_len
+                len_alt_lin = avg_lin_len
             if cid == "psci_girder" and sg.get("adapt_psci_3zone") and dom.get("bulb_wx"):
                 sp_3z = float(dom.get("sp_len", 44500.0))
                 eb_3z = float(dom.get("eb_len", 2300.0))
@@ -3228,6 +3397,16 @@ def evaluate_spray_groups_3d(
             else:
                 true_bar_count += len(t_list) * leg_mult * pair_mult * grid_mult * mirror_mult
                 sample_cut_mm = max(sample_cut_mm, avg_lin_len)
+                if alt_dia > 0 and sg["role"] != "pt_tendon":
+                    n_t_lin = len(t_list)
+                    mult_lin = leg_mult * grid_mult * mirror_mult
+                    if dual_pair:
+                        n_ev_lin = n_t_lin * mult_lin
+                        n_od_lin = n_t_lin * mult_lin
+                    else:
+                        n_ev_lin = ((n_t_lin + 1) // 2) * mult_lin
+                        n_od_lin = (n_t_lin // 2) * mult_lin
+                    exact_alt_wt_kg += n_ev_lin * (len_base_lin / 1000.0) * unit_wt_kg_m(dia) + n_od_lin * (len_alt_lin / 1000.0) * unit_wt_kg_m(alt_dia)
             ref_bx = 0.5 * (min(b[0] for b in base_bar) + max(b[0] for b in base_bar)) if base_bar else mid_pt[0]
             ref_by = 0.5 * (min(b[1] for b in base_bar) + max(b[1] for b in base_bar)) if base_bar else mid_pt[1]
             ref_bz = 0.5 * (min(b[2] for b in base_bar) + max(b[2] for b in base_bar)) if base_bar else mid_pt[2]
@@ -3323,6 +3502,16 @@ def evaluate_spray_groups_3d(
                                     zz = z_sof
                                 else:
                                     zz = max(z_sof + 40.0, min(dom["z0"] + dom["hz"], zz))
+                            if cid == "open_footing" and sg.get("adapt_sloped_raft_top") and dom.get("is_sloped_raft"):
+                                z_top_loc = _sloped_raft_top_z(xx, dom)
+                                if sg["role"] == "top_bar":
+                                    z_shift_rf = z_top_loc - float(dom.get("full_d") or (dom["hz"] + 2.0 * cov))
+                                    zz = max(dom["z0"] + 30.0, zz + z_shift_rf)
+                                elif sg["role"] == "ped_tie":
+                                    if bz > dom["z0"] + 0.5 * dom["hz"]:
+                                        zz = max(dom["z0"] + 120.0, z_top_loc - cov - 25.0)
+                                    else:
+                                        zz = dom["z0"]
                             sprayed_bar.append((round(xx, 1), round(yy, 1), round(zz, 1)))
                         if sg.get("adapt_circular_chord"):
                             sprayed_bar = _apply_circular_chord(sprayed_bar, px, py)
@@ -3384,8 +3573,15 @@ def evaluate_spray_groups_3d(
         is_pt_grp = (sg["role"] == "pt_tendon" or kind == "pt_parabolic")
         strands_c = max(1, int(sg.get("strands_per_cable") or (19 if cid == "psc_box_1cell" else (7 if cid == "solid_slab" else 12)))) if is_pt_grp else 0
         # IS:14268 Class-II 15.2 mm 7-wire LRPC strand = 1.102 kg/m per strand!
-        u_wt = round(strands_c * 1.102, 3) if is_pt_grp else round(unit_wt_kg_m(eff_dia), 3)
-        wt_kg = round(true_bar_count * cut_m * u_wt, 2)
+        if is_pt_grp:
+            u_wt = round(strands_c * 1.102, 3)
+            wt_kg = round(true_bar_count * cut_m * u_wt, 2)
+        elif alt_dia > 0 and exact_alt_wt_kg > 0.0:
+            wt_kg = round(exact_alt_wt_kg, 2)
+            u_wt = round(wt_kg / max(0.001, true_bar_count * cut_m), 3)
+        else:
+            u_wt = round(unit_wt_kg_m(eff_dia), 3)
+            wt_kg = round(true_bar_count * cut_m * u_wt, 2)
         total_steel_kg += wt_kg
         steel_class, zone_tag = _classify_steel_zone(cid, sg["role"], sub_dom)
         if steel_class == "PRESTRESSED_HTS":

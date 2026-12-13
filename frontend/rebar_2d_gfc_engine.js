@@ -49,6 +49,70 @@
     return pts;
   }
 
+  function clipPolyVMin(pts, vMin) {
+    if (!Array.isArray(pts) || pts.length < 2) return [];
+    const runs = [];
+    let cur = [];
+    for (let k = 0; k < pts.length - 1; k++) {
+      const u0 = Number(pts[k][0]), v0 = Number(pts[k][1]);
+      const u1 = Number(pts[k + 1][0]), v1 = Number(pts[k + 1][1]);
+      const in0 = v0 >= vMin - 1e-6;
+      const in1 = v1 >= vMin - 1e-6;
+      if (in0 && in1) {
+        if (!cur.length) cur.push([u0, v0]);
+        cur.push([u1, v1]);
+      } else if (in0 && !in1) {
+        const denom = v1 - v0;
+        const t = Math.abs(denom) > 1e-9 ? clamp((vMin - v0) / denom, 0, 1) : 0;
+        const hit = [u0 + t * (u1 - u0), vMin];
+        if (!cur.length) cur.push([u0, v0]);
+        if (Math.hypot(hit[0] - cur[cur.length - 1][0], hit[1] - cur[cur.length - 1][1]) > 0.2) cur.push(hit);
+        if (cur.length >= 2) runs.push(cur);
+        cur = [];
+      } else if (!in0 && in1) {
+        const denom = v1 - v0;
+        const t = Math.abs(denom) > 1e-9 ? clamp((vMin - v0) / denom, 0, 1) : 1;
+        const hit = [u0 + t * (u1 - u0), vMin];
+        cur = [hit];
+        if (Math.hypot(u1 - hit[0], v1 - hit[1]) > 0.2) cur.push([u1, v1]);
+      } else {
+        if (cur.length >= 2) runs.push(cur);
+        cur = [];
+      }
+    }
+    if (cur.length >= 2) runs.push(cur);
+    return runs;
+  }
+
+  function extractInPlaneRun(poly, nAx, uAx, vAx, tolN = 15) {
+    if (!Array.isArray(poly) || poly.length < 2) return null;
+    let bestLen = 0, bestPts = [], bestNVals = [];
+    let curPts = [], curNVals = [], curLen = 0;
+    for (let k = 0; k < poly.length - 1; k++) {
+      const p0 = poly[k], p1 = poly[k + 1];
+      const n0 = Number(p0[nAx]), n1 = Number(p1[nAx]);
+      if (Math.abs(n1 - n0) <= tolN) {
+        const u0 = Number(p0[uAx]), v0 = Number(p0[vAx]);
+        const u1 = Number(p1[uAx]), v1 = Number(p1[vAx]);
+        if (!curPts.length) { curPts = [[u0, v0]]; curNVals = [n0]; }
+        curPts.push([u1, v1]);
+        curNVals.push(n1);
+        curLen += Math.hypot(u1 - u0, v1 - v0);
+      } else {
+        if (curLen > bestLen && curPts.length >= 2) {
+          bestLen = curLen; bestPts = curPts; bestNVals = curNVals;
+        }
+        curPts = []; curNVals = []; curLen = 0;
+      }
+    }
+    if (curLen > bestLen && curPts.length >= 2) {
+      bestLen = curLen; bestPts = curPts; bestNVals = curNVals;
+    }
+    if (bestLen < 250 || bestPts.length < 2) return null;
+    const minN = Math.min(...bestNVals), maxN = Math.max(...bestNVals);
+    return { runLen: bestLen, runN: 0.5 * (minN + maxN), runPts: bestPts };
+  }
+
   // =========================================================================
   // 1. EXACT 1:1 MM CONCRETE GEOMETRY & VIEW SPECS FOR ALL 13 COMPONENTS
   //    Coordinates match `rebar_spray_engine.js::getSubDomainInstancesMm` 1:1!
@@ -694,16 +758,43 @@
 
     if (cid === "pile_cap") {
       const pcX = Number(p.pcX || 5400), pcY = Number(p.pcY || 5400), pcD = Number(p.pcD || 1600);
-      const pDia = Number(p.pileDia || 1200), pLen = Number(p.pileLen || 3200);
+      const pDia = Number(p.pileDia || 1200);
+      const realPileLen = Number(p.pileLen || 3200);
+      const visPileLen = Math.min(realPileLen, 3200);
+      const isPileTrunc = realPileLen > visPileLen + 1;
       const hx = 0.5 * pcX, hy = 0.5 * pcY, pr = 0.5 * pDia;
-      const poX = Math.min(1.25 * pDia, hx - 0.85 * pDia), poY = Math.min(1.25 * pDia, hy - 0.85 * pDia);
+      let poX = Math.max(0, Math.min(1.25 * pDia, hx - 0.85 * pDia));
+      let poY = Math.max(0, Math.min(1.25 * pDia, hy - 0.85 * pDia));
+      if (poX < 0.65 * pDia) poX = 0;
+      if (poY < 0.65 * pDia) poY = 0;
+      const xsDef = poX <= 1e-6 ? [0] : [-poX, poX];
+      const ysDef = poY <= 1e-6 ? [0] : [-poY, poY];
+      const defCenters = [];
+      for (const cy of ysDef) for (const cx of xsDef) defCenters.push([cx, cy]);
       const centers = Array.isArray(p.pileCentersMm) && p.pileCentersMm.length
-        ? p.pileCentersMm
-        : [[-poX, -poY], [poX, -poY], [-poX, poY], [poX, poY]];
-      const uniqX = Array.from(new Set(centers.map(c => Math.round(c[0])))).sort((a, b) => a - b);
-      const elevOut = [rectPoly(-hx, 0, hx, pcD), ...uniqX.map(cx => rectPoly(cx - pr, -pLen, cx + pr, 0))];
+        ? p.pileCentersMm.map(c => [Number(c[0]), Number(c[1])])
+        : defCenters;
+      const uniqX = Array.from(new Set(centers.map(c => Math.round(c[0] * 10) / 10))).sort((a, b) => a - b);
+      const uniqY = Array.from(new Set(centers.map(c => Math.round(c[1] * 10) / 10))).sort((a, b) => a - b);
+      const zEmbed = Math.min(150, 0.25 * pcD);
+      const elevOut = [rectPoly(-hx, 0, hx, pcD), ...uniqX.map(cx => rectPoly(cx - pr, -visPileLen, cx + pr, 0))];
+      const elevDash = uniqX.map(cx => rectPoly(cx - pr, 0, cx + pr, zEmbed));
+      const breakLinesH = isPileTrunc ? uniqX.map(cx => ({ u0: cx - pr, u1: cx + pr, v: -visPileLen })) : [];
       const pileCutY = centers[0] ? centers[0][1] : 0;
-      const pileCutX = centers[0] ? centers[0][0] : 0;
+      const secBZ = -0.45 * visPileLen;
+      const pileLenLbl = `PILE LENGTH = ${fmtMm(realPileLen)} mm`;
+      const topPile = centers.reduce((best, c) => (c[1] > best[1] || (c[1] === best[1] && Math.abs(c[0]) < Math.abs(best[0])) ? c : best), centers[0] || [0, 0]);
+      const leftPile = centers.reduce((best, c) => (c[0] < best[0] || (c[0] === best[0] && Math.abs(c[1]) < Math.abs(best[1])) ? c : best), centers[0] || [0, 0]);
+      const minCx = Math.min(...centers.map(c => c[0])), maxCx = Math.max(...centers.map(c => c[0]));
+      const minCy = Math.min(...centers.map(c => c[1])), maxCy = Math.max(...centers.map(c => c[1]));
+      const dimsHSecB = [
+        { a: topPile[0] - pr, b: topPile[0] + pr, v: maxCy + pr, side: "top", tier: 1, lbl: `PILE Ø ${fmtMm(pDia)} (COV 75)` },
+        ...(uniqX.length >= 2 ? [{ a: uniqX[0], b: uniqX[1], v: minCy - pr, side: "bot", tier: 1, lbl: `PITCH X=${fmtMm(uniqX[1] - uniqX[0])}` }] : []),
+      ];
+      const dimsVSecB = [
+        { a: leftPile[1] - pr, b: leftPile[1] + pr, u: minCx - pr, side: "left", tier: 1, lbl: `Ø ${fmtMm(pDia)}` },
+        ...(uniqY.length >= 2 ? [{ a: uniqY[0], b: uniqY[1], u: maxCx + pr, side: "right", tier: 1, lbl: `PITCH Y=${fmtMm(uniqY[1] - uniqY[0])}` }] : []),
+      ];
       return {
         title: "RCC PILE CAP + BORED PILE CAGES",
         plan: {
@@ -716,54 +807,107 @@
             ...(uniqX.length >= 2 ? [{ a: uniqX[0], b: uniqX[1], v: -hy, side: "bot", tier: 1, lbl: `PITCH=${fmtMm(uniqX[1] - uniqX[0])}` }] : []),
           ],
           dimsV: [{ a: -hy, b: hy, u: -hx, side: "left", tier: 1, lbl: `pcY = ${fmtMm(pcY)}` }],
-          cutA: { v: 0, horiz: true, lbl: "A" },
-          cutB: { u: pileCutX, lbl: "B" },
+          cutA: { v: pileCutY, horiz: true, lbl: "A" },
         },
         elevation: {
           title: "ELEVATION VIEW (PILE CAP & PILE ANCHORAGE)",
           uAxis: 0, vAxis: 2,
-          outlines: elevOut, dashed: [],
+          outlines: elevOut, dashed: elevDash,
+          breakLinesH,
+          clipVMin: isPileTrunc ? -visPileLen : null,
           dimsH: [{ a: -hx, b: hx, v: pcD, side: "top", tier: 1, lbl: `pcX = ${fmtMm(pcX)}` }],
           dimsV: [
             { a: 0, b: pcD, u: -hx, side: "left", tier: 1, lbl: `D=${fmtMm(pcD)}` },
-            { a: -pLen, b: 0, u: -hx, side: "left", tier: 1, lbl: `PILE=${fmtMm(pLen)}` },
+            { a: -visPileLen, b: 0, u: -hx, side: "left", tier: 1, lbl: pileLenLbl },
           ],
-          cutA: { v: 0.5 * pcD, horiz: true, lbl: "A" },
-          cutB: { v: -0.45 * pLen, horiz: true, lbl: "B" },
+          cutB: { v: secBZ, horiz: true, lbl: "B" },
         },
         secA: {
-          title: "SECTION A-A (PILE CAP ELEVATION SECTION)",
+          title: `SECTION A-A (PILE CAP SECTION @ Y=${fmtMm(pileCutY)})`,
           normalAxis: 1, coordMm: pileCutY, bandMm: 280, uAxis: 0, vAxis: 2,
-          outlines: elevOut, voids: [],
+          outlines: elevOut, voids: [], dashed: elevDash,
+          breakLinesH,
+          clipVMin: isPileTrunc ? -visPileLen : null,
           dimsH: [{ a: -hx, b: hx, v: pcD, side: "top", tier: 1, lbl: `pcX = ${fmtMm(pcX)}` }],
-          dimsV: [{ a: 0, b: pcD, u: -hx, side: "left", tier: 1, lbl: `pcD = ${fmtMm(pcD)}` }],
+          dimsV: [
+            { a: 0, b: pcD, u: -hx, side: "left", tier: 1, lbl: `pcD = ${fmtMm(pcD)}` },
+            { a: -visPileLen, b: 0, u: -hx, side: "left", tier: 1, lbl: pileLenLbl },
+          ],
         },
         secB: {
-          title: "SECTION B-B (BORED PILE SHAFT CROSS-SECTION)",
-          normalAxis: 2, coordMm: -0.45 * pLen, bandMm: 260, uAxis: 0, vAxis: 1,
+          title: `SECTION B-B (BORED PILE SHAFT CROSS-SECTION @ Z=${fmtMm(secBZ)})`,
+          normalAxis: 2, coordMm: secBZ, bandMm: 260, uAxis: 0, vAxis: 1,
           outlines: centers.map(([cx, cy]) => circlePoly(cx, cy, pr, 28)), voids: [],
-          dimsH: [{ a: pileCutX - pr, b: pileCutX + pr, v: hy, side: "top", tier: 1, lbl: `PILE Ø ${fmtMm(pDia)}` }],
-          dimsV: [{ a: -hy, b: hy, u: -hx, side: "left", tier: 1, lbl: `pcY = ${fmtMm(pcY)}` }],
-          forceChangeReason: `Pile Cap 2-way mat (depth ${fmtMm(pcD)} mm) vs Circular Pile Shaft cages (Ø ${fmtMm(pDia)} mm)`,
+          dimsH: dimsHSecB,
+          dimsV: dimsVSecB,
+          forceChangeReason: `Pile Cap 2-way mat (depth ${fmtMm(pcD)} mm) vs Circular Pile Shaft cages (Ø ${fmtMm(pDia)} mm, L=${fmtMm(realPileLen)} mm)`,
         },
       };
     }
 
     if (cid === "open_footing") {
       const fx = Number(p.ftX || 4800), fy = Number(p.ftY || 8200), fd = Number(p.ftD || 1200), pedW = Number(p.pedW || 1600);
-      const hx = 0.5 * fx, hy = 0.5 * fy, hp = 0.5 * pedW, pedY = 0.325 * fy, pedH = 550;
-      const secCenter = [rectPoly(-hx, 0, hx, fd), rectPoly(-hp, fd, hp, fd + pedH)];
+      const profRaw = String(p.footing_profile || "").trim().toLowerCase();
+      const prof = ["flat", "sloped", "stepped"].includes(profRaw) ? profRaw : (p.isSlopedRaft ? "sloped" : "flat");
+      const isSloped = prof === "sloped", isStepped = prof === "stepped";
+      const hasPed = Boolean(p.hasPedestal);
+      const hx = 0.5 * fx, hy = 0.5 * fy;
+      const edgeD = (isSloped || isStepped) ? clamp(Number(p.edgeD != null ? p.edgeD : 0.5 * fd), 250, fd) : fd;
+      const toeL = (isSloped || isStepped) ? clamp(Number(p.toeL != null ? p.toeL : 0.20 * fx), 100, Math.max(100, fx - 200)) : 0.5 * Math.max(0, fx - pedW);
+      const stemT = (isSloped || isStepped) ? clamp(Number(p.stemT != null ? p.stemT : 1000), 200, Math.max(200, fx - toeL - 100)) : pedW;
+      const xSt0 = -hx + toeL, xSt1 = xSt0 + stemT;
+      const hp = 0.5 * pedW, pedY = 0.325 * fy, pedH = hasPed ? 550 : 0, pccT = 150;
+
+      let ftgSecPoly;
+      if (isSloped && edgeD < fd - 5) {
+        ftgSecPoly = [[-hx, 0], [hx, 0], [hx, edgeD], [xSt1, fd], [xSt0, fd], [-hx, edgeD]];
+      } else if (isStepped && edgeD < fd - 5) {
+        const xS0 = -hx + 0.5 * toeL;
+        const xS1 = xSt1 + 0.5 * Math.max(100, fx - toeL - stemT);
+        ftgSecPoly = [[-hx, 0], [hx, 0], [hx, edgeD], [xS1, edgeD], [xS1, fd], [xS0, fd], [xS0, edgeD], [-hx, edgeD]];
+      } else {
+        ftgSecPoly = rectPoly(-hx, 0, hx, fd);
+      }
+
+      const pccSec = rectPoly(-hx - pccT, -pccT, hx + pccT, 0);
+      const pccElev = rectPoly(-hy - pccT, -pccT, hy + pccT, 0);
+      const secCenter = hasPed ? [ftgSecPoly, pccSec, rectPoly(-hp, fd, hp, fd + pedH)] : [ftgSecPoly, pccSec];
+      const secEdge = [ftgSecPoly, pccSec];
+      const elevOut = hasPed ? [rectPoly(-hy, 0, hy, fd), pccElev, rectPoly(-pedY, fd, pedY, fd + pedH)] : [rectPoly(-hy, 0, hy, fd), pccElev];
+      const elevDash = ((isSloped || isStepped) && edgeD < fd - 5) ? [[[-hy, edgeD], [hy, edgeD]]] : [];
+      const planDash = hasPed
+        ? [rectPoly(-hp, -pedY, hp, pedY)]
+        : [rectPoly(xSt0, isSloped ? -hy : -pedY, xSt1, isSloped ? hy : pedY)];
+      const profTag = isSloped ? "SLOPED RAFT" : (isStepped ? "STEPPED" : "FLAT");
+
+      const dimsHPlan = [{ a: -hx, b: hx, v: hy, side: "top", tier: 1, lbl: `ftX = ${fmtMm(fx)}` }];
+      if (hasPed) {
+        dimsHPlan.push({ a: -hp, b: hp, v: -hy, side: "bot", tier: 1, lbl: `PED=${fmtMm(pedW)}` });
+      } else if (isSloped || isStepped) {
+        dimsHPlan.push({ a: -hx, b: xSt0, v: -hy, side: "bot", tier: 1, lbl: `TOE=${fmtMm(toeL)}` });
+        dimsHPlan.push({ a: xSt0, b: xSt1, v: -hy, side: "bot", tier: 1, lbl: `STEM=${fmtMm(stemT)}` });
+      }
+
+      const dimsVElev = [{ a: 0, b: fd, u: -hy, side: "left", tier: 1, lbl: `D=${fmtMm(fd)}` }];
+      if (hasPed) dimsVElev.push({ a: fd, b: fd + pedH, u: hy, side: "right", tier: 1, lbl: `PED=${fmtMm(pedH)}` });
+      else if ((isSloped || isStepped) && edgeD < fd - 5) dimsVElev.push({ a: 0, b: edgeD, u: hy, side: "right", tier: 1, lbl: `EDGE=${fmtMm(edgeD)}` });
+      dimsVElev.push({ a: -pccT, b: 0, u: -hy - pccT, side: "left", tier: 2, lbl: "PCC=150" });
+
+      const dimsHSecA = [{ a: -hx, b: hx, v: fd + pedH, side: "top", tier: 1, lbl: `ftX = ${fmtMm(fx)}` }];
+      if (hasPed) dimsHSecA.push({ a: -hp, b: hp, v: fd + pedH, side: "top", tier: 2, lbl: `PED=${fmtMm(pedW)}` });
+      else if (isSloped || isStepped) dimsHSecA.push({ a: xSt0, b: xSt1, v: fd, side: "top", tier: 2, lbl: `STEM=${fmtMm(stemT)}` });
+
+      const dimsVSec = [{ a: 0, b: fd, u: -hx, side: "left", tier: 1, lbl: `D=${fmtMm(fd)}` }];
+      if ((isSloped || isStepped) && edgeD < fd - 5) dimsVSec.push({ a: 0, b: edgeD, u: hx, side: "right", tier: 1, lbl: `EDGE=${fmtMm(edgeD)}` });
+
       return {
-        title: "OPEN SPREAD FOOTING + PIER/ABUTMENT PEDESTAL",
+        title: `OPEN SPREAD FOOTING (${profTag})${hasPed ? " + PEDESTAL" : ""}`,
         plan: {
-          title: "PLAN VIEW (FOOTING MAT & PEDESTAL)",
+          title: "PLAN VIEW (FOOTING MAT & STEM ZONE)",
           uAxis: 0, vAxis: 1,
           outlines: [rectPoly(-hx, -hy, hx, hy)],
-          dashed: [rectPoly(-hp, -pedY, hp, pedY)],
-          dimsH: [
-            { a: -hx, b: hx, v: hy, side: "top", tier: 1, lbl: `ftX = ${fmtMm(fx)}` },
-            { a: -hp, b: hp, v: -hy, side: "bot", tier: 1, lbl: `PED=${fmtMm(pedW)}` },
-          ],
+          dashed: planDash,
+          dimsH: dimsHPlan,
           dimsV: [{ a: -hy, b: hy, u: -hx, side: "left", tier: 1, lbl: `ftY = ${fmtMm(fy)}` }],
           cutA: { v: 0, horiz: true, lbl: "A" },
           cutB: { v: -0.42 * fy, horiz: true, lbl: "B" },
@@ -771,90 +915,116 @@
         elevation: {
           title: "LONGITUDINAL ELEVATION (ALONG FOOTING LENGTH)",
           uAxis: 1, vAxis: 2,
-          outlines: [rectPoly(-hy, 0, hy, fd), rectPoly(-pedY, fd, pedY, fd + pedH)],
-          dashed: [],
+          outlines: elevOut,
+          dashed: elevDash,
           dimsH: [{ a: -hy, b: hy, v: fd + pedH, side: "top", tier: 1, lbl: `ftY = ${fmtMm(fy)}` }],
-          dimsV: [
-            { a: 0, b: fd, u: -hy, side: "left", tier: 1, lbl: `D=${fmtMm(fd)}` },
-            { a: fd, b: fd + pedH, u: hy, side: "right", tier: 1, lbl: `PED=${fmtMm(pedH)}` },
-          ],
+          dimsV: dimsVElev,
           cutA: { u: 0, lbl: "A" },
           cutB: { u: -0.42 * fy, lbl: "B" },
         },
         secA: {
-          title: "SECTION A-A (THROUGH PEDESTAL & STARTERS)",
+          title: `SECTION A-A (${profTag} PROFILE & STARTERS)`,
           normalAxis: 1, coordMm: 0, bandMm: 220, uAxis: 0, vAxis: 2,
           outlines: secCenter, voids: [],
-          dimsH: [
-            { a: -hx, b: hx, v: fd + pedH, side: "top", tier: 1, lbl: `ftX = ${fmtMm(fx)}` },
-            { a: -hp, b: hp, v: fd + pedH, side: "top", tier: 2, lbl: `PED=${fmtMm(pedW)}` },
-          ],
-          dimsV: [{ a: 0, b: fd, u: -hx, side: "left", tier: 1, lbl: `D=${fmtMm(fd)}` }],
+          dimsH: dimsHSecA,
+          dimsV: dimsVSec,
         },
         secB: {
           title: "SECTION B-B (OUTER FOOTING EDGE — PURE MAT)",
           normalAxis: 1, coordMm: -0.42 * fy, bandMm: 220, uAxis: 0, vAxis: 2,
-          outlines: [rectPoly(-hx, 0, hx, fd)], voids: [],
+          outlines: secEdge, voids: [],
           dimsH: [{ a: -hx, b: hx, v: fd, side: "top", tier: 1, lbl: `ftX = ${fmtMm(fx)}` }],
-          dimsV: [{ a: 0, b: fd, u: -hx, side: "left", tier: 1, lbl: `D=${fmtMm(fd)}` }],
-          forceChangeReason: `Center section carries pedestal + starter dowels; outer edge carries bottom/top mats only`,
+          dimsV: dimsVSec,
+          forceChangeReason: `Center section carries stem starter dowels${hasPed ? " + pedestal" : ""}; outer edge carries bottom/top mats only`,
         },
       };
     }
 
     if (cid === "well_caisson") {
-      const wd = Number(p.wellDia || 7000), stT = Number(p.steinT || 1100), wh = Number(p.wellH || 14000), cd = Number(p.capD || 1800);
+      const wd = Number(p.wellDia || 7000), stT = Number(p.steinT || p.steiningT || 1100);
+      const wh = Number(p.wellH || 14000), cd = Number(p.capD || 1800);
+      const nWells = Math.max(1, Math.round(Number(p.nWells || p.n_wells || 1)));
+      const wellSp = Number(p.wellSp || p.wellSpacing || (wd + 1200));
+      const wellXs = Array.from({ length: nWells }, (_, i) => (-0.5 * (nWells - 1) + i) * wellSp);
       const rO = 0.5 * wd, rI = Math.max(500, rO - stT);
-      const curbH = Math.min(2000, Math.round(0.22 * wh)), rCut = Math.max(rI + 200, rO - 180);
-      const cOut = circlePoly(0, 0, rO), cIn = circlePoly(0, 0, rI);
+      const capDia = Math.max(wd + 400, Number(p.capDia || (wd + 400)));
+      const rCap = 0.5 * capDia;
+      let curbH = Math.min(2000, Math.max(1200, Math.round(0.28 * wd), Math.min(2000, Math.round(0.22 * wh))));
+      curbH = Math.min(curbH, Math.max(900, 0.35 * wh));
+      const rCut = Math.max(rI + 200, rO - 180);
+      const botPlugH = Math.min(wh * 0.25, Math.max(curbH + 400, 1800));
+      const topPlugH = Math.min(400, Math.max(300, 0.03 * wh));
+      const secBZ = wh + 0.15 * cd;
+
+      const capPlanPoly = nWells === 1
+        ? circlePoly(0, 0, rCap)
+        : rectPoly(wellXs[0] - rCap, -rCap, wellXs[wellXs.length - 1] + rCap, rCap);
+      const cOuts = wellXs.map(wx => circlePoly(wx, 0, rO));
+      const cIns = wellXs.map(wx => circlePoly(wx, 0, rI));
+      const elevCapX0 = wellXs[0] - rCap, elevCapX1 = wellXs[wellXs.length - 1] + rCap;
+      const elevOutlines = [
+        ...wellXs.map(wx => rectPoly(wx - rO, 0, wx + rO, wh)),
+        rectPoly(elevCapX0, wh, elevCapX1, wh + cd),
+      ];
+      const elevDashed = [];
+      for (const wx of wellXs) {
+        elevDashed.push(
+          [[wx - rCut, 0], [wx - rI, curbH], [wx - rI, wh]],
+          [[wx + rCut, 0], [wx + rI, curbH], [wx + rI, wh]],
+          [[wx - rO, curbH], [wx + rO, curbH]],
+          [[wx - rI, botPlugH], [wx + rI, botPlugH]],
+          [[wx - rI, wh - topPlugH], [wx + rI, wh - topPlugH]],
+        );
+      }
+      const dimsHPlan = [
+        { a: elevCapX0, b: elevCapX1, v: rCap, side: "top", tier: 1, lbl: `CAP ${nWells >= 2 ? "L" : "Ø"} ${fmtMm(elevCapX1 - elevCapX0)}` },
+        { a: wellXs[0] + rI, b: wellXs[0] + rO, v: -rCap, side: "bot", tier: 1, lbl: `t=${fmtMm(stT)}` },
+      ];
+      if (nWells >= 2) dimsHPlan.push({ a: wellXs[0], b: wellXs[1], v: -rCap, side: "bot", tier: 2, lbl: `WELL c/c ${fmtMm(wellSp)}` });
       return {
-        title: "CIRCULAR WELL CAISSON (STEINING, TAPERED WELL CURB & CAP)",
+        title: `${nWells >= 2 ? `TWIN (${nWells}×) ` : ""}CIRCULAR WELL CAISSON (STEINING, 37° CURB, PLUGS & CAP)`,
         plan: {
-          title: "PLAN VIEW (WELL CAP & HOLLOW STEINING)",
+          title: "PLAN VIEW (OVERHANGING WELL CAP & HOLLOW STEINING)",
           uAxis: 0, vAxis: 1,
-          outlines: [cOut], dashed: [cIn],
-          dimsH: [
-            { a: -rO, b: rO, v: rO, side: "top", tier: 1, lbl: `WELL Ø ${fmtMm(wd)}` },
-            { a: rI, b: rO, v: -rO, side: "bot", tier: 1, lbl: `t=${fmtMm(stT)}` },
-          ],
-          dimsV: [{ a: -rO, b: rO, u: -rO, side: "left", tier: 1, lbl: `Ø ${fmtMm(wd)}` }],
+          outlines: [capPlanPoly], dashed: [...cOuts, ...cIns],
+          dimsH: dimsHPlan,
+          dimsV: [{ a: -rCap, b: rCap, u: elevCapX0, side: "left", tier: 1, lbl: `CAP Ø ${fmtMm(capDia)}` }],
         },
         elevation: {
-          title: "VERTICAL ELEVATION (STEINING, 37° WELL CURB & CAP)",
+          title: "VERTICAL ELEVATION (STEINING, 37° WELL CURB, PLUGS & OVERHANG CAP)",
           uAxis: 0, vAxis: 2,
-          outlines: [rectPoly(-rO, 0, rO, wh + cd)],
-          dashed: [
-            [[-rCut, 0], [-rI, curbH], [-rI, wh]],
-            [[rCut, 0], [rI, curbH], [rI, wh]],
-            [[-rO, curbH], [rO, curbH]],
-            [[-rO, wh], [rO, wh]],
+          outlines: elevOutlines,
+          dashed: elevDashed,
+          dimsH: [
+            { a: elevCapX0, b: elevCapX1, v: wh + cd, side: "top", tier: 1, lbl: `CAP ${fmtMm(elevCapX1 - elevCapX0)}` },
+            { a: wellXs[0] - rO, b: wellXs[0] + rO, v: 0, side: "bot", tier: 1, lbl: `WELL Ø ${fmtMm(wd)}` },
           ],
-          dimsH: [{ a: -rO, b: rO, v: wh + cd, side: "top", tier: 1, lbl: `Ø ${fmtMm(wd)}` }],
           dimsV: [
-            { a: 0, b: curbH, u: rO, side: "right", tier: 1, lbl: `CURB=${fmtMm(curbH)}` },
-            { a: 0, b: wh, u: -rO, side: "left", tier: 1, lbl: `H=${fmtMm(wh)}` },
-            { a: wh, b: wh + cd, u: -rO, side: "left", tier: 1, lbl: `CAP=${fmtMm(cd)}` },
+            { a: 0, b: curbH, u: elevCapX1, side: "right", tier: 1, lbl: `CURB=${fmtMm(curbH)}` },
+            { a: 0, b: botPlugH, u: elevCapX1, side: "right", tier: 2, lbl: `B.PLUG=${fmtMm(botPlugH)}` },
+            { a: 0, b: wh, u: elevCapX0, side: "left", tier: 1, lbl: `H=${fmtMm(wh)}` },
+            { a: wh, b: wh + cd, u: elevCapX0, side: "left", tier: 1, lbl: `CAP=${fmtMm(cd)}` },
           ],
           cutA: { v: 0.50 * wh, horiz: true, lbl: "A" },
-          cutB: { v: wh + 0.50 * cd, horiz: true, lbl: "B" },
+          cutB: { v: secBZ, horiz: true, lbl: "B" },
         },
         secA: {
           title: "SECTION A-A (HOLLOW STEINING SECTION)",
           normalAxis: 2, coordMm: 0.50 * wh, bandMm: 350, uAxis: 0, vAxis: 1,
-          outlines: [cOut], voids: [cIn],
+          outlines: cOuts, voids: cIns,
           dimsH: [
-            { a: -rO, b: rO, v: rO, side: "top", tier: 1, lbl: `Ø ${fmtMm(wd)}` },
-            { a: rI, b: rO, v: -rO, side: "bot", tier: 1, lbl: `t=${fmtMm(stT)}` },
+            { a: wellXs[0] - rO, b: wellXs[0] + rO, v: rO, side: "top", tier: 1, lbl: `Ø ${fmtMm(wd)}` },
+            { a: wellXs[0] + rI, b: wellXs[0] + rO, v: -rO, side: "bot", tier: 1, lbl: `t=${fmtMm(stT)}` },
           ],
-          dimsV: [{ a: -rO, b: rO, u: -rO, side: "left", tier: 1, lbl: `Ø ${fmtMm(wd)}` }],
+          dimsV: [{ a: -rO, b: rO, u: wellXs[0] - rO, side: "left", tier: 1, lbl: `Ø ${fmtMm(wd)}` }],
         },
         secB: {
           title: "SECTION B-B (SOLID WELL CAP MAT)",
-          normalAxis: 2, coordMm: wh + 0.50 * cd, bandMm: 300, uAxis: 0, vAxis: 1,
-          outlines: [cOut], voids: [],
-          dimsH: [{ a: -rO, b: rO, v: rO, side: "top", tier: 1, lbl: `CAP Ø ${fmtMm(wd)}` }],
-          dimsV: [{ a: -rO, b: rO, u: -rO, side: "left", tier: 1, lbl: `Ø ${fmtMm(wd)}` }],
-          forceChangeReason: `Hollow steining ring (t=${fmtMm(stT)} mm) transitions to solid Well Cap 2-way mat (D=${fmtMm(cd)} mm)`,
+          normalAxis: 2, coordMm: secBZ, bandMm: Math.max(350, 0.35 * cd), uAxis: 0, vAxis: 1,
+          outlines: [capPlanPoly], voids: [], dashed: [...cOuts, ...cIns],
+          dimsH: [{ a: elevCapX0, b: elevCapX1, v: rCap, side: "top", tier: 1, lbl: `CAP ${fmtMm(elevCapX1 - elevCapX0)}` }],
+          dimsV: [{ a: -rCap, b: rCap, u: elevCapX0, side: "left", tier: 1, lbl: `CAP Ø ${fmtMm(capDia)}` }],
+          forceChangeReason: `Hollow steining ring (t=${fmtMm(stT)} mm) transitions to solid Well Cap 2-way mat (D=${fmtMm(cd)} mm, overhang ${fmtMm(0.5 * (capDia - wd))} mm)`,
         },
       };
     }
@@ -932,6 +1102,7 @@
     const vAx = secSpec.vAxis;
     const cMm = Number(secSpec.coordMm || 0);
     const band = Number(secSpec.bandMm || 220);
+    const clipVMin = secSpec.clipVMin != null ? Number(secSpec.clipVMin) : null;
     const includeOffPlane = Boolean(opts && opts.includeOffPlane);
 
     const dots = [];
@@ -977,8 +1148,9 @@
         const spanN = maxN - minN;
         const spanUV = Math.hypot(maxU - minU, maxV - minV);
 
-        // 1. Helical / Spiral Confinement Tie -> project ONE clean circular hoop loop at `cMm`!
-        if (isHelix && spanUV > 80 && poly.length >= 12) {
+        // 1. Helical / Spiral Confinement Tie sliced perpendicular to helix axis -> project ONE clean circular hoop loop at `cMm`!
+        const nProgress = Math.abs(Number(poly[poly.length - 1][nAx]) - Number(poly[0][nAx]));
+        if (isHelix && spanUV > 80 && poly.length >= 12 && spanN > 45 && nProgress >= 0.45 * spanN) {
           const nearPts = [];
           let closestIdx = 0, closestD = Infinity;
           for (let k = 0; k < poly.length; k++) {
@@ -996,16 +1168,18 @@
             const cu = nearPts.reduce((s, q) => s + q[0], 0) / nearPts.length;
             const cv = nearPts.reduce((s, q) => s + q[1], 0) / nearPts.length;
             const avgR = nearPts.reduce((s, q) => s + Math.hypot(q[0] - cu, q[1] - cv), 0) / nearPts.length;
-            const ringPts = [];
-            for (let k = 0; k <= 32; k++) {
-              const a = (2 * PI * k) / 32;
-              ringPts.push([cu + avgR * Math.cos(a), cv + avgR * Math.sin(a)]);
-            }
-            const cand = { dist: closestD, midN: Number(poly[closestIdx][nAx]), pts: ringPts };
-            fallbackAllInPlane.push(cand);
-            if (closestD <= Math.max(band, 350)) {
-              inPlaneCandidates.push(cand);
-              if (closestD < bestInPlaneDist) bestInPlaneDist = closestD;
+            if (avgR >= 35) {
+              const ringPts = [];
+              for (let k = 0; k <= 36; k++) {
+                const a = (2 * PI * k) / 36;
+                ringPts.push([cu + avgR * Math.cos(a), cv + avgR * Math.sin(a)]);
+              }
+              const cand = { dist: closestD, midN: Number(poly[closestIdx][nAx]), pts: ringPts };
+              fallbackAllInPlane.push(cand);
+              if (closestD <= Math.max(band, 350)) {
+                inPlaneCandidates.push(cand);
+                if (closestD < bestInPlaneDist) bestInPlaneDist = closestD;
+              }
             }
           }
           continue;
@@ -1026,6 +1200,18 @@
         }
 
         if (spanN > 45) {
+          // 3. In-plane mat / U-bar / L-bar whose main run lies parallel to the cut plane (ignoring short perpendicular return hooks!)
+          const inplRun = extractInPlaneRun(poly, nAx, uAx, vAx, 15);
+          if (inplRun && inplRun.runLen >= Math.max(250, 2.0 * spanN)) {
+            const distR = Math.abs(inplRun.runN - cMm);
+            const cand = { dist: distR, midN: inplRun.runN, pts: inplRun.runPts };
+            fallbackAllInPlane.push(cand);
+            if (distR <= band) {
+              inPlaneCandidates.push(cand);
+              if (distR < bestInPlaneDist) bestInPlaneDist = distR;
+            }
+            continue;
+          }
           // Crossing bar: find exact linear intersection segments across `axis = cMm`
           let hitThisPoly = false;
           if (minN <= cMm + 1 && maxN >= cMm - 1) {
@@ -1037,6 +1223,7 @@
                 const t = Math.abs(denom) > 1e-6 ? clamp((cMm - a0) / denom, 0, 1) : 0.5;
                 const u = Number(p0[uAx]) + t * (Number(p1[uAx]) - Number(p0[uAx]));
                 const v = Number(p0[vAx]) + t * (Number(p1[vAx]) - Number(p0[vAx]));
+                if (clipVMin != null && v < clipVMin - 1) continue;
                 if (!markDots.some(d => Math.hypot(d.u - u, d.v - v) < 6)) {
                   markDots.push({ u, v, dia, color: col, mark, role });
                 }
@@ -1094,7 +1281,13 @@
       if (inPlaneCandidates.length) {
         for (const cand of inPlaneCandidates) {
           if (Math.abs(cand.dist - bestInPlaneDist) <= 24) {
-            keptLines.push({ pts: cand.pts, dia, color: col, mark, role });
+            if (clipVMin != null) {
+              for (const subPts of clipPolyVMin(cand.pts, clipVMin)) {
+                keptLines.push({ pts: subPts, dia, color: col, mark, role });
+              }
+            } else {
+              keptLines.push({ pts: cand.pts, dia, color: col, mark, role });
+            }
           }
         }
       }
@@ -1183,6 +1376,7 @@
     }
     const uAx = planeSpec.uAxis;
     const vAx = planeSpec.vAxis;
+    const clipVMin = planeSpec.clipVMin != null ? Number(planeSpec.clipVMin) : null;
     const dots = [];
     const lines = [];
     (groupsEval || []).forEach(ge => {
@@ -1197,40 +1391,43 @@
       const seenDot = new Set();
       const maxPerGroup = 48;
       const step = polys.length > maxPerGroup ? Math.ceil(polys.length / maxPerGroup) : 1;
-      for (let i = 0; i < polys.length; i += step) {
-        const poly = polys[i];
-        if (!poly || poly.length < 2) continue;
-        const pts2 = poly.map(pt => [Number(pt[uAx]), Number(pt[vAx])]);
+      const pushPoly2 = (pts2Raw) => {
         let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
-        pts2.forEach(([u, v]) => {
+        pts2Raw.forEach(([u, v]) => {
           if (u < minU) minU = u; if (u > maxU) maxU = u;
           if (v < minV) minV = v; if (v > maxV) maxV = v;
         });
         if (maxU - minU < 14 && maxV - minV < 14) {
-          // Bar runs perpendicular to this Elevation/Plan view -> render as crisp visible DOT (NOT invisible 0-px line!)
           const cu = 0.5 * (minU + maxU), cv = 0.5 * (minV + maxV);
+          if (clipVMin != null && cv < clipVMin - 1) return;
           const dk = `${Math.round(cu / 6)},${Math.round(cv / 6)}`;
           if (!seenDot.has(dk)) {
             seenDot.add(dk);
             dots.push({ u: cu, v: cv, dia, color: col, mark, role });
           }
         } else {
-          const p0 = pts2[0], pN = pts2[pts2.length - 1];
-          const lk = `${Math.round(p0[0] / 12)},${Math.round(p0[1] / 12)},${Math.round(pN[0] / 12)},${Math.round(pN[1] / 12)}`;
-          if (!seenLine.has(lk)) {
-            seenLine.add(lk);
-            uniqueLines.push({ pts: pts2, dia, color: col, mark, role });
+          const runs = clipVMin != null ? clipPolyVMin(pts2Raw, clipVMin) : [pts2Raw];
+          for (const pts2 of runs) {
+            if (pts2.length < 2) continue;
+            const p0 = pts2[0], pN = pts2[pts2.length - 1];
+            const lk = `${Math.round(p0[0] / 12)},${Math.round(p0[1] / 12)},${Math.round(pN[0] / 12)},${Math.round(pN[1] / 12)}`;
+            if (!seenLine.has(lk)) {
+              seenLine.add(lk);
+              uniqueLines.push({ pts: pts2, dia, color: col, mark, role });
+            }
           }
         }
+      };
+      for (let i = 0; i < polys.length; i += step) {
+        const poly = polys[i];
+        if (!poly || poly.length < 2) continue;
+        pushPoly2(poly.map(pt => [Number(pt[uAx]), Number(pt[vAx])]));
       }
       // Always include final bar in array so endpoints are never clipped by step sampling
       if (polys.length > 1 && (polys.length - 1) % step !== 0) {
         const lastP = polys[polys.length - 1];
         if (lastP && lastP.length >= 2) {
-          const pts2 = lastP.map(pt => [Number(pt[uAx]), Number(pt[vAx])]);
-          const spanU = Math.max(...pts2.map(q => q[0])) - Math.min(...pts2.map(q => q[0]));
-          const spanV = Math.max(...pts2.map(q => q[1])) - Math.min(...pts2.map(q => q[1]));
-          if (spanU >= 14 || spanV >= 14) uniqueLines.push({ pts: pts2, dia, color: col, mark, role });
+          pushPoly2(lastP.map(pt => [Number(pt[uAx]), Number(pt[vAx])]));
         }
       }
       lines.push(...uniqueLines);
@@ -1282,6 +1479,15 @@
   function buildPlanOrElevBars(groupsEval, viewSpec, singleBarMode = true) {
     const uAx = viewSpec.uAxis;
     const vAx = viewSpec.vAxis;
+    const clipVMin = viewSpec.clipVMin != null ? Number(viewSpec.clipVMin) : null;
+    const clipList = (barsIn) => {
+      if (clipVMin == null) return barsIn;
+      const outC = [];
+      for (const pl of barsIn) {
+        for (const sub of clipPolyVMin(pl, clipVMin)) outC.push(sub);
+      }
+      return outC;
+    };
     const items = [];
 
     (groupsEval || []).forEach((ge, gIdx) => {
@@ -1299,11 +1505,12 @@
         // Full Array mode: draw evenly sampled projected polylines (capped cleanly for SVG speed)
         const maxDraw = 48;
         const step = polys.length > maxDraw ? Math.ceil(polys.length / maxDraw) : 1;
-        const drawn = [];
+        const drawnRaw = [];
         for (let i = 0; i < polys.length; i += step) {
-          drawn.push(polys[i].map(pt => [Number(pt[uAx]), Number(pt[vAx])]));
+          drawnRaw.push(polys[i].map(pt => [Number(pt[uAx]), Number(pt[vAx])]));
         }
-        items.push({ mark, label, color: col, dia, repBars: drawn, arrayPath: null, fullArray: true });
+        const drawn = clipList(drawnRaw);
+        if (drawn.length) items.push({ mark, label, color: col, dia, role: String(ge.role || "main"), repBars: drawn, arrayPath: null, fullArray: true });
         return;
       }
 
@@ -1323,49 +1530,62 @@
           if (d3 < bestD) { bestD = d3; midIdx = pi; }
         }
       }
-      const rep1 = (polys[midIdx] || ge.master_bar_mm || []).map(pt => [Number(pt[uAx]), Number(pt[vAx])]);
-      const repBars = [rep1];
+      const rep1Raw = (polys[midIdx] || ge.master_bar_mm || []).map(pt => [Number(pt[uAx]), Number(pt[vAx])]);
+      const repBarsRaw = [rep1Raw];
 
       // If alternate bar (curtailed / cranked / dual face) has a visibly distinct profile in this view, show 1 dashed partner bar too!
       if (polys.length >= 2) {
         const altIdx = midIdx + 1 < polys.length ? midIdx + 1 : Math.max(0, midIdx - 1);
         const altCand = polys[altIdx].map(pt => [Number(pt[uAx]), Number(pt[vAx])]);
-        const len1 = rep1.length >= 2 ? Math.hypot(rep1[rep1.length - 1][0] - rep1[0][0], rep1[rep1.length - 1][1] - rep1[0][1]) : 0;
+        const len1 = rep1Raw.length >= 2 ? Math.hypot(rep1Raw[rep1Raw.length - 1][0] - rep1Raw[0][0], rep1Raw[rep1Raw.length - 1][1] - rep1Raw[0][1]) : 0;
         const len2 = altCand.length >= 2 ? Math.hypot(altCand[altCand.length - 1][0] - altCand[0][0], altCand[altCand.length - 1][1] - altCand[0][1]) : 0;
         if (Math.abs(len1 - len2) > 150) {
-          repBars.push(altCand);
+          repBarsRaw.push(altCand);
         }
       }
+      const repBars = clipList(repBarsRaw);
+      if (!repBars.length) return;
+      const rep1 = repBars[0];
 
       let arrayPath = null;
       if (ap3.length === 2) {
         const a0 = [Number(ap3[0][uAx]), Number(ap3[0][vAx])];
         const a1 = [Number(ap3[1][uAx]), Number(ap3[1][vAx])];
-        const apLen = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]);
-        if (apLen > 60) {
-          // Compute exact intersection dot where the single representative bar crosses the array path
-          const rMid = rep1[Math.floor(rep1.length / 2)] || rep1[0];
-          const dx = a1[0] - a0[0], dy = a1[1] - a0[1];
-          const tProj = clamp(((rMid[0] - a0[0]) * dx + (rMid[1] - a0[1]) * dy) / Math.max(1e-6, dx * dx + dy * dy), 0.12, 0.88);
-          arrayPath = {
-            p0: a0,
-            p1: a1,
-            tickPt: [a0[0] + tProj * dx, a0[1] + tProj * dy],
-            lenMm: Math.round(apLen),
-            isZoned: Boolean(ge.spray_spec && ge.spray_spec.gap && ge.spray_spec.gap.mode === "zoned_gap"),
-            gapSpec: (ge.spray_spec && ge.spray_spec.gap) || {},
-          };
+        const realApLen = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]);
+        const clippedAp = clipVMin != null ? clipPolyVMin([a0, a1], clipVMin) : [[a0, a1]];
+        if (clippedAp.length && clippedAp[0].length >= 2) {
+          const ca0 = clippedAp[0][0], ca1 = clippedAp[0][clippedAp[0].length - 1];
+          const apLenVis = Math.hypot(ca1[0] - ca0[0], ca1[1] - ca0[1]);
+          if (apLenVis > 60 && rep1.length) {
+            const rMid = rep1[Math.floor(rep1.length / 2)] || rep1[0];
+            const dx = ca1[0] - ca0[0], dy = ca1[1] - ca0[1];
+            const tProj = clamp(((rMid[0] - ca0[0]) * dx + (rMid[1] - ca0[1]) * dy) / Math.max(1e-6, dx * dx + dy * dy), 0.12, 0.88);
+            arrayPath = {
+              p0: ca0,
+              p1: ca1,
+              tickPt: [ca0[0] + tProj * dx, ca0[1] + tProj * dy],
+              lenMm: Math.round(realApLen),
+              isZoned: Boolean(ge.spray_spec && ge.spray_spec.gap && ge.spray_spec.gap.mode === "zoned_gap"),
+              gapSpec: (ge.spray_spec && ge.spray_spec.gap) || {},
+            };
+          }
         }
       } else if (ap3.length > 2) {
         // Ring / Perimeter array path (circular pier / rectangular pier / well)
-        const apPts = ap3.map(pt => [Number(pt[uAx]), Number(pt[vAx])]);
-        const xs = apPts.map(q => q[0]), ys = apPts.map(q => q[1]);
-        if (Math.max(...xs) - Math.min(...xs) > 60 || Math.max(...ys) - Math.min(...ys) > 60) {
-          arrayPath = { closedPts: apPts, lenMm: 0, isRing: true };
+        let apPts = ap3.map(pt => [Number(pt[uAx]), Number(pt[vAx])]);
+        if (clipVMin != null) {
+          const cAp = clipPolyVMin(apPts, clipVMin);
+          apPts = cAp.length ? cAp[0] : [];
+        }
+        if (apPts.length > 2) {
+          const xs = apPts.map(q => q[0]), ys = apPts.map(q => q[1]);
+          if (Math.max(...xs) - Math.min(...xs) > 60 || Math.max(...ys) - Math.min(...ys) > 60) {
+            arrayPath = { closedPts: apPts, lenMm: 0, isRing: true };
+          }
         }
       }
 
-      items.push({ mark, label, color: col, dia, repBars, arrayPath, fullArray: false });
+      items.push({ mark, label, color: col, dia, role: String(ge.role || "main"), repBars, arrayPath, fullArray: false });
     });
 
     return items;
@@ -1618,6 +1838,17 @@
       } else {
         svg += `<polygon points="${polyStr(pl)}" fill="none" stroke="${theme.dashStroke}" stroke-width="0.9" stroke-dasharray="5,3"/>`;
       }
+    });
+    (panelSpec.breakLinesH || []).forEach(bl => {
+      const x0b = tx(bl.u0), x1b = tx(bl.u1), yb = ty(bl.v);
+      const xmb = 0.5 * (x0b + x1b);
+      const dxb = Math.max(4, Math.min(11, Math.abs(x1b - x0b) * 0.18));
+      const ampb = 5.0;
+      const zz = [
+        [x0b - 6, yb], [xmb - dxb, yb], [xmb - 0.35 * dxb, yb - ampb],
+        [xmb + 0.35 * dxb, yb + ampb], [xmb + dxb, yb], [x1b + 6, yb],
+      ].map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(" ");
+      svg += `<polyline points="${zz}" fill="none" stroke="${theme.concStroke}" stroke-width="1.35"/>`;
     });
     if (cfg.show_centerlines !== false) {
       (panelSpec.centerlines || []).forEach(cl => {
@@ -1959,7 +2190,10 @@
     vs.elevation._showCutB = showSecB;
 
     const W_SVG = 1280;
-    const H_SVG = viewFilter === "all" ? 1050 : 650;
+    const allGrpRows = model.groups_eval || [];
+    const bbsRowStep = allGrpRows.length > 10 ? 12.6 : (allGrpRows.length > 8 ? 14.0 : 16.5);
+    const dynamicFootH = Math.max(218, Math.ceil(64 + allGrpRows.length * bbsRowStep));
+    const H_SVG = viewFilter === "all" ? (808 + dynamicFootH + 24) : 650;
     let body = "";
 
     // Formal GFC Double-Line Engineering Drawing Sheet Border + Zone Grid References (1..4 / A..C)
@@ -2028,12 +2262,11 @@
         body += `<text x="${innerX + c.x}" y="${yTh}" fill="${theme.muted}" font-size="8.2" font-weight="800" font-family="monospace">${c.k}</text>`;
       });
 
-      const grpRows = (model.groups_eval || []).slice(0, 12);
-      const rowStep = grpRows.length > 8 ? Math.max(12.2, (footH - 64) / Math.max(grpRows.length, 1)) : 16.5;
+      const grpRows = allGrpRows;
+      const rowStep = bbsRowStep;
       const rowFs = grpRows.length > 8 ? 7.6 : 8.4;
       grpRows.forEach((g, idx) => {
         const ry = yTh + 14.5 + idx * rowStep;
-        if (ry > yFoot + footH - 21) return;
         const dTxt = g.pt_spec_label ? String(g.pt_spec_label) : (Number(g.alt_dia_mm || 0) > 0 ? `T${g.dia_mm}+T${g.alt_dia_mm}` : `T${g.dia_mm}`);
         body += `<text x="${innerX + 8}" y="${ry.toFixed(1)}" fill="${esc(g.color || theme.ink)}" font-size="${(rowFs + 0.2).toFixed(1)}" font-weight="800" font-family="monospace">${esc(g.mark)}</text>`;
         body += `<text x="${innerX + 52}" y="${ry.toFixed(1)}" fill="${theme.ink}" font-size="${rowFs.toFixed(1)}" font-family="monospace">${esc(String(g.desc || "").slice(0, 44))}</text>`;

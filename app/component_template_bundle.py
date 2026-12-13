@@ -389,6 +389,18 @@ NATIVE_2D_SHAPE_REGISTRY: dict[str, dict[str, Any]] = {
         "supported_template_ids": ("PL-01", "PL-02", "PL-03", "PL-04", "PF-01", "PF-02"),
         "supported_shape_label": "Shared Bored Pile & Pile Cap — Abutment (PG1) & Pier (PG2) Native AutoCAD Engine (PF-01/PF-02)",
     },
+    "open_footing": {
+        "has_native_2d": True,
+        "supported_bridge_types": ("psci", "tbeam", "box", "splate", "sbox"),
+        "supported_template_ids": ("OF-01", "OF-02", "OF-03", "OF-04"),
+        "supported_shape_label": "Open / Sloped / Stepped / Flat Spread Footing & Raft Foundation (OF-01..OF-04 / FDN01 / SUB02)",
+    },
+    "well_caisson": {
+        "has_native_2d": True,
+        "supported_bridge_types": ("psci", "tbeam", "box", "splate", "sbox"),
+        "supported_template_ids": ("WL-01", "WL-02", "WL-03", "WL-04"),
+        "supported_shape_label": "IRC:78 Circular Hollow RCC Well Caisson Foundation + Cutting Curb + Well Cap (WL-01..WL-04)",
+    },
     "elastomeric_bearing": {
         "has_native_2d": True,
         "supported_bridge_types": ("tbeam", "psci", "box", "splate", "sbox"),
@@ -502,6 +514,14 @@ def check_component_shape_2d_compatibility(
         found_any = " ".join(x for x in (_eff_fnd("foundAbut", "af", ab_r), _eff_fnd("foundPier", "pf", pr_r)) if x).strip()
         if found_any and "pile" not in found_any:
             reasons.append(f"Active bridge foundation '{found_any.upper()}' is not Pile Foundation (Pile Cap 2D sheets apply only to Pile-founded bridges).")
+    elif cid == "open_footing":
+        found_any = " ".join(x for x in (_eff_fnd("foundAbut", "af", ab_r), _eff_fnd("foundPier", "pf", pr_r)) if x).strip()
+        if found_any and ("open" not in found_any and "raft" not in found_any):
+            reasons.append(f"Active bridge foundation '{found_any.upper()}' is not Open/Raft Foundation (Open Footing 2D sheets apply to Open/Raft-founded bridges).")
+    elif cid == "well_caisson":
+        found_any = " ".join(x for x in (_eff_fnd("foundAbut", "af", ab_r), _eff_fnd("foundPier", "pf", pr_r)) if x).strip()
+        if found_any and "well" not in found_any:
+            reasons.append(f"Active bridge foundation '{found_any.upper()}' is not Well Foundation (Well Caisson 2D sheets apply to Well-founded bridges).")
     elif cid == "elastomeric_bearing":
         if bt and bt not in reg["supported_bridge_types"]:
             reasons.append(f"Active bridge type '{bt.upper()}' is not supported by IRC:83 Part-II Elastomeric Bearing sheet.")
@@ -1996,9 +2016,14 @@ def export_complete_psc_superstructure_zip(
 
 
 def _make_default_bundle(comp_id: str) -> dict[str, Any]:
-    std = get_default_builtin_for_component(comp_id) or {}
+    _cat_alias = {"pile_abutment": "pile_cap", "pile_pier": "pile_cap"}
+    cat_comp_id = _cat_alias.get(comp_id, comp_id)
+    std = get_default_builtin_for_component(cat_comp_id) or {}
     st = std.get("studioState") if isinstance(std.get("studioState"), dict) else {}
     disp_name = COMP_DISPLAY_NAMES.get(comp_id) or _EXTRA_ASSEMBLY_NAMES.get(comp_id, comp_id)
+    merged_params = copy.deepcopy(COMPONENT_DEFAULT_PARAMS.get(cat_comp_id) or {})
+    if isinstance(std.get("defaultParams"), dict):
+        merged_params.update(copy.deepcopy(std["defaultParams"]))
     return {
         "schema": BUNDLE_SCHEMA,
         "bundle_id": f"STD_BUNDLE_{comp_id.upper()}",
@@ -2012,7 +2037,7 @@ def _make_default_bundle(comp_id: str) -> dict[str, Any]:
             "source_file_name": "",
             "cover": float(st.get("cover") or std.get("cover") or 50.0),
             "pattern": str(st.get("activePattern") or std.get("pattern") or "alternate_curtailed"),
-            "params": copy.deepcopy(COMPONENT_DEFAULT_PARAMS.get(comp_id) or {}),
+            "params": merged_params,
             "layers": copy.deepcopy(st.get("layers") or []),
         },
         "sheets_2d": _default_2d_sheets_for(comp_id),
@@ -3086,6 +3111,12 @@ def get_component_native_3d_rebar_cage(
     bar marks that appear in the 2D AutoCAD R2018 sheets & 3D BIM DXFs!
     """
     cid = str(comp_id or "").strip()
+    if isinstance(app_P, dict) and isinstance(app_P.get("spans"), (list, tuple)):
+        _sp_raw = list(app_P["spans"])
+        app_P = dict(app_P)
+        app_P["spans"] = max(1, len(_sp_raw))
+        if "total" not in app_P and _sp_raw and all(isinstance(v, (int, float)) for v in _sp_raw):
+            app_P["total"] = float(sum(_sp_raw))
     shape_compat = check_component_shape_2d_compatibility(
         cid,
         P=app_P,
@@ -3206,10 +3237,18 @@ def get_component_native_3d_rebar_cage(
             },
         }
 
-    if cid == "pile_abutment" or (cid == "abutment" and _is_pile_foundation_P(app_P, "foundAbut", app_res, geometry_3d)):
+    _n_spans_cage = _safe_n_spans(app_P, geometry_3d)
+    _use_abut_pile_cap = (
+        cid == "pile_cap"
+        and _is_pile_foundation_P(app_P, "foundAbut", app_res, geometry_3d)
+        and (_n_spans_cage <= 1 or not _is_pile_foundation_P(app_P, "foundPier", app_res, geometry_3d))
+    )
+    if cid == "pile_abutment" or _use_abut_pile_cap or (cid == "abutment" and _is_pile_foundation_P(app_P, "foundAbut", app_res, geometry_3d)):
         ov = dict(live_params or {})
         if isinstance(overrides, dict):
             ov.update(overrides)
+        if isinstance(shape_cfg, dict) and "component_shapes" not in ov:
+            ov["component_shapes"] = shape_cfg
         if isinstance(geometry_3d, dict) and "geometry_3d" not in ov:
             ov["geometry_3d"] = geometry_3d
         spec = build_pile_abutment_spec(app_P=app_P, app_res=app_res, overrides=ov)
@@ -3394,6 +3433,10 @@ def get_component_native_3d_rebar_cage(
 
     if cid == "abutment":
         ov = _merge_abutment_live_overrides(live_params, live_layers, live_cover, overrides)
+        if isinstance(shape_cfg, dict) and "component_shapes" not in ov:
+            ov["component_shapes"] = shape_cfg
+        if isinstance(geometry_3d, dict) and "geometry_3d" not in ov:
+            ov["geometry_3d"] = geometry_3d
         spec = build_psc_abutment_spec(app_P=app_P, app_res=app_res, overrides=ov)
         cage = build_abutment_3d_rebar_cage(spec)
         s_groups = cage["studio_groups"]
@@ -3439,6 +3482,26 @@ def get_component_native_3d_rebar_cage(
     }
 
 
+def _safe_n_spans(
+    app_P: dict[str, Any] | None = None,
+    geometry_3d: dict[str, Any] | None = None,
+) -> int:
+    """Safely extract span count whether `spans` is an int, list, or derived from `geometry_3d`."""
+    p = app_P if isinstance(app_P, dict) else {}
+    g = geometry_3d if isinstance(geometry_3d, dict) else {}
+    for raw in (p.get("spans"), p.get("num_spans"), p.get("nSpans"), g.get("num_spans"), g.get("spans")):
+        if isinstance(raw, (list, tuple)) and len(raw) > 0:
+            return max(1, len(raw))
+        if raw is not None and not isinstance(raw, (bool, dict, list, tuple)):
+            try:
+                val = int(round(float(raw)))
+                if val >= 1:
+                    return val
+            except Exception:
+                pass
+    return 1
+
+
 def get_psc_complete_bridge_3d_rebar_cages(
     app_P: dict[str, Any] | None = None,
     app_res: dict[str, Any] | None = None,
@@ -3449,7 +3512,13 @@ def get_psc_complete_bridge_3d_rebar_cages(
     """Single round-trip batch builder returning ALL 2D-matched 3D rebar cages for BOTH PSC I-Girder AND RCC T-Girder bridges (incl. shared Pile Abutment AB-02 & Pile Wall Pier PR-01!)."""
     tids = active_template_ids if isinstance(active_template_ids, dict) else {}
     bt = str((app_P or {}).get("type") or (app_P or {}).get("bridgeType") or "psci").strip().lower()
-    n_spans = max(1, int((app_P or {}).get("spans") or (app_P or {}).get("num_spans") or 1))
+    n_spans = _safe_n_spans(app_P, geometry_3d)
+    if isinstance(app_P, dict) and isinstance(app_P.get("spans"), (list, tuple)):
+        _sp_raw = list(app_P["spans"])
+        app_P = dict(app_P)
+        app_P["spans"] = n_spans
+        if "total" not in app_P and _sp_raw and all(isinstance(v, (int, float)) for v in _sp_raw):
+            app_P["total"] = float(sum(_sp_raw))
     use_pile_ab = _is_pile_foundation_P(app_P, "foundAbut", app_res, geometry_3d)
     use_pile_pier = _is_pile_foundation_P(app_P, "foundPier", app_res, geometry_3d)
 

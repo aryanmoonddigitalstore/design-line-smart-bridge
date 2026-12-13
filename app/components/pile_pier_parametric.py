@@ -182,10 +182,24 @@ def build_pile_pier_spec(
     # 3D-Synced Pier Shape, Cutwater, Cap Profile & Foundation Type + Live Foundation Dims (K-236 1:1 Parity!)
     from app.component_shape_settings import (
         compute_auto_pier_wall_dims,
+        normalize_found_kind,
+        normalize_pier_type,
         parse_pile_dia_from_found_key,
         resolve_bridge_3d_to_2d_state,
         resolve_live_foundation_dims,
     )
+
+    def _to_mm(v: Any, thr: float = 40.0) -> float:
+        if v is None or v == "":
+            return 0.0
+        try:
+            x = float(v)
+        except Exception:
+            return 0.0
+        if not math.isfinite(x) or x <= 0.0:
+            return 0.0
+        return x * 1000.0 if x < thr else x
+
     geo3d_in = ov.get("geometry_3d") if isinstance(ov.get("geometry_3d"), dict) else None
     pr_res = (app_res.get("pier") if isinstance(app_res, dict) and isinstance(app_res.get("pier"), dict) else {})
     pr_f_res = (
@@ -193,42 +207,6 @@ def build_pile_pier_spec(
         if isinstance(pr_res.get("fnd"), dict)
         else (pr_res.get("f") if isinstance(pr_res.get("f"), dict) else {})
     )
-    _pf_live = resolve_live_foundation_dims(app_P=P, app_res=app_res, geometry_3d=geo3d_in, is_abut=False)
-    _pf_key_d = parse_pile_dia_from_found_key(P.get("foundPier") or P.get("found"))
-    _raw_dp = (
-        ov.get("D_pile") or ov.get("pileDia")
-        or P.get("pfD") or P.get("pileDia") or P.get("pDia")
-        or _pf_key_d
-        or (_pf_live["pile_dia_mm"] if (app_res or geo3d_in or P.get("foundPier")) else None)
-        or 1200.0
-    )
-    D_pile = float(_raw_dp)
-    if D_pile < 20.0:
-        D_pile *= 1000.0
-    D_pile = round(max(600.0, min(2200.0, D_pile)))
-
-    S_pile = round(float(ov.get("S_pile") or (3.0 * D_pile)))
-    e_pile = round(float(ov.get("e_pile") or max(650.0, round(0.625 * D_pile / 50.0) * 50.0)))
-    _has_live_grid = bool(
-        ov.get("N_px") or ov.get("N_py")
-        or P.get("pfN") or P.get("pfNl") or P.get("pfNt") or P.get("pileRowsPier")
-        or pr_f_res.get("nx") or pr_f_res.get("ny")
-        or (geo3d_in and (geo3d_in.get("piers") or []))
-    )
-    N_px = max(1, min(6, int(ov.get("N_px") or P.get("pileRowsPier") or P.get("pfNl") or (_pf_live["n_long"] if _has_live_grid else 2))))
-    N_py = max(1, min(8, int(ov.get("N_py") or P.get("pfNt") or (_pf_live["n_trans"] if _has_live_grid else max(3, int(math.ceil((deck_w - 2.0 * e_pile) / S_pile)) + 1)))))
-    L_pcap_LL = round(max(2.0 * e_pile, (N_px - 1) * S_pile + 2.0 * e_pile))
-    W_pcap_TT = round(max(2.0 * e_pile, (N_py - 1) * S_pile + 2.0 * e_pile))
-    D_pcap = round(float(ov.get("D_pcap") or ov.get("pcD") or (_pf_live["cap_h_mm"] if (P.get("pfT") or pr_f_res.get("tc") or pr_f_res.get("tf") or geo3d_in) else 0.0) or max(1400.0, round(1.5 * D_pile / 50.0) * 50.0)))
-    L_pile = float(
-        ov.get("L_pile") or ov.get("pileLen")
-        or P.get("pfLen") or P.get("pileLen")
-        or (_pf_live["pile_len_mm"] if (pr_f_res.get("Le") or geo3d_in) else 0.0)
-        or 21000.0
-    )
-    if L_pile < 100.0:
-        L_pile *= 1000.0
-    L_pile = round(L_pile)
 
     s_cfg_in = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else (
         ov.get("shape_cfg") if isinstance(ov.get("shape_cfg"), dict) else None
@@ -239,7 +217,6 @@ def build_pile_pier_spec(
     )
     s_cfg = resolved["component_shapes"]
     if ov.get("pier_type"):
-        from app.component_shape_settings import normalize_pier_type
         pier_type = normalize_pier_type(ov.get("pier_type"), fallback=resolved["pier_type"])
     else:
         pier_type = resolved["pier_type"]
@@ -252,7 +229,6 @@ def build_pile_pier_spec(
         pier_cap_profile = "curved"
     pier_col_collar = bool(ov.get("pier_col_collar") if ov.get("pier_col_collar") is not None else resolved["pier_col_collar"])
     if ov.get("found_pier"):
-        from app.component_shape_settings import normalize_found_kind
         found_pier = normalize_found_kind(ov.get("found_pier"), fallback=resolved["found_pier"])
     else:
         found_pier = resolved["found_pier"]
@@ -260,19 +236,98 @@ def build_pile_pier_spec(
     if footing_profile not in ("sloped", "stepped", "flat"):
         footing_profile = "sloped"
     footing_edge_ratio = max(0.35, min(0.85, float(ov.get("footing_edge_ratio") or s_cfg.get("footing_edge_ratio") or 0.50)))
-    well_outer_d = float(ov.get("well_outer_d") or P.get("wellD") or pr_f_res.get("D_outer") or max(5500.0, min(9000.0, deck_w * 0.65)))
-    if well_outer_d < 30.0:
-        well_outer_d *= 1000.0
-    well_outer_d = round(well_outer_d)
-    well_stein = round(max(800.0, well_outer_d * 0.14))
-    well_inner_d = round(max(2000.0, well_outer_d - 2.0 * well_stein))
+    footing_collar_mm = max(150.0, min(350.0, float(ov.get("footing_collar_mm") or s_cfg.get("footing_collar_mm") or 220.0)))
+
+    _pf_live = resolve_live_foundation_dims(app_P=P, app_res=app_res, geometry_3d=geo3d_in, is_abut=False)
+    _pf_key_d = parse_pile_dia_from_found_key(P.get("foundPier") or P.get("found"))
+
+    # Pier shaft thickness needed early for open/raft/well defaults
+    T_pier = _to_mm(ov.get("T_pier") or ov.get("pierD") or ov.get("by") or P.get("pierT") or P.get("pT"), thr=20.0) or 1200.0
+    T_pier = round(max(600.0, min(3600.0, T_pier)))
+    R_cw = round(T_pier * 0.5)
+
+    # Pile diameter (never read well diameter > 2.5m from P.pfD as pile dia!)
+    _p_pfd_pile = _to_mm(P.get("pfD"), thr=20.0) if found_pier == "pile" else 0.0
+    if _p_pfd_pile > 2500.0:
+        _p_pfd_pile = 0.0
+    _raw_dp = (
+        _to_mm(ov.get("D_pile") or ov.get("pileDia"), thr=20.0)
+        or _p_pfd_pile
+        or _to_mm(P.get("pileDia") or P.get("pDia"), thr=20.0)
+        or _pf_key_d
+        or (_pf_live["pile_dia_mm"] if (app_res or geo3d_in or P.get("foundPier")) else 0.0)
+        or 1200.0
+    )
+    D_pile = round(max(600.0, min(2500.0, _raw_dp)))
+
+    # Custom Pile Spacing (longitudinal & transverse) & Edge Distance (#12)
+    S_pile_long = round(
+        _to_mm(ov.get("S_pile_long") or ov.get("S_pile") or _pf_live.get("pitch_long_mm") or P.get("pileSp"), thr=20.0)
+        or (3.0 * D_pile)
+    )
+    S_pile_trans = round(
+        _to_mm(ov.get("S_pile_trans") or ov.get("S_pile") or _pf_live.get("pitch_trans_mm") or P.get("pileSp"), thr=20.0)
+        or S_pile_long
+    )
+    S_pile = S_pile_long
+    e_pile = round(
+        _to_mm(ov.get("e_pile") or P.get("pileEdge"), thr=10.0)
+        or max(650.0, round(0.625 * D_pile / 50.0) * 50.0)
+    )
+
+    # Well Foundation Dimensions (#16 — honor _pf_live, P["pfD"/"wellOD"/"wellID"/"wellStein"/"pfNW"/"pfDf"], pr_f_res)
+    _well_od_cand = (
+        _to_mm(ov.get("well_outer_d"), thr=30.0)
+        or (_to_mm(P.get("pfD"), thr=30.0) if found_pier == "well" else 0.0)
+        or _to_mm(P.get("wellOD") or P.get("wellD"), thr=30.0)
+        or float(_pf_live.get("well_outer_d_mm") or 0.0)
+        or _to_mm(pr_f_res.get("D") or pr_f_res.get("D_outer"), thr=30.0)
+        or max(5500.0, min(9000.0, deck_w * 0.65))
+    )
+    well_outer_d = round(max(3000.0, min(14000.0, _well_od_cand)))
+    _stein_in = _to_mm(ov.get("well_stein") or P.get("wellStein") or pr_f_res.get("stein"), thr=10.0)
+    _wid_explicit = _to_mm(ov.get("well_inner_d") or P.get("wellID"), thr=30.0)
+    _wid_in = (
+        _wid_explicit
+        or (0.0 if _stein_in >= 300.0 else (
+            (float(_pf_live.get("well_inner_d_mm") or 0.0) if (not ov.get("well_outer_d") and abs(float(_pf_live.get("well_outer_d_mm") or 0.0) - well_outer_d) <= 50.0) else 0.0)
+            or _to_mm(pr_f_res.get("di") or pr_f_res.get("D_inner"), thr=30.0)
+        ))
+    )
+    if _stein_in >= 300.0 and _wid_explicit <= 0.0:
+        well_stein = round(min(well_outer_d * 0.35, _stein_in))
+        well_inner_d = round(max(1500.0, well_outer_d - 2.0 * well_stein))
+    elif _wid_in >= 1500.0 and _wid_in < well_outer_d - 600.0:
+        well_inner_d = round(_wid_in)
+        well_stein = round(max(300.0, 0.5 * (well_outer_d - well_inner_d)))
+    else:
+        well_stein = round(max(750.0, well_outer_d * 0.14))
+        well_inner_d = round(max(1500.0, well_outer_d - 2.0 * well_stein))
+    n_wells = max(1, min(3, int(round(float(ov.get("n_wells") or P.get("pfNW") or _pf_live.get("n_wells") or pr_f_res.get("nW") or 1)))))
+    well_cc = round(well_outer_d + max(1000.0, round(well_outer_d * 0.15 / 50.0) * 50.0)) if n_wells >= 2 else 0.0
+    well_len = round(
+        _to_mm(ov.get("well_len") or (P.get("pfDf") if found_pier == "well" else None) or P.get("wellLen"), thr=100.0)
+        or float(_pf_live.get("well_len_mm") or 0.0)
+        or _to_mm(pr_f_res.get("Df") if found_pier == "well" else None, thr=100.0)
+        or 18000.0
+    )
+
+    # Guard _has_live_grid strictly with n_long > 0 and n_trans > 0 (#13 — ZERO 1x1 collapse on open/well!)
+    _live_nl = int(_pf_live.get("n_long") or 0)
+    _live_nt = int(_pf_live.get("n_trans") or 0)
+    _has_live_grid = bool(found_pier == "pile" and _live_nl > 0 and _live_nt > 0)
+
+    if found_pier == "pile":
+        N_px = max(1, min(6, int(ov.get("N_px") or P.get("pileRowsPier") or P.get("pfNl") or (_live_nl if _has_live_grid else 2))))
+        _n_py_explicit = int(ov.get("N_py") or P.get("pfNt") or (_live_nt if _has_live_grid else 0))
+    else:
+        N_px = 0
+        _n_py_explicit = 0
+
+    _open_b_in = _to_mm(ov.get("L_pcap_LL") or P.get("pfB") or pr_f_res.get("B") or _pf_live.get("cap_w_long_mm"), thr=60.0)
+    _open_l_in = _to_mm(ov.get("W_pcap_TT") or P.get("pfL") or pr_f_res.get("Lt") or pr_f_res.get("L") or _pf_live.get("cap_l_trans_mm"), thr=60.0)
 
     # Wall / Hammerhead / Circular / Multi-Column Pier Geometry (1:1 Locked to Canonical compute_auto_pier_wall_dims!)
-    T_pier = float(ov.get("T_pier") or ov.get("pierD") or ov.get("by") or P.get("pierT") or P.get("pT") or 1200.0)
-    if T_pier < 20.0:
-        T_pier *= 1000.0
-    T_pier = round(T_pier)
-    R_cw = round(T_pier * 0.5)
     _pw_pp = compute_auto_pier_wall_dims(
         bridge_type=str(P.get("type") or "splate"),
         deck_w_mm=deck_w,
@@ -285,23 +340,62 @@ def build_pile_pier_spec(
         pier_wall_cutwater=pier_wall_cutwater,
         found_pier=found_pier,
         pier_pile_dia_mm=D_pile,
-        pier_pile_n_long_in=N_px,
-        pier_pile_n_trans_in=N_py if _has_live_grid else 0,
-        pile_sp_in_mm=S_pile,
+        pier_pile_n_long_in=N_px if found_pier == "pile" else 2,
+        pier_pile_n_trans_in=_n_py_explicit if _has_live_grid else 0,
+        pile_sp_in_mm=S_pile_long,
         pile_edge_in_mm=e_pile,
+        open_B_in_mm=_open_b_in,
+        open_Lt_in_mm=_open_l_in,
     )
-    if not ov.get("N_py") and not _has_live_grid:
-        N_py = int(_pw_pp["pier_pile_n_trans"])
-        W_pcap_TT = round((N_py - 1) * S_pile + 2.0 * e_pile)
+
+    # Mode-specific Footing / Cap Plan Dimensions (#12 — NEVER use pile formula for open/raft/well!)
+    if found_pier == "pile":
+        N_py = max(1, min(8, _n_py_explicit if _n_py_explicit > 0 else int(_pw_pp["pier_pile_n_trans"])))
+        _auto_Lx = round(max(2.0 * e_pile, (N_px - 1) * S_pile_long + 2.0 * e_pile))
+        _auto_Wy = round(max(2.0 * e_pile, (N_py - 1) * S_pile_trans + 2.0 * e_pile))
+        _min_Lx_p = (N_px - 1) * S_pile_long + D_pile + 300.0
+        _min_Wy_p = (N_py - 1) * S_pile_trans + D_pile + 300.0
+        L_pcap_LL = round(_open_b_in if (_open_b_in >= _min_Lx_p and (ov.get("L_pcap_LL") or P.get("pfB"))) else _auto_Lx)
+        W_pcap_TT = round(_open_l_in if (_open_l_in >= _min_Wy_p and (ov.get("W_pcap_TT") or P.get("pfL"))) else _auto_Wy)
+    elif found_pier == "well":
+        N_py = 0
+        well_trans_span = (n_wells - 1) * well_cc + well_outer_d
+        L_pcap_LL = round(_open_b_in if _open_b_in >= 2500.0 else max(well_outer_d + 400.0, float(_pw_pp["pier_pc_l_mm"])))
+        W_pcap_TT = round(_open_l_in if _open_l_in >= 2500.0 else max(well_trans_span + 600.0, float(_pw_pp["pier_pc_w_mm"])))
+    else:
+        # Open / Raft footing
+        N_py = 0
+        L_pcap_LL = round(_open_b_in if _open_b_in >= 1500.0 else float(_pw_pp["pier_pc_l_mm"]))
+        W_pcap_TT = round(_open_l_in if _open_l_in >= 2000.0 else float(_pw_pp["pier_pc_w_mm"]))
+
+    # D_pcap with strict m-to-mm unit normalization (#18: < 20 -> *1000)
+    _raw_d_pcap = (
+        _to_mm(ov.get("D_pcap") or ov.get("pcD"), thr=20.0)
+        or _to_mm(P.get("pfT") or P.get("pcD"), thr=20.0)
+        or (float(_pf_live.get("cap_h_mm") or 0.0) if (P.get("pfT") or pr_f_res.get("tc") or pr_f_res.get("tf") or pr_f_res.get("capT") or geo3d_in) else 0.0)
+    )
+    if _raw_d_pcap <= 0.0:
+        if found_pier == "well":
+            _raw_d_pcap = max(1500.0, round(0.25 * well_outer_d / 50.0) * 50.0)
+        elif found_pier in ("open", "raft"):
+            _raw_d_pcap = max(1100.0, round(1.0 * T_pier / 50.0) * 50.0)
+        else:
+            _raw_d_pcap = max(1400.0, round(1.5 * D_pile / 50.0) * 50.0)
+    D_pcap = round(max(600.0, min(4000.0, _raw_d_pcap)))
+
+    L_pile = round(
+        _to_mm(ov.get("L_pile") or ov.get("pileLen") or P.get("pfLen") or P.get("pileLen"), thr=100.0)
+        or (float(_pf_live.get("pile_len_mm") or 0.0) if (pr_f_res.get("Le") or pr_f_res.get("Ltot") or geo3d_in) else 0.0)
+        or 21000.0
+    )
+
     W_pier_tot = round(float(ov.get("W_pier_tot") or ov.get("bx") or _pw_pp["pier_cap_l_mm"]))
-    W_pier_tot = round(min(W_pcap_TT - 600.0, max(2.2 * T_pier, W_pier_tot)))
+    W_pier_tot = round(min(max(2.2 * T_pier, W_pcap_TT - 400.0), max(2.2 * T_pier, W_pier_tot)))
     W_pier_stem = round(float(ov.get("W_pier_stem") or (_pw_pp["pier_wall_l_mm"] if pier_type == "hammer" else W_pier_tot)))
+    W_pier_stem = round(min(max(T_pier, W_pcap_TT - 300.0), W_pier_stem))
     nose_pp = 0.0 if pier_wall_cutwater == "square" else (round(R_cw * 1.45) if pier_wall_cutwater == "pointed" else R_cw)
     L_pier_straight = round(max(600.0 if pier_type == "hammer" else 1600.0, W_pier_stem - 2.0 * nose_pp))
-    H_pier = float(ov.get("H_pier") or ov.get("hz") or P.get("pierH") or P.get("H") or 5500.0)
-    if H_pier < 50.0:
-        H_pier *= 1000.0
-    H_pier = round(H_pier)
+    H_pier = round(_to_mm(ov.get("H_pier") or ov.get("hz") or P.get("pierH") or P.get("H"), thr=50.0) or 5500.0)
 
     # Flared / Curved / Flat Pier Cap (B3_14)
     pcap_flare = round(float(ov.get("pcap_flare") or (0.0 if pier_cap_profile == "flat" and pier_type == "wall" else 500.0)))
@@ -319,20 +413,67 @@ def build_pile_pier_spec(
     grade_steel = str(ov.get("grade_steel") or P.get("rebarGrade") or "Fe 500D")
     cov_pile, cov_pcap, cov_pier = 50.0, 75.0, 50.0
 
-    n_piles = N_px * N_py
-    n_pile_vert = max(16, int(round(float(ov.get("n_pile_vert") or 20))))
-    d_pile_vert = int(round(float(ov.get("d_pile_vert") or 20)))
-    # Pile & Pile Cap 8-Mark Schedule (12 ASTRA PG2)
+    n_piles = int(N_px * N_py) if found_pier == "pile" else 0
+    n_pile_vert = max(12, int(round(float(ov.get("n_pile_vert") or (24 if D_pile >= 1500.0 else 20)))))
+    d_pile_vert = int(round(float(ov.get("d_pile_vert") or (25 if D_pile >= 1500.0 else 20))))
+
+    # Accurate BBS Cut Lengths & Mode-Synced Bar Counts (#14, #17)
+    is_tapered_open = (found_pier in ("open", "raft")) and (footing_profile != "flat")
+    D_edge = round(D_pcap * footing_edge_ratio) if is_tapered_open else D_pcap
+    net_L = max(300.0, L_pcap_LL - 2.0 * cov_pcap)
+    net_W = max(300.0, W_pcap_TT - 2.0 * cov_pcap)
+    leg_bot = max(250.0, D_edge - 2.0 * cov_pcap)
+    leg_top = leg_bot
+    if is_tapered_open:
+        b_top_L = min(max(T_pier, L_pcap_LL - 400.0), T_pier + 2.0 * footing_collar_mm)
+        b_top_W = min(max(W_pier_stem, W_pcap_TT - 400.0), W_pier_stem + 2.0 * footing_collar_mm)
+        run_L = max(0.0, 0.5 * (L_pcap_LL - b_top_L))
+        run_W = max(0.0, 0.5 * (W_pcap_TT - b_top_W))
+        rise_h = max(0.0, D_pcap - D_edge)
+        if footing_profile == "sloped":
+            top_span_L = max(300.0, b_top_L + 2.0 * math.hypot(run_L, rise_h) - 2.0 * cov_pcap)
+            top_span_W = max(300.0, b_top_W + 2.0 * math.hypot(run_W, rise_h) - 2.0 * cov_pcap)
+        else:
+            top_span_L = max(300.0, net_L + 2.0 * rise_h)
+            top_span_W = max(300.0, net_W + 2.0 * rise_h)
+    else:
+        top_span_L = net_L
+        top_span_W = net_W
+
+    # Dynamic Mark 5 Side-Face Perimeter Bar Count (1:1 synced across BBS, 2D dots & 3D rings!)
+    h_sf_zone = max(200.0, D_edge - 2.0 * cov_pcap - 160.0)
+    n_side_face = max(2, min(8, int(round(h_sf_zone / 250.0)) + 1))
+    sf_spacing = int(round(h_sf_zone / max(1, n_side_face - 1)))
+
+    # Common Cap / Footing Mats (Marks 1..5)
+    cap_tag = "Pier Open/Raft Footing" if found_pier in ("open", "raft") else ("Pier Well Cap" if found_pier == "well" else "Pier Pile Cap")
     pcap_bars: dict[str, dict[str, Any]] = {
-        "1": {"dia": 20, "spacing": 100, "count": int(W_pcap_TT // 100) + 1, "spec": "100 c/c", "shape": "u_up", "cut_len": round(L_pcap_LL + 2 * (D_pcap - 2 * cov_pcap)), "desc": "Pier Pile Cap Bottom L-L Main Bars"},
-        "2": {"dia": 16, "spacing": 100, "count": int(L_pcap_LL // 100) + 1, "spec": "100 c/c", "shape": "u_up", "cut_len": round(W_pcap_TT + 2 * (D_pcap - 2 * cov_pcap)), "desc": "Pier Pile Cap Bottom T-T Distribution Bars"},
-        "3": {"dia": 16, "spacing": 100, "count": int(W_pcap_TT // 100) + 1, "spec": "100 c/c", "shape": "u_down", "cut_len": round(L_pcap_LL + 2 * (D_pcap - 2 * cov_pcap)), "desc": "Pier Pile Cap Top L-L Mat Bars"},
-        "4": {"dia": 16, "spacing": 100, "count": int(L_pcap_LL // 100) + 1, "spec": "100 c/c", "shape": "u_down", "cut_len": round(W_pcap_TT + 2 * (D_pcap - 2 * cov_pcap)), "desc": "Pier Pile Cap Top T-T Mat Bars"},
-        "5": {"dia": 16, "count": 9, "spec": "9 NOS. ALL AROUND", "shape": "stirrup_2l", "cut_len": round(2 * (L_pcap_LL + W_pcap_TT) + 800), "desc": "Pier Pile Cap Side-Face Perimeter Bars"},
-        "6": {"dia": d_pile_vert, "count": n_pile_vert * n_piles, "spec": f"{n_pile_vert} NOS./PILE", "shape": "l_up", "cut_len": round(L_pile + 1200), "desc": "Pier Bored Pile Main Longitudinal Bars (+1000mm into Cap)"},
-        "7": {"dia": 12, "spacing": 100, "count": 60 * n_piles, "spec": "100 c/c (TOP/BOT 3m)", "shape": "circle_ring", "cut_len": round(math.pi * (D_pile - 2 * cov_pile) + 500), "desc": "Pier Pile End Confining Spirals (Top & Bottom 3000mm)"},
-        "8": {"dia": 10, "spacing": 150, "count": max(20, int((L_pile - 6000) // 150)) * n_piles, "spec": "150 c/c (MID SHAFT)", "shape": "circle_ring", "cut_len": round(math.pi * (D_pile - 2 * cov_pile) + 450), "desc": "Pier Pile Mid-Shaft Spirals"},
+        "1": {"dia": 20, "spacing": 100, "count": int(net_W // 100) + 1, "spec": "100 c/c", "shape": "u_up", "cut_len": round(net_L + 2.0 * leg_bot), "desc": f"{cap_tag} Bottom L-L Main Bars"},
+        "2": {"dia": 16, "spacing": 100, "count": int(net_L // 100) + 1, "spec": "100 c/c", "shape": "u_up", "cut_len": round(net_W + 2.0 * leg_bot), "desc": f"{cap_tag} Bottom T-T Distribution Bars"},
+        "3": {"dia": 16, "spacing": 125 if found_pier in ("open", "raft") else 100, "count": int(net_W // (125 if found_pier in ("open", "raft") else 100)) + 1, "spec": "125 c/c" if found_pier in ("open", "raft") else "100 c/c", "shape": "u_down", "cut_len": round(top_span_L + 2.0 * leg_top), "desc": f"{cap_tag} Top L-L Mat Bars ({footing_profile.upper() if found_pier in ('open', 'raft') else 'FLAT'})"},
+        "4": {"dia": 16, "spacing": 125 if found_pier in ("open", "raft") else 100, "count": int(net_L // (125 if found_pier in ("open", "raft") else 100)) + 1, "spec": "125 c/c" if found_pier in ("open", "raft") else "100 c/c", "shape": "u_down", "cut_len": round(top_span_W + 2.0 * leg_top), "desc": f"{cap_tag} Top T-T Mat Bars ({footing_profile.upper() if found_pier in ('open', 'raft') else 'FLAT'})"},
+        "5": {"dia": 16, "spacing": sf_spacing, "count": n_side_face, "spec": f"{n_side_face} NOS. @ {sf_spacing} c/c", "shape": "stirrup_2l", "cut_len": round(2.0 * (net_L + net_W) + 800.0), "desc": f"{cap_tag} Side-Face Perimeter Bars"},
     }
+    if found_pier == "pile":
+        end_zone = min(3000.0, L_pile * 0.35)
+        n_end_sp = max(4, int(round((2.0 * end_zone) / 100.0)))
+        mid_zone = max(0.0, L_pile - 2.0 * end_zone)
+        n_mid_sp = max(1, int(math.ceil(mid_zone / 150.0))) if mid_zone > 0.0 else 0
+        anch_cap = min(max(1000.0, D_pcap - cov_pcap - 50.0), D_pcap - cov_pcap)
+        pcap_bars["6"] = {"dia": d_pile_vert, "spacing": round(math.pi * (D_pile - 2.0 * cov_pile) / max(1, n_pile_vert)), "count": n_pile_vert * n_piles, "spec": f"{n_pile_vert} NOS./PILE", "shape": "l_up", "cut_len": round(L_pile + anch_cap + 300.0), "desc": f"Pier Bored Pile Main Longitudinal Bars (+{int(anch_cap)}mm into Cap)"}
+        pcap_bars["7"] = {"dia": 12, "spacing": 100, "count": n_end_sp * n_piles, "spec": f"100 c/c (TOP/BOT {end_zone/1000.0:.1f}m)", "shape": "circle_ring", "cut_len": round(math.pi * (D_pile - 2.0 * cov_pile) + 500.0), "desc": f"Pier Pile End Confining Spirals (Top & Bottom {int(end_zone)}mm)"}
+        pcap_bars["8"] = {"dia": 10, "spacing": 150, "count": n_mid_sp * n_piles, "spec": "150 c/c (MID SHAFT)", "shape": "circle_ring", "cut_len": round(math.pi * (D_pile - 2.0 * cov_pile) + 450.0), "desc": "Pier Pile Mid-Shaft Spirals"}
+    elif found_pier == "well":
+        n_w_vert_ring = max(20, int(round(math.pi * (well_outer_d - 2.0 * cov_pile) / 150.0)))
+        n_w_hoops_face = max(10, int(round(well_len / 150.0)))
+        n_w_curb_diag = max(20, int(round(math.pi * well_outer_d / 200.0)))
+        pcap_bars["6"] = {"dia": 20, "spacing": 150, "count": n_wells * 2 * n_w_vert_ring, "spec": f"150 c/c ({n_wells}W OUT+IN)", "shape": "l_up", "cut_len": round(well_len + D_pcap - cov_pcap + 400.0), "desc": "Well Steining Outer & Inner Face Vertical Main Bars"}
+        pcap_bars["7"] = {"dia": 12, "spacing": 150, "count": n_wells * 2 * n_w_hoops_face, "spec": "150 c/c (OUT+IN HOOPS)", "shape": "circle_ring", "cut_len": round(math.pi * (0.5 * (well_outer_d + well_inner_d)) + 600.0), "desc": "Well Steining Outer & Inner Horizontal Circular Hoops"}
+        pcap_bars["8"] = {"dia": 16, "spacing": 200, "count": n_wells * n_w_curb_diag, "spec": "200 c/c (37 DEG CURB)", "shape": "l_up", "cut_len": round(max(2200.0, well_stein * 2.6) + 600.0), "desc": "Well Curb Inclined Diagonal & Cutting Edge Reinforcement"}
+    else:
+        # Open / Raft Footing — ONLY footing bars + pier starter dowels Mark 6 (ZERO phantom piles!)
+        n_start = max(16, 2 * (int(W_pier_stem // 120) + 1))
+        pcap_bars["6"] = {"dia": 20, "spacing": 120, "count": n_start, "spec": "120 c/c (PIER STARTERS)", "shape": "l_up", "cut_len": round(D_pcap - cov_pcap + 1200.0 + 450.0), "desc": "Pier Shaft Starter Dowels Anchored to Footing Bottom Mat"}
 
     # Wall Pier Shaft 4-Mark Schedule — UNIQUE marks P1..P4 (ZERO duplicate 1..4 across Sheet 02!)
     n_v_face = max(40, int(L_pier_straight // 120))
@@ -363,15 +504,20 @@ def build_pile_pier_spec(
         "girder_spacing": girder_spacing,
         "D_pile": D_pile,
         "S_pile": S_pile,
+        "S_pile_long": S_pile_long,
+        "S_pile_trans": S_pile_trans,
         "e_pile": e_pile,
         "N_px": N_px,
         "N_py": N_py,
         "n_piles": n_piles,
         "n_pile_vert": n_pile_vert,
         "d_pile_vert": d_pile_vert,
+        "n_side_face": n_side_face,
+        "sf_spacing": sf_spacing,
         "L_pcap_LL": L_pcap_LL,
         "W_pcap_TT": W_pcap_TT,
         "D_pcap": D_pcap,
+        "D_edge": D_edge,
         "L_pile": L_pile,
         "T_pier": T_pier,
         "R_cw": R_cw,
@@ -387,9 +533,13 @@ def build_pile_pier_spec(
         "found_pier": found_pier,
         "footing_profile": footing_profile,
         "footing_edge_ratio": footing_edge_ratio,
+        "footing_collar_mm": footing_collar_mm,
         "well_outer_d": well_outer_d,
         "well_stein": well_stein,
         "well_inner_d": well_inner_d,
+        "n_wells": n_wells,
+        "well_cc": well_cc,
+        "well_len": well_len,
         "pcap_flare": pcap_flare,
         "W_piercap_LL": W_piercap_LL,
         "H_piercap_vert": H_piercap_vert,
@@ -414,17 +564,23 @@ def build_pile_pier_spec(
 def build_pile_pier_bar_registry(spec: dict[str, Any]) -> dict[str, Any]:
     rows = []
     tot_kg = 0.0
+    fp_k = str(spec.get("found_pier") or "pile").lower()
+    fnd_grp, fnd_pfx = (
+        ("OPEN_FOOTING_RAFT", "FTG-") if fp_k in ("open", "raft")
+        else (("WELL_CAISSON_AND_CAP", "WC-") if fp_k == "well" else ("PILE_AND_CAP", "PC-"))
+    )
     for grp, pfx, bdict in (
-        ("PILE_AND_CAP", "PC-", spec["pcap_bars"]),
+        (fnd_grp, fnd_pfx, spec["pcap_bars"]),
         ("WALL_PIER", "WP-", spec["pier_bars"]),
         ("FLARED_PIER_CAP", "CAP-", spec["cap_bars"]),
     ):
         for mk, b in bdict.items():
             wt = round(int(b["count"]) * (float(b["cut_len"]) / 1000.0) * _unit_wt_kg_m(b["dia"]), 2)
             tot_kg += wt
+            sp_val = int(round(float(b["spacing"]))) if b.get("spacing") else None
             rows.append({
                 "group": grp, "mark": f"{pfx}{mk}", "raw_mark": mk,
-                "dia_mm": int(b["dia"]), "legs": 1, "spacing_mm": None, "spec": b["spec"],
+                "dia_mm": int(b["dia"]), "legs": 1, "spacing_mm": sp_val, "spec": b["spec"],
                 "nos": int(b["count"]), "count_per_girder": int(b["count"]),
                 "cut_len_mm": int(b["cut_len"]), "cut_length_mm": int(b["cut_len"]),
                 "total_wt_kg": wt, "total_weight_kg": wt,
@@ -433,6 +589,7 @@ def build_pile_pier_bar_registry(spec: dict[str, Any]) -> dict[str, Any]:
     return {
         "component_id": "pile_pier",
         "shape_code": "PR-01+PF-02",
+        "found_pier": fp_k,
         "total_marks": len(rows),
         "total_steel_kg_per_pier": round(tot_kg, 2),
         "bars": rows,
@@ -441,14 +598,50 @@ def build_pile_pier_bar_registry(spec: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_pile_pier_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
-    """Generate 100% 2D-synced 3D Pier Pile + Pile Cap + Semicircular-Cutwater Wall Pier + Flared Pier Cap Cage (0 protrusions!)."""
+    """Generate 100% 2D-synced 3D Pier Foundation (Pile / Open / Raft / Well) + Pier Shaft + Flared Pier Cap Cage (0 protrusions!)."""
     Lx, Wy, Dc = float(spec["L_pcap_LL"]), float(spec["W_pcap_TT"]), float(spec["D_pcap"])
-    Dp, Sp, ep = float(spec["D_pile"]), float(spec["S_pile"]), float(spec["e_pile"])
+    Dp = float(spec["D_pile"])
+    Sp_x = float(spec.get("S_pile_long") or spec["S_pile"])
+    Sp_y = float(spec.get("S_pile_trans") or spec["S_pile"])
     Npx, Npy = int(spec["N_px"]), int(spec["N_py"])
     Tp, Rcw, Ls, Hp = float(spec["T_pier"]), float(spec["R_cw"]), float(spec["L_pier_straight"]), float(spec["H_pier"])
     Wpc, Hpc = float(spec["W_piercap_LL"]), float(spec["H_piercap"])
     cp, cw = float(spec["cov_pcap"]), float(spec["cov_pier"])
-    L_p_vis = min(4500.0, float(spec["L_pile"]))
+    fp_kind_3d = str(spec.get("found_pier") or "pile").lower()
+    ftg_prof_3d = str(spec.get("footing_profile") or "sloped").lower()
+    edge_ratio_3d = float(spec.get("footing_edge_ratio") or 0.50)
+    collar_3d = float(spec.get("footing_collar_mm") or 220.0)
+    pt_3d = str(spec.get("pier_type") or "wall").lower()
+    cw_3d = str(spec.get("pier_wall_cutwater") or "semicircular").lower()
+    W_stem_3d = float(spec.get("W_pier_stem") or spec["W_pier_tot"])
+
+    # Full foundation embedment depth (never truncated to 4500mm!)
+    L_sub_full = float(spec.get("well_len") or 18000.0) if fp_kind_3d == "well" else (float(spec["L_pile"]) if fp_kind_3d == "pile" else 0.0)
+    n_sf_3d = max(2, int(spec.get("n_side_face") or 5))
+
+    # Centered pile coordinates (handles Npx==1, Npy==1 and dual-pitch S_pile_long / S_pile_trans)
+    pile_xs = [(-0.5 * (Npx - 1) * Sp_x + ix * Sp_x) if Npx > 1 else 0.0 for ix in range(Npx)]
+    pile_ys = [(-0.5 * (Npy - 1) * Sp_y + iy * Sp_y) if Npy > 1 else 0.0 for iy in range(Npy)]
+
+    # Well center Y coordinates (supports twin/multi wells!)
+    n_wells_3d = max(1, int(spec.get("n_wells") or 1))
+    well_cc_3d = float(spec.get("well_cc") or 0.0)
+    well_ys = [(-0.5 * (n_wells_3d - 1) * well_cc_3d + iw * well_cc_3d) if n_wells_3d > 1 else 0.0 for iw in range(n_wells_3d)]
+
+    is_taper_open_3d = (fp_kind_3d in ("open", "raft")) and (ftg_prof_3d != "flat")
+    D_edge_3d = Dc * edge_ratio_3d if is_taper_open_3d else Dc
+    half_top_x = min(Lx * 0.5 - 150.0, Tp * 0.5 + collar_3d)
+    half_top_y = min(Wy * 0.5 - 150.0, W_stem_3d * 0.5 + collar_3d)
+
+    def _cap_top_z(xm: float, ym: float) -> float:
+        if not is_taper_open_3d:
+            return Dc
+        if ftg_prof_3d == "stepped":
+            return Dc if (abs(xm) <= half_top_x + 1.0 and abs(ym) <= half_top_y + 1.0) else D_edge_3d
+        tx = max(0.0, (abs(xm) - half_top_x) / max(1.0, Lx * 0.5 - half_top_x))
+        ty = max(0.0, (abs(ym) - half_top_y) / max(1.0, Wy * 0.5 - half_top_y))
+        t = min(1.0, max(tx, ty))
+        return Dc - t * (Dc - D_edge_3d)
 
     groups: dict[str, dict[str, Any]] = {}
 
@@ -457,55 +650,129 @@ def build_pile_pier_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
             groups[mk] = {"mark": mk, "layer": layer, "dia_mm": dia, "color": color, "polylines_raw_mm": []}
         groups[mk]["polylines_raw_mm"].append([(round(p[0], 1), round(p[1], 1), round(p[2], 1)) for p in pts])
 
-    # 1. Pier Pile Cap Mats (P1..P5)
+    # 1. Foundation Cap / Footing Mats (Unique prefix PC1..PC5 — ZERO collision with Sheet 02 Wall Pier P1..P4!)
     x0, x1 = -Lx * 0.5 + cp, Lx * 0.5 - cp
     y0, y1 = -Wy * 0.5 + cp, Wy * 0.5 - cp
-    zb, zt = cp + 20.0, Dc - cp - 20.0
-    for i in range(max(6, int(Wy // 450))):
-        yy = y0 + i * (y1 - y0) / max(1, max(6, int(Wy // 450)) - 1)
-        _add("P1", [(x0, yy, zt - 80.0), (x0, yy, zb), (x1, yy, zb), (x1, yy, zt - 80.0)], 20, "#dc2626")
-        _add("P3", [(x0, yy, zb + 80.0), (x0, yy, zt), (x1, yy, zt), (x1, yy, zb + 80.0)], 16, "#2563eb")
-    for i in range(max(5, int(Lx // 450))):
-        xx = x0 + i * (x1 - x0) / max(1, max(5, int(Lx // 450)) - 1)
-        _add("P2", [(xx, y0, zt - 100.0), (xx, y0, zb + 24.0), (xx, y1, zb + 24.0), (xx, y1, zt - 100.0)], 16, "#ea580c")
-        _add("P4", [(xx, y0, zb + 100.0), (xx, y0, zt - 24.0), (xx, y1, zt - 24.0), (xx, y1, zb + 100.0)], 16, "#3b82f6")
-    for k in range(5):
-        zp = zb + 180.0 + k * (zt - zb - 360.0) / 4.0
-        _add("P5", [(x0, y0, zp), (x1, y0, zp), (x1, y1, zp), (x0, y1, zp), (x0, y0, zp)], 16, "#0284c7", "REBAR_STIRRUP")
+    zb = cp + 20.0
+    zt_edge = max(zb + 120.0, D_edge_3d - cp - 20.0)
+    zt_full = max(zb + 120.0, Dc - cp - 20.0)
 
-    # 2. Foundation Below Cap (Synced 1:1 with found_pier: pile | well | open | raft!)
-    fp_kind_3d = str(spec.get("found_pier") or "pile").lower()
-    pt_3d = str(spec.get("pier_type") or "wall").lower()
-    cw_3d = str(spec.get("pier_wall_cutwater") or "semicircular").lower()
+    n_b_y = max(6, int(Wy // 450))
+    for i in range(n_b_y):
+        yy = y0 + i * (y1 - y0) / max(1, n_b_y - 1)
+        _add("PC1", [(x0, yy, zt_edge - 60.0), (x0, yy, zb), (x1, yy, zb), (x1, yy, zt_edge - 60.0)], 20, "#dc2626")
+        if is_taper_open_3d and abs(yy) <= half_top_y:
+            zt_mid = min(zt_full, _cap_top_z(0.0, yy) - cp - 20.0)
+            if ftg_prof_3d == "stepped":
+                _add("PC3", [(x0, yy, zb + 60.0), (x0, yy, zt_edge), (-half_top_x + cp, yy, zt_edge), (-half_top_x + cp, yy, zt_mid), (half_top_x - cp, yy, zt_mid), (half_top_x - cp, yy, zt_edge), (x1, yy, zt_edge), (x1, yy, zb + 60.0)], 16, "#2563eb")
+            else:
+                _add("PC3", [(x0, yy, zb + 60.0), (x0, yy, zt_edge), (-half_top_x, yy, zt_mid), (half_top_x, yy, zt_mid), (x1, yy, zt_edge), (x1, yy, zb + 60.0)], 16, "#2563eb")
+        else:
+            zt_row = min(zt_full, _cap_top_z(0.0, yy) - cp - 20.0)
+            _add("PC3", [(x0, yy, zb + 60.0), (x0, yy, zt_edge), (0.0, yy, zt_row), (x1, yy, zt_edge), (x1, yy, zb + 60.0)], 16, "#2563eb")
+    n_b_x = max(5, int(Lx // 450))
+    for i in range(n_b_x):
+        xx = x0 + i * (x1 - x0) / max(1, n_b_x - 1)
+        _add("PC2", [(xx, y0, zt_edge - 80.0), (xx, y0, zb + 24.0), (xx, y1, zb + 24.0), (xx, y1, zt_edge - 80.0)], 16, "#ea580c")
+        if is_taper_open_3d and abs(xx) <= half_top_x:
+            zt_mid = min(zt_full - 24.0, _cap_top_z(xx, 0.0) - cp - 40.0)
+            if ftg_prof_3d == "stepped":
+                _add("PC4", [(xx, y0, zb + 80.0), (xx, y0, zt_edge - 20.0), (xx, -half_top_y + cp, zt_edge - 20.0), (xx, -half_top_y + cp, zt_mid), (xx, half_top_y - cp, zt_mid), (xx, half_top_y - cp, zt_edge - 20.0), (xx, y1, zt_edge - 20.0), (xx, y1, zb + 80.0)], 16, "#3b82f6")
+            else:
+                _add("PC4", [(xx, y0, zb + 80.0), (xx, y0, zt_edge - 20.0), (xx, -half_top_y, zt_mid), (xx, half_top_y, zt_mid), (xx, y1, zt_edge - 20.0), (xx, y1, zb + 80.0)], 16, "#3b82f6")
+        else:
+            zt_col = min(zt_full - 24.0, _cap_top_z(xx, 0.0) - cp - 40.0)
+            _add("PC4", [(xx, y0, zb + 80.0), (xx, y0, zt_edge - 20.0), (xx, 0.0, zt_col), (xx, y1, zt_edge - 20.0), (xx, y1, zb + 80.0)], 16, "#3b82f6")
+    # Synced Mark 5 Side-Face Perimeter Rings (exact count = n_side_face matching BBS & 2D!)
+    for k in range(n_sf_3d):
+        zp = zb + 80.0 + k * max(40.0, (zt_edge - zb - 160.0)) / max(1, n_sf_3d - 1)
+        _add("PC5", [(x0, y0, zp), (x1, y0, zp), (x1, y1, zp), (x0, y1, zp), (x0, y0, zp)], 16, "#0284c7", "REBAR_STIRRUP")
+
+    # 2. Foundation Below Cap (Synced 1:1 with found_pier: pile | well | open | raft — FULL depth!)
     if fp_kind_3d == "pile":
         r_cage = Dp * 0.5 - float(spec["cov_pile"]) - 15.0
-        for ix in range(Npx):
-            px = -Lx * 0.5 + ep + ix * Sp
-            for iy in range(Npy):
-                py = -Wy * 0.5 + ep + iy * Sp
-                for bi in range(12):
-                    ang = bi * (2.0 * math.pi / 12.0)
+        n_pv = max(12, int(spec.get("n_pile_vert") or 20))
+        d_pv = int(spec.get("d_pile_vert") or 20)
+        z_p_top = min(Dc - cp - 30.0, max(Dc * 0.60, min(1050.0, Dc - cp - 30.0)))
+        for px in pile_xs:
+            for py in pile_ys:
+                for bi in range(n_pv):
+                    ang = bi * (2.0 * math.pi / float(n_pv))
                     bx, by = px + r_cage * math.cos(ang), py + r_cage * math.sin(ang)
-                    _add("P6", [(bx, by, -L_p_vis), (bx, by, 1000.0), (px + (r_cage - 200.0) * math.cos(ang), py + (r_cage - 200.0) * math.sin(ang), 1000.0)], 20, "#b91c1c")
-                for zp in (-250.0, -750.0, -1800.0, -3200.0):
+                    # Splay starter hook OUTWARD clamped cleanly inside cap boundaries (0 protrusions!)
+                    hx = max(x0, min(x1, px + (r_cage + 220.0) * math.cos(ang)))
+                    hy = max(y0, min(y1, py + (r_cage + 220.0) * math.sin(ang)))
+                    _add("PC6", [(bx, by, -L_sub_full + 75.0), (bx, by, z_p_top), (hx, hy, z_p_top)], d_pv, "#b91c1c")
+                end_z = min(3000.0, L_sub_full * 0.35)
+                z_end_rings = [(-250.0 - k * (end_z - 350.0) / 3.0) for k in range(4)] + [(-L_sub_full + 250.0 + k * (end_z - 350.0) / 2.0) for k in range(3)]
+                for zp in z_end_rings:
                     ring = [(px + r_cage * math.cos(k * math.pi / 8.0), py + r_cage * math.sin(k * math.pi / 8.0), zp) for k in range(17)]
-                    _add("P7" if zp > -1100.0 else "P8", ring, 12 if zp > -1100.0 else 10, "#059669", "REBAR_STIRRUP")
+                    _add("PC7", ring, 12, "#059669", "REBAR_STIRRUP")
+                mid_span = max(0.0, L_sub_full - 2.0 * end_z)
+                n_mid_vis = max(4, min(12, int(mid_span // 1500) + 2))
+                for k in range(n_mid_vis):
+                    zp = -end_z - (k + 0.5) * mid_span / float(n_mid_vis) if mid_span > 50.0 else (-0.5 * L_sub_full)
+                    ring = [(px + r_cage * math.cos(s * math.pi / 8.0), py + r_cage * math.sin(s * math.pi / 8.0), zp) for s in range(17)]
+                    _add("PC8", ring, 10, "#10b981", "REBAR_STIRRUP")
     elif fp_kind_3d == "well":
+        # Double-Face Outer + Inner Well Steining Verticals, Outer + Inner Hoops, & 37° Curb Diagonals (supports twin wells!)
         r_wo = 0.5 * float(spec.get("well_outer_d") or 6500.0)
         r_wi = 0.5 * float(spec.get("well_inner_d") or 4600.0)
-        r_wm = 0.5 * (r_wo + r_wi)
-        for bi in range(20):
-            ang = bi * (2.0 * math.pi / 20.0)
-            _add("P6", [(r_wm * math.cos(ang), r_wm * math.sin(ang), -L_p_vis), (r_wm * math.cos(ang), r_wm * math.sin(ang), Dc - cp)], 20, "#b91c1c")
-        for zp in (-400.0, -1400.0, -2600.0, -3800.0):
-            ring = [(r_wm * math.cos(k * math.pi / 12.0), r_wm * math.sin(k * math.pi / 12.0), zp) for k in range(25)]
-            _add("P7", ring, 12, "#059669", "REBAR_STIRRUP")
+        cov_w = float(spec["cov_pile"]) + 20.0
+        r_out_bar = max(r_wi + 100.0, r_wo - cov_w)
+        r_in_bar = min(r_out_bar - 80.0, r_wi + cov_w)
+        curb_h = min(L_sub_full * 0.25, max(1800.0, (r_wo - r_wi) * 1.35))
+        for wy_c in well_ys:
+            for bi in range(20):
+                ang = bi * (2.0 * math.pi / 20.0)
+                ca, sa = math.cos(ang), math.sin(ang)
+                # Outer & Inner steining verticals (PC6)
+                _add("PC6", [(r_out_bar * ca, wy_c + r_out_bar * sa, -L_sub_full + 100.0), (r_out_bar * ca, wy_c + r_out_bar * sa, Dc - cp - 30.0)], 20, "#b91c1c")
+                _add("PC6", [(r_in_bar * ca, wy_c + r_in_bar * sa, -L_sub_full + curb_h), (r_in_bar * ca, wy_c + r_in_bar * sa, Dc - cp - 30.0)], 20, "#b91c1c")
+                # 37° Beveled Curb inclined diagonal bars (PC8)
+                _add("PC8", [(r_out_bar * ca, wy_c + r_out_bar * sa, -L_sub_full + 120.0), (r_in_bar * ca, wy_c + r_in_bar * sa, -L_sub_full + curb_h)], 16, "#ea580c")
+            n_h_vis = max(6, min(14, int(L_sub_full // 1800) + 2))
+            for ih in range(n_h_vis):
+                zp = -400.0 - ih * (L_sub_full - curb_h - 500.0) / max(1, n_h_vis - 1)
+                ring_o = [(r_out_bar * math.cos(k * math.pi / 12.0), wy_c + r_out_bar * math.sin(k * math.pi / 12.0), zp) for k in range(25)]
+                ring_i = [(r_in_bar * math.cos(k * math.pi / 12.0), wy_c + r_in_bar * math.sin(k * math.pi / 12.0), zp) for k in range(25)]
+                _add("PC7", ring_o, 12, "#059669", "REBAR_STIRRUP")
+                _add("PC7", ring_i, 12, "#059669", "REBAR_STIRRUP")
+    else:
+        # Open / Raft footing — Pier Starter Dowels (PC6) synced 1:1 with active pier_type (circ / multi / wall / hammer!)
+        if pt_3d == "circ":
+            r_st_c = max(80.0, Rcw - cw)
+            for bi in range(12):
+                ang = bi * (2.0 * math.pi / 12.0)
+                bx, by = r_st_c * math.cos(ang), r_st_c * math.sin(ang)
+                hx = max(x0, min(x1, (r_st_c + 260.0) * math.cos(ang)))
+                hy = max(y0, min(y1, (r_st_c + 260.0) * math.sin(ang)))
+                _add("PC6", [(hx, hy, zb + 50.0), (bx, by, zb + 50.0), (bx, by, Dc + 900.0)], 20, "#b91c1c")
+        elif pt_3d == "multi":
+            nc_st = max(2, min(5, int(spec.get("pier_n_cols") or 2)))
+            span_st = max(2.0 * Tp, float(spec["W_pier_tot"]) - 2.0 * Tp)
+            r_st_c = max(80.0, Rcw - cw)
+            for ic in range(nc_st):
+                yc_st = -0.5 * span_st + ic * (span_st / max(1, nc_st - 1))
+                for bi in range(10):
+                    ang = bi * (2.0 * math.pi / 10.0)
+                    bx, by = r_st_c * math.cos(ang), yc_st + r_st_c * math.sin(ang)
+                    hx = max(x0, min(x1, (r_st_c + 240.0) * math.cos(ang)))
+                    hy = max(y0, min(y1, yc_st + (r_st_c + 240.0) * math.sin(ang)))
+                    _add("PC6", [(hx, hy, zb + 50.0), (bx, by, zb + 50.0), (bx, by, Dc + 900.0)], 20, "#b91c1c")
+        else:
+            xp_st = max(100.0, Tp * 0.5 - cw)
+            n_st_d = max(6, int(Ls // 450))
+            for i in range(n_st_d):
+                yy = -Ls * 0.5 + i * Ls / max(1, n_st_d - 1)
+                for sgn in (-1.0, 1.0):
+                    hx_st = max(x0, min(x1, sgn * (xp_st + 300.0)))
+                    _add("PC6", [(hx_st, yy, zb + 50.0), (sgn * xp_st, yy, zb + 50.0), (sgn * xp_st, yy, Dc + 900.0)], 20, "#b91c1c")
 
     # 3. 3D-Synced Pier Shaft Cage (wall | hammer | multi | circ)
     xp_in = Tp * 0.5 - cw
     r_in = Rcw - cw
     z_top_pier = Dc + Hp
-    W_stem_3d = float(spec.get("W_pier_stem") or spec["W_pier_tot"])
     col_ys_3d: list[float] = []
     if pt_3d == "circ":
         col_ys_3d = [0.0]
@@ -576,30 +843,24 @@ def build_pile_pier_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
         yy = y_cap0 + i * (y_cap1 - y_cap0) / max(1, max(10, int(float(spec["W_pier_tot"]) // 450)) - 1)
         _add("C4", [(-xp_in, yy, zc0), (xp_in, yy, zc0), (xc1, yy, z_bev), (xc1, yy, zc1), (xc0, yy, zc1), (xc0, yy, z_bev), (-xp_in, yy, zc0)], 12, "#9333ea", "REBAR_STIRRUP")
 
-    # Exact 3D Concrete Polygon Containment Audit (Piles + Pile Cap + Semicircular-Cutwater Wall Pier + Flared Cap!)
+    # Exact 3D Concrete Polygon Containment Audit (Full Piles / Twin Wells / Sloped-Stepped Open Footing + Pier + Flared Cap!)
     protrusions = 0
     Wpt = float(spec["W_pier_tot"])
     for mk, g in groups.items():
         for poly in g["polylines_raw_mm"]:
             for (x, y, z) in poly:
-                if z < -L_p_vis - 1.0 or z > z_top_pier + Hpc + 1.0:
+                if z < -L_sub_full - 1.0 or z > z_top_pier + Hpc + 1.0:
                     protrusions += 1
                 elif z < -1.0:
                     if fp_kind_3d == "well":
                         r_wo = 0.5 * float(spec.get("well_outer_d") or 6500.0)
-                        if math.hypot(x, y) > r_wo + 1.0:
+                        if not any(math.hypot(x, y - wy_c) <= r_wo + 1.0 for wy_c in well_ys):
                             protrusions += 1
                     elif fp_kind_3d == "pile":
-                        in_pile = False
-                        for ix in range(Npx):
-                            px_c = -Lx * 0.5 + ep + ix * Sp
-                            for iy in range(Npy):
-                                py_c = -Wy * 0.5 + ep + iy * Sp
-                                if math.hypot(x - px_c, y - py_c) <= Dp * 0.5 + 1.0:
-                                    in_pile = True
-                                    break
-                            if in_pile:
-                                break
+                        in_pile = any(
+                            math.hypot(x - px_c, y - py_c) <= Dp * 0.5 + 1.0
+                            for px_c in pile_xs for py_c in pile_ys
+                        )
                         if not in_pile:
                             protrusions += 1
                     else:
@@ -607,9 +868,9 @@ def build_pile_pier_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
                 elif z <= Dc + 1.0:
                     if fp_kind_3d == "well":
                         r_wo_c = 0.5 * float(spec.get("well_outer_d") or 6500.0)
-                        if not (math.hypot(x, y) <= r_wo_c + 1.0 or (abs(x) <= Lx * 0.5 + 1.0 and abs(y) <= Wy * 0.5 + 1.0)):
+                        if not (any(math.hypot(x, y - wy_c) <= r_wo_c + 1.0 for wy_c in well_ys) or (abs(x) <= Lx * 0.5 + 1.0 and abs(y) <= Wy * 0.5 + 1.0)):
                             protrusions += 1
-                    elif abs(x) > Lx * 0.5 + 1.0 or abs(y) > Wy * 0.5 + 1.0:
+                    elif abs(x) > Lx * 0.5 + 1.0 or abs(y) > Wy * 0.5 + 1.0 or z > _cap_top_z(x, y) + 1.0:
                         protrusions += 1
                 elif z <= z_top_pier + 1.0:
                     if pt_3d in ("circ", "multi"):
@@ -639,7 +900,7 @@ def build_pile_pier_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
         "total_marks": len(groups),
         "protrusions": protrusions,
         "studio_groups": studio_groups,
-        "bounds_mm": {"W": Wy, "L": Lx, "H": Dc + Hp + Hpc + L_p_vis},
+        "bounds_mm": {"W": Wy, "L": Lx, "H": Dc + Hp + Hpc + L_sub_full},
     }
 
 
@@ -680,14 +941,153 @@ def _draw_pier_footprint_on_plan(msp, pcx_m: float, pcy_m: float, spec: dict[str
         cad_pl(msp, pts_st, layer="CONC_OUTLINE", close=True)
 
 
+def _draw_broken_pcc_strip(
+    msp,
+    x0: float,
+    x1: float,
+    y_top: float,
+    h_pcc: float,
+    gaps: list[tuple[float, float]],
+) -> None:
+    """Draw PCC blinding strip cleanly BROKEN around pile / well shaft footprints (never continuous across shafts!)."""
+    if x1 <= x0:
+        return
+    clean_gaps = sorted((max(x0, g0), min(x1, g1)) for g0, g1 in gaps if g1 > x0 and g0 < x1)
+    segs: list[tuple[float, float]] = []
+    cur = x0
+    for g0, g1 in clean_gaps:
+        if g0 > cur + 0.4:
+            segs.append((cur, g0))
+        cur = max(cur, g1)
+    if x1 > cur + 0.4:
+        segs.append((cur, x1))
+    for s0, s1 in segs:
+        cad_rect(msp, s0, y_top - h_pcc, s1 - s0, h_pcc, layer="CONC_HIDDEN")
+
+
+def _draw_footing_profile_and_mats_elev(
+    msp,
+    x0: float,
+    y0: float,
+    w: float,
+    h: float,
+    shaft_w: float,
+    is_open: bool,
+    ftg_prof: str,
+    edge_ratio: float,
+    collar_s: float,
+    cov_s: float,
+    n_sf: int,
+) -> tuple[float, float, float]:
+    """Draw concrete outline, bottom mat, profile-conforming top mat, and synced side-face dots in Elevation.
+    Returns (y_top_mat_edge, y_top_mat_peak, y_sf_mid) for clean callout leaders.
+    """
+    is_taper = is_open and ftg_prof != "flat"
+    eh_e = max(6.0, h * edge_ratio) if is_taper else h
+    col_w = min(max(2.0, 0.22 * max(0.0, w - shaft_w)), max(2.5, collar_s))
+    xl_c = max(x0 + 3.0, x0 + 0.5 * (w - shaft_w) - col_w)
+    xr_c = min(x0 + w - 3.0, x0 + 0.5 * (w + shaft_w) + col_w)
+
+    # 1. Concrete outline
+    if is_taper:
+        if ftg_prof == "stepped":
+            cad_pl(msp, [
+                (x0, y0), (x0 + w, y0), (x0 + w, y0 + eh_e), (xr_c, y0 + eh_e),
+                (xr_c, y0 + h), (xl_c, y0 + h), (xl_c, y0 + eh_e), (x0, y0 + eh_e),
+            ], layer="CONC_OUTLINE", close=True)
+        else:
+            cad_pl(msp, [
+                (x0, y0), (x0 + w, y0), (x0 + w, y0 + eh_e), (xr_c, y0 + h),
+                (xl_c, y0 + h), (x0, y0 + eh_e),
+            ], layer="CONC_OUTLINE", close=True)
+    else:
+        cad_rect(msp, x0, y0, w, h, layer="CONC_OUTLINE")
+
+    # 2. Bottom mat (U-up, anchored inside edge height!)
+    c_in = max(1.6, min(cov_s, 3.0))
+    y_bot = y0 + c_in
+    y_top_edge = y0 + eh_e - c_in
+    y_top_peak = y0 + h - c_in
+    cad_pl(msp, [
+        (x0 + c_in, max(y_bot + 1.5, y_top_edge - 1.2)),
+        (x0 + c_in, y_bot),
+        (x0 + w - c_in, y_bot),
+        (x0 + w - c_in, max(y_bot + 1.5, y_top_edge - 1.2)),
+    ], layer="REBAR_MAIN")
+
+    # 3. Top mat (follows sloped / stepped concrete top surface at exact cover!)
+    x_tm_l, x_tm_r = x0 + c_in + 1.2, x0 + w - c_in - 1.2
+    if is_taper and ftg_prof == "stepped":
+        cad_pl(msp, [
+            (x_tm_l, y_bot + 1.5),
+            (x_tm_l, y_top_edge),
+            (max(x_tm_l + 1.0, xl_c + c_in), y_top_edge),
+            (max(x_tm_l + 1.0, xl_c + c_in), y_top_peak),
+            (min(x_tm_r - 1.0, xr_c - c_in), y_top_peak),
+            (min(x_tm_r - 1.0, xr_c - c_in), y_top_edge),
+            (x_tm_r, y_top_edge),
+            (x_tm_r, y_bot + 1.5),
+        ], layer="REBAR_MAIN")
+    elif is_taper and ftg_prof == "sloped":
+        cad_pl(msp, [
+            (x_tm_l, y_bot + 1.5),
+            (x_tm_l, y_top_edge),
+            (max(x_tm_l + 1.0, xl_c + 0.5 * c_in), y_top_peak),
+            (min(x_tm_r - 1.0, xr_c - 0.5 * c_in), y_top_peak),
+            (x_tm_r, y_top_edge),
+            (x_tm_r, y_bot + 1.5),
+        ], layer="REBAR_MAIN")
+    else:
+        cad_pl(msp, [
+            (x_tm_l, y_bot + 1.5),
+            (x_tm_l, y_top_peak),
+            (x_tm_r, y_top_peak),
+            (x_tm_r, y_bot + 1.5),
+        ], layer="REBAR_MAIN")
+
+    # 4. Synced side-face perimeter dots (exact count = n_sf matching BBS & 3D!)
+    y_sf0 = y_bot + 1.8
+    y_sf1 = max(y_sf0 + 2.0, y_top_edge - 1.8)
+    for k_sf in range(n_sf):
+        y_sf = y_sf0 + k_sf * (y_sf1 - y_sf0) / max(1, n_sf - 1)
+        cad_dot(msp, x0 + c_in + 1.4, y_sf, r=0.55, layer="REBAR_STIRRUP")
+        cad_dot(msp, x0 + w - c_in - 1.4, y_sf, r=0.55, layer="REBAR_STIRRUP")
+    y_sf_mid = y_sf0 + 0.5 * (y_sf1 - y_sf0)
+    return y_top_edge, y_top_peak, y_sf_mid
+
+
 def generate_sheet_01_pier_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str, Any]:
     doc, msp = new_consultant_dxf()
     pt = str(spec.get("pier_type") or "wall").lower()
     cw = str(spec.get("pier_wall_cutwater") or "semicircular").lower()
     fp_kind = str(spec.get("found_pier") or "pile").lower()
     ftg_prof = str(spec.get("footing_profile") or "sloped").lower()
+    edge_ratio = float(spec.get("footing_edge_ratio") or 0.50)
+    collar_mm = float(spec.get("footing_collar_mm") or 220.0)
     is_open_fnd = fp_kind in ("open", "raft")
     is_well_fnd = fp_kind == "well"
+    n_wells = max(1, int(spec.get("n_wells") or 1))
+    well_od = float(spec.get("well_outer_d") or 6500.0)
+    well_id = float(spec.get("well_inner_d") or 4600.0)
+    well_cc = float(spec.get("well_cc") or 0.0)
+    well_len = float(spec.get("well_len") or 18000.0)
+    n_sf = max(2, int(spec.get("n_side_face") or 4))
+
+    Lx, Wy, Dc = float(spec["L_pcap_LL"]), float(spec["W_pcap_TT"]), float(spec["D_pcap"])
+    Dp = float(spec["D_pile"])
+    Sp_x = float(spec.get("S_pile_long") or spec["S_pile"])
+    Sp_y = float(spec.get("S_pile_trans") or spec["S_pile"])
+    Npx, Npy = int(spec["N_px"]), int(spec["N_py"])
+    L_pile = float(spec["L_pile"])
+
+    # Compute dynamic true scale fitting Lx, Wy, Dc, and well diameter(s) cleanly in all views
+    max_ll = max(Lx, well_od if is_well_fnd else 0.0)
+    max_tt = max(Wy, ((n_wells - 1) * well_cc + well_od) if is_well_fnd else 0.0)
+    sc = min(116.0 / max(1.0, max_ll), 178.0 / max(1.0, max_tt), 33.0 / max(1.0, Dc))
+    scale_den = max(20, int(round((1.0 / max(1e-6, sc)) / 5.0) * 5))
+    scale_lbl = f"1:{scale_den}"
+    cov_sc = max(1.8, float(spec["cov_pcap"]) * sc)
+
     pier_tag = (
         f"MULTI-COL ({int(spec.get('pier_n_cols') or 2)}x{int(spec['T_pier'])} DIA) PIER" if pt == "multi"
         else (f"HAMMERHEAD PIER ({int(spec['T_pier'])}x{int(spec.get('W_pier_stem') or spec['W_pier_tot'])}mm)" if pt == "hammer"
@@ -696,116 +1096,143 @@ def generate_sheet_01_pier_pile_cap(spec: dict[str, Any], out_path: Path) -> dic
     )
     if is_open_fnd:
         sh1_title = f"PIER {fp_kind.upper()} FOOTING ({ftg_prof.upper()}) — ELEVATIONS, REINF. PLANS & SCHEDULE"
-        sh1_sub = f"FOOTING {int(spec['L_pcap_LL'])}x{int(spec['W_pcap_TT'])}x{int(spec['D_pcap'])}mm ({ftg_prof.upper()}) · {pier_tag}"
+        sh1_sub = f"FOOTING {int(Lx)}x{int(Wy)}x{int(Dc)}mm ({ftg_prof.upper()}) · {pier_tag}"
     elif is_well_fnd:
-        sh1_title = f"PIER WELL FOUNDATION ({int(spec.get('well_outer_d', 6500))} DIA) & WELL CAP — REINF. DETAILS"
-        sh1_sub = f"WELL O.D. {int(spec.get('well_outer_d', 6500))} / STEINING {int(spec.get('well_stein', 900))}mm · {pier_tag}"
+        w_cnt_lbl = f"{n_wells}x " if n_wells >= 2 else ""
+        sh1_title = f"PIER WELL CAISSON ({w_cnt_lbl}{int(well_od)} DIA) & WELL CAP — REINF. DETAILS"
+        sh1_sub = f"WELL O.D. {int(well_od)} / I.D. {int(well_id)} / Df={int(well_len)}mm · CAP {int(Lx)}x{int(Wy)}x{int(Dc)}mm · {pier_tag}"
     else:
         sh1_title = "PIER BORED PILES & PILE CAP (PG2) — ELEVATIONS, REINF. PLANS & SCHEDULE"
-        sh1_sub = f"{spec['N_px']}x{spec['N_py']}={spec['n_piles']} PILES ({int(spec['D_pile'])} DIA @ {int(spec['S_pile'])} C/C) · CAP {int(spec['L_pcap_LL'])}x{int(spec['W_pcap_TT'])}x{int(spec['D_pcap'])}mm"
+        sh1_sub = f"{Npx}x{Npy}={spec['n_piles']} PILES ({int(Dp)} DIA, L={int(L_pile)}mm @ {int(Sp_x)}/{int(Sp_y)} C/C) · CAP {int(Lx)}x{int(Wy)}x{int(Dc)}mm"
 
     draw_a1_border_and_titleblock(
         msp,
         title=sh1_title,
         subtitle=sh1_sub,
         dwg_no="AIC/PR-01/SH-01",
-        scale_txt="1:75 / 1:50",
+        scale_txt=f"{scale_lbl} / 1:50 / 1:25",
         sheet_meta=f"{pier_tag} · M{spec['fck']} · {spec['grade_steel']} · IRC:78",
         project_title=f"3D-SYNCED PIER FOUNDATION — {pier_tag}",
     )
 
-    Lx, Wy, Dc, Dp, Sp, ep = float(spec["L_pcap_LL"]), float(spec["W_pcap_TT"]), float(spec["D_pcap"]), float(spec["D_pile"]), float(spec["S_pile"]), float(spec["e_pile"])
-    sc = min(130.0 / Lx, 178.0 / Wy, 33.0 / Dc)
-    cov_sc = max(2.0, float(spec["cov_pcap"]) * sc)
+    # Centered pile & well paper offsets relative to cap center
+    pile_dx_s = [((-0.5 * (Npx - 1) * Sp_x + ix * Sp_x) * sc if Npx > 1 else 0.0) for ix in range(Npx)]
+    pile_dy_s = [((-0.5 * (Npy - 1) * Sp_y + iy * Sp_y) * sc if Npy > 1 else 0.0) for iy in range(Npy)]
+    well_dy_s = [((-0.5 * (n_wells - 1) * well_cc + iw * well_cc) * sc if n_wells > 1 else 0.0) for iw in range(n_wells)]
+
+    # True-scale well paper widths (IDENTICAL across View 1, View 2 & View 3/4!)
+    w_out_true = well_od * sc
+    w_in_true = well_id * sc
 
     # --- VIEW 1 (TOP-LEFT): ELEVATION ALONG L-L AXIS ---
     ex0, ey0 = 48.0, 488.0
     ew, eh = Lx * sc, Dc * sc
     tp_s = float(spec["T_pier"]) * sc
-    if is_open_fnd and ftg_prof != "flat":
-        eh_e = eh * float(spec.get("footing_edge_ratio") or 0.50)
-        col_w = min(0.18 * (ew - tp_s), max(3.5, 220.0 * sc))
-        xl_s, xr_s = ex0 + 0.5 * (ew - tp_s), ex0 + 0.5 * (ew + tp_s)
-        if ftg_prof == "stepped":
-            cad_pl(msp, [
-                (ex0, ey0), (ex0 + ew, ey0), (ex0 + ew, ey0 + eh_e), (xr_s + col_w, ey0 + eh_e),
-                (xr_s + col_w, ey0 + eh), (xl_s - col_w, ey0 + eh), (xl_s - col_w, ey0 + eh_e), (ex0, ey0 + eh_e),
-            ], layer="CONC_OUTLINE", close=True)
-        else:
-            cad_pl(msp, [
-                (ex0, ey0), (ex0 + ew, ey0), (ex0 + ew, ey0 + eh_e), (xr_s + col_w, ey0 + eh),
-                (xl_s - col_w, ey0 + eh), (ex0, ey0 + eh_e),
-            ], layer="CONC_OUTLINE", close=True)
-    else:
-        cad_rect(msp, ex0, ey0, ew, eh, layer="CONC_OUTLINE")
-    cad_rect(msp, ex0 - 2.0, ey0 - 2.5, ew + 4.0, 2.5, layer="CONC_HIDDEN")
+    y_top_e1, y_top_p1, y_sf_mid1 = _draw_footing_profile_and_mats_elev(
+        msp, ex0, ey0, ew, eh, tp_s, is_open_fnd, ftg_prof, edge_ratio, collar_mm * sc, cov_sc, n_sf
+    )
+    # Pier shaft stub above cap/footing
     cad_rect(msp, ex0 + (ew - tp_s) * 0.5, ey0 + eh, tp_s, 26.0, layer="CONC_OUTLINE")
+    # Pier starter dowels (L-hooks anchored at bottom mat rising into pier shaft — ALL modes matching Note 4!)
+    for sx_d in (-0.36, 0.36):
+        xd = ex0 + 0.5 * ew + sx_d * tp_s
+        hk_dx = (5.0 if sx_d > 0 else -5.0)
+        cad_pl(msp, [(xd + hk_dx, ey0 + max(2.2, cov_sc) + 1.2), (xd, ey0 + max(2.2, cov_sc) + 1.2), (xd, ey0 + eh + 24.0)], layer="REBAR_MAIN")
+
+    p_stub_h = 46.0
     if is_well_fnd:
-        w_out = min(ew * 0.92, max(tp_s * 2.2, ew * 0.80))
-        w_in = w_out * (float(spec.get("well_inner_d", 4600)) / max(1000.0, float(spec.get("well_outer_d", 6500))))
-        cad_rect(msp, ex0 + 0.5 * (ew - w_out), ey0 - 48.0, w_out, 48.0, layer="CONC_OUTLINE")
-        cad_rect(msp, ex0 + 0.5 * (ew - w_in), ey0 - 42.0, w_in, 42.0, layer="CONC_HIDDEN")
-        cad_line(msp, ex0 + 0.5 * ew, ey0 - 52.0, ex0 + 0.5 * ew, ey0 + eh + 28.0, layer="CENTERLINE")
+        wx_l = ex0 + 0.5 * (ew - w_out_true)
+        wx_r = wx_l + w_out_true
+        wi_l = ex0 + 0.5 * (ew - w_in_true)
+        wi_r = wi_l + w_in_true
+        # Blinding ONLY under overhanging cap skirt outside well O.D. (NO PCC across well shaft!)
+        _draw_broken_pcc_strip(msp, ex0 - 2.0, ex0 + ew + 2.0, ey0, 2.5, [(wx_l, wx_r)])
+        # True-scale well shaft with 37-deg inner beveled curb + zig-zag break line + double-face steining rebar!
+        curb_h_s = min(14.0, max(7.0, (w_out_true - w_in_true) * 0.68))
+        cad_pl(msp, [(wx_l, ey0), (wx_l, ey0 - p_stub_h), (wx_r, ey0 - p_stub_h), (wx_r, ey0)], layer="CONC_OUTLINE")
+        # 37-deg inner cutting curb bevel + steining inner faces
+        cad_pl(msp, [(wx_l + 1.2, ey0 - p_stub_h), (wi_l, ey0 - p_stub_h + curb_h_s), (wi_l, ey0)], layer="CONC_HIDDEN")
+        cad_pl(msp, [(wx_r - 1.2, ey0 - p_stub_h), (wi_r, ey0 - p_stub_h + curb_h_s), (wi_r, ey0)], layer="CONC_HIDDEN")
+        cad_jagged_break_line(msp, wx_l - 2.0, ey0 - p_stub_h * 0.48, wx_r + 2.0, ey0 - p_stub_h * 0.48, layer="CONC_OUTLINE")
+        # Double-face outer & inner steining vertical bars + hoops
+        st_w_s = max(2.4, 0.5 * (w_out_true - w_in_true))
+        for xb_w in (wx_l + 0.22 * st_w_s, wi_l - 0.22 * st_w_s, wi_r + 0.22 * st_w_s, wx_r - 0.22 * st_w_s):
+            cad_line(msp, xb_w, ey0 - p_stub_h + 2.5, xb_w, ey0 + eh - max(2.2, cov_sc), layer="REBAR_MAIN")
+        cad_line(msp, ex0 + 0.5 * ew, ey0 - p_stub_h - 4.0, ex0 + 0.5 * ew, ey0 + eh + 28.0, layer="CENTERLINE")
+        cad_dim_v(msp, ey0 - p_stub_h, ey0, ex0 - 11.0, min(ex0, wx_l), f"Df={int(well_len)}", left=True, style="AIC_DIM_SM")
     elif not is_open_fnd:
-        for ix in range(int(spec["N_px"])):
-            pcx = ex0 + (ep + ix * Sp) * sc
-            pw = Dp * sc
-            cad_rect(msp, pcx - pw * 0.5, ey0 - 48.0, pw, 48.0 + 1.5, layer="CONC_OUTLINE")
-            cad_line(msp, pcx, ey0 - 52.0, pcx, ey0 + eh + 8.0, layer="CENTERLINE")
-            cad_pl(msp, [(pcx - pw * 0.36, ey0 - 46.0), (pcx - pw * 0.36, ey0 + eh * 0.55), (pcx - pw * 0.14, ey0 + eh * 0.55)], layer="REBAR_MAIN")
-            cad_pl(msp, [(pcx + pw * 0.36, ey0 - 46.0), (pcx + pw * 0.36, ey0 + eh * 0.55), (pcx + pw * 0.14, ey0 + eh * 0.55)], layer="REBAR_MAIN")
+        pw = Dp * sc
+        p_gaps_ll = [(ex0 + 0.5 * ew + dx - pw * 0.5, ex0 + 0.5 * ew + dx + pw * 0.5) for dx in pile_dx_s]
+        # PCC strictly BROKEN around every pile shaft (#20)
+        _draw_broken_pcc_strip(msp, ex0 - 2.0, ex0 + ew + 2.0, ey0, 2.5, p_gaps_ll)
+        anch_h_s = min(eh - max(2.2, cov_sc) - 1.2, max(eh * 0.65, 1000.0 * sc))
+        for dx in pile_dx_s:
+            pcx = ex0 + 0.5 * ew + dx
+            cad_pl(msp, [(pcx - pw * 0.5, ey0 - p_stub_h), (pcx - pw * 0.5, ey0 + 1.5), (pcx + pw * 0.5, ey0 + 1.5), (pcx + pw * 0.5, ey0 - p_stub_h)], layer="CONC_OUTLINE")
+            cad_jagged_break_line(msp, pcx - pw * 0.60, ey0 - p_stub_h, pcx + pw * 0.60, ey0 - p_stub_h, layer="CONC_OUTLINE")
+            cad_line(msp, pcx, ey0 - p_stub_h - 4.0, pcx, ey0 + eh + 8.0, layer="CENTERLINE")
+            # Pile starter bars splayed OUTWARD >= 1000mm into cap (#20)
+            splay_dx = min(max(3.0, pw * 0.28), max(2.5, 0.5 * ew - abs(dx) - pw * 0.36 - 2.5))
+            cad_pl(msp, [(pcx - pw * 0.36, ey0 - p_stub_h + 2.0), (pcx - pw * 0.36, ey0 + anch_h_s), (pcx - pw * 0.36 - splay_dx, ey0 + anch_h_s)], layer="REBAR_MAIN")
+            cad_pl(msp, [(pcx + pw * 0.36, ey0 - p_stub_h + 2.0), (pcx + pw * 0.36, ey0 + anch_h_s), (pcx + pw * 0.36 + splay_dx, ey0 + anch_h_s)], layer="REBAR_MAIN")
+        cad_dim_v(msp, ey0 - p_stub_h, ey0, ex0 - 11.0, ex0, f"L={int(L_pile)}", left=True, style="AIC_DIM_SM")
     else:
+        # Open/Raft continuous PCC bed
+        cad_rect(msp, ex0 - 2.0, ey0 - 2.5, ew + 4.0, 2.5, layer="CONC_HIDDEN")
         cad_line(msp, ex0 + 0.5 * ew, ey0 - 8.0, ex0 + 0.5 * ew, ey0 + eh + 30.0, layer="CENTERLINE")
-        # Pier vertical starter bars anchored cleanly into open/raft footing bottom mat!
-        for sx_d in (-0.36, 0.36):
-            xd = ex0 + 0.5 * ew + sx_d * tp_s
-            cad_pl(msp, [(xd + (6.0 if sx_d > 0 else -6.0), ey0 + 4.0), (xd, ey0 + 4.0), (xd, ey0 + eh + 24.0)], layer="REBAR_MAIN")
-    y_top_mat = (ey0 + eh * float(spec.get("footing_edge_ratio") or 0.50) - 2.2) if (is_open_fnd and ftg_prof != "flat") else (ey0 + eh - 2.2)
-    cad_pl(msp, [(ex0 + 2.0, y_top_mat - 1.5), (ex0 + 2.0, ey0 + 2.2), (ex0 + ew - 2.0, ey0 + 2.2), (ex0 + ew - 2.0, y_top_mat - 1.5)], layer="REBAR_MAIN")
-    cad_pl(msp, [(ex0 + 3.5, ey0 + 4.0), (ex0 + 3.5, y_top_mat), (ex0 + ew - 3.5, y_top_mat), (ex0 + ew - 3.5, ey0 + 4.0)], layer="REBAR_MAIN")
-    # Side-face perimeter link dots + callout (5)
-    for k_sf in range(4):
-        y_sf = ey0 + 4.8 + k_sf * (max(6.0, y_top_mat - ey0 - 7.0)) / 3.0
-        cad_dot(msp, ex0 + 4.0, y_sf, r=0.58, layer="REBAR_STIRRUP")
-        cad_dot(msp, ex0 + ew - 4.0, y_sf, r=0.58, layer="REBAR_STIRRUP")
-    y_sf_mid = ey0 + 4.8 + 2.0 * (max(6.0, y_top_mat - ey0 - 7.0)) / 3.0
+
     cad_dim_h(msp, ex0, ex0 + ew, ey0 + eh + 36.0, ey0 + eh, f"{int(Lx)}")
     cad_dim_v(msp, ey0, ey0 + eh, ex0 - 11.0, ex0, f"{int(Dc)}", left=True)
+    # Guard Bubble (1) cleanly inside cap even when N_px==1 or open/well (#20)
     if is_well_fnd:
-        cad_callout_bubble(msp, "1", ex0 - 15.0, ey0 - 10.0, ex0 + ew * 0.28, ey0 + 2.2, r=2.6)
+        cad_callout_bubble(msp, "1", ex0 + ew * 0.25, ey0 - 14.0, ex0 + ew * 0.25, ey0 + max(1.8, cov_sc), r=2.6)
+    elif is_open_fnd or Npx <= 1:
+        x_b1 = ex0 + ew * 0.24
+        cad_callout_bubble(msp, "1", x_b1, ey0 - 15.0, x_b1, ey0 + max(1.8, cov_sc), r=2.6)
     else:
-        x_gap_ll = ex0 + (ep + 0.36 * Sp) * sc if int(spec["N_px"]) == 2 else ex0 + (ep + 0.5 * Sp) * sc
-        cad_callout_bubble(msp, "1", x_gap_ll, ey0 - 15.0, x_gap_ll, ey0 + 2.2, r=2.6)
-    cad_callout_bubble(msp, "3", ex0 + ew * 0.72, ey0 + eh + 14.0, ex0 + ew * 0.72, y_top_mat, r=2.6)
-    cad_callout_bubble(msp, "5", ex0 + ew + 12.0, y_sf_mid, ex0 + ew - 4.0, y_sf_mid, r=2.5)
-    cad_title_underlined(msp, "ELEVATION ALONG L-L AXIS (SECTION B-B)", f"({fp_kind.upper()} · SCALE 1:75)", ex0 + ew * 0.5, ey0 - 60.0, h=1.85)
+        x_b1 = ex0 + 0.5 * ew + 0.5 * (pile_dx_s[0] + pile_dx_s[1])
+        x_b1 = max(ex0 + 8.0, min(ex0 + ew - 8.0, x_b1))
+        cad_callout_bubble(msp, "1", x_b1, ey0 - 15.0, x_b1, ey0 + max(1.8, cov_sc), r=2.6)
+    # Bubble (3) points to top mat along sloped/flat top surface; Bubble (5) stays strictly left of View 2!
+    x_b3 = ex0 + ew * 0.78
+    y_b3_tgt = y_top_e1 + (0.45 * (y_top_p1 - y_top_e1) if (is_open_fnd and ftg_prof == "sloped") else 0.0)
+    cad_callout_bubble(msp, "3", ex0 + ew * 0.78, ey0 + eh + 14.0, x_b3, y_b3_tgt, r=2.6)
+    cad_callout_bubble(msp, "5", min(ex0 + ew + 10.0, 182.0), y_sf_mid1, ex0 + ew - max(2.8, cov_sc), y_sf_mid1, r=2.5)
+    cad_title_underlined(msp, "ELEVATION ALONG L-L AXIS (SECTION B-B)", f"({fp_kind.upper()} · SCALE {scale_lbl})", ex0 + ew * 0.5, ey0 - 60.0, h=1.80)
 
     # --- VIEW 2 (TOP-MID): ELEVATION ALONG T-T AXIS (3D-SYNCED PIER SHAPE & FOUNDATION!) ---
-    tx0, ty0 = 202.0, 488.0
+    tx0, ty0 = 204.0, 488.0
     tw = Wy * sc
-    cad_rect(msp, tx0, ty0, tw, eh, layer="CONC_OUTLINE")
-    cad_rect(msp, tx0 - 2.0, ty0 - 2.5, tw + 4.0, 2.5, layer="CONC_HIDDEN")
     wp_s = float(spec["W_pier_tot"]) * sc
+    wp_stem_s = float(spec.get("W_pier_stem") or spec["W_pier_tot"]) * sc
+    shaft_w_tt = tp_s if pt == "circ" else (wp_stem_s if pt == "hammer" else wp_s)
+    # Exact sloped/stepped/flat profile & profile-conforming top mat in View 2 T-T too (#15)!
+    y_top_e2, y_top_p2, y_sf_mid2 = _draw_footing_profile_and_mats_elev(
+        msp, tx0, ty0, tw, eh, shaft_w_tt, is_open_fnd, ftg_prof, edge_ratio, collar_mm * sc, cov_sc, n_sf
+    )
     p_off = (tw - wp_s) * 0.5
     if pt == "circ":
         cad_rect(msp, tx0 + 0.5 * (tw - tp_s), ty0 + eh, tp_s, 26.0, layer="CONC_OUTLINE")
         cad_line(msp, tx0 + 0.5 * tw, ty0 + eh, tx0 + 0.5 * tw, ty0 + eh + 28.0, layer="CENTERLINE")
+        starter_xs_tt = [tx0 + 0.5 * tw - 0.36 * tp_s, tx0 + 0.5 * tw + 0.36 * tp_s]
     elif pt == "hammer":
-        wh_s = float(spec.get("W_pier_stem") or (2700.0 + float(spec["T_pier"]))) * sc
-        cad_rect(msp, tx0 + 0.5 * (tw - wh_s), ty0 + eh, wh_s, 26.0, layer="CONC_OUTLINE")
+        cad_rect(msp, tx0 + 0.5 * (tw - wp_stem_s), ty0 + eh, wp_stem_s, 26.0, layer="CONC_OUTLINE")
         cad_line(msp, tx0 + 0.5 * tw, ty0 + eh, tx0 + 0.5 * tw, ty0 + eh + 28.0, layer="CENTERLINE")
         if cw != "square":
-            cw_s = min(wh_s * 0.28, float(spec["R_cw"]) * sc)
-            cad_line(msp, tx0 + 0.5 * (tw - wh_s) + cw_s, ty0 + eh, tx0 + 0.5 * (tw - wh_s) + cw_s, ty0 + eh + 26.0, layer="CONC_HIDDEN")
-            cad_line(msp, tx0 + 0.5 * (tw + wh_s) - cw_s, ty0 + eh, tx0 + 0.5 * (tw + wh_s) - cw_s, ty0 + eh + 26.0, layer="CONC_HIDDEN")
+            cw_s = min(wp_stem_s * 0.28, float(spec["R_cw"]) * sc)
+            cad_line(msp, tx0 + 0.5 * (tw - wp_stem_s) + cw_s, ty0 + eh, tx0 + 0.5 * (tw - wp_stem_s) + cw_s, ty0 + eh + 26.0, layer="CONC_HIDDEN")
+            cad_line(msp, tx0 + 0.5 * (tw + wp_stem_s) - cw_s, ty0 + eh, tx0 + 0.5 * (tw + wp_stem_s) - cw_s, ty0 + eh + 26.0, layer="CONC_HIDDEN")
+        starter_xs_tt = [tx0 + 0.5 * (tw - wp_stem_s) + 2.5, tx0 + 0.5 * tw, tx0 + 0.5 * (tw + wp_stem_s) - 2.5]
     elif pt == "multi":
         nc = max(2, min(5, int(spec.get("pier_n_cols") or 2)))
         c_w = max(8.0, min(tp_s, wp_s / (1.8 * nc)))
         span_c = max(c_w, wp_s - c_w)
+        starter_xs_tt = []
         for ic in range(nc):
             xc_m = tx0 + p_off + 0.5 * c_w + ic * (span_c / max(1, nc - 1))
             cad_rect(msp, xc_m - 0.5 * c_w, ty0 + eh, c_w, 26.0, layer="CONC_OUTLINE")
             cad_line(msp, xc_m, ty0 + eh, xc_m, ty0 + eh + 28.0, layer="CENTERLINE")
+            starter_xs_tt.extend([xc_m - 0.34 * c_w, xc_m + 0.34 * c_w])
     else:
         cad_rect(msp, tx0 + p_off, ty0 + eh, wp_s, 26.0, layer="CONC_OUTLINE")
         if cw != "square":
@@ -813,61 +1240,84 @@ def generate_sheet_01_pier_pile_cap(spec: dict[str, Any], out_path: Path) -> dic
             for k in (0.3, 0.65, 1.0):
                 cad_line(msp, tx0 + p_off + cw_s * k, ty0 + eh, tx0 + p_off + cw_s * k, ty0 + eh + 26.0, layer="CONC_HIDDEN")
                 cad_line(msp, tx0 + p_off + wp_s - cw_s * k, ty0 + eh, tx0 + p_off + wp_s - cw_s * k, ty0 + eh + 26.0, layer="CONC_HIDDEN")
+        starter_xs_tt = [tx0 + p_off + 2.5 + k * (wp_s - 5.0) / 4.0 for k in range(5)]
+    # Pier starter dowels drawn cleanly in View 2 (T-T) too (#15, #20)!
+    for idx_st, x_st in enumerate(starter_xs_tt):
+        hk_dir = -4.0 if idx_st < len(starter_xs_tt) * 0.5 else 4.0
+        cad_pl(msp, [(x_st + hk_dir, ty0 + max(2.2, cov_sc) + 1.2), (x_st, ty0 + max(2.2, cov_sc) + 1.2), (x_st, ty0 + eh + 24.0)], layer="REBAR_MAIN")
+
     if is_well_fnd:
-        w_out_t = min(tw * 0.85, max(wp_s * 0.65, 60.0))
-        w_in_t = w_out_t * (float(spec.get("well_inner_d", 4600)) / max(1000.0, float(spec.get("well_outer_d", 6500))))
-        cad_rect(msp, tx0 + 0.5 * (tw - w_out_t), ty0 - 48.0, w_out_t, 48.0, layer="CONC_OUTLINE")
-        cad_rect(msp, tx0 + 0.5 * (tw - w_in_t), ty0 - 42.0, w_in_t, 42.0, layer="CONC_HIDDEN")
+        w_gaps_tt = [(tx0 + 0.5 * tw + wy_s - 0.5 * w_out_true, tx0 + 0.5 * tw + wy_s + 0.5 * w_out_true) for wy_s in well_dy_s]
+        _draw_broken_pcc_strip(msp, tx0 - 2.0, tx0 + tw + 2.0, ty0, 2.5, w_gaps_tt)
+        curb_h_s = min(14.0, max(7.0, (w_out_true - w_in_true) * 0.68))
+        st_w_s = max(2.4, 0.5 * (w_out_true - w_in_true))
+        for wy_s in well_dy_s:
+            wcx = tx0 + 0.5 * tw + wy_s
+            wx_l, wx_r = wcx - 0.5 * w_out_true, wcx + 0.5 * w_out_true
+            wi_l, wi_r = wcx - 0.5 * w_in_true, wcx + 0.5 * w_in_true
+            cad_pl(msp, [(wx_l, ty0), (wx_l, ty0 - p_stub_h), (wx_r, ty0 - p_stub_h), (wx_r, ty0)], layer="CONC_OUTLINE")
+            cad_pl(msp, [(wx_l + 1.2, ty0 - p_stub_h), (wi_l, ty0 - p_stub_h + curb_h_s), (wi_l, ty0)], layer="CONC_HIDDEN")
+            cad_pl(msp, [(wx_r - 1.2, ty0 - p_stub_h), (wi_r, ty0 - p_stub_h + curb_h_s), (wi_r, ty0)], layer="CONC_HIDDEN")
+            cad_jagged_break_line(msp, wx_l - 2.0, ty0 - p_stub_h * 0.48, wx_r + 2.0, ty0 - p_stub_h * 0.48, layer="CONC_OUTLINE")
+            for xb_w in (wx_l + 0.22 * st_w_s, wi_l - 0.22 * st_w_s, wi_r + 0.22 * st_w_s, wx_r - 0.22 * st_w_s):
+                cad_line(msp, xb_w, ty0 - p_stub_h + 2.5, xb_w, ty0 + eh - max(2.2, cov_sc), layer="REBAR_MAIN")
+            cad_line(msp, wcx, ty0 - p_stub_h - 4.0, wcx, ty0 + eh + 8.0, layer="CENTERLINE")
     elif not is_open_fnd:
-        for iy in range(int(spec["N_py"])):
-            pcx = tx0 + (ep + iy * Sp) * sc
-            pw = Dp * sc
-            cad_rect(msp, pcx - pw * 0.5, ty0 - 48.0, pw, 48.0 + 1.5, layer="CONC_OUTLINE")
-            cad_line(msp, pcx, ty0 - 52.0, pcx, ty0 + eh + 8.0, layer="CENTERLINE")
-            cad_pl(msp, [(pcx - pw * 0.36, ty0 - 46.0), (pcx - pw * 0.36, ty0 + eh * 0.55), (pcx - pw * 0.14, ty0 + eh * 0.55)], layer="REBAR_MAIN")
-            cad_pl(msp, [(pcx + pw * 0.36, ty0 - 46.0), (pcx + pw * 0.36, ty0 + eh * 0.55), (pcx + pw * 0.14, ty0 + eh * 0.55)], layer="REBAR_MAIN")
-    cad_pl(msp, [(tx0 + 2.0, ty0 + eh - 4.0), (tx0 + 2.0, ty0 + 2.2), (tx0 + tw - 2.0, ty0 + 2.2), (tx0 + tw - 2.0, ty0 + eh - 4.0)], layer="REBAR_MAIN")
-    cad_pl(msp, [(tx0 + 3.5, ty0 + 4.0), (tx0 + 3.5, ty0 + eh - 2.2), (tx0 + tw - 3.5, ty0 + eh - 2.2), (tx0 + tw - 3.5, ty0 + 4.0)], layer="REBAR_MAIN")
-    for k_sf in range(4):
-        y_sf = ty0 + 4.8 + k_sf * (eh - 9.6) / 3.0
-        cad_dot(msp, tx0 + 4.0, y_sf, r=0.58, layer="REBAR_STIRRUP")
-        cad_dot(msp, tx0 + tw - 4.0, y_sf, r=0.58, layer="REBAR_STIRRUP")
-    x_gap_tt = tx0 + (ep + 0.5 * Sp) * sc
-    if is_well_fnd:
-        cad_callout_bubble(msp, "2", tx0 - 14.0, ty0 - 10.0, tx0 + tw * 0.25, ty0 + 2.2, r=2.6)
+        pw = Dp * sc
+        p_gaps_tt = [(tx0 + 0.5 * tw + dy - pw * 0.5, tx0 + 0.5 * tw + dy + pw * 0.5) for dy in pile_dy_s]
+        _draw_broken_pcc_strip(msp, tx0 - 2.0, tx0 + tw + 2.0, ty0, 2.5, p_gaps_tt)
+        anch_h_s = min(eh - max(2.2, cov_sc) - 1.2, max(eh * 0.65, 1000.0 * sc))
+        for dy in pile_dy_s:
+            pcx = tx0 + 0.5 * tw + dy
+            cad_pl(msp, [(pcx - pw * 0.5, ty0 - p_stub_h), (pcx - pw * 0.5, ty0 + 1.5), (pcx + pw * 0.5, ty0 + 1.5), (pcx + pw * 0.5, ty0 - p_stub_h)], layer="CONC_OUTLINE")
+            cad_jagged_break_line(msp, pcx - pw * 0.60, ty0 - p_stub_h, pcx + pw * 0.60, ty0 - p_stub_h, layer="CONC_OUTLINE")
+            cad_line(msp, pcx, ty0 - p_stub_h - 4.0, pcx, ty0 + eh + 8.0, layer="CENTERLINE")
+            splay_dy = min(max(3.0, pw * 0.28), max(2.5, 0.5 * tw - abs(dy) - pw * 0.36 - 2.5))
+            cad_pl(msp, [(pcx - pw * 0.36, ty0 - p_stub_h + 2.0), (pcx - pw * 0.36, ty0 + anch_h_s), (pcx - pw * 0.36 - splay_dy, ty0 + anch_h_s)], layer="REBAR_MAIN")
+            cad_pl(msp, [(pcx + pw * 0.36, ty0 - p_stub_h + 2.0), (pcx + pw * 0.36, ty0 + anch_h_s), (pcx + pw * 0.36 + splay_dy, ty0 + anch_h_s)], layer="REBAR_MAIN")
     else:
-        cad_callout_bubble(msp, "2", x_gap_tt, ty0 - 15.0, x_gap_tt, ty0 + 2.2, r=2.6)
-    # Bubble (4) strictly OUTSIDE pier concrete (right of cap top, ZERO collision with wall/hammer/multi pier shaft!)
-    cad_callout_bubble(msp, "4", tx0 + tw + 12.0, ty0 + eh + 9.0, tx0 + tw - 9.0, ty0 + eh - 2.2, r=2.6)
-    cad_callout_bubble(msp, "5", tx0 + tw + 12.0, y_sf_mid, tx0 + tw - 4.0, y_sf_mid, r=2.5)
+        cad_rect(msp, tx0 - 2.0, ty0 - 2.5, tw + 4.0, 2.5, layer="CONC_HIDDEN")
+
+    # Bubble (2) guarded cleanly inside View 2 & NEVER colliding with View 1 Bubble (5)!
+    if is_well_fnd or is_open_fnd or Npy <= 1:
+        x_gap_tt = tx0 + tw * 0.28
+    else:
+        x_gap_tt = tx0 + 0.5 * tw + 0.5 * (pile_dy_s[0] + pile_dy_s[1])
+        x_gap_tt = max(tx0 + 10.0, min(tx0 + tw - 10.0, x_gap_tt))
+    cad_callout_bubble(msp, "2", x_gap_tt, ty0 - 15.0, x_gap_tt, ty0 + max(1.8, cov_sc), r=2.6)
+    # Bubble (4) strictly OUTSIDE pier concrete (right of cap top, ZERO collision with pier shaft!)
+    cad_callout_bubble(msp, "4", tx0 + tw + 11.0, ty0 + eh + 9.0, tx0 + tw - 8.0, y_top_e2, r=2.6)
+    cad_callout_bubble(msp, "5", tx0 + tw + 11.0, y_sf_mid2, tx0 + tw - max(2.8, cov_sc), y_sf_mid2, r=2.5)
     cad_dim_h(msp, tx0, tx0 + tw, ty0 + eh + 36.0, ty0 + eh, f"{int(Wy)}")
-    cad_title_underlined(msp, "ELEVATION ALONG T-T AXIS (SECTION A-A)", f"({pier_tag} · 1:75)", tx0 + tw * 0.5, ty0 - 60.0, h=1.80)
+    cad_title_underlined(msp, "ELEVATION ALONG T-T AXIS (SECTION A-A)", f"({pier_tag} · SCALE {scale_lbl})", tx0 + tw * 0.5, ty0 - 60.0, h=1.80)
 
     # --- VIEW 3 & 4 (BOTTOM-LEFT & MID): 3D-SYNCED PLAN AT TOP & REINF PLAN ---
     for px0, ptitle, is_reinf in (
         (54.0, f"PLAN AT TOP OF PIER {('WELL CAP' if is_well_fnd else ('FOOTING' if is_open_fnd else 'PILE CAP (PG2)'))}", False),
-        (228.0, f"REINF. PLAN OF PIER {('WELL CAP' if is_well_fnd else ('FOOTING' if is_open_fnd else 'PILE CAP (PG2)'))}", True),
+        (224.0, f"REINF. PLAN OF PIER {('WELL CAP' if is_well_fnd else ('FOOTING' if is_open_fnd else 'PILE CAP (PG2)'))}", True),
     ):
         py0 = 152.0
         plw, plh = Lx * sc, Wy * sc
         cad_rect(msp, px0, py0, plw, plh, layer="CONC_OUTLINE")
         if is_well_fnd:
-            r_wo = min(plw, plh) * 0.44
-            r_wi = r_wo * (float(spec.get("well_inner_d", 4600)) / max(1000.0, float(spec.get("well_outer_d", 6500))))
-            cad_circle(msp, px0 + 0.5 * plw, py0 + 0.5 * plh, r=r_wo, layer="CONC_HIDDEN")
-            cad_circle(msp, px0 + 0.5 * plw, py0 + 0.5 * plh, r=r_wi, layer="CONC_HIDDEN")
+            # Exact TRUE-SCALE well circles (identical diameter to View 1 & View 2, supporting twin wells!)
+            r_wo = 0.5 * w_out_true
+            r_wi = 0.5 * w_in_true
+            for wy_s in well_dy_s:
+                wcy = py0 + 0.5 * plh + wy_s
+                cad_circle(msp, px0 + 0.5 * plw, wcy, r=r_wo, layer="CONC_HIDDEN")
+                cad_circle(msp, px0 + 0.5 * plw, wcy, r=r_wi, layer="CONC_HIDDEN")
         elif not is_open_fnd:
-            for ix in range(int(spec["N_px"])):
-                cxp = px0 + (ep + ix * Sp) * sc
+            for ix, dx in enumerate(pile_dx_s):
+                cxp = px0 + 0.5 * plw + dx
                 if not is_reinf:
                     cad_line(msp, cxp, py0 - 2.5, cxp, py0 + plh + 2.5, layer="CENTERLINE")
-                for iy in range(int(spec["N_py"])):
-                    cyp = py0 + (ep + iy * Sp) * sc
+                for iy, dy in enumerate(pile_dy_s):
+                    cyp = py0 + 0.5 * plh + dy
                     cad_circle(msp, cxp, cyp, r=Dp * 0.5 * sc, layer="CONC_HIDDEN")
                     if not is_reinf and ix == 0:
                         cad_line(msp, px0 - 2.5, cyp, px0 + plw + 2.5, cyp, layer="CENTERLINE")
         if not is_reinf:
-            # Draw EXACT 3D-synced pier shaft footprint (semicircular / pointed / square / circ / multi!)
             _draw_pier_footprint_on_plan(msp, px0 + plw * 0.5, py0 + plh * 0.5, spec, sc)
             cad_line(msp, px0 + plw * 0.5, py0 - 6.0, px0 + plw * 0.5, py0 + plh + 6.0, layer="CENTERLINE")
             cad_cut_marker(msp, "A", px0 + plw * 0.5, py0 + plh + 5.0, py0 - 5.0, direction=1)
@@ -875,108 +1325,196 @@ def generate_sheet_01_pier_pile_cap(spec: dict[str, Any], out_path: Path) -> dic
             cad_cut_marker_horiz(msp, "B", px0 - 4.0, py0 + plh * 0.5, up=True)
             cad_cut_marker_horiz(msp, "B", px0 + plw + 4.0, py0 + plh * 0.5, up=True)
             cad_dim_h(msp, px0, px0 + plw, py0 + plh + 22.0, py0 + plh, f"{int(Lx)}")
-            if (not is_open_fnd and not is_well_fnd) and int(spec["N_px"]) >= 2:
-                cad_dim_h(msp, px0 + ep * sc, px0 + (ep + Sp) * sc, py0 + plh + 11.0, py0 + plh, f"{int(Sp)} C/C", h=1.85, style="AIC_DIM_SM")
+            if (not is_open_fnd and not is_well_fnd) and Npx >= 2:
+                cad_dim_h(msp, px0 + 0.5 * plw + pile_dx_s[0], px0 + 0.5 * plw + pile_dx_s[1], py0 + plh + 11.0, py0 + plh, f"{int(Sp_x)} C/C", h=1.80, style="AIC_DIM_SM")
             cad_dim_v(msp, py0, py0 + plh, px0 - 24.0, px0, f"{int(Wy)}", left=True)
-            if (not is_open_fnd and not is_well_fnd) and int(spec["N_py"]) >= 2:
-                cad_dim_v(msp, py0 + ep * sc, py0 + (ep + Sp) * sc, px0 - 12.0, px0, f"{int(Sp)} C/C", h=1.85, left=True, style="AIC_DIM_SM")
+            if (not is_open_fnd and not is_well_fnd) and Npy >= 2:
+                cad_dim_v(msp, py0 + 0.5 * plh + pile_dy_s[0], py0 + 0.5 * plh + pile_dy_s[1], px0 - 12.0, px0, f"{int(Sp_y)} C/C", h=1.80, left=True, style="AIC_DIM_SM")
         else:
-            # Representative horizontal red bar (1) + leader offset +3.5 mm ABOVE red bar so black leader never overwrites red bar!
-            y_bar1 = py0 + plh * 0.35
-            x_tr1 = px0 + plw * 0.35
+            # View 4 Reinf Plan: Bottom Mat (1 & 2) + Top Mat (3 & 4) + Side-Face Perimeter (5) (#20)!
+            # Side-face perimeter bar (5)
+            cad_rect(msp, px0 + cov_sc * 0.85, py0 + cov_sc * 0.85, plw - 1.7 * cov_sc, plh - 1.7 * cov_sc, layer="REBAR_STIRRUP")
+            cad_callout_bubble(msp, "5", px0 - 12.0, py0 + plh * 0.82, px0 + cov_sc * 0.85, py0 + plh * 0.82, r=2.5)
+            # Bottom L-L (1)
+            y_bar1 = py0 + plh * 0.28
+            x_tr1 = px0 + plw * 0.30
             cad_pl(msp, [(px0 + cov_sc, y_bar1), (px0 + plw - cov_sc, y_bar1)], layer="REBAR_MAIN")
             cad_k185_dist_track_v(msp, x_tr1, py0 + cov_sc, py0 + plh - cov_sc)
-            cad_k185_dist_callout(msp, "1", x_tr1, y_bar1, px0 + plw + 13.0, y_bar1 + 3.5, r=2.6)
-            # Representative vertical cyan bar (2) + clean straight-up leader (zero tight jog!)
-            x_bar2 = px0 + plw * 0.65
+            cad_k185_dist_callout(msp, "1", x_tr1, y_bar1, px0 + plw + 13.0, y_bar1 + 3.0, r=2.6)
+            # Bottom T-T (2)
+            x_bar2 = px0 + plw * 0.68
             y_tr2 = py0 + plh * 0.68
             cad_k185_thick_rep_bar(msp, x_bar2, py0 + cov_sc, py0 + plh - cov_sc, layer="REBAR_STIRRUP")
             cad_k185_dist_track(msp, y_tr2, [px0 + cov_sc, px0 + plw - cov_sc], end_arrow=True)
             cad_k185_dist_callout(msp, "2", x_bar2, y_tr2, x_bar2 + 1.85, py0 + plh + 14.0, r=2.6)
-        cad_title_underlined(msp, ptitle, "(SCALE 1:75)", px0 + plw * 0.5, py0 - 18.0, h=1.85)
+            # Top L-L (3) & Top T-T (4)
+            y_bar3 = py0 + plh * 0.52
+            cad_pl(msp, [(px0 + cov_sc + 1.2, y_bar3), (px0 + plw - cov_sc - 1.2, y_bar3)], layer="REBAR_DIST")
+            cad_callout_bubble(msp, "3", px0 + plw + 13.0, y_bar3, px0 + plw - cov_sc - 1.2, y_bar3, r=2.5)
+            x_bar4 = px0 + plw * 0.45
+            cad_pl(msp, [(x_bar4, py0 + cov_sc + 1.2), (x_bar4, py0 + plh - cov_sc - 1.2)], layer="REBAR_DIST")
+            cad_callout_bubble(msp, "4", x_bar4, py0 - 9.0, x_bar4, py0 + cov_sc + 1.2, r=2.5)
+        cad_title_underlined(msp, ptitle, f"(SCALE {scale_lbl})", px0 + plw * 0.5, py0 - 20.0, h=1.80)
 
-    # --- VIEW 5A & 5B (CENTER-RIGHT): 3D-SYNCED FOUNDATION DETAIL (BORED PILE / OPEN FOOTING / WELL STEINING) ---
-    px_d, py_d = 472.0, 345.0
+    # --- VIEW 5A & 5B (CENTER-RIGHT): SCALED FOUNDATION DETAIL (BORED PILE / OPEN FOOTING / WELL STEINING) (#19) ---
+    px_d, py_d = 468.0, 345.0
     if is_open_fnd:
-        # Open/Raft Footing Haunch + Pier Starter Anchorage Detail (NO bored piles!)
-        cad_pl(msp, [(px_d - 34.0, py_d + 10.0), (px_d + 34.0, py_d + 10.0), (px_d + 34.0, py_d + 46.0), (px_d + 16.0, py_d + 72.0), (px_d - 16.0, py_d + 72.0), (px_d - 34.0, py_d + 46.0)], layer="CONC_OUTLINE", close=True)
-        cad_rect(msp, px_d - 12.0, py_d + 72.0, 24.0, 74.0, layer="CONC_OUTLINE")
-        cad_rect(msp, px_d - 36.0, py_d + 6.0, 72.0, 4.0, layer="CONC_HIDDEN")
-        cad_pl(msp, [(px_d - 31.0, py_d + 42.0), (px_d - 31.0, py_d + 14.0), (px_d + 31.0, py_d + 14.0), (px_d + 31.0, py_d + 42.0)], layer="REBAR_MAIN")
-        cad_pl(msp, [(px_d - 22.0, py_d + 17.0), (px_d - 9.0, py_d + 17.0), (px_d - 9.0, py_d + 140.0)], layer="REBAR_MAIN")
-        cad_pl(msp, [(px_d + 22.0, py_d + 17.0), (px_d + 9.0, py_d + 17.0), (px_d + 9.0, py_d + 140.0)], layer="REBAR_MAIN")
-        for ys_t in (84.0, 96.0, 108.0, 120.0, 132.0):
-            cad_line(msp, px_d - 9.0, py_d + ys_t, px_d + 9.0, py_d + ys_t, layer="REBAR_STIRRUP")
-        cad_callout_bubble(msp, "1", px_d - 38.0, py_d + 14.0, px_d - 28.0, py_d + 14.0, r=2.6)
-        cad_callout_bubble(msp, "6", px_d + 26.0, py_d + 110.0, px_d + 9.0, py_d + 110.0, r=2.6)
-        cad_title_underlined(msp, f"PIER {fp_kind.upper()} FOOTING STARTER DETAIL", f"({ftg_prof.upper()} · 1:50)", px_d, py_d - 10.0, h=1.72)
-        scx, scy, scr = 472.0, 212.0, 27.0
-        cad_rect(msp, scx - 28.0, scy - 16.0, 56.0, 32.0, layer="CONC_OUTLINE")
-        cad_rect(msp, scx - 25.0, scy - 13.0, 50.0, 26.0, layer="REBAR_MAIN")
-        cad_line(msp, scx - 25.0, scy, scx + 25.0, scy, layer="REBAR_STIRRUP")
-        cad_dim_h(msp, scx - 28.0, scx + 28.0, scy + 24.0, scy + 16.0, f"D={int(Dc)}mm")
-        cad_title_underlined(msp, "FOOTING MAT DETAIL (SEC C-C)", "(SCALE 1:25)", scx, scy - scr - 10.0, h=1.70)
+        # Open/Raft Footing Detail honoring EXACT flat / sloped / stepped profile & scaled proportionally!
+        sc_5a = min(76.0 / max(1.0, Lx), 56.0 / max(1.0, Dc))
+        sc5_den = max(20, int(round((1.0 / max(1e-6, sc_5a)) / 5.0) * 5))
+        w5, h5 = Lx * sc_5a, Dc * sc_5a
+        tp5 = max(14.0, min(w5 * 0.45, float(spec["T_pier"]) * sc_5a))
+        x5_0, y5_0 = px_d - 0.5 * w5, py_d + 12.0
+        _y5e, _y5p, _ = _draw_footing_profile_and_mats_elev(
+            msp, x5_0, y5_0, w5, h5, tp5, True, ftg_prof, edge_ratio, collar_mm * sc_5a, max(2.0, float(spec["cov_pcap"]) * sc_5a), n_sf
+        )
+        cad_rect(msp, px_d - 0.5 * tp5, y5_0 + h5, tp5, 62.0, layer="CONC_OUTLINE")
+        cad_rect(msp, x5_0 - 2.5, y5_0 - 3.5, w5 + 5.0, 3.5, layer="CONC_HIDDEN")
+        # Pier starter dowels (6) + shaft ties
+        for sx5 in (-0.36, 0.36):
+            xd5 = px_d + sx5 * tp5
+            cad_pl(msp, [(xd5 + (8.0 if sx5 > 0 else -8.0), y5_0 + 4.0), (xd5, y5_0 + 4.0), (xd5, y5_0 + h5 + 58.0)], layer="REBAR_MAIN")
+        for ks in range(5):
+            yt5 = y5_0 + h5 + 10.0 + ks * 10.5
+            cad_line(msp, px_d - 0.36 * tp5, yt5, px_d + 0.36 * tp5, yt5, layer="REBAR_STIRRUP")
+        cad_callout_bubble(msp, "1", x5_0 - 9.0, y5_0 + 3.0, x5_0 + 4.0, y5_0 + 3.0, r=2.6)
+        cad_callout_bubble(msp, "3", x5_0 + w5 + 9.0, _y5e + 4.0, x5_0 + w5 - 6.0, _y5e, r=2.6)
+        cad_callout_bubble(msp, "6", px_d + 0.5 * tp5 + 14.0, y5_0 + h5 + 32.0, px_d + 0.36 * tp5, y5_0 + h5 + 32.0, r=2.6)
+        cad_title_underlined(msp, f"PIER {fp_kind.upper()} FOOTING STARTER DETAIL", f"({ftg_prof.upper()} · SCALE 1:{sc5_den})", px_d, py_d - 10.0, h=1.70)
+
+        # View 5B: Section C-C — Scaled depth with VERTICAL depth dimension "D={Dc}mm" (NEVER horizontal! #19)
+        scx, scy = 468.0, 212.0
+        sc_5b = min(58.0 / max(1.0, Lx), 36.0 / max(1.0, Dc))
+        bw5 = max(36.0, min(58.0, Lx * sc_5b))
+        bh5 = max(18.0, min(36.0, Dc * sc_5b))
+        cad_rect(msp, scx - 0.5 * bw5, scy - 0.5 * bh5, bw5, bh5, layer="CONC_OUTLINE")
+        cad_rect(msp, scx - 0.5 * bw5 + 2.6, scy - 0.5 * bh5 + 2.6, bw5 - 5.2, bh5 - 5.2, layer="REBAR_MAIN")
+        cad_line(msp, scx - 0.5 * bw5 + 2.6, scy, scx + 0.5 * bw5 - 2.6, scy, layer="REBAR_STIRRUP")
+        cad_dim_v(msp, scy - 0.5 * bh5, scy + 0.5 * bh5, scx + 0.5 * bw5 + 12.0, scx + 0.5 * bw5, f"D={int(Dc)}mm", left=False, style="AIC_DIM_SM")
+        cad_dim_h(msp, scx - 0.5 * bw5, scx + 0.5 * bw5, scy + 0.5 * bh5 + 10.0, scy + 0.5 * bh5, f"B={int(Lx)}mm", style="AIC_DIM_SM")
+        cad_title_underlined(msp, "FOOTING MAT DETAIL (SEC C-C)", "(NOT TO SCALE / SCHEMATIC)", scx, scy - 0.5 * bh5 - 14.0, h=1.68)
     elif is_well_fnd:
-        # Well Steining + Curb + Well Cap Detail
-        cad_rect(msp, px_d - 26.0, py_d, 52.0, 145.0, layer="CONC_OUTLINE")
-        cad_rect(msp, px_d - 15.0, py_d + 18.0, 30.0, 127.0, layer="CONC_HIDDEN")
-        cad_rect(msp, px_d - 32.0, py_d + 145.0, 64.0, 28.0, layer="CONC_OUTLINE")
-        for xw_r in (px_d - 23.0, px_d - 18.0, px_d + 18.0, px_d + 23.0):
-            cad_line(msp, xw_r, py_d + 6.0, xw_r, py_d + 166.0, layer="REBAR_MAIN")
-        cad_callout_bubble(msp, "6", px_d - 34.0, py_d + 92.0, px_d - 23.0, py_d + 92.0, r=2.6)
-        cad_title_underlined(msp, f"WELL STEINING DETAIL ({int(spec.get('well_outer_d', 6500))} DIA)", "(SCALE 1:50)", px_d, py_d - 14.0, h=1.72)
-        scx, scy, scr = 472.0, 212.0, 27.0
-        scr_i = scr * (float(spec.get("well_inner_d", 4600)) / max(1000.0, float(spec.get("well_outer_d", 6500))))
+        # Well Steining + 37° Cutting Curb + Well Cap Detail scaled to well_outer_d / well_inner_d
+        sc_w5 = min(64.0 / max(1.0, well_od), 28.0 / max(1.0, Dc))
+        scw_den = max(25, int(round((1.0 / max(1e-6, sc_w5)) / 5.0) * 5))
+        wo5 = well_od * sc_w5
+        wi5 = well_id * sc_w5
+        wcap5 = min(78.0, max(wo5 + 8.0, Lx * sc_w5))
+        hcap5 = max(14.0, min(32.0, Dc * sc_w5))
+        curb5 = max(14.0, min(28.0, (wo5 - wi5) * 0.72))
+        st5 = max(3.5, 0.5 * (wo5 - wi5))
+        cad_pl(msp, [(px_d - 0.5 * wo5, py_d + 142.0), (px_d - 0.5 * wo5, py_d), (px_d + 0.5 * wo5, py_d), (px_d + 0.5 * wo5, py_d + 142.0)], layer="CONC_OUTLINE")
+        cad_pl(msp, [(px_d - 0.5 * wo5 + 1.5, py_d), (px_d - 0.5 * wi5, py_d + curb5), (px_d - 0.5 * wi5, py_d + 142.0)], layer="CONC_HIDDEN")
+        cad_pl(msp, [(px_d + 0.5 * wo5 - 1.5, py_d), (px_d + 0.5 * wi5, py_d + curb5), (px_d + 0.5 * wi5, py_d + 142.0)], layer="CONC_HIDDEN")
+        cad_rect(msp, px_d - 0.5 * wcap5, py_d + 142.0, wcap5, hcap5, layer="CONC_OUTLINE")
+        cad_jagged_break_line(msp, px_d - 0.5 * wo5 - 3.0, py_d + 72.0, px_d + 0.5 * wo5 + 3.0, py_d + 72.0, layer="CONC_OUTLINE")
+        # Double-face verticals (6), hoops (7), curb diagonals (8)
+        for xw_r in (px_d - 0.5 * wo5 + 0.22 * st5, px_d - 0.5 * wi5 - 0.22 * st5, px_d + 0.5 * wi5 + 0.22 * st5, px_d + 0.5 * wo5 - 0.22 * st5):
+            cad_line(msp, xw_r, py_d + 6.0, xw_r, py_d + 142.0 + hcap5 - 3.0, layer="REBAR_MAIN")
+        for yh_w in (38.0, 54.0, 90.0, 106.0, 122.0, 134.0):
+            cad_line(msp, px_d - 0.5 * wo5 + 1.2, py_d + yh_w, px_d - 0.5 * wi5 - 1.2, py_d + yh_w, layer="REBAR_STIRRUP")
+            cad_line(msp, px_d + 0.5 * wi5 + 1.2, py_d + yh_w, px_d + 0.5 * wo5 - 1.2, py_d + yh_w, layer="REBAR_STIRRUP")
+        # Curb inclined diagonal bars (8)
+        cad_line(msp, px_d - 0.5 * wo5 + 1.5, py_d + 2.0, px_d - 0.5 * wi5 - 1.0, py_d + curb5, layer="REBAR_MAIN")
+        cad_line(msp, px_d + 0.5 * wo5 - 1.5, py_d + 2.0, px_d + 0.5 * wi5 + 1.0, py_d + curb5, layer="REBAR_MAIN")
+        cad_callout_bubble(msp, "6", px_d - 0.5 * wo5 - 11.0, py_d + 104.0, px_d - 0.5 * wo5 + 0.22 * st5, py_d + 104.0, r=2.6)
+        cad_callout_bubble(msp, "7", px_d + 0.5 * wo5 + 11.0, py_d + 106.0, px_d + 0.5 * wo5 - 1.2, py_d + 106.0, r=2.6)
+        cad_callout_bubble(msp, "8", px_d + 0.5 * wo5 + 11.0, py_d + 14.0, px_d + 0.5 * wi5 + 2.0, py_d + curb5 * 0.65, r=2.6)
+        cad_dim_v(msp, py_d, py_d + 142.0, px_d - 0.5 * wo5 - 13.0, px_d - 0.5 * wo5, f"Df={int(well_len)}", left=True, style="AIC_DIM_SM")
+        cad_title_underlined(msp, f"WELL STEINING & CURB ({int(well_od)} DIA)", f"(SCALE 1:{scw_den})", px_d, py_d - 14.0, h=1.70)
+
+        scx, scy = 468.0, 212.0
+        scr = max(20.0, min(31.0, well_od * 0.0042))
+        scr_i = scr * (well_id / max(1000.0, well_od))
         cad_circle(msp, scx, scy, r=scr, layer="CONC_OUTLINE")
         cad_circle(msp, scx, scy, r=scr_i, layer="CONC_OUTLINE")
-        cad_circle(msp, scx, scy, r=scr - 2.2, layer="REBAR_STIRRUP")
-        cad_circle(msp, scx, scy, r=scr_i + 2.2, layer="REBAR_STIRRUP")
+        cad_circle(msp, scx, scy, r=scr - 2.0, layer="REBAR_STIRRUP")
+        cad_circle(msp, scx, scy, r=scr_i + 2.0, layer="REBAR_STIRRUP")
         for k in range(20):
             ang = k * 2.0 * math.pi / 20.0
-            cad_dot(msp, scx + (scr - 3.3) * math.cos(ang), scy + (scr - 3.3) * math.sin(ang), r=0.65, layer="REBAR_MAIN")
-            cad_dot(msp, scx + (scr_i + 3.3) * math.cos(ang), scy + (scr_i + 3.3) * math.sin(ang), r=0.65, layer="REBAR_MAIN")
-        cad_dim_h(msp, scx - scr, scx + scr, scy + scr + 10.0, scy + scr, f"O.D. {int(spec.get('well_outer_d', 6500))}")
-        cad_title_underlined(msp, "SECTION C-C (WELL STEINING)", "(SCALE 1:50)", scx, scy - scr - 14.0, h=1.75)
+            cad_dot(msp, scx + (scr - 3.1) * math.cos(ang), scy + (scr - 3.1) * math.sin(ang), r=0.62, layer="REBAR_MAIN")
+            cad_dot(msp, scx + (scr_i + 3.1) * math.cos(ang), scy + (scr_i + 3.1) * math.sin(ang), r=0.62, layer="REBAR_MAIN")
+        cad_callout_bubble(msp, "6", scx - scr - 11.0, scy, scx - (scr - 3.1), scy, r=2.6)
+        cad_callout_bubble(msp, "7", scx + scr + 11.0, scy, scx + (scr - 2.0), scy, r=2.6)
+        cad_dim_h(msp, scx - scr, scx + scr, scy + scr + 10.0, scy + scr, f"O.D.{int(well_od)}/I.D.{int(well_id)}", style="AIC_DIM_SM")
+        cad_title_underlined(msp, "SECTION C-C (WELL STEINING)", f"(STEINING {int(spec['well_stein'])}mm)", scx, scy - scr - 14.0, h=1.72)
     else:
-        cad_rect(msp, px_d - 18.0, py_d, 36.0, 145.0, layer="CONC_OUTLINE")
-        cad_rect(msp, px_d - 32.0, py_d + 142.0, 64.0, 34.0, layer="CONC_OUTLINE")
-        cad_pl(msp, [(px_d - 14.0, py_d + 4.0), (px_d - 14.0, py_d + 165.0), (px_d - 6.0, py_d + 165.0)], layer="REBAR_MAIN")
-        cad_pl(msp, [(px_d + 14.0, py_d + 4.0), (px_d + 14.0, py_d + 165.0), (px_d + 6.0, py_d + 165.0)], layer="REBAR_MAIN")
-        for y_sp in (118.0, 123.0, 128.0, 133.0, 138.0, 34.0, 48.0, 62.0, 76.0, 90.0, 104.0, 7.0, 12.0, 17.0, 22.0):
-            cad_line(msp, px_d - 14.0, py_d + y_sp, px_d + 14.0, py_d + y_sp, layer="REBAR_STIRRUP")
-        cad_k185_dist_track_v(msp, px_d, py_d + 115.0, py_d + 141.0)
-        cad_k185_dist_callout(msp, "7", px_d, py_d + 128.0, px_d + 28.0, py_d + 128.0, r=2.6)
-        cad_k185_dist_track_v(msp, px_d, py_d + 28.0, py_d + 112.0)
-        cad_k185_dist_callout(msp, "8", px_d, py_d + 70.0, px_d + 28.0, py_d + 70.0, r=2.6)
-        cad_k185_dist_track_v(msp, px_d, py_d + 4.0, py_d + 25.0)
-        cad_k185_dist_callout(msp, "7", px_d, py_d + 14.5, px_d + 28.0, py_d + 14.5, r=2.6)
-        cad_callout_bubble(msp, "6", px_d - 28.0, py_d + 92.0, px_d - 14.0, py_d + 92.0, r=2.6)
-        cad_dim_v(msp, py_d + 142.0, py_d + 165.0, px_d + 38.0, px_d + 14.0, "1000", left=False, style="AIC_DIM_SM")
-        cad_title_underlined(msp, f"R/F DETAILS OF {int(Dp)} DIA PIER PILE", "(TOP/BOT 3m CONFINED · 1:50)", px_d, py_d - 14.0, h=1.8)
-        scx, scy, scr = 472.0, 212.0, 27.0
+        # Bored Pile Elevation & Sec C-C dynamically scaled to actual D_pile & L_pile (#19)
+        sc_p5 = 1.0 / (50.0 if Dp >= 1400.0 else 40.0)
+        sc_p5_den = int(round(1.0 / sc_p5))
+        pw5 = max(20.0, min(48.0, Dp * sc_p5))
+        cap5_w = min(76.0, pw5 + 28.0)
+        cap5_h = max(24.0, min(42.0, Dc * sc_p5))
+        anch5_h = min(cap5_h - 4.0, max(16.0, 1000.0 * sc_p5))
+        cad_rect(msp, px_d - 0.5 * pw5, py_d, pw5, 142.0, layer="CONC_OUTLINE")
+        cad_rect(msp, px_d - 0.5 * cap5_w, py_d + 139.0, cap5_w, cap5_h, layer="CONC_OUTLINE")
+        cad_jagged_break_line(msp, px_d - 0.5 * pw5 - 3.0, py_d + 72.0, px_d + 0.5 * pw5 + 3.0, py_d + 72.0, layer="CONC_OUTLINE")
+        # Outward splayed starter hooks in View 5A
+        b_in = max(2.2, 0.5 * pw5 - 3.2)
+        cad_pl(msp, [(px_d - b_in, py_d + 4.0), (px_d - b_in, py_d + 139.0 + anch5_h), (px_d - b_in - 8.0, py_d + 139.0 + anch5_h)], layer="REBAR_MAIN")
+        cad_pl(msp, [(px_d + b_in, py_d + 4.0), (px_d + b_in, py_d + 139.0 + anch5_h), (px_d + b_in + 8.0, py_d + 139.0 + anch5_h)], layer="REBAR_MAIN")
+        for y_sp in (116.0, 121.0, 126.0, 131.0, 136.0, 34.0, 48.0, 62.0, 82.0, 96.0, 108.0, 7.0, 12.0, 17.0, 22.0):
+            cad_line(msp, px_d - b_in, py_d + y_sp, px_d + b_in, py_d + y_sp, layer="REBAR_STIRRUP")
+        cad_k185_dist_track_v(msp, px_d, py_d + 114.0, py_d + 138.0)
+        cad_k185_dist_callout(msp, "7", px_d, py_d + 126.0, px_d + 0.5 * pw5 + 14.0, py_d + 126.0, r=2.6)
+        cad_k185_dist_track_v(msp, px_d, py_d + 28.0, py_d + 110.0)
+        cad_k185_dist_callout(msp, "8", px_d, py_d + 66.0, px_d + 0.5 * pw5 + 14.0, py_d + 66.0, r=2.6)
+        cad_k185_dist_track_v(msp, px_d, py_d + 4.0, py_d + 24.0)
+        cad_k185_dist_callout(msp, "7", px_d, py_d + 14.0, px_d + 0.5 * pw5 + 14.0, py_d + 14.0, r=2.6)
+        cad_callout_bubble(msp, "6", px_d - 0.5 * pw5 - 12.0, py_d + 94.0, px_d - b_in, py_d + 94.0, r=2.6)
+        cad_dim_v(msp, py_d, py_d + 139.0, px_d - 0.5 * pw5 - 16.0, px_d - 0.5 * pw5, f"L={int(L_pile)}", left=True, style="AIC_DIM_SM")
+        cad_dim_v(msp, py_d + 139.0, py_d + 139.0 + anch5_h, px_d + 0.5 * cap5_w + 8.0, px_d + b_in, "1000", left=False, style="AIC_DIM_SM")
+        cad_title_underlined(msp, f"R/F DETAILS OF {int(Dp)} DIA PIER PILE", f"(L={int(L_pile)}mm · SCALE 1:{sc_p5_den})", px_d, py_d - 14.0, h=1.75)
+
+        scx, scy = 468.0, 212.0
+        sc_cc = 1.0 / (30.0 if Dp >= 1600.0 else 25.0)
+        sc_cc_den = int(round(1.0 / sc_cc))
+        scr = max(16.0, min(32.0, 0.5 * Dp * sc_cc))
         n_p_bars = int(spec["n_pile_vert"])
         d_p_bars = int(spec["d_pile_vert"])
         cad_circle(msp, scx, scy, r=scr, layer="CONC_OUTLINE")
-        cad_circle(msp, scx, scy, r=scr - 3.0, layer="REBAR_STIRRUP")
+        cad_circle(msp, scx, scy, r=scr - max(2.2, float(spec["cov_pile"]) * sc_cc), layer="REBAR_STIRRUP")
         for k in range(n_p_bars):
             ang = k * 2.0 * math.pi / float(n_p_bars)
-            cad_dot(msp, scx + (scr - 4.3) * math.cos(ang), scy + (scr - 4.3) * math.sin(ang), r=0.80, layer="REBAR_MAIN")
-        cad_callout_bubble(msp, "6", scx - scr - 13.0, scy, scx - (scr - 4.3), scy, r=2.6)
-        cad_callout_bubble(msp, "7/8", scx + scr + 14.0, scy, scx + (scr - 3.0), scy, r=2.9)
+            r_dot = scr - max(3.4, float(spec["cov_pile"]) * sc_cc + 1.2)
+            cad_dot(msp, scx + r_dot * math.cos(ang), scy + r_dot * math.sin(ang), r=0.75, layer="REBAR_MAIN")
+        cad_callout_bubble(msp, "6", scx - scr - 12.0, scy, scx - (scr - 3.6), scy, r=2.6)
+        cad_callout_bubble(msp, "7/8", scx + scr + 13.0, scy, scx + (scr - 2.4), scy, r=2.9)
         cad_dim_h(msp, scx - scr, scx + scr, scy + scr + 10.0, scy + scr, f"{int(Dp)} DIA ({n_p_bars}-{d_p_bars} DIA)")
-        cad_title_underlined(msp, "SECTION C-C (PIER BORED PILE)", "(SCALE 1:25)", scx, scy - scr - 14.0, h=1.75)
+        cad_title_underlined(msp, "SECTION C-C (PIER BORED PILE)", f"(SCALE 1:{sc_cc_den})", scx, scy - scr - 14.0, h=1.72)
 
-    # --- RIGHT SIDE: PIER PILE & PILE CAP SCHEDULE (1..8) ---
+    # --- RIGHT SIDE: MODE-SPECIFIC SCHEDULE & GENERAL NOTES (#14) ---
     p_rows = [(mk, str(b["dia"]), str(b["spec"]), str(b["shape"])) for mk, b in spec["pcap_bars"].items()]
-    y_after = _draw_schedule_table(msp, 558.0, 574.0, [18.0, 16.0, 78.0, 148.0], "PIER PILE & PILE CAP SCHEDULE (PG2)", p_rows, row_h=24.5)
-    for i, ln in enumerate((
-        "GENERAL NOTES (PIER PILE & PILE CAP):",
-        f"1. CONCRETE GRADE: PILE / PILE CAP / PIER = M{spec['fck']}; PCC = M15 (100mm).",
-        f"2. STEEL: {spec['grade_steel']} · COVER: PILE {int(spec['cov_pile'])}mm, CAP {int(spec['cov_pcap'])}mm.",
-        "3. BOND LENGTH = 40D · LAP = 72D (STAGGERED, MAX 50% AT ONE SECTION).",
-        "4. PIER STARTER BARS LEFT IN POSITION WHILE CASTING PILE CAP.",
-    )):
-        cad_text(msp, ln, 558.0, y_after - 10.0 - i * 8.4, h=1.65 if i == 0 else 1.42, layer="TEXT_TITLE" if i == 0 else "TEXT_NOTE")
+    if is_open_fnd:
+        sched_title = "PIER OPEN FOOTING / RAFT SCHEDULE"
+        gen_notes = (
+            f"GENERAL NOTES (PIER {fp_kind.upper()} FOOTING — {ftg_prof.upper()}):",
+            f"1. CONCRETE GRADE: FOOTING / PIER = M{spec['fck']}; PCC = M15 (100-150mm).",
+            f"2. STEEL: {spec['grade_steel']} · COVER: FOOTING {int(spec['cov_pcap'])}mm, PIER {int(spec['cov_pier'])}mm.",
+            "3. BOND LENGTH = 40D · LAP = 72D (STAGGERED, MAX 50% AT ONE SECTION).",
+            "4. TOP MAT FOLLOWS SLOPED/STEPPED FOOTING PROFILE; STARTERS (6) SET PRIOR TO POUR.",
+        )
+    elif is_well_fnd:
+        sched_title = "PIER WELL CAISSON & CAP SCHEDULE"
+        gen_notes = (
+            "GENERAL NOTES (PIER WELL CAISSON & WELL CAP):",
+            f"1. CONCRETE GRADE: WELL STEINING / CURB / CAP = M{spec['fck']}; PLUG = M20.",
+            f"2. STEEL: {spec['grade_steel']} · COVER: WELL STEINING {int(spec['cov_pile'])}mm, CAP {int(spec['cov_pcap'])}mm.",
+            "3. WELL CURB BEVEL = 37 DEG WITH CUTTING EDGE SHOE; DOUBLE-FACE STEINING REINF.",
+            "4. PIER STARTER BARS LEFT IN POSITION WHILE CASTING WELL CAP.",
+        )
+    else:
+        sched_title = "PIER PILE & PILE CAP SCHEDULE (PG2)"
+        gen_notes = (
+            "GENERAL NOTES (PIER PILE & PILE CAP):",
+            f"1. CONCRETE GRADE: PILE / PILE CAP / PIER = M{spec['fck']}; PCC = M15 (100mm).",
+            f"2. STEEL: {spec['grade_steel']} · COVER: PILE {int(spec['cov_pile'])}mm, CAP {int(spec['cov_pcap'])}mm.",
+            "3. BOND LENGTH = 40D · LAP = 72D (STAGGERED, MAX 50% AT ONE SECTION).",
+            "4. PIER STARTER BARS LEFT IN POSITION WHILE CASTING PILE CAP.",
+        )
+    y_after = _draw_schedule_table(msp, 558.0, 574.0, [18.0, 16.0, 78.0, 148.0], sched_title, p_rows, row_h=24.5)
+    for i, ln in enumerate(gen_notes):
+        cad_text(msp, ln, 558.0, y_after - 10.0 - i * 8.4, h=1.62 if i == 0 else 1.38, layer="TEXT_TITLE" if i == 0 else "TEXT_NOTE")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(str(out_path))

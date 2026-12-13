@@ -47,12 +47,18 @@ from app.cad_2d_settings import (
     apply_layer_color_and_lw,
     format_dim_value_text,
     hex_to_aci,
+    hex_to_rgb,
     mm_to_dxf_lineweight,
     rebar_role_hex_color,
     rebar_role_lineweight_mm,
     resolve_cad_2d_settings,
 )
+from app.component_shape_settings import (
+    resolve_bridge_3d_to_2d_state,
+    resolve_live_foundation_dims,
+)
 from app.rebar_spray_engine import (
+    compile_layers_to_spray_groups,
     concrete_volume_m3,
     evaluate_spray_groups_3d,
     get_sub_domain_instances_mm,
@@ -293,7 +299,16 @@ def _setup_professional_dxf_doc(
         elif lname == "SECTION_CUT":
             apply_layer_color_and_lw(lyr, "#B91C1C", 0.35, monochrome=is_mono)
         elif lname == "BAR_MARK":
-            apply_layer_color_and_lw(lyr, str(cfg.get("callout_color") or "#1E293B"), 0.15, monochrome=is_mono)
+            co_hex = str(cfg.get("callout_color") or "#1E293B")
+            cr, cg, cb = hex_to_rgb(co_hex)
+            # Prevent dark-on-dark unreadable mark bubbles in AutoCAD dark viewports:
+            # dark/neutral callout colors use pure adaptive ACI 7 (auto White on dark bg, Black on white print)!
+            if is_mono or (0.299 * cr + 0.587 * cg + 0.114 * cb) < 85.0:
+                lyr.dxf.color = 7
+                lyr.dxf.discard("true_color")
+                lyr.dxf.lineweight = mm_to_dxf_lineweight(0.18)
+            else:
+                apply_layer_color_and_lw(lyr, co_hex, 0.16, monochrome=False)
         elif lname == "DIM_LINE":
             apply_layer_color_and_lw(lyr, str(cfg.get("dim_color") or "#0369A1"), 0.13, monochrome=is_mono)
         elif is_mono:
@@ -1144,28 +1159,73 @@ def _component_concrete_prisms_mm(cid: str, p: dict[str, Any]) -> list[dict[str,
         py = float(p.get("pcY", 5400))
         pd = float(p.get("pcD", 1600))
         pdia = float(p.get("pileDia", 1200))
+        p_len_full = max(3000.0, float(p.get("pileLen", 12000.0)))
+        z_toe = -p_len_full
+        z_embed = min(150.0, 0.25 * pd)
         prisms.append({"kind": "box", "x0": -0.5 * px, "x1": 0.5 * px, "y0": -0.5 * py, "y1": 0.5 * py, "z0": 0.0, "z1": pd, "void": False, "tag": "pcap"})
         prisms.append({"kind": "box", "x0": -0.5 * px - 150.0, "x1": 0.5 * px + 150.0, "y0": -0.5 * py - 150.0, "y1": 0.5 * py + 150.0, "z0": -150.0, "z1": 0.0, "void": False, "layer": "PCC_BED", "tag": "pcc"})
         for pdom in get_sub_domain_instances_mm("pile_cap", p, 75.0, "pile_shaft"):
-            z_toe = min(-4200.0, float(pdom["z0"]) - 75.0)
-            prisms.append({"kind": "cyl_z", "cx": float(pdom["cx"]), "cy": float(pdom["cy"]), "r": 0.5 * pdia, "z0": z_toe, "z1": 0.0, "void": False, "tag": "pile"})
+            prisms.append({"kind": "cyl_z", "cx": float(pdom["cx"]), "cy": float(pdom["cy"]), "r": 0.5 * pdia, "z0": z_toe, "z1": z_embed, "void": False, "tag": "pile"})
     elif cid == "open_footing":
         fx = float(p.get("ftX", 4800))
         fy = float(p.get("ftY", 8200))
         fd = float(p.get("ftD", 1200))
         ped_w = float(p.get("pedW", 1600))
-        prisms.append({"kind": "box", "x0": -0.5 * fx, "x1": 0.5 * fx, "y0": -0.5 * fy, "y1": 0.5 * fy, "z0": 0.0, "z1": fd, "void": False, "tag": "footing"})
-        prisms.append({"kind": "box", "x0": -0.5 * ped_w, "x1": 0.5 * ped_w, "y0": -0.325 * fy, "y1": 0.325 * fy, "z0": fd, "z1": fd + 550.0, "void": False, "tag": "ped_stub"})
+        prof_rf = str(p.get("footing_profile") or "").strip().lower()
+        if prof_rf in ("flat", "sloped", "stepped"):
+            prof = prof_rf
+        else:
+            prof = "sloped" if bool(p.get("isSlopedRaft")) else "flat"
+        is_sloped = prof == "sloped"
+        is_stepped = prof == "stepped"
+        has_ped = bool(p.get("hasPedestal"))
+        ed = max(250.0, min(fd, float(p.get("edgeD", 0.5 * fd)))) if (is_sloped or is_stepped) else fd
+        toe_l = max(100.0, min(fx - 200.0, float(p.get("toeL", 0.20 * fx)))) if (is_sloped or is_stepped) else 0.5 * max(0.0, fx - ped_w)
+        stem_t = max(200.0, min(fx - toe_l - 100.0, float(p.get("stemT", 1000.0)))) if (is_sloped or is_stepped) else ped_w
+        x_st0 = -0.5 * fx + toe_l
+        x_st1 = x_st0 + stem_t
+        if is_sloped and ed < fd - 5.0:
+            ftg_poly = [(-0.5 * fx, 0.0), (0.5 * fx, 0.0), (0.5 * fx, ed), (x_st1, fd), (x_st0, fd), (-0.5 * fx, ed)]
+            prisms.append({"kind": "extrude_y", "poly_xz": ftg_poly, "y0": -0.5 * fy, "y1": 0.5 * fy, "void": False, "tag": "footing"})
+        elif is_stepped and ed < fd - 5.0:
+            x_s0 = -0.5 * fx + 0.5 * toe_l
+            x_s1 = x_st1 + 0.5 * max(100.0, fx - toe_l - stem_t)
+            ftg_poly = [(-0.5 * fx, 0.0), (0.5 * fx, 0.0), (0.5 * fx, ed), (x_s1, ed), (x_s1, fd), (x_s0, fd), (x_s0, ed), (-0.5 * fx, ed)]
+            prisms.append({"kind": "extrude_y", "poly_xz": ftg_poly, "y0": -0.5 * fy, "y1": 0.5 * fy, "void": False, "tag": "footing"})
+        else:
+            prisms.append({"kind": "box", "x0": -0.5 * fx, "x1": 0.5 * fx, "y0": -0.5 * fy, "y1": 0.5 * fy, "z0": 0.0, "z1": fd, "void": False, "tag": "footing"})
+        if has_ped:
+            prisms.append({"kind": "box", "x0": -0.5 * ped_w, "x1": 0.5 * ped_w, "y0": -0.325 * fy, "y1": 0.325 * fy, "z0": fd, "z1": fd + 550.0, "void": False, "tag": "ped_stub"})
         prisms.append({"kind": "box", "x0": -0.5 * fx - 150.0, "x1": 0.5 * fx + 150.0, "y0": -0.5 * fy - 150.0, "y1": 0.5 * fy + 150.0, "z0": -150.0, "z1": 0.0, "void": False, "layer": "PCC_BED", "tag": "pcc"})
     elif cid == "well_caisson":
         wd = float(p.get("wellDia", 7000))
         st = float(p.get("steinT", p.get("steiningT", 1100)))
         wh = float(p.get("wellH", 14000))
         cd = float(p.get("capD", 1800))
+        n_wells = max(1, int(round(float(p.get("nWells") or p.get("n_wells") or 1))))
+        well_sp = float(p.get("wellSp") or p.get("wellSpacing") or (wd + 1200.0))
+        well_xs = [(-0.5 * (n_wells - 1) + i) * well_sp for i in range(n_wells)]
         ro = 0.5 * wd
         ri = max(500.0, ro - st)
-        prisms.append({"kind": "cyl_z", "cx": 0.0, "cy": 0.0, "r": ro, "z0": 0.0, "z1": wh + cd, "void": False, "tag": "well"})
-        prisms.append({"kind": "cyl_z", "cx": 0.0, "cy": 0.0, "r": ri, "z0": 0.0, "z1": wh, "void": True, "tag": "void"})
+        cap_dia = max(wd + 400.0, float(p.get("capDia") or (wd + 400.0)))
+        r_cap = 0.5 * cap_dia
+        curb_h = min(2000.0, max(1200.0, float(int(math.floor(0.28 * wd + 0.5))), min(2000.0, 0.22 * wh)))
+        curb_h = min(curb_h, max(900.0, 0.35 * wh))
+        r_cut = max(ri + 200.0, ro - 180.0)
+        bot_plug_h = min(wh * 0.25, max(curb_h + 400.0, 1800.0))
+        top_plug_h = min(400.0, max(300.0, 0.03 * wh))
+        if n_wells == 1:
+            prisms.append({"kind": "cyl_z", "cx": 0.0, "cy": 0.0, "r": r_cap, "z0": wh, "z1": wh + cd, "void": False, "tag": "well_cap"})
+        else:
+            prisms.append({"kind": "box", "x0": well_xs[0] - r_cap, "x1": well_xs[-1] + r_cap, "y0": -r_cap, "y1": r_cap, "z0": wh, "z1": wh + cd, "void": False, "tag": "well_cap"})
+        for wx in well_xs:
+            prisms.append({"kind": "cyl_z", "cx": wx, "cy": 0.0, "r": ro, "z0": 0.0, "z1": wh, "void": False, "tag": "well"})
+            # 37-deg tapered inner well curb void (r_cut at z=0 -> ri at z=curb_h) so WL7 diagonals sit 100% INSIDE concrete!
+            prisms.append({"kind": "cyl_z", "cx": wx, "cy": 0.0, "r": ri, "r_bot": r_cut, "z0": 0.0, "z1": curb_h, "void": True, "tag": "void"})
+            prisms.append({"kind": "cyl_z", "cx": wx, "cy": 0.0, "r": ri, "z0": curb_h, "z1": wh, "void": True, "tag": "void"})
+            # Bottom plug & Top plug (dashed outlines inside dredge hole)
+            prisms.append({"kind": "cyl_z", "cx": wx, "cy": 0.0, "r": ri, "z0": curb_h, "z1": bot_plug_h, "void": False, "is_plug": True, "layer": "CONC_HIDDEN", "tag": "bot_plug"})
+            prisms.append({"kind": "cyl_z", "cx": wx, "cy": 0.0, "r": ri, "z0": wh - top_plug_h, "z1": wh, "void": False, "is_plug": True, "layer": "CONC_HIDDEN", "tag": "top_plug"})
     else:  # abutment synchronized 1:1 with live 3D abutment dimensions!
         al = float(p.get("abL", 8500))
         ah = float(p.get("abH", 5000))
@@ -1250,7 +1310,8 @@ def _prism_bbox(pr: dict[str, Any]) -> tuple[float, float, float, float, float, 
     if k == "box":
         return pr["x0"], pr["x1"], pr["y0"], pr["y1"], pr["z0"], pr["z1"]
     if k == "cyl_z":
-        return pr["cx"] - pr["r"], pr["cx"] + pr["r"], pr["cy"] - pr["r"], pr["cy"] + pr["r"], pr["z0"], pr["z1"]
+        r_eff = max(float(pr["r"]), float(pr.get("r_bot", pr["r"])))
+        return pr["cx"] - r_eff, pr["cx"] + r_eff, pr["cy"] - r_eff, pr["cy"] + r_eff, pr["z0"], pr["z1"]
     if k == "extrude_y":
         xs = [pt[0] for pt in pr["poly_xz"]]
         zs = [pt[1] for pt in pr["poly_xz"]]
@@ -1480,36 +1541,85 @@ def _map_bridge_params_to_studio(
                 "hz": round(max(1800.0, float(pier0.get("shaft_h_m") or 5.0) * 1000.0)),
             })
         elif cid == "pile_cap":
+            fd_live = resolve_live_foundation_dims(app_P=bridge_p, geometry_3d=g, is_abut=use_abut_fnd)
             fnd = (abut0.get("foundation") if (use_abut_fnd or not pier0) else pier0.get("foundation")) or {}
-            if fnd.get("kind") == "pile":
-                centers = _compute_pile_centers_mm(fnd)
+            if fd_live.get("kind") == "pile" or fnd.get("kind") == "pile":
+                dp_mm = max(600.0, float(fd_live.get("pile_dia_mm") or (float(fnd.get("Dp") or 1.0) * 1000.0)))
+                nt = int(fd_live.get("n_trans") or fnd.get("n_trans") or 2)
+                nl = int(fd_live.get("n_long") or fnd.get("n_long") or 2)
+                nt = max(1, nt); nl = max(1, nl)
+                pt_mm = float(fd_live.get("pitch_trans_mm") or 0.0) or (float(fnd.get("pitch_trans_m") or 0.0) * 1000.0) or (3.0 * dp_mm)
+                pl_mm = float(fd_live.get("pitch_long_mm") or 0.0) or (float(fnd.get("pitch_long_m") or 0.0) * 1000.0) or (3.0 * dp_mm)
+                edge_d = max(0.75 * dp_mm, 750.0)
+                cap_x = float(fd_live.get("cap_l_trans_mm") or 0.0) or (float(fnd.get("cap_l_trans_m") or 0.0) * 1000.0) or ((nt - 1) * pt_mm + 2.0 * edge_d)
+                cap_y = float(fd_live.get("cap_w_long_mm") or 0.0) or (float(fnd.get("cap_w_long_m") or 0.0) * 1000.0) or ((nl - 1) * pl_mm + 2.0 * edge_d)
+                cap_h = float(fd_live.get("cap_h_mm") or 0.0) or (float(fnd.get("cap_h_m") or 1.5) * 1000.0)
+                p_len_m = float(fd_live.get("pile_len_mm") or 0.0) or (float(fnd.get("pile_len_m") or 12.0) * 1000.0)
+                if nt > 1 and ((nt - 1) * pt_mm + dp_mm + 200.0 > cap_x):
+                    pt_mm = max(2.0 * dp_mm, (cap_x - dp_mm - 600.0) / (nt - 1))
+                if nl > 1 and ((nl - 1) * pl_mm + dp_mm + 200.0 > cap_y):
+                    pl_mm = max(2.0 * dp_mm, (cap_y - dp_mm - 600.0) / (nl - 1))
+                xs_c = [round(-0.5 * (nt - 1) * pt_mm + ix * pt_mm, 1) for ix in range(nt)] if nt > 1 else [0.0]
+                ys_c = [round(-0.5 * (nl - 1) * pl_mm + iy * pl_mm, 1) for iy in range(nl)] if nl > 1 else [0.0]
+                centers = [[x, y] for y in ys_c for x in xs_c]
                 base.update({
-                    "pcX": round(float(fnd.get("cap_l_trans_m") or 5.4) * 1000.0),
-                    "pcY": round(float(fnd.get("cap_w_long_m") or 5.0) * 1000.0),
-                    "pcD": round(float(fnd.get("cap_h_m") or 1.5) * 1000.0),
-                    "pileDia": round(float(fnd.get("Dp") or 1.0) * 1000.0),
-                    "pileLen": round(max(4000.0, float(fnd.get("pile_len_m") or 12.0) * 1000.0)),
+                    "pcX": round(cap_x),
+                    "pcY": round(cap_y),
+                    "pcD": round(cap_h),
+                    "pileDia": round(dp_mm),
+                    "pileLen": round(max(4000.0, p_len_m)),
                     "nPiles": len(centers),
                     "pileCentersMm": centers,
                 })
         elif cid == "open_footing":
+            fd_live = resolve_live_foundation_dims(app_P=bridge_p, geometry_3d=g, is_abut=use_abut_fnd)
+            st_live = resolve_bridge_3d_to_2d_state(app_P=bridge_p, geometry_3d=g)
             fnd = (abut0.get("foundation") if (use_abut_fnd or not pier0) else pier0.get("foundation")) or {}
-            if fnd:
-                base.update({
-                    "ftX": round(float(fnd.get("cap_l_trans_m") or 8.0) * 1000.0),
-                    "ftY": round(float(fnd.get("cap_w_long_m") or 4.8) * 1000.0),
-                    "ftD": round(float(fnd.get("cap_h_m") or 1.2) * 1000.0),
-                })
+            # Exact rebar_spray_engine.py convention: ftX = longitudinal width (toe+stemT+heel), ftY = transverse length (stem runs along Y)!
+            ftx = float(fd_live.get("cap_w_long_mm") or 0.0) or (float(fnd.get("cap_w_long_m") or 4.8) * 1000.0)
+            fty = float(fd_live.get("cap_l_trans_mm") or 0.0) or (float(fnd.get("cap_l_trans_m") or (W / 1000.0)) * 1000.0)
+            ftd = float(fd_live.get("cap_h_mm") or 0.0) or (float(fnd.get("cap_h_m") or 1.2) * 1000.0)
+            prof = str(fnd.get("footing_profile") or st_live.get("footing_profile") or "sloped").strip().lower()
+            if prof not in ("flat", "sloped", "stepped"):
+                prof = "sloped"
+            edge_ratio = float(fnd.get("footing_edge_ratio") or st_live.get("footing_edge_ratio") or 0.50)
+            is_sloped = (prof == "sloped")
+            edge_d = round(max(250.0, min(ftd, ftd * edge_ratio))) if prof in ("sloped", "stepped") else round(ftd)
+            stem_t = round(float(abut0.get("stem_thk_m") or 1.0) * 1000.0) if use_abut_fnd else round(float(pier0.get("col_dia_m") or 1.2) * 1000.0)
+            stem_t = max(400.0, min(ftx - 400.0, stem_t))
+            if fnd.get("toe_l_m") is not None:
+                toe_l = round(float(fnd["toe_l_m"]) * 1000.0)
+            else:
+                toe_l = round(0.20 * ftx) if use_abut_fnd else round(0.5 * max(200.0, ftx - stem_t))
+            base.update({
+                "ftX": round(ftx),
+                "ftY": round(fty),
+                "ftD": round(ftd),
+                "footing_profile": prof,
+                "isSlopedRaft": is_sloped,
+                "edgeD": edge_d,
+                "toeL": max(150.0, min(ftx - stem_t - 150.0, toe_l)),
+                "stemT": stem_t,
+                "hasPedestal": bool(fnd.get("hasPedestal", False)),
+            })
         elif cid == "well_caisson":
+            fd_live = resolve_live_foundation_dims(app_P=bridge_p, geometry_3d=g, is_abut=use_abut_fnd)
             fnd = (abut0.get("foundation") if (use_abut_fnd or not pier0) else pier0.get("foundation")) or {}
-            if fnd.get("kind") == "well":
-                d_out = float(fnd.get("D_outer_m") or 6.0) * 1000.0
-                d_in = float(fnd.get("D_inner_m") or 4.4) * 1000.0
+            if fd_live.get("kind") == "well" or fnd.get("kind") == "well":
+                d_out = float(fd_live.get("well_outer_d_mm") or 0.0) or (float(fnd.get("D_outer_m") or 6.0) * 1000.0)
+                d_in = float(fd_live.get("well_inner_d_mm") or 0.0) or (float(fnd.get("D_inner_m") or 4.4) * 1000.0)
+                wh_mm = float(fd_live.get("well_len_mm") or 0.0) or (float(fnd.get("well_len_m") or 12.0) * 1000.0)
+                cd_mm = float(fd_live.get("cap_h_mm") or 0.0) or (float(fnd.get("cap_h_m") or 1.6) * 1000.0)
+                n_w = max(1, int(fd_live.get("n_wells") or fnd.get("n_wells") or 1))
+                cap_d_ov = max(d_out + 400.0, float(fd_live.get("cap_w_long_mm") or 0.0))
                 base.update({
                     "wellDia": round(d_out),
                     "steinT": round(max(500.0, 0.5 * (d_out - d_in))),
-                    "wellH": round(max(4000.0, float(fnd.get("well_len_m") or 12.0) * 1000.0)),
-                    "capD": round(float(fnd.get("cap_h_m") or 1.6) * 1000.0),
+                    "wellH": round(max(4000.0, wh_mm)),
+                    "capD": round(cd_mm),
+                    "capDia": round(cap_d_ov),
+                    "nWells": n_w,
+                    "wellSp": round(float(fnd.get("well_sp_m") or 0.0) * 1000.0 or (d_out + 1200.0)),
                 })
         elif cid == "abutment":
             if abut0:
@@ -1566,6 +1676,80 @@ def _map_bridge_params_to_studio(
         base["hz"] = round(H)
     elif cid == "abutment":
         base["abL"] = round(W); base["abH"] = round(H)
+    elif cid == "pile_cap":
+        fd_fb = resolve_live_foundation_dims(app_P=bridge_p, geometry_3d=None, is_abut=use_abut_fnd)
+        dp_mm = max(600.0, float(fd_fb.get("pile_dia_mm") or (1000.0 if use_abut_fnd else 1200.0)))
+        nt = int(fd_fb.get("n_trans") or 0)
+        nl = int(fd_fb.get("n_long") or 0)
+        if nt <= 0 or nl <= 0:
+            nt = max(2, min(5, int(round((W - 1000.0) / max(2400.0, 3.0 * dp_mm))) + 1))
+            nl = 2
+        pt_mm = float(fd_fb.get("pitch_trans_mm") or 0.0) or (3.0 * dp_mm)
+        pl_mm = float(fd_fb.get("pitch_long_mm") or 0.0) or (3.0 * dp_mm)
+        edge_d = max(0.75 * dp_mm, 750.0)
+        cap_x = float(fd_fb.get("cap_l_trans_mm") or 0.0) or ((nt - 1) * pt_mm + 2.0 * edge_d)
+        cap_y = float(fd_fb.get("cap_w_long_mm") or 0.0) or ((nl - 1) * pl_mm + 2.0 * edge_d)
+        cap_h = float(fd_fb.get("cap_h_mm") or 0.0) or max(1200.0, round(1.25 * dp_mm / 50.0) * 50.0)
+        p_len_mm = float(fd_fb.get("pile_len_mm") or 0.0) or 12000.0
+        if nt > 1 and ((nt - 1) * pt_mm + dp_mm + 200.0 > cap_x):
+            pt_mm = max(2.0 * dp_mm, (cap_x - dp_mm - 600.0) / (nt - 1))
+        if nl > 1 and ((nl - 1) * pl_mm + dp_mm + 200.0 > cap_y):
+            pl_mm = max(2.0 * dp_mm, (cap_y - dp_mm - 600.0) / (nl - 1))
+        xs_c = [round(-0.5 * (nt - 1) * pt_mm + ix * pt_mm, 1) for ix in range(nt)] if nt > 1 else [0.0]
+        ys_c = [round(-0.5 * (nl - 1) * pl_mm + iy * pl_mm, 1) for iy in range(nl)] if nl > 1 else [0.0]
+        centers = [[x, y] for y in ys_c for x in xs_c]
+        base.update({
+            "pcX": round(cap_x),
+            "pcY": round(cap_y),
+            "pcD": round(cap_h),
+            "pileDia": round(dp_mm),
+            "pileLen": round(max(4000.0, p_len_mm)),
+            "nPiles": len(centers),
+            "pileCentersMm": centers,
+        })
+    elif cid == "open_footing":
+        fd_fb = resolve_live_foundation_dims(app_P=bridge_p, geometry_3d=None, is_abut=use_abut_fnd)
+        st_fb = resolve_bridge_3d_to_2d_state(app_P=bridge_p, geometry_3d=None)
+        ftx = float(fd_fb.get("cap_w_long_mm") or 0.0) or float(base.get("ftX", 4800.0))
+        fty = float(fd_fb.get("cap_l_trans_mm") or 0.0) or round(W)
+        ftd = float(fd_fb.get("cap_h_mm") or 0.0) or float(base.get("ftD", 1200.0))
+        prof = str(st_fb.get("footing_profile") or "sloped").strip().lower()
+        if prof not in ("flat", "sloped", "stepped"):
+            prof = "sloped"
+        edge_ratio = float(st_fb.get("footing_edge_ratio") or 0.50)
+        raw_st = float(bridge_p.get("abT") or bridge_p.get("pierT") or 1.0)
+        stem_t = round(raw_st * 1000.0 if raw_st < 20.0 else raw_st)
+        stem_t = max(400.0, min(ftx - 400.0, stem_t))
+        toe_l = round(0.20 * ftx) if use_abut_fnd else round(0.5 * max(200.0, ftx - stem_t))
+        base.update({
+            "ftX": round(ftx),
+            "ftY": round(fty),
+            "ftD": round(ftd),
+            "footing_profile": prof,
+            "isSlopedRaft": (prof == "sloped"),
+            "edgeD": round(max(250.0, min(ftd, ftd * edge_ratio))) if prof in ("sloped", "stepped") else round(ftd),
+            "toeL": max(150.0, min(ftx - stem_t - 150.0, toe_l)),
+            "stemT": stem_t,
+            "hasPedestal": bool(bridge_p.get("hasPedestal", False)),
+        })
+    elif cid == "well_caisson":
+        fd_fb = resolve_live_foundation_dims(app_P=bridge_p, geometry_3d=None, is_abut=use_abut_fnd)
+        wd = float(fd_fb.get("well_outer_d_mm") or 0.0) or float(base.get("wellDia", 7000.0))
+        wid = float(fd_fb.get("well_inner_d_mm") or 0.0) or round(max(2000.0, wd * 0.72))
+        st_t = round(max(500.0, 0.5 * (wd - wid)))
+        wh_mm = float(fd_fb.get("well_len_mm") or 0.0) or float(base.get("wellH", 14000.0))
+        cd_mm = float(fd_fb.get("cap_h_mm") or 0.0) or float(base.get("capD", 1800.0))
+        n_w = max(1, int(fd_fb.get("n_wells") or 1))
+        cap_d_ov = max(wd + 400.0, float(fd_fb.get("cap_w_long_mm") or 0.0))
+        base.update({
+            "wellDia": round(wd),
+            "steinT": st_t,
+            "wellH": round(max(4000.0, wh_mm)),
+            "capD": round(cd_mm),
+            "capDia": round(cap_d_ov),
+            "nWells": n_w,
+            "wellSp": round(wd + 1200.0),
+        })
     return base
 
 
@@ -1575,6 +1759,7 @@ def _compute_scene_rl_origin_m(
     offsets: dict[str, tuple[float, float, float]],
     geo3d: dict[str, Any] | None,
     bridge_p: dict[str, Any],
+    use_abut_fnd: bool = False,
 ) -> float | None:
     """Return true 3D Reduced Level (in meters) at scene Z = 0.0 mm so every CAD RL flag matches 3D exactly!"""
     g = geo3d if isinstance(geo3d, dict) and geo3d.get("deck") else {}
@@ -1607,7 +1792,10 @@ def _compute_scene_rl_origin_m(
         return round(f_top - offsets["abutment"][2] / 1000.0, 3)
     for fn in ("pile_cap", "open_footing", "well_caisson"):
         if fn in comp_list:
-            fnd = (pier0.get("foundation") if pier0 else None) or (abut0.get("foundation") if abut0 else None) or {}
+            if use_abut_fnd:
+                fnd = (abut0.get("foundation") if abut0 else None) or (pier0.get("foundation") if pier0 else None) or {}
+            else:
+                fnd = (pier0.get("foundation") if pier0 else None) or (abut0.get("foundation") if abut0 else None) or {}
             f_bot = float(fnd.get("cap_bot_rl_m", -1.5))
             if fn == "well_caisson":
                 f_bot = float(fnd.get("toe_rl_m", -14.0))
@@ -1667,9 +1855,16 @@ def build_3d_assembly_scene(payload: dict[str, Any]) -> dict[str, Any]:
     params_override_map = payload.get("params_by_component") if isinstance(payload.get("params_by_component"), dict) else {}
     single_params_ov = payload.get("params") if isinstance(payload.get("params"), dict) else None
     single_spray_ov = payload.get("spray_groups") if isinstance(payload.get("spray_groups"), list) else None
-    single_cover_ov = payload.get("cover_mm")
+    single_layers_ov = payload.get("layers") if isinstance(payload.get("layers"), list) else None
+    single_tpl_id = str(payload.get("template_id") or payload.get("templateId") or "").strip() or None
+    single_cover_ov = payload.get("cover_mm") if payload.get("cover_mm") is not None else payload.get("cover")
 
-    use_abut_fnd = (preset == "abutment_assembly") or ("abutment" in comp_list and "pier_cap" not in comp_list and "pier_circ" not in comp_list and "pier_rect" not in comp_list)
+    use_abut_fnd = bool(
+        payload.get("use_abut_fnd")
+        or payload.get("is_abut")
+        or (preset == "abutment_assembly")
+        or ("abutment" in comp_list and "pier_cap" not in comp_list and "pier_circ" not in comp_list and "pier_rect" not in comp_list)
+    )
     params_by_comp: dict[str, dict[str, Any]] = {}
     for cid in comp_list:
         base_p = _map_bridge_params_to_studio(cid, bridge_p, geo3d=geo3d, use_abut_fnd=use_abut_fnd)
@@ -1680,7 +1875,22 @@ def build_3d_assembly_scene(payload: dict[str, Any]) -> dict[str, Any]:
         params_by_comp[cid] = base_p
 
     offsets = _default_stack_offsets(comp_list, params_by_comp)
-    rl_origin_m = _compute_scene_rl_origin_m(comp_list, params_by_comp, offsets, geo3d, bridge_p)
+    # Align abutment stem directly onto sloped open_footing stem seat in `abutment_assembly`!
+    if "abutment" in comp_list and "open_footing" in comp_list and not any(
+        s in comp_list for s in ("tbeam_3g", "psci_girder", "psc_box_1cell", "solid_slab")
+    ):
+        ofp = params_by_comp["open_footing"]
+        prof_a = str(ofp.get("footing_profile") or "").strip().lower()
+        is_sl_a = (prof_a == "sloped") if prof_a in ("flat", "sloped", "stepped") else bool(ofp.get("isSlopedRaft"))
+        if is_sl_a:
+            fx_a = float(ofp.get("ftX", 4800.0))
+            toe_a = float(ofp.get("toeL", 0.20 * fx_a))
+            stm_a = float(ofp.get("stemT", 1000.0))
+            cx_stem_a = -0.5 * fx_a + toe_a + 0.5 * stm_a
+            ax_0, ay_0, az_0 = offsets["abutment"]
+            offsets["abutment"] = (ax_0, ay_0 - cx_stem_a, az_0)
+
+    rl_origin_m = _compute_scene_rl_origin_m(comp_list, params_by_comp, offsets, geo3d, bridge_p, use_abut_fnd=use_abut_fnd)
 
     all_prisms: list[dict[str, Any]] = []
     all_bar_groups: list[dict[str, Any]] = []
@@ -1709,51 +1919,107 @@ def build_3d_assembly_scene(payload: dict[str, Any]) -> dict[str, Any]:
     resolved_sgroups_by_comp: dict[str, list[dict[str, Any]]] = {}
     resolved_tpl_labels: dict[str, str] = {}
 
-    for cid in comp_list:
-        dx, dy, dz = offsets[cid]
-        b_key = STUDIO_TO_BRIDGE_KEY.get(cid, "rcc_girder")
-        ov_sg = single_spray_ov if (len(comp_list) == 1 and single_spray_ov) else None
-        ov_cov = float(single_cover_ov) if (len(comp_list) == 1 and single_cover_ov is not None) else None
-        prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
-            cid,
-            b_key,
-            params_by_comp[cid],
-            ov_cov,
-            ov_sg,
-            user_tpl_cfg=user_tpl_cfg,
-            payload_rebar_templates=rebar_tpls_in,
-        )
-        # For steel composite deck, suppress phantom RCC girder web bars — keep ONLY cast-in-situ deck slab rebar!
-        if cid == "tbeam_3g" and prms.get("isSteelComposite"):
-            sgroups = [sg for sg in sgroups if str((sg.get("bar_line") or {}).get("sub_domain") or "").lower() == "deck_slab" or str(sg.get("role") or "").lower() in ("deck_tr", "deck_long")]
-        resolved_sgroups_by_comp[cid] = list(sgroups)
-        resolved_tpl_labels[cid] = str(tpl_lbl or cid)
-        ev = evaluate_spray_groups_3d(cid, prms, cov, sgroups, max_vis_per_instance=420)
-        total_conc_m3 += float(ev.get("concrete_m3") or concrete_volume_m3(cid, prms))
-        total_steel_kg += float(ev.get("total_steel_kg") or 0.0)
+    def _resolve_explicit_single_template(
+        cid_loc: str,
+        prms_loc: dict[str, Any],
+        cov_ov: float | None,
+    ) -> tuple[dict[str, Any], float, list[dict[str, Any]], str] | None:
+        """Honor explicit user `layers` or explicit `template_id` (e.g. OF-04) passed into Slicer payload."""
+        base_d = default_spec_for_component(cid_loc)
+        p_out = dict(prms_loc)
+        cov_out = float(cov_ov if cov_ov is not None else base_d.get("cover_mm", base_d.get("cover", 50.0)))
+        if single_layers_ov is not None:
+            vis_ly = [ly for ly in single_layers_ov if isinstance(ly, dict) and ly.get("visible", True) is not False]
+            pat = str(payload.get("activePattern") or payload.get("pattern") or base_d.get("activePattern", "uniform_straight"))
+            cut_r = float(payload.get("cutRatio") if payload.get("cutRatio") is not None else base_d.get("cutRatio", 0.20))
+            sz = str(payload.get("stirrupZone") or base_d.get("stirrupZone", "zoned_3"))
+            compiled = compile_layers_to_spray_groups(cid_loc, p_out, cov_out, vis_ly, pat, cut_r, sz)
+            lbl = f"Explicit Template ({single_tpl_id})" if single_tpl_id else f"Explicit Layers ({cid_loc})"
+            return p_out, cov_out, compiled, lbl
+        if single_tpl_id:
+            try:
+                from app.rebar_builtin_catalog import get_builtin_by_id
+                from app.rebar_template_store import get_store_snapshot
+                snap = get_store_snapshot()
+                matched = next((t for t in (snap.get("custom_templates") or []) if str(t.get("id") or "") == single_tpl_id), None)
+                if not matched:
+                    matched = get_builtin_by_id(single_tpl_id)
+                if isinstance(matched, dict):
+                    st = matched.get("studioState") if isinstance(matched.get("studioState"), dict) else {}
+                    ac = str(st.get("activeComp") or matched.get("studioComp") or "")
+                    if not ac or ac == cid_loc:
+                        if cov_ov is None and (st.get("cover") or matched.get("cover")):
+                            cov_out = float(st.get("cover") or matched.get("cover"))
+                        # Merge template params without overwriting caller's explicit `params` overrides!
+                        tpl_p = st.get("params") if isinstance(st.get("params"), dict) else {}
+                        user_keys = set(single_params_ov.keys()) if isinstance(single_params_ov, dict) else set()
+                        for tk, tv in tpl_p.items():
+                            if tk not in user_keys and tv is not None:
+                                p_out[tk] = tv
+                        # Built-in open_footing templates other than OF-01 default to flat unless user explicitly requested sloped/stepped!
+                        if cid_loc == "open_footing" and single_tpl_id.upper() != "OF-01" and not tpl_p.get("isSlopedRaft"):
+                            if "isSlopedRaft" not in user_keys and "footing_profile" not in user_keys:
+                                p_out["isSlopedRaft"] = False
+                                p_out["footing_profile"] = "flat"
+                        layers_src = st.get("layers") if isinstance(st.get("layers"), list) else matched.get("layers")
+                        if isinstance(layers_src, list):
+                            vis_ly = [ly for ly in layers_src if isinstance(ly, dict) and ly.get("visible", True) is not False]
+                            pat = str(st.get("activePattern") or matched.get("pattern") or base_d.get("activePattern", "uniform_straight"))
+                            cut_r = float(st.get("cutRatio") if st.get("cutRatio") is not None else matched.get("cutRatio", base_d.get("cutRatio", 0.20)))
+                            sz = str(st.get("stirrupZone") or matched.get("stirrupZone") or base_d.get("stirrupZone", "zoned_3"))
+                            compiled = compile_layers_to_spray_groups(cid_loc, p_out, cov_out, vis_ly, pat, cut_r, sz)
+                            extra_sg = st.get("customSprayGroups") or []
+                            if extra_sg:
+                                compiled = compiled + list(extra_sg)
+                            return p_out, cov_out, compiled, f"Explicit Template ({single_tpl_id}: {matched.get('name', cid_loc)})"
+            except Exception:
+                pass
+        return None
+
+    def _emit_component_into_scene(
+        cid_e: str,
+        prms_e: dict[str, Any],
+        cov_e: float,
+        sgroups_e: list[dict[str, Any]],
+        tpl_lbl_e: str,
+        offset_xyz: tuple[float, float, float],
+        rotate_90: bool,
+        mark_prefix_override: str | None = None,
+        comp_tag_override: str | None = None,
+    ) -> None:
+        nonlocal total_conc_m3, total_steel_kg
+        dx, dy, dz = offset_xyz
+        ev = evaluate_spray_groups_3d(cid_e, prms_e, cov_e, sgroups_e, max_vis_per_instance=420)
+        n_wells_e = max(1, int(round(float(prms_e.get("nWells") or prms_e.get("n_wells") or 1)))) if cid_e == "well_caisson" else 1
+        well_sp_e = float(prms_e.get("wellSp") or prms_e.get("wellSpacing") or (float(prms_e.get("wellDia", 7000)) + 1200.0)) if cid_e == "well_caisson" else 0.0
+        well_xs_e = [(-0.5 * (n_wells_e - 1) + i) * well_sp_e for i in range(n_wells_e)] if n_wells_e >= 2 else [0.0]
+
+        conc_one = float(ev.get("concrete_m3") or concrete_volume_m3(cid_e, prms_e))
+        total_conc_m3 += conc_one * n_wells_e
         has_tpl_pt = any(str(ge.get("role") or "").lower() == "pt_tendon" for ge in (ev.get("groups_eval") or []))
 
-        rotate_ab_90 = (cid == "abutment" and len(comp_list) >= 2)
-        for pr in _component_concrete_prisms_mm(cid, prms):
-            # When the active template already provides parametric `pt_tendon` cables, skip hardcoded `pt_duct_y` to avoid duplicates!
+        for pr in _component_concrete_prisms_mm(cid_e, prms_e):
             if has_tpl_pt and pr.get("kind") == "pt_duct_y":
                 continue
-            pr_use = _rotate_prism_z_neg90(pr) if rotate_ab_90 else pr
+            pr_use = _rotate_prism_z_neg90(pr) if rotate_90 else pr
             tp = _translate_prism(pr_use, dx, dy, dz)
-            tp["component"] = cid
+            tp["component"] = comp_tag_override or cid_e
             all_prisms.append(tp)
 
-        ltr = _COMP_LETTER.get(cid, "M")
+        ltr = mark_prefix_override or _COMP_LETTER.get(cid_e, "M")
         for ge in ev.get("groups_eval") or []:
+            ge_mult = n_wells_e if (cid_e == "well_caisson" and n_wells_e >= 2 and str(((ge.get("spray_spec") or {}).get("bar_line") or {}).get("sub_domain") or "") != "well_cap") else 1
             shifted_polys = []
-            for poly in (ge.get("polylines_3d_mm") or []):
-                if len(poly) < 2:
-                    continue
-                if rotate_ab_90:
-                    shifted_polys.append([(pt[1] + dx, -pt[0] + dy, pt[2] + dz) for pt in poly])
-                else:
-                    shifted_polys.append([(pt[0] + dx, pt[1] + dy, pt[2] + dz) for pt in poly])
-            if len(comp_list) == 1:
+            x_shifts = well_xs_e if ge_mult > 1 else [0.0]
+            for wx_s in x_shifts:
+                for poly in (ge.get("polylines_3d_mm") or []):
+                    if len(poly) < 2:
+                        continue
+                    if rotate_90:
+                        shifted_polys.append([(pt[1] + dx, -(pt[0] + wx_s) + dy, pt[2] + dz) for pt in poly])
+                    else:
+                        shifted_polys.append([(pt[0] + wx_s + dx, pt[1] + dy, pt[2] + dz) for pt in poly])
+            if len(comp_list) == 1 and mark_prefix_override is None:
                 mark_full = str(ge["mark"])[:4]
             else:
                 if str(ge.get("role") or "").lower() == "pt_tendon":
@@ -1763,33 +2029,38 @@ def build_3d_assembly_scene(payload: dict[str, Any]) -> dict[str, Any]:
                     _letter_seq[ltr] = _letter_seq.get(ltr, 0) + 1
                     mark_full = f"{ltr}{_letter_seq[ltr]}"
             raw_desc = str(ge.get("desc") or "Rebar")
-            if cid == "pile_cap" and re.search(r"4\s*[xX×]\s*(?:DIA|Ø|ø)\s*\d+", raw_desc, flags=re.IGNORECASE):
-                n_pl_lbl = int(prms.get("nPiles") or len(prms.get("pileCentersMm") or []) or 4)
-                d_pl_lbl = int(round(float(prms.get("pileDia") or 1200)))
+            if cid_e == "pile_cap" and re.search(r"4\s*[xX×]\s*(?:DIA|Ø|ø)\s*\d+", raw_desc, flags=re.IGNORECASE):
+                n_pl_lbl = int(prms_e.get("nPiles") or len(prms_e.get("pileCentersMm") or []) or 4)
+                d_pl_lbl = int(round(float(prms_e.get("pileDia") or 1200)))
                 raw_desc = re.sub(r"4\s*[xX×]\s*(?:DIA|Ø|ø)\s*\d+", f"{n_pl_lbl}xDIA {d_pl_lbl}", raw_desc, flags=re.IGNORECASE)
+            ge_wt = float(ge.get("total_wt_kg") or 0.0) * ge_mult
+            ge_cnt = int(ge.get("sprayed_count") or len(shifted_polys)) * ge_mult
+            total_steel_kg += ge_wt
+            ap_kind = str((((ge.get("spray_spec") or {}).get("array_path") or {}).get("kind")) or "")
             all_bar_groups.append({
-                "component": cid,
+                "component": comp_tag_override or cid_e,
                 "mark": mark_full,
                 "role": str(ge.get("role") or "main"),
                 "desc": raw_desc,
                 "shape": str(ge.get("shape") or "00"),
+                "array_kind": ap_kind,
                 "dia_mm": float(ge.get("dia_mm") or 16.0),
                 "alt_dia_mm": float(ge.get("alt_dia_mm") or 0.0),
                 "steel_class": str(ge.get("steel_class") or "UNTENSIONED_HYSD"),
                 "zone_tag": str(ge.get("zone_tag") or ""),
                 "pt_spec_label": str(ge.get("pt_spec_label") or ""),
                 "duct_dia_mm": int(ge.get("duct_dia_mm") or 0),
-                "count": int(ge.get("sprayed_count") or len(shifted_polys)),
+                "count": ge_cnt,
                 "gap_label": str(ge.get("gap_label") or ""),
                 "cut_length_m": float(ge.get("cut_length_m") or 0.0),
                 "unit_wt_kg_m": float(ge.get("unit_wt_kg_m") or 0.0),
-                "total_wt_kg": float(ge.get("total_wt_kg") or 0.0),
+                "total_wt_kg": ge_wt,
                 "drafting_2d": dict(ge.get("drafting_2d") or {}) if isinstance(ge.get("drafting_2d"), dict) else {},
                 "polylines_3d": shifted_polys,
             })
             bbs_rows.append({
-                "component": cid,
-                "template": tpl_lbl,
+                "component": comp_tag_override or cid_e,
+                "template": tpl_lbl_e,
                 "mark": mark_full,
                 "role": str(ge.get("role") or "main"),
                 "desc": raw_desc,
@@ -1798,12 +2069,98 @@ def build_3d_assembly_scene(payload: dict[str, Any]) -> dict[str, Any]:
                 "steel_class": str(ge.get("steel_class") or "UNTENSIONED_HYSD"),
                 "zone_tag": str(ge.get("zone_tag") or ""),
                 "pt_spec_label": str(ge.get("pt_spec_label") or ""),
-                "count": int(ge.get("sprayed_count") or 0),
+                "count": ge_cnt,
                 "gap_label": str(ge.get("gap_label") or ""),
                 "cut_length_m": float(ge.get("cut_length_m") or 0.0),
                 "unit_wt_kg_m": float(ge.get("unit_wt_kg_m") or 0.0),
-                "total_wt_kg": float(ge.get("total_wt_kg") or 0.0),
+                "total_wt_kg": ge_wt,
             })
+
+    for cid in comp_list:
+        b_key = STUDIO_TO_BRIDGE_KEY.get(cid, "rcc_girder")
+        ov_sg = single_spray_ov if (len(comp_list) == 1 and single_spray_ov) else None
+        ov_cov = float(single_cover_ov) if (len(comp_list) == 1 and single_cover_ov is not None) else None
+        explicit_res = (
+            _resolve_explicit_single_template(cid, params_by_comp[cid], ov_cov)
+            if (len(comp_list) == 1 and ov_sg is None and (single_layers_ov is not None or single_tpl_id is not None))
+            else None
+        )
+        if explicit_res is not None:
+            prms, cov, sgroups, tpl_lbl = explicit_res
+            params_by_comp[cid] = prms
+        else:
+            prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
+                cid,
+                b_key,
+                params_by_comp[cid],
+                ov_cov,
+                ov_sg,
+                user_tpl_cfg=user_tpl_cfg,
+                payload_rebar_templates=rebar_tpls_in,
+            )
+        # For steel composite deck, suppress phantom RCC girder web bars — keep ONLY cast-in-situ deck slab rebar!
+        if cid == "tbeam_3g" and prms.get("isSteelComposite"):
+            sgroups = [sg for sg in sgroups if str((sg.get("bar_line") or {}).get("sub_domain") or "").lower() == "deck_slab" or str(sg.get("role") or "").lower() in ("deck_tr", "deck_long")]
+        resolved_sgroups_by_comp[cid] = list(sgroups)
+        resolved_tpl_labels[cid] = str(tpl_lbl or cid)
+        rotate_90_local = (cid in ("abutment", "open_footing") and len(comp_list) >= 2)
+        _emit_component_into_scene(cid, prms, cov, sgroups, tpl_lbl, offsets[cid], rotate_90_local)
+
+    # Fix #48: In `full_bridge_assembly`, NEVER leave `abutment` floating with zero foundation!
+    # Place the actual Abutment Foundation (`pile_cap` / `open_footing` / `well_caisson`) directly beneath the abutment!
+    is_full_bridge_with_abut = (
+        "abutment" in comp_list
+        and "abutment" in offsets
+        and any(p_c in comp_list for p_c in ("pier_cap", "pier_circ", "pier_rect"))
+        and any(s_c in comp_list for s_c in ("tbeam_3g", "psci_girder", "psc_box_1cell", "solid_slab"))
+    )
+    if is_full_bridge_with_abut:
+        st_ab = resolve_bridge_3d_to_2d_state(app_P=bridge_p, geometry_3d=geo3d)
+        ab_fk = str(st_ab.get("found_abut") or (g_abut0.get("foundation") or {}).get("kind") or bridge_p.get("afnd") or "pile").lower()
+        ab_fnd_cid = (
+            "open_footing" if any(k in ab_fk for k in ("open", "raft", "spread", "shallow"))
+            else ("well_caisson" if ("well" in ab_fk or "caisson" in ab_fk) else "pile_cap")
+        )
+        ab_fnd_p = _map_bridge_params_to_studio(ab_fnd_cid, bridge_p, geo3d=geo3d, use_abut_fnd=True)
+        if ab_fnd_cid == "pile_cap":
+            ab_fnd_h = float(ab_fnd_p.get("pcD", 1500.0))
+        elif ab_fnd_cid == "open_footing":
+            ab_fnd_h = float(ab_fnd_p.get("ftD", 1200.0))
+        else:
+            ab_fnd_h = float(ab_fnd_p.get("wellH", 12000.0)) + float(ab_fnd_p.get("capD", 1600.0))
+        ab_x, ab_y, ab_z = offsets["abutment"]
+        af_dy = ab_y
+        if ab_fnd_cid == "open_footing":
+            prof_af = str(ab_fnd_p.get("footing_profile") or "").strip().lower()
+            is_sl_af = (prof_af == "sloped") if prof_af in ("flat", "sloped", "stepped") else bool(ab_fnd_p.get("isSlopedRaft"))
+            if is_sl_af:
+                fx_af = float(ab_fnd_p.get("ftX", 4800.0))
+                toe_af = float(ab_fnd_p.get("toeL", 0.20 * fx_af))
+                stm_af = float(ab_fnd_p.get("stemT", 1000.0))
+                cx_stem_af = -0.5 * fx_af + toe_af + 0.5 * stm_af
+                af_dy = ab_y + cx_stem_af
+        af_offset = (ab_x, af_dy, ab_z - ab_fnd_h)
+        af_prms, af_cov, af_sg, af_lbl = _resolve_active_spray_groups_for_component(
+            ab_fnd_cid,
+            "abut_foundation" if ab_fnd_cid == "open_footing" else STUDIO_TO_BRIDGE_KEY.get(ab_fnd_cid, "foundation"),
+            ab_fnd_p,
+            None,
+            None,
+            user_tpl_cfg=user_tpl_cfg,
+            payload_rebar_templates=rebar_tpls_in,
+        )
+        _emit_component_into_scene(
+            ab_fnd_cid,
+            af_prms,
+            af_cov,
+            af_sg,
+            f"Abutment {af_lbl}",
+            af_offset,
+            rotate_90=(ab_fnd_cid == "open_footing"),
+            mark_prefix_override="AF",
+            comp_tag_override=f"abut_{ab_fnd_cid}",
+        )
+        offsets[f"abut_{ab_fnd_cid}"] = af_offset
 
     bboxes = [_prism_bbox(pr) for pr in all_prisms]
     if bboxes:
@@ -1864,6 +2221,153 @@ def _clip_poly_x_range(poly: list[tuple[float, float]], x_lo: float, x_hi: float
 
     p1 = _clip_half(poly, lambda x: x >= x_lo - 1e-6, x_lo)
     return _clip_half(p1, lambda x: x <= x_hi + 1e-6, x_hi)
+
+
+def _clip_poly_3d_halfspace(
+    poly: list[tuple[float, float, float]],
+    axis: int,
+    bound: float,
+    keep_ge: bool = True,
+) -> list[list[tuple[float, float, float]]]:
+    """Linearly clip a 3D polyline against `pt[axis] >= bound` (or `<= bound`), preserving vertical shafts down to break-line."""
+    if len(poly) < 2:
+        return []
+    runs: list[list[tuple[float, float, float]]] = []
+    cur: list[tuple[float, float, float]] = []
+
+    def _inside(v: float) -> bool:
+        return (v >= bound - 1e-6) if keep_ge else (v <= bound + 1e-6)
+
+    for k in range(len(poly) - 1):
+        pa = poly[k]
+        pb = poly[k + 1]
+        va, vb = float(pa[axis]), float(pb[axis])
+        ia, ib = _inside(va), _inside(vb)
+        if ia and ib:
+            if not cur:
+                cur.append((float(pa[0]), float(pa[1]), float(pa[2])))
+            cur.append((float(pb[0]), float(pb[1]), float(pb[2])))
+        elif ia and not ib:
+            denom = vb - va
+            t = max(0.0, min(1.0, (bound - va) / denom)) if abs(denom) > 1e-9 else 0.0
+            hit = (pa[0] + t * (pb[0] - pa[0]), pa[1] + t * (pb[1] - pa[1]), pa[2] + t * (pb[2] - pa[2]))
+            if not cur:
+                cur.append((float(pa[0]), float(pa[1]), float(pa[2])))
+            if math.sqrt((hit[0] - cur[-1][0]) ** 2 + (hit[1] - cur[-1][1]) ** 2 + (hit[2] - cur[-1][2]) ** 2) > 0.2:
+                cur.append(hit)
+            if len(cur) >= 2:
+                runs.append(cur)
+            cur = []
+        elif not ia and ib:
+            denom = vb - va
+            t = max(0.0, min(1.0, (bound - va) / denom)) if abs(denom) > 1e-9 else 1.0
+            hit = (pa[0] + t * (pb[0] - pa[0]), pa[1] + t * (pb[1] - pa[1]), pa[2] + t * (pb[2] - pa[2]))
+            cur = [hit]
+            pb_f = (float(pb[0]), float(pb[1]), float(pb[2]))
+            if math.sqrt((pb_f[0] - hit[0]) ** 2 + (pb_f[1] - hit[1]) ** 2 + (pb_f[2] - hit[2]) ** 2) > 0.2:
+                cur.append(pb_f)
+        else:
+            if len(cur) >= 2:
+                runs.append(cur)
+            cur = []
+    if len(cur) >= 2:
+        runs.append(cur)
+    return runs
+
+
+def _clip_poly_3d_for_view(
+    poly: list[tuple[float, float, float]],
+    pile_trunc_z: float | None,
+    junc_half_y: float | None,
+    u_i: int,
+    v_i: int,
+) -> list[list[tuple[float, float]]]:
+    """Clip a 3D rebar polyline cleanly against pile truncation Z & junction crop Y, then project to 2D (u_i, v_i)."""
+    runs_3d: list[list[tuple[float, float, float]]] = [list(poly)]
+    if pile_trunc_z is not None and v_i == 2:
+        nxt: list[list[tuple[float, float, float]]] = []
+        for r3 in runs_3d:
+            nxt.extend(_clip_poly_3d_halfspace(r3, 2, float(pile_trunc_z), keep_ge=True))
+        runs_3d = nxt
+    if junc_half_y is not None and u_i == 1:
+        nxt = []
+        for r3 in runs_3d:
+            for r_lo in _clip_poly_3d_halfspace(r3, 1, -float(junc_half_y), keep_ge=True):
+                nxt.extend(_clip_poly_3d_halfspace(r_lo, 1, float(junc_half_y), keep_ge=False))
+        runs_3d = nxt
+    out_2d: list[list[tuple[float, float]]] = []
+    for r3 in runs_3d:
+        pts_2d = [(round(float(pt[u_i]), 1), round(float(pt[v_i]), 1)) for pt in r3]
+        if len(pts_2d) >= 2:
+            out_2d.append(pts_2d)
+    return out_2d
+
+
+def _is_helix_group(grp: dict[str, Any], d2d: dict[str, Any]) -> bool:
+    ak = str(grp.get("array_kind") or "").lower()
+    b_ax = str(d2d.get("bar_axis") or "").lower()
+    sh = str(grp.get("shape") or "").lower()
+    return (ak == "helix") or (b_ax == "3d_helix") or ("spiral" in sh) or ("77" in sh) or ("helical" in sh)
+
+
+def _extract_inplane_run_3d(
+    poly: list[tuple[float, float, float]],
+    c_ax: int,
+    u_i: int,
+    v_i: int,
+    tol_c: float = 15.0,
+) -> tuple[float, float, list[tuple[float, float]]] | None:
+    """Extract dominant in-plane run of a bent U/L bar whose return hooks run perpendicular to cut axis `c_ax`."""
+    if len(poly) < 2:
+        return None
+    best_len = 0.0
+    best_pts: list[tuple[float, float]] = []
+    best_cs: list[float] = []
+    cur_pts: list[tuple[float, float]] = []
+    cur_cs: list[float] = []
+    cur_len = 0.0
+    for k in range(len(poly) - 1):
+        p0, p1 = poly[k], poly[k + 1]
+        c0, c1 = float(p0[c_ax]), float(p1[c_ax])
+        if abs(c1 - c0) <= tol_c:
+            u0, v0 = float(p0[u_i]), float(p0[v_i])
+            u1, v1 = float(p1[u_i]), float(p1[v_i])
+            if not cur_pts:
+                cur_pts = [(round(u0, 1), round(v0, 1))]
+                cur_cs = [c0]
+            cur_pts.append((round(u1, 1), round(v1, 1)))
+            cur_cs.append(c1)
+            cur_len += math.hypot(u1 - u0, v1 - v0)
+        else:
+            if cur_len > best_len and len(cur_pts) >= 2:
+                best_len, best_pts, best_cs = cur_len, cur_pts, cur_cs
+            cur_pts, cur_cs, cur_len = [], [], 0.0
+    if cur_len > best_len and len(cur_pts) >= 2:
+        best_len, best_pts, best_cs = cur_len, cur_pts, cur_cs
+    if best_len < 250.0 or len(best_pts) < 2:
+        return None
+    return (best_len, 0.5 * (min(best_cs) + max(best_cs)), best_pts)
+
+
+def _subtract_intervals_1d(lo: float, hi: float, holes: list[tuple[float, float]], min_w: float = 20.0) -> list[tuple[float, float]]:
+    """Subtract 1D obstacle intervals (e.g. pile shafts) from [lo, hi] so PCC beds NEVER cut across piles."""
+    if hi - lo < min_w:
+        return []
+    segs = [(lo, hi)]
+    for h0, h1 in sorted(holes):
+        if h1 <= h0:
+            continue
+        nxt: list[tuple[float, float]] = []
+        for s0, s1 in segs:
+            if h1 <= s0 or h0 >= s1:
+                nxt.append((s0, s1))
+            else:
+                if h0 > s0 + min_w:
+                    nxt.append((s0, h0))
+                if h1 < s1 - min_w:
+                    nxt.append((h1, s1))
+        segs = nxt
+    return [(round(a, 1), round(b, 1)) for a, b in segs if (b - a) >= min_w]
 
 
 def _slice_scene_with_custom_plane(
@@ -1992,7 +2496,8 @@ def _slice_scene_with_custom_plane(
 
     conc_polys: list[dict[str, Any]] = []
     pt_ducts_2d: list[dict[str, Any]] = []
-    pcc_rects: list[tuple[float, float, float, float]] = []
+    pcc_rects_raw: list[tuple[float, float, float, float]] = []
+    pile_hole_u: list[tuple[float, float]] = []
     break_lines_h: list[tuple[float, float, float]] = []
     break_lines_v: list[tuple[float, float, float]] = []
 
@@ -2018,7 +2523,7 @@ def _slice_scene_with_custom_plane(
             if len(poly2) >= 3:
                 if tag == "pcc" and w_parent == 2:
                     us = [q[0] for q in poly2]; vs = [q[1] for q in poly2]
-                    pcc_rects.append((min(us), max(us), min(vs), max(vs)))
+                    pcc_rects_raw.append((min(us), max(us), min(vs), max(vs)))
                 else:
                     conc_polys.append({"pts": poly2, "void": is_void, "is_cut": tag not in ("wc", "cb", "ped", "brg"), "layer": lay, "tag": tag})
         elif k == "extrude_y":
@@ -2044,21 +2549,28 @@ def _slice_scene_with_custom_plane(
                     conc_polys.append({"pts": poly2, "void": is_void, "is_cut": tag not in ("wc",), "layer": lay, "tag": tag})
         elif k == "cyl_z":
             cx, cy, r = float(pr["cx"]), float(pr["cy"]), float(pr["r"])
-            z0 = max(pile_trunc_z, float(pr["z0"])) if (pile_trunc_z is not None and w_parent == 2) else float(pr["z0"])
+            r_bot = float(pr.get("r_bot", r))
+            is_plug = bool(pr.get("is_plug", False))
+            z0_raw = float(pr["z0"])
+            z0 = max(pile_trunc_z, z0_raw) if (pile_trunc_z is not None and w_parent == 2) else z0_raw
             z1 = float(pr["z1"])
+            r_bot_eff = r_bot if abs(z0 - z0_raw) < 1e-3 else (r_bot + (r - r_bot) * max(0.0, min(1.0, (z0 - z0_raw) / max(1.0, z1 - z0_raw))))
             if is_vertical_plane:
                 dist_c = abs((cx - p0_3d[0]) * n_3d[0] + (cy - p0_3d[1]) * n_3d[1])
-                if dist_c < r - 2.0:
-                    hw_c = math.sqrt(max(0.0, r * r - dist_c * dist_c))
+                if dist_c < max(r, r_bot_eff) - 2.0:
+                    hw_top = math.sqrt(max(0.0, r * r - dist_c * dist_c))
+                    hw_bot = math.sqrt(max(0.0, r_bot_eff * r_bot_eff - dist_c * dist_c))
                     s_c = (cx - p0_3d[0]) * t_3d[0] + (cy - p0_3d[1]) * t_3d[1]
                     conc_polys.append({
-                        "pts": [(round(s_c - hw_c, 1), round(z0, 1)), (round(s_c + hw_c, 1), round(z0, 1)), (round(s_c + hw_c, 1), round(z1, 1)), (round(s_c - hw_c, 1), round(z1, 1))],
-                        "void": is_void, "is_cut": True, "layer": lay, "tag": tag,
+                        "pts": [(round(s_c - hw_bot, 1), round(z0, 1)), (round(s_c + hw_bot, 1), round(z0, 1)), (round(s_c + hw_top, 1), round(z1, 1)), (round(s_c - hw_top, 1), round(z1, 1))],
+                        "void": is_void, "is_cut": not is_plug, "layer": lay, "tag": tag,
                     })
-                    if pile_trunc_z is not None and float(pr["z0"]) < pile_trunc_z and tag == "pile":
-                        break_lines_h.append((round(s_c - hw_c, 1), round(s_c + hw_c, 1), pile_trunc_z))
+                    if tag in ("pile", "well") and not is_void and z0_raw < -150.0 and z1 > -150.0:
+                        pile_hole_u.append((round(s_c - max(hw_top, hw_bot), 1), round(s_c + max(hw_top, hw_bot), 1)))
+                    if pile_trunc_z is not None and z0_raw < pile_trunc_z and tag == "pile":
+                        break_lines_h.append((round(s_c - hw_bot, 1), round(s_c + hw_bot, 1), pile_trunc_z))
             elif abs(n_3d[2]) > 0.05:
-                # Oblique ellipse cut across vertical cylinder!
+                # Oblique ellipse cut across vertical cylinder / frustum!
                 e_pts: list[tuple[float, float]] = []
                 for step_i in range(48):
                     ang = 2.0 * PI * step_i / 48.0
@@ -2066,14 +2578,27 @@ def _slice_scene_with_custom_plane(
                     py_c = cy + r * math.sin(ang)
                     pz_c = p0_3d[2] - ((px_c - p0_3d[0]) * n_3d[0] + (py_c - p0_3d[1]) * n_3d[1]) / n_3d[2]
                     if z0 - 2.0 <= pz_c <= z1 + 2.0:
+                        if abs(r_bot - r) > 1.0:
+                            tf = max(0.0, min(1.0, (pz_c - z0_raw) / max(1.0, z1 - z0_raw)))
+                            r_loc = r_bot + tf * (r - r_bot)
+                            px_c = cx + r_loc * math.cos(ang)
+                            py_c = cy + r_loc * math.sin(ang)
                         e_pts.append(_proj_sw((px_c, py_c, pz_c)))
                 if len(e_pts) >= 3:
-                    conc_polys.append({"pts": e_pts, "void": is_void, "is_cut": True, "layer": lay, "tag": tag})
+                    conc_polys.append({"pts": e_pts, "void": is_void, "is_cut": not is_plug, "layer": lay, "tag": tag})
         else:
             bx0, bx1, by0, by1, bz0, bz1 = _prism_bbox(pr)
             poly2 = _slice_box_3d(bx0, bx1, by0, by1, bz0, bz1)
             if len(poly2) >= 3:
                 conc_polys.append({"pts": poly2, "void": is_void, "is_cut": True, "layer": lay, "tag": tag})
+
+    pcc_rects: list[tuple[float, float, float, float]] = []
+    for u0_p, u1_p, v0_p, v1_p in pcc_rects_raw:
+        if pile_hole_u and w_parent == 2:
+            for su0, su1 in _subtract_intervals_1d(u0_p, u1_p, pile_hole_u):
+                pcc_rects.append((su0, su1, v0_p, v1_p))
+        else:
+            pcc_rects.append((u0_p, u1_p, v0_p, v1_p))
 
     cut_dots: list[dict[str, Any]] = []
     inplane_bars: list[dict[str, Any]] = []
@@ -2089,9 +2614,45 @@ def _slice_scene_with_custom_plane(
             shape_tag = str(d2d.get("shape_tag") or "")
             seen_dots: set[tuple[int, int]] = set()
             inplane_cands: list[tuple[float, list[tuple[float, float]]]] = []
+            is_helix_grp = _is_helix_group(grp, d2d)
             for poly in grp["polylines_3d"]:
                 if len(poly) < 2:
                     continue
+                # Fix #45 (Oblique Horizontal/Tilted Cuts): detect helical spiral crossing the plane & extract exact circular/elliptical ring!
+                if is_helix_grp and len(poly) >= 12:
+                    dists_h = [_signed_dist(pt) for pt in poly]
+                    d_min_h, d_max_h = min(dists_h), max(dists_h)
+                    d_span_h = d_max_h - d_min_h
+                    if d_span_h > 45.0 and abs(dists_h[-1] - dists_h[0]) >= 0.45 * d_span_h and (d_min_h - slice_tol_mm <= 0.0 <= d_max_h + slice_tol_mm):
+                        c_idx = min(range(len(poly)), key=lambda idx_h: abs(dists_h[idx_h]))
+                        win = min(len(poly), 28)
+                        i0 = max(0, c_idx - win // 2)
+                        i1 = min(len(poly) - 1, i0 + win)
+                        sub_h = poly[i0:i1 + 1]
+                        if len(sub_h) >= 6:
+                            if abs(n_3d[2]) > 0.05:
+                                cx_h = sum(q[0] for q in sub_h) / len(sub_h)
+                                cy_h = sum(q[1] for q in sub_h) / len(sub_h)
+                                r_h = sum(math.hypot(q[0] - cx_h, q[1] - cy_h) for q in sub_h) / len(sub_h)
+                                if r_h >= 35.0:
+                                    ring_pts = []
+                                    for st_i in range(49):
+                                        ang = 2.0 * PI * st_i / 48.0
+                                        px_h = cx_h + r_h * math.cos(ang)
+                                        py_h = cy_h + r_h * math.sin(ang)
+                                        pz_h = p0_3d[2] - ((px_h - p0_3d[0]) * n_3d[0] + (py_h - p0_3d[1]) * n_3d[1]) / n_3d[2]
+                                        ring_pts.append(_proj_sw((px_h, py_h, pz_h)))
+                                    inplane_cands.append((0.0, ring_pts))
+                                    continue
+                            else:
+                                sw_pts = [_proj_sw(q) for q in sub_h]
+                                cu_h = sum(q[0] for q in sw_pts) / len(sw_pts)
+                                cv_h = sum(q[1] for q in sw_pts) / len(sw_pts)
+                                r_h = sum(math.hypot(q[0] - cu_h, q[1] - cv_h) for q in sw_pts) / len(sw_pts)
+                                if r_h >= 35.0:
+                                    ring_pts = [(round(cu_h + r_h * math.cos(2.0 * PI * st_i / 48.0), 1), round(cv_h + r_h * math.sin(2.0 * PI * st_i / 48.0), 1)) for st_i in range(49)]
+                                    inplane_cands.append((0.0, ring_pts))
+                                    continue
                 pierced = False
                 for k in range(len(poly) - 1):
                     p0, p1 = poly[k], poly[k + 1]
@@ -2102,6 +2663,8 @@ def _slice_scene_with_custom_plane(
                     if (abs(d1 - d0) / seg_l) > 0.22 and ((d0 <= 0.0 <= d1) or (d1 <= 0.0 <= d0)):
                         tt = -d0 / (d1 - d0) if abs(d1 - d0) > 1e-9 else 0.5
                         hit = (p0[0] + tt * (p1[0] - p0[0]), p0[1] + tt * (p1[1] - p0[1]), p0[2] + tt * (p1[2] - p0[2]))
+                        if pile_trunc_z is not None and w_parent == 2 and hit[2] < pile_trunc_z - 1.0:
+                            continue
                         su, sw = _proj_sw(hit)
                         key = (int(round(su / 5.0)), int(round(sw / 5.0)))
                         if key not in seen_dots:
@@ -2115,8 +2678,11 @@ def _slice_scene_with_custom_plane(
                     d_mid = 0.5 * (min(dists) + max(dists))
                     d_sp = max(dists) - min(dists)
                     if abs(d_mid) <= slice_tol_mm and d_sp <= max(320.0, slice_tol_mm * 1.4):
-                        pts2 = [_proj_sw(pt) for pt in poly]
-                        inplane_cands.append((abs(d_mid), pts2))
+                        clipped_runs = _clip_poly_3d_halfspace(poly, 2, pile_trunc_z) if (pile_trunc_z is not None and w_parent == 2) else [poly]
+                        for r3 in clipped_runs:
+                            pts2 = [_proj_sw(pt) for pt in r3]
+                            if len(pts2) >= 2:
+                                inplane_cands.append((abs(d_mid), pts2))
             if inplane_cands:
                 min_d = min(x[0] for x in inplane_cands)
                 for dc_i, pts2 in inplane_cands:
@@ -2153,6 +2719,8 @@ def _slice_scene_with_custom_plane(
         "inplane_bars": inplane_bars,
         "zone_ranges": [],
         "callouts": list(callouts_anchor.values()),
+        "pile_trunc_z": pile_trunc_z,
+        "snapped_pile_cl": False,
         "bbox_2d": (umin, umax, vmin, vmax),
     }
 
@@ -2184,21 +2752,35 @@ def _slice_or_project_view(
     # For super+pier elevation junction, crop long span symmetrically at +/-5500 mm from C/L PIER with break-lines!
     junc_half_y = 5800.0 if (scene.get("is_super_pier_junc") and view_type in ("elevation", "longitudinal_section") and (ymax - ymin) > 13000.0) else None
 
+    # Fix #49: Auto-snap default `station_ratio == 0.50` to nearest pile row C/L when even pile rows leave Y=0 or X=0 empty!
+    snapped_pile_cl = False
+    pile_prisms_scene = [pr for pr in scene["prisms"] if pr.get("kind") == "cyl_z" and pr.get("tag") == "pile"]
+
     if view_type == "cross_section":
         is_sec, c_ax, u_i, v_i = True, 1, 0, 2
         c_val = float(cut_coord_override) if cut_coord_override is not None else (ymin + ratio * (ymax - ymin))
+        if cut_coord_override is None and abs(ratio - 0.50) < 0.015 and pile_prisms_scene:
+            if all(abs(c_val - float(pr["cy"])) >= float(pr["r"]) - 5.0 for pr in pile_prisms_scene):
+                uniq_pys = sorted({round(float(pr["cy"]), 1) for pr in pile_prisms_scene})
+                c_val = min(uniq_pys, key=lambda py_c: (abs(py_c - c_val), py_c))
+                snapped_pile_cl = True
         v_title = custom_title or (
-            f"CROSS-SECTION A-A @ {ratio:.2f} L (Y = {c_val:.0f} mm)"
+            (f"CROSS-SECTION A-A @ PILE ROW C/L (Y = {c_val:.0f} mm)" if snapped_pile_cl else f"CROSS-SECTION A-A @ {ratio:.2f} L (Y = {c_val:.0f} mm)")
             if include_rebar
-            else f"CONCRETE CROSS-SECTION A-A @ {ratio:.2f} L (Y = {c_val:.0f} mm)"
+            else (f"CONCRETE CROSS-SECTION A-A @ PILE ROW C/L (Y = {c_val:.0f} mm)" if snapped_pile_cl else f"CONCRETE CROSS-SECTION A-A @ {ratio:.2f} L (Y = {c_val:.0f} mm)")
         )
     elif view_type == "longitudinal_section":
         is_sec, c_ax, u_i, v_i = True, 0, 1, 2
         c_val = float(cut_coord_override) if cut_coord_override is not None else (xmin + ratio * (xmax - xmin))
+        if cut_coord_override is None and abs(ratio - 0.50) < 0.015 and pile_prisms_scene:
+            if all(abs(c_val - float(pr["cx"])) >= float(pr["r"]) - 5.0 for pr in pile_prisms_scene):
+                uniq_pxs = sorted({round(float(pr["cx"]), 1) for pr in pile_prisms_scene})
+                c_val = min(uniq_pxs, key=lambda px_c: (abs(px_c - c_val), px_c))
+                snapped_pile_cl = True
         v_title = custom_title or (
-            f"LONGITUDINAL SECTION B-B @ {ratio:.2f} W (X = {c_val:.0f} mm)"
+            (f"LONGITUDINAL SECTION B-B @ PILE ROW C/L (X = {c_val:.0f} mm)" if snapped_pile_cl else f"LONGITUDINAL SECTION B-B @ {ratio:.2f} W (X = {c_val:.0f} mm)")
             if include_rebar
-            else f"CONCRETE LONGITUDINAL SECTION B-B @ {ratio:.2f} W (X = {c_val:.0f} mm)"
+            else (f"CONCRETE LONGITUDINAL SECTION B-B @ PILE ROW C/L (X = {c_val:.0f} mm)" if snapped_pile_cl else f"CONCRETE LONGITUDINAL SECTION B-B @ {ratio:.2f} W (X = {c_val:.0f} mm)")
         )
     elif view_type == "horizontal_plan_section":
         # Standard bridge CAD: orient long bridge span horizontally (u=Y, v=X) so plans align cleanly below elevation!
@@ -2249,7 +2831,7 @@ def _slice_or_project_view(
     pt_ducts_2d: list[dict[str, Any]] = []
     break_lines_h: list[tuple[float, float, float]] = []
     break_lines_v: list[tuple[float, float, float]] = []
-    pcc_rects: list[tuple[float, float, float, float]] = []
+    raw_pcc_rects: list[tuple[float, float, float, float]] = []
 
     for pr in scene["prisms"]:
         k = pr["kind"]
@@ -2301,30 +2883,42 @@ def _slice_or_project_view(
         if k == "box":
             if tag == "pcc" and v_i == 2:
                 u0, u1 = [bx0, _clip_y(by0), bz0][u_i], [bx1, _clip_y(by1), bz1][u_i]
-                pcc_rects.append((u0, u1, bz0, bz1))
+                raw_pcc_rects.append((u0, u1, bz0, bz1))
                 continue
             u0, u1 = [bx0, _clip_y(by0), bz0][u_i], [bx1, _clip_y(by1), bz1][u_i]
             v0, v1 = [bx0, by0, _clip_z(bz0)][v_i], [bx1, by1, _clip_z(bz1)][v_i]
             conc_polys.append({"pts": [(u0, v0), (u1, v0), (u1, v1), (u0, v1)], "void": is_void, "is_cut": is_sec and tag not in ("wc", "cb", "ped", "brg"), "layer": lay, "tag": tag})
         elif k == "cyl_z":
-            cx, cy, r, z0, z1 = pr["cx"], pr["cy"], pr["r"], _clip_z(pr["z0"]), _clip_z(pr["z1"])
+            cx, cy, r = float(pr["cx"]), float(pr["cy"]), float(pr["r"])
+            r_bot = float(pr.get("r_bot", r))
+            is_plug = bool(pr.get("is_plug", False))
+            z0_raw, z1_raw = float(pr["z0"]), float(pr["z1"])
+            z0, z1 = _clip_z(z0_raw), _clip_z(z1_raw)
+            r_bot_eff = r_bot if abs(z0 - z0_raw) < 1e-3 else (r_bot + (r - r_bot) * max(0.0, min(1.0, (z0 - z0_raw) / max(1.0, z1_raw - z0_raw))))
             if {u_i, v_i} == {0, 1}:
                 cu, cv = (cx, cy) if u_i == 0 else (cy, cx)
-                pts = [(cu + r * math.cos(2 * PI * i / 48), cv + r * math.sin(2 * PI * i / 48)) for i in range(48)]
-                conc_polys.append({"pts": pts, "void": is_void, "is_cut": is_sec, "circle": (cu, cv, r), "layer": lay, "tag": tag})
+                if is_sec and abs(r_bot - r) > 1.0:
+                    tf_z = max(0.0, min(1.0, (c_val - z0_raw) / max(1.0, z1_raw - z0_raw)))
+                    r_use = r_bot + tf_z * (r - r_bot)
+                else:
+                    r_use = r
+                pts = [(cu + r_use * math.cos(2 * PI * i / 48), cv + r_use * math.sin(2 * PI * i / 48)) for i in range(48)]
+                conc_polys.append({"pts": pts, "void": is_void, "is_cut": is_sec and not is_plug, "circle": (cu, cv, r_use), "layer": lay, "tag": tag})
             else:
                 c_perp = cy if c_ax == 1 else cx
                 u_ctr = cx if u_i == 0 else cy
                 if is_sec:
                     dist = abs(c_val - c_perp)
-                    if dist >= r - 2.0:
+                    if dist >= max(r, r_bot_eff) - 2.0:
                         continue
-                    half_w = math.sqrt(max(0.0, r * r - dist * dist))
+                    hw_top = math.sqrt(max(0.0, r * r - dist * dist))
+                    hw_bot = math.sqrt(max(0.0, r_bot_eff * r_bot_eff - dist * dist))
                 else:
-                    half_w = r
-                conc_polys.append({"pts": [(u_ctr - half_w, z0), (u_ctr + half_w, z0), (u_ctr + half_w, z1), (u_ctr - half_w, z1)], "void": is_void, "is_cut": is_sec, "layer": lay, "tag": tag})
-                if pile_trunc_z is not None and pr["z0"] < pile_trunc_z and tag == "pile":
-                    break_lines_h.append((u_ctr - half_w, u_ctr + half_w, pile_trunc_z))
+                    hw_top = r
+                    hw_bot = r_bot_eff
+                conc_polys.append({"pts": [(u_ctr - hw_bot, z0), (u_ctr + hw_bot, z0), (u_ctr + hw_top, z1), (u_ctr - hw_top, z1)], "void": is_void, "is_cut": is_sec and not is_plug, "layer": lay, "tag": tag})
+                if pile_trunc_z is not None and z0_raw < pile_trunc_z and tag == "pile":
+                    break_lines_h.append((u_ctr - hw_bot, u_ctr + hw_bot, pile_trunc_z))
         elif k == "extrude_y":
             if u_i == 0 and v_i == 2:
                 conc_polys.append({"pts": list(pr["poly_xz"]), "void": is_void, "is_cut": is_sec and tag not in ("wc",), "layer": lay, "tag": tag})
@@ -2352,6 +2946,26 @@ def _slice_or_project_view(
             v0, v1 = [bx0, by0, _clip_z(bz0)][v_i], [bx1, by1, _clip_z(bz1)][v_i]
             conc_polys.append({"pts": [(u0, v0), (u1, v0), (u1, v1), (u0, v1)], "void": is_void, "is_cut": is_sec, "layer": lay, "tag": tag})
 
+    # Fix #49: Break PCC levelling bed around every intersecting pile/well shaft so PCC NEVER cuts through piles!
+    pcc_rects: list[tuple[float, float, float, float]] = []
+    for u0_p, u1_p, v0_p, v1_p in raw_pcc_rects:
+        holes_pcc: list[tuple[float, float]] = []
+        for cp in conc_polys:
+            if cp.get("tag") not in ("pile", "well"):
+                continue
+            cpts = cp.get("pts") or []
+            if len(cpts) < 3:
+                continue
+            cv_lo = min(q[1] for q in cpts)
+            cv_hi = max(q[1] for q in cpts)
+            if cv_lo <= v1_p + 10.0 and cv_hi >= v0_p - 10.0:
+                holes_pcc.append((min(q[0] for q in cpts), max(q[0] for q in cpts)))
+        if holes_pcc:
+            for su0, su1 in _subtract_intervals_1d(u0_p, u1_p, holes_pcc, min_w=25.0):
+                pcc_rects.append((su0, su1, v0_p, v1_p))
+        else:
+            pcc_rects.append((u0_p, u1_p, v0_p, v1_p))
+
     # Smart Rebar Slicing & Clean Zero-Blob Elevation Detailing! (Skipped cleanly when `include_rebar=False` Concrete/GAD mode)
     cut_dots: list[dict[str, Any]] = []
     inplane_bars: list[dict[str, Any]] = []
@@ -2376,15 +2990,54 @@ def _slice_or_project_view(
             continue
 
         if is_sec:
-            # --- SECTION CUT MODE: Template-aware piercing dots + SINGLE clean closest in-plane bar! ---
+            # --- SECTION CUT MODE: Template-aware piercing dots + SINGLE clean closest in-plane bar + Helical Ring Extraction (#45)! ---
             seen_dots: set[tuple[int, int]] = set()
             inplane_candidates: list[tuple[float, list[tuple[float, float]]]] = []
             duct_d_mm = int(grp.get("duct_dia_mm") or 0)
+            is_helix_grp = _is_helix_group(grp, d2d)
 
             def _scan_section_polys(ignore_d2d_filter: bool = False) -> None:
                 for poly in polys_3d:
                     if len(poly) < 2:
                         continue
+                    # Fix #45: Extract complete 360-deg circular confinement ring for helical pile/column spirals in horizontal plan cuts!
+                    if is_helix_grp and len(poly) >= 12:
+                        c_vals_h = [float(pt[c_ax]) for pt in poly]
+                        c_min_h, c_max_h = min(c_vals_h), max(c_vals_h)
+                        c_span_h = c_max_h - c_min_h
+                        if (
+                            c_span_h > 45.0
+                            and abs(c_vals_h[-1] - c_vals_h[0]) >= 0.45 * c_span_h
+                            and (c_min_h - max(slice_tol_mm, 200.0) <= c_val <= c_max_h + max(slice_tol_mm, 200.0))
+                        ):
+                            c_idx = min(range(len(poly)), key=lambda idx_h: abs(c_vals_h[idx_h] - c_val))
+                            win = min(len(poly), 28)
+                            i0 = max(0, c_idx - win // 2)
+                            i1 = min(len(poly) - 1, i0 + win)
+                            near_pts = [(float(poly[k][u_i]), float(poly[k][v_i])) for k in range(i0, i1 + 1)]
+                            if len(near_pts) >= 6:
+                                cu_h = sum(q[0] for q in near_pts) / len(near_pts)
+                                cv_h = sum(q[1] for q in near_pts) / len(near_pts)
+                                avg_r = sum(math.hypot(q[0] - cu_h, q[1] - cv_h) for q in near_pts) / len(near_pts)
+                                if avg_r >= 35.0:
+                                    ring_pts = [
+                                        (round(cu_h + avg_r * math.cos(2.0 * PI * st_i / 48.0), 1), round(cv_h + avg_r * math.sin(2.0 * PI * st_i / 48.0), 1))
+                                        for st_i in range(49)
+                                    ]
+                                    inplane_candidates.append((0.0, ring_pts))
+                                    continue
+
+                    # Check for bent U/L mat bars whose main horizontal run lies in-plane (ignoring 340-420mm vertical hooks!)
+                    c_vals_p = [float(pt[c_ax]) for pt in poly]
+                    c_span_p = max(c_vals_p) - min(c_vals_p)
+                    if c_span_p > 45.0 and (ignore_d2d_filter or not (use_d2d and d2d_repr == "dot")):
+                        inpl_r = _extract_inplane_run_3d(poly, c_ax, u_i, v_i, tol_c=15.0)
+                        if inpl_r is not None:
+                            run_len, run_c, run_pts = inpl_r
+                            if run_len >= max(250.0, 2.0 * c_span_p) and abs(run_c - c_val) <= max(slice_tol_mm, 320.0):
+                                inplane_candidates.append((abs(run_c - c_val), run_pts))
+                                continue
+
                     pierced = False
                     if ignore_d2d_filter or not (use_d2d and d2d_repr == "profile"):
                         for k in range(len(poly) - 1):
@@ -2396,6 +3049,9 @@ def _slice_or_project_view(
                                 continue
                             if (abs(dc) / seg_len) > 0.25 and ((c0 <= c_val <= c1) or (c1 <= c_val <= c0)):
                                 t = (c_val - c0) / dc
+                                pz_hit = p0[2] + t * (p1[2] - p0[2])
+                                if pile_trunc_z is not None and v_i == 2 and pz_hit < pile_trunc_z - 1.0:
+                                    continue
                                 pu = _clip_y(p0[u_i] + t * (p1[u_i] - p0[u_i])) if u_i == 1 else (p0[u_i] + t * (p1[u_i] - p0[u_i]))
                                 pv = _clip_z(p0[v_i] + t * (p1[v_i] - p0[v_i]))
                                 key = (int(round(pu / 5.0)), int(round(pv / 5.0)))
@@ -2406,13 +3062,11 @@ def _slice_or_project_view(
                                         callouts_anchor[mark] = {"u": pu, "v": pv, "grp": grp, "kind": "dot", "shape_tag": shape_tag}
                                 pierced = True
                     if not pierced and (ignore_d2d_filter or not (use_d2d and d2d_repr == "dot")):
-                        c_vals = [pt[c_ax] for pt in poly]
-                        c_mid = 0.5 * (min(c_vals) + max(c_vals))
-                        c_span = max(c_vals) - min(c_vals)
+                        c_mid = 0.5 * (min(c_vals_p) + max(c_vals_p))
                         dist_c = abs(c_mid - c_val)
-                        if dist_c <= slice_tol_mm and c_span <= max(320.0, slice_tol_mm * 1.4):
-                            pts_2d = [(round(_clip_y(pt[u_i]) if u_i == 1 else pt[u_i], 1), round(_clip_z(pt[v_i]), 1)) for pt in poly]
-                            inplane_candidates.append((dist_c, pts_2d))
+                        if dist_c <= slice_tol_mm and c_span_p <= max(320.0, slice_tol_mm * 1.4):
+                            for pts_2d in _clip_poly_3d_for_view(poly, pile_trunc_z, junc_half_y, u_i, v_i):
+                                inplane_candidates.append((dist_c, pts_2d))
 
             _scan_section_polys(ignore_d2d_filter=False)
             if not seen_dots and not inplane_candidates and use_d2d and d2d_repr in ("dot", "profile"):
@@ -2433,27 +3087,19 @@ def _slice_or_project_view(
                             if show_co and (mark not in callouts_anchor or rpt[0] > callouts_anchor[mark]["u"]):
                                 callouts_anchor[mark] = {"u": rpt[0], "v": rpt[1], "grp": grp, "kind": "line", "shape_tag": shape_tag}
         else:
-            # --- FULL ORTHOGRAPHIC ELEVATION / PLAN MODE: Template drafting_2d + Clean SP:34 Drafting! ---
+            # --- FULL ORTHOGRAPHIC ELEVATION / PLAN MODE: Linearly clip 3D segments against `pile_trunc_z` (#44)! ---
             proj_bars: list[list[tuple[float, float]]] = []
             seen_sig: set[tuple[int, int, int, int]] = set()
             for poly in polys_3d:
                 if len(poly) < 2:
                     continue
-                pts_2d = []
-                for pt in poly:
-                    pu = _clip_y(pt[u_i]) if u_i == 1 else pt[u_i]
-                    pv = _clip_z(pt[v_i])
-                    if pile_trunc_z is not None and v_i == 2 and pt[2] < pile_trunc_z - 50.0:
+                for pts_2d in _clip_poly_3d_for_view(poly, pile_trunc_z, junc_half_y, u_i, v_i):
+                    if len(pts_2d) < 2:
                         continue
-                    if junc_half_y is not None and u_i == 1 and abs(pt[1]) > junc_half_y + 50.0:
-                        continue
-                    pts_2d.append((round(pu, 1), round(pv, 1)))
-                if len(pts_2d) < 2:
-                    continue
-                sig = (int(pts_2d[0][0] // 22), int(pts_2d[0][1] // 22), int(pts_2d[-1][0] // 22), int(pts_2d[-1][1] // 22))
-                if sig not in seen_sig:
-                    seen_sig.add(sig)
-                    proj_bars.append(pts_2d)
+                    sig = (int(pts_2d[0][0] // 22), int(pts_2d[0][1] // 22), int(pts_2d[-1][0] // 22), int(pts_2d[-1][1] // 22))
+                    if sig not in seen_sig:
+                        seen_sig.add(sig)
+                        proj_bars.append(pts_2d)
 
             if not proj_bars:
                 continue
@@ -2551,6 +3197,8 @@ def _slice_or_project_view(
         "inplane_bars": inplane_bars,
         "zone_ranges": zone_ranges,
         "callouts": list(callouts_anchor.values()),
+        "pile_trunc_z": pile_trunc_z,
+        "snapped_pile_cl": snapped_pile_cl,
         "bbox_2d": (umin, umax, vmin, vmax),
     }
 
@@ -2742,19 +3390,38 @@ def _draw_professional_view_into_msp(
         cl_c = float(p0.get("capL", 8500))
         r_half = 0.22 * cl_c
         sub_xs = [umin, -r_half, r_half, umax]
-    elif view["u_i"] == 0 and cid0 == "pile_cap" and len(scene["components"]) == 1:
-        pxs = sorted(set(round(float(d["cx"]), 0) for d in get_sub_domain_instances_mm("pile_cap", p0, 75.0, "pile_shaft")))
+    elif view["u_i"] in (0, 1) and "pile_cap" in scene["components"]:
+        u_key = "cx" if view["u_i"] == 0 else "cy"
+        pxs = sorted({round(float(pr[u_key]), 0) for pr in scene["prisms"] if pr.get("kind") == "cyl_z" and pr.get("tag") == "pile"})
         if len(pxs) >= 2:
             sub_xs = [umin, *pxs, umax]
     elif view["u_i"] == 0 and cid0 == "open_footing" and len(scene["components"]) == 1:
-        hp = 0.5 * float(p0.get("pedW", 1600))
-        if umin < -hp - 120.0 and umax > hp + 120.0:
-            sub_xs = [umin, -hp, hp, umax]
-    elif view["u_i"] == 0 and cid0 == "well_caisson" and len(scene["components"]) == 1:
-        ro_w = 0.5 * float(p0.get("wellDia", 7000))
-        st_w = float(p0.get("steinT", p0.get("steiningT", 1100)))
-        ri_w = max(500.0, ro_w - st_w)
-        sub_xs = [-ro_w, -ri_w, ri_w, ro_w]
+        prof_of = str(p0.get("footing_profile") or "").strip().lower()
+        is_sl_of = (prof_of in ("sloped", "stepped")) if prof_of in ("flat", "sloped", "stepped") else bool(p0.get("isSlopedRaft"))
+        if is_sl_of:
+            fx_of = float(p0.get("ftX", 4800.0))
+            toe_of = float(p0.get("toeL", 0.20 * fx_of))
+            stm_of = float(p0.get("stemT", 1000.0))
+            x_st0_of = -0.5 * fx_of + toe_of
+            x_st1_of = x_st0_of + stm_of
+            sub_xs = [umin, x_st0_of, x_st1_of, umax]
+        else:
+            hp = 0.5 * float(p0.get("pedW", 1600))
+            if umin < -hp - 120.0 and umax > hp + 120.0:
+                sub_xs = [umin, -hp, hp, umax]
+    elif view["u_i"] in (0, 1) and "well_caisson" in scene["components"]:
+        u_key = "cx" if view["u_i"] == 0 else "cy"
+        well_prs = [pr for pr in scene["prisms"] if pr.get("kind") == "cyl_z" and pr.get("tag") == "well"]
+        if len(well_prs) >= 2:
+            w_ctrs = sorted({round(float(pr[u_key]), 0) for pr in well_prs})
+            sub_xs = [umin, *w_ctrs, umax]
+        elif len(well_prs) == 1:
+            wc0 = float(well_prs[0][u_key])
+            ro_w = float(well_prs[0]["r"])
+            p_wc = scene["params_by_comp"].get("well_caisson") or p0
+            st_w = float(p_wc.get("steinT", p_wc.get("steiningT", 1100)))
+            ri_w = max(500.0, ro_w - st_w)
+            sub_xs = sorted({umin, wc0 - ro_w, wc0 - ri_w, wc0 + ri_w, wc0 + ro_w, umax})
     elif view["u_i"] == 0 and cid0 == "abutment" and len(scene["components"]) == 1:
         at_a = float(p0.get("abT", 1000))
         cb_a = float(p0.get("corbB", 420.0))
@@ -2865,7 +3532,13 @@ def _draw_professional_view_into_msp(
         elif cid0 == "pile_cap":
             cand_zs.extend([round(z_off0, 0), round(z_off0 + float(p0.get("pcD", 1600)), 0)])
         elif cid0 == "open_footing":
-            cand_zs.extend([round(z_off0, 0), round(z_off0 + float(p0.get("ftD", 1200)), 0)])
+            fd_of = float(p0.get("ftD", 1200))
+            cand_zs.extend([round(z_off0, 0), round(z_off0 + fd_of, 0)])
+            prof_ofv = str(p0.get("footing_profile") or "").strip().lower()
+            if (prof_ofv in ("sloped", "stepped")) or bool(p0.get("isSlopedRaft")):
+                ed_of = float(p0.get("edgeD", 0.5 * fd_of))
+                if 200.0 < ed_of < fd_of - 150.0:
+                    cand_zs.append(round(z_off0 + ed_of, 0))
         elif cid0 == "well_caisson":
             cand_zs.append(round(z_off0 + float(p0.get("wellH", 14000)), 0))
         cand_zs.append(round(vmax, 0))
@@ -2875,15 +3548,23 @@ def _draw_professional_view_into_msp(
         if len(z_stops) >= 2 and abs(z_stops[-1] - vmax) > 40.0:
             z_stops[-1] = round(vmax, 0)
 
+    is_pile_trunc_view = (view.get("pile_trunc_z") is not None) and bool(view.get("break_lines_h"))
+    real_zmin_scene = float(scene["bbox"][4])
+    real_pile_len_mm = float((scene["params_by_comp"].get("pile_cap") or {}).get("pileLen") or abs(real_zmin_scene))
+    real_pile_len_m = real_pile_len_mm / 1000.0
+
     if len(z_stops) >= 3:
         inner_dim_x = origin_u - max(txt_h * 2.4, 340.0)
         left_dim_x = inner_dim_x - max(txt_h * 2.6, 360.0)
         for zi in range(len(z_stops) - 1):
-            _add_dim_v(msp, origin_u, z_stops[zi] + dv, z_stops[zi + 1] + dv, inner_dim_x, txt_h, cad_settings=cfg)
-        _add_dim_v(msp, origin_u, origin_v, origin_v + true_h_v, left_dim_x, txt_h, cad_settings=cfg)
+            ov_v = f"L={int(round(real_pile_len_mm))} (TRUNC)" if (is_pile_trunc_view and zi == 0 and z_stops[0] <= float(view["pile_trunc_z"]) + 20.0) else None
+            _add_dim_v(msp, origin_u, z_stops[zi] + dv, z_stops[zi + 1] + dv, inner_dim_x, txt_h, override_txt=ov_v, cad_settings=cfg)
+        ov_tot = f"{int(round(vmax - real_zmin_scene))} (REAL)" if is_pile_trunc_view else None
+        _add_dim_v(msp, origin_u, origin_v, origin_v + true_h_v, left_dim_x, txt_h, override_txt=ov_tot, cad_settings=cfg)
     else:
         left_dim_x = origin_u - max(txt_h * 3.8, 460.0)
-        _add_dim_v(msp, origin_u, origin_v, origin_v + true_h_v, left_dim_x, txt_h, cad_settings=cfg)
+        ov_tot = f"{int(round(vmax - real_zmin_scene))} (REAL)" if is_pile_trunc_view else None
+        _add_dim_v(msp, origin_u, origin_v, origin_v + true_h_v, left_dim_x, txt_h, override_txt=ov_tot, cad_settings=cfg)
 
     flag_x = left_dim_x - txt_h * 1.9
     if view["v_i"] == 2 and bool(cfg.get("show_level_flags", True)):
@@ -2892,6 +3573,7 @@ def _draw_professional_view_into_msp(
             # Exact true 3D Reduced Levels matching live 3D bridge (`FRL`, `Soffit`, `Cap`, `Pile Toe`)!
             top_rl = float(rl_orig) + vmax / 1000.0
             bot_rl = float(rl_orig) + vmin / 1000.0
+            real_toe_rl = float(rl_orig) + real_zmin_scene / 1000.0
             top_lbl = "TOP LVL"
             bot_lbl = "SOFFIT RL" if (len(scene["components"]) == 1 and cid0 in ("tbeam_3g", "psci_girder", "psc_box_1cell", "solid_slab")) else "BASE LVL"
             drew_frl = False
@@ -2906,7 +3588,11 @@ def _draw_professional_view_into_msp(
                         _add_level_flag(msp, origin_u, flag_x, origin_v + h_v, f"{top_lbl} ({top_rl:+.2f}m)", txt_h, side="left")
             if not drew_frl:
                 _add_level_flag(msp, origin_u, flag_x, origin_v + h_v, f"{top_lbl} ({top_rl:+.2f}m)", txt_h, side="left")
-            _add_level_flag(msp, origin_u, flag_x, origin_v, f"{bot_lbl} ({bot_rl:+.2f}m)", txt_h, side="left")
+            if is_pile_trunc_view:
+                # Fix #50: NEVER stamp false `BASE LVL` at -4.80m break-line — print real Toe RL & full Pile Length!
+                _add_level_flag(msp, origin_u, flag_x, origin_v, f"PILE CONTINUED TO TOE RL {real_toe_rl:+.3f} (L={real_pile_len_m:.1f}m)", txt_h, side="left")
+            else:
+                _add_level_flag(msp, origin_u, flag_x, origin_v, f"{bot_lbl} ({bot_rl:+.2f}m)", txt_h, side="left")
         else:
             # FRL from the live 3D geometry (what the GAD/GFC sheets use), then the Stage-1 input, never a fixed datum.
             _g3 = scene.get("geometry_3d") or {}
@@ -2918,7 +3604,11 @@ def _draw_professional_view_into_msp(
             except (TypeError, ValueError):
                 frl_m = float(scene.get("rl_origin_m") or 0.0) + h_v / 1000.0
             _add_level_flag(msp, origin_u, flag_x, origin_v + h_v, f"TOP LVL ({frl_m:+.2f}m)", txt_h, side="left")
-            _add_level_flag(msp, origin_u, flag_x, origin_v, f"BASE LVL ({(frl_m - h_v/1000.0):+.2f}m)", txt_h, side="left")
+            if is_pile_trunc_view:
+                real_toe_rl_fb = frl_m - (vmax - real_zmin_scene) / 1000.0
+                _add_level_flag(msp, origin_u, flag_x, origin_v, f"PILE CONTINUED TO TOE RL {real_toe_rl_fb:+.3f} (L={real_pile_len_m:.1f}m)", txt_h, side="left")
+            else:
+                _add_level_flag(msp, origin_u, flag_x, origin_v, f"BASE LVL ({(frl_m - h_v/1000.0):+.2f}m)", txt_h, side="left")
 
     # Subtle Concrete Architectural Callouts (PCC Bed / Twin Bearings / Wearing Coat)
     if view["pcc_rects"]:
@@ -3088,9 +3778,9 @@ def _draw_professional_bbs_and_notes(
     ]
     tot_w = sum(w for _, w in cols)
 
-    # Render ALL BBS rows (NEVER truncate Bar Marks on Full Assembly drawings — auto-split into 2 side-by-side panels if > 24 rows!)
+    # Render ALL BBS rows (NEVER silently truncate > 48 rows — auto-split into as many side-by-side panels as needed!)
     max_per_col = 24
-    chunks = [bbs_rows[:max_per_col], bbs_rows[max_per_col:48]] if len(bbs_rows) > max_per_col else [bbs_rows]
+    chunks = [bbs_rows[i:i + max_per_col] for i in range(0, len(bbs_rows), max_per_col)] or [[]]
     col_gap = txt_h * 3.0
     bbs_right_max = origin_u + tot_w
     bbs_bot_min = top_v - hdr_h
@@ -3385,12 +4075,47 @@ def generate_on_demand_section_or_view_dxf(
             ast_res = evaluate_studio_segment_ast({
                 "component": cid0,
                 "params": scene["params_by_comp"][cid0],
-                "spray_groups": payload.get("spray_groups") or (scene.get("resolved_sgroups_by_comp") or {}).get(cid0),
+                "spray_groups": (scene.get("resolved_sgroups_by_comp") or {}).get(cid0) or payload.get("spray_groups"),
             })
             nearest = min(ast_res["stations"], key=lambda s: abs(s["ratio"] - station_ratio))
-            ast_stamp_lines.append(
-                f"IRC:112 CHECK @ {nearest['station_label']}: Ast_req={nearest['ast_req_bot']:.0f} vs Ast_prov={nearest['ast_prov_bot']:.0f} {ast_res['unit']} (D/C={nearest['dc']:.2f} {nearest['status']})"
-            )
+            req_b = float(nearest.get("ast_req_bot") or 0.0)
+            prov_b = float(nearest.get("ast_prov_bot") or 0.0)
+            req_t = float(nearest.get("ast_req_top") or 0.0)
+            prov_t = float(nearest.get("ast_prov_top") or 0.0)
+            dc_b = (req_b / max(1.0, prov_b)) if req_b > 1.0 else 0.0
+            dc_t = (req_t / max(1.0, prov_t)) if req_t > 1.0 else 0.0
+            dc_sh = float(nearest.get("dc_shear") or 0.0)
+            dc_tot = float(nearest.get("dc") or 0.0)
+            unit_s = str(ast_res.get("unit") or "mm2/m")
+            if req_t > 1.0 and (req_b <= 1.0 or dc_t > dc_b):
+                face_tag, req_show, prov_show, dc_flex_show = "TOP ", req_t, prov_t, dc_t
+            else:
+                face_tag, req_show, prov_show, dc_flex_show = ("BOT " if req_t > 1.0 else ""), req_b, prov_b, dc_b
+            if dc_sh > max(dc_flex_show, 0.01) + 0.02 and dc_sh >= dc_tot - 0.01:
+                if req_show > 1.0:
+                    ast_stamp_lines.append(
+                        f"IRC:112 CHECK @ {nearest['station_label']}: {face_tag}Ast_req={req_show:.0f} vs Ast_prov={prov_show:.0f} {unit_s} (Flex D/C={dc_flex_show:.2f}, Shear D/C={dc_sh:.2f} {nearest['status']})"
+                    )
+                else:
+                    ast_stamp_lines.append(
+                        f"IRC:112 SHEAR CHECK @ {nearest['station_label']}: Vu={float(nearest.get('Vu_kN') or 0.0):.0f} kN (Shear D/C={dc_sh:.2f} {nearest['status']})"
+                    )
+            elif req_show > 1.0:
+                ast_stamp_lines.append(
+                    f"IRC:112 CHECK @ {nearest['station_label']}: {face_tag}Ast_req={req_show:.0f} vs Ast_prov={prov_show:.0f} {unit_s} (D/C={dc_tot:.2f} {nearest['status']})"
+                )
+            else:
+                gov = max(ast_res["stations"], key=lambda s: max(float(s.get("ast_req_bot") or 0.0), float(s.get("ast_req_top") or 0.0)))
+                g_rb, g_pb = float(gov.get("ast_req_bot") or 0.0), float(gov.get("ast_prov_bot") or 0.0)
+                g_rt, g_pt = float(gov.get("ast_req_top") or 0.0), float(gov.get("ast_prov_top") or 0.0)
+                if g_rt > g_rb:
+                    ast_stamp_lines.append(
+                        f"IRC:112 CHECK @ {gov['station_label']}: TOP Ast_req={g_rt:.0f} vs Ast_prov={g_pt:.0f} {unit_s} (D/C={float(gov.get('dc') or 0.0):.2f} {gov['status']})"
+                    )
+                else:
+                    ast_stamp_lines.append(
+                        f"IRC:112 CHECK @ {gov['station_label']}: Ast_req={g_rb:.0f} vs Ast_prov={g_pb:.0f} {unit_s} (D/C={float(gov.get('dc') or 0.0):.2f} {gov['status']})"
+                    )
         except Exception:
             pass
 

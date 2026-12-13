@@ -23,6 +23,7 @@ import copy
 import math
 from typing import Any
 
+from app import rebar_template_store as _rebar_template_store
 from app.rebar_ai_architect import _point_concrete_defect_mm
 from app.rebar_builtin_catalog import get_builtin_by_id, get_builtins_for_studio_comp
 from app.rebar_spray_engine import compile_layers_to_spray_groups, evaluate_spray_groups_3d
@@ -32,6 +33,39 @@ from app.segment_ast_checker import evaluate_studio_segment_ast
 
 PI = math.pi
 STEEL_RATE_INR_PER_KG = 78.0
+
+
+def _ensure_abut_foundation_store_slot() -> None:
+    if "abut_foundation" not in _rebar_template_store.VALID_BRIDGE_COMPONENTS:
+        _rebar_template_store.VALID_BRIDGE_COMPONENTS = tuple(_rebar_template_store.VALID_BRIDGE_COMPONENTS) + ("abut_foundation",)
+
+
+_ensure_abut_foundation_store_slot()
+
+
+def _parse_rebar_fy_mpa(P: dict[str, Any]) -> float:
+    """Parse HYSD reinforcement yield strength fy (MPa) from P (never confusing E250/E350 structural steel)."""
+    for k in ("fy_rebar", "rebarFy", "fy"):
+        if P.get(k) is not None:
+            try:
+                v = float(P[k])
+                if 400.0 <= v <= 700.0:
+                    return v
+            except Exception:
+                pass
+    raw = P.get("rebarGrade")
+    if raw:
+        s = str(raw).strip()
+        if not s.upper().startswith("E"):
+            digits = "".join(ch for ch in s if ch.isdigit())
+            if len(digits) >= 3:
+                try:
+                    v = float(digits[:3])
+                    if 400.0 <= v <= 700.0:
+                        return v
+                except Exception:
+                    pass
+    return 500.0
 
 # Practical Indian Highway Bridge (IRC:112 / MoRTH / PWD) Site Standards ONLY!
 SITE_SPACINGS_MM = (100, 125, 150, 175, 200)
@@ -471,7 +505,11 @@ def _build_overlay_record(
     source_lbl: str,
     opt: dict[str, Any],
 ) -> dict[str, Any]:
-    opt_id = f"AUTO_OPT_{studio_comp.upper()}"
+    opt_id = (
+        f"AUTO_OPT_{bridge_comp.upper()}_{studio_comp.upper()}"
+        if bridge_comp in ("cross_girder_int", "abut_foundation")
+        else f"AUTO_OPT_{studio_comp.upper()}"
+    )
     c_sgs = copy.deepcopy(opt.get("custom_spray_groups") or [])
     return {
         "id": opt_id,
@@ -588,6 +626,7 @@ def apply_rebar_option(payload: dict[str, Any]) -> dict[str, Any]:
         "all_pass": bool(payload.get("all_pass", True)),
         "tuned_changes": list(payload.get("tuned_changes") or []),
     }
+    _ensure_abut_foundation_store_slot()
     rec = _build_overlay_record(studio_comp, bridge_comp, prms, str(payload.get("source") or "user_selected_option"), opt_obj)
     saved = set_auto_optimized_template(
         bridge_comp, rec, overwrite_manual_default=bool(payload.get("overwrite_manual_default", False))
@@ -647,6 +686,11 @@ def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, An
         "fck_mpa": fck,
         "fy_mpa": fy,
         "continuous": continuous,
+        "seismic_zone": seismic_zone,
+        "bridge_span_m": payload.get("bridge_span_m"),
+        "deck_w_m": payload.get("deck_w_m"),
+        "abut_h_m": payload.get("abut_h_m"),
+        "n_piles": payload.get("n_piles"),
         "spray_groups": base_sgs,
         "station_forces": station_forces,
         "mu_peak_knm": mu_peak,
@@ -731,6 +775,11 @@ def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, An
             "fck_mpa": fck,
             "fy_mpa": fy,
             "continuous": continuous,
+            "seismic_zone": seismic_zone,
+            "bridge_span_m": payload.get("bridge_span_m"),
+            "deck_w_m": payload.get("deck_w_m"),
+            "abut_h_m": payload.get("abut_h_m"),
+            "n_piles": payload.get("n_piles"),
             "spray_groups": sgs,
             "station_forces": canonical_forces,
         })
@@ -856,8 +905,11 @@ def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, An
     cost_saved_inr = winner["cost_saved_inr"]
 
     saved_tpl_obj = None
+    saved_tpl_id = None
     if save_auto:
+        _ensure_abut_foundation_store_slot()
         rec = _build_overlay_record(studio_comp, bridge_comp, prms, source_lbl, winner)
+        saved_tpl_id = rec["id"]
         saved_tpl_obj = set_auto_optimized_template(bridge_comp, rec, overwrite_manual_default=overwrite_manual)
 
     # Curate top 5 distinct, clean, clickable options (always including best pure standard template if different from #1)
@@ -926,13 +978,17 @@ def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, An
         "saved_auto_optimized": bool(saved_tpl_obj is not None),
         "active_immediately": bool((saved_tpl_obj or {}).get("active_immediately", False)),
         "manual_default_preserved": bool((saved_tpl_obj or {}).get("manual_default_preserved", False)),
-        "saved_template_id": f"AUTO_OPT_{studio_comp.upper()}" if saved_tpl_obj is not None else None,
+        "saved_template_id": saved_tpl_id if saved_tpl_obj is not None else None,
     }
 
 
 def optimize_bridge_rebar_from_midas(payload: dict[str, Any]) -> dict[str, Any]:
     """Recommend Template / Bar-Dia / Spacing options for ALL applicable bridge components (PROPOSAL-ONLY by default!)."""
+    from app.component_shape_settings import resolve_bridge_3d_to_2d_state, resolve_live_foundation_dims
+
     P = payload.get("P") if isinstance(payload.get("P"), dict) else {}
+    res_in = payload.get("res") if isinstance(payload.get("res"), dict) else (payload.get("R") if isinstance(payload.get("R"), dict) else None)
+    geo_in = payload.get("geometry_3d") if isinstance(payload.get("geometry_3d"), dict) else None
     active_run = payload.get("active_run") if isinstance(payload.get("active_run"), dict) else {}
     fs_summary = active_run.get("final_summary") if isinstance(active_run.get("final_summary"), dict) else (
         payload.get("final_summary") if isinstance(payload.get("final_summary"), dict) else {}
@@ -949,57 +1005,147 @@ def optimize_bridge_rebar_from_midas(payload: dict[str, Any]) -> dict[str, Any]:
         if isinstance(c, dict) and c.get("studio_comp")
     }
 
-    bt = str(P.get("type") or active_run.get("resolved_model", {}).get("bridge_type") or "tbeam").lower()
-    n_spans = max(1, int(P.get("spans") or active_run.get("resolved_model", {}).get("n_spans") or 2))
-    total_len = float(P.get("total") or active_run.get("resolved_model", {}).get("total_length_m") or 36.0)
-    span_m = max(4.0, total_len / n_spans)
+    bt = str(P.get("type") or P.get("bridgeType") or active_run.get("resolved_model", {}).get("bridge_type") or "tbeam").lower()
+    n_spans = max(1, int(float(P.get("spans") or P.get("nSpans") or active_run.get("resolved_model", {}).get("n_spans") or 2)))
+    if P.get("total") or active_run.get("resolved_model", {}).get("total_length_m"):
+        total_len = float(P.get("total") or active_run.get("resolved_model", {}).get("total_length_m") or 36.0)
+        span_m = max(4.0, total_len / n_spans)
+    elif P.get("span"):
+        span_m = max(4.0, float(P.get("span")))
+        total_len = span_m * n_spans
+    else:
+        total_len = 36.0
+        span_m = max(4.0, total_len / n_spans)
     deck_w = float(P.get("W") or active_run.get("resolved_model", {}).get("deck_width_m") or 8.5)
     fck_g = float(P.get("fckG") or 35.0)
     fck_s = float(P.get("fckS") or 35.0)
-    zone = int(P.get("zone") or 3)
+    fy_mpa = _parse_rebar_fy_mpa(P)
+    zone = int(float(P.get("zone") or 3))
     continuous = bool(P.get("cont", False))
-    pier_type = str(P.get("pier") or "circ").lower()
-    found_kind = str(P.get("found") or "pile").lower()
+
+    st3d = resolve_bridge_3d_to_2d_state(
+        app_P=P, app_res=res_in, geometry_3d=geo_in, default_pier="circ", default_found="pile",
+    )
+    pier_type = st3d["pier_type"]
+    found_pier = st3d["found_pier"]
+    found_abut = st3d["found_abut"]
     # K-68: PROPOSAL-ONLY BY DEFAULT!
     save_auto = bool(payload.get("save_auto_optimized", False))
     overwrite_manual = bool(payload.get("overwrite_manual_default", False))
 
-    targets: list[tuple[str, str, dict[str, Any], float]] = []
+    def _to_mm_opt(val: Any) -> float | None:
+        if val is None or val == "":
+            return None
+        try:
+            v = float(val)
+            if v <= 0:
+                return None
+            return round(v * 1000.0 if v < 20.0 else v)
+        except Exception:
+            return None
+
+    def _fnd_params(is_abut_fnd: bool) -> tuple[str, dict[str, Any], int]:
+        fk = found_abut if is_abut_fnd else found_pier
+        fd = resolve_live_foundation_dims(app_P=P, app_res=res_in, geometry_3d=geo_in, is_abut=is_abut_fnd)
+        sc_f = "well_caisson" if "well" in fk else ("open_footing" if ("open" in fk or "raft" in fk) else "pile_cap")
+        ov_f: dict[str, Any] = {}
+        t_key = "afT" if is_abut_fnd else "pfT"
+        if sc_f == "pile_cap":
+            if float(fd["pile_dia_mm"]) > 0:
+                ov_f["pileDia"] = round(float(fd["pile_dia_mm"]))
+            if float(fd["cap_w_long_mm"]) > 0:
+                ov_f["pcX"] = round(float(fd["cap_w_long_mm"]))
+            if float(fd["cap_l_trans_mm"]) > 0:
+                ov_f["pcY"] = round(float(fd["cap_l_trans_mm"]))
+            pc_d_v = _to_mm_opt(P.get(t_key)) or (float(fd["cap_h_mm"]) if float(fd["cap_h_mm"]) > 0 else 0.0)
+            if pc_d_v > 0:
+                ov_f["pcD"] = round(pc_d_v)
+            if float(fd["pile_len_mm"]) > 0:
+                ov_f["pileLen"] = round(float(fd["pile_len_mm"]))
+        elif sc_f == "open_footing":
+            if float(fd["cap_w_long_mm"]) > 0:
+                ov_f["ftX"] = round(float(fd["cap_w_long_mm"]))
+            if float(fd["cap_l_trans_mm"]) > 0:
+                ov_f["ftY"] = round(float(fd["cap_l_trans_mm"]))
+            ft_d_v = _to_mm_opt(P.get(t_key)) or (float(fd["cap_h_mm"]) if float(fd["cap_h_mm"]) > 0 else 0.0)
+            if ft_d_v > 0:
+                ov_f["ftD"] = round(ft_d_v)
+        elif sc_f == "well_caisson":
+            if float(fd["well_outer_d_mm"]) > 0:
+                ov_f["wellDia"] = round(float(fd["well_outer_d_mm"]))
+            if float(fd["well_outer_d_mm"]) > 0 and float(fd["well_inner_d_mm"]) > 0 and float(fd["well_outer_d_mm"]) > float(fd["well_inner_d_mm"]) + 600.0:
+                ov_f["steinT"] = round(0.5 * (float(fd["well_outer_d_mm"]) - float(fd["well_inner_d_mm"])))
+            if float(fd["well_len_mm"]) > 0:
+                ov_f["wellH"] = round(float(fd["well_len_mm"]))
+            cap_d_w = _to_mm_opt(P.get(t_key)) or (float(fd["cap_h_mm"]) if float(fd["cap_h_mm"]) > 0 else 0.0)
+            if cap_d_w > 0:
+                ov_f["capD"] = round(cap_d_w)
+        return sc_f, ov_f, int(fd.get("n_total") or 0)
+
+    ab_h_m = max(3.5, float(P.get("_liveAbH") or P.get("abH") or P.get("H") or 7.2))
+    if ab_h_m > 40.0:
+        ab_h_m = ab_h_m / 1000.0
+
+    targets: list[tuple[str, str, dict[str, Any], float, int]] = []
     ds_mm_p = round(max(180.0, float(P.get("ds") or 0.22) * 1000.0))
     fck_d = float(P.get("fckD") or fck_g)
     if bt == "tbeam":
-        targets.append(("tbeam_3g", "rcc_girder", {"span": round(span_m * 1000), "deckW": round(deck_w * 1000)}, fck_g))
-        targets.append(("solid_slab", "deck_slab", {"slL": round(max(1800, (deck_w / max(2, int(P.get("nG") or 3))) * 1000)), "slW": round(deck_w * 1000), "slD": ds_mm_p}, fck_d))
-        targets.append(("cross_girder", "cross_girder", {"cgL": round(max(3500, (deck_w - 1.6) * 1000))}, fck_g))
+        targets.append(("tbeam_3g", "rcc_girder", {"span": round(span_m * 1000), "deckW": round(deck_w * 1000)}, fck_g, 0))
+        targets.append(("solid_slab", "deck_slab", {"slL": round(max(1800, (deck_w / max(2, int(P.get("nG") or 3))) * 1000)), "slW": round(deck_w * 1000), "slD": ds_mm_p}, fck_d, 0))
+        targets.append(("cross_girder", "cross_girder", {"cgL": round(max(3500, (deck_w - 1.6) * 1000))}, fck_g, 0))
     elif bt == "psci":
-        targets.append(("psci_girder", "rcc_girder", {"span": round(span_m * 1000), "deckW": round(deck_w * 1000)}, fck_g))
-        targets.append(("solid_slab", "deck_slab", {"slL": round(max(1800, (deck_w / max(2, int(P.get("nG") or 4))) * 1000)), "slW": round(deck_w * 1000), "slD": ds_mm_p}, fck_d))
-        targets.append(("cross_girder", "cross_girder", {"cgL": round(max(3500, (deck_w - 1.6) * 1000))}, fck_g))
+        targets.append(("psci_girder", "rcc_girder", {"span": round(span_m * 1000), "deckW": round(deck_w * 1000)}, fck_g, 0))
+        targets.append(("solid_slab", "deck_slab", {"slL": round(max(1800, (deck_w / max(2, int(P.get("nG") or 4))) * 1000)), "slW": round(deck_w * 1000), "slD": ds_mm_p}, fck_d, 0))
+        targets.append(("cross_girder", "cross_girder", {"cgL": round(max(3500, (deck_w - 1.6) * 1000))}, fck_d, 0))
     elif bt in ("box", "extra"):
-        targets.append(("psc_box_1cell", "rcc_girder", {"span": round(span_m * 1000), "deckW": round(deck_w * 1000)}, fck_g))
+        targets.append(("psc_box_1cell", "rcc_girder", {"span": round(span_m * 1000), "deckW": round(deck_w * 1000)}, fck_g, 0))
     elif bt == "slab":
-        targets.append(("solid_slab", "rcc_girder", {"slL": round(span_m * 1000), "slW": round(deck_w * 1000)}, fck_g))
+        targets.append(("solid_slab", "rcc_girder", {"slL": round(span_m * 1000), "slW": round(deck_w * 1000)}, fck_g, 0))
     elif bt == "boxb":
-        targets.append(("box_2cell", "box_culvert", {"barrel": round(deck_w * 1000)}, fck_g))
+        targets.append(("box_2cell", "box_culvert", {"barrel": round(deck_w * 1000)}, fck_g, 0))
     elif bt in ("splate", "sbox", "truss", "arch", "cs", "susp"):
-        targets.append(("solid_slab", "deck_slab", {"slL": round(max(1800, (deck_w / max(2, int(P.get("nG") or 3))) * 1000)), "slW": round(deck_w * 1000), "slD": ds_mm_p}, fck_d))
+        targets.append(("solid_slab", "deck_slab", {"slL": round(max(1800, (deck_w / max(2, int(P.get("nG") or 3))) * 1000)), "slW": round(deck_w * 1000), "slD": ds_mm_p}, fck_d, 0))
 
     if bt != "boxb":
         if n_spans > 1:
-            targets.append(("pier_cap", "pier_cap", {"capL": round(deck_w * 1000)}, fck_s))
-            p_sc = "pier_rect" if pier_type in ("wall", "hammer") else "pier_circ"
-            targets.append((p_sc, "pier_stem", {}, fck_s))
-        f_sc = "well_caisson" if "well" in found_kind else ("open_footing" if "open" in found_kind or "raft" in found_kind else "pile_cap")
-        targets.append((f_sc, "foundation", {}, fck_s))
-        targets.append(("abutment", "abutment", {"abL": round(deck_w * 1000)}, fck_s))
+            pc_ov_o: dict[str, Any] = {"capL": round(deck_w * 1000)}
+            if _to_mm_opt(P.get("_liveCapD") or P.get("capD")):
+                pc_ov_o["capD"] = _to_mm_opt(P.get("_liveCapD") or P.get("capD"))
+            targets.append(("pier_cap", "pier_cap", pc_ov_o, fck_s, 0))
+            p_sc = "pier_rect" if pier_type in ("wall", "hammer", "rect") else "pier_circ"
+            p_ov_o: dict[str, Any] = {}
+            pd_o = _to_mm_opt(P.get("pierD") or P.get("pDia") or P.get("_livePierD"))
+            ph_o = _to_mm_opt(P.get("_livePierH") or P.get("pierH"))
+            if pd_o:
+                p_ov_o["dia" if p_sc == "pier_circ" else "by"] = pd_o
+            if ph_o:
+                p_ov_o["hz"] = ph_o
+            targets.append((p_sc, "pier_stem", p_ov_o, fck_s, 0))
+            pf_sc, pf_ov, pf_np = _fnd_params(is_abut_fnd=False)
+            targets.append((pf_sc, "foundation", pf_ov, fck_s, pf_np))
+            af_sc, af_ov, af_np = _fnd_params(is_abut_fnd=True)
+            targets.append((af_sc, "abut_foundation", af_ov, fck_s, af_np))
+        else:
+            af_sc, af_ov, af_np = _fnd_params(is_abut_fnd=True)
+            targets.append((af_sc, "foundation", af_ov, fck_s, af_np))
+        ab_ov_o: dict[str, Any] = {"abL": round(deck_w * 1000)}
+        if _to_mm_opt(P.get("_liveAbH") or P.get("abH")):
+            ab_ov_o["abH"] = _to_mm_opt(P.get("_liveAbH") or P.get("abH"))
+        if _to_mm_opt(P.get("_liveAbT") or P.get("abT")):
+            ab_ov_o["abT"] = _to_mm_opt(P.get("_liveAbT") or P.get("abT"))
+        targets.append(("abutment", "abutment", ab_ov_o, fck_s, 0))
 
     results_by_comp: list[dict[str, Any]] = []
     tot_before = 0.0
     tot_after = 0.0
     midas_driven_count = 0
 
-    for sc, bk, p_ov, fck_c in targets:
-        aud = audit_by_key.get((sc, bk)) or audit_by_studio.get(sc)
+    for sc, bk, p_ov, fck_c, n_piles_c in targets:
+        aud = (
+            audit_by_key.get((sc, bk))
+            if bk in ("abut_foundation", "cross_girder_int")
+            else (audit_by_key.get((sc, bk)) or audit_by_studio.get(sc))
+        )
         st_forces = None
         if aud and isinstance(aud.get("stations"), list) and aud["stations"]:
             st_forces = [
@@ -1022,9 +1168,13 @@ def optimize_bridge_rebar_from_midas(payload: dict[str, Any]) -> dict[str, Any]:
             "bridge_component": bk,
             "params": eff_params,
             "fck_mpa": fck_c,
-            "fy_mpa": 500.0,
+            "fy_mpa": fy_mpa,
             "continuous": continuous,
             "seismic_zone": zone,
+            "bridge_span_m": span_m,
+            "deck_w_m": deck_w,
+            "abut_h_m": ab_h_m,
+            "n_piles": n_piles_c,
             "station_forces": st_forces,
             "save_auto_optimized": save_auto,
             "overwrite_manual_default": overwrite_manual,

@@ -1,13 +1,13 @@
-"""Design Line Smart Bridge v6.28 — Verified 54-Template Multi-Arrangement Rebar & PSC PT Catalog (K-64 / K-98).
+"""Design Line Smart Bridge v6.28 — Verified 55-Template Multi-Arrangement Rebar & PSC PT Catalog (K-64 / K-98).
 
-Single source of truth for ALL 13 bridge studio components × 4–5 genuinely distinct real-world
+Single source of truth for ALL 13 bridge studio components × 4–6 genuinely distinct real-world
 Indian PWD / NHAI / MoRTH / IRC:112-2020 / IRC:78-2014 / IRC:SP:114-2018 / IS:2502 / SP:34
 bar & post-tensioning arrangements:
   1.  tbeam_3g      (5 templates: TB-01 .. TB-05)
   2.  psci_girder   (4 templates: PI-01 .. PI-04 — Parabolic LRPC PT Tendons + Precast Flange + Bulb Links + Deck)
   3.  psc_box_1cell (4 templates: PB-01 .. PB-04 — Twin-Web Parabolic 19T15.2 PT Tendons + 2-Way Slabs + Haunches)
   4.  cross_girder  (4 templates: CG-01 .. CG-04)
-  5.  solid_slab    (5 templates: SL-01 .. SL-04 RCC + SL-05 Post-Tensioned PSC Slab!)
+  5.  solid_slab    (6 templates: SL-01 .. SL-04 RCC + SL-05 Post-Tensioned PSC Slab + SL-06 Composite Deck!)
   6.  box_2cell     (4 templates: BX-01 .. BX-04)
   7.  pier_cap      (4 templates: PC-01 .. PC-04)
   8.  pier_rect     (4 templates: PR-01 .. PR-04)
@@ -16,7 +16,7 @@ bar & post-tensioning arrangements:
   11. open_footing  (4 templates: OF-01 .. OF-04)
   12. well_caisson  (4 templates: WL-01 .. WL-04)
   13. abutment      (4 templates: AB-01 .. AB-04)
-  Total = 54 verified templates.
+  Total = 55 verified templates.
 
 Template #1 of every studio component is its verified default (`isDefault: True`) and feeds
 `rebar_studio_engine.default_spec_for_component(cid)` directly so Python & JS can never drift.
@@ -1053,7 +1053,7 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         is_default=True, curtail_share=0.0, cut_min=0.0, cut_max=0.0, cut_ratio=0.0,
         hook_type="90", stirrup_zone="zoned_3", allowed_dias=[20, 25, 28, 32],
         min_sp=100, max_sp=200, concrete_grade="M35", cover=75,
-        desc="Complete IRC:78 Pile Cap + Piles: 2-way bottom/top U-mats, side bursting binders, vertical shear/mat chairs, and 4× bored piles with 3-zone helical spirals.",
+        desc="Complete IRC:78 Pile Cap + Piles: 2-way bottom/top U-mats, side bursting binders, vertical shear/mat chairs, and bored piles with 3-zone helical spirals.",
         layers=[
             _ly("F1", "main", "Bottom X-Dir Heavy Main U-Mat (Strut-Tie)", "21 (U-Bar)", 28, "spacing", 125, "#ef4444"),
             _ly("F2", "deck_tr", "Bottom Y-Dir Heavy Main U-Mat (Strut-Tie)", "21 (U-Bar)", 28, "spacing", 125, "#f59e0b"),
@@ -1061,7 +1061,7 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
             _ly("F4", "top_bar", "Top Y-Dir Uplift & Shrinkage U-Mat", "21 (U-Bar)", 20, "spacing", 150, "#ec4899"),
             _ly("F5", "link", "Side-Face Perimeter Bursting & Shrinkage Binders", "51 (135° Tie)", 16, "spacing", 150, "#06b6d4"),
             _ly("F6", "chair_link", "Vertical Mat-Support & Punching Shear Chairs", "31 (Crosstie)", 12, "spacing", 300, "#84cc16"),
-            _ly("PP1", "skin", "4×DIA 1200 Bored Pile Verticals (0.87% rho)", "11 (L-Hook)", 25, "count", 20, "#10b981"),
+            _ly("PP1", "skin", "Bored Pile Main Longitudinal Bars (Full Depth + Cap Hook)", "11 (L-Hook)", 25, "count", 20, "#10b981"),
             _ly("PP2", "tie", "Bored Pile 3-Zone Confining Helical Spiral", "77 (Helical)", 12, "spacing", 100, "#3b82f6", endPitchMm=100, midPitchMm=175),
         ],
     ),
@@ -1081,7 +1081,8 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
             _ly("F3", "curtailed", "Top X-Dir Shrinkage & Uplift U-Mat", "21 (U-Bar)", 16, "spacing", 160, "#a855f7"),
             _ly("F4", "top_bar", "Top Y-Dir Shrinkage & Uplift U-Mat", "21 (U-Bar)", 16, "spacing", 160, "#ec4899"),
             _ly("F5", "link", "Side-Face Perimeter Shrinkage Binders", "51 (135° Tie)", 12, "spacing", 175, "#06b6d4"),
-            _ly("PP1", "skin", "Bored Pile Verticals (50% Cut-Off Below Fixity)", "11 (L-Hook)", 25, "count", 20, "#10b981"),
+            _ly("F6", "chair_link", "Vertical Mat-Support & Punching Shear Chairs", "31 (Crosstie)", 12, "spacing", 300, "#84cc16"),
+            _ly("PP1", "skin", "Bored Pile Main Longitudinal Bars (50% Cut-Off Below Fixity + Cap Hook)", "11 (L-Hook)", 25, "count", 20, "#10b981"),
             _ly("PP2", "tie", "Bored Pile 3-Zone Confining Helical Spiral", "77 (Helical)", 12, "spacing", 100, "#3b82f6", endPitchMm=100, midPitchMm=200),
         ],
     ),
@@ -1101,7 +1102,8 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
             _ly("F3", "curtailed", "Heavy Top X-Dir Seismic Uplift U-Mat", "21 (U-Bar)", 25, "spacing", 125, "#a855f7"),
             _ly("F4", "top_bar", "Heavy Top Y-Dir Seismic Uplift U-Mat", "21 (U-Bar)", 25, "spacing", 125, "#ec4899"),
             _ly("F5", "link", "Heavy Side-Face Bursting Binders", "51 (135° Tie)", 16, "spacing", 125, "#06b6d4"),
-            _ly("PP1", "skin", "4× Heavy Seismic Full-Depth Bored Pile Cage", "11 (L-Hook)", 28, "count", 24, "#10b981"),
+            _ly("F6", "chair_link", "Vertical Mat-Support & Punching Shear Chairs", "31 (Crosstie)", 12, "spacing", 300, "#84cc16"),
+            _ly("PP1", "skin", "Seismic Bored Pile Main Longitudinal Bars (Full Depth + Cap Hook)", "11 (L-Hook)", 28, "count", 24, "#10b981"),
             _ly("PP2", "tie", "Tight Full-Depth 85mm Seismic Helical Spiral", "77 (Helical)", 12, "spacing", 85, "#3b82f6", endPitchMm=85, midPitchMm=85),
         ],
     ),
@@ -1121,7 +1123,8 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
             _ly("F3", "curtailed", "Top X-Dir Uplift & Thermal U-Mat", "21 (U-Bar)", 20, "spacing", 140, "#a855f7"),
             _ly("F4", "top_bar", "Top Y-Dir Uplift & Thermal U-Mat", "21 (U-Bar)", 20, "spacing", 140, "#ec4899"),
             _ly("F5", "link", "Dense Side-Face Perimeter Bursting Binders", "51 (135° Tie)", 16, "spacing", 110, "#06b6d4"),
-            _ly("PP1", "skin", "4× Major-Bridge T28 Bored Pile Verticals", "11 (L-Hook)", 28, "count", 20, "#10b981"),
+            _ly("F6", "chair_link", "Vertical Mat-Support & Punching Shear Chairs", "31 (Crosstie)", 12, "spacing", 300, "#84cc16"),
+            _ly("PP1", "skin", "Major-Bridge Bored Pile Main Longitudinal Bars (Full Depth + Cap Hook)", "11 (L-Hook)", 28, "count", 20, "#10b981"),
             _ly("PP2", "tie", "Bored Pile 3-Zone Confining Helical Spiral", "77 (Helical)", 12, "spacing", 90, "#3b82f6", endPitchMm=90, midPitchMm=160),
         ],
     ),
@@ -1256,6 +1259,8 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
             _ly("WL4", "link", "Heavy Inner Steining Circular Hoops", "51 (135° Tie)", 16, "spacing", 125, "#06b6d4"),
             _ly("WL5", "deck_tr", "Heavy T32 Well Cap X-Dir Full-Chord 2-Mat", "21 (U-Bar)", 32, "spacing", 120, "#10b981"),
             _ly("WL6", "top_bar", "Heavy T32 Well Cap Y-Dir Full-Chord 2-Mat", "21 (U-Bar)", 32, "spacing", 120, "#a855f7"),
+            _ly("WL7", "curb_diag", "37° Tapered Well Curb Cutting-Edge Diagonals", "11 (L-Hook)", 16, "count", 32, "#ec4899"),
+            _ly("WL8", "rad_link", "Radial Through-Steining Bond Cross-Links", "31 (Crosstie)", 12, "count", 24, "#84cc16"),
         ],
     ),
     _tpl(
@@ -1275,6 +1280,8 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
             _ly("WL4", "link", "Inner Steining Circular Hoops", "51 (135° Tie)", 12, "spacing", 160, "#06b6d4"),
             _ly("WL5", "deck_tr", "Solid Well Cap X-Dir Full-Chord 2-Mat", "21 (U-Bar)", 28, "spacing", 125, "#10b981"),
             _ly("WL6", "top_bar", "Solid Well Cap Y-Dir Full-Chord 2-Mat", "21 (U-Bar)", 28, "spacing", 125, "#a855f7"),
+            _ly("WL7", "curb_diag", "37° Tapered Well Curb Cutting-Edge Diagonals", "11 (L-Hook)", 16, "count", 32, "#ec4899"),
+            _ly("WL8", "rad_link", "Radial Through-Steining Bond Cross-Links", "31 (Crosstie)", 12, "count", 24, "#84cc16"),
         ],
     ),
     _tpl(
@@ -1294,6 +1301,8 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
             _ly("WL4", "link", "Ductile T16 Inner Steining Circular Hoops", "51 (135° Tie)", 16, "spacing", 125, "#06b6d4"),
             _ly("WL5", "deck_tr", "Seismic Well Cap X-Dir Full-Chord 2-Mat", "21 (U-Bar)", 28, "spacing", 115, "#10b981"),
             _ly("WL6", "top_bar", "Seismic Well Cap Y-Dir Full-Chord 2-Mat", "21 (U-Bar)", 28, "spacing", 115, "#a855f7"),
+            _ly("WL7", "curb_diag", "37° Tapered Well Curb Cutting-Edge Diagonals", "11 (L-Hook)", 16, "count", 32, "#ec4899"),
+            _ly("WL8", "rad_link", "Radial Through-Steining Bond Cross-Links", "31 (Crosstie)", 12, "count", 24, "#84cc16"),
         ],
     ),
 
@@ -1442,6 +1451,8 @@ def get_builtins_for_bridge_comp(bridge_comp: str, studio_comp: str | None = Non
 
 def get_default_builtin_for_component(studio_comp: str) -> dict[str, Any]:
     cid = str(studio_comp or "tbeam_3g").strip()
+    if cid in ("pile_abutment", "pile_pier"):
+        cid = "pile_cap"
     for t in BUILTIN_REBAR_CATALOG:
         if t["studioComp"] == cid and t.get("isDefault"):
             return copy.deepcopy(t)
@@ -1476,7 +1487,7 @@ def export_js_catalog_file(js_path: Path | None = None) -> Path:
     payload_aliases = json.dumps(LEGACY_TEMPLATE_ALIASES, ensure_ascii=False, indent=2)
     content = (
         "/* AUTO-GENERATED 1:1 FROM app/rebar_builtin_catalog.py — DO NOT HAND-EDIT.\n"
-        " * Design Line Smart Bridge v5.9 — 53 Verified Multi-Arrangement IRC:112 / IS:2502 Templates (13 Components).\n"
+        " * Design Line Smart Bridge v6.28 — 55 Verified Multi-Arrangement IRC:112 / IS:2502 Templates (13 Components).\n"
         " */\n"
         "(function (root) {\n"
         '  "use strict";\n'

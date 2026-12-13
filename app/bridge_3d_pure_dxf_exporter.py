@@ -17,6 +17,7 @@ Layer Organization (Cleanly toggleable in AutoCAD Layer Properties Manager):
 from __future__ import annotations
 
 import math
+import re
 import time
 import uuid
 from pathlib import Path
@@ -238,6 +239,64 @@ class _SceneCollector:
             for k in range(0, segs, step):
                 kn = (k + step) % segs
                 self.preview_quads.append((layer, [verts[k], verts[kn], verts[segs + kn], verts[segs + k]]))
+
+    def add_hollow_well_z(
+        self,
+        cx: float,
+        cy: float,
+        z_toe: float,
+        z_top: float,
+        r_outer: float,
+        r_inner: float,
+        curb_h: float,
+        layer: str,
+        segs: int = 18,
+        record_preview: bool = True,
+    ) -> None:
+        """Watertight SINGLE-MESH hollow well caisson with vertical outer wall, hollow dredge bore & 37-deg inner beveled curb (F-23)."""
+        if r_outer <= 10.0 or z_top <= z_toe + 10.0:
+            return
+        segs = max(12, int(segs))
+        r_in = max(250.0, min(r_outer - 250.0, float(r_inner)))
+        c_h = min(max(400.0, float(curb_h)), max(400.0, (z_top - z_toe) * 0.40))
+        z_curb = z_toe + c_h
+        r_shoe_in = max(r_in + 80.0, r_outer - 140.0)
+
+        # 6 circular rings: outer toe -> outer curb -> outer top -> inner top -> inner curb -> inner cutting-edge toe
+        ring_specs = [
+            (r_outer, z_toe),    # 0
+            (r_outer, z_curb),   # 1
+            (r_outer, z_top),    # 2
+            (r_in, z_top),       # 3
+            (r_in, z_curb),      # 4
+            (r_shoe_in, z_toe),  # 5
+        ]
+        verts: list[tuple[float, float, float]] = []
+        for rad, zv in ring_specs:
+            for k in range(segs):
+                ang = 2.0 * PI * k / segs
+                verts.append((cx + rad * math.cos(ang), cy + rad * math.sin(ang), zv))
+
+        faces: list[tuple[int, ...]] = []
+        n_rings = len(ring_specs)
+        for ri in range(n_rings):
+            a0 = ri * segs
+            b0 = ((ri + 1) % n_rings) * segs
+            for k in range(segs):
+                kn = (k + 1) % segs
+                faces.append((a0 + k, a0 + kn, b0 + kn, b0 + k))
+
+        mesh = self.msp.add_mesh(dxfattribs={"layer": layer})
+        with mesh.edit_data() as md:
+            md.vertices = verts
+            md.faces = faces
+        self.concrete_meshes += 1
+        self._bump(layer)
+        if record_preview:
+            step = max(1, segs // 8)
+            for k in range(0, segs, step):
+                kn = (k + step) % segs
+                self.preview_quads.append((layer, [verts[k], verts[kn], verts[2 * segs + kn], verts[2 * segs + k]]))
 
     def add_frustum_z(
         self,
@@ -884,21 +943,27 @@ def _build_3d_concrete_bridge(
         pitch_trans_mm: float = 0.0,
         n_wells: int = 1,
         well_d_mm: float = 0.0,
+        well_inner_d_mm: float = 0.0,
         well_len_mm: float = 0.0,
     ) -> None:
         z_fbot = z_ftop - cap_h
         if "well" in fnd_kind:
             wd = max(3500.0, float(well_d_mm or ctx.well_outer_d_mm or 6000.0))
+            w_id = float(well_inner_d_mm or ctx.well_inner_d_mm or 0.0)
+            r_in = (0.5 * w_id) if (500.0 < w_id < wd - 500.0) else (0.5 * wd - max(350.0, round(wd * 0.16)))
             wlen = max(3000.0, float(well_len_mm or p_len or 12000.0))
+            curb_h = min(2000.0, max(900.0, wlen * 0.16))
             wys = _well_y_offsets_mm(n_wells, wd, cap_l, stem_half_y)
             for wy in wys:
-                sc.add_cylinder_z(cx + wy * skew_tan, wy, z_fbot - wlen, z_fbot, 0.5 * wd, "CONC_PILES", segs=18)
+                sc.add_hollow_well_z(cx + wy * skew_tan, wy, z_fbot - wlen, z_fbot, 0.5 * wd, r_in, curb_h, "CONC_PILES", segs=18)
             # If Pier columns / wall or multiple wells extend wider than a single circular Well Steining,
-            # seat them on a monolithic full-width Well Cap Tie-Beam so ZERO columns EVER overhang/float (K-231/K-236)!
+            # seat them on a monolithic full-width Well Cap Tie-Beam so ZERO columns EVER overhang/float (K-231/K-236/F-23)!
             well_span_y = (max(abs(y) for y in wys) * 2.0 + wd + 400.0) if len(wys) > 1 else (wd + 400.0)
             req_wcap_l = max(well_span_y, 2.0 * stem_half_y + 700.0)
             if len(wys) > 1 or req_wcap_l > wd + 600.0:
-                wcap_x = max(wd * 0.80, 2.0 * stem_half_x + 1000.0)
+                sec_skew = math.sqrt(1.0 + skew_tan * skew_tan)
+                # F-23: Rectangular well cap MUST be wider than the well cylinder (+400 mm perpendicular cover at any skew!)
+                wcap_x = max((wd + 400.0) * sec_skew, 2.0 * stem_half_x + 1000.0)
                 sc.add_box(cx - 0.5 * wcap_x, cx + 0.5 * wcap_x, -0.5 * req_wcap_l, +0.5 * req_wcap_l, z_fbot, z_ftop, "CONC_FOUNDATION", skew_tan)
             else:
                 sc.add_cylinder_z(cx, 0.0, z_fbot, z_ftop, 0.5 * wd * 1.06, "CONC_FOUNDATION", segs=18)
@@ -1104,6 +1169,7 @@ def _build_3d_concrete_bridge(
             pitch_trans_mm=float(getattr(ctx, "pier_pile_pitch_trans_mm", 0.0) or 0.0),
             n_wells=int(getattr(ctx, "pier_n_wells", 1) or 1),
             well_d_mm=float(ctx.well_outer_d_mm or 6000.0),
+            well_inner_d_mm=float(getattr(ctx, "well_inner_d_mm", 0.0) or 0.0),
             well_len_mm=w_len_i,
         )
         piers_geom.append({
@@ -1115,7 +1181,11 @@ def _build_3d_concrete_bridge(
             "z_cap_top": z_cap_top,
             "p_len_mm": p_len_i,
             "w_len_mm": w_len_i,
+            "stem_half_x": pier_hx,
             "stem_half_y": pier_hy,
+            "fnd_w": float(ctx.pier_cap_fnd_w_mm or 4200.0),
+            "fnd_l": float(ctx.pier_cap_fnd_l_mm or cap_l_p),
+            "fnd_h": p_fnd_h_i,
         })
 
     # -------------------------------------------------------------------------
@@ -1153,7 +1223,7 @@ def _build_3d_concrete_bridge(
         fnd_u_off = (
             sgn_back * min(ab_fnd_w * ecc_frac, max(450.0, (ab_fnd_w - ab_t) * ecc_frac))
             if (is_ab_open and shp["footing_abut_symmetry"] != "symmetric")
-            else sgn_back * 200.0
+            else 0.0
         )
         auto_d = compute_auto_abutment_wall_dims(
             frl_m=ctx.frl_m,
@@ -1496,6 +1566,7 @@ def _build_3d_concrete_bridge(
             pitch_trans_mm=float(getattr(ctx, "abut_pile_pitch_trans_mm", 0.0) or 0.0),
             n_wells=int(getattr(ctx, "abut_n_wells", 1) or 1),
             well_d_mm=float(getattr(ctx, "abut_well_outer_d_mm", 0.0) or ctx.well_outer_d_mm or 6000.0),
+            well_inner_d_mm=float(getattr(ctx, "abut_well_inner_d_mm", 0.0) or getattr(ctx, "well_inner_d_mm", 0.0) or 0.0),
             well_len_mm=aw_len_i,
         )
         abuts_geom.append({
@@ -1504,6 +1575,19 @@ def _build_3d_concrete_bridge(
             "z_afnd_top": z_afnd_top_i,
             "z_afnd_bot": z_afnd_top_i - ab_fnd_h,
             "z_ab_cap_bot": z_ab_cap_bot,
+            "z_ab_cap_top": z_cap_top,
+            "ab_t": ab_t,
+            "ab_cap_h": ab_cap_h,
+            "ab_cap_f": ab_cap_f,
+            "ab_cap_b": ab_cap_b,
+            "dw_t": dw_t,
+            "dw_h": max(600.0, z_deck_top - z_cap_top),
+            "rw_len": rw_len,
+            "rw_t": rw_t,
+            "rw_t_bot": rw_t_bot,
+            "ab_fnd_w": ab_fnd_w,
+            "ab_fnd_l": float(ctx.abut_cap_fnd_l_mm or W),
+            "ab_fnd_h": ab_fnd_h,
             "fnd_u_off": fnd_u_off,
             "p_len_mm": ap_len_i,
             "w_len_mm": aw_len_i,
@@ -1629,10 +1713,12 @@ def _build_3d_rebar_cages(
         girder_deck_slab_mode: bool = False,
         default_template_id_override: str | None = None,
         template_slot_key: str | None = None,
+        comp_key_override: str | None = None,
+        map_poly_fn=None,
     ) -> None:
         if not rebar_filters.get(bucket_key, True):
             return
-        comp_key = COMP_KEY_MAP.get(comp_id, comp_id)
+        comp_key = comp_key_override or COMP_KEY_MAP.get(comp_id, comp_id)
         is_user_ov = _has_explicit_override(comp_key)
         eff_payload_tpls = payload_rebar_templates
         if default_template_id_override and not is_user_ov:
@@ -1731,7 +1817,12 @@ def _build_3d_rebar_cages(
             max_vis_per_instance=max_draw_per_group,
         )
         comp_rows = sc.bbs_by_component.setdefault(slot_key, [])
-        row_by_mark = {r["mark"]: r for r in comp_rows}
+        # F-24: Key BBS rows by (mark, cut_length_m, dia_mm) so heterogeneous elements (e.g. P1=24m vs P2=12m)
+        # NEVER merge conflicting cut lengths and `nos * cut_length_m * unit_wt_kg_m == total_wt_kg` ALWAYS holds!
+        row_by_key = {
+            (r["mark"], round(float(r.get("cut_length_m") or 0.0), 3), round(float(r.get("dia_mm") or 0.0), 1)): r
+            for r in comp_rows
+        }
 
         for ge in (ev.get("groups_eval") or []):
             layer = _layer_for_spray_group(comp_id, ge)
@@ -1747,9 +1838,13 @@ def _build_3d_rebar_cages(
 
             mk = str(ge.get("mark") or "B1")
             cnt_g = int(ge.get("sprayed_count") or 0)
-            if mk in row_by_mark:
-                row_by_mark[mk]["nos"] += cnt_g
-                row_by_mark[mk]["total_wt_kg"] = round(row_by_mark[mk]["total_wt_kg"] + wt_g, 2)
+            cut_len_g = round(float(ge.get("cut_length_m") or 0.0), 3)
+            dia_g = round(float(ge.get("dia_mm") or 0.0), 1)
+            uwt_g = round(float(ge.get("unit_wt_kg_m") or 0.0), 3)
+            r_key = (mk, cut_len_g, dia_g)
+            if r_key in row_by_key:
+                row_by_key[r_key]["nos"] += cnt_g
+                row_by_key[r_key]["total_wt_kg"] = round(row_by_key[r_key]["total_wt_kg"] + wt_g, 2)
             else:
                 new_r = {
                     "mark": mk,
@@ -1761,17 +1856,17 @@ def _build_3d_rebar_cages(
                     "zone_tag": str(ge.get("zone_tag") or ""),
                     "gap_label": str(ge.get("gap_label") or ""),
                     "nos": cnt_g,
-                    "cut_length_m": round(float(ge.get("cut_length_m") or 0.0), 3),
-                    "unit_wt_kg_m": round(float(ge.get("unit_wt_kg_m") or 0.0), 3),
+                    "cut_length_m": cut_len_g,
+                    "unit_wt_kg_m": uwt_g,
                     "total_wt_kg": round(wt_g, 2),
                     "dxf_layer": layer,
                 }
                 comp_rows.append(new_r)
-                row_by_mark[mk] = new_r
+                row_by_key[r_key] = new_r
 
             polys = ge.get("polylines_3d_mm") or []
             for p_idx, poly in enumerate(polys):
-                mapped = [map_pt_fn(pt[0], pt[1], pt[2]) for pt in poly]
+                mapped = map_poly_fn(ge, poly) if map_poly_fn is not None else [map_pt_fn(pt[0], pt[1], pt[2]) for pt in poly]
                 rec_prev = (p_idx % 2 == 0) if len(polys) > 22 else True
                 sc.add_rebar_polyline3d(mapped, layer=layer, record_preview=rec_prev)
 
@@ -1931,7 +2026,242 @@ def _build_3d_rebar_cages(
                     template_slot_key=("cross_girder" if is_end else "cross_girder_int") if btype == "psci" else "cross_girder",
                 )
 
-    # 2. PIER CAPS, PIER SHAFTS & PIER FOUNDATIONS
+    # 2. PIER CAPS, PIER SHAFTS & PIER FOUNDATIONS (F-10, F-20, F-22, F-23, F-24)
+    shp_r = geom_meta.get("component_shapes") if isinstance(geom_meta.get("component_shapes"), dict) else {}
+    f_prof_r = str(shp_r.get("footing_profile") or "sloped").lower()
+    edge_ratio_r = max(0.35, min(0.80, float(shp_r.get("footing_edge_ratio") or 0.50)))
+    collar_r = float(shp_r.get("footing_collar_mm") or 220.0)
+    sec_skew_r = math.sqrt(1.0 + skew_tan * skew_tan)
+
+    def _embed_starter_poly(
+        ge: dict[str, Any],
+        poly: list[Any],
+        embed_mm: float,
+        max_drop_mm: float,
+        cov_mm: float = 60.0,
+    ) -> list[tuple[float, float, float]]:
+        """F-10: Extend vertical main bars downward into foundation cap (or clamp if spray engine already did)."""
+        pts = [(float(p[0]), float(p[1]), float(p[2])) for p in poly]
+        if len(pts) < 2 or embed_mm <= 0.0:
+            return pts
+        rl = str(ge.get("role") or "").lower()
+        spec_g = ge.get("spray_spec") or {}
+        sd_g = str(((spec_g.get("bar_line") or {}).get("sub_domain")) or spec_g.get("sub_domain") or "").lower()
+        if rl not in ("main", "curtailed") or (sd_g and sd_g != "full"):
+            return pts
+        zs = [p[2] for p in pts]
+        min_z, max_z = min(zs), max(zs)
+        if max_z - min_z < 400.0:
+            return pts
+        drop_c = max(150.0, min(embed_mm, max_drop_mm))
+        if min_z < -10.0:
+            return [(px, py, max(-max_drop_mm, pz)) for px, py, pz in pts]
+        if min_z <= cov_mm + 45.0:
+            return [(px, py, -drop_c if pz <= cov_mm + 45.0 else pz) for px, py, pz in pts]
+        return pts
+
+    def _map_open_footing_poly(
+        ge: dict[str, Any],
+        poly: list[Any],
+        cx_fnd: float,
+        sgn_u: float,
+        is_sloped_abut: bool,
+        cap_w: float,
+        cap_l: float,
+        cap_h: float,
+        z_fbot: float,
+        sx_c: float,
+        stem_hx: float,
+        stem_hy: float,
+        is_abut: bool,
+        cov_mm: float = 75.0,
+    ) -> list[tuple[float, float, float]]:
+        """F-22: Mirror abutment sloped raft by sgn_b, align starters on stem, and clip top bars inside 4-way frustum!"""
+        rl = str(ge.get("role") or "").lower()
+        spec_g = ge.get("spray_spec") or {}
+        sd_g = str(((spec_g.get("bar_line") or {}).get("sub_domain")) or spec_g.get("sub_domain") or ge.get("sub_domain") or "").lower()
+        desc_g = str(ge.get("desc") or "").lower()
+        mark_g = str(ge.get("mark") or "").lower()
+        is_starter_grp = (
+            rl in ("starter", "ped_tie")
+            or sd_g in ("starter_zone", "footing_ped")
+            or bool(
+                re.search(
+                    r"\b(?:starter|dowel|ped|pedestal|stem_starter)\b|starter|dowel|pedestal|ped_tie|footing_ped|stem_starter",
+                    f"{desc_g} {rl} {mark_g} {sd_g}",
+                )
+            )
+        )
+        is_slab_shear = is_sloped_abut and rl == "ped_tie" and ("shear" in desc_g or "mat-tie" in desc_g)
+        is_true_starter = is_starter_grp and not is_slab_shear
+
+        x0_f, x1_f = cx_fnd - 0.5 * cap_w, cx_fnd + 0.5 * cap_w
+        y0_f, y1_f = -0.5 * cap_l, +0.5 * cap_l
+        z_ftop = z_fbot + cap_h
+        z_sh = z_fbot + max(350.0, cap_h * edge_ratio_r)
+        tx0 = max(x0_f + 120.0, min(x1_f - 240.0, sx_c - stem_hx - collar_r))
+        tx1 = min(x1_f - 120.0, max(tx0 + 240.0, sx_c + stem_hx + collar_r))
+        if is_abut:
+            end_in = min(350.0, max(0.0, (0.5 * cap_l - stem_hy) * 0.85))
+            ty0, ty1 = y0_f + end_in, y1_f - end_in
+        else:
+            py_h = min(0.5 * cap_l - 150.0, max(550.0, stem_hy + collar_r))
+            ty0, ty1 = -py_h, +py_h
+
+        def _max_z_at(xv: float, yv: float) -> float:
+            if f_prof_r == "flat":
+                return z_ftop - cov_mm
+            if f_prof_r == "stepped":
+                sx0_st = max(x0_f + 150.0, min(x1_f - 300.0, sx_c - stem_hx - 550.0))
+                sx1_st = min(x1_f - 150.0, max(sx0_st + 300.0, sx_c + stem_hx + 550.0))
+                py_st = (0.5 * cap_l - 200.0) if is_abut else min(0.5 * cap_l - 200.0, max(700.0, stem_hy + 450.0))
+                in_top = (sx0_st <= xv <= sx1_st) and (-py_st <= yv <= py_st)
+                return (z_ftop if in_top else z_sh) - cov_mm
+            fx = 0.0
+            if xv < tx0:
+                fx = min(1.0, (tx0 - xv) / max(10.0, tx0 - x0_f))
+            elif xv > tx1:
+                fx = min(1.0, (xv - tx1) / max(10.0, x1_f - tx1))
+            fy = 0.0
+            if yv < ty0:
+                fy = min(1.0, (ty0 - yv) / max(10.0, ty0 - y0_f))
+            elif yv > ty1:
+                fy = min(1.0, (yv - ty1) / max(10.0, y1_f - ty1))
+            z_roof = z_ftop - max(fx, fy) * (z_ftop - z_sh)
+            return max(z_fbot + cov_mm + 20.0, z_roof - cov_mm)
+
+        raw_unskew: list[tuple[float, float, float]] = []
+        for pt in poly:
+            xm, ym, zm = float(pt[0]), float(pt[1]), float(pt[2])
+            if is_true_starter and not is_sloped_abut:
+                ux = sx_c + sgn_u * xm
+            else:
+                ux = cx_fnd + sgn_u * xm
+            raw_unskew.append((ux, ym, z_fbot + zm))
+
+        if (not is_true_starter) and f_prof_r != "flat" and len(raw_unskew) >= 2:
+            dens: list[tuple[float, float, float]] = []
+            z_edge_bar = z_sh - cov_mm
+            for idx_p, pA in enumerate(raw_unskew):
+                dens.append((pA[0], pA[1], min(pA[2], _max_z_at(pA[0], pA[1]))))
+                if idx_p + 1 < len(raw_unskew):
+                    pB = raw_unskew[idx_p + 1]
+                    dx_s = pB[0] - pA[0]
+                    dy_s = pB[1] - pA[1]
+                    if max(pA[2], pB[2]) > z_edge_bar - 20.0:
+                        t_cuts: list[float] = []
+                        if abs(dx_s) > 150.0:
+                            for xc in (tx0, tx1):
+                                tc = (xc - pA[0]) / dx_s
+                                if 0.02 < tc < 0.98:
+                                    t_cuts.append(tc)
+                        if abs(dy_s) > 150.0:
+                            for yc in (ty0, ty1):
+                                tc = (yc - pA[1]) / dy_s
+                                if 0.02 < tc < 0.98:
+                                    t_cuts.append(tc)
+                        for tc in sorted(t_cuts):
+                            xx = pA[0] + tc * dx_s
+                            yy = pA[1] + tc * dy_s
+                            zz = pA[2] + tc * (pB[2] - pA[2])
+                            dens.append((xx, yy, min(zz, _max_z_at(xx, yy))))
+            raw_unskew = dens
+
+        return [(ux + uy * skew_tan, uy, uz) for ux, uy, uz in raw_unskew]
+
+    def _emit_well_tiebeam_cap_rebar(
+        cx_w: float,
+        wys_w: list[float],
+        wd_w: float,
+        stem_hx_w: float,
+        stem_hy_w: float,
+        z_fbot_w: float,
+        z_ftop_w: float,
+        slot_key_w: str,
+    ) -> None:
+        """F-23: Emit tie-beam well cap longitudinal main bars (WT1) + closed shear stirrups (WT2) for twin/multi-wells!"""
+        if not rebar_filters.get("found", True) or len(wys_w) < 2:
+            return
+        well_span_y = max(abs(y) for y in wys_w) * 2.0 + wd_w + 400.0
+        req_wcap_l = max(well_span_y, 2.0 * stem_hy_w + 700.0)
+        wcap_x = max((wd_w + 400.0) * sec_skew_r, 2.0 * stem_hx_w + 1000.0)
+        cov_w = 75.0
+        hx = max(350.0, 0.5 * wcap_x - cov_w)
+        hy = max(800.0, 0.5 * req_wcap_l - cov_w)
+        z_b = z_fbot_w + cov_w + 30.0
+        z_t = z_ftop_w - cov_w - 30.0
+        u_leg = min(max(180.0, (z_ftop_w - z_fbot_w) - 2.0 * cov_w - 120.0), 450.0)
+
+        n_long_per_face = max(6, int(round((2.0 * hx) / 150.0)) + 1)
+        n_long_tot = n_long_per_face * 2
+        n_long_vis = min(16, max(6, int(round((2.0 * hx) / 380.0)) + 1))
+        for iu in range(n_long_vis):
+            xp_loc = -hx + (2.0 * hx * iu) / max(1, n_long_vis - 1)
+            bot_pts = [
+                (cx_w + xp_loc - hy * skew_tan, -hy, z_b + u_leg),
+                (cx_w + xp_loc - hy * skew_tan, -hy, z_b),
+                (cx_w + xp_loc + hy * skew_tan, +hy, z_b),
+                (cx_w + xp_loc + hy * skew_tan, +hy, z_b + u_leg),
+            ]
+            top_pts = [
+                (cx_w + xp_loc - hy * skew_tan, -hy, z_t - u_leg),
+                (cx_w + xp_loc - hy * skew_tan, -hy, z_t),
+                (cx_w + xp_loc + hy * skew_tan, +hy, z_t),
+                (cx_w + xp_loc + hy * skew_tan, +hy, z_t - u_leg),
+            ]
+            sc.add_rebar_polyline3d(bot_pts, layer="REBAR_FOUNDATION", record_preview=(iu % 2 == 0))
+            sc.add_rebar_polyline3d(top_pts, layer="REBAR_FOUNDATION", record_preview=(iu % 2 == 0))
+
+        n_stir_tot = max(8, int(round((2.0 * hy) / 175.0)) + 1)
+        n_stir_vis = min(22, max(8, int(round((2.0 * hy) / 550.0)) + 1))
+        for iv in range(n_stir_vis):
+            yv = (-hy + 150.0) + ((2.0 * hy - 300.0) * iv) / max(1, n_stir_vis - 1)
+            x_sh = cx_w + yv * skew_tan
+            stir_pts = [
+                (x_sh - hx, yv, z_b),
+                (x_sh + hx, yv, z_b),
+                (x_sh + hx, yv, z_t),
+                (x_sh - hx, yv, z_t),
+                (x_sh - hx, yv, z_b),
+            ]
+            sc.add_rebar_polyline3d(stir_pts, layer="REBAR_FOUNDATION", record_preview=(iv % 2 == 0))
+
+        cut_long_m = round((2.0 * hy * sec_skew_r + 2.0 * u_leg) / 1000.0, 3)
+        uwt_28 = round((28.0 * 28.0) / 162.162, 3)
+        wt_long = round(n_long_tot * cut_long_m * uwt_28, 2)
+
+        cut_stir_m = round((2.0 * (2.0 * hx + max(200.0, z_t - z_b)) + 320.0) / 1000.0, 3)
+        uwt_16 = round((16.0 * 16.0) / 162.162, 3)
+        wt_stir = round(n_stir_tot * cut_stir_m * uwt_16, 2)
+
+        sc.total_hysd_kg += wt_long + wt_stir
+        sc.total_rebar_kg += wt_long + wt_stir
+        comp_rows_w = sc.bbs_by_component.setdefault(slot_key_w, [])
+        for mk_w, rl_w, desc_w, dia_w, shp_w, gap_w, nos_w, cl_w, uw_w, wt_w in (
+            ("WT1", "main", "Twin-Well Tie-Beam Cap Top & Bottom Longitudinal Main U-Bars (T28 @ 150 c/c)", 28.0, "21 (U-Bar)", "150 c/c", n_long_tot, cut_long_m, uwt_28, wt_long),
+            ("WT2", "tie", "Twin-Well Tie-Beam Cap Closed Shear Stirrups (T16 @ 175 c/c)", 16.0, "51 (135° Tie)", "175 c/c", n_stir_tot, cut_stir_m, uwt_16, wt_stir),
+        ):
+            existing = next((r for r in comp_rows_w if r["mark"] == mk_w and abs(float(r.get("cut_length_m", 0.0)) - cl_w) < 0.002), None)
+            if existing is not None:
+                existing["nos"] += nos_w
+                existing["total_wt_kg"] = round(existing["total_wt_kg"] + wt_w, 2)
+            else:
+                comp_rows_w.append({
+                    "mark": mk_w,
+                    "role": rl_w,
+                    "desc": desc_w,
+                    "dia_mm": dia_w,
+                    "shape": shp_w,
+                    "steel_class": "UNTENSIONED_HYSD",
+                    "zone_tag": "FOUNDATION",
+                    "gap_label": gap_w,
+                    "nos": nos_w,
+                    "cut_length_m": cl_w,
+                    "unit_wt_kg_m": uw_w,
+                    "total_wt_kg": wt_w,
+                    "dxf_layer": "REBAR_FOUNDATION",
+                })
+
     cap_w_p = float(ctx.pier_cap_w_long_mm or 2100.0)
     cap_l_p = float(ctx.pier_cap_l_trans_mm or (W - 600.0))
     cap_h_p = float(ctx.pier_cap_h_mm or 1350.0)
@@ -1942,6 +2272,12 @@ def _build_3d_rebar_cages(
         z_pfnd_top = float(pr["z_pfnd_top"])
         z_cap_bot = float(pr["z_cap_bot"])
         h_shaft = max(1200.0, z_cap_bot - z_pfnd_top)
+        f_w = float(pr.get("fnd_w") or ctx.pier_cap_fnd_w_mm or 4200.0)
+        f_l = float(pr.get("fnd_l") or ctx.pier_cap_fnd_l_mm or cap_l_p)
+        f_h = float(pr.get("fnd_h") or ctx.pier_cap_fnd_h_mm or 1500.0)
+        z_fbot = z_pfnd_top - f_h
+        p_starter_embed = round(max(250.0, min(f_h - 150.0, 900.0)))
+        p_max_drop = max(200.0, f_h - 100.0)
 
         # Pier Cap cage
         _emit_component(
@@ -1950,53 +2286,91 @@ def _build_3d_rebar_cages(
             lambda xm, ym, zm, xpc=xp, zcb=z_cap_bot: (xpc + ym + xm * skew_tan, xm, zcb + zm),
             bucket_key="pier",
         )
-        # Pier Shaft cage
+        # Pier Shaft cage (F-10 cold-joint starter embed + F-20 un-sheared circular columns under skew!)
         if pr["is_wall"]:
             _emit_component(
                 "pier_rect",
-                {"bx": float(ctx.pier_wall_w_mm or cap_l_p * 0.80), "by": float(ctx.pier_wall_t_mm or 1200.0), "hz": h_shaft},
+                {"bx": float(ctx.pier_wall_w_mm or cap_l_p * 0.80), "by": float(ctx.pier_wall_t_mm or 1200.0), "hz": h_shaft, "starterEmbedMm": p_starter_embed},
                 lambda xm, ym, zm, xpc=xp, zpb=z_pfnd_top: (xpc + ym + xm * skew_tan, xm, zpb + zm),
                 bucket_key="pier",
+                map_poly_fn=lambda ge, poly, xpc=xp, zpb=z_pfnd_top, emb=p_starter_embed, mdr=p_max_drop: [
+                    (xpc + py + px * skew_tan, px, zpb + pz)
+                    for px, py, pz in _embed_starter_poly(ge, poly, emb, mdr, 50.0)
+                ],
             )
         else:
             col_ys = list(ctx.pier_col_y_mm) if ctx.pier_col_y_mm else ([-2200.0, 2200.0] if ctx.pier_n_cols >= 2 else [0.0])
+
+            def _map_pier_circ_poly(ge, poly, xpc=xp, zpb=z_pfnd_top, cys=col_ys, emb=p_starter_embed, mdr=p_max_drop):
+                pts_e = _embed_starter_poly(ge, poly, emb, mdr, 50.0)
+                if not pts_e:
+                    return []
+                mean_xm = sum(p[0] for p in pts_e) / len(pts_e)
+                yc = min(cys, key=lambda c: abs(mean_xm - c))
+                cx_col_skew = xpc + yc * skew_tan
+                # F-20: Exact vertical circular column cage (skew ONLY column center, NEVER shear local radius!)
+                return [(cx_col_skew + py, px, zpb + pz) for px, py, pz in pts_e]
+
             _emit_component(
                 "pier_circ",
-                {"dia": float(ctx.pier_col_dia_mm or 1200.0), "hz": h_shaft, "colYmm": col_ys},
-                lambda xm, ym, zm, xpc=xp, zpb=z_pfnd_top: (xpc + ym + xm * skew_tan, xm, zpb + zm),
+                {"dia": float(ctx.pier_col_dia_mm or 1200.0), "hz": h_shaft, "colYmm": col_ys, "starterEmbedMm": p_starter_embed},
+                lambda xm, ym, zm, xpc=xp, zpb=z_pfnd_top: (xpc + ym, xm, zpb + zm),
                 bucket_key="pier",
+                map_poly_fn=_map_pier_circ_poly,
             )
-        # Pier Foundation cage (K-236: exact pitch-matched pile centers & multi-well support)
-        f_w = float(ctx.pier_cap_fnd_w_mm or 4200.0)
-        f_l = float(ctx.pier_cap_fnd_l_mm or cap_l_p)
-        f_h = float(ctx.pier_cap_fnd_h_mm or 1500.0)
-        z_fbot = z_pfnd_top - f_h
+        # Pier Foundation cage (K-236 + F-20/F-22/F-23/F-24)
+        p_stem_hx = float(pr.get("stem_half_x") or (0.5 * float(ctx.pier_wall_t_mm or ctx.pier_col_dia_mm or 1200.0)))
+        p_stem_hy = float(pr.get("stem_half_y") or 3500.0)
         if "well" in fnd_kind_p:
             wd = max(3500.0, float(ctx.well_outer_d_mm or 6000.0))
+            wi_p = float(getattr(ctx, "well_inner_d_mm", 0.0) or 0.0)
+            stein_t_p = round(max(350.0, 0.5 * (wd - wi_p))) if (500.0 < wi_p < wd - 500.0) else round(max(350.0, wd * 0.16))
             wh = float(pr.get("w_len_mm") or ctx.pier_well_len_mm or ctx.pier_pile_len_mm or 12000.0)
             nw_p = max(1, int(getattr(ctx, "pier_n_wells", 1) or 1))
             if nw_p == 1:
                 wys_p = [0.0]
             else:
-                shy_p = float(pr.get("stem_half_y") or 3500.0)
-                t_sp = max(f_l - wd, 2.0 * shy_p - 0.4 * wd, (nw_p - 1) * (wd + 1000.0))
+                t_sp = max(f_l - wd, 2.0 * p_stem_hy - 0.4 * wd, (nw_p - 1) * (wd + 1000.0))
                 sp_tot = min(t_sp, max((nw_p - 1) * (wd + 600.0), f_l - 0.5 * wd))
                 wys_p = [-0.5 * sp_tot + i * (sp_tot / (nw_p - 1)) for i in range(nw_p)]
             for wy_p in wys_p:
+                # F-20: Skew ONLY the well cylinder center (xpc + wy0 * skew_tan, wy0), keep local (xm, ym) UN-SHEARED!
                 _emit_component(
                     "well_caisson",
-                    {"wellDia": wd, "steinT": round(wd * 0.16), "wellH": wh, "capD": f_h},
-                    lambda xm, ym, zm, xpc=xp, wy0=wy_p, zb=(z_fbot - wh): (xpc + xm + (ym + wy0) * skew_tan, ym + wy0, zb + zm),
+                    {"wellDia": wd, "steinT": stein_t_p, "wellH": wh, "capD": f_h},
+                    lambda xm, ym, zm, xpc=xp, wy0=wy_p, zb=(z_fbot - wh): (xpc + wy0 * skew_tan + xm, wy0 + ym, zb + zm),
                     bucket_key="found",
                     max_draw_per_group=26,
+                    template_slot_key="pier_well_caisson",
                 )
+            if len(wys_p) >= 2:
+                _emit_well_tiebeam_cap_rebar(xp, wys_p, wd, p_stem_hx, p_stem_hy, z_fbot, z_pfnd_top, "pier_well_caisson")
         elif "open" in fnd_kind_p or "raft" in fnd_kind_p:
+            p_edge_d = f_h if f_prof_r == "flat" else max(350.0, round(f_h * edge_ratio_r, 1))
+            of_p_pier = {
+                "ftX": f_w,
+                "ftY": f_l,
+                "ftD": f_h,
+                "isSlopedRaft": False,
+                "footing_profile": f_prof_r,
+                "edgeD": p_edge_d,
+                "toeL": max(200.0, round(0.5 * f_w - p_stem_hx, 1)),
+                "stemT": round(2.0 * p_stem_hx, 1),
+                "pedW": round(2.0 * p_stem_hx, 1),
+                "hasPedestal": False,
+            }
             _emit_component(
                 "open_footing",
-                {"ftX": f_w, "ftY": f_l, "ftD": f_h},
+                of_p_pier,
                 lambda xm, ym, zm, xpc=xp, zb=z_fbot: (xpc + xm + ym * skew_tan, ym, zb + zm),
                 bucket_key="found",
                 max_draw_per_group=28,
+                default_template_id_override="OF-02",
+                template_slot_key="pier_open_footing",
+                group_filter=lambda sg_i: str(sg_i.get("role") or "").lower() != "ped_tie" and str(((sg_i.get("bar_line") or {}).get("sub_domain")) or "").lower() != "footing_ped",
+                map_poly_fn=lambda ge, poly, xpc=xp, fw=f_w, fl=f_l, fh=f_h, zb=z_fbot, shx=p_stem_hx, shy=p_stem_hy: _map_open_footing_poly(
+                    ge, poly, xpc, 1.0, False, fw, fl, fh, zb, xpc, shx, shy, False, 75.0
+                ),
             )
         else:
             p_dia = float(ctx.pier_pile_dia_mm or 1200.0)
@@ -2011,74 +2385,148 @@ def _build_3d_rebar_cages(
             xs_p = [0.0] if nx == 1 else [-0.5 * px_s + i * (px_s / (nx - 1)) for i in range(nx)]
             ys_p = [0.0] if ny == 1 else [-0.5 * py_s + j * (py_s / (ny - 1)) for j in range(ny)]
             p_centers = [[dxp, dyp] for dxp in xs_p for dyp in ys_p]
+
+            def _map_pile_cap_poly(ge, poly, xpc=xp, zb=z_fbot, pcs=p_centers):
+                spec_g = ge.get("spray_spec") or {}
+                sd_g = str(((spec_g.get("bar_line") or {}).get("sub_domain")) or spec_g.get("sub_domain") or "").lower()
+                if sd_g.startswith("pile") and pcs and poly:
+                    # F-20: Circular pile shaft/spiral cages -> skew ONLY pile center, keep radial offsets UN-SHEARED!
+                    mx = sum(float(p[0]) for p in poly) / len(poly)
+                    my = sum(float(p[1]) for p in poly) / len(poly)
+                    cx_p, cy_p = min(pcs, key=lambda c: (mx - c[0]) ** 2 + (my - c[1]) ** 2)
+                    px_center_skew = xpc + cx_p + cy_p * skew_tan
+                    return [(px_center_skew + (float(p[0]) - cx_p), cy_p + (float(p[1]) - cy_p), zb + float(p[2])) for p in poly]
+                return [(xpc + float(p[0]) + float(p[1]) * skew_tan, float(p[1]), zb + float(p[2])) for p in poly]
+
             _emit_component(
                 "pile_cap",
-                {"pcX": f_w, "pcY": f_l, "pcD": f_h, "pileDia": p_dia, "pileLen": p_len, "pileCentersMm": p_centers},
+                {"pcX": f_w, "pcY": f_l, "pcD": f_h, "pileDia": p_dia, "pileLen": p_len, "nPiles": len(p_centers), "pileCentersMm": p_centers},
                 lambda xm, ym, zm, xpc=xp, zb=z_fbot: (xpc + xm + ym * skew_tan, ym, zb + zm),
                 bucket_key="found",
                 max_draw_per_group=26,
+                template_slot_key="pier_pile_cap",
+                map_poly_fn=_map_pile_cap_poly,
             )
 
-    # 3. ABUTMENTS & ABUTMENT FOUNDATIONS (A1 & A2)
+    # 3. ABUTMENTS & ABUTMENT FOUNDATIONS (A1 & A2 — F-10, F-20, F-21, F-22, F-23, F-24)
     fnd_kind_a = str(ctx.abut_found_kind or "pile").lower()
+    ww_type_r = str(shp_r.get("wing_wall_type") or "return_parallel").lower()
+    abut_fnd_comp_key = "abut_foundation" if (
+        (isinstance(payload_rebar_templates, dict) and payload_rebar_templates.get("abut_foundation"))
+        or (isinstance(user_tpl_cfg, dict) and user_tpl_cfg.get("abut_foundation"))
+    ) else "foundation"
+
     for ab in geom_meta["abuts_geom"]:
         xa = float(ab["xa"])
         sgn_b = float(ab["sgn_back"])
         z_af_top = float(ab["z_afnd_top"])
         z_ab_cbot = float(ab["z_ab_cap_bot"])
         h_ab = max(1800.0, z_ab_cbot - z_af_top)
-        ab_p_emit = {"abL": W, "abH": h_ab, "abT": float(ctx.abut_stem_t_mm or 1000.0), "capH": float(ctx.abut_cap_h_mm or (600.0 if btype == "psci" else 900.0))}
+        ab_t_cur = float(ab.get("ab_t") or ctx.abut_stem_t_mm or 1000.0)
+        ab_cap_h_cur = float(ab.get("ab_cap_h") or ctx.abut_cap_h_mm or (600.0 if btype == "psci" else 900.0))
+        ab_cap_f_cur = float(ab.get("ab_cap_f") or (0.5 * ab_t_cur + 200.0))
+        ab_cap_b_cur = float(ab.get("ab_cap_b") or ctx.abut_cap_back_proj_mm or (0.5 * ab_t_cur + 650.0))
+        dw_t_cur = float(ab.get("dw_t") or ctx.dirt_wall_t_mm or 350.0)
+        dw_h_cur = float(ab.get("dw_h") or max(1400.0, min(3200.0, D_sup + 200.0)))
+        rw_len_cur = float(ab.get("rw_len") or 3800.0)
+        rw_t_cur = float(ab.get("rw_t") or 450.0)
+        rw_t_bot_cur = float(ab.get("rw_t_bot") or 720.0)
+        af_w = float(ab.get("ab_fnd_w") or ctx.abut_cap_fnd_w_mm or 3600.0)
+        af_l = float(ab.get("ab_fnd_l") or ctx.abut_cap_fnd_l_mm or W)
+        af_h = float(ab.get("ab_fnd_h") or ctx.abut_cap_fnd_h_mm or 1200.0)
+        z_af_bot = z_af_top - af_h
+        fnd_u_off_cur = float(ab.get("fnd_u_off", 0.0))
+        ab_fnd_cx = xa + fnd_u_off_cur
+        ab_starter_embed = round(max(250.0, min(af_h - 150.0, 900.0)))
+        ab_max_drop = max(200.0, af_h - 100.0)
+
+        corb_b_mm = max(100.0, ab_cap_b_cur - 0.5 * ab_t_cur)
+        ab_p_emit = {
+            "abL": W,
+            "abH": h_ab,
+            "abT": ab_t_cur,
+            "capH": ab_cap_h_cur,
+            "frontProj": max(50.0, ab_cap_f_cur - 0.5 * ab_t_cur),
+            "corbB": corb_b_mm,
+            "dirtWallT": dw_t_cur,
+            "dirtWallH": dw_h_cur,
+            "returnWallL": max(1000.0, corb_b_mm + rw_len_cur),
+            "rwTopT": rw_t_cur,
+            "rwBotT": rw_t_bot_cur,
+            "capProfile": str(shp_r.get("abut_cap_profile") or "curved"),
+            "starterEmbedMm": ab_starter_embed,
+        }
         if btype == "psci":
-            ab_p_emit.update({
-                "frontProj": 100.0, "corbB": 900.0, "dirtWallT": 300.0,
-                "dirtWallH": max(1600.0, min(3200.0, D_sup + 200.0)),
-                "returnWallL": 4500.0, "rwTopT": 450.0, "rwBotT": 850.0,
-                "hasSub01Details": True,
-            })
+            ab_p_emit["hasSub01Details"] = True
+
+        # F-21: `x = xac - sb * xm + ym * skew_tan` so -X (Dirt Wall & Return Walls) sits 100% on BACKFILL side on BOTH A1 & A2!
         _emit_component(
             "abutment",
             ab_p_emit,
-            lambda xm, ym, zm, xac=xa, sb=sgn_b, z0a=z_af_top: (xac + sb * xm + ym * skew_tan, ym, z0a + zm),
+            lambda xm, ym, zm, xac=xa, sb=sgn_b, z0a=z_af_top: (xac - sb * xm + ym * skew_tan, ym, z0a + zm),
             bucket_key="abut",
             max_draw_per_group=28,
+            group_filter=(lambda sg_i: str(((sg_i.get("bar_line") or {}).get("sub_domain")) or "").lower() != "return_wall") if ww_type_r != "return_parallel" else None,
+            map_poly_fn=lambda ge, poly, xac=xa, sb=sgn_b, z0a=z_af_top, emb=ab_starter_embed, mdr=ab_max_drop: [
+                (xac - sb * px + py * skew_tan, py, z0a + pz)
+                for px, py, pz in _embed_starter_poly(ge, poly, emb, mdr, 60.0)
+            ],
         )
-        af_w = float(ctx.abut_cap_fnd_w_mm or 3600.0)
-        af_l = float(ctx.abut_cap_fnd_l_mm or W)
-        af_h = float(ctx.abut_cap_fnd_h_mm or 1200.0)
-        z_af_bot = z_af_top - af_h
-        ab_fnd_cx = xa + float(ab.get("fnd_u_off", sgn_b * 200.0))
+
         if "well" in fnd_kind_a:
             awd = max(3500.0, float(getattr(ctx, "abut_well_outer_d_mm", 0.0) or ctx.well_outer_d_mm or 6000.0))
+            wi_a = float(getattr(ctx, "abut_well_inner_d_mm", 0.0) or getattr(ctx, "well_inner_d_mm", 0.0) or 0.0)
+            stein_t_a = round(max(350.0, 0.5 * (awd - wi_a))) if (500.0 < wi_a < awd - 500.0) else round(max(350.0, awd * 0.16))
             awh = float(ab.get("w_len_mm") or getattr(ctx, "abut_well_len_mm", 0.0) or ctx.abut_pile_len_mm or 12000.0)
             nw_a = max(1, int(getattr(ctx, "abut_n_wells", 1) or 1))
+            shy_a = float(ab.get("stem_half_y") or (0.5 * W))
             if nw_a == 1:
                 wys_a = [0.0]
             else:
-                shy_a = float(ab.get("stem_half_y") or (0.5 * W))
                 t_sp = max(af_l - awd, 2.0 * shy_a - 0.4 * awd, (nw_a - 1) * (awd + 1000.0))
                 sp_tot = min(t_sp, max((nw_a - 1) * (awd + 600.0), af_l - 0.5 * awd))
                 wys_a = [-0.5 * sp_tot + i * (sp_tot / (nw_a - 1)) for i in range(nw_a)]
             for wy_a in wys_a:
+                # F-20: Skew ONLY the well cylinder center, keep local (xm, ym) UN-SHEARED!
                 _emit_component(
                     "well_caisson",
-                    {"wellDia": awd, "steinT": round(awd * 0.16), "wellH": awh, "capD": af_h},
-                    lambda xm, ym, zm, xac=ab_fnd_cx, wy0=wy_a, zb=(z_af_bot - awh): (xac + xm + (ym + wy0) * skew_tan, ym + wy0, zb + zm),
+                    {"wellDia": awd, "steinT": stein_t_a, "wellH": awh, "capD": af_h},
+                    lambda xm, ym, zm, xac=ab_fnd_cx, wy0=wy_a, zb=(z_af_bot - awh): (xac + wy0 * skew_tan + xm, wy0 + ym, zb + zm),
                     bucket_key="found",
                     max_draw_per_group=22,
+                    template_slot_key="abut_well_caisson",
+                    comp_key_override=abut_fnd_comp_key,
                 )
+            if len(wys_a) >= 2:
+                _emit_well_tiebeam_cap_rebar(ab_fnd_cx, wys_a, awd, 0.5 * ab_t_cur, shy_a, z_af_bot, z_af_top, "abut_well_caisson")
         elif "open" in fnd_kind_a or "raft" in fnd_kind_a:
-            of_p_emit = {"ftX": af_w, "ftY": af_l, "ftD": af_h}
-            if btype == "psci":
-                of_p_emit.update({
-                    "isSlopedRaft": True, "edgeD": max(500.0, round(0.5 * af_h, 1)),
-                    "toeL": round(0.20 * af_w, 1), "stemT": float(ctx.abut_stem_t_mm or 1000.0),
-                })
+            # F-22: Pass sloped/flat params for ALL bridge types, use expanded `ab_fnd_w`, flip by `sgn_b`, and clip to frustum!
+            is_sloped_ab = (f_prof_r == "sloped")
+            ab_edge_d = af_h if f_prof_r == "flat" else max(350.0, round(af_h * edge_ratio_r, 1))
+            toe_l_ab = max(200.0, round(0.5 * af_w - abs(fnd_u_off_cur) - 0.5 * ab_t_cur, 1))
+            of_p_emit = {
+                "ftX": af_w,
+                "ftY": af_l,
+                "ftD": af_h,
+                "isSlopedRaft": is_sloped_ab,
+                "footing_profile": f_prof_r,
+                "edgeD": ab_edge_d,
+                "toeL": toe_l_ab,
+                "stemT": ab_t_cur,
+                "hasPedestal": False,
+            }
+            shy_ab = float(ab.get("stem_half_y") or (0.5 * W))
             _emit_component(
                 "open_footing",
                 of_p_emit,
-                lambda xm, ym, zm, xac=ab_fnd_cx, zb=z_af_bot: (xac + xm + ym * skew_tan, ym, zb + zm),
+                lambda xm, ym, zm, xac=ab_fnd_cx, sb=sgn_b, zb=z_af_bot: (xac + sb * xm + ym * skew_tan, ym, zb + zm),
                 bucket_key="found",
                 max_draw_per_group=24,
+                template_slot_key="abut_open_footing",
+                comp_key_override=abut_fnd_comp_key,
+                map_poly_fn=lambda ge, poly, xac=ab_fnd_cx, sb=sgn_b, is_sl=is_sloped_ab, fw=af_w, fl=af_l, fh=af_h, zb=z_af_bot, xst=xa, shx=(0.5 * ab_t_cur), shy=shy_ab: _map_open_footing_poly(
+                    ge, poly, xac, sb, is_sl, fw, fl, fh, zb, xst, shx, shy, True, 75.0
+                ),
             )
         elif "pile" in fnd_kind_a:
             ap_dia = float(ctx.abut_pile_dia_mm or 1000.0)
@@ -2093,12 +2541,28 @@ def _build_3d_rebar_cages(
             xs_p = [0.0] if nx == 1 else [-0.5 * px_s + i * (px_s / (nx - 1)) for i in range(nx)]
             ys_p = [0.0] if ny == 1 else [-0.5 * py_s + j * (py_s / (ny - 1)) for j in range(ny)]
             p_centers = [[dxp, dyp] for dxp in xs_p for dyp in ys_p]
+
+            def _map_abut_pile_cap_poly(ge, poly, xac=ab_fnd_cx, zb=z_af_bot, pcs=p_centers):
+                spec_g = ge.get("spray_spec") or {}
+                sd_g = str(((spec_g.get("bar_line") or {}).get("sub_domain")) or spec_g.get("sub_domain") or "").lower()
+                if sd_g.startswith("pile") and pcs and poly:
+                    # F-20: Circular pile shaft/spiral cages -> skew ONLY pile center, keep radial offsets UN-SHEARED!
+                    mx = sum(float(p[0]) for p in poly) / len(poly)
+                    my = sum(float(p[1]) for p in poly) / len(poly)
+                    cx_p, cy_p = min(pcs, key=lambda c: (mx - c[0]) ** 2 + (my - c[1]) ** 2)
+                    px_center_skew = xac + cx_p + cy_p * skew_tan
+                    return [(px_center_skew + (float(p[0]) - cx_p), cy_p + (float(p[1]) - cy_p), zb + float(p[2])) for p in poly]
+                return [(xac + float(p[0]) + float(p[1]) * skew_tan, float(p[1]), zb + float(p[2])) for p in poly]
+
             _emit_component(
                 "pile_cap",
-                {"pcX": af_w, "pcY": af_l, "pcD": af_h, "pileDia": ap_dia, "pileLen": ap_len, "pileCentersMm": p_centers},
+                {"pcX": af_w, "pcY": af_l, "pcD": af_h, "pileDia": ap_dia, "pileLen": ap_len, "nPiles": len(p_centers), "pileCentersMm": p_centers},
                 lambda xm, ym, zm, xac=ab_fnd_cx, zb=z_af_bot: (xac + xm + ym * skew_tan, ym, zb + zm),
                 bucket_key="found",
                 max_draw_per_group=22,
+                template_slot_key="abut_pile_cap",
+                comp_key_override=abut_fnd_comp_key,
+                map_poly_fn=_map_abut_pile_cap_poly,
             )
 
     return {

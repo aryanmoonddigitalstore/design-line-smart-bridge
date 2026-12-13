@@ -237,16 +237,25 @@ def build_psc_abutment_spec(
     if span_m > 200.0:
         span_m = round(span_m / 1000.0, 3)
 
-    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
-    s_cfg_in = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else None
+    from app.component_shape_settings import resolve_bridge_3d_to_2d_state, resolve_live_foundation_dims
+    geo3d_in = ov.get("geometry_3d") if isinstance(ov.get("geometry_3d"), dict) else None
+    s_cfg_in = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else (
+        ov.get("shape_cfg") if isinstance(ov.get("shape_cfg"), dict) else None
+    )
     resolved_ab = resolve_bridge_3d_to_2d_state(
-        app_P=P, app_res=res, component_shapes=s_cfg_in,
+        app_P=P, app_res=res, geometry_3d=geo3d_in, component_shapes=s_cfg_in,
         default_pier="wall", default_found="open",
     )
-    abut_type_k = str(ov.get("abut_type") or resolved_ab["abut_type"] or "wall").lower()
-    abut_cap_prof_k = str(ov.get("abut_cap_profile") or resolved_ab["abut_cap_profile"] or "curved").lower()
-    wing_wall_type_k = str(ov.get("wing_wall_type") or resolved_ab["wing_wall_type"] or "return_parallel").lower()
-    footing_profile_k = str(ov.get("footing_profile") or resolved_ab["footing_profile"] or "sloped").lower()
+    s_cfg_res = resolved_ab["component_shapes"]
+    abut_type_k = str(ov.get("abut_type") or resolved_ab["abut_type"] or "wall").strip().lower()
+    abut_cap_prof_k = str(ov.get("abut_cap_profile") or resolved_ab["abut_cap_profile"] or "curved").strip().lower()
+    wing_wall_type_k = str(ov.get("wing_wall_type") or resolved_ab["wing_wall_type"] or "return_parallel").strip().lower()
+    footing_profile_k = str(ov.get("footing_profile") or resolved_ab["footing_profile"] or "sloped").strip().lower()
+    if footing_profile_k not in ("sloped", "stepped", "flat"):
+        footing_profile_k = "sloped"
+    footing_edge_ratio = max(0.35, min(0.85, float(ov.get("footing_edge_ratio") or s_cfg_res.get("footing_edge_ratio") or 0.50)))
+    footing_collar_mm = max(150.0, min(350.0, float(ov.get("footing_collar_mm") or s_cfg_res.get("footing_collar_mm") or 220.0)))
+    _af_live = resolve_live_foundation_dims(app_P=P, app_res=res, geometry_3d=geo3d_in, is_abut=True)
 
     deck_w = _f_mm("deck_w", 8400.0, "deckW", "W", "deck_width_m", "abL")
     deck_w = max(5500.0, min(18000.0, deck_w))
@@ -325,20 +334,15 @@ def build_psc_abutment_spec(
     brk_v = _f_mm("brk_v", 300.0)
     brk_sl = _f_mm("brk_sl", 300.0)
 
-    # 3D-Synced Open / Raft Footing Profile (`sloped` / `stepped` / `flat`) & Shaft Height!
-    s_cfg = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else (
-        ov.get("shape_cfg") if isinstance(ov.get("shape_cfg"), dict) else (
-            P.get("componentShapes") if isinstance(P.get("componentShapes"), dict) else {}
-        )
-    )
-    footing_profile = str(ov.get("footing_profile") or s_cfg.get("footing_profile") or "sloped").strip().lower()
-    if footing_profile not in ("sloped", "stepped", "flat"):
-        footing_profile = "sloped"
-    footing_edge_ratio = max(0.35, min(0.85, float(ov.get("footing_edge_ratio") or s_cfg.get("footing_edge_ratio") or 0.50)))
-    abut_cap_profile = str(ov.get("abut_cap_profile") or s_cfg.get("abut_cap_profile") or "curved").strip().lower()
-    wing_wall_type = str(ov.get("wing_wall_type") or s_cfg.get("wing_wall_type") or P.get("wingWallType") or "return_parallel").strip().lower()
+    # 3D-Synced Open / Raft Footing Profile (`sloped` / `stepped` / `flat`) & Live Stage-1 Foundation Binding (#25, #26)!
+    footing_profile = footing_profile_k
+    abut_cap_profile = abut_cap_prof_k
+    wing_wall_type = wing_wall_type_k
 
-    ftg_d_max = _f_mm("ftg_d_max", 2000.0 if span_m >= 32.0 else 1300.0, "ftD", "afT")
+    # Footing depth (ftD / afT / live cap_h_mm)
+    _ftg_t_live = float(_af_live.get("cap_h_mm") or 0.0) if (P.get("afT") or ab_f.get("tf") or ab_f.get("t") or geo3d_in) else 0.0
+    _ftg_d_def = _ftg_t_live if _ftg_t_live >= 600.0 else (2000.0 if span_m >= 32.0 else 1300.0)
+    ftg_d_max = _f_mm("ftg_d_max", _ftg_d_def, "ftD", "afT")
     if footing_profile == "flat":
         ftg_d_edge = ftg_d_max
     elif ov.get("ftg_d_edge") is not None or ov.get("edgeD") is not None or P.get("edgeD") is not None:
@@ -347,9 +351,51 @@ def build_psc_abutment_spec(
     else:
         ftg_d_edge = round(ftg_d_max * footing_edge_ratio)
         ftg_d_max = max(ftg_d_edge + 200.0, ftg_d_max)
-    L_toe = _f_mm("L_toe", 2500.0 if span_m >= 32.0 else 1800.0, "toeL")
-    L_heel = _f_mm("L_heel", 9000.0 if span_m >= 32.0 else 6500.0, "returnWallL", "L_ret")
+
+    # Connect Longitudinal Footing Width L_ftg to live afB / ab_f["B"] / geometry_3d (#25)!
+    _has_expl_toe_heel = any(
+        (k in ov and ov[k] is not None) or (k in P and P[k] is not None)
+        for k in ("L_toe", "toeL", "L_heel", "returnWallL", "L_ret")
+    )
+    _raw_afB = 0.0
+    for _cand_b in (ov.get("afB"), P.get("afB"), ab_f.get("B"), _af_live.get("cap_w_long_mm") if (P.get("afB") or ab_f.get("B") or geo3d_in) else None):
+        if _cand_b is not None and _cand_b != "":
+            try:
+                _bv = float(_cand_b)
+                if _bv > 0.0:
+                    _raw_afB = _bv * 1000.0 if _bv < 60.0 else _bv
+                    break
+            except Exception:
+                pass
+    if (not _has_expl_toe_heel) and _raw_afB >= ab_t + 1200.0:
+        _rem_ftg = _raw_afB - ab_t
+        _toe_frac = 0.50 if str(resolved_ab.get("footing_abut_symmetry") or "asymmetric").lower() == "symmetric" else 0.24
+        L_toe = round(max(600.0, round((_rem_ftg * _toe_frac) / 50.0) * 50.0), 1)
+        L_heel = round(max(600.0, _rem_ftg - L_toe), 1)
+    else:
+        L_toe = _f_mm("L_toe", 2500.0 if span_m >= 32.0 else 1800.0, "toeL")
+        L_heel = _f_mm("L_heel", 9000.0 if span_m >= 32.0 else 6500.0, "returnWallL", "L_ret")
     L_ftg = round(L_toe + ab_t + L_heel, 1)  # Ref 45m: 2500 + 1000 + 9000 = 12500 mm!
+
+    # Connect Transverse Footing Length W_ftg to live afL / ab_f["Lt"] / geometry_3d (#25)!
+    _raw_afL = 0.0
+    for _cand_l in (ov.get("W_ftg"), ov.get("afL"), P.get("afL"), ab_f.get("Lt"), ab_f.get("L"), _af_live.get("cap_l_trans_mm") if (P.get("afL") or ab_f.get("Lt") or ab_f.get("L") or geo3d_in) else None):
+        if _cand_l is not None and _cand_l != "":
+            try:
+                _lv = float(_cand_l)
+                if _lv > 0.0:
+                    _raw_afL = _lv * 1000.0 if _lv < 60.0 else _lv
+                    break
+            except Exception:
+                pass
+    W_ftg = round(_raw_afL, 1) if _raw_afL >= 3000.0 else round(deck_w, 1)
+
+    # Optional Base Shear Key (#29)
+    _sk_raw = ov.get("shear_key_d") if ov.get("shear_key_d") is not None else (P.get("shearKeyD") if P.get("shearKeyD") is not None else (600.0 if (ov.get("shear_key") or P.get("shearKey")) else 0.0))
+    _sk_val = float(_sk_raw or 0.0)
+    shear_key_d = round((_sk_val * 1000.0 if (0.0 < _sk_val < 10.0) else _sk_val), 1)
+    shear_key_w = round(float(ov.get("shear_key_w") or max(ab_t * 0.65, shear_key_d)), 1) if shear_key_d > 0.0 else 0.0
+
     pcc_t = _f_mm("pcc_t", 100.0)
     pcc_proj = _f_mm("pcc_proj", 150.0)
 
@@ -383,11 +429,37 @@ def build_psc_abutment_spec(
     ls_gap = _f("ls_gap", 20.0)  # Always mm (20 mm seismic gap — NEVER multiply by 1000 via _f_mm!)
     elast_t = _f("elast_t", 14.0)
 
-    # Levels (m)
+    # Levels (m) connected 1:1 to live Stage-1 FRL, GL, FDN & afDf / ab_f["Df"] (#25)!
     frl_m = _f("frl_m", 1552.568, "FRL", "frl")
     cap_top_rl = round(frl_m - H_dw / 1000.0, 3)
-    fnd_rl = round(cap_top_rl - (cap_d + H_shaft_clr + ftg_d_max) / 1000.0, 3)
-    gl_rl = round(fnd_rl + (ftg_d_max + min(2000.0, H_shaft_clr * 0.55)) / 1000.0, 3)
+    _gl_raw = ov.get("gl_rl") if ov.get("gl_rl") is not None else (P.get("GL") if P.get("GL") is not None else P.get("gl"))
+    _fdn_raw = ov.get("fnd_rl") if ov.get("fnd_rl") is not None else (P.get("FDN") if P.get("FDN") is not None else P.get("fdn"))
+    _df_raw = ov.get("afDf") if ov.get("afDf") is not None else (P.get("afDf") if P.get("afDf") is not None else ab_f.get("Df"))
+    _df_m = 0.0
+    if _df_raw is not None and _df_raw != "":
+        try:
+            _df_v = float(_df_raw)
+            if _df_v > 0.0:
+                _df_m = _df_v / 1000.0 if _df_v > 50.0 else _df_v
+        except Exception:
+            pass
+    if _fdn_raw is not None and _fdn_raw != "":
+        fnd_rl = round(float(_fdn_raw), 3)
+        gl_rl = round(float(_gl_raw), 3) if (_gl_raw is not None and _gl_raw != "") else round(fnd_rl + (_df_m if _df_m > 0.0 else (ftg_d_max + min(2000.0, H_shaft_clr * 0.55)) / 1000.0), 3)
+    elif _gl_raw is not None and _gl_raw != "":
+        gl_rl = round(float(_gl_raw), 3)
+        if _df_m > 0.0:
+            fnd_rl = round(gl_rl - _df_m, 3)
+        else:
+            fnd_rl = round(min(gl_rl - ftg_d_max / 1000.0 - 0.5, cap_top_rl - (cap_d + H_shaft_clr + ftg_d_max) / 1000.0), 3)
+    elif _df_m > 0.0:
+        gl_rl = round(cap_top_rl - (cap_d + max(1500.0, H_shaft_clr - _df_m * 1000.0)) / 1000.0, 3)
+        fnd_rl = round(gl_rl - _df_m, 3)
+    else:
+        fnd_rl = round(cap_top_rl - (cap_d + H_shaft_clr + ftg_d_max) / 1000.0, 3)
+        gl_rl = round(fnd_rl + (ftg_d_max + min(2000.0, H_shaft_clr * 0.55)) / 1000.0, 3)
+    if (_fdn_raw is not None or _gl_raw is not None or _df_m > 0.0) and ov.get("H_shaft_clr") is None and ov.get("abH") is None:
+        H_shaft_clr = round(max(1800.0, (cap_top_rl - fnd_rl) * 1000.0 - cap_d - ftg_d_max), 1)
 
     # Materials & Covers (Reference Notes 3, 4, 5: Footing 75, Shaft 50, Cap/DW/Pedestal 45!)
     fck_ab = int(round(_f("fck_ab", 35.0, "fckS", "fck")))
@@ -568,33 +640,38 @@ def build_psc_abutment_spec(
             rec.update(extra)
         bars[mk] = rec
 
-    # --- A. FOOTING (9 marks: f1..f7) ---
+    # --- A. FOOTING (9 marks: f1..f7 — uses live W_ftg & buildable IRC:112 spacing 200 c/c alt = 100mm net!) ---
     d, sp, _ = _bd("f1", 12, 125)
-    _add("f1", "Footing", d, sp, _cnt_sp(L_ftg - 2 * cov_f, sp), (deck_w - 2 * cov_f) + 600.0,
+    _add("f1", "Footing", d, sp, _cnt_sp(L_ftg - 2 * cov_f, sp), (W_ftg - 2 * cov_f) + 600.0,
          "U-Bar (300/300)", f"{sp} C/C", "Footing bottom transverse distribution")
     d, sp, _ = _bd("f2", 32, 290)
-    _add("f2", "Footing", d, sp, _cnt_sp(deck_w - 2 * cov_f, sp), (L_ftg - 2 * cov_f) + 600.0,
+    _add("f2", "Footing", d, sp, _cnt_sp(W_ftg - 2 * cov_f, sp), (L_ftg - 2 * cov_f) + 600.0,
          "U-Bar (300/300)", f"{sp} C/C (ALT. WITH f2a)", "Footing bottom longitudinal main")
     d, sp, _ = _bd("f2a", 20, 290)
-    _add("f2a", "Footing", d, sp, _cnt_sp(deck_w - 2 * cov_f, sp), (L_toe + ab_t + 500.0 - cov_f) + 300.0,
+    _add("f2a", "Footing", d, sp, _cnt_sp(W_ftg - 2 * cov_f, sp), (L_toe + ab_t + 500.0 - cov_f) + 300.0,
          "L-Bar (300 Toe)", f"{sp} C/C (ALT. WITH f2)", "Footing bottom toe curtailed (+500 past shaft)")
     d, sp, _ = _bd("f3", 16, 125)
-    _add("f3", "Footing", d, sp, _cnt_sp(L_ftg - 2 * cov_f, sp), (deck_w - 2 * cov_f) + 600.0,
+    _add("f3", "Footing", d, sp, _cnt_sp(L_ftg - 2 * cov_f, sp), (W_ftg - 2 * cov_f) + 600.0,
          "Inv. U-Bar (300/300)", f"{sp} C/C", "Footing top transverse distribution")
-    d, sp, _ = _bd("f4", 32, 145)
-    _add("f4", "Footing", d, sp, _cnt_sp(deck_w - 2 * cov_f, sp), (sl_toe + ab_t + sl_heel - 2 * cov_f) + 600.0,
-         "Sloped U-Bar (300/300)", f"{sp} C/C (ALT. WITH f4a)", "Footing top longitudinal sloped main")
-    d, sp, _ = _bd("f4a", 25, 145)
-    _add("f4a", "Footing", d, sp, _cnt_sp(deck_w - 2 * cov_f, sp), (sl_heel + ab_t + 500.0 - cov_f) + 300.0,
-         "Sloped L-Bar (300 Heel)", f"{sp} C/C (ALT. WITH f4)", "Footing top heel curtailed (+500 past shaft)")
+    # Buildable IRC:112 Cl. 15.2 alternating spacing: f4 (T32) @ 200 + f4a (T25) @ 200 -> 100mm net c/c (~71.5mm clear gap!) (#27)
+    f4_top_len = (L_ftg - 2 * cov_f) if footing_profile == "flat" else ((L_ftg - 2 * cov_f + 2.0 * (ftg_d_max - ftg_d_edge)) if footing_profile == "stepped" else (sl_toe + ab_t + sl_heel - 2 * cov_f))
+    f4a_top_len = (L_heel + ab_t + 500.0 - cov_f) if footing_profile == "flat" else ((L_heel + ab_t + 500.0 - cov_f + (ftg_d_max - ftg_d_edge)) if footing_profile == "stepped" else (sl_heel + ab_t + 500.0 - cov_f))
+    f4_shp_lbl = "Inv. U-Bar (300/300)" if footing_profile == "flat" else ("Stepped U-Bar (300/300)" if footing_profile == "stepped" else "Sloped U-Bar (300/300)")
+    f4a_shp_lbl = "Inv. L-Bar (300 Heel)" if footing_profile == "flat" else ("Stepped L-Bar (300 Heel)" if footing_profile == "stepped" else "Sloped L-Bar (300 Heel)")
+    d, sp, _ = _bd("f4", 32, 200)
+    _add("f4", "Footing", d, sp, _cnt_sp(W_ftg - 2 * cov_f, sp), f4_top_len + 600.0,
+         f4_shp_lbl, f"{sp} C/C (ALT. WITH f4a)", f"Footing top longitudinal {footing_profile} main")
+    d, sp, _ = _bd("f4a", 25, 200)
+    _add("f4a", "Footing", d, sp, _cnt_sp(W_ftg - 2 * cov_f, sp), f4a_top_len + 300.0,
+         f4a_shp_lbl, f"{sp} C/C (ALT. WITH f4)", "Footing top heel curtailed (+500 past shaft)")
     d, _, nos = _bd("f5", 12, None, 6)
-    _add("f5", "Footing", d, None, nos, (deck_w - 2 * cov_f) + 600.0,
+    _add("f5", "Footing", d, None, nos, (W_ftg - 2 * cov_f) + 600.0,
          "U-Bar (300/300)", "2x3 NOS.", "Footing toe & heel edge side-face bars")
     d, _, nos = _bd("f6", 12, None, 6)
     _add("f6", "Footing", d, None, nos, (L_ftg - 2 * cov_f) + 600.0,
          "U-Bar (300/300)", "2x3 NOS.", "Footing left & right edge side-face bars")
     d, sp, _ = _bd("f7", 10, 290)
-    f7_qty = _cnt_sp(L_toe + L_heel - 400.0, sp) * _cnt_sp(deck_w - 2 * cov_f, sp)
+    f7_qty = _cnt_sp(L_toe + L_heel - 400.0, sp) * _cnt_sp(W_ftg - 2 * cov_f, sp)
     f7_avg_h = 0.5 * (ftg_d_edge + ftg_d_max) - 2 * cov_f
     _add("f7", "Footing", d, sp, f7_qty, f7_avg_h + 220.0,
          "180° Shear Link", f"10 DIA LINKS {sp}x{sp} C/C", "Footing vertical shear & chair links")
@@ -800,11 +877,13 @@ def build_psc_abutment_spec(
         "L_toe": round(L_toe, 1),
         "L_heel": round(L_heel, 1),
         "L_ftg": round(L_ftg, 1),
+        "W_ftg": round(W_ftg, 1),
         "ftg_d_edge": round(ftg_d_edge, 1),
         "ftg_d_max": round(ftg_d_max, 1),
-        "footing_profile": footing_profile,
-        "abut_cap_profile": abut_cap_profile,
-        "wing_wall_type": wing_wall_type,
+        "footing_edge_ratio": round(footing_edge_ratio, 3),
+        "footing_collar_mm": round(footing_collar_mm, 1),
+        "shear_key_d": round(shear_key_d, 1),
+        "shear_key_w": round(shear_key_w, 1),
         "pcc_t": round(pcc_t, 1),
         "pcc_proj": round(pcc_proj, 1),
         "ret_t_top": round(ret_t_top, 1),
@@ -927,12 +1006,18 @@ def build_abutment_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
     """
     W = float(spec["deck_w"])
     hw = W / 2.0
+    W_ftg = float(spec.get("W_ftg") or W)
+    hw_f = W_ftg / 2.0
     ab_t = float(spec["ab_t"])
     ha = ab_t / 2.0
     L_toe = float(spec["L_toe"])
     L_heel = float(spec["L_heel"])
     fe = float(spec["ftg_d_edge"])
     fm = float(spec["ftg_d_max"])
+    ftg_prof = str(spec.get("footing_profile") or "sloped").strip().lower()
+    step_col = min(float(spec.get("footing_collar_mm") or 220.0), 0.35 * L_toe, 0.35 * L_heel)
+    x_step_l = -ha - step_col
+    x_step_r = ha + step_col
     Hs = float(spec["H_shaft_clr"])
     cap_d = float(spec["cap_d"])
     cap_fp = float(spec["cap_front_proj"])
@@ -970,6 +1055,10 @@ def build_abutment_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
     x_dw_b = ha + cap_bp
 
     def _ftg_top_z(x: float) -> float:
+        if ftg_prof == "flat":
+            return fm
+        if ftg_prof == "stepped":
+            return fm if (x_step_l - 1.0 <= x <= x_step_r + 1.0) else fe
         if x < -ha:
             t = max(0.0, min(1.0, (x - x_toe) / max(1.0, L_toe)))
             return fe + t * (fm - fe)
@@ -1026,48 +1115,79 @@ def build_abutment_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
 
     groups_raw: dict[str, list[list[tuple[float, float, float]]]] = {}
 
-    def _clamp_pt(p: tuple[float, float, float]) -> tuple[float, float, float]:
+    def _clamp_pt(p: tuple[float, float, float], is_ftg: bool = False) -> tuple[float, float, float]:
         rx = max(x_toe + 30.0, min(x_heel - 30.0, float(p[0])))
-        ry = max(-hw + 30.0, min(hw - 30.0, float(p[1])))
+        lim_y = hw_f if is_ftg else hw
+        ry = max(-lim_y + 30.0, min(lim_y - 30.0, float(p[1])))
         rz = max(30.0, min(z_frl - 30.0, float(p[2])))
+        if is_ftg:
+            rz = min(rz, _ftg_top_z(rx) - 35.0)
         return (rx, ry, rz)
 
     def _add(mk: str, pts: list[tuple[float, float, float]]):
         if len(pts) >= 2:
-            groups_raw.setdefault(mk, []).append([_clamp_pt(p) for p in pts])
+            is_f = mk.startswith("f")
+            groups_raw.setdefault(mk, []).append([_clamp_pt(p, is_ftg=is_f) for p in pts])
 
     # =========================================================================
-    # A. OPEN RAFT FOOTING (9/9 MARKS: f1, f2, f2a, f3, f4, f4a, f5, f6, f7)
+    # A. OPEN RAFT FOOTING (9/9 MARKS: f1..f7 — supports flat / sloped / stepped & live W_ftg!)
     # =========================================================================
-    n_y_f = min(14, max(8, int(W / 650.0)))
+    n_y_f = min(14, max(8, int(W_ftg / 650.0)))
     hk_f = min(300.0, max(120.0, fe - 2.0 * cov_f - 40.0))
     for i in range(n_y_f):
-        yy = (-hw + cov_f) + (W - 2.0 * cov_f) * i / max(1, n_y_f - 1)
+        yy = (-hw_f + cov_f) + (W_ftg - 2.0 * cov_f) * i / max(1, n_y_f - 1)
         # f2: Full-length bottom longitudinal U-bar
         _add("f2", [
             (x_toe + cov_f, yy, cov_f + hk_f), (x_toe + cov_f, yy, cov_f),
             (x_heel - cov_f, yy, cov_f), (x_heel - cov_f, yy, cov_f + hk_f),
         ])
         # f2a: Curtailed bottom toe L-bar (+500mm past shaft earth face)
-        y_2a = min(hw - cov_f - 20.0, yy + (W - 2.0 * cov_f) / max(2, 2 * (n_y_f - 1)))
+        y_2a = min(hw_f - cov_f - 20.0, yy + (W_ftg - 2.0 * cov_f) / max(2, 2 * (n_y_f - 1)))
         x_2a_end = min(x_heel - cov_f - 60.0, ha + 500.0)
         _add("f2a", [
             (x_toe + cov_f, y_2a, cov_f + hk_f), (x_toe + cov_f, y_2a, cov_f + 16.0),
             (x_2a_end, y_2a, cov_f + 16.0),
         ])
-        # f4: Full-length top sloped longitudinal inverted-U bar
-        _add("f4", [
-            (x_toe + cov_f, yy, fe - cov_f - hk_f), (x_toe + cov_f, yy, fe - cov_f),
-            (-ha, yy, fm - cov_f), (ha, yy, fm - cov_f),
-            (x_heel - cov_f, yy, fe - cov_f), (x_heel - cov_f, yy, fe - cov_f - hk_f),
-        ])
-        # f4a: Curtailed top heel sloped L-bar (+500mm past shaft front face)
+        # f4: Full-length top longitudinal bar conforming to EXACT footing_profile (flat / sloped / stepped!)
+        if ftg_prof == "flat":
+            _add("f4", [
+                (x_toe + cov_f, yy, fm - cov_f - hk_f), (x_toe + cov_f, yy, fm - cov_f),
+                (x_heel - cov_f, yy, fm - cov_f), (x_heel - cov_f, yy, fm - cov_f - hk_f),
+            ])
+        elif ftg_prof == "stepped":
+            _add("f4", [
+                (x_toe + cov_f, yy, fe - cov_f - hk_f), (x_toe + cov_f, yy, fe - cov_f),
+                (x_step_l + cov_f, yy, fe - cov_f), (x_step_l + cov_f, yy, fm - cov_f),
+                (x_step_r - cov_f, yy, fm - cov_f), (x_step_r - cov_f, yy, fe - cov_f),
+                (x_heel - cov_f, yy, fe - cov_f), (x_heel - cov_f, yy, fe - cov_f - hk_f),
+            ])
+        else:
+            _add("f4", [
+                (x_toe + cov_f, yy, fe - cov_f - hk_f), (x_toe + cov_f, yy, fe - cov_f),
+                (-ha, yy, fm - cov_f), (ha, yy, fm - cov_f),
+                (x_heel - cov_f, yy, fe - cov_f), (x_heel - cov_f, yy, fe - cov_f - hk_f),
+            ])
+        # f4a: Curtailed top heel bar (+500mm past shaft front face) conforming to EXACT profile!
         x_4a_st = max(x_toe + cov_f + 60.0, -ha - 500.0)
-        _add("f4a", [
-            (x_4a_st, y_2a, _ftg_top_z(x_4a_st) - cov_f - 16.0),
-            (-ha, y_2a, fm - cov_f - 16.0), (ha, y_2a, fm - cov_f - 16.0),
-            (x_heel - cov_f, y_2a, fe - cov_f - 16.0), (x_heel - cov_f, y_2a, fe - cov_f - hk_f),
-        ])
+        if ftg_prof == "flat":
+            _add("f4a", [
+                (x_4a_st, y_2a, fm - cov_f - 16.0),
+                (x_heel - cov_f, y_2a, fm - cov_f - 16.0), (x_heel - cov_f, y_2a, fm - cov_f - hk_f),
+            ])
+        elif ftg_prof == "stepped":
+            x_4a_in = max(x_step_l + cov_f, x_4a_st)
+            _add("f4a", [
+                (x_4a_in, y_2a, _ftg_top_z(x_4a_in) - cov_f - 16.0),
+                (x_step_r - cov_f, y_2a, fm - cov_f - 16.0),
+                (x_step_r - cov_f, y_2a, fe - cov_f - 16.0),
+                (x_heel - cov_f, y_2a, fe - cov_f - 16.0), (x_heel - cov_f, y_2a, fe - cov_f - hk_f),
+            ])
+        else:
+            _add("f4a", [
+                (x_4a_st, y_2a, _ftg_top_z(x_4a_st) - cov_f - 16.0),
+                (-ha, y_2a, fm - cov_f - 16.0), (ha, y_2a, fm - cov_f - 16.0),
+                (x_heel - cov_f, y_2a, fe - cov_f - 16.0), (x_heel - cov_f, y_2a, fe - cov_f - hk_f),
+            ])
 
     # f1 (bot transverse U) & f3 (top transverse inv-U)
     n_x_f = 12
@@ -1076,22 +1196,22 @@ def build_abutment_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
         zt_x = _ftg_top_z(xx) - cov_f - 24.0
         hk_x = min(300.0, max(100.0, zt_x - cov_f - 60.0))
         _add("f1", [
-            (xx, -hw + cov_f, cov_f + 24.0 + hk_x), (xx, -hw + cov_f, cov_f + 24.0),
-            (xx, hw - cov_f, cov_f + 24.0), (xx, hw - cov_f, cov_f + 24.0 + hk_x),
+            (xx, -hw_f + cov_f, cov_f + 24.0 + hk_x), (xx, -hw_f + cov_f, cov_f + 24.0),
+            (xx, hw_f - cov_f, cov_f + 24.0), (xx, hw_f - cov_f, cov_f + 24.0 + hk_x),
         ])
         _add("f3", [
-            (xx, -hw + cov_f, zt_x - hk_x), (xx, -hw + cov_f, zt_x),
-            (xx, hw - cov_f, zt_x), (xx, hw - cov_f, zt_x - hk_x),
+            (xx, -hw_f + cov_f, zt_x - hk_x), (xx, -hw_f + cov_f, zt_x),
+            (xx, hw_f - cov_f, zt_x), (xx, hw_f - cov_f, zt_x - hk_x),
         ])
 
     # f5 (2x3 toe/heel side-face horizontal U-bars) & f6 (2x3 left/right side-face horizontal U-bars)
     z_f_tiers = [cov_f + (fe - 2.0 * cov_f) * (k + 1) / 4.0 for k in range(3)]
     for zt in z_f_tiers:
-        _add("f5", [(x_toe + cov_f + 280.0, -hw + cov_f, zt), (x_toe + cov_f, -hw + cov_f, zt), (x_toe + cov_f, hw - cov_f, zt), (x_toe + cov_f + 280.0, hw - cov_f, zt)])
-        _add("f5", [(x_heel - cov_f - 280.0, -hw + cov_f, zt), (x_heel - cov_f, -hw + cov_f, zt), (x_heel - cov_f, hw - cov_f, zt), (x_heel - cov_f - 280.0, hw - cov_f, zt)])
+        _add("f5", [(x_toe + cov_f + 280.0, -hw_f + cov_f, zt), (x_toe + cov_f, -hw_f + cov_f, zt), (x_toe + cov_f, hw_f - cov_f, zt), (x_toe + cov_f + 280.0, hw_f - cov_f, zt)])
+        _add("f5", [(x_heel - cov_f - 280.0, -hw_f + cov_f, zt), (x_heel - cov_f, -hw_f + cov_f, zt), (x_heel - cov_f, hw_f - cov_f, zt), (x_heel - cov_f - 280.0, hw_f - cov_f, zt)])
         for sgn in (-1.0, 1.0):
-            ye = sgn * (hw - cov_f)
-            yi = sgn * (hw - cov_f - 280.0)
+            ye = sgn * (hw_f - cov_f)
+            yi = sgn * (hw_f - cov_f - 280.0)
             _add("f6", [(x_toe + cov_f, yi, zt), (x_toe + cov_f, ye, zt), (x_heel - cov_f, ye, zt), (x_heel - cov_f, yi, zt)])
 
     # f7: Vertical shear & chair links grid inside toe & heel zones
@@ -1101,7 +1221,7 @@ def build_abutment_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
         zt_l = _ftg_top_z(xx) - cov_f - 10.0
         if zt_l - zb_l > 120.0:
             for jy in range(5):
-                yy = (-hw + cov_f + 400.0) + (W - 2.0 * cov_f - 800.0) * jy / 4.0
+                yy = (-hw_f + cov_f + 400.0) + (W_ftg - 2.0 * cov_f - 800.0) * jy / 4.0
                 _add("f7", [(xx - 60.0, yy, zb_l), (xx, yy, zb_l), (xx, yy, zt_l), (xx + 60.0, yy, zt_l)])
 
     # =========================================================================
@@ -1500,12 +1620,20 @@ def generate_abutment_3d_model_dxf(spec: dict[str, Any], out_path: Path) -> dict
 
     W = spec["deck_w"]
     hw = W / 2.0
+    W_ftg = float(spec.get("W_ftg") or W)
+    hw_f = W_ftg / 2.0
     ab_t = spec["ab_t"]
     ha = ab_t / 2.0
     L_toe = spec["L_toe"]
     L_heel = spec["L_heel"]
     fe = spec["ftg_d_edge"]
     fm = spec["ftg_d_max"]
+    ftg_prof = str(spec.get("footing_profile") or "sloped").strip().lower()
+    step_col = min(float(spec.get("footing_collar_mm") or 220.0), 0.35 * L_toe, 0.35 * L_heel)
+    x_step_l = -ha - step_col
+    x_step_r = ha + step_col
+    sk_d = float(spec.get("shear_key_d") or 0.0)
+    sk_w = float(spec.get("shear_key_w") or 0.0)
     pcc_t = spec["pcc_t"]
     pcc_p = spec["pcc_proj"]
     Hs = spec["H_shaft_clr"]
@@ -1521,10 +1649,17 @@ def generate_abutment_3d_model_dxf(spec: dict[str, Any], out_path: Path) -> dict
     x_toe = -ha - L_toe
     x_heel = ha + L_heel
 
-    # 1. Concrete 3D Envelopes
-    _add_3d_box(msp, x_toe - pcc_p, x_heel + pcc_p, -hw - pcc_p, hw + pcc_p, -pcc_t, 0.0, "3D_CONC_PCC")
-    ftg_poly = [(x_toe, 0.0), (x_heel, 0.0), (x_heel, fe), (ha, fm), (-ha, fm), (x_toe, fe)]
-    _add_3d_prism_x(msp, ftg_poly, -hw, hw, "3D_CONC_FOOTING")
+    # 1. Concrete 3D Envelopes (honoring flat / sloped / stepped & live W_ftg + optional shear key!)
+    _add_3d_box(msp, x_toe - pcc_p, x_heel + pcc_p, -hw_f - pcc_p, hw_f + pcc_p, -pcc_t, 0.0, "3D_CONC_PCC")
+    if ftg_prof == "flat":
+        ftg_poly = [(x_toe, 0.0), (x_heel, 0.0), (x_heel, fm), (x_toe, fm)]
+    elif ftg_prof == "stepped":
+        ftg_poly = [(x_toe, 0.0), (x_heel, 0.0), (x_heel, fe), (x_step_r, fe), (x_step_r, fm), (x_step_l, fm), (x_step_l, fe), (x_toe, fe)]
+    else:
+        ftg_poly = [(x_toe, 0.0), (x_heel, 0.0), (x_heel, fe), (ha, fm), (-ha, fm), (x_toe, fe)]
+    _add_3d_prism_x(msp, ftg_poly, -hw_f, hw_f, "3D_CONC_FOOTING")
+    if sk_d > 0.0 and sk_w > 0.0:
+        _add_3d_box(msp, -0.5 * sk_w, 0.5 * sk_w, -hw_f, hw_f, -sk_d, 0.0, "3D_CONC_FOOTING")
     _add_3d_box(msp, -ha, ha, -hw, hw, z_ftg_top, z_cap_bot, "3D_CONC_SHAFT")
     cap_poly = [
         (-ha - cap_fp, z_cap_bot), (ha + cap_bp, z_cap_bot), (ha + cap_bp, z_cap_top), (-ha - cap_fp, z_cap_top),
@@ -1576,12 +1711,28 @@ def generate_abutment_3d_model_dxf(spec: dict[str, Any], out_path: Path) -> dict
             for pt in poly:
                 rebar_pts.append((pt[0], pt[1], pt[2], mk))
 
-    # Containment audit: EVERY 3D rebar vertex must sit strictly inside overall concrete bounding envelope!
+    # Containment audit: EVERY 3D rebar vertex must sit strictly inside concrete envelope INCLUDING sloped/stepped footing top surface (#27)!
+    def _ftg_top_z_chk(xm: float) -> float:
+        if ftg_prof == "flat":
+            return fm
+        if ftg_prof == "stepped":
+            return fm if (x_step_l - 1.0 <= xm <= x_step_r + 1.0) else fe
+        if xm < -ha:
+            t = max(0.0, min(1.0, (xm - x_toe) / max(1.0, L_toe)))
+            return fe + t * (fm - fe)
+        if xm > ha:
+            t = max(0.0, min(1.0, (x_heel - xm) / max(1.0, L_heel)))
+            return fe + t * (fm - fe)
+        return fm
+
     protrusions = 0
     for rx, ry, rz, mk in rebar_pts:
-        if ry < -hw + 20.0 or ry > hw - 20.0 or rz < 20.0 or rz > z_frl - 20.0:
+        lim_y = hw_f if mk.startswith("f") else hw
+        if ry < -lim_y + 20.0 or ry > lim_y - 20.0 or rz < 20.0 or rz > z_frl - 20.0:
             protrusions += 1
         elif rx < x_toe + 20.0 or rx > x_heel - 20.0:
+            protrusions += 1
+        elif mk.startswith("f") and rz > _ftg_top_z_chk(rx) - 10.0:
             protrusions += 1
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1676,19 +1827,46 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
     cad_pl(msp, pcc_poly, layer="CONC_OUTLINE", close=True)
     cad_hatch_polygon(msp, pcc_poly, pattern="ANSI31", scale=0.65, layer="CONC_HATCH")
 
-    # Sloped open raft footing + horizontal slope lines
-    ftg_pts = [
-        (ax0, ay0), (ax0 + L_ftg * sc_a, ay0),
-        (ax0 + L_ftg * sc_a, ay0 + fe * sc_a),
-        (x_cl_a + ha * sc_a, y_fm), (x_cl_a - ha * sc_a, y_fm),
-        (ax0, ay0 + fe * sc_a),
-    ]
-    cad_pl(msp, ftg_pts, layer="CONC_OUTLINE", close=True)
-    cad_line(msp, ax0, ay0 + fe * sc_a, ax0 + L_ftg * sc_a, ay0 + fe * sc_a, layer="CONC_HIDDEN")
-    for k in range(1, 5):
-        yk = ay0 + (fe + (fm - fe) * k / 5.0) * sc_a
-        t = k / 5.0
-        cad_line(msp, ax0 + t * L_toe * sc_a, yk, ax0 + (L_ftg - t * L_heel) * sc_a, yk, layer="CONC_HIDDEN")
+    # Footing outline honoring exact footing_profile (`flat` / `stepped` / `sloped`) — ZERO coincident lines on flat (#26)!
+    ftg_prof_s1 = str(spec.get("footing_profile") or "sloped").strip().lower()
+    step_col_s1 = min(float(spec.get("footing_collar_mm") or 220.0), 0.35 * L_toe, 0.35 * L_heel)
+    if ftg_prof_s1 == "flat" or abs(fm - fe) < 1.0:
+        ftg_pts = [
+            (ax0, ay0), (ax0 + L_ftg * sc_a, ay0),
+            (ax0 + L_ftg * sc_a, y_fm), (ax0, y_fm),
+        ]
+        cad_pl(msp, ftg_pts, layer="CONC_OUTLINE", close=True)
+    elif ftg_prof_s1 == "stepped":
+        xs_l1 = x_cl_a - (ha + step_col_s1) * sc_a
+        xs_r1 = x_cl_a + (ha + step_col_s1) * sc_a
+        ftg_pts = [
+            (ax0, ay0), (ax0 + L_ftg * sc_a, ay0),
+            (ax0 + L_ftg * sc_a, ay0 + fe * sc_a),
+            (xs_r1, ay0 + fe * sc_a), (xs_r1, y_fm),
+            (xs_l1, y_fm), (xs_l1, ay0 + fe * sc_a),
+            (ax0, ay0 + fe * sc_a),
+        ]
+        cad_pl(msp, ftg_pts, layer="CONC_OUTLINE", close=True)
+        cad_line(msp, xs_l1, ay0 + fe * sc_a, xs_r1, ay0 + fe * sc_a, layer="CONC_HIDDEN")
+    else:
+        ftg_pts = [
+            (ax0, ay0), (ax0 + L_ftg * sc_a, ay0),
+            (ax0 + L_ftg * sc_a, ay0 + fe * sc_a),
+            (x_cl_a + ha * sc_a, y_fm), (x_cl_a - ha * sc_a, y_fm),
+            (ax0, ay0 + fe * sc_a),
+        ]
+        cad_pl(msp, ftg_pts, layer="CONC_OUTLINE", close=True)
+        cad_line(msp, ax0, ay0 + fe * sc_a, ax0 + L_ftg * sc_a, ay0 + fe * sc_a, layer="CONC_HIDDEN")
+        for k in range(1, 5):
+            yk = ay0 + (fe + (fm - fe) * k / 5.0) * sc_a
+            t = k / 5.0
+            cad_line(msp, ax0 + t * L_toe * sc_a, yk, ax0 + (L_ftg - t * L_heel) * sc_a, yk, layer="CONC_HIDDEN")
+    # Optional Base Shear Key beneath shaft (#29)
+    sk_d_s1 = float(spec.get("shear_key_d") or 0.0)
+    sk_w_s1 = float(spec.get("shear_key_w") or 0.0)
+    if sk_d_s1 > 0.0 and sk_w_s1 > 0.0:
+        cad_rect(msp, x_cl_a - 0.5 * sk_w_s1 * sc_a, ay0 - sk_d_s1 * sc_a, sk_w_s1 * sc_a, sk_d_s1 * sc_a, layer="CONC_OUTLINE")
+        cad_dim_v(msp, ay0 - sk_d_s1 * sc_a, ay0, x_cl_a + 0.5 * sk_w_s1 * sc_a + 6.0, x_cl_a + 0.5 * sk_w_s1 * sc_a, f"KEY {int(sk_d_s1)}", h=1.40, left=False)
 
     # Abutment shaft + centerline + solid return wall outline behind shaft
     cad_pl(msp, [
@@ -1718,14 +1896,15 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
 
     # Solid Return Wall behind shaft/dirt wall + staggered weep holes @1000
     cad_pl(msp, [(x_dw_b, y_frl), (ax0 + L_ftg * sc_a, y_frl), (ax0 + L_ftg * sc_a, ay0 + fe * sc_a)], layer="CONC_OUTLINE")
-    # Weep holes staggered 3 rows
+    # Weep holes staggered at actual spec["weep_sp"] (1000mm c/c, NOT hardcoded 2000mm! #29)
+    _wh_sp = max(400.0, float(spec.get("weep_sp") or 1000.0))
     for r_i, z_wh in enumerate((fm + Hs * 0.35, fm + Hs * 0.72, fm + Hs + cap_d + H_dw * 0.25, fm + Hs + cap_d + H_dw * 0.65)):
         y_wh = ay0 + z_wh * sc_a
-        x_start = ha + cap_bp + 700.0 + (500.0 if r_i % 2 else 0.0)
+        x_start = ha + cap_bp + 700.0 + (0.5 * _wh_sp if r_i % 2 else 0.0)
         x_cur = x_start
         while x_cur < ha + L_heel - 700.0:
-            cad_circle(msp, x_cl_a + x_cur * sc_a, y_wh, 1.0, layer="CONC_OUTLINE")
-            x_cur += 2000.0
+            cad_circle(msp, x_cl_a + x_cur * sc_a, y_wh, 0.9, layer="CONC_OUTLINE")
+            x_cur += _wh_sp
 
     # Bearing pedestal + POT-PTFE bearing + Longitudinal seismic stopper (hatched)
     ped_p = spec["ped_b"] * sc_a
@@ -1746,8 +1925,9 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
     cad_dim_h(msp, ax0, x_cl_a - ha * sc_a, ay0 + (fm + 350.0) * sc_a, ay0 + fm * sc_a, f"{int(L_toe)}", h=1.8)
     cad_dim_h(msp, x_cl_a + ha * sc_a, ax0 + L_ftg * sc_a, ay0 + (fm + 350.0) * sc_a, ay0 + fm * sc_a, f"{int(L_heel)}", h=1.8)
     cad_dim_h(msp, ax0, ax0 + L_ftg * sc_a, ay0 - 11.5, ay0 - pcc_t * sc_a, f"{int(L_ftg)}", h=1.9)
-    cad_dim_v(msp, ay0, ay0 + fe * sc_a, ax0 - 7.5, ax0, f"{int(fe)}", h=1.7, left=True)
-    cad_dim_v(msp, ay0 + fe * sc_a, y_fm, ax0 - 7.5, ax0, f"{int(fm - fe)}", h=1.7, left=True)
+    if ftg_prof_s1 != "flat" and abs(fm - fe) >= 1.0:
+        cad_dim_v(msp, ay0, ay0 + fe * sc_a, ax0 - 7.5, ax0, f"{int(fe)}", h=1.7, left=True)
+        cad_dim_v(msp, ay0 + fe * sc_a, y_fm, ax0 - 7.5, ax0, f"{int(fm - fe)}", h=1.7, left=True)
     cad_dim_v(msp, ay0, y_fm, ax0 - 15.0, ax0, f"{int(fm)}", h=1.8, left=True)
     cad_dim_v(msp, y_cb, y_ct, x_cap_l - 8.0, x_cap_l, f"{int(cap_d)}", h=1.65, left=True)
     # Start 600 & 770 extension lines cleanly ABOVE bearing, pedestal & both leaders; Tier-2 cap_w (1670) cleanly above Tier-1!
@@ -1773,10 +1953,11 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
     # =========================================================================
     # VIEW 2 (BOTTOM-LEFT): PLAN OF ABUTMENT FOOTING (SCALE 1:75)
     # =========================================================================
-    sc_p = min(1.0 / 75.0, 175.0 / max(12500.0, L_ftg), 185.0 / max(8400.0, W))
+    W_ftg_p = float(spec.get("W_ftg") or W)
+    sc_p = min(1.0 / 75.0, 175.0 / max(12500.0, L_ftg), 185.0 / max(8400.0, W_ftg_p))
     px0, py0 = 62.0, 118.0
     fp_w = L_ftg * sc_p
-    fp_h = W * sc_p
+    fp_h = W_ftg_p * sc_p
     # PCC + Footing outer rect
     cad_rect(msp, px0 - pcc_p * sc_p, py0 - pcc_p * sc_p, fp_w + 2 * pcc_p * sc_p, fp_h + 2 * pcc_p * sc_p, layer="CONC_HIDDEN")
     cad_rect(msp, px0, py0, fp_w, fp_h, layer="CONC_OUTLINE")
@@ -1803,7 +1984,7 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
     cad_line(msp, x_c_cut, py0 + fp_h - rt_p - 6.0, x_c_cut, py0 + fp_h + 5.5, layer="CONC_HIDDEN")
     cad_cut_marker(msp, "C", x_c_cut, py0 + fp_h + 5.5, py0 + fp_h - rt_p - 6.0, direction=1)
     cad_text(msp, "TRAFFIC DIRECTION  ==>", px0 + fp_w * 0.45, py0 + fp_h + 13.5, h=1.9, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_dim_v(msp, py0, py0 + fp_h, px0 - 11.5, px0, f"{int(W)} (TOTAL ABUTMENT LENGTH)", h=1.8, left=True)
+    cad_dim_v(msp, py0, py0 + fp_h, px0 - 11.5, px0, f"{int(W_ftg_p)} (TOTAL FOOTING LENGTH)", h=1.8, left=True)
     cad_dim_h(msp, px0, xs_l, py0 - 7.5, py0, f"{int(L_toe)}", h=1.7)
     cad_dim_h(msp, xs_l, xs_r, py0 - 7.5, py0, f"{int(ab_t)}", h=1.7)
     cad_dim_h(msp, xs_r, px0 + fp_w, py0 - 7.5, py0, f"{int(L_heel)}", h=1.7)
@@ -2142,6 +2323,12 @@ def _draw_bar_schedule_table(
             cad_pl(msp, [(sx, sy - 2.2), (sx, sy + 1.8), (sx + sw, sy + 1.8), (sx + sw, sy - 2.2)], layer="REBAR_MAIN")
         elif sh_kind == "l_up":
             cad_pl(msp, [(sx, sy - 1.6), (sx + sw, sy - 1.6), (sx + sw, sy + 2.2)], layer="REBAR_MAIN")
+        elif sh_kind == "l_dn":
+            cad_pl(msp, [(sx, sy + 1.6), (sx + sw, sy + 1.6), (sx + sw, sy - 2.2)], layer="REBAR_MAIN")
+        elif sh_kind == "stepped_u":
+            cad_pl(msp, [(sx, sy - 2.2), (sx, sy + 0.4), (sx + sw * 0.28, sy + 0.4), (sx + sw * 0.28, sy + 2.0), (sx + sw * 0.72, sy + 2.0), (sx + sw * 0.72, sy + 0.4), (sx + sw, sy + 0.4), (sx + sw, sy - 2.2)], layer="REBAR_MAIN")
+        elif sh_kind == "stepped_l":
+            cad_pl(msp, [(sx, sy - 2.2), (sx, sy + 0.4), (sx + sw * 0.32, sy + 0.4), (sx + sw * 0.32, sy + 2.0), (sx + sw * 0.85, sy + 2.0)], layer="REBAR_MAIN")
         elif sh_kind == "sloped_u":
             cad_pl(msp, [(sx, sy - 2.2), (sx, sy + 0.5), (sx + sw * 0.3, sy + 2.0), (sx + sw * 0.7, sy + 2.0), (sx + sw, sy + 0.5), (sx + sw, sy - 2.2)], layer="REBAR_MAIN")
         elif sh_kind == "sloped_l":
@@ -2204,27 +2391,50 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     y_fe, y_fm = ay0 + fe * sc_a, ay0 + fm * sc_a
     y_cb, y_ct = ay0 + (fm + Hs) * sc_a, ay0 + (fm + Hs + cap_d) * sc_a
     y_frl = ay0 + H_tot * sc_a
-    # Concrete outlines
-    cad_pl(msp, [(ax0, ay0), (ax0 + L_ftg * sc_a, ay0), (ax0 + L_ftg * sc_a, y_fe), (x_cl + ha * sc_a, y_fm), (x_cl - ha * sc_a, y_fm), (ax0, y_fe)], layer="CONC_OUTLINE", close=True)
+    # Concrete outlines honoring exact footing_profile (`flat` / `stepped` / `sloped`) (#26)!
+    ftg_prof_s2 = str(spec.get("footing_profile") or "sloped").strip().lower()
+    step_col_s2 = min(float(spec.get("footing_collar_mm") or 220.0), 0.35 * L_toe, 0.35 * L_heel)
+    xs_l2 = x_cl - (ha + step_col_s2) * sc_a
+    xs_r2 = x_cl + (ha + step_col_s2) * sc_a
+    if ftg_prof_s2 == "flat" or abs(fm - fe) < 1.0:
+        cad_pl(msp, [(ax0, ay0), (ax0 + L_ftg * sc_a, ay0), (ax0 + L_ftg * sc_a, y_fm), (ax0, y_fm)], layer="CONC_OUTLINE", close=True)
+    elif ftg_prof_s2 == "stepped":
+        cad_pl(msp, [(ax0, ay0), (ax0 + L_ftg * sc_a, ay0), (ax0 + L_ftg * sc_a, y_fe), (xs_r2, y_fe), (xs_r2, y_fm), (xs_l2, y_fm), (xs_l2, y_fe), (ax0, y_fe)], layer="CONC_OUTLINE", close=True)
+    else:
+        cad_pl(msp, [(ax0, ay0), (ax0 + L_ftg * sc_a, ay0), (ax0 + L_ftg * sc_a, y_fe), (x_cl + ha * sc_a, y_fm), (x_cl - ha * sc_a, y_fm), (ax0, y_fe)], layer="CONC_OUTLINE", close=True)
+    sk_d_s2 = float(spec.get("shear_key_d") or 0.0)
+    sk_w_s2 = float(spec.get("shear_key_w") or 0.0)
+    if sk_d_s2 > 0.0 and sk_w_s2 > 0.0:
+        cad_rect(msp, x_cl - 0.5 * sk_w_s2 * sc_a, ay0 - sk_d_s2 * sc_a, sk_w_s2 * sc_a, sk_d_s2 * sc_a, layer="CONC_OUTLINE")
     cad_pl(msp, [(x_cl - ha * sc_a, y_fm), (x_cl - ha * sc_a, y_cb), (x_cl - (ha + cap_fp) * sc_a, y_cb),
                  (x_cl - (ha + cap_fp) * sc_a, y_ct), (x_cl + (ha + cap_bp - dw_t) * sc_a, y_ct),
                  (x_cl + (ha + cap_bp - dw_t) * sc_a, y_frl), (x_cl + (ha + cap_bp) * sc_a, y_frl),
                  (x_cl + (ha + cap_bp) * sc_a, y_cb), (x_cl + ha * sc_a, y_cb), (x_cl + ha * sc_a, y_fm)], layer="CONC_OUTLINE")
-    # Footing bottom f2 (inner up-legs!) & top sloped f4 (outer down-legs!) — cleanly staggered M-30 overlapping L-bends!
+    # Footing bottom f2 (inner up-legs!) & top profile-conforming f4 (outer down-legs!) — cleanly staggered!
     cf_p = max(1.4, cov_f * sc_a)
     f_sep = 0.68
     x_fl_out, x_fr_out = ax0 + cf_p, ax0 + L_ftg * sc_a - cf_p
     x_fl_in, x_fr_in = x_fl_out + f_sep, x_fr_out - f_sep
-    # Footing bottom f2 (inner up-legs stopping cleanly below f4!) + curtailed f2a (45° tick +500 past back shaft face!)
-    cad_pl(msp, [(x_fl_in, y_fe - cf_p - 1.2), (x_fl_in, ay0 + cf_p), (x_fr_in, ay0 + cf_p), (x_fr_in, y_fe - cf_p - 1.2)], layer="REBAR_MAIN")
+    y_bot_edge_top = (y_fm if ftg_prof_s2 == "flat" else y_fe) - cf_p
+    cad_pl(msp, [(x_fl_in, y_bot_edge_top - 1.2), (x_fl_in, ay0 + cf_p), (x_fr_in, ay0 + cf_p), (x_fr_in, y_bot_edge_top - 1.2)], layer="REBAR_MAIN")
     x_f2a_end = x_cl + (ha + 500.0) * sc_a
     cad_line(msp, x_f2a_end - 1.5, ay0 + cf_p, x_f2a_end + 1.5, ay0 + cf_p + 3.2, layer="REBAR_MAIN")
-    # Footing top sloped f4 (outer down-legs!) + curtailed f4a (45° tick +500 past front shaft face!)
-    cad_pl(msp, [(x_fl_out, ay0 + cf_p + 1.2), (x_fl_out, y_fe - cf_p), (x_cl - ha * sc_a, y_fm - cf_p),
-                 (x_cl + ha * sc_a, y_fm - cf_p), (x_fr_out, y_fe - cf_p), (x_fr_out, ay0 + cf_p + 1.2)], layer="REBAR_MAIN")
+    # Footing top f4 honoring EXACT flat / stepped / sloped concrete surface (#26)!
+    if ftg_prof_s2 == "flat" or abs(fm - fe) < 1.0:
+        cad_pl(msp, [(x_fl_out, ay0 + cf_p + 1.2), (x_fl_out, y_fm - cf_p), (x_fr_out, y_fm - cf_p), (x_fr_out, ay0 + cf_p + 1.2)], layer="REBAR_MAIN")
+    elif ftg_prof_s2 == "stepped":
+        cad_pl(msp, [(x_fl_out, ay0 + cf_p + 1.2), (x_fl_out, y_fe - cf_p), (xs_l2 + cf_p, y_fe - cf_p), (xs_l2 + cf_p, y_fm - cf_p),
+                     (xs_r2 - cf_p, y_fm - cf_p), (xs_r2 - cf_p, y_fe - cf_p), (x_fr_out, y_fe - cf_p), (x_fr_out, ay0 + cf_p + 1.2)], layer="REBAR_MAIN")
+    else:
+        cad_pl(msp, [(x_fl_out, ay0 + cf_p + 1.2), (x_fl_out, y_fe - cf_p), (x_cl - ha * sc_a, y_fm - cf_p),
+                     (x_cl + ha * sc_a, y_fm - cf_p), (x_fr_out, y_fe - cf_p), (x_fr_out, ay0 + cf_p + 1.2)], layer="REBAR_MAIN")
     x_f4a_end = x_cl - (ha + 500.0) * sc_a
-    # Exact sloped f4 Y helper for toe/heel arrows (0.00 mm gap on ANY slope/thickness!)
+
     def _y_f4_sloped(x_s: float) -> float:
+        if ftg_prof_s2 == "flat" or abs(fm - fe) < 1.0:
+            return y_fm - cf_p
+        if ftg_prof_s2 == "stepped":
+            return (y_fm - cf_p) if (xs_l2 <= x_s <= xs_r2) else (y_fe - cf_p)
         x_sh_l, x_sh_r = x_cl - ha * sc_a, x_cl + ha * sc_a
         if x_s <= x_sh_l:
             t = max(0.0, min(1.0, (x_s - x_fl_out) / max(1e-3, x_sh_l - x_fl_out)))
@@ -2233,50 +2443,76 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
             t = max(0.0, min(1.0, (x_s - x_sh_r) / max(1e-3, x_fr_out - x_sh_r)))
             return (y_fm - cf_p) + t * (y_fe - y_fm)
         return y_fm - cf_p
+
     y_f4a_hit = _y_f4_sloped(x_f4a_end)
     cad_line(msp, x_f4a_end - 1.2, y_f4a_hit - 3.0, x_f4a_end + 1.2, y_f4a_hit, layer="REBAR_MAIN")
-    # f5 side face dots (3 on toe + 3 on heel, tucked snugly inside f2 inner vertical legs!) + f7 hairpin shear links
+    # f1 (bottom transverse footing bar dots) & f3 (top transverse footing bar dots along sloped/stepped/flat profile) (#28)!
+    for k_ft in range(11):
+        x_ft = x_fl_in + 3.0 + k_ft * (x_fr_in - x_fl_in - 6.0) / 10.0
+        cad_dot(msp, x_ft, ay0 + cf_p + 0.95, r=0.48, layer="REBAR_STIRRUP")
+        cad_dot(msp, x_ft, _y_f4_sloped(x_ft) - 0.95, r=0.48, layer="REBAR_STIRRUP")
+    # f5 side face dots + f7 hairpin shear links (at exact xf7_heel = ha + 0.45*L_heel!)
     for xe in (x_fl_in + 0.90, x_fr_in - 0.90):
         for k in range(3):
             y_f5_lo = ay0 + cf_p + 1.3
-            y_f5_hi = max(y_f5_lo + 2.0, y_fe - cf_p - 1.8)
+            y_f5_hi = max(y_f5_lo + 2.0, y_bot_edge_top - 1.8)
             cad_dot(msp, xe, y_f5_lo + k * (y_f5_hi - y_f5_lo) / 2.0, r=0.52, layer="REBAR_MAIN")
-    for xf7 in (ax0 + L_toe * 0.55 * sc_a, x_cl + (ha + L_heel * 0.45) * sc_a):
+    x_f7_heel = x_cl + (ha + L_heel * 0.45) * sc_a
+    for xf7 in (ax0 + L_toe * 0.55 * sc_a, x_f7_heel):
         y_f7_top = _y_f4_sloped(xf7) - 0.8
         cad_pl(msp, [(xf7 - 1.0, y_f7_top), (xf7, y_f7_top), (xf7, ay0 + cf_p + 0.4), (xf7 - 1.0, ay0 + cf_p + 0.4)], layer="REBAR_STIRRUP")
-    # Shaft vertical s1, s1a (2nd layer curtailed w/ 135° tick), s1b + s4 cross-links + s3/s3a dots
+    # Shaft vertical s1, s1a, s1b + ACTUAL s3/s3a horizontal bar dots + s4 horizontal cross-links (#28)!
     cs_p = max(1.2, cov_s * sc_a)
-    cad_pl(msp, [(x_cl + ha * sc_a - cs_p + 4.5, ay0 + cf_p + 3.5), (x_cl + ha * sc_a - cs_p, ay0 + cf_p + 3.5),
-                 (x_cl + ha * sc_a - cs_p, y_ct - cs_p), (x_cl + ha * sc_a - cs_p - 4.5, y_ct - cs_p)], layer="REBAR_MAIN")
+    x_sh_e = x_cl + ha * sc_a - cs_p
+    x_sh_f = x_cl - ha * sc_a + cs_p
+    cad_pl(msp, [(x_sh_e + 4.5, ay0 + cf_p + 3.5), (x_sh_e, ay0 + cf_p + 3.5),
+                 (x_sh_e, y_ct - cs_p), (x_sh_e - 4.5, y_ct - cs_p)], layer="REBAR_MAIN")
     y_s1a_top = y_fm + Hs * 0.62 * sc_a
-    cad_pl(msp, [(x_cl + ha * sc_a - cs_p - 2.0, ay0 + cf_p + 5.0), (x_cl + ha * sc_a - cs_p - 2.0, y_s1a_top),
-                 (x_cl + ha * sc_a - cs_p - 3.6, y_s1a_top + 1.6)], layer="REBAR_MAIN")
-    cad_pl(msp, [(x_cl - ha * sc_a + cs_p - 3.5, ay0 + cf_p + 3.5), (x_cl - ha * sc_a + cs_p, ay0 + cf_p + 3.5),
-                 (x_cl - ha * sc_a + cs_p, y_ct - cs_p), (x_cl - ha * sc_a + cs_p + 3.5, y_ct - cs_p)], layer="REBAR_MAIN")
-    # K-185 distribution tracks & outside callout bubbles (M-14, M-15: guaranteed non-overlapping spacing on ALL footing sizes!)
+    cad_pl(msp, [(x_sh_e - 2.0, ay0 + cf_p + 5.0), (x_sh_e - 2.0, y_s1a_top),
+                 (x_sh_e - 3.6, y_s1a_top + 1.6)], layer="REBAR_MAIN")
+    cad_pl(msp, [(x_sh_f - 3.5, ay0 + cf_p + 3.5), (x_sh_f, ay0 + cf_p + 3.5),
+                 (x_sh_f, y_ct - cs_p), (x_sh_f + 3.5, y_ct - cs_p)], layer="REBAR_MAIN")
+    n_sh_dots = 8
+    y_s3_dots: list[float] = []
+    for kh in range(n_sh_dots):
+        yh_s = y_fm + 3.5 + kh * max(6.0, (y_cb - y_fm - 7.0)) / max(1, n_sh_dots - 1)
+        y_s3_dots.append(yh_s)
+        # s3 earth-face horizontal bar dot & s3a front-face horizontal bar dot
+        cad_dot(msp, x_sh_e - 0.85, yh_s, r=0.48, layer="REBAR_STIRRUP")
+        cad_dot(msp, x_sh_f + 0.85, yh_s, r=0.48, layer="REBAR_STIRRUP")
+        # s4 horizontal wall cross-links at alternate tiers!
+        if kh % 2 == 1:
+            cad_line(msp, x_sh_f + 0.85, yh_s, x_sh_e - 0.85, yh_s, layer="REBAR_STIRRUP")
+    # K-185 distribution tracks & outside callout bubbles — exact targets for f1, f3, f7, s3, s3a, s4 (#28)!
     cad_k185_dist_track(msp, ay0 - 6.5, [x_fl_out, x_fr_out], end_arrow=True)
     x_f1_b = ax0 + L_ftg * sc_a * 0.26
     x_f2a_b = max(x_f1_b + 10.5, x_f2a_end + 10.0)
     x_f2_b = max(x_f2a_b + 10.5, ax0 + L_ftg * sc_a * 0.74)
-    cad_callout_bubble(msp, "f1", x_f1_b, ay0 - 13.5, x_f1_b, ay0 - 6.5, r=2.5, arrow=False)
+    cad_callout_bubble(msp, "f1", x_f1_b, ay0 - 13.5, x_f1_b, ay0 + cf_p + 0.95, r=2.5)
     cad_callout_bubble(msp, "f2a", x_f2a_b, ay0 - 13.5, x_f2a_end, ay0 + cf_p + 1.5, r=2.5)
     cad_callout_bubble(msp, "f2", x_f2_b, ay0 - 13.5, x_f2_b, ay0 + cf_p, r=2.5)
     x_s3_bub = x_cl + ha * sc_a + 15.0
-    y_s3_bub = y_fm + max(19.0, Hs * 0.36 * sc_a)
-    x_f4_hit = x_cl + (ha + L_heel * 0.36) * sc_a
+    y_s3_hit = y_s3_dots[2]
+    y_s4_hit = y_s3_dots[1]
+    x_f4_hit = x_cl + (ha + L_heel * 0.30) * sc_a
     x_f4_bub = max(x_s3_bub + 12.5, x_f4_hit)
+    x_f3_hit = x_cl + (ha + L_heel * 0.72) * sc_a
     cad_callout_bubble(msp, "f4", x_f4_bub, y_fm + 11.5, x_f4_hit, _y_f4_sloped(x_f4_hit), r=2.5)
     cad_callout_bubble(msp, "f4a", x_f4a_end - 22.0, y_fm + 4.5, x_f4a_end, y_f4a_hit, r=2.5)
-    y_f5_mid = 0.5 * (ay0 + cf_p + 1.3 + max(ay0 + cf_p + 3.3, y_fe - cf_p - 1.8))
+    cad_callout_bubble(msp, "f3", x_f3_hit + 6.0, y_fm + 11.5, x_f3_hit, _y_f4_sloped(x_f3_hit) - 0.95, r=2.5)
+    y_f5_mid = 0.5 * (ay0 + cf_p + 1.3 + max(ay0 + cf_p + 3.3, y_bot_edge_top - 1.8))
     cad_callout_bubble(msp, "f5", ax0 - 12.0, y_f5_mid, x_fl_in + 0.90, y_f5_mid, r=2.5)
-    x_f7_hit = x_cl + (ha + L_heel * 0.52) * sc_a
-    x_f7_bub = max(x_f4_bub + 10.0, x_f7_hit + 6.0)
-    cad_callout_bubble(msp, "f7", x_f7_bub, y_fm + 22.0, x_f7_hit, _y_f4_sloped(x_f7_hit) - 0.8, r=2.5)
-    cad_callout_bubble(msp, "s1", x_s3_bub, y_cb - 8.0, x_cl + ha * sc_a - cs_p, y_cb - 8.0, r=2.5)
-    cad_callout_bubble(msp, "s1a", x_s3_bub, y_s1a_top + 2.0, x_cl + ha * sc_a - cs_p - 2.0, y_s1a_top, r=2.5)
-    cad_callout_bubble(msp, "s1b", x_cl - ha * sc_a - 16.0, y_cb - 12.0, x_cl - ha * sc_a + cs_p, y_cb - 12.0, r=2.5)
-    cad_callout_bubble(msp, "s3", x_s3_bub, y_s3_bub, x_cl + ha * sc_a - cs_p, y_s3_bub, r=2.5)
-    cad_callout_bubble(msp, "s3a", x_cl - ha * sc_a - 16.0, y_s3_bub, x_cl - ha * sc_a + cs_p, y_s3_bub, r=2.5)
+    # Bubble (f7) aligned DIRECTLY onto the drawn f7 shear link at x_f7_heel (#28)!
+    y_f7_mid = 0.5 * (ay0 + cf_p + 0.4 + _y_f4_sloped(x_f7_heel) - 0.8)
+    x_f7_bub = max(x_f4_bub + 10.0, x_f7_heel + 2.0)
+    cad_callout_bubble(msp, "f7", x_f7_bub, y_fm + 22.0, x_f7_heel, y_f7_mid, r=2.5)
+    cad_callout_bubble(msp, "s1", x_s3_bub, y_cb - 8.0, x_sh_e, y_cb - 8.0, r=2.5)
+    cad_callout_bubble(msp, "s1a", x_s3_bub, y_s1a_top + 2.0, x_sh_e - 2.0, y_s1a_top, r=2.5)
+    cad_callout_bubble(msp, "s1b", x_cl - ha * sc_a - 16.0, y_cb - 12.0, x_sh_f, y_cb - 12.0, r=2.5)
+    cad_callout_bubble(msp, "s3", x_s3_bub, y_s3_hit, x_sh_e - 0.85, y_s3_hit, r=2.5)
+    cad_callout_bubble(msp, "s3a", x_cl - ha * sc_a - 16.0, y_s3_hit, x_sh_f + 0.85, y_s3_hit, r=2.5)
+    _x_s4_bub = (x_cl - ha * sc_a - 23.5) if abs(y_s3_hit - y_s4_hit) < 6.5 else (x_cl - ha * sc_a - 16.0)
+    cad_callout_bubble(msp, "s4", _x_s4_bub, y_s4_hit, x_cl, y_s4_hit, r=2.5)
     # Dashed Detail-1 callout box around Cap + Dirt Wall
     cad_rect(msp, x_cl - (ha + cap_fp) * sc_a - 3.5, y_cb - 5.0, (cap_w + 600.0) * sc_a + 7.0, (cap_d + H_dw) * sc_a + 9.0, layer="CONC_HIDDEN")
     cad_callout_bubble(msp, "1", x_cl - ha * sc_a - 18.0, y_ct + 14.0, x_cl - (ha + cap_fp) * sc_a - 3.5, y_ct + 14.0, r=3.4, arrow=False)
@@ -2287,9 +2523,10 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     # =========================================================================
     # VIEW 2 (BOTTOM-LEFT): PLAN OF ABUTMENT FOOTING REBAR (SCALE 1:75)
     # =========================================================================
-    sc_p = min(1.0 / 75.0, 145.0 / max(12500.0, L_ftg), 185.0 / max(8400.0, W))
+    W_ftg_2 = float(spec.get("W_ftg") or W)
+    sc_p = min(1.0 / 75.0, 145.0 / max(12500.0, L_ftg), 185.0 / max(8400.0, W_ftg_2))
     px0, py0 = 54.0, 108.0
-    pw, ph = L_ftg * sc_p, W * sc_p
+    pw, ph = L_ftg * sc_p, W_ftg_2 * sc_p
     cad_rect(msp, px0, py0, pw, ph, layer="CONC_OUTLINE")
     xs_l, xs_r = px0 + L_toe * sc_p, px0 + (L_toe + ab_t) * sc_p
     cad_line(msp, xs_l, py0, xs_l, py0 + ph, layer="CONC_HIDDEN")
@@ -2539,33 +2776,35 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     cad_dim_v(msp, pi_y + 2.0, pi_y + 24.0, pi_x + pd_s + 7.0, pi_x + pd_s, "500", h=1.5, left=False)
     cad_leader_arrow(msp, pi_x + pd_s * 0.65, pi_y + 40.5, pi_x + pd_s + 8.0, pi_y + 47.0, pi_x + pd_s + 14.0,
                      ["8 DIA MESH TYPE 'm1'", "IN 2 LAYERS (@20 & 100)"], h=1.35)
-    cad_leader_arrow(msp, pi_x + 4.2, pi_y + 28.0, pi_x - 8.0, pi_y + 28.0, pi_x - 14.0, ["32 DIA @ 100 C/C", "(L-L & T-T)"], h=1.35)
-    cad_leader_arrow(msp, pi_x + 4.2, pi_y + 15.5, pi_x - 8.0, pi_y + 15.5, pi_x - 14.0, ["10 DIA @ 150 C/C", "BINDERS"], h=1.35)
+    b = spec["bars"]
+    cad_leader_arrow(msp, pi_x + 4.2, pi_y + 28.0, pi_x - 8.0, pi_y + 28.0, pi_x - 14.0, [f"{b['P1']['dia']} DIA @ {b['P1']['spacing']} C/C", "(L-L & T-T)"], h=1.35)
+    cad_leader_arrow(msp, pi_x + 4.2, pi_y + 15.5, pi_x - 8.0, pi_y + 15.5, pi_x - 14.0, [f"{b['P3']['dia']} DIA @ {b['P3']['spacing']} C/C", "BINDERS"], h=1.35)
     cad_title_underlined(msp, "SECTION I-I (PEDESTAL)", "(SCALE 1:25)", pi_x + pd_s * 0.5, pi_y - 10.0, h=1.8)
 
     # =========================================================================
     # TABLES (RIGHT): DIRT WALL + FOOTING + SHAFT + CAP REINFORCEMENT SCHEDULES!
     # =========================================================================
-    b = spec["bars"]
     dw_rows = [
         ("d1", str(b["d1"]["dia"]), b["d1"]["spacing_spec"], "u_vert"),
         ("d2", str(b["d2"]["dia"]), b["d2"]["spacing_spec"], "z_vert"),
         ("d3", str(b["d3"]["dia"]), b["d3"]["spacing_spec"], "u_up"),
         ("d4", str(b["d4"]["dia"]), b["d4"]["spacing_spec"], "u_up"),
         ("d5", str(b["d5"]["dia"]), b["d5"]["spacing_spec"], "u_dn"),
-        ("d6", str(b["d6"]["dia"]), "2L @ 500 (3 LYR)", "stirrup_2"),
+        ("d6", str(b["d6"]["dia"]), f"2L @ {b['d6']['spacing']} (3 LYR)", "stirrup_2"),
         ("d7", str(b["d7"]["dia"]), b["d7"]["spacing_spec"], "straight"),
         ("d8", str(b["d8"]["dia"]), b["d8"]["spacing_spec"], "brk_loop"),
     ]
     _draw_bar_schedule_table(msp, 514.0, 566.0, [15.0, 14.0, 56.0, 34.0], "DIRT WALL SCHEDULE:-", dw_rows, row_h=9.0)
 
+    f4_ico = "u_dn" if ftg_prof_s2 == "flat" else ("stepped_u" if ftg_prof_s2 == "stepped" else "sloped_u")
+    f4a_ico = "l_dn" if ftg_prof_s2 == "flat" else ("stepped_l" if ftg_prof_s2 == "stepped" else "sloped_l")
     main_rows = [
         ("f1", str(b["f1"]["dia"]), b["f1"]["spacing_spec"], "u_up"),
         ("f2", str(b["f2"]["dia"]), f"{b['f2']['spacing']} C/C (ALT f2a)", "u_up"),
         ("f2a", str(b["f2a"]["dia"]), f"{b['f2a']['spacing']} C/C (ALT f2)", "l_up"),
         ("f3", str(b["f3"]["dia"]), b["f3"]["spacing_spec"], "u_dn"),
-        ("f4", str(b["f4"]["dia"]), f"{b['f4']['spacing']} C/C (ALT f4a)", "sloped_u"),
-        ("f4a", str(b["f4a"]["dia"]), f"{b['f4a']['spacing']} C/C (ALT f4)", "sloped_l"),
+        ("f4", str(b["f4"]["dia"]), f"{b['f4']['spacing']} C/C (ALT f4a)", f4_ico),
+        ("f4a", str(b["f4a"]["dia"]), f"{b['f4a']['spacing']} C/C (ALT f4)", f4a_ico),
         ("f5", str(b["f5"]["dia"]), b["f5"]["spacing_spec"], "u_dn"),
         ("f6", str(b["f6"]["dia"]), b["f6"]["spacing_spec"], "u_dn"),
         ("f7", str(b["f7"]["dia"]), f"LINKS {b['f7']['spacing']}x{b['f7']['spacing']}", "link_v"),
@@ -2632,12 +2871,23 @@ def generate_sheet_03_return_stoppers(spec: dict[str, Any], out_path: Path) -> d
     yr_fe, yr_fm = ry0 + fe * sc_r, ry0 + fm * sc_r
     yr_ct = ry0 + (fm + Hs + cap_d) * sc_r
     yr_frl = ry0 + H_tot * sc_r
-    # Outline: Footing + Shaft (dashed) + Cap + Dirt wall + Return Wall
+    # Outline: Footing (flat / stepped / sloped!) + Shaft + Cap + Dirt wall + Return Wall (#26)
+    ftg_prof_s3 = str(spec.get("footing_profile") or "sloped").strip().lower()
+    step_col_s3 = min(float(spec.get("footing_collar_mm") or 220.0), 0.35 * L_toe, 0.35 * L_heel)
+    if ftg_prof_s3 == "flat" or abs(fm - fe) < 1.0:
+        toe_prof_pts = [(rx0 + L_toe * sc_r, yr_fm), (rx0, yr_fm)]
+        heel_hid_pts = [(rx0 + L_toe * sc_r, yr_fm), (xr_e, yr_fm)]
+    elif ftg_prof_s3 == "stepped":
+        toe_prof_pts = [(rx0 + L_toe * sc_r, yr_fm), (rx0 + (L_toe - step_col_s3) * sc_r, yr_fm), (rx0 + (L_toe - step_col_s3) * sc_r, yr_fe), (rx0, yr_fe)]
+        heel_hid_pts = [(rx0 + L_toe * sc_r, yr_fm), (xr_s + step_col_s3 * sc_r, yr_fm), (xr_s + step_col_s3 * sc_r, yr_fe), (xr_e, yr_fe)]
+    else:
+        toe_prof_pts = [(rx0 + L_toe * sc_r, yr_fm), (rx0, yr_fe)]
+        heel_hid_pts = [(rx0 + L_toe * sc_r, yr_fm), (xr_s, yr_fm), (xr_e, yr_fe)]
     cad_pl(msp, [(rx0, ry0), (xr_e, ry0), (xr_e, yr_frl), (xr_s + (cap_bp - dw_t) * sc_r, yr_frl),
                  (xr_s + (cap_bp - dw_t) * sc_r, yr_ct), (rx0 + (L_toe - cap_fp) * sc_r, yr_ct),
                  (rx0 + (L_toe - cap_fp) * sc_r, ry0 + (fm + Hs) * sc_r),
-                 (rx0 + L_toe * sc_r, ry0 + (fm + Hs) * sc_r), (rx0 + L_toe * sc_r, yr_fm), (rx0, yr_fe)], layer="CONC_OUTLINE", close=True)
-    cad_pl(msp, [(rx0 + L_toe * sc_r, yr_fm), (xr_s, yr_fm), (xr_e, yr_fe)], layer="CONC_HIDDEN")
+                 (rx0 + L_toe * sc_r, ry0 + (fm + Hs) * sc_r), *toe_prof_pts], layer="CONC_OUTLINE", close=True)
+    cad_pl(msp, heel_hid_pts, layer="CONC_HIDDEN")
     # Return wall rep bars: r1/r2a/r3a start strictly INSIDE dirt wall front face (x_dw_front_r — zero protrusion!)
     x_dw_front_r = xr_s + (cap_bp - dw_t) * sc_r + 2.0
     cad_pl(msp, [(x_dw_front_r, yr_frl - 12.0), (x_dw_front_r, yr_frl - 2.5), (xr_e - 2.5, yr_frl - 2.5), (xr_e - 2.5, yr_frl - 18.0)], layer="REBAR_MAIN")  # r1
@@ -2853,29 +3103,29 @@ def generate_sheet_03_return_stoppers(spec: dict[str, Any], out_path: Path) -> d
     # =========================================================================
     b = spec["bars"]
     st_rows = [
-        ("Ts1", str(b["Ts1"]["dia"]), "5 NOS./STOP.", "u_up"),
+        ("Ts1", str(b["Ts1"]["dia"]), b["Ts1"]["spacing_spec"], "u_up"),
         ("Ts2", str(b["Ts2"]["dia"]), f"2L @ {b['Ts2']['spacing']} C/C", "stirrup_2"),
         ("Ts3", str(b["Ts3"]["dia"]), f"4L @ {b['Ts3']['spacing']} C/C", "stirrup_4x"),
-        ("Ts4", str(b["Ts4"]["dia"]), "3 NOS./STOP.", "u_dn"),
-        ("Ls1", str(b["Ls1"]["dia"]), "9 NOS./STOP.", "z_vert"),
-        ("Ls2", str(b["Ls2"]["dia"]), "2 NOS./STOP.", "u_dn"),
+        ("Ts4", str(b["Ts4"]["dia"]), b["Ts4"]["spacing_spec"], "u_dn"),
+        ("Ls1", str(b["Ls1"]["dia"]), b["Ls1"]["spacing_spec"], "z_vert"),
+        ("Ls2", str(b["Ls2"]["dia"]), b["Ls2"]["spacing_spec"], "u_dn"),
         ("Ls3", str(b["Ls3"]["dia"]), f"2L @ {b['Ls3']['spacing']} C/C", "stirrup_2"),
         ("Ls4", str(b["Ls4"]["dia"]), f"4L @ {b['Ls4']['spacing']} C/C", "stirrup_4x"),
     ]
     _draw_bar_schedule_table(msp, 502.0, 566.0, [16.0, 14.0, 52.0, 36.0], "SEISMIC STOPPERS (Ts & Ls):-", st_rows, row_h=9.6)
 
     rw_rows = [
-        ("r1", str(b["r1"]["dia"]), "4 NOS./WALL", "u_dn"),
+        ("r1", str(b["r1"]["dia"]), b["r1"]["spacing_spec"], "u_dn"),
         ("r2", str(b["r2"]["dia"]), b["r2"]["spacing_spec"], "u_up"),
         ("r2a", str(b["r2a"]["dia"]), b["r2a"]["spacing_spec"], "u_up"),
         ("r3", str(b["r3"]["dia"]), b["r3"]["spacing_spec"], "u_dn"),
         ("r3a", str(b["r3a"]["dia"]), b["r3a"]["spacing_spec"], "u_dn"),
         ("r4", str(b["r4"]["dia"]), b["r4"]["spacing_spec"], "u_vert"),
         ("r5", str(b["r5"]["dia"]), b["r5"]["spacing_spec"], "z_vert"),
-        ("r6", str(b["r6"]["dia"]), "4 NOS. (VAR.)", "u_vert"),
-        ("r7", str(b["r7"]["dia"]), "2 NOS./WALL", "straight"),
+        ("r6", str(b["r6"]["dia"]), b["r6"]["spacing_spec"], "u_vert"),
+        ("r7", str(b["r7"]["dia"]), b["r7"]["spacing_spec"], "straight"),
         ("r8", str(b["r8"]["dia"]), b["r8"]["spacing_spec"], "haunch_45"),
-        ("r9", str(b["r9"]["dia"]), "2 NOS./WALL", "straight"),
+        ("r9", str(b["r9"]["dia"]), b["r9"]["spacing_spec"], "straight"),
         ("r10", str(b["r10"]["dia"]), b["r10"]["spacing_spec"], "haunch_45"),
         ("r11", str(b["r11"]["dia"]), f"{b['r11']['spacing']}x{b['r11']['spacing']} C/C", "link_v"),
     ]

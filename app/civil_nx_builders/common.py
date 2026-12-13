@@ -23,6 +23,103 @@ CIVIL_NX_LOCK = threading.Lock()
 
 SOIL_SBC_DEFAULT = {"rock": 800.0, "dense": 400.0, "medium": 220.0, "soft": 90.0}
 SOIL_SUBGRADE_KS = {"rock": 60000.0, "dense": 30000.0, "medium": 16000.0, "soft": 7000.0}  # kN/m^3
+# Aligned 1:1 with Stage-1 `SOIL` table (`assets/Design Line Smart Bridge.html` L186-190)
+SOIL_STAGE1_PARAMS: dict[str, dict[str, float]] = {
+    "rock": {"sbc": 800.0, "fs": 250.0, "qb": 3500.0, "phi": 40.0, "c": 200.0, "gam": 24.0},
+    "dense": {"sbc": 400.0, "fs": 60.0, "qb": 3000.0, "phi": 36.0, "c": 0.0, "gam": 19.5},
+    "medium": {"sbc": 220.0, "fs": 40.0, "qb": 1500.0, "phi": 24.0, "c": 20.0, "gam": 18.0},
+    "soft": {"sbc": 90.0, "fs": 20.0, "qb": 400.0, "phi": 0.0, "c": 25.0, "gam": 16.0},
+}
+
+
+def normalize_abutment_kind(raw: Any) -> str:
+    """Normalize Stage-1 abutment type so both 'cfort' and 'counterfort' map cleanly to 'cfort'."""
+    s = str(raw or "wall").strip().lower()
+    if "cfort" in s or "counterfort" in s or "counter" in s:
+        return "cfort"
+    if "spill" in s:
+        return "spill"
+    return "wall"
+
+
+def grid_tributary_widths(coords: list[float]) -> list[float]:
+    """Compute exact 1D trapezoidal tributary widths for sorted (possibly non-uniform) grid coordinates."""
+    n = len(coords)
+    if n == 0:
+        return []
+    if n == 1:
+        return [1.0]
+    widths: list[float] = []
+    for idx in range(n):
+        left = 0.5 * (coords[idx] - coords[idx - 1]) if idx > 0 else 0.0
+        right = 0.5 * (coords[idx + 1] - coords[idx]) if idx < n - 1 else 0.0
+        widths.append(max(0.0, left + right))
+    return widths
+
+
+def soil_scaled_params(soil_key: str, sbc_kpa: float | None = None) -> dict[str, float]:
+    """Return Stage-1 aligned geotechnical parameters scaled proportionally when custom SBC is provided."""
+    sk = (soil_key or "medium").strip().lower()
+    base = dict(SOIL_STAGE1_PARAMS.get(sk, SOIL_STAGE1_PARAMS["medium"]))
+    ks_base = float(SOIL_SUBGRADE_KS.get(sk, 16000.0))
+    k_sbc = 1.0
+    if sbc_kpa is not None and float(sbc_kpa) > 0.0:
+        k_sbc = max(0.30, min(2.50, float(sbc_kpa) / max(1.0, base["sbc"])))
+        base["sbc"] = float(sbc_kpa)
+        base["fs"] = round(base["fs"] * k_sbc, 2)
+        base["qb"] = round(base["qb"] * k_sbc, 1)
+    base["ks"] = round(ks_base * k_sbc, 1)
+    return base
+
+
+def irc78_safe_pile_cap_kn(
+    d_pile: float,
+    l_embed_below_msl: float,
+    soil_key: str,
+    stage1_cap_kn: float = 0.0,
+    *,
+    sbc_kpa: float | None = None,
+    stage1_cap_is_explicit: bool = False,
+) -> float:
+    """IRC:78 Cl. 709.3 / IS:2911 Part 1/Sec 2 Safe Axial Pile Capacity (FS=2.5) strictly below Scour MSL.
+
+    Aligned with Stage-1 `SOIL` (`fs`, `qb`) and `sbc_kpa`; uses real embedment below `z_msl`
+    (zero capacity when scoured out) and NEVER inflates capacity via `max(q_calc, generic_fallback)`.
+    """
+    le = max(0.0, float(l_embed_below_msl))
+    if le <= 0.05 or d_pile <= 0.1:
+        return 0.0
+    sp = soil_scaled_params(soil_key, sbc_kpa)
+    q_skin = math.pi * d_pile * le * sp["fs"]
+    # End-bearing requires >= 1.5*D penetration below scour to mobilize full base resistance
+    end_mob = min(1.0, le / max(0.5, 1.5 * d_pile))
+    q_end = (math.pi * (d_pile ** 2) / 4.0) * sp["qb"] * end_mob
+    q_calc = round((q_skin + q_end) / 2.5, 0)
+    if stage1_cap_is_explicit and float(stage1_cap_kn or 0.0) > 10.0:
+        # Respect an explicit Stage-1 Qa without allowing stale/unphysical inflation above physics
+        return round(min(q_calc, float(stage1_cap_kn)), 0)
+    return q_calc
+
+
+def irc78_pile_uplift_cap_kn(
+    d_pile: float,
+    l_embed_below_msl: float,
+    l_total_m: float,
+    soil_key: str,
+    *,
+    sbc_kpa: float | None = None,
+    is_river: bool = True,
+) -> float:
+    """IS:2911 Part 1/Sec 2 / IRC:78 Safe Tension (Uplift) Capacity below Scour MSL (FS=2.5, 0.70 skin factor)."""
+    le = max(0.0, float(l_embed_below_msl))
+    if le <= 0.05 or d_pile <= 0.1:
+        return 0.0
+    sp = soil_scaled_params(soil_key, sbc_kpa)
+    q_skin = math.pi * d_pile * le * sp["fs"]
+    area_p = math.pi * (d_pile ** 2) / 4.0
+    gam_conc_eff = (25.0 - 9.81) if is_river else 25.0
+    w_pile_eff = area_p * max(le, float(l_total_m)) * gam_conc_eff
+    return round((0.70 * q_skin) / 2.5 + 0.85 * w_pile_eff, 0)
 
 
 def slugify(text: str) -> str:
@@ -134,6 +231,11 @@ class BridgeSpec:
     pier_pile_len_m: float = 15.0
     pier_cap_thk_m: float = 1.50
     pier_pile_cap_kn: float = 1100.0
+    pier_pile_cap_from_stage1: bool = False
+    pier_well_d_m: float = 6.0
+    pier_well_t_m: float = 0.85
+    pier_n_wells: int = 1
+    pier_well_len_m: float = 15.0
     abut_stem_t_m: float = 0.95
     abut_fnd_kind: str = "pile"
     abut_pile_dia_m: float = 1.00
@@ -142,6 +244,11 @@ class BridgeSpec:
     abut_pile_len_m: float = 12.0
     abut_cap_thk_m: float = 1.20
     abut_pile_cap_kn: float = 950.0
+    abut_pile_cap_from_stage1: bool = False
+    abut_well_d_m: float = 5.5
+    abut_well_t_m: float = 0.80
+    abut_n_wells: int = 1
+    abut_well_len_m: float = 12.0
     abut_foot_b_m: float = 0.0
     abut_foot_l_m: float = 0.0
     pier_foot_b_m: float = 0.0
@@ -413,62 +520,228 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     pier_cap_w = _num(g3d_p0.get("cap_w_m"), 2.10)
     pier_cap_d = _num(g3d_p0.get("cap_d_m"), 1.25)
 
-    auto_fnd_str = str(res.get("autoFound") or "").lower()
-    raw_pf_kind = str(g3d_pf.get("kind") or res_pf.get("type") or P.get("foundPier") or P.get("found") or "pile").lower()
-    if "pile" in raw_pf_kind or (raw_pf_kind == "auto" and ("pile" in auto_fnd_str or not auto_fnd_str)):
-        pier_fnd_kind = "pile"
-    elif "well" in raw_pf_kind or (raw_pf_kind == "auto" and "well" in auto_fnd_str):
-        pier_fnd_kind = "well"
-    elif "raft" in raw_pf_kind:
-        pier_fnd_kind = "raft"
+    # Properly extract autoFound chosen key — NEVER stringify the whole autoFound dict (whose `list` always contains "pile10")!
+    raw_auto_fnd = res.get("autoFound")
+    if isinstance(raw_auto_fnd, dict):
+        auto_pier_str = str(raw_auto_fnd.get("pier") or raw_auto_fnd.get("chosen") or raw_auto_fnd.get("kind") or "").strip().lower()
+        auto_abut_str = str(raw_auto_fnd.get("abut") or raw_auto_fnd.get("chosen") or raw_auto_fnd.get("kind") or "").strip().lower()
+    elif isinstance(raw_auto_fnd, str):
+        auto_pier_str = raw_auto_fnd.strip().lower()
+        auto_abut_str = auto_pier_str
     else:
-        pier_fnd_kind = "open"
+        auto_pier_str = ""
+        auto_abut_str = ""
+
+    def _resolve_fnd_kind(
+        g3d_f: dict[str, Any],
+        res_f: dict[str, Any],
+        p_specific: Any,
+        p_legacy: Any,
+        auto_chosen: str,
+        fallback: str = "pile",
+    ) -> str:
+        raw = str(
+            g3d_f.get("kind")
+            or res_f.get("kind")
+            or res_f.get("type")
+            or p_specific
+            or p_legacy
+            or ""
+        ).strip().lower()
+        if not raw or raw == "auto":
+            raw = auto_chosen or fallback
+        if "pile" in raw:
+            return "pile"
+        if "well" in raw:
+            return "well"
+        if "raft" in raw:
+            return "raft"
+        if "open" in raw or "spread" in raw or "pad" in raw or "foot" in raw:
+            return "open"
+        return fallback
+
+    def _first_pos_num(vals: list[Any], min_v: float, default: float) -> float:
+        for v in vals:
+            nv = _num(v, 0.0)
+            if nv >= min_v:
+                return nv
+        return default
+
+    def _factor_pile_grid(n_tot: int) -> tuple[int, int]:
+        n_c = max(4, int(n_tot))
+        if n_c <= 10:
+            nl = 2
+        elif n_c <= 15:
+            nl = 3
+        elif n_c <= 24:
+            nl = 4
+        else:
+            nl = min(8, max(4, int(round(math.sqrt(n_c)))))
+        nt = max(2, int(math.ceil(n_c / float(nl))))
+        return nl, nt
+
+    def _pile_dia_from_tag(tag: Any, default: float = 1.00) -> float:
+        m = re.search(r"pile(\d{2})", str(tag or "").lower())
+        if m:
+            cand = int(m.group(1)) / 10.0
+            if 0.6 <= cand <= 2.5:
+                return cand
+        return default
+
+    scour_val_m = _num(P.get("scour"), 4.0)
+    pier_fnd_kind = _resolve_fnd_kind(g3d_pf, res_pf, P.get("foundPier"), P.get("found"), auto_pier_str, fallback="pile")
 
     _p_pf_d = _num(P.get("pfD"), 0.0)
-    _g3d_pf_d = _num(g3d_pf.get("Dp"), _num(res_pf.get("Dp"), 1.00))
-    pier_pile_d = _p_pf_d if _p_pf_d > 0.30 else _g3d_pf_d
-    pier_nl = max(2, int(_num(g3d_pf.get("n_long"), 2)))
-    pier_nt = max(2, int(_num(g3d_pf.get("n_trans"), max(2, round(_num(res_pf.get("n"), 4) / pier_nl)))))
+    _g3d_pf_d = _num(g3d_pf.get("Dp"), _num(res_pf.get("Dp"), _pile_dia_from_tag(P.get("foundPier") or P.get("found") or auto_pier_str, 1.00)))
+    # Only map pfD to bored pile diameter when kind == "pile"; when kind == "well", pfD is Well Outer Diameter!
+    pier_pile_d = (_p_pf_d if 0.30 < _p_pf_d <= 3.0 else _g3d_pf_d) if pier_fnd_kind == "pile" else _g3d_pf_d
+    _g3d_has_pgrid = (g3d_pf.get("n_long") is not None) or (g3d_pf.get("n_trans") is not None)
+    _res_pf_n_unit = _num(res_pf.get("n"), 0.0)
+    _res_pf_n_units = max(1, int(_num(res_pf.get("nUnits"), 1)))
+    _res_pf_ntot = int(round(_res_pf_n_unit * _res_pf_n_units)) if _res_pf_n_unit > 0.0 else 4
+    if _g3d_has_pgrid:
+        pier_nl = max(2, int(_num(g3d_pf.get("n_long"), 2)))
+        pier_nt = max(2, int(_num(g3d_pf.get("n_trans"), max(2, int(math.ceil(_res_pf_ntot / float(pier_nl)))))))
+    else:
+        _res_nx = int(_num(res_pf.get("nx"), 0))
+        _res_ny = int(_num(res_pf.get("ny"), 0))
+        if _res_nx >= 2 and _res_ny >= 2:
+            pier_nl = _res_nx
+            pier_nt = _res_ny * _res_pf_n_units
+        else:
+            pier_nl, pier_nt = _factor_pile_grid(_res_pf_ntot)
     _p_pf_n = int(_num(P.get("pfN"), 0))
-    if _p_pf_n >= 4 and _p_pf_n != pier_nl * pier_nt:
-        pier_nl = 2 if _p_pf_n <= 10 else 3
-        pier_nt = max(2, int(math.ceil(_p_pf_n / float(pier_nl))))
+    if pier_fnd_kind == "pile" and _p_pf_n >= 4 and _p_pf_n != pier_nl * pier_nt:
+        pier_nl, pier_nt = _factor_pile_grid(_p_pf_n)
     _p_pf_len = _num(P.get("pfLen"), 0.0)
-    pier_plen = _p_pf_len if _p_pf_len >= 3.0 else _num(g3d_pf.get("Ltot_m"), _num(res_pf.get("Ltot"), 15.0))
-    _p_pf_t = _num(P.get("pfT"), 0.0)
-    pier_cthk = _p_pf_t if _p_pf_t >= 0.30 else _num(g3d_pf.get("cap_thk_m"), _num(res_pf.get("tc"), 1.50))
-    pier_q_safe = _num(res_pf.get("cap"), _num(res_pf.get("Qcap"), 1350.0 if pier_pile_d <= 1.05 else 1950.0))
-    if _p_pf_d > 0.30 and _g3d_pf_d > 0.30 and abs(_p_pf_d - _g3d_pf_d) > 0.03:
-        pier_q_safe = round(pier_q_safe * ((_p_pf_d / _g3d_pf_d) ** 1.6), 1)
+    pier_plen = _p_pf_len if _p_pf_len >= 3.0 else _first_pos_num([g3d_pf.get("Ltot_m"), res_pf.get("Ltot")], 3.0, 15.0)
+    pier_cthk = _first_pos_num(
+        [P.get("pfT"), g3d_pf.get("cap_h_m"), g3d_pf.get("cap_thk_m"), res_pf.get("tc"), res_pf.get("tf"), res_pf.get("capT")],
+        0.30,
+        1.50,
+    )
+    _raw_pf_qa = _first_pos_num([res_pf.get("Qa"), res_pf.get("cap"), res_pf.get("Qcap")], 10.0, 0.0)
+    pier_pile_cap_from_stage1 = _raw_pf_qa > 10.0
+    if pier_pile_cap_from_stage1:
+        pier_q_safe = _raw_pf_qa
+        if pier_fnd_kind == "pile" and 0.30 < _p_pf_d <= 3.0 and _g3d_pf_d > 0.30 and abs(_p_pf_d - _g3d_pf_d) > 0.03:
+            pier_q_safe = round(pier_q_safe * ((_p_pf_d / _g3d_pf_d) ** 1.6), 1)
+    else:
+        pier_q_safe = irc78_safe_pile_cap_kn(pier_pile_d, max(4.0, pier_plen - scour_val_m), soil_key, sbc_kpa=sbc_kpa)
     _p_pf_b = _num(P.get("pfB"), 0.0)
     _p_pf_l = _num(P.get("pfL"), 0.0)
-    pier_foot_b = _p_pf_b if _p_pf_b >= 1.0 else _num(g3d_pf.get("cap_w_long_m"), 0.0)
-    pier_foot_l = _p_pf_l if _p_pf_l >= 1.0 else _num(g3d_pf.get("cap_l_trans_m"), 0.0)
+    pier_foot_b = _p_pf_b if _p_pf_b >= 1.0 else _first_pos_num([g3d_pf.get("cap_w_long_m"), res_pf.get("B"), res_pf.get("capB")], 1.0, 0.0)
+    pier_foot_l = _p_pf_l if _p_pf_l >= 1.0 else _first_pos_num([g3d_pf.get("cap_l_trans_m"), res_pf.get("Lt"), res_pf.get("L"), res_pf.get("capL")], 1.0, 0.0)
 
-    raw_af_kind = str(g3d_af.get("kind") or res_af.get("type") or P.get("foundAbut") or pier_fnd_kind).lower()
-    abut_fnd_kind = "pile" if ("pile" in raw_af_kind or raw_af_kind == "auto") else ("well" if "well" in raw_af_kind else ("raft" if "raft" in raw_af_kind else "open"))
+    # Well Caisson dimensions for Pier (from pfD / pfNW / pfDf / g3d / res_pf)
+    pier_well_d = (
+        _p_pf_d if (pier_fnd_kind == "well" and _p_pf_d >= 2.5) else _first_pos_num(
+            [g3d_pf.get("D_well_m"), g3d_pf.get("D"), res_pf.get("D")],
+            2.5,
+            round(max(4.5, min(10.0, deck_w * 0.70)), 2),
+        )
+    )
+    pier_well_t = _first_pos_num(
+        [g3d_pf.get("t_stein_m"), g3d_pf.get("t"), res_pf.get("t")],
+        0.35,
+        round(min(0.35 * pier_well_d, max(0.60, 0.16 * pier_well_d)), 3),
+    )
+    _p_pw_nw = int(_num(P.get("pfNW"), 0))
+    pier_n_wells = max(
+        1,
+        min(
+            4,
+            _p_pw_nw
+            if (pier_fnd_kind == "well" and _p_pw_nw >= 1)
+            else int(_first_pos_num([g3d_pf.get("n_wells"), g3d_pf.get("nW"), res_pf.get("nW")], 1.0, 1.0 if deck_w <= 11.0 else 2.0)),
+        ),
+    )
+    pier_well_len = _first_pos_num(
+        [P.get("pfDf") if pier_fnd_kind == "well" else 0.0, _p_pf_len if pier_fnd_kind == "well" else 0.0, g3d_pf.get("Df_m"), g3d_pf.get("Hs_m"), g3d_pf.get("Ltot_m"), res_pf.get("Df"), res_pf.get("Hs")],
+        3.0,
+        max(10.0, scour_val_m * 1.5 + 4.0),
+    )
+
+    abut_fnd_kind = _resolve_fnd_kind(g3d_af, res_af, P.get("foundAbut"), P.get("found"), auto_abut_str, fallback=pier_fnd_kind)
     _p_ab_t = _num(P.get("abT"), 0.0) or _num(P.get("abutT"), 0.0)
     abut_stem_t = _p_ab_t if _p_ab_t > 0.30 else _num(g3d_a0.get("stem_thk_m"), _num(res_ab.get("ts"), 1.00 if h_gov > 7.5 else 0.95))
     _p_af_d = _num(P.get("afD"), 0.0)
-    _g3d_af_d = _num(g3d_af.get("Dp"), _num(res_af.get("Dp"), 1.00))
-    abut_pile_d = _p_af_d if _p_af_d > 0.30 else _g3d_af_d
-    abut_nl = max(2, int(_num(g3d_af.get("n_long"), 2)))
-    abut_nt = max(2, int(_num(g3d_af.get("n_trans"), max(3, round(_num(res_af.get("n"), 6) / abut_nl)))))
+    _g3d_af_d = _num(g3d_af.get("Dp"), _num(res_af.get("Dp"), _pile_dia_from_tag(P.get("foundAbut") or P.get("found") or auto_abut_str, 1.00)))
+    abut_pile_d = (_p_af_d if 0.30 < _p_af_d <= 3.0 else _g3d_af_d) if abut_fnd_kind == "pile" else _g3d_af_d
+    _g3d_has_agrid = (g3d_af.get("n_long") is not None) or (g3d_af.get("n_trans") is not None)
+    _res_af_n_unit = _num(res_af.get("n"), 0.0)
+    _res_af_n_units = max(1, int(_num(res_af.get("nUnits"), 1)))
+    _res_af_ntot = int(round(_res_af_n_unit * _res_af_n_units)) if _res_af_n_unit > 0.0 else 6
+    if _g3d_has_agrid:
+        abut_nl = max(2, int(_num(g3d_af.get("n_long"), 2)))
+        abut_nt = max(2, int(_num(g3d_af.get("n_trans"), max(3, int(math.ceil(_res_af_ntot / float(abut_nl)))))))
+    else:
+        _res_anx = int(_num(res_af.get("nx"), 0))
+        _res_any = int(_num(res_af.get("ny"), 0))
+        if _res_anx >= 2 and _res_any >= 2:
+            abut_nl = _res_anx
+            abut_nt = _res_any * _res_af_n_units
+        else:
+            abut_nl, abut_nt = _factor_pile_grid(_res_af_ntot)
     _p_af_n = int(_num(P.get("afN"), 0))
-    if _p_af_n >= 4 and _p_af_n != abut_nl * abut_nt:
-        abut_nl = 2 if _p_af_n <= 10 else 3
-        abut_nt = max(2, int(math.ceil(_p_af_n / float(abut_nl))))
+    if abut_fnd_kind == "pile" and _p_af_n >= 4 and _p_af_n != abut_nl * abut_nt:
+        abut_nl, abut_nt = _factor_pile_grid(_p_af_n)
     _p_af_len = _num(P.get("afLen"), 0.0)
-    abut_plen = _p_af_len if _p_af_len >= 3.0 else _num(g3d_af.get("Ltot_m"), _num(res_af.get("Ltot"), 12.0))
-    _p_af_t = _num(P.get("afT"), 0.0)
-    abut_cthk = _p_af_t if _p_af_t >= 0.30 else _num(g3d_af.get("cap_thk_m"), _num(res_af.get("tc"), 2.00 if (abut_fnd_kind in ("open", "raft") and span_len_single >= 35.0) else 1.20))
-    abut_q_safe = _num(res_af.get("cap"), _num(res_af.get("Qcap"), 1300.0 if abut_pile_d <= 1.05 else 1850.0))
-    if _p_af_d > 0.30 and _g3d_af_d > 0.30 and abs(_p_af_d - _g3d_af_d) > 0.03:
-        abut_q_safe = round(abut_q_safe * ((_p_af_d / _g3d_af_d) ** 1.6), 1)
+    abut_plen = _p_af_len if _p_af_len >= 3.0 else _first_pos_num([g3d_af.get("Ltot_m"), res_af.get("Ltot")], 3.0, 12.0)
+    abut_cthk = _first_pos_num(
+        [P.get("afT"), g3d_af.get("cap_h_m"), g3d_af.get("cap_thk_m"), res_af.get("tc"), res_af.get("tf"), res_af.get("capT")],
+        0.30,
+        2.00 if (abut_fnd_kind in ("open", "raft") and span_len_single >= 35.0) else 1.20,
+    )
+    _raw_af_qa = _first_pos_num([res_af.get("Qa"), res_af.get("cap"), res_af.get("Qcap")], 10.0, 0.0)
+    abut_pile_cap_from_stage1 = _raw_af_qa > 10.0
+    if abut_pile_cap_from_stage1:
+        abut_q_safe = _raw_af_qa
+        if abut_fnd_kind == "pile" and 0.30 < _p_af_d <= 3.0 and _g3d_af_d > 0.30 and abs(_p_af_d - _g3d_af_d) > 0.03:
+            abut_q_safe = round(abut_q_safe * ((_p_af_d / _g3d_af_d) ** 1.6), 1)
+    else:
+        abut_q_safe = irc78_safe_pile_cap_kn(abut_pile_d, max(4.0, abut_plen - scour_val_m * 0.6), soil_key, sbc_kpa=sbc_kpa)
     _p_af_b = _num(P.get("afB"), 0.0)
     _p_af_l = _num(P.get("afL"), 0.0)
-    abut_foot_b = _p_af_b if _p_af_b >= 1.0 else _num(g3d_af.get("cap_w_long_m"), round(max(5.5, 0.78 * (h_gov + 3.2)), 2) if abut_fnd_kind in ("open", "raft") else 0.0)
-    abut_foot_l = _p_af_l if _p_af_l >= 1.0 else _num(g3d_af.get("cap_l_trans_m"), deck_w if abut_fnd_kind in ("open", "raft") else 0.0)
+    abut_foot_b = _p_af_b if _p_af_b >= 1.0 else _first_pos_num(
+        [g3d_af.get("cap_w_long_m"), res_af.get("B"), res_af.get("capB")],
+        1.0,
+        round(max(5.5, 0.78 * (h_gov + 3.2)), 2) if abut_fnd_kind in ("open", "raft") else 0.0,
+    )
+    abut_foot_l = _p_af_l if _p_af_l >= 1.0 else _first_pos_num(
+        [g3d_af.get("cap_l_trans_m"), res_af.get("Lt"), res_af.get("L"), res_af.get("capL")],
+        1.0,
+        deck_w if abut_fnd_kind in ("open", "raft") else 0.0,
+    )
+
+    # Well Caisson dimensions for Abutment (from afD / afNW / afDf / g3d / res_af)
+    abut_well_d = (
+        _p_af_d if (abut_fnd_kind == "well" and _p_af_d >= 2.5) else _first_pos_num(
+            [g3d_af.get("D_well_m"), g3d_af.get("D"), res_af.get("D")],
+            2.5,
+            round(max(4.5, min(9.5, deck_w * 0.65)), 2),
+        )
+    )
+    abut_well_t = _first_pos_num(
+        [g3d_af.get("t_stein_m"), g3d_af.get("t"), res_af.get("t")],
+        0.35,
+        round(min(0.35 * abut_well_d, max(0.60, 0.16 * abut_well_d)), 3),
+    )
+    _p_aw_nw = int(_num(P.get("afNW"), 0))
+    abut_n_wells = max(
+        1,
+        min(
+            4,
+            _p_aw_nw
+            if (abut_fnd_kind == "well" and _p_aw_nw >= 1)
+            else int(_first_pos_num([g3d_af.get("n_wells"), g3d_af.get("nW"), res_af.get("nW")], 1.0, 1.0 if deck_w <= 11.0 else 2.0)),
+        ),
+    )
+    abut_well_len = _first_pos_num(
+        [P.get("afDf") if abut_fnd_kind == "well" else 0.0, _p_af_len if abut_fnd_kind == "well" else 0.0, g3d_af.get("Df_m"), g3d_af.get("Hs_m"), g3d_af.get("Ltot_m"), res_af.get("Df"), res_af.get("Hs")],
+        3.0,
+        max(9.0, scour_val_m * 1.2 + 3.5),
+    )
 
     default_bw = 0.30 if btype == "psci" else 0.40
     default_ncab = 6 if (btype in ("psci", "box") and span_len_single >= 36.0) else (4 if (btype in ("psci", "box") and span_len_single >= 25.0) else max(2, math.ceil(_num(S.get("nStr"), 36) / 12.0)))
@@ -579,6 +852,11 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         pier_pile_len_m=pier_plen,
         pier_cap_thk_m=pier_cthk,
         pier_pile_cap_kn=pier_q_safe,
+        pier_pile_cap_from_stage1=pier_pile_cap_from_stage1,
+        pier_well_d_m=pier_well_d,
+        pier_well_t_m=pier_well_t,
+        pier_n_wells=pier_n_wells,
+        pier_well_len_m=pier_well_len,
         abut_stem_t_m=abut_stem_t,
         abut_fnd_kind=abut_fnd_kind,
         abut_pile_dia_m=abut_pile_d,
@@ -587,6 +865,11 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         abut_pile_len_m=abut_plen,
         abut_cap_thk_m=abut_cthk,
         abut_pile_cap_kn=abut_q_safe,
+        abut_pile_cap_from_stage1=abut_pile_cap_from_stage1,
+        abut_well_d_m=abut_well_d,
+        abut_well_t_m=abut_well_t,
+        abut_n_wells=abut_n_wells,
+        abut_well_len_m=abut_well_len,
         abut_foot_b_m=abut_foot_b,
         abut_foot_l_m=abut_foot_l,
         pier_foot_b_m=pier_foot_b,
@@ -1475,6 +1758,392 @@ def table_rows(resp: dict[str, Any], table_name: str) -> tuple[list[str], list[l
         if isinstance(blk, dict) and "HEAD" in blk and "DATA" in blk:
             return list(blk["HEAD"]), list(blk["DATA"])
     return [], []
+
+
+def extract_footing_spring_resultants(
+    mc: MidasConnector,
+    spring_nodes_uv: list[list[float]],
+) -> dict[str, Any]:
+    """Query MIDAS Civil NX REACTIONG on footing Winkler spring nodes and integrate (P, Mx, My, H, min_fz)."""
+    out: dict[str, Any] = {
+        "has_data": False,
+        "P_sls_norm": 0.0,
+        "Mx_sls_norm": 0.0,
+        "My_sls_norm": 0.0,
+        "H_sls_norm": 0.0,
+        "P_sls_seis": 0.0,
+        "Mx_sls_seis": 0.0,
+        "My_sls_seis": 0.0,
+        "H_sls_seis": 0.0,
+        "P_uls": 0.0,
+        "min_spring_fz_sls": 99999.0,
+    }
+    if not spring_nodes_uv:
+        return out
+    uv_by_nid: dict[int, tuple[float, float]] = {}
+    nids: list[int] = []
+    for item in spring_nodes_uv:
+        if len(item) >= 3:
+            nid = int(item[0])
+            uv_by_nid[nid] = (float(item[1]), float(item[2]))
+            nids.append(nid)
+    if not nids:
+        return out
+    r = query_table(
+        mc,
+        "REACTIONG",
+        nids,
+        [
+            "SLS_70R(CB:max)", "SLS_70R(CB:min)",
+            "SLS_CLSA(CB:max)", "SLS_CLSA(CB:min)",
+            "ULS_70R(CB:max)", "ULS_70R(CB:min)",
+            "ULS_EQX(CB:max)", "ULS_EQX(CB:min)",
+            "ULS_EQY(CB:max)", "ULS_EQY(CB:min)",
+        ],
+    )
+    hd, dt = table_rows(r, "REACTIONG")
+    if not dt or "Node" not in hd or "Load" not in hd or "FZ" not in hd:
+        return out
+    ni = hd.index("Node")
+    li = hd.index("Load")
+    fxi = hd.index("FX") if "FX" in hd else -1
+    fyi = hd.index("FY") if "FY" in hd else -1
+    fzi = hd.index("FZ")
+
+    by_lc: dict[str, dict[str, float]] = {}
+    for rw in dt:
+        nid = int(to_float(rw[ni]) or 0)
+        if nid not in uv_by_nid:
+            continue
+        lc = str(rw[li])
+        fx = to_float(rw[fxi]) or 0.0 if fxi >= 0 else 0.0
+        fy = to_float(rw[fyi]) or 0.0 if fyi >= 0 else 0.0
+        fz = to_float(rw[fzi]) or 0.0
+        u_i, v_i = uv_by_nid[nid]
+        acc = by_lc.setdefault(lc, {"fz": 0.0, "fx": 0.0, "fy": 0.0, "mx": 0.0, "my": 0.0, "min_fz": 99999.0})
+        acc["fz"] += fz
+        acc["fx"] += fx
+        acc["fy"] += fy
+        acc["mx"] += fz * u_i
+        acc["my"] += fz * v_i
+        acc["min_fz"] = min(acc["min_fz"], fz)
+
+    if not by_lc:
+        return out
+    out["has_data"] = True
+    for lc, acc in by_lc.items():
+        p_val = max(0.0, acc["fz"])
+        h_val = math.hypot(acc["fx"], acc["fy"])
+        mx_val = abs(acc["mx"])
+        my_val = abs(acc["my"])
+        if "SLS_" in lc:
+            out["P_sls_norm"] = max(out["P_sls_norm"], p_val)
+            out["Mx_sls_norm"] = max(out["Mx_sls_norm"], mx_val)
+            out["My_sls_norm"] = max(out["My_sls_norm"], my_val)
+            out["H_sls_norm"] = max(out["H_sls_norm"], h_val)
+            out["min_spring_fz_sls"] = min(out["min_spring_fz_sls"], acc["min_fz"])
+        elif "EQ" in lc:
+            # Scale ULS seismic combo reactions back to SLS seismic (IRC:6 factor 1.50)
+            sf = 1.0 / 1.50
+            out["P_sls_seis"] = max(out["P_sls_seis"], p_val * sf)
+            out["Mx_sls_seis"] = max(out["Mx_sls_seis"], mx_val * sf)
+            out["My_sls_seis"] = max(out["My_sls_seis"], my_val * sf)
+            out["H_sls_seis"] = max(out["H_sls_seis"], h_val * sf)
+            out["P_uls"] = max(out["P_uls"], p_val)
+        elif "ULS_" in lc:
+            out["P_uls"] = max(out["P_uls"], p_val)
+    return out
+
+
+def evaluate_open_raft_foundation(
+    *,
+    side: str,  # "pier" or "abutment"
+    fnd_kind: str,  # "open" or "raft"
+    B_m: float,
+    L_m: float,
+    t_cap_m: float,
+    P_sls_norm_kN: float,
+    Mx_sls_norm_kNm: float,
+    My_sls_norm_kNm: float,
+    H_sls_norm_kN: float,
+    P_sls_seis_kN: float,
+    Mx_sls_seis_kNm: float,
+    My_sls_seis_kNm: float,
+    H_sls_seis_kN: float,
+    P_uls_kN: float,
+    M_uls_kNm: float,
+    soil_key: str,
+    sbc_kpa: float,
+    is_river: bool,
+    fck_s: float,
+    col_b_m: float,
+    col_l_m: float,
+    is_circ_col: bool = False,
+    n_cols: int = 1,
+    M_res_norm_override_kNm: float | None = None,
+    M_res_seis_override_kNm: float | None = None,
+    min_spring_fz_sls: float | None = None,
+    component_tag: str = "Foundation",
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Full IRC:78 / IS:6403 / IRC:112 Open Footing & Raft Check:
+      1. Eccentric Bearing Pressure qmax = P/A * (1 + 6ex/B + 6ey/L) vs 1.00*SBC (Normal) & 1.25*SBC (Seismic ONLY)
+      2. Uplift / Base Tension Check qmin >= 0 (Normal SLS) & core limit (Seismic)
+      3. Sliding FS using real soil friction tan(2/3*phi) + 0.5*c_a (NO hardcoded 0.5 in soft clay!)
+      4. Overturning FS (Normal >= 2.0, Seismic >= 1.5)
+      5. Two-Way Punching Shear (IRC:112-2020 Cl. 10.4 with 80*rho*fck & eccentricity beta)
+    """
+    B = max(1.5, float(B_m))
+    L = max(2.0, float(L_m))
+    t_f = max(0.5, float(t_cap_m))
+    A = B * L
+    sp = soil_scaled_params(soil_key, sbc_kpa)
+    sbc_norm = max(50.0, float(sbc_kpa or sp["sbc"]))
+    sbc_seis = round(1.25 * sbc_norm, 1)  # IRC:78 Cl. 706.3.3.1 — +25% ONLY for Seismic!
+
+    # Normal SLS Bearing & Uplift
+    P_n = max(1.0, float(P_sls_norm_kN))
+    Mx_n = abs(float(Mx_sls_norm_kNm))
+    My_n = abs(float(My_sls_norm_kNm))
+    e_bn = Mx_n / P_n
+    e_ln = My_n / P_n
+    ecc_ratio_n = 6.0 * e_bn / B + 6.0 * e_ln / L
+    q_avg_n = P_n / A
+    q_max_n = q_avg_n * (1.0 + ecc_ratio_n)
+    q_min_n = q_avg_n * (1.0 - ecc_ratio_n)
+    # If core exceeded (uplift), cracked linear contact pressure amplifies peak toe bearing
+    if ecc_ratio_n > 1.0:
+        b_eff_cr = max(0.25 * B, 1.5 * max(0.1 * B, 0.5 * B - e_bn))
+        q_max_n = max(q_max_n, (2.0 * P_n) / (3.0 * max(0.25 * B, 0.5 * B - e_bn) * L) if e_bn < 0.45 * B else q_max_n * 1.35)
+    dc_bear_norm = q_max_n / sbc_norm
+
+    # Seismic SLS Bearing & Uplift
+    P_s = max(1.0, float(P_sls_seis_kN if P_sls_seis_kN > 10.0 else P_n))
+    Mx_s = abs(float(Mx_sls_seis_kNm))
+    My_s = abs(float(My_sls_seis_kNm))
+    e_bs = Mx_s / P_s
+    e_ls = My_s / P_s
+    ecc_ratio_s = 6.0 * e_bs / B + 6.0 * e_ls / L
+    q_avg_s = P_s / A
+    q_max_s = q_avg_s * (1.0 + ecc_ratio_s)
+    q_min_s = q_avg_s * (1.0 - ecc_ratio_s)
+    dc_bear_seis = q_max_s / sbc_seis
+
+    # Uplift check: Normal must have q_min >= 0 (ecc_ratio_n <= 1.0); Seismic allows up to e/B <= 1/3 (ecc_ratio_s <= 2.0)
+    dc_uplift_n = ecc_ratio_n
+    dc_uplift_s = ecc_ratio_s / 2.0
+    if min_spring_fz_sls is not None and min_spring_fz_sls < -1.0:
+        dc_uplift_n = max(dc_uplift_n, 1.05)
+    dc_uplift = max(dc_uplift_n, dc_uplift_s)
+
+    # Sliding Check (IRC:78 Cl. 706.3.2) using real soil phi & cohesion (submerged effective weight if river)
+    buoy_fac = 0.85 if is_river else 1.0
+    mu_soil = min(0.60, math.tan(math.radians((2.0 / 3.0) * sp["phi"])))
+    c_adh = min(75.0, 0.50 * sp["c"])
+    r_slide_n = mu_soil * (P_n * buoy_fac) + c_adh * A
+    r_slide_s = mu_soil * (P_s * buoy_fac) + c_adh * A
+    H_n = max(0.0, abs(float(H_sls_norm_kN)))
+    H_s = max(0.0, abs(float(H_sls_seis_kN)))
+    fs_slide_n = (r_slide_n / H_n) if H_n > 1.0 else 9.99
+    fs_slide_s = (r_slide_s / H_s) if H_s > 1.0 else 9.99
+    dc_slide_n = (1.50 / max(0.05, fs_slide_n)) if H_n > 1.0 else 0.10
+    dc_slide_s = (1.25 / max(0.05, fs_slide_s)) if H_s > 1.0 else 0.10
+    dc_slide = max(dc_slide_n, dc_slide_s)
+
+    # Overturning Check (IRC:78 Cl. 706.3.1)
+    m_res_n = float(M_res_norm_override_kNm) if M_res_norm_override_kNm is not None else (P_n * buoy_fac * 0.5 * B)
+    m_res_s = float(M_res_seis_override_kNm) if M_res_seis_override_kNm is not None else (P_s * buoy_fac * 0.5 * B)
+    fs_ot_n = (m_res_n / Mx_n) if Mx_n > 1.0 else 9.99
+    fs_ot_s = (m_res_s / Mx_s) if Mx_s > 1.0 else 9.99
+    dc_ot_n = (2.00 / max(0.05, fs_ot_n)) if Mx_n > 1.0 else 0.10
+    dc_ot_s = (1.50 / max(0.05, fs_ot_s)) if Mx_s > 1.0 else 0.10
+    dc_ot = max(dc_ot_n, dc_ot_s)
+
+    # Two-Way Punching Shear (IRC:112-2020 Cl. 10.4, exact 80*rho*fck!)
+    d_mm = max(300.0, t_f * 1000.0 - 90.0)
+    d_m = d_mm / 1000.0
+    n_c = max(1, int(n_cols))
+    p_col_uls = max(0.0, float(P_uls_kN if P_uls_kN > 10.0 else 1.40 * P_n)) / n_c
+    m_col_uls = abs(float(M_uls_kNm if M_uls_kNm > 1.0 else 1.40 * Mx_n)) / n_c
+    q_u_avg = max(0.0, float(P_uls_kN if P_uls_kN > 10.0 else 1.40 * P_n)) / A
+    if is_circ_col:
+        u1_m = math.pi * (col_b_m + 4.0 * d_m)
+        a_u1 = min(A / n_c, math.pi * ((col_b_m + 4.0 * d_m) ** 2) / 4.0)
+    else:
+        u1_m = 2.0 * (col_b_m + col_l_m) + 4.0 * math.pi * d_m
+        a_u1 = min(A / n_c, col_b_m * col_l_m + 2.0 * (col_b_m + col_l_m) * (2.0 * d_m) + math.pi * ((2.0 * d_m) ** 2))
+    v_ed_kn = max(0.0, p_col_uls - q_u_avg * a_u1)
+    beta_p = min(1.50, max(1.15, 1.0 + 0.6 * m_col_uls / max(1.0, p_col_uls * max(0.5, col_b_m + 2.0 * d_m))))
+    v_ed_mpa = (beta_p * v_ed_kn * 1000.0) / max(1.0, (u1_m * 1000.0) * d_mm)
+    k_sz = min(2.0, 1.0 + math.sqrt(200.0 / d_mm))
+    rho_l = 0.0040
+    v_rdc_mpa = max(
+        0.12 * k_sz * ((80.0 * rho_l * max(20.0, fck_s)) ** (1.0 / 3.0)),
+        0.031 * (k_sz ** 1.5) * math.sqrt(max(20.0, fck_s)),
+    )
+    dc_punch = v_ed_mpa / max(0.10, v_rdc_mpa)
+
+    dc_gov = round(max(dc_bear_norm, dc_bear_seis, dc_uplift, dc_slide, dc_ot, dc_punch), 3)
+    kind_lbl = "Raft" if "raft" in fnd_kind.lower() else "Open Footing"
+    side_lbl = "Pier" if side == "pier" else "Abutment"
+    chk_id = "pier_foundation" if side == "pier" else "abut_foundation"
+    grp_lbl = "Pier Foundation (IRC:78)" if side == "pier" else "Abutment Foundation (A1 & A2, IRC:78)"
+
+    detail = {
+        "kind": fnd_kind,
+        "B_m": round(B, 2),
+        "L_m": round(L, 2),
+        "t_m": round(t_f, 2),
+        "P_sls_norm_kN": round(P_n, 1),
+        "Mx_sls_norm_kNm": round(Mx_n, 1),
+        "My_sls_norm_kNm": round(My_n, 1),
+        "q_max_norm_kPa": round(q_max_n, 1),
+        "q_min_norm_kPa": round(q_min_n, 1),
+        "sbc_norm_kPa": round(sbc_norm, 1),
+        "q_max_seis_kPa": round(q_max_s, 1),
+        "q_min_seis_kPa": round(q_min_s, 1),
+        "sbc_seis_kPa": round(sbc_seis, 1),
+        "fs_slide_norm": round(fs_slide_n, 2),
+        "fs_slide_seis": round(fs_slide_s, 2),
+        "fs_ot_norm": round(fs_ot_n, 2),
+        "fs_ot_seis": round(fs_ot_s, 2),
+        "v_Ed_punch_MPa": round(v_ed_mpa, 3),
+        "v_Rdc_punch_MPa": round(v_rdc_mpa, 3),
+        "dc_bear_norm": round(dc_bear_norm, 3),
+        "dc_bear_seis": round(dc_bear_seis, 3),
+        "dc_uplift": round(dc_uplift, 3),
+        "dc_slide": round(dc_slide, 3),
+        "dc_ot": round(dc_ot, 3),
+        "dc_punch": round(dc_punch, 3),
+        "dc_governing": dc_gov,
+    }
+    check = {
+        "id": chk_id,
+        "component": component_tag,
+        "group": grp_lbl,
+        "label": f"{side_lbl} {kind_lbl} ({B:.1f}×{L:.1f}×{t_f:.2f}m, Bearing/Uplift/Slide/OT/Punch)",
+        "demand": f"qmax={q_max_n:.1f} kPa (Seis {q_max_s:.1f}), qmin={q_min_n:.1f}, FS_sl={min(fs_slide_n, fs_slide_s):.2f}, vEd={v_ed_mpa:.2f} MPa",
+        "limit": f"≤ {sbc_norm:.0f} (1.0×SBC) / {sbc_seis:.0f} Seis, qmin≥0, FS≥1.50/2.0, vRd={v_rdc_mpa:.2f} MPa",
+        "dc": dc_gov,
+        "status": "PASS" if dc_gov <= 1.0 else "FAIL",
+        "explain": f"IRC:78/IRC:112 {kind_lbl} verification with eccentric moments, uplift, soil sliding, overturning & punching shear.",
+    }
+    return check, detail
+
+
+def evaluate_well_foundation(
+    *,
+    side: str,  # "pier" or "abutment"
+    n_wells: int,
+    D_well_m: float,
+    t_stein_m: float,
+    Df_m: float,
+    grip_below_msl_m: float,
+    scour_m: float,
+    P_sls_per_well_kN: float,
+    M_sls_per_well_kNm: float,
+    M_seis_per_well_kNm: float,
+    soil_key: str,
+    sbc_kpa: float,
+    is_river: bool,
+    fck_s: float,
+    component_tag: str = "Foundation",
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Full IRC:78 Cl. 705 & Cl. 708 Well Caisson Evaluation:
+      1. Base Bearing qmax = N_eff/A_base + M/Z_base vs 1.25*SBC (Normal) & 1.50*SBC (Seismic)
+      2. Base Uplift qmin >= 0
+      3. Minimum Scour Grip Length below MSL (IRC:78 Cl. 705.2.1)
+      4. Lateral Passive Tilting Stability using (Kp - Ka) over actual grip depth
+      5. Hollow Circular Steining Structural Stress (IRC:78 Cl. 708.2)
+    """
+    nw = max(1, int(n_wells))
+    D = max(3.0, float(D_well_m))
+    t_s = min(0.35 * D, max(0.50, float(t_stein_m)))
+    D_in = max(0.50, D - 2.0 * t_s)
+    A_base = math.pi * (D ** 2) / 4.0
+    Z_base = math.pi * (D ** 3) / 32.0
+    A_ann = math.pi * (D ** 2 - D_in ** 2) / 4.0
+    Z_ann = math.pi * (D ** 4 - D_in ** 4) / (32.0 * D)
+
+    sp = soil_scaled_params(soil_key, sbc_kpa)
+    sbc_base = max(50.0, float(sbc_kpa or sp["sbc"]))
+    sbc_well_norm = round(1.25 * sbc_base, 1)
+    sbc_well_seis = round(1.50 * sbc_base, 1)
+
+    P_w = max(1.0, float(P_sls_per_well_kN))
+    M_n = abs(float(M_sls_per_well_kNm))
+    M_s = max(M_n, abs(float(M_seis_per_well_kNm)))
+
+    bf = (1.0 if soil_key == "dense" else (0.0 if soil_key == "rock" else 0.5)) if is_river else 0.0
+    U_buoy = bf * 9.81 * A_base * (max(0.0, float(Df_m)) if is_river else 0.0)
+    N_eff = max(0.30 * P_w, P_w - U_buoy)
+
+    q_max_n = N_eff / A_base + M_n / Z_base
+    q_min_n = N_eff / A_base - M_n / Z_base
+    q_max_s = N_eff / A_base + M_s / Z_base
+    q_min_s = N_eff / A_base - M_s / Z_base
+    dc_bear = max(q_max_n / sbc_well_norm, q_max_s / sbc_well_seis)
+    dc_uplift = (M_n / Z_base) / max(1.0, N_eff / A_base)
+
+    # Scour Grip Check (IRC:78 Cl. 705.2.1)
+    de = max(0.0, float(grip_below_msl_m))
+    grip_req = 1.0 if soil_key == "rock" else max((float(scour_m) / 3.0) if is_river else 1.5, 2.0)
+    dc_grip = (grip_req / de) if de > 0.05 else 2.50
+
+    # Passive Lateral Tilting Resistance (IRC:78 Appendix 3 with active Ka deduction & 0.70 reduction)
+    phi_rad = math.radians(sp["phi"])
+    Kp = math.tan(math.pi / 4.0 + phi_rad / 2.0) ** 2
+    Ka = 1.0 / max(1.0, Kp)
+    gam_eff = max(6.0, sp["gam"] - (9.81 if is_river else 0.0))
+    m_res_lat = 0.70 * D * (gam_eff * max(0.15, Kp - Ka) * (de ** 3) / 6.0 + sp["c"] * math.sqrt(Kp) * (de ** 2))
+    fs_tilt = (m_res_lat / max(1.0, M_n)) if de > 0.05 else 0.0
+    dc_tilt = (2.0 / max(0.05, fs_tilt)) if (M_n > 1.0 and de > 0.05) else (2.50 if de <= 0.05 else 0.15)
+
+    # Hollow Steining Structural Stress (IRC:78 Cl. 708.2)
+    sig_max_mpa = (P_w / A_ann + M_s / Z_ann) / 1000.0
+    sig_allow_mpa = min(0.25 * max(20.0, fck_s), 6.0)
+    dc_stein = sig_max_mpa / max(1.0, sig_allow_mpa)
+
+    dc_gov = round(max(dc_bear, dc_uplift, dc_grip, dc_tilt, dc_stein), 3)
+    side_lbl = "Pier" if side == "pier" else "Abutment"
+    chk_id = "pier_foundation" if side == "pier" else "abut_foundation"
+    grp_lbl = "Pier Well Caisson (IRC:78)" if side == "pier" else "Abutment Well Caisson (IRC:78)"
+
+    detail = {
+        "kind": "well",
+        "n_wells": nw,
+        "D_well_m": round(D, 2),
+        "t_stein_m": round(t_s, 3),
+        "Df_m": round(float(Df_m), 2),
+        "grip_m": round(de, 2),
+        "grip_req_m": round(grip_req, 2),
+        "P_sls_per_well_kN": round(P_w, 1),
+        "M_sls_per_well_kNm": round(M_n, 1),
+        "q_max_norm_kPa": round(q_max_n, 1),
+        "q_min_norm_kPa": round(q_min_n, 1),
+        "q_max_seis_kPa": round(q_max_s, 1),
+        "sbc_allow_kPa": round(sbc_well_norm, 1),
+        "fs_tilt": round(fs_tilt, 2),
+        "sig_stein_MPa": round(sig_max_mpa, 2),
+        "sig_allow_MPa": round(sig_allow_mpa, 2),
+        "dc_bear": round(dc_bear, 3),
+        "dc_uplift": round(dc_uplift, 3),
+        "dc_grip": round(dc_grip, 3),
+        "dc_tilt": round(dc_tilt, 3),
+        "dc_stein": round(dc_stein, 3),
+        "dc_governing": dc_gov,
+    }
+    check = {
+        "id": chk_id,
+        "component": component_tag,
+        "group": grp_lbl,
+        "label": f"{side_lbl} Well Caisson ({nw}×Ø{D:.1f}m, t={t_s:.2f}m, Grip={de:.1f}m, IRC:78)",
+        "demand": f"qmax={q_max_n:.1f} kPa, Grip={de:.1f}m, σ_st={sig_max_mpa:.2f} MPa, FS_tilt={fs_tilt:.2f}",
+        "limit": f"≤ {sbc_well_norm:.0f} kPa, Grip≥{grip_req:.1f}m, σ≤{sig_allow_mpa:.1f} MPa, FS≥2.0",
+        "dc": dc_gov,
+        "status": "PASS" if dc_gov <= 1.0 else "FAIL",
+        "explain": "Hollow circular steining well caisson base bearing, uplift, scour grip, passive tilting & steining stress check.",
+    }
+    return check, detail
 
 
 def decode_and_save_capture(resp_data: Any, out_path: Path) -> dict[str, Any]:

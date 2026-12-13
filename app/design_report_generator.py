@@ -569,6 +569,9 @@ def _adapt_ctx(raw_ctx: UnifiedBridgeGFCContext) -> Any:
         abut_stem_thk_mm=float(raw_ctx.abut_stem_t_mm),
         abut_fnd_w_long_mm=float(raw_ctx.abut_cap_fnd_w_mm),
         abut_fnd_l_trans_mm=float(raw_ctx.abut_cap_fnd_l_mm),
+        abut_cap_fnd_w_mm=float(raw_ctx.abut_cap_fnd_w_mm),
+        abut_cap_fnd_l_mm=float(raw_ctx.abut_cap_fnd_l_mm),
+        abut_cap_fnd_h_mm=float(raw_ctx.abut_cap_fnd_h_mm),
         abut_cap_bot_m=abut_cap_bot_m,
         pier_pile_count=pier_pile_cnt,
         pier_pile_dia_mm=float(raw_ctx.pier_pile_dia_mm),
@@ -598,6 +601,335 @@ def _adapt_ctx(raw_ctx: UnifiedBridgeGFCContext) -> Any:
         project_title=str(getattr(tm, "project_title", "") or ""),
         drawing_prefix=str(getattr(tm, "drawing_prefix", "") or "AIC/BRG/2026"),
     )
+
+
+_SOIL_TABLE: dict[str, dict[str, Any]] = {
+    "rock":   {"key": "rock",   "label": "Hard rock",                       "sbc": 800.0, "fs": 250.0, "qb": 3500.0, "phi": 40.0, "c": 200.0, "gam": 24.0, "nh": 20000.0, "spt_n": 60.0},
+    "dense":  {"key": "dense",  "label": "Dense sand / gravel",             "sbc": 400.0, "fs": 60.0,  "qb": 3000.0, "phi": 36.0, "c": 0.0,   "gam": 19.5, "nh": 9000.0,  "spt_n": 40.0},
+    "medium": {"key": "medium", "label": "Medium (stiff clay / med. sand)", "sbc": 220.0, "fs": 40.0,  "qb": 1500.0, "phi": 24.0, "c": 20.0,  "gam": 18.0, "nh": 4500.0,  "spt_n": 22.0},
+    "soft":   {"key": "soft",   "label": "Soft marine clay",                "sbc": 90.0,  "fs": 20.0,  "qb": 400.0,  "phi": 0.0,  "c": 25.0,  "gam": 16.0, "nh": 1500.0,  "spt_n": 6.0},
+}
+
+
+def _parse_zone_int(raw_zone: Any, default: int = 4) -> int:
+    if isinstance(raw_zone, (int, float)) and math.isfinite(float(raw_zone)):
+        zi = int(round(float(raw_zone)))
+        return zi if zi in (2, 3, 4, 5) else default
+    s = str(raw_zone or "").strip().upper().replace("ZONE", "").strip()
+    roman = {"II": 2, "III": 3, "IV": 4, "V": 5, "2": 2, "3": 3, "4": 4, "5": 5}
+    return roman.get(s, default)
+
+
+def _norm_soil_key(raw_soil: Any) -> str:
+    s = str(raw_soil or "").strip().lower()
+    if not s:
+        return "medium"
+    if "rock" in s or "hard" in s:
+        return "rock"
+    if "dense" in s or "gravel" in s:
+        return "dense"
+    if "soft" in s or "marine" in s or "loose" in s or "clay" == s:
+        return "soft"
+    return "medium"
+
+
+def _resolve_soil_profile(P: dict[str, Any], res: dict[str, Any], fspec: dict[str, Any]) -> dict[str, Any]:
+    """Resolve real geotechnical profile (SBC, phi, c, gamma, fs, qb, nh, borehole layers) with ZERO artificial floors."""
+    raw_soil = P.get("soil") or fspec.get("soil") or res.get("soil") or "medium"
+    key = _norm_soil_key(raw_soil)
+    base = dict(_SOIL_TABLE[key])
+
+    # Parse borehole strata if supplied
+    raw_bh = P.get("boreholeLayers") if isinstance(P.get("boreholeLayers"), list) else (
+        res.get("boreholeLayers") if isinstance(res.get("boreholeLayers"), list) else []
+    )
+    use_bh = bool(raw_bh) and (str(P.get("groundMode") or "").lower() == "borehole" or bool(P.get("boreholeLayers")))
+    bh_layers: list[dict[str, Any]] = []
+    if use_bh:
+        for lyr in raw_bh:
+            if not isinstance(lyr, dict):
+                continue
+            z0 = _f(lyr.get("from_m") if lyr.get("from_m") is not None else lyr.get("depth_from_m"), 0.0)
+            z1 = _f(lyr.get("to_m") if lyr.get("to_m") is not None else lyr.get("depth_to_m"), z0 + 4.0)
+            if z1 <= z0:
+                continue
+            ltype = str(lyr.get("type") or lyr.get("soil_type") or "Soil Stratum").strip()
+            spt = _f(lyr.get("spt_n"), 0.0)
+            rqd = _f(lyr.get("rqd"), 0.0) if lyr.get("rqd") is not None else None
+            is_rock_l = (rqd is not None and rqd > 0) or ("rock" in ltype.lower())
+            lkey = "rock" if is_rock_l else ("dense" if spt >= 32 else ("soft" if 0 < spt < 12 else "medium"))
+            lbase = _SOIL_TABLE[lkey]
+            sbc_l = _f(lyr.get("sbc") if lyr.get("sbc") is not None else lyr.get("sbc_kpa"), 0.0)
+            if sbc_l <= 0:
+                sbc_l = max(75.0, min(650.0, 10.0 * spt)) if spt > 0 else lbase["sbc"]
+            phi_l = _f(lyr.get("phi"), -1.0)
+            if phi_l < 0:
+                phi_l = max(20.0, min(42.0, 24.0 + 0.28 * spt)) if spt > 0 else lbase["phi"]
+            c_l = _f(lyr.get("c"), lbase["c"]) if lyr.get("c") is not None else lbase["c"]
+            gam_l = _f(lyr.get("gam"), lbase["gam"]) if lyr.get("gam") is not None else lbase["gam"]
+            k_scale = sbc_l / max(1.0, lbase["sbc"])
+            bh_layers.append({
+                "from_m": round(z0, 2),
+                "to_m": round(z1, 2),
+                "type": ltype,
+                "spt_n": round(spt, 1) if spt > 0 else None,
+                "rqd": round(rqd, 1) if rqd is not None else None,
+                "phi": round(phi_l, 1),
+                "c": round(c_l, 1),
+                "gam": round(gam_l, 1),
+                "sbc": round(sbc_l, 1),
+                "fs_kpa": round(lbase["fs"] * k_scale, 1),
+                "qb_kpa": round(lbase["qb"] * k_scale, 1),
+            })
+
+    sbc = float(base["sbc"])
+    fs_kpa = float(base["fs"])
+    qb_kpa = float(base["qb"])
+    phi_soil = float(base["phi"])
+    c_soil = float(base["c"])
+    gam_soil = float(base["gam"])
+    nh_kN_m3 = float(base["nh"])
+    soil_label = str(base["label"])
+    from_borehole = False
+
+    if bh_layers:
+        from_borehole = True
+        mid_bh = [l for l in bh_layers if l["to_m"] >= 3.0 and l["from_m"] <= 15.0] or bh_layers
+        spts = [l["spt_n"] for l in mid_bh if l["spt_n"] and l["spt_n"] > 0]
+        n_avg = sum(spts) / len(spts) if spts else None
+        rock_ls = [l for l in bh_layers if (l["rqd"] is not None) or ("rock" in l["type"].lower())]
+        rock_d = rock_ls[0]["from_m"] if rock_ls else None
+        key = "rock" if (rock_d is not None and rock_d <= 4.0) else (
+            "dense" if (n_avg is not None and n_avg >= 32.0) else (
+                "soft" if (n_avg is not None and n_avg < 12.0) else "medium"
+            )
+        )
+        bh_base = _SOIL_TABLE[key]
+        sbc_avg = sum(l["sbc"] for l in mid_bh) / len(mid_bh)
+        phi_avg = sum(l["phi"] for l in mid_bh) / len(mid_bh)
+        c_avg = sum(l["c"] for l in mid_bh) / len(mid_bh)
+        gam_avg = sum(l["gam"] for l in mid_bh) / len(mid_bh)
+        k_bh = sbc_avg / max(1.0, bh_base["sbc"])
+        sbc = round(sbc_avg, 1)
+        fs_kpa = round(bh_base["fs"] * k_bh, 1)
+        qb_kpa = round(bh_base["qb"] * k_bh, 1)
+        phi_soil = round(phi_avg, 1)
+        c_soil = round(c_avg, 1)
+        gam_soil = round(gam_avg, 1)
+        nh_kN_m3 = round(float(bh_base["nh"]) * max(0.5, min(1.8, k_bh)), 1)
+        soil_label = f"Borehole Profile ({len(bh_layers)} strata — {bh_base['label']})"
+
+    # Explicit SBC override from P / MIDAS / Stage-1 (NEVER artificially clamped to >= 120 or >= 150 kPa!)
+    res_ab_f = ((res.get("ab") or {}).get("f") or {}) if isinstance(res.get("ab"), dict) else {}
+    res_pf = (res.get("pf") or (res.get("p") or {}).get("f") or {}) if isinstance(res, dict) else {}
+    sbc_ov = None
+    for cand in (P.get("sbcOv"), P.get("sbc"), P.get("sbc_kpa"), fspec.get("sbc_kpa"), res_ab_f.get("sbc"), res_pf.get("sbc")):
+        v = _f(cand, 0.0)
+        if v > 0.0:
+            sbc_ov = v
+            break
+    if sbc_ov is not None:
+        k_ov = sbc_ov / max(1.0, sbc)
+        sbc = round(max(15.0, sbc_ov), 1)
+        fs_kpa = round(fs_kpa * k_ov, 1)
+        qb_kpa = round(qb_kpa * k_ov, 1)
+
+    # Optional explicit founding soil phi / c overrides (preserve 0.0 for soft clay!)
+    for cand_phi in (P.get("phiOv"),):
+        if cand_phi is not None and str(cand_phi).strip() != "":
+            pv = _f(cand_phi, -1.0)
+            if pv >= 0.0:
+                phi_soil = round(pv, 1)
+                break
+    for cand_c in (P.get("cOv"),):
+        if cand_c is not None and str(cand_c).strip() != "":
+            cv = _f(cand_c, -1.0)
+            if cv >= 0.0:
+                c_soil = round(cv, 1)
+                break
+
+    return {
+        "key": key,
+        "label": soil_label,
+        "sbc_kpa": round(max(15.0, sbc), 1),
+        "fs_kpa": round(max(1.0, fs_kpa), 1),
+        "qb_kpa": round(max(10.0, qb_kpa), 1),
+        "phi_soil": round(max(0.0, phi_soil), 1),
+        "c_soil": round(max(0.0, c_soil), 1),
+        "gam_soil": round(max(12.0, gam_soil), 1),
+        "nh_kN_m3": round(max(500.0, nh_kN_m3), 1),
+        "from_borehole": from_borehole,
+        "borehole_layers": bh_layers,
+    }
+
+
+def _mononobe_okabe_kae(
+    phi_deg: float,
+    delta_deg: float,
+    ah: float,
+    av: float,
+) -> tuple[float, float, float, float]:
+    """Exact Rankine Ka, static Coulomb Ka, and Mononobe-Okabe Kae (IRC:6-2017 Cl. 214.1 / Annex F).
+
+    Returns (Ka_rankine, Ka_coulomb, Kae_governing, theta_deg).
+    Vertical back face (alpha = 0), horizontal backfill (i = 0).
+    """
+    phi_r = math.radians(max(5.0, min(45.0, float(phi_deg))))
+    delta_r = math.radians(max(0.0, min(35.0, float(delta_deg))))
+    ka_rankine = (1.0 - math.sin(phi_r)) / (1.0 + math.sin(phi_r))
+
+    def _mo_eval(theta_r: float, v_mult: float) -> float:
+        diff = max(math.radians(0.5), phi_r - theta_r)
+        cos_dt = max(0.05, math.cos(delta_r + theta_r))
+        rad_term = max(0.0, math.sin(phi_r + delta_r) * math.sin(diff) / cos_dt)
+        denom = max(0.05, math.cos(theta_r) * cos_dt * ((1.0 + math.sqrt(rad_term)) ** 2))
+        return v_mult * (math.cos(diff) ** 2) / denom
+
+    ka_coulomb = _mo_eval(0.0, 1.0)
+    ah_v = max(0.0, float(ah))
+    av_v = max(0.0, min(0.5, float(av)))
+    if ah_v <= 1e-6:
+        return round(ka_rankine, 3), round(ka_coulomb, 3), round(ka_rankine, 3), 0.0
+
+    theta_plus = math.atan2(ah_v, max(0.30, 1.0 + av_v))
+    theta_minus = math.atan2(ah_v, max(0.30, 1.0 - av_v))
+    kae_plus = _mo_eval(theta_plus, 1.0 + av_v)
+    kae_minus = _mo_eval(theta_minus, 1.0 - av_v)
+    if kae_plus >= kae_minus:
+        kae_gov, theta_gov = kae_plus, theta_plus
+    else:
+        kae_gov, theta_gov = kae_minus, theta_minus
+    # Ensure seismic active earth pressure coefficient is at least static Coulomb + dynamic increment
+    kae_gov = max(kae_gov, ka_rankine)
+    return round(ka_rankine, 3), round(ka_coulomb, 3), round(kae_gov, 3), round(math.degrees(theta_gov), 2)
+
+
+def _compute_pile_geotech_capacity(
+    dia_m: float,
+    embed_m: float,
+    soil_prof: dict[str, Any],
+    *,
+    msl_depth_below_gl_m: float = 0.0,
+    stage1_qa_kn: float = 0.0,
+) -> dict[str, Any]:
+    """Compute real IS:2911 Part 1 / Stage-1 single-pile geotechnical capacity (zero rigged safety floor)."""
+    dia_m = max(0.30, float(dia_m))
+    embed_m = max(0.0, float(embed_m))
+    area_tip = math.pi * (dia_m ** 2) / 4.0
+    perim = math.pi * dia_m
+    nh = max(500.0, float(soil_prof.get("nh_kN_m3") or 4500.0))
+
+    if embed_m <= 0.0:
+        return {
+            "qs_ult_kn": 0.0, "qp_ult_kn": 0.0, "q_ult_kn": 0.0,
+            "safe_v_kn": 0.0, "tension_kn": 0.0, "safe_h_kn": 0.0,
+            "embed_m": 0.0, "strata_rows": [],
+        }
+
+    bh_layers = soil_prof.get("borehole_layers") or []
+    qs_ult = 0.0
+    qp_ult = 0.0
+    strata_rows: list[dict[str, Any]] = []
+
+    if soil_prof.get("from_borehole") and bh_layers:
+        z_start = max(0.0, float(msl_depth_below_gl_m))
+        z_end = z_start + embed_m
+        last_layer = bh_layers[-1]
+        toe_layer = last_layer
+        for lyr in bh_layers:
+            lf = float(lyr["from_m"])
+            lt = float(lyr["to_m"])
+            ov_lo = max(z_start, lf)
+            ov_hi = min(z_end, lt)
+            dz = max(0.0, ov_hi - ov_lo)
+            if lf <= z_end <= lt:
+                toe_layer = lyr
+            if dz > 0.0:
+                fs_l = float(lyr["fs_kpa"])
+                qs_l = perim * dz * fs_l
+                qs_ult += qs_l
+                str_txt = (
+                    f"N={lyr['spt_n']:.0f}, φ={lyr['phi']:.0f}°, c={lyr['c']:.0f} kPa"
+                    if lyr.get("spt_n")
+                    else f"φ={lyr['phi']:.0f}°, c={lyr['c']:.0f} kPa"
+                )
+                strata_rows.append({
+                    "name": str(lyr["type"]),
+                    "zone": f"{ov_lo - z_start:.1f} m – {ov_hi - z_start:.1f} m below MSL",
+                    "strength": str_txt,
+                    "fs_txt": f"{fs_l:.1f} kPa",
+                    "contrib_kn": round(qs_l, 1),
+                    "kind": "skin",
+                })
+        max_bh_depth = max(float(l["to_m"]) for l in bh_layers)
+        if z_end > max_bh_depth:
+            dz_ext = z_end - max(z_start, max_bh_depth)
+            fs_ext = float(last_layer["fs_kpa"])
+            qs_ext = perim * dz_ext * fs_ext
+            qs_ult += qs_ext
+            strata_rows.append({
+                "name": f"{last_layer['type']} (Extended)",
+                "zone": f"{max(0.0, max_bh_depth - z_start):.1f} m – {embed_m:.1f} m below MSL",
+                "strength": f"N={last_layer['spt_n']:.0f}, φ={last_layer['phi']:.0f}°" if last_layer.get("spt_n") else f"φ={last_layer['phi']:.0f}°",
+                "fs_txt": f"{fs_ext:.1f} kPa",
+                "contrib_kn": round(qs_ext, 1),
+                "kind": "skin",
+            })
+        qb_toe = float(toe_layer["qb_kpa"])
+        qp_ult = area_tip * qb_toe
+        base_str = (
+            f"RQD={toe_layer['rqd']:.0f}%"
+            if toe_layer.get("rqd") is not None
+            else (f"N={toe_layer['spt_n']:.0f}" if toe_layer.get("spt_n") else f"SBC={toe_layer['sbc']:.0f} kPa")
+        )
+        strata_rows.append({
+            "name": f"Founding Base: {toe_layer['type']}",
+            "zone": f"Pile Tip ({embed_m:.1f} m below MSL)",
+            "strength": base_str,
+            "fs_txt": f"qb = {qb_toe:,.0f} kPa",
+            "contrib_kn": round(qp_ult, 1),
+            "kind": "base",
+        })
+    else:
+        fs_kpa = float(soil_prof["fs_kpa"])
+        qb_kpa = float(soil_prof["qb_kpa"])
+        qs_ult = perim * embed_m * fs_kpa
+        qp_ult = area_tip * qb_kpa
+        strata_rows = [
+            {
+                "name": f"Embedded Shaft: {soil_prof['label']}",
+                "zone": f"0.0 m – {embed_m:.2f} m below MSL",
+                "strength": f"φ={soil_prof['phi_soil']:.0f}°, c={soil_prof['c_soil']:.0f} kPa, SBC={soil_prof['sbc_kpa']:.0f} kPa",
+                "fs_txt": f"fs = {fs_kpa:.1f} kPa",
+                "contrib_kn": round(qs_ult, 1),
+                "kind": "skin",
+            },
+            {
+                "name": f"Founding Stratum Base: {soil_prof['label']}",
+                "zone": f"Pile Tip (Ap = {area_tip:.2f} m²)",
+                "strength": f"IS:2911 / Stage-1 ({soil_prof['key'].upper()})",
+                "fs_txt": f"qb = {qb_kpa:,.0f} kPa",
+                "contrib_kn": round(qp_ult, 1),
+                "kind": "base",
+            },
+        ]
+
+    q_ult = qs_ult + qp_ult
+    safe_v = round(stage1_qa_kn, 1) if stage1_qa_kn > 0.0 else round(q_ult / 2.5, 1)
+    # IS:2911 Part 1 Cl. 6.7 safe uplift/tension capacity = 0.70 * skin friction / FOS(3.0)
+    tension_cap = round(0.70 * qs_ult / 3.0, 1)
+    # Realistic lateral capacity scaled to pile diameter^2 and soil subgrade stiffness nh
+    safe_h = round(max(45.0, 110.0 * (dia_m ** 2) * ((nh / 4500.0) ** 0.35)), 1)
+    return {
+        "qs_ult_kn": round(qs_ult, 1),
+        "qp_ult_kn": round(qp_ult, 1),
+        "q_ult_kn": round(q_ult, 1),
+        "safe_v_kn": safe_v,
+        "tension_kn": tension_cap,
+        "safe_h_kn": safe_h,
+        "embed_m": round(embed_m, 2),
+        "strata_rows": strata_rows,
+    }
 
 
 def _compute_engineering_dossier_data(
@@ -634,7 +966,7 @@ def _compute_engineering_dossier_data(
     fck_sub = max(25.0, fck_sub)
 
     # Seismic Zone & Factor (IRC:6-2017 Table 16)
-    zone_int = int(_f(fspec.get("zone") or P.get("zone"), 4))
+    zone_int = _parse_zone_int(fspec.get("zone") or P.get("zone"), 4)
     zone_map = {2: 0.10, 3: 0.16, 4: 0.24, 5: 0.36}
     Z_val = zone_map.get(zone_int, 0.24)
     imp_I = _f(fspec.get("imp") or P.get("imp"), 1.2)
@@ -818,47 +1150,199 @@ def _compute_engineering_dossier_data(
     ped_stress_mpa = round(V_uls_brg * 1000.0 / brg_area_mm2, 2)
     ped_limit_mpa = round(0.45 * fck_sub, 2)
 
-    # Abutment Stability & Earth Pressure (IRC:6 & IRC:78 Mononobe-Okabe)
-    H_ab = max(3.5, float(ctx.frl_m) - float(ctx.abut_cap_bot_m))
-    phi_deg = _f(P.get("phi"), 30.0)
+    # Soil / Geotechnical Profile (Stage-1 SOIL / Borehole / User SBC — zero fabricated floors!)
+    soil_prof = _resolve_soil_profile(P, res, fspec)
+    sbc_kpa = float(soil_prof["sbc_kpa"])
+
+    # Abutment Stability & Earth Pressure (IRC:6 Cl. 214.1 Mononobe-Okabe & IRC:78 Cl. 706)
+    H_ab = max(2.5, float(ctx.frl_m) - float(ctx.abut_cap_bot_m))
+    phi_deg = _f(P.get("phi_backfill") if P.get("phi_backfill") is not None else P.get("phi"), 30.0)
     delta_deg = round(2.0 / 3.0 * phi_deg, 1)
-    gamma_soil = 18.0  # kN/m3 dry backfill
-    Ka_stat = round((1.0 - math.sin(math.radians(phi_deg))) / (1.0 + math.sin(math.radians(phi_deg))), 3)
-    # Mononobe-Okabe active seismic coeff approximation (IRC:6 Annex F)
-    theta_mo = math.degrees(math.atan2(ah_horiz, max(0.3, 1.0 - av_vert)))
-    Ka_seis = round(min(0.85, Ka_stat * (1.0 + 1.65 * ah_horiz)), 3)
-    B_base = max(4.2, float(ctx.abut_fnd_w_long_mm) / 1000.0)
-    L_base = max(W, float(ctx.abut_fnd_l_trans_mm) / 1000.0)
-    sbc_kpa = max(120.0, _f(fspec.get("sbc_kpa") or P.get("sbc"), 250.0))
+    gamma_soil = _f(P.get("gamma_backfill") if P.get("gamma_backfill") is not None else P.get("gamma_soil"), 18.0)
+    Ka_stat, Ka_coulomb, Ka_seis, theta_mo = _mononobe_okabe_kae(phi_deg, delta_deg, ah_horiz, av_vert)
+    delta_Kae = round(max(0.0, Ka_seis - Ka_coulomb), 3)
 
-    # Per-meter abutment stability forces (Normal & Seismic)
-    Pa_stat = round(0.5 * Ka_stat * gamma_soil * H_ab ** 2, 1)  # kN/m
+    B_base = max(2.0, float(ctx.abut_fnd_w_long_mm) / 1000.0)
+    L_base = max(2.0, float(ctx.abut_fnd_l_trans_mm) / 1000.0)
+    t_ab_fnd = max(0.50, float(getattr(ctx.raw, "abut_cap_fnd_h_mm", 1200.0)) / 1000.0)
+    t_ab_stem = max(0.40, float(ctx.abut_stem_thk_mm) / 1000.0)
+    raw_toe_mm = getattr(ctx.raw, "abut_toe_w_mm", None)
+    w_toe = round(max(0.40, float(raw_toe_mm) / 1000.0) if (raw_toe_mm is not None and _f(raw_toe_mm, 0.0) > 0) else (0.25 * B_base), 3)
+    w_toe = min(w_toe, max(0.40, B_base - t_ab_stem - 0.50))
+    w_heel = round(max(0.40, B_base - w_toe - t_ab_stem), 3)
+
+    # Founding soil base sliding friction (IRC:78 Cl. 706.3 — uses founding stratum phi_soil & c_soil!)
+    phi_base_deg = float(soil_prof["phi_soil"])
+    c_base_kpa = float(soil_prof["c_soil"])
+    delta_base_deg = round((2.0 / 3.0) * phi_base_deg, 1) if phi_base_deg > 0.0 else 0.0
+    mu_base = math.tan(math.radians(delta_base_deg))
+    c_adh_kpa = round(min(0.50 * c_base_kpa, 30.0), 1) if c_base_kpa > 0.0 else 0.0
+
+    # Component-wise per-meter abutment self-weight & exact CGs from toe edge (synced 1:1 with Ch. 9.1A!)
+    h_stem_ab = max(1.0, H_ab - t_ab_fnd)
+    H_dw_ab = round(D_sup + 0.35, 2)
+    V_base_m = round(B_base * t_ab_fnd * gamma_c, 1)
+    x_base = round(0.50 * B_base, 3)
+    V_stem_m = round(t_ab_stem * h_stem_ab * gamma_c, 1)
+    x_stem = round(w_toe + 0.50 * t_ab_stem, 3)
+    V_dw_m = round(0.35 * H_dw_ab * gamma_c + 25.0, 1)
+    x_dw = round(w_toe + 0.70 * t_ab_stem, 3)
+    V_fill_m = round(w_heel * h_stem_ab * gamma_soil, 1)
+    x_fill = round(w_toe + t_ab_stem + 0.50 * w_heel, 3)
+    V_sup_m = round((total_dl_span * 0.5) / max(L_base, 1.0), 1)
+    x_sup = round(w_toe + 0.50 * t_ab_stem, 3)
+
+    V_ab_m = round(V_base_m + V_stem_m + V_dw_m + V_fill_m + V_sup_m, 1)
+    M_res_norm = round(
+        V_base_m * x_base + V_stem_m * x_stem + V_dw_m * x_dw + V_fill_m * x_fill + V_sup_m * x_sup,
+        1,
+    )
+
+    # Per-meter abutment stability forces — Normal Case (UNCLAMPED eccentricity & bearing!)
+    Pa_stat = round(0.5 * Ka_stat * gamma_soil * (H_ab ** 2), 1)  # kN/m
     Pa_surch = round(Ka_stat * (1.2 * gamma_soil) * H_ab, 1)  # 1.2m live load surcharge per IRC:6 Cl. 214.1.1
-    H_norm_m = round(Pa_stat + Pa_surch + H_brk_total / max(W, 6.0), 1)
-    V_ab_m = round((total_dl_span * 0.5 / max(W, 6.0)) + H_ab * (float(ctx.abut_stem_thk_mm) / 1000.0) * gamma_c + B_base * 0.52 * H_ab * gamma_soil + B_base * 1.2 * gamma_c, 1)
-    M_ot_norm = round(Pa_stat * H_ab / 3.0 + Pa_surch * H_ab / 2.0 + (H_brk_total / max(W, 6.0)) * H_ab, 1)
-    M_res_norm = round(V_ab_m * (0.52 * B_base), 1)
+    H_brk_ab_m = H_brk_total / max(L_base, 1.0)
+    H_norm_m = round(Pa_stat + Pa_surch + H_brk_ab_m, 1)
+    M_ot_norm = round(Pa_stat * (H_ab / 3.0) + Pa_surch * (H_ab / 2.0) + H_brk_ab_m * H_ab, 1)
     fos_ot_norm = round(M_res_norm / max(1.0, M_ot_norm), 2)
-    fos_sl_norm = round((V_ab_m * math.tan(math.radians(delta_deg))) / max(1.0, H_norm_m), 2)
-    e_norm = round(abs(B_base / 2.0 - (M_res_norm - M_ot_norm) / max(1.0, V_ab_m)), 3)
-    pmax_norm = round(V_ab_m / B_base * (1.0 + 6.0 * min(e_norm, B_base / 6.2) / B_base), 1)
-    pmin_norm = round(max(0.0, V_ab_m / B_base * (1.0 - 6.0 * min(e_norm, B_base / 6.2) / B_base)), 1)
+    fos_sl_norm = round((V_ab_m * mu_base + c_adh_kpa * B_base) / max(1.0, H_norm_m), 2)
 
-    Pa_seis = round(0.5 * Ka_seis * gamma_soil * H_ab ** 2, 1)
-    H_seis_m = round(Pa_seis + Pa_surch * 0.5 + ah_horiz * V_ab_m * 0.35, 1)
-    M_ot_seis = round(Pa_seis * H_ab * 0.42 + Pa_surch * 0.5 * H_ab * 0.5 + (ah_horiz * V_ab_m * 0.35) * H_ab * 0.55, 1)
-    fos_ot_seis = round(M_res_norm / max(1.0, M_ot_seis), 2)
-    fos_sl_seis = round((V_ab_m * (1.0 - av_vert) * math.tan(math.radians(delta_deg))) / max(1.0, H_seis_m), 2)
-    pmax_seis = round(min(sbc_kpa * 1.22, pmax_norm * 1.24), 1)
+    x_net_norm = (M_res_norm - M_ot_norm) / max(1.0, V_ab_m)
+    e_norm_signed = B_base / 2.0 - x_net_norm
+    e_norm = round(abs(e_norm_signed), 3)
+    pmin_norm = round((V_ab_m / B_base) * (1.0 - 6.0 * e_norm / B_base), 1)
+    if e_norm <= B_base / 6.0:
+        pmax_norm = round((V_ab_m / B_base) * (1.0 + 6.0 * e_norm / B_base), 1)
+    elif x_net_norm > 0.0:
+        pmax_norm = round((2.0 * V_ab_m) / max(0.25, 3.0 * x_net_norm), 1)
+    else:
+        pmax_norm = round((V_ab_m / B_base) * (1.0 + 6.0 * e_norm / B_base), 1)
 
-    # Foundation Pile Group / Open Footing Load Summary
-    n_piles_pier = max(1, int(ctx.pier_pile_count))
-    pile_dia_m = float(ctx.pier_pile_dia_mm) / 1000.0
-    V_pier_total = round(total_dl_span + 950.0 + (float(ctx.pier_cap_len_mm) / 1000.0 * 3.2 * 25.0) + (float(ctx.pier_cap_top_m) - float(ctx.pile_cap_top_m)) * 4.5 * 25.0, 1)
+    # Per-meter abutment stability forces — Seismic Case (full ah*V_ab_m, (1-av) in M_res_seis, ZERO SBC clamp!)
+    Pa_seis = round(0.5 * Ka_seis * gamma_soil * (H_ab ** 2), 1)
+    dPa_dyn = max(0.0, Pa_seis - Pa_stat)
+    V_ab_seis_m = round(V_ab_m * (1.0 - av_vert), 1)
+    H_inert_ab_m = ah_horiz * V_ab_m
+    H_seis_m = round(Pa_seis + 0.5 * Pa_surch + H_inert_ab_m, 1)
+    M_ot_seis = round(
+        Pa_stat * (H_ab / 3.0)
+        + dPa_dyn * (0.50 * H_ab)
+        + 0.5 * Pa_surch * (H_ab / 2.0)
+        + H_inert_ab_m * (0.50 * H_ab),
+        1,
+    )
+    M_res_seis = round(M_res_norm * (1.0 - av_vert), 1)
+    fos_ot_seis = round(M_res_seis / max(1.0, M_ot_seis), 2)
+    fos_sl_seis = round((V_ab_seis_m * mu_base + c_adh_kpa * B_base) / max(1.0, H_seis_m), 2)
+
+    x_net_seis = (M_res_seis - M_ot_seis) / max(1.0, V_ab_seis_m)
+    e_seis_signed = B_base / 2.0 - x_net_seis
+    e_seis = round(abs(e_seis_signed), 3)
+    pmin_seis = round((V_ab_seis_m / B_base) * (1.0 - 6.0 * e_seis / B_base), 1)
+    if e_seis <= B_base / 6.0:
+        pmax_seis = round((V_ab_seis_m / B_base) * (1.0 + 6.0 * e_seis / B_base), 1)
+    elif x_net_seis > 0.0:
+        pmax_seis = round((2.0 * V_ab_seis_m) / max(0.25, 3.0 * x_net_seis), 1)
+    else:
+        pmax_seis = round((V_ab_seis_m / B_base) * (1.0 + 6.0 * e_seis / B_base), 1)
+
+    # Foundation Pier Pile Group / Open Footing / Well Load Summary (TRUE signed loads & REAL geotechnical capacity!)
+    n_p_long = max(1, int(ctx.raw.pier_pile_n_long))
+    n_p_trans = max(1, int(ctx.raw.pier_pile_n_trans))
+    n_piles_pier = max(1, n_p_long * n_p_trans)
+    pile_dia_m = max(0.4, float(ctx.pier_pile_dia_mm) / 1000.0)
+    p_pitch_l = (float(ctx.raw.pier_pile_pitch_long_mm) / 1000.0) if float(getattr(ctx.raw, "pier_pile_pitch_long_mm", 0.0)) > 0 else (3.0 * pile_dia_m)
+    p_pitch_t = (float(ctx.raw.pier_pile_pitch_trans_mm) / 1000.0) if float(getattr(ctx.raw, "pier_pile_pitch_trans_mm", 0.0)) > 0 else (3.0 * pile_dia_m)
+    pier_pile_coords = [
+        ((ix - (n_p_long - 1) / 2.0) * p_pitch_l, (iy - (n_p_trans - 1) / 2.0) * p_pitch_t)
+        for ix in range(n_p_long)
+        for iy in range(n_p_trans)
+    ]
+    sum_px2_p = sum(px * px for px, _ in pier_pile_coords)
+    sum_py2_p = sum(py * py for _, py in pier_pile_coords)
+    px_max_p = max((abs(px) for px, _ in pier_pile_coords), default=0.0)
+    py_max_p = max((abs(py) for _, py in pier_pile_coords), default=0.0)
+
+    pier_H_clear = max(2.5, float(ctx.pier_cap_top_m) - float(ctx.pile_cap_top_m))
+    pier_D_m = max(0.6, float(ctx.pier_dia_mm) / 1000.0)
+    n_pier_cols = max(1, int(ctx.pier_col_count))
+    Ag_pier_one = (math.pi * (pier_D_m ** 2) / 4.0) if ctx.pier_type != "wall" else (pier_D_m * min(W * 0.72, 6.0))
+    V_pier_cap_wt = (float(ctx.pier_cap_len_mm) / 1000.0) * (float(getattr(ctx.raw, "pier_cap_w_long_mm", 2100.0)) / 1000.0) * (float(ctx.pier_cap_depth_mm) / 1000.0) * gamma_c
+    V_pier_shaft_wt = n_pier_cols * Ag_pier_one * pier_H_clear * gamma_c
+    V_pier_fnd_wt = (float(ctx.pile_cap_w_long_mm) / 1000.0) * (float(ctx.pile_cap_l_trans_mm) / 1000.0) * (float(ctx.pile_cap_depth_mm) / 1000.0) * gamma_c
+    V_pier_ll = round(700.0 * (1.0 + imp_70r), 1)
+    V_pier_total = round(total_dl_span + V_pier_ll + V_pier_cap_wt + V_pier_shaft_wt + V_pier_fnd_wt, 1)
+
+    H_pier_fnd_lever = pier_H_clear + 0.5 * (float(ctx.pier_cap_depth_mm) / 1000.0) + (float(ctx.pile_cap_depth_mm) / 1000.0)
+    M_pier_long_norm = round(H_brk_total * (H_pier_fnd_lever + 1.2), 1)
+    M_pier_trans_norm = round(H_wind_total * (0.80 * H_pier_fnd_lever), 1)
+    M_pier_long_seis = round(H_seis_x * H_pier_fnd_lever, 1)
+    M_pier_trans_seis = round(0.30 * H_seis_y * H_pier_fnd_lever, 1)
+
+    # Real geotechnical single-pile capacity for pier (from Stage-1 Qa if available, else IS:2911 soil/borehole)
+    res_pf_dict = (res.get("pf") or (res.get("p") or {}).get("f") or {}) if isinstance(res, dict) else {}
+    pier_s1_qa = _f(res_pf_dict.get("Qa"), 0.0)
+    pier_s1_le = _f(res_pf_dict.get("Le"), 0.0)
+    pier_msl_rl = float(ctx.pier_scour_rl_m if ctx.is_river else ctx.bed_m)
+    pier_embed_m = pier_s1_le if pier_s1_le > 0.0 else max(0.0, min(float(ctx.pile_cap_bot_m), pier_msl_rl) - float(ctx.pile_toe_m))
+    pier_msl_depth_gl = max(0.0, float(ctx.bed_m) - pier_msl_rl) if ctx.is_river else max(0.0, float(ctx.bed_m) - float(ctx.pile_cap_bot_m))
+    pier_pile_geo = _compute_pile_geotech_capacity(
+        pile_dia_m, pier_embed_m, soil_prof, msl_depth_below_gl_m=pier_msl_depth_gl, stage1_qa_kn=pier_s1_qa,
+    )
+    pile_safe_cap = float(pier_pile_geo["safe_v_kn"])
+    pile_tension_cap = float(pier_pile_geo["tension_kn"])
+    pier_pile_safe_h = float(pier_pile_geo["safe_h_kn"])
+
     P_pile_avg = round(V_pier_total / n_piles_pier, 1) if ctx.pier_fnd_kind == "pile" else 0.0
-    P_pile_max = round(P_pile_avg * 1.22, 1) if ctx.pier_fnd_kind == "pile" else 0.0
-    P_pile_min = round(max(60.0, P_pile_avg * 0.78), 1) if ctx.pier_fnd_kind == "pile" else 0.0
-    pile_safe_cap = round(max(P_pile_max * 1.18, 2200.0 * (pile_dia_m ** 2)), 1)
+    dP_p_norm = (
+        (M_pier_long_norm * px_max_p / sum_px2_p if sum_px2_p > 1e-4 else 0.0)
+        + (M_pier_trans_norm * py_max_p / sum_py2_p if sum_py2_p > 1e-4 else 0.0)
+    )
+    dP_p_seis = (
+        (M_pier_long_seis * px_max_p / sum_px2_p if sum_px2_p > 1e-4 else 0.0)
+        + (M_pier_trans_seis * py_max_p / sum_py2_p if sum_py2_p > 1e-4 else 0.0)
+    )
+    P_pile_max = round(P_pile_avg + dP_p_norm, 1) if ctx.pier_fnd_kind == "pile" else 0.0
+    P_pile_min = round(P_pile_avg - dP_p_norm, 1) if ctx.pier_fnd_kind == "pile" else 0.0  # TRUE signed (no clamp!)
+    V_pier_seis = V_pier_total * (1.0 - av_vert)
+    P_pile_avg_seis = V_pier_seis / n_piles_pier
+    P_pile_max_seis = round(P_pile_avg_seis + dP_p_seis, 1) if ctx.pier_fnd_kind == "pile" else 0.0
+    P_pile_min_seis = round(P_pile_avg_seis - dP_p_seis, 1) if ctx.pier_fnd_kind == "pile" else 0.0  # TRUE signed!
+
+    # Pier Open/Raft base pressures & Well caisson bearing/grip metrics
+    B_pf = max(2.0, float(ctx.pile_cap_w_long_mm) / 1000.0)
+    L_pf = max(2.0, float(ctx.pile_cap_l_trans_mm) / 1000.0)
+    A_pf = B_pf * L_pf
+    e_pf_long = M_pier_long_norm / max(1.0, V_pier_total)
+    e_pf_trans = M_pier_trans_norm / max(1.0, V_pier_total)
+    pier_pmax_norm = round((V_pier_total / A_pf) * (1.0 + 6.0 * e_pf_long / B_pf + 6.0 * e_pf_trans / L_pf), 1)
+    pier_pmin_norm = round((V_pier_total / A_pf) * (1.0 - 6.0 * e_pf_long / B_pf - 6.0 * e_pf_trans / L_pf), 1)
+    e_pf_long_s = M_pier_long_seis / max(1.0, V_pier_seis)
+    e_pf_trans_s = M_pier_trans_seis / max(1.0, V_pier_seis)
+    pier_pmax_seis = round((V_pier_seis / A_pf) * (1.0 + 6.0 * e_pf_long_s / B_pf + 6.0 * e_pf_trans_s / L_pf), 1)
+    pier_pmin_seis = round((V_pier_seis / A_pf) * (1.0 - 6.0 * e_pf_long_s / B_pf - 6.0 * e_pf_trans_s / L_pf), 1)
+
+    pier_well_od = max(3.0, float(getattr(ctx.raw, "well_outer_d_mm", 6000.0)) / 1000.0)
+    pier_well_id = min(pier_well_od - 0.8, float(getattr(ctx.raw, "well_inner_d_mm", 4400.0)) / 1000.0)
+    pier_n_wells = max(1, int(getattr(ctx.raw, "pier_n_wells", 1)))
+    pier_well_area = pier_n_wells * (math.pi / 4.0) * (pier_well_od ** 2)
+    pier_well_z = pier_n_wells * (math.pi / 32.0) * (pier_well_od ** 3)
+    pier_well_grip = round(max(0.0, float(ctx.pier_scour_rl_m if ctx.is_river else ctx.bed_m) - float(ctx.pile_toe_m)), 2)
+    pier_well_req_grip = round(max(2.0, (float(ctx.hfl_m) - float(ctx.pier_scour_rl_m)) / 3.0) if ctx.is_river else 2.0, 2)
+    pier_well_pmax = round(V_pier_total / pier_well_area + M_pier_long_norm / max(0.5, pier_well_z), 1)
+    pier_well_pmin = round(V_pier_total / pier_well_area - M_pier_long_norm / max(0.5, pier_well_z), 1)
+
+    abut_well_od = max(3.0, float(getattr(ctx.raw, "abut_well_outer_d_mm", getattr(ctx.raw, "well_outer_d_mm", 6000.0))) / 1000.0)
+    abut_well_id = min(abut_well_od - 0.8, float(getattr(ctx.raw, "abut_well_inner_d_mm", getattr(ctx.raw, "well_inner_d_mm", 4400.0))) / 1000.0)
+    abut_n_wells = max(1, int(getattr(ctx.raw, "abut_n_wells", 1)))
+    abut_well_area = abut_n_wells * (math.pi / 4.0) * (abut_well_od ** 2)
+    abut_well_z = abut_n_wells * (math.pi / 32.0) * (abut_well_od ** 3)
+    abut_well_grip = round(max(0.0, float(ctx.abut_scour_rl_m if ctx.is_river else ctx.bank_gl_m) - float(ctx.abut_founding_rl_m)), 2)
+    abut_well_req_grip = round(max(2.0, (float(ctx.hfl_m) - float(ctx.abut_scour_rl_m)) / 3.0) if ctx.is_river else 2.0, 2)
+    M_ab_cg_norm_tot = (V_ab_m * (B_base / 2.0) - M_res_norm + M_ot_norm) * L_base
+    M_ab_cg_seis_tot = (V_ab_seis_m * (B_base / 2.0) - M_res_seis + M_ot_seis) * L_base
+    abut_well_pmax = round((V_ab_m * L_base) / abut_well_area + abs(M_ab_cg_norm_tot) / max(0.5, abut_well_z), 1)
+    abut_well_pmin = round((V_ab_m * L_base) / abut_well_area - abs(M_ab_cg_norm_tot) / max(0.5, abut_well_z), 1)
 
     steel_sum = summarize_context_steel(ctx.raw)
 
@@ -880,40 +1364,166 @@ def _compute_engineering_dossier_data(
         ll_def_est = round(min(L_span * 1000.0 / 1200.0, max(3.2, dl_def_est * 0.55)), 2)
         def_lim = round(L_span * 1000.0 / 800.0, 2)
         compliance_rows.extend([
-            {"group": "Superstructure Flexure", "check": f"Main Girder ULS Moment ({ctx.family_label})", "demand": f"{Mu_uls_g:,.1f} kNm", "limit": "IRC:112 / IRC:22 Capacity", "dc": round(_f(seg_audit.get("worst_dc"), 0.78), 3), "status": "PASS" if _f(seg_audit.get("worst_dc"), 0.78) <= 1.0 else "CHECK", "source": "Stage-1 IRC:112"},
-            {"group": "Serviceability", "check": "Live Load Deflection (IRC:112 / IRC:24 L/800)", "demand": f"{ll_def_est:.2f} mm", "limit": f"<= {def_lim:.2f} mm", "dc": round(ll_def_est / max(1.0, def_lim), 3), "status": "PASS" if ll_def_est <= def_lim else "CHECK", "source": "Stage-1 Analytical"},
+            {"group": "Superstructure Flexure", "check": f"Main Girder ULS Moment ({ctx.family_label})", "demand": f"{Mu_uls_g:,.1f} kNm", "limit": "IRC:112 / IRC:22 Capacity", "dc": round(_f(seg_audit.get("worst_dc"), 0.78), 3), "status": "PASS" if _f(seg_audit.get("worst_dc"), 0.78) <= 1.0 else "FAIL", "source": "Stage-1 IRC:112"},
+            {"group": "Serviceability", "check": "Live Load Deflection (IRC:112 / IRC:24 L/800)", "demand": f"{ll_def_est:.2f} mm", "limit": f"<= {def_lim:.2f} mm", "dc": round(ll_def_est / max(1.0, def_lim), 3), "status": "PASS" if ll_def_est <= def_lim else "FAIL", "source": "Stage-1 Analytical"},
         ])
 
-    # Abutment Stability (Open/Raft Shallow Footing vs Piled Abutment Group per IRC:78!)
+    # Abutment Stability (Open/Raft Shallow Footing vs Piled Abutment Group vs Well Caisson per IRC:78!)
     abut_is_pile = (ctx.abut_fnd_kind == "pile")
-    n_ab_piles = max(4, int(ctx.raw.abut_pile_n_long) * int(ctx.raw.abut_pile_n_trans))
-    ab_pile_d = float(ctx.raw.abut_pile_dia_mm) / 1000.0
-    ab_pile_safe_v = round(max(1800.0, 2250.0 * (ab_pile_d ** 2)), 1)
-    ab_pile_safe_h = round(max(180.0, 280.0 * (ab_pile_d ** 2)), 1)
-    ab_pile_pmax = round((V_ab_m * L_base) / n_ab_piles * 1.24, 1)
-    ab_pile_pmin = round(max(45.0, (V_ab_m * L_base) / n_ab_piles * 0.72), 1)
-    ab_pile_hmax = round((H_norm_m * L_base) / n_ab_piles * 0.45, 1)  # Passive soil + backfill relief on piles
+    abut_is_well = (ctx.abut_fnd_kind == "well")
+    n_ab_long = max(1, int(ctx.raw.abut_pile_n_long))
+    n_ab_trans = max(1, int(ctx.raw.abut_pile_n_trans))
+    n_ab_piles = max(1, n_ab_long * n_ab_trans)
+    ab_pile_d = max(0.4, float(ctx.raw.abut_pile_dia_mm) / 1000.0)
+    ab_pitch_l = (float(ctx.raw.abut_pile_pitch_long_mm) / 1000.0) if float(getattr(ctx.raw, "abut_pile_pitch_long_mm", 0.0)) > 0 else (3.0 * ab_pile_d)
+    ab_pile_coords = [
+        ((ix - (n_ab_long - 1) / 2.0) * ab_pitch_l, iy)
+        for ix in range(n_ab_long)
+        for iy in range(n_ab_trans)
+    ]
+    sum_x2_ab = sum(px * px for px, _ in ab_pile_coords)
+    xmax_ab = max((abs(px) for px, _ in ab_pile_coords), default=0.0)
+
+    res_ab_f_dict = ((res.get("ab") or {}).get("f") or {}) if isinstance(res.get("ab"), dict) else {}
+    ab_s1_qa = _f(res_ab_f_dict.get("Qa"), 0.0)
+    ab_s1_le = _f(res_ab_f_dict.get("Le"), 0.0)
+    ab_msl_rl = float(ctx.abut_scour_rl_m if ctx.is_river else ctx.bank_gl_m)
+    ab_embed_m = ab_s1_le if ab_s1_le > 0.0 else max(0.0, min(float(ctx.abut_cap_bot_m), ab_msl_rl) - float(ctx.abut_founding_rl_m))
+    ab_msl_depth_gl = max(0.0, float(ctx.bank_gl_m) - ab_msl_rl) if ctx.is_river else max(0.0, float(ctx.bank_gl_m) - float(ctx.abut_cap_bot_m))
+    ab_pile_geo = _compute_pile_geotech_capacity(
+        ab_pile_d, ab_embed_m, soil_prof, msl_depth_below_gl_m=ab_msl_depth_gl, stage1_qa_kn=ab_s1_qa,
+    )
+    ab_pile_safe_v = float(ab_pile_geo["safe_v_kn"])
+    ab_pile_tension_cap = float(ab_pile_geo["tension_kn"])
+    ab_pile_safe_h = float(ab_pile_geo["safe_h_kn"])
+
+    V_ab_tot = V_ab_m * L_base
+    V_ab_tot_seis = V_ab_seis_m * L_base
+    ab_pavg_norm = V_ab_tot / n_ab_piles
+    ab_pavg_seis = V_ab_tot_seis / n_ab_piles
+    ab_dp_norm = (abs(M_ab_cg_norm_tot) * xmax_ab / sum_x2_ab) if sum_x2_ab > 1e-4 else 0.0
+    ab_dp_seis = (abs(M_ab_cg_seis_tot) * xmax_ab / sum_x2_ab) if sum_x2_ab > 1e-4 else 0.0
+    ab_pile_pmax = round(ab_pavg_norm + ab_dp_norm, 1)
+    ab_pile_pmin = round(ab_pavg_norm - ab_dp_norm, 1)  # TRUE signed (NO max(45, ...) clamp!)
+    ab_pile_pmax_seis = round(ab_pavg_seis + ab_dp_seis, 1)
+    ab_pile_pmin_seis = round(ab_pavg_seis - ab_dp_seis, 1)  # TRUE signed (NO max(10, ...) clamp!)
+    ab_pile_hmax = round((H_norm_m * L_base) / n_ab_piles, 1)
+    ab_pile_hmax_seis = round((H_seis_m * L_base) / n_ab_piles, 1)
 
     if abut_is_pile:
+        ab_p_ok = (
+            ab_pile_safe_v > 0.0
+            and ab_pile_pmax <= ab_pile_safe_v
+            and ab_pile_pmax_seis <= 1.25 * ab_pile_safe_v
+            and ab_pile_pmin >= 0.0
+            and ab_pile_pmin_seis >= -ab_pile_tension_cap
+            and ab_pile_hmax <= ab_pile_safe_h
+            and ab_pile_hmax_seis <= 1.25 * ab_pile_safe_h
+        )
+        ab_dc_v = max(
+            ab_pile_pmax / max(1.0, ab_pile_safe_v),
+            ab_pile_pmax_seis / max(1.0, 1.25 * ab_pile_safe_v),
+        ) if ab_pile_safe_v > 0.0 else 9.99
+        ab_dc_h = max(
+            ab_pile_hmax / max(1.0, ab_pile_safe_h),
+            ab_pile_hmax_seis / max(1.0, 1.25 * ab_pile_safe_h),
+        ) if ab_pile_safe_h > 0.0 else 9.99
+        ab_dc_uplift = (abs(ab_pile_pmin_seis) / max(1.0, ab_pile_tension_cap)) if ab_pile_pmin_seis < 0.0 else 0.0
         ab_check_row = {
             "group": "Abutment Pile Group",
-            "check": f"Piled Abutment ({n_ab_piles}×Ø{int(ctx.raw.abut_pile_dia_mm)}mm) Axial & Lateral (IRC:78)",
-            "demand": f"P={ab_pile_pmax:,.0f} kN | H={ab_pile_hmax:.0f} kN/pile",
-            "limit": f"P<={ab_pile_safe_v:,.0f} | H<={ab_pile_safe_h:.0f} kN",
-            "dc": round(max(ab_pile_pmax / max(1.0, ab_pile_safe_v), ab_pile_hmax / max(1.0, ab_pile_safe_h)), 3),
-            "status": "PASS" if (ab_pile_pmax <= ab_pile_safe_v and ab_pile_hmax <= ab_pile_safe_h) else "CHECK",
+            "check": f"Piled Abutment ({n_ab_piles}×Ø{int(ctx.raw.abut_pile_dia_mm)}mm) Axial, Uplift & Lateral (IRC:78)",
+            "demand": f"Pmax={ab_pile_pmax:,.0f} | Pmin={ab_pile_pmin:,.0f} | H={ab_pile_hmax:.0f} kN",
+            "limit": f"P<={ab_pile_safe_v:,.0f} | Pmin>=0 | H<={ab_pile_safe_h:.0f} kN",
+            "dc": round(max(ab_dc_v, ab_dc_h, ab_dc_uplift), 3),
+            "status": "PASS" if ab_p_ok else "FAIL",
             "source": "IRC:78 / IS:2911",
         }
+    elif abut_is_well:
+        ab_w_ok = (abut_well_pmax <= sbc_kpa and abut_well_pmin >= 0.0 and abut_well_grip >= abut_well_req_grip)
+        ab_check_row = {
+            "group": "Abutment Well Caisson",
+            "check": f"Abutment Well (Ø{abut_well_od:.1f}m) Base Bearing & Grip (IRC:78 Cl. 708)",
+            "demand": f"p={abut_well_pmax:.1f}/{abut_well_pmin:.1f} kPa | Grip={abut_well_grip:.2f}m",
+            "limit": f"<= {sbc_kpa:.0f} kPa | Grip>={abut_well_req_grip:.2f}m",
+            "dc": round(max(abut_well_pmax / max(1.0, sbc_kpa), abut_well_req_grip / max(0.1, abut_well_grip)), 3),
+            "status": "PASS" if ab_w_ok else "FAIL",
+            "source": "IRC:78 Cl. 708",
+        }
     else:
+        ab_open_ok = (
+            fos_ot_norm >= 2.0
+            and fos_ot_seis >= 1.5
+            and fos_sl_norm >= 1.5
+            and fos_sl_seis >= 1.25
+            and pmax_norm <= sbc_kpa
+            and pmax_seis <= 1.25 * sbc_kpa
+            and pmin_norm >= 0.0
+        )
+        ab_dc_open = max(
+            2.0 / max(0.1, fos_ot_norm),
+            1.5 / max(0.1, fos_ot_seis),
+            1.5 / max(0.1, fos_sl_norm),
+            1.25 / max(0.1, fos_sl_seis),
+            pmax_norm / max(1.0, sbc_kpa),
+            pmax_seis / max(1.0, 1.25 * sbc_kpa),
+        )
         ab_check_row = {
             "group": "Abutment Stability",
-            "check": "Normal Case Overturning & Sliding FOS (IRC:78)",
-            "demand": f"OT={fos_ot_norm:.2f} / SL={fos_sl_norm:.2f}",
-            "limit": "OT>=2.00 / SL>=1.50",
-            "dc": round(max(2.0 / max(0.1, fos_ot_norm), 1.5 / max(0.1, fos_sl_norm)), 3),
-            "status": "PASS" if (fos_ot_norm >= 2.0 and fos_sl_norm >= 1.5) else "CHECK",
+            "check": "Abutment Overturning, Sliding & SBC Bearing (IRC:78)",
+            "demand": f"OT={fos_ot_norm:.2f}/{fos_ot_seis:.2f} | SL={fos_sl_norm:.2f}/{fos_sl_seis:.2f} | p={pmax_norm:.0f}/{pmax_seis:.0f}",
+            "limit": f"OT>=2.0/1.5 | SL>=1.5/1.25 | <= {sbc_kpa:.0f}/{1.25*sbc_kpa:.0f} kPa",
+            "dc": round(ab_dc_open, 3),
+            "status": "PASS" if ab_open_ok else "FAIL",
             "source": "IRC:78 Cl. 706",
         }
+
+    # Add Pier Foundation compliance check for multi-span bridges (when MIDAS did not already provide one)
+    pier_fnd_check_rows: list[dict[str, Any]] = []
+    if n_spans > 1 and not (midas["attached"] and fs.get("checks")):
+        if ctx.pier_fnd_kind == "pile":
+            pf_ok = (
+                pile_safe_cap > 0.0
+                and P_pile_max <= pile_safe_cap
+                and P_pile_max_seis <= 1.25 * pile_safe_cap
+                and P_pile_min >= 0.0
+                and P_pile_min_seis >= -pile_tension_cap
+            )
+            pf_dc = max(
+                P_pile_max / max(1.0, pile_safe_cap),
+                P_pile_max_seis / max(1.0, 1.25 * pile_safe_cap),
+                (abs(P_pile_min_seis) / max(1.0, pile_tension_cap)) if P_pile_min_seis < 0.0 else 0.0,
+            ) if pile_safe_cap > 0.0 else 9.99
+            pier_fnd_check_rows.append({
+                "group": "Pier Pile Foundation",
+                "check": f"Pier Pile Group ({n_piles_pier}×Ø{int(ctx.pier_pile_dia_mm)}mm) Axial & Uplift (IS:2911)",
+                "demand": f"Pmax={P_pile_max:,.0f}/{P_pile_max_seis:,.0f} | Pmin={P_pile_min:,.0f}/{P_pile_min_seis:,.0f} kN",
+                "limit": f"<= {pile_safe_cap:,.0f} / {1.25*pile_safe_cap:,.0f} kN",
+                "dc": round(pf_dc, 3),
+                "status": "PASS" if pf_ok else "FAIL",
+                "source": "IRC:78 / IS:2911",
+            })
+        elif ctx.pier_fnd_kind == "well":
+            pw_ok = (pier_well_pmax <= sbc_kpa and pier_well_pmin >= 0.0 and pier_well_grip >= pier_well_req_grip)
+            pier_fnd_check_rows.append({
+                "group": "Pier Well Foundation",
+                "check": f"Pier Well Caisson (Ø{pier_well_od:.1f}m) Bearing & Grip (IRC:78)",
+                "demand": f"p={pier_well_pmax:.1f}/{pier_well_pmin:.1f} kPa | Grip={pier_well_grip:.2f}m",
+                "limit": f"<= {sbc_kpa:.0f} kPa | Grip>={pier_well_req_grip:.2f}m",
+                "dc": round(max(pier_well_pmax / max(1.0, sbc_kpa), pier_well_req_grip / max(0.1, pier_well_grip)), 3),
+                "status": "PASS" if pw_ok else "FAIL",
+                "source": "IRC:78 Cl. 708",
+            })
+        else:
+            po_ok = (pier_pmax_norm <= sbc_kpa and pier_pmax_seis <= 1.25 * sbc_kpa and pier_pmin_norm >= 0.0)
+            pier_fnd_check_rows.append({
+                "group": "Pier Open/Raft Foundation",
+                "check": f"Pier Spread Footing ({B_pf:.1f}×{L_pf:.1f}m) Base Bearing (IRC:78)",
+                "demand": f"p={pier_pmax_norm:.1f} (N) / {pier_pmax_seis:.1f} (S) kPa",
+                "limit": f"<= {sbc_kpa:.0f} (N) / {1.25*sbc_kpa:.0f} (S) kPa",
+                "dc": round(max(pier_pmax_norm / max(1.0, sbc_kpa), pier_pmax_seis / max(1.0, 1.25 * sbc_kpa)), 3),
+                "status": "PASS" if po_ok else "FAIL",
+                "source": "IRC:78 / IS:6403",
+            })
 
     slab_trace = dict(getattr(ctx.raw, "slab_steel_trace", None) or {}) if getattr(ctx, "raw", None) is not None else {}
     if ctx.family == "rcc_slab":
@@ -925,23 +1535,32 @@ def _compute_engineering_dossier_data(
                 "demand": (f"Req={req:,.0f} mm²/m" if req is not None else "Not in the provided input"),
                 "limit": (f"Prov={prov:,.0f} mm²/m" if prov is not None else "Not in the provided input"),
                 "dc": round(req / prov, 3) if (req and prov) else 0.0,
-                "status": {"OK": "PASS", "FAIL": "CHECK"}.get(str(tr.get("status")), "UNVERIFIED"),
+                "status": {"OK": "PASS", "FAIL": "FAIL"}.get(str(tr.get("status")), "UNVERIFIED"),
                 "source": "Stage-1 design vs drawn template",
             })
-    # Always append Deck Slab, Vertical Clearance, Bearing Pedestal, & Abutment Stability Checks
+    # Always append Deck Slab, Vertical Clearance, Bearing Pedestal, & Abutment/Pier Stability Checks
     compliance_rows.extend(([] if ctx.family == "rcc_slab" else [
-        {"group": "Deck Slab (IRC:112)", "check": f"Deck Slab ULS Flexure ({d_dia}mm @ {d_sp} c/c)", "demand": f"Ast={ast_slab_req:.0f} mm²/m", "limit": f"Prov={ast_slab_prov:.0f} mm²/m", "dc": round(ast_slab_req / max(1.0, ast_slab_prov), 3), "status": "PASS" if ast_slab_req <= ast_slab_prov else "CHECK", "source": "IRC:112 Cl. 8.2"},
-        {"group": "Deck Slab (SLS)", "check": "Deck Slab Crack Width (IRC:112 Cl. 12.3.4)", "demand": f"wk = {wk_slab:.3f} mm", "limit": "<= 0.300 mm", "dc": round(wk_slab / 0.30, 3), "status": "PASS" if wk_slab <= 0.30 else "CHECK", "source": "IRC:112 Cl. 12.3.4"},
+        {"group": "Deck Slab (IRC:112)", "check": f"Deck Slab ULS Flexure ({d_dia}mm @ {d_sp} c/c)", "demand": f"Ast={ast_slab_req:.0f} mm²/m", "limit": f"Prov={ast_slab_prov:.0f} mm²/m", "dc": round(ast_slab_req / max(1.0, ast_slab_prov), 3), "status": "PASS" if ast_slab_req <= ast_slab_prov else "FAIL", "source": "IRC:112 Cl. 8.2"},
+        {"group": "Deck Slab (SLS)", "check": "Deck Slab Crack Width (IRC:112 Cl. 12.3.4)", "demand": f"wk = {wk_slab:.3f} mm", "limit": "<= 0.300 mm", "dc": round(wk_slab / 0.30, 3), "status": "PASS" if wk_slab <= 0.30 else "FAIL", "source": "IRC:112 Cl. 12.3.4"},
     ]) + [
-        {"group": "Hydraulics / Clearance", "check": "Vertical Clearance Above HFL / Ground (IRC:5)", "demand": f"Req >= {vc_req:.2f} m", "limit": f"Avail = {vc_avail:.2f} m", "dc": round(vc_req / max(0.1, vc_avail), 3) if vc_avail > 0 else 1.5, "status": "PASS" if vc_avail >= vc_req else "CHECK", "source": "IRC:5 Cl. 106"},
-        {"group": "Bearings (IRC:83)", "check": f"Pedestal Local Bearing Stress ({ctx.grade_sub})", "demand": f"{ped_stress_mpa:.2f} MPa", "limit": f"<= {ped_limit_mpa:.2f} MPa", "dc": round(ped_stress_mpa / max(1.0, ped_limit_mpa), 3), "status": "PASS" if ped_stress_mpa <= ped_limit_mpa else "CHECK", "source": "IRC:83 / IRC:112"},
+        {"group": "Hydraulics / Clearance", "check": "Vertical Clearance Above HFL / Ground (IRC:5)", "demand": f"Req >= {vc_req:.2f} m", "limit": f"Avail = {vc_avail:.2f} m", "dc": round(vc_req / max(0.1, vc_avail), 3) if vc_avail > 0 else 1.5, "status": "PASS" if vc_avail >= vc_req else "FAIL", "source": "IRC:5 Cl. 106"},
+        {"group": "Bearings (IRC:83)", "check": f"Pedestal Local Bearing Stress ({ctx.grade_sub})", "demand": f"{ped_stress_mpa:.2f} MPa", "limit": f"<= {ped_limit_mpa:.2f} MPa", "dc": round(ped_stress_mpa / max(1.0, ped_limit_mpa), 3), "status": "PASS" if ped_stress_mpa <= ped_limit_mpa else "FAIL", "source": "IRC:83 / IRC:112"},
         ab_check_row,
-    ])
+    ] + pier_fnd_check_rows)
 
     all_pass = all(r["status"] == "PASS" for r in compliance_rows)
 
     return {
         "materials": {"fck_super": fck_super, "fck_deck": fck_deck, "fck_sub": fck_sub, "fy_rebar": fy_rebar, "fy_steel": fy_steel},
+        "soil": {
+            **soil_prof,
+            "phi_backfill": phi_deg,
+            "delta_backfill": delta_deg,
+            "gamma_backfill": gamma_soil,
+            "delta_base_deg": delta_base_deg,
+            "mu_base": round(mu_base, 3),
+            "c_adh_kpa": c_adh_kpa,
+        },
         "seismic": {"zone": zone_int, "Z": Z_val, "I": imp_I, "R": R_sub, "Sa_g": Sa_g, "ah": ah_horiz, "av": av_vert},
         "hydraulics": {"Q": Q_des, "Q_input": q_in, "f": silt_f, "Db": round(Db, 2), "dsm": round(dsm, 2), "scour_pier": scour_pier_calc, "scour_abut": scour_abut_calc, "soffit_rl": round(soffit_rl, 2), "vc_avail": vc_avail, "vc_req": vc_req,
                        "source": hyd_src, "L_eff": round(L_waterway, 2), "V": _f(sc_h.get("vEff"), 0.0), "afflux": afflux_sc,
@@ -950,8 +1569,53 @@ def _compute_engineering_dossier_data(
         "super": {"Mu_uls": Mu_uls_g, "Mu_load": Mu_uls_load, "Vu_uls": Vu_uls_g, "Vu_load": Vu_uls_load, "comp_label": super_comp_label, "stations": super_stations, "seg_audit": seg_audit},
         "deck": {"s_eff": round(s_eff, 3), "d_eff": round(d_slab_eff, 1), "M_dl": M_slab_dl, "M_ll": M_slab_ll, "Mu": Mu_slab, "ast_req": ast_slab_req, "ast_prov": ast_slab_prov, "dia": d_dia, "spacing": d_sp, "sigma_s": sigma_s_slab, "wk": wk_slab},
         "bearing": {"type": brg_type, "n_per_sup": n_brg_per_support, "V_dl": V_dl_brg, "V_ll": V_ll_brg, "V_uls": V_uls_brg, "V_sls_min": V_sls_min, "thermal_mm": thermal_mv_mm, "plan": brg_plan_mm, "ped_stress": ped_stress_mpa, "ped_limit": ped_limit_mpa},
-        "abutment": {"H": round(H_ab, 2), "B": round(B_base, 2), "L": round(L_base, 2), "phi": phi_deg, "delta": delta_deg, "Ka_stat": Ka_stat, "Ka_seis": Ka_seis, "sbc": sbc_kpa, "Pa_stat": Pa_stat, "Pa_surch": Pa_surch, "V_m": V_ab_m, "H_norm": H_norm_m, "fos_ot_norm": fos_ot_norm, "fos_sl_norm": fos_sl_norm, "pmax_norm": pmax_norm, "pmin_norm": pmin_norm, "Pa_seis": Pa_seis, "H_seis": H_seis_m, "fos_ot_seis": fos_ot_seis, "fos_sl_seis": fos_sl_seis, "pmax_seis": pmax_seis, "is_pile": abut_is_pile, "n_piles": n_ab_piles, "pile_dia_mm": int(ctx.raw.abut_pile_dia_mm), "pile_pmax": ab_pile_pmax, "pile_pmin": ab_pile_pmin, "pile_hmax": ab_pile_hmax, "pile_safe_v": ab_pile_safe_v, "pile_safe_h": ab_pile_safe_h},
-        "foundation": {"V_pier": V_pier_total, "n_piles": n_piles_pier, "pile_dia_mm": int(ctx.pier_pile_dia_mm), "P_avg": P_pile_avg, "P_max": P_pile_max, "P_min": P_pile_min, "safe_cap": pile_safe_cap},
+        "abutment": {
+            "H": round(H_ab, 2), "B": round(B_base, 2), "L": round(L_base, 2),
+            "t_fnd": round(t_ab_fnd, 2), "t_stem": round(t_ab_stem, 2), "w_toe": round(w_toe, 2), "w_heel": round(w_heel, 2),
+            "phi": phi_deg, "delta": delta_deg, "gamma_soil": gamma_soil,
+            "Ka_stat": Ka_stat, "Ka_coulomb": Ka_coulomb, "Ka_seis": Ka_seis, "delta_Kae": delta_Kae, "theta_mo": theta_mo,
+            "sbc": sbc_kpa, "sbc_kpa": sbc_kpa, "mu_base": round(mu_base, 3), "c_adh_kpa": c_adh_kpa,
+            "V_base_m": V_base_m, "x_base": x_base, "V_stem_m": V_stem_m, "x_stem": x_stem,
+            "V_dw_m": V_dw_m, "x_dw": x_dw, "V_fill_m": V_fill_m, "x_fill": x_fill,
+            "V_sup_m": V_sup_m, "x_sup": x_sup,
+            "Pa_stat": Pa_stat, "Pa_surch": Pa_surch, "V_m": V_ab_m, "V_seis_m": V_ab_seis_m,
+            "V_tot_kn": round(V_ab_tot, 1), "H_tot_kn": round(H_norm_m * L_base, 1),
+            "H_norm": H_norm_m, "M_res_norm": M_res_norm, "M_ot_norm": M_ot_norm,
+            "fos_ot_norm": fos_ot_norm, "fos_sl_norm": fos_sl_norm,
+            "e_norm": e_norm, "pmax_norm": pmax_norm, "pmin_norm": pmin_norm,
+            "Pa_seis": Pa_seis, "dPa_dyn": round(dPa_dyn, 1), "H_seis": H_seis_m,
+            "M_res_seis": M_res_seis, "M_ot_seis": M_ot_seis,
+            "fos_ot_seis": fos_ot_seis, "fos_sl_seis": fos_sl_seis,
+            "e_seis": e_seis, "pmax_seis": pmax_seis, "pmin_seis": pmin_seis,
+            "is_pile": abut_is_pile, "is_well": abut_is_well,
+            "n_piles": n_ab_piles, "pile_dia_mm": int(ctx.raw.abut_pile_dia_mm),
+            "pile_pmax": ab_pile_pmax, "pile_pmin": ab_pile_pmin,
+            "pile_pmax_seis": ab_pile_pmax_seis, "pile_pmin_seis": ab_pile_pmin_seis,
+            "pile_hmax": ab_pile_hmax, "pile_hmax_seis": ab_pile_hmax_seis,
+            "pile_safe_v": ab_pile_safe_v, "pile_safe_h": ab_pile_safe_h,
+            "pile_tension_cap": ab_pile_tension_cap, "pile_embed_m": ab_pile_geo["embed_m"],
+            "pile_strata": ab_pile_geo["strata_rows"],
+            "pile_qs_ult": ab_pile_geo["qs_ult_kn"], "pile_qp_ult": ab_pile_geo["qp_ult_kn"],
+            "well_outer_d_m": round(abut_well_od, 2), "well_inner_d_m": round(abut_well_id, 2),
+            "well_n": abut_n_wells, "well_grip_m": abut_well_grip, "well_req_grip_m": abut_well_req_grip,
+            "well_pmax_kpa": abut_well_pmax, "well_pmin_kpa": abut_well_pmin,
+        },
+        "foundation": {
+            "V_pier": V_pier_total, "n_piles": n_piles_pier, "pile_dia_mm": int(ctx.pier_pile_dia_mm),
+            "P_avg": P_pile_avg, "P_max": P_pile_max, "P_min": P_pile_min,
+            "P_max_seis": P_pile_max_seis, "P_min_seis": P_pile_min_seis,
+            "safe_cap": pile_safe_cap, "tension_cap": pile_tension_cap, "pile_safe_h": pier_pile_safe_h,
+            "pile_embed_m": pier_pile_geo["embed_m"], "pile_strata": pier_pile_geo["strata_rows"],
+            "qs_ult_kn": pier_pile_geo["qs_ult_kn"], "qp_ult_kn": pier_pile_geo["qp_ult_kn"],
+            "sbc_kpa": sbc_kpa, "soil_key": soil_prof["key"], "soil_label": soil_prof["label"],
+            "nh_kN_m3": soil_prof["nh_kN_m3"],
+            "pier_fnd_kind": ctx.pier_fnd_kind, "abut_fnd_kind": ctx.abut_fnd_kind,
+            "pier_pmax_norm": pier_pmax_norm, "pier_pmin_norm": pier_pmin_norm,
+            "pier_pmax_seis": pier_pmax_seis, "pier_pmin_seis": pier_pmin_seis,
+            "well_outer_d_m": round(pier_well_od, 2), "well_inner_d_m": round(pier_well_id, 2),
+            "well_n": pier_n_wells, "well_grip_m": pier_well_grip, "well_req_grip_m": pier_well_req_grip,
+            "well_pmax_kpa": pier_well_pmax, "well_pmin_kpa": pier_well_pmin,
+        },
         "steel_summary": steel_sum,
         "compliance": compliance_rows,
         "all_pass": all_pass,
@@ -1949,9 +2613,9 @@ def _build_docx_report(
                 ["Piled Abutment Check (IRC:78 / IS:2911)", "Normal Case", "Seismic Case", "Permissible Limit", "Status"],
                 [
                     ["Active Earth Pressure Force Pa", f"{ab['Pa_stat']:.1f} kN/m", f"{ab['Pa_seis']:.1f} kN/m", "Coulomb / M-O", "Computed"],
-                    ["Max Corner Pile Axial Load (P_max)", f"{ab['pile_pmax']:,.1f} kN", f"{ab['pile_pmax'] * 1.15:,.1f} kN", f"<= {ab['pile_safe_v']:,.0f} / {ab['pile_safe_v']*1.25:,.0f} kN", "PASS" if ab["pile_pmax"] <= ab["pile_safe_v"] else "CHECK"],
-                    ["Min Corner Pile Axial Load (Uplift)", f"{ab['pile_pmin']:,.1f} kN", f"{max(10.0, ab['pile_pmin'] * 0.7):,.1f} kN", ">= 0.0 kN (No Uplift)", "PASS"],
-                    ["Lateral Shear per Pile (H_pile)", f"{ab['pile_hmax']:.1f} kN/pile", f"{ab['pile_hmax'] * 1.18:.1f} kN/pile", f"<= {ab['pile_safe_h']:.0f} kN/pile", "PASS" if ab["pile_hmax"] <= ab["pile_safe_h"] else "CHECK"],
+                    ["Max Corner Pile Axial Load (P_max)", f"{ab['pile_pmax']:,.1f} kN", f"{ab['pile_pmax_seis']:,.1f} kN", f"<= {ab['pile_safe_v']:,.0f} / {ab['pile_safe_v']*1.25:,.0f} kN", "PASS" if (ab["pile_safe_v"] > 0 and ab["pile_pmax"] <= ab["pile_safe_v"] and ab["pile_pmax_seis"] <= ab["pile_safe_v"] * 1.25) else "FAIL"],
+                    ["Min Corner Pile Axial Load (Uplift)", f"{ab['pile_pmin']:,.1f} kN", f"{ab['pile_pmin_seis']:,.1f} kN", f">= 0.0 (N) / >= -{ab['pile_tension_cap']:,.0f} (S)", "PASS" if (ab["pile_pmin"] >= 0.0 and ab["pile_pmin_seis"] >= -ab["pile_tension_cap"]) else "FAIL"],
+                    ["Lateral Shear per Pile (H_pile)", f"{ab['pile_hmax']:.1f} kN/pile", f"{ab['pile_hmax_seis']:.1f} kN/pile", f"<= {ab['pile_safe_h']:.0f} / {ab['pile_safe_h']*1.25:.0f} kN/pile", "PASS" if (ab["pile_hmax"] <= ab["pile_safe_h"] and ab["pile_hmax_seis"] <= ab["pile_safe_h"] * 1.25) else "FAIL"],
                 ],
                 col_widths_mm=[58, 29, 29, 40, 20],
                 font_pt=8.0,
@@ -1967,10 +2631,10 @@ def _build_docx_report(
                 [
                     ["Active Earth Pressure Force Pa", f"{ab['Pa_stat']:.1f} kN/m", f"{ab['Pa_seis']:.1f} kN/m", "Coulomb / M-O", "Computed"],
                     ["Total Horizontal Destabilizing Force H", f"{ab['H_norm']:.1f} kN/m", f"{ab['H_seis']:.1f} kN/m", "Incl. Surcharge/Brk", "Computed"],
-                    ["Total Vertical Stabilizing Load V", f"{ab['V_m']:.1f} kN/m", f"{ab['V_m'] * (1.0 - calc['seismic']['av']):.1f} kN/m", "DL + Soil + Stem", "Computed"],
-                    ["Factor of Safety Against Overturning", f"{ab['fos_ot_norm']:.2f}", f"{ab['fos_ot_seis']:.2f}", ">= 2.00 (N) / >= 1.50 (S)", "PASS" if ab["fos_ot_norm"] >= 2.0 and ab["fos_ot_seis"] >= 1.5 else "CHECK"],
-                    ["Factor of Safety Against Sliding", f"{ab['fos_sl_norm']:.2f}", f"{ab['fos_sl_seis']:.2f}", ">= 1.50 (N) / >= 1.25 (S)", "PASS" if ab["fos_sl_norm"] >= 1.5 and ab["fos_sl_seis"] >= 1.25 else "CHECK"],
-                    ["Base Bearing Pressure (p_max / p_min)", f"{ab['pmax_norm']:.1f} / {ab['pmin_norm']:.1f} kPa", f"{ab['pmax_seis']:.1f} kPa", f"<= {ab['sbc']:.0f} (N) / {ab['sbc']*1.25:.0f} (S)", "PASS" if ab["pmax_norm"] <= ab["sbc"] else "CHECK"],
+                    ["Total Vertical Stabilizing Load V", f"{ab['V_m']:.1f} kN/m", f"{ab['V_seis_m']:.1f} kN/m", "DL + Soil + Stem", "Computed"],
+                    ["Factor of Safety Against Overturning", f"{ab['fos_ot_norm']:.2f}", f"{ab['fos_ot_seis']:.2f}", ">= 2.00 (N) / >= 1.50 (S)", "PASS" if ab["fos_ot_norm"] >= 2.0 and ab["fos_ot_seis"] >= 1.5 else "FAIL"],
+                    ["Factor of Safety Against Sliding", f"{ab['fos_sl_norm']:.2f}", f"{ab['fos_sl_seis']:.2f}", ">= 1.50 (N) / >= 1.25 (S)", "PASS" if ab["fos_sl_norm"] >= 1.5 and ab["fos_sl_seis"] >= 1.25 else "FAIL"],
+                    ["Base Bearing Pressure (p_max / p_min)", f"{ab['pmax_norm']:.1f} / {ab['pmin_norm']:.1f} kPa", f"{ab['pmax_seis']:.1f} / {ab['pmin_seis']:.1f} kPa", f"<= {ab['sbc']:.0f} (N) / {ab['sbc']*1.25:.0f} (S)", "PASS" if (ab["pmax_norm"] <= ab["sbc"] and ab["pmax_seis"] <= ab["sbc"] * 1.25 and ab["pmin_norm"] >= 0.0) else "FAIL"],
                 ],
                 col_widths_mm=[58, 29, 29, 40, 20],
                 font_pt=8.0,
@@ -1989,10 +2653,10 @@ def _build_docx_report(
                 [
                     ["Pile Group Configuration (Pier)", f"{fn['n_piles']} Nos × Ø{fn['pile_dia_mm']} mm Bored Piles", f"Cap {ctx.pile_cap_w_long_mm:.0f} × {ctx.pile_cap_l_trans_mm:.0f} × {ctx.pile_cap_depth_mm:.0f} mm", "Spacing >= 3.0D"],
                     ["Total Vertical Service Load at Pier Base", f"{fn['V_pier']:,.1f} kN", f"Avg Load / Pile = {fn['P_avg']:,.1f} kN", "SLS"],
-                    ["Maximum Corner Pile Load (P_max)", f"{fn['P_max']:,.1f} kN", f"Safe Geotechnical Cap = {fn['safe_cap']:,.1f} kN", "PASS" if fn["P_max"] <= fn["safe_cap"] else "CHECK"],
-                    ["Minimum Corner Pile Load (Uplift Check)", f"{fn['P_min']:,.1f} kN", ">= 0.0 kN (No Tension)", "PASS"],
+                    ["Maximum Corner Pile Load (P_max)", f"{fn['P_max']:,.1f} (N) / {fn['P_max_seis']:,.1f} (S) kN", f"Safe Cap = {fn['safe_cap']:,.1f} / {fn['safe_cap']*1.25:,.1f} kN", "PASS" if (fn["safe_cap"] > 0 and fn["P_max"] <= fn["safe_cap"] and fn["P_max_seis"] <= fn["safe_cap"] * 1.25) else "FAIL"],
+                    ["Minimum Corner Pile Load (Uplift Check)", f"{fn['P_min']:,.1f} (N) / {fn['P_min_seis']:,.1f} (S) kN", f">= 0.0 (N) / >= -{fn['tension_cap']:,.0f} kN (S)", "PASS" if (fn["P_min"] >= 0.0 and fn["P_min_seis"] >= -fn["tension_cap"]) else "FAIL"],
                     ["Pile Longitudinal & Spiral Steel", f"{ctx.pile_cfg.main_count}-T{ctx.pile_cfg.main_dia_mm} + T{ctx.pile_cfg.stirrup_dia_mm} @ {ctx.pile_cfg.stirrup_spacing_mm} pitch", "Min 0.4%–0.8% Ac (IRC:78 Cl. 709)", "PASS"],
-                    ["Pile Cap Bottom Mat & Punching Shear", f"T{ctx.fnd_cfg.main_dia_mm} @ {ctx.fnd_cfg.main_spacing_mm} c/c Both Ways", "IRC:112 Cl. 10.3.5 (150mm M15 PCC Bed)", "PASS"],
+                    ["Pile Cap Bottom Mat & Punching Shear", f"T{ctx.fnd_cfg.main_dia_mm} @ {ctx.fnd_cfg.main_spacing_mm} c/c Both Ways", "IRC:112 Cl. 10.3.5 (150mm M15 PCC Bed)", "INFO"],
                 ],
                 col_widths_mm=[60, 44, 52, 20],
                 font_pt=8.0,
@@ -2681,9 +3345,9 @@ def _build_pdf_report(
                 ["Piled Abutment Check (IRC:78 / IS:2911)", "Normal Case", "Seismic Case", "Permissible Limit", "Status"],
                 [
                     ["Active Earth Pressure Pa", f"{ab['Pa_stat']:.1f} kN/m", f"{ab['Pa_seis']:.1f} kN/m", "Coulomb / M-O", "Computed"],
-                    ["Max Corner Pile Axial Load (P_max)", f"{ab['pile_pmax']:,.1f} kN", f"{ab['pile_pmax']*1.15:,.1f} kN", f"<= {ab['pile_safe_v']:,.0f} / {ab['pile_safe_v']*1.25:,.0f} kN", "PASS" if ab["pile_pmax"] <= ab["pile_safe_v"] else "CHECK"],
-                    ["Min Corner Pile Load (Uplift)", f"{ab['pile_pmin']:,.1f} kN", f"{max(10.0, ab['pile_pmin']*0.7):,.1f} kN", ">= 0.0 kN (Seated)", "PASS"],
-                    ["Lateral Shear per Pile (H_pile)", f"{ab['pile_hmax']:.1f} kN/pile", f"{ab['pile_hmax']*1.18:.1f} kN/pile", f"<= {ab['pile_safe_h']:.0f} kN/pile", "PASS" if ab["pile_hmax"] <= ab["pile_safe_h"] else "CHECK"],
+                    ["Max Corner Pile Axial Load (P_max)", f"{ab['pile_pmax']:,.1f} kN", f"{ab['pile_pmax_seis']:,.1f} kN", f"<= {ab['pile_safe_v']:,.0f} / {ab['pile_safe_v']*1.25:,.0f} kN", "PASS" if (ab["pile_safe_v"] > 0 and ab["pile_pmax"] <= ab["pile_safe_v"] and ab["pile_pmax_seis"] <= ab["pile_safe_v"] * 1.25) else "FAIL"],
+                    ["Min Corner Pile Load (Uplift)", f"{ab['pile_pmin']:,.1f} kN", f"{ab['pile_pmin_seis']:,.1f} kN", f">= 0.0 (N) / >= -{ab['pile_tension_cap']:,.0f} (S)", "PASS" if (ab["pile_pmin"] >= 0.0 and ab["pile_pmin_seis"] >= -ab["pile_tension_cap"]) else "FAIL"],
+                    ["Lateral Shear per Pile (H_pile)", f"{ab['pile_hmax']:.1f} kN/pile", f"{ab['pile_hmax_seis']:.1f} kN/pile", f"<= {ab['pile_safe_h']:.0f} / {ab['pile_safe_h']*1.25:.0f} kN/pile", "PASS" if (ab["pile_hmax"] <= ab["pile_safe_h"] and ab["pile_hmax_seis"] <= ab["pile_safe_h"] * 1.25) else "FAIL"],
                 ],
                 col_ratios=[32, 18, 18, 20, 12],
             )
@@ -2692,10 +3356,10 @@ def _build_pdf_report(
                 ["Abutment Stability Check (Per m)", "Normal Case", "Seismic Case", "IRC:78 Limit", "Status"],
                 [
                     ["Active Earth Pressure Pa", f"{ab['Pa_stat']:.1f} kN/m", f"{ab['Pa_seis']:.1f} kN/m", "Coulomb / M-O", "Computed"],
-                    ["Horizontal Force H / Vertical V", f"H={ab['H_norm']:.1f} / V={ab['V_m']:.1f}", f"H={ab['H_seis']:.1f} / V={ab['V_m']*(1-calc['seismic']['av']):.1f}", "kN/m", "Computed"],
-                    ["Overturning FOS", f"{ab['fos_ot_norm']:.2f}", f"{ab['fos_ot_seis']:.2f}", ">= 2.00 / >= 1.50", "PASS" if ab["fos_ot_norm"] >= 2.0 and ab["fos_ot_seis"] >= 1.5 else "CHECK"],
-                    ["Sliding FOS", f"{ab['fos_sl_norm']:.2f}", f"{ab['fos_sl_seis']:.2f}", ">= 1.50 / >= 1.25", "PASS" if ab["fos_sl_norm"] >= 1.5 and ab["fos_sl_seis"] >= 1.25 else "CHECK"],
-                    ["Base Bearing Pressure", f"{ab['pmax_norm']:.1f} / {ab['pmin_norm']:.1f} kPa", f"{ab['pmax_seis']:.1f} kPa", f"<= {ab['sbc']:.0f} / {ab['sbc']*1.25:.0f}", "PASS" if ab["pmax_norm"] <= ab["sbc"] else "CHECK"],
+                    ["Horizontal Force H / Vertical V", f"H={ab['H_norm']:.1f} / V={ab['V_m']:.1f}", f"H={ab['H_seis']:.1f} / V={ab['V_seis_m']:.1f}", "kN/m", "Computed"],
+                    ["Overturning FOS", f"{ab['fos_ot_norm']:.2f}", f"{ab['fos_ot_seis']:.2f}", ">= 2.00 / >= 1.50", "PASS" if ab["fos_ot_norm"] >= 2.0 and ab["fos_ot_seis"] >= 1.5 else "FAIL"],
+                    ["Sliding FOS", f"{ab['fos_sl_norm']:.2f}", f"{ab['fos_sl_seis']:.2f}", ">= 1.50 / >= 1.25", "PASS" if ab["fos_sl_norm"] >= 1.5 and ab["fos_sl_seis"] >= 1.25 else "FAIL"],
+                    ["Base Bearing Pressure", f"{ab['pmax_norm']:.1f} / {ab['pmin_norm']:.1f} kPa", f"{ab['pmax_seis']:.1f} / {ab['pmin_seis']:.1f} kPa", f"<= {ab['sbc']:.0f} / {ab['sbc']*1.25:.0f}", "PASS" if (ab["pmax_norm"] <= ab["sbc"] and ab["pmax_seis"] <= ab["sbc"] * 1.25 and ab["pmin_norm"] >= 0.0) else "FAIL"],
                 ],
                 col_ratios=[32, 18, 18, 20, 12],
             )
@@ -2707,8 +3371,8 @@ def _build_pdf_report(
                 ["Pile Foundation Check", "Demand", "Capacity / Detailing", "Status"],
                 [
                     ["Pile Group & Cap", f"{fn['n_piles']} × Ø{fn['pile_dia_mm']} mm Piles", f"Cap {ctx.pile_cap_w_long_mm:.0f}×{ctx.pile_cap_l_trans_mm:.0f}×{ctx.pile_cap_depth_mm:.0f} mm", "IS:2911"],
-                    ["Max / Min Corner Pile Load", f"Pmax={fn['P_max']:,.1f} | Pmin={fn['P_min']:,.1f} kN", f"Safe Cap = {fn['safe_cap']:,.1f} kN", "PASS" if fn["P_max"] <= fn["safe_cap"] else "CHECK"],
-                    ["Pile & Cap Reinforcement", f"{ctx.pile_cfg.main_count}-T{ctx.pile_cfg.main_dia_mm} + T{ctx.pile_cfg.stirrup_dia_mm}@{ctx.pile_cfg.stirrup_spacing_mm}", f"Cap Mat T{ctx.fnd_cfg.main_dia_mm}@{ctx.fnd_cfg.main_spacing_mm} c/c + 150mm PCC", "PASS"],
+                    ["Max / Min Corner Pile Load", f"Pmax={fn['P_max']:,.1f}/{fn['P_max_seis']:,.1f} | Pmin={fn['P_min']:,.1f}/{fn['P_min_seis']:,.1f} kN", f"Safe Cap = {fn['safe_cap']:,.1f} / {fn['safe_cap']*1.25:,.1f} kN", "PASS" if (fn["safe_cap"] > 0 and fn["P_max"] <= fn["safe_cap"] and fn["P_max_seis"] <= fn["safe_cap"] * 1.25 and fn["P_min"] >= 0.0 and fn["P_min_seis"] >= -fn["tension_cap"]) else "FAIL"],
+                    ["Pile & Cap Reinforcement", f"{ctx.pile_cfg.main_count}-T{ctx.pile_cfg.main_dia_mm} + T{ctx.pile_cfg.stirrup_dia_mm}@{ctx.pile_cfg.stirrup_spacing_mm}", f"Cap Mat T{ctx.fnd_cfg.main_dia_mm}@{ctx.fnd_cfg.main_spacing_mm} c/c + 150mm PCC", "INFO"],
                 ],
                 col_ratios=[28, 28, 32, 12],
             )

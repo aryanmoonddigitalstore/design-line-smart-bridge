@@ -23,6 +23,11 @@ from .parametric_gfc_context import (
     ViewPort2D,
     auto_deoverlap_sheet_texts,
     choose_clean_scale,
+    clamped_pile_xs,
+    draw_pcc_broken_around_piles,
+    footing_profile_poly,
+    footing_top_mat_poly,
+    pick_bbs_mark_note,
     summarize_context_steel,
 )
 from .steel_design_verifier import verify_steel_composite, verify_steel_truss
@@ -82,96 +87,220 @@ def _draw_table_ext(
 def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
     S = 50.0
     sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-RC-204", sheet_no="06 OF 15", cad_settings=ctx.cad_settings)
-    fk = ctx.pier_found_kind if (ctx.n_spans >= 2 and ctx.family != "box_culvert") else ctx.abut_found_kind
-    sh.draw_formal_border_and_bottom_strip(
-        ctx.title_meta,
-        f"FOUNDATION SETTING-OUT PLAN & {fk.upper()} REINFORCEMENT + IS:2502 BBS",
-        scale_label="AS SHOWN",
+    is_pier_prim = (ctx.n_spans >= 2 and ctx.family != "box_culvert")
+    fk = ctx.pier_found_kind if is_pier_prim else ctx.abut_found_kind
+    has_distinct_abut = is_pier_prim and (
+        ctx.abut_found_kind != ctx.pier_found_kind
+        or abs(ctx.abut_cap_fnd_w_mm - ctx.pier_cap_fnd_w_mm) > 100.0
+        or abs(ctx.abut_pile_dia_mm - ctx.pier_pile_dia_mm) > 10.0
+        or abs(ctx.abut_well_outer_d_mm - ctx.well_outer_d_mm) > 10.0
+        or int(ctx.abut_n_wells) != int(ctx.pier_n_wells)
     )
+    sh_ttl6 = (
+        f"FOUNDATION SETTING-OUT: PIER {ctx.pier_found_kind.upper()} & ABUT {ctx.abut_found_kind.upper()} + IS:2502 BBS"
+        if has_distinct_abut
+        else f"FOUNDATION SETTING-OUT PLAN & {fk.upper()} REINFORCEMENT + IS:2502 BBS"
+    )
+    sh.draw_formal_border_and_bottom_strip(ctx.title_meta, sh_ttl6, scale_label="AS SHOWN")
     sh.line((sh.p(295.0), sh.p(28.5)), (sh.p(295.0), sh.p(289.0)), layer="TITLEBLOCK")
 
     fn_cfg = ctx.rebar_cfgs["foundation"]
-    cap_w = ctx.pier_cap_fnd_w_mm if (ctx.n_spans >= 2 and ctx.family != "box_culvert") else ctx.abut_cap_fnd_w_mm
-    cap_l = ctx.pier_cap_fnd_l_mm if (ctx.n_spans >= 2 and ctx.family != "box_culvert") else ctx.abut_cap_fnd_l_mm
-    cap_h = ctx.pier_cap_fnd_h_mm if (ctx.n_spans >= 2 and ctx.family != "box_culvert") else ctx.abut_cap_fnd_h_mm
-    pdia = ctx.pier_pile_dia_mm if (ctx.n_spans >= 2 and ctx.family != "box_culvert") else ctx.abut_pile_dia_mm
-    n_lo = ctx.pier_pile_n_long if (ctx.n_spans >= 2 and ctx.family != "box_culvert") else ctx.abut_pile_n_long
-    n_tr = ctx.pier_pile_n_trans if (ctx.n_spans >= 2 and ctx.family != "box_culvert") else ctx.abut_pile_n_trans
+    cap_w = ctx.pier_cap_fnd_w_mm if is_pier_prim else ctx.abut_cap_fnd_w_mm
+    cap_l = ctx.pier_cap_fnd_l_mm if is_pier_prim else ctx.abut_cap_fnd_l_mm
+    cap_h = ctx.pier_cap_fnd_h_mm if is_pier_prim else ctx.abut_cap_fnd_h_mm
+    pdia = ctx.pier_pile_dia_mm if is_pier_prim else ctx.abut_pile_dia_mm
+    plen = ctx.pier_pile_len_mm if is_pier_prim else ctx.abut_pile_len_mm
+    n_lo = ctx.pier_pile_n_long if is_pier_prim else ctx.abut_pile_n_long
+    n_tr = ctx.pier_pile_n_trans if is_pier_prim else ctx.abut_pile_n_trans
+    pitch_lo = ctx.pier_pile_pitch_long_mm if is_pier_prim else ctx.abut_pile_pitch_long_mm
+    pitch_tr = ctx.pier_pile_pitch_trans_mm if is_pier_prim else ctx.abut_pile_pitch_trans_mm
+    d_out = float(ctx.well_outer_d_mm if is_pier_prim else (getattr(ctx, "abut_well_outer_d_mm", 0.0) or ctx.well_outer_d_mm or 6000.0))
+    d_in_raw = float(ctx.well_inner_d_mm if is_pier_prim else (getattr(ctx, "abut_well_inner_d_mm", 0.0) or ctx.well_inner_d_mm or 0.0))
+    d_in = d_in_raw if (0.0 < d_in_raw < d_out - 300.0) else max(1200.0, d_out - 2.0 * max(650.0, 0.14 * d_out))
+    n_wells = max(1, int(ctx.pier_n_wells if is_pier_prim else ctx.abut_n_wells))
+    w_len = float(ctx.pier_well_len_mm if is_pier_prim else ctx.abut_well_len_mm)
+    f_prof = str(getattr(ctx, "footing_profile", "sloped") or "sloped").strip().lower()
+    if is_pier_prim:
+        stem_w_long = float(ctx.pier_wall_t_mm if ctx.pier_type in ("wall", "hammer", "pylon") else ctx.pier_col_dia_mm)
+        if ctx.pier_type in ("wall", "hammer"):
+            stem_w_trans = float(ctx.pier_wall_w_mm or (2700.0 + ctx.pier_wall_t_mm if ctx.pier_type == "hammer" else 0.85 * ctx.pier_cap_l_trans_mm))
+        elif ctx.pier_type in ("multi", "pylon") and ctx.pier_col_y_mm:
+            stem_w_trans = (max(ctx.pier_col_y_mm) - min(ctx.pier_col_y_mm)) + float(ctx.pier_col_dia_mm)
+        else:
+            stem_w_trans = float(ctx.pier_col_dia_mm)
+        edge_h = min(cap_h, max(550.0, 0.52 * cap_h))
+    else:
+        stem_w_long = float(ctx.abut_stem_t_mm)
+        stem_w_trans = float(ctx.abut_cap_fnd_l_mm)
+        edge_h = min(cap_h, max(550.0, float(getattr(ctx, "abut_foot_edge_h_mm", 0.5 * cap_h) or 0.5 * cap_h)))
+
+    # Resolve 1:1 synced active BBS marks & notes from `ctx.bbs_sh06`!
+    prim_rows6 = (
+        [r for r in ctx.bbs_sh06 if not str(r.member_location or "").lower().startswith("abut")]
+        if has_distinct_abut
+        else list(ctx.bbs_sh06)
+    ) or list(ctx.bbs_sh06)
+    abut_rows6 = (
+        [r for r in ctx.bbs_sh06 if str(r.member_location or "").lower().startswith("abut")]
+        if has_distinct_abut
+        else list(ctx.bbs_sh06)
+    ) or list(ctx.bbs_sh06)
+
+    mk_f1, nt_f1 = pick_bbs_mark_note(
+        prim_rows6, ("F1", "F2", "WL5"), sheet_group="FOUNDATION",
+        keywords=("bot", "mat", "cap"), exclude_keywords=("top", "pile", "spiral", "steining", "curb"),
+        fallback_mark="F1", fallback_note=f"T{fn_cfg.main_dia_mm}@{int(fn_cfg.main_spacing_mm)}",
+    )
+    mk_f3, nt_f3 = pick_bbs_mark_note(
+        prim_rows6, ("F3", "F4", "WL6"), sheet_group="FOUNDATION",
+        keywords=("top", "uplift", "haunch", "y-dir"), exclude_keywords=("pile", "spiral", "steining"),
+        fallback_mark="F3", fallback_note=f"T{fn_cfg.sec_dia_mm}@{int(fn_cfg.sec_spacing_mm)}",
+    )
+    mk_pp1, nt_pp1 = pick_bbs_mark_note(
+        prim_rows6, ("PP1", "PL1"), sheet_group="FOUNDATION",
+        keywords=("pile main", "pile"), exclude_keywords=("spiral", "hoop", "cap"),
+        fallback_mark="PP1", fallback_note=f"{fn_cfg.main_count}-T{fn_cfg.main_dia_mm}",
+    )
+    mk_pp2, nt_pp2 = pick_bbs_mark_note(
+        prim_rows6, ("PP2", "PL2"), sheet_group="FOUNDATION",
+        keywords=("spiral", "helical"), shape_codes=("SH_77_HELICAL_SPIRAL",),
+        fallback_mark="PP2", fallback_note=f"T{fn_cfg.stirrup_dia_mm}@{int(fn_cfg.stirrup_spc_end_mm)}",
+    )
+    mk_wl1, nt_wl1 = pick_bbs_mark_note(
+        prim_rows6, ("WL1",), sheet_group="FOUNDATION",
+        keywords=("outer steining vert", "steining"), exclude_keywords=("hoop", "inner", "cap"),
+        fallback_mark="WL1", fallback_note="T25 VERT",
+    )
+    mk_wl3, nt_wl3 = pick_bbs_mark_note(
+        prim_rows6, ("WL3",), sheet_group="FOUNDATION",
+        keywords=("hoop", "spiral"), shape_codes=("SH_77_HELICAL_SPIRAL", "SH_51_CLOSED_STIRRUP_135"),
+        fallback_mark="WL3", fallback_note="T16@125",
+    )
+    mk_wl7, nt_wl7 = pick_bbs_mark_note(
+        prim_rows6, ("WL7",), sheet_group="FOUNDATION",
+        keywords=("curb", "diag"), fallback_mark="WL7", fallback_note="T16 CURB",
+    )
 
     # ---- VIEW 1 (Top-Left): FOUNDATION SETTING-OUT & REINFORCEMENT PLAN ----
     if fk == "well":
-        d_out = ctx.well_outer_d_mm
-        d_in = ctx.well_inner_d_mm
-        s_v1 = choose_clean_scale(max((d_out + 2400.0) / 140.0, (d_out + 2200.0) / 86.0), min_scale=25.0, max_scale=250.0)
+        step_w1 = (
+            max(d_out + 600.0, min(d_out + 1400.0, (cap_l - d_out) / max(1, n_wells - 1)))
+            if n_wells >= 2
+            else 0.0
+        )
+        span_w1 = ((n_wells - 1) * step_w1 + d_out) if n_wells >= 2 else d_out
+        s_v1 = choose_clean_scale(max((span_w1 + 2600.0) / 146.0, (d_out + 2200.0) / 84.0), min_scale=25.0, max_scale=300.0)
         vp1 = ViewPort2D(sh, cx_paper=96.0, oy_paper=232.0, view_scale=s_v1)
-        vp1.circle((0.0, 0.0), 0.5 * d_out, layer="FOUNDATION")
-        vp1.circle((0.0, 0.0), 0.5 * d_in, layer="CONC_HIDDEN")
-        vp1.circle((0.0, 0.0), 0.5 * d_out - 75.0, layer="REBAR_MAIN")
-        vp1.circle((0.0, 0.0), 0.5 * d_in + 75.0, layer="REBAR_SEC")
-        for k_rad in range(16):
-            ang = 2.0 * math.pi * k_rad / 16.0
-            r0, r1 = 0.5 * d_in + 75.0, 0.5 * d_out - 75.0
-            vp1.line((r0 * math.cos(ang), r0 * math.sin(ang)), (r1 * math.cos(ang), r1 * math.sin(ang)), layer="REBAR_STIRRUP")
-        vp1.line((-0.5 * d_out - 500.0, 0.0), (0.5 * d_out + 500.0, 0.0), layer="CENTERLINE")
-        vp1.line((0.0, -0.5 * d_out - 500.0), (0.0, 0.5 * d_out + 500.0), layer="CENTERLINE")
-        vp1.dim_h(-0.5 * d_out, 0.5 * d_out, 0.5 * d_out, 0.5 * d_out, 0.5 * d_out + 600.0, height_paper=1.30)
-        vp1.title_below_paper(176.0, f"WELL FOUNDATION PLAN (OD {int(d_out)} / ID {int(d_in)})", x_paper_override=96.0)
+        wx_list1 = [(-0.5 * (n_wells - 1) + kw) * step_w1 for kw in range(n_wells)] if n_wells >= 2 else [0.0]
+        if n_wells >= 2:
+            vp1.rect(-0.5 * span_w1 - 300.0, -0.5 * d_out - 300.0, 0.5 * span_w1 + 300.0, 0.5 * d_out + 300.0, layer="CONC_HIDDEN")
+        for wx1 in wx_list1:
+            vp1.circle((wx1, 0.0), 0.5 * d_out, layer="FOUNDATION")
+            vp1.circle((wx1, 0.0), 0.5 * d_in, layer="CONC_HIDDEN")
+            vp1.circle((wx1, 0.0), 0.5 * d_out - 75.0, layer="REBAR_MAIN")
+            vp1.circle((wx1, 0.0), 0.5 * d_in + 75.0, layer="REBAR_SEC")
+            for k_rad in range(16):
+                ang = 2.0 * math.pi * k_rad / 16.0
+                r0, r1 = 0.5 * d_in + 75.0, 0.5 * d_out - 75.0
+                vp1.line((wx1 + r0 * math.cos(ang), r0 * math.sin(ang)), (wx1 + r1 * math.cos(ang), r1 * math.sin(ang)), layer="REBAR_STIRRUP")
+            vp1.line((wx1, -0.5 * d_out - 450.0), (wx1, 0.5 * d_out + 450.0), layer="CENTERLINE")
+        vp1.line((-0.5 * span_w1 - 500.0, 0.0), (0.5 * span_w1 + 500.0, 0.0), layer="CENTERLINE")
+        vp1.dim_h(wx_list1[0] - 0.5 * d_out, 0.5 * d_out, wx_list1[0] + 0.5 * d_out, 0.5 * d_out, 0.5 * d_out + 600.0, height_paper=1.28)
+        w1_pfx = f"{n_wells}x " if n_wells >= 2 else ""
+        vp1.title_below_paper(176.0, f"{w1_pfx}WELL FOUNDATION PLAN (OD {int(d_out)} / ID {int(d_in)})", x_paper_override=96.0)
     else:
         s_v1 = choose_clean_scale(max((cap_l + 2400.0) / 148.0, (cap_w + 2000.0) / 80.0), min_scale=25.0, max_scale=250.0)
         vp1 = ViewPort2D(sh, cx_paper=96.0, oy_paper=232.0, view_scale=s_v1)
         hl, hw = 0.5 * cap_l, 0.5 * cap_w
         vp1.rect(-hl, -hw, hl, hw, layer="FOUNDATION")
         vp1.rect(-hl - 150.0, -hw - 150.0, hl + 150.0, hw + 150.0, layer="CONC_HIDDEN")
-        # 2-Way Bottom Mat Representation (F1 / F2)
+        # 2-Way Bottom Mat Representation
         vp1.line((-hl + 90.0, -0.22 * hw), (hl - 90.0, -0.22 * hw), layer="REBAR_MAIN")
         vp1.line((-0.18 * hl, -hw + 90.0), (-0.18 * hl, hw - 90.0), layer="REBAR_SEC")
         if fk == "pile":
-            px_sp = (cap_l - pdia - 800.0) / max(1, n_tr - 1) if n_tr > 1 else 0.0
-            py_sp = (cap_w - pdia - 800.0) / max(1, n_lo - 1) if n_lo > 1 else 0.0
+            px_list1 = clamped_pile_xs(0.0, cap_l, pdia, n_tr, pitch_mm=pitch_tr)
+            py_list1 = clamped_pile_xs(0.0, cap_w, pdia, n_lo, pitch_mm=pitch_lo)
             p_num = 1
-            for il in range(n_lo):
-                py = (-0.5 * (n_lo - 1) + il) * py_sp if n_lo > 1 else 0.0
-                for it in range(n_tr):
-                    px = (-0.5 * (n_tr - 1) + it) * px_sp if n_tr > 1 else 0.0
+            for py in py_list1:
+                for px in px_list1:
                     vp1.circle((px, py), 0.5 * pdia, layer="PILE_OUTLINE")
                     vp1.text(px, py, f"P{p_num}", height_paper=1.08, layer="TEXT_MAIN", align="MIDDLE")
                     p_num += 1
         else:
-            # Open/Raft Footing Central Pedestal Neck
-            pw = min(cap_l * 0.45, 2200.0)
-            pd = min(cap_w * 0.45, 1600.0)
+            # Open/Raft Footing Actual Pier/Abutment Stem Footprint
+            pw = min(cap_l - 400.0, max(900.0, stem_w_trans))
+            pd = min(cap_w - 400.0, max(700.0, stem_w_long))
             vp1.rect(-0.5 * pw, -0.5 * pd, 0.5 * pw, 0.5 * pd, layer="CONC_SECTION")
         vp1.line((-hl - 500.0, 0.0), (hl + 500.0, 0.0), layer="CENTERLINE")
         vp1.line((0.0, -hw - 500.0), (0.0, hw + 500.0), layer="CENTERLINE")
         vp1.dim_h(-hl, hw, hl, hw, hw + 550.0, height_paper=1.28)
         vp1.dim_v(-hl, -hw, -hl, hw, -hl - 550.0, height_paper=1.28)
-        vp1.title_below_paper(176.0, f"{fk.upper()} FOUNDATION SETTING-OUT PLAN ({int(cap_l)}x{int(cap_w)})", x_paper_override=96.0)
+        vp1.title_below_paper(176.0, f"{'PIER ' if is_pier_prim else 'ABUT '}{fk.upper()} SETTING-OUT PLAN ({int(cap_l)}x{int(cap_w)})", x_paper_override=96.0)
 
-    # ---- VIEW 2 (Top-Mid [182..288]): PILE / WELL / TAPERED OPEN FOOTING SECTION ----
+    # ---- VIEW 2 (Top-Mid [182..288]): OPEN/RAFT SEC | WELL STEINING SEC | PILE CAGE SEC ----
+    le_fn6 = ctx.live_rebar_eval.get("foundation" if is_pier_prim else "abut_foundation") or ctx.live_rebar_eval.get("foundation")
     if fk in ("open", "raft"):
-        s_v2 = choose_clean_scale(max((cap_w + 1800.0) / 88.0, (cap_h + 1800.0) / 48.0), min_scale=30.0, max_scale=125.0)
+        s_v2 = choose_clean_scale(max((cap_w + 1800.0) / 88.0, (cap_h + 1800.0) / 48.0), min_scale=30.0, max_scale=150.0)
         vp2 = ViewPort2D(sh, cx_paper=236.0, oy_paper=234.0, view_scale=s_v2)
         hw2 = 0.5 * cap_w
-        hs2 = 0.5 * ctx.abut_stem_t_mm
-        edge_h = min(cap_h, max(650.0, getattr(ctx, "abut_foot_edge_h_mm", 0.5 * cap_h)))
-        vp2.poly([
-            (-hw2, -cap_h), (hw2, -cap_h), (hw2, -cap_h + edge_h),
-            (hs2, 0.0), (-hs2, 0.0), (-hw2, -cap_h + edge_h),
-        ], layer="FOUNDATION", closed=True)
+        hs2 = 0.5 * stem_w_long
+        pts_v2 = footing_profile_poly(-hw2, hw2, -cap_h, 0.0, edge_h, -hs2, hs2, footing_profile=f_prof)
+        vp2.poly(pts_v2, layer="FOUNDATION", closed=True)
         vp2.pcc_stipple_rect(-hw2 - 150.0, -cap_h - 150.0, hw2 + 150.0, -cap_h)
         vp2.rect(-hs2, 0.0, hs2, 950.0, layer="SUBSTRUCTURE")
-        vp2.poly([(-hw2 + 85.0, -cap_h + edge_h - 90.0), (-hw2 + 85.0, -cap_h + 85.0), (hw2 - 85.0, -cap_h + 85.0), (hw2 - 85.0, -cap_h + edge_h - 90.0)], layer="REBAR_MAIN")
-        vp2.poly([(-hw2 + 115.0, -cap_h + edge_h - 85.0), (-hs2, -85.0), (hs2, -85.0), (hw2 - 115.0, -cap_h + edge_h - 85.0)], layer="REBAR_TOP_DASH")
+        hk_v2 = min(460.0, max(120.0, (edge_h if f_prof != "flat" else cap_h) - 170.0))
+        vp2.poly([(-hw2 + 75.0, -cap_h + hk_v2), (-hw2 + 75.0, -cap_h + 75.0), (hw2 - 75.0, -cap_h + 75.0), (hw2 - 75.0, -cap_h + hk_v2)], layer="REBAR_MAIN")
+        top_v2 = footing_top_mat_poly(-hw2, hw2, -cap_h, 0.0, edge_h, -hs2, hs2, footing_profile=f_prof, cover=75.0)
+        vp2.poly(top_v2, layer="REBAR_TOP_DASH")
         vp2.dim_h(-hw2, -cap_h - 150.0, hw2, -cap_h - 150.0, -cap_h - 520.0, height_paper=1.22)
-        vp2.dim_v(hw2, -cap_h, hw2, -cap_h + edge_h, hw2 + 420.0, height_paper=1.16)
-        vp2.bar_callout((-0.45 * hw2, -cap_h + 85.0), (-0.55 * hw2, 420.0), "F1", f"T{fn_cfg.main_dia_mm}@{int(fn_cfg.main_spacing_mm)}", "left")
-        vp2.title_below_paper(176.0, f"TAPERED {fk.upper()} FOOTING SEC ({int(cap_w)}x{int(cap_h)}->{int(edge_h)})", x_paper_override=236.0)
+        vp2.dim_v(hw2, -cap_h, hw2, (-cap_h + edge_h) if f_prof != "flat" else 0.0, hw2 + 420.0, height_paper=1.16)
+        vp2.bar_callout((-0.45 * hw2, -cap_h + 85.0), (-0.55 * hw2, 420.0), mk_f1, nt_f1, "left")
+        ttl_v2 = (
+            f"{f_prof.upper()} {fk.upper()} FOOTING SEC ({int(cap_w)}x{int(cap_h)})"
+            if f_prof == "flat"
+            else f"{f_prof.upper()} {fk.upper()} FOOTING SEC ({int(cap_w)}x{int(cap_h)}->{int(edge_h)})"
+        )
+        vp2.title_below_paper(176.0, ttl_v2, x_paper_override=236.0)
+    elif fk == "well":
+        # WELL CAISSON STEINING & RING SECTION (NEVER phantom bored pile cage!)
+        s_v2 = choose_clean_scale(max((d_out + 1800.0) / 76.0, (d_out + 1600.0) / 56.0), min_scale=40.0, max_scale=200.0)
+        vp2 = ViewPort2D(sh, cx_paper=236.0, oy_paper=232.0, view_scale=s_v2)
+        r_wo = 0.5 * d_out
+        r_wi = 0.5 * d_in
+        vp2.circle((0.0, 0.0), r_wo, layer="FOUNDATION")
+        vp2.circle((0.0, 0.0), r_wi, layer="CONC_OUTLINE")
+        live_w6_ok = False
+        if le_fn6 and le_fn6.get("studio_comp") == "well_caisson":
+            p_w6 = le_fn6.get("params_mm") or {}
+            wh6 = float(p_w6.get("wellH") or w_len or 12000.0)
+            sl_w6 = slice_live_rebar_section_into_vp(
+                vp2, le_fn6, cut_axis="z", cut_val=0.55 * wh6, u_axis="x", v_axis="y",
+                map_uv_fn=lambda ru, rv: (ru, rv),
+                bounds_uv=(-r_wo, r_wo, -r_wo, r_wo),
+            )
+            live_w6_ok = bool(sl_w6.get("drawn"))
+        if not live_w6_ok:
+            vp2.circle((0.0, 0.0), r_wo - 75.0, layer="REBAR_STIRRUP")
+            vp2.circle((0.0, 0.0), r_wi + 75.0, layer="REBAR_STIRRUP")
+            for kw_b in range(24):
+                ang_b = 2.0 * math.pi * kw_b / 24.0
+                vp2.rebar_dot(((r_wo - 100.0) * math.cos(ang_b), (r_wo - 100.0) * math.sin(ang_b)), dia_mm=25.0, role_layer="REBAR_MAIN")
+            for kw_i in range(18):
+                ang_i = 2.0 * math.pi * kw_i / 18.0
+                vp2.rebar_dot(((r_wi + 100.0) * math.cos(ang_i), (r_wi + 100.0) * math.sin(ang_i)), dia_mm=20.0, role_layer="REBAR_SEC")
+            for kw_r in range(12):
+                ang_r = 2.0 * math.pi * kw_r / 12.0
+                vp2.line(((r_wi + 75.0) * math.cos(ang_r), (r_wi + 75.0) * math.sin(ang_r)),
+                         ((r_wo - 75.0) * math.cos(ang_r), (r_wo - 75.0) * math.sin(ang_r)), layer="REBAR_STIRRUP")
+        vp2.dim_h(-r_wo, r_wo, r_wo, r_wo, r_wo + sh.p(3.5) / vp2.zoom, height_paper=1.18)
+        vp2.bar_callout(((r_wo - 100.0) * 0.707, (r_wo - 100.0) * 0.707), (r_wo + sh.p(4.0) / vp2.zoom, 0.55 * r_wo), mk_wl1, nt_wl1, "right")
+        vp2.bar_callout((0.0, -(r_wo - 75.0)), (r_wo + sh.p(4.0) / vp2.zoom, -0.55 * r_wo), mk_wl3, nt_wl3, "right")
+        vp2.title_below_paper(176.0, f"WELL STEINING SECTION (OD {int(d_out)} / ID {int(d_in)})", x_paper_override=236.0)
     else:
         s_v2 = choose_clean_scale(max((pdia + 800.0) / 56.0, 15.0), min_scale=15.0, max_scale=40.0)
         vp2 = ViewPort2D(sh, cx_paper=236.0, oy_paper=232.0, view_scale=s_v2)
         r_p = 0.5 * pdia
         vp2.circle((0.0, 0.0), r_p, layer="PILE_OUTLINE")
-        le_fn6 = ctx.live_rebar_eval.get("foundation")
         live_p6_ok = False
         n_pbar = max(12, min(24, fn_cfg.main_count))
         if le_fn6 and le_fn6.get("studio_comp") == "pile_cap":
@@ -179,7 +308,7 @@ def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadS
             p_ctrs6 = p_f6.get("pileCentersMm") or [[0.0, 0.0]]
             pc0_6 = p_ctrs6[0] if p_ctrs6 else [0.0, 0.0]
             px6, py6 = float(pc0_6[0]), float(pc0_6[1])
-            pl_len6 = float(p_f6.get("pileLen") or 12000.0)
+            pl_len6 = float(p_f6.get("pileLen") or plen or 12000.0)
             sl_p6 = slice_live_rebar_section_into_vp(
                 vp2, le_fn6, cut_axis="z", cut_val=-0.22 * pl_len6, u_axis="x", v_axis="y",
                 map_uv_fn=lambda ru, rv: (ru - px6, rv - py6),
@@ -196,46 +325,139 @@ def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadS
                 ang = 2.0 * math.pi * kb / n_pbar
                 vp2.circle(((r_p - 95.0) * math.cos(ang), (r_p - 95.0) * math.sin(ang)), 18.0, layer="REBAR_MAIN", solid_fill=True)
         vp2.dim_h(-r_p, r_p, r_p, r_p, r_p + 260.0, height_paper=1.22)
-        vp2.bar_callout((r_p - 95.0, 0.0), (r_p + 320.0, 260.0), "PP1", f"{n_pbar}-T{fn_cfg.main_dia_mm}", "right")
-        vp2.bar_callout((0.0, -(r_p - 75.0)), (r_p + 320.0, -280.0), "PP2", f"T{fn_cfg.stirrup_dia_mm}@{int(fn_cfg.stirrup_spc_end_mm)}", "right")
+        vp2.bar_callout((r_p - 95.0, 0.0), (r_p + 320.0, 260.0), mk_pp1, nt_pp1, "right")
+        vp2.bar_callout((0.0, -(r_p - 75.0)), (r_p + 320.0, -280.0), mk_pp2, nt_pp2, "right")
         vp2.title_below_paper(176.0, f"PILE / SHAFT CAGE SECTION (DIA {int(pdia)})", x_paper_override=236.0)
 
-    # ---- VIEW 3 (Bottom-Left [14..288]): FOUNDATION SECTIONAL ELEVATION A-A ----
+    # ---- VIEW 3 (Bottom-Left): PRIMARY FOUNDATION SECTIONAL ELEVATION A-A (+ DISTINCT ABUTMENT SUB-VIEW 3B!) ----
     trunc_p = 2800.0 if fk in ("pile", "well") else 0.0
+    step_w3 = (
+        max(d_out + 600.0, min(d_out + 1400.0, (cap_l - d_out) / max(1, n_wells - 1)))
+        if (fk == "well" and n_wells >= 2)
+        else 0.0
+    )
+    cap_l_draw3 = max(cap_l, ((n_wells - 1) * step_w3 + d_out + 600.0) if fk == "well" else cap_l)
     tot_v_h = cap_h + trunc_p + 1400.0
-    s_v3 = choose_clean_scale(max((cap_l + 2400.0) / 215.0, (tot_v_h + 1200.0) / 82.0), min_scale=25.0, max_scale=125.0)
-    vp3 = ViewPort2D(sh, cx_paper=148.0, oy_paper=122.0, view_scale=s_v3)
-    hl3 = 0.5 * cap_l
-    vp3.rect(-hl3, -cap_h, hl3, 0.0, layer="FOUNDATION")
-    vp3.pcc_stipple_rect(-hl3 - 150.0, -cap_h - 150.0, hl3 + 150.0, -cap_h)
-    # Bottom & Top U-Mats (F1/F3) + Vertical Mat-Support Chairs (F6) + Side Binders (F5)
-    vp3.poly([(-hl3 + 85.0, -220.0), (-hl3 + 85.0, -cap_h + 90.0), (hl3 - 85.0, -cap_h + 90.0), (hl3 - 85.0, -220.0)], layer="REBAR_MAIN")
-    vp3.poly([(-hl3 + 115.0, -cap_h + 260.0), (-hl3 + 115.0, -85.0), (hl3 - 115.0, -85.0), (hl3 - 115.0, -cap_h + 260.0)], layer="REBAR_TOP_DASH")
-    for ch_x in (-0.30 * cap_l, 0.0, 0.30 * cap_l):
-        vp3.line((ch_x, -cap_h + 90.0), (ch_x, -85.0), layer="REBAR_STIRRUP")
+    v3_avail_w = 152.0 if has_distinct_abut else 215.0
+    v3_cx = 104.0 if has_distinct_abut else 148.0
+    s_v3 = choose_clean_scale(max((cap_l_draw3 + 2400.0) / v3_avail_w, (tot_v_h + 1200.0) / 82.0), min_scale=25.0, max_scale=200.0)
+    vp3 = ViewPort2D(sh, cx_paper=v3_cx, oy_paper=122.0, view_scale=s_v3)
+    hl3 = 0.5 * cap_l_draw3
+    hk_cap3 = min(460.0, max(140.0, cap_h - 200.0))
+    st_w3 = min(cap_l_draw3 * 0.88, max(900.0, stem_w_trans))
+
+    if fk in ("open", "raft"):
+        pts_v3 = footing_profile_poly(-hl3, hl3, -cap_h, 0.0, edge_h, -0.5 * st_w3, 0.5 * st_w3, footing_profile=f_prof)
+        vp3.poly(pts_v3, layer="FOUNDATION", closed=True)
+        vp3.pcc_stipple_rect(-hl3 - 150.0, -cap_h - 150.0, hl3 + 150.0, -cap_h)
+        hk_b3 = min(hk_cap3, max(120.0, (edge_h if f_prof != "flat" else cap_h) - 170.0))
+        vp3.poly([(-hl3 + 85.0, -cap_h + hk_b3), (-hl3 + 85.0, -cap_h + 85.0), (hl3 - 85.0, -cap_h + 85.0), (hl3 - 85.0, -cap_h + hk_b3)], layer="REBAR_MAIN")
+        top_v3 = footing_top_mat_poly(-hl3, hl3, -cap_h, 0.0, edge_h, -0.5 * st_w3, 0.5 * st_w3, footing_profile=f_prof, cover=85.0)
+        vp3.poly(top_v3, layer="REBAR_TOP_DASH")
+    else:
+        vp3.rect(-hl3, -cap_h, hl3, 0.0, layer="FOUNDATION")
+        vp3.poly([(-hl3 + 85.0, -cap_h + hk_cap3), (-hl3 + 85.0, -cap_h + 85.0), (hl3 - 85.0, -cap_h + 85.0), (hl3 - 85.0, -cap_h + hk_cap3)], layer="REBAR_MAIN")
+        vp3.poly([(-hl3 + 115.0, -85.0 - hk_cap3), (-hl3 + 115.0, -85.0), (hl3 - 115.0, -85.0), (hl3 - 115.0, -85.0 - hk_cap3)], layer="REBAR_TOP_DASH")
+        for ch_x in (-0.30 * cap_l_draw3, 0.0, 0.30 * cap_l_draw3):
+            vp3.line((ch_x, -cap_h + 90.0), (ch_x, -85.0), layer="REBAR_STIRRUP")
+
     # Starter Stem stub
-    st_w = min(cap_l * 0.32, 1600.0)
-    vp3.rect(-0.5 * st_w, 0.0, 0.5 * st_w, 950.0, layer="CONC_OUTLINE")
-    for dx_s in (-0.5 * st_w + 80.0, 0.5 * st_w - 80.0):
+    st_stub_w = min(cap_l_draw3 * 0.36, max(1200.0, min(stem_w_trans, 2400.0)))
+    vp3.rect(-0.5 * st_stub_w, 0.0, 0.5 * st_stub_w, 950.0, layer="CONC_OUTLINE")
+    for dx_s in (-0.5 * st_stub_w + 80.0, 0.5 * st_stub_w - 80.0):
         vp3.line((dx_s, -cap_h + 120.0), (dx_s, 900.0), layer="REBAR_MAIN")
+
     if fk == "pile":
-        px_sp = (cap_l - pdia - 800.0) / max(1, n_tr - 1) if n_tr > 1 else 0.0
-        for it in range(n_tr):
-            px = (-0.5 * (n_tr - 1) + it) * px_sp if n_tr > 1 else 0.0
+        pxs3 = clamped_pile_xs(0.0, cap_l_draw3, pdia, n_tr, pitch_mm=pitch_tr)
+        draw_pcc_broken_around_piles(vp3, -hl3 - 150.0, hl3 + 150.0, -cap_h - 150.0, -cap_h, pxs3, 0.5 * pdia)
+        for px in pxs3:
             vp3.rect(px - 0.5 * pdia, -cap_h - trunc_p, px + 0.5 * pdia, -cap_h + 150.0, layer="PILE_OUTLINE")
             vp3.line((px - 0.5 * pdia + 85.0, -cap_h - trunc_p + 120.0), (px - 0.5 * pdia + 85.0, -140.0), layer="REBAR_MAIN")
             vp3.line((px + 0.5 * pdia - 85.0, -cap_h - trunc_p + 120.0), (px + 0.5 * pdia - 85.0, -140.0), layer="REBAR_MAIN")
             vp3.break_line_h(px, -cap_h - trunc_p, 0.5 * pdia)
+        vp3.text(pxs3[-1] + 0.5 * pdia + sh.p(1.2) / vp3.zoom, -cap_h - 0.55 * trunc_p, f"L={plen/1000.0:.1f}m",
+                 height_paper=1.02, layer="LEVEL_TEXT", align="MIDDLE_LEFT")
     elif fk == "well":
-        r_w = 0.5 * min(cap_l * 0.9, ctx.well_outer_d_mm)
-        st_t = max(650.0, 0.14 * 2.0 * r_w)
-        vp3.rect(-r_w, -cap_h - trunc_p, r_w, -cap_h, layer="FOUNDATION")
-        vp3.line((-r_w, -cap_h - trunc_p), (-r_w + st_t, -cap_h - trunc_p + 700.0), layer="REBAR_SEC")
-        vp3.line((r_w, -cap_h - trunc_p), (r_w - st_t, -cap_h - trunc_p + 700.0), layer="REBAR_SEC")
-    vp3.dim_v(-hl3, -cap_h, -hl3, 0.0, -hl3 - 650.0, height_paper=1.28)
-    vp3.bar_callout((0.20 * hl3, -cap_h + 90.0), (hl3 + 480.0, -cap_h + 180.0), "F1", f"T{fn_cfg.main_dia_mm}@{int(fn_cfg.main_spacing_mm)}", "right")
-    vp3.bar_callout((0.20 * hl3, -85.0), (hl3 + 480.0, 120.0), "F3", f"T{fn_cfg.sec_dia_mm}@{int(fn_cfg.sec_spacing_mm)}", "right")
-    vp3.title_below_paper(36.0, f"SECTIONAL ELEVATION THROUGH {fk.upper()} FOUNDATION (75mm CLEAR COVER)", x_paper_override=148.0)
+        # NO PCC beneath well! Draw actual OD/ID, twin wells if n_wells>=2, inner steining, 37-deg curb, rebar & break-line!
+        r_wo3 = 0.5 * d_out
+        r_wi3 = 0.5 * d_in
+        curb_h3 = min(950.0, 0.34 * trunc_p)
+        wx_list3 = [(-0.5 * (n_wells - 1) + kw) * step_w3 for kw in range(n_wells)] if n_wells >= 2 else [0.0]
+        for wx3 in wx_list3:
+            vp3.rect(wx3 - r_wo3, -cap_h - trunc_p, wx3 + r_wo3, -cap_h, layer="FOUNDATION")
+            vp3.rect(wx3 - r_wi3, -cap_h - trunc_p + curb_h3, wx3 + r_wi3, -cap_h - 250.0, layer="CONC_HIDDEN")
+            vp3.line((wx3 - r_wo3, -cap_h - trunc_p), (wx3 - r_wi3, -cap_h - trunc_p + curb_h3), layer="FOUNDATION")
+            vp3.line((wx3 + r_wo3, -cap_h - trunc_p), (wx3 + r_wi3, -cap_h - trunc_p + curb_h3), layer="FOUNDATION")
+            for sgn_w3 in (-1.0, +1.0):
+                vp3.line((wx3 + sgn_w3 * (r_wo3 - 80.0), -cap_h - trunc_p + 100.0), (wx3 + sgn_w3 * (r_wo3 - 80.0), -120.0), layer="REBAR_MAIN")
+                vp3.line((wx3 + sgn_w3 * (r_wi3 + 80.0), -cap_h - trunc_p + curb_h3 + 80.0), (wx3 + sgn_w3 * (r_wi3 + 80.0), -120.0), layer="REBAR_SEC")
+            for zw3 in range(int(-cap_h - trunc_p + curb_h3 + 200.0), int(-cap_h - 120.0), 360):
+                vp3.line((wx3 - r_wo3 + 80.0, float(zw3)), (wx3 - r_wi3 - 80.0, float(zw3)), layer="REBAR_STIRRUP")
+                vp3.line((wx3 + r_wi3 + 80.0, float(zw3)), (wx3 + r_wo3 - 80.0, float(zw3)), layer="REBAR_STIRRUP")
+            vp3.break_line_h(wx3, -cap_h - 0.48 * trunc_p, r_wo3)
+        vp3.text(wx_list3[-1] + r_wo3 + sh.p(1.2) / vp3.zoom, -cap_h - 0.34 * trunc_p, f"L={w_len/1000.0:.1f}m",
+                 height_paper=1.02, layer="LEVEL_TEXT", align="MIDDLE_LEFT")
+        vp3.bar_callout((wx_list3[-1] + r_wo3 - 80.0, -cap_h - trunc_p + 250.0), (hl3 + 480.0, -cap_h - trunc_p + 350.0), mk_wl7, nt_wl7, "right")
+
+    vp3.dim_v(-hl3, -cap_h, -hl3, 0.0, -hl3 - 650.0, height_paper=1.24)
+    vp3.bar_callout((0.20 * hl3, -cap_h + 90.0), (hl3 + 480.0, -cap_h + 180.0), mk_f1, nt_f1, "right")
+    vp3.bar_callout((0.20 * hl3, -85.0), (hl3 + 480.0, 120.0), mk_f3, nt_f3, "right")
+    v3_lbl = f"{'PIER ' if has_distinct_abut else ''}{fk.upper()} ELEVATION A-A (75mm COV)"
+    vp3.title_below_paper(36.0, v3_lbl, x_paper_override=v3_cx)
+
+    # ---- VIEW 3B (Bottom-Mid [208..290]): DISTINCT ABUTMENT FOUNDATION DETAIL (MULTI-SPAN MIXED FOUNDATIONS!) ----
+    if has_distinct_abut:
+        ab_fk = ctx.abut_found_kind
+        ab_w = ctx.abut_cap_fnd_w_mm
+        ab_h = ctx.abut_cap_fnd_h_mm
+        ab_ed = min(ab_h, max(550.0, float(getattr(ctx, "abut_foot_edge_h_mm", 0.5 * ab_h) or 0.5 * ab_h)))
+        ab_trunc = 2200.0 if ab_fk in ("pile", "well") else 0.0
+        ab_wd = float(getattr(ctx, "abut_well_outer_d_mm", 0.0) or ctx.well_outer_d_mm or 6000.0)
+        ab_wid = float(getattr(ctx, "abut_well_inner_d_mm", 0.0) or ctx.well_inner_d_mm or max(1200.0, ab_wd * 0.72))
+        ab_w_draw = max(ab_w, (ab_wd + 600.0) if ab_fk == "well" else ab_w)
+        s_v3b = choose_clean_scale(max((ab_w_draw + 1600.0) / 68.0, (ab_h + ab_trunc + 1400.0) / 82.0), min_scale=35.0, max_scale=225.0)
+        vp3b = ViewPort2D(sh, cx_paper=248.0, oy_paper=122.0, view_scale=s_v3b)
+        hab_w = 0.5 * ab_w_draw
+        hab_s = 0.5 * ctx.abut_stem_t_mm
+        hk_ab3 = min(420.0, max(120.0, ab_h - 190.0))
+        mk_af, nt_af = pick_bbs_mark_note(
+            abut_rows6, ("AF1", "AF2", "AW5", "F1", "F2"), sheet_group="FOUNDATION",
+            keywords=("bot", "mat", "cap"), exclude_keywords=("top", "pile", "spiral"),
+            fallback_mark="AF1", fallback_note=f"T{fn_cfg.main_dia_mm}@{int(fn_cfg.main_spacing_mm)}",
+        )
+        vp3b.rect(-hab_s, 0.0, hab_s, 850.0, layer="SUBSTRUCTURE")
+        if ab_fk in ("open", "raft"):
+            pts_3b = footing_profile_poly(-hab_w, hab_w, -ab_h, 0.0, ab_ed, -hab_s, hab_s, footing_profile=f_prof)
+            vp3b.poly(pts_3b, layer="FOUNDATION", closed=True)
+            vp3b.pcc_stipple_rect(-hab_w - 150.0, -ab_h - 150.0, hab_w + 150.0, -ab_h)
+            hk_3b_b = min(hk_ab3, max(110.0, (ab_ed if f_prof != "flat" else ab_h) - 160.0))
+            vp3b.poly([(-hab_w + 75.0, -ab_h + hk_3b_b), (-hab_w + 75.0, -ab_h + 75.0), (hab_w - 75.0, -ab_h + 75.0), (hab_w - 75.0, -ab_h + hk_3b_b)], layer="REBAR_MAIN")
+            top_3b = footing_top_mat_poly(-hab_w, hab_w, -ab_h, 0.0, ab_ed, -hab_s, hab_s, footing_profile=f_prof, cover=75.0)
+            vp3b.poly(top_3b, layer="REBAR_TOP_DASH")
+        elif ab_fk == "pile":
+            vp3b.rect(-hab_w, -ab_h, hab_w, 0.0, layer="FOUNDATION")
+            vp3b.poly([(-hab_w + 75.0, -ab_h + hk_ab3), (-hab_w + 75.0, -ab_h + 75.0), (hab_w - 75.0, -ab_h + 75.0), (hab_w - 75.0, -ab_h + hk_ab3)], layer="REBAR_MAIN")
+            vp3b.poly([(-hab_w + 75.0, -75.0 - hk_ab3), (-hab_w + 75.0, -75.0), (hab_w - 75.0, -75.0), (hab_w - 75.0, -75.0 - hk_ab3)], layer="REBAR_TOP_DASH")
+            pxs_3b = clamped_pile_xs(0.0, ab_w, ctx.abut_pile_dia_mm, ctx.abut_pile_n_long, pitch_mm=ctx.abut_pile_pitch_long_mm)
+            draw_pcc_broken_around_piles(vp3b, -hab_w - 150.0, hab_w + 150.0, -ab_h - 150.0, -ab_h, pxs_3b, 0.5 * ctx.abut_pile_dia_mm)
+            for pxb in pxs_3b:
+                vp3b.rect(pxb - 0.5 * ctx.abut_pile_dia_mm, -ab_h - ab_trunc, pxb + 0.5 * ctx.abut_pile_dia_mm, -ab_h + 150.0, layer="PILE_OUTLINE")
+                vp3b.break_line_h(pxb, -ab_h - ab_trunc, 0.5 * ctx.abut_pile_dia_mm)
+            vp3b.text(0.0, -ab_h - ab_trunc - sh.p(2.4) / vp3b.zoom, f"{ctx.abut_pile_n_long}x{ctx.abut_pile_n_trans} ø{int(ctx.abut_pile_dia_mm)} L={ctx.abut_pile_len_mm/1000.0:.1f}m",
+                      height_paper=0.96, layer="LEVEL_TEXT", align="TOP_CENTER")
+        else:  # well
+            vp3b.rect(-hab_w, -ab_h, hab_w, 0.0, layer="FOUNDATION")
+            r_abo, r_abi = 0.5 * ab_wd, 0.5 * ab_wid
+            vp3b.rect(-r_abo, -ab_h - ab_trunc, r_abo, -ab_h, layer="FOUNDATION")
+            vp3b.rect(-r_abi, -ab_h - ab_trunc + 700.0, r_abi, -ab_h - 220.0, layer="CONC_HIDDEN")
+            vp3b.line((-r_abo, -ab_h - ab_trunc), (-r_abi, -ab_h - ab_trunc + 700.0), layer="FOUNDATION")
+            vp3b.line((r_abo, -ab_h - ab_trunc), (r_abi, -ab_h - ab_trunc + 700.0), layer="FOUNDATION")
+            vp3b.break_line_h(0.0, -ab_h - 0.48 * ab_trunc, r_abo)
+            vp3b.text(0.0, -ab_h - ab_trunc - sh.p(2.4) / vp3b.zoom, f"{ctx.abut_n_wells}x ø{ab_wd/1000.0:.1f}m L={ctx.abut_well_len_mm/1000.0:.1f}m",
+                      height_paper=0.96, layer="LEVEL_TEXT", align="TOP_CENTER")
+        vp3b.dim_h(-hab_w, -ab_h - 150.0, hab_w, -ab_h - 150.0, -ab_h - (ab_trunc + sh.p(5.2) / vp3b.zoom if ab_trunc > 0 else sh.p(4.4) / vp3b.zoom), height_paper=1.10)
+        vp3b.bar_callout((0.0, -ab_h + 75.0), (hab_w + sh.p(3.2) / vp3b.zoom, 280.0), mk_af, nt_af, "right", radius_paper=1.36)
+        vp3b.title_below_paper(36.0, f"ABUT {ab_fk.upper()} FND ({int(ab_w)}x{int(ab_h)})", x_paper_override=248.0)
 
     # ---- RIGHT COLUMN [297..409]: PER-SIDE A1/P1..PN/A2 SETTING-OUT TABLE + BBS + NOTES ----
     lvl_rows = [["SUP.", "GL (m)", "CAP RL", "PIER H", "Df (m)", "FOUND RL"]]
@@ -247,19 +469,26 @@ def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadS
             gl_s = float(am.get("gl_m") if am.get("gl_m") is not None else ctx.bank_gl_m)
             fnd_s = float(am.get("founding_rl_m") if am.get("founding_rl_m") is not None else ctx.abut_founding_rl_m)
             df_s = float(am.get("eff_df_m") if am.get("eff_df_m") is not None else (gl_s - fnd_s))
-            cap_txt = f"{(fnd_s + ctx.abut_cap_fnd_h_mm / 1000.0):+.2f}" if ctx.abut_found_kind in ("open", "raft") else f"{gl_s:+.2f}"
+            if am.get("fnd_top_rl_m") is not None:
+                ab_cap_rl = float(am["fnd_top_rl_m"])
+            elif ctx.abut_found_kind in ("open", "raft"):
+                ab_cap_rl = fnd_s + ctx.abut_cap_fnd_h_mm / 1000.0
+            else:
+                ab_cap_rl = float(ctx.abut_fnd_top_rl_m) if abs(float(ctx.abut_fnd_top_rl_m)) > 1e-4 else gl_s
+            cap_txt = f"{ab_cap_rl:+.2f}"
             sh_txt = "-"
         else:
             gl_s = float(pm.get("gl_m") if pm.get("gl_m") is not None else ctx.lowest_bed_rl_m)
             fnd_s = float(pm.get("founding_rl_m") if pm.get("founding_rl_m") is not None else ctx.pier_founding_rl_m)
             df_s = float(pm.get("eff_df_m") if pm.get("eff_df_m") is not None else (gl_s - fnd_s))
-            cap_s = float(pm.get("fnd_top_rl_m") if pm.get("fnd_top_rl_m") is not None else gl_s)
+            cap_s = float(pm.get("fnd_top_rl_m") if pm.get("fnd_top_rl_m") is not None else (ctx.pier_fnd_top_rl_m if abs(ctx.pier_fnd_top_rl_m) > 1e-4 else gl_s))
             sh_s = float(pm.get("shaft_h_m") if pm.get("shaft_h_m") is not None else (ctx.pier_shaft_h_mm / 1000.0))
             cap_txt = f"{cap_s:+.2f}"
             sh_txt = f"{sh_s:.2f}"
         lvl_rows.append([s_name, f"{gl_s:+.2f}", cap_txt, sh_txt, f"{df_s:.2f}", f"{fnd_s:+.2f}"])
     y_after_t = _draw_table_ext(sh, 297.0, 283.0, "FOUNDATION SETTING-OUT & PER-PIER LEVEL SCHEDULE:-", [13.0, 18.0, 19.0, 17.0, 17.0, 24.0], lvl_rows[:8], row_h_p=4.5, header_first=True)
-    y_after_bbs = sh.draw_vector_bbs_schedule(297.0, y_after_t - 3.5, ctx.bbs_sh06, row_h_p=7.2, title="SH06 FOUNDATION BBS (IS:2502):-")
+    rh_sh06 = min(7.0, max(5.2, (y_after_t - 68.0 - 15.0) / max(1, len(ctx.bbs_sh06))))
+    y_after_bbs = sh.draw_vector_bbs_schedule(297.0, y_after_t - 3.5, ctx.bbs_sh06, row_h_p=rh_sh06, title="SH06 FOUNDATION BBS (IS:2502):-")
     notes_sh06 = [
         f"CONCRETE MIX: M{ctx.fck_found} FOUNDATION/PILES | M{ctx.fck_sub} PEDESTAL/PIER | M15 PCC BED (100-150mm THK).",
         "CLEAR COVER (IRC:112 / SP-34): FOOTING/PILE 75mm | PEDESTAL/COLUMN 50mm | RETAINING/EARTH FACE 75mm.",

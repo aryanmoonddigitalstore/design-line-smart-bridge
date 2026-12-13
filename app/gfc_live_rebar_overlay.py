@@ -344,15 +344,22 @@ def evaluate_bridge_active_rebar_for_gfc(
     if btype in ("tbeam", "psci", "splate", "sbox") and not _user_chose("deck_slab"):
         girder_deck_default = "SL-06"
 
-    def _eval_one(comp_key: str, studio_comp: str, params_mm: dict[str, Any], max_vis: int = 180) -> None:
+    def _eval_one(
+        comp_key: str,
+        studio_comp: str,
+        params_mm: dict[str, Any],
+        max_vis: int = 180,
+        cfg_comp_key: str | None = None,
+    ) -> None:
         try:
+            lookup_key = cfg_comp_key or comp_key
             eff_tpls = payload_tpls
             if comp_key == "deck_slab" and studio_comp == "solid_slab" and girder_deck_default:
                 eff_tpls = dict(payload_tpls or {})
                 eff_tpls["deck_slab"] = {"mode": "manual", "templateId": girder_deck_default}
             prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
                 studio_comp,
-                comp_key,
+                lookup_key,
                 params_mm,
                 user_tpl_cfg=user_tpl_cfg,
                 payload_rebar_templates=eff_tpls,
@@ -530,31 +537,110 @@ def evaluate_bridge_active_rebar_for_gfc(
                 "capH": float(ctx.abut_cap_h_mm or 900.0),
             },
         )
-        fkind = str(ctx.pier_found_kind if ctx.n_spans >= 2 else ctx.abut_found_kind).lower()
-        fw = float(ctx.pier_cap_fnd_w_mm if ctx.n_spans >= 2 else ctx.abut_cap_fnd_w_mm)
-        fl = float(ctx.pier_cap_fnd_l_mm if ctx.n_spans >= 2 else ctx.abut_cap_fnd_l_mm)
-        fh = float(ctx.pier_cap_fnd_h_mm if ctx.n_spans >= 2 else ctx.abut_cap_fnd_h_mm)
-        if "well" in fkind:
-            wd = float(ctx.well_outer_d_mm or 6000.0)
-            _eval_one("foundation", "well_caisson", {"wellDia": wd, "steinT": round(wd * 0.16), "wellH": float(ctx.pier_pile_len_mm or 12000.0), "capD": fh}, max_vis=90)
-        elif "open" in fkind or "raft" in fkind:
-            _eval_one("foundation", "open_footing", {"ftX": fw, "ftY": fl, "ftD": fh}, max_vis=90)
-        else:
-            pdia = float(ctx.pier_pile_dia_mm if ctx.n_spans >= 2 else ctx.abut_pile_dia_mm)
-            plen = float(ctx.pier_pile_len_mm if ctx.n_spans >= 2 else ctx.abut_pile_len_mm)
-            nx = max(1, int(ctx.pier_pile_n_long if ctx.n_spans >= 2 else ctx.abut_pile_n_long))
-            ny = max(1, int(ctx.pier_pile_n_trans if ctx.n_spans >= 2 else ctx.abut_pile_n_trans))
-            px_s = max(0.0, fw - 2.0 * pdia)
-            py_s = max(0.0, fl - 2.0 * pdia)
-            xs_p = [0.0] if nx == 1 else [-0.5 * px_s + i * (px_s / (nx - 1)) for i in range(nx)]
-            ys_p = [0.0] if ny == 1 else [-0.5 * py_s + j * (py_s / (ny - 1)) for j in range(ny)]
-            p_centers = [[dxp, dyp] for dxp in xs_p for dyp in ys_p]
-            _eval_one(
-                "foundation",
-                "pile_cap",
-                {"pcX": fw, "pcY": fl, "pcD": fh, "pileDia": pdia, "pileLen": plen, "pileCentersMm": p_centers},
-                max_vis=90,
-            )
+        def _eval_foundation(out_key: str, *, is_abut: bool) -> None:
+            fkind = str(ctx.abut_found_kind if is_abut else ctx.pier_found_kind).lower()
+            fw = float(ctx.abut_cap_fnd_w_mm if is_abut else ctx.pier_cap_fnd_w_mm)
+            fl = float(ctx.abut_cap_fnd_l_mm if is_abut else ctx.pier_cap_fnd_l_mm)
+            fh = float(ctx.abut_cap_fnd_h_mm if is_abut else ctx.pier_cap_fnd_h_mm)
+            cfg_key = out_key if (
+                (isinstance(user_tpl_cfg, dict) and out_key in user_tpl_cfg)
+                or (isinstance(payload_tpls, dict) and out_key in payload_tpls)
+            ) else "foundation"
+            if "well" in fkind:
+                wd = float(
+                    (getattr(ctx, "abut_well_outer_d_mm", 0.0) or ctx.well_outer_d_mm or 6000.0)
+                    if is_abut
+                    else (ctx.well_outer_d_mm or 6000.0)
+                )
+                wid = float(
+                    (getattr(ctx, "abut_well_inner_d_mm", 0.0) or ctx.well_inner_d_mm or 0.0)
+                    if is_abut
+                    else (ctx.well_inner_d_mm or 0.0)
+                )
+                stein_t = round(max(450.0, 0.5 * (wd - wid))) if (0.0 < wid < wd - 300.0) else round(max(450.0, wd * 0.16))
+                well_h = float(
+                    (getattr(ctx, "abut_well_len_mm", 0.0) or 12000.0)
+                    if is_abut
+                    else (getattr(ctx, "pier_well_len_mm", 0.0) or 12000.0)
+                )
+                _eval_one(
+                    out_key,
+                    "well_caisson",
+                    {"wellDia": wd, "steinT": stein_t, "wellH": well_h, "capD": fh},
+                    max_vis=90,
+                    cfg_comp_key=cfg_key,
+                )
+            elif "open" in fkind or "raft" in fkind:
+                prof_f = str(getattr(ctx, "footing_profile", "sloped") or "sloped").strip().lower()
+                if prof_f not in ("flat", "sloped", "stepped"):
+                    prof_f = "sloped"
+                ed_f = round(
+                    min(
+                        fh,
+                        max(
+                            500.0,
+                            float(getattr(ctx, "abut_foot_edge_h_mm", 0.5 * fh) or (0.5 * fh))
+                            if is_abut
+                            else (0.52 * fh),
+                        ),
+                    )
+                )
+                stem_f = float(
+                    ctx.abut_stem_t_mm
+                    if is_abut
+                    else (
+                        ctx.pier_wall_t_mm
+                        if str(ctx.pier_type).lower() in ("wall", "hammer", "pylon")
+                        else ctx.pier_col_dia_mm
+                    )
+                )
+                toe_f = (
+                    float(getattr(ctx, "abut_toe_w_mm", 0.22 * fw) or (0.22 * fw))
+                    if is_abut
+                    else round(0.5 * max(400.0, fw - stem_f))
+                )
+                _eval_one(
+                    out_key,
+                    "open_footing",
+                    {
+                        "ftX": fw,
+                        "ftY": fl,
+                        "ftD": fh,
+                        "footing_profile": prof_f,
+                        "isSlopedRaft": (prof_f == "sloped"),
+                        "edgeD": ed_f if prof_f != "flat" else fh,
+                        "toeL": toe_f,
+                        "stemT": stem_f,
+                    },
+                    max_vis=90,
+                    cfg_comp_key=cfg_key,
+                )
+            else:
+                pdia = float(ctx.abut_pile_dia_mm if is_abut else ctx.pier_pile_dia_mm)
+                plen = float(ctx.abut_pile_len_mm if is_abut else ctx.pier_pile_len_mm)
+                nx = max(1, int(ctx.abut_pile_n_long if is_abut else ctx.pier_pile_n_long))
+                ny = max(1, int(ctx.abut_pile_n_trans if is_abut else ctx.pier_pile_n_trans))
+                p_lo_raw = float((getattr(ctx, "abut_pile_pitch_long_mm", 0.0) if is_abut else getattr(ctx, "pier_pile_pitch_long_mm", 0.0)) or 0.0)
+                p_tr_raw = float((getattr(ctx, "abut_pile_pitch_trans_mm", 0.0) if is_abut else getattr(ctx, "pier_pile_pitch_trans_mm", 0.0)) or 0.0)
+                max_px_s = max(0.0, fw - max(1.25 * pdia, pdia + 300.0))
+                max_py_s = max(0.0, fl - max(1.25 * pdia, pdia + 300.0))
+                px_s = min(max_px_s, (nx - 1) * p_lo_raw) if (nx > 1 and p_lo_raw > 0.0) else max(0.0, fw - 2.0 * pdia)
+                py_s = min(max_py_s, (ny - 1) * p_tr_raw) if (ny > 1 and p_tr_raw > 0.0) else max(0.0, fl - 2.0 * pdia)
+                xs_p = [0.0] if nx == 1 else [-0.5 * px_s + i * (px_s / (nx - 1)) for i in range(nx)]
+                ys_p = [0.0] if ny == 1 else [-0.5 * py_s + j * (py_s / (ny - 1)) for j in range(ny)]
+                p_centers = [[dxp, dyp] for dxp in xs_p for dyp in ys_p]
+                _eval_one(
+                    out_key,
+                    "pile_cap",
+                    {"pcX": fw, "pcY": fl, "pcD": fh, "pileDia": pdia, "pileLen": plen, "pileCentersMm": p_centers},
+                    max_vis=90,
+                    cfg_comp_key=cfg_key,
+                )
+
+        # Primary foundation (Pier on multi-span / Abutment on 1-span — preserves backward compatibility!)
+        _eval_foundation("foundation", is_abut=(ctx.n_spans < 2))
+        # Dedicated Abutment foundation (ALWAYS evaluated with exact Abutment kind, dia, len, well/footing dims!)
+        _eval_foundation("abut_foundation", is_abut=True)
 
     return out
 
@@ -657,8 +743,29 @@ def slice_live_rebar_section_into_vp(
             c_span = max(cs) - min(cs)
             uv_span = max(max(us) - min(us), max(vs) - min(vs))
 
+            # Case 0: Helical spiral confinement ring cut horizontally (`cut_axis == "z"`): render full circular ring!
+            desc_l = str(ge.get("desc") or "").lower()
+            is_helix_tie = (
+                role in ("tie", "spiral")
+                and ("spiral" in desc_l or "helix" in desc_l or str((ge.get("spray_spec") or {}).get("kind") or "").lower() == "helix")
+                and cut_axis.lower() == "z"
+                and (min(cs) - 50.0 <= cut_val <= max(cs) + 50.0)
+                and len(poly) >= 12
+                and uv_span > 150.0
+            )
+            if is_helix_tie and not (use_d2d and d2d_repr == "dot"):
+                u_c_raw = 0.5 * (min(us) + max(us))
+                v_c_raw = 0.5 * (min(vs) + max(vs))
+                r_raw = 0.25 * ((max(us) - min(us)) + (max(vs) - min(vs)))
+                cu_m, cv_m = map_uv_fn(u_c_raw, v_c_raw)
+                ring_pts = [
+                    (cu_m + r_raw * math.cos(2.0 * math.pi * k_ang / 36.0), cv_m + r_raw * math.sin(2.0 * math.pi * k_ang / 36.0))
+                    for k_ang in range(37)
+                ]
+                if any(_in_bounds(px, py) for px, py in ring_pts):
+                    inplane_cands.append((0.0, ring_pts))
             # Case 1: Bar runs predominantly along `cut_axis` (or template marks it as `dot` in this view) -> DOT!
-            if (not (use_d2d and d2d_repr == "profile")) and (c_span > max(120.0, uv_span * 1.15) or (use_d2d and d2d_repr == "dot")):
+            elif (not (use_d2d and d2d_repr == "profile")) and (c_span > max(120.0, uv_span * 1.15) or (use_d2d and d2d_repr == "dot")):
                 for k in range(len(poly) - 1):
                     c0, c1 = cs[k], cs[k + 1]
                     if (c0 - cut_val) * (c1 - cut_val) <= 0.0 and abs(c1 - c0) > 1e-4:

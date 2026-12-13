@@ -31,6 +31,7 @@ VALID_BRIDGE_COMPONENTS = (
     "pier_cap",
     "pier_stem",
     "foundation",
+    "abut_foundation",
     "abutment",
 )
 

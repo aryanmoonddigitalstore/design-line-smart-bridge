@@ -81,6 +81,10 @@ _COMP_ALIASES: dict[str, str] = {
     "raft": "open_footing",
     "well_caisson": "well_caisson",
     "well": "well_caisson",
+    "foundation": "foundation",
+    "pier_foundation": "foundation",
+    "abut_foundation": "abut_foundation",
+    "abutment_foundation": "abut_foundation",
     "abutment": "abutment",
     "abut": "abutment",
 }
@@ -476,6 +480,46 @@ def _round_step(val: float, step: float) -> float:
     if step <= 0:
         return round(val, 2)
     return round(math.ceil(val / step) * step, 3)
+
+
+def _calc_irc78_pile_safe_kn(
+    pile_d_m: float,
+    pile_len_m: float,
+    soil_str: str = "",
+    sbc_kpa: float = 220.0,
+    scour_m: float = 0.0,
+    fck_s: float = 35.0,
+) -> float:
+    """IS:2911 Part 1 / IRC:78 soil-, scour- and length-aware single bored pile safe load (kN)."""
+    d_p = max(0.60, min(2.50, float(pile_d_m or 1.0)))
+    l_p = max(6.0, float(pile_len_m or 15.0))
+    sbc = max(60.0, float(sbc_kpa or 220.0))
+    sl = str(soil_str or "").strip().lower()
+
+    if (
+        "soft" in sl
+        or ("clay" in sl and not any(k in sl for k in ("med", "stiff", "hard", "dense")))
+        or (not sl and sbc <= 120.0)
+    ):
+        fs_kpa, qp_kpa = 22.0, 400.0
+    elif "rock" in sl or "hard" in sl or (not sl and sbc >= 380.0):
+        fs_kpa, qp_kpa = 110.0, 3800.0
+    elif "dense" in sl or "stiff" in sl or "gravel" in sl or (not sl and sbc >= 240.0):
+        fs_kpa, qp_kpa = 75.0, 2600.0
+    else:
+        # Medium sand/silt/clay — smoothly interpolate with SBC
+        t_s = max(0.0, min(1.0, (sbc - 120.0) / 140.0))
+        fs_kpa = 28.0 + 38.0 * t_s
+        qp_kpa = 700.0 + 1400.0 * t_s
+
+    l_grip = max(0.0, l_p - max(0.0, float(scour_m or 0.0)))
+    a_p = math.pi * (d_p ** 2) / 4.0
+    q_skin_ult = math.pi * d_p * l_grip * fs_kpa
+    end_fac = 0.0 if l_grip < 1.0 else (min(1.0, (l_grip - 1.0) / 2.0))
+    q_end_ult = a_p * qp_kpa * end_fac
+    q_safe_geo = (q_skin_ult + q_end_ult) / 2.5
+    q_struct_cap = 0.28 * max(25.0, float(fck_s or 35.0)) * a_p * 1000.0
+    return round(max(220.0, min(q_safe_geo, q_struct_cap)), 0)
 
 
 def build_concrete_check_rows(
@@ -1090,10 +1134,10 @@ def build_concrete_check_rows(
         elif ab_u_s1 > 0:
             ab_u, ab_dem, ab_cap = ab_u_s1, ab_dem_s1, ab_cap_s1
         else:
-            # Honest analytical IRC:6 / IRC:78 Rankine active earth pressure shear & concrete crushing check
+            # Honest analytical IRC:6 / IRC:78 Rankine active earth pressure shear & concrete crushing check (IRC:112-2020 Cl. 10.3.2(2) uses 80*rho*fck)
             v_ep = 1.50 * (0.5 * 0.33 * 18.0 * cur_abh * cur_abh + 0.33 * 21.6 * cur_abh + 25.0)
             d_ab = max(0.45, cur_abt - 0.09)
-            v_rdc_ab = (0.12 * min(2.0, 1.0 + math.sqrt(200.0 / (d_ab * 1000.0))) * ((100.0 * 0.004 * fck_s) ** (1.0 / 3.0))) * 1000.0 * d_ab
+            v_rdc_ab = (0.12 * min(2.0, 1.0 + math.sqrt(200.0 / (d_ab * 1000.0))) * ((80.0 * 0.004 * fck_s) ** (1.0 / 3.0))) * 1000.0 * d_ab
             ab_u = round(min(2.2, v_ep / max(80.0, v_rdc_ab)), 3)
             ab_dem = f"V_ep = {v_ep:.0f} kN/m (H={cur_abh:.1f} m)"
             ab_cap = f"VRd,c = {v_rdc_ab:.0f} kN/m (t={cur_abt:.2f} m, M{fck_s})"
@@ -1125,94 +1169,171 @@ def build_concrete_check_rows(
 
     # =========================================================================
     # 5. FOUNDATION BEARING / PILE / WELL & SCOUR GRIP CHECK (NON-BOXB)
+    #    Multi-span bridges expose BOTH Pier Foundation (`:foundation`) AND
+    #    Abutment Foundation (`:abut_foundation`); 1-span bridges expose Abutment
+    #    Foundation (`:foundation`) with canonical `af*` editable keys!
     # =========================================================================
     if bt != "boxb":
-        found_type = str(P.get("foundAbut") or P.get("foundPier") or P.get("found") or "pile").lower()
-        fdn_comp = "well_caisson" if "well" in found_type else ("open_footing" if ("open" in found_type or "raft" in found_type) else "pile_cap")
-        fdn_u_s1, fdn_dem_s1, fdn_cap_s1 = _find_s1_util(("foundation", "bearing", "footing", "pile", "scour", "well", "uplift"))
-        fdn_u_nx, fdn_dem_nx, fdn_lim_nx, _ = _find_midas_check(ids=("pier_foundation", "abut_foundation", "bearing_uplift"), keywords=("pile safe load", "bearing pressure", "foundation", "well caisson")) if st == "post_midas" else (0.0, "", "", "")
-        midas_fdn_ast = resolve_component_midas_ast(fdn_comp, active_run=active_run, explicit_map=midas_ast_map, bridge_comp="foundation", include_uploaded_store=(st == "post_midas"))
+        from app.component_shape_settings import resolve_live_foundation_dims
 
-        if st == "post_midas" and (fdn_u_nx > 0 or (midas_fdn_ast and midas_fdn_ast.get("concrete_util_peak", 0) > 0)):
-            fdn_u = max(fdn_u_nx, float((midas_fdn_ast or {}).get("concrete_util_peak") or 0.0))
-            fdn_dem = fdn_dem_nx or f"MIDAS Foundation D/C = {fdn_u:.2f}"
-            fdn_cap = fdn_lim_nx or "IRC:78 Safe Bearing / Pile Capacity"
-        elif fdn_u_s1 > 0:
-            fdn_u, fdn_dem, fdn_cap = fdn_u_s1, fdn_dem_s1, fdn_cap_s1
-        else:
-            # Honest analytical IRC:78 preliminary bearing / pile utilization (NO hardcoded 0.78!)
-            p_sup_sls = (0.65 * span_m * deck_w * (22.0 + 4.5 * cur_depth) + 1200.0)
-            if fdn_comp == "open_footing":
-                b_f = max(4.2, _safe_float(P.get("afB") or P.get("pfB"), 0.55 * max(5.0, _safe_float(P.get("H"), 7.5)) + 2.5))
-                l_f = max(deck_w, _safe_float(P.get("afL") or P.get("pfL"), deck_w + 1.5))
-                q_app = round((p_sup_sls / max(10.0, b_f * l_f)) * 1.35, 1)
-                fdn_u = round(min(2.2, q_app / max(100.0, sbc_kpa)), 3)
-                fdn_dem = f"q_max ≈ {q_app:.0f} kPa ({b_f:.1f}×{l_f:.1f} m)"
-                fdn_cap = f"≤ SBC {sbc_kpa:.0f} kPa (IRC:78)"
-            elif fdn_comp == "well_caisson":
-                w_d = max(5.0, _safe_float(P.get("pfD"), 6.5))
-                q_well = round((p_sup_sls * 1.25) / max(15.0, math.pi * w_d * w_d / 4.0), 1)
-                fdn_u = round(min(2.2, q_well / max(150.0, 1.4 * sbc_kpa)), 3)
-                fdn_dem = f"q_base ≈ {q_well:.0f} kPa (Ø{w_d:.1f} m)"
-                fdn_cap = f"≤ {1.4 * sbc_kpa:.0f} kPa (IRC:78 Cl. 708)"
+        soil_str = str(P.get("soil") or P.get("soilType") or "").strip()
+        is_river = bool(P.get("river", False))
+        scour_raw = _safe_float(P.get("scour") or P.get("scourD") or P.get("dsm"), -1.0)
+
+        def _append_foundation_row(is_abut_fnd: bool, row_slot: str) -> None:
+            fdims = resolve_live_foundation_dims(app_P=P, is_abut=is_abut_fnd)
+            fkind = str(fdims.get("kind") or "pile").lower()
+            fdn_comp = "well_caisson" if fkind == "well" else ("open_footing" if fkind in ("open", "raft") else "pile_cap")
+            pfx = "af" if is_abut_fnd else "pf"
+            sup_lbl = "Abutment Foundation" if is_abut_fnd else "Pier Foundation"
+            raw_sel_f = str(P.get("foundAbut" if is_abut_fnd else "foundPier") or P.get("found") or fkind).strip()
+            if raw_sel_f.lower() in ("", "auto"):
+                raw_sel_f = fkind
+            scour_eff = scour_raw if scour_raw >= 0.0 else (3.0 if (is_river and not is_abut_fnd) else (1.5 if is_river else 0.0))
+
+            if is_abut_fnd:
+                s1_kw = ("abutment foundation", "abutment bearing", "abutment pile", "abutment footing", "abutment well")
+                s1_ex = ("pier",)
+                nx_ids = ("abut_foundation", "bearing_uplift", "pier_foundation") if n_spans <= 1 else ("abut_foundation",)
+                nx_kw = ("abutment", "bearing pressure", "pile safe load", "well caisson") if n_spans <= 1 else ("abutment pile", "abutment raft", "abutment bearing", "abutment well")
+                nx_ex = () if n_spans <= 1 else ("pier",)
             else:
-                cur_piled_est = _safe_float(P.get("pfD") or P.get("afD") or P.get("pileD"), 1.0)
-                cur_pilen_est = max(2, int(_safe_float(P.get("pfN") or P.get("afN") or P.get("pfNP") or P.get("nPiles"), 4)))
-                q_pile_safe = max(1400.0, 2600.0 * (cur_piled_est ** 1.8))
-                p_per_pile = round(p_sup_sls * 1.15 / cur_pilen_est, 0)
-                fdn_u = round(min(2.2, p_per_pile / q_pile_safe), 3)
-                fdn_dem = f"{p_per_pile:.0f} kN/pile ({cur_pilen_est}×Ø{cur_piled_est:.1f} m)"
-                fdn_cap = f"≤ Q_safe {q_pile_safe:.0f} kN/pile (IRC:78)"
+                s1_kw = ("pier foundation", "pier bearing", "pier pile", "pier footing", "pier well", "foundation", "bearing", "pile", "scour", "well", "uplift")
+                s1_ex = ("abutment",)
+                nx_ids = ("pier_foundation", "bearing_uplift")
+                nx_kw = ("pier pile", "pier bearing", "pier foundation", "pier well", "pile safe load", "well caisson")
+                nx_ex = ("abutment",)
 
-        fdn_status = "FAIL" if fdn_u > 1.0 else "OK"
+            fdn_u_s1, fdn_dem_s1, fdn_cap_s1 = _find_s1_util(s1_kw, exclude=s1_ex)
+            if fdn_u_s1 <= 0.0 and n_spans <= 1:
+                fdn_u_s1, fdn_dem_s1, fdn_cap_s1 = _find_s1_util(("foundation", "bearing", "footing", "pile", "scour", "well", "uplift"))
+            fdn_u_nx, fdn_dem_nx, fdn_lim_nx, _ = (
+                _find_midas_check(ids=nx_ids, keywords=nx_kw, exclude=nx_ex) if st == "post_midas" else (0.0, "", "", "")
+            )
+            midas_fdn_ast = resolve_component_midas_ast(
+                fdn_comp,
+                active_run=active_run,
+                explicit_map=midas_ast_map,
+                bridge_comp=row_slot,
+                include_uploaded_store=(st == "post_midas"),
+            )
 
-        if fdn_comp == "open_footing":
-            cur_afdf = _safe_float(P.get("afDf"), 3.0)
-            rec_afdf = _round_step(cur_afdf + 1.0, 0.5) if fdn_status == "FAIL" else cur_afdf
-            cur_aft = _safe_float(P.get("afT") or P.get("_liveFndD"), 1.2)
-            rec_aft = _round_step(cur_aft + 0.25, 0.1) if fdn_status == "FAIL" else cur_aft
-            fdn_fields = [
-                {"key": "afDf", "label": "Founding Depth (m)", "unit": "m", "type": "number", "current_value": cur_afdf, "recommended_value": rec_afdf, "min": 1.5, "max": 15.0, "step": 0.25},
-                {"key": "afT", "label": "Footing Thk (m)", "unit": "m", "type": "number", "current_value": cur_aft, "recommended_value": rec_aft, "min": 0.6, "max": 3.0, "step": 0.1},
-            ]
-        elif fdn_comp == "well_caisson":
-            cur_wd = _safe_float(P.get("pfD"), 6.5)
-            rec_wd = _round_step(cur_wd + 0.5, 0.5) if fdn_status == "FAIL" else cur_wd
-            cur_wdf = _safe_float(P.get("pfDf"), 12.0)
-            rec_wdf = _round_step(cur_wdf + 1.5, 0.5) if fdn_status == "FAIL" else cur_wdf
-            fdn_fields = [
-                {"key": "pfD", "label": "Well Dia (m)", "unit": "m", "type": "number", "current_value": cur_wd, "recommended_value": rec_wd, "min": 4.0, "max": 12.0, "step": 0.5},
-                {"key": "pfDf", "label": "Sinking Depth (m)", "unit": "m", "type": "number", "current_value": cur_wdf, "recommended_value": rec_wdf, "min": 6.0, "max": 35.0, "step": 0.5},
-            ]
+            # Analytical SLS support load (distinct for Pier vs Abutment)
+            p_sup_sls = (
+                (0.55 * span_m * deck_w * (22.0 + 4.5 * cur_depth) + 1200.0)
+                if is_abut_fnd
+                else (1.00 * span_m * deck_w * (22.0 + 4.5 * cur_depth) + 1800.0)
+            )
+            h_sup_m = max(3.5, _safe_float(P.get("_liveAbH") or P.get("abH") or P.get("H"), 7.2) if is_abut_fnd else h_pier_m)
+
+            if st == "post_midas" and (fdn_u_nx > 0 or (midas_fdn_ast and midas_fdn_ast.get("concrete_util_peak", 0) > 0)):
+                fdn_u = max(fdn_u_nx, float((midas_fdn_ast or {}).get("concrete_util_peak") or 0.0))
+                fdn_dem = fdn_dem_nx or f"MIDAS {sup_lbl} D/C = {fdn_u:.2f}"
+                fdn_cap = fdn_lim_nx or "IRC:78 Safe Bearing / Pile Capacity"
+            elif fdn_u_s1 > 0:
+                fdn_u, fdn_dem, fdn_cap = fdn_u_s1, fdn_dem_s1, fdn_cap_s1
+            else:
+                if fdn_comp == "open_footing":
+                    b_f = max(
+                        3.6,
+                        (float(fdims["cap_w_long_mm"]) / 1000.0) if float(fdims["cap_w_long_mm"]) > 0 else (
+                            _safe_float(P.get(f"{pfx}B"), 0.55 * max(5.0, h_sup_m) + 2.5)
+                        ),
+                    )
+                    l_f = max(
+                        deck_w,
+                        (float(fdims["cap_l_trans_mm"]) / 1000.0) if float(fdims["cap_l_trans_mm"]) > 0 else (
+                            _safe_float(P.get(f"{pfx}L"), deck_w + 1.5)
+                        ),
+                    )
+                    # Include eccentric earth-pressure / seismic moment amplification
+                    m_ot_sls = (0.5 * 0.33 * 18.0 * (h_sup_m ** 3) / 3.0 * l_f) if is_abut_fnd else (p_sup_sls * 0.04 * zone_i * h_sup_m * 0.65)
+                    q_avg = p_sup_sls / max(10.0, b_f * l_f)
+                    dq_ecc = 6.0 * m_ot_sls / max(10.0, l_f * b_f * b_f)
+                    q_app = round(q_avg + dq_ecc, 1)
+                    fdn_u = round(min(2.5, q_app / max(80.0, sbc_kpa)), 3)
+                    fdn_dem = f"q_max ≈ {q_app:.0f} kPa ({b_f:.1f}×{l_f:.1f} m)"
+                    fdn_cap = f"≤ SBC {sbc_kpa:.0f} kPa (IRC:78)"
+                elif fdn_comp == "well_caisson":
+                    w_d = max(
+                        4.0,
+                        (float(fdims["well_outer_d_mm"]) / 1000.0) if float(fdims["well_outer_d_mm"]) > 0 else _safe_float(P.get(f"{pfx}D"), 6.5),
+                    )
+                    n_w = max(1, int(fdims.get("n_wells") or 1))
+                    q_well = round((p_sup_sls * 1.25 / n_w) / max(12.0, math.pi * w_d * w_d / 4.0), 1)
+                    fdn_u = round(min(2.5, q_well / max(120.0, 1.4 * sbc_kpa)), 3)
+                    fdn_dem = f"q_base ≈ {q_well:.0f} kPa ({n_w}×Ø{w_d:.1f} m)"
+                    fdn_cap = f"≤ {1.4 * sbc_kpa:.0f} kPa (IRC:78 Cl. 708)"
+                else:
+                    cur_piled_est = round(float(fdims["pile_dia_mm"]) / 1000.0, 2) if float(fdims["pile_dia_mm"]) > 0 else _safe_float(P.get(f"{pfx}D") or P.get("pileD"), 1.0 if is_abut_fnd else 1.2)
+                    cur_pilen_est = max(2, int(fdims.get("n_total") or _safe_float(P.get(f"{pfx}N") or P.get("nPiles"), 6 if is_abut_fnd else 4)))
+                    cur_pilen_len = (float(fdims["pile_len_mm"]) / 1000.0) if float(fdims["pile_len_mm"]) > 0 else _safe_float(P.get(f"{pfx}Len"), max(12.0 if is_abut_fnd else 15.0, scour_eff + 9.0))
+                    q_pile_safe = _calc_irc78_pile_safe_kn(cur_piled_est, cur_pilen_len, soil_str=soil_str, sbc_kpa=sbc_kpa, scour_m=scour_eff, fck_s=fck_s)
+                    # Include corner-pile moment amplification (1.18x-1.28x concentric axial)
+                    ecc_fac = 1.22 if is_abut_fnd else (1.15 + 0.04 * max(0, zone_i - 2))
+                    p_per_pile = round(p_sup_sls * ecc_fac / cur_pilen_est, 0)
+                    fdn_u = round(min(2.5, p_per_pile / max(200.0, q_pile_safe)), 3)
+                    fdn_dem = f"{p_per_pile:.0f} kN/pile ({cur_pilen_est}×Ø{cur_piled_est:.2f}m, L={cur_pilen_len:.0f}m)"
+                    fdn_cap = f"≤ Q_safe {q_pile_safe:.0f} kN/pile (IS:2911 / IRC:78)"
+
+            fdn_status = "FAIL" if fdn_u > 1.0 else "OK"
+
+            if fdn_comp == "open_footing":
+                cur_df = _safe_float(P.get(f"{pfx}Df"), 3.0)
+                rec_df = _round_step(cur_df + 1.0, 0.5) if fdn_status == "FAIL" else cur_df
+                cur_ft = (float(fdims["cap_h_mm"]) / 1000.0) if float(fdims["cap_h_mm"]) > 0 else _safe_float(P.get(f"{pfx}T") or (P.get("_liveFndD") if not is_abut_fnd else None), 1.2)
+                rec_ft = _round_step(cur_ft + 0.25, 0.1) if fdn_status == "FAIL" else cur_ft
+                fdn_fields = [
+                    {"key": f"{pfx}Df", "label": "Founding Depth (m)", "unit": "m", "type": "number", "current_value": cur_df, "recommended_value": rec_df, "min": 1.5, "max": 15.0, "step": 0.25},
+                    {"key": f"{pfx}T", "label": "Footing Thk (m)", "unit": "m", "type": "number", "current_value": round(cur_ft, 2), "recommended_value": round(rec_ft, 2), "min": 0.6, "max": 3.0, "step": 0.1},
+                ]
+            elif fdn_comp == "well_caisson":
+                cur_wd = (float(fdims["well_outer_d_mm"]) / 1000.0) if float(fdims["well_outer_d_mm"]) > 0 else _safe_float(P.get(f"{pfx}D"), 6.5)
+                rec_wd = _round_step(cur_wd + 0.5, 0.5) if fdn_status == "FAIL" else cur_wd
+                cur_wdf = (float(fdims["well_len_mm"]) / 1000.0) if float(fdims["well_len_mm"]) > 0 else _safe_float(P.get(f"{pfx}Df"), 12.0)
+                rec_wdf = _round_step(cur_wdf + 1.5, 0.5) if fdn_status == "FAIL" else cur_wdf
+                fdn_fields = [
+                    {"key": f"{pfx}D", "label": "Well Dia (m)", "unit": "m", "type": "number", "current_value": round(cur_wd, 2), "recommended_value": round(rec_wd, 2), "min": 4.0, "max": 12.0, "step": 0.5},
+                    {"key": f"{pfx}Df", "label": "Sinking Depth (m)", "unit": "m", "type": "number", "current_value": round(cur_wdf, 2), "recommended_value": round(rec_wdf, 2), "min": 6.0, "max": 35.0, "step": 0.5},
+                ]
+            else:
+                cur_piled = round(float(fdims["pile_dia_mm"]) / 1000.0, 2) if float(fdims["pile_dia_mm"]) > 0 else _safe_float(P.get(f"{pfx}D") or P.get("pileD"), 1.0 if is_abut_fnd else 1.2)
+                rec_piled = _round_step(cur_piled + 0.2, 0.1) if fdn_status == "FAIL" else cur_piled
+                cur_pilen = max(2, int(fdims.get("n_total") or _safe_float(P.get(f"{pfx}N") or P.get("nPiles"), 6 if is_abut_fnd else 4)))
+                rec_pilen = cur_pilen + 2 if fdn_status == "FAIL" else cur_pilen
+                cur_plen = (float(fdims["pile_len_mm"]) / 1000.0) if float(fdims["pile_len_mm"]) > 0 else _safe_float(P.get(f"{pfx}Len"), max(12.0 if is_abut_fnd else 15.0, scour_eff + 9.0))
+                rec_plen = _round_step(cur_plen + 2.0, 1.0) if fdn_status == "FAIL" else cur_plen
+                fdn_fields = [
+                    {"key": f"{pfx}D", "label": "Pile Dia (m)", "unit": "m", "type": "number", "current_value": round(cur_piled, 2), "recommended_value": round(rec_piled, 2), "min": 0.6, "max": 2.5, "step": 0.1},
+                    {"key": f"{pfx}N", "label": "Piles / Support", "unit": "Nos", "type": "number", "current_value": cur_pilen, "recommended_value": rec_pilen, "min": 2, "max": 24, "step": 1},
+                    {"key": f"{pfx}Len", "label": "Pile Length (m)", "unit": "m", "type": "number", "current_value": round(cur_plen, 1), "recommended_value": round(rec_plen, 1), "min": 6.0, "max": 45.0, "step": 1.0},
+                ]
+
+            rows.append({
+                "row_id": f"{st}:concrete:{row_slot}",
+                "category": "concrete",
+                "component": fdn_comp,
+                "component_name": f"{sup_lbl} ({raw_sel_f.upper()} · IRC:78)",
+                "check_name": f"{sup_lbl} Bearing Pressure / Pile Load & Scour Grip",
+                "status": fdn_status,
+                "dc": round(fdn_u, 3),
+                "demand_text": fdn_dem,
+                "capacity_text": fdn_cap,
+                "source_label": (midas_fdn_ast["source_label"] if (st == "post_midas" and midas_fdn_ast) else source_tag),
+                "statement": (
+                    f"{sup_lbl} check FAILS (D/C = {fdn_u:.2f}). Pre-filled safe increase ready below — edit if desired and click Apply."
+                    if fdn_status == "FAIL" else
+                    f"{sup_lbl} bearing/capacity check is SAFE (D/C = {fdn_u:.2f}). Edit dimensions anytime."
+                ),
+                "editable_fields": fdn_fields,
+                "cascade_note": "Auto-updates 3D Foundation & Pile/Footing Rebar (OF-01/PL-01), Scour Levels, Paired 2D Sheets, BBS & BOQ",
+            })
+
+        if n_spans > 1:
+            _append_foundation_row(is_abut_fnd=False, row_slot="foundation")
+            _append_foundation_row(is_abut_fnd=True, row_slot="abut_foundation")
         else:
-            cur_piled = _safe_float(P.get("pfD") or P.get("afD") or P.get("pileD"), 1.0)
-            rec_piled = _round_step(cur_piled + 0.2, 0.1) if fdn_status == "FAIL" else cur_piled
-            cur_pilen = max(2, int(_safe_float(P.get("pfN") or P.get("afN") or P.get("pfNP") or P.get("nPiles"), 4)))
-            rec_pilen = cur_pilen + 2 if fdn_status == "FAIL" else cur_pilen
-            fdn_fields = [
-                {"key": "pfD", "label": "Pile Dia (m)", "unit": "m", "type": "number", "current_value": cur_piled, "recommended_value": rec_piled, "min": 0.6, "max": 2.0, "step": 0.1},
-                {"key": "pfN", "label": "Piles / Support", "unit": "Nos", "type": "number", "current_value": cur_pilen, "recommended_value": rec_pilen, "min": 2, "max": 16, "step": 1},
-            ]
-
-        rows.append({
-            "row_id": f"{st}:concrete:foundation",
-            "category": "concrete",
-            "component": fdn_comp,
-            "component_name": f"Foundation ({found_type.upper()} · IRC:78)",
-            "check_name": "Foundation Bearing Pressure / Pile Load & Scour Grip",
-            "status": fdn_status,
-            "dc": round(fdn_u, 3),
-            "demand_text": fdn_dem,
-            "capacity_text": fdn_cap,
-            "source_label": (midas_fdn_ast["source_label"] if (st == "post_midas" and midas_fdn_ast) else source_tag),
-            "statement": (
-                f"Foundation check FAILS (D/C = {fdn_u:.2f}). Pre-filled safe increase ready below — edit if desired and click Apply."
-                if fdn_status == "FAIL" else
-                f"Foundation bearing/capacity check is SAFE (D/C = {fdn_u:.2f}). Edit dimensions anytime."
-            ),
-            "editable_fields": fdn_fields,
-            "cascade_note": "Auto-updates 3D Foundation & Pile/Footing Rebar (OF-01/PL-01), Scour Levels, Paired 2D Sheets, BBS & BOQ",
-        })
+            _append_foundation_row(is_abut_fnd=True, row_slot="foundation")
 
     n_fail = sum(1 for r in rows if r["status"] == "FAIL")
     n_excess = sum(1 for r in rows if r["status"] == "EXCESS")

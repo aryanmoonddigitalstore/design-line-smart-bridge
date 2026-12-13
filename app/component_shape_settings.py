@@ -786,9 +786,10 @@ def resolve_live_foundation_dims(
     for Pier (`is_abut=False`) or Abutment (`is_abut=True`) in millimeters (K-236 / v6.84.0).
 
     Priority:
-      1. Live `geometry_3d.{piers|abutments}[0].foundation` (when present & kind matches active selection)
-      2. Live Stage-1 `app_res.{pier.fnd | ab.f}`
-      3. Explicit `app_P` keys (`foundPier`/`foundAbut` pile diameter code, `pfN`/`afN`, `pfLen`/`afLen`, `pfB/L/T/D/NW/Df` or `afB/L/T/D/NW/Df`)
+      1. Explicit user `app_P` overrides (`pfN`/`afN`, `pfLen`/`afLen`, `pfB/L/T/D/NW/Df` or `afB/L/T/D/NW/Df`,
+         and explicit `foundPier`/`foundAbut` pile diameter code) so live edits ALWAYS supersede stale `geometry_3d`
+      2. Live `geometry_3d.{piers|abutments}[0].foundation` (when present & kind matches active selection)
+      3. Live Stage-1 `app_res.{pier.fnd | ab.f}`
     """
     P = app_P if isinstance(app_P, dict) else {}
     R = app_res if isinstance(app_res, dict) else {}
@@ -836,7 +837,7 @@ def resolve_live_foundation_dims(
     rf_kind = normalize_found_kind(rf_raw.get("kind"), fallback="") if rf_raw else ""
     rf = rf_raw if (rf_raw and rf_kind == kind) else {}
 
-    # 1. Pile Diameter (mm): geometry_3d -> res.fnd/f -> explicit selector key (pile10/12/15/20) -> P.pfD/afD -> P.pileDia
+    # 1. Pile Diameter (mm): explicit P.pfD/afD -> explicit selector key (pile10/12/15/20) -> geometry_3d -> res.fnd/f -> P.pileDia
     raw_sel = P.get(p_key)
     if not raw_sel or str(raw_sel).strip().lower() == "auto":
         raw_sel = P.get("found")
@@ -847,15 +848,14 @@ def resolve_live_foundation_dims(
     dia_from_gf = _mm(gf.get("Dp"), 0.0, thr=20.0)
     dia_from_rf = _mm(rf.get("Dp"), 0.0, thr=20.0)
     dia_from_legacy = _mm(P.get("pileDia") or P.get("pDia") or P.get("pileD"), 0.0, thr=20.0)
-    # If user explicitly picked pile10/12/15/20 in P without stale geometry_3d contradicting it, honor selector!
-    if dia_from_gf >= 600.0 and (dia_from_sel <= 0.0 or abs(dia_from_gf - dia_from_sel) <= 50.0):
-        pile_dia_mm = dia_from_gf
-    elif dia_from_rf >= 600.0 and (dia_from_sel <= 0.0 or abs(dia_from_rf - dia_from_sel) <= 50.0):
-        pile_dia_mm = dia_from_rf
-    elif dia_from_sel >= 600.0:
-        pile_dia_mm = dia_from_sel
-    elif dia_from_p >= 600.0:
+    # Explicit user P.pfD/afD or explicit selector (pile10/12/15/20) takes priority over stale geometry_3d!
+    if dia_from_p >= 600.0:
         pile_dia_mm = dia_from_p
+    elif dia_from_sel >= 600.0:
+        if dia_from_gf >= 600.0 and abs(dia_from_gf - dia_from_sel) <= 50.0:
+            pile_dia_mm = dia_from_gf
+        else:
+            pile_dia_mm = dia_from_sel
     elif dia_from_gf >= 600.0:
         pile_dia_mm = dia_from_gf
     elif dia_from_rf >= 600.0:
@@ -866,7 +866,7 @@ def resolve_live_foundation_dims(
         pile_dia_mm = 1000.0 if is_abut else 1200.0
     pile_dia_mm = round(max(600.0, min(2500.0, pile_dia_mm)))
 
-    # 2. Pile Grid (n_long, n_trans) & Pitch (mm)
+    # 2. Pile Grid (n_long, n_trans) & Pitch (mm) — explicit P.pfNl/Nt/N beats stale geometry_3d!
     man_n_tot = int(round(_f(P.get(f"{pfx}N"), 0.0)))
     man_nl = int(round(_f(P.get(f"{pfx}Nl"), 0.0)))
     man_nt = int(round(_f(P.get(f"{pfx}Nt"), 0.0)))
@@ -879,18 +879,35 @@ def resolve_live_foundation_dims(
         or _f(P.get(f"{pfx}B"), 0.0) > 0
         or _f(P.get(f"{pfx}L"), 0.0) > 0
         or _f(P.get(f"{pfx}T"), 0.0) > 0
+        or _f(P.get(f"{pfx}D"), 0.0) > 0
+        or _f(P.get(f"{pfx}Df"), 0.0) > 0
     )
 
+    gf_nl = int(round(_f(gf.get("n_long"), 0.0)))
+    gf_nt = int(round(_f(gf.get("n_trans"), 0.0)))
     n_long = 0
     n_trans = 0
     if man_nl > 0:
         n_long = man_nl
     if man_nt > 0:
         n_trans = man_nt
-    if n_long <= 0 and int(round(_f(gf.get("n_long"), 0.0))) >= 1:
-        n_long = int(round(_f(gf.get("n_long"), 0.0)))
-    if n_trans <= 0 and int(round(_f(gf.get("n_trans"), 0.0))) >= 1:
-        n_trans = int(round(_f(gf.get("n_trans"), 0.0)))
+    if (n_long <= 0 or n_trans <= 0) and man_n_tot >= 1:
+        # Honor explicit P.pfN/afN over stale geometry_3d; reuse geometry_3d grid only if its total matches man_n_tot
+        if gf_nl >= 1 and gf_nt >= 1 and (gf_nl * gf_nt == man_n_tot):
+            if n_long <= 0:
+                n_long = gf_nl
+            if n_trans <= 0:
+                n_trans = gf_nt
+        else:
+            g_nl, g_nt = _grid_from_total_piles(man_n_tot, is_abut=is_abut)
+            if n_long <= 0:
+                n_long = g_nl
+            if n_trans <= 0:
+                n_trans = g_nt
+    if n_long <= 0 and gf_nl >= 1:
+        n_long = gf_nl
+    if n_trans <= 0 and gf_nt >= 1:
+        n_trans = gf_nt
     if (n_long <= 0 or n_trans <= 0) and rf and kind == "pile":
         r_nx = int(round(_f(rf.get("nx"), 0.0)))
         r_ny = int(round(_f(rf.get("ny"), 0.0)))
@@ -901,27 +918,29 @@ def resolve_live_foundation_dims(
                 n_long = r_ny
             if n_trans <= 0:
                 n_trans = r_nx
-    if (n_long <= 0 or n_trans <= 0) and man_n_tot >= 1:
-        g_nl, g_nt = _grid_from_total_piles(man_n_tot, is_abut=is_abut)
-        if n_long <= 0:
-            n_long = g_nl
-        if n_trans <= 0:
-            n_trans = g_nt
 
     pitch_long_mm = _mm(gf.get("pitch_long_m"), 0.0, thr=30.0)
     pitch_trans_mm = _mm(gf.get("pitch_trans_m"), 0.0, thr=30.0)
 
-    # 3. Pile Length (mm)
+    # 3. Pile Length (mm) — explicit P.pfLen/afLen beats stale geometry_3d!
     p_len_manual = _mm(P.get(f"{pfx}Len"), 0.0, thr=100.0)
     p_len_gf = _mm(gf.get("pile_len_m"), 0.0, thr=100.0)
     p_len_rf = _mm(rf.get("Ltot") or rf.get("Le"), 0.0, thr=100.0)
     p_len_legacy = _mm(P.get("pileLen") or P.get("pileL"), 0.0, thr=100.0)
-    pile_len_mm = p_len_gf or p_len_manual or p_len_rf or p_len_legacy or 0.0
+    pile_len_mm = p_len_manual or p_len_gf or p_len_rf or p_len_legacy or 0.0
 
     # 4. Cap / Footing Overall Dimensions (mm): cap_w_long_mm (X along road), cap_l_trans_mm (Y across deck), cap_h_mm (Z)
-    cap_w_long_mm = _mm(gf.get("cap_w_long_m"), 0.0, thr=60.0)
-    cap_l_trans_mm = _mm(gf.get("cap_l_trans_m"), 0.0, thr=60.0)
-    cap_h_mm = _mm(gf.get("cap_h_m"), 0.0, thr=20.0)
+    # Explicit user P overrides (pfB/pfL/pfT or afB/afL/afT) MUST take priority over stale geometry_3d!
+    p_b_man = _mm(P.get(f"{pfx}B"), 0.0, thr=60.0)
+    p_l_man = _mm(P.get(f"{pfx}L"), 0.0, thr=60.0)
+    p_t_man = _mm(P.get(f"{pfx}T"), 0.0, thr=20.0)
+    gf_b = _mm(gf.get("cap_w_long_m"), 0.0, thr=60.0)
+    gf_l = _mm(gf.get("cap_l_trans_m"), 0.0, thr=60.0)
+    gf_h = _mm(gf.get("cap_h_m") or gf.get("cap_thk_m"), 0.0, thr=20.0)
+
+    cap_w_long_mm = p_b_man or gf_b
+    cap_l_trans_mm = p_l_man or gf_l
+    cap_h_mm = p_t_man or gf_h
     if kind == "pile":
         if cap_w_long_mm <= 0.0 and rf:
             r_lx, r_ly = _mm(rf.get("Lx"), 0.0, thr=60.0), _mm(rf.get("Ly"), 0.0, thr=60.0)
@@ -930,40 +949,47 @@ def resolve_live_foundation_dims(
             r_lx, r_ly = _mm(rf.get("Lx"), 0.0, thr=60.0), _mm(rf.get("Ly"), 0.0, thr=60.0)
             cap_l_trans_mm = r_lx if is_abut else (max(r_lx, r_ly) if (r_lx and r_ly) else r_lx)
         if cap_h_mm <= 0.0:
-            cap_h_mm = _mm(rf.get("tc") or P.get(f"{pfx}T") or P.get("pcD"), 0.0, thr=20.0)
+            cap_h_mm = _mm(rf.get("tc") or P.get("pcD"), 0.0, thr=20.0)
     elif kind in ("open", "raft"):
         if cap_w_long_mm <= 0.0:
-            cap_w_long_mm = _mm(P.get(f"{pfx}B") or rf.get("B"), 0.0, thr=60.0)
+            cap_w_long_mm = _mm(rf.get("B"), 0.0, thr=60.0)
         if cap_l_trans_mm <= 0.0:
-            cap_l_trans_mm = _mm(P.get(f"{pfx}L") or rf.get("Lt") or rf.get("L"), 0.0, thr=60.0)
+            cap_l_trans_mm = _mm(rf.get("Lt") or rf.get("L"), 0.0, thr=60.0)
         if cap_h_mm <= 0.0:
-            cap_h_mm = _mm(P.get(f"{pfx}T") or rf.get("tf") or rf.get("t"), 0.0, thr=20.0)
+            cap_h_mm = _mm(rf.get("tf") or rf.get("t"), 0.0, thr=20.0)
     elif kind == "well":
         if cap_h_mm <= 0.0:
-            cap_h_mm = _mm(rf.get("capT") or P.get(f"{pfx}T"), 0.0, thr=20.0)
+            cap_h_mm = _mm(rf.get("capT"), 0.0, thr=20.0)
 
-    # 5. Well Dimensions (mm)
+    # 5. Well Dimensions (mm) — explicit user P.pfD/afD, P.pfNW/afNW, P.pfDf/afDf beat stale geometry_3d!
     p_wd_raw = _mm(P.get(f"{pfx}D") if kind == "well" else None, 0.0, thr=30.0)
+    gf_wd = _mm(gf.get("D_outer_m"), 0.0, thr=30.0)
+    rf_wd = _mm(rf.get("D") or rf.get("D_outer"), 0.0, thr=30.0)
     well_outer_d_mm = (
-        _mm(gf.get("D_outer_m"), 0.0, thr=30.0)
-        or _mm(rf.get("D") or rf.get("D_outer"), 0.0, thr=30.0)
-        or p_wd_raw
+        p_wd_raw
+        or gf_wd
+        or rf_wd
         or _mm(P.get("wellOD") or P.get("wellD"), 0.0, thr=30.0)
         or 0.0
     )
+    # Only reuse geometry_3d/res inner diameter if consistent with active outer diameter
+    p_wid_raw = _mm(P.get("wellID"), 0.0, thr=30.0)
+    gf_wid = _mm(gf.get("D_inner_m"), 0.0, thr=30.0) if (p_wd_raw <= 0.0 or abs(gf_wd - p_wd_raw) <= 50.0) else 0.0
+    rf_wid = _mm(rf.get("di") or rf.get("D_inner"), 0.0, thr=30.0) if (p_wd_raw <= 0.0 or abs(rf_wd - p_wd_raw) <= 50.0) else 0.0
     well_inner_d_mm = (
-        _mm(gf.get("D_inner_m"), 0.0, thr=30.0)
-        or _mm(rf.get("di") or rf.get("D_inner"), 0.0, thr=30.0)
-        or _mm(P.get("wellID"), 0.0, thr=30.0)
+        p_wid_raw
+        or gf_wid
+        or rf_wid
         or (round(max(2000.0, well_outer_d_mm * 0.72)) if well_outer_d_mm > 0 else 0.0)
     )
+    p_nw_raw = int(round(_f(P.get(f"{pfx}NW"), 0.0)))
     n_wells = max(
         1,
-        int(round(_f(gf.get("n_wells") or rf.get("nW") or P.get(f"{pfx}NW"), 1.0))),
+        p_nw_raw if p_nw_raw >= 1 else int(round(_f(gf.get("n_wells") or rf.get("nW"), 1.0))),
     )
     well_len_mm = (
-        _mm(gf.get("well_len_m"), 0.0, thr=100.0)
-        or _mm(P.get(f"{pfx}Df") if kind == "well" else None, 0.0, thr=100.0)
+        _mm(P.get(f"{pfx}Df") if kind == "well" else None, 0.0, thr=100.0)
+        or _mm(gf.get("well_len_m"), 0.0, thr=100.0)
         or _mm(rf.get("Df") if kind == "well" else None, 0.0, thr=100.0)
         or _mm(P.get("wellLen"), 0.0, thr=100.0)
         or 0.0

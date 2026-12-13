@@ -21,6 +21,9 @@ from .parametric_gfc_context import (
     ViewPort2D,
     auto_deoverlap_sheet_texts,
     choose_clean_scale,
+    clamped_pile_xs,
+    draw_pcc_broken_around_piles,
+    footing_profile_poly,
 )
 from .parametric_gfc_sheets_ext import _draw_table_ext
 
@@ -540,28 +543,42 @@ def build_parametric_sh13_bearing_articulation(ctx: UnifiedBridgeGFCContext) -> 
 def build_parametric_sh14_abutment_shuttering(ctx: UnifiedBridgeGFCContext) -> FormalCadSheet:
     S = 60.0
     sh = FormalCadSheet(sheet_scale=S, drg_no=f"{ctx.title_meta.drawing_prefix}-AB-212", sheet_no="14 OF 15", cad_settings=ctx.cad_settings)
-    sh.draw_formal_border_and_bottom_strip(
-        ctx.title_meta,
-        f"ABUTMENT SHUTTERING GEOMETRY, TAPERED {ctx.abut_found_kind.upper()} FOOTING, PEDESTAL RLs & STOPPERS",
-        scale_label="AS SHOWN",
-    )
+    f_prof14 = str(getattr(ctx, "footing_profile", "sloped") or "sloped").strip().lower()
+    wd14 = float(getattr(ctx, "abut_well_outer_d_mm", 0.0) or ctx.well_outer_d_mm or 6000.0)
+    wid14_raw = float(getattr(ctx, "abut_well_inner_d_mm", 0.0) or ctx.well_inner_d_mm or 0.0)
+    wid14 = wid14_raw if (0.0 < wid14_raw < wd14 - 300.0) else max(1200.0, wd14 - 2.0 * max(650.0, 0.14 * wd14))
+    nw14 = max(1, int(getattr(ctx, "abut_n_wells", 1) or 1))
+    wlen14 = float(getattr(ctx, "abut_well_len_mm", 12000.0) or 12000.0)
+    if ctx.abut_found_kind in ("open", "raft"):
+        sh14_ttl = f"ABUTMENT SHUTTERING GEOMETRY, {f_prof14.upper()} {ctx.abut_found_kind.upper()} FOOTING, PEDESTAL RLs & STOPPERS"
+    elif ctx.abut_found_kind == "well":
+        sh14_ttl = f"ABUTMENT SHUTTERING GEOMETRY, {nw14}x WELL CAISSON (OD {int(wd14)}), PEDESTAL RLs & STOPPERS"
+    else:
+        sh14_ttl = f"ABUTMENT SHUTTERING GEOMETRY, PILE CAP ({ctx.abut_pile_n_long}x{ctx.abut_pile_n_trans} DIA {int(ctx.abut_pile_dia_mm)}), PEDESTAL RLs & STOPPERS"
+    sh.draw_formal_border_and_bottom_strip(ctx.title_meta, sh14_ttl, scale_label="AS SHOWN")
     sh.line((sh.p(295.0), sh.p(28.5)), (sh.p(295.0), sh.p(289.0)), layer="TITLEBLOCK")
 
     B_ft = float(ctx.abut_cap_fnd_w_mm)
     L_ft = float(ctx.abut_cap_fnd_l_mm)
     H_ft = float(ctx.abut_cap_fnd_h_mm)
-    H_edge = min(H_ft, max(650.0, _safe_float(getattr(ctx, "abut_foot_edge_h_mm", 0.5 * H_ft), 0.5 * H_ft)))
+    H_edge = min(H_ft, max(550.0, _safe_float(getattr(ctx, "abut_foot_edge_h_mm", 0.5 * H_ft), 0.5 * H_ft)))
     t_st = float(ctx.abut_stem_t_mm)
     H_st = float(ctx.abut_stem_h_mm)
     H_cap = float(ctx.abut_cap_h_mm)
     H_dw = max(1400.0, float(ctx.dirt_wall_h_mm))
     t_dw = float(ctx.dirt_wall_t_mm)
-    w_toe = max(1000.0, _safe_float(getattr(ctx, "abut_toe_w_mm", 0.24 * B_ft), 0.24 * B_ft))
-    w_heel = max(1200.0, B_ft - w_toe - t_st)
+    avail_th14 = max(0.0, B_ft - t_st)
+    if avail_th14 > 400.0:
+        w_toe = min(max(900.0, _safe_float(getattr(ctx, "abut_toe_w_mm", 0.24 * B_ft), 0.24 * B_ft)), 0.36 * avail_th14)
+        w_heel = avail_th14 - w_toe
+    else:
+        w_toe = w_heel = 0.5 * avail_th14
 
     # ---- VIEW 1 (Left [14..124] x [34..285]): CLEAN SHUTTERING CROSS-SECTION OF ABUTMENT (CENTERED ON FOOTING!) ----
-    tot_h = H_dw + H_cap + H_st + H_ft + (2800.0 if ctx.abut_found_kind == "pile" else 600.0)
-    s_v1 = choose_clean_scale(max((B_ft + 2600.0) / 80.0, tot_h / 188.0), min_scale=50.0, max_scale=175.0)
+    fnd_drop_14 = 2600.0 if ctx.abut_found_kind in ("pile", "well") else 600.0
+    w_vis_14 = max(B_ft, (wd14 + 600.0) if ctx.abut_found_kind == "well" else B_ft)
+    tot_h = H_dw + H_cap + H_st + H_ft + fnd_drop_14 + 600.0
+    s_v1 = choose_clean_scale(max((w_vis_14 + 2600.0) / 80.0, tot_h / 188.0), min_scale=50.0, max_scale=200.0)
     vp1 = ViewPort2D(sh, cx_paper=72.0, oy_paper=262.0, view_scale=s_v1)
 
     u_toe_raw = w_toe + 0.5 * t_st
@@ -582,17 +599,37 @@ def build_parametric_sh14_abutment_shuttering(ctx: UnifiedBridgeGFCContext) -> F
     vp1.rect(u_st_c + 0.5 * t_st + 100.0, v_ct, u_st_c + 0.5 * t_st + 520.0, v_ct + 520.0, layer="BEARING")
     vp1.rect(u_st_c - 0.5 * t_st, v_ft, u_st_c + 0.5 * t_st, v_cb, layer="SUBSTRUCTURE")
 
-    # Tapered Open Footing OR Pile Cap
+    # Branch strictly on `ctx.abut_found_kind` (`open`/`raft` | `pile` | `well`)!
+    u_fnd_l14, u_fnd_r14 = u_heel, u_toe
     if ctx.abut_found_kind in ("open", "raft"):
-        vp1.poly([
-            (u_heel, v_fb), (u_toe, v_fb), (u_toe, v_fb + H_edge),
-            (u_st_c + 0.5 * t_st, v_ft), (u_st_c - 0.5 * t_st, v_ft), (u_heel, v_fb + H_edge),
-        ], layer="FOUNDATION", closed=True)
-    else:
+        pts_14 = footing_profile_poly(u_heel, u_toe, v_fb, v_ft, H_edge, u_st_c - 0.5 * t_st, u_st_c + 0.5 * t_st, footing_profile=f_prof14)
+        vp1.poly(pts_14, layer="FOUNDATION", closed=True)
+        vp1.pcc_stipple_rect(u_heel - 150.0, v_fb - 150.0, u_toe + 150.0, v_fb)
+    elif ctx.abut_found_kind == "pile":
         vp1.rect(u_heel, v_fb, u_toe, v_ft, layer="FOUNDATION")
-        for px in (0.65 * u_heel, 0.0, 0.65 * u_toe):
-            vp1.rect(px - 0.5 * ctx.abut_pile_dia_mm, v_fb - 2400.0, px + 0.5 * ctx.abut_pile_dia_mm, v_fb, layer="PILE_OUTLINE")
-    vp1.pcc_stipple_rect(u_heel - 150.0, v_fb - 150.0, u_toe + 150.0, v_fb)
+        rp14 = 0.5 * float(ctx.abut_pile_dia_mm)
+        pxs14 = clamped_pile_xs(0.5 * (u_heel + u_toe), u_toe - u_heel, float(ctx.abut_pile_dia_mm), int(ctx.abut_pile_n_long), pitch_mm=float(ctx.abut_pile_pitch_long_mm))
+        draw_pcc_broken_around_piles(vp1, u_heel - 150.0, u_toe + 150.0, v_fb - 150.0, v_fb, pxs14, rp14)
+        for px in pxs14:
+            vp1.rect(px - rp14, v_fb - 2400.0, px + rp14, v_fb + 150.0, layer="PILE_OUTLINE")
+            vp1.line((px, v_fb - 2550.0), (px, v_fb + 260.0), layer="CENTERLINE")
+            vp1.break_line_h(px, v_fb - 2400.0, rp14)
+        vp1.text(pxs14[-1] + rp14 + sh.p(1.0) / vp1.zoom, v_fb - 1250.0, f"{ctx.abut_pile_n_long}R ø{int(ctx.abut_pile_dia_mm)} L={ctx.abut_pile_len_mm/1000.0:.1f}m",
+                 height_paper=0.98, layer="LEVEL_TEXT", align="MIDDLE_LEFT")
+    else:  # well caisson (ZERO phantom piles, ZERO PCC beneath well!)
+        u_wc14 = 0.5 * (u_heel + u_toe)
+        rw_o14, rw_i14 = 0.5 * wd14, 0.5 * wid14
+        u_fnd_l14 = min(u_heel, u_wc14 - rw_o14 - 300.0)
+        u_fnd_r14 = max(u_toe, u_wc14 + rw_o14 + 300.0)
+        vp1.rect(u_fnd_l14, v_fb, u_fnd_r14, v_ft, layer="FOUNDATION")
+        vp1.rect(u_wc14 - rw_o14, v_fb - 2600.0, u_wc14 + rw_o14, v_fb, layer="FOUNDATION")
+        vp1.rect(u_wc14 - rw_i14, v_fb - 1900.0, u_wc14 + rw_i14, v_fb - 260.0, layer="CONC_HIDDEN")
+        vp1.line((u_wc14 - rw_o14, v_fb - 2600.0), (u_wc14 - rw_i14, v_fb - 1900.0), layer="FOUNDATION")
+        vp1.line((u_wc14 + rw_o14, v_fb - 2600.0), (u_wc14 + rw_i14, v_fb - 1900.0), layer="FOUNDATION")
+        vp1.line((u_wc14, v_fb - 2800.0), (u_wc14, v_ft + 250.0), layer="CENTERLINE")
+        vp1.break_line_h(u_wc14, v_fb - 1250.0, rw_o14)
+        vp1.text(u_wc14 + rw_o14 + sh.p(1.0) / vp1.zoom, v_fb - 900.0, f"WELL ø{wd14/1000.0:.1f}m L={wlen14/1000.0:.1f}m",
+                 height_paper=0.98, layer="LEVEL_TEXT", align="MIDDLE_LEFT")
 
     # Staggered DIA 100 PVC Weep Holes + 600mm Granular Filter Media
     for kw in range(3):
@@ -601,19 +638,45 @@ def build_parametric_sh14_abutment_shuttering(ctx: UnifiedBridgeGFCContext) -> F
             vp1.line((u_st_c - 0.5 * t_st, vw + 50.0), (u_st_c + 0.5 * t_st, vw), layer="CONC_HIDDEN")
     vp1.rect(u_st_c - 0.5 * t_st - 600.0, v_ft, u_st_c - 0.5 * t_st, v_cb, layer="CONC_HIDDEN")
 
-    vp1.dim_h(u_heel, v_fb - 150.0, u_toe, v_fb - 150.0, v_fb - 820.0, height_paper=1.15)
-    vp1.dim_h(u_heel, v_ft, u_st_c - 0.5 * t_st, v_ft, v_fb - 420.0, text_override=f"HEEL {int(w_heel)}", height_paper=1.02)
-    vp1.dim_h(u_st_c + 0.5 * t_st, v_ft, u_toe, v_ft, v_fb - 420.0, text_override=f"TOE {int(w_toe)}", height_paper=1.02)
-    vp1.dim_v(u_toe, v_fb, u_toe, 0.0, u_toe + 520.0, height_paper=1.12)
+    v_dim_b14 = (v_fb - fnd_drop_14 - 450.0) if ctx.abut_found_kind in ("pile", "well") else (v_fb - 820.0)
+    vp1.dim_h(u_fnd_l14, v_fb - 150.0, u_fnd_r14, v_fb - 150.0, v_dim_b14, height_paper=1.15)
+    if ctx.abut_found_kind in ("open", "raft"):
+        vp1.dim_h(u_heel, v_ft, u_st_c - 0.5 * t_st, v_ft, v_fb - 420.0, text_override=f"HEEL {int(w_heel)}", height_paper=1.02)
+        vp1.dim_h(u_st_c + 0.5 * t_st, v_ft, u_toe, v_ft, v_fb - 420.0, text_override=f"TOE {int(w_toe)}", height_paper=1.02)
+    vp1.dim_v(u_fnd_r14, v_fb, u_fnd_r14, 0.0, u_fnd_r14 + 520.0, height_paper=1.12)
     vp1.title_below_paper(36.0, "ABUTMENT SHUTTERING CROSS-SECTION", x_paper_override=72.0)
 
-    # ---- VIEW 2 (Center-Top [128..290] x [162..285]): FRONT ELEVATION WITH PEDESTAL STEPS & TRANS. STOPPERS ----
-    s_v2 = choose_clean_scale(max((L_ft + 2200.0) / 136.0, (H_cap + H_st + H_ft + 1600.0) / 92.0), min_scale=50.0, max_scale=150.0)
+    # ---- VIEW 2 (Center-Top [128..290] x [162..285]): FRONT ELEVATION WITH PEDESTAL STEPS, STOPPERS & FOUNDATION ----
+    fnd_drop_v2 = 1600.0 if ctx.abut_found_kind in ("pile", "well") else 0.0
+    step_w14_v2 = (
+        max(wd14 + 600.0, min(wd14 + 1400.0, (L_ft - wd14) / max(1, nw14 - 1)))
+        if (ctx.abut_found_kind == "well" and nw14 >= 2)
+        else 0.0
+    )
+    L_ft_draw2 = max(L_ft, ((nw14 - 1) * step_w14_v2 + wd14 + 600.0) if ctx.abut_found_kind == "well" else L_ft)
+    s_v2 = choose_clean_scale(max((L_ft_draw2 + 2200.0) / 136.0, (H_cap + H_st + H_ft + fnd_drop_v2 + 1600.0) / 92.0), min_scale=50.0, max_scale=200.0)
     vp2 = ViewPort2D(sh, cx_paper=210.0, oy_paper=252.0, view_scale=s_v2)
     hl_f = 0.5 * L_ft
+    hl_fnd2 = 0.5 * L_ft_draw2
     vp2.rect(-hl_f, -H_cap - H_st, hl_f, 0.0, layer="SUBSTRUCTURE")
     vp2.line((-hl_f, -H_cap), (hl_f, -H_cap), layer="CONC_OUTLINE")
-    vp2.rect(-hl_f - 300.0, -H_cap - H_st - H_ft, hl_f + 300.0, -H_cap - H_st, layer="FOUNDATION")
+    v_fb2 = -H_cap - H_st - H_ft
+    vp2.rect(-hl_fnd2 - 300.0, v_fb2, hl_fnd2 + 300.0, -H_cap - H_st, layer="FOUNDATION")
+    if ctx.abut_found_kind == "pile":
+        rp14_2 = 0.5 * float(ctx.abut_pile_dia_mm)
+        pxs14_2 = clamped_pile_xs(0.0, L_ft_draw2, float(ctx.abut_pile_dia_mm), int(ctx.abut_pile_n_trans), pitch_mm=float(ctx.abut_pile_pitch_trans_mm))
+        draw_pcc_broken_around_piles(vp2, -hl_fnd2 - 350.0, hl_fnd2 + 350.0, v_fb2 - 150.0, v_fb2, pxs14_2, rp14_2)
+        for px2 in pxs14_2:
+            vp2.rect(px2 - rp14_2, v_fb2 - fnd_drop_v2, px2 + rp14_2, v_fb2 + 150.0, layer="PILE_OUTLINE")
+            vp2.break_line_h(px2, v_fb2 - fnd_drop_v2, rp14_2)
+    elif ctx.abut_found_kind == "well":
+        wxs14_2 = [(-0.5 * (nw14 - 1) + kw) * step_w14_v2 for kw in range(nw14)] if nw14 >= 2 else [0.0]
+        for wx2 in wxs14_2:
+            vp2.rect(wx2 - 0.5 * wd14, v_fb2 - fnd_drop_v2, wx2 + 0.5 * wd14, v_fb2, layer="FOUNDATION")
+            vp2.rect(wx2 - 0.5 * wid14, v_fb2 - fnd_drop_v2 + 500.0, wx2 + 0.5 * wid14, v_fb2 - 200.0, layer="CONC_HIDDEN")
+            vp2.break_line_h(wx2, v_fb2 - 0.5 * fnd_drop_v2, 0.5 * wd14)
+    else:
+        vp2.pcc_stipple_rect(-hl_fnd2 - 350.0, v_fb2 - 150.0, hl_fnd2 + 350.0, v_fb2)
     # Stepped Pedestals (h1, h2, h3 for 2.5% deck camber) + Outer Transverse Seismic Stoppers (800x900x700)
     g_ys = list(ctx.bearing_y_mm) if len(ctx.bearing_y_mm) >= 2 else [-3000.0, 0.0, 3000.0]
     for yb in g_ys:
