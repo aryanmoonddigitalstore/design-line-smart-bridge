@@ -243,9 +243,19 @@ def attach_common_3d_substructure(
             "D": [0.0, 1.0, 0.0, 0.0], "P": [round(p1, 4), round(p2, 4), 0.0, 0.0],
         })
 
-    hfl_rl = hs.get("hfl_m") or spec.hydraulics.get("hfl")
-    z_hfl = round(float(hfl_rl) - frl_ref, 4) if hfl_rl is not None else round(-(max(2.5, spec.H_m * 0.35)), 4)
-    v_flood = max(1.5, float(spec.hydraulics.get("floodV") or hs.get("flood_v_mps") or 2.8))
+    # HYD-17: Read canonical hfl_rl_m & v_mean_mps from hydraulics_site / spec.hydraulics (0.0 when dry!)
+    hfl_rl = (
+        hs.get("hfl_rl_m")
+        if hs.get("hfl_rl_m") is not None
+        else (hs.get("hfl_m") if hs.get("hfl_m") is not None else (spec.hydraulics.get("hfl_rl_m") if spec.hydraulics.get("hfl_rl_m") is not None else spec.hydraulics.get("hfl")))
+    )
+    z_hfl = round(float(hfl_rl) - frl_ref, 4) if (spec.river and hfl_rl is not None) else round(-(max(2.5, spec.H_m * 0.35)), 4)
+    _v_raw = (
+        hs.get("v_mean_mps")
+        if hs.get("v_mean_mps") is not None
+        else (spec.hydraulics.get("v_mean_mps") if spec.hydraulics.get("v_mean_mps") is not None else (hs.get("flood_v_mps") or spec.hydraulics.get("floodV") or 2.8))
+    )
+    v_flood = max(0.0, float(_v_raw)) if spec.river else 0.0
 
     def get_node(x: float, y: float, z: float) -> int:
         nonlocal nid_seq
@@ -710,7 +720,10 @@ def attach_common_3d_substructure(
             n_col_segs = 4
             pier_ang = (90.0 - skew_deg) if spec.pier_type in ("wall", "hammer") else 0.0
             b_hyd_pier = d_pier_col if spec.pier_type not in ("wall", "hammer") else t_pier_wall
-            p_wc_peak = round(0.52 * 0.66 * (v_flood ** 2) * b_hyd_pier, 3)
+            # HYD-02: IRC:6 Cl. 210.3 P = 0.510 * K * V_max^2 with V_max = sqrt(2)*V_mean and shape-accurate K
+            _k_drag = float(spec.hydraulics.get("water_drag_k") or (0.66 if spec.pier_type not in ("wall", "hammer") else 0.66))
+            _v_max_wc = math.sqrt(2.0) * v_flood
+            p_wc_peak = round(0.510 * _k_drag * (_v_max_wc ** 2) * b_hyd_pier, 3) if (spec.river and v_flood > 0.0) else 0.0
             for vf_c in v_cols:
                 # Build strictly BOTTOM-TO-TOP (local x = +Global Z) so H=[t_pier_wall] -> u_norm (X) and B=[w_pier_wall] -> v_flow (Y)!
                 n_cbot = get_node(*map_chan(x_pier, 0.0, vf_c, z_fnd_b))
@@ -1599,9 +1612,25 @@ def evaluate_substructure_and_rebar(
         checks.append(chk_po)
         fnd_checks_detail["pier"] = det_po
 
+    # HYD-12: Evaluate A1 & A2 river exposure independently before selecting governing abutment side!
+    _hyd_sups = list((spec.hydraulics or {}).get("supports") or [])
+    for _ab_i, _am in enumerate(af_meta_list):
+        if _hyd_sups:
+            _s_match = _hyd_sups[0] if _ab_i == 0 else _hyd_sups[-1]
+            if isinstance(_s_match, dict) and "abut_outside_river" in _s_match:
+                _am["outside_river"] = bool(_s_match.get("abut_outside_river"))
     af_m0 = min(af_meta_list, key=lambda m: float(m.get("embed_below_msl_m", 99.0))) if af_meta_list else {}
     ab_is_river = spec.river and (not bool(af_m0.get("outside_river", False)))
     gam_ab_eff = max(8.0, soil_p_eval["gam"] - (9.81 if ab_is_river else 0.0))
+    fnd_checks_detail["abut_per_side"] = [
+        {
+            "name": str(m.get("label") or ("A1" if idx == 0 else "A2")),
+            "outside_river": bool(m.get("outside_river", False)),
+            "submerged": bool(spec.river and not bool(m.get("outside_river", False))),
+            "embed_below_msl_m": m.get("embed_below_msl_m"),
+        }
+        for idx, m in enumerate(af_meta_list)
+    ]
 
     if spec.abut_fnd_kind == "pile" and abut_pile_eids:
         d_ap = float(af_m0.get("d_pile_m") or max(0.90, spec.abut_pile_dia_m))

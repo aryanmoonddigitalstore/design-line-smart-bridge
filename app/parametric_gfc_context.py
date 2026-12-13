@@ -1274,9 +1274,12 @@ def extract_unified_gfc_context(
         soffit_rl_m = round(_num(soff_src, frl_m - (super_depth_mm + (0.0 if family == "box_culvert" else wc_thk_mm)) / 1000.0), 3)
         lowest_bed_rl_m = round(_num(g_hyd.get("deepest_bed_rl_m"), -1.2 if is_river else 0.0), 3)
         bank_gl_m = round(_num(g_abut0.get("gl_m") if g_abut0 else None, 0.8 if is_river else 0.0), 3)
+        _hyd_gfc = res.get("hydraulics_resolved") if isinstance(res.get("hydraulics_resolved"), dict) else {}
         if is_river and g_hyd.get("hfl_rl_m") is not None:
             hfl_m = round(_num(g_hyd.get("hfl_rl_m"), lowest_bed_rl_m + 2.5), 3)
-            freeboard_m = round(max(0.0, soffit_rl_m - hfl_m), 3)
+            # HYD-04: Include afflux in vertical clearance / freeboard calculation (matches Stage-1 1:1!)
+            _aff_gfc = max(0.0, _num(g_hyd.get("afflux_m"), _num(_hyd_gfc.get("afflux_m"), 0.0)))
+            freeboard_m = round(max(0.0, soffit_rl_m - (hfl_m + _aff_gfc)), 3)
         else:
             hfl_m = lowest_bed_rl_m
             freeboard_m = round(max(0.0, soffit_rl_m - lowest_bed_rl_m), 3)
@@ -1372,32 +1375,35 @@ def extract_unified_gfc_context(
             z_abut_cap_bot_rl = soffit_rl_m - (brg_stack_mm + abut_cap_h_mm) / 1000.0
             abut_stem_h_mm = round(max(2200.0, (z_abut_cap_bot_rl - abut_fnd_top_rl_m) * 1000.0))
     else:
-        # Standalone / legacy fallback when `geometry_3d` is not passed — honors ALL explicit `P` keys (`foundPier`, `foundAbut`, `afB/afL/afT/afDf`, `frl/bed/hfl`)!
-        is_river = bool(P.get("river", True))
+        # HYD-20: Standalone fallback aligned with Stage-1 hydraulics_resolved (no -1.4m unexplained drop, no double scour!)
+        _hyd_s1 = res.get("hydraulics_resolved") if isinstance(res.get("hydraulics_resolved"), dict) else {}
+        sc_s1 = res.get("siteCtx") if isinstance(res.get("siteCtx"), dict) else {}
+        is_river = bool(_hyd_s1.get("is_river")) if "is_river" in _hyd_s1 else bool(P.get("river", True))
         base_chainage_m = 100.0
-        explicit_frl = P.get("frl") if P.get("frl") is not None else P.get("FRL")
+        explicit_frl = _hyd_s1.get("frl_ref_m") if _hyd_s1.get("frl_ref_m") is not None else (P.get("frl") if P.get("frl") is not None else P.get("FRL"))
         raw_frl = _num(explicit_frl if explicit_frl is not None else P.get("H"), 100.0)
         datum_shift = (100.0 - raw_frl) if (explicit_frl is None and raw_frl < 45.0) else 0.0
         frl_m = round(raw_frl + datum_shift, 3)
         # Soffit = FRL - wearing coat - designed concrete depth D (box culverts carry their own fill/cover depth).
         soffit_rl_m = round(frl_m - (super_depth_mm + (0.0 if family == "box_culvert" else wc_thk_mm)) / 1000.0, 3)
         clr_h_m = _clamp(_num(P.get("H"), 8.0), 4.5, 22.0)
-        explicit_bed = P.get("bed") if P.get("bed") is not None else P.get("bedRL")
-        lowest_bed_rl_m = round(_num(explicit_bed, frl_m - clr_h_m - 1.4), 3)
-        bank_gl_m = round(_num(P.get("bankGL"), lowest_bed_rl_m + (2.65 if is_river else 0.0)), 3)
-        explicit_hfl = P.get("hfl") if P.get("hfl") is not None else P.get("HFL")
+        explicit_bed = _hyd_s1.get("deepest_bed_rl_m") if _hyd_s1.get("deepest_bed_rl_m") is not None else (P.get("bed") if P.get("bed") is not None else P.get("bedRL"))
+        lowest_bed_rl_m = round(_num(explicit_bed, frl_m - clr_h_m), 3)
+        bank_gl_m = round(_num(P.get("bankGL"), lowest_bed_rl_m + (1.40 if is_river else 0.0)), 3)
+        explicit_hfl = _hyd_s1.get("hfl_rl_m") if _hyd_s1.get("hfl_rl_m") is not None else (P.get("hfl") if P.get("hfl") is not None else P.get("HFL"))
         if is_river:
             hfl_m = round(_num(explicit_hfl, min(soffit_rl_m - 1.20, lowest_bed_rl_m + max(2.4, (soffit_rl_m - lowest_bed_rl_m) * 0.56))), 3)
-            freeboard_m = round(max(0.0, soffit_rl_m - hfl_m), 3)
+            _aff_s1 = max(0.0, _num(_hyd_s1.get("afflux_m"), _num(sc_s1.get("afflux"), 0.0)))
+            freeboard_m = round(max(0.0, soffit_rl_m - (hfl_m + _aff_s1)), 3)
         else:
             hfl_m = lowest_bed_rl_m
             freeboard_m = round(max(0.0, soffit_rl_m - lowest_bed_rl_m), 3)
-        scour_d_m = _clamp(_num(P.get("scour"), 3.2 if n_spans > 1 else 2.2), 1.0, 9.0) if is_river else 0.0
-        pier_scour_rl_m = round(lowest_bed_rl_m - scour_d_m, 3) if is_river else lowest_bed_rl_m
-        abut_scour_rl_m = round(lowest_bed_rl_m - 0.65 * scour_d_m, 3) if is_river else bank_gl_m
+        _ab_sc_ratio = 1.0 if str(P.get("abutType") or "").lower() == "spill" else (1.27 / 2.0)
+        scour_d_m = max(0.0, _num(_hyd_s1.get("eff_scour_below_bed_m"), _num(P.get("scour"), 3.2 if n_spans > 1 else 2.2))) if is_river else 0.0
+        pier_scour_rl_m = round(_num(_hyd_s1.get("pier_scour_rl_m"), lowest_bed_rl_m - scour_d_m), 3) if is_river else lowest_bed_rl_m
+        abut_scour_rl_m = round(_num(_hyd_s1.get("abut_scour_rl_m"), lowest_bed_rl_m - _ab_sc_ratio * scour_d_m), 3) if is_river else bank_gl_m
         # Use the Stage-1 engine's scour levels when it computed them, so drawings match the app's checks.
-        sc_s1 = res.get("siteCtx") if isinstance(res.get("siteCtx"), dict) else {}
-        if is_river and sc_s1.get("pierScourRL") is not None and sc_s1.get("abutScourRL") is not None:
+        if is_river and _hyd_s1.get("pier_scour_rl_m") is None and sc_s1.get("pierScourRL") is not None and sc_s1.get("abutScourRL") is not None:
             pier_scour_rl_m = round(_num(sc_s1.get("pierScourRL"), pier_scour_rl_m), 3)
             abut_scour_rl_m = round(_num(sc_s1.get("abutScourRL"), abut_scour_rl_m), 3)
 
@@ -1471,7 +1477,8 @@ def extract_unified_gfc_context(
         # Abutment Foundation dimensions (honors `afB`, `afL`, `afT`, `afDf`, live res.ab.f for Open/Raft/Pile/Well!)
         af_df_m = _num(P.get("afDf"), 3.2 if abut_found_kind in ("open", "raft") else 1.2)
         if abut_found_kind in ("open", "raft"):
-            abut_founding_rl_m = round((abut_scour_rl_m if is_river else bank_gl_m) - max(1.5, af_df_m), 3) if P.get("afDf") is None else round(lowest_bed_rl_m - af_df_m, 3)
+            # HYD-20: Subtract manual afDf from bank_gl_m (abutment ground level), NOT lowest_bed_rl_m!
+            abut_founding_rl_m = round((abut_scour_rl_m if is_river else bank_gl_m) - max(1.5, af_df_m), 3) if P.get("afDf") is None else round(bank_gl_m - af_df_m, 3)
             abut_cap_fnd_h_mm = round(_num(P.get("afT"), _live_af["cap_h_mm"] / 1000.0 if _live_af["cap_h_mm"] > 0 else (2.00 if avg_span_m >= 35.0 else 1.50)) * 1000.0)
             abut_fnd_top_rl_m = round(abut_founding_rl_m + abut_cap_fnd_h_mm / 1000.0, 3)
             h_tot_ab = max(4.5, frl_m - abut_founding_rl_m)
@@ -1508,7 +1515,11 @@ def extract_unified_gfc_context(
             pier_founding_rl_m = round(pier_scour_rl_m - 5.5, 3)
         else:
             pf_df_m = _num(P.get("pfDf"), 2.2)
-            pier_founding_rl_m = round((pier_scour_rl_m if is_river else lowest_bed_rl_m) - pf_df_m, 3)
+            # HYD-20: Manual pfDf is total founding depth below bed (GL), NEVER subtract pfDf below pier_scour_rl_m (which double-counted scour!)
+            if P.get("pfDf") is not None:
+                pier_founding_rl_m = round(lowest_bed_rl_m - pf_df_m, 3)
+            else:
+                pier_founding_rl_m = round((pier_scour_rl_m if is_river else lowest_bed_rl_m) - pf_df_m, 3)
             pier_fnd_top_rl_m = round(pier_founding_rl_m + pier_cap_fnd_h_mm / 1000.0, 3)
             pier_shaft_h_mm = round(max(2400.0, (z_pier_cap_bot_rl - pier_fnd_top_rl_m) * 1000.0))
 

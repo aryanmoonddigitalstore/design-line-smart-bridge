@@ -514,7 +514,12 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     # K-245 (v6.88.0): Explicit user/Dual-Check concrete overrides in `P` MUST take priority over stale auto `g3d`/`res`!
     _p_pier_d = _num(P.get("pierD"), 0.0) or _num(P.get("pColD"), 0.0)
     pier_col_dia = _p_pier_d if _p_pier_d > 0.30 else _num(g3d_p0.get("col_dia_m"), _num(res_pier.get("D"), 1.20))
-    pier_n_cols = max(2, int(_num(g3d_p0.get("n_cols"), _num(res_pier.get("nCol"), 2))))
+    _p_pier_cols = int(_num(P.get("pierCols"), 0))
+    pier_n_cols = (
+        max(1, min(6, _p_pier_cols))
+        if (pier_type == "multi" and _p_pier_cols >= 1)
+        else max(2, int(_num(g3d_p0.get("n_cols"), _num(res_pier.get("nCol"), 2))))
+    )
     _p_wall_t = _num(P.get("pierWallT"), 0.0) or (_p_pier_d if pier_type in ("wall", "hammer") else 0.0)
     pier_wall_t = _p_wall_t if _p_wall_t > 0.30 else _num(g3d_p0.get("stem_thk_m"), _num(res_pier.get("t"), 1.10))
     pier_cap_w = _num(g3d_p0.get("cap_w_m"), 2.10)
@@ -588,7 +593,26 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
                 return cand
         return default
 
-    scour_val_m = _num(P.get("scour"), 4.0)
+    # HYD-01 / HYD-10 / HYD-11 / HYD-17: Consume canonical hydraulics_resolved SSOT first (zero dry-crossing scour deduction or Simple-mode leak!)
+    _do_dict = dict(getattr(payload, "design_output", None) or {})
+    _hyd_ssot = dict(
+        _do_dict.get("hydraulics_resolved")
+        or res.get("hydraulics_resolved")
+        or g3d.get("hydraulics_site")
+        or _do_dict.get("hydraulics_site")
+        or {}
+    )
+    _site_ctx_raw = dict(res.get("siteCtx") or {})
+    is_river_eff = bool(_hyd_ssot.get("is_river")) if "is_river" in _hyd_ssot else bool(P.get("river", True))
+    is_survey_eff = bool(_hyd_ssot.get("is_survey")) if "is_survey" in _hyd_ssot else (str(P.get("crossingMode") or "simple").lower() == "survey")
+    if not is_river_eff:
+        scour_val_m = 0.0
+    elif _hyd_ssot.get("eff_scour_below_bed_m") is not None:
+        scour_val_m = max(0.0, _num(_hyd_ssot.get("eff_scour_below_bed_m"), 0.0))
+    elif _site_ctx_raw.get("effScour") is not None:
+        scour_val_m = max(0.0, _num(_site_ctx_raw.get("effScour"), 0.0))
+    else:
+        scour_val_m = max(0.0, _num(P.get("scour"), 4.0))
     pier_fnd_kind = _resolve_fnd_kind(g3d_pf, res_pf, P.get("foundPier"), P.get("found"), auto_pier_str, fallback="pile")
 
     _p_pf_d = _num(P.get("pfD"), 0.0)
@@ -610,8 +634,12 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
             pier_nt = _res_ny * _res_pf_n_units
         else:
             pier_nl, pier_nt = _factor_pile_grid(_res_pf_ntot)
+    _p_pf_nl = int(_num(P.get("pfNl"), 0))
+    _p_pf_nt = int(_num(P.get("pfNt"), 0))
     _p_pf_n = int(_num(P.get("pfN"), 0))
-    if pier_fnd_kind == "pile" and _p_pf_n >= 4 and _p_pf_n != pier_nl * pier_nt:
+    if pier_fnd_kind == "pile" and _p_pf_nl >= 1 and _p_pf_nt >= 1:
+        pier_nl, pier_nt = max(1, min(8, _p_pf_nl)), max(1, min(8, _p_pf_nt))
+    elif pier_fnd_kind == "pile" and _p_pf_n >= 4 and _p_pf_n != pier_nl * pier_nt:
         pier_nl, pier_nt = _factor_pile_grid(_p_pf_n)
     _p_pf_len = _num(P.get("pfLen"), 0.0)
     pier_plen = _p_pf_len if _p_pf_len >= 3.0 else _first_pos_num([g3d_pf.get("Ltot_m"), res_pf.get("Ltot")], 3.0, 15.0)
@@ -683,8 +711,12 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
             abut_nt = _res_any * _res_af_n_units
         else:
             abut_nl, abut_nt = _factor_pile_grid(_res_af_ntot)
+    _p_af_nl = int(_num(P.get("afNl"), 0))
+    _p_af_nt = int(_num(P.get("afNt"), 0))
     _p_af_n = int(_num(P.get("afN"), 0))
-    if abut_fnd_kind == "pile" and _p_af_n >= 4 and _p_af_n != abut_nl * abut_nt:
+    if abut_fnd_kind == "pile" and _p_af_nl >= 1 and _p_af_nt >= 1:
+        abut_nl, abut_nt = max(1, min(8, _p_af_nl)), max(1, min(8, _p_af_nt))
+    elif abut_fnd_kind == "pile" and _p_af_n >= 4 and _p_af_n != abut_nl * abut_nt:
         abut_nl, abut_nt = _factor_pile_grid(_p_af_n)
     _p_af_len = _num(P.get("afLen"), 0.0)
     abut_plen = _p_af_len if _p_af_len >= 3.0 else _first_pos_num([g3d_af.get("Ltot_m"), res_af.get("Ltot")], 3.0, 12.0)
@@ -774,8 +806,8 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         sbc_kpa=sbc_kpa,
         zone=zone,
         imp=imp,
-        river=bool(P.get("river", True)),
-        scour_m=_num(P.get("scour"), 4.0),
+        river=is_river_eff,
+        scour_m=round(scour_val_m, 3),
         H_m=h_gov,
         nG=nG,
         girder_spacing_m=g_sp,
@@ -830,14 +862,50 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         int_diaph_count=max(0, int(_num(P.get("midasDiaph"), 0))),
         design_speed_kmh=_num(P.get("designSpeed"), 100.0 if lanes >= 4 else (80.0 if lanes >= 2 else 60.0)),
         support_levels=sup_levels,
-        hydraulics={
-            "hfl": P.get("hfl"),
-            "lwl": P.get("lwl"),
-            "dischargeQ": P.get("dischargeQ"),
-            "siltF": P.get("siltF"),
-            "floodV": P.get("floodV"),
-            "afflux": P.get("afflux"),
-        },
+        hydraulics=(
+            {
+                "is_river": False,
+                "is_survey": is_survey_eff,
+                "hfl": None,
+                "hfl_rl_m": None,
+                "lwl": None,
+                "lwl_rl_m": None,
+                "dischargeQ": None,
+                "q_eff_m3s": None,
+                "siltF": None,
+                "floodV": 0.0,
+                "v_mean_mps": 0.0,
+                "v_max_mps": 0.0,
+                "afflux": 0.0,
+                "afflux_m": 0.0,
+                "eff_scour_below_bed_m": 0.0,
+                "pier_scour_rl_m": None,
+                "abut_scour_rl_m": None,
+                "supports": _hyd_ssot.get("supports") or [],
+            }
+            if not is_river_eff
+            else {
+                "is_river": True,
+                "is_survey": is_survey_eff,
+                "hfl": (_hyd_ssot.get("hfl_rl_m") if _hyd_ssot.get("hfl_rl_m") is not None else (_site_ctx_raw.get("hfl") if _site_ctx_raw.get("hfl") is not None else (P.get("hfl") if is_survey_eff else None))),
+                "hfl_rl_m": (_hyd_ssot.get("hfl_rl_m") if _hyd_ssot.get("hfl_rl_m") is not None else (_site_ctx_raw.get("hfl") if _site_ctx_raw.get("hfl") is not None else (P.get("hfl") if is_survey_eff else None))),
+                "lwl": (_hyd_ssot.get("lwl_rl_m") if _hyd_ssot.get("lwl_rl_m") is not None else (_site_ctx_raw.get("lwl") if _site_ctx_raw.get("lwl") is not None else (P.get("lwl") if is_survey_eff else None))),
+                "lwl_rl_m": (_hyd_ssot.get("lwl_rl_m") if _hyd_ssot.get("lwl_rl_m") is not None else (_site_ctx_raw.get("lwl") if _site_ctx_raw.get("lwl") is not None else (P.get("lwl") if is_survey_eff else None))),
+                "dischargeQ": (_hyd_ssot.get("q_eff_m3s") if _hyd_ssot.get("q_eff_m3s") is not None else (P.get("dischargeQ") if is_survey_eff else None)),
+                "q_eff_m3s": (_hyd_ssot.get("q_eff_m3s") if _hyd_ssot.get("q_eff_m3s") is not None else (P.get("dischargeQ") if is_survey_eff else None)),
+                "siltF": (_hyd_ssot.get("silt_f") if _hyd_ssot.get("silt_f") is not None else (P.get("siltF") if is_survey_eff else None)),
+                "floodV": (_num(_hyd_ssot.get("v_mean_mps"), _num(_site_ctx_raw.get("vEff"), _num(P.get("floodV"), 2.8)))),
+                "v_mean_mps": (_num(_hyd_ssot.get("v_mean_mps"), _num(_site_ctx_raw.get("vEff"), _num(P.get("floodV"), 2.8)))),
+                "v_max_mps": (_num(_hyd_ssot.get("v_max_mps"), round(math.sqrt(2.0) * _num(_hyd_ssot.get("v_mean_mps"), _num(_site_ctx_raw.get("vEff"), _num(P.get("floodV"), 2.8))), 3))),
+                "afflux": (_num(_hyd_ssot.get("afflux_m"), _num(_site_ctx_raw.get("afflux"), _num(P.get("afflux"), 0.0) if is_survey_eff else 0.0))),
+                "afflux_m": (_num(_hyd_ssot.get("afflux_m"), _num(_site_ctx_raw.get("afflux"), _num(P.get("afflux"), 0.0) if is_survey_eff else 0.0))),
+                "eff_scour_below_bed_m": round(scour_val_m, 3),
+                "pier_scour_rl_m": _hyd_ssot.get("pier_scour_rl_m") if _hyd_ssot.get("pier_scour_rl_m") is not None else _site_ctx_raw.get("pierScourRL"),
+                "abut_scour_rl_m": _hyd_ssot.get("abut_scour_rl_m") if _hyd_ssot.get("abut_scour_rl_m") is not None else _site_ctx_raw.get("abutScourRL"),
+                "water_drag_k": _hyd_ssot.get("water_drag_k"),
+                "supports": _hyd_ssot.get("supports") or [],
+            }
+        ),
         borehole_layers=list(P.get("boreholeLayers") or []),
         pier_type=pier_type,
         pier_col_dia_m=pier_col_dia,

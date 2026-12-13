@@ -53,6 +53,7 @@
   if (typeof FULL_RERENDER_KEYS !== "undefined") {
     [
       "crossingMode", "hydMode", "bridgeAlign", "spanAuto", "scourMode", "scourZone",
+      "river", "pier", "pierDepthMode", "pierCapTopMode", "abutDepthMode",
       "rwType", "rwAuto", "groundMode", "abutType", "foundPier", "foundAbut",
       "abutRiverAware", "abutPosL", "abutPosR",
       "brgType", "llClass", "exposure", "rebarGrade", "steelGrade", "approachSlab", "fsel",
@@ -82,6 +83,9 @@
     groundMode: "simple",
     boreholeLayers: [],
     gwtDepth: null,
+    pierD: null,
+    pierCols: null,
+    abT: null,
     abutType: "wall",
     abutRiverAware: true,
     abutPosL: "auto",
@@ -89,8 +93,21 @@
     abutDepthMode: "auto",
     afRlL: null,
     afRlR: null,
+    afCapRlL: null,
+    afCapRlR: null,
+    afCapRl: null,
+    afCapBelow: null,
+    afNl: null,
+    afNt: null,
+    pierCapTopMode: "auto",
+    pierCapTops: {},
+    pfShaftH: null,
+    pfCapBelow: null,
+    pfCapRl: null,
     pierDepthMode: "auto",
     pfRl: null,
+    pfNl: null,
+    pfNt: null,
     pierDepths: {},
     foundPier: "auto",
     foundAbut: "auto",
@@ -210,9 +227,10 @@
 
   function pierObstructionWidth(p) {
     const pt = (p && p.pier) || "multi";
-    const bNom = pt === "wall" ? 1.2 : (pt === "single" || pt === "hammer" ? 1.8 : 1.5);
-    const skewRad = clamp(+((p && p.skewDeg) || 0), 0, 45) * PI / 180;
-    return +(bNom / Math.max(0.70, Math.cos(skewRad))).toFixed(2);
+    const userD = p ? (numOk(p.pierD) && +p.pierD > 0 ? +p.pierD : (numOk(p.pColD) && +p.pColD > 0 ? +p.pColD : 0)) : 0;
+    const bNom = userD > 0 ? clamp(userD, 0.5, 4.0) : (pt === "wall" ? 1.2 : (pt === "single" || pt === "hammer" ? 1.8 : 1.5));
+    // K-21.2 / IRC:78: Piers are aligned parallel to channel flow direction (0 deg angle of attack — no / cos(skew) inflation)
+    return +bNom.toFixed(2);
   }
 
   function computeMinWaterway(p, secHyd, qEff) {
@@ -242,14 +260,26 @@
     const ptFrls = pts.map(pt => pt.frl).filter(numOk).map(Number);
     const frlDef = numOk(p.frl) ? +p.frl : (ptFrls.length ? ptFrls[0] : deepestBed + (+p.H || 8));
     const qRaw = numOk(p.dischargeQ) ? +p.dischargeQ : null;
-    const affluxInit = numOk(p.afflux) ? +p.afflux : (p.river ? 0.20 : 0.0);
-    const reqVCRaw = numOk(p.vcReqOv) && +p.vcReqOv > 0 ? +p.vcReqOv : irc5Clearance(qRaw, p.river);
-    const hfl = p.river ? (numOk(p.hfl) ? +p.hfl : (frlDef - Math.max(1.8, (p.Dman || 1.8) + reqVCRaw + affluxInit))) : null;
-    const secHyd = p.river && hfl != null ? computeSectionHydraulics(pts, hfl) : { waterLeftCh: null, waterRightCh: null, wettedWidth: null, wettedArea: null };
-    const { waterLeftCh, waterRightCh, wettedWidth, wettedArea } = secHyd;
-    const qEff = (p.river && p.hydMode === "from_v" && wettedArea > 0)
-      ? +(wettedArea * Math.max(0.3, +p.floodV || 2.8)).toFixed(1)
+    const vIn = (numOk(p.floodV) && +p.floodV > 0) ? +p.floodV : 2.8;
+    const affluxInit = (numOk(p.afflux) && +p.afflux >= 0) ? +p.afflux : (p.river ? 0.20 : 0.0);
+    const reqVCInit = (numOk(p.vcReqOv) && +p.vcReqOv > 0) ? +p.vcReqOv : irc5Clearance(qRaw, p.river);
+    let hfl = p.river ? (numOk(p.hfl) ? +p.hfl : (frlDef - Math.max(1.8, (p.Dman || 1.8) + reqVCInit + affluxInit))) : null;
+    let secHyd = p.river && hfl != null ? computeSectionHydraulics(pts, hfl) : { waterLeftCh: null, waterRightCh: null, wettedWidth: null, wettedArea: null };
+    let qEff = (p.river && p.hydMode === "from_v" && secHyd.wettedArea > 0)
+      ? +(secHyd.wettedArea * Math.max(0.3, vIn)).toFixed(1)
       : qRaw;
+    const reqVCRaw = (numOk(p.vcReqOv) && +p.vcReqOv > 0) ? +p.vcReqOv : irc5Clearance(qEff, p.river);
+    if (p.river && !numOk(p.hfl)) {
+      const hfl2 = frlDef - Math.max(1.8, (p.Dman || 1.8) + reqVCRaw + affluxInit);
+      if (Math.abs(hfl2 - hfl) > 1e-3) {
+        hfl = hfl2;
+        secHyd = computeSectionHydraulics(pts, hfl);
+        if (p.hydMode === "from_v" && secHyd.wettedArea > 0) {
+          qEff = +(secHyd.wettedArea * Math.max(0.3, vIn)).toFixed(1);
+        }
+      }
+    }
+    const { waterLeftCh, waterRightCh, wettedWidth, wettedArea } = secHyd;
     const ww = computeMinWaterway(p, secHyd, qEff);
     const bPier = pierObstructionWidth(p);
 
@@ -533,10 +563,10 @@
     const affluxAuto = (p.river && areaUnobstructed > 0 && areaObstructed > 0 && vEff > 0)
       ? +clamp(((vEff * vEff) / 17.88 + 0.015) * Math.max(0, Math.pow(areaUnobstructed / areaObstructed, 2) - 1), 0.0, 2.50).toFixed(3)
       : (p.river ? 0.20 : 0.0);
-    const affluxMode = (numOk(p.afflux) && +p.afflux >= 0) ? "manual" : "auto";
+    const affluxMode = (pts && numOk(p.afflux) && +p.afflux >= 0) ? "manual" : "auto";
     const afflux = affluxMode === "manual" ? +p.afflux : affluxAuto;
 
-    const clearBetweenAbuts = Math.max(4, effTot - Math.max(0, sx.length - 2) * bPierEff);
+    const clearBetweenAbuts = Math.max(4, effTot - inWaterPiers.length * bPierEff);
     const regimeWidthQf = qDesign ? 4.8 * Math.sqrt(qDesign) : null;
     const wActive = (wConv != null && wConv > 4) ? wConv : wettedWidth;
     const leEff = (p.river && pts)
@@ -544,7 +574,7 @@
           ? Math.min(clearBetweenAbuts, Math.max(wActive * 0.45, wActive - pierObsWidth))
           : Math.min(clearBetweenAbuts, regimeWidthQf || clearBetweenAbuts)).toFixed(2)
       : null;
-    const laceyDsm = (pts && p.river && qDesign && leEff > 0)
+    const laceyDsm = (pts && p.river && p.type !== "boxb" && qDesign && leEff > 0)
       ? +(1.34 * Math.pow((qDesign / leEff) ** 2 / Math.max(0.4, f), 1 / 3)).toFixed(3)
       : null;
 
@@ -554,14 +584,19 @@
     // IRC:78-2014 Cl. 703.2.2 (Pier = 2.00 d_sm when piers exist) & Cl. 703.3.1 (Abutment = 1.27 d_sm protected approach, 2.00 d_sm spill-through)
     const abutScourMult = p.abutType === "spill" ? 2.0 : 1.27;
     const chanScourMult = hasPiers ? 2.0 : abutScourMult;
-    const laceyPierScourRL = (hfl != null && laceyDsm != null)
+    const hflAboveBed = hfl != null && deepestBed != null && hfl > deepestBed + 1e-6;
+    const laceyPierScourRL = (hflAboveBed && laceyDsm != null)
       ? +Math.min(deepestBed, hfl - chanScourMult * laceyDsm).toFixed(3)
       : null;
-    const laceyAbutScourRL = (hfl != null && laceyDsm != null && laceyPierScourRL != null)
+    const laceyAbutScourRL = (hflAboveBed && laceyDsm != null && laceyPierScourRL != null)
       ? +Math.max(laceyPierScourRL, Math.min(bankMinGl, hfl - abutScourMult * laceyDsm)).toFixed(3)
       : null;
 
-    const useAutoScour = Boolean(pts && p.river && (p.scourMode || "auto") === "auto" && laceyPierScourRL != null && hfl != null);
+    const wantAutoScour = Boolean(pts && p.river && p.type !== "boxb" && (p.scourMode || "auto") === "auto");
+    const useAutoScour = Boolean(wantAutoScour && laceyPierScourRL != null && hflAboveBed);
+    const scourFallbackReason = (wantAutoScour && !useAutoScour)
+      ? "Auto scour unavailable (check HFL > Bed & Q > 0) — fallback to manual scour"
+      : null;
     let effScour = +p.scour || 0;
     let pierScourRL = null, abutScourRL = null, dPierBelowHfl = null, dAbutBelowHfl = null;
     if (p.river) {
@@ -703,6 +738,8 @@
         : null;
       return {
         name,
+        role: isAbut ? "abutment" : "pier",
+        isAbut,
         chainage_m: +ch.toFixed(2),
         frl_m: +frlI.toFixed(3),
         gl_m: +gl.toFixed(3),
@@ -721,11 +758,13 @@
     const pierHeights = supportLevels.slice(1, -1).map(s => s.height_m);
     const maxPierH = pierHeights.length ? Math.max(...pierHeights) : Math.max(...supportLevels.map(s => s.height_m));
     const soffits = supportLevels.map(s => s.soffit_m);
-    const minSoffit = Math.min(...soffits);
+    const minSoffit = +Math.min(...soffits).toFixed(3);
     const availVC = (p.river && hfl != null)
-      ? (minSoffit - (hfl + afflux))
-      : (pts && !p.river && p.type !== "boxb" ? (minSoffit - deepestBed) : null);
-    const floodH_eff = p.river && hfl != null ? clamp(hfl - deepestBed, 0.5, Math.max(1.5, maxPierH - (D_eff || 1.5))) : null;
+      ? +(minSoffit - (hfl + afflux)).toFixed(3)
+      : (pts && !p.river && p.type !== "boxb" ? +(minSoffit - deepestBed).toFixed(3) : null);
+    const floodH_eff = (p.river && hfl != null)
+      ? (hfl <= deepestBed ? 0 : +clamp(hfl - deepestBed, 0.5, Math.max(1.5, maxPierH - (D_eff || 1.5))).toFixed(3))
+      : null;
     const dEffUsed = +(D_eff || 1.6).toFixed(2);
     const wcUsed = +wcT.toFixed(3);
     const minSafeFrl = (p.river && hfl != null)
@@ -754,15 +793,91 @@
       }
     }
 
-    return {
+    const ctxOut = {
       isSurvey: !!pts, pts, x0, channelMidCh, hfl, lwl, afflux, affluxAuto, affluxMode, areaUnobstructed, areaObstructed,
       bPierEff, inWaterPierCount: inWaterPiers.length, pierObsWidth, pierObsArea, clearWaterwayProvided,
       autoMinWaterway: ww.autoMinCW, reqClearWaterway: ww.reqClearWaterway, waterwayBasis: ww.basis,
-      reqVC, availVC, wettedWidth, wettedArea, wConv, yMax, yMean, waterLeftCh, waterRightCh,
-      regimeWidth, qEff, vEff, hydModeEff, laceyDsm, qDesign, qFac, leEff, scourModeEff: useAutoScour ? "auto" : "manual", scourZoneEff: zone, scourProfile,
+      reqVC, availVC, minSoffit, wettedWidth, wettedArea, wConv, yMax, yMean, waterLeftCh, waterRightCh,
+      regimeWidth, regimeWidthQf, qEff, vEff, hydModeEff, laceyDsm, qDesign, qFac, leEff,
+      scourModeEff: useAutoScour ? "auto" : "manual", scourZoneEff: zone, scourProfile, scourFallbackReason,
       scour: effScour, effScour, pierScourRL, abutScourRL, dPierBelowHfl, dAbutBelowHfl, laceyPierScourRL, laceyAbutScourRL,
       maxPierH, deepestBed, floodH_eff, supportLevels, approachSuggestion, frlDef, minSafeFrl, dEffUsed, wcUsed, simpleDatum,
+      clashes: [],
     };
+    ctxOut.clashes = computeHydraulicClashes(p, ctxOut, null);
+    return ctxOut;
+  }
+
+  function computeHydraulicClashes(p, ctx, rOpt) {
+    const clashes = [];
+    if (!p || !ctx || p.type === "boxb") return clashes;
+    const addClash = (id, sev, title, detail, fixHint) => {
+      clashes.push({ id, sev, title, detail, fixHint: fixHint || "" });
+    };
+    const hfl = ctx.hfl, lwl = ctx.lwl, deepestBed = ctx.deepestBed;
+    const afflux = ctx.afflux || 0;
+    const minSoffit = ctx.minSoffit;
+    const availVC = ctx.availVC, reqVC = ctx.reqVC;
+    const sls = Array.isArray(ctx.supportLevels) ? ctx.supportLevels : [];
+
+    if (p.river) {
+      if (lwl != null && hfl != null && lwl > hfl + 1e-6) {
+        addClash("HYD-LVL-LWL", "error", `LWL (${f2v(lwl)} m) > HFL (${f2v(hfl)} m)`, `Low Water Level (${f2v(lwl)} m) exceeds High Flood Level (${f2v(hfl)} m).`, `Lower LWL below HFL (${f2v(hfl)} m) in Hydraulics & Scour.`);
+      }
+      if (hfl != null && deepestBed != null && hfl <= deepestBed + 1e-6) {
+        addClash("HYD-LVL-BED", "error", `HFL (${f2v(hfl)} m) ≤ Deepest Bed (${f2v(deepestBed)} m)`, `High Flood Level (${f2v(hfl)} m) is at or below deepest channel bed (${f2v(deepestBed)} m).`, `Raise HFL above deepest bed RL ${f2v(deepestBed)} m.`);
+      }
+      if (hfl != null && minSoffit != null && minSoffit <= hfl + afflux + 1e-6) {
+        addClash("HYD-LVL-SUB", "error", `Girder Soffit (${f2v(minSoffit)} m) below Design HFL (${f2v(hfl + afflux)} m)!`, `Superstructure soffit is submerged below HFL + Afflux (${f2v(hfl + afflux)} m).`, `Raise Proposed FRL / Height H or select a shallower girder depth.`);
+      }
+      if (availVC != null && reqVC != null && availVC < reqVC - 1e-6) {
+        addClash("HYD-VC", availVC <= 0 ? "error" : "warn", `Vertical Clearance ${f2v(availVC)} m < Required ${f2v(reqVC)} m`, `Available clearance above HFL + Afflux is ${f2v(availVC)} m vs IRC:5 minimum ${f2v(reqVC)} m.`, `Raise FRL to ≥ ${ctx.minSafeFrl != null ? f2v(ctx.minSafeFrl) + " m" : "safe level"} or use Shallowest girder goal.`);
+      }
+      if (ctx.scourFallbackReason) {
+        addClash("HYD-SCOUR-FB", "warn", "Auto scour fallback to manual", ctx.scourFallbackReason, "Check HFL > Bed and Discharge Q > 0, or switch Scour basis to Manual.");
+      }
+    }
+
+    const fP = rOpt ? (rOpt.pier ? rOpt.pier.fnd : rOpt.towerFound) : null;
+    const pierIsOpenOrRaft = fP ? (fP.kind === "open" || fP.kind === "raft") : (p.foundPier === "open" || p.foundPier === "raft");
+    if (pierIsOpenOrRaft && sls.length >= 3) {
+      const hasManCap = numOk(p.pfCapRl) || numOk(p.pfCapBelow) || (numOk(p.pfShaftH) && +p.pfShaftH > 0);
+      const hasManFnd = numOk(p.pfRl) || (numOk(p.pfDf) && +p.pfDf > 0);
+      if (hasManCap && hasManFnd) {
+        addClash("HYD-OPEN-CAP", "info", "Open/Raft Cap Top RL locks Founding RL", "Open/Raft Cap Top RL locks Founding RL = Cap Top − t_f (manual Founding RL/Depth is superseded).", "Clear Cap Top RL override if you want Founding RL/Depth to govern.");
+      }
+    }
+
+    sls.forEach((sl, idx) => {
+      const isA1 = idx === 0, isA2 = idx === sls.length - 1, isAb = isA1 || isA2;
+      if (p.river) {
+        if (sl.cap_top_rl_m != null && hfl != null && !sl.abut_outside_river && sl.cap_top_rl_m > hfl + 1e-6) {
+          addClash("HYD-CAP-HFL", "warn", `${sl.name} cap top above HFL`, `${sl.name} foundation cap top (${f2v(sl.cap_top_rl_m)} m) is above HFL (${f2v(hfl)} m) — piles exposed to flood current.`, `Lower ${sl.name} Cap Top RL at or below bed / HFL.`);
+        }
+        if (sl.cap_top_rl_m != null && sl.scour_rl_m != null && !sl.abut_outside_river && sl.cap_top_rl_m < sl.scour_rl_m - 1e-6) {
+          addClash("HYD-CAP-MSL", "error", `${sl.name} cap top below Scour MSL`, `${sl.name} foundation cap top (${f2v(sl.cap_top_rl_m)} m) is below Max Scour Level (${f2v(sl.scour_rl_m)} m).`, `Raise ${sl.name} Cap Top RL above Scour RL ${f2v(sl.scour_rl_m)} m.`);
+        }
+      }
+      // Check manual absolute RLs against current ground / soffit datum (e.g. after shifting FRL or H in Simple mode)
+      let manFndRl = null, manCapRl = null;
+      if (isA1 && numOk(p.afRlL)) manFndRl = +p.afRlL;
+      else if (isA2 && numOk(p.afRlR)) manFndRl = +p.afRlR;
+      else if (!isAb) {
+        const indivD = p.pierDepths && p.pierDepths[sl.name];
+        if (indivD && numOk(indivD.rl)) manFndRl = +indivD.rl;
+        else if (numOk(p.pfRl)) manFndRl = +p.pfRl;
+        const indivC = p.pierCapTops && p.pierCapTops[sl.name];
+        if (indivC && numOk(indivC.capRl)) manCapRl = +indivC.capRl;
+        else if (numOk(p.pfCapRl)) manCapRl = +p.pfCapRl;
+      }
+      if (manFndRl != null && (manFndRl >= sl.gl_m - 1e-6 || manFndRl >= sl.soffit_m - 1e-6)) {
+        addClash("HYD-DATUM-SHIFT", "error", `${sl.name} manual Founding RL above ground/deck`, `${sl.name} manual Founding RL (${f2v(manFndRl)} m) is ≥ GL (${f2v(sl.gl_m)} m) or Soffit (${f2v(sl.soffit_m)} m) after datum shift.`, `Reset ${sl.name} manual RL to Auto or enter an RL below GL ${f2v(sl.gl_m)} m.`);
+      }
+      if (manCapRl != null && (manCapRl > sl.gl_m + 0.05 || manCapRl >= sl.soffit_m - 1e-6)) {
+        addClash("HYD-DATUM-SHIFT", "error", `${sl.name} manual Cap Top RL above ground/deck`, `${sl.name} manual Cap Top RL (${f2v(manCapRl)} m) is above GL (${f2v(sl.gl_m)} m) or ≥ Soffit (${f2v(sl.soffit_m)} m) after datum shift.`, `Reset ${sl.name} Cap Top RL to Auto or enter an RL below GL.`);
+      }
+    });
+    return clashes;
   }
 
   // ---------- 4. Wrap soilOf & rateBook cleanly ----------
@@ -1822,9 +1937,20 @@
     const hDeck = Math.max(1.5, Hbase - D / 2), wpw = isCirc ? nCol * d : d;
     const FwSup = pz * 2.6 * Lsp * (D + 1.1), FwLive = 3.0 * Lsp, FwPier = pz * 2.4 * wpw * hcol;
     const Mwind = FwSup * hDeck + FwLive * (Hbase + 1.5) + FwPier * hcol / 2;
-    const Vw = isRiver ? (+P0.floodV > 0 ? +P0.floodV : 3.0) : 0;
+    const Vw = isRiver
+      ? (P0._vEffHyd != null && Number.isFinite(+P0._vEffHyd) ? Math.max(0, +P0._vEffHyd) : (+P0.floodV > 0 ? +P0.floodV : 3.0))
+      : 0;
+    const Vmax = Math.SQRT2 * Vw; // IRC:6 Cl. 210.3: max surface velocity = sqrt(2) * V_mean
     const hw = b.hw || (+P0.floodH > 0 ? +P0.floodH : Math.max(1, Math.min(0.6 * (Hbase - baseBelow), Hbase - baseBelow - D - 1)));
-    const Kw = isCirc ? 0.66 : 1.5, Ps = 0.052 * Kw * Vw * Vw, Fwc = 0.5 * Ps * hw * wpw, Mwc = Fwc * (baseBelow + hw / 3);
+    const _shpCw = (typeof window !== "undefined" && window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
+      ? String((window.DLComponentShapes.get() || {}).pier_wall_cutwater || "semicircular").toLowerCase()
+      : "semicircular";
+    const Kw = isCirc ? 0.66 : (_shpCw === "semicircular" ? 0.66 : (_shpCw === "pointed" ? 0.78 : 1.5));
+    // HYD-02: IRC:6 Cl. 210.3 P = 52*K*V^2 kg/m^2 = 0.510*K*V_max^2 kN/m^2 (fixes 10x 0.052 t/m^2 bug!)
+    // IRC:6 Cl. 210.4 triangular pressure peaks at HFL -> centroid lever arm = 2*hw/3 above bed/base
+    const Ps = 0.510 * Kw * Vmax * Vmax;
+    const Fwc = isRiver ? 0.5 * Ps * hw * wpw : 0;
+    const Mwc = Fwc * (baseBelow + (2 / 3) * hw);
     const Ntw = 1.35 * ((S && (S.RG + S.RS1)) || RD * 0.9) + 1.75 * ((S && S.RS2) || RD * 0.1) + 1.15 * RLL + 1.35 * Wp;
     const MEd1 = Math.max(1.5 * Mbr + Nbasic * eadd, Nbasic * e0);
     const Msr = (isCirc ? 1.044 : 1) * Ms, MEd2 = Math.max(Msr + Nseis * eadd * 0.5, Nseis * e0);
@@ -1833,7 +1959,18 @@
     const nDiv = isCirc ? nCol : 1;
     const cN1 = Nbasic / nDiv, cN2 = Nseis / nDiv, cM1 = MEd1 / nDiv, cM2 = MEd2 / nDiv;
     const cN2a = (Nseis * (1 + Av)) / nDiv, cN2b = ((RD + Wp) * (1 - Av) + 0.2 * RLL) / nDiv;
-    const cN3 = Ntw / nDiv, cM3 = isCirc ? MEd3 / nDiv : 0, cM4 = isCirc && Fwc > 0 ? MEd4 / nDiv : 0;
+    const cN3 = Ntw / nDiv, cM3 = isCirc ? MEd3 / nDiv : 0;
+    // HYD-02: Apply water current moment to ALL pier types (multi, single, hammer, wall — never zeroed on wall/hammer!)
+    const cM4 = Fwc > 0 ? MEd4 / nDiv : 0;
+    pOut.waterCurrent = {
+      vMean: +Vw.toFixed(3),
+      vMax: +Vmax.toFixed(3),
+      Kw,
+      pMaxKpa: +Ps.toFixed(2),
+      hw: +hw.toFixed(2),
+      FwcKn: +Fwc.toFixed(1),
+      MwcKnm: +Mwc.toFixed(1),
+    };
 
     let found = null, fit = null;
     const rhos = typeof RHOS !== "undefined" ? RHOS : [0.008, 0.01, 0.0125, 0.015, 0.02, 0.025, 0.03, 0.04];
@@ -1934,7 +2071,14 @@
         pOut.best.Lcap = capL;
       }
 
-      // K-245 (v6.88.0): Honor explicit manual Pier Diameter / Wall Thickness (`P0.pierD` / `P0.pColD`) AND re-verify P-M + BOQ!
+      // K-245 / v6.90.0: Honor explicit manual Pier Diameter / Wall Thickness (`P0.pierD` / `P0.pColD`) & Multi-Column Count (`P0.pierCols`)!
+      const manPierCols = (ptLow === "multi" && P0 && numOk(P0.pierCols) && Math.round(+P0.pierCols) >= 1)
+        ? clamp(Math.round(+P0.pierCols), 1, 6)
+        : 0;
+      if (manPierCols >= 1 && manPierCols !== (pOut.nCol || 2)) {
+        pOut.nCol = manPierCols;
+        pierGeomMutated = true;
+      }
       const manPierD = P0 ? (numOk(P0.pierD) && +P0.pierD > 0.30 ? +P0.pierD : (numOk(P0.pColD) && +P0.pColD > 0.30 ? +P0.pColD : 0)) : 0;
       if (manPierD > 0.30) {
         const dClamped = clamp(manPierD, 0.70, 3.00);
@@ -1972,7 +2116,8 @@
         f.scourUsed = isRiver ? (scourBelow || 0) : 0;
       }
 
-      if (pierGeomMutated) {
+      // HYD-02: Always recheck pier section when pierGeomMutated OR river crossing so IRC:6 Cl. 210 water current (0.510*K*V_max^2) & waterCurrent telemetry apply to ALL 4 pier types!
+      if (pierGeomMutated || isRiver) {
         _recheckPierSection(P0, S, pOut, isRiver);
       }
 
@@ -2061,8 +2206,13 @@
           };
 
           const manLen = (ovp && ovp.Len) ? +ovp.Len : null;
+          const manPfNl = P0 && numOk(P0.pfNl) && Math.round(+P0.pfNl) >= 1 ? clamp(Math.round(+P0.pfNl), 1, 8) : 0;
+          const manPfNt = P0 && numOk(P0.pfNt) && Math.round(+P0.pfNt) >= 1 ? clamp(Math.round(+P0.pfNt), 1, 8) : 0;
           let tcInit = Math.max(1.5, 1.5 * Dp);
-          if (ovp && ovp.N) {
+          if (manPfNl >= 1 && manPfNt >= 1) {
+            f.sized = true;
+            rebuildPileLayout(manPfNt, manPfNl, manPfNt * manPfNl, tcInit, manLen);
+          } else if (ovp && ovp.N) {
             const gMan = _factorPileGrid(ovp.N);
             f.sized = true;
             rebuildPileLayout(gMan.nx, gMan.ny, gMan.n, tcInit, manLen);
@@ -2079,9 +2229,9 @@
               nyCur = Math.max(2, gM.ny);
             }
             rebuildPileLayout(nxCur, nyCur, nxCur * nyCur, tcInit, manLen);
-            // If auto layout fails compression/uplift/lateral, step up ny then nx cleanly while keeping cap width bounded!
+            // If auto layout fails compression/uplift/lateral or exceeds 30 m pile length, step up ny then nx cleanly!
             if (!(ovp && (ovp.N || ovp.Len))) {
-              for (let guard = 0; guard < 6 && f.groupPhys && !f.groupPhys.ok; guard++) {
+              for (let guard = 0; guard < 6 && f.groupPhys && (!f.groupPhys.ok || f.Le > 30); guard++) {
                 if (!f.groupPhys.capOk && !(ovp && ovp.T) && tcInit < 3.4) {
                   tcInit = +(tcInit + 0.2).toFixed(2);
                 } else if (nyCur < 4 && (f.groupPhys.uAxial > 1 || f.groupPhys.inTension || f.groupPhys.uLat > 1 || f.Le > 30)) {
@@ -2284,7 +2434,12 @@
         };
 
         let tcAb = f.tc || Math.max(1.5, 1.5 * Dp);
-        if (ova && ova.N) {
+        const manAfNl = P0 && numOk(P0.afNl) && Math.round(+P0.afNl) >= 1 ? clamp(Math.round(+P0.afNl), 1, 8) : 0;
+        const manAfNt = P0 && numOk(P0.afNt) && Math.round(+P0.afNt) >= 1 ? clamp(Math.round(+P0.afNt), 1, 8) : 0;
+        if (manAfNl >= 1 && manAfNt >= 1) {
+          f.sized = true;
+          applyAbutPile(manAfNt, manAfNl, manAfNt * manAfNl, tcAb);
+        } else if (ova && ova.N) {
           const gA = _factorPileGrid(ova.N);
           f.sized = true;
           applyAbutPile(gA.nx, gA.ny, gA.n, tcAb);
@@ -2293,13 +2448,17 @@
           let nyA = Math.max(2, f.ny || 2);
           applyAbutPile(nxA, nyA, nxA * nyA, tcAb);
           if (effManShaftLen == null) {
-            for (let guard = 0; guard < 6 && f.groupPhys && !f.groupPhys.ok; guard++) {
+            // v6.90.0: Include f.Le > 30 in loop header AND grow transverse nxA before elongated nyA > 3 so cap shear stays compact & PASS!
+            const maxNxAb = Math.max(6, Math.ceil((W + 2.5) / (2.5 * Dp)));
+            for (let guard = 0; guard < 8 && f.groupPhys && (!f.groupPhys.ok || f.Le > 30); guard++) {
               if (!f.groupPhys.capOk && !(ova && ova.T) && tcAb < 3.4) tcAb = +(tcAb + 0.2).toFixed(2);
-              else if (nyA < 5 && (f.groupPhys.uAxial > 1 || f.groupPhys.inTension || f.groupPhys.uLat > 1 || f.Le > 30)) nyA++;
-              else if (nxA < Math.max(6, Math.ceil((W + 2.5) / (2.5 * Dp))) && (f.groupPhys.uLat > 1 || f.groupPhys.uAxial > 1)) nxA++;
+              else if (nyA < 3 && (f.groupPhys.uAxial > 1 || f.groupPhys.inTension || f.groupPhys.uLat > 1 || f.Le > 30)) nyA++;
+              else if (nxA < maxNxAb && (f.groupPhys.uLat > 1 || f.groupPhys.uAxial > 1 || f.Le > 30)) nxA++;
+              else if (nyA < 4 && (f.groupPhys.uAxial > 1 || f.groupPhys.inTension || f.groupPhys.uLat > 1 || f.Le > 30)) nyA++;
               else break;
               applyAbutPile(nxA, nyA, nxA * nyA, tcAb);
             }
+            f.autoDesc = `${f.n} piles (${f.ny}×${f.nx}), ${f1v(f.Le || 15)} m embedded`;
           }
         }
       } else if (ab.kind === "open" || ab.kind === "raft") {
@@ -3342,7 +3501,18 @@
           });
           const avgLtotP = +(sumLtot / nPr).toFixed(2);
           const avgShaftP = Math.max(1.5, +(avgLtotP - 0.5).toFixed(2));
-          const lsP = fP.Ls || 0;
+          // HYD-16: Dynamically recompute non-bearing scoured shaft length Ls from live capBotRl & pier scour RL!
+          const perLsP = pierResolvedList.map(x => {
+            const capBotX = (x.sl.cap_top_rl_m != null ? x.sl.cap_top_rl_m : x.sl.gl_m) - tcP;
+            const scX = (Pwork.river && x.sl.scour_rl_m != null) ? x.sl.scour_rl_m : null;
+            const lsX = scX != null ? Math.max(0, +(capBotX - scX).toFixed(2)) : 0;
+            const embX = scX != null ? Math.max(0, +(Math.min(capBotX, scX) - x.sl.founding_rl_m).toFixed(2)) : Math.max(0, +(capBotX - x.sl.founding_rl_m).toFixed(2));
+            x.sl.scoured_shaft_ls_m = lsX;
+            x.sl.embed_below_msl_m = embX;
+            return lsX;
+          });
+          const lsP = perLsP.length ? +(perLsP.reduce((a, b) => a + b, 0) / perLsP.length).toFixed(2) : (fP.Ls || 0);
+          fP.Ls = lsP;
           const leEffP = Math.max(0.5, +(avgShaftP - lsP).toFixed(2));
           const DpP = fP.Dp || 1.2;
           const sP = soilOf(Pwork);
@@ -3458,7 +3628,18 @@
           });
           const avgLtotA = +(sumLtotA / nAb).toFixed(2);
           const avgShaftA = Math.max(1.5, +(avgLtotA - 0.5).toFixed(2));
-          const lsA = fA.Ls || 0;
+          // HYD-16: Dynamically recompute abutment scoured shaft length Ls per support (0 when outside river!)
+          const perLsA = abutResolvedList.map(x => {
+            const capBotX = (x.sl.cap_top_rl_m != null ? x.sl.cap_top_rl_m : (x.sl.gl_m - capBelowA)) - tcA;
+            const scX = (Pwork.river && !x.sl.abut_outside_river && x.sl.scour_rl_m != null) ? x.sl.scour_rl_m : null;
+            const lsX = scX != null ? Math.max(0, +(capBotX - scX).toFixed(2)) : 0;
+            const embX = scX != null ? Math.max(0, +(Math.min(capBotX, scX) - x.sl.founding_rl_m).toFixed(2)) : Math.max(0, +(capBotX - x.sl.founding_rl_m).toFixed(2));
+            x.sl.scoured_shaft_ls_m = lsX;
+            x.sl.embed_below_msl_m = embX;
+            return lsX;
+          });
+          const lsA = perLsA.length ? +(perLsA.reduce((a, b) => a + b, 0) / perLsA.length).toFixed(2) : (fA.Ls || 0);
+          fA.Ls = lsA;
           const leEffA = Math.max(0.5, +(avgShaftA - lsA).toFixed(2));
           const sA = soilOf(Pwork);
           const DpA = fA.Dp || 1.2;
@@ -3841,6 +4022,7 @@
         H: ctx.isSurvey ? clamp(ctx.maxPierH, 3, 40) : Pwork.H,
         floodH: ctx.floodH_eff != null ? ctx.floodH_eff : Pwork.floodH,
         floodV: (ctx.isSurvey && Pwork.river && ctx.vEff > 0) ? ctx.vEff : Pwork.floodV,
+        _vEffHyd: Pwork.river ? (ctx.vEff != null && ctx.vEff > 0 ? ctx.vEff : (+Pwork.floodV > 0 ? +Pwork.floodV : 3.0)) : 0,
         scour: Pwork.river ? maxPierScourGL : 0,
         total: origTotal,
       });
@@ -3858,11 +4040,16 @@
 
     let r = prep !== undefined ? origFn(Panalyze, R0, A0, prep) : origFn(Panalyze, R0, A0);
 
-    // Re-sync if actual superstructure depth D_eff changed auto-derived HFL/scour by > 0.05 m (eliminates prelimCtx vs finalCtx drift!)
+    // HYD-06: Re-sync if actual superstructure depth D_eff changed auto-derived HFL/scour/velocity/afflux/floodH (eliminates prelimCtx vs finalCtx drift!)
     const D_eff0 = r.S ? (r.S.Dsup || r.S.D || dInit) : dInit;
     const finalSpanX0 = buildExpectedSpanX(Pwork, r);
     const siteCtxCheck = computeSiteContext(Pwork, finalSpanX0, D_eff0);
-    if (Math.abs((siteCtxCheck.effScour || 0) - (prelimCtx.effScour || 0)) > 0.05) {
+    if (
+      Math.abs((siteCtxCheck.effScour || 0) - (prelimCtx.effScour || 0)) > 0.05 ||
+      Math.abs((siteCtxCheck.vEff || 0) - (prelimCtx.vEff || 0)) > 0.08 ||
+      Math.abs((siteCtxCheck.afflux || 0) - (prelimCtx.afflux || 0)) > 0.03 ||
+      Math.abs((siteCtxCheck.floodH_eff || 0) - (prelimCtx.floodH_eff || 0)) > 0.15
+    ) {
       Panalyze = buildPanalyzeFromCtx(siteCtxCheck);
       r = prep !== undefined ? origFn(Panalyze, R0, A0, prep) : origFn(Panalyze, R0, A0);
     }
@@ -4119,22 +4306,22 @@
       r.checks.push(chk("Superstructure", "IRC:6 Special Vehicle (SV 385 t) screening", svU, `${f0v(svU * 100)} % demand`, "≤ 100 % SV envelope", "Checked as Heavy / Expressway corridor per IRC:6 cl. 204.5.", ""));
     }
 
-    // Survey Hydraulics & Clearance checks (strictly in Survey mode — never trigger on hidden defaults in Simple mode, skip girder soffit/afflux on boxb)
-    if (siteCtx.isSurvey && Pwork.type !== "boxb") {
+    // HYD-08: Vertical Clearance & Level-Order Invariant checks in BOTH Survey AND Simple modes (never silently pass a submerged girder!)
+    if (Pwork.type !== "boxb" && (siteCtx.isSurvey || Pwork.river)) {
       if (siteCtx.availVC != null) {
         const uVC = siteCtx.availVC <= 0 ? 2.0 : siteCtx.reqVC / siteCtx.availVC;
         const minSofRL = Math.min(...siteCtx.supportLevels.map(s => s.soffit_m));
         if (Pwork.river && siteCtx.hfl != null) {
           r.checks.unshift(chk(
             "Hydraulics & Clearance",
-            "Vertical clearance above HFL + afflux (IRC:5)",
+            `Vertical clearance above HFL + afflux (IRC:5${siteCtx.isSurvey ? "" : ", Simple"})`,
             uVC,
             `${f2v(siteCtx.availVC)} m`,
             `≥ ${f2v(siteCtx.reqVC)} m`,
             `Min soffit RL ${f2v(minSofRL)} m vs HFL ${f2v(siteCtx.hfl)} m + afflux ${f2v(siteCtx.afflux)} m.`,
             siteCtx.laceyDsm ? `Lacey d_sm = ${f2v(siteCtx.laceyDsm)} m.` : ""
           ));
-        } else {
+        } else if (siteCtx.isSurvey) {
           r.checks.unshift(chk(
             "Hydraulics & Clearance",
             "Vertical clearance above crossing road / valley bed (IRC:5)",
@@ -4146,6 +4333,31 @@
           ));
         }
       }
+      // Surface critical hydraulic level contradictions (LWL > HFL, HFL <= Bed) as explicit checks!
+      if (Pwork.river && siteCtx.lwl != null && siteCtx.hfl != null && siteCtx.lwl > siteCtx.hfl + 1e-6) {
+        r.checks.unshift(chk(
+          "Hydraulics & Clearance",
+          "Water level ordering (LWL ≤ HFL)",
+          1.50,
+          `LWL ${f2v(siteCtx.lwl)} m > HFL ${f2v(siteCtx.hfl)} m`,
+          `LWL ≤ ${f2v(siteCtx.hfl)} m`,
+          "Low Water Level cannot exceed High Flood Level. Lower LWL or raise HFL in Hydraulics & Scour.",
+          ""
+        ));
+      }
+      if (Pwork.river && siteCtx.hfl != null && siteCtx.deepestBed != null && siteCtx.hfl <= siteCtx.deepestBed + 1e-6) {
+        r.checks.unshift(chk(
+          "Hydraulics & Clearance",
+          "Flood level ordering (HFL > Deepest Bed)",
+          1.50,
+          `HFL ${f2v(siteCtx.hfl)} m ≤ Bed ${f2v(siteCtx.deepestBed)} m`,
+          `HFL > ${f2v(siteCtx.deepestBed)} m`,
+          "High Flood Level must be strictly above deepest river bed.",
+          ""
+        ));
+      }
+    }
+    if (siteCtx.isSurvey && Pwork.type !== "boxb") {
       if (Pwork.river && siteCtx.reqClearWaterway > 0) {
         const reqCW = siteCtx.reqClearWaterway;
         const provCW = siteCtx.clearWaterwayProvided != null ? siteCtx.clearWaterwayProvided : trueTotal;
@@ -4356,9 +4568,54 @@
         ? Math.max(0.6, Math.min(...abSlsChk.map(s => (Number.isFinite(s.eff_df_m) && s.eff_df_m > 0.2 ? s.eff_df_m : (fA.Df || 2.0)))))
         : (fA.Df || ((fA.tf || 1.2) + 0.8));
       const abSubmerged = Boolean((Pwork.river && anyAbInRiver) || (effSoil.gwtDepth != null && effSoil.gwtDepth < govDfAb));
+      const floodHNow = (siteCtx.floodH_eff != null && Number.isFinite(+siteCtx.floodH_eff)) ? +siteCtx.floodH_eff : 2.5;
+
+      // HYD-12: Independent A1 & A2 stability/scour evaluation (no asymmetric inside/outside scalar collapse!)
+      r.abSupportChecks = {};
+      abSlsChk.forEach((slSide, sIdx) => {
+        const keyS = sIdx === 0 ? "A1" : "A2";
+        const outRiv = Boolean(riverAwareAbChk && slSide.abut_outside_river);
+        const dfSide = (Number.isFinite(slSide.eff_df_m) && slSide.eff_df_m > 0.2) ? slSide.eff_df_m : (fA.Df || 2.0);
+        const subSide = Boolean((Pwork.river && !outRiv) || (effSoil.gwtDepth != null && effSoil.gwtDepth < dfSide));
+        const scSide = (Pwork.river && !outRiv && slSide.scour_rl_m != null) ? Math.max(0, +(slSide.gl_m - slSide.scour_rl_m).toFixed(2)) : 0;
+        const pSide = Object.assign({}, Pwork, {
+          _abutSubmerged: subSide,
+          floodH: (Pwork.river && !outRiv && siteCtx.hfl != null) ? Math.max(0.5, siteCtx.hfl - slSide.gl_m) : (subSide ? floodHNow : 0),
+        });
+        const stSide = (fA.kind === "open" || fA.kind === "raft") ? window.abutStab(pSide, r.S, r.ab, fA) : (fA.abStab || fA.stab || null);
+        const allowSt = fA.kind === "raft" ? 1.25 * (fA.sbc || 200) : (fA.sbc || 200);
+        let uSide = fA.util || 0.5;
+        if (stSide && (fA.kind === "open" || fA.kind === "raft")) {
+          uSide = Math.max(
+            2.0 / Math.max(0.05, stSide.fsOT || 2.0),
+            1.5 / Math.max(0.05, stSide.fsSlide || 1.5),
+            (stSide.qmax_st || 0) / Math.max(1, allowSt),
+            (stSide.qmax_seis || 0) / Math.max(1, 1.25 * (fA.sbc || 200))
+          );
+        } else if (fA.kind === "pile" && fA.groupPhys) {
+          uSide = Math.max(fA.groupPhys.uAxial || 0, fA.groupPhys.uLat || 0, fA.groupPhys.uCapMax || 0);
+        }
+        r.abSupportChecks[keyS] = {
+          name: keyS,
+          outsideRiver: outRiv,
+          submerged: subSide,
+          df_m: +dfSide.toFixed(2),
+          scourBelowGL: scSide,
+          fsOT: stSide ? +stSide.fsOT.toFixed(2) : null,
+          fsSlide: stSide ? +stSide.fsSlide.toFixed(2) : null,
+          fsOTSeis: stSide && stSide.seis ? +stSide.seis.fsOT2.toFixed(2) : null,
+          fsSlideSeis: stSide && stSide.seis ? +stSide.seis.fsSlide2.toFixed(2) : null,
+          qmax: stSide ? +stSide.qmax_st.toFixed(1) : (fA.qmax || null),
+          qmin: stSide ? +stSide.qmin_st.toFixed(1) : (fA.qmin || null),
+          qmaxSeis: stSide ? +stSide.qmax_seis.toFixed(1) : null,
+          sbc: fA.sbc || effSoil.sbc || null,
+          util: +uSide.toFixed(3),
+          ok: uSide <= 1.0 + 1e-6,
+        };
+      });
 
       if (fA.kind === "open" || fA.kind === "raft") {
-        const Pst = Object.assign({}, Pwork, { _abutSubmerged: abSubmerged });
+        const Pst = Object.assign({}, Pwork, { _abutSubmerged: abSubmerged, floodH: abSubmerged ? floodHNow : 0 });
         const st = window.abutStab(Pst, r.S, r.ab, fA);
         fA.qmax = +st.qmax_st.toFixed(1);
         fA.qmin = +st.qmin_st.toFixed(1);
@@ -4573,9 +4830,10 @@
           const qAllowSub = effSoil.key === "rock"
             ? +(f.sbc * 0.95).toFixed(1)
             : +Math.min(bcSub.applicable ? bcSub.qsafe : (f.sbc * rwFac), f.sbc * rwFac).toFixed(1);
-          // Buoyancy uplift force U = gamma_w * h_sub * (B * L)
+          // HYD-03: Use resolved siteCtx.floodH_eff instead of orphaned Pwork.floodH === null!
+          const _fhSub = (siteCtx && siteCtx.floodH_eff != null && Number.isFinite(+siteCtx.floodH_eff)) ? +siteCtx.floodH_eff : 2.0;
           const hwUplift = item.isRiverLoc
-            ? clamp(Df + Math.min(3.0, (+Pwork.floodH || 2.0)), 0.5, Df + 3.0)
+            ? clamp(Df + Math.min(3.0, _fhSub), 0.5, Df + 3.0)
             : Math.max(0, Df - gwtNow);
           const upliftU = +(9.81 * hwUplift * B * L).toFixed(1);
           const Weff = Math.max(0.10 * item.Wdry, item.Wdry - upliftU);
@@ -4780,6 +5038,118 @@
         });
       }
     }
+
+    // Re-evaluate hydraulic clashes with final resolved foundation/support RLs and emit canonical SSOT `r.hydraulics_resolved`!
+    siteCtx.clashes = computeHydraulicClashes(Pwork, siteCtx, r);
+    const _vMeanRes = Pwork.river ? (siteCtx.vEff != null && Number.isFinite(+siteCtx.vEff) ? +siteCtx.vEff : (+Pwork.floodV > 0 ? +Pwork.floodV : 0)) : 0;
+    const _wcInfo = (r.pier && r.pier.waterCurrent) ? r.pier.waterCurrent : null;
+    const _isSurveyRes = Boolean(siteCtx.isSurvey);
+    const _isBoxRes = Pwork.type === "boxb";
+    const _hflRes = Pwork.river ? siteCtx.hfl : null;
+    const _lwlRes = Pwork.river ? siteCtx.lwl : null;
+    const _affRes = Pwork.river ? (siteCtx.afflux || 0) : 0;
+    const _desHflRes = (_hflRes != null) ? +(_hflRes + _affRes).toFixed(3) : null;
+    const _scopeLabel = Pwork.river
+      ? (_isSurveyRes ? "River · Survey" : "River · Simple")
+      : (_isSurveyRes ? "Dry · Survey" : "Dry Crossing");
+    r.hydraulics_resolved = {
+      // Canonical snake_case contract (consumed by 3D Viewer, Civil NX, Standard GAD, Formal GFC & Design Reports)
+      is_river: Boolean(Pwork.river),
+      crossing_mode: Pwork.crossingMode || "simple",
+      is_survey: _isSurveyRes,
+      is_box_culvert: _isBoxRes,
+      simple_datum_m: siteCtx.simpleDatum != null ? siteCtx.simpleDatum : null,
+      basis_label: _scopeLabel,
+      frl_ref_m: siteCtx.frlDef,
+      deepest_bed_rl_m: siteCtx.deepestBed,
+      hfl_rl_m: _hflRes,
+      hfl_m: _hflRes,
+      lwl_rl_m: _lwlRes,
+      lwl_m: _lwlRes,
+      afflux_m: _affRes,
+      afflux_mode: siteCtx.affluxMode || "auto",
+      design_hfl_rl_m: _desHflRes,
+      design_hfl_m: _desHflRes,
+      min_soffit_rl_m: siteCtx.minSoffit,
+      avail_vc_m: siteCtx.availVC,
+      req_vc_m: siteCtx.reqVC,
+      vc_pass: siteCtx.availVC == null || siteCtx.reqVC == null ? true : siteCtx.availVC >= siteCtx.reqVC - 1e-6,
+      min_safe_frl_m: siteCtx.minSafeFrl,
+      hyd_mode: Pwork.river ? (siteCtx.hydModeEff || Pwork.hydMode || "from_q") : "dry",
+      q_input_m3s: (Pwork.river && _isSurveyRes && !_isBoxRes) ? siteCtx.qEff : null,
+      q_eff_m3s: (Pwork.river && _isSurveyRes && !_isBoxRes) ? siteCtx.qEff : null,
+      q_fac: siteCtx.qFac || 1.0,
+      q_design_m3s: (Pwork.river && _isSurveyRes && !_isBoxRes) ? siteCtx.qDesign : null,
+      wetted_area_m2: Pwork.river ? siteCtx.wettedArea : 0,
+      wetted_width_m: Pwork.river ? siteCtx.wettedWidth : 0,
+      w_conv_m: Pwork.river ? siteCtx.wConv : 0,
+      v_mean_mps: +_vMeanRes.toFixed(3),
+      v_max_mps: +(Math.SQRT2 * _vMeanRes).toFixed(3),
+      flood_v_mps: +_vMeanRes.toFixed(3),
+      flood_depth_m: Pwork.river ? (siteCtx.floodH_eff || 0) : 0,
+      water_drag_k: _wcInfo ? _wcInfo.Kw : 0.66,
+      p_water_peak_kpa: _wcInfo ? _wcInfo.pMaxKpa : 0,
+      f_water_pier_kn: _wcInfo ? _wcInfo.FwcKn : 0,
+      scour_mode: !Pwork.river ? "none" : (_isBoxRes || !_isSurveyRes ? "manual" : (siteCtx.scourModeEff || "auto")),
+      scour_zone: siteCtx.scourZoneEff || Pwork.scourZone || "confined",
+      silt_f: (Pwork.river && _isSurveyRes && !_isBoxRes) ? (+Pwork.siltF || 1.0) : null,
+      le_eff_m: siteCtx.leEff,
+      regime_w_q_m: siteCtx.regimeWidth,
+      regime_w_qf_m: siteCtx.regimeWidthQf,
+      clear_waterway_m: siteCtx.clearWaterwayProvided,
+      req_waterway_m: siteCtx.reqClearWaterway,
+      lacey_dsm_m: (Pwork.river && _isSurveyRes && !_isBoxRes) ? siteCtx.laceyDsm : null,
+      eff_scour_below_bed_m: Pwork.river ? (siteCtx.effScour || 0) : 0,
+      pier_scour_rl_m: Pwork.river ? siteCtx.pierScourRL : null,
+      pier_msl_m: Pwork.river ? siteCtx.pierScourRL : null,
+      abut_scour_rl_m: Pwork.river ? siteCtx.abutScourRL : null,
+      abut_msl_m: Pwork.river ? siteCtx.abutScourRL : null,
+      abut_scour_mult: Pwork.abutType === "spill" ? 2.0 : 1.27,
+      scour_fallback_reason: siteCtx.scourFallbackReason || null,
+      // CamelCase convenience aliases for Foundation Studio & UI widgets
+      isRiver: Boolean(Pwork.river),
+      isSurvey: _isSurveyRes,
+      scope: _scopeLabel,
+      frl: siteCtx.frlDef,
+      frl_m: siteCtx.frlDef,
+      hfl: _hflRes,
+      afflux: _affRes,
+      designHfl: _desHflRes,
+      lwl: _lwlRes,
+      pierMsl: Pwork.river ? siteCtx.pierScourRL : null,
+      abutMsl: Pwork.river ? siteCtx.abutScourRL : null,
+      deepestBed: siteCtx.deepestBed,
+      availVC: siteCtx.availVC,
+      vEff: +_vMeanRes.toFixed(3),
+      clashes: (siteCtx.clashes || []).map(c => Object.assign({}, c, { severity: c.sev, message: c.title })),
+      supports: (siteCtx.supportLevels || []).map((sl, sIdx, arr) => {
+        const isAbS = sIdx === 0 || sIdx === arr.length - 1;
+        const outR = Boolean(sl.abut_outside_river);
+        const subS = Boolean(Pwork.river && !outR && (_hflRes == null || sl.gl_m < _hflRes));
+        return {
+          name: sl.name,
+          role: isAbS ? "abutment" : "pier",
+          ch_m: sl.chainage_m,
+          frl_m: sl.frl_m,
+          soffit_m: sl.soffit_m,
+          gl_m: sl.gl_m,
+          in_water: Boolean(sl.in_water),
+          abut_outside_river: outR,
+          submerged: subS,
+          flood_depth_m: (Pwork.river && !outR && _hflRes != null) ? Math.max(0, +(_hflRes - sl.gl_m).toFixed(3)) : 0,
+          scour_rl_m: (!Pwork.river || outR) ? null : sl.scour_rl_m,
+          cap_top_rl_m: sl.cap_top_rl_m,
+          cap_bot_rl_m: sl.z_cap_bot_m,
+          founding_rl_m: sl.founding_rl_m,
+          req_founding_rl_m: sl.req_founding_rl_m,
+          df_below_gl_m: sl.eff_df_m,
+          scoured_shaft_ls_m: sl.scoured_shaft_ls_m != null ? sl.scoured_shaft_ls_m : 0,
+          embed_below_msl_m: sl.embed_below_msl_m != null ? sl.embed_below_msl_m : null,
+          depth_source: sl.pier_depth_source || "Auto",
+          cap_source: sl.cap_top_source || "Auto",
+        };
+      }),
+    };
 
     // Deduplicate identical base HTML per-span notices (e.g. "Span 20 m is shorter..." repeated N times)
     if (Array.isArray(r.notes) && r.notes.length > 1) {
@@ -5011,10 +5381,28 @@
         },
         { k: "vcReqOv", t: "num", l: "Min Clearance Override (m)", ph: () => { const sc = typeof res !== "undefined" && res && res.siteCtx; return f2v(irc5Clearance(sc ? sc.qEff : P.dischargeQ, P.river)); }, show: () => P.crossingMode === "survey" && !isBoxB() }
       );
+      // v6.90.0: Split hydraulic controls cleanly into an adjacent "Hydraulics & Scour" section (keeping 100% of data-k controls!)
+      const HYD_SEC_KEYS = new Set(["river", "hfl", "lwl", "hydMode", "dischargeQ", "floodV", "siltF", "scourMode", "scour", "scourZone", "afflux", "waterwayMinOv", "vcReqOv"]);
+      const hydFields = [];
+      const crossKeep = [];
+      sCross[2].forEach(f => {
+        if (f && HYD_SEC_KEYS.has(f.k)) hydFields.push(f);
+        else crossKeep.push(f);
+      });
+      const hydOrder = ["river", "hfl", "lwl", "hydMode", "dischargeQ", "floodV", "siltF", "scourMode", "scour", "scourZone", "afflux", "waterwayMinOv", "vcReqOv"];
+      hydFields.sort((a, b) => hydOrder.indexOf(a.k) - hydOrder.indexOf(b.k));
+      sCross[2].length = 0;
+      crossKeep.forEach(f => sCross[2].push(f));
+      const crossIdx = SECTIONS.indexOf(sCross);
+      if (crossIdx >= 0 && hydFields.length && !SECTIONS.some(s => s[0] === "Hydraulics & Scour")) {
+        SECTIONS.splice(crossIdx + 1, 0, ["Hydraulics & Scour", true, hydFields]);
+      }
     }
 
     const sRw = SECTIONS.find(s => s[0] === "Approach retaining walls");
     if (sRw) {
+      // Collapse Approach retaining walls by default when rwType === "none" to save vertical scroll
+      sRw[1] = Boolean(P && P.rwType && P.rwType !== "none");
       const rwTypeIdx = sRw[2].findIndex(f => f.k === "rwType");
       sRw[2].splice(rwTypeIdx >= 0 ? rwTypeIdx + 1 : 1, 0, {
         k: "rwAuto", t: "seg", l: "Wall size basis (Survey)",
@@ -5227,17 +5615,20 @@
         const m = /^(p|a)f(B|L|T|N|Len|NW|D|Df)$/.exec(fld.k || "");
         if (!m) return;
         const w = m[1], prop = m[2];
-        const kinds = (prop === "B" || prop === "L" || prop === "T") ? ["raft", "open"]
-          : (prop === "Df") ? ["well", "raft", "open"]
-          : (prop === "N" || prop === "Len") ? ["pile"] : ["well"];
+        // v6.90.0: Eliminate literal duplicate afDf and jumping duplicate pfDf (handled canonically by unified depth controls!)
         if (prop === "Df") {
-          fld.l = "Founding depth below GL / bed (m)";
+          fld.show = () => false;
+          return;
         }
+        // Also expose B/L/T for Pile Cap sizing (already consumed by designPier/designAbut!)
+        const kinds = (prop === "B" || prop === "L" || prop === "T") ? ["raft", "open", "pile"]
+          : (prop === "N" || prop === "Len") ? ["pile"] : ["well"];
+        if (prop === "B") fld.l = w === "p" ? "Pier footing / cap length B (along, m)" : "Abut footing / cap length B (along, m)";
+        if (prop === "L") fld.l = w === "p" ? "Pier footing / cap width L (across, m)" : "Abut footing / cap width L (across, m)";
+        if (prop === "T") fld.l = w === "p" ? "Pier footing / cap thickness T (m)" : "Abut footing / cap thickness T (m)";
         fld.show = () => {
           const fv = w === "p" ? P.foundPier : P.foundAbut;
           if (w === "p") {
-            // Avoid duplicate pfDf when top K-104 Pier Depth Manual/Per-Pier control is active
-            if (prop === "Df" && P.pierDepthMode && P.pierDepthMode !== "auto") return false;
             return !isBoxB() && hasPiersNow() && fv !== "auto" && P.fsel === "p" && kinds.includes(fKindOf(fv));
           }
           return !isBoxB() && fv !== "auto" && (!hasPiersNow() || P.fsel === "a") && kinds.includes(fKindOf(fv));
@@ -5250,8 +5641,30 @@
       const pierSlsCur = () => (typeof res !== "undefined" && res && res.siteCtx && res.siteCtx.supportLevels && res.siteCtx.supportLevels.length >= 3)
         ? res.siteCtx.supportLevels.slice(1, -1)
         : [];
-      sSub[2].unshift(
+      // v6.90.0: Reorder Substructure cleanly so Pier Type is #1 (not #10!), expose pierD/pierCols/abT/abutDepthMode, and group logically!
+      const baseSubRemain = sSub[2].filter(f => f && f.k !== "pier");
+      const pierFKeep = pierF ? [pierF] : [];
+      const newSubFields = [
+        ...pierFKeep,
+        {
+          k: "pierD", t: "num", l: "Pier column dia / wall thk (m, blank=Auto)",
+          ph: () => (typeof res !== "undefined" && res && res.pier && res.pier.best && res.pier.best.d) ? f2v(res.pier.best.d) : "1.20",
+          show: () => !isLong() && !isBoxB() && hasPiersNow(),
+          hint: () => "Override pier column diameter or wall thickness (0.70–3.00 m). Syncs with Foundation Studio, 3D, MIDAS & CAD.",
+        },
+        {
+          k: "pierCols", t: "select", l: "Multi-column pier count",
+          o: [[null, "Auto (from deck width)"], [2, "2 Columns"], [3, "3 Columns"], [4, "4 Columns"], [5, "5 Columns"], [6, "6 Columns"]],
+          show: () => !isLong() && !isBoxB() && hasPiersNow() && P.pier === "multi",
+          hint: () => "Unified multi-column pier count across Stage-1, 3D Viewer & CAD.",
+        },
         { k: "abutType", t: "select", l: "Abutment type", o: [["wall", "Cantilever / Solid Wall"], ["spill", "Spill-through (Open Column)"], ["counterfort", "Counterfort (>7m high)"]], show: () => !isBoxB() },
+        {
+          k: "abT", t: "num", l: "Abutment stem thickness (m, blank=Auto)",
+          ph: () => (typeof res !== "undefined" && res && res.ab && res.ab.ts) ? f2v(res.ab.ts) : "1.10",
+          show: () => !isBoxB(),
+          hint: () => "Override abutment stem thickness (0.60–2.50 m). Syncs with Foundation Studio, 3D, MIDAS & CAD.",
+        },
         { k: "foundPier", t: "select", l: "Pier foundation", o: fOpts, show: () => hasPiersNow() },
         { k: "foundAbut", t: "select", l: "Abutment foundation", o: fOpts, show: () => !isBoxB() },
         {
@@ -5400,10 +5813,18 @@
           },
         },
         {
+          k: "abutDepthMode",
+          t: "seg",
+          l: "Abutment founding depth control",
+          o: [["auto", "Auto (IRC:78)"], ["uniform", "Uniform Df"], ["individual", "A1 & A2 RLs"]],
+          show: () => !isBoxB(),
+          hint: () => "Choose Auto IRC:78 depth, Uniform Depth below GL, or independent A1 (Left) & A2 (Right) Founding RLs.",
+        },
+        {
           k: "afDf",
           t: "num",
           l: "Abutment Founding Depth below GL (m)",
-          show: () => !isBoxB(),
+          show: () => !isBoxB() && (P.abutDepthMode === "uniform" || numOk(P.afDf)),
           ph: () => { const s1 = abSlCur(0); return s1 && numOk(s1.eff_df_m) ? f2v(s1.eff_df_m) : "3.00"; },
           hint: () => "Uniform manual abutment founding depth below GL (m) for Open, Raft, Well & Pile. Blank = Auto or A1/A2 RL.",
         },
@@ -5411,7 +5832,7 @@
           k: "afRlL",
           t: "num",
           l: "A1 (Left) Founding RL (m)",
-          show: () => !isBoxB() && (!P.river || P.abutRiverAware !== false),
+          show: () => !isBoxB() && (!P.river || P.abutRiverAware !== false) && (P.abutDepthMode === "individual" || numOk(P.afRlL) || numOk(P.afRlR)),
           ph: () => { const s1 = abSlCur(0); return s1 && s1.founding_rl_m != null ? f2v(s1.founding_rl_m) : ""; },
           hint: () => { const s1 = abSlCur(0); return s1 && s1.req_founding_rl_m != null ? `Blank = auto from depth. Required ≤ RL ${f2v(s1.req_founding_rl_m)} m.` : "Optional explicit Founding RL on Left side (A1)."; },
         },
@@ -5419,10 +5840,11 @@
           k: "afRlR",
           t: "num",
           l: "A2 (Right) Founding RL (m)",
-          show: () => !isBoxB() && (!P.river || P.abutRiverAware !== false),
+          show: () => !isBoxB() && (!P.river || P.abutRiverAware !== false) && (P.abutDepthMode === "individual" || numOk(P.afRlL) || numOk(P.afRlR)),
           ph: () => { const s2 = abSlCur(1); return s2 && s2.founding_rl_m != null ? f2v(s2.founding_rl_m) : ""; },
           hint: () => { const s2 = abSlCur(1); return s2 && s2.req_founding_rl_m != null ? `Blank = auto from depth. Required ≤ RL ${f2v(s2.req_founding_rl_m)} m.` : "Optional explicit Founding RL on Right side (A2)."; },
         },
+        ...baseSubRemain,
         {
           k: "brgType",
           t: "select",
@@ -5438,7 +5860,9 @@
           },
         },
         { k: "approachSlab", t: "seg", l: "Approach slabs (2 × 3.5 m RCC)", o: [[true, "Include"], [false, "Exclude"]], show: () => !isBoxB() || (+P.cover || 0) < 0.5 }
-      );
+      ];
+      sSub[2].length = 0;
+      newSubFields.forEach(f => sSub[2].push(f));
     }
 
     const sMat = SECTIONS.find(s => s[0] === "Concrete grades");
@@ -5916,6 +6340,221 @@
           subDet.appendChild(pBox);
         }
       }
+
+      // ---------- 7e. v6.90.0 Non-Destructive Left Sidebar UX Overhaul ----------
+      // (Keeps 100% of existing controls; adds Search/Expand/Manual bar, Summary Chips, AUTO/MAN+reset badges, ? hints, Continuity & Clash pill, and Foundation Studio jump!)
+      try {
+        const inpRoot = document.getElementById("inputs");
+        if (inpRoot) {
+          const crossSum = inpRoot.querySelector('details[data-sec="Crossing"] > summary');
+          if (crossSum && !crossSum.dataset.dlRelabelled) {
+            crossSum.dataset.dlRelabelled = "1";
+            crossSum.textContent = "Crossing & Alignment";
+          }
+          // Keep Approach retaining walls collapsed by default if rwType === "none"
+          const rwDet = inpRoot.querySelector('details[data-sec="Approach retaining walls"]');
+          if (rwDet && P.rwType === "none" && !rwDet.dataset.dlUserToggled) {
+            rwDet.open = false;
+          }
+
+          const OVERRIDE_KEYS = [
+            "pierD", "pierCols", "abT", "pfB", "pfL", "pfT", "pfN", "pfNl", "pfNt", "pfLen", "pfNW", "pfD", "pfDf", "pfRl",
+            "pfShaftH", "pfCapBelow", "pfCapRl", "afB", "afL", "afT", "afN", "afNl", "afNt", "afLen", "afNW", "afD", "afDf",
+            "afRlL", "afRlR", "afCapRlL", "afCapRlR", "sbcOv", "phiOv", "cOv", "gwtDepth", "wcOv", "footWOv", "Dman",
+            "afflux", "waterwayMinOv", "vcReqOv", "midasDsOv", "midasNgOv", "midasPedBrgH", "fm",
+          ];
+          const isKeyManual = k => {
+            if (k === "fm") return numOk(P.fm) && +P.fm > 0;
+            if (k === "pierCols") return numOk(P.pierCols) && +P.pierCols >= 1;
+            return numOk(P[k]) && (k === "pfRl" || k === "pfCapRl" || k === "pfCapBelow" || k === "afRlL" || k === "afRlR" || k === "afCapRlL" || k === "afCapRlR" || k === "afflux" || k === "gwtDepth" || k === "cOv" ? true : +P[k] > 0);
+          };
+          let manCount = OVERRIDE_KEYS.filter(isKeyManual).length;
+          if (P.pierDepths && Object.keys(P.pierDepths).length) manCount += Object.keys(P.pierDepths).length;
+          if (P.pierCapTops && Object.keys(P.pierCapTops).length) manCount += Object.keys(P.pierCapTops).length;
+
+          // (1) Sticky Sidebar Utility Bar: Search Filter + Expand/Collapse All + Active Manual Count
+          const prevSearch = window._dlSbFilterText || "";
+          const tb = document.createElement("div");
+          tb.id = "dl-sb-toolbar";
+          tb.className = "dl-sb-toolbar";
+          tb.innerHTML = `
+            <input type="search" id="dl-sb-search" class="dl-sb-search" placeholder="Filter inputs (e.g. scour, pier, HFL, pile)…" value="${prevSearch.replace(/"/g, "&quot;")}">
+            <div class="dl-sb-tb-row">
+              <button type="button" class="dl-sb-tb-btn" data-sb-act="expand-all" title="Expand all sections">Expand</button>
+              <button type="button" class="dl-sb-tb-btn" data-sb-act="collapse-all" title="Collapse all sections">Collapse</button>
+              <span class="dl-sb-man-pill ${manCount > 0 ? "is-man" : ""}" title="Active manual overrides">${manCount > 0 ? `${manCount} Manual` : "All Auto"}</span>
+            </div>`;
+          inpRoot.insertBefore(tb, inpRoot.firstChild);
+
+          const applyFilter = qRaw => {
+            const q = String(qRaw || "").trim().toLowerCase();
+            window._dlSbFilterText = qRaw || "";
+            inpRoot.querySelectorAll("details[data-sec]").forEach(det => {
+              let anyVis = false;
+              det.querySelectorAll(".f").forEach(fRow => {
+                const txt = (fRow.textContent || "").toLowerCase();
+                const hit = !q || txt.includes(q);
+                fRow.style.display = hit ? "" : "none";
+                if (hit) anyVis = true;
+              });
+              if (q) {
+                det.style.display = anyVis ? "" : "none";
+                if (anyVis) det.open = true;
+              } else {
+                det.style.display = "";
+              }
+            });
+          };
+          const srchInp = tb.querySelector("#dl-sb-search");
+          if (srchInp) {
+            srchInp.addEventListener("input", e => { e.stopPropagation(); applyFilter(e.target.value); });
+            srchInp.addEventListener("change", e => e.stopPropagation());
+            if (prevSearch) applyFilter(prevSearch);
+          }
+          tb.addEventListener("click", e => {
+            const btn = e.target.closest("[data-sb-act]");
+            if (!btn) return;
+            e.stopPropagation();
+            const act = btn.dataset.sbAct;
+            inpRoot.querySelectorAll("details[data-sec]").forEach(d => { d.open = act === "expand-all"; });
+          });
+
+          // (2) Live Section <summary> Chips
+          const rLive = (typeof res !== "undefined" && res) ? res : null;
+          const scLive = rLive && rLive.siteCtx ? rLive.siteCtx : null;
+          const hydLive = rLive && rLive.hydraulics_resolved ? rLive.hydraulics_resolved : null;
+          const clashErrs = (hydLive && Array.isArray(hydLive.clashes)) ? hydLive.clashes.filter(c => c.sev === "error" || c.severity === "error").length : 0;
+          const clashWarns = (hydLive && Array.isArray(hydLive.clashes)) ? hydLive.clashes.filter(c => c.sev === "warn" || c.severity === "warn").length : 0;
+          const nSpNow = typeof effectiveSpanCount === "function" ? effectiveSpanCount(P) : (+P.spans || 1);
+          const totNow = typeof effectiveTotalLength === "function" ? effectiveTotalLength(P, rLive) : (+P.total || 60);
+          const fShort = k => ({ auto: "Auto", open: "Open", raft: "Raft", well: "Well", pile10: "PØ1.0", pile12: "PØ1.2", pile15: "PØ1.5", pile20: "PØ2.0" }[k] || k || "Auto");
+          const secChips = {
+            "Crossing": `${nSpNow}×${f1v(totNow / Math.max(1, nSpNow))}m = ${f0v(totNow)}m · ${P.crossingMode === "survey" ? "Survey" : "Simple"}`,
+            "Hydraulics & Scour": !P.river ? "Dry Crossing" : `River · ${scLive && scLive.hfl != null ? `HFL ${f1v(scLive.hfl)}` : ""}${scLive && scLive.effScour != null ? ` · Sc ${f1v(scLive.effScour)}m` : ""}`,
+            "Approach retaining walls": P.rwType === "none" ? "None" : `${String(P.rwType).toUpperCase()} · H ${f1v(P.rwH || 4)}m`,
+            "Deck": `${(typeof TYPES !== "undefined" && TYPES[P.type] ? TYPES[P.type].short || P.type : P.type).toUpperCase()} · ${P.lanes || 2}L · W ${f1v(P.W || 8.5)}m`,
+            "Ground and seismic": `${rLive && rLive.soilEff ? `SBC ${f0v(rLive.soilEff.sbc)}` : P.soil} · Z-${["", "", "II", "III", "IV", "V"][P.zone] || P.zone}`,
+            "Substructure": `${P.pier || "multi"} · ${fShort(P.foundPier)}/${fShort(P.foundAbut)}`,
+            "Concrete grades": `M${P.fckG}/M${P.fckD}/M${P.fckS} · ${P.rebarGrade || "Fe500D"}`,
+          };
+          inpRoot.querySelectorAll("details[data-sec]").forEach(det => {
+            const secKey = det.dataset.sec;
+            const sum = det.querySelector(":scope > summary");
+            if (!sum) return;
+            const chipTxt = secChips[secKey];
+            if (chipTxt) {
+              const sp = document.createElement("span");
+              sp.className = "dl-sec-chip";
+              sp.textContent = chipTxt;
+              sum.appendChild(sp);
+            }
+            if (secKey === "Hydraulics & Scour" && (clashErrs > 0 || clashWarns > 0)) {
+              const cp = document.createElement("span");
+              cp.className = `dl-sec-chip ${clashErrs > 0 ? "is-err" : "is-warn"}`;
+              cp.textContent = clashErrs > 0 ? `⚠ ${clashErrs} Clash` : `⚠ ${clashWarns} Warn`;
+              sum.appendChild(cp);
+            }
+          });
+
+          // (3) Per-Field AUTO / MAN + Reset Micro-Badges & Clickable ? Hint Popovers
+          const ovSet = new Set(OVERRIDE_KEYS);
+          inpRoot.querySelectorAll(".f").forEach(fRow => {
+            const ctrl = fRow.querySelector("[data-k]");
+            const k = ctrl && ctrl.dataset ? ctrl.dataset.k : "";
+            const lab = fRow.querySelector(".lab") || fRow.querySelector("label");
+            const hintEl = fRow.querySelector(".hint, [data-hint]");
+            if (lab && k && ovSet.has(k)) {
+              const man = isKeyManual(k);
+              const badge = document.createElement("span");
+              badge.className = `dl-f-badge ${man ? "is-man" : "is-auto"}`;
+              badge.textContent = man ? "MAN" : "AUTO";
+              lab.appendChild(badge);
+              if (man) {
+                const rst = document.createElement("button");
+                rst.type = "button";
+                rst.className = "dl-f-rst";
+                rst.title = `Reset ${k} to Auto`;
+                rst.textContent = "↺";
+                rst.addEventListener("click", ev => {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  setP(k, k === "fm" ? 0 : null);
+                });
+                lab.appendChild(rst);
+              }
+            }
+            if (lab && hintEl && (hintEl.textContent || "").trim().length > 2) {
+              const qBtn = document.createElement("button");
+              qBtn.type = "button";
+              qBtn.className = "dl-hint-btn";
+              qBtn.title = "Show formula / code explanation";
+              qBtn.textContent = "?";
+              const pop = document.createElement("div");
+              pop.className = "dl-hint-pop";
+              pop.textContent = hintEl.textContent.trim();
+              qBtn.addEventListener("click", ev => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                pop.textContent = (hintEl.textContent || "").trim();
+                pop.classList.toggle("open");
+              });
+              lab.appendChild(qBtn);
+              fRow.appendChild(pop);
+            }
+          });
+
+          // (4) Inline Continuity Readout + Compact Clash Strip inside "Hydraulics & Scour"
+          const hydDet = inpRoot.querySelector('details[data-sec="Hydraulics & Scour"]');
+          if (hydDet && P.river && !isBoxB()) {
+            const hBox = document.createElement("div");
+            hBox.className = "dl-sb-hyd-card";
+            let hHtml = "";
+            if (P.crossingMode === "survey" && scLive && scLive.wettedArea > 0) {
+              const isFromV = (P.hydMode || "from_q") === "from_v";
+              hHtml += `<div class="dl-sb-derived">${
+                isFromV
+                  ? `Derived <b>Q = A × V = ${f0v(scLive.qEff)} m³/s</b> (A=${f0v(scLive.wettedArea)} m²)`
+                  : `Derived <b>V = Q / A = ${f2v(scLive.vEff)} m/s</b> (A=${f0v(scLive.wettedArea)} m²)`
+              } · V_max = ${f2v(Math.SQRT2 * (scLive.vEff || 0))} m/s</div>`;
+            } else if (scLive && scLive.hfl != null) {
+              hHtml += `<div class="dl-sb-derived">Simple Datum: Bed <b>${f2v(scLive.deepestBed)}</b> · HFL <b>${f2v(scLive.hfl)}</b> · Soffit <b>${f2v(scLive.minSoffit)}</b> · VC <b>${f2v(scLive.availVC)} m</b></div>`;
+            }
+            const clashesNow = (hydLive && Array.isArray(hydLive.clashes)) ? hydLive.clashes : [];
+            if (clashesNow.length) {
+              hHtml += clashesNow.slice(0, 3).map(c => `<div class="dl-sb-clash is-${c.sev || c.severity || "warn"}" title="${String(c.detail || "").replace(/"/g, "&quot;")}">⚠ ${c.title || c.message}</div>`).join("");
+            } else {
+              hHtml += `<div class="dl-sb-clash is-ok">✓ Hydraulic levels &amp; continuity consistent</div>`;
+            }
+            hBox.innerHTML = hHtml;
+            hydDet.appendChild(hBox);
+          }
+
+          // (5) Prominent "Open Full Substructure & Foundation Studio ->" Jump Card inside Substructure
+          if (subDet && !isBoxB()) {
+            const jCard = document.createElement("div");
+            jCard.className = "dl-sb-studio-jump";
+            jCard.innerHTML = `<button type="button" id="dl-jump-found-studio" class="dl-sb-jump-btn">⚙ Open Full Substructure &amp; Foundation Studio →</button>
+              <div class="dl-sb-jump-sub">Edit every RL (A1, P1..Pn, A2), pier/abutment spec, pile grid, wing wall &amp; live checks side-by-side.</div>`;
+            const jBtn = jCard.querySelector("#dl-jump-found-studio");
+            if (jBtn) {
+              jBtn.addEventListener("click", ev => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                if (typeof tab !== "undefined") tab = "found";
+                if (typeof renderTabs === "function") renderTabs();
+                if (typeof renderBody === "function") renderBody();
+                const tbEl = document.getElementById("tabbody");
+                if (tbEl && typeof tbEl.scrollIntoView === "function") tbEl.scrollIntoView({ behavior: "smooth", block: "start" });
+              });
+            }
+            const subSum = subDet.querySelector(":scope > summary");
+            if (subSum && subSum.nextSibling) subDet.insertBefore(jCard, subSum.nextSibling);
+            else subDet.appendChild(jCard);
+          }
+        }
+      } catch (sbErr) {
+        console.warn("[stage1 sidebar ux]", sbErr);
+      }
       if (_activeKey) {
         const _restore = document.querySelector(`#inputs [data-k="${_activeKey}"]`);
         if (_restore && _restore !== document.activeElement && typeof _restore.focus === "function") {
@@ -5982,7 +6621,7 @@
     "total", "spans", "spanMode", "bridgeAlign", "bridgeStartCh",
     "apprSpans", "apprLen", "centerSpans", "centerLen",
   ]);
-  const AUTO_SPAN_TRIGGERS = new Set(["hfl", "frl", "dischargeQ", "floodV", "hydMode", "scourZone", "waterwayMinOv", "river", "type"]);
+  const AUTO_SPAN_TRIGGERS = new Set(["hfl", "frl", "dischargeQ", "floodV", "hydMode", "scourZone", "waterwayMinOv", "river", "type", "pier", "skewDeg", "siltF", "afflux", "vcReqOv"]);
   const AUTO_RW_TRIGGERS = new Set(["frl", "total", "spans", "hfl", "dischargeQ", "scourZone", "type", "river", "bridgeAlign", "bridgeStartCh"]);
 
   // Wrap base calc() to prevent base HTML L3120 from overwriting visible hints with hidden duplicate keys (e.g. boxb "Each cell about..." on non-box bridges!)
@@ -6079,6 +6718,37 @@
       }
       if (k === "foundPier") P.found = v;
       if (k === "found") { P.foundPier = v; P.foundAbut = v; }
+      // HYD-03: Seed newly unlocked continuity sibling on hydMode toggle so Q = A*V never jumps!
+      if (k === "hydMode" && typeof res !== "undefined" && res && res.siteCtx) {
+        if (v === "from_v" && numOk(res.siteCtx.vEff) && +res.siteCtx.vEff > 0) {
+          P.floodV = +Number(res.siteCtx.vEff).toFixed(2);
+        } else if (v === "from_q" && numOk(res.siteCtx.qEff) && +res.siteCtx.qEff > 0) {
+          P.dischargeQ = Math.round(Number(res.siteCtx.qEff));
+        }
+      }
+      // HYD-11: Switching river -> dry clears low river clearance override so IRC:5 5.50 m dry clearance applies!
+      if (k === "river" && !v && numOk(P.vcReqOv) && +P.vcReqOv < 5.5) {
+        P.vcReqOv = null;
+      }
+      // Alias & pile-grid coherence
+      if (k === "pierD") P.pColD = v;
+      if (k === "pColD") P.pierD = v;
+      if (k === "abT") P.abutT = v;
+      if (k === "abutT") P.abT = v;
+      if (k === "pierCols") {
+        const iv = (v === null || v === "" || v === "null") ? null : Math.round(+v);
+        v = (iv && iv >= 1 && iv <= 6) ? iv : null;
+      }
+      if ((k === "pfNl" || k === "pfNt") && numOk(v) && +v >= 1) {
+        const nl = k === "pfNl" ? Math.round(+v) : Math.round(+(P.pfNl || 2));
+        const nt = k === "pfNt" ? Math.round(+v) : Math.round(+(P.pfNt || 2));
+        if (nl >= 1 && nt >= 1) P.pfN = nl * nt;
+      }
+      if ((k === "afNl" || k === "afNt") && numOk(v) && +v >= 1) {
+        const nl = k === "afNl" ? Math.round(+v) : Math.round(+(P.afNl || 2));
+        const nt = k === "afNt" ? Math.round(+v) : Math.round(+(P.afNt || 2));
+        if (nl >= 1 && nt >= 1) P.afN = nl * nt;
+      }
       if (k === "pierCapTopMode") {
         if (v === "auto") {
           P.pfShaftH = null;
@@ -6109,8 +6779,33 @@
           P.pierDepths = {};
         }
       }
+      // HYD-14: Strict mutual exclusion between pfRl / pfDf / pfLen so stale siblings never shadow edits!
       if ((k === "pfRl" || k === "pfDf" || k === "pfLen") && numOk(v)) {
-        if (!P.pierDepthMode || P.pierDepthMode === "auto") P.pierDepthMode = "uniform";
+        ["pfRl", "pfDf", "pfLen"].forEach(otherK => {
+          if (otherK !== k) {
+            P[otherK] = null;
+            const oInp = document.querySelector(`#inputs input[data-k="${otherK}"]`);
+            if (oInp) oInp.value = "";
+          }
+        });
+        if (k === "pfRl" || k === "pfDf") {
+          if (!P.pierDepthMode || P.pierDepthMode === "auto") P.pierDepthMode = "uniform";
+        }
+      }
+      if (k === "abutDepthMode") {
+        if (v === "auto") {
+          P.afDf = null;
+          P.afRlL = null;
+          P.afRlR = null;
+          P.afLen = null;
+        } else if (v === "uniform") {
+          P.afRlL = null;
+          P.afRlR = null;
+          P.afLen = null;
+        } else if (v === "individual") {
+          P.afDf = null;
+          P.afLen = null;
+        }
       }
       if (k === "frl" && Array.isArray(P.surveyPts) && P.surveyPts.length) {
         const ptFrls = P.surveyPts.map(pt => pt.frl).filter(numOk).map(Number);
@@ -6144,13 +6839,23 @@
           P.abutDepthMode = "uniform";
           P.afRlL = null;
           P.afRlR = null;
+          P.afLen = null;
         } else if (!numOk(P.afRlL) && !numOk(P.afRlR) && !numOk(P.afLen)) {
           P.abutDepthMode = "auto";
+        }
+      } else if (k === "afLen") {
+        if (numOk(v) && +v > 0) {
+          P._auto = false;
+          P.afDf = null;
+          P.afRlL = null;
+          P.afRlR = null;
         }
       } else if (k === "afRlL" || k === "afRlR") {
         if (numOk(v)) {
           P._auto = false;
           P.abutDepthMode = "individual";
+          P.afDf = null;
+          P.afLen = null;
         } else if (!numOk(k === "afRlL" ? P.afRlR : P.afRlL) && !numOk(P.afDf) && !numOk(P.afLen)) {
           P.abutDepthMode = "auto";
         }

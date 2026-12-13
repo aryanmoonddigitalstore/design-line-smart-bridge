@@ -764,14 +764,35 @@ def build_standard_gad_spec(
         pier_pc_l_mm = int(_pw_auto["pier_pc_l_mm"])
         pier_pc_w_mm = int(_pw_auto["pier_pc_w_mm"])
 
-    # Real Levels & Reconciled Hydraulics (IRC:SP:13 + IRC:78 Founding Safety + Stage-1 supportLevels / afDf / pfDf / scour_m!)
-    is_river = bool(P.get("river", True))
-    frl = round(_f(P.get("FRL") if P.get("FRL") is not None else P.get("frl"), 205.500), 3)
+    # HYD-18: Real Levels & Reconciled Hydraulics — Consume canonical hydraulics_resolved / siteCtx / geometry_3d FIRST!
+    _res_dict = R_raw if isinstance(R_raw, dict) else {}
+    _geo_dict = G3 if isinstance(G3, dict) else {}
+    _sc_s1 = _res_dict.get("siteCtx") if isinstance(_res_dict.get("siteCtx"), dict) else {}
+    _hyd_ssot = (
+        _res_dict.get("hydraulics_resolved")
+        if isinstance(_res_dict.get("hydraulics_resolved"), dict)
+        else (_geo_dict.get("hydraulics_site") if isinstance(_geo_dict.get("hydraulics_site"), dict) else {})
+    )
+    is_river = bool(_hyd_ssot.get("is_river")) if "is_river" in _hyd_ssot else bool(P.get("river", True))
+    _is_survey_gad = bool(_hyd_ssot.get("is_survey")) if "is_survey" in _hyd_ssot else (str(P.get("crossingMode") or "simple").lower() == "survey")
+    frl = round(
+        _f(
+            _hyd_ssot.get("frl_ref_m")
+            if _hyd_ssot.get("frl_ref_m") is not None
+            else (P.get("FRL") if P.get("FRL") is not None else P.get("frl")),
+            205.500,
+        ),
+        3,
+    )
     soffit_rl = round(frl - (D_tot_mm + wc_t_mm) / 1000.0, 3)
     cap_top_rl = round(soffit_rl - (ped_h_mm + brg_h_mm) / 1000.0, 3)
 
-    # Parse optional Stage-1 per-support level overrides (`supportLevels` list or dict)
-    _sup_lvls_raw = P.get("supportLevels")
+    # Parse Stage-1 per-support level overrides from hydraulics_resolved.supports -> res.siteCtx.supportLevels -> P.supportLevels
+    _sup_lvls_raw = (
+        _hyd_ssot.get("supports")
+        or _sc_s1.get("supportLevels")
+        or P.get("supportLevels")
+    )
     _sl_ab: dict[str, Any] = {}
     _sl_pr: dict[str, Any] = {}
     if isinstance(_sup_lvls_raw, list) and _sup_lvls_raw:
@@ -800,37 +821,71 @@ def build_standard_gad_spec(
     _sl_pr_fdn = _pick_rl(_sl_pr, "fdnRL", "fndRL", "FDN", "foundingRL", "fdn_rl_m", "founding_rl_m")
     _sl_pr_cap = _pick_rl(_sl_pr, "capTopRL", "cap_top_rl_m", "ftgTopRL")
 
-    gl_default = round(cap_top_rl - max(2.2, min(6.5, max_span_m * 0.10)), 3)
+    gl_default = round(
+        _f(
+            _hyd_ssot.get("deepest_bed_rl_m") if _hyd_ssot.get("deepest_bed_rl_m") is not None else _sc_s1.get("deepestBed"),
+            cap_top_rl - max(2.2, min(6.5, max_span_m * 0.10)),
+        ),
+        3,
+    )
     _gl_in = P.get("GL") if P.get("GL") is not None else (P.get("bed") if P.get("bed") is not None else P.get("bedRL"))
     gl = round(_f(_gl_in if _gl_in is not None else _sl_ab_gl, gl_default), 3)
-    hfl = round(_f(P.get("HFL") if P.get("HFL") is not None else P.get("hfl"), min(soffit_rl - 1.25, gl + 0.55 * max(1.5, cap_top_rl - gl))), 3) if is_river else gl
-    lwl = round(_f(P.get("LWL") or P.get("lwl"), max(gl, hfl - 1.80)), 3) if is_river else gl
+    _hfl_ssot = (
+        _hyd_ssot.get("hfl_rl_m")
+        if _hyd_ssot.get("hfl_rl_m") is not None
+        else (_sc_s1.get("hfl") if _sc_s1.get("hfl") is not None else (P.get("HFL") if P.get("HFL") is not None else (P.get("hfl") if _is_survey_gad else None)))
+    )
+    _lwl_ssot = (
+        _hyd_ssot.get("lwl_rl_m")
+        if _hyd_ssot.get("lwl_rl_m") is not None
+        else (_sc_s1.get("lwl") if _sc_s1.get("lwl") is not None else (P.get("LWL") if P.get("LWL") is not None else (P.get("lwl") if _is_survey_gad else None)))
+    )
+    hfl = round(_f(_hfl_ssot, min(soffit_rl - 1.25, gl + 0.55 * max(1.5, cap_top_rl - gl))), 3) if is_river else gl
+    lwl = round(_f(_lwl_ssot, max(gl, hfl - 1.80)), 3) if is_river else gl
 
-    # Effective clear waterway & IRC:SP:13 scour calculation (honors explicit scour_m / msl_rl_m when provided!)
-    L_eff_w = round(max(4.0, L_tot_m - (n_spans - 1) * (pier_t_mm / 1000.0) - ab_t_mm / 1000.0), 2)
-    Q_des = round(_f(P.get("Q") or P.get("dischargeQ") or P.get("discharge"), max(35.0, L_eff_w * (9.5 if max_span_m < 25.0 else 14.5))), 2)
-    Q_fdn = round(Q_des * 1.30, 2)
-    q_int = round(Q_fdn / max(1.0, L_eff_w), 3)
+    # Effective clear waterway & IRC:78 / IRC:SP:13 scour (ZERO arbitrary 9.5/7.5m caps, honors siltF, P.scour, sliding qFac!)
+    L_eff_w = round(
+        _f(
+            _hyd_ssot.get("clear_waterway_m") if _hyd_ssot.get("clear_waterway_m") is not None else _sc_s1.get("clearWaterwayProvided"),
+            max(4.0, L_tot_m - (n_spans - 1) * (pier_t_mm / 1000.0)),
+        ),
+        2,
+    )
+    _q_ssot = _hyd_ssot.get("q_eff_m3s") if _hyd_ssot.get("q_eff_m3s") is not None else (_sc_s1.get("qEff") if _sc_s1.get("qEff") is not None else (P.get("Q") or (P.get("dischargeQ") if _is_survey_gad else None) or P.get("discharge")))
+    Q_des = round(_f(_q_ssot, max(35.0, L_eff_w * (9.5 if max_span_m < 25.0 else 14.5))), 2) if is_river else 0.0
+    # IRC:78 Cl. 703.1.1 sliding discharge augmentation factor (matches Stage-1 exactly!)
+    _q_fac = _f(_hyd_ssot.get("q_fac"), 1.30 if Q_des <= 500.0 else (1.25 if Q_des <= 1500.0 else (1.20 if Q_des <= 3000.0 else 1.10)))
+    Q_fdn = round(_f(_hyd_ssot.get("q_design_m3s"), Q_des * _q_fac), 2) if is_river else 0.0
+    q_int = round(Q_fdn / max(1.0, L_eff_w), 3) if is_river else 0.0
     d50_mm = round(_f(P.get("d50"), 0.45), 2)
-    Ksf = round(1.76 * math.sqrt(max(0.05, d50_mm)), 3)
-    dsm = round(1.34 * ((q_int ** 2) / max(0.2, Ksf)) ** (1.0 / 3.0), 3) if is_river else 0.0
-    scour_pier = round(min(9.5, 2.0 * dsm), 3) if is_river else 0.0
-    scour_abut = round(min(7.5, 1.27 * dsm), 3) if is_river else 0.0
+    _silt_in = _hyd_ssot.get("silt_f") if _hyd_ssot.get("silt_f") is not None else (P.get("siltF") if P.get("siltF") is not None else None)
+    Ksf = round(_f(_silt_in, 1.76 * math.sqrt(max(0.05, d50_mm))), 3)
+    dsm = round(_f(_hyd_ssot.get("lacey_dsm_m"), 1.34 * ((q_int ** 2) / max(0.2, Ksf)) ** (1.0 / 3.0)), 3) if is_river else 0.0
+    _ab_mult_gad = _f(_hyd_ssot.get("abut_scour_mult"), 2.0 if str(P.get("abutType") or "").lower() == "spill" else 1.27)
+    scour_pier = round(2.0 * dsm, 3) if is_river else 0.0
+    scour_abut = round(_ab_mult_gad * dsm, 3) if is_river else 0.0
     msl_pier = round(hfl - scour_pier, 3) if is_river else gl
     msl_abut = round(hfl - scour_abut, 3) if is_river else gl
     if is_river:
-        if P.get("msl_rl_m") is not None or P.get("MSL") is not None:
+        if _hyd_ssot.get("pier_scour_rl_m") is not None:
+            msl_pier = round(_f(_hyd_ssot.get("pier_scour_rl_m"), msl_pier), 3)
+            msl_abut = round(_f(_hyd_ssot.get("abut_scour_rl_m"), msl_pier), 3)
+            scour_pier = round(max(0.0, hfl - msl_pier), 3)
+            scour_abut = round(max(0.0, hfl - msl_abut), 3)
+        elif P.get("msl_rl_m") is not None or P.get("MSL") is not None:
             _msl_u = round(_f(P.get("msl_rl_m") if P.get("msl_rl_m") is not None else P.get("MSL"), msl_abut), 3)
             msl_abut = _msl_u
             msl_pier = round(_f(P.get("msl_pier_rl_m"), min(_msl_u, msl_pier)), 3)
             scour_abut = round(max(0.0, hfl - msl_abut), 3)
             scour_pier = round(max(0.0, hfl - msl_pier), 3)
-        elif P.get("scour_m") is not None or P.get("scourDepth") is not None:
-            _sc_u = max(0.0, _f(P.get("scour_m") if P.get("scour_m") is not None else P.get("scourDepth"), scour_pier))
+        elif P.get("scour") is not None or P.get("scour_m") is not None or P.get("scourDepth") is not None:
+            _sc_raw_u = P.get("scour") if P.get("scour") is not None else (P.get("scour_m") if P.get("scour_m") is not None else P.get("scourDepth"))
+            _sc_u = max(0.0, _f(_sc_raw_u, scour_pier))
             scour_pier = round(_sc_u, 3)
-            scour_abut = round(min(_sc_u, _sc_u * (1.27 / 2.0)), 3)
-            msl_pier = round(hfl - scour_pier, 3)
-            msl_abut = round(hfl - scour_abut, 3)
+            scour_abut = round(min(_sc_u, _sc_u * (_ab_mult_gad / 2.0)), 3)
+            _bed_ref_sc = _sl_pr_gl if _sl_pr_gl is not None else gl
+            msl_pier = round(_bed_ref_sc - scour_pier, 3)
+            msl_abut = round(_bed_ref_sc - scour_abut, 3)
 
     # Reconciled Foundation Levels (Abutment vs Pier — honors Stage-1 supportLevels, afDf, pfDf, FDN!)
     abut_cap_top_fnd_rl = round(_sl_ab_cap if _sl_ab_cap is not None else (gl if is_pile_abut else (gl - 2.0)), 3)
@@ -855,8 +910,8 @@ def build_standard_gad_spec(
         abut_cap_bot_rl = abut_fdn_rl
         abut_cap_top_fnd_rl = round(abut_fdn_rl + ftg_d_max_mm / 1000.0, 3)
 
-    # Pier foundation stepped slightly lower (riverbed level!) than abutment
-    pier_bed_rl = round(_sl_pr_gl if _sl_pr_gl is not None else (gl - (1.4 if (n_spans > 1 and is_river) else 0.0)), 3)
+    # Pier foundation bed level (honors supportLevels[1].gl_m without unconditional -1.4m drop!)
+    pier_bed_rl = round(_sl_pr_gl if _sl_pr_gl is not None else (_f(_hyd_ssot.get("deepest_bed_rl_m"), gl - (1.4 if (n_spans > 1 and is_river) else 0.0))), 3)
     if is_pile_pier:
         pier_cap_top_fnd_rl = round(_sl_pr_cap if _sl_pr_cap is not None else pier_bed_rl, 3)
         pier_cap_bot_rl = round(pier_cap_top_fnd_rl - pier_ftg_d_mm / 1000.0, 3)

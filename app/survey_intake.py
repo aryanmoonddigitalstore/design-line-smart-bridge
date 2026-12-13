@@ -883,10 +883,21 @@ def derive_site_engineering(intake: dict[str, Any]) -> dict[str, Any]:
     wetted_span_start = None
     wetted_span_end = None
     if pts and hfl is not None:
-        below_hfl = [p["ch"] for p in pts if p.get("gl") is not None and p["gl"] <= hfl]
-        if len(below_hfl) >= 2:
-            wetted_span_start = min(below_hfl)
-            wetted_span_end = max(below_hfl)
+        # HYD-21: Linearly interpolate HFL bank crossings (matching Stage-1 findHflCrossings!) instead of coarse discrete station bounds
+        sorted_pts = sorted((p for p in pts if p.get("gl") is not None and p.get("ch") is not None), key=lambda x: x["ch"])
+        crossings: list[float] = []
+        for idx_p, pt_cur in enumerate(sorted_pts):
+            if pt_cur["gl"] <= hfl:
+                crossings.append(float(pt_cur["ch"]))
+            if idx_p + 1 < len(sorted_pts):
+                pt_nxt = sorted_pts[idx_p + 1]
+                d1, d2 = float(pt_cur["gl"]) - hfl, float(pt_nxt["gl"]) - hfl
+                if (d1 < 0 < d2) or (d2 < 0 < d1):
+                    t_cr = abs(d1) / max(1e-9, abs(d1) + abs(d2))
+                    crossings.append(float(pt_cur["ch"]) + t_cr * (float(pt_nxt["ch"]) - float(pt_cur["ch"])))
+        if len(crossings) >= 2:
+            wetted_span_start = round(min(crossings), 3)
+            wetted_span_end = round(max(crossings), 3)
             wetted_width = round(wetted_span_end - wetted_span_start, 2)
 
     regime_width = round(4.8 * math.sqrt(q_dis), 2) if (is_river and q_dis and q_dis > 0) else None
@@ -908,17 +919,21 @@ def derive_site_engineering(intake: dict[str, Any]) -> dict[str, Any]:
     spans = int(_to_float(basic.get("spans")) or max(1, min(12, round(total_len / 30.0))))
     basic["spans"] = spans
 
-    # Lacey Scour depth
+    # HYD-21: Lacey Scour depth with IRC:78 Cl. 703.1.1 sliding discharge augmentation (matches Stage-1!)
     lacey_dsm = None
     pier_scour_below_hfl = None
+    abut_scour_below_hfl = None
     scour_below_bed = _to_float(hyd.get("scourOv"))
     if scour_below_bed is not None:
         provenance["scour"] = "document"
     elif is_river and q_dis and q_dis > 0:
         eff_w = max(wetted_width or total_len, 4.0)
-        q_unit = q_dis / eff_w
+        q_fac = 1.30 if q_dis <= 500.0 else (1.25 if q_dis <= 1500.0 else (1.20 if q_dis <= 3000.0 else 1.10))
+        q_design = q_dis * q_fac
+        q_unit = q_design / eff_w
         lacey_dsm = 1.34 * ((q_unit ** 2 / max(0.4, silt_f)) ** (1.0 / 3.0))
         pier_scour_below_hfl = round(2.0 * lacey_dsm, 2)
+        abut_scour_below_hfl = round(1.27 * lacey_dsm, 2)
         if hfl is not None and deepest_bed is not None:
             scour_below_bed = round(max(1.0, pier_scour_below_hfl - max(0.0, hfl - deepest_bed)), 2)
         else:
@@ -971,7 +986,17 @@ def derive_site_engineering(intake: dict[str, Any]) -> dict[str, Any]:
         gl = _interp_pts(pts, ch, "gl") if pts else None
         frl_i = (_interp_pts(pts, ch, "frl") if pts else None) or frl_default
         h_local = round(frl_i - gl, 3) if (frl_i is not None and gl is not None) else (_to_float(basic.get("H")) or 8.0)
-        scour_rl = round(gl - scour_below_bed, 3) if (is_river and gl is not None) else None
+        is_abut_sup = idx in (0, spans)
+        if not is_river or gl is None:
+            scour_rl = None
+        elif is_abut_sup and hfl is not None and gl >= hfl:
+            scour_rl = None  # HYD-21: Dry outside-river abutment bank above HFL
+        elif is_abut_sup and abut_scour_below_hfl is not None and hfl is not None:
+            scour_rl = round(min(gl, hfl - abut_scour_below_hfl), 3)
+        elif not is_abut_sup and pier_scour_below_hfl is not None and hfl is not None:
+            scour_rl = round(min(gl, hfl - pier_scour_below_hfl), 3)
+        else:
+            scour_rl = round(gl - (scour_below_bed * (1.27 / 2.0) if is_abut_sup else scour_below_bed), 3)
         if idx not in (0, spans):
             max_pier_h = max(max_pier_h, h_local)
         support_levels.append({

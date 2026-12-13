@@ -797,6 +797,9 @@
     const pname = `Setu_${String(pObj.type || "splate").toUpperCase()}_${Number(pObj.total || 26).toFixed(1)}m`;
 
     const sc0 = resObj.siteCtx || {};
+    const hydRes0 = (resObj.hydraulics_resolved && typeof resObj.hydraulics_resolved === "object")
+      ? resObj.hydraulics_resolved
+      : null;
     const rawChecks = Array.isArray(resObj.checks) ? resObj.checks : [];
     const nonOkChecks = rawChecks.filter(c => c.status !== "ok");
     const okChecks = rawChecks.filter(c => c.status === "ok");
@@ -823,13 +826,17 @@
         bw: S0.bw, bt: S0.bt, through: S0.through, trussH: S0.trussH, nStr: S0.nStr,
         bars: S0.bars, sec: S0.sec, pass: S0.pass,
       },
-      hydraulics_site: {
-        isSurvey: sc0.isSurvey, frlDef: sc0.frlDef, hfl: sc0.hfl, lwl: sc0.lwl,
-        afflux: sc0.afflux, reqVC: sc0.reqVC, availVC: sc0.availVC,
-        wettedWidth: sc0.wettedWidth, regimeWidth: sc0.regimeWidth, laceyDsm: sc0.laceyDsm,
-        scour: sc0.scour, maxPierH: sc0.maxPierH, deepestBed: sc0.deepestBed,
-        supportLevels: sc0.supportLevels, approachSuggestion: sc0.approachSuggestion,
-      },
+      hydraulics_site: Object.assign(
+        {
+          isSurvey: sc0.isSurvey, frlDef: sc0.frlDef, hfl: sc0.hfl, lwl: sc0.lwl,
+          afflux: sc0.afflux, reqVC: sc0.reqVC, availVC: sc0.availVC,
+          wettedWidth: sc0.wettedWidth, regimeWidth: sc0.regimeWidth, laceyDsm: sc0.laceyDsm,
+          scour: sc0.scour, maxPierH: sc0.maxPierH, deepestBed: sc0.deepestBed,
+          supportLevels: sc0.supportLevels, approachSuggestion: sc0.approachSuggestion,
+        },
+        hydRes0 || {}
+      ),
+      hydraulics_resolved: hydRes0,
       substructure: {
         autoFound: resObj.autoFound,
         pier_fnd: resObj.pier && resObj.pier.fnd,
@@ -925,11 +932,18 @@
     if (!rawPatch || typeof rawPatch !== "object") return {};
     const out = Object.assign({}, rawPatch);
     const ROMAN_ZONES = { II: 2, III: 3, IV: 4, V: 5 };
-    const INT_KEYS = ["spans", "lanes", "zone", "fckG", "fckD", "fckS", "midasNgOv", "pfN", "afN", "pfNW", "afNW", "wind"];
+    const INT_KEYS = [
+      "spans", "lanes", "zone", "fckG", "fckD", "fckS", "midasNgOv",
+      "pfN", "afN", "pfNW", "afNW", "wind",
+      "pierCols", "pfNl", "pfNt", "afNl", "afNt",
+    ];
     const FLOAT_KEYS = [
       "total", "W", "H", "Dman", "skewDeg", "qAllow", "scour", "hfl", "frl", "dischargeQ", "foot",
-      "sbcOv", "phiOv", "cOv", "gwtDepth", "imp", "midasDsOv", "fciRatio",
-      "pfLen", "afLen", "pfDf", "afDf", "pfRl", "afRlL", "afRlR", "pfB", "pfL", "pfT", "afB", "afL", "afT", "pfD", "afD",
+      "sbcOv", "phiOv", "cOv", "gwtDepth", "imp", "midasDsOv", "midasPedBrgH", "fciRatio", "fm",
+      "pierD", "pColD", "abT", "abutT",
+      "pfLen", "afLen", "pfDf", "afDf", "pfRl", "afRlL", "afRlR",
+      "pfB", "pfL", "pfT", "afB", "afL", "afT", "pfD", "afD",
+      "pfShaftH", "pfCapBelow", "pfCapRl", "afCapRlL", "afCapRlR", "afCapRl", "afCapBelow",
       "stWebThkMm", "stTopFlgWMm", "stTopFlgThkMm", "stBotFlgWMm", "stBotFlgThkMm",
     ];
     for (const k of INT_KEYS) {
@@ -944,6 +958,29 @@
       const m = String(out[k]).trim().match(/-?\d+(?:\.\d+)?/);
       if (m) out[k] = Number(m[0]);
     }
+    const _coerceNestedNumMap = (obj, subKeys) => {
+      if (!obj || typeof obj !== "object") return obj;
+      const clean = {};
+      Object.keys(obj).forEach(pk => {
+        const entry = obj[pk];
+        if (!entry || typeof entry !== "object") { clean[pk] = entry; return; }
+        const cEntry = Object.assign({}, entry);
+        subKeys.forEach(sk => {
+          if (sk in cEntry && cEntry[sk] != null && typeof cEntry[sk] !== "number") {
+            const m = String(cEntry[sk]).trim().match(/-?\d+(?:\.\d+)?/);
+            if (m) cEntry[sk] = Number(m[0]);
+          }
+        });
+        clean[pk] = cEntry;
+      });
+      return clean;
+    };
+    if (out.pierDepths && typeof out.pierDepths === "object") {
+      out.pierDepths = _coerceNestedNumMap(out.pierDepths, ["df", "rl"]);
+    }
+    if (out.pierCapTops && typeof out.pierCapTops === "object") {
+      out.pierCapTops = _coerceNestedNumMap(out.pierCapTops, ["shaftH", "capBelow", "capRl"]);
+    }
     if ("abutRiverAware" in out && typeof out.abutRiverAware === "string") {
       out.abutRiverAware = ["true", "1", "yes", "on"].includes(out.abutRiverAware.trim().toLowerCase());
     }
@@ -955,10 +992,16 @@
     state.sourceMode = "setu";
     const safePatch = _coerceNumericStage1Patch(patch);
     const mergedP = Object.assign({}, P, safePatch);
-    // K-244: Clean abutment foundation-type switch & abutDepthMode / afDf vs stale afRlL/afRlR hygiene!
+    // Mirror pierD <-> pColD and abT <-> abutT cleanly so stale alias values never shadow explicit edits
+    if ("pierD" in safePatch && !("pColD" in safePatch)) mergedP.pColD = safePatch.pierD;
+    else if ("pColD" in safePatch && !("pierD" in safePatch)) mergedP.pierD = safePatch.pColD;
+    if ("abT" in safePatch && !("abutT" in safePatch)) mergedP.abutT = safePatch.abT;
+    else if ("abutT" in safePatch && !("abT" in safePatch)) mergedP.abT = safePatch.abutT;
+
+    // K-244: Clean abutment foundation-type switch & abutDepthMode / afDf / afCap* vs stale afRlL/afRlR hygiene!
     const switchingAbutType = (("foundAbut" in safePatch && safePatch.foundAbut !== P.foundAbut) || ("found" in safePatch && !("foundAbut" in safePatch) && safePatch.found !== P.found));
     if (switchingAbutType) {
-      ["afB", "afL", "afT", "afN", "afLen", "afNW", "afD", "afDf", "afRlL", "afRlR"].forEach(k => {
+      ["afB", "afL", "afT", "afN", "afNl", "afNt", "afLen", "afNW", "afD", "afDf", "afRlL", "afRlR", "afCapRlL", "afCapRlR", "afCapRl", "afCapBelow"].forEach(k => {
         if (!(k in safePatch)) mergedP[k] = null;
       });
       if (!("abutDepthMode" in safePatch)) mergedP.abutDepthMode = "auto";
@@ -967,7 +1010,12 @@
       ["afDf", "afLen", "afRlL", "afRlR"].forEach(k => {
         if (!(k in safePatch)) mergedP[k] = null;
       });
-    } else if (safePatch && safePatch.afDf != null && safePatch.afDf !== "" && !("afRlL" in safePatch) && !("afRlR" in safePatch)) {
+    } else if (safePatch && safePatch.abutDepthMode === "uniform") {
+      ["afRlL", "afRlR"].forEach(k => {
+        if (!(k in safePatch)) mergedP[k] = null;
+      });
+    }
+    if (safePatch && ((safePatch.afDf != null && safePatch.afDf !== "") || (safePatch.afLen != null && safePatch.afLen !== "")) && !("afRlL" in safePatch) && !("afRlR" in safePatch)) {
       mergedP.afRlL = null;
       mergedP.afRlR = null;
       if (!("abutDepthMode" in safePatch)) mergedP.abutDepthMode = "uniform";
@@ -975,16 +1023,75 @@
       if (!("afDf" in safePatch)) mergedP.afDf = null;
       if (!("abutDepthMode" in safePatch)) mergedP.abutDepthMode = "individual";
     }
-    // Any explicit manual foundation dimension/depth/RL override disables _auto so fov() honors it immediately!
-    const hasPierIndiv = Boolean(safePatch && safePatch.pierDepths && typeof safePatch.pierDepths === "object" && Object.keys(safePatch.pierDepths).length);
-    const hasPierManualOv = hasPierIndiv || ["pfB", "pfL", "pfT", "pfN", "pfLen", "pfNW", "pfD", "pfDf", "pfRl"].some(k => safePatch && safePatch[k] != null && safePatch[k] !== "");
-    const hasAbutManualOv = ["afB", "afL", "afT", "afN", "afLen", "afNW", "afD", "afDf", "afRlL", "afRlR"].some(k => safePatch && safePatch[k] != null && safePatch[k] !== "");
-    if (hasPierIndiv) {
-      mergedP.pierDepthMode = "individual";
-      mergedP.pierDepths = Object.assign({}, P.pierDepths || {}, safePatch.pierDepths);
-    } else if ((safePatch && (safePatch.pfRl != null || safePatch.pfDf != null)) && !safePatch.pierDepthMode) {
-      mergedP.pierDepthMode = "uniform";
+    // Clean abutment cap-top level hygiene (afCapRl / afCapRlL / afCapRlR vs afCapBelow)
+    if (safePatch && safePatch.afCapRl != null && safePatch.afCapRl !== "" && !("afCapRlL" in safePatch) && !("afCapRlR" in safePatch)) {
+      mergedP.afCapRlL = null;
+      mergedP.afCapRlR = null;
+      if (!("afCapBelow" in safePatch)) mergedP.afCapBelow = null;
+    } else if (safePatch && ((safePatch.afCapRlL != null && safePatch.afCapRlL !== "") || (safePatch.afCapRlR != null && safePatch.afCapRlR !== ""))) {
+      if (!("afCapBelow" in safePatch)) mergedP.afCapBelow = null;
+    } else if (safePatch && safePatch.afCapBelow != null && safePatch.afCapBelow !== "" && !("afCapRl" in safePatch) && !("afCapRlL" in safePatch) && !("afCapRlR" in safePatch)) {
+      mergedP.afCapRl = null;
+      mergedP.afCapRlL = null;
+      mergedP.afCapRlR = null;
     }
+
+    // Pier Depth & Pier Cap Top (K-104 / K-108) mode + per-pier map hygiene
+    const hasPierIndiv = Boolean(safePatch && safePatch.pierDepths && typeof safePatch.pierDepths === "object" && Object.keys(safePatch.pierDepths).length);
+    const hasPierCapIndiv = Boolean(safePatch && safePatch.pierCapTops && typeof safePatch.pierCapTops === "object" && Object.keys(safePatch.pierCapTops).length);
+    if (safePatch && safePatch.pierDepthMode === "auto") {
+      ["pfRl", "pfDf", "pfLen"].forEach(k => {
+        if (!(k in safePatch)) mergedP[k] = null;
+      });
+      if (!("pierDepths" in safePatch)) mergedP.pierDepths = {};
+    } else if (hasPierIndiv) {
+      mergedP.pierDepthMode = safePatch.pierDepthMode || "individual";
+      mergedP.pierDepths = Object.assign({}, P.pierDepths || {}, safePatch.pierDepths);
+    } else {
+      if (safePatch && safePatch.pierDepthMode === "uniform" && !("pierDepths" in safePatch)) {
+        mergedP.pierDepths = {};
+      }
+      const setPfRl = safePatch && safePatch.pfRl != null && safePatch.pfRl !== "";
+      const setPfDf = safePatch && safePatch.pfDf != null && safePatch.pfDf !== "";
+      const setPfLen = safePatch && safePatch.pfLen != null && safePatch.pfLen !== "";
+      if (setPfRl || setPfDf || setPfLen) {
+        if (!("pierDepths" in safePatch)) mergedP.pierDepths = {};
+        if (!("pierDepthMode" in safePatch)) mergedP.pierDepthMode = "uniform";
+        if (setPfRl && !setPfDf && !("pfDf" in safePatch)) mergedP.pfDf = null;
+        if (setPfRl && !setPfLen && !("pfLen" in safePatch)) mergedP.pfLen = null;
+        if (setPfDf && !setPfRl && !("pfRl" in safePatch)) mergedP.pfRl = null;
+        if (setPfDf && !setPfLen && !("pfLen" in safePatch)) mergedP.pfLen = null;
+        if (setPfLen && !setPfRl && !("pfRl" in safePatch)) mergedP.pfRl = null;
+        if (setPfLen && !setPfDf && !("pfDf" in safePatch)) mergedP.pfDf = null;
+      }
+    }
+
+    if (safePatch && safePatch.pierCapTopMode === "auto") {
+      ["pfShaftH", "pfCapBelow", "pfCapRl"].forEach(k => {
+        if (!(k in safePatch)) mergedP[k] = null;
+      });
+      if (!("pierCapTops" in safePatch)) mergedP.pierCapTops = {};
+    } else if (hasPierCapIndiv) {
+      mergedP.pierCapTopMode = safePatch.pierCapTopMode || "individual";
+      mergedP.pierCapTops = Object.assign({}, P.pierCapTops || {}, safePatch.pierCapTops);
+    } else {
+      if (safePatch && safePatch.pierCapTopMode === "uniform" && !("pierCapTops" in safePatch)) {
+        mergedP.pierCapTops = {};
+      }
+      const capTopKeys = ["pfShaftH", "pfCapBelow", "pfCapRl"];
+      const setCapKeys = capTopKeys.filter(k => safePatch && safePatch[k] != null && safePatch[k] !== "");
+      if (setCapKeys.length) {
+        capTopKeys.forEach(k => {
+          if (!setCapKeys.includes(k) && !(k in safePatch)) mergedP[k] = null;
+        });
+        if (!("pierCapTops" in safePatch)) mergedP.pierCapTops = {};
+        if (!("pierCapTopMode" in safePatch)) mergedP.pierCapTopMode = "uniform";
+      }
+    }
+
+    // Any explicit manual foundation dimension/depth/RL override disables _auto so fov() honors it immediately!
+    const hasPierManualOv = hasPierIndiv || hasPierCapIndiv || ["pfB", "pfL", "pfT", "pfN", "pfNl", "pfNt", "pfLen", "pfNW", "pfD", "pfDf", "pfRl", "pfShaftH", "pfCapBelow", "pfCapRl"].some(k => safePatch && safePatch[k] != null && safePatch[k] !== "");
+    const hasAbutManualOv = ["afB", "afL", "afT", "afN", "afNl", "afNt", "afLen", "afNW", "afD", "afDf", "afRlL", "afRlR", "afCapRlL", "afCapRlR", "afCapRl", "afCapBelow"].some(k => safePatch && safePatch[k] != null && safePatch[k] !== "");
     if (hasPierManualOv || hasAbutManualOv) {
       mergedP._auto = false;
       if (hasAbutManualOv && !hasPierManualOv) mergedP.fsel = "a";

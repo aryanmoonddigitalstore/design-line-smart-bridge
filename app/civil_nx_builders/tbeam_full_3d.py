@@ -335,8 +335,12 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
     z_ped_top = round(z_soffit - brg_h, 4)
     z_cap_top = round(z_ped_top - ped_h, 4)
 
-    hfl_rl = hs.get("hfl_rl_m")
-    z_hfl = round(float(hfl_rl) - frl_ref, 4) if hfl_rl is not None else round(-max(2.5, spec.H_m * 0.45), 4)
+    hfl_rl = (
+        hs.get("hfl_rl_m")
+        if hs.get("hfl_rl_m") is not None
+        else (hs.get("hfl_m") if hs.get("hfl_m") is not None else spec.hydraulics.get("hfl_rl_m"))
+    )
+    z_hfl = round(float(hfl_rl) - frl_ref, 4) if (spec.river and hfl_rl is not None) else round(-max(2.5, spec.H_m * 0.45), 4)
     pier_scour_rl = hs.get("pier_scour_rl_m")
     abut_scour_rl = hs.get("abut_scour_rl_m")
     z_pier_msl_def = round(float(pier_scour_rl) - frl_ref, 4) if pier_scour_rl is not None else round(-(spec.H_m + max(2.5, spec.scour_m)), 4)
@@ -1079,9 +1083,16 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
             "spring_nodes_uv": p_spr_uv,
         })
 
-        # Segmented Pier Columns / Wall Shaft (BOTTOM-TO-TOP, local x = +Global Z!) + Hydrodynamic Water Current below HFL
-        v_flood = max(1.5, float(spec.hydraulics.get("floodV") or 2.8))
-        p_wc_peak = round(0.52 * 0.66 * (v_flood ** 2) * (d_pier_col if spec.pier_type == "multi" else t_pier_wall), 3)
+        # Segmented Pier Columns / Wall Shaft (BOTTOM-TO-TOP, local x = +Global Z!) + IRC:6 Cl. 210 Hydrodynamic Water Current below HFL
+        _v_raw_tb = (
+            hs.get("v_mean_mps")
+            if hs.get("v_mean_mps") is not None
+            else (spec.hydraulics.get("v_mean_mps") if spec.hydraulics.get("v_mean_mps") is not None else (spec.hydraulics.get("floodV") or 2.8))
+        )
+        v_flood = max(0.0, float(_v_raw_tb)) if spec.river else 0.0
+        _k_drag_tb = float(spec.hydraulics.get("water_drag_k") or 0.66)
+        _v_max_tb = math.sqrt(2.0) * v_flood
+        p_wc_peak = round(0.510 * _k_drag_tb * (_v_max_tb ** 2) * (d_pier_col if spec.pier_type == "multi" else t_pier_wall), 3) if (spec.river and v_flood > 0.0) else 0.0
         n_col_segs = 4
         pier_ang = (90.0 - skew_deg) if spec.pier_type in ("wall", "hammer") else 0.0
         for vf_c in v_cols:
@@ -2189,11 +2200,26 @@ def evaluate_tbeam_full_3d(
             checks.append(chk_po)
             fnd_checks_detail["pier"] = det_po
 
-    # Check 7: Abutment Stem & Foundation (Piles / Well Caisson / Open Footing / Raft — NEVER skipped!)
+    # Check 7: Abutment Stem & Foundation (Piles / Well Caisson / Open Footing / Raft — independent A1/A2 outside-river exposure!)
     abut_pile_steel = None
+    _hyd_sups_tb = list((spec.hydraulics or {}).get("supports") or [])
+    for _ab_i, _am in enumerate(af_meta_list):
+        if _hyd_sups_tb:
+            _s_match = _hyd_sups_tb[0] if _ab_i == 0 else _hyd_sups_tb[-1]
+            if isinstance(_s_match, dict) and "abut_outside_river" in _s_match:
+                _am["outside_river"] = bool(_s_match.get("abut_outside_river"))
     af_m0 = min(af_meta_list, key=lambda m: float(m.get("embed_below_msl_m", 99.0))) if af_meta_list else {}
     ab_is_river = spec.river and (not bool(af_m0.get("outside_river", False)))
     gam_ab_eff = max(8.0, soil_p_eval["gam"] - (9.81 if ab_is_river else 0.0))
+    fnd_checks_detail["abut_per_side"] = [
+        {
+            "name": str(m.get("label") or ("A1" if idx == 0 else "A2")),
+            "outside_river": bool(m.get("outside_river", False)),
+            "submerged": bool(spec.river and not bool(m.get("outside_river", False))),
+            "embed_below_msl_m": m.get("embed_below_msl_m"),
+        }
+        for idx, m in enumerate(af_meta_list)
+    ]
 
     if spec.abut_fnd_kind == "pile" and meta["abut_pile_eids"]:
         d_ap = float(af_m0.get("d_pile_m") or spec.abut_pile_dia_m)

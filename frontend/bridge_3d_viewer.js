@@ -493,18 +493,26 @@
           const baseFrl = Number(P.H || (isLongSpan ? 16.0 : 8.0));
           const grd = P.incline ? Number(P.grade || 0) / 100 : 0;
           const frl = baseFrl + (sx - totalLen / 2) * grd;
-          const gl = P.river ? (i === 0 || i === nS ? 0.8 : -1.2) : 0.0;
+          const gl = P.river ? (i === 0 || i === nS ? 1.4 : 0.0) : 0.0;
           return { name: i === 0 ? "A1" : i === nS ? "A2" : "P" + i, chainage_m: ch, frl_m: frl, gl_m: gl, founding_rl_m: null };
         });
 
     const maxFrl = Math.max(...rawSls.map(s => s.frl_m));
     const pts = scCtx && Array.isArray(scCtx.pts) && scCtx.pts.length >= 2 ? scCtx.pts : null;
-    // Simple-mode level datum from Stage-1 (bed RL = input FRL - H); 0 keeps the legacy relative model.
+    // HYD-07: Simple-mode terrain datum aligned directly to Stage-1 deepestBed / simpleDatum (no -1.2m floating gap or +3.4m buried banks!)
     const simpleDatum = (!pts && scCtx && Number.isFinite(Number(scCtx.simpleDatum))) ? Number(scCtx.simpleDatum) : 0;
-    const estSimpleHfl = P.river
-      ? (scCtx && scCtx.hfl != null ? Number(scCtx.hfl) : Math.min(maxFrl - (btype === "boxb" ? 0.9 : D_sup + 0.9), simpleDatum - 1.2 + Math.max(2.2, (maxFrl - simpleDatum + 1.2) * 0.48)))
+    const simpleBedBase = (!pts && scCtx && scCtx.deepestBed != null && Number.isFinite(Number(scCtx.deepestBed)))
+      ? Number(scCtx.deepestBed)
       : simpleDatum;
-    const simpleBankRL = P.river ? Math.min(maxFrl - 1.25, Math.max(simpleDatum + 0.95, estSimpleHfl + 0.90)) : simpleDatum;
+    const slA1 = rawSls[0];
+    const slA2 = rawSls[rawSls.length - 1];
+    const simpleBankDefault = P.river ? Math.max(simpleBedBase, Math.min(maxFrl - 1.25, simpleBedBase + 1.4)) : simpleBedBase;
+    const simpleBankL = P.river
+      ? ((slA1 && Number.isFinite(Number(slA1.gl_m)) && Number(slA1.gl_m) > simpleBedBase + 0.05) ? Number(slA1.gl_m) : simpleBankDefault)
+      : (slA1 && Number.isFinite(Number(slA1.gl_m)) ? Number(slA1.gl_m) : simpleBedBase);
+    const simpleBankR = P.river
+      ? ((slA2 && Number.isFinite(Number(slA2.gl_m)) && Number(slA2.gl_m) > simpleBedBase + 0.05) ? Number(slA2.gl_m) : simpleBankDefault)
+      : (slA2 && Number.isFinite(Number(slA2.gl_m)) ? Number(slA2.gl_m) : simpleBedBase);
     const bedAtCh = ch => {
       if (pts) {
         const sorted = pts.slice().sort((a, b) => a.ch - b.ch);
@@ -517,12 +525,13 @@
           }
         }
       }
-      if (!P.river) return simpleDatum;
+      if (!P.river) return simpleBedBase;
       const t = (ch - (x0Geo + spanX[0])) / Math.max(1, totalLen);
-      const bedLow = simpleDatum - 1.2;
-      if (t <= 0.04 || t >= 0.96) return simpleBankRL;
-      if (t <= 0.22) return simpleBankRL - ((t - 0.04) / 0.18) * (simpleBankRL - bedLow);
-      if (t >= 0.78) return simpleBankRL - ((0.96 - t) / 0.18) * (simpleBankRL - bedLow);
+      const bedLow = simpleBedBase;
+      if (t <= 0.04) return simpleBankL;
+      if (t >= 0.96) return simpleBankR;
+      if (t <= 0.22) return simpleBankL - ((t - 0.04) / 0.18) * (simpleBankL - bedLow);
+      if (t >= 0.78) return simpleBankR - ((0.96 - t) / 0.18) * (simpleBankR - bedLow);
       return bedLow;
     };
 
@@ -531,7 +540,7 @@
     const sitePad = Math.max(12.0, Math.min(80.0, totalLen * 0.12));
     const minSiteCh = pts ? Math.min(pts[0].ch, x0Bridge - sitePad) : (x0Bridge - sitePad);
     const maxSiteCh = pts ? Math.max(pts[pts.length - 1].ch, xEndBridge + sitePad) : (xEndBridge + sitePad);
-    const deepestBed = pts ? Math.min(...pts.map(p => p.gl)) : (simpleDatum + (P.river ? -1.2 : 0.0));
+    const deepestBed = pts ? Math.min(...pts.map(p => p.gl)) : simpleBedBase;
     const effScour = scCtx && scCtx.effScour != null ? Number(scCtx.effScour) : (P.river ? Number(P.scour || 3.0) : 0.0);
     const pierScourRL = scCtx && scCtx.pierScourRL != null ? Number(scCtx.pierScourRL) : (deepestBed - effScour);
     const abutScourRL = scCtx && scCtx.abutScourRL != null
@@ -665,8 +674,9 @@
     function normFound(fRaw, glLocal, isAbut, slRef, minWidthLong, minLenTrans) {
       const f = fRaw || { kind: "pile", Dp: isAbut ? 1.0 : 1.2, nx: 3, ny: 2, n: 6, Lx: isAbut ? 7.8 : 6.8, Ly: isAbut ? 3.8 : 4.2, tc: isAbut ? 1.2 : 1.5, Ltot: isAbut ? 12.0 : 15.0 };
       const kind = f.kind || "pile";
-      const slFoundRL = (slRef && Number.isFinite(slRef.founding_rl_m)) ? Number(slRef.founding_rl_m) : null;
-      const slCapTopRL = (!isAbut && slRef && slRef.cap_top_rl_m != null && Number.isFinite(Number(slRef.cap_top_rl_m))) ? Number(slRef.cap_top_rl_m) : null;
+      const slFoundRL = (slRef && slRef.founding_rl_m != null && Number.isFinite(Number(slRef.founding_rl_m))) ? Number(slRef.founding_rl_m) : null;
+      // HYD-15: Honor resolved cap_top_rl_m for BOTH piers AND abutments (afCapRlL, afCapRlR, afCapRl, afCapBelow)!
+      const slCapTopRL = (slRef && slRef.cap_top_rl_m != null && Number.isFinite(Number(slRef.cap_top_rl_m))) ? Number(slRef.cap_top_rl_m) : null;
       const slManPierH = Boolean(!isAbut && slRef && slRef.is_manual_pier_h);
       if (kind === "pile") {
         const Dp = clamp(Number(f.Dp || (isAbut ? 1.0 : 1.2)), 0.8, 2.5);
@@ -715,18 +725,19 @@
         const capTopRL = slCapTopRL != null ? r3(slCapTopRL) : r3(glLocal);
         const capBotRL = r3(capTopRL - capH);
         const manLenIn = isAbut ? Number(P && P.afLen) : Number(P && P.pfLen);
-        const rawPileLen = Math.max(3.5, (Number.isFinite(manLenIn) && manLenIn > 0) ? manLenIn : Number(f.Ltot ? Math.max(3.5, f.Ltot - 0.5) : (f.Le || 14.0)));
-        const toeRL = (slFoundRL != null && !(Number.isFinite(manLenIn) && manLenIn > 0))
-          ? r3(slFoundRL)
-          : r3(capBotRL - rawPileLen);
-        const pileLen = r3(Math.max(3.0, capBotRL - toeRL));
+        const fallbackPileLen = Math.max(2.0, (Number.isFinite(manLenIn) && manLenIn > 0) ? manLenIn : Number(f.Ltot ? Math.max(2.0, f.Ltot - 0.5) : (f.Le || 14.0)));
+        // HYD-14: Prioritize Stage-1 resolved slFoundRL (pfRl / pierDepths / afRlL / afRlR) verbatim; only fall back to pfLen/afLen when slFoundRL == null!
+        const pileLen = slFoundRL != null
+          ? r3(Math.max(2.0, capBotRL - slFoundRL))
+          : r3(fallbackPileLen);
+        const toeRL = r3(capBotRL - pileLen);
         return {
           kind: "pile", Dp: r3(Dp), n_long: nyLong, n_trans: nxTrans, n_total: nyLong * nxTrans,
           sized: isManualGrid,
           pitch_long_m: r3(nyLong > 1 ? Math.min(sPitch, Math.max(0.5, (capWLong - 2 * edgeP) / (nyLong - 1))) : 0),
           pitch_trans_m: r3(nxTrans > 1 ? Math.min(sPitch, Math.max(0.5, (capLTrans - 2 * edgeP) / (nxTrans - 1))) : 0),
           cap_w_long_m: capWLong, cap_l_trans_m: capLTrans, cap_h_m: capH,
-          cap_top_rl_m: capTopRL, cap_bot_rl_m: capBotRL, pile_len_m: pileLen, toe_rl_m: r3(capBotRL - pileLen),
+          cap_top_rl_m: capTopRL, cap_bot_rl_m: capBotRL, pile_len_m: pileLen, toe_rl_m: toeRL,
         };
       }
       if (kind === "well") {
@@ -752,7 +763,7 @@
       const LtF = isManOpenL ? r3(Math.max(2.0, Number(f.Lt || (isAbut ? P.afL : P.pfL) || W))) : r3(Math.max(minLenTrans || ((W - 0.4) * secSkew), Number(f.Lt || W * secSkew)));
       const tf = r3(clamp(Number(f.tf || 1.2), 0.8, 3.5));
       const df = Math.max(tf + 0.5, Number(f.Df || 2.2));
-      const botRL = (slManPierH && slCapTopRL != null) ? r3(slCapTopRL - tf) : (slFoundRL != null ? r3(slFoundRL) : r3(glLocal - df));
+      const botRL = ((slManPierH || isAbut) && slCapTopRL != null) ? r3(slCapTopRL - tf) : (slFoundRL != null ? r3(slFoundRL) : r3(glLocal - df));
       const topRL = r3(botRL + tf);
       return {
         kind, cap_w_long_m: B, cap_l_trans_m: LtF, cap_h_m: tf,
@@ -818,7 +829,15 @@
           const ptype = String(pObj.ptype || P.pier || "multi").toLowerCase();
           const dRaw = Number((pObj.best && pObj.best.d) || 1.2);
           const dCol = clamp(dRaw, 1.0, 3.2);
-          const nCols = ptype === "multi" ? Math.max(2, Math.round((W - 1.2) / 3.8)) : 1;
+          const nCols = ptype === "multi"
+            ? ((Number.isFinite(Number(P && P.pierCols)) && Number(P.pierCols) >= 1 && Number(P.pierCols) <= 6)
+                ? Math.round(Number(P.pierCols))
+                : ((Number.isFinite(Number(pObj.nCol)) && Number(pObj.nCol) >= 1)
+                    ? Math.round(Number(pObj.nCol))
+                    : ((Number.isFinite(Number(r.pier && r.pier.nCol)) && Number(r.pier.nCol) >= 1)
+                        ? Math.round(Number(r.pier.nCol))
+                        : Math.max(2, Math.ceil((W - 1) / 5.5)))))
+            : 1;
           const spLeft = spanSpecs[i - 1], spRight = spanSpecs[i];
           const frlLeftBrg = spLeft.frl_start_m + ((spLeft.x_brg_end_m - spLeft.ch_start_m) / Math.max(1e-6, spLeft.L_c2c_m)) * (spLeft.frl_end_m - spLeft.frl_start_m);
           const frlRightBrg = spRight.frl_start_m + ((spRight.x_brg_start_m - spRight.ch_start_m) / Math.max(1e-6, spRight.L_c2c_m)) * (spRight.frl_end_m - spRight.frl_start_m);
@@ -1017,6 +1036,38 @@
     const girderBarCount = Math.max(4, Math.round(Number(bf.nb || bf.n || 8)));
     const girderBarDiaMm = Number(bf.dia || 32);
 
+    const hr = (r && r.hydraulics_resolved && typeof r.hydraulics_resolved === "object") ? r.hydraulics_resolved : null;
+    const _numOr = (...vals) => {
+      for (const v of vals) {
+        if (v != null && v !== "" && Number.isFinite(Number(v))) return Number(v);
+      }
+      return null;
+    };
+    const isRiverOut = hr && hr.is_river != null ? Boolean(hr.is_river) : Boolean(P.river);
+    const hflOut = isRiverOut ? _numOr(hr && hr.hfl_rl_m, hr && hr.hfl_m, hflRL) : null;
+    const lwlOut = isRiverOut ? _numOr(hr && hr.lwl_rl_m, lwlRL) : null;
+    const affluxOut = isRiverOut ? r3(_numOr(hr && hr.afflux_m, scCtx && scCtx.afflux) ?? 0) : 0;
+    const designHflOut = isRiverOut
+      ? (_numOr(hr && hr.design_hfl_rl_m) != null ? r3(_numOr(hr && hr.design_hfl_rl_m)) : (hflOut != null ? r3(hflOut + affluxOut) : null))
+      : null;
+    const vMeanOut = isRiverOut ? _numOr(hr && hr.v_mean_mps, scCtx && scCtx.vEff, P.floodV) : null;
+    const vMaxOut = isRiverOut ? _numOr(hr && hr.v_max_mps, scCtx && scCtx.vMax, vMeanOut != null ? r3(vMeanOut * Math.SQRT2) : null) : null;
+    const floodVOut = isRiverOut ? _numOr(hr && hr.flood_v_mps, vMeanOut, P.floodV) : null;
+    const qEffOut = isRiverOut ? _numOr(hr && hr.q_eff_m3s, scCtx && scCtx.qEff, P.dischargeQ) : null;
+    const qDesignOut = isRiverOut ? _numOr(hr && hr.q_design_m3s, scCtx && scCtx.qDesign) : null;
+    const siltFOut = _numOr(hr && hr.silt_f, P.siltF, 1.0);
+    const effScourOut = isRiverOut ? r3(_numOr(hr && hr.eff_scour_below_bed_m, hr && hr.eff_scour_m, effScour) ?? 0) : 0;
+    const pierScourOut = isRiverOut ? r3(_numOr(hr && hr.pier_scour_rl_m, pierScourRL) ?? pierScourRL) : null;
+    const abutScourOut = isRiverOut ? r3(_numOr(hr && hr.abut_scour_rl_m, abutScourRL) ?? abutScourRL) : null;
+    const scourRlOut = isRiverOut ? r3(_numOr(hr && hr.scour_rl_m, nS > 1 ? pierScourOut : abutScourOut, scourRL) ?? scourRL) : null;
+    const deepestBedOut = r3(_numOr(hr && hr.deepest_bed_rl_m, deepestBed) ?? deepestBed);
+    const simpleDatumOut = r3(_numOr(hr && hr.simple_datum_m, scCtx && scCtx.simpleDatum, simpleDatum) ?? 0);
+    const availVcOut = _numOr(hr && hr.avail_vc_m, scCtx && scCtx.availVC);
+    const reqVcOut = _numOr(hr && hr.req_vc_m, scCtx && scCtx.reqVC);
+    const hydSupportsOut = Array.isArray(hr && hr.supports)
+      ? hr.supports
+      : (scCtx && Array.isArray(scCtx.supportLevels) ? scCtx.supportLevels : rawSls);
+
     const geoOut = {
       schema: "DesignLine.Bridge3DGeometry.v2",
       units: "meters (1.000 = 1000 mm)",
@@ -1076,17 +1127,32 @@
         y_positions_m: bearingYPositions,
       },
       hydraulics_site: {
-        is_river: Boolean(P.river),
+        is_river: isRiverOut,
+        crossing_mode: String((hr && hr.crossing_mode) || P.crossingMode || (pts ? "survey" : "simple")),
+        simple_datum_m: simpleDatumOut,
         min_ch_m: r3(minSiteCh),
         max_ch_m: r3(maxSiteCh),
-        hfl_rl_m: hflRL,
-        lwl_rl_m: lwlRL,
-        deepest_bed_rl_m: r3(deepestBed),
-        eff_scour_m: r3(effScour),
-        scour_rl_m: r3(scourRL),
-        pier_scour_rl_m: r3(pierScourRL),
-        abut_scour_rl_m: r3(abutScourRL),
-        scour_mode: spRaw && spRaw.mode ? spRaw.mode : "manual",
+        hfl_rl_m: hflOut != null ? r3(hflOut) : null,
+        hfl_m: hflOut != null ? r3(hflOut) : null,
+        lwl_rl_m: lwlOut != null ? r3(lwlOut) : null,
+        afflux_m: affluxOut,
+        design_hfl_rl_m: designHflOut,
+        deepest_bed_rl_m: deepestBedOut,
+        v_mean_mps: vMeanOut != null ? r3(vMeanOut) : null,
+        v_max_mps: vMaxOut != null ? r3(vMaxOut) : null,
+        flood_v_mps: floodVOut != null ? r3(floodVOut) : null,
+        q_eff_m3s: qEffOut != null ? r3(qEffOut) : null,
+        q_design_m3s: qDesignOut != null ? r3(qDesignOut) : null,
+        silt_f: siltFOut != null ? r3(siltFOut) : 1.0,
+        eff_scour_m: effScourOut,
+        eff_scour_below_bed_m: effScourOut,
+        scour_rl_m: scourRlOut,
+        pier_scour_rl_m: pierScourOut,
+        abut_scour_rl_m: abutScourOut,
+        scour_mode: String((hr && hr.scour_mode) || (scCtx && scCtx.scourModeEff) || (spRaw && spRaw.mode) || "manual"),
+        avail_vc_m: availVcOut != null ? r3(availVcOut) : null,
+        req_vc_m: reqVcOut != null ? r3(reqVcOut) : null,
+        supports: hydSupportsOut,
         scour_breaks_m: [r3(chBankL), r3(chToeL), r3(chToeR), r3(chBankR)],
         survey_chs: pts ? pts.map(p => Number(p.ch)) : [],
         bed_fn: bedAtCh,
@@ -8427,7 +8493,7 @@
     });
 
     window.addEventListener("dl:context-changed", ev => {
-      if (ev && ev.detail && ev.detail.source === "stage1-calc") return;
+      if (ev && ev.detail && (ev.detail.source === "stage1-calc" || ev.detail.source === "component-shapes")) return;
       _nativePscCagesCache.version++;
       if (state3d.mode === "3d") refreshFromLiveStage1(false);
     });

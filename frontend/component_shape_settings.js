@@ -291,10 +291,59 @@
   }
 
   let current = loadLocal();
+  let _syncingStage1 = false;
+
+  function _syncStage1FromShapes(patch, prevCfg) {
+    if (_syncingStage1 || !patch || typeof patch !== "object") return false;
+    let liveP = null;
+    try {
+      if (typeof P === "object" && P) liveP = P;
+      else if (typeof window !== "undefined" && window.P && typeof window.P === "object") liveP = window.P;
+    } catch (_) {}
+    if (!liveP) return false;
+
+    const CONCRETE_BRGS = ["elastomeric", "pot_ptfe", "spherical"];
+    let changed = false;
+    _syncingStage1 = true;
+    try {
+      if (Object.prototype.hasOwnProperty.call(patch, "bearing_style") && patch.bearing_style != null) {
+        const bs = String(current.bearing_style || "").toLowerCase();
+        if (CONCRETE_BRGS.includes(bs) && liveP.brgType !== bs) {
+          liveP.brgType = bs;
+          changed = true;
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, "approach_slab_len_m") && patch.approach_slab_len_m != null) {
+        const curLen = Number(current.approach_slab_len_m);
+        const prevLen = prevCfg ? Number(prevCfg.approach_slab_len_m) : NaN;
+        if (Number.isFinite(curLen)) {
+          if (curLen <= 0 && liveP.approachSlab !== false) {
+            liveP.approachSlab = false;
+            changed = true;
+          } else if (curLen > 0 && (prevLen <= 0 || Object.keys(patch).length <= 6) && liveP.approachSlab !== true) {
+            liveP.approachSlab = true;
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        if (typeof calc === "function") calc();
+        if (typeof renderInputs === "function") renderInputs();
+        if (typeof renderBody === "function") renderBody();
+      }
+    } catch (_) {
+    } finally {
+      _syncingStage1 = false;
+    }
+    return changed;
+  }
 
   function triggerLiveRefresh() {
     try {
       window.dispatchEvent(new CustomEvent("dl-component-shapes-changed", { detail: Object.assign({}, current) }));
+    } catch (_) {}
+    try {
+      window.dispatchEvent(new CustomEvent("dl:context-changed", { detail: { source: "component-shapes" } }));
     } catch (_) {}
     try {
       if (window.DL_3D && typeof window.DL_3D.refresh === "function") {
@@ -1102,10 +1151,12 @@
       wireHandlers(warns);
     }
 
-    function applyLiveDraft(nextDraft) {
+    function applyLiveDraft(nextDraft, explicitPatch) {
+      const prev = Object.assign({}, current);
       draft = normalize(nextDraft);
       current = Object.assign({}, draft);
       saveLocal(current);
+      if (explicitPatch) _syncStage1FromShapes(explicitPatch, prev);
       triggerLiveRefresh();
       renderBody();
     }
@@ -1158,7 +1209,7 @@
           const v = btn.getAttribute("data-val");
           const nxt = Object.assign({}, draft, { [k]: v });
           delete nxt.preset;
-          applyLiveDraft(nxt);
+          applyLiveDraft(nxt, { [k]: v });
         };
       });
 
@@ -1196,9 +1247,10 @@
         rng.onchange = () => {
           if (_rngTimer) { clearTimeout(_rngTimer); _rngTimer = null; }
           const k = rng.getAttribute("data-range-key");
-          const nxt = Object.assign({}, draft, { [k]: Number(rng.value) });
+          const nv = Number(rng.value);
+          const nxt = Object.assign({}, draft, { [k]: nv });
           delete nxt.preset;
-          applyLiveDraft(nxt);
+          applyLiveDraft(nxt, { [k]: nv });
         };
       });
 
@@ -1238,10 +1290,12 @@
     validateCombinations,
     computeShapeQuantities,
     set: async function (patch) {
+      const prev = Object.assign({}, current);
       const nxt = Object.assign({}, current, patch || {});
       if (!patch || !patch.preset) delete nxt.preset;
       current = normalize(nxt);
       saveLocal(current);
+      _syncStage1FromShapes(patch, prev);
       triggerLiveRefresh();
       await persistToServer(current, false);
       return Object.assign({}, current);

@@ -30,7 +30,7 @@ def isolated_cloud_scope():
 
 
 def test_version_and_protected_base_html():
-    assert APP_VERSION == "6.88.0"
+    assert tuple(int(x) for x in APP_VERSION.split(".")[:3]) >= (6, 88, 0)
     base_html = PROJECT_ROOT / "assets" / "Design Line Smart Bridge.html"
     assert base_html.stat().st_size == 809216
 

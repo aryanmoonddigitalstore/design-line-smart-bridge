@@ -745,13 +745,17 @@
     const maxCh = pts ? Math.max(pts[pts.length - 1].ch, x0Geo + Lt + 11) : x0Geo + Lt + 11;
     const spanCh = Math.max(12, maxCh - minCh);
 
-    const allGL = pts ? pts.map(p => p.gl) : [0, 0.6];
+    const bedBase = (scCtx && scCtx.deepestBed != null)
+      ? Number(scCtx.deepestBed)
+      : ((scCtx && scCtx.simpleDatum != null) ? Number(scCtx.simpleDatum) : 0);
+    const simpleBankOff = P.river ? 1.4 : 0.0;
+    const allGL = pts ? pts.map(p => p.gl) : [bedBase, bedBase + simpleBankOff];
     const maxGL = Math.max(...allGL);
-    const sls = scCtx ? scCtx.supportLevels : spanX.map((xm, i) => ({ name: i === 0 ? "A1" : i === nS ? "A2" : "P" + i, chainage_m: x0Geo + xm, frl_m: P.H, gl_m: 0 }));
+    const sls = scCtx ? scCtx.supportLevels : spanX.map((xm, i) => ({ name: i === 0 ? "A1" : i === nS ? "A2" : "P" + i, chainage_m: x0Geo + xm, frl_m: P.H, gl_m: bedBase }));
     const allFRL = sls.map(sl => sl.frl_m);
     const maxFRL = Math.max(...allFRL);
     const effScourDraw = (scCtx && scCtx.effScour != null) ? scCtx.effScour : (+P.scour || 0);
-    const pierScourZ = (scCtx && scCtx.pierScourRL != null) ? scCtx.pierScourRL : ((pts ? Math.min(...allGL) : (P.river ? -0.8 : 0)) - effScourDraw);
+    const pierScourZ = (scCtx && scCtx.pierScourRL != null) ? scCtx.pierScourRL : ((pts ? Math.min(...allGL) : bedBase) - effScourDraw);
     const minFoundRL = Math.min(...sls.map(sl => (sl.founding_rl_m != null ? sl.founding_rl_m : sl.gl_m - 3)));
     const minCapTopRL = Math.min(...sls.map(sl => (sl.cap_top_rl_m != null ? sl.cap_top_rl_m - 3.5 : 1e9)));
     const clampFoundZ = Math.min(Math.max(pierScourZ - 6.5, minFoundRL), minCapTopRL);
@@ -762,7 +766,7 @@
     );
     const zMaxDeck = pts
       ? Math.max(maxFRL + extraTop + 2.2, maxGL + extraTop + 5.8, (scCtx && scCtx.hfl != null ? scCtx.hfl + extraTop + 7.5 : -1e9))
-      : Math.max(maxFRL + extraTop + 2.2, 14.0 + extraTop);
+      : Math.max(maxFRL + extraTop + 2.2, maxGL + extraTop + 5.8);
 
     const axL = 52, axR = 734, axT = 46, axB = 342;
     const px = ch => axL + ((ch - minCh) / spanCh) * (axR - axL);
@@ -800,21 +804,21 @@
           }
         }
       }
-      if (!P.river) return 0;
+      if (!P.river) return bedBase;
       const t = (ch - x0Geo) / Math.max(1, Lt);
-      if (t <= 0.08 || t >= 0.92) return 0.6;
-      if (t <= 0.28) return 0.6 - ((t - 0.08) / 0.2) * 1.4;
-      if (t >= 0.72) return 0.6 - ((0.92 - t) / 0.2) * 1.4;
-      return -0.8;
+      if (t <= 0.08 || t >= 0.92) return bedBase + simpleBankOff;
+      if (t <= 0.28) return bedBase + simpleBankOff * (1 - (t - 0.08) / 0.2);
+      if (t >= 0.72) return bedBase + simpleBankOff * (1 - (0.92 - t) / 0.2);
+      return bedBase;
     };
 
     // 1. River Water Polygon (drawn first so natural banks clip left/right)
     if (P.river && scCtx && scCtx.hfl != null) {
-      const yHfl = py(scCtx.hfl), yLow = pts ? py(scCtx.deepestBed) : py(-0.8);
+      const yHfl = py(scCtx.hfl), yLow = py((scCtx && scCtx.deepestBed != null) ? scCtx.deepestBed : bedBase);
       if (yLow > yHfl) {
         s += `<rect x="${axL}" y="${yHfl.toFixed(1)}" width="${axR - axL}" height="${(yLow - yHfl).toFixed(1)}" fill="url(#dlWaterGrad)"/>`;
         s += `<line x1="${axL}" y1="${yHfl.toFixed(1)}" x2="${axR}" y2="${yHfl.toFixed(1)}" stroke="#0284c7" stroke-width="1.3" stroke-dasharray="6 3"/>`;
-        if (scCtx.lwl != null) {
+        if (scCtx.lwl != null && Number(scCtx.lwl) <= Number(scCtx.hfl)) {
           const yLwl = py(scCtx.lwl);
           s += `<line x1="${axL}" y1="${yLwl.toFixed(1)}" x2="${axR}" y2="${yLwl.toFixed(1)}" stroke="#0284c7" stroke-opacity=".5" stroke-width="1" stroke-dasharray="2 4"/>`;
         }
@@ -838,7 +842,7 @@
 
     if (P.groundMode === "borehole" && Array.isArray(P.boreholeLayers) && P.boreholeLayers.length) {
       const cols = ["#fef3c7", "#fde68a", "#d6d3d1", "#94a3b8", "#64748b"];
-      const refTop = scCtx ? scCtx.deepestBed : 0;
+      const refTop = (scCtx && scCtx.deepestBed != null) ? scCtx.deepestBed : bedBase;
       P.boreholeLayers.forEach((ly, idx) => {
         const y1 = py(refTop - (+ly.from_m || 0)), y2 = py(refTop - (+ly.to_m || 0));
         if (y2 <= axB && y1 >= axT) {
@@ -1375,11 +1379,36 @@
         ? (scCtx.waterLeftCh + scCtx.waterRightCh) / 2
         : (x0Geo + Lt * 0.5);
       const vcBay = candBays.reduce((best, cur) => (Math.abs(cur.midChI - waterMid) < Math.abs(best.midChI - waterMid) ? cur : best), candBays[0]);
-      const ySof = py(sls[vcBay.i].frl_m - D), yW = py(scCtx.hfl);
-      const vcOk = scCtx.availVC == null || scCtx.availVC >= scCtx.reqVC;
+      // HYD-04: Measure VC from true girder soffit (including wearing coat) down to Design HFL (HFL + afflux)
+      const hydRes = r.hydraulics_resolved || null;
+      const wcT = (scCtx && scCtx.wcUsed != null && Number.isFinite(Number(scCtx.wcUsed)))
+        ? Number(scCtx.wcUsed)
+        : ((P && P.midasWcMm != null && Number.isFinite(Number(P.midasWcMm))) ? Number(P.midasWcMm) / 1000 : 0.065);
+      const slVc = sls[vcBay.i];
+      const soffitZ = (slVc && slVc.soffit_m != null && Number.isFinite(Number(slVc.soffit_m)))
+        ? Number(slVc.soffit_m)
+        : (slVc.frl_m - D - wcT);
+      const affluxVal = (hydRes && hydRes.afflux_m != null && Number.isFinite(Number(hydRes.afflux_m)))
+        ? Number(hydRes.afflux_m)
+        : (scCtx && scCtx.afflux != null && Number.isFinite(Number(scCtx.afflux)) ? Number(scCtx.afflux) : 0);
+      const designHfl = (hydRes && hydRes.design_hfl_rl_m != null && Number.isFinite(Number(hydRes.design_hfl_rl_m)))
+        ? Number(hydRes.design_hfl_rl_m)
+        : (Number(scCtx.hfl) + Math.max(0, affluxVal));
+      const ySof = py(soffitZ), yW = py(scCtx.hfl), yDesignHfl = py(designHfl);
+      const vcValM = (hydRes && hydRes.avail_vc_m != null && Number.isFinite(Number(hydRes.avail_vc_m)))
+        ? Number(hydRes.avail_vc_m)
+        : (scCtx.availVC != null && Number.isFinite(Number(scCtx.availVC))
+            ? Number(scCtx.availVC)
+            : +(soffitZ - designHfl).toFixed(2));
+      const reqVcM = (hydRes && hydRes.req_vc_m != null && Number.isFinite(Number(hydRes.req_vc_m)))
+        ? Number(hydRes.req_vc_m)
+        : scCtx.reqVC;
+      const vcOk = vcValM == null || reqVcM == null || vcValM >= reqVcM;
       const xVcPx = clamp(vcBay.leftWall + vcBay.wPx * (candBays.length >= 2 ? 0.32 : 0.36), vcBay.leftWall + 6, Math.max(vcBay.leftWall + 8, vcBay.rightWall - 46));
-      if (yW > ySof + 6) {
-        s += dimV(xVcPx, ySof, yW, `VC ${scCtx.availVC != null ? f2d(scCtx.availVC) + "m" : "OK"}`, "r", vcOk ? "var(--green)" : "var(--red)");
+      if (yDesignHfl > ySof + 6) {
+        s += dimV(xVcPx, ySof, yDesignHfl, `VC ${vcValM != null ? f2d(vcValM) + "m" : "OK"}`, "r", vcOk ? "var(--green)" : "var(--red)");
+      } else if (vcValM != null) {
+        s += `<text x="${(xVcPx + 4).toFixed(1)}" y="${(ySof + 9).toFixed(1)}" font-size="8.6" font-weight="800" text-anchor="start" fill="${vcOk ? "var(--green)" : "var(--red)"}" stroke="var(--panel)" stroke-width="2.6" paint-order="stroke">VC ${f2d(vcValM)}m</text>`;
       }
       // Place HFL triangle in a different wet bay if available (with >=76px room), or cleanly separated right/left inside vcBay!
       const otherWet = candBays.filter(b => b.i !== vcBay.i && b.wPx >= 76);
@@ -1395,7 +1424,8 @@
           ? (xVcPx + 62)
           : clamp(vcBay.leftWall + 10, axL + 60, Math.max(axL + 60, vcBay.rightWall - 68));
       }
-      if (yW < py(scCtx.deepestBed) - 4) {
+      const bedDeepRef = (scCtx && scCtx.deepestBed != null) ? scCtx.deepestBed : bedBase;
+      if (yW < py(bedDeepRef) - 4) {
         s += waterTriangle(clamp(xHflPx, axL + 58, axR - 86), yW, `HFL ${f2d(scCtx.hfl)} m`);
       }
     }
@@ -1727,7 +1757,13 @@
     if (!f) return "";
     const rLive = (typeof res !== "undefined" && res) ? res : null;
     const scLive = rLive && rLive.siteCtx;
-    const isAbutF = Boolean(rLive && rLive.ab && rLive.ab.f === f);
+    const isAbutF = Boolean(
+      rLive && (
+        (rLive.ab && rLive.ab.f === f) ||
+        (rLive.abL && rLive.abL.f === f) ||
+        (rLive.abR && rLive.abR.f === f)
+      )
+    );
     const pTPlan = String((rLive && rLive.pier && rLive.pier.ptype) || (typeof P !== "undefined" && P && P.pier) || "wall").toLowerCase();
 
     // [#1] Road CL is Horizontal -> `pw` = Longitudinal along bridge span (X), `ph` = Transverse across bridge width (Y)!
@@ -1761,13 +1797,40 @@
     }
 
     // Resolve TRUE active scour depth below local GL (Survey IRC:78 Auto Lacey or Simple Manual)
+    // HYD-12: Dry / outside-river abutments have NO river scour — never draw a red scour line or false "(ABOVE SCOUR!)" alarm!
+    const allAbSls = (scLive && Array.isArray(scLive.supportLevels) && scLive.supportLevels.length >= 2)
+      ? [scLive.supportLevels[0], scLive.supportLevels[scLive.supportLevels.length - 1]]
+      : [];
+    const targetAbSls = !isAbutF ? [] : (
+      (rLive && rLive.abL && rLive.abL.f === f && (!rLive.abR || rLive.abR.f !== f) && allAbSls.length >= 1)
+        ? [allAbSls[0]]
+        : ((rLive && rLive.abR && rLive.abR.f === f && (!rLive.abL || rLive.abL.f !== f) && allAbSls.length >= 2)
+            ? [allAbSls[1]]
+            : allAbSls)
+    );
+    const allAbutsOutsideOrDry = Boolean(
+      isAbutF && targetAbSls.length > 0 && targetAbSls.every(sl => sl && (sl.abut_outside_river === true || sl.scour_rl_m == null))
+    );
     let scourVal = 0;
-    if (scLive && scLive.isSurvey && typeof P !== "undefined" && P && P.river) {
-      if (isAbutF && scLive.abutScourRL != null && scLive.supportLevels && scLive.supportLevels.length) {
-        const abGlMax = Math.max(scLive.supportLevels[0].gl_m, scLive.supportLevels[scLive.supportLevels.length - 1].gl_m);
-        scourVal = Math.max(0, +(abGlMax - scLive.abutScourRL).toFixed(2));
+    if (allAbutsOutsideOrDry) {
+      scourVal = 0;
+    } else if (scLive && scLive.isSurvey && typeof P !== "undefined" && P && P.river) {
+      if (isAbutF && targetAbSls.length) {
+        const wetAbSls = targetAbSls.filter(sl => sl && sl.abut_outside_river !== true && sl.scour_rl_m != null);
+        if (wetAbSls.length) {
+          scourVal = Math.max(0, ...wetAbSls.map(sl => +((Number(sl.gl_m) || 0) - Number(sl.scour_rl_m)).toFixed(2)));
+        } else {
+          scourVal = 0;
+        }
       } else if (scLive.effScour > 0) {
         scourVal = +scLive.effScour;
+      }
+    } else if (isAbutF && targetAbSls.length) {
+      const wetAbSls = targetAbSls.filter(sl => sl && sl.abut_outside_river !== true && sl.scour_rl_m != null);
+      if (wetAbSls.length) {
+        scourVal = Math.max(0, ...wetAbSls.map(sl => +((Number(sl.gl_m) || 0) - Number(sl.scour_rl_m)).toFixed(2)));
+      } else if (f && f.scour > 0) {
+        scourVal = +f.scour;
       }
     } else if (f && f.scour > 0) {
       scourVal = +f.scour;
@@ -2058,8 +2121,8 @@
         else if (rLive.P && rLive.P.type === "boxb") sk.innerHTML = proSketchBox(rLive);
         else sk.innerHTML = proSketch(rLive);
       }
-      if (typeof tab !== "undefined" && tab === "found" && typeof render === "function") {
-        render();
+      if (typeof tab !== "undefined" && tab === "found" && typeof renderBody === "function") {
+        renderBody();
       }
     } catch (e) { console.error("[diagrams_pro redraw]", e); }
   }

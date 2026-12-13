@@ -141,16 +141,17 @@ def compute_deep_engineering_calcs(
     ]
 
     # 2. Deep Hydraulics & Hydrodynamic Water Current (IRC:5, IRC:6 Cl. 210, IRC:78)
+    # HYD-02 / HYD-19: Use UN-AUGMENTED input Q_in for Pw_lacey = 4.8*sqrt(Q) and fallback V_mean = Q / (Le*y) (not augmented Q_des!)
     Q = float(hyd["Q"])
-    Pw_lacey = round(4.8 * math.sqrt(max(1.0, Q)), 2) if ctx.is_river else 0.0
+    Q_in = float(hyd.get("Q_input") or 0.0) or Q
+    Pw_lacey = round(4.8 * math.sqrt(max(1.0, Q_in)), 2) if (ctx.is_river and Q_in > 0.0) else 0.0
     L_eff_w = round(float(hyd.get("L_eff") or max(10.0, L_tot * 0.88)), 2)
     depth_flow = round(max(1.5, float(ctx.hfl_m) - float(ctx.bed_m)), 2) if ctx.is_river else 0.0
-    # Stage-1 velocity V = Q / A over the surveyed section when available (same value the app checks); else the
-    # rectangular estimate Q / (Le x y).
-    V_mean = round(float(hyd.get("V") or 0.0) or (Q / max(1.0, L_eff_w * max(1.0, depth_flow))), 2) if ctx.is_river else 0.0
+    # Stage-1 velocity V = Q / A over the surveyed section when available (same value the app checks); else Q_in / (Le x y).
+    V_mean = round(float(hyd.get("V") or 0.0) or (Q_in / max(1.0, L_eff_w * max(1.0, depth_flow))), 2) if ctx.is_river else 0.0
     V_max = round(math.sqrt(2.0) * V_mean, 2) if ctx.is_river else 0.0
-    K_drag = 0.66 if ctx.pier_type != "wall" else 0.78  # Circular / semicircular cutwater
-    P_water_kpa = round(0.51 * K_drag * (V_max ** 2), 2) if ctx.is_river else 0.0
+    K_drag = float(hyd.get("water_drag_k") or 0.0) or (0.66 if ctx.pier_type != "wall" else 0.66)
+    P_water_kpa = round(0.510 * K_drag * (V_max ** 2), 2) if ctx.is_river else 0.0
     F_water_pier = round(0.5 * P_water_kpa * (float(ctx.pier_dia_mm) / 1000.0) * depth_flow * max(1, int(ctx.pier_col_count)), 1) if ctx.is_river else 0.0
     # Molesworth Afflux check
     area_unob = max(10.0, L_eff_w * max(1.0, depth_flow))

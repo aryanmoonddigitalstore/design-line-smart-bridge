@@ -980,45 +980,72 @@ def _compute_engineering_dossier_data(
     # V = Q / A from the surveyed section, Le, Lacey dsm, Molesworth afflux and the vertical clearance including afflux.
     # The report used to recompute these with its own assumptions (Q = 850 m3/s default because it read `P.Q`, silt
     # factor from `P.f`, Le = 0.88 L, rectangular V), so it disagreed with the app and the drawings.
+    # HYD-10 / HYD-19: Consume canonical Stage-1 hydraulics_resolved SSOT first (never leak Simple-mode Q=420 or contradict manual scour!)
     sc_h = res.get("siteCtx") if isinstance(res.get("siteCtx"), dict) else {}
-    hyd_src = "Stage-1 site context"
-    q_in = _f(sc_h.get("qEff"), 0.0) or _f(P.get("dischargeQ"), 0.0)
-    silt_f = _f(P.get("siltF"), 0.0) or 1.0
-    if ctx.is_river and _f(sc_h.get("laceyDsm"), 0.0) > 0 and _f(sc_h.get("qDesign"), 0.0) > 0 and _f(sc_h.get("leEff"), 0.0) > 0:
-        Q_des = _f(sc_h.get("qDesign"), 0.0)
-        L_waterway = _f(sc_h.get("leEff"), 0.0)
-        Db = Q_des / L_waterway
-        dsm = _f(sc_h.get("laceyDsm"), 0.0)
+    hyd_ssot = res.get("hydraulics_resolved") if isinstance(res.get("hydraulics_resolved"), dict) else {}
+    _is_surv_rep = bool(hyd_ssot.get("is_survey")) if "is_survey" in hyd_ssot else bool(sc_h.get("isSurvey") or str(P.get("crossingMode") or "simple").lower() == "survey")
+    _scour_mode_rep = str(hyd_ssot.get("scour_mode") or sc_h.get("scourModeEff") or ("auto" if _is_surv_rep else "manual")).lower()
+    hyd_src = "Stage-1 hydraulics_resolved" if hyd_ssot else "Stage-1 site context"
+    if not ctx.is_river:
+        q_in = 0.0
+    elif hyd_ssot.get("q_eff_m3s") is not None:
+        q_in = _f(hyd_ssot.get("q_eff_m3s"), 0.0)
+    elif _f(sc_h.get("qEff"), 0.0) > 0:
+        q_in = _f(sc_h.get("qEff"), 0.0)
+    elif _is_surv_rep:
+        q_in = _f(P.get("dischargeQ"), 0.0)
+    else:
+        q_in = 0.0  # Simple mode: never leak hidden Survey default dischargeQ=420!
+    silt_f = _f(hyd_ssot.get("silt_f"), _f(P.get("siltF"), 0.0)) or 1.0
+    if ctx.is_river and _scour_mode_rep == "auto" and _f(sc_h.get("laceyDsm"), 0.0) > 0 and _f(sc_h.get("qDesign"), 0.0) > 0 and _f(sc_h.get("leEff"), 0.0) > 0:
+        Q_des = _f(hyd_ssot.get("q_design_m3s"), _f(sc_h.get("qDesign"), 0.0))
+        L_waterway = _f(hyd_ssot.get("le_eff_m"), _f(sc_h.get("leEff"), 0.0))
+        Db = Q_des / max(1.0, L_waterway)
+        dsm = _f(hyd_ssot.get("lacey_dsm_m"), _f(sc_h.get("laceyDsm"), 0.0))
+        scour_pier_calc = round(2.0 * dsm, 2)
+        _ab_mult_rep = _f(hyd_ssot.get("abut_scour_mult"), 2.0 if str(P.get("abutType") or "").lower() == "spill" else 1.27)
+        scour_abut_calc = round(_ab_mult_rep * dsm, 2)
+    elif ctx.is_river and _scour_mode_rep == "manual":
+        # HYD-19: Manual scour active — keep scour_pier_calc / scour_abut_calc 100% consistent with MSL (no Lacey contradiction!)
+        hyd_src = f"Stage-1 Manual Scour ({'Survey' if _is_surv_rep else 'Simple'} Mode)"
+        Q_des = _f(hyd_ssot.get("q_design_m3s"), _f(sc_h.get("qDesign"), q_in * 1.30 if q_in > 0 else 0.0))
+        L_waterway = _f(hyd_ssot.get("le_eff_m"), _f(sc_h.get("leEff"), max(L_tot * 0.88, 10.0)))
+        Db = Q_des / max(1.0, L_waterway) if Q_des > 0 else 0.0
+        dsm = _f(hyd_ssot.get("lacey_dsm_m"), 0.0)
+        _man_sc = _f(hyd_ssot.get("eff_scour_below_bed_m"), _f(sc_h.get("effScour"), _f(P.get("scour"), 4.0)))
+        scour_pier_calc = round(max(0.0, float(ctx.hfl_m) - float(ctx.pier_scour_rl_m)), 2) if float(ctx.hfl_m) > float(ctx.pier_scour_rl_m) else round(_man_sc, 2)
+        scour_abut_calc = round(max(0.0, float(ctx.hfl_m) - float(ctx.abut_scour_rl_m)), 2) if float(ctx.hfl_m) > float(ctx.abut_scour_rl_m) else round(_man_sc * 0.635, 2)
     elif ctx.is_river and q_in > 0:
-        # Simple (non-survey) mode with a discharge given: same IRC:78 formulas, Le from the bridge length is NOT the
-        # engine's basis, so the result is marked unverified.
         hyd_src = "Recomputed (no surveyed section): unverified"
         q_fac = 1.30 if q_in <= 500 else (1.30 - 0.10 * (q_in - 500) / 2500 if q_in <= 3000 else (1.20 - 0.10 * (q_in - 3000) / 7000 if q_in <= 10000 else 1.10))
         Q_des = q_in * q_fac
         L_waterway = max(L_tot * 0.88, 10.0)
         Db = Q_des / L_waterway
         dsm = 1.34 * ((Db ** 2) / max(0.4, silt_f)) ** (1.0 / 3.0)
+        scour_pier_calc = round(2.0 * dsm, 2)
+        scour_abut_calc = round(1.27 * dsm, 2)
     else:
         hyd_src = "Not in the provided input" if ctx.is_river else "Dry crossing"
         Q_des, L_waterway, Db, dsm = 0.0, max(L_tot * 0.88, 10.0), 0.0, 0.0
-    scour_pier_calc = round(2.0 * dsm, 2) if ctx.is_river else 0.0
-    scour_abut_calc = round(1.27 * dsm, 2) if ctx.is_river else 0.0
+        scour_pier_calc = 0.0
+        scour_abut_calc = 0.0
     soffit_rl = float(ctx.frl_m) - D_sup - wc
-    afflux_sc = _f(sc_h.get("afflux"), 0.0) if ctx.is_river else 0.0
+    afflux_sc = _f(hyd_ssot.get("afflux_m"), _f(sc_h.get("afflux"), 0.0)) if ctx.is_river else 0.0
     vc_avail = round(soffit_rl - float(ctx.hfl_m) - afflux_sc, 2) if ctx.is_river else round(soffit_rl - float(ctx.bed_m), 2)
-    # IRC:5 Cl. 106.2.1 minimum vertical clearance table
+    # HYD-19: IRC:5 Cl. 106.2.1 minimum vertical clearance table uses UN-AUGMENTED discharge q_in (not augmented Q_des!)
+    _q_for_vc = q_in if q_in > 0 else Q_des
     if not ctx.is_river:
         vc_req = 5.50  # Highway / ROB minimum clearance
-    elif Q_des <= 30:
+    elif _q_for_vc <= 30:
         vc_req = 0.60
-    elif Q_des <= 300:
+    elif _q_for_vc <= 300:
         vc_req = 0.90
-    elif Q_des <= 3000:
+    elif _q_for_vc <= 3000:
         vc_req = 1.20
     else:
         vc_req = 1.50
-    if ctx.is_river and _f(sc_h.get("reqVC"), 0.0) > 0:
-        vc_req = _f(sc_h.get("reqVC"), vc_req)
+    if ctx.is_river and _f(hyd_ssot.get("req_vc_m"), _f(sc_h.get("reqVC"), 0.0)) > 0:
+        vc_req = _f(hyd_ssot.get("req_vc_m"), _f(sc_h.get("reqVC"), vc_req))
 
     # Unit Load Calculations (IRC:6-2017)
     gamma_c = 25.0  # kN/m3 RCC / PSC
@@ -1337,8 +1364,13 @@ def _compute_engineering_dossier_data(
     abut_n_wells = max(1, int(getattr(ctx.raw, "abut_n_wells", 1)))
     abut_well_area = abut_n_wells * (math.pi / 4.0) * (abut_well_od ** 2)
     abut_well_z = abut_n_wells * (math.pi / 32.0) * (abut_well_od ** 3)
-    abut_well_grip = round(max(0.0, float(ctx.abut_scour_rl_m if ctx.is_river else ctx.bank_gl_m) - float(ctx.abut_founding_rl_m)), 2)
-    abut_well_req_grip = round(max(2.0, (float(ctx.hfl_m) - float(ctx.abut_scour_rl_m)) / 3.0) if ctx.is_river else 2.0, 2)
+    # HYD-12: Respect abut_outside_river on dry-bank abutments (do not penalize dry bank well/pile grip with river scour!)
+    _rep_sups = list(hyd_ssot.get("supports") or sc_h.get("supportLevels") or [])
+    _ab_sups_rep = [_rep_sups[0], _rep_sups[-1]] if len(_rep_sups) >= 2 else []
+    _all_ab_outside_river = bool(_ab_sups_rep) and all(bool(s.get("abut_outside_river")) for s in _ab_sups_rep if isinstance(s, dict))
+    _ab_in_river_rep = bool(ctx.is_river and not _all_ab_outside_river)
+    abut_well_grip = round(max(0.0, float(ctx.abut_scour_rl_m if _ab_in_river_rep else ctx.bank_gl_m) - float(ctx.abut_founding_rl_m)), 2)
+    abut_well_req_grip = round(max(2.0, (float(ctx.hfl_m) - float(ctx.abut_scour_rl_m)) / 3.0) if _ab_in_river_rep else 2.0, 2)
     M_ab_cg_norm_tot = (V_ab_m * (B_base / 2.0) - M_res_norm + M_ot_norm) * L_base
     M_ab_cg_seis_tot = (V_ab_seis_m * (B_base / 2.0) - M_res_seis + M_ot_seis) * L_base
     abut_well_pmax = round((V_ab_m * L_base) / abut_well_area + abs(M_ab_cg_norm_tot) / max(0.5, abut_well_z), 1)
@@ -1387,9 +1419,9 @@ def _compute_engineering_dossier_data(
     res_ab_f_dict = ((res.get("ab") or {}).get("f") or {}) if isinstance(res.get("ab"), dict) else {}
     ab_s1_qa = _f(res_ab_f_dict.get("Qa"), 0.0)
     ab_s1_le = _f(res_ab_f_dict.get("Le"), 0.0)
-    ab_msl_rl = float(ctx.abut_scour_rl_m if ctx.is_river else ctx.bank_gl_m)
+    ab_msl_rl = float(ctx.abut_scour_rl_m if _ab_in_river_rep else ctx.bank_gl_m)
     ab_embed_m = ab_s1_le if ab_s1_le > 0.0 else max(0.0, min(float(ctx.abut_cap_bot_m), ab_msl_rl) - float(ctx.abut_founding_rl_m))
-    ab_msl_depth_gl = max(0.0, float(ctx.bank_gl_m) - ab_msl_rl) if ctx.is_river else max(0.0, float(ctx.bank_gl_m) - float(ctx.abut_cap_bot_m))
+    ab_msl_depth_gl = max(0.0, float(ctx.bank_gl_m) - ab_msl_rl) if _ab_in_river_rep else max(0.0, float(ctx.bank_gl_m) - float(ctx.abut_cap_bot_m))
     ab_pile_geo = _compute_pile_geotech_capacity(
         ab_pile_d, ab_embed_m, soil_prof, msl_depth_below_gl_m=ab_msl_depth_gl, stage1_qa_kn=ab_s1_qa,
     )
@@ -1562,9 +1594,9 @@ def _compute_engineering_dossier_data(
             "c_adh_kpa": c_adh_kpa,
         },
         "seismic": {"zone": zone_int, "Z": Z_val, "I": imp_I, "R": R_sub, "Sa_g": Sa_g, "ah": ah_horiz, "av": av_vert},
-        "hydraulics": {"Q": Q_des, "Q_input": q_in, "f": silt_f, "Db": round(Db, 2), "dsm": round(dsm, 2), "scour_pier": scour_pier_calc, "scour_abut": scour_abut_calc, "soffit_rl": round(soffit_rl, 2), "vc_avail": vc_avail, "vc_req": vc_req,
-                       "source": hyd_src, "L_eff": round(L_waterway, 2), "V": _f(sc_h.get("vEff"), 0.0), "afflux": afflux_sc,
-                       "area_unob": _f(sc_h.get("areaUnobstructed"), 0.0), "area_ob": _f(sc_h.get("areaObstructed"), 0.0), "q_fac": _f(sc_h.get("qFac"), 0.0)},
+        "hydraulics": {"Q": Q_des, "Q_input": q_in, "f": silt_f, "Db": round(Db, 2), "dsm": round(dsm, 2), "scour_pier": scour_pier_calc, "scour_abut": scour_abut_calc, "scour_mode": _scour_mode_rep, "soffit_rl": round(soffit_rl, 2), "vc_avail": vc_avail, "vc_req": vc_req,
+                       "source": hyd_src, "L_eff": round(L_waterway, 2), "V": _f(hyd_ssot.get("v_mean_mps"), _f(sc_h.get("vEff"), 0.0)), "water_drag_k": _f(hyd_ssot.get("water_drag_k"), 0.0), "afflux": afflux_sc,
+                       "area_unob": _f(sc_h.get("areaUnobstructed"), 0.0), "area_ob": _f(sc_h.get("areaObstructed"), 0.0), "q_fac": _f(hyd_ssot.get("q_fac"), _f(sc_h.get("qFac"), 0.0))},
         "loads": {"w_slab": w_slab, "w_girder": w_girder_tot, "w_diaph": w_diaph, "w_dl": w_dl_tot, "w_wc": w_wc, "w_cb": w_cb, "w_fp": w_fp, "w_sidl": w_sidl_tot, "imp_a": imp_class_a, "imp_70r": imp_70r, "H_brk": H_brk_total, "H_wind": H_wind_total, "H_seis_x": H_seis_x, "H_seis_y": H_seis_y},
         "super": {"Mu_uls": Mu_uls_g, "Mu_load": Mu_uls_load, "Vu_uls": Vu_uls_g, "Vu_load": Vu_uls_load, "comp_label": super_comp_label, "stations": super_stations, "seg_audit": seg_audit},
         "deck": {"s_eff": round(s_eff, 3), "d_eff": round(d_slab_eff, 1), "M_dl": M_slab_dl, "M_ll": M_slab_ll, "Mu": Mu_slab, "ast_req": ast_slab_req, "ast_prov": ast_slab_prov, "dia": d_dia, "spacing": d_sp, "sigma_s": sigma_s_slab, "wk": wk_slab},
