@@ -179,36 +179,62 @@ def build_pile_pier_spec(
     if 0.0 < girder_spacing < 20.0:
         girder_spacing *= 1000.0
 
-    D_pile = float(ov.get("D_pile") or ov.get("pileDia") or P.get("pileDia") or P.get("pDia") or 1200.0)
-    if D_pile < 20.0:
-        D_pile *= 1000.0
-    D_pile = round(max(800.0, min(1800.0, D_pile)))
-
-    S_pile = round(float(ov.get("S_pile") or (3.0 * D_pile)))
-    e_pile = round(float(ov.get("e_pile") or max(650.0, round(0.625 * D_pile / 50.0) * 50.0)))
-    N_px = max(2, min(3, int(ov.get("N_px") or P.get("pileRowsPier") or 2)))
-    N_py = max(2, min(6, int(ov.get("N_py") or max(3, int(math.ceil((deck_w - 2.0 * e_pile) / S_pile)) + 1))))
-    L_pcap_LL = round((N_px - 1) * S_pile + 2.0 * e_pile)
-    W_pcap_TT = round((N_py - 1) * S_pile + 2.0 * e_pile)
-    D_pcap = round(float(ov.get("D_pcap") or ov.get("pcD") or max(1400.0, round(1.5 * D_pile / 50.0) * 50.0)))
-    L_pile = float(ov.get("L_pile") or ov.get("pileLen") or P.get("pileLen") or 21000.0)
-    if L_pile < 100.0:
-        L_pile *= 1000.0
-    L_pile = round(L_pile)
-
-    # 3D-Synced Pier Shape, Cutwater, Cap Profile & Foundation Type (Canonical Resolver — 1:1 3D Parity!)
-    from app.component_shape_settings import compute_auto_pier_wall_dims, resolve_bridge_3d_to_2d_state
+    # 3D-Synced Pier Shape, Cutwater, Cap Profile & Foundation Type + Live Foundation Dims (K-236 1:1 Parity!)
+    from app.component_shape_settings import (
+        compute_auto_pier_wall_dims,
+        parse_pile_dia_from_found_key,
+        resolve_bridge_3d_to_2d_state,
+        resolve_live_foundation_dims,
+    )
+    geo3d_in = ov.get("geometry_3d") if isinstance(ov.get("geometry_3d"), dict) else None
     pr_res = (app_res.get("pier") if isinstance(app_res, dict) and isinstance(app_res.get("pier"), dict) else {})
     pr_f_res = (
         pr_res.get("fnd")
         if isinstance(pr_res.get("fnd"), dict)
         else (pr_res.get("f") if isinstance(pr_res.get("f"), dict) else {})
     )
+    _pf_live = resolve_live_foundation_dims(app_P=P, app_res=app_res, geometry_3d=geo3d_in, is_abut=False)
+    _pf_key_d = parse_pile_dia_from_found_key(P.get("foundPier") or P.get("found"))
+    _raw_dp = (
+        ov.get("D_pile") or ov.get("pileDia")
+        or P.get("pfD") or P.get("pileDia") or P.get("pDia")
+        or _pf_key_d
+        or (_pf_live["pile_dia_mm"] if (app_res or geo3d_in or P.get("foundPier")) else None)
+        or 1200.0
+    )
+    D_pile = float(_raw_dp)
+    if D_pile < 20.0:
+        D_pile *= 1000.0
+    D_pile = round(max(600.0, min(2200.0, D_pile)))
+
+    S_pile = round(float(ov.get("S_pile") or (3.0 * D_pile)))
+    e_pile = round(float(ov.get("e_pile") or max(650.0, round(0.625 * D_pile / 50.0) * 50.0)))
+    _has_live_grid = bool(
+        ov.get("N_px") or ov.get("N_py")
+        or P.get("pfN") or P.get("pfNl") or P.get("pfNt") or P.get("pileRowsPier")
+        or pr_f_res.get("nx") or pr_f_res.get("ny")
+        or (geo3d_in and (geo3d_in.get("piers") or []))
+    )
+    N_px = max(1, min(6, int(ov.get("N_px") or P.get("pileRowsPier") or P.get("pfNl") or (_pf_live["n_long"] if _has_live_grid else 2))))
+    N_py = max(1, min(8, int(ov.get("N_py") or P.get("pfNt") or (_pf_live["n_trans"] if _has_live_grid else max(3, int(math.ceil((deck_w - 2.0 * e_pile) / S_pile)) + 1)))))
+    L_pcap_LL = round(max(2.0 * e_pile, (N_px - 1) * S_pile + 2.0 * e_pile))
+    W_pcap_TT = round(max(2.0 * e_pile, (N_py - 1) * S_pile + 2.0 * e_pile))
+    D_pcap = round(float(ov.get("D_pcap") or ov.get("pcD") or (_pf_live["cap_h_mm"] if (P.get("pfT") or pr_f_res.get("tc") or pr_f_res.get("tf") or geo3d_in) else 0.0) or max(1400.0, round(1.5 * D_pile / 50.0) * 50.0)))
+    L_pile = float(
+        ov.get("L_pile") or ov.get("pileLen")
+        or P.get("pfLen") or P.get("pileLen")
+        or (_pf_live["pile_len_mm"] if (pr_f_res.get("Le") or geo3d_in) else 0.0)
+        or 21000.0
+    )
+    if L_pile < 100.0:
+        L_pile *= 1000.0
+    L_pile = round(L_pile)
+
     s_cfg_in = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else (
         ov.get("shape_cfg") if isinstance(ov.get("shape_cfg"), dict) else None
     )
     resolved = resolve_bridge_3d_to_2d_state(
-        app_P=P, app_res=app_res, component_shapes=s_cfg_in,
+        app_P=P, app_res=app_res, geometry_3d=geo3d_in, component_shapes=s_cfg_in,
         default_pier="wall", default_found="pile",
     )
     s_cfg = resolved["component_shapes"]
@@ -259,12 +285,12 @@ def build_pile_pier_spec(
         pier_wall_cutwater=pier_wall_cutwater,
         found_pier=found_pier,
         pier_pile_dia_mm=D_pile,
-        pier_pile_n_long_in=int(ov.get("N_px") or P.get("pileRowsPier") or 2),
-        pier_pile_n_trans_in=int(ov.get("N_py") or 0),
+        pier_pile_n_long_in=N_px,
+        pier_pile_n_trans_in=N_py if _has_live_grid else 0,
         pile_sp_in_mm=S_pile,
         pile_edge_in_mm=e_pile,
     )
-    if not ov.get("N_py"):
+    if not ov.get("N_py") and not _has_live_grid:
         N_py = int(_pw_pp["pier_pile_n_trans"])
         W_pcap_TT = round((N_py - 1) * S_pile + 2.0 * e_pile)
     W_pier_tot = round(float(ov.get("W_pier_tot") or ov.get("bx") or _pw_pp["pier_cap_l_mm"]))

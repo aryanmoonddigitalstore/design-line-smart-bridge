@@ -823,6 +823,12 @@
       const LsShaft = +Math.max(0, (LsRaw || 0) - capBotBelowGL).toFixed(2);
       const u = _origPileUnit(P0, Dp, Nunit, LsShaft, effCapBelow, ov);
       if (!u) return u;
+      // K-236: Base HTML gridFor(n) returns [nx <= ny] (90 deg flipped vs PGROUP [nx >= ny]).
+      // Always normalize transverse count nx >= longitudinal count ny (and Lx >= Ly) so 2D/3D/CAD never rotate sideways!
+      if (u.nx < u.ny) {
+        const _tmpN = u.nx; u.nx = u.ny; u.ny = _tmpN;
+        const _tmpL = u.Lx; u.Lx = u.Ly; u.Ly = _tmpL;
+      }
       const s = soilOf(P0);
       if (ov && ov.Len) {
         // UI label for pfLen/afLen is "Pile length below the cap (m)" -> total shaft below cap = ov.Len; scoured zone LsShaft has 0 skin friction (IRC:78 Cl. 709.1.4)!
@@ -1163,9 +1169,22 @@
               let nyUse = Math.max(2, Math.min(f.nx || 2, f.ny || 2));
               let nxUse = Math.max(nxReq, Math.max(f.nx || 2, f.ny || 2));
               if (ovpW && ovpW.N) {
-                const nMan = Math.max(4, Math.round(ovpW.N));
-                nyUse = Math.max(2, Math.min(3, Math.floor(Math.sqrt(nMan))));
-                nxUse = Math.max(2, Math.ceil(nMan / nyUse));
+                const nMan = Math.max(2, Math.round(ovpW.N));
+                let bestNy = 1, bestNx = nMan;
+                if (nMan === 4) { bestNy = 2; bestNx = 2; }
+                else if (nMan >= 6) {
+                  let foundDiv = false;
+                  for (let d = Math.floor(Math.sqrt(nMan)); d >= 2; d--) {
+                    if (nMan % d === 0) { bestNy = d; bestNx = nMan / d; foundDiv = true; break; }
+                  }
+                  if (!foundDiv) {
+                    bestNy = Math.max(2, Math.min(4, Math.floor(Math.sqrt(nMan))));
+                    bestNx = Math.max(bestNy, Math.ceil(nMan / bestNy));
+                  }
+                }
+                nyUse = bestNy;
+                nxUse = bestNx;
+                f.sized = true;
               }
               f.nx = nxUse;
               f.ny = nyUse;
@@ -1237,6 +1256,42 @@
       const ova = typeof fov === "function" ? fov(P0, "a") : {};
       // 1. Preserve Add-Margin embedment for abutment piles (base HTML L740 shrank Le when ova.m > 1!)
       if (ab.kind === "pile") {
+        // K-236: When user explicitly sets manual abutment pile count (afN), pick an exact grid (nx >= ny, nx*ny == afN when factorable)
+        // instead of Base HTML locking nx=ceil((W+0.5)/3D) which caused afN=6 to draw 5x2=10 piles!
+        if (ova && ova.N) {
+          const fMan = ab.f;
+          const DpM = fMan.Dp || 1.0;
+          const sgapM = 3 * DpM;
+          const edgeM = Math.round(Math.max(0.60, 0.625 * DpM) * 20) / 20;
+          const nManA = Math.max(2, Math.round(ova.N));
+          let nyA = 1, nxA = nManA;
+          if (nManA === 4) { nyA = 2; nxA = 2; }
+          else if (nManA >= 6) {
+            let foundDivA = false;
+            for (let d = Math.floor(Math.sqrt(nManA)); d >= 2; d--) {
+              if (nManA % d === 0) { nyA = d; nxA = nManA / d; foundDivA = true; break; }
+            }
+            if (!foundDivA) {
+              nyA = Math.max(2, Math.min(4, Math.floor(Math.sqrt(nManA))));
+              nxA = Math.max(nyA, Math.ceil(nManA / nyA));
+            }
+          }
+          fMan.nx = nxA;
+          fMan.ny = nyA;
+          fMan.n = nxA * nyA;
+          fMan.Lx = +Math.max((P0.W || 8.5) + 1.0, (nxA - 1) * sgapM + 2 * edgeM).toFixed(2);
+          fMan.Ly = +Math.max(2 * edgeM, (nyA - 1) * sgapM + 2 * edgeM).toFixed(2);
+          fMan.sized = true;
+          const sAM = soilOf(P0);
+          if (!ova.Len) fMan.Le = pileEmbed(DpM, sAM, (fMan.N || ab.Nab || 0) / fMan.n);
+          fMan.Ltot = +(fMan.Le + 0.5).toFixed(2);
+          fMan.Qa = (PI * DpM * fMan.Le * sAM.fs + (PI / 4) * DpM * DpM * sAM.qb) / 2.5;
+          fMan.util = fMan.Qa > 1e-6 ? (fMan.N || ab.Nab || 0) / (fMan.n * fMan.Qa) : 9.9;
+          fMan.vol = +(fMan.Lx * fMan.Ly * fMan.tc).toFixed(3);
+          fMan.pileRM = +(fMan.n * fMan.Ltot).toFixed(2);
+          fMan.pileVol = +(fMan.pileRM * (PI / 4) * DpM * DpM).toFixed(3);
+          fMan.ok = fMan.util <= 1 + 1e-9 && fMan.Le <= 40;
+        }
         if (ova && ova.m > 1 && !ova.N && !ova.Len) {
           const mAuto = /^(\d+)\s+piles,\s*([\d.]+)/.exec(String(ab.f.autoDesc || ""));
           const leAuto = mAuto ? parseFloat(mAuto[2]) : null;
@@ -4273,6 +4328,7 @@
 
   // Wrap base calc() to prevent base HTML L3120 from overwriting visible hints with hidden duplicate keys (e.g. boxb "Each cell about..." on non-box bridges!)
   const _origCalc = typeof calc === "function" ? calc : null;
+  let _inStage1CalcEvt = false;
   if (_origCalc) {
     window.calc = function calc() {
       if (typeof P !== "undefined" && P && P.crossingMode === "survey" && P.rwType && P.rwType !== "none" && P.rwAuto !== false) {
@@ -4288,6 +4344,14 @@
             el.classList.toggle("warn", !!(d.warn && d.warn()));
           }
         }));
+      }
+      // K-236: Notify Rebar Studio, Stage-4 Export Hub & any live subscribers whenever Stage-1 recalculates!
+      if (!_inStage1CalcEvt && typeof window !== "undefined" && typeof CustomEvent === "function") {
+        _inStage1CalcEvt = true;
+        try {
+          window.dispatchEvent(new CustomEvent("dl:context-changed", { detail: { source: "stage1-calc" } }));
+        } catch (_) {}
+        _inStage1CalcEvt = false;
       }
       return ret;
     };

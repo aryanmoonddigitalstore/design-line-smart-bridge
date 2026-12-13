@@ -268,6 +268,8 @@ class UnifiedBridgeGFCContext:
     pier_pile_dia_mm: float = 1200.0
     pier_pile_n_long: int = 2
     pier_pile_n_trans: int = 3
+    pier_pile_pitch_long_mm: float = 0.0
+    pier_pile_pitch_trans_mm: float = 0.0
     pier_pile_len_mm: float = 15000.0
     pier_cap_fnd_w_mm: float = 4200.0
     pier_cap_fnd_l_mm: float = 7600.0
@@ -277,6 +279,8 @@ class UnifiedBridgeGFCContext:
     abut_pile_dia_mm: float = 1000.0
     abut_pile_n_long: int = 2
     abut_pile_n_trans: int = 3
+    abut_pile_pitch_long_mm: float = 0.0
+    abut_pile_pitch_trans_mm: float = 0.0
     abut_pile_len_mm: float = 12000.0
     abut_cap_fnd_w_mm: float = 3600.0
     abut_cap_fnd_l_mm: float = 8400.0
@@ -285,6 +289,12 @@ class UnifiedBridgeGFCContext:
 
     well_outer_d_mm: float = 6000.0
     well_inner_d_mm: float = 4400.0
+    pier_n_wells: int = 1
+    abut_n_wells: int = 1
+    pier_well_len_mm: float = 12000.0
+    abut_well_len_mm: float = 12000.0
+    abut_well_outer_d_mm: float = 6000.0
+    abut_well_inner_d_mm: float = 4400.0
 
     # Hydraulics & Levels (RL in meters)
     is_river: bool = True
@@ -1020,6 +1030,9 @@ def extract_unified_gfc_context(
         pier_cap_l_trans_mm = round(_num(g_pier0.get("cap_l_trans_m"), max(deck_w_mm / 1000.0 - 0.6, 6.4)) * 1000.0)
         pier_cap_h_mm = round(_num(g_pier0.get("cap_h_m"), 1.85 if pier_type == "hammer" else (0.85 if pier_type == "wall" else 1.35)) * 1000.0)
     else:
+        from app.component_shape_settings import resolve_live_foundation_dims
+        _live_pf = resolve_live_foundation_dims(P, res, None, is_abut=False)
+        _live_af = resolve_live_foundation_dims(P, res, None, is_abut=True)
         pier_res = res.get("pier") if isinstance(res.get("pier"), dict) else {}
         pier_best = pier_res.get("best") if isinstance(pier_res.get("best"), dict) else {}
         raw_pt_in = _num(P.get("pierT") or P.get("pierD") or pier_best.get("d"), 0.0)
@@ -1037,9 +1050,9 @@ def extract_unified_gfc_context(
             pier_t_mm=raw_pt_in,
             pier_wall_cutwater=pier_wall_cutwater,
             found_pier=sync_state["found_pier"],
-            pier_pile_dia_mm=_clamp(_num(P.get("pfD") or P.get("pileD"), 1.20), 0.80, 2.00) * 1000.0,
-            pier_pile_n_long_in=int(round(_num(P.get("pfNl"), 2))),
-            pier_pile_n_trans_in=int(round(_num(P.get("pfNt"), 0))),
+            pier_pile_dia_mm=_live_pf["pile_dia_mm"],
+            pier_pile_n_long_in=int(_live_pf["n_long"] or 2),
+            pier_pile_n_trans_in=int(_live_pf["n_trans"] or 0),
             skew_deg=skew_deg,
             is_cont=is_cont,
             pier_brg_off_mm=pier_twin_offset_mm,
@@ -1107,9 +1120,14 @@ def extract_unified_gfc_context(
         pier_cap_fnd_h_mm = round(_num(pf_src.get("cap_h_m"), 1.5) * 1000.0)
         pier_fnd_top_rl_m = round(_num(pf_src.get("cap_top_rl_m"), lowest_bed_rl_m), 3)
         pier_founding_rl_m = round(_num(pf_src.get("toe_rl_m"), pier_fnd_top_rl_m - pier_cap_fnd_h_mm / 1000.0), 3)
-        pier_pile_dia_mm = round(_num(pf_src.get("Dp"), 1.0) * 1000.0)
+        from app.component_shape_settings import parse_pile_dia_from_found_key
+        _pf_dia_hint = parse_pile_dia_from_found_key(P.get("foundPier") or P.get("found")) or 1200.0
+        _af_dia_hint = parse_pile_dia_from_found_key(P.get("foundAbut") or P.get("found")) or 1000.0
+        pier_pile_dia_mm = round(_num(pf_src.get("Dp"), _pf_dia_hint / 1000.0) * 1000.0)
         pier_pile_n_long = max(1, int(round(_num(pf_src.get("n_long"), 2))))
         pier_pile_n_trans = max(1, int(round(_num(pf_src.get("n_trans"), 4))))
+        pier_pile_pitch_long_mm = round(_num(pf_src.get("pitch_long_m"), 0.0) * 1000.0)
+        pier_pile_pitch_trans_mm = round(_num(pf_src.get("pitch_trans_m"), 0.0) * 1000.0)
         pier_pile_len_mm = round(max(3000.0, _num(pf_src.get("pile_len_m"), 12.5) * 1000.0))
 
         abut_cap_fnd_w_mm = round(_num(af_src.get("cap_w_long_m"), 5.0) * 1000.0)
@@ -1117,14 +1135,22 @@ def extract_unified_gfc_context(
         abut_cap_fnd_h_mm = round(_num(af_src.get("cap_h_m"), 1.5) * 1000.0)
         abut_fnd_top_rl_m = round(_num(af_src.get("cap_top_rl_m"), bank_gl_m), 3)
         abut_founding_rl_m = round(_num(af_src.get("toe_rl_m"), abut_fnd_top_rl_m - abut_cap_fnd_h_mm / 1000.0), 3)
-        abut_pile_dia_mm = round(_num(af_src.get("Dp"), 1.0) * 1000.0)
+        abut_pile_dia_mm = round(_num(af_src.get("Dp"), _af_dia_hint / 1000.0) * 1000.0)
         abut_pile_n_long = max(1, int(round(_num(af_src.get("n_long"), 2))))
         abut_pile_n_trans = max(1, int(round(_num(af_src.get("n_trans"), 3))))
+        abut_pile_pitch_long_mm = round(_num(af_src.get("pitch_long_m"), 0.0) * 1000.0)
+        abut_pile_pitch_trans_mm = round(_num(af_src.get("pitch_trans_m"), 0.0) * 1000.0)
         abut_pile_len_mm = round(max(3000.0, _num(af_src.get("pile_len_m"), 12.0) * 1000.0))
 
         well_src = pf_src if pier_found_kind == "well" else (af_src if abut_found_kind == "well" else {})
         well_outer_d_mm = round(_num(well_src.get("D_outer_m"), 6.0) * 1000.0)
         well_inner_d_mm = round(_num(well_src.get("D_inner_m"), 4.4) * 1000.0)
+        pier_n_wells = max(1, int(round(_num(pf_src.get("n_wells"), 1))))
+        abut_n_wells = max(1, int(round(_num(af_src.get("n_wells"), 1))))
+        pier_well_len_mm = round(max(3000.0, _num(pf_src.get("well_len_m"), max(4.0, pier_fnd_top_rl_m - pier_cap_fnd_h_mm / 1000.0 - pier_founding_rl_m)) * 1000.0))
+        abut_well_len_mm = round(max(3000.0, _num(af_src.get("well_len_m"), max(4.0, abut_fnd_top_rl_m - abut_cap_fnd_h_mm / 1000.0 - abut_founding_rl_m)) * 1000.0))
+        abut_well_outer_d_mm = round(_num(af_src.get("D_outer_m"), well_outer_d_mm / 1000.0) * 1000.0)
+        abut_well_inner_d_mm = round(_num(af_src.get("D_inner_m"), well_inner_d_mm / 1000.0) * 1000.0)
 
         if g_pier0 and g_pier0.get("shaft_h_m") is not None:
             # For pylon towers, shaft_h_m includes above-deck tower; cap-to-fnd height is z_cap_bot - fnd.cap_top
@@ -1203,14 +1229,18 @@ def extract_unified_gfc_context(
             abut_found_kind = sync_state["found_abut"]
             found_kind = pier_found_kind if n_spans >= 2 else abut_found_kind
 
-        pier_pile_dia_mm = round(_auto_pw["pier_pile_dia_mm"])
-        abut_pile_dia_mm = round(_clamp(_num(P.get("afD") or P.get("abutPileD"), max(1.00, pier_pile_dia_mm / 1000.0 - 0.20)), 0.80, 1.80) * 1000.0)
-        pier_pile_n_long = int(_auto_pw["pier_pile_n_long"])
-        pier_pile_n_trans = int(_auto_pw["pier_pile_n_trans"])
-        abut_pile_n_long = max(2, int(round(_num(P.get("afNl"), 2))))
-        abut_pile_n_trans = max(3, int(math.ceil((deck_w_mm * sec_skew) / (3.0 * abut_pile_dia_mm))))
-        pier_pile_len_mm = round(_clamp(_num(P.get("pfLen") or P.get("pileL"), 15.0), 8.0, 32.0) * 1000.0)
-        abut_pile_len_mm = round(_clamp(_num(P.get("afLen") or P.get("abutPileL"), 12.0), 8.0, 28.0) * 1000.0)
+        pier_pile_dia_mm = round(_live_pf["pile_dia_mm"])
+        abut_pile_dia_mm = round(_live_af["pile_dia_mm"])
+        pier_pile_n_long = int(_live_pf["n_long"] if (_live_pf["sized_by_user"] and _live_pf["n_long"] > 0) else _auto_pw["pier_pile_n_long"])
+        pier_pile_n_trans = int(_live_pf["n_trans"] if (_live_pf["sized_by_user"] and _live_pf["n_trans"] > 0) else _auto_pw["pier_pile_n_trans"])
+        pier_pile_pitch_long_mm = round(_auto_pw["pile_sp_mm"])
+        pier_pile_pitch_trans_mm = round(_auto_pw["pile_sp_trans_mm"])
+        abut_pile_n_long = int(_live_af["n_long"]) if _live_af["n_long"] > 0 else max(2, int(round(_num(P.get("afNl"), 2))))
+        abut_pile_n_trans = int(_live_af["n_trans"]) if _live_af["n_trans"] > 0 else max(3, int(math.ceil((deck_w_mm * sec_skew) / (3.0 * abut_pile_dia_mm))))
+        abut_pile_pitch_long_mm = round(3.0 * abut_pile_dia_mm)
+        abut_pile_pitch_trans_mm = round(3.0 * abut_pile_dia_mm)
+        pier_pile_len_mm = round(_live_pf["pile_len_mm"]) if _live_pf["pile_len_mm"] > 0 else round(_clamp(_num(P.get("pfLen") or P.get("pileL"), 15.0), 8.0, 32.0) * 1000.0)
+        abut_pile_len_mm = round(_live_af["pile_len_mm"]) if _live_af["pile_len_mm"] > 0 else round(_clamp(_num(P.get("afLen") or P.get("abutPileL"), 12.0), 8.0, 28.0) * 1000.0)
 
         z_pier_cap_top_rl = soffit_rl_m - brg_stack_mm / 1000.0
         z_pier_cap_bot_rl = z_pier_cap_top_rl - pier_cap_h_mm / 1000.0
@@ -1230,39 +1260,53 @@ def extract_unified_gfc_context(
         abut_cap_w_mm = round(abut_cap_front_proj_mm + abut_cap_back_proj_mm)
         z_abut_cap_bot_rl = z_pier_cap_top_rl - abut_cap_h_mm / 1000.0
 
-        # Pier Foundation dimensions (1:1 locked to compute_auto_pier_wall_dims!)
+        # Pier Foundation dimensions (1:1 locked to live res/P overrides & compute_auto_pier_wall_dims!)
         if pier_found_kind in ("open", "raft"):
-            pf_b_def = max(_auto_pw["pier_pc_l_mm"] / 1000.0, round(0.62 * max(5.0, frl_m - lowest_bed_rl_m), 2))
+            pf_b_def = _live_pf["cap_w_long_mm"] / 1000.0 if _live_pf["cap_w_long_mm"] > 0 else max(_auto_pw["pier_pc_l_mm"] / 1000.0, round(0.62 * max(5.0, frl_m - lowest_bed_rl_m), 2))
+            pf_l_def = _live_pf["cap_l_trans_mm"] / 1000.0 if _live_pf["cap_l_trans_mm"] > 0 else (_auto_pw["pier_pc_w_mm"] / 1000.0)
             pier_cap_fnd_w_mm = round(_num(P.get("pfB"), pf_b_def) * 1000.0)
-            pier_cap_fnd_l_mm = round(_num(P.get("pfL"), _auto_pw["pier_pc_w_mm"] / 1000.0) * 1000.0)
-            pier_cap_fnd_h_mm = round(_num(P.get("pfT"), 1.60) * 1000.0)
+            pier_cap_fnd_l_mm = round(_num(P.get("pfL"), pf_l_def) * 1000.0)
+            pier_cap_fnd_h_mm = round(_num(P.get("pfT"), _live_pf["cap_h_mm"] / 1000.0 if _live_pf["cap_h_mm"] > 0 else 1.60) * 1000.0)
         else:
-            pier_cap_fnd_w_mm = round(_num(P.get("pfB"), _auto_pw["pier_pc_l_mm"] / 1000.0) * 1000.0)
-            pier_cap_fnd_l_mm = round(_num(P.get("pfL"), _auto_pw["pier_pc_w_mm"] / 1000.0) * 1000.0)
-            pier_cap_fnd_h_mm = round(_num(P.get("pfT"), max(1.5, 1.5 * pier_pile_dia_mm / 1000.0)) * 1000.0)
+            _p_edge = round(max(600.0, 0.625 * pier_pile_dia_mm))
+            _pf_w_auto = ((pier_pile_n_long - 1) * pier_pile_pitch_long_mm + 2.0 * _p_edge) if _live_pf["sized_by_user"] else _auto_pw["pier_pc_l_mm"]
+            _pf_l_auto = ((pier_pile_n_trans - 1) * pier_pile_pitch_trans_mm + 2.0 * _p_edge) if _live_pf["sized_by_user"] else _auto_pw["pier_pc_w_mm"]
+            pier_cap_fnd_w_mm = round(_live_pf["cap_w_long_mm"] if (_live_pf["sized_by_user"] and _live_pf["cap_w_long_mm"] > 0) else _num(P.get("pfB"), _pf_w_auto / 1000.0) * 1000.0)
+            pier_cap_fnd_l_mm = round(_live_pf["cap_l_trans_mm"] if (_live_pf["sized_by_user"] and _live_pf["cap_l_trans_mm"] > 0) else _num(P.get("pfL"), _pf_l_auto / 1000.0) * 1000.0)
+            pier_cap_fnd_h_mm = round(_live_pf["cap_h_mm"] if _live_pf["cap_h_mm"] > 0 else _num(P.get("pfT"), max(1.5, 1.5 * pier_pile_dia_mm / 1000.0)) * 1000.0)
 
-        # Abutment Foundation dimensions (honors `afB`, `afL`, `afT`, `afDf` for Open/Raft/Pile!)
+        # Abutment Foundation dimensions (honors `afB`, `afL`, `afT`, `afDf`, live res.ab.f for Open/Raft/Pile/Well!)
         af_df_m = _num(P.get("afDf"), 3.2 if abut_found_kind in ("open", "raft") else 1.2)
         if abut_found_kind in ("open", "raft"):
             abut_founding_rl_m = round((abut_scour_rl_m if is_river else bank_gl_m) - max(1.5, af_df_m), 3) if P.get("afDf") is None else round(lowest_bed_rl_m - af_df_m, 3)
-            abut_cap_fnd_h_mm = round(_num(P.get("afT"), 2.00 if avg_span_m >= 35.0 else 1.50) * 1000.0)
+            abut_cap_fnd_h_mm = round(_num(P.get("afT"), _live_af["cap_h_mm"] / 1000.0 if _live_af["cap_h_mm"] > 0 else (2.00 if avg_span_m >= 35.0 else 1.50)) * 1000.0)
             abut_fnd_top_rl_m = round(abut_founding_rl_m + abut_cap_fnd_h_mm / 1000.0, 3)
             h_tot_ab = max(4.5, frl_m - abut_founding_rl_m)
-            af_b_def = round(max(5.5, 0.78 * h_tot_ab), 2)
+            af_b_def = _live_af["cap_w_long_mm"] / 1000.0 if _live_af["cap_w_long_mm"] > 0 else round(max(5.5, 0.78 * h_tot_ab), 2)
+            af_l_def = _live_af["cap_l_trans_mm"] / 1000.0 if _live_af["cap_l_trans_mm"] > 0 else ((deck_w_mm / 1000.0) * sec_skew)
             abut_cap_fnd_w_mm = round(_num(P.get("afB"), af_b_def) * 1000.0)
-            abut_cap_fnd_l_mm = round(_num(P.get("afL"), (deck_w_mm / 1000.0) * sec_skew) * 1000.0)
+            abut_cap_fnd_l_mm = round(_num(P.get("afL"), af_l_def) * 1000.0)
         else:
             abut_fnd_top_rl_m = round(bank_gl_m - 1.2, 3)
-            abut_cap_fnd_w_mm = round(_num(P.get("afB"), max(3.6, ((abut_pile_n_long - 1) * 2.8 * abut_pile_dia_mm + abut_pile_dia_mm + 800.0) / 1000.0)) * 1000.0)
-            abut_cap_fnd_l_mm = round(_num(P.get("afL"), max((deck_w_mm + 600.0) * sec_skew / 1000.0, ((abut_pile_n_trans - 1) * 2.8 * abut_pile_dia_mm + abut_pile_dia_mm + 800.0) / 1000.0)) * 1000.0)
-            abut_cap_fnd_h_mm = round(_num(P.get("afT"), max(1.2, 1.2 * abut_pile_dia_mm / 1000.0)) * 1000.0)
+            _a_edge = round(max(600.0, 0.625 * abut_pile_dia_mm))
+            _af_w_def = _live_af["cap_w_long_mm"] if _live_af["cap_w_long_mm"] > 0 else max(3600.0, (abut_pile_n_long - 1) * abut_pile_pitch_long_mm + 2.0 * _a_edge)
+            _af_l_def = _live_af["cap_l_trans_mm"] if _live_af["cap_l_trans_mm"] > 0 else max((deck_w_mm + 600.0) * sec_skew, (abut_pile_n_trans - 1) * abut_pile_pitch_trans_mm + 2.0 * _a_edge)
+            abut_cap_fnd_w_mm = round(_num(P.get("afB"), _af_w_def / 1000.0) * 1000.0)
+            abut_cap_fnd_l_mm = round(_num(P.get("afL"), _af_l_def / 1000.0) * 1000.0)
+            abut_cap_fnd_h_mm = round(_live_af["cap_h_mm"] if _live_af["cap_h_mm"] > 0 else _num(P.get("afT"), max(1.5, 1.5 * abut_pile_dia_mm / 1000.0)) * 1000.0)
             if abut_found_kind == "pile":
                 abut_founding_rl_m = round(abut_fnd_top_rl_m - (abut_cap_fnd_h_mm + abut_pile_len_mm) / 1000.0, 3)
             else:
                 abut_founding_rl_m = round(abut_scour_rl_m - 4.5, 3)
 
-        well_outer_d_mm = round(_num(P.get("wellOD"), 6.0) * 1000.0)
-        well_inner_d_mm = round(_num(P.get("wellID"), 4.4) * 1000.0)
+        well_outer_d_mm = round(_live_pf["well_outer_d_mm"] or _live_af["well_outer_d_mm"] or _num(P.get("wellOD"), 6.0) * 1000.0)
+        well_inner_d_mm = round(_live_pf["well_inner_d_mm"] or _live_af["well_inner_d_mm"] or _num(P.get("wellID"), 4.4) * 1000.0)
+        pier_n_wells = int(_live_pf["n_wells"] or 1)
+        abut_n_wells = int(_live_af["n_wells"] or 1)
+        pier_well_len_mm = round(_live_pf["well_len_mm"] or 12000.0)
+        abut_well_len_mm = round(_live_af["well_len_mm"] or 12000.0)
+        abut_well_outer_d_mm = round(_live_af["well_outer_d_mm"] or well_outer_d_mm)
+        abut_well_inner_d_mm = round(_live_af["well_inner_d_mm"] or well_inner_d_mm)
         abut_stem_h_mm = round(max(2400.0, (z_abut_cap_bot_rl - abut_fnd_top_rl_m) * 1000.0))
 
         if pier_found_kind == "pile":
@@ -1337,12 +1381,34 @@ def extract_unified_gfc_context(
                 "fnd_top_rl_m": fnd_top_i,
                 "shaft_h_m": round(_num(gp_item.get("shaft_h_m"), pier_shaft_h_mm / 1000.0), 3),
                 "pile_len_m": round(_num(gf_i.get("pile_len_m"), _num(gf_i.get("well_len_m"), pier_pile_len_mm / 1000.0)), 3),
+                "well_len_m": round(_num(gf_i.get("well_len_m"), _num(gf_i.get("pile_len_m"), pier_well_len_mm / 1000.0)), 3),
                 "scour_rl_m": _num(gp_item.get("scour_rl_m"), pier_scour_rl_m) if is_river else None,
                 "is_manual_depth": bool(gp_item.get("is_manual_depth", False)),
                 "pier_depth_source": "Manual" if gp_item.get("is_manual_depth") else "Auto (IRC:78)",
                 "is_manual_pier_h": bool(gp_item.get("is_manual_pier_h", False)),
                 "pier_h_source": str(gp_item.get("pier_h_source") or ""),
             }
+    if has_geo and isinstance(geo.get("abutments"), list):
+        for a_idx_g, ga_item in enumerate(geo["abutments"]):
+            if not isinstance(ga_item, dict):
+                continue
+            anm = str(ga_item.get("name") or f"A{a_idx_g + 1}").strip().upper()
+            gaf_i = ga_item.get("foundation") if isinstance(ga_item.get("foundation"), dict) else {}
+            agl_i = round(_num(ga_item.get("gl_m"), bank_gl_m), 3)
+            afl_i = round(_num(gaf_i.get("toe_rl_m"), _num(ga_item.get("founding_rl_m"), abut_founding_rl_m)), 3)
+            afnd_top_i = round(_num(gaf_i.get("cap_top_rl_m"), abut_fnd_top_rl_m), 3)
+            rec_a = dict(abut_site_meta.get(anm) or {})
+            rec_a.setdefault("abut_outside_river", bool(ga_item.get("abut_outside_river", False)))
+            rec_a.setdefault("abut_pos_label", str(ga_item.get("abut_pos_label") or ("Outside river" if rec_a.get("abut_outside_river") else ("Inside river" if is_river else "Dry bank"))))
+            rec_a.update({
+                "gl_m": agl_i,
+                "founding_rl_m": afl_i,
+                "eff_df_m": round(_num(ga_item.get("eff_df_m"), agl_i - afl_i), 2),
+                "fnd_top_rl_m": afnd_top_i,
+                "pile_len_m": round(_num(gaf_i.get("pile_len_m"), _num(gaf_i.get("well_len_m"), abut_pile_len_mm / 1000.0)), 3),
+                "well_len_m": round(_num(gaf_i.get("well_len_m"), _num(gaf_i.get("pile_len_m"), abut_well_len_mm / 1000.0)), 3),
+            })
+            abut_site_meta[anm] = rec_a
 
     site_ctx_s1 = res.get("siteCtx") if isinstance(res.get("siteCtx"), dict) else {}
     sup_lvls_s1 = site_ctx_s1.get("supportLevels") if isinstance(site_ctx_s1.get("supportLevels"), list) else []
@@ -1384,9 +1450,12 @@ def extract_unified_gfc_context(
                 z_cap_bot_ref = soffit_rl_m - (brg_stack_mm + pier_cap_h_mm) / 1000.0
                 rec["shaft_h_m"] = round(max(1.2, z_cap_bot_ref - rec["fnd_top_rl_m"]), 3)
             if _sl.get("pile_len_below_cap_m") is not None:
-                rec["pile_len_m"] = round(_num(_sl.get("pile_len_below_cap_m"), 10.0), 3)
+                rec["pile_len_m"] = round(_num(_sl.get("pile_len_below_cap_m"), pier_pile_len_mm / 1000.0), 3)
             elif "pile_len_m" not in rec:
-                rec["pile_len_m"] = round(max(3.0, (rec["fnd_top_rl_m"] - pier_cap_fnd_h_mm / 1000.0) - fl_s), 3)
+                if P.get("pfLen") is not None and _num(P.get("pfLen"), 0.0) > 0 and not rec.get("is_manual_depth"):
+                    rec["pile_len_m"] = round(pier_pile_len_mm / 1000.0, 3)
+                else:
+                    rec["pile_len_m"] = round(max(3.0, (rec["fnd_top_rl_m"] - pier_cap_fnd_h_mm / 1000.0) - fl_s), 3)
             pier_site_meta[sn] = rec
 
     # Fallback when called directly with P.pfRl / P.pfDf / P.pierDepths OR K-108 P.pfShaftH / P.pfCapBelow / P.pfCapRl / P.pierCapTops
@@ -1470,7 +1539,18 @@ def extract_unified_gfc_context(
             "eff_df_m": round(gl_fb - fl_fb, 2),
             "fnd_top_rl_m": fnd_top_fb,
             "shaft_h_m": round(max(1.2, z_cap_bot_fb - fnd_top_fb), 3),
-            "pile_len_m": round(max(3.0, (fnd_top_fb - pier_cap_fnd_h_mm / 1000.0) - fl_fb), 3),
+            "pile_len_m": round(
+                max(3.0, (fnd_top_fb - pier_cap_fnd_h_mm / 1000.0) - fl_fb)
+                if is_man_fb
+                else (pier_pile_len_mm / 1000.0 if pier_found_kind == "pile" else pier_well_len_mm / 1000.0),
+                3,
+            ),
+            "well_len_m": round(
+                max(3.0, (fnd_top_fb - pier_cap_fnd_h_mm / 1000.0) - fl_fb)
+                if is_man_fb
+                else (pier_well_len_mm / 1000.0),
+                3,
+            ),
             "scour_rl_m": pier_scour_rl_m if is_river else None,
             "is_manual_depth": is_man_fb,
             "pier_depth_source": src_fb,
@@ -1719,6 +1799,8 @@ def extract_unified_gfc_context(
         pier_pile_dia_mm=pier_pile_dia_mm,
         pier_pile_n_long=pier_pile_n_long,
         pier_pile_n_trans=pier_pile_n_trans,
+        pier_pile_pitch_long_mm=pier_pile_pitch_long_mm,
+        pier_pile_pitch_trans_mm=pier_pile_pitch_trans_mm,
         pier_pile_len_mm=pier_pile_len_mm,
         pier_cap_fnd_w_mm=pier_cap_fnd_w_mm,
         pier_cap_fnd_l_mm=pier_cap_fnd_l_mm,
@@ -1727,6 +1809,8 @@ def extract_unified_gfc_context(
         abut_pile_dia_mm=abut_pile_dia_mm,
         abut_pile_n_long=abut_pile_n_long,
         abut_pile_n_trans=abut_pile_n_trans,
+        abut_pile_pitch_long_mm=abut_pile_pitch_long_mm,
+        abut_pile_pitch_trans_mm=abut_pile_pitch_trans_mm,
         abut_pile_len_mm=abut_pile_len_mm,
         abut_cap_fnd_w_mm=abut_cap_fnd_w_mm,
         abut_cap_fnd_l_mm=abut_cap_fnd_l_mm,
@@ -1734,6 +1818,12 @@ def extract_unified_gfc_context(
         abut_fnd_top_rl_m=abut_fnd_top_rl_m,
         well_outer_d_mm=well_outer_d_mm,
         well_inner_d_mm=well_inner_d_mm,
+        pier_n_wells=pier_n_wells,
+        abut_n_wells=abut_n_wells,
+        pier_well_len_mm=pier_well_len_mm,
+        abut_well_len_mm=abut_well_len_mm,
+        abut_well_outer_d_mm=abut_well_outer_d_mm,
+        abut_well_inner_d_mm=abut_well_inner_d_mm,
         is_river=is_river,
         frl_m=frl_m,
         soffit_rl_m=soffit_rl_m,

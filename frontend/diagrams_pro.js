@@ -764,8 +764,10 @@
         svg += `<rect x="${(leftX - 2).toFixed(1)}" y="${(topY + h).toFixed(1)}" width="${(w + 4).toFixed(1)}" height="2.8" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.6"/>`;
       } else {
         const tc = f.tc || 1.4;
-        w = Math.max(minW, clamp((f.Ly || 4) * scX, 18, 52));
-        const cH = clamp(tc * scY, 6, 14);
+        const np = clamp(Math.round(Number(f.ny || 2)), 1, 6);
+        const capWLongM = Number(f.Ly || (np > 1 ? ((np - 1) * 3 * (f.Dp || 1.2) + 1.5) : Math.max(2.2, (f.Dp || 1.2) * 2)));
+        w = Math.max(minW, clamp(capWLongM * scX, 18, 68));
+        const cH = clamp(tc * scY, 6, 15);
         const shift = o2.isAbut ? (o2.isLeft ? -w * 0.15 : w * 0.15) : 0;
         const fx = baseCx + shift;
         topY = hasCapTopOv
@@ -774,11 +776,14 @@
         leftX = fx - w / 2; rightX = fx + w / 2;
         svg += `<rect x="${leftX.toFixed(1)}" y="${topY.toFixed(1)}" width="${w.toFixed(1)}" height="${cH.toFixed(1)}" ${concS}/>`;
         svg += `<rect x="${(leftX - 1.5).toFixed(1)}" y="${(topY + cH).toFixed(1)}" width="${(w + 3).toFixed(1)}" height="2.2" fill="var(--line)" stroke="var(--sketch)" stroke-width="0.5"/>`;
-        const np = clamp(f.ny || 2, 2, 4), pwP = clamp((f.Dp || 1.2) * scX, 3.5, 7.5);
+        const dpM = Number(f.Dp || 1.2);
+        const pwP = clamp(Math.max(dpM * scX, 2.4 + dpM * 2.2), 3.2, Math.min(9.5, (w - 4) / Math.max(1, np * 1.15)));
         const yTip = o2.foundingRl != null ? Math.min(axB - 3, py(o2.foundingRl)) : (topY + cH + (f.Ltot || 16) * scY * 0.72);
         const len = Math.max(16, Math.min(axB - topY - cH - 3, yTip - (topY + cH)));
         for (let i = 0; i < np; i++) {
-          const pxx = leftX + 2.5 + ((w - 5 - pwP) * i) / Math.max(1, np - 1);
+          const pxx = np === 1
+            ? (fx - pwP / 2)
+            : (leftX + 2.5 + ((w - 5 - pwP) * i) / (np - 1));
           svg += `<rect x="${pxx.toFixed(1)}" y="${(topY + cH).toFixed(1)}" width="${pwP.toFixed(1)}" height="${len.toFixed(1)}" fill="var(--concrete)" fill-opacity=".82" stroke="var(--sketch)" stroke-width="0.9"/>`;
         }
       }
@@ -803,7 +808,8 @@
       const stemCx = stemX + abW / 2;
       const yCapTop = yBotDeck + brgPx;
       const yStemTop = yCapTop + abCapH;
-      const fRes = drawFound(xm, ab?.f, sl.gl_m, { isAbut: true, isLeft, stemCenterPx: stemCx, stemW: abW, foundingRl: sl.founding_rl_m, minTopY: yStemTop + 4 });
+      const abFndHere = (isLeft ? (r.abL && r.abL.f) : (r.abR && r.abR.f)) || (ab && ab.f);
+      const fRes = drawFound(xm, abFndHere, sl.gl_m, { isAbut: true, isLeft, stemCenterPx: stemCx, stemW: abW, foundingRl: sl.founding_rl_m, minTopY: yStemTop + 4 });
       return { idx, sl, isLeft, xm, cx, yTop, yBotDeck, dPxLoc, abW, brgW, brgPx, abCapH, dwX, dwBackX, stemX, stemCx, yCapTop, yStemTop, fRes };
     });
 

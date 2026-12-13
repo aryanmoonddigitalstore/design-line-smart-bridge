@@ -1887,6 +1887,7 @@ def api_psc_complete_bridge_rebar_3d_cages(payload: dict[str, Any]) -> dict[str,
             app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
             shape_cfg=p.get("shape_cfg") if isinstance(p.get("shape_cfg"), dict) else None,
             active_template_ids=p.get("active_template_ids") if isinstance(p.get("active_template_ids"), dict) else None,
+            geometry_3d=p.get("geometry_3d") if isinstance(p.get("geometry_3d"), dict) else None,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1911,6 +1912,7 @@ def api_component_native_rebar_3d_cage(comp_id: str, payload: dict[str, Any]) ->
             variant=str(p.get("variant") or "").strip() or None,
             include_footing=bool(p.get("include_footing", True)),
             include_crash_barrier=bool(p.get("include_crash_barrier", True)),
+            geometry_3d=p.get("geometry_3d") if isinstance(p.get("geometry_3d"), dict) else None,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))

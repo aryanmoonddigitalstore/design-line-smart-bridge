@@ -916,12 +916,18 @@
         state.params.capW = clamp(Math.round(((pier && pier.best && pier.best.bc) || 2.1) * 1000), 1400, 3200);
         state.params.capD = clamp(Math.round(((pier && pier.capD) || 1.6) * 1000), 1000, 2600);
       } else if (cid === "pile_cap") {
-        const f = (pier && pier.fnd) || (ab && ab.f);
+        const fPierP = (pier && pier.fnd && pier.fnd.kind === "pile") ? pier.fnd : null;
+        const fAbP = (ab && ab.f && ab.f.kind === "pile") ? ab.f : null;
+        const f = fPierP || fAbP || (pier && pier.fnd) || (ab && ab.f);
         if (f && f.kind === "pile") {
-          state.params.pcX = clamp(Math.round((f.Lx || 5.4) * 1000), 3000, 11000);
-          state.params.pcY = clamp(Math.round((f.Ly || 5.4) * 1000), 3000, 11000);
-          state.params.pcD = clamp(Math.round((f.tc || 1.6) * 1000), 1000, 2600);
-          state.params.pileDia = clamp(Math.round((Number(pObj.pfD) || f.Dp || 1.2) * 1000), 800, 2000);
+          const isPierSrc = Boolean(fPierP || !(fAbP));
+          const longM = isPierSrc ? Math.min(Number(f.Lx || 5.1), Number(f.Ly || 5.1)) : Number(f.Ly || 5.1);
+          const transM = isPierSrc ? Math.max(Number(f.Lx || 12.0), Number(f.Ly || 12.0)) : Number(f.Lx || 12.0);
+          state.params.pcX = clamp(Math.round(longM * 1000), 2200, 18000);
+          state.params.pcY = clamp(Math.round(transM * 1000), 2800, 24000);
+          state.params.pcD = clamp(Math.round((f.tc || 1.6) * 1000), 1000, 3200);
+          state.params.pileDia = clamp(Math.round((Number(isPierSrc ? pObj.pfD : pObj.afD) || f.Dp || 1.2) * 1000), 600, 2200);
+          state.params.pileLen = clamp(Math.round((Number(isPierSrc ? pObj.pfLen : pObj.afLen) || f.Ltot || f.Le || 16.0) * 1000), 4000, 45000);
         }
       } else if (cid === "abutment" && ab) {
         state.params.abL = clamp(W_mm, 6000, 14000);
@@ -964,11 +970,13 @@
         state.params.cgD = clamp(isPsciType ? Math.max(700, dgMm - 260) : dgMm, 700, 3200);
         state.params.cgW = isPsciType ? 400 : 350;
       } else if (cid === "open_footing") {
-        const f = (pier && pier.fnd) || (ab && ab.f);
+        const fPierO = (pier && pier.fnd && (pier.fnd.kind === "open" || pier.fnd.kind === "raft")) ? pier.fnd : null;
+        const fAbO = (ab && ab.f && (ab.f.kind === "open" || ab.f.kind === "raft")) ? ab.f : null;
+        const f = fPierO || fAbO || (pier && pier.fnd) || (ab && ab.f);
         if (f) {
-          state.params.ftX = clamp(Math.round((f.B || f.Lx || 4.8) * 1000), 2800, 14000);
-          state.params.ftY = clamp(Math.round((f.L || f.Ly || W_mm / 1000) * 1000), 4000, 14000);
-          state.params.ftD = clamp(Math.round((Number(pObj.afT) || f.t || f.tc || 1.2) * 1000), 700, 2400);
+          state.params.ftX = clamp(Math.round((f.B || f.Lx || 4.8) * 1000), 2200, 18000);
+          state.params.ftY = clamp(Math.round((f.Lt || f.L || f.Ly || W_mm / 1000) * 1000), 3500, 24000);
+          state.params.ftD = clamp(Math.round((Number(fPierO ? pObj.pfT : pObj.afT) || f.tf || f.t || f.tc || 1.2) * 1000), 700, 3200);
         }
         if (String((pObj && pObj.type) || "").toLowerCase() === "psci") {
           state.params.isSlopedRaft = true;
@@ -1621,6 +1629,9 @@
 
   function _buildNative3DCageKey(cid, p) {
     const P_live = (typeof P !== "undefined" && P) ? P : ((typeof window !== "undefined" && window.P) ? window.P : {});
+    const res_live = (typeof res !== "undefined" && res) ? res : ((typeof window !== "undefined" && window.res) ? window.res : {});
+    const pfL = (res_live && res_live.pier && res_live.pier.fnd) || {};
+    const afL = (res_live && res_live.ab && res_live.ab.f) || {};
     const shapeCfg = (typeof window !== "undefined" && window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
       ? window.DLComponentShapes.get() : {};
     const layersSig = (state.layers || []).map(l => `${l.mark || l.id}:${l.dia}:${l.qty}:${l.endPitchMm || ""}:${l.midPitchMm || ""}:${l.visible !== false ? 1 : 0}`).join("|");
@@ -1633,6 +1644,11 @@
       P_live.foundPier || P_live.found || "",
       P_live.abutType || P_live.abut || "",
       P_live.pierType || P_live.pier || "",
+      P_live.pfN || "", P_live.pfLen || "", P_live.pfD || "", P_live.pfB || "", P_live.pfL || "", P_live.pfT || "",
+      P_live.afN || "", P_live.afLen || "", P_live.afD || "", P_live.afB || "", P_live.afL || "", P_live.afT || "",
+      P_live.fm || "",
+      `${pfL.kind || ""}:${pfL.Dp || ""}:${pfL.nx || ""}x${pfL.ny || ""}:${pfL.Ltot || pfL.Df || ""}`,
+      `${afL.kind || ""}:${afL.Dp || ""}:${afL.nx || ""}x${afL.ny || ""}:${afL.Ltot || afL.Df || ""}`,
       JSON.stringify(p || {}),
       JSON.stringify(shapeCfg || {}),
       layersSig,
@@ -1653,12 +1669,25 @@
       const res_live = (typeof res !== "undefined" && res) ? res : ((typeof window !== "undefined" && window.res) ? window.res : {});
       const shapeCfg = (typeof window !== "undefined" && window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
         ? window.DLComponentShapes.get() : {};
+      let geoSnap = null;
+      try {
+        if (window.DL_3D && typeof window.DL_3D.extractCanonicalGeometry === "function") {
+          const g0 = window.DL_3D.extractCanonicalGeometry(res_live);
+          if (g0) {
+            geoSnap = Object.assign({}, g0, {
+              hydraulics_site: Object.assign({}, g0.hydraulics_site, { bed_fn: undefined, scour_fn: undefined }),
+              raw_S: undefined, raw_sk: undefined,
+            });
+          }
+        }
+      } catch (_) {}
       fetch(`/api/components/${encodeURIComponent(cid)}/rebar-3d-cage`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           P: P_live,
           res: res_live,
+          geometry_3d: geoSnap,
           params: p || {},
           layers: state.layers || [],
           cover: Number(state.cover) || 50,
@@ -1813,19 +1842,22 @@
     const addNativePilePierConcrete3D = cd => {
       const Lx = (cd.L_pcap_LL || 5100) / 1000, Wy = (cd.W_pcap_TT || 12300) / 1000, Dc = (cd.D_pcap || 1800) / 1000;
       const Dp = (cd.D_pile || 1200) / 1000, Sp = (cd.S_pile || 3600) / 1000, ep = (cd.e_pile || 750) / 1000;
-      const Npx = Math.max(2, Math.round(cd.N_px || 2)), Npy = Math.max(2, Math.round(cd.N_py || 4));
+      const Npx = Math.max(1, Math.round(cd.N_px || 2)), Npy = Math.max(1, Math.round(cd.N_py || 4));
       const LpVis = (cd.L_pile_vis || 4500) / 1000;
+      const fndKindP = String(cd.found_pier || "pile").toLowerCase();
       const Tp = (cd.T_pier || 1200) / 1000, Rcw = (cd.R_cw || Tp * 0.5) / 1000;
       const Ls = (cd.L_pier_straight || 9000) / 1000, Wpt = (cd.W_pier_tot || (Ls + 2 * Rcw)) / 1000;
       const Hp = (cd.H_pier || 5500) / 1000;
       const Wpc = (cd.W_piercap_LL || 2200) / 1000, Hpc = (cd.H_piercap || 750) / 1000;
       const Hbev = (cd.H_piercap_bevel || 450) / 1000;
-      // 1. Bored Piles (-LpVis .. 0)
-      for (let ix = 0; ix < Npx; ix++) {
-        const px = -0.5 * Lx + ep + ix * Sp;
-        for (let iy = 0; iy < Npy; iy++) {
-          const pz = -0.5 * Wy + ep + iy * Sp;
-          addConcMesh(new THREE.CylinderGeometry(Dp * 0.5, Dp * 0.5, LpVis, 24), px, -0.5 * LpVis, pz, false);
+      // 1. Bored Piles (-LpVis .. 0) — only when live foundation is pile (K-236)
+      if (fndKindP === "pile") {
+        for (let ix = 0; ix < Npx; ix++) {
+          const px = Npx === 1 ? 0 : (-0.5 * Lx + ep + ix * Sp);
+          for (let iy = 0; iy < Npy; iy++) {
+            const pz = Npy === 1 ? 0 : (-0.5 * Wy + ep + iy * Sp);
+            addConcMesh(new THREE.CylinderGeometry(Dp * 0.5, Dp * 0.5, LpVis, 24), px, -0.5 * LpVis, pz, false);
+          }
         }
       }
       // 2. Pile Cap (0 .. Dc)
@@ -3155,7 +3187,9 @@
     const ds = ensureMouseDesignerState();
     if (!MD || !ds) return `<div style="padding:24px;text-align:center;color:var(--ink2)">Visual Mouse Bar Designer loading…</div>`;
     // Populate available bridge components for direct in-fullscreen component switching (K-97)
-    const { P: pObj } = getBridgeCtx();
+    const { P: pObj, R: rObj } = getBridgeCtx();
+    const _resFndP = String((rObj && rObj.pier && rObj.pier.fnd && rObj.pier.fnd.kind) || (pObj && (pObj.foundPier || pObj.found)) || "").toLowerCase();
+    const _resFndA = String((rObj && rObj.ab && rObj.ab.f && rObj.ab.f.kind) || (pObj && (pObj.foundAbut || pObj.found)) || "").toLowerCase();
     const activeSet = (!state.showAllShapes && pObj && window.DL_REBAR && typeof window.DL_REBAR.resolveForBridge === "function")
       ? Object.keys(COMPONENTS).filter(id => {
           const c = COMPONENTS[id];
@@ -3167,9 +3201,9 @@
           if (id === "composite_steel_girder") return bt === "splate" || bt === "sbox" || bt === "composite";
           if (id === "psc_box_1cell") return bt === "pscbox" || bt === "balcant";
           if (id === "tbeam_3g") return bt === "tbeam" || bt === "arch" || bt === "truss" || bt === "cstay" || bt === "susp";
-          if (id === "open_footing") return String(pObj.foundPier || pObj.found || "").includes("open") || String(pObj.foundAbut || "").includes("open");
-          if (id === "well_caisson") return String(pObj.foundPier || pObj.found || "").includes("well") || String(pObj.foundAbut || "").includes("well");
-          if (id === "pile_cap") return !String(pObj.foundPier || pObj.found || "").includes("open") && !String(pObj.foundPier || pObj.found || "").includes("well");
+          if (id === "open_footing") return _resFndP.includes("open") || _resFndP.includes("raft") || _resFndA.includes("open") || _resFndA.includes("raft");
+          if (id === "well_caisson") return _resFndP.includes("well") || _resFndA.includes("well");
+          if (id === "pile_cap") return _resFndP.includes("pile") || _resFndA.includes("pile");
           return Boolean(c);
         })
       : Object.keys(COMPONENTS);

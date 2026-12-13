@@ -286,19 +286,41 @@ def _resolve_active_bridge_targets(payload: dict[str, Any]) -> tuple[list[tuple[
             if pier_h_mm:
                 p_ov["hz"] = pier_h_mm
             targets.append((p_sc, "pier_stem", p_ov, fck_s))
-        f_sc = "well_caisson" if "well" in found_abut else ("open_footing" if ("open" in found_abut or "raft" in found_abut) else "pile_cap")
+        from app.component_shape_settings import resolve_live_foundation_dims
+        _res_in = payload.get("res") if isinstance(payload.get("res"), dict) else (payload.get("R") if isinstance(payload.get("R"), dict) else None)
+        _geo_in = payload.get("geometry_3d") if isinstance(payload.get("geometry_3d"), dict) else None
+        _use_pier_fnd = n_spans > 1
+        _fnd_kind_use = found_pier if _use_pier_fnd else found_abut
+        _fnd_dims = resolve_live_foundation_dims(app_P=P, app_res=_res_in, geometry_3d=_geo_in, is_abut=(not _use_pier_fnd))
+        f_sc = "well_caisson" if "well" in _fnd_kind_use else ("open_footing" if ("open" in _fnd_kind_use or "raft" in _fnd_kind_use) else "pile_cap")
         f_ov: dict[str, Any] = {}
         if f_sc == "pile_cap":
-            pf_d_mm = _to_mm(P.get("pfD") or P.get("pileD"))
-            pc_d_mm = _to_mm(P.get("_liveFndD") or P.get("pcD"))
-            if pf_d_mm:
-                f_ov["pileDia"] = pf_d_mm
-            if pc_d_mm:
-                f_ov["pcD"] = pc_d_mm
+            if float(_fnd_dims["pile_dia_mm"]) > 0:
+                f_ov["pileDia"] = round(float(_fnd_dims["pile_dia_mm"]))
+            if float(_fnd_dims["cap_w_long_mm"]) > 0:
+                f_ov["pcX"] = round(float(_fnd_dims["cap_w_long_mm"]))
+            if float(_fnd_dims["cap_l_trans_mm"]) > 0:
+                f_ov["pcY"] = round(float(_fnd_dims["cap_l_trans_mm"]))
+            pc_d_val = _to_mm(P.get("_liveFndD") or P.get("pcD")) or (float(_fnd_dims["cap_h_mm"]) if float(_fnd_dims["cap_h_mm"]) > 0 else 0.0)
+            if pc_d_val > 0:
+                f_ov["pcD"] = round(pc_d_val)
+            if float(_fnd_dims["pile_len_mm"]) > 0:
+                f_ov["pileLen"] = round(float(_fnd_dims["pile_len_mm"]))
         elif f_sc == "open_footing":
-            af_t_mm = _to_mm(P.get("afT") or P.get("_liveFndD"))
-            if af_t_mm:
-                f_ov["ftD"] = af_t_mm
+            if float(_fnd_dims["cap_w_long_mm"]) > 0:
+                f_ov["ftX"] = round(float(_fnd_dims["cap_w_long_mm"]))
+            if float(_fnd_dims["cap_l_trans_mm"]) > 0:
+                f_ov["ftY"] = round(float(_fnd_dims["cap_l_trans_mm"]))
+            ft_d_val = _to_mm(P.get("_liveFndD") or (P.get("pfT") if _use_pier_fnd else P.get("afT"))) or (float(_fnd_dims["cap_h_mm"]) if float(_fnd_dims["cap_h_mm"]) > 0 else 0.0)
+            if ft_d_val > 0:
+                f_ov["ftD"] = round(ft_d_val)
+        elif f_sc == "well_caisson":
+            if float(_fnd_dims["well_outer_d_mm"]) > 0:
+                f_ov["wellDia"] = round(float(_fnd_dims["well_outer_d_mm"]))
+            if float(_fnd_dims["well_len_mm"]) > 0:
+                f_ov["wellH"] = round(float(_fnd_dims["well_len_mm"]))
+            if float(_fnd_dims["cap_h_mm"]) > 0:
+                f_ov["capD"] = round(float(_fnd_dims["cap_h_mm"]))
         targets.append((f_sc, "foundation", f_ov, fck_s))
         ab_ov: dict[str, Any] = {"abL": round(deck_w * 1000)}
         ab_h_mm = _to_mm(P.get("_liveAbH") or P.get("abH"))

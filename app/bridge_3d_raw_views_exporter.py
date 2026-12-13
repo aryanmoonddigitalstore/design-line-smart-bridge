@@ -107,9 +107,15 @@ def build_concrete_mesh_scene(payload: dict[str, Any] | None = None) -> dict[str
     sc = _SceneCollector(doc, msp)
 
     raw_shapes = norm.get("component_shapes")
+    if not isinstance(raw_shapes, dict):
+        _g3_sh = norm.get("geometry_3d") if isinstance(norm.get("geometry_3d"), dict) else {}
+        _p_sh = norm.get("P") if isinstance(norm.get("P"), dict) else {}
+        raw_shapes = _g3_sh.get("component_shapes") if isinstance(_g3_sh.get("component_shapes"), dict) else (
+            _p_sh.get("componentShapes") if isinstance(_p_sh.get("componentShapes"), dict) else None
+        )
     eff_shapes = normalize_component_shape_settings(raw_shapes) if isinstance(raw_shapes, dict) else load_component_shape_settings()
     z_ref_m = float(getattr(ctx, "lowest_bed_rl_m", 0.0) or 0.0)
-    _build_3d_concrete_bridge(sc, ctx, z_ref_m=z_ref_m, component_shapes=eff_shapes)
+    geom_meta = _build_3d_concrete_bridge(sc, ctx, z_ref_m=z_ref_m, component_shapes=eff_shapes)
 
     include_groups_in = payload.get("include_components")
     include_groups = None
@@ -200,6 +206,9 @@ def build_concrete_mesh_scene(payload: dict[str, Any] | None = None) -> dict[str
         "abut_type": str(getattr(ctx, "abut_type", "wall") or "wall"),
         "foot_count": int(getattr(ctx, "foot_count", 0) or 0),
         "deck_camber_type": str(getattr(ctx, "deck_camber_type", "two_way") or "two_way"),
+        "min_fnd_cap_bot_z_mm": float((geom_meta or {}).get("min_fnd_cap_bot_z_mm", -2000.0)),
+        "pier_found_kind": str(getattr(ctx, "pier_found_kind", "pile") or "pile"),
+        "abut_found_kind": str(getattr(ctx, "abut_found_kind", "open") or "open"),
         "component_shapes": eff_shapes,
     }
 
@@ -1005,10 +1014,14 @@ def export_3d_to_2d_formatted_gad(
         payload["include_components"] = _map_gad_components_to_3d_groups(gad_comps)
 
     include_hidden = bool(payload.get("include_hidden", True))
-    clip_z = payload.get("clip_deep_below_mm")
-    clip_z = float(clip_z) if clip_z is not None else -7500.0
+    clip_z_in = payload.get("clip_deep_below_mm")
 
     scene = build_concrete_mesh_scene(payload)
+    clip_z = (
+        float(clip_z_in)
+        if clip_z_in is not None
+        else min(-7500.0, float(scene.get("min_fnd_cap_bot_z_mm", -2000.0)) - 5500.0)
+    )
     title_meta = payload.get("title_meta") if isinstance(payload.get("title_meta"), dict) else {}
     project_title = str(title_meta.get("project_title") or "BRIDGE GENERAL ARRANGEMENT (3D -> 2D PROJECTED)").strip()
     client_name = str(title_meta.get("client_name") or "NHAI / PWD / STATE HIGHWAY AUTHORITY").strip()

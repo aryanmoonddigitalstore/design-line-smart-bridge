@@ -1010,17 +1010,22 @@ def get_abutment_live_registry(
     }
 
 
-def _is_pile_foundation_P(app_P: dict[str, Any] | None, key: str = "foundAbut", app_res: dict[str, Any] | None = None) -> bool:
-    p_d = app_P if isinstance(app_P, dict) else {}
-    alt_k = "af" if key == "foundAbut" else ("pf" if key == "foundPier" else "")
-    val = str(p_d.get(key) or (p_d.get(alt_k) if alt_k else "") or "").strip().lower()
-    if (not val or val == "auto") and isinstance(app_res, dict):
-        sub_k = "ab" if key == "foundAbut" else "pier"
-        sub = app_res.get(sub_k) if isinstance(app_res.get(sub_k), dict) else {}
-        val = str(sub.get("kind") or (sub.get("f") or {}).get("kind") if isinstance(sub.get("f"), dict) else (sub.get("kind") or "")).strip().lower()
-    if not val or val == "auto":
-        val = str(p_d.get("found") or "").strip().lower()
-    return "pile" in val
+def _is_pile_foundation_P(
+    app_P: dict[str, Any] | None,
+    key: str = "foundAbut",
+    app_res: dict[str, Any] | None = None,
+    geometry_3d: dict[str, Any] | None = None,
+) -> bool:
+    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
+    st = resolve_bridge_3d_to_2d_state(
+        app_P=app_P,
+        app_res=app_res,
+        geometry_3d=geometry_3d,
+        default_pier="wall",
+        default_found="open",
+    )
+    resolved_k = st["found_abut"] if key == "foundAbut" else st["found_pier"]
+    return "pile" in str(resolved_k or "").lower()
 
 
 def _merge_tbeam_live_overrides(
@@ -1617,7 +1622,7 @@ def export_abutment_single_dxf(
 ) -> tuple[bytes, str]:
     """Export one live Named 2D Native AutoCAD R2018 DXF (or 3D BIM DXF) for Abutment (Open/Raft AB-01 OR Shared Pile AB-02!)."""
     pile_ids = {s["sheet_id"] for s in PILE_ABUTMENT_NAMED_SHEETS}
-    if sheet_id in pile_ids or _is_pile_foundation_P(app_P, "foundAbut"):
+    if sheet_id in pile_ids or _is_pile_foundation_P(app_P, "foundAbut", app_res):
         return export_pile_abutment_single_dxf(
             sheet_id=sheet_id if sheet_id in pile_ids else PILE_ABUTMENT_NAMED_SHEETS[0]["sheet_id"],
             app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
@@ -1644,7 +1649,7 @@ def export_abutment_native_pack_zip(
     include_white_pdfs: bool = False,
 ) -> tuple[bytes, str, dict[str, Any]]:
     """Export live 100% variable-driven Abutment Pack (Open/Raft AB-01 OR Shared Pile AB-02!)."""
-    if _is_pile_foundation_P(app_P, "foundAbut"):
+    if _is_pile_foundation_P(app_P, "foundAbut", app_res):
         return export_pile_abutment_native_pack_zip(
             app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides, include_white_pdfs=include_white_pdfs,
         )
@@ -1786,13 +1791,13 @@ def export_complete_15sheet_psc_bridge_zip(
         sum_lg = build_complete_psc_lgirder_pack(td_p / "01_lg", app_P=app_P, app_res=app_res, overrides=ov_lg, render_previews=include_white_pdfs)
         sum_xg = build_complete_cross_girder_pack(td_p / "02_xg", app_P=app_P, app_res=app_res, overrides=ov_xg, render_previews=include_white_pdfs)
         sum_ds = build_complete_deck_slab_pack(td_p / "03_ds", app_P=app_P, app_res=app_res, overrides=ov_ds, render_previews=include_white_pdfs)
-        use_pile_ab = _is_pile_foundation_P(app_P, "foundAbut")
+        use_pile_ab = _is_pile_foundation_P(app_P, "foundAbut", app_res)
         if use_pile_ab:
             sum_ab = build_complete_pile_abutment_pack(td_p / "04_ab", app_P=app_P, app_res=app_res, overrides=ov_gd, render_previews=include_white_pdfs)
         else:
             sum_ab = build_complete_abutment_pack(td_p / "04_ab", app_P=app_P, app_res=app_res, overrides=ov_ab, render_previews=include_white_pdfs)
         n_sp = int(sum_gd["n_spans"])
-        include_pile_pier = n_sp > 1 and (_is_pile_foundation_P(app_P, "foundPier") or use_pile_ab)
+        include_pile_pier = n_sp > 1 and _is_pile_foundation_P(app_P, "foundPier", app_res)
         sum_pr = build_complete_pile_pier_pack(td_p / "05_pr", app_P=app_P, app_res=app_res, overrides=ov_gd, render_previews=include_white_pdfs) if include_pile_pier else None
         include_eb = "elasto" in str((app_P or {}).get("bearingType") or (app_P or {}).get("bearing_style") or "").lower()
         sum_eb = build_complete_elastomeric_bearing_pack(td_p / "06_eb", app_P=app_P, app_res=app_res, overrides=ov_gd, render_previews=include_white_pdfs) if include_eb else None
@@ -3073,6 +3078,7 @@ def get_component_native_3d_rebar_cage(
     variant: str | None = None,
     include_footing: bool = True,
     include_crash_barrier: bool = True,
+    geometry_3d: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return exact 100% 2D-matched 3D rebar cage polylines (in Studio canonical mm) for shape-compatible PSC components.
 
@@ -3200,10 +3206,12 @@ def get_component_native_3d_rebar_cage(
             },
         }
 
-    if cid == "pile_abutment" or (cid == "abutment" and _is_pile_foundation_P(app_P, "foundAbut")):
+    if cid == "pile_abutment" or (cid == "abutment" and _is_pile_foundation_P(app_P, "foundAbut", app_res, geometry_3d)):
         ov = dict(live_params or {})
         if isinstance(overrides, dict):
             ov.update(overrides)
+        if isinstance(geometry_3d, dict) and "geometry_3d" not in ov:
+            ov["geometry_3d"] = geometry_3d
         spec = build_pile_abutment_spec(app_P=app_P, app_res=app_res, overrides=ov)
         cage = build_pile_abutment_3d_rebar_cage(spec)
         return {
@@ -3250,6 +3258,8 @@ def get_component_native_3d_rebar_cage(
             ov.update(overrides)
         if isinstance(shape_cfg, dict) and "component_shapes" not in ov:
             ov["component_shapes"] = shape_cfg
+        if isinstance(geometry_3d, dict) and "geometry_3d" not in ov:
+            ov["geometry_3d"] = geometry_3d
         spec = build_pile_pier_spec(app_P=app_P, app_res=app_res, overrides=ov)
         cage = build_pile_pier_3d_rebar_cage(spec)
         return {
@@ -3264,6 +3274,9 @@ def get_component_native_3d_rebar_cage(
             "protrusions": int(cage["protrusions"]),
             "studio_groups": cage["studio_groups"],
             "concrete_dims_mm": {
+                "pier_type": str(spec.get("pier_type") or "wall"),
+                "found_pier": str(spec.get("found_pier") or "pile"),
+                "pier_wall_cutwater": str(spec.get("pier_wall_cutwater") or "semicircular"),
                 "L_pcap_LL": float(spec["L_pcap_LL"]),
                 "W_pcap_TT": float(spec["W_pcap_TT"]),
                 "D_pcap": float(spec["D_pcap"]),
@@ -3431,27 +3444,29 @@ def get_psc_complete_bridge_3d_rebar_cages(
     app_res: dict[str, Any] | None = None,
     shape_cfg: dict[str, Any] | None = None,
     active_template_ids: dict[str, str] | None = None,
+    geometry_3d: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Single round-trip batch builder returning ALL 2D-matched 3D rebar cages for BOTH PSC I-Girder AND RCC T-Girder bridges (incl. shared Pile Abutment AB-02 & Pile Wall Pier PR-01!)."""
     tids = active_template_ids if isinstance(active_template_ids, dict) else {}
     bt = str((app_P or {}).get("type") or (app_P or {}).get("bridgeType") or "psci").strip().lower()
     n_spans = max(1, int((app_P or {}).get("spans") or (app_P or {}).get("num_spans") or 1))
-    use_pile_ab = _is_pile_foundation_P(app_P, "foundAbut")
+    use_pile_ab = _is_pile_foundation_P(app_P, "foundAbut", app_res, geometry_3d)
+    use_pile_pier = _is_pile_foundation_P(app_P, "foundPier", app_res, geometry_3d)
 
     if bt in ("splate", "sbox", "composite"):
         csg = get_component_native_3d_rebar_cage(
-            "composite_steel_girder", app_P=app_P, app_res=app_res, shape_cfg=shape_cfg,
+            "composite_steel_girder", app_P=app_P, app_res=app_res, shape_cfg=shape_cfg, geometry_3d=geometry_3d,
         )
         ab_tid_s = tids.get("abutment") or ("AB-02" if use_pile_ab else "AB-01")
         ab_s = get_component_native_3d_rebar_cage(
             "abutment", app_P=app_P, app_res=app_res,
-            active_template_id=ab_tid_s, shape_cfg=shape_cfg, include_footing=True,
+            active_template_id=ab_tid_s, shape_cfg=shape_cfg, include_footing=True, geometry_3d=geometry_3d,
         )
         comps_s: dict[str, Any] = {"composite_steel_girder": csg, "abutment": ab_s}
-        if n_spans > 1:
+        if n_spans > 1 and use_pile_pier:
             comps_s["pile_pier"] = get_component_native_3d_rebar_cage(
                 "pile_pier", app_P=app_P, app_res=app_res,
-                active_template_id=tids.get("pier_rect") or "PR-01", shape_cfg=shape_cfg,
+                active_template_id=tids.get("pier_rect") or "PR-01", shape_cfg=shape_cfg, geometry_3d=geometry_3d,
             )
         total_marks_s = sum(int(c.get("mark_count") or 0) for c in comps_s.values())
         return {
@@ -3464,21 +3479,21 @@ def get_psc_complete_bridge_3d_rebar_cages(
     if bt == "tbeam":
         tb = get_component_native_3d_rebar_cage(
             "tbeam_3g", app_P=app_P, app_res=app_res,
-            active_template_id=tids.get("tbeam_3g") or "TB-01", shape_cfg=shape_cfg,
+            active_template_id=tids.get("tbeam_3g") or "TB-01", shape_cfg=shape_cfg, geometry_3d=geometry_3d,
         )
         eb = get_component_native_3d_rebar_cage(
-            "elastomeric_bearing", app_P=app_P, app_res=app_res, shape_cfg=shape_cfg,
+            "elastomeric_bearing", app_P=app_P, app_res=app_res, shape_cfg=shape_cfg, geometry_3d=geometry_3d,
         )
         ab_tid = tids.get("abutment") or ("AB-02" if use_pile_ab else "AB-01")
         ab = get_component_native_3d_rebar_cage(
             "abutment", app_P=app_P, app_res=app_res,
-            active_template_id=ab_tid, shape_cfg=shape_cfg, include_footing=True,
+            active_template_id=ab_tid, shape_cfg=shape_cfg, include_footing=True, geometry_3d=geometry_3d,
         )
         comps: dict[str, Any] = {"tbeam_3g": tb, "elastomeric_bearing": eb, "abutment": ab}
-        if n_spans > 1:
+        if n_spans > 1 and use_pile_pier:
             comps["pile_pier"] = get_component_native_3d_rebar_cage(
                 "pile_pier", app_P=app_P, app_res=app_res,
-                active_template_id=tids.get("pier_rect") or "PR-01", shape_cfg=shape_cfg,
+                active_template_id=tids.get("pier_rect") or "PR-01", shape_cfg=shape_cfg, geometry_3d=geometry_3d,
             )
         total_marks = sum(int(c.get("mark_count") or 0) for c in comps.values())
         return {
@@ -3490,24 +3505,24 @@ def get_psc_complete_bridge_3d_rebar_cages(
 
     lg = get_component_native_3d_rebar_cage(
         "psci_girder", app_P=app_P, app_res=app_res,
-        active_template_id=tids.get("psci_girder"), shape_cfg=shape_cfg,
+        active_template_id=tids.get("psci_girder"), shape_cfg=shape_cfg, geometry_3d=geometry_3d,
     )
     xg_end = get_component_native_3d_rebar_cage(
         "cross_girder", app_P=app_P, app_res=app_res,
-        active_template_id=tids.get("cross_girder") or "CG-01", shape_cfg=shape_cfg, variant="end",
+        active_template_id=tids.get("cross_girder") or "CG-01", shape_cfg=shape_cfg, variant="end", geometry_3d=geometry_3d,
     )
     xg_int = get_component_native_3d_rebar_cage(
         "cross_girder", app_P=app_P, app_res=app_res,
-        active_template_id=tids.get("cross_girder_int") or "CG-03", shape_cfg=shape_cfg, variant="int",
+        active_template_id=tids.get("cross_girder_int") or "CG-03", shape_cfg=shape_cfg, variant="int", geometry_3d=geometry_3d,
     )
     ds = get_component_native_3d_rebar_cage(
         "solid_slab", app_P=app_P, app_res=app_res,
-        active_template_id=tids.get("solid_slab") or "SL-06", shape_cfg=shape_cfg, include_crash_barrier=True,
+        active_template_id=tids.get("solid_slab") or "SL-06", shape_cfg=shape_cfg, include_crash_barrier=True, geometry_3d=geometry_3d,
     )
     ab_tid_psc = tids.get("abutment") or ("AB-02" if use_pile_ab else "AB-01")
     ab = get_component_native_3d_rebar_cage(
         "abutment", app_P=app_P, app_res=app_res,
-        active_template_id=ab_tid_psc, shape_cfg=shape_cfg, include_footing=True,
+        active_template_id=ab_tid_psc, shape_cfg=shape_cfg, include_footing=True, geometry_3d=geometry_3d,
     )
     comps_psc: dict[str, Any] = {
         "psci_girder": lg,
@@ -3516,10 +3531,10 @@ def get_psc_complete_bridge_3d_rebar_cages(
         "solid_slab": ds,
         "abutment": ab,
     }
-    if n_spans > 1:
+    if n_spans > 1 and use_pile_pier:
         pr_psc = get_component_native_3d_rebar_cage(
             "pile_pier", app_P=app_P, app_res=app_res,
-            active_template_id=tids.get("pier_rect") or "PR-01", shape_cfg=shape_cfg,
+            active_template_id=tids.get("pier_rect") or "PR-01", shape_cfg=shape_cfg, geometry_3d=geometry_3d,
         )
         if pr_psc.get("native_3d_cage"):
             comps_psc["pile_pier"] = pr_psc

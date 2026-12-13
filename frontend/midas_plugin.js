@@ -114,6 +114,7 @@
     gadStdSig: "",
     gad3d2dLoading: false,
     gad3d2dResult: null,
+    gad3d2dSig: "",
     reportDetailLevel: "comprehensive",
     reportChapters: ["0","1","2","3","4","5","6","7","8","9","10","11","12","13","A","B","C","D","E"],
     reportCustomNotes: [],
@@ -1536,9 +1537,19 @@
       p0.n_cols || "",
       p0.col_dia_m || "",
       pf.kind || "",
-      pf.n_total || "",
+      pf.Dp || "",
+      `${pf.n_long || ""}x${pf.n_trans || ""}:${pf.n_total || ""}`,
+      `${pf.cap_w_long_m || ""}x${pf.cap_l_trans_m || ""}x${pf.cap_h_m || ""}`,
+      `${pf.pile_len_m || ""}:${pf.cap_top_rl_m || ""}:${pf.toe_rl_m || ""}`,
+      `${pf.D_outer_m || ""}:${pf.n_wells || ""}:${pf.well_len_m || ""}`,
+      (g.piers || []).map(px => `${px.name || ""}:${px.founding_rl_m || ""}:${px.cap_top_rl_m || ""}`).join(","),
       af.kind || "",
-      af.n_total || "",
+      af.Dp || "",
+      `${af.n_long || ""}x${af.n_trans || ""}:${af.n_total || ""}`,
+      `${af.cap_w_long_m || ""}x${af.cap_l_trans_m || ""}x${af.cap_h_m || ""}`,
+      `${af.pile_len_m || ""}:${af.cap_top_rl_m || ""}:${af.toe_rl_m || ""}`,
+      `${af.D_outer_m || ""}:${af.n_wells || ""}:${af.well_len_m || ""}`,
+      JSON.stringify(_getLiveCompShapes() || {}),
       h.is_river ? "R" : "D",
       // Hydraulic results: a change of Q, silt factor, HFL or survey moves these, so exports made before are flagged stale.
       h.hfl_rl_m || "",
@@ -1842,6 +1853,7 @@
       P: pNow,
       res: snap.res || {},
       geometry_3d: snap.geometry_3d || {},
+      component_shapes: _getLiveCompShapes(),
       rebar_templates: incRebar ? _collectActiveRebarTemplates() : {},
       rebar_tpl_cfg: incRebar ? ((pNow && pNow.rebarTplCfg) || {}) : {},
       rebar_filters: (window.DL_3D && window.DL_3D.getState && window.DL_3D.getState().rebarFilters) || { super: true, deck: true, pier: true, found: true, abut: true },
@@ -3096,6 +3108,7 @@
     renderDrawingsPanel();
     try {
       const snapNow = snapshotStage1();
+      const shapesNow = _getLiveCompShapes();
       const res = await apiJson("/api/export/3d-to-2d-gad", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -3104,12 +3117,13 @@
           res: snapNow.res || snapNow.R || {},
           geometry_3d: snapNow.geometry_3d || null,
           gad_components: state.gadComponents,
-          component_shapes: window.DLComponentShapes ? window.DLComponentShapes.get() : null,
+          component_shapes: shapesNow,
           title_meta: state.gfcMeta,
           include_hidden: true,
         }),
       });
       state.gad3d2dResult = res;
+      state.gad3d2dSig = _computeLive3DSignature(snapNow) + "|" + JSON.stringify(snapNow.P || {}) + "|" + JSON.stringify(shapesNow || {}) + "|" + JSON.stringify(state.gadComponents) + "|" + (state.gadCustomNotes || []).join(";");
       if (typeof toast === "function") toast("✓ Live 3D → 2D Projected A1 GAD ready (.DXF + White .PDF)!");
     } catch (err) {
       if (typeof toast === "function") toast("3D → 2D GAD failed: " + err.message, true);
@@ -3714,19 +3728,24 @@
         if (!k) return;
         state.gadComponents[k] = !state.gadComponents[k];
         if (state.gadMode === "standard") _runStandardGadRender();
+        else if (state.gadMode === "3d_to_2d") _run3dTo2dGadRender();
         else renderDrawingsPanel();
       };
     });
     const pAll = document.getElementById("m-gad-preset-all");
     if (pAll) pAll.onclick = () => {
       _EXPORT_GAD_CATALOG.forEach(it => { state.gadComponents[it.key] = true; });
-      if (state.gadMode === "standard") _runStandardGadRender(); else renderDrawingsPanel();
+      if (state.gadMode === "standard") _runStandardGadRender();
+      else if (state.gadMode === "3d_to_2d") _run3dTo2dGadRender();
+      else renderDrawingsPanel();
     };
     const pMin = document.getElementById("m-gad-preset-min");
     if (pMin) pMin.onclick = () => {
       const core = new Set(["superstructure", "bearings", "foundation", "hydraulic_levels", "girder_inset_and_legend"]);
       _EXPORT_GAD_CATALOG.forEach(it => { state.gadComponents[it.key] = core.has(it.key); });
-      if (state.gadMode === "standard") _runStandardGadRender(); else renderDrawingsPanel();
+      if (state.gadMode === "standard") _runStandardGadRender();
+      else if (state.gadMode === "3d_to_2d") _run3dTo2dGadRender();
+      else renderDrawingsPanel();
     };
     body.querySelectorAll("[data-m-rm-gnote]").forEach(el => {
       el.onclick = () => {
@@ -3740,10 +3759,12 @@
     const btn3d2dGad = document.getElementById("m-btn-3d2d-gad-render");
     if (btn3d2dGad) btn3d2dGad.onclick = () => _run3dTo2dGadRender();
 
-    // Auto-render Standard GAD on first open of Tab 1 (or when ANY Stage-1 bridge variable or Component Shape changed!)
+    // Auto-render Standard GAD AND 3D→2D Projected GAD on open or whenever ANY Stage-1 bridge variable / foundation / Component Shape changed (K-236)!
     const curGadSig = live3DSig + "|" + JSON.stringify(snap.P || {}) + "|" + JSON.stringify(_getLiveCompShapes() || {}) + "|" + JSON.stringify(state.gadComponents) + "|" + (state.gadCustomNotes || []).join(";");
     if (curTab === "gad" && (state.gadMode || "standard") === "standard" && !state.gadStdLoading && (!state.gadStdResult || state.gadStdSig !== curGadSig)) {
       _runStandardGadRender();
+    } else if (curTab === "gad" && (state.gadMode || "standard") === "3d_to_2d" && !state.gad3d2dLoading && (!state.gad3d2dResult || state.gad3d2dSig !== curGadSig)) {
+      _run3dTo2dGadRender();
     }
 
     // Wire Tab 2: Bridge-Type-Aware Component GFC Drawings
@@ -3964,7 +3985,7 @@
       btnExpComp3d.onclick = async () => {
         try {
           const snapNow = snapshotStage1();
-          const r = await fetch("/api/rebar-studio/export-complete-3d-lsp-zip", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: snapNow.P }) });
+          const r = await fetch("/api/rebar-studio/export-complete-3d-lsp-zip", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: snapNow.P, res: snapNow.res || snapNow.R || {}, geometry_3d: snapNow.geometry_3d || null, component_shapes: _getLiveCompShapes() }) });
           if (!r.ok) throw new Error("Export failed");
           const blob = await r.blob();
           const url = URL.createObjectURL(blob);

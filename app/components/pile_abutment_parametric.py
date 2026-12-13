@@ -200,19 +200,44 @@ def build_pile_abutment_spec(
         deck_w *= 1000.0
     deck_w = round(max(6500.0, min(20000.0, deck_w)))
 
-    D_pile = float(ov.get("D_pile") or ov.get("pileDia") or P.get("pileDia") or P.get("pDia") or 1200.0)
+    # Live Abutment Pile Dimensions (K-236: canonical resolver honoring foundAbut pile10/pile15/pile20, afN/afLen/afD, res.ab.f & geometry_3d!)
+    from app.component_shape_settings import parse_pile_dia_from_found_key, resolve_live_foundation_dims
+    geo3d_ab = ov.get("geometry_3d") if isinstance(ov.get("geometry_3d"), dict) else None
+    ab_res_p = app_res.get("ab") if isinstance(app_res, dict) and isinstance(app_res.get("ab"), dict) else {}
+    ab_f_res = ab_res_p.get("f") if isinstance(ab_res_p.get("f"), dict) else {}
+    _af_live = resolve_live_foundation_dims(app_P=P, app_res=app_res, geometry_3d=geo3d_ab, is_abut=True)
+    _af_key_d = parse_pile_dia_from_found_key(P.get("foundAbut") or P.get("found"))
+    _raw_adp = (
+        ov.get("D_pile") or ov.get("pileDia")
+        or P.get("afD") or P.get("pileDia") or P.get("pDia")
+        or _af_key_d
+        or (_af_live["pile_dia_mm"] if (app_res or geo3d_ab or P.get("foundAbut")) else None)
+        or 1200.0
+    )
+    D_pile = float(_raw_adp)
     if D_pile < 20.0:
         D_pile *= 1000.0
-    D_pile = round(max(800.0, min(1800.0, D_pile)))
+    D_pile = round(max(600.0, min(2200.0, D_pile)))
 
     S_pile = round(float(ov.get("S_pile") or (3.0 * D_pile)))
     e_pile = round(float(ov.get("e_pile") or max(650.0, round(0.625 * D_pile / 50.0) * 50.0)))
-    N_px = max(2, min(4, int(ov.get("N_px") or P.get("pileRowsAbut") or 3)))
-    N_py = max(2, min(6, int(ov.get("N_py") or max(3, int(math.ceil((deck_w - 2.0 * e_pile) / S_pile)) + 1))))
-    L_pcap_LL = round((N_px - 1) * S_pile + 2.0 * e_pile)
-    W_pcap_TT = round((N_py - 1) * S_pile + 2.0 * e_pile)
-    D_pcap = round(float(ov.get("D_pcap") or ov.get("pcD") or max(1400.0, round(1.5 * D_pile / 50.0) * 50.0)))
-    L_pile = float(ov.get("L_pile") or ov.get("pileLen") or P.get("pileLen") or 20000.0)
+    _has_ab_grid = bool(
+        ov.get("N_px") or ov.get("N_py")
+        or P.get("afN") or P.get("afNl") or P.get("afNt") or P.get("pileRowsAbut")
+        or ab_f_res.get("nx") or ab_f_res.get("ny")
+        or (geo3d_ab and (geo3d_ab.get("abutments") or []))
+    )
+    N_px = max(1, min(6, int(ov.get("N_px") or P.get("pileRowsAbut") or P.get("afNl") or (_af_live["n_long"] if _has_ab_grid else 3))))
+    N_py = max(1, min(8, int(ov.get("N_py") or P.get("afNt") or (_af_live["n_trans"] if _has_ab_grid else max(3, int(math.ceil((deck_w - 2.0 * e_pile) / S_pile)) + 1)))))
+    L_pcap_LL = round(max(2.0 * e_pile, (N_px - 1) * S_pile + 2.0 * e_pile))
+    W_pcap_TT = round(max(2.0 * e_pile, (N_py - 1) * S_pile + 2.0 * e_pile))
+    D_pcap = round(float(ov.get("D_pcap") or ov.get("pcD") or (_af_live["cap_h_mm"] if (P.get("afT") or ab_f_res.get("tc") or ab_f_res.get("tf") or geo3d_ab) else 0.0) or max(1400.0, round(1.5 * D_pile / 50.0) * 50.0)))
+    L_pile = float(
+        ov.get("L_pile") or ov.get("pileLen")
+        or P.get("afLen") or P.get("pileLen")
+        or (_af_live["pile_len_mm"] if (ab_f_res.get("Le") or geo3d_ab) else 0.0)
+        or 20000.0
+    )
     if L_pile < 100.0:
         L_pile *= 1000.0
     L_pile = round(L_pile)

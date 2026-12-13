@@ -731,6 +731,264 @@ def _r50_mm(val: float) -> float:
     return float(int(round(float(val) / 50.0)) * 50)
 
 
+def parse_pile_dia_from_found_key(val: Any) -> float:
+    """Parse pile diameter (mm) from Stage-1 foundation selector keys (`pile10`->1000, `pile12`->1200, `pile15`->1500, `pile20`->2000)."""
+    import re
+    s = str(val or "").strip().lower()
+    if not s or "pile" not in s:
+        return 0.0
+    m = re.search(r"pile[_\-\s]*(\d+(?:\.\d+)?)", s)
+    if not m:
+        return 0.0
+    v = float(m.group(1))
+    if v >= 500.0:
+        return round(v)
+    if v >= 6.0:
+        # Stage-1 codes: pile10 -> 1.0m (1000mm), pile12 -> 1.2m (1200mm), pile15 -> 1.5m (1500mm), pile20 -> 2.0m (2000mm)
+        return round(v * 100.0)
+    if v >= 0.5:
+        return round(v * 1000.0)
+    return 0.0
+
+
+def _grid_from_total_piles(n_tot: int, is_abut: bool = False) -> tuple[int, int]:
+    """Return `(n_long, n_trans)` with `n_trans >= n_long` for a user-supplied total pile count `pfN`/`afN`."""
+    n = max(1, int(round(n_tot)))
+    if n <= 2:
+        return (1, n)
+    if n == 3:
+        return (1, 3)
+    if n == 4:
+        return (2, 2)
+    if n <= 6:
+        return (2, 3)
+    if n <= 8:
+        return (2, 4)
+    if n == 9:
+        return (3, 3)
+    if n <= 10:
+        return (2, 5)
+    if n <= 12:
+        return (3, 4) if is_abut else (2, 6)
+    n_l = max(2, min(4, int(math.floor(math.sqrt(n)))))
+    n_t = max(n_l, int(math.ceil(n / float(n_l))))
+    return (n_l, min(8, n_t))
+
+
+def resolve_live_foundation_dims(
+    app_P: dict[str, Any] | None = None,
+    app_res: dict[str, Any] | None = None,
+    geometry_3d: dict[str, Any] | None = None,
+    *,
+    is_abut: bool = False,
+) -> dict[str, Any]:
+    """Single Source of Truth extracting live Stage-1 / 3D Foundation geometry (`pile`/`open`/`raft`/`well`)
+    for Pier (`is_abut=False`) or Abutment (`is_abut=True`) in millimeters (K-236 / v6.84.0).
+
+    Priority:
+      1. Live `geometry_3d.{piers|abutments}[0].foundation` (when present & kind matches active selection)
+      2. Live Stage-1 `app_res.{pier.fnd | ab.f}`
+      3. Explicit `app_P` keys (`foundPier`/`foundAbut` pile diameter code, `pfN`/`afN`, `pfLen`/`afLen`, `pfB/L/T/D/NW/Df` or `afB/L/T/D/NW/Df`)
+    """
+    P = app_P if isinstance(app_P, dict) else {}
+    R = app_res if isinstance(app_res, dict) else {}
+    G3 = geometry_3d if isinstance(geometry_3d, dict) else {}
+
+    def _f(v: Any, d: float = 0.0) -> float:
+        if v is None or v == "":
+            return d
+        try:
+            x = float(v)
+            return x if math.isfinite(x) else d
+        except Exception:
+            return d
+
+    def _mm(v: Any, d: float = 0.0, thr: float = 40.0) -> float:
+        x = _f(v, 0.0)
+        if x <= 0.0:
+            return d
+        return round(x * 1000.0 if x < thr else x)
+
+    st = resolve_bridge_3d_to_2d_state(
+        app_P=P, app_res=R, geometry_3d=G3,
+        default_pier="wall", default_found="pile",
+    )
+    kind = st["found_abut"] if is_abut else st["found_pier"]
+
+    g_list = (G3.get("abutments") if is_abut else G3.get("piers")) if isinstance(G3, dict) else None
+    g0 = g_list[0] if (isinstance(g_list, list) and g_list and isinstance(g_list[0], dict)) else {}
+    gf_raw = g0.get("foundation") if isinstance(g0.get("foundation"), dict) else {}
+    gf_kind = normalize_found_kind(gf_raw.get("kind"), fallback="") if gf_raw else ""
+    gf = gf_raw if (gf_raw and gf_kind == kind) else {}
+
+    if is_abut:
+        r_obj = R.get("ab") if isinstance(R.get("ab"), dict) else (R.get("abL") if isinstance(R.get("abL"), dict) else {})
+        rf_raw = r_obj.get("f") if isinstance(r_obj.get("f"), dict) else (r_obj.get("fnd") if isinstance(r_obj.get("fnd"), dict) else {})
+        p_key = "foundAbut"
+        pfx = "af"
+    else:
+        r_obj = R.get("pier") if isinstance(R.get("pier"), dict) else (
+            R.get("piers")[0] if (isinstance(R.get("piers"), list) and R.get("piers") and isinstance(R.get("piers")[0], dict)) else {}
+        )
+        rf_raw = r_obj.get("fnd") if isinstance(r_obj.get("fnd"), dict) else (r_obj.get("f") if isinstance(r_obj.get("f"), dict) else {})
+        p_key = "foundPier"
+        pfx = "pf"
+    rf_kind = normalize_found_kind(rf_raw.get("kind"), fallback="") if rf_raw else ""
+    rf = rf_raw if (rf_raw and rf_kind == kind) else {}
+
+    # 1. Pile Diameter (mm): geometry_3d -> res.fnd/f -> explicit selector key (pile10/12/15/20) -> P.pfD/afD -> P.pileDia
+    raw_sel = P.get(p_key)
+    if not raw_sel or str(raw_sel).strip().lower() == "auto":
+        raw_sel = P.get("found")
+    dia_from_sel = parse_pile_dia_from_found_key(raw_sel)
+    dia_from_p = _mm(P.get(f"{pfx}D") if kind == "pile" else None, 0.0, thr=20.0)
+    if dia_from_p > 2500.0:
+        dia_from_p = 0.0  # well diameter (>2.5m) stored in pfD/afD
+    dia_from_gf = _mm(gf.get("Dp"), 0.0, thr=20.0)
+    dia_from_rf = _mm(rf.get("Dp"), 0.0, thr=20.0)
+    dia_from_legacy = _mm(P.get("pileDia") or P.get("pDia") or P.get("pileD"), 0.0, thr=20.0)
+    # If user explicitly picked pile10/12/15/20 in P without stale geometry_3d contradicting it, honor selector!
+    if dia_from_gf >= 600.0 and (dia_from_sel <= 0.0 or abs(dia_from_gf - dia_from_sel) <= 50.0):
+        pile_dia_mm = dia_from_gf
+    elif dia_from_rf >= 600.0 and (dia_from_sel <= 0.0 or abs(dia_from_rf - dia_from_sel) <= 50.0):
+        pile_dia_mm = dia_from_rf
+    elif dia_from_sel >= 600.0:
+        pile_dia_mm = dia_from_sel
+    elif dia_from_p >= 600.0:
+        pile_dia_mm = dia_from_p
+    elif dia_from_gf >= 600.0:
+        pile_dia_mm = dia_from_gf
+    elif dia_from_rf >= 600.0:
+        pile_dia_mm = dia_from_rf
+    elif dia_from_legacy >= 600.0:
+        pile_dia_mm = dia_from_legacy
+    else:
+        pile_dia_mm = 1000.0 if is_abut else 1200.0
+    pile_dia_mm = round(max(600.0, min(2500.0, pile_dia_mm)))
+
+    # 2. Pile Grid (n_long, n_trans) & Pitch (mm)
+    man_n_tot = int(round(_f(P.get(f"{pfx}N"), 0.0)))
+    man_nl = int(round(_f(P.get(f"{pfx}Nl"), 0.0)))
+    man_nt = int(round(_f(P.get(f"{pfx}Nt"), 0.0)))
+    sized_by_user = bool(
+        rf.get("sized")
+        or man_n_tot > 0
+        or man_nl > 0
+        or man_nt > 0
+        or _f(P.get(f"{pfx}Len"), 0.0) > 0
+        or _f(P.get(f"{pfx}B"), 0.0) > 0
+        or _f(P.get(f"{pfx}L"), 0.0) > 0
+        or _f(P.get(f"{pfx}T"), 0.0) > 0
+    )
+
+    n_long = 0
+    n_trans = 0
+    if man_nl > 0:
+        n_long = man_nl
+    if man_nt > 0:
+        n_trans = man_nt
+    if n_long <= 0 and int(round(_f(gf.get("n_long"), 0.0))) >= 1:
+        n_long = int(round(_f(gf.get("n_long"), 0.0)))
+    if n_trans <= 0 and int(round(_f(gf.get("n_trans"), 0.0))) >= 1:
+        n_trans = int(round(_f(gf.get("n_trans"), 0.0)))
+    if (n_long <= 0 or n_trans <= 0) and rf and kind == "pile":
+        r_nx = int(round(_f(rf.get("nx"), 0.0)))
+        r_ny = int(round(_f(rf.get("ny"), 0.0)))
+        if r_nx > 0 and r_ny > 0:
+            if not is_abut and r_nx < r_ny:
+                r_nx, r_ny = r_ny, r_nx
+            if n_long <= 0:
+                n_long = r_ny
+            if n_trans <= 0:
+                n_trans = r_nx
+    if (n_long <= 0 or n_trans <= 0) and man_n_tot >= 1:
+        g_nl, g_nt = _grid_from_total_piles(man_n_tot, is_abut=is_abut)
+        if n_long <= 0:
+            n_long = g_nl
+        if n_trans <= 0:
+            n_trans = g_nt
+
+    pitch_long_mm = _mm(gf.get("pitch_long_m"), 0.0, thr=30.0)
+    pitch_trans_mm = _mm(gf.get("pitch_trans_m"), 0.0, thr=30.0)
+
+    # 3. Pile Length (mm)
+    p_len_manual = _mm(P.get(f"{pfx}Len"), 0.0, thr=100.0)
+    p_len_gf = _mm(gf.get("pile_len_m"), 0.0, thr=100.0)
+    p_len_rf = _mm(rf.get("Ltot") or rf.get("Le"), 0.0, thr=100.0)
+    p_len_legacy = _mm(P.get("pileLen") or P.get("pileL"), 0.0, thr=100.0)
+    pile_len_mm = p_len_gf or p_len_manual or p_len_rf or p_len_legacy or 0.0
+
+    # 4. Cap / Footing Overall Dimensions (mm): cap_w_long_mm (X along road), cap_l_trans_mm (Y across deck), cap_h_mm (Z)
+    cap_w_long_mm = _mm(gf.get("cap_w_long_m"), 0.0, thr=60.0)
+    cap_l_trans_mm = _mm(gf.get("cap_l_trans_m"), 0.0, thr=60.0)
+    cap_h_mm = _mm(gf.get("cap_h_m"), 0.0, thr=20.0)
+    if kind == "pile":
+        if cap_w_long_mm <= 0.0 and rf:
+            r_lx, r_ly = _mm(rf.get("Lx"), 0.0, thr=60.0), _mm(rf.get("Ly"), 0.0, thr=60.0)
+            cap_w_long_mm = r_ly if is_abut else (min(r_lx, r_ly) if (r_lx and r_ly) else r_ly)
+        if cap_l_trans_mm <= 0.0 and rf:
+            r_lx, r_ly = _mm(rf.get("Lx"), 0.0, thr=60.0), _mm(rf.get("Ly"), 0.0, thr=60.0)
+            cap_l_trans_mm = r_lx if is_abut else (max(r_lx, r_ly) if (r_lx and r_ly) else r_lx)
+        if cap_h_mm <= 0.0:
+            cap_h_mm = _mm(rf.get("tc") or P.get(f"{pfx}T") or P.get("pcD"), 0.0, thr=20.0)
+    elif kind in ("open", "raft"):
+        if cap_w_long_mm <= 0.0:
+            cap_w_long_mm = _mm(P.get(f"{pfx}B") or rf.get("B"), 0.0, thr=60.0)
+        if cap_l_trans_mm <= 0.0:
+            cap_l_trans_mm = _mm(P.get(f"{pfx}L") or rf.get("Lt") or rf.get("L"), 0.0, thr=60.0)
+        if cap_h_mm <= 0.0:
+            cap_h_mm = _mm(P.get(f"{pfx}T") or rf.get("tf") or rf.get("t"), 0.0, thr=20.0)
+    elif kind == "well":
+        if cap_h_mm <= 0.0:
+            cap_h_mm = _mm(rf.get("capT") or P.get(f"{pfx}T"), 0.0, thr=20.0)
+
+    # 5. Well Dimensions (mm)
+    p_wd_raw = _mm(P.get(f"{pfx}D") if kind == "well" else None, 0.0, thr=30.0)
+    well_outer_d_mm = (
+        _mm(gf.get("D_outer_m"), 0.0, thr=30.0)
+        or _mm(rf.get("D") or rf.get("D_outer"), 0.0, thr=30.0)
+        or p_wd_raw
+        or _mm(P.get("wellOD") or P.get("wellD"), 0.0, thr=30.0)
+        or 0.0
+    )
+    well_inner_d_mm = (
+        _mm(gf.get("D_inner_m"), 0.0, thr=30.0)
+        or _mm(rf.get("di") or rf.get("D_inner"), 0.0, thr=30.0)
+        or _mm(P.get("wellID"), 0.0, thr=30.0)
+        or (round(max(2000.0, well_outer_d_mm * 0.72)) if well_outer_d_mm > 0 else 0.0)
+    )
+    n_wells = max(
+        1,
+        int(round(_f(gf.get("n_wells") or rf.get("nW") or P.get(f"{pfx}NW"), 1.0))),
+    )
+    well_len_mm = (
+        _mm(gf.get("well_len_m"), 0.0, thr=100.0)
+        or _mm(P.get(f"{pfx}Df") if kind == "well" else None, 0.0, thr=100.0)
+        or _mm(rf.get("Df") if kind == "well" else None, 0.0, thr=100.0)
+        or _mm(P.get("wellLen"), 0.0, thr=100.0)
+        or 0.0
+    )
+
+    return {
+        "kind": kind,
+        "pile_dia_mm": float(pile_dia_mm),
+        "n_long": int(n_long),
+        "n_trans": int(n_trans),
+        "n_total": int(n_long * n_trans) if (n_long > 0 and n_trans > 0) else int(man_n_tot),
+        "pitch_long_mm": float(pitch_long_mm),
+        "pitch_trans_mm": float(pitch_trans_mm),
+        "cap_w_long_mm": float(cap_w_long_mm),
+        "cap_l_trans_mm": float(cap_l_trans_mm),
+        "cap_h_mm": float(cap_h_mm),
+        "pile_len_mm": float(pile_len_mm),
+        "well_outer_d_mm": float(well_outer_d_mm),
+        "well_inner_d_mm": float(well_inner_d_mm),
+        "n_wells": int(n_wells),
+        "well_len_mm": float(well_len_mm),
+        "sized_by_user": sized_by_user,
+    }
+
+
 def compute_auto_pier_wall_dims(
     *,
     bridge_type: str = "psci",

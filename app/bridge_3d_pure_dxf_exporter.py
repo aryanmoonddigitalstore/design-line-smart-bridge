@@ -824,6 +824,47 @@ def _build_3d_concrete_bridge(
                 else:
                     sc.add_box(bx - 0.5 * brg_w, bx + 0.5 * brg_w, by - 0.36 * brg_w, by + 0.36 * brg_w, z_cap_top + ped_h, z_soffit, "BEARINGS", skew_tan, record_preview=False)
 
+    def _pile_grid_offsets_mm(
+        cap_w: float,
+        cap_l: float,
+        p_dia: float,
+        nx: int,
+        ny: int,
+        pitch_long_mm: float = 0.0,
+        pitch_trans_mm: float = 0.0,
+    ) -> tuple[list[float], list[float]]:
+        nx_i = max(1, int(nx))
+        ny_i = max(1, int(ny))
+        edge_d = max(600.0, 0.625 * float(p_dia or 1000.0))
+        if nx_i == 1:
+            xs_p = [0.0]
+        else:
+            max_span_x = max(0.0, cap_w - 2.0 * min(edge_d, 0.35 * cap_w))
+            if pitch_long_mm > 100.0 and (nx_i - 1) * pitch_long_mm <= cap_w - 0.85 * p_dia:
+                px_span = (nx_i - 1) * pitch_long_mm
+            else:
+                px_span = max_span_x
+            xs_p = [-0.5 * px_span + i * (px_span / (nx_i - 1)) for i in range(nx_i)]
+        if ny_i == 1:
+            ys_p = [0.0]
+        else:
+            max_span_y = max(0.0, cap_l - 2.0 * min(edge_d, 0.35 * cap_l))
+            if pitch_trans_mm > 100.0 and (ny_i - 1) * pitch_trans_mm <= cap_l - 0.85 * p_dia:
+                py_span = (ny_i - 1) * pitch_trans_mm
+            else:
+                py_span = max_span_y
+            ys_p = [-0.5 * py_span + j * (py_span / (ny_i - 1)) for j in range(ny_i)]
+        return xs_p, ys_p
+
+    def _well_y_offsets_mm(n_wells: int, wd: float, cap_l: float, stem_half_y: float) -> list[float]:
+        nw = max(1, int(n_wells or 1))
+        if nw == 1:
+            return [0.0]
+        target_span = max(cap_l - wd, 2.0 * stem_half_y - 0.4 * wd, (nw - 1) * (wd + 1000.0))
+        max_span = max((nw - 1) * (wd + 600.0), cap_l - 0.5 * wd)
+        sp_tot = min(target_span, max_span)
+        return [-0.5 * sp_tot + i * (sp_tot / (nw - 1)) for i in range(nw)]
+
     def _add_foundation(
         cx: float,
         fnd_kind: str,
@@ -839,16 +880,25 @@ def _build_3d_concrete_bridge(
         stem_cx: float | None = None,
         stem_half_x: float = 500.0,
         stem_half_y: float = 3500.0,
+        pitch_long_mm: float = 0.0,
+        pitch_trans_mm: float = 0.0,
+        n_wells: int = 1,
+        well_d_mm: float = 0.0,
+        well_len_mm: float = 0.0,
     ) -> None:
         z_fbot = z_ftop - cap_h
         if "well" in fnd_kind:
-            wd = max(3500.0, float(ctx.well_outer_d_mm or 6000.0))
-            sc.add_cylinder_z(cx, 0.0, z_fbot - p_len, z_fbot, 0.5 * wd, "CONC_PILES", segs=18)
-            # If Pier columns / wall extend wider than the circular Well Steining, seat them on a monolithic
-            # full-width Well Cap Tie-Beam so ZERO columns EVER overhang/float in thin air (K-231)!
-            req_wcap_l = max(wd + 400.0, 2.0 * stem_half_y + 700.0)
-            if req_wcap_l > wd + 600.0:
-                wcap_x = max(wd * 0.72, 2.0 * stem_half_x + 1000.0)
+            wd = max(3500.0, float(well_d_mm or ctx.well_outer_d_mm or 6000.0))
+            wlen = max(3000.0, float(well_len_mm or p_len or 12000.0))
+            wys = _well_y_offsets_mm(n_wells, wd, cap_l, stem_half_y)
+            for wy in wys:
+                sc.add_cylinder_z(cx + wy * skew_tan, wy, z_fbot - wlen, z_fbot, 0.5 * wd, "CONC_PILES", segs=18)
+            # If Pier columns / wall or multiple wells extend wider than a single circular Well Steining,
+            # seat them on a monolithic full-width Well Cap Tie-Beam so ZERO columns EVER overhang/float (K-231/K-236)!
+            well_span_y = (max(abs(y) for y in wys) * 2.0 + wd + 400.0) if len(wys) > 1 else (wd + 400.0)
+            req_wcap_l = max(well_span_y, 2.0 * stem_half_y + 700.0)
+            if len(wys) > 1 or req_wcap_l > wd + 600.0:
+                wcap_x = max(wd * 0.80, 2.0 * stem_half_x + 1000.0)
                 sc.add_box(cx - 0.5 * wcap_x, cx + 0.5 * wcap_x, -0.5 * req_wcap_l, +0.5 * req_wcap_l, z_fbot, z_ftop, "CONC_FOUNDATION", skew_tan)
             else:
                 sc.add_cylinder_z(cx, 0.0, z_fbot, z_ftop, 0.5 * wd * 1.06, "CONC_FOUNDATION", segs=18)
@@ -889,12 +939,10 @@ def _build_3d_concrete_bridge(
             sc.add_box(x0_f, x1_f, y0_f, y1_f, z_fbot, z_ftop, "CONC_FOUNDATION", skew_tan)
 
         if "pile" in fnd_kind:
-            nx = max(1, int(p_nx))
-            ny = max(1, int(p_ny))
-            px_span = max(0.0, cap_w - 2.0 * p_dia)
-            py_span = max(0.0, cap_l - 2.0 * p_dia)
-            xs_p = [0.0] if nx == 1 else [-0.5 * px_span + i * (px_span / (nx - 1)) for i in range(nx)]
-            ys_p = [0.0] if ny == 1 else [-0.5 * py_span + j * (py_span / (ny - 1)) for j in range(ny)]
+            xs_p, ys_p = _pile_grid_offsets_mm(
+                cap_w, cap_l, p_dia, p_nx, p_ny,
+                pitch_long_mm=pitch_long_mm, pitch_trans_mm=pitch_trans_mm,
+            )
             for dxp in xs_p:
                 for dyp in ys_p:
                     px_world = cx + dxp + dyp * skew_tan
@@ -911,6 +959,13 @@ def _build_3d_concrete_bridge(
 
     for pi in range(1, ctx.n_spans):
         xp = ctx.support_x_mm[pi]
+        p_meta_i = (ctx.pier_site_meta or {}).get(f"P{pi}") if isinstance(ctx.pier_site_meta, dict) else None
+        p_meta_i = p_meta_i if isinstance(p_meta_i, dict) else {}
+        z_pfnd_top_i = z_mm(float(p_meta_i["fnd_top_rl_m"])) if p_meta_i.get("fnd_top_rl_m") is not None else z_pfnd_top
+        if z_pfnd_top_i > z_cap_bot_p - 1200.0:
+            z_pfnd_top_i = z_cap_bot_p - max(2200.0, float(ctx.pier_shaft_h_mm or 5000.0))
+        p_len_i = max(3000.0, float(p_meta_i["pile_len_m"]) * 1000.0) if p_meta_i.get("pile_len_m") is not None else float(ctx.pier_pile_len_mm or 14000.0)
+        w_len_i = max(3000.0, float(p_meta_i.get("well_len_m") or p_meta_i.get("pile_len_m") or 0.0) * 1000.0) if (p_meta_i.get("well_len_m") is not None or p_meta_i.get("pile_len_m") is not None) else float(ctx.pier_well_len_mm or ctx.pier_pile_len_mm or 12000.0)
         _add_bearing_row(xp, [0.0] if ctx.is_continuous else [-twin_off, +twin_off])
         # Pier Cap (Wall Pier -> longitudinal OT curve/haunch flush on full wall length; Multi/Hammer/Single -> transverse arch outside columns!)
         pc_prof_style = shp["pier_cap_profile"]
@@ -1008,49 +1063,59 @@ def _build_3d_concrete_bridge(
                     (xp + r_w + hw_w * skew_tan, +hw_w),
                     (xp + (hw_w + nose) * skew_tan, +hw_w + nose),
                     (xp - r_w + hw_w * skew_tan, +hw_w),
-                ], z_pfnd_top, z_cap_bot_p, "CONC_PIER")
+                ], z_pfnd_top_i, z_cap_bot_p, "CONC_PIER")
             elif cw_style == "square":
-                sc.add_box(xp - r_w, xp + r_w, -0.5 * wl_p, 0.5 * wl_p, z_pfnd_top, z_cap_bot_p, "CONC_PIER", skew_tan)
+                sc.add_box(xp - r_w, xp + r_w, -0.5 * wl_p, 0.5 * wl_p, z_pfnd_top_i, z_cap_bot_p, "CONC_PIER", skew_tan)
             else:
-                sc.add_box(xp - r_w, xp + r_w, -hw_w, hw_w, z_pfnd_top, z_cap_bot_p, "CONC_PIER", skew_tan)
-                sc.add_cylinder_z(xp - hw_w * skew_tan, -hw_w, z_pfnd_top, z_cap_bot_p, r_w, "CONC_PIER", segs=16)
-                sc.add_cylinder_z(xp + hw_w * skew_tan, +hw_w, z_pfnd_top, z_cap_bot_p, r_w, "CONC_PIER", segs=16)
+                sc.add_box(xp - r_w, xp + r_w, -hw_w, hw_w, z_pfnd_top_i, z_cap_bot_p, "CONC_PIER", skew_tan)
+                sc.add_cylinder_z(xp - hw_w * skew_tan, -hw_w, z_pfnd_top_i, z_cap_bot_p, r_w, "CONC_PIER", segs=16)
+                sc.add_cylinder_z(xp + hw_w * skew_tan, +hw_w, z_pfnd_top_i, z_cap_bot_p, r_w, "CONC_PIER", segs=16)
         else:
             col_ys = ctx.pier_col_y_mm if ctx.pier_col_y_mm else ([-2200.0, 2200.0] if ctx.pier_n_cols >= 2 else [0.0])
             col_r = 0.5 * float(ctx.pier_col_dia_mm or 1200.0)
             pier_hx = col_r
             pier_hy = max(abs(float(y)) for y in col_ys) + col_r
-            has_collar = bool(shp.get("pier_col_collar", True)) and (z_cap_bot_p - z_pfnd_top > 1200.0)
+            has_collar = bool(shp.get("pier_col_collar", True)) and (z_cap_bot_p - z_pfnd_top_i > 1200.0)
             for yc in col_ys:
                 cx_c = xp + yc * skew_tan
-                sc.add_cylinder_z(cx_c, yc, z_pfnd_top, z_cap_bot_p, col_r, "CONC_PIER", segs=16)
+                sc.add_cylinder_z(cx_c, yc, z_pfnd_top_i, z_cap_bot_p, col_r, "CONC_PIER", segs=16)
                 if has_collar:
-                    sc.add_cylinder_z(cx_c, yc, z_pfnd_top, z_pfnd_top + 280.0, col_r * 1.15, "CONC_PIER", segs=16, record_preview=False)
+                    sc.add_cylinder_z(cx_c, yc, z_pfnd_top_i, z_pfnd_top_i + 280.0, col_r * 1.15, "CONC_PIER", segs=16, record_preview=False)
                     sc.add_cylinder_z(cx_c, yc, z_cap_bot_p - 280.0, z_cap_bot_p, col_r * 1.15, "CONC_PIER", segs=16, record_preview=False)
 
-        # Pier Foundation
+        # Pier Foundation (K-236: exact per-pier cap top RL, pile/well length, pitches & well count)
+        p_fnd_h_i = float(ctx.pier_cap_fnd_h_mm or 1500.0)
         _add_foundation(
             xp,
             str(ctx.pier_found_kind or "pile").lower(),
             float(ctx.pier_cap_fnd_w_mm or 4200.0),
             float(ctx.pier_cap_fnd_l_mm or cap_l_p),
-            float(ctx.pier_cap_fnd_h_mm or 1500.0),
-            z_pfnd_top,
+            p_fnd_h_i,
+            z_pfnd_top_i,
             float(ctx.pier_pile_dia_mm or 1200.0),
             int(ctx.pier_pile_n_long or 2),
             int(ctx.pier_pile_n_trans or 3),
-            float(ctx.pier_pile_len_mm or 14000.0),
+            p_len_i,
             is_abut=False,
             stem_cx=xp,
             stem_half_x=pier_hx,
             stem_half_y=pier_hy,
+            pitch_long_mm=float(getattr(ctx, "pier_pile_pitch_long_mm", 0.0) or 0.0),
+            pitch_trans_mm=float(getattr(ctx, "pier_pile_pitch_trans_mm", 0.0) or 0.0),
+            n_wells=int(getattr(ctx, "pier_n_wells", 1) or 1),
+            well_d_mm=float(ctx.well_outer_d_mm or 6000.0),
+            well_len_mm=w_len_i,
         )
         piers_geom.append({
             "xp": xp,
             "is_wall": is_wall,
-            "z_pfnd_top": z_pfnd_top,
+            "z_pfnd_top": z_pfnd_top_i,
+            "z_pfnd_bot": z_pfnd_top_i - p_fnd_h_i,
             "z_cap_bot": z_cap_bot_p,
             "z_cap_top": z_cap_top,
+            "p_len_mm": p_len_i,
+            "w_len_mm": w_len_i,
+            "stem_half_y": pier_hy,
         })
 
     # -------------------------------------------------------------------------
@@ -1077,6 +1142,13 @@ def _build_3d_concrete_bridge(
         ab_fnd_w = max(ab_fnd_w, ab_t + max(4200.0, min(7500.0, (z_frl - z_afnd_top) * 0.75)))
 
     for ai, (xa, sgn_back) in enumerate([(ctx.support_x_mm[0], -1.0), (ctx.support_x_mm[-1], +1.0)]):
+        a_meta_i = (ctx.abut_site_meta or {}).get(f"A{ai + 1}") if isinstance(ctx.abut_site_meta, dict) else None
+        a_meta_i = a_meta_i if isinstance(a_meta_i, dict) else {}
+        z_afnd_top_i = z_mm(float(a_meta_i["fnd_top_rl_m"])) if a_meta_i.get("fnd_top_rl_m") is not None else z_afnd_top
+        if z_afnd_top_i > z_ab_cap_bot - 1200.0:
+            z_afnd_top_i = z_ab_cap_bot - max(2200.0, float(ctx.abut_stem_h_mm or 3500.0))
+        ap_len_i = max(3000.0, float(a_meta_i["pile_len_m"]) * 1000.0) if a_meta_i.get("pile_len_m") is not None else float(ctx.abut_pile_len_mm or 12000.0)
+        aw_len_i = max(3000.0, float(a_meta_i.get("well_len_m") or a_meta_i.get("pile_len_m") or 0.0) * 1000.0) if (a_meta_i.get("well_len_m") is not None or a_meta_i.get("pile_len_m") is not None) else float(getattr(ctx, "abut_well_len_mm", 0.0) or ctx.abut_pile_len_mm or 12000.0)
         ecc_frac = 0.28 if is_box_u else 0.22
         fnd_u_off = (
             sgn_back * min(ab_fnd_w * ecc_frac, max(450.0, (ab_fnd_w - ab_t) * ecc_frac))
@@ -1085,8 +1157,8 @@ def _build_3d_concrete_bridge(
         )
         auto_d = compute_auto_abutment_wall_dims(
             frl_m=ctx.frl_m,
-            gl_m=ctx.lowest_bed_rl_m + (z_afnd_top + 1500.0) / 1000.0,
-            fnd_top_rl_m=z_ref_m + z_afnd_top / 1000.0,
+            gl_m=ctx.lowest_bed_rl_m + (z_afnd_top_i + 1500.0) / 1000.0,
+            fnd_top_rl_m=z_ref_m + z_afnd_top_i / 1000.0,
             stem_thk_m=ab_t / 1000.0,
             fnd_w_long_m=ab_fnd_w / 1000.0,
             fnd_u_offset_m=fnd_u_off / 1000.0,
@@ -1176,16 +1248,16 @@ def _build_3d_concrete_bridge(
         if ab_t_kind == "spill":
             sp_r = max(450.0, 0.55 * ab_t)
             for y_sp in (-0.68 * hW, 0.0, +0.68 * hW):
-                sc.add_cylinder_z(xa + y_sp * skew_tan, y_sp, z_afnd_top, z_ab_cap_bot, sp_r, "CONC_ABUTMENT", segs=16)
+                sc.add_cylinder_z(xa + y_sp * skew_tan, y_sp, z_afnd_top_i, z_ab_cap_bot, sp_r, "CONC_ABUTMENT", segs=16)
         else:
-            sc.add_box(xa - 0.5 * ab_t, xa + 0.5 * ab_t, -hW, hW, z_afnd_top, z_ab_cap_bot, "CONC_ABUTMENT", skew_tan)
+            sc.add_box(xa - 0.5 * ab_t, xa + 0.5 * ab_t, -hW, hW, z_afnd_top_i, z_ab_cap_bot, "CONC_ABUTMENT", skew_tan)
             if ab_t_kind == "cfort":
                 # 3 rear tapered counterfort buttress webs seated on the heel!
                 x_cf_base = xa + sgn_back * min(0.5 * ab_t + 2400.0, max(0.5 * ab_t + 1200.0, 0.45 * ab_fnd_w))
                 x_cf_top = xa + sgn_back * (0.5 * ab_t + 350.0)
                 cf_prof = [
-                    (xa + sgn_back * 0.5 * ab_t, z_afnd_top),
-                    (x_cf_base, z_afnd_top),
+                    (xa + sgn_back * 0.5 * ab_t, z_afnd_top_i),
+                    (x_cf_base, z_afnd_top_i),
                     (x_cf_top, z_ab_cap_bot),
                     (xa + sgn_back * 0.5 * ab_t, z_ab_cap_bot),
                 ]
@@ -1195,7 +1267,7 @@ def _build_3d_concrete_bridge(
         # Twin Wing Walls / Return Walls — Monolithic 0mm Attachment + IRC:78 Bottom Stepped Foundation + Exact 1:S_H Slope!
         ww_type = shp["wing_wall_type"]
         z_rw_top = z_deck_top + bh_cb
-        z_fnd_sh = (z_afnd_top - ab_fnd_h) + max(350.0, ab_fnd_h * float(shp["footing_edge_ratio"]))
+        z_fnd_sh = (z_afnd_top_i - ab_fnd_h) + max(350.0, ab_fnd_h * float(shp["footing_edge_ratio"]))
         x_fnd_heel_edge = xa + fnd_u_off + sgn_back * (0.5 * ab_fnd_w)
         rw_bot_style = shp["return_wall_bottom"]
         w_top_prof = str(shp.get("wing_top_profile") or "sloped")
@@ -1208,7 +1280,7 @@ def _build_3d_concrete_bridge(
             ang_rad = math.radians(30.0 if ww_type == "splayed_30" else (45.0 if ww_type == "splayed_45" else 90.0))
             w_len_mm = max(2500.0, min(12000.0, rw_len))
             x_root_w = x_dw1
-            z_fnd_bot_ab = z_afnd_top - ab_fnd_h
+            z_fnd_bot_ab = z_afnd_top_i - ab_fnd_h
             foot_h_w = max(550.0, min(850.0, ab_fnd_h * 0.65)) if is_ab_open else 600.0
             # K-151: Root footing FLUSH at Abutment Founding RL on open footings (0mm air gap), stepping UP <= 1V:2H toward bank!
             z_root_fnd_bot = z_fnd_bot_ab if (is_ab_open and w_base_prof != "bank_level") else -1550.0
@@ -1337,20 +1409,20 @@ def _build_3d_concrete_bridge(
                     x_by_len = x_dw1 + sgn_back * rw_len
                     x_end_fd = (min(x_fnd_heel_edge, x_by_len) if sgn_back < 0 else max(x_fnd_heel_edge, x_by_len)) if (is_ab_open and abs(x_fnd_heel_edge - x_sb) > 1200.0) else x_by_len
                     x_ret_end_mm = x_end_fd
-                    z_base_fd = min(z_afnd_top, z_fnd_sh + 50.0) if is_ab_open else min(z_afnd_top, -850.0)
+                    z_base_fd = min(z_afnd_top_i, z_fnd_sh + 50.0) if is_ab_open else min(z_afnd_top_i, -850.0)
                     sc.add_box(min(x_sf, x_end_fd), max(x_sf, x_end_fd), y_r0, y_r1, z_base_fd, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
                 elif rw_bot_style == "stepped":
                     x_anc = x_sb - sgn_back * 250.0
                     x_end_c = x_dw1 + sgn_back * rw_len
                     x_mid_rw = x_dw1 + sgn_back * (rw_len * 0.50)
-                    z_t1 = max(z_afnd_top + 250.0, z_ab_cap_bot - 750.0)
+                    z_t1 = max(z_afnd_top_i + 250.0, z_ab_cap_bot - 750.0)
                     z_t2 = max(z_t1 + 450.0, min(z_rw_top - 1150.0, z_t1 + (rw_len * 0.50) / w_slope_ratio))
                     sc.add_box(min(x_anc, x_mid_rw), max(x_anc, x_mid_rw), y_r0, y_r1, z_t1, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
                     sc.add_box(min(x_mid_rw, x_end_c), max(x_mid_rw, x_end_c), y_r0, y_r1, z_t2, z_rw_top, "CONC_ABUTMENT", skew_tan, record_preview=False)
                 else:
                     x_anc = x_sb - sgn_back * 250.0
                     x_end_c = x_dw1 + sgn_back * rw_len
-                    z_b_rt = max(z_afnd_top + 200.0, min(z_rw_top - 1650.0, z_ab_cap_bot - 750.0))
+                    z_b_rt = max(z_afnd_top_i + 200.0, min(z_rw_top - 1650.0, z_ab_cap_bot - 750.0))
                     z_b_tip = max(z_b_rt + 350.0, min(z_rw_top - 1000.0, z_b_rt + rw_len / w_slope_ratio))
                     sc.add_extruded_xz_along_y(y_r0, y_r1, [
                         (x_anc, z_b_rt), (x_dw1, z_b_rt), (x_end_c, z_b_tip), (x_end_c, z_rw_top), (x_anc, z_rw_top),
@@ -1404,36 +1476,49 @@ def _build_3d_concrete_bridge(
                         mdt.faces = f_t
                     sc._bump("CONC_TOE_WALL")
 
-        # Abutment Foundation (asymmetric toe/heel offset into backfill for open/raft footings!)
+        # Abutment Foundation (K-236: exact per-side cap top RL, pile/well length, pitches & well count!)
         _add_foundation(
             xa + fnd_u_off,
             ab_fnd_kind,
             ab_fnd_w,
             float(ctx.abut_cap_fnd_l_mm or W),
             ab_fnd_h,
-            z_afnd_top,
+            z_afnd_top_i,
             float(ctx.abut_pile_dia_mm or 1000.0),
             int(ctx.abut_pile_n_long or 2),
             int(ctx.abut_pile_n_trans or 3),
-            float(ctx.abut_pile_len_mm or 12000.0),
+            ap_len_i,
             is_abut=True,
             stem_cx=xa,
             stem_half_x=0.5 * ab_t,
             stem_half_y=hW,
+            pitch_long_mm=float(getattr(ctx, "abut_pile_pitch_long_mm", 0.0) or 0.0),
+            pitch_trans_mm=float(getattr(ctx, "abut_pile_pitch_trans_mm", 0.0) or 0.0),
+            n_wells=int(getattr(ctx, "abut_n_wells", 1) or 1),
+            well_d_mm=float(getattr(ctx, "abut_well_outer_d_mm", 0.0) or ctx.well_outer_d_mm or 6000.0),
+            well_len_mm=aw_len_i,
         )
         abuts_geom.append({
             "xa": xa,
             "sgn_back": sgn_back,
-            "z_afnd_top": z_afnd_top,
+            "z_afnd_top": z_afnd_top_i,
+            "z_afnd_bot": z_afnd_top_i - ab_fnd_h,
             "z_ab_cap_bot": z_ab_cap_bot,
             "fnd_u_off": fnd_u_off,
+            "p_len_mm": ap_len_i,
+            "w_len_mm": aw_len_i,
+            "stem_half_y": hW,
         })
+
+    fnd_cap_bots = [float(p["z_pfnd_bot"]) for p in piers_geom] + [float(a["z_afnd_bot"]) for a in abuts_geom]
+    min_fnd_cap_bot_z_mm = min(fnd_cap_bots) if fnd_cap_bots else -2000.0
 
     return {
         "z_ref_m": z_ref_m,
         "z_frl": z_frl,
         "z_soffit": z_soffit,
         "z_cap_top": z_cap_top,
+        "min_fnd_cap_bot_z_mm": min_fnd_cap_bot_z_mm,
         "spans_geom": spans_geom,
         "piers_geom": piers_geom,
         "abuts_geom": abuts_geom,
@@ -1881,21 +1966,30 @@ def _build_3d_rebar_cages(
                 lambda xm, ym, zm, xpc=xp, zpb=z_pfnd_top: (xpc + ym + xm * skew_tan, xm, zpb + zm),
                 bucket_key="pier",
             )
-        # Pier Foundation cage
+        # Pier Foundation cage (K-236: exact pitch-matched pile centers & multi-well support)
         f_w = float(ctx.pier_cap_fnd_w_mm or 4200.0)
         f_l = float(ctx.pier_cap_fnd_l_mm or cap_l_p)
         f_h = float(ctx.pier_cap_fnd_h_mm or 1500.0)
         z_fbot = z_pfnd_top - f_h
         if "well" in fnd_kind_p:
             wd = max(3500.0, float(ctx.well_outer_d_mm or 6000.0))
-            wh = float(ctx.pier_pile_len_mm or 12000.0)
-            _emit_component(
-                "well_caisson",
-                {"wellDia": wd, "steinT": round(wd * 0.16), "wellH": wh, "capD": f_h},
-                lambda xm, ym, zm, xpc=xp, zb=(z_fbot - wh): (xpc + xm + ym * skew_tan, ym, zb + zm),
-                bucket_key="found",
-                max_draw_per_group=26,
-            )
+            wh = float(pr.get("w_len_mm") or ctx.pier_well_len_mm or ctx.pier_pile_len_mm or 12000.0)
+            nw_p = max(1, int(getattr(ctx, "pier_n_wells", 1) or 1))
+            if nw_p == 1:
+                wys_p = [0.0]
+            else:
+                shy_p = float(pr.get("stem_half_y") or 3500.0)
+                t_sp = max(f_l - wd, 2.0 * shy_p - 0.4 * wd, (nw_p - 1) * (wd + 1000.0))
+                sp_tot = min(t_sp, max((nw_p - 1) * (wd + 600.0), f_l - 0.5 * wd))
+                wys_p = [-0.5 * sp_tot + i * (sp_tot / (nw_p - 1)) for i in range(nw_p)]
+            for wy_p in wys_p:
+                _emit_component(
+                    "well_caisson",
+                    {"wellDia": wd, "steinT": round(wd * 0.16), "wellH": wh, "capD": f_h},
+                    lambda xm, ym, zm, xpc=xp, wy0=wy_p, zb=(z_fbot - wh): (xpc + xm + (ym + wy0) * skew_tan, ym + wy0, zb + zm),
+                    bucket_key="found",
+                    max_draw_per_group=26,
+                )
         elif "open" in fnd_kind_p or "raft" in fnd_kind_p:
             _emit_component(
                 "open_footing",
@@ -1906,11 +2000,14 @@ def _build_3d_rebar_cages(
             )
         else:
             p_dia = float(ctx.pier_pile_dia_mm or 1200.0)
-            p_len = float(ctx.pier_pile_len_mm or 14000.0)
+            p_len = float(pr.get("p_len_mm") or ctx.pier_pile_len_mm or 14000.0)
             nx = max(1, int(ctx.pier_pile_n_long or 2))
             ny = max(1, int(ctx.pier_pile_n_trans or 3))
-            px_s = max(0.0, f_w - 2.0 * p_dia)
-            py_s = max(0.0, f_l - 2.0 * p_dia)
+            edge_d = max(600.0, 0.625 * p_dia)
+            pl_mm = float(getattr(ctx, "pier_pile_pitch_long_mm", 0.0) or 0.0)
+            pt_mm = float(getattr(ctx, "pier_pile_pitch_trans_mm", 0.0) or 0.0)
+            px_s = ((nx - 1) * pl_mm) if (nx > 1 and pl_mm > 100.0 and (nx - 1) * pl_mm <= f_w - 0.85 * p_dia) else max(0.0, f_w - 2.0 * min(edge_d, 0.35 * f_w))
+            py_s = ((ny - 1) * pt_mm) if (ny > 1 and pt_mm > 100.0 and (ny - 1) * pt_mm <= f_l - 0.85 * p_dia) else max(0.0, f_l - 2.0 * min(edge_d, 0.35 * f_l))
             xs_p = [0.0] if nx == 1 else [-0.5 * px_s + i * (px_s / (nx - 1)) for i in range(nx)]
             ys_p = [0.0] if ny == 1 else [-0.5 * py_s + j * (py_s / (ny - 1)) for j in range(ny)]
             p_centers = [[dxp, dyp] for dxp in xs_p for dyp in ys_p]
@@ -1949,7 +2046,27 @@ def _build_3d_rebar_cages(
         af_l = float(ctx.abut_cap_fnd_l_mm or W)
         af_h = float(ctx.abut_cap_fnd_h_mm or 1200.0)
         z_af_bot = z_af_top - af_h
-        if "open" in fnd_kind_a or "raft" in fnd_kind_a:
+        ab_fnd_cx = xa + float(ab.get("fnd_u_off", sgn_b * 200.0))
+        if "well" in fnd_kind_a:
+            awd = max(3500.0, float(getattr(ctx, "abut_well_outer_d_mm", 0.0) or ctx.well_outer_d_mm or 6000.0))
+            awh = float(ab.get("w_len_mm") or getattr(ctx, "abut_well_len_mm", 0.0) or ctx.abut_pile_len_mm or 12000.0)
+            nw_a = max(1, int(getattr(ctx, "abut_n_wells", 1) or 1))
+            if nw_a == 1:
+                wys_a = [0.0]
+            else:
+                shy_a = float(ab.get("stem_half_y") or (0.5 * W))
+                t_sp = max(af_l - awd, 2.0 * shy_a - 0.4 * awd, (nw_a - 1) * (awd + 1000.0))
+                sp_tot = min(t_sp, max((nw_a - 1) * (awd + 600.0), af_l - 0.5 * awd))
+                wys_a = [-0.5 * sp_tot + i * (sp_tot / (nw_a - 1)) for i in range(nw_a)]
+            for wy_a in wys_a:
+                _emit_component(
+                    "well_caisson",
+                    {"wellDia": awd, "steinT": round(awd * 0.16), "wellH": awh, "capD": af_h},
+                    lambda xm, ym, zm, xac=ab_fnd_cx, wy0=wy_a, zb=(z_af_bot - awh): (xac + xm + (ym + wy0) * skew_tan, ym + wy0, zb + zm),
+                    bucket_key="found",
+                    max_draw_per_group=22,
+                )
+        elif "open" in fnd_kind_a or "raft" in fnd_kind_a:
             of_p_emit = {"ftX": af_w, "ftY": af_l, "ftD": af_h}
             if btype == "psci":
                 of_p_emit.update({
@@ -1959,24 +2076,27 @@ def _build_3d_rebar_cages(
             _emit_component(
                 "open_footing",
                 of_p_emit,
-                lambda xm, ym, zm, xac=(xa + sgn_b * 200.0), zb=z_af_bot: (xac + xm + ym * skew_tan, ym, zb + zm),
+                lambda xm, ym, zm, xac=ab_fnd_cx, zb=z_af_bot: (xac + xm + ym * skew_tan, ym, zb + zm),
                 bucket_key="found",
                 max_draw_per_group=24,
             )
         elif "pile" in fnd_kind_a:
             ap_dia = float(ctx.abut_pile_dia_mm or 1000.0)
-            ap_len = float(ctx.abut_pile_len_mm or 12000.0)
+            ap_len = float(ab.get("p_len_mm") or ctx.abut_pile_len_mm or 12000.0)
             nx = max(1, int(ctx.abut_pile_n_long or 2))
             ny = max(1, int(ctx.abut_pile_n_trans or 3))
-            px_s = max(0.0, af_w - 2.0 * ap_dia)
-            py_s = max(0.0, af_l - 2.0 * ap_dia)
+            edge_a = max(600.0, 0.625 * ap_dia)
+            apl_mm = float(getattr(ctx, "abut_pile_pitch_long_mm", 0.0) or 0.0)
+            apt_mm = float(getattr(ctx, "abut_pile_pitch_trans_mm", 0.0) or 0.0)
+            px_s = ((nx - 1) * apl_mm) if (nx > 1 and apl_mm > 100.0 and (nx - 1) * apl_mm <= af_w - 0.85 * ap_dia) else max(0.0, af_w - 2.0 * min(edge_a, 0.35 * af_w))
+            py_s = ((ny - 1) * apt_mm) if (ny > 1 and apt_mm > 100.0 and (ny - 1) * apt_mm <= af_l - 0.85 * ap_dia) else max(0.0, af_l - 2.0 * min(edge_a, 0.35 * af_l))
             xs_p = [0.0] if nx == 1 else [-0.5 * px_s + i * (px_s / (nx - 1)) for i in range(nx)]
             ys_p = [0.0] if ny == 1 else [-0.5 * py_s + j * (py_s / (ny - 1)) for j in range(ny)]
             p_centers = [[dxp, dyp] for dxp in xs_p for dyp in ys_p]
             _emit_component(
                 "pile_cap",
                 {"pcX": af_w, "pcY": af_l, "pcD": af_h, "pileDia": ap_dia, "pileLen": ap_len, "pileCentersMm": p_centers},
-                lambda xm, ym, zm, xac=(xa + sgn_b * 200.0), zb=z_af_bot: (xac + xm + ym * skew_tan, ym, zb + zm),
+                lambda xm, ym, zm, xac=ab_fnd_cx, zb=z_af_bot: (xac + xm + ym * skew_tan, ym, zb + zm),
                 bucket_key="found",
                 max_draw_per_group=22,
             )
@@ -2251,6 +2371,12 @@ def export_pure_3d_bridge_dxf(
     from app.user_settings import load_component_shape_settings
 
     raw_shapes = norm_payload.get("component_shapes")
+    if not isinstance(raw_shapes, dict):
+        _g3_sh = norm_payload.get("geometry_3d") if isinstance(norm_payload.get("geometry_3d"), dict) else {}
+        _p_sh = norm_payload.get("P") if isinstance(norm_payload.get("P"), dict) else {}
+        raw_shapes = _g3_sh.get("component_shapes") if isinstance(_g3_sh.get("component_shapes"), dict) else (
+            _p_sh.get("componentShapes") if isinstance(_p_sh.get("componentShapes"), dict) else None
+        )
     eff_shapes = normalize_component_shape_settings(raw_shapes) if isinstance(raw_shapes, dict) else load_component_shape_settings()
     geom_meta = _build_3d_concrete_bridge(sc, ctx, z_ref_m=z_ref_m, component_shapes=eff_shapes)
     geom_meta["component_shapes"] = eff_shapes

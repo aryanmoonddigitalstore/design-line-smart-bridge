@@ -539,6 +539,9 @@ def build_standard_gad_spec(
     g3_piers = G3.get("piers") if isinstance(G3, dict) and isinstance(G3.get("piers"), list) else []
     g3_p0 = g3_piers[0] if (g3_piers and isinstance(g3_piers[0], dict)) else {}
     g3_pf0 = g3_p0.get("foundation") if isinstance(g3_p0.get("foundation"), dict) else {}
+    g3_abuts = G3.get("abutments") if isinstance(G3, dict) and isinstance(G3.get("abutments"), list) else []
+    g3_a0 = g3_abuts[0] if (g3_abuts and isinstance(g3_abuts[0], dict)) else {}
+    g3_af0 = g3_a0.get("foundation") if isinstance(g3_a0.get("foundation"), dict) else {}
 
     # Substructure Types & Independent Foundations (Pier vs Abutment — 100% locked to Canonical 3D-to-2D State Resolver, K-231!)
     _sync_live = resolve_bridge_3d_to_2d_state(
@@ -565,23 +568,50 @@ def build_standard_gad_spec(
     is_well_pier = (found_pier == "well")
     is_pile = is_pile_abut or is_pile_pier
 
-    # Pile & Well Exact Dimensions (Live from P / geometry_3d.piers[0] / res.ab.f / res.pier.fnd / ctx — single _to_mm!)
-    raw_ap_d = P.get("afD") or P.get("pileDia") or ab_f_res.get("Dp") or P.get("pfD") or (getattr(ctx, "abut_pile_dia_mm", 0.0) if ctx else 0.0)
-    raw_pp_d = P.get("pfD") or P.get("pileDia") or g3_pf0.get("Dp") or pr_f_res.get("Dp") or (getattr(ctx, "pier_pile_dia_mm", 0.0) if ctx else 0.0)
+    # Pile & Well Exact Dimensions (K-236: canonical resolver honoring foundPier/foundAbut pile15/pile10, pfN/afN, pfLen/afLen, geometry_3d & Stage-1 res!)
+    from app.component_shape_settings import parse_pile_dia_from_found_key, resolve_live_foundation_dims
+    _pf_live = resolve_live_foundation_dims(app_P=P, app_res=R_raw, geometry_3d=G3, is_abut=False)
+    _af_live = resolve_live_foundation_dims(app_P=P, app_res=R_raw, geometry_3d=G3, is_abut=True)
+    _pf_key_d = parse_pile_dia_from_found_key(P.get("foundPier") or P.get("found"))
+    _af_key_d = parse_pile_dia_from_found_key(P.get("foundAbut") or P.get("found"))
+    raw_ap_d = (
+        P.get("afD") or P.get("pileDia") or g3_af0.get("Dp") or ab_f_res.get("Dp")
+        or _af_key_d or P.get("pfD") or (getattr(ctx, "abut_pile_dia_mm", 0.0) if ctx else 0.0)
+    )
+    raw_pp_d = (
+        P.get("pfD") or P.get("pileDia") or g3_pf0.get("Dp") or pr_f_res.get("Dp")
+        or _pf_key_d or (getattr(ctx, "pier_pile_dia_mm", 0.0) if ctx else 0.0)
+    )
     abut_pile_dia_mm = round(max(500.0, min(2500.0, _to_mm(raw_ap_d, 1200.0, m_threshold=20.0))))
     pier_pile_dia_mm = round(max(500.0, min(2500.0, _to_mm(raw_pp_d, 1200.0, m_threshold=20.0))))
-    abut_pile_n_long = max(2, min(4, int(_f(P.get("afNl") or ab_f_res.get("ny"), 3 if bt in ("splate", "sbox", "psci") else 2))))
-    abut_pile_n_trans = max(2, min(6, int(_f(P.get("afNt") or ab_f_res.get("nx"), max(3, int(round(deck_w_mm / max(2800.0, 3.0 * abut_pile_dia_mm))))))))
-    pier_pile_n_long_in = int(_f(P.get("pfNl") or g3_pf0.get("n_long") or pr_f_res.get("ny"), 2))
-    pier_pile_n_trans_in = int(_f(P.get("pfNt") or g3_pf0.get("n_trans") or pr_f_res.get("nx"), 0))
+    _af_has_grid = bool(
+        _af_live.get("sized_by_user")
+        or P.get("afNl") or P.get("afNt") or P.get("afN")
+        or g3_af0.get("n_long") or g3_af0.get("n_trans")
+        or ab_f_res.get("nx") or ab_f_res.get("ny")
+    )
+    if _af_has_grid:
+        abut_pile_n_long = max(1, min(6, int(_af_live["n_long"])))
+        abut_pile_n_trans = max(1, min(8, int(_af_live["n_trans"])))
+    else:
+        abut_pile_n_long = max(2, min(4, int(_f(P.get("afNl") or ab_f_res.get("ny"), 3 if bt in ("splate", "sbox", "psci") else 2))))
+        abut_pile_n_trans = max(2, min(6, int(_f(P.get("afNt") or ab_f_res.get("nx"), max(3, int(round(deck_w_mm / max(2800.0, 3.0 * abut_pile_dia_mm))))))))
+    _pf_has_grid = bool(
+        _pf_live.get("sized_by_user")
+        or P.get("pfNl") or P.get("pfNt") or P.get("pfN")
+        or g3_pf0.get("n_long") or g3_pf0.get("n_trans")
+        or pr_f_res.get("nx") or pr_f_res.get("ny")
+    )
+    pier_pile_n_long_in = max(1, min(6, int(_pf_live["n_long"]))) if _pf_has_grid else int(_f(P.get("pfNl") or g3_pf0.get("n_long") or pr_f_res.get("ny"), 2))
+    pier_pile_n_trans_in = max(1, min(8, int(_pf_live["n_trans"]))) if _pf_has_grid else 0
     pile_sp_in_mm = round(_to_mm(P.get("pileSp"), 0.0, m_threshold=25.0))
     pile_edge_in_mm = round(_to_mm(P.get("pileEdge"), 0.0, m_threshold=15.0))
-    abut_pile_len_m = round(_f(P.get("afLen") or ab_f_res.get("Le") or P.get("pileLen"), 20.0), 1)
+    abut_pile_len_m = round(_f(P.get("afLen") or g3_af0.get("pile_len_m") or ab_f_res.get("Le") or P.get("pileLen"), 20.0), 1)
     pier_pile_len_m = round(_f(P.get("pfLen") or g3_pf0.get("pile_len_m") or pr_f_res.get("Le") or P.get("pileLen"), 21.0), 1)
-    well_outer_d_mm = round(_to_mm(P.get("wellD") or g3_pf0.get("D_outer_m") or pr_f_res.get("D_outer") or pr_f_res.get("D") or ab_f_res.get("D_outer") or (getattr(ctx, "well_outer_d_mm", 0.0) if ctx else 0.0), max(5500.0, min(9000.0, deck_w_mm * 0.65)), m_threshold=25.0))
+    well_outer_d_mm = round(_to_mm(P.get("wellD") or (P.get("pfD") if is_well_pier else None) or (P.get("afD") if is_well_abut else None) or g3_pf0.get("D_outer_m") or g3_af0.get("D_outer_m") or pr_f_res.get("D_outer") or pr_f_res.get("D") or ab_f_res.get("D_outer") or (getattr(ctx, "well_outer_d_mm", 0.0) if ctx else 0.0), max(5500.0, min(9000.0, deck_w_mm * 0.65)), m_threshold=25.0))
     well_stein_mm = round(_to_mm(P.get("wellStein"), max(800.0, well_outer_d_mm * 0.14), m_threshold=10.0))
     well_inner_d_mm = round(max(2000.0, well_outer_d_mm - 2.0 * well_stein_mm))
-    well_depth_m = round(_f(P.get("wellLen") or pr_f_res.get("Df") or ab_f_res.get("Df"), 14.0), 1)
+    well_depth_m = round(_f(P.get("wellLen") or (P.get("pfDf") if is_well_pier else None) or (P.get("afDf") if is_well_abut else None) or g3_pf0.get("well_len_m") or g3_af0.get("well_len_m") or pr_f_res.get("Df") or ab_f_res.get("Df"), 14.0), 1)
 
     # Abutment, Pier, Footing, Approach, Filter & Toe Wall Variables (100% Connected to P + res + geometry_3d + component_shapes!)
     ab_t_mm = round(_to_mm(P.get("abutT") or P.get("abT") or ab_res.get("ts"), 1200.0 if (is_pile_abut or bt == "tbeam") else 1000.0, m_threshold=20.0))
@@ -670,8 +700,8 @@ def build_standard_gad_spec(
     return_wall_bottom = str(shapes.get("return_wall_bottom") or "sloped").strip().lower()
     wing_top_thk_mm = round(_f(shapes.get("wing_top_thk_mm"), 450.0))
 
-    # Live Abutment Footing Toe/Heel from Stage-1 res.ab.f.B (when available!)
-    ab_B_mm = _to_mm(ab_f_res.get("B"), 0.0, m_threshold=40.0)
+    # Live Abutment Footing Toe/Heel from Stage-1 res.ab.f.B / P.afB / geometry_3d (when available!)
+    ab_B_mm = _to_mm(P.get("afB") or (g3_af0.get("cap_w_long_m") if not is_pile_abut else 0.0) or ab_f_res.get("B"), 0.0, m_threshold=40.0)
     if ab_B_mm >= 3000.0 and P.get("toeL") is None and P.get("heelL") is None:
         rem_b = max(1500.0, ab_B_mm - ab_t_mm)
         if footing_symmetry == "symmetric":
@@ -683,12 +713,13 @@ def build_standard_gad_spec(
     else:
         L_toe_mm = round(_f(P.get("toeL"), 2500.0))
         L_heel_mm = round(_f(P.get("heelL"), 9000.0 if max_span_m >= 38.0 else (6500.0 if max_span_m >= 24.0 else 3000.0)))
-    ftg_d_max_mm = round(_to_mm(P.get("ftD") or ab_f_res.get("tf") or ab_f_res.get("tc"), 1800.0 if is_pile_abut else (2000.0 if max_span_m >= 35.0 else 1200.0), m_threshold=15.0))
+    ftg_d_max_mm = round(_to_mm(P.get("ftD") or P.get("afT") or g3_af0.get("cap_h_m") or ab_f_res.get("tf") or ab_f_res.get("tc"), 1800.0 if is_pile_abut else (2000.0 if max_span_m >= 35.0 else 1200.0), m_threshold=15.0))
     ftg_d_edge_mm = round(ftg_d_max_mm if (is_pile_abut or footing_profile == "flat") else (ftg_d_max_mm * footing_edge_ratio))
-    pier_ftg_d_mm = round(_to_mm(P.get("pierFtD") or pr_f_res.get("tf") or pr_f_res.get("tc"), 1800.0 if is_pile_pier else 1500.0, m_threshold=15.0))
+    pier_ftg_d_mm = round(_to_mm(P.get("pierFtD") or P.get("pfT") or g3_pf0.get("cap_h_m") or pr_f_res.get("tf") or pr_f_res.get("tc"), 1800.0 if is_pile_pier else 1500.0, m_threshold=15.0))
 
+    ab_Lt_mm = _to_mm(P.get("afL") or (g3_af0.get("cap_l_trans_m") if not is_pile_abut else 0.0) or ab_f_res.get("Lt"), 0.0, m_threshold=45.0)
     abut_pc_l_mm = round((abut_pile_n_long - 1) * abut_pile_sp_mm + 2.0 * abut_pile_edge_mm) if is_pile_abut else round(L_toe_mm + ab_t_mm + L_heel_mm)
-    abut_pc_w_mm = round(max(deck_w_mm + 400.0, (abut_pile_n_trans - 1) * abut_pile_sp_mm + 2.0 * abut_pile_edge_mm)) if is_pile_abut else round(deck_w_mm)
+    abut_pc_w_mm = round(max(deck_w_mm + 400.0, (abut_pile_n_trans - 1) * abut_pile_sp_mm + 2.0 * abut_pile_edge_mm)) if is_pile_abut else round(ab_Lt_mm if ab_Lt_mm >= 3000.0 else deck_w_mm)
     pier_pc_l_mm = well_outer_d_mm if is_well_pier else int(_pw_auto["pier_pc_l_mm"])
     pier_pc_w_mm = well_outer_d_mm if is_well_pier else int(_pw_auto["pier_pc_w_mm"])
 

@@ -671,42 +671,48 @@
       if (kind === "pile") {
         const Dp = clamp(Number(f.Dp || (isAbut ? 1.0 : 1.2)), 0.8, 2.5);
         const nUnits = (!isAbut && Number(f.nUnits) > 1) ? Math.min(3, Math.round(Number(f.nUnits))) : 1;
+        const isManualGrid = Boolean(f.sized || (isAbut ? Number(P && P.afN) > 0 : Number(P && P.pfN) > 0));
         // Stage-1 designAbut/designPier convention: f.nx & f.Lx are ALWAYS transverse (bridge width Y),
         // while f.ny & f.Ly are ALWAYS longitudinal (along bridge span X / arch thrust axis)!
-        // Never use Math.min/Math.max which wrongly rotates heavy abutment thrust blocks by 90 degrees!
-        let nyLong = Math.max(2, Math.round(Number(isAbut ? (f.ny || 2) : (f.nx && f.ny ? Math.min(f.nx, f.ny) : 2))));
-        const nxRaw = Math.max(2, Math.round(Number(isAbut ? (f.nx || 3) : (f.nx && f.ny ? Math.max(f.nx, f.ny) : 3))));
+        // Never use Math.min/Math.max on abutment, and honor manual pile count (pfN/afN) without silent bumping (K-236)!
+        const minRowN = isManualGrid ? 1 : 2;
+        let nyLong = Math.max(minRowN, Math.round(Number(isAbut ? (f.ny || 2) : (f.nx && f.ny ? Math.min(f.nx, f.ny) : 2))));
+        const nxRaw = Math.max(minRowN, Math.round(Number(isAbut ? (f.nx || 3) : (f.nx && f.ny ? Math.max(f.nx, f.ny) : 3))));
         let nxBase = nUnits > 1 ? nxRaw * nUnits : nxRaw;
-        // Keep combined multi-unit pier pile cap compact within bridge width (e.g. 12 piles -> 3 long x 4 trans, not 2 x 6 sticking out 3m past deck!)
-        if (nUnits > 1 && nxBase > 4) {
+        // Keep combined multi-unit pier pile cap compact within bridge width when auto-sized
+        if (!isManualGrid && nUnits > 1 && nxBase > 4) {
           const totWanted = Math.min(16, nyLong * nxBase);
           nxBase = Math.min(4, Math.max(3, Math.ceil(W / Math.max(2.2, 2.6 * Dp))));
           nyLong = Math.max(2, Math.min(4, Math.ceil(totWanted / nxBase)));
         }
         const sPitch = 3.0 * Dp;
         const edgeP = Math.round(Math.max(0.60, 0.625 * Dp) * 20) / 20;
-        let nxTrans = (isAbut && Math.abs(skewDeg) > 8) ? Math.max(nxBase, Math.ceil(nxBase * secSkew)) : nxBase;
-        if (!isAbut && (minLenTrans || 0) > 0) {
+        let nxTrans = (!isManualGrid && isAbut && Math.abs(skewDeg) > 8) ? Math.max(nxBase, Math.ceil(nxBase * secSkew)) : nxBase;
+        if (!isAbut && !isManualGrid && (minLenTrans || 0) > 0) {
           const nxNeed = Math.max(2, Math.ceil(Math.max(0, (minLenTrans || 0) - 2 * edgeP) / (nUnits > 1 ? 2.5 * Dp : sPitch)) + 1);
           if (nxTrans < nxNeed) nxTrans = Math.min(8, nxNeed);
         }
         const rawWLong = isAbut ? Number(f.Ly || 0) : Number(f.Ly && f.Lx ? Math.min(f.Lx, f.Ly) : 0);
         const rawLTrans = isAbut ? Number(f.Lx || 0) : Number(f.Lx && f.Ly ? Math.max(f.Lx, f.Ly) : 0);
-        const capWLong = r3(Math.max(minWidthLong || 0, rawWLong, (nyLong - 1) * sPitch + 2 * edgeP));
-        const minSkewTrans = isAbut
-          ? Math.max(minLenTrans || 0, (W + 0.8) * secSkew)
-          : Math.max(minLenTrans || 0);
+        const capWLong = r3(Math.max(isManualGrid ? 0 : (minWidthLong || 0), rawWLong, (nyLong - 1) * sPitch + 2 * edgeP));
+        const minSkewTrans = isManualGrid
+          ? 0
+          : (isAbut ? Math.max(minLenTrans || 0, (W + 0.8) * secSkew) : Math.max(minLenTrans || 0));
         const capLTrans = r3(Math.max(rawLTrans, (nxTrans - 1) * (nUnits > 1 ? 2.5 * Dp : sPitch) + 2 * edgeP, minSkewTrans));
         const capH = r3(clamp(Number(f.tc || 1.5 * Dp), 1.1, 3.5));
         const capTopRL = slCapTopRL != null ? r3(slCapTopRL) : r3(glLocal);
         const capBotRL = r3(capTopRL - capH);
-        const rawPileLen = Math.max(3.5, Number(f.Ltot || (f.Le ? f.Le + 0.5 : 14.0)));
-        const toeRL = slFoundRL != null ? r3(slFoundRL) : r3(capBotRL - rawPileLen);
+        const manLenIn = isAbut ? Number(P && P.afLen) : Number(P && P.pfLen);
+        const rawPileLen = Math.max(3.5, (Number.isFinite(manLenIn) && manLenIn > 0) ? manLenIn : Number(f.Ltot ? Math.max(3.5, f.Ltot - 0.5) : (f.Le || 14.0)));
+        const toeRL = (slFoundRL != null && !(Number.isFinite(manLenIn) && manLenIn > 0 && isAbut))
+          ? r3(slFoundRL)
+          : r3(capBotRL - rawPileLen);
         const pileLen = r3(Math.max(3.0, capBotRL - toeRL));
         return {
           kind: "pile", Dp: r3(Dp), n_long: nyLong, n_trans: nxTrans, n_total: nyLong * nxTrans,
-          pitch_long_m: r3(nyLong > 1 ? Math.min(sPitch, (capWLong - Dp - 0.8) / (nyLong - 1)) : 0),
-          pitch_trans_m: r3(nxTrans > 1 ? Math.min(sPitch, (capLTrans - Dp - 0.8) / (nxTrans - 1)) : 0),
+          sized: isManualGrid,
+          pitch_long_m: r3(nyLong > 1 ? Math.min(sPitch, Math.max(0.5, (capWLong - 2 * edgeP) / (nyLong - 1))) : 0),
+          pitch_trans_m: r3(nxTrans > 1 ? Math.min(sPitch, Math.max(0.5, (capLTrans - 2 * edgeP) / (nxTrans - 1))) : 0),
           cap_w_long_m: capWLong, cap_l_trans_m: capLTrans, cap_h_m: capH,
           cap_top_rl_m: capTopRL, cap_bot_rl_m: capBotRL, pile_len_m: pileLen, toe_rl_m: r3(capBotRL - pileLen),
         };
@@ -728,8 +734,10 @@
           well_len_m: wellLen, toe_rl_m: r3(capTopRL - capH - wellLen),
         };
       }
-      const B = r3(Math.max(minWidthLong || 3.0, Number(f.B || 4.8)));
-      const LtF = r3(Math.max(minLenTrans || ((W - 0.4) * secSkew), Number(f.Lt || W * secSkew)));
+      const isManOpenB = Boolean(isAbut ? Number(P && P.afB) > 0 : Number(P && P.pfB) > 0);
+      const isManOpenL = Boolean(isAbut ? Number(P && P.afL) > 0 : Number(P && P.pfL) > 0);
+      const B = isManOpenB ? r3(Math.max(1.5, Number(f.B || (isAbut ? P.afB : P.pfB) || 4.8))) : r3(Math.max(minWidthLong || 3.0, Number(f.B || 4.8)));
+      const LtF = isManOpenL ? r3(Math.max(2.0, Number(f.Lt || (isAbut ? P.afL : P.pfL) || W))) : r3(Math.max(minLenTrans || ((W - 0.4) * secSkew), Number(f.Lt || W * secSkew)));
       const tf = r3(clamp(Number(f.tf || 1.2), 0.8, 3.5));
       const df = Math.max(tf + 0.5, Number(f.Df || 2.2));
       const botRL = (slManPierH && slCapTopRL != null) ? r3(slCapTopRL - tf) : (slFoundRL != null ? r3(slFoundRL) : r3(glLocal - df));
@@ -841,7 +849,9 @@
             const newTop = r3(zCapBot - 1.5);
             fnd.cap_top_rl_m = newTop;
             fnd.cap_bot_rl_m = r3(newTop - fnd.cap_h_m);
-            if (fnd.toe_rl_m > fnd.cap_bot_rl_m - 0.2) fnd.toe_rl_m = fnd.cap_bot_rl_m;
+            if (fnd.kind === "pile") fnd.toe_rl_m = r3(fnd.cap_bot_rl_m - Math.max(3.0, fnd.pile_len_m || 12.0));
+            else if (fnd.kind === "well") fnd.toe_rl_m = r3(fnd.cap_bot_rl_m - Math.max(3.0, fnd.well_len_m || 12.0));
+            else if (fnd.toe_rl_m > fnd.cap_bot_rl_m - 0.2) fnd.toe_rl_m = fnd.cap_bot_rl_m;
           }
 
           pierSpecs.push({
@@ -923,7 +933,9 @@
         const newTop = r3(zCapBot - 1.6);
         fnd.cap_top_rl_m = newTop;
         fnd.cap_bot_rl_m = r3(newTop - fnd.cap_h_m);
-        if (fnd.toe_rl_m > fnd.cap_bot_rl_m - 0.2) fnd.toe_rl_m = fnd.cap_bot_rl_m;
+        if (fnd.kind === "pile") fnd.toe_rl_m = r3(fnd.cap_bot_rl_m - Math.max(3.0, fnd.pile_len_m || 12.0));
+        else if (fnd.kind === "well") fnd.toe_rl_m = r3(fnd.cap_bot_rl_m - Math.max(3.0, fnd.well_len_m || 12.0));
+        else if (fnd.toe_rl_m > fnd.cap_bot_rl_m - 0.2) fnd.toe_rl_m = fnd.cap_bot_rl_m;
       }
       const isOpenFnd = String(fnd.kind || "").toLowerCase() !== "pile" && String(fnd.kind || "").toLowerCase() !== "well";
       const isBoxUReturn = (shpCfg.wing_wall_type || "return_parallel") === "return_parallel" && shpCfg.return_wall_bottom === "full_depth";
@@ -1176,16 +1188,26 @@
       _tplRev(rbMap.deck_slab),
       _tplRev(rbMap.abutment),
     ].join("|");
+    const _pf0k = (geo.piers && geo.piers[0] && geo.piers[0].foundation) || {};
+    const _af0k = (geo.abutments && geo.abutments[0] && geo.abutments[0].foundation) || {};
     const key = [
       _nativePscCagesCache.version,
+      geo.bridge_type || P_live.type || "",
       geo.total_length_m,
       geo.spans ? geo.spans.length : 1,
       geo.deck ? geo.deck.overall_width_m : 8.4,
       geo.deck ? geo.deck.slab_thk_m : 0.23,
       P_live.Dman || P_live.dOv || "",
       P_live.nGirders || "",
+      P_live.foundPier || P_live.found || "",
       P_live.foundAbut || P_live.found || "",
+      P_live.pier || P_live.pierType || "",
       P_live.abutType || P_live.abut || "",
+      P_live.pfN || "", P_live.pfLen || "", P_live.pfD || "", P_live.pfB || "", P_live.pfL || "", P_live.pfT || "",
+      P_live.afN || "", P_live.afLen || "", P_live.afD || "", P_live.afB || "", P_live.afL || "", P_live.afT || "",
+      P_live.fm || "",
+      `${_pf0k.kind || ""}:${_pf0k.Dp || ""}:${_pf0k.n_long || ""}x${_pf0k.n_trans || ""}:${_pf0k.cap_w_long_m || ""}x${_pf0k.cap_l_trans_m || ""}x${_pf0k.cap_h_m || ""}:${_pf0k.pile_len_m || _pf0k.well_len_m || ""}`,
+      `${_af0k.kind || ""}:${_af0k.Dp || ""}:${_af0k.n_long || ""}x${_af0k.n_trans || ""}:${_af0k.cap_w_long_m || ""}x${_af0k.cap_l_trans_m || ""}x${_af0k.cap_h_m || ""}:${_af0k.pile_len_m || _af0k.well_len_m || ""}`,
       JSON.stringify(shapeCfg),
       JSON.stringify(activeTids),
       activeRev,
@@ -1203,6 +1225,11 @@
       _nativePscCagesCache.abortCtrl = null;
     }
     _nativePscCagesCache.pendingKey = key;
+    const cleanGeoForCage = Object.assign({}, geo, {
+      hydraulics_site: Object.assign({}, geo.hydraulics_site, { bed_fn: undefined, scour_fn: undefined }),
+      raw_S: undefined,
+      raw_sk: undefined,
+    });
     _nativePscCagesCache.timer = setTimeout(() => {
       _nativePscCagesCache.timer = null;
       if (_nativePscCagesCache.pendingKey !== key) return;
@@ -1215,6 +1242,7 @@
         body: JSON.stringify({
           P: P_live,
           res: res_live,
+          geometry_3d: cleanGeoForCage,
           shape_cfg: shapeCfg,
           active_template_ids: activeTids,
         }),
@@ -1658,16 +1686,19 @@
         const wallAbtsNative = (geo.abutments || []).filter(ab => ab && ab.abutment_type !== "spill");
         if (wallAbtsNative.length && abPack && abPack.native_3d_cage && Array.isArray(abPack.studio_groups) && abPack.studio_groups.length) {
           const isPileAbEng = String(abPack.abutment_engine || "") === "AB-02+PF-01";
+          const abFndKind0 = String((wallAbtsNative[0] && wallAbtsNative[0].foundation && wallAbtsNative[0].foundation.kind) || "open").toLowerCase();
+          const ftgMatchesLive = (isPileAbEng && abFndKind0 === "pile") || (!isPileAbEng && (abFndKind0 === "open" || abFndKind0 === "raft"));
           const dPcapNatM = ((abPack.concrete_dims_mm && abPack.concrete_dims_mm.D_pcap) || 1800) / 1000;
           abPack.studio_groups.forEach(sg => {
             const isFtgMark = isPileAbEng ? /^P\d/i.test(String(sg.mark || "")) : /^f\d/i.test(String(sg.mark || ""));
+            if (isFtgMark && !ftgMatchesLive) return;
             const polysOut = [];
             wallAbtsNative.forEach((abSpec, aIdx) => {
               if (!includeFullPolylines && aIdx > 0) return;
               const xa = abSpec.chainage_m;
               const sgn = abSpec.backfill_sgn;
               const capTopRl = abSpec.foundation ? abSpec.foundation.cap_top_rl_m : 0;
-              const capThkM = abSpec.foundation ? Number(abSpec.foundation.cap_thk_m || abSpec.foundation.thk_m || dPcapNatM) : dPcapNatM;
+              const capThkM = abSpec.foundation ? Number(abSpec.foundation.cap_h_m || abSpec.foundation.cap_thk_m || abSpec.foundation.thk_m || dPcapNatM) : dPcapNatM;
               const zBaseA = isPileAbEng ? (capTopRl - capThkM) : capTopRl;
               (sg.polylines_3d_mm || []).forEach(poly => {
                 if (Array.isArray(poly) && poly.length >= 2) {
@@ -1690,7 +1721,7 @@
               cover_mm: isFtgMark ? 75 : 50,
             }, polysOut);
           });
-          nativeAbutFootingDone = true;
+          if (ftgMatchesLive) nativeAbutFootingDone = true;
           syncedBySpray.add("abutment");
           syncedTemplates.abutment = {
             id: isPileAbEng ? "AB-02+PF-01" : "AB-01+OF-01",
@@ -7539,11 +7570,17 @@
         raw_S: undefined,
         raw_sk: undefined,
       });
-      const stage1P = (rNow && rNow.P) ? rNow.P : {};
+      const stage1P = (rNow && rNow.P) ? rNow.P : (typeof P !== "undefined" ? P : {});
+      const compShapes = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
+        ? window.DLComponentShapes.get() : null;
       const body = {
         bridge_name: stage1P.proj || `Bridge_${String(geo.bridge_type || "tbeam").toUpperCase()}_${geo.total_length_m}m`,
-        stage1_result: rNow ? { P: stage1P, S: rNow.S || {}, sub: rNow.sub || {}, fnd: rNow.fnd || {}, abut: rNow.abut || {}, brg: rNow.brg || {} } : {},
+        P: stage1P,
+        res: rNow ? { P: stage1P, S: rNow.S || {}, pier: rNow.pier || {}, ab: rNow.ab || {}, abL: rNow.abL || {}, abR: rNow.abR || {}, siteCtx: rNow.siteCtx || {}, brg: rNow.brg || {} } : {},
+        stage1_result: rNow ? { P: stage1P, S: rNow.S || {}, pier: rNow.pier || {}, ab: rNow.ab || {}, abL: rNow.abL || {}, abR: rNow.abR || {}, siteCtx: rNow.siteCtx || {}, brg: rNow.brg || {} } : {},
         geometry_3d: cleanGeo,
+        component_shapes: compShapes,
+        rebar_tpl_cfg: (stage1P && stage1P.rebarTplCfg) || {},
         rebar_filters: Object.assign({}, state3d.rebarFilters),
       };
       const resp = await fetch("/api/stage3/export-3d-bridge-dxf", {
@@ -7925,7 +7962,8 @@
       }
     });
 
-    window.addEventListener("dl:context-changed", () => {
+    window.addEventListener("dl:context-changed", ev => {
+      if (ev && ev.detail && ev.detail.source === "stage1-calc") return;
       _nativePscCagesCache.version++;
       if (state3d.mode === "3d") refreshFromLiveStage1(false);
     });
