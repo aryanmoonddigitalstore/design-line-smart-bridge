@@ -34,6 +34,14 @@ FOB_SHEET_SPECS: list[dict[str, str]] = [
     {"id": "FOB-SUP-03", "drg_no": "AIC/FOB/SUP-03", "title": "STAIRCASE ELEVATION (SEC D-D), TREAD/RISER, BP2 & ESCALATOR PIT DETAIL", "group": "Superstructure"},
 ]
 
+FOB_FAB_SHEET_SPECS: list[dict[str, str]] = [
+    {"id": "FOB-FAB-01", "drg_no": "AIC/FOB/FAB-01", "title": "SHOP FABRICATION: CHORD SPLICES (SP/SP1), NODE GUSSETS, WELDS & PIPE RAILING", "group": "Fabrication"},
+    {"id": "FOB-FAB-02", "drg_no": "AIC/FOB/FAB-02", "title": "UNIVERSAL ACCESSIBILITY: 1:12-1:20 RAMP, GLASS LIFT SHAFT & IRC:103 DETAILS", "group": "Accessibility"},
+    {"id": "FOB-SUB-03", "drg_no": "AIC/FOB/SUB-03", "title": "BORED PILE CAP (PC1-PC3) / RAFT DETAILING & IRC:6 CL.222 CRASH PROTECTION", "group": "Substructure"},
+]
+
+FOB_ALL_SHEET_SPECS: list[dict[str, str]] = FOB_SHEET_SPECS + FOB_FAB_SHEET_SPECS
+
 # A1-proportion crisp A3/A2 paper coordinate canvas (420 x 297 mm sheet space)
 SW, SH = 420.0, 297.0
 
@@ -74,7 +82,18 @@ def _line(msp: Any, x1: float, y1: float, x2: float, y2: float, layer: str = "CO
 
 
 def _txt(msp: Any, x: float, y: float, s: str, h: float = 2.0, layer: str = "TEXT_NOTE", align: str = "LEFT") -> None:
-    t = msp.add_text(str(s), dxfattribs={"height": h, "layer": layer})
+    clean_s = (
+        str(s)
+        .replace("—", "-")
+        .replace("–", "-")
+        .replace("·", "|")
+        .replace("×", "x")
+        .replace("Ø", "DIA ")
+        .replace("±", "+/-")
+        .replace("≥", ">=")
+        .replace("≤", "<=")
+    )
+    t = msp.add_text(clean_s, dxfattribs={"height": h, "layer": layer})
     if align == "CENTER":
         t.dxf.halign = 1
         t.dxf.align_point = (x, y)
@@ -183,7 +202,8 @@ def _draw_fob_border_and_titleblock(msp: Any, analysis: dict[str, Any], spec: di
     _txt(msp, sx + 2.0, tb_top - 64.0, spec["title"][38:76], h=1.55, layer="TEXT_NOTE")
     _line(msp, sx, tb_top - 68.0, SW - 9.0, tb_top - 68.0, "TITLEBLOCK")
     _txt(msp, sx + 2.0, tb_top - 73.0, f"DRG NO: {spec['drg_no']}", h=1.75, layer="TEXT_TITLE")
-    _txt(msp, sx + 2.0, tb_top - 78.0, f"SHEET: {sheet_idx:02d} OF 05   |   REV: R0   |   DATE: {datetime.now().strftime('%d.%m.%Y')}", h=1.5, layer="TEXT_NOTE")
+    tot_sh = 8 if sheet_idx > 5 else 8
+    _txt(msp, sx + 2.0, tb_top - 78.0, f"SHEET: {sheet_idx:02d} OF {tot_sh:02d} | REV: R0 | {datetime.now().strftime('%d.%m.%Y')}", h=1.45, layer="TEXT_NOTE")
 
 
 def _build_sheet_sub01(analysis: dict[str, Any]) -> Any:
@@ -617,31 +637,189 @@ def _build_sheet_sup03(analysis: dict[str, Any]) -> Any:
     return doc
 
 
+def _build_sheet_fab01(analysis: dict[str, Any]) -> Any:
+    """Shop Fabrication Sheet modeled on CD Chowk 50.75m R1 & Sector-14 29m R1 (Splices, Welds, Bent Cheq Plate, Pipe Railing)."""
+    doc, msp = _new_fob_doc()
+    _draw_fob_border_and_titleblock(msp, analysis, FOB_FAB_SHEET_SPECS[0], 6)
+    cfg = analysis["config"]
+
+    _txt(msp, 175.0, 274.0, f"SHOP FABRICATION DETAILS — {cfg['fob_type'].upper()} ({cfg['steel_grade']})", h=2.8, layer="TEXT_TITLE", align="CENTER")
+
+    # 1. Chord Field Splice Detail (SP1 / SP) [x: 22..168, y: 172..258]
+    _txt(msp, 95.0, 258.0, "DETAIL-X: CHORD FIELD SPLICE (MKD-SP / SP1)", h=2.1, layer="TEXT_TITLE", align="CENTER")
+    _rect(msp, 24.0, 206.0, 88.0, 224.0, "STEEL_MAIN")
+    _rect(msp, 96.0, 206.0, 164.0, 224.0, "STEEL_MAIN")
+    _rect(msp, 88.0, 196.0, 92.0, 234.0, "STEEL_SEC")  # End flange plate 25mm
+    _rect(msp, 92.0, 196.0, 96.0, 234.0, "STEEL_SEC")
+    for by in (200.0, 210.0, 220.0, 230.0):
+        _line(msp, 83.0, by, 101.0, by, "REBAR_MAIN")
+    _line(msp, 76.0, 224.0, 88.0, 234.0, "STEEL_BRAC")
+    _line(msp, 108.0, 224.0, 96.0, 234.0, "STEEL_BRAC")
+    _line(msp, 76.0, 206.0, 88.0, 196.0, "STEEL_BRAC")
+    _line(msp, 108.0, 206.0, 96.0, 196.0, "STEEL_BRAC")
+    _txt(msp, 92.0, 186.0, f"{cfg['chord_section']} | 25mm END PLATES + 12-M20 GR.8.8 HSFG", h=1.6, layer="TEXT_NOTE", align="CENTER")
+    _txt(msp, 92.0, 180.0, "8mm FILLET WELD ALL AROUND | 8mm TRIANGULAR STIFFENERS", h=1.5, layer="DIM_LINE", align="CENTER")
+
+    # 2. Tube-to-Tube Truss Node Gusset & Weld Detail [x: 185..335, y: 172..258]
+    _txt(msp, 260.0, 258.0, "DETAIL-A: TUBE-TO-TUBE NODE & WELDING SPEC", h=2.1, layer="TEXT_TITLE", align="CENTER")
+    _rect(msp, 196.0, 198.0, 326.0, 212.0, "STEEL_MAIN")
+    _line(msp, 255.0, 212.0, 255.0, 248.0, "STEEL_SEC")
+    _line(msp, 265.0, 212.0, 265.0, 248.0, "STEEL_SEC")
+    _line(msp, 244.0, 212.0, 210.0, 248.0, "STEEL_SEC")
+    _line(msp, 252.0, 212.0, 218.0, 248.0, "STEEL_SEC")
+    _line(msp, 268.0, 212.0, 302.0, 248.0, "STEEL_SEC")
+    _line(msp, 276.0, 212.0, 310.0, 248.0, "STEEL_SEC")
+    _txt(msp, 260.0, 186.0, "6mm FILLET WELD (TYP.) | 4mm GROOVE WELD PIPE-TO-PIPE", h=1.55, layer="TEXT_NOTE", align="CENTER")
+    _txt(msp, 260.0, 180.0, "ELECTRODE E7018 (IS:814) | 100% DPT & 10% UT ON SPLICES", h=1.5, layer="DIM_LINE", align="CENTER")
+
+    # 3. Pipe Railing Panel (40NB / 25NB) & RBP Base Plate [x: 22..168, y: 36..158]
+    _txt(msp, 95.0, 152.0, "PIPE RAILING ELEVATION (MKD-RP1..RP7 & RBP)", h=2.0, layer="TEXT_TITLE", align="CENTER")
+    _line(msp, 28.0, 62.0, 162.0, 62.0, "STEEL_MAIN")  # Deck
+    _line(msp, 28.0, 114.0, 162.0, 114.0, "STEEL_SEC")  # Top rail 1200mm
+    _line(msp, 28.0, 99.0, 162.0, 99.0, "STEEL_BRAC")   # Dual handrail 900mm
+    _line(msp, 28.0, 92.0, 162.0, 92.0, "STEEL_BRAC")   # Dual handrail 760mm
+    for px in (34.0, 66.0, 98.0, 130.0, 156.0):
+        _line(msp, px, 62.0, px, 114.0, "STEEL_MAIN")
+        _rect(msp, px - 3.0, 60.0, px + 3.0, 62.0, "REBAR_MAIN")
+    for bx in range(42, 154, 8):
+        _line(msp, float(bx), 66.0, float(bx), 114.0, "HATCH_LIGHT")
+    _dim_v(msp, 26.0, 62.0, 114.0, "1200mm")
+    _txt(msp, 95.0, 50.0, "40NB TOP/POST + 25NB VERTICALS @120 c/c + 100x5 TOE GUARD", h=1.45, layer="TEXT_NOTE", align="CENTER")
+    _txt(msp, 95.0, 44.0, "IRC:103 DUAL HANDRAILS @ +760 & +900mm (CHS 42.4x3.2)", h=1.45, layer="DIM_LINE", align="CENTER")
+
+    # 4. Shop Fabrication Piece-Mark & Material Schedule [x: 180..340, y: 36..158]
+    fab_rows = [
+        ["MARK", "MEMBER DESCRIPTION", "SECTION / SPEC", "WELD / BOLT"],
+        ["C1", "Main Portal Column", cfg["col_section"], "8mm Fillet / BP1"],
+        ["BC / TC", "Bottom & Top Chords", cfg["chord_section"], "SP1 12-M20 Gr.8.8"],
+        ["SD / SV", "Side Diagonals & Verticals", cfg["web_section"], "6mm Fillet / 4mm Grv"],
+        ["DB / HB", "Portal Diagonal & Horz Brace", cfg["bracing_section"], "6mm Fillet All Round"],
+        ["R1 / P1", "Canopy Rafter & Purlin", cfg["purlin_section"], "6mm Fillet Weld"],
+        ["CQ-1/2", "Anti-Skid Deck & Bent Tread", cfg["deck_type"], "5mm Stitch @ 150 c/c"],
+        ["RP / RBP", "Pedestrian Pipe Railing", "40NB / 25NB + 10mm RBP", "4-M12 Anchor / 4mm"],
+    ]
+    _draw_table(msp, 178.0, 148.0, "SHOP FABRICATION PIECE-MARK SCHEDULE (IS:4923 / IS:2062):-", [18, 48, 46, 46], fab_rows, row_h=6.2)
+    return doc
+
+
+def _build_sheet_fab02(analysis: dict[str, Any]) -> Any:
+    """Universal Accessibility Sheet: 1:12-1:20 Ramp + Panoramic Glass Lift Shaft & Pit + IRC:103 Audit."""
+    doc, msp = _new_fob_doc()
+    _draw_fob_border_and_titleblock(msp, analysis, FOB_FAB_SHEET_SPECS[1], 7)
+    cfg = analysis["config"]
+    geo = analysis["geometry"]
+    H_clr = geo["clear_headroom_m"]
+    r_grad = cfg["ramp_gradient"]
+    r_len = geo.get("ramp_developed_len_m") or round(H_clr * r_grad + 6.0, 1)
+
+    _txt(msp, 175.0, 274.0, "UNIVERSAL ACCESSIBILITY DETAILS — RAMP (HG 2021), GLASS LIFT SHAFT & IRC:103", h=2.6, layer="TEXT_TITLE", align="CENTER")
+
+    # 1. Accessible Multi-Flight Ramp Elevation [x: 22..210, y: 155..256]
+    _txt(msp, 116.0, 256.0, f"ACCESSIBLE RAMP ELEVATION (SLOPE 1:{r_grad} · WIDTH {cfg['ramp_width_m']:.2f}m · TOT L={r_len:.1f}m)", h=1.9, layer="TEXT_TITLE", align="CENTER")
+    _line(msp, 24.0, 174.0, 206.0, 174.0, "GRID")
+    # 3 gentle ramp runs with 2 level rest landings
+    pts_r = [(28.0, 174.0), (76.0, 192.0), (92.0, 192.0), (140.0, 210.0), (156.0, 210.0), (196.0, 228.0)]
+    msp.add_lwpolyline(pts_r, dxfattribs={"layer": "STEEL_MAIN"})
+    msp.add_lwpolyline([(x, y + 6.5) for x, y in pts_r], dxfattribs={"layer": "STEEL_BRAC"})
+    for sx, sy in pts_r[1:]:
+        _line(msp, sx, 174.0, sx, sy, "STEEL_SEC")
+    _txt(msp, 84.0, 196.0, "REST LANDING (>=1.5m)", h=1.4, layer="DIM_LINE", align="CENTER")
+    _txt(msp, 148.0, 214.0, "REST LANDING (>=1.5m)", h=1.4, layer="DIM_LINE", align="CENTER")
+    _txt(msp, 196.0, 238.0, f"+{H_clr:.2f}m DECK", h=1.5, layer="TEXT_TITLE", align="CENTER")
+    _txt(msp, 116.0, 164.0, "300mm TACTILE WARNING TILES AT START/END | NON-SLIP FINISH | DUAL HANDRAILS (760 & 900mm)", h=1.45, layer="TEXT_NOTE", align="CENTER")
+
+    # 2. Panoramic Glass Passenger Lift Shaft & 1500mm RCC Pit [x: 226..336, y: 155..256]
+    lx, ly = 280.0, 174.0
+    _txt(msp, lx, 256.0, f"GLASS LIFT SHAFT ({cfg['lift_capacity_persons']}P · HG 2021)", h=1.9, layer="TEXT_TITLE", align="CENTER")
+    _line(msp, lx - 32.0, ly, lx + 32.0, ly, "GRID")
+    _rect(msp, lx - 18.0, ly - 15.0, lx + 18.0, ly, "FOUNDATION")  # 1500mm pit
+    _rect(msp, lx - 14.0, ly, lx + 14.0, ly + 72.0, "STEEL_MAIN")  # Shaft frame to +H_clr+4.2m
+    _rect(msp, lx - 10.0, ly + 42.0, lx + 10.0, ly + 58.0, "ESCALATOR")  # Cabin at deck
+    _txt(msp, lx, ly - 9.0, "PIT 1500mm", h=1.4, layer="TEXT_NOTE", align="CENTER")
+    _txt(msp, lx, ly + 64.0, "OH >=4200mm", h=1.4, layer="DIM_LINE", align="CENTER")
+    _txt(msp, lx, ly + 49.0, "CAR >=1500x1500", h=1.35, layer="TEXT_TITLE", align="CENTER")
+
+    # 3. IRC:103-2022 & Harmonised Guidelines 2021 Compliance Matrix Table [x: 20..336, y: 36..140]
+    rows_c = [["CODE CLAUSE", "ACCESSIBILITY PARAMETER", "PROVIDED", "REQUIRED MINIMUM", "STATUS"]]
+    for ck in analysis.get("irc103_checks", []):
+        rows_c.append([ck["clause"], ck["parameter"], ck["provided"], ck["required"], ck["status"]])
+    _draw_table(msp, 20.0, 134.0, "IRC:103-2022 & HARMONISED GUIDELINES 2021 COMPLIANCE AUDIT:-", [34, 62, 82, 82, 22], rows_c, row_h=6.8)
+    return doc
+
+
+def _build_sheet_sub03(analysis: dict[str, Any]) -> Any:
+    """Bored Cast-in-Situ Pile Cap (PC1-PC3) / Raft & IRC:6 Cl.222 Pier Collision Protection Sheet."""
+    doc, msp = _new_fob_doc()
+    _draw_fob_border_and_titleblock(msp, analysis, FOB_FAB_SHEET_SPECS[2], 8)
+    cfg = analysis["config"]
+    p_dia = cfg["pile_dia_mm"]
+    p_len = cfg["pile_len_m"]
+
+    _txt(msp, 175.0, 274.0, f"DEEP FOUNDATION ({cfg['foundation_type'].upper()}) & IRC:6 CL.222 PIER PROTECTION", h=2.7, layer="TEXT_TITLE", align="CENTER")
+
+    # 1. Typical 4-Pile Cap Plan & Elevation (IS:2911) [x: 22..180, y: 145..256]
+    px, py = 68.0, 206.0
+    _txt(msp, px, 254.0, f"TYP. PILE CAP PLAN (Ø{p_dia}mm, L={p_len:.1f}m)", h=1.9, layer="TEXT_TITLE", align="CENTER")
+    _rect(msp, px - 28.0, py - 28.0, px + 28.0, py + 28.0, "FOUNDATION")
+    _rect(msp, px - 8.0, py - 8.0, px + 8.0, py + 8.0, "CONC_OUTLINE")
+    for ox in (-16.0, 16.0):
+        for oy in (-16.0, 16.0):
+            msp.add_circle((px + ox, py + oy), 6.0, dxfattribs={"layer": "REBAR_MAIN"})
+    _dim_h(msp, px - 16.0, px + 16.0, py - 35.0, f"PITCH >= 2.5D ({int(2.5*p_dia)}mm)")
+
+    ex, ey = 148.0, 198.0
+    _txt(msp, ex, 254.0, "PILE CAP & BORED PILE SECTION", h=1.9, layer="TEXT_TITLE", align="CENTER")
+    _rect(msp, ex - 26.0, ey, ex + 26.0, ey + 14.0, "FOUNDATION")
+    _rect(msp, ex - 7.0, ey + 14.0, ex + 7.0, ey + 38.0, "CONC_OUTLINE")
+    _rect(msp, ex - 20.0, ey - 38.0, ex - 10.0, ey, "STEEL_SEC")
+    _rect(msp, ex + 10.0, ey - 38.0, ex + 20.0, ey, "STEEL_SEC")
+    _line(msp, ex - 30.0, ey + 28.0, ex + 30.0, ey + 28.0, "GRID")
+    _txt(msp, ex, ey - 44.0, f"IS:2911 BORED CAST-IN-SITU PILES (M{cfg['fck_fnd_mpa']})", h=1.5, layer="TEXT_NOTE", align="CENTER")
+
+    # 2. IRC:6 Cl. 222 Median Pier Crash Barrier Protection Detail [x: 200..336, y: 145..256]
+    cx, cy = 268.0, 196.0
+    _txt(msp, cx, 254.0, "IRC:6 CL.222 PIER CRASH BARRIER JACKET", h=1.9, layer="TEXT_TITLE", align="CENTER")
+    _line(msp, cx - 44.0, cy - 10.0, cx + 44.0, cy - 10.0, "GRID")
+    _rect(msp, cx - 10.0, cy - 10.0, cx + 10.0, cy + 44.0, "STEEL_MAIN")
+    _rect(msp, cx - 18.0, cy - 10.0, cx + 18.0, cy + 20.0, "CONC_OUTLINE")  # 1.8m RCC crash jacket
+    _line(msp, cx - 42.0, cy + 8.0, cx - 18.0, cy + 8.0, "REBAR_MAIN")
+    _txt(msp, cx - 32.0, cy + 11.0, "1000kN @1.2m", h=1.45, layer="REBAR_MAIN", align="CENTER")
+    _txt(msp, cx, cy - 20.0, f"OFFSET={cfg['pier_road_offset_m']:.1f}m | PROTECTED={'YES' if cfg['pier_crash_protected'] else 'NO'}", h=1.5, layer="TEXT_NOTE", align="CENTER")
+
+    # 3. Foundation & Vibration Summary Table [x: 20..336, y: 36..132]
+    rows_f = [["MARK", "TYPE", "NOS", "SIZE (mm)", "Df (m)", "LOAD / CAP", "REBAR", "STATUS"]]
+    for ft in analysis["footings"]:
+        rows_f.append([ft["mark"], ft.get("kind", "isolated").upper(), str(ft["nos"]), f"{ft['L_mm']}x{ft['B_mm']}x{ft['D_mm']}", f"{ft['df_m']:.2f}", f"{ft['p_max_kpa']:.0f}/{ft['sbc_kpa']:.0f}", ft["r1"], ft["status"]])
+    _draw_table(msp, 20.0, 126.0, "FOUNDATION / PILE CAP VERIFICATION SCHEDULE:-", [16, 26, 12, 36, 18, 34, 34, 22], rows_f, row_h=6.0)
+    return doc
+
+
 _BUILDERS = {
     "FOB-SUB-01": _build_sheet_sub01,
     "FOB-SUB-02": _build_sheet_sub02,
     "FOB-SUP-01": _build_sheet_sup01,
     "FOB-SUP-02": _build_sheet_sup02,
     "FOB-SUP-03": _build_sheet_sup03,
+    "FOB-FAB-01": _build_sheet_fab01,
+    "FOB-FAB-02": _build_sheet_fab02,
+    "FOB-SUB-03": _build_sheet_sub03,
 }
 
 
 def render_fob_dxf_sheet(analysis: dict[str, Any], sheet_id: str) -> tuple[bytes, bytes, bytes]:
-    """Generate (dxf_bytes, pdf_bytes, png_bytes) for one FOB GFC CAD sheet with 0 DXF audit errors."""
+    """Generate (dxf_bytes, pdf_bytes, png_bytes) for one FOB GFC/Fabrication CAD sheet with 0 DXF audit errors."""
     sid = sheet_id if sheet_id in _BUILDERS else "FOB-SUB-01"
     doc = _BUILDERS[sid](analysis)
-    # Save DXF bytes
     s_buf = io.StringIO()
     doc.write(s_buf)
     dxf_bytes = s_buf.getvalue().encode("utf-8")
 
-    # Render crisp white-background CAD PDF & PNG via matplotlib backend
     fig = plt.figure(figsize=(11.69, 8.27), dpi=150)
     ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])
     ctx = RenderContext(doc)
     out = MatplotlibBackend(ax)
-    from ezdxf.addons.drawing.config import Configuration
-    cfg_r = Configuration(background_policy=ezdxf.addons.drawing.config.BackgroundPolicy.WHITE, color_policy=ezdxf.addons.drawing.config.ColorPolicy.COLOR_SWAP_BW)
+    from ezdxf.addons.drawing.config import BackgroundPolicy, Configuration
+    cfg_r = Configuration().with_changes(background_policy=BackgroundPolicy.WHITE)
     Frontend(ctx, out, config=cfg_r).draw_layout(doc.modelspace(), finalize=True)
     ax.set_xlim(0.0, SW)
     ax.set_ylim(0.0, SH)
@@ -656,16 +834,77 @@ def render_fob_dxf_sheet(analysis: dict[str, Any], sheet_id: str) -> tuple[bytes
     return dxf_bytes, pdf_buf.getvalue(), png_buf.getvalue()
 
 
-def build_fob_drawings_zip(analysis: dict[str, Any]) -> bytes:
-    """Bundle all 5 GMDA-grade FOB GFC CAD sheets (DXF + PDF) into one ZIP."""
+def build_fob_drawings_zip(analysis: dict[str, Any], include_fabrication: bool = False) -> bytes:
+    """Bundle core 5-sheet GMDA GFC CAD pack (default) OR complete 8-sheet GFC + Shop Fabrication + Accessibility ZIP."""
+    specs = FOB_ALL_SHEET_SPECS if include_fabrication else FOB_SHEET_SPECS
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for spec in FOB_SHEET_SPECS:
+        for spec in specs:
             sid = spec["id"]
             dxf_b, pdf_b, _ = render_fob_dxf_sheet(analysis, sid)
             zf.writestr(f"DXF/{sid}_{spec['group']}.dxf", dxf_b)
             zf.writestr(f"PDF/{sid}_{spec['group']}.pdf", pdf_b)
     return buf.getvalue()
+
+
+def build_fob_pure_3d_dxf(analysis: dict[str, Any]) -> bytes:
+    """Export a true 1:1 mm Pure 3D AutoCAD R2010 DXF of the complete FOB (Superstructure, Portals, Foundations & Access)."""
+    from app.fob_civil_nx_builder import build_fob_3d_fea_mesh
+
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    layer_defs = [
+        ("FOB_3D_COLUMNS", 5),
+        ("FOB_3D_CHORDS", 4),
+        ("FOB_3D_WEBS", 3),
+        ("FOB_3D_BRACING", 6),
+        ("FOB_3D_CROSSBEAMS", 2),
+        ("FOB_3D_STAYS", 1),
+        ("FOB_3D_DECK", 8),
+        ("FOB_3D_FOUNDATION", 30),
+    ]
+    for nm, col in layer_defs:
+        doc.layers.add(nm, color=col)
+
+    grp_to_layer = {
+        "columns": "FOB_3D_COLUMNS",
+        "portal_bracing": "FOB_3D_BRACING",
+        "bot_chords": "FOB_3D_CHORDS",
+        "top_chords": "FOB_3D_CHORDS",
+        "webs": "FOB_3D_WEBS",
+        "cross_beams": "FOB_3D_CROSSBEAMS",
+        "plan_bracing": "FOB_3D_BRACING",
+        "stays": "FOB_3D_STAYS",
+    }
+    mesh = build_fob_3d_fea_mesh(analysis)
+    nodes = mesh["nodes"]
+    for el in mesh["elems"]:
+        p1 = tuple(round(v * 1000.0, 2) for v in nodes[el["n1"]])
+        p2 = tuple(round(v * 1000.0, 2) for v in nodes[el["n2"]])
+        msp.add_line(p1, p2, dxfattribs={"layer": grp_to_layer.get(el["group"], "FOB_3D_CHORDS")})
+
+    # Add 3D Footing / Pile Cap wireframe boxes at every base support node
+    cfg = analysis["config"]
+    fnd_s = 900.0
+    fnd_d = float(cfg["df_main_m"]) * 1000.0
+    is_pile = cfg["foundation_type"] == "bored_piles"
+    for sn in mesh["support_base_nodes"]:
+        x, y, z = (v * 1000.0 for v in nodes[sn])
+        z_bot = z - fnd_d
+        for zs in (z, z_bot):
+            pts = [(x - fnd_s, y - fnd_s, zs), (x + fnd_s, y - fnd_s, zs), (x + fnd_s, y + fnd_s, zs), (x - fnd_s, y + fnd_s, zs)]
+            for k in range(4):
+                msp.add_line(pts[k], pts[(k + 1) % 4], dxfattribs={"layer": "FOB_3D_FOUNDATION"})
+        for ox in (-fnd_s, fnd_s):
+            for oy in (-fnd_s, fnd_s):
+                msp.add_line((x + ox, y + oy, z), (x + ox, y + oy, z_bot), dxfattribs={"layer": "FOB_3D_FOUNDATION"})
+                if is_pile:
+                    p_bot = z_bot - float(cfg["pile_len_m"]) * 1000.0
+                    msp.add_line((x + ox * 0.6, y + oy * 0.6, z_bot), (x + ox * 0.6, y + oy * 0.6, p_bot), dxfattribs={"layer": "FOB_3D_FOUNDATION"})
+
+    s_buf = io.StringIO()
+    doc.write(s_buf)
+    return s_buf.getvalue().encode("utf-8")
 
 
 def render_fob_live_svgs(analysis: dict[str, Any]) -> dict[str, str]:
@@ -715,16 +954,21 @@ def render_fob_live_svgs(analysis: dict[str, Any]) -> dict[str, str]:
     hdr_lbl_x = (xL + (L_land + 0.5 * spans[0]) * scX) if len(spans) >= 2 else (0.5 * (rx1 + rx2))
     el.append(f'<text x="{hdr_lbl_x:.1f}" y="{yG-12:.1f}" font-size="11" font-weight="700" text-anchor="middle" fill="#64748b">ROADWAY CLEAR HEADROOM = {H_clr:.2f} m</text>')
 
-    # Columns, Pedestals & Footings (showing independent Main vs Mid Pier founding depths!)
+    # Columns, Pedestals & Footings / Bored Piles
+    is_pile_fnd = cfg.get("foundation_type") == "bored_piles"
     for idx, xm in enumerate(sup_xs_m):
         px = xL + xm * scX
         is_mid = 1 < idx < len(sup_xs_m) - 2
         df_here = df_mid if is_mid else df_m
-        f_bot = min(H_svg - 26.0, yG + df_here * scY * 1.15)
+        f_bot = min(H_svg - 34.0, yG + df_here * scY * 1.1)
         el.append(f'<rect x="{px-14:.1f}" y="{f_bot-10:.1f}" width="28" height="10" fill="#94a3b8" stroke="#0f172a" stroke-width="1.2"/>')
+        if is_pile_fnd:
+            el.append(f'<rect x="{px-11:.1f}" y="{f_bot:.1f}" width="5" height="22" fill="#475569" stroke="#0f172a" stroke-width="0.9"/>')
+            el.append(f'<rect x="{px+6:.1f}" y="{f_bot:.1f}" width="5" height="22" fill="#475569" stroke="#0f172a" stroke-width="0.9"/>')
         el.append(f'<rect x="{px-5:.1f}" y="{yG-5:.1f}" width="10" height="{f_bot-yG-5:.1f}" fill="#cbd5e1" stroke="#0f172a" stroke-width="1"/>')
         el.append(f'<rect x="{px-3.5:.1f}" y="{yTp:.1f}" width="7" height="{yG-yTp-5:.1f}" fill="#1d4ed8" stroke="#0f172a" stroke-width="1"/>')
-        el.append(f'<text x="{px:.1f}" y="{f_bot+13:.1f}" font-size="9.5" font-weight="700" text-anchor="middle" fill="#0f766e">Df -{df_here:.2f}m</text>')
+        lbl_fnd = f"Piles Ø{cfg.get('pile_dia_mm',750)}" if is_pile_fnd else f"Df -{df_here:.2f}m"
+        el.append(f'<text x="{px:.1f}" y="{f_bot + (31 if is_pile_fnd else 13):.1f}" font-size="9" font-weight="700" text-anchor="middle" fill="#0f766e">{lbl_fnd}</text>')
 
     # Portal horizontal + diagonal bracing
     for pair in ((sup_xs_m[0], sup_xs_m[1]), (sup_xs_m[-2], sup_xs_m[-1])):
@@ -735,22 +979,62 @@ def render_fob_live_svgs(analysis: dict[str, Any]) -> dict[str, str]:
         el.append(f'<line x1="{pa:.1f}" y1="{yG-5:.1f}" x2="{pb:.1f}" y2="{yG-0.33*(yG-yDk):.1f}" stroke="#7c3aed" stroke-width="1.4"/>')
         el.append(f'<line x1="{pa:.1f}" y1="{yG-0.33*(yG-yDk):.1f}" x2="{pb:.1f}" y2="{yG-0.67*(yG-yDk):.1f}" stroke="#7c3aed" stroke-width="1.4"/>')
 
-    # Truss chords, Warren diagonals & arched canopy roof
-    if cfg["roof_type"] != "open":
-        el.append(f'<rect x="{xL:.1f}" y="{yRf:.1f}" width="{xR-xL:.1f}" height="{yTp-yRf:.1f}" fill="#fb923c" fill-opacity="0.22" stroke="#ea580c" stroke-width="1.8"/>')
-    el.append(f'<line x1="{xL:.1f}" y1="{yDk:.1f}" x2="{xR:.1f}" y2="{yDk:.1f}" stroke="#0f2b46" stroke-width="3.2"/>')
-    el.append(f'<line x1="{xL:.1f}" y1="{yTp:.1f}" x2="{xR:.1f}" y2="{yTp:.1f}" stroke="#0f2b46" stroke-width="3.2"/>')
-    n_pan = max(10, int(round(L_main / max(1.8, cfg["panel_spacing_m"]))))
-    dx = (xR - xL) / n_pan
-    for k in range(n_pan + 1):
-        xk = xL + k * dx
-        el.append(f'<line x1="{xk:.1f}" y1="{yDk:.1f}" x2="{xk:.1f}" y2="{yTp:.1f}" stroke="#0284c7" stroke-width="1.5"/>')
-        if k < n_pan:
-            xnx = xL + (k + 1) * dx
-            if k % 2 == 0:
-                el.append(f'<line x1="{xk:.1f}" y1="{yDk:.1f}" x2="{xnx:.1f}" y2="{yTp:.1f}" stroke="#0369a1" stroke-width="1.7"/>')
-            else:
-                el.append(f'<line x1="{xk:.1f}" y1="{yTp:.1f}" x2="{xnx:.1f}" y2="{yDk:.1f}" stroke="#0369a1" stroke-width="1.7"/>')
+    # Superstructure Type-Specific Elevation Rendering!
+    ftype = str(cfg.get("fob_type") or "warren_truss")
+    if ftype == "bowstring_arch":
+        el.append(f'<line x1="{xL:.1f}" y1="{yDk:.1f}" x2="{xR:.1f}" y2="{yDk:.1f}" stroke="#0f2b46" stroke-width="4.0"/>')
+        arch_h_px = min(yDk - 32.0, max(54.0, float(cfg.get("arch_rise_m", 6.2)) * scY * 0.72))
+        for si in range(1, len(sup_xs_m) - 2):
+            xa_p = xL + sup_xs_m[si] * scX
+            xb_p = xL + sup_xs_m[si + 1] * scX
+            xm_p = 0.5 * (xa_p + xb_p)
+            el.append(f'<path d="M {xa_p:.1f},{yDk:.1f} Q {xm_p:.1f},{yDk - 2.0 * arch_h_px:.1f} {xb_p:.1f},{yDk:.1f}" fill="none" stroke="#0369a1" stroke-width="4.2"/>')
+            for hk in range(1, 9):
+                u = hk / 9.0
+                hx = xa_p + u * (xb_p - xa_p)
+                hy = yDk - 4.0 * arch_h_px * u * (1.0 - u)
+                el.append(f'<line x1="{hx:.1f}" y1="{yDk:.1f}" x2="{hx:.1f}" y2="{hy:.1f}" stroke="#0284c7" stroke-width="1.5"/>')
+    elif ftype == "cable_stayed":
+        el.append(f'<rect x="{xL:.1f}" y="{yDk-6:.1f}" width="{xR-xL:.1f}" height="8" fill="#0f2b46"/>')
+        pylon_idxs = list(range(2, len(sup_xs_m) - 2)) if len(sup_xs_m) > 4 else [1, len(sup_xs_m) - 2]
+        for pi in pylon_idxs:
+            px = xL + sup_xs_m[pi] * scX
+            y_pyl = max(28.0, yDk - 115.0)
+            el.append(f'<line x1="{px:.1f}" y1="{yG:.1f}" x2="{px:.1f}" y2="{y_pyl:.1f}" stroke="#1d4ed8" stroke-width="5.5"/>')
+            for st_k in range(1, 5):
+                for sgn in (-1, 1):
+                    tx = px + sgn * st_k * min(58.0, (xR - xL) / 10.0)
+                    if xL <= tx <= xR:
+                        el.append(f'<line x1="{px:.1f}" y1="{y_pyl + st_k*11:.1f}" x2="{tx:.1f}" y2="{yDk-4:.1f}" stroke="#dc2626" stroke-width="1.35"/>')
+    elif ftype in ("plate_girder", "steel_box", "composite_deck", "psc_rcc_girder"):
+        g_col = "#64748b" if ftype == "psc_rcc_girder" else "#0f2b46"
+        g_h = max(14.0, min(28.0, (yDk - yTp) * 0.48))
+        el.append(f'<rect x="{xL:.1f}" y="{yDk-g_h:.1f}" width="{xR-xL:.1f}" height="{g_h:.1f}" fill="{g_col}" fill-opacity="0.82" stroke="#0f172a" stroke-width="1.6"/>')
+        if cfg["roof_type"] != "open":
+            el.append(f'<rect x="{xL:.1f}" y="{yRf:.1f}" width="{xR-xL:.1f}" height="{yTp-yRf:.1f}" fill="#fb923c" fill-opacity="0.22" stroke="#ea580c" stroke-width="1.6"/>')
+            for k in range(0, 12):
+                xk = xL + k * (xR - xL) / 11.0
+                el.append(f'<line x1="{xk:.1f}" y1="{yDk-g_h:.1f}" x2="{xk:.1f}" y2="{yTp:.1f}" stroke="#0284c7" stroke-width="1.2"/>')
+    else:
+        if cfg["roof_type"] != "open":
+            el.append(f'<rect x="{xL:.1f}" y="{yRf:.1f}" width="{xR-xL:.1f}" height="{yTp-yRf:.1f}" fill="#fb923c" fill-opacity="0.22" stroke="#ea580c" stroke-width="1.8"/>')
+        el.append(f'<line x1="{xL:.1f}" y1="{yDk:.1f}" x2="{xR:.1f}" y2="{yDk:.1f}" stroke="#0f2b46" stroke-width="3.2"/>')
+        el.append(f'<line x1="{xL:.1f}" y1="{yTp:.1f}" x2="{xR:.1f}" y2="{yTp:.1f}" stroke="#0f2b46" stroke-width="3.2"/>')
+        n_pan = max(10, int(round(L_main / max(1.8, cfg["panel_spacing_m"]))))
+        dx = (xR - xL) / n_pan
+        for k in range(n_pan + 1):
+            xk = xL + k * dx
+            el.append(f'<line x1="{xk:.1f}" y1="{yDk:.1f}" x2="{xk:.1f}" y2="{yTp:.1f}" stroke="#0284c7" stroke-width="1.5"/>')
+            if k < n_pan:
+                xnx = xL + (k + 1) * dx
+                go_up = (k >= n_pan / 2) if ftype == "pratt_truss" else ((k < n_pan / 2) if ftype == "howe_truss" else (k % 2 == 0))
+                if go_up:
+                    el.append(f'<line x1="{xk:.1f}" y1="{yDk:.1f}" x2="{xnx:.1f}" y2="{yTp:.1f}" stroke="#0369a1" stroke-width="1.7"/>')
+                else:
+                    el.append(f'<line x1="{xk:.1f}" y1="{yTp:.1f}" x2="{xnx:.1f}" y2="{yDk:.1f}" stroke="#0369a1" stroke-width="1.7"/>')
+    if cfg.get("has_hoarding"):
+        el.append(f'<rect x="{xL+40:.1f}" y="{yTp-4:.1f}" width="{max(40, (xR-xL)-80):.1f}" height="12" fill="#facc15" fill-opacity="0.45" stroke="#ca8a04" stroke-width="1.1"/>')
+        el.append(f'<text x="{0.5*(xL+xR):.1f}" y="{yTp+5:.1f}" font-size="8" font-weight="800" text-anchor="middle" fill="#854d0e">ADVERTISEMENT HOARDING ({cfg.get("hoarding_height_m",1.6):.1f}m)</text>')
     # Handrail
     el.append(f'<line x1="{xL:.1f}" y1="{yDk-1.2*scY:.1f}" x2="{xR:.1f}" y2="{yDk-1.2*scY:.1f}" stroke="#0f766e" stroke-width="1.4" stroke-dasharray="5 3"/>')
     # Top span labels
@@ -799,7 +1083,7 @@ def render_fob_live_svgs(analysis: dict[str, Any]) -> dict[str, str]:
     pb_h = max(24.0, B * p_sc)
     pl = [
         f'<svg viewBox="0 0 {int(pw)} {int(ph)}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;background:#ffffff;border-radius:10px;border:1px solid #cbd5e1">',
-        f'<text x="{pw/2}" y="22" font-size="12" font-weight="800" text-anchor="middle" fill="#0f2b46">KEY &amp; FOUNDATION PLAN ({layout.replace("_"," ").upper()} · {cfg["n_stairs"]} STAIRS · {cfg["n_escalators"]} ESC · {cfg["n_lifts"]} LIFTS)</text>',
+        f'<text x="{pw/2}" y="22" font-size="11.5" font-weight="800" text-anchor="middle" fill="#0f2b46">KEY &amp; FOUNDATION PLAN ({layout.replace("_"," ").upper()} · {cfg["n_stairs"]} STAIRS · {cfg.get("n_ramps",0)} RAMPS · {cfg["n_escalators"]} ESC · {cfg["n_lifts"]} LIFTS)</text>',
         f'<rect x="{px0:.1f}" y="{py_c-pb_h/2:.1f}" width="{L_main*p_sc:.1f}" height="{pb_h:.1f}" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>',
     ]
     for idx, xm in enumerate(sup_xs_m):
@@ -807,18 +1091,38 @@ def render_fob_live_svgs(analysis: dict[str, Any]) -> dict[str, str]:
         for qy in (py_c - pb_h / 2, py_c + pb_h / 2):
             pl.append(f'<rect x="{qx-6:.1f}" y="{qy-6:.1f}" width="12" height="12" fill="#bbf7d0" stroke="#15803d" stroke-width="1.2"/>')
             pl.append(f'<rect x="{qx-2.5:.1f}" y="{qy-2.5:.1f}" width="5" height="5" fill="#0f2b46"/>')
-    wdirs = (-1, 1) if layout == "H_plan" else (1,)
-    for end_x in (px0 + 0.5 * L_land * p_sc, px0 + (L_main - 0.5 * L_land) * p_sc):
+    ends = [(px0 + 0.5 * L_land * p_sc, -1), (px0 + (L_main - 0.5 * L_land) * p_sc, 1)]
+    for end_x, e_sgn in ends:
+        if layout == "H_plan":
+            wdirs = (-1, 1)
+        elif layout == "Z_plan":
+            wdirs = (-1,) if e_sgn < 0 else (1,)
+        elif layout == "inline_split":
+            wdirs = (-1, 1)
+        else:
+            wdirs = (1,)
         for wd in wdirs:
             y_st = py_c + wd * (pb_h / 2 + 4.0)
-            y_en = py_c + wd * (pb_h / 2 + 102.0)
+            y_en = py_c + wd * (pb_h / 2 + 96.0)
             yt, yb = min(y_st, y_en), max(y_st, y_en)
-            if cfg["n_stairs"] > 0:
-                pl.append(f'<rect x="{end_x-18:.1f}" y="{yt:.1f}" width="16" height="{yb-yt:.1f}" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.3"/>')
-                pl.append(f'<text x="{end_x-10:.1f}" y="{0.5*(yt+yb):.1f}" font-size="8.5" font-weight="700" text-anchor="middle" fill="#0369a1">STAIR</text>')
-            if cfg["n_escalators"] > 0:
-                pl.append(f'<rect x="{end_x+2:.1f}" y="{yt:.1f}" width="16" height="{yb-yt:.1f}" fill="#fef3c7" stroke="#d97706" stroke-width="1.3"/>')
-                pl.append(f'<text x="{end_x+10:.1f}" y="{0.5*(yt+yb):.1f}" font-size="8.5" font-weight="700" text-anchor="middle" fill="#b45309">ESC</text>')
+            if layout == "inline_split":
+                if wd < 0 and cfg["n_escalators"] > 0:
+                    pl.append(f'<rect x="{end_x-9:.1f}" y="{yt:.1f}" width="18" height="{yb-yt:.1f}" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>')
+                    pl.append(f'<text x="{end_x:.1f}" y="{0.5*(yt+yb):.1f}" font-size="8.5" font-weight="800" text-anchor="middle" fill="#b45309">ESC</text>')
+                elif wd > 0 and cfg["n_stairs"] > 0:
+                    pl.append(f'<rect x="{end_x-9:.1f}" y="{yt:.1f}" width="18" height="{yb-yt:.1f}" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/>')
+                    pl.append(f'<text x="{end_x:.1f}" y="{0.5*(yt+yb):.1f}" font-size="8.5" font-weight="800" text-anchor="middle" fill="#0369a1">STAIR</text>')
+            else:
+                if cfg["n_stairs"] > 0:
+                    pl.append(f'<rect x="{end_x-18:.1f}" y="{yt:.1f}" width="16" height="{yb-yt:.1f}" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.3"/>')
+                    pl.append(f'<text x="{end_x-10:.1f}" y="{0.5*(yt+yb):.1f}" font-size="8.5" font-weight="700" text-anchor="middle" fill="#0369a1">STAIR</text>')
+                if cfg["n_escalators"] > 0:
+                    pl.append(f'<rect x="{end_x+2:.1f}" y="{yt:.1f}" width="16" height="{yb-yt:.1f}" fill="#fef3c7" stroke="#d97706" stroke-width="1.3"/>')
+                    pl.append(f'<text x="{end_x+10:.1f}" y="{0.5*(yt+yb):.1f}" font-size="8.5" font-weight="700" text-anchor="middle" fill="#b45309">ESC</text>')
+            if cfg.get("n_ramps", 0) > 0 and wd == wdirs[-1]:
+                rx_r = end_x + (22.0 if e_sgn < 0 else -38.0)
+                pl.append(f'<rect x="{rx_r:.1f}" y="{yt:.1f}" width="16" height="{yb-yt:.1f}" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>')
+                pl.append(f'<text x="{rx_r+8:.1f}" y="{0.5*(yt+yb):.1f}" font-size="8" font-weight="800" text-anchor="middle" fill="#166534">RAMP</text>')
             if cfg["n_lifts"] > 0 and wd == wdirs[0]:
                 pl.append(f'<rect x="{end_x-10:.1f}" y="{(py_c - wd*(pb_h/2+24)):.1f}" width="20" height="20" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/>')
                 pl.append(f'<text x="{end_x:.1f}" y="{(py_c - wd*(pb_h/2+11)):.1f}" font-size="8" font-weight="800" text-anchor="middle" fill="#6d28d9">LIFT</text>')

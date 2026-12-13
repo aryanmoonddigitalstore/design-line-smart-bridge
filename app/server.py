@@ -3415,21 +3415,32 @@ def api_render_sheet_group(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 # =============================================================================
-# STANDALONE FOOT OVER BRIDGE (FOB) STUDIO API — 100% ISOLATED (v6.32.0 K-105)
+# STANDALONE FOOT OVER BRIDGE (FOB) STUDIO API — 100% ISOLATED (v6.85.0 K-237)
 # =============================================================================
 @app.get("/api/fob/presets")
 def api_fob_presets() -> dict[str, Any]:
-    from app.fob_engine import FOB_PRESETS, FOB_SECTIONS, STEEL_GRADES
-    from app.fob_dxf_engine import FOB_SHEET_SPECS
+    from app.fob_engine import (
+        FOB_CROSSING_TYPES,
+        FOB_LAYOUT_TYPES,
+        FOB_PRESETS,
+        FOB_SECTIONS,
+        FOB_STRUCTURAL_TYPES,
+        STEEL_GRADES,
+    )
+    from app.fob_dxf_engine import FOB_ALL_SHEET_SPECS, FOB_SHEET_SPECS
     from app import sor_rate_engine
 
     sor_rate_engine.ensure_sor_schema_and_seed()
     return {
         "ok": True,
         "presets": list(FOB_PRESETS.values()),
+        "structural_types": FOB_STRUCTURAL_TYPES,
+        "layout_types": FOB_LAYOUT_TYPES,
+        "crossing_types": FOB_CROSSING_TYPES,
         "sections": list(FOB_SECTIONS.keys()),
         "steel_grades": [{"id": k, "label": v["label"]} for k, v in STEEL_GRADES.items()],
         "sheets": FOB_SHEET_SPECS,
+        "all_sheets": FOB_ALL_SHEET_SPECS,
         "sor_schedules": sor_rate_engine.list_sor_schedules(),
     }
 
@@ -3468,7 +3479,7 @@ def api_fob_boq_xlsx(payload: dict[str, Any]) -> Response:
 def api_fob_drawings_sheet(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         from app.fob_engine import analyze_fob
-        from app.fob_dxf_engine import FOB_SHEET_SPECS, render_fob_dxf_sheet
+        from app.fob_dxf_engine import FOB_ALL_SHEET_SPECS, render_fob_dxf_sheet
 
         req = dict(payload or {})
         sheet_id = str(req.pop("sheet_id", "FOB-SUB-01") or "FOB-SUB-01")
@@ -3481,7 +3492,7 @@ def api_fob_drawings_sheet(payload: dict[str, Any]) -> dict[str, Any]:
         (fob_dir / f"{base_nm}.dxf").write_bytes(dxf_b)
         (fob_dir / f"{base_nm}.pdf").write_bytes(pdf_b)
         (fob_dir / f"{base_nm}.png").write_bytes(png_b)
-        spec = next((s for s in FOB_SHEET_SPECS if s["id"] == sheet_id), FOB_SHEET_SPECS[0])
+        spec = next((s for s in FOB_ALL_SHEET_SPECS if s["id"] == sheet_id), FOB_ALL_SHEET_SPECS[0])
         return {
             "ok": True,
             "sheet_id": sheet_id,
@@ -3500,16 +3511,128 @@ def api_fob_drawings_zip(payload: dict[str, Any]) -> Response:
         from app.fob_engine import analyze_fob
         from app.fob_dxf_engine import build_fob_drawings_zip
 
-        res = analyze_fob(payload or {})
-        zip_bytes = build_fob_drawings_zip(res)
+        req = dict(payload or {})
+        inc_fab = bool(req.pop("include_fabrication", False))
+        res = analyze_fob(req)
+        zip_bytes = build_fob_drawings_zip(res, include_fabrication=inc_fab)
         slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(res["config"].get("preset_id") or "FOB"))
+        n_sh = 8 if inc_fab else 5
         return Response(
             content=zip_bytes,
             media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="FOB_5Sheet_GFC_CAD_{slug}.zip"'},
+            headers={"Content-Disposition": f'attachment; filename="FOB_{n_sh}Sheet_GFC_CAD_{slug}.zip"'},
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/fob/3d-dxf")
+def api_fob_3d_dxf(payload: dict[str, Any]) -> Response:
+    try:
+        from app.fob_engine import analyze_fob
+        from app.fob_dxf_engine import build_fob_pure_3d_dxf
+
+        res = analyze_fob(payload or {})
+        dxf_bytes = build_fob_pure_3d_dxf(res)
+        slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(res["config"].get("preset_id") or "FOB"))
+        return Response(
+            content=dxf_bytes,
+            media_type="application/dxf",
+            headers={"Content-Disposition": f'attachment; filename="FOB_Pure_3D_{slug}.dxf"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/fob/midas/mct")
+def api_fob_midas_mct(payload: dict[str, Any]) -> Response:
+    try:
+        from app.fob_engine import analyze_fob
+        from app.fob_civil_nx_builder import export_fob_mct
+
+        res = analyze_fob(payload or {})
+        mct_text = export_fob_mct(res)
+        slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(res["config"].get("preset_id") or "FOB"))
+        return Response(
+            content=mct_text.encode("utf-8"),
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="FOB_MIDAS_CivilNX_{slug}.mct"'},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/fob/midas/run")
+def api_fob_midas_run(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    req = dict(payload or {})
+    midas_url_ov = str(req.pop("midas_base_url", "") or "").strip() or None
+    midas_key_ov = str(req.pop("midas_mapi_key", "") or "").strip() or None
+    cloud_u = getattr(request.state, "cloud_user", None) if cloud_auth.is_cloud_mode() else None
+    if cloud_auth.is_cloud_mode():
+        if not cloud_u:
+            raise HTTPException(status_code=401, detail="Sign in required.")
+        u_url, u_key = cloud_auth.get_user_midas_credentials(int(cloud_u["id"]))
+        if not midas_key_ov:
+            if not u_key:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Please paste your personal MIDAS Civil NX MAPI-Key in 'My MIDAS' before running live FOB FEA checks.",
+                )
+            midas_url_ov, midas_key_ov = u_url, u_key
+
+    job_id = "fob_" + uuid.uuid4().hex[:10]
+    init_job = {
+        "job_id": job_id,
+        "owner_uid": int(cloud_u["id"]) if cloud_u else None,
+        "state": "queued",
+        "progress_pct": 0,
+        "message": "Queued MIDAS Civil NX 3D FOB Verification...",
+        "logs": [],
+        "result": None,
+        "error": None,
+    }
+    with JOBS_LOCK:
+        _prune_old_jobs_unlocked()
+        JOBS[job_id] = init_job
+        _persist_job_state(job_id, init_job)
+
+    def _worker() -> None:
+        def _on_prog(upd: dict[str, Any]) -> None:
+            with JOBS_LOCK:
+                if job_id in JOBS:
+                    JOBS[job_id]["state"] = "running"
+                    JOBS[job_id]["progress_pct"] = upd.get("progress_pct", 0)
+                    JOBS[job_id]["message"] = upd.get("message", "")
+                    JOBS[job_id]["logs"] = upd.get("logs", [])
+                    _persist_job_state(job_id, JOBS[job_id])
+
+        try:
+            from app.fob_civil_nx_builder import run_fob_midas_civil_nx_check
+
+            res = run_fob_midas_civil_nx_check(req, base_url=midas_url_ov, mapi_key=midas_key_ov, progress_cb=_on_prog)
+            with JOBS_LOCK:
+                JOBS[job_id].update({"state": "completed", "progress_pct": 100, "message": "Completed", "result": res, "logs": res.get("api_logs", [])[-25:]})
+                _persist_job_state(job_id, JOBS[job_id])
+        except Exception as exc:
+            with JOBS_LOCK:
+                JOBS[job_id].update({"state": "failed", "progress_pct": 100, "message": str(exc), "error": str(exc)})
+                _persist_job_state(job_id, JOBS[job_id])
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"ok": True, "job_id": job_id, "state": "queued"}
+
+
+@app.get("/api/fob/midas/status/{job_id}")
+def api_fob_midas_status(job_id: str, request: Request) -> dict[str, Any]:
+    with JOBS_LOCK:
+        job = JOBS.get(job_id) or _load_persisted_job_state(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="FOB MIDAS job not found")
+        if cloud_auth.is_cloud_mode():
+            u = getattr(request.state, "cloud_user", None)
+            if job.get("owner_uid") is not None and (not u or int(u["id"]) != int(job["owner_uid"])):
+                raise HTTPException(status_code=403, detail="Forbidden")
+        return dict(job)
 
 
 @app.post("/api/fob/report")
@@ -3520,7 +3643,10 @@ def api_fob_report(payload: dict[str, Any]) -> Response:
 
         req = dict(payload or {})
         fmt = str(req.pop("format", "pdf") or "pdf").lower().strip()
+        midas_res = req.pop("midas_results", None)
         res = analyze_fob(req)
+        if isinstance(midas_res, dict) and midas_res:
+            res["midas_results"] = midas_res
         slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(res["config"].get("preset_id") or "FOB"))
         if fmt == "html":
             html_str = build_fob_dbr_html(res)

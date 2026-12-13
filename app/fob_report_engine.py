@@ -41,14 +41,17 @@ def build_fob_dbr_html(analysis: dict[str, Any]) -> str:
         ["1", "Project Title", cfg["project_name"]],
         ["2", "Client / Authority", cfg["client_name"]],
         ["3", "Structural Consultant", "Aaklan Infra Consultancy (aakalaninfra.com)"],
-        ["4", "FOB Layout & Span Arrangement", f"{cfg['layout_plan'].replace('_',' ').upper()} · Spans {' + '.join(f'{s:.2f}m' for s in geo['spans_m'])} + 2×{geo['landing_len_m']:.1f}m landings = {geo['total_length_m']:.2f} m"],
-        ["5", "Walkway Width / Clear Headroom / Truss Depth", f"B = {geo['walkway_width_m']:.2f} m O/O | Headroom = +{geo['clear_headroom_m']:.2f} m | Truss H = {geo['truss_depth_m']:.2f} m | Roof Apex = +{geo['roof_apex_level_m']:.2f} m"],
-        ["6", "Access Provisions", f"{cfg['n_stairs']} Staircases ({cfg['stair_width_m']:.2f} m wide) · {cfg['n_escalators']} Heavy-Duty Escalators (1000mm) · {cfg['n_lifts']} Passenger Lifts"],
-        ["7", "Primary Steel Grade & Sections", f"{cfg['steel_grade']} | Col: {cfg['col_section']} | Chords: {cfg['chord_section']} | Webs: {cfg['web_section']} | Bracing: {cfg['bracing_section']}"],
-        ["8", "Decking, Canopy & Railing", f"Deck: {cfg['deck_type']} | Roof: {cfg['roof_type']} | Railing: {cfg['railing_type']}"],
-        ["9", "Foundation Soil SBC & Founding Depths", f"SBC = {cfg['sbc_kpa']:.0f} kPa ({cfg['sbc_kpa']/10:.1f} t/m²) | Main Df = {cfg['df_main_m']:.2f}m | Mid Pier Df = {cfg['df_mid_m']:.2f}m | Stair Df = {cfg['df_stair_m']:.2f}m"],
-        ["10", "Concrete & Rebar Grades", f"Footings M{cfg['fck_fnd_mpa']} | Pedestals/Plinth Beams M{cfg['fck_ped_mpa']} | PCC M15 (100mm) | Rebar {cfg['rebar_grade']}"],
+        ["4", "FOB Structural System & Crossing", f"{cfg.get('fob_type','warren_truss').replace('_',' ').upper()} · {cfg.get('crossing_type','national_highway').replace('_',' ').upper()} · Skew {cfg.get('skew_deg',0.0):.1f}°"],
+        ["5", "FOB Layout & Span Arrangement", f"{cfg['layout_plan'].replace('_',' ').upper()} · Spans {' + '.join(f'{s:.2f}m' for s in geo['spans_m'])} + 2×{geo['landing_len_m']:.1f}m landings = {geo['total_length_m']:.2f} m"],
+        ["6", "Walkway Width / Clear Headroom / Depth", f"B = {geo['walkway_width_m']:.2f} m O/O | Headroom = +{geo['clear_headroom_m']:.2f} m | Depth = {geo['truss_depth_m']:.2f} m | Roof Apex = +{geo['roof_apex_level_m']:.2f} m"],
+        ["7", "Universal Access Provisions", f"{cfg['n_stairs']} Stairs ({cfg['stair_width_m']:.2f}m, R{cfg.get('stair_riser_mm',150)}/T{cfg.get('stair_tread_mm',300)}) · {cfg.get('n_ramps',0)} Ramps (1:{cfg.get('ramp_gradient',15)}) · {cfg['n_escalators']} Escalators · {cfg['n_lifts']} Lifts"],
+        ["8", "Primary Steel Grade & Sections", f"{cfg['steel_grade']} | Col: {cfg['col_section']} | Chords: {cfg['chord_section']} | Webs: {cfg['web_section']} | Bracing: {cfg['bracing_section']}"],
+        ["9", "Decking, Canopy, Hoarding & Railing", f"Deck: {cfg['deck_type']} | Roof: {cfg['roof_type']} | Hoarding: {'Yes' if cfg.get('has_hoarding') else 'No'} | Railing: {cfg['railing_type']}"],
+        ["10", "Foundation System & Soil SBC", f"{cfg.get('foundation_type','open_footing').replace('_',' ').upper()} | SBC = {cfg['sbc_kpa']:.0f} kPa | Main Df = {cfg['df_main_m']:.2f}m | Mid Df = {cfg['df_mid_m']:.2f}m | Concrete M{cfg['fck_fnd_mpa']}/{cfg['rebar_grade']}"],
     ]
+    irc103_rows = [[c["clause"], c["parameter"], c["provided"], c["required"], c["status"]] for c in analysis.get("irc103_checks", [])]
+    vib = analysis.get("vibration") or {}
+    midas_res = analysis.get("midas_results") or {}
 
     mem_rows = [[m["mark"], m["member"], m["section"], m["demand"], m["capacity"], f"{m['dc']:.3f}", m["status"]] for m in analysis["member_checks"]]
     bp_rows = [[b["mark"], b["location"], b["plate_mm"], b["bolts"], f"H={b['embed_mm']} / L={b['anc_len_mm']}mm", b.get("weld_mm", "8mm fillet"), f"{b['brg_mpa']} <= {b['brg_lim_mpa']} MPa", b["status"]] for b in analysis["base_plates"]]
@@ -108,8 +111,13 @@ def build_fob_dbr_html(analysis: dict[str, Any]) -> str:
   <b>Seismic Load (IS:1893:2016):</b> Zone {ld['seismic_zone']} (Z = {ld['seismic_Z']:.2f}), I = 1.2, R = 5.0 (Braced Steel Truss), Sa/g = 2.5 → <b>Ah = {ld['seismic_Ah']:.4f}</b> · Seismic Weight W = {ld['seismic_W_kN']:,.1f} kN → <b>Base Shear Vb = {ld['seismic_Vb_kN']:,.1f} kN</b>.
 </div>
 
-<h2>3. Structural Steel Member Verification, Deflection &amp; Pedestrian Vibration (IS:800:2007)</h2>
-{_tbl(["Mark", "Member / Serviceability Check", "Section / Basis", "Factored Demand", "Design Capacity / Limit", "D/C", "Status"], mem_rows)}
+<h2>3. Structural Verification, Pedestrian Vibration (EN 1990 / SETRA) &amp; IRC:103 Audit</h2>
+<div class="eq">
+  <b>Dynamic Vibration Comfort (EN 1990 / SETRA / HIVOSS):</b> Vertical f<sub>v</sub> = <b>{vib.get('fn_vert_hz', 0):.2f} Hz</b> (a<sub>v</sub> = {vib.get('acc_vert_ms2', 0):.3f} m/s²) · Lateral f<sub>h</sub> = <b>{vib.get('fn_lat_hz', 0):.2f} Hz</b> (a<sub>h</sub> = {vib.get('acc_lat_ms2', 0):.3f} m/s²) · Damping ξ = {vib.get('damping_ratio', 0.008)*100:.1f}% → <b>{esc(str(vib.get('comfort_class', 'Checked')))}</b>.
+</div>
+{_tbl(["Mark", "Member / Serviceability / Collision Check", "Section / Basis", "Factored Demand", "Design Capacity / Limit", "D/C", "Status"], mem_rows)}
+{_tbl(["Code Clause", "IRC:103 / Universal Accessibility Parameter", "Provided", "Code Requirement", "Status"], irc103_rows) if irc103_rows else ""}
+{("<h2>3B. Live MIDAS Civil NX 3D FEA &amp; Eigenvalue Modal Verification</h2>" + _tbl(["Mark", "MIDAS FEA Check", "Section / Basis", "Live FEA Demand", "Code Limit / Capacity", "D/C", "Status"], [[m["mark"], m["member"], m["section"], m["demand"], m["capacity"], f"{m['dc']:.3f}", m["status"]] for m in midas_res.get("fea_checks", [])])) if midas_res.get("fea_checks") else ""}
 
 <h2>4. Base Plates (SP:40 / IS:800 Cl. 7.4), Anchor Bolts &amp; Connection Plates (CP1–CP4)</h2>
 {_tbl(["Mark", "Location", "Plate (mm)", "Anchor Bolts", "Embed / Len", "Fillet Weld", "Concrete Bearing", "Status"], bp_rows)}
