@@ -18,6 +18,7 @@
     structuralTypes: [],
     layoutTypes: [],
     crossingTypes: [],
+    supportTypes: [],
     sections: [],
     steelGrades: [],
     sheets: [],
@@ -39,6 +40,7 @@
     midasLogs: [],
     midasResult: null,
     midasError: null,
+    view3dExpanded: false,
   };
 
   function esc(s) {
@@ -100,7 +102,14 @@
       .fob-pill.warn{background:#fef3c7;color:#92400e}
       .fob-pill.fail{background:#fee2e2;color:#991b1b}
       .fob-grid2{display:grid;grid-template-columns:1.55fr 1fr;gap:12px}
-      .fob-3d-wrap{width:100%;height:480px;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden;background:#f1f5f9;position:relative}
+      .fob-3d-wrap{width:100%;height:540px;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden;background:#eef4fb;position:relative;transition:height .2s ease}
+      .fob-3d-wrap.is-expanded{height:76vh}
+      .fob-3d-bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:7px}
+      .fob-3d-layers{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:8px;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px}
+      .fob-ltog{border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer}
+      .fob-ltog.is-on{background:#0f2b46;color:#fff;border-color:#0f2b46}
+      .fob-ltog.is-xray{background:#7c3aed;color:#fff;border-color:#7c3aed}
+      .fob-3d-hud{margin-top:7px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:11.2px;color:#334155;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:6px 10px}
       .fob-prog{height:8px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin:8px 0}
       .fob-prog > div{height:100%;background:linear-gradient(90deg,#7c3aed,#0284c7);transition:width .25s ease}
       @media (max-width:1080px){.fob-body{grid-template-columns:1fr}.fob-grid2{grid-template-columns:1fr}.fob-kpis{grid-template-columns:repeat(3,1fr)}}
@@ -265,6 +274,12 @@
       (F.layoutTypes || []).map((l) => `<option value="${esc(l.id)}"${l.id === cur ? " selected" : ""}>${esc(l.label)}</option>`).join("");
     const crossOpts = (cur) =>
       (F.crossingTypes || []).map((c) => `<option value="${esc(c.id)}"${c.id === cur ? " selected" : ""}>${esc(c.label)}</option>`).join("");
+    const supOpts = (cur) =>
+      (F.supportTypes && F.supportTypes.length ? F.supportTypes : [
+        { id: "twin_braced_portal", label: "Twin-Column X-Braced Steel Portal" },
+        { id: "single_median_pier", label: "Single-Post Median T-Pier / Hammerhead" },
+        { id: "rcc_pier", label: "RCC Circular Pier + Cap (M35)" },
+      ]).map((s) => `<option value="${esc(s.id)}"${s.id === cur ? " selected" : ""}>${esc(s.label)}</option>`).join("");
 
     const spansStr = (cfg.span_lengths_m || [26, 26]).join(", ");
 
@@ -354,6 +369,7 @@
               </div>
               <div class="fob-fld"><label>Escalators (1000mm)</label><input type="number" min="0" max="4" id="fi-nesc" value="${cfg.n_escalators ?? 2}"></div>
               <div class="fob-fld"><label>Glass Lifts (Nos)</label><input type="number" min="0" max="4" id="fi-nlft" value="${cfg.n_lifts ?? 0}"></div>
+              <div class="fob-fld"><label>Ramp Width (m)</label><input type="number" step="0.1" min="1.2" max="3.0" id="fi-rw" value="${cfg.ramp_width_m || 1.8}"></div>
             </div>
           </details>
 
@@ -397,8 +413,9 @@
           </details>
 
           <details class="fob-sec">
-            <summary>6. Substructure, Piles / Footings &amp; SOR</summary>
+            <summary>6. Support Pier, Substructure, Piles &amp; SOR</summary>
             <div class="fob-sec-in">
+              <div class="fob-fld full"><label>Support / Pier System (3 Types)</label><select id="fi-sup">${supOpts(cfg.support_type || "twin_braced_portal")}</select></div>
               <div class="fob-fld full"><label>Foundation System</label>
                 <select id="fi-fnd">
                   <option value="open_footing"${cfg.foundation_type === "open_footing" ? " selected" : ""}>Isolated &amp; Combined Open Footings (RCDC)</option>
@@ -505,6 +522,7 @@
         stair_tread_mm: parseInt(ov.querySelector("#fi-tread").value, 10) || 300,
         n_ramps: parseInt(ov.querySelector("#fi-nramp").value, 10) || 0,
         ramp_gradient: parseInt(ov.querySelector("#fi-rgrad").value, 10) || 15,
+        ramp_width_m: parseFloat(ov.querySelector("#fi-rw").value) || 1.8,
         n_escalators: parseInt(ov.querySelector("#fi-nesc").value, 10) || 0,
         n_lifts: parseInt(ov.querySelector("#fi-nlft").value, 10) || 0,
         steel_grade: ov.querySelector("#fi-grade").value,
@@ -521,6 +539,7 @@
         pier_road_offset_m: parseFloat(ov.querySelector("#fi-poff").value) || 2.5,
         terrain_cat: parseInt(ov.querySelector("#fi-tcat").value, 10) || 2,
         pier_crash_protected: ov.querySelector("#fi-pprot").checked,
+        support_type: ov.querySelector("#fi-sup").value,
         foundation_type: ov.querySelector("#fi-fnd").value,
         sbc_kpa: parseFloat(ov.querySelector("#fi-sbc").value) || 120,
         fck_fnd_mpa: parseInt(ov.querySelector("#fi-fck").value, 10) || 35,
@@ -585,30 +604,85 @@
     }
 
     if (F.activeTab === "view3d") {
+      const st3 = window.DL_FOB_3D && window.DL_FOB_3D.getState ? window.DL_FOB_3D.getState() : { xray: false, vis: { canopy: true, access: true, railings: true, foundations: true, hoarding: true, env: true } };
       pEl.innerHTML = `
         <div class="fob-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
-            <h3 style="margin:0">🧊 Interactive 3D WebGL FOB Model — ${esc(r.config.fob_type.replace("_", " ").toUpperCase())} (${esc(r.config.layout_plan.toUpperCase())})</h3>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <div class="fob-3d-bar">
+            <h3 style="margin:0">🧊 1:1 Engineering 3D WebGL FOB Model — ${esc(r.config.fob_type.replace(/_/g, " ").toUpperCase())} (${esc(r.config.layout_plan.replace(/_/g, " ").toUpperCase())})</h3>
+            <div style="display:flex;gap:5px;flex-wrap:wrap">
               <button type="button" class="fob-btn" data-v3="iso">Isometric</button>
               <button type="button" class="fob-btn" data-v3="elev">Elevation</button>
               <button type="button" class="fob-btn" data-v3="plan">Top Plan</button>
               <button type="button" class="fob-btn" data-v3="end">Portal End</button>
-              <button type="button" class="fob-btn pri" id="fob-dl-3ddxf">⬇ Export Pure 3D DXF</button>
+              <button type="button" class="fob-btn" data-v3="access">🪜 Access Close-Up</button>
+              <button type="button" class="fob-btn midas" data-v3="substruct">🧱 Subsurface / Piles</button>
+              <button type="button" class="fob-btn" data-v3="walk">🚶 Walkthrough</button>
+              <button type="button" class="fob-btn" id="fob-3d-expand">${F.view3dExpanded ? "🗗 Compact" : "⛶ Expand"}</button>
+              <button type="button" class="fob-btn pri" id="fob-dl-3ddxf">⬇ Pure 3D DXF</button>
             </div>
           </div>
-          <div class="fob-3d-wrap" id="fob-3d-canvas"></div>
-          <div style="margin-top:6px;font-size:11px;color:#64748b">Drag to Orbit · Right-Drag / Shift-Drag to Pan · Scroll to Zoom · Supports live switching across all 9 FOB types, ramps, escalators, glass lifts, hoarding &amp; bored piles.</div>
+          <div class="fob-3d-layers">
+            <span style="font-size:10.8px;font-weight:800;color:#475569;margin-right:3px">3D Layers:</span>
+            <button type="button" class="fob-ltog${st3.xray ? " is-xray" : ""}" data-l3="xray">🔍 X-Ray Ground (Piles/Pits)</button>
+            <button type="button" class="fob-ltog${st3.vis.canopy ? " is-on" : ""}" data-l3="canopy">🏠 Canopy</button>
+            <button type="button" class="fob-ltog${st3.vis.access ? " is-on" : ""}" data-l3="access">🪜 Stairs/Esc/Ramp/Lift</button>
+            <button type="button" class="fob-ltog${st3.vis.railings ? " is-on" : ""}" data-l3="railings">🛡️ Railings/OHE</button>
+            <button type="button" class="fob-ltog${st3.vis.foundations ? " is-on" : ""}" data-l3="foundations">🧱 Footings &amp; Piles</button>
+            <button type="button" class="fob-ltog${st3.vis.hoarding ? " is-on" : ""}" data-l3="hoarding">🪧 Hoarding</button>
+            <button type="button" class="fob-ltog${st3.vis.env ? " is-on" : ""}" data-l3="env">🛣️ Road / Tracks</button>
+          </div>
+          <div class="fob-3d-wrap${F.view3dExpanded ? " is-expanded" : ""}" id="fob-3d-canvas"></div>
+          <div class="fob-3d-hud">
+            <span><b>Synced 1:1:</b> ${esc(r.config.support_type.replace(/_/g, " ").toUpperCase())} · ${esc(r.config.foundation_type.replace(/_/g, " ").toUpperCase())}${r.config.foundation_type === "bored_piles" ? ` (Ø${r.config.pile_dia_mm}×${r.config.pile_len_m}m)` : ""} · Spans [${geo.spans_m.join("+")}m] · Skew ${r.config.skew_deg}° · ${r.config.n_stairs} Stairs · ${r.config.n_escalators} Esc · ${r.config.n_ramps} Ramps · ${r.config.n_lifts} Lifts</span>
+            <span style="color:#64748b">Left-Drag Orbit · Right/Shift-Drag Pan · Scroll Zoom</span>
+          </div>
         </div>
       `;
+      const syncLayerPills = () => {
+        if (!window.DL_FOB_3D || !window.DL_FOB_3D.getState) return;
+        const cur = window.DL_FOB_3D.getState();
+        pEl.querySelectorAll("[data-l3]").forEach((btn) => {
+          const k = btn.dataset.l3;
+          if (k === "xray") btn.classList.toggle("is-xray", !!cur.xray);
+          else btn.classList.toggle("is-on", !!cur.vis[k]);
+        });
+      };
       pEl.querySelectorAll("[data-v3]").forEach((b) => {
-        b.onclick = () => { if (window.DL_FOB_3D) window.DL_FOB_3D.setView(b.dataset.v3); };
+        b.onclick = () => {
+          if (window.DL_FOB_3D) {
+            window.DL_FOB_3D.setView(b.dataset.v3);
+            syncLayerPills();
+          }
+        };
       });
+      pEl.querySelectorAll("[data-l3]").forEach((b) => {
+        b.onclick = () => {
+          if (!window.DL_FOB_3D) return;
+          const k = b.dataset.l3;
+          const cur = window.DL_FOB_3D.getState();
+          const next = k === "xray" ? !cur.xray : !cur.vis[k];
+          window.DL_FOB_3D.setLayer(k, next);
+          syncLayerPills();
+        };
+      });
+      const expBtn = pEl.querySelector("#fob-3d-expand");
+      if (expBtn) {
+        expBtn.onclick = () => {
+          F.view3dExpanded = !F.view3dExpanded;
+          const wrap = pEl.querySelector("#fob-3d-canvas");
+          if (wrap) wrap.classList.toggle("is-expanded", F.view3dExpanded);
+          expBtn.textContent = F.view3dExpanded ? "🗗 Compact" : "⛶ Expand";
+          setTimeout(() => { if (window.DL_FOB_3D) window.DL_FOB_3D.resize(); }, 230);
+        };
+      }
       const b3d = pEl.querySelector("#fob-dl-3ddxf");
       if (b3d) b3d.onclick = () => downloadPost("/api/fob/3d-dxf", F.cfg, `FOB_Pure_3D_${F.cfg.preset_id || "custom"}.dxf`);
       setTimeout(() => {
         const host = pEl.querySelector("#fob-3d-canvas");
-        if (host && window.DL_FOB_3D) window.DL_FOB_3D.mount(host, r);
+        if (host && window.DL_FOB_3D) {
+          window.DL_FOB_3D.mount(host, r);
+          syncLayerPills();
+        }
       }, 20);
       return;
     }
@@ -835,6 +909,7 @@
         F.structuralTypes = meta.structural_types || [];
         F.layoutTypes = meta.layout_types || [];
         F.crossingTypes = meta.crossing_types || [];
+        F.supportTypes = meta.support_types || [];
         F.sections = meta.sections || [];
         F.steelGrades = meta.steel_grades || [];
         F.sheets = meta.sheets || [];

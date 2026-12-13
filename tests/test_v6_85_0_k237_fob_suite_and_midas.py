@@ -228,3 +228,50 @@ def test_05_8sheet_cad_pure_3d_dxf_boq_and_midas_dbr_report() -> None:
     assert "3B. Live MIDAS Civil NX" in r_htm.text and "IRC:103" in r_htm.text and "SETRA" in r_htm.text
     r_pdf = tc.post("/api/fob/report", json={"preset_id": "cd_chowk_50m", "format": "pdf"})
     assert r_pdf.status_code == 200 and r_pdf.content.startswith(b"%PDF-")
+
+
+def test_06_v6_86_k239_support_types_skywalk_and_14layer_pure_3d_dxf() -> None:
+    """Verify v6.86.0 (K-239) consulting-grade FOB 3D/2D/CAD/MIDAS 1:1 parity across support types, L-Skywalk & Pure 3D DXF."""
+    tc = TestClient(app)
+
+    # 1. /api/fob/presets returns support_types (3 types)
+    rp = tc.get("/api/fob/presets")
+    assert rp.status_code == 200
+    jp = rp.json()
+    assert len(jp.get("support_types", [])) == 3
+    assert {s["id"] for s in jp["support_types"]} == {"twin_braced_portal", "single_median_pier", "rcc_pier"}
+
+    # 2. Single Median T-Pier + RCC Pier affect engine quantities, geometry.section_dims, 2D Sec B-B SVG & MIDAS 3D mesh!
+    r_tp = analyze_fob({"preset_id": "cd_chowk_50m", "support_type": "single_median_pier"})
+    r_twin = analyze_fob({"preset_id": "cd_chowk_50m", "support_type": "twin_braced_portal"})
+    assert r_tp["geometry"]["support_type"] == "single_median_pier"
+    assert r_tp["geometry"]["n_main_columns"] == r_twin["geometry"]["n_main_columns"] - 1
+    assert "col" in r_tp["geometry"]["section_dims"] and r_tp["geometry"]["section_dims"]["col"]["b_mm"] >= 200
+    mesh_tp = build_fob_3d_fea_mesh(r_tp)
+    mesh_twin = build_fob_3d_fea_mesh(r_twin)
+    assert len(mesh_tp["support_base_nodes"]) == len(mesh_twin["support_base_nodes"]) - 1
+
+    # 3. L-Skywalk perpendicular arm included in MIDAS Civil NX 3D FEA mesh!
+    r_sky = analyze_fob({"preset_id": "huda_city", "layout_plan": "L_skywalk", "skywalk_arm_m": 24.0})
+    mesh_sky = build_fob_3d_fea_mesh(r_sky)
+    min_y = min(pt[1] for pt in mesh_sky["nodes"].values())
+    assert min_y < -20.0, f"L-Skywalk arm missing from MIDAS mesh (min_y={min_y})"
+
+    # 4. 2D Live SVGs reflect Single Median Pier, Steel Box & 25kV OHE cleanly
+    r_svgs = tc.post("/api/fob/analyze", json={"preset_id": "cd_chowk_50m", "support_type": "single_median_pier", "fob_type": "steel_box", "crossing_type": "railway_25kv_ohe"})
+    assert r_svgs.status_code == 200
+    svgs = r_svgs.json()["svgs"]
+    assert "SINGLE MEDIAN PIER" in svgs["xsec_svg"] and "25kV OHE" in svgs["xsec_svg"]
+
+    # 5. Pure 3D DXF contains all 14 structured layers (Canopy, Stairs, Escalator, Ramp, Lift, Railings, Foundation)
+    r_3d = tc.post("/api/fob/3d-dxf", json={"preset_id": "medanta_inline_split", "n_ramps": 2, "n_lifts": 2, "n_stairs": 2, "n_escalators": 2})
+    assert r_3d.status_code == 200
+    with tempfile.TemporaryDirectory() as td:
+        p3 = Path(td) / "fob3d_full.dxf"
+        p3.write_bytes(r_3d.content)
+        doc3 = ezdxf.readfile(str(p3))
+        assert len(doc3.audit().errors) == 0
+        layers_used = {e.dxf.layer for e in doc3.modelspace()}
+        for req_l in ("FOB_3D_COLUMNS", "FOB_3D_CHORDS", "FOB_3D_CANOPY", "FOB_3D_RAILINGS", "FOB_3D_STAIRS", "FOB_3D_ESCALATOR", "FOB_3D_RAMP", "FOB_3D_LIFT", "FOB_3D_FOUNDATION"):
+            assert req_l in layers_used, f"Missing 3D DXF layer: {req_l}"
+

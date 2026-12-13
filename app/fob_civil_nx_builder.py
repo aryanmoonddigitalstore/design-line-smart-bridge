@@ -151,13 +151,38 @@ def build_fob_3d_fea_mesh(analysis: dict[str, Any]) -> dict[str, Any]:
     mat_super = 2 if ftype == "psc_rcc_girder" else 1
     mat_col = 2 if cfg["support_type"] == "rcc_pier" else 1
 
-    # 1. Support Portal Columns (Z = 0 -> H_clr, 3 braced vertical bays!) + Fixed Base Nodes
+    # 1. Support Portal Columns / Single Median T-Pier / RCC Piers (Z = 0 -> H_clr) + Fixed Base Nodes
     support_base_nodes: list[int] = []
     median_collision_nodes: list[int] = []
     portal_col_top: dict[tuple[float, float], int] = {}
+    sup_t = str(cfg.get("support_type") or "twin_braced_portal")
     n_bays = 3
     for s_i, sx in enumerate(sup_xs):
         is_median = 1 < s_i < len(sup_xs) - 2
+        if is_median and sup_t == "single_median_pier":
+            # Single central hammerhead T-pier at Y = 0 + rigid cap arms to -half_B and +half_B
+            bay_c: list[int] = []
+            for b_k in range(n_bays + 1):
+                zb = round(H_clr * (b_k / n_bays), 4)
+                nc = get_node(sx, 0.0, zb)
+                bay_c.append(nc)
+                if b_k == 0:
+                    support_base_nodes.append(nc)
+                if b_k == 1:
+                    median_collision_nodes.append(nc)
+            for b_k in range(n_bays):
+                add_elem(bay_c[b_k], bay_c[b_k + 1], 1, mat_col, "columns")
+            nl_top = get_node(sx, -half_B, H_clr)
+            nr_top = get_node(sx, +half_B, H_clr)
+            add_elem(bay_c[-1], nl_top, 1, mat_col, "cross_beams")
+            add_elem(bay_c[-1], nr_top, 1, mat_col, "cross_beams")
+            # Knee braces from Z = H_clr*2/3 to outer deck chords
+            add_elem(bay_c[-2], nl_top, 4, mat_col, "portal_bracing")
+            add_elem(bay_c[-2], nr_top, 4, mat_col, "portal_bracing")
+            portal_col_top[(round(sx, 3), -half_B)] = nl_top
+            portal_col_top[(round(sx, 3), +half_B)] = nr_top
+            continue
+
         bay_nodes_l: list[int] = []
         bay_nodes_r: list[int] = []
         for b_k in range(n_bays + 1):
@@ -173,11 +198,15 @@ def build_fob_3d_fea_mesh(analysis: dict[str, Any]) -> dict[str, Any]:
         for b_k in range(n_bays):
             add_elem(bay_nodes_l[b_k], bay_nodes_l[b_k + 1], 1, mat_col, "columns")
             add_elem(bay_nodes_r[b_k], bay_nodes_r[b_k + 1], 1, mat_col, "columns")
-            # Transverse portal horizontal & X-bracing
-            if b_k > 0:
-                add_elem(bay_nodes_l[b_k], bay_nodes_r[b_k], 4, 1, "portal_bracing")
-            add_elem(bay_nodes_l[b_k], bay_nodes_r[b_k + 1], 4, 1, "portal_bracing")
-            add_elem(bay_nodes_r[b_k], bay_nodes_l[b_k + 1], 4, 1, "portal_bracing")
+            if sup_t != "rcc_pier":
+                # Transverse portal horizontal & X-bracing
+                if b_k > 0:
+                    add_elem(bay_nodes_l[b_k], bay_nodes_r[b_k], 4, 1, "portal_bracing")
+                add_elem(bay_nodes_l[b_k], bay_nodes_r[b_k + 1], 4, 1, "portal_bracing")
+                add_elem(bay_nodes_r[b_k], bay_nodes_l[b_k + 1], 4, 1, "portal_bracing")
+            elif b_k == n_bays - 1:
+                # RCC Pier Cap beam across top
+                add_elem(bay_nodes_l[-1], bay_nodes_r[-1], 1, 2, "cross_beams")
         portal_col_top[(round(sx, 3), -half_B)] = bay_nodes_l[-1]
         portal_col_top[(round(sx, 3), +half_B)] = bay_nodes_r[-1]
 
@@ -310,6 +339,51 @@ def build_fob_3d_fea_mesh(analysis: dict[str, Any]) -> dict[str, Any]:
             if i > 0:
                 add_elem(get_node(x_stations[i - 1], -half_B, H_clr + 1.35), hl, 4, 1, "top_chords")
                 add_elem(get_node(x_stations[i - 1], +half_B, H_clr + 1.35), hr, 4, 1, "top_chords")
+
+    # 4. L-Plan Skywalk Perpendicular Arm Framing (connected to left landing bay!)
+    if cfg.get("layout_plan") == "L_skywalk" and float(cfg.get("skywalk_arm_m") or 0.0) > 2.0:
+        arm_L = min(40.0, float(cfg["skywalk_arm_m"]))
+        n_arm_seg = max(4, int(round(arm_L / 3.0)))
+        ax_l = 0.0
+        ax_r = min(L_land, B)
+        arm_bot_l: list[int] = [get_node(ax_l, -half_B, H_clr)]
+        arm_bot_r: list[int] = [get_node(ax_r, -half_B, H_clr)]
+        arm_top_l: list[int] = [get_node(ax_l, -half_B, H_clr + H_tr)]
+        arm_top_r: list[int] = [get_node(ax_r, -half_B, H_clr + H_tr)]
+        for ak in range(1, n_arm_seg + 1):
+            ya = round(-half_B - arm_L * (ak / n_arm_seg), 4)
+            bl = get_node(ax_l, ya, H_clr)
+            br = get_node(ax_r, ya, H_clr)
+            tl = get_node(ax_l, ya, H_clr + H_tr)
+            tr = get_node(ax_r, ya, H_clr + H_tr)
+            arm_bot_l.append(bl)
+            arm_bot_r.append(br)
+            arm_top_l.append(tl)
+            arm_top_r.append(tr)
+            add_elem(bl, br, 5, mat_super, "cross_beams")
+            add_elem(tl, tr, 3, 1, "cross_beams")
+            add_elem(bl, tl, 3, 1, "webs")
+            add_elem(br, tr, 3, 1, "webs")
+            add_elem(arm_bot_l[-2], bl, 2, mat_super, "bot_chords")
+            add_elem(arm_bot_r[-2], br, 2, mat_super, "bot_chords")
+            add_elem(arm_top_l[-2], tl, 2, 1, "top_chords")
+            add_elem(arm_top_r[-2], tr, 2, 1, "top_chords")
+            # Truss diagonals on arm sides
+            if ak % 2 == 1:
+                add_elem(arm_bot_l[-2], tl, 3, 1, "webs")
+                add_elem(arm_bot_r[-2], tr, 3, 1, "webs")
+            else:
+                add_elem(arm_top_l[-2], bl, 3, 1, "webs")
+                add_elem(arm_top_r[-2], br, 3, 1, "webs")
+            # Intermediate / End arm support portals every ~14m & at end
+            if ak == n_arm_seg or (n_arm_seg >= 6 and ak == n_arm_seg // 2):
+                b0l = get_node(ax_l, ya, 0.0)
+                b0r = get_node(ax_r, ya, 0.0)
+                support_base_nodes.extend([b0l, b0r])
+                add_elem(b0l, bl, 1, mat_col, "columns")
+                add_elem(b0r, br, 1, mat_col, "columns")
+                add_elem(b0l, br, 4, 1, "portal_bracing")
+                add_elem(b0r, bl, 4, 1, "portal_bracing")
 
     return {
         "nodes": nodes,

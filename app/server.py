@@ -3425,6 +3425,7 @@ def api_fob_presets() -> dict[str, Any]:
         FOB_PRESETS,
         FOB_SECTIONS,
         FOB_STRUCTURAL_TYPES,
+        FOB_SUPPORT_TYPES,
         STEEL_GRADES,
     )
     from app.fob_dxf_engine import FOB_ALL_SHEET_SPECS, FOB_SHEET_SPECS
@@ -3437,6 +3438,7 @@ def api_fob_presets() -> dict[str, Any]:
         "structural_types": FOB_STRUCTURAL_TYPES,
         "layout_types": FOB_LAYOUT_TYPES,
         "crossing_types": FOB_CROSSING_TYPES,
+        "support_types": FOB_SUPPORT_TYPES,
         "sections": list(FOB_SECTIONS.keys()),
         "steel_grades": [{"id": k, "label": v["label"]} for k, v in STEEL_GRADES.items()],
         "sheets": FOB_SHEET_SPECS,

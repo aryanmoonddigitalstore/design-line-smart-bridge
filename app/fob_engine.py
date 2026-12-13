@@ -96,6 +96,12 @@ FOB_CROSSING_TYPES: list[dict[str, Any]] = [
     {"id": "metro_skywalk", "label": "Metro / Hospital Concourse Skywalk (Min 5.50 m)", "min_clearance_m": 5.50},
 ]
 
+FOB_SUPPORT_TYPES: list[dict[str, str]] = [
+    {"id": "twin_braced_portal", "label": "Twin-Column X-Braced Steel Portal (SHS/CHS Standard)"},
+    {"id": "single_median_pier", "label": "Single-Post Median T-Pier / Hammerhead (Narrow Median)"},
+    {"id": "rcc_pier", "label": "RCC Circular/Rectangular Pier + Hammerhead Cap (M35)"},
+]
+
 # ---------------------------------------------------------------------------
 # 8 Verified Real FOB Presets (4 Original GMDA + 4 New from 2026-12-13 DWGs & NHAI)
 # ---------------------------------------------------------------------------
@@ -1030,7 +1036,8 @@ def analyze_fob(raw_cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     if cfg["n_lifts"] > 0:
         footings.append(_design_rcdc_footing("CF2", "Combined Raft — Passenger Lift Shaft Pit", cfg["n_lifts"], 480.0, 32.0, cfg["ped_main_mm"], cfg["sbc_kpa"], cfg["fck_fnd_mpa"], cfg["df_main_m"], is_combined=True, L_fixed_m=3.20, B_fixed_m=3.00))
 
-    n_main_peds = (4 + n_mid_supports) * 2
+    sup_t = cfg["support_type"]
+    n_main_peds = (4 * 2 + n_mid_supports) if sup_t == "single_median_pier" else (4 + n_mid_supports) * 2
     n_stair_peds = cfg["n_stairs"] * 8 + cfg["n_ramps"] * max(4, int(math.ceil(ramp_total_len_m / 6.0)) * 2)
     ped_main_h = round(cfg["df_main_m"] + 0.30, 2)
     ped_stair_h = round(cfg["df_stair_m"] + 0.30, 2)
@@ -1073,7 +1080,9 @@ def analyze_fob(raw_cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     # 9. Steel & Finishing Quantities
     fob_truss_kg = round(truss_steel_kg_m * L_total * 1.12, 1)
     pylon_extra_kg = round(2.0 * cfg["pylon_height_m"] * 240.0, 1) if ftype == "cable_stayed" else 0.0
-    fob_cols_kg = round(n_main_peds * (H_clr + H_truss) * sec_col["kg_m"] + (2 + n_mid_supports) * 16.0 * sec_br["kg_m"] + n_main_peds * (bp1_size / 1000.0) ** 2 * (bp1_thk / 1000.0) * 7850.0 * 1.35 + pylon_extra_kg, 1)
+    rcc_pier_vol_m3 = round(n_main_peds * (0.75 * 0.75 * H_clr + 0.55 * 0.65 * (B + 0.6) * 0.5), 2) if sup_t == "rcc_pier" else 0.0
+    col_steel_factor = 0.0 if sup_t == "rcc_pier" else (1.12 if sup_t == "single_median_pier" else 1.0)
+    fob_cols_kg = round((n_main_peds * (H_clr + H_truss) * sec_col["kg_m"] + (2 + n_mid_supports) * 16.0 * sec_br["kg_m"] + n_main_peds * (bp1_size / 1000.0) ** 2 * (bp1_thk / 1000.0) * 7850.0 * 1.35) * col_steel_factor + pylon_extra_kg, 1)
     stair_steel_kg = round(cfg["n_stairs"] * (H_clr / 6.3) * 14500.0 * (cfg["stair_width_m"] / 2.2), 1)
     ramp_steel_kg = round(cfg["n_ramps"] * ramp_total_len_m * 285.0 * (cfg["ramp_width_m"] / 1.8), 1)
     lift_shaft_steel_kg = round(cfg["n_lifts"] * (H_clr + 4.2) * 980.0, 1)
@@ -1090,8 +1099,8 @@ def analyze_fob(raw_cfg: dict[str, Any] | None = None) -> dict[str, Any]:
 
     exc_tot_m3 = round(sum(f["nos"] * (f["L_m"] + 0.8) * (f["B_m"] + 0.8) * (f["df_m"] + 0.3) for f in footings) + cfg["n_escalators"] * 4.86 * 2.6 * 1.4 + cfg["n_lifts"] * 3.0 * 2.8 * 1.8, 2)
     pcc_tot_m3 = round(sum(f["nos"] * (f["L_m"] + 0.2) * (f["B_m"] + 0.2) * 0.10 for f in footings) + cfg["n_escalators"] * 4.86 * 2.6 * 0.10 + cfg["n_lifts"] * 2.8 * 2.6 * 0.10, 3)
-    fnd_rcc_m3 = round(sum(f["vol_tot_m3"] for f in footings) + sum(p["vol_tot_m3"] for p in pedestals) + pb_vol_tot + pit_vol_tot + deck_rcc_m3, 3)
-    fnd_rebar_mt = round((sum(f["steel_tot_kg"] for f in footings) + sum(p["steel_tot_kg"] for p in pedestals) + pb_steel_kg + pit_steel_kg + deck_rcc_m3 * 125.0) / 1000.0, 3)
+    fnd_rcc_m3 = round(sum(f["vol_tot_m3"] for f in footings) + sum(p["vol_tot_m3"] for p in pedestals) + pb_vol_tot + pit_vol_tot + deck_rcc_m3 + rcc_pier_vol_m3, 3)
+    fnd_rebar_mt = round((sum(f["steel_tot_kg"] for f in footings) + sum(p["steel_tot_kg"] for p in pedestals) + pb_steel_kg + pit_steel_kg + (deck_rcc_m3 + rcc_pier_vol_m3) * 125.0) / 1000.0, 3)
 
     # 10. Verified SOR Rate Lookup
     sor_rate_engine.ensure_sor_schema_and_seed()
@@ -1199,8 +1208,20 @@ def analyze_fob(raw_cfg: dict[str, Any] | None = None) -> dict[str, Any]:
             "n_stair_columns": n_stair_peds,
             "stair_flights": n_flights,
             "stair_risers_total": total_risers,
+            "stair_total_run_m": round(total_risers * (tread_mm / 1000.0) + max(1, n_flights - 1) * 1.6, 2),
+            "escalator_run_m": round(H_clr / math.tan(math.radians(30.0)) + 2.8, 2),
             "ramp_developed_len_m": ramp_total_len_m if cfg["n_ramps"] > 0 else 0.0,
             "ramp_landings": n_ramp_landings if cfg["n_ramps"] > 0 else 0,
+            "support_type": sup_t,
+            "bp1_size_mm": bp1_size,
+            "bp1_thk_mm": bp1_thk,
+            "section_dims": {
+                "col": {"b_mm": sec_col["b_mm"], "h_mm": sec_col["h_mm"], "t_mm": sec_col["t_mm"], "tw_mm": sec_col.get("tw_mm", sec_col["t_mm"]), "kind": sec_col["kind"]},
+                "chord": {"b_mm": sec_ch["b_mm"], "h_mm": sec_ch["h_mm"], "t_mm": sec_ch["t_mm"], "tw_mm": sec_ch.get("tw_mm", sec_ch["t_mm"]), "kind": sec_ch["kind"]},
+                "web": {"b_mm": sec_web["b_mm"], "h_mm": sec_web["h_mm"], "t_mm": sec_web["t_mm"], "tw_mm": sec_web.get("tw_mm", sec_web["t_mm"]), "kind": sec_web["kind"]},
+                "bracing": {"b_mm": sec_br["b_mm"], "h_mm": sec_br["h_mm"], "t_mm": sec_br["t_mm"], "tw_mm": sec_br.get("tw_mm", sec_br["t_mm"]), "kind": sec_br["kind"]},
+                "purlin": {"b_mm": sec_pur["b_mm"], "h_mm": sec_pur["h_mm"], "t_mm": sec_pur["t_mm"], "tw_mm": sec_pur.get("tw_mm", sec_pur["t_mm"]), "kind": sec_pur["kind"]},
+            },
         },
         "loads": {
             "wind_Vb_ms": Vb, "wind_k2": k2, "wind_Vz_ms": Vz, "wind_Pz_kpa": Pz_kpa, "wind_Pd_kpa": Pd_kpa, "wind_line_kN_m": w_wind_kN_m,

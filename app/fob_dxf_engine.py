@@ -246,21 +246,42 @@ def _build_sheet_sub01(analysis: dict[str, Any]) -> Any:
             _rect(msp, px - 2.0, sy - 2.0, px + 2.0, sy + 2.0, "CONC_OUTLINE")
         _txt(msp, px + 4.8, y_mid + bw_p / 2 + 3.0, mk, h=1.8, layer="TEXT_TITLE")
 
-    # Staircase / Escalator wings on Left & Right ends (I-Plan = south wings; H-Plan = north + south; L-Skywalk = north skywalk arm!)
-    wing_dirs = [-1, 1] if layout == "H_plan" else [-1]
-    for end_x in (x_orig + 0.5 * L_land * sc, x_orig + (L_main - 0.5 * L_land) * sc):
+    # Staircase / Escalator / Ramp / Lift wings matching all 6 layouts (H/I/inline_split/U/Z/L_skywalk)
+    ends_plan = [(x_orig + 0.5 * L_land * sc, -1), (x_orig + (L_main - 0.5 * L_land) * sc, 1)]
+    is_pile_sub = cfg.get("foundation_type") == "bored_piles"
+    if is_pile_sub:
+        for idx, xm in enumerate(sup_xs_m):
+            px = x_orig + xm * sc
+            for sy in (y_mid - bw_p / 2, y_mid + bw_p / 2):
+                for ox in (-2.5, 2.5):
+                    for oy in (-2.5, 2.5):
+                        msp.add_circle((px + ox, sy + oy), 1.0, dxfattribs={"layer": "REBAR_MAIN"})
+    for end_x, e_sgn in ends_plan:
+        if layout in ("H_plan", "inline_split"):
+            wing_dirs = [-1, 1]
+        elif layout == "Z_plan":
+            wing_dirs = [-1] if e_sgn < 0 else [1]
+        else:
+            wing_dirs = [-1]
         for wdir in wing_dirs:
-            for k in range(1, 4):
-                wy = y_mid + wdir * (bw_p / 2 + k * 14.0)
-                for ox in (-7.0, 7.0):
-                    _rect(msp, end_x + ox - 3.2, wy - 3.2, end_x + ox + 3.2, wy + 3.2, "FOUNDATION")
-                    _rect(msp, end_x + ox - 1.2, wy - 1.2, end_x + ox + 1.2, wy + 1.2, "CONC_OUTLINE")
-                if k == 2:
-                    _txt(msp, end_x + 11.5, wy - 1.0, "F4/F5", h=1.6, layer="TEXT_NOTE")
-            if cfg["n_escalators"] > 0:
+            want_st = cfg["n_stairs"] > 0 and (layout != "inline_split" or wdir < 0)
+            want_es = cfg["n_escalators"] > 0 and (layout != "inline_split" or wdir > 0)
+            if want_st:
+                for k in range(1, 4):
+                    wy = y_mid + wdir * (bw_p / 2 + k * 14.0)
+                    for ox in (-7.0, 7.0):
+                        _rect(msp, end_x + ox - 3.2, wy - 3.2, end_x + ox + 3.2, wy + 3.2, "FOUNDATION")
+                        _rect(msp, end_x + ox - 1.2, wy - 1.2, end_x + ox + 1.2, wy + 1.2, "CONC_OUTLINE")
+                    if k == 2:
+                        _txt(msp, end_x + 11.5, wy - 1.0, "F4/F5", h=1.6, layer="TEXT_NOTE")
+            if want_es:
                 py_pit = y_mid + wdir * (bw_p / 2 + 24.0)
                 _rect(msp, end_x - 3.5, py_pit - 8.0, end_x + 3.5, py_pit + 8.0, "ESCALATOR")
                 _txt(msp, end_x, py_pit - 0.8, "ESC PIT", h=1.4, layer="ESCALATOR", align="CENTER")
+        if cfg.get("n_lifts", 0) > 0:
+            lx_p = end_x + e_sgn * 14.0
+            _rect(msp, lx_p - 4.5, y_mid - 4.5, lx_p + 4.5, y_mid + 4.5, "ESCALATOR")
+            _txt(msp, lx_p, y_mid - 0.8, "LIFT", h=1.35, layer="TEXT_TITLE", align="CENTER")
 
     if layout == "L_skywalk" and cfg.get("skywalk_arm_m", 0) > 2.0:
         arm_h = min(50.0, cfg["skywalk_arm_m"] * sc * 0.65)
@@ -392,8 +413,10 @@ def _build_sheet_sup01(analysis: dict[str, Any]) -> Any:
     H_tr = geo["truss_depth_m"]
     H_rf = geo["roof_apex_level_m"]
 
-    # 1. Longitudinal Elevation (SECTION A-A) [x: 18..272, y: 120..255]
-    _txt(msp, 145.0, 274.0, "LONGITUDINAL ELEVATION (SECTION A-A) — TUBULAR STEEL TRUSS FOB", h=2.8, layer="TEXT_TITLE", align="CENTER")
+    # 1. Longitudinal Elevation (SECTION A-A) — Type-Aware across all 9 FOB Systems [x: 18..272, y: 120..255]
+    ftype = str(cfg.get("fob_type") or "warren_truss")
+    sup_t = str(cfg.get("support_type") or "twin_braced_portal")
+    _txt(msp, 145.0, 274.0, f"LONGITUDINAL ELEVATION (SEC A-A) - {ftype.replace('_', ' ').upper()} FOB", h=2.8, layer="TEXT_TITLE", align="CENTER")
     sc_x = min(230.0 / max(20.0, L_main), 4.2)
     sc_y = min(78.0 / max(8.0, H_rf), 7.2)
     x0, y0 = 28.0, 142.0
@@ -417,35 +440,75 @@ def _build_sheet_sup01(analysis: dict[str, Any]) -> Any:
         sup_xs_m.append(acc)
     acc += spans[-1]
     sup_xs_m.extend([acc, acc + L_land])
+    is_truss_cad = ftype in ("warren_truss", "pratt_truss", "howe_truss")
+    col_top_cad = y_top if is_truss_cad else y_deck
     for idx, xm in enumerate(sup_xs_m):
         px = x0 + xm * sc_x
-        _rect(msp, px - 1.1, y0, px + 1.1, y_top, "STEEL_MAIN")
+        w_col = 2.0 if (sup_t in ("rcc_pier", "single_median_pier") and 1 < idx < len(sup_xs_m) - 2) else 1.1
+        _rect(msp, px - w_col, y0, px + w_col, col_top_cad, "CONC_OUTLINE" if sup_t == "rcc_pier" else "STEEL_MAIN")
         _txt(msp, px, y0 - 5.5, str(idx + 1), h=1.8, layer="TEXT_TITLE", align="CENTER")
     # Portal bay horizontal bracing between end pairs (0-1 and n-2..n-1)
-    for pair in ((sup_xs_m[0], sup_xs_m[1]), (sup_xs_m[-2], sup_xs_m[-1])):
-        pa, pb = x0 + pair[0] * sc_x, x0 + pair[1] * sc_x
-        for frac in (0.33, 0.67):
-            yb = y0 + frac * (y_deck - y0)
-            _line(msp, pa, yb, pb, yb, "STEEL_BRAC")
-        _line(msp, pa, y0, pb, y0 + 0.33 * (y_deck - y0), "STEEL_BRAC")
-        _line(msp, pa, y0 + 0.33 * (y_deck - y0), pb, y0 + 0.67 * (y_deck - y0), "STEEL_BRAC")
+    if sup_t != "rcc_pier":
+        for pair in ((sup_xs_m[0], sup_xs_m[1]), (sup_xs_m[-2], sup_xs_m[-1])):
+            pa, pb = x0 + pair[0] * sc_x, x0 + pair[1] * sc_x
+            for frac in (0.33, 0.67):
+                yb = y0 + frac * (y_deck - y0)
+                _line(msp, pa, yb, pb, yb, "STEEL_BRAC")
+            _line(msp, pa, y0, pb, y0 + 0.33 * (y_deck - y0), "STEEL_BRAC")
+            _line(msp, pa, y0 + 0.33 * (y_deck - y0), pb, y0 + 0.67 * (y_deck - y0), "STEEL_BRAC")
 
-    # Top & Bottom Chords + Arch Roof + Warren Truss Diagonals & Verticals
-    _line(msp, x0, y_deck, x0 + L_main * sc_x, y_deck, "STEEL_MAIN")
-    _line(msp, x0, y_top, x0 + L_main * sc_x, y_top, "STEEL_MAIN")
-    if cfg["roof_type"] != "open":
-        _line(msp, x0, y_roof, x0 + L_main * sc_x, y_roof, "ROOF_ARCH")
-    n_pan = max(8, int(round(L_main / max(1.8, cfg["panel_spacing_m"]))))
-    dx_p = (L_main * sc_x) / n_pan
-    for k in range(n_pan + 1):
-        xk = x0 + k * dx_p
-        _line(msp, xk, y_deck, xk, y_top, "STEEL_SEC")
-        if k < n_pan:
-            xnx = x0 + (k + 1) * dx_p
-            if k % 2 == 0:
-                _line(msp, xk, y_deck, xnx, y_top, "STEEL_SEC")
-            else:
-                _line(msp, xk, y_top, xnx, y_deck, "STEEL_SEC")
+    # Superstructure Type-Specific Elevation Geometry
+    if ftype == "bowstring_arch":
+        _rect(msp, x0, y_deck - 1.5, x0 + L_main * sc_x, y_deck + 1.5, "STEEL_MAIN")
+        arch_h_cad = min(46.0, max(26.0, float(cfg.get("arch_rise_m", 6.2)) * sc_y * 0.72))
+        for si in range(1, len(sup_xs_m) - 2):
+            xa_c, xb_c = x0 + sup_xs_m[si] * sc_x, x0 + sup_xs_m[si + 1] * sc_x
+            pts_a = []
+            for hk in range(17):
+                u = hk / 16.0
+                hx = xa_c + u * (xb_c - xa_c)
+                hy = y_deck + 4.0 * arch_h_cad * u * (1.0 - u)
+                pts_a.append((hx, hy))
+                if 0 < hk < 16 and hk % 2 == 0:
+                    _line(msp, hx, y_deck, hx, hy, "STEEL_SEC")
+            msp.add_lwpolyline(pts_a, dxfattribs={"layer": "STEEL_MAIN"})
+    elif ftype == "cable_stayed":
+        _rect(msp, x0, y_deck - 2.0, x0 + L_main * sc_x, y_deck + 1.5, "STEEL_MAIN")
+        pyl_idxs = list(range(2, len(sup_xs_m) - 2)) if len(sup_xs_m) > 4 else [1, len(sup_xs_m) - 2]
+        for pi in pyl_idxs:
+            px = x0 + sup_xs_m[pi] * sc_x
+            y_pyl = y_deck + 48.0
+            _rect(msp, px - 1.8, y0, px + 1.8, y_pyl, "STEEL_MAIN")
+            for st_k in range(1, 6):
+                for sgn in (-1, 1):
+                    tx = px + sgn * st_k * min(22.0, (L_main * sc_x) / 11.0)
+                    if x0 <= tx <= x0 + L_main * sc_x:
+                        _line(msp, px, y_pyl - st_k * 5.0, tx, y_deck + 1.5, "REBAR_MAIN")
+    elif ftype in ("plate_girder", "steel_box", "composite_deck", "psc_rcc_girder"):
+        g_h_c = max(7.0, (y_top - y_deck) * 0.44)
+        _rect(msp, x0, y_deck - 1.0, x0 + L_main * sc_x, y_deck + g_h_c, "CONC_OUTLINE" if ftype == "psc_rcc_girder" else "STEEL_MAIN")
+        if cfg["roof_type"] != "open":
+            _line(msp, x0, y_roof, x0 + L_main * sc_x, y_roof, "ROOF_ARCH")
+            for k in range(0, 11):
+                xk = x0 + k * (L_main * sc_x) / 10.0
+                _line(msp, xk, y_deck + g_h_c, xk, y_roof, "STEEL_SEC")
+    else:
+        _line(msp, x0, y_deck, x0 + L_main * sc_x, y_deck, "STEEL_MAIN")
+        _line(msp, x0, y_top, x0 + L_main * sc_x, y_top, "STEEL_MAIN")
+        if cfg["roof_type"] != "open":
+            _line(msp, x0, y_roof, x0 + L_main * sc_x, y_roof, "ROOF_ARCH")
+        n_pan = max(8, int(round(L_main / max(1.8, cfg["panel_spacing_m"]))))
+        dx_p = (L_main * sc_x) / n_pan
+        for k in range(n_pan + 1):
+            xk = x0 + k * dx_p
+            _line(msp, xk, y_deck, xk, y_top, "STEEL_SEC")
+            if 0 < k < n_pan - 1:
+                xnx = x0 + (k + 1) * dx_p
+                go_up = (k >= n_pan / 2) if ftype == "pratt_truss" else ((k < n_pan / 2) if ftype == "howe_truss" else (k % 2 == 0))
+                if go_up:
+                    _line(msp, xk, y_deck, xnx, y_top, "STEEL_SEC")
+                else:
+                    _line(msp, xk, y_top, xnx, y_deck, "STEEL_SEC")
     # Handrail line (+1.2m above deck)
     _line(msp, x0, y_deck + 1.2 * sc_y, x0 + L_main * sc_x, y_deck + 1.2 * sc_y, "STEEL_BRAC")
 
@@ -455,22 +518,34 @@ def _build_sheet_sup01(analysis: dict[str, Any]) -> Any:
         _dim_h(msp, xa, xb, y0 - 12.0, f"{sup_xs_m[i+1]-sup_xs_m[i]:.2f}m")
     _dim_h(msp, x0, x0 + L_main * sc_x, y0 - 20.0, f"OVERALL C/C = {L_main:.2f} m")
 
-    # 2. Cross-Section (SECTION B-B) [x: 284..336, y: 142..245]
+    # 2. Cross-Section (SECTION B-B) — Support & Superstructure Aware! [x: 284..336, y: 142..245]
     cx_b = 310.0
     bw_b = max(20.0, geo["walkway_width_m"] * sc_y)
     _txt(msp, cx_b, 256.0, "SECTION B-B (PORTAL)", h=2.0, layer="TEXT_TITLE", align="CENTER")
     _line(msp, cx_b - bw_b / 2 - 5.0, y0, cx_b + bw_b / 2 + 5.0, y0, "GRID")
-    _rect(msp, cx_b - bw_b / 2 - 1.0, y0, cx_b - bw_b / 2 + 1.0, y_top, "STEEL_MAIN")
-    _rect(msp, cx_b + bw_b / 2 - 1.0, y0, cx_b + bw_b / 2 + 1.0, y_top, "STEEL_MAIN")
+    if sup_t == "single_median_pier":
+        _rect(msp, cx_b - 2.6, y0, cx_b + 2.6, y_deck - 3.0, "STEEL_MAIN")
+        _rect(msp, cx_b - bw_b / 2 - 1.5, y_deck - 3.5, cx_b + bw_b / 2 + 1.5, y_deck, "STEEL_MAIN")
+        _line(msp, cx_b - 2.6, y_deck - 12.0, cx_b - bw_b / 2, y_deck - 3.5, "STEEL_BRAC")
+        _line(msp, cx_b + 2.6, y_deck - 12.0, cx_b + bw_b / 2, y_deck - 3.5, "STEEL_BRAC")
+    else:
+        col_lay = "CONC_OUTLINE" if sup_t == "rcc_pier" else "STEEL_MAIN"
+        _rect(msp, cx_b - bw_b / 2 - 1.2, y0, cx_b - bw_b / 2 + 1.2, col_top_cad, col_lay)
+        _rect(msp, cx_b + bw_b / 2 - 1.2, y0, cx_b + bw_b / 2 + 1.2, col_top_cad, col_lay)
+        if sup_t == "rcc_pier":
+            _rect(msp, cx_b - bw_b / 2 - 2.5, y_deck - 4.0, cx_b + bw_b / 2 + 2.5, y_deck, "CONC_OUTLINE")
+        else:
+            for k in range(3):
+                ya = y0 + k * (y_deck - y0) / 3.0
+                yb = y0 + (k + 1) * (y_deck - y0) / 3.0
+                _line(msp, cx_b - bw_b / 2, ya, cx_b + bw_b / 2, yb, "STEEL_BRAC")
+                _line(msp, cx_b + bw_b / 2, ya, cx_b - bw_b / 2, yb, "STEEL_BRAC")
     _line(msp, cx_b - bw_b / 2, y_deck, cx_b + bw_b / 2, y_deck, "STEEL_MAIN")
-    _line(msp, cx_b - bw_b / 2, y_top, cx_b + bw_b / 2, y_top, "STEEL_MAIN")
-    # X-bracing in 3 bays of portal
-    for k in range(3):
-        ya = y0 + k * (y_deck - y0) / 3.0
-        yb = y0 + (k + 1) * (y_deck - y0) / 3.0
-        _line(msp, cx_b - bw_b / 2, ya, cx_b + bw_b / 2, yb, "STEEL_BRAC")
-        _line(msp, cx_b + bw_b / 2, ya, cx_b - bw_b / 2, yb, "STEEL_BRAC")
-    if cfg["roof_type"] != "open":
+    if is_truss_cad:
+        _line(msp, cx_b - bw_b / 2, y_top, cx_b + bw_b / 2, y_top, "STEEL_MAIN")
+    elif ftype == "steel_box":
+        msp.add_lwpolyline([(cx_b - bw_b * 0.4, y_deck), (cx_b - bw_b * 0.28, y_deck - 6.0), (cx_b + bw_b * 0.28, y_deck - 6.0), (cx_b + bw_b * 0.4, y_deck)], dxfattribs={"layer": "STEEL_MAIN"})
+    if cfg["roof_type"] != "open" and ftype not in ("bowstring_arch", "cable_stayed"):
         pts_arch = [(cx_b - bw_b / 2 + (bw_b * i / 10.0), y_top + (y_roof - y_top) * 4.0 * (i / 10.0) * (1.0 - i / 10.0)) for i in range(11)]
         msp.add_lwpolyline(pts_arch, dxfattribs={"layer": "ROOF_ARCH"})
     _dim_h(msp, cx_b - bw_b / 2, cx_b + bw_b / 2, y0 - 8.0, f"B={geo['walkway_width_m']:.2f}m")
@@ -848,7 +923,7 @@ def build_fob_drawings_zip(analysis: dict[str, Any], include_fabrication: bool =
 
 
 def build_fob_pure_3d_dxf(analysis: dict[str, Any]) -> bytes:
-    """Export a true 1:1 mm Pure 3D AutoCAD R2010 DXF of the complete FOB (Superstructure, Portals, Foundations & Access)."""
+    """Export a complete 1:1 mm Pure 3D AutoCAD R2010 DXF of the FOB (Superstructure, Canopy, Railings, Stairs/Esc/Ramps/Lifts, Plinths & Foundations/Piles)."""
     from app.fob_civil_nx_builder import build_fob_3d_fea_mesh
 
     doc = ezdxf.new("R2010")
@@ -861,7 +936,13 @@ def build_fob_pure_3d_dxf(analysis: dict[str, Any]) -> bytes:
         ("FOB_3D_CROSSBEAMS", 2),
         ("FOB_3D_STAYS", 1),
         ("FOB_3D_DECK", 8),
-        ("FOB_3D_FOUNDATION", 30),
+        ("FOB_3D_CANOPY", 30),
+        ("FOB_3D_RAILINGS", 9),
+        ("FOB_3D_STAIRS", 140),
+        ("FOB_3D_ESCALATOR", 40),
+        ("FOB_3D_RAMP", 94),
+        ("FOB_3D_LIFT", 150),
+        ("FOB_3D_FOUNDATION", 32),
     ]
     for nm, col in layer_defs:
         doc.layers.add(nm, color=col)
@@ -883,9 +964,82 @@ def build_fob_pure_3d_dxf(analysis: dict[str, Any]) -> bytes:
         p2 = tuple(round(v * 1000.0, 2) for v in nodes[el["n2"]])
         msp.add_line(p1, p2, dxfattribs={"layer": grp_to_layer.get(el["group"], "FOB_3D_CHORDS")})
 
-    # Add 3D Footing / Pile Cap wireframe boxes at every base support node
     cfg = analysis["config"]
-    fnd_s = 900.0
+    geo = analysis["geometry"]
+    L_land = float(geo["landing_len_m"]) * 1000.0
+    L_main = (float(geo["main_spans_sum_m"]) + 2.0 * float(geo["landing_len_m"])) * 1000.0
+    B_mm = float(geo["walkway_width_m"]) * 1000.0
+    hB_mm = B_mm * 0.5
+    H_clr_mm = float(geo["clear_headroom_m"]) * 1000.0
+    H_tr_mm = float(geo["truss_depth_m"]) * 1000.0
+    rise_mm = float(cfg.get("roof_rise_m", 0.55)) * 1000.0
+    tan_sk = math.tan(math.radians(float(cfg.get("skew_deg", 0.0))))
+
+    # 1. Curved Canopy Arch Rafters + 5 Longitudinal Purlins (1:1 mm)
+    if cfg.get("roof_type", "arch_galvalume") != "open" and cfg.get("fob_type") not in ("bowstring_arch", "cable_stayed"):
+        y_sp = H_clr_mm + H_tr_mm
+        hW = hB_mm + 350.0
+        n_rf = max(8, int(round(L_main / 3000.0)))
+        for k in range(n_rf + 1):
+            xk = (L_main * k) / n_rf
+            pts_a = []
+            for iz in range(9):
+                u = -1.0 + 2.0 * (iz / 8.0)
+                yy = u * hW
+                zz = y_sp + rise_mm * (1.0 - u * u)
+                pts_a.append((xk + yy * tan_sk, yy, zz))
+            for iz in range(len(pts_a) - 1):
+                msp.add_line(pts_a[iz], pts_a[iz + 1], dxfattribs={"layer": "FOB_3D_CANOPY"})
+        for u in (-0.9, -0.45, 0.0, 0.45, 0.9):
+            yy = u * hW
+            zz = y_sp + rise_mm * (1.0 - u * u)
+            msp.add_line((yy * tan_sk, yy, zz), (L_main + yy * tan_sk, yy, zz), dxfattribs={"layer": "FOB_3D_CANOPY"})
+
+    # 2. Continuous 1.2m Pedestrian Handrails along Main Spans
+    for y_s in (-hB_mm, hB_mm):
+        dx_s = y_s * tan_sk
+        for rh in (760.0, 900.0, 1200.0):
+            msp.add_line((L_land + dx_s, y_s, H_clr_mm + rh), (L_main - L_land + dx_s, y_s, H_clr_mm + rh), dxfattribs={"layer": "FOB_3D_RAILINGS"})
+
+    # 3. 3D Staircases (Upper Flight + Mid-Landing + Lower Flight + 4 Columns), Escalators, Ramps & Glass Lifts!
+    layout = str(cfg.get("layout_plan") or "I_plan")
+    st_w = float(cfg.get("stair_width_m", 2.2)) * 1000.0
+    st_run1 = float(geo.get("stair_total_run_m", 14.0)) * 500.0
+    for e_i, (ex, e_sgn) in enumerate([(L_land * 0.5, -1), (L_main - L_land * 0.5, 1)]):
+        wdirs = [-1, 1] if layout in ("H_plan", "inline_split") else ([e_sgn] if layout == "Z_plan" else [1])
+        for wd in wdirs:
+            y0 = wd * hB_mm
+            if cfg.get("n_stairs", 0) > 0 and (layout != "inline_split" or wd > 0):
+                y_mid1 = y0 + wd * st_run1
+                y_mid2 = y_mid1 + wd * 1650.0
+                y_bot = y_mid2 + wd * st_run1
+                z_mid = H_clr_mm * 0.5
+                for ox in (-st_w * 0.5, st_w * 0.5):
+                    sx = ex + ox + y0 * tan_sk
+                    msp.add_line((sx, y0, H_clr_mm), (sx, y_mid1, z_mid), dxfattribs={"layer": "FOB_3D_STAIRS"})
+                    msp.add_line((sx, y_mid1, z_mid), (sx, y_mid2, z_mid), dxfattribs={"layer": "FOB_3D_STAIRS"})
+                    msp.add_line((sx, y_mid2, z_mid), (sx, y_bot, 0.0), dxfattribs={"layer": "FOB_3D_STAIRS"})
+                    msp.add_line((sx, y_mid1, 0.0), (sx, y_mid1, z_mid), dxfattribs={"layer": "FOB_3D_COLUMNS"})
+                    msp.add_line((sx, y_mid2, 0.0), (sx, y_mid2, z_mid), dxfattribs={"layer": "FOB_3D_COLUMNS"})
+            if cfg.get("n_escalators", 0) > 0 and (layout != "inline_split" or wd < 0):
+                esc_run = float(geo.get("escalator_run_m", 14.0)) * 1000.0
+                ex_c = ex + e_sgn * 1400.0 + y0 * tan_sk
+                for ox in (-750.0, 750.0):
+                    msp.add_line((ex_c + ox, y0, H_clr_mm), (ex_c + ox, y0 + wd * esc_run, 0.0), dxfattribs={"layer": "FOB_3D_ESCALATOR"})
+        if cfg.get("n_ramps", 0) > 0:
+            rx0 = (0.0 if e_i == 0 else L_main) + e_sgn * 900.0
+            r_run = 18000.0
+            msp.add_line((rx0, hB_mm, H_clr_mm), (rx0, hB_mm + r_run, H_clr_mm * 0.5), dxfattribs={"layer": "FOB_3D_RAMP"})
+            msp.add_line((rx0 + e_sgn * 2000.0, hB_mm + r_run, H_clr_mm * 0.5), (rx0 + e_sgn * 2000.0, hB_mm, 0.0), dxfattribs={"layer": "FOB_3D_RAMP"})
+        if cfg.get("n_lifts", 0) > 0:
+            lx_c = (0.0 if e_i == 0 else L_main) + e_sgn * 1950.0
+            lh = H_clr_mm + 4100.0
+            for ox in (-1250.0, 1250.0):
+                for oy in (-1250.0, 1250.0):
+                    msp.add_line((lx_c + ox, oy, -1500.0), (lx_c + ox, oy, lh), dxfattribs={"layer": "FOB_3D_LIFT"})
+
+    # 4. 3D Footing / Pile Cap wireframe boxes + Bored Piles at every base support node
+    fnd_s = 950.0
     fnd_d = float(cfg["df_main_m"]) * 1000.0
     is_pile = cfg["foundation_type"] == "bored_piles"
     for sn in mesh["support_base_nodes"]:
@@ -1044,35 +1198,77 @@ def render_fob_live_svgs(analysis: dict[str, Any]) -> dict[str, str]:
         el.append(f'<text x="{0.5*(xa+xb):.1f}" y="17" font-size="10.5" font-weight="800" text-anchor="middle" fill="#0f2b46">{sup_xs_m[i+1]-sup_xs_m[i]:.2f} m</text>')
     el.append("</svg>")
 
-    # 2. Cross-Section SVG (340 x 340)
+    # 2. Cross-Section SVG (340 x 340) — Fully Type-Aware & Support-Aware!
     cs_w, cs_h = 340.0, 340.0
     cx = 170.0
     bw_px = max(72.0, B * 26.0)
     yG2 = 266.0
     scY2 = 175.0 / max(9.0, H_rf + 1.2)
     yDk2, yTp2, yRf2 = yG2 - H_clr * scY2, yG2 - (H_clr + H_tr) * scY2, yG2 - H_rf * scY2
+    sup_t_svg = str(cfg.get("support_type") or "twin_braced_portal")
+    is_truss_svg = ftype in ("warren_truss", "pratt_truss", "howe_truss")
+    is_ohe_svg = cfg.get("crossing_type") == "railway_25kv_ohe"
     cs = [
         f'<svg viewBox="0 0 {int(cs_w)} {int(cs_h)}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;background:#ffffff;border-radius:10px;border:1px solid #cbd5e1">',
-        f'<text x="{cx}" y="22" font-size="12" font-weight="800" text-anchor="middle" fill="#0f2b46">PORTAL CROSS-SECTION (SEC B-B)</text>',
+        f'<text x="{cx}" y="22" font-size="11.5" font-weight="800" text-anchor="middle" fill="#0f2b46">CROSS-SECTION (SEC B-B · {sup_t_svg.replace("_"," ").upper()})</text>',
         f'<rect x="0" y="{yG2:.1f}" width="{cs_w}" height="{cs_h-yG2:.1f}" fill="#f1f5f9"/>',
         f'<line x1="25" y1="{yG2:.1f}" x2="{cs_w-25}" y2="{yG2:.1f}" stroke="#334155" stroke-width="2"/>',
-        f'<rect x="{cx-bw_px/2-18:.1f}" y="{yG2+28:.1f}" width="36" height="12" fill="#94a3b8" stroke="#0f172a" stroke-width="1.2"/>',
-        f'<rect x="{cx+bw_px/2-18:.1f}" y="{yG2+28:.1f}" width="36" height="12" fill="#94a3b8" stroke="#0f172a" stroke-width="1.2"/>',
-        f'<rect x="{cx-bw_px/2-6:.1f}" y="{yG2-6:.1f}" width="12" height="34" fill="#cbd5e1" stroke="#0f172a" stroke-width="1"/>',
-        f'<rect x="{cx+bw_px/2-6:.1f}" y="{yG2-6:.1f}" width="12" height="34" fill="#cbd5e1" stroke="#0f172a" stroke-width="1"/>',
-        f'<rect x="{cx-bw_px/2-4:.1f}" y="{yTp2:.1f}" width="8" height="{yG2-yTp2-6:.1f}" fill="#1d4ed8" stroke="#0f172a" stroke-width="1.2"/>',
-        f'<rect x="{cx+bw_px/2-4:.1f}" y="{yTp2:.1f}" width="8" height="{yG2-yTp2-6:.1f}" fill="#1d4ed8" stroke="#0f172a" stroke-width="1.2"/>',
-        f'<rect x="{cx-bw_px/2:.1f}" y="{yDk2-4:.1f}" width="{bw_px:.1f}" height="8" fill="#0f2b46"/>',
-        f'<line x1="{cx-bw_px/2:.1f}" y1="{yTp2:.1f}" x2="{cx+bw_px/2:.1f}" y2="{yTp2:.1f}" stroke="#0f2b46" stroke-width="3"/>',
     ]
-    for k in range(3):
-        ya = yG2 - 6.0 - k * (yG2 - 6.0 - yDk2) / 3.0
-        yb = yG2 - 6.0 - (k + 1) * (yG2 - 6.0 - yDk2) / 3.0
-        cs.append(f'<line x1="{cx-bw_px/2:.1f}" y1="{ya:.1f}" x2="{cx+bw_px/2:.1f}" y2="{yb:.1f}" stroke="#7c3aed" stroke-width="1.5"/>')
-        cs.append(f'<line x1="{cx+bw_px/2:.1f}" y1="{ya:.1f}" x2="{cx-bw_px/2:.1f}" y2="{yb:.1f}" stroke="#7c3aed" stroke-width="1.5"/>')
-    if cfg["roof_type"] != "open":
-        cs.append(f'<path d="M {cx-bw_px/2-8:.1f},{yTp2:.1f} Q {cx:.1f},{yRf2-14:.1f} {cx+bw_px/2+8:.1f},{yTp2:.1f}" fill="#fb923c" fill-opacity="0.22" stroke="#ea580c" stroke-width="2.4"/>')
-    cs.append(f'<text x="{cx}" y="{yG2+56:.1f}" font-size="10.5" font-weight="800" text-anchor="middle" fill="#0f2b46">Walkway B = {B:.2f} m | {cfg["col_section"]}</text>')
+    if sup_t_svg == "single_median_pier":
+        # Single Median T-Pier Hammerhead + Crash Barrier Jacket
+        cs.append(f'<rect x="{cx-26:.1f}" y="{yG2+28:.1f}" width="52" height="12" fill="#94a3b8" stroke="#0f172a" stroke-width="1.2"/>')
+        if is_pile_fnd:
+            cs.append(f'<rect x="{cx-18:.1f}" y="{yG2+40:.1f}" width="7" height="16" fill="#475569"/><rect x="{cx+11:.1f}" y="{yG2+40:.1f}" width="7" height="16" fill="#475569"/>')
+        cs.append(f'<rect x="{cx-10:.1f}" y="{yG2-6:.1f}" width="20" height="34" fill="#cbd5e1" stroke="#0f172a" stroke-width="1"/>')
+        cs.append(f'<rect x="{cx-8:.1f}" y="{yDk2+10:.1f}" width="16" height="{yG2-yDk2-16:.1f}" fill="#1d4ed8" stroke="#0f172a" stroke-width="1.2"/>')
+        cs.append(f'<rect x="{cx-bw_px/2-8:.1f}" y="{yDk2+2:.1f}" width="{bw_px+16:.1f}" height="10" fill="#0f2b46"/>')
+        cs.append(f'<line x1="{cx-8:.1f}" y1="{yDk2+34:.1f}" x2="{cx-bw_px/2:.1f}" y2="{yDk2+10:.1f}" stroke="#7c3aed" stroke-width="2.2"/>')
+        cs.append(f'<line x1="{cx+8:.1f}" y1="{yDk2+34:.1f}" x2="{cx+bw_px/2:.1f}" y2="{yDk2+10:.1f}" stroke="#7c3aed" stroke-width="2.2"/>')
+        if cfg.get("pier_crash_protected", True):
+            cs.append(f'<rect x="{cx-16:.1f}" y="{yG2-28:.1f}" width="32" height="28" fill="#fef08a" fill-opacity="0.82" stroke="#ca8a04" stroke-width="1.2"/>')
+    else:
+        col_fill = "#cbd5e1" if sup_t_svg == "rcc_pier" else "#1d4ed8"
+        col_top_y = yTp2 if is_truss_svg else yDk2
+        cs.extend([
+            f'<rect x="{cx-bw_px/2-18:.1f}" y="{yG2+28:.1f}" width="36" height="12" fill="#94a3b8" stroke="#0f172a" stroke-width="1.2"/>',
+            f'<rect x="{cx+bw_px/2-18:.1f}" y="{yG2+28:.1f}" width="36" height="12" fill="#94a3b8" stroke="#0f172a" stroke-width="1.2"/>',
+            f'<rect x="{cx-bw_px/2-6:.1f}" y="{yG2-6:.1f}" width="12" height="34" fill="#cbd5e1" stroke="#0f172a" stroke-width="1"/>',
+            f'<rect x="{cx+bw_px/2-6:.1f}" y="{yG2-6:.1f}" width="12" height="34" fill="#cbd5e1" stroke="#0f172a" stroke-width="1"/>',
+            f'<rect x="{cx-bw_px/2-4.5:.1f}" y="{col_top_y:.1f}" width="9" height="{yG2-col_top_y-6:.1f}" fill="{col_fill}" stroke="#0f172a" stroke-width="1.2"/>',
+            f'<rect x="{cx+bw_px/2-4.5:.1f}" y="{col_top_y:.1f}" width="9" height="{yG2-col_top_y-6:.1f}" fill="{col_fill}" stroke="#0f172a" stroke-width="1.2"/>',
+        ])
+        if is_pile_fnd:
+            for sx_p in (cx - bw_px / 2, cx + bw_px / 2):
+                cs.append(f'<rect x="{sx_p-13:.1f}" y="{yG2+40:.1f}" width="6" height="15" fill="#475569"/><rect x="{sx_p+7:.1f}" y="{yG2+40:.1f}" width="6" height="15" fill="#475569"/>')
+        if sup_t_svg == "rcc_pier":
+            cs.append(f'<rect x="{cx-bw_px/2-10:.1f}" y="{yDk2+2:.1f}" width="{bw_px+20:.1f}" height="10" fill="#cbd5e1" stroke="#0f172a" stroke-width="1.2"/>')
+        else:
+            for k in range(3):
+                ya = yG2 - 6.0 - k * (yG2 - 6.0 - yDk2) / 3.0
+                yb = yG2 - 6.0 - (k + 1) * (yG2 - 6.0 - yDk2) / 3.0
+                cs.append(f'<line x1="{cx-bw_px/2:.1f}" y1="{ya:.1f}" x2="{cx+bw_px/2:.1f}" y2="{yb:.1f}" stroke="#7c3aed" stroke-width="1.5"/>')
+                cs.append(f'<line x1="{cx+bw_px/2:.1f}" y1="{ya:.1f}" x2="{cx-bw_px/2:.1f}" y2="{yb:.1f}" stroke="#7c3aed" stroke-width="1.5"/>')
+
+    # Superstructure cross-section profile
+    cs.append(f'<rect x="{cx-bw_px/2:.1f}" y="{yDk2-4:.1f}" width="{bw_px:.1f}" height="8" fill="#0f2b46"/>')
+    if ftype == "steel_box":
+        cs.append(f'<polygon points="{cx-bw_px*0.4:.1f},{yDk2+4:.1f} {cx+bw_px*0.4:.1f},{yDk2+4:.1f} {cx+bw_px*0.26:.1f},{yDk2+20:.1f} {cx-bw_px*0.26:.1f},{yDk2+20:.1f}" fill="#334155" stroke="#0f172a" stroke-width="1.4"/>')
+    elif ftype in ("plate_girder", "composite_deck"):
+        cs.append(f'<rect x="{cx-bw_px/2-4:.1f}" y="{yDk2-18:.1f}" width="8" height="22" fill="#0f2b46"/><rect x="{cx+bw_px/2-4:.1f}" y="{yDk2-18:.1f}" width="8" height="22" fill="#0f2b46"/>')
+    elif is_truss_svg:
+        cs.append(f'<line x1="{cx-bw_px/2:.1f}" y1="{yTp2:.1f}" x2="{cx+bw_px/2:.1f}" y2="{yTp2:.1f}" stroke="#0f2b46" stroke-width="3"/>')
+    # Handrails / OHE Screen
+    rh_px = (2.1 if is_ohe_svg else 1.2) * scY2
+    cs.append(f'<line x1="{cx-bw_px/2+3:.1f}" y1="{yDk2-4:.1f}" x2="{cx-bw_px/2+3:.1f}" y2="{yDk2-4-rh_px:.1f}" stroke="#0f766e" stroke-width="2.2"/>')
+    cs.append(f'<line x1="{cx+bw_px/2-3:.1f}" y1="{yDk2-4:.1f}" x2="{cx+bw_px/2-3:.1f}" y2="{yDk2-4-rh_px:.1f}" stroke="#0f766e" stroke-width="2.2"/>')
+    if cfg.get("has_hoarding"):
+        cs.append(f'<rect x="{cx-bw_px/2-10:.1f}" y="{yTp2+6:.1f}" width="5" height="24" fill="#facc15" stroke="#ca8a04"/><rect x="{cx+bw_px/2+5:.1f}" y="{yTp2+6:.1f}" width="5" height="24" fill="#facc15" stroke="#ca8a04"/>')
+    if cfg["roof_type"] != "open" and ftype not in ("bowstring_arch", "cable_stayed"):
+        if not is_truss_svg:
+            cs.append(f'<line x1="{cx-bw_px/2:.1f}" y1="{yDk2-4:.1f}" x2="{cx-bw_px/2:.1f}" y2="{yTp2:.1f}" stroke="#0284c7" stroke-width="1.8"/>')
+            cs.append(f'<line x1="{cx+bw_px/2:.1f}" y1="{yDk2-4:.1f}" x2="{cx+bw_px/2:.1f}" y2="{yTp2:.1f}" stroke="#0284c7" stroke-width="1.8"/>')
+        cs.append(f'<path d="M {cx-bw_px/2-8:.1f},{yTp2:.1f} Q {cx:.1f},{yRf2-14:.1f} {cx+bw_px/2+8:.1f},{yTp2:.1f}" fill="#0d9488" fill-opacity="0.24" stroke="#0f766e" stroke-width="2.4"/>')
+    cs.append(f'<text x="{cx}" y="{yG2+64:.1f}" font-size="10.2" font-weight="800" text-anchor="middle" fill="#0f2b46">Walkway B = {B:.2f} m | {cfg["col_section"]}{" | 25kV OHE" if is_ohe_svg else ""}</text>')
     cs.append("</svg>")
 
     # 3. Key Plan & Foundation Layout SVG (600 x 340)
@@ -1120,12 +1316,18 @@ def render_fob_live_svgs(analysis: dict[str, Any]) -> dict[str, str]:
                     pl.append(f'<rect x="{end_x+2:.1f}" y="{yt:.1f}" width="16" height="{yb-yt:.1f}" fill="#fef3c7" stroke="#d97706" stroke-width="1.3"/>')
                     pl.append(f'<text x="{end_x+10:.1f}" y="{0.5*(yt+yb):.1f}" font-size="8.5" font-weight="700" text-anchor="middle" fill="#b45309">ESC</text>')
             if cfg.get("n_ramps", 0) > 0 and wd == wdirs[-1]:
-                rx_r = end_x + (22.0 if e_sgn < 0 else -38.0)
+                rx_r = (px0 - 22.0) if e_sgn < 0 else (px0 + L_main * p_sc + 6.0)
                 pl.append(f'<rect x="{rx_r:.1f}" y="{yt:.1f}" width="16" height="{yb-yt:.1f}" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>')
                 pl.append(f'<text x="{rx_r+8:.1f}" y="{0.5*(yt+yb):.1f}" font-size="8" font-weight="800" text-anchor="middle" fill="#166534">RAMP</text>')
             if cfg["n_lifts"] > 0 and wd == wdirs[0]:
-                pl.append(f'<rect x="{end_x-10:.1f}" y="{(py_c - wd*(pb_h/2+24)):.1f}" width="20" height="20" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/>')
-                pl.append(f'<text x="{end_x:.1f}" y="{(py_c - wd*(pb_h/2+11)):.1f}" font-size="8" font-weight="800" text-anchor="middle" fill="#6d28d9">LIFT</text>')
+                if len(wdirs) >= 2:
+                    lx_svg = (px0 - 26.0) if e_sgn < 0 else (px0 + L_main * p_sc + 6.0)
+                    ly_svg = py_c - 10.0
+                else:
+                    lx_svg = end_x - 10.0
+                    ly_svg = py_c - wd * (pb_h / 2 + 14.0) - (10.0 if wd > 0 else 10.0)
+                pl.append(f'<rect x="{lx_svg:.1f}" y="{ly_svg:.1f}" width="20" height="20" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/>')
+                pl.append(f'<text x="{lx_svg+10:.1f}" y="{ly_svg+13:.1f}" font-size="8" font-weight="800" text-anchor="middle" fill="#6d28d9">LIFT</text>')
     if layout == "L_skywalk" and cfg.get("skywalk_arm_m", 0) > 2.0:
         ah = min(135.0, cfg["skywalk_arm_m"] * p_sc * 0.72)
         pl.append(f'<rect x="{px0:.1f}" y="{py_c-pb_h/2-ah:.1f}" width="{pb_h:.1f}" height="{ah:.1f}" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>')
