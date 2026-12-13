@@ -17,6 +17,16 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from backend.midas_connector import MidasConnector, MidasConnectorError  # noqa: E402
 from app.bridge_schema import Stage1Payload, Stage2Options  # noqa: E402
+from app.component_shape_settings import (  # noqa: E402
+    normalize_component_shape_settings,
+    resolve_pier_seat_geometry,
+)
+from app.survey_intake import (  # noqa: E402
+    extract_scour_trace,
+    irc78_manual_scour,
+    irc78_well_grip_req,
+    is_rock_soil,
+)
 
 # Serialize access to the single desktop Civil NX process
 CIVIL_NX_LOCK = threading.Lock()
@@ -253,6 +263,15 @@ class BridgeSpec:
     abut_foot_l_m: float = 0.0
     pier_foot_b_m: float = 0.0
     pier_foot_l_m: float = 0.0
+    # v6.91.0 (K-249 / K-250): Per-Span Specs, Transition / Stepped-Seat Pier Specs & IRC:78 Pile Code Params
+    span_specs: list[dict[str, Any]] = field(default_factory=list)
+    pier_seat_specs: list[dict[str, Any]] = field(default_factory=list)
+    pile_edge_overhang_mm: float = 150.0
+    pile_spacing_factor: float = 3.0
+    pier_pile_pitch_m: float = 0.0
+    abut_pile_pitch_m: float = 0.0
+    pier_pile_ovh_mm: float = 0.0
+    abut_pile_ovh_mm: float = 0.0
     geometry_3d: dict[str, Any] = field(default_factory=dict)
     # Stage-1 concept baseline for BOQ comparison
     stage1_steel_mt: float = 0.0
@@ -573,7 +592,9 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         return default
 
     def _factor_pile_grid(n_tot: int) -> tuple[int, int]:
-        n_c = max(4, int(n_tot))
+        n_c = max(1, int(n_tot))
+        if n_c <= 3:
+            return 1, n_c
         if n_c <= 10:
             nl = 2
         elif n_c <= 15:
@@ -603,16 +624,94 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         or {}
     )
     _site_ctx_raw = dict(res.get("siteCtx") or {})
+    _sc_tr_cx = extract_scour_trace(_hyd_ssot)
+    _is_rock_cx = is_rock_soil(soil_key)
     is_river_eff = bool(_hyd_ssot.get("is_river")) if "is_river" in _hyd_ssot else bool(P.get("river", True))
     is_survey_eff = bool(_hyd_ssot.get("is_survey")) if "is_survey" in _hyd_ssot else (str(P.get("crossingMode") or "simple").lower() == "survey")
-    if not is_river_eff:
+    if (not is_river_eff) or _is_rock_cx:
         scour_val_m = 0.0
     elif _hyd_ssot.get("eff_scour_below_bed_m") is not None:
         scour_val_m = max(0.0, _num(_hyd_ssot.get("eff_scour_below_bed_m"), 0.0))
+    elif _sc_tr_cx.get("scour_below_bed_pier_m") is not None:
+        scour_val_m = max(0.0, _num(_sc_tr_cx.get("scour_below_bed_pier_m"), 0.0))
     elif _site_ctx_raw.get("effScour") is not None:
         scour_val_m = max(0.0, _num(_site_ctx_raw.get("effScour"), 0.0))
     else:
         scour_val_m = max(0.0, _num(P.get("scour"), 4.0))
+
+    # K-252: Canonical HFL-datum Pier & Abutment scour + dry outside-river abutment awareness!
+    _hfl_rl_cx = (
+        _hyd_ssot.get("hfl_rl_m")
+        if _hyd_ssot.get("hfl_rl_m") is not None
+        else (_site_ctx_raw.get("hfl") if _site_ctx_raw.get("hfl") is not None else (P.get("hfl") if is_survey_eff else P.get("HFL")))
+    )
+    _bed_rl_cx = (
+        _hyd_ssot.get("deepest_bed_rl_m")
+        if _hyd_ssot.get("deepest_bed_rl_m") is not None
+        else (_site_ctx_raw.get("deepestBed") if _site_ctx_raw.get("deepestBed") is not None else P.get("bed"))
+    )
+    _pier_msl_cx = (
+        _sc_tr_cx.get("pier_msl_m")
+        if _sc_tr_cx.get("pier_msl_m") is not None
+        else (_hyd_ssot.get("pier_scour_rl_m") if _hyd_ssot.get("pier_scour_rl_m") is not None else _site_ctx_raw.get("pierScourRL"))
+    )
+    _abut_msl_cx = (
+        _sc_tr_cx.get("abut_msl_m")
+        if _sc_tr_cx.get("abut_msl_m") is not None
+        else (_hyd_ssot.get("abut_scour_rl_m") if _hyd_ssot.get("abut_scour_rl_m") is not None else _site_ctx_raw.get("abutScourRL"))
+    )
+    if _is_rock_cx and is_river_eff:
+        _pier_msl_cx = _bed_rl_cx
+        _abut_msl_cx = _bed_rl_cx
+    elif is_river_eff and _bed_rl_cx is not None:
+        if _pier_msl_cx is None:
+            _man_cx = irc78_manual_scour(
+                scour_val_m, float(_bed_rl_cx), float(_hfl_rl_cx) if _hfl_rl_cx is not None else None,
+                n_spans=len(span_lens), abut_type=str(P.get("abutType") or "wall"), soil=soil_key, is_river=True,
+            )
+            _pier_msl_cx = _man_cx["pier_msl_m"]
+            _abut_msl_cx = _man_cx["abut_msl_m"]
+        elif _abut_msl_cx is None:
+            _man_cx = irc78_manual_scour(
+                max(0.0, float(_bed_rl_cx) - float(_pier_msl_cx)), float(_bed_rl_cx),
+                float(_hfl_rl_cx) if _hfl_rl_cx is not None else None,
+                n_spans=len(span_lens), abut_type=str(P.get("abutType") or "wall"), soil=soil_key, is_river=True,
+            )
+            _abut_msl_cx = _man_cx["abut_msl_m"]
+
+    _sup_list_cx = list(_hyd_ssot.get("supports") or _site_ctx_raw.get("supportLevels") or sup_levels or [])
+    _ab_sups_cx = [_sup_list_cx[0], _sup_list_cx[-1]] if len(_sup_list_cx) >= 2 else []
+    _pr_sups_cx = _sup_list_cx[1:-1] if len(_sup_list_cx) > 2 else []
+    _all_ab_outside_cx = bool(_ab_sups_cx) and all(bool(s.get("abut_outside_river")) for s in _ab_sups_cx if isinstance(s, dict))
+    _ab_in_river_cx = bool(is_river_eff and (not _is_rock_cx) and (not _all_ab_outside_cx))
+    if not _ab_in_river_cx:
+        abut_scour_val_m = 0.0
+    else:
+        _in_riv_ab_sc: list[float] = []
+        for _s_ab in _ab_sups_cx:
+            if isinstance(_s_ab, dict) and not bool(_s_ab.get("abut_outside_river")):
+                if _s_ab.get("gl_m") is not None and _s_ab.get("scour_rl_m") is not None:
+                    _in_riv_ab_sc.append(max(0.0, _num(_s_ab.get("gl_m"), 0.0) - _num(_s_ab.get("scour_rl_m"), 0.0)))
+        if _in_riv_ab_sc:
+            abut_scour_val_m = max(_in_riv_ab_sc)
+        elif _abut_msl_cx is not None and _bed_rl_cx is not None:
+            abut_scour_val_m = max(0.0, float(_bed_rl_cx) - float(_abut_msl_cx))
+        else:
+            _flood_d_cx = _num(_hyd_ssot.get("flood_depth_m"), max(2.0, h_gov * 0.45))
+            abut_scour_val_m = irc78_manual_scour(
+                scour_val_m, 100.0, 100.0 + _flood_d_cx,
+                n_spans=len(span_lens), abut_type=str(P.get("abutType") or "wall"), soil=soil_key, is_river=True,
+            )["scour_below_bed_abut_m"]
+    _d_pier_hfl_cx = (
+        round(max(0.0, float(_hfl_rl_cx) - float(_pier_msl_cx)), 3)
+        if (is_river_eff and not _is_rock_cx and _hfl_rl_cx is not None and _pier_msl_cx is not None)
+        else (round(scour_val_m, 3) if (is_river_eff and not _is_rock_cx) else 0.0)
+    )
+    _d_abut_hfl_cx = (
+        round(max(0.0, float(_hfl_rl_cx) - float(_abut_msl_cx)), 3)
+        if (_ab_in_river_cx and _hfl_rl_cx is not None and _abut_msl_cx is not None)
+        else (round(abut_scour_val_m, 3) if _ab_in_river_cx else 0.0)
+    )
     pier_fnd_kind = _resolve_fnd_kind(g3d_pf, res_pf, P.get("foundPier"), P.get("found"), auto_pier_str, fallback="pile")
 
     _p_pf_d = _num(P.get("pfD"), 0.0)
@@ -624,14 +723,15 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     _res_pf_n_units = max(1, int(_num(res_pf.get("nUnits"), 1)))
     _res_pf_ntot = int(round(_res_pf_n_unit * _res_pf_n_units)) if _res_pf_n_unit > 0.0 else 4
     if _g3d_has_pgrid:
-        pier_nl = max(2, int(_num(g3d_pf.get("n_long"), 2)))
-        pier_nt = max(2, int(_num(g3d_pf.get("n_trans"), max(2, int(math.ceil(_res_pf_ntot / float(pier_nl)))))))
+        pier_nl = max(1, int(_num(g3d_pf.get("n_long"), 2)))
+        pier_nt = max(1, int(_num(g3d_pf.get("n_trans"), max(2, int(math.ceil(_res_pf_ntot / float(pier_nl)))))))
     else:
+        # K-250 FIX: Stage-1 `nx` is TRANSVERSE (across deck) and `ny` is LONGITUDINAL (along bridge)!
         _res_nx = int(_num(res_pf.get("nx"), 0))
         _res_ny = int(_num(res_pf.get("ny"), 0))
-        if _res_nx >= 2 and _res_ny >= 2:
-            pier_nl = _res_nx
-            pier_nt = _res_ny * _res_pf_n_units
+        if _res_nx >= 1 and _res_ny >= 1:
+            pier_nl = _res_ny
+            pier_nt = _res_nx * _res_pf_n_units
         else:
             pier_nl, pier_nt = _factor_pile_grid(_res_pf_ntot)
     _p_pf_nl = int(_num(P.get("pfNl"), 0))
@@ -639,7 +739,7 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     _p_pf_n = int(_num(P.get("pfN"), 0))
     if pier_fnd_kind == "pile" and _p_pf_nl >= 1 and _p_pf_nt >= 1:
         pier_nl, pier_nt = max(1, min(8, _p_pf_nl)), max(1, min(8, _p_pf_nt))
-    elif pier_fnd_kind == "pile" and _p_pf_n >= 4 and _p_pf_n != pier_nl * pier_nt:
+    elif pier_fnd_kind == "pile" and _p_pf_n >= 1 and _p_pf_n != pier_nl * pier_nt:
         pier_nl, pier_nt = _factor_pile_grid(_p_pf_n)
     _p_pf_len = _num(P.get("pfLen"), 0.0)
     pier_plen = _p_pf_len if _p_pf_len >= 3.0 else _first_pos_num([g3d_pf.get("Ltot_m"), res_pf.get("Ltot")], 3.0, 15.0)
@@ -648,6 +748,17 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         0.30,
         1.50,
     )
+    _pier_cap_below_gl = max(0.0, _num(res_pf.get("capTopBelow"), 0.0))
+    if _pier_cap_below_gl <= 0.0 and _pr_sups_cx:
+        _p_gl_diffs = [
+            max(0.0, _num(s.get("gl_m"), 0.0) - _num(s.get("cap_top_rl_m"), 0.0))
+            for s in _pr_sups_cx
+            if isinstance(s, dict) and s.get("gl_m") is not None and s.get("cap_top_rl_m") is not None
+        ]
+        if _p_gl_diffs:
+            _pier_cap_below_gl = min(_p_gl_diffs)
+    _scour_pier_below_cap_bot = max(0.0, scour_val_m - (_pier_cap_below_gl + pier_cthk)) if (is_river_eff and not _is_rock_cx) else 0.0
+    _pier_le_below_msl = round(max(0.0, pier_plen - _scour_pier_below_cap_bot), 3)
     _raw_pf_qa = _first_pos_num([res_pf.get("Qa"), res_pf.get("cap"), res_pf.get("Qcap")], 10.0, 0.0)
     pier_pile_cap_from_stage1 = _raw_pf_qa > 10.0
     if pier_pile_cap_from_stage1:
@@ -655,7 +766,8 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         if pier_fnd_kind == "pile" and 0.30 < _p_pf_d <= 3.0 and _g3d_pf_d > 0.30 and abs(_p_pf_d - _g3d_pf_d) > 0.03:
             pier_q_safe = round(pier_q_safe * ((_p_pf_d / _g3d_pf_d) ** 1.6), 1)
     else:
-        pier_q_safe = irc78_safe_pile_cap_kn(pier_pile_d, max(4.0, pier_plen - scour_val_m), soil_key, sbc_kpa=sbc_kpa)
+        # K-252 (BUG 11 FIX): ZERO fake 4.0 m floor on scoured-out piles; deduct pile cap thickness tc!
+        pier_q_safe = irc78_safe_pile_cap_kn(pier_pile_d, _pier_le_below_msl, soil_key, sbc_kpa=sbc_kpa)
     _p_pf_b = _num(P.get("pfB"), 0.0)
     _p_pf_l = _num(P.get("pfL"), 0.0)
     pier_foot_b = _p_pf_b if _p_pf_b >= 1.0 else _first_pos_num([g3d_pf.get("cap_w_long_m"), res_pf.get("B"), res_pf.get("capB")], 1.0, 0.0)
@@ -701,14 +813,15 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     _res_af_n_units = max(1, int(_num(res_af.get("nUnits"), 1)))
     _res_af_ntot = int(round(_res_af_n_unit * _res_af_n_units)) if _res_af_n_unit > 0.0 else 6
     if _g3d_has_agrid:
-        abut_nl = max(2, int(_num(g3d_af.get("n_long"), 2)))
-        abut_nt = max(2, int(_num(g3d_af.get("n_trans"), max(3, int(math.ceil(_res_af_ntot / float(abut_nl)))))))
+        abut_nl = max(1, int(_num(g3d_af.get("n_long"), 2)))
+        abut_nt = max(1, int(_num(g3d_af.get("n_trans"), max(3, int(math.ceil(_res_af_ntot / float(abut_nl)))))))
     else:
+        # K-250 FIX: Stage-1 `nx` is TRANSVERSE (across deck) and `ny` is LONGITUDINAL (along bridge)!
         _res_anx = int(_num(res_af.get("nx"), 0))
         _res_any = int(_num(res_af.get("ny"), 0))
-        if _res_anx >= 2 and _res_any >= 2:
-            abut_nl = _res_anx
-            abut_nt = _res_any * _res_af_n_units
+        if _res_anx >= 1 and _res_any >= 1:
+            abut_nl = _res_any
+            abut_nt = _res_anx * _res_af_n_units
         else:
             abut_nl, abut_nt = _factor_pile_grid(_res_af_ntot)
     _p_af_nl = int(_num(P.get("afNl"), 0))
@@ -716,7 +829,7 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     _p_af_n = int(_num(P.get("afN"), 0))
     if abut_fnd_kind == "pile" and _p_af_nl >= 1 and _p_af_nt >= 1:
         abut_nl, abut_nt = max(1, min(8, _p_af_nl)), max(1, min(8, _p_af_nt))
-    elif abut_fnd_kind == "pile" and _p_af_n >= 4 and _p_af_n != abut_nl * abut_nt:
+    elif abut_fnd_kind == "pile" and _p_af_n >= 1 and _p_af_n != abut_nl * abut_nt:
         abut_nl, abut_nt = _factor_pile_grid(_p_af_n)
     _p_af_len = _num(P.get("afLen"), 0.0)
     abut_plen = _p_af_len if _p_af_len >= 3.0 else _first_pos_num([g3d_af.get("Ltot_m"), res_af.get("Ltot")], 3.0, 12.0)
@@ -725,6 +838,17 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         0.30,
         2.00 if (abut_fnd_kind in ("open", "raft") and span_len_single >= 35.0) else 1.20,
     )
+    _abut_cap_below_gl = max(0.0, _num(res_af.get("capTopBelow"), 0.0))
+    if _abut_cap_below_gl <= 0.0 and _ab_sups_cx:
+        _a_gl_diffs = [
+            max(0.0, _num(s.get("gl_m"), 0.0) - _num(s.get("cap_top_rl_m"), 0.0))
+            for s in _ab_sups_cx
+            if isinstance(s, dict) and (not bool(s.get("abut_outside_river"))) and s.get("gl_m") is not None and s.get("cap_top_rl_m") is not None
+        ]
+        if _a_gl_diffs:
+            _abut_cap_below_gl = min(_a_gl_diffs)
+    _scour_abut_below_cap_bot = max(0.0, abut_scour_val_m - (_abut_cap_below_gl + abut_cthk)) if _ab_in_river_cx else 0.0
+    _abut_le_below_msl = round(max(0.0, abut_plen - _scour_abut_below_cap_bot), 3)
     _raw_af_qa = _first_pos_num([res_af.get("Qa"), res_af.get("cap"), res_af.get("Qcap")], 10.0, 0.0)
     abut_pile_cap_from_stage1 = _raw_af_qa > 10.0
     if abut_pile_cap_from_stage1:
@@ -732,7 +856,8 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         if abut_fnd_kind == "pile" and 0.30 < _p_af_d <= 3.0 and _g3d_af_d > 0.30 and abs(_p_af_d - _g3d_af_d) > 0.03:
             abut_q_safe = round(abut_q_safe * ((_p_af_d / _g3d_af_d) ** 1.6), 1)
     else:
-        abut_q_safe = irc78_safe_pile_cap_kn(abut_pile_d, max(4.0, abut_plen - scour_val_m * 0.6), soil_key, sbc_kpa=sbc_kpa)
+        # K-252 (BUG 11 FIX): ZERO fake 4.0 m floor, deduct pile cap thickness tc, respect abut_outside_river & HFL-datum abut_scour!
+        abut_q_safe = irc78_safe_pile_cap_kn(abut_pile_d, _abut_le_below_msl, soil_key, sbc_kpa=sbc_kpa)
     _p_af_b = _num(P.get("afB"), 0.0)
     _p_af_l = _num(P.get("afL"), 0.0)
     abut_foot_b = _p_af_b if _p_af_b >= 1.0 else _first_pos_num(
@@ -774,6 +899,104 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         3.0,
         max(9.0, scour_val_m * 1.2 + 3.5),
     )
+
+    # K-249 & K-250 (v6.91.0): Component shape pile settings, per-span specs, and per-pier transition/stepped-seat geometry!
+    _raw_shp_c = (
+        ov.get("component_shapes")
+        or g3d.get("component_shapes")
+        or P.get("component_shapes")
+        or P.get("componentShapes")
+    )
+    _shp_norm = normalize_component_shape_settings(_raw_shp_c if isinstance(_raw_shp_c, dict) else None)
+    pile_edge_overhang_mm = float(_shp_norm.get("pile_edge_overhang_mm", 150.0))
+    pile_spacing_factor = float(_shp_norm.get("pile_spacing_factor", 3.0))
+    _seat_mode_c = str(_shp_norm.get("pier_cap_seat_mode") or "auto")
+    _step_thr_mm_c = float(_shp_norm.get("pier_cap_step_threshold_mm", 400.0))
+
+    def _to_m_pitch(raw_v: Any) -> float:
+        v = _num(raw_v, 0.0)
+        if v <= 0.0:
+            return 0.0
+        return round(v / 1000.0 if v >= 25.0 else v, 4)
+
+    def _to_mm_ovh(raw_v: Any) -> float:
+        v = _num(raw_v, 0.0)
+        if v <= 0.0:
+            return 0.0
+        return round(v * 1000.0 if v < 25.0 else v, 1)
+
+    pier_pile_pitch_m = _to_m_pitch(P.get("pfPitch") or g3d_pf.get("pitch_long_m") or res_pf.get("sp"))
+    abut_pile_pitch_m = _to_m_pitch(P.get("afPitch") or g3d_af.get("pitch_long_m") or res_af.get("sp"))
+    pier_pile_ovh_mm = _to_mm_ovh(P.get("pfOvh") or g3d_pf.get("clear_ovh_mm"))
+    abut_pile_ovh_mm = _to_mm_ovh(P.get("afOvh") or g3d_af.get("clear_ovh_mm"))
+
+    # Parse span_specs from geometry_3d.spans -> res.spanDetails -> res.spans -> uniform fallback
+    span_specs_list: list[dict[str, Any]] = []
+    _g3d_spans = list(g3d.get("spans") or []) if isinstance(g3d.get("spans"), list) else []
+    _res_spans = (
+        list(res.get("spanDetails") or [])
+        if isinstance(res.get("spanDetails"), list) and res.get("spanDetails")
+        else (list(res.get("spans") or []) if isinstance(res.get("spans"), list) else [])
+    )
+    _frl_base_c = _num(
+        (_g3d_spans[0].get("frl_start_m") if (_g3d_spans and isinstance(_g3d_spans[0], dict)) else None)
+        or (sup_levels[0].get("frl_m") if (sup_levels and isinstance(sup_levels[0], dict)) else None)
+        or P.get("frl"),
+        100.0,
+    )
+    for _si in range(spans_cnt):
+        _gsp = _g3d_spans[_si] if (_si < len(_g3d_spans) and isinstance(_g3d_spans[_si], dict)) else {}
+        _rsp = _res_spans[_si] if (_si < len(_res_spans) and isinstance(_res_spans[_si], dict)) else {}
+        _ls_i = _num(_gsp.get("L_c2c_m") or _rsp.get("len") or _rsp.get("L"), span_lens[_si])
+        _bt_i = str(_gsp.get("bridge_type") or _rsp.get("type") or btype).strip().lower()
+        _d_i = _num(_gsp.get("D_total_m") or _rsp.get("D") or _rsp.get("Dsup"), D_total)
+        _ds_i = _num(_gsp.get("ds_m") or _rsp.get("ds"), ds_m)
+        _frl_s = _num(_gsp.get("frl_start_m"), _frl_base_c)
+        _frl_e = _num(_gsp.get("frl_end_m"), _frl_s)
+        span_specs_list.append({
+            "span_idx": _si,
+            "L_m": round(_ls_i, 4),
+            "bridge_type": _bt_i,
+            "D_total_m": round(_d_i, 4),
+            "ds_m": round(_ds_i, 4),
+            "D_girder_m": round(max(0.25, _d_i - _ds_i), 4),
+            "frl_start_m": round(_frl_s, 4),
+            "frl_end_m": round(_frl_e, 4),
+        })
+
+    # Parse pier_seat_specs for every intermediate pier P1 .. P_{spans_cnt-1}
+    pier_seat_specs_list: list[dict[str, Any]] = []
+    _g3d_piers_all = list(g3d.get("piers") or []) if isinstance(g3d.get("piers"), list) else []
+    if spans_cnt > 1 and btype != "boxb":
+        for _pi in range(spans_cnt - 1):
+            _gp_i = _g3d_piers_all[_pi] if (_pi < len(_g3d_piers_all) and isinstance(_g3d_piers_all[_pi], dict)) else {}
+            _sp_l = span_specs_list[_pi]
+            _sp_r = span_specs_list[_pi + 1]
+            _frl_p = _num(_gp_i.get("frl_m"), _num(_sp_l.get("frl_end_m"), _frl_base_c))
+            _z_sl = _gp_i.get("z_soffit_left_m")
+            _z_sr = _gp_i.get("z_soffit_right_m")
+            if _z_sl is None:
+                _z_sl = _frl_p - float(_sp_l["D_total_m"])
+            if _z_sr is None:
+                _z_sr = _frl_p - float(_sp_r["D_total_m"])
+            _cap_h_i = _num(_gp_i.get("cap_h_low_m") or _gp_i.get("cap_h_m"), pier_cap_d)
+            _seat_i = resolve_pier_seat_geometry(
+                float(_z_sl),
+                float(_z_sr),
+                brg_h_left_m=_num(_gp_i.get("brg_h_left_m"), brg_h_m),
+                brg_h_right_m=_num(_gp_i.get("brg_h_right_m"), brg_h_m),
+                ped_h_min_m=_num(_gp_i.get("ped_h_min_m"), ped_h_m),
+                cap_h_low_m=_cap_h_i,
+                seat_mode=str(_gp_i.get("seat_mode") or _seat_mode_c),
+                step_threshold_mm=_step_thr_mm_c,
+            )
+            _seat_i["name"] = str(_gp_i.get("name") or f"P{_pi + 1}")
+            _seat_i["pier_index"] = _pi + 1
+            _seat_i["left_span_m"] = _sp_l["L_m"]
+            _seat_i["right_span_m"] = _sp_r["L_m"]
+            _seat_i["left_D_m"] = _sp_l["D_total_m"]
+            _seat_i["right_D_m"] = _sp_r["D_total_m"]
+            pier_seat_specs_list.append(_seat_i)
 
     default_bw = 0.30 if btype == "psci" else 0.40
     default_ncab = 6 if (btype in ("psci", "box") and span_len_single >= 36.0) else (4 if (btype in ("psci", "box") and span_len_single >= 25.0) else max(2, math.ceil(_num(S.get("nStr"), 36) / 12.0)))
@@ -879,6 +1102,12 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
                 "afflux": 0.0,
                 "afflux_m": 0.0,
                 "eff_scour_below_bed_m": 0.0,
+                "abut_scour_below_bed_m": 0.0,
+                "pier_scour_below_hfl_m": 0.0,
+                "abut_scour_below_hfl_m": 0.0,
+                "pier_le_below_msl_m": _pier_le_below_msl,
+                "abut_le_below_msl_m": _abut_le_below_msl,
+                "is_rock": _is_rock_cx,
                 "pier_scour_rl_m": None,
                 "abut_scour_rl_m": None,
                 "supports": _hyd_ssot.get("supports") or [],
@@ -887,8 +1116,9 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
             else {
                 "is_river": True,
                 "is_survey": is_survey_eff,
-                "hfl": (_hyd_ssot.get("hfl_rl_m") if _hyd_ssot.get("hfl_rl_m") is not None else (_site_ctx_raw.get("hfl") if _site_ctx_raw.get("hfl") is not None else (P.get("hfl") if is_survey_eff else None))),
-                "hfl_rl_m": (_hyd_ssot.get("hfl_rl_m") if _hyd_ssot.get("hfl_rl_m") is not None else (_site_ctx_raw.get("hfl") if _site_ctx_raw.get("hfl") is not None else (P.get("hfl") if is_survey_eff else None))),
+                "is_rock": _is_rock_cx,
+                "hfl": _hfl_rl_cx,
+                "hfl_rl_m": _hfl_rl_cx,
                 "lwl": (_hyd_ssot.get("lwl_rl_m") if _hyd_ssot.get("lwl_rl_m") is not None else (_site_ctx_raw.get("lwl") if _site_ctx_raw.get("lwl") is not None else (P.get("lwl") if is_survey_eff else None))),
                 "lwl_rl_m": (_hyd_ssot.get("lwl_rl_m") if _hyd_ssot.get("lwl_rl_m") is not None else (_site_ctx_raw.get("lwl") if _site_ctx_raw.get("lwl") is not None else (P.get("lwl") if is_survey_eff else None))),
                 "dischargeQ": (_hyd_ssot.get("q_eff_m3s") if _hyd_ssot.get("q_eff_m3s") is not None else (P.get("dischargeQ") if is_survey_eff else None)),
@@ -900,8 +1130,13 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
                 "afflux": (_num(_hyd_ssot.get("afflux_m"), _num(_site_ctx_raw.get("afflux"), _num(P.get("afflux"), 0.0) if is_survey_eff else 0.0))),
                 "afflux_m": (_num(_hyd_ssot.get("afflux_m"), _num(_site_ctx_raw.get("afflux"), _num(P.get("afflux"), 0.0) if is_survey_eff else 0.0))),
                 "eff_scour_below_bed_m": round(scour_val_m, 3),
-                "pier_scour_rl_m": _hyd_ssot.get("pier_scour_rl_m") if _hyd_ssot.get("pier_scour_rl_m") is not None else _site_ctx_raw.get("pierScourRL"),
-                "abut_scour_rl_m": _hyd_ssot.get("abut_scour_rl_m") if _hyd_ssot.get("abut_scour_rl_m") is not None else _site_ctx_raw.get("abutScourRL"),
+                "abut_scour_below_bed_m": round(abut_scour_val_m, 3),
+                "pier_scour_below_hfl_m": _d_pier_hfl_cx,
+                "abut_scour_below_hfl_m": _d_abut_hfl_cx,
+                "pier_le_below_msl_m": _pier_le_below_msl,
+                "abut_le_below_msl_m": _abut_le_below_msl,
+                "pier_scour_rl_m": _pier_msl_cx,
+                "abut_scour_rl_m": _abut_msl_cx,
                 "water_drag_k": _hyd_ssot.get("water_drag_k"),
                 "supports": _hyd_ssot.get("supports") or [],
             }
@@ -942,6 +1177,14 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         abut_foot_l_m=abut_foot_l,
         pier_foot_b_m=pier_foot_b,
         pier_foot_l_m=pier_foot_l,
+        span_specs=span_specs_list,
+        pier_seat_specs=pier_seat_specs_list,
+        pile_edge_overhang_mm=pile_edge_overhang_mm,
+        pile_spacing_factor=pile_spacing_factor,
+        pier_pile_pitch_m=pier_pile_pitch_m,
+        abut_pile_pitch_m=abut_pile_pitch_m,
+        pier_pile_ovh_mm=pier_pile_ovh_mm,
+        abut_pile_ovh_mm=abut_pile_ovh_mm,
         geometry_3d=g3d,
         stage1_steel_mt=round(_num(totals.get("sst"), _num(S.get("structKg"), 0.0) / 1000.0 * spans_cnt), 2),
         stage1_conc_m3=round(_num(totals.get("conc"), _num(S.get("Vtot"), 0.0) * spans_cnt), 2),
@@ -2115,6 +2358,9 @@ def evaluate_well_foundation(
     is_river: bool,
     fck_s: float,
     component_tag: str = "Foundation",
+    scour_below_hfl_m: float | None = None,
+    hfl_rl_m: float | None = None,
+    msl_rl_m: float | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Full IRC:78 Cl. 705 & Cl. 708 Well Caisson Evaluation:
       1. Base Bearing qmax = N_eff/A_base + M/Z_base vs 1.25*SBC (Normal) & 1.50*SBC (Seismic)
@@ -2152,9 +2398,16 @@ def evaluate_well_foundation(
     dc_bear = max(q_max_n / sbc_well_norm, q_max_s / sbc_well_seis)
     dc_uplift = (M_n / Z_base) / max(1.0, N_eff / A_base)
 
-    # Scour Grip Check (IRC:78 Cl. 705.2.1)
+    # Scour Grip Check (IRC:78-2014 Cl. 705.3.1: (HFL - MSL)/3 >= 2.0 m in soil; Cl. 705.2.2: 0.6-1.0 m sump + dowels in rock!)
     de = max(0.0, float(grip_below_msl_m))
-    grip_req = 1.0 if soil_key == "rock" else max((float(scour_m) / 3.0) if is_river else 1.5, 2.0)
+    grip_req = irc78_well_grip_req(
+        hfl_rl_m,
+        msl_rl_m,
+        soil_key=soil_key,
+        is_river=is_river,
+        scour_below_hfl_m=scour_below_hfl_m,
+        scour_below_bed_m=scour_m,
+    )
     dc_grip = (grip_req / de) if de > 0.05 else 2.50
 
     # Passive Lateral Tilting Resistance (IRC:78 Appendix 3 with active Ka deduction & 0.70 reduction)

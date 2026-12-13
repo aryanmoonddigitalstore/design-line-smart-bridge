@@ -732,11 +732,37 @@
     const { P, S, pier, ab } = r;
     const scCtx = r.siteCtx;
     const Lt = P.total, nS = r.nS;
-    const isT = S && S.type === "truss";
-    const D_raw = isT ? (S.through ? (S.ds || 0.22) + 0.35 : (S.ds || 0.22) + (S.trussH || S.D)) : ((S && (S.Dsup || S.D)) || 1.6);
-    const D = Math.max(0.7, D_raw);
-    const hT = isT ? (S.trussH || S.D) : 0, extraTop = isT && S.through ? hT : 0;
+    const wcT = (Number.isFinite(Number(P.midasWcMm)) ? Number(P.midasWcMm) : 65) / 1000;
+    const pedBrgH = Number.isFinite(Number(P.midasPedBrgH)) ? Number(P.midasPedBrgH) : 0.55;
+    const D = Math.max(0.7, ((S && (S.Dsup || S.D)) || 1.6));
     const spanX = r.spanX || Array.from({ length: nS + 1 }, (_, i) => (Lt * i) / nS);
+    const spanInfo = (Array.isArray(r.spanDetails) && r.spanDetails.length === nS)
+      ? r.spanDetails
+      : (Array.isArray(r.spans) && r.spans.length === nS ? r.spans : Array.from({ length: nS }, () => ({ type: P.type, D })));
+    const spanDrawDepth = spIdx => {
+      const spI = spanInfo[clamp(spIdx, 0, nS - 1)] || {};
+      const stpI = spI.type || P.type;
+      if (stpI === "truss") {
+        const isThruI = spI.through != null
+          ? Boolean(spI.through)
+          : ((S && S.type === "truss" && S.through != null) ? Boolean(S.through) : (P.tdeck !== "deck"));
+        const dsI = Number(spI.ds || (S && S.ds) || 0.22);
+        const tHI = Number(spI.trussH || spI.D || (S && (S.trussH || S.D)) || 5.0);
+        return Math.max(0.7, isThruI ? (dsI + 0.35) : (dsI + tHI));
+      }
+      return Math.max(0.7, Number(spI.Dsup || spI.D || D));
+    };
+    const extraTop = spanInfo.reduce((mx, spI, idx) => {
+      const stpI = (spI && spI.type) || P.type;
+      if (stpI !== "truss") return mx;
+      const isThruI = spI && spI.through != null
+        ? Boolean(spI.through)
+        : ((S && S.type === "truss" && S.through != null) ? Boolean(S.through) : (P.tdeck !== "deck"));
+      if (!isThruI) return mx;
+      const spanLenI = spanX[idx + 1] - spanX[idx];
+      const hTI = Number((spI && (spI.trussH || spI.D)) || (S && S.type === "truss" && (S.trussH || S.D)) || Math.max(4.5, spanLenI * 0.12));
+      return Math.max(mx, hTI);
+    }, 0);
     const pts = scCtx && scCtx.pts;
     const x0Geo = scCtx ? scCtx.x0 : 0;
 
@@ -857,7 +883,6 @@
     const seatPx = clamp(0.45 * scX, 4.5, 8.5);
     const ejGapPx = nS > 1 && !r.cont ? 2.2 : 0;
     const dwW = clamp(0.40 * scX, 3.5, 6.0), abGap = 2.0;
-    const spanInfo = r.spans && r.spans.length === nS ? r.spans : Array.from({ length: nS }, () => ({ type: P.type, D }));
 
     // Helper: draw foundation anchored cleanly to local GL and return exact topY
     const concS = `fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.2"`;
@@ -952,7 +977,7 @@
     const abMeta = [0, nS].map(idx => {
       const sl = sls[idx], isLeft = idx === 0, xm = sl.chainage_m, cx = px(xm);
       const yTop = py(sl.frl_m);
-      const Di = isT ? D : (spanInfo[isLeft ? 0 : nS - 1].D || D);
+      const Di = spanDrawDepth(isLeft ? 0 : nS - 1);
       const dPxLoc = Math.max(5, Di * scY);
       const yBotDeck = yTop + dPxLoc;
       const abW = clamp((ab?.ts || 1.1) * scX, 8, 17);
@@ -966,9 +991,12 @@
       const stemCx = stemX + abW / 2;
       const yCapTop = yBotDeck + brgPx;
       const yStemTop = yCapTop + abCapH;
-      const abFndHere = (isLeft ? (r.abL && r.abL.f) : (r.abR && r.abR.f)) || (ab && ab.f);
+      const abObjHere = (isLeft ? r.abL : r.abR) || ab;
+      const abOvHere = (P && P.abutOverrides && P.abutOverrides[isLeft ? "A1" : "A2"]) || {};
+      const abTypeHere = String(abOvHere.abutType || (abObjHere && abObjHere.abutType) || P.abutType || "wall").toLowerCase();
+      const abFndHere = (abObjHere && abObjHere.f) || (ab && ab.f);
       const fRes = drawFound(xm, abFndHere, sl.gl_m, { isAbut: true, isLeft, stemCenterPx: stemCx, stemW: abW, foundingRl: sl.founding_rl_m, capTopRl: sl.cap_top_rl_m, minTopY: yStemTop + 4 });
-      return { idx, sl, isLeft, xm, cx, yTop, yBotDeck, dPxLoc, abW, brgW, brgPx, abCapH, dwX, dwBackX, stemX, stemCx, yCapTop, yStemTop, fRes };
+      return { idx, sl, isLeft, xm, cx, yTop, yBotDeck, dPxLoc, abW, brgW, brgPx, abCapH, dwX, dwBackX, stemX, stemCx, yCapTop, yStemTop, fRes, abTypeHere };
     });
 
     // 3. Approach Embankment Backfill (non-self-intersecting clockwise contour sealed tightly to ground & Spill slope!)
@@ -984,7 +1012,7 @@
           s += `<polygon points="${polyL}" fill="var(--earth)" fill-opacity=".68"/>`;
           s += `<polygon points="${polyL}" fill="url(#dlBackfillHatch)"/>`;
         }
-        if (P.abutType === "spill") {
+        if (a.abTypeHere === "spill") {
           const slopeM = clamp(Math.max(2, sl.frl_m - sl.gl_m) * 1.25, 3, Math.max(4, Lt * 0.16));
           const chToe = Math.min(chBack + slopeM, x0Geo + Lt * 0.22);
           const spillChs = [chBack, ...sampleCh.filter(c => c > chBack + 1e-4 && c < chToe - 1e-4), chToe];
@@ -1003,7 +1031,7 @@
           s += `<polygon points="${polyR}" fill="var(--earth)" fill-opacity=".68"/>`;
           s += `<polygon points="${polyR}" fill="url(#dlBackfillHatch)"/>`;
         }
-        if (P.abutType === "spill") {
+        if (a.abTypeHere === "spill") {
           const slopeM = clamp(Math.max(2, sl.frl_m - sl.gl_m) * 1.25, 3, Math.max(4, Lt * 0.16));
           const chToe = Math.max(chBack - slopeM, x0Geo + Lt * 0.78);
           const spillChs = [chToe, ...sampleCh.filter(c => c > chToe + 1e-4 && c < chBack - 1e-4), chBack];
@@ -1046,7 +1074,7 @@
             }
           }
           s += `<rect x="${(rwXMin - 1.5).toFixed(1)}" y="${yWallBase.toFixed(1)}" width="${(rwXMax - rwXMin + 3).toFixed(1)}" height="${rwFootH}" ${concS}/>`;
-        } else if (P.abutType === "spill") {
+        } else if (a.abTypeHere === "spill") {
           // Spill-through abutments use compact stub cheek walls at cap level rather than full-height wing walls
           const wStub = Math.min(availBack, 9);
           const xStub = isLeft ? dwBackX - wStub : dwBackX;
@@ -1063,7 +1091,7 @@
 
       // Counterfort rib strictly inside backfill BELOW yStemTop seated flush on footing heel
       const stemH = Math.max(5, yJoin - yStemTop);
-      if (P.abutType === "counterfort") {
+      if (a.abTypeHere === "counterfort") {
         const cfHeelX = isLeft ? Math.min(dwBackX, fRes.leftX + 3) : Math.max(dwBackX, fRes.rightX - 3);
         const cfFaceX = dwBackX;
         if (Math.abs(cfHeelX - cfFaceX) >= 3) {
@@ -1072,7 +1100,7 @@
       }
 
       // Abutment Stem / Spill-Through Columns connecting 100% FLUSH to yJoin (fRes.topY)
-      if (P.abutType === "spill") {
+      if (a.abTypeHere === "spill") {
         s += `<rect x="${(stemX + abW * 0.12).toFixed(1)}" y="${yStemTop.toFixed(1)}" width="${(abW * 0.28).toFixed(1)}" height="${stemH.toFixed(1)}" ${concS}/>`;
         s += `<rect x="${(stemX + abW * 0.60).toFixed(1)}" y="${yStemTop.toFixed(1)}" width="${(abW * 0.28).toFixed(1)}" height="${stemH.toFixed(1)}" ${concS}/>`;
       } else {
@@ -1103,46 +1131,94 @@
       }
     });
 
-    // 5. Intermediate Piers (Visually differentiated Multi-col / Single-col / Hammerhead / Solid Wall + flush foundations)
+    // 5. Intermediate Piers (Visually differentiated Multi-col / Single-col / Hammerhead / Solid Wall + K-249 Stepped-Seat Caps + flush foundations)
     const pierMeta = [];
     if (pier) {
+      const shpEl = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get() : {};
+      const cwEl = String(shpEl.pier_wall_cutwater || "semicircular").toLowerCase();
+      const pcEl = String(shpEl.pier_cap_profile || "curved").toLowerCase();
+      const colCollarEl = shpEl.pier_col_collar !== false;
       for (let i = 1; i < nS; i++) {
         const sl = sls[i], xm = sl.chainage_m, p = (r.piers && r.piers[i - 1]) || pier, b = p.best;
         const ptype = p.ptype || P.pier || "multi";
-        const Di = isT ? D : (Math.max(spanInfo[i - 1].D || D, spanInfo[i].D || D));
-        const yBotDeck = py(sl.frl_m - Di);
-        const brgPx = Math.max(3, Math.min(5, 0.35 * scY));
+        const dLeftDraw = spanDrawDepth(i - 1);
+        const dRightDraw = spanDrawDepth(i);
+        const yTopP = py(sl.frl_m);
+        const yBotLeft = yTopP + Math.max(5, dLeftDraw * scY);
+        const yBotRight = yTopP + Math.max(5, dRightDraw * scY);
+        const yBotDeep = Math.max(yBotLeft, yBotRight);
+
+        // Resolve K-249 per-pier seat levels (from supportLevels or fallback helper)
+        const sofLM = sl.soffit_left_m != null ? Number(sl.soffit_left_m) : +(sl.frl_m - wcT - dLeftDraw).toFixed(3);
+        const sofRM = sl.soffit_right_m != null ? Number(sl.soffit_right_m) : +(sl.frl_m - wcT - dRightDraw).toFixed(3);
+        let zCapL = sl.z_cap_top_left_m != null ? Number(sl.z_cap_top_left_m) : +(sofLM - pedBrgH).toFixed(3);
+        let zCapR = sl.z_cap_top_right_m != null ? Number(sl.z_cap_top_right_m) : +(sofRM - pedBrgH).toFixed(3);
+        let isSteppedP = Boolean(sl.is_stepped_cap);
+        let capStepM = sl.cap_step_m != null ? Number(sl.cap_step_m) : Math.abs(zCapL - zCapR);
+        if (sl.z_cap_top_left_m == null && window.DLComponentShapes && typeof window.DLComponentShapes.resolvePierSeatGeom === "function") {
+          const sg2 = window.DLComponentShapes.resolvePierSeatGeom(sofLM, sofRM, 0.14, 0.14, Math.max(0.15, pedBrgH - 0.14), shpEl.pier_cap_seat_mode, shpEl.pier_cap_step_threshold_mm);
+          zCapL = sg2.z_cap_top_left_m;
+          zCapR = sg2.z_cap_top_right_m;
+          isSteppedP = sg2.is_stepped_cap;
+          capStepM = sg2.cap_step_m;
+        }
+        const brgPx = clamp(0.18 * scY, 2.5, 4.2);
+        const pedMinPx = clamp(Math.max(0.20, pedBrgH - 0.18) * scY, 2.4, 5.5);
+        const yCapTopLow = yBotDeep + brgPx + pedMinPx;
+        const stepVis = isSteppedP && !r.cont && Math.abs(yBotLeft - yBotRight) > 1.2;
+        const yCapTopL = stepVis ? (yBotLeft + brgPx + pedMinPx) : yCapTopLow;
+        const yCapTopR = stepVis ? (yBotRight + brgPx + pedMinPx) : yCapTopLow;
         const capH = ptype === "wall" ? clamp((p.capD || 0.85) * scY, 4.5, 9.5) : ptype === "hammer" ? clamp(1.6 * scY, 7, 15) : clamp((p.capD || 1.4) * scY, 5, 13);
         const pwBase = clamp((b?.d || 1.2) * scX, 6.5, 17);
         const pw = ptype === "wall" ? pwBase : ptype === "hammer" ? clamp(pwBase * 1.05, 7.5, 18) : pwBase;
         const cxP = px(xm);
-        const yShaftTop = yBotDeck + brgPx + capH;
+        const yShaftTop = yCapTopLow + capH;
         const fRes = drawFound(xm, p.fnd, sl.gl_m, { isAbut: false, stemCenterPx: cxP, stemW: pw, foundingRl: sl.founding_rl_m, capTopRl: sl.cap_top_rl_m, minTopY: yShaftTop + 4 });
         s += fRes.svg;
 
-        const capW = Math.min(fRes.w + 4, Math.max(pw + (ptype === "hammer" ? 12 : 7), clamp((b?.bc || 2.2) * scX, 14, 30)));
+        const capW = Math.min(fRes.w + 4, Math.max(pw + (ptype === "hammer" ? 12 : 7), clamp((b?.bc || 2.2) * scX, 14, 32)));
         const shaftH = Math.max(4, fRes.topY - yShaftTop);
         pierMeta.push({ cxP, leftX: Math.min(cxP - capW / 2, fRes.leftX), rightX: Math.max(cxP + capW / 2, fRes.rightX), shaftL: cxP - pw / 2, shaftR: cxP + pw / 2, fRes });
 
-        // Twin bearings for simply supported spans, or single fixed bearing for continuous spans!
+        // Draw Stepped or Level Pier Cap Polygon
+        const xCapL = cxP - capW / 2, xCapR = cxP + capW / 2;
+        if (stepVis) {
+          if (pcEl !== "flat") {
+            const yShL = Math.min(yShaftTop - 1.0, yCapTopL + capH * 0.45);
+            const yShR = Math.min(yShaftTop - 1.0, yCapTopR + capH * 0.45);
+            s += `<polygon points="${xCapL.toFixed(1)},${yCapTopL.toFixed(1)} ${cxP.toFixed(1)},${yCapTopL.toFixed(1)} ${cxP.toFixed(1)},${yCapTopR.toFixed(1)} ${xCapR.toFixed(1)},${yCapTopR.toFixed(1)} ${xCapR.toFixed(1)},${yShR.toFixed(1)} ${(cxP + pw / 2).toFixed(1)},${yShaftTop.toFixed(1)} ${(cxP - pw / 2).toFixed(1)},${yShaftTop.toFixed(1)} ${xCapL.toFixed(1)},${yShL.toFixed(1)}" ${concS}/>`;
+          } else {
+            s += `<polygon points="${xCapL.toFixed(1)},${yCapTopL.toFixed(1)} ${cxP.toFixed(1)},${yCapTopL.toFixed(1)} ${cxP.toFixed(1)},${yCapTopR.toFixed(1)} ${xCapR.toFixed(1)},${yCapTopR.toFixed(1)} ${xCapR.toFixed(1)},${yShaftTop.toFixed(1)} ${xCapL.toFixed(1)},${yShaftTop.toFixed(1)}" ${concS}/>`;
+          }
+          // Subtle step-riser vertical seam highlight
+          s += `<line x1="${cxP.toFixed(1)}" y1="${Math.min(yCapTopL, yCapTopR).toFixed(1)}" x2="${cxP.toFixed(1)}" y2="${Math.max(yCapTopL, yCapTopR).toFixed(1)}" stroke="var(--amber, #b45309)" stroke-width="1.4"/>`;
+        } else if (pcEl !== "flat") {
+          const yShoulder = yCapTopLow + capH * 0.45;
+          s += `<polygon points="${xCapL.toFixed(1)},${yCapTopLow.toFixed(1)} ${xCapR.toFixed(1)},${yCapTopLow.toFixed(1)} ${xCapR.toFixed(1)},${yShoulder.toFixed(1)} ${(cxP + pw / 2).toFixed(1)},${yShaftTop.toFixed(1)} ${(cxP - pw / 2).toFixed(1)},${yShaftTop.toFixed(1)} ${xCapL.toFixed(1)},${yShoulder.toFixed(1)}" ${concS}/>`;
+        } else {
+          s += `<rect x="${xCapL.toFixed(1)}" y="${yCapTopLow.toFixed(1)}" width="${capW.toFixed(1)}" height="${capH.toFixed(1)}" ${concS}/>`;
+        }
+
+        // Twin Pedestals + Bearings seated cleanly at BOTH soffit_left_m and soffit_right_m (0px air gap!)
         if (!r.cont) {
           const bwP = clamp(0.45 * scX, 4, 7.5);
-          s += `<rect x="${(cxP - ejGapPx / 2 - bwP - 0.5).toFixed(1)}" y="${yBotDeck.toFixed(1)}" width="${bwP.toFixed(1)}" height="${brgPx.toFixed(1)}" fill="var(--steelDark)" stroke="var(--sketch)" stroke-width="0.7"/>`;
-          s += `<rect x="${(cxP + ejGapPx / 2 + 0.5).toFixed(1)}" y="${yBotDeck.toFixed(1)}" width="${bwP.toFixed(1)}" height="${brgPx.toFixed(1)}" fill="var(--steelDark)" stroke="var(--sketch)" stroke-width="0.7"/>`;
+          const xBrgL = cxP - ejGapPx / 2 - bwP - 0.5;
+          const xBrgR = cxP + ejGapPx / 2 + 0.5;
+          const pedHLpx = Math.max(1.2, yCapTopL - (yBotLeft + brgPx));
+          const pedHRpx = Math.max(1.2, yCapTopR - (yBotRight + brgPx));
+          s += `<rect x="${(xBrgL - 0.7).toFixed(1)}" y="${(yBotLeft + brgPx).toFixed(1)}" width="${(bwP + 1.4).toFixed(1)}" height="${pedHLpx.toFixed(1)}" ${concS}/>`;
+          s += `<rect x="${(xBrgR - 0.7).toFixed(1)}" y="${(yBotRight + brgPx).toFixed(1)}" width="${(bwP + 1.4).toFixed(1)}" height="${pedHRpx.toFixed(1)}" ${concS}/>`;
+          s += `<rect x="${xBrgL.toFixed(1)}" y="${yBotLeft.toFixed(1)}" width="${bwP.toFixed(1)}" height="${brgPx.toFixed(1)}" fill="var(--steelDark)" stroke="var(--sketch)" stroke-width="0.7"/>`;
+          s += `<rect x="${xBrgR.toFixed(1)}" y="${yBotRight.toFixed(1)}" width="${bwP.toFixed(1)}" height="${brgPx.toFixed(1)}" fill="var(--steelDark)" stroke="var(--sketch)" stroke-width="0.7"/>`;
+          if (stepVis && capStepM > 0.01) {
+            const seatLbl = `L ${f2d(zCapL)} / R ${f2d(zCapR)}`;
+            s += `<text x="${cxP.toFixed(1)}" y="${(yShaftTop + 9.5).toFixed(1)}" font-size="6.4" font-weight="800" text-anchor="middle" fill="#b45309" stroke="var(--panel)" stroke-width="2.2" paint-order="stroke">${escS(seatLbl)}</text>`;
+          }
         } else {
           const bwP = clamp(0.65 * scX, 5.5, 10);
-          s += `<rect x="${(cxP - bwP / 2).toFixed(1)}" y="${yBotDeck.toFixed(1)}" width="${bwP.toFixed(1)}" height="${brgPx.toFixed(1)}" fill="var(--steelDark)" stroke="var(--sketch)" stroke-width="0.8"/>`;
-        }
-        const yCapT = yBotDeck + brgPx;
-        const shpEl = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get() : {};
-        const cwEl = String(shpEl.pier_wall_cutwater || "semicircular").toLowerCase();
-        const pcEl = String(shpEl.pier_cap_profile || "curved").toLowerCase();
-        const colCollarEl = shpEl.pier_col_collar !== false;
-        if (pcEl !== "flat") {
-          const yShoulder = yCapT + capH * 0.45;
-          s += `<polygon points="${(cxP - capW / 2).toFixed(1)},${yCapT.toFixed(1)} ${(cxP + capW / 2).toFixed(1)},${yCapT.toFixed(1)} ${(cxP + capW / 2).toFixed(1)},${yShoulder.toFixed(1)} ${(cxP + pw / 2).toFixed(1)},${yShaftTop.toFixed(1)} ${(cxP - pw / 2).toFixed(1)},${yShaftTop.toFixed(1)} ${(cxP - capW / 2).toFixed(1)},${yShoulder.toFixed(1)}" ${concS}/>`;
-        } else {
-          s += `<rect x="${(cxP - capW / 2).toFixed(1)}" y="${yCapT.toFixed(1)}" width="${capW.toFixed(1)}" height="${capH.toFixed(1)}" ${concS}/>`;
+          const pedHCpx = Math.max(1.2, yCapTopLow - (yBotDeep + brgPx));
+          s += `<rect x="${(cxP - bwP / 2 - 0.8).toFixed(1)}" y="${(yBotDeep + brgPx).toFixed(1)}" width="${(bwP + 1.6).toFixed(1)}" height="${pedHCpx.toFixed(1)}" ${concS}/>`;
+          s += `<rect x="${(cxP - bwP / 2).toFixed(1)}" y="${yBotDeep.toFixed(1)}" width="${bwP.toFixed(1)}" height="${brgPx.toFixed(1)}" fill="var(--steelDark)" stroke="var(--sketch)" stroke-width="0.8"/>`;
         }
         s += `<rect x="${(cxP - pw / 2).toFixed(1)}" y="${yShaftTop.toFixed(1)}" width="${pw.toFixed(1)}" height="${shaftH.toFixed(1)}" ${concS}/>`;
         if (ptype === "wall") {
@@ -1179,14 +1255,14 @@
     for (let i = 0; i < nS; i++) {
       const c1 = x0Geo + spanX[i], c2 = x0Geo + spanX[i + 1], stp = spanInfo[i].type || P.type;
       const spanLenI = spanX[i + 1] - spanX[i];
-      const Di = isT ? D : (spanInfo[i].D || D);
+      const Di = spanDrawDepth(i);
       const cx1 = px(c1), cx2 = px(c2);
       const yC1 = py(sls[i].frl_m), yC2 = py(sls[i + 1].frl_m);
       const slope = (yC2 - yC1) / Math.max(1, cx2 - cx1);
       const gx1 = i === 0 ? cx1 - seatPx : cx1 + (r.cont ? 0 : ejGapPx / 2);
       const gx2 = i === nS - 1 ? cx2 + seatPx : cx2 - (r.cont ? 0 : ejGapPx / 2);
       const y1 = yC1 + (gx1 - cx1) * slope, y2 = yC2 + (gx2 - cx2) * slope;
-      const dPx = i === 0 ? abMeta[0].dPxLoc : (i === nS - 1 ? abMeta[1].dPxLoc : Math.max(5, Di * scY));
+      const dPx = Math.max(5, Di * scY);
       const parH = clamp(0.95 * scY, 3, 6);
       const isSt = STEEL_TYPES.includes(stp) || stp === "truss";
 
@@ -1285,22 +1361,31 @@
       s += dimH(cx1, cx2, axT - 10, spanDimLbl);
     }
 
-    // 7. True IRC:78 Horizontal Maximum Scour Levels (Single-span: Abutment 1.27*d_sm only; Multi-span: Abut 1.27*d_sm -> 2H:1V -> Pier 2.0*d_sm)
+    // 7. True IRC:78 Horizontal Maximum Scour Levels (BUG 8: Crystal-clear Auto vs Manual HFL-datum d_sm & Hard Rock labels!)
     const hasPiersElev = nS > 1 && Boolean(pier);
-    if (P.river && effScourDraw > 0) {
+    const scTrace = (scCtx && scCtx.scour_trace) || null;
+    const isRockElev = Boolean((scCtx && scCtx.isRockBed) || (scTrace && scTrace.is_rock_bed));
+    const dSmDisp = (scTrace && scTrace.d_sm != null) ? +scTrace.d_sm : (scCtx && scCtx.dSmEq != null ? +scCtx.dSmEq : (scCtx && scCtx.laceyDsm != null ? +scCtx.laceyDsm : null));
+    const abMultDisp = (scTrace && scTrace.abut_mult != null) ? scTrace.abut_mult : (P.abutType === "spill" ? 2.0 : 1.27);
+    const allAbDryElev = Boolean(sls.length >= 2 && sls[0].abut_outside_river && sls[sls.length - 1].abut_outside_river);
+    if (P.river && isRockElev) {
+      const yRockBed = clamp(py(scCtx && scCtx.deepestBed != null ? scCtx.deepestBed : bedBase), axT + 14, axB - 13);
+      s += `<text x="${((axL + axR) / 2).toFixed(1)}" y="${clamp(yRockBed + 12, axT + 16, axB - 4).toFixed(1)}" font-size="7.6" font-weight="800" text-anchor="middle" fill="#0f766e" stroke="var(--earth)" stroke-width="2.4" paint-order="stroke">NON-SCOURABLE HARD ROCK BED (0.0 m SCOUR · IRC:78 Cl. 703.2.2.2)</text>`;
+    } else if (P.river && effScourDraw > 0) {
       const sp = scCtx && scCtx.scourProfile;
       const zPierSc = (scCtx && scCtx.pierScourRL != null) ? scCtx.pierScourRL : pierScourZ;
       const zAbutSc = (scCtx && scCtx.abutScourRL != null) ? scCtx.abutScourRL : Math.max(zPierSc, zPierSc + 0.365 * effScourDraw);
       const yPierSc = clamp(py(zPierSc), axT + 14, axB - 13);
       const yAbutSc = clamp(py(zAbutSc), axT + 8, Math.max(axT + 8, yPierSc - 2));
+      const isAutoSc = Boolean(sp && sp.mode === "auto");
 
       if (!hasPiersElev) {
         // Single-span bridge (0 piers): horizontal Abutment/Channel Scour line only — NO bogus PIER SCOUR dip!
         s += `<line x1="${axL}" y1="${yAbutSc.toFixed(1)}" x2="${axR}" y2="${yAbutSc.toFixed(1)}" stroke="var(--red)" stroke-width="1.5" stroke-dasharray="6 3"/>`;
         const midChPx = (abMeta[0].fRes.rightX + abMeta[1].fRes.leftX) / 2;
-        const scSingleTxt = pts
-          ? `ABUT / CHANNEL SCOUR RL ${f2d(zAbutSc)}m${sp && sp.mode === "auto" ? " (1.27 d_sm)" : ""}`
-          : `ABUT / MAX SCOUR (-${f1d(effScourDraw)}m)`;
+        const scSingleTxt = isAutoSc
+          ? `ABUT / CHANNEL MSL ${f2d(zAbutSc)}m (${abMultDisp} d_sm · d_sm=${f2d(dSmDisp || 0)}m)`
+          : `ABUT MSL ${f2d(zAbutSc)}m (-${f1d(effScourDraw)}m bed${dSmDisp != null ? ` · d_sm=${f2d(dSmDisp)}m` : ""})`;
         const scSingleY = clamp(yAbutSc + 11, axT + 14, axB - 3.5);
         s += `<text x="${clamp(midChPx, axL + 110, axR - 110).toFixed(1)}" y="${scSingleY.toFixed(1)}" font-size="7.8" font-weight="800" text-anchor="middle" fill="var(--red)" stroke="var(--earth)" stroke-width="2.6" paint-order="stroke">${escS(scSingleTxt)}</text>`;
       } else {
@@ -1338,13 +1423,17 @@
           : [xToeL, xToeR];
         const pierLblX = clamp((bestBay[0] + bestBay[1]) / 2, axL + 90, axR - 90);
         const pierLblY = clamp(yPierSc + 11, axT + 14, axB - 3.5);
-        const pierLblTxt = pts
-          ? `PIER SCOUR RL ${f2d(zPierSc)}m ${sp && sp.mode === "auto" ? "(2.0 d_sm)" : "(Manual)"}`
-          : `PIER MAX SCOUR (-${f1d(effScourDraw)}m)`;
+        const pierLblTxt = isAutoSc
+          ? `PIER MSL ${f2d(zPierSc)}m (2.0 d_sm · d_sm=${f2d(dSmDisp || 0)}m)`
+          : `PIER MSL ${f2d(zPierSc)}m (-${f1d(effScourDraw)}m bed${dSmDisp != null ? ` · d_sm=${f2d(dSmDisp)}m` : ""})`;
         s += `<text x="${pierLblX.toFixed(1)}" y="${pierLblY.toFixed(1)}" font-size="7.6" font-weight="800" text-anchor="middle" fill="var(--red)" stroke="var(--earth)" stroke-width="2.6" paint-order="stroke">${escS(pierLblTxt)}</text>`;
 
-        // Collision-free ABUT SCOUR RL label placed strictly in widest clear bank bay (never crossing A1/A2/P1 stems!)
-        const abutLblTxt = pts ? `ABUT SCOUR ${f2d(zAbutSc)}m` : `ABUT SCOUR (1.27 d_sm)`;
+        // Collision-free ABUT SCOUR RL label placed strictly in widest clear bank bay (hide/label Dry Bank if both abutments are outside river!)
+        const abutLblTxt = allAbDryElev
+          ? `CHANNEL BANK REF ${f2d(zAbutSc)}m (Abuts Dry Bank)`
+          : (isAutoSc
+              ? `ABUT MSL ${f2d(zAbutSc)}m (${abMultDisp} d_sm)`
+              : `ABUT MSL ${f2d(zAbutSc)}m (${abMultDisp}×d_sm HFL)`);
         const firstPierL = pierMeta.length ? pierMeta[0].leftX - 4 : axR;
         const lastPierR = pierMeta.length ? pierMeta[pierMeta.length - 1].rightX + 4 : axL;
         const bankSlots = [
@@ -1358,7 +1447,7 @@
           : { x1: axL + 4, x2: axL + 90, anchor: "start", xPos: axL + 5 };
         const abLblY = clamp(yAbutSc - 4.5, axT + 12, axB - 16);
         const abLblX = bestBank.xPos != null ? bestBank.xPos : clamp((bestBank.x1 + bestBank.x2) / 2, axL + 48, axR - 52);
-        s += `<text x="${abLblX.toFixed(1)}" y="${abLblY.toFixed(1)}" font-size="7.1" font-weight="800" text-anchor="${bestBank.anchor}" fill="var(--red)" stroke="var(--earth)" stroke-width="2.5" paint-order="stroke">${escS(abutLblTxt)}</text>`;
+        s += `<text x="${abLblX.toFixed(1)}" y="${abLblY.toFixed(1)}" font-size="7.1" font-weight="800" text-anchor="${bestBank.anchor}" fill="${allAbDryElev ? "var(--ink2)" : "var(--red)"}" stroke="var(--earth)" stroke-width="2.5" paint-order="stroke">${escS(abutLblTxt)}</text>`;
       }
     }
     if (P.river && scCtx && scCtx.hfl != null) {
@@ -1634,15 +1723,17 @@
       const hflTxtL = (scCtxL && scCtxL.isSurvey && scCtxL.hfl != null) ? `HFL ${f2d(scCtxL.hfl)} m` : "HFL";
       s += waterTriangle(X(Lt * 0.50), wl, hflTxtL);
     }
-    if (P.river && effScL > 0) {
+    if (P.river && effScL > 0 && !(scCtxL && scCtxL.isRockBed)) {
       const isArchNoPier = t === "arch";
+      const dSmL = scCtxL && (scCtxL.dSmEq ?? scCtxL.laceyDsm);
+      const abMultL = P.abutType === "spill" ? 2.0 : 1.27;
       const scLongPts = isArchNoPier
         ? `${axL},${yScBank.toFixed(1)} ${axR},${yScBank.toFixed(1)}`
         : `${axL},${yScBank.toFixed(1)} ${X(0).toFixed(1)},${yScBank.toFixed(1)} ${X(Lt * 0.18).toFixed(1)},${yScour.toFixed(1)} ${X(Lt * 0.82).toFixed(1)},${yScour.toFixed(1)} ${X(Lt).toFixed(1)},${yScBank.toFixed(1)} ${axR},${yScBank.toFixed(1)}`;
       s += `<polyline points="${scLongPts}" fill="none" stroke="var(--red)" stroke-width="1.5" stroke-dasharray="6 3"/>`;
       const scLblL = isArchNoPier
-        ? (scCtxL && scCtxL.isSurvey && scCtxL.abutScourRL != null ? `ABUT / CHANNEL SCOUR RL ${f2d(scCtxL.abutScourRL)}m (1.27 d_sm)` : `MAX SCOUR (-${f1d(effScL)}m)`)
-        : (scCtxL && scCtxL.isSurvey && scCtxL.pierScourRL != null ? `PIER SCOUR RL ${f2d(scCtxL.pierScourRL)}m ${scCtxL.scourModeEff === "auto" ? "(2.0 d_sm)" : "(Manual)"}` : `PIER MAX SCOUR (-${f1d(effScL)}m)`);
+        ? (scCtxL && scCtxL.abutScourRL != null ? `ABUT MSL ${f2d(scCtxL.abutScourRL)}m (${abMultL} d_sm${dSmL != null ? `, d_sm=${f2d(dSmL)}m` : ""})` : `MAX SCOUR (-${f1d(effScL)}m)`)
+        : (scCtxL && scCtxL.pierScourRL != null ? `PIER MSL ${f2d(scCtxL.pierScourRL)}m ${scCtxL.scourModeEff === "auto" ? `(2.0 d_sm, d_sm=${f2d(dSmL || 0)}m)` : `(-${f1d(effScL)}m bed${dSmL != null ? `, d_sm=${f2d(dSmL)}m` : ""})`}` : `PIER MAX SCOUR (-${f1d(effScL)}m)`);
       const yScLblL = (isArchNoPier ? yScBank : yScour) + 11;
       s += `<text x="${X(Lt * 0.50).toFixed(1)}" y="${Math.min(axB - 3, yScLblL).toFixed(1)}" font-size="8.0" font-weight="800" text-anchor="middle" fill="var(--red)" stroke="var(--earth)" stroke-width="2.5" paint-order="stroke">${escS(scLblL)}</text>`;
     }
@@ -1752,68 +1843,119 @@
     return g;
   }
 
-  // ---------- Pro Foundation Plan & Elevation GAD (with True Survey Scour & Honest Footing Depth) ----------
-  function proFoundSVG(f) {
+  // ---------- Pro Foundation Plan & Elevation GAD (with True Survey Scour, Honest Footing Depth & K-251 Per-Support Context) ----------
+  function proFoundSVG(f, supOpts) {
     if (!f) return "";
+    const opt = (supOpts && typeof supOpts === "object") ? supOpts : null;
     const rLive = (typeof res !== "undefined" && res) ? res : null;
     const scLive = rLive && rLive.siteCtx;
-    const isAbutF = Boolean(
-      rLive && (
-        (rLive.ab && rLive.ab.f === f) ||
-        (rLive.abL && rLive.abL.f === f) ||
-        (rLive.abR && rLive.abR.f === f)
-      )
-    );
-    const pTPlan = String((rLive && rLive.pier && rLive.pier.ptype) || (typeof P !== "undefined" && P && P.pier) || "wall").toLowerCase();
+    const isAbutF = opt && opt.isAbut != null
+      ? Boolean(opt.isAbut)
+      : Boolean(
+          rLive && (
+            (rLive.ab && rLive.ab.f === f) ||
+            (rLive.abL && rLive.abL.f === f) ||
+            (rLive.abR && rLive.abR.f === f)
+          )
+        );
+    const supOv = (opt && opt.ov && typeof opt.ov === "object") ? opt.ov : {};
+    const pierObjUse = (opt && opt.pierObj) || (rLive && rLive.pier) || null;
+    const pTPlan = String(supOv.pier || (pierObjUse && pierObjUse.ptype) || (typeof P !== "undefined" && P && P.pier) || "wall").toLowerCase();
 
-    // [#1] Road CL is Horizontal -> `pw` = Longitudinal along bridge span (X), `ph` = Transverse across bridge width (Y)!
-    // Orient longer pile cap dimension transversely (ph >= pw) regardless of gridFor vs PGROUP nx/ny order, unless user explicitly sets B > L!
+    // [#1] Road CL is Horizontal -> `pw` = Longitudinal along bridge span (X = f.Ly), `ph` = Transverse across bridge width (Y = f.Lx)!
+    // K-250: NEVER auto-flip user's manual pfNl/pfNt or afNl/afNt 90 deg — respect f.ny (along) and f.nx (across) faithfully!
     let pw = f.B || 4, ph = f.Lt || 6, capT = f.tf || 1.2;
     let nPileLong = 2, nPileTrans = 2;
+    let pileCodeInfo = null;
     if (f.kind === "pile") {
-      const rawLx = Number(f.Lx) || 8.7;
-      const rawLy = Number(f.Ly) || 5.1;
-      const rawNx = Math.max(1, Math.round(Number(f.nx) || 3));
-      const rawNy = Math.max(1, Math.round(Number(f.ny) || 2));
-      const userLongWider = isAbutF
-        ? (typeof P !== "undefined" && P && +P.afB > 0 && +P.afL > 0 && +P.afB > +P.afL)
-        : (typeof P !== "undefined" && P && +P.pfB > 0 && +P.pfL > 0 && +P.pfB > +P.pfL);
-      if (userLongWider) {
-        pw = Math.max(rawLx, rawLy);
-        ph = Math.min(rawLx, rawLy);
-        nPileLong = Math.max(rawNx, rawNy);
-        nPileTrans = Math.min(rawNx, rawNy);
+      const dpM = Number(f.Dp || (isAbutF ? 1.0 : 1.2));
+      const shpP0 = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get() : {};
+      const soilKeyF = String((rLive && rLive.soilEff && rLive.soilEff.key) || (typeof P !== "undefined" && P && P.soil) || "medium").toLowerCase();
+      const ovOvhVal = isAbutF ? Number(supOv.afOvh) : Number(supOv.pfOvh);
+      const ovhMmF = (Number.isFinite(ovOvhVal) && ovOvhVal > 0)
+        ? ovOvhVal
+        : ((typeof P !== "undefined" && P && (isAbutF ? +P.afOvh : +P.pfOvh) > 0)
+            ? Number(isAbutF ? P.afOvh : P.pfOvh)
+            : Number(shpP0.pile_edge_overhang_mm || 150));
+      const sFacF = Number(shpP0.pile_spacing_factor || 3.0);
+      const pgF = (window.DLComponentShapes && typeof window.DLComponentShapes.resolvePileCodeGeom === "function")
+        ? window.DLComponentShapes.resolvePileCodeGeom(dpM, soilKeyF, ovhMmF, sFacF)
+        : {
+            sMinM: soilKeyF === "rock" ? +(2.5 * dpM).toFixed(3) : +(3.0 * dpM).toFixed(3),
+            sCodeM: +Math.max(soilKeyF === "rock" ? 2.5 * dpM : 3.0 * dpM, sFacF * dpM).toFixed(3),
+            ovhMinM: +Math.max(0.15, ovhMmF / 1000).toFixed(3),
+            edgeCodeM: +(Math.ceil((0.5 * dpM + Math.max(0.15, ovhMmF / 1000)) * 20 - 1e-6) / 20).toFixed(3),
+            tcMinM: +Math.max(1.5, 1.5 * dpM).toFixed(2),
+          };
+      const isLongTower = Boolean(rLive && rLive.long && !isAbutF);
+      const manNlF = isAbutF ? Number(supOv.afNl != null ? supOv.afNl : (typeof P !== "undefined" && P ? P.afNl : 0)) : Number(supOv.pfNl != null ? supOv.pfNl : (typeof P !== "undefined" && P ? P.pfNl : 0));
+      const manNtF = isAbutF ? Number(supOv.afNt != null ? supOv.afNt : (typeof P !== "undefined" && P ? P.afNt : 0)) : Number(supOv.pfNt != null ? supOv.pfNt : (typeof P !== "undefined" && P ? P.pfNt : 0));
+      const hasManAxisF = (Number.isFinite(manNlF) && manNlF >= 1) || (Number.isFinite(manNtF) && manNtF >= 1);
+      if (isLongTower && !hasManAxisF) {
+        nPileLong = Math.max(1, Math.round(Number(f.nx) || 2));
+        nPileTrans = Math.max(1, Math.round(Number(f.ny) || 3));
+        pw = Number(f.Lx) || ((nPileLong > 1 ? (nPileLong - 1) * pgF.sCodeM : 0) + 2 * pgF.edgeCodeM);
+        ph = Number(f.Ly) || ((nPileTrans > 1 ? (nPileTrans - 1) * pgF.sCodeM : 0) + 2 * pgF.edgeCodeM);
       } else {
-        pw = Math.min(rawLx, rawLy);
-        ph = Math.max(rawLx, rawLy);
-        nPileLong = Math.min(rawNx, rawNy);
-        nPileTrans = Math.max(rawNx, rawNy);
+        nPileLong = Math.max(1, Math.round(Number(f.ny) || 2));
+        nPileTrans = Math.max(1, Math.round(Number(f.nx) || 3));
+        pw = Number(f.Ly) || ((nPileLong > 1 ? (nPileLong - 1) * pgF.sCodeM : 0) + 2 * pgF.edgeCodeM);
+        ph = Number(f.Lx) || ((nPileTrans > 1 ? (nPileTrans - 1) * pgF.sCodeM : 0) + 2 * pgF.edgeCodeM);
       }
-      capT = f.tc || 1.5;
+      capT = f.tc || pgF.tcMinM;
+      const gp = f.groupPhys || null;
+      const ovPitchVal = isAbutF ? Number(supOv.afPitch) : Number(supOv.pfPitch);
+      const sTargetF = (Number.isFinite(ovPitchVal) && ovPitchVal > 0)
+        ? ovPitchVal
+        : ((typeof P !== "undefined" && P && (isAbutF ? +P.afPitch : +P.pfPitch) > 0)
+            ? Number(isAbutF ? P.afPitch : P.pfPitch)
+            : pgF.sCodeM);
+      const sgLong = gp && gp.ny === nPileLong
+        ? gp.sy
+        : (nPileLong > 1 ? Math.min(sTargetF, Math.max(0.05, (pw - 2 * pgF.edgeCodeM) / (nPileLong - 1))) : 0);
+      const sgTrans = gp && gp.nx === nPileTrans
+        ? gp.sx
+        : (nPileTrans > 1 ? Math.min(sTargetF, Math.max(0.05, (ph - 2 * pgF.edgeCodeM) / (nPileTrans - 1))) : 0);
+      const edgeLongAct = nPileLong > 1 ? (pw - (nPileLong - 1) * sgLong) / 2 : pw / 2;
+      const edgeTransAct = nPileTrans > 1 ? (ph - (nPileTrans - 1) * sgTrans) / 2 : ph / 2;
+      const ovhLongM = gp && Number.isFinite(gp.ovhY) ? gp.ovhY : +(edgeLongAct - 0.5 * dpM).toFixed(3);
+      const ovhTransM = gp && Number.isFinite(gp.ovhX) ? gp.ovhX : +(edgeTransAct - 0.5 * dpM).toFixed(3);
+      const sMinReq = gp && Number.isFinite(gp.sMinReq) ? gp.sMinReq : pgF.sMinM;
+      const tcMinReq = gp && Number.isFinite(gp.tcMinReq) ? gp.tcMinReq : pgF.tcMinM;
+      const spViol = (nPileLong > 1 && sgLong < sMinReq - 0.005) || (nPileTrans > 1 && sgTrans < sMinReq - 0.005);
+      const ovhViol = (ovhLongM < 0.15 - 0.002) || (ovhTransM < 0.15 - 0.002);
+      const tcViol = capT < tcMinReq - 0.005;
+      pileCodeInfo = { dpM, pgF, sgLong, sgTrans, ovhLongM, ovhTransM, sMinReq, tcMinReq, spViol, ovhViol, tcViol };
     } else if (f.kind === "well") {
       pw = Math.max(f.capB || 5, f.D || 5);
       ph = Math.max(f.capL || 6, f.Lt || 6, (f.nW || 1) * (f.D || 5) + Math.max(0, (f.nW || 1) - 1) * 1.0 + 0.6);
       capT = f.capT || 1.5;
     }
 
-    // Resolve TRUE active scour depth below local GL (Survey IRC:78 Auto Lacey or Simple Manual)
-    // HYD-12: Dry / outside-river abutments have NO river scour — never draw a red scour line or false "(ABOVE SCOUR!)" alarm!
+    // Resolve TRUE active scour depth below local GL (Survey IRC:78 Auto Lacey, Simple Manual, Hard Rock = 0, or exact per-support sl!)
+    const slExact = (opt && opt.sl) || null;
     const allAbSls = (scLive && Array.isArray(scLive.supportLevels) && scLive.supportLevels.length >= 2)
       ? [scLive.supportLevels[0], scLive.supportLevels[scLive.supportLevels.length - 1]]
       : [];
-    const targetAbSls = !isAbutF ? [] : (
+    const targetAbSls = slExact && isAbutF ? [slExact] : (!isAbutF ? [] : (
       (rLive && rLive.abL && rLive.abL.f === f && (!rLive.abR || rLive.abR.f !== f) && allAbSls.length >= 1)
         ? [allAbSls[0]]
         : ((rLive && rLive.abR && rLive.abR.f === f && (!rLive.abL || rLive.abL.f !== f) && allAbSls.length >= 2)
             ? [allAbSls[1]]
             : allAbSls)
-    );
+    ));
     const allAbutsOutsideOrDry = Boolean(
       isAbutF && targetAbSls.length > 0 && targetAbSls.every(sl => sl && (sl.abut_outside_river === true || sl.scour_rl_m == null))
     );
     let scourVal = 0;
-    if (allAbutsOutsideOrDry) {
+    if (scLive && scLive.isRockBed) {
       scourVal = 0;
+    } else if (allAbutsOutsideOrDry) {
+      scourVal = 0;
+    } else if (slExact && !isAbutF) {
+      scourVal = (slExact.scour_rl_m != null && Number.isFinite(Number(slExact.gl_m)))
+        ? Math.max(0, +((Number(slExact.gl_m) || 0) - Number(slExact.scour_rl_m)).toFixed(2))
+        : 0;
     } else if (scLive && scLive.isSurvey && typeof P !== "undefined" && P && P.river) {
       if (isAbutF && targetAbSls.length) {
         const wetAbSls = targetAbSls.filter(sl => sl && sl.abut_outside_river !== true && sl.scour_rl_m != null);
@@ -1838,15 +1980,13 @@
       scourVal = +P.scour;
     }
 
-    // [#7] Resolve TRUE cap top depth below GL from active supportLevels or f.capTopBelow
+    // [#7] Resolve TRUE cap top depth below GL from active supportLevels (or exact per-support sl)
     let capTopBelowM = f.kind === "well" ? 0.0 : (Number.isFinite(Number(f.capTopBelow)) ? Number(f.capTopBelow) : ((typeof P !== "undefined" && P && P.river) ? 0.0 : 0.5));
-    if (scLive && Array.isArray(scLive.supportLevels) && scLive.supportLevels.length) {
-      const slMatch = isAbutF
-        ? scLive.supportLevels[0]
-        : (scLive.supportLevels.length >= 3 ? scLive.supportLevels[1] : scLive.supportLevels[0]);
-      if (slMatch && slMatch.cap_top_rl_m != null && Number.isFinite(Number(slMatch.cap_top_rl_m)) && Number.isFinite(Number(slMatch.gl_m))) {
-        capTopBelowM = +(Number(slMatch.gl_m) - Number(slMatch.cap_top_rl_m)).toFixed(2);
-      }
+    const slMatch = slExact || (scLive && Array.isArray(scLive.supportLevels) && scLive.supportLevels.length
+      ? (isAbutF ? scLive.supportLevels[0] : (scLive.supportLevels.length >= 3 ? scLive.supportLevels[1] : scLive.supportLevels[0]))
+      : null);
+    if (slMatch && slMatch.cap_top_rl_m != null && Number.isFinite(Number(slMatch.cap_top_rl_m)) && Number.isFinite(Number(slMatch.gl_m))) {
+      capTopBelowM = +(Number(slMatch.gl_m) - Number(slMatch.cap_top_rl_m)).toFixed(2);
     }
 
     const W = 520, H = 250;
@@ -1865,15 +2005,14 @@
     s += `<rect x="${(cx - capWpxP / 2).toFixed(1)}" y="${(cy - capHpxP / 2).toFixed(1)}" width="${capWpxP.toFixed(1)}" height="${capHpxP.toFixed(1)}" fill="url(#dlConcGrad)" stroke="var(--sketch)" stroke-width="1.3"/>`;
 
     if (f.kind === "pile") {
-      // [#2] Compute actual cap-fitted pile pitch so pile circles NEVER protrude outside concrete cap!
-      const dpM = f.Dp || 1.2;
-      const edgeMinM = Math.min(Math.max(0.60, 0.625 * dpM), Math.min(pw, ph) * 0.24);
-      const sgLong = nPileLong > 1 ? Math.min(3 * dpM, Math.max(dpM * 1.05, (pw - 2 * edgeMinM) / (nPileLong - 1))) : 0;
-      const sgTrans = nPileTrans > 1 ? Math.min(3 * dpM, Math.max(dpM * 1.05, (ph - 2 * edgeMinM) / (nPileTrans - 1))) : 0;
-      const rMaxFit = Math.min((capWpxP - 6) / (2 * Math.max(1, nPileLong) + 0.5), (capHpxP - 6) / (2 * Math.max(1, nPileTrans) + 0.5));
+      // K-250: Use true code-compliant pile spacing & edge overhang (>= 0.5D + 150 mm) from pileCodeInfo!
+      const dpM = pileCodeInfo ? pileCodeInfo.dpM : (f.Dp || 1.2);
+      const sgLong = pileCodeInfo ? pileCodeInfo.sgLong : (nPileLong > 1 ? 3 * dpM : 0);
+      const sgTrans = pileCodeInfo ? pileCodeInfo.sgTrans : (nPileTrans > 1 ? 3 * dpM : 0);
+      const rMaxFit = Math.min((capWpxP - 4) / (2 * Math.max(1, nPileLong)), (capHpxP - 4) / (2 * Math.max(1, nPileTrans)));
       const rP = clamp((dpM / 2) * scP, 2.5, Math.max(2.5, rMaxFit));
-      const limX = Math.max(0, capWpxP / 2 - rP - 1.5);
-      const limY = Math.max(0, capHpxP / 2 - rP - 1.5);
+      const limX = Math.max(0, capWpxP / 2 - rP - 1.0);
+      const limY = Math.max(0, capHpxP / 2 - rP - 1.0);
       const nActualP = Math.max(1, Math.round(f.n || (nPileLong * nPileTrans)));
       const ptsPlan = [];
       if (nActualP === 5 && nPileLong === 2 && nPileTrans === 3) {
@@ -1889,8 +2028,9 @@
         if (nActualP < allPts.length) allPts.sort((a, b) => b[2] - a[2]);
         for (let k = 0; k < Math.min(nActualP, allPts.length); k++) ptsPlan.push([allPts[k][0], allPts[k][1]]);
       }
+      const pileStroke = (pileCodeInfo && (pileCodeInfo.spViol || pileCodeInfo.ovhViol)) ? "var(--red)" : "var(--sketch)";
       for (const [px0, py0] of ptsPlan) {
-        s += `<circle cx="${px0.toFixed(1)}" cy="${py0.toFixed(1)}" r="${rP.toFixed(1)}" fill="var(--panel)" stroke="var(--sketch)" stroke-width="1.2"/>`;
+        s += `<circle cx="${px0.toFixed(1)}" cy="${py0.toFixed(1)}" r="${rP.toFixed(1)}" fill="var(--panel)" stroke="${pileStroke}" stroke-width="1.2"/>`;
         s += `<circle cx="${px0.toFixed(1)}" cy="${py0.toFixed(1)}" r="1.4" fill="var(--ink)"/>`;
       }
     } else if (f.kind === "well") {
@@ -1908,8 +2048,8 @@
     }
 
     // [#6] Draw exact 3D-synced Pier or Asymmetric Toe/Heel Abutment Stem Footprint on EVERY Foundation Plan!
-    const tsAbM = Number((rLive && rLive.ab && rLive.ab.ts) || 1.1);
-    const abT = String((typeof P !== "undefined" && P && P.abutType) || "wall").toLowerCase();
+    const tsAbM = Number((opt && opt.abTs) || supOv.abT || (rLive && rLive.ab && rLive.ab.ts) || 1.1);
+    const abT = String((opt && opt.abutType) || supOv.abutType || (typeof P !== "undefined" && P && P.abutType) || "wall").toLowerCase();
     {
       const shpF = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get() : {};
       const swP = clamp(isAbutF ? tsAbM * scP : (pw * scP * 0.24), 7, Math.min(22, capWpxP * 0.36));
@@ -1935,20 +2075,20 @@
       } else {
         const pT = pTPlan;
         const cwF = String(shpF.pier_wall_cutwater || "semicircular").toLowerCase();
-        const dPierM = Number((rLive && rLive.pier && rLive.pier.best && rLive.pier.best.d) || 1.2);
+        const dPierM = Number((supOv.pierD > 0 ? supOv.pierD : 0) || (pierObjUse && pierObjUse.best && pierObjUse.best.d) || 1.2);
         const swTrue = clamp(dPierM * scP, 6.5, capWpxP * 0.45);
         if (pT === "single" || pT === "circ") {
           s += `<circle cx="${cx}" cy="${cy}" r="${(swTrue * 0.5).toFixed(1)}" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="1.2"/>`;
         } else if (pT === "multi") {
-          const ncF = Math.max(2, Math.min(5, Number((rLive && rLive.pier && rLive.pier.nCol) || (typeof P !== "undefined" && P && P.pierCols) || 2)));
-          const capLmF = Number((rLive && rLive.pier && rLive.pier.best && rLive.pier.best.Lcap) || (ph - 1.2));
+          const ncF = Math.max(2, Math.min(6, Number(supOv.pierCols || (pierObjUse && pierObjUse.nCol) || (typeof P !== "undefined" && P && P.pierCols) || 2)));
+          const capLmF = Number((pierObjUse && pierObjUse.best && pierObjUse.best.Lcap) || (ph - 1.2));
           const spanF = clamp((capLmF - dPierM - 1.1) * scP, swTrue * 1.8, hPl - swTrue - 4);
           for (let ic = 0; ic < ncF; ic++) {
             const ycf = cy - spanF / 2 + (ic * spanF) / Math.max(1, ncF - 1);
             s += `<circle cx="${cx}" cy="${ycf.toFixed(1)}" r="${(swTrue * 0.50).toFixed(1)}" fill="var(--concrete)" fill-opacity=".65" stroke="var(--ink)" stroke-width="1.2"/>`;
           }
         } else {
-          const lwTrueM = Number((rLive && rLive.pier && rLive.pier.Lw) || (pT === "hammer" ? Math.min(ph - 1.2, 5.0 + dPierM) : Math.max(dPierM * 2.2, ph - 1.5)));
+          const lwTrueM = Number((pierObjUse && pierObjUse.Lw) || (pT === "hammer" ? Math.min(ph - 1.2, 5.0 + dPierM) : Math.max(dPierM * 2.2, ph - 1.5)));
           const wallLenPx = clamp(lwTrueM * scP, swTrue * 1.6, hPl - 4);
           const rxW = cwF === "square" ? 0 : swTrue / 2;
           if (cwF === "pointed") {
@@ -1964,8 +2104,20 @@
     s += dimH(cx - capWpxP / 2, cx + capWpxP / 2, cy + capHpxP / 2 + 14, `${f2d(pw)} m`);
     s += dimV(cx - capWpxP / 2 - 9, cy - capHpxP / 2, cy + capHpxP / 2, `${f2d(ph)}m`, "l");
     s += `</g>`;
+    if (f.kind === "pile" && pileCodeInfo) {
+      const { dpM, sgLong, sgTrans, ovhLongM, ovhTransM, spViol, ovhViol } = pileCodeInfo;
+      const sMinVis = Math.min(nPileLong > 1 ? sgLong : 99, nPileTrans > 1 ? sgTrans : 99);
+      const sDisp = sMinVis < 90
+        ? `s=${f2d(sMinVis)}m (${f1d(sMinVis / dpM)}D)`
+        : `${nPileLong}×${nPileTrans}`;
+      const ovhMinMm = Math.round(Math.min(ovhLongM, ovhTransM) * 1000);
+      const warnTxt = (spViol ? " · SPACING < MIN!" : "") + (ovhViol ? " · OVH < 150mm!" : "");
+      const codeCol = (spViol || ovhViol) ? "var(--red)" : "var(--ink2)";
+      const yNoteP = skDegF > 0 ? H - 15 : H - 7;
+      s += `<text x="${cx}" y="${yNoteP}" font-size="7.4" font-weight="700" text-anchor="middle" fill="${codeCol}">${escS(`${sDisp} · ovh=${ovhMinMm}mm${warnTxt}`)}</text>`;
+    }
     if (skDegF > 0) {
-      s += `<text x="${cx}" y="${H - 6}" font-size="7.6" font-weight="700" text-anchor="middle" fill="#0284c7">Aligned Parallel to Flow (${f0d(skDegF)}° Skew · Road CL →)</text>`;
+      s += `<text x="${cx}" y="${H - 5}" font-size="7.2" font-weight="700" text-anchor="middle" fill="#0284c7">Aligned Parallel to Flow (${f0d(skDegF)}° Skew · Road CL →)</text>`;
     }
 
     // ELEVATION & STRATA PANEL
@@ -2038,10 +2190,9 @@
     }
 
     if (f.kind === "pile") {
-      // [#2, #3, #7] Cap-fitted pile pitch, PCC strictly between piles, actual shaft length L (plus Le if finite & distinct — NEVER NaN!)
-      const dpM = f.Dp || 1.2;
-      const edgeMinM = Math.min(Math.max(0.60, 0.625 * dpM), pw * 0.24);
-      const sgEl = nPileLong > 1 ? Math.min(3 * dpM, Math.max(dpM * 1.05, (pw - 2 * edgeMinM) / (nPileLong - 1))) : 0;
+      // K-250: True code-compliant pile pitch, PCC strictly between piles, actual shaft length L & cap tc warning if < 1.5D!
+      const dpM = pileCodeInfo ? pileCodeInfo.dpM : (f.Dp || 1.2);
+      const sgEl = pileCodeInfo ? pileCodeInfo.sgLong : (nPileLong > 1 ? 3 * dpM : 0);
       const wP = clamp(dpM * svH, 4.5, Math.min(11, (footWpx - 6) / Math.max(1, nPileLong * 1.25)));
       const rawLenP = shaftBelowM * svV;
       const maxLenP = H - yCapTop - capHpx - 18;
@@ -2060,6 +2211,9 @@
         ? `L=${f1d(shaftBelowM)}m (Le=${f1d(f.Le)})`
         : `L=${f1d(shaftBelowM)}m`;
       s += dimV(sx + footWpx / 2 + 10, yCapTop + capHpx, yCapTop + capHpx + lenP, lenLbl, "r");
+      if (pileCodeInfo && pileCodeInfo.tcViol) {
+        s += `<text x="${sx}" y="${H - 5}" font-size="7.4" font-weight="800" text-anchor="middle" fill="var(--red)">tc=${f2d(capT)}m &lt; 1.5D (${f2d(pileCodeInfo.tcMinReq)}m)!</text>`;
+      }
     } else if (f.kind === "well") {
       // [#5] Draw single OR twin/multi wells in Elevation with 37° curb bevel + bottom plug + non-colliding Df dim!
       const dW = f.D || 5, diW = f.di || Math.max(2, dW - 1.4);

@@ -1116,17 +1116,37 @@ def _component_concrete_prisms_mm(cid: str, p: dict[str, Any]) -> list[dict[str,
         cl = float(p.get("capL", 8500))
         cw = float(p.get("capW", 2100))
         cd = float(p.get("capD", 1600))
+        step_h = max(0.0, float(p.get("capStepH", 0) or 0))
+        is_stepped = step_h > 10.0
+        is_left_step = str(p.get("stepSide") or "right").strip().lower() == "left"
+        d_high = cd + (step_h if is_stepped else 0.0)
+        d_left = d_high if is_left_step else cd
+        d_right = cd if is_left_step else d_high
         d_tip = max(750.0, 0.52 * cd)
         r_half = 0.22 * cl
-        poly = [
-            (-0.5 * cl, cd - d_tip), (-r_half, 0.0), (r_half, 0.0),
-            (0.5 * cl, cd - d_tip), (0.5 * cl, cd), (-0.5 * cl, cd),
-        ]
-        prisms.append({"kind": "extrude_y", "poly_xz": poly, "y0": -0.5 * cw, "y1": 0.5 * cw, "void": False, "tag": "cap"})
+        if is_stepped:
+            poly_l = [
+                (-0.5 * cl, cd - d_tip), (-r_half, 0.0), (r_half, 0.0),
+                (0.5 * cl, cd - d_tip), (0.5 * cl, d_left), (-0.5 * cl, d_left),
+            ]
+            poly_r = [
+                (-0.5 * cl, cd - d_tip), (-r_half, 0.0), (r_half, 0.0),
+                (0.5 * cl, cd - d_tip), (0.5 * cl, d_right), (-0.5 * cl, d_right),
+            ]
+            prisms.append({"kind": "extrude_y", "poly_xz": poly_l, "y0": -0.5 * cw, "y1": 0.0, "void": False, "tag": "cap_left"})
+            prisms.append({"kind": "extrude_y", "poly_xz": poly_r, "y0": 0.0, "y1": 0.5 * cw, "void": False, "tag": "cap_right"})
+        else:
+            poly = [
+                (-0.5 * cl, cd - d_tip), (-r_half, 0.0), (r_half, 0.0),
+                (0.5 * cl, cd - d_tip), (0.5 * cl, cd), (-0.5 * cl, cd),
+            ]
+            prisms.append({"kind": "extrude_y", "poly_xz": poly, "y0": -0.5 * cw, "y1": 0.5 * cw, "void": False, "tag": "cap"})
         # Bearing Pedestals & Bearings aligned 1:1 with live 3D bearings.y_positions_m!
         ped_hw = 0.5 * float(p.get("pedW", 680.0))
-        ped_hl = 0.5 * float(p.get("pedL", 680.0))
-        ped_h = float(p.get("pedH", 350.0))
+        ped_hl_y = 0.5 * min(float(p.get("pedL", 680.0)), max(280.0, 0.44 * cw - 120.0) if is_stepped else float(p.get("pedL", 680.0)))
+        ped_h_def = float(p.get("pedH", 350.0))
+        ped_hl_h = max(120.0, float(p.get("pedHL") or ped_h_def))
+        ped_hr_h = max(120.0, float(p.get("pedHR") or ped_h_def))
         brg_hw = 0.5 * float(p.get("brgW", 450.0))
         brg_hl = 0.5 * float(p.get("brgL", 450.0))
         brg_h = float(p.get("brgH", 150.0))
@@ -1134,15 +1154,23 @@ def _component_concrete_prisms_mm(cid: str, p: dict[str, Any]) -> list[dict[str,
         if isinstance(raw_bys, list) and raw_bys:
             ped_xs = [float(v) for v in raw_bys]
         else:
-            n_ped = 3 if cl < 9500 else 4
-            sp_p = (cl - 1600.0) / max(1, n_ped - 1)
+            n_ped = 4 if cl >= 7500.0 else 3
+            sp_p = (cl - 1500.0) / max(1, n_ped - 1)
             ped_xs = [-0.5 * (n_ped - 1) * sp_p + i * sp_p for i in range(n_ped)]
-        twin_off = float(p.get("pierTwinOff", 450.0))
-        brg_ys = (0.0,) if (p.get("isContinuous") or twin_off < 10.0 or cw < 1500.0) else (-twin_off, +twin_off)
-        for px in ped_xs:
-            for by_c in brg_ys:
-                prisms.append({"kind": "box", "x0": px - ped_hw, "x1": px + ped_hw, "y0": by_c - ped_hl, "y1": by_c + ped_hl, "z0": cd, "z1": cd + ped_h, "void": False, "layer": "BEARING_PED", "tag": "ped"})
-                prisms.append({"kind": "box", "x0": px - brg_hw, "x1": px + brg_hw, "y0": by_c - brg_hl, "y1": by_c + brg_hl, "z0": cd + ped_h, "z1": cd + ped_h + brg_h, "void": False, "layer": "BEARING_PED", "tag": "brg"})
+        twin_off = float(p.get("pierTwinOff", 650.0 if is_stepped else 450.0))
+        if is_stepped:
+            eff_twin = twin_off if twin_off > 50.0 else min(0.28 * cw, max(350.0, 0.25 * cw))
+            eff_twin = min(eff_twin, max(ped_hl_y + 40.0, 0.5 * cw - ped_hl_y - 60.0))
+            for px in ped_xs:
+                for by_c, z_seat, ph_v in ((-eff_twin, d_left, ped_hl_h), (+eff_twin, d_right, ped_hr_h)):
+                    prisms.append({"kind": "box", "x0": px - ped_hw, "x1": px + ped_hw, "y0": by_c - ped_hl_y, "y1": by_c + ped_hl_y, "z0": z_seat, "z1": z_seat + ph_v, "void": False, "layer": "BEARING_PED", "tag": "ped"})
+                    prisms.append({"kind": "box", "x0": px - brg_hw, "x1": px + brg_hw, "y0": by_c - brg_hl, "y1": by_c + brg_hl, "z0": z_seat + ph_v, "z1": z_seat + ph_v + brg_h, "void": False, "layer": "BEARING_PED", "tag": "brg"})
+        else:
+            brg_ys = (0.0,) if (p.get("isContinuous") or twin_off < 10.0 or cw < 1500.0) else (-twin_off, +twin_off)
+            for px in ped_xs:
+                for by_c in brg_ys:
+                    prisms.append({"kind": "box", "x0": px - ped_hw, "x1": px + ped_hw, "y0": by_c - ped_hl_y, "y1": by_c + ped_hl_y, "z0": cd, "z1": cd + ped_h_def, "void": False, "layer": "BEARING_PED", "tag": "ped"})
+                    prisms.append({"kind": "box", "x0": px - brg_hw, "x1": px + brg_hw, "y0": by_c - brg_hl, "y1": by_c + brg_hl, "z0": cd + ped_h_def, "z1": cd + ped_h_def + brg_h, "void": False, "layer": "BEARING_PED", "tag": "brg"})
     elif cid == "pier_rect":
         bx = float(p.get("bx", 1400))
         by = float(p.get("by", 1000))
@@ -1157,11 +1185,11 @@ def _component_concrete_prisms_mm(cid: str, p: dict[str, Any]) -> list[dict[str,
     elif cid == "pile_cap":
         px = float(p.get("pcX", 5400))
         py = float(p.get("pcY", 5400))
-        pd = float(p.get("pcD", 1600))
+        pd = float(p.get("pcD", 1800))
         pdia = float(p.get("pileDia", 1200))
         p_len_full = max(3000.0, float(p.get("pileLen", 12000.0)))
         z_toe = -p_len_full
-        z_embed = min(150.0, 0.25 * pd)
+        z_embed = min(75.0, 0.25 * pd)
         prisms.append({"kind": "box", "x0": -0.5 * px, "x1": 0.5 * px, "y0": -0.5 * py, "y1": 0.5 * py, "z0": 0.0, "z1": pd, "void": False, "tag": "pcap"})
         prisms.append({"kind": "box", "x0": -0.5 * px - 150.0, "x1": 0.5 * px + 150.0, "y0": -0.5 * py - 150.0, "y1": 0.5 * py + 150.0, "z0": -150.0, "z1": 0.0, "void": False, "layer": "PCC_BED", "tag": "pcc"})
         for pdom in get_sub_domain_instances_mm("pile_cap", p, 75.0, "pile_shaft"):
@@ -1337,7 +1365,7 @@ def _default_stack_offsets(comp_list: list[str], params_by_comp: dict[str, dict[
             offsets[fnd] = (0.0, 0.0, 0.0)
             p = params_by_comp[fnd]
             if fnd == "pile_cap":
-                z_cursor = float(p.get("pcD", 1600))
+                z_cursor = float(p.get("pcD", 1800))
             elif fnd == "open_footing":
                 z_cursor = float(p.get("ftD", 1200))
             else:
@@ -1421,6 +1449,7 @@ def _map_bridge_params_to_studio(
     bridge_p: dict[str, Any],
     geo3d: dict[str, Any] | None = None,
     use_abut_fnd: bool = False,
+    pier_index: int | None = None,
 ) -> dict[str, Any]:
     """Map actual live 3D bridge (`geometry_3d` + Stage-1 `P`) 1:1 in millimeters to Studio/Slicer parameters."""
     base = dict(default_spec_for_component(cid)["params"])
@@ -1510,17 +1539,41 @@ def _map_bridge_params_to_studio(
                 "barrel": W,
             })
         elif cid == "pier_cap":
+            pier_sel = pier0
+            if piers:
+                if pier_index is not None and 0 <= int(pier_index) < len(piers):
+                    pier_sel = piers[int(pier_index)]
+                else:
+                    stepped_pier = next((pr for pr in piers if isinstance(pr, dict) and float(pr.get("cap_step_m") or 0.0) > 0.01), None)
+                    if stepped_pier is not None:
+                        pier_sel = stepped_pier
+            cap_step_m = max(0.0, float(pier_sel.get("cap_step_m") or 0.0))
+            step_side_s = str(pier_sel.get("step_side") or "right").strip().lower()
+            if step_side_s not in ("left", "right"):
+                step_side_s = "right"
+            ped_h_m = float(brg.get("ped_h_m") or 0.35)
+            ped_hl_m = float(pier_sel.get("ped_h_left_m") if pier_sel.get("ped_h_left_m") is not None else ped_h_m)
+            ped_hr_m = float(pier_sel.get("ped_h_right_m") if pier_sel.get("ped_h_right_m") is not None else ped_h_m)
+            twin_off_m = float(
+                pier_sel.get("pier_twin_offset_m")
+                if pier_sel.get("pier_twin_offset_m") is not None
+                else (brg.get("pier_twin_offset_m") or (0.65 if cap_step_m > 0.01 else 0.45))
+            )
             base.update({
-                "capL": round(float(pier0.get("cap_l_trans_m") or max(6.4, W / 1000.0 - 0.6)) * 1000.0),
-                "capW": round(float(pier0.get("cap_w_long_m") or 2.20) * 1000.0),
-                "capD": round(float(pier0.get("cap_h_m") or 1.40) * 1000.0),
+                "capL": round(float(pier_sel.get("cap_l_trans_m") or max(6.4, W / 1000.0 - 0.6)) * 1000.0),
+                "capW": round(float(pier_sel.get("cap_w_long_m") or (2.60 if cap_step_m > 0.01 else 2.20)) * 1000.0),
+                "capD": round(float(pier_sel.get("cap_h_m") or 1.40) * 1000.0),
+                "capStepH": round(cap_step_m * 1000.0),
+                "stepSide": step_side_s,
                 "pedW": round(float(brg.get("ped_w_m") or 0.68) * 1000.0),
                 "pedL": round(float(brg.get("ped_l_m") or 0.68) * 1000.0),
-                "pedH": round(float(brg.get("ped_h_m") or 0.35) * 1000.0),
+                "pedH": round(ped_h_m * 1000.0),
+                "pedHL": round(ped_hl_m * 1000.0),
+                "pedHR": round(ped_hr_m * 1000.0),
                 "brgW": round(float(brg.get("brg_w_m") or 0.45) * 1000.0),
                 "brgL": round(float(brg.get("brg_l_m") or 0.45) * 1000.0),
                 "brgH": round(float(brg.get("brg_h_m") or 0.15) * 1000.0),
-                "pierTwinOff": round(float(brg.get("pier_twin_offset_m") or 0.45) * 1000.0),
+                "pierTwinOff": round(twin_off_m * 1000.0),
                 "isContinuous": bool(g.get("continuous")),
             })
             if brg_ys_mm:
@@ -1689,7 +1742,7 @@ def _map_bridge_params_to_studio(
         edge_d = max(0.75 * dp_mm, 750.0)
         cap_x = float(fd_fb.get("cap_l_trans_mm") or 0.0) or ((nt - 1) * pt_mm + 2.0 * edge_d)
         cap_y = float(fd_fb.get("cap_w_long_mm") or 0.0) or ((nl - 1) * pl_mm + 2.0 * edge_d)
-        cap_h = float(fd_fb.get("cap_h_mm") or 0.0) or max(1200.0, round(1.25 * dp_mm / 50.0) * 50.0)
+        cap_h = float(fd_fb.get("cap_h_mm") or 0.0) or max(1500.0, round(1.5 * dp_mm / 50.0) * 50.0)
         p_len_mm = float(fd_fb.get("pile_len_mm") or 0.0) or 12000.0
         if nt > 1 and ((nt - 1) * pt_mm + dp_mm + 200.0 > cap_x):
             pt_mm = max(2.0 * dp_mm, (cap_x - dp_mm - 600.0) / (nt - 1))
@@ -1865,9 +1918,10 @@ def build_3d_assembly_scene(payload: dict[str, Any]) -> dict[str, Any]:
         or (preset == "abutment_assembly")
         or ("abutment" in comp_list and "pier_cap" not in comp_list and "pier_circ" not in comp_list and "pier_rect" not in comp_list)
     )
+    pier_idx_in = payload.get("pier_index") if payload.get("pier_index") is not None else payload.get("pierIndex")
     params_by_comp: dict[str, dict[str, Any]] = {}
     for cid in comp_list:
-        base_p = _map_bridge_params_to_studio(cid, bridge_p, geo3d=geo3d, use_abut_fnd=use_abut_fnd)
+        base_p = _map_bridge_params_to_studio(cid, bridge_p, geo3d=geo3d, use_abut_fnd=use_abut_fnd, pier_index=pier_idx_in)
         if len(comp_list) == 1 and single_params_ov:
             base_p.update({k: v for k, v in single_params_ov.items() if v is not None})
         elif isinstance(params_override_map.get(cid), dict):

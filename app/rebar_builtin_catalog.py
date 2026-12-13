@@ -1,4 +1,4 @@
-"""Design Line Smart Bridge v6.28 — Verified 55-Template Multi-Arrangement Rebar & PSC PT Catalog (K-64 / K-98).
+"""Design Line Smart Bridge v6.91 — Verified 56-Template Multi-Arrangement Rebar & PSC PT Catalog (K-64 / K-98 / K-249 / K-250).
 
 Single source of truth for ALL 13 bridge studio components × 4–6 genuinely distinct real-world
 Indian PWD / NHAI / MoRTH / IRC:112-2020 / IRC:78-2014 / IRC:SP:114-2018 / IS:2502 / SP:34
@@ -9,14 +9,14 @@ bar & post-tensioning arrangements:
   4.  cross_girder  (4 templates: CG-01 .. CG-04)
   5.  solid_slab    (6 templates: SL-01 .. SL-04 RCC + SL-05 Post-Tensioned PSC Slab + SL-06 Composite Deck!)
   6.  box_2cell     (4 templates: BX-01 .. BX-04)
-  7.  pier_cap      (4 templates: PC-01 .. PC-04)
+  7.  pier_cap      (5 templates: PC-01 .. PC-05 — incl. Stepped-Seat Transition Pier Cap PC-05)
   8.  pier_rect     (4 templates: PR-01 .. PR-04)
   9.  pier_circ     (4 templates: CR-01 .. CR-04)
-  10. pile_cap      (4 templates: PL-01 .. PL-04)
+  10. pile_cap      (4 templates: PL-01 .. PL-04 — IRC:78 3.0D Pitch / pcD >= 1.5D / 75 mm Embedment)
   11. open_footing  (4 templates: OF-01 .. OF-04)
   12. well_caisson  (4 templates: WL-01 .. WL-04)
   13. abutment      (4 templates: AB-01 .. AB-04)
-  Total = 55 verified templates.
+  Total = 56 verified templates.
 
 Template #1 of every studio component is its verified default (`isDefault: True`) and feeds
 `rebar_studio_engine.default_spec_for_component(cid)` directly so Python & JS can never drift.
@@ -51,7 +51,7 @@ COMPONENT_DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     "pier_cap": {"capL": 8500, "capW": 2100, "capD": 1600},
     "pier_rect": {"bx": 1400, "by": 1000, "hz": 6000},
     "pier_circ": {"dia": 1400, "hz": 6500},
-    "pile_cap": {"pcX": 5400, "pcY": 5400, "pcD": 1600, "pileDia": 1200, "pileLen": 12000},
+    "pile_cap": {"pcX": 5400, "pcY": 5400, "pcD": 1800, "pileDia": 1200, "pileLen": 12000},
     "open_footing": {"ftX": 4800, "ftY": 8200, "ftD": 1200, "pedW": 1600},
     "well_caisson": {"wellDia": 7000, "steinT": 1100, "wellH": 14000, "capD": 1800},
     "abutment": {"abL": 8400, "abH": 4243, "abT": 1000},
@@ -897,6 +897,38 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
             _ly("PC6", "haunch", "Top Bearing Dispersion Bursting Mesh", "51 (135° Tie)", 10, "spacing", 100, "#a855f7"),
         ],
     ),
+    _tpl(
+        "PC-05", "pier_cap", "pier_cap",
+        "Stepped-Seat Transition Pier Cap (Dual Span Depth · IRC:112 / IRC:78)",
+        "Stepped Transition Cap",
+        "IRC:112-2020 Cl. 10.6 Strut-and-Tie & IRC:78 Transition Pier Cap",
+        "uniform_straight",
+        curtail_share=0.0, cut_min=0.0, cut_max=0.0, cut_ratio=0.0,
+        hook_type="90", stirrup_zone="zoned_3", allowed_dias=[16, 20, 25, 28, 32],
+        concrete_grade="M35", cover=50,
+        desc="Dual-depth stepped-seat transition pier cap (shallow + deep span seat): 2-layer T25 high-bench hogging, Ld-anchored T25 low-bench hogging into raised bench, separate closed 135° stirrup cages on high & low benches, IRC:112 step-riser suspension hangers (PC8) + step-face U-hairpins (PC9), stepped side skin, and twin-row bearing pedestal cages.",
+        default_params_override={
+            "capL": 9200,
+            "capW": 2600,
+            "capD": 1500,
+            "capStepH": 600,
+            "stepSide": "right",
+            "pedHL": 300,
+            "pedHR": 300,
+            "pierTwinOff": 650,
+        },
+        layers=[
+            _ly("PC1A", "main_high", "High-Bench Top Hogging Bars (2 Layers, Raised Seat)", "21 (U-Bar)", 25, "count", 16, "#ef4444"),
+            _ly("PC1B", "main_low", "Low-Bench Top Hogging Bars (Ld Anchored Into Raised Bench)", "21 (U-Bar)", 25, "count", 12, "#06b6d4"),
+            _ly("PC3", "curtailed", "Bottom Tapered Soffit Main Flexural U-Bars", "21 (U-Bar)", 25, "count", 14, "#f59e0b"),
+            _ly("PC4A", "tie_high", "High-Bench Closed 135° YZ Shear Stirrups (Full Depth)", "51 (135° Tie)", 16, "spacing", 110, "#3b82f6", endPitchMm=110, midPitchMm=150, legs=4),
+            _ly("PC4B", "tie_low", "Low-Bench Closed 135° YZ Stirrups (Overlapping Past Riser)", "51 (135° Tie)", 16, "spacing", 110, "#60a5fa", endPitchMm=110, midPitchMm=150, legs=4),
+            _ly("PC8", "step_hanger", "Step-Riser Vertical Suspension / Hanger Closed Stirrups (IRC:112)", "51 (135° Tie)", 16, "spacing", 125, "#f43f5e", endPitchMm=125, midPitchMm=125, legs=2),
+            _ly("PC9", "step_u_bar", "Step-Face Horizontal Hairpin / U-Bars Anchoring Raised Shelf", "21 (U-Bar)", 16, "spacing", 150, "#a855f7"),
+            _ly("PC5", "skin", "Both-Face Stepped Deep-Beam Side Crack-Control Skin Bars", "00 (Straight)", 16, "count", 10, "#10b981"),
+            _ly("PC7", "ped_cage", "Twin-Row Stepped Bearing Pedestal Closed Bursting Cages", "51 (135° Tie)", 12, "spacing", 100, "#ec4899"),
+        ],
+    ),
 
     # =========================================================================
     # 8. pier_rect — RECTANGULAR / WALL RCC PIER (4 ARRANGEMENTS)
@@ -1487,7 +1519,7 @@ def export_js_catalog_file(js_path: Path | None = None) -> Path:
     payload_aliases = json.dumps(LEGACY_TEMPLATE_ALIASES, ensure_ascii=False, indent=2)
     content = (
         "/* AUTO-GENERATED 1:1 FROM app/rebar_builtin_catalog.py — DO NOT HAND-EDIT.\n"
-        " * Design Line Smart Bridge v6.28 — 55 Verified Multi-Arrangement IRC:112 / IS:2502 Templates (13 Components).\n"
+        " * Design Line Smart Bridge v6.91 — 56 Verified Multi-Arrangement IRC:112 / IS:2502 Templates (13 Components).\n"
         " */\n"
         "(function (root) {\n"
         '  "use strict";\n'

@@ -39,6 +39,10 @@
     pier_cap_profile: "curved",
     pier_wall_cutwater: "semicircular",
     pier_col_collar: true,
+    pier_cap_seat_mode: "auto",
+    pier_cap_step_threshold_mm: 400,
+    pile_edge_overhang_mm: 150,
+    pile_spacing_factor: 3.0,
     bearing_style: "auto",
     pedestal_chamfer: true,
     psc_girder_profile: "3zone",
@@ -127,6 +131,7 @@
     wing_len_mode: ["auto", "manual"],
     pier_cap_profile: ["curved", "chamfered", "flat"],
     pier_wall_cutwater: ["semicircular", "pointed", "square"],
+    pier_cap_seat_mode: ["auto", "stepped_cap", "tall_pedestal"],
     bearing_style: ["auto", "pot_ptfe", "spherical", "elastomeric"],
     psc_girder_profile: ["3zone", "uniform"],
     deck_overhang_profile: ["tapered_camber", "flat_uniform"],
@@ -170,6 +175,7 @@
         ["wing_slope_ratio", 1.25, 2.50, 100],
         ["approach_slab_len_m", 0.0, 6.0, 10],
         ["deck_camber_pct", 1.5, 4.0, 10],
+        ["pile_spacing_factor", 2.5, 4.0, 10],
       ].forEach(([k, lo, hi, mul]) => {
         if (raw[k] != null) {
           const nv = Number(raw[k]);
@@ -180,6 +186,8 @@
         ["abut_cap_front_proj_mm", 100, 600],
         ["footing_collar_mm", 150, 350],
         ["wing_top_thk_mm", 300, 600],
+        ["pier_cap_step_threshold_mm", 150, 800],
+        ["pile_edge_overhang_mm", 150, 500],
       ].forEach(([k, lo, hi]) => {
         if (raw[k] != null) {
           const nv = Math.round(Number(raw[k]));
@@ -194,6 +202,69 @@
     });
     out.preset = matched;
     return out;
+  }
+
+  // K-250 (v6.91.0): IRC:78 / IS:2911 Code-Compliant Pile Spacing, Edge Overhang & Cap Depth Helper
+  function resolvePileCodeGeom(dp, soil, ovhMm, sFactor) {
+    const d = Math.max(0.4, Number(dp) || 1.2);
+    const soilKey = String(soil || "medium").trim().toLowerCase();
+    const sMinM = soilKey === "rock" ? +(2.5 * d).toFixed(3) : +(3.0 * d).toFixed(3);
+    const sFacUse = (Number.isFinite(Number(sFactor)) && Number(sFactor) > 0) ? Number(sFactor) : 3.0;
+    const sCodeM = +Math.max(sMinM, sFacUse * d).toFixed(3);
+    const ovhMinM = +Math.max(0.15, ((Number.isFinite(Number(ovhMm)) && Number(ovhMm) > 0) ? Number(ovhMm) : 150) / 1000).toFixed(3);
+    const edgeCodeM = +(Math.ceil((0.5 * d + ovhMinM) * 20 - 1e-6) / 20).toFixed(3);
+    const tcMinM = +Math.max(1.5, 1.5 * d).toFixed(2);
+    return { sMinM, sCodeM, ovhMinM, edgeCodeM, tcMinM };
+  }
+
+  // K-249 (v6.91.0): Stepped-Seat Transition Pier Geometry Helper (Auto Stepped Cap vs Tall Pedestal)
+  function resolvePierSeatGeom(zSofL, zSofR, brgHL, brgHR, pedHMin, mode, threshMm) {
+    const sofL = Number.isFinite(Number(zSofL)) ? Number(zSofL) : (Number.isFinite(Number(zSofR)) ? Number(zSofR) : 100.0);
+    const sofR = Number.isFinite(Number(zSofR)) ? Number(zSofR) : sofL;
+    const bHL = (Number.isFinite(Number(brgHL)) && Number(brgHL) >= 0) ? Number(brgHL) : 0.14;
+    const bHR = (Number.isFinite(Number(brgHR)) && Number(brgHR) >= 0) ? Number(brgHR) : bHL;
+    const pMin = (Number.isFinite(Number(pedHMin)) && Number(pedHMin) > 0.05) ? Number(pedHMin) : 0.30;
+    const m = String(mode || "auto").trim().toLowerCase();
+    const thM = clamp((Number.isFinite(Number(threshMm)) && Number(threshMm) > 0) ? Number(threshMm) : 400, 150, 800) / 1000;
+
+    const z_ped_top_left_m = +(sofL - bHL).toFixed(3);
+    const z_ped_top_right_m = +(sofR - bHR).toFixed(3);
+    const delta_seat_m = +Math.abs(z_ped_top_right_m - z_ped_top_left_m).toFixed(3);
+    const is_transition = delta_seat_m > 0.015;
+    const step_side = !is_transition ? "none" : (z_ped_top_left_m > z_ped_top_right_m ? "left" : "right");
+
+    let is_stepped_cap = false;
+    if (is_transition) {
+      if (m === "stepped_cap") is_stepped_cap = true;
+      else if (m === "tall_pedestal") is_stepped_cap = false;
+      else is_stepped_cap = delta_seat_m > thM + 1e-6;
+    }
+    const seat_mode_eff = !is_transition ? "level" : (is_stepped_cap ? "stepped_cap" : "tall_pedestal");
+
+    const z_cap_top_low_m = +(Math.min(z_ped_top_left_m, z_ped_top_right_m) - pMin).toFixed(3);
+    const cap_step_m = is_stepped_cap ? delta_seat_m : 0.0;
+    const z_cap_top_high_m = +(z_cap_top_low_m + cap_step_m).toFixed(3);
+    const z_cap_top_left_m = is_stepped_cap ? (step_side === "left" ? z_cap_top_high_m : z_cap_top_low_m) : z_cap_top_low_m;
+    const z_cap_top_right_m = is_stepped_cap ? (step_side === "right" ? z_cap_top_high_m : z_cap_top_low_m) : z_cap_top_low_m;
+    const ped_h_left_m = +Math.max(0.05, z_ped_top_left_m - z_cap_top_left_m).toFixed(3);
+    const ped_h_right_m = +Math.max(0.05, z_ped_top_right_m - z_cap_top_right_m).toFixed(3);
+
+    return {
+      z_ped_top_left_m,
+      z_ped_top_right_m,
+      delta_seat_m,
+      is_transition,
+      is_stepped_cap,
+      step_side,
+      cap_step_m,
+      z_cap_top_left_m,
+      z_cap_top_right_m,
+      z_cap_top_low_m,
+      z_cap_top_high_m,
+      ped_h_left_m,
+      ped_h_right_m,
+      seat_mode_eff,
+    };
   }
 
   // Exact JS mirror of Python `compute_auto_abutment_wall_dims` (IRC:78 / MoRTH / SUB01 rules)
@@ -325,6 +396,14 @@
             changed = true;
           }
         }
+      }
+      if (
+        Object.prototype.hasOwnProperty.call(patch, "pier_cap_seat_mode") ||
+        Object.prototype.hasOwnProperty.call(patch, "pier_cap_step_threshold_mm") ||
+        Object.prototype.hasOwnProperty.call(patch, "pile_edge_overhang_mm") ||
+        Object.prototype.hasOwnProperty.call(patch, "pile_spacing_factor")
+      ) {
+        changed = true;
       }
       if (changed) {
         if (typeof calc === "function") calc();
@@ -534,10 +613,17 @@
     if (geo) {
       const p0 = geo.piers && geo.piers[0];
       const a0 = geo.abutments && geo.abutments[0];
+      let soilKey = (geo.soil && String(geo.soil).toLowerCase()) || "medium";
+      try {
+        const pLive = (typeof P === "object" && P) ? P : ((typeof window !== "undefined" && window.P) || {});
+        if (!geo.soil && pLive && pLive.soil) soilKey = String(pLive.soil).toLowerCase();
+      } catch (_) {}
       return {
         bridge_type: geo.bridge_type || "tbeam",
         num_spans: geo.num_spans || 2,
         deck_w_m: (geo.deck && geo.deck.overall_width_m) || 8.5,
+        soil: soilKey,
+        piers: Array.isArray(geo.piers) ? geo.piers : [],
         pier_type: p0 ? p0.pier_type : "multi",
         pier_fnd: p0 && p0.foundation ? p0.foundation.kind : "open",
         pier_fnd_w_m: p0 && p0.foundation ? p0.foundation.cap_w_long_m : 4.2,
@@ -570,6 +656,8 @@
       bridge_type: String(P0.type || "tbeam").toLowerCase(),
       num_spans: Number(P0.spans || 2),
       deck_w_m: 8.5,
+      soil: String(P0.soil || "medium").toLowerCase(),
+      piers: [],
       pier_type: String(P0.pier || "multi").toLowerCase(),
       pier_fnd: String(P0.foundPier || P0.found || "open").toLowerCase(),
       abut_type: String(P0.abutType || "wall").toLowerCase(),
@@ -675,6 +763,51 @@
         fix_patch: { auto_size_rules: true, wing_len_mode: "auto" },
       });
     }
+    // K-249: Warn when Tall Pedestal mode is forced on a transition pier with > 450 mm bearing-seat step
+    let maxDeltaSeatM = 0;
+    if (Array.isArray(ctx.piers) && ctx.piers.length) {
+      ctx.piers.forEach(pr => {
+        if (!pr) return;
+        const dS = Number.isFinite(Number(pr.delta_seat_m))
+          ? Math.abs(Number(pr.delta_seat_m))
+          : (pr.z_soffit_left_m != null && pr.z_soffit_right_m != null
+            ? Math.abs(Number(pr.z_soffit_right_m) - Number(pr.z_soffit_left_m))
+            : (pr.soffit_left_m != null && pr.soffit_right_m != null
+              ? Math.abs(Number(pr.soffit_right_m) - Number(pr.soffit_left_m))
+              : Number(pr.cap_step_m || 0)));
+        if (dS > maxDeltaSeatM) maxDeltaSeatM = dS;
+      });
+    } else {
+      try {
+        const rLive = (typeof res === "object" && res) ? res : ((typeof window !== "undefined" && window.res) || null);
+        const sls = rLive && rLive.siteCtx && Array.isArray(rLive.siteCtx.supportLevels) ? rLive.siteCtx.supportLevels : [];
+        sls.slice(1, -1).forEach(sl => {
+          const dS = sl && Number.isFinite(Number(sl.delta_seat_m))
+            ? Number(sl.delta_seat_m)
+            : (sl && sl.soffit_left_m != null && sl.soffit_right_m != null ? Math.abs(Number(sl.soffit_right_m) - Number(sl.soffit_left_m)) : 0);
+          if (dS > maxDeltaSeatM) maxDeltaSeatM = dS;
+        });
+      } catch (_) {}
+    }
+    if (maxDeltaSeatM > 0.45 && shp.pier_cap_seat_mode === "tall_pedestal") {
+      warns.push({
+        level: "warning",
+        code: "TALL_PEDESTAL_TRANSITION_PIER",
+        title: `Tall Pedestal (${maxDeltaSeatM.toFixed(2)} m step) exceeds 450 mm IRC:78 transition pier limit`,
+        detail: "Tall pedestals (> 450 mm) attract high seismic shear & tension at the bearing seat. Switch to Auto Stepped Pier Cap for monolithic concrete benching.",
+        fix_patch: { pier_cap_seat_mode: "auto" },
+      });
+    }
+    // K-250: Info/Warning if 2.5D pile spacing selected on non-rock strata
+    if ((ctx.pier_fnd === "pile" || ctx.abut_fnd === "pile") && Number(shp.pile_spacing_factor || 3.0) < 3.0 && ctx.soil !== "rock") {
+      warns.push({
+        level: "warning",
+        code: "PILE_SPACING_25D_NON_ROCK",
+        title: "2.5D Pile Spacing is allowed only for end-bearing rock piles (IRC:78 Cl. 709.3.3)",
+        detail: `Current stratum is '${ctx.soil || "medium"}'. Standard friction/soil piles require ≥ 3.0D c/c spacing (enforced automatically by solver).`,
+        fix_patch: { pile_spacing_factor: 3.0 },
+      });
+    }
     return warns;
   }
 
@@ -699,7 +832,7 @@
       return [aBot * hEdge + (hSlp / 3) * (aBot + aTop + Math.sqrt(aBot * aTop)), vFlat];
     }
 
-    let pFndV = 0, pFndFlatV = 0, pCapV = 0, pCapFlatV = 0, pCutV = 0;
+    let pFndV = 0, pFndFlatV = 0, pCapV = 0, pCapFlatV = 0, pCutV = 0, pStepBenchV = 0;
     if (nPiers > 0) {
       const pFW = ctx.pier_fnd_w_m || 4.2, pFL = ctx.pier_fnd_l_m || deckW, pFH = ctx.pier_fnd_h_m || 1.4;
       const pD = ctx.pier_col_dia_m || 1.2, pSH = ctx.pier_shaft_h_m || 5.0;
@@ -723,8 +856,24 @@
           capFac = 1.0 - cantF * (shp.pier_cap_profile === "curved" ? 0.34 : 0.28);
         }
       }
-      pCapV = nPiers * capFlat1 * capFac;
-      pCapFlatV = nPiers * capFlat1;
+      // K-249: Sum stepped-cap bench concrete volume across all geo.piers (or supportLevels fallback)
+      if (Array.isArray(ctx.piers) && ctx.piers.length) {
+        ctx.piers.forEach(pr => {
+          if (!pr || pr.pier_type === "pylon") return;
+          let stepM = Number(pr.cap_step_m || 0);
+          if (!(stepM > 0.01) && pr.z_soffit_left_m != null && pr.z_soffit_right_m != null) {
+            const sg = resolvePierSeatGeom(pr.z_soffit_left_m, pr.z_soffit_right_m, 0.14, 0.14, 0.35, shp.pier_cap_seat_mode, shp.pier_cap_step_threshold_mm);
+            stepM = sg.is_stepped_cap ? sg.cap_step_m : 0;
+          } else if (shp.pier_cap_seat_mode === "tall_pedestal") {
+            stepM = 0;
+          }
+          if (stepM > 0.01) {
+            pStepBenchV += 0.5 * (pr.cap_w_long_m || pCW) * (pr.cap_l_trans_m || pCL) * stepM;
+          }
+        });
+      }
+      pCapV = nPiers * capFlat1 * capFac + pStepBenchV;
+      pCapFlatV = nPiers * capFlat1 + pStepBenchV;
       if (ctx.pier_type === "wall" || ctx.pier_type === "hammer") {
         const rW = 0.5 * pD;
         if (shp.pier_wall_cutwater === "pointed") pCutV = nPiers * (pD * 1.45 * rW) * pSH;
@@ -810,6 +959,7 @@
       preset: shp.preset,
       pier_footings_m3: r2(pFndV),
       pier_caps_m3: r2(pCapV),
+      pier_stepped_bench_m3: r2(pStepBenchV),
       pier_cutwaters_m3: r2(pCutV),
       abut_footings_m3: r2(aFndV),
       abut_caps_m3: r2(aCapV),
@@ -1010,6 +1160,11 @@
       }
 
       if (activeTab === "pier") {
+        const seatMode = draft.pier_cap_seat_mode || "auto";
+        const stepThr = Math.round(Number(draft.pier_cap_step_threshold_mm || 400));
+        const ovhMm = Math.round(Number(draft.pile_edge_overhang_mm || 150));
+        const sFac = Number(draft.pile_spacing_factor || 3.0);
+        const pgPrev12 = resolvePileCodeGeom(1.2, "medium", ovhMm, sFac);
         return `
           <div class="dl-shp-card">
             <div class="dl-shp-card-hdr"><span>Pier Cap Profile &amp; Wall Cutwaters</span><span class="m-badge">IRC:78</span></div>
@@ -1025,6 +1180,52 @@
             ], draft)}
             <div class="dl-shp-toggles">
               <label class="dl-shp-chk"><input type="checkbox" data-bool-key="pier_col_collar" ${draft.pier_col_collar ? "checked" : ""}> Circular Column Base Plinth Collar &amp; Flared Capital</label>
+            </div>
+          </div>
+          <div class="dl-shp-card">
+            <div class="dl-shp-card-hdr"><span>Transition Pier Seat (Varying Spans) &amp; IRC:78 Pile Code Defaults</span><span class="m-badge">IRC:78 Cl. 709</span></div>
+            <div class="dl-shp-ctrl-grid">
+              <div class="dl-shp-ctrl">
+                <div class="dl-shp-ctrl-top">
+                  <span>Transition Pier Seat (Varying Spans)</span>
+                  <span class="dl-shp-ctrl-val">${seatMode === "stepped_cap" ? "Stepped Cap" : seatMode === "tall_pedestal" ? "Tall Pedestal" : `Auto > ${stepThr}mm`}</span>
+                </div>
+                <select data-select-key="pier_cap_seat_mode">
+                  <option value="auto" ${seatMode === "auto" ? "selected" : ""}>Auto: Stepped Cap &gt; ${stepThr}mm</option>
+                  <option value="stepped_cap" ${seatMode === "stepped_cap" ? "selected" : ""}>Always Stepped Cap</option>
+                  <option value="tall_pedestal" ${seatMode === "tall_pedestal" ? "selected" : ""}>Tall Pedestal</option>
+                </select>
+              </div>
+              <div class="dl-shp-ctrl">
+                <div class="dl-shp-ctrl-top">
+                  <span>Stepped Cap Auto Threshold</span>
+                  <span class="dl-shp-ctrl-val">${stepThr} mm</span>
+                </div>
+                <input type="range" min="150" max="800" step="25" value="${stepThr}" data-range-key="pier_cap_step_threshold_mm" ${seatMode !== "auto" ? "disabled" : ""}>
+              </div>
+              <div class="dl-shp-ctrl">
+                <div class="dl-shp-ctrl-top">
+                  <span>Pile Cap Edge Overhang (Clear Beyond Outer Face)</span>
+                  <span class="dl-shp-ctrl-val">${ovhMm} mm (e=${pgPrev12.edgeCodeM.toFixed(2)}m @ Ø1.2m)</span>
+                </div>
+                <select data-select-key="pile_edge_overhang_mm">
+                  <option value="150" ${ovhMm === 150 ? "selected" : ""}>150 mm (IRC:78 Cl. 709.5.1 Min)</option>
+                  <option value="200" ${ovhMm === 200 ? "selected" : ""}>200 mm (Enhanced Cover)</option>
+                  <option value="250" ${ovhMm === 250 ? "selected" : ""}>250 mm (Marine / River Extra Cover)</option>
+                  <option value="300" ${ovhMm === 300 ? "selected" : ""}>300 mm (Heavy Corner Shear Cover)</option>
+                </select>
+              </div>
+              <div class="dl-shp-ctrl">
+                <div class="dl-shp-ctrl-top">
+                  <span>Pile c/c Spacing Factor</span>
+                  <span class="dl-shp-ctrl-val">${sFac.toFixed(1)}D (${pgPrev12.sCodeM.toFixed(2)}m @ Ø1.2m)</span>
+                </div>
+                <select data-select-key="pile_spacing_factor">
+                  <option value="3.0" ${Math.abs(sFac - 3.0) < 0.05 ? "selected" : ""}>3.0D (IRC:78 Cl. 709.3.3 Standard / Friction)</option>
+                  <option value="2.5" ${Math.abs(sFac - 2.5) < 0.05 ? "selected" : ""}>2.5D (End-Bearing / Rock Only)</option>
+                  <option value="3.5" ${Math.abs(sFac - 3.5) < 0.05 ? "selected" : ""}>3.5D (Wide Group Efficiency)</option>
+                </select>
+              </div>
             </div>
           </div>`;
       }
@@ -1216,10 +1417,12 @@
       ov.querySelectorAll("[data-select-key]").forEach(sel => {
         sel.onchange = () => {
           const k = sel.getAttribute("data-select-key");
-          const rawVal = k === "wing_slope_ratio" ? Number(sel.value) : sel.value;
+          const rawVal = (k === "wing_slope_ratio" || k === "pile_edge_overhang_mm" || k === "pile_spacing_factor")
+            ? Number(sel.value)
+            : sel.value;
           const nxt = Object.assign({}, draft, { [k]: rawVal });
           delete nxt.preset;
-          applyLiveDraft(nxt);
+          applyLiveDraft(nxt, { [k]: rawVal });
         };
       });
 
@@ -1237,7 +1440,7 @@
           const vEl = ctrl && ctrl.querySelector(".dl-shp-ctrl-val");
           if (vEl) {
             if (k === "footing_edge_ratio") vEl.textContent = `${nv.toFixed(2)} × H`;
-            else if (k === "footing_collar_mm" || k === "abut_cap_front_proj_mm" || k === "wing_top_thk_mm") vEl.textContent = `${Math.round(nv)} mm`;
+            else if (k === "footing_collar_mm" || k === "abut_cap_front_proj_mm" || k === "wing_top_thk_mm" || k === "pier_cap_step_threshold_mm") vEl.textContent = `${Math.round(nv)} mm`;
             else if (k === "approach_slab_len_m") vEl.textContent = `${nv.toFixed(1)} m`;
             else if (k === "wing_len_manual_m") vEl.textContent = `${nv.toFixed(2)} m (Manual)`;
           }
@@ -1287,6 +1490,8 @@
     PRESETS: PRESETS,
     get: () => Object.assign({}, current),
     computeAutoAbutmentDims,
+    resolvePileCodeGeom,
+    resolvePierSeatGeom,
     validateCombinations,
     computeShapeQuantities,
     set: async function (patch) {

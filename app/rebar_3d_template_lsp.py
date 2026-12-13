@@ -418,8 +418,32 @@ def build_component_3d_concrete_solids(cid: str, params: dict[str, Any] | None =
         L = float(p.get("capL", 8500))
         W = float(p.get("capW", 2100))
         D = float(p.get("capD", 1600))
+        step_h = max(0.0, float(p.get("capStepH", 0) or 0))
+        is_stepped = step_h > 10.0
+        is_left_step = str(p.get("stepSide") or "right").strip().lower() == "left"
+        d_high = D + (step_h if is_stepped else 0.0)
+        d_left = d_high if is_left_step else D
+        d_right = D if is_left_step else d_high
+        ped_hl = max(120.0, float(p.get("pedHL", 250) or 250))
+        ped_hr = max(120.0, float(p.get("pedHR", 250) or 250))
+        twin_off = max(0.0, float(p.get("pierTwinOff", 0) or 0))
         d_tip = max(750.0, 0.52 * D)
         root_h = 0.22 * L
+        n_ped = 4 if L >= 7500.0 else 3
+        sp_p = (L - 1500.0) / max(1, n_ped - 1)
+        if is_stepped:
+            prof_l = [[-root_h, 0.0], [+root_h, 0.0], [+0.5 * L, D - d_tip], [+0.5 * L, d_left], [-0.5 * L, d_left], [-0.5 * L, D - d_tip]]
+            prof_r = [[-root_h, 0.0], [+root_h, 0.0], [+0.5 * L, D - d_tip], [+0.5 * L, d_right], [-0.5 * L, d_right], [-0.5 * L, D - d_tip]]
+            solids.append(_extrude_y("STEPPED_PIER_CAP_L", prof_l, -0.5 * W, 0.0, aci=3))
+            solids.append(_extrude_y("STEPPED_PIER_CAP_R", prof_r, 0.0, 0.5 * W, aci=3))
+            ped_y = min(600.0, max(280.0, 0.44 * W - 120.0))
+            eff_twin = twin_off if twin_off > 50.0 else min(0.28 * W, max(350.0, 0.25 * W))
+            eff_twin = min(eff_twin, max(0.5 * ped_y + 40.0, 0.5 * W - 0.5 * ped_y - 60.0))
+            for i in range(n_ped):
+                px = -0.5 * (n_ped - 1) * sp_p + i * sp_p
+                solids.append(_box(f"BEARING_PEDESTAL_L_{i+1}", px - 325.0, -eff_twin - 0.5 * ped_y, d_left, px + 325.0, -eff_twin + 0.5 * ped_y, d_left + ped_hl, aci=4))
+                solids.append(_box(f"BEARING_PEDESTAL_R_{i+1}", px - 325.0, eff_twin - 0.5 * ped_y, d_right, px + 325.0, eff_twin + 0.5 * ped_y, d_right + ped_hr, aci=4))
+            return solids
         prof_xz = [
             [-root_h, 0.0],
             [+root_h, 0.0],
@@ -429,12 +453,10 @@ def build_component_3d_concrete_solids(cid: str, params: dict[str, Any] | None =
             [-0.5 * L, D - d_tip],
         ]
         solids.append(_extrude_y("TAPERED_PIER_CAP", prof_xz, -0.5 * W, 0.5 * W, aci=3))
-        n_ped = 4 if L >= 7500.0 else 3
-        sp_p = (L - 1500.0) / max(1, n_ped - 1)
         ped_y = min(650.0, 0.34 * W)
         for i in range(n_ped):
             px = -0.5 * (n_ped - 1) * sp_p + i * sp_p
-            solids.append(_box(f"BEARING_PEDESTAL_{i+1}", px - 325.0, -0.5 * ped_y, D, px + 325.0, 0.5 * ped_y, D + 250.0, aci=4))
+            solids.append(_box(f"BEARING_PEDESTAL_{i+1}", px - 325.0, -0.5 * ped_y, D, px + 325.0, 0.5 * ped_y, D + ped_hl, aci=4))
         return solids
 
     if c == "pier_rect":
@@ -448,14 +470,21 @@ def build_component_3d_concrete_solids(cid: str, params: dict[str, Any] | None =
         return solids
 
     if c == "pile_cap":
-        lx, ly, d_pc = float(p.get("pcX", 5400)), float(p.get("pcY", 5400)), float(p.get("pcD", 1600))
+        lx, ly, d_pc = float(p.get("pcX", 5400)), float(p.get("pcY", 5400)), float(p.get("pcD", 1800))
         dp = float(p.get("pileDia", 1200))
         p_len = float(p.get("pileLen", 6000))
         solids.append(_box("PILE_CAP", -0.5 * lx, -0.5 * ly, 0.0, 0.5 * lx, 0.5 * ly, d_pc, aci=3))
-        ox = min(1.25 * dp, 0.5 * lx - 0.85 * dp)
-        oy = min(1.25 * dp, 0.5 * ly - 0.85 * dp)
-        for i, (px, py) in enumerate(((-ox, -oy), (ox, -oy), (-ox, oy), (ox, oy)), 1):
-            solids.append(_cylinder(f"BORED_PILE_{i}", px, py, -p_len, 150.0, 0.5 * dp, 20, aci=4))
+        edge_p = max(0.5 * dp + 150.0, 0.625 * dp)
+        ox = max(0.0, min(1.5 * dp, 0.5 * lx - edge_p))
+        oy = max(0.0, min(1.5 * dp, 0.5 * ly - edge_p))
+        if isinstance(p.get("pileCentersMm"), list) and p["pileCentersMm"]:
+            p_centers = [(float(pt_c[0]), float(pt_c[1])) for pt_c in p["pileCentersMm"]]
+        else:
+            xs_p = [0.0] if ox < 0.65 * dp else [-ox, +ox]
+            ys_p = [0.0] if oy < 0.65 * dp else [-oy, +oy]
+            p_centers = [(px, py) for py in ys_p for px in xs_p]
+        for i, (px, py) in enumerate(p_centers, 1):
+            solids.append(_cylinder(f"BORED_PILE_{i}", px, py, -p_len, 75.0, 0.5 * dp, 20, aci=4))
         return solids
 
     if c == "well_caisson":
@@ -533,6 +562,8 @@ def _spray_group_to_lisp(sg: dict[str, Any]) -> str:
         f'("DUAL_FACE_PAIR" . {1 if sg.get("dual_face_pair") else 0})',
         f'("MIRROR_DOM_X" . {1 if sg.get("mirror_dom_x") else 0})',
         f'("ADAPT_PSCI_3ZONE" . {1 if sg.get("adapt_psci_3zone") else 0})',
+        f'("ADAPT_PIER_CAP_SOFFIT" . {1 if sg.get("adapt_pier_cap_soffit") else 0})',
+        f'("ADAPT_PIER_CAP_STEP" . {1 if sg.get("adapt_pier_cap_step") else 0})',
         f'("BAR_LINE_PTS" . {_pts6_to_lisp(bl.get("points"))})',
         f'("ALT_BAR_LINE_PTS" . {_pts6_to_lisp(sg.get("alt_bar_line"))})',
         f'("PATH_KIND" . {_lsp_str(ap.get("kind", "linear"))})',
@@ -942,6 +973,8 @@ def _parse_spray_3d_list(raw_list: Any) -> list[dict[str, Any]]:
             "dual_face_pair": bool(d.get("DUAL_FACE_PAIR")),
             "mirror_dom_x": bool(d.get("MIRROR_DOM_X")),
             "adapt_psci_3zone": bool(d.get("ADAPT_PSCI_3ZONE")),
+            "adapt_pier_cap_soffit": bool(d.get("ADAPT_PIER_CAP_SOFFIT")),
+            "adapt_pier_cap_step": bool(d.get("ADAPT_PIER_CAP_STEP")),
             "bar_line": {
                 "sub_domain": str(d.get("SUB_DOMAIN") or "full"),
                 "points": pts,
@@ -1029,6 +1062,8 @@ def parse_imported_3d_template_lsp(
         "DIRTWALLT": "dirtWallT", "DIRTWALLH": "dirtWallH",
         "RETURNWALLL": "returnWallL", "RWTOPT": "rwTopT", "RWBOTT": "rwBotT",
         "EDGED": "edgeD", "TOEL": "toeL", "STEMT": "stemT",
+        "CAPSTEPH": "capStepH", "STEPSIDE": "stepSide",
+        "PEDHL": "pedHL", "PEDHR": "pedHR", "PIERTWINOFF": "pierTwinOff",
     })
     for k_up, v in prms_raw.items():
         if v is None:

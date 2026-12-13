@@ -204,7 +204,11 @@ def build_pile_abutment_spec(
             return 0.0
         return x * 1000.0 if x < thr else x
 
-    geo3d_ab = ov.get("geometry_3d") if isinstance(ov.get("geometry_3d"), dict) else None
+    geo3d_ab = (
+        ov.get("geometry_3d")
+        if isinstance(ov.get("geometry_3d"), dict)
+        else (app_res.get("geometry_3d") if isinstance(app_res, dict) and isinstance(app_res.get("geometry_3d"), dict) else None)
+    )
     s_cfg_in = ov.get("component_shapes") if isinstance(ov.get("component_shapes"), dict) else None
     resolved_pab = resolve_bridge_3d_to_2d_state(
         app_P=P, app_res=app_res, geometry_3d=geo3d_ab, component_shapes=s_cfg_in,
@@ -248,7 +252,7 @@ def build_pile_abutment_spec(
     )
     _af_live = resolve_live_foundation_dims(app_P=P, app_res=app_res, geometry_3d=geo3d_ab, is_abut=True)
     _af_key_d = parse_pile_dia_from_found_key(P.get("foundAbut") or P.get("found"))
-    _p_afd_pile = _to_mm(P.get("afD"), thr=20.0) if found_abut == "pile" else 0.0
+    _p_afd_pile = _to_mm(P.get("afD") or P.get("afDia"), thr=20.0) if found_abut == "pile" else 0.0
     if _p_afd_pile > 2500.0:
         _p_afd_pile = 0.0
     _raw_adp = (
@@ -261,19 +265,24 @@ def build_pile_abutment_spec(
     )
     D_pile = round(max(600.0, min(2500.0, _raw_adp)))
 
-    S_pile_long = round(
-        _to_mm(ov.get("S_pile_long") or ov.get("S_pile") or _af_live.get("pitch_long_mm") or P.get("pileSp"), thr=20.0)
-        or (3.0 * D_pile)
+    # K-250 IRC:78 / IS:2911 Code-Compliant Pile Spacing, Overhang (>=150mm), Edge Distance & Cap Floor
+    _soil_str_ab = str(ov.get("soil") or P.get("soil") or P.get("soilType") or P.get("foundSoil") or "").lower()
+    _is_rock_ab = bool(ov.get("is_rock") or ("rock" in _soil_str_ab))
+    _s_min_ab = round((2.5 if _is_rock_ab else 3.0) * D_pile)
+    _ovh_in_ab = _to_mm(
+        ov.get("pile_overhang_mm") or P.get("pileOvh") or P.get("pileOverhang") or P.get("pile_overhang_mm"),
+        thr=10.0,
     )
-    S_pile_trans = round(
-        _to_mm(ov.get("S_pile_trans") or ov.get("S_pile") or _af_live.get("pitch_trans_mm") or P.get("pileSp"), thr=20.0)
-        or S_pile_long
-    )
+    _ovh_min_ab = max(150.0, _ovh_in_ab)
+    _edge_min_ab = float(math.ceil((0.5 * D_pile + _ovh_min_ab) / 50.0) * 50.0)
+
+    _raw_sp_l_ab = _to_mm(ov.get("S_pile_long") or ov.get("S_pile") or _af_live.get("pitch_long_mm") or P.get("pileSp"), thr=20.0)
+    _raw_sp_t_ab = _to_mm(ov.get("S_pile_trans") or ov.get("S_pile") or _af_live.get("pitch_trans_mm") or P.get("pileSp"), thr=20.0)
+    S_pile_long = round(max(_s_min_ab, _raw_sp_l_ab or _s_min_ab))
+    S_pile_trans = round(max(_s_min_ab, _raw_sp_t_ab or S_pile_long))
     S_pile = S_pile_long
-    e_pile = round(
-        _to_mm(ov.get("e_pile") or P.get("pileEdge"), thr=10.0)
-        or max(650.0, round(0.625 * D_pile / 50.0) * 50.0)
-    )
+    _raw_e_ab = _to_mm(ov.get("e_pile") or P.get("pileEdge"), thr=10.0)
+    e_pile = round(max(_edge_min_ab, _raw_e_ab or _edge_min_ab))
 
     # Well Foundation params when found_abut == "well"
     _well_od_cand = (
@@ -325,8 +334,8 @@ def build_pile_abutment_spec(
         N_py = max(1, min(8, int(ov.get("N_py") or P.get("afNt") or (_live_nt if _has_ab_grid else max(3, int(math.ceil((deck_w - 2.0 * e_pile) / S_pile_trans)) + 1)))))
         _auto_Lx = round(max(2.0 * e_pile, (N_px - 1) * S_pile_long + 2.0 * e_pile))
         _auto_Wy = round(max(2.0 * e_pile, (N_py - 1) * S_pile_trans + 2.0 * e_pile))
-        _min_Lx_p = (N_px - 1) * S_pile_long + D_pile + 300.0
-        _min_Wy_p = (N_py - 1) * S_pile_trans + D_pile + 300.0
+        _min_Lx_p = (N_px - 1) * S_pile_long + 2.0 * _edge_min_ab
+        _min_Wy_p = (N_py - 1) * S_pile_trans + 2.0 * _edge_min_ab
         L_pcap_LL = round(_ab_b_in if (_ab_b_in >= _min_Lx_p and (ov.get("L_pcap_LL") or P.get("afB"))) else _auto_Lx)
         W_pcap_TT = round(_ab_l_in if (_ab_l_in >= _min_Wy_p and (ov.get("W_pcap_TT") or P.get("afL"))) else _auto_Wy)
     elif found_abut == "well":
@@ -340,7 +349,8 @@ def build_pile_abutment_spec(
         L_pcap_LL = round(_ab_b_in if _ab_b_in >= 2000.0 else max(5400.0, T_stem + 4500.0))
         W_pcap_TT = round(_ab_l_in if _ab_l_in >= 3000.0 else max(deck_w + 500.0, 8900.0))
 
-    # D_pcap with strict m-to-mm normalization (#22: < 20 -> *1000)
+    # D_pcap with strict m-to-mm normalization (#22: < 20 -> *1000) & K-250 min cap thickness >= max(1500, 1.5*D)
+    _min_ab_cap_h = max(1500.0, float(math.ceil((1.5 * D_pile) / 50.0) * 50.0))
     _raw_d_pcap = (
         _to_mm(ov.get("D_pcap") or ov.get("pcD"), thr=20.0)
         or _to_mm(P.get("afT") or P.get("pcD"), thr=20.0)
@@ -352,7 +362,9 @@ def build_pile_abutment_spec(
         elif found_abut in ("open", "raft"):
             _raw_d_pcap = max(1100.0, round(1.0 * T_stem / 50.0) * 50.0)
         else:
-            _raw_d_pcap = max(1400.0, round(1.5 * D_pile / 50.0) * 50.0)
+            _raw_d_pcap = _min_ab_cap_h
+    if found_abut == "pile":
+        _raw_d_pcap = max(_min_ab_cap_h, _raw_d_pcap)
     D_pcap = round(max(600.0, min(4000.0, _raw_d_pcap)))
 
     L_pile = round(
@@ -377,9 +389,11 @@ def build_pile_abutment_spec(
 
     fck = int(round(float(ov.get("fck_sub") or P.get("fckS") or 35)))
     grade_steel = str(ov.get("grade_steel") or P.get("rebarGrade") or "Fe 500D")
-    cov_pile = 50.0
+    # K-250: 75mm bored pile clear cover per IRC:78 Cl. 709.4 & IRC:112 Table 14.2!
+    cov_pile = 75.0
     cov_pcap = 75.0
     cov_wall = 50.0
+    pile_embed_mm = 75.0  # IS:2911 Cl. 6.12.7 / IRC:78 Cl. 709.5.2
 
     # Foundation Schedule — Disambiguated marks PC1..PC8 (Sheet 01) vs W1..W30 (Sheet 02) (#23)!
     n_piles = int(N_px * N_py) if found_abut == "pile" else 0
@@ -497,6 +511,8 @@ def build_pile_abutment_spec(
         "S_pile_long": S_pile_long,
         "S_pile_trans": S_pile_trans,
         "e_pile": e_pile,
+        "pile_overhang_mm": _ovh_min_ab,
+        "pile_embed_mm": pile_embed_mm,
         "N_px": N_px,
         "N_py": N_py,
         "n_piles": n_piles,
@@ -665,13 +681,14 @@ def build_pile_abutment_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
         z_p_top = min(Dc - cp - 30.0, max(Dc * 0.60, min(1050.0, Dc - cp - 30.0)))
         for px in pile_xs:
             for py in pile_ys:
+                hook_in_len = max(240.0, 12.0 * float(d_pv))  # K-250: >= 12d full anchorage bent radially INWARD!
                 for bi in range(n_pv):
                     ang = bi * (2.0 * math.pi / float(n_pv))
                     bx = px + r_cage * math.cos(ang)
                     by = py + r_cage * math.sin(ang)
-                    # Outward splayed starter hook clamped inside cap boundaries!
-                    hx = max(x0, min(x1, px + (r_cage + 220.0) * math.cos(ang)))
-                    hy = max(y0, min(y1, py + (r_cage + 220.0) * math.sin(ang)))
+                    # K-250: Bend starter hook radially INWARD inside pile core/cap (NEVER outward clipped!)
+                    hx = max(x0, min(x1, px + (r_cage - hook_in_len) * math.cos(ang)))
+                    hy = max(y0, min(y1, py + (r_cage - hook_in_len) * math.sin(ang)))
                     _add("PC6", [(bx, by, -L_sub_full + 75.0), (bx, by, z_p_top), (hx, hy, z_p_top)], d_pv, "#b91c1c")
                 end_z = min(3000.0, L_sub_full * 0.35)
                 z_end_rings = [(-250.0 - k * (end_z - 350.0) / 3.0) for k in range(4)] + [(-L_sub_full + 250.0 + k * (end_z - 350.0) / 2.0) for k in range(3)]
@@ -940,15 +957,27 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
         p_gaps_ll = [(ex0 + 0.5 * ew + dx - pw * 0.5, ex0 + 0.5 * ew + dx + pw * 0.5) for dx in pile_dx_s]
         _draw_broken_pcc_ab(msp, ex0 - 2.0, ex0 + ew + 2.0, ey0, 2.5, p_gaps_ll)
         anch_h_s = min(eh - c_in - 1.2, max(eh * 0.65, 1000.0 * sc))
+        # K-250: True scaled world-mm 75mm pile head embedment (IS:2911 Cl. 6.12.7 / IRC:78 Cl. 709.5.2)
+        embed_mm_ab = float(spec.get("pile_embed_mm") or 75.0)
+        embed_s_ab = embed_mm_ab * sc
+        b_off_ab = max(1.4, (0.5 * Dp - float(spec["cov_pile"]) - 15.0) * sc)
+        hook_in_ab = min(b_off_ab * 0.82, max(2.4, 12.0 * float(spec["d_pile_vert"]) * sc))
         for dx in pile_dx_s:
             pcx = ex0 + 0.5 * ew + dx
-            cad_pl(msp, [(pcx - pw * 0.5, ey0 - p_stub_h), (pcx - pw * 0.5, ey0 + 1.5), (pcx + pw * 0.5, ey0 + 1.5), (pcx + pw * 0.5, ey0 - p_stub_h)], layer="CONC_OUTLINE")
+            cad_pl(msp, [(pcx - pw * 0.5, ey0 - p_stub_h), (pcx - pw * 0.5, ey0 + embed_s_ab), (pcx + pw * 0.5, ey0 + embed_s_ab), (pcx + pw * 0.5, ey0 - p_stub_h)], layer="CONC_OUTLINE")
+            cad_line(msp, pcx - pw * 0.5, ey0 + embed_s_ab, pcx + pw * 0.5, ey0 + embed_s_ab, layer="CONC_HIDDEN")
             cad_jagged_break_line(msp, pcx - pw * 0.60, ey0 - p_stub_h, pcx + pw * 0.60, ey0 - p_stub_h, layer="CONC_OUTLINE")
             cad_line(msp, pcx, ey0 - p_stub_h - 4.0, pcx, ey0 + eh + 8.0, layer="CENTERLINE")
-            # Outward splayed pile hooks >= 1000mm into cap (#24)
-            splay_dx = min(max(3.0, pw * 0.28), max(2.5, 0.5 * ew - abs(dx) - pw * 0.36 - 2.5))
-            cad_pl(msp, [(pcx - pw * 0.36, ey0 - p_stub_h + 2.0), (pcx - pw * 0.36, ey0 + anch_h_s), (pcx - pw * 0.36 - splay_dx, ey0 + anch_h_s)], layer="REBAR_MAIN")
-            cad_pl(msp, [(pcx + pw * 0.36, ey0 - p_stub_h + 2.0), (pcx + pw * 0.36, ey0 + anch_h_s), (pcx + pw * 0.36 + splay_dx, ey0 + anch_h_s)], layer="REBAR_MAIN")
+            # K-250: Pile starter bars bent radially INWARD >= 12d inside pile core/cap (NEVER outward clipped!)
+            cad_pl(msp, [(pcx - b_off_ab, ey0 - p_stub_h + 2.0), (pcx - b_off_ab, ey0 + anch_h_s), (pcx - b_off_ab + hook_in_ab, ey0 + anch_h_s)], layer="REBAR_MAIN")
+            cad_pl(msp, [(pcx + b_off_ab, ey0 - p_stub_h + 2.0), (pcx + b_off_ab, ey0 + anch_h_s), (pcx + b_off_ab - hook_in_ab, ey0 + anch_h_s)], layer="REBAR_MAIN")
+        if pile_dx_s:
+            pcx_em = ex0 + 0.5 * ew + pile_dx_s[-1]
+            cad_leader_arrow(
+                msp, pcx_em + pw * 0.5, ey0 + embed_s_ab,
+                min(ex0 + ew + 6.0, 178.0), ey0 - 8.0, min(ex0 + ew + 10.0, 182.0),
+                [f"{int(embed_mm_ab)}mm PILE EMBED.", "INTO CAP"], h=1.18,
+            )
         cad_dim_v(msp, ey0 - p_stub_h, ey0, ex0 - 11.0, ex0, f"L={int(L_pile)}", left=True, style="AIC_DIM_SM")
     else:
         cad_rect(msp, ex0 - 2.0, ey0 - 2.5, ew + 4.0, 2.5, layer="CONC_HIDDEN")
@@ -1016,14 +1045,17 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
         p_gaps_tt = [(tx0 + 0.5 * tw + dy - pw * 0.5, tx0 + 0.5 * tw + dy + pw * 0.5) for dy in pile_dy_s]
         _draw_broken_pcc_ab(msp, tx0 - 2.0, tx0 + tw + 2.0, ty0, 2.5, p_gaps_tt)
         anch_h_s = min(eh - c_in - 1.2, max(eh * 0.65, 1000.0 * sc))
+        embed_s_tt = float(spec.get("pile_embed_mm") or 75.0) * sc
+        b_off_tt = max(1.4, (0.5 * Dp - float(spec["cov_pile"]) - 15.0) * sc)
+        hook_in_tt = min(b_off_tt * 0.82, max(2.4, 12.0 * float(spec["d_pile_vert"]) * sc))
         for dy in pile_dy_s:
             pcx = tx0 + 0.5 * tw + dy
-            cad_pl(msp, [(pcx - pw * 0.5, ty0 - p_stub_h), (pcx - pw * 0.5, ty0 + 1.5), (pcx + pw * 0.5, ty0 + 1.5), (pcx + pw * 0.5, ty0 - p_stub_h)], layer="CONC_OUTLINE")
+            cad_pl(msp, [(pcx - pw * 0.5, ty0 - p_stub_h), (pcx - pw * 0.5, ty0 + embed_s_tt), (pcx + pw * 0.5, ty0 + embed_s_tt), (pcx + pw * 0.5, ty0 - p_stub_h)], layer="CONC_OUTLINE")
+            cad_line(msp, pcx - pw * 0.5, ty0 + embed_s_tt, pcx + pw * 0.5, ty0 + embed_s_tt, layer="CONC_HIDDEN")
             cad_jagged_break_line(msp, pcx - pw * 0.60, ty0 - p_stub_h, pcx + pw * 0.60, ty0 - p_stub_h, layer="CONC_OUTLINE")
             cad_line(msp, pcx, ty0 - p_stub_h - 4.0, pcx, ty0 + eh + 8.0, layer="CENTERLINE")
-            splay_dy = min(max(3.0, pw * 0.28), max(2.5, 0.5 * tw - abs(dy) - pw * 0.36 - 2.5))
-            cad_pl(msp, [(pcx - pw * 0.36, ty0 - p_stub_h + 2.0), (pcx - pw * 0.36, ty0 + anch_h_s), (pcx - pw * 0.36 - splay_dy, ty0 + anch_h_s)], layer="REBAR_MAIN")
-            cad_pl(msp, [(pcx + pw * 0.36, ty0 - p_stub_h + 2.0), (pcx + pw * 0.36, ty0 + anch_h_s), (pcx + pw * 0.36 + splay_dy, ty0 + anch_h_s)], layer="REBAR_MAIN")
+            cad_pl(msp, [(pcx - b_off_tt, ty0 - p_stub_h + 2.0), (pcx - b_off_tt, ty0 + anch_h_s), (pcx - b_off_tt + hook_in_tt, ty0 + anch_h_s)], layer="REBAR_MAIN")
+            cad_pl(msp, [(pcx + b_off_tt, ty0 - p_stub_h + 2.0), (pcx + b_off_tt, ty0 + anch_h_s), (pcx + b_off_tt - hook_in_tt, ty0 + anch_h_s)], layer="REBAR_MAIN")
     else:
         cad_rect(msp, tx0 - 2.0, ty0 - 2.5, tw + 4.0, 2.5, layer="CONC_HIDDEN")
 
@@ -1189,13 +1221,18 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
         cap5_w = min(76.0, pw5 + 28.0)
         cap5_h = max(24.0, min(40.0, Dc * sc_p5))
         anch5_h = min(cap5_h - 4.0, max(16.0, 1000.0 * sc_p5))
-        b_in = max(2.2, 0.5 * pw5 - 3.2)
-        cad_rect(msp, px_d - 0.5 * pw5, py_d, pw5, 142.0, layer="CONC_OUTLINE")
+        embed5_mm = float(spec.get("pile_embed_mm") or 75.0)
+        embed5_s = embed5_mm * sc_p5
+        b_in = max(2.2, (0.5 * Dp - float(spec["cov_pile"]) - 15.0) * sc_p5)
+        hook5_in = min(b_in * 0.82, max(4.0, 12.0 * float(spec["d_pile_vert"]) * sc_p5))
+        cad_rect(msp, px_d - 0.5 * pw5, py_d, pw5, 139.0 + embed5_s, layer="CONC_OUTLINE")
         cad_rect(msp, px_d - 0.5 * cap5_w, py_d + 139.0, cap5_w, cap5_h, layer="CONC_OUTLINE")
+        cad_line(msp, px_d - 0.5 * pw5, py_d + 139.0 + embed5_s, px_d + 0.5 * pw5, py_d + 139.0 + embed5_s, layer="CONC_HIDDEN")
         cad_jagged_break_line(msp, px_d - 0.5 * pw5 - 3.0, py_d + 72.0, px_d + 0.5 * pw5 + 3.0, py_d + 72.0, layer="CONC_OUTLINE")
-        # Outward splayed starter hooks in View 5
-        cad_pl(msp, [(px_d - b_in, py_d + 4.0), (px_d - b_in, py_d + 139.0 + anch5_h), (px_d - b_in - 8.0, py_d + 139.0 + anch5_h)], layer="REBAR_MAIN")
-        cad_pl(msp, [(px_d + b_in, py_d + 4.0), (px_d + b_in, py_d + 139.0 + anch5_h), (px_d + b_in + 8.0, py_d + 139.0 + anch5_h)], layer="REBAR_MAIN")
+        # K-250: Inward-bent >= 12d starter hooks in View 5 + 75mm embedment callout!
+        cad_pl(msp, [(px_d - b_in, py_d + 4.0), (px_d - b_in, py_d + 139.0 + anch5_h), (px_d - b_in + hook5_in, py_d + 139.0 + anch5_h)], layer="REBAR_MAIN")
+        cad_pl(msp, [(px_d + b_in, py_d + 4.0), (px_d + b_in, py_d + 139.0 + anch5_h), (px_d + b_in - hook5_in, py_d + 139.0 + anch5_h)], layer="REBAR_MAIN")
+        cad_leader_arrow(msp, px_d - 0.5 * pw5, py_d + 139.0 + embed5_s, px_d - 0.5 * cap5_w - 6.0, py_d + 137.0, px_d - 0.5 * cap5_w - 10.0, [f"{int(embed5_mm)}mm PILE EMBED.", "INTO CAP"], h=1.20)
         for y_sp in (116.0, 121.0, 126.0, 131.0, 136.0, 34.0, 48.0, 62.0, 82.0, 96.0, 108.0, 7.0, 12.0, 17.0, 22.0):
             cad_pl(msp, [(px_d - b_in, py_d + y_sp), (px_d + b_in, py_d + y_sp)], layer="REBAR_STIRRUP")
         cad_k185_dist_track_v(msp, px_d, py_d + 114.0, py_d + 138.0)
@@ -1254,7 +1291,7 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
             f"2. STEEL: {spec['grade_steel']} PER IS:1786. MIN BOND = 40D, LAP = 72D (MAX 50% AT ONE SEC).",
             f"3. CLEAR COVER: PILE = {int(spec['cov_pile'])}mm, PILE CAP = {int(spec['cov_pcap'])}mm.",
             "4. ABUTMENT STARTER BARS SHALL BE LEFT IN POSITION WHILE CASTING PILE CAP.",
-            "5. PILE EMBEDMENT INTO PILE CAP = 50mm; PILE REBAR ANCHORAGE = 1000mm.",
+            f"5. PILE EMBEDMENT INTO PILE CAP = {int(spec.get('pile_embed_mm') or 75)}mm (IS:2911 CL. 6.12.7); REBAR ANCHORAGE = 1000mm INWARD.",
             "6. VERIFY VERTICAL & LATERAL PILE CAPACITY BY LOAD TEST PER IS:2911 (PART-1/SEC-2).",
         ]
     y_after = _draw_schedule_table(msp, 558.0, 574.0, [18.0, 16.0, 78.0, 148.0], sched_t, p_rows, row_h=24.0)

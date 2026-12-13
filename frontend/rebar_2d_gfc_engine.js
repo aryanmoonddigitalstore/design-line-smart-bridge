@@ -618,62 +618,164 @@
 
     if (cid === "pier_cap") {
       const L = Number(p.capL || 8500), W = Number(p.capW || 2100), D = Number(p.capD || 1600);
+      const stepH = Math.max(0, Number(p.capStepH || 0));
+      const isStep = stepH > 10;
+      const isLeftStep = String(p.stepSide || "right").trim().toLowerCase() === "left";
+      const DHigh = D + (isStep ? stepH : 0);
+      const DLeft = isLeftStep ? DHigh : D;
+      const DRight = isLeftStep ? D : DHigh;
+      const pedHL = Math.max(120, Number(p.pedHL || 250));
+      const pedHR = Math.max(120, Number(p.pedHR || 250));
+      const twinOff = Math.max(0, Number(p.pierTwinOff || 0));
+      const useTwin = isStep || twinOff > 50;
       const hl = 0.5 * L, hw = 0.5 * W, dTip = Math.max(750, Math.round(0.52 * D)), rHalf = 0.22 * L;
       const xTipSec = -0.38 * L;
       const fracT = clamp((Math.abs(xTipSec) - rHalf) / Math.max(1, hl - rHalf), 0, 1);
       const zSofTip = Math.round(fracT * (D - dTip));
       const dAtTip = D - zSofTip;
-      const elevPoly = [[-hl, D], [hl, D], [hl, D - dTip], [rHalf, 0], [-rHalf, 0], [-hl, D - dTip]];
-      const nPed = L >= 7500 ? 4 : 3, pedH = 250, pedW = 650, pedL = Math.min(650, Math.round(W * 0.34));
+      const nPed = L >= 7500 ? 4 : 3, pedW = 650;
       const spPed = (L - 1500) / Math.max(1, nPed - 1);
       const pedXs = Array.from({ length: nPed }, (_, i) => -0.5 * (nPed - 1) * spPed + i * spPed);
-      const pedElevPolys = pedXs.map(px => rectPoly(px - 0.5 * pedW, D, px + 0.5 * pedW, D + pedH));
-      const pedPlanPolys = pedXs.map(px => rectPoly(px - 0.5 * pedW, -0.5 * pedL, px + 0.5 * pedW, 0.5 * pedL));
+      if (!useTwin) {
+        const pedH = pedHL, pedL = Math.min(650, Math.round(W * 0.34));
+        const elevPoly = [[-hl, D], [hl, D], [hl, D - dTip], [rHalf, 0], [-rHalf, 0], [-hl, D - dTip]];
+        const pedElevPolys = pedXs.map(px => rectPoly(px - 0.5 * pedW, D, px + 0.5 * pedW, D + pedH));
+        const pedPlanPolys = pedXs.map(px => rectPoly(px - 0.5 * pedW, -0.5 * pedL, px + 0.5 * pedW, 0.5 * pedL));
+        return {
+          title: "TAPERED HAMMERHEAD PIER CAP + BEARING PEDESTALS",
+          plan: {
+            title: "PLAN VIEW (PIER CAP TOP & BEARING PEDESTALS)",
+            uAxis: 0, vAxis: 1,
+            outlines: [rectPoly(-hl, -hw, hl, hw)],
+            dashed: [rectPoly(-rHalf, -0.4 * W, rHalf, 0.4 * W), ...pedPlanPolys],
+            dimsH: [
+              { a: -hl, b: hl, v: hw, side: "top", tier: 1, lbl: `CAP L = ${fmtMm(L)}` },
+              { a: -rHalf, b: rHalf, v: -hw, side: "bot", tier: 1, lbl: `ROOT=${fmtMm(2 * rHalf)}` },
+            ],
+            dimsV: [{ a: -hw, b: hw, u: -hl, side: "left", tier: 1, lbl: `W = ${fmtMm(W)}` }],
+            cutA: { u: 0, lbl: "A" },
+            cutB: { u: xTipSec, lbl: "B" },
+          },
+          elevation: {
+            title: "ELEVATION VIEW (TAPERED HAMMERHEAD & PEDESTALS)",
+            uAxis: 0, vAxis: 2,
+            outlines: [elevPoly, ...pedElevPolys],
+            dashed: [],
+            dimsH: [{ a: -hl, b: hl, v: D + pedH, side: "top", tier: 1, lbl: `CAP L = ${fmtMm(L)}` }],
+            dimsV: [
+              { a: 0, b: D, u: -hl, side: "left", tier: 1, lbl: `D=${fmtMm(D)}` },
+              { a: D - dTip, b: D, u: hl, side: "right", tier: 1, lbl: `TIP=${fmtMm(dTip)}` },
+              { a: D, b: D + pedH, u: hl, side: "right", tier: 1, lbl: `PED=${pedH}` },
+            ],
+            cutA: { u: 0, lbl: "A" },
+            cutB: { u: xTipSec, lbl: "B" },
+            zonedAxisLen: L,
+            zonedU0: -hl,
+          },
+          secA: {
+            title: "SECTION A-A (AT PIER SUPPORT ROOT)",
+            normalAxis: 0, coordMm: 0, bandMm: 220, uAxis: 1, vAxis: 2,
+            outlines: [rectPoly(-hw, 0, hw, D), rectPoly(-0.5 * pedL, D, 0.5 * pedL, D + pedH)], voids: [],
+            dimsH: [{ a: -hw, b: hw, v: D + pedH, side: "top", tier: 1, lbl: `W = ${fmtMm(W)}` }],
+            dimsV: [{ a: 0, b: D, u: -hw, side: "left", tier: 1, lbl: `D = ${fmtMm(D)}` }],
+          },
+          secB: {
+            title: "SECTION B-B (AT CANTILEVER TAPER)",
+            normalAxis: 0, coordMm: xTipSec, bandMm: 220, uAxis: 1, vAxis: 2,
+            outlines: [rectPoly(-hw, zSofTip, hw, D)], voids: [],
+            dimsH: [{ a: -hw, b: hw, v: D, side: "top", tier: 1, lbl: `W = ${fmtMm(W)}` }],
+            dimsV: [{ a: zSofTip, b: D, u: -hw, side: "left", tier: 1, lbl: `d = ${fmtMm(dAtTip)}` }],
+            forceChangeReason: `Tapered cantilever depth reduces from ${fmtMm(D)} mm (root) to ${fmtMm(dAtTip)} mm`,
+          },
+        };
+      }
+      const pedL = Math.min(600, Math.max(280, Math.round(0.44 * W - 120)));
+      let effTwin = twinOff > 50 ? twinOff : Math.min(0.28 * W, Math.max(350, 0.25 * W));
+      effTwin = Math.min(effTwin, Math.max(0.5 * pedL + 40, 0.5 * W - 0.5 * pedL - 60));
+      const maxTopZ = Math.max(DLeft + pedHL, DRight + pedHR);
+      const elevPoly = [[-hl, DHigh], [hl, DHigh], [hl, D - dTip], [rHalf, 0], [-rHalf, 0], [-hl, D - dTip]];
+      const pedElevL = pedXs.map(px => rectPoly(px - 0.5 * pedW, DLeft, px + 0.5 * pedW, DLeft + pedHL));
+      const pedElevR = pedXs.map(px => rectPoly(px - 0.5 * pedW, DRight, px + 0.5 * pedW, DRight + pedHR));
+      const pedPlanL = pedXs.map(px => rectPoly(px - 0.5 * pedW, -effTwin - 0.5 * pedL, px + 0.5 * pedW, -effTwin + 0.5 * pedL));
+      const pedPlanR = pedXs.map(px => rectPoly(px - 0.5 * pedW, effTwin - 0.5 * pedL, px + 0.5 * pedW, effTwin + 0.5 * pedL));
+      const secACap = isStep ? [[-hw, 0], [hw, 0], [hw, DRight], [0, DRight], [0, DLeft], [-hw, DLeft]] : rectPoly(-hw, 0, hw, D);
+      const secBCap = isStep ? [[-hw, zSofTip], [hw, zSofTip], [hw, DRight], [0, DRight], [0, DLeft], [-hw, DLeft]] : rectPoly(-hw, zSofTip, hw, D);
       return {
-        title: "TAPERED HAMMERHEAD PIER CAP + BEARING PEDESTALS",
+        title: isStep ? "STEPPED-SEAT TRANSITION PIER CAP + TWIN BEARING PEDESTALS" : "TWIN-SEAT HAMMERHEAD PIER CAP + BEARING PEDESTALS",
         plan: {
-          title: "PLAN VIEW (PIER CAP TOP & BEARING PEDESTALS)",
+          title: isStep ? "PLAN VIEW (STEPPED BENCH LINE & TWIN PEDESTAL ROWS)" : "PLAN VIEW (PIER CAP TOP & TWIN PEDESTAL ROWS)",
           uAxis: 0, vAxis: 1,
           outlines: [rectPoly(-hl, -hw, hl, hw)],
-          dashed: [rectPoly(-rHalf, -0.4 * W, rHalf, 0.4 * W), ...pedPlanPolys],
+          dashed: [rectPoly(-rHalf, -0.4 * W, rHalf, 0.4 * W), ...(isStep ? [[[-hl, 0], [hl, 0]]] : []), ...pedPlanL, ...pedPlanR],
           dimsH: [
             { a: -hl, b: hl, v: hw, side: "top", tier: 1, lbl: `CAP L = ${fmtMm(L)}` },
             { a: -rHalf, b: rHalf, v: -hw, side: "bot", tier: 1, lbl: `ROOT=${fmtMm(2 * rHalf)}` },
           ],
-          dimsV: [{ a: -hw, b: hw, u: -hl, side: "left", tier: 1, lbl: `W = ${fmtMm(W)}` }],
+          dimsV: [
+            { a: -hw, b: hw, u: -hl, side: "left", tier: 1, lbl: `W = ${fmtMm(W)}` },
+            { a: -effTwin, b: effTwin, u: hl, side: "right", tier: 1, lbl: `BRG C/C=${fmtMm(2 * effTwin)}` },
+          ],
           cutA: { u: 0, lbl: "A" },
           cutB: { u: xTipSec, lbl: "B" },
         },
         elevation: {
-          title: "ELEVATION VIEW (TAPERED HAMMERHEAD & PEDESTALS)",
+          title: isStep ? "ELEVATION VIEW (STEPPED TRANSITION CAP & DUAL PEDESTALS)" : "ELEVATION VIEW (HAMMERHEAD & TWIN PEDESTALS)",
           uAxis: 0, vAxis: 2,
-          outlines: [elevPoly, ...pedElevPolys],
-          dashed: [],
-          dimsH: [{ a: -hl, b: hl, v: D + pedH, side: "top", tier: 1, lbl: `CAP L = ${fmtMm(L)}` }],
-          dimsV: [
-            { a: 0, b: D, u: -hl, side: "left", tier: 1, lbl: `D=${fmtMm(D)}` },
-            { a: D - dTip, b: D, u: hl, side: "right", tier: 1, lbl: `TIP=${fmtMm(dTip)}` },
-            { a: D, b: D + pedH, u: hl, side: "right", tier: 1, lbl: `PED=${pedH}` },
-          ],
+          outlines: [elevPoly, ...pedElevL, ...pedElevR],
+          dashed: isStep ? [[[-hl, D], [hl, D]]] : [],
+          dimsH: [{ a: -hl, b: hl, v: maxTopZ, side: "top", tier: 1, lbl: `CAP L = ${fmtMm(L)}` }],
+          dimsV: isStep
+            ? [
+                { a: 0, b: DHigh, u: -hl, side: "left", tier: 1, lbl: `D_HI=${fmtMm(DHigh)}` },
+                { a: 0, b: D, u: -hl, side: "left", tier: 2, lbl: `D_LO=${fmtMm(D)}` },
+                { a: D, b: DHigh, u: hl, side: "right", tier: 1, lbl: `STEP=${fmtMm(stepH)}` },
+                { a: D - dTip, b: D, u: hl, side: "right", tier: 2, lbl: `TIP=${fmtMm(dTip)}` },
+              ]
+            : [
+                { a: 0, b: D, u: -hl, side: "left", tier: 1, lbl: `D=${fmtMm(D)}` },
+                { a: D - dTip, b: D, u: hl, side: "right", tier: 1, lbl: `TIP=${fmtMm(dTip)}` },
+                { a: D, b: D + Math.max(pedHL, pedHR), u: hl, side: "right", tier: 1, lbl: `PED=${Math.round(Math.max(pedHL, pedHR))}` },
+              ],
           cutA: { u: 0, lbl: "A" },
           cutB: { u: xTipSec, lbl: "B" },
           zonedAxisLen: L,
           zonedU0: -hl,
         },
         secA: {
-          title: "SECTION A-A (AT PIER SUPPORT ROOT)",
+          title: isStep ? "SECTION A-A (STEPPED BENCH ROOT & TWIN PEDESTALS)" : "SECTION A-A (PIER SUPPORT ROOT & TWIN PEDESTALS)",
           normalAxis: 0, coordMm: 0, bandMm: 220, uAxis: 1, vAxis: 2,
-          outlines: [rectPoly(-hw, 0, hw, D), rectPoly(-0.5 * pedL, D, 0.5 * pedL, D + pedH)], voids: [],
-          dimsH: [{ a: -hw, b: hw, v: D + pedH, side: "top", tier: 1, lbl: `W = ${fmtMm(W)}` }],
-          dimsV: [{ a: 0, b: D, u: -hw, side: "left", tier: 1, lbl: `D = ${fmtMm(D)}` }],
+          outlines: [
+            secACap,
+            rectPoly(-effTwin - 0.5 * pedL, DLeft, -effTwin + 0.5 * pedL, DLeft + pedHL),
+            rectPoly(effTwin - 0.5 * pedL, DRight, effTwin + 0.5 * pedL, DRight + pedHR),
+          ],
+          voids: [],
+          dimsH: [
+            { a: -hw, b: hw, v: maxTopZ, side: "top", tier: 1, lbl: `W = ${fmtMm(W)}` },
+            { a: -effTwin, b: effTwin, v: 0, side: "bot", tier: 1, lbl: `BRG C/C=${fmtMm(2 * effTwin)}` },
+          ],
+          dimsV: isStep
+            ? [
+                { a: 0, b: DLeft, u: -hw, side: "left", tier: 1, lbl: `D_L=${fmtMm(DLeft)}` },
+                { a: 0, b: DRight, u: hw, side: "right", tier: 1, lbl: `D_R=${fmtMm(DRight)}` },
+                { a: D, b: DHigh, u: hw, side: "right", tier: 2, lbl: `STEP=${fmtMm(stepH)}` },
+              ]
+            : [{ a: 0, b: D, u: -hw, side: "left", tier: 1, lbl: `D = ${fmtMm(D)}` }],
         },
         secB: {
-          title: "SECTION B-B (AT CANTILEVER TAPER)",
+          title: isStep ? "SECTION B-B (STEPPED CANTILEVER TAPER)" : "SECTION B-B (AT CANTILEVER TAPER)",
           normalAxis: 0, coordMm: xTipSec, bandMm: 220, uAxis: 1, vAxis: 2,
-          outlines: [rectPoly(-hw, zSofTip, hw, D)], voids: [],
-          dimsH: [{ a: -hw, b: hw, v: D, side: "top", tier: 1, lbl: `W = ${fmtMm(W)}` }],
-          dimsV: [{ a: zSofTip, b: D, u: -hw, side: "left", tier: 1, lbl: `d = ${fmtMm(dAtTip)}` }],
-          forceChangeReason: `Tapered cantilever depth reduces from ${fmtMm(D)} mm (root) to ${fmtMm(dAtTip)} mm`,
+          outlines: [secBCap], voids: [],
+          dimsH: [{ a: -hw, b: hw, v: DHigh, side: "top", tier: 1, lbl: `W = ${fmtMm(W)}` }],
+          dimsV: isStep
+            ? [
+                { a: zSofTip, b: DLeft, u: -hw, side: "left", tier: 1, lbl: `d_L=${fmtMm(DLeft - zSofTip)}` },
+                { a: zSofTip, b: DRight, u: hw, side: "right", tier: 1, lbl: `d_R=${fmtMm(DRight - zSofTip)}` },
+              ]
+            : [{ a: zSofTip, b: D, u: -hw, side: "left", tier: 1, lbl: `d = ${fmtMm(dAtTip)}` }],
+          forceChangeReason: isStep
+            ? `Stepped transition cap: low bench ${fmtMm(D)} mm / raised bench ${fmtMm(DHigh)} mm (step ${fmtMm(stepH)} mm)`
+            : `Tapered cantilever depth reduces from ${fmtMm(D)} mm (root) to ${fmtMm(dAtTip)} mm`,
         },
       };
     }
@@ -757,14 +859,15 @@
     }
 
     if (cid === "pile_cap") {
-      const pcX = Number(p.pcX || 5400), pcY = Number(p.pcY || 5400), pcD = Number(p.pcD || 1600);
+      const pcX = Number(p.pcX || 5400), pcY = Number(p.pcY || 5400), pcD = Number(p.pcD || 1800);
       const pDia = Number(p.pileDia || 1200);
       const realPileLen = Number(p.pileLen || 3200);
       const visPileLen = Math.min(realPileLen, 3200);
       const isPileTrunc = realPileLen > visPileLen + 1;
       const hx = 0.5 * pcX, hy = 0.5 * pcY, pr = 0.5 * pDia;
-      let poX = Math.max(0, Math.min(1.25 * pDia, hx - 0.85 * pDia));
-      let poY = Math.max(0, Math.min(1.25 * pDia, hy - 0.85 * pDia));
+      const edgeP = Math.max(0.5 * pDia + 150, 0.625 * pDia);
+      let poX = Math.max(0, Math.min(1.5 * pDia, hx - edgeP));
+      let poY = Math.max(0, Math.min(1.5 * pDia, hy - edgeP));
       if (poX < 0.65 * pDia) poX = 0;
       if (poY < 0.65 * pDia) poY = 0;
       const xsDef = poX <= 1e-6 ? [0] : [-poX, poX];
@@ -776,7 +879,7 @@
         : defCenters;
       const uniqX = Array.from(new Set(centers.map(c => Math.round(c[0] * 10) / 10))).sort((a, b) => a - b);
       const uniqY = Array.from(new Set(centers.map(c => Math.round(c[1] * 10) / 10))).sort((a, b) => a - b);
-      const zEmbed = Math.min(150, 0.25 * pcD);
+      const zEmbed = Math.min(75, 0.25 * pcD);
       const elevOut = [rectPoly(-hx, 0, hx, pcD), ...uniqX.map(cx => rectPoly(cx - pr, -visPileLen, cx + pr, 0))];
       const elevDash = uniqX.map(cx => rectPoly(cx - pr, 0, cx + pr, zEmbed));
       const breakLinesH = isPileTrunc ? uniqX.map(cx => ({ u0: cx - pr, u1: cx + pr, v: -visPileLen })) : [];
@@ -1739,13 +1842,13 @@
     if (cadCfg && cadCfg.plot_theme === "monochrome_ctb") return isDark ? "#e2e8f0" : "#111827";
     const r = String(role || "main").toLowerCase();
     if (r === "pt_tendon") return "#d946ef";
-    if (["tie", "diamond_tie", "bulb_link", "end_burst", "stirrup", "ped_tie", "cap_tie", "hinge_hoop", "ped_cage", "cap_grid"].includes(r)) {
+    if (["tie", "tie_high", "tie_low", "step_hanger", "diamond_tie", "bulb_link", "end_burst", "stirrup", "ped_tie", "cap_tie", "hinge_hoop", "ped_cage", "cap_grid"].includes(r)) {
       return (cadCfg && cadCfg.bar_color_stirrup) || fallbackColor || "#1D4ED8";
     }
-    if (["top_bar", "deck_cont"].includes(r)) {
+    if (["top_bar", "deck_cont", "main_high", "main_low"].includes(r)) {
       return (cadCfg && cadCfg.bar_color_top_dash) || fallbackColor || "#0E7490";
     }
-    if (["curtailed", "deck_tr", "inner_ring", "cb_long", "wall_dist", "dw_dist", "sec", "dist"].includes(r)) {
+    if (["curtailed", "deck_tr", "inner_ring", "cb_long", "wall_dist", "dw_dist", "sec", "dist", "step_u_bar"].includes(r)) {
       return (cadCfg && cadCfg.bar_color_sec) || fallbackColor || "#0F8A43";
     }
     if (["skin", "link", "haunch", "chair_link", "rad_link", "cb_loop", "curb_diag", "jack_mesh"].includes(r)) {

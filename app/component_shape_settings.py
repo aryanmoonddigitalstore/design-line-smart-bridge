@@ -45,6 +45,11 @@ DEFAULT_COMPONENT_SHAPES: dict[str, Any] = {
     "pier_cap_profile": "curved",               # "curved" (Concave OT Arch) | "chamfered" (Linear Taper) | "flat"
     "pier_wall_cutwater": "semicircular",       # "semicircular" | "pointed" (60 deg) | "square"
     "pier_col_collar": True,                    # True | False (base plinth + capital flare)
+    "pier_cap_seat_mode": "auto",               # "auto" | "stepped_cap" | "tall_pedestal" (K-249 transition piers)
+    "pier_cap_step_threshold_mm": 400.0,        # 150..800 mm soffit delta above which auto mode steps the pier cap
+    # 4B. Pile Arrangement Code Geometry (K-250 — IRC:78 Cl. 709 / IS:2911)
+    "pile_edge_overhang_mm": 150.0,             # 150..500 mm clear overhang beyond outer pile face (IRC:78 Cl. 709.5.1 min 150mm)
+    "pile_spacing_factor": 3.0,                 # 2.5..4.0 (IRC:78 Cl. 709.3.3: 3.0D default in soil = 3.60m for D1.2m; 2.5D rock only)
     # 5. Bearings & Pedestals
     "bearing_style": "auto",                    # "auto" (honors Input Bearing Type, else POT >=22m / Elasto <22m) | "pot_ptfe" | "spherical" | "elastomeric"
     "pedestal_chamfer": True,                   # True | False (45 deg top edge bevel)
@@ -141,6 +146,7 @@ _VALID_ENUMS: dict[str, tuple[str, ...]] = {
     "return_wall_section": ("tapered", "uniform"),
     "wing_len_mode": ("auto", "manual"),
     "pier_cap_profile": ("curved", "chamfered", "flat"),
+    "pier_cap_seat_mode": ("auto", "stepped_cap", "tall_pedestal"),
     "pier_wall_cutwater": ("semicircular", "pointed", "square"),
     "bearing_style": ("auto", "pot_ptfe", "spherical", "elastomeric"),
     "psc_girder_profile": ("3zone", "uniform"),
@@ -268,6 +274,9 @@ def normalize_component_shape_settings(raw: dict[str, Any] | None) -> dict[str, 
         ("wing_slope_ratio", 1.25, 2.50, 2),
         ("approach_slab_len_m", 0.0, 6.0, 2),
         ("deck_camber_pct", 1.5, 4.0, 2),
+        ("pier_cap_step_threshold_mm", 150.0, 800.0, 1),
+        ("pile_edge_overhang_mm", 150.0, 500.0, 1),
+        ("pile_spacing_factor", 2.5, 4.0, 2),
     ):
         if k in raw and raw[k] is not None:
             try:
@@ -294,6 +303,209 @@ def normalize_component_shape_settings(raw: dict[str, Any] | None) -> dict[str, 
             break
     out["preset"] = matched_preset
     return out
+
+
+# Alias for callers importing `normalize_component_shapes`
+normalize_component_shapes = normalize_component_shape_settings
+
+
+def resolve_pile_code_geometry(
+    pile_dia_mm: float,
+    soil: str = "medium",
+    overhang_mm: float | None = None,
+    spacing_factor: float | None = None,
+    n_long: int = 2,
+    n_trans: int = 3,
+    custom_sp_long_mm: float = 0.0,
+    custom_sp_trans_mm: float = 0.0,
+) -> dict[str, Any]:
+    """Canonical IRC:78-2014 Cl. 709 & IS:2911 (Part 1/Sec 2) Pile Arrangement & Pile Cap Sizing Resolver (K-250 / v6.91.0).
+
+    Single source of truth shared across Civil NX, GAD, GFC, Component CAD, 3D DXF & Design Reports:
+      - IRC:78 Cl. 709.3.3 / IS:2911 Cl. 6.6.2: Minimum pile c/c spacing `s_min = 3.0D` in soil (`3600 mm` for Ø1200),
+        `2.5D` strictly limited to end-bearing piles socketed in rock.
+      - IRC:78 Cl. 709.5.1: Minimum `150 mm` clear overhang past outer face of outer pile (`edge_mm` rounded up to 50 mm:
+        `650 mm` for Ø1000, `750 mm` for Ø1200 @ 150 mm ovh, `900 mm` for Ø1200 @ 300 mm ovh, `950 mm` for Ø1500, `1250 mm` for Ø2000).
+      - IRC:78 Cl. 709.5.4: Minimum pile cap thickness `tc_min = max(1500 mm, 1.5D)`.
+      - IRC:78 Cl. 709.4 & 709.5.2 / IS:2911 Cl. 6.12.7 / IRC:112 Table 14.2: `75 mm` clear cover in piles & earth-contact cap,
+        `75 mm` pile head concrete embedment into pile cap.
+    """
+    d_mm = max(300.0, float(pile_dia_mm or 1200.0))
+    soil_norm = str(soil or "medium").strip().lower()
+    is_rock = "rock" in soil_norm
+    s_min_factor = 2.5 if is_rock else 3.0
+    s_min_mm = round(s_min_factor * d_mm, 1)
+
+    sf_in = float(spacing_factor) if (spacing_factor is not None and float(spacing_factor) > 0.0) else 3.0
+    sf_eff = max(s_min_factor, min(4.0, sf_in))
+    s_code_mm = round(max(s_min_mm, sf_eff * d_mm), 1)
+    s_long_mm = round(max(s_min_mm, float(custom_sp_long_mm)), 1) if float(custom_sp_long_mm or 0.0) > 0.0 else s_code_mm
+    s_trans_mm = round(max(s_min_mm, float(custom_sp_trans_mm)), 1) if float(custom_sp_trans_mm or 0.0) > 0.0 else s_code_mm
+
+    ovh_min_mm = max(150.0, float(overhang_mm if (overhang_mm is not None and float(overhang_mm) > 0.0) else 150.0))
+    edge_raw_mm = max(0.5 * d_mm + ovh_min_mm, 0.625 * d_mm)
+    edge_mm = float(math.ceil(edge_raw_mm / 50.0 - 1e-9) * 50)
+    clear_ovh_mm = round(edge_mm - 0.5 * d_mm, 1)
+
+    nl = max(1, int(n_long or 1))
+    nt = max(1, int(n_trans or 1))
+    tc_min_mm = round(max(1500.0, 1.5 * d_mm), 1)
+    cap_w_min_mm = round((nl - 1) * s_long_mm + 2.0 * edge_mm, 1)
+    cap_l_min_mm = round((nt - 1) * s_trans_mm + 2.0 * edge_mm, 1)
+
+    return {
+        "pile_dia_mm": round(d_mm, 1),
+        "soil": "rock" if is_rock else soil_norm,
+        "is_rock": is_rock,
+        "spacing_min_factor": s_min_factor,
+        "spacing_factor": round(sf_eff, 2),
+        "s_min_mm": s_min_mm,
+        "s_code_mm": s_code_mm,
+        "s_long_mm": s_long_mm,
+        "s_trans_mm": s_trans_mm,
+        "ovh_min_mm": round(ovh_min_mm, 1),
+        "clear_ovh_mm": clear_ovh_mm,
+        "edge_mm": edge_mm,
+        "tc_min_mm": tc_min_mm,
+        "n_long": nl,
+        "n_trans": nt,
+        "cap_w_min_mm": cap_w_min_mm,
+        "cap_l_min_mm": cap_l_min_mm,
+        "cov_pile_mm": 75.0,
+        "cov_cap_mm": 75.0,
+        "embed_mm": 75.0,
+        # Meter conveniences for 3D & Civil NX consumers
+        "s_min_m": round(s_min_mm / 1000.0, 4),
+        "s_code_m": round(s_code_mm / 1000.0, 4),
+        "s_long_m": round(s_long_mm / 1000.0, 4),
+        "s_trans_m": round(s_trans_mm / 1000.0, 4),
+        "edge_m": round(edge_mm / 1000.0, 4),
+        "clear_ovh_m": round(clear_ovh_mm / 1000.0, 4),
+        "tc_min_m": round(tc_min_mm / 1000.0, 4),
+        "cap_w_min_m": round(cap_w_min_mm / 1000.0, 4),
+        "cap_l_min_m": round(cap_l_min_mm / 1000.0, 4),
+    }
+
+
+def resolve_pier_seat_geometry(
+    z_soffit_left_m: float,
+    z_soffit_right_m: float,
+    brg_h_left_m: float = 0.15,
+    brg_h_right_m: float = 0.15,
+    ped_h_min_m: float = 0.30,
+    cap_h_low_m: float = 1.50,
+    seat_mode: str = "auto",
+    step_threshold_mm: float = 400.0,
+) -> dict[str, Any]:
+    """Canonical Transition / Stepped-Seat Pier Cap Geometry Resolver (K-249 / v6.91.0).
+
+    Exact Python mirror of JS `resolvePierSeatGeom`:
+      - Case A (`flat`): `|Δz_seat| < 25 mm` -> flat pier cap, equal pedestals.
+      - Case B (`tall_pedestal`): `25 mm <= |Δz_seat| < step_threshold_mm` (or forced `tall_pedestal`) ->
+        flat pier cap at deeper-span level, taller pedestal on shallower-span side.
+      - Case C (`stepped_cap`): `|Δz_seat| >= step_threshold_mm` (or forced `stepped_cap`) ->
+        raised concrete bench on shallower-span side (`cap_step_m = |Δz_seat|`), squat pedestals `ped_h_min_m`
+        on both sides, continuous pier cap soffit `z_cap_bot_m = z_cap_top_low - cap_h_low_m`.
+    """
+    zl = float(z_soffit_left_m)
+    zr = float(z_soffit_right_m)
+    bhl = max(0.05, float(brg_h_left_m if brg_h_left_m is not None else 0.15))
+    bhr = max(0.05, float(brg_h_right_m if brg_h_right_m is not None else 0.15))
+    ped_min = max(0.15, float(ped_h_min_m if ped_h_min_m is not None else 0.30))
+    cap_low = max(0.60, float(cap_h_low_m if cap_h_low_m is not None else 1.50))
+    thr_m = max(0.15, min(0.80, float(step_threshold_mm if step_threshold_mm is not None else 400.0) / 1000.0))
+    mode = str(seat_mode or "auto").strip().lower()
+    if mode not in ("auto", "stepped_cap", "tall_pedestal"):
+        mode = "auto"
+
+    z_ped_top_l = zl - bhl
+    z_ped_top_r = zr - bhr
+    abs_delta = abs(z_ped_top_r - z_ped_top_l)
+    z_ped_top_low = min(z_ped_top_l, z_ped_top_r)
+    z_cap_top_low = z_ped_top_low - ped_min
+    z_cap_bot = z_cap_top_low - cap_low
+
+    if abs_delta < 0.025:
+        return {
+            "z_soffit_left_m": round(zl, 4),
+            "z_soffit_right_m": round(zr, 4),
+            "z_ped_top_left_m": round(z_ped_top_l, 4),
+            "z_ped_top_right_m": round(z_ped_top_r, 4),
+            "z_cap_top_left_m": round(z_cap_top_low, 4),
+            "z_cap_top_right_m": round(z_cap_top_low, 4),
+            "z_cap_top_low_m": round(z_cap_top_low, 4),
+            "z_cap_top_high_m": round(z_cap_top_low, 4),
+            "cap_step_m": 0.0,
+            "cap_step_mm": 0.0,
+            "delta_seat_m": round(abs_delta, 4),
+            "step_side": "none",
+            "high_side": "none",
+            "is_stepped_cap": False,
+            "is_transition_pier": False,
+            "ped_h_left_m": round(max(ped_min, z_ped_top_l - z_cap_top_low), 4),
+            "ped_h_right_m": round(max(ped_min, z_ped_top_r - z_cap_top_low), 4),
+            "cap_h_low_m": round(cap_low, 4),
+            "cap_h_high_m": round(cap_low, 4),
+            "z_cap_bot_m": round(z_cap_bot, 4),
+            "seat_mode_eff": "flat",
+        }
+
+    high_side = "left" if z_ped_top_l > z_ped_top_r else "right"
+    use_stepped = (mode == "stepped_cap") or (mode == "auto" and abs_delta >= thr_m - 1e-6)
+
+    if use_stepped:
+        cap_step = abs_delta
+        z_cap_top_high = z_cap_top_low + cap_step
+        z_cap_top_l = z_cap_top_high if high_side == "left" else z_cap_top_low
+        z_cap_top_r = z_cap_top_high if high_side == "right" else z_cap_top_low
+        return {
+            "z_soffit_left_m": round(zl, 4),
+            "z_soffit_right_m": round(zr, 4),
+            "z_ped_top_left_m": round(z_ped_top_l, 4),
+            "z_ped_top_right_m": round(z_ped_top_r, 4),
+            "z_cap_top_left_m": round(z_cap_top_l, 4),
+            "z_cap_top_right_m": round(z_cap_top_r, 4),
+            "z_cap_top_low_m": round(z_cap_top_low, 4),
+            "z_cap_top_high_m": round(z_cap_top_high, 4),
+            "cap_step_m": round(cap_step, 4),
+            "cap_step_mm": round(cap_step * 1000.0, 1),
+            "delta_seat_m": round(abs_delta, 4),
+            "step_side": high_side,
+            "high_side": high_side,
+            "is_stepped_cap": True,
+            "is_transition_pier": True,
+            "ped_h_left_m": round(z_ped_top_l - z_cap_top_l, 4),
+            "ped_h_right_m": round(z_ped_top_r - z_cap_top_r, 4),
+            "cap_h_low_m": round(cap_low, 4),
+            "cap_h_high_m": round(cap_low + cap_step, 4),
+            "z_cap_bot_m": round(z_cap_bot, 4),
+            "seat_mode_eff": "stepped_cap",
+        }
+
+    # Case B: Tall Pedestal (flat pier cap top at deeper-span level)
+    return {
+        "z_soffit_left_m": round(zl, 4),
+        "z_soffit_right_m": round(zr, 4),
+        "z_ped_top_left_m": round(z_ped_top_l, 4),
+        "z_ped_top_right_m": round(z_ped_top_r, 4),
+        "z_cap_top_left_m": round(z_cap_top_low, 4),
+        "z_cap_top_right_m": round(z_cap_top_low, 4),
+        "z_cap_top_low_m": round(z_cap_top_low, 4),
+        "z_cap_top_high_m": round(z_cap_top_low, 4),
+        "cap_step_m": 0.0,
+        "cap_step_mm": 0.0,
+        "delta_seat_m": round(abs_delta, 4),
+        "step_side": "none",
+        "high_side": high_side,
+        "is_stepped_cap": False,
+        "is_transition_pier": True,
+        "ped_h_left_m": round(z_ped_top_l - z_cap_top_low, 4),
+        "ped_h_right_m": round(z_ped_top_r - z_cap_top_low, 4),
+        "cap_h_low_m": round(cap_low, 4),
+        "cap_h_high_m": round(cap_low, 4),
+        "z_cap_bot_m": round(z_cap_bot, 4),
+        "seat_mode_eff": "tall_pedestal",
+    }
 
 
 def deck_crossfall_offset_mm(
@@ -502,6 +714,7 @@ def compute_shape_adjusted_quantities(
     p_fnd_flat_v = 0.0
     p_cap_v = 0.0
     p_cap_flat_v = 0.0
+    p_cap_step_bench_v = 0.0
     p_cutwater_v = 0.0
     if n_piers > 0:
         if pier_fnd == "open":
@@ -524,8 +737,32 @@ def compute_shape_adjusted_quantities(
         else:
             cant_frac = 0.48 if pier_type in ("hammer", "circ") else 0.28
             cap_fac = 1.0 - cant_frac * (0.34 if pc_prof == "curved" else 0.28)
-        p_cap_v = n_piers * cap_flat1 * cap_fac
-        p_cap_flat_v = n_piers * cap_flat1
+        # K-249: Add stepped-seat pier cap raised bench volume across transition piers
+        seat_list = ctx.get("piers_seat_meta")
+        if not isinstance(seat_list, list):
+            seat_list = []
+            raw_piers_c = ctx.get("piers") if isinstance(ctx.get("piers"), list) else []
+            for gp_c in raw_piers_c:
+                if not isinstance(gp_c, dict):
+                    continue
+                if gp_c.get("is_stepped_cap") and float(gp_c.get("cap_step_m") or 0.0) > 0.0:
+                    seat_list.append(gp_c)
+                elif gp_c.get("z_soffit_left_m") is not None and gp_c.get("z_soffit_right_m") is not None:
+                    seat_list.append(resolve_pier_seat_geometry(
+                        float(gp_c["z_soffit_left_m"]),
+                        float(gp_c["z_soffit_right_m"]),
+                        cap_h_low_m=p_cap_h,
+                        seat_mode=shp["pier_cap_seat_mode"],
+                        step_threshold_mm=float(shp["pier_cap_step_threshold_mm"]),
+                    ))
+        for sm_c in seat_list:
+            if isinstance(sm_c, dict) and sm_c.get("is_stepped_cap"):
+                step_h_c = max(0.0, float(sm_c.get("cap_step_m") or 0.0))
+                if step_h_c > 0.01:
+                    # Raised bench spans half the longitudinal pier cap width across full transverse cap length
+                    p_cap_step_bench_v += (0.5 * p_cap_w) * p_cap_l * step_h_c
+        p_cap_v = n_piers * cap_flat1 * cap_fac + p_cap_step_bench_v
+        p_cap_flat_v = n_piers * cap_flat1 + p_cap_step_bench_v
 
         # Wall / Hammer Pier Cutwater concrete volume
         if pier_type in ("wall", "hammer"):
@@ -654,6 +891,7 @@ def compute_shape_adjusted_quantities(
         "preset": shp["preset"],
         "pier_footings_m3": round(p_fnd_v, 2),
         "pier_caps_m3": round(p_cap_v, 2),
+        "pier_cap_step_bench_m3": round(p_cap_step_bench_v, 2),
         "pier_cutwaters_m3": round(p_cutwater_v, 2),
         "abut_footings_m3": round(a_fnd_v, 2),
         "abut_caps_m3": round(a_cap_v, 2),
@@ -1043,6 +1281,9 @@ def compute_auto_pier_wall_dims(
     pier_wall_l_override_mm: float = 0.0,
     pier_cap_l_override_mm: float = 0.0,
     pier_cap_w_override_mm: float = 0.0,
+    soil: str = "medium",
+    pile_edge_overhang_mm: float | None = None,
+    pile_spacing_factor: float | None = None,
 ) -> dict[str, Any]:
     """Canonical IRC / Reference-DXF (01/02/05/13/14 ASTRA + RCC T-Girder GAD) Structural Pier,
     Pier Cap & Pier Foundation Sizing Law (K-235 / v6.83.0).
@@ -1167,27 +1408,43 @@ def compute_auto_pier_wall_dims(
         wall_straight_skew_mm = t_mm
         shaft_span_skew_mm = t_mm
 
-    # 6. Pier Foundation Sizing (Pile Cap / Open / Raft / Well — strictly enclosing skewed shaft footprint!)
+    # 6. Pier Foundation Sizing (IRC:78 Cl. 709 / IS:2911 strictly enforced via resolve_pile_code_geometry — K-250!)
     pdia = _r50_mm(max(600.0, min(2500.0, float(pier_pile_dia_mm or 1200.0))))
-    p_sp = _r50_mm(pile_sp_in_mm if float(pile_sp_in_mm or 0.0) >= 2.2 * pdia else max(2500.0, 3.0 * pdia))
-    p_edge = _r50_mm(pile_edge_in_mm if float(pile_edge_in_mm or 0.0) >= 0.5 * pdia else max(600.0, 0.625 * pdia))
+    _code_p = resolve_pile_code_geometry(
+        pile_dia_mm=pdia,
+        soil=soil,
+        overhang_mm=pile_edge_overhang_mm,
+        spacing_factor=pile_spacing_factor,
+        n_long=max(1, int(pier_pile_n_long_in or 2)),
+        n_trans=max(1, int(pier_pile_n_trans_in or 2)),
+        custom_sp_long_mm=float(pile_sp_in_mm or 0.0),
+        custom_sp_trans_mm=float(pile_sp_in_mm or 0.0),
+    )
+    # NEVER drop below IRC:78 Cl. 709.3.3 s_min (3.0D soil / 2.5D rock) or Cl. 709.5.1 clear overhang >= 150 mm!
+    p_sp = _r50_mm(max(_code_p["s_min_mm"], float(pile_sp_in_mm or 0.0))) if float(pile_sp_in_mm or 0.0) > 0.0 else _code_p["s_code_mm"]
+    p_edge = _r50_mm(max(_code_p["edge_mm"], float(pile_edge_in_mm or 0.0))) if float(pile_edge_in_mm or 0.0) > 0.0 else _code_p["edge_mm"]
 
-    nl = max(2, int(pier_pile_n_long_in or 2))
-    while (nl - 1) * p_sp + 2.0 * p_edge < t_mm + 1000.0 and nl < 5:
-        nl += 1
+    if int(pier_pile_n_long_in or 0) >= 1:
+        nl = max(1, min(8, int(pier_pile_n_long_in)))
+    else:
+        nl = 2
+        while (nl - 1) * p_sp + 2.0 * p_edge < t_mm + 1000.0 and nl < 5:
+            nl += 1
     min_pc_w_req = shaft_span_skew_mm + (600.0 if pt in ("wall", "hammer", "multi", "pylon") else 1200.0)
     nt_req = max(2, int(math.ceil(max(0.0, min_pc_w_req - 2.0 * p_edge) / max(500.0, p_sp))) + 1)
-    nt = max(nt_req, int(pier_pile_n_trans_in or 0))
-    nt = min(8, max(2, nt))
+    if int(pier_pile_n_trans_in or 0) >= 1:
+        nt = min(8, max(nt_req, int(pier_pile_n_trans_in)))
+    else:
+        nt = min(8, max(2, nt_req))
 
-    # Keep outer transverse piles directly overlapping Wall Pier cutwater ends (no unreinforced air gap between wall tip & outer pile!)
+    # Keep outer transverse piles closely aligned with Wall Pier cutwaters WITHOUT violating IRC:78 Cl. 709.3.3 s_min!
     p_sp_trans = p_sp
     if pt == "wall" and nt >= 3 and float(pile_sp_in_mm or 0.0) <= 0.0:
         if 0.5 * (nt - 1) * p_sp - 0.35 * pdia > 0.5 * shaft_span_skew_mm:
-            p_sp_trans = _r50_mm(max(2.5 * pdia, min(p_sp, (shaft_span_skew_mm + 0.50 * pdia) / float(max(1, nt - 1)))))
+            p_sp_trans = _r50_mm(max(_code_p["s_min_mm"], min(p_sp, (shaft_span_skew_mm + 0.50 * pdia) / float(max(1, nt - 1)))))
 
     if fk == "pile":
-        pc_l_mm = round((nl - 1) * p_sp + 2.0 * p_edge)
+        pc_l_mm = round(max(t_mm + 600.0, (nl - 1) * p_sp + 2.0 * p_edge))
         pc_w_mm = round(max(min_pc_w_req, (nt - 1) * p_sp_trans + 2.0 * p_edge))
     elif fk == "well":
         pc_l_mm = _r50_mm(max(5500.0, t_mm + 3600.0))
@@ -1218,6 +1475,9 @@ def compute_auto_pier_wall_dims(
         "pile_sp_mm": round(p_sp),
         "pile_sp_trans_mm": round(p_sp_trans),
         "pile_edge_mm": round(p_edge),
+        "pile_clear_ovh_mm": round(p_edge - 0.5 * pdia, 1),
+        "pile_s_min_mm": round(_code_p["s_min_mm"], 1),
+        "pile_tc_min_mm": round(_code_p["tc_min_mm"], 1),
         "pier_pile_n_long": nl,
         "pier_pile_n_trans": nt,
         "pier_pc_l_mm": round(pc_l_mm),
@@ -1360,6 +1620,101 @@ def resolve_bridge_3d_to_2d_state(
     except Exception:
         cam_pct = 2.5
 
+    # 7. Per-Pier Transition / Stepped-Seat Pier Cap Metadata (K-249 / v6.91.0)
+    piers_seat_meta: list[dict[str, Any]] = []
+    g_spans = G3.get("spans") if isinstance(G3.get("spans"), list) else []
+    r_spans = R.get("spans") if isinstance(R.get("spans"), list) else (R.get("spanDetails") if isinstance(R.get("spanDetails"), list) else [])
+    _brg_h_def = 0.15
+    _ped_h_def = 0.30
+    try:
+        _g_brg = G3.get("bearings") if isinstance(G3.get("bearings"), dict) else {}
+        if _g_brg.get("bearing_h_m") is not None:
+            _brg_h_def = max(0.05, float(_g_brg["bearing_h_m"]))
+        if _g_brg.get("pedestal_h_m") is not None:
+            _ped_h_def = max(0.15, float(_g_brg["pedestal_h_m"]))
+    except Exception:
+        pass
+    _seat_mode_cfg = shapes["pier_cap_seat_mode"]
+    _step_thr_cfg = float(shapes["pier_cap_step_threshold_mm"])
+
+    if g_piers and bt != "boxb":
+        for p_idx, gp_i in enumerate(g_piers):
+            if not isinstance(gp_i, dict):
+                continue
+            p_nm = str(gp_i.get("name") or f"P{p_idx + 1}")
+            cap_h_i = float(gp_i.get("cap_h_low_m") or gp_i.get("cap_h_m") or 1.35)
+            z_sl = gp_i.get("z_soffit_left_m")
+            z_sr = gp_i.get("z_soffit_right_m")
+            if (z_sl is None or z_sr is None) and p_idx + 1 < len(g_spans):
+                sp_l = g_spans[p_idx] if isinstance(g_spans[p_idx], dict) else {}
+                sp_r = g_spans[p_idx + 1] if isinstance(g_spans[p_idx + 1], dict) else {}
+                frl_p = float(gp_i.get("frl_m") or sp_l.get("frl_end_m") or sp_r.get("frl_start_m") or 100.0)
+                if sp_l.get("D_total_m") is not None and sp_r.get("D_total_m") is not None:
+                    z_sl = frl_p - float(sp_l["D_total_m"])
+                    z_sr = frl_p - float(sp_r["D_total_m"])
+            if z_sl is not None and z_sr is not None:
+                seat_i = resolve_pier_seat_geometry(
+                    float(z_sl),
+                    float(z_sr),
+                    brg_h_left_m=float(gp_i.get("brg_h_left_m") or _brg_h_def),
+                    brg_h_right_m=float(gp_i.get("brg_h_right_m") or _brg_h_def),
+                    ped_h_min_m=float(gp_i.get("ped_h_min_m") or _ped_h_def),
+                    cap_h_low_m=cap_h_i,
+                    seat_mode=_seat_mode_cfg,
+                    step_threshold_mm=_step_thr_cfg,
+                )
+                seat_i["name"] = p_nm
+                seat_i["pier_index"] = p_idx + 1
+                piers_seat_meta.append(seat_i)
+            elif gp_i.get("is_stepped_cap") is not None or gp_i.get("cap_step_m") is not None:
+                _z_ct = float(gp_i.get("z_cap_top_m") or 95.0)
+                _cs_m = max(0.0, float(gp_i.get("cap_step_m") or 0.0))
+                _ss = str(gp_i.get("step_side") or "none").lower()
+                piers_seat_meta.append({
+                    "name": p_nm,
+                    "pier_index": p_idx + 1,
+                    "z_soffit_left_m": float(gp_i.get("z_soffit_left_m") or gp_i.get("z_soffit_m") or (_z_ct + 0.45)),
+                    "z_soffit_right_m": float(gp_i.get("z_soffit_right_m") or gp_i.get("z_soffit_m") or (_z_ct + 0.45)),
+                    "z_cap_top_left_m": float(gp_i.get("z_cap_top_left_m") or (_z_ct + (_cs_m if _ss == "left" else 0.0))),
+                    "z_cap_top_right_m": float(gp_i.get("z_cap_top_right_m") or (_z_ct + (_cs_m if _ss == "right" else 0.0))),
+                    "cap_step_m": round(_cs_m, 4),
+                    "cap_step_mm": round(_cs_m * 1000.0, 1),
+                    "step_side": _ss,
+                    "is_stepped_cap": bool(gp_i.get("is_stepped_cap")),
+                    "is_transition_pier": bool(gp_i.get("is_transition_pier") or gp_i.get("is_stepped_cap") or _cs_m > 0.02),
+                    "ped_h_left_m": float(gp_i.get("ped_h_left_m") or _ped_h_def),
+                    "ped_h_right_m": float(gp_i.get("ped_h_right_m") or _ped_h_def),
+                    "cap_h_low_m": cap_h_i,
+                    "cap_h_high_m": round(cap_h_i + _cs_m, 4),
+                    "z_cap_bot_m": float(gp_i.get("z_cap_bot_m") or (_z_ct - cap_h_i)),
+                    "seat_mode_eff": str(gp_i.get("seat_mode_eff") or ("stepped_cap" if gp_i.get("is_stepped_cap") else "flat")),
+                })
+    elif len(r_spans) >= 2 and bt != "boxb":
+        frl_fb = float(P.get("frl") or 100.0)
+        for p_idx in range(len(r_spans) - 1):
+            sp_l = r_spans[p_idx] if isinstance(r_spans[p_idx], dict) else {}
+            sp_r = r_spans[p_idx + 1] if isinstance(r_spans[p_idx + 1], dict) else {}
+            d_l = float(sp_l.get("D") or sp_l.get("D_total_m") or sp_l.get("Dsup") or 0.0)
+            d_r = float(sp_r.get("D") or sp_r.get("D_total_m") or sp_r.get("Dsup") or 0.0)
+            if d_l > 0.2 and d_r > 0.2:
+                seat_i = resolve_pier_seat_geometry(
+                    frl_fb - d_l,
+                    frl_fb - d_r,
+                    brg_h_left_m=_brg_h_def,
+                    brg_h_right_m=_brg_h_def,
+                    ped_h_min_m=_ped_h_def,
+                    cap_h_low_m=1.35,
+                    seat_mode=_seat_mode_cfg,
+                    step_threshold_mm=_step_thr_cfg,
+                )
+                seat_i["name"] = f"P{p_idx + 1}"
+                seat_i["pier_index"] = p_idx + 1
+                piers_seat_meta.append(seat_i)
+
+    has_stepped_pier_cap = any(bool(m.get("is_stepped_cap")) for m in piers_seat_meta)
+    has_transition_pier = any(bool(m.get("is_transition_pier")) for m in piers_seat_meta)
+    max_cap_step_mm = round(max((float(m.get("cap_step_m") or 0.0) * 1000.0 for m in piers_seat_meta), default=0.0), 1)
+
     return {
         "bridge_type": bt,
         "pier_type": pier_type,
@@ -1376,6 +1731,10 @@ def resolve_bridge_3d_to_2d_state(
         "deck_camber_pct": cam_pct,
         "pier_wall_cutwater": shapes["pier_wall_cutwater"],
         "pier_cap_profile": shapes["pier_cap_profile"],
+        "pier_cap_seat_mode": shapes["pier_cap_seat_mode"],
+        "pier_cap_step_threshold_mm": float(shapes["pier_cap_step_threshold_mm"]),
+        "pile_edge_overhang_mm": float(shapes["pile_edge_overhang_mm"]),
+        "pile_spacing_factor": float(shapes["pile_spacing_factor"]),
         "pier_col_collar": bool(shapes["pier_col_collar"]),
         "abut_cap_profile": shapes["abut_cap_profile"],
         "footing_profile": shapes["footing_profile"],
@@ -1385,6 +1744,10 @@ def resolve_bridge_3d_to_2d_state(
         "return_wall_bottom": shapes["return_wall_bottom"],
         "wing_slope_ratio": float(shapes["wing_slope_ratio"]),
         "bearing_style": shapes["bearing_style"],
+        "piers_seat_meta": piers_seat_meta,
+        "has_stepped_pier_cap": has_stepped_pier_cap,
+        "has_transition_pier": has_transition_pier,
+        "max_cap_step_mm": max_cap_step_mm,
         "shapes": shapes,
         "component_shapes": shapes,
     }

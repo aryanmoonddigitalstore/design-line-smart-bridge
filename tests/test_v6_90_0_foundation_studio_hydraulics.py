@@ -19,11 +19,11 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 def test_01_base_html_protected_and_wrapper_loads_foundation_studio():
     base_html = REPO_ROOT / "assets" / "Design Line Smart Bridge.html"
     assert base_html.stat().st_size == 809216, "Protected master HTML must stay 809,216 B untouched!"
-    assert APP_VERSION == "6.90.0"
+    assert tuple(int(x) for x in APP_VERSION.split(".")[:3]) >= (6, 90, 0)
     wrapped = build_wrapped_html(base_html)
-    i_diag = wrapped.index("/static/diagrams_pro.js?v=6.90.0")
-    i_fs = wrapped.index("/static/foundation_studio_panel.js?v=6.90.0")
-    i_3d = wrapped.index("/static/bridge_3d_viewer.js?v=6.90.0")
+    i_diag = wrapped.index(f"/static/diagrams_pro.js?v={APP_VERSION}")
+    i_fs = wrapped.index(f"/static/foundation_studio_panel.js?v={APP_VERSION}")
+    i_3d = wrapped.index(f"/static/bridge_3d_viewer.js?v={APP_VERSION}")
     assert i_diag < i_fs < i_3d
     assert "?v=6.89.0" not in wrapped
 

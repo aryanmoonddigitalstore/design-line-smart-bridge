@@ -31,6 +31,10 @@ from openpyxl.utils import get_column_letter
 from app import sor_rate_engine
 from app.app_paths import GENERATED_GFC_DIR, ensure_runtime_dirs
 from app.branding import branding_for
+from app.component_shape_settings import (
+    resolve_bridge_3d_to_2d_state,
+    resolve_pier_seat_geometry,
+)
 from app.parametric_gfc_context import complete_bbs_rows, extract_unified_gfc_context, summarize_context_steel
 from app.user_settings import load_raw_settings
 
@@ -286,6 +290,8 @@ def compute_detailed_bridge_estimate(
         _add_m("PART A — FOUNDATION WORKS", "A9", "Initial Pile Load Test (2.5x safe load) & 100% Low-Strain PIT", 2, 1.0, 1.0, 1.0, "Nos", "pile_test", "IS:2911 Part 4")
 
     # ---------------- PART B: SUBSTRUCTURE WORKS ----------------
+    stepped_bench_conc_m3 = 0.0
+    stepped_bench_steel_mt = 0.0
     if n_piers > 0:
         col_area = round((math.pi * pier_D * pier_D / 4.0) if raw_ctx.pier_type != "wall" else (pier_D * min(W * 0.72, 6.0)), 3)
         if has_varied_pier_heights:
@@ -295,6 +301,58 @@ def compute_detailed_bridge_estimate(
             _sh_u = pier_list_est[0]["shaft_h"] if pier_list_est else pier_H
             _add_m("PART B — SUBSTRUCTURE WORKS", "B1", f"RCC M{int(fck_s)} in Pier Shafts / Columns ({pier_cols} col/pier)", n_piers * pier_cols, col_area, _sh_u, 1.0, "cum", sub_conc_key, "Excl. steel")
         _add_m("PART B — SUBSTRUCTURE WORKS", "B2", f"RCC M{int(fck_s)} in Tapered Pier Caps (avg. depth 0.85D)", n_piers, pier_cap_L, pier_cap_W, round(pier_cap_D * 0.85, 3), "cum", sub_conc_key, "Excl. steel")
+
+        # K-249: Sum per-pier stepped-cap raised bench concrete & step-riser hanger steel across all transition piers!
+        _st_est = resolve_bridge_3d_to_2d_state(
+            app_P=req.get("P"),
+            app_res=req.get("res"),
+            geometry_3d=req.get("geometry_3d"),
+        )
+        _seats_est = list(_st_est.get("piers_seat_meta") or [])
+        if not _seats_est and n_piers > 0 and not is_box_culv:
+            _spans_est_mm = list(getattr(raw_ctx, "spans_mm", None) or [])
+            if len(_spans_est_mm) >= 2 and (max(_spans_est_mm) - min(_spans_est_mm)) > 250.0:
+                _shp_est = _st_est.get("shapes") or {}
+                _res_est = req.get("res") if isinstance(req.get("res"), dict) else {}
+                _rsp_est = _res_est.get("spans") if isinstance(_res_est.get("spans"), list) else (_res_est.get("spanDetails") if isinstance(_res_est.get("spanDetails"), list) else [])
+                _depths_est: list[float] = []
+                for _si_e, _lmm_e in enumerate(_spans_est_mm):
+                    _re_i = _rsp_est[_si_e] if (_si_e < len(_rsp_est) and isinstance(_rsp_est[_si_e], dict)) else {}
+                    _de_i = _f(_re_i.get("D") or _re_i.get("D_total_m") or _re_i.get("Dsup"), 0.0)
+                    if _de_i <= 0.25:
+                        _lm_e = float(_lmm_e) / 1000.0
+                        _de_i = D_sup if abs(_lm_e - L_span) < 0.25 else max(0.85, round(_lm_e / (16.0 if is_psc else 14.0) + ds, 3))
+                    _depths_est.append(_de_i)
+                for _pi_e in range(len(_depths_est) - 1):
+                    _s_e = resolve_pier_seat_geometry(
+                        float(raw_ctx.frl_m) - _depths_est[_pi_e],
+                        float(raw_ctx.frl_m) - _depths_est[_pi_e + 1],
+                        cap_h_low_m=pier_cap_D,
+                        seat_mode=str(_shp_est.get("pier_cap_seat_mode") or "auto"),
+                        step_threshold_mm=float(_shp_est.get("pier_cap_step_threshold_mm") or 400.0),
+                    )
+                    _s_e["name"] = f"P{_pi_e + 1}"
+                    _seats_est.append(_s_e)
+        for _pi_idx_e, _sm_e in enumerate(_seats_est):
+            if not isinstance(_sm_e, dict) or not _sm_e.get("is_stepped_cap"):
+                continue
+            _step_h_e = round(max(0.0, _f(_sm_e.get("cap_step_m"), 0.0)), 3)
+            if _step_h_e <= 0.02:
+                continue
+            _pnm_e = str(_sm_e.get("name") or f"P{_pi_idx_e + 1}")
+            _side_e = str(_sm_e.get("step_side") or "high").title()
+            _bench_b_e = round(0.5 * pier_cap_W, 3)
+            _add_m(
+                "PART B — SUBSTRUCTURE WORKS",
+                f"B2S-{_pnm_e}",
+                f"RCC M{int(fck_s)} Stepped-Seat Pier Cap Raised Bench — {_pnm_e} (Δh={int(round(_step_h_e*1000))}mm, {_side_e} Seat)",
+                1, pier_cap_L, _bench_b_e, _step_h_e, "cum", sub_conc_key, "Transition Pier / IRC:112",
+            )
+            _bv_e = pier_cap_L * _bench_b_e * _step_h_e
+            stepped_bench_conc_m3 += _bv_e
+            stepped_bench_steel_mt += _bv_e * 0.135  # ~135 kg/m3 step-riser hanger stirrups + bench lacing
+        stepped_bench_conc_m3 = round(stepped_bench_conc_m3, 3)
+        stepped_bench_steel_mt = round(stepped_bench_steel_mt, 3)
 
     _add_m("PART B — SUBSTRUCTURE WORKS", "B3", f"RCC M{int(fck_s)} in Abutment Stems (A1 & A2)", n_abuts, W, abut_t, round(max(2.0, abut_H - D_sup - 0.6), 3), "cum", sub_conc_key, "Excl. steel")
     _add_m("PART B — SUBSTRUCTURE WORKS", "B4", f"RCC M{int(fck_s)} in Abutment Caps & Bearing Seats", n_abuts, W, round(abut_t + 0.8, 2), 0.75, "cum", sub_conc_key, "Excl. steel")
@@ -325,12 +383,13 @@ def compute_detailed_bridge_estimate(
         _add_m("PART C — SUPERSTRUCTURE WORKS", "C2", f"RCC M{int(fck_d)} in End & Intermediate Cross-Girders / Diaphragms", n_spans * n_diaph, round(W - 0.8, 2), 0.35, round(h_web * 0.82, 3), "cum", deck_conc_key, "100T Jacking diaph.")
         _add_m("PART C — SUPERSTRUCTURE WORKS", "C3", f"RCC M{int(fck_d)} Cast-in-Situ Deck Slab & Cantilevers", n_spans, L_span, W, round(ds + 0.025, 3), "cum", deck_conc_key, "Incl. haunches")
 
-    # Reinforcement Steel (1:1 reconciled with active BBS templates, with IRC minimum safety floor)
+    # Reinforcement Steel (1:1 reconciled with active BBS templates + stepped-cap hanger steel, with IRC minimum safety floor)
     bbs_mt = round(_f(steel_sum.get("total_mt"), 0.0), 3)
     tot_conc_m3 = sum(m["qty"] for m in meas if m["unit"] == "cum" and m["bridge_key"] not in (exc_key, "pcc_m15"))
     min_rebar_mt = round(tot_conc_m3 * 0.115, 2)
-    eff_rebar_mt = max(bbs_mt, min_rebar_mt)
-    _add_m("PART C — SUPERSTRUCTURE WORKS", "C4", "HYSD / TMT Fe500D / Fe550D Reinforcement Steel (Complete Bridge BBS)", 1, eff_rebar_mt, 1.0, 1.0, "MT", "rebar_hysd", f"BBS={bbs_mt:.2f} MT")
+    eff_rebar_mt = max(round(bbs_mt + stepped_bench_steel_mt, 3), min_rebar_mt)
+    _rebar_rem = f"BBS={bbs_mt:.2f} MT" + (f" + Stepped Cap Hangers {stepped_bench_steel_mt:.2f} MT" if stepped_bench_steel_mt > 0.005 else "")
+    _add_m("PART C — SUPERSTRUCTURE WORKS", "C4", "HYSD / TMT Fe500D / Fe550D Reinforcement Steel (Complete Bridge BBS)", 1, eff_rebar_mt, 1.0, 1.0, "MT", "rebar_hysd", _rebar_rem)
 
     if is_psc:
         # LRPC 1860 MPa Prestressing Strands (~38–48 kg/m² of PSC deck or ~45 kg/m³ of PSC girder)
@@ -424,6 +483,8 @@ def compute_detailed_bridge_estimate(
             "abut_fnd_kind": abut_fnd_kind,
             "bbs_steel_mt": bbs_mt,
             "est_steel_mt": eff_rebar_mt,
+            "stepped_pier_bench_m3": stepped_bench_conc_m3,
+            "stepped_pier_steel_mt": stepped_bench_steel_mt,
         },
         "measurements": meas,
         "abstract_items": consolidated,

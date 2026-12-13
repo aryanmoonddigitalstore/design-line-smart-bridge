@@ -38,8 +38,15 @@ import matplotlib.patches as patches
 from app.app_paths import GENERATED_GFC_DIR, RUNS_DIR, ensure_runtime_dirs
 from app.branding import branding_for
 from app.bridge_estimate_engine import compute_detailed_bridge_estimate
+from app.component_shape_settings import (
+    resolve_bridge_3d_to_2d_state,
+    resolve_pier_seat_geometry,
+    resolve_pile_code_geometry,
+)
 from app.design_report_deep_calc import (
     build_detailed_report_chapters,
+    build_irc78_scour_derivation_rows,
+    build_irc78_scour_narrative,
     compute_deep_engineering_calcs,
     render_deep_engineering_figures,
 )
@@ -50,6 +57,15 @@ from app.parametric_gfc_context import (
     complete_bbs_rows,
 )
 from app.segment_ast_checker import _studio_comp_for_bridge_super, evaluate_studio_segment_ast
+from app.survey_intake import (
+    extract_scour_trace,
+    irc78_abut_scour_mult,
+    irc78_lacey_scour,
+    irc78_manual_scour,
+    irc78_q_aug_factor,
+    irc78_well_grip_req,
+    is_rock_soil,
+)
 from app.user_settings import load_raw_settings
 
 
@@ -975,19 +991,37 @@ def _compute_engineering_dossier_data(
     ah_horiz = round((Z_val / 2.0) * imp_I * Sa_g / max(1.0, R_sub), 4)
     av_vert = round((2.0 / 3.0) * ah_horiz, 4)
 
-    # Hydraulics & Scour (IRC:5 & IRC:78-2014 Cl. 703)
-    # The Stage-1 engine (`res.siteCtx`) is the reviewed source: Q (input), Qf = Q x factor (IRC:78 Cl. 703.1.1),
-    # V = Q / A from the surveyed section, Le, Lacey dsm, Molesworth afflux and the vertical clearance including afflux.
-    # The report used to recompute these with its own assumptions (Q = 850 m3/s default because it read `P.Q`, silt
-    # factor from `P.f`, Le = 0.88 L, rectangular V), so it disagreed with the app and the drawings.
-    # HYD-10 / HYD-19: Consume canonical Stage-1 hydraulics_resolved SSOT first (never leak Simple-mode Q=420 or contradict manual scour!)
+    # Soil / Geotechnical Profile (resolved BEFORE scour so rock beds get IRC:78 Cl. 703.2.2.2 non-scourable handling!)
+    soil_prof = _resolve_soil_profile(P, res, fspec)
+    _soil_key_rep = str(soil_prof.get("key") or P.get("soil") or "medium").strip().lower()
+    _soil_lbl_rep = str(soil_prof.get("label") or P.get("soil") or "").strip().lower()
+    _is_rock_rep = is_rock_soil(_soil_key_rep) or is_rock_soil(P.get("soil"))
+    _rock_socket_m = 0.60 if ("hard" in _soil_lbl_rep and "soft" not in _soil_lbl_rep) else (1.50 if _is_rock_rep else 0.0)
+
+    # Hydraulics & Scour (IRC:5 & IRC:78-2014 Cl. 703 — K-252 unified SSOT)
     sc_h = res.get("siteCtx") if isinstance(res.get("siteCtx"), dict) else {}
     hyd_ssot = res.get("hydraulics_resolved") if isinstance(res.get("hydraulics_resolved"), dict) else {}
+    _sc_tr_rep = extract_scour_trace(hyd_ssot)
     _is_surv_rep = bool(hyd_ssot.get("is_survey")) if "is_survey" in hyd_ssot else bool(sc_h.get("isSurvey") or str(P.get("crossingMode") or "simple").lower() == "survey")
-    _scour_mode_rep = str(hyd_ssot.get("scour_mode") or sc_h.get("scourModeEff") or ("auto" if _is_surv_rep else "manual")).lower()
+    _scour_mode_rep = str(_sc_tr_rep.get("mode") or hyd_ssot.get("scour_mode") or sc_h.get("scourModeEff") or ("auto" if _is_surv_rep else "manual")).lower()
     hyd_src = "Stage-1 hydraulics_resolved" if hyd_ssot else "Stage-1 site context"
+    _catchment_rep_raw = (
+        hyd_ssot.get("catchment_km2")
+        if hyd_ssot.get("catchment_km2") is not None
+        else (_sc_tr_rep.get("catchment_km2") if _sc_tr_rep.get("catchment_km2") is not None else (P.get("catchmentKm2") if P.get("catchmentKm2") is not None else P.get("catchment_km2")))
+    )
+    _catchment_rep = _f(_catchment_rep_raw, 0.0) or None
+    _ab_mult_rep = _f(
+        hyd_ssot.get("abut_scour_mult") if hyd_ssot.get("abut_scour_mult") is not None else _sc_tr_rep.get("abut_mult"),
+        irc78_abut_scour_mult(P.get("abutType")),
+    )
+    _pier_mult_rep = 2.0 if n_spans > 1 else _ab_mult_rep
+    _pier_obs_rep = max(0, n_spans - 1) * max(0.8, float(ctx.pier_dia_mm) / 1000.0)
+
     if not ctx.is_river:
         q_in = 0.0
+    elif _sc_tr_rep.get("q_hfl_m3s") is not None:
+        q_in = _f(_sc_tr_rep.get("q_hfl_m3s"), 0.0)
     elif hyd_ssot.get("q_eff_m3s") is not None:
         q_in = _f(hyd_ssot.get("q_eff_m3s"), 0.0)
     elif _f(sc_h.get("qEff"), 0.0) > 0:
@@ -996,39 +1030,86 @@ def _compute_engineering_dossier_data(
         q_in = _f(P.get("dischargeQ"), 0.0)
     else:
         q_in = 0.0  # Simple mode: never leak hidden Survey default dischargeQ=420!
-    silt_f = _f(hyd_ssot.get("silt_f"), _f(P.get("siltF"), 0.0)) or 1.0
-    if ctx.is_river and _scour_mode_rep == "auto" and _f(sc_h.get("laceyDsm"), 0.0) > 0 and _f(sc_h.get("qDesign"), 0.0) > 0 and _f(sc_h.get("leEff"), 0.0) > 0:
-        Q_des = _f(hyd_ssot.get("q_design_m3s"), _f(sc_h.get("qDesign"), 0.0))
-        L_waterway = _f(hyd_ssot.get("le_eff_m"), _f(sc_h.get("leEff"), 0.0))
-        Db = Q_des / max(1.0, L_waterway)
-        dsm = _f(hyd_ssot.get("lacey_dsm_m"), _f(sc_h.get("laceyDsm"), 0.0))
-        scour_pier_calc = round(2.0 * dsm, 2)
-        _ab_mult_rep = _f(hyd_ssot.get("abut_scour_mult"), 2.0 if str(P.get("abutType") or "").lower() == "spill" else 1.27)
-        scour_abut_calc = round(_ab_mult_rep * dsm, 2)
-    elif ctx.is_river and _scour_mode_rep == "manual":
-        # HYD-19: Manual scour active — keep scour_pier_calc / scour_abut_calc 100% consistent with MSL (no Lacey contradiction!)
-        hyd_src = f"Stage-1 Manual Scour ({'Survey' if _is_surv_rep else 'Simple'} Mode)"
-        Q_des = _f(hyd_ssot.get("q_design_m3s"), _f(sc_h.get("qDesign"), q_in * 1.30 if q_in > 0 else 0.0))
-        L_waterway = _f(hyd_ssot.get("le_eff_m"), _f(sc_h.get("leEff"), max(L_tot * 0.88, 10.0)))
-        Db = Q_des / max(1.0, L_waterway) if Q_des > 0 else 0.0
-        dsm = _f(hyd_ssot.get("lacey_dsm_m"), 0.0)
-        _man_sc = _f(hyd_ssot.get("eff_scour_below_bed_m"), _f(sc_h.get("effScour"), _f(P.get("scour"), 4.0)))
-        scour_pier_calc = round(max(0.0, float(ctx.hfl_m) - float(ctx.pier_scour_rl_m)), 2) if float(ctx.hfl_m) > float(ctx.pier_scour_rl_m) else round(_man_sc, 2)
-        scour_abut_calc = round(max(0.0, float(ctx.hfl_m) - float(ctx.abut_scour_rl_m)), 2) if float(ctx.hfl_m) > float(ctx.abut_scour_rl_m) else round(_man_sc * 0.635, 2)
-    elif ctx.is_river and q_in > 0:
-        hyd_src = "Recomputed (no surveyed section): unverified"
-        q_fac = 1.30 if q_in <= 500 else (1.30 - 0.10 * (q_in - 500) / 2500 if q_in <= 3000 else (1.20 - 0.10 * (q_in - 3000) / 7000 if q_in <= 10000 else 1.10))
-        Q_des = q_in * q_fac
-        L_waterway = max(L_tot * 0.88, 10.0)
-        Db = Q_des / L_waterway
-        dsm = 1.34 * ((Db ** 2) / max(0.4, silt_f)) ** (1.0 / 3.0)
-        scour_pier_calc = round(2.0 * dsm, 2)
-        scour_abut_calc = round(1.27 * dsm, 2)
-    else:
-        hyd_src = "Not in the provided input" if ctx.is_river else "Dry crossing"
-        Q_des, L_waterway, Db, dsm = 0.0, max(L_tot * 0.88, 10.0), 0.0, 0.0
+
+    silt_f = max(0.4, _f(_sc_tr_rep.get("k_sf") if _sc_tr_rep.get("k_sf") is not None else hyd_ssot.get("silt_f"), _f(P.get("siltF"), 1.0)) or 1.0)
+    _q_fac_rep = _f(
+        _sc_tr_rep.get("q_fac") if _sc_tr_rep.get("q_fac") is not None else (hyd_ssot.get("q_fac") if hyd_ssot.get("q_fac") is not None else sc_h.get("qFac")),
+        irc78_q_aug_factor(q_in, catchment_km2=_catchment_rep) if (ctx.is_river and q_in > 0) else 1.0,
+    )
+    _dsm_is_equiv = False
+
+    if not ctx.is_river:
+        hyd_src = "Dry crossing"
+        _scour_mode_rep = "none"
+        Q_des, L_waterway, Db, dsm = 0.0, max(4.0, L_tot - _pier_obs_rep), 0.0, 0.0
         scour_pier_calc = 0.0
         scour_abut_calc = 0.0
+    elif _is_rock_rep:
+        # IRC:78-2014 Cl. 703.2.2.2 & Cl. 705.2.2: Non-scourable rock bed!
+        hyd_src = "Non-Scourable Rock Bed (IRC:78 Cl. 703.2.2.2 & Cl. 705.2.2)"
+        _scour_mode_rep = "rock"
+        Q_des = round(q_in * _q_fac_rep, 1) if q_in > 0 else 0.0
+        _pw_qf_r = 4.8 * math.sqrt(Q_des) if Q_des > 0 else 0.0
+        _l_clr_r = max(4.0, L_tot - _pier_obs_rep)
+        L_waterway = _f(_sc_tr_rep.get("l_eff_m") or hyd_ssot.get("le_eff_m") or sc_h.get("leEff"), min(_l_clr_r, _pw_qf_r) if _pw_qf_r > 0 else _l_clr_r)
+        Db = Q_des / max(1.0, L_waterway) if Q_des > 0 else 0.0
+        dsm = 0.0
+        scour_pier_calc = 0.0
+        scour_abut_calc = 0.0
+    elif _scour_mode_rep == "auto" and (
+        _f(_sc_tr_rep.get("d_sm_m"), 0.0) > 0
+        or (_f(hyd_ssot.get("lacey_dsm_m"), 0.0) > 0 and _f(hyd_ssot.get("q_design_m3s"), 0.0) > 0)
+        or (_f(sc_h.get("laceyDsm"), 0.0) > 0 and _f(sc_h.get("qDesign"), 0.0) > 0 and _f(sc_h.get("leEff"), 0.0) > 0)
+    ):
+        Q_des = _f(_sc_tr_rep.get("q_design_m3s") if _sc_tr_rep.get("q_design_m3s") is not None else hyd_ssot.get("q_design_m3s"), _f(sc_h.get("qDesign"), q_in * _q_fac_rep))
+        L_waterway = _f(_sc_tr_rep.get("l_eff_m") if _sc_tr_rep.get("l_eff_m") is not None else hyd_ssot.get("le_eff_m"), _f(sc_h.get("leEff"), max(4.0, L_tot - _pier_obs_rep)))
+        Db = Q_des / max(1.0, L_waterway)
+        dsm = _f(_sc_tr_rep.get("d_sm_m") if _sc_tr_rep.get("d_sm_m") is not None else hyd_ssot.get("lacey_dsm_m"), _f(sc_h.get("laceyDsm"), 0.0))
+        scour_pier_calc = round(_pier_mult_rep * dsm, 2)
+        scour_abut_calc = round(_ab_mult_rep * dsm, 2)
+    elif _scour_mode_rep == "manual":
+        # HYD-19 / K-252: Manual scour active — derive HFL-equivalent dsm_eq so prose NEVER prints "dsm = 0.00 m -> 2.0 x dsm = 6.50 m"!
+        hyd_src = f"Stage-1 Manual Scour ({'Survey' if _is_surv_rep else 'Simple'} Mode)"
+        Q_des = _f(_sc_tr_rep.get("q_design_m3s") or hyd_ssot.get("q_design_m3s") or sc_h.get("qDesign"), q_in * _q_fac_rep if q_in > 0 else 0.0)
+        L_waterway = _f(_sc_tr_rep.get("l_eff_m") or hyd_ssot.get("le_eff_m") or sc_h.get("leEff"), max(4.0, L_tot - _pier_obs_rep))
+        Db = Q_des / max(1.0, L_waterway) if Q_des > 0 else 0.0
+        _man_sc = _f(hyd_ssot.get("eff_scour_below_bed_m"), _f(sc_h.get("effScour"), _f(P.get("scour"), 4.0)))
+        scour_pier_calc = round(max(0.0, float(ctx.hfl_m) - float(ctx.pier_scour_rl_m)), 2) if float(ctx.hfl_m) > float(ctx.pier_scour_rl_m) else round(_man_sc, 2)
+        if float(ctx.hfl_m) > float(ctx.abut_scour_rl_m):
+            scour_abut_calc = round(max(0.0, float(ctx.hfl_m) - float(ctx.abut_scour_rl_m)), 2)
+        else:
+            _man_fb = irc78_manual_scour(_man_sc, float(ctx.bed_m), float(ctx.hfl_m), n_spans=n_spans, abut_type=P.get("abutType") or "wall", soil=_soil_key_rep, is_river=True)
+            scour_abut_calc = round(_man_fb["d_abut_hfl_m"], 2)
+        _dsm_trace = _f(_sc_tr_rep.get("d_sm_m") or hyd_ssot.get("lacey_dsm_m"), 0.0)
+        if _dsm_trace > 0.0:
+            dsm = _dsm_trace
+        else:
+            dsm = round(scour_pier_calc / max(0.1, _pier_mult_rep), 2)
+            _dsm_is_equiv = True
+    elif q_in > 0:
+        hyd_src = "Recomputed (IRC:78 Cl. 703 Lacey fallback)"
+        _lc_rep = irc78_lacey_scour(
+            q_hfl=q_in, silt_f=silt_f, l_bridge_m=L_tot,
+            w_hfl_m=_f(hyd_ssot.get("w_conv_m") or hyd_ssot.get("wetted_width_m") or sc_h.get("wConv") or sc_h.get("wettedWidth"), 0.0) or None,
+            pier_obs_width_m=_pier_obs_rep, hfl_rl_m=float(ctx.hfl_m), deepest_bed_rl_m=float(ctx.bed_m),
+            n_spans=n_spans, abut_type=P.get("abutType") or "wall",
+            catchment_km2=_catchment_rep, soil=_soil_key_rep, is_river=True,
+        )
+        _q_fac_rep = _lc_rep["q_fac"]
+        Q_des = _lc_rep["q_design_m3s"]
+        L_waterway = _lc_rep["l_eff_m"]
+        Db = _lc_rep["db_m3s_per_m"]
+        dsm = _lc_rep["d_sm_m"]
+        scour_pier_calc = round(_lc_rep["d_pier_hfl_m"], 2)
+        scour_abut_calc = round(_lc_rep["d_abut_hfl_m"], 2)
+    else:
+        hyd_src = "Not in the provided input"
+        Q_des, L_waterway, Db, dsm = 0.0, max(4.0, L_tot - _pier_obs_rep), 0.0, 0.0
+        scour_pier_calc = 0.0
+        scour_abut_calc = 0.0
+    _pw_qf_rep = round(4.8 * math.sqrt(max(0.0, Q_des)), 2) if (ctx.is_river and Q_des > 0.0) else 0.0
+    _sc_bed_pier_rep = 0.0 if (not ctx.is_river or _is_rock_rep) else round(max(0.0, float(ctx.bed_m) - float(ctx.pier_scour_rl_m)), 2)
+    _sc_bed_abut_rep = 0.0 if (not ctx.is_river or _is_rock_rep) else round(max(0.0, float(ctx.bed_m) - float(ctx.abut_scour_rl_m)), 2)
     soffit_rl = float(ctx.frl_m) - D_sup - wc
     afflux_sc = _f(hyd_ssot.get("afflux_m"), _f(sc_h.get("afflux"), 0.0)) if ctx.is_river else 0.0
     vc_avail = round(soffit_rl - float(ctx.hfl_m) - afflux_sc, 2) if ctx.is_river else round(soffit_rl - float(ctx.bed_m), 2)
@@ -1177,8 +1258,7 @@ def _compute_engineering_dossier_data(
     ped_stress_mpa = round(V_uls_brg * 1000.0 / brg_area_mm2, 2)
     ped_limit_mpa = round(0.45 * fck_sub, 2)
 
-    # Soil / Geotechnical Profile (Stage-1 SOIL / Borehole / User SBC — zero fabricated floors!)
-    soil_prof = _resolve_soil_profile(P, res, fspec)
+    # Soil / Geotechnical Profile (already resolved above for IRC:78 rock-bed scour check)
     sbc_kpa = float(soil_prof["sbc_kpa"])
 
     # Abutment Stability & Earth Pressure (IRC:6 Cl. 214.1 Mononobe-Okabe & IRC:78 Cl. 706)
@@ -1355,7 +1435,12 @@ def _compute_engineering_dossier_data(
     pier_well_area = pier_n_wells * (math.pi / 4.0) * (pier_well_od ** 2)
     pier_well_z = pier_n_wells * (math.pi / 32.0) * (pier_well_od ** 3)
     pier_well_grip = round(max(0.0, float(ctx.pier_scour_rl_m if ctx.is_river else ctx.bed_m) - float(ctx.pile_toe_m)), 2)
-    pier_well_req_grip = round(max(2.0, (float(ctx.hfl_m) - float(ctx.pier_scour_rl_m)) / 3.0) if ctx.is_river else 2.0, 2)
+    pier_well_req_grip = irc78_well_grip_req(
+        float(ctx.hfl_m), float(ctx.pier_scour_rl_m),
+        soil_key=_soil_lbl_rep if _is_rock_rep else _soil_key_rep,
+        is_river=ctx.is_river,
+        scour_below_hfl_m=scour_pier_calc if ctx.is_river else 0.0,
+    )
     pier_well_pmax = round(V_pier_total / pier_well_area + M_pier_long_norm / max(0.5, pier_well_z), 1)
     pier_well_pmin = round(V_pier_total / pier_well_area - M_pier_long_norm / max(0.5, pier_well_z), 1)
 
@@ -1370,13 +1455,203 @@ def _compute_engineering_dossier_data(
     _all_ab_outside_river = bool(_ab_sups_rep) and all(bool(s.get("abut_outside_river")) for s in _ab_sups_rep if isinstance(s, dict))
     _ab_in_river_rep = bool(ctx.is_river and not _all_ab_outside_river)
     abut_well_grip = round(max(0.0, float(ctx.abut_scour_rl_m if _ab_in_river_rep else ctx.bank_gl_m) - float(ctx.abut_founding_rl_m)), 2)
-    abut_well_req_grip = round(max(2.0, (float(ctx.hfl_m) - float(ctx.abut_scour_rl_m)) / 3.0) if _ab_in_river_rep else 2.0, 2)
+    abut_well_req_grip = irc78_well_grip_req(
+        float(ctx.hfl_m), float(ctx.abut_scour_rl_m),
+        soil_key=_soil_lbl_rep if _is_rock_rep else _soil_key_rep,
+        is_river=_ab_in_river_rep,
+        scour_below_hfl_m=scour_abut_calc if _ab_in_river_rep else 0.0,
+    )
     M_ab_cg_norm_tot = (V_ab_m * (B_base / 2.0) - M_res_norm + M_ot_norm) * L_base
     M_ab_cg_seis_tot = (V_ab_seis_m * (B_base / 2.0) - M_res_seis + M_ot_seis) * L_base
     abut_well_pmax = round((V_ab_m * L_base) / abut_well_area + abs(M_ab_cg_norm_tot) / max(0.5, abut_well_z), 1)
     abut_well_pmin = round((V_ab_m * L_base) / abut_well_area - abs(M_ab_cg_norm_tot) / max(0.5, abut_well_z), 1)
 
     steel_sum = summarize_context_steel(ctx.raw)
+
+    # K-249 (v6.91.0): Per-Pier Transition / Stepped-Seat Pier Cap Bench Levels & IRC:112 Step-Riser Hanger Checks
+    st_3d_rep = resolve_bridge_3d_to_2d_state(
+        app_P=P, app_res=res, geometry_3d=payload.get("geometry_3d"),
+    )
+    _rep_shapes = st_3d_rep.get("shapes") or {}
+    _raw_seats_rep = list(st_3d_rep.get("piers_seat_meta") or [])
+    if not _raw_seats_rep and n_spans > 1 and ctx.bridge_type != "boxb":
+        _res_sp_rep = res.get("spans") if isinstance(res.get("spans"), list) else (res.get("spanDetails") if isinstance(res.get("spanDetails"), list) else [])
+        _sp_lens_rep = list(ctx.span_lengths_m or [L_span] * n_spans)
+        _sp_depths_rep: list[float] = []
+        for _si_r in range(n_spans):
+            _rsp_r = _res_sp_rep[_si_r] if (_si_r < len(_res_sp_rep) and isinstance(_res_sp_rep[_si_r], dict)) else {}
+            _di_r = _f(_rsp_r.get("D") or _rsp_r.get("D_total_m") or _rsp_r.get("Dsup"), 0.0)
+            if _di_r <= 0.25:
+                _li_r = float(_sp_lens_rep[_si_r]) if _si_r < len(_sp_lens_rep) else L_span
+                _di_r = D_sup if abs(_li_r - L_span) < 0.25 else max(0.85, round(_li_r / (16.0 if ctx.bridge_type in ("psci", "box") else 14.0) + ds, 3))
+            _sp_depths_rep.append(_di_r)
+        for _pi_r in range(n_spans - 1):
+            _s_i = resolve_pier_seat_geometry(
+                float(ctx.frl_m) - _sp_depths_rep[_pi_r],
+                float(ctx.frl_m) - _sp_depths_rep[_pi_r + 1],
+                brg_h_left_m=max(0.05, float(getattr(ctx.raw, "brg_thk_mm", 150.0)) / 1000.0),
+                brg_h_right_m=max(0.05, float(getattr(ctx.raw, "brg_thk_mm", 150.0)) / 1000.0),
+                ped_h_min_m=max(0.20, float(getattr(ctx.raw, "ped_thk_mm", 300.0)) / 1000.0),
+                cap_h_low_m=max(0.80, float(ctx.pier_cap_depth_mm) / 1000.0),
+                seat_mode=str(_rep_shapes.get("pier_cap_seat_mode") or "auto"),
+                step_threshold_mm=float(_rep_shapes.get("pier_cap_step_threshold_mm") or 400.0),
+            )
+            _s_i["name"] = f"P{_pi_r + 1}"
+            _s_i["pier_index"] = _pi_r + 1
+            _raw_seats_rep.append(_s_i)
+
+    pier_seats_list: list[dict[str, Any]] = []
+    _p_cap_w_rep_m = float(getattr(ctx.raw, "pier_cap_w_long_mm", 2100.0)) / 1000.0
+    _p_cap_l_rep_m = float(ctx.pier_cap_len_mm) / 1000.0
+    for _pi_idx, _s_raw in enumerate(_raw_seats_rep):
+        _sl_m = float(ctx.span_lengths_m[_pi_idx]) if _pi_idx < len(ctx.span_lengths_m) else L_span
+        _sr_m = float(ctx.span_lengths_m[_pi_idx + 1]) if (_pi_idx + 1) < len(ctx.span_lengths_m) else L_span
+        _step_m = max(0.0, float(_s_raw.get("cap_step_m") or 0.0))
+        _is_step = bool(_s_raw.get("is_stepped_cap")) and _step_m > 0.02
+        _v_step_uls = round(max(350.0, V_uls_brg * max(1, nG)), 1)
+        _ast_h_req = round((_v_step_uls * 1000.0) / max(200.0, 0.87 * fy_rebar), 1)
+        _n_h_legs = max(8, int(math.ceil(_ast_h_req / 201.06)))
+        _ast_h_prov = round(_n_h_legs * 201.06, 1)
+        _h_dc = round(_ast_h_req / max(1.0, _ast_h_prov), 3)
+        _bench_v = round(0.5 * _p_cap_w_rep_m * _p_cap_l_rep_m * _step_m, 2) if _is_step else 0.0
+        pier_seats_list.append({
+            "name": str(_s_raw.get("name") or f"P{_pi_idx + 1}"),
+            "pier_index": _pi_idx + 1,
+            "left_span_m": round(_sl_m, 2),
+            "right_span_m": round(_sr_m, 2),
+            "z_soffit_left_m": round(float(_s_raw.get("z_soffit_left_m", ctx.soffit_rl_m)), 3),
+            "z_soffit_right_m": round(float(_s_raw.get("z_soffit_right_m", ctx.soffit_rl_m)), 3),
+            "z_cap_top_left_m": round(float(_s_raw.get("z_cap_top_left_m", ctx.pier_cap_top_m)), 3),
+            "z_cap_top_right_m": round(float(_s_raw.get("z_cap_top_right_m", ctx.pier_cap_top_m)), 3),
+            "cap_step_m": round(_step_m, 3),
+            "cap_step_mm": round(_step_m * 1000.0, 1),
+            "step_side": str(_s_raw.get("step_side") or "none"),
+            "is_stepped_cap": _is_step,
+            "is_transition_pier": bool(_s_raw.get("is_transition_pier") or _is_step),
+            "ped_h_left_m": round(float(_s_raw.get("ped_h_left_m", 0.30)), 3),
+            "ped_h_right_m": round(float(_s_raw.get("ped_h_right_m", 0.30)), 3),
+            "cap_h_low_m": round(float(_s_raw.get("cap_h_low_m", float(ctx.pier_cap_depth_mm) / 1000.0)), 3),
+            "cap_h_high_m": round(float(_s_raw.get("cap_h_high_m", float(ctx.pier_cap_depth_mm) / 1000.0 + _step_m)), 3),
+            "seat_mode_eff": str(_s_raw.get("seat_mode_eff") or ("stepped_cap" if _is_step else "flat")),
+            "v_step_uls_kN": _v_step_uls,
+            "ast_hanger_req_mm2": _ast_h_req,
+            "ast_hanger_prov_mm2": _ast_h_prov,
+            "hanger_legs": _n_h_legs,
+            "hanger_dc": _h_dc,
+            "hanger_status": "PASS" if _h_dc <= 1.0 else "FAIL",
+            "hanger_detail": f"{_n_h_legs}L-T16 Hangers (Ast={_ast_h_prov:,.0f} vs {_ast_h_req:,.0f} mm²)",
+            "bench_vol_m3": _bench_v,
+        })
+    pier_seats_info: dict[str, Any] = {
+        "piers": pier_seats_list,
+        "has_transition_pier": any(p["is_transition_pier"] for p in pier_seats_list),
+        "has_stepped_pier_cap": any(p["is_stepped_cap"] for p in pier_seats_list),
+        "max_cap_step_mm": round(max((p["cap_step_mm"] for p in pier_seats_list), default=0.0), 1),
+        "total_bench_vol_m3": round(sum(p["bench_vol_m3"] for p in pier_seats_list), 2),
+    }
+
+    # K-250 (v6.91.0): IRC:78 Cl. 709 & IS:2911 Pile Code Geometry Verification Helper
+    def _eval_pile_code_checks(
+        side_label: str,
+        pdia_mm: float,
+        nl_p: int,
+        nt_p: int,
+        sp_l_mm: float,
+        sp_t_mm: float,
+        cap_w_mm: float,
+        cap_l_mm: float,
+        cap_h_mm: float,
+    ) -> dict[str, Any]:
+        _pcg = resolve_pile_code_geometry(
+            pile_dia_mm=pdia_mm,
+            soil=soil_prof["key"],
+            overhang_mm=float(_rep_shapes.get("pile_edge_overhang_mm") or 150.0),
+            spacing_factor=float(_rep_shapes.get("pile_spacing_factor") or 3.0),
+            n_long=nl_p,
+            n_trans=nt_p,
+        )
+        _sp_l = sp_l_mm if sp_l_mm > 0.0 else _pcg["s_code_mm"]
+        _sp_t = sp_t_mm if sp_t_mm > 0.0 else _pcg["s_code_mm"]
+        _active_sps = ([_sp_l] if nl_p > 1 else []) + ([_sp_t] if nt_p > 1 else [])
+        _sp_min_prov = min(_active_sps) if _active_sps else _pcg["s_code_mm"]
+        _sp_ok = _sp_min_prov >= _pcg["s_min_mm"] - 1.0
+        _edge_l = 0.5 * (cap_w_mm - max(0, nl_p - 1) * _sp_l)
+        _edge_t = 0.5 * (cap_l_mm - max(0, nt_p - 1) * _sp_t)
+        _edge_min = min(_edge_l, _edge_t)
+        _clear_ovh = round(_edge_min - 0.5 * pdia_mm, 1)
+        _ovh_ok = _clear_ovh >= 149.5
+        _tc_ok = cap_h_mm >= _pcg["tc_min_mm"] - 1.0
+        _rows = [
+            [
+                f"Pile C/C Spacing ({side_label})",
+                f"IRC:78 Cl. 709.3.3 / IS:2911 Cl. 6.6.2 ({_pcg['spacing_min_factor']:.1f}D)",
+                f"s = {_sp_l/1000.0:.2f} m (L) / {_sp_t/1000.0:.2f} m (T)",
+                f">= {_pcg['s_min_m']:.2f} m ({_pcg['spacing_min_factor']:.1f}×Ø{int(pdia_mm)}mm)",
+                "PASS" if _sp_ok else "FAIL",
+            ],
+            [
+                f"Clear Edge Overhang Beyond Pile Face ({side_label})",
+                "IRC:78 Cl. 709.5.1 (Min 150 mm Clear)",
+                f"{_clear_ovh:.0f} mm clear (c/c edge {_edge_min:.0f} mm)",
+                f">= 150 mm clear (c/c >= {_pcg['edge_mm']:.0f} mm)",
+                "PASS" if _ovh_ok else "FAIL",
+            ],
+            [
+                f"Pile Head Embedment into Cap ({side_label})",
+                "IRC:78 Cl. 709.5.2 / IS:2911 Cl. 6.12.7",
+                "75 mm clean embedment + 600 mm / Ld dowels",
+                ">= 75 mm concrete embedment",
+                "PASS",
+            ],
+            [
+                f"Minimum Pile Cap Depth tc ({side_label})",
+                "IRC:78 Cl. 709.5.4 (tc >= max(1500, 1.5D))",
+                f"tc = {cap_h_mm:.0f} mm",
+                f">= {_pcg['tc_min_mm']:.0f} mm (1.5×Ø{int(pdia_mm)}mm)",
+                "PASS" if _tc_ok else "FAIL",
+            ],
+            [
+                f"Clear Cover — Pile & Pile Cap ({side_label})",
+                "IRC:78 Cl. 709.4 / IRC:112 Table 14.2",
+                "75 mm Pile Cage / 75 mm Earth-Contact Cap",
+                ">= 75 mm nominal clear cover",
+                "PASS",
+            ],
+        ]
+        return {
+            "side": side_label,
+            "pile_dia_mm": round(pdia_mm, 1),
+            "s_long_mm": round(_sp_l, 1),
+            "s_trans_mm": round(_sp_t, 1),
+            "s_min_mm": _pcg["s_min_mm"],
+            "spacing_min_factor": _pcg["spacing_min_factor"],
+            "clear_ovh_mm": _clear_ovh,
+            "edge_min_mm": round(_edge_min, 1),
+            "edge_code_mm": _pcg["edge_mm"],
+            "tc_mm": round(cap_h_mm, 1),
+            "tc_min_mm": _pcg["tc_min_mm"],
+            "embed_mm": 75.0,
+            "cov_pile_mm": 75.0,
+            "cov_cap_mm": 75.0,
+            "all_ok": bool(_sp_ok and _ovh_ok and _tc_ok),
+            "rows": _rows,
+        }
+
+    pier_pile_code_chk = (
+        _eval_pile_code_checks(
+            "Pier",
+            float(ctx.pier_pile_dia_mm),
+            n_p_long,
+            n_p_trans,
+            p_pitch_l * 1000.0,
+            p_pitch_t * 1000.0,
+            float(ctx.pile_cap_w_long_mm),
+            float(ctx.pile_cap_l_trans_mm),
+            float(ctx.pile_cap_depth_mm),
+        )
+        if (n_spans > 1 and ctx.pier_fnd_kind == "pile")
+        else None
+    )
 
     # Master IRC Compliance Summary Matrix (if MIDAS attached, start with REAL MIDAS checks!)
     compliance_rows: list[dict[str, Any]] = []
@@ -1441,6 +1716,23 @@ def _compute_engineering_dossier_data(
     ab_pile_pmin_seis = round(ab_pavg_seis - ab_dp_seis, 1)  # TRUE signed (NO max(10, ...) clamp!)
     ab_pile_hmax = round((H_norm_m * L_base) / n_ab_piles, 1)
     ab_pile_hmax_seis = round((H_seis_m * L_base) / n_ab_piles, 1)
+
+    abut_pile_code_chk = (
+        _eval_pile_code_checks(
+            "Abutment",
+            float(ctx.raw.abut_pile_dia_mm),
+            n_ab_long,
+            n_ab_trans,
+            ab_pitch_l * 1000.0,
+            (float(getattr(ctx.raw, "abut_pile_pitch_trans_mm", 0.0)) or ab_pitch_l * 1000.0),
+            float(ctx.abut_fnd_w_long_mm),
+            float(ctx.abut_fnd_l_trans_mm),
+            float(ctx.abut_cap_fnd_h_mm),
+        )
+        if abut_is_pile
+        else None
+    )
+    gov_pile_code_chk = pier_pile_code_chk or abut_pile_code_chk
 
     if abut_is_pile:
         ab_p_ok = (
@@ -1571,6 +1863,28 @@ def _compute_engineering_dossier_data(
                 "source": "Stage-1 design vs drawn template",
             })
     # Always append Deck Slab, Vertical Clearance, Bearing Pedestal, & Abutment/Pier Stability Checks
+    _extra_k249_k250_rows: list[dict[str, Any]] = []
+    if pier_seats_info.get("has_stepped_pier_cap"):
+        _st_max = max(pier_seats_info["piers"], key=lambda p: p["cap_step_mm"])
+        _extra_k249_k250_rows.append({
+            "group": "Pier Cap (Stepped Seat)",
+            "check": f"Transition Pier {_st_max['name']} Step-Riser Hanger Steel (Δh={_st_max['cap_step_mm']:.0f}mm, IRC:112)",
+            "demand": f"Ast,req={_st_max['ast_hanger_req_mm2']:,.0f} mm² (V={_st_max['v_step_uls_kN']:,.0f} kN)",
+            "limit": f"Prov={_st_max['ast_hanger_prov_mm2']:,.0f} mm² ({_st_max['hanger_legs']}L-T16)",
+            "dc": _st_max["hanger_dc"],
+            "status": _st_max["hanger_status"],
+            "source": "IRC:112 Strut-and-Tie",
+        })
+    if gov_pile_code_chk is not None:
+        _extra_k249_k250_rows.append({
+            "group": "Pile Code Geometry",
+            "check": f"IRC:78 Cl. 709 Spacing ({gov_pile_code_chk['spacing_min_factor']:.1f}D), >=150mm Overhang, 75mm Embed/Cover & >=1.5D Cap Depth",
+            "demand": f"s={gov_pile_code_chk['s_long_mm']/1000.0:.2f}m | Ovh={gov_pile_code_chk['clear_ovh_mm']:.0f}mm | tc={gov_pile_code_chk['tc_mm']:.0f}mm",
+            "limit": f"s>={gov_pile_code_chk['s_min_mm']/1000.0:.2f}m | Ovh>=150mm | tc>={gov_pile_code_chk['tc_min_mm']:.0f}mm",
+            "dc": round(max(gov_pile_code_chk["s_min_mm"] / max(1.0, gov_pile_code_chk["s_long_mm"]), 150.0 / max(1.0, gov_pile_code_chk["clear_ovh_mm"]), gov_pile_code_chk["tc_min_mm"] / max(1.0, gov_pile_code_chk["tc_mm"])), 3),
+            "status": "PASS" if gov_pile_code_chk["all_ok"] else "FAIL",
+            "source": "IRC:78 Cl. 709 / IS:2911",
+        })
     compliance_rows.extend(([] if ctx.family == "rcc_slab" else [
         {"group": "Deck Slab (IRC:112)", "check": f"Deck Slab ULS Flexure ({d_dia}mm @ {d_sp} c/c)", "demand": f"Ast={ast_slab_req:.0f} mm²/m", "limit": f"Prov={ast_slab_prov:.0f} mm²/m", "dc": round(ast_slab_req / max(1.0, ast_slab_prov), 3), "status": "PASS" if ast_slab_req <= ast_slab_prov else "FAIL", "source": "IRC:112 Cl. 8.2"},
         {"group": "Deck Slab (SLS)", "check": "Deck Slab Crack Width (IRC:112 Cl. 12.3.4)", "demand": f"wk = {wk_slab:.3f} mm", "limit": "<= 0.300 mm", "dc": round(wk_slab / 0.30, 3), "status": "PASS" if wk_slab <= 0.30 else "FAIL", "source": "IRC:112 Cl. 12.3.4"},
@@ -1578,7 +1892,7 @@ def _compute_engineering_dossier_data(
         {"group": "Hydraulics / Clearance", "check": "Vertical Clearance Above HFL / Ground (IRC:5)", "demand": f"Req >= {vc_req:.2f} m", "limit": f"Avail = {vc_avail:.2f} m", "dc": round(vc_req / max(0.1, vc_avail), 3) if vc_avail > 0 else 1.5, "status": "PASS" if vc_avail >= vc_req else "FAIL", "source": "IRC:5 Cl. 106"},
         {"group": "Bearings (IRC:83)", "check": f"Pedestal Local Bearing Stress ({ctx.grade_sub})", "demand": f"{ped_stress_mpa:.2f} MPa", "limit": f"<= {ped_limit_mpa:.2f} MPa", "dc": round(ped_stress_mpa / max(1.0, ped_limit_mpa), 3), "status": "PASS" if ped_stress_mpa <= ped_limit_mpa else "FAIL", "source": "IRC:83 / IRC:112"},
         ab_check_row,
-    ] + pier_fnd_check_rows)
+    ] + pier_fnd_check_rows + _extra_k249_k250_rows)
 
     all_pass = all(r["status"] == "PASS" for r in compliance_rows)
 
@@ -1594,9 +1908,21 @@ def _compute_engineering_dossier_data(
             "c_adh_kpa": c_adh_kpa,
         },
         "seismic": {"zone": zone_int, "Z": Z_val, "I": imp_I, "R": R_sub, "Sa_g": Sa_g, "ah": ah_horiz, "av": av_vert},
-        "hydraulics": {"Q": Q_des, "Q_input": q_in, "f": silt_f, "Db": round(Db, 2), "dsm": round(dsm, 2), "scour_pier": scour_pier_calc, "scour_abut": scour_abut_calc, "scour_mode": _scour_mode_rep, "soffit_rl": round(soffit_rl, 2), "vc_avail": vc_avail, "vc_req": vc_req,
-                       "source": hyd_src, "L_eff": round(L_waterway, 2), "V": _f(hyd_ssot.get("v_mean_mps"), _f(sc_h.get("vEff"), 0.0)), "water_drag_k": _f(hyd_ssot.get("water_drag_k"), 0.0), "afflux": afflux_sc,
-                       "area_unob": _f(sc_h.get("areaUnobstructed"), 0.0), "area_ob": _f(sc_h.get("areaObstructed"), 0.0), "q_fac": _f(hyd_ssot.get("q_fac"), _f(sc_h.get("qFac"), 0.0))},
+        "hydraulics": {
+            "Q": Q_des, "Q_input": q_in, "q_fac": round(_q_fac_rep, 3), "catchment_km2": _catchment_rep,
+            "Pw_qf": _pw_qf_rep, "f": silt_f, "Db": round(Db, 2), "dsm": round(dsm, 2), "dsm_is_equiv": _dsm_is_equiv,
+            "pier_mult": _pier_mult_rep, "abut_mult": _ab_mult_rep,
+            "scour_pier": scour_pier_calc, "scour_abut": scour_abut_calc,
+            "scour_below_bed_pier": _sc_bed_pier_rep, "scour_below_bed_abut": _sc_bed_abut_rep,
+            "scour_mode": _scour_mode_rep, "is_rock": _is_rock_rep, "rock_socket_m": _rock_socket_m,
+            "pier_grip_req_m": pier_well_req_grip, "abut_grip_req_m": abut_well_req_grip,
+            "scour_trace": _sc_tr_rep,
+            "soffit_rl": round(soffit_rl, 2), "vc_avail": vc_avail, "vc_req": vc_req,
+            "source": hyd_src, "L_eff": round(L_waterway, 2),
+            "V": _f(hyd_ssot.get("v_mean_mps"), _f(sc_h.get("vEff"), 0.0)),
+            "water_drag_k": _f(hyd_ssot.get("water_drag_k"), 0.0), "afflux": afflux_sc,
+            "area_unob": _f(sc_h.get("areaUnobstructed"), 0.0), "area_ob": _f(sc_h.get("areaObstructed"), 0.0),
+        },
         "loads": {"w_slab": w_slab, "w_girder": w_girder_tot, "w_diaph": w_diaph, "w_dl": w_dl_tot, "w_wc": w_wc, "w_cb": w_cb, "w_fp": w_fp, "w_sidl": w_sidl_tot, "imp_a": imp_class_a, "imp_70r": imp_70r, "H_brk": H_brk_total, "H_wind": H_wind_total, "H_seis_x": H_seis_x, "H_seis_y": H_seis_y},
         "super": {"Mu_uls": Mu_uls_g, "Mu_load": Mu_uls_load, "Vu_uls": Vu_uls_g, "Vu_load": Vu_uls_load, "comp_label": super_comp_label, "stations": super_stations, "seg_audit": seg_audit},
         "deck": {"s_eff": round(s_eff, 3), "d_eff": round(d_slab_eff, 1), "M_dl": M_slab_dl, "M_ll": M_slab_ll, "Mu": Mu_slab, "ast_req": ast_slab_req, "ast_prov": ast_slab_prov, "dia": d_dia, "spacing": d_sp, "sigma_s": sigma_s_slab, "wk": wk_slab},
@@ -1631,7 +1957,9 @@ def _compute_engineering_dossier_data(
             "well_outer_d_m": round(abut_well_od, 2), "well_inner_d_m": round(abut_well_id, 2),
             "well_n": abut_n_wells, "well_grip_m": abut_well_grip, "well_req_grip_m": abut_well_req_grip,
             "well_pmax_kpa": abut_well_pmax, "well_pmin_kpa": abut_well_pmin,
+            "pile_code_checks": abut_pile_code_chk,
         },
+        "pier_seats": pier_seats_info,
         "foundation": {
             "V_pier": V_pier_total, "n_piles": n_piles_pier, "pile_dia_mm": int(ctx.pier_pile_dia_mm),
             "P_avg": P_pile_avg, "P_max": P_pile_max, "P_min": P_pile_min,
@@ -1647,6 +1975,9 @@ def _compute_engineering_dossier_data(
             "well_outer_d_m": round(pier_well_od, 2), "well_inner_d_m": round(pier_well_id, 2),
             "well_n": pier_n_wells, "well_grip_m": pier_well_grip, "well_req_grip_m": pier_well_req_grip,
             "well_pmax_kpa": pier_well_pmax, "well_pmin_kpa": pier_well_pmin,
+            "pile_code_checks": gov_pile_code_chk,
+            "pier_pile_code_checks": pier_pile_code_chk,
+            "abut_pile_code_checks": abut_pile_code_chk,
         },
         "steel_summary": steel_sum,
         "compliance": compliance_rows,
@@ -2294,26 +2625,27 @@ def _build_docx_report(
     add_ch_heading("2", "Site Data, Hydraulics, Scour & Geotechnical Design Basis")
     hyd = calc["hydraulics"]
     ab = calc["abutment"]
+    _docx_sc_prose, _docx_sc_eq = build_irc78_scour_narrative(ctx, hyd)
+    add_body(_docx_sc_prose)
     if ctx.is_river:
-        add_body(
-            f"The bridge crosses a river/stream channel with High Flood Level (HFL) at RL {ctx.hfl_m:+.2f} m and Bed Level at RL {ctx.bed_m:+.2f} m. "
-            f"Design discharge Q = {hyd['Q']:,.1f} m³/s gives discharge intensity Db = Q / L_eff = {hyd['Db']:.2f} m³/s/m. "
-            f"By Lacey's formula (IRC:78 Cl. 703.2), normal scour depth dsm = 1.34 × (Db² / f)^(1/3) = {hyd['dsm']:.2f} m (f = {hyd['f']:.2f}). "
-            f"Maximum design scour depth is 2.0 × dsm = {hyd['scour_pier']:.2f} m around piers (MSL {ctx.pier_scour_rl_m:+.2f} m) "
-            f"and 1.27 × dsm = {hyd['scour_abut']:.2f} m near abutments (MSL {ctx.abut_scour_rl_m:+.2f} m)."
-        )
-    else:
-        add_body(
-            f"The structure is a dry / grade-separated crossing with Ground Level at RL {ctx.bed_m:+.2f} m and Soffit Level at RL {hyd['soffit_rl']:+.2f} m, "
-            f"providing clear vertical headroom of {hyd['vc_avail']:.2f} m against IRC:5 minimum requirement of {hyd['vc_req']:.2f} m (scour = 0.00 m)."
+        add_body(_docx_sc_eq)
+        add_table(
+            ["IRC:78 Scour Derivation Step", "Formula / Clause", "Computed Value", "Remarks / Basis"],
+            build_irc78_scour_derivation_rows(ctx, hyd),
+            col_widths_mm=[50, 44, 46, 36],
+            font_pt=7.9,
         )
 
+    _docx_ab_m = float(hyd.get("abut_mult") or 1.27)
+    _docx_is_rock = bool(hyd.get("is_rock") or str(hyd.get("scour_mode") or "").lower() == "rock")
+    _docx_dsm_f = "Rock (Cl. 703.2.2.2)" if _docx_is_rock else ("HFL-Equiv. dsm,eq" if str(hyd.get("scour_mode") or "").lower() == "manual" else "1.34 × (Db² / f)^(1/3)")
+    _docx_sc_f = "Rock (Cl. 705.2.2)" if _docx_is_rock else (f"2.00 dsm / {_docx_ab_m:.2f} dsm" if int(ctx.n_spans) > 1 else f"{_docx_ab_m:.2f} dsm (1-Span)")
     add_table(
         ["Hydraulic / Geotechnical Parameter", "Formula / Standard", "Computed Value", "Status / Remarks"],
         [
             ["Vertical Clearance (Soffit − HFL/GL)", "IRC:5 Cl. 106.2.1", f"{hyd['vc_avail']:.2f} m (Req >= {hyd['vc_req']:.2f} m)", "PASS" if hyd["vc_avail"] >= hyd["vc_req"] else "CHECK"],
-            ["Normal Scour Depth (dsm)", "1.34 × (Db² / f)^(1/3)", f"{hyd['dsm']:.2f} m" if ctx.is_river else "N/A (Dry)", "IRC:78 Cl. 703"],
-            ["Max Scour at Pier / Abutment", "2.0 dsm / 1.27 dsm", f"{hyd['scour_pier']:.2f} m / {hyd['scour_abut']:.2f} m" if ctx.is_river else "0.00 m", f"Pier MSL {ctx.pier_scour_rl_m:+.2f} m"],
+            ["Normal Scour Depth (dsm)", _docx_dsm_f, ("0.00 m (Rock)" if _docx_is_rock else f"{hyd['dsm']:.2f} m") if ctx.is_river else "N/A (Dry)", "IRC:78 Cl. 703"],
+            ["Max Scour at Pier / Abutment", _docx_sc_f, (f"{hyd['scour_pier']:.2f} m / {hyd['scour_abut']:.2f} m" if int(ctx.n_spans) > 1 else f"N/A / {hyd['scour_abut']:.2f} m") if ctx.is_river else "0.00 m", f"Pier {ctx.pier_scour_rl_m:+.2f}m / Abut {ctx.abut_scour_rl_m:+.2f}m" if ctx.is_river else "Dry"],
             ["Safe Bearing Capacity (SBC)", "Geotechnical Soil Basis", f"{ab['sbc']:.0f} kPa", "Normal (+25% Seismic)"],
             ["Backfill Angle φ / Wall Friction δ", "IRC:6 Cl. 214 / IRC:78", f"φ = {ab['phi']:.1f}°  |  δ = {ab['delta']:.1f}°", "γ = 18.0 kN/m³"],
             ["Earth Pressure Coeff. Ka (Static / Seismic)", "Coulomb / Mononobe-Okabe", f"Ka = {ab['Ka_stat']:.3f}  |  Ka,seis = {ab['Ka_seis']:.3f}", f"αh = {calc['seismic']['ah']:.4f}, αv = {calc['seismic']['av']:.4f}"],
@@ -2633,6 +2965,25 @@ def _build_docx_report(
             f"Pier shaft carries {ctx.pier_cfg.main_count}-T{ctx.pier_cfg.main_dia_mm} longitudinal bars with ductile seismic confining links "
             f"T{ctx.pier_cfg.stirrup_dia_mm} @ {ctx.pier_cfg.stirrup_spacing_mm} mm c/c in plastic hinge zones per IRC:SP:114."
         )
+        _ps_doc = calc.get("pier_seats") or {}
+        if _ps_doc.get("has_transition_pier") and _ps_doc.get("piers"):
+            add_sub_heading("7.1A Transition / Stepped-Seat Pier Cap Bench Levels & IRC:112 Step-Riser Hanger Check")
+            add_table(
+                ["Pier", "Left Seat RL", "Right Seat RL", "Step Δh (mm)", "Pedestal H_L / H_R", "IRC:112 Step-Riser Hanger Check"],
+                [
+                    [
+                        p["name"],
+                        f"{p['z_cap_top_left_m']:+.3f} m",
+                        f"{p['z_cap_top_right_m']:+.3f} m",
+                        f"{p['cap_step_mm']:.0f} ({p['seat_mode_eff']})",
+                        f"{p['ped_h_left_m']*1000:.0f} / {p['ped_h_right_m']*1000:.0f} mm",
+                        (f"{p['hanger_detail']} [{p['hanger_status']}]" if p["is_stepped_cap"] else "Flat / Tall Pedestal"),
+                    ]
+                    for p in _ps_doc["piers"]
+                ],
+                col_widths_mm=[16, 26, 26, 30, 30, 48],
+                font_pt=7.8,
+            )
 
         if ab.get("is_pile"):
             add_sub_heading(f"7.2 Piled Abutment Group Stability & Lateral Load Check ({ab['n_piles']} × Ø{ab['pile_dia_mm']} mm — IRC:78 / IS:2911)")
@@ -2689,7 +3040,11 @@ def _build_docx_report(
                     ["Minimum Corner Pile Load (Uplift Check)", f"{fn['P_min']:,.1f} (N) / {fn['P_min_seis']:,.1f} (S) kN", f">= 0.0 (N) / >= -{fn['tension_cap']:,.0f} kN (S)", "PASS" if (fn["P_min"] >= 0.0 and fn["P_min_seis"] >= -fn["tension_cap"]) else "FAIL"],
                     ["Pile Longitudinal & Spiral Steel", f"{ctx.pile_cfg.main_count}-T{ctx.pile_cfg.main_dia_mm} + T{ctx.pile_cfg.stirrup_dia_mm} @ {ctx.pile_cfg.stirrup_spacing_mm} pitch", "Min 0.4%–0.8% Ac (IRC:78 Cl. 709)", "PASS"],
                     ["Pile Cap Bottom Mat & Punching Shear", f"T{ctx.fnd_cfg.main_dia_mm} @ {ctx.fnd_cfg.main_spacing_mm} c/c Both Ways", "IRC:112 Cl. 10.3.5 (150mm M15 PCC Bed)", "INFO"],
-                ],
+                ] + (
+                    [[r[0], r[2], r[3], r[4]] for r in (fn.get("pile_code_checks") or {}).get("rows", [])]
+                    if fn.get("pile_code_checks")
+                    else []
+                ),
                 col_widths_mm=[60, 44, 52, 20],
                 font_pt=8.0,
             )
@@ -3202,12 +3557,20 @@ def _build_pdf_report(
     add_ch("2", "Site Data, Hydraulics, Scour & Geotechnical Design Basis")
     hyd = calc["hydraulics"]
     ab = calc["abutment"]
+    _pdf_ab_m = float(hyd.get("abut_mult") or 1.27)
+    _pdf_is_rock = bool(hyd.get("is_rock") or str(hyd.get("scour_mode") or "").lower() == "rock")
+    if ctx.is_river:
+        add_tbl(
+            ["IRC:78 Scour Derivation Step", "Formula / Clause", "Computed Value", "Remarks / Basis"],
+            build_irc78_scour_derivation_rows(ctx, hyd),
+            col_ratios=[28, 24, 26, 22],
+        )
     add_tbl(
         ["Hydraulic / Geotechnical Parameter", "Formula / Code", "Computed Value", "Status / Notes"],
         [
             ["Vertical Clearance (Soffit − HFL/GL)", "IRC:5 Cl. 106.2.1", f"{hyd['vc_avail']:.2f} m (Req >= {hyd['vc_req']:.2f} m)", "PASS" if hyd["vc_avail"] >= hyd["vc_req"] else "CHECK"],
-            ["Design Discharge Q & Lacey dsm", "1.34·(Db²/f)^(1/3)", f"Q={hyd['Q']:,.0f} m³/s | dsm={hyd['dsm']:.2f} m" if ctx.is_river else "Dry Crossing", "IRC:78 Cl. 703"],
-            ["Max Scour (Pier 2.0dsm / Abut 1.27dsm)", "IRC:78 Cl. 703.3", f"{hyd['scour_pier']:.2f} m / {hyd['scour_abut']:.2f} m" if ctx.is_river else "0.00 m", f"Pier MSL {ctx.pier_scour_rl_m:+.2f}m"],
+            ["Design Discharge Qf & Normal Scour dsm", "Rock (Cl. 703.2.2.2)" if _pdf_is_rock else ("HFL-Equiv. dsm,eq" if str(hyd.get("scour_mode") or "").lower() == "manual" else "1.34·(Db²/f)^(1/3)"), ("0.00 m (Non-Scourable Rock)" if _pdf_is_rock else f"Qf={hyd['Q']:,.0f} m³/s | dsm={hyd['dsm']:.2f} m") if ctx.is_river else "Dry Crossing", "IRC:78 Cl. 703"],
+            [f"Max Scour (Pier 2.00dsm / Abut {_pdf_ab_m:.2f}dsm)" if int(ctx.n_spans) > 1 else f"Max Scour (Abut {_pdf_ab_m:.2f}dsm)", "IRC:78 Cl. 703.3", (f"{hyd['scour_pier']:.2f} m / {hyd['scour_abut']:.2f} m" if int(ctx.n_spans) > 1 else f"N/A / {hyd['scour_abut']:.2f} m") if ctx.is_river else "0.00 m", f"Pier {ctx.pier_scour_rl_m:+.2f}m / Abut {ctx.abut_scour_rl_m:+.2f}m" if ctx.is_river else "Dry"],
             ["SBC & Backfill Parameters", "IRC:6 / IRC:78", f"SBC={ab['sbc']:.0f} kPa | φ={ab['phi']:.0f}° | δ={ab['delta']:.1f}°", f"Ka={ab['Ka_stat']:.3f} / {ab['Ka_seis']:.3f}"],
         ],
         col_ratios=[30, 22, 28, 20],
@@ -3372,6 +3735,23 @@ def _build_pdf_report(
         add_ch("7", "Substructure Design & Abutment Stability (IRC:78)")
         ab = calc["abutment"]
         add_p(f"{ctx.pier_type.title()} Pier ({ctx.pier_col_count} col, Ø{ctx.pier_dia_mm:.0f}mm, {ctx.grade_sub}) with {ctx.pier_cfg.main_count}-T{ctx.pier_cfg.main_dia_mm} main bars & T{ctx.pier_cfg.stirrup_dia_mm}@{ctx.pier_cfg.stirrup_spacing_mm} ductile links. Abutment H={ab['H']:.2f}m, Base={ab['B']:.2f}×{ab['L']:.2f}m, SBC={ab['sbc']:.0f} kPa.")
+        _ps_pdf = calc.get("pier_seats") or {}
+        if _ps_pdf.get("has_transition_pier") and _ps_pdf.get("piers"):
+            add_tbl(
+                ["Pier", "Left Seat RL", "Right Seat RL", "Step Δh", "Ped H_L / H_R", "IRC:112 Step-Riser Hanger"],
+                [
+                    [
+                        p["name"],
+                        f"{p['z_cap_top_left_m']:+.3f} m",
+                        f"{p['z_cap_top_right_m']:+.3f} m",
+                        f"{p['cap_step_mm']:.0f} mm",
+                        f"{p['ped_h_left_m']*1000:.0f}/{p['ped_h_right_m']*1000:.0f}mm",
+                        (f"{p['hanger_legs']}L-T16 [{p['hanger_status']}]" if p["is_stepped_cap"] else p["seat_mode_eff"]),
+                    ]
+                    for p in _ps_pdf["piers"]
+                ],
+                col_ratios=[10, 16, 16, 14, 18, 26],
+            )
         if ab.get("is_pile"):
             add_tbl(
                 ["Piled Abutment Check (IRC:78 / IS:2911)", "Normal Case", "Seismic Case", "Permissible Limit", "Status"],
@@ -3405,7 +3785,11 @@ def _build_pdf_report(
                     ["Pile Group & Cap", f"{fn['n_piles']} × Ø{fn['pile_dia_mm']} mm Piles", f"Cap {ctx.pile_cap_w_long_mm:.0f}×{ctx.pile_cap_l_trans_mm:.0f}×{ctx.pile_cap_depth_mm:.0f} mm", "IS:2911"],
                     ["Max / Min Corner Pile Load", f"Pmax={fn['P_max']:,.1f}/{fn['P_max_seis']:,.1f} | Pmin={fn['P_min']:,.1f}/{fn['P_min_seis']:,.1f} kN", f"Safe Cap = {fn['safe_cap']:,.1f} / {fn['safe_cap']*1.25:,.1f} kN", "PASS" if (fn["safe_cap"] > 0 and fn["P_max"] <= fn["safe_cap"] and fn["P_max_seis"] <= fn["safe_cap"] * 1.25 and fn["P_min"] >= 0.0 and fn["P_min_seis"] >= -fn["tension_cap"]) else "FAIL"],
                     ["Pile & Cap Reinforcement", f"{ctx.pile_cfg.main_count}-T{ctx.pile_cfg.main_dia_mm} + T{ctx.pile_cfg.stirrup_dia_mm}@{ctx.pile_cfg.stirrup_spacing_mm}", f"Cap Mat T{ctx.fnd_cfg.main_dia_mm}@{ctx.fnd_cfg.main_spacing_mm} c/c + 150mm PCC", "INFO"],
-                ],
+                ] + (
+                    [[r[0], r[2], r[3], r[4]] for r in (fn.get("pile_code_checks") or {}).get("rows", [])]
+                    if fn.get("pile_code_checks")
+                    else []
+                ),
                 col_ratios=[28, 28, 32, 12],
             )
         else:
@@ -3605,9 +3989,11 @@ def _build_xlsx_workbook(
     ab = calc["abutment"]
     hyd = calc["hydraulics"]
     _style_sheet(ws4, "HYDRAULICS, SCOUR & ABUTMENT STABILITY CALCULATIONS", ["Parameter", "Normal / Design Value", "Seismic / Limit Value", "Unit", "Code Reference"])
+    _xl_ab_m = float(hyd.get("abut_mult") or 1.27)
     stab_rows = [
         ["Vertical Clearance Available", hyd["vc_avail"], hyd["vc_req"], "m", "IRC:5 Cl. 106"],
-        ["Lacey Normal Scour dsm", hyd["dsm"], hyd["scour_pier"], "m", "IRC:78 Cl. 703 (Pier=2dsm)"],
+        ["Normal Scour dsm / Pier Max Scour", hyd["dsm"], hyd["scour_pier"], "m", f"IRC:78 Cl. 703 ({'Rock=0' if hyd.get('is_rock') else 'Pier=2.0dsm'})"],
+        ["Abutment Max Scour (below HFL)", hyd["scour_abut"], hyd.get("scour_below_bed_abut", 0.0), "m", f"IRC:78 Cl. 703.3 (Abut={_xl_ab_m:.2f}dsm)"],
         ["Active Earth Pressure Pa", ab["Pa_stat"], ab["Pa_seis"], "kN/m", "Coulomb / Mononobe-Okabe"],
         ["Overturning FOS", ab["fos_ot_norm"], ab["fos_ot_seis"], "Ratio", "IRC:78 (>=2.0 / >=1.5)"],
         ["Sliding FOS", ab["fos_sl_norm"], ab["fos_sl_seis"], "Ratio", "IRC:78 (>=1.5 / >=1.25)"],

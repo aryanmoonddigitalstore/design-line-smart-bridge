@@ -44,6 +44,11 @@ from app.civil_nx_builders.tbeam_full_3d import (
     _pick_slab_spacing,
     _soil_eta_h,
 )
+from app.component_shape_settings import (
+    resolve_pier_seat_geometry,
+    resolve_pile_code_geometry,
+)
+from app.survey_intake import irc78_manual_scour, is_rock_soil
 
 
 def _db_sect(name: str, shape: str, vs: list[float], pt: str = "CC", v_off: float = 0.0) -> dict[str, Any]:
@@ -134,10 +139,29 @@ def attach_common_3d_substructure(
     z_ped_top_ref = round(z_brg_top_ref - brg_h, 4)
     z_cap_top_ref = round(z_ped_top_ref - ped_h, 4)
 
-    pier_scour_rl = hs.get("pier_scour_rl_m")
-    abut_scour_rl = hs.get("abut_scour_rl_m")
-    z_pier_msl = round(float(pier_scour_rl) - frl_ref, 4) if pier_scour_rl is not None else round(-(spec.H_m + max(2.5, spec.scour_m)), 4)
-    z_abut_msl = round(float(abut_scour_rl) - frl_ref, 4) if abut_scour_rl is not None else round(-(spec.H_m * 0.75 + max(1.8, spec.scour_m * 0.65)), 4)
+    _hyd_sp_sub = dict(spec.hydraulics or {})
+    _is_rock_sub = is_rock_soil(spec.soil_key)
+    _hfl_rl_sub = (
+        hs.get("hfl_rl_m")
+        if hs.get("hfl_rl_m") is not None
+        else (_hyd_sp_sub.get("hfl_rl_m") if _hyd_sp_sub.get("hfl_rl_m") is not None else _hyd_sp_sub.get("hfl"))
+    )
+    pier_scour_rl = hs.get("pier_scour_rl_m") if hs.get("pier_scour_rl_m") is not None else _hyd_sp_sub.get("pier_scour_rl_m")
+    abut_scour_rl = hs.get("abut_scour_rl_m") if hs.get("abut_scour_rl_m") is not None else _hyd_sp_sub.get("abut_scour_rl_m")
+    if (not spec.river) or _is_rock_sub:
+        z_pier_msl = round(-spec.H_m, 4)
+        z_abut_msl = round(-spec.H_m, 4)
+    else:
+        _bed_ref_sub = float(hs.get("deepest_bed_rl_m") if hs.get("deepest_bed_rl_m") is not None else (frl_ref - spec.H_m))
+        _hfl_ref_sub = float(_hfl_rl_sub) if _hfl_rl_sub is not None else (_bed_ref_sub + max(2.0, spec.H_m * 0.45))
+        _man_sub = irc78_manual_scour(
+            spec.scour_m, _bed_ref_sub, _hfl_ref_sub,
+            n_spans=len(spec.span_lengths_m), abut_type=spec.abutment_type, soil=spec.soil_key, is_river=True,
+        )
+        _p_rl_eff = float(pier_scour_rl) if pier_scour_rl is not None else _man_sub["pier_msl_m"]
+        _a_rl_eff = float(abut_scour_rl) if abut_scour_rl is not None else _man_sub["abut_msl_m"]
+        z_pier_msl = round(_p_rl_eff - frl_ref, 4)
+        z_abut_msl = round(_a_rl_eff - frl_ref, 4)
 
     max_pier_ecc_u = 0.0
     if len(support_x_stations) > 2:
@@ -392,11 +416,30 @@ def attach_common_3d_substructure(
         n_wells: int = 1,
         well_sect: int = 59,
         well_bucket: list[int] | None = None,
+        ovh_mm: float | None = None,
+        spacing_factor: float | None = None,
+        custom_pitch_m: float = 0.0,
     ) -> tuple[list[float], list[list[float]]]:
-        pitch_u = max(2.5 * d_pile, min(3.2 * d_pile, (cap_w_u - 1.2 * d_pile) / max(1, n_long - 1))) if n_long > 1 else 0.0
-        pitch_v = max(2.5 * d_pile, min(3.4 * d_pile, (cap_l_v - 1.2 * d_pile) / max(1, n_trans - 1))) if n_trans > 1 else 0.0
-        u_piles = [round((ix - 0.5 * (n_long - 1)) * pitch_u, 4) for ix in range(n_long)] if fnd_kind == "pile" else []
-        v_piles = [round((iy - 0.5 * (n_trans - 1)) * pitch_v, 4) for iy in range(n_trans)] if fnd_kind == "pile" else []
+        if fnd_kind == "pile":
+            _pcg_f = resolve_pile_code_geometry(
+                pile_dia_mm=d_pile * 1000.0,
+                soil=spec.soil_key,
+                overhang_mm=(ovh_mm if (ovh_mm and ovh_mm > 0.0) else getattr(spec, "pile_edge_overhang_mm", 150.0)),
+                spacing_factor=(spacing_factor if (spacing_factor and spacing_factor > 0.0) else getattr(spec, "pile_spacing_factor", 3.0)),
+                n_long=max(1, int(n_long)),
+                n_trans=max(1, int(n_trans)),
+                custom_sp_long_mm=float(custom_pitch_m or 0.0) * 1000.0,
+                custom_sp_trans_mm=float(custom_pitch_m or 0.0) * 1000.0,
+            )
+            pitch_u = _pcg_f["s_long_m"] if n_long > 1 else 0.0
+            pitch_v = _pcg_f["s_trans_m"] if n_trans > 1 else 0.0
+            cap_w_u = max(cap_w_u, (max(1, n_long) - 1) * pitch_u + 2.0 * _pcg_f["edge_m"])
+            cap_l_v = max(cap_l_v, (max(1, n_trans) - 1) * pitch_v + 2.0 * _pcg_f["edge_m"])
+            u_piles = [round((ix - 0.5 * (n_long - 1)) * pitch_u, 4) for ix in range(n_long)]
+            v_piles = [round((iy - 0.5 * (n_trans - 1)) * pitch_v, 4) for iy in range(n_trans)]
+        else:
+            u_piles = []
+            v_piles = []
 
         v_wells: list[float] = []
         if fnd_kind == "well":
@@ -534,14 +577,43 @@ def attach_common_3d_substructure(
     _has_man_afl = (to_float(raw_p_dict.get("afL")) or 0.0) >= 1.0
 
     # 1. Intermediate Piers / 3D H-Frame Towers (i = 1 .. n_sup - 2)
+    _pier_seat_specs = list(getattr(spec, "pier_seat_specs", None) or [])
     for s_i in range(1, n_sup - 1):
         x_pier = support_x_stations[s_i]
         b_list = brgs_by_sup.get(s_i, [])
         if not b_list:
             continue
-        zb_top_here = b_list[0][3]
-        z_cap_t = round(zb_top_here - brg_h - ped_h, 4)
-        z_col_t = round(z_cap_t - h_pier_cap, 4)
+        # K-249 FIX: NEVER take b_list[0][3] blindly (which punches deeper adjacent bearings inside the pier cap!).
+        # Use min bearing elevation for lower bench + resolve stepped-seat pier cap when adjacent spans have different depths!
+        zb_top_low = min(b[3] for b in b_list)
+        zb_top_high = max(b[3] for b in b_list)
+        p_seat = dict(_pier_seat_specs[s_i - 1]) if (s_i - 1 < len(_pier_seat_specs) and isinstance(_pier_seat_specs[s_i - 1], dict)) else {}
+        if not p_seat and (zb_top_high - zb_top_low) >= 0.025:
+            _b_left_zs = [b[3] for b in b_list if ((b[1] - x_pier) * cos_sk - b[2] * sin_sk) < 0.0]
+            _b_right_zs = [b[3] for b in b_list if ((b[1] - x_pier) * cos_sk - b[2] * sin_sk) >= 0.0]
+            _zl_loc = min(_b_left_zs) if _b_left_zs else zb_top_low
+            _zr_loc = min(_b_right_zs) if _b_right_zs else zb_top_high
+            p_seat = resolve_pier_seat_geometry(
+                _zl_loc, _zr_loc,
+                brg_h_left_m=brg_h, brg_h_right_m=brg_h,
+                ped_h_min_m=ped_h, cap_h_low_m=h_pier_cap,
+            )
+        _ped_h_low = min(
+            ped_h,
+            float(p_seat.get("ped_h_left_m") or ped_h),
+            float(p_seat.get("ped_h_right_m") or ped_h),
+        ) if p_seat.get("is_stepped_cap") else ped_h
+        z_cap_t_low = round(zb_top_low - brg_h - max(0.20, _ped_h_low), 4)
+        cap_step_m = round(max(0.0, float(p_seat.get("cap_step_m") or 0.0)), 4)
+        step_side = str(p_seat.get("step_side") or "none").strip().lower()
+        is_stepped_cap = bool(p_seat.get("is_stepped_cap")) and cap_step_m > 0.02
+        z_cap_t_high = round(min(zb_top_high - brg_h - 0.15, z_cap_t_low + cap_step_m), 4) if is_stepped_cap else z_cap_t_low
+        if z_cap_t_high < z_cap_t_low + 0.02:
+            z_cap_t_high = z_cap_t_low
+            is_stepped_cap = False
+            cap_step_m = 0.0
+        z_cap_t = z_cap_t_low
+        z_col_t = round(z_cap_t_low - h_pier_cap, 4)
 
         gp = g3d_piers[s_i - 1] if s_i - 1 < len(g3d_piers) else {}
         gf = dict(gp.get("foundation") or {})
@@ -555,10 +627,25 @@ def attach_common_3d_substructure(
             sl_pier = dict(spec.support_levels[s_i])
         gl_rl = float(sl_pier.get("gl_m") if sl_pier.get("gl_m") is not None else (gp.get("gl_m") or (frl_ref - max(6.0, spec.H_m))))
         z_bed_p = min(z_col_t - 2.0, round(gl_rl - frl_ref, 4))
+        _min_wall_nt_early = 3 if (spec.pier_type == "wall" and w_pier_wall >= 5.2) else 2
+        n_long_p = min(8, max(1, int(spec.pier_pile_n_long) + (1 if is_tower_piers else 0)))
+        n_trans_p = min(10, max(_min_wall_nt_early, int(spec.pier_pile_n_trans) + (2 if is_tower_piers else 0)))
+        _pcg_p = resolve_pile_code_geometry(
+            pile_dia_mm=d_pier_pile * 1000.0,
+            soil=spec.soil_key,
+            overhang_mm=(getattr(spec, "pier_pile_ovh_mm", 0.0) or getattr(spec, "pile_edge_overhang_mm", 150.0)),
+            spacing_factor=getattr(spec, "pile_spacing_factor", 3.0),
+            n_long=n_long_p,
+            n_trans=n_trans_p,
+            custom_sp_long_mm=float(getattr(spec, "pier_pile_pitch_m", 0.0) or 0.0) * 1000.0,
+            custom_sp_trans_mm=float(getattr(spec, "pier_pile_pitch_m", 0.0) or 0.0) * 1000.0,
+        )
         t_pcap = max(
             0.80 if not is_tower_piers else 2.0,
             float(spec.pier_cap_thk_m) if _has_man_pft else float(gf.get("cap_h_m") or gf.get("cap_thk_m") or spec.pier_cap_thk_m),
         )
+        if spec.pier_fnd_kind == "pile" and not _has_man_pft:
+            t_pcap = max(t_pcap, _pcg_p["tc_min_m"])
 
         # K-104 & K-108: Honor per-pier independent manual/auto Founding RL & Pile Cap Top RL from support_levels / geometry_3d!
         pier_fnd_rl = sl_pier.get("founding_rl_m")
@@ -570,7 +657,12 @@ def attach_common_3d_substructure(
             pier_cap_top_rl = gp.get("cap_top_rl_m") if gp.get("cap_top_rl_m") is not None else gf.get("cap_top_rl_m")
         is_man_pier_h = bool(sl_pier.get("is_manual_pier_h") or gp.get("is_manual_pier_h"))
         scour_rl_p = sl_pier.get("scour_rl_m")
-        z_pier_msl_here = round(float(scour_rl_p) - frl_ref, 4) if scour_rl_p is not None else z_pier_msl
+        if (not spec.river) or _is_rock_sub:
+            z_pier_msl_here = z_bed_p
+        elif scour_rl_p is not None:
+            z_pier_msl_here = round(float(scour_rl_p) - frl_ref, 4)
+        else:
+            z_pier_msl_here = z_pier_msl
 
         if spec.pier_fnd_kind in ("open", "raft"):
             if pier_cap_top_rl is not None and is_man_pier_h:
@@ -625,21 +717,24 @@ def attach_common_3d_substructure(
         for m_nid, bx, by, zb_top, fx, fy in b_list:
             uf_b = round((bx - x_pier) * cos_sk - by * sin_sk, 4)
             vf_b = round((bx - x_pier) * sin_sk + by * cos_sk, 4)
-            xp_c, yp_c, _ = map_chan(x_pier, 0.0, vf_b, z_cap_t)
-            if abs(uf_b) > 0.02:
-                xp_o, yp_o, _ = map_chan(x_pier, uf_b, vf_b, z_cap_t)
-                n_off = get_node(xp_o, yp_o, z_cap_t)
+            on_upper_bench = is_stepped_cap and (
+                (step_side == "left" and uf_b < -0.01)
+                or (step_side == "right" and uf_b > 0.01)
+                or (zb_top - zb_top_low >= 0.5 * cap_step_m)
+            )
+            z_seat_here = min(round(zb_top - brg_h - 0.12, 4), z_cap_t_high if on_upper_bench else z_cap_t_low)
+            xp_c, yp_c, _ = map_chan(x_pier, 0.0, vf_b, z_cap_t_low)
+            if abs(uf_b) > 0.02 or abs(z_seat_here - z_cap_t_low) > 0.01:
+                xp_o, yp_o, _ = map_chan(x_pier, uf_b, vf_b, z_seat_here)
+                n_off = get_node(xp_o, yp_o, z_seat_here)
                 add_rigd(pcap_nodes[vf_b], n_off, 111111, "RIG_PIER_CAP")
                 add_bearing_pedestal(m_nid, n_off, xp_o, yp_o, zb_top, fx, fy, sup_label=p_lbl)
             else:
                 add_bearing_pedestal(m_nid, pcap_nodes[vf_b], xp_c, yp_c, zb_top, fx, fy, sup_label=p_lbl)
 
-        # Lift artificial min(3)/min(4) cap so large Stage-1 pile groups (e.g. 4x4, 4x5, 6x6) build faithfully!
-        min_wall_nt = 3 if (spec.pier_type == "wall" and w_pier_wall >= 5.2) else 2
-        n_long_p = min(8, max(2, spec.pier_pile_n_long + (1 if is_tower_piers else 0)))
-        n_trans_p = min(10, max(min_wall_nt, spec.pier_pile_n_trans + (2 if is_tower_piers else 0)))
-        _base_pfb = float(spec.pier_foot_b_m) if (_has_man_pfb and spec.pier_foot_b_m >= 1.0) else float(gf.get("cap_w_long_m") or getattr(spec, "pier_foot_b_m", 0.0) or 4.2)
-        _base_pfl = float(spec.pier_foot_l_m) if (_has_man_pfl and spec.pier_foot_l_m >= 1.0) else float(gf.get("cap_l_trans_m") or getattr(spec, "pier_foot_l_m", 0.0) or 6.8)
+        # K-250: IRC:78 Cl. 709 exact pile cap sizing via resolve_pile_code_geometry (ZERO +2.2D inflation!)
+        _base_pfb = float(spec.pier_foot_b_m) if (_has_man_pfb and spec.pier_foot_b_m >= 1.0) else float(gf.get("cap_w_long_m") or getattr(spec, "pier_foot_b_m", 0.0) or (0.0 if spec.pier_fnd_kind == "pile" else 4.2))
+        _base_pfl = float(spec.pier_foot_l_m) if (_has_man_pfl and spec.pier_foot_l_m >= 1.0) else float(gf.get("cap_l_trans_m") or getattr(spec, "pier_foot_l_m", 0.0) or (0.0 if spec.pier_fnd_kind == "pile" else 6.8))
         if spec.pier_fnd_kind == "well":
             cap_w_p = max(_base_pfb, d_pier_well + 0.60, w_pier_cap + 0.60)
             cap_l_p = max(_base_pfl, n_pier_wells * d_pier_well + max(0, n_pier_wells - 1) * 0.8 + 0.60, max((abs(v) for v in v_cols), default=0.0) * 2.0 + 2.0)
@@ -647,17 +742,29 @@ def attach_common_3d_substructure(
             cap_w_p = max(_base_pfb, (t_pier_wall + 1.2) if spec.pier_type in ("wall", "hammer") else (d_pier_col + 1.2))
             cap_l_p = max(_base_pfl, 2.0 * shaft_half_v + 1.0, max((abs(v) for v in v_cols), default=0.0) * 2.0 + d_pier_col + 1.0)
         else:
-            cap_w_p = max(_base_pfb, t_pier_wall + 1.6 if spec.pier_type in ("wall", "hammer") else 0.0, (n_long_p - 1) * 3.0 * d_pier_pile + 2.2 * d_pier_pile)
-            cap_l_p = max(_base_pfl, 2.0 * shaft_half_v + 1.20, max((abs(v) for v in v_cols), default=0.0) * 2.0 + 2.8, (n_trans_p - 1) * 3.0 * d_pier_pile + 2.2 * d_pier_pile)
+            cap_w_p = max(
+                _base_pfb,
+                (t_pier_wall + 0.60) if spec.pier_type in ("wall", "hammer") else (d_pier_col + 0.60),
+                _pcg_p["cap_w_min_m"],
+            )
+            cap_l_p = max(
+                _base_pfl,
+                2.0 * shaft_half_v + 0.60,
+                max((abs(v) for v in v_cols), default=0.0) * 2.0 + d_pier_col + 0.60,
+                _pcg_p["cap_l_min_m"],
+            )
 
         zs_pf, p_spr_uv = build_foundation(
             x_pier, z_fnd_t, z_fnd_b, z_toe, z_pier_msl_here,
             spec.pier_fnd_kind, cap_w_p, cap_l_p, n_long_p, n_trans_p, d_pier_pile, 54, pier_pile_eids,
             u_extra=[0.0], v_extra=[*v_cols, *v_wall_tie_pts],
             d_well=d_pier_well, t_stein=t_pier_well, n_wells=n_pier_wells, well_sect=59, well_bucket=pier_well_eids,
+            ovh_mm=(getattr(spec, "pier_pile_ovh_mm", 0.0) or getattr(spec, "pile_edge_overhang_mm", 150.0)),
+            spacing_factor=getattr(spec, "pile_spacing_factor", 3.0),
+            custom_pitch_m=float(getattr(spec, "pier_pile_pitch_m", 0.0) or 0.0),
         )
         h_col_p = max(1.0, z_col_t - z_fnd_t)
-        vol_p_cap = (2.0 * v_cap_half) * w_pier_cap * h_pier_cap
+        vol_p_cap = (2.0 * v_cap_half) * w_pier_cap * h_pier_cap + ((0.5 * w_pier_cap * (2.0 * v_cap_half) * cap_step_m) if is_stepped_cap else 0.0)
         if is_tower_piers:
             vol_p_shaft = len(v_cols) * pylon_bl * pylon_bt * max(h_col_p, abs(tower_top_z - z_fnd_t))
         elif spec.pier_type == "wall":
@@ -682,6 +789,15 @@ def attach_common_3d_substructure(
             "d_pile_m": d_pier_pile,
             "n_long": n_long_p,
             "n_trans": n_trans_p,
+            "pitch_long_m": _pcg_p["s_long_m"],
+            "pitch_trans_m": _pcg_p["s_trans_m"],
+            "edge_m": _pcg_p["edge_m"],
+            "clear_ovh_mm": _pcg_p["clear_ovh_mm"],
+            "is_stepped_cap": is_stepped_cap,
+            "cap_step_m": cap_step_m,
+            "step_side": step_side,
+            "z_cap_t_low": z_cap_t_low,
+            "z_cap_t_high": z_cap_t_high,
             "d_well_m": d_pier_well,
             "t_stein_m": t_pier_well,
             "n_wells": n_pier_wells,
@@ -755,7 +871,7 @@ def attach_common_3d_substructure(
             continue
         x_ab = support_x_stations[s_i]
         sign_back = -1.0 if ab_pos == 0 else +1.0
-        zb_top_here = b_list[0][3]
+        zb_top_here = min(b[3] for b in b_list)
         z_cap_t = round(zb_top_here - brg_h - ped_h, 4)
         z_ab_cap_b = round(z_cap_t - 0.90, 4)
 
@@ -778,6 +894,8 @@ def attach_common_3d_substructure(
             0.80,
             float(spec.abut_cap_thk_m) if _has_man_aft else float(gaf.get("cap_h_m") or gaf.get("cap_thk_m") or spec.abut_cap_thk_m),
         )
+        if spec.abut_fnd_kind == "pile" and not _has_man_aft:
+            t_apcap = max(t_apcap, max(1.50, 1.5 * d_abut_pile))
 
         fnd_rl_side = sl_ab.get("founding_rl_m")
         if fnd_rl_side is None:
@@ -798,9 +916,9 @@ def attach_common_3d_substructure(
             z_af_toe_def = round(z_af_b - max(3.0, shaft_len_ab), 4)
             z_af_toe = min(round(z_af_b - 1.5, 4), round(float(fnd_rl_side) - frl_ref, 4)) if fnd_rl_side is not None else z_af_toe_def
 
-        # If Abutment is Outside River (K-89), soil is NOT scoured away — springs engage right below footing/pile cap soffit!
+        # If Abutment is Outside River (K-89), dry crossing, or rock bed, soil is NOT scoured away — springs engage right below footing/pile cap soffit!
         scour_rl_side = sl_ab.get("scour_rl_m")
-        if abut_outside_river:
+        if abut_outside_river or (not spec.river) or _is_rock_sub:
             z_abut_msl_here = z_af_b
         elif scour_rl_side is not None:
             z_abut_msl_here = round(float(scour_rl_side) - frl_ref, 4)
@@ -854,10 +972,20 @@ def attach_common_3d_substructure(
         vs_ab = sorted({-v_half_ab, round(-v_half_ab + rw_t, 4), 0.0, round(v_half_ab - rw_t, 4), +v_half_ab, *v_brgs, *extra_v_ab})
         us_cap_ab = sorted({u_cap_fr, u_stem_fr, 0.0, u_stem_bk, u_dw_fr, u_dw_bk, *(u for u in u_brgs_ab if abs(u) > 0.02)})
 
-        eff_nl_a = min(8, max(2, int(spec.abut_pile_n_long)))
+        eff_nl_a = min(8, max(1, int(spec.abut_pile_n_long)))
         eff_nt_a = min(10, max(2, int(spec.abut_pile_n_trans)))
-        _base_afb = float(spec.abut_foot_b_m) if (_has_man_afb and spec.abut_foot_b_m >= 1.0) else float(gaf.get("cap_w_long_m") or getattr(spec, "abut_foot_b_m", 0.0) or 3.8)
-        _base_afl = float(spec.abut_foot_l_m) if (_has_man_afl and spec.abut_foot_l_m >= 1.0) else float(gaf.get("cap_l_trans_m") or getattr(spec, "abut_foot_l_m", 0.0) or (W * sec_sk))
+        _pcg_a = resolve_pile_code_geometry(
+            pile_dia_mm=d_abut_pile * 1000.0,
+            soil=spec.soil_key,
+            overhang_mm=(getattr(spec, "abut_pile_ovh_mm", 0.0) or getattr(spec, "pile_edge_overhang_mm", 150.0)),
+            spacing_factor=getattr(spec, "pile_spacing_factor", 3.0),
+            n_long=eff_nl_a,
+            n_trans=eff_nt_a,
+            custom_sp_long_mm=float(getattr(spec, "abut_pile_pitch_m", 0.0) or 0.0) * 1000.0,
+            custom_sp_trans_mm=float(getattr(spec, "abut_pile_pitch_m", 0.0) or 0.0) * 1000.0,
+        )
+        _base_afb = float(spec.abut_foot_b_m) if (_has_man_afb and spec.abut_foot_b_m >= 1.0) else float(gaf.get("cap_w_long_m") or getattr(spec, "abut_foot_b_m", 0.0) or (0.0 if spec.abut_fnd_kind == "pile" else 3.8))
+        _base_afl = float(spec.abut_foot_l_m) if (_has_man_afl and spec.abut_foot_l_m >= 1.0) else float(gaf.get("cap_l_trans_m") or getattr(spec, "abut_foot_l_m", 0.0) or (0.0 if spec.abut_fnd_kind == "pile" else (W * sec_sk)))
         if spec.abut_fnd_kind == "well":
             cap_w_a = max(_base_afb, d_abut_well + 0.60, abs(u_dw_bk) * 2.0 + 1.4, (abs(u_cf_end) * 2.0 + 1.2) if ab_kind == "cfort" else 0.0)
             cap_l_a = max(_base_afl, n_abut_wells * d_abut_well + max(0, n_abut_wells - 1) * 0.8 + 0.60, 2.0 * v_half_ab)
@@ -867,11 +995,11 @@ def attach_common_3d_substructure(
         else:
             cap_w_a = max(
                 _base_afb,
-                abs(u_dw_bk) * 2.0 + 1.8,
-                (abs(u_cf_end) * 2.0 + 1.2) if ab_kind == "cfort" else 0.0,
-                (eff_nl_a - 1) * 3.0 * d_abut_pile + 2.0 * d_abut_pile,
+                abs(u_dw_bk) * 2.0 + 0.60,
+                (abs(u_cf_end) * 2.0 + 0.60) if ab_kind == "cfort" else 0.0,
+                _pcg_a["cap_w_min_m"],
             )
-            cap_l_a = max(_base_afl, 2.0 * v_half_ab, (eff_nt_a - 1) * 3.0 * d_abut_pile + 2.0 * d_abut_pile)
+            cap_l_a = max(_base_afl, 2.0 * v_half_ab, _pcg_a["cap_l_min_m"])
 
         zs_af, a_spr_uv = build_foundation(
             x_ab, z_af_t, z_af_b, z_af_toe, z_abut_msl_here,
@@ -879,6 +1007,9 @@ def attach_common_3d_substructure(
             eff_nl_a, eff_nt_a, d_abut_pile, 55, abut_pile_eids,
             u_extra=[u_stem_fr, 0.0, u_stem_bk, u_cap_fr, u_dw_fr, u_dw_bk, *extra_u_ab], v_extra=vs_ab,
             d_well=d_abut_well, t_stein=t_abut_well, n_wells=n_abut_wells, well_sect=60, well_bucket=abut_well_eids,
+            ovh_mm=(getattr(spec, "abut_pile_ovh_mm", 0.0) or getattr(spec, "pile_edge_overhang_mm", 150.0)),
+            spacing_factor=getattr(spec, "pile_spacing_factor", 3.0),
+            custom_pitch_m=float(getattr(spec, "abut_pile_pitch_m", 0.0) or 0.0),
         )
         h_stem_ab = max(1.0, z_ab_cap_b - z_af_t)
         h_dw_ab = max(0.5, z_dw_top - z_cap_t)
@@ -910,6 +1041,10 @@ def attach_common_3d_substructure(
             "d_pile_m": d_abut_pile,
             "n_long": eff_nl_a,
             "n_trans": eff_nt_a,
+            "pitch_long_m": _pcg_a["s_long_m"],
+            "pitch_trans_m": _pcg_a["s_trans_m"],
+            "edge_m": _pcg_a["edge_m"],
+            "clear_ovh_mm": _pcg_a["clear_ovh_mm"],
             "d_well_m": d_abut_well,
             "t_stein_m": t_abut_well,
             "n_wells": n_abut_wells,
@@ -1565,12 +1700,17 @@ def evaluate_substructure_and_rebar(
         p_well_sls = pk_pwell["P_max_comp_sls_kN"] if pk_pwell["P_max_comp_sls_kN"] > 10.0 else (p_fallback_w / nw_p)
         m_well_sls = pk_pwell["M_res_sls_kNm"] if pk_pwell["M_res_sls_kNm"] > 1.0 else (pk_pcol["M_res_sls_kNm"] * n_cols_p / nw_p)
         m_well_seis = max(m_well_sls, pk_pwell["M_res_seis_kNm"] if pk_pwell["M_res_seis_kNm"] > 1.0 else (pk_pcol["M_res_seis_kNm"] * n_cols_p / nw_p))
-        # Pier Well Caisson Base Bearing, Grip & Steining Check (IRC:78)
+        # Pier Well Caisson Base Bearing, Grip & Steining Check (IRC:78-2014 Cl. 705.3.1 uses (HFL - MSL)/3!)
+        _hyd_ev_p = dict(spec.hydraulics or {})
+        _hfl_ev_p = _hyd_ev_p.get("hfl_rl_m") if _hyd_ev_p.get("hfl_rl_m") is not None else _hyd_ev_p.get("hfl")
+        _pmsl_ev_p = _hyd_ev_p.get("pier_scour_rl_m")
+        _d_hfl_p_w = _hyd_ev_p.get("pier_scour_below_hfl_m")
         chk_pw, det_pw = evaluate_well_foundation(
             side="pier", n_wells=nw_p, D_well_m=dw_p, t_stein_m=tw_p, Df_m=df_wp,
             grip_below_msl_m=grip_wp, scour_m=spec.scour_m,
             P_sls_per_well_kN=p_well_sls, M_sls_per_well_kNm=m_well_sls, M_seis_per_well_kNm=m_well_seis,
             soil_key=spec.soil_key, sbc_kpa=spec.sbc_kpa, is_river=spec.river, fck_s=fck_s,
+            scour_below_hfl_m=_d_hfl_p_w, hfl_rl_m=_hfl_ev_p, msl_rl_m=_pmsl_ev_p,
         )
         checks.append(chk_pw)
         fnd_checks_detail["pier"] = det_pw
@@ -1632,10 +1772,23 @@ def evaluate_substructure_and_rebar(
         for idx, m in enumerate(af_meta_list)
     ]
 
+    _hyd_ev_a = dict(spec.hydraulics or {})
+    _ab_sc_bed_ev = (
+        0.0
+        if (not ab_is_river or is_rock_soil(spec.soil_key))
+        else float(
+            _hyd_ev_a.get("abut_scour_below_bed_m")
+            if _hyd_ev_a.get("abut_scour_below_bed_m") is not None
+            else irc78_manual_scour(
+                spec.scour_m, 100.0, 100.0 + max(2.0, spec.H_m * 0.45),
+                n_spans=len(spec.span_lengths_m), abut_type=spec.abutment_type, soil=spec.soil_key, is_river=True,
+            )["scour_below_bed_abut_m"]
+        )
+    )
     if spec.abut_fnd_kind == "pile" and abut_pile_eids:
         d_ap = float(af_m0.get("d_pile_m") or max(0.90, spec.abut_pile_dia_m))
         l_ap = float(af_m0.get("shaft_len_m") or max(3.0, spec.abut_pile_len_m))
-        le_abut = float(af_m0.get("embed_below_msl_m")) if "embed_below_msl_m" in af_m0 else max(0.0, l_ap - (0.0 if not ab_is_river else spec.scour_m * 0.65))
+        le_abut = float(af_m0.get("embed_below_msl_m")) if "embed_below_msl_m" in af_m0 else max(0.0, l_ap - _ab_sc_bed_ev)
         area_ap = math.pi * (d_ap ** 2) / 4.0
         w_disp_a = gam_ab_eff * area_ap * le_abut
         net_a_sls = round(max(0.50 * pk_apile["P_max_comp_sls_kN"], pk_apile["P_max_comp_sls_kN"] - w_disp_a), 1)
@@ -1685,7 +1838,7 @@ def evaluate_substructure_and_rebar(
         dw_a = float(af_m0.get("d_well_m") or getattr(spec, "abut_well_d_m", 5.5) or max(4.5, spec.deck_width_m * 0.65))
         tw_a = float(af_m0.get("t_stein_m") or getattr(spec, "abut_well_t_m", 0.0) or max(0.60, 0.16 * dw_a))
         df_wa = float(af_m0.get("shaft_len_m") or getattr(spec, "abut_well_len_m", 12.0) or 12.0)
-        grip_wa = float(af_m0.get("embed_below_msl_m")) if "embed_below_msl_m" in af_m0 else max(0.0, df_wa - (0.0 if not ab_is_river else spec.scour_m * 0.65))
+        grip_wa = float(af_m0.get("embed_below_msl_m")) if "embed_below_msl_m" in af_m0 else max(0.0, df_wa - _ab_sc_bed_ev)
         n_sup_all = max(2, len(spec.span_lengths_m) + 1)
         h_ep_a = float(af_m0.get("H_total_ep_m") or max(4.0, spec.H_m))
         l_ab_ep = float(af_m0.get("L_m") or spec.deck_width_m)
@@ -1694,11 +1847,15 @@ def evaluate_substructure_and_rebar(
         p_aw_sls = pk_awell["P_max_comp_sls_kN"] if pk_awell["P_max_comp_sls_kN"] > 10.0 else (p_fallback_aw / nw_a)
         m_aw_sls = pk_awell["M_res_sls_kNm"] if pk_awell["M_res_sls_kNm"] > 1.0 else (m_ep_a / nw_a)
         m_aw_seis = max(m_aw_sls, pk_awell["M_res_seis_kNm"] if pk_awell["M_res_seis_kNm"] > 1.0 else (m_aw_sls * 1.35))
+        _hfl_ev_a = _hyd_ev_a.get("hfl_rl_m") if _hyd_ev_a.get("hfl_rl_m") is not None else _hyd_ev_a.get("hfl")
+        _amsl_ev_a = _hyd_ev_a.get("abut_scour_rl_m")
+        _d_hfl_a_w = _hyd_ev_a.get("abut_scour_below_hfl_m") if ab_is_river else 0.0
         chk_aw, det_aw = evaluate_well_foundation(
             side="abutment", n_wells=nw_a, D_well_m=dw_a, t_stein_m=tw_a, Df_m=df_wa,
-            grip_below_msl_m=grip_wa, scour_m=(spec.scour_m * 0.65 if ab_is_river else 0.0),
+            grip_below_msl_m=grip_wa, scour_m=_ab_sc_bed_ev,
             P_sls_per_well_kN=p_aw_sls, M_sls_per_well_kNm=m_aw_sls, M_seis_per_well_kNm=m_aw_seis,
             soil_key=spec.soil_key, sbc_kpa=spec.sbc_kpa, is_river=ab_is_river, fck_s=fck_s,
+            scour_below_hfl_m=_d_hfl_a_w, hfl_rl_m=_hfl_ev_a, msl_rl_m=_amsl_ev_a,
         )
         checks.append(chk_aw)
         fnd_checks_detail["abutment"] = det_aw
@@ -1832,7 +1989,63 @@ def evaluate_substructure_and_rebar(
             "main_dia_mm": sl_m["dia_mm"], "main_count": 8, "support_stirrup_spacing_mm": 150,
         }
 
-    pcap_bars = _pick_bars_count(_calc_flex_ast_mm2(max(250.0, pk_pcap["My_kNm"]), w_pier_cap := max(1800.0, spec.pier_cap_w_m * 1000.0), max(950.0, spec.pier_cap_d_m * 1000.0 - 90.0), fck_s, fy), 25, min_bars=8)
+    # K-249: Check stepped-seat pier cap lower-bench depth `d_eff_low`, IRC:112 step-riser hanger steel & unbalanced pier moment
+    _stepped_seats = [
+        ps for ps in (getattr(spec, "pier_seat_specs", None) or [])
+        if isinstance(ps, dict) and ps.get("is_stepped_cap") and float(ps.get("cap_step_m") or 0.0) > 0.02
+    ]
+    _h_cap_low_mm = min(
+        (float(ps.get("cap_h_low_m") or spec.pier_cap_d_m) * 1000.0 for ps in _stepped_seats),
+        default=float(spec.pier_cap_d_m) * 1000.0,
+    )
+    _d_eff_low_mm = max(650.0, _h_cap_low_mm - 90.0)
+    w_pier_cap = max(1800.0, spec.pier_cap_w_m * 1000.0)
+    pcap_bars = _pick_bars_count(_calc_flex_ast_mm2(max(250.0, pk_pcap["My_kNm"]), w_pier_cap, _d_eff_low_mm, fck_s, fy), 25, min_bars=8)
+
+    stepped_pier_info: dict[str, Any] = {"is_stepped_cap": False}
+    if _stepped_seats:
+        _max_step_ps = max(_stepped_seats, key=lambda ps: float(ps.get("cap_step_m") or 0.0))
+        _step_m = float(_max_step_ps.get("cap_step_m") or 0.0)
+        _l_span_s = float(_max_step_ps.get("left_span_m") or spec.L_eff_m / max(1, spec.spans))
+        _r_span_s = float(_max_step_ps.get("right_span_m") or _l_span_s)
+        _dl_per_m = max(120.0, spec.deck_width_m * (spec.ds_m * 25.0 + 18.0))
+        _v_step_uls = round(max(450.0, 1.35 * 0.5 * min(_l_span_s, _r_span_s) * _dl_per_m + 1.50 * 420.0), 1)
+        _ast_hanger_req = round((_v_step_uls * 1000.0) / max(200.0, 0.87 * fy), 1)
+        _n_hanger_bars = max(8, int(math.ceil(_ast_hanger_req / 201.06)))  # 16mm closed vertical hanger legs
+        _ast_hanger_prov = round(_n_hanger_bars * 201.06, 1)
+        _dc_hanger = round(_ast_hanger_req / max(1.0, _ast_hanger_prov), 3)
+        _v_unbal_uls = round(1.35 * 0.5 * abs(_r_span_s - _l_span_s) * _dl_per_m, 1)
+        _ecc_brg_m = 0.45
+        _m_unbal_uls = round(_v_unbal_uls * _ecc_brg_m, 1)
+        _m_col_cap = max(500.0, float(pier_pm_info.get("m_cap_kNm") or 2500.0))
+        _dc_unbal = round((pk_pcol["M_res_kNm"] + _m_unbal_uls) / _m_col_cap, 3)
+        _dc_step = round(max(_dc_hanger, _dc_unbal), 3)
+        _hanger_callout = f"4L-16Ø @ 100 c/c Step-Riser Hangers ({_n_hanger_bars} legs, Ast={_ast_hanger_prov:.0f} mm²)"
+        checks.append({
+            "id": "stepped_pier_cap",
+            "group": "Pier Cap (Stepped Transition Seat)",
+            "label": f"Stepped Pier Cap ({_max_step_ps.get('name', 'P1')}, Δh={_step_m*1000:.0f}mm) d_eff_low, Hanger & Unbal. Moment (IRC:112)",
+            "demand": f"d_eff_low={_d_eff_low_mm:.0f}mm, Ast,h={_ast_hanger_req:.0f}mm², M_unbal={_m_unbal_uls:.0f}kNm",
+            "limit": f"Ast,prov={_ast_hanger_prov:.0f}mm², Mcap={_m_col_cap:.0f}kNm",
+            "dc": _dc_step,
+            "status": "PASS" if _dc_step <= 1.0 else "FAIL",
+        })
+        stepped_pier_info = {
+            "is_stepped_cap": True,
+            "pier_name": str(_max_step_ps.get("name") or "P1"),
+            "cap_step_mm": round(_step_m * 1000.0, 1),
+            "step_side": str(_max_step_ps.get("step_side") or "none"),
+            "d_eff_low_mm": round(_d_eff_low_mm, 1),
+            "v_step_uls_kN": _v_step_uls,
+            "ast_hanger_req_mm2": _ast_hanger_req,
+            "ast_hanger_prov_mm2": _ast_hanger_prov,
+            "hanger_callout": _hanger_callout,
+            "m_unbal_uls_kNm": _m_unbal_uls,
+            "dc_hanger": _dc_hanger,
+            "dc_unbal": _dc_unbal,
+            "status": "PASS" if _dc_step <= 1.0 else "FAIL",
+        }
+    summary["stepped_pier_check"] = stepped_pier_info
 
     summary["full_3d_bridge"] = True
     summary["irc112_rebar_schedule"] = {
@@ -1847,6 +2060,11 @@ def evaluate_substructure_and_rebar(
         },
         "pier": {
             "pier_cap_top": pcap_bars["callout"] + " (IS:2502 U-Bars)",
+            **(
+                {"step_riser_hangers": stepped_pier_info["hanger_callout"]}
+                if stepped_pier_info.get("is_stepped_cap")
+                else {}
+            ),
             "pier_shaft_main": pier_pm_info.get("callout", "Single Span — No River Pier"),
             "pier_ties": pier_pm_info.get("spiral_ties", "-") + (" (135° Seismic Hooks)" if pier_pm_info else ""),
             "pier_pile_cage": ppile_pm["callout"] if pier_pile_eids else (f"Well Steining Ø{getattr(spec, 'pier_well_d_m', 6.0):.1f}m" if pier_well_eids or spec.pier_fnd_kind == "well" else "Open / Single-Span"),

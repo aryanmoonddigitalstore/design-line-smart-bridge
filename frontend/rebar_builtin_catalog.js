@@ -1,5 +1,5 @@
 /* AUTO-GENERATED 1:1 FROM app/rebar_builtin_catalog.py — DO NOT HAND-EDIT.
- * Design Line Smart Bridge v6.28 — 55 Verified Multi-Arrangement IRC:112 / IS:2502 Templates (13 Components).
+ * Design Line Smart Bridge v6.91 — 56 Verified Multi-Arrangement IRC:112 / IS:2502 Templates (13 Components).
  */
 (function (root) {
   "use strict";
@@ -4616,6 +4616,180 @@
     }
   },
   {
+    "id": "PC-05",
+    "studioComp": "pier_cap",
+    "component": "pier_cap",
+    "bridgeKeys": [
+      "pier_cap"
+    ],
+    "isDefault": false,
+    "name": "Stepped-Seat Transition Pier Cap (Dual Span Depth · IRC:112 / IRC:78)",
+    "arrangementTag": "Stepped Transition Cap",
+    "codeRef": "IRC:112-2020 Cl. 10.6 Strut-and-Tie & IRC:78 Transition Pier Cap",
+    "linkedLspTemplates": [],
+    "lspSheetIds": [],
+    "consultantPackId": "",
+    "pattern": "uniform_straight",
+    "curtailShare": 0.0,
+    "cutMin": 0.0,
+    "cutMax": 0.0,
+    "cutRatio": 0.0,
+    "crankDeg": 0,
+    "hookType": "90",
+    "stirrupZone": "zoned_3",
+    "allowedDias": [
+      16,
+      20,
+      25,
+      28,
+      32
+    ],
+    "minSpacingMm": 100,
+    "maxSpacingMm": 200,
+    "concreteGrade": "M35",
+    "steelGrade": "Fe500D",
+    "cover": 50,
+    "desc": "Dual-depth stepped-seat transition pier cap (shallow + deep span seat): 2-layer T25 high-bench hogging, Ld-anchored T25 low-bench hogging into raised bench, separate closed 135° stirrup cages on high & low benches, IRC:112 step-riser suspension hangers (PC8) + step-face U-hairpins (PC9), stepped side skin, and twin-row bearing pedestal cages.",
+    "defaultParams": {
+      "capL": 9200,
+      "capW": 2600,
+      "capD": 1500,
+      "capStepH": 600,
+      "stepSide": "right",
+      "pedHL": 300,
+      "pedHR": 300,
+      "pierTwinOff": 650
+    },
+    "studioState": {
+      "activeComp": "pier_cap",
+      "concreteGrade": "M35",
+      "steelGrade": "Fe500D",
+      "cover": 50,
+      "activePattern": "uniform_straight",
+      "cutRatio": 0.0,
+      "stirrupZone": "zoned_3",
+      "layers": [
+        {
+          "mark": "PC1A",
+          "role": "main_high",
+          "desc": "High-Bench Top Hogging Bars (2 Layers, Raised Seat)",
+          "shape": "21 (U-Bar)",
+          "dia": 25,
+          "altDia": 0,
+          "mode": "count",
+          "qty": 16,
+          "visible": true,
+          "color": "#ef4444"
+        },
+        {
+          "mark": "PC1B",
+          "role": "main_low",
+          "desc": "Low-Bench Top Hogging Bars (Ld Anchored Into Raised Bench)",
+          "shape": "21 (U-Bar)",
+          "dia": 25,
+          "altDia": 0,
+          "mode": "count",
+          "qty": 12,
+          "visible": true,
+          "color": "#06b6d4"
+        },
+        {
+          "mark": "PC3",
+          "role": "curtailed",
+          "desc": "Bottom Tapered Soffit Main Flexural U-Bars",
+          "shape": "21 (U-Bar)",
+          "dia": 25,
+          "altDia": 0,
+          "mode": "count",
+          "qty": 14,
+          "visible": true,
+          "color": "#f59e0b"
+        },
+        {
+          "mark": "PC4A",
+          "role": "tie_high",
+          "desc": "High-Bench Closed 135° YZ Shear Stirrups (Full Depth)",
+          "shape": "51 (135° Tie)",
+          "dia": 16,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 110,
+          "visible": true,
+          "color": "#3b82f6",
+          "endPitchMm": 110,
+          "midPitchMm": 150,
+          "legs": 4
+        },
+        {
+          "mark": "PC4B",
+          "role": "tie_low",
+          "desc": "Low-Bench Closed 135° YZ Stirrups (Overlapping Past Riser)",
+          "shape": "51 (135° Tie)",
+          "dia": 16,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 110,
+          "visible": true,
+          "color": "#60a5fa",
+          "endPitchMm": 110,
+          "midPitchMm": 150,
+          "legs": 4
+        },
+        {
+          "mark": "PC8",
+          "role": "step_hanger",
+          "desc": "Step-Riser Vertical Suspension / Hanger Closed Stirrups (IRC:112)",
+          "shape": "51 (135° Tie)",
+          "dia": 16,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 125,
+          "visible": true,
+          "color": "#f43f5e",
+          "endPitchMm": 125,
+          "midPitchMm": 125,
+          "legs": 2
+        },
+        {
+          "mark": "PC9",
+          "role": "step_u_bar",
+          "desc": "Step-Face Horizontal Hairpin / U-Bars Anchoring Raised Shelf",
+          "shape": "21 (U-Bar)",
+          "dia": 16,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 150,
+          "visible": true,
+          "color": "#a855f7"
+        },
+        {
+          "mark": "PC5",
+          "role": "skin",
+          "desc": "Both-Face Stepped Deep-Beam Side Crack-Control Skin Bars",
+          "shape": "00 (Straight)",
+          "dia": 16,
+          "altDia": 0,
+          "mode": "count",
+          "qty": 10,
+          "visible": true,
+          "color": "#10b981"
+        },
+        {
+          "mark": "PC7",
+          "role": "ped_cage",
+          "desc": "Twin-Row Stepped Bearing Pedestal Closed Bursting Cages",
+          "shape": "51 (135° Tie)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 100,
+          "visible": true,
+          "color": "#ec4899"
+        }
+      ]
+    }
+  },
+  {
     "id": "PR-01",
     "studioComp": "pier_rect",
     "component": "pier_stem",
@@ -5462,7 +5636,7 @@
     "defaultParams": {
       "pcX": 5400,
       "pcY": 5400,
-      "pcD": 1600,
+      "pcD": 1800,
       "pileDia": 1200,
       "pileLen": 12000
     },
@@ -5612,7 +5786,7 @@
     "defaultParams": {
       "pcX": 5400,
       "pcY": 5400,
-      "pcD": 1600,
+      "pcD": 1800,
       "pileDia": 1200,
       "pileLen": 12000
     },
@@ -5762,7 +5936,7 @@
     "defaultParams": {
       "pcX": 5400,
       "pcY": 5400,
-      "pcD": 1600,
+      "pcD": 1800,
       "pileDia": 1200,
       "pileLen": 12000
     },
@@ -5913,7 +6087,7 @@
     "defaultParams": {
       "pcX": 5400,
       "pcY": 5400,
-      "pcD": 1600,
+      "pcD": 1800,
       "pileDia": 1200,
       "pileLen": 12000
     },

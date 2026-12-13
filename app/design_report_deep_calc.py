@@ -28,6 +28,192 @@ SLATE_HEX = "#334155"
 MUTED_HEX = "#64748B"
 
 
+def build_irc78_scour_narrative(
+    ctx: Any,
+    hyd: dict[str, Any],
+    hd: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    """Return (prose_paragraph, equation_text) for IRC:78-2014 Scour respecting rock, spill, 1-span & manual modes."""
+    hd = hd or {}
+    if not ctx.is_river:
+        p_txt = (
+            f"The bridge is a dry / grade-separated highway crossing with Finished Road Level (FRL) at RL {ctx.frl_m:+.2f} m, "
+            f"Superstructure Soffit at RL {hyd['soffit_rl']:+.2f} m, and Ground/Underside Road Level at RL {ctx.bed_m:+.2f} m. "
+            f"Clear vertical headroom provided is {hyd['vc_avail']:.2f} m against the IRC:5 minimum requirement of "
+            f"{hyd['vc_req']:.2f} m (hydrological scour = 0.00 m)."
+        )
+        return p_txt, "Dry / Grade-Separated Crossing — Hydrological Scour = 0.00 m."
+
+    n_spans = max(1, int(getattr(ctx, "n_spans", 2)))
+    scour_mode = str(hyd.get("scour_mode") or "auto").lower()
+    is_rock = bool(hyd.get("is_rock") or scour_mode == "rock")
+    abut_mult = float(hyd.get("abut_mult") or 1.27)
+    abut_kind_lbl = "spill-through (scour all around)" if abut_mult >= 1.90 else "approach-retained"
+    q_in = float(hyd.get("Q_input") or 0.0)
+    q_des = float(hyd.get("Q") or 0.0)
+    q_fac = float(hyd.get("q_fac") or 1.0)
+    l_eff = float(hyd.get("L_eff") or hd.get("L_eff") or 0.0)
+    db_v = float(hyd.get("Db") or 0.0)
+    silt_f = float(hyd.get("f") or 1.0)
+    dsm = float(hyd.get("dsm") or 0.0)
+    sc_p_hfl = float(hyd.get("scour_pier") or 0.0)
+    sc_a_hfl = float(hyd.get("scour_abut") or 0.0)
+    sc_p_bed = float(hyd.get("scour_below_bed_pier") if hyd.get("scour_below_bed_pier") is not None else max(0.0, float(ctx.bed_m) - float(ctx.pier_scour_rl_m)))
+    sc_a_bed = float(hyd.get("scour_below_bed_abut") if hyd.get("scour_below_bed_abut") is not None else max(0.0, float(ctx.bed_m) - float(ctx.abut_scour_rl_m)))
+    aff_m = float(hd.get("afflux_m") if hd.get("afflux_m") is not None else (hyd.get("afflux") or 0.0))
+    depth_flow = float(hd.get("depth_flow") if hd.get("depth_flow") is not None else max(0.0, float(ctx.hfl_m) - float(ctx.bed_m)))
+    pw_q = float(hd.get("Pw_lacey") or (4.8 * math.sqrt(q_in) if q_in > 0 else 0.0))
+    pw_qf = float(hyd.get("Pw_qf") or hd.get("Pw_qf") or (4.8 * math.sqrt(q_des) if q_des > 0 else 0.0))
+
+    if is_rock:
+        rock_sock = float(hyd.get("rock_socket_m") or 0.60)
+        p_txt = (
+            f"The bridge spans a river channel with Design High Flood Level (HFL) at RL {ctx.hfl_m:+.2f} m and Bed Level at RL {ctx.bed_m:+.2f} m "
+            f"(flow depth y = {depth_flow:.2f} m). Per IRC:78-2014 Cl. 703.2.2.2 & Cl. 705.2.2, the founding rock stratum is non-scourable "
+            f"(alluvial Lacey scour = 0.00 m; MSL = Bed RL {ctx.bed_m:+.2f} m). Foundations shall be positively socketed into sound rock "
+            f"(minimum 0.60 m in hard rock / 1.50 m in soft or weathered rock; adopted socketing = {rock_sock:.2f} m; well sump 0.60–1.00 m with dowel bars)."
+        )
+        eq_txt = (
+            f"IRC:78 Cl. 703.2.2.2 & Cl. 705.2.2 Non-Scourable Rock Bed → dsm = 0.00 m | Pier MSL = RL {ctx.pier_scour_rl_m:+.2f} m | "
+            f"Abutment MSL = RL {ctx.abut_scour_rl_m:+.2f} m | Rock Socketing = 0.60 m (Hard) / 1.50 m (Soft Rock) | Afflux = {aff_m:.3f} m."
+        )
+        return p_txt, eq_txt
+
+    if scour_mode == "manual":
+        if n_spans == 1:
+            p_txt = (
+                f"The single-span bridge crosses a river channel with Design High Flood Level (HFL) at RL {ctx.hfl_m:+.2f} m and Bed Level at RL {ctx.bed_m:+.2f} m "
+                f"(source: {hyd.get('source', 'Stage-1 Manual Scour')}). With zero interior piers, the user-specified scour depth of {sc_a_bed:.2f} m below bed "
+                f"applies directly to the {abut_kind_lbl} abutments (Abutment MSL = RL {ctx.abut_scour_rl_m:+.2f} m, i.e., {sc_a_hfl:.2f} m below HFL; "
+                f"HFL-equivalent mean scour dsm,eq = {sc_a_hfl:.2f} / {abut_mult:.2f} = {dsm:.2f} m)."
+            )
+            eq_txt = (
+                f"Manual Scour (IRC:78 HFL Datum, 1-Span — No Pier Factor): Abut MSL = Bed − {sc_a_bed:.2f} = RL {ctx.abut_scour_rl_m:+.2f} m "
+                f"({sc_a_hfl:.2f} m below HFL; HFL-equiv. dsm,eq = {dsm:.2f} m for {abut_mult:.2f}·dsm) | Afflux = {aff_m:.3f} m."
+            )
+        else:
+            p_txt = (
+                f"The multi-span bridge crosses a river channel with Design High Flood Level (HFL) at RL {ctx.hfl_m:+.2f} m and Bed Level at RL {ctx.bed_m:+.2f} m "
+                f"(flow depth y = {depth_flow:.2f} m; source: {hyd.get('source', 'Stage-1 Manual Scour')}). Adopting user-specified pier scour of {sc_p_bed:.2f} m "
+                f"below bed gives Pier MSL = RL {ctx.pier_scour_rl_m:+.2f} m ({sc_p_hfl:.2f} m below HFL), corresponding to an IRC:78 HFL-equivalent mean scour "
+                f"dsm,eq = {sc_p_hfl:.2f} / 2.00 = {dsm:.2f} m. Applying IRC:78 Cl. 703.3.1 ({abut_mult:.2f}·dsm,eq for {abut_kind_lbl} abutment) from the HFL datum "
+                f"yields Abutment MSL = RL {ctx.abut_scour_rl_m:+.2f} m ({sc_a_hfl:.2f} m below HFL / {sc_a_bed:.2f} m below bed)."
+            )
+            eq_txt = (
+                f"Manual Scour (IRC:78 HFL Datum): Pier MSL = RL {ctx.pier_scour_rl_m:+.2f} m (2.00·dsm,eq = {sc_p_hfl:.2f} m < HFL, dsm,eq = {dsm:.2f} m) | "
+                f"Abut MSL = RL {ctx.abut_scour_rl_m:+.2f} m ({abut_mult:.2f}·dsm,eq = {sc_a_hfl:.2f} m < HFL, {sc_a_bed:.2f} m < Bed) | Afflux = {aff_m:.3f} m."
+            )
+        return p_txt, eq_txt
+
+    # Auto Lacey IRC:78 Cl. 703 mode
+    p_txt = (
+        f"The bridge spans an alluvial river channel with Design High Flood Level (HFL) at RL {ctx.hfl_m:+.2f} m and Lowest Bed Level at RL {ctx.bed_m:+.2f} m "
+        f"(flow depth y = {depth_flow:.2f} m). Design flood discharge Q_HFL = {q_in:,.1f} m³/s augmented by IRC:78 Cl. 703.1.1 factor {q_fac:.3f} gives "
+        f"foundation design discharge Qf = {q_des:,.1f} m³/s (source: {hyd.get('source', '')}) with Lacey silt factor Ksf = {silt_f:.2f}. "
+        f"Abutment scour uses {abut_mult:.2f}·dsm ({abut_kind_lbl}) per IRC:78-2014 Cl. 703.3.1."
+    )
+    if n_spans == 1:
+        eq_txt = (
+            f"Pw(Qf) = 4.8·√Qf = {pw_qf:.2f} m (Pw(Q) = {pw_q:.2f} m) | Leff = {l_eff:.2f} m | Db = Qf/Leff = {db_v:.2f} m³/s/m → "
+            f"dsm = 1.34·(Db²/Ksf)^(1/3) = {dsm:.2f} m → 1-Span Abutment Scour = {abut_mult:.2f}·dsm = {sc_a_hfl:.2f} m below HFL "
+            f"(MSL {ctx.abut_scour_rl_m:+.2f} m; {sc_a_bed:.2f} m below bed) | Molesworth Afflux = {aff_m:.3f} m."
+        )
+    else:
+        eq_txt = (
+            f"Pw(Qf) = 4.8·√Qf = {pw_qf:.2f} m (Pw(Q) = {pw_q:.2f} m) | Leff = {l_eff:.2f} m | Db = Qf/Leff = {db_v:.2f} m³/s/m → "
+            f"dsm = 1.34·(Db²/Ksf)^(1/3) = {dsm:.2f} m → Pier Scour = 2.00·dsm = {sc_p_hfl:.2f} m (MSL {ctx.pier_scour_rl_m:+.2f} m) | "
+            f"Abut Scour = {abut_mult:.2f}·dsm = {sc_a_hfl:.2f} m (MSL {ctx.abut_scour_rl_m:+.2f} m) | Molesworth Afflux = {aff_m:.3f} m."
+        )
+    return p_txt, eq_txt
+
+
+def build_irc78_scour_derivation_rows(
+    ctx: Any,
+    hyd: dict[str, Any],
+    hd: dict[str, Any] | None = None,
+) -> list[list[str]]:
+    """Return Step-by-Step IRC:78-2014 Scour Derivation Table rows (4 columns)."""
+    hd = hd or {}
+    if not ctx.is_river:
+        return [
+            ["Crossing Type", "IRC:5 Cl. 106", "Dry / Grade-Separated Crossing", "Scour = 0.00 m"],
+            ["Vertical Clearance (Soffit − GL)", "IRC:5 Cl. 106.2.1", f"{hyd['vc_avail']:.2f} m (Req >= {hyd['vc_req']:.2f} m)", "PASS" if hyd["vc_avail"] >= hyd["vc_req"] else "CHECK"],
+        ]
+
+    n_spans = max(1, int(getattr(ctx, "n_spans", 2)))
+    scour_mode = str(hyd.get("scour_mode") or "auto").lower()
+    is_rock = bool(hyd.get("is_rock") or scour_mode == "rock")
+    abut_mult = float(hyd.get("abut_mult") or 1.27)
+    abut_lbl = "Spill-Through" if abut_mult >= 1.90 else "Retained Approach"
+    q_in = float(hyd.get("Q_input") or 0.0)
+    q_des = float(hyd.get("Q") or 0.0)
+    q_fac = float(hyd.get("q_fac") or 1.0)
+    ca_km2 = hyd.get("catchment_km2")
+    l_eff = float(hyd.get("L_eff") or hd.get("L_eff") or 0.0)
+    pw_qf = float(hyd.get("Pw_qf") or hd.get("Pw_qf") or (4.8 * math.sqrt(q_des) if q_des > 0 else 0.0))
+    db_v = float(hyd.get("Db") or 0.0)
+    silt_f = float(hyd.get("f") or 1.0)
+    dsm = float(hyd.get("dsm") or 0.0)
+    sc_p_hfl = float(hyd.get("scour_pier") or 0.0)
+    sc_a_hfl = float(hyd.get("scour_abut") or 0.0)
+    sc_p_bed = float(hyd.get("scour_below_bed_pier") if hyd.get("scour_below_bed_pier") is not None else max(0.0, float(ctx.bed_m) - float(ctx.pier_scour_rl_m)))
+    sc_a_bed = float(hyd.get("scour_below_bed_abut") if hyd.get("scour_below_bed_abut") is not None else max(0.0, float(ctx.bed_m) - float(ctx.abut_scour_rl_m)))
+    grip_p = float(hyd.get("pier_grip_req_m") or 2.0)
+    grip_a = float(hyd.get("abut_grip_req_m") or 2.0)
+    rock_sock = float(hyd.get("rock_socket_m") or 0.60)
+
+    aug_basis = f"Catchment A = {float(ca_km2):,.1f} km²" if (ca_km2 is not None and float(ca_km2) > 0) else ("Q-proxy schedule" if q_in > 0 else "Manual Scour Mode")
+    rows: list[list[str]] = [
+        ["1. Design Flood Discharge (Q_HFL)", "IRC:5 / Hydrology", f"{q_in:,.1f} m³/s" if q_in > 0 else "Not Specified (Manual Scour)", str(hyd.get("source") or "")],
+        ["2. Discharge Augmentation Factor", "IRC:78 Cl. 703.1.1", f"{q_fac:.3f} ({aug_basis})" if q_in > 0 else "N/A (Manual Mode)", "Smooth linear IRC:78 schedule"],
+        ["3. Foundation Design Discharge (Q_design)", "Q_design = f_aug × Q_HFL", f"{q_des:,.1f} m³/s" if q_des > 0 else "N/A (Manual Mode)", f"Pw(Qf) = {pw_qf:.2f} m" if pw_qf > 0 else "HFL Datum Basis"],
+        ["4. Effective Linear Waterway (L_eff)", "Cl. 703.2.1 (<= 4.8·√Qf, −pier obs)", f"{l_eff:.2f} m", "Capped at Lacey regime Pw(Qf)"],
+        ["5. Discharge Intensity (D_b)", "D_b = Q_design / L_eff", f"{db_v:.2f} m³/s/m" if db_v > 0 else "N/A (Manual Mode)", "Unit discharge per metre width"],
+        ["6. Lacey Silt Factor (K_sf)", "Cl. 703.2.2.1 (K_sf >= 0.40)", f"{silt_f:.2f}" if not is_rock else "Non-Scourable Rock", "Bed material parameter"],
+        [
+            "7. Normal Scour Depth below HFL (d_sm)",
+            "Non-Scourable Rock (Cl. 703.2.2.2)" if is_rock else ("HFL-Equivalent d_sm,eq (Manual)" if scour_mode == "manual" else "1.34·(D_b² / K_sf)^(1/3)"),
+            f"{dsm:.2f} m below HFL" if not is_rock else "0.00 m (Rock Bed)",
+            "Datum strictly below HFL",
+        ],
+    ]
+    if n_spans > 1:
+        rows.append([
+            "8. Pier Max Scour Level (2.00·d_sm)",
+            "IRC:78 Cl. 703.3.1 (Pier)",
+            f"MSL {ctx.pier_scour_rl_m:+.2f} m ({sc_p_hfl:.2f} m < HFL)" if not is_rock else f"MSL {ctx.pier_scour_rl_m:+.2f} m (Rock)",
+            f"Below Bed = {sc_p_bed:.2f} m",
+        ])
+    else:
+        rows.append([
+            "8. Pier Max Scour Level",
+            "1-Span Bridge (Zero Piers)",
+            "N/A — Single Span",
+            "No interior piers",
+        ])
+    rows.extend([
+        [
+            f"9. Abutment Max Scour Level ({abut_mult:.2f}·d_sm)",
+            f"IRC:78 Cl. 703.3.1 ({abut_lbl})",
+            f"MSL {ctx.abut_scour_rl_m:+.2f} m ({sc_a_hfl:.2f} m < HFL)" if not is_rock else f"MSL {ctx.abut_scour_rl_m:+.2f} m (Rock)",
+            f"Below Bed = {sc_a_bed:.2f} m",
+        ],
+        [
+            "10. Net Scour Depth below Bed / GL",
+            "Bed RL − Max Scour Level",
+            (f"Pier {sc_p_bed:.2f} m  |  Abut {sc_a_bed:.2f} m" if n_spans > 1 else f"Abut {sc_a_bed:.2f} m"),
+            f"Bed RL {ctx.bed_m:+.2f} m / HFL {ctx.hfl_m:+.2f} m",
+        ],
+        [
+            "11. IRC:78 Minimum Grip / Socketing",
+            "Cl. 705.2.2 Rock Socket" if is_rock else "Cl. 705.3.1 ((HFL − MSL)/3 >= 2.0 m)",
+            f"Socket >= {rock_sock:.2f} m (0.6m Hard / 1.5m Soft)" if is_rock else (f"Pier >= {grip_p:.2f} m  |  Abut >= {grip_a:.2f} m" if n_spans > 1 else f"Abut >= {grip_a:.2f} m"),
+            "Well sump 0.6–1.0 m + dowels" if is_rock else "Strictly below MSL",
+        ],
+    ])
+    return rows
+
+
 def _f(val: Any, default: float = 0.0) -> float:
     try:
         v = float(val)
@@ -145,6 +331,7 @@ def compute_deep_engineering_calcs(
     Q = float(hyd["Q"])
     Q_in = float(hyd.get("Q_input") or 0.0) or Q
     Pw_lacey = round(4.8 * math.sqrt(max(1.0, Q_in)), 2) if (ctx.is_river and Q_in > 0.0) else 0.0
+    Pw_qf = round(4.8 * math.sqrt(max(1.0, Q)), 2) if (ctx.is_river and Q > 0.0) else 0.0
     L_eff_w = round(float(hyd.get("L_eff") or max(10.0, L_tot * 0.88)), 2)
     depth_flow = round(max(1.5, float(ctx.hfl_m) - float(ctx.bed_m)), 2) if ctx.is_river else 0.0
     # Stage-1 velocity V = Q / A over the surveyed section when available (same value the app checks); else Q_in / (Le x y).
@@ -686,8 +873,10 @@ def compute_deep_engineering_calcs(
     n_piers = max(0, n_spans - 1)
     vol_super = round(L_tot * (W * ds + (0.0 if ctx.family == "solid_slab" else nG * bw * h_web * 1.12)), 1)
     pier_cap_w_m = float(getattr(ctx.raw, "pier_cap_w_long_mm", 2100.0)) / 1000.0
+    _step_bench_vol_deep = float((calc.get("pier_seats") or {}).get("total_bench_vol_m3") or 0.0)
     vol_sub = round(
         n_piers * (n_cols_p * Ag_pier * pier_H_m + (float(ctx.pier_cap_len_mm) / 1000.0) * pier_cap_w_m * (float(ctx.pier_cap_depth_mm) / 1000.0))
+        + _step_bench_vol_deep
         + 2.0 * (
             W * max(1.0, H_ab - float(ab.get("t_fnd", 1.2))) * (float(ctx.abut_stem_thk_mm) / 1000.0)
             + W * H_dw * 0.35
@@ -752,7 +941,7 @@ def compute_deep_engineering_calcs(
     out_dict: dict[str, Any] = {
         "conc_table": conc_table,
         "hyd_deep": {
-            "Pw_lacey": Pw_lacey, "L_eff": L_eff_w, "depth_flow": depth_flow,
+            "Pw_lacey": Pw_lacey, "Pw_qf": Pw_qf, "L_eff": L_eff_w, "depth_flow": depth_flow,
             "V_mean": V_mean, "V_max": V_max, "K_drag": K_drag,
             "P_water_kpa": P_water_kpa, "F_water_pier": F_water_pier, "afflux_m": afflux_m,
         },
@@ -1213,11 +1402,16 @@ def build_detailed_report_chapters(
     # CHAPTER 2 — HYDRAULICS, SCOUR & GEOTECHNICAL DESIGN BASIS (P.5-6)
     # ------------------------------------------------------------------
     ch2_blocks: list[tuple[Any, ...]] = []
+    _sc_prose_ch2, _sc_eq_ch2 = build_irc78_scour_narrative(ctx, hyd, hd)
+    _ab_mult_ch2 = float(hyd.get("abut_mult") or 1.27)
+    _is_rock_ch2 = bool(hyd.get("is_rock") or str(hyd.get("scour_mode") or "").lower() == "rock")
     if ctx.is_river:
         ch2_blocks.extend([
             ("sub", "2.1 Hydrological Regime, Lacey's Waterway & Scour Depth Derivation (IRC:5 & IRC:78 Cl. 703)"),
-            ("p", f"The bridge spans an alluvial/channel crossing with Design High Flood Level (HFL) at RL {ctx.hfl_m:+.2f} m and Lowest Bed Level at RL {ctx.bed_m:+.2f} m (flow depth y = {hd['depth_flow']:.2f} m). Design flood discharge Qf = {hyd['Q']:,.1f} m³/s (input Q = {float(hyd.get('Q_input') or 0):,.1f} m³/s; source: {hyd.get('source', '')}) with Lacey's silt factor f = {hyd['f']:.2f} governs waterway adequacy, afflux, vertical clearance, and maximum scour levels for foundation fixity."),
-            ("eq", "Lacey's Scour & Afflux", f"Regime Perimeter Pw = 4.8·√Q = {hd['Pw_lacey']:.2f} m | Effective Linear Waterway Leff = {hd['L_eff']:.2f} m | Discharge Intensity Db = Q / Leff = {hyd['Db']:.2f} m³/s/m → Normal Scour dsm = 1.34·(Db²/f)^(1/3) = {hyd['dsm']:.2f} m → Max Pier Scour = 2.0·dsm = {hyd['scour_pier']:.2f} m (MSL {ctx.pier_scour_rl_m:+.2f} m) | Max Abutment Scour = 1.27·dsm = {hyd['scour_abut']:.2f} m (MSL {ctx.abut_scour_rl_m:+.2f} m) | Molesworth Afflux = {hd['afflux_m']:.3f} m."),
+            ("p", _sc_prose_ch2),
+            ("eq", "IRC:78 Scour & Afflux", _sc_eq_ch2),
+            ("sub", "2.1A Step-by-Step IRC:78-2014 Scour Derivation Schedule"),
+            ("table", ["Derivation Step / Parameter", "IRC:78 Formula / Clause", "Computed Value", "Remarks / Basis"], build_irc78_scour_derivation_rows(ctx, hyd, hd), [30, 24, 24, 22], 7.4),
             ("sub", "2.2 Hydrodynamic Water Current Force on Piers (IRC:6-2017 Cl. 210)"),
             ("p", f"Mean stream velocity V_mean = {'Q / A (surveyed section)' if float(hyd.get('V') or 0) > 0 else 'Q / (Leff × y)'} = {hd['V_mean']:.2f} m/s; maximum surface velocity at pier nose V_max = √2 · V_mean = {hd['V_max']:.2f} m/s. Per IRC:6 Cl. 210.3, hydrodynamic pressure intensity is triangular from zero at scour/bed to maximum P = 0.51·K·V_max² at HFL (shape drag constant K = {hd['K_drag']:.2f} for circular/cutwater pier)."),
             ("eq", "Water Current Force", f"Peak Pressure P_max = 0.51 × {hd['K_drag']:.2f} × ({hd['V_max']:.2f})² = {hd['P_water_kpa']:.2f} kN/m² | Total Water Drag Force on Pier F_water = 0.5 × {hd['P_water_kpa']:.2f} × {float(ctx.pier_dia_mm)/1000.0:.2f} × {hd['depth_flow']:.2f} × {ctx.pier_col_count} = {hd['F_water_pier']:.1f} kN (acting at 2/3·y above bed; +20° obliquity transverse component checked per Cl. 210.5)."),
@@ -1225,15 +1419,17 @@ def build_detailed_report_chapters(
     else:
         ch2_blocks.extend([
             ("sub", "2.1 Grade-Separated / Dry Crossing Clearance & Drainage Basis (IRC:5 Cl. 106)"),
-            ("p", f"The bridge is a dry / grade-separated highway crossing with Finished Road Level (FRL) at RL {ctx.frl_m:+.2f} m, Superstructure Soffit at RL {hyd['soffit_rl']:+.2f} m, and Ground/Underside Road Level at RL {ctx.bed_m:+.2f} m. Clear vertical headroom provided is {hyd['vc_avail']:.2f} m against the IRC:5 minimum requirement of {hyd['vc_req']:.2f} m (hydrological scour = 0.00 m; positive deck drainage spouts @ 6.0 m c/c with 2.5% cross camber)."),
+            ("p", _sc_prose_ch2),
         ])
 
+    _dsm_lbl_ch2 = "Non-Scourable Rock" if _is_rock_ch2 else ("HFL-Equiv. dsm,eq" if str(hyd.get("scour_mode") or "").lower() == "manual" else "1.34·(Db²/f)^(1/3)")
+    _sc_form_ch2 = "Rock (Cl. 705.2.2)" if _is_rock_ch2 else (f"2.00·dsm / {_ab_mult_ch2:.2f}·dsm" if int(ctx.n_spans) > 1 else f"{_ab_mult_ch2:.2f}·dsm (1-Span)")
     ch2_blocks.extend([
         ("table", ["Hydraulic / Clearance Parameter", "IRC Formula / Clause", "Computed Value", "Code Requirement", "Status"], [
             ["Vertical Clearance (Soffit − HFL/GL)", "IRC:5 Cl. 106.2.1", f"{hyd['vc_avail']:.2f} m", f">= {hyd['vc_req']:.2f} m", "PASS" if hyd["vc_avail"] >= hyd["vc_req"] else "CHECK"],
-            ["Design Discharge Q & Intensity Db", "Db = Q / Leff", f"Q={hyd['Q']:,.0f} m³/s | Db={hyd['Db']:.2f}" if ctx.is_river else "Dry Crossing", "IRC:5 / IRC:78", ("INFO" if float(hyd['Q']) > 0 else "UNVERIFIED: Q not in the provided input") if ctx.is_river else "N/A"],
-            ["Lacey Normal Scour Depth (dsm)", "1.34·(Db²/f)^(1/3)", f"{hyd['dsm']:.2f} m (f={hyd['f']:.2f})" if ctx.is_river else "0.00 m", "IRC:78 Cl. 703.2", "PASS"],
-            ["Maximum Scour (Pier / Abutment)", "2.0·dsm / 1.27·dsm", f"{hyd['scour_pier']:.2f} m / {hyd['scour_abut']:.2f} m" if ctx.is_river else "0.00 m", f"Pier MSL {ctx.pier_scour_rl_m:+.2f}m", "PASS"],
+            ["Design Discharge Q & Intensity Db", "Db = Q_design / Leff", f"Qf={hyd['Q']:,.0f} m³/s | Db={hyd['Db']:.2f}" if (ctx.is_river and float(hyd['Q']) > 0) else ("Manual Scour Mode" if ctx.is_river else "Dry Crossing"), "IRC:5 / IRC:78", ("INFO" if float(hyd['Q']) > 0 else ("MANUAL" if str(hyd.get("scour_mode") or "").lower() == "manual" else "UNVERIFIED")) if ctx.is_river else "N/A"],
+            ["Normal Scour Depth below HFL (dsm)", _dsm_lbl_ch2, ("0.00 m (Rock Bed)" if _is_rock_ch2 else f"{hyd['dsm']:.2f} m (f={hyd['f']:.2f})") if ctx.is_river else "0.00 m", "IRC:78 Cl. 703.2", "PASS"],
+            ["Maximum Scour (Pier / Abutment)", _sc_form_ch2, (f"{hyd['scour_pier']:.2f} m / {hyd['scour_abut']:.2f} m" if int(ctx.n_spans) > 1 else f"N/A / {hyd['scour_abut']:.2f} m") if ctx.is_river else "0.00 m", f"Pier {ctx.pier_scour_rl_m:+.2f}m / Abut {ctx.abut_scour_rl_m:+.2f}m" if ctx.is_river else "Dry", "PASS"],
             ["Afflux (Molesworth) & Water Current", "IRC:6 Cl. 210", f"h={hd['afflux_m']:.3f}m | Fw={hd['F_water_pier']:.1f} kN" if ctx.is_river else "N/A (Dry)", "Afflux <= 0.30 m", ("PASS" if hd["afflux_m"] <= 0.30 else "CHECK") if ctx.is_river else "N/A"],
         ], [29, 21, 21, 18, 11], 7.6),
         ("sub", "2.3 Geotechnical Subsurface Basis & Active Earth Pressure (Coulomb & Mononobe-Okabe)"),
@@ -1735,6 +1931,27 @@ def build_detailed_report_chapters(
             ("sub", "8.1 Tapered RCC Pier Cap Design (Cantilever Flexure, Corbel Shear & Bursting)"),
             ("p", f"The intermediate pier cap (transverse length {ctx.pier_cap_len_mm:.0f} mm, depth {ctx.pier_cap_depth_mm:.0f} mm tapering cleanly toward cantilever tips, Grade {ctx.grade_sub}) transfers bearing reactions from the {ctx.n_girders} superstructure girders into the {ctx.pier_type.title()} pier shaft ({ctx.pier_col_count} column(s), Ø/thickness {ctx.pier_dia_mm:.0f} mm). Cantilever projection beyond pier face is L_cant = {pr['L_cant_cap']:.2f} m."),
             ("eq", "Pier Cap Cantilever", f"Factored Cantilever Shear Vu,cap = {pr['Vu_cap']:,.1f} kN | Cantilever Moment at Column Face Mu,cap = {pr['Mu_cap']:,.1f} kNm | Required Top Tension Steel Ast,req = {pr['ast_cap_req']:,.0f} mm² | Provided Top U-Bars ({ctx.pier_cap_cfg.main_count}-T{ctx.pier_cap_cfg.main_dia_mm}): Ast,prov = {pr['ast_cap_prov']:,.0f} mm² + Closed Shear Stirrups T{ctx.pier_cap_cfg.stirrup_dia_mm} @ {ctx.pier_cap_cfg.stirrup_spacing_mm} mm c/c + Side-Face Skin Bars T12 @ 150 c/c."),
+        ]
+        _ps_ch8 = calc.get("pier_seats") or {}
+        if _ps_ch8.get("has_transition_pier") and _ps_ch8.get("piers"):
+            _seat_rows_ch8 = [
+                [
+                    str(p["name"]),
+                    f"{p['left_span_m']:.1f}m | {p['right_span_m']:.1f}m",
+                    f"{p['z_cap_top_left_m']:+.3f} m",
+                    f"{p['z_cap_top_right_m']:+.3f} m",
+                    f"{p['cap_step_mm']:.0f} mm ({p['step_side'].title()})" if p["is_stepped_cap"] else f"0 mm ({p['seat_mode_eff']})",
+                    f"{p['ped_h_left_m']*1000:.0f} / {p['ped_h_right_m']*1000:.0f} mm",
+                    (f"{p['hanger_detail']} [{p['hanger_status']}]" if p["is_stepped_cap"] else "Tall Pedestal Check OK"),
+                ]
+                for p in _ps_ch8["piers"]
+            ]
+            ch8_blocks.extend([
+                ("sub", "8.1A Transition / Stepped-Seat Pier Cap Bench Levels & IRC:112 Step-Riser Hanger Check"),
+                ("p", f"Because adjacent spans have unequal structural girder depths, transition pier cap seat levels are resolved to maintain squat pedestals and zero bearing clash (max step Δh = {_ps_ch8.get('max_cap_step_mm', 0.0):.0f} mm, extra stepped-bench concrete = {_ps_ch8.get('total_bench_vol_m3', 0.0):.2f} m³). Pier cap flexure is verified on the lower-bench effective depth d_eff,low, while the raised concrete bench transfers its bearing reaction into the lower cap body via closed vertical step-riser hanger stirrups and horizontal U-lacing per IRC:112 strut-and-tie rules."),
+                ("table", ["Pier", "Adj. Spans (L|R)", "Left Seat RL", "Right Seat RL", "Step Δh (Bench)", "Pedestal H_L / H_R", "IRC:112 Step-Riser Hanger Check"], _seat_rows_ch8, [8, 15, 12, 12, 16, 14, 23], 7.1),
+            ])
+        ch8_blocks.extend([
             ("sub", "8.2 Pier Column / Shaft Slenderness & Biaxial P-M-M Interaction (IRC:112 Cl. 8.3 & Cl. 11)"),
             ("table", ["Pier Column / Wall Structural Check", "Formula / IRC Clause", "Computed Demand", "Code Limit / Capacity", "Status"], [
                 ["Clear Shaft Height & Effective Length", "IRC:112 Cl. 11.2 (le = 1.2·H)", f"H = {pr['H_m']:.2f} m | le = {pr['le_m']:.2f} m", f"D = {pr['D_m']:.2f} m", "INFO"],
@@ -1745,7 +1962,7 @@ def build_detailed_report_chapters(
                 ["Longitudinal Steel Ratio (ρ_L)", "IRC:112 Cl. 16.2 (0.8%–4.0% Ac)", f"{pr['pier_main_cnt']}-T{pr['pier_main_dia']} continuous", "Full seismic ductility", "PASS"],
                 ["Seismic Plastic Hinge Confinement", "IRC:SP:114 Cl. 7.1 (Lp = 1.5·D)", f"Lp = {pr['Lp_mm']:.0f} mm @ Top & Base", f"Links T{ctx.pier_cfg.stirrup_dia_mm} @ <= {pr['s_conf_max']} c/c", "PASS"],
             ], [29, 24, 21, 16, 10], 7.5),
-        ]
+        ])
         if "pier_pm_pile" in figs:
             ch8_blocks.append(("fig", figs["pier_pm_pile"], "Figure 8.1: Pier Column Axial-Moment (P-M) Capacity Interaction Envelope & Foundation Pile Group Seismic Axial Load Plan.", 74.0))
         chapters.append({"ch_num": "8", "title": "Substructure Design: Pier Cap & Pier Column / Wall", "page_break_before": True, "blocks": ch8_blocks})
@@ -2089,6 +2306,24 @@ def build_detailed_report_chapters(
                 ("table", ["IS:6403 Bearing Capacity Check", "Computed Value", "Code Limit / Basis", "Reference", "Status"], _is6403_rows, [28, 25, 22, 15, 10], 7.4),
             ])
 
+        _ch10_3a_blocks: list[tuple[Any, ...]] = []
+        if _any_pile_fnd:
+            _p_code_rows: list[list[str]] = []
+            _p_chk_p = fn.get("pier_pile_code_checks")
+            _p_chk_a = fn.get("abut_pile_code_checks") or ab.get("pile_code_checks")
+            if isinstance(_p_chk_p, dict) and _p_chk_p.get("rows"):
+                _p_code_rows.extend(_p_chk_p["rows"])
+            if isinstance(_p_chk_a, dict) and _p_chk_a.get("rows"):
+                _p_code_rows.extend(_p_chk_a["rows"])
+            if not _p_code_rows and isinstance(fn.get("pile_code_checks"), dict):
+                _p_code_rows.extend(fn["pile_code_checks"].get("rows") or [])
+            if _p_code_rows:
+                _ch10_3a_blocks = [
+                    ("sub", "10.3A IRC:78 Cl. 709 & IS:2911 Pile Arrangement, Edge Overhang, Embedment & Cover Verification"),
+                    ("p", "Bored cast-in-situ pile spacing, clear pile-cap overhang past outer pile face, pile head embedment into cap, minimum pile cap thickness, and nominal clear cover are verified strictly against IRC:78-2014 Cl. 709.3.3, Cl. 709.4, Cl. 709.5.1–709.5.4, IS:2911 (Part 1/Sec 2) Cl. 6.6.2 & 6.12.7, and IRC:112 Table 14.2."),
+                    ("table", ["Pile Code Geometry Check", "IRC:78 / IS:2911 / IRC:112 Clause", "Provided Geometry", "Code Minimum / Limit", "Status"], _p_code_rows, [26, 25, 21, 20, 8], 7.2),
+                ]
+
         ch10_blocks: list[tuple[Any, ...]] = [
             ("sub", f"10.1 Geotechnical Capacity & Group Load Distribution ({fnd_hdr_lbl} Foundation — IRC:78 / IS:2911)"),
             ("p", fnd_intro),
@@ -2102,6 +2337,7 @@ def build_detailed_report_chapters(
             ], [14, 12, 12, 16, 16, 20, 10], 7.5),
             ("sub", "10.3 Structural Pile Cap / Footing Shear, Bearing Transfer & Detailing (IRC:112 / IS:456 Cl. 34.4)"),
             ("table", ["Foundation Structural Element", "Governing Check / Clause", "Computed Demand", "Provided / Capacity", "Status"], _ch10_3_rows, [26, 24, 18, 24, 8], 7.4),
+            *_ch10_3a_blocks,
             *_ch10_4_blocks,
         ]
         chapters.append({"ch_num": "10", "title": f"Foundation Design ({fnd_hdr_lbl} Capacity, Load Matrix & Punching)", "page_break_before": True, "blocks": ch10_blocks})
@@ -2859,6 +3095,15 @@ def _build_comprehensive_submission_annexes(
             _d3_up_ok = (_d3_pmin >= 0.0 and _d3_pmin_s >= -_d3_tcap)
             d3_rows.append(["Pile Geotechnical Axial Capacity", "IS:2911 Part 1 / IRC:78 Cl. 709", f"Pmax = {_d3_pmax:,.1f} (N) / {_d3_pmax_s:,.1f} (S) kN", f"Q_safe = {_d3_scap:,.1f} / {1.25*_d3_scap:,.1f} kN", "PASS" if _d3_cap_ok else "FAIL"])
             d3_rows.append(["Pile Group Uplift / Tension Check", "IS:2911 Cl. 6.7 (Pmin >= 0 N / >= -Ts S)", f"Pmin = {_d3_pmin:,.1f} (N) / {_d3_pmin_s:,.1f} (S) kN", f">= 0.0 (N) / >= -{_d3_tcap:,.0f} kN (S)", "PASS" if _d3_up_ok else "FAIL"])
+            _d3_pcode = (ab.get("pile_code_checks") if fd.get("gov_is_abut") else fn.get("pier_pile_code_checks")) or fn.get("pile_code_checks")
+            if isinstance(_d3_pcode, dict):
+                d3_rows.append([
+                    "Pile Spacing, Overhang, Embed & Cover",
+                    f"IRC:78 Cl. 709.3.3/5.1/5.2/5.4 & IRC:112 T14.2",
+                    f"s={_d3_pcode['s_long_mm']/1000.0:.2f}m, Ovh={_d3_pcode['clear_ovh_mm']:.0f}mm, tc={_d3_pcode['tc_mm']:.0f}mm, 75mm Emb/Cov",
+                    f"s>={_d3_pcode['s_min_mm']/1000.0:.2f}m, Ovh>=150mm, tc>={_d3_pcode['tc_min_mm']:.0f}mm",
+                    "PASS" if _d3_pcode.get("all_ok") else "FAIL",
+                ])
         elif gov_fk_d == "well":
             _d3_wpmx = float(ab["well_pmax_kpa"] if fd.get("gov_is_abut") else fn["well_pmax_kpa"])
             _d3_wpmn = float(ab["well_pmin_kpa"] if fd.get("gov_is_abut") else fn["well_pmin_kpa"])

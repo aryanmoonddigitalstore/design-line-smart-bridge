@@ -44,6 +44,7 @@ from app.rebar_template_store import (
 )
 from app.segment_ast_checker import (
     calc_bored_pile_structural_check,
+    calc_irc112_stepped_pier_cap_check,
     calc_irc78_well_cap_and_curb_checks,
     evaluate_studio_segment_ast,
 )
@@ -280,12 +281,40 @@ def _resolve_active_bridge_targets(payload: dict[str, Any]) -> tuple[list[tuple[
     else:
         targets.append(("solid_slab", "deck_slab", {"slL": round(max(1800, (deck_w / n_g) * 1000)), "slW": round(deck_w * 1000), "slD": ds_mm}, fck_d))
 
+    has_stepped_pier_cap = False
+    has_mixed_flat_and_stepped_piers = False
     if bt != "boxb":
+        _res_in = payload.get("res") if isinstance(payload.get("res"), dict) else (payload.get("R") if isinstance(payload.get("R"), dict) else None)
+        _geo_in = payload.get("geometry_3d") if isinstance(payload.get("geometry_3d"), dict) else None
         if n_spans > 1:
             pc_ov: dict[str, Any] = {"capL": round(deck_w * 1000)}
             cap_d_mm = _to_mm(P.get("_liveCapD") or P.get("capD"))
             if cap_d_mm:
                 pc_ov["capD"] = cap_d_mm
+            _piers_in = (_geo_in.get("piers") if isinstance(_geo_in, dict) and isinstance(_geo_in.get("piers"), list) else [])
+            _brg_in = (_geo_in.get("bearings") if isinstance(_geo_in, dict) and isinstance(_geo_in.get("bearings"), dict) else {})
+            _step_pr = next((pr for pr in _piers_in if isinstance(pr, dict) and float(pr.get("cap_step_m") or 0.0) > 0.01), None)
+            _has_flat_pr = any(isinstance(pr, dict) and float(pr.get("cap_step_m") or 0.0) <= 0.01 for pr in _piers_in)
+            _step_h_mm = round(float(_step_pr.get("cap_step_m") or 0.0) * 1000.0) if _step_pr else (_to_mm(P.get("capStepH") or P.get("cap_step_m")) or 0.0)
+            if _step_h_mm > 10.0:
+                has_stepped_pier_cap = True
+                has_mixed_flat_and_stepped_piers = bool(_has_flat_pr and _step_pr is not None)
+                if _step_pr:
+                    if not cap_d_mm and _step_pr.get("cap_h_m"):
+                        pc_ov["capD"] = round(float(_step_pr["cap_h_m"]) * 1000.0)
+                    if _step_pr.get("cap_w_long_m"):
+                        pc_ov["capW"] = round(float(_step_pr["cap_w_long_m"]) * 1000.0)
+                    if _step_pr.get("cap_l_trans_m"):
+                        pc_ov["capL"] = round(float(_step_pr["cap_l_trans_m"]) * 1000.0)
+                _ped_def_m = float(_brg_in.get("ped_h_m") or 0.30)
+                pc_ov.update({
+                    "capStepH": round(_step_h_mm),
+                    "stepSide": str((_step_pr.get("step_side") if _step_pr else None) or P.get("stepSide") or "right").strip().lower(),
+                    "pedHL": round(float((_step_pr.get("ped_h_left_m") if _step_pr and _step_pr.get("ped_h_left_m") is not None else _ped_def_m)) * 1000.0),
+                    "pedHR": round(float((_step_pr.get("ped_h_right_m") if _step_pr and _step_pr.get("ped_h_right_m") is not None else _ped_def_m)) * 1000.0),
+                    "pierTwinOff": round(float((_step_pr.get("pier_twin_offset_m") if _step_pr and _step_pr.get("pier_twin_offset_m") is not None else (_brg_in.get("pier_twin_offset_m") or 0.65))) * 1000.0),
+                })
+                preferred_templates[("pier_cap", "pier_cap")] = "PC-05"
             targets.append(("pier_cap", "pier_cap", pc_ov, fck_s))
             p_sc = "pier_rect" if pier_type in ("wall", "hammer", "rect") else "pier_circ"
             p_ov: dict[str, Any] = {}
@@ -300,8 +329,6 @@ def _resolve_active_bridge_targets(payload: dict[str, Any]) -> tuple[list[tuple[
                 p_ov["hz"] = pier_h_mm
             targets.append((p_sc, "pier_stem", p_ov, fck_s))
         from app.component_shape_settings import resolve_live_foundation_dims
-        _res_in = payload.get("res") if isinstance(payload.get("res"), dict) else (payload.get("R") if isinstance(payload.get("R"), dict) else None)
-        _geo_in = payload.get("geometry_3d") if isinstance(payload.get("geometry_3d"), dict) else None
 
         def _build_fnd_target(is_abut_fnd: bool) -> tuple[str, dict[str, Any], dict[str, Any]]:
             _fk = found_abut if is_abut_fnd else found_pier
@@ -402,6 +429,8 @@ def _resolve_active_bridge_targets(payload: dict[str, Any]) -> tuple[list[tuple[
         "pier_h_m": round(_pier_h_m, 2),
         "pier_n_piles": int(_pf_dims.get("n_total") or 0),
         "abut_n_piles": int(_af_dims.get("n_total") or 0),
+        "has_stepped_pier_cap": has_stepped_pier_cap,
+        "has_mixed_flat_and_stepped_piers": has_mixed_flat_and_stepped_piers,
         "preferred_templates": preferred_templates,
     }
     return targets, meta
@@ -431,15 +460,25 @@ def _resolve_active_template_for_comp(
             tpl["studioState"]["cover"] = float(live_override["cover"])
         return tpl, "live_studio"
 
+    def _is_incompatible_overlay(tpl_d: dict[str, Any]) -> bool:
+        b_id = str(tpl_d.get("base_template_id") or tpl_d.get("baseTemplateId") or tpl_d.get("id") or "")
+        if preferred_template_id == "SL-06" and b_id in ("SL-01", "SL-02", "SL-03", "SL-04", "SL-05"):
+            return True
+        if preferred_template_id == "PC-05":
+            ly_l = (tpl_d.get("studioState") or {}).get("layers") or tpl_d.get("layers") or []
+            has_step_ly = any(isinstance(x, dict) and str(x.get("role") or "").lower() in ("main_high", "main_low", "step_hanger") for x in ly_l)
+            if not has_step_ly:
+                return True
+        return False
+
     auto_map = store_snap.get("auto_optimized") or {}
     ao = auto_map.get(bridge_comp)
     if isinstance(ao, dict) and str(ao.get("studioComp") or studio_comp) == studio_comp:
         st_l = (ao.get("studioState") or {}).get("layers")
         if isinstance(st_l, list) and st_l and (ao.get("userExplicitDecision") or ao.get("midasOptimized")):
-            # If a shape-bound preferred template (e.g. SL-06 for PSC deck slab) is required,
-            # ignore stale overlays derived from an incompatible shape (e.g. SL-01 solid slab)!
-            ao_base = str(ao.get("base_template_id") or ao.get("baseTemplateId") or "")
-            if not (preferred_template_id == "SL-06" and ao_base in ("SL-01", "SL-02", "SL-03", "SL-04", "SL-05")):
+            # If a shape-bound preferred template (e.g. SL-06 for PSC deck slab, PC-05 for stepped pier cap) is required,
+            # ignore stale overlays derived from an incompatible shape!
+            if not _is_incompatible_overlay(ao):
                 return copy.deepcopy(ao), "applied_decision"
 
     def_map = store_snap.get("default_templates") or {}
@@ -449,12 +488,11 @@ def _resolve_active_template_for_comp(
         for ct in custom_list:
             if str(ct.get("id")) == str(pinned_id) and str(ct.get("studioComp") or studio_comp) == studio_comp:
                 if isinstance((ct.get("studioState") or {}).get("layers"), list) and ct["studioState"]["layers"]:
-                    ct_base = str(ct.get("base_template_id") or ct.get("baseTemplateId") or "")
-                    if not (preferred_template_id == "SL-06" and ct_base in ("SL-01", "SL-02", "SL-03", "SL-04", "SL-05")):
+                    if not _is_incompatible_overlay(ct):
                         return copy.deepcopy(ct), "custom_default"
         bt_p = get_builtin_by_id(str(pinned_id))
         if isinstance(bt_p, dict) and str(bt_p.get("studioComp") or studio_comp) == studio_comp:
-            if not (preferred_template_id == "SL-06" and str(bt_p.get("id")) in ("SL-01", "SL-02", "SL-03", "SL-04", "SL-05")):
+            if not _is_incompatible_overlay(bt_p):
                 return copy.deepcopy(bt_p), "builtin_default"
 
     if isinstance(pref_b, dict):
@@ -473,7 +511,7 @@ def _is_stirrup_role(studio_comp: str, role: str) -> bool:
     r = str(role or "main").lower()
     if studio_comp == "box_2cell" and r == "tie":
         return False  # BX-01 C3 is Wall Vertical Flexural bars, not shear stirrups!
-    return r in ("tie", "stirrup", "shear_loop", "hinge_hoop", "diamond_tie", "cap_tie", "ped_tie")
+    return r in ("tie", "tie_high", "tie_low", "step_hanger", "stirrup", "shear_loop", "hinge_hoop", "diamond_tie", "cap_tie", "ped_tie")
 
 
 def _layer_role_constraints(studio_comp: str, role: str) -> dict[str, Any]:
@@ -490,7 +528,7 @@ def _layer_role_constraints(studio_comp: str, role: str) -> dict[str, Any]:
             "spacings": (75, 100, 125, 150, 175, 200),
             "kind": "stirrup",
         }
-    if r in ("main",) or (studio_comp == "box_2cell" and r == "tie"):
+    if r in ("main", "main_high", "main_low") or (studio_comp == "box_2cell" and r == "tie"):
         is_heavy = studio_comp in ("tbeam_3g", "psci_girder", "psc_box_1cell", "pier_cap", "pier_circ", "pier_rect", "well_caisson")
         return {
             "locked": False,
@@ -505,7 +543,7 @@ def _layer_role_constraints(studio_comp: str, role: str) -> dict[str, Any]:
             "spacings": (100, 125, 150, 175, 200),
             "kind": "flex_secondary",
         }
-    if r in ("deck_tr", "earth_horz", "front_horz", "end_vert", "haunch", "inner_ring", "ret_horz", "dw_front", "eb_outer_skin", "cap_side"):
+    if r in ("deck_tr", "earth_horz", "front_horz", "end_vert", "haunch", "inner_ring", "ret_horz", "dw_front", "eb_outer_skin", "cap_side", "step_u_bar"):
         return {
             "locked": False,
             "dias": (10, 12, 16, 20, 25),
@@ -747,6 +785,21 @@ def _compute_layer_demand(
         if role in ("cap_tie", "ped_tie"):
             asv_c_min = max(340.0, rho_w_min * min(bw, 500.0) * 1000.0)
             return round(max(asv_c_min, 0.55 * sh_end), 1), round(asv_c_min, 1), "IRC:112 Cl. 16.5.2 Cap / Pedestal Shear Ties"
+        if studio_comp == "pier_cap" and role == "step_hanger":
+            v_pk_cap = max((float(s.get("Vu_kN", 0.0)) for s in stations), default=1800.0)
+            cap_l_m_eff = max(2.0, 0.75 * float(params.get("capL") or 9200.0) / 1000.0)
+            st_chk_h = calc_irc112_stepped_pier_cap_check(
+                v_pk_cap,
+                float(params.get("capL") or 9200.0),
+                float(params.get("capW") or 2600.0),
+                float(params.get("capD") or 1500.0),
+                float(params.get("capStepH") or 600.0),
+                fck_mpa=fck_mpa, fy_mpa=fy_eff,
+            )
+            asv_hang_m = max(asv_min, float(st_chk_h["ast_hang_req_mm2"]) / cap_l_m_eff)
+            return round(asv_hang_m, 1), round(asv_min, 1), "IRC:112 Cl. 10.6 Step-Riser Suspension Hanger (F_hang = V_high_bench)"
+        if studio_comp == "pier_cap" and role in ("tie_high", "tie_low"):
+            return round(max(0.55 * sh_end, asv_min), 1), round(asv_min, 1), "IRC:112 Cl. 10.3.2 Stepped Pier Cap Bench Shear Stirrups"
         return round(sh_end, 1), round(asv_min, 1), "IRC:112 Cl. 10.3.2 Shear Stirrups (End & Mid)"
 
     # 2. PSC / Composite Deck Slab SL-06 Specific Transverse Main & Longitudinal Distribution Roles
@@ -765,13 +818,36 @@ def _compute_layer_demand(
             req_dist = max(0.20 * gov_tr, ast_min_sl)
             return round(req_dist, 1), round(ast_min_sl, 1), "IRC:112 Cl. 16.6.1.1 Deck Longitudinal Distribution (≥20% Main)"
 
-    # 3. Pier Cap (PC-01): Primary Tension Is TOP CANTILEVER HOGGING (PC1 main + PC2 top_bar), Soffit Is PC3 curtailed!
+    # 3. Pier Cap (PC-01..PC-05): Primary Tension Is TOP CANTILEVER HOGGING (PC1/PC1A/PC1B + PC2), Soffit Is PC3 curtailed!
     if studio_comp == "pier_cap":
         cap_w = float(params.get("capW") or 1800.0)
         d_cap = max(500.0, float(params.get("capD") or 1500.0) - 75.0)
         ast_min_cap = max(rho_min_flex * cap_w * d_cap, 1200.0)
         top_hog_req = _to_layer_unit(max(top_peak, bot_peak), mode != "count")
         bot_sof_req = _to_layer_unit(min(bot_peak, 0.40 * max(top_peak, bot_peak)), mode != "count")
+        if role == "main_high":
+            low_prov = sum(_compute_layer_provision(x, studio_comp, fy_eff)[0] for x in all_layers if str(x.get("role", "")).lower() == "main_low" and x.get("visible", True) is not False)
+            ast_load = max(0.58 * top_hog_req, top_hog_req - low_prov) if low_prov > 0 else top_hog_req
+            return round(ast_load, 1), round(0.55 * ast_min_cap, 1), "IRC:112 Stepped Pier Cap High-Bench Top Hogging (2 Layers)"
+        if role == "main_low":
+            high_prov = sum(_compute_layer_provision(x, studio_comp, fy_eff)[0] for x in all_layers if str(x.get("role", "")).lower() == "main_high" and x.get("visible", True) is not False)
+            ast_load = max(0.42 * top_hog_req, top_hog_req - high_prov) if high_prov > 0 else (0.50 * top_hog_req)
+            return round(ast_load, 1), round(0.45 * ast_min_cap, 1), "IRC:112 Stepped Pier Cap Low-Bench Top Hogging (Ld Anchored, d_eff_low)"
+        if role == "step_u_bar":
+            v_pk_cap = max((float(s.get("Vu_kN", 0.0)) for s in stations), default=1800.0)
+            cap_l_m_eff = max(2.0, 0.75 * float(params.get("capL") or 9200.0) / 1000.0)
+            st_chk_u = calc_irc112_stepped_pier_cap_check(
+                v_pk_cap,
+                float(params.get("capL") or 9200.0),
+                cap_w,
+                float(params.get("capD") or 1500.0),
+                float(params.get("capStepH") or 600.0),
+                fck_mpa=fck_mpa, fy_mpa=fy_eff,
+            )
+            # Each U-bar provides 2 horizontal legs (top & bottom of raised shelf); provision is per leg/m
+            ast_u_min = max(360.0, 0.0012 * 1000.0 * min(600.0, float(params.get("capStepH") or 600.0)))
+            ast_u_load = max(ast_u_min, 0.5 * float(st_chk_u["ast_tie_req_mm2"]) / cap_l_m_eff)
+            return round(ast_u_load, 1), round(ast_u_min, 1), "IRC:112 Cl. 10.6 / Cl. 10.3.4 Step-Face Horizontal Tie & Shear-Friction U-Bar"
         if role == "main":
             peer_top = sum(_compute_layer_provision(x, studio_comp, fy_eff)[0] for x in top_peers if x is not ly and str(x.get("mode", "")).lower() == "count")
             ast_load = max(0.60 * top_hog_req, top_hog_req - peer_top) if peer_top > 0 else top_hog_req
@@ -1461,6 +1537,10 @@ def build_bridge_bar_decision_board(payload: dict[str, Any]) -> dict[str, Any]:
                 asv_mid_prov, mid_pitch_i = _compute_stirrup_mid_provision(ly, sc)
                 if sc == "pile_cap" and (mark.lower().startswith("pp") or "pile" in desc.lower() or "spiral" in desc.lower()) and pile_ctx_c:
                     asv_mid_req_use = round(max(float(pile_ctx_c.get("asv_s_conf_min_mm2_m") or ast_min), 0.55 * float(pile_ctx_c.get("asv_s_pile_shear_mm2_m") or 0.0)), 1)
+                elif role == "step_hanger":
+                    asv_mid_req_use = round(ast_req, 1)
+                elif role in ("tie_high", "tie_low"):
+                    asv_mid_req_use = round(max(0.55 * sh_mid_comp, ast_min), 1)
                 elif role == "shear_loop":
                     asv_mid_req_use = round(max(0.72 * sh_mid_comp, ast_min), 1)
                 elif role in ("hinge_hoop", "diamond_tie"):

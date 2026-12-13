@@ -576,6 +576,8 @@ def parse_structured_file(filename: str, raw: bytes) -> dict[str, Any]:
                             hyd["lwl"] = _to_float(v)
                         elif "discharge" in nk or nk.endswith("_q") or "_q_" in nk:
                             hyd["dischargeQ"] = _to_float(v)
+                        elif "catchment" in nk:
+                            hyd["catchmentKm2"] = _to_float(v)
                         elif "silt" in nk:
                             hyd["siltF"] = _to_float(v)
                         elif "velocity" in nk:
@@ -707,6 +709,9 @@ def _regex_extract_unstructured(text: str) -> dict[str, Any]:
     m_q = re.search(r"(?:discharge|flood\s*q|\bq\s*=)[^0-9\n]{0,18}(\d+(?:\.\d+)?)\s*(?:cumec|m3/s|m\^3/s)", low)
     if m_q:
         hyd["dischargeQ"] = float(m_q.group(1))
+    m_ca = re.search(r"catchment(?:\s*area)?[^0-9\n]{0,18}(\d+(?:\.\d+)?)\s*(?:sq\.?\s*km|km2|km\^2|km²)", low)
+    if m_ca:
+        hyd["catchmentKm2"] = float(m_ca.group(1))
     m_f = re.search(r"silt\s*factor[^0-9\n]{0,12}(\d+(?:\.\d+)?)", low)
     if m_f:
         hyd["siltF"] = float(m_f.group(1))
@@ -855,6 +860,356 @@ def irc5_vertical_clearance(discharge_q: float | None, is_river: bool) -> float:
     return 1.50
 
 
+# =============================================================================
+# CANONICAL IRC:78-2014 SCOUR ENGINE (K-252 Unified SSOT across all backend modules)
+# =============================================================================
+
+def is_rock_soil(soil: Any) -> bool:
+    """Return True strictly when soil/stratum is rock (IRC:78-2014 Cl. 703.2.2.2 & Cl. 705.2.2)."""
+    return "rock" in str(soil or "").strip().lower()
+
+
+def irc78_abut_scour_mult(abut_type: Any) -> float:
+    """IRC:78-2014 Cl. 703.3.1 abutment scour multiplier: 2.0 for spill-through (scour all around), else 1.27."""
+    return 2.0 if "spill" in str(abut_type or "").strip().lower() else 1.27
+
+
+def irc78_q_aug_factor(q_hfl: float | None, catchment_km2: float | None = None) -> float:
+    """IRC:78-2014 Cl. 703.1.1 foundation design discharge augmentation factor (matches Stage-1 100%).
+
+    Uses Catchment Area (km^2) when provided; otherwise uses smooth linear Q-proxy matching Stage-1.
+    """
+    if catchment_km2 is not None:
+        try:
+            a_val = float(catchment_km2)
+        except (TypeError, ValueError):
+            a_val = 0.0
+        if math.isfinite(a_val) and a_val > 0.0:
+            if a_val <= 3000.0:
+                fac = 1.30
+            elif a_val <= 10000.0:
+                fac = 1.30 - 0.10 * (a_val - 3000.0) / 7000.0
+            elif a_val <= 40000.0:
+                fac = 1.20 - 0.10 * (a_val - 10000.0) / 30000.0
+            else:
+                fac = 1.10
+            return round(fac, 3)
+
+    try:
+        q_val = max(0.0, float(q_hfl or 0.0))
+    except (TypeError, ValueError):
+        q_val = 0.0
+    if not math.isfinite(q_val) or q_val <= 500.0:
+        fac = 1.30
+    elif q_val <= 3000.0:
+        fac = 1.30 - 0.10 * (q_val - 500.0) / 2500.0
+    elif q_val <= 10000.0:
+        fac = 1.20 - 0.10 * (q_val - 3000.0) / 7000.0
+    else:
+        fac = 1.10
+    return round(fac, 3)
+
+
+def irc78_well_grip_req(
+    hfl_rl_m: float | None,
+    msl_rl_m: float | None,
+    *,
+    soil_key: Any = "medium",
+    is_river: bool = True,
+    scour_below_hfl_m: float | None = None,
+    scour_below_bed_m: float | None = None,
+) -> float:
+    """IRC:78-2014 Cl. 705.3.1 & Cl. 705.2.2 minimum well grip / rock socketing below MSL.
+
+    - In soil: max(2.0, (HFL - MSL) / 3.0) for river crossings; 2.0 m minimum for dry/bank.
+    - In rock: 0.6 m hard rock / 1.0 m general rock sump + dowels (Cl. 705.2.2).
+    """
+    sk = str(soil_key or "medium").strip().lower()
+    if "rock" in sk:
+        if "hard" in sk and "soft" not in sk:
+            return 0.60
+        return 1.00
+    if not is_river:
+        return 2.00
+    d_hfl: float | None = None
+    if scour_below_hfl_m is not None:
+        try:
+            v = float(scour_below_hfl_m)
+            if math.isfinite(v) and v > 0.0:
+                d_hfl = v
+        except (TypeError, ValueError):
+            d_hfl = None
+    if d_hfl is None and hfl_rl_m is not None and msl_rl_m is not None:
+        try:
+            h_v, m_v = float(hfl_rl_m), float(msl_rl_m)
+            if math.isfinite(h_v) and math.isfinite(m_v) and h_v > m_v:
+                d_hfl = h_v - m_v
+        except (TypeError, ValueError):
+            d_hfl = None
+    if d_hfl is None and scour_below_bed_m is not None:
+        try:
+            sb = float(scour_below_bed_m)
+            if math.isfinite(sb) and sb > 0.0:
+                d_hfl = sb
+        except (TypeError, ValueError):
+            d_hfl = None
+    return round(max(2.0, (d_hfl or 0.0) / 3.0), 2)
+
+
+def irc78_lacey_scour(
+    *,
+    q_hfl: float,
+    silt_f: float,
+    l_bridge_m: float,
+    w_hfl_m: float | None = None,
+    pier_obs_width_m: float = 0.0,
+    hfl_rl_m: float | None = None,
+    deepest_bed_rl_m: float | None = None,
+    n_spans: int = 2,
+    abut_type: Any = "wall",
+    catchment_km2: float | None = None,
+    soil: Any = "medium",
+    is_river: bool = True,
+) -> dict[str, Any]:
+    """Canonical IRC:78-2014 Cl. 703 Lacey normal & maximum scour calculation."""
+    rock = is_rock_soil(soil)
+    abut_mult = irc78_abut_scour_mult(abut_type)
+    has_piers = int(n_spans or 1) > 1
+    pier_mult = 2.0 if has_piers else abut_mult
+    k_sf = round(max(0.4, float(silt_f if silt_f is not None else 1.0)), 3)
+    q_in = max(0.0, float(q_hfl or 0.0)) if is_river else 0.0
+    q_fac = irc78_q_aug_factor(q_in, catchment_km2=catchment_km2) if (is_river and q_in > 0.0) else 1.0
+    q_design = round(q_in * q_fac, 2) if (is_river and q_in > 0.0) else 0.0
+    p_w_q = round(4.8 * math.sqrt(q_in), 2) if q_in > 0.0 else 0.0
+    p_w_qf = round(4.8 * math.sqrt(q_design), 2) if q_design > 0.0 else 0.0
+    l_br = max(4.0, float(l_bridge_m or 20.0))
+    w_base = min(float(w_hfl_m), l_br) if (w_hfl_m is not None and float(w_hfl_m) > 0.0) else l_br
+    p_obs = max(0.0, float(pier_obs_width_m or 0.0)) if has_piers else 0.0
+    l_clear = max(4.0, w_base - p_obs)
+    l_eff = round(min(l_clear, max(1.0, p_w_qf)) if p_w_qf > 0.0 else l_clear, 2)
+
+    if (not is_river) or rock or q_design <= 0.0:
+        bed_v = round(float(deepest_bed_rl_m), 3) if deepest_bed_rl_m is not None else None
+        return {
+            "mode": "none" if not is_river else ("rock" if rock else "auto"),
+            "is_rock": rock,
+            "q_hfl_m3s": round(q_in, 2),
+            "catchment_km2": float(catchment_km2) if (catchment_km2 is not None and float(catchment_km2) > 0) else None,
+            "q_fac": q_fac,
+            "q_design_m3s": q_design,
+            "p_w_q_m": p_w_q,
+            "p_w_qf_m": p_w_qf,
+            "pier_obs_width_m": round(p_obs, 2),
+            "l_eff_m": l_eff,
+            "db_m3s_per_m": round(q_design / max(1.0, l_eff), 3) if q_design > 0 else 0.0,
+            "k_sf": k_sf,
+            "d_sm_m": 0.0,
+            "pier_mult": pier_mult,
+            "abut_mult": abut_mult,
+            "d_pier_hfl_m": 0.0,
+            "d_abut_hfl_m": 0.0,
+            "pier_msl_m": bed_v,
+            "abut_msl_m": bed_v,
+            "scour_below_bed_pier_m": 0.0,
+            "scour_below_bed_abut_m": 0.0,
+            "grip_req_pier_m": irc78_well_grip_req(hfl_rl_m, bed_v, soil_key=soil, is_river=is_river),
+            "grip_req_abut_m": irc78_well_grip_req(hfl_rl_m, bed_v, soil_key=soil, is_river=is_river),
+        }
+
+    db = q_design / max(1.0, l_eff)
+    d_sm = 1.34 * ((db ** 2) / k_sf) ** (1.0 / 3.0)
+    d_pier_hfl = pier_mult * d_sm
+    d_abut_hfl = abut_mult * d_sm
+
+    pier_msl: float | None = None
+    abut_msl: float | None = None
+    if hfl_rl_m is not None:
+        h_v = float(hfl_rl_m)
+        pier_msl_raw = h_v - d_pier_hfl
+        abut_msl_raw = h_v - d_abut_hfl
+        if deepest_bed_rl_m is not None:
+            b_v = float(deepest_bed_rl_m)
+            pier_msl_raw = min(b_v, pier_msl_raw)
+            abut_msl_raw = max(pier_msl_raw, min(b_v, abut_msl_raw))
+            sc_bed_pier = max(0.0, b_v - pier_msl_raw)
+            sc_bed_abut = max(0.0, b_v - abut_msl_raw)
+        else:
+            sc_bed_pier = max(0.0, d_pier_hfl)
+            sc_bed_abut = max(0.0, d_abut_hfl)
+        pier_msl = round(pier_msl_raw, 3)
+        abut_msl = round(abut_msl_raw, 3)
+        d_pier_hfl_eff = max(0.0, h_v - pier_msl_raw)
+        d_abut_hfl_eff = max(0.0, h_v - abut_msl_raw)
+    else:
+        sc_bed_pier = max(1.5, min(14.0, 0.45 * d_pier_hfl))
+        sc_bed_abut = max(1.0, min(14.0, 0.45 * d_abut_hfl))
+        d_pier_hfl_eff = d_pier_hfl
+        d_abut_hfl_eff = d_abut_hfl
+
+    return {
+        "mode": "auto",
+        "is_rock": False,
+        "q_hfl_m3s": round(q_in, 2),
+        "catchment_km2": float(catchment_km2) if (catchment_km2 is not None and float(catchment_km2) > 0) else None,
+        "q_fac": q_fac,
+        "q_design_m3s": q_design,
+        "p_w_q_m": p_w_q,
+        "p_w_qf_m": p_w_qf,
+        "pier_obs_width_m": round(p_obs, 2),
+        "l_eff_m": l_eff,
+        "db_m3s_per_m": round(db, 3),
+        "k_sf": k_sf,
+        "d_sm_m": round(d_sm, 3),
+        "pier_mult": pier_mult,
+        "abut_mult": abut_mult,
+        "d_pier_hfl_m": round(d_pier_hfl_eff, 3),
+        "d_abut_hfl_m": round(d_abut_hfl_eff, 3),
+        "pier_msl_m": pier_msl,
+        "abut_msl_m": abut_msl,
+        "scour_below_bed_pier_m": round(sc_bed_pier, 2),
+        "scour_below_bed_abut_m": round(sc_bed_abut, 2),
+        "grip_req_pier_m": irc78_well_grip_req(hfl_rl_m, pier_msl, soil_key=soil, is_river=True, scour_below_hfl_m=d_pier_hfl_eff),
+        "grip_req_abut_m": irc78_well_grip_req(hfl_rl_m, abut_msl, soil_key=soil, is_river=True, scour_below_hfl_m=d_abut_hfl_eff),
+    }
+
+
+def irc78_manual_scour(
+    scour_bed_m: float,
+    bed_rl_m: float,
+    hfl_rl_m: float | None,
+    *,
+    n_spans: int = 2,
+    abut_type: Any = "wall",
+    soil: Any = "medium",
+    is_river: bool = True,
+) -> dict[str, Any]:
+    """Canonical IRC:78-2014 Manual/Simple Mode Scour from HFL Datum (FIX BUG 1).
+
+    Given manual pier scour below bed `scour_bed_m` and `hfl_rl_m`:
+      - Rock or dry crossing: scour = 0, MSL = bed_rl_m.
+      - 1-span bridge (zero piers): manual scour applies directly to abutment (NO 1.27/2.0 factor!).
+      - Multi-span bridge:
+          pier_msl = bed - scour_bed
+          d_pier_hfl = max(scour_bed, HFL - pier_msl)
+          d_sm_eq = d_pier_hfl / 2.0
+          abut_msl = max(pier_msl, min(bed, HFL - abut_mult * d_sm_eq))
+    """
+    rock = is_rock_soil(soil)
+    b_v = float(bed_rl_m)
+    abut_mult = irc78_abut_scour_mult(abut_type)
+    has_piers = int(n_spans or 1) > 1
+    pier_mult = 2.0 if has_piers else abut_mult
+
+    if (not is_river) or rock:
+        b_r = round(b_v, 3)
+        return {
+            "mode": "none" if not is_river else "rock",
+            "is_rock": rock,
+            "pier_mult": pier_mult,
+            "abut_mult": abut_mult,
+            "d_sm_m": 0.0,
+            "d_sm_eq_m": 0.0,
+            "d_pier_hfl_m": 0.0,
+            "d_abut_hfl_m": 0.0,
+            "pier_msl_m": b_r,
+            "abut_msl_m": b_r,
+            "scour_below_bed_pier_m": 0.0,
+            "scour_below_bed_abut_m": 0.0,
+            "grip_req_pier_m": irc78_well_grip_req(hfl_rl_m, b_r, soil_key=soil, is_river=is_river),
+            "grip_req_abut_m": irc78_well_grip_req(hfl_rl_m, b_r, soil_key=soil, is_river=is_river),
+        }
+
+    sc = max(0.0, float(scour_bed_m or 0.0))
+    if not has_piers:
+        # 1-span bridge (zero piers): manual scour applies directly to abutment!
+        abut_msl_raw = b_v - sc
+        pier_msl_raw = abut_msl_raw
+        if hfl_rl_m is not None:
+            h_v = float(hfl_rl_m)
+            d_abut_hfl = max(sc, h_v - abut_msl_raw)
+        else:
+            d_abut_hfl = sc
+        d_pier_hfl = d_abut_hfl
+        d_sm_eq = d_abut_hfl / max(0.1, abut_mult)
+    else:
+        pier_msl_raw = b_v - sc
+        if hfl_rl_m is not None:
+            h_v = float(hfl_rl_m)
+            d_pier_hfl = max(sc, h_v - pier_msl_raw)
+            d_sm_eq = d_pier_hfl / 2.0
+            abut_msl_raw = max(pier_msl_raw, min(b_v, h_v - abut_mult * d_sm_eq))
+            d_abut_hfl = max(0.0, h_v - abut_msl_raw)
+        else:
+            d_pier_hfl = sc
+            d_sm_eq = sc / 2.0
+            d_abut_hfl = sc * (abut_mult / 2.0)
+            abut_msl_raw = max(pier_msl_raw, b_v - d_abut_hfl)
+
+    pier_msl = round(pier_msl_raw, 3)
+    abut_msl = round(abut_msl_raw, 3)
+    return {
+        "mode": "manual",
+        "is_rock": False,
+        "pier_mult": pier_mult,
+        "abut_mult": abut_mult,
+        "d_sm_m": round(d_sm_eq, 3),
+        "d_sm_eq_m": round(d_sm_eq, 3),
+        "d_pier_hfl_m": round(d_pier_hfl, 3),
+        "d_abut_hfl_m": round(d_abut_hfl, 3),
+        "pier_msl_m": pier_msl,
+        "abut_msl_m": abut_msl,
+        "scour_below_bed_pier_m": round(max(0.0, b_v - pier_msl_raw), 3),
+        "scour_below_bed_abut_m": round(max(0.0, b_v - abut_msl_raw), 3),
+        "grip_req_pier_m": irc78_well_grip_req(hfl_rl_m, pier_msl, soil_key=soil, is_river=True, scour_below_hfl_m=d_pier_hfl),
+        "grip_req_abut_m": irc78_well_grip_req(hfl_rl_m, abut_msl, soil_key=soil, is_river=True, scour_below_hfl_m=d_abut_hfl),
+    }
+
+
+def extract_scour_trace(hyd_ssot: dict[str, Any] | None) -> dict[str, Any]:
+    """Normalize optional Stage-1 `hydraulics_resolved.scour_trace` into canonical snake_case keys."""
+    if not isinstance(hyd_ssot, dict):
+        return {}
+    raw = hyd_ssot.get("scour_trace")
+    if not isinstance(raw, dict):
+        return {}
+
+    def _pick(*keys: str) -> Any:
+        for k in keys:
+            if k in raw and raw[k] is not None:
+                return raw[k]
+        return None
+
+    out: dict[str, Any] = {}
+    for dst, aliases in (
+        ("mode", ("mode", "scour_mode", "scourMode")),
+        ("is_rock", ("is_rock", "rock_non_scour", "isRock")),
+        ("q_hfl_m3s", ("q_hfl_m3s", "q_hfl", "q_eff_m3s", "qHfl")),
+        ("catchment_km2", ("catchment_km2", "catchmentKm2")),
+        ("q_fac", ("q_fac", "q_aug_factor", "aug_factor", "qFac")),
+        ("q_design_m3s", ("q_design_m3s", "q_design", "q_f", "qDesign")),
+        ("p_w_qf_m", ("p_w_qf_m", "pw_qf_m", "regime_w_qf_m", "regimeWidthQf")),
+        ("pier_obs_width_m", ("pier_obs_width_m", "pier_obs_m", "pierObsWidth")),
+        ("l_eff_m", ("l_eff_m", "le_eff_m", "L_eff", "leEff")),
+        ("db_m3s_per_m", ("db_m3s_per_m", "db", "d_b", "q_unit", "Db")),
+        ("k_sf", ("k_sf", "silt_f", "K_sf", "siltF")),
+        ("d_sm_m", ("d_sm_m", "d_sm", "lacey_dsm_m", "d_sm_eq_m", "laceyDsm")),
+        ("pier_mult", ("pier_mult", "pier_scour_mult", "pierMult")),
+        ("abut_mult", ("abut_mult", "abut_scour_mult", "abutMult")),
+        ("d_pier_hfl_m", ("d_pier_hfl_m", "pier_scour_below_hfl_m", "dPierBelowHfl")),
+        ("d_abut_hfl_m", ("d_abut_hfl_m", "abut_scour_below_hfl_m", "dAbutBelowHfl")),
+        ("pier_msl_m", ("pier_msl_m", "pier_scour_rl_m", "pierScourRL")),
+        ("abut_msl_m", ("abut_msl_m", "abut_scour_rl_m", "abutScourRL")),
+        ("scour_below_bed_pier_m", ("scour_below_bed_pier_m", "eff_scour_below_bed_m", "effScour")),
+        ("scour_below_bed_abut_m", ("scour_below_bed_abut_m", "abut_scour_below_bed_m")),
+        ("grip_req_pier_m", ("grip_req_pier_m", "pier_grip_req_m")),
+        ("grip_req_abut_m", ("grip_req_abut_m", "abut_grip_req_m")),
+    ):
+        v = _pick(*aliases)
+        if v is not None:
+            out[dst] = v
+    return out
+
+
 def derive_site_engineering(intake: dict[str, Any]) -> dict[str, Any]:
     """Compute IRC hydraulics, scour, support levels, approach suggestions & borehole soil parameters."""
     basic = dict(intake.get("basic") or {})
@@ -870,15 +1225,63 @@ def derive_site_engineering(intake: dict[str, Any]) -> dict[str, Any]:
     hfl = _to_float(hyd.get("hfl"))
     lwl = _to_float(hyd.get("lwl"))
     q_dis = _to_float(hyd.get("dischargeQ"))
-    silt_f = _to_float(hyd.get("siltF")) or 1.0
+    catchment_km2 = _to_float(hyd.get("catchmentKm2") or hyd.get("catchment_km2") or basic.get("catchmentKm2") or basic.get("catchment_km2"))
+    silt_f = max(0.4, _to_float(hyd.get("siltF")) or 1.0)
     flood_v = _to_float(hyd.get("floodV")) or 3.0
     afflux = _to_float(hyd.get("afflux"))
     if afflux is None:
         afflux = 0.20 if is_river else 0.0
     vc_req = _to_float(hyd.get("vcReqOv")) or irc5_vertical_clearance(q_dis, is_river)
 
+    # Borehole geotech aggregation (resolve soil_key BEFORE scour so rock beds get 0 scour per IRC:78 Cl. 703.2.2.2!)
+    geotech_derived: dict[str, Any] = {}
+    soil_key = str(basic.get("soil") or "medium").strip().lower()
+    if bh:
+        sbcs = [l["sbc"] for l in bh if l.get("sbc")]
+        phis = [l["phi"] for l in bh if l.get("phi") is not None]
+        cs = [l["c"] for l in bh if l.get("c") is not None]
+        gams = [l["gam"] for l in bh if l.get("gam") is not None]
+        gwts = [l["gwt"] for l in bh if l.get("gwt") is not None]
+        rock_l = next((l for l in bh if l.get("rqd") is not None or "rock" in str(l.get("type", "")).lower()), None)
+        mid_layers = [l for l in bh if l["to_m"] >= 3.0 and l["from_m"] <= 12.0] or bh
+        sbc_eff = sum(l["sbc"] for l in mid_layers if l.get("sbc")) / max(1, sum(1 for l in mid_layers if l.get("sbc"))) if any(l.get("sbc") for l in mid_layers) else (sbcs[0] if sbcs else None)
+        gwt_eff = gwts[0] if gwts else _to_float(basic.get("gwtDepth"))
+        liq_risk = any(
+            (l.get("spt_n") is not None and l["spt_n"] < 15)
+            and any(k in str(l.get("type", "")).lower() for k in ("sand", "silt"))
+            and (gwt_eff is None or l["to_m"] > gwt_eff)
+            and l["from_m"] < 15.0
+            for l in bh
+        )
+        avg_n = sum(l["spt_n"] for l in mid_layers if l.get("spt_n") is not None) / max(1, sum(1 for l in mid_layers if l.get("spt_n") is not None)) if any(l.get("spt_n") is not None for l in mid_layers) else 25.0
+        soil_key = "rock" if (rock_l and rock_l["from_m"] <= 4.0) else ("dense" if avg_n >= 30 else ("soft" if avg_n < 12 else "medium"))
+        seis_class = "I (Rock/Hard)" if soil_key == "rock" else ("II (Medium)" if soil_key == "dense" or avg_n >= 18 else "III (Soft)")
+        geotech_derived = {
+            "soil": soil_key,
+            "sbc_kpa": round(sbc_eff, 1) if sbc_eff else None,
+            "phi_deg": round(sum(phis) / len(phis), 1) if phis else None,
+            "c_kpa": round(sum(cs) / len(cs), 1) if cs else None,
+            "gam_kNm3": round(sum(gams) / len(gams), 2) if gams else None,
+            "gwt_depth_m": round(gwt_eff, 2) if gwt_eff is not None else None,
+            "rock_depth_m": rock_l["from_m"] if rock_l else None,
+            "rock_rqd_pct": rock_l.get("rqd") if rock_l else None,
+            "liquefaction_risk": liq_risk,
+            "seis_soil_class": seis_class,
+        }
+        basic["groundMode"] = "borehole"
+        basic["boreholeLayers"] = bh
+        basic["soil"] = soil_key
+        if gwt_eff is not None:
+            basic["gwtDepth"] = gwt_eff
+        provenance["boreholeLayers"] = "document"
+        if sbc_eff and "sbcOv" not in basic:
+            basic["sbcOv"] = round(sbc_eff, 1)
+            provenance["sbcOv"] = "derived"
+
     # Waterway width & scour
     deepest_bed = min((p["gl"] for p in pts if p.get("gl") is not None), default=None)
+    if deepest_bed is None:
+        deepest_bed = _to_float(basic.get("bed") or basic.get("bedRL") or hyd.get("bed") or hyd.get("bedRL"))
     wetted_width = None
     wetted_span_start = None
     wetted_span_end = None
@@ -918,40 +1321,102 @@ def derive_site_engineering(intake: dict[str, Any]) -> dict[str, Any]:
 
     spans = int(_to_float(basic.get("spans")) or max(1, min(12, round(total_len / 30.0))))
     basic["spans"] = spans
+    abut_type = str(basic.get("abutType") or "wall").strip().lower()
 
-    # HYD-21: Lacey Scour depth with IRC:78 Cl. 703.1.1 sliding discharge augmentation (matches Stage-1!)
-    lacey_dsm = None
-    pier_scour_below_hfl = None
-    abut_scour_below_hfl = None
-    scour_below_bed = _to_float(hyd.get("scourOv"))
-    if scour_below_bed is not None:
-        provenance["scour"] = "document"
-    elif is_river and q_dis and q_dis > 0:
-        eff_w = max(wetted_width or total_len, 4.0)
-        q_fac = 1.30 if q_dis <= 500.0 else (1.25 if q_dis <= 1500.0 else (1.20 if q_dis <= 3000.0 else 1.10))
-        q_design = q_dis * q_fac
-        q_unit = q_design / eff_w
-        lacey_dsm = 1.34 * ((q_unit ** 2 / max(0.4, silt_f)) ** (1.0 / 3.0))
-        pier_scour_below_hfl = round(2.0 * lacey_dsm, 2)
-        abut_scour_below_hfl = round(1.27 * lacey_dsm, 2)
-        if hfl is not None and deepest_bed is not None:
-            scour_below_bed = round(max(1.0, pier_scour_below_hfl - max(0.0, hfl - deepest_bed)), 2)
-        else:
-            scour_below_bed = round(max(1.5, min(14.0, 0.45 * pier_scour_below_hfl)), 2)
-        provenance["scour"] = "derived"
-    else:
-        scour_below_bed = 4.0 if is_river else 0.0
-        provenance["scour"] = "default"
-
-    # Support levels table A1 .. A2
+    # Support origin x0 (needed to count in-water piers accurately for pier obstruction width!)
     x0 = float(wetted_span_start) if wetted_span_start is not None else 0.0
     if pts:
-        # Check if 0..total_len fits survey domain better
         min_ch, max_ch = min(p["ch"] for p in pts), max(p["ch"] for p in pts)
         if min_ch <= 0.0 and max_ch >= total_len:
             x0 = 0.0
         elif wetted_span_start is None:
             x0 = min_ch
+    span_each = total_len / max(1, spans)
+    b_pier_est = _to_float(basic.get("pierT") or basic.get("pierDia") or basic.get("pierWidth")) or 1.2
+    in_water_piers = 0
+    if spans > 1:
+        for idx_p in range(1, spans):
+            ch_p = x0 + idx_p * span_each
+            if wetted_span_start is not None and wetted_span_end is not None:
+                if (wetted_span_start - 0.5) <= ch_p <= (wetted_span_end + 0.5):
+                    in_water_piers += 1
+            else:
+                in_water_piers += 1
+    pier_obs_width = round(in_water_piers * b_pier_est, 2)
+
+    # K-252: Unified IRC:78-2014 Scour (Cl. 703.1.1 aug factor, Cl. 703.2 L_eff capped at Pw(Qf) minus pier obs,
+    # Cl. 703.2.2.2 rock non-scourable, Cl. 703.3.1 1-span vs multi-span & spill vs wall, HFL datum manual fallback!)
+    lacey_dsm: float | None = None
+    pier_scour_below_hfl: float | None = None
+    abut_scour_below_hfl: float | None = None
+    pier_msl_rl: float | None = None
+    abut_msl_rl: float | None = None
+    q_aug_fac: float | None = None
+    q_design_val: float | None = None
+    l_eff_val: float | None = None
+    scour_trace: dict[str, Any] = {}
+    scour_below_bed = _to_float(hyd.get("scourOv"))
+
+    if not is_river:
+        scour_below_bed = 0.0
+        provenance["scour"] = "derived"
+        scour_trace = irc78_manual_scour(0.0, deepest_bed or 0.0, hfl, n_spans=spans, abut_type=abut_type, soil=soil_key, is_river=False)
+    elif is_rock_soil(soil_key):
+        scour_below_bed = 0.0
+        lacey_dsm = 0.0
+        pier_scour_below_hfl = 0.0
+        abut_scour_below_hfl = 0.0
+        pier_msl_rl = round(float(deepest_bed), 3) if deepest_bed is not None else None
+        abut_msl_rl = pier_msl_rl
+        if q_dis and q_dis > 0:
+            q_aug_fac = irc78_q_aug_factor(q_dis, catchment_km2=catchment_km2)
+            q_design_val = round(q_dis * q_aug_fac, 2)
+        scour_trace = irc78_lacey_scour(
+            q_hfl=q_dis or 0.0, silt_f=silt_f, l_bridge_m=total_len, w_hfl_m=wetted_width,
+            pier_obs_width_m=pier_obs_width, hfl_rl_m=hfl, deepest_bed_rl_m=deepest_bed,
+            n_spans=spans, abut_type=abut_type, catchment_km2=catchment_km2, soil=soil_key, is_river=True,
+        )
+        l_eff_val = scour_trace.get("l_eff_m")
+        provenance["scour"] = "derived"
+    elif scour_below_bed is not None:
+        provenance["scour"] = "document"
+        if deepest_bed is not None:
+            scour_trace = irc78_manual_scour(
+                scour_below_bed, deepest_bed, hfl, n_spans=spans, abut_type=abut_type, soil=soil_key, is_river=True,
+            )
+            lacey_dsm = scour_trace["d_sm_eq_m"]
+            pier_scour_below_hfl = round(scour_trace["d_pier_hfl_m"], 2)
+            abut_scour_below_hfl = round(scour_trace["d_abut_hfl_m"], 2)
+            pier_msl_rl = scour_trace["pier_msl_m"]
+            abut_msl_rl = scour_trace["abut_msl_m"]
+    elif q_dis and q_dis > 0:
+        scour_trace = irc78_lacey_scour(
+            q_hfl=q_dis, silt_f=silt_f, l_bridge_m=total_len, w_hfl_m=wetted_width,
+            pier_obs_width_m=pier_obs_width, hfl_rl_m=hfl, deepest_bed_rl_m=deepest_bed,
+            n_spans=spans, abut_type=abut_type, catchment_km2=catchment_km2, soil=soil_key, is_river=True,
+        )
+        q_aug_fac = scour_trace["q_fac"]
+        q_design_val = scour_trace["q_design_m3s"]
+        l_eff_val = scour_trace["l_eff_m"]
+        lacey_dsm = scour_trace["d_sm_m"]
+        pier_scour_below_hfl = round(scour_trace["d_pier_hfl_m"], 2)
+        abut_scour_below_hfl = round(scour_trace["d_abut_hfl_m"], 2)
+        pier_msl_rl = scour_trace["pier_msl_m"]
+        abut_msl_rl = scour_trace["abut_msl_m"]
+        scour_below_bed = scour_trace["scour_below_bed_pier_m"] if spans > 1 else scour_trace["scour_below_bed_abut_m"]
+        provenance["scour"] = "derived"
+    else:
+        scour_below_bed = 4.0
+        provenance["scour"] = "default"
+        if deepest_bed is not None:
+            scour_trace = irc78_manual_scour(
+                scour_below_bed, deepest_bed, hfl, n_spans=spans, abut_type=abut_type, soil=soil_key, is_river=True,
+            )
+            pier_scour_below_hfl = round(scour_trace["d_pier_hfl_m"], 2)
+            abut_scour_below_hfl = round(scour_trace["d_abut_hfl_m"], 2)
+            pier_msl_rl = scour_trace["pier_msl_m"]
+            abut_msl_rl = scour_trace["abut_msl_m"]
+
     # Survey-profile FRL values govern; Project_Basic FRL is only the default "if the FRL column is blank"
     # (as the sample template states). Using the basic value first replaced a surveyed FRL (e.g. 1640.571) by a
     # template default (e.g. 100) at every station.
@@ -978,25 +1443,34 @@ def derive_site_engineering(intake: dict[str, Any]) -> dict[str, Any]:
             frl_default = max(frl_default, hfl + afflux + vc_req + 1.9)
 
     support_levels: list[dict[str, Any]] = []
-    span_each = total_len / max(1, spans)
     max_pier_h = 0.0
     for idx in range(spans + 1):
         ch = round(x0 + idx * span_each, 3)
         name = "A1" if idx == 0 else ("A2" if idx == spans else f"P{idx}")
-        gl = _interp_pts(pts, ch, "gl") if pts else None
+        gl = _interp_pts(pts, ch, "gl") if pts else deepest_bed
         frl_i = (_interp_pts(pts, ch, "frl") if pts else None) or frl_default
         h_local = round(frl_i - gl, 3) if (frl_i is not None and gl is not None) else (_to_float(basic.get("H")) or 8.0)
         is_abut_sup = idx in (0, spans)
         if not is_river or gl is None:
             scour_rl = None
+        elif is_rock_soil(soil_key):
+            scour_rl = round(gl, 3)
         elif is_abut_sup and hfl is not None and gl >= hfl:
             scour_rl = None  # HYD-21: Dry outside-river abutment bank above HFL
+        elif is_abut_sup and abut_msl_rl is not None:
+            scour_rl = round(min(gl, abut_msl_rl), 3)
+        elif not is_abut_sup and pier_msl_rl is not None:
+            scour_rl = round(min(gl, pier_msl_rl), 3)
         elif is_abut_sup and abut_scour_below_hfl is not None and hfl is not None:
             scour_rl = round(min(gl, hfl - abut_scour_below_hfl), 3)
         elif not is_abut_sup and pier_scour_below_hfl is not None and hfl is not None:
             scour_rl = round(min(gl, hfl - pier_scour_below_hfl), 3)
         else:
-            scour_rl = round(gl - (scour_below_bed * (1.27 / 2.0) if is_abut_sup else scour_below_bed), 3)
+            _m_sup = irc78_manual_scour(
+                scour_below_bed or 0.0, deepest_bed if deepest_bed is not None else gl, hfl,
+                n_spans=spans, abut_type=abut_type, soil=soil_key, is_river=True,
+            )
+            scour_rl = round(min(gl, _m_sup["abut_msl_m"] if is_abut_sup else _m_sup["pier_msl_m"]), 3)
         if idx not in (0, spans):
             max_pier_h = max(max_pier_h, h_local)
         support_levels.append({
@@ -1036,55 +1510,12 @@ def derive_site_engineering(intake: dict[str, Any]) -> dict[str, Any]:
                 "right_max_fill_m": round(max(r_fills, default=0.0), 2),
             }
 
-    # Borehole geotech aggregation
-    geotech_derived: dict[str, Any] = {}
-    if bh:
-        sbcs = [l["sbc"] for l in bh if l.get("sbc")]
-        phis = [l["phi"] for l in bh if l.get("phi") is not None]
-        cs = [l["c"] for l in bh if l.get("c") is not None]
-        gams = [l["gam"] for l in bh if l.get("gam") is not None]
-        gwts = [l["gwt"] for l in bh if l.get("gwt") is not None]
-        rock_l = next((l for l in bh if l.get("rqd") is not None or "rock" in str(l.get("type", "")).lower()), None)
-        # Founding layer typically around 3-10m for open/raft or weighted mid strata
-        mid_layers = [l for l in bh if l["to_m"] >= 3.0 and l["from_m"] <= 12.0] or bh
-        sbc_eff = sum(l["sbc"] for l in mid_layers if l.get("sbc")) / max(1, sum(1 for l in mid_layers if l.get("sbc"))) if any(l.get("sbc") for l in mid_layers) else (sbcs[0] if sbcs else None)
-        gwt_eff = gwts[0] if gwts else _to_float(basic.get("gwtDepth"))
-        liq_risk = any(
-            (l.get("spt_n") is not None and l["spt_n"] < 15)
-            and any(k in str(l.get("type", "")).lower() for k in ("sand", "silt"))
-            and (gwt_eff is None or l["to_m"] > gwt_eff)
-            and l["from_m"] < 15.0
-            for l in bh
-        )
-        avg_n = sum(l["spt_n"] for l in mid_layers if l.get("spt_n") is not None) / max(1, sum(1 for l in mid_layers if l.get("spt_n") is not None)) if any(l.get("spt_n") is not None for l in mid_layers) else 25.0
-        soil_key = "rock" if (rock_l and rock_l["from_m"] <= 4.0) else ("dense" if avg_n >= 30 else ("soft" if avg_n < 12 else "medium"))
-        seis_class = "I (Rock/Hard)" if soil_key == "rock" else ("II (Medium)" if soil_key == "dense" or avg_n >= 18 else "III (Soft)")
-        geotech_derived = {
-            "soil": soil_key,
-            "sbc_kpa": round(sbc_eff, 1) if sbc_eff else None,
-            "phi_deg": round(sum(phis) / len(phis), 1) if phis else None,
-            "c_kpa": round(sum(cs) / len(cs), 1) if cs else None,
-            "gam_kNm3": round(sum(gams) / len(gams), 2) if gams else None,
-            "gwt_depth_m": round(gwt_eff, 2) if gwt_eff is not None else None,
-            "rock_depth_m": rock_l["from_m"] if rock_l else None,
-            "rock_rqd_pct": rock_l.get("rqd") if rock_l else None,
-            "liquefaction_risk": liq_risk,
-            "seis_soil_class": seis_class,
-        }
-        basic["groundMode"] = "borehole"
-        basic["boreholeLayers"] = bh
-        basic["soil"] = soil_key
-        if gwt_eff is not None:
-            basic["gwtDepth"] = gwt_eff
-        provenance["boreholeLayers"] = "document"
-        if sbc_eff and "sbcOv" not in basic:
-            basic["sbcOv"] = round(sbc_eff, 1)
-            provenance["sbcOv"] = "derived"
-
     # Build P_patch ready for SETU stage 1
     p_patch = dict(basic)
     p_patch["river"] = is_river
-    p_patch["scour"] = scour_below_bed
+    # K-252: Do NOT emit default P_patch["scour"] = 4.0 when Survey CSV has no Q & no scourOv (avoids locking scourMode="manual"!)
+    if (not is_river) or provenance.get("scour") in ("document", "derived"):
+        p_patch["scour"] = scour_below_bed
     if pts:
         p_patch["crossingMode"] = "survey"
         p_patch["surveyPts"] = pts
@@ -1094,6 +1525,8 @@ def derive_site_engineering(intake: dict[str, Any]) -> dict[str, Any]:
         p_patch["lwl"] = lwl
     if q_dis is not None:
         p_patch["dischargeQ"] = q_dis
+    if catchment_km2 is not None:
+        p_patch["catchmentKm2"] = catchment_km2
     p_patch["siltF"] = silt_f
     p_patch["floodV"] = flood_v
     p_patch["afflux"] = afflux
@@ -1103,9 +1536,17 @@ def derive_site_engineering(intake: dict[str, Any]) -> dict[str, Any]:
     derived = {
         "wetted_width_m": wetted_width,
         "regime_width_lacey_m": regime_width,
+        "q_aug_factor": q_aug_fac,
+        "q_design_m3s": q_design_val,
+        "pier_obs_width_m": pier_obs_width,
+        "l_eff_m": l_eff_val,
         "lacey_dsm_m": round(lacey_dsm, 2) if lacey_dsm is not None else None,
         "max_scour_below_hfl_m": pier_scour_below_hfl,
+        "abut_scour_below_hfl_m": abut_scour_below_hfl,
+        "pier_msl_m": pier_msl_rl,
+        "abut_msl_m": abut_msl_rl,
         "scour_below_bed_m": scour_below_bed,
+        "scour_trace": scour_trace,
         "vc_required_irc5_m": vc_req,
         "deepest_bed_rl_m": deepest_bed,
         "proposed_frl_m": round(frl_default, 3) if frl_default is not None else None,
@@ -1121,7 +1562,7 @@ def derive_site_engineering(intake: dict[str, Any]) -> dict[str, Any]:
         "P_patch": p_patch,
         "survey_pts": pts,
         "hydraulics": {
-            "river": is_river, "hfl": hfl, "lwl": lwl, "dischargeQ": q_dis,
+            "river": is_river, "hfl": hfl, "lwl": lwl, "dischargeQ": q_dis, "catchmentKm2": catchment_km2,
             "siltF": silt_f, "floodV": flood_v, "afflux": afflux, "vcReqOv": hyd.get("vcReqOv"),
         },
         "borehole_layers": bh,

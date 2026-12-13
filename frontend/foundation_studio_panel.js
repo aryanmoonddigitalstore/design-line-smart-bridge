@@ -50,8 +50,44 @@
     well: "Well Caisson",
   };
 
-  const PIER_SIZE_KEYS = ["pfB", "pfL", "pfT", "pfN", "pfNl", "pfNt", "pfLen", "pfNW", "pfD", "pfDf"];
-  const ABUT_SIZE_KEYS = ["afB", "afL", "afT", "afN", "afNl", "afNt", "afLen", "afNW", "afD", "afDf"];
+  const PIER_SIZE_KEYS = ["pfB", "pfL", "pfT", "pfN", "pfNl", "pfNt", "pfPitch", "pfOvh", "pfLen", "pfNW", "pfD", "pfDf"];
+  const ABUT_SIZE_KEYS = ["afB", "afL", "afT", "afN", "afNl", "afNt", "afPitch", "afOvh", "afLen", "afNW", "afD", "afDf"];
+  let _activeStudioSupport = "ALL";
+  let _scourCardOpen = true;
+  let _globalDrawerOpen = false;
+
+  const SPAN_TYPE_SHORT = {
+    slab: "Slab",
+    tbeam: "T-Beam",
+    psci: "PSC-I",
+    box: "PSC Box",
+    splate: "Steel Pl.",
+    sbox: "Steel Box",
+    truss: "Truss",
+    arch: "Arch",
+    cs: "Cable-St.",
+    extra: "Extrados.",
+    susp: "Susp.",
+    boxb: "Box Culv.",
+  };
+
+  function shortSpanType(t) {
+    const k = String(t || "").toLowerCase();
+    return SPAN_TYPE_SHORT[k] || (t ? String(t).toUpperCase() : "—");
+  }
+
+  function resolvePileCodeLocal(dp, soil, ovhMm, sFactor) {
+    if (window.DLComponentShapes && typeof window.DLComponentShapes.resolvePileCodeGeom === "function") {
+      return window.DLComponentShapes.resolvePileCodeGeom(dp, soil, ovhMm, sFactor);
+    }
+    const d = Math.max(0.4, Number(dp) || 1.2);
+    const sMinM = String(soil || "").toLowerCase() === "rock" ? +(2.5 * d).toFixed(3) : +(3.0 * d).toFixed(3);
+    const sCodeM = +Math.max(sMinM, (Number(sFactor) > 0 ? Number(sFactor) : 3.0) * d).toFixed(3);
+    const ovhMinM = +Math.max(0.15, ((Number(ovhMm) > 0 ? Number(ovhMm) : 150) / 1000)).toFixed(3);
+    const edgeCodeM = +(Math.ceil((0.5 * d + ovhMinM) * 20 - 1e-6) / 20).toFixed(3);
+    const tcMinM = +Math.max(1.5, 1.5 * d).toFixed(2);
+    return { sMinM, sCodeM, ovhMinM, edgeCodeM, tcMinM };
+  }
 
   function getP(r) {
     if (typeof P !== "undefined" && P) return P;
@@ -234,8 +270,9 @@
     let status = "ok";
     let govLabel = "";
 
-    // Prefer Wave 1 independent A1 / A2 check records when available
+    // Prefer Wave 1 / K-251 independent A1/A2 and P1..Pn check records when available
     const abMap = r && r.abSupportChecks;
+    const pierMap = r && r.pierSupportChecks;
     if (isA && abMap && abMap[name]) {
       const rec = abMap[name];
       const u = numOk(rec.maxUtil) ? +rec.maxUtil
@@ -255,6 +292,12 @@
           else if (c.status === "warn" && status !== "fail") status = "warn";
         });
       }
+    } else if (!isA && pierMap && pierMap[name]) {
+      const rec = pierMap[name];
+      const u = numOk(rec.util) ? +rec.util : 0;
+      maxU = u;
+      status = rec.status || (u > 1.001 ? "fail" : u > 0.90 ? "warn" : "ok");
+      govLabel = rec.govLabel || `${name} check`;
     } else {
       const grpTarget = isA ? "Abutment" : (r && r.long ? (r.P && r.P.type === "susp" ? "Tower foundation" : "Pylon foundation") : "Pier foundation");
       const nameRx = new RegExp(`^${name}\\b|\\b${name}\\b`, "i");
@@ -326,7 +369,7 @@
     </div>`;
   }
 
-  function numInputHTML({ id, pKey, mirrorKey, shpNumKey, val, ph, signed, step, min, max, isInt, disabled }) {
+  function numInputHTML({ id, pKey, supOv, mirrorKey, shpNumKey, val, ph, signed, step, min, max, isInt, disabled }) {
     const attrs = [
       `class="dl-fs-inp${numOk(val) ? " has-val" : ""}"`,
       `type="text"`,
@@ -334,6 +377,7 @@
       `data-fs-id="${esc(id)}"`,
     ];
     if (pKey) attrs.push(`data-fs-p="${esc(pKey)}"`);
+    if (supOv) attrs.push(`data-fs-sup-ov="${esc(supOv)}"`);
     if (mirrorKey) attrs.push(`data-fs-mirror="${esc(mirrorKey)}"`);
     if (shpNumKey) attrs.push(`data-fs-shp-num="${esc(shpNumKey)}"`);
     if (signed) attrs.push(`data-fs-signed="1"`);
@@ -349,13 +393,21 @@
 
   /* ==================== ZONE 1: GUARDRAIL BAR ==================== */
   function renderZone1(r, p, hyd, hasPiers) {
+    const sc = (r && r.siteCtx) || {};
+    const sls = Array.isArray(sc.supportLevels) ? sc.supportLevels : [];
+    const isRockBed = Boolean(sc.isRockBed || (sc.scour_trace && sc.scour_trace.is_rock_bed));
+    const allAbOutside = Boolean(sls.length >= 2 && sls[0].abut_outside_river && sls[sls.length - 1].abut_outside_river);
     const waterPills = hyd.isRiver
       ? [
           hyd.hfl != null ? `<span class="dl-fs-rl-item"><b>HFL</b> ${f2(hyd.hfl)} m</span>` : "",
           hyd.designHfl != null ? `<span class="dl-fs-rl-item"><b>+Afflux</b> ${f2(hyd.afflux)} = <b>${f2(hyd.designHfl)} m</b></span>` : "",
           hyd.lwl != null ? `<span class="dl-fs-rl-item"><b>LWL</b> ${f2(hyd.lwl)} m</span>` : "",
-          hasPiers && hyd.pierMsl != null ? `<span class="dl-fs-rl-item is-scour"><b>Pier MSL</b> ${f2(hyd.pierMsl)} m</span>` : "",
-          hyd.abutMsl != null ? `<span class="dl-fs-rl-item is-scour"><b>Abut MSL</b> ${f2(hyd.abutMsl)} m</span>` : "",
+          isRockBed
+            ? `<span class="dl-fs-rl-item is-rock"><b>Bed</b> Hard Rock (0.0 m scour)</span>`
+            : (hasPiers && hyd.pierMsl != null ? `<span class="dl-fs-rl-item is-scour"><b>Pier MSL</b> ${f2(hyd.pierMsl)} m</span>` : ""),
+          !isRockBed && (allAbOutside
+            ? `<span class="dl-fs-rl-item"><b>Abutments</b> Dry Bank</span>`
+            : (hyd.abutMsl != null ? `<span class="dl-fs-rl-item is-scour"><b>Abut MSL</b> ${f2(hyd.abutMsl)} m</span>` : "")),
         ].filter(Boolean).join("")
       : [
           `<span class="dl-fs-rl-item"><b>Ground RL</b> ${f2(hyd.deepestBed)} m</span>`,
@@ -385,12 +437,138 @@
             <input type="number" step="5" min="0" max="50" data-fs-id="fm" data-fs-p="fm" data-fs-allow-zero="1" value="${numOk(p.fm) ? +p.fm : 0}">
           </label>
           <button type="button" class="dl-fs-btn" data-fs-act="auto-size-all" title="Reset fm=0 and clear manual foundation sizes while keeping types &amp; levels">Auto-Size All</button>
-          <button type="button" class="dl-fs-btn is-subtle" data-fs-act="reset-all-overrides" title="Reset all manual substructure, level, depth &amp; soil overrides to Auto">Reset All Overrides</button>
+          <button type="button" class="dl-fs-btn is-subtle" data-fs-act="reset-all-overrides" title="Reset all manual substructure, per-support, level, depth &amp; soil overrides to Auto">Reset All Overrides</button>
           <button type="button" class="dl-fs-btn is-primary" data-fs-act="open-3d" title="Switch hero canvas to live 3D Parametric Model">Open 3D Model</button>
         </div>
       </div>
       <div class="dl-fs-clashes">${clashPills}</div>
     </div>`;
+  }
+
+  /* ==================== ZONE 1B: TRANSPARENT IRC:78 SCOUR & WATERWAYS DERIVATION CARD ==================== */
+  function renderScourBreakdownCard(r, p, hyd, hasPiers) {
+    if (!hyd.isRiver || p.type === "boxb") return "";
+    const sc = (r && r.siteCtx) || {};
+    const hr = (r && r.hydraulics_resolved) || {};
+    const st = sc.scour_trace || hr.scour_trace || null;
+    if (!st) return "";
+    const sls = Array.isArray(sc.supportLevels) ? sc.supportLevels : [];
+    const allAbDry = Boolean(sls.length >= 2 && sls[0].abut_outside_river && sls[sls.length - 1].abut_outside_river);
+    const modeTag = st.is_rock_bed
+      ? `<span class="dl-fs-pill is-ok">Hard Rock · Non-Scourable (0.0 m)</span>`
+      : st.mode === "auto"
+        ? `<span class="dl-fs-pill is-info">IRC:78 Auto Lacey (${sc.scourZoneEff === "confined" ? "Confined HFL" : "Full Khadir"})</span>`
+        : `<span class="dl-fs-pill is-warn">${hyd.isSurvey ? "Manual Below Bed" : "Simple Mode · HFL Datum"}</span>`;
+
+    const catchCtl = hyd.isSurvey
+      ? `<div class="dl-fs-scour-catch" onclick="event.stopPropagation()">
+          <label>
+            <span>Catchment Area (km²)</span>
+            ${numInputHTML({ id: "catchmentKm2", pKey: "catchmentKm2", val: posOk(p.catchmentKm2) ? +p.catchmentKm2 : null, ph: "Auto from Q", min: 1, max: 500000 })}
+          </label>
+          ${posOk(p.catchmentKm2) ? resetBtnHTML(`data-fs-reset-p="catchmentKm2"`, "Reset Catchment Area to Auto from Q") : ""}
+        </div>`
+      : "";
+
+    let stepsHtml = "";
+    if (st.is_rock_bed) {
+      stepsHtml = `<div class="dl-fs-scour-grid">
+        <div class="dl-fs-scour-step">
+          <div class="dl-fs-sc-k">1. Bed Stratum</div>
+          <div class="dl-fs-sc-v"><b>Hard Rock</b> (Non-Scourable)</div>
+          <div class="dl-fs-sc-sub">IRC:78 Cl. 703.2.2.2 / 705.2.2</div>
+        </div>
+        <div class="dl-fs-scour-step">
+          <div class="dl-fs-sc-k">2. Scour Depth</div>
+          <div class="dl-fs-sc-v"><b>0.00 m</b> below bed</div>
+          <div class="dl-fs-sc-sub">Bed RL = ${f2(hyd.deepestBed)} m · HFL = ${f2(hyd.hfl)} m</div>
+        </div>
+        <div class="dl-fs-scour-step">
+          <div class="dl-fs-sc-k">3. Rock Socketing &amp; Req FL</div>
+          <div class="dl-fs-sc-v"><b>${esc(st.grip_basis || "≥ 0.6 m into rock")}</b></div>
+          <div class="dl-fs-sc-sub">Pier/Abut Req FL = GL − socket (no alluvial Lacey scour)</div>
+        </div>
+      </div>`;
+    } else if (st.mode === "auto") {
+      const rockCutTxt = st.rock_cutoff_rl_m != null ? `Rock cutoff RL ${f2(st.rock_cutoff_rl_m)} m` : `Stratum: ${st.soil}`;
+      const bermTxt = st.is_compound_berm
+        ? `Compound berm W_main=${f2(st.w_main_eff)}m (Cl. 703.2.3)`
+        : `Smooth channel W_HFL=${f2(st.w_hfl)}m (no berm shrinkage)`;
+      stepsHtml = `<div class="dl-fs-scour-grid">
+        <div class="dl-fs-scour-step">
+          <div class="dl-fs-sc-k">1. Design Discharge Q<sub>f</sub></div>
+          <div class="dl-fs-sc-v">${f0(st.q_hfl)} × <b>${f3(st.q_fac)}</b> = <b>${f0(st.q_design)} m³/s</b></div>
+          <div class="dl-fs-sc-sub">${esc(st.q_fac_basis || "IRC:78 Cl. 703.1.1")}</div>
+        </div>
+        <div class="dl-fs-scour-step">
+          <div class="dl-fs-sc-k">2. Effective Waterway L<sub>eff</sub></div>
+          <div class="dl-fs-sc-v"><b>${f2(st.le_eff)} m</b> <small>(P<sub>w</sub>=${f1(st.pw_lacey_qf)}m)</small></div>
+          <div class="dl-fs-sc-sub">${esc(bermTxt)} − ${f2(st.pier_obs_width)}m piers · Cl. 703.2.1</div>
+        </div>
+        <div class="dl-fs-scour-step">
+          <div class="dl-fs-sc-k">3. Lacey Normal Scour d<sub>sm</sub></div>
+          <div class="dl-fs-sc-v">D<sub>b</sub>=${f3(st.db)} · f=${f2(st.ksf)} → <b>d<sub>sm</sub> = ${f2(st.d_sm)} m</b></div>
+          <div class="dl-fs-sc-sub">1.34 × (D<sub>b</sub>² / f)<sup>1/3</sup> measured below HFL ${f2(hyd.hfl)} m</div>
+        </div>
+        ${hasPiers ? `<div class="dl-fs-scour-step is-hl">
+          <div class="dl-fs-sc-k">4. Pier Max Scour (2.0 × d<sub>sm</sub>)</div>
+          <div class="dl-fs-sc-v"><b>MSL ${f2(st.pier_msl_rl)} m</b> <small>(−${f2(st.pier_scour_below_bed)}m bed)</small></div>
+          <div class="dl-fs-sc-sub">${f2(st.d_pier_below_hfl)} m below HFL · IRC:78 Cl. 703.2.2</div>
+        </div>` : ""}
+        <div class="dl-fs-scour-step${allAbDry ? "" : " is-hl"}">
+          <div class="dl-fs-sc-k">${hasPiers ? "5." : "4."} Abutment Scour (${st.abut_mult} × d<sub>sm</sub>)</div>
+          <div class="dl-fs-sc-v"><b>${allAbDry ? "Dry Bank" : `MSL ${f2(st.abut_msl_rl)} m`}</b> <small>(${f2(st.d_abut_below_hfl)}m &lt; HFL)</small></div>
+          <div class="dl-fs-sc-sub">${allAbDry ? `Channel ref RL ${f2(st.abut_msl_rl)} m · A1 & A2 Outside River` : `${f2(st.abut_scour_below_bed)} m below bed · IRC:78 Cl. 703.3.1`}</div>
+        </div>
+        <div class="dl-fs-scour-step">
+          <div class="dl-fs-sc-k">${hasPiers ? "6." : "5."} Strata &amp; Grip Basis</div>
+          <div class="dl-fs-sc-v"><b>${esc(rockCutTxt)}</b></div>
+          <div class="dl-fs-sc-sub">${esc(st.grip_basis || "IRC:78 Cl. 705.2 / 705.3 / 709.1")}</div>
+        </div>
+      </div>`;
+    } else {
+      stepsHtml = `<div class="dl-fs-scour-grid">
+        <div class="dl-fs-scour-step">
+          <div class="dl-fs-sc-k">1. Input Datum (Below Bed)</div>
+          <div class="dl-fs-sc-v">Bed <b>${f2(hyd.deepestBed)} m</b> · HFL <b>${f2(hyd.hfl)} m</b></div>
+          <div class="dl-fs-sc-sub">Manual scour below bed = <b>${f2(st.pier_scour_below_bed)} m</b></div>
+        </div>
+        ${hasPiers ? `<div class="dl-fs-scour-step is-hl">
+          <div class="dl-fs-sc-k">2. Pier MSL &amp; Implied d<sub>sm</sub></div>
+          <div class="dl-fs-sc-v"><b>MSL ${f2(st.pier_msl_rl)} m</b> · d<sub>sm</sub> = <b>${f2(st.d_sm)} m</b></div>
+          <div class="dl-fs-sc-sub">HFL − MSL = ${f2(st.d_pier_below_hfl)} m → d<sub>sm</sub> = (HFL − MSL) / 2.0</div>
+        </div>` : ""}
+        <div class="dl-fs-scour-step${allAbDry ? "" : " is-hl"}">
+          <div class="dl-fs-sc-k">${hasPiers ? "3." : "2."} Abutment MSL (${st.abut_mult} × d<sub>sm</sub> &lt; HFL)</div>
+          <div class="dl-fs-sc-v"><b>${allAbDry ? "Dry Bank" : `MSL ${f2(st.abut_msl_rl)} m`}</b> <small>(−${f2(st.abut_scour_below_bed)}m bed)</small></div>
+          <div class="dl-fs-sc-sub">HFL − ${st.abut_mult}×${f2(st.d_sm)} = ${f2(st.d_abut_below_hfl)} m below HFL (IRC:78 datum)</div>
+        </div>
+        <div class="dl-fs-scour-step">
+          <div class="dl-fs-sc-k">${hasPiers ? "4." : "3."} Strata &amp; Grip Basis</div>
+          <div class="dl-fs-sc-v"><b>Stratum: ${esc(st.soil)}</b>${st.rock_cutoff_rl_m != null ? ` · Rock RL ${f2(st.rock_cutoff_rl_m)}m` : ""}</div>
+          <div class="dl-fs-sc-sub">${esc(st.grip_basis || "IRC:78 Cl. 705.2 / 705.3 / 709.1")}</div>
+        </div>
+      </div>`;
+    }
+
+    const clayWarnHtml = st.cohesive_warning
+      ? `<div class="dl-fs-scour-warn">⚠ ${esc(st.cohesive_warning)}</div>`
+      : "";
+
+    return `<details class="dl-fs-scour-card" data-fs-scour-card="1"${_scourCardOpen ? " open" : ""}>
+      <summary class="dl-fs-scour-sum">
+        <div class="dl-fs-scour-sum-l">
+          <span class="dl-fs-scour-title">📐 IRC:78 Scour &amp; Waterways Calculation Breakdown</span>
+          ${modeTag}
+          ${st.cohesive_warning ? `<span class="dl-fs-pill is-warn">⚠ Cohesive Clay Bed</span>` : ""}
+        </div>
+        ${catchCtl}
+      </summary>
+      <div class="dl-fs-scour-body">
+        ${stepsHtml}
+        ${clayWarnHtml}
+      </div>
+    </details>`;
   }
 
   /* ==================== ZONE 2: VERTICAL LEVELS & SUPPORT CONTROL MATRIX ==================== */
@@ -442,7 +620,7 @@
         </select>
       </label>
       ${hyd.isRiver ? `
-        <label class="dl-fs-chk-pill" title="Apply IRC:78 Cl. 703.3.2 independent Inside vs Outside River rules for A1 &amp; A2">
+        <label class="dl-fs-chk-pill" title="Apply IRC:78 Cl. 705.2 / Bank Slope Stability 2H:1V independent Inside vs Outside River rules for A1 &amp; A2">
           <input type="checkbox" data-fs-id="abutRiverAware" data-fs-p-bool="abutRiverAware" ${riverAware ? "checked" : ""}>
           <span>River-Aware Abutments</span>
         </label>
@@ -453,7 +631,15 @@
       const isA1 = idx === 0;
       const isA2 = idx === sls.length - 1;
       const isA = isA1 || isA2;
-      const fObj = isA ? fA : fP;
+      const fObj = isA1
+        ? ((r.abL && r.abL.f) || fA)
+        : isA2
+          ? ((r.abR && r.abR.f) || fA)
+          : ((Array.isArray(r.piers) && r.piers[idx - 1] && r.piers[idx - 1].fnd) || fP);
+      const supOvRow = isA
+        ? ((p.abutOverrides && p.abutOverrides[sl.name]) || {})
+        : ((p.pierOverrides && p.pierOverrides[sl.name]) || {});
+      const hasSupOvRow = Object.keys(supOvRow).length > 0;
       const capT = fObj
         ? (fObj.kind === "pile" ? (fObj.tc || 1.5) : fObj.kind === "well" ? (fObj.capT || 1.5) : (fObj.tf || 1.2))
         : 1.2;
@@ -461,6 +647,19 @@
       const frlM = numOk(sl.frl_m) ? +sl.frl_m : hyd.frl;
       const soffitM = numOk(sl.soffit_m) ? +sl.soffit_m : +(frlM - wcM - dSup).toFixed(3);
       const seatM = numOk(sl.brg_seat_rl_m) ? +sl.brg_seat_rl_m : +(soffitM - pedBrgH).toFixed(3);
+      const sofL = numOk(sl.soffit_left_m) ? +sl.soffit_left_m : soffitM;
+      const sofR = numOk(sl.soffit_right_m) ? +sl.soffit_right_m : soffitM;
+      const seatL = numOk(sl.z_cap_top_left_m) ? +sl.z_cap_top_left_m : (numOk(sl.seat_left_rl_m) ? +sl.seat_left_rl_m : seatM);
+      const seatR = numOk(sl.z_cap_top_right_m) ? +sl.z_cap_top_right_m : (numOk(sl.seat_right_rl_m) ? +sl.seat_right_rl_m : seatM);
+      const capStepM = numOk(sl.cap_step_m) ? +sl.cap_step_m : 0;
+      const deltaSeatM = numOk(sl.delta_seat_m) ? +sl.delta_seat_m : +Math.abs(sofL - sofR).toFixed(3);
+      const isTransPier = !isA && (Boolean(sl.is_transition_pier) || capStepM > 0.01 || Math.abs(sofL - sofR) > 0.01);
+      const transBadgeHtml = isTransPier
+        ? `<div class="dl-fs-trans-meta">
+            <span class="dl-fs-step-badge ${sl.is_stepped_cap ? "is-step" : "is-ped"}" title="${sl.is_stepped_cap ? `Stepped pier cap bench (${sl.step_side || ""} higher by ${f2(capStepM)} m)` : `Level pier cap with tall pedestal (${f2(deltaSeatM)} m differential)`}">${sl.is_stepped_cap ? `🪜 Stepped Cap +${f2(capStepM)}m` : `Tall Ped +${f2(deltaSeatM)}m`}</span>
+            ${(sl.span_left_type || sl.span_right_type) ? `<span class="dl-fs-span-pair">${esc(shortSpanType(sl.span_left_type))} | ${esc(shortSpanType(sl.span_right_type))}</span>` : ""}
+          </div>`
+        : "";
       const glM = numOk(sl.gl_m) ? +sl.gl_m : hyd.deepestBed;
       const fndRlM = numOk(sl.founding_rl_m) ? +sl.founding_rl_m : +(glM - (isA ? (fA && fA.Df ? fA.Df : 2.5) : (fP && fP.Df ? fP.Df : 4.0))).toFixed(3);
       const effDfM = numOk(sl.eff_df_m) ? +sl.eff_df_m : +(glM - fndRlM).toFixed(2);
@@ -573,15 +772,24 @@
       const govBadgeCls = gov.status === "fail" ? "is-err" : gov.status === "warn" ? "is-warn" : "is-ok";
       const govText = gov.status === "fail" ? "FAIL" : gov.status === "warn" ? "WARN" : "PASS";
 
-      return `<tr class="${isA ? "is-abut-row" : "is-pier-row"}${gov.status === "fail" ? " is-row-fail" : ""}">
+      return `<tr class="${isA ? "is-abut-row" : "is-pier-row"}${gov.status === "fail" ? " is-row-fail" : ""}${_activeStudioSupport === sl.name ? " is-row-selected" : ""}">
         <td class="dl-fs-col-sup">
-          <div class="dl-fs-sup-name"><b>${esc(sl.name)}</b> <small>${isA1 ? "Left" : isA2 ? "Right" : "Pier"} · Ch ${f1(sl.chainage_m)}m</small></div>
+          <div class="dl-fs-sup-name">
+            <button type="button" class="dl-fs-sup-jump" data-fs-select-sup="${esc(sl.name)}" title="Open ${esc(sl.name)} Individual Studio below">
+              <b>${esc(sl.name)}</b> <small>${isA1 ? "Left" : isA2 ? "Right" : "Pier"} · Ch ${f1(sl.chainage_m)}m</small>
+              ${hasSupOvRow ? `<span class="dl-fs-tag is-man">MAN</span>` : ""}
+            </button>
+          </div>
           ${posCell}
+          ${transBadgeHtml}
         </td>
         <td class="dl-fs-col-stack">
           <div><span class="dl-fs-k">FRL</span> <b>${f2(frlM)}</b></div>
-          <div><span class="dl-fs-k">Sof</span> ${f2(soffitM)}</div>
-          <div><span class="dl-fs-k">Seat</span> ${f2(seatM)}</div>
+          ${isTransPier
+            ? `<div><span class="dl-fs-k">Sof</span> ${f2(sofL)}/${f2(sofR)}</div>
+               <div><span class="dl-fs-k">Seat</span> <b>${f2(seatL)}</b>/<b>${f2(seatR)}</b></div>`
+            : `<div><span class="dl-fs-k">Sof</span> ${f2(soffitM)}</div>
+               <div><span class="dl-fs-k">Seat</span> ${f2(seatM)}</div>`}
         </td>
         <td class="dl-fs-col-edit">
           <div class="dl-fs-cell-top">${isA ? "Stem H" : "Shaft H"}: <b>${f2(shaftH)} m</b></div>
@@ -763,6 +971,25 @@
         resetAttr: `data-fs-reset-shp="pier_col_collar"`,
         controlHtml: `<label class="dl-fs-chk"><input type="checkbox" data-fs-id="pier_col_collar" data-fs-shp-bool="pier_col_collar" ${curCollar ? "checked" : ""}><span>${curCollar ? "Enabled" : "Off"}</span></label>`,
       }));
+      const curSeatMode = shp.pier_cap_seat_mode || "auto";
+      const curStepThr = numOk(shp.pier_cap_step_threshold_mm) ? Math.round(+shp.pier_cap_step_threshold_mm) : 400;
+      fields.push(renderSpecField({
+        label: "Transition Seat Mode",
+        isMan: curSeatMode !== (shpDef.pier_cap_seat_mode || "auto"),
+        resetAttr: `data-fs-reset-shp="pier_cap_seat_mode"`,
+        controlHtml: `<select class="dl-fs-sel" data-fs-id="pier_cap_seat_mode" data-fs-shp="pier_cap_seat_mode">${renderSelectOpts([
+          ["auto", `Auto (Stepped > ${curStepThr}mm)`],
+          ["stepped_cap", "Always Stepped Cap"],
+          ["tall_pedestal", "Tall Pedestal"],
+        ], curSeatMode)}</select>`,
+      }));
+      fields.push(renderSpecField({
+        label: "Step Threshold",
+        unit: "mm",
+        isMan: Math.abs(curStepThr - (shpDef.pier_cap_step_threshold_mm || 400)) > 1,
+        resetAttr: `data-fs-reset-shp="pier_cap_step_threshold_mm"`,
+        controlHtml: numInputHTML({ id: "pier_cap_step_threshold_mm", shpNumKey: "pier_cap_step_threshold_mm", val: curStepThr, ph: "400", min: 150, max: 800, isInt: true, disabled: curSeatMode !== "auto" }),
+      }));
     }
     fields.push(renderSpecField({
       label: "Bearing Type",
@@ -875,7 +1102,15 @@
     const kaVal = stab && numOk(stab.Ka) ? +stab.Ka : Math.pow(Math.tan((45 - (soil.phi || 30) / 2) * Math.PI / 180), 2);
     const kaeVal = stab && stab.seis && numOk(stab.seis.Kae) ? +stab.seis.Kae : null;
     const dSup = (r.S && (r.S.Dsup || r.S.D)) || 1.6;
-    const dirtH = +(dSup + 0.6).toFixed(2);
+    const dSpanA1 = (slA1 && numOk(slA1.span_right_d_m))
+      ? +slA1.span_right_d_m
+      : ((r.spanDetails && r.spanDetails[0] && numOk(r.spanDetails[0].Dsup || r.spanDetails[0].D)) ? +(r.spanDetails[0].Dsup || r.spanDetails[0].D) : dSup);
+    const dSpanA2 = (slA2 && numOk(slA2.span_left_d_m))
+      ? +slA2.span_left_d_m
+      : ((r.spanDetails && r.spanDetails.length && numOk(r.spanDetails[r.spanDetails.length - 1].Dsup || r.spanDetails[r.spanDetails.length - 1].D)) ? +(r.spanDetails[r.spanDetails.length - 1].Dsup || r.spanDetails[r.spanDetails.length - 1].D) : dSup);
+    const dirtH1 = +(dSpanA1 + 0.6).toFixed(2);
+    const dirtH2 = +(dSpanA2 + 0.6).toFixed(2);
+    const diffEndDirt = Math.abs(dirtH1 - dirtH2) > 0.02;
     const fsOT = stab && numOk(stab.fsOT) ? +stab.fsOT : (stab && stab.Mo ? stab.Mr / stab.Mo : null);
     const fsSlide = stab && numOk(stab.fsSlide) ? +stab.fsSlide : null;
     const eOverB = stab && numOk(stab.e) && fA && (fA.B || fA.Ly) ? Math.abs(stab.e) / (fA.B || fA.Ly) : null;
@@ -1029,7 +1264,7 @@
         <div class="dl-fs-ro-grid">
           <div><span>γ<sub>dry</sub> / γ<sub>sub</sub></span><b>${f1(gsDry)} / ${f1(gsSub)} kN/m³</b></div>
           <div><span>K<sub>a</sub> / K<sub>ae</sub></span><b>${f3(kaVal)} / ${kaeVal != null ? f3(kaeVal) : "—"}</b></div>
-          <div><span>Dirt Wall</span><b>0.40 × ${f2(dirtH)} m</b></div>
+          <div><span>${diffEndDirt ? "Dirt Wall (A1/A2)" : "Dirt Wall"}</span><b>0.40 × ${diffEndDirt ? `${f2(dirtH1)} / ${f2(dirtH2)}` : f2(dirtH1)} m</b></div>
           <div><span>Stem H (A1/A2)</span><b>${f2(a1H)} / ${f2(a2H)} m</b></div>
           <div><span>FS<sub>OT</sub> / FS<sub>Slide</sub></span><b>${fsOT != null ? f2(fsOT) : "—"} / ${fsSlide != null ? f2(fsSlide) : "—"}</b></div>
           <div><span>Eccentricity e/B</span><b>${eOverB != null ? f3(eOverB) : "—"}</b> <small>(≤0.167)</small></div>
@@ -1114,6 +1349,13 @@
           gp.capOk,
           gp.uCapMax > 0.9 && gp.capOk
         ));
+        if (gp.spacingOk === false || gp.ovhOk === false || gp.tcCodeOk === false) {
+          const errs = [];
+          if (gp.spacingOk === false) errs.push(`s<${f1((gp.sMinReq || 3 * (f.Dp || 1.2)) / (f.Dp || 1.2))}D`);
+          if (gp.ovhOk === false) errs.push(`ovh<150mm`);
+          if (gp.tcCodeOk === false) errs.push(`tc<${f2(gp.tcMinReq || 1.5)}m`);
+          chips.push(renderCheckChip("IRC:78 Cl. 709 Detailing", errs.join(" · "), "FAIL", false, false));
+        }
       }
       chips.push(renderCheckChip("Scour Ls / Embed Le", `${f1(f.Ls || 0)} / ${f1(f.Le || 0)} m`, `Ltot ${f1(f.Ltot || 0)} m`, (f.Le || 0) <= 40 && (f.Le || 0) >= 2.0, false));
     } else if (f.kind === "well") {
@@ -1186,13 +1428,24 @@
       );
     } else if (fP && fP.kind === "pile") {
       const dp = fP.Dp || 1.2;
-      const pitch = +(3 * dp).toFixed(2);
-      const edge = +Math.max(0.60, 0.625 * dp).toFixed(2);
+      const gp = fP.groupPhys || null;
+      const soilKeyP = (getSoilEff(r, p) || {}).key || p.soil || "medium";
+      const ovhDefMmP = posOk(p.pfOvh) ? Math.round(+p.pfOvh) : Math.round(Number(shp.pile_edge_overhang_mm || 150));
+      const pgP = resolvePileCodeLocal(dp, soilKeyP, ovhDefMmP, shp.pile_spacing_factor || 3.0);
       const shaftAuto = Math.max(1, +((fP.Ltot || 12) - 0.5).toFixed(2));
       const nLAuto = fP.nL || fP.ny || 2;
       const nTAuto = fP.nT || fP.nx || 3;
       const capAlongAuto = r.long ? (fP.Lx != null ? fP.Lx : fP.Ly) : (fP.Ly != null ? fP.Ly : fP.Lx);
       const capAcrossAuto = r.long ? (fP.Ly != null ? fP.Ly : fP.Lx) : (fP.Lx != null ? fP.Lx : fP.Ly);
+      const sLAct = gp && nLAuto > 1 ? gp.sy : (nLAuto > 1 ? pgP.sCodeM : null);
+      const sTAct = gp && nTAuto > 1 ? gp.sx : (nTAuto > 1 ? pgP.sCodeM : null);
+      const ovhLMm = gp && numOk(gp.ovhY) ? Math.round(gp.ovhY * 1000) : Math.round(pgP.ovhMinM * 1000);
+      const ovhTMm = gp && numOk(gp.ovhX) ? Math.round(gp.ovhX * 1000) : Math.round(pgP.ovhMinM * 1000);
+      const sMinReqP = (gp && numOk(gp.sMinReq)) ? +gp.sMinReq : pgP.sMinM;
+      const tcMinReqP = (gp && numOk(gp.tcMinReq)) ? +gp.tcMinReq : pgP.tcMinM;
+      const spBadP = gp ? gp.spacingOk === false : false;
+      const ovhBadP = gp ? gp.ovhOk === false : (ovhLMm < 150 || ovhTMm < 150);
+      const tcBadP = gp ? gp.tcCodeOk === false : ((fP.tc || 0) < tcMinReqP - 0.005);
 
       fields.push(
         renderSpecField({
@@ -1208,28 +1461,37 @@
           </div>`,
         }),
         renderSpecField({
+          label: "Pile Pitch c/c", unit: "m", isMan: posOk(p.pfPitch), resetAttr: `data-fs-reset-p="pfPitch"`,
+          controlHtml: numInputHTML({ id: "pfPitch", pKey: "pfPitch", val: posOk(p.pfPitch) ? +p.pfPitch : null, ph: `${f2(pgP.sCodeM)} (${f1(pgP.sCodeM / dp)}D)`, min: 1.5, max: 10.0 }),
+        }),
+        renderSpecField({
+          label: "Edge Overhang", unit: "mm", isMan: posOk(p.pfOvh), resetAttr: `data-fs-reset-p="pfOvh"`,
+          controlHtml: numInputHTML({ id: "pfOvh", pKey: "pfOvh", val: posOk(p.pfOvh) ? Math.round(+p.pfOvh) : null, ph: `${Math.round(pgP.ovhMinM * 1000)} (min 150)`, min: 150, max: 500, isInt: true }),
+        }),
+        renderSpecField({
           label: "Pile Shaft Len", unit: "m", isMan: posOk(p.pfLen), resetAttr: `data-fs-reset-p="pfLen"`,
           controlHtml: numInputHTML({ id: "pfLen", pKey: "pfLen", val: posOk(p.pfLen) ? +p.pfLen : null, ph: f2(shaftAuto), min: 2.0, max: 60 }),
         }),
         renderSpecField({
-          label: "Pile Cap Lx (along)", unit: "m", isMan: posOk(p.pfB), resetAttr: `data-fs-reset-p="pfB"`,
-          controlHtml: numInputHTML({ id: "pfB_pile", pKey: "pfB", val: posOk(p.pfB) ? +p.pfB : null, ph: f2(capAlongAuto), min: 1.5, max: 40 }),
+          label: "Cap Width along span (Ly)", unit: "m", isMan: posOk(p.pfB), resetAttr: `data-fs-reset-p="pfB"`,
+          controlHtml: numInputHTML({ id: "pfB_pile", pKey: "pfB", val: posOk(p.pfB) ? +p.pfB : null, ph: f2(capAlongAuto), min: 1.2, max: 40 }),
         }),
         renderSpecField({
-          label: "Pile Cap Ly (across)", unit: "m", isMan: posOk(p.pfL), resetAttr: `data-fs-reset-p="pfL"`,
-          controlHtml: numInputHTML({ id: "pfL_pile", pKey: "pfL", val: posOk(p.pfL) ? +p.pfL : null, ph: f2(capAcrossAuto), min: 1.5, max: 40 }),
+          label: "Cap Length across deck (Lx)", unit: "m", isMan: posOk(p.pfL), resetAttr: `data-fs-reset-p="pfL"`,
+          controlHtml: numInputHTML({ id: "pfL_pile", pKey: "pfL", val: posOk(p.pfL) ? +p.pfL : null, ph: f2(capAcrossAuto), min: 1.2, max: 40 }),
         }),
         renderSpecField({
           label: "Pile Cap tc", unit: "m", isMan: posOk(p.pfT), resetAttr: `data-fs-reset-p="pfT"`,
           controlHtml: numInputHTML({ id: "pfT_pile", pKey: "pfT", val: posOk(p.pfT) ? +p.pfT : null, ph: f2(fP.tc), min: 0.6, max: 5.0 }),
         })
       );
-      readout = `<div class="dl-fs-ro-bar">
-        <span><b>Pitch s:</b> ${f2(pitch)} m (3D)</span> ·
-        <span><b>Edge e:</b> ${f2(edge)} m</span> ·
-        <span><b>Scour L<sub>s</sub>:</b> ${f2(fP.Ls || 0)} m</span> ·
-        <span><b>Embed L<sub>e</sub>:</b> ${f2(fP.Le || 0)} m</span> ·
-        <span><b>Total L<sub>tot</sub>:</b> ${f2(fP.Ltot || 0)} m</span>
+      const sTxtP = `${sLAct != null ? `${f2(sLAct)}m (${f1(sLAct / dp)}D)` : "1-row"} / ${sTAct != null ? `${f2(sTAct)}m (${f1(sTAct / dp)}D)` : "1-col"}`;
+      readout = `<div class="dl-fs-ro-bar dl-fs-ro-code">
+        <span class="${spBadP ? "dl-fs-ro-bad" : ""}"><b>s<sub>L</sub> / s<sub>T</sub>:</b> ${sTxtP} ${spBadP ? `(Req ≥ ${f2(sMinReqP)}m ⚠)` : "✓"}</span> ·
+        <span class="${ovhBadP ? "dl-fs-ro-bad" : ""}"><b>Clear Overhang:</b> ${ovhLMm} / ${ovhTMm} mm ${ovhBadP ? "(< 150mm ⚠)" : "(≥150mm ✓)"}</span> ·
+        <span class="${tcBadP ? "dl-fs-ro-bad" : ""}"><b>Cap t<sub>c</sub>:</b> ${f2(fP.tc)}m ${tcBadP ? `(< ${f2(tcMinReqP)}m ⚠)` : `(≥ ${f2(tcMinReqP)}m ✓)`}</span> ·
+        <span><b>Cover:</b> 75 mm pile / 75 mm cap · <b>Embed:</b> 75 mm</span> ·
+        <span><b>L<sub>s</sub>/L<sub>e</sub>/L<sub>tot</sub>:</b> ${f1(fP.Ls || 0)} / ${f1(fP.Le || 0)} / ${f1(fP.Ltot || 0)} m</span>
       </div>`;
     } else if (fP && fP.kind === "well") {
       fields.push(
@@ -1383,11 +1645,24 @@
       </div>`;
     } else if (fA && fA.kind === "pile") {
       const dp = fA.Dp || 1.0;
+      const gpA = fA.groupPhys || null;
+      const soilKeyA = (getSoilEff(r, p) || {}).key || p.soil || "medium";
+      const ovhDefMmA = posOk(p.afOvh) ? Math.round(+p.afOvh) : Math.round(Number(shp.pile_edge_overhang_mm || 150));
+      const pgA = resolvePileCodeLocal(dp, soilKeyA, ovhDefMmA, shp.pile_spacing_factor || 3.0);
       const shaftAuto = Math.max(1, +((fA.Ltot || 12) - 0.5).toFixed(2));
       const nLAuto = fA.nL || fA.ny || 2;
       const nTAuto = fA.nT || fA.nx || 3;
       const capAlongAuto = fA.Ly != null ? fA.Ly : fA.Lx;
       const capAcrossAuto = fA.Lx != null ? fA.Lx : fA.Ly;
+      const sLActA = gpA && nLAuto > 1 ? gpA.sy : (nLAuto > 1 ? pgA.sCodeM : null);
+      const sTActA = gpA && nTAuto > 1 ? gpA.sx : (nTAuto > 1 ? pgA.sCodeM : null);
+      const ovhLMmA = gpA && numOk(gpA.ovhY) ? Math.round(gpA.ovhY * 1000) : Math.round(pgA.ovhMinM * 1000);
+      const ovhTMmA = gpA && numOk(gpA.ovhX) ? Math.round(gpA.ovhX * 1000) : Math.round(pgA.ovhMinM * 1000);
+      const sMinReqA = (gpA && numOk(gpA.sMinReq)) ? +gpA.sMinReq : pgA.sMinM;
+      const tcMinReqA = (gpA && numOk(gpA.tcMinReq)) ? +gpA.tcMinReq : pgA.tcMinM;
+      const spBadA = gpA ? gpA.spacingOk === false : false;
+      const ovhBadA = gpA ? gpA.ovhOk === false : (ovhLMmA < 150 || ovhTMmA < 150);
+      const tcBadA = gpA ? gpA.tcCodeOk === false : ((fA.tc || 0) < tcMinReqA - 0.005);
 
       fields.push(
         renderSpecField({
@@ -1403,27 +1678,37 @@
           </div>`,
         }),
         renderSpecField({
+          label: "Pile Pitch c/c", unit: "m", isMan: posOk(p.afPitch), resetAttr: `data-fs-reset-p="afPitch"`,
+          controlHtml: numInputHTML({ id: "afPitch", pKey: "afPitch", val: posOk(p.afPitch) ? +p.afPitch : null, ph: `${f2(pgA.sCodeM)} (${f1(pgA.sCodeM / dp)}D)`, min: 1.5, max: 10.0 }),
+        }),
+        renderSpecField({
+          label: "Edge Overhang", unit: "mm", isMan: posOk(p.afOvh), resetAttr: `data-fs-reset-p="afOvh"`,
+          controlHtml: numInputHTML({ id: "afOvh", pKey: "afOvh", val: posOk(p.afOvh) ? Math.round(+p.afOvh) : null, ph: `${Math.round(pgA.ovhMinM * 1000)} (min 150)`, min: 150, max: 500, isInt: true }),
+        }),
+        renderSpecField({
           label: "Pile Shaft Len", unit: "m", isMan: posOk(p.afLen), resetAttr: `data-fs-reset-p="afLen"`,
           controlHtml: numInputHTML({ id: "afLen", pKey: "afLen", val: posOk(p.afLen) ? +p.afLen : null, ph: f2(shaftAuto), min: 2.0, max: 60 }),
         }),
         renderSpecField({
-          label: "Pile Cap Lx (along)", unit: "m", isMan: posOk(p.afB), resetAttr: `data-fs-reset-p="afB"`,
-          controlHtml: numInputHTML({ id: "afB_pile", pKey: "afB", val: posOk(p.afB) ? +p.afB : null, ph: f2(capAlongAuto), min: 1.5, max: 40 }),
+          label: "Cap Width along span (Ly)", unit: "m", isMan: posOk(p.afB), resetAttr: `data-fs-reset-p="afB"`,
+          controlHtml: numInputHTML({ id: "afB_pile", pKey: "afB", val: posOk(p.afB) ? +p.afB : null, ph: f2(capAlongAuto), min: 1.2, max: 40 }),
         }),
         renderSpecField({
-          label: "Pile Cap Ly (across)", unit: "m", isMan: posOk(p.afL), resetAttr: `data-fs-reset-p="afL"`,
-          controlHtml: numInputHTML({ id: "afL_pile", pKey: "afL", val: posOk(p.afL) ? +p.afL : null, ph: f2(capAcrossAuto), min: 1.5, max: 40 }),
+          label: "Cap Length across deck (Lx)", unit: "m", isMan: posOk(p.afL), resetAttr: `data-fs-reset-p="afL"`,
+          controlHtml: numInputHTML({ id: "afL_pile", pKey: "afL", val: posOk(p.afL) ? +p.afL : null, ph: f2(capAcrossAuto), min: 1.2, max: 40 }),
         }),
         renderSpecField({
           label: "Pile Cap tc", unit: "m", isMan: posOk(p.afT), resetAttr: `data-fs-reset-p="afT"`,
           controlHtml: numInputHTML({ id: "afT_pile", pKey: "afT", val: posOk(p.afT) ? +p.afT : null, ph: f2(fA.tc), min: 0.6, max: 5.0 }),
         })
       );
-      readout = `<div class="dl-fs-ro-bar">
-        <span><b>Pitch s:</b> ${f2(3 * dp)} m (3D)</span> ·
-        <span><b>Scour L<sub>s</sub>:</b> ${f2(fA.Ls || 0)} m</span> ·
-        <span><b>Embed L<sub>e</sub>:</b> ${f2(fA.Le || 0)} m</span> ·
-        <span><b>Total L<sub>tot</sub>:</b> ${f2(fA.Ltot || 0)} m</span>
+      const sTxtA = `${sLActA != null ? `${f2(sLActA)}m (${f1(sLActA / dp)}D)` : "1-row"} / ${sTActA != null ? `${f2(sTActA)}m (${f1(sTActA / dp)}D)` : "1-col"}`;
+      readout = `<div class="dl-fs-ro-bar dl-fs-ro-code">
+        <span class="${spBadA ? "dl-fs-ro-bad" : ""}"><b>s<sub>L</sub> / s<sub>T</sub>:</b> ${sTxtA} ${spBadA ? `(Req ≥ ${f2(sMinReqA)}m ⚠)` : "✓"}</span> ·
+        <span class="${ovhBadA ? "dl-fs-ro-bad" : ""}"><b>Clear Overhang:</b> ${ovhLMmA} / ${ovhTMmA} mm ${ovhBadA ? "(< 150mm ⚠)" : "(≥150mm ✓)"}</span> ·
+        <span class="${tcBadA ? "dl-fs-ro-bad" : ""}"><b>Cap t<sub>c</sub>:</b> ${f2(fA.tc)}m ${tcBadA ? `(< ${f2(tcMinReqA)}m ⚠)` : `(≥ ${f2(tcMinReqA)}m ✓)`}</span> ·
+        <span><b>Cover:</b> 75 mm pile / 75 mm cap · <b>Embed:</b> 75 mm</span> ·
+        <span><b>L<sub>s</sub>/L<sub>e</sub>/L<sub>tot</sub>:</b> ${f1(fA.Ls || 0)} / ${f1(fA.Le || 0)} / ${f1(fA.Ltot || 0)} m</span>
       </div>`;
     } else if (fA && fA.kind === "well") {
       fields.push(
@@ -1484,14 +1769,612 @@
     </div>`;
   }
 
-  /* ==================== ZONE 4: 2D DIAGRAMS, BOREHOLE & 7-OPTION COMPARISON ==================== */
+  /* ==================== ZONE 3B (K-251): SEPARATE INDIVIDUAL STUDIO PER ABUTMENT (A1/A2) & PER PIER (P1..Pn) ==================== */
+  function _hasAnySupOverride(p, supName, isA) {
+    if (!p) return false;
+    if (isA) {
+      const ov = (p.abutOverrides && p.abutOverrides[supName]) || {};
+      if (Object.keys(ov).length > 0) return true;
+      if (supName === "A1" && (numOk(p.afRlL) || numOk(p.afCapRlL) || (p.abutPosL && p.abutPosL !== "auto"))) return true;
+      if (supName === "A2" && (numOk(p.afRlR) || numOk(p.afCapRlR) || (p.abutPosR && p.abutPosR !== "auto"))) return true;
+      return false;
+    }
+    const ov = (p.pierOverrides && p.pierOverrides[supName]) || {};
+    if (Object.keys(ov).length > 0) return true;
+    if (p.pierDepths && p.pierDepths[supName]) return true;
+    if (p.pierCapTops && p.pierCapTops[supName]) return true;
+    return false;
+  }
+
+  function renderSingleAbutmentStudio(sideName, r, p, hyd, shp, shpDef) {
+    const isA1 = sideName === "A1";
+    const otherSide = isA1 ? "A2" : "A1";
+    const sc = (r && r.siteCtx) || {};
+    const sls = Array.isArray(sc.supportLevels) ? sc.supportLevels : [];
+    const sl = isA1 ? (sls[0] || null) : (sls.length >= 2 ? sls[sls.length - 1] : (sls[0] || null));
+    const abObj = (isA1 ? r.abL : r.abR) || r.ab || {};
+    const fSide = (abObj && abObj.f) || getAbutFnd(r);
+    const ov = (p.abutOverrides && p.abutOverrides[sideName]) || {};
+    const hasOv = _hasAnySupOverride(p, sideName, true);
+    const gov = sl ? supportGovCheck(r, sl, true, isA1) : { utilPct: 0, status: "ok", label: "OK" };
+    const govCls = gov.status === "fail" ? "is-err" : gov.status === "warn" ? "is-warn" : "is-ok";
+    const govTxt = gov.status === "fail" ? "FAIL" : gov.status === "warn" ? "WARN" : "PASS";
+    const abMap = (r && r.abSupportChecks) || {};
+    const rec = abMap[sideName] || null;
+    const stab = (rec && rec.stab) || (fSide && (fSide.stab || fSide.abStab)) || null;
+    const soil = getSoilEff(r, p);
+    const soilKey = (soil && soil.key) || p.soil || "medium";
+
+    const spAdj = (r.spanDetails && r.spanDetails.length)
+      ? (isA1 ? r.spanDetails[0] : r.spanDetails[r.spanDetails.length - 1])
+      : null;
+    const adjSpanTxt = spAdj
+      ? `Span ${isA1 ? 1 : r.spanDetails.length}: ${f1(spAdj.len)} m (${shortSpanType(spAdj.type)})`
+      : `End Span`;
+    const isOutRiv = Boolean(hyd.isRiver && sl && sl.abut_outside_river);
+    const posPill = hyd.isRiver
+      ? `<span class="dl-fs-mini-pill ${isOutRiv ? "is-dry" : "is-water"}">${isOutRiv ? "Outside River (Dry Bank)" : "Inside River (Submerged)"}</span>`
+      : `<span class="dl-fs-mini-pill is-dry">Dry Bank</span>`;
+
+    // Effective abutment type & stem thickness for THIS exact side
+    const effAbutType = String(ov.abutType || abObj.abutType || p.abutType || "wall").toLowerCase();
+    const isTypeOv = Boolean(ov.abutType);
+    const curAbTOv = posOk(ov.abT) ? +ov.abT : null;
+    const pedBrgH = numOk(p.midasPedBrgH) ? +p.midasPedBrgH : 0.55;
+    const glM = sl && numOk(sl.gl_m) ? +sl.gl_m : hyd.deepestBed;
+    const frlM = sl && numOk(sl.frl_m) ? +sl.frl_m : hyd.frl;
+    const soffitM = sl && numOk(sl.soffit_m) ? +sl.soffit_m : +(frlM - 1.7).toFixed(3);
+    const seatM = sl && numOk(sl.brg_seat_rl_m) ? +sl.brg_seat_rl_m : +(soffitM - pedBrgH).toFixed(3);
+    const fndRlM = sl && numOk(sl.founding_rl_m) ? +sl.founding_rl_m : +(glM - ((fSide && fSide.Df) || 2.5)).toFixed(3);
+    const effDfM = sl && numOk(sl.eff_df_m) ? +sl.eff_df_m : +(glM - fndRlM).toFixed(2);
+    const capT = fSide ? (fSide.kind === "pile" ? (fSide.tc || 1.5) : fSide.kind === "well" ? (fSide.capT || 1.5) : (fSide.tf || 1.2)) : 1.2;
+    const sideCapRlIn = isA1 ? p.afCapRlL : p.afCapRlR;
+    const sideFndRlIn = isA1 ? p.afRlL : p.afRlR;
+    const capTopM = sl && numOk(sl.cap_top_rl_m)
+      ? +sl.cap_top_rl_m
+      : (numOk(sideCapRlIn) ? +sideCapRlIn : (fSide && (fSide.kind === "open" || fSide.kind === "raft") ? +(fndRlM + capT).toFixed(3) : +(glM - (hyd.isRiver && !isOutRiv ? 0 : 0.5)).toFixed(3)));
+    const stemH = sl && numOk(sl.abut_stem_h_m) ? +sl.abut_stem_h_m : +Math.max(1.2, seatM - capTopM).toFixed(2);
+    const dSpanSide = (spAdj && numOk(spAdj.Dsup || spAdj.D)) ? +(spAdj.Dsup || spAdj.D) : ((r.S && (r.S.Dsup || r.S.D)) || 1.6);
+    const dirtH = +(dSpanSide + 0.6).toFixed(2);
+
+    // LEFT CARD: Substructure Studio for THIS Abutment
+    const subFields = [
+      renderSpecField({
+        label: "Abutment Type",
+        isMan: isTypeOv,
+        resetAttr: isTypeOv ? `data-fs-reset-sup-key="${sideName}:abutType"` : "",
+        controlHtml: `<select class="dl-fs-sel" data-fs-id="sup-${sideName}-abutType" data-fs-sup-ov="${sideName}:abutType">${renderSelectOpts([
+          ["inherit", `Inherit Global (${p.abutType || "wall"})`],
+          ["wall", "Cantilever / Solid Wall"],
+          ["counterfort", "Counterfort"],
+          ["spill", "Spill-Through (Open)"],
+        ], isTypeOv ? ov.abutType : "inherit")}</select>`,
+      }),
+      renderSpecField({
+        label: "Stem Thickness",
+        unit: "m",
+        isMan: curAbTOv != null,
+        resetAttr: curAbTOv != null ? `data-fs-reset-sup-key="${sideName}:abT"` : "",
+        controlHtml: numInputHTML({ id: `sup-${sideName}-abT`, supOv: `${sideName}:abT`, val: curAbTOv, ph: f2(abObj.ts || 1.1), min: 0.4, max: 3.0 }),
+      }),
+    ];
+    if (hyd.isRiver && p.abutRiverAware !== false) {
+      const posKey = isA1 ? "abutPosL" : "abutPosR";
+      const posVal = String(p[posKey] || "auto").toLowerCase();
+      subFields.push(renderSpecField({
+        label: "River Position",
+        isMan: posVal !== "auto",
+        resetAttr: posVal !== "auto" ? `data-fs-reset-p-val="${posKey}:auto"` : "",
+        controlHtml: `<select class="dl-fs-sel" data-fs-id="sup-${sideName}-${posKey}" data-fs-p="${posKey}">${renderSelectOpts([
+          ["auto", "Auto (Survey GL vs HFL)"],
+          ["inside", "Inside River"],
+          ["outside", "Outside River (Dry Bank)"],
+        ], posVal)}</select>`,
+      }));
+    }
+
+    const fsOT = rec && numOk(rec.fsOT) ? +rec.fsOT : (stab && numOk(stab.fsOT) ? +stab.fsOT : null);
+    const fsSl = rec && numOk(rec.fsSlide) ? +rec.fsSlide : (stab && numOk(stab.fsSlide) ? +stab.fsSlide : null);
+    const qMaxS = rec && numOk(rec.qmax) ? +rec.qmax : (fSide && numOk(fSide.qmax) ? +fSide.qmax : null);
+    const qMinS = rec && numOk(rec.qmin) ? +rec.qmin : (fSide && numOk(fSide.qmin) ? +fSide.qmin : null);
+    const kaVal = stab && numOk(stab.Ka) ? +stab.Ka : Math.pow(Math.tan((45 - (soil.phi || 30) / 2) * Math.PI / 180), 2);
+    const kaeVal = stab && stab.seis && numOk(stab.seis.Kae) ? +stab.seis.Kae : null;
+    const eOverB = stab && numOk(stab.e) && fSide && (fSide.B || fSide.Ly) ? Math.abs(stab.e) / (fSide.B || fSide.Ly) : null;
+
+    const subCardHtml = `<div class="dl-fs-sup-col">
+      <div class="dl-fs-sup-col-hdr">
+        <h4>Substructure · ${sideName} (${isA1 ? "Left" : "Right"} Abutment)</h4>
+        <span class="dl-fs-tag ${isTypeOv || curAbTOv != null ? "is-man" : "is-auto"}">${esc(effAbutType)} · ts ${f2(abObj.ts || 1.1)}m</span>
+      </div>
+      <div class="dl-fs-fields-grid">${subFields.join("")}</div>
+      <div class="dl-fs-readout">
+        <div class="dl-fs-ro-grid">
+          <div><span>FRL / Soffit</span><b>${f2(frlM)} / ${f2(soffitM)} m</b></div>
+          <div><span>Seat / Cap Top</span><b>${f2(seatM)} / ${f2(capTopM)} m</b></div>
+          <div><span>Stem H / Dirt Wall</span><b>${f2(stemH)} m / 0.40×${f2(dirtH)} m</b></div>
+          <div><span>GL / Scour MSL</span><b>${f2(glM)} m / ${sl && sl.scour_rl_m != null ? f2(sl.scour_rl_m) + " m" : "Dry"}</b></div>
+          <div><span>FS<sub>OT</sub> / FS<sub>Slide</sub></span><b>${fsOT != null ? f2(fsOT) : "—"} / ${fsSl != null ? f2(fsSl) : "—"}</b></div>
+          <div><span>K<sub>a</sub> / K<sub>ae</sub> · e/B</span><b>${f3(kaVal)} / ${kaeVal != null ? f3(kaeVal) : "—"}</b>${eOverB != null ? ` <small>(${f3(eOverB)})</small>` : ""}</div>
+        </div>
+        ${qMaxS != null ? `<div class="dl-fs-ro-bar"><b>Base Bearing (${sideName}):</b> q<sub>max</sub> = <b>${f0(qMaxS)} kPa</b> · q<sub>min</sub> = <b>${f0(qMinS)} kPa</b> · Req FL ≤ <b>${sl && numOk(sl.req_founding_rl_m) ? f2(sl.req_founding_rl_m) + " m" : "—"}</b></div>` : ""}
+      </div>
+    </div>`;
+
+    // RIGHT CARD: Foundation Studio for THIS Abutment
+    const isFndTypeOv = Boolean(ov.foundAbut);
+    const fndFields = [
+      renderSpecField({
+        label: "Foundation Type",
+        isMan: isFndTypeOv,
+        resetAttr: isFndTypeOv ? `data-fs-reset-sup-key="${sideName}:foundAbut"` : "",
+        controlHtml: `<select class="dl-fs-sel" data-fs-id="sup-${sideName}-foundAbut" data-fs-sup-ov="${sideName}:foundAbut">${renderSelectOpts(
+          [["inherit", `Inherit Global (${FOUND_SHORT[p.foundAbut || p.found || "auto"] || "Auto"} → ${resolvedKindLabel(fSide)})`]].concat(FOUND_CHOICES),
+          isFndTypeOv ? ov.foundAbut : "inherit"
+        )}</select>`,
+      }),
+      renderSpecField({
+        label: "Founding RL",
+        unit: "m",
+        isMan: numOk(sideFndRlIn),
+        resetAttr: numOk(sideFndRlIn) ? `data-fs-reset-fnd="${sideName}"` : "",
+        controlHtml: `<input type="text" inputmode="decimal" class="dl-fs-inp${numOk(sideFndRlIn) ? " has-val" : ""}" data-fs-id="sup-fndRl-${sideName}" data-fs-fnd-rl="${sideName}" data-fs-signed="1" value="${numOk(sideFndRlIn) ? f2(sideFndRlIn) : ""}" placeholder="${f2(fndRlM)}">`,
+      }),
+      renderSpecField({
+        label: "Cap Top RL",
+        unit: "m",
+        isMan: numOk(sideCapRlIn),
+        resetAttr: numOk(sideCapRlIn) ? `data-fs-reset-cap="${sideName}"` : "",
+        controlHtml: `<input type="text" inputmode="decimal" class="dl-fs-inp${numOk(sideCapRlIn) ? " has-val" : ""}" data-fs-id="sup-capRl-${sideName}" data-fs-cap-rl="${sideName}" data-fs-signed="1" value="${numOk(sideCapRlIn) ? f2(sideCapRlIn) : ""}" placeholder="${f2(capTopM)}">`,
+      }),
+      renderSpecField({
+        label: "Depth Df below GL",
+        unit: "m",
+        isMan: posOk(ov.afDf) || numOk(sideFndRlIn),
+        resetAttr: posOk(ov.afDf) ? `data-fs-reset-sup-key="${sideName}:afDf"` : (numOk(sideFndRlIn) ? `data-fs-reset-fnd="${sideName}"` : ""),
+        controlHtml: `<input type="text" inputmode="decimal" class="dl-fs-inp${posOk(ov.afDf) ? " has-val" : ""}" data-fs-id="sup-fndDf-${sideName}" data-fs-fnd-df="${sideName}" data-fs-gl="${glM}" value="${posOk(ov.afDf) ? f2(ov.afDf) : ""}" placeholder="${f2(effDfM)}">`,
+      }),
+    ];
+
+    let fndReadout = "";
+    if (fSide && (fSide.kind === "open" || fSide.kind === "raft")) {
+      const sym = shp.footing_abut_symmetry || "asymmetric";
+      const B = fSide.B || 4.0, ts = abObj.ts || 1.0;
+      const toe = sym === "symmetric" ? Math.max(0.2, (B - ts) / 2) : (fSide.stab && numOk(fSide.stab.toe) ? +fSide.stab.toe : 0.25 * B);
+      const heel = Math.max(0.2, B - toe - ts);
+      fndFields.push(
+        renderSpecField({ label: "B along span", unit: "m", isMan: posOk(ov.afB), resetAttr: posOk(ov.afB) ? `data-fs-reset-sup-key="${sideName}:afB"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afB`, supOv: `${sideName}:afB`, val: posOk(ov.afB) ? +ov.afB : null, ph: f2(fSide.B), min: 1.5, max: 60 }) }),
+        renderSpecField({ label: "L across deck", unit: "m", isMan: posOk(ov.afL), resetAttr: posOk(ov.afL) ? `data-fs-reset-sup-key="${sideName}:afL"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afL`, supOv: `${sideName}:afL`, val: posOk(ov.afL) ? +ov.afL : null, ph: f2(fSide.Lt), min: 2.0, max: 60 }) }),
+        renderSpecField({ label: "Thickness T", unit: "m", isMan: posOk(ov.afT), resetAttr: posOk(ov.afT) ? `data-fs-reset-sup-key="${sideName}:afT"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afT`, supOv: `${sideName}:afT`, val: posOk(ov.afT) ? +ov.afT : null, ph: f2(fSide.tf), min: 0.4, max: 5.0 }) })
+      );
+      fndReadout = `<div class="dl-fs-ro-bar"><span><b>Toe:</b> ${f2(toe)} m</span> · <span><b>Stem t<sub>s</sub>:</b> ${f2(ts)} m</span> · <span><b>Heel:</b> ${f2(heel)} m</span> · <span><b>Total B:</b> ${f2(B)} m</span></div>`;
+    } else if (fSide && fSide.kind === "pile") {
+      const dp = fSide.Dp || 1.0;
+      const gp = fSide.groupPhys || null;
+      const ovhDefMm = posOk(ov.afOvh) ? Math.round(+ov.afOvh) : (posOk(p.afOvh) ? Math.round(+p.afOvh) : Math.round(Number(shp.pile_edge_overhang_mm || 150)));
+      const pg = resolvePileCodeLocal(dp, soilKey, ovhDefMm, shp.pile_spacing_factor || 3.0);
+      const shaftAuto = Math.max(1, +((fSide.Ltot || 12) - 0.5).toFixed(2));
+      const nLAuto = fSide.nL || fSide.ny || 2, nTAuto = fSide.nT || fSide.nx || 3;
+      const capAlongAuto = fSide.Ly != null ? fSide.Ly : fSide.Lx;
+      const capAcrossAuto = fSide.Lx != null ? fSide.Lx : fSide.Ly;
+      const sLAct = gp && nLAuto > 1 ? gp.sy : (nLAuto > 1 ? pg.sCodeM : null);
+      const sTAct = gp && nTAuto > 1 ? gp.sx : (nTAuto > 1 ? pg.sCodeM : null);
+      const ovhLMm = gp && numOk(gp.ovhY) ? Math.round(gp.ovhY * 1000) : Math.round(pg.ovhMinM * 1000);
+      const ovhTMm = gp && numOk(gp.ovhX) ? Math.round(gp.ovhX * 1000) : Math.round(pg.ovhMinM * 1000);
+      const sMinReq = (gp && numOk(gp.sMinReq)) ? +gp.sMinReq : pg.sMinM;
+      const tcMinReq = (gp && numOk(gp.tcMinReq)) ? +gp.tcMinReq : pg.tcMinM;
+      const spBad = gp ? gp.spacingOk === false : false;
+      const ovhBad = gp ? gp.ovhOk === false : (ovhLMm < 150 || ovhTMm < 150);
+      const tcBad = gp ? gp.tcCodeOk === false : ((fSide.tc || 0) < tcMinReq - 0.005);
+      fndFields.push(
+        renderSpecField({ label: "Total Piles N", isMan: posOk(ov.afN), resetAttr: posOk(ov.afN) ? `data-fs-reset-sup-key="${sideName}:afN"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afN`, supOv: `${sideName}:afN`, val: posOk(ov.afN) ? Math.round(+ov.afN) : null, ph: String(fSide.n || 6), min: 1, max: 64, isInt: true }) }),
+        renderSpecField({
+          label: "Grid nL × nT", isMan: posOk(ov.afNl) || posOk(ov.afNt), resetAttr: (posOk(ov.afNl) || posOk(ov.afNt)) ? `data-fs-reset-sup-key="${sideName}:afNl,afNt"` : "",
+          controlHtml: `<div class="dl-fs-grid-pair">${numInputHTML({ id: `sup-${sideName}-afNl`, supOv: `${sideName}:afNl`, val: posOk(ov.afNl) ? Math.round(+ov.afNl) : null, ph: String(nLAuto), min: 1, max: 12, isInt: true })}<span class="dl-fs-times">×</span>${numInputHTML({ id: `sup-${sideName}-afNt`, supOv: `${sideName}:afNt`, val: posOk(ov.afNt) ? Math.round(+ov.afNt) : null, ph: String(nTAuto), min: 1, max: 12, isInt: true })}</div>`,
+        }),
+        renderSpecField({ label: "Pitch c/c (3.0D)", unit: "m", isMan: posOk(ov.afPitch), resetAttr: posOk(ov.afPitch) ? `data-fs-reset-sup-key="${sideName}:afPitch"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afPitch`, supOv: `${sideName}:afPitch`, val: posOk(ov.afPitch) ? +ov.afPitch : null, ph: `${f2(pg.sCodeM)} (${f1(pg.sCodeM / dp)}D)`, min: 1.5, max: 10.0 }) }),
+        renderSpecField({ label: "Edge Overhang", unit: "mm", isMan: posOk(ov.afOvh), resetAttr: posOk(ov.afOvh) ? `data-fs-reset-sup-key="${sideName}:afOvh"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afOvh`, supOv: `${sideName}:afOvh`, val: posOk(ov.afOvh) ? Math.round(+ov.afOvh) : null, ph: `${Math.round(pg.ovhMinM * 1000)} (≥150)`, min: 150, max: 500, isInt: true }) }),
+        renderSpecField({ label: "Pile Shaft Len", unit: "m", isMan: posOk(ov.afLen), resetAttr: posOk(ov.afLen) ? `data-fs-reset-sup-key="${sideName}:afLen"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afLen`, supOv: `${sideName}:afLen`, val: posOk(ov.afLen) ? +ov.afLen : null, ph: f2(shaftAuto), min: 2.0, max: 60 }) }),
+        renderSpecField({ label: "Cap B (Ly) / L (Lx)", unit: "m", isMan: posOk(ov.afB) || posOk(ov.afL), resetAttr: (posOk(ov.afB) || posOk(ov.afL)) ? `data-fs-reset-sup-key="${sideName}:afB,afL"` : "", controlHtml: `<div class="dl-fs-grid-pair">${numInputHTML({ id: `sup-${sideName}-afB`, supOv: `${sideName}:afB`, val: posOk(ov.afB) ? +ov.afB : null, ph: f2(capAlongAuto), min: 1.2, max: 40 })}<span class="dl-fs-times">×</span>${numInputHTML({ id: `sup-${sideName}-afL`, supOv: `${sideName}:afL`, val: posOk(ov.afL) ? +ov.afL : null, ph: f2(capAcrossAuto), min: 1.2, max: 40 })}</div>` }),
+        renderSpecField({ label: "Pile Cap tc", unit: "m", isMan: posOk(ov.afT), resetAttr: posOk(ov.afT) ? `data-fs-reset-sup-key="${sideName}:afT"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afT`, supOv: `${sideName}:afT`, val: posOk(ov.afT) ? +ov.afT : null, ph: f2(fSide.tc), min: 0.6, max: 5.0 }) })
+      );
+      const sTxt = `${sLAct != null ? `${f2(sLAct)}m (${f1(sLAct / dp)}D)` : "1-row"} / ${sTAct != null ? `${f2(sTAct)}m (${f1(sTAct / dp)}D)` : "1-col"}`;
+      fndReadout = `<div class="dl-fs-ro-bar dl-fs-ro-code">
+        <span class="${spBad ? "dl-fs-ro-bad" : ""}"><b>s<sub>L</sub>/s<sub>T</sub>:</b> ${sTxt} ${spBad ? `(Req ≥ ${f2(sMinReq)}m ⚠)` : "✓"}</span> ·
+        <span class="${ovhBad ? "dl-fs-ro-bad" : ""}"><b>Overhang:</b> ${ovhLMm}/${ovhTMm}mm ${ovhBad ? "(<150mm ⚠)" : "(≥150mm ✓)"}</span> ·
+        <span class="${tcBad ? "dl-fs-ro-bad" : ""}"><b>t<sub>c</sub>:</b> ${f2(fSide.tc)}m ${tcBad ? `(<${f2(tcMinReq)}m ⚠)` : `(≥${f2(tcMinReq)}m ✓)`}</span> ·
+        <span><b>Cover:</b> 75/75 mm · <b>Embed:</b> 75 mm</span> ·
+        <span><b>L<sub>s</sub>/L<sub>e</sub>/L<sub>tot</sub>:</b> ${f1(fSide.Ls || 0)}/${f1(fSide.Le || 0)}/${f1(fSide.Ltot || 0)}m</span>
+      </div>`;
+    } else if (fSide && fSide.kind === "well") {
+      fndFields.push(
+        renderSpecField({ label: "No. of Wells", isMan: posOk(ov.afNW), resetAttr: posOk(ov.afNW) ? `data-fs-reset-sup-key="${sideName}:afNW"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afNW`, supOv: `${sideName}:afNW`, val: posOk(ov.afNW) ? Math.round(+ov.afNW) : null, ph: String(fSide.nW || 1), min: 1, max: 6, isInt: true }) }),
+        renderSpecField({ label: "Outer Dia OD", unit: "m", isMan: posOk(ov.afD), resetAttr: posOk(ov.afD) ? `data-fs-reset-sup-key="${sideName}:afD"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afD`, supOv: `${sideName}:afD`, val: posOk(ov.afD) ? +ov.afD : null, ph: f2(fSide.D), min: 2.5, max: 18 }) })
+      );
+      fndReadout = `<div class="dl-fs-ro-bar"><span><b>Steining t:</b> ${f0((fSide.t || 0.7) * 1000)} mm</span> · <span><b>Inner d<sub>i</sub>:</b> ${f2(fSide.di)} m</span> · <span><b>Well Cap:</b> ${f2(fSide.capB)}×${f2(fSide.capL)}×${f2(fSide.capT)} m</span> · <span><b>Grip:</b> ${f1(fSide.de != null ? fSide.de : (fSide.Df - (fSide.scour || 0)))} m</span></div>`;
+    }
+
+    const svgFn = typeof window.foundSVG === "function" ? window.foundSVG : null;
+    const svgHtml = (svgFn && fSide)
+      ? `<div class="dl-fs-sup-svg"><div class="dl-fs-diag-hdr"><b>${sideName} Foundation Plan &amp; Elevation</b><span>${esc(resolvedKindLabel(fSide))} · FL ${f2(fndRlM)} m · Df ${f2(effDfM)} m</span></div><div class="dl-fs-svg-box">${svgFn(fSide, { name: sideName, isAbut: true, abutType: effAbutType, abTs: abObj.ts || 1.1, sl, ov })}</div></div>`
+      : "";
+
+    const fndCardHtml = `<div class="dl-fs-sup-col">
+      <div class="dl-fs-sup-col-hdr">
+        <h4>Foundation · ${sideName} (${esc(resolvedKindLabel(fSide))})</h4>
+        <span class="dl-fs-tag ${isFndTypeOv ? "is-man" : "is-auto"}">${isFndTypeOv ? "CUSTOM" : "AUTO / GLOBAL"}</span>
+      </div>
+      <div class="dl-fs-fields-grid">${fndFields.join("")}</div>
+      ${fndReadout}
+      ${renderFoundCheckStrip(fSide, r, "Abutment")}
+      ${svgHtml}
+    </div>`;
+
+    return `<section class="dl-fs-sup-studio${hasOv ? " has-sup-ov" : ""}" data-fs-studio-card="${sideName}" id="dl-fs-sup-${sideName}">
+      <div class="dl-fs-sup-studio-hdr">
+        <div class="dl-fs-sup-studio-title">
+          <span class="dl-fs-sup-badge is-abut">${sideName}</span>
+          <div>
+            <h3>${sideName} · ${isA1 ? "Left" : "Right"} Abutment Studio ${hasOv ? `<span class="dl-fs-tag is-man">MAN OVERRIDE</span>` : `<span class="dl-fs-tag is-auto">INHERITS GLOBAL</span>`}</h3>
+            <div class="dl-fs-sup-meta">
+              <span>Ch ${sl ? f1(sl.chainage_m) : "0.0"} m</span> · <span>${esc(adjSpanTxt)}</span> · ${posPill}
+            </div>
+          </div>
+        </div>
+        <div class="dl-fs-sup-studio-acts">
+          <span class="dl-fs-pill ${govCls}" title="${esc(gov.label)}">${gov.utilPct}% ${govTxt}</span>
+          <button type="button" class="dl-fs-btn" data-fs-sync-abut="${sideName}" title="Copy ${sideName} substructure &amp; foundation overrides to ${otherSide}">⇄ Copy ${sideName} → ${otherSide}</button>
+          <button type="button" class="dl-fs-btn is-subtle" data-fs-reset-sup="${sideName}" title="Reset ${sideName} back to Global defaults"${hasOv ? "" : " disabled"}>↺ Reset to Global</button>
+        </div>
+      </div>
+      <div class="dl-fs-sup-body">
+        ${subCardHtml}
+        ${fndCardHtml}
+      </div>
+    </section>`;
+  }
+
+  function renderSinglePierStudio(pierIdx, r, p, hyd, shp, shpDef, nPiersTotal) {
+    const pName = "P" + (pierIdx + 1);
+    const sc = (r && r.siteCtx) || {};
+    const sls = Array.isArray(sc.supportLevels) ? sc.supportLevels : [];
+    const sl = sls[pierIdx + 1] || null;
+    const pierObj = (Array.isArray(r.piers) && r.piers[pierIdx]) || r.pier || {};
+    const b = (pierObj && pierObj.best) || {};
+    const fPier = (pierObj && pierObj.fnd) || getPierFnd(r);
+    const ov = (p.pierOverrides && p.pierOverrides[pName]) || {};
+    const hasOv = _hasAnySupOverride(p, pName, false);
+    const gov = sl ? supportGovCheck(r, sl, false, false) : { utilPct: 0, status: "ok", label: "OK" };
+    const govCls = gov.status === "fail" ? "is-err" : gov.status === "warn" ? "is-warn" : "is-ok";
+    const govTxt = gov.status === "fail" ? "FAIL" : gov.status === "warn" ? "WARN" : "PASS";
+    const soil = getSoilEff(r, p);
+    const soilKey = (soil && soil.key) || p.soil || "medium";
+
+    const spL = (r.spanDetails && r.spanDetails[pierIdx]) || null;
+    const spR = (r.spanDetails && r.spanDetails[pierIdx + 1]) || null;
+    const spanPairTxt = (spL && spR)
+      ? `Spans: ${f1(spL.len)}m (${shortSpanType(spL.type)}) | ${f1(spR.len)}m (${shortSpanType(spR.type)})`
+      : `Intermediate Pier`;
+    const isTrans = Boolean(sl && (sl.is_transition_pier || (sl.cap_step_m || 0) > 0.01));
+    const transPill = isTrans
+      ? `<span class="dl-fs-step-badge ${sl.is_stepped_cap ? "is-step" : "is-ped"}">${sl.is_stepped_cap ? `🪜 Stepped Cap +${f2(sl.cap_step_m)}m` : `Tall Ped +${f2(sl.delta_seat_m)}m`}</span>`
+      : "";
+    const posPill = sl
+      ? `<span class="dl-fs-mini-pill ${sl.in_water ? "is-water" : "is-dry"}">${sl.in_water ? "In Channel" : "Dry Bank"}</span>`
+      : "";
+
+    const effPierType = String(ov.pier || pierObj.ptype || p.pier || "multi").toLowerCase();
+    const isPTypeOv = Boolean(ov.pier);
+    const curDOv = posOk(ov.pierD) ? +ov.pierD : null;
+    const curColsOv = posOk(ov.pierCols) ? Math.round(+ov.pierCols) : null;
+    const curSeatOv = ov.seatMode || "";
+
+    const glM = sl && numOk(sl.gl_m) ? +sl.gl_m : hyd.deepestBed;
+    const frlM = sl && numOk(sl.frl_m) ? +sl.frl_m : hyd.frl;
+    const sofL = sl && numOk(sl.soffit_left_m) ? +sl.soffit_left_m : (sl && numOk(sl.soffit_m) ? +sl.soffit_m : frlM - 1.7);
+    const sofR = sl && numOk(sl.soffit_right_m) ? +sl.soffit_right_m : sofL;
+    const seatL = sl && numOk(sl.z_cap_top_left_m) ? +sl.z_cap_top_left_m : (sl && numOk(sl.brg_seat_rl_m) ? +sl.brg_seat_rl_m : sofL - 0.55);
+    const seatR = sl && numOk(sl.z_cap_top_right_m) ? +sl.z_cap_top_right_m : seatL;
+    const fndRlM = sl && numOk(sl.founding_rl_m) ? +sl.founding_rl_m : +(glM - ((fPier && fPier.Df) || 4.0)).toFixed(3);
+    const effDfM = sl && numOk(sl.eff_df_m) ? +sl.eff_df_m : +(glM - fndRlM).toFixed(2);
+    const capTopM = sl && numOk(sl.cap_top_rl_m) ? +sl.cap_top_rl_m : glM;
+    const shaftH = sl && numOk(sl.pier_shaft_h_m) ? +sl.pier_shaft_h_m : (b.hcol || 5.0);
+
+    const pDepthOv = (p.pierDepths && p.pierDepths[pName]) || null;
+    const pCapOv = (p.pierCapTops && p.pierCapTops[pName]) || null;
+    const isFndRlMan = Boolean((pDepthOv && numOk(pDepthOv.rl)) || (p.pierDepthMode === "uniform" && numOk(p.pfRl)));
+    const isCapRlMan = Boolean((pCapOv && numOk(pCapOv.capRl)) || (p.pierCapTopMode === "uniform" && numOk(p.pfCapRl)));
+
+    // P-M util & water current for THIS pier
+    let pmUtilPct = null;
+    if (b.found) {
+      const rs = [];
+      if (b.found.r1 > 0 && b.cM1 >= 0) rs.push(b.cM1 / b.found.r1);
+      if (b.found.r2 > 0 && b.cM2 >= 0) rs.push(b.cM2 / b.found.r2);
+      if (b.found.r3 > 0 && b.cM3 >= 0) rs.push(b.cM3 / b.found.r3);
+      if (b.found.r3 > 0 && b.cM4 >= 0) rs.push(b.cM4 / b.found.r3);
+      if (rs.length) pmUtilPct = Math.round(Math.max(...rs) * 100);
+    }
+    const wcObj = (pierObj && pierObj.waterCurrent) || {};
+    const vMean = numOk(wcObj.vMean) ? +wcObj.vMean : (hyd.isRiver ? hyd.vEff : 0);
+    const vMax = numOk(wcObj.vMax) ? +wcObj.vMax : +(Math.SQRT2 * vMean).toFixed(2);
+    const kWc = numOk(wcObj.Kw) ? +wcObj.Kw : (pierObj.isCirc ? 0.66 : 1.5);
+    const pMaxW = numOk(wcObj.pMaxKpa) ? +wcObj.pMaxKpa : 0;
+    const fWc = numOk(wcObj.FwcKn) ? +wcObj.FwcKn : 0;
+
+    // LEFT CARD: Substructure Studio for THIS Pier
+    const subFields = [
+      renderSpecField({
+        label: "Pier Type",
+        isMan: isPTypeOv,
+        resetAttr: isPTypeOv ? `data-fs-reset-sup-key="${pName}:pier"` : "",
+        controlHtml: `<select class="dl-fs-sel" data-fs-id="sup-${pName}-pier" data-fs-sup-ov="${pName}:pier">${renderSelectOpts([
+          ["inherit", `Inherit Global (${p.pier || "multi"})`],
+          ["multi", "Multi-Column Circular"],
+          ["single", "Single Circular Column"],
+          ["hammer", "Hammerhead Pier"],
+          ["wall", "Solid Wall Pier"],
+        ], isPTypeOv ? ov.pier : "inherit")}</select>`,
+      }),
+      renderSpecField({
+        label: effPierType === "wall" ? "Wall Thickness" : "Col Dia / Width",
+        unit: "m",
+        isMan: curDOv != null,
+        resetAttr: curDOv != null ? `data-fs-reset-sup-key="${pName}:pierD"` : "",
+        controlHtml: numInputHTML({ id: `sup-${pName}-pierD`, supOv: `${pName}:pierD`, val: curDOv, ph: b.d ? f2(b.d) : "1.20", min: 0.5, max: 4.0 }),
+      }),
+    ];
+    if (effPierType === "multi") {
+      const autoCols = pierObj.nCol || 2;
+      subFields.push(renderSpecField({
+        label: "No. of Columns",
+        isMan: curColsOv != null,
+        resetAttr: curColsOv != null ? `data-fs-reset-sup-key="${pName}:pierCols"` : "",
+        controlHtml: `<select class="dl-fs-sel" data-fs-id="sup-${pName}-pierCols" data-fs-sup-ov="${pName}:pierCols" data-fs-num-or-null="1">${renderSelectOpts(
+          [["", `Inherit / Auto (${autoCols})`], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5"], ["6", "6"]],
+          curColsOv != null ? String(curColsOv) : ""
+        )}</select>`,
+      }));
+    }
+    subFields.push(renderSpecField({
+      label: "Transition Seat Mode",
+      isMan: Boolean(curSeatOv),
+      resetAttr: curSeatOv ? `data-fs-reset-sup-key="${pName}:seatMode"` : "",
+      controlHtml: `<select class="dl-fs-sel" data-fs-id="sup-${pName}-seatMode" data-fs-sup-ov="${pName}:seatMode">${renderSelectOpts([
+        ["inherit", `Inherit Global (${shp.pier_cap_seat_mode || "auto"})`],
+        ["auto", "Auto (Stepped > Threshold)"],
+        ["stepped_cap", "Always Stepped Cap"],
+        ["tall_pedestal", "Tall Pedestal"],
+      ], curSeatOv || "inherit")}</select>`,
+    }));
+
+    const subCardHtml = `<div class="dl-fs-sup-col">
+      <div class="dl-fs-sup-col-hdr">
+        <h4>Substructure · ${pName} (${esc(effPierType)})</h4>
+        <span class="dl-fs-tag ${isPTypeOv || curDOv != null || curColsOv != null ? "is-man" : "is-auto"}">${pierObj.isCirc ? `${pierObj.nCol || 1}×Ø${f2(b.d)}m` : `t=${f2(b.d)}m · Lw=${f2(pierObj.Lw)}m`}</span>
+      </div>
+      <div class="dl-fs-fields-grid">${subFields.join("")}</div>
+      <div class="dl-fs-readout">
+        <div class="dl-fs-ro-grid">
+          <div><span>Pier Cap (W×D×L)</span><b>${f2(b.bc)} × ${f2(pierObj.capD)} × ${f2(b.Lcap)} m</b></div>
+          <div><span>Shaft H / Cap Top</span><b>${f2(shaftH)} m / RL ${f2(capTopM)} m</b></div>
+          <div><span>Seat L / R</span><b>${f2(seatL)} / ${f2(seatR)} m</b></div>
+          <div><span>GL / Scour MSL</span><b>${f2(glM)} m / ${sl && sl.scour_rl_m != null ? f2(sl.scour_rl_m) + " m" : "Dry"}</b></div>
+          <div><span>P-M Util (${pName})</span><b>${pmUtilPct != null ? pmUtilPct + " %" : "—"}</b></div>
+          <div><span>Steel ρ</span><b>${b.found && b.found.rho != null ? (b.found.rho * 100).toFixed(2) + " %" : "—"}</b>${b.fit && b.fit.text ? ` <small>(${esc(b.fit.text)})</small>` : ""}</div>
+        </div>
+        <div class="dl-fs-ro-bar ${hyd.isRiver ? "is-river" : ""}">
+          ${hyd.isRiver
+            ? `<b>Water Current (IRC:6 Cl. 210):</b> V<sub>mean</sub>=${f2(vMean)} (V<sub>max</sub>=${f2(vMax)} m/s) · K=${f2(kWc)} · p<sub>max</sub>=${f2(pMaxW)} kPa · F<sub>wc</sub>=<b>${f0(fWc)} kN</b>`
+            : `<b>Water Current:</b> Dry Crossing (F<sub>wc</sub> = 0 kN)`}
+        </div>
+      </div>
+    </div>`;
+
+    // RIGHT CARD: Foundation Studio for THIS Pier
+    const isFndTypeOv = Boolean(ov.foundPier);
+    const fndFields = [
+      renderSpecField({
+        label: "Foundation Type",
+        isMan: isFndTypeOv,
+        resetAttr: isFndTypeOv ? `data-fs-reset-sup-key="${pName}:foundPier"` : "",
+        controlHtml: `<select class="dl-fs-sel" data-fs-id="sup-${pName}-foundPier" data-fs-sup-ov="${pName}:foundPier">${renderSelectOpts(
+          [["inherit", `Inherit Global (${FOUND_SHORT[p.foundPier || p.found || "auto"] || "Auto"} → ${resolvedKindLabel(fPier)})`]].concat(FOUND_CHOICES),
+          isFndTypeOv ? ov.foundPier : "inherit"
+        )}</select>`,
+      }),
+      renderSpecField({
+        label: "Founding RL",
+        unit: "m",
+        isMan: isFndRlMan,
+        resetAttr: isFndRlMan ? `data-fs-reset-fnd="${pName}"` : "",
+        controlHtml: `<input type="text" inputmode="decimal" class="dl-fs-inp${isFndRlMan ? " has-val" : ""}" data-fs-id="sup-fndRl-${pName}" data-fs-fnd-rl="${pName}" data-fs-signed="1" value="${isFndRlMan ? f2(fndRlM) : ""}" placeholder="${f2(fndRlM)}">`,
+      }),
+      renderSpecField({
+        label: "Cap Top RL",
+        unit: "m",
+        isMan: isCapRlMan,
+        resetAttr: isCapRlMan ? `data-fs-reset-cap="${pName}"` : "",
+        controlHtml: `<input type="text" inputmode="decimal" class="dl-fs-inp${isCapRlMan ? " has-val" : ""}" data-fs-id="sup-capRl-${pName}" data-fs-cap-rl="${pName}" data-fs-signed="1" value="${isCapRlMan ? f2(capTopM) : ""}" placeholder="${f2(capTopM)}">`,
+      }),
+      renderSpecField({
+        label: "Depth Df below GL",
+        unit: "m",
+        isMan: posOk(ov.pfDf) || Boolean(pDepthOv && posOk(pDepthOv.df)),
+        resetAttr: posOk(ov.pfDf) ? `data-fs-reset-sup-key="${pName}:pfDf"` : (pDepthOv ? `data-fs-reset-fnd="${pName}"` : ""),
+        controlHtml: `<input type="text" inputmode="decimal" class="dl-fs-inp${(posOk(ov.pfDf) || (pDepthOv && posOk(pDepthOv.df))) ? " has-val" : ""}" data-fs-id="sup-fndDf-${pName}" data-fs-fnd-df="${pName}" data-fs-gl="${glM}" value="${posOk(ov.pfDf) ? f2(ov.pfDf) : ((pDepthOv && posOk(pDepthOv.df)) ? f2(pDepthOv.df) : "")}" placeholder="${f2(effDfM)}">`,
+      }),
+    ];
+
+    let fndReadout = "";
+    if (fPier && (fPier.kind === "open" || fPier.kind === "raft")) {
+      fndFields.push(
+        renderSpecField({ label: "B along span", unit: "m", isMan: posOk(ov.pfB), resetAttr: posOk(ov.pfB) ? `data-fs-reset-sup-key="${pName}:pfB"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfB`, supOv: `${pName}:pfB`, val: posOk(ov.pfB) ? +ov.pfB : null, ph: f2(fPier.B), min: 1.0, max: 60 }) }),
+        renderSpecField({ label: "L across deck", unit: "m", isMan: posOk(ov.pfL), resetAttr: posOk(ov.pfL) ? `data-fs-reset-sup-key="${pName}:pfL"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfL`, supOv: `${pName}:pfL`, val: posOk(ov.pfL) ? +ov.pfL : null, ph: f2(fPier.Lt), min: 1.0, max: 60 }) }),
+        renderSpecField({ label: "Thickness T", unit: "m", isMan: posOk(ov.pfT), resetAttr: posOk(ov.pfT) ? `data-fs-reset-sup-key="${pName}:pfT"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfT`, supOv: `${pName}:pfT`, val: posOk(ov.pfT) ? +ov.pfT : null, ph: f2(fPier.tf), min: 0.4, max: 5.0 }) })
+      );
+    } else if (fPier && fPier.kind === "pile") {
+      const dp = fPier.Dp || 1.2;
+      const gp = fPier.groupPhys || null;
+      const ovhDefMm = posOk(ov.pfOvh) ? Math.round(+ov.pfOvh) : (posOk(p.pfOvh) ? Math.round(+p.pfOvh) : Math.round(Number(shp.pile_edge_overhang_mm || 150)));
+      const pg = resolvePileCodeLocal(dp, soilKey, ovhDefMm, shp.pile_spacing_factor || 3.0);
+      const shaftAuto = Math.max(1, +((fPier.Ltot || 12) - 0.5).toFixed(2));
+      const nLAuto = fPier.nL || fPier.ny || 2, nTAuto = fPier.nT || fPier.nx || 3;
+      const capAlongAuto = fPier.Ly != null ? fPier.Ly : fPier.Lx;
+      const capAcrossAuto = fPier.Lx != null ? fPier.Lx : fPier.Ly;
+      const sLAct = gp && nLAuto > 1 ? gp.sy : (nLAuto > 1 ? pg.sCodeM : null);
+      const sTAct = gp && nTAuto > 1 ? gp.sx : (nTAuto > 1 ? pg.sCodeM : null);
+      const ovhLMm = gp && numOk(gp.ovhY) ? Math.round(gp.ovhY * 1000) : Math.round(pg.ovhMinM * 1000);
+      const ovhTMm = gp && numOk(gp.ovhX) ? Math.round(gp.ovhX * 1000) : Math.round(pg.ovhMinM * 1000);
+      const sMinReq = (gp && numOk(gp.sMinReq)) ? +gp.sMinReq : pg.sMinM;
+      const tcMinReq = (gp && numOk(gp.tcMinReq)) ? +gp.tcMinReq : pg.tcMinM;
+      const spBad = gp ? gp.spacingOk === false : false;
+      const ovhBad = gp ? gp.ovhOk === false : (ovhLMm < 150 || ovhTMm < 150);
+      const tcBad = gp ? gp.tcCodeOk === false : ((fPier.tc || 0) < tcMinReq - 0.005);
+      fndFields.push(
+        renderSpecField({ label: "Total Piles N", isMan: posOk(ov.pfN), resetAttr: posOk(ov.pfN) ? `data-fs-reset-sup-key="${pName}:pfN"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfN`, supOv: `${pName}:pfN`, val: posOk(ov.pfN) ? Math.round(+ov.pfN) : null, ph: String(fPier.n || 6), min: 1, max: 64, isInt: true }) }),
+        renderSpecField({
+          label: "Grid nL × nT", isMan: posOk(ov.pfNl) || posOk(ov.pfNt), resetAttr: (posOk(ov.pfNl) || posOk(ov.pfNt)) ? `data-fs-reset-sup-key="${pName}:pfNl,pfNt"` : "",
+          controlHtml: `<div class="dl-fs-grid-pair">${numInputHTML({ id: `sup-${pName}-pfNl`, supOv: `${pName}:pfNl`, val: posOk(ov.pfNl) ? Math.round(+ov.pfNl) : null, ph: String(nLAuto), min: 1, max: 12, isInt: true })}<span class="dl-fs-times">×</span>${numInputHTML({ id: `sup-${pName}-pfNt`, supOv: `${pName}:pfNt`, val: posOk(ov.pfNt) ? Math.round(+ov.pfNt) : null, ph: String(nTAuto), min: 1, max: 12, isInt: true })}</div>`,
+        }),
+        renderSpecField({ label: "Pitch c/c (3.0D)", unit: "m", isMan: posOk(ov.pfPitch), resetAttr: posOk(ov.pfPitch) ? `data-fs-reset-sup-key="${pName}:pfPitch"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfPitch`, supOv: `${pName}:pfPitch`, val: posOk(ov.pfPitch) ? +ov.pfPitch : null, ph: `${f2(pg.sCodeM)} (${f1(pg.sCodeM / dp)}D)`, min: 1.5, max: 10.0 }) }),
+        renderSpecField({ label: "Edge Overhang", unit: "mm", isMan: posOk(ov.pfOvh), resetAttr: posOk(ov.pfOvh) ? `data-fs-reset-sup-key="${pName}:pfOvh"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfOvh`, supOv: `${pName}:pfOvh`, val: posOk(ov.pfOvh) ? Math.round(+ov.pfOvh) : null, ph: `${Math.round(pg.ovhMinM * 1000)} (≥150)`, min: 150, max: 500, isInt: true }) }),
+        renderSpecField({ label: "Pile Shaft Len", unit: "m", isMan: posOk(ov.pfLen), resetAttr: posOk(ov.pfLen) ? `data-fs-reset-sup-key="${pName}:pfLen"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfLen`, supOv: `${pName}:pfLen`, val: posOk(ov.pfLen) ? +ov.pfLen : null, ph: f2(shaftAuto), min: 2.0, max: 60 }) }),
+        renderSpecField({ label: "Cap B (Ly) / L (Lx)", unit: "m", isMan: posOk(ov.pfB) || posOk(ov.pfL), resetAttr: (posOk(ov.pfB) || posOk(ov.pfL)) ? `data-fs-reset-sup-key="${pName}:pfB,pfL"` : "", controlHtml: `<div class="dl-fs-grid-pair">${numInputHTML({ id: `sup-${pName}-pfB`, supOv: `${pName}:pfB`, val: posOk(ov.pfB) ? +ov.pfB : null, ph: f2(capAlongAuto), min: 1.2, max: 40 })}<span class="dl-fs-times">×</span>${numInputHTML({ id: `sup-${pName}-pfL`, supOv: `${pName}:pfL`, val: posOk(ov.pfL) ? +ov.pfL : null, ph: f2(capAcrossAuto), min: 1.2, max: 40 })}</div>` }),
+        renderSpecField({ label: "Pile Cap tc", unit: "m", isMan: posOk(ov.pfT), resetAttr: posOk(ov.pfT) ? `data-fs-reset-sup-key="${pName}:pfT"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfT`, supOv: `${pName}:pfT`, val: posOk(ov.pfT) ? +ov.pfT : null, ph: f2(fPier.tc), min: 0.6, max: 5.0 }) })
+      );
+      const sTxt = `${sLAct != null ? `${f2(sLAct)}m (${f1(sLAct / dp)}D)` : "1-row"} / ${sTAct != null ? `${f2(sTAct)}m (${f1(sTAct / dp)}D)` : "1-col"}`;
+      fndReadout = `<div class="dl-fs-ro-bar dl-fs-ro-code">
+        <span class="${spBad ? "dl-fs-ro-bad" : ""}"><b>s<sub>L</sub>/s<sub>T</sub>:</b> ${sTxt} ${spBad ? `(Req ≥ ${f2(sMinReq)}m ⚠)` : "✓"}</span> ·
+        <span class="${ovhBad ? "dl-fs-ro-bad" : ""}"><b>Overhang:</b> ${ovhLMm}/${ovhTMm}mm ${ovhBad ? "(<150mm ⚠)" : "(≥150mm ✓)"}</span> ·
+        <span class="${tcBad ? "dl-fs-ro-bad" : ""}"><b>t<sub>c</sub>:</b> ${f2(fPier.tc)}m ${tcBad ? `(<${f2(tcMinReq)}m ⚠)` : `(≥${f2(tcMinReq)}m ✓)`}</span> ·
+        <span><b>Cover:</b> 75/75 mm · <b>Embed:</b> 75 mm</span> ·
+        <span><b>L<sub>s</sub>/L<sub>e</sub>/L<sub>tot</sub>:</b> ${f1(fPier.Ls || 0)}/${f1(fPier.Le || 0)}/${f1(fPier.Ltot || 0)}m</span>
+      </div>`;
+    } else if (fPier && fPier.kind === "well") {
+      fndFields.push(
+        renderSpecField({ label: "No. of Wells", isMan: posOk(ov.pfNW), resetAttr: posOk(ov.pfNW) ? `data-fs-reset-sup-key="${pName}:pfNW"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfNW`, supOv: `${pName}:pfNW`, val: posOk(ov.pfNW) ? Math.round(+ov.pfNW) : null, ph: String(fPier.nW || 1), min: 1, max: 6, isInt: true }) }),
+        renderSpecField({ label: "Outer Dia OD", unit: "m", isMan: posOk(ov.pfD), resetAttr: posOk(ov.pfD) ? `data-fs-reset-sup-key="${pName}:pfD"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfD`, supOv: `${pName}:pfD`, val: posOk(ov.pfD) ? +ov.pfD : null, ph: f2(fPier.D), min: 2.5, max: 18 }) })
+      );
+      fndReadout = `<div class="dl-fs-ro-bar"><span><b>Steining t:</b> ${f0((fPier.t || 0.7) * 1000)} mm</span> · <span><b>Inner d<sub>i</sub>:</b> ${f2(fPier.di)} m</span> · <span><b>Well Cap:</b> ${f2(fPier.capB)}×${f2(fPier.capL)}×${f2(fPier.capT)} m</span> · <span><b>Grip:</b> ${f1(fPier.de != null ? fPier.de : (fPier.Df - (fPier.scour || 0)))} m</span></div>`;
+    }
+
+    const svgFn = typeof window.foundSVG === "function" ? window.foundSVG : null;
+    const svgHtml = (svgFn && fPier)
+      ? `<div class="dl-fs-sup-svg"><div class="dl-fs-diag-hdr"><b>${pName} Foundation Plan &amp; Elevation</b><span>${esc(resolvedKindLabel(fPier))} · FL ${f2(fndRlM)} m · Df ${f2(effDfM)} m</span></div><div class="dl-fs-svg-box">${svgFn(fPier, { name: pName, isAbut: false, pierObj, sl, ov })}</div></div>`
+      : "";
+
+    const fndCardHtml = `<div class="dl-fs-sup-col">
+      <div class="dl-fs-sup-col-hdr">
+        <h4>Foundation · ${pName} (${esc(resolvedKindLabel(fPier))})</h4>
+        <span class="dl-fs-tag ${isFndTypeOv ? "is-man" : "is-auto"}">${isFndTypeOv ? "CUSTOM" : "AUTO / GLOBAL"}</span>
+      </div>
+      <div class="dl-fs-fields-grid">${fndFields.join("")}</div>
+      ${fndReadout}
+      ${renderFoundCheckStrip(fPier, r, "Pier foundation")}
+      ${svgHtml}
+    </div>`;
+
+    return `<section class="dl-fs-sup-studio${hasOv ? " has-sup-ov" : ""}" data-fs-studio-card="${pName}" id="dl-fs-sup-${pName}">
+      <div class="dl-fs-sup-studio-hdr">
+        <div class="dl-fs-sup-studio-title">
+          <span class="dl-fs-sup-badge is-pier">${pName}</span>
+          <div>
+            <h3>${pName} · Pier ${pierIdx + 1} Studio ${hasOv ? `<span class="dl-fs-tag is-man">MAN OVERRIDE</span>` : `<span class="dl-fs-tag is-auto">INHERITS GLOBAL</span>`}</h3>
+            <div class="dl-fs-sup-meta">
+              <span>Ch ${sl ? f1(sl.chainage_m) : "—"} m</span> · <span>${esc(spanPairTxt)}</span> ${transPill} ${posPill}
+            </div>
+          </div>
+        </div>
+        <div class="dl-fs-sup-studio-acts">
+          <span class="dl-fs-pill ${govCls}" title="${esc(gov.label)}">${gov.utilPct}% ${govTxt}</span>
+          ${nPiersTotal > 1 ? `<button type="button" class="dl-fs-btn" data-fs-copy-pier="${pName}" title="Copy ${pName} substructure &amp; foundation overrides to all piers P1..P${nPiersTotal}">📋 Copy to All Piers</button>` : ""}
+          <button type="button" class="dl-fs-btn is-subtle" data-fs-reset-sup="${pName}" title="Reset ${pName} back to Global defaults"${hasOv ? "" : " disabled"}>↺ Reset to Global</button>
+        </div>
+      </div>
+      <div class="dl-fs-sup-body">
+        ${subCardHtml}
+        ${fndCardHtml}
+      </div>
+    </section>`;
+  }
+
+  function renderZone3SupportStudios(r, p, hyd, shp, shpDef, hasPiers) {
+    // Long-span bridges (cable-stayed / extradosed / suspension / arch) keep native 4-card tower/abutment studio
+    if (r.long) {
+      return `<div class="dl-fs-grid2">
+        ${renderCardAPierSub(r, p, hyd, shp, shpDef, hasPiers)}
+        ${renderCardBAbutSub(r, p, hyd, shp, shpDef)}
+        ${renderCardCPierFound(r, p, shp, shpDef, hasPiers)}
+        ${renderCardDAbutFound(r, p, hyd, shp, shpDef)}
+      </div>`;
+    }
+
+    const sc = (r && r.siteCtx) || {};
+    const sls = Array.isArray(sc.supportLevels) ? sc.supportLevels : [];
+    const nPiers = hasPiers ? (Array.isArray(r.piers) ? r.piers.length : Math.max(0, sls.length - 2)) : 0;
+
+    // Build ordered support list: A1, P1, P2, ..., Pn, A2
+    const supOrder = [{ name: "A1", label: "A1 · Left Abutment", isA: true, isA1: true, sl: sls[0] || null }];
+    for (let k = 0; k < nPiers; k++) {
+      supOrder.push({ name: "P" + (k + 1), label: `P${k + 1} · Pier ${k + 1}`, isA: false, pierIdx: k, sl: sls[k + 1] || null });
+    }
+    supOrder.push({ name: "A2", label: "A2 · Right Abutment", isA: true, isA1: false, sl: sls.length >= 2 ? sls[sls.length - 1] : null });
+
+    const validNames = new Set(supOrder.map(s => s.name));
+    if (_activeStudioSupport !== "ALL" && !validNames.has(_activeStudioSupport)) {
+      _activeStudioSupport = "ALL";
+    }
+
+    const tabsHtml = supOrder.map(item => {
+      const gov = item.sl ? supportGovCheck(r, item.sl, item.isA, item.isA1) : { status: "ok", utilPct: 0 };
+      const dotCls = gov.status === "fail" ? "is-err" : gov.status === "warn" ? "is-warn" : "is-ok";
+      const hasOv = _hasAnySupOverride(p, item.name, item.isA);
+      const isAct = _activeStudioSupport === item.name;
+      return `<button type="button" class="dl-fs-sup-tab${isAct ? " is-active" : ""}${hasOv ? " has-ov" : ""}" data-fs-sup-tab="${item.name}">
+        <span class="dl-fs-dot ${dotCls}"></span>
+        <span>${esc(item.label)}</span>
+        ${hasOv ? `<span class="dl-fs-mini-man">MAN</span>` : ""}
+      </button>`;
+    }).join("") + `<button type="button" class="dl-fs-sup-tab is-all${_activeStudioSupport === "ALL" ? " is-active" : ""}" data-fs-sup-tab="ALL">⊞ Show All Studios (${supOrder.length})</button>`;
+
+    const studiosHtml = supOrder
+      .filter(item => _activeStudioSupport === "ALL" || _activeStudioSupport === item.name)
+      .map(item => item.isA
+        ? renderSingleAbutmentStudio(item.name, r, p, hyd, shp, shpDef)
+        : renderSinglePierStudio(item.pierIdx, r, p, hyd, shp, shpDef, nPiers))
+      .join("");
+
+    const globalDrawerHtml = `<details class="dl-fs-global-drawer" data-fs-global-drawer="1"${_globalDrawerOpen ? " open" : ""}>
+      <summary>⚙ Global Substructure, Wing Wall, Material &amp; Geotech Defaults (Inherited by non-overridden supports)</summary>
+      <div class="dl-fs-grid2" style="margin-top:10px">
+        ${renderCardAPierSub(r, p, hyd, shp, shpDef, hasPiers)}
+        ${renderCardBAbutSub(r, p, hyd, shp, shpDef)}
+        ${renderCardCPierFound(r, p, shp, shpDef, hasPiers)}
+        ${renderCardDAbutFound(r, p, hyd, shp, shpDef)}
+      </div>
+    </details>`;
+
+    return `<div class="dl-fs-sup-studio-wrap" id="dl-fs-sup-studio-wrap">
+      <div class="dl-fs-sup-tabs" role="tablist" aria-label="Individual Support Studios">
+        ${tabsHtml}
+      </div>
+      <div class="dl-fs-sup-stack">
+        ${studiosHtml}
+      </div>
+      ${globalDrawerHtml}
+    </div>`;
+  }
+
+  /* ==================== ZONE 4: 2D DIAGRAMS (LONG-SPAN), BOREHOLE & 7-OPTION COMPARISON ==================== */
   function renderZone4(r, p, hasPiers) {
     const fP = getPierFnd(r);
     const fA = getAbutFnd(r);
     const svgFn = typeof window.foundSVG === "function" ? window.foundSVG : null;
 
+    // Normal bridges already render a dedicated 2D Plan & Elevation SVG inside EVERY individual support studio (A1, P1..Pn, A2).
+    // Keep Zone 4 diagrams for long-span tower/pylon bridges where Zone 3 uses the 4-card tower studio.
     let diagHtml = "";
-    if (svgFn && (fP || fA)) {
+    if (r.long && svgFn && (fP || fA)) {
       const cards = [];
       if (hasPiers && fP) {
         const sub = fP.kind === "pile"
@@ -1500,7 +2383,7 @@
             ? `${fP.nW} × Ø${f1(fP.D)} m · Df ${f1(fP.Df)} m`
             : `${f2(fP.B)} × ${f2(fP.Lt)} × ${f2(fP.tf)} m · Df ${f1(fP.Df)} m`;
         cards.push(`<div class="dl-fs-diag-card">
-          <div class="dl-fs-diag-hdr"><b>${r.long ? "Tower / Pylon Foundation" : "Pier Foundation"} — Plan &amp; Elevation</b><span>${esc(sub)}</span></div>
+          <div class="dl-fs-diag-hdr"><b>Tower / Pylon Foundation — Plan &amp; Elevation</b><span>${esc(sub)}</span></div>
           <div class="dl-fs-svg-box">${svgFn(fP)}</div>
         </div>`);
       }
@@ -1557,13 +2440,9 @@
 
     return `<div id="dl-found-studio" class="dl-fs-wrap">
       ${renderZone1(r, p, hyd, hasPiers)}
+      ${renderScourBreakdownCard(r, p, hyd, hasPiers)}
       ${renderZone2(r, p, hyd, hasPiers)}
-      <div class="dl-fs-grid2">
-        ${renderCardAPierSub(r, p, hyd, shp, shpDef, hasPiers)}
-        ${renderCardBAbutSub(r, p, hyd, shp, shpDef)}
-        ${renderCardCPierFound(r, p, shp, shpDef, hasPiers)}
-        ${renderCardDAbutFound(r, p, hyd, shp, shpDef)}
-      </div>
+      ${renderZone3SupportStudios(r, p, hyd, shp, shpDef, hasPiers)}
       ${renderZone4(r, p, hasPiers)}
     </div>`;
   }
@@ -1933,6 +2812,22 @@
     P.fm = 0;
     PIER_SIZE_KEYS.forEach(k => { P[k] = null; });
     ABUT_SIZE_KEYS.forEach(k => { P[k] = null; });
+    if (P.pierOverrides && typeof P.pierOverrides === "object") {
+      Object.keys(P.pierOverrides).forEach(pk => {
+        const ov = P.pierOverrides[pk];
+        if (!ov || typeof ov !== "object") return;
+        PIER_SIZE_KEYS.forEach(sk => { delete ov[sk]; });
+        if (!Object.keys(ov).length) delete P.pierOverrides[pk];
+      });
+    }
+    if (P.abutOverrides && typeof P.abutOverrides === "object") {
+      Object.keys(P.abutOverrides).forEach(ak => {
+        const ov = P.abutOverrides[ak];
+        if (!ov || typeof ov !== "object") return;
+        ABUT_SIZE_KEYS.forEach(sk => { delete ov[sk]; });
+        if (!Object.keys(ov).length) delete P.abutOverrides[ak];
+      });
+    }
     delete P._auto;
     commitPipeline(null);
     if (typeof toast === "function") toast("Auto-sized all foundations (fm = 0%, manual sizes cleared).");
@@ -1949,11 +2844,14 @@
     P.abutDepthMode = "auto";
     P.pierD = null; P.pColD = null; P.pierCols = null;
     P.abT = null; P.abutT = null;
+    P.abutOverrides = {};
+    P.pierOverrides = {};
+    P.catchmentKm2 = null;
     P.sbcOv = null; P.phiOv = null; P.cOv = null; P.gwtDepth = null;
     P.abutPosL = "auto"; P.abutPosR = "auto";
     delete P._auto;
     commitPipeline(null);
-    if (typeof toast === "function") toast("Reset all substructure, level, depth & soil overrides to Auto.");
+    if (typeof toast === "function") toast("Reset all substructure, per-support, level, depth & soil overrides to Auto.");
   }
 
   function open3DModel() {
@@ -2037,6 +2935,27 @@
       return;
     }
 
+    // 2B. Per-Support Studio Overrides (A1, A2, P1..Pn via DL_SET_SUPPORT_OVERRIDE)
+    if (ds.fsSupOv) {
+      const [supNm, keyNm] = String(ds.fsSupOv).split(":");
+      if (!supNm || !keyNm) return;
+      let val;
+      if (el.tagName === "SELECT") {
+        if (el.value === "inherit" || el.value === "") val = null;
+        else if (ds.fsNumOrNull === "1" || ds.fsNum === "1") val = Number(el.value);
+        else val = el.value;
+      } else {
+        const parsed = parseControlNumber(el);
+        if (!parsed.ok) return;
+        val = parsed.val;
+      }
+      if (typeof window.DL_SET_SUPPORT_OVERRIDE === "function") {
+        window.DL_SET_SUPPORT_OVERRIDE(supNm, keyNm, val, { commit: false });
+      }
+      commitPipeline(focusId);
+      return;
+    }
+
     // 3. Boolean P.* checkbox
     if (ds.fsPBool) {
       applyPMutation(ds.fsPBool, Boolean(el.checked));
@@ -2079,7 +2998,7 @@
     tb.addEventListener("mousedown", e => {
       const t = e.target;
       if (!t || !t.closest || !t.closest("#dl-found-studio")) return;
-      const btn = t.closest("[data-fs-act], [data-fs-reset-cap], [data-fs-reset-fnd], [data-fs-reset-p], [data-fs-reset-p-val], [data-fs-reset-shp]");
+      const btn = t.closest("[data-fs-act], [data-fs-reset-cap], [data-fs-reset-fnd], [data-fs-reset-p], [data-fs-reset-p-val], [data-fs-reset-shp], [data-fs-sup-tab], [data-fs-select-sup], [data-fs-copy-pier], [data-fs-sync-abut], [data-fs-reset-sup], [data-fs-reset-sup-key]");
       if (btn) {
         e.preventDefault();
         return;
@@ -2219,7 +3138,94 @@
           if (k in def) patch[k] = def[k];
         });
         applyShapePatch(patch, null);
+        return;
       }
+
+      // K-251: Support Studio Tabs, Zone 2 Row Jump, Copy/Sync & Reset per Support
+      const supTab = t.closest("[data-fs-sup-tab]");
+      if (supTab) {
+        e.preventDefault();
+        e.stopPropagation();
+        _activeStudioSupport = supTab.dataset.fsSupTab || "ALL";
+        if (typeof window.renderBody === "function") window.renderBody();
+        return;
+      }
+
+      const selSup = t.closest("[data-fs-select-sup]");
+      if (selSup) {
+        e.preventDefault();
+        e.stopPropagation();
+        const nm = selSup.dataset.fsSelectSup;
+        if (nm) {
+          _activeStudioSupport = nm;
+          if (typeof window.renderBody === "function") window.renderBody();
+          setTimeout(() => {
+            const card = document.getElementById("dl-fs-sup-" + nm) || document.getElementById("dl-fs-sup-studio-wrap");
+            if (card && typeof card.scrollIntoView === "function") card.scrollIntoView({ behavior: "smooth", block: "start" });
+          }, 30);
+        }
+        return;
+      }
+
+      const cpPier = t.closest("[data-fs-copy-pier]");
+      if (cpPier) {
+        e.preventDefault();
+        e.stopPropagation();
+        const src = cpPier.dataset.fsCopyPier;
+        if (src && typeof window.DL_COPY_PIER_TO_ALL === "function") {
+          window.DL_COPY_PIER_TO_ALL(src, { commit: false });
+          commitPipeline(null);
+          if (typeof toast === "function") toast(`Copied ${src} substructure & foundation settings to all piers.`);
+        }
+        return;
+      }
+
+      const syncAb = t.closest("[data-fs-sync-abut]");
+      if (syncAb) {
+        e.preventDefault();
+        e.stopPropagation();
+        const src = syncAb.dataset.fsSyncAbut;
+        if (src && typeof window.DL_SYNC_ABUTMENTS === "function") {
+          window.DL_SYNC_ABUTMENTS(src, { commit: false });
+          commitPipeline(null);
+          if (typeof toast === "function") toast(`Copied ${src} settings to ${src === "A1" ? "A2" : "A1"}.`);
+        }
+        return;
+      }
+
+      const rstSup = t.closest("[data-fs-reset-sup]");
+      if (rstSup) {
+        e.preventDefault();
+        e.stopPropagation();
+        const nm = rstSup.dataset.fsResetSup;
+        if (nm && typeof window.DL_RESET_SUPPORT_OVERRIDE === "function") {
+          window.DL_RESET_SUPPORT_OVERRIDE(nm, { commit: false });
+          commitPipeline(null);
+          if (typeof toast === "function") toast(`Reset ${nm} back to Global defaults.`);
+        }
+        return;
+      }
+
+      const rstSupKey = t.closest("[data-fs-reset-sup-key]");
+      if (rstSupKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        const [nm, keysRaw] = String(rstSupKey.dataset.fsResetSupKey || "").split(":");
+        if (nm && keysRaw && typeof window.DL_SET_SUPPORT_OVERRIDE === "function") {
+          keysRaw.split(",").map(s => s.trim()).filter(Boolean).forEach(k => {
+            window.DL_SET_SUPPORT_OVERRIDE(nm, k, null, { commit: false });
+          });
+          commitPipeline(null);
+        }
+        return;
+      }
+    }, true);
+
+    tb.addEventListener("toggle", e => {
+      const t = e.target;
+      if (!t || !t.dataset) return;
+      if (t.dataset.fsScourCard === "1") _scourCardOpen = Boolean(t.open);
+      else if (t.dataset.fsGlobalDrawer === "1") _globalDrawerOpen = Boolean(t.open);
     }, true);
   }
 
@@ -2251,7 +3257,7 @@
   };
 
   window.DL_FOUND_STUDIO = {
-    version: "6.90.0",
+    version: "6.91.0",
     renderStudioHTML,
     autoSizeAll,
     resetAllOverrides,

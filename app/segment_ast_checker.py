@@ -502,6 +502,105 @@ def calc_irc112_col_pm_ast_mm2(
     return round(min(0.04 * ag, ast_req), 1)
 
 
+def calc_irc112_stepped_pier_cap_check(
+    v_total_kn: float,
+    cap_l_mm: float,
+    cap_w_mm: float,
+    cap_d_low_mm: float,
+    cap_step_h_mm: float,
+    fck_mpa: float = 35.0,
+    fy_mpa: float = 500.0,
+    cov_mm: float = 50.0,
+    v_high_bench_kn: float | None = None,
+    groups_eval: list[dict[str, Any]] | None = None,
+    spray_groups: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """IRC:112-2020 Cl. 10.6 Strut-and-Tie & Cl. 10.3.4 Shear-Friction check for Stepped-Seat Transition Pier Caps (K-249).
+
+    Verifies:
+      1. Reduced lower-bench effective depth `d_eff_low = capD_low - cov - 25`.
+      2. Vertical step-riser suspension hanger steel for `F_hang = V_high_bench` (`Ast_hang_req = F_hang / (0.87 * fy)`).
+      3. Horizontal step-face tie / shear-friction hairpin steel anchoring the raised bench shelf into the cap body.
+    """
+    step_h = max(0.0, float(cap_step_h_mm or 0.0))
+    d_low = max(500.0, float(cap_d_low_mm or 1500.0))
+    d_high = d_low + step_h
+    d_eff_low = max(350.0, d_low - float(cov_mm or 50.0) - 25.0)
+    d_eff_high = max(d_eff_low, d_high - float(cov_mm or 50.0) - 25.0)
+    cw = max(1200.0, float(cap_w_mm or 2600.0))
+    cl = max(3000.0, float(cap_l_mm or 9200.0))
+
+    f_hang_kn = max(200.0, float(v_high_bench_kn) if v_high_bench_kn is not None else 0.55 * abs(float(v_total_kn or 0.0)))
+    ast_hang_req_mm2 = (f_hang_kn * 1000.0) / max(1.0, 0.87 * float(fy_mpa or 500.0))
+
+    # Strut inclination & shear-friction tie demand across step riser (IRC:112 Cl. 10.6 + Cl. 10.3.4)
+    a_step = max(250.0, min(0.28 * cw, 650.0))
+    z_step = max(300.0, 0.80 * d_eff_low)
+    tie_ratio = max(0.25, min(0.65, (a_step + 0.5 * step_h) / max(300.0, 1.5 * z_step)))
+    f_tie_kn = f_hang_kn * tie_ratio
+    ast_tie_req_mm2 = (f_tie_kn * 1000.0) / max(1.0, 0.87 * float(fy_mpa or 500.0))
+
+    ast_hang_prov_mm2 = 0.0
+    ast_tie_prov_mm2 = 0.0
+    fallback_tie_vert_mm2 = 0.0
+    has_dedicated_hanger = False
+    has_dedicated_u_bar = False
+    src_rows = groups_eval if isinstance(groups_eval, list) and groups_eval else (spray_groups or [])
+    for g in src_rows:
+        if not isinstance(g, dict):
+            continue
+        role = str(g.get("role") or "").lower()
+        dia = float(g.get("dia_mm") or g.get("dia") or 16.0)
+        a_one = PI * (dia ** 2) / 4.0
+        cnt = float(g.get("sprayed_count") or 0.0)
+        if cnt <= 0.0:
+            gp = g.get("gap") if isinstance(g.get("gap"), dict) else {}
+            sp = max(60.0, float(gp.get("end_gap_mm") or gp.get("gap_mm") or 150.0))
+            cnt = max(2.0, cl / sp)
+        if role == "step_hanger":
+            has_dedicated_hanger = True
+            ast_hang_prov_mm2 += cnt * 2.0 * a_one
+        elif role == "step_u_bar":
+            has_dedicated_u_bar = True
+            ast_tie_prov_mm2 += cnt * 2.0 * a_one
+        elif role == "tie_low":
+            # Low-bench closed stirrup overlapping past y=0 anchors horizontally below step corner
+            ast_tie_prov_mm2 += cnt * 1.0 * a_one
+            fallback_tie_vert_mm2 += cnt * 0.35 * 2.0 * a_one
+        elif role in ("tie_high", "tie"):
+            fallback_tie_vert_mm2 += cnt * 0.35 * 2.0 * a_one
+
+    if not has_dedicated_hanger:
+        ast_hang_prov_mm2 = fallback_tie_vert_mm2
+
+    dc_hang = round(ast_hang_req_mm2 / max(1.0, ast_hang_prov_mm2), 3) if ast_hang_prov_mm2 > 0 else 99.0
+    dc_tie = round(ast_tie_req_mm2 / max(1.0, ast_tie_prov_mm2), 3) if ast_tie_prov_mm2 > 0 else 99.0
+    dc_step = round(max(dc_hang, dc_tie), 3)
+    status = "PASS" if dc_step <= 1.0 else "FAIL"
+    return {
+        "active": step_h > 10.0,
+        "code_ref": "IRC:112-2020 Cl. 10.6 (Strut-and-Tie) & Cl. 10.3.4 (Shear-Friction)",
+        "cap_d_low_mm": round(d_low, 1),
+        "cap_d_high_mm": round(d_high, 1),
+        "cap_step_h_mm": round(step_h, 1),
+        "d_eff_low_mm": round(d_eff_low, 1),
+        "d_eff_high_mm": round(d_eff_high, 1),
+        "F_hang_kN": round(f_hang_kn, 1),
+        "ast_hang_req_mm2": round(ast_hang_req_mm2, 0),
+        "ast_hang_prov_mm2": round(ast_hang_prov_mm2, 0),
+        "dc_hanger": dc_hang,
+        "F_tie_kN": round(f_tie_kn, 1),
+        "ast_tie_req_mm2": round(ast_tie_req_mm2, 0),
+        "ast_tie_prov_mm2": round(ast_tie_prov_mm2, 0),
+        "dc_step_tie": dc_tie,
+        "has_dedicated_hanger": has_dedicated_hanger,
+        "has_dedicated_u_bar": has_dedicated_u_bar,
+        "dc_step": dc_step,
+        "status": status,
+        "recommended_template_id": "PC-05",
+    }
+
+
 # =============================================================================
 # 2. TRUE 3D SPRAYED REBAR ARRAY CROSS-SECTION SLICER (`Ast_prov(x)` & `Asv/s_prov(x)`)
 # =============================================================================
@@ -573,7 +672,7 @@ def _component_section_meta(
         return {"axis": "z", "s0": 0.0, "s1": wh, "z_split": 0.0, "divisor": 1.0, "unit": "mm²/well"}
     if cid == "pile_cap":
         pc_x = float(p.get("pcX", 5400))
-        pc_d = float(p.get("pcD", 1600))
+        pc_d = float(p.get("pcD", 1800))
         pc_y_m = max(1.0, float(p.get("pcY", 9000)) / 1000.0)
         return {"axis": "x", "s0": -0.5 * pc_x, "s1": 0.5 * pc_x, "z_split": 0.50 * pc_d, "divisor": pc_y_m, "unit": "mm²/m", "z_lo": 0.0, "z_hi": pc_d}
     # open_footing
@@ -694,14 +793,14 @@ def slice_spray_groups_ast_at_station(
         scale_cnt = float(sprayed_cnt) / max(1.0, float(len(polys)))
 
         if (
-            role in ("bulb_link", "end_burst", "tf_hairpin", "shear_loop", "bearing_mesh")
+            role in ("bulb_link", "end_burst", "tf_hairpin", "shear_loop", "bearing_mesh", "ped_cage", "step_u_bar", "step_hanger")
             or (studio_comp == "psci_girder" and role == "haunch")
             or (studio_comp in ("open_footing", "pile_cap") and role == "skin")
         ):
-            # Local confinement / flange hairpins / bearing mesh / anchorage bursting spirals / vertical stem starter dowels
+            # Local confinement / flange hairpins / bearing mesh / anchorage bursting spirals / pedestal & step-riser cages
             continue
 
-        if role in ("tie", "diamond_tie", "link"):
+        if role in ("tie", "tie_high", "tie_low", "diamond_tie", "link"):
             # Skip longitudinal distribution/binder bars accidentally sharing role="link" (e.g. D2/PD2 deck long. bars)
             # Keep only true transverse stirrups/ties/links (small spread along member axis) OR continuous helical spirals.
             is_spiral = len(polys) <= 4 and any(len(poly) >= 12 for poly in polys) and any(
@@ -929,8 +1028,14 @@ def _resolve_active_spray_groups_for_component(
         if not matched and bridge_comp_key and isinstance(auto_map.get(bridge_comp_key), dict):
             cand_ao = auto_map[bridge_comp_key]
             if str(cand_ao.get("studioComp") or (cand_ao.get("studioState") or {}).get("activeComp") or "") == studio_comp:
-                matched = cand_ao
-                is_auto_overlay = True
+                ao_lys = (cand_ao.get("studioState") or {}).get("layers") or cand_ao.get("layers") or []
+                skip_flat_ao = (
+                    preferred_template_id == "PC-05"
+                    and not any(isinstance(x, dict) and str(x.get("role") or "").lower() in ("main_high", "main_low", "step_hanger") for x in ao_lys)
+                )
+                if not skip_flat_ao:
+                    matched = cand_ao
+                    is_auto_overlay = True
         is_pref_builtin = False
         if not matched and preferred_template_id:
             cand_pref = get_builtin_by_id(str(preferred_template_id))
@@ -1360,17 +1465,40 @@ def evaluate_civil_nx_segment_ast(
     if pier_cap_eids:
         bins_pc = _query_elem_station_envelopes(pier_cap_eids, n_bins=7)
         if bins_pc and any(b["mu_pos"] + b["mu_neg"] + b["vu"] > 1.0 for b in bins_pc):
-            cap_w_mm = max(1600.0, float(getattr(spec, "pier_cap_w_m", 1.8)) * 1000.0)
-            cap_d_mm = max(1100.0, float(getattr(spec, "pier_cap_d_m", 1.4)) * 1000.0)
-            p_ov = {"capL": round(W_m * 1000.0), "capW": round(cap_w_mm), "capD": round(cap_d_mm)}
+            _geo_pc = _st1_raw.get("geometry_3d") if isinstance(_st1_raw.get("geometry_3d"), dict) else {}
+            _piers_pc = _geo_pc.get("piers") if isinstance(_geo_pc.get("piers"), list) else []
+            _stepped_pr = next((pr for pr in _piers_pc if isinstance(pr, dict) and float(pr.get("cap_step_m") or 0.0) > 0.01), None)
+            _step_h_mm = round(float(_stepped_pr.get("cap_step_m") or 0.0) * 1000.0) if _stepped_pr else 0.0
+            _is_step_pc = _step_h_mm > 10.0
+            cap_w_mm = max(1600.0, float((_stepped_pr.get("cap_w_long_m") if _stepped_pr else None) or getattr(spec, "pier_cap_w_m", 1.8)) * 1000.0)
+            cap_d_mm = max(1100.0, float((_stepped_pr.get("cap_h_m") if _stepped_pr else None) or getattr(spec, "pier_cap_d_m", 1.4)) * 1000.0)
+            p_ov: dict[str, Any] = {"capL": round(W_m * 1000.0), "capW": round(cap_w_mm), "capD": round(cap_d_mm)}
+            if _is_step_pc and _stepped_pr:
+                _brg_pc = _geo_pc.get("bearings") if isinstance(_geo_pc.get("bearings"), dict) else {}
+                _ped_def_m = float(_brg_pc.get("ped_h_m") or 0.30)
+                p_ov.update({
+                    "capStepH": _step_h_mm,
+                    "stepSide": str(_stepped_pr.get("step_side") or "right").strip().lower(),
+                    "pedHL": round(float(_stepped_pr.get("ped_h_left_m") or _ped_def_m) * 1000.0),
+                    "pedHR": round(float(_stepped_pr.get("ped_h_right_m") or _ped_def_m) * 1000.0),
+                    "pierTwinOff": round(float(_stepped_pr.get("pier_twin_offset_m") or _brg_pc.get("pier_twin_offset_m") or 0.65) * 1000.0),
+                })
             prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
-                "pier_cap", "pier_cap", p_ov, user_tpl_cfg=_user_tpl_cfg, payload_rebar_templates=_payload_rt
+                "pier_cap",
+                "pier_cap",
+                p_ov,
+                user_tpl_cfg=_user_tpl_cfg,
+                payload_rebar_templates=_payload_rt,
+                preferred_template_id="PC-05" if _is_step_pc else None,
             )
             ev_cache = evaluate_spray_groups_3d("pier_cap", prms, cov, sgroups, max_vis_per_instance=500)
+            # Always govern on reduced lower-bench effective depth `d_eff_low = capD_low - cov - 25`!
             d_eff = max(600.0, cap_d_mm - cov - 25.0)
             st_rows = []
+            max_vu_pc = 0.0
             for b_rec in bins_pc:
                 r = b_rec["ratio"]
+                max_vu_pc = max(max_vu_pc, float(b_rec["vu"] or 0.0))
                 mu_gov = max(b_rec["mu_pos"], b_rec["mu_neg"])
                 ast_req_top = calc_irc112_flex_ast_mm2(mu_gov, cap_w_mm, d_eff, fck_s, fy)
                 ast_req_bot = calc_irc112_flex_ast_mm2(0.35 * mu_gov, cap_w_mm, d_eff, fck_s, fy)
@@ -1399,17 +1527,27 @@ def evaluate_civil_nx_segment_ast(
                     "status": "PASS" if dc_seg <= 1.0 else "FAIL",
                     "note": "Cantilever Hogging Deficit!" if dc_top > 1.0 else ("Shear Deficit!" if dc_sh > 1.0 else "OK"),
                 })
-            comp_reports.append({
+            pc_rep: dict[str, Any] = {
                 "component_key": "pier_cap",
                 "studio_comp": "pier_cap",
-                "label": "Pier Cap Cantilever",
+                "label": "Pier Cap Cantilever (Stepped Transition)" if _is_step_pc else "Pier Cap Cantilever",
                 "template_used": tpl_lbl,
                 "params_used": prms,
                 "unit": "mm²/cap",
                 "worst_dc": round(max((x["dc"] for x in st_rows), default=0.0), 3),
                 "all_pass": all(x["status"] == "PASS" for x in st_rows),
                 "stations": st_rows,
-            })
+            }
+            if _is_step_pc:
+                step_chk = calc_irc112_stepped_pier_cap_check(
+                    max_vu_pc, float(prms.get("capL", W_m * 1000.0)), cap_w_mm, cap_d_mm, _step_h_mm,
+                    fck_mpa=fck_s, fy_mpa=fy, cov_mm=cov, groups_eval=ev_cache.get("groups_eval"), spray_groups=sgroups,
+                )
+                pc_rep["stepped_pier_cap_check"] = step_chk
+                pc_rep["worst_dc"] = round(max(float(pc_rep["worst_dc"]), float(step_chk["dc_step"])), 3)
+                if step_chk["status"] != "PASS":
+                    pc_rep["all_pass"] = False
+            comp_reports.append(pc_rep)
 
     # D. Pier Shaft / Wall Segment-by-Segment (0.0H Base .. 1.0H Top)
     if pier_col_eids:
@@ -1760,7 +1898,7 @@ def evaluate_civil_nx_segment_ast(
                     )
                     cap_d_mm = round(
                         float(fdims["cap_h_mm"]) if float(fdims["cap_h_mm"]) >= 800.0
-                        else max(1100.0, spec_ct, 1.25 * pile_dia_mm)
+                        else max(1500.0, spec_ct, 1.50 * pile_dia_mm)
                     )
                     pile_len_mm = round(
                         float(fdims["pile_len_mm"]) if float(fdims["pile_len_mm"]) >= 6000.0
@@ -2224,8 +2362,9 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
         )
         tpl_lbl = f"Live Layers ({studio_comp})"
     else:
+        pref_tpl_s = "PC-05" if (studio_comp == "pier_cap" and isinstance(params_in, dict) and float(params_in.get("capStepH") or 0.0) > 10.0) else None
         prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
-            studio_comp, bridge_comp, params_in, float(cover_in) if cover_in is not None else None, spray_in
+            studio_comp, bridge_comp, params_in, float(cover_in) if cover_in is not None else None, spray_in, preferred_template_id=pref_tpl_s
         )
     ev_cache = evaluate_spray_groups_3d(studio_comp, prms, cov, sgroups, max_vis_per_instance=500)
     meta = _component_section_meta(studio_comp, prms)
@@ -2381,7 +2520,7 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
     elif studio_comp == "abutment":
         b_fl, bw, d_eff = 1000.0, 1000.0, float(prms.get("abT", 950)) - cov - 16.0
     elif studio_comp == "pile_cap":
-        b_fl, bw, d_eff = 1000.0, 1000.0, float(prms.get("pcD", 1600)) - cov - 16.0
+        b_fl, bw, d_eff = 1000.0, 1000.0, float(prms.get("pcD", 1800)) - cov - 16.0
     elif studio_comp == "open_footing":
         b_fl, bw, d_eff = 1000.0, 1000.0, float(prms.get("ftD", 1200)) - cov - 16.0
     elif studio_comp == "pier_rect":
@@ -2609,6 +2748,22 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
         if float(punch_s["dc_punch"]) > out_studio["worst_dc"]:
             out_studio["worst_dc"] = float(punch_s["dc_punch"])
         if punch_s["status"] != "PASS":
+            out_studio["all_pass"] = False
+    elif studio_comp == "pier_cap" and float(prms.get("capStepH") or 0.0) > 10.0:
+        v_max_s = max((float(x.get("Vu_kN") or 0.0) for x in st_rows), default=vu_peak)
+        step_s = calc_irc112_stepped_pier_cap_check(
+            v_max_s,
+            float(prms.get("capL", 9200)),
+            float(prms.get("capW", 2600)),
+            float(prms.get("capD", 1500)),
+            float(prms.get("capStepH", 600)),
+            fck_mpa=fck, fy_mpa=fy, cov_mm=cov,
+            groups_eval=ev_cache.get("groups_eval"), spray_groups=sgroups,
+        )
+        out_studio["stepped_pier_cap_check"] = step_s
+        if float(step_s["dc_step"]) > out_studio["worst_dc"]:
+            out_studio["worst_dc"] = float(step_s["dc_step"])
+        if step_s["status"] != "PASS":
             out_studio["all_pass"] = False
     elif studio_comp == "well_caisson":
         wc_s = calc_irc78_well_cap_and_curb_checks(

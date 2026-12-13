@@ -637,6 +637,16 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
         L = float(p.get("capL", 8500))
         W = float(p.get("capW", 2100))
         D = float(p.get("capD", 1600))
+        stepH = max(0.0, float(p.get("capStepH", 0) or 0))
+        isStep = stepH > 10.0
+        isLeftStep = str(p.get("stepSide") or "right").strip().lower() == "left"
+        D_high = D + (stepH if isStep else 0.0)
+        D_left = D_high if isLeftStep else D
+        D_right = D if isLeftStep else D_high
+        pedHL = max(120.0, float(p.get("pedHL", 250) or 250))
+        pedHR = max(120.0, float(p.get("pedHR", 250) or 250))
+        twinOff = max(0.0, float(p.get("pierTwinOff", 0) or 0))
+        useTwin = isStep or twinOff > 50.0
         hl, hw = 0.5 * L, 0.5 * W
         dTip = max(750.0, round(0.52 * D))
         rHalf = 0.22 * L
@@ -644,54 +654,151 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
         fracT = _clamp((abs(xTipSec) - rHalf) / max(1.0, hl - rHalf), 0.0, 1.0)
         zSofTip = round(fracT * (D - dTip))
         dAtTip = D - zSofTip
-        elev_poly = [(-hl, D), (hl, D), (hl, D - dTip), (rHalf, 0.0), (-rHalf, 0.0), (-hl, D - dTip)]
         nPed = 4 if L >= 7500.0 else 3
-        pedH, pedW, pedL = 250.0, 650.0, min(650.0, round(W * 0.34))
+        pedW = 650.0
         spPed = (L - 1500.0) / max(1, nPed - 1)
         pedXs = [-0.5 * (nPed - 1) * spPed + i * spPed for i in range(nPed)]
-        ped_elev = [_rect_poly(px - 0.5 * pedW, D, px + 0.5 * pedW, D + pedH) for px in pedXs]
-        ped_plan = [_rect_poly(px - 0.5 * pedW, -0.5 * pedL, px + 0.5 * pedW, 0.5 * pedL) for px in pedXs]
+        if not useTwin:
+            pedH = pedHL
+            pedL = min(650.0, round(W * 0.34))
+            elev_poly = [(-hl, D), (hl, D), (hl, D - dTip), (rHalf, 0.0), (-rHalf, 0.0), (-hl, D - dTip)]
+            ped_elev = [_rect_poly(px - 0.5 * pedW, D, px + 0.5 * pedW, D + pedH) for px in pedXs]
+            ped_plan = [_rect_poly(px - 0.5 * pedW, -0.5 * pedL, px + 0.5 * pedW, 0.5 * pedL) for px in pedXs]
+            return {
+                "title": "TAPERED HAMMERHEAD PIER CAP + BEARING PEDESTALS",
+                "plan": {
+                    "title": "PLAN VIEW (PIER CAP TOP & BEARING PEDESTALS)",
+                    "uAxis": 0, "vAxis": 1,
+                    "outlines": [_rect_poly(-hl, -hw, hl, hw)],
+                    "dashed": [_rect_poly(-rHalf, -0.4 * W, rHalf, 0.4 * W)] + ped_plan,
+                    "dimsH": [
+                        {"a": -hl, "b": hl, "v": hw, "side": "top", "tier": 1, "lbl": f"CAP L = {_fmt_mm(L)}"},
+                        {"a": -rHalf, "b": rHalf, "v": -hw, "side": "bot", "tier": 1, "lbl": f"ROOT={_fmt_mm(2 * rHalf)}"},
+                    ],
+                    "dimsV": [{"a": -hw, "b": hw, "u": -hl, "side": "left", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
+                    "cutA": {"u": 0.0, "lbl": "A"}, "cutB": {"u": xTipSec, "lbl": "B"},
+                },
+                "elevation": {
+                    "title": "ELEVATION VIEW (TAPERED HAMMERHEAD & PEDESTALS)",
+                    "uAxis": 0, "vAxis": 2,
+                    "outlines": [elev_poly] + ped_elev, "dashed": [],
+                    "dimsH": [{"a": -hl, "b": hl, "v": D + pedH, "side": "top", "tier": 1, "lbl": f"CAP L = {_fmt_mm(L)}"}],
+                    "dimsV": [
+                        {"a": 0.0, "b": D, "u": -hl, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
+                        {"a": D - dTip, "b": D, "u": hl, "side": "right", "tier": 1, "lbl": f"TIP={_fmt_mm(dTip)}"},
+                        {"a": D, "b": D + pedH, "u": hl, "side": "right", "tier": 1, "lbl": f"PED={int(pedH)}"},
+                    ],
+                    "cutA": {"u": 0.0, "lbl": "A"}, "cutB": {"u": xTipSec, "lbl": "B"},
+                    "zonedAxisLen": L, "zonedU0": -hl,
+                },
+                "secA": {
+                    "title": "SECTION A-A (AT PIER SUPPORT ROOT)",
+                    "normalAxis": 0, "coordMm": 0.0, "bandMm": 220.0, "uAxis": 1, "vAxis": 2,
+                    "outlines": [_rect_poly(-hw, 0.0, hw, D), _rect_poly(-0.5 * pedL, D, 0.5 * pedL, D + pedH)], "voids": [],
+                    "dimsH": [{"a": -hw, "b": hw, "v": D + pedH, "side": "top", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
+                    "dimsV": [{"a": 0.0, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"D = {_fmt_mm(D)}"}],
+                },
+                "secB": {
+                    "title": "SECTION B-B (AT CANTILEVER TAPER)",
+                    "normalAxis": 0, "coordMm": xTipSec, "bandMm": 220.0, "uAxis": 1, "vAxis": 2,
+                    "outlines": [_rect_poly(-hw, zSofTip, hw, D)], "voids": [],
+                    "dimsH": [{"a": -hw, "b": hw, "v": D, "side": "top", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
+                    "dimsV": [{"a": zSofTip, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"d = {_fmt_mm(dAtTip)}"}],
+                    "forceChangeReason": f"Tapered cantilever depth reduces from {_fmt_mm(D)} mm (root) to {_fmt_mm(dAtTip)} mm",
+                },
+            }
+        pedL = min(600.0, max(280.0, round(0.44 * W - 120.0)))
+        effTwin = twinOff if twinOff > 50.0 else min(0.28 * W, max(350.0, 0.25 * W))
+        effTwin = min(effTwin, max(0.5 * pedL + 40.0, 0.5 * W - 0.5 * pedL - 60.0))
+        maxTopZ = max(D_left + pedHL, D_right + pedHR)
+        elev_poly = [(-hl, D_high), (hl, D_high), (hl, D - dTip), (rHalf, 0.0), (-rHalf, 0.0), (-hl, D - dTip)]
+        ped_elev_l = [_rect_poly(px - 0.5 * pedW, D_left, px + 0.5 * pedW, D_left + pedHL) for px in pedXs]
+        ped_elev_r = [_rect_poly(px - 0.5 * pedW, D_right, px + 0.5 * pedW, D_right + pedHR) for px in pedXs]
+        ped_plan_l = [_rect_poly(px - 0.5 * pedW, -effTwin - 0.5 * pedL, px + 0.5 * pedW, -effTwin + 0.5 * pedL) for px in pedXs]
+        ped_plan_r = [_rect_poly(px - 0.5 * pedW, effTwin - 0.5 * pedL, px + 0.5 * pedW, effTwin + 0.5 * pedL) for px in pedXs]
+        secA_cap = [(-hw, 0.0), (hw, 0.0), (hw, D_right), (0.0, D_right), (0.0, D_left), (-hw, D_left)] if isStep else _rect_poly(-hw, 0.0, hw, D)
+        secB_cap = [(-hw, zSofTip), (hw, zSofTip), (hw, D_right), (0.0, D_right), (0.0, D_left), (-hw, D_left)] if isStep else _rect_poly(-hw, zSofTip, hw, D)
         return {
-            "title": "TAPERED HAMMERHEAD PIER CAP + BEARING PEDESTALS",
+            "title": "STEPPED-SEAT TRANSITION PIER CAP + TWIN BEARING PEDESTALS" if isStep else "TWIN-SEAT HAMMERHEAD PIER CAP + BEARING PEDESTALS",
             "plan": {
-                "title": "PLAN VIEW (PIER CAP TOP & BEARING PEDESTALS)",
+                "title": "PLAN VIEW (STEPPED BENCH LINE & TWIN PEDESTAL ROWS)" if isStep else "PLAN VIEW (PIER CAP TOP & TWIN PEDESTAL ROWS)",
                 "uAxis": 0, "vAxis": 1,
                 "outlines": [_rect_poly(-hl, -hw, hl, hw)],
-                "dashed": [_rect_poly(-rHalf, -0.4 * W, rHalf, 0.4 * W)] + ped_plan,
+                "dashed": [_rect_poly(-rHalf, -0.4 * W, rHalf, 0.4 * W)] + ([[(-hl, 0.0), (hl, 0.0)]] if isStep else []) + ped_plan_l + ped_plan_r,
                 "dimsH": [
                     {"a": -hl, "b": hl, "v": hw, "side": "top", "tier": 1, "lbl": f"CAP L = {_fmt_mm(L)}"},
                     {"a": -rHalf, "b": rHalf, "v": -hw, "side": "bot", "tier": 1, "lbl": f"ROOT={_fmt_mm(2 * rHalf)}"},
                 ],
-                "dimsV": [{"a": -hw, "b": hw, "u": -hl, "side": "left", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
+                "dimsV": [
+                    {"a": -hw, "b": hw, "u": -hl, "side": "left", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"},
+                    {"a": -effTwin, "b": effTwin, "u": hl, "side": "right", "tier": 1, "lbl": f"BRG C/C={_fmt_mm(2 * effTwin)}"},
+                ],
                 "cutA": {"u": 0.0, "lbl": "A"}, "cutB": {"u": xTipSec, "lbl": "B"},
             },
             "elevation": {
-                "title": "ELEVATION VIEW (TAPERED HAMMERHEAD & PEDESTALS)",
+                "title": "ELEVATION VIEW (STEPPED TRANSITION CAP & DUAL PEDESTALS)" if isStep else "ELEVATION VIEW (HAMMERHEAD & TWIN PEDESTALS)",
                 "uAxis": 0, "vAxis": 2,
-                "outlines": [elev_poly] + ped_elev, "dashed": [],
-                "dimsH": [{"a": -hl, "b": hl, "v": D + pedH, "side": "top", "tier": 1, "lbl": f"CAP L = {_fmt_mm(L)}"}],
-                "dimsV": [
-                    {"a": 0.0, "b": D, "u": -hl, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
-                    {"a": D - dTip, "b": D, "u": hl, "side": "right", "tier": 1, "lbl": f"TIP={_fmt_mm(dTip)}"},
-                    {"a": D, "b": D + pedH, "u": hl, "side": "right", "tier": 1, "lbl": f"PED={int(pedH)}"},
-                ],
+                "outlines": [elev_poly] + ped_elev_l + ped_elev_r,
+                "dashed": [[(-hl, D), (hl, D)]] if isStep else [],
+                "dimsH": [{"a": -hl, "b": hl, "v": maxTopZ, "side": "top", "tier": 1, "lbl": f"CAP L = {_fmt_mm(L)}"}],
+                "dimsV": (
+                    [
+                        {"a": 0.0, "b": D_high, "u": -hl, "side": "left", "tier": 1, "lbl": f"D_HI={_fmt_mm(D_high)}"},
+                        {"a": 0.0, "b": D, "u": -hl, "side": "left", "tier": 2, "lbl": f"D_LO={_fmt_mm(D)}"},
+                        {"a": D, "b": D_high, "u": hl, "side": "right", "tier": 1, "lbl": f"STEP={_fmt_mm(stepH)}"},
+                        {"a": D - dTip, "b": D, "u": hl, "side": "right", "tier": 2, "lbl": f"TIP={_fmt_mm(dTip)}"},
+                    ]
+                    if isStep else
+                    [
+                        {"a": 0.0, "b": D, "u": -hl, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
+                        {"a": D - dTip, "b": D, "u": hl, "side": "right", "tier": 1, "lbl": f"TIP={_fmt_mm(dTip)}"},
+                        {"a": D, "b": D + max(pedHL, pedHR), "u": hl, "side": "right", "tier": 1, "lbl": f"PED={int(max(pedHL, pedHR))}"},
+                    ]
+                ),
                 "cutA": {"u": 0.0, "lbl": "A"}, "cutB": {"u": xTipSec, "lbl": "B"},
                 "zonedAxisLen": L, "zonedU0": -hl,
             },
             "secA": {
-                "title": "SECTION A-A (AT PIER SUPPORT ROOT)",
+                "title": "SECTION A-A (STEPPED BENCH ROOT & TWIN PEDESTALS)" if isStep else "SECTION A-A (PIER SUPPORT ROOT & TWIN PEDESTALS)",
                 "normalAxis": 0, "coordMm": 0.0, "bandMm": 220.0, "uAxis": 1, "vAxis": 2,
-                "outlines": [_rect_poly(-hw, 0.0, hw, D), _rect_poly(-0.5 * pedL, D, 0.5 * pedL, D + pedH)], "voids": [],
-                "dimsH": [{"a": -hw, "b": hw, "v": D + pedH, "side": "top", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
-                "dimsV": [{"a": 0.0, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"D = {_fmt_mm(D)}"}],
+                "outlines": [
+                    secA_cap,
+                    _rect_poly(-effTwin - 0.5 * pedL, D_left, -effTwin + 0.5 * pedL, D_left + pedHL),
+                    _rect_poly(effTwin - 0.5 * pedL, D_right, effTwin + 0.5 * pedL, D_right + pedHR),
+                ],
+                "voids": [],
+                "dimsH": [
+                    {"a": -hw, "b": hw, "v": maxTopZ, "side": "top", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"},
+                    {"a": -effTwin, "b": effTwin, "v": 0.0, "side": "bot", "tier": 1, "lbl": f"BRG C/C={_fmt_mm(2 * effTwin)}"},
+                ],
+                "dimsV": (
+                    [
+                        {"a": 0.0, "b": D_left, "u": -hw, "side": "left", "tier": 1, "lbl": f"D_L={_fmt_mm(D_left)}"},
+                        {"a": 0.0, "b": D_right, "u": hw, "side": "right", "tier": 1, "lbl": f"D_R={_fmt_mm(D_right)}"},
+                        {"a": D, "b": D_high, "u": hw, "side": "right", "tier": 2, "lbl": f"STEP={_fmt_mm(stepH)}"},
+                    ]
+                    if isStep else
+                    [{"a": 0.0, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"D = {_fmt_mm(D)}"}]
+                ),
             },
             "secB": {
-                "title": "SECTION B-B (AT CANTILEVER TAPER)",
+                "title": "SECTION B-B (STEPPED CANTILEVER TAPER)" if isStep else "SECTION B-B (AT CANTILEVER TAPER)",
                 "normalAxis": 0, "coordMm": xTipSec, "bandMm": 220.0, "uAxis": 1, "vAxis": 2,
-                "outlines": [_rect_poly(-hw, zSofTip, hw, D)], "voids": [],
-                "dimsH": [{"a": -hw, "b": hw, "v": D, "side": "top", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
-                "dimsV": [{"a": zSofTip, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"d = {_fmt_mm(dAtTip)}"}],
-                "forceChangeReason": f"Tapered cantilever depth reduces from {_fmt_mm(D)} mm (root) to {_fmt_mm(dAtTip)} mm",
+                "outlines": [secB_cap], "voids": [],
+                "dimsH": [{"a": -hw, "b": hw, "v": D_high, "side": "top", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
+                "dimsV": (
+                    [
+                        {"a": zSofTip, "b": D_left, "u": -hw, "side": "left", "tier": 1, "lbl": f"d_L={_fmt_mm(D_left - zSofTip)}"},
+                        {"a": zSofTip, "b": D_right, "u": hw, "side": "right", "tier": 1, "lbl": f"d_R={_fmt_mm(D_right - zSofTip)}"},
+                    ]
+                    if isStep else
+                    [{"a": zSofTip, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"d = {_fmt_mm(dAtTip)}"}]
+                ),
+                "forceChangeReason": (
+                    f"Stepped transition cap: low bench {_fmt_mm(D)} mm / raised bench {_fmt_mm(D_high)} mm (step {_fmt_mm(stepH)} mm)"
+                    if isStep else
+                    f"Tapered cantilever depth reduces from {_fmt_mm(D)} mm (root) to {_fmt_mm(dAtTip)} mm"
+                ),
             },
         }
 
@@ -775,14 +882,15 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
     if cid == "pile_cap":
         pcX = float(p.get("pcX", 5400))
         pcY = float(p.get("pcY", 5400))
-        pcD = float(p.get("pcD", 1600))
+        pcD = float(p.get("pcD", 1800))
         pDia = float(p.get("pileDia", 1200))
         real_pile_len = float(p.get("pileLen", 3200))
         vis_pile_len = min(real_pile_len, 3200.0)
         is_pile_trunc = real_pile_len > vis_pile_len + 1.0
         hx, hy, pr = 0.5 * pcX, 0.5 * pcY, 0.5 * pDia
-        poX = max(0.0, min(1.25 * pDia, hx - 0.85 * pDia))
-        poY = max(0.0, min(1.25 * pDia, hy - 0.85 * pDia))
+        edge_p = max(0.5 * pDia + 150.0, 0.625 * pDia)
+        poX = max(0.0, min(1.5 * pDia, hx - edge_p))
+        poY = max(0.0, min(1.5 * pDia, hy - edge_p))
         if poX < 0.65 * pDia:
             poX = 0.0
         if poY < 0.65 * pDia:
@@ -795,7 +903,7 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
         ]
         uniqX = sorted({round(c[0], 1) for c in centers})
         uniqY = sorted({round(c[1], 1) for c in centers})
-        z_embed = min(150.0, 0.25 * pcD)
+        z_embed = min(75.0, 0.25 * pcD)
         elev_out = [_rect_poly(-hx, 0.0, hx, pcD)] + [_rect_poly(cx - pr, -vis_pile_len, cx + pr, 0.0) for cx in uniqX]
         elev_dash = [_rect_poly(cx - pr, 0.0, cx + pr, z_embed) for cx in uniqX]
         break_lines_h = [{"u0": cx - pr, "u1": cx + pr, "v": -vis_pile_len} for cx in uniqX] if is_pile_trunc else []
@@ -1612,11 +1720,11 @@ def _layer_for_role(role: str, color_role: str = "") -> str:
     r = str(role or "").lower()
     if r == "pt_tendon":
         return "PT_DUCT"
-    if r in ("tie", "diamond_tie", "bulb_link", "end_burst", "link", "ped_cage", "cap_grid", "hinge_hoop", "chair_link", "ped_tie", "rad_link", "cap_tie", "jack_mesh"):
+    if r in ("tie", "tie_high", "tie_low", "step_hanger", "diamond_tie", "bulb_link", "end_burst", "link", "ped_cage", "cap_grid", "hinge_hoop", "chair_link", "ped_tie", "rad_link", "cap_tie", "jack_mesh"):
         return "REBAR_STIRRUP"
-    if r in ("top_bar", "deck_cont"):
+    if r in ("top_bar", "deck_cont", "main_high", "main_low"):
         return "REBAR_TOP_DASH"
-    if r in ("deck_tr", "curtailed", "inner_ring", "cb_long", "wall_dist", "dw_dist"):
+    if r in ("deck_tr", "curtailed", "inner_ring", "cb_long", "wall_dist", "dw_dist", "step_u_bar"):
         return "REBAR_SEC"
     if r in ("skin", "haunch", "cb_loop", "curb_diag"):
         return "REBAR_SKIN"

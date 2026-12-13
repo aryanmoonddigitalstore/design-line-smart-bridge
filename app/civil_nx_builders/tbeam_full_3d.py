@@ -37,6 +37,8 @@ from app.civil_nx_builders.common import (
     table_rows,
     to_float,
 )
+from app.component_shape_settings import resolve_pile_code_geometry
+from app.survey_intake import irc78_manual_scour, is_rock_soil
 
 
 def _db_sect(name: str, shape: str, vs: list[float], pt: str = "CT", v_off: float = 0.0) -> dict[str, Any]:
@@ -335,16 +337,30 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
     z_ped_top = round(z_soffit - brg_h, 4)
     z_cap_top = round(z_ped_top - ped_h, 4)
 
+    _hyd_sp_tb = dict(spec.hydraulics or {})
+    _is_rock_tb = is_rock_soil(spec.soil_key)
     hfl_rl = (
         hs.get("hfl_rl_m")
         if hs.get("hfl_rl_m") is not None
-        else (hs.get("hfl_m") if hs.get("hfl_m") is not None else spec.hydraulics.get("hfl_rl_m"))
+        else (hs.get("hfl_m") if hs.get("hfl_m") is not None else (_hyd_sp_tb.get("hfl_rl_m") if _hyd_sp_tb.get("hfl_rl_m") is not None else _hyd_sp_tb.get("hfl")))
     )
     z_hfl = round(float(hfl_rl) - frl_ref, 4) if (spec.river and hfl_rl is not None) else round(-max(2.5, spec.H_m * 0.45), 4)
-    pier_scour_rl = hs.get("pier_scour_rl_m")
-    abut_scour_rl = hs.get("abut_scour_rl_m")
-    z_pier_msl_def = round(float(pier_scour_rl) - frl_ref, 4) if pier_scour_rl is not None else round(-(spec.H_m + max(2.5, spec.scour_m)), 4)
-    z_abut_msl_def = round(float(abut_scour_rl) - frl_ref, 4) if abut_scour_rl is not None else round(-(spec.H_m * 0.75 + max(1.8, spec.scour_m * 0.65)), 4)
+    pier_scour_rl = hs.get("pier_scour_rl_m") if hs.get("pier_scour_rl_m") is not None else _hyd_sp_tb.get("pier_scour_rl_m")
+    abut_scour_rl = hs.get("abut_scour_rl_m") if hs.get("abut_scour_rl_m") is not None else _hyd_sp_tb.get("abut_scour_rl_m")
+    if (not spec.river) or _is_rock_tb:
+        z_pier_msl_def = round(-spec.H_m, 4)
+        z_abut_msl_def = round(-spec.H_m, 4)
+    else:
+        _bed_ref_tb = float(hs.get("deepest_bed_rl_m") if hs.get("deepest_bed_rl_m") is not None else (frl_ref - spec.H_m))
+        _hfl_ref_tb = float(hfl_rl) if hfl_rl is not None else (_bed_ref_tb + max(2.0, spec.H_m * 0.45))
+        _man_tb = irc78_manual_scour(
+            spec.scour_m, _bed_ref_tb, _hfl_ref_tb,
+            n_spans=len(spec.span_lengths_m), abut_type=spec.abutment_type, soil=spec.soil_key, is_river=True,
+        )
+        _p_rl_tb = float(pier_scour_rl) if pier_scour_rl is not None else _man_tb["pier_msl_m"]
+        _a_rl_tb = float(abut_scour_rl) if abut_scour_rl is not None else _man_tb["abut_msl_m"]
+        z_pier_msl_def = round(_p_rl_tb - frl_ref, 4)
+        z_abut_msl_def = round(_a_rl_tb - frl_ref, 4)
 
     end_xg_h = round(max(0.60, D_tot - ds - 0.12), 3)
     int_xg_h = round(max(0.50, D_tot - ds - 0.30), 3)
@@ -739,10 +755,13 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
         fix_long_x: bool,
         fix_trans_y: bool,
         embed_bot_nid: int | None = None,
+        zb_top: float | None = None,
     ) -> int:
         nonlocal elnk_seq
-        n_brg_top = get_node(x_gl, y_gl, z_soffit)
-        n_ped_top = get_node(x_gl, y_gl, z_ped_top)
+        zb_eff = round(float(zb_top), 4) if zb_top is not None else z_soffit
+        zp_eff = round(zb_eff - brg_h, 4)
+        n_brg_top = get_node(x_gl, y_gl, zb_eff)
+        n_ped_top = get_node(x_gl, y_gl, zp_eff)
         add_rigd(deck_master_nid, n_brg_top, 111111, "RIG_BRG")
         pe = add_beam(cap_top_nid, n_ped_top, mat=2, sect=4, angle=-skew_deg)
         all_ped_eids.append(pe)
@@ -792,12 +811,31 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
         n_wells: int = 1,
         well_sect_id: int = 11,
         well_bucket: list[int] | None = None,
+        ovh_mm: float | None = None,
+        spacing_factor: float | None = None,
+        custom_pitch_m: float = 0.0,
     ) -> tuple[list[float], list[list[float]]]:
         """Build 3D SOLID Pile Cap / Open Footing / Well Cap + Piles, Hollow Well Caissons, or Tributary Winkler Springs (< Scour MSL)."""
-        pitch_u = max(2.5 * d_pile, min(3.2 * d_pile, (cap_w_u - 1.2 * d_pile) / max(1, n_long - 1))) if n_long > 1 else 0.0
-        pitch_v = max(2.5 * d_pile, min(3.4 * d_pile, (cap_l_v - 1.2 * d_pile) / max(1, n_trans - 1))) if n_trans > 1 else 0.0
-        u_piles = [round((ix - 0.5 * (n_long - 1)) * pitch_u, 4) for ix in range(n_long)] if fnd_kind == "pile" else []
-        v_piles = [round((iy - 0.5 * (n_trans - 1)) * pitch_v, 4) for iy in range(n_trans)] if fnd_kind == "pile" else []
+        if fnd_kind == "pile":
+            _pcg_tb = resolve_pile_code_geometry(
+                pile_dia_mm=d_pile * 1000.0,
+                soil=spec.soil_key,
+                overhang_mm=(ovh_mm if (ovh_mm and ovh_mm > 0.0) else getattr(spec, "pile_edge_overhang_mm", 150.0)),
+                spacing_factor=(spacing_factor if (spacing_factor and spacing_factor > 0.0) else getattr(spec, "pile_spacing_factor", 3.0)),
+                n_long=max(1, int(n_long)),
+                n_trans=max(1, int(n_trans)),
+                custom_sp_long_mm=float(custom_pitch_m or 0.0) * 1000.0,
+                custom_sp_trans_mm=float(custom_pitch_m or 0.0) * 1000.0,
+            )
+            pitch_u = _pcg_tb["s_long_m"] if n_long > 1 else 0.0
+            pitch_v = _pcg_tb["s_trans_m"] if n_trans > 1 else 0.0
+            cap_w_u = max(cap_w_u, (max(1, n_long) - 1) * pitch_u + 2.0 * _pcg_tb["edge_m"])
+            cap_l_v = max(cap_l_v, (max(1, n_trans) - 1) * pitch_v + 2.0 * _pcg_tb["edge_m"])
+            u_piles = [round((ix - 0.5 * (n_long - 1)) * pitch_u, 4) for ix in range(n_long)]
+            v_piles = [round((iy - 0.5 * (n_trans - 1)) * pitch_v, 4) for iy in range(n_trans)]
+        else:
+            u_piles = []
+            v_piles = []
 
         v_wells: list[float] = []
         if fnd_kind == "well":
@@ -920,12 +958,46 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
     # ---- B1. Intermediate Piers P1 .. P_{n_spans-1} (Channel-Aligned!) ----
     g3d_piers = list(g3d.get("piers") or [])
     raw_p_dict = dict((spec.stage1_raw or {}).get("P") or {})
+    _pier_seat_specs_tb = list(getattr(spec, "pier_seat_specs", None) or [])
     for p_i in range(1, n_spans):
         s_left = span_station_info[p_i - 1]
         s_right = span_station_info[p_i]
         x_pier = s_left["x_c2c_end"]
         gp = g3d_piers[p_i - 1] if p_i - 1 < len(g3d_piers) else {}
         gf = dict(gp.get("foundation") or {})
+        p_seat = dict(_pier_seat_specs_tb[p_i - 1]) if (p_i - 1 < len(_pier_seat_specs_tb) and isinstance(_pier_seat_specs_tb[p_i - 1], dict)) else {}
+
+        # K-249: Per-row bearing soffit & pier cap seat elevations (supports stepped-seat transition piers!)
+        if p_seat.get("z_soffit_left_m") is not None and p_seat.get("z_soffit_right_m") is not None:
+            zb_left_row = round(float(p_seat["z_soffit_left_m"]) - frl_ref, 4)
+            zb_right_row = round(float(p_seat["z_soffit_right_m"]) - frl_ref, 4)
+            # Keep anchored cleanly to model z_deck = 0 when absolute FRL differs slightly
+            if abs(min(zb_left_row, zb_right_row) - z_soffit) > 2.5:
+                _dl_sp = float(p_seat.get("left_D_m") or D_tot)
+                _dr_sp = float(p_seat.get("right_D_m") or D_tot)
+                zb_left_row = round(-_dl_sp, 4)
+                zb_right_row = round(-_dr_sp, 4)
+        else:
+            zb_left_row = z_soffit
+            zb_right_row = z_soffit
+
+        _cap_step_tb = round(max(0.0, float(p_seat.get("cap_step_m") or 0.0)), 4)
+        _step_side_tb = str(p_seat.get("step_side") or "none").strip().lower()
+        _is_stepped_tb = bool(p_seat.get("is_stepped_cap")) and _cap_step_tb > 0.02
+        _ped_h_low_tb = min(
+            ped_h,
+            float(p_seat.get("ped_h_left_m") or ped_h),
+            float(p_seat.get("ped_h_right_m") or ped_h),
+        ) if _is_stepped_tb else ped_h
+        z_cap_top_low = round(min(zb_left_row, zb_right_row) - brg_h - max(0.20, _ped_h_low_tb), 4)
+        z_cap_top_high = round(min(max(zb_left_row, zb_right_row) - brg_h - 0.15, z_cap_top_low + _cap_step_tb), 4) if _is_stepped_tb else z_cap_top_low
+        if z_cap_top_high < z_cap_top_low + 0.02:
+            z_cap_top_high = z_cap_top_low
+            _is_stepped_tb = False
+            _cap_step_tb = 0.0
+        z_cap_top_left_row = z_cap_top_high if (_is_stepped_tb and _step_side_tb == "left") else z_cap_top_low
+        z_cap_top_right_row = z_cap_top_high if (_is_stepped_tb and _step_side_tb == "right") else z_cap_top_low
+        z_cap_top_here = z_cap_top_low
 
         # Honor per-pier support_levels (K-104/K-108: gl_m, founding_rl_m, cap_top_rl_m, scour_rl_m)
         p_lbl = f"P{p_i}"
@@ -938,13 +1010,27 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
             sl_pier = dict(spec.support_levels[p_i])
 
         gl_rl = float(sl_pier.get("gl_m") if sl_pier.get("gl_m") is not None else (gp.get("gl_m") or (frl_ref - spec.H_m)))
-        z_col_top = round(z_cap_top - h_pier_cap, 4)
+        z_col_top = round(z_cap_top_here - h_pier_cap, 4)
         z_bed_p = min(z_col_top - 1.5, round(gl_rl - frl_ref, 4))
         _has_man_pft = to_float(raw_p_dict.get("pfT")) is not None and (to_float(raw_p_dict.get("pfT")) or 0.0) >= 0.30
+        eff_nl_p = min(8, max(1, int(spec.pier_pile_n_long)))
+        eff_nt_p = min(10, max(3 if (spec.pier_type == "wall" and w_pier_wall >= 5.2) else 2, int(spec.pier_pile_n_trans)))
+        _pcg_p_tb = resolve_pile_code_geometry(
+            pile_dia_mm=d_pier_pile * 1000.0,
+            soil=spec.soil_key,
+            overhang_mm=(getattr(spec, "pier_pile_ovh_mm", 0.0) or getattr(spec, "pile_edge_overhang_mm", 150.0)),
+            spacing_factor=getattr(spec, "pile_spacing_factor", 3.0),
+            n_long=eff_nl_p,
+            n_trans=eff_nt_p,
+            custom_sp_long_mm=float(getattr(spec, "pier_pile_pitch_m", 0.0) or 0.0) * 1000.0,
+            custom_sp_trans_mm=float(getattr(spec, "pier_pile_pitch_m", 0.0) or 0.0) * 1000.0,
+        )
         t_pcap = max(
             0.80,
             float(spec.pier_cap_thk_m) if _has_man_pft else float(gf.get("cap_h_m") or gf.get("cap_thk_m") or spec.pier_cap_thk_m),
         )
+        if spec.pier_fnd_kind == "pile" and not _has_man_pft:
+            t_pcap = max(t_pcap, _pcg_p_tb["tc_min_m"])
 
         pier_fnd_rl = sl_pier.get("founding_rl_m")
         if pier_fnd_rl is None:
@@ -954,7 +1040,12 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
             pier_cap_top_rl = gp.get("cap_top_rl_m") if gp.get("cap_top_rl_m") is not None else gf.get("cap_top_rl_m")
         is_man_pier_h = bool(sl_pier.get("is_manual_pier_h") or gp.get("is_manual_pier_h"))
         scour_rl_p = sl_pier.get("scour_rl_m")
-        z_pier_msl_here = round(float(scour_rl_p) - frl_ref, 4) if scour_rl_p is not None else z_pier_msl_def
+        if (not spec.river) or _is_rock_tb:
+            z_pier_msl_here = z_bed_p
+        elif scour_rl_p is not None:
+            z_pier_msl_here = round(float(scour_rl_p) - frl_ref, 4)
+        else:
+            z_pier_msl_here = z_pier_msl_def
 
         if spec.pier_fnd_kind in ("open", "raft"):
             if pier_cap_top_rl is not None and is_man_pier_h:
@@ -997,43 +1088,43 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
         pcap_nodes: dict[float, int] = {}
         prev_pc = None
         for vf in v_cap_pts:
-            cn = get_node(*map_chan(x_pier, 0.0, vf, z_cap_top))
+            cn = get_node(*map_chan(x_pier, 0.0, vf, z_cap_top_here))
             pcap_nodes[vf] = cn
             if prev_pc is not None:
                 pier_cap_eids.append(add_beam(prev_pc, cn, mat=2, sect=5))
             prev_pc = cn
 
-        # Connect bearings (Twin rows if simply-supported; Single row if continuous)
+        # Connect bearings (Twin rows if simply-supported with per-row stepped-cap seat RLs; Single row if continuous)
         if spec.continuous:
             for g_num, (j_g, yg) in enumerate(zip(girder_j_indices, girder_y), start=1):
                 vf = round(yg * sec_sk, 4)
-                xg_b, yg_b, _ = map_skew_road(x_pier, yg, z_cap_top)
+                xg_b, yg_b, _ = map_skew_road(x_pier, yg, z_cap_top_here)
                 add_bearing_and_pedestal(
                     deck_top_nid[(s_left["i_brg_r"], j_g)], pcap_nodes[vf],
                     xg_b, yg_b, fix_long_x=(p_i == 1), fix_trans_y=(g_num == c_g_num),
+                    zb_top=min(zb_left_row, zb_right_row),
                 )
         else:
-            for x_brg_row, i_st_row, is_fixed_row in (
-                (s_left["x_brg_r"], s_left["i_brg_r"], True),
-                (s_right["x_brg_l"], s_right["i_brg_l"], p_i == 1),
+            for x_brg_row, i_st_row, is_fixed_row, zb_row, z_cap_row in (
+                (s_left["x_brg_r"], s_left["i_brg_r"], True, zb_left_row, z_cap_top_left_row),
+                (s_right["x_brg_l"], s_right["i_brg_l"], p_i == 1, zb_right_row, z_cap_top_right_row),
             ):
                 for g_num, (j_g, yg) in enumerate(zip(girder_j_indices, girder_y), start=1):
                     vf = round(yg * sec_sk, 4)
-                    xg_b, yg_b, _ = map_skew_road(x_brg_row, yg, z_cap_top)
-                    n_cap_brg = get_node(xg_b, yg_b, z_cap_top)
+                    xg_b, yg_b, _ = map_skew_road(x_brg_row, yg, z_cap_row)
+                    n_cap_brg = get_node(xg_b, yg_b, z_cap_row)
                     add_rigd(pcap_nodes[vf], n_cap_brg, 111111, "RIG_PIER_CAP")
                     add_bearing_and_pedestal(
                         deck_top_nid[(i_st_row, j_g)], n_cap_brg,
                         xg_b, yg_b, fix_long_x=is_fixed_row, fix_trans_y=(g_num == c_g_num),
+                        zb_top=zb_row,
                     )
 
-        # Pier Foundation + Coupler Stubs + Pier Shafts (respect spec.pier_foot_b_m / l_m for open/raft; no pile-grid inflation!)
-        eff_nl_p = min(8, max(2, int(spec.pier_pile_n_long)))
-        eff_nt_p = min(10, max(3 if (spec.pier_type == "wall" and w_pier_wall >= 5.2) else 2, int(spec.pier_pile_n_trans)))
+        # Pier Foundation + Coupler Stubs + Pier Shafts (K-250: IRC:78 Cl. 709 exact code pile cap sizing, ZERO +2.0D inflation!)
         _has_man_pfb = (to_float(raw_p_dict.get("pfB")) or 0.0) >= 1.0
         _has_man_pfl = (to_float(raw_p_dict.get("pfL")) or 0.0) >= 1.0
-        _base_pfb = float(spec.pier_foot_b_m) if (_has_man_pfb and spec.pier_foot_b_m >= 1.0) else float(gf.get("cap_w_long_m") or spec.pier_foot_b_m or 4.2)
-        _base_pfl = float(spec.pier_foot_l_m) if (_has_man_pfl and spec.pier_foot_l_m >= 1.0) else float(gf.get("cap_l_trans_m") or spec.pier_foot_l_m or 6.8)
+        _base_pfb = float(spec.pier_foot_b_m) if (_has_man_pfb and spec.pier_foot_b_m >= 1.0) else float(gf.get("cap_w_long_m") or spec.pier_foot_b_m or (0.0 if spec.pier_fnd_kind == "pile" else 4.2))
+        _base_pfl = float(spec.pier_foot_l_m) if (_has_man_pfl and spec.pier_foot_l_m >= 1.0) else float(gf.get("cap_l_trans_m") or spec.pier_foot_l_m or (0.0 if spec.pier_fnd_kind == "pile" else 6.8))
         if spec.pier_fnd_kind in ("open", "raft"):
             cap_w_p = max(_base_pfb, (t_pier_wall + 1.2) if spec.pier_type in ("wall", "hammer") else (d_pier_col + 1.2))
             cap_l_p = max(_base_pfl, 2.0 * shaft_half_v + 1.0, max((abs(v) for v in v_cols), default=0.0) * 2.0 + d_pier_col + 1.0)
@@ -1041,8 +1132,17 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
             cap_w_p = max(_base_pfb, d_pier_well + 0.60, w_pier_cap + 0.60)
             cap_l_p = max(_base_pfl, n_pier_wells * d_pier_well + max(0, n_pier_wells - 1) * 0.8 + 0.60, max((abs(v) for v in v_cols), default=0.0) * 2.0 + 2.0)
         else:
-            cap_w_p = max(_base_pfb, (t_pier_wall + 1.6) if spec.pier_type in ("wall", "hammer") else 0.0, (eff_nl_p - 1) * 3.0 * d_pier_pile + 2.0 * d_pier_pile)
-            cap_l_p = max(_base_pfl, 2.0 * shaft_half_v + 1.20, max((abs(v) for v in v_cols), default=0.0) * 2.0 + 2.4, (eff_nt_p - 1) * 3.0 * d_pier_pile + 2.0 * d_pier_pile)
+            cap_w_p = max(
+                _base_pfb,
+                (t_pier_wall + 0.60) if spec.pier_type in ("wall", "hammer") else (d_pier_col + 0.60),
+                _pcg_p_tb["cap_w_min_m"],
+            )
+            cap_l_p = max(
+                _base_pfl,
+                2.0 * shaft_half_v + 0.60,
+                max((abs(v) for v in v_cols), default=0.0) * 2.0 + d_pier_col + 0.60,
+                _pcg_p_tb["cap_l_min_m"],
+            )
 
         zs_pf, p_spr_uv = add_foundation_at_support(
             x_pier, z_fnd_top_p, z_fnd_bot_p, z_toe_p, z_pier_msl_here,
@@ -1050,9 +1150,12 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
             eff_nl_p, eff_nt_p, d_pier_pile,
             7, pier_pile_eids, u_extra=[0.0], v_extra=[*v_cols, *v_wall_tie_pts],
             d_well=d_pier_well, t_stein=t_pier_well, n_wells=n_pier_wells, well_sect_id=11, well_bucket=pier_well_eids,
+            ovh_mm=(getattr(spec, "pier_pile_ovh_mm", 0.0) or getattr(spec, "pile_edge_overhang_mm", 150.0)),
+            spacing_factor=getattr(spec, "pile_spacing_factor", 3.0),
+            custom_pitch_m=float(getattr(spec, "pier_pile_pitch_m", 0.0) or 0.0),
         )
         h_col_p = max(1.0, z_col_top - z_fnd_top_p)
-        vol_p_cap = (2.0 * v_cap_half) * w_pier_cap * h_pier_cap
+        vol_p_cap = (2.0 * v_cap_half) * w_pier_cap * h_pier_cap + ((0.5 * w_pier_cap * (2.0 * v_cap_half) * _cap_step_tb) if _is_stepped_tb else 0.0)
         if spec.pier_type == "wall":
             vol_p_shaft = t_pier_wall * w_pier_wall * h_col_p
         elif spec.pier_type == "hammer":
@@ -1075,6 +1178,15 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
             "d_pile_m": d_pier_pile,
             "n_long": eff_nl_p,
             "n_trans": eff_nt_p,
+            "pitch_long_m": _pcg_p_tb["s_long_m"],
+            "pitch_trans_m": _pcg_p_tb["s_trans_m"],
+            "edge_m": _pcg_p_tb["edge_m"],
+            "clear_ovh_mm": _pcg_p_tb["clear_ovh_mm"],
+            "is_stepped_cap": _is_stepped_tb,
+            "cap_step_m": _cap_step_tb,
+            "step_side": _step_side_tb,
+            "z_cap_t_low": z_cap_top_low,
+            "z_cap_t_high": z_cap_top_high,
             "d_well_m": d_pier_well,
             "t_stein_m": t_pier_well,
             "n_wells": n_pier_wells,
@@ -1144,6 +1256,8 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
             0.80,
             float(spec.abut_cap_thk_m) if _has_man_aft else float(gaf.get("cap_h_m") or gaf.get("cap_thk_m") or spec.abut_cap_thk_m),
         )
+        if spec.abut_fnd_kind == "pile" and not _has_man_aft:
+            t_apcap = max(t_apcap, max(1.50, 1.5 * d_abut_pile))
         fnd_rl_side = sl_ab.get("founding_rl_m")
         if fnd_rl_side is None:
             fnd_rl_side = gaf.get("toe_rl_m") if gaf.get("toe_rl_m") is not None else ga.get("founding_rl_m")
@@ -1167,7 +1281,7 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
                 z_af_toe = round(z_af_bot - max(3.0, shaft_len_ab), 4)
 
         scour_rl_side = sl_ab.get("scour_rl_m")
-        if abut_outside_river:
+        if abut_outside_river or (not spec.river) or _is_rock_tb:
             z_abut_msl_here = z_af_bot
         elif scour_rl_side is not None:
             z_abut_msl_here = round(float(scour_rl_side) - frl_ref, 4)
@@ -1221,12 +1335,22 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
 
         vs_ab = sorted({-v_half_ab, round(-v_half_ab + rw_t, 4), 0.0, round(v_half_ab - rw_t, 4), +v_half_ab, *v_girder_ab, *extra_v_ab})
 
-        eff_nl_a = min(8, max(2, int(spec.abut_pile_n_long)))
+        eff_nl_a = min(8, max(1, int(spec.abut_pile_n_long)))
         eff_nt_a = min(10, max(2, int(spec.abut_pile_n_trans)))
+        _pcg_a_tb = resolve_pile_code_geometry(
+            pile_dia_mm=d_abut_pile * 1000.0,
+            soil=spec.soil_key,
+            overhang_mm=(getattr(spec, "abut_pile_ovh_mm", 0.0) or getattr(spec, "pile_edge_overhang_mm", 150.0)),
+            spacing_factor=getattr(spec, "pile_spacing_factor", 3.0),
+            n_long=eff_nl_a,
+            n_trans=eff_nt_a,
+            custom_sp_long_mm=float(getattr(spec, "abut_pile_pitch_m", 0.0) or 0.0) * 1000.0,
+            custom_sp_trans_mm=float(getattr(spec, "abut_pile_pitch_m", 0.0) or 0.0) * 1000.0,
+        )
         _has_man_afb = (to_float(raw_p_dict.get("afB")) or 0.0) >= 1.0
         _has_man_afl = (to_float(raw_p_dict.get("afL")) or 0.0) >= 1.0
-        _base_afb = float(spec.abut_foot_b_m) if (_has_man_afb and spec.abut_foot_b_m >= 1.0) else float(gaf.get("cap_w_long_m") or spec.abut_foot_b_m or 3.8)
-        _base_afl = float(spec.abut_foot_l_m) if (_has_man_afl and spec.abut_foot_l_m >= 1.0) else float(gaf.get("cap_l_trans_m") or spec.abut_foot_l_m or (W * sec_sk))
+        _base_afb = float(spec.abut_foot_b_m) if (_has_man_afb and spec.abut_foot_b_m >= 1.0) else float(gaf.get("cap_w_long_m") or spec.abut_foot_b_m or (0.0 if spec.abut_fnd_kind == "pile" else 3.8))
+        _base_afl = float(spec.abut_foot_l_m) if (_has_man_afl and spec.abut_foot_l_m >= 1.0) else float(gaf.get("cap_l_trans_m") or spec.abut_foot_l_m or (0.0 if spec.abut_fnd_kind == "pile" else (W * sec_sk)))
         if spec.abut_fnd_kind in ("open", "raft"):
             cap_w_a = max(_base_afb, abs(u_dw_bk) * 2.0 + 1.8, (abs(u_cf_end) * 2.0 + 1.2) if ab_kind_tb == "cfort" else 0.0)
             cap_l_a = max(_base_afl, 2.0 * v_half_ab)
@@ -1236,11 +1360,11 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
         else:
             cap_w_a = max(
                 _base_afb,
-                abs(u_dw_bk) * 2.0 + 1.8,
-                (abs(u_cf_end) * 2.0 + 1.2) if ab_kind_tb == "cfort" else 0.0,
-                (eff_nl_a - 1) * 3.0 * d_abut_pile + 2.0 * d_abut_pile,
+                abs(u_dw_bk) * 2.0 + 0.60,
+                (abs(u_cf_end) * 2.0 + 0.60) if ab_kind_tb == "cfort" else 0.0,
+                _pcg_a_tb["cap_w_min_m"],
             )
-            cap_l_a = max(_base_afl, 2.0 * v_half_ab, (eff_nt_a - 1) * 3.0 * d_abut_pile + 2.0 * d_abut_pile)
+            cap_l_a = max(_base_afl, 2.0 * v_half_ab, _pcg_a_tb["cap_l_min_m"])
 
         zs_af, a_spr_uv = add_foundation_at_support(
             x_brg, z_af_top, z_af_bot, z_af_toe, z_abut_msl_here,
@@ -1250,6 +1374,9 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
             u_extra=[u_stem_fr, 0.0, u_stem_bk, u_cap_fr, u_dw_fr, u_dw_bk, *extra_u_ab],
             v_extra=vs_ab,
             d_well=d_abut_well, t_stein=t_abut_well, n_wells=n_abut_wells, well_sect_id=12, well_bucket=abut_well_eids,
+            ovh_mm=(getattr(spec, "abut_pile_ovh_mm", 0.0) or getattr(spec, "pile_edge_overhang_mm", 150.0)),
+            spacing_factor=getattr(spec, "pile_spacing_factor", 3.0),
+            custom_pitch_m=float(getattr(spec, "abut_pile_pitch_m", 0.0) or 0.0),
         )
 
         # Compute exact abutment concrete self-weight + heel backfill weight for foundation verification
@@ -1283,6 +1410,10 @@ def build_tbeam_full_3d(mc: MidasConnector, spec: BridgeSpec, logs: list[dict[st
             "d_pile_m": d_abut_pile,
             "n_long": eff_nl_a,
             "n_trans": eff_nt_a,
+            "pitch_long_m": _pcg_a_tb["s_long_m"],
+            "pitch_trans_m": _pcg_a_tb["s_trans_m"],
+            "edge_m": _pcg_a_tb["edge_m"],
+            "clear_ovh_mm": _pcg_a_tb["clear_ovh_mm"],
             "d_well_m": d_abut_well,
             "t_stein_m": t_abut_well,
             "n_wells": n_abut_wells,
@@ -2154,11 +2285,16 @@ def evaluate_tbeam_full_3d(
             p_well_sls = pk_pwell["P_max_comp_sls_kN"] if pk_pwell["P_max_comp_sls_kN"] > 10.0 else (fallback_p_tot / nw_p)
             m_well_sls = pk_pwell["M_res_sls_kNm"] if pk_pwell["M_res_sls_kNm"] > 1.0 else (pk_pcol["M_res_sls_kNm"] / nw_p)
             m_well_seis = max(m_well_sls, pk_pwell["M_res_seis_kNm"] if pk_pwell["M_res_seis_kNm"] > 1.0 else (pk_pcol["M_res_seis_kNm"] / nw_p))
+            _hyd_ev_pt = dict(spec.hydraulics or {})
+            _hfl_ev_pt = _hyd_ev_pt.get("hfl_rl_m") if _hyd_ev_pt.get("hfl_rl_m") is not None else _hyd_ev_pt.get("hfl")
+            _pmsl_ev_pt = _hyd_ev_pt.get("pier_scour_rl_m")
+            _d_hfl_pt = _hyd_ev_pt.get("pier_scour_below_hfl_m")
             chk_pw, det_pw = evaluate_well_foundation(
                 side="pier", n_wells=nw_p, D_well_m=dw_p, t_stein_m=tw_p, Df_m=df_wp,
                 grip_below_msl_m=grip_wp, scour_m=spec.scour_m,
                 P_sls_per_well_kN=p_well_sls, M_sls_per_well_kNm=m_well_sls, M_seis_per_well_kNm=m_well_seis,
                 soil_key=spec.soil_key, sbc_kpa=spec.sbc_kpa, is_river=spec.river, fck_s=fck_s,
+                scour_below_hfl_m=_d_hfl_pt, hfl_rl_m=_hfl_ev_pt, msl_rl_m=_pmsl_ev_pt,
             )
             checks.append(chk_pw)
             fnd_checks_detail["pier"] = det_pw
@@ -2221,10 +2357,23 @@ def evaluate_tbeam_full_3d(
         for idx, m in enumerate(af_meta_list)
     ]
 
+    _hyd_ev_at = dict(spec.hydraulics or {})
+    _ab_sc_bed_evt = (
+        0.0
+        if (not ab_is_river or is_rock_soil(spec.soil_key))
+        else float(
+            _hyd_ev_at.get("abut_scour_below_bed_m")
+            if _hyd_ev_at.get("abut_scour_below_bed_m") is not None
+            else irc78_manual_scour(
+                spec.scour_m, 100.0, 100.0 + max(2.0, spec.H_m * 0.45),
+                n_spans=len(spec.span_lengths_m), abut_type=spec.abutment_type, soil=spec.soil_key, is_river=True,
+            )["scour_below_bed_abut_m"]
+        )
+    )
     if spec.abut_fnd_kind == "pile" and meta["abut_pile_eids"]:
         d_ap = float(af_m0.get("d_pile_m") or spec.abut_pile_dia_m)
         l_ap = float(af_m0.get("shaft_len_m") or spec.abut_pile_len_m)
-        le_abut = float(af_m0.get("embed_below_msl_m")) if "embed_below_msl_m" in af_m0 else max(0.0, l_ap - (0.0 if not ab_is_river else spec.scour_m * 0.65))
+        le_abut = float(af_m0.get("embed_below_msl_m")) if "embed_below_msl_m" in af_m0 else max(0.0, l_ap - _ab_sc_bed_evt)
         q_safe_ab_pile = _irc78_safe_pile_cap_kn(
             d_ap,
             le_abut,
@@ -2271,7 +2420,7 @@ def evaluate_tbeam_full_3d(
         dw_a = float(af_m0.get("d_well_m") or getattr(spec, "abut_well_d_m", 5.5) or 5.5)
         tw_a = float(af_m0.get("t_stein_m") or getattr(spec, "abut_well_t_m", 0.80) or 0.80)
         df_wa = float(af_m0.get("shaft_len_m") or getattr(spec, "abut_well_len_m", 12.0) or 12.0)
-        grip_wa = float(af_m0.get("embed_below_msl_m")) if "embed_below_msl_m" in af_m0 else max(0.0, df_wa - (0.0 if not ab_is_river else spec.scour_m * 0.65))
+        grip_wa = float(af_m0.get("embed_below_msl_m")) if "embed_below_msl_m" in af_m0 else max(0.0, df_wa - _ab_sc_bed_evt)
         n_sup_all = max(2, len(spec.span_lengths_m) + 1)
         h_ep_a = float(af_m0.get("H_total_ep_m") or max(4.0, spec.H_m))
         l_ab_ep = float(af_m0.get("L_m") or spec.deck_width_m)
@@ -2280,11 +2429,15 @@ def evaluate_tbeam_full_3d(
         p_aw_sls = pk_awell["P_max_comp_sls_kN"] if pk_awell["P_max_comp_sls_kN"] > 10.0 else (fallback_ab_p / nw_a)
         m_aw_sls = pk_awell["M_res_sls_kNm"] if pk_awell["M_res_sls_kNm"] > 1.0 else (m_ep_a / nw_a)
         m_aw_seis = max(m_aw_sls, pk_awell["M_res_seis_kNm"] if pk_awell["M_res_seis_kNm"] > 1.0 else (m_aw_sls * 1.35))
+        _hfl_ev_at = _hyd_ev_at.get("hfl_rl_m") if _hyd_ev_at.get("hfl_rl_m") is not None else _hyd_ev_at.get("hfl")
+        _amsl_ev_at = _hyd_ev_at.get("abut_scour_rl_m")
+        _d_hfl_at = _hyd_ev_at.get("abut_scour_below_hfl_m") if ab_is_river else 0.0
         chk_aw, det_aw = evaluate_well_foundation(
             side="abutment", n_wells=nw_a, D_well_m=dw_a, t_stein_m=tw_a, Df_m=df_wa,
-            grip_below_msl_m=grip_wa, scour_m=(spec.scour_m * 0.65 if ab_is_river else 0.0),
+            grip_below_msl_m=grip_wa, scour_m=_ab_sc_bed_evt,
             P_sls_per_well_kN=p_aw_sls, M_sls_per_well_kNm=m_aw_sls, M_seis_per_well_kNm=m_aw_seis,
             soil_key=spec.soil_key, sbc_kpa=spec.sbc_kpa, is_river=ab_is_river, fck_s=fck_s,
+            scour_below_hfl_m=_d_hfl_at, hfl_rl_m=_hfl_ev_at, msl_rl_m=_amsl_ev_at,
         )
         checks.append(chk_aw)
         fnd_checks_detail["abutment"] = det_aw

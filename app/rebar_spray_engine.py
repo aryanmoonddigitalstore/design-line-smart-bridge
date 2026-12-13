@@ -105,6 +105,10 @@ def _classify_bar_shape_label(role: str, shape: str, desc: str, array_kind: str)
         return "Oct-Tie", "Octagonal Tie (135 deg)"
     if r == "bulb_link" or "splayed" in d:
         return "Bulb-Tie", "Splayed Bottom-Bulb Confinement Tie (135 deg)"
+    if r == "step_u_bar":
+        return "Step-U", "Step-Face Horizontal U-Hairpin"
+    if r == "step_hanger":
+        return "Hanger", "Step-Riser Suspension Closed Stirrup (135 deg)"
     if r == "tf_hairpin" or "hairpin" in d:
         return "Flange-Tie", "Top-Flange Sloped Hairpin (d1..d3)"
     if r == "shear_loop" or "shear-connector" in d or "shear connector" in d:
@@ -119,7 +123,7 @@ def _classify_bar_shape_label(role: str, shape: str, desc: str, array_kind: str)
         return "CB-Loop", "NJ Barrier Profile Loop"
     if "crosstie" in d or "90/135" in d or "31" in sh or r in ("link", "chair_link", "rad_link"):
         return "Link", "90/135 deg Cross-Link"
-    if "51" in sh or r in ("tie", "stirrup", "ped_tie", "cap_tie", "hinge_hoop", "end_burst"):
+    if "51" in sh or r in ("tie", "tie_high", "tie_low", "step_hanger", "stirrup", "ped_tie", "cap_tie", "hinge_hoop", "end_burst"):
         return "135° Tie", "Closed Stirrup (135 deg Hooks)"
     if "z-bend" in d or "z_bend" in d:
         return "Z-Bend", "Z-Bent Bar"
@@ -168,11 +172,11 @@ def _color_role_for_group(role: str, desc: str = "") -> str:
     d = str(desc or "").lower()
     if r == "pt_tendon":
         return "pt_tendon"
-    if r in ("tie", "diamond_tie", "stirrup", "ped_tie", "cap_tie", "hinge_hoop", "ped_cage", "cap_grid", "bulb_link", "end_burst", "tf_hairpin", "shear_loop"):
+    if r in ("tie", "tie_high", "tie_low", "step_hanger", "diamond_tie", "stirrup", "ped_tie", "cap_tie", "hinge_hoop", "ped_cage", "cap_grid", "bulb_link", "end_burst", "tf_hairpin", "shear_loop"):
         return "stirrup"
-    if r in ("top_bar", "tf_soffit", "deck_cont") or ("top" in d and r in ("curtailed", "main") and "bot" not in d):
+    if r in ("top_bar", "tf_soffit", "deck_cont") or ("top" in d and r in ("curtailed", "main", "main_high", "main_low") and "bot" not in d):
         return "top_dash"
-    if r in ("curtailed", "deck_tr", "inner_ring", "cb_long", "wall_dist", "dw_dist", "sec", "dist", "bulb_side"):
+    if r in ("curtailed", "deck_tr", "inner_ring", "cb_long", "wall_dist", "dw_dist", "sec", "dist", "bulb_side", "step_u_bar"):
         return "sec"
     if r in ("skin", "eb_outer_skin", "bearing_mesh", "link", "haunch", "chair_link", "rad_link", "cb_loop", "curb_diag", "jack_mesh"):
         return "skin"
@@ -202,7 +206,7 @@ def infer_group_drafting_2d(
     shape = str(sg.get("shape") or "00")
     desc = str(sg.get("desc") or "")
     ak = str(((sg.get("array_path") or {}).get("kind")) or "linear").lower()
-    is_tie_like = role in ("tie", "diamond_tie", "link", "stirrup", "deck_tr", "haunch", "ped_tie", "cap_tie", "hinge_hoop", "chair_link")
+    is_tie_like = role in ("tie", "tie_high", "tie_low", "step_hanger", "diamond_tie", "link", "stirrup", "deck_tr", "haunch", "ped_tie", "cap_tie", "hinge_hoop", "chair_link")
     short_tag, bend_summary = _classify_bar_shape_label(role, shape, desc, ak)
     c_role = _color_role_for_group(role, desc)
     ltype = "DASHED" if c_role == "top_dash" else "CONTINUOUS"
@@ -350,9 +354,13 @@ def concrete_volume_m3(studio_comp: str, params: dict[str, Any]) -> float:
         tw, th = n_cells * cw + (n_cells + 1) * wt, ch + 2.0 * wt
         return ((tw * th - n_cells * cw * ch) * float(p.get("barrel", 12000))) / 1e9
     if cid == "pier_cap":
-        return (float(p.get("capL", 8500)) * float(p.get("capW", 2100)) * float(p.get("capD", 1600)) * 0.80) / 1e9
+        cl_v = float(p.get("capL", 8500))
+        cw_v = float(p.get("capW", 2100))
+        cd_v = float(p.get("capD", 1600))
+        step_h_v = max(0.0, float(p.get("capStepH", 0) or 0))
+        return (cl_v * cw_v * cd_v * 0.80 + (0.5 * cl_v * cw_v * step_h_v if step_h_v > 0.0 else 0.0)) / 1e9
     if cid == "pile_cap":
-        pcx, pcy, pcd = float(p.get("pcX", 5400)), float(p.get("pcY", 5400)), float(p.get("pcD", 1600))
+        pcx, pcy, pcd = float(p.get("pcX", 5400)), float(p.get("pcY", 5400)), float(p.get("pcD", 1800))
         pd = float(p.get("pileDia", 1200))
         p_len = float(p.get("pileLen", 12000))
         c_list = p.get("pileCentersMm") if isinstance(p.get("pileCentersMm"), list) and p["pileCentersMm"] else None
@@ -609,21 +617,73 @@ def get_sub_domain_instances_mm(
 
     if cid == "pier_cap":
         cl, cw_p, cd = float(p.get("capL", 8500)), float(p.get("capW", 2100)), float(p.get("capD", 1600))
+        step_h = max(0.0, float(p.get("capStepH", 0) or 0))
+        is_left_step = str(p.get("stepSide") or "right").strip().lower() == "left"
+        is_stepped = step_h > 10.0
+        d_high = cd + (step_h if is_stepped else 0.0)
+        d_left = d_high if is_left_step else cd
+        d_right = cd if is_left_step else d_high
+        ped_hl = max(120.0, float(p.get("pedHL", 250) or 250))
+        ped_hr = max(120.0, float(p.get("pedHR", 250) or 250))
+        twin_off = max(0.0, float(p.get("pierTwinOff", 0) or 0))
+        if sd == "cap_bench_high":
+            half_ly = max(180.0, 0.5 * cw_p - 2.0 * cov)
+            cy_hi = (-0.25 * cw_p) if is_left_step else (+0.25 * cw_p)
+            return [{
+                "cx": 0.0, "cy": cy_hi, "z0": cov,
+                "wx": max(400.0, cl - 2.0 * cov), "ly": half_ly,
+                "hz": max(250.0, d_high - 2.0 * cov), "r_core": 0.5 * min(cl, half_ly), "dir_x": 1.0,
+                "mirror_y": True, "dir_y": -1.0 if is_left_step else +1.0,
+            }]
+        if sd == "cap_bench_low":
+            ov_low = min(max(120.0, 0.5 * cw_p - cov), max(300.0, 0.42 * cw_p))
+            ly_low = max(250.0, (0.5 * cw_p - cov) + ov_low)
+            cy_low_s = 0.5 * (ov_low - (0.5 * cw_p - cov))
+            return [{
+                "cx": 0.0, "cy": -cy_low_s if is_left_step else +cy_low_s, "z0": cov,
+                "wx": max(400.0, cl - 2.0 * cov), "ly": ly_low,
+                "hz": max(250.0, cd - 2.0 * cov), "r_core": 0.5 * min(cl, ly_low), "dir_x": 1.0,
+                "mirror_y": True, "dir_y": -1.0 if is_left_step else +1.0,
+            }]
+        if sd == "step_riser":
+            y_face = cov
+            y_far = max(y_face + 240.0, min(0.5 * cw_p - cov, max(450.0, 0.42 * cw_p)))
+            ly_sr = max(200.0, y_far - y_face)
+            cy_sr_a = 0.5 * (y_face + y_far)
+            return [{
+                "cx": 0.0, "cy": -cy_sr_a if is_left_step else +cy_sr_a, "z0": cov,
+                "wx": max(400.0, cl - 2.0 * cov), "ly": ly_sr,
+                "hz": max(250.0, d_high - 2.0 * cov), "r_core": 0.5 * min(cl, ly_sr), "dir_x": 1.0,
+                "mirror_y": True, "dir_y": -1.0 if is_left_step else +1.0,
+            }]
         if sd == "pedestals":
             n_ped = 4 if cl >= 7500.0 else 3
             sp_ped = (cl - 1500.0) / max(1, n_ped - 1)
             ped_w = 650.0
-            ped_l = min(650.0, cw_p * 0.34)
-            ped_h = 250.0
             cov_p = 35.0
-            return [
-                {
-                    "cx": -0.5 * (n_ped - 1) * sp_ped + pi * sp_ped, "cy": 0.0, "z0": cd - 80.0,
-                    "wx": max(180.0, ped_w - 2.0 * cov_p), "ly": max(180.0, ped_l - 2.0 * cov_p),
-                    "hz": max(140.0, ped_h + 80.0 - cov_p), "r_core": 0.5 * (ped_w - 2.0 * cov_p), "dir_x": 1.0,
-                }
-                for pi in range(n_ped)
-            ]
+            if twin_off <= 50.0 and not is_stepped:
+                ped_l = min(650.0, cw_p * 0.34)
+                ped_h = ped_hl
+                return [
+                    {
+                        "cx": -0.5 * (n_ped - 1) * sp_ped + pi * sp_ped, "cy": 0.0, "z0": cd - 80.0,
+                        "wx": max(180.0, ped_w - 2.0 * cov_p), "ly": max(180.0, ped_l - 2.0 * cov_p),
+                        "hz": max(140.0, ped_h + 80.0 - cov_p), "r_core": 0.5 * (ped_w - 2.0 * cov_p), "dir_x": 1.0,
+                    }
+                    for pi in range(n_ped)
+                ]
+            ped_l = min(600.0, max(280.0, 0.44 * cw_p - 120.0))
+            eff_twin = twin_off if twin_off > 50.0 else min(0.28 * cw_p, max(350.0, 0.25 * cw_p))
+            eff_twin = min(eff_twin, max(0.5 * ped_l + 40.0, 0.5 * cw_p - 0.5 * ped_l - 60.0))
+            out_peds: list[dict[str, float]] = []
+            for cy_p, z_seat, ph_p in ((-eff_twin, d_left, ped_hl), (+eff_twin, d_right, ped_hr)):
+                for pi in range(n_ped):
+                    out_peds.append({
+                        "cx": -0.5 * (n_ped - 1) * sp_ped + pi * sp_ped, "cy": cy_p, "z0": z_seat - 80.0,
+                        "wx": max(180.0, ped_w - 2.0 * cov_p), "ly": max(180.0, ped_l - 2.0 * cov_p),
+                        "hz": max(140.0, ph_p + 80.0 - cov_p), "r_core": 0.5 * (ped_w - 2.0 * cov_p), "dir_x": 1.0,
+                    })
+            return out_peds
         return [{
             "cx": 0.0, "cy": 0.0, "z0": cov,
             "wx": max(400.0, cl - 2.0 * cov), "ly": max(250.0, cw_p - 2.0 * cov),
@@ -656,12 +716,13 @@ def get_sub_domain_instances_mm(
         }]
 
     if cid == "pile_cap":
-        pcx, pcy, pcd = float(p.get("pcX", 5400)), float(p.get("pcY", 5400)), float(p.get("pcD", 1600))
+        pcx, pcy, pcd = float(p.get("pcX", 5400)), float(p.get("pcY", 5400)), float(p.get("pcD", 1800))
         pd = float(p.get("pileDia", 1200))
         p_len = float(p.get("pileLen", 12000))
         if sd == "pile_shaft":
-            po_x = max(0.0, min(1.25 * pd, 0.5 * pcx - 0.85 * pd))
-            po_y = max(0.0, min(1.25 * pd, 0.5 * pcy - 0.85 * pd))
+            edge_p = max(0.5 * pd + 150.0, 0.625 * pd)
+            po_x = max(0.0, min(1.5 * pd, 0.5 * pcx - edge_p))
+            po_y = max(0.0, min(1.5 * pd, 0.5 * pcy - edge_p))
             rc_p = max(120.0, 0.5 * pd - 75.0)
             if isinstance(p.get("pileCentersMm"), list) and p["pileCentersMm"]:
                 centers = [(float(c[0]), float(c[1])) for c in p["pileCentersMm"]]
@@ -1085,7 +1146,7 @@ def compile_layers_to_spray_groups(
             "bar_line": {"coord_mode": "norm_core", "sub_domain": "full", "points": []},
             "array_path": {"kind": "linear", "sub_domain": "full", "start": [0, 0, 0, 0, 0, 0], "end": [0, 0, 0, 0, 0, 0], "rotate_with_path": False},
             "gap": {
-                "mode": "count" if mode == "count" else ("zoned_gap" if (is_zoned and role in ("tie", "diamond_tie", "tf_hairpin", "shear_loop", "bulb_link")) else "gap"),
+                "mode": "count" if mode == "count" else ("zoned_gap" if (is_zoned and role in ("tie", "tie_high", "tie_low", "diamond_tie", "tf_hairpin", "shear_loop", "bulb_link")) else "gap"),
                 "gap_mm": qty if mode == "spacing" else 150,
                 "end_gap_mm": end_p,
                 "mid_gap_mm": mid_p,
@@ -1437,7 +1498,51 @@ def compile_layers_to_spray_groups(
                 sg["array_path"]["end"] = [0.0, 0.0, 1.0, 0.0, 0.0, -30.0]
 
         elif cid == "pier_cap":
-            if role == "main":
+            cw_pc = float(p.get("capW", 2100))
+            cd_pc = float(p.get("capD", 1600))
+            step_h_pc = max(0.0, float(p.get("capStepH", 0) or 0))
+            is_step_pc = step_h_pc > 10.0
+            d_hi_pc = cd_pc + (step_h_pc if is_step_pc else 0.0)
+            has_step_layers = any(
+                isinstance(l2, dict) and str(l2.get("role") or "").strip().lower() in ("main_high", "main_low", "tie_high", "tie_low")
+                for l2 in (layers or [])
+            )
+            if role == "main_high":
+                hk_ch = 0.0 if is_str else -min(360.0, hk90)
+                hk_ch2 = 0.0 if is_str else -min(280.0, hk90)
+                sg["bar_line"]["sub_domain"] = "cap_bench_high"
+                sg["array_path"]["sub_domain"] = "cap_bench_high"
+                sg["bar_line"]["points"] = (
+                    [[-0.5, 0.0, 1.0, 0.0, 0.0, -t_off], [+0.5, 0.0, 1.0, 0.0, 0.0, -t_off]]
+                    if is_str else
+                    [[-0.5, 0.0, 1.0, 0.0, 0.0, -t_off + hk_ch], [-0.5, 0.0, 1.0, 0.0, 0.0, -t_off], [+0.5, 0.0, 1.0, 0.0, 0.0, -t_off], [+0.5, 0.0, 1.0, 0.0, 0.0, -t_off + hk_ch]]
+                )
+                sg["alt_bar_line"] = (
+                    [[-0.5, 0.0, 1.0, 0.0, 0.0, -56.0 - t_off], [+0.5, 0.0, 1.0, 0.0, 0.0, -56.0 - t_off]]
+                    if is_str else
+                    [[-0.5, 0.0, 1.0, 0.0, 0.0, -56.0 - t_off + hk_ch2], [-0.5, 0.0, 1.0, 0.0, 0.0, -56.0 - t_off], [+0.5, 0.0, 1.0, 0.0, 0.0, -56.0 - t_off], [+0.5, 0.0, 1.0, 0.0, 0.0, -56.0 - t_off + hk_ch2]]
+                )
+                sg["dual_face_pair"] = True
+                sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, 0.0, 0.0]
+                sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, 0.0, 0.0]
+                if mode == "count":
+                    sg["gap"]["count"] = max(2, qty // 2)
+            elif role == "main_low":
+                hk_cl = 0.0 if is_str else -min(360.0, hk90)
+                ov_low = min(max(120.0, 0.5 * cw_pc - cov), max(300.0, 0.42 * cw_pc))
+                ly_low = max(250.0, (0.5 * cw_pc - cov) + ov_low)
+                y_anch = min(ov_low, min(0.42 * cw_pc, 47.0 * dia))
+                ny_anch = round(max(-0.10, min(0.50, -0.5 + ((0.5 * cw_pc - cov) + y_anch) / ly_low)), 4)
+                sg["bar_line"]["sub_domain"] = "cap_bench_low"
+                sg["array_path"]["sub_domain"] = "cap_bench_low"
+                sg["bar_line"]["points"] = (
+                    [[-0.5, 0.0, 1.0, 0.0, 0.0, -t_off], [+0.5, 0.0, 1.0, 0.0, 0.0, -t_off]]
+                    if is_str else
+                    [[-0.5, 0.0, 1.0, 0.0, 0.0, -t_off + hk_cl], [-0.5, 0.0, 1.0, 0.0, 0.0, -t_off], [+0.5, 0.0, 1.0, 0.0, 0.0, -t_off], [+0.5, 0.0, 1.0, 0.0, 0.0, -t_off + hk_cl]]
+                )
+                sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, 0.0, 0.0]
+                sg["array_path"]["end"] = [0.0, ny_anch, 0.0, 0.0, 0.0, 0.0]
+            elif role == "main":
                 hk_c = 0.0 if is_str else -min(360.0, hk90)
                 sg["bar_line"]["points"] = (
                     [[-0.5, 0.0, 1.0, 0.0, 0.0, -t_off], [+0.5, 0.0, 1.0, 0.0, 0.0, -t_off]]
@@ -1446,6 +1551,8 @@ def compile_layers_to_spray_groups(
                 )
                 sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, 0.0, 0.0]
+                if is_step_pc and not has_step_layers:
+                    sg["adapt_pier_cap_step"] = True
             elif role == "top_bar":  # Layer-2 over-pier hogging bars (full length in uniform/continuous, curtailed in alternate_curtailed)
                 if pattern in ("uniform_straight", "continuous_hogging"):
                     hk_c2 = 0.0 if is_str else -min(280.0, hk90)
@@ -1459,6 +1566,8 @@ def compile_layers_to_spray_groups(
                     sg["bar_line"]["points"] = [[-xn_pc, 0.0, 1.0, 0.0, 0.0, -56.0 - t_off], [+xn_pc, 0.0, 1.0, 0.0, 0.0, -56.0 - t_off]]
                 sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, +25.0, 0.0]
                 sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, -25.0, 0.0]
+                if is_step_pc and not has_step_layers:
+                    sg["adapt_pier_cap_step"] = True
             elif role == "curtailed":
                 hk_bt = 0.0 if is_str else min(240.0, hk90)
                 sg["bar_line"]["points"] = (
@@ -1481,11 +1590,83 @@ def compile_layers_to_spray_groups(
                 sg["adapt_pier_cap_soffit"] = True
                 sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, 0.0, 0.0]
-            elif role == "tie":
+            elif role == "tie_high":
+                sg["bar_line"]["sub_domain"] = "cap_bench_high"
+                sg["array_path"]["sub_domain"] = "cap_bench_high"
                 sg["bar_line"]["points"] = _closed_stirrup_norm_points("yz", hk135)
                 sg["adapt_pier_cap_soffit"] = True
                 sg["array_path"]["start"] = [-0.5, 0.0, 0.0, +50.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -50.0, 0.0, 0.0]
+            elif role == "tie_low":
+                sg["bar_line"]["sub_domain"] = "cap_bench_low"
+                sg["array_path"]["sub_domain"] = "cap_bench_low"
+                sg["bar_line"]["points"] = _closed_stirrup_norm_points("yz", hk135)
+                sg["adapt_pier_cap_soffit"] = True
+                sg["array_path"]["start"] = [-0.5, 0.0, 0.0, +50.0, 0.0, 0.0]
+                sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -50.0, 0.0, 0.0]
+            elif role == "step_hanger":
+                y_face_s = cov
+                y_far_s = max(y_face_s + 240.0, min(0.5 * cw_pc - cov, max(450.0, 0.42 * cw_pc)))
+                ly_sr_s = max(200.0, y_far_s - y_face_s)
+                ny_h1 = round(-0.5 + min(1.0, 260.0 / max(1.0, ly_sr_s)), 4)
+                hk_h = round(min(110.0, hk135) * 0.7071, 1)
+                sg["bar_line"]["sub_domain"] = "step_riser"
+                sg["array_path"]["sub_domain"] = "step_riser"
+                sg["bar_line"]["points"] = [
+                    [0.0, ny_h1, 1.0, -6.0, -hk_h, -hk_h],
+                    [0.0, ny_h1, 1.0, -2.0, 0.0, 0.0],
+                    [0.0, -0.5, 1.0, 0.0, 0.0, 0.0],
+                    [0.0, -0.5, 0.0, 0.0, 0.0, 0.0],
+                    [0.0, ny_h1, 0.0, 0.0, 0.0, 0.0],
+                    [0.0, ny_h1, 1.0, +2.0, 0.0, 0.0],
+                    [0.0, ny_h1, 1.0, +6.0, -hk_h, -hk_h],
+                ]
+                sg["adapt_pier_cap_soffit"] = True
+                sg["array_path"]["start"] = [-0.5, 0.0, 0.0, +50.0, 0.0, 0.0]
+                sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -50.0, 0.0, 0.0]
+            elif role == "step_u_bar":
+                hz_hi = max(250.0, d_hi_pc - 2.0 * cov)
+                z_bot_u = max(cov + 120.0, cd_pc - 220.0)
+                nz_bot_u = round(max(0.08, min(0.85, (z_bot_u - cov) / hz_hi)), 4)
+                sg["bar_line"]["sub_domain"] = "step_riser"
+                sg["array_path"]["sub_domain"] = "step_riser"
+                sg["bar_line"]["points"] = [
+                    [0.0, +0.5, 1.0, 0.0, 0.0, -28.0],
+                    [0.0, -0.5, 1.0, 0.0, 0.0, -28.0],
+                    [0.0, -0.5, nz_bot_u, 0.0, 0.0, 0.0],
+                    [0.0, +0.5, nz_bot_u, 0.0, 0.0, 0.0],
+                ]
+                sg["adapt_pier_cap_soffit"] = True
+                sg["array_path"]["start"] = [-0.5, 0.0, 0.0, +60.0, 0.0, 0.0]
+                sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -60.0, 0.0, 0.0]
+            elif role == "tie":
+                if is_step_pc and not has_step_layers:
+                    split_legs = max(2, legs // 2) if legs >= 4 else 2
+                    sg_lo = {
+                        **sg,
+                        "id": f"{sg['id']}_L",
+                        "role": "tie_low",
+                        "legs": split_legs,
+                        "adapt_pier_cap_soffit": True,
+                        "bar_line": {"coord_mode": "norm_core", "sub_domain": "cap_bench_low", "points": _closed_stirrup_norm_points("yz", hk135)},
+                        "array_path": {"kind": "linear", "sub_domain": "cap_bench_low", "start": [-0.5, 0.0, 0.0, +50.0, 0.0, 0.0], "end": [+0.5, 0.0, 0.0, -50.0, 0.0, 0.0], "rotate_with_path": False},
+                        "gap": dict(sg["gap"]),
+                    }
+                    sg["id"] = f"{sg['id']}_H"
+                    sg["role"] = "tie_high"
+                    sg["legs"] = split_legs
+                    sg["bar_line"]["sub_domain"] = "cap_bench_high"
+                    sg["array_path"]["sub_domain"] = "cap_bench_high"
+                    sg["bar_line"]["points"] = _closed_stirrup_norm_points("yz", hk135)
+                    sg["adapt_pier_cap_soffit"] = True
+                    sg["array_path"]["start"] = [-0.5, 0.0, 0.0, +50.0, 0.0, 0.0]
+                    sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -50.0, 0.0, 0.0]
+                    out.append(sg_lo)
+                else:
+                    sg["bar_line"]["points"] = _closed_stirrup_norm_points("yz", hk135)
+                    sg["adapt_pier_cap_soffit"] = True
+                    sg["array_path"]["start"] = [-0.5, 0.0, 0.0, +50.0, 0.0, 0.0]
+                    sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -50.0, 0.0, 0.0]
             elif role == "haunch":  # Top bearing dispersion / pedestal bursting closed 135° horizontal mesh loops!
                 hk_p = round(max(65.0, hk135) * 0.7071, 1)
                 sg["bar_line"]["points"] = [
@@ -1509,6 +1690,8 @@ def compile_layers_to_spray_groups(
                 sg["bar_line"]["points"] = [[-0.5, -0.5, 0.0, 0.0, +15.0, 0.0], [+0.5, -0.5, 0.0, 0.0, +15.0, 0.0]]
                 sg["alt_bar_line"] = [[-0.5, +0.5, 0.0, 0.0, -15.0, 0.0], [+0.5, +0.5, 0.0, 0.0, -15.0, 0.0]]
                 sg["dual_face_pair"] = True
+                if is_step_pc:
+                    sg["adapt_pier_cap_step"] = True
                 sg["array_path"]["start"] = [0.0, 0.0, 0.55, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [0.0, 0.0, 0.86, 0.0, 0.0, 0.0]
                 sg["gap"]["mode"] = "count"
@@ -1573,11 +1756,11 @@ def compile_layers_to_spray_groups(
                         [0.5, 0.0, 1.0, -14.0, 0.0, 0.0],
                         [0.5, 0.0, 1.0, -hk_pile_in, 0.0, 0.0],
                     ]
-            elif role == "tie":  # Bored pile spiral (IRC:SP:114 confinement right up to pile-cap soffit!)
+            elif role == "tie":  # Bored pile spiral (IRC:SP:114 confinement right up to pile-cap soffit z=0.0!)
                 p_len_v = float(p.get("pileLen", 12000))
-                pcd_v = float(p.get("pcD", 1600))
+                pcd_v = float(p.get("pcD", 1800))
                 hz_pile = max(500.0, p_len_v - 150.0 + pcd_v - cov - 40.0)
-                nz_soffit = round(min(0.995, max(0.05, (p_len_v - 200.0) / max(1.0, hz_pile))), 4)
+                nz_soffit = round(min(0.995, max(0.05, (p_len_v - 150.0) / max(1.0, hz_pile))), 4)
                 sg["bar_line"]["sub_domain"] = "pile_shaft"
                 sg["array_path"]["sub_domain"] = "pile_shaft"
                 sg["array_path"]["kind"] = "helix"
@@ -2585,6 +2768,7 @@ def normalize_raw_spray_group(
         "mirror_x": bool(raw_sg.get("mirror_x", False)),
         "mirror_dom_x": bool(raw_sg.get("mirror_dom_x", False)),
         "adapt_pier_cap_soffit": bool(raw_sg.get("adapt_pier_cap_soffit", False)),
+        "adapt_pier_cap_step": bool(raw_sg.get("adapt_pier_cap_step", False)),
         "adapt_circular_chord": bool(raw_sg.get("adapt_circular_chord", False)),
         "adapt_psci_3zone": bool(raw_sg.get("adapt_psci_3zone", False)),
         "adapt_sloped_raft_top": bool(raw_sg.get("adapt_sloped_raft_top", False)),
@@ -2695,6 +2879,8 @@ def evaluate_spray_groups_3d(
 
     cap_l = float(p.get("capL", 8500))
     cap_d = float(p.get("capD", 1600))
+    cap_step_h = max(0.0, float(p.get("capStepH", 0) or 0))
+    cap_step_left = str(p.get("stepSide") or "right").strip().lower() == "left"
     d_tip = max(750.0, 0.52 * cap_d)
     r_half = 0.22 * cap_l
 
@@ -3339,7 +3525,7 @@ def evaluate_spray_groups_3d(
                 )
                 t_list = [s_val / path_len for s_val in s_1d]
 
-            leg_mult = max(1, sg.get("legs", 2) // 2) if (sg["role"] == "tie" and cid in ("tbeam_3g", "psci_girder", "psc_box_1cell", "cross_girder", "pier_cap")) else 1
+            leg_mult = max(1, sg.get("legs", 2) // 2) if (sg["role"] in ("tie", "tie_high", "tie_low", "step_hanger") and cid in ("tbeam_3g", "psci_girder", "psc_box_1cell", "cross_girder", "pier_cap")) else 1
             pair_mult = 2 if dual_pair else 1
             grid_xs = sg.get("grid_x_offsets")
             grid_ys = sg.get("grid_y_offsets")
@@ -3422,7 +3608,8 @@ def evaluate_spray_groups_3d(
                 and g_mode == "count"
                 and abs(vz) < 5.0
                 and path_len >= 80.0
-                and sg["role"] in ("main", "curtailed", "top_bar")
+                and sg["role"] in ("main", "main_low", "curtailed", "top_bar")
+                and not dual_pair
                 and cid in ("tbeam_3g", "psci_girder", "cross_girder", "pier_cap")
             ):
                 cnt_n = max(1, gp["count"])
@@ -3502,6 +3689,18 @@ def evaluate_spray_groups_3d(
                                     zz = z_sof
                                 else:
                                     zz = max(z_sof + 40.0, min(dom["z0"] + dom["hz"], zz))
+                            if cid == "pier_cap" and sg.get("adapt_pier_cap_step") and cap_step_h > 10.0:
+                                on_hi_step = (yy < 0.0) if cap_step_left else (yy >= 0.0)
+                                if sg["role"] in ("main", "top_bar"):
+                                    if on_hi_step:
+                                        zz = zz + cap_step_h
+                                        yy = min(-cov - 15.0, yy) if cap_step_left else max(cov + 15.0, yy)
+                                    else:
+                                        yy = max(15.0, yy) if cap_step_left else min(-15.0, yy)
+                                elif sg["role"] == "skin" and on_hi_step:
+                                    z_sk0 = dom["z0"] + 0.55 * dom["hz"]
+                                    z_sk1 = max(z_sk0 + 120.0, cap_d + cap_step_h - cov - 100.0)
+                                    zz = z_sk0 + t_val * (z_sk1 - z_sk0)
                             if cid == "open_footing" and sg.get("adapt_sloped_raft_top") and dom.get("is_sloped_raft"):
                                 z_top_loc = _sloped_raft_top_z(xx, dom)
                                 if sg["role"] == "top_bar":
@@ -3552,13 +3751,22 @@ def evaluate_spray_groups_3d(
                             aox = (px - ref_ax) if abs(vx) > 5.0 else 0.0
                             aoy = (py - ref_ay) if abs(vy) > 5.0 else 0.0
                             aoz = (pz - ref_az) if abs(vz) > 5.0 else 0.0
-                            alt_sprayed = [(round(bx + aox + g_dx, 1), round(by + aoy + g_dy, 1), round(bz + aoz, 1)) for bx, by, bz in alt_bar]
+                            alt_sprayed: list[tuple[float, float, float]] = []
+                            for bx, by, bz in alt_bar:
+                                axx, ayy, azz = bx + aox + g_dx, by + aoy + g_dy, bz + aoz
+                                if cid == "pier_cap" and sg.get("adapt_pier_cap_step") and cap_step_h > 10.0 and sg["role"] == "skin":
+                                    on_hi_alt = (ayy < 0.0) if cap_step_left else (ayy >= 0.0)
+                                    if on_hi_alt:
+                                        z_sk0 = dom["z0"] + 0.55 * dom["hz"]
+                                        z_sk1 = max(z_sk0 + 120.0, cap_d + cap_step_h - cov - 100.0)
+                                        azz = z_sk0 + t_val * (z_sk1 - z_sk0)
+                                alt_sprayed.append((round(axx, 1), round(ayy, 1), round(azz, 1)))
                             if sg.get("adapt_circular_chord"):
                                 alt_sprayed = _apply_circular_chord(alt_sprayed, px, py)
                             polylines_all.append(alt_sprayed)
 
                         # If 4-legged / 6-legged stirrup in wide girder web, diaphragm, or pier cap, add (leg_mult - 1) inner closed loops!
-                        if leg_mult >= 2 and sg["role"] == "tie" and not sg.get("adapt_psci_3zone") and cid in ("tbeam_3g", "psci_girder", "psc_box_1cell", "cross_girder", "pier_cap"):
+                        if leg_mult >= 2 and sg["role"] in ("tie", "tie_high", "tie_low", "step_hanger") and not sg.get("adapt_psci_3zone") and cid in ("tbeam_3g", "psci_girder", "psc_box_1cell", "cross_girder", "pier_cap"):
                             for li in range(1, leg_mult):
                                 sc_in = round((leg_mult - li) / float(leg_mult), 4)
                                 inner_bar: list[tuple[float, float, float]] = []
