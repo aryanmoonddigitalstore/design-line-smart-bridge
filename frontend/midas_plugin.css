@@ -4609,7 +4609,7 @@ header > div:last-child,
   flex-shrink: 0 !important;
 }
 
-/* 2. Remove Unwanted Legacy Stage-1 Export/Report Buttons, Cost Tiles, Verbose Hints & Tabs */
+/* 2. Remove Unwanted Legacy Stage-1 Export/Report Buttons & Verbose Hints (K-244: Restore Fix/Summary/Cost/Rates/Compare tabs & Cost KPI tiles cleanly!) */
 #t-xlsx,
 #t-csv,
 #t-print,
@@ -4617,13 +4617,6 @@ header > div:last-child,
 #dl-sample-xlsx-btn,
 #dl-btn-fob-studio,
 #verdict,
-#tabs button[data-tab="fix"],
-#tabs button[data-tab="summary"],
-#tabs button[data-tab="cost"],
-#tabs button[data-tab="rates"],
-#tabs button[data-tab="compare"],
-#strip > div:nth-child(1),
-#strip > div:nth-child(2),
 #strip > div:nth-child(5),
 #inputs [data-hint],
 #inputs .hint,
@@ -4634,7 +4627,7 @@ header > div:last-child,
 }
 
 #strip.strip {
-  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
 }
 #strip.strip > div:nth-child(4) {
   border-right: 0 !important;

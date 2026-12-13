@@ -955,6 +955,26 @@
     state.sourceMode = "setu";
     const safePatch = _coerceNumericStage1Patch(patch);
     const mergedP = Object.assign({}, P, safePatch);
+    // K-244: Clean abutment foundation-type switch & abutDepthMode / afDf vs stale afRlL/afRlR hygiene!
+    const switchingAbutType = (("foundAbut" in safePatch && safePatch.foundAbut !== P.foundAbut) || ("found" in safePatch && !("foundAbut" in safePatch) && safePatch.found !== P.found));
+    if (switchingAbutType) {
+      ["afB", "afL", "afT", "afN", "afLen", "afNW", "afD", "afDf", "afRlL", "afRlR"].forEach(k => {
+        if (!(k in safePatch)) mergedP[k] = null;
+      });
+      if (!("abutDepthMode" in safePatch)) mergedP.abutDepthMode = "auto";
+    }
+    if (safePatch && safePatch.abutDepthMode === "auto") {
+      ["afDf", "afLen", "afRlL", "afRlR"].forEach(k => {
+        if (!(k in safePatch)) mergedP[k] = null;
+      });
+    } else if (safePatch && safePatch.afDf != null && safePatch.afDf !== "" && !("afRlL" in safePatch) && !("afRlR" in safePatch)) {
+      mergedP.afRlL = null;
+      mergedP.afRlR = null;
+      if (!("abutDepthMode" in safePatch)) mergedP.abutDepthMode = "uniform";
+    } else if (safePatch && ((safePatch.afRlL != null && safePatch.afRlL !== "") || (safePatch.afRlR != null && safePatch.afRlR !== ""))) {
+      if (!("afDf" in safePatch)) mergedP.afDf = null;
+      if (!("abutDepthMode" in safePatch)) mergedP.abutDepthMode = "individual";
+    }
     // Any explicit manual foundation dimension/depth/RL override disables _auto so fov() honors it immediately!
     const hasPierIndiv = Boolean(safePatch && safePatch.pierDepths && typeof safePatch.pierDepths === "object" && Object.keys(safePatch.pierDepths).length);
     const hasPierManualOv = hasPierIndiv || ["pfB", "pfL", "pfT", "pfN", "pfLen", "pfNW", "pfD", "pfDf", "pfRl"].some(k => safePatch && safePatch[k] != null && safePatch[k] !== "");

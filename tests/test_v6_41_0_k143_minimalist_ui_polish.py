@@ -19,7 +19,8 @@ def test_v641_unwanted_ui_and_verbose_bloat_removed():
     js_rebar = (REPO_ROOT / "frontend" / "rebar_studio_panel.js").read_text(encoding="utf-8")
     js_ai = (REPO_ROOT / "frontend" / "ai_copilot.js").read_text(encoding="utf-8")
 
-    # 1. CSS hides all unwanted Stage-1 buttons, tabs, cost/carbon strip tiles, hints, and disclaimers
+    # 1. CSS hides unwanted legacy Stage-1 buttons, carbon tile, hints, and disclaimers
+    #    (K-244 intentionally restored Fix it / Design summary / Cost / Rates / Compare A-D tabs & Cost KPI tiles)
     for selector in [
         "#t-xlsx",
         "#t-csv",
@@ -27,13 +28,6 @@ def test_v641_unwanted_ui_and_verbose_bloat_removed():
         "#t-dl-sample",
         "#dl-btn-fob-studio",
         "#verdict",
-        'button[data-tab="fix"]',
-        'button[data-tab="summary"]',
-        'button[data-tab="cost"]',
-        'button[data-tab="rates"]',
-        'button[data-tab="compare"]',
-        "#strip > div:nth-child(1)",
-        "#strip > div:nth-child(2)",
         "#strip > div:nth-child(5)",
         "p.foot",
         ".dl-chk-hint",

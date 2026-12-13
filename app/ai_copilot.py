@@ -217,7 +217,7 @@ COPILOT_TOOLS: list[dict[str, Any]] = [
                 "Immediately update live Stage-1 bridge parameters (`P` keys: type, total, spans, lanes, foot, skewDeg, "
                 "river, dischargeQ, hfl, frl, scour, H, soil, sbcOv, zone, pier, abutType, abutRiverAware, abutPosL, abutPosR, "
                 "foundPier, foundAbut, pierCapTopMode, pfShaftH, pfCapBelow, pfCapRl, pierCapTops, pierDepthMode, pfRl, pierDepths, pfN, pfLen, pfB, pfL, pfT, pfNW, pfD, pfDf, "
-                "afN, afLen, afB, afL, afT, afNW, afD, afDf, afRlL, afRlR, dAuto, Dman, midasDsOv, midasNgOv, fckG, fckD, fckS, fciRatio, exposure, rebarGrade, steelGrade, "
+                "afN, afLen, afB, afL, afT, afNW, afD, afDf, afRlL, afRlR, abutDepthMode, dAuto, Dman, midasDsOv, midasNgOv, fckG, fckD, fckS, fciRatio, exposure, rebarGrade, steelGrade, "
                 "steelSecAuto, stWebThkMm, stTopFlgWMm, stTopFlgThkMm, stBotFlgWMm, stBotFlgThkMm) and inspect updated checks & cost. "
                 "Pier Height & Pile Cap Top guide (WITHOUT changing Road FRL): `pierCapTopMode` = 'auto' | 'uniform' | 'individual'; "
                 "`pfShaftH` sets uniform clear Pier Shaft Height (m) from Pier Cap bottom to Pile Cap/Footing top (keeping FRL unchanged); "
@@ -1083,7 +1083,7 @@ def _build_compact_design_context(
         "frl", "hfl", "dischargeQ", "abutType", "abutRiverAware", "abutPosL", "abutPosR", "pier", "foundPier", "foundAbut",
         "pierCapTopMode", "pierCapTops", "pfShaftH", "pfCapBelow", "pfCapRl",
         "pierDepthMode", "pfRl", "pierDepths", "pfN", "pfLen", "pfB", "pfL", "pfT", "pfNW", "pfD", "pfDf",
-        "afN", "afLen", "afB", "afL", "afT", "afNW", "afD", "afDf", "afRlL", "afRlR",
+        "afN", "afLen", "afB", "afL", "afT", "afNW", "afD", "afDf", "afRlL", "afRlR", "abutDepthMode",
         "brgType", "exposure", "fckG", "fckD", "fckS", "fciRatio", "rebarGrade", "steelGrade",
         "steelSecAuto", "midasDsOv", "midasNgOv",
     )
@@ -1701,9 +1701,16 @@ def _sanitize_stage1_patch(raw_patch: dict[str, Any]) -> dict[str, Any]:
     }
     bool_keys = {"river", "cont", "dAuto", "steelSecAuto", "abutRiverAware"}
     roman_zone = {"II": 2, "III": 3, "IV": 4, "V": 5, "2": 2, "3": 3, "4": 4, "5": 5}
+    clearable_override_keys = {
+        "afDf", "afLen", "afRlL", "afRlR", "afB", "afL", "afT", "afN", "afNW", "afD",
+        "pfDf", "pfLen", "pfRl", "pfShaftH", "pfCapBelow", "pfCapRl", "pfB", "pfL", "pfT", "pfN", "pfNW", "pfD",
+        "sbcOv", "phiOv", "cOv", "gwtDepth", "midasDsOv", "midasNgOv",
+    }
     clean: dict[str, Any] = {}
     for k, v in (raw_patch or {}).items():
         if v is None:
+            if k in clearable_override_keys:
+                clean[k] = None
             continue
         if k in bool_keys:
             if isinstance(v, bool):
@@ -1728,7 +1735,7 @@ def _sanitize_stage1_patch(raw_patch: dict[str, Any]) -> dict[str, Any]:
             m = re.search(r"-?\d+(?:\.\d+)?", str(v))
             if m:
                 clean[k] = int(round(float(m.group(0))))
-        elif k in ("pierDepthMode", "pierCapTopMode"):
+        elif k in ("pierDepthMode", "pierCapTopMode", "abutDepthMode"):
             sv = str(v).strip().lower()
             if sv in ("auto", "uniform", "individual"):
                 clean[k] = sv

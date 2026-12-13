@@ -86,6 +86,7 @@
     abutRiverAware: true,
     abutPosL: "auto",
     abutPosR: "auto",
+    abutDepthMode: "auto",
     afRlL: null,
     afRlR: null,
     pierDepthMode: "auto",
@@ -971,6 +972,61 @@
     return { isManual: false, mode: "auto", fRl: +(gl - dfBase).toFixed(3), df: +dfBase.toFixed(2), label: "Auto (IRC:78)" };
   }
 
+  // ---------- 4B-1. Unified Abutment Founding Depth / RL Resolver (v6.87.0 — K-244) ----------
+  function hasManualAbutDepth(P0) {
+    if (!P0) return false;
+    if (P0.abutDepthMode === "auto" && !numOk(P0.afRlL) && !numOk(P0.afRlR) && !(numOk(P0.afDf) && +P0.afDf > 0) && !(numOk(P0.afLen) && +P0.afLen > 0)) {
+      return false;
+    }
+    const riverAware = P0.abutRiverAware !== false;
+    if ((!P0.river || riverAware) && (numOk(P0.afRlL) || numOk(P0.afRlR))) return true;
+    if (numOk(P0.afDf) && +P0.afDf > 0) return true;
+    if (numOk(P0.afLen) && +P0.afLen > 0) return true;
+    return false;
+  }
+
+  function resolveAbutmentFoundingForSupport(P0, sl, isLeft, fA, dfAuto, riverAwareEff) {
+    const modeCfg = (P0 && P0.abutDepthMode) || "auto";
+    const gl = sl && numOk(sl.gl_m) ? +sl.gl_m : 0;
+    const rlAllowed = !P0 || !P0.river || riverAwareEff;
+    const sideRl = isLeft ? (P0 && P0.afRlL) : (P0 && P0.afRlR);
+
+    if (modeCfg !== "auto" || hasManualAbutDepth(P0)) {
+      if (rlAllowed && numOk(sideRl)) {
+        const rl = +sideRl;
+        return {
+          isManual: true,
+          mode: isLeft ? "individual_rl_L" : "individual_rl_R",
+          fRl: +rl.toFixed(3),
+          df: +(gl - rl).toFixed(2),
+          label: isLeft ? "Manual (A1 RL)" : "Manual (A2 RL)",
+        };
+      }
+      if (numOk(P0 && P0.afDf) && +P0.afDf > 0) {
+        const df = +P0.afDf;
+        return {
+          isManual: true,
+          mode: "uniform_df",
+          fRl: +(gl - df).toFixed(3),
+          df: +df.toFixed(2),
+          label: "Manual (Uniform Depth)",
+        };
+      }
+      if (fA && fA.kind === "pile" && numOk(P0 && P0.afLen) && +P0.afLen > 0) {
+        const df = +((fA.capTopBelow || 0) + (fA.tc || 1.5) + (+P0.afLen)).toFixed(2);
+        return {
+          isManual: true,
+          mode: "uniform_len",
+          fRl: +(gl - df).toFixed(3),
+          df: df,
+          label: "Manual (Pile Length)",
+        };
+      }
+    }
+    const dfBase = Number.isFinite(dfAuto) ? +dfAuto : 2.5;
+    return { isManual: false, mode: "auto", fRl: +(gl - dfBase).toFixed(3), df: +dfBase.toFixed(2), label: "Auto (IRC:78)" };
+  }
+
   function applyUniformPierDepthHint(Pcand, refPierGl, fOpt) {
     if (!Pcand || !hasManualPierDepth(Pcand)) return;
     const isPileOpt = String(fOpt || "").startsWith("pile");
@@ -1315,35 +1371,38 @@
         const scDepthBelowGL = Number(P0._abutScourDepthBelowGL || 0);
         const Ls = +Math.max(0, scDepthBelowGL - capBotBelowGL).toFixed(2);
         const gripMin = Number(P0._abutGripPile || Math.max(3.5, Math.min(6.0, 3 * (f.Dp || 1.2))));
-        if (scDepthBelowGL > 0.05) {
-          if (ova && ova.Len) {
-            // Manual afLen = user-set total pile shaft below cap (before 0.5m cut-off/socket)
-            const Ltot = +(ova.Len + 0.5).toFixed(2);
-            const LeEff = +Math.max(0, ova.Len - Ls).toFixed(2);
-            f.Ls = Ls;
-            f.Le = LeEff;
-            f.Ltot = Ltot;
-            f.Qa = (PI * f.Dp * LeEff * sA.fs + (PI / 4) * f.Dp * f.Dp * sA.qb) / 2.5;
-            f.util = f.Qa > 1e-6 ? f.N / (f.n * f.Qa) : 9.9;
-            f.pileRM = f.n * Ltot;
-            f.pileVol = f.n * Ltot * (PI / 4) * f.Dp * f.Dp;
-            f.ok = f.util <= 1 + 1e-9 && LeEff <= 40;
-          } else {
-            const reqEmbedBelowCap = Math.max(0, scDepthBelowGL + gripMin - capBotBelowGL - 0.5);
-            const LeMinBelowScour = Math.max(f.Le, gripMin, reqEmbedBelowCap - Ls);
-            const LeEff = Math.min(40, Math.ceil(LeMinBelowScour * 2 - 1e-6) / 2);
-            const Ltot = +(Ls + LeEff + 0.5).toFixed(2);
-            f.Ls = Ls;
-            f.Le = LeEff;
-            f.Ltot = Ltot;
-            f.Qa = (PI * f.Dp * LeEff * sA.fs + (PI / 4) * f.Dp * f.Dp * sA.qb) / 2.5;
-            f.util = f.N / (f.n * f.Qa);
-            f.pileRM = f.n * Ltot;
-            f.pileVol = f.n * Ltot * (PI / 4) * f.Dp * f.Dp;
-            f.ok = f.util <= 1 + 1e-9 && LeEff <= 40;
-            if (!f.sizeNote && Ls > 0.05) {
-              f.sizeNote = `Includes ${f1v(Ls)} m non-bearing scour zone (IRC:78 Cl. 709.1.4)`;
-            }
+        // K-244: Honor manual afDf on Pile Abutments when afLen is not separately specified!
+        const effManShaftLen = (ova && ova.Len)
+          ? +ova.Len
+          : ((ova && ova.Df && +ova.Df > 0) ? Math.max(2.0, +(+ova.Df - (f.capTopBelow || 0) - capBotBelowGL).toFixed(2)) : null);
+        if (effManShaftLen != null) {
+          const Ltot = +(effManShaftLen + 0.5).toFixed(2);
+          const LeEff = scDepthBelowGL > 0.05 ? +Math.max(0, effManShaftLen - Ls).toFixed(2) : +effManShaftLen.toFixed(2);
+          f.Ls = scDepthBelowGL > 0.05 ? Ls : 0;
+          f.Le = LeEff;
+          f.Ltot = Ltot;
+          f.Qa = (PI * f.Dp * LeEff * sA.fs + (PI / 4) * f.Dp * f.Dp * sA.qb) / 2.5;
+          f.util = f.Qa > 1e-6 ? f.N / (f.n * f.Qa) : 9.9;
+          f.pileRM = +(f.n * Ltot).toFixed(2);
+          f.pileVol = +(f.n * Ltot * (PI / 4) * f.Dp * f.Dp).toFixed(3);
+          f.ok = f.util <= 1 + 1e-9 && LeEff <= 40;
+          f.sized = true;
+          if (!f.sizeNote) f.sizeNote = (ova && ova.Len) ? "Size set by you" : `Manual depth ${f1v(+ova.Df)} m (pile ${f1v(Ltot)} m)`;
+        } else if (scDepthBelowGL > 0.05) {
+          const reqEmbedBelowCap = Math.max(0, scDepthBelowGL + gripMin - capBotBelowGL - 0.5);
+          const LeMinBelowScour = Math.max(f.Le, gripMin, reqEmbedBelowCap - Ls);
+          const LeEff = Math.min(40, Math.ceil(LeMinBelowScour * 2 - 1e-6) / 2);
+          const Ltot = +(Ls + LeEff + 0.5).toFixed(2);
+          f.Ls = Ls;
+          f.Le = LeEff;
+          f.Ltot = Ltot;
+          f.Qa = (PI * f.Dp * LeEff * sA.fs + (PI / 4) * f.Dp * f.Dp * sA.qb) / 2.5;
+          f.util = f.N / (f.n * f.Qa);
+          f.pileRM = f.n * Ltot;
+          f.pileVol = f.n * Ltot * (PI / 4) * f.Dp * f.Dp;
+          f.ok = f.util <= 1 + 1e-9 && LeEff <= 40;
+          if (!f.sizeNote && Ls > 0.05) {
+            f.sizeNote = `Includes ${f1v(Ls)} m non-bearing scour zone (IRC:78 Cl. 709.1.4)`;
           }
         } else {
           f.Ls = 0;
@@ -1351,6 +1410,7 @@
       } else if ((ab.kind === "open" || ab.kind === "raft") && ova && ova.Df) {
         const f = ab.f;
         f.Df = +ova.Df;
+        f.excH = +ova.Df;
         f.exc = (f.B + 1) * ((f.Lt || P0.W + 1) + 1) * f.Df * 1.15;
         f.sizeNote = "Size set by you";
       }
@@ -2150,6 +2210,7 @@
     const soilKeyEff = (effSoilPre && effSoilPre.key) || Pwork.soil;
     const riverAwareEff = Pwork.abutRiverAware !== false;
     const pierResolvedList = [];
+    const abutResolvedList = [];
     siteCtx.supportLevels.forEach((sl, idx) => {
       const isLeft = idx === 0;
       const isRight = idx === siteCtx.supportLevels.length - 1;
@@ -2157,10 +2218,12 @@
       const fObj = isA ? fA : fP;
       let fRl = sl.gl_m - (isA ? dfA : dfP);
       if (isA) {
-        if (isLeft && numOk(Pwork.afRlL) && (!Pwork.river || riverAwareEff)) fRl = +Pwork.afRlL;
-        else if (isRight && numOk(Pwork.afRlR) && (!Pwork.river || riverAwareEff)) fRl = +Pwork.afRlR;
-        sl.is_manual_depth = (isLeft && numOk(Pwork.afRlL)) || (isRight && numOk(Pwork.afRlR)) || numOk(Pwork.afDf) || numOk(Pwork.afLen);
-        sl.pier_depth_source = sl.is_manual_depth ? "Manual" : "Auto (IRC:78)";
+        const resA = resolveAbutmentFoundingForSupport(Pwork, sl, isLeft, fA, dfA, riverAwareEff);
+        fRl = resA.fRl;
+        sl.is_manual_depth = resA.isManual;
+        sl.pier_depth_source = resA.label;
+        sl.abut_depth_mode_eff = resA.mode;
+        abutResolvedList.push({ sl, isLeft, resA });
       } else {
         const resP = resolvePierDepthForSupport(Pwork, sl, fP, dfP);
         fRl = resP.fRl;
@@ -2302,7 +2365,7 @@
         const excRatP = clamp(actExcD / baseExcD, 0.4, 4.5);
         if (Math.abs(excRatP - 1.0) > 0.02) {
           r.Q.forEach(it => {
-            if (it.grp === "Pier foundations" && it.key === "exc") {
+            if (it.grp === "Pier foundations" && (it.key === "exc" || it.key === "excS" || it.key === "excR")) {
               it.qty = +(it.qty * excRatP).toFixed(3);
             }
           });
@@ -2332,7 +2395,7 @@
         const excRatio = clamp(sumActDf / Math.max(0.8, nPr * baseDfRef), 0.3, 4.5);
         if (Math.abs(excRatio - 1.0) > 0.01) {
           r.Q.forEach(it => {
-            if (it.grp === "Pier foundations" && it.key === "exc") {
+            if (it.grp === "Pier foundations" && (it.key === "exc" || it.key === "excS" || it.key === "excR")) {
               it.qty = +(it.qty * excRatio).toFixed(3);
             }
           });
@@ -2353,6 +2416,111 @@
             ? `Per-pier custom depths (${pierResolvedList.map(x => `${x.sl.name}:${f1v(x.sl.eff_df_m)}m`).join(", ")})`
             : `Manual founding depth ${f1v(avgActDf)} m`;
         }
+      }
+    }
+
+    // K-244: Single-Source-of-Truth Abutment Foundation & Buried Stem BOQ / Cost / Check Sync
+    // Mirrors Pier BOQ sync so any change to afRlL, afRlR, afDf, or afLen updates BOQ quantities, cost_cr, and checks 1:1!
+    const anyManAbDepth = abutResolvedList.some(x => x.resA && x.resA.isManual);
+    if (fA && abutResolvedList.length > 0 && anyManAbDepth && !r._abutDepthBoqSynced) {
+      r._abutDepthBoqSynced = true;
+      const nAb = abutResolvedList.length;
+      const sumActDfA = abutResolvedList.reduce((acc, x) => acc + Math.max(0.4, x.sl.eff_df_m), 0);
+      const avgActDfA = +(sumActDfA / nAb).toFixed(2);
+      const baseDfRefA = Math.max(0.8, dfA || 2.2);
+      fA.perAbutDf = abutResolvedList.map(x => ({
+        name: x.sl.name,
+        gl_m: x.sl.gl_m,
+        df_m: x.sl.eff_df_m,
+        rl_m: x.sl.founding_rl_m,
+        mode: x.resA.mode,
+      }));
+
+      if (fA.kind === "pile") {
+        const tcA = fA.tc || 1.5;
+        const capBelowA = fA.capTopBelow || 0;
+        const baseLtotA = Math.max(2.5, fA.Ltot || 10.0);
+        const perAbLens = abutResolvedList.map(x => Math.max(2.0, +(x.sl.eff_df_m - capBelowA - tcA + 0.5).toFixed(2)));
+        const sumLtotA = perAbLens.reduce((a, b) => a + b, 0);
+        const pileRatioA = clamp(sumLtotA / Math.max(1.0, nAb * baseLtotA), 0.15, 4.5);
+        if (Math.abs(pileRatioA - 1.0) > 0.008) {
+          r.Q.forEach(it => {
+            if (it.grp === "Abutment foundations" && (it.key === "boreS" || it.key === "boreR" || it.key === "pileC" || (it.key === "rebar" && /pile(?!\s*cap)/i.test(it.name || "")))) {
+              it.qty = +(it.qty * pileRatioA).toFixed(3);
+            }
+          });
+          const avgLtotA = +(sumLtotA / nAb).toFixed(2);
+          const avgShaftA = Math.max(1.5, +(avgLtotA - 0.5).toFixed(2));
+          const lsA = fA.Ls || 0;
+          const leEffA = Math.max(0.5, +(avgShaftA - lsA).toFixed(2));
+          const sA = soilOf(Pwork);
+          const DpA = fA.Dp || 1.2;
+          fA.Ltot = avgLtotA;
+          fA.Le = leEffA;
+          fA.pileRM = +((fA.n || 4) * sumLtotA).toFixed(1);
+          fA.pileVol = +(fA.pileRM * (PI / 4) * DpA * DpA).toFixed(3);
+          fA.Qa = (PI * DpA * leEffA * sA.fs + (PI / 4) * DpA * DpA * sA.qb) / 2.5;
+          fA.util = fA.Qa > 1e-6 ? ((fA.N || (r.ab && r.ab.Nab) || 0) / Math.max(1, (fA.n || 4) * fA.Qa)) : 9.9;
+          fA.ok = fA.util <= 1 + 1e-9 && leEffA <= 40;
+          if (Array.isArray(r.checks)) {
+            const capChk = r.checks.find(c => c.group === "Abutment" && /Pile capacity per pile/i.test(c.label || ""));
+            if (capChk) {
+              capChk.util = +fA.util.toFixed(3);
+              capChk.status = fA.util > 1 ? "fail" : fA.util > 0.95 ? "warn" : "ok";
+              capChk.demand = f0v((fA.N || (r.ab && r.ab.Nab) || 0) / Math.max(1, fA.n || 4)) + " kN";
+              capChk.cap = f0v(fA.Qa) + " kN";
+              capChk.note = `${fA.n} bored piles Ø${f0v(DpA * 1000)} mm, ${f1v(leEffA)} m embedded (synced to abutment founding RL/depth).`;
+            }
+            const lenChk = r.checks.find(c => c.group === "Abutment" && /^Pile length$/i.test(c.label || ""));
+            if (lenChk) {
+              lenChk.util = +(leEffA / 30).toFixed(3);
+              lenChk.status = leEffA > 30 ? "fail" : leEffA > 28.5 ? "warn" : "ok";
+              lenChk.demand = `${f1v(leEffA)} m embedded`;
+            }
+          }
+          fA.sizeNote = abutResolvedList.some(x => x.resA.mode.startsWith("individual"))
+            ? `Custom abutment RLs (${abutResolvedList.map(x => `${x.sl.name}:${f1v(x.sl.eff_df_m)}m`).join(", ")}) · Avg pile ${f1v(fA.Ltot)} m`
+            : `Manual depth ${f1v(avgActDfA)} m (avg pile ${f1v(fA.Ltot)} m)`;
+        }
+      } else if (fA.kind === "well") {
+        const wellRatioA = clamp(sumActDfA / Math.max(1.0, nAb * baseDfRefA), 0.25, 4.5);
+        if (Math.abs(wellRatioA - 1.0) > 0.008) {
+          r.Q.forEach(it => {
+            if (it.grp === "Abutment foundations" && !/cap/i.test(it.name || "")) {
+              it.qty = +(it.qty * wellRatioA).toFixed(3);
+            }
+          });
+          fA.Df = avgActDfA;
+          fA.sizeNote = abutResolvedList.some(x => x.resA.mode.startsWith("individual"))
+            ? `Custom abutment well depths (${abutResolvedList.map(x => `${x.sl.name}:${f1v(x.sl.eff_df_m)}m`).join(", ")})`
+            : `Manual abutment well depth ${f1v(avgActDfA)} m`;
+        }
+      } else {
+        // Open or Raft abutment: adjust excavation depth (vs designAbut's f.Df) AND buried stem concrete/rebar/formwork (vs base HTML's standard shallow tf+0.8m stem)!
+        const excRatioA = clamp(sumActDfA / Math.max(0.6, nAb * baseDfRefA), 0.25, 4.5);
+        if (Math.abs(excRatioA - 1.0) > 0.008) {
+          r.Q.forEach(it => {
+            if (it.grp === "Abutment foundations" && (it.key === "exc" || it.key === "excS" || it.key === "excR")) {
+              it.qty = +(it.qty * excRatioA).toFixed(3);
+            }
+          });
+        }
+        const tfA = fA.tf || 1.2;
+        const stdSubStemA = 0.8; // Base designAbut builds stem to standard shallow Df0 = tf + 0.8 m
+        const avgSubStem = Math.max(0, avgActDfA - tfA);
+        const hRefA = Math.max(3.0, (r.ab && r.ab.H) || Pwork.H || 6.0);
+        const stemRatioA = clamp((hRefA + (avgSubStem - stdSubStemA)) / Math.max(2.0, hRefA), 0.65, 2.5);
+        if (Math.abs(stemRatioA - 1.0) > 0.008) {
+          r.Q.forEach(it => {
+            if (it.grp === "Abutments" && it.key !== "fill") {
+              it.qty = +(it.qty * stemRatioA).toFixed(3);
+            }
+          });
+        }
+        fA.Df = avgActDfA;
+        fA.sizeNote = abutResolvedList.some(x => x.resA.mode.startsWith("individual"))
+          ? `Custom abutment RLs (${abutResolvedList.map(x => `${x.sl.name}:${f1v(x.sl.eff_df_m)}m`).join(", ")})`
+          : `Manual founding depth ${f1v(avgActDfA)} m`;
       }
     }
 
@@ -2430,7 +2598,12 @@
         Pwork.pierDepths = {};
         Pwork.pierDepthMode = "auto";
       }
-      if (clrA) ["B", "L", "T", "N", "Len", "NW", "D", "Df"].forEach(k => { delete Pwork["af" + k]; });
+      if (clrA) {
+        ["B", "L", "T", "N", "Len", "NW", "D", "Df"].forEach(k => { delete Pwork["af" + k]; });
+        Pwork.afRlL = null;
+        Pwork.afRlR = null;
+        Pwork.abutDepthMode = "auto";
+      }
       delete Pwork._clearFoundSizes;
       if (clrP && clrA) Pwork._auto = true;
     }
@@ -2471,6 +2644,7 @@
         spanS.push(Si); spanE.push(Ei);
       }
       const manPierActive = hasManualPierDepth(Pwork);
+      const manAbutActive = hasManualAbutDepth(Pwork);
       const refCtxAuto = manPierActive ? computeSiteContext(Pwork, buildExpectedSpanX(Pwork, null), (spanS[0] && (spanS[0].Dsup || spanS[0].D)) || Pwork.Dman || 1.6) : null;
       const refPierGlAuto = refCtxAuto && refCtxAuto.supportLevels && refCtxAuto.supportLevels.length >= 3
         ? refCtxAuto.supportLevels.slice(1, -1).reduce((a, s) => a + s.gl_m, 0) / Math.max(1, refCtxAuto.supportLevels.length - 2)
@@ -2480,7 +2654,7 @@
           found: o,
           foundPier: o,
           foundAbut: fa === "auto" ? o : fa,
-          _auto: fa === "auto" && !manPierActive,
+          _auto: fa === "auto" && !manPierActive && !manAbutActive,
           _inAutoTrial: true,
         });
         // Always auto-size Pier shape dims in sweep without wiping explicit Abutment overrides OR K-104 manual Pier depth/RL!
@@ -2623,7 +2797,7 @@
           found: abRunOpt,
           foundPier: abRunOpt,
           foundAbut: abRunOpt,
-          _auto: fa === "auto",
+          _auto: fa === "auto" && !hasManualAbutDepth(Pwork),
           _noSplitMerge: true,
         });
         mergeAbutRun(Pab, `Abutment uses ${FOUND_LABEL[abRunOpt] || abRunOpt}`, null);
@@ -2679,14 +2853,15 @@
                 const Pab = Object.assign({}, Panalyze, { found: "well", foundPier: "well", foundAbut: "well", afDf: reqDf, _auto: false, _noSplitMerge: true });
                 mergeAbutRun(Pab, null, `Auto-deepened to ${f1v(reqDf)} m for IRC:78 abutment scour`);
               }
-            } else if (fa === "auto" && soilKeyAb !== "rock" && (curKind === "open" || curKind === "raft")) {
+            } else if (soilKeyAb !== "rock" && (curKind === "open" || curKind === "raft")) {
               const anyInRiver = !riverAwareAb || !slA1.abut_outside_river || !slA2.abut_outside_river;
               const needDfPad = +(curDf + curShortfall).toFixed(2);
               if (!anyInRiver && needDfPad <= 5.0) {
+                // K-244: Apply IRC:78 Cl. 703.3.2 dry-bank auto depth floor for BOTH fa==='auto' AND explicit dry-bank open/raft (while keeping explicit in-river shallow footings honestly failing!)
                 const reqDfPad = Math.ceil(needDfPad * 20) / 20;
                 const Pab = Object.assign({}, Panalyze, { found: curKind, foundPier: curKind, foundAbut: curKind, afDf: reqDfPad, _auto: false, _noSplitMerge: true });
                 mergeAbutRun(Pab, null, `Dry-bank open/raft deepened to ${f2v(reqDfPad)} m (IRC:78 Cl. 703.3.2)`);
-              } else {
+              } else if (fa === "auto") {
                 const fP0 = r.pier ? r.pier.fnd : r.towerFound;
                 const deepOpt = (fP0 && fP0.kind === "well") ? "well"
                   : (fP0 && fP0.kind === "pile" ? ("pile" + Math.round((fP0.Dp || 1.2) * 10)) : "pile12");
@@ -3749,6 +3924,14 @@
           },
         },
         {
+          k: "afDf",
+          t: "num",
+          l: "Abutment Founding Depth below GL (m)",
+          show: () => !isBoxB(),
+          ph: () => { const s1 = abSlCur(0); return s1 && numOk(s1.eff_df_m) ? f2v(s1.eff_df_m) : "3.00"; },
+          hint: () => "Uniform manual abutment founding depth below GL (m) for Open, Raft, Well & Pile. Blank = Auto or A1/A2 RL.",
+        },
+        {
           k: "afRlL",
           t: "num",
           l: "A1 (Left) Founding RL (m)",
@@ -4479,6 +4662,25 @@
         P[k] = v;
         applyAutoRwFromSurvey(P);
       }
+      if (k === "afDf") {
+        if (numOk(v) && +v > 0) {
+          P._auto = false;
+          P.abutDepthMode = "uniform";
+          P.afRlL = null;
+          P.afRlR = null;
+        } else if (!numOk(P.afRlL) && !numOk(P.afRlR) && !numOk(P.afLen)) {
+          P.abutDepthMode = "auto";
+        }
+      } else if (k === "afRlL" || k === "afRlR") {
+        if (numOk(v)) {
+          P._auto = false;
+          P.abutDepthMode = "individual";
+        } else if (!numOk(k === "afRlL" ? P.afRlR : P.afRlL) && !numOk(P.afDf) && !numOk(P.afLen)) {
+          P.abutDepthMode = "auto";
+        }
+      } else if (k === "foundAbut") {
+        P.afDf = null; P.afLen = null; P.afRlL = null; P.afRlR = null; P.abutDepthMode = "auto";
+      }
       _origSetP(k, v);
       if (k === "type" && P.crossingMode === "survey" && P.spanAuto === true) {
         applyAutoSpanLayout(P);
@@ -4753,8 +4955,18 @@
     const cf = ap._clearFoundSizes;
     const clearP = cf === true || cf === "both" || cf === "p" || "found" in ap || "foundPier" in ap;
     const clearA = cf === true || cf === "both" || cf === "a" || "found" in ap || "foundAbut" in ap;
-    if (clearP) ["B", "L", "T", "N", "Len", "NW", "D", "Df"].forEach(k => { next["pf" + k] = null; });
-    if (clearA) ["B", "L", "T", "N", "Len", "NW", "D", "Df"].forEach(k => { next["af" + k] = null; });
+    if (clearP) {
+      ["B", "L", "T", "N", "Len", "NW", "D", "Df"].forEach(k => { next["pf" + k] = null; });
+      next.pfRl = null;
+      next.pierDepths = {};
+      next.pierDepthMode = "auto";
+    }
+    if (clearA) {
+      ["B", "L", "T", "N", "Len", "NW", "D", "Df"].forEach(k => { next["af" + k] = null; });
+      next.afRlL = null;
+      next.afRlR = null;
+      next.abutDepthMode = "auto";
+    }
     if (clearP && clearA && (cf === true || cf === "both")) next.fm = 0;
 
     const prevFrl = next.frl;
@@ -4786,6 +4998,21 @@
       }
     } else if ("pierCapTops" in ap && ap.pierCapTops && Object.keys(ap.pierCapTops).length && !("pierCapTopMode" in ap)) {
       next.pierCapTopMode = "individual";
+    }
+
+    if (ap.abutDepthMode === "auto") {
+      next.afDf = null; next.afLen = null; next.afRlL = null; next.afRlR = null;
+    } else if ("afDf" in ap || "afLen" in ap || "afRlL" in ap || "afRlR" in ap) {
+      if (numOk(ap.afDf) && !("afRlL" in ap) && !("afRlR" in ap)) {
+        next.afRlL = null;
+        next.afRlR = null;
+        if (!("abutDepthMode" in ap)) next.abutDepthMode = "uniform";
+      } else if ((numOk(ap.afRlL) || numOk(ap.afRlR)) && !("afDf" in ap)) {
+        next.afDf = null;
+        if (!("abutDepthMode" in ap)) next.abutDepthMode = "individual";
+      } else if (!("abutDepthMode" in ap) && (numOk(ap.afDf) || numOk(ap.afLen) || numOk(ap.afRlL) || numOk(ap.afRlR))) {
+        next.abutDepthMode = (numOk(ap.afRlL) || numOk(ap.afRlR)) ? "individual" : "uniform";
+      }
     }
 
     // Sync Survey FRL delta into per-station surveyPts identically to setP('frl', ...)
