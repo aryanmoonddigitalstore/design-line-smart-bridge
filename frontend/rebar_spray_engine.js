@@ -72,6 +72,162 @@
     return tot;
   }
 
+  function resolvePierWallCutwater(p) {
+    const rawCw = String((p && (p.pier_wall_cutwater || p.pierWallCutwater || p.cutwater)) || "none").trim().toLowerCase();
+    if (!rawCw || rawCw === "none" || rawCw === "square" || rawCw === "rect" || rawCw === "rectangular" || rawCw === "flat") return "none";
+    if (rawCw.includes("semi") || rawCw.includes("round") || rawCw.includes("circ")) return "semicircular";
+    if (rawCw.includes("point") || rawCw.includes("tri") || rawCw.includes("60") || rawCw.includes("prow")) return "pointed";
+    return "none";
+  }
+
+  function resolvePierCapProfile(p) {
+    const pr = p || {};
+    const rawProf = String(pr.pier_cap_profile || pr.pierCapProfile || "").trim().toLowerCase();
+    const rawPt = String(pr.pier_type || pr.pierType || "").trim().toLowerCase();
+    if (rawProf === "flat") return "flat";
+    if (rawProf === "curved" || rawProf === "hammer") return rawPt === "wall" ? "flat" : "curved";
+    if (rawProf === "chamfered") return rawPt === "wall" ? "flat" : "chamfered";
+    if (rawPt === "wall") return "flat";
+    return "chamfered";
+  }
+
+  function pierRectSectionGeom(bx, by, cov, cwStyle) {
+    const longIsX = bx >= by;
+    const lConc = Math.max(bx, by);
+    const tConc = Math.min(bx, by);
+    const lCore = Math.max(160, lConc - 2 * cov);
+    const tCore = Math.max(160, tConc - 2 * cov);
+    const rConc = 0.5 * tConc;
+    const rCore = 0.5 * tCore;
+    let uBodyHalf, uTipCore;
+    if (cwStyle === "semicircular") {
+      uBodyHalf = Math.max(0, 0.5 * lConc - rConc);
+      uTipCore = Math.min(0.5 * lCore, uBodyHalf + rCore);
+    } else if (cwStyle === "pointed") {
+      const noseConc = Math.min(0.45 * lConc, rConc * 1.7320508075688772);
+      const hwConc = Math.max(0, 0.5 * lConc - noseConc);
+      const alpha = Math.atan2(rConc, Math.max(1, noseConc));
+      const uSh = Math.max(0, hwConc - cov * Math.tan(0.5 * alpha));
+      let uTip = 0.5 * lConc - cov / Math.max(0.25, Math.sin(alpha));
+      uTip = Math.max(uSh + 40, Math.min(0.5 * lCore, uTip));
+      uBodyHalf = uSh;
+      uTipCore = uTip;
+    } else {
+      uBodyHalf = 0.5 * lCore;
+      uTipCore = 0.5 * lCore;
+    }
+    return {
+      long_is_x: longIsX,
+      l_conc: lConc,
+      t_conc: tConc,
+      l_core: lCore,
+      t_core: tCore,
+      r_conc: rConc,
+      r_core: rCore,
+      u_body_half: uBodyHalf,
+      u_tip_core: uTipCore,
+    };
+  }
+
+  function pierRectUvToXyz(dom, longIsX, u, v, z) {
+    const x = dom.cx + (longIsX ? u : v);
+    const y = dom.cy + (longIsX ? v : u);
+    return [+x.toFixed(1), +y.toFixed(1), +z.toFixed(1)];
+  }
+
+  function pierRectHoopPolylineMm(dom, geom, dia, cwStyle) {
+    const longIsX = Boolean(geom.long_is_x);
+    const uBodyHalf = Number(geom.u_body_half);
+    const uTipCore = Number(geom.u_tip_core);
+    const rCore = Number(geom.r_core);
+    const z0 = Number(dom.z0);
+    const hkD = +(Math.min(Math.max(75, 10 * dia), 0.35 * rCore) * 0.7071).toFixed(1);
+    const ptsUvz = [
+      [uBodyHalf - hkD, rCore - hkD, z0 - 3.5],
+      [uBodyHalf, rCore, z0 - 1.5],
+    ];
+    if (cwStyle === "semicircular") {
+      const nArc = 10;
+      for (let k = 1; k <= nArc; k++) {
+        const th = 0.5 * PI - (k * PI) / nArc;
+        ptsUvz.push([uBodyHalf + rCore * Math.cos(th), rCore * Math.sin(th), z0]);
+      }
+      if (uBodyHalf >= 5) ptsUvz.push([-uBodyHalf, -rCore, z0]);
+      for (let k = 1; k <= nArc; k++) {
+        const th = -0.5 * PI - (k * PI) / nArc;
+        ptsUvz.push([-uBodyHalf + rCore * Math.cos(th), rCore * Math.sin(th), z0]);
+      }
+      ptsUvz.push([uBodyHalf, rCore, z0 + 1.5]);
+      ptsUvz.push([uBodyHalf - hkD, rCore - hkD, z0 + 3.5]);
+    } else {
+      ptsUvz.push([uTipCore, 0, z0]);
+      ptsUvz.push([uBodyHalf, -rCore, z0]);
+      if (uBodyHalf >= 5) ptsUvz.push([-uBodyHalf, -rCore, z0]);
+      ptsUvz.push([-uTipCore, 0, z0]);
+      if (uBodyHalf >= 5) ptsUvz.push([-uBodyHalf, rCore, z0]);
+      ptsUvz.push([uBodyHalf, rCore, z0 + 1.5]);
+      ptsUvz.push([uBodyHalf - hkD, rCore - hkD, z0 + 3.5]);
+    }
+    return ptsUvz.map(([u, v, z]) => pierRectUvToXyz(dom, longIsX, u, v, z));
+  }
+
+  function pierRectSegmentedDiamondSpec(dom, geom) {
+    const longIsX = Boolean(geom.long_is_x);
+    const tConc = Number(geom.t_conc);
+    const tCore = Number(geom.t_core);
+    const rCore = Number(geom.r_core);
+    const uBodyHalf = Number(geom.u_body_half);
+    const lBody = uBodyHalf >= 100 ? 2 * uBodyHalf : Math.max(160, 1.2 * rCore);
+    const maxCellW = Math.max(tConc, 1200);
+    const nCells = Math.max(1, Math.ceil(lBody / Math.max(300, maxCellW) - 1e-6));
+    const cellW = lBody / nCells;
+    const cu = 0.48 * cellW;
+    const cv = 0.48 * tCore;
+    const hkDia = +Math.min(55, 0.25 * Math.min(cu, cv)).toFixed(1);
+    const z0 = Number(dom.z0);
+    const ptsUvz = [
+      [0, cv - hkDia, z0 - 2],
+      [0, cv, z0],
+      [cu, 0, z0],
+      [0, -cv, z0],
+      [-cu, 0, z0],
+      [0, cv, z0 + 1.5],
+      [hkDia, cv - hkDia, z0 + 3],
+    ];
+    const baseBar = ptsUvz.map(([u, v, z]) => pierRectUvToXyz(dom, longIsX, u, v, z));
+    const ctrs = Array.from({ length: nCells }, (_, ci) => -0.5 * lBody + (ci + 0.5) * cellW);
+    return longIsX ? [baseBar, ctrs, [0]] : [baseBar, [0], ctrs];
+  }
+
+  function pierRectCrosstiesSpec(dom, geom, sLinkMm) {
+    const longIsX = Boolean(geom.long_is_x);
+    const tCore = Number(geom.t_core);
+    const rCore = Number(geom.r_core);
+    const uBodyHalf = Number(geom.u_body_half);
+    const lBody = 2 * uBodyHalf;
+    const sLk = Math.max(120, Math.min(300, Number(sLinkMm || 300)));
+    const edgeIn = lBody >= 240 ? Math.min(150, 0.15 * lBody) : 0;
+    const spanLk = Math.max(0, lBody - 2 * edgeIn);
+    let posU;
+    if (spanLk >= 120) {
+      const nLinks = Math.max(1, Math.ceil(spanLk / Math.max(100, sLk) - 1e-6)) + 1;
+      posU = Array.from({ length: nLinks }, (_, k) => -0.5 * spanLk + (k * spanLk) / (nLinks - 1));
+    } else {
+      posU = [0];
+    }
+    const hkLim = edgeIn >= 50 ? (edgeIn - 15) : Math.min(45, 0.35 * Math.max(80, uBodyHalf));
+    const hkLk = +Math.max(30, Math.min(70, 0.25 * tCore, hkLim)).toFixed(1);
+    const z0 = Number(dom.z0);
+    const ptsUvz = [
+      [hkLk, -rCore + hkLk, z0],
+      [0, -rCore, z0],
+      [0, rCore, z0],
+      [-hkLk, rCore - hkLk, z0],
+    ];
+    const baseBar = ptsUvz.map(([u, v, z]) => pierRectUvToXyz(dom, longIsX, u, v, z));
+    return longIsX ? [baseBar, posU, [0]] : [baseBar, [0], posU];
+  }
+
   function zonedPositions1D(s0, s1, endGap, midGap, zoned = true, endRatio = 0.24) {
     const len = s1 - s0;
     if (len <= 1e-3) return [0.5 * (s0 + s1)];
@@ -229,8 +385,9 @@
       const dHigh = cd + (isStepped ? stepH : 0);
       const dLeft = isLeftStep ? dHigh : cd;
       const dRight = isLeftStep ? cd : dHigh;
-      const pedHL = Math.max(120, Number(p.pedHL || 250));
-      const pedHR = Math.max(120, Number(p.pedHR || 250));
+      const pedHDef = Math.max(120, Number(p.pedH || 250));
+      const pedHL = Math.max(120, Number(p.pedHL != null ? p.pedHL : pedHDef));
+      const pedHR = Math.max(120, Number(p.pedHR != null ? p.pedHR : pedHDef));
       const twinOff = Math.max(0, Number(p.pierTwinOff || 0));
       if (sd === "cap_bench_high") {
         const halfLy = Math.max(180, 0.5 * cwP - 2 * cov);
@@ -266,28 +423,44 @@
         }];
       }
       if (sd === "pedestals") {
-        const nPed = cl >= 7500 ? 4 : 3, spPed = (cl - 1500) / Math.max(1, nPed - 1);
-        const pedW = 650, covP = 35;
-        if (twinOff <= 50 && !isStepped) {
+        const pedW = Math.max(250, Number(p.pedW || 650)), covP = 35;
+        const maxCx = Math.max(0, 0.5 * cl - 0.5 * pedW - covP);
+        const rawGys = (Array.isArray(p.girderYmm) && p.girderYmm.length >= 1) ? p.girderYmm
+          : ((Array.isArray(p.brgYmm) && p.brgYmm.length >= 1) ? p.brgYmm : null);
+        let pedXs;
+        if (rawGys) {
+          pedXs = rawGys.map(v => clamp(Number(v), -maxCx, maxCx));
+        } else if (p.nGirders != null && Math.floor(Number(p.nGirders || 0) + 0.5) >= 1) {
+          const nPed = clamp(Math.floor(Number(p.nGirders) + 0.5), 1, 12);
+          if (nPed === 1) pedXs = [0];
+          else {
+            const spPed = (cl - 1500) / (nPed - 1);
+            pedXs = Array.from({ length: nPed }, (_, pi) => clamp(-0.5 * (nPed - 1) * spPed + pi * spPed, -maxCx, maxCx));
+          }
+        } else {
+          const nPed = cl >= 7500 ? 4 : 3, spPed = (cl - 1500) / Math.max(1, nPed - 1);
+          pedXs = Array.from({ length: nPed }, (_, pi) => -0.5 * (nPed - 1) * spPed + pi * spPed);
+        }
+        if (twinOff <= 10 && !isStepped) {
           const pedL = Math.min(650, cwP * 0.34), pedH = pedHL;
-          return Array.from({ length: nPed }, (_, pi) => ({
-            cx: -0.5 * (nPed - 1) * spPed + pi * spPed, cy: 0, z0: cd - 80,
+          return pedXs.map(cxP => ({
+            cx: cxP, cy: 0, z0: cd - 80,
             wx: Math.max(180, pedW - 2 * covP), ly: Math.max(180, pedL - 2 * covP),
             hz: Math.max(140, pedH + 80 - covP), r_core: 0.5 * (pedW - 2 * covP), dir_x: 1,
           }));
         }
         const pedL = Math.min(600, Math.max(280, 0.44 * cwP - 120));
-        let effTwin = twinOff > 50 ? twinOff : Math.min(0.28 * cwP, Math.max(350, 0.25 * cwP));
+        let effTwin = twinOff > 10 ? twinOff : Math.min(0.28 * cwP, Math.max(350, 0.25 * cwP));
         effTwin = Math.min(effTwin, Math.max(0.5 * pedL + 40, 0.5 * cwP - 0.5 * pedL - 60));
         const outPeds = [];
         [[-effTwin, dLeft, pedHL], [+effTwin, dRight, pedHR]].forEach(([cyP, zSeat, phP]) => {
-          for (let pi = 0; pi < nPed; pi++) {
+          pedXs.forEach(cxP => {
             outPeds.push({
-              cx: -0.5 * (nPed - 1) * spPed + pi * spPed, cy: cyP, z0: zSeat - 80,
+              cx: cxP, cy: cyP, z0: zSeat - 80,
               wx: Math.max(180, pedW - 2 * covP), ly: Math.max(180, pedL - 2 * covP),
               hz: Math.max(140, phP + 80 - covP), r_core: 0.5 * (pedW - 2 * covP), dir_x: 1,
             });
-          }
+          });
         });
         return outPeds;
       }
@@ -837,12 +1010,24 @@
           sg.bar_line.points = [[0, +0.48, 0, 0, -65, 0], [0, +0.48, 0, 0, 0, 0], [+0.48, 0, 0, 0, 0, 0], [0, -0.48, 0, 0, 0, 0], [-0.48, 0, 0, 0, 0, 0], [0, +0.48, 0, 0, 0, 0], [0, +0.48, 0, +55, -55, 0]];
           sg.array_path.start = [0, 0, 0, 0, 0, +45]; sg.array_path.end = [0, 0, 1, 0, 0, -35];
         } else if (role === "link") {
-          sg.bar_line.points = [[-0.5, 0, 0, +70, +70, 0], [-0.5, 0, 0, 0, 0, 0], [+0.5, 0, 0, 0, 0, 0], [+0.5, 0, 0, -70, -70, 0]];
-          sg.alt_bar_line = [[0, -0.5, 0, +70, +70, +12], [0, -0.5, 0, 0, 0, +12], [0, +0.5, 0, 0, 0, +12], [0, +0.5, 0, -70, -70, +12]];
-          sg.dual_face_pair = true; sg.array_path.start = [0, 0, 0, 0, 0, +55]; sg.array_path.end = [0, 0, 1, 0, 0, -35];
+          const bxLk = Number((params || {}).bx || 1400), byLk = Number((params || {}).by || 1000);
+          let nMainLk = 28;
+          for (const l2 of (layers || [])) {
+            if (l2 && String(l2.role || "").trim().toLowerCase() === "main") {
+              nMainLk = Math.max(4, Math.floor(Number(l2.qty || 28) + 0.5));
+              break;
+            }
+          }
+          const sMainEst = (2 * (bxLk + byLk)) / Math.max(4, nMainLk);
+          sg.link_spacing_mm = +Math.max(120, Math.min(300, 2 * sMainEst)).toFixed(1);
+          sg.bar_line.points = [[0, -0.5, 0, +70, +70, 0], [0, -0.5, 0, 0, 0, 0], [0, +0.5, 0, 0, 0, 0], [0, +0.5, 0, -70, -70, 0]];
+          sg.dual_face_pair = false; sg.array_path.start = [0, 0, 0, 0, 0, +55]; sg.array_path.end = [0, 0, 1, 0, 0, -35];
         } else if (role === "cap_grid") {
           sg.bar_line.points = closedStirrupNormPoints("xy", hk135);
           sg.array_path.start = [0, 0, 0.88, 0, 0, 0]; sg.array_path.end = [0, 0, 0.99, 0, 0, 0];
+        } else if (role === "hinge_hoop") {
+          sg.bar_line.points = closedStirrupNormPoints("xy", hk135);
+          sg.array_path.start = [0, 0, 0, 0, 0, +50]; sg.array_path.end = [0, 0, 0.22, 0, 0, 0];
         } else {
           sg.bar_line.points = closedStirrupNormPoints("xy", hk135);
           sg.array_path.start = [0, 0, 0, 0, 0, +40]; sg.array_path.end = [0, 0, 1, 0, 0, -30];
@@ -853,6 +1038,8 @@
         const stepHPc = Math.max(0, Number(pPc0.capStepH || 0));
         const isStepPc = stepHPc > 10;
         const dHiPc = cdPc + (isStepPc ? stepHPc : 0);
+        const capProfPc = resolvePierCapProfile(pPc0);
+        const isFlatPc = capProfPc === "flat";
         const hasStepLayers = (layers || []).some(l2 => l2 && ["main_high", "main_low", "tie_high", "tie_low"].includes(String(l2.role || "").trim().toLowerCase()));
         if (role === "main_high") {
           const hkCh = isStr ? 0 : -Math.min(360, hk90);
@@ -897,18 +1084,31 @@
           if (isStepPc && !hasStepLayers) sg.adapt_pier_cap_step = true;
         } else if (role === "curtailed") {
           const hkBt = isStr ? 0 : Math.min(240, hk90);
-          sg.bar_line.points = isStr
-            ? [[-0.5, 0, 0.45, 0, 0, +tOff], [-0.22, 0, 0, 0, 0, +tOff], [+0.22, 0, 0, 0, 0, +tOff], [+0.5, 0, 0.45, 0, 0, +tOff]]
-            : [[-0.5, 0, 0.45, 0, 0, +tOff + hkBt], [-0.5, 0, 0.45, 0, 0, +tOff], [-0.22, 0, 0, 0, 0, +tOff], [+0.22, 0, 0, 0, 0, +tOff], [+0.5, 0, 0.45, 0, 0, +tOff], [+0.5, 0, 0.45, 0, 0, +tOff + hkBt]];
-          sg.adapt_pier_cap_soffit = true; sg.array_path.start = [0, -0.5, 0, 0, 0, 0]; sg.array_path.end = [0, +0.5, 0, 0, 0, 0];
+          if (isFlatPc) {
+            sg.bar_line.points = isStr
+              ? [[-0.5, 0, 0, 0, 0, +tOff], [+0.5, 0, 0, 0, 0, +tOff]]
+              : [[-0.5, 0, 0, 0, 0, +tOff + hkBt], [-0.5, 0, 0, 0, 0, +tOff], [+0.5, 0, 0, 0, 0, +tOff], [+0.5, 0, 0, 0, 0, +tOff + hkBt]];
+            sg.adapt_pier_cap_soffit = false;
+          } else if (capProfPc === "curved") {
+            const wingNxs = [-0.5, -0.43, -0.36, -0.29, -0.22, +0.22, +0.29, +0.36, +0.43, +0.5];
+            const ptsCv = wingNxs.map(nxW => [nxW, 0, 0, 0, 0, +tOff]);
+            sg.bar_line.points = isStr ? ptsCv : ([[-0.5, 0, 0, 0, 0, +tOff + hkBt], ...ptsCv, [+0.5, 0, 0, 0, 0, +tOff + hkBt]]);
+            sg.adapt_pier_cap_soffit = true;
+          } else {
+            sg.bar_line.points = isStr
+              ? [[-0.5, 0, 0.45, 0, 0, +tOff], [-0.22, 0, 0, 0, 0, +tOff], [+0.22, 0, 0, 0, 0, +tOff], [+0.5, 0, 0.45, 0, 0, +tOff]]
+              : [[-0.5, 0, 0.45, 0, 0, +tOff + hkBt], [-0.5, 0, 0.45, 0, 0, +tOff], [-0.22, 0, 0, 0, 0, +tOff], [+0.22, 0, 0, 0, 0, +tOff], [+0.5, 0, 0.45, 0, 0, +tOff], [+0.5, 0, 0.45, 0, 0, +tOff + hkBt]];
+            sg.adapt_pier_cap_soffit = true;
+          }
+          sg.array_path.start = [0, -0.5, 0, 0, 0, 0]; sg.array_path.end = [0, +0.5, 0, 0, 0, 0];
         } else if (role === "tie_high") {
           sg.bar_line.sub_domain = "cap_bench_high"; sg.array_path.sub_domain = "cap_bench_high";
           sg.bar_line.points = closedStirrupNormPoints("yz", hk135);
-          sg.adapt_pier_cap_soffit = true; sg.array_path.start = [-0.5, 0, 0, +50, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -50, 0, 0];
+          sg.adapt_pier_cap_soffit = !isFlatPc; sg.array_path.start = [-0.5, 0, 0, +50, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -50, 0, 0];
         } else if (role === "tie_low") {
           sg.bar_line.sub_domain = "cap_bench_low"; sg.array_path.sub_domain = "cap_bench_low";
           sg.bar_line.points = closedStirrupNormPoints("yz", hk135);
-          sg.adapt_pier_cap_soffit = true; sg.array_path.start = [-0.5, 0, 0, +50, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -50, 0, 0];
+          sg.adapt_pier_cap_soffit = !isFlatPc; sg.array_path.start = [-0.5, 0, 0, +50, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -50, 0, 0];
         } else if (role === "step_hanger") {
           const yFaceS = cov;
           const yFarS = Math.max(yFaceS + 240, Math.min(0.5 * cwPc - cov, Math.max(450, 0.42 * cwPc)));
@@ -920,14 +1120,14 @@
             [0, nyH1, 1, -6, -hkH, -hkH], [0, nyH1, 1, -2, 0, 0], [0, -0.5, 1, 0, 0, 0],
             [0, -0.5, 0, 0, 0, 0], [0, nyH1, 0, 0, 0, 0], [0, nyH1, 1, +2, 0, 0], [0, nyH1, 1, +6, -hkH, -hkH],
           ];
-          sg.adapt_pier_cap_soffit = true; sg.array_path.start = [-0.5, 0, 0, +50, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -50, 0, 0];
+          sg.adapt_pier_cap_soffit = !isFlatPc; sg.array_path.start = [-0.5, 0, 0, +50, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -50, 0, 0];
         } else if (role === "step_u_bar") {
           const hzHi = Math.max(250, dHiPc - 2 * cov);
           const zBotU = Math.max(cov + 120, cdPc - 220);
           const nzBotU = +clamp((zBotU - cov) / hzHi, 0.08, 0.85).toFixed(4);
           sg.bar_line.sub_domain = "step_riser"; sg.array_path.sub_domain = "step_riser";
           sg.bar_line.points = [[0, +0.5, 1, 0, 0, -28], [0, -0.5, 1, 0, 0, -28], [0, -0.5, nzBotU, 0, 0, 0], [0, +0.5, nzBotU, 0, 0, 0]];
-          sg.adapt_pier_cap_soffit = true; sg.array_path.start = [-0.5, 0, 0, +60, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -60, 0, 0];
+          sg.adapt_pier_cap_soffit = !isFlatPc; sg.array_path.start = [-0.5, 0, 0, +60, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -60, 0, 0];
         } else if (role === "tie") {
           if (isStepPc && !hasStepLayers) {
             const splitLegs = legs >= 4 ? Math.max(2, Math.floor(legs / 2)) : 2;
@@ -936,7 +1136,7 @@
               id: `${sg.id}_L`,
               role: "tie_low",
               legs: splitLegs,
-              adapt_pier_cap_soffit: true,
+              adapt_pier_cap_soffit: !isFlatPc,
               bar_line: { coord_mode: "norm_core", sub_domain: "cap_bench_low", points: closedStirrupNormPoints("yz", hk135) },
               array_path: { kind: "linear", sub_domain: "cap_bench_low", start: [-0.5, 0, 0, +50, 0, 0], end: [+0.5, 0, 0, -50, 0, 0], rotate_with_path: false },
               gap: { ...sg.gap },
@@ -946,19 +1146,37 @@
             sg.legs = splitLegs;
             sg.bar_line.sub_domain = "cap_bench_high"; sg.array_path.sub_domain = "cap_bench_high";
             sg.bar_line.points = closedStirrupNormPoints("yz", hk135);
-            sg.adapt_pier_cap_soffit = true; sg.array_path.start = [-0.5, 0, 0, +50, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -50, 0, 0];
+            sg.adapt_pier_cap_soffit = !isFlatPc; sg.array_path.start = [-0.5, 0, 0, +50, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -50, 0, 0];
             out.push(sgLo);
           } else {
             sg.bar_line.points = closedStirrupNormPoints("yz", hk135);
-            sg.adapt_pier_cap_soffit = true; sg.array_path.start = [-0.5, 0, 0, +50, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -50, 0, 0];
+            sg.adapt_pier_cap_soffit = !isFlatPc; sg.array_path.start = [-0.5, 0, 0, +50, 0, 0]; sg.array_path.end = [+0.5, 0, 0, -50, 0, 0];
           }
         } else if (role === "haunch") { // Top bearing dispersion / pedestal bursting closed 135° horizontal mesh loops!
           const hkP = +(Math.max(65, hk135) * 0.7071).toFixed(1);
-          sg.bar_line.points = [
+          const hPts = [
             [+0.46, +0.42, 0, -hkP, -hkP, -4], [+0.46, +0.42, 0, 0, 0, -1.5], [-0.46, +0.42, 0, 0, 0, 0],
             [-0.46, -0.42, 0, 0, 0, 0], [+0.46, -0.42, 0, 0, 0, 0], [+0.46, +0.42, 0, 0, 0, +1.5], [+0.46, +0.42, 0, -hkP, -hkP, +4],
           ];
-          sg.array_path.start = [0, 0, 0.84, 0, 0, 0]; sg.array_path.end = [0, 0, 0.96, 0, 0, 0];
+          if (isStepPc) {
+            const sgHLo = {
+              ...sg,
+              id: `${sg.id}_L`,
+              adapt_pier_cap_step: true,
+              bar_line: { coord_mode: "norm_core", sub_domain: "cap_bench_low", points: hPts.map(pt => pt.slice()) },
+              array_path: { kind: "linear", sub_domain: "cap_bench_low", start: [0, 0, 0.84, 0, 0, 0], end: [0, 0, 0.96, 0, 0, 0], rotate_with_path: false },
+              gap: { ...sg.gap },
+            };
+            sg.id = `${sg.id}_H`;
+            sg.adapt_pier_cap_step = true;
+            sg.bar_line.sub_domain = "cap_bench_high"; sg.array_path.sub_domain = "cap_bench_high";
+            sg.bar_line.points = hPts;
+            sg.array_path.start = [0, 0, 0.84, 0, 0, 0]; sg.array_path.end = [0, 0, 0.96, 0, 0, 0];
+            out.push(sgHLo);
+          } else {
+            sg.bar_line.points = hPts;
+            sg.array_path.start = [0, 0, 0.84, 0, 0, 0]; sg.array_path.end = [0, 0, 0.96, 0, 0, 0];
+          }
         } else if (role === "ped_cage") {
           sg.bar_line.sub_domain = "pedestals"; sg.array_path.sub_domain = "pedestals";
           sg.bar_line.points = closedStirrupNormPoints("xy", Math.min(75, hk135));
@@ -1780,6 +1998,7 @@
       adapt_circular_chord: Boolean(rawSg && rawSg.adapt_circular_chord),
       adapt_psci_3zone: Boolean(rawSg && rawSg.adapt_psci_3zone),
       adapt_sloped_raft_top: Boolean(rawSg && rawSg.adapt_sloped_raft_top),
+      link_spacing_mm: +Number((rawSg && rawSg.link_spacing_mm) || 0).toFixed(1),
       ring_z_levels_nz: Array.isArray(rawSg && rawSg.ring_z_levels_nz) && rawSg.ring_z_levels_nz.length ? rawSg.ring_z_levels_nz.map(v => +Number(v).toFixed(4)) : null,
       grid_x_offsets: Array.isArray(rawSg && rawSg.grid_x_offsets) && rawSg.grid_x_offsets.length ? rawSg.grid_x_offsets.map(v => +Number(v).toFixed(4)) : null,
       grid_y_offsets: Array.isArray(rawSg && rawSg.grid_y_offsets) && rawSg.grid_y_offsets.length ? rawSg.grid_y_offsets.map(v => +Number(v).toFixed(4)) : null,
@@ -2004,11 +2223,17 @@
     const capL = Number(p.capL || 8500), capD = Number(p.capD || 1600);
     const capStepH = Math.max(0, Number(p.capStepH || 0));
     const capStepLeft = String(p.stepSide || "right").trim().toLowerCase() === "left";
+    const capProf = resolvePierCapProfile(p);
     const dTip = Math.max(750, 0.52 * capD), rHalf = 0.22 * capL;
+    const pierRectCw = cid === "pier_rect" ? resolvePierWallCutwater(p) : "none";
+    const pierRectGeom = cid === "pier_rect" ? pierRectSectionGeom(Number(p.bx || 1400), Number(p.by || 1000), cov, pierRectCw) : null;
     const pierCapSoffitZ = xMm => {
+      if (capProf === "flat") return cov;
       const ax = Math.abs(xMm);
       if (ax <= rHalf) return cov;
-      return cov + Math.min(1, (ax - rHalf) / Math.max(1, 0.5 * capL - rHalf)) * (capD - dTip);
+      const frac = Math.min(1, (ax - rHalf) / Math.max(1, 0.5 * capL - rHalf));
+      if (capProf === "curved") return cov + Math.sqrt(Math.max(0, 1 - (1 - frac) * (1 - frac))) * (capD - dTip);
+      return cov + frac * (capD - dTip);
     };
     const slopedRaftTopZ = (xMm, domD) => {
       const fxS = Number(domD.fx_full || (domD.wx + 2 * cov));
@@ -2267,21 +2492,106 @@
 
         if (kind === "perimeter_rect") {
           const hx = 0.5 * dom.wx, hy = 0.5 * dom.ly, perim = 2 * (dom.wx + dom.ly);
-          let nBars = gMode === "count" ? gp.count : Math.max(4, Math.round(perim / Math.max(80, gp.gap_mm)));
+          let nBars = gMode === "count" ? gp.count : Math.max(4, Math.floor(perim / Math.max(80, gp.gap_mm) + 0.5));
           nBars = Math.max(4, nBars + (nBars % 2));
           trueBarCount += nBars;
           const visCapP = Math.max(4, Math.floor(Number(maxVisPerInstance) || 48));
           const visNBars = nBars <= visCapP ? nBars : Math.max(4, visCapP - (visCapP % 2));
           const stations = [];
-          const nxCnt = Math.max(2, Math.round((visNBars * dom.wx) / Math.max(1, perim)) + 1);
-          const nyCnt = Math.max(2, Math.floor((visNBars - 2 * nxCnt) / 2) + 2);
-          for (let k = 0; k < nxCnt; k++) {
-            const xx = -hx + (k * 2 * hx) / Math.max(1, nxCnt - 1);
-            stations.push([xx, -hy, 0, +1], [xx, +hy, 0, -1]);
-          }
-          for (let k = 1; k < nyCnt - 1; k++) {
-            const yy = -hy + (k * 2 * hy) / Math.max(1, nyCnt - 1);
-            stations.push([-hx, yy, +1, 0], [+hx, yy, -1, 0]);
+          let hookCapMm = 1e9;
+          if (cid === "pier_rect" && pierRectGeom && (pierRectCw === "semicircular" || pierRectCw === "pointed")) {
+            const longX = Boolean(pierRectGeom.long_is_x);
+            const uBh = Number(pierRectGeom.u_body_half);
+            const uTip = Number(pierRectGeom.u_tip_core);
+            const rC = Number(pierRectGeom.r_core);
+            const uvStations = [];
+            if (pierRectCw === "semicircular") {
+              hookCapMm = 0.70 * rC;
+              const pSt = 4 * uBh + 2 * PI * rC;
+              if (uBh < 40) {
+                for (let k = 0; k < visNBars; k++) {
+                  const angS = (2 * PI * k) / visNBars;
+                  uvStations.push([rC * Math.cos(angS), rC * Math.sin(angS), -Math.cos(angS), -Math.sin(angS)]);
+                }
+              } else {
+                const rawSemi = Math.floor((visNBars * (PI * rC)) / Math.max(1, pSt) + 0.5);
+                let nSemiEach = Math.max(3, rawSemi % 2 === 1 ? rawSemi : rawSemi + 1);
+                const maxSemi = Math.max(1, Math.floor(visNBars / 2) - 2);
+                if (nSemiEach > maxSemi) nSemiEach = maxSemi % 2 === 1 ? maxSemi : Math.max(1, maxSemi - 1);
+                const nFlatEach = Math.max(2, Math.floor(visNBars / 2) - nSemiEach);
+                for (let k = 0; k < nFlatEach; k++) {
+                  const uu = -uBh + (k * 2 * uBh) / Math.max(1, nFlatEach - 1);
+                  uvStations.push([uu, -rC, 0, +1], [uu, +rC, 0, -1]);
+                }
+                for (let k = 1; k <= nSemiEach; k++) {
+                  const th = -0.5 * PI + (k * PI) / (nSemiEach + 1);
+                  const ct = Math.cos(th), st = Math.sin(th);
+                  uvStations.push([uBh + rC * ct, rC * st, -ct, -st]);
+                  uvStations.push([-uBh - rC * ct, rC * st, +ct, -st]);
+                }
+              }
+              if (dIdx === 0) {
+                const zc = dom.z0 + 0.5 * dom.hz;
+                const apUv = [[uBh, rC]];
+                for (let k = 1; k <= 10; k++) {
+                  const th = 0.5 * PI - (k * PI) / 10;
+                  apUv.push([uBh + rC * Math.cos(th), rC * Math.sin(th)]);
+                }
+                if (uBh >= 5) apUv.push([-uBh, -rC]);
+                for (let k = 1; k <= 10; k++) {
+                  const th = -0.5 * PI - (k * PI) / 10;
+                  apUv.push([-uBh + rC * Math.cos(th), rC * Math.sin(th)]);
+                }
+                apUv.push([uBh, rC]);
+                arrayPathMm = apUv.map(([u, v]) => pierRectUvToXyz(dom, longX, u, v, zc));
+              }
+            } else {
+              hookCapMm = 0.55 * rC;
+              const duPr = Math.max(40, uTip - uBh);
+              const prowL = Math.hypot(duPr, rC);
+              const pHx = 4 * uBh + 4 * prowL;
+              const rawPm = Math.floor((visNBars * prowL) / Math.max(1, pHx) + 0.5) - 1;
+              const maxPm = Math.max(0, Math.floor((visNBars - 6) / 4));
+              const nPm = Math.max(maxPm >= 1 ? 1 : 0, Math.min(maxPm, rawPm));
+              const nFlatEach = Math.max(2, Math.floor((visNBars - 2 - 4 * nPm) / 2));
+              const nuP = rC / Math.max(1, prowL);
+              const nvP = duPr / Math.max(1, prowL);
+              for (let k = 0; k < nFlatEach; k++) {
+                const uu = -uBh + (k * 2 * uBh) / Math.max(1, nFlatEach - 1);
+                uvStations.push([uu, -rC, 0, +1], [uu, +rC, 0, -1]);
+              }
+              for (let k = 1; k <= nPm; k++) {
+                const tf = k / (nPm + 1);
+                const uP = uBh + tf * duPr;
+                const vP = rC * (1 - tf);
+                uvStations.push([uP, +vP, -nuP, -nvP]);
+                uvStations.push([uP, -vP, -nuP, +nvP]);
+                uvStations.push([-uP, +vP, +nuP, -nvP]);
+                uvStations.push([-uP, -vP, +nuP, +nvP]);
+              }
+              uvStations.push([uTip, 0, -1, 0], [-uTip, 0, +1, 0]);
+              if (dIdx === 0) {
+                const zc = dom.z0 + 0.5 * dom.hz;
+                const apUv = [[uBh, rC], [uTip, 0], [uBh, -rC], [-uBh, -rC], [-uTip, 0], [-uBh, rC], [uBh, rC]];
+                arrayPathMm = apUv.map(([u, v]) => pierRectUvToXyz(dom, longX, u, v, zc));
+              }
+            }
+            uvStations.forEach(([su, sv, iu, iv]) => stations.push(longX ? [su, sv, iu, iv] : [sv, su, iv, iu]));
+          } else {
+            const nxCnt = Math.max(2, Math.floor((visNBars * dom.wx) / Math.max(1, perim) + 0.5) + 1);
+            const nyCnt = Math.max(2, Math.floor((visNBars - 2 * nxCnt) / 2) + 2);
+            for (let k = 0; k < nxCnt; k++) {
+              const xx = -hx + (k * 2 * hx) / Math.max(1, nxCnt - 1);
+              stations.push([xx, -hy, 0, +1], [xx, +hy, 0, -1]);
+            }
+            for (let k = 1; k < nyCnt - 1; k++) {
+              const yy = -hy + (k * 2 * hy) / Math.max(1, nyCnt - 1);
+              stations.push([-hx, yy, +1, 0], [+hx, yy, -1, 0]);
+            }
+            if (dIdx === 0) {
+              const zc = dom.z0 + 0.5 * dom.hz;
+              arrayPathMm = [[dom.cx - hx, dom.cy - hy, zc], [dom.cx + hx, dom.cy - hy, zc], [dom.cx + hx, dom.cy + hy, zc], [dom.cx - hx, dom.cy + hy, zc], [dom.cx - hx, dom.cy - hy, zc]];
+            }
           }
           const baseBar = bl.points.map(pt => evalNorm6InDom(pt, { ...dom, cx: 0, cy: 0 }, false));
           const altRectBar = sg.alt_bar_line ? sg.alt_bar_line.map(pt => evalNorm6InDom(pt, { ...dom, cx: 0, cy: 0 }, false)) : null;
@@ -2292,14 +2602,10 @@
           if (altDia > 0) {
             exactAltWtKg += Math.floor((nBars + 1) / 2) * (lenBasePr / 1000) * unitWtKgM(dia) + Math.floor(nBars / 2) * (lenAltPr / 1000) * unitWtKgM(altDia);
           }
-          if (dIdx === 0) {
-            const zc = dom.z0 + 0.5 * dom.hz;
-            arrayPathMm = [[dom.cx - hx, dom.cy - hy, zc], [dom.cx + hx, dom.cy - hy, zc], [dom.cx + hx, dom.cy + hy, zc], [dom.cx - hx, dom.cy + hy, zc], [dom.cx - hx, dom.cy - hy, zc]];
-          }
           stations.forEach(([sx, sy, inX, inY], sIdx) => {
             const srcPt6s = (sg.alt_bar_line && sIdx % 2 === 1) ? sg.alt_bar_line : bl.points;
             const ptsP = srcPt6s.map(pt6 => {
-              const hkMag = Math.abs(Number(pt6[3]) || 0);
+              const hkMag = Math.min(Math.abs(Number(pt6[3]) || 0), hookCapMm);
               const zV = dom.z0 + (Number(pt6[2]) || 0) * dom.hz + (Number(pt6[5]) || 0);
               return [+(dom.cx + sx + inX * hkMag).toFixed(1), +(dom.cy + sy + inY * hkMag).toFixed(1), +zV.toFixed(1)];
             });
@@ -2598,14 +2904,78 @@
         const multiLegComps = ["tbeam_3g", "psci_girder", "psc_box_1cell", "cross_girder", "pier_cap"];
         const isMultiTieRole = sg.role === "tie" || sg.role === "tie_high" || sg.role === "tie_low" || sg.role === "step_hanger";
         const legMult = (isMultiTieRole && multiLegComps.includes(cid)) ? Math.max(1, Math.floor((sg.legs || 2) / 2)) : 1;
+        let dualEff = dualPair;
         const gridXs = sg.grid_x_offsets, gridYs = sg.grid_y_offsets;
-        const gridMult = (gridXs ? gridXs.length : 1) * (gridYs ? gridYs.length : 1);
+        let gxList = gridXs ? gridXs.map(v => v * dom.wx) : [0];
+        let gyList = gridYs ? gridYs.map(v => v * dom.ly) : [0];
         const mirrorMult = (sg.mirror_x || sg.mirror_dom_x) ? 2 : 1;
 
-        const baseBar = bl.coord_mode === "mm_abs" ? bl.points.map(pt => pt.slice(0, 3).map(Number)) : bl.points.map(pt => evalNorm6InDom(pt, dom));
-        const altBar = sg.alt_bar_line
+        let baseBar = bl.coord_mode === "mm_abs" ? bl.points.map(pt => pt.slice(0, 3).map(Number)) : bl.points.map(pt => evalNorm6InDom(pt, dom));
+        let altBar = sg.alt_bar_line
           ? (bl.coord_mode === "mm_abs" ? sg.alt_bar_line.map(pt => pt.slice(0, 3).map(Number)) : sg.alt_bar_line.map(pt => evalNorm6InDom(pt, dom)))
           : null;
+
+        if (cid === "pier_rect" && pierRectGeom && bl.coord_mode !== "mm_abs") {
+          if ((sg.role === "tie" || sg.role === "cap_grid" || sg.role === "hinge_hoop") && (pierRectCw === "semicircular" || pierRectCw === "pointed")) {
+            baseBar = pierRectHoopPolylineMm(dom, pierRectGeom, dia, pierRectCw);
+          } else if (sg.role === "diamond_tie") {
+            [baseBar, gxList, gyList] = pierRectSegmentedDiamondSpec(dom, pierRectGeom);
+          } else if (sg.role === "link") {
+            [baseBar, gxList, gyList] = pierRectCrosstiesSpec(dom, pierRectGeom, Number(sg.link_spacing_mm || 300));
+            dualEff = false;
+            altBar = null;
+          }
+        }
+
+        let pcCurtAdapted = false;
+        if (cid === "pier_cap" && sg.role === "curtailed" && bl.coord_mode !== "mm_abs" && baseBar.length) {
+          if (capProf === "flat") {
+            const zBotF = Math.min(...baseBar.map(b => b[2]));
+            if (baseBar.length >= 4 && Math.abs(baseBar[0][0] - baseBar[1][0]) < 1 && Math.abs(baseBar[baseBar.length - 1][0] - baseBar[baseBar.length - 2][0]) < 1) {
+              const hkFL = Math.max(0, baseBar[0][2] - baseBar[1][2]);
+              const hkFR = Math.max(0, baseBar[baseBar.length - 1][2] - baseBar[baseBar.length - 2][2]);
+              const flatPts = [[baseBar[0][0], baseBar[0][1], +(zBotF + hkFL).toFixed(1)]];
+              for (let bi = 1; bi < baseBar.length - 1; bi++) flatPts.push([baseBar[bi][0], baseBar[bi][1], +zBotF.toFixed(1)]);
+              flatPts.push([baseBar[baseBar.length - 1][0], baseBar[baseBar.length - 1][1], +(zBotF + hkFR).toFixed(1)]);
+              baseBar = flatPts;
+            } else {
+              baseBar = baseBar.map(bPt => [bPt[0], bPt[1], +zBotF.toFixed(1)]);
+            }
+            pcCurtAdapted = true;
+          } else if (capProf === "curved" && sg.adapt_pier_cap_soffit) {
+            const zHiLim = dom.z0 + dom.hz;
+            baseBar = baseBar.map(bPt => [bPt[0], bPt[1], +Math.min(zHiLim, bPt[2] + (pierCapSoffitZ(bPt[0]) - cov)).toFixed(1)]);
+            pcCurtAdapted = true;
+          }
+        }
+
+        const addTopHingeCirc = (
+          cid === "pier_circ" &&
+          sg.role === "hinge_hoop" &&
+          doms.length > 1 &&
+          ap.coord_mode !== "mm_abs" &&
+          Array.isArray(ap.end) &&
+          ap.end.length >= 3 &&
+          Number(ap.end[2]) <= 0.35
+        );
+        let tListTopHinge = [];
+        let sPtTopH = sPt, ePtTopH = ePt;
+        if (addTopHingeCirc) {
+          const zTopE = dom.z0 + dom.hz - 50;
+          const zTopS = Math.min(zTopE - 20, dom.z0 + 0.78 * dom.hz);
+          sPtTopH = [+sPt[0].toFixed(1), +sPt[1].toFixed(1), +zTopS.toFixed(1)];
+          ePtTopH = [+ePt[0].toFixed(1), +ePt[1].toFixed(1), +zTopE.toFixed(1)];
+          const pathLenTh = Math.max(15, Math.abs(ePtTopH[2] - sPtTopH[2]));
+          if (gMode === "count") {
+            const cntTh = Math.max(1, gp.count);
+            tListTopHinge = cntTh === 1 ? [0.5] : Array.from({ length: cntTh }, (_, i) => i / (cntTh - 1));
+          } else {
+            const s1dTh = zonedPositions1D(0, pathLenTh, gMode === "zoned_gap" ? gp.end_gap_mm : gp.gap_mm, gMode === "zoned_gap" ? gp.mid_gap_mm : gp.gap_mm, gMode === "zoned_gap", gp.end_zone_ratio);
+            tListTopHinge = s1dTh.map(sv => sv / pathLenTh);
+          }
+        }
+
+        const gridMult = gxList.length * gyList.length;
         let lenBaseLin = polylineLenMm(baseBar);
         let lenAltLin = altBar ? polylineLenMm(altBar) : lenBaseLin;
         let avgLinLen = altBar ? 0.5 * (lenBaseLin + lenAltLin) : lenBaseLin;
@@ -2638,16 +3008,16 @@
               totLen3z += avgLinLen + 2 * extraW;
             }
           });
-          trueBarCount += nLoops3z * (dualPair ? 2 : 1) * gridMult * mirrorMult;
+          trueBarCount += nLoops3z * (dualEff ? 2 : 1) * gridMult * mirrorMult;
           sampleCutMm = Math.max(sampleCutMm, totLen3z / Math.max(1, nLoops3z));
         } else {
-          trueBarCount += tList.length * legMult * (dualPair ? 2 : 1) * gridMult * mirrorMult;
+          trueBarCount += (tList.length + tListTopHinge.length) * legMult * (dualEff ? 2 : 1) * gridMult * mirrorMult;
           sampleCutMm = Math.max(sampleCutMm, avgLinLen);
           if (altDia > 0 && sg.role !== "pt_tendon") {
-            const nTLin = tList.length;
+            const nTLin = tList.length + tListTopHinge.length;
             const multLin = legMult * gridMult * mirrorMult;
-            const nEvLin = dualPair ? (nTLin * multLin) : (Math.floor((nTLin + 1) / 2) * multLin);
-            const nOdLin = dualPair ? (nTLin * multLin) : (Math.floor(nTLin / 2) * multLin);
+            const nEvLin = dualEff ? (nTLin * multLin) : (Math.floor((nTLin + 1) / 2) * multLin);
+            const nOdLin = dualEff ? (nTLin * multLin) : (Math.floor(nTLin / 2) * multLin);
             exactAltWtKg += nEvLin * (lenBaseLin / 1000) * unitWtKgM(dia) + nOdLin * (lenAltLin / 1000) * unitWtKgM(altDia);
           }
         }
@@ -2668,7 +3038,7 @@
           Math.abs(vz) < 5 &&
           pathLen >= 80 &&
           (sg.role === "main" || sg.role === "main_low" || sg.role === "curtailed" || sg.role === "top_bar") &&
-          !dualPair &&
+          !dualEff &&
           (cid === "tbeam_3g" || cid === "psci_girder" || cid === "cross_girder" || cid === "pier_cap")
         ) {
           const cntN = Math.max(1, gp.count);
@@ -2714,12 +3084,9 @@
           const halfC = Math.sqrt(Math.max(120 * 120, rLim * rLim - dxC * dxC));
           return ptsIn.map(([bx, by, bz]) => [bx, +clamp(by, dom.cy - halfC, dom.cy + halfC).toFixed(1), bz]);
         };
-        const gxList = gridXs ? gridXs.map(v => v * dom.wx) : [0];
-        const gyList = gridYs ? gridYs.map(v => v * dom.ly) : [0];
-
         visPairs.forEach(([tVal, rowDzOff], tiIdx) => {
           const px = sPt[0] + tVal * vx, py = sPt[1] + tVal * vy, pz = sPt[2] + tVal * vz;
-          const useAltOdd = Boolean(altBar && !dualPair && tiIdx % 2 === 1);
+          const useAltOdd = Boolean(altBar && !dualEff && tiIdx % 2 === 1);
           const srcPts = useAltOdd ? altBar : baseBar;
           const [rx0, ry0, rz0] = useAltOdd ? [refAx, refAy, refAz] : [refBx, refBy, refBz];
           const ox = Math.abs(vx) > 5 ? px - rx0 : 0;
@@ -2735,7 +3102,7 @@
                 if (Math.abs(rowDzOff) > 0.1) {
                   zz = clamp(zz, dom.z0 + 12, dom.z0 + dom.hz - 12);
                 }
-                if (cid === "pier_cap" && sg.adapt_pier_cap_soffit) {
+                if (cid === "pier_cap" && sg.adapt_pier_cap_soffit && capProf !== "flat" && !pcCurtAdapted) {
                   const zSof = pierCapSoffitZ(xx);
                   zz = bz <= dom.z0 + 60 ? zSof : Math.max(zSof + 40, Math.min(dom.z0 + dom.hz, zz));
                 }
@@ -2752,6 +3119,8 @@
                     const zSk0 = dom.z0 + 0.55 * dom.hz;
                     const zSk1 = Math.max(zSk0 + 120, capD + capStepH - cov - 100);
                     zz = zSk0 + tVal * (zSk1 - zSk0);
+                  } else if (sg.role === "haunch" && bl.sub_domain === "main" && !onHiStep) {
+                    zz = Math.min(capD - cov, zz);
                   }
                 }
                 if (cid === "open_footing" && sg.adapt_sloped_raft_top && dom.is_sloped_raft) {
@@ -2790,7 +3159,7 @@
               }
               if (dIdx === 0 && tiIdx === 0 && !masterBarMm.length) masterBarMm = sprayedBar;
 
-              if (dualPair && altBar) {
+              if (dualEff && altBar) {
                 const aox = Math.abs(vx) > 5 ? px - refAx : 0;
                 const aoy = Math.abs(vy) > 5 ? py - refAy : 0;
                 const aoz = Math.abs(vz) > 5 ? pz - refAz : 0;
@@ -2824,6 +3193,23 @@
             });
           });
         });
+
+        if (addTopHingeCirc && tListTopHinge.length) {
+          const visTTh = resampleVisualTList(
+            tListTopHinge,
+            maxVisPerInstance,
+            gMode,
+            gMode === "zoned_gap" ? gp.end_gap_mm : gp.gap_mm,
+            gMode === "zoned_gap" ? gp.mid_gap_mm : gp.gap_mm,
+            gp.end_zone_ratio
+          );
+          const dzTh = ePtTopH[2] - sPtTopH[2];
+          visTTh.forEach(tTh => {
+            const pzTh = sPtTopH[2] + tTh * dzTh;
+            const ozTh = pzTh - refBz;
+            polylinesAll.push(baseBar.map(([bx, by, bz]) => [+bx.toFixed(1), +by.toFixed(1), +(bz + ozTh).toFixed(1)]));
+          });
+        }
       });
 
       const cutM = roundUp25M(sampleCutMm);

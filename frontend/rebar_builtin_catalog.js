@@ -4270,7 +4270,7 @@
     "concreteGrade": "M35",
     "steelGrade": "Fe500D",
     "cover": 50,
-    "desc": "Optimized 14-T28 Layer-1 + curtailed over-pier Layer-2 (0.28L cut-off) + 10-T20 soffit U-bars + T12 4L stirrups for moderate-span caps.",
+    "desc": "Optimized 14-T28 Layer-1 + curtailed over-pier Layer-2 (0.28L cut-off) + 10-T20 soffit U-bars + T12 4L stirrups + bearing pedestal cages for moderate-span caps.",
     "defaultParams": {
       "capL": 8500,
       "capW": 2100,
@@ -4359,6 +4359,18 @@
           "qty": 100,
           "visible": true,
           "color": "#a855f7"
+        },
+        {
+          "mark": "PC7",
+          "role": "ped_cage",
+          "desc": "250 mm Bearing Pedestal Closed Bursting Cages",
+          "shape": "51 (135° Tie)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 100,
+          "visible": true,
+          "color": "#ec4899"
         }
       ]
     }
@@ -4396,7 +4408,7 @@
     "concreteGrade": "M40",
     "steelGrade": "Fe500D",
     "cover": 50,
-    "desc": "Full-length 18-T32 + 12-T28 double hogging U-bars + 6-legged closed T16 @ 90/140 mm seismic stirrups + dense T12 bearing bursting mesh.",
+    "desc": "Full-length 18-T32 + 12-T28 double hogging U-bars + 6-legged closed T16 @ 90/140 mm seismic stirrups + dense T12 bearing bursting mesh + bearing pedestal cages.",
     "defaultParams": {
       "capL": 8500,
       "capW": 2100,
@@ -4485,6 +4497,18 @@
           "qty": 80,
           "visible": true,
           "color": "#a855f7"
+        },
+        {
+          "mark": "PC7",
+          "role": "ped_cage",
+          "desc": "250 mm Bearing Pedestal Closed Bursting Cages",
+          "shape": "51 (135° Tie)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 100,
+          "visible": true,
+          "color": "#ec4899"
         }
       ]
     }
@@ -4522,7 +4546,7 @@
     "concreteGrade": "M40",
     "steelGrade": "Fe500D",
     "cover": 50,
-    "desc": "Balanced portal-frame detailing with full-length top hogging over columns AND heavy 16-T28 bottom sagging steel between columns.",
+    "desc": "Balanced portal-frame detailing with full-length top hogging over columns, heavy 16-T28 bottom sagging steel between columns, and bearing pedestal cages.",
     "defaultParams": {
       "capL": 8500,
       "capW": 2100,
@@ -4611,6 +4635,18 @@
           "qty": 100,
           "visible": true,
           "color": "#a855f7"
+        },
+        {
+          "mark": "PC7",
+          "role": "ped_cage",
+          "desc": "250 mm Bearing Pedestal Closed Bursting Cages",
+          "shape": "51 (135° Tie)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 100,
+          "visible": true,
+          "color": "#ec4899"
         }
       ]
     }
@@ -4649,7 +4685,7 @@
     "concreteGrade": "M35",
     "steelGrade": "Fe500D",
     "cover": 50,
-    "desc": "Dual-depth stepped-seat transition pier cap (shallow + deep span seat): 2-layer T25 high-bench hogging, Ld-anchored T25 low-bench hogging into raised bench, separate closed 135° stirrup cages on high & low benches, IRC:112 step-riser suspension hangers (PC8) + step-face U-hairpins (PC9), stepped side skin, and twin-row bearing pedestal cages.",
+    "desc": "Dual-depth stepped-seat transition pier cap (shallow + deep span seat): 2-layer T25 high-bench hogging, Ld-anchored T25 low-bench hogging into raised bench, separate closed 135° stirrup cages on high & low benches, IRC:112 step-riser suspension hangers (PC8) + step-face U-hairpins (PC9), stepped side skin, dual-bench top bearing dispersion mesh (PC6), and twin-row bearing pedestal cages (PC7).",
     "defaultParams": {
       "capL": 9200,
       "capW": 2600,
@@ -4775,6 +4811,18 @@
           "color": "#10b981"
         },
         {
+          "mark": "PC6",
+          "role": "haunch",
+          "desc": "Dual-Bench Top Bearing Dispersion / Stepped Seat Bursting Mesh",
+          "shape": "51 (135° Tie)",
+          "dia": 10,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 100,
+          "visible": true,
+          "color": "#c084fc"
+        },
+        {
           "mark": "PC7",
           "role": "ped_cage",
           "desc": "Twin-Row Stepped Bearing Pedestal Closed Bursting Cages",
@@ -4822,7 +4870,7 @@
     "concreteGrade": "M35",
     "steelGrade": "Fe500D",
     "cover": 50,
-    "desc": "Complete IRC:SP:114 Ductile Wall Pier: 28-T25 perimeter verticals, 3-zone hinge outer ties, inner diamond ties, core cross-links, and base/cap anti-bursting grid.",
+    "desc": "Complete IRC:SP:114 Ductile Wall Pier: 28-T25 perimeter verticals, 3-zone hinge outer ties, segmented inner diamond ties, repeated core cross-links, base plastic-hinge confinement hoops, and top pier-to-cap anti-bursting grid.",
     "defaultParams": {
       "bx": 1400,
       "by": 1000,
@@ -4894,7 +4942,7 @@
         {
           "mark": "M2",
           "role": "cap_grid",
-          "desc": "Base Hinge & Cap-Interface Anti-Bursting Grid",
+          "desc": "Top Pier-to-Cap Interface Anti-Bursting Grid",
           "shape": "51 (135° Tie)",
           "dia": 12,
           "altDia": 0,
@@ -4902,6 +4950,18 @@
           "qty": 100,
           "visible": true,
           "color": "#a855f7"
+        },
+        {
+          "mark": "T4",
+          "role": "hinge_hoop",
+          "desc": "Base Plastic-Hinge Extra Confinement Hoops (IRC:SP:114)",
+          "shape": "51 (135° Tie)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 90,
+          "visible": true,
+          "color": "#ec4899"
         }
       ]
     }
@@ -5043,7 +5103,7 @@
     "concreteGrade": "M40",
     "steelGrade": "Fe500D",
     "cover": 50,
-    "desc": "32-T28 heavy perimeter cage confined by tight T16 @ 75/125 mm outer ties + T12 @ 75 mm hinge diamond ties & orthogonal cross-links.",
+    "desc": "32-T28 heavy perimeter cage confined by tight T16 @ 75/125 mm outer ties + T12 @ 75 mm segmented hinge diamond ties, repeated cross-links, base plastic-hinge hoops, and top pier-to-cap anti-bursting grid.",
     "defaultParams": {
       "bx": 1400,
       "by": 1000,
@@ -5111,6 +5171,30 @@
           "color": "#10b981",
           "endPitchMm": 75,
           "midPitchMm": 125
+        },
+        {
+          "mark": "M2",
+          "role": "cap_grid",
+          "desc": "Top Pier-to-Cap Interface Anti-Bursting Grid",
+          "shape": "51 (135° Tie)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 85,
+          "visible": true,
+          "color": "#a855f7"
+        },
+        {
+          "mark": "T4",
+          "role": "hinge_hoop",
+          "desc": "Base Plastic-Hinge Extra Confinement Hoops (IRC:SP:114)",
+          "shape": "51 (135° Tie)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 75,
+          "visible": true,
+          "color": "#ec4899"
         }
       ]
     }
@@ -5454,7 +5538,7 @@
     "concreteGrade": "M40",
     "steelGrade": "Fe500D",
     "cover": 50,
-    "desc": "28-T32 heavy outer ring + 16-T20 inner ring + tight T16 @ 75/125 mm helical spiral + dense diamond core ties for Seismic Zone IV/V.",
+    "desc": "28-T32 heavy outer ring + 16-T20 inner ring + tight T16 @ 75/125 mm helical spiral + dense diamond core ties + plastic-hinge confinement hoops for Seismic Zone IV/V.",
     "defaultParams": {
       "dia": 1400,
       "hz": 6500
@@ -5519,6 +5603,18 @@
           "color": "#10b981",
           "endPitchMm": 85,
           "midPitchMm": 150
+        },
+        {
+          "mark": "T3",
+          "role": "hinge_hoop",
+          "desc": "Plastic-Hinge Extra Master Confinement Hoops",
+          "shape": "51 (135° Tie)",
+          "dia": 12,
+          "altDia": 0,
+          "mode": "spacing",
+          "qty": 85,
+          "visible": true,
+          "color": "#a855f7"
         }
       ]
     }
@@ -5681,7 +5777,7 @@
           "dia": 20,
           "altDia": 0,
           "mode": "spacing",
-          "qty": 150,
+          "qty": 125,
           "visible": true,
           "color": "#a855f7"
         },
@@ -5693,7 +5789,7 @@
           "dia": 20,
           "altDia": 0,
           "mode": "spacing",
-          "qty": 150,
+          "qty": 125,
           "visible": true,
           "color": "#ec4899"
         },

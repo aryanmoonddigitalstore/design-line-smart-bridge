@@ -414,10 +414,21 @@
     }
   }
 
+  function _syncCopilotFabVisibility() {
+    const onExportTab = typeof tab !== "undefined" && tab === "drawings";
+    const exportAiShowing = Boolean(onExportTab && state.exportAiOpen);
+    document.body.classList.toggle("dl-export-ai-open", exportAiShowing);
+    const fab = document.getElementById("dl-copilot-fab");
+    if (fab) {
+      fab.style.display = exportAiShowing ? "none" : "";
+    }
+  }
+
   function toggleCopilot(forceOpen) {
     const collapsed = document.body.classList.contains("dl-copilot-collapsed");
     const shouldOpen = typeof forceOpen === "boolean" ? forceOpen : collapsed;
     document.body.classList.toggle("dl-copilot-collapsed", !shouldOpen);
+    _syncCopilotFabVisibility();
   }
 
   function renderStatusBadges() {
@@ -475,7 +486,7 @@
           <button type="button" class="dl-icon-btn" id="dl-cfg-close-x">✕</button>
         </div>
         <div class="dl-modal-body" style="display:flex;flex-direction:column;gap:14px">
-          <div class="m-card" style="margin:0;border-color:#bfdbfe;background:linear-gradient(135deg,#f8fbff 0%,#eff6ff 100%)">
+          <div class="m-card" style="margin:0;border-color:var(--border,var(--line,#e2e8f0));background:var(--bg,var(--paper,#f8fafc))">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
               <div>
                 <h3 style="margin:0 0 6px 0;display:flex;align-items:center;gap:8px">
@@ -483,7 +494,7 @@
                   <span class="m-badge ok">${hEsc(window.DLComponentShapes ? window.DLComponentShapes.getPresetLabel() : "NHAI / IRC Curved")}</span>
                 </h3>
                 <div style="display:flex;gap:6px;flex-wrap:wrap">
-                  ${(window.DLComponentShapes ? window.DLComponentShapes.getSummaryTags() : ["Sloped Footing", "Curved OT Abut Cap", "Curved Pier Cap"]).map(t => `<span class="m-badge" style="font-size:10.5px">${hEsc(t)}</span>`).join("")}
+                  ${(window.DLComponentShapes ? window.DLComponentShapes.getSummaryTags() : ["Sloped Footing", "Curved OT Abut Cap", "Curved Pier Cap"]).map(t => `<span class="m-badge" style="font-size:var(--dl-fs-micro,11px)">${hEsc(t)}</span>`).join("")}
                 </div>
               </div>
               <button type="button" class="m-btn sm primary" id="dl-cfg-open-shapes" style="padding:8px 14px;font-weight:700;white-space:nowrap">📐 Component Shapes ▸</button>
@@ -573,7 +584,7 @@
           </div>`}
 
           ${isLocal ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:4px">
-            <div style="font-size:11.5px;color:var(--ink2)">
+            <div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">
               <b>Mode:</b> ${hEsc(cfgData.app_mode || "desktop")} · <b>Data Folder:</b> <code>${hEsc(cfgData.data_dir || "")}</code>
             </div>
             <div style="display:flex;gap:8px;align-items:center">
@@ -764,6 +775,7 @@
         _setActiveRun(null);
       }
       updateJourneyBar();
+      _syncCopilotFabVisibility();
       _notifyCtx();
       _rerenderActivePluginTab();
     } catch (e) {
@@ -1303,6 +1315,7 @@
     try {
       _setActiveRun(await apiJson(`/api/runs/${encodeURIComponent(runId)}`));
       updateJourneyBar();
+      _syncCopilotFabVisibility();
       _notifyCtx();
       _rerenderActivePluginTab();
       if (typeof toast === "function") toast("Loaded verified MIDAS run: " + runId);
@@ -2411,14 +2424,14 @@
         const sLbl = window.DLComponentShapes && window.DLComponentShapes.getPresetLabel ? window.DLComponentShapes.getPresetLabel(snap.component_shapes) : "NHAI / IRC Standard";
         const shpObj = snap.component_shapes || {};
         const capInfo = `${String(shpObj.pier_cap_profile || "curved").toUpperCase()} Cap · ${String(shpObj.pier_wall_cutwater || "semicircular").toUpperCase()} Cutwater · ${String(shpObj.wing_wall_type || "return_parallel").replace("_", " ").toUpperCase()}`;
-        return `<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:${sW.length ? "#fffbeb" : "#f8fafc"};border:1px solid ${sW.length ? "#f59e0b" : "#e2e8f0"};display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:11.8px">
+        return `<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:${sW.length ? "var(--amberSoft,#fffbeb)" : "var(--bg,var(--paper,#f8fafc))"};border:1px solid ${sW.length ? "var(--amber,#f59e0b)" : "var(--border,var(--line,#e2e8f0))"};display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:var(--dl-fs-label,12px)">
           <div>
-            <b>📐 3D Shape &amp; Section Basis (${hEsc(sLbl)}):</b>
-            <span style="color:var(--ink2)">${hEsc(capInfo)}</span>
-            ${sQ ? ` · <b>Wing ${sQ.wing_return_walls_m3.toFixed(1)} m³</b> · <b style="color:${sQ.delta_vs_flat_m3 <= 0 ? "#0f766e" : "#b45309"}">Shape Δ ${sQ.delta_vs_flat_m3 >= 0 ? "+" : ""}${sQ.delta_vs_flat_m3.toFixed(1)} m³</b>` : ""}
-            ${sW.length ? `<div style="color:#92400e;font-weight:700;margin-top:2px">⚠ ${hEsc(sW[0].title)}</div>` : ""}
+            <b>📐 3D Shape Basis (${hEsc(sLbl)}):</b>
+            <span style="color:var(--muted,var(--ink2,#475569))">${hEsc(capInfo)}</span>
+            ${sQ ? ` · <b>Wing ${sQ.wing_return_walls_m3.toFixed(1)} m³</b> · <b style="color:${sQ.delta_vs_flat_m3 <= 0 ? "var(--green,#0f766e)" : "var(--amber,#b45309)"}">Δ ${sQ.delta_vs_flat_m3 >= 0 ? "+" : ""}${sQ.delta_vs_flat_m3.toFixed(1)} m³</b>` : ""}
+            ${sW.length ? `<div style="color:var(--amber,#92400e);font-weight:700;margin-top:2px">⚠ ${hEsc(sW[0].title)}</div>` : ""}
           </div>
-          <button type="button" class="m-btn sm" id="m-nx-open-shapes">📐 Adjust Shapes</button>
+          <button type="button" class="m-btn sm" id="m-nx-open-shapes">📐 Shapes</button>
         </div>`;
       })()}`;
 
@@ -2440,8 +2453,8 @@
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;margin-bottom:6px">
             <b>${hEsc(msg)}</b>
             <span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap">
-              <span class="mono" style="color:var(--ink2);font-size:12px">⏱ ${elapsedSec}s · ${pct}%</span>
-              <button type="button" class="m-btn sm" id="m-cancel-job-btn" style="padding:2px 8px;font-size:11px">Cancel / Reset</button>
+              <span class="mono" style="color:var(--muted,var(--ink2,#475569));font-size:var(--dl-fs-label,12px)">⏱ ${elapsedSec}s · ${pct}%</span>
+              <button type="button" class="m-btn sm" id="m-cancel-job-btn" style="height:var(--dl-ctl-h-sm,28px);padding:0 10px;font-size:var(--dl-fs-label,12px)">Cancel</button>
             </span>
           </div>
           <div class="m-prog-outer"><div class="m-prog-inner" style="width:${pct}%"></div></div>
@@ -2469,19 +2482,17 @@
       const cim = run.cim_pack || {};
 
       let verdictCls = "pass";
-      let verdictTitle = `✓ ALL ${checks.length} STRUCTURAL CHECKS PASSED IN MIDAS CIVIL NX`;
-      let verdictSub = `Verified in ${iters.length || 1} round · Peak Utilization ${Math.round(Number(sm.worst_dc || 0) * 100)}% of IRC limit · Live Deflection ${sm.max_ll_deflection_mm ?? "-"} mm (Limit ${sm.deflection_limit_mm ?? "-"} mm).`;
+      let verdictTitle = `✓ ALL ${checks.length} CHECKS PASSED IN CIVIL NX`;
+      let verdictSub = `Round ${iters.length || 1} · Peak ${Math.round(Number(sm.worst_dc || 0) * 100)}% · δ_LL ${sm.max_ll_deflection_mm ?? "-"} / ${sm.deflection_limit_mm ?? "-"} mm`;
 
       if (sm.all_pass && fixEvts.length > 0) {
         verdictCls = "fixed";
-        verdictTitle = `✓ ISSUES FOUND & AUTOMATICALLY FIXED BY APP (${iters.length} Rounds) — ALL CHECKS NOW PASS`;
-        verdictSub = `Initial design had structural deficiencies in Civil NX. The app automatically resized the failing components and re-verified them in Civil NX.`;
+        verdictTitle = `✓ AUTO-FIXED & PASSED (${iters.length} Rounds)`;
+        verdictSub = `Resized ${fixEvts.length} failing item(s) and re-verified in Civil NX.`;
       } else if (!sm.all_pass) {
         verdictCls = "fail";
-        verdictTitle = `⚠ ${failChecks.length} COMPONENT CHECK${failChecks.length === 1 ? "" : "S"} EXCEEDED IRC LIMITS IN MIDAS CIVIL NX`;
-        verdictSub = state.autoOptimize
-          ? `Completed ${iters.length} auto-resize passes. Review the exact failing check(s) below and apply the recommended section / rebar option.`
-          : `Review the exact failing check(s) below — either adjust the failing member manually, apply the recommended Civil NX rebar option below, or enable "Auto-Resize Failing Members" above.`;
+        verdictTitle = `⚠ ${failChecks.length} CHECK${failChecks.length === 1 ? "" : "S"} FAILED IN CIVIL NX`;
+        verdictSub = `Apply a 1-click fix below or run Auto-Correct.`;
       }
 
       _nxManualPatchRegistry = [];
@@ -2491,18 +2502,21 @@
         const segAud = sm.segment_ast_audit || {};
         return failChecks.map(fc => {
           const diag = classifyCivilNxFailure(fc, spec, sm);
-          const fx = describeCivilNxCardFix(fc, spec);
-          const badgeHtml = `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:800;letter-spacing:.03em;background:${diag.badgeBg};color:${diag.badgeFg};border:1px solid ${diag.badgeBorder};white-space:nowrap">${diag.badgeIcon} ${hEsc(diag.badgeLabel)}</span>`;
+          const fx = describeCivilNxCardFix(fc, spec, sm);
+          const badgeHtml = `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:var(--dl-fs-micro,11px);font-weight:800;letter-spacing:.03em;background:${diag.badgeBg};color:${diag.badgeFg};border:1px solid ${diag.badgeBorder};white-space:nowrap">${diag.badgeIcon} ${hEsc(diag.badgeLabel)}</span>`;
           if (String(fc.id || "") === "segment_ast_check") {
-            let fComps = Array.isArray(fc.failing_components) && fc.failing_components.length ? fc.failing_components : [];
+            let fComps = [];
+            if (Array.isArray(fc.failing_comps_detail) && fc.failing_comps_detail.length) fComps = fc.failing_comps_detail;
+            else if (Array.isArray(fc.failing_components) && fc.failing_components.length) fComps = fc.failing_components;
+            else if (Array.isArray(fc.failed_segs) && fc.failed_segs.length) fComps = fc.failed_segs;
             if (!fComps.length && Array.isArray(segAud.components)) {
               fComps = segAud.components.filter(c => !c.auto_winner_pass && !c.all_pass).map(c => {
                 const bads = (c.stations || []).filter(s => s.status !== "PASS");
                 const ws = bads.reduce((a, b) => (Number(b.dc || 0) > Number(a.dc || 0) ? b : a), bads[0] || {});
                 return {
-                  component_key: c.component_key,
-                  studio_comp: c.studio_comp,
-                  label: c.label,
+                  component_key: c.component_key || c.bridge_component,
+                  studio_comp: c.studio_comp || c.component,
+                  label: c.label || c.component_key || c.studio_comp,
                   template_used: c.template_used,
                   unit: c.unit || "mm²",
                   failed_stations: bads.length,
@@ -2520,36 +2534,45 @@
               });
             }
             const subRows = fComps.length ? fComps.map(c => {
-              const ecoIdx = ecoList.findIndex(e => e.component_key === c.component_key && e.studio_comp === c.studio_comp && e.all_pass);
+              const ecoIdx = ecoList.findIndex(e =>
+                e && e.all_pass && (
+                  (c.component_key && (e.component_key === c.component_key || e.bridge_component === c.component_key)) ||
+                  (c.studio_comp && (e.studio_comp === c.studio_comp || e.component === c.studio_comp))
+                )
+              );
               const uLbl = c.unit || "mm²";
               const gaps = [];
               if (Number(c.ast_req_bot || 0) > Number(c.ast_prov_bot || 0)) {
-                gaps.push(`Bottom Ast: req ${Math.round(c.ast_req_bot)} vs prov ${Math.round(c.ast_prov_bot)} ${uLbl}`);
+                gaps.push(`Bot Ast ${Math.round(c.ast_prov_bot)}/${Math.round(c.ast_req_bot)} ${uLbl}`);
               }
               if (Number(c.ast_req_top || 0) > Number(c.ast_prov_top || 0)) {
-                gaps.push(`Top Ast: req ${Math.round(c.ast_req_top)} vs prov ${Math.round(c.ast_prov_top)} ${uLbl}`);
+                gaps.push(`Top Ast ${Math.round(c.ast_prov_top)}/${Math.round(c.ast_req_top)} ${uLbl}`);
               }
               if (Number(c.asv_req_mm2_m || 0) > Number(c.asv_prov_mm2_m || 0) && Number(c.asv_prov_mm2_m || 0) > 0) {
-                gaps.push(`Shear Asv/s: req ${Math.round(c.asv_req_mm2_m)} vs prov ${Math.round(c.asv_prov_mm2_m)} mm²/m`);
+                gaps.push(`Shear ${Math.round(c.asv_prov_mm2_m)}/${Math.round(c.asv_req_mm2_m)} mm²/m`);
               }
-              const gapTxt = gaps.length ? gaps.join(" · ") : (c.note || "Bar area below IRC:112 demand");
-              return `<div style="margin-top:6px;padding:8px 10px;border-radius:7px;background:#fff;border:1px solid #fecaca;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-                <div style="font-size:12px;line-height:1.45">
-                  <div><b>Component: ${hEsc(c.label || c.component_key)}</b> <span style="color:#64748b">(${hEsc(c.template_used || "Active Rebar")})</span> · <span style="color:#b91c1c;font-weight:700">${c.failed_stations}/${c.total_stations} stations failing · Worst ${Math.round(Number(c.worst_dc || 0) * 100)}% @ ${hEsc(c.worst_station || "-")}</span></div>
-                  <div style="color:#475569;margin-top:2px"><b>Where &amp; Deficit:</b> ${hEsc(gapTxt)} <span style="color:#991b1b">(${hEsc(c.note || "Steel Deficit")})</span></div>
+              const gapTxt = gaps.length ? gaps.join(" · ") : (c.note || "Steel deficit");
+              const stTag = c.failed_stations && c.total_stations ? `${c.failed_stations}/${c.total_stations} stns · ` : "";
+              return `<div style="margin-top:6px;padding:8px 10px;border-radius:7px;background:var(--card,var(--panel,#ffffff));border:1px solid var(--red,#fecaca);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                <div style="font-size:var(--dl-fs-label,12px);line-height:1.4;color:var(--text,var(--ink,#0f172a))">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <b>${hEsc(c.label || c.component_key || "Rebar")}</b>
+                    <span class="m-badge err" style="font-size:var(--dl-fs-micro,11px)">${Math.round(Number(c.worst_dc || fc.dc || 0) * 100)}% @ ${hEsc(c.worst_station || "-")}</span>
+                    <span style="color:var(--muted,var(--ink2,#475569))">${stTag}${hEsc(gapTxt)}</span>
+                  </div>
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap">
-                  ${ecoIdx >= 0 ? `<button type="button" class="m-btn sm primary" data-nx-apply-opt="${ecoIdx}">✓ Apply Passing Rebar Fix</button>` : ""}
-                  <button type="button" class="m-btn sm primary" data-nx-autofix-rebar="${hEsc(c.studio_comp || "")}">⚡ Auto-Fix Failing Bars</button>
-                  <button type="button" class="m-btn sm" data-nx-jump-dc="${hEsc(c.studio_comp || "ALL")}">↓ Open Bar Table</button>
+                  ${ecoIdx >= 0 ? `<button type="button" class="m-btn sm primary" data-nx-apply-opt="${ecoIdx}">✓ Apply Passing Fix</button>` : ""}
+                  <button type="button" class="m-btn sm primary" data-nx-autofix-rebar="${hEsc(c.studio_comp || c.component || "")}">⚡ Auto-Fix Bars</button>
+                  <button type="button" class="m-btn sm" data-nx-jump-dc="${hEsc(c.studio_comp || "ALL")}">↓ Bar Table</button>
                 </div>
               </div>`;
-            }).join("") : `<div style="margin-top:6px;font-size:12px;color:#475569">Inspect the Segment-by-Segment table or Dual Check Panel below and apply bar upgrades. <button type="button" class="m-btn sm primary" data-nx-autofix-rebar="">⚡ Auto-Fix Failing Bars</button> <button type="button" class="m-btn sm" data-nx-jump-dc="ALL">↓ Open Bar Table</button></div>`;
+            }).join("") : `<div style="margin-top:6px;font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569));display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px"><span>Rebar deficit detected in segment check.</span><span style="display:flex;gap:6px"><button type="button" class="m-btn sm primary" data-nx-autofix-rebar="">⚡ Auto-Fix Bars</button><button type="button" class="m-btn sm" data-nx-jump-dc="ALL">↓ Bar Table</button></span></div>`;
             return `<div class="nx-fix-item" style="display:block;padding:10px 12px">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 ${badgeHtml}
                 <b>${hEsc(fc.label)}</b>
-                <span style="font-size:12px;color:#991b1b;font-weight:700">(${Math.round(Number(fc.dc || 0) * 100)}% utilization · Limit ${hEsc(fc.limit)})</span>
+                <span style="font-size:var(--dl-fs-label,12px);color:var(--red,#b91c1c);font-weight:700">(${Math.round(Number(fc.dc || 0) * 100)}% · Limit ${hEsc(fc.limit)})</span>
               </div>
               ${subRows}
             </div>`;
@@ -2559,22 +2582,22 @@
             return `<button type="button" class="m-btn sm primary" data-nx-qpatch="${idx}">✓ ${hEsc(pItem.label)}</button>`;
           }).join("");
           const jumpBtn = fx.sec
-            ? `<button type="button" class="m-btn sm" data-nx-jump-sec="${hEsc(fx.sec)}" data-nx-jump-key="${hEsc(fx.key || "")}">✎ Edit ${hEsc(diag.dimShort || fx.sec)}</button>`
+            ? `<button type="button" class="m-btn sm" data-nx-jump-sec="${hEsc(fx.sec)}" data-nx-jump-key="${hEsc(fx.key || "")}">✎ ${hEsc(diag.dimShort || fx.sec)}</button>`
             : "";
           return `<div class="nx-fix-item" style="display:block;padding:10px 12px">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">
-              <div style="font-size:12.2px;line-height:1.45">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+              <div style="font-size:var(--dl-fs-label,12px);line-height:1.4;color:var(--text,var(--ink,#0f172a))">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                   ${badgeHtml}
                   <b>${hEsc(diag.partTitle || fc.label)}</b>
-                  <span style="color:#991b1b;font-weight:700">${Math.round(Number(fc.dc || 0) * 100)}% utilization</span>
+                  <span style="color:var(--red,#b91c1c);font-weight:700">${Math.round(Number(fc.dc || 0) * 100)}%</span>
+                  <span style="color:var(--muted,var(--ink2,#475569))">${hEsc(fc.demand)} vs ${hEsc(fc.limit)}</span>
                 </div>
-                <div style="margin-top:3px;color:#334155"><b>Failing Check:</b> ${hEsc(fc.label)} — Demand <code>${hEsc(fc.demand)}</code> vs Limit <code>${hEsc(fc.limit)}</code></div>
-                <div style="margin-top:2px;color:#475569"><b>Affected Part &amp; Dimension:</b> ${hEsc(diag.dimSummary)}</div>
+                <div style="margin-top:2px;color:var(--muted,var(--ink2,#475569))" title="${hEsc(diag.dimSummary)}">${hEsc(diag.dimSummary)}</div>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
                 ${qBtns}${jumpBtn}
-                <button type="button" class="m-btn sm" data-nx-jump-dc="ALL">↓ Concrete Check Table</button>
+                <button type="button" class="m-btn sm" data-nx-jump-dc="ALL">↓ Check Table</button>
               </div>
             </div>
           </div>`;
@@ -2586,33 +2609,33 @@
           <div class="nx-verdict-hdr">
             <div>
               <div class="nx-verdict-title">${verdictTitle}</div>
-              <div style="font-size:12.8px;color:var(--ink2);margin-top:4px">${hEsc(verdictSub)}</div>
+              <div style="font-size:var(--dl-fs-body,13px);color:var(--muted,var(--ink2,#475569));margin-top:3px">${hEsc(verdictSub)}</div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              ${!sm.all_pass ? `<button type="button" class="m-btn primary" id="m-nx-banner-autocorrect" ${isRunning ? "disabled" : ""}>⚡ Auto-Correct All Issues in Civil NX</button>` : ""}
-              ${hasPatch ? `<button type="button" class="m-btn primary" id="m-apply-nx-patch">✓ Apply Verified Sizes to My Bridge (2D &amp; 3D)</button>` : ""}
-              <button type="button" class="m-btn sm" id="m-view-3d-rebar">View Verified 3D Bridge &amp; Rebar</button>
+              ${!sm.all_pass ? `<button type="button" class="m-btn primary" id="m-nx-banner-autocorrect" ${isRunning ? "disabled" : ""}>⚡ Auto-Correct in NX</button>` : ""}
+              ${hasPatch ? `<button type="button" class="m-btn primary" id="m-apply-nx-patch">✓ Apply Verified Sizes</button>` : ""}
+              <button type="button" class="m-btn sm" id="m-view-3d-rebar">View 3D &amp; Rebar</button>
             </div>
           </div>
 
           ${fixEvts.length > 0 ? `<div class="nx-fix-list">
-            <div style="font-size:12px;font-weight:800;color:var(--ink);margin-top:4px">What Failed &amp; How the App Fixed It:</div>
+            <div style="font-size:var(--dl-fs-label,12px);font-weight:800;color:var(--text,var(--ink,#0f172a));margin-top:4px">Auto-Fixes Applied:</div>
             ${fixEvts.map(fe => `<div class="nx-fix-item">
-              <b>${hEsc(fe.component)}:</b> Failed (${hEsc(fe.issue)}) &rarr; <b style="color:var(--green)">${hEsc(fe.fix)}</b>
+              <b>${hEsc(fe.component)}:</b> ${hEsc(fe.issue)} &rarr; <b style="color:var(--green)">${hEsc(fe.fix)}</b>
             </div>`).join("")}
           </div>` : ""}
 
           ${!sm.all_pass && failChecks.length > 0 ? `<div class="nx-fix-list" id="m-nx-transparent-diag">
-            <div style="font-size:12px;font-weight:800;color:#7f1d1d;margin-top:2px">Transparent Problem Breakdown (Concrete vs Steel · Exact Part, Dimension / Bar &amp; 1-Click Fix):</div>
+            <div style="font-size:var(--dl-fs-label,12px);font-weight:800;color:var(--red,#b91c1c);margin-top:2px">Actionable Failure List <span title="Direct 1-click fixes for failing concrete or rebar components" style="cursor:help;opacity:.75">(?)</span></div>
             ${_buildTransparentFailBannerItems()}
           </div>` : ""}
         </div>
 
         <h3 style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <span>Component-by-Component MIDAS Civil NX Health Check <small style="font-weight:500;color:var(--ink2);font-size:12px">(Click any card for Calc &amp; Manual Fix)</small></span>
+          <span>Civil NX Health Checks <small style="font-weight:500;color:var(--muted,var(--ink2,#475569));font-size:var(--dl-fs-label,12px)" title="Click any check card to inspect calculation basis and manual fix options">(?)</small></span>
           <span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
             ${checks.some(c => c.status !== "PASS")
-              ? `<button type="button" class="m-btn sm primary" id="m-nx-autocorrect-btn" ${isRunning ? "disabled" : ""}>⚡ Auto-Correct All Issues in Civil NX</button>`
+              ? `<button type="button" class="m-btn sm primary" id="m-nx-autocorrect-btn" ${isRunning ? "disabled" : ""}>⚡ Auto-Correct in NX</button>`
               : ""}
             <span class="m-badge ${checks.every(c => c.status === "PASS") ? "ok" : "warn"}">${checks.filter(c => c.status === "PASS").length} / ${checks.length} Passed</span>
           </span>
@@ -2622,7 +2645,7 @@
             const pct = Math.min(100, Math.max(4, Math.round(Number(c.dc || 0) * 100)));
             const realPct = Math.round(Number(c.dc || 0) * 100);
             const barCls = c.status === "FAIL" ? "fail" : (c.status === "WARN" || realPct >= 88 ? "warn" : "");
-            const fx = describeCivilNxCardFix(c, spec);
+            const fx = describeCivilNxCardFix(c, spec, sm);
             const qBtns = (fx.patches || []).map(pItem => {
               const idx = _nxManualPatchRegistry.push(pItem.patch) - 1;
               return `<button type="button" class="m-btn sm primary" data-nx-qpatch="${idx}">✓ ${hEsc(pItem.label)}</button>`;
@@ -2630,6 +2653,7 @@
             const jumpBtn = fx.sec
               ? `<button type="button" class="m-btn sm" data-nx-jump-sec="${hEsc(fx.sec)}" data-nx-jump-key="${hEsc(fx.key || "")}">✎ Edit in "${hEsc(fx.sec === "Concrete grades" ? "Materials & Exposure" : fx.sec)}"</button>`
               : "";
+            const customBtns = fx.customButtonsHtml || "";
             return `<details class="nx-check-card nx-clickable ${c.status === "FAIL" ? "is-fail" : (c.status === "WARN" ? "is-warn" : "")}" ${c.status !== "PASS" ? "open" : ""}>
               <summary>
                 <div class="nx-check-top">
@@ -2639,7 +2663,7 @@
                   </div>
                   <span style="display:inline-flex;align-items:center;gap:5px">
                     <span class="m-badge ${c.status === "PASS" ? "ok" : (c.status === "WARN" ? "warn" : "err")}">${hEsc(c.status)} (${realPct}%)</span>
-                    <span class="dl-see-detail-btn">See detail ▾</span>
+                    <span class="dl-see-detail-btn">Detail ▾</span>
                   </span>
                 </div>
                 <div class="nx-util-track"><div class="nx-util-fill ${barCls}" style="width:${pct}%"></div></div>
@@ -2649,11 +2673,11 @@
                 </div>
               </summary>
               <div class="nx-card-detail">
-                <div class="dl-chk-sec-hdr">1. Civil NX Calculation &amp; Check Basis</div>
-                <div style="font-size:12px;color:var(--ink);margin:3px 0 7px">${hEsc(fx.calc)}</div>
-                <div class="dl-chk-sec-hdr">2. How to Fix / Adjust Manually</div>
-                <div style="font-size:12px;color:var(--ink2);margin:3px 0 7px">${hEsc(fx.how)}</div>
-                <div class="dl-chk-fix-btns">${qBtns}${jumpBtn}</div>
+                <div class="dl-chk-sec-hdr">1. Calculation Basis</div>
+                <div style="font-size:var(--dl-fs-label,12px);color:var(--text,var(--ink,#0f172a));margin:3px 0 7px">${hEsc(fx.calc)}</div>
+                <div class="dl-chk-sec-hdr">2. Fix / Adjust</div>
+                <div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569));margin:3px 0 7px">${hEsc(fx.how)}</div>
+                <div class="dl-chk-fix-btns">${customBtns}${qBtns}${jumpBtn}</div>
               </div>
             </details>`;
           }).join("")}
@@ -2710,44 +2734,44 @@
       // Economical Rebar Options (Template / Bar Dia / Spacing ONLY — Proposal-Only, Engineer Must Click Apply! v6.2 K-68 / v6.8 K-75)
       const ecoOpt = sm.economical_rebar_optimization;
       if (ecoOpt && Array.isArray(ecoOpt.components) && ecoOpt.components.length > 0) {
-        html += `<div id="m-nx-rebar-options-card" style="margin-top:14px;padding:12px 14px;border:1px solid #93c5fd;background:#eff6ff;border-radius:10px">
+        html += `<div id="m-nx-rebar-options-card" style="margin-top:14px;padding:12px 14px;border:1px solid var(--border,var(--line,#e2e8f0));background:var(--bg,var(--paper,#f8fafc));border-radius:10px">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
-            <div>
-              <b style="color:#1e3a8a;font-size:13.5px">⚡ Recommended Rebar Options from Civil NX — Template / Bar Dia / Spacing (${ecoOpt.components.length} Components)</b>
-              <div style="font-size:11.5px;color:#1d4ed8"><b>Proposal-Only (Nothing Auto-Changed):</b> Review exact Bar Dia / Spacing / Template changes below and click <b>✓ Apply Option</b> to sync straight into your 3D Bridge, 2D Drawings &amp; BBS.</div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <b style="color:var(--text,var(--ink,#0f172a));font-size:var(--dl-fs-subhead,14px)">⚡ Recommended Civil NX Rebar Options (${ecoOpt.components.length})</b>
+              <span title="Proposal-only: review bar dia, spacing, or template changes below and click Apply to sync into 3D, 2D & BBS." style="cursor:help;font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">(?)</span>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
               <span class="m-badge ok">Saving: ${Number(ecoOpt.total_saved_kg || 0).toFixed(1)} kg (${Number(ecoOpt.total_saved_pct || 0).toFixed(1)}%) · ${Number(ecoOpt.total_baseline_kg || 0).toFixed(0)} → ${Number(ecoOpt.total_optimized_kg || 0).toFixed(0)} kg</span>
-              <button type="button" class="m-btn sm primary" id="m-nx-apply-all-opt">✓ Apply All Options</button>
+              <button type="button" class="m-btn sm primary" id="m-nx-apply-all-opt">✓ Apply All</button>
             </div>
           </div>
-          <div class="m-table-scroll"><table class="m-table" style="background:#fff;width:100%;table-layout:auto">
+          <div class="m-table-scroll"><table class="m-table" style="background:var(--card,var(--panel,#ffffff));width:100%;table-layout:auto">
             <tr><th style="width:20%">Component &amp; Base</th><th style="width:42%">Suggested Bar Dia / Spacing / Template</th><th style="width:22%">Steel &amp; Peak D/C</th><th style="width:16%;text-align:right">Action</th></tr>
             ${ecoOpt.components.map((c, idx) => `<tr>
               <td>
                 <b>${hEsc(c.label || c.studio_comp || c.component)}</b>
-                <div class="mono" style="font-size:11px;color:#475569;margin-top:2px">Base: <b>${hEsc(c.base_template_id || "-")}</b></div>
+                <div class="mono" style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569));margin-top:2px">Base: <b>${hEsc(c.base_template_id || "-")}</b></div>
               </td>
-              <td style="font-size:11.5px;line-height:1.45">
-                <div>${(c.tuned_changes && c.tuned_changes.length) ? hEsc(c.tuned_changes.join(" · ")) : "Pure Standard Template Already Optimal"}</div>
-                <div style="margin-top:4px"><span class="m-badge ${c.standard_already_optimal ? "ok" : "warn"}" style="font-size:10.5px">${hEsc(c.change_scope || "Template")}</span></div>
+              <td style="font-size:var(--dl-fs-body,13px);line-height:1.4">
+                <div>${(c.tuned_changes && c.tuned_changes.length) ? hEsc(c.tuned_changes.join(" · ")) : "Standard Template Optimal"}</div>
+                <div style="margin-top:4px"><span class="m-badge ${c.standard_already_optimal ? "ok" : "warn"}" style="font-size:var(--dl-fs-micro,11px)">${hEsc(c.change_scope || "Template")}</span></div>
               </td>
-              <td class="mono" style="font-size:11.5px;line-height:1.45">
-                <div>${Number(c.baseline_kg || 0).toFixed(0)} → <b>${Number(c.optimized_kg || 0).toFixed(0)} kg</b> ${Number(c.steel_saved_pct || 0) > 0 ? `<span style="color:#15803d;font-weight:700">(-${Number(c.steel_saved_pct).toFixed(1)}%)</span>` : `<span style="color:#64748b">(0%)</span>`}</div>
+              <td class="mono" style="font-size:var(--dl-fs-body,13px);line-height:1.4">
+                <div>${Number(c.baseline_kg || 0).toFixed(0)} → <b>${Number(c.optimized_kg || 0).toFixed(0)} kg</b> ${Number(c.steel_saved_pct || 0) > 0 ? `<span style="color:var(--green,#15803d);font-weight:700">(-${Number(c.steel_saved_pct).toFixed(1)}%)</span>` : `<span style="color:var(--muted,var(--ink2,#475569))">(0%)</span>`}</div>
                 <div style="margin-top:4px"><span class="m-badge ${c.all_pass ? "ok" : "err"}">D/C ${Math.round(Number(c.worst_dc || 0) * 100)}%</span></div>
               </td>
               <td style="text-align:right;white-space:nowrap">
-                <button type="button" class="m-btn sm primary" data-nx-apply-opt="${idx}">${c.standard_already_optimal ? "✓ Apply (Std OK)" : "✓ Apply Option"}</button>
+                <button type="button" class="m-btn sm primary" data-nx-apply-opt="${idx}">${c.standard_already_optimal ? "✓ Apply (Std)" : "✓ Apply"}</button>
               </td>
             </tr>`).join("")}
           </table></div>
         </div>`;
       } else {
-        html += `<div id="m-nx-rebar-options-card" style="margin-top:14px;padding:10px 14px;border:1px solid #cbd5e1;background:#f8fafc;border-radius:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <div style="font-size:12px;color:var(--ink2)">
-            <b>Rebar Bar Dia / Spacing Options:</b> Want to review or change Bar Dia, Spacing, or Standard Templates for any component?
+        html += `<div id="m-nx-rebar-options-card" style="margin-top:14px;padding:10px 14px;border:1px solid var(--border,var(--line,#e2e8f0));background:var(--bg,var(--paper,#f8fafc));border-radius:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">
+            <b>Rebar Options:</b> Customize bar dia, spacing, or templates in Rebar Studio.
           </div>
-          <button type="button" class="m-btn sm" id="m-nx-open-rebar-tab">Open Rebar Templates Studio &rarr;</button>
+          <button type="button" class="m-btn sm" id="m-nx-open-rebar-tab">Rebar Studio &rarr;</button>
         </div>`;
       }
 
@@ -2851,7 +2875,7 @@
                 <td class="mono">${Number(b.max_sls_V_kN||0).toFixed(1)}</td>
                 <td class="mono">${Number(b.min_sls_V_kN||0).toFixed(1)}</td>
                 <td class="mono">${Number(b.max_uls_H_kN||0).toFixed(1)}</td>
-                <td style="font-size:11.5px">${siteTxt}</td>
+                <td style="font-size:var(--dl-fs-label,12px)">${siteTxt}</td>
               </tr>`;
             }).join("")}
           </table></div>
@@ -2873,7 +2897,7 @@
           <a class="m-btn primary" href="/runs/${encodeURIComponent(run.run_id)}/IRC_Verification_Report.html" target="_blank" rel="noopener">Open Full Calculation Report</a>
           ${(run.mcb_available === true || (run.mcb_available === undefined && !window.__DL_CLOUD_MODE && run.mcb_path)) ? `<a class="m-btn" href="/runs/${encodeURIComponent(run.run_id)}/${encodeURIComponent((run.mcb_path || "").split(/[\\/]/).pop())}" download>Download Civil NX File (.mcb)</a>` : ""}
           ${(run.mct_available === true || (run.mct_available === undefined && !window.__DL_CLOUD_MODE && run.mct_path)) ? `<a class="m-btn" href="/runs/${encodeURIComponent(run.run_id)}/${encodeURIComponent((run.mct_path || "").split(/[\\/]/).pop())}" download>Download Text Model (.mct)</a>` : ""}
-          ${run.remote_mcb_path ? `<span class="m-badge ok" style="font-size:11.5px">💾 Model saved directly in Civil NX PC: ${hEsc(String(run.remote_mcb_path).split(/[\\/]/).pop())}</span>` : ""}
+          ${run.remote_mcb_path ? `<span class="m-badge ok" style="font-size:var(--dl-fs-label,12px)" title="${hEsc(String(run.remote_mcb_path))}">💾 Saved in NX: ${hEsc(String(run.remote_mcb_path).split(/[\\/]/).pop())}</span>` : ""}
           ${cim && cim.pack_dir ? `<a class="m-btn" href="/api/runs/${encodeURIComponent(run.run_id)}/download-cim-zip">Download IFC4 &amp; BIM Pack (.zip)</a>` : ""}
         </div>`;
 
@@ -3019,6 +3043,62 @@
       };
     });
 
+    const applySingleEcoOpt = async (c, btn) => {
+      const opt = c.recommended_option || {};
+      const bk = c.bridge_component || c.component_key || "rcc_girder";
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ Applying..."; }
+      const resp = await apiJson("/api/rebar-studio/apply-option", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          component: c.studio_comp || c.component,
+          bridge_component: bk,
+          base_template_id: opt.base_template_id || c.base_template_id,
+          base_template_name: opt.base_template_name || c.winner_name,
+          name: opt.name || c.winner_name,
+          code_ref: opt.code_ref || "IRC:112-2020",
+          change_scope: opt.change_scope || c.change_scope || "Template / Dia / Spacing",
+          pattern: opt.pattern,
+          cutRatio: opt.cutRatio,
+          stirrupZone: opt.stirrupZone,
+          layers: opt.layers,
+          custom_spray_groups: opt.custom_spray_groups || c.custom_spray_groups || [],
+          worst_dc: opt.worst_dc != null ? opt.worst_dc : c.worst_dc,
+          all_pass: opt.all_pass != null ? opt.all_pass : c.all_pass,
+          tuned_changes: opt.tuned_changes || c.tuned_changes || [],
+          source: c.source || "midas_nx_proposal_applied",
+          overwrite_manual_default: true,
+        }),
+      });
+      // K-245 (v6.88.0): Clear any stale UI manual template pin on this slot so next MIDAS pass evaluates the newly applied option!
+      try {
+        if (typeof P !== "undefined" && P && P.rebarTplCfg && P.rebarTplCfg[bk]) {
+          delete P.rebarTplCfg[bk];
+        }
+        if (window.P && window.P.rebarTplCfg && window.P.rebarTplCfg[bk]) {
+          delete window.P.rebarTplCfg[bk];
+        }
+      } catch (_) {}
+      if (window.DL_DUAL_CHECK_PANEL && typeof window.DL_DUAL_CHECK_PANEL.refreshAll === "function") {
+        window.DL_DUAL_CHECK_PANEL.refreshAll();
+      }
+      if (btn) btn.textContent = "✓ Applied";
+      return resp;
+    };
+
+    body.querySelectorAll("[data-nx-open-studio]").forEach(btn => {
+      btn.onclick = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const bk = btn.dataset.nxOpenStudio || "";
+        if (bk && window.DL_REBAR_STUDIO && typeof window.DL_REBAR_STUDIO.openStudioForBridgeComponent === "function") {
+          window.DL_REBAR_STUDIO.openStudioForBridgeComponent(bk);
+        } else {
+          switchTab("rebar_studio");
+        }
+      };
+    });
+
     body.querySelectorAll("[data-nx-autofix-rebar]").forEach(btn => {
       btn.onclick = async e => {
         e.preventDefault();
@@ -3026,23 +3106,109 @@
         const compKey = btn.dataset.nxAutofixRebar || "";
         btn.disabled = true;
         const origTxt = btn.textContent;
-        btn.textContent = "⏳ Applying Bar Fixes...";
+        btn.textContent = "⏳ Applying...";
         try {
           let applied = 0;
           if (window.DL_DUAL_CHECK_PANEL && typeof window.DL_DUAL_CHECK_PANEL.applyAllDeficits === "function") {
             const res = await window.DL_DUAL_CHECK_PANEL.applyAllDeficits("post_midas", compKey);
             applied = Number((res && res.appliedCount) || 0);
           }
+          // K-256: Fallback to best passing ecoList option(s) if applyAllDeficits returned 0!
+          if (applied === 0 && run && run.final_summary) {
+            const smNow = run.final_summary;
+            const ecoList = (smNow.economical_rebar_optimization && Array.isArray(smNow.economical_rebar_optimization.components))
+              ? smNow.economical_rebar_optimization.components : [];
+            const segComps = (smNow.segment_ast_audit && Array.isArray(smNow.segment_ast_audit.components))
+              ? smNow.segment_ast_audit.components : [];
+            const failingKeys = new Set(
+              segComps.filter(sc => !sc.auto_winner_pass && !sc.all_pass)
+                .flatMap(sc => [sc.studio_comp, sc.component, sc.component_key, sc.bridge_component].filter(Boolean))
+            );
+            let targets = [];
+            if (compKey) {
+              const matching = ecoList.filter(ec =>
+                ec && (ec.studio_comp === compKey || ec.component === compKey || ec.component_key === compKey || ec.bridge_component === compKey)
+              );
+              const passing = matching.filter(ec => ec.all_pass);
+              if (passing.length) targets = [passing[0]];
+              else if (matching.length) {
+                matching.sort((a, b) => Number(a.worst_dc || 99) - Number(b.worst_dc || 99));
+                targets = [matching[0]];
+              }
+            } else {
+              targets = ecoList.filter(ec =>
+                ec && ec.all_pass && (
+                  failingKeys.size === 0 ||
+                  failingKeys.has(ec.studio_comp) || failingKeys.has(ec.component) ||
+                  failingKeys.has(ec.component_key) || failingKeys.has(ec.bridge_component)
+                )
+              );
+              if (!targets.length) targets = ecoList.filter(ec => ec && ec.all_pass);
+            }
+            for (const tc of targets) {
+              await applySingleEcoOpt(tc, null);
+              applied += 1;
+            }
+            // Third-tier fallback: run live server auto-optimize for the target component if ecoList had no match
+            if (applied === 0) {
+              const fallbackComp = compKey || (segComps.find(sc => !sc.all_pass) || {}).studio_comp || "";
+              const fallbackBk = (segComps.find(sc => sc.studio_comp === fallbackComp || !sc.all_pass) || {}).component_key || "rcc_girder";
+              if (fallbackComp) {
+                try {
+                  const pLive = (typeof P !== "undefined" && P) ? P : (window.P || {});
+                  const optResp = await apiJson("/api/rebar-studio/auto-optimize", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      component: fallbackComp,
+                      bridge_component: fallbackBk,
+                      fck_mpa: Number(pLive.fckG || pLive.fckS || 35),
+                      fy_mpa: Number(pLive.fy || 500),
+                      continuous: Boolean(pLive.cont),
+                      seismic_zone: Number(pLive.zone || 3),
+                      save_auto_optimized: true,
+                      overwrite_manual_default: true,
+                    }),
+                  });
+                  if (optResp && optResp.ok && (optResp.winner || (Array.isArray(optResp.options) && optResp.options[0]))) {
+                    const bestOpt = optResp.winner || optResp.options[0];
+                    await applySingleEcoOpt({
+                      studio_comp: fallbackComp,
+                      component: fallbackComp,
+                      bridge_component: fallbackBk,
+                      recommended_option: bestOpt,
+                      base_template_id: bestOpt.base_template_id,
+                      winner_name: bestOpt.name || bestOpt.base_template_name,
+                      worst_dc: bestOpt.worst_dc,
+                      all_pass: bestOpt.all_pass,
+                      tuned_changes: bestOpt.tuned_changes || [],
+                      source: "midas_nx_autofix_fallback",
+                    }, null);
+                    applied += 1;
+                  }
+                } catch (_) {}
+              }
+            }
+            if (applied > 0) {
+              if (window.DL_REBAR && typeof window.DL_REBAR.loadServerTemplates === "function") {
+                await window.DL_REBAR.loadServerTemplates();
+              }
+              if (window.DL_3D && typeof window.DL_3D.refresh === "function") window.DL_3D.refresh();
+              if (window.DL_DUAL_CHECK_PANEL && typeof window.DL_DUAL_CHECK_PANEL.refreshAll === "function") {
+                window.DL_DUAL_CHECK_PANEL.refreshAll();
+              }
+            }
+          }
           if (applied > 0) {
-            btn.textContent = `✓ Applied (${applied} bar${applied === 1 ? "" : "s"})`;
-            if (typeof toast === "function") toast(`✓ Applied ${applied} bar upgrade(s) to 3D/2D & Rebar Store! Click '▶ Run 3D Check' to re-verify in Civil NX.`);
+            btn.textContent = `✓ Applied (${applied})`;
+            if (typeof toast === "function") toast(`✓ Applied ${applied} steel upgrade(s) to 3D/2D & Rebar Store! Click '▶ Run 3D Check' to re-verify.`);
           } else {
             btn.disabled = false;
             btn.textContent = origTxt;
             if (window.DL_DUAL_CHECK_PANEL && typeof window.DL_DUAL_CHECK_PANEL.scrollToPanel === "function") {
               window.DL_DUAL_CHECK_PANEL.scrollToPanel("post_midas", compKey || "ALL");
             }
-            if (typeof toast === "function") toast("All bars are up to date — click '▶ Run 3D Check' to re-verify in Civil NX.");
+            if (typeof toast === "function") toast("Bars synced — click '▶ Run 3D Check' to re-verify in Civil NX.");
           }
         } catch (err) {
           btn.disabled = false;
@@ -3088,49 +3254,6 @@
     // Stage-2 Recommended Rebar Option explicit Apply handlers (K-68 & K-75: fixes component_key & adds Apply All!)
     const openRebarTabBtn = document.getElementById("m-nx-open-rebar-tab");
     if (openRebarTabBtn) openRebarTabBtn.onclick = () => switchTab("rebar_studio");
-
-    const applySingleEcoOpt = async (c, btn) => {
-      const opt = c.recommended_option || {};
-      const bk = c.bridge_component || c.component_key || "rcc_girder";
-      if (btn) { btn.disabled = true; btn.textContent = "⏳ Applying..."; }
-      const resp = await apiJson("/api/rebar-studio/apply-option", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          component: c.studio_comp || c.component,
-          bridge_component: bk,
-          base_template_id: opt.base_template_id || c.base_template_id,
-          base_template_name: opt.base_template_name || c.winner_name,
-          name: opt.name || c.winner_name,
-          code_ref: opt.code_ref || "IRC:112-2020",
-          change_scope: opt.change_scope || c.change_scope || "Template / Dia / Spacing",
-          pattern: opt.pattern,
-          cutRatio: opt.cutRatio,
-          stirrupZone: opt.stirrupZone,
-          layers: opt.layers,
-          custom_spray_groups: opt.custom_spray_groups || c.custom_spray_groups || [],
-          worst_dc: opt.worst_dc != null ? opt.worst_dc : c.worst_dc,
-          all_pass: opt.all_pass != null ? opt.all_pass : c.all_pass,
-          tuned_changes: opt.tuned_changes || c.tuned_changes || [],
-          source: c.source || "midas_nx_proposal_applied",
-          overwrite_manual_default: true,
-        }),
-      });
-      // K-245 (v6.88.0): Clear any stale UI manual template pin on this slot so next MIDAS pass evaluates the newly applied option!
-      try {
-        if (typeof P !== "undefined" && P && P.rebarTplCfg && P.rebarTplCfg[bk]) {
-          delete P.rebarTplCfg[bk];
-        }
-        if (window.P && window.P.rebarTplCfg && window.P.rebarTplCfg[bk]) {
-          delete window.P.rebarTplCfg[bk];
-        }
-      } catch (_) {}
-      if (window.DL_DUAL_CHECK_PANEL && typeof window.DL_DUAL_CHECK_PANEL.refreshAll === "function") {
-        window.DL_DUAL_CHECK_PANEL.refreshAll();
-      }
-      if (btn) btn.textContent = "✓ Applied";
-      return resp;
-    };
 
     body.querySelectorAll("[data-nx-apply-opt]").forEach(btn => {
       btn.onclick = async e => {
@@ -3622,39 +3745,39 @@
     let html = `<div class="midas-wrap" style="gap:12px">`;
 
     // 1. EXECUTIVE TOP HEADER BAR (ZERO CLUTTER!)
-    html += `<div class="m-card" style="padding:12px 16px;border:1px solid #cbd5e1;background:linear-gradient(135deg,#f8fafc 0%,#ffffff 100%)">
+    html += `<div class="m-card" style="padding:12px 16px;border:1px solid var(--border,var(--line,#e2e8f0));background:var(--card,var(--panel,#ffffff))">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <div style="font-size:15.5px;font-weight:800;color:#0f2b46;letter-spacing:-0.01em">🏛️ Consultant Delivery &amp; Export Hub</div>
+          <div style="font-size:var(--dl-fs-head,16px);font-weight:800;color:var(--text,var(--ink,#0f172a));letter-spacing:-0.01em">🏛️ Export Hub</div>
           <span class="m-badge ok" style="font-weight:700">${hEsc(btRaw)} · ${nSp}×${spanM.toFixed(1).replace(/\.0$/,"")}m · W=${deckW.toFixed(1)}m · ${fndLbl}</span>
-          <span class="m-badge ${activeMidasId ? "ok" : ""}">${activeMidasId ? `✓ MIDAS Synced (${hEsc(activeMidasId)})` : "Stage-1 & 3D Synced"}</span>
+          <span class="m-badge ${activeMidasId ? "ok" : ""}">${activeMidasId ? `✓ MIDAS (${hEsc(activeMidasId)})` : "Stage-1 & 3D Synced"}</span>
         </div>
         <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
-          <button type="button" class="m-btn sm" id="m-exp-toggle-meta" style="${state.exportMetaOpen ? "background:#0f2b46;color:#fff;border-color:#0f2b46" : ""}">
-            📝 Project &amp; Titleblock ${state.exportMetaOpen ? "▴" : "▾"}
+          <button type="button" class="m-btn sm" id="m-exp-toggle-meta" style="${state.exportMetaOpen ? "background:var(--green,#0a6b48);color:var(--green-ink,#ffffff);border-color:var(--green,#0a6b48)" : ""}">
+            📝 Titleblock ${state.exportMetaOpen ? "▴" : "▾"}
           </button>
-          <button type="button" class="m-btn sm" id="m-exp-toggle-ai" style="${state.exportAiOpen ? "background:#4338ca;color:#fff;border-color:#4338ca;font-weight:700" : "border-color:#4338ca;color:#4338ca;background:#eef2ff;font-weight:700"}">
-            🤖 Export AI Assistant ${state.exportAiOpen ? "● ON" : "○ Open"}
+          <button type="button" class="m-btn sm" id="m-exp-toggle-ai" style="${state.exportAiOpen ? "background:#4338ca;color:#ffffff;border-color:#4338ca;font-weight:700" : "border-color:#4338ca;color:#4338ca;background:var(--bg,var(--paper,#f8fafc));font-weight:700"}">
+            🤖 Export AI ${state.exportAiOpen ? "● ON" : "○ Open"}
           </button>
         </div>
       </div>
       ${state.exportMetaOpen ? `
-        <div class="gfc-meta-grid" style="margin-top:12px;padding-top:12px;border-top:1px solid #e2e8f0">
-          <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Project Title</label><input type="text" id="m-ho-proj" value="${hEsc(state.gfcMeta.project_title)}" placeholder="Auto from Bridge Spec"></div>
-          <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Client / Authority</label><input type="text" id="m-ho-client" value="${hEsc(state.gfcMeta.client_name)}" placeholder="PWD (B&amp;R) / NHAI"></div>
-          <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Consultant Firm</label><input type="text" id="m-ho-cons" value="${hEsc(state.gfcMeta.consultant_name)}" placeholder="AAKLAN INFRA CONSULTANCY"></div>
-          <div><label style="font-size:11px;font-weight:600;color:var(--ink2)">Drawing Prefix</label><input type="text" id="m-ho-pref" value="${hEsc(state.gfcMeta.drawing_prefix)}" placeholder="AIC/BRG/2026"></div>
+        <div class="gfc-meta-grid" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border,var(--line,#e2e8f0))">
+          <div><label style="font-size:var(--dl-fs-label,12px);font-weight:600;color:var(--muted,var(--ink2,#475569))">Project Title</label><input type="text" id="m-ho-proj" value="${hEsc(state.gfcMeta.project_title)}" placeholder="Auto from Bridge Spec" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-body,13px)"></div>
+          <div><label style="font-size:var(--dl-fs-label,12px);font-weight:600;color:var(--muted,var(--ink2,#475569))">Client / Authority</label><input type="text" id="m-ho-client" value="${hEsc(state.gfcMeta.client_name)}" placeholder="PWD (B&amp;R) / NHAI" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-body,13px)"></div>
+          <div><label style="font-size:var(--dl-fs-label,12px);font-weight:600;color:var(--muted,var(--ink2,#475569))">Consultant Firm</label><input type="text" id="m-ho-cons" value="${hEsc(state.gfcMeta.consultant_name)}" placeholder="AAKLAN INFRA CONSULTANCY" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-body,13px)"></div>
+          <div><label style="font-size:var(--dl-fs-label,12px);font-weight:600;color:var(--muted,var(--ink2,#475569))">Drawing Prefix</label><input type="text" id="m-ho-pref" value="${hEsc(state.gfcMeta.drawing_prefix)}" placeholder="AIC/BRG/2026" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-body,13px)"></div>
         </div>
       ` : ""}
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid #e2e8f0">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--border,var(--line,#e2e8f0))">
         ${[
-          ["gad", `🗺️ 1. 2D GAD Drawings (${activeGadCount}/14)`],
-          ["components", `📐 2. Component GFC Drawings`],
+          ["gad", `🗺️ 1. 2D GAD (${activeGadCount}/14)`],
+          ["components", `📐 2. Component GFC`],
           ["report", `📘 3. Design Report${state.reportResult && state.reportResult.pdf_pages ? ` (${state.reportResult.pdf_pages}p)` : ""}`],
-          ["boq", `💰 4. BOQ & Cost Estimate${state.estResult && state.estResult.estimate ? ` (₹${Number(state.estResult.estimate.financials.grand_total_crore).toFixed(2)} Cr)` : ""}`],
+          ["boq", `💰 4. BOQ & Estimate${state.estResult && state.estResult.estimate ? ` (₹${Number(state.estResult.estimate.financials.grand_total_crore).toFixed(2)} Cr)` : ""}`],
         ].map(([tid, lbl]) => {
           const on = curTab === tid;
-          return `<button type="button" class="m-btn sm" data-m-exp-tab="${tid}" style="padding:7px 14px;border-radius:8px;${on ? "background:#0f2b46;color:#fff;border-color:#0f2b46;font-weight:800;box-shadow:0 2px 6px rgba(15,43,70,0.18)" : "background:#ffffff;color:#334155;border-color:#cbd5e1;font-weight:600"}">${lbl}</button>`;
+          return `<button type="button" class="m-btn sm" data-m-exp-tab="${tid}" style="height:var(--dl-ctl-h,34px);padding:0 14px;border-radius:8px;font-size:var(--dl-fs-label,12px);${on ? "background:var(--green,#0a6b48);color:var(--green-ink,#ffffff);border-color:var(--green,#0a6b48);font-weight:800" : "background:var(--bg,var(--paper,#f8fafc));color:var(--text,var(--ink,#0f172a));border-color:var(--border,var(--line,#e2e8f0));font-weight:600"}">${lbl}</button>`;
         }).join("")}
       </div>
     </div>`;
@@ -3669,38 +3792,38 @@
       const gm = state.gadMode || "standard";
       const sRes = state.gadStdResult && state.gadStdResult.ok ? state.gadStdResult : null;
       const g3Res = state.gad3d2dResult && state.gad3d2dResult.ok ? state.gad3d2dResult : null;
-      html += `<div class="m-card" id="m-exp-gad-card" style="padding:16px 18px;border:1.5px solid #047857;background:#ffffff">
+      html += `<div class="m-card" id="m-exp-gad-card" style="padding:16px 18px;border:1.5px solid var(--green,#047857);background:var(--card,var(--panel,#ffffff))">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-            <button type="button" class="m-btn sm" data-m-gad-mode="standard" style="${gm === "standard" ? "background:#047857;color:#fff;border-color:#047857;font-weight:800" : "background:#f8fafc;color:#0f2b46;border-color:#cbd5e1"}">
-              📐 Standard Variable GAD (SH-01 &amp; SH-02)
+            <button type="button" class="m-btn sm" data-m-gad-mode="standard" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-label,12px);${gm === "standard" ? "background:var(--green,#047857);color:var(--green-ink,#ffffff);border-color:var(--green,#047857);font-weight:800" : "background:var(--bg,var(--paper,#f8fafc));color:var(--text,var(--ink,#0f172a));border-color:var(--border,var(--line,#e2e8f0))"}" title="Variable-driven Standard GAD Sheets SH-01 & SH-02">
+              📐 Standard GAD (SH-01/02)
             </button>
-            <button type="button" class="m-btn sm" data-m-gad-mode="3d_to_2d" style="${gm === "3d_to_2d" ? "background:#0369a1;color:#fff;border-color:#0369a1;font-weight:800" : "background:#f8fafc;color:#0f2b46;border-color:#cbd5e1"}">
-              🧊 Live 3D → 2D Projected GAD (Actual 3D Model)
+            <button type="button" class="m-btn sm" data-m-gad-mode="3d_to_2d" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-label,12px);${gm === "3d_to_2d" ? "background:#0369a1;color:#ffffff;border-color:#0369a1;font-weight:800" : "background:var(--bg,var(--paper,#f8fafc));color:var(--text,var(--ink,#0f172a));border-color:var(--border,var(--line,#e2e8f0))"}" title="Project live 3D concrete bridge model directly onto A1 GAD">
+              🧊 3D → 2D Projected GAD
             </button>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             ${gm === "standard" ? `
-              <button type="button" class="m-btn sm primary" id="m-btn-std-gad-render" style="background:#047857;border-color:#047857;font-weight:700" ${state.gadStdLoading ? "disabled" : ""}>
-                ${state.gadStdLoading ? "⏳ Rendering SH-01 & SH-02..." : "🔄 Refresh Standard GAD"}
+              <button type="button" class="m-btn sm primary" id="m-btn-std-gad-render" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-body,13px);font-weight:700" ${state.gadStdLoading ? "disabled" : ""}>
+                ${state.gadStdLoading ? "⏳ Rendering..." : "🔄 Refresh GAD"}
               </button>
-              ${sRes && sRes.zip_url ? `<a class="m-btn sm primary" href="${hEsc(sRes.zip_url)}" download="${hEsc(sRes.zip_filename || "Standard_GAD.zip")}" style="background:#0f2b46;border-color:#0f2b46;text-decoration:none;font-weight:700">📦 Download Both Sheets (.ZIP)</a>` : ""}
+              ${sRes && sRes.zip_url ? `<a class="m-btn sm primary" href="${hEsc(sRes.zip_url)}" download="${hEsc(sRes.zip_filename || "Standard_GAD.zip")}" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-body,13px);text-decoration:none;font-weight:700">📦 Both Sheets (.ZIP)</a>` : ""}
             ` : `
-              <button type="button" class="m-btn sm primary" id="m-btn-3d2d-gad-render" style="background:#0369a1;border-color:#0369a1;font-weight:700" ${state.gad3d2dLoading ? "disabled" : ""}>
-                ${state.gad3d2dLoading ? "⏳ Projecting 3D Concrete..." : "🧊 Generate 3D → 2D A1 GAD (.DXF + .PDF)"}
+              <button type="button" class="m-btn sm primary" id="m-btn-3d2d-gad-render" style="height:var(--dl-ctl-h,34px);background:#0369a1;border-color:#0369a1;color:#ffffff;font-size:var(--dl-fs-body,13px);font-weight:700" ${state.gad3d2dLoading ? "disabled" : ""}>
+                ${state.gad3d2dLoading ? "⏳ Projecting..." : "🧊 Generate 3D → 2D GAD"}
               </button>
-              ${g3Res && g3Res.dxf_url ? `<a class="m-btn sm" href="${hEsc(g3Res.dxf_url)}" download="${hEsc(g3Res.dxf_filename)}" style="text-decoration:none;font-weight:700">⬇ .DXF</a>` : ""}
-              ${g3Res && g3Res.pdf_url ? `<a class="m-btn sm" href="${hEsc(g3Res.pdf_url)}" download="${hEsc(g3Res.pdf_filename)}" style="border-color:#b91c1c;color:#b91c1c;background:#fef2f2;text-decoration:none;font-weight:700">⬇ White .PDF</a>` : ""}
+              ${g3Res && g3Res.dxf_url ? `<a class="m-btn sm" href="${hEsc(g3Res.dxf_url)}" download="${hEsc(g3Res.dxf_filename)}" style="height:var(--dl-ctl-h,34px);text-decoration:none;font-weight:700">⬇ .DXF</a>` : ""}
+              ${g3Res && g3Res.pdf_url ? `<a class="m-btn sm" href="${hEsc(g3Res.pdf_url)}" download="${hEsc(g3Res.pdf_filename)}" style="height:var(--dl-ctl-h,34px);border-color:var(--red,#b91c1c);color:var(--red,#b91c1c);background:var(--redSoft,#fef2f2);text-decoration:none;font-weight:700">⬇ White .PDF</a>` : ""}
             `}
           </div>
         </div>
 
-        <div style="padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;margin-bottom:12px">
+        <div style="padding:10px 12px;border-radius:8px;background:var(--bg,var(--paper,#f8fafc));border:1px solid var(--border,var(--line,#e2e8f0));margin-bottom:12px">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px">
-            <div style="font-size:11.8px;font-weight:800;color:#0f2b46">🧩 Add / Remove GAD Components <span style="font-weight:500;color:#64748b">(100% variable-connected standard layout — toggle any item live)</span></div>
+            <div style="font-size:var(--dl-fs-label,12px);font-weight:800;color:var(--text,var(--ink,#0f172a))">🧩 GAD Components <span title="Toggle items live to add or remove them from GAD sheets" style="cursor:help;font-weight:600;color:var(--muted,var(--ink2,#475569))">(?)</span></div>
             <div style="display:flex;gap:5px">
-              <button type="button" class="m-btn sm" id="m-gad-preset-all" style="font-size:10.5px;padding:2px 8px">All 14 ON</button>
-              <button type="button" class="m-btn sm" id="m-gad-preset-min" style="font-size:10.5px;padding:2px 8px">Minimal (5)</button>
+              <button type="button" class="m-btn sm" id="m-gad-preset-all" style="height:var(--dl-ctl-h-sm,28px);font-size:var(--dl-fs-label,12px);padding:0 9px">All 14</button>
+              <button type="button" class="m-btn sm" id="m-gad-preset-min" style="height:var(--dl-ctl-h-sm,28px);font-size:var(--dl-fs-label,12px);padding:0 9px">Minimal (5)</button>
             </div>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
@@ -3709,76 +3832,76 @@
               const dynLbl = (it.key === "footpath" && on)
                 ? (s1FootCnt === 1 ? "Footpath (1 Side)" : "Footpath (2 Sides)")
                 : it.label;
-              return `<button type="button" data-m-gad-comp="${it.key}" style="cursor:pointer;font-size:11px;padding:4px 9px;border-radius:999px;border:1px solid ${on ? "#047857" : "#cbd5e1"};background:${on ? "#ecfdf5" : "#ffffff"};color:${on ? "#065f46" : "#64748b"};font-weight:${on ? "700" : "500"};transition:all .15s">
+              return `<button type="button" data-m-gad-comp="${it.key}" style="cursor:pointer;font-size:var(--dl-fs-label,12px);height:var(--dl-ctl-h-sm,28px);padding:0 10px;border-radius:999px;border:1px solid ${on ? "var(--green,#047857)" : "var(--border,var(--line,#e2e8f0))"};background:${on ? "var(--greenSoft,#ecfdf5)" : "var(--card,var(--panel,#ffffff))"};color:${on ? "var(--green,#065f46)" : "var(--muted,var(--ink2,#475569))"};font-weight:${on ? "700" : "500"};transition:all .15s">
                 ${on ? "✓" : "+"} ${hEsc(dynLbl)}
               </button>`;
             }).join("")}
           </div>
           ${(state.gadCustomNotes || []).length ? `
-            <div style="margin-top:8px;font-size:11px;color:#334155;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-              <b>Custom GAD Notes:</b>
-              ${state.gadCustomNotes.map((nt, i) => `<span style="background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;padding:2px 7px;border-radius:6px">${hEsc(nt)} <span data-m-rm-gnote="${i}" style="cursor:pointer;font-weight:800;margin-left:4px">×</span></span>`).join("")}
+            <div style="margin-top:8px;font-size:var(--dl-fs-label,12px);color:var(--text,var(--ink,#0f172a));display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+              <b>Custom Notes:</b>
+              ${state.gadCustomNotes.map((nt, i) => `<span style="background:var(--card,var(--panel,#ffffff));border:1px solid var(--border,var(--line,#e2e8f0));color:var(--text,var(--ink,#0f172a));padding:2px 8px;border-radius:6px">${hEsc(nt)} <span data-m-rm-gnote="${i}" style="cursor:pointer;font-weight:800;margin-left:4px">×</span></span>`).join("")}
             </div>
           ` : ""}
         </div>
 
         ${gm === "standard" ? (
-          state.gadStdLoading ? `<div style="padding:36px;text-align:center;color:#047857;font-size:13px;font-weight:600">⏳ Generating variable-driven Standard GAD SH-01 &amp; SH-02 (AutoCAD R2018 + White A1 PDF)...</div>` :
+          state.gadStdLoading ? `<div style="padding:32px;text-align:center;color:var(--green,#047857);font-size:var(--dl-fs-body,13px);font-weight:600">⏳ Rendering Standard GAD SH-01 &amp; SH-02...</div>` :
           sRes ? `
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px">
               ${(sRes.sheets || []).map(sh => `
-                <div style="border:1px solid #cbd5e1;border-radius:10px;background:#fff;overflow:hidden;display:flex;flex-direction:column">
-                  <div style="padding:8px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;gap:6px">
-                    <div style="font-size:12px;font-weight:800;color:#0f2b46">${hEsc(sh.sheet_title)}</div>
-                    <span class="m-badge ok" style="font-size:10px">0 OOB · ${sh.native_dimensions || 0} Dims</span>
+                <div style="border:1px solid var(--border,var(--line,#e2e8f0));border-radius:10px;background:var(--card,var(--panel,#ffffff));overflow:hidden;display:flex;flex-direction:column">
+                  <div style="padding:8px 12px;background:var(--bg,var(--paper,#f8fafc));border-bottom:1px solid var(--border,var(--line,#e2e8f0));display:flex;justify-content:space-between;align-items:center;gap:6px">
+                    <div style="font-size:var(--dl-fs-label,12px);font-weight:800;color:var(--text,var(--ink,#0f172a))">${hEsc(sh.sheet_title)}</div>
+                    <span class="m-badge ok" style="font-size:var(--dl-fs-micro,11px)">0 OOB · ${sh.native_dimensions || 0} Dims</span>
                   </div>
                   ${sh.png_url ? `<img src="${hEsc(sh.png_url)}" alt="${hEsc(sh.sheet_title)}" data-m-direct-prev="${hEsc(sh.png_url)}" data-m-direct-title="${hEsc(sh.sheet_title)}" style="width:100%;height:260px;object-fit:contain;background:#ffffff;cursor:zoom-in;padding:6px"/>` : ""}
-                  <div style="padding:8px 10px;background:#f8fafc;border-top:1px solid #e2e8f0;display:flex;gap:6px">
-                    ${sh.dxf_url ? `<a class="m-btn sm primary" href="${hEsc(sh.dxf_url)}" download="${hEsc(sh.dxf_filename)}" style="flex:1;text-align:center;background:#0f2b46;border-color:#0f2b46;text-decoration:none;font-weight:700">⬇ AutoCAD .DXF</a>` : ""}
-                    ${sh.pdf_url ? `<a class="m-btn sm" href="${hEsc(sh.pdf_url)}" download="${hEsc(sh.pdf_filename)}" style="flex:1;text-align:center;border-color:#b91c1c;color:#b91c1c;background:#fef2f2;text-decoration:none;font-weight:700">⬇ White A1 .PDF</a>` : ""}
+                  <div style="padding:8px 10px;background:var(--bg,var(--paper,#f8fafc));border-top:1px solid var(--border,var(--line,#e2e8f0));display:flex;gap:6px">
+                    ${sh.dxf_url ? `<a class="m-btn sm primary" href="${hEsc(sh.dxf_url)}" download="${hEsc(sh.dxf_filename)}" style="flex:1;height:var(--dl-ctl-h,34px);text-align:center;text-decoration:none;font-weight:700">⬇ .DXF</a>` : ""}
+                    ${sh.pdf_url ? `<a class="m-btn sm" href="${hEsc(sh.pdf_url)}" download="${hEsc(sh.pdf_filename)}" style="flex:1;height:var(--dl-ctl-h,34px);text-align:center;border-color:var(--red,#b91c1c);color:var(--red,#b91c1c);background:var(--redSoft,#fef2f2);text-decoration:none;font-weight:700">⬇ A1 .PDF</a>` : ""}
                   </div>
                 </div>
               `).join("")}
             </div>
-          ` : `<div style="padding:28px;text-align:center;color:#64748b;font-size:12.5px">Click <b>🔄 Refresh Standard GAD</b> to render live SH-01 &amp; SH-02 sheets from your active bridge variables.</div>`
+          ` : `<div style="padding:24px;text-align:center;color:var(--muted,var(--ink2,#475569));font-size:var(--dl-fs-body,13px)">Click <b>🔄 Refresh GAD</b> to render SH-01 &amp; SH-02.</div>`
         ) : (
-          state.gad3d2dLoading ? `<div style="padding:36px;text-align:center;color:#0369a1;font-size:13px;font-weight:600">⏳ Projecting live 3D concrete bridge model (Elevation + Top Plan + End Elevation + Mid-Span Slice) onto A1 sheet...</div>` :
+          state.gad3d2dLoading ? `<div style="padding:32px;text-align:center;color:#0369a1;font-size:var(--dl-fs-body,13px);font-weight:600">⏳ Projecting live 3D bridge model onto A1 GAD...</div>` :
           g3Res ? `
-            <div style="border:1px solid #bae6fd;border-radius:10px;background:#fff;overflow:hidden">
-              <div style="padding:8px 12px;background:#f0f9ff;border-bottom:1px solid #bae6fd;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
-                <div style="font-size:12.5px;font-weight:800;color:#075985">🧊 Live 3D → 2D Projected A1 GAD — ${hEsc(g3Res.dxf_filename)}</div>
-                <span class="m-badge ok">Z-Buffer HLR · 0 OOB · ${(g3Res.component_groups_included || []).length} Concrete Groups</span>
+            <div style="border:1px solid var(--border,var(--line,#e2e8f0));border-radius:10px;background:var(--card,var(--panel,#ffffff));overflow:hidden">
+              <div style="padding:8px 12px;background:var(--bg,var(--paper,#f8fafc));border-bottom:1px solid var(--border,var(--line,#e2e8f0));display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+                <div style="font-size:var(--dl-fs-label,12px);font-weight:800;color:var(--text,var(--ink,#0f172a))">🧊 3D → 2D Projected A1 GAD — ${hEsc(g3Res.dxf_filename)}</div>
+                <span class="m-badge ok">HLR · 0 OOB · ${(g3Res.component_groups_included || []).length} Groups</span>
               </div>
               ${g3Res.png_url ? `<img src="${hEsc(g3Res.png_url)}" alt="3D to 2D Projected A1 GAD" data-m-direct-prev="${hEsc(g3Res.png_url)}" data-m-direct-title="Live 3D → 2D Projected A1 GAD" style="width:100%;max-height:420px;object-fit:contain;background:#ffffff;cursor:zoom-in;padding:8px"/>` : ""}
             </div>
-          ` : `<div style="padding:32px;text-align:center;background:#f0f9ff;border:1px dashed #7dd3fc;border-radius:10px;color:#075985;font-size:12.5px">Click <b>🧊 Generate 3D → 2D A1 GAD</b> to project your live 3D concrete model directly into an A1-bordered, dimensioned GAD (.DXF + White .PDF). Active component chips above filter the 3D concrete groups automatically!</div>`
+          ` : `<div style="padding:26px;text-align:center;background:var(--bg,var(--paper,#f8fafc));border:1px dashed var(--border,var(--line,#e2e8f0));border-radius:10px;color:var(--muted,var(--ink2,#475569));font-size:var(--dl-fs-body,13px)" title="Active GAD component chips above filter the 3D concrete groups automatically.">Click <b>🧊 Generate 3D → 2D GAD</b> to project the live 3D model into A1 .DXF + .PDF.</div>`
         )}
       </div>`;
     }
 
     if (curTab === "components") {
-      html += `<div class="m-card" id="m-stage3-native15-card" style="padding:16px 18px;border:1.5px solid #047857;background:#ffffff">
+      html += `<div class="m-card" id="m-stage3-native15-card" style="padding:16px 18px;border:1.5px solid var(--green,#047857);background:var(--card,var(--panel,#ffffff))">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <h3 style="margin:0;font-size:15px;color:#0f2b46">${hEsc(compPack.packTitle)}</h3>
-            <span class="m-badge ok">Bridge-Type Synced · 100% Parametric BBS</span>
+            <h3 style="margin:0;font-size:var(--dl-fs-head,16px);color:var(--text,var(--ink,#0f172a))">${hEsc(compPack.packTitle)}</h3>
+            <span class="m-badge ok">Parametric BBS</span>
           </div>
           <div style="display:flex;gap:7px;flex-wrap:wrap">
-            <button type="button" class="m-btn primary sm" id="m-btn-stage3-15sheet-zip" style="background:#047857;border-color:#047857;font-weight:700" ${state.native15ZipLoading ? "disabled" : ""}>
-              ${state.native15ZipLoading ? "⏳ Building Master Pack..." : "📦 Download Complete Pack (.ZIP)"}
+            <button type="button" class="m-btn primary sm" id="m-btn-stage3-15sheet-zip" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-body,13px);font-weight:700" ${state.native15ZipLoading ? "disabled" : ""}>
+              ${state.native15ZipLoading ? "⏳ Building Pack..." : "📦 Complete Pack (.ZIP)"}
             </button>
-            <button type="button" class="m-btn sm" id="m-btn-stage3-15sheet-pdfzip" style="border-color:#b91c1c;color:#b91c1c;background:#fef2f2;font-weight:700" ${state.native15ZipLoading ? "disabled" : ""}>
-              📄 All DXF + White PDFs (.ZIP)
+            <button type="button" class="m-btn sm" id="m-btn-stage3-15sheet-pdfzip" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-body,13px);border-color:var(--red,#b91c1c);color:var(--red,#b91c1c);background:var(--redSoft,#fef2f2);font-weight:700" ${state.native15ZipLoading ? "disabled" : ""}>
+              📄 DXF + White PDFs (.ZIP)
             </button>
           </div>
         </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid #e2e8f0">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--border,var(--line,#e2e8f0))">
           ${compPack.tabs.map(([cid, lbl]) => {
             const active = curComp === cid;
-            return `<button type="button" class="m-btn sm" data-m-n15-comp="${hEsc(cid)}" style="${active ? "background:#0f2b46;color:#fff;border-color:#0f2b46;font-weight:800" : "background:#f8fafc;color:#0f2b46;border-color:#cbd5e1;font-weight:600"}">${lbl}</button>`;
+            return `<button type="button" class="m-btn sm" data-m-n15-comp="${hEsc(cid)}" style="height:var(--dl-ctl-h-sm,28px);font-size:var(--dl-fs-label,12px);${active ? "background:var(--green,#0a6b48);color:var(--green-ink,#ffffff);border-color:var(--green,#0a6b48);font-weight:800" : "background:var(--bg,var(--paper,#f8fafc));color:var(--text,var(--ink,#0f172a));border-color:var(--border,var(--line,#e2e8f0));font-weight:600"}">${lbl}</button>`;
           }).join("")}
         </div>
-        <div id="m-stage3-native15-host" style="min-height:240px"><div style="padding:20px;text-align:center;color:#64748b;font-size:12px">⏳ Loading live AutoCAD R2018 component sheet…</div></div>
+        <div id="m-stage3-native15-host" style="min-height:240px"><div style="padding:20px;text-align:center;color:var(--muted,var(--ink2,#475569));font-size:var(--dl-fs-body,13px)">⏳ Loading live AutoCAD R2018 component sheet…</div></div>
       </div>`;
     }
 
@@ -3786,49 +3909,49 @@
       const rr = state.reportResult && state.reportResult.ok ? state.reportResult : null;
       const curScope = state.reportScope || "complete";
       const curDepth = state.reportDetailLevel || "comprehensive";
-      html += `<div class="m-card" id="m-exp-report-card" style="padding:16px 18px;border:1.5px solid #1d4ed8;background:#ffffff">
+      html += `<div class="m-card" id="m-exp-report-card" style="padding:16px 18px;border:1.5px solid #1d4ed8;background:var(--card,var(--panel,#ffffff))">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-          <div>
-            <h3 style="margin:0;font-size:15.5px;color:#0f2b46">📘 Consultant Design Calculation Report (IRC / MoRTH Submission)</h3>
-            <div style="font-size:11.8px;color:#64748b;margin-top:2px">Editable Word (.DOCX), Print-Ready Vector (.PDF), Formula Excel (.XLSX) &amp; Complete Submission (.ZIP)</div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <h3 style="margin:0;font-size:var(--dl-fs-head,16px);color:var(--text,var(--ink,#0f172a))">📘 Design Calculation Report</h3>
+            <span title="Generates editable Word (.DOCX), print-ready Vector (.PDF), Formula Excel (.XLSX) & Submission (.ZIP) per IRC / MoRTH." style="cursor:help;font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">(?)</span>
           </div>
-          <button type="button" class="m-btn primary" id="m-btn-exp-gen-report" style="background:#1d4ed8;border-color:#1d4ed8;padding:8px 16px;font-weight:800" ${state.reportLoading ? "disabled" : ""}>
-            ${state.reportLoading ? "⏳ Generating Multi-Page Report..." : "📘 Generate Design Report (.DOCX + .PDF + .ZIP)"}
+          <button type="button" class="m-btn primary" id="m-btn-exp-gen-report" style="height:var(--dl-ctl-h,34px);background:#1d4ed8;border-color:#1d4ed8;color:#ffffff;padding:0 16px;font-size:var(--dl-fs-body,13px);font-weight:800" ${state.reportLoading ? "disabled" : ""}>
+            ${state.reportLoading ? "⏳ Generating..." : "📘 Generate Report"}
           </button>
         </div>
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;margin-bottom:12px">
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px;border-radius:8px;background:var(--bg,var(--paper,#f8fafc));border:1px solid var(--border,var(--line,#e2e8f0));margin-bottom:12px">
           <div>
-            <label style="font-size:11px;font-weight:700;color:#0f2b46;display:block;margin-bottom:4px">Report Volume / Scope</label>
-            <select id="m-exp-rep-scope" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px">
-              <option value="complete" ${curScope === "complete" ? "selected" : ""}>Complete Bridge Submission Report (All Volumes)</option>
-              <option value="superstructure" ${curScope === "superstructure" ? "selected" : ""}>Vol. 1 — Superstructure &amp; Deck Slab Only</option>
-              <option value="substructure" ${curScope === "substructure" ? "selected" : ""}>Vol. 2 — Substructure &amp; Foundation Only</option>
+            <label style="font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a));display:block;margin-bottom:4px">Report Volume / Scope</label>
+            <select id="m-exp-rep-scope" style="width:100%;height:var(--dl-ctl-h,34px);min-height:0;padding:0 10px;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:6px;font-size:var(--dl-fs-body,13px);background:var(--card,var(--panel,#ffffff));color:var(--text,var(--ink,#0f172a))">
+              <option value="complete" ${curScope === "complete" ? "selected" : ""}>Complete Bridge Submission (All Volumes)</option>
+              <option value="superstructure" ${curScope === "superstructure" ? "selected" : ""}>Vol. 1 — Superstructure &amp; Deck Slab</option>
+              <option value="substructure" ${curScope === "substructure" ? "selected" : ""}>Vol. 2 — Substructure &amp; Foundation</option>
               <option value="bearings_bbs" ${curScope === "bearings_bbs" ? "selected" : ""}>Vol. 3 — Bearings, IS:2502 BBS &amp; BOQ</option>
             </select>
           </div>
           <div>
-            <label style="font-size:11px;font-weight:700;color:#0f2b46;display:block;margin-bottom:4px">Calculation Depth</label>
-            <select id="m-exp-rep-depth" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px">
-              <option value="comprehensive" ${curDepth === "comprehensive" ? "selected" : ""}>Comprehensive Proof-Check (45–65+ pp · Ch. 0–13 + Annex A–E)</option>
-              <option value="executive" ${curDepth === "executive" ? "selected" : ""}>Executive Summary Report (~30 pp · Ch. 0–13)</option>
+            <label style="font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a));display:block;margin-bottom:4px">Calculation Depth</label>
+            <select id="m-exp-rep-depth" style="width:100%;height:var(--dl-ctl-h,34px);min-height:0;padding:0 10px;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:6px;font-size:var(--dl-fs-body,13px);background:var(--card,var(--panel,#ffffff));color:var(--text,var(--ink,#0f172a))">
+              <option value="comprehensive" ${curDepth === "comprehensive" ? "selected" : ""}>Comprehensive Proof-Check (45–65+ pp)</option>
+              <option value="executive" ${curDepth === "executive" ? "selected" : ""}>Executive Summary (~30 pp)</option>
             </select>
           </div>
-          <div>
-            <label style="font-size:11px;font-weight:700;color:#0f2b46;display:block;margin-bottom:4px">Add Custom Report Note (Optional)</label>
-            <div style="display:flex;gap:5px">
-              <input type="text" id="m-exp-rep-note-inp" placeholder="e.g. Verify SBC 280 kPa at site" style="flex:1;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px"/>
-              <button type="button" class="m-btn sm" id="m-exp-rep-note-add">+ Add</button>
+          <div style="grid-column:1 / -1">
+            <label style="font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a));display:block;margin-bottom:4px">Custom Report Note (Optional)</label>
+            <div style="display:flex;gap:8px;align-items:center">
+              <input type="text" id="m-exp-rep-note-inp" placeholder="e.g. Verify SBC 280 kPa at site" style="flex:1;height:var(--dl-ctl-h,34px);min-height:0;padding:0 10px;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:6px;font-size:var(--dl-fs-body,13px);background:var(--card,var(--panel,#ffffff));color:var(--text,var(--ink,#0f172a))"/>
+              <button type="button" class="m-btn sm" id="m-exp-rep-note-add" style="height:var(--dl-ctl-h,34px);min-height:0;padding:0 14px;font-size:var(--dl-fs-body,13px)">+ Add</button>
             </div>
           </div>
         </div>
 
-        <details style="margin-bottom:12px;border:1px solid #e2e8f0;border-radius:8px;padding:8px 12px;background:#fff">
-          <summary style="cursor:pointer;font-size:11.8px;font-weight:700;color:#334155">📑 Select Chapters &amp; Proof-Check Annexes (${(state.reportChapters || []).length}/${_EXPORT_REPORT_CHAPTERS.length} selected)</summary>
+        <details style="margin-bottom:12px;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:8px;padding:8px 12px;background:var(--card,var(--panel,#ffffff))">
+          <summary style="cursor:pointer;font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a))">📑 Chapters &amp; Annexes (${(state.reportChapters || []).length}/${_EXPORT_REPORT_CHAPTERS.length})</summary>
           <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
             ${_EXPORT_REPORT_CHAPTERS.map(([cid, clbl]) => {
               const on = (state.reportChapters || []).includes(cid);
-              return `<label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:3px 8px;border-radius:6px;border:1px solid ${on ? "#93c5fd" : "#e2e8f0"};background:${on ? "#eff6ff" : "#f8fafc"};cursor:pointer">
+              return `<label style="display:inline-flex;align-items:center;gap:5px;font-size:var(--dl-fs-label,12px);padding:4px 9px;border-radius:6px;border:1px solid ${on ? "var(--green,#0a6b48)" : "var(--border,var(--line,#e2e8f0))"};background:${on ? "var(--greenSoft,#ecfdf5)" : "var(--bg,var(--paper,#f8fafc))"};color:var(--text,var(--ink,#0f172a));cursor:pointer">
                 <input type="checkbox" class="m-exp-rep-ch" value="${cid}" ${on ? "checked" : ""}/> ${hEsc(clbl)}
               </label>`;
             }).join("")}
@@ -3836,34 +3959,34 @@
         </details>
 
         ${(state.reportCustomNotes || []).length ? `
-          <div style="margin-bottom:10px;font-size:11.2px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-            <b>Custom Report Notes:</b>
-            ${state.reportCustomNotes.map((nt, i) => `<span style="background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;padding:2px 8px;border-radius:6px">${hEsc(nt)} <span data-m-rm-rnote="${i}" style="cursor:pointer;font-weight:800;margin-left:4px">×</span></span>`).join("")}
+          <div style="margin-bottom:10px;font-size:var(--dl-fs-label,12px);display:flex;gap:6px;flex-wrap:wrap;align-items:center;color:var(--text,var(--ink,#0f172a))">
+            <b>Notes:</b>
+            ${state.reportCustomNotes.map((nt, i) => `<span style="background:var(--bg,var(--paper,#f8fafc));border:1px solid var(--border,var(--line,#e2e8f0));color:var(--text,var(--ink,#0f172a));padding:2px 8px;border-radius:6px">${hEsc(nt)} <span data-m-rm-rnote="${i}" style="cursor:pointer;font-weight:800;margin-left:4px">×</span></span>`).join("")}
           </div>
         ` : ""}
 
         ${rr ? `
-          <div style="padding:12px 14px;border-radius:10px;border:1px solid #bfdbfe;background:#eff6ff">
+          <div style="padding:12px 14px;border-radius:10px;border:1px solid var(--border,var(--line,#e2e8f0));background:var(--bg,var(--paper,#f8fafc))">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-                <span class="m-badge ok" style="font-weight:800">✓ ${rr.pdf_pages || 0} Submission Pages Ready</span>
+                <span class="m-badge ok" style="font-weight:800">✓ ${rr.pdf_pages || 0} Pages</span>
                 <span class="m-badge ${rr.all_pass ? "ok" : "warn"}">${rr.checks_count || 0} IRC Checks ${rr.all_pass ? "PASS" : "REVIEW"}</span>
-                <span style="font-size:11.8px;color:#334155"><b>Steel:</b> ${Number(rr.total_steel_mt || 0).toFixed(2)} MT · <b>Chapters:</b> ${(rr.chapters_included || []).length}</span>
+                <span style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))"><b>Steel:</b> ${Number(rr.total_steel_mt || 0).toFixed(2)} MT · <b>Ch:</b> ${(rr.chapters_included || []).length}</span>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap">
-                <a class="m-btn sm primary" href="${hEsc(rr.pdf_url)}" download="${hEsc(rr.pdf_filename)}" style="background:#b91c1c;border-color:#b91c1c;text-decoration:none;font-weight:700">📄 Download .PDF (${rr.pdf_size_kb} KB)</a>
-                <a class="m-btn sm primary" href="${hEsc(rr.docx_url)}" download="${hEsc(rr.docx_filename)}" style="background:#1d4ed8;border-color:#1d4ed8;text-decoration:none;font-weight:700">📝 Word .DOCX (${rr.docx_size_kb} KB)</a>
-                <a class="m-btn sm" href="${hEsc(rr.xlsx_url)}" download="${hEsc(rr.xlsx_filename)}" style="border-color:#047857;color:#047857;background:#ecfdf5;text-decoration:none;font-weight:700">📊 Excel .XLSX</a>
-                <a class="m-btn sm" href="${hEsc(rr.zip_url)}" download="${hEsc(rr.zip_filename)}" style="text-decoration:none;font-weight:700">📦 Complete .ZIP</a>
+                <a class="m-btn sm primary" href="${hEsc(rr.pdf_url)}" download="${hEsc(rr.pdf_filename)}" style="height:var(--dl-ctl-h,34px);background:var(--red,#b91c1c);border-color:var(--red,#b91c1c);color:#ffffff;text-decoration:none;font-weight:700">📄 .PDF (${rr.pdf_size_kb} KB)</a>
+                <a class="m-btn sm primary" href="${hEsc(rr.docx_url)}" download="${hEsc(rr.docx_filename)}" style="height:var(--dl-ctl-h,34px);background:#1d4ed8;border-color:#1d4ed8;color:#ffffff;text-decoration:none;font-weight:700">📝 .DOCX (${rr.docx_size_kb} KB)</a>
+                <a class="m-btn sm" href="${hEsc(rr.xlsx_url)}" download="${hEsc(rr.xlsx_filename)}" style="height:var(--dl-ctl-h,34px);border-color:var(--green,#047857);color:var(--green,#047857);background:var(--greenSoft,#ecfdf5);text-decoration:none;font-weight:700">📊 .XLSX</a>
+                <a class="m-btn sm" href="${hEsc(rr.zip_url)}" download="${hEsc(rr.zip_filename)}" style="height:var(--dl-ctl-h,34px);text-decoration:none;font-weight:700">📦 .ZIP</a>
               </div>
             </div>
             ${(rr.preview_urls || []).length ? `
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px">
-                ${rr.preview_urls.map((u, idx) => `<img src="${hEsc(u)}" alt="Report Page Preview" data-m-direct-prev="${hEsc(u)}" data-m-direct-title="Design Calculation Report Preview #${idx + 1}" style="width:100%;height:150px;object-fit:contain;background:#fff;border:1px solid #cbd5e1;border-radius:6px;cursor:zoom-in;padding:3px"/>`).join("")}
+                ${rr.preview_urls.map((u, idx) => `<img src="${hEsc(u)}" alt="Report Page Preview" data-m-direct-prev="${hEsc(u)}" data-m-direct-title="Design Calculation Report Preview #${idx + 1}" style="width:100%;height:150px;object-fit:contain;background:#ffffff;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:6px;cursor:zoom-in;padding:3px"/>`).join("")}
               </div>
             ` : ""}
           </div>
-        ` : `<div style="padding:26px;text-align:center;border:1px dashed #93c5fd;border-radius:10px;background:#f8fafc;color:#475569;font-size:12.5px">Select your Volume &amp; Depth above and click <b>📘 Generate Design Report</b> (or ask the Export AI Assistant on the right) to build your full 45–65+ page IRC Calculation Report.</div>`}
+        ` : `<div style="padding:22px;text-align:center;border:1px dashed var(--border,var(--line,#e2e8f0));border-radius:10px;background:var(--bg,var(--paper,#f8fafc));color:var(--muted,var(--ink2,#475569));font-size:var(--dl-fs-body,13px)">Choose scope &amp; click <b>📘 Generate Report</b> to build .DOCX, .PDF &amp; .ZIP.</div>`}
       </div>`;
     }
 
@@ -3871,76 +3994,76 @@
       const er = state.estResult && state.estResult.ok ? state.estResult : null;
       const fin = er && er.estimate ? er.estimate.financials : null;
       const pts = er && er.estimate ? (er.estimate.part_totals || []) : [];
-      html += `<div class="m-card" id="m-exp-boq-card" style="padding:16px 18px;border:1.5px solid #b45309;background:#ffffff">
+      html += `<div class="m-card" id="m-exp-boq-card" style="padding:16px 18px;border:1.5px solid var(--amber,#b45309);background:var(--card,var(--panel,#ffffff))">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-          <div>
-            <h3 style="margin:0;font-size:15.5px;color:#0f2b46">💰 MoRTH Bill 6A/6B BOQ &amp; Detailed Bridge Cost Estimate</h3>
-            <div style="font-size:11.8px;color:#64748b;margin-top:2px">9-Sheet Live-Formula Excel (.XLSX) + Submission Estimate (.PDF) + Editable Word (.DOCX) · Synced 1:1 with 3D BBS</div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <h3 style="margin:0;font-size:var(--dl-fs-head,16px);color:var(--text,var(--ink,#0f172a))">💰 BOQ &amp; Cost Estimate</h3>
+            <span title="9-Sheet Live-Formula Excel (.XLSX) + Submission Estimate (.PDF) + Editable Word (.DOCX) synced 1:1 with 3D BBS." style="cursor:help;font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">(?)</span>
           </div>
-          <button type="button" class="m-btn primary" id="m-btn-exp-gen-est" style="background:#b45309;border-color:#b45309;padding:8px 16px;font-weight:800" ${state.estLoading ? "disabled" : ""}>
-            ${state.estLoading ? "⏳ Computing 9-Sheet BOQ..." : "💰 Generate Detailed BOQ Estimate"}
+          <button type="button" class="m-btn primary" id="m-btn-exp-gen-est" style="height:var(--dl-ctl-h,34px);background:var(--amber,#b45309);border-color:var(--amber,#b45309);color:#ffffff;padding:0 16px;font-size:var(--dl-fs-body,13px);font-weight:800" ${state.estLoading ? "disabled" : ""}>
+            ${state.estLoading ? "⏳ Computing..." : "💰 Generate BOQ"}
           </button>
         </div>
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;padding:10px 12px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;margin-bottom:12px">
-          <div style="grid-column:span 2">
-            <label style="font-size:11px;font-weight:700;color:#78350f;display:block;margin-bottom:3px">Active SOR Schedule</label>
-            <select id="m-exp-est-sor" style="width:100%;padding:5px 8px;border:1px solid #fcd34d;border-radius:6px;font-size:12px;background:#fff">
+        <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:12px;border-radius:8px;background:var(--bg,var(--paper,#f8fafc));border:1px solid var(--border,var(--line,#e2e8f0));margin-bottom:12px">
+          <div style="grid-column:1 / -1">
+            <label style="font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a));display:block;margin-bottom:4px">Active SOR Schedule</label>
+            <select id="m-exp-est-sor" style="width:100%;height:var(--dl-ctl-h,34px);min-height:0;padding:0 10px;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:6px;font-size:var(--dl-fs-body,13px);background:var(--card,var(--panel,#ffffff));color:var(--text,var(--ink,#0f172a))">
               <option value="jk_jammu_sor_2022_24" ${state.estSorId === "jk_jammu_sor_2022_24" ? "selected" : ""}>J&amp;K Jammu SOR 2022–24 (Default)</option>
               <option value="haryana_hsr_2021" ${state.estSorId === "haryana_hsr_2021" ? "selected" : ""}>Haryana HSR Schedule of Rates</option>
               <option value="morth_standard_sor" ${state.estSorId === "morth_standard_sor" ? "selected" : ""}>MoRTH / NHAI Standard Data Book</option>
             </select>
           </div>
-          <div><label style="font-size:11px;font-weight:700;color:#78350f;display:block;margin-bottom:3px">GST (%)</label><input type="number" step="0.5" id="m-exp-est-gst" value="${state.estGstPct}" style="width:100%;padding:5px 7px;border:1px solid #fcd34d;border-radius:6px;font-size:12px"/></div>
-          <div><label style="font-size:11px;font-weight:700;color:#78350f;display:block;margin-bottom:3px">Contingency (%)</label><input type="number" step="0.5" id="m-exp-est-cont" value="${state.estContPct}" style="width:100%;padding:5px 7px;border:1px solid #fcd34d;border-radius:6px;font-size:12px"/></div>
-          <div><label style="font-size:11px;font-weight:700;color:#78350f;display:block;margin-bottom:3px">QC Testing (%)</label><input type="number" step="0.5" id="m-exp-est-qc" value="${state.estQcPct}" style="width:100%;padding:5px 7px;border:1px solid #fcd34d;border-radius:6px;font-size:12px"/></div>
-          <div><label style="font-size:11px;font-weight:700;color:#78350f;display:block;margin-bottom:3px">Lead / Hilly (%)</label><input type="number" step="0.5" id="m-exp-est-lead" value="${state.estLeadPct}" style="width:100%;padding:5px 7px;border:1px solid #fcd34d;border-radius:6px;font-size:12px"/></div>
+          <div><label style="font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a));display:block;margin-bottom:4px">GST (%)</label><input type="number" step="0.5" id="m-exp-est-gst" value="${state.estGstPct}" style="width:100%;height:var(--dl-ctl-h,34px);min-height:0;padding:0 10px;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:6px;font-size:var(--dl-fs-body,13px);background:var(--card,var(--panel,#ffffff));color:var(--text,var(--ink,#0f172a))"/></div>
+          <div><label style="font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a));display:block;margin-bottom:4px">Contingency (%)</label><input type="number" step="0.5" id="m-exp-est-cont" value="${state.estContPct}" style="width:100%;height:var(--dl-ctl-h,34px);min-height:0;padding:0 10px;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:6px;font-size:var(--dl-fs-body,13px);background:var(--card,var(--panel,#ffffff));color:var(--text,var(--ink,#0f172a))"/></div>
+          <div><label style="font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a));display:block;margin-bottom:4px">QC Testing (%)</label><input type="number" step="0.5" id="m-exp-est-qc" value="${state.estQcPct}" style="width:100%;height:var(--dl-ctl-h,34px);min-height:0;padding:0 10px;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:6px;font-size:var(--dl-fs-body,13px);background:var(--card,var(--panel,#ffffff));color:var(--text,var(--ink,#0f172a))"/></div>
+          <div><label style="font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a));display:block;margin-bottom:4px">Lead / Hilly (%)</label><input type="number" step="0.5" id="m-exp-est-lead" value="${state.estLeadPct}" style="width:100%;height:var(--dl-ctl-h,34px);min-height:0;padding:0 10px;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:6px;font-size:var(--dl-fs-body,13px);background:var(--card,var(--panel,#ffffff));color:var(--text,var(--ink,#0f172a))"/></div>
         </div>
 
         ${er && fin ? `
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:12px">
-            <div style="padding:10px 12px;border-radius:8px;background:#fef3c7;border:1px solid #f59e0b"><div style="font-size:10.5px;color:#92400e;font-weight:700">GRAND TOTAL (INCL. GST)</div><div style="font-size:17px;font-weight:900;color:#78350f">₹ ${Number(fin.grand_total_crore).toFixed(2)} Cr</div><div style="font-size:10.5px;color:#92400e">₹ ${Number(fin.grand_total_lakh).toFixed(1)} Lakh</div></div>
-            <div style="padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1"><div style="font-size:10.5px;color:#475569;font-weight:700">CIVIL WORKS BASE</div><div style="font-size:16px;font-weight:800;color:#0f2b46">₹ ${(Number(fin.civil_works_inr)/1e5).toFixed(1)} L</div><div style="font-size:10.5px;color:#64748b">${er.estimate.items_count || 0} SOR Items · ${er.estimate.measurements_count || 0} Take-offs</div></div>
-            <div style="padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1"><div style="font-size:10.5px;color:#475569;font-weight:700">COST / SQM DECK</div><div style="font-size:16px;font-weight:800;color:#0f2b46">₹ ${Math.round(Number(fin.cost_per_sqm_inr || 0)).toLocaleString()}</div><div style="font-size:10.5px;color:#64748b">per m² bridge deck</div></div>
-            <div style="padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1"><div style="font-size:10.5px;color:#475569;font-weight:700">COST / RUNNING METER</div><div style="font-size:16px;font-weight:800;color:#0f2b46">₹ ${(Number(fin.cost_per_rm_inr || 0)/1e5).toFixed(2)} L/m</div><div style="font-size:10.5px;color:#64748b">incl. GST &amp; contingencies</div></div>
+            <div style="padding:10px 12px;border-radius:8px;background:var(--amberSoft,#fef3c7);border:1px solid var(--amber,#f59e0b)"><div style="font-size:var(--dl-fs-label,12px);color:var(--amber,#92400e);font-weight:700">GRAND TOTAL (INCL. GST)</div><div style="font-size:17px;font-weight:900;color:var(--text,var(--ink,#0f172a))">₹ ${Number(fin.grand_total_crore).toFixed(2)} Cr</div><div style="font-size:var(--dl-fs-label,12px);color:var(--amber,#92400e)">₹ ${Number(fin.grand_total_lakh).toFixed(1)} Lakh</div></div>
+            <div style="padding:10px 12px;border-radius:8px;background:var(--bg,var(--paper,#f8fafc));border:1px solid var(--border,var(--line,#e2e8f0))"><div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569));font-weight:700">CIVIL WORKS BASE</div><div style="font-size:var(--dl-fs-head,16px);font-weight:800;color:var(--text,var(--ink,#0f172a))">₹ ${(Number(fin.civil_works_inr)/1e5).toFixed(1)} L</div><div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">${er.estimate.items_count || 0} SOR Items · ${er.estimate.measurements_count || 0} Take-offs</div></div>
+            <div style="padding:10px 12px;border-radius:8px;background:var(--bg,var(--paper,#f8fafc));border:1px solid var(--border,var(--line,#e2e8f0))"><div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569));font-weight:700">COST / SQM DECK</div><div style="font-size:var(--dl-fs-head,16px);font-weight:800;color:var(--text,var(--ink,#0f172a))">₹ ${Math.round(Number(fin.cost_per_sqm_inr || 0)).toLocaleString()}</div><div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">per m² deck</div></div>
+            <div style="padding:10px 12px;border-radius:8px;background:var(--bg,var(--paper,#f8fafc));border:1px solid var(--border,var(--line,#e2e8f0))"><div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569));font-weight:700">COST / RUNNING M</div><div style="font-size:var(--dl-fs-head,16px);font-weight:800;color:var(--text,var(--ink,#0f172a))">₹ ${(Number(fin.cost_per_rm_inr || 0)/1e5).toFixed(2)} L/m</div><div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">incl. GST &amp; contingencies</div></div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-            <a class="m-btn sm primary" href="${hEsc(er.xlsx_url)}" download style="background:#047857;border-color:#047857;text-decoration:none;font-weight:800">📊 Download 9-Sheet Live Excel (.XLSX)</a>
-            <a class="m-btn sm primary" href="${hEsc(er.pdf_url)}" download style="background:#b91c1c;border-color:#b91c1c;text-decoration:none;font-weight:700">📄 Submission Estimate (.PDF)</a>
-            <a class="m-btn sm" href="${hEsc(er.docx_url)}" download style="border-color:#1d4ed8;color:#1d4ed8;background:#eff6ff;text-decoration:none;font-weight:700">📝 Editable Word (.DOCX)</a>
+            <a class="m-btn sm primary" href="${hEsc(er.xlsx_url)}" download style="height:var(--dl-ctl-h,34px);text-decoration:none;font-weight:800">📊 9-Sheet Excel (.XLSX)</a>
+            <a class="m-btn sm primary" href="${hEsc(er.pdf_url)}" download style="height:var(--dl-ctl-h,34px);background:var(--red,#b91c1c);border-color:var(--red,#b91c1c);color:#ffffff;text-decoration:none;font-weight:700">📄 Estimate (.PDF)</a>
+            <a class="m-btn sm" href="${hEsc(er.docx_url)}" download style="height:var(--dl-ctl-h,34px);border-color:#1d4ed8;color:#1d4ed8;background:var(--bg,var(--paper,#f8fafc));text-decoration:none;font-weight:700">📝 Word (.DOCX)</a>
           </div>
           ${pts.length ? `
-            <table style="width:100%;border-collapse:collapse;font-size:11.5px;background:#fff;border:1px solid #e2e8f0">
-              <thead><tr style="background:#0f2b46;color:#fff"><th style="padding:6px 8px;text-align:left">Bridge Work Part (MoRTH Bill 6A / 6B)</th><th style="padding:6px 8px;text-align:right">Amount (₹ Lakh)</th><th style="padding:6px 8px;text-align:right">Share (%)</th></tr></thead>
+            <table style="width:100%;border-collapse:collapse;font-size:var(--dl-fs-body,13px);background:var(--card,var(--panel,#ffffff));color:var(--text,var(--ink,#0f172a));border:1px solid var(--border,var(--line,#e2e8f0))">
+              <thead><tr style="background:var(--bg,var(--paper,#f8fafc));color:var(--text,var(--ink,#0f172a));border-bottom:1px solid var(--border,var(--line,#e2e8f0))"><th style="padding:7px 8px;text-align:left">Bridge Work Part (MoRTH Bill 6A/6B)</th><th style="padding:7px 8px;text-align:right">Amount (₹ Lakh)</th><th style="padding:7px 8px;text-align:right">Share (%)</th></tr></thead>
               <tbody>
-                ${pts.map(p => `<tr style="border-bottom:1px solid #e2e8f0"><td style="padding:5px 8px">${hEsc(p.part)}</td><td style="padding:5px 8px;text-align:right;font-weight:700">₹ ${Number(p.amount_lakh || 0).toFixed(2)} L</td><td style="padding:5px 8px;text-align:right">${Number(p.pct_of_civil || 0).toFixed(1)}%</td></tr>`).join("")}
+                ${pts.map(p => `<tr style="border-bottom:1px solid var(--border,var(--line2,#e2e8f0))"><td style="padding:6px 8px">${hEsc(p.part)}</td><td style="padding:6px 8px;text-align:right;font-weight:700">₹ ${Number(p.amount_lakh || 0).toFixed(2)} L</td><td style="padding:6px 8px;text-align:right">${Number(p.pct_of_civil || 0).toFixed(1)}%</td></tr>`).join("")}
               </tbody>
             </table>
           ` : ""}
-        ` : `<div style="padding:26px;text-align:center;border:1px dashed #fcd34d;border-radius:10px;background:#fffbeb;color:#92400e;font-size:12.5px">Click <b>💰 Generate Detailed BOQ Estimate</b> to compute your 9-Sheet live-formula MoRTH Bill 6A/6B Excel workbook, multi-page PDF, and Word estimate.</div>`}
+        ` : `<div style="padding:22px;text-align:center;border:1px dashed var(--amber,#fcd34d);border-radius:10px;background:var(--bg,var(--paper,#f8fafc));color:var(--muted,var(--ink2,#475569));font-size:var(--dl-fs-body,13px)">Click <b>💰 Generate BOQ</b> to build 9-Sheet Excel, PDF &amp; Word estimates.</div>`}
       </div>`;
     }
 
     // COLLAPSIBLE ADVANCED BIM / 3D DXF / HANDOVER TOOLS (CLOSED BY DEFAULT — ZERO CLUTTER!)
-    html += `<details id="m-exp-adv-drawer" ${state.exportAdvOpen ? "open" : ""} style="border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;padding:10px 14px">
-      <summary style="cursor:pointer;font-size:12.2px;font-weight:700;color:#475569;user-select:none">
-        ⚙ Advanced BIM, 3D Concrete DXF, Raw 3D→2D Views &amp; External AI Handover Tools (Click to expand)
+    html += `<details id="m-exp-adv-drawer" ${state.exportAdvOpen ? "open" : ""} style="border:1px solid var(--border,var(--line,#e2e8f0));border-radius:10px;background:var(--bg,var(--paper,#f8fafc));padding:10px 14px">
+      <summary style="cursor:pointer;font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--muted,var(--ink2,#475569));user-select:none">
+        ⚙ Advanced BIM, 3D DXF &amp; AI Handover Tools
       </summary>
       <div style="margin-top:12px;display:flex;flex-direction:column;gap:10px">
         <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
           <input type="file" id="m-inp-complete-3d-zip" accept=".zip,.lsp,.txt" style="display:none"/>
-          <button type="button" class="m-btn sm primary" id="m-btn-export-handover-zip" style="background:#0f766e;border-color:#0f766e" ${state.handoverLoading ? "disabled" : ""}>${state.handoverLoading ? "⏳..." : "📦 Concrete + MIDAS Handover (.ZIP)"}</button>
+          <button type="button" class="m-btn sm primary" id="m-btn-export-handover-zip" ${state.handoverLoading ? "disabled" : ""}>${state.handoverLoading ? "⏳..." : "📦 BIM + MIDAS (.ZIP)"}</button>
           <button type="button" class="m-btn sm" id="m-btn-export-ho-conc">🧊 3D Concrete (.DXF)</button>
-          <button type="button" class="m-btn sm" id="m-btn-export-3d-rebar-dxf" ${state.direct3dDxfLoading ? "disabled" : ""}>🧊 3D Bridge + Rebar (.DXF)</button>
-          <button type="button" class="m-btn sm" id="m-btn-export-raw-3d-views">🧱 Raw 3D→2D Unformatted Views (.DXF)</button>
-          <button type="button" class="m-btn sm" id="m-btn-export-direct-gfc-dxf" ${state.directGfcLoading ? "disabled" : ""}>📐 Legacy 3D-Synced GFC (.ZIP)</button>
-          <button type="button" class="m-btn sm" id="m-btn-open-steel-decision">📊 Steel Decision Board</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-3d-rebar-dxf" ${state.direct3dDxfLoading ? "disabled" : ""}>🧊 3D + Rebar (.DXF)</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-raw-3d-views">🧱 Raw 3D→2D (.DXF)</button>
+          <button type="button" class="m-btn sm" id="m-btn-export-direct-gfc-dxf" ${state.directGfcLoading ? "disabled" : ""}>📐 Legacy GFC (.ZIP)</button>
+          <button type="button" class="m-btn sm" id="m-btn-open-steel-decision">📊 Decision Board</button>
           <button type="button" class="m-btn sm" id="m-btn-export-complete-3d-tpl">📦 3D Templates (.ZIP)</button>
-          <button type="button" class="m-btn sm" id="m-btn-import-complete-3d-tpl">📥 Import 3D Templates</button>
-          <a class="m-btn sm" id="m-btn-download-bridge-skill" href="/api/stage3/download-bridge-skill" download="bridge-gfc-suite.zip" style="text-decoration:none">⬇ AI Skill Pack (.ZIP)</a>
+          <button type="button" class="m-btn sm" id="m-btn-import-complete-3d-tpl">📥 Import 3D</button>
+          <a class="m-btn sm" id="m-btn-download-bridge-skill" href="/api/stage3/download-bridge-skill" download="bridge-gfc-suite.zip" style="text-decoration:none">⬇ AI Skill (.ZIP)</a>
           <button type="button" class="m-btn sm" id="m-btn-copy-skill-prompt">📋 Copy AI Prompt</button>
         </div>
-        ${hr ? `<div style="font-size:11.5px;color:#334155">Latest Handover: <b><code>${hEsc(hr.zip_filename)}</code></b> (${hr.zip_size_kb} KB) ${hrStale ? "<span class='m-badge warn'>Outdated</span>" : ""} · <a href="${hEsc(hr.zip_url)}" download>Download .ZIP</a> · <a href="${hEsc(hr.dxf_conc_url)}" download>Concrete .DXF</a></div>` : ""}
+        ${hr ? `<div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">Latest: <b><code>${hEsc(hr.zip_filename)}</code></b> (${hr.zip_size_kb} KB) ${hrStale ? "<span class='m-badge warn'>Outdated</span>" : ""} · <a href="${hEsc(hr.zip_url)}" download>.ZIP</a> · <a href="${hEsc(hr.dxf_conc_url)}" download>Concrete .DXF</a></div>` : ""}
       </div>
     </details>`;
 
@@ -3948,41 +4071,42 @@
 
     // RIGHT COLUMN: DOCKED EXPORT AI ASSISTANT CHATBOT
     if (state.exportAiOpen) {
-      html += `<div class="m-card" id="m-exp-ai-dock" style="padding:12px 14px;border:1.5px solid #4338ca;background:#ffffff;display:flex;flex-direction:column;gap:8px;position:sticky;top:12px;margin-bottom:58px">
-        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #e2e8f0;padding-bottom:8px">
+      html += `<div class="m-card" id="m-exp-ai-dock" style="padding:12px 14px;border:1.5px solid #4338ca;background:var(--card,var(--panel,#ffffff));display:flex;flex-direction:column;gap:8px;position:sticky;top:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border,var(--line,#e2e8f0));padding-bottom:8px">
           <div>
-            <div style="font-size:13.5px;font-weight:800;color:#312e81">🤖 Export AI Assistant</div>
-            <div style="font-size:10.5px;color:#64748b">Live-edit GAD · Report · BOQ (EN / हिंदी)</div>
+            <div style="font-size:var(--dl-fs-subhead,14px);font-weight:800;color:var(--text,var(--ink,#0f172a))">🤖 Export AI</div>
+            <div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">GAD · Report · BOQ (EN / हिंदी)</div>
           </div>
-          <button type="button" class="m-btn sm" id="m-exp-ai-close" style="padding:2px 7px;font-size:11px">✕</button>
+          <button type="button" class="m-btn sm" id="m-exp-ai-close" style="height:var(--dl-ctl-h-sm,28px);padding:0 8px;font-size:var(--dl-fs-label,12px)">✕</button>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:4px">
+        <div style="display:flex;flex-wrap:wrap;gap:5px">
           ${[
             ["+ Footpath", "Add footpath to standard GAD"],
             ["− Pitching", "Remove stone pitching from GAD"],
             ["🧊 3D→2D GAD", "Switch to 3D to 2D GAD and generate"],
             ["📘 Super Report", "Make superstructure only design report and generate"],
             ["💰 GST 12%", "Set GST 12% and generate BOQ estimate"],
-          ].map(([chipLbl, promptTxt]) => `<button type="button" data-m-exp-ai-chip="${hEsc(promptTxt)}" style="cursor:pointer;font-size:10.5px;padding:3px 7px;border-radius:999px;border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;font-weight:600">${chipLbl}</button>`).join("")}
+          ].map(([chipLbl, promptTxt]) => `<button type="button" data-m-exp-ai-chip="${hEsc(promptTxt)}" style="cursor:pointer;font-size:var(--dl-fs-micro,11px);padding:3px 8px;border-radius:999px;border:1px solid var(--border,var(--line,#c7d2fe));background:var(--bg,var(--paper,#eef2ff));color:var(--text,var(--ink,#3730a3));font-weight:600">${chipLbl}</button>`).join("")}
         </div>
-        <div id="m-exp-ai-feed" style="max-height:360px;min-height:200px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:6px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:11.6px">
+        <div id="m-exp-ai-feed" style="max-height:360px;min-height:200px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:8px;background:var(--bg,var(--paper,#f8fafc));border:1px solid var(--border,var(--line,#e2e8f0));border-radius:8px;font-size:var(--dl-fs-body,13px)">
           ${(state.exportAiMessages || []).map(m => `
-            <div style="align-self:${m.role === "user" ? "flex-end" : "flex-start"};max-width:94%;padding:8px 10px;border-radius:9px;background:${m.role === "user" ? "#312e81" : "#ffffff"};color:${m.role === "user" ? "#ffffff" : "#1e293b"};border:1px solid ${m.role === "user" ? "#312e81" : "#cbd5e1"};white-space:pre-line;line-height:1.4">
+            <div style="align-self:${m.role === "user" ? "flex-end" : "flex-start"};max-width:94%;padding:8px 10px;border-radius:9px;background:${m.role === "user" ? "#4338ca" : "var(--card,var(--panel,#ffffff))"};color:${m.role === "user" ? "#ffffff" : "var(--text,var(--ink,#0f172a))"};border:1px solid ${m.role === "user" ? "#4338ca" : "var(--border,var(--line,#e2e8f0))"};white-space:pre-line;line-height:1.4">
               ${hEsc(m.text)}
-              ${(m.actions && m.actions.length) ? `<div style="margin-top:5px;display:flex;flex-direction:column;gap:2px">${m.actions.map(a => `<span style="font-size:10.3px;color:#047857;font-weight:700">✓ ${hEsc(a)}</span>`).join("")}</div>` : ""}
+              ${(m.actions && m.actions.length) ? `<div style="margin-top:5px;display:flex;flex-direction:column;gap:2px">${m.actions.map(a => `<span style="font-size:var(--dl-fs-micro,11px);color:var(--green,#047857);font-weight:700">✓ ${hEsc(a)}</span>`).join("")}</div>` : ""}
             </div>
           `).join("")}
-          ${state.exportAiBusy ? `<div style="font-size:11px;color:#4338ca;font-weight:600">⏳ Applying your command...</div>` : ""}
+          ${state.exportAiBusy ? `<div style="font-size:var(--dl-fs-label,12px);color:#4338ca;font-weight:600">⏳ Applying command...</div>` : ""}
         </div>
         <div style="display:flex;gap:6px">
-          <input type="text" id="m-exp-ai-input" placeholder="e.g. footpath jod do, pitching hatao..." style="flex:1;padding:7px 9px;border:1px solid #cbd5e1;border-radius:7px;font-size:11.8px" ${state.exportAiBusy ? "disabled" : ""}/>
-          <button type="button" class="m-btn sm primary" id="m-exp-ai-send" style="background:#4338ca;border-color:#4338ca;font-weight:700;padding:6px 12px" ${state.exportAiBusy ? "disabled" : ""}>Send</button>
+          <input type="text" id="m-exp-ai-input" placeholder="e.g. footpath jod do, GST 12%..." style="flex:1;height:var(--dl-ctl-h,34px);min-height:0;padding:0 10px;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:7px;font-size:var(--dl-fs-body,13px);background:var(--card,var(--panel,#ffffff));color:var(--text,var(--ink,#0f172a))" ${state.exportAiBusy ? "disabled" : ""}/>
+          <button type="button" class="m-btn sm primary" id="m-exp-ai-send" style="height:var(--dl-ctl-h,34px);min-height:0;background:#4338ca;border-color:#4338ca;color:#ffffff;font-weight:700;padding:0 12px" ${state.exportAiBusy ? "disabled" : ""}>Send</button>
         </div>
       </div>`;
     }
 
     html += `</div></div>`; // End Grid & Wrap
     body.innerHTML = html;
+    _syncCopilotFabVisibility();
 
     // Auto-scroll Export AI chat feed
     const aiFeed = document.getElementById("m-exp-ai-feed");
@@ -4063,18 +4187,47 @@
       if (!host) return;
       const mgr = window.DL_TEMPLATE_BUNDLE_MGR;
       if (!mgr || typeof mgr.renderPaired2DSheetsView !== "function") {
-        host.innerHTML = `<div style="padding:18px;color:#b91c1c;font-size:12.5px">Template bundle viewer is initializing — please refresh.</div>`;
+        host.innerHTML = `<div style="padding:18px;color:var(--red,#b91c1c);font-size:var(--dl-fs-body,13px)">Template bundle viewer is initializing — please refresh.</div>`;
         return;
       }
       const snapNow = snapshotStage1();
       const P_now = snapNow.P || {};
-      const R_now = snapNow.R || {};
+      const R_now = snapNow.res || snapNow.R || {};
       const studioOvMap = (window.DL_REBAR_STUDIO && typeof window.DL_REBAR_STUDIO.getLiveStudioOverrideMap === "function")
         ? window.DL_REBAR_STUDIO.getLiveStudioOverrideMap() : {};
-      const cEntry = studioOvMap[compKey] || null;
-      const liveLayers = (cEntry && Array.isArray(cEntry.layers)) ? cEntry.layers : [];
-      const liveParams = (cEntry && cEntry.params && typeof cEntry.params === "object") ? cEntry.params : {};
-      const liveCov = (cEntry && cEntry.cover != null) ? Number(cEntry.cover) : (compKey === "cross_girder" ? 45 : ((compKey === "psci_girder" || compKey === "solid_slab" || compKey === "tbeam_3g") ? 40 : 50));
+      const _mergeStudioEntries = (keys) => {
+        const paramsOut = {};
+        const layersOut = [];
+        const seenMarks = new Set();
+        let coverOut = null;
+        keys.forEach(k => {
+          const ent = studioOvMap[k];
+          if (!ent) return;
+          if (ent.params && typeof ent.params === "object") Object.assign(paramsOut, ent.params);
+          if (ent.cover != null && coverOut == null) coverOut = Number(ent.cover);
+          if (Array.isArray(ent.layers)) {
+            ent.layers.forEach(ly => {
+              const mk = String((ly && (ly.mark || ly.id)) || "");
+              if (!mk || !seenMarks.has(mk)) {
+                if (mk) seenMarks.add(mk);
+                layersOut.push(ly);
+              }
+            });
+          }
+        });
+        return { params: paramsOut, layers: layersOut, cover: coverOut };
+      };
+      const ovKeys = compKey === "pile_abutment"
+        ? ["pile_cap", "abutment", "pile_abutment"]
+        : (compKey === "pile_pier"
+            ? ["pile_cap", "pier_cap", "pier_circ", "pier_rect", "pile_pier"]
+            : [compKey]);
+      const mergedOv = _mergeStudioEntries(ovKeys);
+      const liveLayers = mergedOv.layers;
+      const liveParams = mergedOv.params;
+      const liveCov = mergedOv.cover != null
+        ? mergedOv.cover
+        : (compKey === "cross_girder" ? 45 : ((compKey === "psci_girder" || compKey === "solid_slab" || compKey === "tbeam_3g") ? 40 : 50));
       let activeTemplateId = "";
       try {
         if (window.DL_REBAR && typeof window.DL_REBAR.resolveForBridge === "function") {
@@ -4091,6 +4244,9 @@
         layers: liveLayers,
         cover: liveCov,
         res: R_now,
+        geometry_3d: snapNow.geometry_3d || null,
+        component_shapes: _getLiveCompShapes(),
+        rebar_cfgs: (P_now && P_now.rebarTplCfg) || {},
         activeTemplateId,
         hideGadToggle: true,
         fixedComponent: true,
@@ -4104,9 +4260,9 @@
           state.native15Comp = cid;
           body.querySelectorAll("[data-m-n15-comp]").forEach(b2 => {
             const on = b2.getAttribute("data-m-n15-comp") === cid;
-            b2.style.background = on ? "#0f2b46" : "#f8fafc";
-            b2.style.color = on ? "#fff" : "#0f2b46";
-            b2.style.borderColor = on ? "#0f2b46" : "#cbd5e1";
+            b2.style.background = on ? "var(--green,#0a6b48)" : "var(--bg,var(--paper,#f8fafc))";
+            b2.style.color = on ? "var(--green-ink,#ffffff)" : "var(--text,var(--ink,#0f172a))";
+            b2.style.borderColor = on ? "var(--green,#0a6b48)" : "var(--border,var(--line,#e2e8f0))";
             b2.style.fontWeight = on ? "800" : "600";
           });
           _mountStage3Native15(cid);
@@ -4121,7 +4277,7 @@
           const r = await fetch(compPack.zipEndpoint, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ P: snapNow.P, res: snapNow.res || snapNow.R || {}, geometry_3d: snapNow.geometry_3d || null, component_shapes: _getLiveCompShapes(), include_white_pdfs: Boolean(includePdfs) }),
+            body: JSON.stringify({ P: snapNow.P, res: snapNow.res || snapNow.R || {}, geometry_3d: snapNow.geometry_3d || null, component_shapes: _getLiveCompShapes(), rebar_cfgs: (snapNow.P && snapNow.P.rebarTplCfg) || {}, include_white_pdfs: Boolean(includePdfs) }),
           });
           if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
           const blob = await r.blob();
@@ -4443,8 +4599,9 @@
     };
   }
 
-  function describeCivilNxCardFix(c, spec) {
+  function describeCivilNxCardFix(c, spec, smArg) {
     const cid = String(c.id || "");
+    const smObj = smArg || (state.activeRun && state.activeRun.final_summary) || {};
     const bt = String((spec && spec.bridge_type) || (typeof P !== "undefined" ? P.type : "tbeam")).toLowerCase();
     const isSt = ["splate", "sbox", "truss", "arch", "susp"].includes(bt) || (bt === "cs" && typeof P !== "undefined" && P.csDeck === "comp");
     const info = {
@@ -4453,6 +4610,7 @@
       sec: "Deck",
       key: "",
       patches: [],
+      customButtonsHtml: "",
     };
     if (cid === "equilibrium") {
       info.calc = `Sum of vertical 3D pedestal reactions in Civil NX (${c.demand}) compared against analytical dead-load weight (${c.limit}). Confirms 100% connected load path with zero floating nodes.`;
@@ -4532,10 +4690,67 @@
       info.key = "foundAbut";
       info.patches.push({ label: "Upgrade Abutment Piles (Ø1.2m + 20% Margin)", patch: { foundAbut: "pile12", fm: 20, _clearFoundSizes: "a" } });
     } else if (cid === "segment_ast_check") {
-      info.calc = `Checked Civil NX ULS BEAMFORCE (Part I & J) at every segment station along span/height against the sliced 3D Sprayed Rebar Array (${c.demand}).`;
-      info.how = "Open the 'Segment-by-Segment Cross-Section Steel Verification' table below to see which exact station (x/L or z/H) has a bar curtailment or stirrup spacing deficit, then adjust bar diameter, curtailment cut-off, or spacing in the 'Rebar Templates' studio.";
-      info.sec = "Deck";
+      const ecoList = (smObj.economical_rebar_optimization && Array.isArray(smObj.economical_rebar_optimization.components))
+        ? smObj.economical_rebar_optimization.components : [];
+      const segAud = c.seg_ast_check || smObj.segment_ast_audit || {};
+      let fComps = [];
+      if (Array.isArray(c.failing_comps_detail) && c.failing_comps_detail.length) {
+        fComps = c.failing_comps_detail;
+      } else if (Array.isArray(c.failing_components) && c.failing_components.length) {
+        fComps = c.failing_components;
+      } else if (Array.isArray(c.failed_segs) && c.failed_segs.length) {
+        fComps = c.failed_segs;
+      } else if (Array.isArray(segAud.components)) {
+        fComps = segAud.components.filter(comp => !comp.auto_winner_pass && !comp.all_pass).map(comp => {
+          const bads = (comp.stations || []).filter(s => s.status !== "PASS");
+          const ws = bads.reduce((a, b) => (Number(b.dc || 0) > Number(a.dc || 0) ? b : a), bads[0] || {});
+          return {
+            component_key: comp.component_key || comp.bridge_component || "",
+            studio_comp: comp.studio_comp || comp.component || "",
+            label: comp.label || comp.component_key || comp.studio_comp || "Rebar Component",
+            worst_station: ws.station_label || "-",
+            worst_dc: comp.worst_dc || ws.dc || c.dc || 0,
+            note: ws.note || "Steel Deficit",
+          };
+        });
+      }
+      const namesList = fComps.map(fc0 => fc0.label || fc0.component_key || fc0.studio_comp).filter(Boolean);
+      const firstFail = fComps[0] || {};
+      const targetStudio = String(firstFail.studio_comp || firstFail.component || "");
+      const targetBridge = String(firstFail.component_key || firstFail.bridge_component || "");
+      const matchedEcoIndices = [];
+      fComps.forEach(fc0 => {
+        const ei = ecoList.findIndex(e =>
+          e && e.all_pass && (
+            (fc0.component_key && (e.component_key === fc0.component_key || e.bridge_component === fc0.component_key)) ||
+            (fc0.studio_comp && (e.studio_comp === fc0.studio_comp || e.component === fc0.studio_comp))
+          )
+        );
+        if (ei >= 0 && !matchedEcoIndices.includes(ei)) matchedEcoIndices.push(ei);
+      });
+      if (!matchedEcoIndices.length && ecoList.length) {
+        const anyPassIdx = ecoList.findIndex(e => e && e.all_pass && !e.standard_already_optimal);
+        if (anyPassIdx >= 0) matchedEcoIndices.push(anyPassIdx);
+      }
+
+      info.calc = namesList.length
+        ? `Civil NX BEAMFORCE segment check found steel deficit in: ${namesList.join(", ")} (${c.demand}).`
+        : `Checked Civil NX ULS BEAMFORCE at all stations against the 3D Rebar Array (${c.demand}).`;
+      info.how = namesList.length
+        ? `Apply the recommended passing steel fix for ${namesList.join(", ")} directly below, or open the Bar Table / Rebar Studio.`
+        : "Apply the recommended steel upgrade below or inspect the Bar Table to adjust bar dia / spacing.";
+      info.sec = "";
       info.key = "";
+      const btnParts = [];
+      matchedEcoIndices.forEach(ei => {
+        const ec = ecoList[ei];
+        const lblShort = ec && (ec.label || ec.studio_comp || ec.component) ? ` (${ec.label || ec.studio_comp || ec.component})` : "";
+        btnParts.push(`<button type="button" class="m-btn sm primary" data-nx-apply-opt="${ei}">✓ Apply Recommended Steel Fix${hEsc(lblShort)}</button>`);
+      });
+      btnParts.push(`<button type="button" class="m-btn sm primary" data-nx-autofix-rebar="${hEsc(targetStudio)}">⚡ Auto-Fix Failing Bars</button>`);
+      btnParts.push(`<button type="button" class="m-btn sm" data-nx-jump-dc="${hEsc(targetStudio || "ALL")}">↓ Bar Table</button>`);
+      btnParts.push(`<button type="button" class="m-btn sm" data-nx-open-studio="${hEsc(targetBridge)}">✎ Rebar Studio</button>`);
+      info.customButtonsHtml = btnParts.join("");
     }
     return info;
   }
@@ -4577,6 +4792,7 @@
         setTimeout(() => { try { window.DL_3D.refresh(); } catch (_) {} }, 30);
       }
       updateJourneyBar();
+      _syncCopilotFabVisibility();
       _notifyCtx();
     };
 

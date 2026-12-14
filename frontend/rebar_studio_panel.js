@@ -3162,7 +3162,7 @@
       </tr>`;
     }).join("");
     return `<details class="dl-d2d-map" open>
-      <summary style="cursor:pointer;font-size:12px;font-weight:800;color:#0f2b46">📐 Template 2D Drafting Info (${grps.length} Bar Groups — Auto Dot vs Profile vs Zone Map per View)</summary>
+      <summary style="cursor:pointer;font-size:var(--dl-fs-label,12px);font-weight:800;color:var(--text,var(--ink,#0f172a))">📐 Template 2D Drafting Info (${grps.length} Bar Groups)</summary>
       <div style="overflow-x:auto;margin-top:6px">
         <table>
           <thead><tr><th>Mark</th><th>Bar Group</th><th>3D Axis</th><th>Cross-Section (XZ)</th><th>Elevation (YZ)</th><th>Plan (XY)</th><th>Shape</th></tr></thead>
@@ -3476,7 +3476,7 @@
     const listenBtn = !m.streaming
       ? `<button type="button" class="dl-msg-listen-btn ${isSpk ? "is-speaking" : ""}" data-rs-listen-idx="${idx}" data-voice-key="${vKey}" title="Template AI का जवाब सुनें / रोकें">${isLoad ? "⏳ Loading..." : (isSpk ? "⏹ Stop" : "🔊 Listen")}</button>`
       : "";
-    return `<div class="dl-rs-msg-hdr"><span style="font-size:11px;font-weight:800;color:var(--green)">✦ ${esc(m.title || "Template AI")}</span>${listenBtn}</div>`;
+    return `<div class="dl-rs-msg-hdr"><span style="font-size:var(--dl-fs-label,12px);font-weight:800;color:var(--green)">✦ ${esc(m.title || "Template AI")}</span>${listenBtn}</div>`;
   }
 
   function syncTemplateAiVoiceUi() {
@@ -3743,26 +3743,26 @@
         const finalReply = doneData.reply || streamedText || "";
         const sm = doneData.summary || {};
         const codeBlock = doneData.executed_code
-          ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:11.5px;font-weight:700;color:#0284c7">View Executed Python Template Code</summary><pre style="margin:6px 0 0;padding:8px;border-radius:6px;background:#0f172a;color:#e2e8f0;font-size:11px;overflow-x:auto">${esc(doneData.executed_code)}</pre></details>`
+          ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:var(--dl-fs-label,12px);font-weight:700;color:#0284c7">View Executed Python Code</summary><pre style="margin:6px 0 0;padding:8px;border-radius:6px;background:#0f172a;color:#e2e8f0;font-size:var(--dl-fs-label,12px);overflow-x:auto">${esc(doneData.executed_code)}</pre></details>`
           : "";
         const isAlreadyDef = appliedTpl && window.DL_REBAR && window.DL_REBAR.getDefaultTemplateForComp && window.DL_REBAR.getDefaultTemplateForComp(appliedTpl.component) === appliedTpl.id;
         const newBadge = appliedTpl
           ? `<div class="dl-rs-new-banner">
-              <div>✓ <b>New Template Active on Bridge:</b> ${esc(appliedTpl.name)}</div>
+              <div>✓ <b>New Template Active:</b> ${esc(appliedTpl.name)}</div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
-                <button type="button" class="dl-rs-btn dl-rs-btn-star" style="padding:3px 9px;font-size:11px" data-rs-chat-set-def="${esc(appliedTpl.id)}" data-rs-chat-comp="${esc(appliedTpl.component)}" ${isAlreadyDef ? "disabled" : ""}>${isAlreadyDef ? "★ Default Template ✓" : "★ Set as Default Template"}</button>
-                <button type="button" class="dl-rs-btn" style="padding:3px 9px;font-size:11px" data-rs-chat-view-3d="1">👁 View on Main 3D Bridge</button>
+                <button type="button" class="dl-rs-btn dl-rs-btn-star" style="height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px)" data-rs-chat-set-def="${esc(appliedTpl.id)}" data-rs-chat-comp="${esc(appliedTpl.component)}" ${isAlreadyDef ? "disabled" : ""}>${isAlreadyDef ? "★ Default ✓" : "★ Set Default"}</button>
+                <button type="button" class="dl-rs-btn" style="height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px)" data-rs-chat-view-3d="1">👁 Main 3D</button>
               </div>
             </div>`
           : "";
         const statRow = appliedTpl
-          ? `<div class="dl-rs-ai-stat">Concrete: <b>${Number(sm.concrete_m3 || 0).toFixed(2)} m³</b> · Steel: <b>${Number(sm.total_steel_kg || 0).toFixed(1)} kg</b> (${Number(sm.steel_ratio_kg_m3 || 0).toFixed(1)} kg/m³) · IRC:112: <b style="color:${sm.irc112_pass ? "#059669" : "#d97706"}">${sm.irc112_pass ? "PASS" : "CHECK"}</b></div>`
+          ? `<div class="dl-rs-ai-stat">Concrete: <b>${Number(sm.concrete_m3 || 0).toFixed(2)} m³</b> · Steel: <b>${Number(sm.total_steel_kg || 0).toFixed(1)} kg</b> (${Number(sm.steel_ratio_kg_m3 || 0).toFixed(1)} kg/m³) · IRC:112: <b style="color:${sm.irc112_pass ? "var(--green,#059669)" : "var(--amber,#d97706)"}">${sm.irc112_pass ? "PASS" : "CHECK"}</b></div>`
           : "";
 
         const snapImgSrc = postSnapUrl || (backendVisualAudit && backendVisualAudit.snapshot_url) || "";
         const allOkVis = postBounds.ok && (!backendVisualAudit || backendVisualAudit.visual_ok !== false);
         const visFeedbackHtml = snapImgSrc
-          ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:11.5px;font-weight:700;color:${allOkVis ? "#059669" : "#d97706"}">📸 3D Visual Feedback ${allOkVis ? "Verified (0 protrusions)" : "Captured — Inspecting"}</summary><div style="margin-top:6px"><img src="${snapImgSrc}" alt="3D Rebar Inspection Montage" loading="lazy" style="width:100%;border-radius:7px;border:1px solid #334155;display:block"/></div></details>`
+          ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:var(--dl-fs-label,12px);font-weight:700;color:${allOkVis ? "var(--green,#059669)" : "var(--amber,#d97706)"}">📸 3D Visual Check ${allOkVis ? "Verified" : "Inspecting"}</summary><div style="margin-top:6px"><img src="${snapImgSrc}" alt="3D Rebar Inspection Montage" loading="lazy" style="width:100%;border-radius:7px;border:1px solid var(--border,var(--line,#334155));display:block"/></div></details>`
           : "";
 
         const finalReasoning = (doneData && doneData.reasoning) || streamedReasoning || "";
@@ -3811,67 +3811,68 @@
     const st = document.createElement("style");
     st.id = "dl-rebar-studio-css";
     st.textContent = `
-      .dl-rs-wrap { border:1px solid var(--line); border-radius:14px; background:var(--panel); overflow:hidden; margin-top:4px; box-shadow:0 6px 24px rgba(15,23,42,0.06); }
-      .dl-rs-top { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:nowrap; padding:8px 12px; background:var(--paper); border-bottom:1px solid var(--line); }
-      .dl-rs-title { font-size:14px; font-weight:800; color:var(--ink); margin:0; display:flex; align-items:center; gap:7px; flex-wrap:nowrap; min-width:0; }
-      .dl-rs-sub { font-size:12px; color:var(--ink2); margin-top:3px; }
+      .dl-rs-wrap { border:1px solid var(--border,var(--line,#e2e8f0)); border-radius:14px; background:var(--card,var(--panel,#ffffff)); overflow:hidden; margin-top:4px; box-shadow:0 6px 24px rgba(15,23,42,0.06); }
+      .dl-rs-top { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:nowrap; padding:8px 12px; background:var(--bg,var(--paper,#f8fafc)); border-bottom:1px solid var(--border,var(--line,#e2e8f0)); min-height:46px; }
+      .dl-rs-title { font-size:var(--dl-fs-subhead,14px); font-weight:800; color:var(--text,var(--ink,#0f172a)); margin:0; display:flex; align-items:center; gap:7px; flex-wrap:nowrap; min-width:0; }
+      .dl-rs-sub { font-size:var(--dl-fs-label,12px); color:var(--muted,var(--ink2,#475569)); margin-top:3px; }
       .dl-rs-btns { display:flex; align-items:center; gap:6px; flex-wrap:nowrap; flex-shrink:0; }
-      .dl-rs-btn { padding:6px 10px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:11.5px; font-weight:600; cursor:pointer; transition:all 0.14s ease; white-space:nowrap; }
+      .dl-rs-btn { display:inline-flex; align-items:center; justify-content:center; gap:4px; height:var(--dl-ctl-h-sm,28px); min-height:0; padding:0 10px; border-radius:7px; border:1px solid var(--border,var(--line,#e2e8f0)); background:var(--card,var(--panel,#ffffff)); color:var(--text,var(--ink,#0f172a)); font-size:var(--dl-fs-label,12px); font-weight:600; cursor:pointer; transition:all 0.14s ease; white-space:nowrap; }
       .dl-rs-btn:hover { border-color:var(--green); color:var(--green); }
-      .dl-rs-btn-pri { background:var(--green); border-color:var(--green); color:#fff !important; }
+      .dl-rs-btn-pri { background:var(--green); border-color:var(--green); color:var(--green-ink,#ffffff) !important; }
       .dl-rs-btn-pri:hover { opacity:0.92; }
-      .dl-rs-btn-back { background:var(--paper); border:1.5px solid var(--ink2); color:var(--ink); font-weight:700; }
+      .dl-rs-btn-back { background:var(--bg,var(--paper,#f8fafc)); border:1.5px solid var(--muted,var(--ink2,#475569)); color:var(--text,var(--ink,#0f172a)); font-weight:700; }
       .dl-rs-grid { display:grid; grid-template-columns: 296px minmax(0, 1fr); min-height:600px; }
       @media (max-width: 1024px) and (min-width: 681px) { .dl-rs-grid { grid-template-columns: 248px minmax(0, 1fr); } }
       @media (max-width: 680px) { .dl-rs-grid { grid-template-columns: 1fr; } }
-      .dl-rs-left { border-right:1px solid var(--line); display:flex; flex-direction:column; background:var(--paper); min-width:0; max-height:640px; }
-      .dl-rs-center { display:flex; flex-direction:column; min-width:0; background:var(--panel); }
+      .dl-rs-left { border-right:1px solid var(--border,var(--line,#e2e8f0)); display:flex; flex-direction:column; background:var(--bg,var(--paper,#f8fafc)); min-width:0; max-height:640px; }
+      .dl-rs-center { display:flex; flex-direction:column; min-width:0; background:var(--card,var(--panel,#ffffff)); }
       .dl-rs-split { display:grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); min-height:540px; background:#0f172a; }
       @media (max-width: 1120px) { .dl-rs-split { grid-template-columns: 1fr; } }
       .dl-rs-split-right { border-left:1px solid rgba(148,163,184,0.22); background:#0f172a; padding:10px; display:flex; flex-direction:column; min-width:0; overflow:auto; max-height:540px; }
-      .dl-rs-depthbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:8px 16px; border-bottom:1px solid var(--line); background:linear-gradient(90deg, rgba(6,182,212,0.10), rgba(15,118,110,0.06)); font-size:12px; }
+      .dl-rs-depthbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:8px 16px; border-bottom:1px solid var(--border,var(--line,#e2e8f0)); background:linear-gradient(90deg, rgba(6,182,212,0.10), rgba(15,118,110,0.06)); font-size:var(--dl-fs-label,12px); }
       .dl-rs-more-menu { position:relative; display:inline-block; }
       .dl-rs-more-menu > summary { list-style:none; }
       .dl-rs-more-menu > summary::-webkit-details-marker { display:none; }
-      .dl-rs-more-pop { position:absolute; right:0; top:calc(100% + 6px); z-index:45; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:6px; box-shadow:0 10px 28px rgba(15,23,42,0.16); display:flex; flex-direction:column; gap:5px; min-width:190px; }
-      .dl-rs-sec-hdr { padding:9px 12px 6px; font-size:10.5px; font-weight:800; letter-spacing:0.05em; text-transform:uppercase; color:var(--ink2); display:flex; justify-content:space-between; align-items:center; }
-      .dl-rs-comp-list { display:grid; grid-template-columns:1fr; gap:5px; padding:0 10px 8px; border-bottom:1px solid var(--line2); max-height:210px; overflow-y:auto; }
-      .dl-rs-ccard { padding:6px 9px; border-radius:7px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:11.5px; font-weight:600; text-align:left; cursor:pointer; display:flex; flex-direction:column; gap:1px; }
-      .dl-rs-ccard small { font-size:10.5px; color:var(--ink2); font-weight:500; }
+      .dl-rs-more-pop { position:absolute; right:0; top:calc(100% + 6px); z-index:45; background:var(--card,var(--panel,#ffffff)); border:1px solid var(--border,var(--line,#e2e8f0)); border-radius:10px; padding:6px; box-shadow:0 10px 28px rgba(15,23,42,0.16); display:flex; flex-direction:column; gap:5px; min-width:190px; }
+      .dl-rs-sec-hdr { padding:9px 12px 6px; font-size:var(--dl-fs-label,12px); font-weight:800; letter-spacing:0.04em; text-transform:uppercase; color:var(--muted,var(--ink2,#475569)); display:flex; justify-content:space-between; align-items:center; }
+      .dl-rs-comp-list { display:grid; grid-template-columns:1fr; gap:5px; padding:0 10px 8px; border-bottom:1px solid var(--border,var(--line2,#e2e8f0)); max-height:210px; overflow-y:auto; }
+      .dl-rs-ccard { padding:6px 9px; border-radius:7px; border:1px solid var(--border,var(--line,#e2e8f0)); background:var(--card,var(--panel,#ffffff)); color:var(--text,var(--ink,#0f172a)); font-size:var(--dl-fs-label,12px); font-weight:600; text-align:left; cursor:pointer; display:flex; flex-direction:column; gap:1px; }
+      .dl-rs-ccard small { font-size:var(--dl-fs-label,12px); color:var(--muted,var(--ink2,#475569)); font-weight:500; }
       .dl-rs-ccard.on { border-color:var(--green); background:var(--greenSoft); color:var(--green); font-weight:800; box-shadow:0 2px 8px rgba(10,107,72,0.10); }
-      .dl-rs-subtabs { display:grid; grid-template-columns:1fr 1fr; border-bottom:1px solid var(--line); background:var(--panel); }
-      .dl-rs-stbtn { padding:9px 8px; font-size:12px; font-weight:700; background:none; border:0; border-bottom:2.5px solid transparent; color:var(--ink2); cursor:pointer; }
-      .dl-rs-stbtn.on { color:var(--green); border-bottom-color:var(--green); background:var(--paper); }
+      .dl-rs-subtabs { display:grid; grid-template-columns:1fr 1fr; border-bottom:1px solid var(--border,var(--line,#e2e8f0)); background:var(--card,var(--panel,#ffffff)); }
+      .dl-rs-stbtn { padding:9px 8px; font-size:var(--dl-fs-label,12px); font-weight:700; background:none; border:0; border-bottom:2.5px solid transparent; color:var(--muted,var(--ink2,#475569)); cursor:pointer; }
+      .dl-rs-stbtn.on { color:var(--green); border-bottom-color:var(--green); background:var(--bg,var(--paper,#f8fafc)); }
       .dl-rs-scroll { padding:12px; overflow-y:auto; max-height:470px; display:flex; flex-direction:column; gap:9px; flex:1; }
-      .dl-rs-tpl-card { padding:10px 12px; border-radius:10px; border:1px solid var(--line); background:var(--panel); cursor:pointer; transition:all 0.14s ease; }
+      .dl-rs-tpl-card { padding:10px 12px; border-radius:10px; border:1px solid var(--border,var(--line,#e2e8f0)); background:var(--card,var(--panel,#ffffff)); cursor:pointer; transition:all 0.14s ease; }
       .dl-rs-tpl-card:hover { border-color:var(--green); }
       .dl-rs-tpl-card.on { border:2px solid var(--green); background:var(--greenSoft); }
       .dl-rs-tpl-card.is-new { box-shadow:0 0 0 2px rgba(16,185,129,0.28); }
-      .dl-rs-pill { display:inline-block; padding:2px 7px; border-radius:99px; font-size:10px; font-weight:800; background:var(--green); color:#fff; }
-      .dl-rs-pill-new { background:#0284c7; color:#fff; }
-      .dl-rs-pill-star { background:#d97706; color:#fff; }
-      .dl-rs-btn-star { border-color:#cbd5e1 !important; color:#64748b !important; background:#f8fafc !important; font-weight:600 !important; }
-      .dl-rs-btn-star:hover { border-color:#d97706 !important; color:#b45309 !important; background:#fffbeb !important; }
-      .dl-rs-btn-star.is-def { background:#d97706 !important; border-color:#b45309 !important; color:#fff !important; font-weight:800 !important; }
-      .dl-rs-btn-3d { background:#1d4ed8 !important; border-color:#1d4ed8 !important; color:#fff !important; font-weight:700 !important; }
-      .dl-rs-vbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid var(--line); background:var(--paper); }
+      .dl-rs-pill { display:inline-block; padding:2px 7px; border-radius:99px; font-size:var(--dl-fs-micro,11px); font-weight:800; background:var(--green); color:var(--green-ink,#ffffff); }
+      .dl-rs-pill-new { background:#0284c7; color:#ffffff; }
+      .dl-rs-pill-star { background:#d97706; color:#ffffff; }
+      .dl-rs-btn-star { border-color:var(--border,var(--line,#e2e8f0)) !important; color:var(--muted,var(--ink2,#475569)) !important; background:var(--bg,var(--paper,#f8fafc)) !important; font-weight:600 !important; }
+      .dl-rs-btn-star:hover { border-color:#d97706 !important; color:var(--amber,#b45309) !important; background:var(--amberSoft,#fffbeb) !important; }
+      .dl-rs-btn-star.is-def { background:#d97706 !important; border-color:#b45309 !important; color:#ffffff !important; font-weight:800 !important; }
+      .dl-rs-btn-3d { background:#1d4ed8 !important; border-color:#1d4ed8 !important; color:#ffffff !important; font-weight:700 !important; }
+      .dl-rs-vbar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:8px 14px; border-bottom:1px solid var(--border,var(--line,#e2e8f0)); background:var(--bg,var(--paper,#f8fafc)); }
       .dl-rs-3dhost { width:100%; height:540px; position:relative; overflow:hidden; background:#0f172a; }
-      .dl-rs-legend { display:flex; flex-wrap:wrap; gap:7px; padding:10px 14px; border-top:1px solid var(--line); background:var(--paper); align-items:center; }
-      .dl-rs-leg-pill { display:inline-flex; align-items:center; gap:6px; padding:4px 9px; border-radius:99px; border:1px solid var(--line); background:var(--panel); font-size:11.5px; color:var(--ink); cursor:pointer; }
+      .dl-rs-legend { display:flex; flex-wrap:wrap; gap:7px; padding:10px 14px; border-top:1px solid var(--border,var(--line,#e2e8f0)); background:var(--bg,var(--paper,#f8fafc)); align-items:center; }
+      .dl-rs-leg-pill { display:inline-flex; align-items:center; gap:6px; padding:4px 9px; border-radius:99px; border:1px solid var(--border,var(--line,#e2e8f0)); background:var(--card,var(--panel,#ffffff)); font-size:var(--dl-fs-label,12px); color:var(--text,var(--ink,#0f172a)); cursor:pointer; }
       .dl-rs-leg-pill.off { opacity:0.42; text-decoration:line-through; }
-      .dl-rs-ai-hdr { padding:14px 16px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; justify-content:space-between; align-items:center; gap:8px; }
+      .dl-rs-ai-hdr { padding:14px 16px; border-bottom:1px solid var(--border,var(--line,#e2e8f0)); background:var(--card,var(--panel,#ffffff)); display:flex; justify-content:space-between; align-items:center; gap:8px; }
       .dl-rs-ai-log { padding:16px; overflow-y:auto; max-height:465px; display:flex; flex-direction:column; gap:12px; flex:1; }
-      .dl-rs-msg { padding:12px 14px; border-radius:12px; font-size:13px; line-height:1.54; border:1px solid var(--line2); background:var(--panel); color:var(--ink); box-shadow:0 1px 4px rgba(15,23,42,0.04); }
-      .dl-rs-msg.usr { background:var(--green); color:#fff; border-color:var(--green); align-self:flex-end; max-width:88%; border-radius:12px 12px 3px 12px; }
-      .dl-rs-new-banner { margin-top:8px; padding:7px 10px; border-radius:8px; background:var(--greenSoft); border:1px solid var(--green); color:var(--green); font-size:12px; }
-      .dl-rs-ai-stat { margin-top:8px; padding:6px 9px; border-radius:6px; background:var(--paper); font-family:monospace; font-size:11px; color:var(--ink); }
+      .dl-rs-msg { padding:12px 14px; border-radius:12px; font-size:var(--dl-fs-body,13px); line-height:1.54; border:1px solid var(--border,var(--line2,#e2e8f0)); background:var(--card,var(--panel,#ffffff)); color:var(--text,var(--ink,#0f172a)); box-shadow:0 1px 4px rgba(15,23,42,0.04); }
+      .dl-rs-msg.usr { background:var(--green); color:var(--green-ink,#ffffff); border-color:var(--green); align-self:flex-end; max-width:88%; border-radius:12px 12px 3px 12px; }
+      .dl-rs-new-banner { margin-top:8px; padding:7px 10px; border-radius:8px; background:var(--greenSoft); border:1px solid var(--green); color:var(--green); font-size:var(--dl-fs-label,12px); }
+      .dl-rs-ai-stat { margin-top:8px; padding:6px 9px; border-radius:6px; background:var(--bg,var(--paper,#f8fafc)); font-family:var(--mono,monospace); font-size:var(--dl-fs-label,12px); color:var(--text,var(--ink,#0f172a)); }
       .dl-rs-ai-chips { padding:8px 14px 0; display:flex; flex-wrap:wrap; gap:6px; }
-      .dl-rs-chip { padding:5px 10px; border-radius:99px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:11.5px; cursor:pointer; }
+      .dl-rs-chip { padding:5px 10px; border-radius:99px; border:1px solid var(--border,var(--line,#e2e8f0)); background:var(--card,var(--panel,#ffffff)); color:var(--text,var(--ink,#0f172a)); font-size:var(--dl-fs-label,12px); cursor:pointer; }
       .dl-rs-chip:hover { border-color:var(--green); background:var(--greenSoft); color:var(--green); }
-      .dl-rs-ai-form { padding:12px 14px 14px; border-top:1px solid var(--line2); background:var(--panel); display:flex; flex-direction:column; gap:8px; }
-      .dl-rs-ai-form textarea { width:100%; min-height:60px; max-height:120px; resize:vertical; padding:9px 12px; border-radius:10px; border:1px solid var(--line); background:var(--paper); color:var(--ink); font-size:13px; line-height:1.45; }
+      .dl-rs-ai-form { padding:12px 14px 14px; border-top:1px solid var(--border,var(--line2,#e2e8f0)); background:var(--card,var(--panel,#ffffff)); display:flex; flex-direction:column; gap:8px; }
+      .dl-rs-ai-form textarea { width:100%; min-height:60px; max-height:120px; resize:vertical; padding:9px 12px; border-radius:10px; border:1px solid var(--border,var(--line,#e2e8f0)); background:var(--bg,var(--paper,#f8fafc)); color:var(--text,var(--ink,#0f172a)); font-size:var(--dl-fs-body,13px); line-height:1.45; }
       .dl-rs-ai-form textarea:focus { outline:none; border-color:var(--green); }
-      .dl-rs-lcard { border:1px solid var(--line); border-radius:9px; padding:9px 10px; background:var(--panel); }
+      .dl-rs-lcard { border:1px solid var(--border,var(--line,#e2e8f0)); border-radius:9px; padding:9px 10px; background:var(--card,var(--panel,#ffffff)); }
+      .dl-rs-lcard select, .dl-rs-lcard input[type="number"], .dl-rs-lcard input[type="text"] { height:var(--dl-ctl-h-sm,28px) !important; min-height:0 !important; padding:2px 7px !important; font-size:var(--dl-fs-label,12px) !important; border:1px solid var(--border,var(--line,#e2e8f0)); border-radius:6px; background:var(--bg,var(--paper,#f8fafc)); color:var(--text,var(--ink,#0f172a)); box-sizing:border-box; }
     `;
     document.head.appendChild(st);
   }
@@ -4002,30 +4003,30 @@
         const lspFiles = Array.isArray(rk.linkedLspTemplates) ? rk.linkedLspTemplates : [];
         const sampleBadgeHtml = sheets.length > 0
           ? `<div style="margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap" title="Linked 15-Sheet Sample .LSP: ${esc(lspFiles.join(", "))}">
-               <span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;background:#eef2ff;color:#3730a3;border:1px solid #a5b4fc">📐 15-Sheet Sample · ${esc(sheets.join("/"))}</span>
+               <span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:var(--dl-fs-micro,11px);font-weight:800;background:var(--bg,var(--paper,#eef2ff));color:var(--text,var(--ink,#3730a3));border:1px solid var(--border,var(--line,#a5b4fc))">📐 15-Sheet · ${esc(sheets.join("/"))}</span>
              </div>`
           : (rk.isBuiltinStd
             ? `<div style="margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">
-                 <span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;background:#e0f2fe;color:#0369a1;border:1px solid #7dd3fc">📘 Standard IRC Built-in Default</span>
+                 <span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:var(--dl-fs-micro,11px);font-weight:800;background:var(--bg,var(--paper,#e0f2fe));color:#0369a1;border:1px solid var(--border,var(--line,#7dd3fc))">📘 IRC Standard</span>
                </div>`
             : "");
         return `
           <div class="dl-rs-tpl-card ${isChosen ? "on" : ""} ${isNew ? "is-new" : ""}" data-rs-pick-tpl="${esc(rk.id)}" data-rs-pick-comp="${esc(state.activeBridgeComp)}" title="${esc(fullNm)}" style="padding:8px 10px">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-              <div style="font-size:12px;font-weight:700;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-                <span style="font-family:monospace;font-size:10.5px;color:#0284c7;margin-right:4px">${esc(rk.id)}</span>${esc(shortNm)}
+              <div style="font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a));overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                <span style="font-family:var(--mono,monospace);font-size:var(--dl-fs-label,12px);color:#0284c7;margin-right:4px">${esc(rk.id)}</span>${esc(shortNm)}
               </div>
-              <b style="font-family:monospace;font-size:11.5px;color:var(--green);flex-shrink:0">${esc(wtDisp)}</b>
+              <b style="font-family:var(--mono,monospace);font-size:var(--dl-fs-label,12px);color:var(--green);flex-shrink:0">${esc(wtDisp)}</b>
             </div>
             ${sampleBadgeHtml}
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:5px">
-              <span style="font-family:monospace;font-size:10.5px;color:var(--ink2)">${esc(rk.concreteGrade || "M40")} · Cov ${rk.cover || state.cover}mm</span>
+              <span style="font-family:var(--mono,monospace);font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">${esc(rk.concreteGrade || "M40")} · Cov ${rk.cover || state.cover}mm</span>
               <div style="display:inline-flex;gap:4px;align-items:center">
-                ${isChosen ? `<span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:800;background:#059669;color:#fff">✓ Active</span>` : ""}
-                <button type="button" class="dl-rs-btn dl-rs-btn-star ${isDef ? "is-def" : ""}" style="padding:2px 7px;font-size:10.5px" data-rs-star-def="${esc(rk.id)}" data-rs-star-comp="${esc(state.activeBridgeComp)}" title="${isDef ? "Currently set as Default Template for this component" : "Click to set this template as Default"}">
+                ${isChosen ? `<span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:var(--dl-fs-micro,11px);font-weight:800;background:var(--green,#059669);color:var(--green-ink,#ffffff)">✓ Active</span>` : ""}
+                <button type="button" class="dl-rs-btn dl-rs-btn-star ${isDef ? "is-def" : ""}" style="height:var(--dl-ctl-h-sm,28px);padding:0 8px;font-size:var(--dl-fs-label,12px)" data-rs-star-def="${esc(rk.id)}" data-rs-star-comp="${esc(state.activeBridgeComp)}" title="${isDef ? "Currently set as Default Template for this component" : "Click to set this template as Default"}">
                   ${isDef ? "★ DEFAULT" : "Set Default"}
                 </button>
-                ${rk.custom ? `<button type="button" class="dl-rs-btn" style="padding:1px 6px;font-size:10.5px;color:#dc2626" data-rs-del-tpl="${esc(rk.id)}" title="Delete">✕</button>` : ""}
+                ${rk.custom ? `<button type="button" class="dl-rs-btn" style="height:var(--dl-ctl-h-sm,28px);padding:0 7px;font-size:var(--dl-fs-label,12px);color:var(--red,#dc2626)" data-rs-del-tpl="${esc(rk.id)}" title="Delete">✕</button>` : ""}
               </div>
             </div>
           </div>`;
@@ -4036,7 +4037,7 @@
     const slidersHtml = comp.params.map(pm => {
       const val = state.params[pm.key];
       return `<div style="margin-bottom:7px">
-        <div style="display:flex;justify-content:space-between;font-size:11.5px"><span>${esc(pm.label)}</span><b data-rs-pval="${pm.key}">${val}${pm.key === "nGirders" ? "" : " mm"}</b></div>
+        <div style="display:flex;justify-content:space-between;font-size:var(--dl-fs-label,12px)"><span>${esc(pm.label)}</span><b data-rs-pval="${pm.key}">${val}${pm.key === "nGirders" ? "" : " mm"}</b></div>
         <input type="range" data-rs-slider="${pm.key}" min="${pm.min}" max="${pm.max}" step="${pm.step}" value="${val}" style="width:100%"/>
       </div>`;
     }).join("");
@@ -4051,45 +4052,45 @@
         <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-bottom:6px">
           <div style="display:flex;align-items:center;gap:6px;min-width:0">
             <span style="width:10px;height:10px;border-radius:50%;background:${esc(l.color)};display:inline-block;flex-shrink:0"></span>
-            <b style="font-family:monospace;font-size:12px">${esc(l.mark)}</b>
-            <span style="font-size:11.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(l.desc)}">${esc(l.desc)}</span>
+            <b style="font-family:var(--mono,monospace);font-size:var(--dl-fs-label,12px)">${esc(l.mark)}</b>
+            <span style="font-size:var(--dl-fs-label,12px);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(l.desc)}">${esc(l.desc)}</span>
           </div>
           <div style="display:flex;gap:4px;flex-shrink:0">
-            <button type="button" class="dl-rs-btn" style="padding:2px 7px;font-size:10.5px" data-rs-vis="${idx}" title="Show/Hide bar">${l.visible ? "👁" : "🚫"}</button>
-            <button type="button" class="dl-rs-btn" style="padding:2px 6px;font-size:10.5px;color:#dc2626" data-rs-del-layer="${idx}" title="Remove bar">✕</button>
+            <button type="button" class="dl-rs-btn" style="height:var(--dl-ctl-h-sm,28px);padding:0 7px;font-size:var(--dl-fs-label,12px)" data-rs-vis="${idx}" title="Show/Hide bar">${l.visible ? "👁" : "🚫"}</button>
+            <button type="button" class="dl-rs-btn" style="height:var(--dl-ctl-h-sm,28px);padding:0 7px;font-size:var(--dl-fs-label,12px);color:var(--red,#dc2626)" data-rs-del-layer="${idx}" title="Remove bar">✕</button>
           </div>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1.35fr;gap:5px;font-size:11px">
+        <div style="display:grid;grid-template-columns:1fr 1fr 1.35fr;gap:6px;font-size:var(--dl-fs-label,12px)">
           <div>
-            <span style="color:var(--ink2)">Dia</span>
-            <select data-rs-lidx="${idx}" data-rs-lf="dia" style="width:100%">
+            <span style="color:var(--muted,var(--ink2,#475569));display:block;margin-bottom:2px">Dia</span>
+            <select data-rs-lidx="${idx}" data-rs-lf="dia" style="width:100%;height:var(--dl-ctl-h-sm,28px);font-size:var(--dl-fs-label,12px)">
               ${[10, 12, 16, 20, 25, 28, 32, 36].map(d => `<option value="${d}" ${l.dia === d ? "selected" : ""}>T${d}</option>`).join("")}
             </select>
           </div>
           <div>
-            <span style="color:var(--ink2)">${l.mode === "spacing" ? "Spacing mm" : "Count"}</span>
-            <input type="number" data-rs-lidx="${idx}" data-rs-lf="qty" value="${l.qty}" min="2" max="400" step="${l.mode === "spacing" ? 10 : 1}" style="width:100%"/>
+            <span style="color:var(--muted,var(--ink2,#475569));display:block;margin-bottom:2px">${l.mode === "spacing" ? "Spacing mm" : "Count"}</span>
+            <input type="number" data-rs-lidx="${idx}" data-rs-lf="qty" value="${l.qty}" min="2" max="400" step="${l.mode === "spacing" ? 10 : 1}" style="width:100%;height:var(--dl-ctl-h-sm,28px);font-size:var(--dl-fs-label,12px)"/>
           </div>
           <div>
-            <span style="color:var(--ink2)">Shape</span>
-            <select data-rs-lshape="${idx}" style="width:100%">
+            <span style="color:var(--muted,var(--ink2,#475569));display:block;margin-bottom:2px">Shape</span>
+            <select data-rs-lshape="${idx}" style="width:100%;height:var(--dl-ctl-h-sm,28px);font-size:var(--dl-fs-label,12px)">
               ${SHAPE_OPTS.map(sh => `<option value="${esc(sh)}" ${String(l.shape || "").slice(0, 2) === sh.slice(0, 2) ? "selected" : ""}>${esc(sh)}</option>`).join("")}
             </select>
           </div>
         </div>
         ${(l.role === "tie" || l.role === "diamond_tie") ? `
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;font-size:10.5px;margin-top:5px">
-          <div><span>End mm</span><input type="number" data-rs-lidx="${idx}" data-rs-lf="endPitchMm" value="${l.endPitchMm || l.qty}" min="60" max="300" step="10" style="width:100%"/></div>
-          <div><span>Mid mm</span><input type="number" data-rs-lidx="${idx}" data-rs-lf="midPitchMm" value="${l.midPitchMm || Math.min(300, Math.round((l.qty || 150) * 1.4))}" min="75" max="350" step="10" style="width:100%"/></div>
-          <div><span>Legs</span><select data-rs-lidx="${idx}" data-rs-lf="legs" style="width:100%">${[2, 4, 6].map(lg => `<option value="${lg}" ${(l.legs || 2) === lg ? "selected" : ""}>${lg}-Leg</option>`).join("")}</select></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;font-size:var(--dl-fs-label,12px);margin-top:6px">
+          <div><span style="color:var(--muted,var(--ink2,#475569));display:block;margin-bottom:2px">End mm</span><input type="number" data-rs-lidx="${idx}" data-rs-lf="endPitchMm" value="${l.endPitchMm || l.qty}" min="60" max="300" step="10" style="width:100%;height:var(--dl-ctl-h-sm,28px);font-size:var(--dl-fs-label,12px)"/></div>
+          <div><span style="color:var(--muted,var(--ink2,#475569));display:block;margin-bottom:2px">Mid mm</span><input type="number" data-rs-lidx="${idx}" data-rs-lf="midPitchMm" value="${l.midPitchMm || Math.min(300, Math.round((l.qty || 150) * 1.4))}" min="75" max="350" step="10" style="width:100%;height:var(--dl-ctl-h-sm,28px);font-size:var(--dl-fs-label,12px)"/></div>
+          <div><span style="color:var(--muted,var(--ink2,#475569));display:block;margin-bottom:2px">Legs</span><select data-rs-lidx="${idx}" data-rs-lf="legs" style="width:100%;height:var(--dl-ctl-h-sm,28px);font-size:var(--dl-fs-label,12px)">${[2, 4, 6].map(lg => `<option value="${lg}" ${(l.legs || 2) === lg ? "selected" : ""}>${lg}-Leg</option>`).join("")}</select></div>
         </div>` : ""}
-        <details style="margin-top:5px">
-          <summary style="cursor:pointer;font-size:10.5px;color:var(--ink2)">More options…</summary>
-          <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:5px;margin-top:4px;font-size:10.5px">
-            <select data-rs-lrole="${idx}" style="width:100%">
+        <details style="margin-top:6px">
+          <summary style="cursor:pointer;font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">More options…</summary>
+          <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:6px;margin-top:5px;font-size:var(--dl-fs-label,12px)">
+            <select data-rs-lrole="${idx}" style="width:100%;height:var(--dl-ctl-h-sm,28px);font-size:var(--dl-fs-label,12px)">
               ${compRoles.map(rDef => `<option value="${esc(rDef.role)}" ${l.role === rDef.role ? "selected" : ""}>${esc(rDef.label)}</option>`).join("")}
             </select>
-            <select data-rs-lidx="${idx}" data-rs-lf="altDia" style="width:100%">
+            <select data-rs-lidx="${idx}" data-rs-lf="altDia" style="width:100%;height:var(--dl-ctl-h-sm,28px);font-size:var(--dl-fs-label,12px)">
               ${[0, 12, 16, 20, 25].map(d => `<option value="${d}" ${l.altDia === d ? "selected" : ""}>${d === 0 ? "Alt: None" : "Alt T" + d}</option>`).join("")}
             </select>
           </div>
@@ -4108,43 +4109,43 @@
         ? `⚫ ${(ap.points || []).length * (sg.mirror_x ? 2 : 1)} Dots${sg.mirror_x ? " (Mirrored L/R)" : ""}`
         : `${isDots ? "⚫ Dot Array" : "✏️ Custom Bar"}${sg.mirror_x ? " · Mirrored L/R" : ""}`;
       return `
-      <div class="dl-rs-lcard" style="border-color:#0284c7;background:var(--panel);padding:8px 9px">
+      <div class="dl-rs-lcard" style="border-color:#0284c7;background:var(--card,var(--panel,#ffffff));padding:8px 9px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-bottom:5px">
           <div style="display:flex;align-items:center;gap:6px;min-width:0">
             <span style="width:10px;height:10px;border-radius:50%;background:${esc(sg.color || "#06b6d4")};display:inline-block;flex-shrink:0"></span>
-            <b style="font-family:monospace;font-size:12px">${esc(sg.mark || `CS${sIdx + 1}`)}</b>
-            <span style="font-size:11.5px;font-weight:700;color:#0284c7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(sg.desc || "Custom Bar")}</span>
+            <b style="font-family:var(--mono,monospace);font-size:var(--dl-fs-label,12px)">${esc(sg.mark || `CS${sIdx + 1}`)}</b>
+            <span style="font-size:var(--dl-fs-label,12px);font-weight:700;color:#0284c7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(sg.desc || "Custom Bar")}</span>
           </div>
           <div style="display:flex;gap:4px;flex-shrink:0">
-            <button type="button" class="dl-rs-btn" style="padding:2px 6px;font-size:10.5px" data-rs-sg-edit="${sIdx}" title="Edit visually on Full-Screen Canvas">✏️</button>
-            <button type="button" class="dl-rs-btn" style="padding:2px 6px;font-size:10.5px" data-rs-sg-vis="${sIdx}" title="Show/Hide">${sg.visible !== false ? "👁" : "🚫"}</button>
-            <button type="button" class="dl-rs-btn" style="padding:2px 6px;font-size:10.5px;color:#dc2626" data-rs-sg-del="${sIdx}" title="Remove">✕</button>
+            <button type="button" class="dl-rs-btn" style="height:var(--dl-ctl-h-sm,28px);padding:0 7px;font-size:var(--dl-fs-label,12px)" data-rs-sg-edit="${sIdx}" title="Edit visually on Full-Screen Canvas">✏️</button>
+            <button type="button" class="dl-rs-btn" style="height:var(--dl-ctl-h-sm,28px);padding:0 7px;font-size:var(--dl-fs-label,12px)" data-rs-sg-vis="${sIdx}" title="Show/Hide">${sg.visible !== false ? "👁" : "🚫"}</button>
+            <button type="button" class="dl-rs-btn" style="height:var(--dl-ctl-h-sm,28px);padding:0 7px;font-size:var(--dl-fs-label,12px);color:var(--red,#dc2626)" data-rs-sg-del="${sIdx}" title="Remove">✕</button>
           </div>
         </div>
-        <div style="font-size:10.5px;color:#0369a1;margin-bottom:5px">${esc(kindBadge)}</div>
-        <div style="display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:5px;font-size:11px">
+        <div style="font-size:var(--dl-fs-label,12px);color:#0369a1;margin-bottom:5px">${esc(kindBadge)}</div>
+        <div style="display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:6px;font-size:var(--dl-fs-label,12px)">
           <div>
-            <span style="color:var(--ink2)">Dia</span>
-            <select data-rs-sg-idx="${sIdx}" data-rs-sg-f="dia_mm" style="width:100%">
+            <span style="color:var(--muted,var(--ink2,#475569));display:block;margin-bottom:2px">Dia</span>
+            <select data-rs-sg-idx="${sIdx}" data-rs-sg-f="dia_mm" style="width:100%;height:var(--dl-ctl-h-sm,28px);font-size:var(--dl-fs-label,12px)">
               ${[8, 10, 12, 16, 20, 25, 28, 32, 36].map(d => `<option value="${d}" ${Number(sg.dia_mm) === d ? "selected" : ""}>T${d}</option>`).join("")}
             </select>
           </div>
           ${ap.kind === "points" ? `
             <div style="grid-column:span 2;display:flex;align-items:flex-end">
-              <button type="button" class="dl-rs-btn" style="width:100%;padding:4px 8px;font-size:11px;border-color:#0284c7;color:#0369a1" data-rs-sg-edit="${sIdx}">⛶ Edit Dots on Full Screen</button>
+              <button type="button" class="dl-rs-btn" style="width:100%;height:var(--dl-ctl-h-sm,28px);padding:0 8px;font-size:var(--dl-fs-label,12px);border-color:#0284c7;color:#0369a1" data-rs-sg-edit="${sIdx}">⛶ Edit Dots</button>
             </div>
           ` : `
             <div>
-              <span style="color:var(--ink2)">Spacing Mode</span>
-              <select data-rs-sg-idx="${sIdx}" data-rs-sg-f="gap_mode" style="width:100%">
+              <span style="color:var(--muted,var(--ink2,#475569));display:block;margin-bottom:2px">Spacing Mode</span>
+              <select data-rs-sg-idx="${sIdx}" data-rs-sg-f="gap_mode" style="width:100%;height:var(--dl-ctl-h-sm,28px);font-size:var(--dl-fs-label,12px)">
                 <option value="gap" ${gMode === "gap" ? "selected" : ""}>Uniform c/c</option>
                 <option value="zoned_gap" ${gMode === "zoned_gap" ? "selected" : ""}>End / Mid</option>
                 <option value="count" ${gMode === "count" ? "selected" : ""}>Fixed Count</option>
               </select>
             </div>
             <div>
-              <span style="color:var(--ink2)">${gMode === "count" ? "Count" : "Spacing mm"}</span>
-              <input type="number" data-rs-sg-idx="${sIdx}" data-rs-sg-f="gap_val" value="${gVal}" min="1" max="450" step="${gMode === "count" ? 1 : 10}" style="width:100%"/>
+              <span style="color:var(--muted,var(--ink2,#475569));display:block;margin-bottom:2px">${gMode === "count" ? "Count" : "Spacing mm"}</span>
+              <input type="number" data-rs-sg-idx="${sIdx}" data-rs-sg-f="gap_val" value="${gVal}" min="1" max="450" step="${gMode === "count" ? 1 : 10}" style="width:100%;height:var(--dl-ctl-h-sm,28px);font-size:var(--dl-fs-label,12px)"/>
             </div>
           `}
         </div>
@@ -4183,15 +4184,15 @@
           : (zTag.includes("CRASH BARRIER")
             ? "background:#ecfdf5;color:#047857;border:1px solid #6ee7b7"
             : "background:#eff6ff;color:#1d4ed8;border:1px solid #93c5fd"));
-      return ` <span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:9.5px;font-weight:800;margin-left:4px;${st}">${zTag.includes("PRESTRESSED") ? "⚡ " : ""}${esc(zTag)}</span>`;
+      return ` <span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:var(--dl-fs-micro,11px);font-weight:800;margin-left:4px;${st}">${zTag.includes("PRESTRESSED") ? "⚡ " : ""}${esc(zTag)}</span>`;
     };
 
     // 5. BBS Table Rows (with Prestressed HTS vs Precast Girder vs Cast-in-Situ Deck zone tags!)
     const bbsRowsHtml = eng.bbsRows.map(rRow => `
-      <tr ${rRow.steelClass === "PRESTRESSED_HTS" ? 'style="background:#fdf4ff"' : ""}>
+      <tr ${rRow.steelClass === "PRESTRESSED_HTS" ? 'style="background:rgba(217,70,239,0.08)"' : ""}>
         <td><b>${esc(rRow.mark)}</b></td>
         <td>${esc(rRow.desc)}${_zoneBadgeHtml(rRow.zoneTag)}</td>
-        <td>${shapeMiniSvg(rRow.shape)}<div style="font-size:10px;color:var(--ink2)">${esc(rRow.shape)}</div></td>
+        <td>${shapeMiniSvg(rRow.shape)}<div style="font-size:var(--dl-fs-micro,11px);color:var(--muted,var(--ink2,#475569))">${esc(rRow.shape)}</div></td>
         <td><b style="${rRow.steelClass === "PRESTRESSED_HTS" ? "color:#a21caf" : ""}">${esc(rRow.diaLabel)}</b></td>
         <td class="num">${rRow.count}</td>
         <td class="num">${esc(rRow.spacingLabel)}</td>
@@ -4220,17 +4221,17 @@
           <button type="button" class="dl-rs-btn dl-rs-btn-back" id="rs-btn-back-bridge">&larr; Design</button>
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(comp.short || comp.name)}</span>
           ${(compRep && compRep.chosenTpl)
-            ? `<span class="m-badge" style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;white-space:nowrap" title="${esc(compRep.chosenTpl.name || compRep.chosenTpl.id)}">${compRep.mode === "default" ? "★ Default" : (compRep.mode === "auto_optimized" ? "✓ Tuned" : (compRep.mode === "auto" ? "⚡ Auto" : "✓ Active"))} · ${esc(compRep.chosenTpl.id)}</span>`
+            ? `<span class="m-badge" style="background:var(--amberSoft,#fef3c7);color:var(--amber,#92400e);border:1px solid var(--amber,#f59e0b);white-space:nowrap" title="${esc(compRep.chosenTpl.name || compRep.chosenTpl.id)}">${compRep.mode === "default" ? "★ Default" : (compRep.mode === "auto_optimized" ? "✓ Tuned" : (compRep.mode === "auto" ? "⚡ Auto" : "✓ Active"))} · ${esc(compRep.chosenTpl.id)}</span>`
             : ""}
           <span class="m-badge ok" id="rs-hdr-steel-badge" style="white-space:nowrap">${esc(totalBridgeSteelStr)}</span>
         </div>
         <div class="dl-rs-btns">
           <input type="file" id="rs-inp-lsp-file" accept=".lsp,.txt,.zip" style="display:none"/>
-          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-manage-bundle" title="Add or manage Paired Component Template Bundle (1× 3D + 2–3 Live-Synced 2D Sheets)">➕ Add / Manage Bundle (3D+2D)</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#6d28d9;background:#f5f3ff;font-weight:700" title="Import 3D .LSP or Complete 3D .ZIP Pack">📥 Import 3D</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-exp-complete-3d-zip" style="border-color:#0369a1;color:#0369a1;background:#f0f9ff;font-weight:700" title="Export Complete All-Components 3D Templates (.ZIP)">📦 Export 3D</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-exp-dxf" style="border-color:#b45309;color:#92400e;background:#fffbeb;font-weight:700" title="Export 3D-Synced 2D Multi-View AutoCAD .DXF">📐 2D .DXF</button>
-          <button type="button" class="dl-rs-btn" id="rs-btn-jump-checks" style="border-color:#0f766e;color:#0f766e;font-weight:700" title="Open Dedicated Preliminary / Post-MIDAS Concrete & Steel Check Panel">🔍 Checks Panel ↗</button>
+          <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-manage-bundle" title="Add or manage Paired Component Template Bundle (1× 3D + 2–3 Live-Synced 2D Sheets)">➕ Bundle (3D+2D)</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-imp-lsp" style="border-color:#7c3aed;color:#7c3aed;font-weight:700" title="Import 3D .LSP or Complete 3D .ZIP Pack">📥 Import 3D</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-complete-3d-zip" style="border-color:#0369a1;color:#0369a1;font-weight:700" title="Export Complete All-Components 3D Templates (.ZIP)">📦 Export 3D</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-exp-dxf" style="border-color:var(--amber,#b45309);color:var(--amber,#92400e);font-weight:700" title="Export 3D-Synced 2D Multi-View AutoCAD .DXF">📐 2D .DXF</button>
+          <button type="button" class="dl-rs-btn" id="rs-btn-jump-checks" style="border-color:var(--green,#0f766e);color:var(--green,#0f766e);font-weight:700" title="Open Dedicated Preliminary / Post-MIDAS Concrete & Steel Check Panel">🔍 Checks ↗</button>
         </div>
       </div>
 
@@ -4274,7 +4275,7 @@
           <div id="rs-view-3d" style="${state.activeView === "3d" ? "" : "display:none"}">
             <div class="dl-rs-3dhost" id="rs-three-host"></div>
             <div class="dl-rs-legend" id="rs-live-legend">
-              <span style="font-size:11.5px;font-weight:700;color:var(--ink2)">3D Bars (${steelSplitTxt} · ${eng.ratioKgM3.toFixed(1)} kg/m³ · <b style="color:${eng.ircOk ? "#059669" : "#d97706"}">${eng.ircOk ? "IRC:112 PASS" : "CHECK"}</b>):</span>
+              <span style="font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--muted,var(--ink2,#475569))">3D Bars (${steelSplitTxt} · ${eng.ratioKgM3.toFixed(1)} kg/m³ · <b style="color:${eng.ircOk ? "var(--green,#059669)" : "var(--amber,#d97706)"}">${eng.ircOk ? "IRC:112 PASS" : "CHECK"}</b>):</span>
               ${legendHtml}
             </div>
           </div>
@@ -4288,17 +4289,17 @@
               if (state.activeView !== "decision") return "";
               if (state.decisionBoardLoading) {
                 return `<div class="dl-rs-decision-wrap" style="text-align:center;padding:32px 16px">
-                  <div style="font-size:14px;font-weight:800;color:#0f2b46">⏳ Checking every bar of every active bridge component (MIDAS NX / IRC:112)...</div>
-                  <div style="font-size:12px;color:var(--ink2);margin-top:6px">Comparing Ast_provided vs Ast_required to flag MORE steel (excess) and LESS steel (deficit).</div>
+                  <div style="font-size:var(--dl-fs-subhead,14px);font-weight:800;color:var(--text,var(--ink,#0f172a))">⏳ Checking all active bridge bars (IRC:112)...</div>
                 </div>`;
               }
               const db = state.decisionBoardResult;
               if (!db || !db.ok || !Array.isArray(db.rows)) {
-                return `<div class="dl-rs-decision-wrap" style="text-align:center;padding:28px 16px">
-                  <div style="font-size:14px;font-weight:800;margin-bottom:8px">📊 One-Place All-Components Steel Decision Board</div>
-                  <div style="font-size:12px;color:var(--ink2);margin-bottom:12px">Checks every bar of every active component for MORE steel (can reduce dia/spacing) or LESS steel (must increase), with 3D colour, bar code &amp; 1-click Apply.</div>
-                  <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-run-decision-board">▶ Run All-Components Bar Steel Check</button>
-                  <button type="button" class="dl-rs-btn" id="rs-btn-custom-bar" style="border-color:#7c3aed;color:#6d28d9;font-weight:700" title="Manual dia / spacing / both change with live IRC re-check, and a new 3D template auto-set as default">✎ Manual Bar Change (Dia / Spacing / Both)</button>
+                return `<div class="dl-rs-decision-wrap" style="text-align:center;padding:24px 16px">
+                  <div style="font-size:var(--dl-fs-subhead,14px);font-weight:800;margin-bottom:10px;color:var(--text,var(--ink,#0f172a))">📊 Steel Decision Board <span title="Checks every bar across active bridge components for LESS steel (deficit) or MORE steel (excess) with 1-click Apply." style="cursor:help;font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">(?)</span></div>
+                  <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+                    <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-run-decision-board">▶ Run Steel Check</button>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-custom-bar" style="border-color:#7c3aed;color:#7c3aed;font-weight:700" title="Manual dia / spacing change with live IRC re-check and auto-saved default">✎ Manual Bar Change</button>
+                  </div>
                 </div>`;
               }
               const s = db.summary || {};
@@ -4319,85 +4320,85 @@
                     : (r.status === "LOCKED"
                       ? `<span class="dl-rs-status-lock">⚡ PT LOCKED</span>`
                       : `<span class="dl-rs-status-opt">🟢 OPTIMAL</span>`));
-                const rowBg = r.status === "LESS" ? "background:rgba(254,226,226,0.35)" : (r.status === "MORE" ? "background:rgba(254,243,199,0.28)" : "");
+                const rowBg = r.status === "LESS" ? "background:rgba(220,38,38,0.08)" : (r.status === "MORE" ? "background:rgba(217,119,6,0.08)" : "");
                 const isBusy = state.decisionApplyingId === r.row_id;
                 const actBtn = r.proposed_action
-                  ? `<button type="button" class="dl-rs-btn ${r.status === "LESS" ? "dl-rs-btn-pri" : ""}" data-rs-apply-bar="${esc(r.row_id)}" ${isBusy ? "disabled" : ""} style="${r.status === "LESS" ? "background:#dc2626;border-color:#dc2626;color:#fff" : "border-color:#0f766e;color:#0f766e;background:#ecfdf5;font-weight:700"};padding:4px 9px;font-size:11px;white-space:nowrap">${isBusy ? "⏳..." : esc(r.button_label)}</button>`
-                  : `<span style="font-size:11px;color:#15803d;font-weight:700">${esc(r.button_label)}</span>`;
+                  ? `<button type="button" class="dl-rs-btn ${r.status === "LESS" ? "dl-rs-btn-pri" : ""}" data-rs-apply-bar="${esc(r.row_id)}" ${isBusy ? "disabled" : ""} style="${r.status === "LESS" ? "background:var(--red,#dc2626);border-color:var(--red,#dc2626);color:#ffffff" : "border-color:var(--green,#0f766e);color:var(--green,#0f766e);background:var(--greenSoft,#ecfdf5);font-weight:700"};height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px);white-space:nowrap">${isBusy ? "⏳..." : esc(r.button_label)}</button>`
+                  : `<span style="font-size:var(--dl-fs-label,12px);color:var(--green,#15803d);font-weight:700">${esc(r.button_label)}</span>`;
                 return `<tr style="${rowBg}">
                   <td style="min-width:130px">
-                    <div style="font-weight:800;color:#0f2b46">${esc(r.component_name)}</div>
-                    <div style="font-size:11px;color:var(--ink2)">${esc(r.part_desc)}</div>
+                    <div style="font-weight:800;color:var(--text,var(--ink,#0f172a))">${esc(r.component_name)}</div>
+                    <div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">${esc(r.part_desc)}</div>
                   </td>
                   <td style="white-space:nowrap">
                     <button type="button" class="dl-rs-color-pill" data-rs-jump-comp="${esc(r.component)}" data-rs-jump-bcomp="${esc(r.bridge_component)}" title="Click to view this bar in 3D">
                       <span class="dl-rs-color-dot" style="background:${esc(r.color_hex)}"></span>
                       <span>${esc(r.color_name)}</span>
-                      <code style="background:#f1f5f9;padding:1px 5px;border-radius:4px;color:#0f172a">${esc(r.mark)}</code>
+                      <code style="background:var(--bg,var(--paper,#f1f5f9));padding:1px 5px;border-radius:4px;color:var(--text,var(--ink,#0f172a))">${esc(r.mark)}</code>
                     </button>
                   </td>
                   <td style="white-space:nowrap">
-                    <div style="font-weight:700;font-family:monospace">${esc(r.current_provision)}</div>
-                    <div style="font-size:10.5px;color:var(--ink2)">Prov ${r.ast_prov} / Req ${r.ast_req} ${esc(r.unit)}</div>
+                    <div style="font-weight:700;font-family:var(--mono,monospace)">${esc(r.current_provision)}</div>
+                    <div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">Prov ${r.ast_prov} / Req ${r.ast_req} ${esc(r.unit)}</div>
                   </td>
                   <td style="white-space:nowrap">
                     ${stBadge}
-                    <div style="font-size:10.5px;font-family:monospace;margin-top:2px;color:${r.dc > 1 ? "#dc2626" : (r.status === "MORE" ? "#b45309" : "#15803d")}">D/C: ${Math.round(Number(r.dc || 0) * 100)}% (${r.excess_pct >= 0 ? "+" : ""}${r.excess_pct}%)</div>
+                    <div style="font-size:var(--dl-fs-label,12px);font-family:var(--mono,monospace);margin-top:2px;color:${r.dc > 1 ? "var(--red,#dc2626)" : (r.status === "MORE" ? "var(--amber,#b45309)" : "var(--green,#15803d)")}">D/C: ${Math.round(Number(r.dc || 0) * 100)}% (${r.excess_pct >= 0 ? "+" : ""}${r.excess_pct}%)</div>
                   </td>
-                  <td style="font-size:11.5px;line-height:1.38;color:#1e293b;max-width:390px">${esc(r.decision_statement)}</td>
+                  <td style="font-size:var(--dl-fs-body,13px);line-height:1.38;color:var(--text,var(--ink,#0f172a));max-width:390px">${esc(r.decision_statement)}</td>
                   <td style="text-align:right;white-space:nowrap">${actBtn}</td>
                 </tr>`;
-              }).join("") : `<tr><td colspan="6" style="text-align:center;padding:18px;color:var(--ink2)">No bars match the selected filter.</td></tr>`;
+              }).join("") : `<tr><td colspan="6" style="text-align:center;padding:18px;color:var(--muted,var(--ink2,#475569))">No bars match the selected filter.</td></tr>`;
 
               return `<div class="dl-rs-decision-wrap">
                 <div class="dl-rs-decision-kpis">
                   <div class="dl-rs-decision-kpi">
-                    <div style="font-size:10.5px;color:var(--ink2);font-weight:700">ACTIVE BRIDGE BARS</div>
-                    <div style="font-size:17px;font-weight:900;color:#0f2b46">${s.total_bars_checked || 0} <span style="font-size:11px;font-weight:600;color:var(--ink2)">across ${s.active_components || 0} comps</span></div>
+                    <div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569));font-weight:700">ACTIVE BARS</div>
+                    <div style="font-size:17px;font-weight:900;color:var(--text,var(--ink,#0f172a))">${s.total_bars_checked || 0} <span style="font-size:var(--dl-fs-label,12px);font-weight:600;color:var(--muted,var(--ink2,#475569))">(${s.active_components || 0} comps)</span></div>
                   </div>
-                  <div class="dl-rs-decision-kpi" style="border-color:#fca5a5;background:#fef2f2">
-                    <div style="font-size:10.5px;color:#991b1b;font-weight:800">🔴 LESS STEEL (DEFICIT)</div>
-                    <div style="font-size:17px;font-weight:900;color:#dc2626">${s.less_steel_count || 0} <span style="font-size:11px;font-weight:600">bars need upgrade</span></div>
+                  <div class="dl-rs-decision-kpi" style="border-color:var(--red,#fca5a5);background:var(--redSoft,#fef2f2)">
+                    <div style="font-size:var(--dl-fs-label,12px);color:var(--red,#991b1b);font-weight:800">🔴 LESS STEEL</div>
+                    <div style="font-size:17px;font-weight:900;color:var(--red,#dc2626)">${s.less_steel_count || 0} <span style="font-size:var(--dl-fs-label,12px);font-weight:600">upgrade</span></div>
                   </div>
-                  <div class="dl-rs-decision-kpi" style="border-color:#fcd34d;background:#fffbeb">
-                    <div style="font-size:10.5px;color:#92400e;font-weight:800">🟡 MORE STEEL (EXCESS)</div>
-                    <div style="font-size:17px;font-weight:900;color:#b45309">${s.more_steel_count || 0} <span style="font-size:11px;font-weight:600">can save ${(s.potential_savings_kg || 0).toFixed(0)} kg</span></div>
+                  <div class="dl-rs-decision-kpi" style="border-color:var(--amber,#fcd34d);background:var(--amberSoft,#fffbeb)">
+                    <div style="font-size:var(--dl-fs-label,12px);color:var(--amber,#92400e);font-weight:800">🟡 MORE STEEL</div>
+                    <div style="font-size:17px;font-weight:900;color:var(--amber,#b45309)">${s.more_steel_count || 0} <span style="font-size:var(--dl-fs-label,12px);font-weight:600">save ${(s.potential_savings_kg || 0).toFixed(0)} kg</span></div>
                   </div>
-                  <div class="dl-rs-decision-kpi" style="border-color:#86efac;background:#f0fdf4">
-                    <div style="font-size:10.5px;color:#166534;font-weight:800">🟢 OPTIMAL / SAFE</div>
-                    <div style="font-size:17px;font-weight:900;color:#15803d">${s.optimal_count || 0} <span style="font-size:11px;font-weight:600">bars optimal</span></div>
+                  <div class="dl-rs-decision-kpi" style="border-color:var(--green,#86efac);background:var(--greenSoft,#f0fdf4)">
+                    <div style="font-size:var(--dl-fs-label,12px);color:var(--green,#166534);font-weight:800">🟢 OPTIMAL</div>
+                    <div style="font-size:17px;font-weight:900;color:var(--green,#15803d)">${s.optimal_count || 0} <span style="font-size:var(--dl-fs-label,12px);font-weight:600">bars</span></div>
                   </div>
                 </div>
 
-                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper)">
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding:8px 10px;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:8px;background:var(--bg,var(--paper,#f8fafc))">
                   <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
-                    <button type="button" class="dl-rs-btn ${state.decisionFilterStatus === "ALL" ? "dl-rs-btn-pri" : ""}" data-rs-dec-filter="ALL" style="padding:4px 8px;font-size:11px">All (${allRows.length})</button>
-                    <button type="button" class="dl-rs-btn ${state.decisionFilterStatus === "LESS" ? "dl-rs-btn-pri" : ""}" data-rs-dec-filter="LESS" style="padding:4px 8px;font-size:11px;border-color:#fca5a5;color:#991b1b">🔴 Less (${s.less_steel_count || 0})</button>
-                    <button type="button" class="dl-rs-btn ${state.decisionFilterStatus === "MORE" ? "dl-rs-btn-pri" : ""}" data-rs-dec-filter="MORE" style="padding:4px 8px;font-size:11px;border-color:#fcd34d;color:#92400e">🟡 More (${s.more_steel_count || 0})</button>
-                    <button type="button" class="dl-rs-btn ${state.decisionFilterStatus === "OPTIMAL" ? "dl-rs-btn-pri" : ""}" data-rs-dec-filter="OPTIMAL" style="padding:4px 8px;font-size:11px;border-color:#86efac;color:#166534">🟢 Optimal (${s.optimal_count || 0})</button>
-                    <select id="rs-dec-comp-filter" style="height:28px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;font-size:11.5px;background:#fff">
+                    <button type="button" class="dl-rs-btn ${state.decisionFilterStatus === "ALL" ? "dl-rs-btn-pri" : ""}" data-rs-dec-filter="ALL" style="height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px)">All (${allRows.length})</button>
+                    <button type="button" class="dl-rs-btn ${state.decisionFilterStatus === "LESS" ? "dl-rs-btn-pri" : ""}" data-rs-dec-filter="LESS" style="height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px);border-color:var(--red,#fca5a5);color:var(--red,#991b1b)">🔴 Less (${s.less_steel_count || 0})</button>
+                    <button type="button" class="dl-rs-btn ${state.decisionFilterStatus === "MORE" ? "dl-rs-btn-pri" : ""}" data-rs-dec-filter="MORE" style="height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px);border-color:var(--amber,#fcd34d);color:var(--amber,#92400e)">🟡 More (${s.more_steel_count || 0})</button>
+                    <button type="button" class="dl-rs-btn ${state.decisionFilterStatus === "OPTIMAL" ? "dl-rs-btn-pri" : ""}" data-rs-dec-filter="OPTIMAL" style="height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px);border-color:var(--green,#86efac);color:var(--green,#166534)">🟢 Optimal (${s.optimal_count || 0})</button>
+                    <select id="rs-dec-comp-filter" style="height:var(--dl-ctl-h-sm,28px);min-height:0;padding:0 8px;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:6px;font-size:var(--dl-fs-label,12px);background:var(--card,var(--panel,#ffffff));color:var(--text,var(--ink,#0f172a))">
                       <option value="ALL">All Components</option>
                       ${compOpts}
                     </select>
                   </div>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-                    ${(s.less_steel_count || 0) > 0 ? `<button type="button" class="dl-rs-btn" id="rs-btn-fix-all-less" style="background:#dc2626;border-color:#dc2626;color:#fff;font-weight:700;padding:4px 9px;font-size:11px">🔴 Fix All Less (${s.less_steel_count})</button>` : ""}
-                    ${(s.more_steel_count || 0) > 0 ? `<button type="button" class="dl-rs-btn" id="rs-btn-reduce-all-more" style="background:#0f766e;border-color:#0f766e;color:#fff;font-weight:700;padding:4px 9px;font-size:11px">💰 Reduce All More (${s.more_steel_count})</button>` : ""}
-                    <button type="button" class="dl-rs-btn" id="rs-btn-revert-all-dec" style="padding:4px 9px;font-size:11px">↺ Revert All to Standard</button>
-                    <button type="button" class="dl-rs-btn" id="rs-btn-run-decision-board" style="padding:4px 9px;font-size:11px">↻ Re-Check</button>
+                    ${(s.less_steel_count || 0) > 0 ? `<button type="button" class="dl-rs-btn" id="rs-btn-fix-all-less" style="background:var(--red,#dc2626);border-color:var(--red,#dc2626);color:#ffffff;font-weight:700;height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px)">🔴 Fix Less (${s.less_steel_count})</button>` : ""}
+                    ${(s.more_steel_count || 0) > 0 ? `<button type="button" class="dl-rs-btn" id="rs-btn-reduce-all-more" style="background:var(--green,#0f766e);border-color:var(--green,#0f766e);color:var(--green-ink,#ffffff);font-weight:700;height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px)">💰 Trim More (${s.more_steel_count})</button>` : ""}
+                    <button type="button" class="dl-rs-btn" id="rs-btn-revert-all-dec" style="height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px)">↺ Revert</button>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-run-decision-board" style="height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px)">↻ Re-Check</button>
                   </div>
                 </div>
 
-                <div style="overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:#fff">
+                <div style="overflow-x:auto;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:8px;background:var(--card,var(--panel,#ffffff))">
                   <table class="dl-rs-decision-tbl">
                     <thead>
                       <tr>
-                        <th>Component &amp; Bar Part</th>
-                        <th>3D Colour &amp; Code</th>
+                        <th>Component &amp; Bar</th>
+                        <th>3D Colour &amp; Mark</th>
                         <th>Current Bar</th>
                         <th>Status / D/C</th>
-                        <th>Clear Decision Statement (More / Less Check)</th>
-                        <th style="text-align:right">Click to Apply</th>
+                        <th>Decision</th>
+                        <th style="text-align:right">Action</th>
                       </tr>
                     </thead>
                     <tbody>${rowsHtml}</tbody>
@@ -4415,8 +4416,8 @@
               <tbody>
                 ${bbsRowsHtml}
                 ${eng.ptStrandKg > 0.1 ? `
-                  <tr style="background:#f8fafc"><td colspan="8" style="text-align:right"><b>SUBTOTAL — UNTENSIONED HYSD (Fe500D) STEEL (kg)</b></td><td class="num"><b>${eng.hysdSteelKg.toFixed(2)}</b></td></tr>
-                  <tr style="background:#fdf4ff"><td colspan="8" style="text-align:right;color:#86198f"><b>SUBTOTAL — ⚡ PRESTRESSED HTS LRPC STRANDS (IS:14268) (kg)</b></td><td class="num" style="color:#86198f"><b>${eng.ptStrandKg.toFixed(2)}</b></td></tr>
+                  <tr style="background:var(--bg,var(--paper,#f8fafc))"><td colspan="8" style="text-align:right"><b>SUBTOTAL — UNTENSIONED HYSD (Fe500D) STEEL (kg)</b></td><td class="num"><b>${eng.hysdSteelKg.toFixed(2)}</b></td></tr>
+                  <tr style="background:rgba(217,70,239,0.08)"><td colspan="8" style="text-align:right;color:#a21caf"><b>SUBTOTAL — ⚡ PRESTRESSED HTS LRPC STRANDS (IS:14268) (kg)</b></td><td class="num" style="color:#a21caf"><b>${eng.ptStrandKg.toFixed(2)}</b></td></tr>
                 ` : ""}
                 <tr><td colspan="8" style="text-align:right"><b>TOTAL COMPONENT STEEL WEIGHT (HYSD + PT) (kg)</b></td><td class="num"><b>${eng.totalSteelKg.toFixed(2)}</b></td></tr>
               </tbody>
@@ -4436,60 +4437,60 @@
                 const baseId = activeAutoOverlay.base_template_id || "Standard";
                 const optKg = activeAutoOverlay.totalSteelKg || 0;
                 const chgs = activeAutoOverlay.tunedChanges || [];
-                return `<div style="margin-bottom:10px;padding:9px 12px;border:1px solid #86efac;background:#f0fdf4;border-radius:8px;font-size:11.5px;color:#14532d">
+                return `<div style="margin-bottom:10px;padding:9px 12px;border:1px solid var(--green,#86efac);background:var(--greenSoft,#f0fdf4);border-radius:8px;font-size:var(--dl-fs-label,12px);color:var(--text,var(--ink,#14532d))">
                   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-                    <div><b>✓ Engineer-Applied Option Active</b> · Base Standard Template: <code>${esc(baseId)}</code> (${optKg} kg) <span style="margin-left:6px;padding:2px 6px;border-radius:4px;background:#dcfce7;border:1px solid #86efac;font-size:10.5px">🛡 54 Standard Templates 100% Untouched</span></div>
-                    <button type="button" class="dl-rs-btn" id="rs-btn-reset-auto-opt" style="padding:3px 8px;font-size:11px">↺ Revert to Pure Standard</button>
+                    <div><b>✓ Tuned Option Active</b> · Base <code>${esc(baseId)}</code> (${optKg} kg) <span title="54 standard built-in templates remain untouched." style="cursor:help;opacity:.75">(?)</span></div>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-reset-auto-opt" style="height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px)">↺ Revert Standard</button>
                   </div>
-                  ${chgs.length ? `<div style="margin-top:4px;font-family:monospace;font-size:11px;color:#166534"><b>Applied Changes:</b> ${chgs.map(c => esc(c)).join(" · ")}</div>` : ""}
+                  ${chgs.length ? `<div style="margin-top:4px;font-family:var(--mono,monospace);font-size:var(--dl-fs-label,12px);color:var(--green,#166534)">${chgs.map(c => esc(c)).join(" · ")}</div>` : ""}
                 </div>`;
               })() : "";
 
               const optionsPickerHtml = (aor && Array.isArray(aor.options) && aor.options.length) ? `
-                <div style="margin-bottom:12px;padding:10px 12px;border:1px solid #93c5fd;background:#eff6ff;border-radius:8px;font-size:11.5px;color:#1e3a8a">
-                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px">
+                <div style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--border,var(--line,#93c5fd));background:var(--bg,var(--paper,#eff6ff));border-radius:8px;font-size:var(--dl-fs-label,12px);color:var(--text,var(--ink,#1e3a8a))">
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px">
                     <div>
-                      <b>⚡ Recommended Options — Template / Bar Dia / Spacing ONLY (Proposal-Only)</b>
-                      <div style="font-size:11px;color:#1d4ed8">Standard Baseline: <code>${esc(aor.baseline.template_id)}</code> (${aor.baseline.total_steel_kg} kg · D/C ${Math.round(Number(aor.baseline.worst_dc || 0) * 100)}%) · Nothing is applied until you click <b>✓ Apply Option</b>.</div>
+                      <b>⚡ Auto-Opt Options</b> · Base <code>${esc(aor.baseline.template_id)}</code> (${aor.baseline.total_steel_kg} kg · D/C ${Math.round(Number(aor.baseline.worst_dc || 0) * 100)}%)
+                      <span title="Proposal-only: standard templates stay untouched until you click Apply." style="cursor:help;opacity:.75">(?)</span>
                     </div>
-                    ${aor.standard_already_optimal ? `<span style="padding:3px 8px;border-radius:5px;background:#dcfce7;border:1px solid #86efac;color:#166534;font-weight:700;font-size:11px">✓ Pure Standard Already Optimal</span>` : `<span style="padding:3px 8px;border-radius:5px;background:#dbeafe;border:1px solid #93c5fd;color:#1e40af;font-weight:700;font-size:11px">🛡 54 Standard Templates Untouched</span>`}
+                    <span class="m-badge ${aor.standard_already_optimal ? "ok" : ""}" style="font-size:var(--dl-fs-micro,11px)">${aor.standard_already_optimal ? "✓ Standard Optimal" : "🛡 Proposal-Only"}</span>
                   </div>
-                  <table class="tbl" style="background:#fff">
+                  <table class="tbl" style="background:var(--card,var(--panel,#ffffff))">
                     <thead>
-                      <tr><th>#</th><th>Recommended Option</th><th>Allowed Lever</th><th>Changes (Template / Dia / Spacing)</th><th class="num">Steel (kg)</th><th class="num">vs Std</th><th class="num">D/C</th><th>Action</th></tr>
+                      <tr><th>#</th><th>Option</th><th>Lever</th><th>Changes</th><th class="num">Steel (kg)</th><th class="num">vs Std</th><th class="num">D/C</th><th>Action</th></tr>
                     </thead>
                     <tbody>
                       ${aor.options.map((opt, idx) => `<tr>
                         <td class="mono">${opt.rank || (idx + 1)}</td>
-                        <td><b>${esc(opt.base_template_name || opt.name)}</b><div style="font-size:10.5px;color:var(--ink2)"><code>${esc(opt.base_template_id)}</code></div></td>
-                        <td><span style="padding:2px 6px;border-radius:4px;font-size:10.5px;font-weight:700;background:${opt.is_tuned ? "#fef3c7" : "#dcfce7"};color:${opt.is_tuned ? "#92400e" : "#166534"}">${esc(opt.change_scope || "Template")}</span></td>
-                        <td style="font-size:11px">${(opt.tuned_changes && opt.tuned_changes.length) ? esc(opt.tuned_changes.join(" · ")) : "Pure Standard Template (No variable change)"}</td>
+                        <td><b>${esc(opt.base_template_name || opt.name)}</b><div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))"><code>${esc(opt.base_template_id)}</code></div></td>
+                        <td><span style="padding:2px 6px;border-radius:4px;font-size:var(--dl-fs-micro,11px);font-weight:700;background:${opt.is_tuned ? "var(--amberSoft,#fef3c7)" : "var(--greenSoft,#dcfce7)"};color:${opt.is_tuned ? "var(--amber,#92400e)" : "var(--green,#166534)"}">${esc(opt.change_scope || "Template")}</span></td>
+                        <td style="font-size:var(--dl-fs-label,12px)">${(opt.tuned_changes && opt.tuned_changes.length) ? esc(opt.tuned_changes.join(" · ")) : "Standard Template"}</td>
                         <td class="num mono"><b>${Number(opt.total_steel_kg || 0).toFixed(1)}</b></td>
-                        <td class="num mono" style="color:${Number(opt.steel_saved_pct || 0) > 0 ? "#15803d" : "#475569"};font-weight:700">${Number(opt.steel_saved_pct || 0) > 0 ? `-${Number(opt.steel_saved_pct).toFixed(1)}%` : "0%"}</td>
-                        <td class="num mono"><b style="color:${opt.all_pass ? "#15803d" : "#dc2626"}">${Math.round(Number(opt.worst_dc || 0) * 100)}%</b></td>
-                        <td><button type="button" class="dl-rs-btn dl-rs-btn-pri" data-rs-apply-opt="${idx}" style="padding:3px 9px;font-size:11px">✓ Apply Option</button></td>
+                        <td class="num mono" style="color:${Number(opt.steel_saved_pct || 0) > 0 ? "var(--green,#15803d)" : "var(--muted,var(--ink2,#475569))"};font-weight:700">${Number(opt.steel_saved_pct || 0) > 0 ? `-${Number(opt.steel_saved_pct).toFixed(1)}%` : "0%"}</td>
+                        <td class="num mono"><b style="color:${opt.all_pass ? "var(--green,#15803d)" : "var(--red,#dc2626)"}">${Math.round(Number(opt.worst_dc || 0) * 100)}%</b></td>
+                        <td><button type="button" class="dl-rs-btn dl-rs-btn-pri" data-rs-apply-opt="${idx}" style="height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px)">✓ Apply</button></td>
                       </tr>`).join("")}
                     </tbody>
                   </table>
                 </div>` : "";
 
               const bridgeProposalsHtml = bProp ? `
-                <div style="margin-bottom:12px;padding:10px 12px;border:1px solid #86efac;background:#f0fdf4;border-radius:8px;font-size:11.5px;color:#14532d">
+                <div style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--green,#86efac);background:var(--greenSoft,#f0fdf4);border-radius:8px;font-size:var(--dl-fs-label,12px);color:var(--text,var(--ink,#14532d))">
                   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px">
-                    <div><b>⚡ Full Bridge Option Proposals (${bProp.components_optimized} Components · Proposal-Only)</b> · Potential Savings: <b>${bProp.total_saved_kg} kg (${bProp.total_saved_pct}%)</b> if applied</div>
-                    <button type="button" class="dl-rs-btn" id="rs-btn-dismiss-bprop" style="padding:2px 8px;font-size:10.5px">✕ Hide</button>
+                    <div><b>⚡ Bridge Proposals (${bProp.components_optimized})</b> · Save <b>${bProp.total_saved_kg} kg (${bProp.total_saved_pct}%)</b> <span title="Proposal-only across all bridge components." style="cursor:help;opacity:.75">(?)</span></div>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-dismiss-bprop" style="height:var(--dl-ctl-h-sm,28px);padding:0 8px;font-size:var(--dl-fs-label,12px)">✕ Hide</button>
                   </div>
-                  <table class="tbl" style="background:#fff">
-                    <thead><tr><th>Component</th><th>Recommended Base</th><th>Lever</th><th>Changes (Template / Dia / Spacing)</th><th class="num">Std → Opt (kg)</th><th class="num">D/C</th><th>Action</th></tr></thead>
+                  <table class="tbl" style="background:var(--card,var(--panel,#ffffff))">
+                    <thead><tr><th>Component</th><th>Base</th><th>Lever</th><th>Changes</th><th class="num">Std → Opt (kg)</th><th class="num">D/C</th><th>Action</th></tr></thead>
                     <tbody>
                       ${bProp.components.map((c, idx) => `<tr>
                         <td><b>${esc(c.component)}</b></td>
                         <td class="mono">${esc(c.base_template_id)}</td>
-                        <td><span style="padding:2px 5px;border-radius:4px;font-size:10px;font-weight:700;background:#dbeafe;color:#1e40af">${esc(c.change_scope || "Template")}</span></td>
-                        <td style="font-size:11px">${(c.tuned_changes && c.tuned_changes.length) ? esc(c.tuned_changes.join(" · ")) : "Pure Standard Optimal"}</td>
+                        <td><span style="padding:2px 6px;border-radius:4px;font-size:var(--dl-fs-micro,11px);font-weight:700;background:var(--bg,var(--paper,#dbeafe));color:var(--text,var(--ink,#1e40af))">${esc(c.change_scope || "Template")}</span></td>
+                        <td style="font-size:var(--dl-fs-label,12px)">${(c.tuned_changes && c.tuned_changes.length) ? esc(c.tuned_changes.join(" · ")) : "Std Optimal"}</td>
                         <td class="num mono">${Number(c.baseline_kg || 0).toFixed(0)} → <b>${Number(c.optimized_kg || 0).toFixed(0)}</b></td>
                         <td class="num mono">${Math.round(Number(c.worst_dc || 0) * 100)}%</td>
-                        <td>${c.standard_already_optimal ? `<span style="color:#15803d;font-weight:700;font-size:11px">✓ Std Optimal</span>` : `<button type="button" class="dl-rs-btn dl-rs-btn-pri" data-rs-apply-bopt="${idx}" style="padding:2px 8px;font-size:11px">✓ Apply</button>`}</td>
+                        <td>${c.standard_already_optimal ? `<span style="color:var(--green,#15803d);font-weight:700;font-size:var(--dl-fs-label,12px)">✓ Optimal</span>` : `<button type="button" class="dl-rs-btn dl-rs-btn-pri" data-rs-apply-bopt="${idx}" style="height:var(--dl-ctl-h-sm,28px);padding:0 8px;font-size:var(--dl-fs-label,12px)">✓ Apply</button>`}</td>
                       </tr>`).join("")}
                     </tbody>
                   </table>
@@ -4498,15 +4499,14 @@
               const optBannerHtml = activeOverlayBannerHtml + optionsPickerHtml + bridgeProposalsHtml;
 
               if (state.segmentAstLoading || state.autoOptLoading) {
-                return `${optBannerHtml}<div style="padding:20px;text-align:center;color:var(--ink2)">⏳ ${state.autoOptLoading ? "Evaluating clean Template / Bar Dia / Spacing options across checked segments..." : "Slicing active 3D Sprayed Rebar Array at every cross-section station (IRC:112-2020)..."}</div>`;
+                return `${optBannerHtml}<div style="padding:20px;text-align:center;color:var(--muted,var(--ink2,#475569));font-size:var(--dl-fs-body,13px)">⏳ ${state.autoOptLoading ? "Evaluating rebar options..." : "Slicing 3D Rebar Array (IRC:112)..."}</div>`;
               }
               if (!sa || !sa.ok || sa.component !== state.activeComp) {
-                return `${optBannerHtml}<div style="padding:18px;text-align:center;border:1px dashed var(--line);border-radius:9px">
-                  <div style="font-size:13px;font-weight:700;margin-bottom:8px">Segment-by-Segment Cross-Section Ast_req(x) vs Ast_prov(x) Audit</div>
-                  <div style="font-size:12px;color:var(--ink2);margin-bottom:10px">Slices the live 3D Sprayed Rebar Array at every station along span/height and checks IRC:112-2020 steel adequacy.</div>
+                return `${optBannerHtml}<div style="padding:18px;text-align:center;border:1px dashed var(--border,var(--line,#e2e8f0));border-radius:9px">
+                  <div style="font-size:var(--dl-fs-subhead,14px);font-weight:700;margin-bottom:10px;color:var(--text,var(--ink,#0f172a))">Segment Ast_req vs Ast_prov Check <span title="Slices live 3D rebar at every station along span/height to check IRC:112-2020 steel adequacy." style="cursor:help;font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">(?)</span></div>
                   <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
-                    <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-run-seg-ast">▶ Check All Stations Now</button>
-                    <button type="button" class="dl-rs-btn" id="rs-btn-ast-auto-opt" style="border-color:#15803d;color:#15803d;font-weight:700">⚡ Check Economical Options</button>
+                    <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-run-seg-ast">▶ Check Stations</button>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-ast-auto-opt" style="border-color:var(--green,#15803d);color:var(--green,#15803d);font-weight:700">⚡ Economical Options</button>
                   </div>
                 </div>`;
               }
@@ -4514,13 +4514,13 @@
                 ${optBannerHtml}
                 <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
                   <div>
-                    <b style="font-size:13.5px">Segment-by-Segment Steel Check — ${esc(COMPONENTS[state.activeComp].short)}</b>
-                    <span style="font-size:11.5px;color:var(--ink2);margin-left:8px">Source: ${esc(sa.source)} · Units: ${esc(sa.unit)}</span>
+                    <b style="font-size:var(--dl-fs-subhead,14px)">Segment Steel Check — ${esc(COMPONENTS[state.activeComp].short)}</b>
+                    <span style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569));margin-left:8px">${esc(sa.source)} · ${esc(sa.unit)}</span>
                   </div>
                   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                    <span style="padding:3px 9px;border-radius:6px;font-size:11.5px;font-weight:800;background:${sa.all_pass ? "#dcfce7" : "#fee2e2"};color:${sa.all_pass ? "#166534" : "#991b1b"}">${sa.all_pass ? `✓ ALL ${sa.total_segments_checked} STATIONS PASS` : `⚠ ${sa.failed_segments} STATION DEFICIT`} (Worst ${Math.round(Number(sa.worst_dc || 0) * 100)}%)</span>
-                    <button type="button" class="dl-rs-btn" id="rs-btn-ast-auto-opt" style="border-color:#15803d;color:#15803d;font-weight:700">⚡ Smart Check</button>
-                    <button type="button" class="dl-rs-btn" id="rs-btn-auto-all">⚡ Full Bridge Options</button>
+                    <span style="padding:3px 9px;border-radius:6px;font-size:var(--dl-fs-label,12px);font-weight:800;background:${sa.all_pass ? "var(--greenSoft,#dcfce7)" : "var(--redSoft,#fee2e2)"};color:${sa.all_pass ? "var(--green,#166534)" : "var(--red,#991b1b)"}">${sa.all_pass ? `✓ ${sa.total_segments_checked} PASS` : `⚠ ${sa.failed_segments} DEFICIT`} (${Math.round(Number(sa.worst_dc || 0) * 100)}%)</span>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-ast-auto-opt" style="border-color:var(--green,#15803d);color:var(--green,#15803d);font-weight:700">⚡ Smart Check</button>
+                    <button type="button" class="dl-rs-btn" id="rs-btn-auto-all">⚡ Bridge Options</button>
                     <button type="button" class="dl-rs-btn" id="rs-btn-run-seg-ast">↻ Re-Check</button>
                   </div>
                 </div>
@@ -4617,7 +4617,7 @@
       const splitL = eng.ptStrandKg > 0.1
         ? `HYSD: ${eng.hysdSteelKg.toFixed(1)} kg + ⚡ PT HTS: ${eng.ptStrandKg.toFixed(1)} kg = <b>${eng.totalSteelKg.toFixed(1)} kg</b>`
         : `${eng.totalSteelKg.toFixed(1)} kg`;
-      legEl.innerHTML = `<span style="font-size:11.5px;font-weight:700;color:var(--ink2)">3D Bars (${splitL} · ${eng.ratioKgM3.toFixed(1)} kg/m³ · <b style="color:${eng.ircOk ? "#059669" : "#d97706"}">${eng.ircOk ? "IRC:112 PASS" : "CHECK"}</b>):</span>${pills}`;
+      legEl.innerHTML = `<span style="font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--muted,var(--ink2,#475569))">3D Bars (${splitL} · ${eng.ratioKgM3.toFixed(1)} kg/m³ · <b style="color:${eng.ircOk ? "var(--green,#059669)" : "var(--amber,#d97706)"}">${eng.ircOk ? "IRC:112 PASS" : "CHECK"}</b>):</span>${pills}`;
       legEl.querySelectorAll("[data-rs-vis]").forEach(b => {
         b.onclick = () => {
           const idx = Number(b.dataset.rsVis);
@@ -5535,7 +5535,22 @@
 
     function _currentBundleCtx() {
       const cMeta = COMPONENTS[state.activeComp] || { name: state.activeComp };
-      const { res: rLive } = getBridgeCtx();
+      const { P: pLive, res: rLive } = getBridgeCtx();
+      let geo3d = null;
+      try {
+        if (window.DL_3D && typeof window.DL_3D.extractCanonicalGeometry === "function") {
+          const gRaw = window.DL_3D.extractCanonicalGeometry();
+          if (gRaw && typeof gRaw === "object") {
+            geo3d = Object.assign({}, gRaw, {
+              hydraulics_site: Object.assign({}, gRaw.hydraulics_site, { bed_fn: undefined, scour_fn: undefined }),
+              raw_S: undefined,
+              raw_sk: undefined,
+            });
+          }
+        }
+      } catch (_) {}
+      const shapeCfg = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
+        ? window.DLComponentShapes.get() : null;
       return {
         component: state.activeComp,
         componentName: cMeta.name || state.activeComp,
@@ -5544,6 +5559,9 @@
         cover: state.cover != null ? state.cover : (state.activeComp === "psci_girder" ? 40 : 50),
         activeTemplateId: state.activeTemplateId || "",
         res: rLive || {},
+        geometry_3d: geo3d,
+        component_shapes: shapeCfg,
+        rebar_cfgs: (pLive && pLive.rebarTplCfg) || {},
       };
     }
 

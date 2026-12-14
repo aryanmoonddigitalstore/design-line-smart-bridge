@@ -19,7 +19,7 @@ def test_01_version_and_protected_base_html() -> None:
     base_html = PROJECT_ROOT / "assets" / "Design Line Smart Bridge.html"
     assert base_html.stat().st_size == 809216
     wrapper = (PROJECT_ROOT / "app" / "html_wrapper.py").read_text(encoding="utf-8")
-    assert "/static/foundation_studio_panel.js?v=6.91.0" in wrapper
+    assert f"/static/foundation_studio_panel.js?v={APP_VERSION}" in wrapper
 
 
 def test_02_k250_canonical_pile_code_geometry_and_zero_loopholes() -> None:

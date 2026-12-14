@@ -16,8 +16,8 @@
   "use strict";
 
   const _state = {
-    prelim: { data: null, loading: false, error: "", subTab: "all", steelFilter: "ALL", compFilter: "ALL", applyingId: "" },
-    post_midas: { data: null, loading: false, error: "", subTab: "all", steelFilter: "ALL", compFilter: "ALL", applyingId: "" },
+    prelim: { data: null, loading: false, error: "", subTab: "all", steelFilter: "ALL", compFilter: "ALL", applyingId: "", showHelp: false, openDetails: {} },
+    post_midas: { data: null, loading: false, error: "", subTab: "all", steelFilter: "ALL", compFilter: "ALL", applyingId: "", showHelp: false, openDetails: {} },
   };
 
   const _hosts = { prelim: null, post_midas: null };
@@ -395,46 +395,59 @@
     const mast = data && data.midas_ast_status ? data.midas_ast_status : null;
 
     const stageBadge = isMidas
-      ? `<span class="dl-dc-stage-pill is-midas">STAGE 2 · POST-MIDAS CIVIL NX CHECK</span>`
-      : `<span class="dl-dc-stage-pill is-prelim">STAGE 1 · PRELIMINARY DESIGN CHECK</span>`;
+      ? `<span class="dl-dc-stage-pill is-midas">STAGE 2 · POST-MIDAS</span>`
+      : `<span class="dl-dc-stage-pill is-prelim">STAGE 1 · PRELIMINARY</span>`;
 
     let vettingPill = "";
+    let vettingDetail = "";
     if (mast && mast.using_midas_vetted_ast) {
-      vettingPill = `<span class="dl-dc-vet-pill is-vetted">✓ Vetting Source: MIDAS Civil NX IRC:112 Design (${esc(mast.filename || "Live API")})</span>`;
+      vettingPill = `<span class="dl-dc-vet-pill is-vetted">✓ MIDAS IRC:112 Vetted</span>`;
+      vettingDetail = `Vetting source: MIDAS Civil NX IRC:112 Design (${mast.filename || "Live API"}).`;
     } else if (isMidas && mast && (mast.using_midas_fea_forces || mast.has_live_midas_run)) {
-      vettingPill = `<span class="dl-dc-vet-pill is-vetted">✓ Post-MIDAS Source: Live MIDAS Civil NX 3D FEA (${(mast.fea_verified_components || []).length} Component(s) Checked)</span>`;
+      vettingPill = `<span class="dl-dc-vet-pill is-vetted">✓ Live MIDAS 3D FEA (${(mast.fea_verified_components || []).length})</span>`;
+      vettingDetail = `Post-MIDAS source: Live MIDAS Civil NX 3D FEA (${(mast.fea_verified_components || []).length} component(s) checked).`;
     } else if (isMidas) {
-      vettingPill = `<span class="dl-dc-vet-pill is-fallback">⚠ Awaiting MIDAS Run — Run Civil NX Verification above or Import MIDAS Ast_req (showing Preliminary IRC estimate)</span>`;
+      vettingPill = `<span class="dl-dc-vet-pill is-fallback">⚠ Awaiting MIDAS Run (Prelim Fallback)</span>`;
+      vettingDetail = "Run Civil NX Verification above or import MIDAS Ast_req (.CSV/.XLSX/.JSON) to replace preliminary IRC estimates.";
     } else {
-      vettingPill = `<span class="dl-dc-vet-pill is-fallback">ℹ Stage-1 Preliminary Check (${cc && cc.is_steel_superstructure ? "IRC:22 / IRC:24 / IS:800 + IRC:112 / IRC:78" : "IRC:112 / IRC:6 / IRC:78"})</span>`;
+      vettingPill = `<span class="dl-dc-vet-pill is-fallback">ℹ Stage-1 IRC Estimate</span>`;
+      vettingDetail = `Stage-1 Preliminary Check (${cc && cc.is_steel_superstructure ? "IRC:22 / IRC:24 / IS:800 + IRC:112 / IRC:78" : "IRC:112 / IRC:6 / IRC:78"}).`;
     }
 
     const sec1Title = (cc && cc.is_steel_superstructure)
-      ? "🏗️ Concrete & Structural Steel Checks"
-      : "🧱 Concrete Checks";
+      ? "🏗️ Concrete & Steel Members"
+      : "🧱 Concrete Members";
+
+    const helpOpen = Boolean(st.showHelp);
+    const openDetails = st.openDetails || {};
 
     let html = `<div class="dl-dc-panel" data-dc-stage="${esc(stageKey)}">
       <div class="dl-dc-hdr">
         <div class="dl-dc-hdr-left">
           ${stageBadge}
-          <h4 class="dl-dc-title">Transparent Concrete, Structural Steel &amp; Rebar Check Panel</h4>
-          <div class="dl-dc-sub">Every check before &amp; after MIDAS is transparent. Input boxes are <b>pre-filled with auto-recommended safe values</b> — click <b>Apply</b> directly OR edit any dimension, steel grade/plate, bar dia, or spacing freely. All 3D, Paired 2D Sheets, BBS &amp; Checks auto-update.</div>
+          <h4 class="dl-dc-title">Member &amp; Rebar Check</h4>
+          <button type="button" class="dl-tip-btn dl-dc-help-btn${helpOpen ? " is-open" : ""}" aria-expanded="${helpOpen}" title="How this panel works">?</button>
         </div>
         <div class="dl-dc-hdr-actions">
           <input type="file" class="dl-dc-ast-file" accept=".csv,.xlsx,.xlsm,.json" style="display:none"/>
-          <button type="button" class="m-btn sm dl-dc-btn-import-ast" style="border-color:#0f766e;color:#0f766e;font-weight:700" title="Import MIDAS Civil NX IRC:112 RC/PSC Design Result Table (.CSV / .XLSX / .JSON)">📥 Import MIDAS Ast_req</button>
-          ${(mast && mast.has_uploaded_midas_ast) ? `<button type="button" class="m-btn sm dl-dc-btn-clear-ast" title="Clear uploaded MIDAS Ast_req">✕ Clear MIDAS Ast</button>` : ""}
+          <button type="button" class="m-btn sm dl-dc-btn-import-ast" style="border-color:var(--green);color:var(--green);font-weight:700" title="Import MIDAS Civil NX IRC:112 RC/PSC Design Table (.CSV / .XLSX / .JSON)">📥 Import MIDAS Ast</button>
+          ${(mast && mast.has_uploaded_midas_ast) ? `<button type="button" class="m-btn sm dl-dc-btn-clear-ast" title="Clear uploaded MIDAS Ast_req">✕ Clear Ast</button>` : ""}
           <button type="button" class="m-btn sm dl-dc-btn-refresh">↻ Refresh</button>
         </div>
+      </div>
+
+      <div class="dl-tip-panel dl-dc-help-panel${helpOpen ? " is-open" : ""}">
+        <div><b>${esc(vettingDetail)}</b></div>
+        <div style="margin-top:4px">All input fields are pre-filled with auto-recommended safe values — click <b>✓ Apply</b> directly or edit any dimension, grade, bar dia, or spacing. Changes cascade live to 3D, Rebar Studio, Paired 2D Sheets, BBS &amp; Checks.</div>
       </div>
 
       <div class="dl-dc-source-bar">
         ${vettingPill}
         ${sum ? `<div class="dl-dc-kpis">
-          ${sum.structural_steel_count > 0 ? `<span class="dl-dc-kpi ${sum.structural_steel_fail_count > 0 ? "is-fail" : "is-ok"}">Struct. Steel: ${sum.structural_steel_fail_count > 0 ? `${sum.structural_steel_fail_count} Fail` : "Safe"}</span>` : ""}
-          <span class="dl-dc-kpi ${sum.concrete_fail_count > 0 ? "is-fail" : "is-ok"}">Member Checks: ${sum.concrete_fail_count > 0 ? `${sum.concrete_fail_count} Fail` : "All Safe"}</span>
-          <span class="dl-dc-kpi ${sum.less_steel_count > 0 ? "is-fail" : "is-ok"}">Rebar Less: ${sum.less_steel_count}</span>
-          <span class="dl-dc-kpi is-warn">Rebar More: ${sum.more_steel_count}</span>
+          ${sum.structural_steel_count > 0 ? `<span class="dl-dc-kpi ${sum.structural_steel_fail_count > 0 ? "is-fail" : "is-ok"}">Steel: ${sum.structural_steel_fail_count > 0 ? `${sum.structural_steel_fail_count} Fail` : "Safe"}</span>` : ""}
+          <span class="dl-dc-kpi ${sum.concrete_fail_count > 0 ? "is-fail" : "is-ok"}">Members: ${sum.concrete_fail_count > 0 ? `${sum.concrete_fail_count} Fail` : "All Safe"}</span>
+          <span class="dl-dc-kpi ${sum.less_steel_count > 0 ? "is-fail" : "is-ok"}">Less: ${sum.less_steel_count}</span>
+          <span class="dl-dc-kpi is-warn">More: ${sum.more_steel_count}</span>
           <span class="dl-dc-kpi is-ok">Optimal: ${sum.optimal_count}</span>
         </div>` : ""}
       </div>`;
@@ -443,13 +456,13 @@
       html += `<div class="dl-dc-err">⚠ ${esc(st.error)}</div>`;
     }
     if (st.loading && !data) {
-      html += `<div class="dl-dc-loading">⏳ Checking Concrete dimensions &amp; every active component's Steel bars...</div></div>`;
+      html += `<div class="dl-dc-loading">⏳ Checking member sections &amp; rebar…</div></div>`;
       host.innerHTML = html;
       _bindHostEvents(stageKey);
       return;
     }
     if (!data) {
-      html += `<div class="dl-dc-loading"><button type="button" class="m-btn sm primary dl-dc-btn-refresh">▶ Run Concrete &amp; Steel Check</button></div></div>`;
+      html += `<div class="dl-dc-loading"><button type="button" class="m-btn sm primary dl-dc-btn-refresh">▶ Run Member &amp; Rebar Check</button></div></div>`;
       host.innerHTML = html;
       _bindHostEvents(stageKey);
       return;
@@ -460,9 +473,9 @@
     const sLess = sum ? sum.less_steel_count : 0;
     const sMore = sum ? sum.more_steel_count : 0;
     html += `<div class="dl-dc-tabs">
-      <button type="button" class="dl-dc-tab ${st.subTab === "all" ? "is-on" : ""}" data-dc-sub="all">All Checks (Member + Rebar)</button>
+      <button type="button" class="dl-dc-tab ${st.subTab === "all" ? "is-on" : ""}" data-dc-sub="all">All</button>
       <button type="button" class="dl-dc-tab ${st.subTab === "concrete" ? "is-on" : ""}" data-dc-sub="concrete">${sec1Title} (${cc ? cc.rows.length : 0}${cFail ? ` · ${cFail} Fail` : ""})</button>
-      <button type="button" class="dl-dc-tab ${st.subTab === "steel" ? "is-on" : ""}" data-dc-sub="steel">🔩 Bar-by-Bar Rebar (${data.rows.length}${sLess ? ` · ${sLess} Less` : ""}${sMore ? ` · ${sMore} More` : ""})</button>
+      <button type="button" class="dl-dc-tab ${st.subTab === "steel" ? "is-on" : ""}" data-dc-sub="steel">🔩 Rebar (${data.rows.length}${sLess ? ` · ${sLess} Less` : ""}${sMore ? ` · ${sMore} More` : ""})</button>
     </div>`;
 
     // =========================================================================
@@ -472,8 +485,7 @@
       const cRows = (cc && Array.isArray(cc.rows)) ? cc.rows : [];
       html += `<div class="dl-dc-sec">
         <div class="dl-dc-sec-hdr">
-          <span>${sec1Title}, Dimensions, Grades &amp; Stability (${cRows.length} Checks)</span>
-          <span class="dl-dc-sec-note">Edit any pre-filled value or click Apply directly — cascades automatically to 3D, Rebar, 2D &amp; Checks.</span>
+          <span>${sec1Title} (${cRows.length})</span>
         </div>
         <div class="dl-dc-table-wrap">
           <table class="dl-dc-table">
@@ -481,14 +493,15 @@
               <tr>
                 <th>Status</th>
                 <th>Component &amp; Check</th>
-                <th>Demand vs Capacity</th>
-                <th>Transparent Decision</th>
-                <th>Editable Values (Pre-Filled) &amp; Apply</th>
+                <th>Demand / Capacity</th>
+                <th>Edit &amp; Apply</th>
               </tr>
             </thead>
             <tbody>
               ${cRows.map(r => {
                 const isStRow = r.category === "structural_steel";
+                const detKey = `c:${r.row_id}`;
+                const isDetOpen = Boolean(openDetails[detKey]);
                 const badge = r.status === "FAIL"
                   ? `<span class="dl-dc-pill is-fail">🔴 FAIL</span>`
                   : (r.status === "EXCESS" ? `<span class="dl-dc-pill is-warn">🟡 EXCESS</span>` : `<span class="dl-dc-pill is-ok">🟢 SAFE</span>`);
@@ -506,17 +519,32 @@
                     </label>`;
                   }
                   return `<label class="dl-dc-inp-grp"><span>${esc(f.label)}</span>
-                    <input type="number" class="dl-dc-inp" data-cf-key="${esc(f.key)}" data-cf-type="number" value="${esc(f.recommended_value)}" min="${esc(f.min)}" max="${esc(f.max)}" step="${esc(f.step)}" style="width:74px"/>
+                    <input type="number" class="dl-dc-inp" data-cf-key="${esc(f.key)}" data-cf-type="number" value="${esc(f.recommended_value)}" min="${esc(f.min)}" max="${esc(f.max)}" step="${esc(f.step)}" style="width:76px"/>
                   </label>`;
                 }).join("");
                 const subPills = Array.isArray(r.sub_checks) && r.sub_checks.length
-                  ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${r.sub_checks.map(sc => `<span class="dl-dc-micro" style="padding:1px 5px;border-radius:4px;border:1px solid ${sc.status === "FAIL" ? "#ef4444" : "#cbd5e1"};color:${sc.status === "FAIL" ? "#b91c1c" : "var(--ink2)"}">${esc(sc.name)}: ${(Number(sc.dc || 0) * 100).toFixed(0)}%</span>`).join("")}</div>`
+                  ? `<div class="dl-dc-warn-strip">${r.sub_checks.map(sc => `<span class="dl-dc-subchk-tag${sc.status === "FAIL" ? " is-fail" : ""}">${esc(sc.name)}: ${(Number(sc.dc || 0) * 100).toFixed(0)}%</span>`).join("")}</div>`
                   : "";
-                return `<tr class="dl-dc-row-${esc(String(r.status || "ok").toLowerCase())}" data-conc-row="${esc(r.row_id)}">
-                  <td>${badge}<div class="dl-dc-micro">D/C ${Number(r.dc || 0).toFixed(2)}</div>${isStRow ? `<div class="dl-dc-micro" style="color:#0369a1;font-weight:700">🏗️ STEEL</div>` : ""}</td>
-                  <td><b>${esc(r.component_name)}</b><div class="dl-dc-micro">${esc(r.check_name)}</div><div class="dl-dc-src">${esc(r.source_label)}</div></td>
-                  <td class="mono" style="font-size:11px"><div>${esc(r.demand_text)}</div><div style="color:var(--ink2)">${esc(r.capacity_text)}</div></td>
-                  <td style="font-size:11.5px;line-height:1.4">${esc(r.statement)}${subPills}<div class="dl-dc-cascade">⚡ ${esc(r.cascade_note)}</div></td>
+                const mainRow = `<tr class="dl-dc-row-${esc(String(r.status || "ok").toLowerCase())}" data-conc-row="${esc(r.row_id)}">
+                  <td>
+                    ${badge}
+                    <div class="dl-dc-micro">D/C <b>${Number(r.dc || 0).toFixed(2)}</b>${isStRow ? ` · <span style="color:#0369a1;font-weight:700">STEEL</span>` : ""}</div>
+                  </td>
+                  <td>
+                    <b>${esc(r.component_name)}</b>
+                    <div class="dl-dc-micro">${esc(r.check_name)}</div>
+                    <div class="dl-dc-src">${esc(r.source_label)}</div>
+                  </td>
+                  <td class="dl-dc-metrics-cell">
+                    <div class="dl-dc-metrics-top">
+                      <div>
+                        <div>${esc(r.demand_text)}</div>
+                        <div style="color:var(--ink2)">${esc(r.capacity_text)}</div>
+                      </div>
+                      <button type="button" class="dl-tip-btn dl-dc-row-tip${isDetOpen ? " is-open" : ""}" data-dc-detail="${esc(detKey)}" aria-expanded="${isDetOpen}" title="Toggle engineering basis &amp; cascade details">?</button>
+                    </div>
+                    ${subPills}
+                  </td>
                   <td>
                     <div class="dl-dc-edit-box">
                       ${fieldsHtml}
@@ -524,6 +552,10 @@
                     </div>
                   </td>
                 </tr>`;
+                const detRow = isDetOpen
+                  ? `<tr class="dl-dc-detail-tr"><td colspan="4"><div>${esc(r.statement)}</div>${r.cascade_note ? `<div class="dl-dc-cascade">⚡ ${esc(r.cascade_note)}</div>` : ""}</td></tr>`
+                  : "";
+                return mainRow + detRow;
               }).join("")}
             </tbody>
           </table>
@@ -548,7 +580,7 @@
 
       html += `<div class="dl-dc-sec">
         <div class="dl-dc-sec-hdr">
-          <span>🔩 2. All-Components Bar-by-Bar Steel Check (${filtered.length} of ${allRows.length} Bars)</span>
+          <span>🔩 Bar-by-Bar Rebar (${filtered.length}/${allRows.length})</span>
           <div class="dl-dc-filters">
             <button type="button" class="dl-dc-fpill ${st.steelFilter === "ALL" ? "is-on" : ""}" data-dc-sf="ALL">All (${allRows.length})</button>
             <button type="button" class="dl-dc-fpill ${st.steelFilter === "LESS" ? "is-on" : ""}" data-dc-sf="LESS">🔴 Less (${sum.less_steel_count})</button>
@@ -561,7 +593,7 @@
                 return `<option value="${esc(cKey)}" ${st.compFilter === cKey ? "selected" : ""}>${esc(c.component_name)}</option>`;
               }).join("")}
             </select>
-            ${actionableCount > 0 ? `<button type="button" class="m-btn sm primary dl-dc-apply-all-steel" ${st.applyingId ? "disabled" : ""}>⚡ Apply All Recommended (${actionableCount})</button>` : ""}
+            ${actionableCount > 0 ? `<button type="button" class="m-btn sm primary dl-dc-apply-all-steel" ${st.applyingId ? "disabled" : ""}>⚡ Apply All (${actionableCount})</button>` : ""}
           </div>
         </div>
         <div class="dl-dc-table-wrap">
@@ -569,15 +601,16 @@
             <thead>
               <tr>
                 <th>Status</th>
-                <th>Component &amp; Bar (3D Colour · Code)</th>
-                <th>Current &amp; Ast (Prov / Req)</th>
-                <th>Transparent Decision Statement</th>
-                <th>Editable Dia &amp; Spacing/Nos (Pre-Filled) · Apply</th>
+                <th>Component &amp; Bar</th>
+                <th>Provision &amp; Ast (Prov / Req)</th>
+                <th>Edit Dia / Spacing · Apply</th>
               </tr>
             </thead>
             <tbody>
               ${filtered.map(r => {
                 const ed = r.editable_defaults || {};
+                const detKey = `s:${r.row_id}`;
+                const isDetOpen = Boolean(openDetails[detKey]);
                 const pill = r.status === "LESS"
                   ? `<span class="dl-dc-pill is-fail">🔴 LESS</span>`
                   : (r.status === "MORE"
@@ -589,15 +622,15 @@
                 const isBusy = st.applyingId === r.row_id || st.applyingId === "__ALL__";
                 const mz = r.mid_zone_check;
                 const mzHtml = mz
-                  ? `<div class="dl-dc-micro" style="color:${mz.status === "FAIL" ? "#b91c1c" : "var(--ink2)"}">Mid @${esc(mz.mid_pitch_mm)} c/c: ${Number(mz.asv_mid_prov || 0).toFixed(0)}/${Number(mz.asv_mid_req || 0).toFixed(0)} (D/C ${Number(mz.dc_mid || 0).toFixed(2)})</div>`
+                  ? `<div class="dl-dc-micro" style="color:${mz.status === "FAIL" ? "var(--red)" : "var(--ink2)"}">Mid @${esc(mz.mid_pitch_mm)}: ${Number(mz.asv_mid_prov || 0).toFixed(0)}/${Number(mz.asv_mid_req || 0).toFixed(0)} (D/C ${Number(mz.dc_mid || 0).toFixed(2)})</div>`
                   : "";
                 const errWarns = (r.compliance_warnings || []).filter(w => w && w.severity === "error" && w.code !== "LOCKED_PT" && w.code !== "BELOW_REQUIRED_STEEL");
                 const warnHtml = errWarns.length
-                  ? `<div style="margin-top:3px;display:flex;flex-wrap:wrap;gap:3px">${errWarns.map(w => `<span style="font-size:10px;padding:1px 5px;border-radius:4px;background:#fef2f2;color:#b91c1c;border:1px solid #fca5a5" title="${esc(w.message)}">⚠ ${esc(w.code)}</span>`).join("")}</div>`
+                  ? `<div class="dl-dc-warn-strip">${errWarns.map(w => `<span class="dl-dc-warn-tag" title="${esc(w.message)}">⚠ ${esc(w.code)}</span>`).join("")}</div>`
                   : "";
                 const midEditHtml = (!ed.locked && ed.edit_kind === "stirrup" && ed.rec_mid_pitch_mm != null)
                   ? `<label class="dl-dc-inp-grp"><span>Mid c/c</span>
-                      <input type="number" class="dl-dc-inp dl-dc-bar-mid" value="${esc(ed.rec_mid_pitch_mm)}" min="50" max="300" step="5" style="width:58px"/>
+                      <input type="number" class="dl-dc-inp dl-dc-bar-mid" value="${esc(ed.rec_mid_pitch_mm)}" min="50" max="300" step="5" style="width:62px"/>
                     </label>`
                   : "";
                 const editControls = ed.locked
@@ -609,13 +642,13 @@
                         </select>
                       </label>
                       <label class="dl-dc-inp-grp"><span>${esc(ed.edit_kind === "stirrup" ? "End c/c" : (ed.qty_unit || "mm c/c"))}</span>
-                        <input type="number" class="dl-dc-inp dl-dc-bar-qty" value="${esc(ed.rec_qty_or_spacing || r.current_qty_or_spacing)}" min="${esc(ed.min_qty_or_spacing || 50)}" max="${esc(ed.max_qty_or_spacing || 300)}" step="${esc(ed.step_qty_or_spacing || 5)}" style="width:62px"/>
+                        <input type="number" class="dl-dc-inp dl-dc-bar-qty" value="${esc(ed.rec_qty_or_spacing || r.current_qty_or_spacing)}" min="${esc(ed.min_qty_or_spacing || 50)}" max="${esc(ed.max_qty_or_spacing || 300)}" step="${esc(ed.step_qty_or_spacing || 5)}" style="width:66px"/>
                       </label>
                       ${midEditHtml}
                       <button type="button" class="m-btn sm ${r.status === "LESS" ? "primary" : ""}" data-dc-apply-bar="${esc(r.row_id)}" ${isBusy ? "disabled" : ""}>${isBusy ? "⏳" : "✓ Apply"}</button>
                     </div>`;
-                return `<tr class="dl-dc-row-${esc(String(r.status || "ok").toLowerCase())}" data-bar-row="${esc(r.row_id)}">
-                  <td>${pill}<div class="dl-dc-micro">D/C ${Number(r.dc || 0).toFixed(2)}</div></td>
+                const mainRow = `<tr class="dl-dc-row-${esc(String(r.status || "ok").toLowerCase())}" data-bar-row="${esc(r.row_id)}">
+                  <td>${pill}<div class="dl-dc-micro">D/C <b>${Number(r.dc || 0).toFixed(2)}</b></div></td>
                   <td>
                     <b>${esc(r.component_name)}</b>
                     <div class="dl-dc-micro">${esc(r.part_desc)}</div>
@@ -625,15 +658,24 @@
                       <span class="dl-dc-code">${esc(r.mark)}</span>
                     </div>
                   </td>
-                  <td class="mono" style="font-size:11px">
-                    <div><b>${esc(r.current_provision)}</b></div>
-                    <div>Prov ${Number(r.ast_prov || 0).toFixed(0)} / Req ${Number(r.ast_req || 0).toFixed(0)} ${esc(r.unit)}</div>
+                  <td class="dl-dc-metrics-cell">
+                    <div class="dl-dc-metrics-top">
+                      <div>
+                        <div><b>${esc(r.current_provision)}</b></div>
+                        <div>${Number(r.ast_prov || 0).toFixed(0)} / ${Number(r.ast_req || 0).toFixed(0)} ${esc(r.unit)}</div>
+                      </div>
+                      <button type="button" class="dl-tip-btn dl-dc-row-tip${isDetOpen ? " is-open" : ""}" data-dc-detail="${esc(detKey)}" aria-expanded="${isDetOpen}" title="Toggle full engineering explanation">?</button>
+                    </div>
                     ${mzHtml}
                     <div>${srcTag}</div>
+                    ${warnHtml}
                   </td>
-                  <td style="font-size:11.5px;line-height:1.4">${esc(r.decision_statement)}${warnHtml}</td>
                   <td>${editControls}</td>
                 </tr>`;
+                const detRow = isDetOpen
+                  ? `<tr class="dl-dc-detail-tr"><td colspan="4">${esc(r.decision_statement)}</td></tr>`
+                  : "";
+                return mainRow + detRow;
               }).join("")}
             </tbody>
           </table>
@@ -650,6 +692,24 @@
     const host = _hosts[stageKey];
     if (!host) return;
     const st = _state[stageKey];
+
+    const helpBtn = host.querySelector(".dl-dc-help-btn");
+    if (helpBtn) {
+      helpBtn.onclick = () => {
+        st.showHelp = !st.showHelp;
+        _renderHost(stageKey);
+      };
+    }
+
+    host.querySelectorAll("[data-dc-detail]").forEach(btn => {
+      btn.onclick = () => {
+        const dk = btn.getAttribute("data-dc-detail");
+        if (!dk) return;
+        if (!st.openDetails) st.openDetails = {};
+        st.openDetails[dk] = !st.openDetails[dk];
+        _renderHost(stageKey);
+      };
+    });
 
     const refBtn = host.querySelector(".dl-dc-btn-refresh");
     if (refBtn) refBtn.onclick = () => refreshStage(stageKey);

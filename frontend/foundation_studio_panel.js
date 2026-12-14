@@ -397,21 +397,24 @@
     const sls = Array.isArray(sc.supportLevels) ? sc.supportLevels : [];
     const isRockBed = Boolean(sc.isRockBed || (sc.scour_trace && sc.scour_trace.is_rock_bed));
     const allAbOutside = Boolean(sls.length >= 2 && sls[0].abut_outside_river && sls[sls.length - 1].abut_outside_river);
+    const soilTop = getSoilEff(r, p);
     const waterPills = hyd.isRiver
       ? [
-          hyd.hfl != null ? `<span class="dl-fs-rl-item"><b>HFL</b> ${f2(hyd.hfl)} m</span>` : "",
-          hyd.designHfl != null ? `<span class="dl-fs-rl-item"><b>+Afflux</b> ${f2(hyd.afflux)} = <b>${f2(hyd.designHfl)} m</b></span>` : "",
-          hyd.lwl != null ? `<span class="dl-fs-rl-item"><b>LWL</b> ${f2(hyd.lwl)} m</span>` : "",
+          hyd.hfl != null ? `<span class="dl-kpi-chip"><span class="k">HFL</span><span class="v">${f2(hyd.hfl)} m</span></span>` : "",
+          hyd.designHfl != null ? `<span class="dl-kpi-chip" title="HFL + Afflux (${f2(hyd.afflux)} m)"><span class="k">Design HFL</span><span class="v">${f2(hyd.designHfl)} m</span></span>` : "",
+          hyd.lwl != null ? `<span class="dl-kpi-chip"><span class="k">LWL</span><span class="v">${f2(hyd.lwl)} m</span></span>` : "",
           isRockBed
-            ? `<span class="dl-fs-rl-item is-rock"><b>Bed</b> Hard Rock (0.0 m scour)</span>`
-            : (hasPiers && hyd.pierMsl != null ? `<span class="dl-fs-rl-item is-scour"><b>Pier MSL</b> ${f2(hyd.pierMsl)} m</span>` : ""),
+            ? `<span class="dl-kpi-chip is-ok"><span class="k">Bed</span><span class="v">Hard Rock</span></span>`
+            : (hasPiers && hyd.pierMsl != null ? `<span class="dl-kpi-chip is-warn"><span class="k">Pier Scour RL</span><span class="v">${f2(hyd.pierMsl)} m</span></span>` : ""),
           !isRockBed && (allAbOutside
-            ? `<span class="dl-fs-rl-item"><b>Abutments</b> Dry Bank</span>`
-            : (hyd.abutMsl != null ? `<span class="dl-fs-rl-item is-scour"><b>Abut MSL</b> ${f2(hyd.abutMsl)} m</span>` : "")),
+            ? `<span class="dl-kpi-chip"><span class="k">Abut</span><span class="v">Dry Bank</span></span>`
+            : (hyd.abutMsl != null ? `<span class="dl-kpi-chip is-warn"><span class="k">Abut Scour RL</span><span class="v">${f2(hyd.abutMsl)} m</span></span>` : "")),
+          soilTop && numOk(soilTop.sbc) ? `<span class="dl-kpi-chip"><span class="k">Safe SBC</span><span class="v">${f0(soilTop.sbc)} kPa</span></span>` : "",
         ].filter(Boolean).join("")
       : [
-          `<span class="dl-fs-rl-item"><b>Ground RL</b> ${f2(hyd.deepestBed)} m</span>`,
-          hyd.availVC != null ? `<span class="dl-fs-rl-item"><b>Clearance</b> ${f2(hyd.availVC)} m</span>` : "",
+          `<span class="dl-kpi-chip"><span class="k">Ground RL</span><span class="v">${f2(hyd.deepestBed)} m</span></span>`,
+          hyd.availVC != null ? `<span class="dl-kpi-chip"><span class="k">Clearance</span><span class="v">${f2(hyd.availVC)} m</span></span>` : "",
+          soilTop && numOk(soilTop.sbc) ? `<span class="dl-kpi-chip"><span class="k">Safe SBC</span><span class="v">${f0(soilTop.sbc)} kPa</span></span>` : "",
         ].filter(Boolean).join("");
 
     const clashPills = hyd.clashes.length === 0
@@ -426,8 +429,8 @@
       <div class="dl-fs-guard-top">
         <div class="dl-fs-guard-left">
           <span class="dl-fs-scope-pill ${hyd.isRiver ? "is-river" : "is-dry"}">${hyd.isRiver ? "🌊" : "🛣"} ${esc(hyd.scope)}</span>
-          <div class="dl-fs-rl-strip">
-            <span class="dl-fs-rl-item"><b>FRL</b> ${f2(hyd.frl)} m</span>
+          <div class="dl-kpi-strip dl-fs-rl-strip">
+            <span class="dl-kpi-chip"><span class="k">FRL</span><span class="v">${f2(hyd.frl)} m</span></span>
             ${waterPills}
           </div>
         </div>
@@ -843,24 +846,22 @@
 
     return `<div class="dl-fs-card dl-fs-levels-card">
       <div class="dl-fs-card-hdr">
-        <div>
-          <h3>Full-Bridge Vertical Levels &amp; Support Control Matrix</h3>
-          <p class="dl-fs-card-sub">Edit any support&apos;s Cap Top RL, Founding RL, Depth D<sub>f</sub>, or River Position inline — updates checks, BOQ, 2D &amp; 3D live.</p>
-        </div>
+        <h3>Vertical Levels &amp; Support Matrix</h3>
+        <span class="dl-tip-btn" title="Edit Cap Top RL, Founding RL, Depth Df, or River Position inline — updates checks, BOQ, 2D &amp; 3D live.">?</span>
       </div>
       ${modeBar}
       <div class="dl-fs-tbl-wrap">
         <table class="dl-fs-lvl-tbl">
           <thead>
             <tr>
-              <th>Support &amp; Position</th>
-              <th>FRL / Sof / Seat (m)</th>
-              <th>Shaft H &amp; Cap Top RL (m)</th>
-              <th>GL / Bed &amp; MSL (m)</th>
-              <th>IRC:78 Req. FL &amp; Basis</th>
-              <th>Adopted Founding RL (m)</th>
-              <th>Depth D<sub>f</sub> (m)</th>
-              <th>Grip &amp; Governing Check</th>
+              <th>Support</th>
+              <th>FRL / Sof / Seat</th>
+              <th>Shaft &amp; Cap RL</th>
+              <th>GL &amp; MSL</th>
+              <th>Req. FL</th>
+              <th>Founding RL</th>
+              <th>D<sub>f</sub> (m)</th>
+              <th>Grip / Check</th>
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
@@ -974,7 +975,7 @@
       const curSeatMode = shp.pier_cap_seat_mode || "auto";
       const curStepThr = numOk(shp.pier_cap_step_threshold_mm) ? Math.round(+shp.pier_cap_step_threshold_mm) : 400;
       fields.push(renderSpecField({
-        label: "Transition Seat Mode",
+        label: "Seat Mode",
         isMan: curSeatMode !== (shpDef.pier_cap_seat_mode || "auto"),
         resetAttr: `data-fs-reset-shp="pier_cap_seat_mode"`,
         controlHtml: `<select class="dl-fs-sel" data-fs-id="pier_cap_seat_mode" data-fs-shp="pier_cap_seat_mode">${renderSelectOpts([
@@ -1155,7 +1156,7 @@
         </div>`,
       }),
       renderSpecField({
-        label: "Stoppers & Corbel",
+        label: "Stoppers / Corbel",
         isMan: (shp.abut_seismic_stoppers === false) || (shp.abut_approach_corbel === false),
         controlHtml: `<div class="dl-fs-chk-pair">
           <label class="dl-fs-chk"><input type="checkbox" data-fs-id="abut_seismic_stoppers" data-fs-shp-bool="abut_seismic_stoppers" ${shp.abut_seismic_stoppers !== false ? "checked" : ""}><span>Stoppers</span></label>
@@ -1175,7 +1176,7 @@
 
     const wingFields = [
       renderSpecField({
-        label: "Return / Wing Type",
+        label: "Wing Wall Type",
         isMan: wwType !== (shpDef.wing_wall_type || "return_parallel"),
         resetAttr: `data-fs-reset-shp="wing_wall_type"`,
         controlHtml: `<select class="dl-fs-sel" data-fs-id="wing_wall_type" data-fs-shp="wing_wall_type">${renderSelectOpts([
@@ -1188,7 +1189,7 @@
         ], wwType)}</select>`,
       }),
       renderSpecField({
-        label: "Top / Base Profile",
+        label: "Wing Profile",
         isMan: wwTop !== (shpDef.wing_top_profile || "sloped") || wwBase !== (shpDef.wing_base_profile || "stepped"),
         controlHtml: `<div class="dl-fs-split-ctl">
           <select class="dl-fs-sel" data-fs-id="wing_top_profile" data-fs-shp="wing_top_profile" title="Wing Top Profile">${renderSelectOpts([
@@ -1258,8 +1259,8 @@
       <div class="dl-fs-fields-grid">${coreFields}</div>
       <div class="dl-fs-subgrp-title">Return / Wing Wall Geometry</div>
       <div class="dl-fs-fields-grid">${wingFields}</div>
-      <div class="dl-fs-subgrp-title">Backfill &amp; Soil Overrides (Live Synced)</div>
-      <div class="dl-fs-fields-grid dl-fs-grid-4">${soilFields}</div>
+      <div class="dl-fs-subgrp-title">Backfill &amp; Soil Overrides</div>
+      <div class="dl-fs-fields-grid">${soilFields}</div>
       <div class="dl-fs-readout">
         <div class="dl-fs-ro-grid">
           <div><span>γ<sub>dry</sub> / γ<sub>sub</sub></span><b>${f1(gsDry)} / ${f1(gsSub)} kN/m³</b></div>
@@ -1396,11 +1397,11 @@
     if (fP && (fP.kind === "open" || fP.kind === "raft")) {
       fields.push(
         renderSpecField({
-          label: "B along bridge", unit: "m", isMan: posOk(p.pfB), resetAttr: `data-fs-reset-p="pfB"`,
+          label: "Width B", unit: "m", isMan: posOk(p.pfB), resetAttr: `data-fs-reset-p="pfB"`,
           controlHtml: numInputHTML({ id: "pfB", pKey: "pfB", val: posOk(p.pfB) ? +p.pfB : null, ph: f2(fP.B), min: 1.0, max: 60 }),
         }),
         renderSpecField({
-          label: "L across bridge", unit: "m", isMan: posOk(p.pfL), resetAttr: `data-fs-reset-p="pfL"`,
+          label: "Length L", unit: "m", isMan: posOk(p.pfL), resetAttr: `data-fs-reset-p="pfL"`,
           controlHtml: numInputHTML({ id: "pfL", pKey: "pfL", val: posOk(p.pfL) ? +p.pfL : null, ph: f2(fP.Lt), min: 1.0, max: 60 }),
         }),
         renderSpecField({
@@ -1408,7 +1409,7 @@
           controlHtml: numInputHTML({ id: "pfT", pKey: "pfT", val: posOk(p.pfT) ? +p.pfT : null, ph: f2(fP.tf), min: 0.4, max: 5.0 }),
         }),
         renderSpecField({
-          label: "Founding Depth Df", unit: "m", isMan: posOk(p.pfDf), resetAttr: `data-fs-reset-p="pfDf"`,
+          label: "Depth Df", unit: "m", isMan: posOk(p.pfDf), resetAttr: `data-fs-reset-p="pfDf"`,
           controlHtml: numInputHTML({ id: "pfDf", pKey: "pfDf", val: posOk(p.pfDf) ? +p.pfDf : null, ph: f2(fP.Df), min: 0.5, max: 40 }),
         }),
         renderSpecField({
@@ -1418,7 +1419,7 @@
           ], shp.footing_profile || "sloped")}</select>`,
         }),
         renderSpecField({
-          label: "Edge Ratio / Collar", unit: "mm",
+          label: "Ratio / Collar", unit: "mm",
           isMan: Math.abs((shp.footing_edge_ratio || 0.5) - 0.5) > 0.01 || Math.abs((shp.footing_collar_mm || 220) - 220) > 5,
           controlHtml: `<div class="dl-fs-split-ctl">
             ${numInputHTML({ id: "footing_edge_ratio", shpNumKey: "footing_edge_ratio", val: shp.footing_edge_ratio ?? 0.5, ph: "0.50", min: 0.35, max: 0.80 })}
@@ -1453,7 +1454,7 @@
           controlHtml: numInputHTML({ id: "pfN", pKey: "pfN", val: posOk(p.pfN) ? Math.round(+p.pfN) : null, ph: String(fP.n || 6), min: 1, max: 64, isInt: true }),
         }),
         renderSpecField({
-          label: "Grid nL (along) × nT (across)", isMan: posOk(p.pfNl) || posOk(p.pfNt), resetAttr: `data-fs-reset-p="pfNl,pfNt"`,
+          label: "Grid nL × nT", isMan: posOk(p.pfNl) || posOk(p.pfNt), resetAttr: `data-fs-reset-p="pfNl,pfNt"`,
           controlHtml: `<div class="dl-fs-grid-pair">
             ${numInputHTML({ id: "pfNl", pKey: "pfNl", val: posOk(p.pfNl) ? Math.round(+p.pfNl) : null, ph: String(nLAuto), min: 1, max: 12, isInt: true })}
             <span class="dl-fs-times">×</span>
@@ -1461,23 +1462,23 @@
           </div>`,
         }),
         renderSpecField({
-          label: "Pile Pitch c/c", unit: "m", isMan: posOk(p.pfPitch), resetAttr: `data-fs-reset-p="pfPitch"`,
+          label: "Pitch c/c", unit: "m", isMan: posOk(p.pfPitch), resetAttr: `data-fs-reset-p="pfPitch"`,
           controlHtml: numInputHTML({ id: "pfPitch", pKey: "pfPitch", val: posOk(p.pfPitch) ? +p.pfPitch : null, ph: `${f2(pgP.sCodeM)} (${f1(pgP.sCodeM / dp)}D)`, min: 1.5, max: 10.0 }),
         }),
         renderSpecField({
           label: "Edge Overhang", unit: "mm", isMan: posOk(p.pfOvh), resetAttr: `data-fs-reset-p="pfOvh"`,
-          controlHtml: numInputHTML({ id: "pfOvh", pKey: "pfOvh", val: posOk(p.pfOvh) ? Math.round(+p.pfOvh) : null, ph: `${Math.round(pgP.ovhMinM * 1000)} (min 150)`, min: 150, max: 500, isInt: true }),
+          controlHtml: numInputHTML({ id: "pfOvh", pKey: "pfOvh", val: posOk(p.pfOvh) ? Math.round(+p.pfOvh) : null, ph: `${Math.round(pgP.ovhMinM * 1000)} (≥150)`, min: 150, max: 500, isInt: true }),
         }),
         renderSpecField({
-          label: "Pile Shaft Len", unit: "m", isMan: posOk(p.pfLen), resetAttr: `data-fs-reset-p="pfLen"`,
+          label: "Shaft Len", unit: "m", isMan: posOk(p.pfLen), resetAttr: `data-fs-reset-p="pfLen"`,
           controlHtml: numInputHTML({ id: "pfLen", pKey: "pfLen", val: posOk(p.pfLen) ? +p.pfLen : null, ph: f2(shaftAuto), min: 2.0, max: 60 }),
         }),
         renderSpecField({
-          label: "Cap Width along span (Ly)", unit: "m", isMan: posOk(p.pfB), resetAttr: `data-fs-reset-p="pfB"`,
+          label: "Cap Width Ly", unit: "m", isMan: posOk(p.pfB), resetAttr: `data-fs-reset-p="pfB"`,
           controlHtml: numInputHTML({ id: "pfB_pile", pKey: "pfB", val: posOk(p.pfB) ? +p.pfB : null, ph: f2(capAlongAuto), min: 1.2, max: 40 }),
         }),
         renderSpecField({
-          label: "Cap Length across deck (Lx)", unit: "m", isMan: posOk(p.pfL), resetAttr: `data-fs-reset-p="pfL"`,
+          label: "Cap Length Lx", unit: "m", isMan: posOk(p.pfL), resetAttr: `data-fs-reset-p="pfL"`,
           controlHtml: numInputHTML({ id: "pfL_pile", pKey: "pfL", val: posOk(p.pfL) ? +p.pfL : null, ph: f2(capAcrossAuto), min: 1.2, max: 40 }),
         }),
         renderSpecField({
@@ -1486,12 +1487,12 @@
         })
       );
       const sTxtP = `${sLAct != null ? `${f2(sLAct)}m (${f1(sLAct / dp)}D)` : "1-row"} / ${sTAct != null ? `${f2(sTAct)}m (${f1(sTAct / dp)}D)` : "1-col"}`;
-      readout = `<div class="dl-fs-ro-bar dl-fs-ro-code">
-        <span class="${spBadP ? "dl-fs-ro-bad" : ""}"><b>s<sub>L</sub> / s<sub>T</sub>:</b> ${sTxtP} ${spBadP ? `(Req ≥ ${f2(sMinReqP)}m ⚠)` : "✓"}</span> ·
-        <span class="${ovhBadP ? "dl-fs-ro-bad" : ""}"><b>Clear Overhang:</b> ${ovhLMm} / ${ovhTMm} mm ${ovhBadP ? "(< 150mm ⚠)" : "(≥150mm ✓)"}</span> ·
-        <span class="${tcBadP ? "dl-fs-ro-bad" : ""}"><b>Cap t<sub>c</sub>:</b> ${f2(fP.tc)}m ${tcBadP ? `(< ${f2(tcMinReqP)}m ⚠)` : `(≥ ${f2(tcMinReqP)}m ✓)`}</span> ·
-        <span><b>Cover:</b> 75 mm pile / 75 mm cap · <b>Embed:</b> 75 mm</span> ·
-        <span><b>L<sub>s</sub>/L<sub>e</sub>/L<sub>tot</sub>:</b> ${f1(fP.Ls || 0)} / ${f1(fP.Le || 0)} / ${f1(fP.Ltot || 0)} m</span>
+      readout = `<div class="dl-kpi-strip dl-fs-ro-code">
+        <span class="dl-kpi-chip ${spBadP ? "is-fail" : "is-ok"}" title="IRC:78 min pitch ≥ ${f2(sMinReqP)} m"><span class="k">s<sub>L</sub>/s<sub>T</sub></span><span class="v">${sTxtP} ${spBadP ? "⚠" : "✓"}</span></span>
+        <span class="dl-kpi-chip ${ovhBadP ? "is-fail" : "is-ok"}" title="Clear edge overhang (min 150 mm)"><span class="k">Overhang</span><span class="v">${ovhLMm}/${ovhTMm} mm ${ovhBadP ? "⚠" : "✓"}</span></span>
+        <span class="dl-kpi-chip ${tcBadP ? "is-fail" : "is-ok"}" title="Cap thickness (req ≥ ${f2(tcMinReqP)} m)"><span class="k">Cap t<sub>c</sub></span><span class="v">${f2(fP.tc)} m ${tcBadP ? "⚠" : "✓"}</span></span>
+        <span class="dl-kpi-chip"><span class="k">Cover/Embed</span><span class="v">75 / 75 mm</span></span>
+        <span class="dl-kpi-chip"><span class="k">L<sub>s</sub>/L<sub>e</sub>/L<sub>tot</sub></span><span class="v">${f1(fP.Ls || 0)}/${f1(fP.Le || 0)}/${f1(fP.Ltot || 0)} m</span></span>
       </div>`;
     } else if (fP && fP.kind === "well") {
       fields.push(
@@ -1504,17 +1505,16 @@
           controlHtml: numInputHTML({ id: "pfD", pKey: "pfD", val: posOk(p.pfD) ? +p.pfD : null, ph: f2(fP.D), min: 2.5, max: 18 }),
         }),
         renderSpecField({
-          label: "Founding Depth Df", unit: "m", isMan: posOk(p.pfDf), resetAttr: `data-fs-reset-p="pfDf"`,
+          label: "Depth Df", unit: "m", isMan: posOk(p.pfDf), resetAttr: `data-fs-reset-p="pfDf"`,
           controlHtml: numInputHTML({ id: "pfDf_w", pKey: "pfDf", val: posOk(p.pfDf) ? +p.pfDf : null, ph: f2(fP.Df), min: 3.0, max: 60 }),
         })
       );
-      readout = `<div class="dl-fs-ro-bar">
-        <span><b>Steining t:</b> ${f0((fP.t || 0.7) * 1000)} mm</span> ·
-        <span><b>Inner d<sub>i</sub>:</b> ${f2(fP.di)} m</span> ·
-        <span><b>Well Cap:</b> ${f2(fP.capB)}×${f2(fP.capL)}×${f2(fP.capT)} m</span> ·
-        <span><b>Curb h<sub>c</sub>:</b> ${f1(fP.hc || 1.8)} m</span> ·
-        <span><b>Plug h<sub>p</sub>:</b> ${f1(fP.hp || 1.5)} m</span> ·
-        <span><b>Grip:</b> ${f1(fP.de != null ? fP.de : (fP.Df - (fP.scour || 0)))} m</span>
+      readout = `<div class="dl-kpi-strip dl-fs-ro-code">
+        <span class="dl-kpi-chip"><span class="k">Steining t</span><span class="v">${f0((fP.t || 0.7) * 1000)} mm</span></span>
+        <span class="dl-kpi-chip"><span class="k">Inner d<sub>i</sub></span><span class="v">${f2(fP.di)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Well Cap</span><span class="v">${f2(fP.capB)}×${f2(fP.capL)}×${f2(fP.capT)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Curb/Plug</span><span class="v">${f1(fP.hc || 1.8)}/${f1(fP.hp || 1.5)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Grip</span><span class="v">${f1(fP.de != null ? fP.de : (fP.Df - (fP.scour || 0)))} m</span></span>
       </div>`;
     }
 
@@ -1609,11 +1609,11 @@
 
       fields.push(
         renderSpecField({
-          label: "B along bridge", unit: "m", isMan: posOk(p.afB), resetAttr: `data-fs-reset-p="afB"`,
+          label: "Width B", unit: "m", isMan: posOk(p.afB), resetAttr: `data-fs-reset-p="afB"`,
           controlHtml: numInputHTML({ id: "afB", pKey: "afB", val: posOk(p.afB) ? +p.afB : null, ph: f2(fA.B), min: 1.5, max: 60 }),
         }),
         renderSpecField({
-          label: "L across bridge", unit: "m", isMan: posOk(p.afL), resetAttr: `data-fs-reset-p="afL"`,
+          label: "Length L", unit: "m", isMan: posOk(p.afL), resetAttr: `data-fs-reset-p="afL"`,
           controlHtml: numInputHTML({ id: "afL", pKey: "afL", val: posOk(p.afL) ? +p.afL : null, ph: f2(fA.Lt), min: 2.0, max: 60 }),
         }),
         renderSpecField({
@@ -1621,11 +1621,11 @@
           controlHtml: numInputHTML({ id: "afT", pKey: "afT", val: posOk(p.afT) ? +p.afT : null, ph: f2(fA.tf), min: 0.4, max: 5.0 }),
         }),
         renderSpecField({
-          label: "Uniform Depth Df", unit: "m", isMan: posOk(p.afDf), resetAttr: `data-fs-reset-p="afDf"`,
+          label: "Depth Df", unit: "m", isMan: posOk(p.afDf), resetAttr: `data-fs-reset-p="afDf"`,
           controlHtml: numInputHTML({ id: "afDf", pKey: "afDf", val: posOk(p.afDf) ? +p.afDf : null, ph: f2(fA.Df), min: 0.5, max: 40 }),
         }),
         renderSpecField({
-          label: "Abutment Symmetry", isMan: sym !== (shpDef.footing_abut_symmetry || "asymmetric"), resetAttr: `data-fs-reset-shp="footing_abut_symmetry"`,
+          label: "Footing Symmetry", isMan: sym !== (shpDef.footing_abut_symmetry || "asymmetric"), resetAttr: `data-fs-reset-shp="footing_abut_symmetry"`,
           controlHtml: `<select class="dl-fs-sel" data-fs-id="footing_abut_symmetry" data-fs-shp="footing_abut_symmetry">${renderSelectOpts([
             ["asymmetric", "Asymmetric (Toe / Heel)"], ["symmetric", "Symmetric"],
           ], sym)}</select>`,
@@ -1637,11 +1637,11 @@
           ], shp.footing_profile || "sloped")}</select>`,
         })
       );
-      readout = `<div class="dl-fs-ro-bar">
-        <span><b>Toe:</b> ${f2(toe)} m</span> ·
-        <span><b>Stem t<sub>s</sub>:</b> ${f2(ts)} m</span> ·
-        <span><b>Heel:</b> ${f2(heel)} m</span> ·
-        <span><b>Total B:</b> ${f2(B)} m</span>
+      readout = `<div class="dl-kpi-strip dl-fs-ro-code">
+        <span class="dl-kpi-chip"><span class="k">Toe</span><span class="v">${f2(toe)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Stem t<sub>s</sub></span><span class="v">${f2(ts)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Heel</span><span class="v">${f2(heel)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Total B</span><span class="v">${f2(B)} m</span></span>
       </div>`;
     } else if (fA && fA.kind === "pile") {
       const dp = fA.Dp || 1.0;
@@ -1670,7 +1670,7 @@
           controlHtml: numInputHTML({ id: "afN", pKey: "afN", val: posOk(p.afN) ? Math.round(+p.afN) : null, ph: String(fA.n || 6), min: 1, max: 64, isInt: true }),
         }),
         renderSpecField({
-          label: "Grid nL (along) × nT (across)", isMan: posOk(p.afNl) || posOk(p.afNt), resetAttr: `data-fs-reset-p="afNl,afNt"`,
+          label: "Grid nL × nT", isMan: posOk(p.afNl) || posOk(p.afNt), resetAttr: `data-fs-reset-p="afNl,afNt"`,
           controlHtml: `<div class="dl-fs-grid-pair">
             ${numInputHTML({ id: "afNl", pKey: "afNl", val: posOk(p.afNl) ? Math.round(+p.afNl) : null, ph: String(nLAuto), min: 1, max: 12, isInt: true })}
             <span class="dl-fs-times">×</span>
@@ -1678,23 +1678,23 @@
           </div>`,
         }),
         renderSpecField({
-          label: "Pile Pitch c/c", unit: "m", isMan: posOk(p.afPitch), resetAttr: `data-fs-reset-p="afPitch"`,
+          label: "Pitch c/c", unit: "m", isMan: posOk(p.afPitch), resetAttr: `data-fs-reset-p="afPitch"`,
           controlHtml: numInputHTML({ id: "afPitch", pKey: "afPitch", val: posOk(p.afPitch) ? +p.afPitch : null, ph: `${f2(pgA.sCodeM)} (${f1(pgA.sCodeM / dp)}D)`, min: 1.5, max: 10.0 }),
         }),
         renderSpecField({
           label: "Edge Overhang", unit: "mm", isMan: posOk(p.afOvh), resetAttr: `data-fs-reset-p="afOvh"`,
-          controlHtml: numInputHTML({ id: "afOvh", pKey: "afOvh", val: posOk(p.afOvh) ? Math.round(+p.afOvh) : null, ph: `${Math.round(pgA.ovhMinM * 1000)} (min 150)`, min: 150, max: 500, isInt: true }),
+          controlHtml: numInputHTML({ id: "afOvh", pKey: "afOvh", val: posOk(p.afOvh) ? Math.round(+p.afOvh) : null, ph: `${Math.round(pgA.ovhMinM * 1000)} (≥150)`, min: 150, max: 500, isInt: true }),
         }),
         renderSpecField({
-          label: "Pile Shaft Len", unit: "m", isMan: posOk(p.afLen), resetAttr: `data-fs-reset-p="afLen"`,
+          label: "Shaft Len", unit: "m", isMan: posOk(p.afLen), resetAttr: `data-fs-reset-p="afLen"`,
           controlHtml: numInputHTML({ id: "afLen", pKey: "afLen", val: posOk(p.afLen) ? +p.afLen : null, ph: f2(shaftAuto), min: 2.0, max: 60 }),
         }),
         renderSpecField({
-          label: "Cap Width along span (Ly)", unit: "m", isMan: posOk(p.afB), resetAttr: `data-fs-reset-p="afB"`,
+          label: "Cap Width Ly", unit: "m", isMan: posOk(p.afB), resetAttr: `data-fs-reset-p="afB"`,
           controlHtml: numInputHTML({ id: "afB_pile", pKey: "afB", val: posOk(p.afB) ? +p.afB : null, ph: f2(capAlongAuto), min: 1.2, max: 40 }),
         }),
         renderSpecField({
-          label: "Cap Length across deck (Lx)", unit: "m", isMan: posOk(p.afL), resetAttr: `data-fs-reset-p="afL"`,
+          label: "Cap Length Lx", unit: "m", isMan: posOk(p.afL), resetAttr: `data-fs-reset-p="afL"`,
           controlHtml: numInputHTML({ id: "afL_pile", pKey: "afL", val: posOk(p.afL) ? +p.afL : null, ph: f2(capAcrossAuto), min: 1.2, max: 40 }),
         }),
         renderSpecField({
@@ -1703,12 +1703,12 @@
         })
       );
       const sTxtA = `${sLActA != null ? `${f2(sLActA)}m (${f1(sLActA / dp)}D)` : "1-row"} / ${sTActA != null ? `${f2(sTActA)}m (${f1(sTActA / dp)}D)` : "1-col"}`;
-      readout = `<div class="dl-fs-ro-bar dl-fs-ro-code">
-        <span class="${spBadA ? "dl-fs-ro-bad" : ""}"><b>s<sub>L</sub> / s<sub>T</sub>:</b> ${sTxtA} ${spBadA ? `(Req ≥ ${f2(sMinReqA)}m ⚠)` : "✓"}</span> ·
-        <span class="${ovhBadA ? "dl-fs-ro-bad" : ""}"><b>Clear Overhang:</b> ${ovhLMmA} / ${ovhTMmA} mm ${ovhBadA ? "(< 150mm ⚠)" : "(≥150mm ✓)"}</span> ·
-        <span class="${tcBadA ? "dl-fs-ro-bad" : ""}"><b>Cap t<sub>c</sub>:</b> ${f2(fA.tc)}m ${tcBadA ? `(< ${f2(tcMinReqA)}m ⚠)` : `(≥ ${f2(tcMinReqA)}m ✓)`}</span> ·
-        <span><b>Cover:</b> 75 mm pile / 75 mm cap · <b>Embed:</b> 75 mm</span> ·
-        <span><b>L<sub>s</sub>/L<sub>e</sub>/L<sub>tot</sub>:</b> ${f1(fA.Ls || 0)} / ${f1(fA.Le || 0)} / ${f1(fA.Ltot || 0)} m</span>
+      readout = `<div class="dl-kpi-strip dl-fs-ro-code">
+        <span class="dl-kpi-chip ${spBadA ? "is-fail" : "is-ok"}" title="IRC:78 min pitch ≥ ${f2(sMinReqA)} m"><span class="k">s<sub>L</sub>/s<sub>T</sub></span><span class="v">${sTxtA} ${spBadA ? "⚠" : "✓"}</span></span>
+        <span class="dl-kpi-chip ${ovhBadA ? "is-fail" : "is-ok"}" title="Clear edge overhang (min 150 mm)"><span class="k">Overhang</span><span class="v">${ovhLMmA}/${ovhTMmA} mm ${ovhBadA ? "⚠" : "✓"}</span></span>
+        <span class="dl-kpi-chip ${tcBadA ? "is-fail" : "is-ok"}" title="Cap thickness (req ≥ ${f2(tcMinReqA)} m)"><span class="k">Cap t<sub>c</sub></span><span class="v">${f2(fA.tc)} m ${tcBadA ? "⚠" : "✓"}</span></span>
+        <span class="dl-kpi-chip"><span class="k">Cover/Embed</span><span class="v">75 / 75 mm</span></span>
+        <span class="dl-kpi-chip"><span class="k">L<sub>s</sub>/L<sub>e</sub>/L<sub>tot</sub></span><span class="v">${f1(fA.Ls || 0)}/${f1(fA.Le || 0)}/${f1(fA.Ltot || 0)} m</span></span>
       </div>`;
     } else if (fA && fA.kind === "well") {
       fields.push(
@@ -1721,28 +1721,28 @@
           controlHtml: numInputHTML({ id: "afD", pKey: "afD", val: posOk(p.afD) ? +p.afD : null, ph: f2(fA.D), min: 2.5, max: 18 }),
         }),
         renderSpecField({
-          label: "Founding Depth Df", unit: "m", isMan: posOk(p.afDf), resetAttr: `data-fs-reset-p="afDf"`,
+          label: "Depth Df", unit: "m", isMan: posOk(p.afDf), resetAttr: `data-fs-reset-p="afDf"`,
           controlHtml: numInputHTML({ id: "afDf_w", pKey: "afDf", val: posOk(p.afDf) ? +p.afDf : null, ph: f2(fA.Df), min: 3.0, max: 60 }),
         })
       );
-      readout = `<div class="dl-fs-ro-bar">
-        <span><b>Steining t:</b> ${f0((fA.t || 0.7) * 1000)} mm</span> ·
-        <span><b>Inner d<sub>i</sub>:</b> ${f2(fA.di)} m</span> ·
-        <span><b>Well Cap:</b> ${f2(fA.capB)}×${f2(fA.capL)}×${f2(fA.capT)} m</span>
+      readout = `<div class="dl-kpi-strip dl-fs-ro-code">
+        <span class="dl-kpi-chip"><span class="k">Steining t</span><span class="v">${f0((fA.t || 0.7) * 1000)} mm</span></span>
+        <span class="dl-kpi-chip"><span class="k">Inner d<sub>i</sub></span><span class="v">${f2(fA.di)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Well Cap</span><span class="v">${f2(fA.capB)}×${f2(fA.capL)}×${f2(fA.capT)} m</span></span>
       </div>`;
     }
 
     // Always include A1 / A2 Founding RL & Cap Top RL quick editors cleanly synced to Zone 2
     fields.push(
       renderSpecField({
-        label: "A1 / A2 Founding RL", unit: "m", isMan: numOk(p.afRlL) || numOk(p.afRlR), resetAttr: `data-fs-reset-p="afRlL,afRlR"`,
+        label: "A1/A2 Found. RL", unit: "m", isMan: numOk(p.afRlL) || numOk(p.afRlR), resetAttr: `data-fs-reset-p="afRlL,afRlR"`,
         controlHtml: `<div class="dl-fs-split-ctl">
           ${numInputHTML({ id: "afRlL_card", pKey: "afRlL", val: numOk(p.afRlL) ? +p.afRlL : null, ph: slA1 ? "A1: " + f2(slA1.founding_rl_m) : "A1 RL", signed: true })}
           ${numInputHTML({ id: "afRlR_card", pKey: "afRlR", val: numOk(p.afRlR) ? +p.afRlR : null, ph: slA2 ? "A2: " + f2(slA2.founding_rl_m) : "A2 RL", signed: true })}
         </div>`,
       }),
       renderSpecField({
-        label: "A1 / A2 Cap Top RL", unit: "m", isMan: numOk(p.afCapRlL) || numOk(p.afCapRlR), resetAttr: `data-fs-reset-p="afCapRlL,afCapRlR"`,
+        label: "A1/A2 Cap RL", unit: "m", isMan: numOk(p.afCapRlL) || numOk(p.afCapRlR), resetAttr: `data-fs-reset-p="afCapRlL,afCapRlR"`,
         controlHtml: `<div class="dl-fs-split-ctl">
           ${numInputHTML({ id: "afCapRlL_card", pKey: "afCapRlL", val: numOk(p.afCapRlL) ? +p.afCapRlL : null, ph: slA1 && numOk(slA1.cap_top_rl_m) ? "A1: " + f2(slA1.cap_top_rl_m) : "A1 Cap", signed: true })}
           ${numInputHTML({ id: "afCapRlR_card", pKey: "afCapRlR", val: numOk(p.afCapRlR) ? +p.afCapRlR : null, ph: slA2 && numOk(slA2.cap_top_rl_m) ? "A2: " + f2(slA2.cap_top_rl_m) : "A2 Cap", signed: true })}
@@ -1927,7 +1927,7 @@
         controlHtml: `<input type="text" inputmode="decimal" class="dl-fs-inp${numOk(sideCapRlIn) ? " has-val" : ""}" data-fs-id="sup-capRl-${sideName}" data-fs-cap-rl="${sideName}" data-fs-signed="1" value="${numOk(sideCapRlIn) ? f2(sideCapRlIn) : ""}" placeholder="${f2(capTopM)}">`,
       }),
       renderSpecField({
-        label: "Depth Df below GL",
+        label: "Depth Df",
         unit: "m",
         isMan: posOk(ov.afDf) || numOk(sideFndRlIn),
         resetAttr: posOk(ov.afDf) ? `data-fs-reset-sup-key="${sideName}:afDf"` : (numOk(sideFndRlIn) ? `data-fs-reset-fnd="${sideName}"` : ""),
@@ -1942,11 +1942,17 @@
       const toe = sym === "symmetric" ? Math.max(0.2, (B - ts) / 2) : (fSide.stab && numOk(fSide.stab.toe) ? +fSide.stab.toe : 0.25 * B);
       const heel = Math.max(0.2, B - toe - ts);
       fndFields.push(
-        renderSpecField({ label: "B along span", unit: "m", isMan: posOk(ov.afB), resetAttr: posOk(ov.afB) ? `data-fs-reset-sup-key="${sideName}:afB"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afB`, supOv: `${sideName}:afB`, val: posOk(ov.afB) ? +ov.afB : null, ph: f2(fSide.B), min: 1.5, max: 60 }) }),
-        renderSpecField({ label: "L across deck", unit: "m", isMan: posOk(ov.afL), resetAttr: posOk(ov.afL) ? `data-fs-reset-sup-key="${sideName}:afL"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afL`, supOv: `${sideName}:afL`, val: posOk(ov.afL) ? +ov.afL : null, ph: f2(fSide.Lt), min: 2.0, max: 60 }) }),
+        renderSpecField({ label: "Width B", unit: "m", isMan: posOk(ov.afB), resetAttr: posOk(ov.afB) ? `data-fs-reset-sup-key="${sideName}:afB"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afB`, supOv: `${sideName}:afB`, val: posOk(ov.afB) ? +ov.afB : null, ph: f2(fSide.B), min: 1.5, max: 60 }) }),
+        renderSpecField({ label: "Length L", unit: "m", isMan: posOk(ov.afL), resetAttr: posOk(ov.afL) ? `data-fs-reset-sup-key="${sideName}:afL"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afL`, supOv: `${sideName}:afL`, val: posOk(ov.afL) ? +ov.afL : null, ph: f2(fSide.Lt), min: 2.0, max: 60 }) }),
         renderSpecField({ label: "Thickness T", unit: "m", isMan: posOk(ov.afT), resetAttr: posOk(ov.afT) ? `data-fs-reset-sup-key="${sideName}:afT"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afT`, supOv: `${sideName}:afT`, val: posOk(ov.afT) ? +ov.afT : null, ph: f2(fSide.tf), min: 0.4, max: 5.0 }) })
       );
-      fndReadout = `<div class="dl-fs-ro-bar"><span><b>Toe:</b> ${f2(toe)} m</span> · <span><b>Stem t<sub>s</sub>:</b> ${f2(ts)} m</span> · <span><b>Heel:</b> ${f2(heel)} m</span> · <span><b>Total B:</b> ${f2(B)} m</span></div>`;
+      fndReadout = `<div class="dl-kpi-strip dl-fs-ro-code">
+        <span class="dl-kpi-chip"><span class="k">Toe</span><span class="v">${f2(toe)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Stem t<sub>s</sub></span><span class="v">${f2(ts)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Heel</span><span class="v">${f2(heel)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Total B</span><span class="v">${f2(B)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Safe SBC</span><span class="v">${f0(soil.sbc)} kPa</span></span>
+      </div>`;
     } else if (fSide && fSide.kind === "pile") {
       const dp = fSide.Dp || 1.0;
       const gp = fSide.groupPhys || null;
@@ -1971,26 +1977,32 @@
           label: "Grid nL × nT", isMan: posOk(ov.afNl) || posOk(ov.afNt), resetAttr: (posOk(ov.afNl) || posOk(ov.afNt)) ? `data-fs-reset-sup-key="${sideName}:afNl,afNt"` : "",
           controlHtml: `<div class="dl-fs-grid-pair">${numInputHTML({ id: `sup-${sideName}-afNl`, supOv: `${sideName}:afNl`, val: posOk(ov.afNl) ? Math.round(+ov.afNl) : null, ph: String(nLAuto), min: 1, max: 12, isInt: true })}<span class="dl-fs-times">×</span>${numInputHTML({ id: `sup-${sideName}-afNt`, supOv: `${sideName}:afNt`, val: posOk(ov.afNt) ? Math.round(+ov.afNt) : null, ph: String(nTAuto), min: 1, max: 12, isInt: true })}</div>`,
         }),
-        renderSpecField({ label: "Pitch c/c (3.0D)", unit: "m", isMan: posOk(ov.afPitch), resetAttr: posOk(ov.afPitch) ? `data-fs-reset-sup-key="${sideName}:afPitch"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afPitch`, supOv: `${sideName}:afPitch`, val: posOk(ov.afPitch) ? +ov.afPitch : null, ph: `${f2(pg.sCodeM)} (${f1(pg.sCodeM / dp)}D)`, min: 1.5, max: 10.0 }) }),
+        renderSpecField({ label: "Pitch c/c", unit: "m", isMan: posOk(ov.afPitch), resetAttr: posOk(ov.afPitch) ? `data-fs-reset-sup-key="${sideName}:afPitch"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afPitch`, supOv: `${sideName}:afPitch`, val: posOk(ov.afPitch) ? +ov.afPitch : null, ph: `${f2(pg.sCodeM)} (${f1(pg.sCodeM / dp)}D)`, min: 1.5, max: 10.0 }) }),
         renderSpecField({ label: "Edge Overhang", unit: "mm", isMan: posOk(ov.afOvh), resetAttr: posOk(ov.afOvh) ? `data-fs-reset-sup-key="${sideName}:afOvh"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afOvh`, supOv: `${sideName}:afOvh`, val: posOk(ov.afOvh) ? Math.round(+ov.afOvh) : null, ph: `${Math.round(pg.ovhMinM * 1000)} (≥150)`, min: 150, max: 500, isInt: true }) }),
-        renderSpecField({ label: "Pile Shaft Len", unit: "m", isMan: posOk(ov.afLen), resetAttr: posOk(ov.afLen) ? `data-fs-reset-sup-key="${sideName}:afLen"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afLen`, supOv: `${sideName}:afLen`, val: posOk(ov.afLen) ? +ov.afLen : null, ph: f2(shaftAuto), min: 2.0, max: 60 }) }),
-        renderSpecField({ label: "Cap B (Ly) / L (Lx)", unit: "m", isMan: posOk(ov.afB) || posOk(ov.afL), resetAttr: (posOk(ov.afB) || posOk(ov.afL)) ? `data-fs-reset-sup-key="${sideName}:afB,afL"` : "", controlHtml: `<div class="dl-fs-grid-pair">${numInputHTML({ id: `sup-${sideName}-afB`, supOv: `${sideName}:afB`, val: posOk(ov.afB) ? +ov.afB : null, ph: f2(capAlongAuto), min: 1.2, max: 40 })}<span class="dl-fs-times">×</span>${numInputHTML({ id: `sup-${sideName}-afL`, supOv: `${sideName}:afL`, val: posOk(ov.afL) ? +ov.afL : null, ph: f2(capAcrossAuto), min: 1.2, max: 40 })}</div>` }),
+        renderSpecField({ label: "Shaft Len", unit: "m", isMan: posOk(ov.afLen), resetAttr: posOk(ov.afLen) ? `data-fs-reset-sup-key="${sideName}:afLen"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afLen`, supOv: `${sideName}:afLen`, val: posOk(ov.afLen) ? +ov.afLen : null, ph: f2(shaftAuto), min: 2.0, max: 60 }) }),
+        renderSpecField({ label: "Cap Ly × Lx", unit: "m", isMan: posOk(ov.afB) || posOk(ov.afL), resetAttr: (posOk(ov.afB) || posOk(ov.afL)) ? `data-fs-reset-sup-key="${sideName}:afB,afL"` : "", controlHtml: `<div class="dl-fs-grid-pair">${numInputHTML({ id: `sup-${sideName}-afB`, supOv: `${sideName}:afB`, val: posOk(ov.afB) ? +ov.afB : null, ph: f2(capAlongAuto), min: 1.2, max: 40 })}<span class="dl-fs-times">×</span>${numInputHTML({ id: `sup-${sideName}-afL`, supOv: `${sideName}:afL`, val: posOk(ov.afL) ? +ov.afL : null, ph: f2(capAcrossAuto), min: 1.2, max: 40 })}</div>` }),
         renderSpecField({ label: "Pile Cap tc", unit: "m", isMan: posOk(ov.afT), resetAttr: posOk(ov.afT) ? `data-fs-reset-sup-key="${sideName}:afT"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afT`, supOv: `${sideName}:afT`, val: posOk(ov.afT) ? +ov.afT : null, ph: f2(fSide.tc), min: 0.6, max: 5.0 }) })
       );
       const sTxt = `${sLAct != null ? `${f2(sLAct)}m (${f1(sLAct / dp)}D)` : "1-row"} / ${sTAct != null ? `${f2(sTAct)}m (${f1(sTAct / dp)}D)` : "1-col"}`;
-      fndReadout = `<div class="dl-fs-ro-bar dl-fs-ro-code">
-        <span class="${spBad ? "dl-fs-ro-bad" : ""}"><b>s<sub>L</sub>/s<sub>T</sub>:</b> ${sTxt} ${spBad ? `(Req ≥ ${f2(sMinReq)}m ⚠)` : "✓"}</span> ·
-        <span class="${ovhBad ? "dl-fs-ro-bad" : ""}"><b>Overhang:</b> ${ovhLMm}/${ovhTMm}mm ${ovhBad ? "(<150mm ⚠)" : "(≥150mm ✓)"}</span> ·
-        <span class="${tcBad ? "dl-fs-ro-bad" : ""}"><b>t<sub>c</sub>:</b> ${f2(fSide.tc)}m ${tcBad ? `(<${f2(tcMinReq)}m ⚠)` : `(≥${f2(tcMinReq)}m ✓)`}</span> ·
-        <span><b>Cover:</b> 75/75 mm · <b>Embed:</b> 75 mm</span> ·
-        <span><b>L<sub>s</sub>/L<sub>e</sub>/L<sub>tot</sub>:</b> ${f1(fSide.Ls || 0)}/${f1(fSide.Le || 0)}/${f1(fSide.Ltot || 0)}m</span>
+      fndReadout = `<div class="dl-kpi-strip dl-fs-ro-code">
+        <span class="dl-kpi-chip ${spBad ? "is-fail" : "is-ok"}" title="IRC:78 min pitch ≥ ${f2(sMinReq)} m"><span class="k">s<sub>L</sub>/s<sub>T</sub></span><span class="v">${sTxt} ${spBad ? "⚠" : "✓"}</span></span>
+        <span class="dl-kpi-chip ${ovhBad ? "is-fail" : "is-ok"}" title="Clear edge overhang (min 150 mm)"><span class="k">Overhang</span><span class="v">${ovhLMm}/${ovhTMm} mm ${ovhBad ? "⚠" : "✓"}</span></span>
+        <span class="dl-kpi-chip ${tcBad ? "is-fail" : "is-ok"}" title="Cap thickness (req ≥ ${f2(tcMinReq)} m)"><span class="k">Cap t<sub>c</sub></span><span class="v">${f2(fSide.tc)} m ${tcBad ? "⚠" : "✓"}</span></span>
+        <span class="dl-kpi-chip"><span class="k">Found. RL</span><span class="v">${f2(fndRlM)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">D<sub>f</sub></span><span class="v">${f2(effDfM)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">L<sub>s</sub>/L<sub>e</sub>/L<sub>tot</sub></span><span class="v">${f1(fSide.Ls || 0)}/${f1(fSide.Le || 0)}/${f1(fSide.Ltot || 0)} m</span></span>
       </div>`;
     } else if (fSide && fSide.kind === "well") {
       fndFields.push(
         renderSpecField({ label: "No. of Wells", isMan: posOk(ov.afNW), resetAttr: posOk(ov.afNW) ? `data-fs-reset-sup-key="${sideName}:afNW"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afNW`, supOv: `${sideName}:afNW`, val: posOk(ov.afNW) ? Math.round(+ov.afNW) : null, ph: String(fSide.nW || 1), min: 1, max: 6, isInt: true }) }),
         renderSpecField({ label: "Outer Dia OD", unit: "m", isMan: posOk(ov.afD), resetAttr: posOk(ov.afD) ? `data-fs-reset-sup-key="${sideName}:afD"` : "", controlHtml: numInputHTML({ id: `sup-${sideName}-afD`, supOv: `${sideName}:afD`, val: posOk(ov.afD) ? +ov.afD : null, ph: f2(fSide.D), min: 2.5, max: 18 }) })
       );
-      fndReadout = `<div class="dl-fs-ro-bar"><span><b>Steining t:</b> ${f0((fSide.t || 0.7) * 1000)} mm</span> · <span><b>Inner d<sub>i</sub>:</b> ${f2(fSide.di)} m</span> · <span><b>Well Cap:</b> ${f2(fSide.capB)}×${f2(fSide.capL)}×${f2(fSide.capT)} m</span> · <span><b>Grip:</b> ${f1(fSide.de != null ? fSide.de : (fSide.Df - (fSide.scour || 0)))} m</span></div>`;
+      fndReadout = `<div class="dl-kpi-strip dl-fs-ro-code">
+        <span class="dl-kpi-chip"><span class="k">Steining t</span><span class="v">${f0((fSide.t || 0.7) * 1000)} mm</span></span>
+        <span class="dl-kpi-chip"><span class="k">Inner d<sub>i</sub></span><span class="v">${f2(fSide.di)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Well Cap</span><span class="v">${f2(fSide.capB)}×${f2(fSide.capL)}×${f2(fSide.capT)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Grip</span><span class="v">${f1(fSide.de != null ? fSide.de : (fSide.Df - (fSide.scour || 0)))} m</span></span>
+      </div>`;
     }
 
     const svgFn = typeof window.foundSVG === "function" ? window.foundSVG : null;
@@ -2136,7 +2148,7 @@
       }));
     }
     subFields.push(renderSpecField({
-      label: "Transition Seat Mode",
+      label: "Seat Mode",
       isMan: Boolean(curSeatOv),
       resetAttr: curSeatOv ? `data-fs-reset-sup-key="${pName}:seatMode"` : "",
       controlHtml: `<select class="dl-fs-sel" data-fs-id="sup-${pName}-seatMode" data-fs-sup-ov="${pName}:seatMode">${renderSelectOpts([
@@ -2197,7 +2209,7 @@
         controlHtml: `<input type="text" inputmode="decimal" class="dl-fs-inp${isCapRlMan ? " has-val" : ""}" data-fs-id="sup-capRl-${pName}" data-fs-cap-rl="${pName}" data-fs-signed="1" value="${isCapRlMan ? f2(capTopM) : ""}" placeholder="${f2(capTopM)}">`,
       }),
       renderSpecField({
-        label: "Depth Df below GL",
+        label: "Depth Df",
         unit: "m",
         isMan: posOk(ov.pfDf) || Boolean(pDepthOv && posOk(pDepthOv.df)),
         resetAttr: posOk(ov.pfDf) ? `data-fs-reset-sup-key="${pName}:pfDf"` : (pDepthOv ? `data-fs-reset-fnd="${pName}"` : ""),
@@ -2208,10 +2220,15 @@
     let fndReadout = "";
     if (fPier && (fPier.kind === "open" || fPier.kind === "raft")) {
       fndFields.push(
-        renderSpecField({ label: "B along span", unit: "m", isMan: posOk(ov.pfB), resetAttr: posOk(ov.pfB) ? `data-fs-reset-sup-key="${pName}:pfB"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfB`, supOv: `${pName}:pfB`, val: posOk(ov.pfB) ? +ov.pfB : null, ph: f2(fPier.B), min: 1.0, max: 60 }) }),
-        renderSpecField({ label: "L across deck", unit: "m", isMan: posOk(ov.pfL), resetAttr: posOk(ov.pfL) ? `data-fs-reset-sup-key="${pName}:pfL"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfL`, supOv: `${pName}:pfL`, val: posOk(ov.pfL) ? +ov.pfL : null, ph: f2(fPier.Lt), min: 1.0, max: 60 }) }),
+        renderSpecField({ label: "Width B", unit: "m", isMan: posOk(ov.pfB), resetAttr: posOk(ov.pfB) ? `data-fs-reset-sup-key="${pName}:pfB"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfB`, supOv: `${pName}:pfB`, val: posOk(ov.pfB) ? +ov.pfB : null, ph: f2(fPier.B), min: 1.0, max: 60 }) }),
+        renderSpecField({ label: "Length L", unit: "m", isMan: posOk(ov.pfL), resetAttr: posOk(ov.pfL) ? `data-fs-reset-sup-key="${pName}:pfL"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfL`, supOv: `${pName}:pfL`, val: posOk(ov.pfL) ? +ov.pfL : null, ph: f2(fPier.Lt), min: 1.0, max: 60 }) }),
         renderSpecField({ label: "Thickness T", unit: "m", isMan: posOk(ov.pfT), resetAttr: posOk(ov.pfT) ? `data-fs-reset-sup-key="${pName}:pfT"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfT`, supOv: `${pName}:pfT`, val: posOk(ov.pfT) ? +ov.pfT : null, ph: f2(fPier.tf), min: 0.4, max: 5.0 }) })
       );
+      fndReadout = `<div class="dl-kpi-strip dl-fs-ro-code">
+        <span class="dl-kpi-chip"><span class="k">Found. RL</span><span class="v">${f2(fndRlM)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">D<sub>f</sub></span><span class="v">${f2(effDfM)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Safe SBC</span><span class="v">${f0(soil.sbc)} kPa</span></span>
+      </div>`;
     } else if (fPier && fPier.kind === "pile") {
       const dp = fPier.Dp || 1.2;
       const gp = fPier.groupPhys || null;
@@ -2236,26 +2253,32 @@
           label: "Grid nL × nT", isMan: posOk(ov.pfNl) || posOk(ov.pfNt), resetAttr: (posOk(ov.pfNl) || posOk(ov.pfNt)) ? `data-fs-reset-sup-key="${pName}:pfNl,pfNt"` : "",
           controlHtml: `<div class="dl-fs-grid-pair">${numInputHTML({ id: `sup-${pName}-pfNl`, supOv: `${pName}:pfNl`, val: posOk(ov.pfNl) ? Math.round(+ov.pfNl) : null, ph: String(nLAuto), min: 1, max: 12, isInt: true })}<span class="dl-fs-times">×</span>${numInputHTML({ id: `sup-${pName}-pfNt`, supOv: `${pName}:pfNt`, val: posOk(ov.pfNt) ? Math.round(+ov.pfNt) : null, ph: String(nTAuto), min: 1, max: 12, isInt: true })}</div>`,
         }),
-        renderSpecField({ label: "Pitch c/c (3.0D)", unit: "m", isMan: posOk(ov.pfPitch), resetAttr: posOk(ov.pfPitch) ? `data-fs-reset-sup-key="${pName}:pfPitch"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfPitch`, supOv: `${pName}:pfPitch`, val: posOk(ov.pfPitch) ? +ov.pfPitch : null, ph: `${f2(pg.sCodeM)} (${f1(pg.sCodeM / dp)}D)`, min: 1.5, max: 10.0 }) }),
+        renderSpecField({ label: "Pitch c/c", unit: "m", isMan: posOk(ov.pfPitch), resetAttr: posOk(ov.pfPitch) ? `data-fs-reset-sup-key="${pName}:pfPitch"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfPitch`, supOv: `${pName}:pfPitch`, val: posOk(ov.pfPitch) ? +ov.pfPitch : null, ph: `${f2(pg.sCodeM)} (${f1(pg.sCodeM / dp)}D)`, min: 1.5, max: 10.0 }) }),
         renderSpecField({ label: "Edge Overhang", unit: "mm", isMan: posOk(ov.pfOvh), resetAttr: posOk(ov.pfOvh) ? `data-fs-reset-sup-key="${pName}:pfOvh"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfOvh`, supOv: `${pName}:pfOvh`, val: posOk(ov.pfOvh) ? Math.round(+ov.pfOvh) : null, ph: `${Math.round(pg.ovhMinM * 1000)} (≥150)`, min: 150, max: 500, isInt: true }) }),
-        renderSpecField({ label: "Pile Shaft Len", unit: "m", isMan: posOk(ov.pfLen), resetAttr: posOk(ov.pfLen) ? `data-fs-reset-sup-key="${pName}:pfLen"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfLen`, supOv: `${pName}:pfLen`, val: posOk(ov.pfLen) ? +ov.pfLen : null, ph: f2(shaftAuto), min: 2.0, max: 60 }) }),
-        renderSpecField({ label: "Cap B (Ly) / L (Lx)", unit: "m", isMan: posOk(ov.pfB) || posOk(ov.pfL), resetAttr: (posOk(ov.pfB) || posOk(ov.pfL)) ? `data-fs-reset-sup-key="${pName}:pfB,pfL"` : "", controlHtml: `<div class="dl-fs-grid-pair">${numInputHTML({ id: `sup-${pName}-pfB`, supOv: `${pName}:pfB`, val: posOk(ov.pfB) ? +ov.pfB : null, ph: f2(capAlongAuto), min: 1.2, max: 40 })}<span class="dl-fs-times">×</span>${numInputHTML({ id: `sup-${pName}-pfL`, supOv: `${pName}:pfL`, val: posOk(ov.pfL) ? +ov.pfL : null, ph: f2(capAcrossAuto), min: 1.2, max: 40 })}</div>` }),
+        renderSpecField({ label: "Shaft Len", unit: "m", isMan: posOk(ov.pfLen), resetAttr: posOk(ov.pfLen) ? `data-fs-reset-sup-key="${pName}:pfLen"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfLen`, supOv: `${pName}:pfLen`, val: posOk(ov.pfLen) ? +ov.pfLen : null, ph: f2(shaftAuto), min: 2.0, max: 60 }) }),
+        renderSpecField({ label: "Cap Ly × Lx", unit: "m", isMan: posOk(ov.pfB) || posOk(ov.pfL), resetAttr: (posOk(ov.pfB) || posOk(ov.pfL)) ? `data-fs-reset-sup-key="${pName}:pfB,pfL"` : "", controlHtml: `<div class="dl-fs-grid-pair">${numInputHTML({ id: `sup-${pName}-pfB`, supOv: `${pName}:pfB`, val: posOk(ov.pfB) ? +ov.pfB : null, ph: f2(capAlongAuto), min: 1.2, max: 40 })}<span class="dl-fs-times">×</span>${numInputHTML({ id: `sup-${pName}-pfL`, supOv: `${pName}:pfL`, val: posOk(ov.pfL) ? +ov.pfL : null, ph: f2(capAcrossAuto), min: 1.2, max: 40 })}</div>` }),
         renderSpecField({ label: "Pile Cap tc", unit: "m", isMan: posOk(ov.pfT), resetAttr: posOk(ov.pfT) ? `data-fs-reset-sup-key="${pName}:pfT"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfT`, supOv: `${pName}:pfT`, val: posOk(ov.pfT) ? +ov.pfT : null, ph: f2(fPier.tc), min: 0.6, max: 5.0 }) })
       );
       const sTxt = `${sLAct != null ? `${f2(sLAct)}m (${f1(sLAct / dp)}D)` : "1-row"} / ${sTAct != null ? `${f2(sTAct)}m (${f1(sTAct / dp)}D)` : "1-col"}`;
-      fndReadout = `<div class="dl-fs-ro-bar dl-fs-ro-code">
-        <span class="${spBad ? "dl-fs-ro-bad" : ""}"><b>s<sub>L</sub>/s<sub>T</sub>:</b> ${sTxt} ${spBad ? `(Req ≥ ${f2(sMinReq)}m ⚠)` : "✓"}</span> ·
-        <span class="${ovhBad ? "dl-fs-ro-bad" : ""}"><b>Overhang:</b> ${ovhLMm}/${ovhTMm}mm ${ovhBad ? "(<150mm ⚠)" : "(≥150mm ✓)"}</span> ·
-        <span class="${tcBad ? "dl-fs-ro-bad" : ""}"><b>t<sub>c</sub>:</b> ${f2(fPier.tc)}m ${tcBad ? `(<${f2(tcMinReq)}m ⚠)` : `(≥${f2(tcMinReq)}m ✓)`}</span> ·
-        <span><b>Cover:</b> 75/75 mm · <b>Embed:</b> 75 mm</span> ·
-        <span><b>L<sub>s</sub>/L<sub>e</sub>/L<sub>tot</sub>:</b> ${f1(fPier.Ls || 0)}/${f1(fPier.Le || 0)}/${f1(fPier.Ltot || 0)}m</span>
+      fndReadout = `<div class="dl-kpi-strip dl-fs-ro-code">
+        <span class="dl-kpi-chip ${spBad ? "is-fail" : "is-ok"}" title="IRC:78 min pitch ≥ ${f2(sMinReq)} m"><span class="k">s<sub>L</sub>/s<sub>T</sub></span><span class="v">${sTxt} ${spBad ? "⚠" : "✓"}</span></span>
+        <span class="dl-kpi-chip ${ovhBad ? "is-fail" : "is-ok"}" title="Clear edge overhang (min 150 mm)"><span class="k">Overhang</span><span class="v">${ovhLMm}/${ovhTMm} mm ${ovhBad ? "⚠" : "✓"}</span></span>
+        <span class="dl-kpi-chip ${tcBad ? "is-fail" : "is-ok"}" title="Cap thickness (req ≥ ${f2(tcMinReq)} m)"><span class="k">Cap t<sub>c</sub></span><span class="v">${f2(fPier.tc)} m ${tcBad ? "⚠" : "✓"}</span></span>
+        <span class="dl-kpi-chip"><span class="k">Found. RL</span><span class="v">${f2(fndRlM)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">D<sub>f</sub></span><span class="v">${f2(effDfM)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">L<sub>s</sub>/L<sub>e</sub>/L<sub>tot</sub></span><span class="v">${f1(fPier.Ls || 0)}/${f1(fPier.Le || 0)}/${f1(fPier.Ltot || 0)} m</span></span>
       </div>`;
     } else if (fPier && fPier.kind === "well") {
       fndFields.push(
         renderSpecField({ label: "No. of Wells", isMan: posOk(ov.pfNW), resetAttr: posOk(ov.pfNW) ? `data-fs-reset-sup-key="${pName}:pfNW"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfNW`, supOv: `${pName}:pfNW`, val: posOk(ov.pfNW) ? Math.round(+ov.pfNW) : null, ph: String(fPier.nW || 1), min: 1, max: 6, isInt: true }) }),
         renderSpecField({ label: "Outer Dia OD", unit: "m", isMan: posOk(ov.pfD), resetAttr: posOk(ov.pfD) ? `data-fs-reset-sup-key="${pName}:pfD"` : "", controlHtml: numInputHTML({ id: `sup-${pName}-pfD`, supOv: `${pName}:pfD`, val: posOk(ov.pfD) ? +ov.pfD : null, ph: f2(fPier.D), min: 2.5, max: 18 }) })
       );
-      fndReadout = `<div class="dl-fs-ro-bar"><span><b>Steining t:</b> ${f0((fPier.t || 0.7) * 1000)} mm</span> · <span><b>Inner d<sub>i</sub>:</b> ${f2(fPier.di)} m</span> · <span><b>Well Cap:</b> ${f2(fPier.capB)}×${f2(fPier.capL)}×${f2(fPier.capT)} m</span> · <span><b>Grip:</b> ${f1(fPier.de != null ? fPier.de : (fPier.Df - (fPier.scour || 0)))} m</span></div>`;
+      fndReadout = `<div class="dl-kpi-strip dl-fs-ro-code">
+        <span class="dl-kpi-chip"><span class="k">Steining t</span><span class="v">${f0((fPier.t || 0.7) * 1000)} mm</span></span>
+        <span class="dl-kpi-chip"><span class="k">Inner d<sub>i</sub></span><span class="v">${f2(fPier.di)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Well Cap</span><span class="v">${f2(fPier.capB)}×${f2(fPier.capL)}×${f2(fPier.capT)} m</span></span>
+        <span class="dl-kpi-chip"><span class="k">Grip</span><span class="v">${f1(fPier.de != null ? fPier.de : (fPier.Df - (fPier.scour || 0)))} m</span></span>
+      </div>`;
     }
 
     const svgFn = typeof window.foundSVG === "function" ? window.foundSVG : null;
@@ -2345,7 +2368,7 @@
       .join("");
 
     const globalDrawerHtml = `<details class="dl-fs-global-drawer" data-fs-global-drawer="1"${_globalDrawerOpen ? " open" : ""}>
-      <summary>⚙ Global Substructure, Wing Wall, Material &amp; Geotech Defaults (Inherited by non-overridden supports)</summary>
+      <summary>⚙ Global Defaults (Wing Walls, Materials &amp; Soil)</summary>
       <div class="dl-fs-grid2" style="margin-top:10px">
         ${renderCardAPierSub(r, p, hyd, shp, shpDef, hasPiers)}
         ${renderCardBAbutSub(r, p, hyd, shp, shpDef)}
@@ -2406,11 +2429,15 @@
       const se = r.soilEff;
       bhHtml = `<div class="dl-fs-bh-strip">
         <div class="dl-fs-bh-top">
-          <b>Borehole &amp; GWT Strata Summary (${se.layersCount} layers)</b>
+          <b>Borehole Strata (${se.layersCount} layers)</b>
           <span class="dl-fs-pill ${se.liqRisk ? "is-warn" : "is-ok"}">${se.liqRisk ? "⚠ Liquefaction Alert" : "✓ No Liquefaction"}</span>
         </div>
-        <div class="dl-fs-bh-meta">
-          Effective SBC <b>${f0(se.sbc)} kPa</b> · Avg SPT N = <b>${se.avgN ?? "n/a"}</b> · GWT = <b>${se.gwtDepth != null ? f1(se.gwtDepth) + " m" : "n/a"}</b> · Rock stratum = <b>${se.rockDepth != null ? f1(se.rockDepth) + " m" : "not met"}</b> · Soil Class <b>${esc(se.seisClass)}</b>
+        <div class="dl-kpi-strip" style="margin-top:6px">
+          <span class="dl-kpi-chip"><span class="k">Safe SBC</span><span class="v">${f0(se.sbc)} kPa</span></span>
+          <span class="dl-kpi-chip"><span class="k">Avg SPT N</span><span class="v">${se.avgN ?? "n/a"}</span></span>
+          <span class="dl-kpi-chip"><span class="k">GWT</span><span class="v">${se.gwtDepth != null ? f1(se.gwtDepth) + " m" : "n/a"}</span></span>
+          <span class="dl-kpi-chip"><span class="k">Rock</span><span class="v">${se.rockDepth != null ? f1(se.rockDepth) + " m" : "none"}</span></span>
+          <span class="dl-kpi-chip"><span class="k">Soil Class</span><span class="v">${esc(se.seisClass)}</span></span>
         </div>
       </div>`;
     }

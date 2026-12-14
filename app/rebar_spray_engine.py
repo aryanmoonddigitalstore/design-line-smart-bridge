@@ -54,6 +54,182 @@ def polyline_len_mm(pts: list[list[float]] | list[tuple[float, float, float]]) -
     return tot
 
 
+def _resolve_pier_wall_cutwater(p: dict[str, Any] | None) -> str:
+    """Resolve wall/hammer pier cutwater profile: 'none' | 'semicircular' | 'pointed'."""
+    pr = p or {}
+    raw_cw = str(pr.get("pier_wall_cutwater") or pr.get("pierWallCutwater") or pr.get("cutwater") or "none").strip().lower()
+    if raw_cw in ("", "none", "square", "rect", "rectangular", "flat"):
+        return "none"
+    if "semi" in raw_cw or "round" in raw_cw or "circ" in raw_cw:
+        return "semicircular"
+    if "point" in raw_cw or "tri" in raw_cw or "60" in raw_cw or "prow" in raw_cw:
+        return "pointed"
+    return "none"
+
+
+def _resolve_pier_cap_profile(p: dict[str, Any] | None) -> str:
+    """Resolve pier cap transverse soffit profile: 'flat' | 'chamfered' | 'curved'."""
+    pr = p or {}
+    raw_prof = str(pr.get("pier_cap_profile") or pr.get("pierCapProfile") or "").strip().lower()
+    raw_pt = str(pr.get("pier_type") or pr.get("pierType") or "").strip().lower()
+    if raw_prof == "flat":
+        return "flat"
+    if raw_prof in ("curved", "hammer"):
+        return "flat" if raw_pt == "wall" else "curved"
+    if raw_prof == "chamfered":
+        return "flat" if raw_pt == "wall" else "chamfered"
+    if raw_pt == "wall":
+        return "flat"
+    return "chamfered"
+
+
+def _pier_rect_section_geom(bx: float, by: float, cov: float, cw_style: str) -> dict[str, Any]:
+    """Return canonical core geometry along long axis `u` and thickness axis `v` for `pier_rect`."""
+    long_is_x = bx >= by
+    l_conc = max(bx, by)
+    t_conc = min(bx, by)
+    l_core = max(160.0, l_conc - 2.0 * cov)
+    t_core = max(160.0, t_conc - 2.0 * cov)
+    r_conc = 0.5 * t_conc
+    r_core = 0.5 * t_core
+    if cw_style == "semicircular":
+        u_body_half = max(0.0, 0.5 * l_conc - r_conc)
+        u_tip_core = min(0.5 * l_core, u_body_half + r_core)
+    elif cw_style == "pointed":
+        nose_conc = min(0.45 * l_conc, r_conc * 1.7320508075688772)
+        hw_conc = max(0.0, 0.5 * l_conc - nose_conc)
+        alpha = math.atan2(r_conc, max(1.0, nose_conc))
+        u_sh = max(0.0, hw_conc - cov * math.tan(0.5 * alpha))
+        u_tip = 0.5 * l_conc - cov / max(0.25, math.sin(alpha))
+        u_tip = max(u_sh + 40.0, min(0.5 * l_core, u_tip))
+        u_body_half = u_sh
+        u_tip_core = u_tip
+    else:
+        u_body_half = 0.5 * l_core
+        u_tip_core = 0.5 * l_core
+    return {
+        "long_is_x": long_is_x,
+        "l_conc": l_conc,
+        "t_conc": t_conc,
+        "l_core": l_core,
+        "t_core": t_core,
+        "r_conc": r_conc,
+        "r_core": r_core,
+        "u_body_half": u_body_half,
+        "u_tip_core": u_tip_core,
+    }
+
+
+def _pier_rect_uv_to_xyz(dom: dict[str, float], long_is_x: bool, u: float, v: float, z: float) -> tuple[float, float, float]:
+    x = dom["cx"] + (u if long_is_x else v)
+    y = dom["cy"] + (v if long_is_x else u)
+    return (round(x, 1), round(y, 1), round(z, 1))
+
+
+def _pier_rect_hoop_polyline_mm(
+    dom: dict[str, float], geom: dict[str, Any], dia: float, cw_style: str
+) -> list[tuple[float, float, float]]:
+    """Build exact closed perimeter hoop (stadium or 60 deg pointed-prow hexagon) at `z = dom['z0']`."""
+    long_is_x = bool(geom["long_is_x"])
+    u_body_half = float(geom["u_body_half"])
+    u_tip_core = float(geom["u_tip_core"])
+    r_core = float(geom["r_core"])
+    z0 = float(dom["z0"])
+    hk_d = round(min(max(75.0, 10.0 * dia), 0.35 * r_core) * 0.7071, 1)
+    pts_uvz: list[tuple[float, float, float]] = [
+        (u_body_half - hk_d, r_core - hk_d, z0 - 3.5),
+        (u_body_half, r_core, z0 - 1.5),
+    ]
+    if cw_style == "semicircular":
+        n_arc = 10
+        for k in range(1, n_arc + 1):
+            th = 0.5 * PI - k * PI / float(n_arc)
+            pts_uvz.append((u_body_half + r_core * math.cos(th), r_core * math.sin(th), z0))
+        if u_body_half >= 5.0:
+            pts_uvz.append((-u_body_half, -r_core, z0))
+        for k in range(1, n_arc + 1):
+            th = -0.5 * PI - k * PI / float(n_arc)
+            pts_uvz.append((-u_body_half + r_core * math.cos(th), r_core * math.sin(th), z0))
+        pts_uvz.append((u_body_half, r_core, z0 + 1.5))
+        pts_uvz.append((u_body_half - hk_d, r_core - hk_d, z0 + 3.5))
+    else:  # pointed 60 deg prow hexagon
+        pts_uvz.append((u_tip_core, 0.0, z0))
+        pts_uvz.append((u_body_half, -r_core, z0))
+        if u_body_half >= 5.0:
+            pts_uvz.append((-u_body_half, -r_core, z0))
+        pts_uvz.append((-u_tip_core, 0.0, z0))
+        if u_body_half >= 5.0:
+            pts_uvz.append((-u_body_half, r_core, z0))
+        pts_uvz.append((u_body_half, r_core, z0 + 1.5))
+        pts_uvz.append((u_body_half - hk_d, r_core - hk_d, z0 + 3.5))
+    return [_pier_rect_uv_to_xyz(dom, long_is_x, u, v, z) for u, v, z in pts_uvz]
+
+
+def _pier_rect_segmented_diamond_spec(
+    dom: dict[str, float], geom: dict[str, Any]
+) -> tuple[list[tuple[float, float, float]], list[float], list[float]]:
+    """Split wall-pier internal diamond ties into cells of width <= max(t, 1200 mm) along straight wall body."""
+    long_is_x = bool(geom["long_is_x"])
+    t_conc = float(geom["t_conc"])
+    t_core = float(geom["t_core"])
+    r_core = float(geom["r_core"])
+    u_body_half = float(geom["u_body_half"])
+    l_body = 2.0 * u_body_half if u_body_half >= 100.0 else max(160.0, 1.2 * r_core)
+    max_cell_w = max(t_conc, 1200.0)
+    n_cells = max(1, int(math.ceil(l_body / max(300.0, max_cell_w) - 1e-6)))
+    cell_w = l_body / float(n_cells)
+    cu = 0.48 * cell_w
+    cv = 0.48 * t_core
+    hk_dia = round(min(55.0, 0.25 * min(cu, cv)), 1)
+    z0 = float(dom["z0"])
+    pts_uvz = [
+        (0.0, cv - hk_dia, z0 - 2.0),
+        (0.0, cv, z0),
+        (cu, 0.0, z0),
+        (0.0, -cv, z0),
+        (-cu, 0.0, z0),
+        (0.0, cv, z0 + 1.5),
+        (hk_dia, cv - hk_dia, z0 + 3.0),
+    ]
+    base_bar = [_pier_rect_uv_to_xyz(dom, long_is_x, u, v, z) for u, v, z in pts_uvz]
+    ctrs = [-0.5 * l_body + (ci + 0.5) * cell_w for ci in range(n_cells)]
+    if long_is_x:
+        return base_bar, ctrs, [0.0]
+    return base_bar, [0.0], ctrs
+
+
+def _pier_rect_crossties_spec(
+    dom: dict[str, float], geom: dict[str, Any], s_link_mm: float
+) -> tuple[list[tuple[float, float, float]], list[float], list[float]]:
+    """Build repeated transverse crossties spanning wall thickness, spaced <= min(300, 2*s_main) along wall body."""
+    long_is_x = bool(geom["long_is_x"])
+    t_core = float(geom["t_core"])
+    r_core = float(geom["r_core"])
+    u_body_half = float(geom["u_body_half"])
+    l_body = 2.0 * u_body_half
+    s_lk = max(120.0, min(300.0, float(s_link_mm or 300.0)))
+    edge_in = min(150.0, 0.15 * l_body) if l_body >= 240.0 else 0.0
+    span_lk = max(0.0, l_body - 2.0 * edge_in)
+    if span_lk >= 120.0:
+        n_links = max(1, int(math.ceil(span_lk / max(100.0, s_lk) - 1e-6))) + 1
+        pos_u = [-0.5 * span_lk + k * span_lk / float(n_links - 1) for k in range(n_links)]
+    else:
+        pos_u = [0.0]
+    hk_lim = (edge_in - 15.0) if edge_in >= 50.0 else min(45.0, 0.35 * max(80.0, u_body_half))
+    hk_lk = round(max(30.0, min(70.0, 0.25 * t_core, hk_lim)), 1)
+    z0 = float(dom["z0"])
+    pts_uvz = [
+        (hk_lk, -r_core + hk_lk, z0),
+        (0.0, -r_core, z0),
+        (0.0, r_core, z0),
+        (-hk_lk, r_core - hk_lk, z0),
+    ]
+    base_bar = [_pier_rect_uv_to_xyz(dom, long_is_x, u, v, z) for u, v, z in pts_uvz]
+    if long_is_x:
+        return base_bar, pos_u, [0.0]
+    return base_bar, [0.0], pos_u
+
+
 def zoned_positions_1d(
     s0: float,
     s1: float,
@@ -623,8 +799,9 @@ def get_sub_domain_instances_mm(
         d_high = cd + (step_h if is_stepped else 0.0)
         d_left = d_high if is_left_step else cd
         d_right = cd if is_left_step else d_high
-        ped_hl = max(120.0, float(p.get("pedHL", 250) or 250))
-        ped_hr = max(120.0, float(p.get("pedHR", 250) or 250))
+        ped_h_def = max(120.0, float(p.get("pedH", 250) or 250))
+        ped_hl = max(120.0, float(p.get("pedHL") if p.get("pedHL") is not None else ped_h_def))
+        ped_hr = max(120.0, float(p.get("pedHR") if p.get("pedHR") is not None else ped_h_def))
         twin_off = max(0.0, float(p.get("pierTwinOff", 0) or 0))
         if sd == "cap_bench_high":
             half_ly = max(180.0, 0.5 * cw_p - 2.0 * cov)
@@ -657,29 +834,44 @@ def get_sub_domain_instances_mm(
                 "mirror_y": True, "dir_y": -1.0 if is_left_step else +1.0,
             }]
         if sd == "pedestals":
-            n_ped = 4 if cl >= 7500.0 else 3
-            sp_ped = (cl - 1500.0) / max(1, n_ped - 1)
-            ped_w = 650.0
+            ped_w = max(250.0, float(p.get("pedW") or 650.0))
             cov_p = 35.0
-            if twin_off <= 50.0 and not is_stepped:
+            max_cx = max(0.0, 0.5 * cl - 0.5 * ped_w - cov_p)
+            raw_gys = p.get("girderYmm") if (isinstance(p.get("girderYmm"), list) and len(p["girderYmm"]) >= 1) else (
+                p.get("brgYmm") if (isinstance(p.get("brgYmm"), list) and len(p["brgYmm"]) >= 1) else None
+            )
+            if raw_gys is not None:
+                ped_xs = [max(-max_cx, min(max_cx, float(v))) for v in raw_gys]
+            elif p.get("nGirders") is not None and int(math.floor(float(p.get("nGirders") or 0) + 0.5)) >= 1:
+                n_ped = max(1, min(12, int(math.floor(float(p.get("nGirders")) + 0.5))))
+                if n_ped == 1:
+                    ped_xs = [0.0]
+                else:
+                    sp_ped = (cl - 1500.0) / float(n_ped - 1)
+                    ped_xs = [max(-max_cx, min(max_cx, -0.5 * (n_ped - 1) * sp_ped + pi * sp_ped)) for pi in range(n_ped)]
+            else:
+                n_ped = 4 if cl >= 7500.0 else 3
+                sp_ped = (cl - 1500.0) / max(1, n_ped - 1)
+                ped_xs = [-0.5 * (n_ped - 1) * sp_ped + pi * sp_ped for pi in range(n_ped)]
+            if twin_off <= 10.0 and not is_stepped:
                 ped_l = min(650.0, cw_p * 0.34)
                 ped_h = ped_hl
                 return [
                     {
-                        "cx": -0.5 * (n_ped - 1) * sp_ped + pi * sp_ped, "cy": 0.0, "z0": cd - 80.0,
+                        "cx": cx_p, "cy": 0.0, "z0": cd - 80.0,
                         "wx": max(180.0, ped_w - 2.0 * cov_p), "ly": max(180.0, ped_l - 2.0 * cov_p),
                         "hz": max(140.0, ped_h + 80.0 - cov_p), "r_core": 0.5 * (ped_w - 2.0 * cov_p), "dir_x": 1.0,
                     }
-                    for pi in range(n_ped)
+                    for cx_p in ped_xs
                 ]
             ped_l = min(600.0, max(280.0, 0.44 * cw_p - 120.0))
-            eff_twin = twin_off if twin_off > 50.0 else min(0.28 * cw_p, max(350.0, 0.25 * cw_p))
+            eff_twin = twin_off if twin_off > 10.0 else min(0.28 * cw_p, max(350.0, 0.25 * cw_p))
             eff_twin = min(eff_twin, max(0.5 * ped_l + 40.0, 0.5 * cw_p - 0.5 * ped_l - 60.0))
             out_peds: list[dict[str, float]] = []
             for cy_p, z_seat, ph_p in ((-eff_twin, d_left, ped_hl), (+eff_twin, d_right, ped_hr)):
-                for pi in range(n_ped):
+                for cx_p in ped_xs:
                     out_peds.append({
-                        "cx": -0.5 * (n_ped - 1) * sp_ped + pi * sp_ped, "cy": cy_p, "z0": z_seat - 80.0,
+                        "cx": cx_p, "cy": cy_p, "z0": z_seat - 80.0,
                         "wx": max(180.0, ped_w - 2.0 * cov_p), "ly": max(180.0, ped_l - 2.0 * cov_p),
                         "hz": max(140.0, ph_p + 80.0 - cov_p), "r_core": 0.5 * (ped_w - 2.0 * cov_p), "dir_x": 1.0,
                     })
@@ -1483,15 +1675,27 @@ def compile_layers_to_spray_groups(
                 sg["array_path"]["start"] = [0.0, 0.0, 0.0, 0.0, 0.0, +45.0]
                 sg["array_path"]["end"] = [0.0, 0.0, 1.0, 0.0, 0.0, -35.0]
             elif role == "link":
-                sg["bar_line"]["points"] = [[-0.5, 0.0, 0.0, +70.0, +70.0, 0.0], [-0.5, 0.0, 0.0, 0.0, 0.0, 0.0], [+0.5, 0.0, 0.0, 0.0, 0.0, 0.0], [+0.5, 0.0, 0.0, -70.0, -70.0, 0.0]]
-                sg["alt_bar_line"] = [[0.0, -0.5, 0.0, +70.0, +70.0, +12.0], [0.0, -0.5, 0.0, 0.0, 0.0, +12.0], [0.0, +0.5, 0.0, 0.0, 0.0, +12.0], [0.0, +0.5, 0.0, -70.0, -70.0, +12.0]]
-                sg["dual_face_pair"] = True
+                bx_lk = float(p.get("bx", 1400))
+                by_lk = float(p.get("by", 1000))
+                n_main_lk = 28
+                for l2 in (layers or []):
+                    if isinstance(l2, dict) and str(l2.get("role") or "").strip().lower() == "main":
+                        n_main_lk = max(4, int(math.floor(float(l2.get("qty") or 28) + 0.5)))
+                        break
+                s_main_est = (2.0 * (bx_lk + by_lk)) / float(max(4, n_main_lk))
+                sg["link_spacing_mm"] = round(max(120.0, min(300.0, 2.0 * s_main_est)), 1)
+                sg["bar_line"]["points"] = [[0.0, -0.5, 0.0, +70.0, +70.0, 0.0], [0.0, -0.5, 0.0, 0.0, 0.0, 0.0], [0.0, +0.5, 0.0, 0.0, 0.0, 0.0], [0.0, +0.5, 0.0, -70.0, -70.0, 0.0]]
+                sg["dual_face_pair"] = False
                 sg["array_path"]["start"] = [0.0, 0.0, 0.0, 0.0, 0.0, +55.0]
                 sg["array_path"]["end"] = [0.0, 0.0, 1.0, 0.0, 0.0, -35.0]
-            elif role == "cap_grid":  # IRC:SP:114 Plastic-Hinge Base & Cap-Interface Anti-Bursting Confinement Grid
+            elif role == "cap_grid":  # IRC:SP:114 Top Pier-to-Cap Interface Anti-Bursting Confinement Grid
                 sg["bar_line"]["points"] = _closed_stirrup_norm_points("xy", hk135)
                 sg["array_path"]["start"] = [0.0, 0.0, 0.88, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [0.0, 0.0, 0.99, 0.0, 0.0, 0.0]
+            elif role == "hinge_hoop":  # IRC:SP:114 Base Plastic-Hinge Extra Confinement Hoops
+                sg["bar_line"]["points"] = _closed_stirrup_norm_points("xy", hk135)
+                sg["array_path"]["start"] = [0.0, 0.0, 0.0, 0.0, 0.0, +50.0]
+                sg["array_path"]["end"] = [0.0, 0.0, 0.22, 0.0, 0.0, 0.0]
             else:  # outer closed tie
                 sg["bar_line"]["points"] = _closed_stirrup_norm_points("xy", hk135)
                 sg["array_path"]["start"] = [0.0, 0.0, 0.0, 0.0, 0.0, +40.0]
@@ -1503,6 +1707,8 @@ def compile_layers_to_spray_groups(
             step_h_pc = max(0.0, float(p.get("capStepH", 0) or 0))
             is_step_pc = step_h_pc > 10.0
             d_hi_pc = cd_pc + (step_h_pc if is_step_pc else 0.0)
+            cap_prof_pc = _resolve_pier_cap_profile(p)
+            is_flat_pc = cap_prof_pc == "flat"
             has_step_layers = any(
                 isinstance(l2, dict) and str(l2.get("role") or "").strip().lower() in ("main_high", "main_low", "tie_high", "tie_low")
                 for l2 in (layers or [])
@@ -1570,38 +1776,60 @@ def compile_layers_to_spray_groups(
                     sg["adapt_pier_cap_step"] = True
             elif role == "curtailed":
                 hk_bt = 0.0 if is_str else min(240.0, hk90)
-                sg["bar_line"]["points"] = (
-                    [
-                        [-0.5, 0.0, 0.45, 0.0, 0.0, +t_off],
-                        [-0.22, 0.0, 0.0, 0.0, 0.0, +t_off],
-                        [+0.22, 0.0, 0.0, 0.0, 0.0, +t_off],
-                        [+0.5, 0.0, 0.45, 0.0, 0.0, +t_off],
-                    ]
-                    if is_str else
-                    [
-                        [-0.5, 0.0, 0.45, 0.0, 0.0, +t_off + hk_bt],
-                        [-0.5, 0.0, 0.45, 0.0, 0.0, +t_off],
-                        [-0.22, 0.0, 0.0, 0.0, 0.0, +t_off],
-                        [+0.22, 0.0, 0.0, 0.0, 0.0, +t_off],
-                        [+0.5, 0.0, 0.45, 0.0, 0.0, +t_off],
-                        [+0.5, 0.0, 0.45, 0.0, 0.0, +t_off + hk_bt],
-                    ]
-                )
-                sg["adapt_pier_cap_soffit"] = True
+                if is_flat_pc:
+                    sg["bar_line"]["points"] = (
+                        [[-0.5, 0.0, 0.0, 0.0, 0.0, +t_off], [+0.5, 0.0, 0.0, 0.0, 0.0, +t_off]]
+                        if is_str else
+                        [
+                            [-0.5, 0.0, 0.0, 0.0, 0.0, +t_off + hk_bt],
+                            [-0.5, 0.0, 0.0, 0.0, 0.0, +t_off],
+                            [+0.5, 0.0, 0.0, 0.0, 0.0, +t_off],
+                            [+0.5, 0.0, 0.0, 0.0, 0.0, +t_off + hk_bt],
+                        ]
+                    )
+                    sg["adapt_pier_cap_soffit"] = False
+                elif cap_prof_pc == "curved":
+                    wing_nxs = [-0.5, -0.43, -0.36, -0.29, -0.22, +0.22, +0.29, +0.36, +0.43, +0.5]
+                    pts_cv = [[nx_w, 0.0, 0.0, 0.0, 0.0, +t_off] for nx_w in wing_nxs]
+                    sg["bar_line"]["points"] = (
+                        pts_cv
+                        if is_str else
+                        ([[-0.5, 0.0, 0.0, 0.0, 0.0, +t_off + hk_bt]] + pts_cv + [[+0.5, 0.0, 0.0, 0.0, 0.0, +t_off + hk_bt]])
+                    )
+                    sg["adapt_pier_cap_soffit"] = True
+                else:
+                    sg["bar_line"]["points"] = (
+                        [
+                            [-0.5, 0.0, 0.45, 0.0, 0.0, +t_off],
+                            [-0.22, 0.0, 0.0, 0.0, 0.0, +t_off],
+                            [+0.22, 0.0, 0.0, 0.0, 0.0, +t_off],
+                            [+0.5, 0.0, 0.45, 0.0, 0.0, +t_off],
+                        ]
+                        if is_str else
+                        [
+                            [-0.5, 0.0, 0.45, 0.0, 0.0, +t_off + hk_bt],
+                            [-0.5, 0.0, 0.45, 0.0, 0.0, +t_off],
+                            [-0.22, 0.0, 0.0, 0.0, 0.0, +t_off],
+                            [+0.22, 0.0, 0.0, 0.0, 0.0, +t_off],
+                            [+0.5, 0.0, 0.45, 0.0, 0.0, +t_off],
+                            [+0.5, 0.0, 0.45, 0.0, 0.0, +t_off + hk_bt],
+                        ]
+                    )
+                    sg["adapt_pier_cap_soffit"] = True
                 sg["array_path"]["start"] = [0.0, -0.5, 0.0, 0.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [0.0, +0.5, 0.0, 0.0, 0.0, 0.0]
             elif role == "tie_high":
                 sg["bar_line"]["sub_domain"] = "cap_bench_high"
                 sg["array_path"]["sub_domain"] = "cap_bench_high"
                 sg["bar_line"]["points"] = _closed_stirrup_norm_points("yz", hk135)
-                sg["adapt_pier_cap_soffit"] = True
+                sg["adapt_pier_cap_soffit"] = not is_flat_pc
                 sg["array_path"]["start"] = [-0.5, 0.0, 0.0, +50.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -50.0, 0.0, 0.0]
             elif role == "tie_low":
                 sg["bar_line"]["sub_domain"] = "cap_bench_low"
                 sg["array_path"]["sub_domain"] = "cap_bench_low"
                 sg["bar_line"]["points"] = _closed_stirrup_norm_points("yz", hk135)
-                sg["adapt_pier_cap_soffit"] = True
+                sg["adapt_pier_cap_soffit"] = not is_flat_pc
                 sg["array_path"]["start"] = [-0.5, 0.0, 0.0, +50.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -50.0, 0.0, 0.0]
             elif role == "step_hanger":
@@ -1621,7 +1849,7 @@ def compile_layers_to_spray_groups(
                     [0.0, ny_h1, 1.0, +2.0, 0.0, 0.0],
                     [0.0, ny_h1, 1.0, +6.0, -hk_h, -hk_h],
                 ]
-                sg["adapt_pier_cap_soffit"] = True
+                sg["adapt_pier_cap_soffit"] = not is_flat_pc
                 sg["array_path"]["start"] = [-0.5, 0.0, 0.0, +50.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -50.0, 0.0, 0.0]
             elif role == "step_u_bar":
@@ -1636,7 +1864,7 @@ def compile_layers_to_spray_groups(
                     [0.0, -0.5, nz_bot_u, 0.0, 0.0, 0.0],
                     [0.0, +0.5, nz_bot_u, 0.0, 0.0, 0.0],
                 ]
-                sg["adapt_pier_cap_soffit"] = True
+                sg["adapt_pier_cap_soffit"] = not is_flat_pc
                 sg["array_path"]["start"] = [-0.5, 0.0, 0.0, +60.0, 0.0, 0.0]
                 sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -60.0, 0.0, 0.0]
             elif role == "tie":
@@ -1647,7 +1875,7 @@ def compile_layers_to_spray_groups(
                         "id": f"{sg['id']}_L",
                         "role": "tie_low",
                         "legs": split_legs,
-                        "adapt_pier_cap_soffit": True,
+                        "adapt_pier_cap_soffit": not is_flat_pc,
                         "bar_line": {"coord_mode": "norm_core", "sub_domain": "cap_bench_low", "points": _closed_stirrup_norm_points("yz", hk135)},
                         "array_path": {"kind": "linear", "sub_domain": "cap_bench_low", "start": [-0.5, 0.0, 0.0, +50.0, 0.0, 0.0], "end": [+0.5, 0.0, 0.0, -50.0, 0.0, 0.0], "rotate_with_path": False},
                         "gap": dict(sg["gap"]),
@@ -1658,18 +1886,18 @@ def compile_layers_to_spray_groups(
                     sg["bar_line"]["sub_domain"] = "cap_bench_high"
                     sg["array_path"]["sub_domain"] = "cap_bench_high"
                     sg["bar_line"]["points"] = _closed_stirrup_norm_points("yz", hk135)
-                    sg["adapt_pier_cap_soffit"] = True
+                    sg["adapt_pier_cap_soffit"] = not is_flat_pc
                     sg["array_path"]["start"] = [-0.5, 0.0, 0.0, +50.0, 0.0, 0.0]
                     sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -50.0, 0.0, 0.0]
                     out.append(sg_lo)
                 else:
                     sg["bar_line"]["points"] = _closed_stirrup_norm_points("yz", hk135)
-                    sg["adapt_pier_cap_soffit"] = True
+                    sg["adapt_pier_cap_soffit"] = not is_flat_pc
                     sg["array_path"]["start"] = [-0.5, 0.0, 0.0, +50.0, 0.0, 0.0]
                     sg["array_path"]["end"] = [+0.5, 0.0, 0.0, -50.0, 0.0, 0.0]
             elif role == "haunch":  # Top bearing dispersion / pedestal bursting closed 135° horizontal mesh loops!
                 hk_p = round(max(65.0, hk135) * 0.7071, 1)
-                sg["bar_line"]["points"] = [
+                h_pts = [
                     [+0.46, +0.42, 0.0, -hk_p, -hk_p, -4.0],
                     [+0.46, +0.42, 0.0, 0.0, 0.0, -1.5],
                     [-0.46, +0.42, 0.0, 0.0, 0.0, 0.0],
@@ -1678,8 +1906,27 @@ def compile_layers_to_spray_groups(
                     [+0.46, +0.42, 0.0, 0.0, 0.0, +1.5],
                     [+0.46, +0.42, 0.0, -hk_p, -hk_p, +4.0],
                 ]
-                sg["array_path"]["start"] = [0.0, 0.0, 0.84, 0.0, 0.0, 0.0]
-                sg["array_path"]["end"] = [0.0, 0.0, 0.96, 0.0, 0.0, 0.0]
+                if is_step_pc:
+                    sg_h_lo = {
+                        **sg,
+                        "id": f"{sg['id']}_L",
+                        "adapt_pier_cap_step": True,
+                        "bar_line": {"coord_mode": "norm_core", "sub_domain": "cap_bench_low", "points": [list(pt) for pt in h_pts]},
+                        "array_path": {"kind": "linear", "sub_domain": "cap_bench_low", "start": [0.0, 0.0, 0.84, 0.0, 0.0, 0.0], "end": [0.0, 0.0, 0.96, 0.0, 0.0, 0.0], "rotate_with_path": False},
+                        "gap": dict(sg["gap"]),
+                    }
+                    sg["id"] = f"{sg['id']}_H"
+                    sg["adapt_pier_cap_step"] = True
+                    sg["bar_line"]["sub_domain"] = "cap_bench_high"
+                    sg["array_path"]["sub_domain"] = "cap_bench_high"
+                    sg["bar_line"]["points"] = h_pts
+                    sg["array_path"]["start"] = [0.0, 0.0, 0.84, 0.0, 0.0, 0.0]
+                    sg["array_path"]["end"] = [0.0, 0.0, 0.96, 0.0, 0.0, 0.0]
+                    out.append(sg_h_lo)
+                else:
+                    sg["bar_line"]["points"] = h_pts
+                    sg["array_path"]["start"] = [0.0, 0.0, 0.84, 0.0, 0.0, 0.0]
+                    sg["array_path"]["end"] = [0.0, 0.0, 0.96, 0.0, 0.0, 0.0]
             elif role == "ped_cage":  # 250 mm Bearing Pedestal Closed Bursting Stirrups (007 Bearing Pedestal DXF)
                 sg["bar_line"]["sub_domain"] = "pedestals"
                 sg["array_path"]["sub_domain"] = "pedestals"
@@ -2772,6 +3019,7 @@ def normalize_raw_spray_group(
         "adapt_circular_chord": bool(raw_sg.get("adapt_circular_chord", False)),
         "adapt_psci_3zone": bool(raw_sg.get("adapt_psci_3zone", False)),
         "adapt_sloped_raft_top": bool(raw_sg.get("adapt_sloped_raft_top", False)),
+        "link_spacing_mm": round(float(raw_sg.get("link_spacing_mm") or 0.0), 1),
         "ring_z_levels_nz": [round(float(v), 4) for v in raw_sg["ring_z_levels_nz"]] if isinstance(raw_sg.get("ring_z_levels_nz"), list) and raw_sg["ring_z_levels_nz"] else None,
         "grid_x_offsets": [round(float(v), 4) for v in raw_sg["grid_x_offsets"]] if isinstance(raw_sg.get("grid_x_offsets"), list) and raw_sg["grid_x_offsets"] else None,
         "grid_y_offsets": [round(float(v), 4) for v in raw_sg["grid_y_offsets"]] if isinstance(raw_sg.get("grid_y_offsets"), list) and raw_sg["grid_y_offsets"] else None,
@@ -2881,14 +3129,25 @@ def evaluate_spray_groups_3d(
     cap_d = float(p.get("capD", 1600))
     cap_step_h = max(0.0, float(p.get("capStepH", 0) or 0))
     cap_step_left = str(p.get("stepSide") or "right").strip().lower() == "left"
+    cap_prof = _resolve_pier_cap_profile(p)
     d_tip = max(750.0, 0.52 * cap_d)
     r_half = 0.22 * cap_l
 
+    pier_rect_cw = _resolve_pier_wall_cutwater(p) if cid == "pier_rect" else "none"
+    pier_rect_geom = (
+        _pier_rect_section_geom(float(p.get("bx", 1400)), float(p.get("by", 1000)), cov, pier_rect_cw)
+        if cid == "pier_rect" else None
+    )
+
     def _pier_cap_soffit_z(x_mm: float) -> float:
+        if cap_prof == "flat":
+            return cov
         ax = abs(x_mm)
         if ax <= r_half:
             return cov
         frac = min(1.0, (ax - r_half) / max(1.0, 0.5 * cap_l - r_half))
+        if cap_prof == "curved":
+            return cov + math.sqrt(max(0.0, 1.0 - (1.0 - frac) ** 2)) * (cap_d - d_tip)
         return cov + frac * (cap_d - d_tip)
 
     def _sloped_raft_top_z(x_mm: float, dom_d: dict[str, Any]) -> float:
@@ -3180,22 +3439,100 @@ def evaluate_spray_groups_3d(
             if kind == "perimeter_rect":
                 hx, hy = 0.5 * dom["wx"], 0.5 * dom["ly"]
                 perim = 2.0 * (dom["wx"] + dom["ly"])
-                n_bars = gp["count"] if g_mode == "count" else max(4, int(round(perim / max(80.0, float(gp["gap_mm"])))))
+                n_bars = gp["count"] if g_mode == "count" else max(4, int(math.floor(perim / max(80.0, float(gp["gap_mm"])) + 0.5)))
                 n_bars = max(4, n_bars + (n_bars % 2))
                 true_bar_count += n_bars
-                # Place corners + perimeter stations proportionally across all 4 faces (never truncate side faces!)
                 vis_n_bars = n_bars if n_bars <= max_vis_per_instance else max(4, int(max_vis_per_instance) - (int(max_vis_per_instance) % 2))
                 stations: list[tuple[float, float, float, float]] = []
-                nx_cnt = max(2, round(vis_n_bars * dom["wx"] / max(1.0, perim)) + 1)
-                ny_cnt = max(2, (vis_n_bars - 2 * nx_cnt) // 2 + 2)
-                for k in range(nx_cnt):
-                    xx = -hx + k * (2.0 * hx) / max(1, nx_cnt - 1)
-                    stations.append((xx, -hy, 0.0, +1.0))
-                    stations.append((xx, +hy, 0.0, -1.0))
-                for k in range(1, ny_cnt - 1):
-                    yy = -hy + k * (2.0 * hy) / max(1, ny_cnt - 1)
-                    stations.append((-hx, yy, +1.0, 0.0))
-                    stations.append((+hx, yy, -1.0, 0.0))
+                hook_cap_mm = 1e9
+                if cid == "pier_rect" and pier_rect_geom is not None and pier_rect_cw in ("semicircular", "pointed"):
+                    long_x = bool(pier_rect_geom["long_is_x"])
+                    u_bh = float(pier_rect_geom["u_body_half"])
+                    u_tip = float(pier_rect_geom["u_tip_core"])
+                    r_c = float(pier_rect_geom["r_core"])
+                    uv_stations: list[tuple[float, float, float, float]] = []
+                    if pier_rect_cw == "semicircular":
+                        hook_cap_mm = 0.70 * r_c
+                        p_st = 4.0 * u_bh + 2.0 * PI * r_c
+                        if u_bh < 40.0:
+                            for k in range(vis_n_bars):
+                                ang_s = 2.0 * PI * k / float(vis_n_bars)
+                                uv_stations.append((r_c * math.cos(ang_s), r_c * math.sin(ang_s), -math.cos(ang_s), -math.sin(ang_s)))
+                        else:
+                            raw_semi = int(math.floor(vis_n_bars * (PI * r_c) / max(1.0, p_st) + 0.5))
+                            n_semi_each = max(3, raw_semi if (raw_semi % 2 == 1) else (raw_semi + 1))
+                            max_semi = max(1, (vis_n_bars // 2) - 2)
+                            if n_semi_each > max_semi:
+                                n_semi_each = max_semi if (max_semi % 2 == 1) else max(1, max_semi - 1)
+                            n_flat_each = max(2, (vis_n_bars // 2) - n_semi_each)
+                            for k in range(n_flat_each):
+                                uu = -u_bh + k * (2.0 * u_bh) / float(max(1, n_flat_each - 1))
+                                uv_stations.append((uu, -r_c, 0.0, +1.0))
+                                uv_stations.append((uu, +r_c, 0.0, -1.0))
+                            for k in range(1, n_semi_each + 1):
+                                th = -0.5 * PI + k * PI / float(n_semi_each + 1)
+                                ct, st = math.cos(th), math.sin(th)
+                                uv_stations.append((u_bh + r_c * ct, r_c * st, -ct, -st))
+                                uv_stations.append((-u_bh - r_c * ct, r_c * st, +ct, -st))
+                        if d_idx == 0:
+                            zc = dom["z0"] + 0.5 * dom["hz"]
+                            ap_uv: list[tuple[float, float]] = [(u_bh, r_c)]
+                            for k in range(1, 11):
+                                th = 0.5 * PI - k * PI / 10.0
+                                ap_uv.append((u_bh + r_c * math.cos(th), r_c * math.sin(th)))
+                            if u_bh >= 5.0:
+                                ap_uv.append((-u_bh, -r_c))
+                            for k in range(1, 11):
+                                th = -0.5 * PI - k * PI / 10.0
+                                ap_uv.append((-u_bh + r_c * math.cos(th), r_c * math.sin(th)))
+                            ap_uv.append((u_bh, r_c))
+                            array_path_mm = [_pier_rect_uv_to_xyz(dom, long_x, u, v, zc) for u, v in ap_uv]
+                    else:  # pointed 60 deg prow hexagon
+                        hook_cap_mm = 0.55 * r_c
+                        du_pr = max(40.0, u_tip - u_bh)
+                        prow_l = math.hypot(du_pr, r_c)
+                        p_hx = 4.0 * u_bh + 4.0 * prow_l
+                        raw_pm = int(math.floor(vis_n_bars * prow_l / max(1.0, p_hx) + 0.5)) - 1
+                        max_pm = max(0, (vis_n_bars - 6) // 4)
+                        n_pm = max(1 if max_pm >= 1 else 0, min(max_pm, raw_pm))
+                        n_flat_each = max(2, (vis_n_bars - 2 - 4 * n_pm) // 2)
+                        nu_p = r_c / max(1.0, prow_l)
+                        nv_p = du_pr / max(1.0, prow_l)
+                        for k in range(n_flat_each):
+                            uu = -u_bh + k * (2.0 * u_bh) / float(max(1, n_flat_each - 1))
+                            uv_stations.append((uu, -r_c, 0.0, +1.0))
+                            uv_stations.append((uu, +r_c, 0.0, -1.0))
+                        for k in range(1, n_pm + 1):
+                            tf = k / float(n_pm + 1)
+                            u_p = u_bh + tf * du_pr
+                            v_p = r_c * (1.0 - tf)
+                            uv_stations.append((u_p, +v_p, -nu_p, -nv_p))
+                            uv_stations.append((u_p, -v_p, -nu_p, +nv_p))
+                            uv_stations.append((-u_p, +v_p, +nu_p, -nv_p))
+                            uv_stations.append((-u_p, -v_p, +nu_p, +nv_p))
+                        uv_stations.append((u_tip, 0.0, -1.0, 0.0))
+                        uv_stations.append((-u_tip, 0.0, +1.0, 0.0))
+                        if d_idx == 0:
+                            zc = dom["z0"] + 0.5 * dom["hz"]
+                            ap_uv = [(u_bh, r_c), (u_tip, 0.0), (u_bh, -r_c), (-u_bh, -r_c), (-u_tip, 0.0), (-u_bh, r_c), (u_bh, r_c)]
+                            array_path_mm = [_pier_rect_uv_to_xyz(dom, long_x, u, v, zc) for u, v in ap_uv]
+                    for su, sv, iu, iv in uv_stations:
+                        stations.append((su, sv, iu, iv) if long_x else (sv, su, iv, iu))
+                else:
+                    # Place corners + perimeter stations proportionally across all 4 faces (never truncate side faces!)
+                    nx_cnt = max(2, int(math.floor(vis_n_bars * dom["wx"] / max(1.0, perim) + 0.5)) + 1)
+                    ny_cnt = max(2, (vis_n_bars - 2 * nx_cnt) // 2 + 2)
+                    for k in range(nx_cnt):
+                        xx = -hx + k * (2.0 * hx) / max(1, nx_cnt - 1)
+                        stations.append((xx, -hy, 0.0, +1.0))
+                        stations.append((xx, +hy, 0.0, -1.0))
+                    for k in range(1, ny_cnt - 1):
+                        yy = -hy + k * (2.0 * hy) / max(1, ny_cnt - 1)
+                        stations.append((-hx, yy, +1.0, 0.0))
+                        stations.append((+hx, yy, -1.0, 0.0))
+                    if d_idx == 0:
+                        zc = dom["z0"] + 0.5 * dom["hz"]
+                        array_path_mm = [(dom["cx"] - hx, dom["cy"] - hy, zc), (dom["cx"] + hx, dom["cy"] - hy, zc), (dom["cx"] + hx, dom["cy"] + hy, zc), (dom["cx"] - hx, dom["cy"] + hy, zc), (dom["cx"] - hx, dom["cy"] - hy, zc)]
                 base_bar = [_eval_norm6_in_dom(pt, {**dom, "cx": 0.0, "cy": 0.0}, clamp_core=False) for pt in bl["points"]]
                 alt_rect_bar = [_eval_norm6_in_dom(pt, {**dom, "cx": 0.0, "cy": 0.0}, clamp_core=False) for pt in alt_pts6] if alt_pts6 else None
                 len_base_pr = polyline_len_mm(base_bar)
@@ -3204,15 +3541,12 @@ def evaluate_spray_groups_3d(
                 sample_cut_mm = max(sample_cut_mm, avg_rect_len)
                 if alt_dia > 0:
                     exact_alt_wt_kg += ((n_bars + 1) // 2) * (len_base_pr / 1000.0) * unit_wt_kg_m(dia) + (n_bars // 2) * (len_alt_pr / 1000.0) * unit_wt_kg_m(alt_dia)
-                if d_idx == 0:
-                    zc = dom["z0"] + 0.5 * dom["hz"]
-                    array_path_mm = [(dom["cx"] - hx, dom["cy"] - hy, zc), (dom["cx"] + hx, dom["cy"] - hy, zc), (dom["cx"] + hx, dom["cy"] + hy, zc), (dom["cx"] - hx, dom["cy"] + hy, zc), (dom["cx"] - hx, dom["cy"] - hy, zc)]
                 for s_idx, (sx, sy, in_x, in_y) in enumerate(stations):
                     use_alt_p = (alt_pts6 is not None) and (s_idx % 2 == 1)
                     src_pt6s = alt_pts6 if use_alt_p else bl["points"]
                     pts_p: list[tuple[float, float, float]] = []
                     for pt6 in src_pt6s:
-                        hook_mag = abs(float(pt6[3]))
+                        hook_mag = min(abs(float(pt6[3])), hook_cap_mm)
                         z_v = dom["z0"] + float(pt6[2]) * dom["hz"] + float(pt6[5])
                         pts_p.append((round(dom["cx"] + sx + in_x * hook_mag, 1), round(dom["cy"] + sy + in_y * hook_mag, 1), round(z_v, 1)))
                     polylines_all.append(pts_p)
@@ -3526,10 +3860,11 @@ def evaluate_spray_groups_3d(
                 t_list = [s_val / path_len for s_val in s_1d]
 
             leg_mult = max(1, sg.get("legs", 2) // 2) if (sg["role"] in ("tie", "tie_high", "tie_low", "step_hanger") and cid in ("tbeam_3g", "psci_girder", "psc_box_1cell", "cross_girder", "pier_cap")) else 1
-            pair_mult = 2 if dual_pair else 1
+            dual_eff = dual_pair
             grid_xs = sg.get("grid_x_offsets")
             grid_ys = sg.get("grid_y_offsets")
-            grid_mult = (len(grid_xs) if grid_xs else 1) * (len(grid_ys) if grid_ys else 1)
+            gx_list = [v * dom["wx"] for v in grid_xs] if grid_xs else [0.0]
+            gy_list = [v * dom["ly"] for v in grid_ys] if grid_ys else [0.0]
             mirror_mult = 2 if (sg.get("mirror_x") or sg.get("mirror_dom_x")) else 1
 
             base_bar = [(float(pt[0]), float(pt[1]), float(pt[2])) for pt in bl["points"]] if bl.get("coord_mode") == "mm_abs" else [_eval_norm6_in_dom(pt, dom) for pt in bl["points"]]
@@ -3537,6 +3872,77 @@ def evaluate_spray_groups_3d(
                 ([(float(pt[0]), float(pt[1]), float(pt[2])) for pt in alt_pts6] if bl.get("coord_mode") == "mm_abs" else [_eval_norm6_in_dom(pt, dom) for pt in alt_pts6])
                 if alt_pts6 else None
             )
+
+            # Pier Rect dynamic cutwater hoops, segmented diamond cells, and repeated transverse crossties (0.0000% Py<->JS parity!)
+            if cid == "pier_rect" and pier_rect_geom is not None and bl.get("coord_mode") != "mm_abs":
+                if sg["role"] in ("tie", "cap_grid", "hinge_hoop") and pier_rect_cw in ("semicircular", "pointed"):
+                    base_bar = _pier_rect_hoop_polyline_mm(dom, pier_rect_geom, dia, pier_rect_cw)
+                elif sg["role"] == "diamond_tie":
+                    base_bar, gx_list, gy_list = _pier_rect_segmented_diamond_spec(dom, pier_rect_geom)
+                elif sg["role"] == "link":
+                    base_bar, gx_list, gy_list = _pier_rect_crossties_spec(dom, pier_rect_geom, float(sg.get("link_spacing_mm") or 300.0))
+                    dual_eff = False
+                    alt_bar = None
+
+            # Pier Cap soffit adaptation on base_bar for flat / curved PC3 bottom U-bars (preserves exact hook lengths & cutting lengths!)
+            pc_curt_adapted = False
+            if cid == "pier_cap" and sg["role"] == "curtailed" and bl.get("coord_mode") != "mm_abs" and base_bar:
+                if cap_prof == "flat":
+                    z_bot_f = min(b[2] for b in base_bar)
+                    # Flatten any cached chamfered wing back to horizontal soffit while preserving vertical end hooks
+                    if len(base_bar) >= 4 and abs(base_bar[0][0] - base_bar[1][0]) < 1.0 and abs(base_bar[-1][0] - base_bar[-2][0]) < 1.0:
+                        hk_f_l = max(0.0, base_bar[0][2] - base_bar[1][2])
+                        hk_f_r = max(0.0, base_bar[-1][2] - base_bar[-2][2])
+                        flat_pts: list[tuple[float, float, float]] = [(base_bar[0][0], base_bar[0][1], round(z_bot_f + hk_f_l, 1))]
+                        for b_pt in base_bar[1:-1]:
+                            flat_pts.append((b_pt[0], b_pt[1], round(z_bot_f, 1)))
+                        flat_pts.append((base_bar[-1][0], base_bar[-1][1], round(z_bot_f + hk_f_r, 1)))
+                        base_bar = flat_pts
+                    else:
+                        base_bar = [(b_pt[0], b_pt[1], round(z_bot_f, 1)) for b_pt in base_bar]
+                    pc_curt_adapted = True
+                elif cap_prof == "curved" and sg.get("adapt_pier_cap_soffit"):
+                    z_hi_lim = dom["z0"] + dom["hz"]
+                    base_bar = [
+                        (b_pt[0], b_pt[1], round(min(z_hi_lim, b_pt[2] + (_pier_cap_soffit_z(b_pt[0]) - cov)), 1))
+                        for b_pt in base_bar
+                    ]
+                    pc_curt_adapted = True
+
+            # Multi-column circular pier (len(colYmm) > 1): IRC:SP:114 Cl. 17.2.2 dual TOP + BOTTOM plastic-hinge zones!
+            add_top_hinge_circ = (
+                cid == "pier_circ"
+                and sg["role"] == "hinge_hoop"
+                and len(doms) > 1
+                and ap.get("coord_mode") != "mm_abs"
+                and len(ap.get("end") or []) >= 3
+                and float(ap["end"][2]) <= 0.35
+            )
+            t_list_top_hinge: list[float] = []
+            s_pt_top_h = s_pt
+            e_pt_top_h = e_pt
+            if add_top_hinge_circ:
+                z_top_e = dom["z0"] + dom["hz"] - 50.0
+                z_top_s = min(z_top_e - 20.0, dom["z0"] + 0.78 * dom["hz"])
+                s_pt_top_h = (round(s_pt[0], 1), round(s_pt[1], 1), round(z_top_s, 1))
+                e_pt_top_h = (round(e_pt[0], 1), round(e_pt[1], 1), round(z_top_e, 1))
+                path_len_th = max(15.0, abs(e_pt_top_h[2] - s_pt_top_h[2]))
+                if g_mode == "count":
+                    cnt_th = max(1, gp["count"])
+                    t_list_top_hinge = [0.5] if cnt_th == 1 else [i / (cnt_th - 1) for i in range(cnt_th)]
+                else:
+                    s_1d_th = zoned_positions_1d(
+                        0.0,
+                        path_len_th,
+                        gp["end_gap_mm"] if g_mode == "zoned_gap" else gp["gap_mm"],
+                        gp["mid_gap_mm"] if g_mode == "zoned_gap" else gp["gap_mm"],
+                        zoned=(g_mode == "zoned_gap"),
+                        end_ratio=gp.get("end_zone_ratio", 0.24),
+                    )
+                    t_list_top_hinge = [sv / path_len_th for sv in s_1d_th]
+
+            pair_mult = 2 if dual_eff else 1
+            grid_mult = len(gx_list) * len(gy_list)
             len_base_lin = polyline_len_mm(base_bar)
             len_alt_lin = polyline_len_mm(alt_bar) if alt_bar else len_base_lin
             avg_lin_len = 0.5 * (len_base_lin + len_alt_lin) if alt_bar else len_base_lin
@@ -3581,12 +3987,12 @@ def evaluate_spray_groups_3d(
                 true_bar_count += n_loops_3z * pair_mult * grid_mult * mirror_mult
                 sample_cut_mm = max(sample_cut_mm, tot_len_3z / max(1, n_loops_3z))
             else:
-                true_bar_count += len(t_list) * leg_mult * pair_mult * grid_mult * mirror_mult
+                true_bar_count += (len(t_list) + len(t_list_top_hinge)) * leg_mult * pair_mult * grid_mult * mirror_mult
                 sample_cut_mm = max(sample_cut_mm, avg_lin_len)
                 if alt_dia > 0 and sg["role"] != "pt_tendon":
-                    n_t_lin = len(t_list)
+                    n_t_lin = len(t_list) + len(t_list_top_hinge)
                     mult_lin = leg_mult * grid_mult * mirror_mult
-                    if dual_pair:
+                    if dual_eff:
                         n_ev_lin = n_t_lin * mult_lin
                         n_od_lin = n_t_lin * mult_lin
                     else:
@@ -3609,7 +4015,7 @@ def evaluate_spray_groups_3d(
                 and abs(vz) < 5.0
                 and path_len >= 80.0
                 and sg["role"] in ("main", "main_low", "curtailed", "top_bar")
-                and not dual_pair
+                and not dual_eff
                 and cid in ("tbeam_3g", "psci_girder", "cross_girder", "pier_cap")
             ):
                 cnt_n = max(1, gp["count"])
@@ -3661,15 +4067,12 @@ def evaluate_spray_groups_3d(
                 half_c = math.sqrt(max(120.0 * 120.0, r_lim * r_lim - dx_c * dx_c))
                 return [(bx, round(max(dom["cy"] - half_c, min(dom["cy"] + half_c, by)), 1), bz) for bx, by, bz in pts_in]
 
-            gx_list = [v * dom["wx"] for v in grid_xs] if grid_xs else [0.0]
-            gy_list = [v * dom["ly"] for v in grid_ys] if grid_ys else [0.0]
-
             for ti_idx, (t_val, row_dz_off) in enumerate(vis_pairs):
                 px = s_pt[0] + t_val * vx
                 py = s_pt[1] + t_val * vy
                 pz = s_pt[2] + t_val * vz
 
-                use_alt_odd = (alt_bar is not None) and (not dual_pair) and (ti_idx % 2 == 1)
+                use_alt_odd = (alt_bar is not None) and (not dual_eff) and (ti_idx % 2 == 1)
                 src_pts = alt_bar if use_alt_odd else base_bar
                 rx0, ry0, rz0 = (ref_ax, ref_ay, ref_az) if use_alt_odd else (ref_bx, ref_by, ref_bz)
                 ox = (px - rx0) if abs(vx) > 5.0 else 0.0
@@ -3683,7 +4086,7 @@ def evaluate_spray_groups_3d(
                             xx, yy, zz = bx + ox + g_dx, by + oy + g_dy, bz + oz
                             if abs(row_dz_off) > 0.1:
                                 zz = max(dom["z0"] + 12.0, min(dom["z0"] + dom["hz"] - 12.0, zz))
-                            if cid == "pier_cap" and sg.get("adapt_pier_cap_soffit"):
+                            if cid == "pier_cap" and sg.get("adapt_pier_cap_soffit") and cap_prof != "flat" and not pc_curt_adapted:
                                 z_sof = _pier_cap_soffit_z(xx)
                                 if bz <= dom["z0"] + 60.0:
                                     zz = z_sof
@@ -3701,6 +4104,8 @@ def evaluate_spray_groups_3d(
                                     z_sk0 = dom["z0"] + 0.55 * dom["hz"]
                                     z_sk1 = max(z_sk0 + 120.0, cap_d + cap_step_h - cov - 100.0)
                                     zz = z_sk0 + t_val * (z_sk1 - z_sk0)
+                                elif sg["role"] == "haunch" and sub_dom == "main" and not on_hi_step:
+                                    zz = min(cap_d - cov, zz)
                             if cid == "open_footing" and sg.get("adapt_sloped_raft_top") and dom.get("is_sloped_raft"):
                                 z_top_loc = _sloped_raft_top_z(xx, dom)
                                 if sg["role"] == "top_bar":
@@ -3747,7 +4152,7 @@ def evaluate_spray_groups_3d(
                             master_bar_mm = sprayed_bar
 
                         # If dual_face_pair (e.g. top + bottom slab mat or left + right web skin), also spray `alt_bar` at the same station!
-                        if dual_pair and alt_bar is not None:
+                        if dual_eff and alt_bar is not None:
                             aox = (px - ref_ax) if abs(vx) > 5.0 else 0.0
                             aoy = (py - ref_ay) if abs(vy) > 5.0 else 0.0
                             aoz = (pz - ref_az) if abs(vz) > 5.0 else 0.0
@@ -3776,6 +4181,22 @@ def evaluate_spray_groups_3d(
                                     else:
                                         inner_bar.append((bx, round(dom["cy"] + sc_in * (by - dom["cy"]), 1), bz))
                                 polylines_all.append(inner_bar)
+
+            # Spray TOP plastic-hinge zone hoops for multi-column circular piers (`len(colYmm) > 1`)
+            if add_top_hinge_circ and t_list_top_hinge:
+                vis_t_th = _resample_visual_t_list(
+                    t_list_top_hinge,
+                    max_vis_per_instance,
+                    g_mode,
+                    gp["end_gap_mm"] if g_mode == "zoned_gap" else gp["gap_mm"],
+                    gp["mid_gap_mm"] if g_mode == "zoned_gap" else gp["gap_mm"],
+                    gp.get("end_zone_ratio", 0.24),
+                )
+                dz_th = e_pt_top_h[2] - s_pt_top_h[2]
+                for t_th in vis_t_th:
+                    pz_th = s_pt_top_h[2] + t_th * dz_th
+                    oz_th = pz_th - ref_bz
+                    polylines_all.append([(round(bx, 1), round(by, 1), round(bz + oz_th, 1)) for bx, by, bz in base_bar])
 
         cut_m = round_up_25mm_to_m(sample_cut_mm)
         is_pt_grp = (sg["role"] == "pt_tendon" or kind == "pt_parabolic")

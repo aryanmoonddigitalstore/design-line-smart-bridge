@@ -129,6 +129,7 @@ def _summarize_station_demands(stations_ref: list[dict[str, Any]]) -> dict[str, 
     bot_all = [float(s.get("ast_req_bot", 0.0)) for s in stations_ref]
     top_all = [float(s.get("ast_req_top", 0.0)) for s in stations_ref]
     sh_all = [float(s.get("asv_req_mm2_m", 0.0)) for s in stations_ref]
+    vu_all = [abs(float(s.get("Vu_kN", 0.0))) for s in stations_ref]
     sh_end = [float(s.get("asv_req_mm2_m", 0.0)) for s in stations_ref if float(s.get("ratio", 0.5)) <= 0.26 or float(s.get("ratio", 0.5)) >= 0.74]
     sh_mid = [float(s.get("asv_req_mm2_m", 0.0)) for s in stations_ref if 0.26 < float(s.get("ratio", 0.5)) < 0.74]
     return {
@@ -136,6 +137,7 @@ def _summarize_station_demands(stations_ref: list[dict[str, Any]]) -> dict[str, 
         "ast_top_peak": max(top_all, default=0.0),
         "asv_end_peak": max(sh_end, default=max(sh_all, default=0.0)),
         "asv_mid_peak": max(sh_mid, default=0.55 * max(sh_all, default=0.0)),
+        "vu_peak": max(vu_all, default=0.0),
     }
 
 
@@ -146,18 +148,36 @@ def _tune_stirrup_dia_and_spacing_only(
     d_eff: float,
     seismic_zone: int,
     stirrup_zone: str,
+    params: dict[str, Any] | None = None,
+    fy_mpa: float = 500.0,
 ) -> tuple[dict[str, Any], list[str], set[str]]:
-    """Adjust ONLY stirrup/tie `dia` and `endPitchMm`/`midPitchMm` spacing (NEVER alters legs or geometry!)."""
+    """Adjust ONLY stirrup/tie/hanger `dia` and `endPitchMm`/`midPitchMm` spacing (NEVER alters legs or geometry!)."""
     ly = copy.deepcopy(layer)
+    role_l = str(ly.get("role") or "tie").strip().lower()
     asv_end = float(demands.get("asv_end_peak", 0.0))
     asv_mid = float(demands.get("asv_mid_peak", 0.0))
+    if studio_comp == "pier_cap" and role_l in ("tie_high", "tie_low"):
+        asv_end = 0.55 * asv_end
+        asv_mid = 0.55 * asv_mid
+    elif studio_comp == "pier_cap" and role_l == "step_hanger":
+        vu_pk = max(400.0, float(demands.get("vu_peak", 0.0)))
+        f_hang_kn = max(200.0, 0.55 * vu_pk)
+        ast_hang_req = (f_hang_kn * 1000.0) / max(1.0, 0.87 * float(fy_mpa or 500.0))
+        cap_l_m = max(2.0, (float((params or {}).get("capL") or 9200.0) - 200.0) / 1000.0)
+        hang_req_m = max(650.0, (ast_hang_req / cap_l_m) * 1.06)
+        asv_end = hang_req_m
+        asv_mid = hang_req_m
+        stirrup_zone = "uniform"
+
     if asv_end <= 1.0 and asv_mid <= 1.0:
         return ly, [], set()
 
     # Keep the template's EXACT leg count untouched!
     legs = max(2, int(ly.get("legs") or 2))
     is_pier_or_pile = studio_comp in ("pier_rect", "pier_circ", "well_caisson", "pile_cap")
-    cand_dias = PIER_TIE_DIAS if is_pier_or_pile else GIRDER_STIRRUP_DIAS
+    cand_dias = list(PIER_TIE_DIAS) if is_pier_or_pile else list(GIRDER_STIRRUP_DIAS)
+    if 20 not in cand_dias and (role_l in ("step_hanger", "tie_high", "tie_low") or asv_end > 2800.0):
+        cand_dias.append(20)
 
     max_s_code = min(200, int(0.75 * d_eff))
     max_end_s = min(125 if seismic_zone >= 4 else 150, max_s_code)
@@ -208,7 +228,7 @@ def _tune_stirrup_dia_and_spacing_only(
             best_cfg = (dia, end_s, mid_s)
 
     if best_cfg is None:
-        return ly, [], set()
+        best_cfg = (cand_dias[-1], SITE_STIRRUP_PITCHES_MM[0], SITE_STIRRUP_PITCHES_MM[0])
 
     dia, end_s, mid_s = best_cfg
     ly["dia"] = dia
@@ -228,6 +248,25 @@ def _tune_stirrup_dia_and_spacing_only(
     return ly, notes, levers
 
 
+def _pick_spacing_bar(ast_req_m: float, cand_dias: list[int] | tuple[int, ...]) -> tuple[int, int]:
+    """Select lightest practical `(dia_mm, spacing_mm)` meeting `ast_req_m` without artificial diameter clamps."""
+    req = max(1.0, float(ast_req_m)) * 1.02
+    best_pair: tuple[int, int] | None = None
+    best_area = 1e18
+    for d_c in cand_dias:
+        a_c = _bar_area(d_c)
+        for sp_c in reversed(SITE_SPACINGS_MM):
+            prov = a_c * (1000.0 / sp_c)
+            if prov >= req:
+                if prov < best_area:
+                    best_area = prov
+                    best_pair = (int(d_c), int(sp_c))
+                break
+    if best_pair is not None:
+        return best_pair
+    return (int(cand_dias[-1]), int(SITE_SPACINGS_MM[0]))
+
+
 def _generate_dia_spacing_variants(
     studio_comp: str,
     base_layers: list[dict[str, Any]],
@@ -237,6 +276,130 @@ def _generate_dia_spacing_variants(
     idx_main = next((i for i, l in enumerate(base_layers) if l.get("role") == "main"), -1)
     idx_curt = next((i for i, l in enumerate(base_layers) if l.get("role") == "curtailed"), -1)
     idx_top = next((i for i, l in enumerate(base_layers) if l.get("role") == "top_bar"), -1)
+    idx_mh = next((i for i, l in enumerate(base_layers) if l.get("role") == "main_high"), -1)
+    idx_ml = next((i for i, l in enumerate(base_layers) if l.get("role") == "main_low"), -1)
+    idx_tr_top = next((i for i, l in enumerate(base_layers) if l.get("role") == "deck_tr_top"), -1)
+    idx_tr_bot = next((i for i, l in enumerate(base_layers) if l.get("role") == "deck_tr_bot"), -1)
+
+    ast_bot_pk = float(demands["ast_bot_peak"])
+    ast_top_pk = float(demands["ast_top_peak"])
+    variants: list[tuple[list[dict[str, Any]], list[str], set[str]]] = []
+
+    # 0A. STEPPED TRANSITION PIER CAP (PC-05: `main_high` + `main_low` + `curtailed` soffit + `step_u_bar`)
+    if idx_mh >= 0 or idx_ml >= 0:
+        ast_hog_pk = max(ast_top_pk, ast_bot_pk)
+        ast_sof_pk = ast_bot_pk
+        n_mh = max(2, int(base_layers[idx_mh].get("qty", 16))) if idx_mh >= 0 else 0
+        n_ml = max(2, int(base_layers[idx_ml].get("qty", 12))) if idx_ml >= 0 else 0
+        n_curt = max(2, int(base_layers[idx_curt].get("qty", 14))) if (idx_curt >= 0 and str(base_layers[idx_curt].get("mode", "")).lower() == "count") else 0
+        old_mh_d = int(base_layers[idx_mh].get("dia", 25)) if idx_mh >= 0 else 25
+        old_ml_d = int(base_layers[idx_ml].get("dia", 25)) if idx_ml >= 0 else 25
+        old_c_d = int(base_layers[idx_curt].get("dia", 25)) if idx_curt >= 0 else 25
+        idx_su = next((i for i, l in enumerate(base_layers) if l.get("role") == "step_u_bar"), -1)
+        step_pool = [20, 25, 28, 32, 36]
+        for d_mh in step_pool:
+            ml_cands = [d_mh]
+            prev_ml = max([x for x in step_pool if x < d_mh], default=d_mh)
+            if prev_ml != d_mh:
+                ml_cands.append(prev_ml)
+            for d_ml in ml_cands:
+                hog_cap = n_mh * _bar_area(d_mh) + n_ml * _bar_area(d_ml)
+                if hog_cap < ast_hog_pk * 0.85 and d_mh < step_pool[-1]:
+                    continue
+                d_curt = old_c_d
+                if idx_curt >= 0 and n_curt > 0:
+                    d_curt = step_pool[-1]
+                    for dc_cand in step_pool:
+                        if n_curt * _bar_area(dc_cand) >= max(ast_sof_pk, 100.0) * 1.02:
+                            d_curt = dc_cand
+                            break
+                lys = copy.deepcopy(base_layers)
+                notes: list[str] = []
+                levers: set[str] = set()
+                if idx_mh >= 0:
+                    lys[idx_mh]["dia"] = d_mh
+                    lys[idx_mh]["altDia"] = 0
+                    if d_mh != old_mh_d:
+                        levers.add("dia")
+                        notes.append(f"{lys[idx_mh]['mark']} Dia: T{old_mh_d} -> T{d_mh} ({n_mh} Nos kept)")
+                if idx_ml >= 0:
+                    lys[idx_ml]["dia"] = d_ml
+                    lys[idx_ml]["altDia"] = 0
+                    if d_ml != old_ml_d:
+                        levers.add("dia")
+                        notes.append(f"{lys[idx_ml]['mark']} Dia: T{old_ml_d} -> T{d_ml} ({n_ml} Nos kept)")
+                if idx_curt >= 0 and n_curt > 0:
+                    lys[idx_curt]["dia"] = d_curt
+                    lys[idx_curt]["altDia"] = 0
+                    if d_curt != old_c_d:
+                        levers.add("dia")
+                        notes.append(f"{lys[idx_curt]['mark']} Dia: T{old_c_d} -> T{d_curt} ({n_curt} Nos kept)")
+                if idx_su >= 0 and float(demands.get("vu_peak", 0.0)) > 2000.0:
+                    old_su_d = int(lys[idx_su].get("dia", 16))
+                    old_su_sp = int(lys[idx_su].get("qty", 150))
+                    new_su_d, new_su_sp = (20, 125) if float(demands.get("vu_peak", 0.0)) > 3600.0 else (16, 125)
+                    lys[idx_su]["dia"], lys[idx_su]["altDia"], lys[idx_su]["qty"] = new_su_d, 0, new_su_sp
+                    if new_su_d != old_su_d:
+                        levers.add("dia")
+                        notes.append(f"{lys[idx_su]['mark']} Dia: T{old_su_d} -> T{new_su_d}")
+                    if new_su_sp != old_su_sp:
+                        levers.add("spacing")
+                        notes.append(f"{lys[idx_su]['mark']} Spacing: @{old_su_sp} -> @{new_su_sp} c/c")
+                variants.append((lys, notes, levers))
+        return variants[:10]
+
+    # 0B. COMPOSITE / TRANSVERSE DECK SLAB (SL-06: `deck_tr_top` d1 & `deck_tr_bot` d3!)
+    if idx_tr_top >= 0 or idx_tr_bot >= 0:
+        tr_dias = [12, 16, 20, 25]
+        old_tb_d = int(base_layers[idx_tr_bot].get("dia", 12)) if idx_tr_bot >= 0 else 12
+        old_tb_s = int(base_layers[idx_tr_bot].get("qty", 100)) if idx_tr_bot >= 0 else 100
+        old_tt_d = int(base_layers[idx_tr_top].get("dia", 12)) if idx_tr_top >= 0 else 12
+        old_tt_s = int(base_layers[idx_tr_top].get("qty", 100)) if idx_tr_top >= 0 else 100
+        d_top_opt, sp_top_opt = _pick_spacing_bar(max(ast_top_pk, 340.0), tr_dias)
+        seen_tr: set[tuple[int, int, int, int]] = set()
+        for d_b in tr_dias:
+            a_b = _bar_area(d_b)
+            sp_b = None
+            for sp_c in reversed(SITE_SPACINGS_MM):
+                if a_b * (1000.0 / sp_c) >= max(ast_bot_pk, 340.0) * 1.02:
+                    sp_b = sp_c
+                    break
+            if sp_b is None:
+                if d_b < tr_dias[-1]:
+                    continue
+                sp_b = SITE_SPACINGS_MM[0]
+            pairs_to_try = [(d_b, sp_b, d_top_opt, sp_top_opt)]
+            d_sym = max(d_b, d_top_opt)
+            sp_sym = min(sp_b, sp_top_opt)
+            if (d_sym, sp_sym, d_sym, sp_sym) != (d_b, sp_b, d_top_opt, sp_top_opt):
+                pairs_to_try.append((d_sym, sp_sym, d_sym, sp_sym))
+            for db_u, sb_u, dt_u, st_u in pairs_to_try:
+                key_tr = (db_u, sb_u, dt_u, st_u)
+                if key_tr in seen_tr:
+                    continue
+                seen_tr.add(key_tr)
+                lys = copy.deepcopy(base_layers)
+                notes = []
+                levers = set()
+                if idx_tr_bot >= 0:
+                    lys[idx_tr_bot]["dia"], lys[idx_tr_bot]["altDia"], lys[idx_tr_bot]["qty"] = db_u, 0, sb_u
+                    if db_u != old_tb_d:
+                        levers.add("dia")
+                        notes.append(f"{lys[idx_tr_bot]['mark']} Dia: T{old_tb_d} -> T{db_u}")
+                    if sb_u != old_tb_s:
+                        levers.add("spacing")
+                        notes.append(f"{lys[idx_tr_bot]['mark']} Spacing: @{old_tb_s} -> @{sb_u} c/c")
+                if idx_tr_top >= 0:
+                    lys[idx_tr_top]["dia"], lys[idx_tr_top]["altDia"], lys[idx_tr_top]["qty"] = dt_u, 0, st_u
+                    if dt_u != old_tt_d:
+                        levers.add("dia")
+                        notes.append(f"{lys[idx_tr_top]['mark']} Dia: T{old_tt_d} -> T{dt_u}")
+                    if st_u != old_tt_s:
+                        levers.add("spacing")
+                        notes.append(f"{lys[idx_tr_top]['mark']} Spacing: @{old_tt_s} -> @{st_u} c/c")
+                variants.append((lys, notes, levers))
+        return variants[:10]
+
     if idx_main < 0:
         return []
 
@@ -245,13 +408,13 @@ def _generate_dia_spacing_variants(
     old_m_dia = int(main_ly.get("dia", 25))
     old_m_qty = int(main_ly.get("qty", 4))
 
-    ast_bot_pk = float(demands["ast_bot_peak"])
-    ast_top_pk = float(demands["ast_top_peak"])
-    variants: list[tuple[list[dict[str, Any]], list[str], set[str]]] = []
-
     is_heavy = studio_comp in ("tbeam_3g", "psci_girder", "pier_cap", "pier_circ", "pier_rect", "well_caisson")
     dia_pool = list(HEAVY_FLEX_DIAS) if is_heavy else list(SLAB_WALL_DIAS)
-    if studio_comp in ("tbeam_3g", "psci_girder", "pier_cap", "pier_circ", "pier_rect") and ast_bot_pk > 7500.0:
+    if studio_comp in ("pile_cap", "open_footing"):
+        for extra_d in (28, 32):
+            if extra_d not in dia_pool:
+                dia_pool.append(extra_d)
+    if studio_comp in ("tbeam_3g", "psci_girder", "pier_cap", "pier_circ", "pier_rect") and max(ast_bot_pk, ast_top_pk) > 7500.0:
         dia_pool.append(36)
 
     # A. COUNT-MODE COMPONENTS (Girders, Pier Cap, Piers, Wells, Cross-Girder):
@@ -274,12 +437,12 @@ def _generate_dia_spacing_variants(
                 cap_pk = n_main * _bar_area(d_m) + (n_curt * _bar_area(d_c) if (idx_curt >= 0 and studio_comp != "pier_cap") else 0.0)
                 if studio_comp == "pier_cap":
                     cap_pk = n_main * _bar_area(d_m) + (int(base_layers[idx_top].get("qty", 0)) * _bar_area(min(d_m, max(20, old_t_dia))) if idx_top >= 0 else 0.0)
-                if cap_pk < ast_bot_pk * 0.80:
+                if cap_pk < ast_bot_pk * 0.80 and d_m < dia_pool[-1]:
                     continue
 
                 lys = copy.deepcopy(base_layers)
-                notes: list[str] = []
-                levers: set[str] = set()
+                notes = []
+                levers = set()
 
                 lys[idx_main]["dia"] = d_m
                 lys[idx_main]["altDia"] = 0
@@ -315,6 +478,43 @@ def _generate_dia_spacing_variants(
 
     # B. SPACING-MODE COMPONENTS (Solid Slab, PSC Box, Box Culvert, Pile Cap, Open Footing, Abutment):
     #    STRICT K-68 RULE: ONLY CHANGE UNIFORM BAR DIA AND/OR STANDARD SITE SPACING (100/125/150/175/200 mm)!
+    top_dia_pool = [16, 20, 25, 28, 32] if studio_comp in ("pile_cap", "open_footing") else [12, 16, 20, 25, 28]
+
+    def _apply_top_mat_tuning(
+        lys_in: list[dict[str, Any]], notes_in: list[str], levers_in: set[str]
+    ) -> None:
+        if ast_top_pk <= 50.0:
+            return
+        d_t_opt, sp_t_opt = _pick_spacing_bar(ast_top_pk, top_dia_pool)
+        # On pile_cap / open_footing: BOTH F3/OF3 (`role=="curtailed"`) AND F4/OF4 (`role=="top_bar"`) form the 2-way top mat!
+        # On solid_slab / box_2cell: SL2/C2 (`role=="curtailed"`) is the top longitudinal/slab mat!
+        top_idxs: list[int] = []
+        if idx_curt >= 0 and str(lys_in[idx_curt].get("mode", "")).lower() == "spacing" and studio_comp in ("pile_cap", "open_footing", "solid_slab", "box_2cell"):
+            top_idxs.append(idx_curt)
+        if idx_top >= 0 and str(lys_in[idx_top].get("mode", "")).lower() == "spacing":
+            top_idxs.append(idx_top)
+        for tidx in top_idxs:
+            old_td = int(lys_in[tidx].get("dia", 16))
+            old_ts = int(lys_in[tidx].get("qty", 150))
+            lys_in[tidx]["dia"] = d_t_opt
+            lys_in[tidx]["altDia"] = 0
+            lys_in[tidx]["qty"] = sp_t_opt
+            if d_t_opt != old_td:
+                levers_in.add("dia")
+                notes_in.append(f"{lys_in[tidx]['mark']} Top Dia: T{old_td} -> T{d_t_opt}")
+            if sp_t_opt != old_ts:
+                levers_in.add("spacing")
+                notes_in.append(f"{lys_in[tidx]['mark']} Top Spacing: @{old_ts} -> @{sp_t_opt} c/c")
+
+    # Minimal-change top-mat-only option (keeps bottom mat untouched when only top mat needs upgrading!)
+    if ast_top_pk > 50.0 and studio_comp in ("pile_cap", "open_footing", "solid_slab", "box_2cell"):
+        lys_t = copy.deepcopy(base_layers)
+        notes_t: list[str] = []
+        levers_t: set[str] = set()
+        _apply_top_mat_tuning(lys_t, notes_t, levers_t)
+        if levers_t:
+            variants.append((lys_t, notes_t, levers_t))
+
     for d_m in dia_pool:
         a_m = _bar_area(d_m)
         chosen_sp = None
@@ -323,7 +523,9 @@ def _generate_dia_spacing_variants(
                 chosen_sp = sp
                 break
         if chosen_sp is None:
-            continue
+            if d_m < dia_pool[-1]:
+                continue
+            chosen_sp = SITE_SPACINGS_MM[0]
 
         lys = copy.deepcopy(base_layers)
         notes = []
@@ -345,19 +547,8 @@ def _generate_dia_spacing_variants(
                 if l_j.get("role") == "deck_tr" and str(l_j.get("mode", "")).lower() == "spacing":
                     l_j["dia"], l_j["altDia"], l_j["qty"] = d_m, 0, chosen_sp
 
-        # Top hogging mat spacing/dia adjustment if needed
-        if idx_top >= 0 and ast_top_pk > 50.0 and str(lys[idx_top].get("mode", "")).lower() == "spacing":
-            old_td = int(lys[idx_top].get("dia", 16))
-            old_ts = int(lys[idx_top].get("qty", 150))
-            d_t = min(d_m, old_td)
-            for sp_t in reversed(SITE_SPACINGS_MM):
-                if _bar_area(d_t) * (1000.0 / sp_t) >= ast_top_pk * 1.03:
-                    lys[idx_top]["dia"] = d_t
-                    lys[idx_top]["altDia"] = 0
-                    lys[idx_top]["qty"] = sp_t
-                    if sp_t != old_ts:
-                        levers.add("spacing")
-                    break
+        # Top hogging / uplift mat dia+spacing adjustment (NO artificial `d_t <= old_td` ceiling!)
+        _apply_top_mat_tuning(lys, notes, levers)
 
         variants.append((lys, notes, levers))
     return variants[:10]
@@ -477,6 +668,54 @@ def _generate_custom_spray_variants(
 
 
 def _has_cover_defect(studio_comp: str, params: dict[str, Any], cov: float, ev_3d: dict[str, Any]) -> bool:
+    p = params or {}
+    min_c = max(20.0, float(cov) - 18.0)
+    # Stepped / flat / twin-pedestal / dynamic-girder pier caps: check against TRUE concrete envelope!
+    is_special_pc = studio_comp == "pier_cap" and (
+        float(p.get("capStepH") or 0.0) > 10.0
+        or str(p.get("pier_cap_profile") or p.get("pierCapProfile") or "").strip().lower() in ("flat", "curved", "hammer")
+        or str(p.get("pier_type") or p.get("pierType") or "").strip().lower() == "wall"
+        or float(p.get("pierTwinOff") or 0.0) > 10.0
+        or bool(p.get("girderYmm") or p.get("brgYmm") or p.get("nGirders"))
+    )
+    if is_special_pc:
+        cl = float(p.get("capL", 8500))
+        cw = float(p.get("capW", 2100))
+        cd = float(p.get("capD", 1600))
+        step_h = max(0.0, float(p.get("capStepH") or 0.0))
+        is_step = step_h > 10.0
+        is_left = str(p.get("stepSide") or "right").strip().lower() == "left"
+        ped_h_max = max(float(p.get("pedH") or 250.0), float(p.get("pedHL") or 250.0), float(p.get("pedHR") or 250.0))
+        raw_prof = str(p.get("pier_cap_profile") or p.get("pierCapProfile") or "").strip().lower()
+        raw_pt = str(p.get("pier_type") or p.get("pierType") or "").strip().lower()
+        is_flat = (raw_prof == "flat") or (raw_pt == "wall")
+        d_tip = max(750.0, 0.52 * cd)
+        r_half = 0.22 * cl
+        for ge in ev_3d.get("groups_eval") or []:
+            is_ped = str(ge.get("role") or "").lower() == "ped_cage"
+            polys = ge.get("polylines_3d_mm") or []
+            step = max(1, len(polys) // 6)
+            for poly in polys[::step]:
+                for pt in poly:
+                    x, y, z = float(pt[0]), float(pt[1]), float(pt[2])
+                    if abs(x) > 0.5 * cl - min_c + 5.0 or abs(y) > 0.5 * cw - min_c + 5.0:
+                        return True
+                    on_hi = (y <= 30.0) if is_left else (y >= -30.0)
+                    z_top_loc = cd + (step_h if (is_step and on_hi) else 0.0)
+                    if is_ped:
+                        if z > z_top_loc + ped_h_max - 15.0 or z < cd - 120.0:
+                            return True
+                        continue
+                    ax = abs(x)
+                    if is_flat or ax <= r_half:
+                        z_sof = 0.0
+                    else:
+                        frac = min(1.0, (ax - r_half) / max(1.0, 0.5 * cl - r_half))
+                        z_sof = (math.sqrt(max(0.0, 1.0 - (1.0 - frac) ** 2)) if raw_prof in ("curved", "hammer") else frac) * (cd - d_tip)
+                    if z < z_sof + min_c * 0.7 or z > z_top_loc - min_c + 5.0:
+                        return True
+        return False
+
     for ge in ev_3d.get("groups_eval") or []:
         polys = ge.get("polylines_3d_mm") or []
         step = max(1, len(polys) // 6)
@@ -647,6 +886,39 @@ def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, An
     studio_comp = str(payload.get("component") or "tbeam_3g").strip()
     bridge_comp = str(payload.get("bridge_component") or STUDIO_TO_BRIDGE_COMP.get(studio_comp, "rcc_girder")).strip()
     base_spec = default_spec_for_component(studio_comp)
+    payload_prms = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    if studio_comp == "pier_cap" and float(payload_prms.get("capStepH") or 0.0) > 10.0:
+        pc05_tpl = get_builtin_by_id("PC-05")
+        if pc05_tpl and isinstance(pc05_tpl.get("studioState"), dict):
+            st05 = pc05_tpl["studioState"]
+            base_spec = {
+                "templateId": pc05_tpl["id"],
+                "templateName": pc05_tpl["name"],
+                "concreteGrade": st05.get("concreteGrade", "M35"),
+                "steelGrade": st05.get("steelGrade", "Fe500D"),
+                "cover": st05.get("cover", 50),
+                "activePattern": st05.get("activePattern", "uniform_straight"),
+                "cutRatio": st05.get("cutRatio", 0.0),
+                "stirrupZone": st05.get("stirrupZone", "zoned_3"),
+                "params": copy.deepcopy(pc05_tpl.get("defaultParams") or {}),
+                "layers": copy.deepcopy(st05.get("layers") or []),
+            }
+    elif studio_comp == "solid_slab" and bridge_comp == "deck_slab":
+        sl06_tpl = get_builtin_by_id("SL-06")
+        if sl06_tpl and isinstance(sl06_tpl.get("studioState"), dict):
+            st06 = sl06_tpl["studioState"]
+            base_spec = {
+                "templateId": sl06_tpl["id"],
+                "templateName": sl06_tpl["name"],
+                "concreteGrade": st06.get("concreteGrade", "M40"),
+                "steelGrade": st06.get("steelGrade", "Fe500D"),
+                "cover": st06.get("cover", 45),
+                "activePattern": st06.get("activePattern", "uniform_straight"),
+                "cutRatio": st06.get("cutRatio", 0.0),
+                "stirrupZone": st06.get("stirrupZone", "uniform"),
+                "params": copy.deepcopy(sl06_tpl.get("defaultParams") or {}),
+                "layers": copy.deepcopy(st06.get("layers") or []),
+            }
     base_default_id = str(base_spec.get("templateId") or "")
 
     prms = dict(base_spec["params"])
@@ -716,12 +988,41 @@ def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, An
 
     # 2. Evaluate ALL untouched standard templates + eligible user Custom Templates + clean Bar-Dia / Spacing options!
     builtins = get_builtins_for_studio_comp(studio_comp)
+    if studio_comp == "pier_cap":
+        is_stepped_cap = float(prms.get("capStepH") or 0.0) > 10.0
+        def _is_stepped_tpl(t: dict[str, Any]) -> bool:
+            lys = ((t.get("studioState") or {}).get("layers") or [])
+            return any(str(ly.get("role") or "") in ("main_high", "main_low", "step_hanger") for ly in lys)
+        filtered = [t for t in builtins if _is_stepped_tpl(t) == is_stepped_cap]
+        if filtered:
+            builtins = filtered
+    elif studio_comp == "solid_slab" and bridge_comp == "deck_slab":
+        def _is_deck_tpl(t: dict[str, Any]) -> bool:
+            lys = ((t.get("studioState") or {}).get("layers") or [])
+            return any(str(ly.get("role") or "") in ("deck_tr_top", "deck_tr_bot") for ly in lys)
+        filtered = [t for t in builtins if _is_deck_tpl(t)]
+        if filtered:
+            builtins = filtered
     store_snap = get_store_snapshot()
     payload_customs = payload.get("custom_templates") if isinstance(payload.get("custom_templates"), list) else []
     seen_c_ids: set[str] = set()
     custom_tpls: list[dict[str, Any]] = []
     for ct in [*payload_customs, *(store_snap.get("custom_templates") or [])]:
         if _is_eligible_custom_tpl(ct, studio_comp):
+            if studio_comp == "pier_cap":
+                _is_st_ct = any(
+                    str(ly.get("role") or "") in ("main_high", "main_low", "step_hanger")
+                    for ly in ((ct.get("studioState") or {}).get("layers") or [])
+                )
+                if _is_st_ct != (float(prms.get("capStepH") or 0.0) > 10.0):
+                    continue
+            elif studio_comp == "solid_slab" and bridge_comp == "deck_slab":
+                _is_dk_ct = any(
+                    str(ly.get("role") or "") in ("deck_tr_top", "deck_tr_bot")
+                    for ly in ((ct.get("studioState") or {}).get("layers") or [])
+                )
+                if not _is_dk_ct:
+                    continue
             cid_s = str(ct.get("id"))
             if cid_s not in seen_c_ids:
                 seen_c_ids.add(cid_s)
@@ -854,17 +1155,19 @@ def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, An
         _eval_and_record(tpl, t_layers, t_pat, t_cut, t_sz, [], set(), extra_spray_cand=t_csg)
 
         if t_layers:
-            # (b) Pure Stirrup Dia/Spacing option on this template (keeps flexural bars untouched!)
+            # (b) Pure Stirrup / Hanger Dia/Spacing option on this template (keeps flexural bars untouched!)
+            tie_roles = ("tie", "tie_high", "tie_low", "step_hanger")
             tie_only_layers = copy.deepcopy(t_layers)
             tie_notes: list[str] = []
             tie_levers: set[str] = set()
             for idx_l, ly_item in enumerate(tie_only_layers):
-                if ly_item.get("role") == "tie":
-                    t_ly, sn, slv = _tune_stirrup_dia_and_spacing_only(ly_item, studio_comp, demands, d_eff, seismic_zone, t_sz)
+                if ly_item.get("role") in tie_roles:
+                    t_ly, sn, slv = _tune_stirrup_dia_and_spacing_only(
+                        ly_item, studio_comp, demands, d_eff, seismic_zone, t_sz, params=prms, fy_mpa=fy
+                    )
                     tie_only_layers[idx_l] = t_ly
                     tie_notes.extend(sn)
                     tie_levers.update(slv)
-                    break
             if tie_levers:
                 _eval_and_record(tpl, tie_only_layers, t_pat, t_cut, t_sz, tie_notes, tie_levers, extra_spray_cand=t_csg)
 
@@ -874,12 +1177,13 @@ def optimize_component_economical_rebar(payload: dict[str, Any]) -> dict[str, An
                 all_n = list(v_notes)
                 all_lv = set(v_levers)
                 for idx_l, ly_item in enumerate(cand_l):
-                    if ly_item.get("role") == "tie":
-                        t_ly, sn, slv = _tune_stirrup_dia_and_spacing_only(ly_item, studio_comp, demands, d_eff, seismic_zone, t_sz)
+                    if ly_item.get("role") in tie_roles:
+                        t_ly, sn, slv = _tune_stirrup_dia_and_spacing_only(
+                            ly_item, studio_comp, demands, d_eff, seismic_zone, t_sz, params=prms, fy_mpa=fy
+                        )
                         cand_l[idx_l] = t_ly
                         all_n.extend(sn)
                         all_lv.update(slv)
-                        break
                 _eval_and_record(tpl, cand_l, t_pat, t_cut, t_sz, all_n, all_lv, extra_spray_cand=t_csg)
         if t_csg:
             # (d) Mouse-Drawn Custom Spray Template (`Bar Line + Array Path + Gap`): tune Bar Dia & Spacing cleanly!

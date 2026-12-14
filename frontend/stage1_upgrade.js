@@ -6496,8 +6496,8 @@
         const pmF = sCross[2][pmIdx];
         pmF.show = () => !isLong() && !isBoxB() && P.crossingMode !== "survey";
         sCross[2].splice(pmIdx + 1, 0, {
-          k: "profileMode", t: "select", l: "Longitudinal profile (Survey)",
-          o: [["level", "Level (or Survey Table FRL)"], ["grade", "Constant grade (%)"]],
+          k: "profileMode", t: "select", l: "Deck Profile",
+          o: [["level", "Level / Survey FRL"], ["grade", "Constant Grade (%)"]],
           show: () => !isLong() && !isBoxB() && P.crossingMode === "survey",
           hint: () => profileModeOf(P) === "grade" ? "Applies grade % from Proposed Road FRL (ignored if Survey Table has varying FRL)." : "Uses Proposed Road FRL or per-chainage FRL from Survey Table.",
         });
@@ -6521,7 +6521,7 @@
           P.scourMode === "manual" ||
           (typeof res !== "undefined" && res && res.siteCtx && (res.siteCtx.scourModeEff === "manual" || Boolean(res.siteCtx.scourFallbackReason)))
         );
-        scField.l = "Scour depth below bed (m)";
+        scField.l = "Scour Depth (m)";
         scField.hint = () => {
           const sc = typeof res !== "undefined" && res && res.siteCtx;
           if (sc && sc.isRockBed) return "Non-scourable Hard Rock Bed (IRC:78 Cl. 703.2.2.2) — 0.0 m scour active (min 0.6 m rock socketing).";
@@ -6535,10 +6535,10 @@
         };
       }
       sCross[2].unshift(
-        { k: "crossingMode", t: "seg", l: "Crossing data mode", o: [["simple", "Simple (Flat Bed)"], ["survey", "Survey Profile (Ch–RL)"]], hint: () => P.crossingMode === "survey" ? "Edit chainage–RL & hydraulics below, or upload Excel/CSV/PDF from toolbar." : "Switch to Survey Profile to enter river cross-section, HFL, Q & Lacey scour." },
+        { k: "crossingMode", t: "seg", l: "Crossing Mode", o: [["simple", "Simple"], ["survey", "Survey (Ch–RL)"]], hint: () => P.crossingMode === "survey" ? "Edit chainage–RL & hydraulics below, or upload Excel/CSV/PDF from toolbar." : "Switch to Survey Profile to enter river cross-section, HFL, Q & Lacey scour." },
         {
-          k: "spanAuto", t: "seg", l: "Span & length calculation",
-          o: [[true, "Auto (Survey & Q)"], [false, "Manual (Edit)"]],
+          k: "spanAuto", t: "seg", l: "Span Sizing",
+          o: [[true, "Auto (Survey)"], [false, "Manual"]],
           show: () => P.crossingMode === "survey" && !isBoxB() && !isLong(),
           hint: () => {
             const sc = typeof res !== "undefined" && res && res.siteCtx;
@@ -6548,13 +6548,13 @@
           },
         },
         {
-          k: "bridgeAlign", t: "select", l: "Span expansion anchor (Survey)",
+          k: "bridgeAlign", t: "select", l: "Span Anchor",
           show: () => P.crossingMode === "survey" && !isBoxB(),
           o: [
-            ["center", "Symmetrical from center (both sides)"],
-            ["fix_a1", "Fix Left A1 (expand right →)"],
-            ["fix_a2", "Fix Right A2 (← expand left)"],
-            ["custom", "Manual Left A1 Chainage (m)"],
+            ["center", "Center (Symmetric)"],
+            ["fix_a1", "Fix Left A1 →"],
+            ["fix_a2", "← Fix Right A2"],
+            ["custom", "Custom A1 Chainage"],
           ],
           hint: () => {
             const sc = typeof res !== "undefined" && res && res.siteCtx;
@@ -6566,7 +6566,7 @@
           },
         },
         {
-          k: "bridgeStartCh", t: "num", l: "Left A1 Chainage (m)",
+          k: "bridgeStartCh", t: "num", l: "A1 Chainage (m)",
           ph: () => "0.0",
           show: () => P.crossingMode === "survey" && !isBoxB() && P.bridgeAlign === "custom",
           hint: () => "Start chainage for A1 (A2 moves right by Total Length).",
@@ -6574,7 +6574,7 @@
       );
       sCross[2].push(
         {
-          k: "frl", t: "num", l: "Proposed Road FRL (m)", ph: () => "109.5", show: () => !isBoxB(),
+          k: "frl", t: "num", l: "Road FRL (m)", ph: () => "109.5", show: () => !isBoxB(),
           hint: () => {
             if (!res || !res.siteCtx) return "Finished Road Level (deck top).";
             const sc = res.siteCtx;
@@ -6587,21 +6587,21 @@
           },
           warn: () => Boolean(typeof res !== "undefined" && res && res.siteCtx && res.siteCtx.minSafeFrl != null && res.siteCtx.frlDef < res.siteCtx.minSafeFrl - 0.01),
         },
-        { k: "hfl", t: "num", l: "High Flood Level, HFL (m)", ph: () => "105.2", show: () => P.crossingMode === "survey" && P.river && !isBoxB() },
-        { k: "lwl", t: "num", l: "Low Water Level, LWL (m)", ph: () => "101.0", show: () => P.crossingMode === "survey" && P.river && !isBoxB() },
+        { k: "hfl", t: "num", l: "HFL (m)", ph: () => "105.2", show: () => P.crossingMode === "survey" && P.river && !isBoxB(), hint: () => "High Flood Level (m)." },
+        { k: "lwl", t: "num", l: "LWL (m)", ph: () => "101.0", show: () => P.crossingMode === "survey" && P.river && !isBoxB(), hint: () => "Low Water Level (m)." },
         {
-          k: "hydMode", t: "seg", l: "Hydraulics basis (Q = A × V)",
-          o: [["from_q", "From Discharge Q (Auto V)"], ["from_v", "From Velocity V & HFL (Auto Q)"]],
+          k: "hydMode", t: "seg", l: "Hydraulics Basis",
+          o: [["from_q", "From Q (Auto V)"], ["from_v", "From V (Auto Q)"]],
           show: () => P.crossingMode === "survey" && P.river && !isBoxB(),
           hint: () => {
             const sc = typeof res !== "undefined" && res && res.siteCtx;
             return sc && sc.wettedArea
-              ? `HFL Wetted A = ${f0v(sc.wettedArea)} m² · Active Q = ${f0v(sc.qEff)} m³/s · Auto/Active V = ${f2v(sc.vEff)} m/s · W_HFL = ${f1v(sc.wettedWidth)} m · L_eff = ${f1v(sc.leEff || sc.wettedWidth)} m.`
-              : "Links Q, wetted area A and velocity V to avoid conflicting inputs.";
+              ? `Q = A × V · HFL Wetted A = ${f0v(sc.wettedArea)} m² · Active Q = ${f0v(sc.qEff)} m³/s · V = ${f2v(sc.vEff)} m/s · W_HFL = ${f1v(sc.wettedWidth)} m · L_eff = ${f1v(sc.leEff || sc.wettedWidth)} m.`
+              : "Links Q, wetted area A and velocity V (Q = A × V) to prevent conflicting inputs.";
           },
         },
         {
-          k: "dischargeQ", t: "num", l: "Design Discharge Q (m³/s)", ph: () => "420",
+          k: "dischargeQ", t: "num", l: "Discharge Q (m³/s)", ph: () => "420",
           show: () => P.crossingMode === "survey" && P.river && !isBoxB() && (P.hydMode || "from_q") === "from_q",
           hint: () => {
             const sc = typeof res !== "undefined" && res && res.siteCtx;
@@ -6610,19 +6610,19 @@
           },
         },
         {
-          k: "catchmentKm2", t: "num", l: "Catchment Area (km², blank = Auto from Q)", ph: () => "Auto from Q",
+          k: "catchmentKm2", t: "num", l: "Catchment (km²)", ph: () => "Auto from Q",
           show: () => P.crossingMode === "survey" && P.river && !isBoxB(),
           hint: () => {
             const sc = typeof res !== "undefined" && res && res.siteCtx;
             return sc && sc.qFac
-              ? `IRC:78 Cl. 703.1.1 factor = ${sc.qFac}× (${sc.qFacBasis}) → Qf = ${f0v(sc.qDesign || 0)} m³/s.`
-              : "IRC:78-2014 Cl. 703.1.1 augmentation: ≤3000 km² → 1.30×, 3k–10k → 1.30→1.20×, 10k–40k → 1.20→1.10×, >40k → 1.10×.";
+              ? `IRC:78 Cl. 703.1.1 factor = ${sc.qFac}× (${sc.qFacBasis}) → Qf = ${f0v(sc.qDesign || 0)} m³/s. Blank = Auto from Q.`
+              : "IRC:78-2014 Cl. 703.1.1 augmentation: ≤3000 km² → 1.30×, 3k–10k → 1.30→1.20×, 10k–40k → 1.20→1.10×, >40k → 1.10×. Leave blank for Auto.";
           },
         },
-        { k: "siltF", t: "num", l: "Lacey Silt Factor f", ph: () => "1.1", show: () => P.crossingMode === "survey" && P.river && !isBoxB() },
+        { k: "siltF", t: "num", l: "Silt Factor f", ph: () => "1.1", show: () => P.crossingMode === "survey" && P.river && !isBoxB(), hint: () => "Lacey silt factor f = 1.76 × √(d_50 mm)." },
         {
-          k: "scourMode", t: "seg", l: "Scour depth basis (IRC:78)",
-          o: [["auto", "Auto (Lacey Q & f)"], ["manual", "Manual override"]],
+          k: "scourMode", t: "seg", l: "Scour Basis",
+          o: [["auto", "Auto (Lacey)"], ["manual", "Manual"]],
           show: () => P.crossingMode === "survey" && P.river && !isBoxB(),
           hint: () => {
             const sc = typeof res !== "undefined" && res && res.siteCtx;
@@ -6632,29 +6632,29 @@
               ? `Pier RL ${f2v(sc.pierScourRL)} m, Abut RL ${f2v(sc.abutScourRL)} m.`
               : `Abut RL ${f2v(sc.abutScourRL)} m (no piers).`;
             const wTag = sc.isCompoundBerm ? `W_main=${f1v(sc.wMainEff)} m (berm)` : `W_HFL=${f1v(sc.wettedWidth)} m`;
-            return `Qf=${f0v(sc.qDesign)} m³/s (${sc.qFac}×Q) · ${wTag} → Le=${f1v(sc.leEff)} m · d_sm=${f2v(sc.laceyDsm)} m → ${scEndTxt}`;
+            return `IRC:78 Lacey: Qf=${f0v(sc.qDesign)} m³/s (${sc.qFac}×Q) · ${wTag} → Le=${f1v(sc.leEff)} m · d_sm=${f2v(sc.laceyDsm)} m → ${scEndTxt}`;
           },
         },
         {
-          k: "scourZone", t: "seg", l: "Scour zone extent",
-          o: [["confined", "Confined channel (HFL)"], ["khadir", "Full Khadir (all piers)"]],
+          k: "scourZone", t: "seg", l: "Scour Zone",
+          o: [["confined", "Confined (HFL)"], ["khadir", "Full Khadir"]],
           show: () => P.crossingMode === "survey" && P.river && !isBoxB(),
           hint: () => P.scourZone === "confined"
             ? "2.0 d_sm limited to HFL wetted channel (IRC:78 Cl. 703.2.1 / 703.2.3); dry-bank piers use shallow bank scour."
             : "Meandering river: full 2.0 d_sm applied across all piers between A1 and A2 (L_eff never diluted over dry bank).",
         },
         {
-          k: "floodV", t: "num", l: "Flood Velocity V (m/s)", ph: () => "2.8",
+          k: "floodV", t: "num", l: "Velocity V (m/s)", ph: () => "2.8",
           show: () => P.river && !isBoxB() && (P.crossingMode !== "survey" || P.hydMode === "from_v"),
           hint: () => {
             const sc = typeof res !== "undefined" && res && res.siteCtx;
             return (P.crossingMode === "survey" && P.hydMode === "from_v" && sc && sc.wettedArea)
               ? `Auto Q = A × V = ${f0v(sc.qEff)} m³/s (A = ${f0v(sc.wettedArea)} m²) · Lacey W = ${f1v(4.8 * Math.sqrt(sc.qEff))} m`
-              : "";
+              : "Mean flood velocity V (m/s) for water current & afflux.";
           },
         },
         {
-          k: "waterwayMinOv", t: "num", l: "Min Clear Waterway Override (m, blank=Auto)",
+          k: "waterwayMinOv", t: "num", l: "Min Waterway (m)",
           ph: () => {
             const sc = typeof res !== "undefined" && res && res.siteCtx;
             return sc && sc.autoMinWaterway ? f1v(sc.autoMinWaterway) : "50.0";
@@ -6664,12 +6664,12 @@
             const sc = typeof res !== "undefined" && res && res.siteCtx;
             const totDisp = effectiveTotalLength(P, typeof res !== "undefined" ? res : null);
             return sc && sc.autoMinWaterway
-              ? `Auto Min Clear Waterway = ${f1v(sc.autoMinWaterway)} m (${sc.waterwayBasis}) · Provided Clear = ${f1v(sc.clearWaterwayProvided)} m (${f1v(totDisp)} m − ${f1v(sc.pierObsWidth || 0)} m piers).`
+              ? `Auto Min Clear Waterway = ${f1v(sc.autoMinWaterway)} m (${sc.waterwayBasis}) · Provided Clear = ${f1v(sc.clearWaterwayProvided)} m (${f1v(totDisp)} m − ${f1v(sc.pierObsWidth || 0)} m piers). Blank = Auto.`
               : "Leave blank to auto-compute minimum clear waterway per IRC:SP:13.";
           },
         },
         {
-          k: "afflux", t: "num", l: "Afflux Override (m, blank=Auto Molesworth)",
+          k: "afflux", t: "num", l: "Afflux (m)",
           ph: () => {
             const sc = typeof res !== "undefined" && res && res.siteCtx;
             return sc && sc.affluxAuto != null ? f2v(sc.affluxAuto) : "0.10";
@@ -6682,7 +6682,7 @@
               : "Leave blank for IRC:SP:13 Molesworth auto afflux.";
           },
         },
-        { k: "vcReqOv", t: "num", l: "Min Clearance Override (m)", ph: () => { const sc = typeof res !== "undefined" && res && res.siteCtx; return f2v(irc5Clearance(sc ? sc.qEff : P.dischargeQ, P.river)); }, show: () => P.crossingMode === "survey" && !isBoxB() }
+        { k: "vcReqOv", t: "num", l: "Min Clearance (m)", ph: () => { const sc = typeof res !== "undefined" && res && res.siteCtx; return f2v(irc5Clearance(sc ? sc.qEff : P.dischargeQ, P.river)); }, show: () => P.crossingMode === "survey" && !isBoxB(), hint: () => "Minimum vertical clearance override (IRC:5). Leave blank for Auto." }
       );
       // v6.90.0: Split hydraulic controls cleanly into an adjacent "Hydraulics & Scour" section (keeping 100% of data-k controls!)
       const HYD_SEC_KEYS = new Set(["river", "hfl", "lwl", "hydMode", "dischargeQ", "catchmentKm2", "floodV", "siltF", "scourMode", "scour", "scourZone", "afflux", "waterwayMinOv", "vcReqOv"]);
@@ -6708,8 +6708,8 @@
       sRw[1] = Boolean(P && P.rwType && P.rwType !== "none");
       const rwTypeIdx = sRw[2].findIndex(f => f.k === "rwType");
       sRw[2].splice(rwTypeIdx >= 0 ? rwTypeIdx + 1 : 1, 0, {
-        k: "rwAuto", t: "seg", l: "Wall size basis (Survey)",
-        o: [[true, "Auto (Survey FRL−GL)"], [false, "Manual (Edit)"]],
+        k: "rwAuto", t: "seg", l: "Wall Sizing",
+        o: [[true, "Auto (Survey)"], [false, "Manual"]],
         show: () => P.crossingMode === "survey" && P.rwType !== "none",
         hint: () => {
           const sg = typeof res !== "undefined" && res && res.siteCtx && res.siteCtx.approachSuggestion;
@@ -6727,15 +6727,15 @@
       if (wField) wField.show = () => false;
       sDeck[2].push(
         {
-          k: "midasDsOv", t: "num", l: "Deck slab thickness (m, blank = Auto)",
+          k: "midasDsOv", t: "num", l: "Deck Slab Thk (m)",
           ph: () => f2v(defaultDsForBridge(P)),
           show: () => !isBoxB() && P.type !== "slab" && P.type !== "susp" && !(P.type === "cs" && P.csDeck === "psc") && P.type !== "extra",
           hint: () => numOk(P.midasDsOv) && +P.midasDsOv > 0.12
             ? `Using ${Math.round(clamp(+P.midasDsOv, 0.18, 0.50) * 1000)} mm (your value — live synced across BOQ, 2D, 3D & Civil NX).`
-            : `Auto: ${Math.round(defaultDsForBridge(P) * 1000)} mm (IRC:112 / IRC:22). Enter e.g. 0.25 or 0.28 to override.`,
+            : `Auto: ${Math.round(defaultDsForBridge(P) * 1000)} mm (IRC:112 / IRC:22). Blank = Auto.`,
         },
         {
-          k: "midasNgOv", t: "num", l: "Number of girders (blank = Auto)",
+          k: "midasNgOv", t: "num", l: "Girder Count",
           ph: () => {
             const gCur = typeof res !== "undefined" && res && res.S && res.S.nG ? res.S.nG : "";
             return gCur ? String(gCur) : "Auto";
@@ -6745,8 +6745,8 @@
             ? `Using ${Math.round(+P.midasNgOv)} girders across deck width (clear blank for Auto).`
             : "Leave blank for automatic girder count & spacing.",
         },
-        { k: "skewDeg", t: "range", l: "Skew angle", u: "°", min: 0, max: 45, step: 1, hint: () => P.skewDeg > 0 ? `Effective skew L_eff = L / cos(${P.skewDeg}°) = ×${f2v(1 / Math.cos(P.skewDeg * PI / 180))}` : "Square crossing (0°)." },
-        { k: "llClass", t: "select", l: "IRC Live Load Class", o: [["std", "NH / SH / MDR (Class A + 70R)"], ["heavy", "Expressway Heavy (Class A + 70R + SV)"], ["rural", "Rural / Village Road (Class A only)"]] }
+        { k: "skewDeg", t: "range", l: "Skew Angle", u: "°", min: 0, max: 45, step: 1, hint: () => P.skewDeg > 0 ? `Effective skew L_eff = L / cos(${P.skewDeg}°) = ×${f2v(1 / Math.cos(P.skewDeg * PI / 180))}` : "Square crossing (0°)." },
+        { k: "llClass", t: "select", l: "Live Load Class", o: [["std", "NH/SH (Class A + 70R)"], ["heavy", "Expressway (+ SV 385t)"], ["rural", "Rural (Class A)"]], hint: () => "IRC:6 live load envelope." }
       );
     }
 
@@ -6754,19 +6754,19 @@
     const deckIdxInSec = SECTIONS.findIndex(s => s[0] === "Deck");
     const steelSectionDef = ["Steel Section & Bracing", true, [
       {
-        k: "steelGrade", t: "select", l: "Structural steel grade (IS 2062 / IRC:24)",
+        k: "steelGrade", t: "select", l: "Steel Grade",
         o: [
-          ["E250", "IS 2062 E250 (fy = 250 MPa)"],
-          ["E350", "IS 2062 E350 (fy = 350 MPa — Standard Bridge)"],
-          ["E410", "IS 2062 E410 (fy = 410 MPa — High Strength)"],
-          ["E450", "IS 2062 E450 (fy = 450 MPa — Heavy Long-Span)"],
+          ["E250", "E250 (fy 250 MPa)"],
+          ["E350", "E350 (fy 350 MPa · Std)"],
+          ["E410", "E410 (fy 410 MPa)"],
+          ["E450", "E450 (fy 450 MPa)"],
         ],
         show: () => isSteelBridge(P),
-        hint: () => `Active yield fy = ${fySteelOf(P)} MPa (γm0 = 1.10). Updates flange/web sizing, buckling, BOQ & Civil NX.`,
+        hint: () => `IS 2062 / IRC:24 yield fy = ${fySteelOf(P)} MPa (γm0 = 1.10). Updates flange/web sizing, buckling, BOQ & Civil NX.`,
       },
       {
-        k: "steelSecAuto", t: "seg", l: "Steel member sizing",
-        o: [[true, "Auto (IRC:24 / IS:800)"], [false, "Manual Plate / Box Sizes"]],
+        k: "steelSecAuto", t: "seg", l: "Steel Sizing",
+        o: [[true, "Auto (IRC:24)"], [false, "Manual"]],
         show: () => isSteelBridge(P),
         hint: () => {
           if (P.steelSecAuto !== false) {
@@ -6783,50 +6783,51 @@
         },
       },
       {
-        k: "stWebThkMm", t: "num", l: "Web plate thickness, tw (mm)",
+        k: "stWebThkMm", t: "num", l: "Web Thk tw (mm)",
         ph: () => (typeof res !== "undefined" && res && res.S && res.S.sec ? String(Math.round(res.S.sec.tw * 1000)) : "16"),
         show: () => (P.type === "splate" || P.type === "sbox") && P.steelSecAuto === false,
         hint: () => P.type === "sbox" ? "Thickness of each inclined/vertical web of the steel box (mm)." : "Girder web thickness (mm); checked for IS:800 shear buckling & d/tw ≤ 200.",
       },
       {
-        k: "stTopFlgWMm", t: "num", l: "Top flange width, bft (mm)",
+        k: "stTopFlgWMm", t: "num", l: "Top Flange bft (mm)",
         ph: () => (typeof res !== "undefined" && res && res.S && res.S.sec ? String(Math.round(res.S.sec.bft * 1000)) : "400"),
         show: () => (P.type === "splate" || P.type === "sbox") && P.steelSecAuto === false,
       },
       {
-        k: "stTopFlgThkMm", t: "num", l: "Top flange thickness, tft (mm)",
+        k: "stTopFlgThkMm", t: "num", l: "Top Flange tft (mm)",
         ph: () => (typeof res !== "undefined" && res && res.S && res.S.sec ? String(Math.round(res.S.sec.tft * 1000)) : "24"),
         show: () => (P.type === "splate" || P.type === "sbox") && P.steelSecAuto === false,
       },
       {
-        k: "stBotFlgWMm", t: "num", l: "Bottom flange width, bfb (mm)",
+        k: "stBotFlgWMm", t: "num", l: "Bot Flange bfb (mm)",
         ph: () => (typeof res !== "undefined" && res && res.S && res.S.sec ? String(Math.round(res.S.sec.bfb * 1000)) : "600"),
         show: () => (P.type === "splate" || P.type === "sbox") && P.steelSecAuto === false,
       },
       {
-        k: "stBotFlgThkMm", t: "num", l: "Bottom flange thickness, tfb (mm)",
+        k: "stBotFlgThkMm", t: "num", l: "Bot Flange tfb (mm)",
         ph: () => (typeof res !== "undefined" && res && res.S && res.S.sec ? String(Math.round(res.S.sec.tfb * 1000)) : "32"),
         show: () => (P.type === "splate" || P.type === "sbox") && P.steelSecAuto === false,
       },
       {
-        k: "stBraceSpM", t: "num", l: "Cross-frame / lateral bracing spacing, ls (m)",
+        k: "stBraceSpM", t: "num", l: "Bracing Spacing (m)",
         ph: () => (typeof res !== "undefined" && res && res.S && res.S.sec ? f2v(res.S.sec.ls) : "5.0"),
         show: () => (P.type === "splate" || P.type === "sbox") && P.steelSecAuto === false,
-        hint: () => "Controls unbraced top-flange LTB length during wet-concrete deck pouring (IRC:22).",
+        hint: () => "Cross-frame / lateral bracing spacing ls (m); controls wet-concrete LTB length (IRC:22).",
       },
       {
-        k: "stShearConn", t: "select", l: "Composite shear connectors (IRC:22)",
-        o: [["stud22", "Ø22 × 100 mm Headed Shear Studs"], ["ismc100", "ISMC 100 × 50 mm Welded Channel Connectors"]],
+        k: "stShearConn", t: "select", l: "Shear Connectors",
+        o: [["stud22", "Ø22×100 Headed Studs"], ["ismc100", "ISMC 100×50 Channels"]],
         show: () => P.type === "splate" || P.type === "sbox",
+        hint: () => "Composite shear connectors per IRC:22.",
       },
       {
-        k: "stTrussPanels", t: "num", l: "Number of truss panels (even, blank = Auto)",
+        k: "stTrussPanels", t: "num", l: "Truss Panels",
         ph: () => (typeof res !== "undefined" && res && res.S && res.S.nd ? String(res.S.nd) : "8"),
         show: () => P.type === "truss" && P.steelSecAuto === false,
-        hint: () => "Adjust panel count to keep diagonal inclination between 30° and 60°.",
+        hint: () => "Even number of truss panels (blank = Auto); keeps diagonal angle 30°–60°.",
       },
       {
-        k: "stChordBMm", t: "num", l: P.type === "arch" ? "Arch box rib width, b (mm)" : "Hollow box member width, b (mm)",
+        k: "stChordBMm", t: "num", l: P.type === "arch" ? "Arch Rib b (mm)" : "Chord Width b (mm)",
         ph: () => {
           if (P.type === "arch" && typeof res !== "undefined" && res && res.sk && res.sk.best) return String(Math.round(res.sk.best.b * 1000));
           return P.type === "arch" ? "1200" : "550";
@@ -6834,7 +6835,7 @@
         show: () => (P.type === "truss" || P.type === "arch") && P.steelSecAuto === false,
       },
       {
-        k: "stChordThkMm", t: "num", l: "Hollow box plate thickness, tp (mm)",
+        k: "stChordThkMm", t: "num", l: "Plate Thk tp (mm)",
         ph: () => {
           if (P.type === "arch" && typeof res !== "undefined" && res && res.sk && res.sk.best) return String(Math.round(res.sk.best.t * 1000));
           return P.type === "arch" ? "32" : "25";
@@ -6842,14 +6843,15 @@
         show: () => (P.type === "truss" || P.type === "arch") && P.steelSecAuto === false,
       },
       {
-        k: "stArchHangSpM", t: "num", l: "Arch hanger spacing (m)",
+        k: "stArchHangSpM", t: "num", l: "Hanger Spacing (m)",
         ph: () => "8.0",
         show: () => P.type === "arch" && P.steelSecAuto === false,
       },
       {
-        k: "stDeckKgM2", t: "num", l: "Steel deck / edge-girder weight (kg/m², blank = Auto)",
+        k: "stDeckKgM2", t: "num", l: "Deck Steel Wt (kg/m²)",
         ph: () => P.type === "susp" ? "430" : "260",
         show: () => ((P.type === "cs" && P.csDeck === "comp") || P.type === "susp") && P.steelSecAuto === false,
+        hint: () => "Steel deck / edge-girder self-weight (kg/m²). Leave blank for Auto.",
       },
     ]];
     if (deckIdxInSec >= 0) SECTIONS.splice(deckIdxInSec + 1, 0, steelSectionDef);
@@ -6884,11 +6886,11 @@
         };
       }
       sGround[2].unshift(
-        { k: "groundMode", t: "seg", l: "Geotech input", o: [["simple", "Simple Stratum"], ["borehole", "Borehole Log"]] }
+        { k: "groundMode", t: "seg", l: "Soil Input", o: [["simple", "Simple"], ["borehole", "Borehole Log"]] }
       );
       sGround[2].push(
         {
-          k: "gwtDepth", t: "num", l: "Ground Water Table Override below GL (m, blank=Auto)",
+          k: "gwtDepth", t: "num", l: "Water Table GWT (m)",
           ph: () => {
             const se = computeBoreholeSoil(Object.assign({}, P, { gwtDepth: null }));
             return se.gwtAuto != null ? f1v(se.gwtAuto) : (P.river ? "0.0" : "6.0");
@@ -6896,10 +6898,10 @@
           hint: () => {
             const se = computeBoreholeSoil(Object.assign({}, P, { gwtDepth: null }));
             const src = se.fromBorehole ? "Borehole log" : (P.river ? "River bed submergence" : "Dry default");
-            return `Auto GWT = ${f1v(se.gwtAuto != null ? se.gwtAuto : (P.river ? 0 : 6))} m (${src}). Leave blank for Auto.`;
+            return `Ground Water Table below GL: Auto = ${f1v(se.gwtAuto != null ? se.gwtAuto : (P.river ? 0 : 6))} m (${src}). Leave blank for Auto.`;
           },
         },
-        { k: "wind", t: "select", l: "Basic wind speed Vb (IRC:6)", num: 1, o: [[33, "33 m/s"], [39, "39 m/s"], [44, "44 m/s"], [47, "47 m/s"], [50, "50 m/s"]], show: () => !isBoxB() }
+        { k: "wind", t: "select", l: "Wind Speed Vb", num: 1, o: [[33, "33 m/s"], [39, "39 m/s"], [44, "44 m/s"], [47, "47 m/s"], [50, "50 m/s"]], show: () => !isBoxB(), hint: () => "Basic wind speed Vb per IRC:6." }
       );
     }
 
@@ -6926,9 +6928,9 @@
         // Also expose B/L/T for Pile Cap sizing (already consumed by designPier/designAbut!)
         const kinds = (prop === "B" || prop === "L" || prop === "T") ? ["raft", "open", "pile"]
           : (prop === "N" || prop === "Len") ? ["pile"] : ["well"];
-        if (prop === "B") fld.l = w === "p" ? "Pier footing / cap length B (along, m)" : "Abut footing / cap length B (along, m)";
-        if (prop === "L") fld.l = w === "p" ? "Pier footing / cap width L (across, m)" : "Abut footing / cap width L (across, m)";
-        if (prop === "T") fld.l = w === "p" ? "Pier footing / cap thickness T (m)" : "Abut footing / cap thickness T (m)";
+        if (prop === "B") fld.l = w === "p" ? "Pier Footing B (m)" : "Abut Footing B (m)";
+        if (prop === "L") fld.l = w === "p" ? "Pier Footing L (m)" : "Abut Footing L (m)";
+        if (prop === "T") fld.l = w === "p" ? "Pier Footing T (m)" : "Abut Footing T (m)";
         fld.show = () => {
           const fv = w === "p" ? P.foundPier : P.foundAbut;
           if (w === "p") {
@@ -6950,31 +6952,31 @@
       const newSubFields = [
         ...pierFKeep,
         {
-          k: "pierD", t: "num", l: "Pier column dia / wall thk (m, blank=Auto)",
+          k: "pierD", t: "num", l: "Pier Dia / Thk (m)",
           ph: () => (typeof res !== "undefined" && res && res.pier && res.pier.best && res.pier.best.d) ? f2v(res.pier.best.d) : "1.20",
           show: () => !isLong() && !isBoxB() && hasPiersNow(),
-          hint: () => "Override pier column diameter or wall thickness (0.70–3.00 m). Syncs with Foundation Studio, 3D, MIDAS & CAD.",
+          hint: () => "Override pier column diameter or wall thickness (0.70–3.00 m, blank = Auto). Syncs with Foundation Studio, 3D, MIDAS & CAD.",
         },
         {
-          k: "pierCols", t: "select", l: "Multi-column pier count",
-          o: [[null, "Auto (from deck width)"], [2, "2 Columns"], [3, "3 Columns"], [4, "4 Columns"], [5, "5 Columns"], [6, "6 Columns"]],
+          k: "pierCols", t: "select", l: "Pier Columns",
+          o: [[null, "Auto"], [2, "2 Cols"], [3, "3 Cols"], [4, "4 Cols"], [5, "5 Cols"], [6, "6 Cols"]],
           show: () => !isLong() && !isBoxB() && hasPiersNow() && P.pier === "multi",
-          hint: () => "Unified multi-column pier count across Stage-1, 3D Viewer & CAD.",
+          hint: () => "Multi-column pier count across deck width (Stage-1, 3D & CAD).",
         },
-        { k: "abutType", t: "select", l: "Abutment type", o: [["wall", "Cantilever / Solid Wall"], ["spill", "Spill-through (Open Column)"], ["counterfort", "Counterfort (>7m high)"]], show: () => !isBoxB() },
+        { k: "abutType", t: "select", l: "Abutment Type", o: [["wall", "Solid Wall"], ["spill", "Spill-Through"], ["counterfort", "Counterfort"]], show: () => !isBoxB(), hint: () => "Cantilever solid wall, open spill-through, or counterfort (>7 m)." },
         {
-          k: "abT", t: "num", l: "Abutment stem thickness (m, blank=Auto)",
+          k: "abT", t: "num", l: "Abut Stem Thk (m)",
           ph: () => (typeof res !== "undefined" && res && res.ab && res.ab.ts) ? f2v(res.ab.ts) : "1.10",
           show: () => !isBoxB(),
-          hint: () => "Override abutment stem thickness (0.60–2.50 m). Syncs with Foundation Studio, 3D, MIDAS & CAD.",
+          hint: () => "Override abutment stem thickness (0.60–2.50 m, blank = Auto). Syncs with Foundation Studio, 3D, MIDAS & CAD.",
         },
-        { k: "foundPier", t: "select", l: "Pier foundation", o: fOpts, show: () => hasPiersNow() },
-        { k: "foundAbut", t: "select", l: "Abutment foundation", o: fOpts, show: () => !isBoxB() },
+        { k: "foundPier", t: "select", l: "Pier Foundation", o: fOpts, show: () => hasPiersNow() },
+        { k: "foundAbut", t: "select", l: "Abutment Foundation", o: fOpts, show: () => !isBoxB() },
         {
           k: "pierCapTopMode",
           t: "seg",
-          l: "Pier height / Pile cap top control",
-          o: [["auto", "Auto (At Bed)"], ["uniform", "Manual (All)"], ["individual", "Per-Pier (P1, P2...)"]],
+          l: "Pier Cap Level",
+          o: [["auto", "Auto"], ["uniform", "Uniform"], ["individual", "Per-Pier"]],
           show: () => !isBoxB() && hasPiersNow(),
           hint: () => {
             const ps = pierSlsCur();
@@ -6991,14 +6993,14 @@
             }
             const p0 = ps[0];
             return p0
-              ? `Auto cap level (${ps.map(s => `${s.name}: H ${f1v(s.pier_shaft_h_m)}m / Cap RL ${f2v(s.cap_top_rl_m)}`).join(" · ")}). Switch to Manual or Per-Pier to change Pier Height independently of Pile Depth & FRL.`
+              ? `Auto cap level (${ps.map(s => `${s.name}: H ${f1v(s.pier_shaft_h_m)}m / Cap RL ${f2v(s.cap_top_rl_m)}`).join(" · ")}). Switch to Uniform or Per-Pier to change Pier Height independently of Pile Depth & FRL.`
               : "Controls where Pier ends (Pile Cap / Well Cap Top RL) vs where Piles begin — without changing FRL.";
           },
         },
         {
           k: "pfShaftH",
           t: "num",
-          l: "Pier Shaft Height, H_pier (m, all piers)",
+          l: "Pier Shaft H (m)",
           show: () => !isBoxB() && hasPiersNow() && P.pierCapTopMode === "uniform",
           ph: () => { const ps = pierSlsCur(); return ps[0] && numOk(ps[0].pier_shaft_h_m) ? f2v(ps[0].pier_shaft_h_m) : "6.00"; },
           hint: () => {
@@ -7011,7 +7013,7 @@
         {
           k: "pfCapBelow",
           t: "num",
-          l: "Pile Cap Top Depth below GL / Bed (m)",
+          l: "Cap Below GL (m)",
           show: () => !isBoxB() && hasPiersNow() && P.pierCapTopMode === "uniform",
           ph: () => { const ps = pierSlsCur(); return ps[0] && numOk(ps[0].cap_below_gl_m) ? f2v(ps[0].cap_below_gl_m) : "0.00"; },
           hint: () => "Depth of Pile Cap / Well Cap top below GL/bed (positive = buried below bed, lengthening Pier; negative = elevated above bed).",
@@ -7019,7 +7021,7 @@
         {
           k: "pfCapRl",
           t: "num",
-          l: "Pile Cap Top RL (m, all piers)",
+          l: "Cap Top RL (m)",
           show: () => !isBoxB() && hasPiersNow() && P.pierCapTopMode === "uniform",
           ph: () => { const ps = pierSlsCur(); return ps[0] && ps[0].cap_top_rl_m != null ? f2v(ps[0].cap_top_rl_m) : ""; },
           hint: () => "Optional explicit Reduced Level (RL) of Pile Cap / Foundation Top for all piers (FRL unchanged).",
@@ -7027,8 +7029,8 @@
         {
           k: "pierDepthMode",
           t: "seg",
-          l: "Pier founding depth control",
-          o: [["auto", "Auto (Scour)"], ["uniform", "Manual (All)"], ["individual", "Per-Pier (P1, P2...)"]],
+          l: "Pier Founding Mode",
+          o: [["auto", "Auto"], ["uniform", "Uniform"], ["individual", "Per-Pier"]],
           show: () => !isBoxB() && hasPiersNow(),
           hint: () => {
             const ps = pierSlsCur();
@@ -7045,14 +7047,14 @@
             }
             const p0 = ps[0];
             return p0
-              ? `Auto IRC:78 depth active (${ps.map(s => `${s.name}: Df ${f1v(s.eff_df_m)}m / FL ${f2v(s.founding_rl_m)}`).join(" · ")}). Switch to Manual or Per-Pier to override.`
-              : "Auto calculates pier depth from IRC:78 scour & embedment; switch to Manual or Per-Pier to set directly.";
+              ? `Auto IRC:78 depth active (${ps.map(s => `${s.name}: Df ${f1v(s.eff_df_m)}m / FL ${f2v(s.founding_rl_m)}`).join(" · ")}). Switch to Uniform or Per-Pier to override.`
+              : "Auto calculates pier depth from IRC:78 scour & embedment; switch to Uniform or Per-Pier to set directly.";
           },
         },
         {
           k: "pfDf",
           t: "num",
-          l: "Pier Founding Depth below GL (m)",
+          l: "Pier Depth Df (m)",
           show: () => !isBoxB() && hasPiersNow() && P.pierDepthMode === "uniform",
           ph: () => { const ps = pierSlsCur(); return ps[0] && numOk(ps[0].eff_df_m) ? f2v(ps[0].eff_df_m) : "5.00"; },
           hint: () => {
@@ -7066,7 +7068,7 @@
         {
           k: "pfRl",
           t: "num",
-          l: "Pier Founding RL (m, all piers)",
+          l: "Pier Founding RL (m)",
           show: () => !isBoxB() && hasPiersNow() && P.pierDepthMode === "uniform",
           ph: () => { const ps = pierSlsCur(); return ps[0] && ps[0].founding_rl_m != null ? f2v(ps[0].founding_rl_m) : ""; },
           hint: () => {
@@ -7079,8 +7081,8 @@
         {
           k: "abutRiverAware",
           t: "seg",
-          l: "Abutment founding level vs river (IRC:78)",
-          o: [[true, "Smart (Inside / Outside)"], [false, "Legacy (Uniform Scour)"]],
+          l: "Abutment River Rule",
+          o: [[true, "Smart (Bank/River)"], [false, "Uniform Scour"]],
           show: () => !isBoxB() && !!P.river,
           hint: () => {
             if (P.abutRiverAware === false) {
@@ -7088,16 +7090,16 @@
             }
             const s1 = abSlCur(0), s2 = abSlCur(1);
             if (s1 && s2) {
-              return `Enabled: A1 ${s1.abut_pos_label || "—"} (Req ≤ RL ${s1.req_founding_rl_m != null ? f2v(s1.req_founding_rl_m) : "—"} m) · A2 ${s2.abut_pos_label || "—"} (Req ≤ RL ${s2.req_founding_rl_m != null ? f2v(s2.req_founding_rl_m) : "—"} m).`;
+              return `IRC:78 Smart: A1 ${s1.abut_pos_label || "—"} (Req ≤ RL ${s1.req_founding_rl_m != null ? f2v(s1.req_founding_rl_m) : "—"} m) · A2 ${s2.abut_pos_label || "—"} (Req ≤ RL ${s2.req_founding_rl_m != null ? f2v(s2.req_founding_rl_m) : "—"} m).`;
             }
-            return "Enabled (Default): checks A1 (Left) & A2 (Right) founding levels independently based on Inside vs Outside river position.";
+            return "Checks A1 (Left) & A2 (Right) founding levels independently based on Inside vs Outside river position.";
           },
         },
         {
           k: "abutPosL",
           t: "seg",
-          l: "A1 (Left) river position",
-          o: [["auto", "Auto"], ["inside", "Inside river"], ["outside", "Outside river"]],
+          l: "A1 River Position",
+          o: [["auto", "Auto"], ["inside", "In River"], ["outside", "Dry Bank"]],
           show: () => !isBoxB() && !!P.river && P.abutRiverAware !== false,
           hint: () => {
             const s1 = abSlCur(0);
@@ -7107,8 +7109,8 @@
         {
           k: "abutPosR",
           t: "seg",
-          l: "A2 (Right) river position",
-          o: [["auto", "Auto"], ["inside", "Inside river"], ["outside", "Outside river"]],
+          l: "A2 River Position",
+          o: [["auto", "Auto"], ["inside", "In River"], ["outside", "Dry Bank"]],
           show: () => !isBoxB() && !!P.river && P.abutRiverAware !== false,
           hint: () => {
             const s2 = abSlCur(1);
@@ -7118,15 +7120,15 @@
         {
           k: "abutDepthMode",
           t: "seg",
-          l: "Abutment founding depth control",
-          o: [["auto", "Auto (IRC:78)"], ["uniform", "Uniform Df"], ["individual", "A1 & A2 RLs"]],
+          l: "Abut Founding Mode",
+          o: [["auto", "Auto"], ["uniform", "Uniform Df"], ["individual", "A1 & A2 RLs"]],
           show: () => !isBoxB(),
           hint: () => "Choose Auto IRC:78 depth, Uniform Depth below GL, or independent A1 (Left) & A2 (Right) Founding RLs.",
         },
         {
           k: "afDf",
           t: "num",
-          l: "Abutment Founding Depth below GL (m)",
+          l: "Abut Depth Df (m)",
           show: () => !isBoxB() && (P.abutDepthMode === "uniform" || numOk(P.afDf)),
           ph: () => { const s1 = abSlCur(0); return s1 && numOk(s1.eff_df_m) ? f2v(s1.eff_df_m) : "3.00"; },
           hint: () => "Uniform manual abutment founding depth below GL (m) for Open, Raft, Well & Pile. Blank = Auto or A1/A2 RL.",
@@ -7134,7 +7136,7 @@
         {
           k: "afRlL",
           t: "num",
-          l: "A1 (Left) Founding RL (m)",
+          l: "A1 Founding RL (m)",
           show: () => !isBoxB() && (!P.river || P.abutRiverAware !== false) && (P.abutDepthMode === "individual" || numOk(P.afRlL) || numOk(P.afRlR)),
           ph: () => { const s1 = abSlCur(0); return s1 && s1.founding_rl_m != null ? f2v(s1.founding_rl_m) : ""; },
           hint: () => { const s1 = abSlCur(0); return s1 && s1.req_founding_rl_m != null ? `Blank = auto from depth. Required ≤ RL ${f2v(s1.req_founding_rl_m)} m.` : "Optional explicit Founding RL on Left side (A1)."; },
@@ -7142,7 +7144,7 @@
         {
           k: "afRlR",
           t: "num",
-          l: "A2 (Right) Founding RL (m)",
+          l: "A2 Founding RL (m)",
           show: () => !isBoxB() && (!P.river || P.abutRiverAware !== false) && (P.abutDepthMode === "individual" || numOk(P.afRlL) || numOk(P.afRlR)),
           ph: () => { const s2 = abSlCur(1); return s2 && s2.founding_rl_m != null ? f2v(s2.founding_rl_m) : ""; },
           hint: () => { const s2 = abSlCur(1); return s2 && s2.req_founding_rl_m != null ? `Blank = auto from depth. Required ≤ RL ${f2v(s2.req_founding_rl_m)} m.` : "Optional explicit Founding RL on Right side (A2)."; },
@@ -7151,8 +7153,8 @@
         {
           k: "brgType",
           t: "select",
-          l: "Bearing type (IRC:83)",
-          o: [["auto", "Auto (Elastomeric / POT-PTFE)"], ["elastomeric", "Elastomeric Laminated"], ["pot_ptfe", "POT-PTFE Sliding/Fixed"], ["spherical", "Spherical Bearing"]],
+          l: "Bearing Type",
+          o: [["auto", "Auto (IRC:83)"], ["elastomeric", "Elastomeric"], ["pot_ptfe", "POT-PTFE"], ["spherical", "Spherical"]],
           show: () => !isBoxB(),
           hint: () => {
             const bt = String(P.brgType || "auto").toLowerCase();
@@ -7162,7 +7164,7 @@
             return "Active: IRC:83 Part III POT-PTFE Steel Drum Bearing (600×600×140 mm) on 900×900×210/285 mm Pedestal (SUB01 350/425 mm stack) — 3D & BOQ synced live.";
           },
         },
-        { k: "approachSlab", t: "seg", l: "Approach slabs (2 × 3.5 m RCC)", o: [[true, "Include"], [false, "Exclude"]], show: () => !isBoxB() || (+P.cover || 0) < 0.5 }
+        { k: "approachSlab", t: "seg", l: "Approach Slabs", o: [[true, "Include"], [false, "Exclude"]], show: () => !isBoxB() || (+P.cover || 0) < 0.5, hint: () => "2 × 3.5 m RCC approach slabs behind abutments." }
       ];
       sSub[2].length = 0;
       newSubFields.forEach(f => sSub[2].push(f));
@@ -7187,23 +7189,23 @@
       });
       sMat[2].push(
         {
-          k: "exposure", t: "select", l: "Exposure condition (IRC:112)",
+          k: "exposure", t: "select", l: "Exposure (IRC:112)",
           o: [["moderate", "Moderate (min M30/M35)"], ["severe", "Severe (min M35/M40)"], ["very_severe", "Very Severe (min M40)"], ["extreme", "Extreme (min M45)"]],
           hint: () => "Raising exposure auto-bumps lower grades to IRC:112 Table 14.2 minimum (higher manual grades stay preserved).",
         },
         {
           k: "fciRatio", t: "select", num: 1,
-          l: "Prestress transfer strength ratio f_ci / f_ck (IRC:112)",
-          o: [[0.75, "0.75 · f_ck (7-day early release)"], [0.80, "0.80 · f_ck (Standard yard release)"], [0.85, "0.85 · f_ck (14-day release)"], [0.90, "0.90 · f_ck (21-day / steam cure)"]],
+          l: "Transfer Ratio f_ci/f_ck",
+          o: [[0.75, "0.75 · f_ck (7-day)"], [0.80, "0.80 · f_ck (Standard)"], [0.85, "0.85 · f_ck (14-day)"], [0.90, "0.90 · f_ck (21-day)"]],
           show: () => P.type === "psci" || P.type === "box",
           hint: () => {
             const fck = +P.fckG || 45, r0 = clamp(numOk(P.fciRatio) ? +P.fciRatio : 0.80, 0.65, 0.98), fci = +(r0 * fck).toFixed(1);
-            return `Yard release strength f_ci = ${fci} MPa → IRC:112 Cl. 7.9.2 transfer compression limit = 0.50·f_ci = ${(0.50 * fci).toFixed(2)} MPa.`;
+            return `Prestress release strength f_ci = ${fci} MPa → IRC:112 Cl. 7.9.2 transfer limit = 0.50·f_ci = ${(0.50 * fci).toFixed(2)} MPa.`;
           },
         },
         {
           k: "rebarGrade", t: "seg",
-          l: "Reinforcement steel (RCC members)",
+          l: "Rebar Grade",
           o: [["Fe500D", "Fe 500D"], ["Fe550D", "Fe 550D"]],
           hint: () => isSteelBridge(P) ? "Used for RCC deck slab, piers, abutments & foundations." : "Used for all RCC girders, slab, piers, abutments & foundations.",
         }
@@ -7211,24 +7213,24 @@
     }
 
     SECTIONS.push(["MIDAS / Detailed Defaults", false, [
-      { k: "midasOverhang", t: "num", l: "Span end overhang c/c EJ–Bearing (m)", ph: () => "0.60", show: () => !isBoxB() },
+      { k: "midasOverhang", t: "num", l: "Span Overhang (m)", ph: () => "0.60", show: () => !isBoxB(), hint: () => "Span end overhang c/c EJ to Bearing (m)." },
       {
-        k: "midasRestraint", t: "select", l: "Bearing restraint scheme",
-        o: [["auto", "Auto (Fix A1 / Guided A2)"], ["elastomeric_spring", "Elastomeric Spring Stiffness"], ["continuous_fixed", "Fixed Centre Pier / Guided Ends"]],
+        k: "midasRestraint", t: "select", l: "Bearing Restraint",
+        o: [["auto", "Auto (Fix A1 / Guided A2)"], ["elastomeric_spring", "Elastomeric Springs"], ["continuous_fixed", "Fixed Centre / Guided Ends"]],
         show: () => !isBoxB() && hasPiersNow(),
       },
       {
-        k: "midasRestraint", t: "select", l: "Bearing restraint scheme",
-        o: [["auto", "Auto (Fix A1 / Guided A2)"], ["elastomeric_spring", "Elastomeric Spring Stiffness"]],
+        k: "midasRestraint", t: "select", l: "Bearing Restraint",
+        o: [["auto", "Auto (Fix A1 / Guided A2)"], ["elastomeric_spring", "Elastomeric Springs"]],
         show: () => !isBoxB() && !hasPiersNow(),
       },
-      { k: "midasDeltaT", t: "num", l: "Thermal load range ±ΔT (°C, IRC:6)", ph: () => "20", show: () => !isBoxB() },
-      { k: "midasDiaph", t: "num", l: "Intermediate diaphragms (0=Auto)", ph: () => "0", show: () => !isBoxB() },
-      { k: "midasWcMm", t: "num", l: "Wearing coat thickness (mm)", ph: () => "65", show: () => !isBoxB() },
-      { k: "midasPedBrgH", t: "num", l: "Pedestal + bearing height (m)", ph: () => "0.55", show: () => !isBoxB() },
-      { k: "curveRadius", t: "num", l: "Horizontal curve radius R (0=Straight)", ph: () => "0", show: () => !isBoxB() },
+      { k: "midasDeltaT", t: "num", l: "Thermal ±ΔT (°C)", ph: () => "20", show: () => !isBoxB(), hint: () => "IRC:6 thermal load range ±ΔT (°C)." },
+      { k: "midasDiaph", t: "num", l: "Diaphragms", ph: () => "0", show: () => !isBoxB(), hint: () => "Intermediate diaphragms count (0 = Auto)." },
+      { k: "midasWcMm", t: "num", l: "Wearing Coat (mm)", ph: () => "65", show: () => !isBoxB() },
+      { k: "midasPedBrgH", t: "num", l: "Pedestal + Brg H (m)", ph: () => "0.55", show: () => !isBoxB() },
+      { k: "curveRadius", t: "num", l: "Curve Radius R (m)", ph: () => "0", show: () => !isBoxB(), hint: () => "Horizontal curve radius R (0 = Straight)." },
       {
-        k: "superelevPct", t: "num", l: "Crossfall / Superelevation (%)", ph: () => "2.5",
+        k: "superelevPct", t: "num", l: "Crossfall / Camber (%)", ph: () => "2.5",
         show: () => !isBoxB(),
         hint: () => P.curveRadius > 0 ? `Curved alignment (R = ${f0v(P.curveRadius)} m): IRC:73 superelevation (max 7%).` : "Straight bridge: normal carriageway camber (2.5% standard).",
       },
@@ -7426,10 +7428,10 @@
           const cbPh = numOk(sl.cap_below_gl_m) ? f2v(sl.cap_below_gl_m) : "";
           const crPh = numOk(sl.cap_top_rl_m) ? f2v(sl.cap_top_rl_m) : "";
           const plTxt = sl.pile_len_below_cap_m != null
-            ? `<span style="color:#0369a1;font-weight:700;font-size:10px">${f1v(sl.pile_len_below_cap_m)}m</span>`
-            : `<span style="color:#64748b;font-size:10px">Pad</span>`;
+            ? `<span style="color:#0369a1;font-weight:700;font-size:var(--dl-fs-micro,11px)">${f1v(sl.pile_len_below_cap_m)}m</span>`
+            : `<span style="color:var(--ink2,#64748b);font-size:var(--dl-fs-micro,11px)">Pad</span>`;
           return `<tr data-cap-row="${esc(nm)}">
-            <td><b>${esc(nm)}</b><div style="font-size:9px;color:#64748b">GL ${f1v(sl.gl_m)}</div></td>
+            <td><b>${esc(nm)}</b><div style="font-size:var(--dl-fs-micro,11px);color:var(--ink2,#64748b)">GL ${f1v(sl.gl_m)}</div></td>
             <td><input type="text" inputmode="decimal" data-cap-nm="${esc(nm)}" data-cap-k="shaftH" value="${shVal}" placeholder="${shPh}" style="width:52px"></td>
             <td><input type="text" inputmode="decimal" data-cap-nm="${esc(nm)}" data-cap-k="capBelow" value="${cbVal}" placeholder="${cbPh}" style="width:52px"></td>
             <td><input type="text" inputmode="decimal" data-cap-nm="${esc(nm)}" data-cap-k="capRl" value="${crVal}" placeholder="${crPh}" style="width:60px"></td>
@@ -7447,7 +7449,7 @@
             <tr><th>Pier</th><th>Pier H (m)</th><th>Below GL</th><th>Cap RL (m)</th><th>Pile L</th></tr>
             ${renderCapRowsHtml()}
           </table></div>
-          <div style="font-size:10px;color:#64748b;margin-top:4px;line-height:1.3">Set <b>Pier H</b>, <b>Cap Below GL</b>, OR <b>Cap Top RL</b> per pier — <b>Road FRL stays fixed</b> while Pile Length adjusts below Cap!</div>`;
+          <div style="font-size:var(--dl-fs-label,12px);color:var(--ink2,#64748b);margin-top:4px;line-height:1.35">Enter <b>Pier H</b>, <b>Below GL</b>, or <b>Cap RL</b> — Road FRL stays fixed.</div>`;
         cBox.addEventListener("input", e => {
           e.stopPropagation();
           const t = e.target;
@@ -7493,8 +7495,8 @@
             if (crI && numOk(sl2.cap_top_rl_m)) crI.placeholder = f2v(sl2.cap_top_rl_m);
             if (plC) {
               plC.innerHTML = sl2.pile_len_below_cap_m != null
-                ? `<span style="color:#0369a1;font-weight:700;font-size:10px">${f1v(sl2.pile_len_below_cap_m)}m</span>`
-                : `<span style="color:#64748b;font-size:10px">Pad</span>`;
+                ? `<span style="color:#0369a1;font-weight:700;font-size:var(--dl-fs-micro,11px)">${f1v(sl2.pile_len_below_cap_m)}m</span>`
+                : `<span style="color:var(--ink2,#64748b);font-size:var(--dl-fs-micro,11px)">Pad</span>`;
             }
           });
         });
@@ -7548,10 +7550,10 @@
           const rlPh = numOk(sl.founding_rl_m) ? f2v(sl.founding_rl_m) : "";
           const reqOk = sl.req_founding_rl_m == null || sl.founding_rl_m == null || sl.founding_rl_m <= sl.req_founding_rl_m + 0.01;
           const badge = reqOk
-            ? `<span style="color:#0f766e;font-weight:700;font-size:10px" title="Meets IRC:78 req ≤ RL ${sl.req_founding_rl_m != null ? f2v(sl.req_founding_rl_m) : "—"}">OK</span>`
-            : `<span style="color:#dc2626;font-weight:700;font-size:10px" title="Short of IRC:78 req ≤ RL ${f2v(sl.req_founding_rl_m)}">Short</span>`;
+            ? `<span style="color:#0f766e;font-weight:700;font-size:var(--dl-fs-micro,11px)" title="Meets IRC:78 req ≤ RL ${sl.req_founding_rl_m != null ? f2v(sl.req_founding_rl_m) : "—"}">OK</span>`
+            : `<span style="color:#dc2626;font-weight:700;font-size:var(--dl-fs-micro,11px)" title="Short of IRC:78 req ≤ RL ${f2v(sl.req_founding_rl_m)}">Short</span>`;
           return `<tr data-pier-row="${esc(nm)}">
-            <td><b>${esc(nm)}</b><div style="font-size:9px;color:#64748b">GL ${f1v(sl.gl_m)}</div></td>
+            <td><b>${esc(nm)}</b><div style="font-size:var(--dl-fs-micro,11px);color:var(--ink2,#64748b)">GL ${f1v(sl.gl_m)}</div></td>
             <td><input type="text" inputmode="decimal" data-pier-nm="${esc(nm)}" data-pier-k="df" value="${dfVal}" placeholder="${dfPh}" style="width:58px"></td>
             <td><input type="text" inputmode="decimal" data-pier-nm="${esc(nm)}" data-pier-k="rl" value="${rlVal}" placeholder="${rlPh}" style="width:66px"></td>
             <td style="text-align:center" data-pier-st="${esc(nm)}">${badge}</td>
@@ -7568,7 +7570,7 @@
             <tr><th>Pier</th><th>Depth (m)</th><th>Found. RL (m)</th><th>IRC:78</th></tr>
             ${renderPierRowsHtml()}
           </table></div>
-          <div style="font-size:10px;color:#64748b;margin-top:4px;line-height:1.3">Enter either <b>Depth below GL</b> OR <b>Founding RL</b> per pier independently. Blank cell uses Auto IRC:78 depth.</div>`;
+          <div style="font-size:var(--dl-fs-label,12px);color:var(--ink2,#64748b);margin-top:4px;line-height:1.35">Enter <b>Depth</b> or <b>Founding RL</b> per pier (blank = Auto IRC:78).</div>`;
         pBox.addEventListener("input", e => {
           e.stopPropagation();
           const t = e.target;
@@ -7607,8 +7609,8 @@
             if (stC) {
               const ok2 = sl2.req_founding_rl_m == null || sl2.founding_rl_m == null || sl2.founding_rl_m <= sl2.req_founding_rl_m + 0.01;
               stC.innerHTML = ok2
-                ? `<span style="color:#0f766e;font-weight:700;font-size:10px">OK</span>`
-                : `<span style="color:#dc2626;font-weight:700;font-size:10px">Short</span>`;
+                ? `<span style="color:#0f766e;font-weight:700;font-size:var(--dl-fs-micro,11px)">OK</span>`
+                : `<span style="color:#dc2626;font-weight:700;font-size:var(--dl-fs-micro,11px)">Short</span>`;
             }
           });
         });
@@ -7744,34 +7746,41 @@
             const secKey = det.dataset.sec;
             const sum = det.querySelector(":scope > summary");
             if (!sum) return;
-            const chipTxt = secChips[secKey];
-            if (chipTxt) {
+            // Remove any stale chips before rendering ONE clean unified chip per accordion header
+            sum.querySelectorAll(".dl-sec-chip").forEach(el => el.remove());
+            const chipTxt = secChips[secKey] || "";
+            const isHydAlert = secKey === "Hydraulics & Scour" && (clashErrs > 0 || clashWarns > 0);
+            if (isHydAlert) {
+              const sp = document.createElement("span");
+              sp.className = `dl-sec-chip ${clashErrs > 0 ? "is-err" : "is-warn"}`;
+              sp.textContent = clashErrs > 0 ? `⚠ ${clashErrs} Clash` : `⚠ ${clashWarns} Warn`;
+              sp.title = chipTxt ? `${sp.textContent} · ${chipTxt}` : sp.textContent;
+              sum.appendChild(sp);
+            } else if (chipTxt) {
               const sp = document.createElement("span");
               sp.className = "dl-sec-chip";
               sp.textContent = chipTxt;
+              sp.title = chipTxt;
               sum.appendChild(sp);
-            }
-            if (secKey === "Hydraulics & Scour" && (clashErrs > 0 || clashWarns > 0)) {
-              const cp = document.createElement("span");
-              cp.className = `dl-sec-chip ${clashErrs > 0 ? "is-err" : "is-warn"}`;
-              cp.textContent = clashErrs > 0 ? `⚠ ${clashErrs} Clash` : `⚠ ${clashWarns} Warn`;
-              sum.appendChild(cp);
             }
           });
 
-          // (3) Per-Field AUTO / MAN + Reset Micro-Badges & Clickable ? Hint Popovers
+          // (3) Per-Field AUTO / MAN + Reset Micro-Badges & Clickable ? Hint Popovers wrapped in .dl-f-meta
           const ovSet = new Set(OVERRIDE_KEYS);
           inpRoot.querySelectorAll(".f").forEach(fRow => {
             const ctrl = fRow.querySelector("[data-k]");
             const k = ctrl && ctrl.dataset ? ctrl.dataset.k : "";
             const lab = fRow.querySelector(".lab") || fRow.querySelector("label");
             const hintEl = fRow.querySelector(".hint, [data-hint]");
-            if (lab && k && ovSet.has(k)) {
+            if (!lab) return;
+            const metaItems = [];
+            const valSpan = lab.querySelector(":scope > .val");
+            if (k && ovSet.has(k)) {
               const man = isKeyManual(k);
               const badge = document.createElement("span");
               badge.className = `dl-f-badge ${man ? "is-man" : "is-auto"}`;
               badge.textContent = man ? "MAN" : "AUTO";
-              lab.appendChild(badge);
+              metaItems.push(badge);
               if (man) {
                 const rst = document.createElement("button");
                 rst.type = "button";
@@ -7783,26 +7792,37 @@
                   ev.stopPropagation();
                   setP(k, k === "fm" ? 0 : null);
                 });
-                lab.appendChild(rst);
+                metaItems.push(rst);
               }
             }
-            if (lab && hintEl && (hintEl.textContent || "").trim().length > 2) {
+            if (hintEl && (hintEl.textContent || "").trim().length > 2) {
+              const hintText = hintEl.textContent.trim();
               const qBtn = document.createElement("button");
               qBtn.type = "button";
               qBtn.className = "dl-hint-btn";
-              qBtn.title = "Show formula / code explanation";
+              qBtn.title = hintText;
+              qBtn.setAttribute("aria-expanded", "false");
               qBtn.textContent = "?";
               const pop = document.createElement("div");
               pop.className = "dl-hint-pop";
-              pop.textContent = hintEl.textContent.trim();
+              pop.textContent = hintText;
               qBtn.addEventListener("click", ev => {
                 ev.preventDefault();
                 ev.stopPropagation();
                 pop.textContent = (hintEl.textContent || "").trim();
-                pop.classList.toggle("open");
+                const isOpen = pop.classList.toggle("open");
+                qBtn.classList.toggle("is-open", isOpen);
+                qBtn.setAttribute("aria-expanded", String(isOpen));
               });
-              lab.appendChild(qBtn);
+              metaItems.push(qBtn);
               fRow.appendChild(pop);
+            }
+            if (metaItems.length || valSpan) {
+              const meta = document.createElement("span");
+              meta.className = "dl-f-meta";
+              if (valSpan) meta.appendChild(valSpan);
+              metaItems.forEach(el => meta.appendChild(el));
+              lab.appendChild(meta);
             }
           });
 
@@ -7836,8 +7856,8 @@
           if (subDet && !isBoxB()) {
             const jCard = document.createElement("div");
             jCard.className = "dl-sb-studio-jump";
-            jCard.innerHTML = `<button type="button" id="dl-jump-found-studio" class="dl-sb-jump-btn">⚙ Open Full Substructure &amp; Foundation Studio →</button>
-              <div class="dl-sb-jump-sub">Edit every RL (A1, P1..Pn, A2), pier/abutment spec, pile grid, wing wall &amp; live checks side-by-side.</div>`;
+            jCard.innerHTML = `<button type="button" id="dl-jump-found-studio" class="dl-sb-jump-btn">⚙ Open Foundation Studio →</button>
+              <div class="dl-sb-jump-sub">Per-support RLs, pier/abutment sizing, pile grids &amp; checks.</div>`;
             const jBtn = jCard.querySelector("#dl-jump-found-studio");
             if (jBtn) {
               jBtn.addEventListener("click", ev => {
@@ -8826,34 +8846,45 @@
   };
 
   window.fixListHTML = function fixListHTML() {
-    if (fixState.running || !fixState.results) return `<p class="note">Testing engineering alternatives: ${fixState.done} of ${fixState.all}…</p>`;
+    if (fixState.running || !fixState.results) return `<div class="dl-compact-bar"><span>Testing alternatives…</span><span class="dl-kpi-chip"><span class="v">${fixState.done}/${fixState.all}</span></span></div>`;
     fixState.apply = [];
     const { base, list } = fixState.results;
     const renderCards = items => items.map((f, i) => {
       fixState.apply.push(f.v.apply);
       const st = f.sc.fails === 0
-        ? (f.sc.warns === 0 ? `<span class="pill ok">0 fails · Clean</span>` : `<span class="pill ok">Passes (${f.sc.warns} near limit)</span>`)
-        : `<span class="pill warn">${f.sc.fails} still fail</span>`;
+        ? (f.sc.warns === 0 ? `<span class="pill ok">0 Fails</span>` : `<span class="pill ok">Pass (${f.sc.warns} Warn)</span>`)
+        : `<span class="pill warn">${f.sc.fails} Fail</span>`;
       const dc = f.d >= 0 ? "+" + f1v(f.d) : f1v(f.d);
-      return `<div class="fixcard"><div class="top"><span class="name">${esc(f.v.label)}</span>${st}</div><div class="dc">Cost ${dc} % (${money(f.sc.total)})${f.pair ? " · two changes together" : ""}</div><button type="button" class="btn alt" data-fix-v4="${i}">Apply this change</button></div>`;
+      const dcCls = f.d > 0.5 ? "is-warn" : (f.d < -0.5 ? "is-ok" : "");
+      return `<div class="fixcard">
+        <div class="top"><span class="name">${esc(f.v.label)}</span>${st}</div>
+        <div class="dl-kpi-strip" style="margin-top:6px">
+          <span class="dl-kpi-chip ${dcCls}"><span class="k">Cost</span><span class="v">${dc}%</span></span>
+          <span class="dl-kpi-chip"><span class="k">Total</span><span class="v">${money(f.sc.total)}</span></span>
+          ${f.pair ? `<span class="dl-kpi-chip"><span class="k">Mode</span><span class="v">Combined</span></span>` : ""}
+          <button type="button" class="m-btn sm" style="margin-left:auto" data-fix-v4="${i}">✓ Apply</button>
+        </div>
+      </div>`;
     }).join("");
 
     if (base.fails === 0) {
       const opt = list.filter(f => f.sc.fails === 0 && f.sc.warns <= base.warns && f.d < -1).sort((a, b) => a.d - b.d).slice(0, 6);
-      return `<p class="note">No check fails. Clean cost-saving options below:</p>` + (opt.length ? renderCards(opt) : `<p class="note">Current configuration is already well-optimized.</p>`);
+      return `<div class="dl-compact-bar"><span><b>0 Failing Checks</b>${opt.length ? " — Economy Options" : " — Optimal"}</span><span class="pill ok">All Pass</span></div>` + (opt.length ? renderCards(opt) : "");
     }
     const passAll = list.filter(f => f.sc.fails === 0).sort((a, b) => (a.sc.warns - b.sc.warns) || (a.d - b.d)).slice(0, 8);
     const partial = list.filter(f => f.sc.fails > 0 && f.sc.fails < base.fails).sort((a, b) => (a.sc.fails - b.sc.fails) || (a.d - b.d)).slice(0, 4);
     if (passAll.length) {
-      return `<div class="grp">Fixes that make ALL checks pass</div>` + renderCards(passAll);
+      return `<div class="dl-compact-bar"><span><b>Fixes Passing All Checks</b> (${passAll.length})</span><span class="pill fail">${base.fails} Failing Now</span></div>` + renderCards(passAll);
     }
     if (partial.length) {
-      return `<p class="note">No single change fixed all issues. Partial improvements:</p>` + renderCards(partial);
+      return `<div class="dl-compact-bar"><span><b>Partial Fixes</b> (reduces fails)</span><span class="pill warn">${base.fails} Failing Now</span></div>` + renderCards(partial);
     }
     return `<div class="fixcard">
-      <div class="top"><span class="name">Multi-parameter adjustment recommended</span><span class="pill warn">Combined Fix</span></div>
-      <p class="note" style="margin:6px 0">Combined adjustments (increasing total bridge length for IRC:SP:13 linear waterway, raising Proposed FRL, or upgrading bridge type &amp; foundation together) are needed to clear all checks.</p>
-      <button type="button" class="btn" id="dl-fix-autocorrect-all">⚡ Auto-Correct Design Parameters</button>
+      <div class="top"><span class="name">Combined Fix Required</span><span class="pill warn">${base.fails} Fails</span></div>
+      <div class="dl-kpi-strip" style="margin-top:6px">
+        <span class="dl-kpi-chip"><span class="k">Scope</span><span class="v">Length / FRL / Foundation</span></span>
+        <button type="button" class="m-btn sm primary" style="margin-left:auto" id="dl-fix-autocorrect-all">⚡ Auto-Correct</button>
+      </div>
     </div>`;
   };
 
@@ -8865,13 +8896,40 @@
       const pw = r.P || P, sc = r.siteCtx;
       if (sc && (sc.isSurvey || pw.river)) {
         const reqCW = pw.river && sc.reqClearWaterway ? sc.reqClearWaterway : null;
+        let scourRowHtml = "";
+        if (sc.pierScourRL != null) {
+          const isMulti = (r.nS || pw.spans || 1) > 1;
+          const abMult = pw.abutType === "spill" ? "2.0" : "1.27";
+          const modeLbl = sc.isRockBed ? "Hard Rock (0 m)" : (sc.scourModeEff === "auto" ? "Auto Lacey" : `Manual ${f1v(sc.effScour)}m`);
+          const zoneLbl = sc.scourZoneEff === "confined" ? "Confined HFL" : "Full Khadir";
+          const tipDetail = sc.isRockBed
+            ? "Hard Rock Bed — Non-Scourable (0.0 m scour per IRC:78 Cl. 703.2.2.2)."
+            : (sc.scourModeEff === "auto"
+              ? `IRC:78 Lacey: Qf = ${f0v(sc.qDesign)} m³/s (${sc.qFac}×Q), W_HFL = ${f1v(sc.wettedWidth)} m, Le = ${f1v(sc.leEff)} m, d_sm = ${f2v(sc.laceyDsm)} m · ${zoneLbl}${sc.wettedArea ? ` · A = ${f0v(sc.wettedArea)} m², V = ${f2v(sc.vEff)} m/s` : ""}`
+              : `Manual ${f1v(sc.effScour)} m below bed · implied d_sm = ${f2v(sc.dSmEq || 0)} m below HFL · ${zoneLbl}`);
+          const chips = [
+            `<span class="dl-kpi-chip"><span class="k">Basis</span><span class="v">${esc(modeLbl)}</span></span>`,
+            !sc.isRockBed && sc.scourModeEff === "auto" ? `<span class="dl-kpi-chip"><span class="k">Q<sub>f</sub></span><span class="v">${f0v(sc.qDesign)} m³/s</span></span>` : "",
+            !sc.isRockBed && sc.scourModeEff === "auto" ? `<span class="dl-kpi-chip"><span class="k">L<sub>e</sub></span><span class="v">${f1v(sc.leEff)} m</span></span>` : "",
+            !sc.isRockBed ? `<span class="dl-kpi-chip"><span class="k">d<sub>sm</sub></span><span class="v">${f2v(sc.scourModeEff === "auto" ? sc.laceyDsm : (sc.dSmEq || 0))} m</span></span>` : "",
+            sc.isRockBed
+              ? `<span class="dl-kpi-chip is-ok"><span class="k">Rock RL</span><span class="v">${f2v(sc.pierScourRL)} m</span></span>`
+              : (isMulti
+                ? `<span class="dl-kpi-chip"><span class="k">Pier MSL</span><span class="v">${f2v(sc.pierScourRL)} m</span></span><span class="dl-kpi-chip"><span class="k">Abut MSL</span><span class="v">${f2v(sc.abutScourRL)} m</span></span>`
+                : `<span class="dl-kpi-chip"><span class="k">Abut MSL (${abMult}d)</span><span class="v">${f2v(sc.abutScourRL)} m</span></span>`),
+          ].filter(Boolean).join("");
+          scourRowHtml = `<tr>
+            <td><span style="display:inline-flex;align-items:center;gap:6px"><b>IRC:78 Scour Envelope</b><span class="dl-tip-btn" title="${esc(tipDetail)}" aria-label="Scour derivation">?</span></span></td>
+            <td><div class="dl-kpi-strip" style="justify-content:flex-end">${chips}</div></td>
+          </tr>`;
+        }
         h += `<div class="grp">Hydraulics &amp; Crossing Envelope</div><table>` +
-          `<tr><td>Proposed FRL / HFL / LWL</td><td class="n">${f2v(sc.frlDef)} m / ${sc.hfl != null ? f2v(sc.hfl) + " m" : "Dry"} / ${sc.lwl != null ? f2v(sc.lwl) + " m" : "—"}</td></tr>` +
-          (sc.minSafeFrl != null ? `<tr><td>Minimum Safe FRL (IRC:5)</td><td class="n">${f2v(sc.minSafeFrl)} m (vs Proposed ${f2v(sc.frlDef)} m · D=${f2v(sc.dEffUsed)} m, WC=${f2v(sc.wcUsed)} m)</td></tr>` : "") +
-          (sc.availVC != null ? `<tr><td>Vertical Clearance (Avail vs Req IRC:5)</td><td class="n">${f2v(sc.availVC)} m vs ≥ ${f2v(sc.reqVC)} m (Afflux ${f2v(sc.afflux)} m · ${sc.affluxMode === "auto" ? "Auto Molesworth" : "Manual"})</td></tr>` : "") +
-          (reqCW ? `<tr><td>Clear Waterway (Provided vs Req IRC:SP:13)</td><td class="n">${f1v(sc.clearWaterwayProvided)} m clear (${f1v(pw.total)} m − ${f1v(sc.pierObsWidth || 0)} m piers) vs ≥ ${f1v(reqCW)} m</td></tr>` : "") +
-          (sc.areaObstructed > 0 ? `<tr><td>Molesworth Afflux &amp; Section (IRC:SP:13)</td><td class="n">h = ${f2v(sc.afflux)} m · A = ${f0v(sc.areaUnobstructed)} m², a = ${f0v(sc.areaObstructed)} m² · Q = ${f0v(sc.qEff)} m³/s, V = ${f2v(sc.vEff)} m/s</td></tr>` : "") +
-          (sc.pierScourRL != null ? `<tr><td>IRC:78 Horizontal Scour (${sc.isRockBed ? "Hard Rock Bed — Non-Scourable (0.0 m)" : sc.scourModeEff === "auto" ? `Auto Lacey: Qf=${f0v(sc.qDesign)} m³/s (${sc.qFac}×Q), W_HFL=${f1v(sc.wettedWidth)} m, Le=${f1v(sc.leEff)} m, d_sm=${f2v(sc.laceyDsm)} m` : `Manual ${f1v(sc.effScour)} m below bed · implied d_sm=${f2v(sc.dSmEq || 0)} m below HFL`} · ${sc.scourZoneEff === "confined" ? "Confined HFL" : "Full Khadir"}${sc.wettedArea ? ` · A=${f0v(sc.wettedArea)} m², V=${f2v(sc.vEff)} m/s` : ""})</td><td class="n">${sc.isRockBed ? `Non-scourable Rock RL ${f2v(sc.pierScourRL)} m (0.0 m scour)` : ((r.nS || pw.spans || 1) > 1 ? `Pier ${f2v(sc.pierScourRL)} m (2.0 d_sm) · Abut ${f2v(sc.abutScourRL)} m (${pw.abutType === "spill" ? "2.0" : "1.27"} d_sm)` : `Channel/Abut ${f2v(sc.abutScourRL)} m (${pw.abutType === "spill" ? "2.0" : "1.27"} d_sm, 1-span)`)}</td></tr>` : "") +
+          `<tr><td>Road FRL / HFL / LWL</td><td class="n">${f2v(sc.frlDef)} m / ${sc.hfl != null ? f2v(sc.hfl) + " m" : "Dry"} / ${sc.lwl != null ? f2v(sc.lwl) + " m" : "—"}</td></tr>` +
+          (sc.minSafeFrl != null ? `<tr><td>Min Safe FRL (IRC:5)</td><td class="n">${f2v(sc.minSafeFrl)} m (D=${f2v(sc.dEffUsed)} m, WC=${f2v(sc.wcUsed)} m)</td></tr>` : "") +
+          (sc.availVC != null ? `<tr><td>Vertical Clearance (Avail / Req)</td><td class="n">${f2v(sc.availVC)} m / ≥ ${f2v(sc.reqVC)} m (Afflux ${f2v(sc.afflux)} m)</td></tr>` : "") +
+          (reqCW ? `<tr><td>Clear Waterway (Prov / Req)</td><td class="n">${f1v(sc.clearWaterwayProvided)} m / ≥ ${f1v(reqCW)} m</td></tr>` : "") +
+          (sc.areaObstructed > 0 ? `<tr><td>Afflux &amp; Flow Section</td><td class="n">h=${f2v(sc.afflux)} m · A=${f0v(sc.areaUnobstructed)} m² · Q=${f0v(sc.qEff)} m³/s · V=${f2v(sc.vEff)} m/s</td></tr>` : "") +
+          scourRowHtml +
           `</table>`;
       }
       h += `<div class="grp">Site, Hydraulics &amp; Support Levels Schedule</div><table>` +
@@ -9274,21 +9332,29 @@
     const filled = filledCompareSlots();
     const bestSlot = findBestPassingSlot(filled);
 
-    let h = `<p class="note">Pin up to 4 design alternatives (<b>Options A–D</b>) for side-by-side DPR comparison — complete with Pass/Fail status, Max Utilization %, Vertical Clearance, Foundation Type, 1-click <b>Load / Restore</b>, and automatic inclusion in <b>Report PDF</b> &amp; <b>Excel Workbook</b>.</p>`;
-    h += `<div class="dl-cmp-toolbar">
-      <button class="btn" type="button" id="pin">Pin current as Option ${nextSlot}</button>
-      <div class="dl-cmp-slot-pills">
-        ${COMPARE_SLOTS.map(s => `<button type="button" class="btn alt ${compareSlots[s] ? "is-filled" : ""}" data-cmp-pin="${s}" title="${compareSlots[s] ? "Overwrite Option " + s : "Pin current as Option " + s}">${compareSlots[s] ? "Update " + s : "Pin " + s}</button>`).join("")}
-        ${filled.length ? `<button type="button" class="btn alt" id="dl-cmp-clear">Clear all</button>` : ""}
+    let h = `<div class="dl-compact-bar">
+      <span style="display:inline-flex;align-items:center;gap:6px">
+        <b>Compare Options A–D</b>
+        <span class="dl-tip-btn" title="Pin up to 4 alternatives for side-by-side Cost, Utilization, Clearance, 1-click Restore, and Report PDF/Excel export.">?</span>
+      </span>
+      <div class="dl-cmp-slot-pills" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <button class="m-btn sm primary" type="button" id="pin">Pin as ${nextSlot}</button>
+        ${COMPARE_SLOTS.map(s => `<button type="button" class="m-btn sm ${compareSlots[s] ? "is-filled" : ""}" data-cmp-pin="${s}" title="${compareSlots[s] ? "Overwrite Option " + s : "Pin current as Option " + s}">${compareSlots[s] ? "Update " + s : "Pin " + s}</button>`).join("")}
+        ${filled.length ? `<button type="button" class="m-btn sm" id="dl-cmp-clear">Clear</button>` : ""}
       </div>
     </div>`;
 
     if (!filled.length) {
       const curM = extractCompareMetrics(r.P || P, r);
-      h += `<div class="fixcard" style="margin-top:12px">
-        <div class="top"><span class="name">Current (Live): ${esc(curM.label)}</span><span class="pill ${curM.status}">${esc(curM.statusText)}</span></div>
-        <div class="dc">Max Util: ${curM.maxUtilPct}% · VC: ${esc(curM.vcText)} · ${esc(curM.foundText)} · Cost: ${esc(money(curM.total))}</div>
-        <p class="note" style="margin:6px 0 0">Click <b>Pin current as Option A</b> above, change Bridge Type / Spans / Foundation / Survey FRL, then pin Option B, C, or D — or ask the AI Bridge Expert to pin the top 3 researched options here automatically.</p>
+      h += `<div class="fixcard" style="margin-top:8px">
+        <div class="top"><span class="name">Current: ${esc(curM.label)}</span><span class="pill ${curM.status}">${esc(curM.statusText)}</span></div>
+        <div class="dl-kpi-strip" style="margin-top:6px">
+          <span class="dl-kpi-chip"><span class="k">Util</span><span class="v">${curM.maxUtilPct}%</span></span>
+          <span class="dl-kpi-chip"><span class="k">VC</span><span class="v">${esc(curM.vcText)}</span></span>
+          <span class="dl-kpi-chip"><span class="k">Found</span><span class="v">${esc(curM.foundText)}</span></span>
+          <span class="dl-kpi-chip"><span class="k">Cost</span><span class="v">${esc(money(curM.total))}</span></span>
+        </div>
+        <div style="font-size:var(--dl-fs-label,12px);color:var(--ink2);margin-top:6px">Pin Option A, adjust parameters, then pin B–D to compare side-by-side.</div>
       </div>`;
       return h;
     }
@@ -9355,99 +9421,99 @@
     if (/liquefaction/i.test(lbl)) {
       out.sec = "Substructure";
       out.focusKey = "foundPier";
-      out.howToFix = "To fix or improve liquefaction safety: (1) Open 'Substructure' → set Pier & Abutment Foundation to 'Bored piles Ø1.2 m / Ø1.5 m' or 'Well foundation' so tips bear ≥ 3D below the loose saturated sand layer; or (2) if already on piles, increase 'Pile length below the cap' (pfLen / afLen) or add '+20% foundation margin'.";
+      out.howToFix = "Substructure → switch to Ø1.2/1.5 m Bored Piles or Well (≥ 3D below loose sand), or increase Pile Length / +20% margin.";
       if ((p.foundPier || "auto") === "open" || (p.foundPier || "auto") === "raft" || (p.foundAbut || "auto") === "open" || (p.foundAbut || "auto") === "raft") {
-        out.quickActions.push({ label: "Switch Piers & Abutments to Ø1.2m Bored Piles", patch: { found: "pile12", foundPier: "pile12", foundAbut: "pile12", _clearFoundSizes: "both" } });
+        out.quickActions.push({ label: "Switch to Ø1.2m Bored Piles", patch: { found: "pile12", foundPier: "pile12", foundAbut: "pile12", _clearFoundSizes: "both" } });
       }
-      if ((p.fm || 0) < 20) out.quickActions.push({ label: "Add +20% Foundation Margin", patch: { fm: 20 } });
+      if ((p.fm || 0) < 20) out.quickActions.push({ label: "+20% Foundation Margin", patch: { fm: 20 } });
     } else if (/Vertical clearance/i.test(lbl)) {
       out.sec = "Crossing";
       out.focusKey = p.crossingMode === "survey" ? "frl" : "H";
       out.howToFix = p.crossingMode === "survey"
-        ? "Open 'Crossing' → raise 'Proposed Road FRL (m)' by +0.5 m to +1.5 m, OR open 'Deck' → set 'Auto design goal' to 'Shallowest' to reduce girder depth."
-        : "Open 'Crossing' → increase 'Deck top above ground or bed (H)', or choose a shallower girder depth in 'Deck'.";
+        ? "Crossing → raise Road FRL (+0.5–1.5 m), or set Deck goal to Shallowest."
+        : "Crossing → increase Deck Height H, or use a shallower girder depth.";
       if (p.crossingMode === "survey" && numOk(p.frl)) {
-        out.quickActions.push({ label: "Raise Proposed FRL +0.75 m", patch: { frl: +(+p.frl + 0.75).toFixed(2) } });
+        out.quickActions.push({ label: "Raise FRL +0.75 m", patch: { frl: +(+p.frl + 0.75).toFixed(2) } });
       }
-      if (p.dAuto && p.goal !== "depth") out.quickActions.push({ label: "Use Shallowest Girder Goal", patch: { goal: "depth" } });
+      if (p.dAuto && p.goal !== "depth") out.quickActions.push({ label: "Shallowest Girder Goal", patch: { goal: "depth" } });
     } else if (/waterway|Afflux/i.test(lbl)) {
       out.sec = "Crossing";
       out.focusKey = "total";
-      out.howToFix = "Open 'Crossing' → switch 'Span & length calculation' to 'Auto (Survey & Q)', or increase 'Total length (m)' so clear waterway minus pier width meets IRC:SP:13 Lacey/confined width and reduces Molesworth afflux ≤ 0.30 m.";
-      if (p.crossingMode === "survey") out.quickActions.push({ label: "Set Span & Waterway to Auto IRC:SP:13", patch: { spanAuto: true } });
+      out.howToFix = "Crossing → set Span Sizing to Auto (Survey), or increase Total Length to meet IRC:SP:13 waterway & afflux ≤ 0.30 m.";
+      if (p.crossingMode === "survey") out.quickActions.push({ label: "Auto Waterway (IRC:SP:13)", patch: { spanAuto: true } });
     } else if (/continuity \(Q = A/i.test(lbl)) {
       out.sec = "Crossing";
       out.focusKey = "hydMode";
-      out.howToFix = "Open 'Crossing' → toggle 'Hydraulics basis' to 'From Velocity V & HFL (Auto Q)' or verify the entered Design Discharge Q against the HFL cross-section area.";
-      out.quickActions.push({ label: "Switch Hydraulics to Velocity V & HFL", patch: { hydMode: "from_v" } });
+      out.howToFix = "Hydraulics → switch Hydraulics Basis to From V (Auto Q) or verify Discharge Q vs wetted area.";
+      out.quickActions.push({ label: "Use Velocity V (Auto Q)", patch: { hydMode: "from_v" } });
     } else if (/Exposure.*min grade/i.test(lbl)) {
       const reqM = _expMinGrade(p.exposure, p.type);
       out.sec = "Concrete grades";
       out.focusKey = "fckD";
-      out.howToFix = `Open 'Materials & Exposure' → raise concrete grades (Girder / Deck / Substructure) to at least M${reqM} per IRC:112 Table 14.2.`;
-      out.quickActions.push({ label: `Set All Concrete Grades ≥ M${reqM}`, patch: { fckG: Math.max(+p.fckG || 35, reqM), fckD: Math.min(50, Math.max(+p.fckD || 35, reqM)), fckS: Math.max(+p.fckS || 35, reqM) } });
+      out.howToFix = `Materials → raise concrete grades to ≥ M${reqM} (IRC:112 Table 14.2).`;
+      out.quickActions.push({ label: `Set Grades ≥ M${reqM}`, patch: { fckG: Math.max(+p.fckG || 35, reqM), fckD: Math.min(50, Math.max(+p.fckD || 35, reqM)), fckS: Math.max(+p.fckS || 35, reqM) } });
     } else if (/Skew angle/i.test(lbl)) {
       out.sec = "Deck";
       out.focusKey = "skewDeg";
-      out.howToFix = "For skew > 20°, IRC:6 / IRC:112 requires 3D FEA grillage verification: open 'MIDAS Civil NX' tab to run the full 3D skewed bridge check, or reduce 'Skew angle' in 'Deck' if alignment permits.";
+      out.howToFix = "Skew > 20°: run 3D FEA grillage check in Stage-2 MIDAS Civil NX, or reduce Skew Angle in Deck.";
     } else if (/Prestress transfer compression|post-deck stressing compression/i.test(lbl)) {
       out.sec = "Concrete grades";
       out.focusKey = "fckG";
-      out.howToFix = "Open 'Materials & Exposure' → (1) raise 'Main girder / box / arch' concrete grade (e.g. M50 → M55/M60), (2) use 14-day release strength f_ci = 0.85·f_ck before stressing, OR open 'Deck' → increase Girder Depth / add +1 Girder.";
-      if (+p.fckG < 60) out.quickActions.push({ label: `Raise Girder Concrete to M${Math.min(60, (+p.fckG || 45) + 5)}`, patch: { fckG: Math.min(60, (+p.fckG || 45) + 5) } });
+      out.howToFix = "Materials → raise Girder grade (M55/M60) or use f_ci = 0.85·f_ck; or increase Girder Depth / Count in Deck.";
+      if (+p.fckG < 60) out.quickActions.push({ label: `Girder → M${Math.min(60, (+p.fckG || 45) + 5)}`, patch: { fckG: Math.min(60, (+p.fckG || 45) + 5) } });
       if ((+p.fciRatio || 0.80) < 0.85 && /transfer compression/i.test(lbl)) {
-        out.quickActions.push({ label: "Use 14-Day Release Strength (f_ci = 0.85·f_ck)", patch: { fciRatio: 0.85 } });
+        out.quickActions.push({ label: "f_ci = 0.85·f_ck (14d)", patch: { fciRatio: 0.85 } });
       }
-      if (!p.dAuto) out.quickActions.push({ label: "Set Girder Depth to Auto", patch: { dAuto: true } });
-      else if (r && r.S && r.S.D) out.quickActions.push({ label: `Increase Girder Depth +0.15 m (${f2v(r.S.D + 0.15)} m)`, patch: { dAuto: false, Dman: +(r.S.D + 0.15).toFixed(2) } });
+      if (!p.dAuto) out.quickActions.push({ label: "Auto Girder Depth", patch: { dAuto: true } });
+      else if (r && r.S && r.S.D) out.quickActions.push({ label: `Depth +0.15 m (${f2v(r.S.D + 0.15)} m)`, patch: { dAuto: false, Dman: +(r.S.D + 0.15).toFixed(2) } });
       if (p.type === "psci" && r && r.S && r.S.nG < 9) {
-        out.quickActions.push({ label: `Add +1 Girder (${r.S.nG + 1} Nos)`, patch: { midasNgOv: r.S.nG + 1 } });
+        out.quickActions.push({ label: `+1 Girder (${r.S.nG + 1} Nos)`, patch: { midasNgOv: r.S.nG + 1 } });
       }
     } else if (grp === "Superstructure" && isSteelBridge(p)) {
       out.sec = "Steel Section & Bracing";
       out.focusKey = p.steelSecAuto === false ? "stBotFlgThkMm" : "steelGrade";
-      out.howToFix = "Open 'Steel Section & Bracing' → (1) switch 'Structural steel grade' to E410 / E450, (2) set 'Steel member sizing' to 'Auto' (or thicken Web tw / Flanges bfb×tfb in Manual mode), (3) increase Girder Depth in 'Deck', or (4) add +1 Girder.";
-      if (p.steelSecAuto === false) out.quickActions.push({ label: "Set Steel Section Sizing to Auto", patch: { steelSecAuto: true } });
-      if (!p.dAuto) out.quickActions.push({ label: "Set Girder Depth to Auto", patch: { dAuto: true } });
+      out.howToFix = "Steel Section → upgrade grade (E410/E450), set Steel Sizing to Auto, thicken flanges/web, or add +1 Girder.";
+      if (p.steelSecAuto === false) out.quickActions.push({ label: "Auto Steel Sizing", patch: { steelSecAuto: true } });
+      if (!p.dAuto) out.quickActions.push({ label: "Auto Girder Depth", patch: { dAuto: true } });
       if ((p.steelGrade || "E350") === "E250" || (p.steelGrade || "E350") === "E350") {
         const nextSg = (p.steelGrade || "E350") === "E250" ? "E350" : "E410";
-        out.quickActions.push({ label: `Upgrade Steel to ${nextSg}`, patch: { steelGrade: nextSg } });
+        out.quickActions.push({ label: `Upgrade to ${nextSg}`, patch: { steelGrade: nextSg } });
       }
       if (["splate", "sbox"].includes(p.type) && r && r.S && r.S.nG < 8) {
-        out.quickActions.push({ label: `Add +1 Girder (${r.S.nG + 1} Nos)`, patch: { midasNgOv: r.S.nG + 1 } });
+        out.quickActions.push({ label: `+1 Girder (${r.S.nG + 1} Nos)`, patch: { midasNgOv: r.S.nG + 1 } });
       }
     } else if (grp === "Superstructure") {
       out.sec = "Deck";
       out.focusKey = p.dAuto ? "spans" : "Dman";
-      out.howToFix = "Open 'Deck' → (1) set 'Girder depth' to 'Auto' (or increase 'Overall depth' slider), (2) increase 'Number of girders', (3) increase 'Deck slab thickness' (e.g. 0.25–0.30 m), (4) enable 'Continuous' spans, or (5) raise Girder concrete grade in 'Materials & Exposure'.";
-      if (!p.dAuto) out.quickActions.push({ label: "Set Girder Depth to Auto", patch: { dAuto: true } });
-      else if (r && r.S && r.S.D) out.quickActions.push({ label: `Increase Depth +0.20 m (${f2v(r.S.D + 0.20)} m)`, patch: { dAuto: false, Dman: +(r.S.D + 0.20).toFixed(2) } });
+      out.howToFix = "Deck → set Depth to Auto (or increase), add +1 Girder, thicken slab, enable Continuous spans, or raise Girder grade.";
+      if (!p.dAuto) out.quickActions.push({ label: "Auto Girder Depth", patch: { dAuto: true } });
+      else if (r && r.S && r.S.D) out.quickActions.push({ label: `Depth +0.20 m (${f2v(r.S.D + 0.20)} m)`, patch: { dAuto: false, Dman: +(r.S.D + 0.20).toFixed(2) } });
       if (["tbeam", "psci"].includes(p.type) && r && r.S && r.S.nG < 9) {
-        out.quickActions.push({ label: `Add +1 Girder (${r.S.nG + 1} Nos)`, patch: { midasNgOv: r.S.nG + 1 } });
+        out.quickActions.push({ label: `+1 Girder (${r.S.nG + 1} Nos)`, patch: { midasNgOv: r.S.nG + 1 } });
       }
-      if (+p.fckG < 55) out.quickActions.push({ label: `Raise Girder Concrete to M${Math.min(60, +p.fckG + 5)}`, patch: { fckG: Math.min(60, +p.fckG + 5) } });
+      if (+p.fckG < 55) out.quickActions.push({ label: `Girder → M${Math.min(60, +p.fckG + 5)}`, patch: { fckG: Math.min(60, +p.fckG + 5) } });
     } else if (grp === "Pier") {
       out.sec = "Substructure";
       out.focusKey = "pier";
-      out.howToFix = "Open 'Substructure' → switch 'Pier type' to 'Multi-column' or 'Solid wall' (higher seismic/water-current stiffness), OR open 'Materials & Exposure' → raise 'Piers, abutments, foundations' grade (fckS).";
-      if (p.pier !== "wall") out.quickActions.push({ label: "Switch Pier Type to Solid Wall", patch: { pier: "wall" } });
-      if (+p.fckS < 50) out.quickActions.push({ label: `Raise Substructure Grade to M${Math.min(60, +p.fckS + 5)}`, patch: { fckS: Math.min(60, +p.fckS + 5) } });
+      out.howToFix = "Substructure → switch Pier Type to Multi-Column or Solid Wall, or raise Substructure concrete grade.";
+      if (p.pier !== "wall") out.quickActions.push({ label: "Solid Wall Pier", patch: { pier: "wall" } });
+      if (+p.fckS < 50) out.quickActions.push({ label: `Substructure → M${Math.min(60, +p.fckS + 5)}`, patch: { fckS: Math.min(60, +p.fckS + 5) } });
     } else if (/Pier foundation|Pylon foundation|Tower foundation/i.test(grp)) {
       out.sec = "Substructure";
       out.focusKey = "foundPier";
-      out.howToFix = "Open 'Substructure' → (1) set 'Pier foundation' to 'Auto' or 'Bored piles Ø1.2 m / Ø1.5 m' / 'Well foundation', (2) click '+10% / +20%' on 'Extra safety margin', or (3) clear anyundersized manual pier footing/pile length.";
-      out.quickActions.push({ label: "Auto-Select Best Pier Foundation", patch: { found: "auto", foundPier: "auto", _clearFoundSizes: "p" } });
-      out.quickActions.push({ label: "Use Ø1.2m Bored Piles for Piers", patch: { found: "pile12", foundPier: "pile12", _clearFoundSizes: "p" } });
-      if ((p.fm || 0) < 20) out.quickActions.push({ label: "Add +20% Foundation Safety Margin", patch: { fm: 20 } });
+      out.howToFix = "Substructure → set Pier Foundation to Auto / Bored Piles / Well, clear undersized overrides, or add +20% margin.";
+      out.quickActions.push({ label: "Auto Pier Foundation", patch: { found: "auto", foundPier: "auto", _clearFoundSizes: "p" } });
+      out.quickActions.push({ label: "Ø1.2m Pier Piles", patch: { found: "pile12", foundPier: "pile12", _clearFoundSizes: "p" } });
+      if ((p.fm || 0) < 20) out.quickActions.push({ label: "+20% Margin", patch: { fm: 20 } });
     } else if (/Abutment|Geotech/i.test(grp)) {
       out.sec = "Substructure";
       out.focusKey = "foundAbut";
-      out.howToFix = "Open 'Substructure' → (1) set 'Abutment foundation' to 'Bored piles Ø1.2 m' or 'Auto', (2) switch 'Abutment type' to 'Spill-through' or 'Counterfort' (for tall abutments > 7 m) to cut earth pressure, or (3) add '+20%' foundation margin.";
-      out.quickActions.push({ label: "Use Ø1.2m Bored Piles for Abutments", patch: { foundAbut: "pile12", _clearFoundSizes: "a" } });
-      if (p.abutType === "wall") out.quickActions.push({ label: "Switch to Spill-Through Abutment", patch: { abutType: "spill" } });
+      out.howToFix = "Substructure → set Abutment Foundation to Ø1.2 m Piles / Auto, switch to Spill-Through/Counterfort, or add +20% margin.";
+      out.quickActions.push({ label: "Ø1.2m Abut Piles", patch: { foundAbut: "pile12", _clearFoundSizes: "a" } });
+      if (p.abutType === "wall") out.quickActions.push({ label: "Spill-Through Abutment", patch: { abutType: "spill" } });
     } else {
       out.sec = "Deck";
-      out.howToFix = "Adjust section dimensions in the left input panel or click '⚡ Auto-Correct Design' at the top to resolve automatically.";
+      out.howToFix = "Adjust dimensions in the left sidebar or click ⚡ Auto-Correct above.";
     }
     return out;
   }
@@ -9554,15 +9620,15 @@
     const chRows = rp.changed.map(c => `<tr><td>${esc(c.key)}</td><td>${esc(fmtV(c.before))}</td><td>${esc(fmtV(c.after))}</td></tr>`).join("");
     const unres = rp.after.bad.map(c => `<li>${esc(c.group)} – ${esc(c.label)}: ${esc(c.demand)} vs ${esc(c.cap)} (${pct(c.util)}, ${c.status === "fail" ? "fails" : "near limit"})</li>`).join("");
     return `<div class="dl-ac-report" style="border:1px solid var(--line,#cbd5e1);border-radius:8px;padding:8px 10px;margin:6px 0 10px">
-      <div style="font-weight:800">Auto Correct result: ${esc(rp.label)}</div>
-      <div style="font-size:12px;margin:3px 0">${rp.tried} in-type trials run; ${rp.skipped.length} options that would change a selected type or the spans were not applied (see Fix it tab).</div>
-      <table style="font-size:12px;margin:4px 0"><tr><th></th><th>Before</th><th>After</th></tr>
+      <div style="font-weight:800;font-size:var(--dl-fs-body,13px)">Auto-Correct: ${esc(rp.label)}</div>
+      <div style="font-size:var(--dl-fs-label,12px);color:var(--ink2);margin:3px 0">${rp.tried} in-type trials · ${rp.skipped.length} type-changing options skipped (see Fix it).</div>
+      <table style="font-size:var(--dl-fs-label,12px);margin:4px 0"><tr><th></th><th>Before</th><th>After</th></tr>
         <tr><td>Failing checks</td><td>${rp.before.sc.fails}</td><td>${rp.after.sc.fails}</td></tr>
         <tr><td>Near-limit checks</td><td>${rp.before.sc.warns}</td><td>${rp.after.sc.warns}</td></tr>
         <tr><td>Governing check</td><td>${govTxt(rp.before.gov)}</td><td>${govTxt(rp.after.gov)}</td></tr></table>
-      <table style="font-size:12px;margin:4px 0"><tr><th>Selected type</th><th>Before</th><th>After</th><th></th></tr>${typeRows}</table>
-      ${chRows ? `<table style="font-size:12px;margin:4px 0"><tr><th>Input changed</th><th>Before</th><th>After</th></tr>${chRows}</table>` : ""}
-      ${unres ? `<div style="font-size:12px;font-weight:700;margin-top:4px">Still unresolved (types kept):</div><ul style="font-size:12px;margin:2px 0 0 16px">${unres}</ul>` : ""}
+      <table style="font-size:var(--dl-fs-label,12px);margin:4px 0"><tr><th>Selected type</th><th>Before</th><th>After</th><th></th></tr>${typeRows}</table>
+      ${chRows ? `<table style="font-size:var(--dl-fs-label,12px);margin:4px 0"><tr><th>Input changed</th><th>Before</th><th>After</th></tr>${chRows}</table>` : ""}
+      ${unres ? `<div style="font-size:var(--dl-fs-label,12px);font-weight:700;margin-top:4px">Unresolved (types kept):</div><ul style="font-size:var(--dl-fs-label,12px);margin:2px 0 0 16px">${unres}</ul>` : ""}
     </div>`;
   }
 
@@ -9584,12 +9650,11 @@
     let h = `<div class="dl-chk-toolbar">
       <div class="dl-chk-summary">
         <span class="pill ok">${nOk} Safe</span>
-        ${nWarn > 0 ? `<span class="pill warn">${nWarn} Near limit</span>` : ""}
-        ${nFail > 0 ? `<span class="pill fail">${nFail} Failing</span>` : ""}
-        <span class="dl-chk-hint">Click any card or <b>See detail</b> to view full calculation &amp; manual fix steps.</span>
+        ${nWarn > 0 ? `<span class="pill warn">${nWarn} Warn</span>` : ""}
+        ${nFail > 0 ? `<span class="pill fail">${nFail} Fail</span>` : ""}
       </div>
       <div class="dl-chk-actions">
-        ${(nFail > 0 || nWarn > 0) ? `<button type="button" class="m-btn sm primary" id="dl-autocorrect-btn">⚡ Auto-Correct ${nFail > 0 ? `(${nFail} Fail${nWarn ? ` + ${nWarn} Warn` : ""})` : `(${nWarn} Near Limit)`}</button>` : `<span class="m-badge ok">✓ All Checks Optimal</span>`}
+        ${(nFail > 0 || nWarn > 0) ? `<button type="button" class="m-btn sm primary" id="dl-autocorrect-btn">⚡ Auto-Correct${nFail > 0 ? ` (${nFail})` : ` (${nWarn})`}</button>` : `<span class="m-badge ok">✓ Optimal</span>`}
         <button type="button" class="m-btn sm" id="dl-chk-expand-all">Expand All</button>
       </div>
     </div>`;
@@ -9611,7 +9676,7 @@
           return `<button type="button" class="m-btn sm primary" data-dl-qpatch="${idx}">✓ ${esc(qa.label)}</button>`;
         }).join("");
         const jumpBtn = gd.sec
-          ? `<button type="button" class="m-btn sm" data-dl-jump-sec="${esc(gd.sec)}" data-dl-jump-key="${esc(gd.focusKey || "")}">✎ Edit Manually in "${esc(gd.sec === "Concrete grades" ? "Materials & Exposure" : gd.sec)}"</button>`
+          ? `<button type="button" class="m-btn sm" data-dl-jump-sec="${esc(gd.sec)}" data-dl-jump-key="${esc(gd.focusKey || "")}">✎ Edit in ${esc(gd.sec === "Concrete grades" ? "Materials" : gd.sec)}</button>`
           : "";
 
         return `<details class="chk dl-chk-rich ${c.status === "fail" ? "is-fail" : c.status === "warn" ? "is-warn" : ""}">
@@ -9620,20 +9685,19 @@
               <span class="name">${esc(c.label)}</span>
               <span style="display:inline-flex;align-items:center;gap:6px">
                 <span class="pill ${c.status}">${f0(c.util * 100)} % · ${lab}</span>
-                <span class="dl-see-detail-btn">See detail ▾</span>
               </span>
             </div>
             <div class="bar ${c.status}"><i style="width:${(u * 100).toFixed(1)}%"></i></div>
-            <div class="dc"><span>Demand: <b>${esc(c.demand)}</b></span><span>Limit / Capacity: <b>${esc(c.cap)}</b></span><span>Margin: <b>${f0((1 - (+c.util || 0)) * 100)} %</b></span></div>
+            <div class="dc"><span>Demand: <b>${esc(c.demand)}</b></span><span>Cap: <b>${esc(c.cap)}</b></span><span>Margin: <b>${f0((1 - (+c.util || 0)) * 100)} %</b></span></div>
           </summary>
           <div class="more dl-chk-detail-box">
             <div class="dl-chk-sec">
-              <div class="dl-chk-sec-hdr">1. Basis &amp; Calculation Breakdown</div>
-              <p style="margin:4px 0">${esc(c.note || "Checked per applicable IRC standard.")}</p>
+              <div class="dl-chk-sec-hdr">Calculation</div>
+              <p style="margin:4px 0">${esc(c.note || "Checked per IRC.")}</p>
               <div class="dl-chk-formula mono">${esc(gd.calcSteps)}</div>
             </div>
             <div class="dl-chk-sec" style="margin-top:8px">
-              <div class="dl-chk-sec-hdr">2. How to ${c.status === "ok" ? "Adjust / Economize" : "Fix This"} Manually</div>
+              <div class="dl-chk-sec-hdr">${c.status === "ok" ? "Adjust" : "Fix"}</div>
               <p style="margin:4px 0">${esc(gd.howToFix)}</p>
               <div class="dl-chk-fix-btns">${qBtns}${jumpBtn}</div>
             </div>

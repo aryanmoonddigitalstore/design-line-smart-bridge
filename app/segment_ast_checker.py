@@ -612,10 +612,12 @@ def _component_section_meta(
     studio_comp: str,
     params: dict[str, Any],
     groups_eval: list[dict[str, Any]] | None = None,
+    cover_mm: float = 0.0,
 ) -> dict[str, Any]:
     """Return canonical primary slice axis, span range [s0, s1], neutral split z/x, and normalization divisor."""
     p = params or {}
     cid = str(studio_comp)
+    cov = max(0.0, float(cover_mm or 0.0))
     if cid == "tbeam_3g":
         n_g = max(1, int(p.get("nGirders", 3)))
         span = float(p.get("span", 18000))
@@ -636,22 +638,22 @@ def _component_section_meta(
         d_tot = float(p.get("slD", 750))
         # K-245 (v6.88.0): Bridge deck slab (SL-06) main flexural bars (`deck_tr_top` d1 & `deck_tr_bot` d3)
         # run transversely along X (across deck width slW) and are arrayed along Y (panel span slL).
-        # Slice perpendicular to X so `d1` & `d3` are accurately measured per metre length (divisor = slL/1000),
-        # while longitudinal Solid Slab bridges (`SL-01` main bars along Y) keep `axis="y"` (divisor = slW/1000)!
+        # Use effective bar distribution core width `(W - 2*cov)/1000` (guarded > 0.1) so Ast_prov never suffers edge-cover undercount!
         is_transverse_deck = bool(groups_eval) and any(
             str(g.get("role") or "").lower() in ("deck_tr_top", "deck_tr_bot")
             for g in (groups_eval or [])
         )
         if is_transverse_deck:
-            l_m = max(1.0, span / 1000.0)
-            return {"axis": "x", "s0": -0.5 * sl_w, "s1": 0.5 * sl_w, "z_split": 0.50 * d_tot, "divisor": l_m, "unit": "mm²/m", "z_lo": 0.0, "z_hi": d_tot}
-        w_m = max(1.0, sl_w / 1000.0)
-        return {"axis": "y", "s0": -0.5 * span, "s1": 0.5 * span, "z_split": 0.50 * d_tot, "divisor": w_m, "unit": "mm²/m", "z_lo": 0.0, "z_hi": d_tot}
+            l_m = max(0.1, (span - 2.0 * cov) / 1000.0)
+            return {"axis": "x", "s0": -0.5 * sl_w, "s1": 0.5 * sl_w, "z_split": 0.50 * d_tot, "divisor": l_m, "width_mm": span, "unit": "mm²/m", "z_lo": 0.0, "z_hi": d_tot}
+        w_m = max(0.1, (sl_w - 2.0 * cov) / 1000.0)
+        return {"axis": "y", "s0": -0.5 * span, "s1": 0.5 * span, "z_split": 0.50 * d_tot, "divisor": w_m, "width_mm": sl_w, "unit": "mm²/m", "z_lo": 0.0, "z_hi": d_tot}
     if cid == "box_2cell":
         tw = 2.0 * float(p.get("cellW", 4000)) + 3.0 * float(p.get("wallT", 450))
         th = float(p.get("cellH", 3500)) + 2.0 * float(p.get("wallT", 450))
-        bar_m = max(1.0, float(p.get("barrel", 10500)) / 1000.0)
-        return {"axis": "x", "s0": -0.5 * tw, "s1": 0.5 * tw, "z_split": 0.50 * th, "divisor": bar_m, "unit": "mm²/m"}
+        bar_mm = float(p.get("barrel", 10500))
+        bar_m = max(0.1, (bar_mm - 2.0 * cov) / 1000.0)
+        return {"axis": "x", "s0": -0.5 * tw, "s1": 0.5 * tw, "z_split": 0.50 * th, "divisor": bar_m, "width_mm": bar_mm, "unit": "mm²/m"}
     if cid == "pier_cap":
         cap_l = float(p.get("capL", 9200))
         cap_d = float(p.get("capD", 1500))
@@ -665,21 +667,24 @@ def _component_section_meta(
         return {"axis": "z", "s0": 0.0, "s1": hz, "z_split": 0.0, "divisor": 1.0, "unit": "mm²/pier"}
     if cid == "abutment":
         ab_h = float(p.get("abH", 7200))
-        ab_l_m = max(1.0, float(p.get("abL", 10500)) / 1000.0)
-        return {"axis": "z", "s0": 0.0, "s1": ab_h, "z_split": 0.0, "divisor": ab_l_m, "unit": "mm²/m"}
+        ab_l_mm = float(p.get("abL", 10500))
+        ab_l_m = max(0.1, (ab_l_mm - 2.0 * cov) / 1000.0)
+        return {"axis": "z", "s0": 0.0, "s1": ab_h, "z_split": 0.0, "divisor": ab_l_m, "width_mm": ab_l_mm, "unit": "mm²/m"}
     if cid == "well_caisson":
         wh = float(p.get("wellH", 14000))
         return {"axis": "z", "s0": 0.0, "s1": wh, "z_split": 0.0, "divisor": 1.0, "unit": "mm²/well"}
     if cid == "pile_cap":
         pc_x = float(p.get("pcX", 5400))
+        pc_y = float(p.get("pcY", 9000))
         pc_d = float(p.get("pcD", 1800))
-        pc_y_m = max(1.0, float(p.get("pcY", 9000)) / 1000.0)
-        return {"axis": "x", "s0": -0.5 * pc_x, "s1": 0.5 * pc_x, "z_split": 0.50 * pc_d, "divisor": pc_y_m, "unit": "mm²/m", "z_lo": 0.0, "z_hi": pc_d}
+        pc_y_m = max(0.1, (pc_y - 2.0 * cov) / 1000.0)
+        return {"axis": "x", "s0": -0.5 * pc_x, "s1": 0.5 * pc_x, "z_split": 0.50 * pc_d, "divisor": pc_y_m, "width_mm": pc_y, "unit": "mm²/m", "z_lo": 0.0, "z_hi": pc_d}
     # open_footing
     ft_x = float(p.get("ftX", 4800))
+    ft_y = float(p.get("ftY", 8200))
     ft_d = float(p.get("ftD", 1200))
-    ft_y_m = max(1.0, float(p.get("ftY", 8200)) / 1000.0)
-    return {"axis": "x", "s0": -0.5 * ft_x, "s1": 0.5 * ft_x, "z_split": 0.50 * ft_d, "divisor": ft_y_m, "unit": "mm²/m", "z_lo": 0.0, "z_hi": ft_d}
+    ft_y_m = max(0.1, (ft_y - 2.0 * cov) / 1000.0)
+    return {"axis": "x", "s0": -0.5 * ft_x, "s1": 0.5 * ft_x, "z_split": 0.50 * ft_d, "divisor": ft_y_m, "width_mm": ft_y, "unit": "mm²/m", "z_lo": 0.0, "z_hi": ft_d}
 
 
 def slice_spray_groups_ast_at_station(
@@ -696,7 +701,7 @@ def slice_spray_groups_ast_at_station(
     )
     groups_eval = ev.get("groups_eval") or []
 
-    meta = _component_section_meta(studio_comp, params, groups_eval=groups_eval)
+    meta = _component_section_meta(studio_comp, params, groups_eval=groups_eval, cover_mm=cover_mm)
     ax = meta["axis"]
     ai = _axis_index(ax)
     s0, s1 = float(meta["s0"]), float(meta["s1"])
@@ -706,10 +711,10 @@ def slice_spray_groups_ast_at_station(
     end_inset = max(cover_mm + 95.0, min(220.0, 0.03 * span_len))
     eff_coord = s0 + max(end_inset, min(span_len - end_inset, ratio * span_len))
 
-    ast_bot_raw = 0.0
-    ast_bot_rebar_raw = 0.0
-    ast_bot_pt_raw = 0.0
-    ast_top_raw = 0.0
+    ast_bot_norm = 0.0
+    ast_bot_rebar_norm = 0.0
+    ast_bot_pt_norm = 0.0
+    ast_top_norm = 0.0
     n_bot_raw = 0
     n_top_raw = 0
     asv_over_s_raw = 0.0
@@ -732,21 +737,27 @@ def slice_spray_groups_ast_at_station(
             h_loc_s = fd_s - (fd_s - ed_s) * ((x_from_toe - toe_s - stm_s) / heel_s)
         z_split = 0.50 * h_loc_s
     elif studio_comp == "pier_cap":
-        # K-245 (v6.88.0): Tapered pier cap soffit slopes UP toward cantilever tips (`_pier_cap_soffit_z`).
-        # Compute local neutral split between local tapered soffit and top face so bottom bars at 0.00L/1.00L
-        # are never misclassified as top bars (previously caused false `ast_prov_bot = 0.0`, D/C = 5345.6!).
+        # K-245 (v6.88.0) + v6.92.0 profile gating: compute local neutral split matching flat/chamfered/curved soffit!
         cap_l_s = max(1000.0, float((params or {}).get("capL", 8500.0)))
         cap_d_s = max(500.0, float((params or {}).get("capD", 1600.0)))
         d_tip_s = max(750.0, 0.52 * cap_d_s)
         r_half_s = 0.22 * cap_l_s
+        raw_pc_prof = str((params or {}).get("pier_cap_profile") or (params or {}).get("pierCapProfile") or "").strip().lower()
+        raw_pc_pt = str((params or {}).get("pier_type") or (params or {}).get("pierType") or "").strip().lower()
+        is_flat_s = (raw_pc_prof == "flat") or (raw_pc_pt == "wall")
         ax_pc = abs(eff_coord)
-        if ax_pc <= r_half_s:
+        if is_flat_s or ax_pc <= r_half_s:
             z_conc_bot = 0.0
         else:
             frac_pc = min(1.0, (ax_pc - r_half_s) / max(1.0, 0.5 * cap_l_s - r_half_s))
-            z_conc_bot = frac_pc * (cap_d_s - d_tip_s)
+            if raw_pc_prof in ("curved", "hammer"):
+                z_conc_bot = math.sqrt(max(0.0, 1.0 - (1.0 - frac_pc) ** 2)) * (cap_d_s - d_tip_s)
+            else:
+                z_conc_bot = frac_pc * (cap_d_s - d_tip_s)
         z_split = 0.50 * (z_conc_bot + cap_d_s)
-    divisor = max(1.0, float(meta["divisor"]))
+    divisor = max(0.1, float(meta["divisor"]))
+    is_per_m = (meta.get("unit") == "mm²/m")
+    w_conc_mm = float(meta.get("width_mm") or (divisor * 1000.0 + 2.0 * cover_mm))
     # Concrete depth envelope of THIS member (horizontal members only). Bars lying wholly outside it — e.g. pedestal
     # ties / starter cages above an open footing or pile cap, crash-barrier bars above a deck, pile hoops below a cap —
     # are NOT part of this section's flexural or shear steel and must never be counted as Ast_prov / Asv_prov.
@@ -844,6 +855,10 @@ def slice_spray_groups_ast_at_station(
 
         # Flexural / Axial bars piercing the cross-section plane at `eff_coord`
         group_hit = False
+        grp_bot_raw = 0.0
+        grp_bot_rebar_raw = 0.0
+        grp_bot_pt_raw = 0.0
+        grp_top_raw = 0.0
         a_bar_pri = PI * (dia ** 2) / 4.0 if role != "pt_tendon" else a_bar
         a_bar_alt = PI * (alt_dia ** 2) / 4.0 if (alt_dia > 0 and role != "pt_tendon") else a_bar_pri
         for poly_i, poly in enumerate(polys):
@@ -866,34 +881,66 @@ def slice_spray_groups_ast_at_station(
                     if ax == "z":
                         # Vertical member: split by face (x < 0 vs x >= 0) and accumulate total perimeter steel
                         if px <= 0.0:
-                            ast_bot_raw += a_use * scale_cnt
+                            grp_bot_raw += a_use * scale_cnt
                             n_bot_raw += 1
                         else:
-                            ast_top_raw += a_use * scale_cnt
+                            grp_top_raw += a_use * scale_cnt
                             n_top_raw += 1
                     else:
                         # Horizontal beam / slab / cap: split by bottom (tension sag) vs top (hogging)
                         if pz < z_split:
-                            ast_bot_raw += a_use * scale_cnt
+                            grp_bot_raw += a_use * scale_cnt
                             if role == "pt_tendon":
-                                ast_bot_pt_raw += a_use * scale_cnt
+                                grp_bot_pt_raw += a_use * scale_cnt
                             else:
-                                ast_bot_rebar_raw += a_use * scale_cnt
+                                grp_bot_rebar_raw += a_use * scale_cnt
                             n_bot_raw += 1
                         else:
-                            ast_top_raw += a_use * scale_cnt
+                            grp_top_raw += a_use * scale_cnt
                             if role == "pt_tendon":
-                                ast_bot_pt_raw += a_use * scale_cnt
+                                grp_bot_pt_raw += a_use * scale_cnt
                             n_top_raw += 1
                     group_hit = True
                     break  # count each continuous bar once per section cut
         if group_hit:
             contributing_marks.append(str(ge.get("mark") or ""))
+            # Spacing-mode normalization consistent with `bar_steel_decision_engine.py` (`1000/s * A_bar`),
+            # scaled by actual pierced bar fraction so curtailment/cut-off deficits are still caught!
+            used_spacing_norm = False
+            if is_per_m and role != "pt_tendon":
+                sg_sp = ge.get("spray_spec") if isinstance(ge.get("spray_spec"), dict) else {}
+                gp_sp = sg_sp.get("gap") if isinstance(sg_sp.get("gap"), dict) else {}
+                g_mode_sp = str(gp_sp.get("mode") or "").lower()
+                sp_nom = float(gp_sp.get("gap_mm") or 0.0)
+                ap_mm = ge.get("array_path_mm") or []
+                ap_len = math.dist(ap_mm[0], ap_mm[-1]) if len(ap_mm) >= 2 else 0.0
+                pair_mult_sp = 2.0 if sg_sp.get("dual_face_pair") else 1.0
+                if (
+                    g_mode_sp in ("gap", "zoned_gap")
+                    and sp_nom >= 40.0
+                    and not sg_sp.get("mirror_x")
+                    and not sg_sp.get("mirror_dom_x")
+                    and ap_len >= 0.65 * max(200.0, w_conc_mm - 2.0 * cover_mm)
+                ):
+                    n_pos_sp = float(sprayed_cnt) / pair_mult_sp
+                    exp_n_sp = max(1.0, (w_conc_mm - 2.0 * cover_mm) / sp_nom)
+                    if 0.65 * exp_n_sp <= n_pos_sp <= 1.35 * exp_n_sp + 4.0:
+                        fac_sp = (1000.0 / sp_nom) / max(1.0, n_pos_sp)
+                        ast_bot_norm += grp_bot_raw * fac_sp
+                        ast_bot_rebar_norm += grp_bot_rebar_raw * fac_sp
+                        ast_bot_pt_norm += grp_bot_pt_raw * fac_sp
+                        ast_top_norm += grp_top_raw * fac_sp
+                        used_spacing_norm = True
+            if not used_spacing_norm:
+                ast_bot_norm += grp_bot_raw / divisor
+                ast_bot_rebar_norm += grp_bot_rebar_raw / divisor
+                ast_bot_pt_norm += grp_bot_pt_raw / divisor
+                ast_top_norm += grp_top_raw / divisor
 
-    ast_bot = round(ast_bot_raw / divisor, 1)
-    ast_bot_rebar = round(ast_bot_rebar_raw / divisor, 1)
-    ast_pt_eq = round(ast_bot_pt_raw / divisor, 1)
-    ast_top = round(ast_top_raw / divisor, 1)
+    ast_bot = round(ast_bot_norm, 1)
+    ast_bot_rebar = round(ast_bot_rebar_norm, 1)
+    ast_pt_eq = round(ast_bot_pt_norm, 1)
+    ast_top = round(ast_top_norm, 1)
     asv_over_s = round(asv_over_s_raw / divisor, 1)
     return {
         "station_ratio": round(ratio, 3),
@@ -1913,7 +1960,7 @@ def evaluate_civil_nx_segment_ast(
                 cap_x_m = max(2.5, float(prms_f.get("ftX" if is_open else "pcX", cap_x_mm)) / 1000.0)
                 cap_y_m = max(4.0, float(prms_f.get("ftY" if is_open else "pcY", cap_y_mm)) / 1000.0)
                 cap_d_eff_mm = float(prms_f.get("ftD" if is_open else "pcD", cap_d_mm))
-                d_eff_f = max(400.0, cap_d_eff_mm - cov_f - 18.0)
+                d_eff_f = max(400.0, cap_d_eff_mm - cov_f - (18.0 if is_open else 20.0))
                 d_eff_m = d_eff_f / 1000.0
 
                 stem_bx_mm = (
@@ -2210,8 +2257,12 @@ def evaluate_civil_nx_segment_ast(
                 tot_before_kg += float(ores["baseline"]["total_steel_kg"])
                 tot_after_kg += float(win["total_steel_kg"])
                 # When component is in Auto mode (Built-in Default, not manually locked by user) and Auto-Optimizer found a passing arrangement,
-                # record `auto_winner_dc` / `auto_winner_pass` so Stage-2 scorecard reflects Auto-mode tunability!
-                if str(crep.get("template_used") or "").startswith("Built-in Default") and bool(win.get("all_pass")):
+                # record `auto_winner_dc` / `auto_winner_pass` ONLY if no un-overridden extra structural checks failed!
+                has_unmasked_extra_fail = any(
+                    isinstance(crep.get(ek), dict) and str(crep[ek].get("status") or "PASS").upper() != "PASS"
+                    for ek in ("punching_shear", "pile_shaft_check", "well_cap_check", "well_curb_check")
+                )
+                if str(crep.get("template_used") or "").startswith("Built-in Default") and bool(win.get("all_pass")) and not has_unmasked_extra_fail:
                     crep["auto_winner_dc"] = float(win.get("worst_dc") or crep["worst_dc"])
                     crep["auto_winner_pass"] = True
                 opt_items.append({
@@ -2251,43 +2302,64 @@ def evaluate_civil_nx_segment_ast(
     except Exception:
         pass
 
-    total_segs = sum(len(c["stations"]) for c in comp_reports)
-    failed_segs = sum(
-        0 if c.get("auto_winner_pass") else sum(1 for s in c["stations"] if s["status"] != "PASS")
-        for c in comp_reports
-    )
-    worst_dc = round(
-        max((float(c["auto_winner_dc"]) if c.get("auto_winner_pass") else float(c["worst_dc"]) for c in comp_reports), default=0.0),
-        3,
-    )
-    all_ok = (failed_segs == 0) and (total_segs > 0)
+    def _collect_extra_check_failures(c: dict[str, Any]) -> list[tuple[str, float, str]]:
+        fails: list[tuple[str, float, str]] = []
+        extra_specs = (
+            ("punching_shear", "dc_punch", "Punching Shear (2d)", "Two-Way Punching Shear Failure (IRC:112 Cl. 10.4)"),
+            ("pile_shaft_check", "worst_dc", "Bored Pile Shaft", "Bored Pile P-M / Helical Spiral Deficit (IRC:78 Cl. 709.3.2)"),
+            ("well_cap_check", "dc_cap", "Well Cap", "Well Cap Flexural Steel Deficit (IRC:78 Cl. 708.5)"),
+            ("well_curb_check", "dc_curb", "Well Curb", "Well Curb Hoop Tension Deficit (IRC:78 Cl. 708.3.4)"),
+            ("stepped_pier_cap_check", "dc_step", "Step Riser", "Stepped Pier Cap Hanger/Tie Deficit (IRC:112 Cl. 10.6)"),
+        )
+        for key, dc_key, st_lbl, note_txt in extra_specs:
+            chk = c.get(key)
+            if isinstance(chk, dict) and str(chk.get("status") or "PASS").upper() != "PASS":
+                dc_v = float(chk.get(dc_key) or chk.get("worst_dc") or 1.01)
+                fails.append((st_lbl, round(dc_v, 3), note_txt))
+        return fails
 
+    total_segs = sum(len(c["stations"]) for c in comp_reports)
+    failed_segs = 0
+    comp_dcs: list[float] = []
     failing_comps_detail: list[dict[str, Any]] = []
     for c in comp_reports:
-        if c.get("auto_winner_pass"):
+        efails = [] if (c.get("auto_winner_pass") and not any(
+            isinstance(c.get(ek), dict) and str(c[ek].get("status") or "PASS").upper() != "PASS"
+            for ek in ("punching_shear", "pile_shaft_check", "well_cap_check", "well_curb_check")
+        )) else _collect_extra_check_failures(c)
+        bad_sts = [] if c.get("auto_winner_pass") else [s for s in (c.get("stations") or []) if s.get("status") != "PASS"]
+        failed_segs += len(bad_sts) + len(efails)
+        base_dc = float(c["auto_winner_dc"]) if c.get("auto_winner_pass") else float(c["worst_dc"])
+        extra_dc = max((x[1] for x in efails), default=0.0)
+        comp_worst_dc = round(max(base_dc, extra_dc), 3)
+        comp_dcs.append(comp_worst_dc)
+        if not bad_sts and not efails:
             continue
-        bad_sts = [s for s in (c.get("stations") or []) if s.get("status") != "PASS"]
-        if not bad_sts:
-            continue
-        worst_st = max(bad_sts, key=lambda x: float(x.get("dc") or 0.0))
+        worst_st = max(bad_sts, key=lambda x: float(x.get("dc") or 0.0)) if bad_sts else None
+        worst_ef = max(efails, key=lambda x: x[1]) if efails else None
+        use_ef_headline = (worst_ef is not None) and (worst_st is None or worst_ef[1] >= float(worst_st.get("dc") or 0.0))
         failing_comps_detail.append({
             "component_key": c.get("component_key"),
             "studio_comp": c.get("studio_comp"),
             "label": c.get("label"),
             "template_used": c.get("template_used"),
             "unit": c.get("unit") or "mm²",
-            "failed_stations": len(bad_sts),
+            "failed_stations": len(bad_sts) + len(efails),
             "total_stations": len(c.get("stations") or []),
-            "worst_dc": c.get("worst_dc"),
-            "worst_station": worst_st.get("station_label"),
-            "ast_req_bot": worst_st.get("ast_req_bot"),
-            "ast_prov_bot": worst_st.get("ast_prov_bot"),
-            "ast_req_top": worst_st.get("ast_req_top"),
-            "ast_prov_top": worst_st.get("ast_prov_top"),
-            "asv_req_mm2_m": worst_st.get("asv_req_mm2_m"),
-            "asv_prov_mm2_m": worst_st.get("asv_prov_mm2_m"),
-            "note": worst_st.get("note") or "Steel Deficit",
+            "worst_dc": comp_worst_dc,
+            "worst_station": worst_ef[0] if use_ef_headline else (worst_st.get("station_label") if worst_st else ""),
+            "ast_req_bot": worst_st.get("ast_req_bot") if worst_st else None,
+            "ast_prov_bot": worst_st.get("ast_prov_bot") if worst_st else None,
+            "ast_req_top": worst_st.get("ast_req_top") if worst_st else None,
+            "ast_prov_top": worst_st.get("ast_prov_top") if worst_st else None,
+            "asv_req_mm2_m": worst_st.get("asv_req_mm2_m") if worst_st else None,
+            "asv_prov_mm2_m": worst_st.get("asv_prov_mm2_m") if worst_st else None,
+            "note": worst_ef[2] if use_ef_headline else ((worst_st.get("note") if worst_st else None) or "Steel Deficit"),
+            "extra_check_failures": [{"check": lbl, "dc": dc_v, "note": nt} for lbl, dc_v, nt in efails],
         })
+
+    worst_dc = round(max(comp_dcs, default=0.0), 3)
+    all_ok = (failed_segs == 0) and (total_segs > 0) and (len(failing_comps_detail) == 0)
 
     audit = {
         "ok": True,
@@ -2520,7 +2592,7 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
     elif studio_comp == "abutment":
         b_fl, bw, d_eff = 1000.0, 1000.0, float(prms.get("abT", 950)) - cov - 16.0
     elif studio_comp == "pile_cap":
-        b_fl, bw, d_eff = 1000.0, 1000.0, float(prms.get("pcD", 1800)) - cov - 16.0
+        b_fl, bw, d_eff = 1000.0, 1000.0, float(prms.get("pcD", 1800)) - cov - 20.0
     elif studio_comp == "open_footing":
         b_fl, bw, d_eff = 1000.0, 1000.0, float(prms.get("ftD", 1200)) - cov - 16.0
     elif studio_comp == "pier_rect":
@@ -2749,6 +2821,7 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
             out_studio["worst_dc"] = float(punch_s["dc_punch"])
         if punch_s["status"] != "PASS":
             out_studio["all_pass"] = False
+            out_studio["failed_segments"] = int(out_studio["failed_segments"]) + 1
     elif studio_comp == "pier_cap" and float(prms.get("capStepH") or 0.0) > 10.0:
         v_max_s = max((float(x.get("Vu_kN") or 0.0) for x in st_rows), default=vu_peak)
         step_s = calc_irc112_stepped_pier_cap_check(
@@ -2765,6 +2838,7 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
             out_studio["worst_dc"] = float(step_s["dc_step"])
         if step_s["status"] != "PASS":
             out_studio["all_pass"] = False
+            out_studio["failed_segments"] = int(out_studio["failed_segments"]) + 1
     elif studio_comp == "well_caisson":
         wc_s = calc_irc78_well_cap_and_curb_checks(
             pu_peak if pu_peak > 0 else 14500.0,
@@ -2776,4 +2850,11 @@ def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
         )
         out_studio["well_cap_check"] = wc_s["well_cap"]
         out_studio["well_curb_check"] = wc_s["well_curb"]
+        for wk_k, wk_dc_k in (("well_cap", "dc_cap"), ("well_curb", "dc_curb")):
+            wchk = wc_s[wk_k]
+            if float(wchk[wk_dc_k]) > out_studio["worst_dc"]:
+                out_studio["worst_dc"] = float(wchk[wk_dc_k])
+            if wchk["status"] != "PASS":
+                out_studio["all_pass"] = False
+                out_studio["failed_segments"] = int(out_studio["failed_segments"]) + 1
     return out_studio

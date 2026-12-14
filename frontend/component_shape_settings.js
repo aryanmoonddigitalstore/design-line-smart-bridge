@@ -542,44 +542,48 @@
     const st = document.createElement("style");
     st.id = "dl-shape-settings-css";
     st.textContent = `
-      .dl-shp-topbar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid var(--line,#e2e8f0)}
+      .dl-shp-topbar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid var(--border,var(--line,#e2e8f0))}
       .dl-shp-presets{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-      .dl-shp-preset-btn{padding:5px 11px;border-radius:7px;border:1px solid var(--line,#cbd5e1);background:var(--panel,#fff);color:var(--ink,#0f172a);font-size:11.5px;font-weight:700;cursor:pointer;transition:all .14s}
-      .dl-shp-preset-btn:hover{border-color:#2563eb;color:#1d4ed8}
-      .dl-shp-preset-btn.active{background:#1e40af;border-color:#1e40af;color:#fff}
-      .dl-shp-tabs{display:flex;gap:6px;flex-wrap:wrap;background:var(--bg,#f1f5f9);padding:5px;border-radius:9px}
-      .dl-shp-tab{flex:1;min-width:115px;padding:7px 10px;border:none;border-radius:7px;background:transparent;color:var(--ink2,#475569);font-size:12px;font-weight:700;cursor:pointer;transition:all .14s;text-align:center}
-      .dl-shp-tab:hover{color:var(--ink,#0f172a);background:rgba(255,255,255,.6)}
-      .dl-shp-tab.active{background:#fff;color:#1e40af;box-shadow:0 1px 3px rgba(15,23,42,.12)}
-      .dl-shp-livebar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:8px;background:#f0fdf4;border:1px solid #bbf7d0;font-size:11.5px;color:#14532d;font-weight:700}
-      .dl-shp-livebar.manual{background:#fffbeb;border-color:#fde68a;color:#92400e}
+      .dl-shp-preset-btn{height:var(--dl-ctl-h-sm,28px);padding:0 11px;border-radius:7px;border:1px solid var(--border,var(--line,#cbd5e1));background:var(--card,var(--panel,#ffffff));color:var(--text,var(--ink,#0f172a));font-size:var(--dl-fs-label,12px);font-weight:700;cursor:pointer;transition:all .14s}
+      .dl-shp-preset-btn:hover{border-color:var(--green,#0a6b48);color:var(--green,#0a6b48)}
+      .dl-shp-preset-btn.active{background:var(--green,#0a6b48);border-color:var(--green,#0a6b48);color:var(--green-ink,#ffffff)}
+      .dl-shp-tabs{display:flex;gap:6px;flex-wrap:wrap;background:var(--bg,var(--paper,#f1f5f9));padding:5px;border-radius:9px;border:1px solid var(--border,var(--line,#e2e8f0))}
+      .dl-shp-tab{flex:1;min-width:115px;height:var(--dl-ctl-h-sm,28px);padding:0 10px;border:none;border-radius:7px;background:transparent;color:var(--muted,var(--ink2,#475569));font-size:var(--dl-fs-label,12px);font-weight:700;cursor:pointer;transition:all .14s;text-align:center}
+      .dl-shp-tab:hover{color:var(--text,var(--ink,#0f172a));background:var(--card,var(--panel,#ffffff))}
+      .dl-shp-tab.active{background:var(--card,var(--panel,#ffffff));color:var(--green,#0a6b48);box-shadow:0 1px 3px rgba(15,23,42,.12)}
+      .dl-shp-livebar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:var(--greenSoft,#f0fdf4);border:1px solid var(--green,#bbf7d0);font-size:var(--dl-fs-label,12px);color:var(--text,var(--ink,#0f172a));font-weight:700}
+      .dl-shp-livebar.manual{background:var(--amberSoft,#fffbeb);border-color:var(--amber,#fde68a);color:var(--text,var(--ink,#0f172a))}
+      .dl-shp-livebar .dl-kpi-strip{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+      .dl-shp-livebar .dl-kpi-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:var(--card,var(--panel,#ffffff));border:1px solid var(--border,var(--line,#e2e8f0));font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a));white-space:nowrap}
+      .dl-shp-livebar .dl-kpi-chip small{font-size:var(--dl-fs-micro,11px);color:var(--muted,var(--ink2,#475569));font-weight:600}
       .dl-shp-pane{display:flex;flex-direction:column;gap:12px;min-height:270px}
-      .dl-shp-card{border:1px solid var(--line,#e2e8f0);border-radius:10px;padding:12px 14px;background:var(--panel,#fff);display:flex;flex-direction:column;gap:10px}
-      .dl-shp-card-hdr{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:800;color:var(--ink,#0f172a)}
+      .dl-shp-card{border:1px solid var(--border,var(--line,#e2e8f0));border-radius:10px;padding:12px 14px;background:var(--card,var(--panel,#ffffff));display:flex;flex-direction:column;gap:10px}
+      .dl-shp-card-hdr{display:flex;justify-content:space-between;align-items:center;font-size:var(--dl-fs-subhead,14px);font-weight:800;color:var(--text,var(--ink,#0f172a))}
       .dl-shp-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-      .dl-shp-choices.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
-      .dl-shp-choices.cols-5{grid-template-columns:repeat(3,minmax(0,1fr))}
-      @media(max-width:740px){.dl-shp-choices.cols-5{grid-template-columns:repeat(2,minmax(0,1fr))}}
-      .dl-shp-opt{border:1.5px solid var(--line,#cbd5e1);border-radius:8px;padding:8px 6px;background:var(--bg,#f8fafc);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;transition:all .14s}
-      .dl-shp-opt:hover{border-color:#3b82f6;background:#eff6ff}
-      .dl-shp-opt.active{border-color:#1d4ed8;background:#dbeafe;box-shadow:0 0 0 1px #1d4ed8 inset}
-      .dl-shp-opt span{font-size:11px;font-weight:700;color:var(--ink,#0f172a);line-height:1.2}
+      .dl-shp-choices.cols-2,.dl-cs-grid.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+      .dl-shp-choices.cols-4,.dl-cs-grid.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+      .dl-shp-choices.cols-5,.dl-cs-grid.cols-5{grid-template-columns:repeat(3,minmax(0,1fr))}
+      @media(max-width:740px){.dl-shp-choices.cols-4,.dl-cs-grid.cols-4,.dl-shp-choices.cols-5,.dl-cs-grid.cols-5{grid-template-columns:repeat(2,minmax(0,1fr))}}
+      .dl-shp-opt{border:1.5px solid var(--border,var(--line,#cbd5e1));border-radius:8px;padding:8px 6px;background:var(--bg,var(--paper,#f8fafc));cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;transition:all .14s}
+      .dl-shp-opt:hover{border-color:var(--green,#0a6b48);background:var(--greenSoft,#eff6ff)}
+      .dl-shp-opt.active{border-color:var(--green,#0a6b48);background:var(--greenSoft,#dbeafe);box-shadow:0 0 0 1px var(--green,#0a6b48) inset}
+      .dl-shp-opt span{font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a));line-height:1.25}
       .dl-shp-ctrl-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
       @media(max-width:680px){.dl-shp-ctrl-grid{grid-template-columns:1fr}}
-      .dl-shp-ctrl{display:flex;flex-direction:column;gap:4px;font-size:11.5px;font-weight:700;color:var(--ink2,#475569);background:var(--bg,#f8fafc);padding:8px 10px;border-radius:8px;border:1px solid var(--line,#e2e8f0)}
+      .dl-shp-ctrl{display:flex;flex-direction:column;gap:4px;font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--muted,var(--ink2,#475569));background:var(--bg,var(--paper,#f8fafc));padding:8px 10px;border-radius:8px;border:1px solid var(--border,var(--line,#e2e8f0))}
       .dl-shp-ctrl-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
-      .dl-shp-ctrl-val{color:#1e40af;font-weight:800}
+      .dl-shp-ctrl-val{color:var(--green,#0a6b48);font-weight:800}
       .dl-shp-ctrl select,.dl-shp-ctrl input[type="range"]{width:100%;cursor:pointer}
-      .dl-shp-ctrl select{padding:5px 8px;border:1px solid var(--line,#cbd5e1);border-radius:6px;background:#fff;color:var(--ink,#0f172a);font-size:11.5px;font-weight:700}
+      .dl-shp-ctrl select{height:var(--dl-ctl-h,34px);min-height:0;padding:0 8px;border:1px solid var(--border,var(--line,#cbd5e1));border-radius:6px;background:var(--card,var(--panel,#ffffff));color:var(--text,var(--ink,#0f172a));font-size:var(--dl-fs-body,13px);font-weight:600}
       .dl-shp-toggles{display:flex;gap:16px;flex-wrap:wrap}
-      .dl-shp-chk{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--ink,#0f172a);cursor:pointer}
-      .dl-shp-chk input{accent-color:#1d4ed8;width:15px;height:15px;cursor:pointer}
+      .dl-shp-chk{display:inline-flex;align-items:center;gap:6px;font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a));cursor:pointer}
+      .dl-shp-chk input{accent-color:var(--green,#0a6b48);width:15px;height:15px;cursor:pointer}
     `;
     document.head.appendChild(st);
   }
 
   function renderChoiceCards(key, options, draft, colsClass) {
-    return `<div class="dl-shp-choices ${colsClass || ""}" data-shape-key="${key}">
+    return `<div class="dl-shp-choices dl-cs-grid ${colsClass || ""}" data-shape-key="${key}">
       ${options.map(o => `
         <button type="button" class="dl-shp-opt ${draft[key] === o.val ? "active" : ""}" data-key="${key}" data-val="${o.val}">
           ${o.svg || ""}
@@ -1087,13 +1091,13 @@
                 { val: "stepped", label: "Cantilever Stepped", svg: SVG.rw_stepped },
                 { val: "full_depth", label: "Full-Depth on Heel (GAD-1)", svg: SVG.rw_full },
               ], draft) : `
-              <div style="font-size:11px;font-weight:800;color:#334155;margin-top:2px">Bottom Foundation Profile (Steps belong in Foundation — IRC:78)</div>
+              <div style="font-size:var(--dl-fs-label,12px);font-weight:800;color:var(--text,var(--ink,#0f172a));margin-top:2px" title="Per IRC:78, steps belong in the foundation footing while the top coping slopes smoothly.">Bottom Foundation Profile</div>
               ${renderChoiceCards("wing_base_profile", [
                 { val: "stepped", label: "Stepped Foundation (IRC Std)", svg: SVG.wb_stepped },
                 { val: "uniform_abut", label: "Uniform at Abutment Fdn RL", svg: SVG.wb_uniform },
                 { val: "bank_level", label: "Independent Bank Footing", svg: SVG.wb_bank },
               ], draft)}
-              <div style="font-size:11px;font-weight:800;color:#334155;margin-top:2px">Top Coping Profile</div>
+              <div style="font-size:var(--dl-fs-label,12px);font-weight:800;color:var(--text,var(--ink,#0f172a));margin-top:2px">Top Coping Profile</div>
               ${renderChoiceCards("wing_top_profile", [
                 { val: "sloped", label: `Smooth Sloped (1:${Number(draft.wing_slope_ratio || 1.5).toFixed(2).replace(/\.00$/, ".0")})`, svg: SVG.wt_sloped },
                 { val: "level", label: "Level Full-Height Top", svg: SVG.wt_level },
@@ -1109,38 +1113,38 @@
                     <option value="auto" ${draft.wing_len_mode === "auto" ? "selected" : ""}>Auto by IRC Rules</option>
                     <option value="manual" ${draft.wing_len_mode === "manual" ? "selected" : ""}>Manual Length Override</option>
                   </select>
-                  ${isManualLen ? `<input type="range" min="2.5" max="12.0" step="0.5" value="${draft.wing_len_manual_m}" data-range-key="wing_len_manual_m">` : `<div style="font-size:10.5px;color:#475569">${autoD.rule_note}</div>`}
+                  ${isManualLen ? `<input type="range" min="2.5" max="12.0" step="0.5" value="${draft.wing_len_manual_m}" data-range-key="wing_len_manual_m">` : `<div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">${autoD.rule_note}</div>`}
                 </div>
                 <div class="dl-shp-ctrl">
                   <div class="dl-shp-ctrl-top">
                     <span>Slope Ratio (1V : H)</span>
                     <span class="dl-shp-ctrl-val" data-val-for="wing_slope_ratio">1 : ${Number(draft.wing_slope_ratio || 1.5).toFixed(2).replace(/\.00$/, ".0")}</span>
                   </div>
-                  <select data-select-key="wing_slope_ratio" style="margin-bottom:4px">
-                    <option value="1.5" ${Math.abs(Number(draft.wing_slope_ratio || 1.5) - 1.5) < 0.05 ? "selected" : ""}>1 : 1.5 (IRC Standard Embankment)</option>
-                    <option value="1.75" ${Math.abs(Number(draft.wing_slope_ratio || 1.5) - 1.75) < 0.05 ? "selected" : ""}>1 : 1.75 (Medium Soil Slope)</option>
-                    <option value="2.0" ${Math.abs(Number(draft.wing_slope_ratio || 1.5) - 2.0) < 0.05 ? "selected" : ""}>1 : 2.0 (Soft Soil / Flood Bank)</option>
+                  <select data-select-key="wing_slope_ratio" style="margin-bottom:4px" title="${isSplayed ? "Controls top coping slope & auto wall length" : "Controls cantilever underside slope"}">
+                    <option value="1.5" ${Math.abs(Number(draft.wing_slope_ratio || 1.5) - 1.5) < 0.05 ? "selected" : ""}>1 : 1.5 (IRC Standard)</option>
+                    <option value="1.75" ${Math.abs(Number(draft.wing_slope_ratio || 1.5) - 1.75) < 0.05 ? "selected" : ""}>1 : 1.75 (Medium Soil)</option>
+                    <option value="2.0" ${Math.abs(Number(draft.wing_slope_ratio || 1.5) - 2.0) < 0.05 ? "selected" : ""}>1 : 2.0 (Soft / Flood Bank)</option>
                   </select>
-                  <div style="font-size:10.5px;color:#475569">${isSplayed ? "Controls top coping slope & auto wall length" : "Controls cantilever underside slope"}</div>
+                  <div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">${isSplayed ? "Top coping slope & auto length" : "Cantilever underside slope"}</div>
                 </div>
                 <div class="dl-shp-ctrl">
                   <div class="dl-shp-ctrl-top">
-                    <span>Wall Section Profile</span>
+                    <span>Wall Section</span>
                     <span class="dl-shp-ctrl-val">${draft.return_wall_section === "uniform" ? "Uniform" : "Tapered"}</span>
                   </div>
                   <select data-select-key="return_wall_section">
-                    <option value="tapered" ${draft.return_wall_section === "tapered" ? "selected" : ""}>Tapered Earth-Face (Auto Batter)</option>
+                    <option value="tapered" ${draft.return_wall_section === "tapered" ? "selected" : ""}>Tapered Earth-Face</option>
                     <option value="uniform" ${draft.return_wall_section === "uniform" ? "selected" : ""}>Uniform Thickness</option>
                   </select>
                 </div>
                 ${isSplayed ? `<div class="dl-shp-ctrl">
                   <div class="dl-shp-ctrl-top">
-                    <span>Strip Footing Section</span>
-                    <span class="dl-shp-ctrl-val">${draft.wing_footing_section === "l_shaped" ? "L-Base (Heel Only)" : "Inverted-T"}</span>
+                    <span>Strip Footing</span>
+                    <span class="dl-shp-ctrl-val">${draft.wing_footing_section === "l_shaped" ? "L-Base" : "Inverted-T"}</span>
                   </div>
                   <select data-select-key="wing_footing_section">
-                    <option value="t_shaped" ${draft.wing_footing_section !== "l_shaped" ? "selected" : ""}>Inverted-T Base (Toe + Heel)</option>
-                    <option value="l_shaped" ${draft.wing_footing_section === "l_shaped" ? "selected" : ""}>L-Shaped Base (Inward Heel Only, 0 Outer Toe)</option>
+                    <option value="t_shaped" ${draft.wing_footing_section !== "l_shaped" ? "selected" : ""}>Inverted-T (Toe + Heel)</option>
+                    <option value="l_shaped" ${draft.wing_footing_section === "l_shaped" ? "selected" : ""}>L-Base (Heel Only)</option>
                   </select>
                 </div>` : ""}
                 <div class="dl-shp-ctrl">
@@ -1153,8 +1157,8 @@
               </div>
               ${isParallel ? `
               <div class="dl-shp-toggles">
-                <label class="dl-shp-chk"><input type="checkbox" data-bool-key="wing_stone_pitching" ${draft.wing_stone_pitching ? "checked" : ""}> Quarter-Cone Stone Pitching (1:1.5 / 1:2) + Curved Toe Wall &amp; Boulder Apron (GAD-1)</label>
-              </div>` : `<div style="font-size:11px;color:#0f766e;font-weight:600">✓ Root foundation starts flush with Abutment Founding RL (0mm air gap) and steps up safely per IRC:78 (≤ 1V:2H) while top coping slopes smoothly at 1:${Number(draft.wing_slope_ratio || 1.5).toFixed(2).replace(/\.00$/, ".0")}.</div>`}
+                <label class="dl-shp-chk" title="Quarter-cone stone pitching (1:1.5 / 1:2) with curved toe wall and boulder apron (GAD-1)"><input type="checkbox" data-bool-key="wing_stone_pitching" ${draft.wing_stone_pitching ? "checked" : ""}> Quarter-Cone Pitching + Toe Wall &amp; Apron</label>
+              </div>` : `<div style="font-size:var(--dl-fs-label,12px);color:var(--green,#0f766e);font-weight:600" title="Root foundation starts flush with Abutment Founding RL (0mm air gap) and steps safely per IRC:78 (<= 1V:2H).">✓ Flush root footing · 1:${Number(draft.wing_slope_ratio || 1.5).toFixed(2).replace(/\.00$/, ".0")} top coping (IRC:78)</div>`}
             ` : ""}
           </div>`;
       }
@@ -1239,7 +1243,7 @@
             { val: "pot_ptfe", label: "POT-PTFE Drum", svg: SVG.brg_pot },
             { val: "spherical", label: "Spherical Dome", svg: SVG.brg_spherical },
             { val: "elastomeric", label: "Elastomeric Pad", svg: SVG.brg_elasto },
-          ], draft)}
+          ], draft, "cols-4")}
           <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
             ${renderChoiceCards("psc_girder_profile", [
               { val: "3zone", label: "3-Zone PSC Loft", svg: SVG.psc_3zone },
@@ -1250,15 +1254,15 @@
               { val: "flat_uniform", label: "Flat Deck", svg: SVG.dk_flat },
             ], draft, "cols-2")}
           </div>
-          <div style="border-top:1px solid var(--line,#e2e8f0);padding-top:9px;margin-top:2px">
+          <div style="border-top:1px solid var(--border,var(--line,#e2e8f0));padding-top:9px;margin-top:2px">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-              <span style="font-size:11.5px;font-weight:800;color:#0f172a">🛣️ Deck Slab Top Crossfall / Camber Direction (Single vs Twin LHS/RHS Bridge)</span>
-              <span class="m-badge" style="font-size:10px">${draft.deck_camber_type === "one_way_left" ? "1-Way LHS (Low Left)" : draft.deck_camber_type === "one_way_right" ? "1-Way RHS (Low Right)" : "2-Way Crowned"}</span>
+              <span style="font-size:var(--dl-fs-label,12px);font-weight:800;color:var(--text,var(--ink,#0f172a))">🛣️ Deck Crossfall / Camber <span title="Single bridge uses 2-way crown; Twin LHS/RHS carriageway uses 1-way slope with stepped bearing pedestals." style="cursor:help;opacity:.7">(?)</span></span>
+              <span class="m-badge" style="font-size:var(--dl-fs-micro,11px)">${draft.deck_camber_type === "one_way_left" ? "1-Way LHS" : draft.deck_camber_type === "one_way_right" ? "1-Way RHS" : "2-Way Crown"}</span>
             </div>
             ${renderChoiceCards("deck_camber_type", [
-              { val: "two_way", label: "2-Way Crown (Both Sides)", svg: SVG.dk_two_way },
-              { val: "one_way_left", label: "1-Way Slope Left (Twin LHS)", svg: SVG.dk_one_left },
-              { val: "one_way_right", label: "1-Way Slope Right (Twin RHS)", svg: SVG.dk_one_right },
+              { val: "two_way", label: "2-Way Crown", svg: SVG.dk_two_way },
+              { val: "one_way_left", label: "1-Way Left (LHS)", svg: SVG.dk_one_left },
+              { val: "one_way_right", label: "1-Way Right (RHS)", svg: SVG.dk_one_right },
             ], draft)}
             <div class="dl-shp-ctrl" style="margin-top:8px">
               <div class="dl-shp-ctrl-top">
@@ -1266,13 +1270,13 @@
                 <span class="dl-shp-ctrl-val" data-val-for="deck_camber_pct">${Number(draft.deck_camber_pct || 2.5).toFixed(1)} %</span>
               </div>
               <input type="range" min="1.5" max="4.0" step="0.5" value="${Number(draft.deck_camber_pct || 2.5)}" data-range-key="deck_camber_pct" ${draft.deck_overhang_profile === "flat_uniform" ? "disabled" : ""}>
-              <div style="font-size:10.5px;color:#475569">${draft.deck_camber_type === "two_way" ? "Crowned at Bridge CL with drainage spouts on BOTH sides." : "1-Way twin-carriageway crossfall: girders stay constant depth, bearing pedestals step up smoothly across cap, drainage spouts on LOW side only!"}</div>
+              <div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))" title="${draft.deck_camber_type === "two_way" ? "Crowned at Bridge CL with drainage spouts on BOTH sides." : "1-Way twin-carriageway crossfall: girders stay constant depth, bearing pedestals step up smoothly across cap, drainage spouts on LOW side only."}">${draft.deck_camber_type === "two_way" ? "Crowned at CL · spouts both sides" : "1-Way crossfall · stepped pedestals · low-side spouts"}</div>
             </div>
           </div>
           <div class="dl-shp-toggles">
             <label class="dl-shp-chk"><input type="checkbox" data-bool-key="pedestal_chamfer" ${draft.pedestal_chamfer ? "checked" : ""}> 45° Chamfered Pedestals</label>
             <label class="dl-shp-chk"><input type="checkbox" data-bool-key="end_diaph_jack_pads" ${draft.end_diaph_jack_pads ? "checked" : ""}> End Diaphragm Jack Pads</label>
-            <label class="dl-shp-chk"><input type="checkbox" data-bool-key="box_culvert_haunches" ${draft.box_culvert_haunches ? "checked" : ""}> Box 45° Haunches &amp; Wing Walls</label>
+            <label class="dl-shp-chk"><input type="checkbox" data-bool-key="box_culvert_haunches" ${draft.box_culvert_haunches ? "checked" : ""}> Box 45° Haunches &amp; Wings</label>
           </div>
         </div>`;
     }
@@ -1285,29 +1289,29 @@
         <div style="display:flex;flex-direction:column;gap:5px">
           ${warns.map((w, wi) => {
             const isWarn = w.level === "warning" || w.level === "error";
-            const bg = isWarn ? "#fffbeb" : "#f0f9ff";
-            const bd = isWarn ? "#f59e0b" : "#bae6fd";
-            const fg = isWarn ? "#92400e" : "#0369a1";
+            const bg = isWarn ? "var(--amberSoft,#fffbeb)" : "var(--bg,var(--paper,#f0f9ff))";
+            const bd = isWarn ? "var(--amber,#f59e0b)" : "var(--border,var(--line,#bae6fd))";
+            const fg = isWarn ? "var(--amber,#92400e)" : "var(--text,var(--ink,#0369a1))";
             return `
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border-radius:8px;background:${bg};border:1px solid ${bd};color:${fg};font-size:11.5px;line-height:1.35">
-                <div><strong>${isWarn ? "⚠" : "ℹ"} ${w.title}</strong><div style="opacity:.88;font-size:11px;margin-top:1px">${w.detail}</div></div>
-                ${w.fix_patch ? `<button type="button" class="m-btn sm primary" data-fix-idx="${wi}" style="flex-shrink:0;padding:4px 10px;font-size:11px">Auto-Fix</button>` : ""}
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border-radius:8px;background:${bg};border:1px solid ${bd};color:${fg};font-size:var(--dl-fs-label,12px);line-height:1.35">
+                <div><strong>${isWarn ? "⚠" : "ℹ"} ${w.title}</strong><div style="opacity:.88;font-size:var(--dl-fs-label,12px);margin-top:1px">${w.detail}</div></div>
+                ${w.fix_patch ? `<button type="button" class="m-btn sm primary" data-fix-idx="${wi}" style="flex-shrink:0;height:var(--dl-ctl-h-sm,28px);padding:0 10px;font-size:var(--dl-fs-label,12px)">Auto-Fix</button>` : ""}
               </div>`;
           }).join("")}
         </div>` : "";
       const qtyHtml = `
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;padding:7px 10px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1;font-size:11px">
-          <div><span style="color:#64748b">Footings &amp; Caps</span><br><strong style="color:#0f172a">${(qtys.pier_footings_m3 + qtys.pier_caps_m3 + qtys.abut_footings_m3 + qtys.abut_caps_m3).toFixed(1)} m³</strong></div>
-          <div><span style="color:#64748b">Wing/Return Walls</span><br><strong style="color:#0f172a">${qtys.wing_return_walls_m3.toFixed(1)} m³${qtys.wing_strip_footings_m3 > 0 ? ` (+${qtys.wing_strip_footings_m3.toFixed(1)} fnd)` : ""}</strong></div>
-          <div><span style="color:#64748b">Shape Δ vs Flat Box</span><br><strong style="color:${qtys.delta_vs_flat_m3 <= 0 ? "#0f766e" : "#b45309"}">${qtys.delta_vs_flat_m3 >= 0 ? "+" : ""}${qtys.delta_vs_flat_m3.toFixed(1)} m³ (${qtys.delta_vs_flat_pct >= 0 ? "+" : ""}${qtys.delta_vs_flat_pct}%)</strong></div>
-          <div><span style="color:#64748b">Wing Rebar / Protection</span><br><strong style="color:#0f172a">${qtys.wing_rebar_mt.toFixed(2)} MT${qtys.wing_pcc_m3 > 0 ? ` · ${qtys.wing_pcc_m3.toFixed(1)} m³ PCC` : ""}${qtys.quarter_cone_pitching_m2 > 0 ? ` · ${qtys.quarter_cone_pitching_m2.toFixed(0)} m² Pitch / ${qtys.boulder_apron_m3.toFixed(1)} m³ Apron` : ""}</strong></div>
+        <div class="dl-kpi-strip" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;padding:8px 10px;border-radius:8px;background:var(--bg,var(--paper,#f8fafc));border:1px solid var(--border,var(--line,#cbd5e1));font-size:var(--dl-fs-label,12px)">
+          <div class="dl-kpi-chip" style="display:flex;flex-direction:column;align-items:flex-start;gap:2px"><span style="color:var(--muted,var(--ink2,#64748b))">Footings &amp; Caps</span><strong style="color:var(--text,var(--ink,#0f172a))">${(qtys.pier_footings_m3 + qtys.pier_caps_m3 + qtys.abut_footings_m3 + qtys.abut_caps_m3).toFixed(1)} m³</strong></div>
+          <div class="dl-kpi-chip" style="display:flex;flex-direction:column;align-items:flex-start;gap:2px"><span style="color:var(--muted,var(--ink2,#64748b))">Wing/Return Walls</span><strong style="color:var(--text,var(--ink,#0f172a))">${qtys.wing_return_walls_m3.toFixed(1)} m³${qtys.wing_strip_footings_m3 > 0 ? ` (+${qtys.wing_strip_footings_m3.toFixed(1)} fnd)` : ""}</strong></div>
+          <div class="dl-kpi-chip" style="display:flex;flex-direction:column;align-items:flex-start;gap:2px"><span style="color:var(--muted,var(--ink2,#64748b))">Shape Δ vs Flat</span><strong style="color:${qtys.delta_vs_flat_m3 <= 0 ? "var(--green,#0f766e)" : "var(--amber,#b45309)"}">${qtys.delta_vs_flat_m3 >= 0 ? "+" : ""}${qtys.delta_vs_flat_m3.toFixed(1)} m³ (${qtys.delta_vs_flat_pct >= 0 ? "+" : ""}${qtys.delta_vs_flat_pct}%)</strong></div>
+          <div class="dl-kpi-chip" style="display:flex;flex-direction:column;align-items:flex-start;gap:2px"><span style="color:var(--muted,var(--ink2,#64748b))">Wing Rebar / Prot.</span><strong style="color:var(--text,var(--ink,#0f172a))">${qtys.wing_rebar_mt.toFixed(2)} MT${qtys.wing_pcc_m3 > 0 ? ` · ${qtys.wing_pcc_m3.toFixed(1)} m³ PCC` : ""}${qtys.quarter_cone_pitching_m2 > 0 ? ` · ${qtys.quarter_cone_pitching_m2.toFixed(0)} m² Pitch` : ""}</strong></div>
         </div>`;
       ov.innerHTML = `
         <div class="dl-modal-card" style="width:min(880px,96vw);max-height:92vh;display:flex;flex-direction:column;overflow:hidden">
           <div class="dl-modal-hdr" style="flex-shrink:0">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
               ${onBackToSettings ? `<button type="button" class="m-btn sm" id="dl-shp-back">← Settings</button>` : ""}
-              <strong style="font-size:15.5px">📐 3D Component Shape Settings</strong>
+              <strong style="font-size:var(--dl-fs-head,16px)">📐 3D Component Shape Settings</strong>
               <span class="m-badge ok" id="dl-shp-preset-badge">${getPresetLabel(draft)}</span>
             </div>
             <button type="button" class="dl-icon-btn" id="dl-shp-close-x">✕</button>
@@ -1329,8 +1333,13 @@
             </div>
 
             <div class="dl-shp-livebar ${draft.auto_size_rules ? "" : "manual"}">
-              <span>${draft.auto_size_rules ? "⚡ IRC Auto-Dimensions:" : "🔧 Manual Mode:"} Wall L = ${autoD.rw_len_m.toFixed(2)} m (${Math.round(autoD.rw_t_top_m * 1000)}→${Math.round(autoD.rw_t_bot_m * 1000)} mm) · Cap Front +${Math.round(autoD.front_ovh_m * 1000)} mm · Footing Edge ${draft.footing_edge_ratio.toFixed(2)}×H</span>
-              <span style="opacity:.85">${autoD.rule_note}</span>
+              <div class="dl-kpi-strip">
+                <span class="dl-kpi-chip">${draft.auto_size_rules ? "⚡ IRC Auto" : "🔧 Manual"}</span>
+                <span class="dl-kpi-chip"><small>Wall L</small> ${autoD.rw_len_m.toFixed(2)} m (${Math.round(autoD.rw_t_top_m * 1000)}→${Math.round(autoD.rw_t_bot_m * 1000)}mm)</span>
+                <span class="dl-kpi-chip"><small>Cap Front</small> +${Math.round(autoD.front_ovh_m * 1000)} mm</span>
+                <span class="dl-kpi-chip"><small>Ftg Edge</small> ${draft.footing_edge_ratio.toFixed(2)}×H</span>
+              </div>
+              <span class="dl-kpi-chip" style="opacity:.92" title="${autoD.rule_note}">${autoD.rule_note}</span>
             </div>
 
             ${warnHtml}
@@ -1343,9 +1352,9 @@
             <div class="dl-shp-pane">${renderTabContent(autoD)}</div>
           </div>
 
-          <div style="flex-shrink:0;display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:10px 18px;border-top:1px solid var(--line,#e2e8f0);background:var(--panel,#fff)">
+          <div style="flex-shrink:0;display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:10px 18px;border-top:1px solid var(--border,var(--line,#e2e8f0));background:var(--card,var(--panel,#ffffff))">
             <button type="button" class="m-btn sm" id="dl-shp-cancel">Close</button>
-            <button type="button" class="m-btn sm primary" id="dl-shp-save" style="padding:7px 18px;font-weight:700">Save Default Shapes</button>
+            <button type="button" class="m-btn sm primary" id="dl-shp-save" style="height:var(--dl-ctl-h,34px);padding:0 18px;font-weight:700">Save Default Shapes</button>
           </div>
         </div>
       `;

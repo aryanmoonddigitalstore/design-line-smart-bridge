@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import inspect
 import io
 import json
 import os
@@ -204,6 +205,18 @@ _DEFAULT_2D_SHEETS_BY_COMP: dict[str, list[dict[str, Any]]] = {
         }
         for sh in PILE_PIER_NAMED_SHEETS
     ],
+    "pier_circ": [
+        {
+            "sheet_id": sh["sheet_id"],
+            "sheet_title": sh["sheet_title"],
+            "sheet_role": sh["sheet_role"],
+            "view_mode": "all",
+            "show_rebar": True,
+            "scale_hint": str(sh.get("scale_hint") or "1:50"),
+            "native_engine": True,
+        }
+        for sh in PILE_PIER_NAMED_SHEETS
+    ],
     "pile_cap": [
         {
             "sheet_id": sh["sheet_id"],
@@ -375,13 +388,19 @@ NATIVE_2D_SHAPE_REGISTRY: dict[str, dict[str, Any]] = {
         "has_native_2d": True,
         "supported_bridge_types": ("psci", "tbeam", "box", "splate", "sbox"),
         "supported_template_ids": ("PR-01", "PR-02", "PR-03", "PR-04"),
-        "supported_shape_label": "Shared Wall-Type Pier with Semicircular Cutwaters + Flared Pier Cap + Pile Cap (PR-01+PF-02)",
+        "supported_shape_label": "Shared Wall-Type Pier with Semicircular/Pointed/Square Cutwaters + Flared/Curved/Flat Pier Cap + Pile/Open/Well Foundation (PR-01..PR-04)",
+    },
+    "pier_circ": {
+        "has_native_2d": True,
+        "supported_bridge_types": ("psci", "tbeam", "box", "splate", "sbox"),
+        "supported_template_ids": ("CR-01", "CR-02", "CR-03", "CR-04"),
+        "supported_shape_label": "Shared Circular / Multi-Column Pier + Flared/Curved/Stepped Pier Cap + Pile/Open/Well Foundation (CR-01..CR-04)",
     },
     "pier_cap": {
         "has_native_2d": True,
         "supported_bridge_types": ("psci", "tbeam", "box", "splate", "sbox"),
-        "supported_template_ids": ("PC-01", "PC-02", "PC-03", "PC-04"),
-        "supported_shape_label": "Shared Flared Pier Cap (6-Leg Trapezoidal Stirrups) + Wall Pier + Pile Cap (PC-01+PR-01)",
+        "supported_template_ids": ("PC-01", "PC-02", "PC-03", "PC-04", "PC-05"),
+        "supported_shape_label": "Shared Flared / Curved / Flat / Stepped-Transition Pier Cap (PC-01..PC-05) + Pier Shaft + Foundation",
     },
     "pile_cap": {
         "has_native_2d": True,
@@ -1048,6 +1067,70 @@ def _is_pile_foundation_P(
     return "pile" in str(resolved_k or "").lower()
 
 
+def _map_abutment_sheet_id_for_pile(sheet_id: str | None) -> str:
+    """Canonical SSOT sheet-id mapper for Shared Pile Abutment across Preview, Single DXF, PDF & Bundle Export.
+
+    - `02_*` / `03_*` / wall / shaft / stem / return / dirt / wing / corbel / abutment_cap -> Sheet 02
+    - `01_*` / pile / pilecap / footing / empty -> Sheet 01
+    """
+    sid = str(sheet_id or "").strip()
+    valid = [s["sheet_id"] for s in PILE_ABUTMENT_NAMED_SHEETS]
+    if sid in valid:
+        return sid
+    low = sid.lower()
+    if any(tok in low for tok in ("02_", "03_", "return", "dirt", "shaft", "wall", "stem", "wing", "corbel", "abutment_cap", "cap_rebar")):
+        return PILE_ABUTMENT_NAMED_SHEETS[1]["sheet_id"]
+    if low.startswith("01_") or any(tok in low for tok in ("pilecap", "pile_cap", "pile_and_pile", "footing", "pile")):
+        return PILE_ABUTMENT_NAMED_SHEETS[0]["sheet_id"]
+    return PILE_ABUTMENT_NAMED_SHEETS[0]["sheet_id"]
+
+
+def _map_pier_sheet_id_for_pile(sheet_id: str | None, comp_id: str | None = None) -> str:
+    """Canonical SSOT sheet-id mapper for Shared Pile Pier across Preview, Single DXF, PDF & Bundle Export.
+
+    - `01_*` / pilecap / pile_cap / footing / well (without pier shaft/cap tokens) -> Sheet 01
+    - `02_*` / `03_*` / wall_pier / pier_shaft / cutwater / piercap / pier_cap / column / hammer -> Sheet 02
+    - Empty/unknown with `comp_id in ('pier_rect', 'pier_circ', 'pier_cap')` -> Sheet 02; else Sheet 01.
+    """
+    sid = str(sheet_id or "").strip()
+    valid = [s["sheet_id"] for s in PILE_PIER_NAMED_SHEETS]
+    if sid in valid:
+        return sid
+    low = sid.lower()
+    cid = str(comp_id or "").strip().lower()
+    if any(tok in low for tok in ("02_", "03_", "wall_pier", "pier_shaft", "cutwater", "piercap", "pier_cap", "column", "hammer", "stepped")):
+        return PILE_PIER_NAMED_SHEETS[1]["sheet_id"]
+    if low.startswith("01_") or any(tok in low for tok in ("pilecap", "pile_cap", "pile_and_pile", "footing", "well", "foundation")):
+        return PILE_PIER_NAMED_SHEETS[0]["sheet_id"]
+    if cid in ("pier_rect", "pier_circ", "pier_cap"):
+        return PILE_PIER_NAMED_SHEETS[1]["sheet_id"]
+    return PILE_PIER_NAMED_SHEETS[0]["sheet_id"]
+
+
+def _call_with_supported_rebar_kwargs(
+    fn: Any,
+    *args: Any,
+    live_layers: list[dict[str, Any]] | None = None,
+    live_cover: float | None = None,
+    rebar_cfgs: dict[str, Any] | None = None,
+    **kwargs: Any,
+) -> Any:
+    """Safely forward `live_layers`, `live_cover`, `rebar_cfgs` only if accepted by `fn`'s signature."""
+    try:
+        sig = inspect.signature(fn)
+        params = sig.parameters
+        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if (has_varkw or "live_layers" in params) and live_layers is not None:
+            kwargs["live_layers"] = live_layers
+        if (has_varkw or "live_cover" in params) and live_cover is not None:
+            kwargs["live_cover"] = live_cover
+        if (has_varkw or "rebar_cfgs" in params) and rebar_cfgs is not None:
+            kwargs["rebar_cfgs"] = rebar_cfgs
+    except Exception:
+        pass
+    return fn(*args, **kwargs)
+
+
 def _merge_tbeam_live_overrides(
     live_params: dict[str, Any] | None = None,
     live_layers: list[dict[str, Any]] | None = None,
@@ -1203,11 +1286,17 @@ def get_pile_abutment_live_registry(
     app_res: dict[str, Any] | None = None,
     live_params: dict[str, Any] | None = None,
     overrides: dict[str, Any] | None = None,
+    live_layers: list[dict[str, Any]] | None = None,
+    live_cover: float | None = None,
+    rebar_cfgs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     ov = dict(live_params or {})
     if isinstance(overrides, dict):
         ov.update(overrides)
-    spec = build_pile_abutment_spec(app_P=app_P, app_res=app_res, overrides=ov)
+    spec = build_pile_abutment_spec(
+        app_P=app_P, app_res=app_res, overrides=ov,
+        live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs,
+    )
     reg = build_pile_abutment_bar_registry(spec)
     return {"ok": True, "component_id": "pile_abutment", "named_sheets": copy.deepcopy(PILE_ABUTMENT_NAMED_SHEETS), "registry": reg}
 
@@ -1218,13 +1307,26 @@ def export_pile_abutment_single_dxf(
     app_res: dict[str, Any] | None = None,
     live_params: dict[str, Any] | None = None,
     overrides: dict[str, Any] | None = None,
+    live_layers: list[dict[str, Any]] | None = None,
+    live_cover: float | None = None,
+    rebar_cfgs: dict[str, Any] | None = None,
 ) -> tuple[bytes, str]:
     ov = dict(live_params or {})
     if isinstance(overrides, dict):
         ov.update(overrides)
-    spec = build_pile_abutment_spec(app_P=app_P, app_res=app_res, overrides=ov)
-    valid_ids = {s["sheet_id"] for s in PILE_ABUTMENT_NAMED_SHEETS}
-    sid = sheet_id if sheet_id in valid_ids else PILE_ABUTMENT_NAMED_SHEETS[0]["sheet_id"]
+    if live_layers is None and not ov.get("layers"):
+        saved_ab_l, saved_ab_c = _resolve_saved_overlay_for_comp("abutment", bridge_comp="abutment")
+        saved_pc_l, saved_pc_c = _resolve_saved_overlay_for_comp("pile_cap", bridge_comp="foundation")
+        comb_saved = (saved_pc_l or []) + (saved_ab_l or [])
+        if comb_saved:
+            live_layers = comb_saved
+        if live_cover is None and saved_ab_c is not None:
+            live_cover = saved_ab_c
+    spec = build_pile_abutment_spec(
+        app_P=app_P, app_res=app_res, overrides=ov,
+        live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs,
+    )
+    sid = _map_abutment_sheet_id_for_pile(sheet_id)
     with tempfile.TemporaryDirectory(prefix="pab_dxf_") as td:
         out_p = Path(td) / f"{sid}.dxf"
         generate_single_pile_abutment_sheet(spec, sid, out_p)
@@ -1238,12 +1340,19 @@ def export_pile_abutment_native_pack_zip(
     live_params: dict[str, Any] | None = None,
     overrides: dict[str, Any] | None = None,
     include_white_pdfs: bool = False,
+    live_layers: list[dict[str, Any]] | None = None,
+    live_cover: float | None = None,
+    rebar_cfgs: dict[str, Any] | None = None,
 ) -> tuple[bytes, str, dict[str, Any]]:
     ov = dict(live_params or {})
     if isinstance(overrides, dict):
         ov.update(overrides)
     with tempfile.TemporaryDirectory(prefix="pab_pack_") as td:
-        summary = build_complete_pile_abutment_pack(Path(td), app_P=app_P, app_res=app_res, overrides=ov, render_previews=include_white_pdfs)
+        summary = build_complete_pile_abutment_pack(
+            Path(td), app_P=app_P, app_res=app_res, overrides=ov,
+            render_previews=include_white_pdfs,
+            live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs,
+        )
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
             rp = Path(summary["master_bar_registry"])
@@ -1263,11 +1372,23 @@ def get_pile_pier_live_registry(
     app_res: dict[str, Any] | None = None,
     live_params: dict[str, Any] | None = None,
     overrides: dict[str, Any] | None = None,
+    live_layers: list[dict[str, Any]] | None = None,
+    live_cover: float | None = None,
+    rebar_cfgs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     ov = dict(live_params or {})
     if isinstance(overrides, dict):
         ov.update(overrides)
-    spec = build_pile_pier_spec(app_P=app_P, app_res=app_res, overrides=ov)
+    if live_layers is not None and "layers" not in ov:
+        ov["layers"] = copy.deepcopy(live_layers)
+    if live_cover is not None and "cover_mm" not in ov:
+        ov["cover_mm"] = float(live_cover)
+    if isinstance(rebar_cfgs, dict) and "rebar_cfgs" not in ov:
+        ov["rebar_cfgs"] = rebar_cfgs
+    spec = _call_with_supported_rebar_kwargs(
+        build_pile_pier_spec, app_P=app_P, app_res=app_res, overrides=ov,
+        live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs,
+    )
     reg = build_pile_pier_bar_registry(spec)
     return {"ok": True, "component_id": "pile_pier", "named_sheets": copy.deepcopy(PILE_PIER_NAMED_SHEETS), "registry": reg}
 
@@ -1278,13 +1399,25 @@ def export_pile_pier_single_dxf(
     app_res: dict[str, Any] | None = None,
     live_params: dict[str, Any] | None = None,
     overrides: dict[str, Any] | None = None,
+    live_layers: list[dict[str, Any]] | None = None,
+    live_cover: float | None = None,
+    rebar_cfgs: dict[str, Any] | None = None,
+    comp_id: str | None = None,
 ) -> tuple[bytes, str]:
     ov = dict(live_params or {})
     if isinstance(overrides, dict):
         ov.update(overrides)
-    spec = build_pile_pier_spec(app_P=app_P, app_res=app_res, overrides=ov)
-    valid_ids = {s["sheet_id"] for s in PILE_PIER_NAMED_SHEETS}
-    sid = sheet_id if sheet_id in valid_ids else PILE_PIER_NAMED_SHEETS[0]["sheet_id"]
+    if live_layers is not None and "layers" not in ov:
+        ov["layers"] = copy.deepcopy(live_layers)
+    if live_cover is not None and "cover_mm" not in ov:
+        ov["cover_mm"] = float(live_cover)
+    if isinstance(rebar_cfgs, dict) and "rebar_cfgs" not in ov:
+        ov["rebar_cfgs"] = rebar_cfgs
+    spec = _call_with_supported_rebar_kwargs(
+        build_pile_pier_spec, app_P=app_P, app_res=app_res, overrides=ov,
+        live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs,
+    )
+    sid = _map_pier_sheet_id_for_pile(sheet_id, comp_id=comp_id)
     with tempfile.TemporaryDirectory(prefix="ppr_dxf_") as td:
         out_p = Path(td) / f"{sid}.dxf"
         generate_single_pile_pier_sheet(spec, sid, out_p)
@@ -1298,12 +1431,25 @@ def export_pile_pier_native_pack_zip(
     live_params: dict[str, Any] | None = None,
     overrides: dict[str, Any] | None = None,
     include_white_pdfs: bool = False,
+    live_layers: list[dict[str, Any]] | None = None,
+    live_cover: float | None = None,
+    rebar_cfgs: dict[str, Any] | None = None,
 ) -> tuple[bytes, str, dict[str, Any]]:
     ov = dict(live_params or {})
     if isinstance(overrides, dict):
         ov.update(overrides)
+    if live_layers is not None and "layers" not in ov:
+        ov["layers"] = copy.deepcopy(live_layers)
+    if live_cover is not None and "cover_mm" not in ov:
+        ov["cover_mm"] = float(live_cover)
+    if isinstance(rebar_cfgs, dict) and "rebar_cfgs" not in ov:
+        ov["rebar_cfgs"] = rebar_cfgs
     with tempfile.TemporaryDirectory(prefix="ppr_pack_") as td:
-        summary = build_complete_pile_pier_pack(Path(td), app_P=app_P, app_res=app_res, overrides=ov, render_previews=include_white_pdfs)
+        summary = _call_with_supported_rebar_kwargs(
+            build_complete_pile_pier_pack, Path(td), app_P=app_P, app_res=app_res, overrides=ov,
+            render_previews=include_white_pdfs,
+            live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs,
+        )
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
             rp = Path(summary["master_bar_registry"])
@@ -1334,12 +1480,19 @@ def export_complete_tbeam_bridge_zip(
 
     P = dict(app_P or {})
     P.setdefault("type", "tbeam")
-    n_spans = max(1, int(P.get("spans") or P.get("num_spans") or 1))
-    use_open_abut = "open" in str(P.get("foundAbut") or P.get("found") or "").lower() or "raft" in str(P.get("foundAbut") or P.get("found") or "").lower()
     ov_tb = _merge_tbeam_live_overrides(live_params, None, None, overrides)
     ov_sub = dict(live_params or {})
     if isinstance(overrides, dict):
         ov_sub.update(overrides)
+    geo3d_tb = ov_sub.get("geometry_3d") if isinstance(ov_sub.get("geometry_3d"), dict) else (app_res.get("geometry_3d") if isinstance(app_res, dict) and isinstance(app_res.get("geometry_3d"), dict) else None)
+    n_spans = _safe_n_spans(P, geo3d_tb)
+    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
+    _st_tb = resolve_bridge_3d_to_2d_state(
+        app_P=P, app_res=app_res, geometry_3d=geo3d_tb,
+        component_shapes=ov_sub.get("component_shapes") if isinstance(ov_sub.get("component_shapes"), dict) else None,
+        default_pier="wall", default_found="open",
+    )
+    use_open_abut = (not _is_pile_foundation_P(P, "foundAbut", app_res, geo3d_tb)) and (_st_tb["found_abut"] in ("open", "raft"))
 
     with tempfile.TemporaryDirectory(prefix="tbeam_full_") as td:
         td_p = Path(td)
@@ -1542,13 +1695,19 @@ def export_complete_composite_steel_bridge_zip(
 
     P = dict(app_P or {})
     P.setdefault("type", "splate")
-    n_spans = max(1, int(P.get("spans") or P.get("num_spans") or 3))
-    fa_str = str(P.get("foundAbut") or P.get("found") or "pile").lower()
-    use_open_abut = ("open" in fa_str or "raft" in fa_str) and "pile" not in fa_str
     ov_csg = _merge_composite_steel_live_overrides(live_params, None, None, overrides)
     ov_sub = dict(live_params or {})
     if isinstance(overrides, dict):
         ov_sub.update(overrides)
+    geo3d_csg = ov_sub.get("geometry_3d") if isinstance(ov_sub.get("geometry_3d"), dict) else (app_res.get("geometry_3d") if isinstance(app_res, dict) and isinstance(app_res.get("geometry_3d"), dict) else None)
+    n_spans = _safe_n_spans(P, geo3d_csg) if (P.get("spans") or P.get("num_spans") or geo3d_csg) else 3
+    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
+    _st_csg = resolve_bridge_3d_to_2d_state(
+        app_P=P, app_res=app_res, geometry_3d=geo3d_csg,
+        component_shapes=ov_sub.get("component_shapes") if isinstance(ov_sub.get("component_shapes"), dict) else None,
+        default_pier="wall", default_found="pile",
+    )
+    use_open_abut = (not _is_pile_foundation_P(P, "foundAbut", app_res, geo3d_csg)) and (_st_csg["found_abut"] in ("open", "raft"))
 
     with tempfile.TemporaryDirectory(prefix="csg_full_") as td:
         td_p = Path(td)
@@ -1639,13 +1798,16 @@ def export_abutment_single_dxf(
     live_layers: list[dict[str, Any]] | None = None,
     live_cover: float | None = None,
     overrides: dict[str, Any] | None = None,
+    rebar_cfgs: dict[str, Any] | None = None,
 ) -> tuple[bytes, str]:
     """Export one live Named 2D Native AutoCAD R2018 DXF (or 3D BIM DXF) for Abutment (Open/Raft AB-01 OR Shared Pile AB-02!)."""
     pile_ids = {s["sheet_id"] for s in PILE_ABUTMENT_NAMED_SHEETS}
-    if sheet_id in pile_ids or _is_pile_foundation_P(app_P, "foundAbut", app_res):
+    geo3d_ab = (overrides or {}).get("geometry_3d") if isinstance(overrides, dict) else (app_res.get("geometry_3d") if isinstance(app_res, dict) and isinstance(app_res.get("geometry_3d"), dict) else None)
+    if sheet_id in pile_ids or _is_pile_foundation_P(app_P, "foundAbut", app_res, geo3d_ab):
         return export_pile_abutment_single_dxf(
-            sheet_id=sheet_id if sheet_id in pile_ids else PILE_ABUTMENT_NAMED_SHEETS[0]["sheet_id"],
+            sheet_id=_map_abutment_sheet_id_for_pile(sheet_id),
             app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
+            live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs,
         )
     ov = _merge_abutment_live_overrides(live_params, live_layers, live_cover, overrides)
     spec = build_psc_abutment_spec(app_P=app_P, app_res=app_res, overrides=ov)
@@ -1667,11 +1829,15 @@ def export_abutment_native_pack_zip(
     live_cover: float | None = None,
     overrides: dict[str, Any] | None = None,
     include_white_pdfs: bool = False,
+    rebar_cfgs: dict[str, Any] | None = None,
 ) -> tuple[bytes, str, dict[str, Any]]:
     """Export live 100% variable-driven Abutment Pack (Open/Raft AB-01 OR Shared Pile AB-02!)."""
-    if _is_pile_foundation_P(app_P, "foundAbut", app_res):
+    geo3d_ab = (overrides or {}).get("geometry_3d") if isinstance(overrides, dict) else (app_res.get("geometry_3d") if isinstance(app_res, dict) and isinstance(app_res.get("geometry_3d"), dict) else None)
+    if _is_pile_foundation_P(app_P, "foundAbut", app_res, geo3d_ab):
         return export_pile_abutment_native_pack_zip(
-            app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides, include_white_pdfs=include_white_pdfs,
+            app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
+            include_white_pdfs=include_white_pdfs,
+            live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs,
         )
     ov = _merge_abutment_live_overrides(live_params, live_layers, live_cover, overrides)
     with tempfile.TemporaryDirectory(prefix="ab_pack_") as td:
@@ -1811,14 +1977,16 @@ def export_complete_15sheet_psc_bridge_zip(
         sum_lg = build_complete_psc_lgirder_pack(td_p / "01_lg", app_P=app_P, app_res=app_res, overrides=ov_lg, render_previews=include_white_pdfs)
         sum_xg = build_complete_cross_girder_pack(td_p / "02_xg", app_P=app_P, app_res=app_res, overrides=ov_xg, render_previews=include_white_pdfs)
         sum_ds = build_complete_deck_slab_pack(td_p / "03_ds", app_P=app_P, app_res=app_res, overrides=ov_ds, render_previews=include_white_pdfs)
-        use_pile_ab = _is_pile_foundation_P(app_P, "foundAbut", app_res)
+        geo3d_psc = ov_gd.get("geometry_3d") if isinstance(ov_gd.get("geometry_3d"), dict) else (app_res.get("geometry_3d") if isinstance(app_res, dict) and isinstance(app_res.get("geometry_3d"), dict) else None)
+        use_pile_ab = _is_pile_foundation_P(app_P, "foundAbut", app_res, geo3d_psc)
         if use_pile_ab:
             sum_ab = build_complete_pile_abutment_pack(td_p / "04_ab", app_P=app_P, app_res=app_res, overrides=ov_gd, render_previews=include_white_pdfs)
         else:
             sum_ab = build_complete_abutment_pack(td_p / "04_ab", app_P=app_P, app_res=app_res, overrides=ov_ab, render_previews=include_white_pdfs)
         n_sp = int(sum_gd["n_spans"])
-        include_pile_pier = n_sp > 1 and _is_pile_foundation_P(app_P, "foundPier", app_res)
-        sum_pr = build_complete_pile_pier_pack(td_p / "05_pr", app_P=app_P, app_res=app_res, overrides=ov_gd, render_previews=include_white_pdfs) if include_pile_pier else None
+        # v6.92.0: ALWAYS include Pier sheets for multi-span bridges (Pile, Open, Raft AND Well piers are all supported by pile_pier_parametric!)
+        include_pier = n_sp > 1
+        sum_pr = build_complete_pile_pier_pack(td_p / "05_pr", app_P=app_P, app_res=app_res, overrides=ov_gd, render_previews=include_white_pdfs) if include_pier else None
         include_eb = "elasto" in str((app_P or {}).get("bearingType") or (app_P or {}).get("bearing_style") or "").lower()
         sum_eb = build_complete_elastomeric_bearing_pack(td_p / "06_eb", app_P=app_P, app_res=app_res, overrides=ov_gd, render_previews=include_white_pdfs) if include_eb else None
 
@@ -2343,6 +2511,8 @@ def render_bundle_sheet_live_sync(
     res: dict[str, Any] | None = None,
     active_template_id: str | None = None,
     shape_cfg: dict[str, Any] | None = None,
+    geometry_3d: dict[str, Any] | None = None,
+    rebar_cfgs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Render one paired 2D sheet from a bundle using LIVE concrete + 3D rebar parameters.
 
@@ -2551,16 +2721,20 @@ def render_bundle_sheet_live_sync(
         }
 
     # Live Shared Pile + Pile Cap + Wall Abutment + Solid Return Wall + Dirt Wall (AB-02 + PF-01) — works for BOTH T-Girder & PSC!
-    if comp_id == "pile_abutment" or (comp_id == "abutment" and _is_pile_foundation_P(P, "foundAbut", res)):
-        valid_pab_ids = {s["sheet_id"] for s in PILE_ABUTMENT_NAMED_SHEETS}
-        pab_sid = str(sheet.get("sheet_id") or "")
-        if pab_sid not in valid_pab_ids:
-            # Map Open-Abutment sheet indices cleanly onto Pile-Abutment Sheet 1 (Pile+Cap) or Sheet 2 (Wall+Return+Dirt)
-            pab_sid = PILE_ABUTMENT_NAMED_SHEETS[1]["sheet_id"] if ("Return" in pab_sid or "Wall" in pab_sid or "02_" in pab_sid or "03_" in pab_sid) else PILE_ABUTMENT_NAMED_SHEETS[0]["sheet_id"]
+    geo3d_live = geometry_3d if isinstance(geometry_3d, dict) else (res.get("geometry_3d") if isinstance(res, dict) and isinstance(res.get("geometry_3d"), dict) else None)
+    if comp_id == "pile_abutment" or (comp_id == "abutment" and _is_pile_foundation_P(P, "foundAbut", res, geo3d_live)):
+        pab_sid = _map_abutment_sheet_id_for_pile(str(sheet.get("sheet_id") or ""))
         ov_pab = dict(live_params or {})
         if isinstance(shape_cfg, dict):
             ov_pab["component_shapes"] = shape_cfg
-        spec = build_pile_abutment_spec(app_P=P, app_res=res, overrides=ov_pab)
+        if isinstance(geo3d_live, dict):
+            ov_pab["geometry_3d"] = geo3d_live
+        spec = build_pile_abutment_spec(
+            app_P=P, app_res=res, overrides=ov_pab,
+            live_layers=visible_layers if visible_layers else None,
+            live_cover=live_cover if live_cover is not None else cover,
+            rebar_cfgs=rebar_cfgs,
+        )
         reg = build_pile_abutment_bar_registry(spec)
         with tempfile.TemporaryDirectory(prefix="pab_live_") as td:
             dxf_p = Path(td) / f"{pab_sid}.dxf"
@@ -2569,10 +2743,10 @@ def render_bundle_sheet_live_sync(
             stats = render_dxf_white_png_and_pdf(dxf_p, png_p, None)
             png_b64 = base64.b64encode(png_p.read_bytes()).decode("ascii") if png_p.is_file() else ""
         live_dims_pab = {
-            "Pile Cap (PG1/PG3)": f"{int(spec['L_pcap_LL']):,} (L-L) × {int(spec['W_pcap_TT']):,} (T-T) × {int(spec['D_pcap']):,} mm",
+            "Pile Cap (PG1)": f"{int(spec['L_pcap_LL']):,} (L-L) × {int(spec['W_pcap_TT']):,} (T-T) × {int(spec['D_pcap']):,} mm",
             "Bored Piles": f"{int(spec['n_piles'])} Nos ({int(spec['N_px'])}×{int(spec['N_py'])}) · {int(spec['D_pile'])}Ø × {int(spec['L_pile']):,} mm @ {int(spec['S_pile']):,} c/c",
-            "Wall Abutment & Flared Cap": f"Stem {int(spec['T_stem'])}×{int(spec['H_stem']):,} mm · Cap {int(spec['W_cap'])}×{int(spec['H_cap'])} mm",
-            "Dirt Wall & Return Walls": f"DW {int(spec['T_dirt'])}×{int(spec['H_dirt']):,} mm + Corbel · Return 2×{int(spec['T_ret'])}×{int(spec['L_ret']):,} mm",
+            "Abutment & Cap": f"{str(spec.get('abut_type') or 'wall').upper()} {int(spec['T_stem'])}×{int(spec['H_stem']):,} mm · {str(spec.get('abut_cap_profile') or 'curved').upper()} Cap {int(spec['W_cap'])}×{int(spec['H_cap'])} mm",
+            "Dirt Wall & Wing/Return": f"DW {int(spec['T_dirt'])}×{int(spec['H_dirt']):,} mm + Corbel · {str(spec.get('wing_wall_type') or 'return').upper()} {int(spec['T_ret'])}×{int(spec['L_ret']):,} mm",
             "Concrete / Steel / Covers": f"M{spec['fck']} / {spec['grade_steel']} · Covers {int(spec['cov_pile'])}/{int(spec['cov_pcap'])}/{int(spec['cov_wall'])} mm",
         }
         vol_pab = round((spec["L_pcap_LL"] * spec["W_pcap_TT"] * spec["D_pcap"] + spec["W_abut"] * spec["T_stem"] * spec["H_stem"]) / 1e9, 2)
@@ -2599,16 +2773,24 @@ def render_bundle_sheet_live_sync(
     # Live Shared Pile + Pile Cap + 3D-Synced Pier & Cap (PR-01 + PF-02) — works for ALL Pier Types & Bridges!
     if comp_id in ("pile_pier", "pier_rect", "pier_circ", "pier_cap", "pile_cap"):
         req_sid = str(sheet.get("sheet_id") or "")
-        if comp_id == "pile_cap" and req_sid == PILE_ABUTMENT_NAMED_SHEETS[0]["sheet_id"]:
+        if comp_id == "pile_cap" and (req_sid == PILE_ABUTMENT_NAMED_SHEETS[0]["sheet_id"] or "abutment" in req_sid.lower()):
+            pab_c_sid = _map_abutment_sheet_id_for_pile(req_sid)
             ov_pab_c = dict(live_params or {})
             if isinstance(shape_cfg, dict):
                 ov_pab_c["component_shapes"] = shape_cfg
-            spec = build_pile_abutment_spec(app_P=P, app_res=res, overrides=ov_pab_c)
+            if isinstance(geo3d_live, dict):
+                ov_pab_c["geometry_3d"] = geo3d_live
+            spec = build_pile_abutment_spec(
+                app_P=P, app_res=res, overrides=ov_pab_c,
+                live_layers=visible_layers if visible_layers else None,
+                live_cover=live_cover if live_cover is not None else cover,
+                rebar_cfgs=rebar_cfgs,
+            )
             reg = build_pile_abutment_bar_registry(spec)
             with tempfile.TemporaryDirectory(prefix="pcap_ab_live_") as td:
-                dxf_p = Path(td) / f"{req_sid}.dxf"
-                png_p = Path(td) / f"{req_sid}.png"
-                generate_single_pile_abutment_sheet(spec, req_sid, dxf_p)
+                dxf_p = Path(td) / f"{pab_c_sid}.dxf"
+                png_p = Path(td) / f"{pab_c_sid}.png"
+                generate_single_pile_abutment_sheet(spec, pab_c_sid, dxf_p)
                 stats = render_dxf_white_png_and_pdf(dxf_p, png_p, None)
                 png_b64 = base64.b64encode(png_p.read_bytes()).decode("ascii") if png_p.is_file() else ""
             live_dims_pr = {
@@ -2618,14 +2800,24 @@ def render_bundle_sheet_live_sync(
             tot_kg_pr = float(reg.get("total_steel_kg_per_abutment") or 0.0)
             vol_pr = round(spec["L_pcap_LL"] * spec["W_pcap_TT"] * spec["D_pcap"] / 1e9, 2)
         else:
-            valid_ppr_ids = {s["sheet_id"] for s in PILE_PIER_NAMED_SHEETS}
-            ppr_sid = req_sid if req_sid in valid_ppr_ids else (
-                PILE_PIER_NAMED_SHEETS[1]["sheet_id"] if comp_id in ("pier_rect", "pier_circ", "pier_cap") else PILE_PIER_NAMED_SHEETS[0]["sheet_id"]
-            )
+            ppr_sid = _map_pier_sheet_id_for_pile(req_sid, comp_id=comp_id)
             ov_ppr = dict(live_params or {})
             if isinstance(shape_cfg, dict):
                 ov_ppr["component_shapes"] = shape_cfg
-            spec = build_pile_pier_spec(app_P=P, app_res=res, overrides=ov_ppr)
+            if isinstance(geo3d_live, dict):
+                ov_ppr["geometry_3d"] = geo3d_live
+            if visible_layers:
+                ov_ppr.setdefault("layers", copy.deepcopy(visible_layers))
+            if live_cover is not None:
+                ov_ppr.setdefault("cover_mm", float(live_cover))
+            if isinstance(rebar_cfgs, dict):
+                ov_ppr.setdefault("rebar_cfgs", rebar_cfgs)
+            spec = _call_with_supported_rebar_kwargs(
+                build_pile_pier_spec, app_P=P, app_res=res, overrides=ov_ppr,
+                live_layers=visible_layers if visible_layers else None,
+                live_cover=live_cover if live_cover is not None else cover,
+                rebar_cfgs=rebar_cfgs,
+            )
             reg = build_pile_pier_bar_registry(spec)
             with tempfile.TemporaryDirectory(prefix="ppr_live_") as td:
                 dxf_p = Path(td) / f"{ppr_sid}.dxf"
@@ -3251,7 +3443,10 @@ def get_component_native_3d_rebar_cage(
             ov["component_shapes"] = shape_cfg
         if isinstance(geometry_3d, dict) and "geometry_3d" not in ov:
             ov["geometry_3d"] = geometry_3d
-        spec = build_pile_abutment_spec(app_P=app_P, app_res=app_res, overrides=ov)
+        spec = build_pile_abutment_spec(
+            app_P=app_P, app_res=app_res, overrides=ov,
+            live_layers=live_layers, live_cover=live_cover,
+        )
         cage = build_pile_abutment_3d_rebar_cage(spec)
         return {
             "ok": True,
@@ -3299,7 +3494,14 @@ def get_component_native_3d_rebar_cage(
             ov["component_shapes"] = shape_cfg
         if isinstance(geometry_3d, dict) and "geometry_3d" not in ov:
             ov["geometry_3d"] = geometry_3d
-        spec = build_pile_pier_spec(app_P=app_P, app_res=app_res, overrides=ov)
+        if live_layers is not None and "layers" not in ov:
+            ov["layers"] = copy.deepcopy(live_layers)
+        if live_cover is not None and "cover_mm" not in ov:
+            ov["cover_mm"] = float(live_cover)
+        spec = _call_with_supported_rebar_kwargs(
+            build_pile_pier_spec, app_P=app_P, app_res=app_res, overrides=ov,
+            live_layers=live_layers, live_cover=live_cover,
+        )
         cage = build_pile_pier_3d_rebar_cage(spec)
         return {
             "ok": True,

@@ -849,7 +849,7 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         curtail_share=0.50, cut_min=0.22, cut_max=0.34, cut_ratio=0.28,
         hook_type="90", stirrup_zone="zoned_3", allowed_dias=[20, 25, 28],
         concrete_grade="M35", cover=50,
-        desc="Optimized 14-T28 Layer-1 + curtailed over-pier Layer-2 (0.28L cut-off) + 10-T20 soffit U-bars + T12 4L stirrups for moderate-span caps.",
+        desc="Optimized 14-T28 Layer-1 + curtailed over-pier Layer-2 (0.28L cut-off) + 10-T20 soffit U-bars + T12 4L stirrups + bearing pedestal cages for moderate-span caps.",
         layers=[
             _ly("PC1", "main", "Top Cantilever Hogging Layer-1 U-Bars", "21 (U-Bar)", 28, "count", 14, "#ef4444"),
             _ly("PC2", "top_bar", "Top Layer-2 Over-Pier Curtailed (0.28L Cut-Off)", "00 (Straight)", 25, "count", 10, "#06b6d4"),
@@ -857,6 +857,7 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
             _ly("PC4", "tie", "4-Legged 3-Zone Closed 135° Stirrups", "51 (135° Tie)", 12, "spacing", 100, "#3b82f6", endPitchMm=100, midPitchMm=175, legs=4),
             _ly("PC5", "skin", "Both-Face Deep-Beam Side Crack-Control Bars", "00 (Straight)", 16, "count", 8, "#10b981"),
             _ly("PC6", "haunch", "Top Bearing Dispersion Bursting Mesh", "51 (135° Tie)", 10, "spacing", 100, "#a855f7"),
+            _ly("PC7", "ped_cage", "250 mm Bearing Pedestal Closed Bursting Cages", "51 (135° Tie)", 12, "spacing", 100, "#ec4899"),
         ],
     ),
     _tpl(
@@ -868,7 +869,7 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         curtail_share=0.0, cut_min=0.0, cut_max=0.0, cut_ratio=0.0,
         hook_type="135", stirrup_zone="zoned_3", allowed_dias=[25, 28, 32, 36],
         concrete_grade="M40", cover=50,
-        desc="Full-length 18-T32 + 12-T28 double hogging U-bars + 6-legged closed T16 @ 90/140 mm seismic stirrups + dense T12 bearing bursting mesh.",
+        desc="Full-length 18-T32 + 12-T28 double hogging U-bars + 6-legged closed T16 @ 90/140 mm seismic stirrups + dense T12 bearing bursting mesh + bearing pedestal cages.",
         layers=[
             _ly("PC1", "main", "Top Heavy Seismic Hogging Layer-1 U-Bars", "21 (U-Bar)", 32, "count", 18, "#ef4444"),
             _ly("PC2", "top_bar", "Top Heavy Full-Length Layer-2 Hogging U-Bars", "21 (U-Bar)", 28, "count", 12, "#06b6d4"),
@@ -876,6 +877,7 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
             _ly("PC4", "tie", "6-Legged 3-Zone Closed 135° Seismic Stirrups", "51 (135° Tie)", 16, "spacing", 90, "#3b82f6", endPitchMm=90, midPitchMm=140, legs=6),
             _ly("PC5", "skin", "Both-Face Heavy Deep-Beam Torsion Skin Bars", "00 (Straight)", 20, "count", 10, "#10b981"),
             _ly("PC6", "haunch", "Dense T12 Top Bearing Bursting Loop Mesh", "51 (135° Tie)", 12, "spacing", 80, "#a855f7"),
+            _ly("PC7", "ped_cage", "250 mm Bearing Pedestal Closed Bursting Cages", "51 (135° Tie)", 12, "spacing", 100, "#ec4899"),
         ],
     ),
     _tpl(
@@ -887,7 +889,7 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         curtail_share=0.0, cut_min=0.0, cut_max=0.0, cut_ratio=0.0,
         hook_type="90", stirrup_zone="zoned_3", allowed_dias=[20, 25, 28, 32],
         concrete_grade="M40", cover=50,
-        desc="Balanced portal-frame detailing with full-length top hogging over columns AND heavy 16-T28 bottom sagging steel between columns.",
+        desc="Balanced portal-frame detailing with full-length top hogging over columns, heavy 16-T28 bottom sagging steel between columns, and bearing pedestal cages.",
         layers=[
             _ly("PC1", "main", "Top Continuous Portal Hogging Layer-1 U-Bars", "21 (U-Bar)", 28, "count", 14, "#ef4444"),
             _ly("PC2", "top_bar", "Top Full-Length Portal Continuity Layer-2", "21 (U-Bar)", 25, "count", 10, "#06b6d4"),
@@ -895,6 +897,7 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
             _ly("PC4", "tie", "4-Legged 3-Zone Portal Shear Stirrups", "51 (135° Tie)", 16, "spacing", 100, "#3b82f6", endPitchMm=100, midPitchMm=150, legs=4),
             _ly("PC5", "skin", "Both-Face Deep-Beam Side Skin Bars", "00 (Straight)", 16, "count", 8, "#10b981"),
             _ly("PC6", "haunch", "Top Bearing Dispersion Bursting Mesh", "51 (135° Tie)", 10, "spacing", 100, "#a855f7"),
+            _ly("PC7", "ped_cage", "250 mm Bearing Pedestal Closed Bursting Cages", "51 (135° Tie)", 12, "spacing", 100, "#ec4899"),
         ],
     ),
     _tpl(
@@ -906,7 +909,7 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         curtail_share=0.0, cut_min=0.0, cut_max=0.0, cut_ratio=0.0,
         hook_type="90", stirrup_zone="zoned_3", allowed_dias=[16, 20, 25, 28, 32],
         concrete_grade="M35", cover=50,
-        desc="Dual-depth stepped-seat transition pier cap (shallow + deep span seat): 2-layer T25 high-bench hogging, Ld-anchored T25 low-bench hogging into raised bench, separate closed 135° stirrup cages on high & low benches, IRC:112 step-riser suspension hangers (PC8) + step-face U-hairpins (PC9), stepped side skin, and twin-row bearing pedestal cages.",
+        desc="Dual-depth stepped-seat transition pier cap (shallow + deep span seat): 2-layer T25 high-bench hogging, Ld-anchored T25 low-bench hogging into raised bench, separate closed 135° stirrup cages on high & low benches, IRC:112 step-riser suspension hangers (PC8) + step-face U-hairpins (PC9), stepped side skin, dual-bench top bearing dispersion mesh (PC6), and twin-row bearing pedestal cages (PC7).",
         default_params_override={
             "capL": 9200,
             "capW": 2600,
@@ -926,6 +929,7 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
             _ly("PC8", "step_hanger", "Step-Riser Vertical Suspension / Hanger Closed Stirrups (IRC:112)", "51 (135° Tie)", 16, "spacing", 125, "#f43f5e", endPitchMm=125, midPitchMm=125, legs=2),
             _ly("PC9", "step_u_bar", "Step-Face Horizontal Hairpin / U-Bars Anchoring Raised Shelf", "21 (U-Bar)", 16, "spacing", 150, "#a855f7"),
             _ly("PC5", "skin", "Both-Face Stepped Deep-Beam Side Crack-Control Skin Bars", "00 (Straight)", 16, "count", 10, "#10b981"),
+            _ly("PC6", "haunch", "Dual-Bench Top Bearing Dispersion / Stepped Seat Bursting Mesh", "51 (135° Tie)", 10, "spacing", 100, "#c084fc"),
             _ly("PC7", "ped_cage", "Twin-Row Stepped Bearing Pedestal Closed Bursting Cages", "51 (135° Tie)", 12, "spacing", 100, "#ec4899"),
         ],
     ),
@@ -942,13 +946,14 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         is_default=True, curtail_share=0.0, cut_min=0.0, cut_max=0.0, cut_ratio=0.0,
         hook_type="90", stirrup_zone="zoned_3", allowed_dias=[20, 25, 28, 32],
         concrete_grade="M35", cover=50,
-        desc="Complete IRC:SP:114 Ductile Wall Pier: 28-T25 perimeter verticals, 3-zone hinge outer ties, inner diamond ties, core cross-links, and base/cap anti-bursting grid.",
+        desc="Complete IRC:SP:114 Ductile Wall Pier: 28-T25 perimeter verticals, 3-zone hinge outer ties, segmented inner diamond ties, repeated core cross-links, base plastic-hinge confinement hoops, and top pier-to-cap anti-bursting grid.",
         layers=[
             _ly("M1", "main", "Perimeter Main Verticals (0.98% rho, Inward L)", "11 (L-Hook)", 25, "count", 28, "#ef4444"),
             _ly("T1", "tie", "Plastic-Hinge 3-Zone Outer Closed 135° Ties", "51 (135° Tie)", 12, "spacing", 90, "#3b82f6", endPitchMm=90, midPitchMm=150),
             _ly("T2", "diamond_tie", "Inner Overlapping 135° Seismic Diamond Ties", "51 (135° Tie)", 12, "spacing", 90, "#f59e0b", endPitchMm=90, midPitchMm=150),
             _ly("T3", "link", "Orthogonal 135° Seismic Core Cross-Links", "31 (Crosstie)", 12, "spacing", 90, "#10b981", endPitchMm=90, midPitchMm=150),
-            _ly("M2", "cap_grid", "Base Hinge & Cap-Interface Anti-Bursting Grid", "51 (135° Tie)", 12, "spacing", 100, "#a855f7"),
+            _ly("M2", "cap_grid", "Top Pier-to-Cap Interface Anti-Bursting Grid", "51 (135° Tie)", 12, "spacing", 100, "#a855f7"),
+            _ly("T4", "hinge_hoop", "Base Plastic-Hinge Extra Confinement Hoops (IRC:SP:114)", "51 (135° Tie)", 12, "spacing", 90, "#ec4899"),
         ],
     ),
     _tpl(
@@ -977,12 +982,14 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         curtail_share=0.0, cut_min=0.0, cut_max=0.0, cut_ratio=0.0,
         hook_type="135", stirrup_zone="zoned_3", allowed_dias=[25, 28, 32],
         concrete_grade="M40", cover=50,
-        desc="32-T28 heavy perimeter cage confined by tight T16 @ 75/125 mm outer ties + T12 @ 75 mm hinge diamond ties & orthogonal cross-links.",
+        desc="32-T28 heavy perimeter cage confined by tight T16 @ 75/125 mm outer ties + T12 @ 75 mm segmented hinge diamond ties, repeated cross-links, base plastic-hinge hoops, and top pier-to-cap anti-bursting grid.",
         layers=[
             _ly("M1", "main", "Heavy Seismic Perimeter Verticals (Inward L)", "11 (L-Hook)", 28, "count", 32, "#ef4444"),
             _ly("T1", "tie", "Tight 75mm Hinge Zone T16 Outer Closed Ties", "51 (135° Tie)", 16, "spacing", 75, "#3b82f6", endPitchMm=75, midPitchMm=125),
             _ly("T2", "diamond_tie", "Tight 75mm Inner Seismic Diamond Ties", "51 (135° Tie)", 12, "spacing", 75, "#f59e0b", endPitchMm=75, midPitchMm=125),
             _ly("T3", "link", "Tight 75mm Orthogonal Seismic Cross-Links", "31 (Crosstie)", 12, "spacing", 75, "#10b981", endPitchMm=75, midPitchMm=125),
+            _ly("M2", "cap_grid", "Top Pier-to-Cap Interface Anti-Bursting Grid", "51 (135° Tie)", 12, "spacing", 85, "#a855f7"),
+            _ly("T4", "hinge_hoop", "Base Plastic-Hinge Extra Confinement Hoops (IRC:SP:114)", "51 (135° Tie)", 12, "spacing", 75, "#ec4899"),
         ],
     ),
     _tpl(
@@ -1049,12 +1056,13 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         curtail_share=0.0, cut_min=0.0, cut_max=0.0, cut_ratio=0.0,
         hook_type="135", stirrup_zone="zoned_3", allowed_dias=[25, 28, 32, 36],
         concrete_grade="M40", cover=50,
-        desc="28-T32 heavy outer ring + 16-T20 inner ring + tight T16 @ 75/125 mm helical spiral + dense diamond core ties for Seismic Zone IV/V.",
+        desc="28-T32 heavy outer ring + 16-T20 inner ring + tight T16 @ 75/125 mm helical spiral + dense diamond core ties + plastic-hinge confinement hoops for Seismic Zone IV/V.",
         layers=[
             _ly("M1", "main", "Heavy Seismic Outer Radial Verticals (L-Hook)", "11 (L-Hook)", 32, "count", 28, "#ef4444"),
             _ly("M2", "inner_ring", "Heavy Seismic Inner Core Vertical Ring", "00 (Straight)", 20, "count", 16, "#f59e0b"),
             _ly("T1", "tie", "Tight 75mm Hinge T16 Confining Helical Spiral", "77 (Helical)", 16, "spacing", 75, "#3b82f6", endPitchMm=75, midPitchMm=125),
             _ly("T2", "diamond_tie", "Dense Internal Core 135° Diamond Ties", "51 (135° Tie)", 12, "spacing", 85, "#10b981", endPitchMm=85, midPitchMm=150),
+            _ly("T3", "hinge_hoop", "Plastic-Hinge Extra Master Confinement Hoops", "51 (135° Tie)", 12, "spacing", 85, "#a855f7"),
         ],
     ),
     _tpl(
@@ -1089,8 +1097,8 @@ BUILTIN_REBAR_CATALOG: list[dict[str, Any]] = [
         layers=[
             _ly("F1", "main", "Bottom X-Dir Heavy Main U-Mat (Strut-Tie)", "21 (U-Bar)", 28, "spacing", 125, "#ef4444"),
             _ly("F2", "deck_tr", "Bottom Y-Dir Heavy Main U-Mat (Strut-Tie)", "21 (U-Bar)", 28, "spacing", 125, "#f59e0b"),
-            _ly("F3", "curtailed", "Top X-Dir Uplift & Shrinkage U-Mat", "21 (U-Bar)", 20, "spacing", 150, "#a855f7"),
-            _ly("F4", "top_bar", "Top Y-Dir Uplift & Shrinkage U-Mat", "21 (U-Bar)", 20, "spacing", 150, "#ec4899"),
+            _ly("F3", "curtailed", "Top X-Dir Uplift & Shrinkage U-Mat", "21 (U-Bar)", 20, "spacing", 125, "#a855f7"),
+            _ly("F4", "top_bar", "Top Y-Dir Uplift & Shrinkage U-Mat", "21 (U-Bar)", 20, "spacing", 125, "#ec4899"),
             _ly("F5", "link", "Side-Face Perimeter Bursting & Shrinkage Binders", "51 (135° Tie)", 16, "spacing", 150, "#06b6d4"),
             _ly("F6", "chair_link", "Vertical Mat-Support & Punching Shear Chairs", "31 (Crosstie)", 12, "spacing", 300, "#84cc16"),
             _ly("PP1", "skin", "Bored Pile Main Longitudinal Bars (Full Depth + Cap Hook)", "11 (L-Hook)", 25, "count", 20, "#10b981"),

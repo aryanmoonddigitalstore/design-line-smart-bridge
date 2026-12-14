@@ -52,11 +52,11 @@ def _layer_for_role(role: str, is_custom: bool = False, color_role: str = "") ->
     if cr == "main":
         return "REBAR_MAIN"
     r = str(role or "main").lower()
-    if r in ("tie", "diamond_tie", "link", "stirrup", "spiral"):
+    if r in ("tie", "tie_high", "tie_low", "step_hanger", "hinge_hoop", "ped_cage", "diamond_tie", "link", "stirrup", "spiral"):
         return "REBAR_STIRRUP"
     if r in ("top_bar", "deck_cont"):
         return "REBAR_TOP_DASH"
-    if r in ("curtailed", "inner_ring", "sec", "dist"):
+    if r in ("curtailed", "inner_ring", "sec", "dist", "step_u_bar"):
         return "REBAR_SEC"
     if r in ("skin", "haunch", "cb_loop"):
         return "REBAR_SKIN"
@@ -103,12 +103,12 @@ def _shape_poly_for_group(ge: dict[str, Any]) -> tuple[str, list[tuple[float, fl
         return "SH_12_DOUBLE_L_U", [
             (0.24, 0.72), (0.12, 0.72), (0.12, 0.44), (0.88, 0.44), (0.88, 0.72), (0.76, 0.72),
         ]
-    if role in ("tie", "stirrup", "link") or sh in ("51", "52", "56"):
+    if role in ("tie", "tie_high", "tie_low", "step_hanger", "hinge_hoop", "ped_cage", "stirrup", "link") or sh in ("51", "52", "56"):
         return "SH_51_CLOSED_STIRRUP_135", [
             (0.28, 0.68), (0.18, 0.82), (0.82, 0.82), (0.82, 0.18),
             (0.18, 0.18), (0.18, 0.82), (0.32, 0.72),
         ]
-    if sh in ("21", "26", "31") or "u-bar" in desc or "u bar" in desc or "double" in desc or "hook" in desc:
+    if role == "step_u_bar" or sh in ("21", "26", "31") or "u-bar" in desc or "u bar" in desc or "double" in desc or "hook" in desc:
         return "SH_21_DEEP_U_CAP", [(0.14, 0.74), (0.14, 0.26), (0.86, 0.26), (0.86, 0.74)]
     if sh in ("11", "15") or "l-bar" in desc or "l bar" in desc:
         return "SH_11_L_BEND", [(0.18, 0.82), (0.18, 0.24), (0.84, 0.24)]
@@ -344,12 +344,166 @@ def evaluate_bridge_active_rebar_for_gfc(
     if btype in ("tbeam", "psci", "splate", "sbox") and not _user_chose("deck_slab"):
         girder_deck_default = "SL-06"
 
+    def _reshape_pier_rect_cutwater_eval(ev: dict[str, Any], prms: dict[str, Any], cov: float) -> None:
+        """Conformally reshape `pier_rect` 3D rebar polylines to match `semicircular` or 60° `pointed` cutwater noses."""
+        cw = str(prms.get("pier_wall_cutwater") or "").strip().lower()
+        if cw not in ("semicircular", "pointed"):
+            return
+        bx = max(600.0, float(prms.get("bx") or 4500.0))
+        by = max(400.0, float(prms.get("by") or 1200.0))
+        rt = 0.5 * by
+        hw_l = max(250.0, 0.5 * (bx - by))
+        cov_in = max(35.0, float(cov or 50.0))
+        r_in = max(60.0, rt - cov_in)
+        nose = rt * 1.45
+
+        def _build_loop(c_off: float) -> tuple[list[tuple[float, float]], float, float]:
+            r_c = max(40.0, rt - c_off)
+            if cw == "pointed":
+                l_sl = math.hypot(rt, nose)
+                u_sh = max(60.0, hw_l - c_off * (l_sl - nose) / max(1.0, rt))
+                u_ap = max(u_sh + 40.0, hw_l + nose - c_off * l_sl / max(1.0, rt))
+                pts = [
+                    (u_ap, 0.0),
+                    (u_sh, r_c),
+                    (-u_sh, r_c),
+                    (-u_ap, 0.0),
+                    (-u_sh, -r_c),
+                    (u_sh, -r_c),
+                    (u_ap, 0.0),
+                ]
+                return pts, u_sh, u_ap
+            # Semicircular stadium loop starting at right apex (+hw_l + r_c, 0)
+            pts: list[tuple[float, float]] = []
+            n_arc = 12
+            for k in range(n_arc + 1):
+                a = 0.0 + (0.5 * math.pi) * k / n_arc
+                pts.append((hw_l + r_c * math.cos(a), r_c * math.sin(a)))
+            for k in range(n_arc + 1):
+                a = 0.5 * math.pi + math.pi * k / n_arc
+                pts.append((-hw_l + r_c * math.cos(a), r_c * math.sin(a)))
+            for k in range(1, n_arc + 1):
+                a = -0.5 * math.pi + (0.5 * math.pi) * k / n_arc
+                pts.append((hw_l + r_c * math.cos(a), r_c * math.sin(a)))
+            return pts, hw_l, hw_l + r_c
+
+        tie_loop, u_sh_in, u_ap_in = _build_loop(cov_in)
+
+        def _sample_loop_with_normals(loop_pts: list[tuple[float, float]], n_pts: int) -> list[tuple[float, float, float, float]]:
+            segs: list[tuple[float, float, float, float, float]] = []
+            tot_len = 0.0
+            for idx in range(len(loop_pts) - 1):
+                x0, y0 = loop_pts[idx]
+                x1, y1 = loop_pts[idx + 1]
+                ds_seg = math.hypot(x1 - x0, y1 - y0)
+                if ds_seg > 1e-6:
+                    segs.append((x0, y0, x1, y1, ds_seg))
+                    tot_len += ds_seg
+            if not segs or tot_len <= 1e-6 or n_pts <= 0:
+                return []
+            res_pts: list[tuple[float, float, float, float]] = []
+            for k in range(n_pts):
+                target = (tot_len * k) / float(n_pts)
+                acc = 0.0
+                for x0, y0, x1, y1, ds_seg in segs:
+                    if acc + ds_seg >= target - 1e-6:
+                        frac = max(0.0, min(1.0, (target - acc) / ds_seg))
+                        px = x0 + frac * (x1 - x0)
+                        py = y0 + frac * (y1 - y0)
+                        # Loop is CCW -> inward normal points left of segment vector: (-dy/ds, +dx/ds)
+                        nx = -(y1 - y0) / ds_seg
+                        ny = (x1 - x0) / ds_seg
+                        # At pointed/curved nose apex (|py| near 0, |px| past shoulder), hook straight inward along X-axis!
+                        if abs(px) > u_sh_in - 10.0 and abs(py) < 0.35 * r_in:
+                            nx = -1.0 if px > 0.0 else 1.0
+                            ny = 0.0
+                        res_pts.append((px, py, nx, ny))
+                        break
+                    acc += ds_seg
+            return res_pts
+
+        for ge in (ev.get("groups_eval") or []):
+            if not isinstance(ge, dict):
+                continue
+            polys = ge.get("polylines_3d_mm") or []
+            if not polys:
+                continue
+            role = str(ge.get("role") or "").lower()
+            dia = float(ge.get("dia_mm") or 16.0)
+            if role == "main":
+                bar_loop, _, _ = _build_loop(cov_in + 12.0 + 0.5 * dia)
+                n_bars = len(polys)
+                placed = _sample_loop_with_normals(bar_loop, n_bars)
+                if len(placed) == n_bars:
+                    new_polys: list[list[list[float]]] = []
+                    hk_len = min(220.0, max(100.0, r_in * 0.42))
+                    for pl, (px, py, nx, ny) in zip(polys, placed):
+                        zs = [float(pt[2]) for pt in pl]
+                        z_bot = min(zs)
+                        z_top = max(zs)
+                        if len(pl) >= 4:
+                            new_polys.append([
+                                [round(px + nx * hk_len, 1), round(py + ny * hk_len, 1), round(z_bot, 1)],
+                                [round(px, 1), round(py, 1), round(z_bot, 1)],
+                                [round(px, 1), round(py, 1), round(z_top, 1)],
+                                [round(px + nx * hk_len, 1), round(py + ny * hk_len, 1), round(z_top, 1)],
+                            ])
+                        else:
+                            new_polys.append([
+                                [round(px, 1), round(py, 1), round(z_bot, 1)],
+                                [round(px, 1), round(py, 1), round(z_top, 1)],
+                            ])
+                    ge["polylines_3d_mm"] = new_polys
+            elif role in ("tie", "cap_grid", "hinge_hoop"):
+                new_polys = []
+                for pl in polys:
+                    z_mid = sum(float(pt[2]) for pt in pl) / max(1, len(pl))
+                    new_polys.append([[round(px, 1), round(py, 1), round(z_mid, 1)] for px, py in tie_loop])
+                ge["polylines_3d_mm"] = new_polys
+            elif role == "diamond_tie":
+                x_lim = max(80.0, u_sh_in - 20.0)
+                y_lim = max(40.0, r_in - 20.0)
+                new_polys = []
+                for pl in polys:
+                    new_polys.append([
+                        [round(max(-x_lim, min(x_lim, float(pt[0]))), 1), round(max(-y_lim, min(y_lim, float(pt[1]))), 1), round(float(pt[2]), 1)]
+                        for pt in pl
+                    ])
+                ge["polylines_3d_mm"] = new_polys
+            elif role == "link":
+                x_core = max(80.0, u_sh_in - 60.0)
+                x_long = max(120.0, u_ap_in - 45.0)
+                y_lim = max(40.0, r_in - 15.0)
+                new_polys = []
+                for pl in polys:
+                    xs = [float(pt[0]) for pt in pl]
+                    ys = [float(pt[1]) for pt in pl]
+                    dx_s = max(xs) - min(xs)
+                    dy_s = max(ys) - min(ys)
+                    if dx_s > dy_s * 1.3:
+                        # Longitudinal link along X
+                        new_polys.append([
+                            [round(max(-x_long, min(x_long, float(pt[0]))), 1), round(max(-y_lim, min(y_lim, float(pt[1]))), 1), round(float(pt[2]), 1)]
+                            for pt in pl
+                        ])
+                    else:
+                        # Transverse cross-link across Y -> scale X smoothly into straight core [-x_core, +x_core]
+                        x_mid = 0.5 * (min(xs) + max(xs))
+                        if abs(x_mid) <= x_core + 10.0:
+                            new_polys.append([
+                                [round(max(-x_core, min(x_core, float(pt[0]))), 1), round(max(-y_lim, min(y_lim, float(pt[1]))), 1), round(float(pt[2]), 1)]
+                                for pt in pl
+                            ])
+                if new_polys:
+                    ge["polylines_3d_mm"] = new_polys
+
     def _eval_one(
         comp_key: str,
         studio_comp: str,
         params_mm: dict[str, Any],
         max_vis: int = 180,
         cfg_comp_key: str | None = None,
+        preferred_template_id: str | None = None,
     ) -> None:
         try:
             lookup_key = cfg_comp_key or comp_key
@@ -363,12 +517,34 @@ def evaluate_bridge_active_rebar_for_gfc(
                 params_mm,
                 user_tpl_cfg=user_tpl_cfg,
                 payload_rebar_templates=eff_tpls,
+                preferred_template_id=preferred_template_id,
             )
+            # If stepped pier cap (`PC-05` preferred) resolved to a flat saved store default without stepped roles,
+            # upgrade to `PC-05` unless the user explicitly selected a template for this session payload.
+            if comp_key == "pier_cap" and preferred_template_id == "PC-05" and sgroups:
+                _explicit_sess = bool(
+                    (isinstance(user_tpl_cfg, dict) and user_tpl_cfg.get(lookup_key))
+                    or (isinstance(payload_tpls, dict) and isinstance(payload_tpls.get(lookup_key), dict) and str((payload_tpls.get(lookup_key) or {}).get("mode") or "auto") != "auto")
+                )
+                _has_step_roles = any(str(g.get("role") or "").lower() in ("main_high", "main_low", "step_hanger") for g in sgroups if isinstance(g, dict))
+                if not _explicit_sess and not _has_step_roles:
+                    eff_st = dict(payload_tpls or {})
+                    eff_st[lookup_key] = {"mode": "manual", "templateId": "PC-05"}
+                    prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
+                        studio_comp,
+                        lookup_key,
+                        params_mm,
+                        user_tpl_cfg=user_tpl_cfg,
+                        payload_rebar_templates=eff_st,
+                        preferred_template_id="PC-05",
+                    )
             if eff_tpls is not payload_tpls:
                 tpl_lbl = f"Built-in Default ({girder_deck_default}) - girder deck, transverse main bars"
             if not sgroups:
                 return
             ev = evaluate_spray_groups_3d(studio_comp, prms, cov, sgroups, max_vis_per_instance=max_vis)
+            if studio_comp == "pier_rect":
+                _reshape_pier_rect_cutwater_eval(ev, prms, cov)
             ge_list = ev.get("groups_eval") or []
             custom_marks = [str(g.get("mark") or "") for g in ge_list if _is_custom_group(g) and g.get("mark")]
             out[comp_key] = {
@@ -494,14 +670,38 @@ def evaluate_bridge_active_rebar_for_gfc(
 
     # 3. Pier Cap & Pier Shaft
     if ctx.n_spans >= 2 and btype != "boxb":
+        _p_meta_vals = [pm for pm in (getattr(ctx, "pier_site_meta", None) or {}).values() if isinstance(pm, dict)]
+        _gov_pm = next(
+            (pm for pm in _p_meta_vals if bool(pm.get("is_stepped_cap")) or float(pm.get("cap_step_mm") or 0.0) > 10.0),
+            (_p_meta_vals[0] if _p_meta_vals else {}),
+        )
+        _cap_step_h = max(0.0, float(_gov_pm.get("cap_step_mm") or 0.0)) if (bool(_gov_pm.get("is_stepped_cap")) or float(_gov_pm.get("cap_step_mm") or 0.0) > 10.0) else 0.0
+        _step_side = str(_gov_pm.get("step_side") or "left").strip().lower()
+        if _step_side not in ("left", "right"):
+            _step_side = "left"
+        _base_ped_h = max(120.0, float(getattr(ctx, "ped_thk_mm", 350) or 350.0))
+        _ped_hl = max(120.0, float(_gov_pm.get("ped_h_left_mm") or _base_ped_h))
+        _ped_hr = max(120.0, float(_gov_pm.get("ped_h_right_mm") or _base_ped_h))
+        _twin_off = max(0.0, float(getattr(ctx, "pier_twin_offset_mm", 0.0) or 0.0))
+        _pc_prof = str(getattr(ctx, "pier_cap_profile", "curved") or "curved").strip().lower()
+        _pc_geo: dict[str, Any] = {
+            "capL": float(ctx.pier_cap_l_trans_mm or (W - 600.0)),
+            "capW": float(ctx.pier_cap_w_long_mm or 2100.0),
+            "capD": float(ctx.pier_cap_h_mm or 1350.0),
+            "capStepH": _cap_step_h,
+            "stepSide": _step_side,
+            "pedHL": _ped_hl,
+            "pedHR": _ped_hr,
+            "pierTwinOff": _twin_off,
+            "pier_cap_profile": _pc_prof,
+            "nGirders": int(getattr(ctx, "n_girders", 3) or 3),
+            "girderYmm": list(getattr(ctx, "girder_y_mm", None) or []),
+        }
         _eval_one(
             "pier_cap",
             "pier_cap",
-            {
-                "capL": float(ctx.pier_cap_l_trans_mm or (W - 600.0)),
-                "capW": float(ctx.pier_cap_w_long_mm or 2100.0),
-                "capD": float(ctx.pier_cap_h_mm or 1350.0),
-            },
+            _pc_geo,
+            preferred_template_id="PC-05" if _cap_step_h > 10.0 else None,
         )
         if str(ctx.pier_type).lower() in ("wall", "hammer", "pylon"):
             _eval_one(
@@ -511,6 +711,9 @@ def evaluate_bridge_active_rebar_for_gfc(
                     "bx": float(ctx.pier_wall_w_mm or 4500.0),
                     "by": float(ctx.pier_wall_t_mm or 1200.0),
                     "hz": float(ctx.pier_shaft_h_mm or 6000.0),
+                    "pier_wall_cutwater": str(getattr(ctx, "pier_wall_cutwater", "semicircular") or "semicircular").strip().lower(),
+                    "pier_type": str(ctx.pier_type or "wall").strip().lower(),
+                    "pier_cap_profile": _pc_prof,
                 },
             )
         else:
@@ -704,7 +907,9 @@ def slice_live_rebar_section_into_vp(
     for ge in (live_entry["eval"].get("groups_eval") or []):
         if not isinstance(ge, dict):
             continue
-        sd = str(((ge.get("spray_spec") or {}).get("sub_domain")) or "").lower()
+        sd = str(((ge.get("spray_spec") or {}).get("sub_domain")) or ge.get("sub_domain") or "").lower()
+        if not sd and str(ge.get("role") or "").lower() == "ped_cage":
+            sd = "pedestals"
         if excl and sd in excl:
             continue
         if only is not None and sd not in only:
@@ -869,7 +1074,9 @@ def project_live_rebar_elevation_into_vp(
     for ge in (live_entry["eval"].get("groups_eval") or []):
         if not isinstance(ge, dict):
             continue
-        sd = str(((ge.get("spray_spec") or {}).get("sub_domain")) or "").lower()
+        sd = str(((ge.get("spray_spec") or {}).get("sub_domain")) or ge.get("sub_domain") or "").lower()
+        if not sd and str(ge.get("role") or "").lower() == "ped_cage":
+            sd = "pedestals"
         if excl and sd in excl:
             continue
         if only is not None and sd not in only:
@@ -889,7 +1096,7 @@ def project_live_rebar_elevation_into_vp(
         role = str(ge.get("role") or "main").lower()
         lyr = _layer_for_role(role, is_custom=is_cust, color_role=str(d2d.get("color_role") or ""))
         mk = str(ge.get("mark") or "").upper()
-        is_tie = role in ("tie", "diamond_tie", "link", "stirrup", "spiral") or (use_d2d_e and str(d2d_ve.get("repr") or "").lower() == "zone_range")
+        is_tie = role in ("tie", "tie_high", "tie_low", "step_hanger", "hinge_hoop", "ped_cage", "diamond_tie", "link", "stirrup", "spiral") or (use_d2d_e and str(d2d_ve.get("repr") or "").lower() == "zone_range")
 
         # Filter polylines to the target member slice (e.g. one girder web)
         valid_polys: list[list[Any]] = []

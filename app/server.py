@@ -110,6 +110,15 @@ async def cloud_multi_user_gate(request: Request, call_next: Any) -> Response:
         if scope_token is not None:
             from app.cloud_user_context import reset_cloud_user_scope
             reset_cloud_user_scope(scope_token)
+@app.middleware("http")
+async def static_no_stale_cache_headers(request: Request, call_next: Any) -> Response:
+    """Prevent stale pre-update JS/CSS browser cache on /static/* assets."""
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
+
+
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 app.mount("/runs", StaticFiles(directory=str(RUNS_DIR)), name="runs")
 app.mount("/gfc-sheets", StaticFiles(directory=str(GENERATED_GFC_DIR)), name="gfc_sheets")
@@ -250,12 +259,12 @@ def serve_index(request: Request) -> HTMLResponse:
         return HTMLResponse(
             content=cloud_auth.render_cloud_login_page(),
             media_type="text/html",
-            headers={"Cache-Control": "no-store, no-cache"},
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
         )
     return HTMLResponse(
         content=build_wrapped_html(),
         media_type="text/html",
-        headers={"Cache-Control": "no-cache"},
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
     )
 
 
@@ -1469,12 +1478,27 @@ def api_export_template_bundle_zip(bundle_id: str) -> StreamingResponse:
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+def _extract_export_overrides(p: dict[str, Any]) -> dict[str, Any]:
+    """Extract overrides + live `component_shapes`/`shape_cfg`, `geometry_3d` & `rebar_cfgs` uniformly across all export routes."""
+    ov = dict(p.get("overrides")) if isinstance(p.get("overrides"), dict) else {}
+    if isinstance(p.get("component_shapes"), dict):
+        ov["component_shapes"] = p["component_shapes"]
+    elif isinstance(p.get("shape_cfg"), dict):
+        ov["component_shapes"] = p["shape_cfg"]
+    if isinstance(p.get("geometry_3d"), dict):
+        ov["geometry_3d"] = p["geometry_3d"]
+    if isinstance(p.get("rebar_cfgs"), dict):
+        ov["rebar_cfgs"] = p["rebar_cfgs"]
+    return ov
+
+
 @app.post("/api/template-bundles/{bundle_id}/render-live-2d")
 def api_render_bundle_live_2d(bundle_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Render one Paired 2D Sheet using LIVE 3D concrete & rebar parameters (100% auto-sync)."""
     try:
         from app.component_template_bundle import render_bundle_sheet_live_sync
         p = payload or {}
+        shp = p.get("component_shapes") if isinstance(p.get("component_shapes"), dict) else (p.get("shape_cfg") if isinstance(p.get("shape_cfg"), dict) else None)
         return render_bundle_sheet_live_sync(
             bundle_id=bundle_id,
             sheet_id=str(p.get("sheet_id") or "SH1"),
@@ -1484,7 +1508,9 @@ def api_render_bundle_live_2d(bundle_id: str, payload: dict[str, Any]) -> dict[s
             P=p.get("P") if isinstance(p.get("P"), dict) else None,
             res=p.get("res") if isinstance(p.get("res"), dict) else None,
             active_template_id=str(p.get("active_template_id") or "") or None,
-            shape_cfg=p.get("shape_cfg") if isinstance(p.get("shape_cfg"), dict) else None,
+            shape_cfg=shp,
+            geometry_3d=p.get("geometry_3d") if isinstance(p.get("geometry_3d"), dict) else None,
+            rebar_cfgs=p.get("rebar_cfgs") if isinstance(p.get("rebar_cfgs"), dict) else None,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1515,7 +1541,7 @@ def api_psc_lgirder_bar_registry(payload: dict[str, Any]) -> dict[str, Any]:
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1534,7 +1560,7 @@ def api_psc_lgirder_export_sheet_dxf(payload: dict[str, Any]) -> StreamingRespon
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
         )
         return StreamingResponse(
             io.BytesIO(raw),
@@ -1557,7 +1583,7 @@ def api_psc_lgirder_export_native_zip(payload: dict[str, Any]) -> StreamingRespo
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
         return StreamingResponse(
@@ -1584,7 +1610,7 @@ def api_cross_girder_bar_registry(payload: dict[str, Any]) -> dict[str, Any]:
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1603,7 +1629,7 @@ def api_cross_girder_export_sheet_dxf(payload: dict[str, Any]) -> StreamingRespo
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
         )
         return StreamingResponse(
             io.BytesIO(raw),
@@ -1626,7 +1652,7 @@ def api_cross_girder_export_native_zip(payload: dict[str, Any]) -> StreamingResp
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
         return StreamingResponse(
@@ -1653,7 +1679,7 @@ def api_solid_slab_bar_registry(payload: dict[str, Any]) -> dict[str, Any]:
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1672,7 +1698,7 @@ def api_solid_slab_export_sheet_dxf(payload: dict[str, Any]) -> StreamingRespons
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
         )
         return StreamingResponse(
             io.BytesIO(raw),
@@ -1695,7 +1721,7 @@ def api_solid_slab_export_native_zip(payload: dict[str, Any]) -> StreamingRespon
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
         return StreamingResponse(
@@ -1718,7 +1744,7 @@ def api_psc_superstructure_export_full_pack_zip(payload: dict[str, Any]) -> Stre
             app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
         return StreamingResponse(
@@ -1745,7 +1771,7 @@ def api_abutment_bar_registry(payload: dict[str, Any]) -> dict[str, Any]:
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1764,7 +1790,8 @@ def api_abutment_export_sheet_dxf(payload: dict[str, Any]) -> StreamingResponse:
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
+            rebar_cfgs=p.get("rebar_cfgs") if isinstance(p.get("rebar_cfgs"), dict) else None,
         )
         return StreamingResponse(
             io.BytesIO(raw),
@@ -1787,8 +1814,9 @@ def api_abutment_export_native_zip(payload: dict[str, Any]) -> StreamingResponse
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
+            rebar_cfgs=p.get("rebar_cfgs") if isinstance(p.get("rebar_cfgs"), dict) else None,
         )
         return StreamingResponse(
             io.BytesIO(raw_zip),
@@ -1812,7 +1840,7 @@ def api_psc_gad_bearings_registry(payload: dict[str, Any]) -> dict[str, Any]:
             app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
             app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1829,7 +1857,7 @@ def api_psc_gad_bearings_export_sheet_dxf(payload: dict[str, Any]) -> StreamingR
             app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
             app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
         )
         return StreamingResponse(
             io.BytesIO(raw),
@@ -1850,7 +1878,7 @@ def api_psc_gad_bearings_export_native_zip(payload: dict[str, Any]) -> Streaming
             app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
             app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
         return StreamingResponse(
@@ -1874,7 +1902,7 @@ def api_psc_complete_bridge_export_15sheet_zip(payload: dict[str, Any]) -> Strea
             app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_cover=raw_cov_15,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
         return StreamingResponse(
@@ -1892,10 +1920,11 @@ def api_psc_complete_bridge_rebar_3d_cages(payload: dict[str, Any]) -> dict[str,
     try:
         from app.component_template_bundle import get_psc_complete_bridge_3d_rebar_cages
         p = payload or {}
+        shp = p.get("component_shapes") if isinstance(p.get("component_shapes"), dict) else (p.get("shape_cfg") if isinstance(p.get("shape_cfg"), dict) else None)
         return get_psc_complete_bridge_3d_rebar_cages(
             app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
             app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
-            shape_cfg=p.get("shape_cfg") if isinstance(p.get("shape_cfg"), dict) else None,
+            shape_cfg=shp,
             active_template_ids=p.get("active_template_ids") if isinstance(p.get("active_template_ids"), dict) else None,
             geometry_3d=p.get("geometry_3d") if isinstance(p.get("geometry_3d"), dict) else None,
         )
@@ -1909,6 +1938,7 @@ def api_component_native_rebar_3d_cage(comp_id: str, payload: dict[str, Any]) ->
     try:
         from app.component_template_bundle import get_component_native_3d_rebar_cage
         p = payload or {}
+        shp = p.get("component_shapes") if isinstance(p.get("component_shapes"), dict) else (p.get("shape_cfg") if isinstance(p.get("shape_cfg"), dict) else None)
         return get_component_native_3d_rebar_cage(
             comp_id=comp_id,
             app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
@@ -1916,9 +1946,9 @@ def api_component_native_rebar_3d_cage(comp_id: str, payload: dict[str, Any]) ->
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
             active_template_id=str(p.get("active_template_id") or "").strip() or None,
-            shape_cfg=p.get("shape_cfg") if isinstance(p.get("shape_cfg"), dict) else None,
+            shape_cfg=shp,
             variant=str(p.get("variant") or "").strip() or None,
             include_footing=bool(p.get("include_footing", True)),
             include_crash_barrier=bool(p.get("include_crash_barrier", True)),
@@ -1940,7 +1970,7 @@ def api_composite_steel_bar_registry(payload: dict[str, Any]) -> dict[str, Any]:
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1959,7 +1989,7 @@ def api_composite_steel_export_sheet_dxf(payload: dict[str, Any]) -> StreamingRe
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
         )
         return StreamingResponse(io.BytesIO(raw), media_type="application/dxf", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     except Exception as exc:
@@ -1978,7 +2008,7 @@ def api_composite_steel_export_native_zip(payload: dict[str, Any]) -> StreamingR
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
         return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
@@ -1996,7 +2026,7 @@ def api_composite_steel_complete_bridge_export_zip(payload: dict[str, Any]) -> S
             app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
             app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
         return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
@@ -2016,7 +2046,7 @@ def api_tbeam_bar_registry(payload: dict[str, Any]) -> dict[str, Any]:
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2035,7 +2065,7 @@ def api_tbeam_export_sheet_dxf(payload: dict[str, Any]) -> StreamingResponse:
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
         )
         return StreamingResponse(io.BytesIO(raw), media_type="application/dxf", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     except Exception as exc:
@@ -2054,7 +2084,7 @@ def api_tbeam_export_native_zip(payload: dict[str, Any]) -> StreamingResponse:
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             live_layers=p.get("layers") if isinstance(p.get("layers"), list) else None,
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
         return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
@@ -2072,7 +2102,7 @@ def api_tbeam_complete_bridge_export_zip(payload: dict[str, Any]) -> StreamingRe
             app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
             app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
         return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
@@ -2090,7 +2120,7 @@ def api_elastomeric_bearing_export_dxf(payload: dict[str, Any]) -> StreamingResp
             app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
             app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
         )
         return StreamingResponse(io.BytesIO(raw), media_type="application/dxf", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     except Exception as exc:
@@ -2106,7 +2136,7 @@ def api_elastomeric_bearing_export_zip(payload: dict[str, Any]) -> StreamingResp
             app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
             app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
-            overrides=p.get("overrides") if isinstance(p.get("overrides"), dict) else None,
+            overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
         return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
@@ -2116,9 +2146,11 @@ def api_elastomeric_bearing_export_zip(payload: dict[str, Any]) -> StreamingResp
 
 @app.post("/api/components/{sub_comp}/export-sheet-dxf")
 def api_shared_substructure_export_dxf(sub_comp: str, payload: dict[str, Any]) -> StreamingResponse:
-    """K-217: Shared Pile Abutment (`pile_abutment`) & Shared Pile+Cutwater Wall Pier (`pile_pier`/`pier_rect`/`pier_cap`/`pile_cap`) DXF export."""
+    """K-217: Shared Pile Abutment (`pile_abutment`) & Shared Pile+Cutwater Wall/Circ Pier (`pile_pier`/`pier_rect`/`pier_circ`/`pier_cap`/`pile_cap`) DXF export."""
     try:
         from app.component_template_bundle import (
+            _map_abutment_sheet_id_for_pile,
+            _map_pier_sheet_id_for_pile,
             export_pile_abutment_single_dxf,
             export_pile_pier_single_dxf,
         )
@@ -2127,15 +2159,22 @@ def api_shared_substructure_export_dxf(sub_comp: str, payload: dict[str, Any]) -
         app_P = p.get("P") if isinstance(p.get("P"), dict) else None
         app_res = p.get("res") if isinstance(p.get("res"), dict) else None
         live_params = p.get("params") if isinstance(p.get("params"), dict) else None
-        overrides = dict(p.get("overrides")) if isinstance(p.get("overrides"), dict) else {}
-        if isinstance(p.get("component_shapes"), dict):
-            overrides["component_shapes"] = p["component_shapes"]
-        elif isinstance(p.get("shape_cfg"), dict):
-            overrides["component_shapes"] = p["shape_cfg"]
-        if sub_comp == "pile_abutment" or (sub_comp == "pile_cap" and "Abutment" in sid):
-            raw, fname = export_pile_abutment_single_dxf(sid, app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides)
-        elif sub_comp in ("pile_pier", "pier_rect", "pier_cap", "pile_cap"):
-            raw, fname = export_pile_pier_single_dxf(sid, app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides)
+        live_layers = p.get("layers") if isinstance(p.get("layers"), list) else None
+        live_cover = float(p["cover"]) if p.get("cover") is not None else None
+        rebar_cfgs = p.get("rebar_cfgs") if isinstance(p.get("rebar_cfgs"), dict) else None
+        overrides = _extract_export_overrides(p)
+        if sub_comp == "pile_abutment" or (sub_comp == "pile_cap" and "abutment" in sid.lower()):
+            mapped_sid = _map_abutment_sheet_id_for_pile(sid)
+            raw, fname = export_pile_abutment_single_dxf(
+                mapped_sid, app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
+                live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs,
+            )
+        elif sub_comp in ("pile_pier", "pier_rect", "pier_circ", "pier_cap", "pile_cap"):
+            mapped_sid = _map_pier_sheet_id_for_pile(sid, comp_id=sub_comp)
+            raw, fname = export_pile_pier_single_dxf(
+                mapped_sid, app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
+                live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs, comp_id=sub_comp,
+            )
         else:
             raise ValueError(f"Unsupported shared component DXF export: {sub_comp}")
         return StreamingResponse(io.BytesIO(raw), media_type="application/dxf", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
@@ -2145,7 +2184,7 @@ def api_shared_substructure_export_dxf(sub_comp: str, payload: dict[str, Any]) -
 
 @app.post("/api/components/{sub_comp}/export-native-zip")
 def api_shared_substructure_export_zip(sub_comp: str, payload: dict[str, Any]) -> StreamingResponse:
-    """K-217: Shared Pile Abutment (`pile_abutment`) & Shared Pile+Cutwater Wall Pier (`pile_pier`/`pier_rect`/`pier_cap`/`pile_cap`) ZIP export."""
+    """K-217: Shared Pile Abutment (`pile_abutment`) & Shared Pile+Cutwater Wall/Circ Pier (`pile_pier`/`pier_rect`/`pier_circ`/`pier_cap`/`pile_cap`) ZIP export."""
     try:
         from app.component_template_bundle import (
             export_pile_abutment_native_pack_zip,
@@ -2155,16 +2194,21 @@ def api_shared_substructure_export_zip(sub_comp: str, payload: dict[str, Any]) -
         app_P = p.get("P") if isinstance(p.get("P"), dict) else None
         app_res = p.get("res") if isinstance(p.get("res"), dict) else None
         live_params = p.get("params") if isinstance(p.get("params"), dict) else None
-        overrides = dict(p.get("overrides")) if isinstance(p.get("overrides"), dict) else {}
-        if isinstance(p.get("component_shapes"), dict):
-            overrides["component_shapes"] = p["component_shapes"]
-        elif isinstance(p.get("shape_cfg"), dict):
-            overrides["component_shapes"] = p["shape_cfg"]
+        live_layers = p.get("layers") if isinstance(p.get("layers"), list) else None
+        live_cover = float(p["cover"]) if p.get("cover") is not None else None
+        rebar_cfgs = p.get("rebar_cfgs") if isinstance(p.get("rebar_cfgs"), dict) else None
+        overrides = _extract_export_overrides(p)
         inc_pdf = bool(p.get("include_white_pdfs", False))
         if sub_comp == "pile_abutment":
-            raw_zip, fname, _s = export_pile_abutment_native_pack_zip(app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides, include_white_pdfs=inc_pdf)
-        elif sub_comp in ("pile_pier", "pier_rect", "pier_cap", "pile_cap"):
-            raw_zip, fname, _s = export_pile_pier_native_pack_zip(app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides, include_white_pdfs=inc_pdf)
+            raw_zip, fname, _s = export_pile_abutment_native_pack_zip(
+                app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
+                include_white_pdfs=inc_pdf, live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs,
+            )
+        elif sub_comp in ("pile_pier", "pier_rect", "pier_circ", "pier_cap", "pile_cap"):
+            raw_zip, fname, _s = export_pile_pier_native_pack_zip(
+                app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
+                include_white_pdfs=inc_pdf, live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs,
+            )
         else:
             raise ValueError(f"Unsupported shared component ZIP export: {sub_comp}")
         return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
@@ -2178,6 +2222,8 @@ def api_native_component_export_sheet_pdf(comp_id: str, payload: dict[str, Any])
     try:
         import tempfile
         from app.component_template_bundle import (
+            _map_abutment_sheet_id_for_pile,
+            _map_pier_sheet_id_for_pile,
             export_abutment_single_dxf,
             export_composite_steel_single_dxf,
             export_cross_girder_single_dxf,
@@ -2197,11 +2243,8 @@ def api_native_component_export_sheet_pdf(comp_id: str, payload: dict[str, Any])
         live_params = p.get("params") if isinstance(p.get("params"), dict) else None
         live_layers = p.get("layers") if isinstance(p.get("layers"), list) else None
         live_cover = float(p["cover"]) if p.get("cover") is not None else None
-        overrides = dict(p.get("overrides")) if isinstance(p.get("overrides"), dict) else {}
-        if isinstance(p.get("component_shapes"), dict):
-            overrides["component_shapes"] = p["component_shapes"]
-        elif isinstance(p.get("shape_cfg"), dict):
-            overrides["component_shapes"] = p["shape_cfg"]
+        rebar_cfgs = p.get("rebar_cfgs") if isinstance(p.get("rebar_cfgs"), dict) else None
+        overrides = _extract_export_overrides(p)
         sid = str(p.get("sheet_id") or "")
 
         if comp_id == "composite_steel_girder":
@@ -2218,15 +2261,19 @@ def api_native_component_export_sheet_pdf(comp_id: str, payload: dict[str, Any])
             raw_dxf, dxf_name = export_elastomeric_bearing_single_dxf(
                 sheet_id=sid, app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
             )
-        elif comp_id == "pile_abutment" or (comp_id == "pile_cap" and "Abutment" in sid):
+        elif comp_id == "pile_abutment" or (comp_id == "pile_cap" and "abutment" in sid.lower()):
+            mapped_sid = _map_abutment_sheet_id_for_pile(sid)
             raw_dxf, dxf_name = export_pile_abutment_single_dxf(
-                sheet_id=sid or "01_Abutment_Pile_and_PileCap_Rebar",
+                sheet_id=mapped_sid,
                 app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
+                live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs,
             )
-        elif comp_id in ("pile_pier", "pier_rect", "pier_cap", "pile_cap"):
+        elif comp_id in ("pile_pier", "pier_rect", "pier_circ", "pier_cap", "pile_cap"):
+            mapped_sid = _map_pier_sheet_id_for_pile(sid, comp_id=comp_id)
             raw_dxf, dxf_name = export_pile_pier_single_dxf(
-                sheet_id=sid or "02_Wall_Pier_Cutwater_and_Flared_PierCap_Rebar",
+                sheet_id=mapped_sid,
                 app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
+                live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs, comp_id=comp_id,
             )
         elif comp_id == "psci_girder":
             raw_dxf, dxf_name = export_psc_lgirder_single_dxf(
@@ -2246,7 +2293,8 @@ def api_native_component_export_sheet_pdf(comp_id: str, payload: dict[str, Any])
         elif comp_id == "abutment":
             raw_dxf, dxf_name = export_abutment_single_dxf(
                 sheet_id=sid or "02_Abutment_Footing_Shaft_Cap_and_DirtWall_Rebar",
-                app_P=app_P, app_res=app_res, live_params=live_params, live_layers=live_layers, live_cover=live_cover, overrides=overrides,
+                app_P=app_P, app_res=app_res, live_params=live_params, live_layers=live_layers, live_cover=live_cover,
+                overrides=overrides, rebar_cfgs=rebar_cfgs,
             )
         elif comp_id == "psc_gad_bearings":
             raw_dxf, dxf_name = export_gad_bearing_single_dxf(

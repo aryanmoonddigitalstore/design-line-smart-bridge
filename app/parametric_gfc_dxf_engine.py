@@ -2621,12 +2621,47 @@ def build_parametric_sh04_pier_or_deck(ctx: UnifiedBridgeGFCContext) -> FormalCa
                 )
                 live_wall_ok = bool(sl_w.get("drawn"))
             if not live_wall_ok:
-                vp3.rect(-hw_l, -rt + 60.0, hw_l, rt - 60.0, layer="REBAR_STIRRUP")
-                for ux in range(int(-hw_l), int(hw_l + 50.0), max(220, int(wl_sh4 / 14.0))):
-                    vp3.circle((float(ux), rt - 80.0), 22.0, layer="REBAR_DOT", solid_fill=True)
-                    vp3.circle((float(ux), -rt + 80.0), 22.0, layer="REBAR_DOT", solid_fill=True)
-                    vp3.line((float(ux), -rt + 60.0), (float(ux), rt - 60.0), layer="REBAR_STIRRUP")
+                if cw_sh4 == "pointed":
+                    nose_fb = rt * 1.45
+                    l_sl_fb = math.hypot(rt, nose_fb)
+                    cov_fb = max(45.0, float(ps_cfg.cover_mm or 50.0))
+                    r_fb = max(60.0, rt - cov_fb)
+                    u_sh_fb = max(60.0, hw_l - cov_fb * (l_sl_fb - nose_fb) / max(1.0, rt))
+                    u_ap_fb = max(u_sh_fb + 40.0, hw_l + nose_fb - cov_fb * l_sl_fb / max(1.0, rt))
+                    vp3.poly([
+                        (u_ap_fb, 0.0), (u_sh_fb, r_fb), (-u_sh_fb, r_fb),
+                        (-u_ap_fb, 0.0), (-u_sh_fb, -r_fb), (u_sh_fb, -r_fb),
+                    ], layer="REBAR_STIRRUP", closed=True)
+                    vp3.circle((u_ap_fb - 20.0, 0.0), 20.0, layer="REBAR_DOT", solid_fill=True)
+                    vp3.circle((-u_ap_fb + 20.0, 0.0), 20.0, layer="REBAR_DOT", solid_fill=True)
+                    for ux in range(int(-u_sh_fb), int(u_sh_fb + 50.0), max(220, int(wl_sh4 / 14.0))):
+                        vp3.circle((float(ux), r_fb - 18.0), 20.0, layer="REBAR_DOT", solid_fill=True)
+                        vp3.circle((float(ux), -r_fb + 18.0), 20.0, layer="REBAR_DOT", solid_fill=True)
+                        vp3.line((float(ux), -r_fb), (float(ux), r_fb), layer="REBAR_STIRRUP")
+                elif cw_sh4 == "semicircular":
+                    cov_fb = max(45.0, float(ps_cfg.cover_mm or 50.0))
+                    r_fb = max(60.0, rt - cov_fb)
+                    vp3.line((-hw_l, -r_fb), (hw_l, -r_fb), layer="REBAR_STIRRUP")
+                    vp3.line((-hw_l, r_fb), (hw_l, r_fb), layer="REBAR_STIRRUP")
+                    vp3.arc((-hw_l, 0.0), r_fb, 90.0, 270.0, layer="REBAR_STIRRUP")
+                    vp3.arc((hw_l, 0.0), r_fb, -90.0, 90.0, layer="REBAR_STIRRUP")
+                    for ux in range(int(-hw_l), int(hw_l + 50.0), max(220, int(wl_sh4 / 14.0))):
+                        vp3.circle((float(ux), r_fb - 18.0), 20.0, layer="REBAR_DOT", solid_fill=True)
+                        vp3.circle((float(ux), -r_fb + 18.0), 20.0, layer="REBAR_DOT", solid_fill=True)
+                        vp3.line((float(ux), -r_fb), (float(ux), r_fb), layer="REBAR_STIRRUP")
+                    for sgn_fb in (-1.0, 1.0):
+                        for ang_fb in (-60.0, -30.0, 0.0, 30.0, 60.0):
+                            rad_fb = math.radians(ang_fb)
+                            vp3.circle((sgn_fb * (hw_l + (r_fb - 18.0) * math.cos(rad_fb)), (r_fb - 18.0) * math.sin(rad_fb)), 20.0, layer="REBAR_DOT", solid_fill=True)
+                else:
+                    vp3.rect(-hw_l, -rt + 60.0, hw_l, rt - 60.0, layer="REBAR_STIRRUP")
+                    for ux in range(int(-hw_l), int(hw_l + 50.0), max(220, int(wl_sh4 / 14.0))):
+                        vp3.circle((float(ux), rt - 80.0), 22.0, layer="REBAR_DOT", solid_fill=True)
+                        vp3.circle((float(ux), -rt + 80.0), 22.0, layer="REBAR_DOT", solid_fill=True)
+                        vp3.line((float(ux), -rt + 60.0), (float(ux), rt - 60.0), layer="REBAR_STIRRUP")
             vp3.dim_h(-u_ext, -rt, u_ext, -rt, -rt - sh.p(4.5) / vp3.zoom, height_paper=1.28)
+            vp3.bar_callout((0.35 * hw_l, rt - 70.0), (0.35 * hw_l + sh.p(3.5) / vp3.zoom, rt + sh.p(4.2) / vp3.zoom), mk_p1, nt_p1, "right", radius_paper=1.40)
+            vp3.bar_callout((-0.35 * hw_l, rt - 50.0), (-0.35 * hw_l - sh.p(3.5) / vp3.zoom, rt + sh.p(4.2) / vp3.zoom), mk_p2, nt_p2, "left", radius_paper=1.40)
             ttl_v3 = f"{'HAMMERHEAD' if ctx.pier_type == 'hammer' else 'WALL PIER'} {cw_sh4.upper()} CAGE PLAN"
             vp3.title_below_paper(208.0, ttl_v3, x_paper_override=255.0)
         else:
@@ -2665,43 +2700,100 @@ def build_parametric_sh04_pier_or_deck(ctx: UnifiedBridgeGFCContext) -> FormalCa
             vp3.title_below_paper(206.0, f"PIER COL ø{int(ctx.pier_col_dia_mm)} CAGE ({int(ps_cfg.cover_mm)}mm COV)", x_paper_override=255.0)
 
         # Pier-Cap Beam Cross-Section (Middle-Right Center) — K-249 Stepped L-Section OR Standard 1:1 Live Active-Template Sliced!
+        import re as _re_sh4
+        cap_legs_v4 = int(getattr(pc_cfg, "stirrup_legs", 4) or 4)
+        if isinstance(le_pc, dict):
+            _found_legs: int | None = None
+            for _sg_c in (le_pc.get("spray_groups") or []):
+                if not isinstance(_sg_c, dict):
+                    continue
+                _rl_c = str(_sg_c.get("role") or "").lower()
+                _mk_c = str(_sg_c.get("mark") or "").upper()
+                if _rl_c in ("tie", "tie_high", "tie_low", "stirrup") or _mk_c.startswith("PC4"):
+                    _lg_c = _sg_c.get("legs") or (_sg_c.get("spray_spec") or {}).get("legs")
+                    if _lg_c is not None and int(round(float(_lg_c))) >= 2:
+                        _found_legs = int(round(float(_lg_c)))
+                        break
+                    _dm_c = _re_sh4.search(r"(\d+)\s*-?\s*leg", str(_sg_c.get("desc") or ""), _re_sh4.IGNORECASE)
+                    if _dm_c:
+                        _found_legs = int(_dm_c.group(1))
+                        break
+            if _found_legs is None:
+                for _ge_c in ((le_pc.get("eval") or {}).get("groups_eval") or []):
+                    if not isinstance(_ge_c, dict):
+                        continue
+                    _rl_c = str(_ge_c.get("role") or "").lower()
+                    _mk_c = str(_ge_c.get("mark") or "").upper()
+                    if _rl_c in ("tie", "tie_high", "tie_low", "stirrup") or _mk_c.startswith("PC4"):
+                        _dm_c = _re_sh4.search(r"(\d+)\s*-?\s*leg", str(_ge_c.get("desc") or ""), _re_sh4.IGNORECASE)
+                        if _dm_c:
+                            _found_legs = int(_dm_c.group(1))
+                            break
+                        _lg_c = (_ge_c.get("spray_spec") or {}).get("legs")
+                        if _lg_c is not None and int(round(float(_lg_c))) >= 2:
+                            _found_legs = int(round(float(_lg_c)))
+                            break
+            if _found_legs is not None:
+                cap_legs_v4 = _found_legs
+
         s_v4 = choose_clean_scale(max(ctx.pier_cap_w_long_mm / 44.0, (ctx.pier_cap_h_mm + step_h4) / 36.0), min_scale=30.0, max_scale=90.0)
         vp4 = ViewPort2D(sh, cx_paper=255.0, oy_paper=174.0 - min(10.0, step_h4 / s_v4), view_scale=s_v4)
         hcw = 0.5 * ctx.pier_cap_w_long_mm
         if is_st4:
-            # True L-stepped concrete outline in YZ plane + dual-height stirrups + split top & step-riser bars!
+            # True L-stepped concrete outline in YZ plane + LIVE `PC-05` sliced overlay (fallback only if no live bars!)
             vp4.poly([
                 (-hcw, -ctx.pier_cap_h_mm), (hcw, -ctx.pier_cap_h_mm),
                 (hcw, v_top_r4), (0.0, v_top_r4), (0.0, v_top_l4), (-hcw, v_top_l4),
             ], layer="SUBSTRUCTURE", closed=True)
-            if sside4 == "left":
-                vp4.rect(-hcw + 55.0, -ctx.pier_cap_h_mm + 55.0, -55.0, step_h4 - 55.0, layer="REBAR_STIRRUP")
-                vp4.rect(55.0, -ctx.pier_cap_h_mm + 55.0, hcw - 55.0, -55.0, layer="REBAR_STIRRUP")
-                vp4.rect(-min(hcw - 70.0, 280.0), -ctx.pier_cap_h_mm + 65.0, -65.0, step_h4 - 65.0, layer="REBAR_STIRRUP")
-                vp4.line((-min(hcw - 85.0, 500.0), -80.0), (hcw - 85.0, -80.0), layer="REBAR_MAIN")
-                for k_c in range(4):
-                    ux_hi = (-hcw + 85.0) + k_c * (hcw - 170.0) / 3.0
-                    ux_lo = 85.0 + k_c * (hcw - 170.0) / 3.0
-                    vp4.circle((ux_hi, step_h4 - 80.0), 0.6 * pc_cfg.main_dia_mm, layer="REBAR_DOT", solid_fill=True)
-                    vp4.circle((ux_lo, -80.0), 0.6 * pc_cfg.main_dia_mm, layer="REBAR_DOT", solid_fill=True)
-            else:
-                vp4.rect(55.0, -ctx.pier_cap_h_mm + 55.0, hcw - 55.0, step_h4 - 55.0, layer="REBAR_STIRRUP")
-                vp4.rect(-hcw + 55.0, -ctx.pier_cap_h_mm + 55.0, -55.0, -55.0, layer="REBAR_STIRRUP")
-                vp4.rect(65.0, -ctx.pier_cap_h_mm + 65.0, min(hcw - 70.0, 280.0), step_h4 - 65.0, layer="REBAR_STIRRUP")
-                vp4.line((-hcw + 85.0, -80.0), (min(hcw - 85.0, 500.0), -80.0), layer="REBAR_MAIN")
-                for k_c in range(4):
-                    ux_hi = 85.0 + k_c * (hcw - 170.0) / 3.0
-                    ux_lo = (-hcw + 85.0) + k_c * (hcw - 170.0) / 3.0
-                    vp4.circle((ux_hi, step_h4 - 80.0), 0.6 * pc_cfg.main_dia_mm, layer="REBAR_DOT", solid_fill=True)
-                    vp4.circle((ux_lo, -80.0), 0.6 * pc_cfg.main_dia_mm, layer="REBAR_DOT", solid_fill=True)
-            for k_b in range(6):
-                ux_b = (-hcw + 85.0) + k_b * (2.0 * (hcw - 85.0)) / 5.0
-                vp4.circle((ux_b, -ctx.pier_cap_h_mm + 80.0), 0.6 * pc_cfg.sec_dia_mm, layer="REBAR_DOT", solid_fill=True)
+            live_pcap_st_ok = False
+            if le_pc:
+                def _step_cap_pt_ok(pt3: tuple[float, float, float]) -> bool:
+                    # Exclude any bar whose midpoint falls inside the empty air notch above the low bench!
+                    py_l = float(pt3[1])
+                    pv_l = float(pt3[2]) - ctx.pier_cap_h_mm
+                    if sside4 == "left" and py_l > 20.0 and pv_l > 15.0:
+                        return False
+                    if sside4 == "right" and py_l < -20.0 and pv_l > 15.0:
+                        return False
+                    return True
+
+                sl_pc_st = slice_live_rebar_section_into_vp(
+                    vp4, le_pc, cut_axis="x", cut_val=0.0, u_axis="y", v_axis="z",
+                    map_uv_fn=lambda ru, rv: (ru, rv - ctx.pier_cap_h_mm),
+                    filter_pt_fn=_step_cap_pt_ok,
+                    exclude_subdomains={"pedestals"},
+                    bounds_uv=(-hcw, hcw, -ctx.pier_cap_h_mm, step_h4),
+                )
+                live_pcap_st_ok = bool(sl_pc_st.get("drawn"))
+            if not live_pcap_st_ok:
+                if sside4 == "left":
+                    vp4.rect(-hcw + 55.0, -ctx.pier_cap_h_mm + 55.0, -55.0, step_h4 - 55.0, layer="REBAR_STIRRUP")
+                    vp4.rect(55.0, -ctx.pier_cap_h_mm + 55.0, hcw - 55.0, -55.0, layer="REBAR_STIRRUP")
+                    vp4.rect(-min(hcw - 70.0, 280.0), -ctx.pier_cap_h_mm + 65.0, -65.0, step_h4 - 65.0, layer="REBAR_STIRRUP")
+                    vp4.line((-min(hcw - 85.0, 500.0), -80.0), (hcw - 85.0, -80.0), layer="REBAR_MAIN")
+                    for k_c in range(4):
+                        ux_hi = (-hcw + 85.0) + k_c * (hcw - 170.0) / 3.0
+                        ux_lo = 85.0 + k_c * (hcw - 170.0) / 3.0
+                        vp4.circle((ux_hi, step_h4 - 80.0), 0.6 * pc_cfg.main_dia_mm, layer="REBAR_DOT", solid_fill=True)
+                        vp4.circle((ux_lo, -80.0), 0.6 * pc_cfg.main_dia_mm, layer="REBAR_DOT", solid_fill=True)
+                else:
+                    vp4.rect(55.0, -ctx.pier_cap_h_mm + 55.0, hcw - 55.0, step_h4 - 55.0, layer="REBAR_STIRRUP")
+                    vp4.rect(-hcw + 55.0, -ctx.pier_cap_h_mm + 55.0, -55.0, -55.0, layer="REBAR_STIRRUP")
+                    vp4.rect(65.0, -ctx.pier_cap_h_mm + 65.0, min(hcw - 70.0, 280.0), step_h4 - 65.0, layer="REBAR_STIRRUP")
+                    vp4.line((-hcw + 85.0, -80.0), (min(hcw - 85.0, 500.0), -80.0), layer="REBAR_MAIN")
+                    for k_c in range(4):
+                        ux_hi = 85.0 + k_c * (hcw - 170.0) / 3.0
+                        ux_lo = (-hcw + 85.0) + k_c * (hcw - 170.0) / 3.0
+                        vp4.circle((ux_hi, step_h4 - 80.0), 0.6 * pc_cfg.main_dia_mm, layer="REBAR_DOT", solid_fill=True)
+                        vp4.circle((ux_lo, -80.0), 0.6 * pc_cfg.main_dia_mm, layer="REBAR_DOT", solid_fill=True)
+                for k_b in range(6):
+                    ux_b = (-hcw + 85.0) + k_b * (2.0 * (hcw - 85.0)) / 5.0
+                    vp4.circle((ux_b, -ctx.pier_cap_h_mm + 80.0), 0.6 * pc_cfg.sec_dia_mm, layer="REBAR_DOT", solid_fill=True)
             vp4.dim_h(-hcw, -ctx.pier_cap_h_mm, hcw, -ctx.pier_cap_h_mm, -ctx.pier_cap_h_mm - sh.p(4.0) / vp4.zoom, height_paper=1.26)
             vp4.dim_v(hcw, -ctx.pier_cap_h_mm, hcw, step_h4, hcw + sh.p(4.2) / vp4.zoom, height_paper=1.22)
             vp4.bar_callout((-hcw + 85.0, v_top_l4 - 80.0), (-hcw - sh.p(4.6) / vp4.zoom, v_top_l4 - 80.0), mk_pc1, nt_pc1, "left", radius_paper=1.42)
             vp4.bar_callout((-hcw + 55.0, -0.5 * ctx.pier_cap_h_mm), (-hcw - sh.p(4.6) / vp4.zoom, -0.5 * ctx.pier_cap_h_mm), mk_pc3, nt_pc3, "left", radius_paper=1.42)
-            vp4.title_below_paper(116.0, f"STEPPED PIER CAP SECTION (+{int(step_h4)}mm)", x_paper_override=255.0)
+            vp4.title_below_paper(116.0, f"STEPPED PIER CAP (+{int(step_h4)}mm, {cap_legs_v4}L STIRRUPS)", x_paper_override=255.0)
         else:
             vp4.rect(-hcw, -ctx.pier_cap_h_mm, hcw, 0.0, layer="SUBSTRUCTURE")
             live_pcap_ok = False
@@ -2709,6 +2801,7 @@ def build_parametric_sh04_pier_or_deck(ctx: UnifiedBridgeGFCContext) -> FormalCa
                 sl_pc = slice_live_rebar_section_into_vp(
                     vp4, le_pc, cut_axis="x", cut_val=0.0, u_axis="y", v_axis="z",
                     map_uv_fn=lambda ru, rv: (ru, rv - ctx.pier_cap_h_mm),
+                    exclude_subdomains={"pedestals"},
                     bounds_uv=(-hcw, hcw, -ctx.pier_cap_h_mm, 0.0),
                 )
                 live_pcap_ok = bool(sl_pc.get("drawn"))
@@ -2724,19 +2817,66 @@ def build_parametric_sh04_pier_or_deck(ctx: UnifiedBridgeGFCContext) -> FormalCa
             vp4.dim_v(hcw, -ctx.pier_cap_h_mm, hcw, 0.0, hcw + sh.p(4.2) / vp4.zoom, height_paper=1.22)
             vp4.bar_callout((-hcw + 85.0, -80.0), (-hcw - sh.p(4.6) / vp4.zoom, -80.0), mk_pc1, nt_pc1, "left", radius_paper=1.42)
             vp4.bar_callout((-hcw + 55.0, -0.5 * ctx.pier_cap_h_mm), (-hcw - sh.p(4.6) / vp4.zoom, -0.5 * ctx.pier_cap_h_mm), mk_pc3, nt_pc3, "left", radius_paper=1.42)
-            vp4.title_below_paper(116.0, "PIER CAP CROSS-SECTION (4L STIRRUPS)", x_paper_override=255.0)
+            vp4.title_below_paper(116.0, f"PIER CAP CROSS-SECTION ({cap_legs_v4}L STIRRUPS)", x_paper_override=255.0)
 
-        # Pedestal 10ø Bursting Mesh Plan (Bottom Middle-Right)
-        vpp = ViewPort2D(sh, cx_paper=255.0, oy_paper=70.0, view_scale=25.0)
-        hp = 0.5 * ctx.ped_size_mm
+        # Pedestal Detail (Bottom Middle-Right) — Dynamic concrete size, height & live `PC7` cage mesh!
+        ped_w_mm = max(450.0, float(ctx.ped_size_mm or 680.0))
+        ped_h_l4 = float((_gov_st4 or {}).get("ped_h_left_mm") or ctx.ped_thk_mm or 350.0)
+        ped_h_r4 = float((_gov_st4 or {}).get("ped_h_right_mm") or ctx.ped_thk_mm or 350.0)
+        ped_h_lbl = f"{int(round(ped_h_l4))}/{int(round(ped_h_r4))}" if abs(ped_h_l4 - ped_h_r4) > 10.0 else f"{int(round(ped_h_l4))}"
+        ped_dia_v5 = 10
+        ped_spc_v5 = 100
+        ped_mk_v5 = mk_pd1
+        ped_nt_v5 = nt_pd1
+        if isinstance(le_pc, dict):
+            _pc7_src = None
+            for _sg_p in (le_pc.get("spray_groups") or []):
+                if isinstance(_sg_p, dict) and (str(_sg_p.get("role") or "").lower() == "ped_cage" or str(_sg_p.get("mark") or "").upper() == "PC7"):
+                    _pc7_src = _sg_p
+                    break
+            _pc7_ge = None
+            for _ge_p in ((le_pc.get("eval") or {}).get("groups_eval") or []):
+                if isinstance(_ge_p, dict) and (str(_ge_p.get("role") or "").lower() == "ped_cage" or str(_ge_p.get("mark") or "").upper() == "PC7"):
+                    _pc7_ge = _ge_p
+                    break
+            if _pc7_src or _pc7_ge:
+                _d_raw = (_pc7_src or {}).get("dia") or (_pc7_ge or {}).get("dia_mm")
+                if _d_raw:
+                    ped_dia_v5 = max(8, int(round(float(_d_raw))))
+                _sp_raw = None
+                if _pc7_src and str(_pc7_src.get("mode") or "").lower() == "spacing" and _pc7_src.get("qty"):
+                    _sp_raw = float(_pc7_src["qty"])
+                elif _pc7_ge and _pc7_ge.get("gap_label"):
+                    _m_sp = _re_sh4.search(r"(\d+(?:\.\d+)?)", str(_pc7_ge["gap_label"]))
+                    if _m_sp:
+                        _sp_raw = float(_m_sp.group(1))
+                if _sp_raw and 50.0 <= _sp_raw <= 300.0:
+                    ped_spc_v5 = int(round(_sp_raw))
+                _mk_p7 = str((_pc7_src or _pc7_ge or {}).get("mark") or "").upper()
+                if _mk_p7:
+                    ped_mk_v5 = _mk_p7
+                ped_nt_v5 = f"{ped_dia_v5}ø@{ped_spc_v5}"
+
+        s_v5 = choose_clean_scale((ped_w_mm + 420.0) / 36.0, min_scale=20.0, max_scale=50.0)
+        vpp = ViewPort2D(sh, cx_paper=255.0, oy_paper=70.0, view_scale=s_v5)
+        hp = 0.5 * ped_w_mm
+        ped_cov = min(45.0, max(30.0, float((le_pc or {}).get("cover_mm") or 40.0) - 10.0))
         vpp.rect(-hp, -hp, hp, hp, layer="PEDESTAL")
-        for gm in range(-240, 260, 100):
-            vpp.line((-hp + 45.0, float(gm)), (hp - 45.0, float(gm)), layer="REBAR_STIRRUP")
-            vpp.line((float(gm), -hp + 45.0), (float(gm), hp - 45.0), layer="REBAR_STIRRUP")
-        vpp.dim_h(-hp, hp, hp, hp, hp + 120.0, height_paper=1.26)
-        vpp.dim_v(hp, -hp, hp, hp, hp + 120.0, height_paper=1.22)
-        vpp.bar_callout((-hp + 85.0, 0.0), (-hp - 160.0, 0.0), mk_pd1, nt_pd1, "left", radius_paper=1.45)
-        vpp.title_below_paper(36.5, "PEDESTAL 10ø@100 BURSTING MESH", x_paper_override=255.0)
+        # Outer closed bursting cage stirrup + dynamic grid at live `PC7` spacing + corner starter dots
+        vpp.rect(-hp + ped_cov, -hp + ped_cov, hp - ped_cov, hp - ped_cov, layer="REBAR_STIRRUP")
+        inner_span = max(80.0, 2.0 * (hp - ped_cov - 15.0))
+        n_grid_p5 = max(3, min(11, int(round(inner_span / float(max(60, ped_spc_v5)))) + 1))
+        for k_gm in range(n_grid_p5):
+            gm = (-0.5 * inner_span) + k_gm * (inner_span / max(1, n_grid_p5 - 1))
+            vpp.line((-hp + ped_cov, gm), (hp - ped_cov, gm), layer="REBAR_STIRRUP")
+            vpp.line((gm, -hp + ped_cov), (gm, hp - ped_cov), layer="REBAR_STIRRUP")
+        dot_off = max(40.0, hp - ped_cov - 14.0)
+        for dx_p, dy_p in ((-dot_off, -dot_off), (dot_off, -dot_off), (dot_off, dot_off), (-dot_off, dot_off), (0.0, -dot_off), (0.0, dot_off), (-dot_off, 0.0), (dot_off, 0.0)):
+            vpp.circle((dx_p, dy_p), max(8.0, 0.85 * ped_dia_v5), layer="REBAR_DOT", solid_fill=True)
+        vpp.dim_h(-hp, hp, hp, hp, hp + sh.p(3.5) / vpp.zoom, height_paper=1.22)
+        vpp.dim_v(hp, -hp, hp, hp, hp + sh.p(3.5) / vpp.zoom, height_paper=1.20)
+        vpp.bar_callout((-hp + ped_cov + 20.0, 0.0), (-hp - sh.p(4.6) / vpp.zoom, 0.0), ped_mk_v5, ped_nt_v5, "left", radius_paper=1.42)
+        vpp.title_below_paper(36.5, f"PEDESTAL {int(round(ped_w_mm))}x{int(round(ped_w_mm))} (H={ped_h_lbl}) {ped_dia_v5}ø@{ped_spc_v5}", x_paper_override=255.0)
     else:
         # 1-Span / Box Culvert: Approach Slab R/F Plan & Section + End Cross-Girder / Stepped Curtain Wall R/F
         hw_ap = 0.5 * min(7500.0, ctx.cway_w_mm)

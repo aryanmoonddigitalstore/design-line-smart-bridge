@@ -29,6 +29,55 @@
       .replace(/"/g, "&quot;");
   }
 
+  function _getLiveGeometry3D(ctx) {
+    if (ctx && ctx.geometry_3d && typeof ctx.geometry_3d === "object") return ctx.geometry_3d;
+    try {
+      if (typeof window.dlGetLiveGeometry3D === "function") {
+        const g = window.dlGetLiveGeometry3D();
+        if (g && typeof g === "object") return g;
+      }
+    } catch (_) {}
+    try {
+      if (window.DL_3D && typeof window.DL_3D.extractCanonicalGeometry === "function") {
+        const gRaw = window.DL_3D.extractCanonicalGeometry();
+        if (gRaw && typeof gRaw === "object") {
+          return Object.assign({}, gRaw, {
+            hydraulics_site: Object.assign({}, gRaw.hydraulics_site, { bed_fn: undefined, scour_fn: undefined }),
+            raw_S: undefined,
+            raw_sk: undefined,
+          });
+        }
+      }
+    } catch (_) {}
+    try {
+      if (window.DL_BRIDGE && typeof window.DL_BRIDGE.snapshotStage1 === "function") {
+        const sn = window.DL_BRIDGE.snapshotStage1();
+        if (sn && sn.geometry_3d) return sn.geometry_3d;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function _getLiveShapeCfg(ctx) {
+    if (ctx && ctx.component_shapes && typeof ctx.component_shapes === "object") return ctx.component_shapes;
+    if (ctx && ctx.shape_cfg && typeof ctx.shape_cfg === "object") return ctx.shape_cfg;
+    try {
+      if (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") {
+        return window.DLComponentShapes.get();
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function _getLiveRebarCfgs(ctx, Pobj) {
+    if (ctx && ctx.rebar_cfgs && typeof ctx.rebar_cfgs === "object") return ctx.rebar_cfgs;
+    if (Pobj && Pobj.rebarTplCfg && typeof Pobj.rebarTplCfg === "object") return Pobj.rebarTplCfg;
+    try {
+      if (window.P && window.P.rebarTplCfg && typeof window.P.rebarTplCfg === "object") return window.P.rebarTplCfg;
+    } catch (_) {}
+    return {};
+  }
+
   async function fetchBundles(compId) {
     const url = compId ? `/api/template-bundles?component=${encodeURIComponent(compId)}` : "/api/template-bundles";
     const resp = await fetch(url);
@@ -57,7 +106,7 @@
     _state.lastHostEl = hostEl;
     _state.lastCtx = ctx || {};
     const compId = (ctx && (ctx.component || ctx.componentId)) || "tbeam_3g";
-    hostEl.innerHTML = `<div style="padding:20px;text-align:center;color:var(--ink2);font-size:12.5px">⏳ Loading live-synced Paired 2D Sheets for <b>${esc(compId)}</b>...</div>`;
+    hostEl.innerHTML = `<div style="padding:20px;text-align:center;color:var(--muted,var(--ink2,#475569));font-size:var(--dl-fs-body,13px)">⏳ Loading live-synced Paired 2D Sheets for <b>${esc(compId)}</b>...</div>`;
 
     try {
       const bundles = await fetchBundles(compId);
@@ -87,9 +136,9 @@
       } catch (_) {}
       const _pscDefaultCov = compId === "cross_girder" ? 45 : ((compId === "psci_girder" || compId === "solid_slab") ? 40 : 50);
       const effCover = (ctx && ctx.cover != null) ? ctx.cover : (Number(Pobj.clearCover || Pobj.coverG) || _pscDefaultCov);
-      const shapeCfg = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
-        ? window.DLComponentShapes.get()
-        : null;
+      const shapeCfg = _getLiveShapeCfg(ctx);
+      const geo3dObj = _getLiveGeometry3D(ctx);
+      const rebarCfgs = _getLiveRebarCfgs(ctx, Pobj);
       const activeTemplateId = (ctx && (ctx.activeTemplateId || ctx.templateId)) || "";
       const renderResp = await fetch(`/api/template-bundles/${encodeURIComponent(bundle.bundle_id)}/render-live-2d`, {
         method: "POST",
@@ -101,8 +150,11 @@
           cover: effCover,
           P: Pobj,
           res: Robj,
+          geometry_3d: geo3dObj,
           active_template_id: activeTemplateId || null,
           shape_cfg: shapeCfg,
+          component_shapes: shapeCfg,
+          rebar_cfgs: rebarCfgs,
         }),
       });
       const rendered = await renderResp.json();
@@ -138,16 +190,16 @@
       const sheetPillsHtml = sheets.map((s, idx) => {
         const isOn = s.sheet_id === curSid;
         const badge = s.has_attached_file ? " 📎" : "";
-        return `<button type="button" class="dl-rs-btn ${isOn ? "dl-rs-btn-pri" : ""}" data-tb-sid="${esc(s.sheet_id)}" title="${esc(s.sheet_title || s.sheet_id)}" style="padding:4px 10px;font-size:11.5px;font-weight:700">
+        return `<button type="button" class="dl-rs-btn ${isOn ? "dl-rs-btn-pri" : ""}" data-tb-sid="${esc(s.sheet_id)}" title="${esc(s.sheet_title || s.sheet_id)}" style="height:var(--dl-ctl-h-sm,28px);padding:0 10px;font-size:var(--dl-fs-label,12px);font-weight:700">
           ${esc(roleShort(s.sheet_role, s.sheet_title, idx))}${badge}
         </button>`;
       }).join("");
 
       const bundleSelHtml = bundles.length > 1
-        ? `<select id="tb-sel-bundle" style="padding:4px 8px;border-radius:6px;border:1px solid var(--line);font-size:11.5px;background:var(--panel);color:var(--ink)">
+        ? `<select id="tb-sel-bundle" style="height:var(--dl-ctl-h-sm,28px);padding:0 8px;border-radius:6px;border:1px solid var(--border,var(--line,#e2e8f0));font-size:var(--dl-fs-label,12px);background:var(--card,var(--panel,#ffffff));color:var(--text,var(--ink,#0f172a))">
             ${bundles.map(b => `<option value="${esc(b.bundle_id)}" ${b.bundle_id === bundle.bundle_id ? "selected" : ""}>${esc(b.bundle_name)} (${b.sheet_count_2d} 2D)</option>`).join("")}
           </select>`
-        : `<span style="font-size:11.5px;font-weight:700;color:#0f2b46">${esc(bundle.bundle_name)}</span>`;
+        : `<span style="font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a))">${esc(bundle.bundle_name)}</span>`;
 
       const _NATIVE_COMP_IDS = new Set([
         "psci_girder", "cross_girder", "solid_slab", "abutment", "psc_gad_bearings",
@@ -164,91 +216,91 @@
       const isComingSoon = Boolean(rendered.coming_soon && !rendered.native_engine);
       const nativeBadgeHtml = isNativeComp
         ? (compId === "psc_gad_bearings"
-            ? `<span class="dl-dc-vet-pill is-vetted" style="font-size:10.5px;padding:2px 8px">✓ Shape-Matched Native AutoCAD R2018 · ${Number(nSt.native_dimensions || 0)} Dims · Full GAD &amp; IRC:83 · 0 Errors</span>`
-            : `<span class="dl-dc-vet-pill is-vetted" style="font-size:10.5px;padding:2px 8px">✓ Shape-Matched Native AutoCAD R2018 · ${Number(nSt.native_dimensions || 0)} Dims · ${Number(nSt.rebar_polylines || 0)} Bulge-PLs · 0 Errors</span>`)
+            ? `<span class="dl-dc-vet-pill is-vetted" style="font-size:var(--dl-fs-micro,11px);padding:2px 8px">✓ AutoCAD R2018 · ${Number(nSt.native_dimensions || 0)} Dims · GAD &amp; IRC:83</span>`
+            : `<span class="dl-dc-vet-pill is-vetted" style="font-size:var(--dl-fs-micro,11px);padding:2px 8px">✓ AutoCAD R2018 · ${Number(nSt.native_dimensions || 0)} Dims · ${Number(nSt.rebar_polylines || 0)} PLs</span>`)
         : (isComingSoon
-            ? `<span class="dl-dc-vet-pill" style="font-size:10.5px;padding:2px 8px;background:#fef3c7;color:#92400e;border:1px solid #f59e0b">🚧 Native 2D Drawing for this Component Shape — Coming Soon</span>`
-            : `<span class="dl-dc-vet-pill is-vetted" style="font-size:10.5px;padding:2px 8px">✓ Auto-Synced Live with 3D Concrete &amp; Steel</span>`);
+            ? `<span class="dl-dc-vet-pill" style="font-size:var(--dl-fs-micro,11px);padding:2px 8px;background:var(--amberSoft,#fef3c7);color:var(--amber,#92400e);border:1px solid var(--amber,#f59e0b)">🚧 Native 2D — Coming Soon</span>`
+            : `<span class="dl-dc-vet-pill is-vetted" style="font-size:var(--dl-fs-micro,11px);padding:2px 8px">✓ Synced with 3D Concrete &amp; Steel</span>`);
 
       const zipLabel = (compId === "cross_girder" || compId === "abutment" || compId === "psc_gad_bearings" || compId === "composite_steel_girder")
-        ? "📦 Native 3D + 3×2D (.ZIP)"
+        ? "📦 3D + 3×2D (.ZIP)"
         : (compId === "elastomeric_bearing"
-            ? "📦 Native Bearing (.ZIP)"
+            ? "📦 Bearing (.ZIP)"
             : ((compId === "solid_slab" || compId === "pile_abutment" || compId === "pile_pier" || compId === "pier_rect" || compId === "pier_cap" || compId === "pile_cap")
-                ? "📦 Native 2×2D (.ZIP)"
-                : "📦 Native 3D + 4×2D (.ZIP)"));
+                ? "📦 2×2D (.ZIP)"
+                : "📦 3D + 4×2D (.ZIP)"));
       const hideGadToggle = Boolean(ctx && ctx.hideGadToggle);
       const gadToggleBtnHtml = hideGadToggle
         ? ""
         : (compId === "psc_gad_bearings"
-            ? (_state.gadReturnCtx ? `<button type="button" class="dl-rs-btn" id="tb-btn-back-from-gad" style="border-color:#475569;color:#334155;font-weight:700;padding:4px 9px;font-size:11.5px">← Back to Component</button>` : "")
-            : (isPscFamily ? `<button type="button" class="dl-rs-btn" id="tb-btn-open-gad" style="border-color:#7c3aed;color:#6d28d9;font-weight:700;padding:4px 9px;font-size:11.5px" title="Preview Full-Bridge GAD SH-1, GAD SH-2 & Spherical Bearing Force Schedule (3×2D AutoCAD R2018)">🗺️ GAD &amp; Bearings (3×2D)</button>` : ""));
+            ? (_state.gadReturnCtx ? `<button type="button" class="dl-rs-btn" id="tb-btn-back-from-gad" style="height:var(--dl-ctl-h-sm,28px);border-color:var(--border,var(--line,#475569));color:var(--text,var(--ink,#334155));font-weight:700;padding:0 9px;font-size:var(--dl-fs-label,12px)">← Back</button>` : "")
+            : (isPscFamily ? `<button type="button" class="dl-rs-btn" id="tb-btn-open-gad" style="height:var(--dl-ctl-h-sm,28px);border-color:#7c3aed;color:#7c3aed;font-weight:700;padding:0 9px;font-size:var(--dl-fs-label,12px)" title="Preview Full-Bridge GAD SH-1, GAD SH-2 &amp; Spherical Bearing Force Schedule (3×2D AutoCAD R2018)">🗺️ GAD &amp; Bearings</button>` : ""));
       const pscMasterBtnHtml = (isPscFamily && !hideGadToggle)
-        ? `<button type="button" class="dl-rs-btn" id="tb-btn-psc-15sheet-zip" style="border-color:#047857;color:#047857;font-weight:700;padding:4px 9px;font-size:11.5px" title="Export ALL PSC Bridge Components (5×3D BIM + ALL Named 2D AutoCAD R2018 DXFs + Master BBS CSV)">📦 Complete Bridge (.ZIP)</button>`
+        ? `<button type="button" class="dl-rs-btn" id="tb-btn-psc-15sheet-zip" style="height:var(--dl-ctl-h-sm,28px);border-color:var(--green,#047857);color:var(--green,#047857);font-weight:700;padding:0 9px;font-size:var(--dl-fs-label,12px)" title="Export ALL PSC Bridge Components (5×3D BIM + ALL Named 2D AutoCAD R2018 DXFs + Master BBS CSV)">📦 Full Bridge (.ZIP)</button>`
         : ((isTbeamFamily && !hideGadToggle)
-            ? `<button type="button" class="dl-rs-btn" id="tb-btn-tbeam-master-zip" style="border-color:#047857;color:#047857;font-weight:700;padding:4px 9px;font-size:11.5px" title="Export Complete RCC T-Girder Bridge Pack (Superstructure + Elastomeric Bearing + Shared Pile/Open Abutment + Shared Wall Pier)">📦 Complete T-Girder Bridge (.ZIP)</button>`
+            ? `<button type="button" class="dl-rs-btn" id="tb-btn-tbeam-master-zip" style="height:var(--dl-ctl-h-sm,28px);border-color:var(--green,#047857);color:var(--green,#047857);font-weight:700;padding:0 9px;font-size:var(--dl-fs-label,12px)" title="Export Complete RCC T-Girder Bridge Pack (Superstructure + Elastomeric Bearing + Shared Pile/Open Abutment + Shared Wall Pier)">📦 Full T-Girder (.ZIP)</button>`
             : ((isCompositeSteelFamily && !hideGadToggle)
-                ? `<button type="button" class="dl-rs-btn" id="tb-btn-csg-master-zip" style="border-color:#047857;color:#047857;font-weight:700;padding:4px 9px;font-size:11.5px" title="Export Complete Composite Steel Plate Girder Bridge Pack (GAD + Steel Fabrication/Splices/Studs + Deck Rebar + Shared Pile/Open Abutment + Shared Wall Pier)">📦 Complete Steel Bridge (.ZIP)</button>`
+                ? `<button type="button" class="dl-rs-btn" id="tb-btn-csg-master-zip" style="height:var(--dl-ctl-h-sm,28px);border-color:var(--green,#047857);color:var(--green,#047857);font-weight:700;padding:0 9px;font-size:var(--dl-fs-label,12px)" title="Export Complete Composite Steel Plate Girder Bridge Pack (GAD + Steel Fabrication/Splices/Studs + Deck Rebar + Shared Pile/Open Abutment + Shared Wall Pier)">📦 Full Steel (.ZIP)</button>`
                 : ""));
-      const regBtnLbl = compId === "psc_gad_bearings" ? `📋 Bearing Schedule (${regBars.length})` : `📋 Bar Registry (${regBars.length})`;
+      const regBtnLbl = compId === "psc_gad_bearings" ? `📋 Bearings (${regBars.length})` : `📋 Bar Registry (${regBars.length})`;
       const nativeActionBtns = isNativeComp
         ? `${gadToggleBtnHtml}
-           <button type="button" class="dl-rs-btn" id="tb-btn-dxf-single" style="border-color:#0369a1;color:#0369a1;font-weight:700;padding:4px 9px;font-size:11.5px">⬇ Sheet (.DXF)</button>
-           <button type="button" class="dl-rs-btn" id="tb-btn-pdf-single" style="border-color:#b91c1c;color:#b91c1c;font-weight:700;padding:4px 9px;font-size:11.5px">⬇ Sheet (.PDF)</button>
-           <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="tb-btn-native-zip" style="padding:4px 9px;font-size:11.5px;font-weight:700">${zipLabel}</button>
+           <button type="button" class="dl-rs-btn" id="tb-btn-dxf-single" style="height:var(--dl-ctl-h-sm,28px);border-color:#0369a1;color:#0369a1;font-weight:700;padding:0 9px;font-size:var(--dl-fs-label,12px)">⬇ .DXF</button>
+           <button type="button" class="dl-rs-btn" id="tb-btn-pdf-single" style="height:var(--dl-ctl-h-sm,28px);border-color:var(--red,#b91c1c);color:var(--red,#b91c1c);font-weight:700;padding:0 9px;font-size:var(--dl-fs-label,12px)">⬇ .PDF</button>
+           <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="tb-btn-native-zip" style="height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px);font-weight:700">${zipLabel}</button>
            ${pscMasterBtnHtml}
-           <button type="button" class="dl-rs-btn" id="tb-btn-toggle-reg" style="padding:4px 9px;font-size:11.5px">${regBtnLbl}</button>`
-        : `<button type="button" class="dl-rs-btn" id="tb-btn-export-zip" style="padding:4px 9px;font-size:11.5px">📦 Export Bundle (.ZIP)</button>`;
+           <button type="button" class="dl-rs-btn" id="tb-btn-toggle-reg" style="height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px)">${regBtnLbl}</button>`
+        : `<button type="button" class="dl-rs-btn" id="tb-btn-export-zip" style="height:var(--dl-ctl-h-sm,28px);padding:0 9px;font-size:var(--dl-fs-label,12px)">📦 Export Bundle (.ZIP)</button>`;
 
       const regUnitLbl = compId === "abutment" ? "Abutment" : (compId === "solid_slab" ? "Span" : (compId === "cross_girder" ? "End+Int XG" : "Girder"));
       const regQtyCol = compId === "abutment" ? "Qty/Abut." : (compId === "solid_slab" ? "Qty/Span" : (compId === "cross_girder" ? "Qty/XG" : "Qty/Girder"));
       const regTableHtml = isNativeComp && regBars.length
         ? (compId === "psc_gad_bearings"
-            ? `<div id="tb-psc-reg-wrap" style="display:none;margin-top:10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;overflow:auto;max-height:360px">
-                <div style="padding:8px 12px;background:#0f2b46;color:#fff;font-size:12px;font-weight:800;display:flex;justify-content:space-between;align-items:center">
-                  <span>SPHERICAL BEARING FORCE &amp; MOVEMENT SCHEDULE (IRC:83 PART-IV · 100% VARIABLE-DRIVEN)</span>
-                  <span>Total Bearings (Bridge): ${Number(rendered.total_steel_kg || 0)} Nos</span>
+            ? `<div id="tb-psc-reg-wrap" style="display:none;margin-top:10px;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:8px;background:var(--card,var(--panel,#ffffff));overflow:auto;max-height:360px">
+                <div style="padding:8px 12px;background:var(--bg,var(--paper,#f8fafc));color:var(--text,var(--ink,#0f172a));border-bottom:1px solid var(--border,var(--line,#e2e8f0));font-size:var(--dl-fs-label,12px);font-weight:800;display:flex;justify-content:space-between;align-items:center">
+                  <span>SPHERICAL BEARING FORCE &amp; MOVEMENT SCHEDULE (IRC:83 PART-IV)</span>
+                  <span>Total Bearings: ${Number(rendered.total_steel_kg || 0)} Nos</span>
                 </div>
-                <table style="width:100%;border-collapse:collapse;font-size:11px">
-                  <thead><tr style="background:#f1f5f9;text-align:left;border-bottom:1px solid #cbd5e1">
-                    <th style="padding:5px 8px">Type</th><th style="padding:5px 8px">Qty/Span</th><th style="padding:5px 8px">Total Qty</th>
-                    <th style="padding:5px 8px">SLS Vmax (t)</th><th style="padding:5px 8px">ULS Vmax (t)</th><th style="padding:5px 8px">ULS HL (t)</th>
-                    <th style="padding:5px 8px">ULS HT (t)</th><th style="padding:5px 8px">Movements</th><th style="padding:5px 8px">SLS Rotation (rad)</th>
+                <table style="width:100%;border-collapse:collapse;font-size:var(--dl-fs-label,12px);color:var(--text,var(--ink,#0f172a))">
+                  <thead><tr style="background:var(--bg,var(--paper,#f8fafc));text-align:left;border-bottom:1px solid var(--border,var(--line,#e2e8f0))">
+                    <th style="padding:6px 8px">Type</th><th style="padding:6px 8px">Qty/Span</th><th style="padding:6px 8px">Total Qty</th>
+                    <th style="padding:6px 8px">SLS Vmax (t)</th><th style="padding:6px 8px">ULS Vmax (t)</th><th style="padding:6px 8px">ULS HL (t)</th>
+                    <th style="padding:6px 8px">ULS HT (t)</th><th style="padding:6px 8px">Movements</th><th style="padding:6px 8px">SLS Rotation (rad)</th>
                   </tr></thead>
-                  <tbody>${regBars.map(b => `<tr style="border-bottom:1px solid #e2e8f0">
-                    <td style="padding:4px 8px;font-weight:800;color:#0f2b46">${esc(b.mark)}</td>
-                    <td style="padding:4px 8px;font-weight:700">${esc(b.qty_per_span)}</td>
-                    <td style="padding:4px 8px;font-weight:700">${esc(b.total_qty)}</td>
-                    <td style="padding:4px 8px">${esc(b.sls_vmax_t)}</td>
-                    <td style="padding:4px 8px;font-weight:700;color:#0369a1">${esc(b.uls_vmax_t)}</td>
-                    <td style="padding:4px 8px">${esc(b.uls_hl_t)}</td>
-                    <td style="padding:4px 8px">${esc(b.uls_ht_t)}</td>
-                    <td style="padding:4px 8px;font-family:monospace;font-size:10px">${esc(b.movements)}</td>
-                    <td style="padding:4px 8px;color:#334155">${esc(b.sls_rot_rad)}</td>
+                  <tbody>${regBars.map(b => `<tr style="border-bottom:1px solid var(--border,var(--line2,#e2e8f0))">
+                    <td style="padding:5px 8px;font-weight:800;color:var(--text,var(--ink,#0f172a))">${esc(b.mark)}</td>
+                    <td style="padding:5px 8px;font-weight:700">${esc(b.qty_per_span)}</td>
+                    <td style="padding:5px 8px;font-weight:700">${esc(b.total_qty)}</td>
+                    <td style="padding:5px 8px">${esc(b.sls_vmax_t)}</td>
+                    <td style="padding:5px 8px;font-weight:700;color:#0369a1">${esc(b.uls_vmax_t)}</td>
+                    <td style="padding:5px 8px">${esc(b.uls_hl_t)}</td>
+                    <td style="padding:5px 8px">${esc(b.uls_ht_t)}</td>
+                    <td style="padding:5px 8px;font-family:var(--mono,monospace);font-size:var(--dl-fs-label,12px)">${esc(b.movements)}</td>
+                    <td style="padding:5px 8px;color:var(--muted,var(--ink2,#475569))">${esc(b.sls_rot_rad)}</td>
                   </tr>`).join("")}</tbody>
                 </table>
               </div>`
-            : `<div id="tb-psc-reg-wrap" style="display:none;margin-top:10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;overflow:auto;max-height:360px">
-                <div style="padding:8px 12px;background:#0f2b46;color:#fff;font-size:12px;font-weight:800;display:flex;justify-content:space-between;align-items:center">
-                  <span>MASTER BAR REGISTRY (${regBars.length} MARKS · 100% VARIABLE-DRIVEN)</span>
+            : `<div id="tb-psc-reg-wrap" style="display:none;margin-top:10px;border:1px solid var(--border,var(--line,#e2e8f0));border-radius:8px;background:var(--card,var(--panel,#ffffff));overflow:auto;max-height:360px">
+                <div style="padding:8px 12px;background:var(--bg,var(--paper,#f8fafc));color:var(--text,var(--ink,#0f172a));border-bottom:1px solid var(--border,var(--line,#e2e8f0));font-size:var(--dl-fs-label,12px);font-weight:800;display:flex;justify-content:space-between;align-items:center">
+                  <span>MASTER BAR REGISTRY (${regBars.length} MARKS)</span>
                   <span>Total Steel / ${regUnitLbl}: ${Number(rendered.total_steel_kg || 0).toLocaleString()} kg</span>
                 </div>
-                <table style="width:100%;border-collapse:collapse;font-size:11px">
-                  <thead><tr style="background:#f1f5f9;text-align:left;border-bottom:1px solid #cbd5e1">
-                    <th style="padding:5px 8px">Mark</th><th style="padding:5px 8px">Dia</th><th style="padding:5px 8px">Legs</th>
-                    <th style="padding:5px 8px">Spacing</th><th style="padding:5px 8px">${regQtyCol}</th><th style="padding:5px 8px">Cut (mm)</th>
-                    <th style="padding:5px 8px">Weight (kg)</th><th style="padding:5px 8px">Shape Code</th><th style="padding:5px 8px">Structural Function</th>
+                <table style="width:100%;border-collapse:collapse;font-size:var(--dl-fs-label,12px);color:var(--text,var(--ink,#0f172a))">
+                  <thead><tr style="background:var(--bg,var(--paper,#f8fafc));text-align:left;border-bottom:1px solid var(--border,var(--line,#e2e8f0))">
+                    <th style="padding:6px 8px">Mark</th><th style="padding:6px 8px">Dia</th><th style="padding:6px 8px">Legs</th>
+                    <th style="padding:6px 8px">Spacing</th><th style="padding:6px 8px">${regQtyCol}</th><th style="padding:6px 8px">Cut (mm)</th>
+                    <th style="padding:6px 8px">Weight (kg)</th><th style="padding:6px 8px">Shape Code</th><th style="padding:6px 8px">Structural Function</th>
                   </tr></thead>
-                  <tbody>${regBars.map(b => `<tr style="border-bottom:1px solid #e2e8f0">
-                    <td style="padding:4px 8px;font-weight:800;color:#0f2b46">${esc(b.mark)}</td>
-                    <td style="padding:4px 8px">${esc(b.dia_mm)}Ø</td>
-                    <td style="padding:4px 8px">${esc(b.legs)}L</td>
-                    <td style="padding:4px 8px">${b.spacing_mm ? `${esc(b.spacing_mm)} c/c` : "—"}</td>
-                    <td style="padding:4px 8px;font-weight:700">${esc(b.count_per_girder)}</td>
-                    <td style="padding:4px 8px">${Number(b.cut_length_mm || 0).toLocaleString()}</td>
-                    <td style="padding:4px 8px;font-weight:700">${Number(b.total_weight_kg || 0).toFixed(1)}</td>
-                    <td style="padding:4px 8px;font-family:monospace;font-size:10px">${esc(b.shape_code_is2502)}</td>
-                    <td style="padding:4px 8px;color:#334155">${esc(b.structural_function)}</td>
+                  <tbody>${regBars.map(b => `<tr style="border-bottom:1px solid var(--border,var(--line2,#e2e8f0))">
+                    <td style="padding:5px 8px;font-weight:800;color:var(--text,var(--ink,#0f172a))">${esc(b.mark)}</td>
+                    <td style="padding:5px 8px">${esc(b.dia_mm)}Ø</td>
+                    <td style="padding:5px 8px">${esc(b.legs)}L</td>
+                    <td style="padding:5px 8px">${b.spacing_mm ? `${esc(b.spacing_mm)} c/c` : "—"}</td>
+                    <td style="padding:5px 8px;font-weight:700">${esc(b.count_per_girder)}</td>
+                    <td style="padding:5px 8px">${Number(b.cut_length_mm || 0).toLocaleString()}</td>
+                    <td style="padding:5px 8px;font-weight:700">${Number(b.total_weight_kg || 0).toFixed(1)}</td>
+                    <td style="padding:5px 8px;font-family:var(--mono,monospace);font-size:var(--dl-fs-label,12px)">${esc(b.shape_code_is2502)}</td>
+                    <td style="padding:5px 8px;color:var(--muted,var(--ink2,#475569))">${esc(b.structural_function)}</td>
                   </tr>`).join("")}</tbody>
                 </table>
               </div>`)
@@ -263,7 +315,7 @@
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             ${bundleSelHtml}
             ${nativeActionBtns}
-            <button type="button" class="dl-rs-btn" id="tb-btn-manage-inline" style="border-color:#0f766e;color:#0f766e;font-weight:700;padding:4px 9px;font-size:11.5px">➕ Add / Edit 2D Sheets</button>
+            <button type="button" class="dl-rs-btn" id="tb-btn-manage-inline" style="height:var(--dl-ctl-h-sm,28px);border-color:var(--green,#0f766e);color:var(--green,#0f766e);font-weight:700;padding:0 9px;font-size:var(--dl-fs-label,12px)">➕ 2D Sheets</button>
           </div>
         </div>
         <div class="dl-tb-svg-stage">${rendered.svg || ""}</div>
@@ -299,7 +351,7 @@
           dxfSingleBtn.disabled = true;
           try {
             await _downloadPostBinary(`/api/components/${encodeURIComponent(compId)}/export-sheet-dxf`, {
-              sheet_id: curSid, P: Pobj, res: Robj, params: (ctx && ctx.params) || {}, layers: (ctx && ctx.layers) || [], cover: effCover, component_shapes: shapeCfg,
+              sheet_id: curSid, P: Pobj, res: Robj, geometry_3d: geo3dObj, params: (ctx && ctx.params) || {}, layers: (ctx && ctx.layers) || [], cover: effCover, component_shapes: shapeCfg, shape_cfg: shapeCfg, rebar_cfgs: rebarCfgs,
             }, `${curSid}.dxf`);
           } catch (e) { alert("DXF export failed: " + (e && e.message || e)); }
           finally { dxfSingleBtn.disabled = false; }
@@ -313,7 +365,7 @@
           pdfSingleBtn.textContent = "⏳ PDF...";
           try {
             await _downloadPostBinary(`/api/components/${encodeURIComponent(compId)}/export-sheet-pdf`, {
-              sheet_id: curSid, P: Pobj, res: Robj, params: (ctx && ctx.params) || {}, layers: (ctx && ctx.layers) || [], cover: effCover, component_shapes: shapeCfg,
+              sheet_id: curSid, P: Pobj, res: Robj, geometry_3d: geo3dObj, params: (ctx && ctx.params) || {}, layers: (ctx && ctx.layers) || [], cover: effCover, component_shapes: shapeCfg, shape_cfg: shapeCfg, rebar_cfgs: rebarCfgs,
             }, `${curSid}.pdf`);
           } catch (e) { alert("PDF export failed: " + (e && e.message || e)); }
           finally { pdfSingleBtn.disabled = false; pdfSingleBtn.textContent = oldTxt; }
@@ -327,7 +379,7 @@
           nativeZipBtn.textContent = "⏳ Generating Native 3D + 2D DXFs...";
           try {
             await _downloadPostBinary(`/api/components/${encodeURIComponent(compId)}/export-native-zip`, {
-              P: Pobj, res: Robj, params: (ctx && ctx.params) || {}, layers: (ctx && ctx.layers) || [], cover: effCover, component_shapes: shapeCfg,
+              P: Pobj, res: Robj, geometry_3d: geo3dObj, params: (ctx && ctx.params) || {}, layers: (ctx && ctx.layers) || [], cover: effCover, component_shapes: shapeCfg, shape_cfg: shapeCfg, rebar_cfgs: rebarCfgs,
             }, `${compId}_Native_3D_and_2D_DXF.zip`);
           } catch (e) { alert("Native ZIP export failed: " + (e && e.message || e)); }
           finally { nativeZipBtn.disabled = false; nativeZipBtn.textContent = oldTxt; }
@@ -337,7 +389,7 @@
       if (openGadBtn) {
         openGadBtn.onclick = () => {
           _state.gadReturnCtx = ctx;
-          renderPaired2DSheetsView(hostEl, { component: "psc_gad_bearings", params: (ctx && ctx.params) || {}, layers: [], cover: effCover });
+          renderPaired2DSheetsView(hostEl, { component: "psc_gad_bearings", params: (ctx && ctx.params) || {}, layers: [], cover: effCover, res: Robj, geometry_3d: geo3dObj, component_shapes: shapeCfg, rebar_cfgs: rebarCfgs });
         };
       }
       const backGadBtn = hostEl.querySelector("#tb-btn-back-from-gad");
@@ -357,7 +409,7 @@
           try {
             // K-213: NEVER broadcast a single component's cover (e.g. Abutment 75mm) onto L-Girder/Deck/XG!
             await _downloadPostBinary(`/api/components/psc_complete_bridge/export-15sheet-pack-zip`, {
-              P: Pobj, res: Robj, params: {}, component_shapes: shapeCfg,
+              P: Pobj, res: Robj, geometry_3d: geo3dObj, params: {}, component_shapes: shapeCfg, shape_cfg: shapeCfg, rebar_cfgs: rebarCfgs,
             }, `PSC_Complete_Bridge_5x3D_and_15x2D_Master_Pack.zip`);
           } catch (e) { alert("Complete 15-Sheet Bridge Pack export failed: " + (e && e.message || e)); }
           finally { psc15ZipBtn.disabled = false; psc15ZipBtn.textContent = oldTxt; }
@@ -371,7 +423,7 @@
           tbMasterBtn.textContent = "⏳ Building RCC T-Girder Master Pack...";
           try {
             await _downloadPostBinary(`/api/components/tbeam_complete_bridge/export-master-pack-zip`, {
-              P: Pobj, res: Robj, params: {}, component_shapes: shapeCfg,
+              P: Pobj, res: Robj, geometry_3d: geo3dObj, params: {}, component_shapes: shapeCfg, shape_cfg: shapeCfg, rebar_cfgs: rebarCfgs,
             }, `RCC_TBeam_Complete_Bridge_Master_Pack.zip`);
           } catch (e) { alert("T-Girder Bridge Pack export failed: " + (e && e.message || e)); }
           finally { tbMasterBtn.disabled = false; tbMasterBtn.textContent = oldTxt; }
@@ -385,7 +437,7 @@
           csgMasterBtn.textContent = "⏳ Building Composite Steel Bridge Pack...";
           try {
             await _downloadPostBinary(`/api/components/composite_steel_complete_bridge/export-master-pack-zip`, {
-              P: Pobj, res: Robj, params: {}, component_shapes: shapeCfg,
+              P: Pobj, res: Robj, geometry_3d: geo3dObj, params: {}, component_shapes: shapeCfg, shape_cfg: shapeCfg, rebar_cfgs: rebarCfgs,
             }, `Composite_Steel_Complete_Bridge_Master_Pack.zip`);
           } catch (e) { alert("Composite Steel Bridge Pack export failed: " + (e && e.message || e)); }
           finally { csgMasterBtn.disabled = false; csgMasterBtn.textContent = oldTxt; }
@@ -454,7 +506,7 @@
         <div class="dl-tb-saved-row ${b.is_active ? "is-active" : ""}">
           <div>
             <b>${esc(b.bundle_name)}</b>
-            <div style="font-size:11px;color:var(--ink2)">${b.is_builtin ? "Built-in Standard" : "Custom Saved"} · 3D (${b.layer_count_3d} bars) + ${b.sheet_count_2d} Paired 2D Sheets</div>
+            <div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">${b.is_builtin ? "Built-in Standard" : "Custom Saved"} · 3D (${b.layer_count_3d} bars) + ${b.sheet_count_2d} Paired 2D Sheets</div>
           </div>
           <div style="display:flex;gap:5px;flex-wrap:wrap">
             ${b.is_active ? `<span class="m-badge ok">Active</span>` : `<button type="button" class="m-btn sm" data-bm-act="${esc(b.bundle_id)}">Activate</button>`}
@@ -475,15 +527,15 @@
               <option value="custom_2d" ${s.sheet_role === "custom_2d" ? "selected" : ""}>Custom 2D Sheet</option>
             </select>
             <input type="text" class="dl-dc-inp" data-sh-k="scale_hint" value="${esc(s.scale_hint)}" style="width:64px" placeholder="1:25"/>
-            <label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap">
+            <label style="font-size:var(--dl-fs-label,12px);display:inline-flex;align-items:center;gap:4px;white-space:nowrap">
               <input type="checkbox" data-sh-k="show_rebar" ${s.show_rebar ? "checked" : ""}/> Rebar
             </label>
-            ${draftSheets.length > 1 ? `<button type="button" class="m-btn sm" data-sh-rem="${idx}" style="color:#b91c1c">✕</button>` : ""}
+            ${draftSheets.length > 1 ? `<button type="button" class="m-btn sm" data-sh-rem="${idx}" style="color:var(--red,#b91c1c)">✕</button>` : ""}
           </div>
           <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap">
             <input type="file" class="dl-tb-sh-file" data-sh-fidx="${idx}" accept=".dxf,.lsp,.json,.txt" style="display:none"/>
             <button type="button" class="m-btn sm" data-sh-pick="${idx}">📎 Attach 2D Template (.DXF / .LSP / .JSON)</button>
-            <span style="font-size:11px;color:${s.source_file_name ? "#047857" : "var(--ink2)"};font-weight:${s.source_file_name ? "700" : "400"}">
+            <span style="font-size:var(--dl-fs-label,12px);color:${s.source_file_name ? "var(--green,#047857)" : "var(--muted,var(--ink2,#475569))"};font-weight:${s.source_file_name ? "700" : "400"}">
               ${s.source_file_name ? `✓ Attached: ${esc(s.source_file_name)}` : "Optional — auto-uses live parametric 2D sync if empty"}
             </span>
           </div>
@@ -492,12 +544,12 @@
       overlay.innerHTML = `<div class="dl-tb-modal">
         <div class="dl-tb-modal-hdr">
           <div>
-            <h3 style="margin:0;font-size:15px;color:#0f2b46">➕ Add / Manage Paired Component Template Bundle (3D + 2–3 2D Sheets)</h3>
-            <div style="font-size:11.5px;color:var(--ink2);margin-top:2px">Component: <b>${esc(compName)}</b> — Every Concrete or Steel change automatically updates the 3D Template &amp; all Paired 2D Sheets together.</div>
+            <h3 style="margin:0;font-size:var(--dl-fs-head,16px);color:var(--text,var(--ink,#0f172a))">➕ Paired Component Bundle (3D + 2D Sheets)</h3>
+            <div style="font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569));margin-top:2px">Component: <b>${esc(compName)}</b> — Live-synced 3D &amp; 2D sheets.</div>
           </div>
           <div style="display:flex;gap:6px">
             <input type="file" id="dl-bm-imp-file" accept=".json,.zip" style="display:none"/>
-            <button type="button" class="m-btn sm" id="dl-bm-imp-btn">📥 Import Bundle (.JSON/.ZIP)</button>
+            <button type="button" class="m-btn sm" id="dl-bm-imp-btn">📥 Import Bundle</button>
             <button type="button" class="m-btn sm" id="dl-bm-close">✕ Close</button>
           </div>
         </div>
@@ -513,13 +565,13 @@
                 <div style="display:flex;gap:6px;align-items:center">
                   <input type="file" id="dl-bm-3d-file" accept=".json,.lsp,.txt" style="display:none"/>
                   <button type="button" class="m-btn sm" id="dl-bm-3d-pick">📎 Optional 3D (.JSON/.LSP)</button>
-                  <span id="dl-bm-3d-lbl" style="font-size:11px;color:#0f766e;font-weight:700">${attached3dFile.name ? `✓ ${esc(attached3dFile.name)}` : "Uses Live 3D Studio Bars (" + ((ctx && ctx.layers && ctx.layers.length) || 0) + ")"}</span>
+                  <span id="dl-bm-3d-lbl" style="font-size:var(--dl-fs-label,12px);color:var(--green,#0f766e);font-weight:700">${attached3dFile.name ? `✓ ${esc(attached3dFile.name)}` : "Uses Live 3D Studio Bars (" + ((ctx && ctx.layers && ctx.layers.length) || 0) + ")"}</span>
                 </div>
               </label>
             </div>
 
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-              <span style="font-size:12px;font-weight:800;color:#0f2b46">Paired 2D Drawing Sheets (${draftSheets.length} Sheets · Auto-Synced on Every Edit)</span>
+              <span style="font-size:var(--dl-fs-label,12px);font-weight:800;color:var(--text,var(--ink,#0f172a))">Paired 2D Drawing Sheets (${draftSheets.length})</span>
               ${draftSheets.length < 5 ? `<button type="button" class="m-btn sm" id="dl-bm-add-sheet">+ Add 2D Sheet</button>` : ""}
             </div>
             <div style="display:flex;flex-direction:column;gap:8px">${sheetsFormHtml}</div>
@@ -693,6 +745,9 @@
         baseCtx.cover = studioSt.cover != null ? studioSt.cover : baseCtx.cover;
       }
       baseCtx.res = window._dlLastRes || (typeof lastRes !== "undefined" ? lastRes : null) || baseCtx.res || {};
+      baseCtx.geometry_3d = _getLiveGeometry3D(null) || baseCtx.geometry_3d || null;
+      baseCtx.component_shapes = _getLiveShapeCfg(null) || baseCtx.component_shapes || null;
+      baseCtx.rebar_cfgs = _getLiveRebarCfgs(null, (typeof P !== "undefined" ? P : window.P));
       renderPaired2DSheetsView(_state.lastHostEl, baseCtx);
     }
   }
