@@ -29,8 +29,6 @@ from typing import Any
 import ezdxf
 from ezdxf.enums import TextEntityAlignment
 
-from app.bridge_drawing_manifest import resolve_bridge_span_specs, resolve_unique_span_groups
-from app.cad_style_ssot import enforce_cad_dxf_standards
 from app.components.cad_native_primitives import (
     SHEET_H,
     SHEET_W,
@@ -324,21 +322,7 @@ def build_standard_gad_spec(
         ctx = None
 
     bt = str((getattr(ctx, "bridge_type", None) if ctx else None) or P.get("type") or "tbeam").strip().lower()
-    # Canonical Phase-1 Mixed-Span & Group Resolver (handles typeMode=="vary", spanType0..N, spanLen0..N, res.spanDetails & geometry_3d.spans!)
-    manifest_spans = resolve_bridge_span_specs(app_P=P, app_res=R_raw, geometry_3d=G3)
-    span_groups = resolve_unique_span_groups(app_P=P, app_res=R_raw, geometry_3d=G3)
-    has_manifest_vary_lens = bool(
-        manifest_spans
-        and (
-            any(P.get(f"spanLen{i}") is not None and _f(P.get(f"spanLen{i}"), 0.0) > 0.0 for i in range(len(manifest_spans)))
-            or bool(R_raw.get("spanDetails"))
-            or bool(isinstance(G3, dict) and isinstance(G3.get("spans"), list) and G3.get("spans"))
-            or len({round(float(ms["span_m"]), 2) for ms in manifest_spans}) > 1
-            or len({str(ms["type"]) for ms in manifest_spans}) > 1
-        )
-    )
-
-    # Explicit unequal spans in P (`spanX` / `spans_m` / `span_arr` / list `spans`) OR res (`spanX`) OR manifest take highest priority!
+    # Explicit unequal spans in P (`spanX` / `spans_m` / `span_arr` / list `spans`) OR res (`spanX`) take highest priority!
     raw_sp_arr = (
         P.get("spanX")
         or P.get("spans_m")
@@ -356,8 +340,6 @@ def build_standard_gad_spec(
                 spans_mm = [round(max(3000.0, d * (1000.0 if d < 200.0 else 1.0))) for d in diffs]
             elif all(v > 1.0 for v in vals):
                 spans_mm = [round(max(3000.0, v * (1000.0 if v < 200.0 else 1.0))) for v in vals]
-    if not spans_mm and has_manifest_vary_lens:
-        spans_mm = [round(max(3000.0, float(ms["span_m"]) * 1000.0)) for ms in manifest_spans]
     if not spans_mm:
         if ctx and getattr(ctx, "spans_mm", None):
             spans_mm = [round(max(3000.0, float(s))) for s in ctx.spans_mm]
@@ -436,22 +418,10 @@ def build_standard_gad_spec(
 
     # Superstructure Section Dimensions (100% live from P / res.S / ctx, cleanly 50mm-rounded!)
     S_res = R_raw.get("S") if isinstance(R_raw.get("S"), dict) else {}
-    if bt in ("slab", "boxb"):
-        n_girders = 0
-    elif bt in ("box", "cs", "extra", "susp"):
-        n_girders = 1
-    elif bt in ("truss", "arch"):
-        n_girders = 2
-    elif bt == "sbox":
-        n_girders = max(1, min(4, int(_f(
-            P.get("midasNgOv") or P.get("nG") or (getattr(ctx, "n_girders", 0) if ctx else 0) or S_res.get("nG"),
-            2 if deck_w_mm <= 13500.0 else 3,
-        ))))
-    else:
-        n_girders = max(2, min(8, int(_f(
-            P.get("midasNgOv") or P.get("nG") or (getattr(ctx, "n_girders", 0) if ctx else 0) or S_res.get("nG"),
-            3 if deck_w_mm <= 9500 else (5 if deck_w_mm >= 14500 else 4),
-        ))))
+    n_girders = 0 if bt in ("slab", "boxb") else max(2, min(8, int(_f(
+        P.get("midasNgOv") or P.get("nG") or (getattr(ctx, "n_girders", 0) if ctx else 0) or S_res.get("nG"),
+        3 if deck_w_mm <= 9500 else (5 if deck_w_mm >= 14500 else 4),
+    ))))
 
     deck_t_raw = _f(
         P.get("midasDsOv") or P.get("ds") or S_res.get("ds") or S_res.get("ts") or (G3.get("deck_t_mm") if G3 else 0.0) or (getattr(ctx, "slab_thk_mm", 0.0) if ctx else 0.0),
@@ -497,15 +467,6 @@ def build_standard_gad_spec(
         elif bt == "slab":
             D_tot_mm = _round50(max(500.0, min(1150.0, max_span_m * 75.0)))
             D_girder_mm = D_tot_mm
-        elif bt == "box":
-            D_tot_mm = _round50(max(1700.0, min(3800.0, max_span_m * 1000.0 / 18.0)))
-            D_girder_mm = max(1200.0, D_tot_mm - deck_t_mm)
-        elif bt == "truss":
-            D_tot_mm = _round50(max(950.0, deck_t_mm + 680.0))
-            D_girder_mm = max(650.0, D_tot_mm - deck_t_mm)
-        elif bt in ("arch", "cs", "extra", "susp"):
-            D_tot_mm = _round50(max(1600.0, min(3400.0, max_span_m * 1000.0 / 28.0)))
-            D_girder_mm = max(1200.0, D_tot_mm - deck_t_mm)
         else:
             D_tot_mm = _round50(max(3000.0, _f(P.get("boxH"), 4.0) * 1000.0 + 900.0))
             D_girder_mm = D_tot_mm
@@ -849,72 +810,59 @@ def build_standard_gad_spec(
     soffit_rl = round(frl - (D_tot_mm + wc_t_mm) / 1000.0, 3)
     cap_top_rl = round(soffit_rl - (ped_h_mm + brg_h_mm) / 1000.0, 3)
 
-    # K-249 + v6.93.0: Canonical per-span `span_specs[]` & `span_groups[]` from `bridge_drawing_manifest`
-    # (works with OR without `geometry_3d`: supports P.typeMode=="vary" + spanType0..N / spanLen0..N + res.spanDetails!)
+    # K-249: Extract per-span `span_specs[]` & per-pier stepped-seat transition metadata from geometry_3d / res.spans / P
     g3_spans_raw = G3.get("spans") if isinstance(G3, dict) and isinstance(G3.get("spans"), list) else []
     r_spans_raw = R_raw.get("spans") if isinstance(R_raw.get("spans"), list) else []
-    has_unequal_spans = len(set(spans_mm)) > 1
-    is_single_uniform_group = (
-        len(span_groups) <= 1
-        and not has_unequal_spans
-        and not g3_spans_raw
-        and not r_spans_raw
-        and not R_raw.get("spanDetails")
+    p_spans_cfg = P.get("spanSpecs") if isinstance(P.get("spanSpecs"), list) else (
+        P.get("spans_cfg") if isinstance(P.get("spans_cfg"), list) else []
     )
+    has_unequal_spans = len(set(spans_mm)) > 1
+
+    def _est_span_depth_mm(sp_bt: str, sp_l_m: float, sp_ds_mm: float) -> float:
+        if sp_bt == "psci":
+            return _round50(max(1300.0, min(3000.0, sp_l_m * 62.22))) + sp_ds_mm
+        if sp_bt in ("splate", "sbox"):
+            return _round50(max(1000.0, min(2800.0, sp_l_m * 1000.0 / 17.15))) + sp_ds_mm
+        if sp_bt == "tbeam":
+            return _round50(max(1000.0, min(2200.0, sp_l_m * 75.3))) + sp_ds_mm
+        if sp_bt == "slab":
+            return _round50(max(500.0, min(1150.0, sp_l_m * 75.0)))
+        if sp_bt == "box":
+            return _round50(max(1500.0, min(3600.0, sp_l_m * 55.0)))
+        return float(D_tot_mm)
 
     span_specs: list[dict[str, Any]] = []
     for s_i in range(n_spans):
         L_i_m = round(spans_mm[s_i] / 1000.0, 3)
-        ms_i = manifest_spans[s_i] if s_i < len(manifest_spans) else {}
         g_sp = g3_spans_raw[s_i] if (s_i < len(g3_spans_raw) and isinstance(g3_spans_raw[s_i], dict)) else {}
         r_sp = r_spans_raw[s_i] if (s_i < len(r_spans_raw) and isinstance(r_spans_raw[s_i], dict)) else {}
-        bt_i = str(ms_i.get("type") or bt).strip().lower()
-        if is_single_uniform_group and bt_i == bt:
-            ds_i_mm = int(round(deck_t_mm))
-            D_i_mm = int(round(D_tot_mm))
-            Dg_i_mm = int(round(D_girder_mm))
-            ng_i = int(n_girders)
-            g_sp_i = float(g_sp_mm)
-            g_ys_i = list(girder_xs) if girder_xs else list(ms_i.get("girder_y_mm") or [])
-            bw_i = float(bw_mm)
+        p_sp = p_spans_cfg[s_i] if (s_i < len(p_spans_cfg) and isinstance(p_spans_cfg[s_i], dict)) else {}
+        bt_i = str(g_sp.get("type") or g_sp.get("bridge_type") or r_sp.get("type") or p_sp.get("type") or bt).strip().lower()
+        ds_i_raw = _f(g_sp.get("ds_m") or g_sp.get("slab_thk_m") or g_sp.get("ds_mm") or r_sp.get("ds") or p_sp.get("ds"), 0.0)
+        ds_i_mm = round(ds_i_raw * 1000.0 if 0.0 < ds_i_raw < 10.0 else (ds_i_raw if ds_i_raw >= 100.0 else deck_t_mm))
+        d_i_raw = _f(
+            g_sp.get("D_total_m") or g_sp.get("D_tot_m") or g_sp.get("D_tot_mm") or g_sp.get("D_m")
+            or r_sp.get("D_total_m") or r_sp.get("Dsup") or r_sp.get("D")
+            or p_sp.get("D_tot_mm") or p_sp.get("D_total_m") or p_sp.get("D"),
+            0.0,
+        )
+        if d_i_raw > 0.0:
+            D_i_mm = round(d_i_raw * 1000.0 if d_i_raw < 20.0 else d_i_raw)
+        elif has_unequal_spans or bt_i != bt:
+            D_i_mm = round(_est_span_depth_mm(bt_i, L_i_m, ds_i_mm))
         else:
-            ds_i_mm = int(round(float(ms_i.get("ds_mm") or deck_t_mm)))
-            D_i_mm = int(round(float(ms_i.get("D_tot_mm") or D_tot_mm)))
-            Dg_i_mm = int(round(float(ms_i.get("D_girder_mm") or max(0.0, D_i_mm - ds_i_mm))))
-            ng_i = int(ms_i.get("n_girders") if ms_i.get("n_girders") is not None else (0 if bt_i in ("slab", "boxb") else (n_girders or 4)))
-            g_sp_i = float(ms_i.get("g_sp_mm") or g_sp_mm)
-            g_ys_i = list(ms_i.get("girder_y_mm") or girder_xs)
-            bw_i = float(ms_i.get("bw_mm") or bw_mm)
-        if g_sp.get("z_soffit_m") is not None:
-            z_soff_i = float(g_sp["z_soffit_m"])
-        elif r_sp.get("z_soffit_m") is not None:
-            z_soff_i = float(r_sp["z_soffit_m"])
-        else:
-            z_soff_i = round(frl - (D_i_mm + (0.0 if bt_i == "boxb" else wc_t_mm)) / 1000.0, 3)
+            D_i_mm = int(D_tot_mm)
+        ng_i = 0 if bt_i in ("slab", "boxb") else max(2, int(_f(g_sp.get("n_girders") or g_sp.get("nG") or r_sp.get("nG") or p_sp.get("n_girders") or p_sp.get("nG"), n_girders or 4)))
+        z_soff_i = _f(g_sp.get("z_soffit_m") if g_sp.get("z_soffit_m") is not None else r_sp.get("z_soffit_m"), round(frl - (D_i_mm + wc_t_mm) / 1000.0, 3))
         span_specs.append({
             "index": s_i,
-            "span_idx": s_i,
-            "span_no": s_i + 1,
             "type": bt_i,
-            "family_label": str(ms_i.get("family_label") or _bridge_family_short(bt_i)),
             "L_m": L_i_m,
-            "span_m": L_i_m,
             "D_tot_mm": int(D_i_mm),
             "ds_mm": int(ds_i_mm),
-            "D_girder_mm": int(Dg_i_mm),
             "n_girders": int(ng_i),
-            "g_sp_mm": round(g_sp_i, 1),
-            "girder_y_mm": [round(float(y), 1) for y in g_ys_i],
-            "bw_mm": round(bw_i, 1),
             "z_soffit_m": round(z_soff_i, 3),
         })
-
-    # Per-abutment cap seat RLs strictly governed by adjacent end-span soffit (Span 0 -> A1, Span n-1 -> A2!)
-    cap_top_rl_a1 = round(span_specs[0]["z_soffit_m"] - (ped_h_mm + brg_h_mm) / 1000.0, 3) if span_specs else cap_top_rl
-    cap_top_rl_a2 = round(span_specs[-1]["z_soffit_m"] - (ped_h_mm + brg_h_mm) / 1000.0, 3) if span_specs else cap_top_rl
-    if len(span_groups) >= 2 and span_specs:
-        soffit_rl = span_specs[0]["z_soffit_m"]
-        cap_top_rl = cap_top_rl_a1
 
     pier_seat_specs: list[dict[str, Any]] = []
     for p_i in range(max(0, n_spans - 1)):
@@ -1232,14 +1180,7 @@ def build_standard_gad_spec(
         brg_label = "ELASTOMERIC BEARING (IRC:83 PART-II)"
         brg_short = "ELASTOMERIC BEARING"
 
-    span_desc = " + ".join(f"{s/1000.0:g}m" for s in spans_mm) if len(set(spans_mm)) > 1 else f"{n_spans} x {span_m:g}m"
-    is_mixed_types = len({str(sp.get("type") or bt) for sp in span_specs}) > 1
-    default_proj_title = (
-        f"{span_desc} MIXED MULTI-SPAN BRIDGE"
-        if is_mixed_types
-        else (f"{span_desc} {_bridge_family_short(bt)}" if len(set(spans_mm)) > 1 else f"{n_spans}x{span_m:g}m {_bridge_family_short(bt)}")
-    )
-    proj_title = str(M.get("project_title") or P.get("proj") or default_proj_title).strip()
+    proj_title = str(M.get("project_title") or P.get("proj") or f"{n_spans}x{span_m:g}m {_bridge_family_short(bt)}").strip()
     client_name = str(M.get("client_name") or "PWD (B&R) / NHAI").strip()
     consultant_name = str(M.get("consultant_name") or "AAKLAN INFRA CONSULTANCY").strip()
     dwg_prefix = str(M.get("drawing_prefix") or f"AIC/GAD/{bt.upper()}").strip()
@@ -1275,6 +1216,8 @@ def build_standard_gad_spec(
     )
     fnd_summary = fnd_ab_lbl if (n_spans == 1 or found_abut == found_pier) else f"ABUT: {found_abut.upper()} ({ftg_prof_lbl[:4]}) | PIER: {found_pier.upper()}"
 
+    span_desc = " + ".join(f"{s/1000.0:g}m" for s in spans_mm) if len(set(spans_mm)) > 1 else f"{n_spans} x {span_m:g}m"
+
     notes: list[str] = [
         "1. ALL DIMENSIONS ARE IN MILLIMETERS & LEVELS IN METERS UNLESS OTHERWISE MENTIONED. DO NOT SCALE.",
         "2. DESIGNED AS PER IRC:5-2015, IRC:6-2017 (CLASS A, 70R & 385T SV), IRC:112-2020 & IRC:78-2024.",
@@ -1302,15 +1245,7 @@ def build_standard_gad_spec(
         f"10. SUBSTRUCTURE: {abut_lbl} ({abut_cap_profile.upper()} CAP, t={int(ab_t_mm)}mm)" + (f" & {pier_lbl} (L={int(pier_wall_l_mm)}x{int(pier_t_mm)}mm, CAP {int(pier_cap_l_mm)}x{int(pier_cap_w_mm)}mm)." if (n_spans > 1 and pier_type in ("wall", "hammer")) else (f" & {pier_lbl} ({pier_cap_profile.upper()} CAP {int(pier_cap_l_mm)}x{int(pier_cap_w_mm)}mm, DIA={int(pier_t_mm)}mm)." if n_spans > 1 else ".")),
         f"11. FOUNDATION: {fnd_ab_lbl if (n_spans == 1 or found_abut == found_pier) else f'ABUT: {fnd_ab_lbl} | PIER: {fnd_pr_lbl}'}" + (f" (COLLAR {int(footing_collar_mm)}mm, EDGE {int(round(footing_edge_ratio*100))}%)" if (not is_pile_abut and not is_well_abut and footing_profile != 'flat') else "") + f" | ABUT FDN {abut_fdn_rl:.3f}M" + (f" | PIER FDN {pier_fdn_rl:.3f}M" if n_spans > 1 else "") + f" (SBC {int(sbc_kpa)} kN/m2).",
         "12. BACKFILL BEHIND ABUTMENT & RETURN WALLS: SELECTED GRANULAR FILL PER IRC:78 APPENDIX-8 (PHI>=35 DEG).",
-        (
-            "13. MONOLITHIC CLOSED RCC BOX CULVERT BARREL WITH 300x300 CORNER HAUNCHES PER IRC:112."
-            if bt == "boxb"
-            else (
-                f"13. {int(filter_t_mm)}mm ENCLOSED FILTER MEDIA & 100 DIA WEEP HOLES @ 1000 C/C STAGGERED (1V:20H SLOPE)."
-                if comps["filter_media"]
-                else "13. BACKFILL DRAINAGE AS PER SITE GEOTECHNICAL SPEC."
-            )
-        ),
+        f"13. {int(filter_t_mm)}mm ENCLOSED FILTER MEDIA & 100 DIA WEEP HOLES @ 1000 C/C STAGGERED (1V:20H SLOPE)." if comps["filter_media"] else "13. BACKFILL DRAINAGE AS PER SITE GEOTECHNICAL SPEC.",
         f"14. {int(approach_l_mm)}mm LONG x {int(approach_t_mm)}mm THK. M30 APPROACH SLAB ON {int(app_pcc_t_mm)}mm M15 PCC AT BOTH ENDS." if comps["approach_slab"] else "14. APPROACH PAVEMENT TRANSITION PER HIGHWAY DRAWINGS.",
         f"15. WING / SLOPE PROTECTION: {wing_lbl} | {int(pitch_t_mm)}mm PITCHING ON {int(pitch_filt_mm)}mm FILTER + {int(toe_w_mm)}x{int(toe_d_mm)} TOE WALL & {int(apron_w_mm)}mm APRON." if comps["stone_pitching"] else f"15. WING WALLS: {wing_lbl}.",
         f"16. SEISMIC DESIGN: ZONE-{zone} PER IRC:6-2017 & IRC:SP:114-2018. DUCTILE DETAILING MANDATORY.",
@@ -1339,9 +1274,6 @@ def build_standard_gad_spec(
         "spans_mm": spans_mm,
         "span_desc": span_desc,
         "span_specs": span_specs,
-        "span_groups": span_groups,
-        "cap_top_rl_a1": cap_top_rl_a1,
-        "cap_top_rl_a2": cap_top_rl_a2,
         "pier_seat_specs": pier_seat_specs,
         "has_stepped_pier": has_stepped_pier,
         "governing_stepped_pier": governing_stepped_pier,
@@ -1718,119 +1650,18 @@ def _draw_direction_arrow(msp, x0: float, y: float, label: str, pointing_left: b
         cad_text(msp, label, x0 - 4.0, y + 1.6, h=1.45, layer="TEXT_TITLE", align=TextEntityAlignment.BOTTOM_RIGHT)
 
 
-def _make_span_section_spec(base_spec: dict[str, Any], grp: dict[str, Any]) -> dict[str, Any]:
-    """Build a per-span/per-group shallow spec dict preserving deck/substructure while overriding girder section geometry."""
-    s = dict(base_spec)
-    bt_g = str(grp.get("type") or base_spec["bridge_type"]).strip().lower()
-    d_tot = float(grp.get("D_tot_mm") or base_spec["D_tot_mm"])
-    ds_g = float(grp.get("ds_mm") or base_spec["deck_t_mm"])
-    dg_g = float(grp.get("D_girder_mm") or (d_tot if bt_g in ("slab", "boxb") else max(450.0, d_tot - ds_g)))
-    ng_g = int(grp.get("n_girders") if grp.get("n_girders") is not None else base_spec["n_girders"])
-    g_ys = [float(y) for y in (grp.get("girder_y_mm") or [])]
-    if not g_ys and ng_g >= 2:
-        g_sp = float(grp.get("g_sp_mm") or base_spec["g_sp_mm"] or 2500.0)
-        g_ys = [round(-0.5 * (ng_g - 1) * g_sp + k * g_sp, 1) for k in range(ng_g)]
-    g_sp_g = float(grp.get("g_sp_mm") or (abs(g_ys[1] - g_ys[0]) if len(g_ys) >= 2 else 0.0))
-    ovh_g = round(max(450.0, 0.5 * float(base_spec["deck_w_mm"]) - max((abs(y) for y in g_ys), default=0.0)))
-
-    s["bridge_type"] = bt_g
-    s["family_label"] = str(grp.get("family_label") or _bridge_family_label(bt_g))
-    s["family_short"] = _bridge_family_short(bt_g)
-    s["D_tot_mm"] = round(d_tot)
-    s["deck_t_mm"] = round(ds_g)
-    s["D_girder_mm"] = round(dg_g)
-    s["n_girders"] = ng_g
-    s["girder_xs"] = g_ys
-    s["g_sp_mm"] = round(g_sp_g)
-    s["ovh_mm"] = round(ovh_g)
-
-    same_type_depth = (bt_g == base_spec["bridge_type"] and abs(dg_g - float(base_spec["D_girder_mm"])) < 60.0)
-    if not same_type_depth:
-        bw_in = float(grp.get("bw_mm") or 0.0)
-        if bt_g == "psci":
-            s["bw_mm"] = round(bw_in if bw_in >= 200.0 else 300.0)
-            s["bf_top_mm"] = 1000.0
-            s["bw_bot_mm"] = 900.0
-            s["tf_e_mm"] = 150.0
-            s["tf_h_mm"] = 100.0
-            s["tb_h_mm"] = 200.0
-            s["tb_e_mm"] = 250.0
-            s["web_h_mm"] = round(max(350.0, dg_g - 700.0))
-        elif bt_g == "tbeam":
-            s["bw_mm"] = round(bw_in if bw_in >= 220.0 else 350.0)
-            s["bf_top_mm"] = 900.0
-            s["bw_bot_mm"] = 600.0
-            s["tf_e_mm"] = 150.0
-            s["tf_h_mm"] = 100.0
-            s["tb_h_mm"] = 150.0
-            s["tb_e_mm"] = 250.0
-            s["web_h_mm"] = round(max(300.0, dg_g - 650.0))
-        elif bt_g == "splate":
-            s["bw_mm"] = round(bw_in if 10.0 <= bw_in <= 60.0 else 20.0)
-            s["bf_top_mm"] = 500.0
-            s["bw_bot_mm"] = 600.0
-            s["tf_e_mm"] = 32.0
-            s["tb_e_mm"] = 40.0
-            s["tf_h_mm"] = 0.0
-            s["tb_h_mm"] = 0.0
-            s["web_h_mm"] = round(max(400.0, dg_g - 72.0))
-        elif bt_g == "sbox":
-            s["bw_mm"] = round(bw_in if 10.0 <= bw_in <= 60.0 else 20.0)
-            s["bf_top_mm"] = 2200.0
-            s["bw_bot_mm"] = 1600.0
-            s["tf_e_mm"] = 32.0
-            s["tb_e_mm"] = 36.0
-            s["tf_h_mm"] = 0.0
-            s["tb_h_mm"] = 0.0
-            s["web_h_mm"] = round(max(400.0, dg_g - 68.0))
-        elif bt_g == "box":
-            s["bw_mm"] = round(bw_in if bw_in >= 250.0 else 380.0)
-            s["bf_top_mm"] = round(float(base_spec["deck_w_mm"]))
-            s["bw_bot_mm"] = round(max(4200.0, float(base_spec["deck_w_mm"]) * 0.56))
-            s["tf_e_mm"] = round(ds_g)
-            s["tb_e_mm"] = 260.0
-            s["tf_h_mm"] = 200.0
-            s["tb_h_mm"] = 200.0
-            s["web_h_mm"] = round(max(600.0, dg_g - 260.0))
-        elif bt_g in ("truss", "arch"):
-            s["bw_mm"] = 320.0
-            s["bf_top_mm"] = 600.0
-            s["bw_bot_mm"] = 600.0
-            s["tf_e_mm"] = 32.0
-            s["tb_e_mm"] = 32.0
-            s["tf_h_mm"] = 0.0
-            s["tb_h_mm"] = 0.0
-            s["web_h_mm"] = round(max(400.0, dg_g - 64.0))
-        elif bt_g in ("cs", "extra", "susp"):
-            s["bw_mm"] = 360.0
-            s["bf_top_mm"] = round(float(base_spec["deck_w_mm"]))
-            s["bw_bot_mm"] = round(max(4500.0, float(base_spec["deck_w_mm"]) * 0.54))
-            s["tf_e_mm"] = round(ds_g)
-            s["tb_e_mm"] = 240.0
-            s["tf_h_mm"] = 0.0
-            s["tb_h_mm"] = 0.0
-            s["web_h_mm"] = round(max(600.0, dg_g - 240.0))
-    return s
-
-
 def _draw_girder_inset_section(msp, cx: float, y_bot: float, spec: dict[str, Any], is_support: bool, sc: float):
-    """Draw fully-dimensioned Main Girder Cross-Section (AT SUPPORT / AT MID SPAN) for ALL 12 bridge families."""
+    """Draw fully-dimensioned Main Girder Cross-Section (AT SUPPORT / AT MID SPAN) with vertical CL & breakdown dims."""
     bt = spec["bridge_type"]
-    Dg = max(14.0, min(68.0, spec["D_girder_mm"] * sc))
-    bft = max(8.0, min(36.0, spec["bf_top_mm"] * sc))
-    bfb = max(8.0, min(32.0, spec["bw_bot_mm"] * sc))
-    bw = max(2.2, (spec["bw_bot_mm"] if (is_support and bt in ("psci", "tbeam")) else spec["bw_mm"]) * sc)
+    Dg = spec["D_girder_mm"] * sc
+    bft = spec["bf_top_mm"] * sc
+    bfb = spec["bw_bot_mm"] * sc
+    bw = (spec["bw_bot_mm"] if (is_support and bt in ("psci", "tbeam")) else spec["bw_mm"]) * sc
 
     # Vertical Centerline CL
     cad_line(msp, cx, y_bot - 4.0, cx, y_bot + Dg + 4.0, layer="CENTERLINE")
 
-    dim_top_w = bft
-    dim_bot_w = bfb
-    top_lbl = str(int(spec["bf_top_mm"]))
-    bot_lbl = str(int(spec["bw_bot_mm"]))
-    depth_lbl = str(int(spec["D_girder_mm"]))
-
-    if bt == "splate":
+    if bt in ("splate", "sbox"):
         tw = max(1.1, spec["bw_mm"] * sc)
         tft = max(1.3, spec["tf_e_mm"] * sc)
         tfb = max(1.5, spec["tb_e_mm"] * sc)
@@ -1846,49 +1677,13 @@ def _draw_girder_inset_section(msp, cx: float, y_bot: float, spec: dict[str, Any
             cad_line(msp, cx - bfb * 0.42, y_bot + tfb, cx - bfb * 0.42, y_bot + Dg - tft, layer="CONC_HIDDEN")
             cad_line(msp, cx + bfb * 0.42, y_bot + tfb, cx + bfb * 0.42, y_bot + Dg - tft, layer="CONC_HIDDEN")
         else:
-            cad_text(msp, f"tw={int(spec['bw_mm'])}", cx - tw / 2 - 2.8, y_bot + 0.5 * Dg, h=1.22, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
-            cad_text(msp, f"tf={int(spec['tf_e_mm'])}", cx - bft / 2 - 2.5, y_bot + Dg - 0.5 * tft, h=1.12, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
-            cad_text(msp, f"tf={int(spec['tb_e_mm'])}", cx - bfb / 2 - 2.5, y_bot + 0.5 * tfb, h=1.12, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
-    elif bt == "sbox":
-        # Closed Trapezoidal Steel Tub Girder + Twin Top Flanges + Internal K/X Cross-Frame Diaphragm!
-        b_top_tub = max(20.0, min(32.0, bft if bft >= 18.0 else 24.0))
-        b_bot_tub = max(13.0, min(24.0, b_top_tub * 0.70))
-        t_pl = max(1.2, min(2.0, spec["tf_e_mm"] * sc * 1.4))
-        fl_w = max(4.2, b_top_tub * 0.22)
-        dim_top_w = b_top_tub + fl_w * 0.65
-        dim_bot_w = b_bot_tub
-        top_lbl = str(int(max(1800, spec["bf_top_mm"] if spec["bf_top_mm"] >= 1200 else 2200)))
-        bot_lbl = str(int(max(1200, spec["bw_bot_mm"] if spec["bw_bot_mm"] >= 1000 else 1600)))
-        # Bottom soffit steel plate + outer sloped webs + twin top flanges
-        x_bl, x_br = cx - 0.5 * b_bot_tub, cx + 0.5 * b_bot_tub
-        x_tl, x_tr = cx - 0.5 * b_top_tub, cx + 0.5 * b_top_tub
-        # Outer tub boundary
-        cad_pl(msp, [
-            (x_bl, y_bot), (x_br, y_bot),
-            (x_tr, y_bot + Dg - t_pl), (x_tr + 0.35 * fl_w, y_bot + Dg - t_pl),
-            (x_tr + 0.35 * fl_w, y_bot + Dg), (x_tr - 0.65 * fl_w, y_bot + Dg),
-            (x_tr - 0.65 * fl_w, y_bot + Dg - t_pl), (x_tr - t_pl, y_bot + Dg - t_pl),
-            (x_br - t_pl, y_bot + t_pl), (x_bl + t_pl, y_bot + t_pl),
-            (x_tl + t_pl, y_bot + Dg - t_pl), (x_tl + 0.65 * fl_w, y_bot + Dg - t_pl),
-            (x_tl + 0.65 * fl_w, y_bot + Dg), (x_tl - 0.35 * fl_w, y_bot + Dg),
-            (x_tl - 0.35 * fl_w, y_bot + Dg - t_pl), (x_tl, y_bot + Dg - t_pl),
-        ], layer="CONC_OUTLINE", close=True)
-        # Top closing strut / cross-frame inside tub
-        if is_support:
-            # Solid end diaphragm plate with central inspection manhole
-            cad_line(msp, x_tl + 0.65 * fl_w, y_bot + Dg - t_pl, x_tr - 0.65 * fl_w, y_bot + Dg - t_pl, layer="CONC_OUTLINE")
-            cad_rect(msp, cx - 2.6, y_bot + 0.28 * Dg, 5.2, 0.42 * Dg, layer="CONC_HIDDEN")
-        else:
-            # Internal K-frame cross bracing + bottom plate longitudinal stiffener ribs
-            cad_line(msp, x_tl + t_pl, y_bot + Dg - t_pl * 1.4, x_tr - t_pl, y_bot + Dg - t_pl * 1.4, layer="CONC_HIDDEN")
-            cad_line(msp, x_bl + t_pl, y_bot + t_pl, cx, y_bot + Dg - t_pl * 1.4, layer="CONC_HIDDEN")
-            cad_line(msp, x_br - t_pl, y_bot + t_pl, cx, y_bot + Dg - t_pl * 1.4, layer="CONC_HIDDEN")
-            for sf in (-0.25, 0.0, 0.25):
-                cad_line(msp, cx + sf * b_bot_tub, y_bot + t_pl, cx + sf * b_bot_tub, y_bot + t_pl + 2.0, layer="CONC_OUTLINE")
+            cad_text(msp, f"tw={int(spec['bw_mm'])}", cx - tw / 2 - 2.8, y_bot + 0.5 * Dg, h=1.28, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
+            cad_text(msp, f"tf={int(spec['tf_e_mm'])}", cx - bft / 2 - 2.5, y_bot + Dg - 0.5 * tft, h=1.18, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
+            cad_text(msp, f"tf={int(spec['tb_e_mm'])}", cx - bfb / 2 - 2.5, y_bot + 0.5 * tfb, h=1.18, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
     elif bt in ("psci", "tbeam"):
-        tfe = max(1.2, spec["tf_e_mm"] * sc)
+        tfe = spec["tf_e_mm"] * sc
         tfh = (min(50.0, spec["tf_h_mm"]) if is_support else spec["tf_h_mm"]) * sc
-        tbe = max(1.4, spec["tb_e_mm"] * sc)
+        tbe = spec["tb_e_mm"] * sc
         tbh = (0.0 if is_support else spec["tb_h_mm"]) * sc
         pts = [
             (cx - bfb / 2, y_bot), (cx + bfb / 2, y_bot), (cx + bfb / 2, y_bot + tbe),
@@ -1900,8 +1695,8 @@ def _draw_girder_inset_section(msp, cx: float, y_bot: float, spec: dict[str, Any
         cad_pl(msp, pts, layer="CONC_OUTLINE", close=True)
         if not is_support:
             # Explicit horizontal web thickness & vertical breakdown ticks (tf_e / tf_h / web_h / tb_h / tb_e)
-            cad_dim_h(msp, cx - bw / 2, cx + bw / 2, y_bot + 0.50 * Dg, y_bot + 0.50 * Dg, str(int(spec["bw_mm"])), h=1.20)
-            xr_t = cx + max(bft, bfb) / 2 + 3.2
+            cad_dim_h(msp, cx - bw / 2, cx + bw / 2, y_bot + 0.50 * Dg, y_bot + 0.50 * Dg, str(int(spec["bw_mm"])), h=1.25)
+            xr_t = cx + max(bft, bfb) / 2 + 3.5
             for y_a, y_b, lbl in (
                 (y_bot, y_bot + tbe, str(int(spec["tb_e_mm"]))),
                 (y_bot + tbe, y_bot + tbe + tbh, str(int(spec["tb_h_mm"]))),
@@ -1910,124 +1705,52 @@ def _draw_girder_inset_section(msp, cx: float, y_bot: float, spec: dict[str, Any
                 (y_bot + Dg - tfe, y_bot + Dg, str(int(spec["tf_e_mm"]))),
             ):
                 if (y_b - y_a) >= 2.2:
-                    cad_text(msp, lbl, xr_t, 0.5 * (y_a + y_b), h=1.12, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+                    cad_text(msp, lbl, xr_t, 0.5 * (y_a + y_b), h=1.18, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
         else:
-            cad_text(msp, str(int(spec["tf_e_mm"])), cx + bft / 2 + 2.2, y_bot + Dg - 0.5 * tfe, h=1.12, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+            cad_text(msp, str(int(spec["tf_e_mm"])), cx + bft / 2 + 2.5, y_bot + Dg - 0.5 * tfe, h=1.18, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
     elif bt == "box":
-        # Single / Multi-Cell Trapezoidal PSC Hollow Box with Cantilevered Deck Wings & Haunched Cell!
-        b_top_box = max(28.0, min(38.0, bft * 1.15 if bft >= 24.0 else 32.0))
-        b_bot_box = max(15.0, min(24.0, b_top_box * 0.56))
-        t_sl = max(2.0, min(3.4, spec["deck_t_mm"] * sc * 1.25))
-        t_wb = max(2.2, min(3.4, max(320.0, spec["bw_mm"]) * sc * 1.25))
-        hn_b = max(1.4, t_sl * 0.72)
-        dim_top_w = b_top_box
-        dim_bot_w = b_bot_box
-        top_lbl = str(int(spec["deck_w_mm"]))
-        bot_lbl = str(int(max(4000, round(spec["deck_w_mm"] * 0.56 / 50.0) * 50)))
-        depth_lbl = str(int(spec["D_tot_mm"]))
+        # Trapezoidal PSC Box Girder Cell (sloped outer webs + top cantilever wings!)
+        b_top_box = max(24.0, bft * 1.45)
+        b_bot_box = max(14.0, bfb * 1.15)
+        t_sl = max(2.0, 260.0 * sc)
+        t_wb = max(2.2, 320.0 * sc)
         cad_pl(msp, [
             (cx - b_bot_box / 2, y_bot), (cx + b_bot_box / 2, y_bot),
-            (cx + b_bot_box / 2 + 2.4, y_bot + Dg - t_sl),
-            (cx + b_top_box / 2, y_bot + Dg - t_sl * 0.65), (cx + b_top_box / 2, y_bot + Dg),
-            (cx - b_top_box / 2, y_bot + Dg), (cx - b_top_box / 2, y_bot + Dg - t_sl * 0.65),
-            (cx - b_bot_box / 2 - 2.4, y_bot + Dg - t_sl),
+            (cx + b_bot_box / 2 + 2.5, y_bot + Dg - t_sl),
+            (cx + b_top_box / 2, y_bot + Dg - t_sl * 0.7), (cx + b_top_box / 2, y_bot + Dg),
+            (cx - b_top_box / 2, y_bot + Dg), (cx - b_top_box / 2, y_bot + Dg - t_sl * 0.7),
+            (cx - b_bot_box / 2 - 2.5, y_bot + Dg - t_sl),
         ], layer="CONC_OUTLINE", close=True)
+        # Inner trapezoidal hollow cell (solid diaphragm at support!)
         if not is_support:
-            xil, xir = cx - b_bot_box / 2 + t_wb, cx + b_bot_box / 2 - t_wb
-            yil, yir = y_bot + t_sl, y_bot + Dg - t_sl * 1.15
-            if xir - xil > 4.0 and yir - yil > 4.0:
-                cad_pl(msp, [
-                    (xil + hn_b, yil), (xir - hn_b, yil),
-                    (xir + 1.4, yil + hn_b), (xir + 1.8, yir - hn_b),
-                    (xir + 1.8 - hn_b, yir), (xil - 1.8 + hn_b, yir),
-                    (xil - 1.8, yir - hn_b), (xil - 1.4, yil + hn_b),
-                ], layer="CONC_OUTLINE", close=True)
-                if spec["deck_w_mm"] >= 14500.0:
-                    cad_rect(msp, cx - 0.45 * t_wb, yil, 0.9 * t_wb, yir - yil, layer="CONC_OUTLINE")
-        else:
-            cad_rect(msp, cx - 2.5, y_bot + 0.30 * Dg, 5.0, 0.40 * Dg, layer="CONC_HIDDEN")  # End diaphragm manhole
-    elif bt == "boxb":
-        # Monolithic Closed RCC Box Culvert Barrel with 45-deg Corner Haunches!
-        bw_b = max(24.0, min(36.0, 28.0))
-        dim_top_w = dim_bot_w = bw_b
-        top_lbl = bot_lbl = str(int(spec["deck_w_mm"]))
-        depth_lbl = str(int(spec["D_tot_mm"]))
-        cad_rect(msp, cx - bw_b / 2, y_bot, bw_b, Dg, layer="CONC_OUTLINE")
-        t = max(2.4, min(4.2, 400.0 * sc * 1.3))
-        x0i, x1i = cx - bw_b / 2 + t, cx + bw_b / 2 - t
-        y0i, y1i = y_bot + t, y_bot + Dg - t
-        if bool(spec.get("shapes", {}).get("box_culvert_haunches", True)):
-            hn = max(1.8, min(3.2, 300.0 * sc * 1.3))
             cad_pl(msp, [
-                (x0i + hn, y0i), (x1i - hn, y0i), (x1i, y0i + hn), (x1i, y1i - hn),
-                (x1i - hn, y1i), (x0i + hn, y1i), (x0i, y1i - hn), (x0i, y0i + hn),
+                (cx - b_bot_box / 2 + t_wb, y_bot + t_sl), (cx + b_bot_box / 2 - t_wb, y_bot + t_sl),
+                (cx + b_bot_box / 2 + 2.0 - t_wb, y_bot + Dg - t_sl * 1.3),
+                (cx - b_bot_box / 2 - 2.0 + t_wb, y_bot + Dg - t_sl * 1.3),
             ], layer="CONC_OUTLINE", close=True)
         else:
-            cad_rect(msp, x0i, y0i, x1i - x0i, y1i - y0i, layer="CONC_OUTLINE")
-    elif bt in ("truss", "arch"):
-        # Steel Floor-Beam + Twin Outer Truss/Arch Chords + Twin Longitudinal I-Stringers + Overhead Bracing Portal!
-        bw_t = 32.0
-        fb_h = max(4.2, min(8.5, Dg * 0.36))
-        dk_t = max(1.8, fb_h * 0.32)
-        ovh_h = max(12.0, Dg - fb_h)
-        dim_top_w = dim_bot_w = bw_t
-        top_lbl = bot_lbl = str(int(spec["deck_w_mm"]))
-        depth_lbl = str(int(spec["D_tot_mm"]))
-        # Transverse steel floor beam + deck slab
-        cad_rect(msp, cx - bw_t / 2, y_bot, bw_t, fb_h, layer="CONC_OUTLINE")
-        cad_rect(msp, cx - bw_t / 2, y_bot + fb_h, bw_t, dk_t, layer="CONC_OUTLINE")
-        # Twin longitudinal I-stringers inside floor beam
-        for sx_s in (-bw_t * 0.22, bw_t * 0.22):
-            cad_line(msp, cx + sx_s - 1.6, y_bot + fb_h, cx + sx_s + 1.6, y_bot + fb_h, layer="CONC_OUTLINE")
-            cad_line(msp, cx + sx_s, y_bot + 1.2, cx + sx_s, y_bot + fb_h, layer="CONC_OUTLINE")
-            cad_line(msp, cx + sx_s - 1.6, y_bot + 1.2, cx + sx_s + 1.6, y_bot + 1.2, layer="CONC_OUTLINE")
-        # Twin outer truss chords / arch ribs + portal overhead strut
-        ch_w = 2.6
-        for sgn_t in (-1.0, 1.0):
-            xc_t = cx + sgn_t * (bw_t / 2 - ch_w / 2)
-            cad_rect(msp, xc_t - ch_w / 2, y_bot, ch_w, fb_h + ovh_h, layer="CONC_OUTLINE")
-        if bt == "truss":
-            cad_rect(msp, cx - bw_t / 2, y_bot + fb_h + ovh_h - 2.4, bw_t, 2.4, layer="CONC_OUTLINE")
-            cad_line(msp, cx - bw_t / 2 + ch_w, y_bot + fb_h + ovh_h - 6.0, cx - bw_t / 2 + ch_w + 4.5, y_bot + fb_h + ovh_h - 2.4, layer="CONC_HIDDEN")
-            cad_line(msp, cx + bw_t / 2 - ch_w, y_bot + fb_h + ovh_h - 6.0, cx + bw_t / 2 - ch_w - 4.5, y_bot + fb_h + ovh_h - 2.4, layer="CONC_HIDDEN")
-        else:
-            # Arch crown tie strut + hanger lines
-            cad_rect(msp, cx - bw_t / 2 + ch_w, y_bot + fb_h + ovh_h - 2.2, bw_t - 2 * ch_w, 2.2, layer="CONC_HIDDEN")
-        Dg = fb_h + ovh_h
-    elif bt in ("cs", "extra", "susp"):
-        # Streamlined Aerodynamic Winged Hollow Box Deck (Cable-Stayed / Extradosed / Suspension)!
-        b_top_a = 36.0
-        b_bot_a = 18.0
-        nose_y = y_bot + Dg * 0.62
-        dim_top_w = b_top_a
-        dim_bot_w = b_bot_a
-        top_lbl = str(int(spec["deck_w_mm"]))
-        bot_lbl = str(int(max(4500, round(spec["deck_w_mm"] * 0.54 / 50.0) * 50)))
-        depth_lbl = str(int(spec["D_tot_mm"]))
-        cad_pl(msp, [
-            (cx - b_bot_a / 2, y_bot), (cx + b_bot_a / 2, y_bot),
-            (cx + b_top_a / 2, nose_y), (cx + b_top_a * 0.44, y_bot + Dg),
-            (cx - b_top_a * 0.44, y_bot + Dg), (cx - b_top_a / 2, nose_y),
-        ], layer="CONC_OUTLINE", close=True)
-        # Multi-cell interior webs (3-cell aerodynamic box)
-        for wx_f in (-0.28, 0.0, 0.28):
-            cad_line(msp, cx + wx_f * b_bot_a, y_bot + 1.6, cx + wx_f * b_bot_a * 1.15, y_bot + Dg - 1.6, layer="CONC_OUTLINE")
-        cad_line(msp, cx - b_bot_a * 0.42, y_bot + 1.6, cx + b_bot_a * 0.42, y_bot + 1.6, layer="CONC_HIDDEN")
-        cad_line(msp, cx - b_top_a * 0.40, y_bot + Dg - 1.6, cx + b_top_a * 0.40, y_bot + Dg - 1.6, layer="CONC_HIDDEN")
-        # Stay/hanger anchorage ticks rising from outer edges
-        for sgn_c in (-1.0, 1.0):
-            xc_a = cx + sgn_c * (b_top_a * 0.40)
-            cad_line(msp, xc_a, y_bot + Dg, xc_a - sgn_c * 2.5, y_bot + Dg + 5.0, layer="CONC_HIDDEN")
+            cad_rect(msp, cx - 2.5, y_bot + 0.35 * Dg, 5.0, 0.35 * Dg, layer="CONC_HIDDEN")  # Manhole opening
     else:
-        bw_b = max(20.0, 1200.0 * sc)
-        dim_top_w = dim_bot_w = bw_b
+        bw_b = max(18.0, 1200.0 * sc)
         cad_rect(msp, cx - bw_b / 2, y_bot, bw_b, Dg, layer="CONC_OUTLINE")
+        if bt == "boxb":
+            t = max(2.5, 400.0 * sc)
+            if bool(spec.get("shapes", {}).get("box_culvert_haunches", True)):
+                hn = max(1.8, 300.0 * sc)
+                x0i, x1i = cx - bw_b / 2 + t, cx + bw_b / 2 - t
+                y0i, y1i = y_bot + t, y_bot + Dg - t
+                cad_pl(msp, [
+                    (x0i + hn, y0i), (x1i - hn, y0i), (x1i, y0i + hn), (x1i, y1i - hn),
+                    (x1i - hn, y1i), (x0i + hn, y1i), (x0i, y1i - hn), (x0i, y0i + hn),
+                ], layer="CONC_OUTLINE", close=True)
+            else:
+                cad_rect(msp, cx - bw_b / 2 + t, y_bot + t, bw_b - 2 * t, Dg - 2 * t, layer="CONC_OUTLINE")
 
     # Overall Top Width, Bottom Width & Full Depth native dimensions
-    cad_dim_h(msp, cx - dim_top_w / 2, cx + dim_top_w / 2, y_bot + Dg + 6.5, y_bot + Dg, top_lbl, h=1.28)
-    cad_dim_h(msp, cx - dim_bot_w / 2, cx + dim_bot_w / 2, y_bot - 6.5, y_bot, bot_lbl, h=1.28)
-    dim_x_off = 12.5 if (not is_support and bt in ("psci", "tbeam")) else 7.2
-    cad_dim_v(msp, y_bot, y_bot + Dg, cx + max(dim_top_w, dim_bot_w) / 2 + dim_x_off, cx + dim_bot_w / 2, depth_lbl, h=1.28)
+    cad_dim_h(msp, cx - bft / 2, cx + bft / 2, y_bot + Dg + 6.5, y_bot + Dg, str(int(spec["bf_top_mm"])), h=1.35)
+    cad_dim_h(msp, cx - bfb / 2, cx + bfb / 2, y_bot - 6.5, y_bot, str(int(spec["bw_bot_mm"])), h=1.35)
+    dim_x_off = 13.0 if (not is_support and bt in ("psci", "tbeam")) else 7.5
+    cad_dim_v(msp, y_bot, y_bot + Dg, cx + max(bft, bfb) / 2 + dim_x_off, cx + bfb / 2, str(int(spec["D_girder_mm"])), h=1.35)
 
 
 def _draw_girder_cambered_seated(
@@ -2040,7 +1763,7 @@ def _draw_girder_cambered_seated(
     y_deck_soff_l: float | None = None,
     y_deck_soff_r: float | None = None,
 ):
-    """Draw a girder inside Section 1-1 / 1A-1A / 2-2 seated 100% FLUSH along BOTH edges of the sloped cambered deck soffit."""
+    """Draw a girder inside Section 1-1 seated 100% FLUSH along BOTH edges of the sloped cambered deck soffit (ZERO wedge gap!)."""
     bt = spec["bridge_type"]
     y_sl = float(y_deck_soff_l) if y_deck_soff_l is not None else float(y_deck_soff_at_x)
     y_sr = float(y_deck_soff_r) if y_deck_soff_r is not None else float(y_deck_soff_at_x)
@@ -2048,7 +1771,7 @@ def _draw_girder_cambered_seated(
     bft = max(5.2, spec["bf_top_mm"] * sc)
     bfb = max(5.2, spec["bw_bot_mm"] * sc)
     bw = max(1.8, spec["bw_mm"] * sc)
-    if bt == "splate":
+    if bt in ("splate", "sbox"):
         tf = max(1.3, spec["tf_e_mm"] * sc)
         tw = max(1.1, spec["bw_mm"] * sc)
         haunch_h = max(1.4, min(3.2, 85.0 * sc))
@@ -2058,6 +1781,7 @@ def _draw_girder_cambered_seated(
             (cx - bft * 0.56, y_top_st), (cx + bft * 0.56, y_top_st),
             (cx + bft * 0.56, y_sr), (cx - bft * 0.56, y_sl),
         ], layer="CONC_OUTLINE", close=True)
+        # Twin shear stud ticks inside haunch
         for sx_s in (-bft * 0.25, bft * 0.25):
             cad_line(msp, cx + sx_s, y_top_st, cx + sx_s, y_deck_soff_at_x + 1.0, layer="REBAR_MAIN")
         dg_st = max(8.0, y_top_st - y_bot)
@@ -2069,88 +1793,6 @@ def _draw_girder_cambered_seated(
             (cx - tw / 2, y_bot + dg_st - tf), (cx - tw / 2, y_bot + tf), (cx - bfb / 2, y_bot + tf),
         ]
         cad_pl(msp, pts, layer="CONC_OUTLINE", close=True)
-    elif bt == "sbox":
-        # Closed Trapezoidal Steel Tub Box Girder + Twin Top Flange Haunches + Shear Studs + Internal K-Bracing!
-        tub_top = max(12.0, min(26.0, max(1600.0, spec["bf_top_mm"] if spec["bf_top_mm"] >= 1200.0 else 2100.0) * sc))
-        tub_bot = max(8.5, tub_top * 0.72)
-        t_pl = max(1.0, min(1.8, spec["tf_e_mm"] * sc * 1.3))
-        fl_w = max(2.8, tub_top * 0.22)
-        haunch_h = max(1.2, min(2.6, 75.0 * sc))
-        y_top_st = y_smin - haunch_h
-        x_bl, x_br = cx - 0.5 * tub_bot, cx + 0.5 * tub_bot
-        x_tl, x_tr = cx - 0.5 * tub_top, cx + 0.5 * tub_top
-        # Twin concrete haunches + shear studs above left & right top flanges
-        for x_fl_c, y_sf_c in ((x_tl, y_sl), (x_tr, y_sr)):
-            cad_pl(msp, [
-                (x_fl_c - 0.55 * fl_w, y_top_st), (x_fl_c + 0.55 * fl_w, y_top_st),
-                (x_fl_c + 0.55 * fl_w, y_sf_c), (x_fl_c - 0.55 * fl_w, y_sf_c),
-            ], layer="CONC_OUTLINE", close=True)
-            cad_line(msp, x_fl_c, y_top_st, x_fl_c, y_sf_c + 0.9, layer="REBAR_MAIN")
-        # Outer & inner trapezoidal steel tub
-        cad_pl(msp, [
-            (x_bl, y_bot), (x_br, y_bot),
-            (x_tr, y_top_st - t_pl), (x_tr + 0.45 * fl_w, y_top_st - t_pl),
-            (x_tr + 0.45 * fl_w, y_top_st), (x_tr - 0.55 * fl_w, y_top_st),
-            (x_tr - 0.55 * fl_w, y_top_st - t_pl), (x_tr - t_pl, y_top_st - t_pl),
-            (x_br - t_pl, y_bot + t_pl), (x_bl + t_pl, y_bot + t_pl),
-            (x_tl + t_pl, y_top_st - t_pl), (x_tl + 0.55 * fl_w, y_top_st - t_pl),
-            (x_tl + 0.55 * fl_w, y_top_st), (x_tl - 0.45 * fl_w, y_top_st),
-            (x_tl - 0.45 * fl_w, y_top_st - t_pl), (x_tl, y_top_st - t_pl),
-        ], layer="CONC_OUTLINE", close=True)
-        # Internal steel cross-frame K-bracing
-        cad_line(msp, x_tl + t_pl, y_top_st - t_pl, x_tr - t_pl, y_top_st - t_pl, layer="CONC_HIDDEN")
-        cad_line(msp, x_bl + t_pl, y_bot + t_pl, cx, y_top_st - t_pl, layer="CONC_HIDDEN")
-        cad_line(msp, x_br - t_pl, y_bot + t_pl, cx, y_top_st - t_pl, layer="CONC_HIDDEN")
-    elif bt == "box":
-        # Trapezoidal PSC Hollow Box Cell seated flush to cambered deck soffit (NOT Bulb-I!)
-        b_top_c = max(18.0, min(68.0, float(spec["deck_w_mm"]) * 0.62 * sc))
-        b_bot_c = max(12.0, b_top_c * 0.80)
-        t_wb = max(1.8, max(320.0, spec["bw_mm"]) * sc)
-        t_bt = max(1.6, 260.0 * sc)
-        hn = max(1.2, t_wb * 0.65)
-        cad_pl(msp, [
-            (cx - 0.5 * b_bot_c, y_bot), (cx + 0.5 * b_bot_c, y_bot),
-            (cx + 0.5 * b_top_c, y_sr), (cx - 0.5 * b_top_c, y_sl),
-        ], layer="CONC_OUTLINE", close=True)
-        xil, xir = cx - 0.5 * b_bot_c + t_wb, cx + 0.5 * b_bot_c - t_wb
-        xtl, xtr = cx - 0.5 * b_top_c + t_wb, cx + 0.5 * b_top_c - t_wb
-        if xir - xil > 3.5 and y_smin - (y_bot + t_bt) > 3.5:
-            cad_pl(msp, [
-                (xil + hn, y_bot + t_bt), (xir - hn, y_bot + t_bt),
-                (xir, y_bot + t_bt + hn), (xtr, y_sr - hn),
-                (xtr - hn, y_sr), (xtl + hn, y_sl),
-                (xtl, y_sl - hn), (xil, y_bot + t_bt + hn),
-            ], layer="CONC_OUTLINE", close=True)
-    elif bt == "boxb":
-        # Closed Monolithic Box Culvert Cell Unit
-        b_c = max(14.0, bft)
-        t_c = max(1.8, 350.0 * sc)
-        cad_rect(msp, cx - 0.5 * b_c, y_bot, b_c, max(6.0, y_smin - y_bot), layer="CONC_OUTLINE")
-        if b_c > 2.4 * t_c and (y_smin - y_bot) > 2.4 * t_c:
-            cad_rect(msp, cx - 0.5 * b_c + t_c, y_bot + t_c, b_c - 2.0 * t_c, (y_smin - y_bot) - 2.0 * t_c, layer="CONC_OUTLINE")
-    elif bt in ("truss", "arch"):
-        # Steel Box/I Floor Stringer / Chord Box seated cleanly under deck
-        w_st = max(3.6, min(6.5, 480.0 * sc))
-        tf_st = max(0.9, w_st * 0.22)
-        tw_st = max(0.8, w_st * 0.22)
-        dg_st = max(5.0, y_smin - y_bot)
-        cad_pl(msp, [
-            (cx - 0.5 * w_st, y_bot), (cx + 0.5 * w_st, y_bot), (cx + 0.5 * w_st, y_bot + tf_st),
-            (cx + 0.5 * tw_st, y_bot + tf_st), (cx + 0.5 * tw_st, y_smin - tf_st),
-            (cx + 0.5 * w_st, y_sr - tf_st), (cx + 0.5 * w_st, y_sr),
-            (cx - 0.5 * w_st, y_sl), (cx - 0.5 * w_st, y_sl - tf_st),
-            (cx - 0.5 * tw_st, y_smin - tf_st), (cx - 0.5 * tw_st, y_bot + tf_st), (cx - 0.5 * w_st, y_bot + tf_st),
-        ], layer="CONC_OUTLINE", close=True)
-    elif bt in ("cs", "extra", "susp"):
-        # Aerodynamic Trapezoidal Streamlined Box Cell
-        b_top_a = max(20.0, min(72.0, float(spec["deck_w_mm"]) * 0.72 * sc))
-        b_bot_a = max(12.0, b_top_a * 0.65)
-        cad_pl(msp, [
-            (cx - 0.5 * b_bot_a, y_bot), (cx + 0.5 * b_bot_a, y_bot),
-            (cx + 0.5 * b_top_a, y_sr), (cx - 0.5 * b_top_a, y_sl),
-        ], layer="CONC_OUTLINE", close=True)
-        for wx_f in (-0.28, 0.0, 0.28):
-            cad_line(msp, cx + wx_f * b_bot_a, y_bot + 1.2, cx + wx_f * b_top_a * 0.85, y_smin, layer="CONC_OUTLINE")
     else:
         tbe = max(2.2, spec["tb_e_mm"] * sc)
         tfe = max(1.8, spec["tf_e_mm"] * sc)
@@ -2168,275 +1810,6 @@ def _draw_girder_cambered_seated(
         # Dashed end-block vertical lines at support
         cad_line(msp, cx - bfb / 2, y_bot + tbe, cx - bfb / 2, y_sl - tfe, layer="CONC_HIDDEN")
         cad_line(msp, cx + bfb / 2, y_bot + tbe, cx + bfb / 2, y_sr - tfe, layer="CONC_HIDDEN")
-
-
-def _draw_superstructure_cross_section_body(
-    msp,
-    cx: float,
-    hw_p: float,
-    y_frl: float,
-    dt_p: float,
-    dg_p: float,
-    y_g_bot: float,
-    y_cap_top: float,
-    brg_st_p: float,
-    spec_s: dict[str, Any],
-    sc: float,
-    dk_top_fn,
-    dk_soff_fn,
-    is_one_way: bool,
-    *,
-    show_bearings: bool = True,
-    show_cross_girders: bool = True,
-    show_stoppers: bool = False,
-    show_girder_dims: bool = True,
-    compact_dims: bool = False,
-):
-    """Unified Consulting Superstructure Cross-Section Renderer for ALL 12 Bridge Families (SH-02 Sec 1-1 / 1A-1A / 2-2).
-
-    Guarantees:
-      - `box`: Single/2-cell trapezoidal PSC hollow box with sloped webs, cantilevered wings & twin web bearings (NEVER Bulb-I!)
-      - `sbox`: Closed trapezoidal steel tub girders + twin haunches + internal K-bracing + inter-tub cross-frames
-      - `splate`: Steel plate I-girders + haunches + sloped end jacking cross-girders + K/X bracing
-      - `psci` / `tbeam`: Exact multi-girder Bulb-I / T-beam profiles + diaphragms + optional zero-collision stoppers
-      - `slab`: Solid monolithic slab + elastomeric bearings
-      - `truss` / `arch`: Twin outer truss portal frames / arch ribs + transverse steel floor beam + twin I-stringers
-      - `cs` / `extra` / `susp`: Aerodynamic winged multi-cell hollow box deck + edge cable anchorages + twin bearings
-    """
-    bt_s = str(spec_s["bridge_type"]).strip().lower()
-    brg_h_fixed = brg_st_p * 0.44
-    ped_w_s = max(4.2, min(8.8, max(float(spec_s.get("bw_bot_mm") or 650.0), 650.0) * sc * 0.90))
-    dim_h = 1.05 if compact_dims else 1.25
-
-    if bt_s == "slab":
-        if show_bearings and brg_st_p > 0.5:
-            for bx_f in (-0.65, 0.0, 0.65):
-                bx_s = cx + bx_f * hw_p
-                y_sf = dk_soff_fn(bx_f * 0.5 * spec_s["deck_w_mm"])
-                ped_h_i = max(1.8, (y_sf - y_cap_top) - brg_h_fixed)
-                _draw_mech_bearing(msp, bx_s, y_cap_top, ped_w=min(6.0, ped_w_s), ped_h=ped_h_i, brg_h=brg_h_fixed)
-        if show_girder_dims:
-            cad_dim_v(msp, y_g_bot, y_frl, cx + hw_p + (6.5 if compact_dims else 8.5), cx + hw_p, str(int(spec_s["D_tot_mm"])), h=dim_h)
-        return
-
-    if bt_s == "box":
-        # Single or Twin-Cell Trapezoidal PSC Hollow Box Girder with Cantilevered Wings!
-        b_top_box = min(2.0 * hw_p * 0.72, max(2.0 * hw_p * 0.54, float(spec_s["deck_w_mm"]) * 0.64 * sc))
-        b_bot_box = b_top_box * 0.80
-        t_wb = max(2.2, max(350.0, float(spec_s.get("bw_mm") or 380.0)) * sc * 1.15)
-        t_bt = max(2.0, 260.0 * sc * 1.15)
-        hn = max(1.4, t_wb * 0.72)
-        x_tl, x_tr = cx - 0.5 * b_top_box, cx + 0.5 * b_top_box
-        x_bl, x_br = cx - 0.5 * b_bot_box, cx + 0.5 * b_bot_box
-        y_stl = dk_soff_fn(-0.5 * b_top_box / max(1e-6, sc))
-        y_str = dk_soff_fn(+0.5 * b_top_box / max(1e-6, sc))
-        # Outer sloped webs + bottom flange
-        cad_pl(msp, [
-            (x_tl, y_stl), (x_bl, y_g_bot), (x_br, y_g_bot), (x_tr, y_str),
-        ], layer="CONC_OUTLINE", close=False)
-        # Inner haunched hollow cell(s)
-        xil, xir = x_bl + t_wb, x_br - t_wb
-        xtli, xtri = x_tl + t_wb, x_tr - t_wb
-        y_ib = y_g_bot + t_bt
-        if xir - xil > 5.0 and min(y_stl, y_str) - y_ib > 4.5:
-            cad_pl(msp, [
-                (xil + hn, y_ib), (xir - hn, y_ib),
-                (xir, y_ib + hn), (xtri, y_str - hn),
-                (xtri - hn, y_str), (xtli + hn, y_stl),
-                (xtli, y_stl - hn), (xil, y_ib + hn),
-            ], layer="CONC_OUTLINE", close=True)
-            if float(spec_s["deck_w_mm"]) >= 14500.0:
-                cad_rect(msp, cx - 0.45 * t_wb, y_ib, 0.9 * t_wb, min(y_stl, y_str) - y_ib, layer="CONC_OUTLINE")
-        # Twin web bearings seated beneath outer box webs
-        if show_bearings and brg_st_p > 0.5:
-            for bx_w in (x_bl + 0.5 * t_wb + 1.2, x_br - 0.5 * t_wb - 1.2):
-                ped_h_i = max(2.0, (y_g_bot - y_cap_top) - brg_h_fixed)
-                _draw_mech_bearing(msp, bx_w, y_cap_top, ped_w=min(7.5, max(4.6, t_wb * 1.8)), ped_h=ped_h_i, brg_h=brg_h_fixed)
-        if show_girder_dims:
-            cad_dim_h(msp, x_bl, x_br, y_g_bot + 0.5 * dg_p, y_g_bot + 0.5 * dg_p, f"{int(round(b_bot_box / max(1e-6, sc)))} BOX BOT", h=dim_h)
-            cad_dim_v(msp, y_g_bot, min(y_stl, y_str), x_tr + (5.5 if compact_dims else 8.0), x_tr, str(int(spec_s["D_girder_mm"])), h=dim_h)
-        return
-
-    if bt_s in ("cs", "extra", "susp"):
-        # Aerodynamic Winged Multi-Cell Hollow Box Deck + Outer Cable/Hanger Anchorages + Twin Bearings!
-        b_bot_a = max(2.0 * hw_p * 0.48, min(2.0 * hw_p * 0.62, float(spec_s["deck_w_mm"]) * 0.54 * sc))
-        x_bl, x_br = cx - 0.5 * b_bot_a, cx + 0.5 * b_bot_a
-        y_dl = dk_soff_fn(-0.5 * spec_s["deck_w_mm"])
-        y_dr = dk_soff_fn(+0.5 * spec_s["deck_w_mm"])
-        # Aerodynamic inclined wind-nose underside fairings meeting bottom soffit
-        cad_pl(msp, [(cx - hw_p, y_dl), (x_bl, y_g_bot), (x_br, y_g_bot), (cx + hw_p, y_dr)], layer="CONC_OUTLINE", close=False)
-        t_bt = max(1.6, 220.0 * sc)
-        cad_line(msp, x_bl + 1.2, y_g_bot + t_bt, x_br - 1.2, y_g_bot + t_bt, layer="CONC_HIDDEN")
-        # Multi-cell interior webs (left, center, right)
-        for wx_f in (-0.34, 0.0, 0.34):
-            xw_b = cx + wx_f * b_bot_a
-            xw_t = cx + wx_f * b_bot_a * 1.15
-            cad_line(msp, xw_b, y_g_bot, xw_t, dk_soff_fn((xw_t - cx) / max(1e-6, sc)), layer="CONC_OUTLINE")
-        # Outer stay / hanger cable anchorages rising cleanly above deck edges
-        for sgn_c in (-1.0, 1.0):
-            xc_a = cx + sgn_c * (hw_p - 2.0)
-            yc_a = dk_top_fn(xc_a)
-            cad_line(msp, xc_a, yc_a, xc_a - sgn_c * 3.5, yc_a + 14.0, layer="CONC_HIDDEN")
-            cad_rect(msp, xc_a - 1.4, yc_a, 2.8, 2.6, layer="CONC_OUTLINE")
-        if show_bearings and brg_st_p > 0.5:
-            for bx_w in (x_bl + 2.5, x_br - 2.5):
-                ped_h_i = max(2.0, (y_g_bot - y_cap_top) - brg_h_fixed)
-                _draw_mech_bearing(msp, bx_w, y_cap_top, ped_w=min(7.0, ped_w_s), ped_h=ped_h_i, brg_h=brg_h_fixed)
-        if show_girder_dims:
-            cad_dim_v(msp, y_g_bot, min(y_dl, y_dr), cx + hw_p + (5.5 if compact_dims else 8.0), cx + hw_p, str(int(spec_s["D_girder_mm"])), h=dim_h)
-        return
-
-    if bt_s in ("truss", "arch"):
-        # Transverse Steel Floor Beam + Twin Steel I-Stringers + Twin Outer Truss Portal Frames / Arch Ribs!
-        y_dl = dk_soff_fn(-0.5 * spec_s["deck_w_mm"])
-        y_dr = dk_soff_fn(+0.5 * spec_s["deck_w_mm"])
-        y_fb_t = min(y_dl, y_dr)
-        # Transverse steel floor beam spanning between outer truss/arch planes
-        cad_pl(msp, [
-            (cx - hw_p + 1.5, y_g_bot), (cx + hw_p - 1.5, y_g_bot),
-            (cx + hw_p - 1.5, y_dr), (cx - hw_p + 1.5, y_dl),
-        ], layer="CONC_OUTLINE", close=True)
-        # Twin longitudinal steel I-stringers beneath deck slab
-        for sf_str in (-0.32, +0.32):
-            xs_t = cx + sf_str * hw_p
-            _draw_girder_cambered_seated(msp, xs_t, y_g_bot + 1.2, dk_soff_fn((xs_t - cx) / max(1e-6, sc)), spec_s, sc)
-        # Twin outer vertical truss frames / arch ribs rising above deck + overhead portal bracing
-        ovh_h_s = max(14.0, min(24.0, 22.0 if not compact_dims else 16.0))
-        ch_w = max(2.6, min(4.2, 480.0 * sc))
-        for sgn_t in (-1.0, 1.0):
-            xo_t = cx + sgn_t * (hw_p - 0.5 * ch_w)
-            cad_rect(msp, xo_t - 0.5 * ch_w, y_g_bot, ch_w, (y_frl + ovh_h_s) - y_g_bot, layer="CONC_OUTLINE")
-        if bt_s == "truss":
-            cad_rect(msp, cx - hw_p, y_frl + ovh_h_s - 2.6, 2.0 * hw_p, 2.6, layer="CONC_OUTLINE")
-            cad_line(msp, cx - hw_p + ch_w, y_frl + ovh_h_s - 6.5, cx - hw_p + ch_w + 5.5, y_frl + ovh_h_s - 2.6, layer="CONC_HIDDEN")
-            cad_line(msp, cx + hw_p - ch_w, y_frl + ovh_h_s - 6.5, cx + hw_p - ch_w - 5.5, y_frl + ovh_h_s - 2.6, layer="CONC_HIDDEN")
-        else:
-            cad_rect(msp, cx - hw_p + ch_w, y_frl + ovh_h_s - 2.4, 2.0 * (hw_p - ch_w), 2.4, layer="CONC_HIDDEN")
-        if show_bearings and brg_st_p > 0.5:
-            for sgn_t in (-1.0, 1.0):
-                bx_t = cx + sgn_t * (hw_p - 0.5 * ch_w - 1.0)
-                ped_h_i = max(2.0, (y_g_bot - y_cap_top) - brg_h_fixed)
-                _draw_mech_bearing(msp, bx_t, y_cap_top, ped_w=min(6.5, ped_w_s), ped_h=ped_h_i, brg_h=brg_h_fixed)
-        if show_girder_dims:
-            cad_dim_v(msp, y_g_bot, y_fb_t, cx + hw_p + (5.5 if compact_dims else 8.0), cx + hw_p, str(int(spec_s["D_girder_mm"])), h=dim_h)
-        return
-
-    # Multi-Girder Families: `psci`, `tbeam`, `splate`, `sbox`
-    g_xs_mm = list(spec_s.get("girder_xs") or [])
-    if len(g_xs_mm) < 2 and bt_s == "sbox":
-        g_xs_mm = [-0.26 * float(spec_s["deck_w_mm"]), +0.26 * float(spec_s["deck_w_mm"])]
-    elif len(g_xs_mm) < 2:
-        return
-    g_xs_p = [cx + float(gx_mm) * sc for gx_mm in g_xs_mm]
-    bfb_s = max(5.2, float(spec_s.get("bw_bot_mm") or 600.0) * sc)
-    g_bots_p = [(dk_soff_fn(float(gx_mm)) - dg_p if is_one_way else y_g_bot) for gx_mm in g_xs_mm]
-
-    if show_cross_girders:
-        if bt_s in ("splate", "sbox"):
-            for gi in range(len(g_xs_p) - 1):
-                pad_x = 5.5 if bt_s == "sbox" else 2.5
-                xa, xb = g_xs_p[gi] + pad_x, g_xs_p[gi + 1] - pad_x
-                if xb <= xa + 2.5:
-                    continue
-                ya0, ya1 = g_bots_p[gi] + 2.0, g_bots_p[gi + 1] + 2.0
-                yb0, yb1 = dk_soff_fn(float(g_xs_mm[gi])) - 2.5, dk_soff_fn(float(g_xs_mm[gi + 1])) - 2.5
-                yxg_b0 = yb0 - max(4.5, (yb0 - ya0) * 0.52)
-                yxg_b1 = yb1 - max(4.5, (yb1 - ya1) * 0.52)
-                cad_pl(msp, [(xa, yxg_b0), (xb, yxg_b1), (xb, yb1), (xa, yb0)], layer="CONC_OUTLINE", close=True)
-                if not compact_dims:
-                    joff_g = max(3.5, min((xb - xa) * 0.25, 700.0 * sc))
-                    for jx_g in (g_xs_p[gi] + joff_g, g_xs_p[gi + 1] - joff_g):
-                        if xa < jx_g < xb:
-                            fj_g = (jx_g - xa) / max(1.0, xb - xa)
-                            y_jbg = yxg_b0 + fj_g * (yxg_b1 - yxg_b0)
-                            cad_line(msp, jx_g, y_cap_top + 1.0, jx_g, y_jbg, layer="CENTERLINE")
-                            cad_pl(msp, [(jx_g - 0.9, y_jbg - 2.0), (jx_g, y_jbg), (jx_g + 0.9, y_jbg - 2.0)], layer="REBAR_MAIN")
-                cad_line(msp, xa, ya0, xb, ya1, layer="CONC_HIDDEN")
-                cad_line(msp, xa, ya0, 0.5 * (xa + xb), 0.5 * (yxg_b0 + yxg_b1), layer="CONC_HIDDEN")
-                cad_line(msp, 0.5 * (xa + xb), 0.5 * (yxg_b0 + yxg_b1), xb, ya1, layer="CONC_HIDDEN")
-        else:
-            for gi in range(len(g_xs_p) - 1):
-                yb_d = min(g_bots_p[gi], g_bots_p[gi + 1]) + 1.5
-                yt_l = dk_soff_fn(float(g_xs_mm[gi]))
-                yt_r = dk_soff_fn(float(g_xs_mm[gi + 1]))
-                cad_pl(msp, [
-                    (g_xs_p[gi], yb_d), (g_xs_p[gi + 1], yb_d),
-                    (g_xs_p[gi + 1], yt_r), (g_xs_p[gi], yt_l),
-                ], layer="CONC_HIDDEN", close=True)
-
-    for gx_mm, gx, yg_b in zip(g_xs_mm, g_xs_p, g_bots_p):
-        y_sof_c = dk_soff_fn(float(gx_mm))
-        y_sof_l = dk_soff_fn(float(gx_mm) - 0.5 * float(spec_s.get("bf_top_mm") or 600.0))
-        y_sof_r = dk_soff_fn(float(gx_mm) + 0.5 * float(spec_s.get("bf_top_mm") or 600.0))
-        _draw_girder_cambered_seated(msp, gx, yg_b, y_sof_c, spec_s, sc, y_deck_soff_l=y_sof_l, y_deck_soff_r=y_sof_r)
-        cad_line(msp, gx, y_cap_top - 2.5, gx, y_sof_c + 1.8, layer="CENTERLINE")
-        if show_bearings and brg_st_p > 0.5:
-            ped_h_i = max(2.0, (yg_b - y_cap_top) - brg_h_fixed)
-            _draw_mech_bearing(msp, gx, y_cap_top, ped_w=ped_w_s, ped_h=ped_h_i, brg_h=brg_h_fixed)
-
-    if show_girder_dims:
-        y_gdim = min(g_bots_p) + (0.80 if bt_s in ("splate", "sbox") else 0.52) * dg_p
-        if len(g_xs_p) >= 2:
-            gsp_lbl = f"{int(spec_s['g_sp_mm'])}" if compact_dims else f"{int(spec_s['g_sp_mm'])} (TYP.)"
-            cad_dim_h(msp, g_xs_p[0], g_xs_p[1], y_gdim, y_gdim, gsp_lbl, h=dim_h)
-            if not compact_dims:
-                cad_dim_h(msp, cx - hw_p, g_xs_p[0], y_gdim, y_gdim, f"{int(spec_s['ovh_mm'])}", h=1.12)
-        cad_dim_v(msp, g_bots_p[-1], dk_soff_fn(float(g_xs_mm[-1])), g_xs_p[-1] + (6.5 if compact_dims else 9.0), g_xs_p[-1] + 2.8, str(int(spec_s["D_girder_mm"])), h=dim_h)
-
-    if show_stoppers and bt_s in ("psci", "tbeam", "splate"):
-        st_h = max(5.5, brg_st_p * 1.38)
-        clr_half = max(0.5 * ped_w_s, 0.5 * bfb_s)
-        for gi in range(len(g_xs_p) - 1):
-            x_p_l = g_xs_p[gi] + clr_half + 1.3
-            x_p_r = g_xs_p[gi + 1] - clr_half - 1.3
-            avail_in = x_p_r - x_p_l
-            if avail_in >= 2.2:
-                w_in = min(6.2, avail_in)
-                xm_st = 0.5 * (x_p_l + x_p_r)
-                cad_rect(msp, xm_st - 0.5 * w_in, y_cap_top, w_in, st_h, layer="CONC_OUTLINE")
-                cad_hatch_polygon(msp, [
-                    (xm_st - 0.5 * w_in, y_cap_top), (xm_st + 0.5 * w_in, y_cap_top),
-                    (xm_st + 0.5 * w_in, y_cap_top + st_h), (xm_st - 0.5 * w_in, y_cap_top + st_h),
-                ], pattern="ANSI31", scale=0.80, layer="CONC_HATCH")
-        for is_left in (True, False):
-            if is_left:
-                x_cap_out = cx - hw_p + 0.8
-                x_blk_lim = g_xs_p[0] - clr_half - 1.2
-                x_ped_lim = g_xs_p[0] - 0.5 * ped_w_s - 1.0
-                avail_full = x_blk_lim - x_cap_out
-                avail_low = x_ped_lim - x_cap_out
-                if avail_full >= 2.4:
-                    w_o = min(5.5, avail_full)
-                    x0_o = x_blk_lim - w_o
-                    h_o = min(st_h * 0.85, (y_g_bot - y_cap_top) + 3.6)
-                elif avail_low >= 2.0 and (y_g_bot - y_cap_top) >= 3.2:
-                    w_o = min(4.8, avail_low)
-                    x0_o = x_ped_lim - w_o
-                    h_o = max(2.0, (y_g_bot - y_cap_top) - 1.1)
-                else:
-                    w_o = 0.0
-            else:
-                x_cap_out = cx + hw_p - 0.8
-                x_blk_lim = g_xs_p[-1] + clr_half + 1.2
-                x_ped_lim = g_xs_p[-1] + 0.5 * ped_w_s + 1.0
-                avail_full = x_cap_out - x_blk_lim
-                avail_low = x_cap_out - x_ped_lim
-                if avail_full >= 2.4:
-                    w_o = min(5.5, avail_full)
-                    x0_o = x_blk_lim
-                    h_o = min(st_h * 0.85, (y_g_bot - y_cap_top) + 3.6)
-                elif avail_low >= 2.0 and (y_g_bot - y_cap_top) >= 3.2:
-                    w_o = min(4.8, avail_low)
-                    x0_o = x_ped_lim
-                    h_o = max(2.0, (y_g_bot - y_cap_top) - 1.1)
-                else:
-                    w_o = 0.0
-            if w_o >= 2.0:
-                cad_rect(msp, x0_o, y_cap_top, w_o, h_o, layer="CONC_OUTLINE")
-                cad_hatch_polygon(msp, [
-                    (x0_o, y_cap_top), (x0_o + w_o, y_cap_top),
-                    (x0_o + w_o, y_cap_top + h_o), (x0_o, y_cap_top + h_o),
-                ], pattern="ANSI31", scale=0.80, layer="CONC_HATCH")
 
 
 def _draw_pier_shaft_plan(
@@ -2675,13 +2048,9 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
     span_D_p = [max(6.2, min(22.5, float(sp_m.get("D_tot_mm") or spec["D_tot_mm"]) * mm_to_v_sup)) for sp_m in span_specs_el]
     span_y_soff = [y_frl - d_p for d_p in span_D_p]
     y_soff = min(span_y_soff)
-    y_soff_a1 = span_y_soff[0]
-    y_soff_a2 = span_y_soff[-1]
     y_cb_top = y_frl + (4.5 if c["crash_barrier"] else 0.0)
     brg_stack_p = max(3.2, min(5.2, (spec["ped_h_mm"] + spec["brg_h_mm"]) * sc_e * 1.6)) if c["bearings"] else 0.0
-    y_cap_top_a1 = y_soff_a1 - brg_stack_p
-    y_cap_top_a2 = y_soff_a2 - brg_stack_p
-    y_cap_top = min(y_cap_top_a1, y_cap_top_a2, y_soff - brg_stack_p)
+    y_cap_top = y_soff - brg_stack_p
 
     # True scaled vertical drop from Cap Top to Abutment & Pier Foundation Tops
     h_ab_real = max(2.2, spec["cap_top_rl"] - spec["abut_cap_top_fnd_rl"]) * 1000.0
@@ -2719,17 +2088,14 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
         acc += smm * sc_e
         axes_x.append(acc)
 
-    # Overhead superstructure clearance (Truss / Arch / Cable-Stayed / Suspension rise cleanly above deck — check EVERY span!)
-    has_overhead_sup = any(
-        str(s.get("type") or bt).strip().lower() in ("truss", "arch", "cs", "extra", "susp")
-        for s in span_specs_el
-    )
+    # Overhead superstructure clearance (Truss / Arch / Cable-Stayed / Suspension rise cleanly above deck!)
+    has_overhead_sup = bt in ("truss", "arch", "cs", "extra", "susp")
     ovh_rise_p = 13.5 if has_overhead_sup else 0.0
-    y_bub_el = y_frl + (43.0 if has_overhead_sup else 38.5)
+    y_bub_el = y_frl + (41.0 if has_overhead_sup else 36.0)
 
     # Directional Highway Arrows (<-- TO ORIGIN | TO DESTINATION -->)
-    _draw_direction_arrow(msp, max(30.0, el_x0 - 52.0), y_frl + (37.0 if has_overhead_sup else 32.5), "TO ORIGIN", pointing_left=True)
-    _draw_direction_arrow(msp, min(598.0, el_x1 + 52.0), y_frl + (37.0 if has_overhead_sup else 32.5), "TO DESTINATION", pointing_left=False)
+    _draw_direction_arrow(msp, max(30.0, el_x0 - 52.0), y_frl + (35.0 if has_overhead_sup else 30.0), "TO ORIGIN", pointing_left=True)
+    _draw_direction_arrow(msp, min(598.0, el_x1 + 52.0), y_frl + (35.0 if has_overhead_sup else 30.0), "TO DESTINATION", pointing_left=False)
 
     # Support Axis Lines & Oval Grid Bubbles (A1, P1..P{n-1}, A2) — STOP CL cleanly ABOVE bottom pile dim (Image 2 fix!)
     y_axis_bot = min(y_ab_cap_bot, y_pr_cap_bot) - (20.5 if has_deep_fnd else 8.0)
@@ -2748,9 +2114,8 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
     b_off_pr_p = max(half_gap_p + 2.4, min(5.2, b_off_p * 0.78))
     collar_p = max(1.4, min(3.4, spec["footing_collar_mm"] * sc_e * 1.65))
     y_top_ref = (y_frl + ovh_rise_p + 1.5) if has_overhead_sup else ((y_frl + 6.5) if c["footpath"] else (y_cb_top + 1.5))
-    y_span_lbl = y_top_ref + 1.4
-    y_dim_ov = y_frl + (31.5 if has_overhead_sup else 27.5)
-    y_dim_sp = y_frl + (23.5 if has_overhead_sup else 19.0)
+    y_dim_ov = y_frl + (28.5 if has_overhead_sup else 24.5)
+    y_dim_sp = y_frl + (20.5 if has_overhead_sup else 15.5)
     if c["superstructure"]:
         for s_i in range(n_sp):
             sx0, sx1 = axes_x[s_i] + half_gap_p, axes_x[s_i + 1] - half_gap_p
@@ -2866,10 +2231,9 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
                     for frac_xg in (0.04, 0.50, 0.96) if sp_w_p < 140.0 else (0.04, 0.25, 0.50, 0.75, 0.96):
                         x_xg = sx0 + frac_xg * sp_w_p
                         cad_rect(msp, x_xg - 1.0, y_soff_s + 1.2, 2.0, max(2.0, D_sup_s - dk_p - 1.5), layer="CONC_HIDDEN")
-                is_ovh_s = bt_s in ("truss", "arch", "cs", "extra", "susp")
-                if c["crash_barrier"] and not is_ovh_s:
+                if c["crash_barrier"] and not has_overhead_sup:
                     cad_rect(msp, sx0, y_frl, sp_w_p, y_cb_top - y_frl, layer="CONC_OUTLINE")
-                if c["footpath"] and not is_ovh_s:
+                if c["footpath"] and not has_overhead_sup:
                     y_rl_top = y_frl + 6.2
                     cad_line(msp, sx0, y_rl_top, sx1, y_rl_top, layer="CONC_OUTLINE")
                     cad_line(msp, sx0, y_frl + 4.4, sx1, y_frl + 4.4, layer="CONC_HIDDEN")
@@ -2877,20 +2241,17 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
                     for ip in range(n_posts + 1):
                         xp_r = sx0 + ip * sp_w_p / n_posts
                         cad_line(msp, xp_r, y_frl, xp_r, y_rl_top, layer="CONC_OUTLINE")
-                # Label EVERY span cleanly above Elevation with its Span No., Length & Superstructure Family!
-                sp_short_map = {
-                    "splate": "STEEL PLATE", "sbox": "STEEL BOX",
-                    "psci": "PRECAST PSC GIRDER" if n_sp == 1 else "PSC I-GIRDER", "tbeam": "RCC T-BEAM",
-                    "box": "PSC BOX", "slab": "RCC SLAB",
-                    "boxb": "BOX CULVERT", "truss": "STEEL TRUSS",
-                    "arch": "TIED ARCH", "cs": "CABLE-STAYED",
-                    "extra": "EXTRADOSED", "susp": "SUSPENSION",
-                }
-                sp_len_m_lbl = float(sp_m.get("L_m") or sp_m.get("span_m") or (spans_mm[s_i] / 1000.0))
-                sp_type_tag = sp_short_map.get(bt_s, bt_s.upper())
-                sp_full_lbl = f"SPAN {s_i + 1}: {sp_len_m_lbl:.1f}m {sp_type_tag}"
-                h_sp_lbl = 1.20 if sp_w_p >= 60.0 else max(0.88, min(1.12, sp_w_p / 52.0))
-                cad_text(msp, sp_full_lbl, 0.5 * (sx0 + sx1), y_span_lbl, h=h_sp_lbl, layer="TEXT_TITLE", align=TextEntityAlignment.BOTTOM_CENTER)
+                # Girder family label placed cleanly in open bay clear of diaphragms & field splices!
+                if (s_i == 0 or (len({sp.get("type") for sp in span_specs_el}) > 1)) and sp_w_p >= 65.0:
+                    g_lbl_map = {
+                        "splate": "STEEL PLATE GIRDER", "sbox": "STEEL BOX GIRDER",
+                        "psci": "PRECAST PSC GIRDER", "tbeam": "RCC T-GIRDER",
+                        "box": "PSC BOX GIRDER", "slab": "RCC SOLID SLAB",
+                        "truss": "STEEL TRUSS DECK", "arch": "TIED ARCH DECK",
+                        "cs": "CABLE-STAYED DECK", "extra": "EXTRADOSED DECK", "susp": "SUSPENSION DECK",
+                    }
+                    g_lbl = g_lbl_map.get(bt_s, "RCC GIRDER")
+                    cad_text(msp, g_lbl, sx0 + 0.365 * sp_w_p, y_soff_s + 0.48 * (D_sup_s - dk_p), h=1.25 if n_sp > 2 else 1.35, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
                 # Articulation FIXED END / FREE END labels under ends of each span
                 if c["bearings"] and sp_w_p >= 55.0:
                     cad_text(msp, "FX", sx0 + b_off_p + 2.0, y_soff_s - 2.6, h=1.15, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_LEFT)
@@ -2960,40 +2321,38 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
         else:
             x_sp_top = min(530.0, x_sp_top)
 
-        y_soff_ab_end = span_y_soff[0 if end_i == 0 else (n_sp - 1)]
-        y_cap_top_end = y_cap_top_a1 if end_i == 0 else y_cap_top_a2
         if bt != "boxb":
             # Vertical CL OF BEARING through Bearing & Concentric Abutment Stem (STOPS ABOVE bottom pile dim!)
             cad_line(msp, x_brg, y_ab_cap_bot - 1.5, x_brg, y_frl + 15.0, layer="CENTERLINE")
 
             if spec["abut_type"] == "spill":
-                cad_rect(msp, x_stem - 0.42 * ab_w_p, y_ab_ftg_top, 0.84 * ab_w_p, y_cap_top_end - y_ab_ftg_top - 4.0, layer="CONC_OUTLINE")
-                cad_rect(msp, min(x_dw_back, x_stem - sgn_out * 0.65 * ab_w_p), y_cap_top_end - 4.2, abs((x_stem - sgn_out * 0.65 * ab_w_p) - x_dw_back), 4.2, layer="CONC_OUTLINE")
-                cad_text(msp, "SPILL", x_stem, y_ab_ftg_top + 0.5 * (y_cap_top_end - y_ab_ftg_top), h=1.15, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
+                cad_rect(msp, x_stem - 0.42 * ab_w_p, y_ab_ftg_top, 0.84 * ab_w_p, y_cap_top - y_ab_ftg_top - 4.0, layer="CONC_OUTLINE")
+                cad_rect(msp, min(x_dw_back, x_stem - sgn_out * 0.65 * ab_w_p), y_cap_top - 4.2, abs((x_stem - sgn_out * 0.65 * ab_w_p) - x_dw_back), 4.2, layer="CONC_OUTLINE")
+                cad_text(msp, "SPILL", x_stem, y_ab_ftg_top + 0.5 * (y_cap_top - y_ab_ftg_top), h=1.15, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
             else:
-                # Concentric Abutment Stem centered directly beneath Bearing Pedestal (seated strictly at THIS end-span's cap elevation!)
-                cad_rect(msp, x_stem - 0.5 * ab_w_p, y_ab_ftg_top, ab_w_p, y_cap_top_end - y_ab_ftg_top - 3.2, layer="CONC_OUTLINE")
+                # Concentric Abutment Stem centered directly beneath Bearing Pedestal (e = 0, Image 1 REF!)
+                cad_rect(msp, x_stem - 0.5 * ab_w_p, y_ab_ftg_top, ab_w_p, y_cap_top - y_ab_ftg_top - 3.2, layer="CONC_OUTLINE")
                 # Rear-Cantilevered Abutment Cap honoring `curved` / `chamfered` / `flat` profile!
                 x_cap_f = x_stem - sgn_out * (0.5 * ab_w_p + 1.2)
                 x_cap_r = x_dw_back
                 x_st_r = x_stem + sgn_out * 0.5 * ab_w_p
                 x_st_f = x_stem - sgn_out * 0.5 * ab_w_p
                 if ab_cap_prof == "flat":
-                    cad_rect(msp, min(x_cap_f, x_cap_r), y_cap_top_end - 3.2, abs(x_cap_r - x_cap_f), 3.2, layer="CONC_OUTLINE")
+                    cad_rect(msp, min(x_cap_f, x_cap_r), y_cap_top - 3.2, abs(x_cap_r - x_cap_f), 3.2, layer="CONC_OUTLINE")
                 elif ab_cap_prof == "curved":
-                    cap_pts = [(x_cap_f, y_cap_top_end), (x_cap_r, y_cap_top_end), (x_cap_r, y_cap_top_end - 2.4)]
+                    cap_pts = [(x_cap_f, y_cap_top), (x_cap_r, y_cap_top), (x_cap_r, y_cap_top - 2.4)]
                     for kc in range(1, 5):
                         t_c = kc / 4.0
-                        cap_pts.append((x_cap_r + t_c * (x_st_r - x_cap_r), (y_cap_top_end - 2.4) - 2.4 * (t_c * t_c)))
-                    cap_pts.extend([(x_st_f, y_cap_top_end - 3.2), (x_cap_f, y_cap_top_end - 3.2)])
+                        cap_pts.append((x_cap_r + t_c * (x_st_r - x_cap_r), (y_cap_top - 2.4) - 2.4 * (t_c * t_c)))
+                    cap_pts.extend([(x_st_f, y_cap_top - 3.2), (x_cap_f, y_cap_top - 3.2)])
                     cad_pl(msp, cap_pts, layer="CONC_OUTLINE", close=True)
                 else:
                     cad_pl(msp, [
-                        (x_cap_f, y_cap_top_end), (x_cap_r, y_cap_top_end), (x_cap_r, y_cap_top_end - 2.6),
-                        (x_st_r, y_cap_top_end - 4.8), (x_st_f, y_cap_top_end - 3.2), (x_cap_f, y_cap_top_end - 3.2),
+                        (x_cap_f, y_cap_top), (x_cap_r, y_cap_top), (x_cap_r, y_cap_top - 2.6),
+                        (x_st_r, y_cap_top - 4.8), (x_st_f, y_cap_top - 3.2), (x_cap_f, y_cap_top - 3.2),
                     ], layer="CONC_OUTLINE", close=True)
                 # Dirt Wall rising from Cap Top to FRL strictly behind Expansion Joint Gap!
-                cad_rect(msp, min(x_dw_front, x_dw_back), y_cap_top_end, dwt_el, y_frl - y_cap_top_end, layer="CONC_OUTLINE")
+                cad_rect(msp, min(x_dw_front, x_dw_back), y_cap_top, dwt_el, y_frl - y_cap_top, layer="CONC_OUTLINE")
                 # Approach Slab Corbel Bracket behind Dirt Wall
                 cad_pl(msp, [
                     (x_dw_back, y_frl - 2.4),
@@ -3004,18 +2363,19 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
                 if spec["abut_type"] == "cfort":
                     x_cf0 = x_stem + sgn_out * 0.5 * ab_w_p
                     x_cf1 = x_cf0 + sgn_out * abs(x_sp_top - x_cf0) * 0.72
-                    cad_pl(msp, [(x_cf0, y_cap_top_end - 4.8), (x_cf1, y_ab_ftg_top), (x_cf0, y_ab_ftg_top)], layer="CONC_HIDDEN", close=True)
+                    cad_pl(msp, [(x_cf0, y_cap_top - 4.8), (x_cf1, y_ab_ftg_top), (x_cf0, y_ab_ftg_top)], layer="CONC_HIDDEN", close=True)
 
             if c["bearings"]:
-                ped_h_ab_el = max(1.6, (y_soff_ab_end - y_cap_top_end) - brg_stack_p * 0.45)
-                _draw_mech_bearing(msp, x_brg, y_cap_top_end, ped_w=4.4, ped_h=ped_h_ab_el, brg_h=brg_stack_p * 0.45)
+                y_soff_ab_end = span_y_soff[0 if end_i == 0 else (n_sp - 1)]
+                ped_h_ab_el = max(1.6, (y_soff_ab_end - y_cap_top) - brg_stack_p * 0.45)
+                _draw_mech_bearing(msp, x_brg, y_cap_top, ped_w=4.4, ped_h=ped_h_ab_el, brg_h=brg_stack_p * 0.45)
 
             # Detail-'A' rounded-style dashed callout box cleanly around A1 bearing seat + non-clashing leader!
             if end_i == 0:
                 x_da0 = x_dw_back - 10.0
                 x_da1 = x_brg + 12.0
-                cad_rect(msp, x_da0, y_cap_top_end - 5.5, x_da1 - x_da0, (y_frl - y_cap_top_end) + 10.5, layer="CONC_HIDDEN")
-                cad_leader_arrow(msp, x_da1, y_cap_top_end + 2.5, x_da1 + 7.5, y_cap_top_end - 3.5, x_da1 + 12.0, ["DETAIL-'A'"], h=1.40)
+                cad_rect(msp, x_da0, y_cap_top - 5.5, x_da1 - x_da0, (y_frl - y_cap_top) + 10.5, layer="CONC_HIDDEN")
+                cad_leader_arrow(msp, x_da1, y_cap_top + 2.5, x_da1 + 7.5, y_cap_top - 3.5, x_da1 + 12.0, ["DETAIL-'A'"], h=1.40)
 
         if c["approach_slab"]:
             ap_w_p = max(10.5, min(17.5, spec["approach_l_mm"] * sc_e * 1.15))
@@ -3282,7 +2642,7 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
         x_rl = min(560.0, min(532.0, el_x1 - b_off_p + 0.5 * ab_w_p + run_15) + emb_w_el + 5.0)
         rl_items = [
             (y_frl, f"F.R.L.={spec['frl']:.3f}M"),
-            (y_cap_top_a2, f"ABUT CAP TOP={spec.get('cap_top_rl_a2', spec['cap_top_rl']):.3f}M"),
+            (y_cap_top, f"ABUT CAP TOP={spec['cap_top_rl']:.3f}M"),
         ]
         if spec["is_river"]:
             rl_items.append((y_hfl_el, f"H.F.L.={spec['hfl']:.3f}M"))
@@ -3451,51 +2811,16 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
     if bay_x1 < bay_x0 + 12.0:
         bay_x0, bay_x1 = sp0_x0 + 4.0, sp0_x1 - 4.0
 
-    # Per-Span Girders (uses EACH span's OWN type, n_girders & girder_y_mm — supports mixed bridges like slab+psci or 3g tbeam+4g psci!)
-    if c["superstructure"]:
-        sp_dim_g_ys: list[float] = []
-        sp_dim_g_sp_mm: float = float(spec.get("g_sp_mm") or 0.0)
+    # Per-Span Girders (WITH 3-Zone End-Block Taper at BOTH ends of every span — ZERO girder crossing expansion joints!), Cross-Girders & Bearings!
+    if c["superstructure"] and spec["n_girders"] >= 2:
+        g_ys_plan = [pl_yc + (gx_mm / (spec["deck_w_mm"] * 0.5)) * pl_hw for gx_mm in spec["girder_xs"]]
         for s_i, sp_x0, sp_x1, hits_split in top_spans:
-            sp_m_pl = span_specs_el[s_i] if s_i < len(span_specs_el) else {}
-            bt_sp = str(sp_m_pl.get("type") or bt).strip().lower()
-            ng_sp = int(sp_m_pl.get("n_girders") if sp_m_pl.get("n_girders") is not None else spec["n_girders"])
-            g_ys_mm_sp = list(sp_m_pl.get("girder_y_mm") or [])
-            if not g_ys_mm_sp and bt_sp in ("tbeam", "psci", "splate", "sbox"):
-                g_ys_mm_sp = list(spec.get("girder_xs") or [])
-
             sp_len = sp_x1 - sp_x0
             eb_flat = max(2.8, min(6.5, 0.08 * sp_len))
             eb_tap = max(3.5, min(10.0, 0.11 * sp_len))
-
-            if bt_sp in ("slab", "boxb"):
-                # Solid slab / box culvert: no longitudinal beam ribs; draw end bearings for solid slab only
-                if bt_sp == "slab" and c["bearings"]:
-                    for b_frac in (-0.65, 0.0, 0.65):
-                        gy_p = pl_yc + b_frac * pl_hw
-                        bx_l = (x_brg_a1 if s_i == 0 else (axes_x[s_i] + b_off_pr_p))
-                        if bx_l < pl_xm - 1.4:
-                            bpx, bpy = _sk(bx_l, gy_p)
-                            cad_rect(msp, bpx - 1.4, bpy - 1.4, 2.8, 2.8, layer="CONC_OUTLINE")
-                continue
-
-            if bt_sp in ("box", "cs", "extra", "susp"):
-                # Hollow Box / Aerodynamic Box Deck: twin longitudinal box webs in plan
-                g_ys_plan_s = [pl_yc - 0.36 * pl_hw, pl_yc + 0.36 * pl_hw]
-            elif bt_sp in ("truss", "arch"):
-                # Twin outer truss chords / arch tie girders near deck edges
-                g_ys_plan_s = [pl_yc - 0.86 * pl_hw, pl_yc + 0.86 * pl_hw]
-            elif ng_sp >= 2 or len(g_ys_mm_sp) >= 2:
-                g_ys_plan_s = [pl_yc + (float(gx_mm) / (spec["deck_w_mm"] * 0.5)) * pl_hw for gx_mm in g_ys_mm_sp]
-            else:
-                g_ys_plan_s = []
-
-            if not sp_dim_g_ys and len(g_ys_plan_s) >= 2 and bt_sp in ("tbeam", "psci", "splate", "sbox"):
-                sp_dim_g_ys = list(g_ys_plan_s)
-                sp_dim_g_sp_mm = float(sp_m_pl.get("g_sp_mm") or spec.get("g_sp_mm") or 0.0)
-
-            for gy_p in g_ys_plan_s:
-                if bt_sp in ("psci", "tbeam") and sp_len > 2.2 * (eb_flat + eb_tap):
-                    # True End-Block Width (1.65mm) -> Taper Zone -> Mid-Span Web (0.95mm) -> Right End-Block
+            for gy_p in g_ys_plan:
+                if bt in ("psci", "tbeam") and sp_len > 2.2 * (eb_flat + eb_tap):
+                    # True End-Block Width (1.65mm) -> Taper Zone -> Mid-Span Web (0.95mm) -> Right End-Block (if span ends before split!)
                     for s_g in (-1.0, 1.0):
                         pts_g = [
                             _sk(sp_x0, gy_p + s_g * 1.65),
@@ -3512,16 +2837,17 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
                             pts_g.append((pl_xm, gy_p + s_g * 0.95))
                         cad_pl(msp, pts_g, layer="CONC_HIDDEN")
                 else:
-                    hw_ln = 1.9 if bt_sp == "sbox" else 1.1
-                    cad_line(msp, *_sk(sp_x0, gy_p - hw_ln), *_pt_r(sp_x1, gy_p - hw_ln, hits_split), layer="CONC_HIDDEN")
-                    cad_line(msp, *_sk(sp_x0, gy_p + hw_ln), *_pt_r(sp_x1, gy_p + hw_ln, hits_split), layer="CONC_HIDDEN")
+                    cad_line(msp, *_sk(sp_x0, gy_p - 1.1), *_pt_r(sp_x1, gy_p - 1.1, hits_split), layer="CONC_HIDDEN")
+                    cad_line(msp, *_sk(sp_x0, gy_p + 1.1), *_pt_r(sp_x1, gy_p + 1.1, hits_split), layer="CONC_HIDDEN")
                 # Closed hidden girder ends right inside the expansion-joint faces!
-                hw_ge = 1.65 if bt_sp in ("psci", "tbeam") else (1.9 if bt_sp == "sbox" else 1.1)
-                cad_line(msp, *_sk(sp_x0, gy_p - hw_ge), *_sk(sp_x0, gy_p + hw_ge), layer="CONC_HIDDEN")
-                if not hits_split:
-                    cad_line(msp, *_sk(sp_x1, gy_p - hw_ge), *_sk(sp_x1, gy_p + hw_ge), layer="CONC_HIDDEN")
+                if bt != "boxb":
+                    hw_ge = 1.65 if bt in ("psci", "tbeam") else 1.1
+                    cad_line(msp, *_sk(sp_x0, gy_p - hw_ge), *_sk(sp_x0, gy_p + hw_ge), layer="CONC_HIDDEN")
+                    if not hits_split:
+                        cad_line(msp, *_sk(sp_x1, gy_p - hw_ge), *_sk(sp_x1, gy_p + hw_ge), layer="CONC_HIDDEN")
 
                 if c["bearings"]:
+                    # Left-end bearing of this span (A1 or right side of Pier Pi)
                     bx_l = (x_brg_a1 if s_i == 0 else (axes_x[s_i] + b_off_pr_p))
                     if bx_l < pl_xm - 1.4:
                         bpx, bpy = _sk(bx_l, gy_p)
@@ -3529,13 +2855,14 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
                         cad_rect(msp, bpx - 0.5 * bw_b, bpy - 0.5 * bw_b, bw_b, bw_b, layer="CONC_OUTLINE")
                         if s_i == 0:
                             cad_rect(msp, bpx - 1.0, bpy - 1.0, 2.0, 2.0, layer="CONC_HIDDEN")
+                    # Right-end bearing of this span (left side of next Pier P{i+1}, whenever inside Left Half Top Plan!)
                     if not hits_split:
                         bx_r = axes_x[s_i + 1] - b_off_pr_p
                         if bx_r > sp_x0 + 1.5 and bx_r < pl_xm - 1.2:
                             bpx, bpy = _sk(bx_r, gy_p)
                             cad_rect(msp, bpx - 1.4, bpy - 1.4, 2.8, 2.8, layer="CONC_OUTLINE")
 
-            if c["cross_girders"] and bt_sp not in ("slab", "boxb"):
+            if c["cross_girders"]:
                 full_sp_x0, full_sp_x1 = axes_x[s_i] + half_gap_p, axes_x[s_i + 1] - half_gap_p
                 for frac_x in (0.04, 0.25, 0.50, 0.75, 0.96):
                     xx = full_sp_x0 + frac_x * (full_sp_x1 - full_sp_x0)
@@ -3543,9 +2870,9 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
                         cad_line(msp, *_sk(xx, pl_yc - pl_hw + 3.0), *_sk(xx, pl_yc + pl_hw - 3.0), layer="CONC_HIDDEN")
 
         # Girder C/C Spacing Chain cleanly inside Span 0 UPPER girder bay (ZERO collision with P1, FLOW or 5000 TYP.!)
-        if len(sp_dim_g_ys) >= 2 and sp_dim_g_sp_mm >= 500.0:
+        if len(g_ys_plan) >= 2:
             x_gsp_pl = bay_x0 + 0.28 * (bay_x1 - bay_x0)
-            cad_dim_v(msp, sp_dim_g_ys[-2], sp_dim_g_ys[-1], x_gsp_pl, x_gsp_pl - 3.0, f"{int(round(sp_dim_g_sp_mm))} C/C", h=1.22)
+            cad_dim_v(msp, g_ys_plan[-2], g_ys_plan[-1], x_gsp_pl, x_gsp_pl - 3.0, f"{int(spec['g_sp_mm'])} C/C", h=1.22)
 
     # Grated Drainage Spouts + 5000 TYP. Spacing (STRICTLY inside each span's clear interior — NEVER on a pier or expansion joint!)
     if c["drainage_spouts"]:
@@ -3897,7 +3224,7 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
 
     # CAD Double-Barb Split Plan Arrows (cleanly below bottom quarter-cone / splayed wing!)
     y_sp_arr = pl_yc - pl_hw - (ry_qc + ring_w_q + 6.5 if (c["stone_pitching"] or ww_type != "none") else 20.0)
-    cad_dot(msp, pl_xm, y_sp_arr, r=0.45, layer="CONC_OUTLINE")
+    cad_dot(msp, pl_xm, y_sp_arr, r=1.8, layer="CONC_OUTLINE")
     cad_line(msp, pl_xm - 56.0, y_sp_arr, pl_xm - 3.0, y_sp_arr, layer="TEXT_TITLE")
     cad_solid_tri(msp, [(pl_xm - 56.0, y_sp_arr), (pl_xm - 52.0, y_sp_arr + 1.1), (pl_xm - 52.0, y_sp_arr - 1.1)], layer="TEXT_TITLE")
     cad_text(msp, "HALF TOP PLAN", pl_xm - 28.0, y_sp_arr + 1.8, h=1.8, layer="TEXT_TITLE", align=TextEntityAlignment.BOTTOM_CENTER)
@@ -3944,13 +3271,8 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
             if (len(set(_all_d_sal)) > 1 or spec.get("has_stepped_pier"))
             else f"{int(spec['D_tot_mm'])}mm (SLAB {int(spec['deck_t_mm'])}mm)"
         )
-        _sal_bt_lbl = (
-            ("MIXED (" + " + ".join(str(g.get("type") or "").upper() for g in (spec.get("span_groups") or [])[:3]) + ")")
-            if len(spec.get("span_groups") or []) >= 2
-            else spec["family_short"]
-        )
         sal_rows = [
-            ("BRIDGE TYPE", _sal_bt_lbl[:30]),
+            ("BRIDGE TYPE", spec["family_short"][:30]),
             ("SPAN ARRANGEMENT", f"{_span_sub_txt} = {spec['L_tot_m']:g}m"[:30]),
             ("DECK / CARRIAGEWAY", f"{int(spec['deck_w_mm'])}mm / {int(spec['cw_w_mm'])}mm"),
             ("SUPERSTRUCTURE DEPTH", _depth_sal[:30]),
@@ -3969,40 +3291,15 @@ def generate_standard_gad_sh01(spec: dict[str, Any], out_path: Path) -> dict[str
             cad_text(msp, sk, rx0 + 4.0, ys, h=1.32, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_LEFT)
             cad_text(msp, f": {sv}", rx0 + 64.0, ys, h=1.30, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
 
-        # Fully-Dimensioned Main Girder Cross-Sections (Single OR Dual Stacked Insets on Mixed Bridges — ZERO overlap!)
-        span_groups_sh1 = spec.get("span_groups") or []
-        if c["superstructure"]:
-            if len(span_groups_sh1) >= 2:
-                # Dual Stacked Compact Girder Insets for Primary & Secondary Span Groups!
-                inset_rows = [
-                    (span_groups_sh1[0], 304.0, 56.0),
-                    (span_groups_sh1[1], 144.0, 58.0),
-                ]
-                for grp_in, y_gb_i, max_dg_p in inset_rows:
-                    spec_gi = _make_span_section_spec(spec, grp_in)
-                    bt_gi = spec_gi["bridge_type"]
-                    sc_gi_inv = _snap_clean_scale_inv(
-                        max(float(spec_gi["D_girder_mm"]) / max_dg_p, max(float(spec_gi["bf_top_mm"]), float(spec_gi["bw_bot_mm"])) / 28.0),
-                        min_inv=25,
-                        max_inv=150,
-                    )
-                    sc_gi = 1.0 / float(sc_gi_inv)
-                    _draw_girder_inset_section(msp, rx0 + 40.0, y_gb_i, spec_gi, is_support=True, sc=sc_gi)
-                    _draw_girder_inset_section(msp, rx0 + 134.0, y_gb_i, spec_gi, is_support=False, sc=sc_gi)
-                    cad_text(msp, "AT SUPPORT", rx0 + 40.0, y_gb_i - 12.8, h=1.45, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
-                    cad_text(msp, "AT MID SPAN", rx0 + 134.0, y_gb_i - 12.8, h=1.45, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
-                    fam_gi = str(grp_in.get("family_label") or bt_gi).upper()
-                    lbl_gi = f"{str(grp_in.get('span_label') or 'SPAN').upper()}: {fam_gi}"
-                    cad_title_underlined(msp, lbl_gi[:42], f"(SCALE 1:{sc_gi_inv})", rx0 + 92.0, y_gb_i - 22.5, h=1.72)
-            elif bt != "slab":
-                y_gb = 140.0
-                _draw_girder_inset_section(msp, rx0 + 38.0, y_gb, spec, is_support=True, sc=sc_g)
-                _draw_girder_inset_section(msp, rx0 + 132.0, y_gb, spec, is_support=False, sc=sc_g)
-                cad_text(msp, "AT SUPPORT", rx0 + 38.0, y_gb - 14.5, h=1.65, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
-                cad_text(msp, "AT MID SPAN", rx0 + 132.0, y_gb - 14.5, h=1.65, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
-                cad_title_underlined(msp, f"CROSS SECTION OF {bt.upper()} GIRDER", f"(SCALE 1:{sc_g_inv})", rx0 + 92.0, y_gb - 25.0, h=2.0)
+        # Fully-Dimensioned Main Girder Cross-Sections (AT SUPPORT & AT MID SPAN)
+        if c["superstructure"] and bt not in ("slab", "boxb"):
+            y_gb = 140.0
+            _draw_girder_inset_section(msp, rx0 + 38.0, y_gb, spec, is_support=True, sc=sc_g)
+            _draw_girder_inset_section(msp, rx0 + 132.0, y_gb, spec, is_support=False, sc=sc_g)
+            cad_text(msp, "AT SUPPORT", rx0 + 38.0, y_gb - 14.5, h=1.65, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+            cad_text(msp, "AT MID SPAN", rx0 + 132.0, y_gb - 14.5, h=1.65, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
+            cad_title_underlined(msp, f"CROSS SECTION OF {bt.upper()} GIRDER", f"(SCALE 1:{sc_g_inv})", rx0 + 92.0, y_gb - 25.0, h=2.0)
 
-    enforce_cad_dxf_standards(doc)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(str(out_path))
     stats = _audit_sheet_stats(doc, out_path)
@@ -4021,16 +3318,15 @@ def _draw_pier_section_22(msp, spec: dict[str, Any], cx: float, y_frl: float, ma
     cap_prof = spec["pier_cap_profile"]
     ftg_prof = spec["footing_profile"]
 
-    compact_22 = max_half_w <= 54.0
     h_tot_p = max(5500.0, (spec["frl"] - spec["pier_cap_bot_rl"]) * 1000.0 + (2200.0 if spec["is_pile_pier"] else 600.0))
     w_gov_mm = max(float(spec["deck_w_mm"]), float(spec["pier_pc_w_mm"]), float(spec["pier_cap_l_mm"]))
-    sc_inv = _snap_clean_scale_inv(max(w_gov_mm / (2.0 * max_half_w), h_tot_p / (132.0 if compact_22 else 150.0)), min_inv=50, max_inv=250)
+    sc_inv = _snap_clean_scale_inv(max(w_gov_mm / (2.0 * max_half_w), h_tot_p / 150.0), min_inv=50, max_inv=250)
     sc = 1.0 / float(sc_inv)
     hw_p = 0.5 * spec["deck_w_mm"] * sc
 
-    dt_p = max(2.6, spec["deck_t_mm"] * sc)
+    dt_p = max(2.8, spec["deck_t_mm"] * sc)
     wc_p = max(0.8, spec["wc_t_mm"] * sc)
-    dg_p = max(11.0 if compact_22 else 12.0, spec["D_girder_mm"] * sc) if bt not in ("slab", "boxb") else max(9.0, spec["D_tot_mm"] * sc)
+    dg_p = max(12.0, spec["D_girder_mm"] * sc) if bt not in ("slab", "boxb") else max(9.0, spec["D_tot_mm"] * sc)
     dct = spec.get("deck_camber_type", "two_way")
     cam_slope = spec["camber_pct"] / 100.0
     is_1w = dct in ("one_way_left", "one_way_right")
@@ -4055,11 +3351,11 @@ def _draw_pier_section_22(msp, spec: dict[str, Any], cx: float, y_frl: float, ma
 
     brg_st_p = max(3.6, min(6.5, (spec["ped_h_mm"] + spec["brg_h_mm"]) * sc * 1.45)) if c["bearings"] else 0.0
     y_cap_top = y_g_bot - brg_st_p
-    cap_h_p = max(6.4, min(12.5 if compact_22 else 14.5, (1850.0 if pt == "hammer" else (950.0 if pt == "wall" else 1350.0)) * sc * 1.25))
+    cap_h_p = max(6.8, min(14.5, (1850.0 if pt == "hammer" else (950.0 if pt == "wall" else 1350.0)) * sc * 1.25))
     y_cap_bot = y_cap_top - cap_h_p
-    h_stem_p = max(28.0 if compact_22 else 34.0, min(44.0 if compact_22 else 58.0, (spec["cap_top_rl"] - spec["pier_cap_top_fnd_rl"]) * 1000.0 * sc))
+    h_stem_p = max(34.0, min(58.0, (spec["cap_top_rl"] - spec["pier_cap_top_fnd_rl"]) * 1000.0 * sc))
     y_ftg_top = y_cap_bot - h_stem_p
-    ftg_h_p = max(8.0, min(13.5 if compact_22 else 15.5, spec["pier_ftg_d_mm"] * sc * 1.15))
+    ftg_h_p = max(8.5, min(15.5, spec["pier_ftg_d_mm"] * sc * 1.15))
     y_ftg_bot = y_ftg_top - ftg_h_p
 
     # Centerline (broken cleanly around Pier label & mid-dim so CL NEVER strikes text!)
@@ -4112,16 +3408,19 @@ def _draw_pier_section_22(msp, spec: dict[str, Any], cx: float, y_frl: float, ma
                 cad_rect(msp, min(x_f0, x_f1), yf, abs(x_f1 - x_f0), 2.4, layer="CONC_OUTLINE")
                 cad_rect(msp, min(x_ed, x_f0), yf, rl_s, 7.2, layer="CONC_OUTLINE")
 
-        # Main Superstructure Cross-Section + Bearings seated cleanly on Pier Cap (ALL 12 Bridge Types!)
-        _draw_superstructure_cross_section_body(
-            msp, cx, hw_p, y_frl, dt_p, dg_p, y_g_bot, y_cap_top, brg_st_p, spec, sc,
-            _dk_top, _dk_soff, is_1w,
-            show_bearings=bool(c["bearings"]),
-            show_cross_girders=False,
-            show_stoppers=False,
-            show_girder_dims=False,
-            compact_dims=compact_22,
-        )
+        # Main Girders + Bearings seated cleanly on Pier Cap
+        if spec["n_girders"] >= 2 and bt not in ("slab", "boxb"):
+            g_xs_p = [cx + gx_mm * sc for gx_mm in spec["girder_xs"]]
+            g_bots = [(_dk_soff(gx_mm) - dg_p) if is_1w else y_g_bot for gx_mm in spec["girder_xs"]]
+            ped_w_s = max(4.2, min(9.5, max(spec["bw_bot_mm"], 650.0) * sc * 0.95))
+            brg_h_fix = brg_st_p * 0.44
+            for gx_mm, gx, yg_b in zip(spec["girder_xs"], g_xs_p, g_bots):
+                _draw_girder_cambered_seated(msp, gx, yg_b, _dk_soff(gx_mm), spec, sc,
+                                             y_deck_soff_l=_dk_soff(gx_mm - 0.5 * spec["bf_top_mm"]),
+                                             y_deck_soff_r=_dk_soff(gx_mm + 0.5 * spec["bf_top_mm"]))
+                if c["bearings"]:
+                    ped_h_i = max(2.0, (yg_b - y_cap_top) - brg_h_fix)
+                    _draw_mech_bearing(msp, gx, y_cap_top, ped_w=ped_w_s, ped_h=ped_h_i, brg_h=brg_h_fix)
 
     # 3D-SYNCED TRANSVERSE PIER CAP + PIER SHAFT AT TRUE 1:sc_inv METRIC SCALE (K-235 — ZERO FOOTPATH OVERSTRETCH OR FAKE SCALE!)
     cap_hw = 0.5 * spec["pier_cap_l_mm"] * sc
@@ -4202,42 +3501,31 @@ def _draw_pier_section_22(msp, spec: dict[str, Any], cx: float, y_frl: float, ma
         )
         cad_text(
             msp,
-            f"STEP (+{int(gov_step['cap_step_mm'])}mm)" if compact_22 else f"STEP LEDGE (+{int(gov_step['cap_step_mm'])}mm)",
+            f"STEP LEDGE (+{int(gov_step['cap_step_mm'])}mm)",
             cx,
             y_step_ledge + 0.9,
-            h=0.90 if compact_22 else 0.98,
+            h=0.98,
             layer="TEXT_TITLE",
             align=TextEntityAlignment.BOTTOM_CENTER,
         )
-        if compact_22:
-            cad_text(
-                msp,
-                f"SOF L:{gov_step['z_soffit_left_m']:.2f} / R:{gov_step['z_soffit_right_m']:.2f}",
-                cx,
-                y_frl + 10.0,
-                h=0.88,
-                layer="TEXT_NOTE",
-                align=TextEntityAlignment.BOTTOM_CENTER,
-            )
-        else:
-            cad_text(
-                msp,
-                f"SOFFIT RL (L): {gov_step['z_soffit_left_m']:.3f}m",
-                cx - cap_hw - 1.5,
-                y_g_bot + 1.0,
-                h=0.95,
-                layer="TEXT_NOTE",
-                align=TextEntityAlignment.MIDDLE_RIGHT,
-            )
-            cad_text(
-                msp,
-                f"SOFFIT RL (R): {gov_step['z_soffit_right_m']:.3f}m",
-                cx + cap_hw + 1.5,
-                y_g_bot + 1.0,
-                h=0.95,
-                layer="TEXT_NOTE",
-                align=TextEntityAlignment.MIDDLE_LEFT,
-            )
+        cad_text(
+            msp,
+            f"SOFFIT RL (L): {gov_step['z_soffit_left_m']:.3f}m",
+            cx - cap_hw - 1.5,
+            y_g_bot + 1.0,
+            h=0.95,
+            layer="TEXT_NOTE",
+            align=TextEntityAlignment.MIDDLE_RIGHT,
+        )
+        cad_text(
+            msp,
+            f"SOFFIT RL (R): {gov_step['z_soffit_right_m']:.3f}m",
+            cx + cap_hw + 1.5,
+            y_g_bot + 1.0,
+            h=0.95,
+            layer="TEXT_NOTE",
+            align=TextEntityAlignment.MIDDLE_LEFT,
+        )
 
     # INDEPENDENT PIER FOUNDATION IN SECTION 2-2 AT TRUE 1:sc_inv SCALE (`pier_pc_w_mm`, `pile_sp_mm`, Twin Wells & M.S.L.!)
     if c["foundation"]:
@@ -4294,167 +3582,14 @@ def _draw_pier_section_22(msp, spec: dict[str, Any], cx: float, y_frl: float, ma
             cad_line(msp, cx + _in_x, y_msl2, cx + _flank_x, y_msl2, layer="CONC_HIDDEN")
             cad_text(msp, f"M.S.L.{spec['msl_pier']:.2f}", cx - _flank_x, y_msl2 + 0.9, h=0.95, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_LEFT)
 
-    if compact_22:
-        cap_dim_lbl = f"CAP {int(spec['pier_cap_l_mm'])}x{int(spec['pier_cap_w_mm'])}"
-    else:
-        cap_dim_lbl = (
-            f"PIER CAP {int(spec['pier_cap_l_mm'])} x {int(spec['pier_cap_w_mm'])}"
-            if pt == "wall"
-            else f"PIER CAP {int(spec['pier_cap_l_mm'])} ({cap_prof.upper()})"
-        )
-    cad_dim_h(msp, cx - cap_hw, cx + cap_hw, y_frl + 22.0, y_frl + 9.0, cap_dim_lbl, h=1.06 if compact_22 else 1.20)
-    y_t2 = y_ftg_bot - (33.0 if spec["is_pile_pier"] else (28.0 if spec["is_well_pier"] else 15.0))
-    sec22_title = "SECTION 2-2 (AT PIER)" if compact_22 else f"SECTION 2-2 (AT PIER — {spec['pier_lbl']})"
-    cad_title_underlined(msp, sec22_title, f"({spec['found_pier'].upper()} FDN · SCALE 1:{sc_inv})", cx, y_t2, h=1.60 if compact_22 else 1.95)
-
-
-def _draw_secondary_span_section_1a(
-    msp,
-    spec_grp: dict[str, Any],
-    grp: dict[str, Any],
-    cx: float,
-    y_frl: float,
-    max_half_w: float = 48.0,
-):
-    """Draw Secondary Span Superstructure Cross-Section (`SECTION 1A-1A`) on SH-02 for Mixed Multi-Span Bridges (v6.93.0)."""
-    c = spec_grp["components"]
-    bt_g = spec_grp["bridge_type"]
-    sc_inv = _snap_clean_scale_inv(
-        max(float(spec_grp["deck_w_mm"]) / (2.0 * max_half_w), float(spec_grp["D_tot_mm"]) / 44.0),
-        min_inv=75,
-        max_inv=250,
+    cap_dim_lbl = (
+        f"PIER CAP {int(spec['pier_cap_l_mm'])} x {int(spec['pier_cap_w_mm'])}"
+        if pt == "wall"
+        else f"PIER CAP {int(spec['pier_cap_l_mm'])} ({cap_prof.upper()})"
     )
-    sc = 1.0 / float(sc_inv)
-    hw_p = 0.5 * float(spec_grp["deck_w_mm"]) * sc
-    dt_p = max(2.6, float(spec_grp["deck_t_mm"]) * sc)
-    wc_p = max(0.8, float(spec_grp["wc_t_mm"]) * sc)
-    dg_p = max(12.0, float(spec_grp["D_girder_mm"]) * sc) if bt_g not in ("slab", "boxb") else max(9.0, float(spec_grp["D_tot_mm"]) * sc)
-
-    cam_slope = float(spec_grp["camber_pct"]) / 100.0
-    dct = spec_grp.get("deck_camber_type", "two_way")
-    is_1w = dct in ("one_way_left", "one_way_right")
-    cam_vis = min(0.045, cam_slope * (1.35 if is_1w else 1.0))
-    x_crown = cx + float(spec_grp["cw_mid_mm"]) * sc
-
-    def _dk_top(xp: float) -> float:
-        if dct == "one_way_left":
-            return y_frl - cam_vis * ((cx + hw_p) - xp)
-        if dct == "one_way_right":
-            return y_frl - cam_vis * (xp - (cx - hw_p))
-        return y_frl - cam_vis * abs(xp - x_crown)
-
-    def _dk_soff(x_mm: float) -> float:
-        return _dk_top(cx + x_mm * sc) - dt_p
-
-    y_dk_l, y_dk_r = _dk_top(cx - hw_p), _dk_top(cx + hw_p)
-    y_dk_edge = min(y_dk_l, y_dk_r)
-    if is_1w and spec_grp["girder_xs"]:
-        y_g_bot = min(_dk_soff(gx_mm) for gx_mm in spec_grp["girder_xs"]) - (dg_p if bt_g not in ("slab", "boxb") else 0.0)
-    else:
-        y_g_bot = y_dk_edge - dt_p - (dg_p if bt_g not in ("slab", "boxb") else 0.0)
-    brg_st_p = max(3.6, min(6.2, (spec_grp["ped_h_mm"] + spec_grp["brg_h_mm"]) * sc * 1.35)) if c["bearings"] else 0.0
-    y_cap_top = y_g_bot - brg_st_p
-    y_cap_brk = y_cap_top - 12.0
-
-    # Vertical CL
-    cad_line(msp, cx, y_cap_brk - 3.5, cx, y_frl + 8.5, layer="CENTERLINE")
-    cad_text(msp, "CL DECK", cx, y_frl + 9.2, h=1.12, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
-
-    x_cw_l = cx + float(spec_grp["cw_left_mm"]) * sc
-    x_cw_r = cx + float(spec_grp["cw_right_mm"]) * sc
-
-    if c["superstructure"]:
-        # Deck Slab + Wearing Coat
-        if is_1w:
-            cad_pl(msp, [
-                (cx - hw_p, y_dk_l - dt_p), (cx - hw_p, y_dk_l),
-                (cx + hw_p, y_dk_r), (cx + hw_p, y_dk_r - dt_p),
-            ], layer="CONC_OUTLINE", close=True)
-            cad_pl(msp, [(x_cw_l, _dk_top(x_cw_l) + wc_p), (x_cw_r, _dk_top(x_cw_r) + wc_p)], layer="CONC_HIDDEN")
-        else:
-            cad_pl(msp, [
-                (cx - hw_p, y_dk_l - dt_p), (cx - hw_p, y_dk_l), (x_crown, y_frl),
-                (cx + hw_p, y_dk_r), (cx + hw_p, y_dk_r - dt_p), (x_crown, y_frl - dt_p),
-            ], layer="CONC_OUTLINE", close=True)
-            cad_pl(msp, [(x_cw_l, _dk_top(x_cw_l) + wc_p), (x_crown, y_frl + wc_p), (x_cw_r, _dk_top(x_cw_r) + wc_p)], layer="CONC_HIDDEN")
-
-        # Crash Barriers + 0/1/2 Footpaths
-        cb_p = max(3.2, float(spec_grp["cb_w_mm"]) * sc)
-        cb_h = max(6.8, 950.0 * sc)
-        rl_p = max(2.6, float(spec_grp["rail_w_mm"]) * sc) if spec_grp["n_footpaths"] > 0 else 0.0
-        fp_p = max(8.0, float(spec_grp["fp_w_mm"]) * sc) if spec_grp["n_footpaths"] > 0 else 0.0
-        rl_h = max(7.5, 1100.0 * sc)
-        for sgn, side_has_fp in ((-1.0, spec_grp["has_fp_left"]), (1.0, spec_grp["has_fp_right"])):
-            xo = cx + sgn * hw_p
-            s = -sgn
-            y_ed = _dk_top(xo)
-            if side_has_fp:
-                xf0 = xo + s * rl_p
-                xf1 = xf0 + s * fp_p
-                y_xf0, y_xf1 = _dk_top(xf0), _dk_top(xf1)
-                y_fp_top = max(y_xf0, y_xf1) + 2.4
-                cad_pl(msp, [(xo, y_ed), (xf0, y_xf0), (xf0, y_fp_top), (xo, y_fp_top)], layer="CONC_OUTLINE", close=True)
-                cad_rect(msp, min(xo, xo + s * rl_p * 0.5), y_fp_top, rl_p * 0.5, max(4.2, rl_h - (y_fp_top - y_ed)), layer="CONC_OUTLINE")
-                cad_pl(msp, [(xf0, y_xf0), (xf1, y_xf1), (xf1, y_fp_top), (xf0, y_fp_top)], layer="CONC_OUTLINE", close=True)
-                if c["crash_barrier"]:
-                    xc0, xc1 = xf1, xf1 + s * cb_p
-                    y_xc0, y_xc1 = _dk_top(xc0), _dk_top(xc1)
-                    cad_pl(msp, [
-                        (xc0, y_xc0), (xc1, y_xc1), (xc1, y_xc1 + cb_h * 0.14),
-                        (xc0 + s * cb_p * 0.52, y_xc0 + cb_h * 0.38), (xc0 + s * cb_p * 0.38, y_xc0 + cb_h), (xc0, y_xc0 + cb_h),
-                    ], layer="CONC_OUTLINE", close=True)
-            elif c["crash_barrier"]:
-                xc1 = xo + s * cb_p
-                y_xc1 = _dk_top(xc1)
-                cad_pl(msp, [
-                    (xo, y_ed), (xc1, y_xc1), (xc1, y_xc1 + cb_h * 0.14),
-                    (xo + s * cb_p * 0.52, y_ed + cb_h * 0.38), (xo + s * cb_p * 0.38, y_ed + cb_h), (xo, y_ed + cb_h),
-                ], layer="CONC_OUTLINE", close=True)
-
-        # Exact Secondary-Span Superstructure Cross-Section Body!
-        _draw_superstructure_cross_section_body(
-            msp, cx, hw_p, y_frl, dt_p, dg_p, y_g_bot, y_cap_top, brg_st_p, spec_grp, sc,
-            _dk_top, _dk_soff, is_1w,
-            show_bearings=bool(c["bearings"]),
-            show_cross_girders=bool(c["cross_girders"]),
-            show_stoppers=False,
-            show_girder_dims=True,
-            compact_dims=True,
-        )
-
-    # Bearing Seat Cap Stub + Jagged Cut Break Line
-    cap_stub_hw = min(hw_p, max(hw_p * 0.88, 0.5 * float(spec_grp["pier_cap_l_mm"]) * sc))
-    cad_pl(msp, [
-        (cx - cap_stub_hw, y_cap_brk), (cx - cap_stub_hw, y_cap_top),
-        (cx + cap_stub_hw, y_cap_top), (cx + cap_stub_hw, y_cap_brk),
-    ], layer="CONC_OUTLINE", close=False)
-    cad_jagged_break_line(msp, cx - cap_stub_hw - 2.0, y_cap_brk, cx + cap_stub_hw + 2.0, y_cap_brk, layer="CONC_OUTLINE")
-
-    # Clean Top Dimensions + Summary Spec Line strictly inside [cx - 66, cx + 66]
-    y_db_1a = y_frl + 13.0
-    cad_dim_h(msp, cx - hw_p, cx + hw_p, y_db_1a + 10.5, y_dk_edge + 8.0, f"{int(spec_grp['deck_w_mm'])} DECK W", h=1.22)
-    cad_dim_h(msp, x_cw_l, x_cw_r, y_db_1a + 4.0, y_frl + 2.0, f"{int(spec_grp['cw_w_mm'])} CW", h=1.10)
-
-    ng_txt = f"{int(spec_grp['n_girders'])} GIRDERS | " if int(spec_grp["n_girders"]) >= 2 else ""
-    spec_line = f"{ng_txt}D={int(spec_grp['D_tot_mm'])}mm (SLAB {int(spec_grp['deck_t_mm'])}mm)"
-    cad_text(msp, spec_line, cx, y_cap_brk - 5.5, h=1.12, layer="TEXT_NOTE", align=TextEntityAlignment.TOP_CENTER)
-
-    sp_lbl_u = str(grp.get("span_label") or "SPAN 2").upper()
-    fam_u = str(grp.get("family_label") or bt_g).upper()
-    # Keep title concise so it fits cleanly inside [216..356]
-    title_1a = f"SECTION 1A-1A ({sp_lbl_u} - {fam_u})"
-    if len(title_1a) > 36:
-        short_f = {
-            "RCC T-BEAM GIRDER": "RCC T-BEAM",
-            "PSC I-GIRDER": "PSC I-GIRDER",
-            "COMPOSITE STEEL PLATE GIRDER": "STEEL PLATE",
-            "COMPOSITE STEEL BOX GIRDER": "STEEL BOX",
-            "PSC BOX GIRDER": "PSC BOX",
-            "RCC / PSC SOLID SLAB": "SOLID SLAB",
-            "STEEL TRUSS BRIDGE": "STEEL TRUSS",
-        }.get(fam_u, fam_u[:18])
-        title_1a = f"SECTION 1A-1A ({sp_lbl_u} - {short_f})"
-    cad_title_underlined(msp, title_1a, f"(L={float(grp.get('span_m') or 0):g}m · SCALE 1:{sc_inv})", cx, y_cap_brk - 15.5, h=1.55)
+    cad_dim_h(msp, cx - cap_hw, cx + cap_hw, y_frl + 22.0, y_frl + 9.0, cap_dim_lbl, h=1.20)
+    y_t2 = y_ftg_bot - (34.5 if spec["is_pile_pier"] else (29.0 if spec["is_well_pier"] else 15.5))
+    cad_title_underlined(msp, f"SECTION 2-2 (AT PIER — {spec['pier_lbl']})", f"({spec['found_pier'].upper()} FDN · SCALE 1:{sc_inv})", cx, y_t2, h=1.95)
 
 
 def _draw_compact_foundation_plan(
@@ -5054,22 +4189,11 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
     doc, msp = new_consultant_dxf()
     c = spec["components"]
     bt = spec["bridge_type"]
-    span_groups_s2 = list(spec.get("span_groups") or [])
-    is_mixed_sec = (len(span_groups_s2) >= 2 and bt != "boxb")
     has_pier_sec22 = (spec["n_spans"] >= 2 and bt != "boxb")
-
-    # Section 1-1 uses Group 1's exact superstructure specs on mixed bridges; single-type bridges keep 100% original spec!
-    sec1_spec = _make_span_section_spec(spec, span_groups_s2[0]) if is_mixed_sec else spec
-    bt_s1 = sec1_spec["bridge_type"]
 
     # Clean Standard Metric Scale for Section 1-1 & Foundation Plan (NEVER 1:61 / 1:73 / 1:65!)
     h_tot_sec_mm = max(5500.0, (spec["frl"] - spec["abut_cap_bot_rl"]) * 1000.0 + (2200.0 if spec["is_pile_abut"] else 600.0))
-    w_box_s1 = 104.0 if (is_mixed_sec and has_pier_sec22) else (152.0 if has_pier_sec22 else 180.0)
-    sc_x_inv = _snap_clean_scale_inv(
-        max(spec["deck_w_mm"] / w_box_s1, h_tot_sec_mm / (145.0 if is_mixed_sec else 155.0)),
-        min_inv=75 if is_mixed_sec else 50,
-        max_inv=250 if is_mixed_sec else 200,
-    )
+    sc_x_inv = _snap_clean_scale_inv(max(spec["deck_w_mm"] / (152.0 if has_pier_sec22 else 180.0), h_tot_sec_mm / 155.0), min_inv=50, max_inv=200)
     sc_x = 1.0 / float(sc_x_inv)
 
     # Compute Foundation Plan Scale cleanly up front for Titleblock sync!
@@ -5082,32 +4206,27 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
     sc_f_inv = _snap_clean_scale_inv(max(fnd_plan_l_mm / 118.0, fnd_plan_w_mm / 145.0), min_inv=50, max_inv=250)
     sc_f = 1.0 / float(sc_f_inv)
 
-    span_sub_s2 = spec.get("span_desc") or f"{spec['n_spans']}x{spec['span_m']:g}m"
     draw_a1_border_and_titleblock(
         msp,
         title=(
-            "GENERAL ARRANGEMENT DRAWING (SH-2) — SEC 1-1, SEC 1A-1A, SEC 2-2, DETAIL-'A'/'B' & NOTES"
-            if (is_mixed_sec and has_pier_sec22)
-            else (
-                "GENERAL ARRANGEMENT DRAWING (SH-2) — SEC 1-1, SEC 2-2, DETAIL-'A'/'B', PLANS & NOTES"
-                if has_pier_sec22
-                else "GENERAL ARRANGEMENT DRAWING (SH-2) — SECTION 1-1, FOUNDATION PLAN, DETAIL-'A' & NOTES"
-            )
+            "GENERAL ARRANGEMENT DRAWING (SH-2) — SEC 1-1, SEC 2-2, DETAIL-'A'/'B', PLANS & NOTES"
+            if has_pier_sec22
+            else "GENERAL ARRANGEMENT DRAWING (SH-2) — SECTION 1-1, FOUNDATION PLAN, DETAIL-'A' & NOTES"
         ),
-        subtitle=f"{span_sub_s2} {spec['family_short']} | W={int(spec['deck_w_mm'])}mm | {spec['brg_short']}",
+        subtitle=f"{spec['n_spans']}x{spec['span_m']:g}m {spec['family_short']} | W={int(spec['deck_w_mm'])}mm | {spec['brg_short']}",
         dwg_no=f"{spec['dwg_prefix']}/GAD-SH-02",
         scale_txt=f"1:{sc_x_inv} / 1:{sc_f_inv} / 1:50",
         sheet_meta=f"M{spec['fck_g']}/M{spec['fck_d']}/M{spec['fck_s']} | Fe{spec['fy']}D | ZONE-{spec['zone']} | {spec['client_name']}",
         project_title=spec["project_title"],
     )
 
-    # --- VIEW 1 (TOP-LEFT): SECTION 1-1 (100% SCALED, ALL 12 BRIDGE TYPES + TRUE MONOLITHIC BOX CULVERT!) ---
-    cx = 98.0 if (is_mixed_sec and has_pier_sec22) else (136.0 if has_pier_sec22 else 148.0)
+    # --- VIEW 1 (TOP-LEFT): SECTION 1-1 (100% SCALED, EXACT 0/1/2 FOOTPATHS, ZERO COLLISION STOPPERS!) ---
+    cx = 136.0 if has_pier_sec22 else 148.0
     hw_p = 0.5 * spec["deck_w_mm"] * sc_x
     y_frl = 516.0
-    dt_p = max(2.8 if is_mixed_sec else 3.0, sec1_spec["deck_t_mm"] * sc_x)
+    dt_p = max(3.0, spec["deck_t_mm"] * sc_x)
     wc_p = max(0.8, spec["wc_t_mm"] * sc_x)
-    dg_p = max(12.0 if is_mixed_sec else 14.0, sec1_spec["D_girder_mm"] * sc_x) if bt_s1 not in ("slab", "boxb") else max(10.0, sec1_spec["D_tot_mm"] * sc_x)
+    dg_p = max(14.0, spec["D_girder_mm"] * sc_x) if bt not in ("slab", "boxb") else max(10.0, spec["D_tot_mm"] * sc_x)
     cam_slope = spec["camber_pct"] / 100.0
     dct_s1 = spec.get("deck_camber_type", "two_way")
     is_one_way_s1 = dct_s1 in ("one_way_left", "one_way_right")
@@ -5131,35 +4250,27 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
     y_dk_r = _dk_top_x(cx + hw_p)
     y_dk_edge = min(y_dk_l, y_dk_r)
 
-    if is_one_way_s1 and sec1_spec["girder_xs"]:
+    if is_one_way_s1 and spec["girder_xs"]:
         # Each girder keeps constant depth `dg_p`, so lowest girder sits at `y_g_bot_min` and higher girders step up!
-        g_soff_min = min(_dk_soff(gx_mm) for gx_mm in sec1_spec["girder_xs"])
-        y_g_bot = g_soff_min - (dg_p if bt_s1 not in ("slab", "boxb") else 0.0)
+        g_soff_min = min(_dk_soff(gx_mm) for gx_mm in spec["girder_xs"])
+        y_g_bot = g_soff_min - (dg_p if bt not in ("slab", "boxb") else 0.0)
     else:
-        y_g_bot = y_dk_edge - dt_p - (dg_p if bt_s1 not in ("slab", "boxb") else 0.0)
-    brg_st_p = max(4.2, (spec["ped_h_mm"] + spec["brg_h_mm"]) * sc_x * 1.15) if (c["bearings"] and bt_s1 != "boxb") else 0.0
+        y_g_bot = y_dk_edge - dt_p - (dg_p if bt not in ("slab", "boxb") else 0.0)
+    brg_st_p = max(4.5, (spec["ped_h_mm"] + spec["brg_h_mm"]) * sc_x * 1.15) if c["bearings"] else 0.0
     y_cap_top = y_g_bot - brg_st_p
-    h_stem_p = max(26.0 if is_mixed_sec else 28.0, min(46.0 if is_mixed_sec else 58.0, (spec["cap_top_rl"] - spec["abut_cap_top_fnd_rl"]) * 1000.0 * sc_x))
+    h_stem_p = max(28.0, min(58.0, (spec["cap_top_rl"] - spec["abut_cap_top_fnd_rl"]) * 1000.0 * sc_x))
     y_ftg_top = y_cap_top - h_stem_p
-    ftg_h_p = max(10.0, min(20.0 if is_mixed_sec else 24.0, spec["ftg_d_max_mm"] * sc_x))
+    ftg_h_p = max(11.0, min(24.0, spec["ftg_d_max_mm"] * sc_x))
     y_cap_bot = y_ftg_top - ftg_h_p
 
-    # Monolithic Box Culvert vertical bounds override when bt == "boxb"
-    is_boxb_s2 = (bt_s1 == "boxb")
-    box_h_p = max(36.0, min(72.0, float(spec["D_tot_mm"]) * sc_x)) if is_boxb_s2 else 0.0
-    if is_boxb_s2:
-        y_cap_bot = y_frl - box_h_p
-        y_ftg_top = y_cap_bot + max(6.0, dt_p * 1.15)
-        y_cap_top = y_frl - max(6.0, dt_p * 1.15)
-
     # Vertical Centerline (BROKEN cleanly around Weep Hole label & STOPPED above bottom pile C/C dim — ZERO CL-through-text!)
-    y_cl_bot = y_cap_bot - (6.0 if is_boxb_s2 else (20.8 if (spec["is_pile_abut"] or spec["is_well_abut"]) else 8.0))
-    if not is_boxb_s2 and spec["abut_type"] != "spill" and c["filter_media"]:
+    y_cl_bot = y_cap_bot - (20.8 if (spec["is_pile_abut"] or spec["is_well_abut"]) else 8.0)
+    if spec["abut_type"] != "spill" and c["filter_media"]:
         cad_line(msp, cx, y_cl_bot, cx, y_ftg_top + 1.2, layer="CENTERLINE")
         cad_line(msp, cx, y_ftg_top + 6.8, cx, y_frl + 8.5, layer="CENTERLINE")
     else:
         cad_line(msp, cx, y_cl_bot, cx, y_frl + 8.5, layer="CENTERLINE")
-    cad_text(msp, "CL OF STRUCTURE", cx, y_frl + 9.2, h=1.22 if is_mixed_sec else 1.35, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
+    cad_text(msp, "CL OF STRUCTURE", cx, y_frl + 9.2, h=1.35, layer="TEXT_NOTE", align=TextEntityAlignment.BOTTOM_CENTER)
 
     # Exact Asymmetric or Symmetric Carriageway Bounds in Section 1-1
     x_cw_l = cx + spec["cw_left_mm"] * sc_x
@@ -5281,118 +4392,187 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
                 cad_line(msp, x_gutter, y_gtop, x_gutter + sgn * 4.2, y_gtop - dt_p - 5.0, layer="CONC_OUTLINE")
                 cad_line(msp, x_gutter + sgn * 1.1, y_gtop, x_gutter + sgn * 5.3, y_gtop - dt_p - 5.0, layer="CONC_OUTLINE")
 
-        # Main Superstructure Body (ALL 12 Bridge Families via Unified Section Renderer!)
-        if not is_boxb_s2:
-            _draw_superstructure_cross_section_body(
-                msp, cx, hw_p, y_frl, dt_p, dg_p, y_g_bot, y_cap_top, brg_st_p, sec1_spec, sc_x,
-                _dk_top_x, _dk_soff, is_one_way_s1,
-                show_bearings=bool(c["bearings"]),
-                show_cross_girders=bool(c["cross_girders"]),
-                show_stoppers=bool(c["seismic_stoppers"]),
-                show_girder_dims=True,
-                compact_dims=is_mixed_sec,
-            )
+        # Main Girders (100% FLUSH-SEATED TO SLOPED CAMBERED DECK SOFFIT + STEPPED PEDESTALS UNDER 1-WAY SLOPE!)
+        if spec["n_girders"] >= 2:
+            g_xs_p = [cx + gx_mm * sc_x for gx_mm in spec["girder_xs"]]
+            ped_w_s = max(6.5, 650.0 * sc_x)
+            bfb_s = max(5.2, spec["bw_bot_mm"] * sc_x)
+            g_bots_p = [
+                (_dk_soff(gx_mm) - dg_p if is_one_way_s1 else y_g_bot)
+                for gx_mm in spec["girder_xs"]
+            ]
+            # Cross-Girder / End Diaphragm (Stepped Soffit matching 001 Sec C-C under 1-way slope!) or Sloped Bolted End Jacking XG + K/X Bracing (02 ASTRA!)
+            if c["cross_girders"]:
+                if bt in ("splate", "sbox"):
+                    for gi in range(len(g_xs_p) - 1):
+                        xa, xb = g_xs_p[gi] + 2.5, g_xs_p[gi + 1] - 2.5
+                        ya0, ya1 = g_bots_p[gi] + 2.0, g_bots_p[gi + 1] + 2.0
+                        yb0, yb1 = _dk_soff(spec["girder_xs"][gi]) - 2.5, _dk_soff(spec["girder_xs"][gi + 1]) - 2.5
+                        # Sloped Bolted End Jacking Cross-Girder parallel to deck soffit (top ~52% of steel depth) + K/X Bracing!
+                        yxg_b0 = yb0 - max(5.0, (yb0 - ya0) * 0.52)
+                        yxg_b1 = yb1 - max(5.0, (yb1 - ya1) * 0.52)
+                        cad_pl(msp, [(xa, yxg_b0), (xb, yxg_b1), (xb, yb1), (xa, yb0)], layer="CONC_OUTLINE", close=True)
+                        # Upward CL JACK @ 700mm arrows under sloped End Jacking Cross-Girder (02 ASTRA SEC 4-4!)
+                        joff_g = max(3.5, min((xb - xa) * 0.25, 700.0 * sc_x))
+                        for jx_g in (g_xs_p[gi] + joff_g, g_xs_p[gi + 1] - joff_g):
+                            fj_g = (jx_g - xa) / max(1.0, xb - xa)
+                            y_jbg = yxg_b0 + fj_g * (yxg_b1 - yxg_b0)
+                            cad_line(msp, jx_g, y_cap_top + 1.0, jx_g, y_jbg, layer="CENTERLINE")
+                            cad_pl(msp, [(jx_g - 0.9, y_jbg - 2.0), (jx_g, y_jbg), (jx_g + 0.9, y_jbg - 2.0)], layer="REBAR_MAIN")
+                        cad_line(msp, xa, ya0, xb, ya1, layer="CONC_HIDDEN")
+                        cad_line(msp, xa, ya0, 0.5 * (xa + xb), 0.5 * (yxg_b0 + yxg_b1), layer="CONC_HIDDEN")
+                        cad_line(msp, 0.5 * (xa + xb), 0.5 * (yxg_b0 + yxg_b1), xb, ya1, layer="CONC_HIDDEN")
+                else:
+                    for gi in range(len(g_xs_p) - 1):
+                        yb_d = min(g_bots_p[gi], g_bots_p[gi + 1]) + 1.5
+                        yt_l = _dk_soff(spec["girder_xs"][gi])
+                        yt_r = _dk_soff(spec["girder_xs"][gi + 1])
+                        cad_pl(msp, [
+                            (g_xs_p[gi], yb_d), (g_xs_p[gi + 1], yb_d),
+                            (g_xs_p[gi + 1], yt_r), (g_xs_p[gi], yt_l),
+                        ], layer="CONC_HIDDEN", close=True)
 
-    # Substructure & Foundation Profile: TRUE MONOLITHIC CLOSED BOX CULVERT BARREL (`boxb`) vs OPEN ABUTMENT!
-    fnd_hw_s1 = hw_p
-    if is_boxb_s2:
-        # True Monolithic Closed RCC Box Culvert Barrel Section (Top Slab + Bottom Raft + Outer Walls + Corner Haunches + M15 PCC!)
-        ts_b = max(4.5, min(8.0, float(spec["deck_t_mm"]) * sc_x * 1.4))
-        tb_b = ts_b
-        tw_b = max(4.2, min(7.5, 420.0 * sc_x * 1.3))
-        y_box_top = y_dk_edge - dt_p
-        y_box_bot = y_cap_bot
-        # Outer closed box concrete monolith
-        cad_rect(msp, cx - hw_p, y_box_bot, 2.0 * hw_p, y_box_top - y_box_bot, layer="CONC_OUTLINE")
-        # Inner barrel cavity with 45-deg corner haunches (300x300 typical)
-        x0_bi, x1_bi = cx - hw_p + tw_b, cx + hw_p - tw_b
-        y0_bi, y1_bi = y_box_bot + tb_b, y_box_top - ts_b * 0.45
-        if x1_bi - x0_bi > 12.0 and y1_bi - y0_bi > 10.0:
-            if bool(spec.get("shapes", {}).get("box_culvert_haunches", True)):
-                hn_b = max(2.6, min(5.5, 300.0 * sc_x * 1.4))
-                cad_pl(msp, [
-                    (x0_bi + hn_b, y0_bi), (x1_bi - hn_b, y0_bi),
-                    (x1_bi, y0_bi + hn_b), (x1_bi, y1_bi - hn_b),
-                    (x1_bi - hn_b, y1_bi), (x0_bi + hn_b, y1_bi),
-                    (x0_bi, y1_bi - hn_b), (x0_bi, y0_bi + hn_b),
-                ], layer="CONC_OUTLINE", close=True)
-            else:
-                cad_rect(msp, x0_bi, y0_bi, x1_bi - x0_bi, y1_bi - y0_bi, layer="CONC_OUTLINE")
-            # Hatch monolithic outer side walls + bottom raft slab lightly for crisp cut-section clarity
-            cad_hatch_polygon(msp, [(cx - hw_p, y_box_bot), (x0_bi, y_box_bot), (x0_bi, y_box_top), (cx - hw_p, y_box_top)], pattern="ANSI31", scale=2.2, layer="CONC_HATCH")
-            cad_hatch_polygon(msp, [(x1_bi, y_box_bot), (cx + hw_p, y_box_bot), (cx + hw_p, y_box_top), (x1_bi, y_box_top)], pattern="ANSI31", scale=2.2, layer="CONC_HATCH")
-            cad_text(msp, "MONOLITHIC RCC BOX BARREL", cx, 0.5 * (y0_bi + y1_bi) + 2.5, h=1.32, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
-            cad_text(msp, f"(300x300 CORNER HAUNCHES, {int(spec['n_spans'])} CELL{'S' if spec['n_spans'] > 1 else ''})", cx, 0.5 * (y0_bi + y1_bi) - 2.5, h=1.12, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
-        # Continuous 150mm M15 PCC Levelling Course beneath Monolithic Box Raft (150mm projection both sides!)
-        if c["foundation"]:
-            cad_rect(msp, cx - hw_p - 2.2, y_box_bot - 2.2, 2.0 * hw_p + 4.4, 2.2, layer="CONC_HIDDEN")
-            cad_dim_h(msp, cx - hw_p - 2.2, cx + hw_p + 2.2, y_box_bot - 9.0, y_box_bot - 2.2, f"{int(spec['deck_w_mm'] + 300)} PCC BED", h=1.18)
-        cad_dim_v(msp, y_box_bot, y_frl, cx - hw_p - 9.0, cx - hw_p, f"{int(spec['D_tot_mm'])} BOX HT", h=1.22, left=True)
+            brg_h_fixed = brg_st_p * 0.44
+            for gx_mm, gx, yg_b in zip(spec["girder_xs"], g_xs_p, g_bots_p):
+                y_sof_c = _dk_soff(gx_mm)
+                y_sof_l = _dk_soff(gx_mm - 0.5 * spec["bf_top_mm"])
+                y_sof_r = _dk_soff(gx_mm + 0.5 * spec["bf_top_mm"])
+                _draw_girder_cambered_seated(msp, gx, yg_b, y_sof_c, spec, sc_x, y_deck_soff_l=y_sof_l, y_deck_soff_r=y_sof_r)
+                cad_line(msp, gx, y_cap_top - 3.5, gx, y_sof_c + 2.0, layer="CENTERLINE")
+                if c["bearings"]:
+                    ped_h_i = max(2.2, (yg_b - y_cap_top) - brg_h_fixed)
+                    _draw_mech_bearing(msp, gx, y_cap_top, ped_w=ped_w_s, ped_h=ped_h_i, brg_h=brg_h_fixed)
+
+            # Girder C/C Spacing Chain placed cleanly clear of X-bracing center!
+            y_gdim = min(g_bots_p) + (0.80 if bt in ("splate", "sbox") else 0.52) * dg_p
+            if len(g_xs_p) >= 2:
+                cad_dim_h(msp, g_xs_p[0], g_xs_p[1], y_gdim, y_gdim, f"{int(spec['g_sp_mm'])} (TYP.)", h=1.32)
+                cad_dim_h(msp, cx - hw_p, g_xs_p[0], y_gdim, y_gdim, f"{int(spec['ovh_mm'])}", h=1.18)
+            cad_dim_v(msp, g_bots_p[-1], _dk_soff(spec["girder_xs"][-1]), g_xs_p[-1] + 9.0, g_xs_p[-1] + 3.0, str(int(spec["D_girder_mm"])), h=1.25)
+
+            # ZERO-COLLISION Seismic Stoppers (Clamped strictly clear of BOTH Pedestal AND Girder Bottom Bulb + Crisp ANSI31 0.80 Hatch!)
+            if c["seismic_stoppers"]:
+                st_h = max(6.0, brg_st_p * 1.40)
+                clr_half = max(0.5 * ped_w_s, 0.5 * bfb_s)
+                # Inner Seismic Stoppers strictly inside clear inter-girder pocket
+                for gi in range(len(g_xs_p) - 1):
+                    x_p_l = g_xs_p[gi] + clr_half + 1.3
+                    x_p_r = g_xs_p[gi + 1] - clr_half - 1.3
+                    avail_in = x_p_r - x_p_l
+                    if avail_in >= 2.2:
+                        w_in = min(6.8, avail_in)
+                        xm_st = 0.5 * (x_p_l + x_p_r)
+                        cad_rect(msp, xm_st - 0.5 * w_in, y_cap_top, w_in, st_h, layer="CONC_OUTLINE")
+                        cad_hatch_polygon(msp, [
+                            (xm_st - 0.5 * w_in, y_cap_top), (xm_st + 0.5 * w_in, y_cap_top),
+                            (xm_st + 0.5 * w_in, y_cap_top + st_h), (xm_st - 0.5 * w_in, y_cap_top + st_h),
+                        ], pattern="ANSI31", scale=0.80, layer="CONC_HATCH")
+                # Outer Seismic Stoppers — NEVER smash through Outer Bearing Pedestal OR Outer Girder Bulb!
+                for is_left in (True, False):
+                    if is_left:
+                        x_cap_out = cx - hw_p + 0.8
+                        x_blk_lim = g_xs_p[0] - clr_half - 1.2
+                        x_ped_lim = g_xs_p[0] - 0.5 * ped_w_s - 1.0
+                        avail_full = x_blk_lim - x_cap_out
+                        avail_low = x_ped_lim - x_cap_out
+                        if avail_full >= 2.4:
+                            w_o = min(5.8, avail_full)
+                            x0_o = x_blk_lim - w_o
+                            h_o = min(st_h * 0.85, (y_g_bot - y_cap_top) + 3.6)
+                        elif avail_low >= 2.0 and (y_g_bot - y_cap_top) >= 3.2:
+                            w_o = min(5.0, avail_low)
+                            x0_o = x_ped_lim - w_o
+                            h_o = max(2.0, (y_g_bot - y_cap_top) - 1.1)
+                        else:
+                            w_o = 0.0
+                    else:
+                        x_cap_out = cx + hw_p - 0.8
+                        x_blk_lim = g_xs_p[-1] + clr_half + 1.2
+                        x_ped_lim = g_xs_p[-1] + 0.5 * ped_w_s + 1.0
+                        avail_full = x_cap_out - x_blk_lim
+                        avail_low = x_cap_out - x_ped_lim
+                        if avail_full >= 2.4:
+                            w_o = min(5.8, avail_full)
+                            x0_o = x_blk_lim
+                            h_o = min(st_h * 0.85, (y_g_bot - y_cap_top) + 3.6)
+                        elif avail_low >= 2.0 and (y_g_bot - y_cap_top) >= 3.2:
+                            w_o = min(5.0, avail_low)
+                            x0_o = x_ped_lim
+                            h_o = max(2.0, (y_g_bot - y_cap_top) - 1.1)
+                        else:
+                            w_o = 0.0
+                    if w_o >= 2.0:
+                        cad_rect(msp, x0_o, y_cap_top, w_o, h_o, layer="CONC_OUTLINE")
+                        cad_hatch_polygon(msp, [
+                            (x0_o, y_cap_top), (x0_o + w_o, y_cap_top),
+                            (x0_o + w_o, y_cap_top + h_o), (x0_o, y_cap_top + h_o),
+                        ], pattern="ANSI31", scale=0.80, layer="CONC_HATCH")
+
+    # Substructure Transverse Profile (Wall / Spill-Through / Counterfort Abutment + Staggered 3-Row Weep Holes!)
+    if spec["abut_type"] == "spill":
+        cad_rect(msp, cx - hw_p, y_cap_top - 6.5, 2.0 * hw_p, 6.5, layer="CONC_OUTLINE")
+        for cf in (-0.68, 0.0, 0.68):
+            cad_rect(msp, cx + cf * hw_p - 5.0, y_ftg_top, 10.0, y_cap_top - 6.5 - y_ftg_top, layer="CONC_OUTLINE")
     else:
-        # Substructure Transverse Profile (Wall / Spill-Through / Counterfort Abutment + Staggered 3-Row Weep Holes!)
-        if spec["abut_type"] == "spill":
-            cad_rect(msp, cx - hw_p, y_cap_top - 6.5, 2.0 * hw_p, 6.5, layer="CONC_OUTLINE")
-            for cf in (-0.68, 0.0, 0.68):
-                cad_rect(msp, cx + cf * hw_p - 5.0, y_ftg_top, 10.0, y_cap_top - 6.5 - y_ftg_top, layer="CONC_OUTLINE")
-        else:
-            cad_rect(msp, cx - hw_p, y_ftg_top, 2.0 * hw_p, y_cap_top - y_ftg_top, layer="CONC_OUTLINE")
-            cad_line(msp, cx - hw_p, y_cap_top - max(4.5, spec["cap_d_mm"] * sc_x), cx + hw_p, y_cap_top - max(4.5, spec["cap_d_mm"] * sc_x), layer="CONC_OUTLINE")
-            if spec["abut_type"] == "cfort":
-                for cf in (-0.60, 0.0, 0.60):
-                    cad_rect(msp, cx + cf * hw_p - 2.0, y_ftg_top, 4.0, y_cap_top - 6.0 - y_ftg_top, layer="CONC_HIDDEN")
-            if c["filter_media"]:
-                # 3 Staggered Rows of 100 DIA Weep Holes @ 1000 c/c!
-                for r_w in range(3):
-                    y_w = y_ftg_top + (0.24 + r_w * 0.24) * h_stem_p
-                    n_w = max(5, min(10, int(spec["deck_w_mm"] // 1500)))
-                    for iw in range(n_w):
-                        xw = (cx - hw_p + 12.0) + iw * (2.0 * hw_p - 24.0) / max(1, n_w - 1) + (4.5 if r_w % 2 == 1 else 0.0)
-                        if abs(xw - cx) < hw_p - 6.0:
-                            cad_circle(msp, xw, y_w, r=0.9, layer="CONC_OUTLINE")
-                cad_text(msp, "100 DIA WEEP HOLES @ 1000 C/C" if is_mixed_sec else "100 DIA WEEP HOLES @ 1000 C/C STAGGERED", cx, y_ftg_top + 4.0, h=1.05 if is_mixed_sec else 1.22, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
+        cad_rect(msp, cx - hw_p, y_ftg_top, 2.0 * hw_p, y_cap_top - y_ftg_top, layer="CONC_OUTLINE")
+        cad_line(msp, cx - hw_p, y_cap_top - max(4.5, spec["cap_d_mm"] * sc_x), cx + hw_p, y_cap_top - max(4.5, spec["cap_d_mm"] * sc_x), layer="CONC_OUTLINE")
+        if spec["abut_type"] == "cfort":
+            for cf in (-0.60, 0.0, 0.60):
+                cad_rect(msp, cx + cf * hw_p - 2.0, y_ftg_top, 4.0, y_cap_top - 6.0 - y_ftg_top, layer="CONC_HIDDEN")
+        if c["filter_media"]:
+            # 3 Staggered Rows of 100 DIA Weep Holes @ 1000 c/c!
+            for r_w in range(3):
+                y_w = y_ftg_top + (0.24 + r_w * 0.24) * h_stem_p
+                n_w = max(5, min(10, int(spec["deck_w_mm"] // 1500)))
+                for iw in range(n_w):
+                    xw = (cx - hw_p + 12.0) + iw * (2.0 * hw_p - 24.0) / max(1, n_w - 1) + (4.5 if r_w % 2 == 1 else 0.0)
+                    if abs(xw - cx) < hw_p - 6.0:
+                        cad_circle(msp, xw, y_w, r=0.9, layer="CONC_OUTLINE")
+            cad_text(msp, "100 DIA WEEP HOLES @ 1000 C/C STAGGERED", cx, y_ftg_top + 4.0, h=1.22, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
 
-        # Foundation Transverse Profile (Open/Raft Sloped/Stepped/Flat / Pile Cap with Broken PCC + Embedment / Single or Twin Well!)
-        if c["foundation"]:
-            if spec["is_pile_abut"]:
-                pc_hw = max(hw_p + 2.0, min(hw_p + (10.0 if is_mixed_sec else 18.0), 0.5 * spec["abut_pc_w_mm"] * sc_x))
-                fnd_hw_s1 = pc_hw
-                cad_rect(msp, cx - pc_hw, y_cap_bot, 2.0 * pc_hw, ftg_h_p, layer="CONC_OUTLINE")
-                nt = spec["abut_pile_n_trans"]
-                pw_s = max(4.2, min(9.5, spec["abut_pile_dia_mm"] * sc_x))
-                ab_sp_tr = spec.get("abut_pile_sp_trans_mm", spec["abut_pile_sp_mm"])
-                p_xs = _fit_pile_centers_1d(cx, 2.0 * pc_hw, nt, ab_sp_tr * sc_x, pw_s, min_ovh_p=150.0 * sc_x)
-                # BROKEN 150mm PCC cleanly interrupted around solid concrete piles!
-                _draw_broken_pcc_around_piles(msp, cx - pc_hw - 1.5, cx + pc_hw + 1.5, y_cap_bot, 1.6, p_xs, pw_s)
-                emb_s1 = max(0.75, 75.0 * sc_x * 1.15)  # K-250: 75mm scaled pile embedment (IS:2911 Cl. 6.12.7)
-                for px_s in p_xs:
-                    cad_rect(msp, px_s - 0.5 * pw_s, y_cap_bot - 18.0, pw_s, 18.0, layer="CONC_OUTLINE")
-                    cad_pl(msp, [(px_s - 0.5 * pw_s, y_cap_bot), (px_s - 0.5 * pw_s, y_cap_bot + emb_s1), (px_s + 0.5 * pw_s, y_cap_bot + emb_s1), (px_s + 0.5 * pw_s, y_cap_bot)], layer="CONC_HIDDEN")
-                    cad_line(msp, px_s, y_cap_bot - 20.0, px_s, y_cap_bot + ftg_h_p + 2.0, layer="CENTERLINE")
-                    cad_jagged_break_line(msp, px_s - 0.6 * pw_s, y_cap_bot - 18.0, px_s + 0.6 * pw_s, y_cap_bot - 18.0, layer="CONC_OUTLINE")
-                if len(p_xs) >= 2:
-                    cad_dim_h(msp, p_xs[0], p_xs[1], y_cap_bot - 24.0, y_cap_bot - 18.0, f"{int(ab_sp_tr)} C/C PILES", h=1.08 if is_mixed_sec else 1.20)
-                cad_dim_h(msp, cx - pc_hw, cx + pc_hw, y_cap_bot - (30.5 if len(p_xs) >= 2 else 24.5), y_cap_bot - 18.0, f"{int(spec['abut_pc_w_mm'])} ({nt}x{int(spec['abut_pile_dia_mm'])} DIA, L={spec['abut_pile_len_m']:g}m)", h=1.02 if is_mixed_sec else 1.12)
-            elif spec["is_well_abut"]:
-                nw_ab1 = max(1, int(spec["abut_n_wells"]))
-                wd_s = max(16.0 if nw_ab1 >= 2 else 22.0, min(2.0 * hw_p * (0.44 if nw_ab1 >= 2 else 0.72), spec["abut_well_outer_d_mm"] * sc_x))
-                st_s = max(2.6, wd_s * (spec["abut_well_stein_mm"] / max(1000.0, float(spec["abut_well_outer_d_mm"]))))
-                wx_l1, wx_r1 = _draw_well_foundation_elev(
-                    msp, cx, y_cap_bot, ftg_h_p, wd_s, st_s, well_h=20.0,
-                    n_wells=nw_ab1, cap_min_w=max(1.1 * wd_s, 2.0 * hw_p * 0.85), show_hatch=True,
-                    depth_m=spec["abut_well_depth_m"], show_depth_lbl=True, depth_lbl_side=-1.0,
-                )
-                w_tag1 = f"{nw_ab1}x WELL O.D. {int(spec['abut_well_outer_d_mm'])}" if nw_ab1 >= 2 else f"WELL O.D. {int(spec['abut_well_outer_d_mm'])}"
-                cad_dim_h(msp, wx_l1, wx_r1, y_cap_bot - 25.5, y_cap_bot - 20.0, w_tag1, h=1.08 if is_mixed_sec else 1.18)
-            else:
-                ab_ftg_hw_s = max(hw_p * 0.72, min(hw_p + (10.0 if is_mixed_sec else 16.0), 0.5 * spec["abut_pc_w_mm"] * sc_x))
-                fnd_hw_s1 = max(hw_p, ab_ftg_hw_s)
-                cad_rect(msp, cx - ab_ftg_hw_s, y_cap_bot, 2.0 * ab_ftg_hw_s, ftg_h_p, layer="CONC_OUTLINE")
-                if spec["footing_profile"] != "flat":
-                    y_ed_s = y_cap_bot + spec["footing_edge_ratio"] * ftg_h_p
-                    cad_line(msp, cx - ab_ftg_hw_s, y_ed_s, cx + ab_ftg_hw_s, y_ed_s, layer="CONC_OUTLINE" if spec["footing_profile"] == "sloped" else "CONC_HIDDEN")
-                cad_rect(msp, cx - ab_ftg_hw_s - 1.8, y_cap_bot - 1.8, 2.0 * ab_ftg_hw_s + 3.6, 1.8, layer="CONC_HIDDEN")
-                cad_dim_v(msp, y_cap_bot, y_ftg_top, cx + ab_ftg_hw_s + (5.5 if is_mixed_sec else 7.0), cx + ab_ftg_hw_s, str(int(spec["ftg_d_max_mm"])), h=1.10 if is_mixed_sec else 1.25)
-                cad_dim_h(msp, cx - ab_ftg_hw_s, cx + ab_ftg_hw_s, y_cap_bot - 8.5, y_cap_bot - 1.8, f"{int(spec['abut_pc_w_mm'])} FOOTING W", h=1.05 if is_mixed_sec else 1.15)
+    # Foundation Transverse Profile (Open/Raft Sloped/Stepped/Flat / Pile Cap with Broken PCC + Embedment / Single or Twin Well!)
+    fnd_hw_s1 = hw_p
+    if c["foundation"]:
+        if spec["is_pile_abut"]:
+            pc_hw = max(hw_p + 2.0, min(hw_p + 18.0, 0.5 * spec["abut_pc_w_mm"] * sc_x))
+            fnd_hw_s1 = pc_hw
+            cad_rect(msp, cx - pc_hw, y_cap_bot, 2.0 * pc_hw, ftg_h_p, layer="CONC_OUTLINE")
+            nt = spec["abut_pile_n_trans"]
+            pw_s = max(4.8, min(9.5, spec["abut_pile_dia_mm"] * sc_x))
+            ab_sp_tr = spec.get("abut_pile_sp_trans_mm", spec["abut_pile_sp_mm"])
+            p_xs = _fit_pile_centers_1d(cx, 2.0 * pc_hw, nt, ab_sp_tr * sc_x, pw_s, min_ovh_p=150.0 * sc_x)
+            # BROKEN 150mm PCC cleanly interrupted around solid concrete piles!
+            _draw_broken_pcc_around_piles(msp, cx - pc_hw - 1.5, cx + pc_hw + 1.5, y_cap_bot, 1.6, p_xs, pw_s)
+            emb_s1 = max(0.75, 75.0 * sc_x * 1.15)  # K-250: 75mm scaled pile embedment (IS:2911 Cl. 6.12.7)
+            for px_s in p_xs:
+                cad_rect(msp, px_s - 0.5 * pw_s, y_cap_bot - 18.0, pw_s, 18.0, layer="CONC_OUTLINE")
+                cad_pl(msp, [(px_s - 0.5 * pw_s, y_cap_bot), (px_s - 0.5 * pw_s, y_cap_bot + emb_s1), (px_s + 0.5 * pw_s, y_cap_bot + emb_s1), (px_s + 0.5 * pw_s, y_cap_bot)], layer="CONC_HIDDEN")
+                cad_line(msp, px_s, y_cap_bot - 20.0, px_s, y_cap_bot + ftg_h_p + 2.0, layer="CENTERLINE")
+                cad_jagged_break_line(msp, px_s - 0.6 * pw_s, y_cap_bot - 18.0, px_s + 0.6 * pw_s, y_cap_bot - 18.0, layer="CONC_OUTLINE")
+            if len(p_xs) >= 2:
+                cad_dim_h(msp, p_xs[0], p_xs[1], y_cap_bot - 24.0, y_cap_bot - 18.0, f"{int(ab_sp_tr)} C/C PILES", h=1.20)
+            cad_dim_h(msp, cx - pc_hw, cx + pc_hw, y_cap_bot - (30.5 if len(p_xs) >= 2 else 24.5), y_cap_bot - 18.0, f"{int(spec['abut_pc_w_mm'])} ({nt}x{int(spec['abut_pile_dia_mm'])} DIA, L={spec['abut_pile_len_m']:g}m)", h=1.12)
+        elif spec["is_well_abut"]:
+            nw_ab1 = max(1, int(spec["abut_n_wells"]))
+            wd_s = max(18.0 if nw_ab1 >= 2 else 24.0, min(2.0 * hw_p * (0.44 if nw_ab1 >= 2 else 0.72), spec["abut_well_outer_d_mm"] * sc_x))
+            st_s = max(2.8, wd_s * (spec["abut_well_stein_mm"] / max(1000.0, float(spec["abut_well_outer_d_mm"]))))
+            wx_l1, wx_r1 = _draw_well_foundation_elev(
+                msp, cx, y_cap_bot, ftg_h_p, wd_s, st_s, well_h=20.0,
+                n_wells=nw_ab1, cap_min_w=max(1.1 * wd_s, 2.0 * hw_p * 0.85), show_hatch=True,
+                depth_m=spec["abut_well_depth_m"], show_depth_lbl=True, depth_lbl_side=-1.0,
+            )
+            w_tag1 = f"{nw_ab1}x WELL O.D. {int(spec['abut_well_outer_d_mm'])}" if nw_ab1 >= 2 else f"WELL O.D. {int(spec['abut_well_outer_d_mm'])}"
+            cad_dim_h(msp, wx_l1, wx_r1, y_cap_bot - 25.5, y_cap_bot - 20.0, w_tag1, h=1.18)
+        else:
+            ab_ftg_hw_s = max(hw_p * 0.72, min(hw_p + 16.0, 0.5 * spec["abut_pc_w_mm"] * sc_x))
+            fnd_hw_s1 = max(hw_p, ab_ftg_hw_s)
+            cad_rect(msp, cx - ab_ftg_hw_s, y_cap_bot, 2.0 * ab_ftg_hw_s, ftg_h_p, layer="CONC_OUTLINE")
+            if spec["footing_profile"] != "flat":
+                y_ed_s = y_cap_bot + spec["footing_edge_ratio"] * ftg_h_p
+                cad_line(msp, cx - ab_ftg_hw_s, y_ed_s, cx + ab_ftg_hw_s, y_ed_s, layer="CONC_OUTLINE" if spec["footing_profile"] == "sloped" else "CONC_HIDDEN")
+            cad_rect(msp, cx - ab_ftg_hw_s - 1.8, y_cap_bot - 1.8, 2.0 * ab_ftg_hw_s + 3.6, 1.8, layer="CONC_HIDDEN")
+            cad_dim_v(msp, y_cap_bot, y_ftg_top, cx + ab_ftg_hw_s + 7.0, cx + ab_ftg_hw_s, str(int(spec["ftg_d_max_mm"])), h=1.25)
+            cad_dim_h(msp, cx - ab_ftg_hw_s, cx + ab_ftg_hw_s, y_cap_bot - 8.5, y_cap_bot - 1.8, f"{int(spec['abut_pc_w_mm'])} FOOTING W", h=1.15)
 
     # Multi-Tier Top Deck Dimensions (CLEANLY ABOVE `CL OF STRUCTURE`, EXACT 0/1/2 FOOTPATH BREAKDOWN!)
     y_dim_base = y_frl + (13.5 if spec["n_footpaths"] > 0 else 12.0)
@@ -5414,50 +4594,26 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
         _gl_r1 = (spec["cap_top_rl"] - spec["gl"]) / max(0.5, spec["cap_top_rl"] - spec["abut_cap_top_fnd_rl"])
         y_gl_s1 = (y_ftg_top + 1.5) if _gl_r1 >= 0.92 else (y_ftg_top + h_stem_p * max(0.22, min(0.65, 1.0 - _gl_r1)))
         y_msl_s1 = max(y_cap_bot - (12.0 if (spec["is_pile_abut"] or spec["is_well_abut"]) else 0.0), y_gl_s1 - max(5.0, min(16.0, max(0.8, spec["gl"] - spec["msl"]) * 1000.0 * sc_x))) if spec["is_river"] else y_gl_s1
-        if spec["is_river"] and not is_boxb_s2:
+        if spec["is_river"]:
             # Crisp dashed M.S.L. line flanking abutment foundation on left & right (never piercing concrete!)
             cad_line(msp, max(32.0, cx - fnd_hw_s1 - 14.0), y_msl_s1, cx - fnd_hw_s1 - 1.5, y_msl_s1, layer="CONC_HIDDEN")
-            cad_line(msp, cx + fnd_hw_s1 + 1.5, y_msl_s1, min(cx + fnd_hw_s1 + 10.0, 204.0 if is_mixed_sec else (295.0 if has_pier_sec22 else 310.0)), y_msl_s1, layer="CONC_HIDDEN")
-        x_rl2 = min(cx + fnd_hw_s1 + (6.0 if is_mixed_sec else 10.0), 166.0 if is_mixed_sec else (256.0 if has_pier_sec22 else 285.0))
-        if is_boxb_s2:
-            rl2 = [
-                (y_frl, f"F.R.L.={spec['frl']:.3f}M"),
-                (y_cap_top, f"SOFFIT={spec['soffit_rl']:.3f}M"),
-                (y_ftg_top, f"INVERT={spec['gl']:.3f}M"),
-                (y_cap_bot, f"FDN LVL={spec['abut_fdn_rl']:.3f}M"),
-            ]
-        elif is_mixed_sec:
-            rl2 = [
-                (y_frl, f"FRL={spec['frl']:.2f}M"),
-                (y_cap_top, f"CAP={spec.get('cap_top_rl_a1', spec['cap_top_rl']):.2f}M"),
-                (y_gl_s1, f"GL={spec['gl']:.2f}M"),
-            ]
-            if spec["is_river"]:
-                rl2.append((y_msl_s1, f"MSL={spec['msl']:.2f}M"))
-            if spec["is_pile_abut"]:
-                rl2.append((y_cap_bot, f"PCAP={spec['abut_cap_bot_rl']:.2f}M"))
-                rl2.append((y_cap_bot - 18.0, f"FDN={spec['abut_fdn_rl']:.2f}M"))
-            elif spec["is_well_abut"]:
-                rl2.append((y_cap_bot, f"WCAP={spec['abut_cap_bot_rl']:.2f}M"))
-                rl2.append((y_cap_bot - 20.0, f"FDN={spec['abut_fdn_rl']:.2f}M"))
-            else:
-                rl2.append((y_cap_bot, f"FDN={spec['abut_fdn_rl']:.2f}M"))
+            cad_line(msp, cx + fnd_hw_s1 + 1.5, y_msl_s1, min(cx + fnd_hw_s1 + 12.0, 295.0 if has_pier_sec22 else 310.0), y_msl_s1, layer="CONC_HIDDEN")
+        x_rl2 = min(cx + fnd_hw_s1 + 10.0, 256.0 if has_pier_sec22 else 285.0)
+        rl2 = [
+            (y_frl, f"F.R.L.={spec['frl']:.3f}M"),
+            (y_cap_top, f"ABUT CAP TOP={spec['cap_top_rl']:.3f}M"),
+            (y_gl_s1, f"G.L./BED={spec['gl']:.3f}M"),
+        ]
+        if spec["is_river"]:
+            rl2.append((y_msl_s1, f"M.S.L.={spec['msl']:.3f}M"))
+        if spec["is_pile_abut"]:
+            rl2.append((y_cap_bot, f"PILE CAP BOT={spec['abut_cap_bot_rl']:.3f}M"))
+            rl2.append((y_cap_bot - 18.0, f"FOUNDING LVL={spec['abut_fdn_rl']:.3f}M"))
+        elif spec["is_well_abut"]:
+            rl2.append((y_cap_bot, f"WELL CAP BOT={spec['abut_cap_bot_rl']:.3f}M"))
+            rl2.append((y_cap_bot - 20.0, f"FOUNDING LVL={spec['abut_fdn_rl']:.3f}M"))
         else:
-            rl2 = [
-                (y_frl, f"F.R.L.={spec['frl']:.3f}M"),
-                (y_cap_top, f"ABUT CAP TOP={spec['cap_top_rl']:.3f}M"),
-                (y_gl_s1, f"G.L./BED={spec['gl']:.3f}M"),
-            ]
-            if spec["is_river"]:
-                rl2.append((y_msl_s1, f"M.S.L.={spec['msl']:.3f}M"))
-            if spec["is_pile_abut"]:
-                rl2.append((y_cap_bot, f"PILE CAP BOT={spec['abut_cap_bot_rl']:.3f}M"))
-                rl2.append((y_cap_bot - 18.0, f"FOUNDING LVL={spec['abut_fdn_rl']:.3f}M"))
-            elif spec["is_well_abut"]:
-                rl2.append((y_cap_bot, f"WELL CAP BOT={spec['abut_cap_bot_rl']:.3f}M"))
-                rl2.append((y_cap_bot - 20.0, f"FOUNDING LVL={spec['abut_fdn_rl']:.3f}M"))
-            else:
-                rl2.append((y_cap_bot, f"FOUNDING LVL={spec['abut_fdn_rl']:.3f}M"))
+            rl2.append((y_cap_bot, f"FOUNDING LVL={spec['abut_fdn_rl']:.3f}M"))
         rl2.sort(key=lambda it: -it[0])
         py_r = 9999.0
         for ry_r, lbl_r in rl2:
@@ -5465,38 +4621,12 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
             _draw_rl_marker(msp, x_rl2, ry, lbl_r)
             py_r = ry
 
-    y_sec_title = y_cap_bot - (16.5 if is_boxb_s2 else (37.0 if spec["is_pile_abut"] else (32.5 if spec["is_well_abut"] else 16.5)))
-    if is_boxb_s2:
-        sec1_title = "SECTION 1-1 (MONOLITHIC RCC BOX CULVERT BARREL)"
-    elif is_mixed_sec:
-        grp1_s2 = span_groups_s2[0]
-        fam1_u = str(grp1_s2.get("family_label") or bt_s1).upper()
-        fam1_short = {
-            "RCC T-BEAM GIRDER": "RCC T-BEAM",
-            "PSC I-GIRDER": "PSC I-GIRDER",
-            "COMPOSITE STEEL PLATE GIRDER": "STEEL PLATE",
-            "COMPOSITE STEEL BOX GIRDER": "STEEL BOX",
-            "PSC BOX GIRDER": "PSC BOX",
-            "RCC / PSC SOLID SLAB": "SOLID SLAB",
-            "STEEL TRUSS BRIDGE": "STEEL TRUSS",
-        }.get(fam1_u, fam1_u[:18])
-        sec1_title = f"SECTION 1-1 ({str(grp1_s2.get('span_label') or 'SPAN 1').upper()} - {fam1_short})"
-    else:
-        sec1_title = f"SECTION 1-1 ({spec['abut_lbl']})"
-    cad_title_underlined(msp, sec1_title, f"(SCALE 1:{sc_x_inv})", cx, y_sec_title, h=1.65 if is_mixed_sec else 2.2)
+    y_sec_title = y_cap_bot - (37.0 if spec["is_pile_abut"] else (32.5 if spec["is_well_abut"] else 16.5))
+    cad_title_underlined(msp, f"SECTION 1-1 ({spec['abut_lbl']})", f"(SCALE 1:{sc_x_inv})", cx, y_sec_title, h=2.2)
 
-    # --- VIEW 1A / 1B (TOP-CENTER): MIXED MULTI-SPAN -> SEC 1A-1A [216..356] + SEC 2-2 [364..480]; UNIFORM -> PROVEN SEC 2-2 [316..456]! ---
-    if is_mixed_sec and has_pier_sec22:
-        grp2_s2 = span_groups_s2[1]
-        spec_grp2 = _make_span_section_spec(spec, grp2_s2)
-        _draw_secondary_span_section_1a(msp, spec_grp2, grp2_s2, cx=286.0, y_frl=516.0, max_half_w=46.0)
-        _draw_pier_section_22(msp, spec_grp2, cx=422.0, y_frl=516.0, max_half_w=46.0)
-    elif has_pier_sec22:
+    # --- VIEW 1B (TOP-CENTER): ON MULTI-SPAN -> FULL 3D-SYNCED SECTION 2-2 (AT PIER); ON SINGLE-SPAN -> FOUNDATION PLAN! ---
+    if has_pier_sec22:
         _draw_pier_section_22(msp, spec, cx=386.0, y_frl=516.0, max_half_w=70.0)
-    elif is_mixed_sec:
-        grp2_s2 = span_groups_s2[1]
-        spec_grp2 = _make_span_section_spec(spec, grp2_s2)
-        _draw_secondary_span_section_1a(msp, spec_grp2, grp2_s2, cx=386.0, y_frl=516.0, max_half_w=64.0)
     elif c["foundation"]:
         fcx, fcy = 396.0, 418.0
         if fnd_show_kind == "well":
@@ -5960,7 +5090,6 @@ def generate_standard_gad_sh02(spec: dict[str, Any], out_path: Path) -> dict[str
                 yn -= 4.7
             yn -= 2.0
 
-    enforce_cad_dxf_standards(doc)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(str(out_path))
     stats = _audit_sheet_stats(doc, out_path)

@@ -536,7 +536,7 @@ def concrete_volume_m3(studio_comp: str, params: dict[str, Any]) -> float:
         step_h_v = max(0.0, float(p.get("capStepH", 0) or 0))
         return (cl_v * cw_v * cd_v * 0.80 + (0.5 * cl_v * cw_v * step_h_v if step_h_v > 0.0 else 0.0)) / 1e9
     if cid == "pile_cap":
-        pcx, pcy, pcd = float(p.get("pcX", 5100)), float(p.get("pcY", 5100)), float(p.get("pcD", 1800))
+        pcx, pcy, pcd = float(p.get("pcX", 5400)), float(p.get("pcY", 5400)), float(p.get("pcD", 1800))
         pd = float(p.get("pileDia", 1200))
         p_len = float(p.get("pileLen", 12000))
         c_list = p.get("pileCentersMm") if isinstance(p.get("pileCentersMm"), list) and p["pileCentersMm"] else None
@@ -886,7 +886,6 @@ def get_sub_domain_instances_mm(
         d_c, hz_c = float(p.get("dia", 1400)), float(p.get("hz", 6500))
         rc = max(120.0, 0.5 * d_c - cov)
         embed_c = max(0.0, float(p.get("starterEmbedMm") or 0.0))
-        cap_embed_c = max(0.0, float(p.get("capEmbedMm") or 0.0))
         col_ys = [float(v) for v in p["colYmm"]] if (isinstance(p.get("colYmm"), list) and p["colYmm"]) else [0.0]
         return [
             {
@@ -894,7 +893,6 @@ def get_sub_domain_instances_mm(
                 "wx": 2.0 * rc, "ly": 2.0 * rc,
                 "hz": max(400.0, hz_c - 2.0 * cov), "r_core": rc, "dir_x": 1.0,
                 "starter_embed_mm": embed_c,
-                "cap_embed_mm": cap_embed_c,
             }
             for cx_col in col_ys
         ]
@@ -902,22 +900,19 @@ def get_sub_domain_instances_mm(
     if cid == "pier_rect":
         bx, by, hz_r = float(p.get("bx", 1400)), float(p.get("by", 1000)), float(p.get("hz", 6000))
         embed_r = max(0.0, float(p.get("starterEmbedMm") or 0.0))
-        cap_embed_r = max(0.0, float(p.get("capEmbedMm") or 0.0))
         return [{
             "cx": 0.0, "cy": 0.0, "z0": cov,
             "wx": max(160.0, bx - 2.0 * cov), "ly": max(160.0, by - 2.0 * cov),
             "hz": max(400.0, hz_r - 2.0 * cov), "r_core": 0.5 * min(bx, by) - cov, "dir_x": 1.0,
             "starter_embed_mm": embed_r,
-            "cap_embed_mm": cap_embed_r,
         }]
 
     if cid == "pile_cap":
-        pcx, pcy, pcd = float(p.get("pcX", 5100)), float(p.get("pcY", 5100)), float(p.get("pcD", 1800))
+        pcx, pcy, pcd = float(p.get("pcX", 5400)), float(p.get("pcY", 5400)), float(p.get("pcD", 1800))
         pd = float(p.get("pileDia", 1200))
         p_len = float(p.get("pileLen", 12000))
         if sd == "pile_shaft":
-            ovh_p = max(150.0, float(p.get("ovhMm") or p.get("pileOvhMm") or 150.0))
-            edge_p = 0.5 * pd + ovh_p
+            edge_p = max(0.5 * pd + 150.0, 0.625 * pd)
             po_x = max(0.0, min(1.5 * pd, 0.5 * pcx - edge_p))
             po_y = max(0.0, min(1.5 * pd, 0.5 * pcy - edge_p))
             rc_p = max(120.0, 0.5 * pd - 75.0)
@@ -1586,25 +1581,26 @@ def compile_layers_to_spray_groups(
 
         elif cid == "pier_circ":
             embed_c = max(0.0, float(p.get("starterEmbedMm") or 0.0))
-            cap_embed_c = max(0.0, float(p.get("capEmbedMm") or 0.0))
-            has_cap_c = cap_embed_c > 10.0
             if role in ("main", "inner_ring"):
                 r_in = 85.0 if role == "inner_ring" else (18.0 + t_off)
                 hk_r = 0.0 if is_str else min(240.0, hk90)
                 hk_bot_c = min(240.0, max(200.0, hk90)) if embed_c > 0.0 else hk_r
-                hk_top_c = min(240.0, max(200.0, hk90)) if has_cap_c else hk_r
                 dz_bot_c = -embed_c
-                dz_top_c = (cap_embed_c + cov) if has_cap_c else 0.0
-                pts_pc: list[list[float]] = []
-                if (not is_str) or embed_c > 0.0:
-                    pts_pc.append([0.5, 0.0, 0.0, -r_in - hk_bot_c, 0.0, dz_bot_c])
-                    pts_pc.append([0.5, 0.0, 0.0, -r_in, 0.0, dz_bot_c])
+                if is_str and embed_c <= 0.0:
+                    sg["bar_line"]["points"] = [[0.5, 0.0, 0.0, -r_in, 0.0, 0.0], [0.5, 0.0, 1.0, -r_in, 0.0, 0.0]]
+                elif is_str:
+                    sg["bar_line"]["points"] = [
+                        [0.5, 0.0, 0.0, -r_in - hk_bot_c, 0.0, dz_bot_c],
+                        [0.5, 0.0, 0.0, -r_in, 0.0, dz_bot_c],
+                        [0.5, 0.0, 1.0, -r_in, 0.0, 0.0],
+                    ]
                 else:
-                    pts_pc.append([0.5, 0.0, 0.0, -r_in, 0.0, 0.0])
-                pts_pc.append([0.5, 0.0, 1.0, -r_in, 0.0, dz_top_c])
-                if (not is_str) or has_cap_c:
-                    pts_pc.append([0.5, 0.0, 1.0, -r_in - hk_top_c, 0.0, dz_top_c])
-                sg["bar_line"]["points"] = pts_pc
+                    sg["bar_line"]["points"] = [
+                        [0.5, 0.0, 0.0, -r_in - hk_bot_c, 0.0, dz_bot_c],
+                        [0.5, 0.0, 0.0, -r_in, 0.0, dz_bot_c],
+                        [0.5, 0.0, 1.0, -r_in, 0.0, 0.0],
+                        [0.5, 0.0, 1.0, -r_in - hk_r, 0.0, 0.0],
+                    ]
                 if role == "main" and pattern == "staggered_height_cutoff":
                     z_cut = round(max(0.48, min(0.82, 1.0 - cut_r)), 3)
                     sg["alt_bar_line"] = (
@@ -1647,24 +1643,16 @@ def compile_layers_to_spray_groups(
 
         elif cid == "pier_rect":
             embed_r = max(0.0, float(p.get("starterEmbedMm") or 0.0))
-            cap_embed_r = max(0.0, float(p.get("capEmbedMm") or 0.0))
-            has_cap_r = cap_embed_r > 10.0
             if role == "main":
                 hk_r = 0.0 if is_str else min(220.0, hk90)
                 hk_bot_r = min(220.0, max(180.0, hk90)) if embed_r > 0.0 else hk_r
-                hk_top_r = min(220.0, max(180.0, hk90)) if has_cap_r else hk_r
                 dz_bot_r = -embed_r
-                dz_top_r = (cap_embed_r + cov) if has_cap_r else 0.0
-                pts_pr: list[list[float]] = []
-                if (not is_str) or embed_r > 0.0:
-                    pts_pr.append([0.0, 0.0, 0.0, -hk_bot_r, 0.0, dz_bot_r])
-                    pts_pr.append([0.0, 0.0, 0.0, 0.0, 0.0, dz_bot_r])
+                if is_str and embed_r <= 0.0:
+                    sg["bar_line"]["points"] = [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]]
+                elif is_str:
+                    sg["bar_line"]["points"] = [[0.0, 0.0, 0.0, -hk_bot_r, 0.0, dz_bot_r], [0.0, 0.0, 0.0, 0.0, 0.0, dz_bot_r], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]]
                 else:
-                    pts_pr.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
-                pts_pr.append([0.0, 0.0, 1.0, 0.0, 0.0, dz_top_r])
-                if (not is_str) or has_cap_r:
-                    pts_pr.append([0.0, 0.0, 1.0, -hk_top_r, 0.0, dz_top_r])
-                sg["bar_line"]["points"] = pts_pr
+                    sg["bar_line"]["points"] = [[-0.0, 0.0, 0.0, -hk_bot_r, 0.0, dz_bot_r], [0.0, 0.0, 0.0, 0.0, 0.0, dz_bot_r], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0], [-0.0, 0.0, 1.0, -hk_r, 0.0, 0.0]]
                 if pattern == "staggered_height_cutoff":
                     z_cut = round(max(0.48, min(0.82, 1.0 - cut_r)), 3)
                     sg["alt_bar_line"] = (
@@ -2015,19 +2003,16 @@ def compile_layers_to_spray_groups(
                         [0.5, 0.0, 1.0, -14.0, 0.0, 0.0],
                         [0.5, 0.0, 1.0, -hk_pile_in, 0.0, 0.0],
                     ]
-            elif role == "tie":  # Bored pile spiral (IRC:SP:114 confinement through 75 mm pile-head embedment inside cap!)
+            elif role == "tie":  # Bored pile spiral (IRC:SP:114 confinement right up to pile-cap soffit z=0.0!)
                 p_len_v = float(p.get("pileLen", 12000))
                 pcd_v = float(p.get("pcD", 1800))
-                raw_emb_p = p.get("embedMm")
-                embed_top_p = max(0.0, min(75.0, float(raw_emb_p))) if (raw_emb_p is not None and raw_emb_p != "") else 75.0
                 hz_pile = max(500.0, p_len_v - 150.0 + pcd_v - cov - 40.0)
                 nz_soffit = round(min(0.995, max(0.05, (p_len_v - 150.0) / max(1.0, hz_pile))), 4)
-                dz_head = round((p_len_v - 150.0 + embed_top_p) - nz_soffit * hz_pile, 1)
                 sg["bar_line"]["sub_domain"] = "pile_shaft"
                 sg["array_path"]["sub_domain"] = "pile_shaft"
                 sg["array_path"]["kind"] = "helix"
                 sg["array_path"]["start"] = [0.0, 0.0, 0.0, 0.0, 0.0, +40.0]
-                sg["array_path"]["end"] = [0.0, 0.0, nz_soffit, 0.0, 0.0, dz_head]
+                sg["array_path"]["end"] = [0.0, 0.0, nz_soffit, 0.0, 0.0, 0.0]
                 sg["bar_line"]["points"] = [[0.5, 0.0, 0.0, 0.0, 0.0, 0.0]]
             elif role == "chair_link":  # Vertical Shear / Mat-Support Chair Links tying Bot & Top Pile Cap Mats
                 sg["bar_line"]["points"] = [[0.0, 0.0, 0.0, +65.0, 0.0, +30.0], [0.0, 0.0, 0.0, 0.0, 0.0, +30.0], [0.0, 0.0, 1.0, 0.0, 0.0, -30.0], [0.0, 0.0, 1.0, -65.0, 0.0, -30.0]]
@@ -3114,12 +3099,10 @@ def _eval_norm6_in_dom(pt6: list[float], dom: dict[str, float], clamp_core: bool
         # Allow legitimate anchorage hooks inside adjoining slab/cap/steining when sub_domain is dirt_wall, box_wall, crash_barrier, steining_inner, or pile_shaft
         pad_x = 340.0 if abs(dx) >= 80.0 else 16.0
         z_embed = float(dom.get("starter_embed_mm") or 0.0)
-        z_cap_embed = float(dom.get("cap_embed_mm") or 0.0)
         z_lo = dom["z0"] - (float(dom.get("anch_depth", 0.0)) + 20.0 if dom.get("mirror_x") else max(16.0, z_embed + 16.0))
-        z_hi = dom["z0"] + dom["hz"] + (z_cap_embed + dom["z0"] + 16.0 if z_cap_embed > 10.0 else 16.0)
         x = max(dom["cx"] - 0.5 * dom["wx"] - pad_x, min(dom["cx"] + 0.5 * dom["wx"] + pad_x, x))
         y = max(dom["cy"] - 0.5 * dom["ly"] - 16.0, min(dom["cy"] + 0.5 * dom["ly"] + 16.0, y))
-        z = max(z_lo, min(z_hi, z))
+        z = max(z_lo, min(dom["z0"] + dom["hz"] + 16.0, z))
     return (round(x, 1), round(y, 1), round(z, 1))
 
 

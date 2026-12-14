@@ -17,11 +17,9 @@ from typing import Any
 import ezdxf
 from ezdxf.enums import TextEntityAlignment
 
-from app.cad_style_ssot import enforce_cad_dxf_standards
 from app.components.cad_native_primitives import (
     SHEET_H,
     SHEET_W,
-    cad_bar_range,
     cad_callout_bubble,
     cad_cut_marker_horiz,
     cad_dim_h,
@@ -262,15 +260,14 @@ def generate_sheet_01_elastomeric_bearing(spec: dict[str, Any], out_path: Path) 
         xd = x_re_l + di * (x_re_r - x_re_l) / (n_dow - 1)
         if 0 < di < n_dow - 1:
             cad_pl(msp, [(xd, y_re_anc + 1.5), (xd, y_re_t - 0.8)], layer="REBAR_MAIN")
-        cad_dot(msp, xd, y_re_t - 1.2, r=0.44, layer="REBAR_MAIN")
+        cad_dot(msp, xd, y_re_t - 1.2, r=0.72, layer="REBAR_MAIN")
 
     # 2. Horizontal Cyan Closed Confinement Stirrups (PED-H, 10 DIA @ 100 c/c, 3 layers)
     tie_ys = [y0 + 5.5, y0 + ph * 0.42, y0 + ph * 0.68]
     for ty in tie_ys:
         cad_pl(msp, [(x_re_l - 0.8, ty), (x_re_r + 0.8, ty)], layer="REBAR_STIRRUP")
-        cad_dot(msp, x_re_l - 0.8, ty, r=0.42, layer="REBAR_STIRRUP")
-        cad_dot(msp, x_re_r + 0.8, ty, r=0.42, layer="REBAR_STIRRUP")
-    cad_bar_range(msp, (cx + pw * 0.5 + 4.5, tie_ys[0]), (cx + pw * 0.5 + 4.5, tie_ys[-1]), (cx + pw * 0.5 + 4.5, tie_ys[1]), label="", is_crossing=False)
+        cad_dot(msp, x_re_l - 0.8, ty, r=0.58, layer="REBAR_STIRRUP")
+        cad_dot(msp, x_re_r + 0.8, ty, r=0.58, layer="REBAR_STIRRUP")
 
     # 3. 2 Layers of Green 8 DIA @ 75 c/c Bearing Bursting Mesh (MESH-B) below top cover!
     xm_l = cx - (float(spec.get("mesh_b_L") or spec["mesh_b_size"]) * sc_x) * 0.5
@@ -281,8 +278,7 @@ def generate_sheet_01_elastomeric_bearing(spec: dict[str, Any], out_path: Path) 
         cad_pl(msp, [(xm_l, ym_l), (xm_r, ym_l)], layer="REBAR_MESH")
         for mi in range(8):
             xmd = xm_l + 1.2 + mi * (xm_r - xm_l - 2.4) / 7.0
-            cad_dot(msp, xmd, ym_l + 0.9, r=0.40, layer="REBAR_MESH")
-    cad_bar_range(msp, (xm_l + 1.2, ym2 - 3.6), (xm_r - 1.2, ym2 - 3.6), (cx, ym2 - 3.6), label="", is_crossing=True)
+            cad_dot(msp, xmd, ym_l + 0.9, r=0.48, layer="REBAR_MESH")
 
     # 4. Thin Epoxy Resin Mortar Bedding Layer between Pedestal Top and Bearing Soffit!
     cad_rect(msp, cx - bw * 0.5 - 2.0, y0 + ph, bw + 4.0, bed_h, layer="PT_ANCHOR")
@@ -295,14 +291,6 @@ def generate_sheet_01_elastomeric_bearing(spec: dict[str, Any], out_path: Path) 
         yp = by0 + (spec["t_cov"] + pi * (spec["t_plate"] + spec["t_elasto"])) * sc_x * 2.0
         tp = spec["t_plate"] * sc_x * 2.0
         cad_rect(msp, cx - (spec["plate_L"] * sc_x) * 0.5, yp, spec["plate_L"] * sc_x, tp, layer="REBAR_MAIN")
-    cad_bar_range(
-        msp,
-        (cx - bw * 0.5 - 4.5, by0 + spec["t_cov"] * sc_x * 2.0),
-        (cx - bw * 0.5 - 4.5, by0 + bh - spec["t_cov"] * sc_x * 2.0),
-        (cx - bw * 0.5 - 4.5, by0 + bh * 0.5),
-        label="",
-        is_crossing=False,
-    )
 
     # Outside Rebar Callouts & Clean Dimensions (ZERO text inside concrete pedestal!)
     cad_callout_bubble(msp, "V1", cx - pw * 0.5 - 16.0, y0 + 10.0, x_re_l, y0 + 10.0, r=2.6)
@@ -509,7 +497,6 @@ def generate_sheet_01_elastomeric_bearing(spec: dict[str, Any], out_path: Path) 
         y_s -= rh_s
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    enforce_cad_dxf_standards(doc)
     doc.saveas(str(out_path))
     msp_aud = doc.audit()
     n_dims = sum(1 for e in msp if e.dxftype() == "DIMENSION")

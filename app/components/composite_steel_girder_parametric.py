@@ -23,11 +23,9 @@ from typing import Any
 
 from ezdxf.enums import TextEntityAlignment
 
-from app.cad_style_ssot import enforce_cad_dxf_standards
 from app.components.cad_native_primitives import (
     SHEET_H,
     SHEET_W,
-    cad_bar_range,
     cad_callout_bubble,
     cad_circle,
     cad_dim_h,
@@ -1190,7 +1188,6 @@ def generate_sheet_01_composite_gad(spec: dict[str, Any], out_path: Path) -> dic
         cad_text(msp, ln, tx0, ny - i * 11.2, h=1.6 if i == 0 else 1.38, layer="TEXT_TITLE" if i == 0 else "TEXT_NOTE")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    enforce_cad_dxf_standards(doc)
     doc.saveas(str(out_path))
     return _audit_sheet_stats(doc, out_path)
 
@@ -1267,7 +1264,7 @@ def generate_sheet_02_steel_fabrication(spec: dict[str, Any], out_path: Path) ->
             continue
         if si < 19 or si % 2 == 0:
             cad_line(msp, sx, ey0 + eh, sx, ey0 + eh + 3.6, layer="REBAR_STIRRUP")
-            cad_dot(msp, sx, ey0 + eh + 3.6, r=0.42, layer="REBAR_STIRRUP")
+            cad_dot(msp, sx, ey0 + eh + 3.6, r=0.55, layer="REBAR_STIRRUP")
 
     cad_dim_h(msp, ex0 + 12.0, ex0 + ew, ey0 - 15.0, ey0, f"HALF EFF. SPAN = {int(half_L)} ({n_half_p} PANELS @ {int(round(spec['panel_L']))})", h=2.3)
     cad_dim_v(msp, ey0, ey0 + eh, ex0 - 12.0, ex0, f"D_STEEL = {int(Ds)}", h=2.3, left=True)
@@ -1386,7 +1383,7 @@ def generate_sheet_02_steel_fabrication(spec: dict[str, Any], out_path: Path) ->
     for ks_d in range(6):
         xs_d = xga_x + 36.0 + ks_d * 16.5
         cad_line(msp, xs_d, xga_y + 90.0, xs_d, xga_y + 97.0, layer="REBAR_STIRRUP")
-        cad_dot(msp, xs_d, xga_y + 97.0, r=0.44, layer="REBAR_STIRRUP")
+        cad_dot(msp, xs_d, xga_y + 97.0, r=0.65, layer="REBAR_STIRRUP")
     # 3x7 M24 HSFG Bolted Web Connection Plate (matching 02 ASTRA SEC 4-4!)
     cad_rect(msp, xga_x + 16.0, xga_y + 30.0, 18.0, 58.0, layer="REBAR_MAIN")
     for br in range(7):
@@ -1473,7 +1470,6 @@ def generate_sheet_02_steel_fabrication(spec: dict[str, Any], out_path: Path) ->
         cad_text(msp, ln, fx0, ry - 14.0 - i * 11.5, h=1.55 if i == 0 else 1.35, layer="TEXT_TITLE" if i == 0 else "TEXT_NOTE")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    enforce_cad_dxf_standards(doc)
     doc.saveas(str(out_path))
     return _audit_sheet_stats(doc, out_path)
 
@@ -1544,14 +1540,12 @@ def generate_sheet_03_composite_deck_rebar(spec: dict[str, Any], out_path: Path)
     # Representative transverse dots (1 top tangent below 4, 2 bottom tangent above 5) + end edge dots (10, 11)
     for kd in range(18):
         xd = ax0 + 16.0 + kd * (aw - 32.0) / 17.0
-        cad_dot(msp, xd, y_a_top - 0.55, r=0.42, layer="REBAR_MAIN")
-        cad_dot(msp, xd, y_a_bot + 0.55, r=0.42, layer="REBAR_MAIN")
+        cad_dot(msp, xd, y_a_top - 0.55, r=0.50, layer="REBAR_MAIN")
+        cad_dot(msp, xd, y_a_bot + 0.55, r=0.50, layer="REBAR_MAIN")
     for x_e10 in (ax0 + 3.2, ax0 + 6.0, ax1 - 6.0, ax1 - 3.2):
-        cad_dot(msp, x_e10, y_a_top - 0.55, r=0.44, layer="REBAR_MAIN")
-        cad_dot(msp, x_e10, ay0 - 2.4, r=0.44, layer="REBAR_MAIN")
-    # Clean non-overlapping bubbles + IS:2502 Bar Distribution Range paths on Section A-A (Bars 1 & 2)
-    cad_bar_range(msp, (ax0 + 16.0, ay0 + ah + 6.5), (ax1 - 16.0, ay0 + ah + 6.5), (ax0 + 132.0, ay0 + ah + 6.5), label="", is_crossing=True)
-    cad_bar_range(msp, (ax0 + 16.0, ay0 - 5.2), (ax1 - 16.0, ay0 - 5.2), (ax0 + 215.0, ay0 - 5.2), label="", is_crossing=True)
+        cad_dot(msp, x_e10, y_a_top - 0.55, r=0.55, layer="REBAR_MAIN")
+        cad_dot(msp, x_e10, ay0 - 2.4, r=0.55, layer="REBAR_MAIN")
+    # Clean non-overlapping bubbles on Section A-A
     cad_callout_bubble(msp, "8", ax0 + 32.0, ay0 + ah + 14.0, ax0 + 32.0, y_a_top - 1.2, r=2.4)
     cad_callout_bubble(msp, "4", ax0 + 96.0, ay0 + ah + 14.0, ax0 + 96.0, y_a_top, r=2.4)
     cad_callout_bubble(msp, "1", ax0 + 132.0, ay0 + ah + 14.0, ax0 + 132.0, y_a_top - 0.55, r=2.4)
@@ -1695,7 +1689,7 @@ def generate_sheet_03_composite_deck_rebar(spec: dict[str, Any], out_path: Path)
     _draw_cb_with_dowels(bx0 + bw, _y_soff_b(bx0 + bw) + bh, -1.0, _y_soff_b(bx0 + bw))
 
     # Stepped Steel Plate Girders + Concrete Haunches + Shear Studs + Wide V-Haunch (6) + 4 Haunch Dots (3) / Girder!
-    r_dot_b = 0.42
+    r_dot_b = 0.65
     y_off_1 = bh - 2.2  # Centerline of Top Bar (1)
     y_off_2 = 2.2       # Centerline of Bottom Bar (2)
     g_b_coords = []
@@ -1759,7 +1753,7 @@ def generate_sheet_03_composite_deck_rebar(spec: dict[str, Any], out_path: Path)
         cad_line(msp, xt1a - 1.2, yt1a - 1.2, xt1a + 1.2, yt1a + 1.2, layer="REBAR_MAIN")
 
     # EXACT TANGENTIAL Fascia Edge Dots (7 Top, 7a Bot: 3-16 on BOTH outer edges, tangent to Bar 1 & Bar 2!)
-    r_f7 = 0.44
+    r_f7 = 0.72
     for x_fe in (bx0 + 4.4, bx0 + 7.2, bx0 + 10.0, bx0 + bw - 10.0, bx0 + bw - 7.2, bx0 + bw - 4.4):
         cad_dot(msp, x_fe, _y_soff_b(x_fe) + y_off_1 - r_f7, r=r_f7, layer="REBAR_MAIN")
         cad_dot(msp, x_fe, _y_soff_b(x_fe) + y_off_2 + r_f7, r=r_f7, layer="REBAR_MAIN")
@@ -1799,9 +1793,6 @@ def generate_sheet_03_composite_deck_rebar(spec: dict[str, Any], out_path: Path)
         cad_dim_h(msp, g_b_coords[0][0], g_b_coords[1][0], by0 - 22.5, g_b_coords[0][1] - 15.0, f"{int(spec['girder_spacing'])} C/C", h=1.70, style="AIC_DIM_SM")
     cad_dim_h(msp, bx0, bx0 + bw, y_top_max_b + 23.0, _y_soff_b(bx0 + bw) + bh, f"DECK W = {int(W)} ({n_g} GIRDERS)", h=1.80, style="AIC_DIM_SM")
     cam_tag = "1-WAY LHS" if dct_b == "one_way_left" else ("1-WAY RHS" if dct_b == "one_way_right" else "2-WAY CROWN")
-    # IS:2502 Bar Distribution Range paths on Section B-B (Longitudinal dist bars 4 top & 5 bottom)
-    cad_bar_range(msp, (dot_top_4[0][0], y_top_max_b + 7.2), (dot_top_4[-1][0], y_top_max_b + 7.2), (d4_x, y_top_max_b + 7.2), label="", is_crossing=True)
-    cad_bar_range(msp, (dot_bot_5[0][0], by0 - 6.5), (dot_bot_5[-1][0], by0 - 6.5), (d5_x, by0 - 6.5), label="", is_crossing=True)
     cad_title_underlined(msp, "SECTION B-B — COMPOSITE DECK OVER STEEL GIRDERS", f"({spec['cross_slope_pct']:g}% {cam_tag} · CB DOWELS · 1:50)", bxc, by0 - 33.5, h=1.65)
 
     # =========================================================================
@@ -1852,9 +1843,6 @@ def generate_sheet_03_composite_deck_rebar(spec: dict[str, Any], out_path: Path)
     cad_callout_bubble(msp, "4", cx0 + bw * 0.65, y_c_max + 11.0, cx0 + bw * 0.65, _y_soff_c(cx0 + bw * 0.65) + yc_top - r_dot_b, r=2.4)
     cad_callout_bubble(msp, "13", cx0 + bw * 0.50, cy0 - 11.5, cx0 + bw * 0.50, _y_soff_c(cx0 + bw * 0.50) + yc_bot, r=2.4)
     cad_callout_bubble(msp, "5", cx0 + bw * 0.72, cy0 - 11.5, cx0 + bw * 0.72, _y_soff_c(cx0 + bw * 0.72) + yc_bot + r_dot_b, r=2.4)
-    # IS:2502 Bar Distribution Range paths on Section C-C (Longitudinal dist bars 4 top & 5 bottom)
-    cad_bar_range(msp, (cx0 + 16.0, y_c_max + 5.4), (cx0 + bw - 16.0, y_c_max + 5.4), (cx0 + bw * 0.65, y_c_max + 5.4), label="", is_crossing=True)
-    cad_bar_range(msp, (cx0 + 16.0, cy0 - 5.4), (cx0 + bw - 16.0, cy0 - 5.4), (cx0 + bw * 0.72, cy0 - 5.4), label="", is_crossing=True)
     cad_title_underlined(msp, "SECTION C-C — END SUPPORT TRANSVERSE DECK SECTION", "(THICKENED END SLAB · BARS 1, 13, 4, 5, 7, 7a · 1:50)", bxc, cy0 - 23.0, h=1.65)
 
     # =========================================================================
@@ -1886,29 +1874,26 @@ def generate_sheet_03_composite_deck_rebar(spec: dict[str, Any], out_path: Path)
             cad_pl(msp, [(sx0 + 3.4, sy0 + 4.0), (sx0 + 3.4, sy0 + 14.5), (sx0 + 110.0, sy0 + 14.5)], layer="REBAR_STIRRUP")
         # 2-16 DIA top edge dots (10) & 2-16 DIA bottom edge dots (11) — strictly tangent!
         for x10 in (sx0 + 4.2, sx0 + 9.2):
-            cad_dot(msp, x10, sy0 + 15.05, r=0.44, layer="REBAR_MAIN")
-            cad_dot(msp, x10, sy0 - 3.05, r=0.44, layer="REBAR_MAIN")
+            cad_dot(msp, x10, sy0 + 15.05, r=0.72, layer="REBAR_MAIN")
+            cad_dot(msp, x10, sy0 - 3.05, r=0.72, layer="REBAR_MAIN")
         # Cranked thickened-slab longitudinal bar (12 in D-D; 7b/12 in E-E): flat soffit -> sloped ramp -> top anchor!
         p_c0, p_c1, p_c2, p_c3, p_c4 = (sx0 + 2.6, sy0 + 7.5), (sx0 + 2.6, sy0 - 3.8), (sx0 + 48.0, sy0 - 3.8), (sx0 + 76.0, sy0 + 13.4), (sx0 + 106.0, sy0 + 13.4)
         cad_pl(msp, [p_c0, p_c1, p_c2, p_c3, p_c4], layer="REBAR_MAIN")
         # ALL 11 (13) DOTS: 6 strictly tangent above flat leg + 5 strictly tangent along sloped ramp of (12)!
         for k_fl in range(6):
             xd_f = sx0 + 15.0 + k_fl * (33.0 / 5.0)
-            cad_dot(msp, xd_f, sy0 - 3.8 + 0.50, r=0.44, layer="REBAR_MAIN")
+            cad_dot(msp, xd_f, sy0 - 3.8 + 0.72, r=0.68, layer="REBAR_MAIN")
         # Normal perpendicular inward vector to ramp (p_c2 -> p_c3) for 0.0mm air-gap tangency!
         dx_r, dy_r = p_c3[0] - p_c2[0], p_c3[1] - p_c2[1]
         len_r = math.hypot(dx_r, dy_r)
         nx_r, ny_r = -dy_r / len_r, dx_r / len_r  # points UP-LEFT strictly above ramp!
         for k_rm in range(5):
             t_r = 0.16 + k_rm * 0.18
-            xr_d = p_c2[0] + t_r * dx_r + nx_r * 0.50
-            yr_d = p_c2[1] + t_r * dy_r + ny_r * 0.50
-            cad_dot(msp, xr_d, yr_d, r=0.44, layer="REBAR_MAIN")
+            xr_d = p_c2[0] + t_r * dx_r + nx_r * 0.72
+            yr_d = p_c2[1] + t_r * dy_r + ny_r * 0.72
+            cad_dot(msp, xr_d, yr_d, r=0.68, layer="REBAR_MAIN")
         # Bottom normal-zone longitudinal bar (6/5)
         cad_pl(msp, [(sx0 + 72.0, sy0 + 6.2), (sx0 + sw_e - 2.0, sy0 + 6.2)], layer="REBAR_MAIN")
-        # IS:2502 Bar Distribution Range paths on Section D-D / E-E (Top Bar 1 & Bottom Crank Dots 13)
-        cad_bar_range(msp, (sx0 + 16.0, sy0 + 21.6), (sx0 + sw_e - 4.0, sy0 + 21.6), (sx0 + 104.0, sy0 + 21.6), label="", is_crossing=True)
-        cad_bar_range(msp, (sx0 + 15.0, sy0 - 10.2), (p_c3[0], sy0 - 10.2), (sx0 + 40.0, sy0 - 10.2), label="", is_crossing=True)
         # Clean non-overlapping bubbles: (10), (4)/(8), (11), (13), (12)/(7b), (6)
         cad_callout_bubble(msp, "10", sx0 + 18.0, sy0 + 28.0, sx0 + 9.2, sy0 + 15.05, r=2.4)
         cad_callout_bubble(msp, "4+8" if is_dd else "4", sx0 + 54.0, sy0 + 28.0, sx0 + 54.0, sy0 + 15.8, r=2.4)
@@ -1966,8 +1951,8 @@ def generate_sheet_03_composite_deck_rebar(spec: dict[str, Any], out_path: Path)
             return cbx + 40.8 - (40.8 - 26.2) * (yy_v - (cby + 14.0)) / 19.5
         return cbx + 26.2 - (26.2 - 18.2) * (yy_v - (cby + 33.5)) / 47.0
 
-    # EXACT 13 TANGENT LONGITUDINAL DOTS (14): 7 on outer vertical back face + 6 on inner NJ face (crisp r_cb14 <= 0.45!)
-    r_cb14 = 0.44
+    # EXACT 13 TANGENT LONGITUDINAL DOTS (14): 7 on outer vertical back face + 6 on inner NJ face (0.0mm gap inside loop 15!)
+    r_cb14 = 0.72
     cb_r_pts = []
     for k_l in range(7):
         yy_d = cby + 4.0 + k_l * (74.5 / 6.0)
@@ -1977,7 +1962,6 @@ def generate_sheet_03_composite_deck_rebar(spec: dict[str, Any], out_path: Path)
         xr_d = _x_cb_r(yy_d) - r_cb14
         cad_dot(msp, xr_d, yy_d, r=r_cb14, layer="REBAR_MAIN")
         cb_r_pts.append((xr_d, yy_d))
-    cad_bar_range(msp, (cbx + 12.0, cby + 4.0), (cbx + 12.0, cby + 78.5), (cbx + 12.0, cby + 42.0), label="", is_crossing=True)
     cad_callout_bubble(msp, "14", cbx + 58.0, cb_r_pts[4][1], cb_r_pts[4][0], cb_r_pts[4][1], r=2.4)
     cad_callout_bubble(msp, "15", cbx + 58.0, cby + 42.0, _x_cb_r(cby + 42.0), cby + 42.0, r=2.4)
     cad_leader_arrow(msp, cbx + 54.0, cby - 15.2, cbx + 76.0, cby - 6.0, cbx + 82.0, ["DECK SLAB", "REINF."], h=1.30)
@@ -2017,7 +2001,6 @@ def generate_sheet_03_composite_deck_rebar(spec: dict[str, Any], out_path: Path)
     cad_text(msp, "15", 804.0, y_after_tbl - 23.0, h=1.55, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    enforce_cad_dxf_standards(doc)
     doc.saveas(str(out_path))
     return _audit_sheet_stats(doc, out_path)
 

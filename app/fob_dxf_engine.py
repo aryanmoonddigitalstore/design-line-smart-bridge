@@ -48,23 +48,22 @@ SW, SH = 420.0, 297.0
 
 def _new_fob_doc() -> tuple[Any, Any]:
     doc = ezdxf.new("R2010")
-    doc.header["$LWDISPLAY"] = 0
     msp = doc.modelspace()
     layers = [
-        ("BORDER", 7, 25),
-        ("TITLEBLOCK", 7, 20),
+        ("BORDER", 7, 35),
+        ("TITLEBLOCK", 7, 25),
         ("GRID", 8, 13),
-        ("STEEL_MAIN", 4, 30),
-        ("STEEL_SEC", 140, 20),
+        ("STEEL_MAIN", 5, 30),
+        ("STEEL_SEC", 4, 20),
         ("STEEL_BRAC", 6, 18),
         ("CONC_OUTLINE", 7, 25),
         ("FOUNDATION", 3, 25),
         ("REBAR_MAIN", 1, 25),
-        ("REBAR_SEC", 30, 15),
-        ("DIM_LINE", 3, 15),
-        ("TEXT_TITLE", 7, 20),
+        ("REBAR_SEC", 2, 15),
+        ("DIM_LINE", 8, 13),
+        ("TEXT_TITLE", 7, 25),
         ("TEXT_NOTE", 7, 15),
-        ("HATCH_LIGHT", 9, 9),
+        ("HATCH_LIGHT", 9, 13),
         ("ROOF_ARCH", 30, 20),
         ("ESCALATOR", 140, 20),
     ]
@@ -109,14 +108,14 @@ def _dim_h(msp: Any, x1: float, x2: float, y: float, label: str, tick: float = 1
     _line(msp, x1, y, x2, y, "DIM_LINE")
     _line(msp, x1, y - tick, x1, y + tick, "DIM_LINE")
     _line(msp, x2, y - tick, x2, y + tick, "DIM_LINE")
-    _txt(msp, 0.5 * (x1 + x2), y + 1.0, label, h=1.8, layer="TEXT_NOTE", align="CENTER")
+    _txt(msp, 0.5 * (x1 + x2), y + 1.0, label, h=1.8, layer="DIM_LINE", align="CENTER")
 
 
 def _dim_v(msp: Any, x: float, y1: float, y2: float, label: str, tick: float = 1.4) -> None:
     _line(msp, x, y1, x, y2, "DIM_LINE")
     _line(msp, x - tick, y1, x + tick, y1, "DIM_LINE")
     _line(msp, x - tick, y2, x + tick, y2, "DIM_LINE")
-    _txt(msp, x - 1.5, 0.5 * (y1 + y2), label, h=1.7, layer="TEXT_NOTE", align="RIGHT")
+    _txt(msp, x - 1.5, 0.5 * (y1 + y2), label, h=1.7, layer="DIM_LINE", align="RIGHT")
 
 
 def _draw_table(msp: Any, x0: float, y_top: float, title: str, col_ws: list[float], rows: list[list[str]], row_h: float = 4.6) -> float:

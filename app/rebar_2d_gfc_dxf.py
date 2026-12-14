@@ -34,11 +34,7 @@ from typing import Any
 import ezdxf
 from ezdxf.enums import TextEntityAlignment
 
-from app.cad_style_ssot import enforce_cad_dxf_standards
-from app.component_shape_settings import resolve_pile_code_geometry
 from app.rebar_spray_engine import (
-    _resolve_pier_cap_profile,
-    _resolve_pier_wall_cutwater,
     compile_layers_to_spray_groups,
     evaluate_spray_groups_3d,
     normalize_raw_spray_group,
@@ -65,72 +61,6 @@ def _circle_poly(cx: float, cy: float, r: float, segs: int = 48) -> list[tuple[f
         (cx + r * math.cos(2.0 * PI * i / segs), cy + r * math.sin(2.0 * PI * i / segs))
         for i in range(segs)
     ]
-
-
-def _pier_rect_concrete_poly(bx: float, by: float, cw_style: str) -> list[tuple[float, float]]:
-    """True concrete footprint polygon for `pier_rect` ('none' | 'semicircular' | 'pointed')."""
-    hx, hy = 0.5 * bx, 0.5 * by
-    if cw_style not in ("semicircular", "pointed"):
-        return _rect_poly(-hx, -hy, hx, hy)
-    long_is_x = bx >= by
-    l_conc = max(bx, by)
-    t_conc = min(bx, by)
-    r_conc = 0.5 * t_conc
-
-    def _to_xy(u: float, v: float) -> tuple[float, float]:
-        return (u, v) if long_is_x else (v, u)
-
-    if cw_style == "semicircular":
-        u_body = max(0.0, 0.5 * l_conc - r_conc)
-        pts_uv: list[tuple[float, float]] = []
-        n_arc = 16
-        for k in range(n_arc + 1):
-            th = 0.5 * PI - k * PI / float(n_arc)
-            pts_uv.append((u_body + r_conc * math.cos(th), r_conc * math.sin(th)))
-        for k in range(n_arc + 1):
-            th = -0.5 * PI - k * PI / float(n_arc)
-            pts_uv.append((-u_body + r_conc * math.cos(th), r_conc * math.sin(th)))
-        return [_to_xy(u, v) for u, v in pts_uv]
-
-    # Pointed 60 deg prow hexagon matching rebar_spray_engine._pier_rect_section_geom 1:1
-    nose_conc = min(0.45 * l_conc, r_conc * 1.7320508075688772)
-    hw_conc = max(0.0, 0.5 * l_conc - nose_conc)
-    if hw_conc > 1e-3:
-        pts_uv = [
-            (hw_conc, r_conc),
-            (0.5 * l_conc, 0.0),
-            (hw_conc, -r_conc),
-            (-hw_conc, -r_conc),
-            (-0.5 * l_conc, 0.0),
-            (-hw_conc, r_conc),
-        ]
-    else:
-        pts_uv = [(0.5 * l_conc, 0.0), (0.0, -r_conc), (-0.5 * l_conc, 0.0), (0.0, r_conc)]
-    return [_to_xy(u, v) for u, v in pts_uv]
-
-
-def _pier_cap_elev_poly(hl: float, r_half: float, d_top: float, d_base: float, d_tip: float, cap_prof: str) -> list[tuple[float, float]]:
-    """True concrete elevation silhouette for `pier_cap` ('flat' | 'chamfered' | 'curved')."""
-    if cap_prof == "flat":
-        return [(-hl, d_top), (hl, d_top), (hl, 0.0), (-hl, 0.0)]
-    if cap_prof == "curved":
-        n_seg = 12
-        # Right cantilever soffit from (+hl, d_base - d_tip) down along concave quarter-ellipse to (+r_half, 0)
-        pts: list[tuple[float, float]] = [(-hl, d_top), (hl, d_top)]
-        for k in range(n_seg + 1):
-            frac = 1.0 - k / float(n_seg)
-            x_k = r_half + frac * (hl - r_half)
-            z_k = math.sqrt(max(0.0, 1.0 - (1.0 - frac) ** 2)) * (d_base - d_tip)
-            pts.append((x_k, z_k))
-        # Left cantilever soffit from (-r_half, 0) up along concave quarter-ellipse to (-hl, d_base - d_tip)
-        for k in range(n_seg + 1):
-            frac = k / float(n_seg)
-            x_k = -(r_half + frac * (hl - r_half))
-            z_k = math.sqrt(max(0.0, 1.0 - (1.0 - frac) ** 2)) * (d_base - d_tip)
-            pts.append((x_k, z_k))
-        return pts
-    # Linear chamfered soffit
-    return [(-hl, d_top), (hl, d_top), (hl, d_base - d_tip), (r_half, 0.0), (-r_half, 0.0), (-hl, d_base - d_tip)]
 
 
 def _clip_poly_v_min(pts: list[tuple[float, float]], v_min: float) -> list[list[tuple[float, float]]]:
@@ -717,20 +647,13 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
         pedHR = max(120.0, float(p.get("pedHR", 250) or 250))
         twinOff = max(0.0, float(p.get("pierTwinOff", 0) or 0))
         useTwin = isStep or twinOff > 50.0
-        cap_prof = _resolve_pier_cap_profile(p)
         hl, hw = 0.5 * L, 0.5 * W
-        dTip = D if cap_prof == "flat" else max(750.0, round(0.52 * D))
+        dTip = max(750.0, round(0.52 * D))
         rHalf = 0.22 * L
         xTipSec = -0.38 * L
         fracT = _clamp((abs(xTipSec) - rHalf) / max(1.0, hl - rHalf), 0.0, 1.0)
-        if cap_prof == "flat":
-            zSofTip = 0.0
-        elif cap_prof == "curved":
-            zSofTip = round(math.sqrt(max(0.0, 1.0 - (1.0 - fracT) ** 2)) * (D - dTip))
-        else:
-            zSofTip = round(fracT * (D - dTip))
+        zSofTip = round(fracT * (D - dTip))
         dAtTip = D - zSofTip
-        prof_lbl = {"flat": "FLAT RECTANGULAR", "curved": "CURVED ARCH", "chamfered": "TAPERED CHAMFERED"}.get(cap_prof, "TAPERED HAMMERHEAD")
         nPed = 4 if L >= 7500.0 else 3
         pedW = 650.0
         spPed = (L - 1500.0) / max(1, nPed - 1)
@@ -738,20 +661,11 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
         if not useTwin:
             pedH = pedHL
             pedL = min(650.0, round(W * 0.34))
-            elev_poly = _pier_cap_elev_poly(hl, rHalf, D, D, dTip, cap_prof)
+            elev_poly = [(-hl, D), (hl, D), (hl, D - dTip), (rHalf, 0.0), (-rHalf, 0.0), (-hl, D - dTip)]
             ped_elev = [_rect_poly(px - 0.5 * pedW, D, px + 0.5 * pedW, D + pedH) for px in pedXs]
             ped_plan = [_rect_poly(px - 0.5 * pedW, -0.5 * pedL, px + 0.5 * pedW, 0.5 * pedL) for px in pedXs]
-            sec_b_spec_single: dict[str, Any] = {
-                "title": "SECTION B-B (AT CANTILEVER ZONE)" if cap_prof == "flat" else "SECTION B-B (AT CANTILEVER TAPER)",
-                "normalAxis": 0, "coordMm": xTipSec, "bandMm": 220.0, "uAxis": 1, "vAxis": 2,
-                "outlines": [_rect_poly(-hw, zSofTip, hw, D)], "voids": [],
-                "dimsH": [{"a": -hw, "b": hw, "v": D, "side": "top", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
-                "dimsV": [{"a": zSofTip, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"d = {_fmt_mm(dAtTip)}"}],
-            }
-            if cap_prof != "flat":
-                sec_b_spec_single["forceChangeReason"] = f"{prof_lbl.title()} cantilever depth reduces from {_fmt_mm(D)} mm (root) to {_fmt_mm(dAtTip)} mm"
             return {
-                "title": f"{prof_lbl} PIER CAP + BEARING PEDESTALS",
+                "title": "TAPERED HAMMERHEAD PIER CAP + BEARING PEDESTALS",
                 "plan": {
                     "title": "PLAN VIEW (PIER CAP TOP & BEARING PEDESTALS)",
                     "uAxis": 0, "vAxis": 1,
@@ -765,22 +679,15 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
                     "cutA": {"u": 0.0, "lbl": "A"}, "cutB": {"u": xTipSec, "lbl": "B"},
                 },
                 "elevation": {
-                    "title": f"ELEVATION VIEW ({prof_lbl} PIER CAP & PEDESTALS)",
+                    "title": "ELEVATION VIEW (TAPERED HAMMERHEAD & PEDESTALS)",
                     "uAxis": 0, "vAxis": 2,
                     "outlines": [elev_poly] + ped_elev, "dashed": [],
                     "dimsH": [{"a": -hl, "b": hl, "v": D + pedH, "side": "top", "tier": 1, "lbl": f"CAP L = {_fmt_mm(L)}"}],
-                    "dimsV": (
-                        [
-                            {"a": 0.0, "b": D, "u": -hl, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
-                            {"a": D, "b": D + pedH, "u": hl, "side": "right", "tier": 1, "lbl": f"PED={int(pedH)}"},
-                        ]
-                        if cap_prof == "flat" else
-                        [
-                            {"a": 0.0, "b": D, "u": -hl, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
-                            {"a": D - dTip, "b": D, "u": hl, "side": "right", "tier": 1, "lbl": f"TIP={_fmt_mm(dTip)}"},
-                            {"a": D, "b": D + pedH, "u": hl, "side": "right", "tier": 1, "lbl": f"PED={int(pedH)}"},
-                        ]
-                    ),
+                    "dimsV": [
+                        {"a": 0.0, "b": D, "u": -hl, "side": "left", "tier": 1, "lbl": f"D={_fmt_mm(D)}"},
+                        {"a": D - dTip, "b": D, "u": hl, "side": "right", "tier": 1, "lbl": f"TIP={_fmt_mm(dTip)}"},
+                        {"a": D, "b": D + pedH, "u": hl, "side": "right", "tier": 1, "lbl": f"PED={int(pedH)}"},
+                    ],
                     "cutA": {"u": 0.0, "lbl": "A"}, "cutB": {"u": xTipSec, "lbl": "B"},
                     "zonedAxisLen": L, "zonedU0": -hl,
                 },
@@ -791,13 +698,20 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
                     "dimsH": [{"a": -hw, "b": hw, "v": D + pedH, "side": "top", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
                     "dimsV": [{"a": 0.0, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"D = {_fmt_mm(D)}"}],
                 },
-                "secB": sec_b_spec_single,
+                "secB": {
+                    "title": "SECTION B-B (AT CANTILEVER TAPER)",
+                    "normalAxis": 0, "coordMm": xTipSec, "bandMm": 220.0, "uAxis": 1, "vAxis": 2,
+                    "outlines": [_rect_poly(-hw, zSofTip, hw, D)], "voids": [],
+                    "dimsH": [{"a": -hw, "b": hw, "v": D, "side": "top", "tier": 1, "lbl": f"W = {_fmt_mm(W)}"}],
+                    "dimsV": [{"a": zSofTip, "b": D, "u": -hw, "side": "left", "tier": 1, "lbl": f"d = {_fmt_mm(dAtTip)}"}],
+                    "forceChangeReason": f"Tapered cantilever depth reduces from {_fmt_mm(D)} mm (root) to {_fmt_mm(dAtTip)} mm",
+                },
             }
         pedL = min(600.0, max(280.0, round(0.44 * W - 120.0)))
         effTwin = twinOff if twinOff > 50.0 else min(0.28 * W, max(350.0, 0.25 * W))
         effTwin = min(effTwin, max(0.5 * pedL + 40.0, 0.5 * W - 0.5 * pedL - 60.0))
         maxTopZ = max(D_left + pedHL, D_right + pedHR)
-        elev_poly = _pier_cap_elev_poly(hl, rHalf, D_high, D, dTip, cap_prof)
+        elev_poly = [(-hl, D_high), (hl, D_high), (hl, D - dTip), (rHalf, 0.0), (-rHalf, 0.0), (-hl, D - dTip)]
         ped_elev_l = [_rect_poly(px - 0.5 * pedW, D_left, px + 0.5 * pedW, D_left + pedHL) for px in pedXs]
         ped_elev_r = [_rect_poly(px - 0.5 * pedW, D_right, px + 0.5 * pedW, D_right + pedHR) for px in pedXs]
         ped_plan_l = [_rect_poly(px - 0.5 * pedW, -effTwin - 0.5 * pedL, px + 0.5 * pedW, -effTwin + 0.5 * pedL) for px in pedXs]
@@ -893,29 +807,20 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
         by = float(p.get("by", 1000))
         hz = float(p.get("hz", 6000))
         hx, hy = 0.5 * bx, 0.5 * by
-        cw_style = _resolve_pier_wall_cutwater(p)
-        pier_poly = _pier_rect_concrete_poly(bx, by, cw_style)
-        cw_tag = {"semicircular": " (SEMICIRCULAR CUTWATER)", "pointed": " (60° POINTED CUTWATER)"}.get(cw_style, "")
-        elev_dashed = [[(-hx, 0.22 * hz), (hx, 0.22 * hz)], [(-hx, 0.78 * hz), (hx, 0.78 * hz)]]
-        if cw_style != "none" and bx >= by:
-            r_c = 0.5 * by
-            u_sh = max(0.0, hx - r_c) if cw_style == "semicircular" else max(0.0, hx - min(0.45 * bx, r_c * 1.7320508075688772))
-            if u_sh > 20.0:
-                elev_dashed.extend([[(-u_sh, 0.0), (-u_sh, hz)], [(u_sh, 0.0), (u_sh, hz)]])
         dHS = [{"a": -hx, "b": hx, "v": hy, "side": "top", "tier": 1, "lbl": f"bx = {_fmt_mm(bx)}"}]
         dVS = [{"a": -hy, "b": hy, "u": -hx, "side": "left", "tier": 1, "lbl": f"by = {_fmt_mm(by)}"}]
         return {
-            "title": f"RECTANGULAR / WALL PIER SHAFT{cw_tag}",
+            "title": "RECTANGULAR / WALL PIER SHAFT",
             "plan": {
-                "title": f"PLAN VIEW (PIER FOOTPRINT{cw_tag})",
+                "title": "PLAN VIEW (PIER FOOTPRINT)",
                 "uAxis": 0, "vAxis": 1,
-                "outlines": [pier_poly], "dashed": [], "dimsH": dHS, "dimsV": dVS,
+                "outlines": [_rect_poly(-hx, -hy, hx, hy)], "dashed": [], "dimsH": dHS, "dimsV": dVS,
             },
             "elevation": {
                 "title": "FRONT ELEVATION (HEIGHT & HINGE ZONES)",
                 "uAxis": 0, "vAxis": 2,
                 "outlines": [_rect_poly(-hx, 0.0, hx, hz)],
-                "dashed": elev_dashed,
+                "dashed": [[(-hx, 0.22 * hz), (hx, 0.22 * hz)], [(-hx, 0.78 * hz), (hx, 0.78 * hz)]],
                 "dimsH": [{"a": -hx, "b": hx, "v": hz, "side": "top", "tier": 1, "lbl": f"bx = {_fmt_mm(bx)}"}],
                 "dimsV": [
                     {"a": 0.0, "b": hz, "u": -hx, "side": "left", "tier": 1, "lbl": f"H = {_fmt_mm(hz)}"},
@@ -925,14 +830,14 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
                 "cutB": {"v": 0.10 * hz, "horiz": True, "lbl": "B"},
             },
             "secA": {
-                "title": f"SECTION A-A (MID-HEIGHT CROSS-SECTION{cw_tag})",
+                "title": "SECTION A-A (MID-HEIGHT CROSS-SECTION)",
                 "normalAxis": 2, "coordMm": 0.50 * hz, "bandMm": 220.0, "uAxis": 0, "vAxis": 1,
-                "outlines": [pier_poly], "voids": [], "dimsH": dHS, "dimsV": dVS,
+                "outlines": [_rect_poly(-hx, -hy, hx, hy)], "voids": [], "dimsH": dHS, "dimsV": dVS,
             },
             "secB": {
-                "title": f"SECTION B-B (BASE PLASTIC-HINGE ZONE{cw_tag})",
+                "title": "SECTION B-B (BASE PLASTIC-HINGE ZONE)",
                 "normalAxis": 2, "coordMm": 0.10 * hz, "bandMm": 220.0, "uAxis": 0, "vAxis": 1,
-                "outlines": [pier_poly], "voids": [], "dimsH": dHS, "dimsV": dVS,
+                "outlines": [_rect_poly(-hx, -hy, hx, hy)], "voids": [], "dimsH": dHS, "dimsV": dVS,
             },
         }
 
@@ -975,24 +880,17 @@ def get_component_view_specs(cid: str, p: dict[str, Any]) -> dict[str, Any]:
         }
 
     if cid == "pile_cap":
-        pcX = float(p.get("pcX", 5100))
-        pcY = float(p.get("pcY", 5100))
+        pcX = float(p.get("pcX", 5400))
+        pcY = float(p.get("pcY", 5400))
         pcD = float(p.get("pcD", 1800))
         pDia = float(p.get("pileDia", 1200))
         real_pile_len = float(p.get("pileLen", 3200))
         vis_pile_len = min(real_pile_len, 3200.0)
         is_pile_trunc = real_pile_len > vis_pile_len + 1.0
         hx, hy, pr = 0.5 * pcX, 0.5 * pcY, 0.5 * pDia
-        pile_geo = resolve_pile_code_geometry(
-            pDia,
-            soil=str(p.get("soil") or "medium"),
-            overhang_mm=p.get("pile_edge_overhang_mm") or p.get("pileEdgeOverhangMm"),
-            spacing_factor=p.get("pile_spacing_factor") or p.get("pileSpacingFactor"),
-        )
-        edge_p = float(pile_geo["edge_mm"])  # Exact 0.5*D + 150mm (750mm for D1200; ZERO 0.625*D floor!)
-        half_pitch_code = 0.5 * float(pile_geo["s_code_mm"])
-        poX = max(0.0, min(half_pitch_code, hx - edge_p))
-        poY = max(0.0, min(half_pitch_code, hy - edge_p))
+        edge_p = max(0.5 * pDia + 150.0, 0.625 * pDia)
+        poX = max(0.0, min(1.5 * pDia, hx - edge_p))
+        poY = max(0.0, min(1.5 * pDia, hy - edge_p))
         if poX < 0.65 * pDia:
             poX = 0.0
         if poY < 0.65 * pDia:
@@ -1758,21 +1656,20 @@ def _ensure_2d_gfc_layers(doc: Any, cad_settings: dict[str, Any] | None = None) 
         top_lt = "Continuous"
 
     specs = [
-        ("CONC_OUTLINE", 7, "Continuous", 25),
-        ("CONC_HIDDEN", 8, "DASHED", 13),
-        ("REBAR_MAIN", 1, "Continuous", 25),
-        ("REBAR_STIRRUP", 4, "Continuous", 20),
-        ("REBAR_SEC", 3, "Continuous", 20),
-        ("REBAR_DIST", 4, "Continuous", 20),
-        ("REBAR_SKIN", 6, "Continuous", 20),
-        ("REBAR_TOP_DASH", 4, top_lt, 20),
-        ("REBAR_DOT", 1, "Continuous", 20),
+        ("CONC_OUTLINE", 7, "Continuous", 30),
+        ("CONC_HIDDEN", 8, "DASHED", 15),
+        ("REBAR_MAIN", 1, "Continuous", 18),
+        ("REBAR_STIRRUP", 5, "Continuous", 18),
+        ("REBAR_SEC", 3, "Continuous", 18),
+        ("REBAR_DIST", 3, "Continuous", 18),
+        ("REBAR_SKIN", 6, "Continuous", 18),
+        ("REBAR_TOP_DASH", 4, top_lt, 18),
+        ("REBAR_DOT", 1, "Continuous", 18),
         ("PT_DUCT", 6, "DASHED", 25),
-        ("REBAR_ARRAY_PATH", 3, "Continuous", 15),
+        ("REBAR_ARRAY_PATH", 4, "DASHED", 13),
         ("CUT_LINE", 30, "CENTER", 25),
-        ("DIM_LINES", 3, "Continuous", 15),
+        ("DIM_LINES", 4, "Continuous", 13),
         ("CALLOUTS", 7, "Continuous", 15),
-        ("TEXT_NOTE", 7, "Continuous", 15),
         ("BBS_TABLE", 7, "Continuous", 15),
         ("BBS_SHAPE", 1, "Continuous", 18),
         ("TITLE_BLOCK", 7, "Continuous", 25),
@@ -1794,21 +1691,14 @@ def _ensure_2d_gfc_layers(doc: Any, cad_settings: dict[str, Any] | None = None) 
             co_hex = str(cfg.get("callout_color") or "#1E293B")
             from app.cad_2d_settings import hex_to_rgb
             cr, cg, cb = hex_to_rgb(co_hex)
-            if is_mono or (0.299 * cr + 0.587 * cg + 0.114 * cb) < 110.0:
+            if is_mono or (0.299 * cr + 0.587 * cg + 0.114 * cb) < 85.0:
                 lyr.dxf.color = 7
                 lyr.dxf.discard("true_color")
-                lyr.dxf.lineweight = mm_to_dxf_lineweight(0.15)
+                lyr.dxf.lineweight = mm_to_dxf_lineweight(0.18)
             else:
                 apply_layer_color_and_lw(lyr, co_hex, 0.15, monochrome=False)
         elif name == "DIM_LINES":
-            # Dual-background-safe pure ACI 3 (Green) — NEVER dark #0369A1 TrueColor!
-            lyr.dxf.color = 7 if is_mono else 3
-            lyr.dxf.discard("true_color")
-            lyr.dxf.lineweight = mm_to_dxf_lineweight(0.15)
-        elif name == "TEXT_NOTE":
-            lyr.dxf.color = 7
-            lyr.dxf.discard("true_color")
-            lyr.dxf.lineweight = mm_to_dxf_lineweight(0.15)
+            apply_layer_color_and_lw(lyr, str(cfg.get("dim_color") or "#0369A1"), 0.13, monochrome=is_mono)
         elif is_mono:
             lyr.dxf.color = 7
 
@@ -1841,112 +1731,23 @@ def _layer_for_role(role: str, color_role: str = "") -> str:
     return "REBAR_MAIN"
 
 
-def _add_text(
-    msp: Any,
-    txt: str,
-    x: float,
-    y: float,
-    h: float,
-    layer: str,
-    align: Any = TextEntityAlignment.LEFT,
-    rot: float = 0.0,
-) -> None:
-    ent = msp.add_text(str(txt), dxfattribs={"layer": layer, "height": float(h), "rotation": float(rot)})
+def _add_text(msp: Any, txt: str, x: float, y: float, h: float, layer: str, align: Any = TextEntityAlignment.LEFT) -> None:
+    ent = msp.add_text(str(txt), dxfattribs={"layer": layer, "height": float(h)})
     ent.set_placement((float(x), float(y)), align=align)
-
-
-def _draw_is2502_array_path(
-    msp: Any,
-    x0: float,
-    y0: float,
-    x1: float,
-    y1: float,
-    xt: float,
-    yt: float,
-    label_txt: str,
-    bar_layer: str,
-    placed_labels: list[tuple[float, float]],
-    text_h: float = 1.75,
-) -> None:
-    """Draw authentic IS:2502/SP:34 bar array path: extent line + end ticks + filled `<--->` arrows + solid dot `●` + label."""
-    dxp, dyp = x1 - x0, y1 - y0
-    lp = math.hypot(dxp, dyp)
-    if lp < 2.0:
-        return
-    ux, uy = dxp / lp, dyp / lp
-    nx, ny = -uy, ux
-
-    # 1. Distribution extent line on REBAR_ARRAY_PATH (ACI 3 Green, const_width=0)
-    msp.add_line((x0, y0), (x1, y1), dxfattribs={"layer": "REBAR_ARRAY_PATH"})
-    # 2. Perpendicular boundary ticks at both ends
-    tk = 1.65
-    msp.add_line((x0 - nx * tk, y0 - ny * tk), (x0 + nx * tk, y0 + ny * tk), dxfattribs={"layer": "REBAR_ARRAY_PATH"})
-    msp.add_line((x1 - nx * tk, y1 - ny * tk), (x1 + nx * tk, y1 + ny * tk), dxfattribs={"layer": "REBAR_ARRAY_PATH"})
-    # 3. Crisp filled outward arrowheads `<--->` at both ends (BYLAYER color=256)
-    al = min(2.3, 0.30 * lp)
-    aw = 0.44
-    tri0 = [
-        (x0, y0),
-        (x0 + ux * al + nx * aw, y0 + uy * al + ny * aw),
-        (x0 + ux * al - nx * aw, y0 + uy * al - ny * aw),
-        (x0 + ux * al - nx * aw, y0 + uy * al - ny * aw),
-    ]
-    tri1 = [
-        (x1, y1),
-        (x1 - ux * al + nx * aw, y1 - uy * al + ny * aw),
-        (x1 - ux * al - nx * aw, y1 - uy * al - ny * aw),
-        (x1 - ux * al - nx * aw, y1 - uy * al - ny * aw),
-    ]
-    msp.add_solid(tri0, dxfattribs={"layer": "REBAR_ARRAY_PATH", "color": 256})
-    msp.add_solid(tri1, dxfattribs={"layer": "REBAR_ARRAY_PATH", "color": 256})
-
-    # 4. Solid filled dot `●` on representative bar crossing `(xt, yt)` (crisp r=0.46) + thin ring
-    r_dot = 0.46
-    hr_dot = 0.5 * r_dot
-    msp.add_lwpolyline(
-        [(xt - hr_dot, yt, r_dot, r_dot, 1.0), (xt + hr_dot, yt, r_dot, r_dot, 1.0)],
-        format="xyseb",
-        close=True,
-        dxfattribs={"layer": bar_layer},
-    )
-    msp.add_circle((xt, yt), 0.95, dxfattribs={"layer": "CALLOUTS"})
-
-    # 5. Non-overlapping readable label on TEXT_NOTE (ACI 7) for BOTH horizontal & vertical paths!
-    lbl_clean = str(label_txt or "").strip()
-    if not lbl_clean or lp < 12.0:
-        return
-    is_horiz = abs(dxp) >= abs(dyp)
-    mx, my = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
-    if is_horiz:
-        cand_offsets = [(0.0, 1.8), (0.0, -3.2), (0.18 * lp, 1.8), (-0.18 * lp, 1.8)]
-        for ox, oy in cand_offsets:
-            lx, ly = mx + ox, my + oy
-            if all(abs(lx - px) >= 16.0 or abs(ly - py) >= 3.6 for px, py in placed_labels):
-                placed_labels.append((lx, ly))
-                _add_text(msp, lbl_clean[:24], lx, ly, text_h, "TEXT_NOTE", TextEntityAlignment.CENTER, rot=0.0)
-                return
-    else:
-        cand_offsets = [(-2.2, 0.0), (2.2, 0.0), (-2.2, 0.18 * lp), (-2.2, -0.18 * lp)]
-        for ox, oy in cand_offsets:
-            lx, ly = mx + ox, my + oy
-            if all(abs(lx - px) >= 4.2 or abs(ly - py) >= 14.0 for px, py in placed_labels):
-                placed_labels.append((lx, ly))
-                _add_text(msp, lbl_clean[:20], lx, ly, text_h, "TEXT_NOTE", TextEntityAlignment.MIDDLE_CENTER, rot=90.0)
-                return
 
 
 def _draw_dim_h(msp: Any, x1: float, x2: float, y_ref: float, side: str, tier: int, lbl: str, cad_settings: dict[str, Any] | None = None) -> None:
     if abs(x2 - x1) < 3.0:
         return
-    from app.cad_2d_settings import resolve_cad_2d_settings
+    from app.cad_2d_settings import hex_to_aci, resolve_cad_2d_settings
 
     cfg = resolve_cad_2d_settings(cad_settings)
     is_mono = str(cfg.get("plot_theme") or "color_white") == "monochrome_ctb"
     t_sc = float(cfg.get("dim_text_scale") or 1.0)
     a_sc = float(cfg.get("dim_arrow_scale") or 0.85)
     e_sc = float(cfg.get("dim_ext_scale") or 1.0)
-    d_col = 7 if is_mono else 3
-    t_col = 7
+    d_col = 7 if is_mono else hex_to_aci(str(cfg.get("dim_color") or "#0369A1"), fallback=4)
+    t_col = 7 if is_mono else hex_to_aci(str(cfg.get("dim_text_color") or "#0F172A"), fallback=7)
     d_style = str(cfg.get("dim_arrow_style") or "narrow_arrow").lower()
     sgn = -1.0 if side == "bot" else 1.0
     off = 9.0 + (max(1, int(tier)) - 1) * 9.5
@@ -1979,15 +1780,15 @@ def _draw_dim_h(msp: Any, x1: float, x2: float, y_ref: float, side: str, tier: i
 def _draw_dim_v(msp: Any, y1: float, y2: float, x_ref: float, side: str, tier: int, lbl: str, cad_settings: dict[str, Any] | None = None) -> None:
     if abs(y2 - y1) < 3.0:
         return
-    from app.cad_2d_settings import resolve_cad_2d_settings
+    from app.cad_2d_settings import hex_to_aci, resolve_cad_2d_settings
 
     cfg = resolve_cad_2d_settings(cad_settings)
     is_mono = str(cfg.get("plot_theme") or "color_white") == "monochrome_ctb"
     t_sc = float(cfg.get("dim_text_scale") or 1.0)
     a_sc = float(cfg.get("dim_arrow_scale") or 0.85)
     e_sc = float(cfg.get("dim_ext_scale") or 1.0)
-    d_col = 7 if is_mono else 3
-    t_col = 7
+    d_col = 7 if is_mono else hex_to_aci(str(cfg.get("dim_color") or "#0369A1"), fallback=4)
+    t_col = 7 if is_mono else hex_to_aci(str(cfg.get("dim_text_color") or "#0F172A"), fallback=7)
     d_style = str(cfg.get("dim_arrow_style") or "narrow_arrow").lower()
     sgn = 1.0 if side == "right" else -1.0
     off = 10.0 + (max(1, int(tier)) - 1) * 10.5
@@ -2227,7 +2028,7 @@ def emit_component_2d_views_to_msp(
         _add_text(
             msp,
             f"ALL DIMS IN mm | COVER={_fmt_mm(model['cover_mm'])} mm | {model['concreteGrade']}/{model['steelGrade']} | TEMPLATE: {model['templateName'][:48]} | MODE: {'SINGLE BAR + ARRAY PATH (IS:2502)' if model['singleBarMode'] else 'FULL ARRAY'}",
-            draw_x + 5.0, hy + 4.5, 2.8, "TEXT_NOTE",
+            draw_x + 5.0, hy + 4.5, 2.8, "DIM_LINES",
         )
         _add_text(msp, f"STEEL: {model['total_steel_kg']:.1f} kg | CONC: {model['concrete_m3']:.2f} m3", ox + sheet_w - m_pad - 5.0, hy + 12.0, 3.6, "TITLE_BLOCK", TextEntityAlignment.RIGHT)
 
@@ -2250,7 +2051,7 @@ def emit_component_2d_views_to_msp(
 
             h_band = 0
             v_band = 0
-            placed_ap_labels: list[tuple[float, float]] = []
+            placed_h_ys: list[float] = []
             right_x = ctx["bx"] + ctx["bw"] - ctx["padR"] + 4.0
             for idx, item in enumerate(bars):
                 ap = item.get("arrayPath")
@@ -2260,28 +2061,28 @@ def emit_component_2d_views_to_msp(
                     xt, yt = tx(ap["tickPt"][0]), ty(ap["tickPt"][1])
                     is_horiz = abs(x1 - x0) >= abs(y1 - y0)
                     if is_horiz:
-                        shift = ((h_band % 5) - 2.0) * 5.2
+                        shift = ((h_band % 4) - 1.5) * 6.5
                         y0 += shift
                         y1 += shift
                         yt += shift
                         h_band += 1
                     else:
-                        shift = ((v_band % 4) - 1.5) * 5.8
+                        shift = ((v_band % 3) - 1.0) * 7.0
                         x0 += shift
                         x1 += shift
                         xt += shift
                         v_band += 1
-                    span_tag = f" L={ap['lenMm']}" if ap.get("lenMm", 0) > 0 else ""
-                    ap_lbl = f"[{item['mark']}]{span_tag}"
-                    _draw_is2502_array_path(
-                        msp,
-                        x0, y0, x1, y1,
-                        xt, yt,
-                        ap_lbl,
-                        _layer_for_role(item["role"]),
-                        placed_ap_labels,
-                        text_h=1.75,
-                    )
+                    msp.add_line((x0, y0), (x1, y1), dxfattribs={"layer": "REBAR_ARRAY_PATH"})
+                    dxp, dyp = x1 - x0, y1 - y0
+                    lp = max(1.0, math.hypot(dxp, dyp))
+                    nx, ny = (-dyp / lp) * 2.2, (dxp / lp) * 2.2
+                    msp.add_line((x0 - nx, y0 - ny), (x0 + nx, y0 + ny), dxfattribs={"layer": "REBAR_ARRAY_PATH"})
+                    msp.add_line((x1 - nx, y1 - ny), (x1 + nx, y1 + ny), dxfattribs={"layer": "REBAR_ARRAY_PATH"})
+                    msp.add_circle((xt, yt), 1.4, dxfattribs={"layer": _layer_for_role(item["role"])})
+                    if is_horiz and abs(x1 - x0) > 36.0 and len(placed_h_ys) < 2 and all(abs(py - y0) >= 6.0 for py in placed_h_ys):
+                        placed_h_ys.append(y0)
+                        span_tag = f" L={ap['lenMm']}" if ap.get("lenMm", 0) > 0 else ""
+                        _add_text(msp, f"[{item['mark']}]{span_tag}"[:24], 0.5 * (x0 + x1), y0 + 1.4, 1.85, "CALLOUTS", TextEntityAlignment.CENTER)
 
                 ly = ctx["by"] + ctx["bh"] - 19.0 - idx * 9.8
                 if ly > ctx["by"] + 7.0:
@@ -2320,7 +2121,7 @@ def emit_component_2d_views_to_msp(
                     _draw_dim_h(msp, tx(u0 + zl + ml), tx(u0 + z_len), ty(ctx["minV"]), "bot", z_tier, f"END {_fmt_mm(zl)} (@{eg})")
 
             if not bars:
-                _add_text(msp, "NO REINFORCEMENT BARS (0 LAYERS)", ctx["bx"] + 0.42 * ctx["bw"], ctx["by"] + 0.48 * ctx["bh"], 3.0, "TEXT_NOTE", TextEntityAlignment.CENTER)
+                _add_text(msp, "NO REINFORCEMENT BARS (0 LAYERS)", ctx["bx"] + 0.42 * ctx["bw"], ctx["by"] + 0.48 * ctx["bh"], 3.0, "DIM_LINES", TextEntityAlignment.CENTER)
         return _cb
 
     def _emit_section(sec_data: dict[str, Any]):
@@ -2339,22 +2140,21 @@ def emit_component_2d_views_to_msp(
                 pts = ln.get("pts") or []
                 if len(pts) >= 2:
                     msp.add_lwpolyline([(tx(u), ty(v)) for u, v in pts], dxfattribs={"layer": _layer_for_role(ln["role"])})
-            dots_by_mark: dict[str, list[tuple[float, float, str]]] = {}
             for d in sec_data.get("dots") or []:
                 cx_d, cy_d = tx(d["u"]), ty(d["v"])
                 if str(d.get("role") or "").lower() == "pt_tendon":
-                    r_pt = _clamp(1.25 * dot_scale, 1.10, 1.60)
+                    r_pt = _clamp(2.2 * dot_scale, 1.6, 3.6)
                     msp.add_circle((cx_d, cy_d), r_pt, dxfattribs={"layer": "PT_DUCT"})
                     msp.add_circle((cx_d, cy_d), r_pt * 0.52, dxfattribs={"layer": "PT_DUCT"})
                     continue
                 if dot_mode == "proportional":
-                    r_p = _clamp(0.5 * float(d["dia"]) * sc * dot_scale, 0.28, 0.50)
+                    r_p = _clamp(0.5 * float(d["dia"]) * sc * dot_scale, 0.7, 2.8)
                 else:
-                    r_p = _clamp(0.5 * dot_paper * dot_scale, 0.28, 0.50)
+                    r_p = _clamp(dot_paper * 1.9 * dot_scale, 0.65, 2.8)
                 d_lyr = _layer_for_role(d["role"]) if dot_col_mode == "by_role" else "REBAR_DOT"
                 msp.add_circle((cx_d, cy_d), r_p, dxfattribs={"layer": d_lyr})
                 if dot_fill != "hollow":
-                    # Authentic AutoCAD solid DONUT polyline (clean 0.56-1.00 mm dia, zero HATCH entities!)
+                    # Authentic AutoCAD solid DONUT polyline (zero HATCH entities -> SP:34 unhatched compliant!)
                     hr = 0.5 * r_p
                     msp.add_lwpolyline(
                         [(cx_d - hr, cy_d, r_p, r_p, 1.0), (cx_d + hr, cy_d, r_p, r_p, 1.0)],
@@ -2362,57 +2162,6 @@ def emit_component_2d_views_to_msp(
                         close=True,
                         dxfattribs={"layer": d_lyr},
                     )
-                dots_by_mark.setdefault(str(d.get("mark") or ""), []).append((cx_d, cy_d, d_lyr))
-
-            # IS:2502 Bar Array Distribution Paths inside Cross-Sections for slab/mat/wall/pier cut-bar rows!
-            sec_placed_lbls: list[tuple[float, float]] = []
-            sec_h_idx = 0
-            sec_v_idx = 0
-            cx_mid_sec = 0.5 * (tx(ctx["minU"]) + tx(ctx["maxU"]))
-            cy_mid_sec = 0.5 * (ty(ctx["minV"]) + ty(ctx["maxV"]))
-            for mk_s, pts_s in dots_by_mark.items():
-                if len(pts_s) < 2:
-                    continue
-                xs_s = [q[0] for q in pts_s]
-                ys_s = [q[1] for q in pts_s]
-                span_x = max(xs_s) - min(xs_s)
-                span_y = max(ys_s) - min(ys_s)
-                bar_lyr_s = pts_s[0][2]
-                m_info = (sec_data.get("byMark") or {}).get(mk_s) or {}
-                gap_s = str(m_info.get("gap_label") or "").strip()
-                lbl_s = f"[{mk_s}] {gap_s}".strip() if gap_s else f"[{mk_s}]"
-                if span_x >= 10.0 and (span_y <= 4.0 or span_x >= 2.2 * span_y):
-                    # Group horizontal row (take primary row with max horizontal span if 2 faces exist)
-                    y_bins: dict[int, list[tuple[float, float]]] = {}
-                    for px_d, py_d, _ in pts_s:
-                        y_bins.setdefault(int(round(py_d / 3.0)), []).append((px_d, py_d))
-                    best_row = max(y_bins.values(), key=lambda r: (max(q[0] for q in r) - min(q[0] for q in r), len(r)))
-                    if len(best_row) >= 2:
-                        row_sorted = sorted(best_row, key=lambda q: q[0])
-                        rx0, rx1 = row_sorted[0][0], row_sorted[-1][0]
-                        if (rx1 - rx0) >= 10.0:
-                            ry_avg = sum(q[1] for q in row_sorted) / len(row_sorted)
-                            sgn_y = 1.0 if ry_avg >= cy_mid_sec else -1.0
-                            ry_off = ry_avg + sgn_y * (3.2 + (sec_h_idx % 3) * 3.4)
-                            rep_x = row_sorted[len(row_sorted) // 2][0]
-                            sec_h_idx += 1
-                            _draw_is2502_array_path(msp, rx0, ry_off, rx1, ry_off, rep_x, ry_off, lbl_s, bar_lyr_s, sec_placed_lbls, text_h=1.55)
-                elif span_y >= 10.0 and (span_x <= 4.0 or span_y >= 2.2 * span_x):
-                    x_bins: dict[int, list[tuple[float, float]]] = {}
-                    for px_d, py_d, _ in pts_s:
-                        x_bins.setdefault(int(round(px_d / 3.0)), []).append((px_d, py_d))
-                    best_col = max(x_bins.values(), key=lambda c: (max(q[1] for q in c) - min(q[1] for q in c), len(c)))
-                    if len(best_col) >= 2:
-                        col_sorted = sorted(best_col, key=lambda q: q[1])
-                        cy0, cy1 = col_sorted[0][1], col_sorted[-1][1]
-                        if (cy1 - cy0) >= 10.0:
-                            rx_avg = sum(q[0] for q in col_sorted) / len(col_sorted)
-                            sgn_x = 1.0 if rx_avg >= cx_mid_sec else -1.0
-                            rx_off = rx_avg + sgn_x * (3.2 + (sec_v_idx % 3) * 3.6)
-                            rep_y = col_sorted[len(col_sorted) // 2][1]
-                            sec_v_idx += 1
-                            _draw_is2502_array_path(msp, rx_off, cy0, rx_off, cy1, rx_off, rep_y, lbl_s, bar_lyr_s, sec_placed_lbls, text_h=1.55)
-
             marks = sorted((sec_data.get("byMark") or {}).values(), key=lambda m: -float(m["avgV"]))
             shelf_x = ctx["bx"] + ctx["bw"] - ctx["padR"] + 6.0
             bub_r = 3.4 * bub_scale
@@ -2443,7 +2192,7 @@ def emit_component_2d_views_to_msp(
                     _add_text(msp, m["mark"], shelf_x + bub_r, sy - 0.9 * txt_scale, 2.0 * txt_scale, "CALLOUTS", TextEntityAlignment.CENTER)
                     _add_text(msp, info[:19], shelf_x + 2.0 * bub_r + 1.8, sy - 0.9 * txt_scale, 2.0 * txt_scale, "CALLOUTS")
             if not marks:
-                _add_text(msp, "0 BARS AT THIS SECTION", ctx["bx"] + 0.42 * ctx["bw"], ctx["by"] + 0.48 * ctx["bh"], 3.0, "TEXT_NOTE", TextEntityAlignment.CENTER)
+                _add_text(msp, "0 BARS AT THIS SECTION", ctx["bx"] + 0.42 * ctx["bw"], ctx["by"] + 0.48 * ctx["bh"], 3.0, "DIM_LINES", TextEntityAlignment.CENTER)
         return _cb
 
     # Draw 4 views (2×2 Grid: Top=Plan+Elevation, Bottom=Section A-A + Auto Section B-B)
@@ -2461,11 +2210,11 @@ def emit_component_2d_views_to_msp(
             if show_sec_b
             else "UNIFORM BAR ARRANGEMENT ALONG FULL LENGTH — SECTION A-A APPLIES THROUGHOUT (IRC:112-2020 & IS:2502)"
         )
-        _add_text(msp, ch_txt[:130], draw_x + 4.0, oy + m_pad + 12.5, 2.5, "CUT_LINE" if show_sec_b else "TEXT_NOTE")
+        _add_text(msp, ch_txt[:130], draw_x + 4.0, oy + m_pad + 12.5, 2.5, "CUT_LINE" if show_sec_b else "DIM_LINES")
         _add_text(
             msp,
             "NOTES: 1. NO CONCRETE HATCHING IN REINFORCEMENT DRAWINGS (SP:34).  2. CLOSED TIES: 135 DEG INWARD HOOKS (>= MAX(10d, 75 mm)).  3. CUT LENGTHS TO 25 mm (IS:2502).",
-            draw_x + 4.0, oy + m_pad + 4.5, 2.2, "TEXT_NOTE",
+            draw_x + 4.0, oy + m_pad + 4.5, 2.2, "TITLE_BLOCK",
         )
 
         # Right-Side IS:2502 Bar Bending Schedule (BBS) Table + Title Block
@@ -2523,14 +2272,13 @@ def emit_component_2d_views_to_msp(
             _add_text(msp, f"HYSD: {hysd_kg_dxf:.1f} kg | PT HTS: {pt_kg_dxf:.1f} kg | TOT: {model['total_steel_kg']:.1f} kg", bx_r + 4.0, by_r + 57.0, 2.5, "TITLE_BLOCK")
         else:
             _add_text(msp, f"TOTAL STEEL WEIGHT: {model['total_steel_kg']:.2f} kg", bx_r + 4.0, by_r + 57.0, 3.2, "TITLE_BLOCK")
-        _add_text(msp, f"CONCRETE VOL: {model['concrete_m3']:.2f} m3 ({model['concreteGrade']})", bx_r + 4.0, by_r + 48.0, 2.6, "TEXT_NOTE")
+        _add_text(msp, f"CONCRETE VOL: {model['concrete_m3']:.2f} m3 ({model['concreteGrade']})", bx_r + 4.0, by_r + 48.0, 2.6, "DIM_LINES")
         msp.add_line((bx_r, by_r + 42.0), (bx_r + bbs_w, by_r + 42.0), dxfattribs={"layer": "TITLE_BLOCK"})
         _add_text(msp, "DESIGN LINE SMART BRIDGE", bx_r + 0.5 * bbs_w, by_r + 32.0, 4.0, "TITLE_BLOCK", TextEntityAlignment.CENTER)
         _add_text(msp, "DESIGN LINE CONSULTANCY SERVICES PVT LTD", bx_r + 0.5 * bbs_w, by_r + 24.0, 2.8, "CALLOUTS", TextEntityAlignment.CENTER)
         _add_text(msp, f"COMPONENT: {model['component'].upper()}", bx_r + 4.0, by_r + 14.0, 2.5, "TITLE_BLOCK")
-        _add_text(msp, "IRC:112-2020 | IS:2502 | SP:34 | R2018", bx_r + 4.0, by_r + 6.0, 2.3, "TEXT_NOTE")
+        _add_text(msp, "IRC:112-2020 | IS:2502 | SP:34 | R2018", bx_r + 4.0, by_r + 6.0, 2.3, "DIM_LINES")
 
-    enforce_cad_dxf_standards(doc)
     return {
         "views_drawn": ["PLAN", "ELEVATION", "SECTION A-A"] + (["SECTION B-B"] if show_sec_b else []),
         "show_sec_b": show_sec_b,
@@ -2544,10 +2292,9 @@ def build_synced_2d_multiview_dxf(payload: dict[str, Any]) -> dict[str, Any]:
     doc = ezdxf.new("R2018", setup=True)
     doc.header["$INSUNITS"] = 4
     doc.header["$MEASUREMENT"] = 1
-    doc.header["$LWDISPLAY"] = 1 if (model.get("cad_settings") or {}).get("show_lineweights", False) else 0
+    doc.header["$LWDISPLAY"] = 1 if (model.get("cad_settings") or {}).get("show_lineweights", True) else 0
     msp = doc.modelspace()
     meta = emit_component_2d_views_to_msp(msp, doc, model)
-    enforce_cad_dxf_standards(doc)
 
     aud = doc.audit()
     stream = io.StringIO()

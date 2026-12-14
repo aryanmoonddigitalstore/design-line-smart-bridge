@@ -51,34 +51,11 @@ COMPONENT_DEFAULT_PARAMS: dict[str, dict[str, Any]] = {
     "pier_cap": {"capL": 8500, "capW": 2100, "capD": 1600},
     "pier_rect": {"bx": 1400, "by": 1000, "hz": 6000},
     "pier_circ": {"dia": 1400, "hz": 6500},
-    "pile_cap": {"pcX": 5100, "pcY": 5100, "pcD": 1800, "pileDia": 1200, "pileLen": 12000},
+    "pile_cap": {"pcX": 5400, "pcY": 5400, "pcD": 1800, "pileDia": 1200, "pileLen": 12000},
     "open_footing": {"ftX": 4800, "ftY": 8200, "ftD": 1200, "pedW": 1600},
     "well_caisson": {"wellDia": 7000, "steinT": 1100, "wellH": 14000, "capD": 1800},
     "abutment": {"abL": 8400, "abH": 4243, "abT": 1000},
 }
-
-
-# Canonical primary default template IDs exposed in Single-Default UI mode (v6.93.0)
-# All 56 templates remain intact in BUILTIN_REBAR_CATALOG; non-primary variants are tagged "internal_preset".
-PRIMARY_DEFAULT_IDS: frozenset[str] = frozenset({
-    "TB-01",
-    "PI-01",
-    "PB-01",
-    "CG-01",
-    "CG-03",
-    "SL-01",
-    "SL-06",
-    "BX-01",
-    "PC-01",
-    "PC-05",
-    "PR-01",
-    "CR-01",
-    "PL-01",
-    "OF-01",
-    "WL-01",
-    "AB-01",
-    "AB-02",
-})
 
 
 # Backward-compatible aliases for any saved projects / localStorage configs referencing v4.11 IDs
@@ -183,7 +160,6 @@ def _tpl(
         "component": bridge_comp,
         "bridgeKeys": list(bridge_keys) if bridge_keys else [bridge_comp],
         "isDefault": is_default,
-        "uiVisibility": "primary_default" if tid in PRIMARY_DEFAULT_IDS else "internal_preset",
         "name": name,
         "arrangementTag": arrangement_tag,
         "codeRef": code_ref,
@@ -1526,61 +1502,6 @@ def get_default_builtin_for_component(studio_comp: str) -> dict[str, Any]:
     return copy.deepcopy(BUILTIN_REBAR_CATALOG[0])
 
 
-def resolve_active_default_template(
-    bridge_comp: str,
-    studio_comp: str,
-    ctx: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Resolve the single canonical active default template for `(bridge_comp, studio_comp, ctx)`."""
-    bc = str(bridge_comp or "").strip().lower()
-    sc = str(studio_comp or "").strip().lower()
-    c = ctx if isinstance(ctx, dict) else {}
-    if sc in ("pile_abutment", "pile_pier"):
-        sc = "pile_cap"
-
-    tid: str | None = None
-    if sc == "pier_cap":
-        try:
-            step_h = float(c.get("capStepH") or 0.0)
-        except (TypeError, ValueError):
-            step_h = 0.0
-        tid = "PC-05" if (
-            step_h > 10.0
-            or bool(c.get("is_stepped_cap"))
-            or str(c.get("pier_cap_profile") or "").strip().lower() == "stepped"
-        ) else "PC-01"
-    elif sc == "pier_rect":
-        tid = "PR-01"
-    elif sc == "pier_circ":
-        tid = "CR-01"
-    elif sc == "pile_cap":
-        tid = "PL-01"
-    elif sc == "open_footing":
-        tid = "OF-01"
-    elif sc == "well_caisson":
-        tid = "WL-01"
-    elif sc == "abutment":
-        tid = "AB-02" if bool(c.get("is_piled_abut")) else "AB-01"
-    elif sc == "solid_slab":
-        tid = "SL-06" if bc in ("deck_slab", "psci_deck") else "SL-01"
-    elif sc == "cross_girder":
-        tid = "CG-03" if bc == "cross_girder_int" else "CG-01"
-    elif sc == "tbeam_3g":
-        tid = "TB-01"
-    elif sc == "psci_girder":
-        tid = "PI-01"
-    elif sc == "psc_box_1cell":
-        tid = "PB-01"
-    elif sc == "box_2cell":
-        tid = "BX-01"
-
-    if tid:
-        hit = get_builtin_by_id(tid)
-        if hit is not None:
-            return hit
-    return get_default_builtin_for_component(sc or "tbeam_3g")
-
-
 def default_studio_spec_from_catalog(studio_comp: str) -> dict[str, Any]:
     """Return the canonical `default_spec_for_component` dictionary directly from Template #1 of `studio_comp`."""
     t = get_default_builtin_for_component(studio_comp)
@@ -1604,52 +1525,18 @@ def export_js_catalog_file(js_path: Path | None = None) -> Path:
     out_path = js_path or (Path(__file__).resolve().parent.parent / "frontend" / "rebar_builtin_catalog.js")
     payload_catalog = json.dumps(BUILTIN_REBAR_CATALOG, ensure_ascii=False, indent=2)
     payload_aliases = json.dumps(LEGACY_TEMPLATE_ALIASES, ensure_ascii=False, indent=2)
-    payload_primary = json.dumps(sorted(PRIMARY_DEFAULT_IDS), ensure_ascii=False, indent=2)
     content = (
         "/* AUTO-GENERATED 1:1 FROM app/rebar_builtin_catalog.py — DO NOT HAND-EDIT.\n"
-        " * Design Line Smart Bridge v6.93 — 56 Verified Multi-Arrangement IRC:112 / IS:2502 Templates (13 Components).\n"
+        " * Design Line Smart Bridge v6.91 — 56 Verified Multi-Arrangement IRC:112 / IS:2502 Templates (13 Components).\n"
         " */\n"
         "(function (root) {\n"
         '  "use strict";\n'
         f"  const BUILTIN_CATALOG = {payload_catalog};\n"
         f"  const LEGACY_ALIASES = {payload_aliases};\n"
-        f"  const PRIMARY_DEFAULT_IDS = new Set({payload_primary});\n"
-        "  function resolveActiveDefaultTemplate(bridgeComp, studioComp, ctx) {\n"
-        '    const bc = String(bridgeComp || "").trim().toLowerCase();\n'
-        '    let sc = String(studioComp || "").trim().toLowerCase();\n'
-        '    const c = (ctx && typeof ctx === "object") ? ctx : {};\n'
-        '    if (sc === "pile_abutment" || sc === "pile_pier") sc = "pile_cap";\n'
-        "    let tid = null;\n"
-        '    if (sc === "pier_cap") {\n'
-        "      const stepH = Number(c.capStepH || 0);\n"
-        '      tid = ((isFinite(stepH) && stepH > 10) || Boolean(c.is_stepped_cap) || String(c.pier_cap_profile || "").trim().toLowerCase() === "stepped") ? "PC-05" : "PC-01";\n'
-        '    } else if (sc === "pier_rect") tid = "PR-01";\n'
-        '    else if (sc === "pier_circ") tid = "CR-01";\n'
-        '    else if (sc === "pile_cap") tid = "PL-01";\n'
-        '    else if (sc === "open_footing") tid = "OF-01";\n'
-        '    else if (sc === "well_caisson") tid = "WL-01";\n'
-        '    else if (sc === "abutment") tid = c.is_piled_abut ? "AB-02" : "AB-01";\n'
-        '    else if (sc === "solid_slab") tid = (bc === "deck_slab" || bc === "psci_deck") ? "SL-06" : "SL-01";\n'
-        '    else if (sc === "cross_girder") tid = bc === "cross_girder_int" ? "CG-03" : "CG-01";\n'
-        '    else if (sc === "tbeam_3g") tid = "TB-01";\n'
-        '    else if (sc === "psci_girder") tid = "PI-01";\n'
-        '    else if (sc === "psc_box_1cell") tid = "PB-01";\n'
-        '    else if (sc === "box_2cell") tid = "BX-01";\n'
-        "    if (tid) {\n"
-        "      const hit = BUILTIN_CATALOG.find(t => t && t.id === tid);\n"
-        "      if (hit) return JSON.parse(JSON.stringify(hit));\n"
-        "    }\n"
-        "    const defHit = BUILTIN_CATALOG.find(t => t && t.studioComp === (sc || \"tbeam_3g\") && t.isDefault)\n"
-        "      || BUILTIN_CATALOG.find(t => t && t.studioComp === (sc || \"tbeam_3g\"))\n"
-        "      || BUILTIN_CATALOG[0];\n"
-        "    return JSON.parse(JSON.stringify(defHit));\n"
-        "  }\n"
         "  root.DL_REBAR_BUILTIN_CATALOG = BUILTIN_CATALOG;\n"
         "  root.DL_REBAR_LEGACY_ALIASES = LEGACY_ALIASES;\n"
-        "  root.DL_REBAR_PRIMARY_DEFAULT_IDS = PRIMARY_DEFAULT_IDS;\n"
-        "  root.DL_REBAR_RESOLVE_ACTIVE_DEFAULT = resolveActiveDefaultTemplate;\n"
         '  if (typeof module !== "undefined" && module.exports) {\n'
-        "    module.exports = { BUILTIN_CATALOG, LEGACY_ALIASES, PRIMARY_DEFAULT_IDS, resolveActiveDefaultTemplate };\n"
+        "    module.exports = { BUILTIN_CATALOG, LEGACY_ALIASES };\n"
         "  }\n"
         '})(typeof window !== "undefined" ? window : globalThis);\n'
     )

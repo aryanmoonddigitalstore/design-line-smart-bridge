@@ -63,25 +63,21 @@ def _slug(s: str, max_len: int = 38) -> str:
 
 
 def _ensure_composer_layers(doc: Any) -> None:
-    doc.header["$LWDISPLAY"] = 0
     extra_layers = [
-        ("BORDER", 7, 25),
-        ("TITLE_BLOCK", 7, 20),
-        ("VIEWPORT_FRAME", 7, 18),
-        ("VIEWPORT_HDR", 4, 20),
-        ("ZONE_GRID", 7, 13),
-        ("NORTH_ARROW", 4, 20),
-        ("DIM_LINE", 3, 15),
+        ("BORDER", 7, 35, 0x0F172A),
+        ("TITLE_BLOCK", 7, 25, 0x0F172A),
+        ("VIEWPORT_FRAME", 252, 18, 0x64748B),
+        ("VIEWPORT_HDR", 140, 20, 0x334155),
+        ("ZONE_GRID", 253, 13, 0x94A3B8),
+        ("NORTH_ARROW", 5, 25, 0x1D4ED8),
     ]
-    for lname, col, lw in extra_layers:
+    for lname, col, lw, rgb in extra_layers:
         if lname not in doc.layers:
             ly = doc.layers.add(lname, color=col, lineweight=lw)
         else:
             ly = doc.layers.get(lname)
-            ly.dxf.color = col
-            ly.dxf.lineweight = lw
         try:
-            ly.dxf.discard("true_color")
+            ly.rgb = ((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255)
         except Exception:
             pass
 
@@ -1075,9 +1071,6 @@ def compose_custom_sheet_dxf(
             if right_tag:
                 _add_txt(msp, right_tag, bx1 - 2.4, by1 - 0.5 * hdr_h, th_hdr * 0.85, "DIM_LINE", TextEntityAlignment.MIDDLE_RIGHT)
 
-    from app.cad_style_ssot import enforce_cad_dxf_standards
-
-    enforce_cad_dxf_standards(doc)
     aud = doc.audit()
     ts = int(time.time())
     uid = uuid.uuid4().hex[:5]

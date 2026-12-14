@@ -23,7 +23,6 @@ from typing import Any
 import ezdxf
 from ezdxf.enums import TextEntityAlignment
 
-from app.cad_style_ssot import enforce_cad_dxf_standards
 from app.components.cad_native_primitives import (
     BULGE_90_CCW,
     BULGE_90_CW,
@@ -31,7 +30,6 @@ from app.components.cad_native_primitives import (
     BULGE_180_CW,
     SHEET_H,
     SHEET_W,
-    cad_bar_range,
     cad_bot_xloop_single_pl,
     cad_callout_bubble,
     cad_circle,
@@ -1474,7 +1472,6 @@ def generate_3d_model_dxf(spec: dict[str, Any], out_path: Path) -> Path:
         for pts in g["polylines_raw_mm"]:
             msp.add_polyline3d(pts, dxfattribs={"layer": ly})
 
-    enforce_cad_dxf_standards(doc)
     doc.saveas(str(out_path))
     return out_path
 
@@ -1879,7 +1876,6 @@ def generate_sheet01_concrete_dimensions(spec: dict[str, Any], out_path: Path) -
     for i, ln in enumerate(notes):
         cad_text(msp, ln, nx, ny - 8.5 - i * 6.4, h=2.05, layer="TEXT_NOTE")
 
-    enforce_cad_dxf_standards(doc)
     doc.saveas(str(out_path))
     return out_path
 
@@ -2055,7 +2051,7 @@ def _draw_rf_section_single_polylines(msp, spec: dict[str, Any], cx: float, y0: 
     b1_half_in_mm = max(spec["bw_mid"] / 2.0, (bf_t / 2.0 - cov) - (0.95 / max(1e-4, sc)))
     b1_xs = [cx + x_mm * sc for x_mm in _b1_lateral_offsets_mm(b1_half_in_mm, spec["bw_mid"] / 2.0 - cov, bv["b1"]["count"])]
     for bx in b1_xs:
-        cad_dot(msp, bx, y_d_top - 0.72, r=0.44, layer="REBAR_MAIN")
+        cad_dot(msp, bx, y_d_top - 0.72, r=0.46, layer="REBAR_MAIN")
     nc1 = max(2, bv["c1"]["count_per_side"])
     c1_ts = _c1_progressive_t_values(nc1)
     c1_pts_r: list[tuple[float, float]] = []
@@ -2091,7 +2087,7 @@ def _draw_rf_section_single_polylines(msp, spec: dict[str, Any], cx: float, y0: 
     # 5. Bottom main g1 (2+2+2=6) & j-loop & EXACT Ref-matched k1a (A-A / B-B) & k1 (C-C / D-D)!
     g1_xs = [cx + x_mm * sc for x_mm in _g1_lateral_offsets_mm(bf_b / 2.0 - cov, spec["bw_mid"] / 2.0 - cov, bv["g1"]["count"])]
     for bx in g1_xs:
-        cad_dot(msp, bx, y0 + cov * sc + 0.72, r=0.45, layer="REBAR_MAIN")
+        cad_dot(msp, bx, y0 + cov * sc + 0.72, r=0.50, layer="REBAR_MAIN")
 
     k1_pts_r: list[tuple[float, float]] = []
     k1_pts_l: list[tuple[float, float]] = []
@@ -2329,13 +2325,13 @@ def generate_sheet02_reinforcement_details(spec: dict[str, Any], out_path: Path)
     y_k_mid_el = 0.5 * (y_k_hi_el + y_k_lo_el)
 
     for yl in (y_b1_el, y_c1_el, y_g1_el):
-        cad_pl(msp, [(x0 + 1.0, yl), (x0 + w_h, yl)], layer="REBAR_MAIN")
+        cad_pl(msp, [(x0 + 1.0, yl), (x0 + w_h, yl)], layer="REBAR_MAIN", const_width=0.22)
     # h1 (thick end-block + taper + 600mm lap) vs i1 (full half-span straight web)
-    cad_pl(msp, [(x0 + 1.0, y_h1_rep), (x_k1a_end, y_h1_rep)], layer="REBAR_MAIN")
-    cad_pl(msp, [(x0 + 1.0, y_i1_rep), (x0 + w_h, y_i1_rep)], layer="REBAR_MAIN")
+    cad_pl(msp, [(x0 + 1.0, y_h1_rep), (x_k1a_end, y_h1_rep)], layer="REBAR_MAIN", const_width=0.26)
+    cad_pl(msp, [(x0 + 1.0, y_i1_rep), (x0 + w_h, y_i1_rep)], layer="REBAR_MAIN", const_width=0.26)
     # k1a (end-block to z2+600) & k1 (z2-600 to mid-span)
-    cad_pl(msp, [(x0 + 1.0, y_k_mid_el + 0.4), (x_k1a_end, y_k_mid_el + 0.4)], layer="REBAR_MAIN")
-    cad_pl(msp, [(x_k1_start, y_k_mid_el - 0.5), (x0 + w_h, y_k_mid_el - 0.5)], layer="REBAR_MAIN")
+    cad_pl(msp, [(x0 + 1.0, y_k_mid_el + 0.4), (x_k1a_end, y_k_mid_el + 0.4)], layer="REBAR_MAIN", const_width=0.22)
+    cad_pl(msp, [(x_k1_start, y_k_mid_el - 0.5), (x0 + w_h, y_k_mid_el - 0.5)], layer="REBAR_MAIN", const_width=0.22)
     cad_line(msp, x_z3, y_e0, x_z3, y_e0 + h_e, layer="CONC_HIDDEN")
 
     # K-185 Horizontal Distribution Tracks (EVERY arrow has perpendicular stop tick |!) & Sleek 0.34mm Rep Bars
@@ -2527,9 +2523,9 @@ def generate_sheet02_reinforcement_details(spec: dict[str, Any], out_path: Path)
 
     # 2 Continuous Heavy Transverse END CROSS GIRDER Main Bars + Int-XG Transverse Bar (EXACT Match to Ref Image 7!)
     xg_bar_off = max(0.9, (xb_r - xb_l) * 0.22)
-    cad_pl(msp, [(xb_l + xg_bar_off, y_wp - hp_e - xg_ext), (xb_l + xg_bar_off, y_wp + hp_e + xg_ext)], layer="REBAR_MAIN")
-    cad_pl(msp, [(xb_r - xg_bar_off, y_wp - hp_e - xg_ext), (xb_r - xg_bar_off, y_wp + hp_e + xg_ext)], layer="REBAR_MAIN")
-    cad_pl(msp, [(x_ix_l + max(0.8, (x0 + w_h - x_ix_l) * 0.42), y_wp - hp_e - xg_ext * 0.85), (x_ix_l + max(0.8, (x0 + w_h - x_ix_l) * 0.42), y_wp + hp_e + xg_ext * 0.85)], layer="REBAR_MAIN")
+    cad_pl(msp, [(xb_l + xg_bar_off, y_wp - hp_e - xg_ext), (xb_l + xg_bar_off, y_wp + hp_e + xg_ext)], layer="REBAR_MAIN", const_width=0.28)
+    cad_pl(msp, [(xb_r - xg_bar_off, y_wp - hp_e - xg_ext), (xb_r - xg_bar_off, y_wp + hp_e + xg_ext)], layer="REBAR_MAIN", const_width=0.28)
+    cad_pl(msp, [(x_ix_l + max(0.8, (x0 + w_h - x_ix_l) * 0.42), y_wp - hp_e - xg_ext * 0.85), (x_ix_l + max(0.8, (x0 + w_h - x_ix_l) * 0.42), y_wp + hp_e + xg_ext * 0.85)], layer="REBAR_MAIN", const_width=0.26)
 
     # Outer Cranked h1 Bars with EXACT 0.000-deg-kink tangent circular corner & hook bends + Inner Straight i1 Bars!
     y_h1_o = hp_e - max(0.95, spec["cover_mm"] * sc_e * 1.15)
@@ -2570,9 +2566,6 @@ def generate_sheet02_reinforcement_details(spec: dict[str, Any], out_path: Path)
     cad_dim_h(msp, x0, x_z1, y_wp - hp_e - 15.0, y_wp - hp_e, f"{int(z1)}", h=1.7)
     cad_dim_h(msp, x_z1, x_z2, y_wp - hp_e - 15.0, y_wp - hp_e, f"{int(spec['L_taper'])}", h=1.7)
     cad_dim_h(msp, x_z2, x_k1a_end, y_wp - hp_e - 15.0, y_wp - hp_e, f"{int(lap_k)}", h=1.50)
-    # IS:2502 Bar Distribution Range paths along Web Half Plan (h1 end/taper zone + i1 mid-span web)
-    cad_bar_range(msp, (x_h1_end, y_wp), (x_k1a_end, y_wp), (x_h1_t1, y_wp), label="", is_crossing=True)
-    cad_bar_range(msp, (x_k1a_end + 1.5, y_wp), (x0 + w_h - 1.5, y_wp), (x_i1_w1, y_wp), label="", is_crossing=True)
     cad_title_underlined(msp, "HALF PLAN SHOWING WEB REINF. DETAILS OF LONGITUDINAL GIRDER", "(SCALE 1:75)", x0 + w_h / 2.0, y_wp - hp_e - 27.5, h=2.5)
 
     # --- VIEW 3: HALF PLAN BOTTOM FLANGE (K-185 + K-189 + NON-OVERLAPPING PACKED BUBBLES + NATIVE DIMS!) ---
@@ -2583,7 +2576,7 @@ def generate_sheet02_reinforcement_details(spec: dict[str, Any], out_path: Path)
     for sgn in (-1, 1):
         cad_pl(msp, [(x_z1, y_bp + sgn * hp_b), (x_z2, y_bp + sgn * hp_w), (x0 + w_h, y_bp + sgn * hp_w)], layer="CONC_HIDDEN")
     for offs in (-0.82, -0.48, -0.16, 0.16, 0.48, 0.82):
-        cad_pl(msp, [(x0 + 1.0, y_bp + offs * hp_b), (x0 + w_h, y_bp + offs * hp_b)], layer="REBAR_MAIN")
+        cad_pl(msp, [(x0 + 1.0, y_bp + offs * hp_b), (x0 + w_h, y_bp + offs * hp_b)], layer="REBAR_MAIN", const_width=0.20)
     cad_k185_dist_track(msp, y_bp, [x_z1, x_z2, x_z3, x0 + w_h])
     xr_bp_j3, xr_bp_j2, xr_bp_j1 = 0.5 * (x_z1 + x_z2), 0.5 * (x_z2 + x_z3), x_z3 + 0.36 * (x0 + w_h - x_z3)
     for xr in (xr_bp_j3, xr_bp_j2, xr_bp_j1):
@@ -2692,7 +2685,6 @@ def generate_sheet02_reinforcement_details(spec: dict[str, Any], out_path: Path)
     )):
         cad_text(msp, ln, tx0, ny - 6.5 - i * 6.4, h=1.65, layer="TEXT_NOTE")
 
-    enforce_cad_dxf_standards(doc)
     doc.saveas(str(out_path))
     return out_path
 
@@ -2841,11 +2833,11 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
     cad_circle(msp, x_org, y_org, 1.55, layer="CALLOUT_BUBBLE")
     cad_line(msp, x_org - 10.5, y_org, x_org + 3.5, y_org, layer="CENTERLINE")
     cad_line(msp, x_org, y_org - 3.5, x_org, y_org + 10.5, layer="CENTERLINE")
-    # Crisp <- X arrow pointing LEFT & ^ Y arrow pointing UP (const_width=0.0, off TEXT_TITLE)
-    cad_pl(msp, [(x_org - 4.5, y_org), (x_org - 8.2, y_org)], layer="REBAR_MAIN")
+    # Thick <- X arrow pointing LEFT & thick ^ Y arrow pointing UP
+    cad_pl(msp, [(x_org - 4.5, y_org), (x_org - 8.2, y_org)], layer="TEXT_TITLE", const_width=0.55)
     cad_solid_tri(msp, [(x_org - 10.6, y_org), (x_org - 7.8, y_org + 0.72), (x_org - 7.8, y_org - 0.72)], layer="TEXT_TITLE")
     cad_text(msp, "X", x_org - 6.8, y_org + 2.2, h=1.85, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_pl(msp, [(x_org, y_org + 4.5), (x_org, y_org + 8.2)], layer="REBAR_MAIN")
+    cad_pl(msp, [(x_org, y_org + 4.5), (x_org, y_org + 8.2)], layer="TEXT_TITLE", const_width=0.55)
     cad_solid_tri(msp, [(x_org, y_org + 10.6), (x_org - 0.72, y_org + 7.8), (x_org + 0.72, y_org + 7.8)], layer="TEXT_TITLE")
     cad_text(msp, "Y", x_org + 2.6, y_org + 8.2, h=1.85, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
 
@@ -3083,10 +3075,10 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
     x_zax = x_pr_b + 4.4 + len(upper_nos) * 3.7 + 7.0
     cad_circle(msp, x_zax, y_pc, 1.35, layer="CALLOUT_BUBBLE")
     cad_line(msp, x_zax, y_pc - 7.5, x_zax, y_pc + 7.5, layer="CENTERLINE")
-    cad_pl(msp, [(x_zax, y_pc + 2.4), (x_zax, y_pc + 5.6)], layer="REBAR_MAIN")
+    cad_pl(msp, [(x_zax, y_pc + 2.4), (x_zax, y_pc + 5.6)], layer="TEXT_TITLE", const_width=0.50)
     cad_solid_tri(msp, [(x_zax, y_pc + 7.6), (x_zax - 0.65, y_pc + 5.2), (x_zax + 0.65, y_pc + 5.2)], layer="TEXT_TITLE")
     cad_text(msp, "(+)Z", x_zax, y_pc + 9.2, h=1.55, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
-    cad_pl(msp, [(x_zax, y_pc - 2.4), (x_zax, y_pc - 5.6)], layer="REBAR_MAIN")
+    cad_pl(msp, [(x_zax, y_pc - 2.4), (x_zax, y_pc - 5.6)], layer="TEXT_TITLE", const_width=0.50)
     cad_solid_tri(msp, [(x_zax, y_pc - 7.6), (x_zax - 0.65, y_pc - 5.2), (x_zax + 0.65, y_pc - 5.2)], layer="TEXT_TITLE")
     cad_text(msp, "(-)Z", x_zax, y_pc - 9.2, h=1.55, layer="TEXT_TITLE", align=TextEntityAlignment.MIDDLE_CENTER)
     cad_title_underlined(msp, "CABLE PROFILE IN PLAN", "(SCALE 1:50)", x0 + w_h / 2.0, y_pc - hp_top - xg_ext_c - 10.5, h=2.55)
@@ -3123,7 +3115,7 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
             if is_end:
                 cad_rect(msp, cx_c - pl_half_s, cy_c - pl_half_s, 2.0 * pl_half_s, 2.0 * pl_half_s, layer="PT_ANCHOR")
             cad_circle(msp, cx_c, cy_c, min(1.7, pl_half_s * 0.52), layer="PT_ANCHOR")
-            cad_dot(msp, cx_c, cy_c, r=min(0.45, pl_half_s * 0.25), layer="PT_CABLE")
+            cad_dot(msp, cx_c, cy_c, r=min(0.75, pl_half_s * 0.25), layer="PT_CABLE")
             if (is_end and cab["no"] >= 3) or ((not is_end) and cab["no"] >= 4):
                 cad_callout_bubble(msp, str(cab["no"]), x_bub_l, cy_c, cx_c, cy_c, r=2.1, arrow=True)
         edge_rem = int(round((spec["bw_end"] if is_end else spec["bf_bot"]) / 2.0 - z_p))
@@ -3216,8 +3208,8 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
         cad_line(msp, sx + 12.0, sy + wy, sx + 9.8, sy + wy + 1.5, layer="CALLOUT_BUBBLE")
     cad_circle(msp, sx, sy, 4.8, layer="PT_CABLE")
     for ang in range(0, 360, 60):
-        cad_dot(msp, sx + 2.2 * math.cos(math.radians(ang)), sy + 2.2 * math.sin(math.radians(ang)), r=0.42, layer="PT_CABLE")
-    cad_dot(msp, sx, sy, r=0.42, layer="PT_CABLE")
+        cad_dot(msp, sx + 2.2 * math.cos(math.radians(ang)), sy + 2.2 * math.sin(math.radians(ang)), r=0.5, layer="PT_CABLE")
+    cad_dot(msp, sx, sy, r=0.5, layer="PT_CABLE")
     cad_dim_v(msp, sy - 6.0, sy + 12.0, sx - 20.0, sx - 12.0, "150", h=1.75, left=True)
     cad_leader_arrow(msp, sx + 13.0, sy + 18.0, sx + 24.0, sy + 18.0, sx + 28.0, ["STIRRUPS"], h=1.7)
     cad_leader_arrow(msp, sx, sy + 4.8, sx, sy + 12.0, sx + 28.0, ["CABLE (HDPE DUCT)"], h=1.7)
@@ -3241,7 +3233,6 @@ def generate_sheet03_cable_profile(spec: dict[str, Any], out_path: Path) -> Path
     )):
         cad_text(msp, ln, nx, ny - 8.5 - i * 8.0, h=1.75, layer="TEXT_NOTE")
 
-    enforce_cad_dxf_standards(doc)
     doc.saveas(str(out_path))
     return out_path
 
@@ -3286,7 +3277,7 @@ def _draw_notched_anchor_plate_and_strands(msp, cx: float, cy: float, half_pl: f
     cad_pl(msp, pts, layer="PT_ANCHOR", close=True)
     r_cone = half_pl * 0.72
     cad_circle(msp, cx, cy, r_cone, layer="PT_ANCHOR")
-    r_dot = max(0.32, min(0.45, r_cone * 0.105))
+    r_dot = max(0.36, min(0.68, r_cone * 0.105))
     if n_strands >= 19:
         # Authentic 19T13 layout: 1 center + 6 inner ring + 12 outer ring = 19 strands!
         cad_dot(msp, cx, cy, r=r_dot, layer="PT_CABLE")
@@ -3362,19 +3353,20 @@ def _draw_trumpet_wedges_spiral_duct(
         h_tr.set_pattern_fill("ANSI31", scale=max(0.35, min(0.75, sc * 5.0)))
         h_tr.paths.add_polyline_path(shell, is_closed=True)
 
-    # 3. Clean parallel coaxial helical spiral coils (ISO BYLAYER lineweight, const_width=0.0!)
+    # 3. Bold parallel coaxial helical spiral coils (front turns = const_width LWPOLYLINE, ZERO SOLID bowties!)
     sp_len = min(float(sp["length"]) * sc, max(16.0, (x_duct_end - x_plate) * 0.56))
     sp_r = min(float(sp["coil_od"]) * 0.5 * sc, pl_h * 1.12)
     n_t = max(5, int(sp["turns"]))
     s0 = max(2.2, wall_t * 1.6)
     pitch_s = sp_len / n_t
+    coil_w = max(0.55, min(1.05, pitch_s * 0.24))
     back_pts = []
     for k in range(n_t):
         sA = s0 + k * pitch_s
         sM = sA + 0.52 * pitch_s
         sB = sA + pitch_s
-        # Front helical rod on REBAR_STIRRUP (const_width=0.0)
-        cad_pl(msp, [_pt(sA, -sp_r), _pt(sM, +sp_r)], layer="REBAR_STIRRUP")
+        # Front thick helical rod (clean parallel width via const_width!)
+        cad_pl(msp, [_pt(sA, -sp_r), _pt(sM, +sp_r)], layer="REBAR_STIRRUP", const_width=coil_w)
         # Back thin return rod
         back_pts.extend([_pt(sM, +sp_r), _pt(sB, -sp_r)])
     if back_pts:
@@ -3628,13 +3620,8 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
     y_b5_bot = y0_top + b5["y_bot"] * sc_eb
     for x5 in x5_aa:
         cad_pl(msp, [(x5, y_b5_bot), (x5, y_b5_top)], layer="REBAR_STIRRUP")
-        cad_dot(msp, x5, y_b5_top, r=0.44, layer="REBAR_MAIN")
-        cad_dot(msp, x5, y_b5_bot, r=0.44, layer="REBAR_MAIN")
-    # IS:2502 Bar Distribution Range paths on Section A-A End Block bursting bars 1..5
-    if len(x5_aa) >= 2:
-        cad_bar_range(msp, (x5_aa[0], y_b5_top - 3.4), (x5_aa[-1], y_b5_top - 3.4), (x5_aa[-1], y_b5_top - 3.4), label="", is_crossing=False)
-    cad_bar_range(msp, (x_b1 - 1.1, y_bar_bot), (x_b1 - 1.1, y_bar_top), (x_b1 - 1.1, 0.5 * (y_bar_bot + y_bar_top)), label="", is_crossing=False)
-    cad_bar_range(msp, (x_b4 + 1.4, y_bar4_bot), (x_b4 + 1.4, y_bar3_top), (x_b4 + 1.4, 0.5 * (y_bar4_bot + y_bar3_top)), label="", is_crossing=False)
+        cad_dot(msp, x5, y_b5_top, r=0.62, layer="REBAR_MAIN")
+        cad_dot(msp, x5, y_b5_bot, r=0.62, layer="REBAR_MAIN")
 
     # Bar 2 (upper cones 3..n) & Bar 2a (lower twin cones 1 & 2): HORIZONTAL INCLINED CONFINEMENT U-BARS hugging TOP & BOTTOM of EVERY SPIRAL!
     sp_r_eb = min(float(sp["coil_od"]) * 0.5 * sc_eb, pl_h_eb * 1.12)
@@ -3651,14 +3638,12 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
         for sgn_y in (+1.0, -1.0):
             y_s = ay + sgn_y * (sp_r_eb + 0.95)
             y_e = y_s - (x2_e_aa - x2_s_aa) * math.tan(ang_r)
-            cad_pl(msp, [(x2_s_aa, y_s), (x2_e_aa, y_e)], layer="REBAR_MAIN")
+            cad_pl(msp, [(x2_s_aa, y_s), (x2_e_aa, y_e)], layer="REBAR_MAIN", const_width=0.32)
             if cab["no"] >= 3:
                 bar2_ldr_ys.append(y_s - (x_ldr2 - x2_s_aa) * math.tan(ang_r))
             else:
                 xm_2a = x5_aa[min(5, len(x5_aa) - 1)]
                 bar2a_ldr_pts.append((xm_2a, y_s - (xm_2a - x2_s_aa) * math.tan(ang_r)))
-    if len(bar2_ldr_ys) >= 2:
-        cad_bar_range(msp, (x_ldr2, min(bar2_ldr_ys)), (x_ldr2, max(bar2_ldr_ys)), (x_ldr2, 0.5 * (min(bar2_ldr_ys) + max(bar2_ldr_ys))), label="", is_crossing=True)
 
     # 3 Layers of Mesh Type 'M1' — Exact slope-aware projection at EACH x_station_mm!
     # Complete full-height dots up to strictly below top-flange soffit, ZERO dot hitting any sloped magenta duct!
@@ -3671,7 +3656,7 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
         for ym in hy_layer:
             yd_aa = y0_top + ym * sc_eb
             if yd_aa <= y_m1_hi_aa + 0.2:
-                cad_dot(msp, mx + 0.65, yd_aa, r=0.42, layer="REBAR_MESH")
+                cad_dot(msp, mx + 0.65, yd_aa, r=0.55, layer="REBAR_MESH")
 
     # Cut markers B-B & C-C + All Section A-A Callouts (zero overlap on ANY depth D=1350..2800!)
     y_cut_b = y0_top + float(cables[-1]["y"][0]) * sc_eb + pl_h_eb + 8.0
@@ -3815,12 +3800,12 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
         cov_p = max(2.4, float(spec["cover_mm"]) * sc_plan)
         for sx in st_xs_p:
             cad_line(msp, bx + sx, by + cov_p, bx + sx, by + bh_p - cov_p, layer="CONC_HIDDEN")
-            cad_dot(msp, bx + sx, by + cov_p, r=0.44, layer="REBAR_MAIN")
-            cad_dot(msp, bx + sx, by + bh_p - cov_p, r=0.44, layer="REBAR_MAIN")
+            cad_dot(msp, bx + sx, by + cov_p, r=0.68, layer="REBAR_MAIN")
+            cad_dot(msp, bx + sx, by + bh_p - cov_p, r=0.68, layer="REBAR_MAIN")
 
-        # IS:2502 Bar Distribution Range for 2L-25 DIA STP. 7 NOS. (Bar 5)
+        # 7-arrow horizontal leader chain for 2L-25 DIA STP. 7 NOS.
         y_arr7 = yc_mid + (bh_p * 0.30 if not two_cones else 0.0)
-        cad_bar_range(msp, (bx + st_xs_p[0], y_arr7), (bx + st_xs_p[-1], y_arr7), (bx + st_xs_p[2], y_arr7), label="", is_crossing=False)
+        cad_line(msp, bx + st_xs_p[0], y_arr7, bx + st_xs_p[-1], y_arr7, layer="CALLOUT_BUBBLE")
         for sx in st_xs_p:
             cad_solid_tri(msp, [(bx + sx, y_arr7), (bx + sx - 1.5, y_arr7 + 0.32), (bx + sx - 1.5, y_arr7 - 0.32)], layer="CALLOUT_BUBBLE")
         cad_pl(msp, [(bx + st_xs_p[2], y_arr7), (bx + st_xs_p[2], by + bh_p + stub_h + 5.5), (bx + 18.0, by + bh_p + stub_h + 5.5)], layer="CALLOUT_BUBBLE")
@@ -3859,11 +3844,9 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
                 y_1 = yc_mid + sgn_f * z1_p
                 y_1a = yc_mid + sgn_f * z1a_p
                 y_3 = yc_mid + sgn_f * (hw_2_p - 1.3)
-                cad_dot(msp, x1_p, y_1, r=0.44, layer="REBAR_MAIN")
-                cad_dot(msp, x1_p, y_1a, r=0.44, layer="REBAR_MAIN")
-                cad_dot(msp, x34_p, y_3, r=0.44, layer="REBAR_MAIN")
-            cad_bar_range(msp, (x1_p, yc_mid - z1_p), (x1_p, yc_mid + z1_p), (x1_p, yc_mid + z1_p), label="", is_crossing=True)
-            cad_bar_range(msp, (x34_p, yc_mid - (hw_2_p - 1.3)), (x34_p, yc_mid + (hw_2_p - 1.3)), (x34_p, yc_mid + (hw_2_p - 1.3)), label="", is_crossing=True)
+                cad_dot(msp, x1_p, y_1, r=0.72, layer="REBAR_MAIN")
+                cad_dot(msp, x1_p, y_1a, r=0.72, layer="REBAR_MAIN")
+                cad_dot(msp, x34_p, y_3, r=0.72, layer="REBAR_MAIN")
             # Stagger (1), (3), (1a) on 3 distinct Y-tiers so ZERO horizontal leader crosses another bubble circle!
             cad_callout_bubble(msp, "1", bx - 10.5, by + bh_p + 13.0, x1_p, yc_mid + z1_p, r=1.80, arrow=True)
             cad_callout_bubble(msp, "3", bx - 3.5, by + bh_p + 8.2, x34_p, yc_mid + hw_2_p - 1.3, r=1.80, arrow=True)
@@ -3877,13 +3860,11 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
             cad_callout_bubble(msp, "2a", bx + st_xs_p[3] - 2.6, by - stub_h - 5.5, bx + st_xs_p[3] - 2.6, y_2a_lo, r=1.85, arrow=True)
             # Bar 1 at front corners + 4 Nos Bar 4 (2 outer corners inside Bar 2a + 2 center between spirals)!
             for y_1 in (yc_mid - z1_p, yc_mid + z1_p):
-                cad_dot(msp, x1_p, y_1, r=0.44, layer="REBAR_MAIN")
+                cad_dot(msp, x1_p, y_1, r=0.72, layer="REBAR_MAIN")
             z4_in_p = max(2.2, abs(b4["z_list"][1]) * sc_plan)
             y4_list = [y_2a_lo + 1.4, yc_mid - z4_in_p, yc_mid + z4_in_p, y_2a_hi - 1.4]
             for y4 in y4_list:
-                cad_dot(msp, x34_p, y4, r=0.44, layer="REBAR_MAIN")
-            cad_bar_range(msp, (x1_p, yc_mid - z1_p), (x1_p, yc_mid + z1_p), (x1_p, yc_mid - z1_p), label="", is_crossing=True)
-            cad_bar_range(msp, (x34_p, y4_list[0]), (x34_p, y4_list[-1]), (x34_p, y4_list[-1]), label="", is_crossing=True)
+                cad_dot(msp, x34_p, y4, r=0.72, layer="REBAR_MAIN")
             cad_callout_bubble(msp, "1", x1_p, by - 7.8, x1_p, yc_mid - z1_p, r=1.80, arrow=True)
             cad_callout_bubble(msp, "4", x34_p, by + bh_p + 8.5, x34_p, y4_list[3], r=1.80, arrow=True)
             cad_callout_bubble(msp, "4", x34_p, by - 7.8, x34_p, y4_list[0], r=1.80, arrow=True)
@@ -3899,7 +3880,7 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
         for mx_off in m1_xs_p:
             cad_pl(msp, [(bx + mx_off, y_m1_p_lo), (bx + mx_off, y_m1_p_hi)], layer="REBAR_MESH")
             for xm_bar in hx_mm:
-                cad_dot(msp, bx + mx_off - 0.65, yc_mid + xm_bar * sc_plan, r=0.42, layer="REBAR_MESH")
+                cad_dot(msp, bx + mx_off - 0.65, yc_mid + xm_bar * sc_plan, r=0.58, layer="REBAR_MESH")
         # 3-prong MESH TYPE 'M1' (IN 3 LAYERS) arrow + 20 DIA SPIRAL (TYP.) leader!
         y_m1_p = by + bh_p * 0.68
         cad_line(msp, bx + m1_xs_p[0] - 4.0, y_m1_p, bx + m1_xs_p[-1], y_m1_p, layer="CALLOUT_BUBBLE")
@@ -4063,13 +4044,14 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
     cad_title_underlined(msp, "CABLE SUPPORTING ARRANGEMENT", "(TYPICAL DETAIL · SCALE 1:20)", cs_cx + 12.0, cs_y0 - 9.5, h=1.85)
 
     # =========================================================================
-    # VIEW 7B: DETAIL OF SPIRAL (SMOOTH PARALLEL HELICAL COILS — ISO BYLAYER REBAR_STIRRUP, const_width=0.0!)
+    # VIEW 7B: DETAIL OF SPIRAL (SMOOTH PARALLEL HELICAL COILS — ZERO SOLID BOWTIES!)
     # =========================================================================
     sp_x0, sp_y0, sp_w, sp_h = 684.0, 96.0, 122.0, 52.0
     n_t = max(5, int(sp["turns"]))
     tw_s = sp_w / n_t
-    # Starting half-turn on left + all n_t parallel front coils on REBAR_STIRRUP + ending half-turn on right!
-    cad_pl(msp, [(sp_x0 - tw_s * 0.28, sp_y0 + sp_h * 0.50), (sp_x0, sp_y0 + sp_h)], layer="REBAR_STIRRUP")
+    coil_thk = max(1.6, min(2.4, tw_s * 0.18))
+    # Starting half-turn on left + all n_t thick parallel front coils + ending half-turn on right!
+    cad_pl(msp, [(sp_x0 - tw_s * 0.28, sp_y0 + sp_h * 0.50), (sp_x0, sp_y0 + sp_h)], layer="TEXT_TITLE", const_width=coil_thk)
     back_pts = []
     for i in range(n_t):
         xA = sp_x0 + i * tw_s
@@ -4077,13 +4059,13 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
         xB = sp_x0 + (i + 1.0) * tw_s
         # Back diagonal going down from top (xA) to bottom (xM)
         back_pts.extend([(xA, sp_y0 + sp_h), (xM, sp_y0)])
-        # Front parallel helical rod going UP from bottom (xM) to top (xB) on REBAR_STIRRUP (const_width=0.0)
-        cad_pl(msp, [(xM, sp_y0), (xB, sp_y0 + sp_h)], layer="REBAR_STIRRUP")
+        # Front thick parallel helical rod going UP from bottom (xM) to top (xB) — ZERO BOWTIE!
+        cad_pl(msp, [(xM, sp_y0), (xB, sp_y0 + sp_h)], layer="TEXT_TITLE", const_width=coil_thk)
         cad_dim_h(msp, xA, xB, sp_y0 + sp_h + 5.5, sp_y0 + sp_h, f"{int(sp['pitch'])}", h=1.25)
     # Ending half-turn on right
-    cad_pl(msp, [(sp_x0 + sp_w, sp_y0 + sp_h), (sp_x0 + sp_w + tw_s * 0.26, sp_y0 + sp_h * 0.50)], layer="REBAR_STIRRUP")
+    cad_pl(msp, [(sp_x0 + sp_w, sp_y0 + sp_h), (sp_x0 + sp_w + tw_s * 0.26, sp_y0 + sp_h * 0.50)], layer="CONC_OUTLINE")
     for k_b in range(0, len(back_pts), 2):
-        cad_line(msp, back_pts[k_b][0], back_pts[k_b][1], back_pts[k_b + 1][0], back_pts[k_b + 1][1], layer="CONC_HIDDEN")
+        cad_line(msp, back_pts[k_b][0], back_pts[k_b][1], back_pts[k_b + 1][0], back_pts[k_b + 1][1], layer="CONC_OUTLINE")
     cad_dim_h(msp, sp_x0, sp_x0 + sp_w, sp_y0 + sp_h + 12.5, sp_y0 + sp_h, f"{int(sp['length'])}", h=1.80)
     cad_dim_v(msp, sp_y0, sp_y0 + sp_h, sp_x0 - 8.5, sp_x0, f"{int(sp['coil_od'])}", h=1.80, left=True)
     cad_title_underlined(msp, f"DETAIL OF {sp['dia']} DIA SPIRAL ({sp['system']})", "(SCALE 1:7)", sp_x0 + sp_w / 2.0, sp_y0 - 14.0, h=2.25)
@@ -4137,7 +4119,6 @@ def generate_sheet04_end_block_details(spec: dict[str, Any], out_path: Path) -> 
         is_hdr = (i == 2)
         cad_text(msp, ln, nx, y_rz - i * 6.4, h=(1.65 if is_hdr else 1.40), layer=("TEXT_TITLE" if is_hdr else "TEXT_NOTE"))
 
-    enforce_cad_dxf_standards(doc)
     doc.saveas(str(out_path))
     return out_path
 
@@ -4166,7 +4147,7 @@ def render_dxf_white_png_and_pdf(dxf_path: Path, png_path: Path | None, pdf_path
         ax.set_facecolor("#ffffff")
         fig.patch.set_facecolor("#ffffff")
         ctx = RenderContext(doc)
-        cfg = Configuration(background_policy=BackgroundPolicy.WHITE, color_policy=ColorPolicy.COLOR, min_lineweight=0.10)
+        cfg = Configuration(background_policy=BackgroundPolicy.WHITE, color_policy=ColorPolicy.COLOR, min_lineweight=0.18)
         Frontend(ctx, MatplotlibBackend(ax), config=cfg).draw_layout(msp, finalize=True)
         ax.set_aspect("equal")
         ax.axis("off")

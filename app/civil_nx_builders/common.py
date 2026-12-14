@@ -235,7 +235,7 @@ class BridgeSpec:
     pier_cap_w_m: float = 2.10
     pier_cap_d_m: float = 1.25
     pier_fnd_kind: str = "pile"
-    pier_pile_dia_m: float = 1.20
+    pier_pile_dia_m: float = 1.00
     pier_pile_n_long: int = 2
     pier_pile_n_trans: int = 2
     pier_pile_len_m: float = 15.0
@@ -248,7 +248,7 @@ class BridgeSpec:
     pier_well_len_m: float = 15.0
     abut_stem_t_m: float = 0.95
     abut_fnd_kind: str = "pile"
-    abut_pile_dia_m: float = 1.20
+    abut_pile_dia_m: float = 1.00
     abut_pile_n_long: int = 2
     abut_pile_n_trans: int = 3
     abut_pile_len_m: float = 12.0
@@ -542,8 +542,7 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     _p_wall_t = _num(P.get("pierWallT"), 0.0) or (_p_pier_d if pier_type in ("wall", "hammer") else 0.0)
     pier_wall_t = _p_wall_t if _p_wall_t > 0.30 else _num(g3d_p0.get("stem_thk_m"), _num(res_pier.get("t"), 1.10))
     pier_cap_w = _num(g3d_p0.get("cap_w_m"), 2.10)
-    _p_cap_d = _num(P.get("capD"), 0.0)
-    pier_cap_d = _p_cap_d if 0.6 <= _p_cap_d <= 3.5 else _num(g3d_p0.get("cap_d_m"), 1.25)
+    pier_cap_d = _num(g3d_p0.get("cap_d_m"), 1.25)
 
     # Properly extract autoFound chosen key — NEVER stringify the whole autoFound dict (whose `list` always contains "pile10")!
     raw_auto_fnd = res.get("autoFound")
@@ -607,7 +606,7 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
         nt = max(2, int(math.ceil(n_c / float(nl))))
         return nl, nt
 
-    def _pile_dia_from_tag(tag: Any, default: float = 1.20) -> float:
+    def _pile_dia_from_tag(tag: Any, default: float = 1.00) -> float:
         m = re.search(r"pile(\d{2})", str(tag or "").lower())
         if m:
             cand = int(m.group(1)) / 10.0
@@ -716,7 +715,7 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     pier_fnd_kind = _resolve_fnd_kind(g3d_pf, res_pf, P.get("foundPier"), P.get("found"), auto_pier_str, fallback="pile")
 
     _p_pf_d = _num(P.get("pfD"), 0.0)
-    _g3d_pf_d = _num(g3d_pf.get("Dp"), _num(res_pf.get("Dp"), _pile_dia_from_tag(P.get("foundPier") or P.get("found") or auto_pier_str, 1.20)))
+    _g3d_pf_d = _num(g3d_pf.get("Dp"), _num(res_pf.get("Dp"), _pile_dia_from_tag(P.get("foundPier") or P.get("found") or auto_pier_str, 1.00)))
     # Only map pfD to bored pile diameter when kind == "pile"; when kind == "well", pfD is Well Outer Diameter!
     pier_pile_d = (_p_pf_d if 0.30 < _p_pf_d <= 3.0 else _g3d_pf_d) if pier_fnd_kind == "pile" else _g3d_pf_d
     _g3d_has_pgrid = (g3d_pf.get("n_long") is not None) or (g3d_pf.get("n_trans") is not None)
@@ -807,7 +806,7 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
     _p_ab_t = _num(P.get("abT"), 0.0) or _num(P.get("abutT"), 0.0)
     abut_stem_t = _p_ab_t if _p_ab_t > 0.30 else _num(g3d_a0.get("stem_thk_m"), _num(res_ab.get("ts"), 1.00 if h_gov > 7.5 else 0.95))
     _p_af_d = _num(P.get("afD"), 0.0)
-    _g3d_af_d = _num(g3d_af.get("Dp"), _num(res_af.get("Dp"), _pile_dia_from_tag(P.get("foundAbut") or P.get("found") or auto_abut_str, 1.20)))
+    _g3d_af_d = _num(g3d_af.get("Dp"), _num(res_af.get("Dp"), _pile_dia_from_tag(P.get("foundAbut") or P.get("found") or auto_abut_str, 1.00)))
     abut_pile_d = (_p_af_d if 0.30 < _p_af_d <= 3.0 else _g3d_af_d) if abut_fnd_kind == "pile" else _g3d_af_d
     _g3d_has_agrid = (g3d_af.get("n_long") is not None) or (g3d_af.get("n_trans") is not None)
     _res_af_n_unit = _num(res_af.get("n"), 0.0)
@@ -980,7 +979,7 @@ def parse_stage1_to_spec(payload: Stage1Payload) -> BridgeSpec:
                 _z_sl = _frl_p - float(_sp_l["D_total_m"])
             if _z_sr is None:
                 _z_sr = _frl_p - float(_sp_r["D_total_m"])
-            _cap_h_i = _p_cap_d if 0.6 <= _p_cap_d <= 3.5 else _num(_gp_i.get("cap_h_low_m") or _gp_i.get("cap_h_m"), pier_cap_d)
+            _cap_h_i = _num(_gp_i.get("cap_h_low_m") or _gp_i.get("cap_h_m"), pier_cap_d)
             _seat_i = resolve_pier_seat_geometry(
                 float(_z_sl),
                 float(_z_sr),

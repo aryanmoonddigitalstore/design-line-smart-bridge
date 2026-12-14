@@ -113,7 +113,7 @@ def test_shared_pier_and_abutment_serpentine_meshes_and_staggered_links(tmp_path
         for e in doc.modelspace().query("LWPOLYLINE"):
             if (e.dxf.layer or "").upper() == "REBAR_MESH":
                 serp_bulges += sum(1 for pt in e.get_points("xyseb") if abs(abs(pt[4]) - 1.0) < 0.05)
-        assert serp_bulges >= 8, f"Expected continuous serpentine S-bend mesh (bulge +-1.0) in {label}, got {serp_bulges}"
+        assert serp_bulges >= 10, f"Expected continuous serpentine S-bend mesh (bulge +-1.0) in {label}, got {serp_bulges}"
 
 
 def test_standard_gad_splate_4splices_and_end_jacking_xg(tmp_path: Path):

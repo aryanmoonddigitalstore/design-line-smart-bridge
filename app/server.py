@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import inspect
 import io
 import json
-import logging
 import os
 import re
 import socket
@@ -859,11 +857,6 @@ def get_presets() -> dict[str, Any]:
 
 @app.post("/api/stage2/run")
 def start_stage2_run(payload: Stage1Payload, request: Request) -> dict[str, Any]:
-    # MIDAS Stage-2 verification must NEVER accept or forward rebar-studio check_extra_fos
-    if isinstance(payload.P, dict):
-        payload.P.pop("check_extra_fos", None)
-    if isinstance(payload.overrides, dict):
-        payload.overrides.pop("check_extra_fos", None)
     job_id = uuid.uuid4().hex[:10]
     cloud_u = getattr(request.state, "cloud_user", None) if cloud_auth.is_cloud_mode() else None
     if cloud_auth.is_cloud_mode():
@@ -1220,11 +1213,7 @@ def api_rebar_studio_catalog() -> dict[str, Any]:
 
 
 @app.get("/api/rebar-studio/builtin-catalog")
-def api_rebar_studio_builtin_catalog(
-    studio_comp: str = "",
-    bridge_comp: str = "",
-    primary_only: bool = False,
-) -> dict[str, Any]:
+def api_rebar_studio_builtin_catalog(studio_comp: str = "", bridge_comp: str = "") -> dict[str, Any]:
     from app.rebar_builtin_catalog import (
         LEGACY_TEMPLATE_ALIASES,
         get_all_builtin_templates,
@@ -1237,15 +1226,7 @@ def api_rebar_studio_builtin_catalog(
         items = get_builtins_for_bridge_comp(bridge_comp)
     else:
         items = get_all_builtin_templates()
-    if primary_only:
-        items = [t for t in items if str(t.get("uiVisibility") or "") == "primary_default"]
-    return {
-        "ok": True,
-        "count": len(items),
-        "primary_only": bool(primary_only),
-        "templates": items,
-        "legacy_aliases": LEGACY_TEMPLATE_ALIASES,
-    }
+    return {"ok": True, "count": len(items), "templates": items, "legacy_aliases": LEGACY_TEMPLATE_ALIASES}
 
 
 @app.get("/api/rebar-studio/templates")
@@ -1304,7 +1285,7 @@ def api_rebar_studio_auto_optimize(payload: dict[str, Any]) -> dict[str, Any]:
     """Return reviewable Template / Bar-Dia / Spacing options from MIDAS NX segments (proposal-only by default!)."""
     try:
         from app.rebar_auto_optimizer import optimize_component_economical_rebar
-        return _forward_rebar_fos_call(optimize_component_economical_rebar, payload)
+        return optimize_component_economical_rebar(payload)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -1324,7 +1305,7 @@ def api_rebar_studio_auto_optimize_bridge(payload: dict[str, Any]) -> dict[str, 
     """Auto-optimize all applicable bridge RCC components from active MIDAS Civil NX run (standard templates untouched!)."""
     try:
         from app.rebar_auto_optimizer import optimize_bridge_rebar_from_midas
-        return _forward_rebar_fos_call(optimize_bridge_rebar_from_midas, payload)
+        return optimize_bridge_rebar_from_midas(payload)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -1344,7 +1325,7 @@ def api_rebar_studio_bar_decision_board(payload: dict[str, Any]) -> dict[str, An
     """One-place all-components bar-by-bar More/Less Steel Decision Board (v6.54.0 — K-175)."""
     try:
         from app.bar_steel_decision_engine import build_bridge_bar_decision_board
-        return _forward_rebar_fos_call(build_bridge_bar_decision_board, payload)
+        return build_bridge_bar_decision_board(payload or {})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -1389,7 +1370,7 @@ def api_rebar_studio_preview_bar_change(payload: dict[str, Any]) -> dict[str, An
     """Preview + live re-check an engineer's MANUAL bar change (dia / count-size / both) with IRC code warnings (v6.55.0 - K-176)."""
     try:
         from app.bar_steel_decision_engine import preview_bar_change
-        return _forward_rebar_fos_call(preview_bar_change, payload)
+        return preview_bar_change(payload or {})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -1497,260 +1478,6 @@ def api_export_template_bundle_zip(bundle_id: str) -> StreamingResponse:
         raise HTTPException(status_code=404, detail=str(exc))
 
 
-_SERVER_LOG = logging.getLogger("design_line.server")
-
-
-def _strip_check_extra_fos(payload: dict[str, Any] | None) -> dict[str, Any]:
-    """Ensure Report / BOQ / GAD / Handover / MIDAS routes NEVER accept or pass `check_extra_fos`."""
-    req = dict(payload or {})
-    req.pop("check_extra_fos", None)
-    if isinstance(req.get("P"), dict) and "check_extra_fos" in req["P"]:
-        p_copy = dict(req["P"])
-        p_copy.pop("check_extra_fos", None)
-        req["P"] = p_copy
-    if isinstance(req.get("options"), dict) and "check_extra_fos" in req["options"]:
-        opt_copy = dict(req["options"])
-        opt_copy.pop("check_extra_fos", None)
-        req["options"] = opt_copy
-    return req
-
-
-def _forward_rebar_fos_call(fn: Any, payload: dict[str, Any] | None) -> Any:
-    """Pass per-component `check_extra_fos` dict cleanly from request JSON into Rebar Studio checker/optimizer functions."""
-    req = dict(payload or {})
-    fos_raw = req.get("check_extra_fos")
-    if fos_raw is None and isinstance(req.get("options"), dict):
-        fos_raw = req["options"].get("check_extra_fos")
-    if isinstance(fos_raw, dict):
-        clean_map: dict[str, dict[str, float]] = {}
-        for comp_k, comp_v in fos_raw.items():
-            if not isinstance(comp_k, str) or not isinstance(comp_v, dict):
-                continue
-            entry: dict[str, float] = {}
-            for kind_k, kind_v in comp_v.items():
-                try:
-                    fv = float(kind_v)
-                    if fv == fv:  # non-NaN
-                        entry[str(kind_k)] = max(1.0, min(2.0, round(fv, 2)))
-                except (TypeError, ValueError):
-                    pass
-            if entry:
-                clean_map[comp_k.strip()] = entry
-        req["check_extra_fos"] = clean_map
-    elif fos_raw is not None:
-        req.pop("check_extra_fos", None)
-    try:
-        sig = inspect.signature(fn)
-        if "check_extra_fos" in sig.parameters and isinstance(req.get("check_extra_fos"), dict):
-            return fn(req, check_extra_fos=req["check_extra_fos"])
-    except Exception:
-        pass
-    return fn(req)
-
-
-def _summarize_bridge_from_payload(payload: dict[str, Any] | None) -> str:
-    """Build a concise, human+AI readable bridge spec string for DXF `$CUSTOMPROPERTY` & sidecars."""
-    if not isinstance(payload, dict) or not payload:
-        return ""
-    try:
-        from app.bridge_drawing_manifest import build_bridge_drawing_manifest
-
-        app_P = payload.get("P") if isinstance(payload.get("P"), dict) else {}
-        app_res = payload.get("res") if isinstance(payload.get("res"), dict) else {}
-        geo3d = payload.get("geometry_3d") if isinstance(payload.get("geometry_3d"), dict) else None
-        shapes = payload.get("component_shapes") if isinstance(payload.get("component_shapes"), dict) else None
-        if app_P or app_res or geo3d:
-            man = build_bridge_drawing_manifest(
-                app_P=app_P, app_res=app_res, geometry_3d=geo3d, component_shapes=shapes,
-            )
-            n_sp = int(man.get("n_spans") or 1)
-            spans = man.get("span_specs") or []
-            is_mixed = bool(man.get("is_mixed_superstructure"))
-            if is_mixed and spans:
-                sp_desc = " + ".join(f"{float(s['span_m']):g}m {s['family_label']}" for s in spans[:6])
-                head = f"{n_sp}-Span Mixed ({sp_desc})"
-            elif spans:
-                head = f"{n_sp}-Span ({float(spans[0]['span_m']):g}m {spans[0]['family_label']})"
-            else:
-                head = f"{n_sp}-Span Bridge"
-            parts = [head]
-            w_val = app_P.get("W") or app_P.get("deckW")
-            if w_val:
-                try:
-                    parts.append(f"W={float(w_val):g}m")
-                except Exception:
-                    pass
-            sp_prof = man.get("support_profiles") or {}
-            p_profs = sp_prof.get("pier_profiles") or sp_prof.get("abutment_profiles") or []
-            if p_profs:
-                fk = str(p_profs[0].get("found_kind") or "")
-                pdia = float(p_profs[0].get("pile_dia_mm") or 0.0)
-                if fk == "pile" and pdia > 0:
-                    parts.append(f"Pile Dia {pdia / 1000.0:g}m")
-                elif fk:
-                    parts.append(f"Fnd={fk.upper()}")
-            return ", ".join(parts)
-    except Exception:
-        pass
-    P = payload.get("P") if isinstance(payload.get("P"), dict) else payload
-    btype = str(P.get("type") or P.get("bridgeType") or P.get("preset_id") or "").strip()
-    tot = P.get("total") or P.get("span") or P.get("span_m")
-    w = P.get("W") or P.get("deckW") or P.get("width_m")
-    bits = [b for b in (btype.upper() if btype else "", f"L={tot}m" if tot else "", f"W={w}m" if w else "") if b]
-    return ", ".join(bits)
-
-
-def _parametric_snapshot_from_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
-    if not isinstance(payload, dict) or not payload:
-        return None
-    snap: dict[str, Any] = {}
-    for k in ("P", "component_shapes", "shape_cfg", "gad_components", "params", "sheet_id", "component"):
-        if payload.get(k) is not None:
-            snap[k] = payload[k]
-    return snap or None
-
-
-def _safe_enrich_dxf_file(
-    dxf_path: str | Path | None,
-    *,
-    sheet_id: str = "",
-    generator: str = "",
-    payload: dict[str, Any] | None = None,
-    write_sidecars: bool = True,
-) -> dict[str, Any] | None:
-    """Crash-safe K-259 DXF enrichment for on-disk `.dxf` exports (never breaks a download!)."""
-    if not dxf_path:
-        return None
-    try:
-        fp = Path(dxf_path)
-        if not fp.is_file():
-            return None
-        from app.dxf_ai_explainer import enrich_dxf_for_ai
-
-        return enrich_dxf_for_ai(
-            fp,
-            sheet_id=sheet_id or fp.stem,
-            generator=generator,
-            bridge_summary=_summarize_bridge_from_payload(payload),
-            parametric_inputs=_parametric_snapshot_from_payload(payload),
-            write_sidecars=write_sidecars,
-            save_dxf=True,
-        )
-    except Exception as exc:
-        _SERVER_LOG.warning("DXF AI enrichment skipped for %s: %s", dxf_path, exc)
-        return None
-
-
-def _safe_enrich_dxf_bytes(
-    raw_bytes: bytes,
-    *,
-    filename: str = "drawing.dxf",
-    sheet_id: str = "",
-    generator: str = "",
-    payload: dict[str, Any] | None = None,
-) -> bytes:
-    """Crash-safe K-259 DXF enrichment for streaming in-memory `.dxf` downloads."""
-    if not raw_bytes:
-        return raw_bytes
-    try:
-        from app.dxf_ai_explainer import enrich_dxf_bytes_for_ai
-
-        enriched, _ = enrich_dxf_bytes_for_ai(
-            raw_bytes,
-            filename=filename,
-            sheet_id=sheet_id or Path(filename or "drawing.dxf").stem,
-            generator=generator,
-            bridge_summary=_summarize_bridge_from_payload(payload),
-            parametric_inputs=_parametric_snapshot_from_payload(payload),
-        )
-        return enriched
-    except Exception as exc:
-        _SERVER_LOG.warning("DXF bytes AI enrichment skipped for %s: %s", filename, exc)
-        return raw_bytes
-
-
-def _safe_enrich_zip_file(zip_path: str | Path | None, *, payload: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    """Crash-safe K-259 ZIP enrichment adding enriched DXFs + sidecars + master index."""
-    if not zip_path:
-        return None
-    try:
-        zp = Path(zip_path)
-        if not zp.is_file():
-            return None
-        from app.dxf_ai_explainer import bundle_ai_guides_into_zip
-
-        return bundle_ai_guides_into_zip(
-            zp,
-            bridge_summary=_summarize_bridge_from_payload(payload),
-            parametric_inputs=_parametric_snapshot_from_payload(payload),
-        )
-    except Exception as exc:
-        _SERVER_LOG.warning("ZIP AI guide bundling skipped for %s: %s", zip_path, exc)
-        return None
-
-
-def _safe_enrich_zip_bytes(
-    raw_zip: bytes,
-    *,
-    zip_filename: str = "Bridge_CAD_Pack.zip",
-    payload: dict[str, Any] | None = None,
-) -> bytes:
-    """Crash-safe K-259 ZIP enrichment for streaming in-memory `.zip` downloads."""
-    if not raw_zip:
-        return raw_zip
-    try:
-        from app.dxf_ai_explainer import bundle_ai_guides_into_zip_bytes
-
-        enriched, _ = bundle_ai_guides_into_zip_bytes(
-            raw_zip,
-            zip_filename=zip_filename,
-            bridge_summary=_summarize_bridge_from_payload(payload),
-            parametric_inputs=_parametric_snapshot_from_payload(payload),
-        )
-        return enriched
-    except Exception as exc:
-        _SERVER_LOG.warning("ZIP bytes AI guide bundling skipped for %s: %s", zip_filename, exc)
-        return raw_zip
-
-
-def _resolve_allowed_dxf_path(raw_path: str) -> Path:
-    """Validate and resolve a requested DXF path strictly within `GENERATED_GFC_DIR` or `RUNS_DIR`."""
-    s = str(raw_path or "").strip()
-    if not s:
-        raise HTTPException(status_code=400, detail="dxf_path is empty.")
-    # Strip query string (e.g. `/gfc-sheets/StdGAD_.../SH01.dxf?t=123`)
-    s = s.split("?", 1)[0].strip()
-    if ".." in Path(s).parts:
-        raise HTTPException(status_code=400, detail="Path traversal is not permitted.")
-
-    cand: Path
-    if s.startswith("/gfc-sheets/"):
-        cand = GENERATED_GFC_DIR / s[len("/gfc-sheets/"):].lstrip("/\\")
-    elif s.startswith("/runs/"):
-        cand = RUNS_DIR / s[len("/runs/"):].lstrip("/\\")
-    else:
-        p0 = Path(s)
-        if p0.is_absolute():
-            cand = p0
-        else:
-            c_gfc = GENERATED_GFC_DIR / s.lstrip("/\\")
-            cand = c_gfc if c_gfc.is_file() else (RUNS_DIR / s.lstrip("/\\"))
-
-    try:
-        resolved = cand.resolve()
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid dxf_path: {exc}")
-
-    allowed_roots = (GENERATED_GFC_DIR.resolve(), RUNS_DIR.resolve())
-    if not any(root in resolved.parents for root in allowed_roots):
-        raise HTTPException(status_code=403, detail="Access denied: dxf_path must lie inside generated_gfc_sheets or runs directory.")
-    if resolved.suffix.lower() != ".dxf":
-        raise HTTPException(status_code=400, detail="Only .dxf files are supported.")
-    if not resolved.is_file():
-        raise HTTPException(status_code=404, detail=f"DXF file not found: {resolved.name}")
-    return resolved
-
-
 def _extract_export_overrides(p: dict[str, Any]) -> dict[str, Any]:
     """Extract overrides + live `component_shapes`/`shape_cfg`, `geometry_3d` & `rebar_cfgs` uniformly across all export routes."""
     ov = dict(p.get("overrides")) if isinstance(p.get("overrides"), dict) else {}
@@ -1835,7 +1562,6 @@ def api_psc_lgirder_export_sheet_dxf(payload: dict[str, Any]) -> StreamingRespon
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
             overrides=_extract_export_overrides(p),
         )
-        raw = _safe_enrich_dxf_bytes(raw, filename=fname, sheet_id=str(p.get("sheet_id") or ""), generator="psc_l_girder_parametric", payload=p)
         return StreamingResponse(
             io.BytesIO(raw),
             media_type="application/dxf",
@@ -1860,7 +1586,6 @@ def api_psc_lgirder_export_native_zip(payload: dict[str, Any]) -> StreamingRespo
             overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=fname, payload=p)
         return StreamingResponse(
             io.BytesIO(raw_zip),
             media_type="application/zip",
@@ -1906,7 +1631,6 @@ def api_cross_girder_export_sheet_dxf(payload: dict[str, Any]) -> StreamingRespo
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
             overrides=_extract_export_overrides(p),
         )
-        raw = _safe_enrich_dxf_bytes(raw, filename=fname, sheet_id=str(p.get("sheet_id") or ""), generator="psc_cross_girder_parametric", payload=p)
         return StreamingResponse(
             io.BytesIO(raw),
             media_type="application/dxf",
@@ -1931,7 +1655,6 @@ def api_cross_girder_export_native_zip(payload: dict[str, Any]) -> StreamingResp
             overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=fname, payload=p)
         return StreamingResponse(
             io.BytesIO(raw_zip),
             media_type="application/zip",
@@ -1977,7 +1700,6 @@ def api_solid_slab_export_sheet_dxf(payload: dict[str, Any]) -> StreamingRespons
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
             overrides=_extract_export_overrides(p),
         )
-        raw = _safe_enrich_dxf_bytes(raw, filename=fname, sheet_id=str(p.get("sheet_id") or ""), generator="psc_deck_slab_parametric", payload=p)
         return StreamingResponse(
             io.BytesIO(raw),
             media_type="application/dxf",
@@ -2002,7 +1724,6 @@ def api_solid_slab_export_native_zip(payload: dict[str, Any]) -> StreamingRespon
             overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=fname, payload=p)
         return StreamingResponse(
             io.BytesIO(raw_zip),
             media_type="application/zip",
@@ -2026,7 +1747,6 @@ def api_psc_superstructure_export_full_pack_zip(payload: dict[str, Any]) -> Stre
             overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=fname, payload=p)
         return StreamingResponse(
             io.BytesIO(raw_zip),
             media_type="application/zip",
@@ -2073,7 +1793,6 @@ def api_abutment_export_sheet_dxf(payload: dict[str, Any]) -> StreamingResponse:
             overrides=_extract_export_overrides(p),
             rebar_cfgs=p.get("rebar_cfgs") if isinstance(p.get("rebar_cfgs"), dict) else None,
         )
-        raw = _safe_enrich_dxf_bytes(raw, filename=fname, sheet_id=str(p.get("sheet_id") or ""), generator="psc_abutment_parametric", payload=p)
         return StreamingResponse(
             io.BytesIO(raw),
             media_type="application/dxf",
@@ -2099,7 +1818,6 @@ def api_abutment_export_native_zip(payload: dict[str, Any]) -> StreamingResponse
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
             rebar_cfgs=p.get("rebar_cfgs") if isinstance(p.get("rebar_cfgs"), dict) else None,
         )
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=fname, payload=p)
         return StreamingResponse(
             io.BytesIO(raw_zip),
             media_type="application/zip",
@@ -2141,7 +1859,6 @@ def api_psc_gad_bearings_export_sheet_dxf(payload: dict[str, Any]) -> StreamingR
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             overrides=_extract_export_overrides(p),
         )
-        raw = _safe_enrich_dxf_bytes(raw, filename=fname, sheet_id=str(p.get("sheet_id") or ""), generator="psc_gad_bearing_parametric", payload=p)
         return StreamingResponse(
             io.BytesIO(raw),
             media_type="application/dxf",
@@ -2164,7 +1881,6 @@ def api_psc_gad_bearings_export_native_zip(payload: dict[str, Any]) -> Streaming
             overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=fname, payload=p)
         return StreamingResponse(
             io.BytesIO(raw_zip),
             media_type="application/zip",
@@ -2179,7 +1895,7 @@ def api_psc_complete_bridge_export_15sheet_zip(payload: dict[str, Any]) -> Strea
     """Export ONE Master Consultant Submission Pack: ALL 5 Components (5×3D BIM + ALL 15 Named 2D AutoCAD R2018 DXFs + 124-Bar BBS CSV + Bearing Force Schedule)."""
     try:
         from app.component_template_bundle import export_complete_15sheet_psc_bridge_zip
-        p = _strip_check_extra_fos(payload)
+        p = payload or {}
         raw_cov_15 = p.get("cover_map") if isinstance(p.get("cover_map"), dict) else (p.get("cover") if isinstance(p.get("cover"), dict) else None)
         raw_zip, fname, _summary = export_complete_15sheet_psc_bridge_zip(
             app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
@@ -2189,7 +1905,6 @@ def api_psc_complete_bridge_export_15sheet_zip(payload: dict[str, Any]) -> Strea
             overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=fname, payload=p)
         return StreamingResponse(
             io.BytesIO(raw_zip),
             media_type="application/zip",
@@ -2276,7 +1991,6 @@ def api_composite_steel_export_sheet_dxf(payload: dict[str, Any]) -> StreamingRe
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
             overrides=_extract_export_overrides(p),
         )
-        raw = _safe_enrich_dxf_bytes(raw, filename=fname, sheet_id=str(p.get("sheet_id") or ""), generator="composite_steel_girder_parametric", payload=p)
         return StreamingResponse(io.BytesIO(raw), media_type="application/dxf", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2297,7 +2011,6 @@ def api_composite_steel_export_native_zip(payload: dict[str, Any]) -> StreamingR
             overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=fname, payload=p)
         return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2308,7 +2021,7 @@ def api_composite_steel_complete_bridge_export_zip(payload: dict[str, Any]) -> S
     """K-218: Export Complete Composite Steel Plate Girder Bridge Master Pack (Superstructure + Shared Pile/Open Abutment + Shared Wall Pier)."""
     try:
         from app.component_template_bundle import export_complete_composite_steel_bridge_zip
-        p = _strip_check_extra_fos(payload)
+        p = payload or {}
         raw_zip, fname, _s = export_complete_composite_steel_bridge_zip(
             app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
             app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
@@ -2316,7 +2029,6 @@ def api_composite_steel_complete_bridge_export_zip(payload: dict[str, Any]) -> S
             overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=fname, payload=p)
         return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2355,7 +2067,6 @@ def api_tbeam_export_sheet_dxf(payload: dict[str, Any]) -> StreamingResponse:
             live_cover=float(p["cover"]) if p.get("cover") is not None else None,
             overrides=_extract_export_overrides(p),
         )
-        raw = _safe_enrich_dxf_bytes(raw, filename=fname, sheet_id=str(p.get("sheet_id") or ""), generator="tbeam_girder_parametric", payload=p)
         return StreamingResponse(io.BytesIO(raw), media_type="application/dxf", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2376,7 +2087,6 @@ def api_tbeam_export_native_zip(payload: dict[str, Any]) -> StreamingResponse:
             overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=fname, payload=p)
         return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2387,7 +2097,7 @@ def api_tbeam_complete_bridge_export_zip(payload: dict[str, Any]) -> StreamingRe
     """K-217: Export Complete RCC T-Girder Bridge Pack (Superstructure + Elastomeric Bearing + Shared Pile/Open Abutment + Shared Wall Pier)."""
     try:
         from app.component_template_bundle import export_complete_tbeam_bridge_zip
-        p = _strip_check_extra_fos(payload)
+        p = payload or {}
         raw_zip, fname, _summary = export_complete_tbeam_bridge_zip(
             app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
             app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
@@ -2395,28 +2105,6 @@ def api_tbeam_complete_bridge_export_zip(payload: dict[str, Any]) -> StreamingRe
             overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=fname, payload=p)
-        return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-
-@app.post("/api/components/mixed_bridge/export-master-pack-zip")
-def api_mixed_bridge_complete_export_zip(payload: dict[str, Any]) -> StreamingResponse:
-    """v6.93.0: Export Manifest-Driven Mixed-Superstructure Complete Bridge Master Pack (.ZIP) with K-259 AI DXF Guides."""
-    try:
-        from app.component_template_bundle import export_complete_mixed_bridge_zip
-        p = _strip_check_extra_fos(payload)
-        raw_cov = p.get("cover_map") if isinstance(p.get("cover_map"), dict) else (p.get("cover") if isinstance(p.get("cover"), (dict, int, float)) else None)
-        raw_zip, fname, _summary = export_complete_mixed_bridge_zip(
-            app_P=p.get("P") if isinstance(p.get("P"), dict) else None,
-            app_res=p.get("res") if isinstance(p.get("res"), dict) else None,
-            live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
-            live_cover=raw_cov,
-            overrides=_extract_export_overrides(p),
-            include_white_pdfs=bool(p.get("include_white_pdfs", False)),
-        )
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=fname, payload=p)
         return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2434,7 +2122,6 @@ def api_elastomeric_bearing_export_dxf(payload: dict[str, Any]) -> StreamingResp
             live_params=p.get("params") if isinstance(p.get("params"), dict) else None,
             overrides=_extract_export_overrides(p),
         )
-        raw = _safe_enrich_dxf_bytes(raw, filename=fname, sheet_id=str(p.get("sheet_id") or ""), generator="elastomeric_bearing_parametric", payload=p)
         return StreamingResponse(io.BytesIO(raw), media_type="application/dxf", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2452,7 +2139,6 @@ def api_elastomeric_bearing_export_zip(payload: dict[str, Any]) -> StreamingResp
             overrides=_extract_export_overrides(p),
             include_white_pdfs=bool(p.get("include_white_pdfs", False)),
         )
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=fname, payload=p)
         return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2483,17 +2169,14 @@ def api_shared_substructure_export_dxf(sub_comp: str, payload: dict[str, Any]) -
                 mapped_sid, app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
                 live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs,
             )
-            gen_name = "pile_abutment_parametric"
         elif sub_comp in ("pile_pier", "pier_rect", "pier_circ", "pier_cap", "pile_cap"):
             mapped_sid = _map_pier_sheet_id_for_pile(sid, comp_id=sub_comp)
             raw, fname = export_pile_pier_single_dxf(
                 mapped_sid, app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
                 live_layers=live_layers, live_cover=live_cover, rebar_cfgs=rebar_cfgs, comp_id=sub_comp,
             )
-            gen_name = "pile_pier_parametric"
         else:
             raise ValueError(f"Unsupported shared component DXF export: {sub_comp}")
-        raw = _safe_enrich_dxf_bytes(raw, filename=fname, sheet_id=sid or sub_comp, generator=gen_name, payload=p)
         return StreamingResponse(io.BytesIO(raw), media_type="application/dxf", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2528,7 +2211,6 @@ def api_shared_substructure_export_zip(sub_comp: str, payload: dict[str, Any]) -
             )
         else:
             raise ValueError(f"Unsupported shared component ZIP export: {sub_comp}")
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=fname, payload=p)
         return StreamingResponse(io.BytesIO(raw_zip), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2646,16 +2328,11 @@ def api_stage3_raw_views_ai_compose(payload: dict[str, Any]) -> dict[str, Any]:
     """Dedicated drawing-composer AI: plain-language request -> DRAWING_SPEC -> final raw-view DXF (v6.55.2 - K-176.2)."""
     try:
         from app.raw_views_ai_composer import compose_from_request
-        req = _strip_check_extra_fos(payload)
+        req = dict(payload or {})
         req["out_dir"] = GENERATED_GFC_DIR
         res = compose_from_request(req)
         ts = int(time.time() * 1000)
         r0 = res.get("result") or {}
-        if r0.get("dxf_filename"):
-            dxf_fp = GENERATED_GFC_DIR / str(r0["dxf_filename"])
-            if _safe_enrich_dxf_file(dxf_fp, generator="raw_views_ai_composer", payload=req, write_sidecars=True):
-                r0["ai_guide_url"] = f"/gfc-sheets/{dxf_fp.stem}.ai_guide.json?t={ts}"
-                r0["ai_readme_url"] = f"/gfc-sheets/{dxf_fp.stem}.ai_edit_readme.md?t={ts}"
         for key in ("dxf_filename", "png_filename", "pdf_filename", "manifest_filename"):
             if r0.get(key):
                 r0[key.replace("_filename", "_url")] = f"/gfc-sheets/{r0[key]}?t={ts}"
@@ -2669,14 +2346,8 @@ def api_stage3_export_raw_3d_views_dxf(payload: dict[str, Any]) -> dict[str, Any
     """Export ALL raw 3D->2D orthographic + section views (plan / top / elevation / sections) of the ACTUAL 3D concrete into ONE DXF + view manifest (v6.55.0 - K-176)."""
     try:
         from app.bridge_3d_raw_views_exporter import export_raw_3d_views_dxf
-        req = _strip_check_extra_fos(payload)
-        res = export_raw_3d_views_dxf(req, out_dir=GENERATED_GFC_DIR, dpi=int(req.get("dpi") or 150))
+        res = export_raw_3d_views_dxf(payload or {}, out_dir=GENERATED_GFC_DIR, dpi=int(payload.get("dpi") or 150))
         ts = int(time.time() * 1000)
-        if res.get("dxf_filename"):
-            dxf_fp = GENERATED_GFC_DIR / str(res["dxf_filename"])
-            if _safe_enrich_dxf_file(dxf_fp, generator="bridge_3d_raw_views_exporter", payload=req, write_sidecars=True):
-                res["ai_guide_url"] = f"/gfc-sheets/{dxf_fp.stem}.ai_guide.json?t={ts}"
-                res["ai_readme_url"] = f"/gfc-sheets/{dxf_fp.stem}.ai_edit_readme.md?t={ts}"
         for key in ("dxf_filename", "png_filename", "pdf_filename", "manifest_filename"):
             if res.get(key):
                 res[key.replace("_filename", "_url")] = f"/gfc-sheets/{res[key]}?t={ts}"
@@ -2691,18 +2362,11 @@ def api_rebar_studio_export_dxf(payload: dict[str, Any]) -> StreamingResponse:
         from app.rebar_2d_gfc_dxf import build_synced_2d_multiview_dxf
         res = build_synced_2d_multiview_dxf(payload)
         cid = res["component"]
-        fname = f"{cid}_2d_multiview_gfc_rebar_and_bbs.dxf"
-        raw = _safe_enrich_dxf_bytes(
-            res["dxf_text"].encode("utf-8"),
-            filename=fname,
-            sheet_id=f"{cid}_2d_gfc",
-            generator="rebar_2d_gfc_dxf",
-            payload=payload,
-        )
+        raw = res["dxf_text"].encode("utf-8")
         return StreamingResponse(
             io.BytesIO(raw),
             media_type="application/dxf",
-            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+            headers={"Content-Disposition": f'attachment; filename="{cid}_2d_multiview_gfc_rebar_and_bbs.dxf"'},
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2713,18 +2377,11 @@ def api_rebar_studio_export_3d_dxf(payload: dict[str, Any]) -> StreamingResponse
     try:
         res = build_component_gfc_and_3d(payload)
         cid = res["component"]
-        fname = f"{cid}_3d_wireframe_rebar.dxf"
-        raw = _safe_enrich_dxf_bytes(
-            export_3d_wireframe_dxf(res).encode("utf-8"),
-            filename=fname,
-            sheet_id=f"{cid}_3d_rebar",
-            generator="rebar_studio_engine_3d",
-            payload=payload,
-        )
+        raw = export_3d_wireframe_dxf(res).encode("utf-8")
         return StreamingResponse(
             io.BytesIO(raw),
             media_type="application/dxf",
-            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+            headers={"Content-Disposition": f'attachment; filename="{cid}_3d_wireframe_rebar.dxf"'},
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2733,13 +2390,11 @@ def api_rebar_studio_export_3d_dxf(payload: dict[str, Any]) -> StreamingResponse
 @app.post("/api/rebar-studio/export-all-zip")
 def api_rebar_studio_export_all_zip(payload: dict[str, Any] | None = None) -> StreamingResponse:
     try:
-        zname = "Smart_Bridge_All_13_Components_GFC_DXF_and_BBS.zip"
         raw_zip = export_all_8_components_zip((payload or {}).get("overrides"))
-        raw_zip = _safe_enrich_zip_bytes(raw_zip, zip_filename=zname, payload=payload)
         return StreamingResponse(
             io.BytesIO(raw_zip),
             media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="{zname}"'},
+            headers={"Content-Disposition": 'attachment; filename="Smart_Bridge_All_13_Components_GFC_DXF_and_BBS.zip"'},
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2797,15 +2452,8 @@ def api_rebar_studio_export_sd_dxf(payload: dict[str, Any]) -> StreamingResponse
             fname = f"REINFORCEMENT_DETAILS_{sp_m}m_PSC_L_GIRDER_21LAYER.dxf"
         else:
             fname = f"REINFORCEMENT_DETAILS_{cid.upper()}_21LAYER.dxf"
-        raw_dxf = _safe_enrich_dxf_bytes(
-            res["dxf_bytes"],
-            filename=fname,
-            sheet_id=cid,
-            generator="rebar_autolisp_engine",
-            payload=payload,
-        )
         return StreamingResponse(
-            io.BytesIO(raw_dxf),
+            io.BytesIO(res["dxf_bytes"]),
             media_type="application/dxf",
             headers={"Content-Disposition": f'attachment; filename="{fname}"'},
         )
@@ -2866,7 +2514,6 @@ def api_stage3_psci_autolisp_pack(payload: dict[str, Any]) -> dict[str, Any]:
         pdf_p = GENERATED_GFC_DIR / f"{stem}_{theme.upper()}.pdf"
         lsp_p.write_text(res["lsp_text"], encoding="utf-8")
         dxf_p.write_bytes(res["dxf_bytes"])
-        _safe_enrich_dxf_file(dxf_p, sheet_id=stem, generator="rebar_autolisp_engine", payload=payload, write_sidecars=True)
         pdf_p.write_bytes(res["pdf_bytes"])
         return {
             "ok": True,
@@ -2913,7 +2560,6 @@ def api_stage3_bridge_autolisp_pack(payload: dict[str, Any]) -> dict[str, Any]:
         dxf_p = GENERATED_GFC_DIR / f"{stem}_21LAYER.dxf"
         lsp_p.write_text(res["lsp_text"], encoding="utf-8")
         dxf_p.write_bytes(res["dxf_bytes"])
-        _safe_enrich_dxf_file(dxf_p, sheet_id=stem, generator="rebar_autolisp_engine", payload=payload, write_sidecars=True)
         pdf_url = ""
         pdf_fname = ""
         if want_pdf and res.get("pdf_bytes"):
@@ -2935,7 +2581,6 @@ def api_stage3_bridge_autolisp_pack(payload: dict[str, Any]) -> dict[str, Any]:
                     zf.writestr(f"{st_i}_21LAYER.dxf", r_item["dxf_bytes"])
                     if r_item.get("pdf_bytes"):
                         zf.writestr(f"{st_i}_{theme.upper()}.pdf", r_item["pdf_bytes"])
-            _safe_enrich_zip_file(zip_p, payload=payload)
             zip_url = f"/gfc-sheets/{zip_fname}?t={ts}"
 
         return {
@@ -2995,15 +2640,12 @@ def api_stage3_modular_lsp_pack(payload: dict[str, Any]) -> dict[str, Any]:
         pdf_p = GENERATED_GFC_DIR / f"{stem}_{theme.upper()}.pdf"
         lsp_p.write_text(res["lsp_text"], encoding="utf-8")
         dxf_p.write_bytes(res["dxf_bytes"])
-        _safe_enrich_dxf_file(dxf_p, sheet_id=stem, generator="psc_15sheet_modular_lsp", payload=p_in, write_sidecars=True)
         if res.get("pdf_bytes"):
             pdf_p.write_bytes(res["pdf_bytes"])
         zip_url = zip_fname = ""
         if bool(p_in.get("export_all_zip", False)):
             zip_fname = f"3Tier_Modular_AutoLISP_Pack_{btype_tag}_{len_tag}.zip"
-            zip_p_mod = GENERATED_GFC_DIR / zip_fname
-            zip_p_mod.write_bytes(mlsp.build_pack_zip(ctx, theme=theme, pack=pack))
-            _safe_enrich_zip_file(zip_p_mod, payload=p_in)
+            (GENERATED_GFC_DIR / zip_fname).write_bytes(mlsp.build_pack_zip(ctx, theme=theme, pack=pack))
             zip_url = f"/gfc-sheets/{zip_fname}?t={ts}"
         return {
             "ok": True,
@@ -3150,11 +2792,6 @@ def api_stage3_slice_dxf(payload: dict[str, Any]) -> dict[str, Any]:
         from app.rebar_section_slicer_dxf import generate_on_demand_section_or_view_dxf
         res = generate_on_demand_section_or_view_dxf(payload, out_dir=GENERATED_GFC_DIR, dpi=200)
         ts = int(time.time() * 1000)
-        if res.get("dxf_filename"):
-            dxf_fp = GENERATED_GFC_DIR / str(res["dxf_filename"])
-            if _safe_enrich_dxf_file(dxf_fp, generator="rebar_section_slicer_dxf", payload=payload, write_sidecars=True):
-                res["ai_guide_url"] = f"/gfc-sheets/{dxf_fp.stem}.ai_guide.json?t={ts}"
-                res["ai_readme_url"] = f"/gfc-sheets/{dxf_fp.stem}.ai_edit_readme.md?t={ts}"
         res["preview_url"] = f"/gfc-sheets/{res['png_filename']}?t={ts}"
         res["dxf_url"] = f"/gfc-sheets/{res['dxf_filename']}?t={ts}"
         if res.get("pdf_filename"):
@@ -3167,17 +2804,12 @@ def api_stage3_slice_dxf(payload: dict[str, Any]) -> dict[str, Any]:
 @app.post("/api/stage3/gfc-preview")
 def api_stage3_gfc_preview(payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        req = _strip_check_extra_fos(payload)
-        sid = str(req.get("sheet_id") or "SH01").upper().strip()
-        res = generate_single_gfc_sheet(req, sheet_id=sid, out_dir=GENERATED_GFC_DIR, dpi=175)
+        sid = str(payload.get("sheet_id") or "SH01").upper().strip()
+        res = generate_single_gfc_sheet(payload, sheet_id=sid, out_dir=GENERATED_GFC_DIR, dpi=175)
         ts = int(time.time() * 1000)
         p_name = Path(res["png_path"]).name
-        d_path = Path(res["dxf_path"])
-        d_name = d_path.name
+        d_name = Path(res["dxf_path"]).name
         f_name = Path(res["pdf_path"]).name
-        if _safe_enrich_dxf_file(d_path, sheet_id=sid, generator="parametric_gfc_dxf_engine", payload=req, write_sidecars=True):
-            res["ai_guide_url"] = f"/gfc-sheets/{d_path.stem}.ai_guide.json?t={ts}"
-            res["ai_readme_url"] = f"/gfc-sheets/{d_path.stem}.ai_edit_readme.md?t={ts}"
         res["preview_url"] = f"/gfc-sheets/{p_name}?t={ts}"
         res["dxf_url"] = f"/gfc-sheets/{d_name}?t={ts}"
         res["pdf_url"] = f"/gfc-sheets/{f_name}?t={ts}"
@@ -3189,17 +2821,9 @@ def api_stage3_gfc_preview(payload: dict[str, Any]) -> dict[str, Any]:
 @app.post("/api/stage3/export-gfc-pack")
 def api_stage3_export_gfc_pack(payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        req = _strip_check_extra_fos(payload)
         sub = f"Pack_{int(time.time())}_{uuid.uuid4().hex[:6]}"
         pdir = GENERATED_GFC_DIR / sub
-        res = generate_complete_5sheet_gfc_pack(req, out_dir=pdir, dpi=180)
-        for s_item in res["sheets"]:
-            dxf_fp = pdir / str(s_item["dxf_filename"])
-            if _safe_enrich_dxf_file(dxf_fp, sheet_id=str(s_item.get("sheet_id") or dxf_fp.stem), generator="parametric_gfc_dxf_engine", payload=req, write_sidecars=True):
-                s_item["ai_guide_url"] = f"/gfc-sheets/{sub}/{dxf_fp.stem}.ai_guide.json"
-                s_item["ai_readme_url"] = f"/gfc-sheets/{sub}/{dxf_fp.stem}.ai_edit_readme.md"
-        if res.get("zip_filename"):
-            _safe_enrich_zip_file(pdir / str(res["zip_filename"]), payload=req)
+        res = generate_complete_5sheet_gfc_pack(payload, out_dir=pdir, dpi=180)
         res["zip_url"] = f"/gfc-sheets/{sub}/{res['zip_filename']}"
         res["csv_url"] = f"/gfc-sheets/{sub}/{Path(res['csv_path']).name}"
         for s_item in res["sheets"]:
@@ -3221,14 +2845,8 @@ def api_stage3_export_3d_bridge_dxf(payload: dict[str, Any]) -> dict[str, Any]:
     """Export Pure 3D Bridge AutoCAD R2018 `.dxf` (`Concrete-Only` OR `Concrete + Active Rebar`) + helper `.lsp`."""
     try:
         from app.bridge_3d_pure_dxf_exporter import export_pure_3d_bridge_dxf
-        req = _strip_check_extra_fos(payload)
-        res = export_pure_3d_bridge_dxf(req, out_dir=GENERATED_GFC_DIR)
+        res = export_pure_3d_bridge_dxf(payload, out_dir=GENERATED_GFC_DIR)
         ts = int(time.time() * 1000)
-        if res.get("dxf_filename"):
-            dxf_fp = GENERATED_GFC_DIR / str(res["dxf_filename"])
-            if _safe_enrich_dxf_file(dxf_fp, generator="bridge_3d_pure_dxf_exporter", payload=req, write_sidecars=True):
-                res["ai_guide_url"] = f"/gfc-sheets/{dxf_fp.stem}.ai_guide.json?t={ts}"
-                res["ai_readme_url"] = f"/gfc-sheets/{dxf_fp.stem}.ai_edit_readme.md?t={ts}"
         res["dxf_url"] = f"/gfc-sheets/{res['dxf_filename']}?t={ts}"
         res["preview_url"] = f"/gfc-sheets/{res['preview_png_filename']}?t={ts}"
         if res.get("lisp_filename"):
@@ -3243,17 +2861,11 @@ def api_stage3_export_handover_pack(payload: dict[str, Any], request: Request) -
     """Export Complete Bridge Handover Pack (.zip = 3D BIM .dxf + bridge_3d_handover.json + Complete MIDAS Analysis + Imported 3D .LSPs)."""
     try:
         from app.bridge_handover_exporter import export_complete_bridge_handover_pack
-        req_payload = _strip_check_extra_fos(payload)
+        req_payload = dict(payload or {})
         if cloud_auth.is_cloud_mode() and req_payload.get("run_id"):
             _check_run_access(str(req_payload["run_id"]), request)
         res = export_complete_bridge_handover_pack(req_payload, out_root=GENERATED_GFC_DIR)
         sub = res["sub_dir"]
-        sub_dir = GENERATED_GFC_DIR / sub
-        for dk in ("dxf_rebar_filename", "dxf_conc_filename"):
-            if res.get(dk):
-                _safe_enrich_dxf_file(sub_dir / str(res[dk]), generator="bridge_handover_exporter", payload=req_payload, write_sidecars=True)
-        if res.get("zip_filename"):
-            _safe_enrich_zip_file(sub_dir / str(res["zip_filename"]), payload=req_payload)
         ts = int(time.time() * 1000)
         res["zip_url"] = f"/gfc-sheets/{sub}/{res['zip_filename']}?t={ts}"
         res["dxf_rebar_url"] = f"/gfc-sheets/{sub}/{res['dxf_rebar_filename']}?t={ts}"
@@ -3300,7 +2912,7 @@ def api_stage3_generate_design_report(payload: dict[str, Any], request: Request)
     """Generate Submission-Grade Bridge Design Report (.docx + .pdf + .xlsx + .zip + MIDAS Civil NX outputs)."""
     try:
         from app.design_report_generator import generate_bridge_design_report_pack
-        req_payload = _strip_check_extra_fos(payload)
+        req_payload = dict(payload or {})
         if cloud_auth.is_cloud_mode():
             u = getattr(request.state, "cloud_user", None)
             if req_payload.get("run_id"):
@@ -3402,7 +3014,7 @@ def api_stage3_generate_detailed_estimate(payload: dict[str, Any]) -> dict[str, 
     """Generate 9-Sheet Live-Formula MoRTH Bill 6A/6B & State SOR Bridge Estimate (.xlsx + .pdf + .docx)."""
     try:
         from app.bridge_estimate_engine import generate_detailed_estimate_pack
-        req = _strip_check_extra_fos(payload)
+        req = dict(payload or {})
         sor_id = str(req.get("sor_id") or "jk_jammu_sor_2022_24").strip()
         return generate_detailed_estimate_pack(
             req,
@@ -3438,7 +3050,7 @@ def api_export_standard_gad_render(payload: dict[str, Any]) -> dict[str, Any]:
         import zipfile
         from app.components.universal_standard_gad_parametric import build_complete_standard_gad_pack
 
-        req = _strip_check_extra_fos(payload)
+        req = dict(payload or {})
         app_P = req.get("P") if isinstance(req.get("P"), dict) else {}
         app_res = req.get("res") if isinstance(req.get("res"), dict) else {}
         geometry_3d = req.get("geometry_3d") if isinstance(req.get("geometry_3d"), dict) else None
@@ -3467,18 +3079,6 @@ def api_export_standard_gad_render(payload: dict[str, Any]) -> dict[str, Any]:
             render_previews=bool(req.get("render_previews", True)),
         )
         ts = int(time.time() * 1000)
-        # K-259: Enrich every generated Standard GAD DXF with embedded AI map + companion sidecars
-        for sh in pack.get("sheets") or []:
-            dxf_fp = Path(str(sh.get("dxf") or ""))
-            if dxf_fp.is_file():
-                _safe_enrich_dxf_file(
-                    dxf_fp,
-                    sheet_id=str(sh.get("sheet_id") or dxf_fp.stem),
-                    generator="universal_standard_gad_parametric",
-                    payload=req,
-                    write_sidecars=True,
-                )
-
         zip_name = f"Standard_GAD_{str(pack.get('bridge_type') or 'BRIDGE').upper()}_{sub}.zip"
         zip_path = out_dir / zip_name
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
@@ -3487,16 +3087,12 @@ def api_export_standard_gad_render(payload: dict[str, Any]) -> dict[str, Any]:
                     fp = Path(str(sh.get(k_ext) or ""))
                     if fp.is_file():
                         zf.write(fp, arcname=fp.name)
-        _safe_enrich_zip_file(zip_path, payload=req)
 
         sheets_api: list[dict[str, Any]] = []
         for sh in pack.get("sheets") or []:
-            dxf_p = Path(str(sh.get("dxf") or "")) if sh.get("dxf") else None
-            dxf_n = dxf_p.name if dxf_p else ""
+            dxf_n = Path(str(sh.get("dxf") or "")).name if sh.get("dxf") else ""
             pdf_n = Path(str(sh.get("pdf") or "")).name if sh.get("pdf") else ""
             png_n = Path(str(sh.get("png") or "")).name if sh.get("png") else ""
-            guide_n = f"{dxf_p.stem}.ai_guide.json" if (dxf_p and dxf_p.with_name(f"{dxf_p.stem}.ai_guide.json").is_file()) else ""
-            readme_n = f"{dxf_p.stem}.ai_edit_readme.md" if (dxf_p and dxf_p.with_name(f"{dxf_p.stem}.ai_edit_readme.md").is_file()) else ""
             sheets_api.append({
                 "sheet_id": sh.get("sheet_id"),
                 "sheet_title": sh.get("sheet_title"),
@@ -3504,8 +3100,6 @@ def api_export_standard_gad_render(payload: dict[str, Any]) -> dict[str, Any]:
                 "dxf_url": f"/gfc-sheets/{sub}/{dxf_n}?t={ts}" if dxf_n else "",
                 "pdf_url": f"/gfc-sheets/{sub}/{pdf_n}?t={ts}" if pdf_n else "",
                 "png_url": f"/gfc-sheets/{sub}/{png_n}?t={ts}" if png_n else "",
-                "ai_guide_url": f"/gfc-sheets/{sub}/{guide_n}?t={ts}" if guide_n else "",
-                "ai_readme_url": f"/gfc-sheets/{sub}/{readme_n}?t={ts}" if readme_n else "",
                 "dxf_filename": dxf_n,
                 "pdf_filename": pdf_n,
                 "audit_errors": int(sh.get("dxf_audit_errors") or 0),
@@ -3568,178 +3162,15 @@ def api_export_3d_to_2d_gad(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         from app.bridge_3d_raw_views_exporter import export_3d_to_2d_formatted_gad
 
-        req = _strip_check_extra_fos(payload)
+        req = dict(payload or {})
         sub = f"GAD3D2D_{int(time.time())}_{uuid.uuid4().hex[:5]}"
         out_dir = GENERATED_GFC_DIR / sub
         res = export_3d_to_2d_formatted_gad(req, out_dir=out_dir, dpi=170)
         ts = int(time.time() * 1000)
-        if res.get("dxf_filename"):
-            dxf_fp = out_dir / str(res["dxf_filename"])
-            if _safe_enrich_dxf_file(dxf_fp, generator="bridge_3d_raw_views_exporter", payload=req, write_sidecars=True):
-                res["ai_guide_url"] = f"/gfc-sheets/{sub}/{dxf_fp.stem}.ai_guide.json?t={ts}"
-                res["ai_readme_url"] = f"/gfc-sheets/{sub}/{dxf_fp.stem}.ai_edit_readme.md?t={ts}"
         res["dxf_url"] = f"/gfc-sheets/{sub}/{res['dxf_filename']}?t={ts}" if res.get("dxf_filename") else ""
         res["pdf_url"] = f"/gfc-sheets/{sub}/{res['pdf_filename']}?t={ts}" if res.get("pdf_filename") else ""
         res["png_url"] = f"/gfc-sheets/{sub}/{res['png_filename']}?t={ts}" if res.get("png_filename") else ""
         return res
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-
-@app.post("/api/export/dxf-ai-guide")
-def api_export_dxf_ai_guide(payload: dict[str, Any]) -> dict[str, Any]:
-    """K-259: Return full AI-explanatory DXF handle map (`ai_guide`) + Markdown cheat-sheet (`readme_md`) on demand."""
-    try:
-        import base64 as _b64
-        import tempfile
-        from app.dxf_ai_explainer import enrich_dxf_for_ai, render_ai_edit_readme_md
-
-        req = _strip_check_extra_fos(payload)
-        dxf_path_in = str(req.get("dxf_path") or "").strip()
-        dxf_b64_in = str(req.get("dxf_base64") or "").strip()
-        sheet_key = str(req.get("sheet_key") or "").strip()
-        bridge_sum = _summarize_bridge_from_payload(req)
-        param_snap = _parametric_snapshot_from_payload(req)
-
-        if dxf_path_in:
-            fp = _resolve_allowed_dxf_path(dxf_path_in)
-            guide = enrich_dxf_for_ai(
-                fp,
-                sheet_id=str(req.get("sheet_id") or fp.stem),
-                generator="api_export_dxf_ai_guide",
-                bridge_summary=bridge_sum,
-                parametric_inputs=param_snap,
-                write_sidecars=bool(req.get("write_sidecars", False)),
-                save_dxf=bool(req.get("save_dxf", False)),
-            )
-            return {"ok": True, "ai_guide": guide, "readme_md": render_ai_edit_readme_md(guide)}
-
-        if dxf_b64_in:
-            raw_b = _b64.b64decode(dxf_b64_in)
-            if len(raw_b) > 25 * 1024 * 1024:
-                raise HTTPException(status_code=400, detail="dxf_base64 exceeds 25 MB limit.")
-            fname = Path(str(req.get("filename") or "uploaded_sheet.dxf")).name
-            if not fname.lower().endswith(".dxf"):
-                fname = f"{fname}.dxf"
-            with tempfile.TemporaryDirectory(prefix="dl_ai_guide_b64_") as td:
-                fp = Path(td) / fname
-                fp.write_bytes(raw_b)
-                guide = enrich_dxf_for_ai(
-                    fp,
-                    sheet_id=str(req.get("sheet_id") or fp.stem),
-                    generator="api_export_dxf_ai_guide_b64",
-                    bridge_summary=bridge_sum,
-                    parametric_inputs=param_snap,
-                    write_sidecars=False,
-                    save_dxf=False,
-                )
-            return {"ok": True, "ai_guide": guide, "readme_md": render_ai_edit_readme_md(guide)}
-
-        if sheet_key:
-            sk_l = sheet_key.lower().replace("-", "_")
-            app_P = req.get("P") if isinstance(req.get("P"), dict) else {}
-            app_res = req.get("res") if isinstance(req.get("res"), dict) else {}
-            ov = _extract_export_overrides(req)
-            with tempfile.TemporaryDirectory(prefix="dl_ai_guide_gen_") as td:
-                td_p = Path(td)
-                gen_dxf: Path | None = None
-                gen_name = "api_export_dxf_ai_guide_generated"
-                if sk_l in ("standard_gad", "standard_gad_sh01", "gad_sh01", "sh01", "sh_01", "standard_gad_sh02", "gad_sh02", "sh02", "sh_02"):
-                    from app.components.universal_standard_gad_parametric import build_complete_standard_gad_pack
-                    pack = build_complete_standard_gad_pack(
-                        td_p,
-                        app_P=app_P,
-                        app_res=app_res,
-                        geometry_3d=req.get("geometry_3d") if isinstance(req.get("geometry_3d"), dict) else None,
-                        component_shapes=req.get("component_shapes") if isinstance(req.get("component_shapes"), dict) else None,
-                        render_previews=False,
-                    )
-                    sheets = pack.get("sheets") or []
-                    want_idx = 1 if ("02" in sk_l or "sh2" in sk_l) else 0
-                    chosen = sheets[want_idx] if want_idx < len(sheets) else (sheets[0] if sheets else None)
-                    if chosen and chosen.get("dxf"):
-                        gen_dxf = Path(str(chosen["dxf"]))
-                    gen_name = "universal_standard_gad_parametric"
-                else:
-                    from app.component_template_bundle import (
-                        export_abutment_single_dxf,
-                        export_composite_steel_single_dxf,
-                        export_cross_girder_single_dxf,
-                        export_deck_slab_single_dxf,
-                        export_elastomeric_bearing_single_dxf,
-                        export_gad_bearing_single_dxf,
-                        export_pile_abutment_single_dxf,
-                        export_pile_pier_single_dxf,
-                        export_psc_lgirder_single_dxf,
-                        export_tbeam_single_dxf,
-                    )
-                    sid_req = str(req.get("sheet_id") or "")
-                    dispatch_map = {
-                        "pile_pier": (export_pile_pier_single_dxf, sid_req or "01_Pier_Pile_and_PileCap_Rebar"),
-                        "pile_abutment": (export_pile_abutment_single_dxf, sid_req or "01_Abutment_Pile_and_PileCap_Rebar"),
-                        "psci_girder": (export_psc_lgirder_single_dxf, sid_req or "02_L_Girder_Reinforcement_Details"),
-                        "cross_girder": (export_cross_girder_single_dxf, sid_req or "02_End_Cross_Girder_Reinforcement_Details"),
-                        "solid_slab": (export_deck_slab_single_dxf, sid_req or "02_Deck_Slab_Reinforcement_Details"),
-                        "abutment": (export_abutment_single_dxf, sid_req or "01_Abutment_Concrete_Dimensions_and_Stoppers"),
-                        "tbeam_3g": (export_tbeam_single_dxf, sid_req or "01_TGirder_GAD_and_Concrete_Dimensions"),
-                        "composite_steel_girder": (export_composite_steel_single_dxf, sid_req or "01_Composite_Bridge_GAD_Elevation_Plan_and_Sections"),
-                        "elastomeric_bearing": (export_elastomeric_bearing_single_dxf, sid_req),
-                        "psc_gad_bearings": (export_gad_bearing_single_dxf, sid_req or "01_Bridge_GAD_Elevation_Plan_and_Girder_Sections"),
-                    }
-                    if sk_l in dispatch_map:
-                        fn_d, default_sid = dispatch_map[sk_l]
-                        raw_d, fname_d = fn_d(
-                            sheet_id=default_sid,
-                            app_P=app_P,
-                            app_res=app_res,
-                            overrides=ov,
-                        )
-                        gen_dxf = td_p / (fname_d or f"{sk_l}.dxf")
-                        gen_dxf.write_bytes(raw_d)
-                        gen_name = f"{sk_l}_parametric"
-                    else:
-                        gfc_res = generate_single_gfc_sheet(req, sheet_id=sheet_key.upper(), out_dir=td_p, dpi=120)
-                        gen_dxf = Path(str(gfc_res["dxf_path"]))
-                        gen_name = "parametric_gfc_dxf_engine"
-
-                if gen_dxf is None or not gen_dxf.is_file():
-                    raise HTTPException(status_code=404, detail=f"Could not generate DXF for sheet_key='{sheet_key}'.")
-                guide = enrich_dxf_for_ai(
-                    gen_dxf,
-                    sheet_id=str(req.get("sheet_id") or gen_dxf.stem),
-                    generator=gen_name,
-                    bridge_summary=bridge_sum,
-                    parametric_inputs=param_snap,
-                    write_sidecars=False,
-                    save_dxf=False,
-                )
-            return {"ok": True, "ai_guide": guide, "readme_md": render_ai_edit_readme_md(guide)}
-
-        raise HTTPException(status_code=400, detail="Provide one of 'dxf_path', 'dxf_base64', or 'sheet_key'.")
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-
-@app.post("/api/bridge/drawing-manifest")
-def api_bridge_drawing_manifest(payload: dict[str, Any]) -> dict[str, Any]:
-    """v6.93.0: Return the canonical mixed-span Bridge Drawing Manifest (GAD sheets, 3D->2D slices & component packs)."""
-    try:
-        from app.bridge_drawing_manifest import build_bridge_drawing_manifest
-
-        req = _strip_check_extra_fos(payload)
-        app_P = req.get("P") if isinstance(req.get("P"), dict) else {}
-        app_res = req.get("res") if isinstance(req.get("res"), dict) else {}
-        geo3d = req.get("geometry_3d") if isinstance(req.get("geometry_3d"), dict) else None
-        comp_shapes = req.get("component_shapes") if isinstance(req.get("component_shapes"), dict) else None
-        manifest = build_bridge_drawing_manifest(
-            app_P=app_P,
-            app_res=app_res,
-            geometry_3d=geo3d,
-            component_shapes=comp_shapes,
-        )
-        return {"ok": True, **manifest, "manifest": manifest}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -3749,30 +3180,7 @@ def api_export_ai_assistant(payload: dict[str, Any]) -> dict[str, Any]:
     """Stage-4 Export AI Assistant: edit Standard GAD components/variables/notes, Report volumes/chapters, and BOQ options."""
     try:
         from app.export_ai_assistant import process_export_ai_command
-
-        req = _strip_check_extra_fos(payload)
-        req["dxf_ai_system_context"] = (
-            "Every generated DXF embeds DL_AI_MAP XDATA, $CUSTOMPROPERTY metadata (DL_*), and self-documenting layer descriptions. "
-            "Companion <sheet>.ai_guide.json + <sheet>.ai_edit_readme.md sidecars (and POST /api/export/dxf-ai-guide) provide exact handles and guardrails for zero-guesswork surgical editing."
-        )
-        out = process_export_ai_command(req)
-        if isinstance(out, dict):
-            out["dxf_ai_capabilities"] = {
-                "xdata_appid": "DL_AI_MAP",
-                "custom_properties": True,
-                "sidecars": ["<sheet>.ai_guide.json", "<sheet>.ai_edit_readme.md"],
-                "guide_endpoint": "/api/export/dxf-ai-guide",
-            }
-            msg_l = str(req.get("message") or "").lower()
-            if any(k in msg_l for k in ("dxf", "ai_guide", "ai guide", "xdata", "handle", "ezdxf", "autocad edit", "sidecar")):
-                note = (
-                    "\n• Tip (K-259 Self-Describing DXF): Every exported DXF embeds `DL_AI_MAP` XDATA, `$CUSTOMPROPERTY` metadata, "
-                    "and companion `<sheet>.ai_guide.json` + `<sheet>.ai_edit_readme.md` sidecars (also via `POST /api/export/dxf-ai-guide`) "
-                    "for zero-guesswork surgical `ezdxf` editing."
-                )
-                if "DL_AI_MAP" not in str(out.get("reply") or ""):
-                    out["reply"] = str(out.get("reply") or "").rstrip() + note
-        return out
+        return process_export_ai_command(payload)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -4029,11 +3437,6 @@ def api_render_custom_sheet(payload: dict[str, Any]) -> dict[str, Any]:
         dpi = max(110, min(260, dpi))
         res = compose_custom_sheet_dxf(req, out_dir=GENERATED_GFC_DIR, dpi=dpi)
         ts = int(time.time() * 1000)
-        if res.get("dxf_filename"):
-            dxf_fp = GENERATED_GFC_DIR / str(res["dxf_filename"])
-            if _safe_enrich_dxf_file(dxf_fp, generator="custom_sheet_composer", payload=req, write_sidecars=True):
-                res["ai_guide_url"] = f"/gfc-sheets/{dxf_fp.stem}.ai_guide.json?t={ts}"
-                res["ai_readme_url"] = f"/gfc-sheets/{dxf_fp.stem}.ai_edit_readme.md?t={ts}"
         res["preview_url"] = f"/gfc-sheets/{res['png_filename']}?t={ts}"
         res["dxf_url"] = f"/gfc-sheets/{res['dxf_filename']}?t={ts}"
         res["pdf_url"] = f"/gfc-sheets/{res['pdf_filename']}?t={ts}"
@@ -4056,8 +3459,6 @@ def api_render_sheet_group(payload: dict[str, Any]) -> dict[str, Any]:
         sub = f"SheetGroup_{int(time.time())}_{uuid.uuid4().hex[:6]}"
         gdir = GENERATED_GFC_DIR / sub
         res = compose_sheet_group_pack(req, out_dir=gdir, dpi=170)
-        if res.get("zip_filename"):
-            _safe_enrich_zip_file(gdir / str(res["zip_filename"]), payload=req)
         ts = int(time.time() * 1000)
         res["combined_pdf_url"] = f"/gfc-sheets/{sub}/{res['combined_pdf_filename']}?t={ts}"
         res["zip_url"] = f"/gfc-sheets/{sub}/{res['zip_filename']}?t={ts}"
@@ -4148,9 +3549,7 @@ def api_fob_drawings_sheet(payload: dict[str, Any]) -> dict[str, Any]:
         fob_dir.mkdir(parents=True, exist_ok=True)
         ts = int(time.time() * 1000)
         base_nm = f"{sheet_id}_{ts}"
-        dxf_fp = fob_dir / f"{base_nm}.dxf"
-        dxf_fp.write_bytes(dxf_b)
-        ai_ok = bool(_safe_enrich_dxf_file(dxf_fp, sheet_id=sheet_id, generator="fob_dxf_engine", payload=req, write_sidecars=True))
+        (fob_dir / f"{base_nm}.dxf").write_bytes(dxf_b)
         (fob_dir / f"{base_nm}.pdf").write_bytes(pdf_b)
         (fob_dir / f"{base_nm}.png").write_bytes(png_b)
         spec = next((s for s in FOB_ALL_SHEET_SPECS if s["id"] == sheet_id), FOB_ALL_SHEET_SPECS[0])
@@ -4161,8 +3560,6 @@ def api_fob_drawings_sheet(payload: dict[str, Any]) -> dict[str, Any]:
             "dxf_url": f"/gfc-sheets/fob/{base_nm}.dxf",
             "pdf_url": f"/gfc-sheets/fob/{base_nm}.pdf",
             "png_url": f"/gfc-sheets/fob/{base_nm}.png",
-            "ai_guide_url": f"/gfc-sheets/fob/{base_nm}.ai_guide.json" if ai_ok else "",
-            "ai_readme_url": f"/gfc-sheets/fob/{base_nm}.ai_edit_readme.md" if ai_ok else "",
         }
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -4180,12 +3577,10 @@ def api_fob_drawings_zip(payload: dict[str, Any]) -> Response:
         zip_bytes = build_fob_drawings_zip(res, include_fabrication=inc_fab)
         slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(res["config"].get("preset_id") or "FOB"))
         n_sh = 8 if inc_fab else 5
-        zname = f"FOB_{n_sh}Sheet_GFC_CAD_{slug}.zip"
-        zip_bytes = _safe_enrich_zip_bytes(zip_bytes, zip_filename=zname, payload=req)
         return Response(
             content=zip_bytes,
             media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="{zname}"'},
+            headers={"Content-Disposition": f'attachment; filename="FOB_{n_sh}Sheet_GFC_CAD_{slug}.zip"'},
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -4200,12 +3595,10 @@ def api_fob_3d_dxf(payload: dict[str, Any]) -> Response:
         res = analyze_fob(payload or {})
         dxf_bytes = build_fob_pure_3d_dxf(res)
         slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(res["config"].get("preset_id") or "FOB"))
-        fname = f"FOB_Pure_3D_{slug}.dxf"
-        dxf_bytes = _safe_enrich_dxf_bytes(dxf_bytes, filename=fname, sheet_id=f"FOB_3D_{slug}", generator="fob_dxf_engine_3d", payload=payload)
         return Response(
             content=dxf_bytes,
             media_type="application/dxf",
-            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+            headers={"Content-Disposition": f'attachment; filename="FOB_Pure_3D_{slug}.dxf"'},
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))

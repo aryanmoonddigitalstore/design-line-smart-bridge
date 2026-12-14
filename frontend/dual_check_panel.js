@@ -15,171 +15,13 @@
 (function () {
   "use strict";
 
-  const _FOS_LS_KEY = "dl_check_extra_fos_v1";
-  const _DEFAULT_FOS_COMPONENTS = [
-    { key: "deck_slab",       label: "Deck / Solid Slab",        has_concrete: true,  has_steel: true },
-    { key: "main_girder",     label: "Main Girder",              has_concrete: true,  has_steel: true },
-    { key: "cross_girder",    label: "Cross Girder / Diaphragm", has_concrete: false, has_steel: true },
-    { key: "pier_cap",        label: "Pier Cap",                 has_concrete: true,  has_steel: true },
-    { key: "pier_stem",       label: "Pier Column / Stem",       has_concrete: true,  has_steel: true },
-    { key: "foundation",      label: "Pier Foundation",          has_concrete: true,  has_steel: true },
-    { key: "abutment",        label: "Abutment",                 has_concrete: true,  has_steel: true },
-    { key: "abut_foundation", label: "Abutment Foundation",      has_concrete: true,  has_steel: true },
-  ];
-
-  // Dedicated isolated singleton for Check-Panel-only individual Extra FOS (v6.93.0 — K-258).
-  // STRICTLY OUTSIDE P: never mutates P and never leaks into Reports / BOQ / GAD / Handover!
-  const _extraFos = (function () {
-    let _map = {};
-
-    function clamp(v) {
-      const n = Number(v);
-      if (!Number.isFinite(n)) return 1.0;
-      return Math.round(Math.max(1.0, Math.min(2.0, n)) * 100) / 100;
-    }
-
-    function _normKind(kind) {
-      const k = String(kind || "").toLowerCase();
-      if (k === "conc" || k === "concrete") return "conc";
-      if (k === "steel" || k === "rebar") return "steel";
-      return "";
-    }
-
-    function _sanitizeMap(obj) {
-      const clean = {};
-      if (!obj || typeof obj !== "object" || Array.isArray(obj)) return clean;
-      Object.keys(obj).forEach(compKey => {
-        const ck = String(compKey || "").trim();
-        const entry = obj[compKey];
-        if (!ck || !entry || typeof entry !== "object" || Array.isArray(entry)) return;
-        const cVal = clamp(entry.conc != null ? entry.conc : entry.concrete);
-        const sVal = clamp(entry.steel != null ? entry.steel : entry.rebar);
-        if (cVal > 1.0001 || sVal > 1.0001) {
-          clean[ck] = { conc: cVal, steel: sVal };
-        }
-      });
-      return clean;
-    }
-
-    function _persist() {
-      try {
-        if (Object.keys(_map).length === 0) {
-          localStorage.removeItem(_FOS_LS_KEY);
-        } else {
-          localStorage.setItem(_FOS_LS_KEY, JSON.stringify(_map));
-        }
-      } catch (_) {}
-    }
-
-    function _notifyUserChange() {
-      try {
-        window.dispatchEvent(new CustomEvent("dl:check-extra-fos-changed", { detail: { map: getMap(), count: activeCount() } }));
-      } catch (_) {}
-    }
-
-    try {
-      const raw = localStorage.getItem(_FOS_LS_KEY);
-      if (raw) {
-        _map = _sanitizeMap(JSON.parse(raw));
-      }
-    } catch (_) {
-      _map = {};
-    }
-
-    function getMap() {
-      const out = {};
-      Object.keys(_map).forEach(ck => {
-        const e = _map[ck];
-        if (e && (e.conc > 1.0001 || e.steel > 1.0001)) {
-          out[ck] = { conc: e.conc, steel: e.steel };
-        }
-      });
-      return out;
-    }
-
-    function get(compKey, kind) {
-      const ck = String(compKey || "").trim();
-      const nk = _normKind(kind);
-      if (!ck || !nk || !_map[ck]) return 1.0;
-      return clamp(_map[ck][nk]);
-    }
-
-    function set(compKey, kind, val) {
-      const ck = String(compKey || "").trim();
-      const nk = _normKind(kind);
-      if (!ck || !nk) return 1.0;
-      const cur = _map[ck] ? { conc: _map[ck].conc, steel: _map[ck].steel } : { conc: 1.0, steel: 1.0 };
-      const nv = clamp(val);
-      cur[nk] = nv;
-      if (cur.conc <= 1.0001 && cur.steel <= 1.0001) {
-        delete _map[ck];
-      } else {
-        _map[ck] = cur;
-      }
-      _persist();
-      _notifyUserChange();
-      return nv;
-    }
-
-    function setMap(obj) {
-      _map = _sanitizeMap(obj);
-      _persist();
-      return getMap();
-    }
-
-    function resetComp(compKey) {
-      const ck = String(compKey || "").trim();
-      if (!ck) return;
-      if (Object.prototype.hasOwnProperty.call(_map, ck)) {
-        delete _map[ck];
-        _persist();
-        _notifyUserChange();
-      }
-    }
-
-    function resetAll() {
-      const hadAny = Object.keys(_map).length > 0;
-      _map = {};
-      try { localStorage.removeItem(_FOS_LS_KEY); } catch (_) {}
-      if (hadAny) _notifyUserChange();
-    }
-
-    function activeCount() {
-      let cnt = 0;
-      Object.keys(_map).forEach(ck => {
-        const e = _map[ck];
-        if (e && (e.conc > 1.0001 || e.steel > 1.0001)) cnt++;
-      });
-      return cnt;
-    }
-
-    return { clamp, getMap, get, set, setMap, resetComp, resetAll, activeCount };
-  })();
-
-  window.DL_CHECK_EXTRA_FOS = _extraFos;
-
   const _state = {
-    prelim: { data: null, loading: false, error: "", subTab: "all", steelFilter: "ALL", compFilter: "ALL", applyingId: "", showHelp: false, showFos: false, openDetails: {} },
-    post_midas: { data: null, loading: false, error: "", subTab: "all", steelFilter: "ALL", compFilter: "ALL", applyingId: "", showHelp: false, showFos: false, openDetails: {} },
+    prelim: { data: null, loading: false, error: "", subTab: "all", steelFilter: "ALL", compFilter: "ALL", applyingId: "", showHelp: false, openDetails: {} },
+    post_midas: { data: null, loading: false, error: "", subTab: "all", steelFilter: "ALL", compFilter: "ALL", applyingId: "", showHelp: false, openDetails: {} },
   };
 
   const _hosts = { prelim: null, post_midas: null };
   const _reqSeq = { prelim: 0, post_midas: 0 };
-  let _fosRefreshTimer = null;
-
-  function _scheduleFosRefresh(immediate) {
-    if (_fosRefreshTimer) {
-      clearTimeout(_fosRefreshTimer);
-      _fosRefreshTimer = null;
-    }
-    const run = () => {
-      _fosRefreshTimer = null;
-      refreshStage("prelim");
-      refreshStage("post_midas");
-    };
-    if (immediate) run();
-    else _fosRefreshTimer = setTimeout(run, 180);
-  }
 
   function _resolveHost(stageKey) {
     const key = stageKey === "post_midas" ? "post_midas" : "prelim";
@@ -230,8 +72,6 @@
         if (pier.best && Number(pier.best.d) > 0) out._livePierD = Number(pier.best.d);
         if (Number((pier.best && pier.best.hcol) || pier.H) > 0) out._livePierH = Number((pier.best && pier.best.hcol) || pier.H);
         if (Number(pier.capD) > 0) out._liveCapD = Number(pier.capD);
-        const capWLive = Number((pier.best && (pier.best.bc || pier.best.bCap)) || pier.capW || 0);
-        if (capWLive > 0) out._liveCapW = capWLive;
         if (pier.fnd && Number(pier.fnd.tc || pier.fnd.t) > 0) out._liveFndD = Number(pier.fnd.tc || pier.fnd.t);
       }
       const ab = r && r.ab ? r.ab : null;
@@ -516,8 +356,7 @@
     const st = _state[key];
     st.loading = true;
     st.error = "";
-    // Only render pre-fetch placeholder when no board data exists yet so live Extra FOS edits keep focus smoothly.
-    if (!st.data) _renderHost(key);
+    _renderHost(key);
 
     try {
       const resp = await fetch("/api/rebar-studio/bar-decision-board", {
@@ -529,7 +368,6 @@
           active_run: key === "post_midas" ? _getActiveMidasRun() : null,
           stage1_checks: _getStage1Checks(),
           studio_overrides: _getStudioOverrides(),
-          check_extra_fos: _extraFos.getMap(),
         }),
       });
       const data = await resp.json();
@@ -546,139 +384,15 @@
     }
   }
 
-  function _fosTagHtml(r) {
-    const fos = Number(r && r.fos_applied);
-    if (!(fos > 1.001)) return "";
-    const baseDc = (r.base_dc != null && Number.isFinite(Number(r.base_dc)))
-      ? Number(r.base_dc)
-      : ((r.dc_base != null && Number.isFinite(Number(r.dc_base)))
-        ? Number(r.dc_base)
-        : (Number(r.dc || 0) / fos));
-    const tip = `Extra FOS ×${fos.toFixed(2)} (Check Panel only; Base D/C ${baseDc.toFixed(2)})`;
-    return ` <span class="dl-dc-fos-tag" title="${esc(tip)}">×${fos.toFixed(2)}</span>`;
-  }
-
-  function _resolveFosComponents(data) {
-    const raw = (data && Array.isArray(data.fos_components) && data.fos_components.length)
-      ? data.fos_components
-      : _DEFAULT_FOS_COMPONENTS;
-    const out = [];
-    const seen = new Set();
-    raw.forEach(item => {
-      if (!item || typeof item !== "object") return;
-      const key = String(item.key || item.component_key || item.id || "").trim();
-      if (!key || seen.has(key)) return;
-      seen.add(key);
-      out.push({
-        key,
-        label: String(item.label || item.name || item.component_name || key),
-        has_concrete: item.has_concrete !== undefined ? Boolean(item.has_concrete) : true,
-        has_steel: item.has_steel !== undefined ? Boolean(item.has_steel) : true,
-      });
-    });
-    return out.length ? out : _DEFAULT_FOS_COMPONENTS;
-  }
-
-  function _renderFosDrawerHtml(data, fosOpen, fosCount) {
-    const comps = _resolveFosComponents(data);
-    const rowsHtml = comps.map(c => {
-      const cVal = c.has_concrete ? _extraFos.get(c.key, "conc") : 1.0;
-      const sVal = c.has_steel ? _extraFos.get(c.key, "steel") : 1.0;
-      const cActive = c.has_concrete && cVal > 1.0001;
-      const sActive = c.has_steel && sVal > 1.0001;
-      const rowActive = cActive || sActive;
-      const concCell = c.has_concrete
-        ? `<input type="number" class="dl-dc-fos-inp${cActive ? " is-fos-active" : ""}" data-fos-comp="${esc(c.key)}" data-fos-kind="conc" min="1.00" max="2.00" step="0.05" value="${cVal.toFixed(2)}" aria-label="${esc(c.label)} Concrete Extra FOS"/>`
-        : `<span class="dl-dc-fos-na" title="Concrete section check not separate for this component">—</span>`;
-      const steelCell = c.has_steel
-        ? `<input type="number" class="dl-dc-fos-inp${sActive ? " is-fos-active" : ""}" data-fos-comp="${esc(c.key)}" data-fos-kind="steel" min="1.00" max="2.00" step="0.05" value="${sVal.toFixed(2)}" aria-label="${esc(c.label)} Rebar Extra FOS"/>`
-        : `<span class="dl-dc-fos-na" title="Rebar check not applicable for this component">—</span>`;
-      return `<tr data-fos-row="${esc(c.key)}">
-        <td class="dl-dc-fos-comp">${esc(c.label)}</td>
-        <td class="dl-dc-fos-num">${concCell}</td>
-        <td class="dl-dc-fos-num">${steelCell}</td>
-        <td class="dl-dc-fos-act"><button type="button" class="dl-dc-fos-reset-row${rowActive ? " is-fos-active" : ""}" data-fos-reset="${esc(c.key)}" title="Reset ${esc(c.label)} Extra FOS to 1.00" aria-label="Reset ${esc(c.label)} Extra FOS">↺</button></td>
-      </tr>`;
-    }).join("");
-
-    return `<div class="dl-dc-fos-drawer${fosOpen ? " is-open" : ""}"${fosOpen ? "" : " hidden"}>
-      <div class="dl-dc-fos-hdr">
-        <div class="dl-dc-fos-hdr-meta">
-          <div class="dl-dc-fos-title">Extra Component FOS</div>
-          <div class="dl-dc-fos-sub">Check Panel only · Excluded from Reports / BOQ / Drawings</div>
-        </div>
-        <button type="button" class="m-btn sm dl-dc-fos-reset-all${fosCount > 0 ? " is-fos-active" : ""}" title="Reset all component Extra FOS multipliers to 1.00">↺ Reset All (1.00)</button>
-      </div>
-      <div class="dl-dc-fos-tbl-wrap">
-        <table class="dl-dc-fos-tbl">
-          <thead>
-            <tr>
-              <th>Component</th>
-              <th>Concrete FOS</th>
-              <th>Rebar FOS</th>
-              <th>↺</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
-        </table>
-      </div>
-    </div>`;
-  }
-
-  function _captureFosFocus(host) {
-    try {
-      const act = document.activeElement;
-      if (!act || !host || !host.contains(act)) return null;
-      if (!act.classList || !act.classList.contains("dl-dc-fos-inp")) return null;
-      const info = {
-        comp: act.getAttribute("data-fos-comp") || "",
-        kind: act.getAttribute("data-fos-kind") || "",
-        rawVal: act.value,
-        selStart: null,
-        selEnd: null,
-      };
-      try {
-        if (typeof act.selectionStart === "number") {
-          info.selStart = act.selectionStart;
-          info.selEnd = act.selectionEnd;
-        }
-      } catch (_) {}
-      return info.comp && info.kind ? info : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function _restoreFosFocus(host, info) {
-    if (!host || !info || !info.comp || !info.kind) return;
-    try {
-      const next = host.querySelector(`.dl-dc-fos-inp[data-fos-comp="${info.comp}"][data-fos-kind="${info.kind}"]`);
-      if (!next || next.disabled) return;
-      const parsedRaw = Number(info.rawVal);
-      if (info.rawVal === "" || /\.$/.test(info.rawVal) || (Number.isFinite(parsedRaw) && Math.abs(_extraFos.clamp(parsedRaw) - Number(next.value)) < 1e-6)) {
-        if (next.value !== info.rawVal) next.value = info.rawVal;
-      }
-      if (typeof next.focus === "function") {
-        try { next.focus({ preventScroll: true }); } catch (_) { next.focus(); }
-      }
-      if (info.selStart != null && typeof next.setSelectionRange === "function") {
-        try { next.setSelectionRange(info.selStart, info.selEnd != null ? info.selEnd : info.selStart); } catch (_) {}
-      }
-    } catch (_) {}
-  }
-
   function _renderHost(stageKey) {
     const host = _resolveHost(stageKey);
     if (!host) return;
-    const fosFocus = _captureFosFocus(host);
     const st = _state[stageKey];
     const isMidas = stageKey === "post_midas";
     const data = st.data;
     const cc = data && data.concrete_checks ? data.concrete_checks : null;
     const sum = data && data.summary ? data.summary : null;
     const mast = data && data.midas_ast_status ? data.midas_ast_status : null;
-    const fosCount = _extraFos.activeCount();
-    const fosOpen = Boolean(st.showFos);
 
     const stageBadge = isMidas
       ? `<span class="dl-dc-stage-pill is-midas">STAGE 2 · POST-MIDAS</span>`
@@ -715,7 +429,6 @@
           <button type="button" class="dl-tip-btn dl-dc-help-btn${helpOpen ? " is-open" : ""}" aria-expanded="${helpOpen}" title="How this panel works">?</button>
         </div>
         <div class="dl-dc-hdr-actions">
-          <button type="button" class="m-btn sm dl-dc-btn-fos${fosCount > 0 ? " is-fos-active" : ""}${fosOpen ? " is-open" : ""}" aria-expanded="${fosOpen}" title="Set per-component Extra Factor of Safety (Check Panel only — excluded from Reports, BOQ &amp; Drawings)">🛡 Extra FOS${fosCount > 0 ? ` (${fosCount})` : ""}</button>
           <input type="file" class="dl-dc-ast-file" accept=".csv,.xlsx,.xlsm,.json" style="display:none"/>
           <button type="button" class="m-btn sm dl-dc-btn-import-ast" style="border-color:var(--green);color:var(--green);font-weight:700" title="Import MIDAS Civil NX IRC:112 RC/PSC Design Table (.CSV / .XLSX / .JSON)">📥 Import MIDAS Ast</button>
           ${(mast && mast.has_uploaded_midas_ast) ? `<button type="button" class="m-btn sm dl-dc-btn-clear-ast" title="Clear uploaded MIDAS Ast_req">✕ Clear Ast</button>` : ""}
@@ -728,17 +441,14 @@
         <div style="margin-top:4px">All input fields are pre-filled with auto-recommended safe values — click <b>✓ Apply</b> directly or edit any dimension, grade, bar dia, or spacing. Changes cascade live to 3D, Rebar Studio, Paired 2D Sheets, BBS &amp; Checks.</div>
       </div>
 
-      ${_renderFosDrawerHtml(data, fosOpen, fosCount)}
-
       <div class="dl-dc-source-bar">
         ${vettingPill}
-        ${(sum || fosCount > 0) ? `<div class="dl-dc-kpis">
-          ${fosCount > 0 ? `<span class="dl-dc-kpi is-fos" title="Individual Extra Factor of Safety applied in Check Panel only — excluded from Reports, BOQ &amp; Drawings">🛡 Extra FOS: ${fosCount} active (Check only)</span>` : ""}
-          ${sum && sum.structural_steel_count > 0 ? `<span class="dl-dc-kpi ${sum.structural_steel_fail_count > 0 ? "is-fail" : "is-ok"}">Steel: ${sum.structural_steel_fail_count > 0 ? `${sum.structural_steel_fail_count} Fail` : "Safe"}</span>` : ""}
-          ${sum ? `<span class="dl-dc-kpi ${sum.concrete_fail_count > 0 ? "is-fail" : "is-ok"}">Members: ${sum.concrete_fail_count > 0 ? `${sum.concrete_fail_count} Fail` : "All Safe"}</span>
+        ${sum ? `<div class="dl-dc-kpis">
+          ${sum.structural_steel_count > 0 ? `<span class="dl-dc-kpi ${sum.structural_steel_fail_count > 0 ? "is-fail" : "is-ok"}">Steel: ${sum.structural_steel_fail_count > 0 ? `${sum.structural_steel_fail_count} Fail` : "Safe"}</span>` : ""}
+          <span class="dl-dc-kpi ${sum.concrete_fail_count > 0 ? "is-fail" : "is-ok"}">Members: ${sum.concrete_fail_count > 0 ? `${sum.concrete_fail_count} Fail` : "All Safe"}</span>
           <span class="dl-dc-kpi ${sum.less_steel_count > 0 ? "is-fail" : "is-ok"}">Less: ${sum.less_steel_count}</span>
           <span class="dl-dc-kpi is-warn">More: ${sum.more_steel_count}</span>
-          <span class="dl-dc-kpi is-ok">Optimal: ${sum.optimal_count}</span>` : ""}
+          <span class="dl-dc-kpi is-ok">Optimal: ${sum.optimal_count}</span>
         </div>` : ""}
       </div>`;
 
@@ -749,14 +459,12 @@
       html += `<div class="dl-dc-loading">⏳ Checking member sections &amp; rebar…</div></div>`;
       host.innerHTML = html;
       _bindHostEvents(stageKey);
-      _restoreFosFocus(host, fosFocus);
       return;
     }
     if (!data) {
       html += `<div class="dl-dc-loading"><button type="button" class="m-btn sm primary dl-dc-btn-refresh">▶ Run Member &amp; Rebar Check</button></div></div>`;
       host.innerHTML = html;
       _bindHostEvents(stageKey);
-      _restoreFosFocus(host, fosFocus);
       return;
     }
 
@@ -820,7 +528,7 @@
                 const mainRow = `<tr class="dl-dc-row-${esc(String(r.status || "ok").toLowerCase())}" data-conc-row="${esc(r.row_id)}">
                   <td>
                     ${badge}
-                    <div class="dl-dc-micro">D/C <b>${Number(r.dc || 0).toFixed(2)}</b>${_fosTagHtml(r)}${isStRow ? ` · <span style="color:#0369a1;font-weight:700">STEEL</span>` : ""}</div>
+                    <div class="dl-dc-micro">D/C <b>${Number(r.dc || 0).toFixed(2)}</b>${isStRow ? ` · <span style="color:#0369a1;font-weight:700">STEEL</span>` : ""}</div>
                   </td>
                   <td>
                     <b>${esc(r.component_name)}</b>
@@ -940,7 +648,7 @@
                       <button type="button" class="m-btn sm ${r.status === "LESS" ? "primary" : ""}" data-dc-apply-bar="${esc(r.row_id)}" ${isBusy ? "disabled" : ""}>${isBusy ? "⏳" : "✓ Apply"}</button>
                     </div>`;
                 const mainRow = `<tr class="dl-dc-row-${esc(String(r.status || "ok").toLowerCase())}" data-bar-row="${esc(r.row_id)}">
-                  <td>${pill}<div class="dl-dc-micro">D/C <b>${Number(r.dc || 0).toFixed(2)}</b>${_fosTagHtml(r)}</div></td>
+                  <td>${pill}<div class="dl-dc-micro">D/C <b>${Number(r.dc || 0).toFixed(2)}</b></div></td>
                   <td>
                     <b>${esc(r.component_name)}</b>
                     <div class="dl-dc-micro">${esc(r.part_desc)}</div>
@@ -978,19 +686,6 @@
     html += `</div>`;
     host.innerHTML = html;
     _bindHostEvents(stageKey);
-    _restoreFosFocus(host, fosFocus);
-  }
-
-  function _syncFosHeaderVisuals(host) {
-    if (!host) return;
-    const cnt = _extraFos.activeCount();
-    const btn = host.querySelector(".dl-dc-btn-fos");
-    if (btn) {
-      btn.textContent = cnt > 0 ? `🛡 Extra FOS (${cnt})` : "🛡 Extra FOS";
-      btn.classList.toggle("is-fos-active", cnt > 0);
-    }
-    const rstAll = host.querySelector(".dl-dc-fos-reset-all");
-    if (rstAll) rstAll.classList.toggle("is-fos-active", cnt > 0);
   }
 
   function _bindHostEvents(stageKey) {
@@ -1005,74 +700,6 @@
         _renderHost(stageKey);
       };
     }
-
-    const fosToggleBtn = host.querySelector(".dl-dc-btn-fos");
-    if (fosToggleBtn) {
-      fosToggleBtn.onclick = () => {
-        st.showFos = !st.showFos;
-        _renderHost(stageKey);
-      };
-    }
-
-    const fosResetAllBtn = host.querySelector(".dl-dc-fos-reset-all");
-    if (fosResetAllBtn) {
-      fosResetAllBtn.onclick = () => {
-        _extraFos.resetAll();
-        _renderHost("prelim");
-        _renderHost("post_midas");
-        _scheduleFosRefresh(true);
-      };
-    }
-
-    host.querySelectorAll(".dl-dc-fos-reset-row").forEach(btn => {
-      btn.onclick = () => {
-        const ck = btn.getAttribute("data-fos-reset");
-        if (!ck) return;
-        _extraFos.resetComp(ck);
-        _renderHost("prelim");
-        _renderHost("post_midas");
-        _scheduleFosRefresh(true);
-      };
-    });
-
-    host.querySelectorAll(".dl-dc-fos-inp").forEach(inp => {
-      const ck = inp.getAttribute("data-fos-comp") || "";
-      const kind = inp.getAttribute("data-fos-kind") || "";
-      const applyFosInput = (normalizeField) => {
-        if (!ck || !kind) return;
-        const raw = String(inp.value == null ? "" : inp.value).trim();
-        if (!normalizeField && (raw === "" || raw.endsWith("."))) return;
-        const num = raw === "" ? 1.0 : Number(raw);
-        if (!Number.isFinite(num)) {
-          if (normalizeField) inp.value = _extraFos.get(ck, kind).toFixed(2);
-          return;
-        }
-        const prev = _extraFos.get(ck, kind);
-        const clamped = _extraFos.set(ck, kind, num);
-        if (normalizeField) inp.value = clamped.toFixed(2);
-        inp.classList.toggle("is-fos-active", clamped > 1.0001);
-        const tr = inp.closest("tr");
-        if (tr) {
-          const rBtn = tr.querySelector(".dl-dc-fos-reset-row");
-          if (rBtn) {
-            const rowOn = _extraFos.get(ck, "conc") > 1.0001 || _extraFos.get(ck, "steel") > 1.0001;
-            rBtn.classList.toggle("is-fos-active", rowOn);
-          }
-        }
-        _syncFosHeaderVisuals(host);
-        if (Math.abs(clamped - prev) > 1e-6 || !normalizeField) {
-          _scheduleFosRefresh(false);
-        }
-      };
-      inp.oninput = () => applyFosInput(false);
-      inp.onchange = () => applyFosInput(true);
-      inp.onblur = () => {
-        if (!ck || !kind) return;
-        const cur = _extraFos.get(ck, kind);
-        inp.value = cur.toFixed(2);
-        inp.classList.toggle("is-fos-active", cur > 1.0001);
-      };
-    });
 
     host.querySelectorAll("[data-dc-detail]").forEach(btn => {
       btn.onclick = () => {

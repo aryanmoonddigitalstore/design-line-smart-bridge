@@ -17,7 +17,6 @@ from typing import Any
 
 from gfc_engine.formal_cad import FormalCadSheet
 
-from app.cad_style_ssot import enforce_cad_dxf_standards
 from .gfc_live_rebar_overlay import slice_live_rebar_section_into_vp
 from .parametric_gfc_context import (
     UnifiedBridgeGFCContext,
@@ -47,7 +46,7 @@ def _draw_table_ext(
     x0 = sh.p(x0_p)
     yc = sh.p(y_top_p)
     tot_w = sh.p(sum(col_widths_p))
-    sh.text((x0, yc), title, height_paper=1.55, layer="TITLE_TEXT")
+    sh.text((x0, yc), title, height_paper=1.55, layer="DIM_LINE")
     sh.line((x0, yc - sh.p(0.55)), (x0 + tot_w, yc - sh.p(0.55)), layer="DIM_LINE")
     yc -= sh.p(1.6)
     rh = sh.p(row_h_p)
@@ -66,7 +65,7 @@ def _draw_table_ext(
                     (cx + 0.5 * cw, yc - 0.5 * rh),
                     s_val,
                     height_paper=1.10 if len(col_widths_p) > 3 else 1.18,
-                    layer="TITLE_TEXT" if is_hdr else "TEXT_NOTE",
+                    layer="DIM_LINE" if is_hdr else "TEXT_NOTE",
                     align="MIDDLE",
                 )
             else:
@@ -206,8 +205,6 @@ def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadS
                 vp1.line((wx1 + r0 * math.cos(ang), r0 * math.sin(ang)), (wx1 + r1 * math.cos(ang), r1 * math.sin(ang)), layer="REBAR_STIRRUP")
             vp1.line((wx1, -0.5 * d_out - 450.0), (wx1, 0.5 * d_out + 450.0), layer="CENTERLINE")
         vp1.line((-0.5 * span_w1 - 500.0, 0.0), (0.5 * span_w1 + 500.0, 0.0), layer="CENTERLINE")
-        vp1.bar_range((wx_list1[0] - 0.5 * d_out + 100.0, -0.5 * d_out - 260.0), (wx_list1[0] + 0.5 * d_out - 100.0, -0.5 * d_out - 260.0),
-                      (wx_list1[0], -0.5 * d_out - 260.0), f"{mk_wl1} / {mk_wl3} STEINING", mark=None, offset_dir="down", text_h_paper=0.96)
         vp1.dim_h(wx_list1[0] - 0.5 * d_out, 0.5 * d_out, wx_list1[0] + 0.5 * d_out, 0.5 * d_out, 0.5 * d_out + 600.0, height_paper=1.28)
         w1_pfx = f"{n_wells}x " if n_wells >= 2 else ""
         vp1.title_below_paper(176.0, f"{w1_pfx}WELL FOUNDATION PLAN (OD {int(d_out)} / ID {int(d_in)})", x_paper_override=96.0)
@@ -217,13 +214,9 @@ def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadS
         hl, hw = 0.5 * cap_l, 0.5 * cap_w
         vp1.rect(-hl, -hw, hl, hw, layer="FOUNDATION")
         vp1.rect(-hl - 150.0, -hw - 150.0, hl + 150.0, hw + 150.0, layer="CONC_HIDDEN")
-        # 2-Way Bottom Mat Representation + IS:2502 Bar Distribution Range Paths
+        # 2-Way Bottom Mat Representation
         vp1.line((-hl + 90.0, -0.22 * hw), (hl - 90.0, -0.22 * hw), layer="REBAR_MAIN")
         vp1.line((-0.18 * hl, -hw + 90.0), (-0.18 * hl, hw - 90.0), layer="REBAR_SEC")
-        vp1.bar_range((-hl + 140.0, 0.36 * hw), (hl - 140.0, 0.36 * hw), (0.0, 0.36 * hw),
-                      f"{mk_f1} {nt_f1}", mark=None, offset_dir="up", text_h_paper=0.96)
-        vp1.bar_range((0.38 * hl, -hw + 140.0), (0.38 * hl, hw - 140.0), (0.38 * hl, 0.0),
-                      f"{mk_f3} {nt_f3}", mark=None, offset_dir="right", text_h_paper=0.94)
         if fk == "pile":
             px_list1 = clamped_pile_xs(0.0, cap_l, pdia, n_tr, pitch_mm=pitch_tr)
             py_list1 = clamped_pile_xs(0.0, cap_w, pdia, n_lo, pitch_mm=pitch_lo)
@@ -382,9 +375,6 @@ def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadS
             vp3.line((px - 0.5 * pdia + 85.0, -cap_h - trunc_p + 120.0), (px - 0.5 * pdia + 85.0, -140.0), layer="REBAR_MAIN")
             vp3.line((px + 0.5 * pdia - 85.0, -cap_h - trunc_p + 120.0), (px + 0.5 * pdia - 85.0, -140.0), layer="REBAR_MAIN")
             vp3.break_line_h(px, -cap_h - trunc_p, 0.5 * pdia)
-        if pxs3:
-            vp3.bar_range((pxs3[0], -cap_h - trunc_p + 200.0), (pxs3[0], -cap_h - 100.0), (pxs3[0], -cap_h - 0.55 * trunc_p),
-                          f"{mk_pp2} {nt_pp2}", mark=None, offset_dir="left", text_h_paper=0.92)
         vp3.text(pxs3[-1] + 0.5 * pdia + sh.p(1.2) / vp3.zoom, -cap_h - 0.55 * trunc_p, f"L={plen/1000.0:.1f}m",
                  height_paper=1.02, layer="LEVEL_TEXT", align="MIDDLE_LEFT")
     elif fk == "well":
@@ -405,16 +395,11 @@ def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadS
                 vp3.line((wx3 - r_wo3 + 80.0, float(zw3)), (wx3 - r_wi3 - 80.0, float(zw3)), layer="REBAR_STIRRUP")
                 vp3.line((wx3 + r_wi3 + 80.0, float(zw3)), (wx3 + r_wo3 - 80.0, float(zw3)), layer="REBAR_STIRRUP")
             vp3.break_line_h(wx3, -cap_h - 0.48 * trunc_p, r_wo3)
-        if wx_list3:
-            vp3.bar_range((wx_list3[0] - r_wo3 + 120.0, -cap_h - trunc_p + curb_h3 + 160.0), (wx_list3[0] - r_wo3 + 120.0, -cap_h - 160.0),
-                          (wx_list3[0] - r_wo3 + 120.0, -cap_h - 0.42 * trunc_p), f"{mk_wl3} {nt_wl3}", mark=None, offset_dir="left", text_h_paper=0.92)
         vp3.text(wx_list3[-1] + r_wo3 + sh.p(1.2) / vp3.zoom, -cap_h - 0.34 * trunc_p, f"L={w_len/1000.0:.1f}m",
                  height_paper=1.02, layer="LEVEL_TEXT", align="MIDDLE_LEFT")
         vp3.bar_callout((wx_list3[-1] + r_wo3 - 80.0, -cap_h - trunc_p + 250.0), (hl3 + 480.0, -cap_h - trunc_p + 350.0), mk_wl7, nt_wl7, "right")
 
     vp3.dim_v(-hl3, -cap_h, -hl3, 0.0, -hl3 - 650.0, height_paper=1.24)
-    vp3.bar_range((-hl3 + 150.0, -cap_h + 185.0), (hl3 - 150.0, -cap_h + 185.0), (0.0, -cap_h + 185.0),
-                  f"{mk_f1} {nt_f1}", mark=None, offset_dir="up", text_h_paper=0.94)
     vp3.bar_callout((0.20 * hl3, -cap_h + 90.0), (hl3 + 480.0, -cap_h + 180.0), mk_f1, nt_f1, "right")
     vp3.bar_callout((0.20 * hl3, -85.0), (hl3 + 480.0, 120.0), mk_f3, nt_f3, "right")
     v3_lbl = f"{'PIER ' if has_distinct_abut else ''}{fk.upper()} ELEVATION A-A (75mm COV)"
@@ -512,7 +497,6 @@ def build_parametric_sh06_foundation(ctx: UnifiedBridgeGFCContext) -> FormalCadS
     ]
     sh.draw_notes_and_legend_box(297.0, max(54.0, y_after_bbs - 3.0), 108.0, notes_sh06, include_rebar_legend=True)
     auto_deoverlap_sheet_texts(sh)
-    enforce_cad_dxf_standards(sh.doc)
     return sh
 
 
@@ -574,11 +558,6 @@ def build_parametric_sh07_deck_cross_girder(ctx: UnifiedBridgeGFCContext) -> For
     vp1.line((0.28 * hl, -120.0), (0.28 * hl, -hw + 100.0), layer="REBAR_MAIN")
     vp1.line((-hl + 200.0, -0.55 * hw), (hl - 200.0, -0.55 * hw), layer="REBAR_SEC")
     vp1.text(-0.18 * hl, -0.72 * hw, bot_mat_txt, height_paper=1.12, layer="TEXT_MAIN", align="MIDDLE")
-    # IS:2502 Bar Distribution Range Paths for Top & Bottom Deck Slab Transverse Mats
-    vp1.bar_range((-hl + 300.0, 0.30 * hw), (hl - 300.0, 0.30 * hw), (-0.30 * hl, 0.30 * hw),
-                  f"D1 T{d_cfg.main_dia_mm}@{int(d_cfg.main_spacing_mm)} TOP", mark=None, offset_dir="up", text_h_paper=0.98)
-    vp1.bar_range((-hl + 300.0, -0.30 * hw), (hl - 300.0, -0.30 * hw), (0.28 * hl, -0.30 * hw),
-                  f"D3 T{d_cfg.sec_dia_mm}@{int(d_cfg.sec_spacing_mm)} BOT", mark=None, offset_dir="down", text_h_paper=0.98)
     # Drainage spouts @ edges
     for xsp in (-0.25 * hl, 0.25 * hl):
         vp1.circle((xsp, hw - ctx.barrier_w_mm - 120.0), 80.0, layer="WATER_LEVEL")
@@ -610,8 +589,6 @@ def build_parametric_sh07_deck_cross_girder(ctx: UnifiedBridgeGFCContext) -> For
     for sx_i in range(-8, 9):
         sx = sx_i * (cg_l / 18.0)
         vp2.line((sx, -cg_d + 65.0), (sx, -55.0), layer="REBAR_STIRRUP")
-    vp2.bar_range((-hcg + 180.0, -0.48 * cg_d), (hcg - 180.0, -0.48 * cg_d), (0.0, -0.48 * cg_d),
-                  "CG3 4L-T12@125 STIRRUPS", mark=None, offset_dir="up", text_h_paper=0.96)
     vp2.dim_h(-hcg, 0.0, hcg, 0.0, 320.0, height_paper=1.22)
     vp2.dim_v(-hcg, -cg_d, -hcg, 0.0, -hcg - 550.0, height_paper=1.22)
     vp2.bar_callout((0.0, -cg_d + 65.0), (0.0, -cg_d - 420.0), "CG1", "6-T25 JACKING", "right")
@@ -655,7 +632,6 @@ def build_parametric_sh07_deck_cross_girder(ctx: UnifiedBridgeGFCContext) -> For
     ]
     sh.draw_notes_and_legend_box(297.0, max(54.0, y_after_bbs - 4.0), 108.0, notes_sh07, include_rebar_legend=True)
     auto_deoverlap_sheet_texts(sh)
-    enforce_cad_dxf_standards(sh.doc)
     return sh
 
 
@@ -687,7 +663,6 @@ def build_parametric_sh08_misc_master_bbs(ctx: UnifiedBridgeGFCContext) -> Forma
     ], layer="REBAR_MAIN")
     for px, py in [(-160, 880), (-115, 880), (-160, 560), (-75, 560), (-160, 260), (15, 260)]:
         vp1.circle((px, py), 10.0, layer="REBAR_SEC", solid_fill=True)
-    vp1.bar_range((-140.0, 200.0), (-140.0, cb_h - 80.0), (-140.0, 560.0), "CB2 6-T12", mark=None, is_crossing=True, offset_dir="left", text_h_paper=0.94)
     vp1.dim_v(-225.0, 0.0, -225.0, cb_h, -390.0, height_paper=1.18)
     vp1.dim_h(-225.0, cb_h, -55.0, cb_h, cb_h + 130.0, height_paper=1.15)
     vp1.bar_callout((-95.0, 720.0), (240.0, 760.0), "CB1", "T16@125 LOOP", "right")
@@ -704,8 +679,6 @@ def build_parametric_sh08_misc_master_bbs(ctx: UnifiedBridgeGFCContext) -> Forma
     vp2.rect(0.5 * ap_l - 350.0, -450.0, 0.5 * ap_l + 350.0, 0.0, layer="CONC_SECTION")
     vp2.poly([(-0.5 * ap_l + 60.0, ap_t - 50.0), (-0.5 * ap_l + 60.0, 50.0), (0.5 * ap_l - 60.0, 50.0), (0.5 * ap_l - 60.0, ap_t - 50.0)], layer="REBAR_MAIN")
     vp2.line((-0.5 * ap_l + 80.0, ap_t - 50.0), (0.5 * ap_l - 80.0, ap_t - 50.0), layer="REBAR_TOP_DASH")
-    vp2.bar_range((-0.5 * ap_l + 150.0, 0.50 * ap_t), (0.5 * ap_l - 150.0, 0.50 * ap_t), (0.0, 0.50 * ap_t),
-                  "AP3 T12@175 DIST.", mark=None, offset_dir="up", text_h_paper=0.96)
     vp2.dim_h(-0.5 * ap_l, ap_t, 0.5 * ap_l, ap_t, ap_t + 360.0, height_paper=1.20)
     vp2.dim_v(-0.5 * ap_l, 0.0, -0.5 * ap_l, ap_t, -0.5 * ap_l - 420.0, height_paper=1.18)
     vp2.bar_callout((-350.0, 50.0), (-850.0, -520.0), "AP1", "T16@150 BOT / AP2 T12@150 TOP", "right")
@@ -730,7 +703,6 @@ def build_parametric_sh08_misc_master_bbs(ctx: UnifiedBridgeGFCContext) -> Forma
         # Bearing footprint dashed inside pedestal
         hb = 0.5 * min(ps - 140.0, float(ctx.brg_size_mm))
         vp3.rect(-hb, -hb, hb, hb, layer="BEARING")
-        vp3.bar_range((-gm, -0.58 * gm), (gm, -0.58 * gm), (0.0, -0.58 * gm), "BM1 3xT8@75", mark=None, offset_dir="down", text_h_paper=0.92)
         vp3.dim_h(-hp, hp, hp, hp, hp + 140.0, height_paper=1.18)
         vp3.bar_callout((gm, 0.0), (hp + 200.0, 120.0), "BM1", "3x T8@75 MESH", "right")
         vp3.bar_callout((-gm, -gm), (hp + 200.0, -140.0), "PC7", "T12@100 CAGE", "right")
@@ -770,7 +742,6 @@ def build_parametric_sh08_misc_master_bbs(ctx: UnifiedBridgeGFCContext) -> Forma
     ]
     sh.draw_notes_and_legend_box(297.0, max(54.0, y_b_after - 3.0), 108.0, notes_sh08, include_rebar_legend=False)
     auto_deoverlap_sheet_texts(sh)
-    enforce_cad_dxf_standards(sh.doc)
     return sh
 
 
@@ -822,8 +793,6 @@ def build_parametric_sh09_specialist_super(ctx: UnifiedBridgeGFCContext) -> Form
             vp1.poly(pts_c, layer="PT_CABLE")
             vp1.text(ug0 - 180.0, ye, f"{c['id']}(S{c['stage']})", height_paper=0.95, layer="PT_CABLE", align="MIDDLE_RIGHT")
         vp1.line((ug1, -200.0), (ug1, D_g + ctx.slab_thk_mm + 240.0), layer="CENTERLINE")
-        vp1.bar_range((ug0 + eb_l, 0.86 * D_g), (ug1 - 200.0, 0.86 * D_g), (0.5 * (ug0 + eb_l + ug1 - 200.0), 0.86 * D_g),
-                      "T12 CHAIRS @1000 c/c", mark=None, offset_dir="up", text_h_paper=0.96)
         vp1.dim_h(ug0, D_g + ctx.slab_thk_mm, ug1, D_g + ctx.slab_thk_mm, D_g + ctx.slab_thk_mm + 480.0, text_override=f"L/2 = {int(L_half)}", height_paper=1.18)
         vp1.dim_v(ug0, 0.0, ug0, D_g, ug0 - 750.0, height_paper=1.18)
         vp1.title_below_paper(194.0, "HALF-SPAN 2-STAGE PARABOLIC PT CABLE ELEVATION (CS1 DAY 14 & CS2 DAY 28)", x_paper_override=152.0)
@@ -944,14 +913,12 @@ def build_parametric_sh09_specialist_super(ctx: UnifiedBridgeGFCContext) -> Form
         x_sp = ug0 + 0.32 * L_sp
         if ug0 + 600.0 < x_sp < ug1 - 400.0:
             vp1.rect(x_sp - 420.0, -40.0, x_sp + 420.0, D_st + 40.0, layer="REBAR_STIRRUP")
-            vp1.text(x_sp, -240.0, "0.32L HSFG SPLICE", height_paper=1.05, layer="TEXT_NOTE", align="CENTER")
-        # Shear Stud Ticks on Top Flange + IS:2502 Bar Distribution Range Path
+            vp1.text(x_sp, -240.0, "0.32L HSFG SPLICE", height_paper=1.05, layer="DIM_LINE", align="CENTER")
+        # Shear Stud Ticks on Top Flange
         x_st = ug0 + 250.0
         while x_st < ug1 - 100.0:
             vp1.line((x_st, D_st), (x_st, D_st + 140.0), layer="REBAR_MAIN")
             x_st += 300.0
-        vp1.bar_range((ug0 + 250.0, D_st + 70.0), (ug1 - 150.0, D_st + 70.0), (0.5 * (ug0 + ug1), D_st + 70.0),
-                      f"STUDS @{sc['pitch_end_mm']}/{sc['pitch_mid_mm']}", mark=None, offset_dir="up", text_h_paper=0.96)
         vp1.dim_h(ug0, D_st + ctx.slab_thk_mm, ug1, D_st + ctx.slab_thk_mm, D_st + ctx.slab_thk_mm + 480.0, text_override=f"HALF SPAN = {int(L_half)}", height_paper=1.22)
         vp1.title_below_paper(178.0, f"HALF-SPAN STEEL GIRDER FABRICATION ELEVATION (STUDS @{sc['pitch_end_mm']}/{sc['pitch_mid_mm']} c/c)", x_paper_override=152.0)
 
@@ -1042,8 +1009,7 @@ def build_parametric_sh09_specialist_super(ctx: UnifiedBridgeGFCContext) -> Form
         # Parabolic Dead-Load Camber Dashed Curve below bottom chord
         camb_pts = [(u0 + (k / 16.0) * L_sp, -450.0 - 950.0 * 4.0 * (k / 16.0) * (1.0 - k / 16.0)) for k in range(17)]
         vp1.poly(camb_pts, layer="REBAR_TOP_DASH")
-        vp1.bar_range((u0, -180.0), (u0 + L_sp, -180.0), (0.0, -180.0), f"{nd} PANELS @ {int(pan_a)}", mark=None, offset_dir="down", text_h_paper=0.96)
-        vp1.text(0.0, -2150.0, f"DEAD-LOAD PARABOLIC CAMBER = +{tv['camber_mm']} mm AT MID-SPAN", height_paper=1.10, layer="TEXT_NOTE", align="CENTER")
+        vp1.text(0.0, -2150.0, f"DEAD-LOAD PARABOLIC CAMBER = +{tv['camber_mm']} mm AT MID-SPAN", height_paper=1.10, layer="DIM_LINE", align="CENTER")
         vp1.dim_h(u0, h_tr, u0 + L_sp, h_tr, h_tr + 950.0, height_paper=1.22)
         vp1.dim_v(u0, 0.0, u0, h_tr, u0 - 1100.0, height_paper=1.22)
         vp1.title_below_paper(176.0, f"STEEL TRUSS FABRICATION ELEVATION & CAMBER DIAGRAM ({nd} PANELS @ {int(pan_a)})", x_paper_override=152.0)
@@ -1095,16 +1061,13 @@ def build_parametric_sh09_specialist_super(ctx: UnifiedBridgeGFCContext) -> Form
         # Layer-2 Curtailed Bar (cut_ratio = 0.20L + Shift 0.75d + Ld 47*dia)
         cut_off = max(0.14 * L_sp, min(0.24 * L_sp, g_cfg.cut_ratio * L_sp))
         vp1.line((u0 + cut_off, 145.0), (u0 + L_sp - cut_off, 145.0), layer="REBAR_SEC")
-        # 3-Zone Stirrup markers + IS:2502 Bar Distribution Range Paths
+        # 3-Zone Stirrup markers
         z1 = 0.25 * L_sp
         for zv in (u0 + z1, u0 + L_sp - z1):
             vp1.line((zv, -220.0), (zv, D_g + 220.0), layer="CENTERLINE")
-        vp1.bar_range((u0 + 120.0, 0.52 * D_g), (u0 + z1 - 80.0, 0.52 * D_g), (u0 + 0.125 * L_sp, 0.52 * D_g),
-                      f"ZONE-1 @{int(g_cfg.stirrup_spc_end_mm)}", mark=None, offset_dir="up", text_h_paper=0.98)
-        vp1.bar_range((u0 + z1 + 80.0, 0.52 * D_g), (u0 + L_sp - z1 - 80.0, 0.52 * D_g), (0.0, 0.52 * D_g),
-                      f"ZONE-2 @{int(g_cfg.stirrup_spc_mid_mm)}", mark=None, offset_dir="up", text_h_paper=0.98)
-        vp1.bar_range((u0 + L_sp - z1 + 80.0, 0.52 * D_g), (u0 + L_sp - 120.0, 0.52 * D_g), (u0 + 0.875 * L_sp, 0.52 * D_g),
-                      f"ZONE-3 @{int(g_cfg.stirrup_spc_end_mm)}", mark=None, offset_dir="up", text_h_paper=0.98)
+        vp1.text(u0 + 0.125 * L_sp, 0.5 * D_g, f"ZONE-1 @{int(g_cfg.stirrup_spc_end_mm)}", height_paper=1.10, layer="DIM_LINE", align="MIDDLE")
+        vp1.text(0.0, 0.5 * D_g, f"ZONE-2 @{int(g_cfg.stirrup_spc_mid_mm)}", height_paper=1.10, layer="DIM_LINE", align="MIDDLE")
+        vp1.text(u0 + 0.875 * L_sp, 0.5 * D_g, f"ZONE-3 @{int(g_cfg.stirrup_spc_end_mm)}", height_paper=1.10, layer="DIM_LINE", align="MIDDLE")
         vp1.dim_h(u0, D_g, u0 + L_sp, D_g, D_g + 520.0, height_paper=1.22)
         vp1.title_below_paper(176.0, "LONGITUDINAL BMD CURTAILMENT & 3-ZONE STIRRUP LAYOUT (IRC:112 Cl. 15.2)", x_paper_override=152.0)
 
@@ -1147,5 +1110,4 @@ def build_parametric_sh09_specialist_super(ctx: UnifiedBridgeGFCContext) -> Form
         ], include_rebar_legend=False)
 
     auto_deoverlap_sheet_texts(sh)
-    enforce_cad_dxf_standards(sh.doc)
     return sh

@@ -23,11 +23,9 @@ from typing import Any
 import ezdxf
 from ezdxf.enums import TextEntityAlignment
 
-from app.cad_style_ssot import enforce_cad_dxf_standards
 from app.components.cad_native_primitives import (
     SHEET_H,
     SHEET_W,
-    cad_bar_range,
     cad_callout_bubble,
     cad_circle,
     cad_cut_marker,
@@ -204,14 +202,6 @@ def _draw_schedule_table(
         elif shp == "u_side_400":
             hw_u = min(6.0, sw * 0.20)
             cad_pl(msp, [(xm + hw_u, sy1), (xm - hw_u, sy1), (xm - hw_u, sy0), (xm + hw_u, sy0)], layer="REBAR_STIRRUP", fillet_r=0.45)
-        elif shp == "chair_link":
-            hw_ch = min(9.0, sw * 0.24)
-            cad_pl(
-                msp,
-                [(xm - hw_ch, sy0), (xm - hw_ch * 0.45, sy0), (xm - hw_ch * 0.45, sy1),
-                 (xm + hw_ch * 0.45, sy1), (xm + hw_ch * 0.45, sy0), (xm + hw_ch, sy0)],
-                layer="REBAR_STIRRUP", fillet_r=0.40,
-            )
         elif shp == "cranked":
             cad_pl(msp, [(sx0 + pad, sy1), (sx0 + pad, sy0), (sx0 + sw * 0.52, sy0), (sx0 + sw * 0.72, sy1), (sx0 + sw - pad, sy1)], layer="REBAR_MAIN", fillet_r=0.45)
         else:
@@ -274,8 +264,6 @@ def _normalize_wing_type_local(raw: Any) -> tuple[str, float]:
         return "splayed_30", 30.0
     if "90" in s or "straight" in s:
         return "straight_90", 90.0
-    if "l_shap" in s or "l-shap" in s or s == "l":
-        return "l_shaped", 0.0
     return "return", 0.0
 
 
@@ -487,19 +475,15 @@ def build_pile_abutment_spec(
     _ab_b_in = _to_mm(ov.get("L_pcap_LL") or P.get("afB") or ab_f_res.get("B") or _af_live.get("cap_w_long_mm"), thr=60.0)
     _ab_l_in = _to_mm(ov.get("W_pcap_TT") or P.get("afL") or ab_f_res.get("Lt") or ab_f_res.get("L") or _af_live.get("cap_l_trans_mm"), thr=60.0)
 
-    stem_governed_pcap_tt = False
     if found_abut == "pile":
         N_px = max(1, min(6, int(ov.get("N_px") or P.get("pileRowsAbut") or P.get("afNl") or (_live_nl if _has_ab_grid else 3))))
         N_py = max(1, min(8, int(ov.get("N_py") or P.get("afNt") or (_live_nt if _has_ab_grid else max(3, int(math.ceil((deck_w - 2.0 * e_pile) / S_pile_trans)) + 1)))))
         _auto_Lx = round(max(2.0 * e_pile, (N_px - 1) * S_pile_long + 2.0 * e_pile))
-        _auto_Wy_piles = round(max(2.0 * e_pile, (N_py - 1) * S_pile_trans + 2.0 * e_pile))
-        # Stage-1 parity: align pile cap transverse width with stem-governed max(W_pcap_auto, W_abut + 1000)
-        _auto_Wy = max(_auto_Wy_piles, round(deck_w + 1000.0))
+        _auto_Wy = round(max(2.0 * e_pile, (N_py - 1) * S_pile_trans + 2.0 * e_pile))
         _min_Lx_p = (N_px - 1) * S_pile_long + 2.0 * _edge_min_ab
         _min_Wy_p = (N_py - 1) * S_pile_trans + 2.0 * _edge_min_ab
         L_pcap_LL = round(_ab_b_in if (_ab_b_in >= _min_Lx_p and (ov.get("L_pcap_LL") or P.get("afB"))) else _auto_Lx)
         W_pcap_TT = round(_ab_l_in if (_ab_l_in >= _min_Wy_p and (ov.get("W_pcap_TT") or P.get("afL"))) else _auto_Wy)
-        stem_governed_pcap_tt = bool(W_pcap_TT > _auto_Wy_piles + 1.0)
         e_x_eff = round(0.5 * (L_pcap_LL - (N_px - 1) * S_pile_long))
         e_y_eff = round(0.5 * (W_pcap_TT - (N_py - 1) * S_pile_trans))
     elif found_abut == "well":
@@ -613,22 +597,19 @@ def build_pile_abutment_spec(
     anch_hook_mm = round(max(12.0 * float(d_pile_vert), max(0.0, Ld_pile_mm - anch_vert_mm)))
 
     cap_tag = "Abutment Open/Raft Footing" if found_abut in ("open", "raft") else ("Abutment Well Cap" if found_abut == "well" else "Abutment Pile Cap")
-    n_chairs_ab = max(12, int(math.ceil((net_L / 600.0) * (net_W / 600.0))))
-    chair_cut_ab = round(max(450.0, D_edge - 2.0 * cov_pcap) + 450.0)
     pcap_bars: dict[str, dict[str, Any]] = {
-        "F1": {"dia": 25, "spacing": 100, "count": int(net_W // 100) + 1, "spec": "100 c/c", "shape": "u_up", "cut_len": round(net_L + 2.0 * leg_bot), "desc": f"{cap_tag} Bottom L-L Main Bars"},
-        "F2": {"dia": 16, "spacing": 100, "count": int(net_L // 100) + 1, "spec": "100 c/c", "shape": "u_up", "cut_len": round(net_W + 2.0 * leg_bot), "desc": f"{cap_tag} Bottom T-T Distribution Bars"},
-        "F3": {"dia": 16, "spacing": 100, "count": int(net_W // 100) + 1, "spec": "100 c/c", "shape": "u_down", "cut_len": round(top_span_L + 2.0 * leg_top), "desc": f"{cap_tag} Top L-L Mat Bars"},
-        "F4": {"dia": 16, "spacing": 100, "count": int(net_L // 100) + 1, "spec": "100 c/c", "shape": "u_down", "cut_len": round(top_span_W + 2.0 * leg_top), "desc": f"{cap_tag} Top T-T Mat Bars"},
-        "F5": {"dia": 16, "spacing": sf_spacing, "count": n_side_face, "spec": f"{n_side_face} NOS. @ {sf_spacing} c/c", "shape": "stirrup_2l", "cut_len": round(2.0 * (net_L + net_W) + 800.0), "desc": f"{cap_tag} Side-Face Horizontal Perimeter Ties"},
-        "F6": {"dia": 12, "spacing": 300, "count": n_chairs_ab, "spec": "300 c/c (MAT CHAIRS)", "shape": "chair_link", "cut_len": chair_cut_ab, "desc": f"{cap_tag} Vertical Mat Chairs / Shear Links"},
+        "PC1": {"dia": 25, "spacing": 100, "count": int(net_W // 100) + 1, "spec": "100 c/c", "shape": "u_up", "cut_len": round(net_L + 2.0 * leg_bot), "desc": f"{cap_tag} Bottom L-L Main Bars"},
+        "PC2": {"dia": 16, "spacing": 100, "count": int(net_L // 100) + 1, "spec": "100 c/c", "shape": "u_up", "cut_len": round(net_W + 2.0 * leg_bot), "desc": f"{cap_tag} Bottom T-T Distribution Bars"},
+        "PC3": {"dia": 16, "spacing": 100, "count": int(net_W // 100) + 1, "spec": "100 c/c", "shape": "u_down", "cut_len": round(top_span_L + 2.0 * leg_top), "desc": f"{cap_tag} Top L-L Mat Bars"},
+        "PC4": {"dia": 16, "spacing": 100, "count": int(net_L // 100) + 1, "spec": "100 c/c", "shape": "u_down", "cut_len": round(top_span_W + 2.0 * leg_top), "desc": f"{cap_tag} Top T-T Mat Bars"},
+        "PC5": {"dia": 16, "spacing": sf_spacing, "count": n_side_face, "spec": f"{n_side_face} NOS. @ {sf_spacing} c/c", "shape": "stirrup_2l", "cut_len": round(2.0 * (net_L + net_W) + 800.0), "desc": f"{cap_tag} Side-Face Horizontal Perimeter Ties"},
     }
     if found_abut == "pile":
         end_zone = min(3000.0, L_pile * 0.35)
         n_end_sp = max(4, int(round((2.0 * end_zone) / 100.0)))
         mid_zone = max(0.0, L_pile - 2.0 * end_zone)
         n_mid_sp = max(1, int(math.ceil(mid_zone / 150.0))) if mid_zone > 0.0 else 0
-        pcap_bars["PP1"] = {
+        pcap_bars["PC6"] = {
             "dia": d_pile_vert,
             "spacing": round(math.pi * (D_pile - 2.0 * cov_pile) / max(1, n_pile_vert)),
             "count": n_pile_vert * n_piles,
@@ -637,13 +618,13 @@ def build_pile_abutment_spec(
             "cut_len": round(L_pile + anch_vert_mm + anch_hook_mm),
             "desc": f"Bored Pile Main Bars (Ld={int(Ld_pile_mm)}mm: +{int(anch_vert_mm)}v+{int(anch_hook_mm)}h)",
         }
-        pcap_bars["PP2a"] = {
+        pcap_bars["PC7"] = {
             "dia": 12, "spacing": 100, "count": n_end_sp * n_piles,
             "spec": f"100 c/c (ENDS {end_zone/1000.0:.1f}m)", "shape": "circle_ring",
             "cut_len": round(math.pi * (D_pile - 2.0 * cov_pile) + 500.0),
             "desc": f"Pile Confining Circular Links (Top & Bottom {int(end_zone)}mm)",
         }
-        pcap_bars["PP2b"] = {
+        pcap_bars["PC8"] = {
             "dia": 10, "spacing": 150, "count": n_mid_sp * n_piles,
             "spec": "150 c/c (MID SHAFT)", "shape": "circle_ring",
             "cut_len": round(math.pi * (D_pile - 2.0 * cov_pile) + 450.0),
@@ -653,26 +634,17 @@ def build_pile_abutment_spec(
         n_w_vert_ring = max(20, int(round(math.pi * (well_outer_d - 2.0 * cov_pile) / 150.0)))
         n_w_hoops_face = max(10, int(round(well_len / 150.0)))
         n_w_curb_diag = max(20, int(round(math.pi * well_outer_d / 200.0)))
-        pcap_bars["WL1"] = {"dia": 20, "spacing": 150, "count": n_wells * 2 * n_w_vert_ring, "spec": f"150 c/c ({n_wells}W OUT+IN)", "shape": "l_up", "cut_len": round(well_len + D_pcap - cov_pcap + 400.0), "desc": "Abutment Well Steining Outer & Inner Face Vertical Main Bars"}
-        pcap_bars["WL2"] = {"dia": 12, "spacing": 150, "count": n_wells * 2 * n_w_hoops_face, "spec": "150 c/c (OUT+IN HOOPS)", "shape": "circle_ring", "cut_len": round(math.pi * (0.5 * (well_outer_d + well_inner_d)) + 600.0), "desc": "Abutment Well Steining Outer & Inner Horizontal Circular Hoops"}
-        pcap_bars["WL3"] = {"dia": 16, "spacing": 200, "count": n_wells * n_w_curb_diag, "spec": "200 c/c (37 DEG CURB)", "shape": "l_up", "cut_len": round(max(2200.0, well_stein * 2.6) + 600.0), "desc": "Abutment Well Curb Inclined Diagonal & Cutting Edge Bars"}
+        pcap_bars["PC6"] = {"dia": 20, "spacing": 150, "count": n_wells * 2 * n_w_vert_ring, "spec": f"150 c/c ({n_wells}W OUT+IN)", "shape": "l_up", "cut_len": round(well_len + D_pcap - cov_pcap + 400.0), "desc": "Abutment Well Steining Outer & Inner Face Vertical Main Bars"}
+        pcap_bars["PC7"] = {"dia": 12, "spacing": 150, "count": n_wells * 2 * n_w_hoops_face, "spec": "150 c/c (OUT+IN HOOPS)", "shape": "circle_ring", "cut_len": round(math.pi * (0.5 * (well_outer_d + well_inner_d)) + 600.0), "desc": "Abutment Well Steining Outer & Inner Horizontal Circular Hoops"}
+        pcap_bars["PC8"] = {"dia": 16, "spacing": 200, "count": n_wells * n_w_curb_diag, "spec": "200 c/c (37 DEG CURB)", "shape": "l_up", "cut_len": round(max(2200.0, well_stein * 2.6) + 600.0), "desc": "Abutment Well Curb Inclined Diagonal & Cutting Edge Bars"}
     else:
         n_start = max(20, 2 * (int(W_abut // 140) + 1))
-        pcap_bars["F7"] = {"dia": 25, "spacing": 140, "count": n_start, "spec": "140 c/c (STEM STARTERS)", "shape": "l_up", "cut_len": round(D_pcap - cov_pcap + 1200.0 + 450.0), "desc": "Abutment Stem Starter Dowels Anchored to Footing Bottom Mat"}
+        pcap_bars["PC6"] = {"dia": 25, "spacing": 140, "count": n_start, "spec": "140 c/c (STEM STARTERS)", "shape": "l_up", "cut_len": round(D_pcap - cov_pcap + 1200.0 + 450.0), "desc": "Abutment Stem Starter Dowels Anchored to Footing Bottom Mat"}
 
     # Clean Sequential Gap-Free Wall/Counterfort/Spill Abutment Schedule (W1..W24, +W25/W26 by type)
     n_v_main = max(36, int(W_abut // 140) + 1)
     n_v_curt = max(24, int(round(n_v_main * 0.75)))
-    if wing_wall_type_k == "straight_90":
-        wing_lbl = "Straight 90 deg Wing"
-    elif wing_wall_type_k == "l_shaped":
-        wing_lbl = "L-Shaped Wing"
-    elif wing_splay_deg > 0:
-        wing_lbl = f"Splayed {int(wing_splay_deg)} deg Wing"
-    elif wing_wall_type_k == "none":
-        wing_lbl = "No Wing"
-    else:
-        wing_lbl = "Solid Return"
+    wing_lbl = f"Splayed {int(wing_splay_deg)} deg Wing" if wing_splay_deg > 0 else "Solid Return"
     corbel_cut_s = round(2.0 * (corbel_proj + T_dirt - 2.0 * cov_wall) + 2.0 * corbel_h + 180.0)
     ped_u_cut = round(ped_l - 2.0 * cov_wall + 2.0 * (ped_h + 350.0))
     wall_bars: dict[str, dict[str, Any]] = {
@@ -748,14 +720,12 @@ def build_pile_abutment_spec(
             b["spec"] = f"{int(sp_v)} c/c{spec_suffix}"
 
     _pcap_alias = {
-        "F1": ["F1"], "F2": ["F2"], "F3": ["F3"], "F4": ["F4"], "F5": ["F5"], "F6": ["F6"], "F7": ["F7"],
-        "PC1": ["F1"], "PC2": ["F2"], "PC3": ["F3"], "PC4": ["F4"], "PC5": ["F5"],
-        "PC6": ["PP1", "WL1", "F7"], "PC7": ["PP2a", "WL2"], "PC8": ["PP2b", "WL3"],
-        "PP1": ["PP1"], "PP2a": ["PP2a"], "PP2b": ["PP2b"],
-        "OF1": ["F1"], "OF2": ["F2"], "OF3": ["F3"], "OF4": ["F4"], "OF5": ["F5"], "OF6": ["F7"],
-        "f2": ["F1"], "f1": ["F2"], "f4": ["F3"], "f3": ["F4"], "f5": ["F5"], "f6": ["F6"],
-        "WL1": ["WL1"], "WL2": ["WL2"], "WL3": ["WL3"],
-        "WL5": ["F1", "F3"], "WL6": ["F2", "F4"], "WL7": ["WL3"],
+        "PC1": ["PC1"], "PC2": ["PC2"], "PC3": ["PC3"], "PC4": ["PC4"], "PC5": ["PC5"],
+        "PC6": ["PC6"], "PC7": ["PC7"], "PC8": ["PC8"],
+        "F1": ["PC1"], "F2": ["PC2"], "F3": ["PC3"], "F4": ["PC4"], "F5": ["PC5"],
+        "OF1": ["PC1"], "OF2": ["PC2"], "OF3": ["PC3"], "OF4": ["PC4"], "OF5": ["PC5"], "OF6": ["PC6"],
+        "f2": ["PC1"], "f1": ["PC2"], "f4": ["PC3"], "f3": ["PC4"], "f5": ["PC5"],
+        "WL5": ["PC1", "PC3"], "WL6": ["PC2", "PC4"], "WL1": ["PC6"], "WL3": ["PC7"], "WL7": ["PC8"],
     }
     _wall_alias = {
         "A1": ["W1", "W2"], "s1": ["W1", "W2"], "s1a": ["W2"],
@@ -776,22 +746,13 @@ def build_pile_abutment_spec(
         mode_l = str(ly.get("mode") or "").strip().lower()
         dia_i = int(round(float(ly["dia"]))) if ly.get("dia") else None
         alt_dia_i = int(round(float(ly["altDia"]))) if ly.get("altDia") else None
-        sp_raw = ly.get("spacing") or ly.get("spacing_mm") or ly.get("endPitchMm")
-        nos_raw = ly.get("nos") or ly.get("count")
-        qty_f = float(ly.get("endPitchMm") or sp_raw or ly.get("qty") or 0.0) if mode_l == "spacing" else float(ly.get("qty") or 0.0)
+        qty_f = float(ly.get("endPitchMm") or ly.get("qty") or 0.0) if mode_l == "spacing" else float(ly.get("qty") or 0.0)
         mid_f = float(ly.get("midPitchMm") or 0.0)
-        if mode_l == "spacing":
-            sp_i = int(round(qty_f)) if qty_f >= 40.0 else None
-            nos_i = None
-        elif mode_l == "count":
-            sp_i = None
-            nos_i = int(round(float(nos_raw or qty_f))) if float(nos_raw or qty_f) >= 1.0 else None
-        else:
-            sp_i = int(round(float(sp_raw))) if (sp_raw and float(sp_raw) >= 40.0) else (int(round(qty_f)) if qty_f >= 60.0 else None)
-            nos_i = int(round(float(nos_raw))) if (nos_raw and float(nos_raw) >= 1.0) else (int(round(qty_f)) if (sp_i is None and 0 < qty_f < 60.0) else None)
+        sp_i = int(round(qty_f)) if (mode_l == "spacing" and qty_f >= 40.0) else (int(round(qty_f)) if (not mode_l and qty_f >= 60.0) else None)
+        nos_i = int(round(qty_f)) if (mode_l == "count" and qty_f >= 1.0) else (int(round(qty_f)) if (not mode_l and 0 < qty_f < 60.0) else None)
 
-        # Special Pile Main (PP1 / legacy PC6) & Pile Helical (PP2 / PP2a / PP2b) sync!
-        if lmk in ("PP1", "PC6") and found_abut == "pile":
+        # Special Pile Main (PP1) & Pile Helical (PP2) sync!
+        if lmk == "PP1" and found_abut == "pile":
             if dia_i and dia_i >= 10:
                 d_pile_vert = dia_i
             if nos_i and nos_i >= 6:
@@ -799,7 +760,7 @@ def build_pile_abutment_spec(
             Ld_pile_mm = round(max(45.0 * float(d_pile_vert), 750.0) / 25.0) * 25.0
             anch_vert_mm = round(min(Ld_pile_mm, max(300.0, D_pcap - cov_pcap - 50.0)))
             anch_hook_mm = round(max(12.0 * float(d_pile_vert), max(0.0, Ld_pile_mm - anch_vert_mm)))
-            pcap_bars["PP1"].update({
+            pcap_bars["PC6"].update({
                 "dia": d_pile_vert,
                 "spacing": round(math.pi * (D_pile - 2.0 * cov_pile) / max(1, n_pile_vert)),
                 "count": n_pile_vert * n_piles,
@@ -814,56 +775,27 @@ def build_pile_abutment_spec(
             sp_end = sp_i or 100
             sp_mid = int(round(mid_f)) if mid_f >= 40.0 else max(sp_end, 150)
             if dia_i:
-                pcap_bars["PP2a"]["dia"] = dia_i
-                pcap_bars["PP2b"]["dia"] = max(8, dia_i - 2) if dia_i >= 12 else dia_i
-            pcap_bars["PP2a"]["spacing"] = sp_end
-            pcap_bars["PP2a"]["count"] = max(4, int(round((2.0 * end_zone) / sp_end))) * n_piles
-            pcap_bars["PP2a"]["spec"] = f"{sp_end} c/c (ENDS {end_zone/1000.0:.1f}m)"
-            pcap_bars["PP2b"]["spacing"] = sp_mid
-            pcap_bars["PP2b"]["count"] = (max(1, int(math.ceil(mid_zone / sp_mid))) if mid_zone > 0.0 else 0) * n_piles
-            pcap_bars["PP2b"]["spec"] = f"{sp_mid} c/c (MID SHAFT)"
+                pcap_bars["PC7"]["dia"] = dia_i
+                pcap_bars["PC8"]["dia"] = max(8, dia_i - 2) if dia_i >= 12 else dia_i
+            pcap_bars["PC7"]["spacing"] = sp_end
+            pcap_bars["PC7"]["count"] = max(4, int(round((2.0 * end_zone) / sp_end))) * n_piles
+            pcap_bars["PC7"]["spec"] = f"{sp_end} c/c (ENDS {end_zone/1000.0:.1f}m)"
+            pcap_bars["PC8"]["spacing"] = sp_mid
+            pcap_bars["PC8"]["count"] = (max(1, int(math.ceil(mid_zone / sp_mid))) if mid_zone > 0.0 else 0) * n_piles
+            pcap_bars["PC8"]["spec"] = f"{sp_mid} c/c (MID SHAFT)"
             continue
 
         if lmk in _pcap_alias:
             for tk in _pcap_alias[lmk]:
-                if tk not in pcap_bars:
-                    continue
-                span_ref = net_W if tk in ("F1", "F3") else (net_L if tk in ("F2", "F4") else None)
-                if tk == "F5" and sp_i:
+                span_ref = net_W if tk in ("PC1", "PC3") else (net_L if tk in ("PC2", "PC4") else None)
+                if tk == "PC5" and sp_i:
                     n_side_face = max(2, min(10, int(round(h_sf_zone / sp_i)) + 1))
                     sf_spacing = sp_i
-                    pcap_bars["F5"]["spacing"] = sp_i
-                    pcap_bars["F5"]["count"] = n_side_face
-                    pcap_bars["F5"]["spec"] = f"{n_side_face} NOS. @ {sp_i} c/c"
+                    pcap_bars["PC5"]["spacing"] = sp_i
+                    pcap_bars["PC5"]["count"] = n_side_face
+                    pcap_bars["PC5"]["spec"] = f"{n_side_face} NOS. @ {sp_i} c/c"
                     if dia_i:
-                        pcap_bars["F5"]["dia"] = dia_i
-                elif tk == "F6":
-                    if dia_i and dia_i >= 8:
-                        pcap_bars["F6"]["dia"] = dia_i
-                    if sp_i and sp_i >= 100:
-                        pcap_bars["F6"]["spacing"] = sp_i
-                        pcap_bars["F6"]["count"] = max(12, int(math.ceil((net_L / max(200.0, sp_i * 2.0)) * (net_W / max(200.0, sp_i * 2.0)))))
-                        pcap_bars["F6"]["spec"] = f"{sp_i} c/c (MAT CHAIRS)"
-                    elif nos_i and nos_i >= 4:
-                        pcap_bars["F6"]["count"] = nos_i
-                        pcap_bars["F6"]["spec"] = f"{nos_i} NOS. (MAT CHAIRS)"
-                elif tk == "PP2a" and found_abut == "pile":
-                    end_zone = min(3000.0, L_pile * 0.35)
-                    if dia_i:
-                        pcap_bars["PP2a"]["dia"] = dia_i
-                    if sp_i:
-                        pcap_bars["PP2a"]["spacing"] = sp_i
-                        pcap_bars["PP2a"]["count"] = max(4, int(round((2.0 * end_zone) / sp_i))) * n_piles
-                        pcap_bars["PP2a"]["spec"] = f"{sp_i} c/c (ENDS {end_zone/1000.0:.1f}m)"
-                elif tk == "PP2b" and found_abut == "pile":
-                    end_zone = min(3000.0, L_pile * 0.35)
-                    mid_zone = max(0.0, L_pile - 2.0 * end_zone)
-                    if dia_i:
-                        pcap_bars["PP2b"]["dia"] = dia_i
-                    if sp_i:
-                        pcap_bars["PP2b"]["spacing"] = sp_i
-                        pcap_bars["PP2b"]["count"] = (max(1, int(math.ceil(mid_zone / sp_i))) if mid_zone > 0.0 else 0) * n_piles
-                        pcap_bars["PP2b"]["spec"] = f"{sp_i} c/c (MID SHAFT)"
+                        pcap_bars["PC5"]["dia"] = dia_i
                 else:
                     _apply_override_to_bar(pcap_bars, tk, dia_i, sp_i, nos_i, span_ref)
         if lmk in _wall_alias:
@@ -884,7 +816,7 @@ def build_pile_abutment_spec(
                 else:
                     _apply_override_to_bar(wall_bars, tk, use_d, sp_i, nos_i, None)
 
-    # Explicit overrides["bars"] dict support (accepts unified F1..F6/PP1/PP2a/PP2b AND legacy PC1..PC8!)
+    # Explicit overrides["bars"] dict support
     if isinstance(ov.get("bars"), dict):
         for bmk, bval in ov["bars"].items():
             if not isinstance(bval, dict):
@@ -892,9 +824,8 @@ def build_pile_abutment_spec(
             d_o = int(round(float(bval["dia"]))) if bval.get("dia") else None
             s_o = int(round(float(bval["spacing"]))) if bval.get("spacing") else None
             n_o = int(round(float(bval["nos"] or bval.get("count")))) if (bval.get("nos") or bval.get("count")) else None
-            for tk in _pcap_alias.get(bmk, [bmk]):
-                if tk in pcap_bars:
-                    _apply_override_to_bar(pcap_bars, tk, d_o, s_o, n_o, net_W if tk in ("F1", "F3") else net_L)
+            if bmk in pcap_bars:
+                _apply_override_to_bar(pcap_bars, bmk, d_o, s_o, n_o, net_W if bmk in ("PC1", "PC3") else net_L)
             if bmk in wall_bars:
                 _apply_override_to_bar(wall_bars, bmk, d_o, s_o, n_o, W_abut)
 
@@ -939,7 +870,6 @@ def build_pile_abutment_spec(
         "sf_spacing": sf_spacing,
         "L_pcap_LL": L_pcap_LL,
         "W_pcap_TT": W_pcap_TT,
-        "stem_governed_pcap_tt": stem_governed_pcap_tt,
         "D_pcap": D_pcap,
         "D_edge": D_edge,
         "L_pile": L_pile,
@@ -1075,7 +1005,7 @@ def build_pile_abutment_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
             groups[mk] = {"mark": mk, "layer": layer, "dia_mm": int(dia), "color": color, "polylines_raw_mm": []}
         groups[mk]["polylines_raw_mm"].append([(round(p[0], 1), round(p[1], 1), round(p[2], 1)) for p in pts])
 
-    # 1. Foundation Cap / Footing Bottom & Top Mats (F1..F4) + Side Perimeter Ties (F5) + Vertical Chairs (F6)
+    # 1. Foundation Cap / Footing Bottom & Top Mats (PC1..PC4) + Side Perimeter Ties (PC5)
     x0, x1 = -Lx * 0.5 + cp, Lx * 0.5 - cp
     y0, y1 = -Wy * 0.5 + cp, Wy * 0.5 - cp
     zb = cp + 20.0
@@ -1085,32 +1015,24 @@ def build_pile_abutment_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
     n_by = max(6, int(Wy // 450))
     for i in range(n_by):
         yy = y0 + i * (y1 - y0) / max(1, n_by - 1)
-        _add("F1", [(x0, yy, zt_edge - 60.0), (x0, yy, zb), (x1, yy, zb), (x1, yy, zt_edge - 60.0)], pb["F1"]["dia"], "#dc2626")
+        _add("PC1", [(x0, yy, zt_edge - 60.0), (x0, yy, zb), (x1, yy, zb), (x1, yy, zt_edge - 60.0)], pb["PC1"]["dia"], "#dc2626")
         if is_taper_open and ftg_prof == "stepped":
-            _add("F3", [(x0, yy, zb + 60.0), (x0, yy, zt_edge), (x_top_l + cp, yy, zt_edge), (x_top_l + cp, yy, zt_full), (x_top_r - cp, yy, zt_full), (x_top_r - cp, yy, zt_edge), (x1, yy, zt_edge), (x1, yy, zb + 60.0)], pb["F3"]["dia"], "#2563eb")
+            _add("PC3", [(x0, yy, zb + 60.0), (x0, yy, zt_edge), (x_top_l + cp, yy, zt_edge), (x_top_l + cp, yy, zt_full), (x_top_r - cp, yy, zt_full), (x_top_r - cp, yy, zt_edge), (x1, yy, zt_edge), (x1, yy, zb + 60.0)], pb["PC3"]["dia"], "#2563eb")
         elif is_taper_open:
-            _add("F3", [(x0, yy, zb + 60.0), (x0, yy, zt_edge), (x_top_l, yy, zt_full), (x_top_r, yy, zt_full), (x1, yy, zt_edge), (x1, yy, zb + 60.0)], pb["F3"]["dia"], "#2563eb")
+            _add("PC3", [(x0, yy, zb + 60.0), (x0, yy, zt_edge), (x_top_l, yy, zt_full), (x_top_r, yy, zt_full), (x1, yy, zt_edge), (x1, yy, zb + 60.0)], pb["PC3"]["dia"], "#2563eb")
         else:
-            _add("F3", [(x0, yy, zb + 60.0), (x0, yy, zt_full), (x1, yy, zt_full), (x1, yy, zb + 60.0)], pb["F3"]["dia"], "#2563eb")
+            _add("PC3", [(x0, yy, zb + 60.0), (x0, yy, zt_full), (x1, yy, zt_full), (x1, yy, zb + 60.0)], pb["PC3"]["dia"], "#2563eb")
     n_bx = max(6, int(Lx // 450))
     for i in range(n_bx):
         xx = x0 + i * (x1 - x0) / max(1, n_bx - 1)
         zt_xx = max(zb + 100.0, _cap_top_z(xx) - cp - 44.0)
-        _add("F2", [(xx, y0, min(zt_edge, zt_xx) - 60.0), (xx, y0, zb + 24.0), (xx, y1, zb + 24.0), (xx, y1, min(zt_edge, zt_xx) - 60.0)], pb["F2"]["dia"], "#ea580c")
-        _add("F4", [(xx, y0, zb + 80.0), (xx, y0, zt_xx), (xx, y1, zt_xx), (xx, y1, zb + 80.0)], pb["F4"]["dia"], "#3b82f6")
+        _add("PC2", [(xx, y0, min(zt_edge, zt_xx) - 60.0), (xx, y0, zb + 24.0), (xx, y1, zb + 24.0), (xx, y1, min(zt_edge, zt_xx) - 60.0)], pb["PC2"]["dia"], "#ea580c")
+        _add("PC4", [(xx, y0, zb + 80.0), (xx, y0, zt_xx), (xx, y1, zt_xx), (xx, y1, zb + 80.0)], pb["PC4"]["dia"], "#3b82f6")
     for k in range(n_sf_3d):
         zp = zb + 80.0 + k * max(40.0, (zt_edge - zb - 160.0)) / max(1, n_sf_3d - 1)
-        _add("F5", [(x0, y0, zp), (x1, y0, zp), (x1, y1, zp), (x0, y1, zp), (x0, y0, zp)], pb["F5"]["dia"], "#0284c7", "REBAR_STIRRUP")
-    # F6 Vertical Mat Chairs / Shear Links strictly inside concrete cover
-    for ix_c in range(3):
-        xc_c = x0 + 300.0 + ix_c * max(100.0, (x1 - x0 - 600.0)) / 2.0
-        zt_c = max(zb + 100.0, _cap_top_z(xc_c) - cp - 50.0)
-        for iy_c in range(4):
-            yc_c = y0 + 400.0 + iy_c * max(100.0, (y1 - y0 - 800.0)) / 3.0
-            dx_ch = min(150.0, max(40.0, (x1 - xc_c) * 0.4, (xc_c - x0) * 0.4))
-            _add("F6", [(max(x0, xc_c - dx_ch), yc_c, zb + 30.0), (xc_c, yc_c, zb + 30.0), (xc_c, yc_c, zt_c), (min(x1, xc_c + dx_ch), yc_c, zt_c)], pb["F6"]["dia"], "#0891b2", "REBAR_STIRRUP")
+        _add("PC5", [(x0, y0, zp), (x1, y0, zp), (x1, y1, zp), (x0, y1, zp), (x0, y0, zp)], pb["PC5"]["dia"], "#0284c7", "REBAR_STIRRUP")
 
-    # 2. Foundation Below Cap: Full-Length Bored Piles (PP1/PP2a/PP2b) / Well (WL1..WL3) / Open Starters
+    # 2. Foundation Below Cap: Full-Length Bored Piles / Well / Open Starters
     if fa_kind == "pile":
         r_cage = Dp * 0.5 - float(spec["cov_pile"]) - 15.0
         n_pv = max(12, int(spec.get("n_pile_vert") or 20))
@@ -1125,18 +1047,18 @@ def build_pile_abutment_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
                     by = py + r_cage * math.sin(ang)
                     hx = max(x0, min(x1, px + (r_cage - hook_in_len) * math.cos(ang)))
                     hy = max(y0, min(y1, py + (r_cage - hook_in_len) * math.sin(ang)))
-                    _add("PP1", [(bx, by, -L_sub_full + 75.0), (bx, by, z_p_top), (hx, hy, z_p_top)], d_pv, "#b91c1c")
+                    _add("PC6", [(bx, by, -L_sub_full + 75.0), (bx, by, z_p_top), (hx, hy, z_p_top)], d_pv, "#b91c1c")
                 end_z = min(3000.0, L_sub_full * 0.35)
                 z_end_rings = [(-250.0 - k * (end_z - 350.0) / 3.0) for k in range(4)] + [(-L_sub_full + 250.0 + k * (end_z - 350.0) / 2.0) for k in range(3)]
                 for zp in z_end_rings:
                     ring = [(px + r_cage * math.cos(k * math.pi / 8.0), py + r_cage * math.sin(k * math.pi / 8.0), zp) for k in range(17)]
-                    _add("PP2a", ring, pb["PP2a"]["dia"], "#059669", "REBAR_STIRRUP")
+                    _add("PC7", ring, pb["PC7"]["dia"], "#059669", "REBAR_STIRRUP")
                 mid_span = max(0.0, L_sub_full - 2.0 * end_z)
                 n_mid_vis = max(4, min(12, int(mid_span // 1500) + 2))
                 for k in range(n_mid_vis):
                     zp = -end_z - (k + 0.5) * mid_span / float(n_mid_vis) if mid_span > 50.0 else (-0.5 * L_sub_full)
                     ring = [(px + r_cage * math.cos(s * math.pi / 8.0), py + r_cage * math.sin(s * math.pi / 8.0), zp) for s in range(17)]
-                    _add("PP2b", ring, pb["PP2b"]["dia"], "#10b981", "REBAR_STIRRUP")
+                    _add("PC8", ring, pb["PC8"]["dia"], "#10b981", "REBAR_STIRRUP")
     elif fa_kind == "well":
         r_wo = 0.5 * float(spec.get("well_outer_d") or 5500.0)
         r_wi = 0.5 * float(spec.get("well_inner_d") or 3900.0)
@@ -1148,16 +1070,16 @@ def build_pile_abutment_3d_rebar_cage(spec: dict[str, Any]) -> dict[str, Any]:
             for bi in range(20):
                 ang = bi * (2.0 * math.pi / 20.0)
                 ca, sa = math.cos(ang), math.sin(ang)
-                _add("WL1", [(r_out_b * ca, wy_c + r_out_b * sa, -L_sub_full + 100.0), (r_out_b * ca, wy_c + r_out_b * sa, Dc - cp - 30.0)], pb["WL1"]["dia"], "#b91c1c")
-                _add("WL1", [(r_in_b * ca, wy_c + r_in_b * sa, -L_sub_full + curb_h), (r_in_b * ca, wy_c + r_in_b * sa, Dc - cp - 30.0)], pb["WL1"]["dia"], "#b91c1c")
-                _add("WL3", [(r_out_b * ca, wy_c + r_out_b * sa, -L_sub_full + 120.0), (r_in_b * ca, wy_c + r_in_b * sa, -L_sub_full + curb_h)], pb["WL3"]["dia"], "#ea580c")
+                _add("PC6", [(r_out_b * ca, wy_c + r_out_b * sa, -L_sub_full + 100.0), (r_out_b * ca, wy_c + r_out_b * sa, Dc - cp - 30.0)], pb["PC6"]["dia"], "#b91c1c")
+                _add("PC6", [(r_in_b * ca, wy_c + r_in_b * sa, -L_sub_full + curb_h), (r_in_b * ca, wy_c + r_in_b * sa, Dc - cp - 30.0)], pb["PC6"]["dia"], "#b91c1c")
+                _add("PC8", [(r_out_b * ca, wy_c + r_out_b * sa, -L_sub_full + 120.0), (r_in_b * ca, wy_c + r_in_b * sa, -L_sub_full + curb_h)], pb["PC8"]["dia"], "#ea580c")
             n_h_vis = max(6, min(14, int(L_sub_full // 1800) + 2))
             for ih in range(n_h_vis):
                 zp = -400.0 - ih * (L_sub_full - curb_h - 500.0) / max(1, n_h_vis - 1)
                 ring_o = [(r_out_b * math.cos(k * math.pi / 12.0), wy_c + r_out_b * math.sin(k * math.pi / 12.0), zp) for k in range(25)]
                 ring_i = [(r_in_b * math.cos(k * math.pi / 12.0), wy_c + r_in_b * math.sin(k * math.pi / 12.0), zp) for k in range(25)]
-                _add("WL2", ring_o, pb["WL2"]["dia"], "#059669", "REBAR_STIRRUP")
-                _add("WL2", ring_i, pb["WL2"]["dia"], "#059669", "REBAR_STIRRUP")
+                _add("PC7", ring_o, pb["PC7"]["dia"], "#059669", "REBAR_STIRRUP")
+                _add("PC7", ring_i, pb["PC7"]["dia"], "#059669", "REBAR_STIRRUP")
 
     # 3. Abutment Stem Verticals (W1/W2/W3/W4) & Horizontals (W5/W6)
     xs_e, xs_o = x_sc - T_s * 0.5 + cw, x_sc + T_s * 0.5 - cw
@@ -1571,7 +1493,7 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
     else:
         cad_rect(msp, ex0 - 2.0, ey0 - 2.2, ew + 4.0, 2.2, layer="CONC_HIDDEN")
 
-    # Cap Bottom (F1), Top (F3), Transverse Section Dots (F2, F4), Side-Face Dots (F5), Vertical Chairs (F6)
+    # Cap Bottom (PC1), Top (PC3), Transverse Section Dots (PC2, PC4), Side-Face Dots (PC5)
     cad_pl(msp, [(ex0 + c_in, max(y_bot1 + 1.5, y_top_e1 - 1.2)), (ex0 + c_in, y_bot1), (ex0 + ew - c_in, y_bot1), (ex0 + ew - c_in, max(y_bot1 + 1.5, y_top_e1 - 1.2))], layer="REBAR_MAIN")
     x_tm_l, x_tm_r = ex0 + c_in + 1.1, ex0 + ew - c_in - 1.1
     if is_taper and ftg_prof == "stepped":
@@ -1581,42 +1503,22 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
     else:
         cad_pl(msp, [(x_tm_l, y_bot1 + 1.5), (x_tm_l, y_top_p1), (x_tm_r, y_top_p1), (x_tm_r, y_bot1 + 1.5)], layer="REBAR_MAIN")
 
-    # Section Rebar Dots for transverse bars F2 (bottom) & F4 (top) in Section B-B (clamped <= 0.45mm)
+    # Section Rebar Dots for transverse bars PC2 (bottom) & PC4 (top) in Section B-B!
     n_dots_ll = max(8, min(18, int(ew // 7.0)))
     for kd in range(n_dots_ll):
         xd = ex0 + c_in + 2.5 + kd * max(2.0, ew - 2.0 * c_in - 5.0) / max(1, n_dots_ll - 1)
-        cad_dot(msp, xd, y_bot1 + 0.95, r=0.42, layer="REBAR_STIRRUP")
+        cad_dot(msp, xd, y_bot1 + 0.95, r=0.48, layer="REBAR_STIRRUP")
         if not is_taper or (xl_c <= xd <= xr_c):
-            cad_dot(msp, xd, y_top_p1 - 0.95, r=0.42, layer="REBAR_STIRRUP")
+            cad_dot(msp, xd, y_top_p1 - 0.95, r=0.48, layer="REBAR_STIRRUP")
         else:
-            cad_dot(msp, xd, y_top_e1 - 0.95, r=0.42, layer="REBAR_STIRRUP")
-
-    # Vertical Mat Chairs (F6) connecting bottom & top mats inside cap
-    x_ch_ll_list = [ex0 + ew * f for f in (0.26, 0.50, 0.78)]
-    for xch in x_ch_ll_list:
-        ych_top = (y_top_p1 - 0.9) if (not is_taper or (xl_c <= xch <= xr_c)) else (y_top_e1 - 0.9)
-        if ych_top > y_bot1 + 3.0:
-            cad_pl(msp, [(xch - 1.6, y_bot1 + 0.9), (xch, y_bot1 + 0.9), (xch, ych_top), (xch + 1.6, ych_top)], layer="REBAR_STIRRUP")
-
-    # IS:2502 Bar Distribution Range Path along L-L Cap Mat (F2)
-    y_rng_ll = min(y_bot1 + 4.0, 0.5 * (y_bot1 + y_top_e1))
-    cad_bar_range(
-        msp,
-        (ex0 + c_in + 3.0, y_rng_ll),
-        (ex0 + ew - c_in - 3.0, y_rng_ll),
-        (ex0 + ew * 0.50, y_bot1 + 0.95),
-        f"F2:{spec['pcap_bars']['F2']['dia']}@{spec['pcap_bars']['F2']['spacing']}",
-        mark=None,
-        is_crossing=True,
-        text_h=1.22,
-    )
+            cad_dot(msp, xd, y_top_e1 - 0.95, r=0.48, layer="REBAR_STIRRUP")
 
     y_sf0 = y_bot1 + 2.2
     y_sf1 = max(y_sf0 + 2.0, y_top_e1 - 2.2)
     for k_sf in range(n_sf):
         y_sf = y_sf0 + k_sf * (y_sf1 - y_sf0) / max(1, n_sf - 1)
-        cad_dot(msp, ex0 + c_in + 1.2, y_sf, r=0.42, layer="REBAR_STIRRUP")
-        cad_dot(msp, ex0 + ew - c_in - 1.2, y_sf, r=0.42, layer="REBAR_STIRRUP")
+        cad_dot(msp, ex0 + c_in + 1.2, y_sf, r=0.50, layer="REBAR_STIRRUP")
+        cad_dot(msp, ex0 + ew - c_in - 1.2, y_sf, r=0.50, layer="REBAR_STIRRUP")
     y_sf_mid = 0.5 * (y_sf0 + y_sf1)
 
     # Complete L-L dimension chain above View 1 (e_x, S_x, ..., e_x + overall Lx)
@@ -1631,18 +1533,13 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
         cad_dim_h(msp, ex0, ex0 + ew, y_dim_ch1 + 4.0, ey0 + eh, f"{int(Lx)}", h=1.95)
     cad_dim_v(msp, ey0, ey0 + eh, ex0 - 11.0, ex0, f"{int(Dc)}", h=1.90, left=True)
 
-    # Clean non-overlapping bubbles in View 1 (unified F1..F6!)
-    x_gap_ll = (ex0 + ew * 0.28) if (is_open or is_well or Npx <= 1) else max(ex0 + 8.0, min(ex0 + ew - 18.0, ex0 + 0.5 * ew + 0.5 * (pile_dx_s[0] + pile_dx_s[1])))
-    x_f2_ll = max(x_gap_ll + 12.0, ex0 + ew * 0.72)
-    cad_callout_bubble(msp, "F1", x_gap_ll, ey0 - 14.0, x_gap_ll, y_bot1, r=2.6)
-    cad_callout_bubble(msp, "F2", x_f2_ll, ey0 - 14.0, min(ex0 + ew - c_in - 2.0, x_f2_ll), y_bot1 + 0.95, r=2.6)
-    x_f3_ll = ex0 + ew * 0.16
-    x_f4_ll = max(x_f3_ll + 11.0, ex0 + ew * 0.36)
-    x_f6_ll = max(x_f4_ll + 11.0, min(ex0 + ew + 4.0, ex0 + ew * 0.84))
-    cad_callout_bubble(msp, "F3", x_f3_ll, ey0 + eh + 11.0, x_f3_ll, y_top_e1, r=2.6)
-    cad_callout_bubble(msp, "F4", x_f4_ll, ey0 + eh + 11.0, min(ex0 + ew - c_in - 2.0, x_f4_ll), y_top_e1 - 0.95, r=2.6)
-    cad_callout_bubble(msp, "F6", x_f6_ll, ey0 + eh + 11.0, x_ch_ll_list[-1], 0.5 * (y_bot1 + y_top_e1), r=2.6)
-    cad_callout_bubble(msp, "F5", min(ex0 + ew + 10.0, 198.0), y_sf_mid, ex0 + ew - c_in - 1.2, y_sf_mid, r=2.6)
+    # Clean non-overlapping bubbles in View 1
+    x_gap_ll = (ex0 + ew * 0.28) if (is_open or is_well or Npx <= 1) else max(ex0 + 8.0, min(ex0 + ew - 8.0, ex0 + 0.5 * ew + 0.5 * (pile_dx_s[0] + pile_dx_s[1])))
+    cad_callout_bubble(msp, "PC1", x_gap_ll, ey0 - 14.0, x_gap_ll, y_bot1, r=2.6)
+    cad_callout_bubble(msp, "PC2", ex0 + ew * 0.72, ey0 - 14.0, ex0 + ew * 0.72, y_bot1 + 0.95, r=2.6)
+    cad_callout_bubble(msp, "PC3", ex0 + ew * 0.22, ey0 + eh + 11.0, ex0 + ew * 0.22, y_top_e1, r=2.6)
+    cad_callout_bubble(msp, "PC4", ex0 + ew * 0.42, ey0 + eh + 11.0, ex0 + ew * 0.42, y_top_e1 - 0.95, r=2.6)
+    cad_callout_bubble(msp, "PC5", min(ex0 + ew + 10.0, 198.0), y_sf_mid, ex0 + ew - c_in - 1.2, y_sf_mid, r=2.6)
     cad_title_underlined(msp, "ELEVATION ALONG L-L AXIS (SECTION B-B)", f"({fa_kind.upper()} · SCALE {scale_lbl})", ex0 + ew * 0.5, ey0 - 52.0, h=1.70)
 
     # =========================================================================
@@ -1699,34 +1596,18 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
     else:
         cad_rect(msp, tx0 - 2.0, ty0 - 2.2, tw + 4.0, 2.2, layer="CONC_HIDDEN")
 
-    # T-T Main bars F2/F4 + Longitudinal Section Dots F1/F3 + Side-Face Dots F5 + Mat Chairs F6
+    # T-T Main bars PC2/PC4 + Longitudinal Section Dots PC1/PC3 + Side-Face Dots PC5
     cad_pl(msp, [(tx0 + c_in, ty0 + eh - c_in - 1.2), (tx0 + c_in, ty0 + c_in), (tx0 + tw - c_in, ty0 + c_in), (tx0 + tw - c_in, ty0 + eh - c_in - 1.2)], layer="REBAR_MAIN")
     cad_pl(msp, [(tx0 + c_in + 1.1, ty0 + c_in + 1.5), (tx0 + c_in + 1.1, ty0 + eh - c_in), (tx0 + tw - c_in - 1.1, ty0 + eh - c_in), (tx0 + tw - c_in - 1.1, ty0 + c_in + 1.5)], layer="REBAR_MAIN")
     n_dots_tt = max(10, min(22, int(tw // 7.5)))
     for kd in range(n_dots_tt):
         xd = tx0 + c_in + 2.5 + kd * max(2.0, tw - 2.0 * c_in - 5.0) / max(1, n_dots_tt - 1)
-        cad_dot(msp, xd, ty0 + c_in + 0.95, r=0.42, layer="REBAR_MAIN")
-        cad_dot(msp, xd, ty0 + eh - c_in - 0.95, r=0.42, layer="REBAR_STIRRUP")
+        cad_dot(msp, xd, ty0 + c_in + 0.95, r=0.48, layer="REBAR_MAIN")
+        cad_dot(msp, xd, ty0 + eh - c_in - 0.95, r=0.48, layer="REBAR_STIRRUP")
     for k_sf in range(n_sf):
         y_sf = ty0 + c_in + 2.2 + k_sf * max(2.0, (eh - 2.0 * c_in - 4.4)) / max(1, n_sf - 1)
-        cad_dot(msp, tx0 + c_in + 1.2, y_sf, r=0.42, layer="REBAR_STIRRUP")
-        cad_dot(msp, tx0 + tw - c_in - 1.2, y_sf, r=0.42, layer="REBAR_STIRRUP")
-    for f_ch in (0.20, 0.50, 0.80):
-        xch_t = tx0 + tw * f_ch
-        if eh - 2.0 * c_in > 3.5:
-            cad_pl(msp, [(xch_t - 1.6, ty0 + c_in + 0.9), (xch_t, ty0 + c_in + 0.9), (xch_t, ty0 + eh - c_in - 0.9), (xch_t + 1.6, ty0 + eh - c_in - 0.9)], layer="REBAR_STIRRUP")
-
-    # IS:2502 Bar Distribution Range Path along T-T Cap Mat (F1)
-    cad_bar_range(
-        msp,
-        (tx0 + c_in + 3.0, ty0 + 0.5 * eh),
-        (tx0 + tw - c_in - 3.0, ty0 + 0.5 * eh),
-        (tx0 + tw * 0.50, ty0 + c_in + 0.95),
-        f"F1:{spec['pcap_bars']['F1']['dia']}@{spec['pcap_bars']['F1']['spacing']}",
-        mark=None,
-        is_crossing=True,
-        text_h=1.25,
-    )
+        cad_dot(msp, tx0 + c_in + 1.2, y_sf, r=0.50, layer="REBAR_STIRRUP")
+        cad_dot(msp, tx0 + tw - c_in - 1.2, y_sf, r=0.50, layer="REBAR_STIRRUP")
 
     # Complete T-T dimension chain above View 2 (e_y, S_y, ..., e_y + overall Wy)
     if (not is_open and not is_well) and Npy >= 2:
@@ -1738,13 +1619,13 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
     else:
         cad_dim_h(msp, tx0, tx0 + tw, y_dim_ch1 + 4.0, ty0 + eh, f"{int(Wy)}", h=1.95)
 
-    # Zero-overlap bubbles for View 2 (unified F1..F5, kept strictly <= tx0 + tw + 9.0, clear of View 5!)
-    x_gap_tt = (tx0 + tw * 0.26) if (is_open or is_well or Npy <= 1) else max(tx0 + 10.0, min(tx0 + tw - 18.0, tx0 + 0.5 * tw + 0.5 * (pile_dy_s[0] + pile_dy_s[1])))
-    x_f1_tt = max(x_gap_tt + 12.0, tx0 + tw * 0.72)
-    cad_callout_bubble(msp, "F2", x_gap_tt, ty0 - 14.0, x_gap_tt, ty0 + c_in, r=2.6)
-    cad_callout_bubble(msp, "F1", x_f1_tt, ty0 - 14.0, min(tx0 + tw - c_in - 2.0, x_f1_tt), ty0 + c_in + 0.95, r=2.6)
-    cad_callout_bubble(msp, "F4", tx0 + tw * 0.16, ty0 + eh + 11.0, tx0 + tw * 0.16, ty0 + eh - c_in, r=2.6)
-    cad_callout_bubble(msp, "F5", tx0 - 10.0, ty0 + 0.5 * eh, tx0 + c_in + 1.2, ty0 + 0.5 * eh, r=2.6)
+    # Zero-overlap bubbles for View 2 (kept strictly <= tx0 + tw + 9.0, well clear of View 5 at x >= 445!)
+    x_gap_tt = (tx0 + tw * 0.26) if (is_open or is_well or Npy <= 1) else max(tx0 + 10.0, min(tx0 + tw - 10.0, tx0 + 0.5 * tw + 0.5 * (pile_dy_s[0] + pile_dy_s[1])))
+    cad_callout_bubble(msp, "PC2", x_gap_tt, ty0 - 14.0, x_gap_tt, ty0 + c_in, r=2.6)
+    cad_callout_bubble(msp, "PC1", tx0 + tw * 0.72, ty0 - 14.0, tx0 + tw * 0.72, ty0 + c_in + 0.95, r=2.6)
+    # Place PC4 & PC5 cleanly to the LEFT/TOP of View 2 cap so they NEVER collide with View 5 on the right!
+    cad_callout_bubble(msp, "PC4", tx0 + tw * 0.16, ty0 + eh + 11.0, tx0 + tw * 0.16, ty0 + eh - c_in, r=2.6)
+    cad_callout_bubble(msp, "PC5", tx0 - 10.0, ty0 + 0.5 * eh, tx0 + c_in + 1.2, ty0 + 0.5 * eh, r=2.6)
     cad_title_underlined(msp, "ELEVATION ALONG T-T AXIS (SECTION A-A)", f"(SCALE {scale_lbl})", tx0 + tw * 0.5, ty0 - 52.0, h=1.70)
 
     # =========================================================================
@@ -1791,26 +1672,6 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
                 # Bottom & Top splayed wing wall stubs
                 cad_pl(msp, [(sx_pl, ay0_pl), (sx_pl - dx_w, ay0_pl - dy_w), (sx_pl - dx_w + rw_t * math.sin(rad), ay0_pl - dy_w + rw_t * math.cos(rad)), (sx_pl, ay0_pl + rw_t)], layer="CONC_OUTLINE", close=True)
                 cad_pl(msp, [(sx_pl, ay0_pl + wy_ab_s), (sx_pl - dx_w, ay0_pl + wy_ab_s + dy_w), (sx_pl - dx_w + rw_t * math.sin(rad), ay0_pl + wy_ab_s + dy_w - rw_t * math.cos(rad)), (sx_pl, ay0_pl + wy_ab_s - rw_t)], layer="CONC_OUTLINE", close=True)
-            elif spec["wing_wall_type"] == "straight_90":
-                # Straight 90-degree perpendicular wing walls continuing in-line with abutment ends
-                w90_len = min(14.0, max(5.5, 0.5 * (plh - wy_ab_s) + 5.0))
-                w90_t = max(2.2, min(st_w, rw_t * 1.15))
-                cad_rect(msp, sx_pl, ay0_pl - w90_len, w90_t, w90_len, layer="CONC_OUTLINE")
-                cad_rect(msp, sx_pl, ay0_pl + wy_ab_s, w90_t, w90_len, layer="CONC_OUTLINE")
-            elif spec["wing_wall_type"] == "l_shaped":
-                # L-shaped wing walls: return leg back along -X then 90-degree outward flare along ±Y
-                leg_x = max(4.5, rw_l * 0.72)
-                leg_y = min(11.0, max(4.5, rw_l * 0.36))
-                cad_pl(msp, [
-                    (sx_pl, ay0_pl), (sx_pl - leg_x, ay0_pl), (sx_pl - leg_x, ay0_pl - leg_y),
-                    (sx_pl - leg_x - rw_t, ay0_pl - leg_y), (sx_pl - leg_x - rw_t, ay0_pl + rw_t),
-                    (sx_pl, ay0_pl + rw_t),
-                ], layer="CONC_OUTLINE", close=True)
-                cad_pl(msp, [
-                    (sx_pl, ay0_pl + wy_ab_s), (sx_pl - leg_x, ay0_pl + wy_ab_s),
-                    (sx_pl - leg_x, ay0_pl + wy_ab_s + leg_y), (sx_pl - leg_x - rw_t, ay0_pl + wy_ab_s + leg_y),
-                    (sx_pl - leg_x - rw_t, ay0_pl + wy_ab_s - rw_t), (sx_pl, ay0_pl + wy_ab_s - rw_t),
-                ], layer="CONC_OUTLINE", close=True)
             elif spec["wing_wall_type"] != "none":
                 cad_rect(msp, sx_pl - rw_l, ay0_pl, rw_l, rw_t, layer="CONC_OUTLINE")
                 cad_rect(msp, sx_pl - rw_l, ay0_pl + wy_ab_s - rw_t, rw_l, rw_t, layer="CONC_OUTLINE")
@@ -1838,29 +1699,25 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
             else:
                 cad_dim_v(msp, py0, py0 + plh, px0 - 16.0, px0, f"{int(Wy)}", h=1.85, left=True)
         else:
-            # View 4: Bottom Mat (F1, F2) + Top Mat (F3, F4) + Side-Face Perimeter (F5) + Chairs (F6) — 100% VALID CAD_LAYERS!
+            # View 4: Bottom Mat (PC1, PC2) + Top Mat (PC3, PC4) + Side-Face Perimeter (PC5) — 100% VALID CAD_LAYERS!
             cad_rect(msp, px0 + cov_sc * 0.85, py0 + cov_sc * 0.85, plw - 1.7 * cov_sc, plh - 1.7 * cov_sc, layer="REBAR_STIRRUP")
-            cad_callout_bubble(msp, "F5", px0 - 11.0, py0 + plh * 0.82, px0 + cov_sc * 0.85, py0 + plh * 0.82, r=2.6)
-            # Mat chair markers (F6)
-            cad_dot(msp, px0 + plw * 0.22, py0 + plh * 0.22, r=0.42, layer="REBAR_STIRRUP")
-            cad_dot(msp, px0 + plw * 0.22, py0 + plh * 0.78, r=0.42, layer="REBAR_STIRRUP")
-            cad_callout_bubble(msp, "F6", px0 - 11.0, py0 + plh * 0.22, px0 + plw * 0.22, py0 + plh * 0.22, r=2.6)
+            cad_callout_bubble(msp, "PC5", px0 - 11.0, py0 + plh * 0.82, px0 + cov_sc * 0.85, py0 + plh * 0.82, r=2.6)
             y_bar1 = py0 + plh * 0.28
             x_tr1 = px0 + plw * 0.30
             cad_pl(msp, [(px0 + cov_sc, y_bar1), (px0 + plw - cov_sc, y_bar1)], layer="REBAR_MAIN")
             cad_k185_dist_track_v(msp, x_tr1, py0 + cov_sc, py0 + plh - cov_sc)
-            cad_k185_dist_callout(msp, "F1", x_tr1, y_bar1, px0 + plw + 12.0, y_bar1 + 3.0, r=2.7)
+            cad_k185_dist_callout(msp, "PC1", x_tr1, y_bar1, px0 + plw + 12.0, y_bar1 + 3.0, r=2.7)
             x_bar2 = px0 + plw * 0.68
             y_tr2 = py0 + plh * 0.68
             cad_k185_thick_rep_bar(msp, x_bar2, py0 + cov_sc, py0 + plh - cov_sc, layer="REBAR_STIRRUP")
             cad_k185_dist_track(msp, y_tr2, [px0 + cov_sc, px0 + plw - cov_sc], end_arrow=True)
-            cad_k185_dist_callout(msp, "F2", x_bar2, y_tr2, x_bar2 + 1.85, py0 + plh + 13.0, r=2.7)
+            cad_k185_dist_callout(msp, "PC2", x_bar2, y_tr2, x_bar2 + 1.85, py0 + plh + 13.0, r=2.7)
             y_bar3 = py0 + plh * 0.52
             cad_pl(msp, [(px0 + cov_sc + 1.2, y_bar3), (px0 + plw - cov_sc - 1.2, y_bar3)], layer="REBAR_STIRRUP")
-            cad_callout_bubble(msp, "F3", px0 + plw + 12.0, y_bar3, px0 + plw - cov_sc - 1.2, y_bar3, r=2.6)
+            cad_callout_bubble(msp, "PC3", px0 + plw + 12.0, y_bar3, px0 + plw - cov_sc - 1.2, y_bar3, r=2.6)
             x_bar4 = px0 + plw * 0.45
             cad_pl(msp, [(x_bar4, py0 + cov_sc + 1.2), (x_bar4, py0 + plh - cov_sc - 1.2)], layer="REBAR_STIRRUP")
-            cad_callout_bubble(msp, "F4", x_bar4, py0 - 9.0, x_bar4, py0 + cov_sc + 1.2, r=2.6)
+            cad_callout_bubble(msp, "PC4", x_bar4, py0 - 9.0, x_bar4, py0 + cov_sc + 1.2, r=2.6)
         cad_title_underlined(msp, ptitle, f"(SCALE {scale_lbl})", px0 + plw * 0.5, py0 - 20.0, h=1.70)
 
     # =========================================================================
@@ -1886,18 +1743,8 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
         cad_pl(msp, [(x5_0 + 2.5, y5_0 + eh5_e - 3.0), (x5_0 + 2.5, y5_0 + 2.5), (x5_0 + w5 - 2.5, y5_0 + 2.5), (x5_0 + w5 - 2.5, y5_0 + eh5_e - 3.0)], layer="REBAR_MAIN")
         cad_pl(msp, [(sx5_0 - 6.0, y5_0 + 4.2), (sx5_0 + 1.8, y5_0 + 4.2), (sx5_0 + 1.8, y5_0 + h5 + 52.0)], layer="REBAR_MAIN")
         cad_pl(msp, [(sx5_0 + ts5 + 6.0, y5_0 + 4.2), (sx5_0 + ts5 - 1.8, y5_0 + 4.2), (sx5_0 + ts5 - 1.8, y5_0 + h5 + 52.0)], layer="REBAR_MAIN")
-        cad_bar_range(
-            msp,
-            (x5_0 + 4.0, y5_0 + 0.5 * eh5_e),
-            (x5_0 + w5 - 4.0, y5_0 + 0.5 * eh5_e),
-            (x5_0 + 0.5 * w5, y5_0 + 2.5),
-            f"F1:{spec['pcap_bars']['F1']['dia']}@{spec['pcap_bars']['F1']['spacing']}",
-            mark=None,
-            is_crossing=True,
-            text_h=1.22,
-        )
-        cad_callout_bubble(msp, "F1", x5_0 - 8.5, y5_0 + 3.0, x5_0 + 4.0, y5_0 + 3.0, r=2.6)
-        cad_callout_bubble(msp, "F7", sx5_0 + ts5 + 12.0, y5_0 + h5 + 28.0, sx5_0 + ts5 - 1.8, y5_0 + h5 + 28.0, r=2.6)
+        cad_callout_bubble(msp, "PC1", x5_0 - 8.5, y5_0 + 3.0, x5_0 + 4.0, y5_0 + 3.0, r=2.6)
+        cad_callout_bubble(msp, "PC6", sx5_0 + ts5 + 12.0, y5_0 + h5 + 28.0, sx5_0 + ts5 - 1.8, y5_0 + h5 + 28.0, r=2.6)
         cad_title_underlined(msp, f"ABUTMENT {fa_kind.upper()} FOOTING DETAIL", f"({ftg_prof.upper()} · SCALE {lbl_5})", px_d, py_d - 6.0, h=1.65)
     elif is_well:
         wo5, wi5 = well_od * sc_5, well_id * sc_5
@@ -1912,19 +1759,9 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
         cad_jagged_break_line(msp, px_d - 0.5 * wo5 - 3.0, py_d + 66.0, px_d + 0.5 * wo5 + 3.0, py_d + 66.0, layer="CONC_OUTLINE")
         for xw_r in (px_d - 0.5 * wo5 + 0.22 * st5, px_d - 0.5 * wi5 - 0.22 * st5, px_d + 0.5 * wi5 + 0.22 * st5, px_d + 0.5 * wo5 - 0.22 * st5):
             cad_line(msp, xw_r, py_d + 5.0, xw_r, py_d + 132.0 + hcap5 - 3.0, layer="REBAR_MAIN")
-        cad_bar_range(
-            msp,
-            (px_d, py_d + curb5 + 4.0),
-            (px_d, py_d + 124.0),
-            (px_d + 0.5 * wi5 + 0.5 * st5, py_d + 96.0),
-            f"WL2:{spec['pcap_bars']['WL2']['dia']}@{spec['pcap_bars']['WL2']['spacing']}",
-            mark=None,
-            is_crossing=True,
-            text_h=1.22,
-        )
-        cad_callout_bubble(msp, "WL1", px_d - 0.5 * wo5 - 10.0, py_d + 96.0, px_d - 0.5 * wo5 + 0.22 * st5, py_d + 96.0, r=2.6)
-        cad_callout_bubble(msp, "WL2", px_d + 0.5 * wo5 + 10.0, py_d + 96.0, px_d + 0.5 * wo5 - 1.5, py_d + 96.0, r=2.6)
-        cad_callout_bubble(msp, "WL3", px_d + 0.5 * wo5 + 10.0, py_d + 14.0, px_d + 0.5 * wi5 + 2.0, py_d + curb5 * 0.65, r=2.6)
+        cad_callout_bubble(msp, "PC6", px_d - 0.5 * wo5 - 10.0, py_d + 96.0, px_d - 0.5 * wo5 + 0.22 * st5, py_d + 96.0, r=2.6)
+        cad_callout_bubble(msp, "PC7", px_d + 0.5 * wo5 + 10.0, py_d + 96.0, px_d + 0.5 * wo5 - 1.5, py_d + 96.0, r=2.6)
+        cad_callout_bubble(msp, "PC8", px_d + 0.5 * wo5 + 10.0, py_d + 14.0, px_d + 0.5 * wi5 + 2.0, py_d + curb5 * 0.65, r=2.6)
         cad_dim_v(msp, py_d, py_d + 132.0, px_d - 0.5 * wo5 - 14.0, px_d - 0.5 * wo5, f"Df={int(well_len)}", h=1.75, left=True, style="AIC_DIM_SM")
         cad_title_underlined(msp, f"WELL STEINING & CURB ({int(well_od)} DIA)", f"(SCALE {lbl_5})", px_d, py_d - 12.0, h=1.65)
     else:
@@ -1942,9 +1779,9 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
         cad_jagged_break_line(msp, px_d - 0.5 * pw5 - 3.0, py_d + 66.0, px_d + 0.5 * pw5 + 3.0, py_d + 66.0, layer="CONC_OUTLINE")
         cad_pl(msp, [(px_d - b_in, py_d + 3.5), (px_d - b_in, py_d + shaft_h5 + anch5_h), (px_d - b_in + hook5_in, py_d + shaft_h5 + anch5_h)], layer="REBAR_MAIN")
         cad_pl(msp, [(px_d + b_in, py_d + 3.5), (px_d + b_in, py_d + shaft_h5 + anch5_h), (px_d + b_in - hook5_in, py_d + shaft_h5 + anch5_h)], layer="REBAR_MAIN")
-        # Dynamically computed confining link positions (derived from PP2a/PP2b actual pitch!)
-        sp7_mm = float(spec["pcap_bars"]["PP2a"]["spacing"] or 100)
-        sp8_mm = float(spec["pcap_bars"]["PP2b"]["spacing"] or 150)
+        # Dynamically computed confining link positions (derived from PC7/PC8 actual pitch, NOT fixed 15!)
+        sp7_mm = float(spec["pcap_bars"]["PC7"]["spacing"] or 100)
+        sp8_mm = float(spec["pcap_bars"]["PC8"]["spacing"] or 150)
         dy_end = max(2.8, min(5.5, (sp7_mm / 100.0) * 4.2))
         dy_mid = max(6.5, min(14.0, (sp8_mm / 150.0) * 10.5))
         y_top_links = [shaft_h5 - 2.0 - k * dy_end for k in range(max(3, min(7, int(24.0 / dy_end))))]
@@ -1955,38 +1792,19 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
         y_mid_links = [y_mid_start + k * (y_mid_end - y_mid_start) / max(1, n_mid_lk - 1) for k in range(n_mid_lk)]
         for y_sp in (y_top_links + y_mid_links + y_bot_links):
             cad_pl(msp, [(px_d - b_in, py_d + y_sp), (px_d + b_in, py_d + y_sp)], layer="REBAR_STIRRUP")
-        # IS:2502 Bar Distribution Range Paths for PP2a (Ends) & PP2b (Mid-Shaft)
-        cad_bar_range(
-            msp,
-            (px_d, py_d + min(y_top_links)),
-            (px_d, py_d + max(y_top_links)),
-            (px_d, py_d + 0.5 * (min(y_top_links) + max(y_top_links))),
-            f"PP2a:{spec['pcap_bars']['PP2a']['dia']}@{int(sp7_mm)}",
-            mark=None,
-            is_crossing=True,
-            text_h=1.18,
-        )
-        cad_k185_dist_callout(msp, "PP2a", px_d, py_d + 0.5 * (min(y_top_links) + max(y_top_links)), px_d + 0.5 * pw5 + 14.0, py_d + 118.0, r=2.6)
-        cad_bar_range(
-            msp,
-            (px_d, py_d + y_mid_start),
-            (px_d, py_d + y_mid_end),
-            (px_d, py_d + 0.5 * (y_mid_start + y_mid_end)),
-            f"PP2b:{spec['pcap_bars']['PP2b']['dia']}@{int(sp8_mm)}",
-            mark=None,
-            is_crossing=True,
-            text_h=1.18,
-        )
-        cad_k185_dist_callout(msp, "PP2b", px_d, py_d + 0.5 * (y_mid_start + y_mid_end), px_d + 0.5 * pw5 + 14.0, py_d + 66.0, r=2.6)
+        cad_k185_dist_track_v(msp, px_d, py_d + min(y_top_links), py_d + max(y_top_links))
+        cad_k185_dist_callout(msp, "PC7", px_d, py_d + 0.5 * (min(y_top_links) + max(y_top_links)), px_d + 0.5 * pw5 + 14.0, py_d + 118.0, r=2.6)
+        cad_k185_dist_track_v(msp, px_d, py_d + y_mid_start, py_d + y_mid_end)
+        cad_k185_dist_callout(msp, "PC8", px_d, py_d + 0.5 * (y_mid_start + y_mid_end), px_d + 0.5 * pw5 + 14.0, py_d + 66.0, r=2.6)
         cad_k185_dist_track_v(msp, px_d, py_d + min(y_bot_links), py_d + max(y_bot_links))
-        cad_k185_dist_callout(msp, "PP2a", px_d, py_d + 0.5 * (min(y_bot_links) + max(y_bot_links)), px_d + 0.5 * pw5 + 14.0, py_d + 14.0, r=2.6)
-        cad_callout_bubble(msp, "PP1", px_d - 0.5 * pw5 - 11.0, py_d + 92.0, px_d - b_in, py_d + 92.0, r=2.6)
+        cad_k185_dist_callout(msp, "PC7", px_d, py_d + 0.5 * (min(y_bot_links) + max(y_bot_links)), px_d + 0.5 * pw5 + 14.0, py_d + 14.0, r=2.6)
+        cad_callout_bubble(msp, "PC6", px_d - 0.5 * pw5 - 11.0, py_d + 92.0, px_d - b_in, py_d + 92.0, r=2.6)
         cad_dim_v(msp, py_d, py_d + shaft_h5, px_d - 0.5 * pw5 - 18.0, px_d - 0.5 * pw5, f"L={int(L_pile)}", h=1.70, left=True, style="AIC_DIM_SM")
         cad_dim_v(msp, py_d + shaft_h5, py_d + shaft_h5 + anch5_h, px_d + 0.5 * cap5_w + 8.0, px_d + b_in, f"{int(anch_vert_mm)}", h=1.65, left=False, style="AIC_DIM_SM")
         cad_title_underlined(msp, f"R/F DETAILS OF {int(Dp)} DIA PILE", f"(Ld={int(Ld_mm)}mm · SCALE {lbl_5})", px_d, py_d - 12.0, h=1.65)
 
     # =========================================================================
-    # UPPER-RIGHT-OUTER (x ∈ [574, 824], y ∈ [340, 574]): COMPACT SCHEDULE (8.4mm) + NOTES BOX
+    # UPPER-RIGHT-OUTER (x ∈ [574, 824], y ∈ [340, 574]): COMPACT SCHEDULE (9mm) + NOTES BOX
     # =========================================================================
     p_rows = [(mk, str(b["dia"]), str(b["spec"]), str(int(b["cut_len"])), str(b["shape"])) for mk, b in spec["pcap_bars"].items()]
     if is_open:
@@ -1996,7 +1814,7 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
             f"1. CONCRETE: FOOTING = M{spec['fck']}, PCC = M15 ({int(spec['pcc_t'])}mm). STEEL: {spec['grade_steel']}.",
             f"2. CLEAR COVER: FOOTING = {int(spec['cov_pcap'])}mm, STEM = {int(spec['cov_wall'])}mm (IRC:112).",
             "3. DEV. LENGTH Ld = MAX(45D, 750mm); LAP = 1.4 Ld (MAX 50% AT ONE SEC.).",
-            "4. ABUTMENT STARTER BARS (F7) SHALL BE TIED TO BOTTOM MAT BEFORE POUR.",
+            "4. ABUTMENT STARTER BARS (PC6) SHALL BE TIED TO BOTTOM MAT BEFORE POUR.",
             f"5. TOTAL FOUNDATION STEEL = {fnd_steel_kg:,.1f} kg ({len(p_rows)} MARKS).",
         ]
     elif is_well:
@@ -2020,17 +1838,13 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
             "5. ABUTMENT STARTER BARS SHALL BE TIED TO BOTTOM MAT PRIOR TO POURING CAP.",
             f"6. VERIFY PILE CAPACITY BY LOAD TEST (IS:2911-4). TOTAL FDN STEEL = {fnd_steel_kg:,.1f} kg.",
         ]
-        if spec.get("stem_governed_pcap_tt"):
-            notes.append(f"7. CAP WIDTH W_TT={int(Wy)}mm GOVERNED BY ABUTMENT STEM ({int(spec['W_abut'])}+1000mm) OVER 150mm PILE OVH.")
-    row_h_s1 = 8.2 if len(p_rows) >= 9 else 8.8
-    y_after = _draw_schedule_table(msp, 574.0, 574.0, [18.0, 15.0, 74.0, 32.0, 111.0], sched_t, p_rows, row_h=row_h_s1)
+    y_after = _draw_schedule_table(msp, 574.0, 574.0, [18.0, 15.0, 74.0, 32.0, 111.0], sched_t, p_rows, row_h=9.2)
     # Framed General Notes box cleanly below Schedule Table
-    notes_top = y_after - 5.5
-    note_step = 7.0 if len(notes) >= 8 else 7.4
-    notes_h = len(notes) * note_step + 7.5
+    notes_top = y_after - 6.0
+    notes_h = len(notes) * 7.6 + 8.0
     cad_rect(msp, 574.0, notes_top - notes_h, 250.0, notes_h, layer="TABLE_GRID")
     for i, ln in enumerate(notes):
-        cad_text(msp, ln, 578.0, notes_top - 5.0 - i * note_step, h=1.42 if i == 0 else 1.20, layer="TEXT_TITLE" if i == 0 else "TEXT_NOTE")
+        cad_text(msp, ln, 578.0, notes_top - 5.5 - i * 7.6, h=1.45 if i == 0 else 1.24, layer="TEXT_TITLE" if i == 0 else "TEXT_NOTE")
 
     # =========================================================================
     # LOWER-RIGHT BAND (x ∈ [442, 824], y ∈ [64, 330]): ZERO DEAD ZONE!
@@ -2045,8 +1859,8 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
         cad_rect(msp, scx - 0.5 * bw6 + 2.4, scy - 0.5 * bh6 + 2.4, bw6 - 4.8, bh6 - 4.8, layer="REBAR_MAIN")
         for kd in range(8):
             xd = scx - 0.5 * bw6 + 5.0 + kd * max(2.0, bw6 - 10.0) / 7.0
-            cad_dot(msp, xd, scy - 0.5 * bh6 + 3.6, r=0.42, layer="REBAR_STIRRUP")
-            cad_dot(msp, xd, scy + 0.5 * bh6 - 3.6, r=0.42, layer="REBAR_STIRRUP")
+            cad_dot(msp, xd, scy - 0.5 * bh6 + 3.6, r=0.65, layer="REBAR_STIRRUP")
+            cad_dot(msp, xd, scy + 0.5 * bh6 - 3.6, r=0.65, layer="REBAR_STIRRUP")
         cad_dim_v(msp, scy - 0.5 * bh6, scy + 0.5 * bh6, scx + 0.5 * bw6 + 11.0, scx + 0.5 * bw6, f"D={int(Dc)}", h=1.70, left=False, style="AIC_DIM_SM")
         cad_dim_h(msp, scx - 0.5 * bw6, scx + 0.5 * bw6, scy + 0.5 * bh6 + 10.0, scy + 0.5 * bh6, f"B={int(Lx)}", h=1.70, style="AIC_DIM_SM")
         cad_title_underlined(msp, "FOOTING MAT DETAIL (SEC C-C)", f"(SCALE {lbl_6})", scx, scy - 0.5 * bh6 - 18.0, h=1.65)
@@ -2064,7 +1878,7 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
         cad_pl(msp, [(ax_c - 0.5 * ts7 - 12.0, ay_c + c7 + 1.8), (ax_c - 0.5 * ts7 + c7, ay_c + c7 + 1.8), (ax_c - 0.5 * ts7 + c7, ay_c + dc7 + 40.0)], layer="REBAR_MAIN")
         cad_pl(msp, [(ax_c + 0.5 * ts7 + 12.0, ay_c + c7 + 1.8), (ax_c + 0.5 * ts7 - c7, ay_c + c7 + 1.8), (ax_c + 0.5 * ts7 - c7, ay_c + dc7 + 40.0)], layer="REBAR_MAIN")
         cad_dim_v(msp, ay_c, ay_c + dc7, ax_c - 0.5 * fw7 - 12.0, ax_c - 0.5 * fw7, f"{int(Dc)}", h=1.70, left=True, style="AIC_DIM_SM")
-        cad_callout_bubble(msp, "F7", ax_c + 0.5 * ts7 + 16.0, ay_c + dc7 + 22.0, ax_c + 0.5 * ts7 - c7, ay_c + dc7 + 22.0, r=2.6)
+        cad_callout_bubble(msp, "PC6", ax_c + 0.5 * ts7 + 16.0, ay_c + dc7 + 22.0, ax_c + 0.5 * ts7 - c7, ay_c + dc7 + 22.0, r=2.6)
         cad_title_underlined(msp, "STEM-TO-FOOTING STARTER ANCHORAGE", f"(SCALE {lbl_7})", ax_c, ay_c - 18.0, h=1.65)
     elif is_well:
         scr = 0.5 * well_od * sc_6
@@ -2075,10 +1889,10 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
         cad_circle(msp, scx, scy, r=scr_i + 2.0, layer="REBAR_STIRRUP")
         for k in range(20):
             ang = k * 2.0 * math.pi / 20.0
-            cad_dot(msp, scx + (scr - 3.1) * math.cos(ang), scy + (scr - 3.1) * math.sin(ang), r=0.42, layer="REBAR_MAIN")
-            cad_dot(msp, scx + (scr_i + 3.1) * math.cos(ang), scy + (scr_i + 3.1) * math.sin(ang), r=0.42, layer="REBAR_MAIN")
-        cad_callout_bubble(msp, "WL1", scx - scr - 11.0, scy, scx - (scr - 3.1), scy, r=2.6)
-        cad_callout_bubble(msp, "WL2", scx + scr + 11.0, scy, scx + (scr - 2.0), scy, r=2.6)
+            cad_dot(msp, scx + (scr - 3.1) * math.cos(ang), scy + (scr - 3.1) * math.sin(ang), r=0.60, layer="REBAR_MAIN")
+            cad_dot(msp, scx + (scr_i + 3.1) * math.cos(ang), scy + (scr_i + 3.1) * math.sin(ang), r=0.60, layer="REBAR_MAIN")
+        cad_callout_bubble(msp, "PC6", scx - scr - 11.0, scy, scx - (scr - 3.1), scy, r=2.6)
+        cad_callout_bubble(msp, "PC7", scx + scr + 11.0, scy, scx + (scr - 2.0), scy, r=2.6)
         cad_dim_h(msp, scx - scr, scx + scr, scy + scr + 10.0, scy + scr, f"O.D.{int(well_od)}/I.D.{int(well_id)}", h=1.65, style="AIC_DIM_SM")
         cad_title_underlined(msp, "SECTION C-C (WELL STEINING)", f"(STEINING {int(spec['well_stein'])}mm · SCALE {lbl_6})", scx, scy - scr - 16.0, h=1.65)
 
@@ -2089,7 +1903,7 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
         cad_line(msp, ax_c - 0.5 * st7 + 3.0, ay_c + 4.0, ax_c + 0.5 * st7 - 3.0, ay_c + curb_h7, layer="REBAR_MAIN")
         cad_line(msp, ax_c - 0.5 * st7 + 3.0, ay_c + 4.0, ax_c - 0.5 * st7 + 3.0, ay_c + curb_h7 + 22.0, layer="REBAR_MAIN")
         cad_line(msp, ax_c + 0.5 * st7 - 3.0, ay_c + curb_h7, ax_c + 0.5 * st7 - 3.0, ay_c + curb_h7 + 22.0, layer="REBAR_MAIN")
-        cad_callout_bubble(msp, "WL3", ax_c + 0.5 * st7 + 14.0, ay_c + curb_h7 * 0.5, ax_c, ay_c + curb_h7 * 0.5, r=2.6)
+        cad_callout_bubble(msp, "PC8", ax_c + 0.5 * st7 + 14.0, ay_c + curb_h7 * 0.5, ax_c, ay_c + curb_h7 * 0.5, r=2.6)
         cad_dim_h(msp, ax_c - 0.5 * st7, ax_c + 0.5 * st7, ay_c + curb_h7 + 34.0, ay_c + curb_h7 + 26.0, f"{int(spec['well_stein'])}", h=1.65, style="AIC_DIM_SM")
         cad_title_underlined(msp, "ENLARGED WELL CURB DETAIL (37 DEG)", f"(SCALE {lbl_7})", ax_c, ay_c - 16.0, h=1.65)
     else:
@@ -2103,12 +1917,12 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
         r_dot = scr - cov_c6 - 1.2
         for k in range(n_p_bars):
             ang = k * 2.0 * math.pi / float(n_p_bars)
-            cad_dot(msp, scx + r_dot * math.cos(ang), scy + r_dot * math.sin(ang), r=0.42, layer="REBAR_MAIN")
+            cad_dot(msp, scx + r_dot * math.cos(ang), scy + r_dot * math.sin(ang), r=0.72, layer="REBAR_MAIN")
         # Cross centerlines
         cad_line(msp, scx - scr - 5.0, scy, scx + scr + 5.0, scy, layer="CENTERLINE")
         cad_line(msp, scx, scy - scr - 5.0, scx, scy + scr + 5.0, layer="CENTERLINE")
-        cad_callout_bubble(msp, "PP1", scx - scr - 14.0, scy + 8.0, scx - r_dot, scy + 4.0, r=2.7)
-        cad_callout_bubble(msp, "PP2a", scx + scr + 14.0, scy + 8.0, scx + (scr - cov_c6), scy + 4.0, r=2.7)
+        cad_callout_bubble(msp, "PC6", scx - scr - 14.0, scy + 8.0, scx - r_dot, scy + 4.0, r=2.7)
+        cad_callout_bubble(msp, "PC7", scx + scr + 14.0, scy + 8.0, scx + (scr - cov_c6), scy + 4.0, r=2.7)
         cad_leader_arrow(msp, scx + (scr - 0.5 * cov_c6), scy - 6.0, scx + scr + 10.0, scy - 16.0, scx + scr + 15.0, [f"COVER {int(spec['cov_pile'])}mm", "CLEAR"], h=1.22)
         cad_dim_h(msp, scx - scr, scx + scr, scy + scr + 12.0, scy + scr, f"{int(Dp)} DIA ({n_p_bars}-{d_p_bars} DIA)", h=1.75)
         cad_title_underlined(msp, "SECTION C-C (PILE CROSS-SECTION)", f"(SCALE {lbl_6})", scx, scy - scr - 18.0, h=1.68)
@@ -2137,17 +1951,17 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
         cad_jagged_break_line(msp, ax_c - 0.5 * pw7 - 3.5, ay_c, ax_c + 0.5 * pw7 + 3.5, ay_c, layer="CONC_OUTLINE")
         cad_line(msp, ax_c, ay_c - 4.0, ax_c, y_cap7 + cap7_h + 6.0, layer="CENTERLINE")
 
-        # Bottom & Top Cap Mats (F1, F2 dots, F3, F4 dots) seated cleanly above pile head
+        # Bottom & Top Cap Mats (PC1, PC2 dots, PC3, PC4 dots) seated cleanly above pile head
         y_mat_b = max(y_cap7 + emb7 + 2.2, y_cap7 + cov7_c)
         y_mat_t = y_cap7 + cap7_h - cov7_c
         cad_line(msp, ax_c - 0.5 * cap7_w + 2.0, y_mat_b, ax_c + 0.5 * cap7_w - 2.0, y_mat_b, layer="REBAR_MAIN")
         cad_line(msp, ax_c - 0.5 * cap7_w + 2.0, y_mat_t, ax_c + 0.5 * cap7_w - 2.0, y_mat_t, layer="REBAR_MAIN")
         for kd7 in range(7):
             xd7 = ax_c - 0.5 * cap7_w + 6.0 + kd7 * (cap7_w - 12.0) / 6.0
-            cad_dot(msp, xd7, y_mat_b + 1.2, r=0.42, layer="REBAR_STIRRUP")
-            cad_dot(msp, xd7, y_mat_t - 1.2, r=0.42, layer="REBAR_STIRRUP")
+            cad_dot(msp, xd7, y_mat_b + 1.2, r=0.65, layer="REBAR_STIRRUP")
+            cad_dot(msp, xd7, y_mat_t - 1.2, r=0.65, layer="REBAR_STIRRUP")
 
-        # Pile Longitudinal Bars PP1 rising anch_vert_mm + inward 90 deg L-hook (>=12d) + Confining Links PP2a
+        # Pile Longitudinal Bars PC6 rising anch_vert_mm + inward 90 deg L-hook (>=12d) + Confining Links PC7
         b_off7 = 0.5 * pw7 - cov7_p - 0.8
         for sgn7 in (-1.0, 1.0):
             xb7 = ax_c + sgn7 * b_off7
@@ -2165,11 +1979,10 @@ def generate_sheet_01_pile_cap(spec: dict[str, Any], out_path: Path) -> dict[str
             ax_c + 0.5 * cap7_w + 8.0, y_cap7 - 6.0, ax_c + 0.5 * cap7_w + 13.0,
             [f"{int(embed_mm)}mm EMBED.", "IS:2911 CL.6.12.7"], h=1.18,
         )
-        cad_callout_bubble(msp, "PP1", ax_c - 0.5 * pw7 - 14.0, ay_c + 0.28 * p_tail7, ax_c - b_off7, ay_c + 0.28 * p_tail7, r=2.6)
-        cad_callout_bubble(msp, "F1", ax_c - 0.5 * cap7_w + 8.0, y_cap7 - 6.0, ax_c - 0.5 * cap7_w + 14.0, y_mat_b, r=2.6)
+        cad_callout_bubble(msp, "PC6", ax_c - 0.5 * pw7 - 14.0, ay_c + 0.28 * p_tail7, ax_c - b_off7, ay_c + 0.28 * p_tail7, r=2.6)
+        cad_callout_bubble(msp, "PC1", ax_c - 0.5 * cap7_w + 8.0, y_cap7 - 6.0, ax_c - 0.5 * cap7_w + 14.0, y_mat_b, r=2.6)
         cad_title_underlined(msp, "PILE-TO-CAP ANCHORAGE DETAIL", f"(Ld={int(Ld_mm)}mm · SCALE {lbl_7})", ax_c, ay_c - 24.0, h=1.65)
 
-    enforce_cad_dxf_standards(doc)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(str(out_path))
     return _audit_sheet_stats(doc, out_path)
@@ -2203,14 +2016,7 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
         min(168.0 / max(1.0, H_tot_mm), (78.0 if abut_t == "counterfort" else 42.0) / max(1.0, W_c + (float(spec["L_cfort"]) if abut_t == "counterfort" else 0.0))),
         min_den=30, max_den=125,
     )
-    if wing_t == "straight_90":
-        wing_extra_tt = 2.0 * L_ret
-    elif wing_t == "l_shaped":
-        wing_extra_tt = 2.0 * (L_ret * 0.45)
-    elif 0.0 < wing_deg < 89.0:
-        wing_extra_tt = 2.0 * L_ret * math.sin(math.radians(wing_deg))
-    else:
-        wing_extra_tt = 0.0
+    wing_extra_tt = (2.0 * L_ret * math.sin(math.radians(wing_deg))) if (0.0 < wing_deg < 89.0) else 0.0
     sc_tt, den_tt, lbl_tt = _snap_cad_scale(min(210.0 / max(1.0, W_a + wing_extra_tt + 800.0), 148.0 / max(1.0, H_tot_mm)), min_den=50, max_den=200)
     sc_cap, den_cap, lbl_cap = _snap_cad_scale(min(92.0 / max(1.0, W_c), 46.0 / max(1.0, H_c)), min_den=20, max_den=50)
     sc_ped, den_ped, lbl_ped = _snap_cad_scale(min(54.0 / max(1.0, max(ped_l, ped_w)), 44.0 / max(1.0, ped_h + 250.0)), min_den=20, max_den=40)
@@ -2223,16 +2029,7 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
         if sl not in scales_u:
             scales_u.append(sl)
     abut_lbl = "COUNTERFORT" if abut_t == "counterfort" else ("SPILL-THROUGH" if abut_t == "spill" else "WALL-TYPE")
-    if wing_t == "straight_90":
-        wing_lbl = "STRAIGHT 90 DEG WING"
-    elif wing_t == "l_shaped":
-        wing_lbl = "L-SHAPED WING WALL"
-    elif wing_deg > 0:
-        wing_lbl = f"SPLAYED {int(wing_deg)} DEG WING"
-    elif wing_t == "none":
-        wing_lbl = "NO WING"
-    else:
-        wing_lbl = "SOLID RETURN WALL"
+    wing_lbl = f"SPLAYED {int(wing_deg)} DEG WING" if wing_deg > 0 else ("NO WING" if wing_t == "none" else "SOLID RETURN WALL")
     n_marks_s2 = len(spec["wall_bars"])
 
     draw_a1_border_and_titleblock(
@@ -2346,35 +2143,14 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
     # Horizontal distribution dots (W5 earth, W6 outer) + wall-to-cap junction dots (W12, W13)
     for k_h in range(6):
         yh_d = y0 + dc_s + 5.0 + k_h * (hs_s - 10.0) / 5.0
-        cad_dot(msp, x_e_bar + 1.9, yh_d, r=0.42, layer="REBAR_STIRRUP")
-        cad_dot(msp, x_o_bar - 1.9, yh_d, r=0.42, layer="REBAR_STIRRUP")
-    # IS:2502 Bar Distribution Range Paths on Section L-L (Stem horizontals W5/W6 & curtailed verticals W1/W2)
-    cad_bar_range(
-        msp,
-        (cx, y0 + dc_s + 5.0),
-        (cx, yc0 - 5.0),
-        (x_e_bar + 1.9, y0 + dc_s + 0.50 * hs_s),
-        f"W5/W6:{spec['wall_bars']['W5']['dia']}@{spec['wall_bars']['W5']['spacing']}",
-        mark=None,
-        is_crossing=True,
-        text_h=1.18,
-    )
-    cad_bar_range(
-        msp,
-        (x_o_bar + 5.5, y0 + dc_s + 1.0),
-        (x_o_bar + 5.5, y_curt_s),
-        (x_o_bar - 1.2, y0 + dc_s + 0.35 * hs_s),
-        f"W2/W4:0.65H ({int(round(0.65 * H_s))})",
-        mark=None,
-        is_crossing=False,
-        text_h=1.15,
-    )
+        cad_dot(msp, x_e_bar + 1.9, yh_d, r=0.45, layer="REBAR_STIRRUP")
+        cad_dot(msp, x_o_bar - 1.9, yh_d, r=0.45, layer="REBAR_STIRRUP")
     # Wall-to-cap junction longitudinal bar section dots!
     for k_cj in range(5):
         xcj = cx - 0.5 * wc_s + 2.2 + k_cj * max(2.0, wc_s - 4.4) / 4.0
-        cad_dot(msp, xcj, y_cap_top - cov_ll, r=0.42, layer="REBAR_MAIN")
+        cad_dot(msp, xcj, y_cap_top - cov_ll, r=0.45, layer="REBAR_MAIN")
         if abs(xcj - cx) <= 0.5 * ts_s - cov_ll + 0.5:
-            cad_dot(msp, xcj, yc0 + cov_ll, r=0.42, layer="REBAR_MAIN")
+            cad_dot(msp, xcj, yc0 + cov_ll, r=0.45, layer="REBAR_MAIN")
 
     # Dirt wall verticals W9 (earth) & W10 (outer) + horizontal dots W11
     cad_pl(msp, [(dw_x0 + 1.2, yc0 + 2.0), (dw_x0 + 1.2, y_dw_top - 1.5)], layer="REBAR_MAIN")
@@ -2501,12 +2277,10 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
             brg_h = max(1.4, ped_h_tt * 0.35)
             cad_rect(msp, px_tt - 0.5 * brg_w, y_t_seat + ped_h_tt, brg_w, brg_h, layer="STEEL_MAIN")
 
-    # Return / Splayed / Straight-90 / L-Shaped Wing Walls on BOTH left & right ends of Front Elevation!
+    # Return / Splayed Wing Walls on BOTH left & right ends of Front Elevation!
     ret_t_tt = max(3.0, T_ret * sc_tt)
-    w_ext_eff_tt = 0.0
     if wing_deg > 1.0 and wing_deg < 89.0:
         w_ext_tt = min(34.0, max(12.0, L_ret * math.sin(math.radians(wing_deg)) * sc_tt))
-        w_ext_eff_tt = w_ext_tt
         y_wing_end = y_t_stem + (hs_tt + hc_tt + hd_tt) * 0.35
         # Left & Right splayed wing walls with sloped top coping
         cad_pl(msp, [
@@ -2518,59 +2292,17 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
             (fx_t + 0.5 * wa_tt + w_ext_tt, y_wing_end), (fx_t + 0.5 * wa_tt, y_t_dw),
         ], layer="CONC_OUTLINE", close=True)
         cad_text(msp, f"{int(wing_deg)} DEG SPLAY", fx_t + 0.5 * wa_tt + 0.5 * w_ext_tt, y_wing_end + 6.0, h=1.20, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
-    elif wing_t == "straight_90":
-        w_ext_90 = min(36.0, max(14.0, L_ret * sc_tt))
-        w_ext_eff_tt = w_ext_90
-        y_wing_end = y_t_stem + (hs_tt + hc_tt + hd_tt) * 0.38
-        # Left & Right 90-degree straight co-planar wing walls with sloped coping + expansion joint line
-        cad_pl(msp, [
-            (fx_t - 0.5 * wa_tt, y_t_stem), (fx_t - 0.5 * wa_tt - w_ext_90, y_t_stem),
-            (fx_t - 0.5 * wa_tt - w_ext_90, y_wing_end), (fx_t - 0.5 * wa_tt, y_t_dw),
-        ], layer="CONC_OUTLINE", close=True)
-        cad_pl(msp, [
-            (fx_t + 0.5 * wa_tt, y_t_stem), (fx_t + 0.5 * wa_tt + w_ext_90, y_t_stem),
-            (fx_t + 0.5 * wa_tt + w_ext_90, y_wing_end), (fx_t + 0.5 * wa_tt, y_t_dw),
-        ], layer="CONC_OUTLINE", close=True)
-        cad_text(msp, "90 DEG STRAIGHT", fx_t + 0.5 * wa_tt + 0.5 * w_ext_90, y_wing_end + 6.0, h=1.18, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
-    elif wing_t == "l_shaped":
-        # Return leg (hidden behind abutment edge) + outward L-flange projecting both sides
-        w_ext_l = min(26.0, max(10.0, L_ret * 0.45 * sc_tt))
-        w_ext_eff_tt = w_ext_l
-        y_wing_end = y_t_stem + (hs_tt + hc_tt + hd_tt) * 0.42
-        cad_rect(msp, fx_t - 0.5 * wa_tt, y_t_stem, ret_t_tt, hs_tt + hc_tt + hd_tt, layer="CONC_HIDDEN")
-        cad_rect(msp, fx_t + 0.5 * wa_tt - ret_t_tt, y_t_stem, ret_t_tt, hs_tt + hc_tt + hd_tt, layer="CONC_HIDDEN")
-        cad_pl(msp, [
-            (fx_t - 0.5 * wa_tt, y_t_stem), (fx_t - 0.5 * wa_tt - w_ext_l, y_t_stem),
-            (fx_t - 0.5 * wa_tt - w_ext_l, y_wing_end), (fx_t - 0.5 * wa_tt, y_t_dw - 2.0),
-        ], layer="CONC_OUTLINE", close=True)
-        cad_pl(msp, [
-            (fx_t + 0.5 * wa_tt, y_t_stem), (fx_t + 0.5 * wa_tt + w_ext_l, y_t_stem),
-            (fx_t + 0.5 * wa_tt + w_ext_l, y_wing_end), (fx_t + 0.5 * wa_tt, y_t_dw - 2.0),
-        ], layer="CONC_OUTLINE", close=True)
-        cad_text(msp, "L-SHAPED WING", fx_t + 0.5 * wa_tt + 0.5 * w_ext_l, y_wing_end + 6.0, h=1.18, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_CENTER)
     elif wing_t != "none":
         # Parallel solid return walls at both ends
         cad_rect(msp, fx_t - 0.5 * wa_tt, y_t_stem, ret_t_tt, hs_tt + hc_tt + hd_tt, layer="CONC_HIDDEN")
         cad_rect(msp, fx_t + 0.5 * wa_tt - ret_t_tt, y_t_stem, ret_t_tt, hs_tt + hc_tt + hd_tt, layer="CONC_HIDDEN")
-
-    # IS:2502 Bar Distribution Range Path across Front Elevation (L_abut)
-    cad_bar_range(
-        msp,
-        (fx_t - 0.5 * wa_tt + 3.0, y_t_stem + 0.22 * hs_tt),
-        (fx_t + 0.5 * wa_tt - 3.0, y_t_stem + 0.22 * hs_tt),
-        (fx_t - 0.5 * wa_tt + 7.3, y_t_stem + 0.22 * hs_tt),
-        f"W1/W2:{spec['wall_bars']['W1']['dia']}@{spec['wall_bars']['W1']['spacing']} c/c ACROSS L_ABUT",
-        mark=None,
-        is_crossing=False,
-        text_h=1.25,
-    )
 
     # Dimensions & Callouts on Front Elevation (T-T)
     cad_dim_h(msp, fx_t - 0.5 * wa_tt, fx_t + 0.5 * wa_tt, y_t_dw + 16.0, y_t_dw, f"L_ABUT = {int(W_a)}", h=1.80)
     if len(ped_xs_tt) >= 2:
         cad_dim_h(msp, ped_xs_tt[0], ped_xs_tt[1], y_t_dw + 7.5, y_t_seat + ped_h_tt, f"Sg={int(g_sp)}", h=1.50, style="AIC_DIM_SM")
     if abut_t != "spill":
-        wh_lx = fx_t + 0.5 * wa_tt + ((w_ext_eff_tt + 6.0) if w_ext_eff_tt > 0.0 else 8.0)
+        wh_lx = fx_t + 0.5 * wa_tt + ((min(34.0, max(12.0, L_ret * math.sin(math.radians(wing_deg)) * sc_tt)) + 6.0) if (1.0 < wing_deg < 89.0) else 8.0)
         cad_leader_arrow(
             msp, fx_t + 0.25 * wa_tt, y_t_stem + 0.50 * hs_tt,
             min(460.0, wh_lx), y_t_stem + 0.25 * hs_tt, min(464.0, wh_lx + 4.0),
@@ -2605,9 +2337,9 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
     hw_top_dots = 0.5 * wc_cap3 - cov_cap3 - 1.8
     hw_bot_dots = (0.5 * wc_cap3 if cap_prof == "flat" else 0.5 * ws_cap3) - cov_cap3 - 1.5
     for k in range(n_top_cap):
-        cad_dot(msp, fx_c - hw_top_dots + k * (2.0 * hw_top_dots) / max(1, n_top_cap - 1), y_st_top - 0.80, r=0.42, layer="REBAR_MAIN")
+        cad_dot(msp, fx_c - hw_top_dots + k * (2.0 * hw_top_dots) / max(1, n_top_cap - 1), y_st_top - 0.80, r=0.72, layer="REBAR_MAIN")
     for k in range(n_bot_cap):
-        cad_dot(msp, fx_c - hw_bot_dots + k * (2.0 * hw_bot_dots) / max(1, n_bot_cap - 1), y_st_bot + 0.80, r=0.42, layer="REBAR_MAIN")
+        cad_dot(msp, fx_c - hw_bot_dots + k * (2.0 * hw_bot_dots) / max(1, n_bot_cap - 1), y_st_bot + 0.80, r=0.72, layer="REBAR_MAIN")
     for frac_t in (0.35, 0.72):
         if cap_prof == "flat":
             xt_s = 0.5 * wc_cap3 - cov_cap3 - 1.2
@@ -2615,8 +2347,8 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
         else:
             xt_s = (0.5 * ws_cap3 - cov_cap3) + frac_t * (0.5 * (wc_cap3 - ws_cap3)) - 1.4
             yt_s = y_st_bot + frac_t * max(4.0, hbv_cap3) + 0.8
-        cad_dot(msp, fx_c - xt_s, yt_s, r=0.42, layer="REBAR_MAIN")
-        cad_dot(msp, fx_c + xt_s, yt_s, r=0.42, layer="REBAR_MAIN")
+        cad_dot(msp, fx_c - xt_s, yt_s, r=0.70, layer="REBAR_MAIN")
+        cad_dot(msp, fx_c + xt_s, yt_s, r=0.70, layer="REBAR_MAIN")
 
     cad_dim_v(msp, fy_c, fy_c + hc_cap3, fx_c - 0.5 * wc_cap3 - 12.0, fx_c - 0.5 * wc_cap3, f"{int(H_c)}", h=1.65, left=True, style="AIC_DIM_SM")
     cad_dim_h(msp, fx_c - 0.5 * wc_cap3, fx_c + 0.5 * wc_cap3, fy_c + hc_cap3 + 16.0, fy_c + hc_cap3, f"{int(W_c)}", h=1.70, style="AIC_DIM_SM")
@@ -2658,27 +2390,6 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
     for k_pb in range(3):
         yb_p = pe_y0 + 2.5 + k_pb * max(2.0, ph_s - cov_p4 - 7.0) / 2.0
         cad_line(msp, pe_x0 + cov_p4 - 0.4, yb_p, pe_x0 + pl_s - cov_p4 + 0.4, yb_p, layer="REBAR_STIRRUP")
-    # IS:2502 Bar Distribution Range Paths on Pedestal Elevation (W18 & W20)
-    cad_bar_range(
-        msp,
-        (pe_x0 + cov_p4, pe_y0 + ph_s * 0.48),
-        (pe_x0 + pl_s - cov_p4, pe_y0 + ph_s * 0.48),
-        (pe_x0 + cov_p4 + max(2.0, pl_s - 2.0 * cov_p4) / 3.0, pe_y0 + ph_s * 0.48),
-        f"W18@{spec['wall_bars']['W18']['spacing']}",
-        mark=None,
-        is_crossing=False,
-        text_h=1.15,
-    )
-    cad_bar_range(
-        msp,
-        (pe_x0 + pl_s + 4.5, pe_y0 + 2.5),
-        (pe_x0 + pl_s + 4.5, max(pe_y0 + 5.5, pe_y0 + ph_s - cov_p4 - 4.5)),
-        (pe_x0 + pl_s - cov_p4, pe_y0 + 2.5 + 0.5 * max(2.0, ph_s - cov_p4 - 7.0)),
-        f"W20@{spec['wall_bars']['W20']['spacing']}",
-        mark=None,
-        is_crossing=True,
-        text_h=1.12,
-    )
     cad_dim_v(msp, pe_y0, pe_y0 + ph_s, pe_x0 - 11.0, pe_x0, f"{int(ped_h)}", h=1.55, left=True, style="AIC_DIM_SM")
     cad_dim_h(msp, pe_x0, pe_x0 + pl_s, pe_y0 + ph_s + 10.0, pe_y0 + ph_s, f"{int(ped_l)}", h=1.55, style="AIC_DIM_SM")
     cad_callout_bubble(msp, "W18", pe_x0 + 0.25 * pl_s, pe_y0 - 17.0, pe_x0 + cov_p4, pe_y0 - 6.0, r=2.4)
@@ -2710,11 +2421,11 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
         else:
             pts_av.extend([(xx_m, amy + amh, 0.0), (xx_m, amy, 1.0 if j < nv_a - 1 else 0.0)])
     msp.add_lwpolyline(pts_av, format="xyb", dxfattribs={"layer": "REBAR_MESH"})
-    # Perimeter Vertical Starter Bar Dots (W18, clamped <= 0.45mm)
+    # Perimeter Vertical Starter Bar Dots (W18)
     for k_d in range(4):
         xd_p = pp_x0 + cov_p4 + 0.8 + k_d * max(1.0, pl_s - 2.0 * cov_p4 - 1.6) / 3.0
-        cad_dot(msp, xd_p, pp_y0 + cov_p4 + 0.8, r=0.42, layer="REBAR_MAIN")
-        cad_dot(msp, xd_p, pp_y0 + pw_s - cov_p4 - 0.8, r=0.42, layer="REBAR_MAIN")
+        cad_dot(msp, xd_p, pp_y0 + cov_p4 + 0.8, r=0.55, layer="REBAR_MAIN")
+        cad_dot(msp, xd_p, pp_y0 + pw_s - cov_p4 - 0.8, r=0.55, layer="REBAR_MAIN")
     cad_dim_h(msp, pp_x0, pp_x0 + pl_s, pp_y0 + pw_s + 9.0, pp_y0 + pw_s, f"{int(ped_l)}", h=1.55, style="AIC_DIM_SM")
     cad_dim_v(msp, pp_y0, pp_y0 + pw_s, pp_x0 + pl_s + 11.0, pp_x0 + pl_s, f"{int(ped_w)}", h=1.55, left=False, style="AIC_DIM_SM")
     cad_callout_bubble(msp, "W19", pp_x0 - 11.0, pp_y0 + 0.55 * pw_s, amx, pp_y0 + 0.55 * pw_s, r=2.5)
@@ -2779,113 +2490,19 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
         # Vertical bar section dots along BOTH faces of splayed wing & abutment wall!
         for kd_j in range(5):
             t_f = 0.15 + kd_j * 0.19
-            cad_dot(msp, p_outer_end[0] + t_f * (x_wi1 - p_outer_end[0]) + cov_j * px_in_n, p_outer_end[1] + t_f * (y_junc_out - p_outer_end[1]) + cov_j * py_in_n, r=0.42, layer="REBAR_MAIN")
-            cad_dot(msp, p_inner_end[0] + t_f * (x_wi1 - p_inner_end[0]) - cov_j * px_in_n, p_inner_end[1] + t_f * (y_junc_in - p_inner_end[1]) - cov_j * py_in_n, r=0.42, layer="REBAR_MAIN")
+            cad_dot(msp, p_outer_end[0] + t_f * (x_wi1 - p_outer_end[0]) + cov_j * px_in_n, p_outer_end[1] + t_f * (y_junc_out - p_outer_end[1]) + cov_j * py_in_n, r=0.56, layer="REBAR_MAIN")
+            cad_dot(msp, p_inner_end[0] + t_f * (x_wi1 - p_inner_end[0]) - cov_j * px_in_n, p_inner_end[1] + t_f * (y_junc_in - p_inner_end[1]) - cov_j * py_in_n, r=0.56, layer="REBAR_MAIN")
         for kv_a in range(4):
             yva = y_junc_out + cov_j + 4.0 + kv_a * max(2.0, y_top_j1 - y_junc_out - 12.0) / 3.0
-            cad_dot(msp, jx1 + wj1 - cov_j, yva, r=0.42, layer="REBAR_MAIN")
+            cad_dot(msp, jx1 + wj1 - cov_j, yva, r=0.58, layer="REBAR_MAIN")
             if yva >= y_junc_in:
-                cad_dot(msp, x_wi1 + cov_j, yva, r=0.42, layer="REBAR_MAIN")
-        cad_bar_range(
-            msp,
-            (p_outer_end[0] + 0.20 * (x_wi1 - p_outer_end[0]), p_outer_end[1] + 0.20 * (y_junc_out - p_outer_end[1]) - 3.0),
-            (x_wi1 - 4.0, y_junc_out - 3.0),
-            (p_outer_end[0] + 0.55 * (x_wi1 - p_outer_end[0]) + cov_j * px_in_n, p_outer_end[1] + 0.55 * (y_junc_out - p_outer_end[1]) + cov_j * py_in_n),
-            f"W21@{spec['wall_bars']['W21']['spacing']}",
-            mark=None,
-            is_crossing=True,
-            text_h=1.12,
-        )
+                cad_dot(msp, x_wi1 + cov_j, yva, r=0.58, layer="REBAR_MAIN")
         cad_callout_bubble(msp, "W23", x_wi1 - 24.0, y_junc_in + 12.0, x_wi1 - 4.0, y_junc_in + 2.0, r=2.5)
         cad_callout_bubble(msp, "W22", x_wi1 + 6.0, y_junc_out - 12.0, x_wi1 - 6.0, y_junc_out - 2.0, r=2.5)
         cad_callout_bubble(msp, "W21", p_inner_end[0] - 8.0, p_inner_end[1] + 10.0, p_inner_end[0] + 6.0, p_inner_end[1] + 1.0, r=2.5)
         cad_dim_h(msp, x_wi1, jx1 + wj1, y_top_j1 + 7.5, y_top_j1, f"ABUT={int(T_s)}", h=1.55, style="AIC_DIM_SM")
         cad_text(msp, f"{int(wing_deg)} DEG SPLAY", x_wi1 - 14.0, jy1 + 2.0, h=1.38, layer="TEXT_TITLE")
         cad_title_underlined(msp, f"JUNCTION: ABUTMENT & {int(wing_deg)} DEG SPLAYED WING", f"(300x300 HAUNCH · SCALE {lbl_j})", jx1 + 0.5 * wj1, jy1 - 15.0, h=1.48)
-    elif wing_t == "straight_90":
-        # 5A Straight 90-degree Perpendicular Wing Wall (co-planar continuation of abutment stem along ±Y)
-        x_ab_l = jx1 + 0.5 * wj1 - 0.5 * tw1
-        x_ab_r = x_ab_l + tw1
-        y_j90 = jy1 + 0.44 * hj1
-        tw_w90 = max(tr_s, min(tw1, tr_s * 1.15))
-        x_w90_r = x_ab_l + tw_w90
-        # Abutment stem (upper) + stepped/continuous straight 90-deg wing wall (lower) with 300x300 haunch transition
-        cad_pl(
-            msp,
-            [
-                (x_ab_l, jy1), (x_w90_r, jy1), (x_w90_r, y_j90 - hch_s),
-                (x_ab_r, y_j90), (x_ab_r, jy1 + hj1), (x_ab_l, jy1 + hj1),
-            ],
-            layer="CONC_OUTLINE", close=True,
-        )
-        cad_line(msp, x_ab_l, y_j90, x_ab_r, y_j90, layer="CONC_HIDDEN")
-        # Continuous longitudinal/horizontal bars across 90-deg straight junction (W22 & W23 diagonal transition)
-        cad_pl(msp, [(x_ab_l + cov_j, jy1 + cov_j), (x_ab_l + cov_j, jy1 + hj1 - cov_j)], layer="REBAR_MAIN")
-        cad_pl(msp, [(x_w90_r - cov_j, jy1 + cov_j), (x_w90_r - cov_j, y_j90 - hch_s), (x_ab_r - cov_j, y_j90), (x_ab_r - cov_j, jy1 + hj1 - cov_j)], layer="REBAR_MAIN")
-        cad_pl(msp, [(x_w90_r - cov_j - 0.8, max(jy1 + cov_j + 4.0, y_j90 - hch_s - 10.0)), (x_ab_r - cov_j - 0.8, min(jy1 + hj1 - cov_j - 4.0, y_j90 + 10.0))], layer="REBAR_STIRRUP")
-        for kd_9 in range(6):
-            yd9 = jy1 + cov_j + 3.0 + kd_9 * max(2.0, hj1 - 2.0 * cov_j - 6.0) / 5.0
-            cad_dot(msp, x_ab_l + cov_j + 0.9, yd9, r=0.42, layer="REBAR_MAIN")
-            xr_9 = (x_w90_r - cov_j - 0.9) if yd9 < y_j90 else (x_ab_r - cov_j - 0.9)
-            cad_dot(msp, xr_9, yd9, r=0.42, layer="REBAR_MAIN")
-        cad_bar_range(
-            msp,
-            (x_ab_l - 4.5, jy1 + cov_j + 3.0),
-            (x_ab_l - 4.5, y_j90 - 2.0),
-            (x_ab_l + cov_j + 0.9, jy1 + 0.22 * hj1),
-            f"W21@{spec['wall_bars']['W21']['spacing']}",
-            mark=None,
-            is_crossing=True,
-            text_h=1.15,
-        )
-        cad_callout_bubble(msp, "W21", x_ab_l - 16.0, jy1 + 0.24 * hj1, x_ab_l + cov_j + 0.9, jy1 + 0.24 * hj1, r=2.5)
-        cad_callout_bubble(msp, "W22", x_w90_r + 16.0, jy1 + 0.22 * hj1, x_w90_r - cov_j, jy1 + 0.22 * hj1, r=2.5)
-        cad_callout_bubble(msp, "W23", x_ab_r + 16.0, y_j90, x_ab_r - cov_j - 0.8, y_j90, r=2.5)
-        cad_dim_h(msp, x_ab_l, x_w90_r, jy1 - 7.5, jy1, f"WING={int(T_ret)}", h=1.50, style="AIC_DIM_SM")
-        cad_dim_h(msp, x_ab_l, x_ab_r, jy1 + hj1 + 8.0, jy1 + hj1, f"ABUT={int(T_s)}", h=1.55, style="AIC_DIM_SM")
-        cad_title_underlined(msp, "JUNCTION: ABUTMENT & 90 DEG STRAIGHT WING", f"(IN-LINE TRANSITION · SCALE {lbl_j})", jx1 + 0.5 * wj1, jy1 - 15.0, h=1.48)
-    elif wing_t == "l_shaped":
-        # 5A L-Shaped Wing Wall: Abutment stem + return leg (-X) + 90-deg outward L-flange (-Y) with dual haunches
-        y_ret_b = jy1 + 26.0
-        y_ret_t = y_ret_b + tr_s
-        x_l_in = jx1 + tr_s
-        cad_pl(
-            msp,
-            [
-                (jx1, jy1), (x_l_in, jy1), (x_l_in, y_ret_b - hch_s), (x_l_in + hch_s, y_ret_b),
-                (jx1 + wj1, y_ret_b), (jx1 + wj1, jy1 + hj1), (x_wi1, jy1 + hj1),
-                (x_wi1, y_ret_t + hch_s), (x_wi1 - hch_s, y_ret_t), (jx1, y_ret_t),
-            ],
-            layer="CONC_OUTLINE", close=True,
-        )
-        # Continuous L-return main horizontal bars (W22) + inner haunch diagonal bars (W23)
-        cad_pl(msp, [(jx1 + cov_j, jy1 + cov_j), (jx1 + cov_j, y_ret_t - cov_j), (jx1 + wj1 - cov_j - 1.5, y_ret_t - cov_j), (jx1 + wj1 - cov_j - 1.5, y_ret_b + cov_j)], layer="REBAR_MAIN")
-        cad_pl(msp, [(x_l_in - cov_j, jy1 + cov_j), (x_l_in - cov_j, y_ret_b + cov_j), (jx1 + wj1 - cov_j, y_ret_b + cov_j), (jx1 + wj1 - cov_j, jy1 + hj1 - cov_j)], layer="REBAR_MAIN")
-        cad_pl(msp, [(x_wi1 - hch_s - 6.0, y_ret_t - cov_j - 0.8), (x_wi1 + cov_j + 0.8, y_ret_t + hch_s + 6.0)], layer="REBAR_STIRRUP")
-        cad_pl(msp, [(x_l_in - cov_j - 0.8, y_ret_b - hch_s - 5.0), (x_l_in + hch_s + 5.0, y_ret_b + cov_j + 0.8)], layer="REBAR_STIRRUP")
-        for kd_l in range(5):
-            xdl = x_l_in + 4.0 + kd_l * max(2.0, x_wi1 - x_l_in - 8.0) / 4.0
-            cad_dot(msp, xdl, y_ret_b + cov_j + 0.8, r=0.42, layer="REBAR_MAIN")
-            cad_dot(msp, xdl, y_ret_t - cov_j - 0.8, r=0.42, layer="REBAR_MAIN")
-        for kd_la in range(4):
-            ydla = y_ret_b + cov_j + 3.0 + kd_la * max(2.0, (jy1 + hj1 - y_ret_b - 2.0 * cov_j - 6.0)) / 3.0
-            cad_dot(msp, jx1 + wj1 - cov_j - 0.8, ydla, r=0.42, layer="REBAR_MAIN")
-        cad_bar_range(
-            msp,
-            (x_l_in + 4.0, y_ret_t + 3.5),
-            (x_wi1 - 4.0, y_ret_t + 3.5),
-            (0.5 * (x_l_in + x_wi1), y_ret_t - cov_j - 0.8),
-            f"W21@{spec['wall_bars']['W21']['spacing']}",
-            mark=None,
-            is_crossing=True,
-            text_h=1.12,
-        )
-        cad_callout_bubble(msp, "W23", x_wi1 - 16.0, y_ret_t + 16.0, x_wi1 - 3.0, y_ret_t + 3.0, r=2.5)
-        cad_callout_bubble(msp, "W22", jx1 + 24.0, y_ret_t + 14.0, jx1 + 24.0, y_ret_t - cov_j, r=2.5)
-        cad_callout_bubble(msp, "W21", jx1 + 48.0, y_ret_b - 12.0, jx1 + 48.0, y_ret_b + cov_j + 0.8, r=2.5)
-        cad_dim_v(msp, y_ret_b, y_ret_t, jx1 - 10.0, jx1, f"{int(T_ret)}", h=1.55, left=True, style="AIC_DIM_SM")
-        cad_dim_h(msp, x_wi1, jx1 + wj1, jy1 + hj1 + 8.0, jy1 + hj1, f"ABUT={int(T_s)}", h=1.55, style="AIC_DIM_SM")
-        cad_title_underlined(msp, "JUNCTION: ABUTMENT & L-SHAPED WING WALL", f"(DUAL 300x300 HAUNCH · SCALE {lbl_j})", jx1 + 0.5 * wj1, jy1 - 15.0, h=1.48)
     else:
         cad_pl(
             msp,
@@ -2903,26 +2520,16 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
         x_d1 = (x_wi1 - hch_s) + (y_h1 - y_ri1) + cov_diag * math.sqrt(2.0)
         y_d2 = (y_ri1 + hch_s) + (x_h2 - x_wi1) - cov_diag * math.sqrt(2.0)
         cad_pl(msp, [(max(jx1 + cov_j + 6.0, x_d1 - 15.0), y_h1), (x_d1, y_h1), (x_h2, y_d2), (x_h2, min(jy1 + hj1 - cov_j - 4.0, y_d2 + 15.0))], layer="REBAR_STIRRUP")
-        # Vertical bar section dots (W21 return wall + W1/W3 abutment wall) at junction (clamped <= 0.45mm)!
+        # Vertical bar section dots (W21 return wall + W1/W3 abutment wall) at junction!
         for kd_r in range(6):
             xdr = jx1 + cov_j + 4.0 + kd_r * max(2.0, (x_wi1 - jx1 - cov_j - 8.0)) / 5.0
-            cad_dot(msp, xdr, jy1 + cov_j + 0.9, r=0.42, layer="REBAR_MAIN")
-            cad_dot(msp, xdr, y_ri1 - cov_j - 0.9, r=0.42, layer="REBAR_MAIN")
+            cad_dot(msp, xdr, jy1 + cov_j + 0.9, r=0.58, layer="REBAR_MAIN")
+            cad_dot(msp, xdr, y_ri1 - cov_j - 0.9, r=0.58, layer="REBAR_MAIN")
         for kd_a in range(5):
             yda = jy1 + cov_j + 4.0 + kd_a * max(2.0, hj1 - 2.0 * cov_j - 8.0) / 4.0
-            cad_dot(msp, jx1 + wj1 - cov_j - 0.9, yda, r=0.42, layer="REBAR_MAIN")
+            cad_dot(msp, jx1 + wj1 - cov_j - 0.9, yda, r=0.60, layer="REBAR_MAIN")
             if yda >= y_ri1 + 1.0:
-                cad_dot(msp, x_wi1 + cov_j + 0.9, yda, r=0.42, layer="REBAR_MAIN")
-        cad_bar_range(
-            msp,
-            (jx1 + cov_j + 4.0, jy1 - 3.5),
-            (x_wi1 - 4.0, jy1 - 3.5),
-            (jx1 + 0.45 * (x_wi1 - jx1), jy1 + cov_j + 0.9),
-            f"W21@{spec['wall_bars']['W21']['spacing']}",
-            mark=None,
-            is_crossing=True,
-            text_h=1.15,
-        )
+                cad_dot(msp, x_wi1 + cov_j + 0.9, yda, r=0.60, layer="REBAR_MAIN")
         xm_d, ym_d = 0.5 * (x_d1 + x_h2), 0.5 * (y_h1 + y_d2)
         cad_callout_bubble(msp, "W23", xm_d - 14.0, ym_d + 14.0, xm_d, ym_d, r=2.5)
         cad_callout_bubble(msp, "W22", jx1 + 22.0, y_ri1 + 12.0, jx1 + 22.0, y_ri1 - cov_j, r=2.5)
@@ -2952,26 +2559,16 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
     x_d1b = (x_wi2 - hch_s) + (y_h1b - y_ri2) + cov_diag * math.sqrt(2.0)
     y_d2b = (y_ri2 + hch_s) + (x_h2b - x_wi2) - cov_diag * math.sqrt(2.0)
     cad_pl(msp, [(max(jx2 + cov_j + 6.0, x_d1b - 15.0), y_h1b), (x_d1b, y_h1b), (x_h2b, y_d2b), (x_h2b, min(jy2 + hj2 - cov_j - 4.0, y_d2b + 15.0))], layer="REBAR_STIRRUP")
-    # Vertical bar section dots (W21 return + W9/W10 dirt wall, clamped <= 0.45mm)!
+    # Vertical bar section dots (W21 return + W9/W10 dirt wall)!
     for kd_r in range(6):
         xdr = jx2 + cov_j + 4.0 + kd_r * max(2.0, (x_wi2 - jx2 - cov_j - 8.0)) / 5.0
-        cad_dot(msp, xdr, jy2 + cov_j + 0.9, r=0.42, layer="REBAR_MAIN")
-        cad_dot(msp, xdr, y_ri2 - cov_j - 0.9, r=0.42, layer="REBAR_MAIN")
+        cad_dot(msp, xdr, jy2 + cov_j + 0.9, r=0.55, layer="REBAR_MAIN")
+        cad_dot(msp, xdr, y_ri2 - cov_j - 0.9, r=0.55, layer="REBAR_MAIN")
     for kd_d in range(5):
         ydd = jy2 + cov_j + 4.0 + kd_d * max(2.0, hj2 - 2.0 * cov_j - 8.0) / 4.0
-        cad_dot(msp, jx2 + wj2 - cov_j - 0.8, ydd, r=0.42, layer="REBAR_MAIN")
+        cad_dot(msp, jx2 + wj2 - cov_j - 0.8, ydd, r=0.55, layer="REBAR_MAIN")
         if ydd >= y_ri2 + 1.0:
-            cad_dot(msp, x_wi2 + cov_j + 0.8, ydd, r=0.42, layer="REBAR_MAIN")
-    cad_bar_range(
-        msp,
-        (jx2 + cov_j + 4.0, jy2 - 3.5),
-        (x_wi2 - 4.0, jy2 - 3.5),
-        (jx2 + 0.45 * (x_wi2 - jx2), jy2 + cov_j + 0.9),
-        f"W21@{spec['wall_bars']['W21']['spacing']}",
-        mark=None,
-        is_crossing=True,
-        text_h=1.15,
-    )
+            cad_dot(msp, x_wi2 + cov_j + 0.8, ydd, r=0.55, layer="REBAR_MAIN")
     xm_db, ym_db = 0.5 * (x_d1b + x_h2b), 0.5 * (y_h1b + y_d2b)
     cad_callout_bubble(msp, "W24", xm_db - 14.0, ym_db + 14.0, xm_db, ym_db, r=2.5)
     cad_callout_bubble(msp, "W22", jx2 + 22.0, y_ri2 + 12.0, jx2 + 22.0, y_ri2 - cov_j, r=2.5)
@@ -3007,8 +2604,8 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
     n_lnk_bars = 5
     for k in range(n_lnk_bars):
         lx = gx + 7.0 + k * (gw_s - 14.0) / float(n_lnk_bars - 1)
-        cad_dot(msp, lx, gy + cov_l7, r=0.42, layer="REBAR_MAIN")
-        cad_dot(msp, lx, gy + gh_s - cov_l7, r=0.42, layer="REBAR_MAIN")
+        cad_dot(msp, lx, gy + cov_l7, r=0.75, layer="REBAR_MAIN")
+        cad_dot(msp, lx, gy + gh_s - cov_l7, r=0.75, layer="REBAR_MAIN")
         if k % 2 == 0:
             cad_pl(
                 msp,
@@ -3052,18 +2649,8 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
         layer="REBAR_STIRRUP", close=True,
     )
     cad_line(msp, yx + cov_c6, 0.5 * (y_c_top + y_c_mid), yx + cp6 + td6 - cov_c6, 0.5 * (y_c_top + y_c_mid), layer="REBAR_STIRRUP")
-    cad_dot(msp, yx + cov_c6 + 1.2, y_c_top - 1.0, r=0.42, layer="REBAR_MAIN")
-    cad_dot(msp, yx + cov_c6 + 1.2, y_c_mid + 0.8, r=0.42, layer="REBAR_MAIN")
-    cad_bar_range(
-        msp,
-        (yx + cov_c6, y_c_top + 2.4),
-        (yx + cp6 + td6 - cov_c6, y_c_top + 2.4),
-        (yx + 0.5 * (cp6 + td6), y_c_top),
-        f"W16@{spec['wall_bars']['W16']['spacing']}",
-        mark=None,
-        is_crossing=False,
-        text_h=1.10,
-    )
+    cad_dot(msp, yx + cov_c6 + 1.2, y_c_top - 1.0, r=0.80, layer="REBAR_MAIN")
+    cad_dot(msp, yx + cov_c6 + 1.2, y_c_mid + 0.8, r=0.80, layer="REBAR_MAIN")
     cad_dim_h(msp, yx, yx + cp6, yy + tot_h6 + 8.0, yy + tot_h6 - cd6, f"{int(corbel_proj)}", h=1.45, style="AIC_DIM_SM")
     cad_dim_v(msp, yy + tot_h6 - cd6 - ch6, yy + tot_h6 - cd6, yx - 10.0, yx, f"{int(corbel_h)}", h=1.45, left=True, style="AIC_DIM_SM")
     cad_callout_bubble(msp, "W16", yx + cp6 + td6 + 13.0, y_c_bot + 2.0, yx + cp6 + td6 - cov_c6, y_c_bot + 2.0, r=2.4)
@@ -3088,7 +2675,6 @@ def generate_sheet_02_wall_abutment_return_dirt(spec: dict[str, Any], out_path: 
     for ni, nln in enumerate(ab_notes):
         cad_text(msp, nln, 496.0, n_box_top - 5.2 - ni * 7.2, h=1.40 if ni == 0 else 1.22, layer="TEXT_TITLE" if ni == 0 else "TEXT_NOTE")
 
-    enforce_cad_dxf_standards(doc)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(str(out_path))
     return _audit_sheet_stats(doc, out_path)

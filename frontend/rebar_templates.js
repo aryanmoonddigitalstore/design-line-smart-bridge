@@ -864,127 +864,6 @@
     return builtins.concat(customs);
   }
 
-  function isPrimaryDefaultTemplate(tpl) {
-    if (!tpl || typeof tpl !== "object" || tpl.custom) return false;
-    if (tpl.uiVisibility === "primary_default") return true;
-    if (tpl.uiVisibility === "internal_preset") return false;
-    if (typeof window !== "undefined" && window.DL_REBAR_PRIMARY_DEFAULT_IDS && typeof window.DL_REBAR_PRIMARY_DEFAULT_IDS.has === "function") {
-      return window.DL_REBAR_PRIMARY_DEFAULT_IDS.has(String(tpl.id || ""));
-    }
-    return Boolean(tpl.isDefault);
-  }
-
-  function _extractRebarResolveCtx(compKey, bridgeCtx) {
-    const bc = (bridgeCtx && typeof bridgeCtx === "object") ? bridgeCtx : {};
-    const pObj = bc.P || ((bc.type || bc.foundAbut || bc.found || bc.rebarTplCfg) ? bc : null) || (typeof P !== "undefined" && P ? P : {});
-    const rObj = bc.res || bc.r || (typeof res !== "undefined" && res ? res : {});
-    const paramsObj = (bc.params && typeof bc.params === "object") ? bc.params : {};
-    let geoObj = bc.geometry_3d || null;
-    if (!geoObj && typeof window !== "undefined" && window.DL_3D && typeof window.DL_3D.getLastGeo === "function") {
-      try { geoObj = window.DL_3D.getLastGeo(); } catch (_) {}
-    }
-    let capStepH = Number(bc.capStepH != null ? bc.capStepH : (paramsObj.capStepH != null ? paramsObj.capStepH : 0));
-    if (!isFinite(capStepH)) capStepH = 0;
-    const pierCapProfile = String(bc.pier_cap_profile || paramsObj.pier_cap_profile || (pObj && pObj.pier_cap_profile) || "").trim().toLowerCase();
-    let isSteppedCap = Boolean(bc.is_stepped_cap || capStepH > 10 || pierCapProfile === "stepped");
-    if (!isSteppedCap && geoObj && Array.isArray(geoObj.piers)) {
-      for (const pr of geoObj.piers) {
-        if (!pr) continue;
-        const stMm = Math.round(Number(pr.cap_step_m || 0) * 1000);
-        if (pr.is_stepped_cap || stMm > 10) {
-          isSteppedCap = true;
-          if (stMm > capStepH) capStepH = stMm;
-        }
-      }
-    }
-    const abFndKind = String(
-      bc.foundAbut ||
-      (geoObj && Array.isArray(geoObj.abutments) && geoObj.abutments[0] && geoObj.abutments[0].foundation && geoObj.abutments[0].foundation.kind) ||
-      (rObj && rObj.ab && rObj.ab.f && rObj.ab.f.kind) ||
-      (pObj && (pObj.foundAbut || pObj.af || pObj.found)) ||
-      ""
-    ).toLowerCase();
-    const isPiledAbut = bc.is_piled_abut != null ? Boolean(bc.is_piled_abut) : abFndKind.includes("pile");
-    return {
-      capStepH,
-      pier_cap_profile: pierCapProfile,
-      is_stepped_cap: isSteppedCap,
-      is_piled_abut: isPiledAbut,
-      P: pObj,
-      res: rObj,
-      geometry_3d: geoObj,
-    };
-  }
-
-  function getVisibleTemplatesForComponent(compKey, studioComp, bridgeCtx) {
-    const ctx = _extractRebarResolveCtx(compKey, bridgeCtx);
-    const sc = String(studioComp || "").trim() || resolveStudioCompForBridge(compKey, ctx.res, ctx.P);
-    const btNow = String((ctx.P && ctx.P.type) || "").toLowerCase();
-    const bcForResolve = (sc === "solid_slab" && btNow === "slab") ? "solid_slab" : compKey;
-
-    const matchingBuiltins = sc
-      ? BUILTIN_TEMPLATES.filter(t => t && t.studioComp === sc)
-      : BUILTIN_TEMPLATES.filter(t => t && (Array.isArray(t.bridgeKeys) ? t.bridgeKeys.includes(compKey) : t.component === compKey));
-
-    let activeDefaultTpl = null;
-    if (matchingBuiltins.length) {
-      if (typeof window !== "undefined" && typeof window.DL_REBAR_RESOLVE_ACTIVE_DEFAULT === "function") {
-        try {
-          const resolved = window.DL_REBAR_RESOLVE_ACTIVE_DEFAULT(bcForResolve, sc, ctx);
-          if (resolved && (!sc || resolved.studioComp === sc)) {
-            activeDefaultTpl = resolved;
-          }
-        } catch (_) {}
-      }
-      if (!activeDefaultTpl) {
-        const hit = matchingBuiltins.find(t => isPrimaryDefaultTemplate(t))
-          || matchingBuiltins.find(t => t.isDefault)
-          || matchingBuiltins[0];
-        if (hit) activeDefaultTpl = JSON.parse(JSON.stringify(hit));
-      }
-    }
-
-    const out = [];
-    const seenIds = new Set();
-    if (activeDefaultTpl && activeDefaultTpl.id) {
-      out.push({ ...activeDefaultTpl, _isActiveDefault: true });
-      seenIds.add(String(activeDefaultTpl.id));
-    }
-
-    // Back-compat: if a legacy saved project explicitly pinned an older secondary built-in ID as default/manual,
-    // include ONLY that pinned legacy template marked "(Legacy Project Default)" without cluttering with other presets.
-    const defId = getDefaultTemplateForComp(compKey);
-    const cfgEntry = ctx.P && ctx.P.rebarTplCfg && ctx.P.rebarTplCfg[compKey];
-    const pinnedManualId = (cfgEntry && (cfgEntry.mode === "manual" || cfgEntry.mode === "default") && cfgEntry.templateId)
-      ? resolveTemplateId(cfgEntry.templateId)
-      : "";
-    [defId, pinnedManualId].filter(Boolean).forEach(pid => {
-      if (seenIds.has(String(pid))) return;
-      const leg = matchingBuiltins.find(t => t && t.id === pid);
-      if (leg) {
-        out.push({
-          ...JSON.parse(JSON.stringify(leg)),
-          isLegacyPinnedDefault: true,
-          legacyBadge: "(Legacy Project Default)",
-        });
-        seenIds.add(String(leg.id));
-      }
-    });
-
-    const customs = getCustomTemplates().filter(t => {
-      const tSc = _studioCompOfTpl(t);
-      if (sc) return tSc === sc;
-      return t.component === compKey;
-    });
-    customs.forEach(ct => {
-      if (ct && ct.id && !seenIds.has(String(ct.id))) {
-        out.push(ct);
-        seenIds.add(String(ct.id));
-      }
-    });
-    return out;
-  }
-
   // =========================================================================
   // 4. IRC:112 DEMAND & GEOMETRY EXTRACTOR PER COMPONENT
   // =========================================================================
@@ -1784,8 +1663,7 @@
           : null;
         chosenEv = optimizeTemplate(defMatch, dem, prefOv);
       } else {
-        // K-155/K-158/K-258: Auto-select each component's canonical Shape-Synced Active Default unless user clicked Auto Economical (`force_auto`)!
-        const resCtxNow = _extractRebarResolveCtx(compKey, { P: p, res: r });
+        // K-155/K-158: Auto-select each component's Built-In Standard Default (100% synced with Python 3D DXF Exporter & 15-Sheet PSC Pack) unless user clicked Auto Economical (`force_auto`)!
         const abFndKindNow = String((r && r.ab && r.ab.f && r.ab.f.kind) || p.foundAbut || p.af || p.found || "").toLowerCase();
         const BUILTIN_DEFAULT_BY_STUDIO = {
           tbeam_3g: "TB-01",
@@ -1796,7 +1674,7 @@
           // Girder decks span transversely between girders -> transverse-main deck SL-06; solid-slab bridges keep SL-01.
           solid_slab: ["psci", "tbeam", "splate", "sbox"].includes(String(p.type || "").toLowerCase()) ? "SL-06" : "SL-01",
           box_2cell: "BX-01",
-          pier_cap: resCtxNow.is_stepped_cap ? "PC-05" : "PC-01",
+          pier_cap: "PC-01",
           pier_rect: "PR-01",
           pier_circ: "CR-01",
           pile_cap: "PL-01",
@@ -1804,16 +1682,7 @@
           well_caisson: "WL-01",
           abutment: abFndKindNow.includes("pile") ? "AB-02" : "AB-01",
         };
-        let stdDefId = BUILTIN_DEFAULT_BY_STUDIO[activeStudioComp] || "";
-        if (typeof window !== "undefined" && typeof window.DL_REBAR_RESOLVE_ACTIVE_DEFAULT === "function") {
-          try {
-            const bcRes = (activeStudioComp === "solid_slab" && String(p.type || "").toLowerCase() === "slab") ? "solid_slab" : compKey;
-            const actRes = window.DL_REBAR_RESOLVE_ACTIVE_DEFAULT(bcRes, activeStudioComp, resCtxNow);
-            if (actRes && actRes.id && actRes.studioComp === activeStudioComp) {
-              stdDefId = actRes.id;
-            }
-          } catch (_) {}
-        }
+        const stdDefId = BUILTIN_DEFAULT_BY_STUDIO[activeStudioComp] || "";
         const stdDefEntry = stdDefId ? ranked.find(x => x.tpl && x.tpl.id === stdDefId) : null;
 
         // Non-destructive MIDAS-NX `auto_optimized` overlay (unless a newly created Custom Template in Auto is even lighter & passes!)
@@ -2434,8 +2303,6 @@
     setAutoOptimizedMap,
     clearAutoOptimized,
     getTemplatesForComponent,
-    getVisibleTemplatesForComponent,
-    isPrimaryDefaultTemplate,
     computeComponentDemand,
     optimizeTemplate,
     resolveForBridge,
@@ -2443,7 +2310,6 @@
     bindTabEvents,
     registerTab,
   };
-  window.DL_REBAR_TEMPLATES = window.DL_REBAR;
 
   if (typeof document !== "undefined") {
     const bootRebar = () => {

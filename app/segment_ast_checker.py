@@ -1177,15 +1177,6 @@ def evaluate_civil_nx_segment_ast(
     _p_raw = _st1_raw.get("P") if isinstance(_st1_raw.get("P"), dict) else {}
     _user_tpl_cfg = _p_raw.get("rebarTplCfg") if isinstance(_p_raw.get("rebarTplCfg"), dict) else None
     _payload_rt = _st1_raw.get("rebar_templates") if isinstance(_st1_raw.get("rebar_templates"), dict) else None
-    from app.component_shape_settings import resolve_bridge_3d_to_2d_state, resolve_pile_code_geometry
-    _st3d_nx = resolve_bridge_3d_to_2d_state(
-        app_P=_p_raw,
-        app_res=_st1_raw.get("res") if isinstance(_st1_raw.get("res"), dict) else None,
-        geometry_3d=_st1_raw.get("geometry_3d") if isinstance(_st1_raw.get("geometry_3d"), dict) else None,
-        component_shapes=_st1_raw.get("component_shapes") if isinstance(_st1_raw.get("component_shapes"), dict) else None,
-        default_pier=str(getattr(spec, "pier_type", "circ") or "circ"),
-        default_found=str(getattr(spec, "pier_fnd_kind", "pile") or "pile"),
-    )
 
     uls_lcs = [
         "ULS_70R(CB:max)", "ULS_70R(CB:min)",
@@ -1528,13 +1519,7 @@ def evaluate_civil_nx_segment_ast(
             _is_step_pc = _step_h_mm > 10.0
             cap_w_mm = max(1600.0, float((_stepped_pr.get("cap_w_long_m") if _stepped_pr else None) or getattr(spec, "pier_cap_w_m", 1.8)) * 1000.0)
             cap_d_mm = max(1100.0, float((_stepped_pr.get("cap_h_m") if _stepped_pr else None) or getattr(spec, "pier_cap_d_m", 1.4)) * 1000.0)
-            p_ov: dict[str, Any] = {
-                "capL": round(W_m * 1000.0),
-                "capW": round(cap_w_mm),
-                "capD": round(cap_d_mm),
-                "pier_cap_profile": _st3d_nx["pier_cap_profile"],
-                "pier_type": _st3d_nx["pier_type"],
-            }
+            p_ov: dict[str, Any] = {"capL": round(W_m * 1000.0), "capW": round(cap_w_mm), "capD": round(cap_d_mm)}
             if _is_step_pc and _stepped_pr:
                 _brg_pc = _geo_pc.get("bearings") if isinstance(_geo_pc.get("bearings"), dict) else {}
                 _ped_def_m = float(_brg_pc.get("ped_h_m") or 0.30)
@@ -1620,28 +1605,12 @@ def evaluate_civil_nx_segment_ast(
             hz_mm = max(3500.0, float(getattr(spec, "H_m", 8.5)) * 1000.0)
             if is_wall:
                 bx_mm = max(900.0, float(getattr(spec, "pier_wall_t_m", 1.1)) * 1000.0)
-                _geo_p_col = _st1_raw.get("geometry_3d") if isinstance(_st1_raw.get("geometry_3d"), dict) else {}
-                _piers_col = _geo_p_col.get("piers") if isinstance(_geo_p_col.get("piers"), list) else []
-                _gp0_col = _piers_col[0] if (_piers_col and isinstance(_piers_col[0], dict)) else {}
-                _wl_raw = float(_gp0_col.get("wall_l_m") or _gp0_col.get("wall_len_m") or getattr(spec, "pier_wall_l_m", 0.0) or 0.0)
-                by_mm = max(3000.0, (_wl_raw * 1000.0 if _wl_raw > 0.5 else W_m * 750.0))
-                p_ov = {
-                    "bx": round(bx_mm),
-                    "by": round(by_mm),
-                    "hz": round(hz_mm),
-                    "pier_wall_cutwater": _st3d_nx["pier_wall_cutwater"],
-                    "pier_type": _st3d_nx["pier_type"],
-                    "pier_cap_profile": _st3d_nx["pier_cap_profile"],
-                }
+                by_mm = max(3000.0, W_m * 750.0)
+                p_ov = {"bx": round(bx_mm), "by": round(by_mm), "hz": round(hz_mm)}
             else:
                 dia_mm = max(1000.0, float(getattr(spec, "pier_col_dia_m", 1.5)) * 1000.0)
                 bx_mm = by_mm = dia_mm
-                p_ov = {
-                    "dia": round(dia_mm),
-                    "hz": round(hz_mm),
-                    "pier_type": _st3d_nx["pier_type"],
-                    "pier_cap_profile": _st3d_nx["pier_cap_profile"],
-                }
+                p_ov = {"dia": round(dia_mm), "hz": round(hz_mm)}
             prms, cov, sgroups, tpl_lbl = _resolve_active_spray_groups_for_component(
                 p_studio, "pier_stem", p_ov, user_tpl_cfg=_user_tpl_cfg, payload_rebar_templates=_payload_rt
             )
@@ -1951,7 +1920,7 @@ def evaluate_civil_nx_segment_ast(
                 else:
                     pile_dia_mm = round(
                         float(fdims["pile_dia_mm"]) if float(fdims["pile_dia_mm"]) >= 600.0
-                        else max(800.0, float(getattr(spec, "abut_pile_dia_m" if is_abut_fnd else "pier_pile_dia_m", 1.2) or 1.2) * 1000.0)
+                        else max(800.0, float(getattr(spec, "abut_pile_dia_m" if is_abut_fnd else "pier_pile_dia_m", 1.0 if is_abut_fnd else 1.2)) * 1000.0)
                     )
                     n_long_p = max(
                         2,
@@ -1963,57 +1932,26 @@ def evaluate_civil_nx_segment_ast(
                         int(fdims["n_trans"]) if int(fdims.get("n_trans") or 0) >= 1
                         else int(getattr(spec, "abut_pile_n_trans" if is_abut_fnd else "pier_pile_n_trans", 3 if is_abut_fnd else 2) or 2),
                     )
-                    soil_nx = str(_p_raw.get("soil") or _p_raw.get("soilType") or getattr(spec, "soil", "medium") or "medium")
-                    code_p = resolve_pile_code_geometry(
-                        pile_dia_mm=pile_dia_mm,
-                        soil=soil_nx,
-                        overhang_mm=_st3d_nx.get("pile_edge_overhang_mm"),
-                        spacing_factor=_st3d_nx.get("pile_spacing_factor"),
-                        n_long=n_long_p,
-                        n_trans=n_trans_p,
-                        custom_sp_long_mm=float(fdims.get("pitch_long_mm") or 0.0),
-                        custom_sp_trans_mm=float(fdims.get("pitch_trans_mm") or 0.0),
-                    )
-                    pitch_l_mm = float(code_p["s_long_mm"])
-                    pitch_t_mm = float(code_p["s_trans_mm"])
-                    edge_p_mm = float(code_p["edge_mm"])
+                    pitch_l_mm = float(fdims["pitch_long_mm"]) if float(fdims.get("pitch_long_mm") or 0.0) >= 2.2 * pile_dia_mm else 3.0 * pile_dia_mm
+                    pitch_t_mm = float(fdims["pitch_trans_mm"]) if float(fdims.get("pitch_trans_mm") or 0.0) >= 2.2 * pile_dia_mm else 3.0 * pile_dia_mm
+                    edge_p_mm = max(600.0, 0.75 * pile_dia_mm)
                     cap_x_mm = round(
                         float(fdims["cap_w_long_mm"]) if float(fdims["cap_w_long_mm"]) >= 2500.0
-                        else float(code_p["cap_w_min_mm"])
+                        else max(3600.0, (n_long_p - 1) * pitch_l_mm + 2.0 * edge_p_mm)
                     )
                     cap_y_mm = round(
                         float(fdims["cap_l_trans_mm"]) if float(fdims["cap_l_trans_mm"]) >= 4000.0
-                        else max(float(code_p["cap_l_min_mm"]), (W_m * 900.0 if n_trans_p > 2 else 0.0))
+                        else max(5500.0, (n_trans_p - 1) * pitch_t_mm + 2.0 * edge_p_mm, W_m * 900.0)
                     )
                     cap_d_mm = round(
                         float(fdims["cap_h_mm"]) if float(fdims["cap_h_mm"]) >= 800.0
-                        else max(float(code_p["tc_min_mm"]), spec_ct)
+                        else max(1500.0, spec_ct, 1.50 * pile_dia_mm)
                     )
                     pile_len_mm = round(
                         float(fdims["pile_len_mm"]) if float(fdims["pile_len_mm"]) >= 6000.0
                         else max(10000.0, float(getattr(spec, "abut_pile_len_m" if is_abut_fnd else "pier_pile_len_m", 12.0 if is_abut_fnd else 15.0)) * 1000.0)
                     )
-                    min_edge_tot_p = pile_dia_mm + 2.0 * float(code_p["ovh_min_mm"])
-                    max_px_p = max(0.0, cap_x_mm - min_edge_tot_p)
-                    max_py_p = max(0.0, cap_y_mm - min_edge_tot_p)
-                    span_px_p = min(max_px_p, (n_long_p - 1) * pitch_l_mm) if n_long_p > 1 else 0.0
-                    span_py_p = min(max_py_p, (n_trans_p - 1) * pitch_t_mm) if n_trans_p > 1 else 0.0
-                    xs_pc = [0.0] if n_long_p <= 1 else [round(-0.5 * span_px_p + i * (span_px_p / (n_long_p - 1)), 1) for i in range(n_long_p)]
-                    ys_pc = [0.0] if n_trans_p <= 1 else [round(-0.5 * span_py_p + j * (span_py_p / (n_trans_p - 1)), 1) for j in range(n_trans_p)]
-                    p_centers_f = [[dxp, dyp] for dxp in xs_pc for dyp in ys_pc]
-                    p_ov_f = {
-                        "pcX": cap_x_mm,
-                        "pcY": cap_y_mm,
-                        "pcD": cap_d_mm,
-                        "pileDia": pile_dia_mm,
-                        "pileLen": pile_len_mm,
-                        "nLong": n_long_p,
-                        "nTrans": n_trans_p,
-                        "nPiles": len(p_centers_f),
-                        "pitchLongMm": round(span_px_p / max(1, n_long_p - 1), 1) if n_long_p > 1 else pitch_l_mm,
-                        "pitchTransMm": round(span_py_p / max(1, n_trans_p - 1), 1) if n_trans_p > 1 else pitch_t_mm,
-                        "pileCentersMm": p_centers_f,
-                    }
+                    p_ov_f = {"pcX": cap_x_mm, "pcY": cap_y_mm, "pcD": cap_d_mm, "pileDia": pile_dia_mm, "pileLen": pile_len_mm}
 
                 prms_f, cov_f, sgroups_f, tpl_f = _resolve_active_spray_groups_for_component(
                     f_studio, comp_key, p_ov_f, user_tpl_cfg=_user_tpl_cfg, payload_rebar_templates=_payload_rt
@@ -2462,24 +2400,12 @@ def evaluate_civil_nx_segment_ast(
 # =============================================================================
 # 4. STANDALONE / REBAR STUDIO SEGMENT CHECKER (`POST /api/rebar-studio/segment-ast-check`)
 # =============================================================================
-def evaluate_studio_segment_ast(payload: dict[str, Any], fos_steel: float = 1.0) -> dict[str, Any]:
+def evaluate_studio_segment_ast(payload: dict[str, Any]) -> dict[str, Any]:
     """Evaluate segment-by-segment `Ast_req(x)` vs `Ast_prov(x)` for a Rebar Studio component or full bridge.
 
     Accepts live `spray_groups` directly from Rebar Studio so the user immediately sees whether their
     bar curtailment, diameter, or stirrup zone spacing satisfies every cross-section station!
-    Optional `fos_steel` (default `1.0`, clamped `[1.00, 2.00]`) scales required rebar demand cleanly
-    for Check Panel / Optimizer without ever affecting Reports or BOQ callers.
     """
-    raw_fos_s = payload.get("fos_steel") if (fos_steel == 1.0 and payload.get("fos_steel") is not None) else fos_steel
-    if raw_fos_s is None or isinstance(raw_fos_s, bool):
-        fos_s = 1.0
-    else:
-        try:
-            _fv = float(raw_fos_s)
-            fos_s = 1.0 if (math.isnan(_fv) or math.isinf(_fv)) else round(max(1.0, min(2.0, _fv)), 2)
-        except (TypeError, ValueError):
-            fos_s = 1.0
-
     studio_comp = str(payload.get("component") or "tbeam_3g").strip()
     bridge_comp = str(payload.get("bridge_component") or "").strip() or None
     params_in = payload.get("params") if isinstance(payload.get("params"), dict) else None
@@ -2609,9 +2535,9 @@ def evaluate_studio_segment_ast(payload: dict[str, Any], fos_steel: float = 1.0)
         else:  # flat open_footing or pile_cap — real cantilever / outer-pile reaction mechanics!
             is_open_s = (studio_comp == "open_footing")
             is_ab_slot = (bridge_comp == "abut_foundation")
-            cap_x_s_m = max(2.5, float(prms.get("ftX" if is_open_s else "pcX", 4800.0 if is_open_s else 5100.0)) / 1000.0)
+            cap_x_s_m = max(2.5, float(prms.get("ftX" if is_open_s else "pcX", 4800.0 if is_open_s else 5400.0)) / 1000.0)
             cap_y_s_m = max(4.0, float(prms.get("ftY" if is_open_s else "pcY", deck_w_ctx * 1000.0)) / 1000.0)
-            cap_d_s_m = max(0.6, float(prms.get("ftD" if is_open_s else "pcD", 1200.0 if is_open_s else 1800.0)) / 1000.0)
+            cap_d_s_m = max(0.6, float(prms.get("ftD" if is_open_s else "pcD", 1200.0 if is_open_s else 1600.0)) / 1000.0)
             d_eff_s_m = max(0.35, cap_d_s_m - (cov + 16.0) / 1000.0)
             pu_sup_s = 1.45 * ((0.55 if is_ab_slot else 1.00) * bridge_span_ctx * deck_w_ctx * 28.0 + (1200.0 if is_ab_slot else 1800.0))
             mu_sup_s = pu_sup_s * (0.05 * zone_mult) * max(2.5, 0.35 * bridge_span_ctx)
@@ -2627,35 +2553,14 @@ def evaluate_studio_segment_ast(payload: dict[str, Any], fos_steel: float = 1.0)
                 l_sh_s = max(0.0, l_cant_s - d_eff_s_m)
                 vu_peak = round(max(0.0, 0.5 * (q_max_s + q_face_s) * l_sh_s), 1)
             else:
-                from app.component_shape_settings import resolve_pile_code_geometry
-                p_dia_mm_s = max(600.0, float(prms.get("pileDia") or prms.get("pileD") or 1200.0))
-                p_dia_s = p_dia_mm_s / 1000.0
-                code_ps = resolve_pile_code_geometry(
-                    pile_dia_mm=p_dia_mm_s,
-                    overhang_mm=prms.get("ovhMm") or prms.get("pileOvhMm"),
-                )
-                edge_s_m = float(code_ps["edge_m"])
-                s_code_s_m = float(code_ps["s_code_m"])
-                raw_centers_s = prms.get("pileCentersMm")
-                if isinstance(raw_centers_s, list) and len(raw_centers_s) >= 2:
-                    x_pts_s = [float(c[0]) / 1000.0 for c in raw_centers_s if isinstance(c, (list, tuple)) and len(c) >= 2]
-                    y_pts_s = [float(c[1]) / 1000.0 for c in raw_centers_s if isinstance(c, (list, tuple)) and len(c) >= 2]
-                    n_tot_s = max(2, len(x_pts_s))
-                    uniq_x_s = sorted({round(v, 3) for v in x_pts_s})
-                    uniq_y_s = sorted({round(v, 3) for v in y_pts_s})
-                    n_long_s = max(1, int(prms.get("nLong") or prms.get("nPilesX") or len(uniq_x_s)))
-                    n_trans_s = max(1, int(prms.get("nTrans") or prms.get("nPilesY") or len(uniq_y_s)))
-                    sum_x2_s = max(0.5, sum(xv * xv for xv in x_pts_s))
-                    x_out_s = max((abs(xv) for xv in x_pts_s), default=max(0.8, 0.5 * cap_x_s_m - edge_s_m))
-                else:
-                    n_long_s = max(2, int(prms.get("nLong") or prms.get("nPilesX") or round(max(2.0, (cap_x_s_m - 2.0 * edge_s_m) / max(1.8, s_code_s_m) + 1.0))))
-                    n_trans_s = max(2, int(prms.get("nTrans") or prms.get("nPilesY") or round(max(2.0, (cap_y_s_m - 2.0 * edge_s_m) / max(1.8, s_code_s_m) + 1.0))))
-                    n_tot_s = max(4, int(payload.get("n_piles") or prms.get("nPiles") or (n_long_s * n_trans_s)))
-                    pitch_in_s = float(prms.get("pitchLongMm") or 0.0) / 1000.0
-                    pitch_s = pitch_in_s if pitch_in_s >= 2.2 * p_dia_s else max(2.2 * p_dia_s, (cap_x_s_m - 2.0 * edge_s_m) / max(1, n_long_s - 1))
-                    x_rows_s = [((i - 0.5 * (n_long_s - 1)) * pitch_s) for i in range(n_long_s)]
-                    sum_x2_s = max(0.5, n_trans_s * sum(xr * xr for xr in x_rows_s))
-                    x_out_s = max(abs(xr) for xr in x_rows_s) if x_rows_s else max(0.8, 0.5 * cap_x_s_m - edge_s_m)
+                p_dia_s = max(0.6, float(prms.get("pileDia", 1200.0)) / 1000.0)
+                n_long_s = max(2, int(round(max(2.0, (cap_x_s_m - 1.2 * p_dia_s) / max(1.8, 3.0 * p_dia_s) + 1.0))))
+                n_trans_s = max(2, int(round(max(2.0, (cap_y_s_m - 1.2 * p_dia_s) / max(1.8, 3.0 * p_dia_s) + 1.0))))
+                n_tot_s = max(4, int(payload.get("n_piles") or (n_long_s * n_trans_s)))
+                pitch_s = max(2.2 * p_dia_s, (cap_x_s_m - 1.5 * p_dia_s) / max(1, n_long_s - 1))
+                x_rows_s = [((i - 0.5 * (n_long_s - 1)) * pitch_s) for i in range(n_long_s)]
+                sum_x2_s = max(0.5, n_trans_s * sum(xr * xr for xr in x_rows_s))
+                x_out_s = max(abs(xr) for xr in x_rows_s) if x_rows_s else max(0.8, 0.5 * cap_x_s_m - 0.75 * p_dia_s)
                 r_p_max = (pu_sup_s / n_tot_s) + (mu_sup_s * x_out_s / sum_x2_s)
                 r_p_min = (pu_sup_s / n_tot_s) - (mu_sup_s * x_out_s / sum_x2_s)
                 a_pile_s = max(0.35, x_out_s - 0.5 * stem_w_s)
@@ -2837,11 +2742,6 @@ def evaluate_studio_segment_ast(payload: dict[str, Any], fos_steel: float = 1.0)
             if is_slab_wall else 0.012
         )
         asv_req = calc_irc112_shear_asv_over_s_mm2_m(vu_v, bw, d_eff_loc, fck, fy, rho_l=rho_sh_loc, is_slab_or_wall=is_slab_wall)
-        if fos_s > 1.0:
-            ast_req_b = round(ast_req_b * fos_s, 1)
-            ast_req_t = round(ast_req_t * fos_s, 1)
-            ast_req_total_eq = round(ast_req_total_eq * fos_s, 1)
-            asv_req = round(asv_req * fos_s, 1)
         vrdc_loc = calc_irc112_vrdc_kn(bw, d_eff_loc, fck_mpa=fck, rho_l=rho_sh_loc)
         if is_pt:
             dc_pt_tot = ast_req_total_eq / max(1.0, ast_prov_b_rebar + ast_prov_pt_eq)
@@ -2896,7 +2796,6 @@ def evaluate_studio_segment_ast(payload: dict[str, Any], fos_steel: float = 1.0)
         "unit": meta["unit"],
         "fck_mpa": fck,
         "fy_mpa": fy,
-        "fos_applied": fos_s,
         "total_segments_checked": len(st_rows),
         "failed_segments": failed_cnt,
         "worst_dc": worst_dc,
@@ -2934,10 +2833,6 @@ def evaluate_studio_segment_ast(payload: dict[str, Any], fos_steel: float = 1.0)
             fck_mpa=fck, fy_mpa=fy, cov_mm=cov,
             groups_eval=ev_cache.get("groups_eval"), spray_groups=sgroups,
         )
-        if fos_s > 1.0:
-            step_s = dict(step_s)
-            step_s["dc_step"] = round(float(step_s["dc_step"]) * fos_s, 3)
-            step_s["status"] = "PASS" if step_s["dc_step"] <= 1.0 else "FAIL"
         out_studio["stepped_pier_cap_check"] = step_s
         if float(step_s["dc_step"]) > out_studio["worst_dc"]:
             out_studio["worst_dc"] = float(step_s["dc_step"])
@@ -2953,12 +2848,6 @@ def evaluate_studio_segment_ast(payload: dict[str, Any], fos_steel: float = 1.0)
             float(prms.get("capD", 1800)),
             fck_mpa=fck, fy_mpa=fy, cov_mm=cov, spray_groups=sgroups,
         )
-        if fos_s > 1.0:
-            wc_s = {"well_cap": dict(wc_s["well_cap"]), "well_curb": dict(wc_s["well_curb"])}
-            wc_s["well_cap"]["dc_cap"] = round(float(wc_s["well_cap"]["dc_cap"]) * fos_s, 3)
-            wc_s["well_cap"]["status"] = "PASS" if wc_s["well_cap"]["dc_cap"] <= 1.0 else "FAIL"
-            wc_s["well_curb"]["dc_curb"] = round(float(wc_s["well_curb"]["dc_curb"]) * fos_s, 3)
-            wc_s["well_curb"]["status"] = "PASS" if wc_s["well_curb"]["dc_curb"] <= 1.0 else "FAIL"
         out_studio["well_cap_check"] = wc_s["well_cap"]
         out_studio["well_curb_check"] = wc_s["well_curb"]
         for wk_k, wk_dc_k in (("well_cap", "dc_cap"), ("well_curb", "dc_curb")):

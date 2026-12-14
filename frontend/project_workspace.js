@@ -200,9 +200,6 @@
         active_run_id: String(wm.activeRunId || ""),
         active_tab: wm.activeTab || "checks",
         rebar_templates_snapshot: rebarSnap,
-        check_extra_fos: (window.DL_CHECK_EXTRA_FOS && typeof window.DL_CHECK_EXTRA_FOS.getMap === "function")
-          ? window.DL_CHECK_EXTRA_FOS.getMap()
-          : {},
       },
     };
   }
@@ -250,9 +247,6 @@
           handoverSorId: "haryana_hsr_ch27",
           activeRunId: "",
         });
-      }
-      if (window.DL_CHECK_EXTRA_FOS && typeof window.DL_CHECK_EXTRA_FOS.setMap === "function") {
-        window.DL_CHECK_EXTRA_FOS.setMap({});
       }
     } else if (pay.P && typeof pay.P === "object" && Object.keys(pay.P).length > 0) {
       // 1. Restore Sender's Default Active & Custom Rebar Templates FIRST so Stage-1 & 3D resolve 1:1!
@@ -304,21 +298,12 @@
           });
         } catch (_) {}
       }
-      // 8. Restore Check-Panel-Only Individual Extra FOS (top-level payload key, NEVER inside P)
-      if (window.DL_CHECK_EXTRA_FOS && typeof window.DL_CHECK_EXTRA_FOS.setMap === "function") {
-        window.DL_CHECK_EXTRA_FOS.setMap(pay.check_extra_fos || {});
-      }
-    } else if (window.DL_CHECK_EXTRA_FOS && typeof window.DL_CHECK_EXTRA_FOS.setMap === "function") {
-      window.DL_CHECK_EXTRA_FOS.setMap(pay.check_extra_fos || {});
     }
     if (typeof renderInputs === "function") renderInputs();
     if (typeof renderTabs === "function") renderTabs();
     if (typeof renderBody === "function") renderBody();
     if (window.DL_3D && typeof window.DL_3D.refresh === "function") {
       setTimeout(() => { try { window.DL_3D.refresh(); } catch (_) {} }, 60);
-    }
-    if (window.DL_DUAL_CHECK_PANEL && typeof window.DL_DUAL_CHECK_PANEL.refresh === "function") {
-      setTimeout(() => { try { window.DL_DUAL_CHECK_PANEL.refresh(); } catch (_) {} }, 90);
     }
   }
 
@@ -1102,9 +1087,6 @@
       if (ev.target && ev.target.closest && ev.target.closest("#controls, .panel, #dl-shell")) {
         scheduleAutoSave();
       }
-    });
-    window.addEventListener("dl:check-extra-fos-changed", () => {
-      scheduleAutoSave();
     });
     // Restore last opened project ID metadata cleanly if present in list
     try {

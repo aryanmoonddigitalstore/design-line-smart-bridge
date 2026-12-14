@@ -2194,10 +2194,9 @@ def _render_dxf_document(out_path: Path, spec: dict[str, Any]) -> None:
     import ezdxf
 
     doc = ezdxf.new("R2018")
-    doc.header["$LWDISPLAY"] = 0
     msp = doc.modelspace()
     doc.layers.add("BORDER", color=7)
-    doc.layers.add("TITLE_TEXT", color=7)
+    doc.layers.add("TITLE_TEXT", color=5)
     doc.layers.add("GEOMETRY", color=3)
     doc.layers.add("NOTES", color=7)
 

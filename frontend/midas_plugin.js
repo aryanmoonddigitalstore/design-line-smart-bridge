@@ -1663,28 +1663,11 @@
     const af = a0.foundation || {};
     const h = g.hydraulics_site || {};
     const sp0 = (g.spans && g.spans[0]) || {};
-    const pSig = (snap && snap.P) || (typeof P !== "undefined" ? P : null) || {};
-    const rbSig = _computeActiveRebarSig(pSig);
-    // K-258: Hash ALL spans (type, L_m, D_total_m, nG, ds_m) + P.spanMode / P.spans so changing ANY span in a mixed multi-span bridge immediately invalidates stale 2D/3D caches!
-    const allSpansSig = Array.isArray(g.spans)
-      ? g.spans.map((sp, si) => `${si}:${sp.type || ""}:${sp.L_c2c_m ?? sp.L_m ?? ""}:${sp.D_total_m ?? ""}:${sp.nG ?? ""}:${sp.ds_m ?? ""}`).join(",")
-      : "";
-    const pSpanModeSig = [
-      pSig.spanMode || "",
-      Array.isArray(pSig.spans) ? JSON.stringify(pSig.spans) : (pSig.spans ?? ""),
-      Array.isArray(pSig.spanList) ? JSON.stringify(pSig.spanList) : "",
-      Array.isArray(pSig.spanSpecs) ? JSON.stringify(pSig.spanSpecs) : "",
-      pSig.abutType || pSig.abut || "",
-      pSig.foundAbut || pSig.af || "",
-      pSig.foundPier || pSig.pf || "",
-      pSig.pier || "",
-    ].join("~");
+    const rbSig = _computeActiveRebarSig((snap && snap.P) || (typeof P !== "undefined" ? P : null));
     return [
       g.bridge_type || (snap && snap.P && snap.P.type) || "",
       g.total_length_m || "",
       g.num_spans || "",
-      allSpansSig,
-      pSpanModeSig,
       d.overall_width_m || "",
       d.footpath_count || 0,
       d.D_super_m || "",
@@ -1699,7 +1682,7 @@
       `${pf.cap_w_long_m || ""}x${pf.cap_l_trans_m || ""}x${pf.cap_h_m || ""}`,
       `${pf.pile_len_m || ""}:${pf.cap_top_rl_m || ""}:${pf.toe_rl_m || ""}`,
       `${pf.D_outer_m || ""}:${pf.n_wells || ""}:${pf.well_len_m || ""}`,
-      (g.piers || []).map(px => `${px.name || ""}:${px.founding_rl_m || ""}:${px.cap_top_rl_m || ""}:${px.cap_step_m || 0}`).join(","),
+      (g.piers || []).map(px => `${px.name || ""}:${px.founding_rl_m || ""}:${px.cap_top_rl_m || ""}`).join(","),
       af.kind || "",
       af.Dp || "",
       `${af.n_long || ""}x${af.n_trans || ""}:${af.n_total || ""}`,
@@ -3185,7 +3168,6 @@
                       seismic_zone: Number(pLive.zone || 3),
                       save_auto_optimized: true,
                       overwrite_manual_default: true,
-                      check_extra_fos: (window.DL_CHECK_EXTRA_FOS && typeof window.DL_CHECK_EXTRA_FOS.getMap === "function") ? window.DL_CHECK_EXTRA_FOS.getMap() : {},
                     }),
                   });
                   if (optResp && optResp.ok && (optResp.winner || (Array.isArray(optResp.options) && optResp.options[0]))) {
@@ -3422,156 +3404,34 @@
   function _getBridgeAwareComponentTabs(snap) {
     const P0 = (snap && snap.P) || {};
     const res0 = (snap && (snap.res || snap.R)) || {};
-    const g3d = (snap && snap.geometry_3d) || {};
     const shp0 = _getLiveCompShapes() || (P0.componentShapes || {});
-    const _normSuperType = raw => {
-      const s = String(raw || "").trim().toLowerCase();
-      if (!s || s === "auto") return String(P0.type || P0.bridgeType || "psci").toLowerCase();
-      if (s === "tbeam_3g" || s.includes("tbeam") || s.includes("t-beam")) return "tbeam";
-      if (s === "psci_girder" || s.includes("psci") || s.includes("i-girder")) return "psci";
-      if (s === "splate" || s.includes("plate_girder") || s === "composite_steel_girder") return "splate";
-      if (s === "sbox" || s.includes("steel_box")) return "sbox";
-      if (s === "boxb" || s.includes("culvert")) return "boxb";
-      if (s === "box" || s.includes("psc_box")) return "box";
-      if (s === "slab" || s.includes("solid_slab")) return "slab";
-      if (s.includes("truss")) return "truss";
-      if (s.includes("arch")) return "arch";
-      if (s === "extra" || s.includes("extradosed")) return "extra";
-      if (s === "susp" || s.includes("susp")) return "susp";
-      if (s === "cs" || s.includes("cable")) return "cs";
-      return s;
-    };
-    const bt = _normSuperType(g3d.bridge_type || P0.type || P0.bridgeType || "psci");
-    const gSpans = Array.isArray(g3d.spans) && g3d.spans.length
-      ? g3d.spans
-      : (Array.isArray(res0.spanDetails) && res0.spanDetails.length ? res0.spanDetails : []);
-    const nSp = Math.max(1, gSpans.length || Number(g3d.num_spans || P0.spans || P0.nSpans || 1));
+    const bt = String(P0.type || P0.bridgeType || "psci").toLowerCase();
+    const nSp = Math.max(1, Number(P0.spans || P0.nSpans || 1));
 
-    // Resolve TRUE live 3D Foundation, Abutment Type & Wing Wall Shape (aligned with bridge_drawing_manifest.resolve_abutment_drawing_engine!)
-    const gAb0 = (Array.isArray(g3d.abutments) && g3d.abutments[0]) || null;
-    const gPr0 = (Array.isArray(g3d.piers) && g3d.piers[0]) || null;
+    // Resolve TRUE live 3D Foundation & Pier Shape (handles P.foundAbut==="auto" via Stage-1 res.ab.kind / res.pier.kind!)
     const rawFA = (P0.foundAbut && String(P0.foundAbut).toLowerCase() !== "auto")
       ? String(P0.foundAbut)
-      : String((gAb0 && gAb0.foundation && gAb0.foundation.kind) || (res0.ab && res0.ab.f && res0.ab.f.kind) || (res0.ab && res0.ab.kind) || (res0.abL && res0.abL.kind) || P0.af || P0.found || "open");
+      : String((res0.ab && res0.ab.kind) || (res0.abL && res0.abL.kind) || P0.af || P0.found || "open");
     const rawFP = (P0.foundPier && String(P0.foundPier).toLowerCase() !== "auto")
       ? String(P0.foundPier)
-      : String((gPr0 && gPr0.foundation && gPr0.foundation.kind) || (res0.pier && res0.pier.fnd && res0.pier.fnd.kind) || (res0.pier && res0.pier.kind) || (res0.piers && res0.piers[0] && res0.piers[0].kind) || P0.pf || rawFA);
+      : String((res0.pier && res0.pier.kind) || (res0.piers && res0.piers[0] && res0.piers[0].kind) || P0.pf || rawFA);
     const fAbL = rawFA.toLowerCase();
     const fPrL = rawFP.toLowerCase();
-    const abTypeL = String(P0.abutType || P0.abut || (gAb0 && gAb0.abut_type) || (res0.ab && res0.ab.type) || "wall").toLowerCase();
-    const wingL = String(shp0.wing_wall_type || P0.wingType || P0.wing || "parallel").toLowerCase();
-
     const isPileAb = fAbL.includes("pile");
-    const isWellAb = fAbL.includes("well");
-    const isCfortAb = abTypeL.includes("cfort") || abTypeL.includes("counterfort");
-    const isSpillAb = abTypeL.includes("spill");
-    const isSplayedWing = wingL.includes("splayed") || wingL.includes("straight") || wingL.includes("l_shaped");
-    const usePileAbutEngine = isPileAb || isWellAb || isCfortAb || isSpillAb || isSplayedWing;
-
-    const abFndTag = isWellAb ? "Well" : (isPileAb ? "Pile" : (fAbL.includes("raft") ? "Raft" : "Open"));
+    const abFndTag = isPileAb ? "Pile" : (fAbL.includes("raft") ? "Raft" : "Open");
     const ftgProfTag = shp0.footing_profile ? String(shp0.footing_profile).toUpperCase() : "";
-    let abLabel;
-    if (isCfortAb) abLabel = `📐 Counterfort Abutment · ${abFndTag} (2×2D)`;
-    else if (isSpillAb) abLabel = `📐 Spill-Through Abutment · ${abFndTag} (2×2D)`;
-    else if (isWellAb) abLabel = `📐 Well Abutment (2×2D)`;
-    else if (isPileAb) abLabel = `📐 Pile Abutment (2×2D)`;
-    else if (isSplayedWing) abLabel = `📐 Wing/Splayed Abutment · ${abFndTag} (2×2D)`;
-    else abLabel = `📐 ${abFndTag} Abutment${ftgProfTag && ftgProfTag !== "SLOPED" ? " (" + ftgProfTag + ")" : ""} (3×2D)`;
-    const abComp = usePileAbutEngine ? ["pile_abutment", abLabel] : ["abutment", abLabel];
+    const abComp = isPileAb
+      ? ["pile_abutment", "📐 Pile Abutment (2×2D)"]
+      : ["abutment", `📐 ${abFndTag} Abutment${ftgProfTag && ftgProfTag !== "SLOPED" ? " (" + ftgProfTag + ")" : ""} (3×2D)`];
 
-    const rawPT = String((gPr0 && gPr0.pier_type) || P0.pier || P0.pierType || (res0.pier && res0.pier.ptype) || "wall").toLowerCase();
-    const hasSteppedPier = Boolean(Array.isArray(g3d.piers) && g3d.piers.some(pr => pr && (pr.is_stepped_cap || Number(pr.cap_step_m || 0) > 0.01)));
-    const pierName = rawPT.includes("pylon") ? "Pylon Tower"
-      : (rawPT.includes("multi") ? "Multi-Col Pier"
-        : (rawPT.includes("hammer") ? "Hammerhead Pier"
-          : ((rawPT.includes("circ") || rawPT.includes("single")) ? "Circular Pier"
-            : (shp0.pier_wall_cutwater === "pointed" ? "Pointed Wall Pier"
-              : (shp0.pier_wall_cutwater === "square" ? "Square Wall Pier" : "Cutwater Wall Pier")))));
+    const rawPT = String(P0.pier || P0.pierType || (res0.pier && res0.pier.ptype) || "wall").toLowerCase();
+    const pierName = rawPT.includes("multi") ? "Multi-Col Pier"
+      : (rawPT.includes("hammer") ? "Hammerhead Pier"
+        : ((rawPT.includes("circ") || rawPT.includes("single")) ? "Circular Pier"
+          : (shp0.pier_wall_cutwater === "pointed" ? "Pointed Wall Pier"
+            : (shp0.pier_wall_cutwater === "square" ? "Square Wall Pier" : "Cutwater Wall Pier"))));
     const prFndTag = fPrL.includes("well") ? "Well" : (fPrL.includes("pile") ? "Pile" : (fPrL.includes("raft") ? "Raft" : "Open"));
-    const prComp = nSp > 1
-      ? [["pile_pier", `📐 ${pierName} · ${prFndTag}${hasSteppedPier ? " · Stepped Cap" : ""} (2×2D)`]]
-      : [];
-
-    // K-258: Mixed Multi-Span Bridge detection — build component tabs for ALL unique span groups + route Master ZIP to Mixed Master ZIP!
-    const spanGroups = [];
-    const grpByType = new Map();
-    gSpans.forEach((sp, idx) => {
-      const st = _normSuperType((sp && (sp.type || sp.bridge_type)) || bt);
-      if (!grpByType.has(st)) {
-        const entry = { type: st, spanNums: [] };
-        grpByType.set(st, entry);
-        spanGroups.push(entry);
-      }
-      grpByType.get(st).spanNums.push(idx + 1);
-    });
-    const _fmtSpanNums = nums => (nums.length <= 1 ? `Span ${nums[0] || 1}` : `Spans ${nums.join(", ")}`);
-    const _shortTypeLbl = t => ({
-      tbeam: "RCC T-Girder",
-      psci: "PSC I-Girder",
-      splate: "Composite Steel Plate",
-      sbox: "Composite Steel Box",
-      box: "PSC Box Girder",
-      slab: "Solid Slab",
-      boxb: "Box Culvert",
-      truss: "Steel Truss",
-      arch: "Arch Bridge",
-      cs: "Cable-Stayed",
-      extra: "Extradosed",
-      susp: "Suspension",
-    }[t] || String(t || "").toUpperCase());
-
-    if (spanGroups.length >= 2) {
-      const mixedTabs = [];
-      const seenTabIds = new Set();
-      const pushTab = (cid, lbl) => {
-        if (!seenTabIds.has(cid)) {
-          seenTabIds.add(cid);
-          mixedTabs.push([cid, lbl]);
-        }
-      };
-      const hasType = t => grpByType.has(t);
-      spanGroups.forEach(grp => {
-        const spLbl = _fmtSpanNums(grp.spanNums);
-        if (grp.type === "tbeam") {
-          pushTab("tbeam_3g", `📐 RCC T-Girder (${spLbl}) (3×2D)`);
-        } else if (grp.type === "psci") {
-          pushTab("psci_girder", `📐 PSC I-Girder (${spLbl}) (4×2D)`);
-          pushTab("cross_girder", `📐 Cross-Girder (${spLbl}) (3×2D)`);
-        } else if (grp.type === "splate" || grp.type === "sbox") {
-          pushTab("composite_steel_girder", `📐 ${_shortTypeLbl(grp.type)} (${spLbl}) (3×2D)`);
-        } else if (grp.type === "box" || grp.type === "cs" || grp.type === "extra") {
-          pushTab("psc_box_1cell", `📐 ${_shortTypeLbl(grp.type)} (${spLbl}) (3×2D)`);
-        } else if (grp.type === "slab") {
-          pushTab("solid_slab", `📐 Solid Slab (${spLbl}) (3×2D)`);
-        } else if (grp.type === "boxb") {
-          pushTab("box_2cell", `📐 Box Culvert (${spLbl}) (3×2D)`);
-        } else if (grp.type === "truss" || grp.type === "arch") {
-          pushTab("solid_slab", `📐 ${_shortTypeLbl(grp.type)} Deck (${spLbl}) (2×2D)`);
-        } else if (grp.type === "susp") {
-          pushTab("pier_rect", `📐 Suspension Pylon (${spLbl}) (3×2D)`);
-        }
-      });
-      if (!seenTabIds.has("solid_slab") && (hasType("tbeam") || hasType("psci") || hasType("splate") || hasType("sbox"))) {
-        pushTab("solid_slab", "📐 Deck Slab & Barrier (2×2D)");
-      }
-      if (hasType("tbeam") || hasType("splate") || hasType("sbox") || hasType("slab")) {
-        pushTab("elastomeric_bearing", "📐 Elastomeric Bearing (1×2D)");
-      }
-      if (hasType("psci")) {
-        pushTab("psc_gad_bearings", "🗺️ Bearing & GAD (3×2D)");
-      }
-      pushTab(abComp[0], abComp[1]);
-      prComp.forEach(([cid, lbl]) => pushTab(cid, lbl));
-      const mixDesc = spanGroups.map(g => `${_shortTypeLbl(g.type)} (${_fmtSpanNums(g.spanNums)})`).join(" + ");
-      return {
-        isMixedSuperstructure: true,
-        showFormalGfcBar: true,
-        packTitle: `Mixed Multi-Span Master GFC Suite — ${mixDesc}`,
-        zipEndpoint: "/api/components/tbeam_complete_bridge/export-master-pack-zip",
-        zipFilename: "Mixed_Bridge_Complete_Master_Pack.zip",
-        tabs: mixedTabs,
-      };
-    }
+    const prComp = nSp > 1 ? [["pile_pier", `📐 ${pierName} · ${prFndTag} (2×2D)`]] : [];
 
     if (bt === "tbeam") {
       return {
@@ -3587,9 +3447,9 @@
         ],
       };
     }
-    if (bt === "splate") {
+    if (bt === "splate" || bt === "sbox") {
       return {
-        packTitle: "Composite Steel Plate Girder Bridge GFC Suite (AutoCAD R2018)",
+        packTitle: "Composite Steel Girder Bridge GFC Suite (AutoCAD R2018)",
         zipEndpoint: "/api/components/composite_steel_complete_bridge/export-master-pack-zip",
         zipFilename: "Composite_Steel_Complete_Bridge_Master_Pack.zip",
         tabs: [
@@ -3600,133 +3460,16 @@
         ],
       };
     }
-    if (bt === "psci") {
-      return {
-        packTitle: "PSC I-Girder 15-Sheet Bridge GFC Suite (AutoCAD R2018)",
-        zipEndpoint: "/api/components/psc_complete_bridge/export-15sheet-pack-zip",
-        zipFilename: "PSC_Complete_Bridge_5x3D_and_15x2D_Master_Pack.zip",
-        tabs: [
-          ["psci_girder", "📐 1. L-Girder (4×2D)"],
-          ["cross_girder", "📐 2. Cross-Girder (3×2D)"],
-          ["solid_slab", "📐 3. Deck Slab (2×2D)"],
-          abComp,
-          ["psc_gad_bearings", "🗺️ 5. Bearing & GAD (3×2D)"],
-          ...prComp,
-        ],
-      };
-    }
-    if (bt === "sbox") {
-      return {
-        showFormalGfcBar: true,
-        packTitle: "Composite Steel Box Girder — Component GFC, Standard GAD & Formal Suite",
-        zipEndpoint: "/api/components/composite_steel_complete_bridge/export-master-pack-zip",
-        zipFilename: "Composite_Steel_Box_Bridge_Master_Pack.zip",
-        tabs: [
-          ["composite_steel_girder", "📐 1. Steel Box & Deck (3×2D)"],
-          ["solid_slab", "📐 2. Deck Slab (2×2D)"],
-          ["elastomeric_bearing", "📐 3. Bearing & Pedestal (1×2D)"],
-          abComp,
-          ...prComp,
-        ],
-      };
-    }
-    // K-258: Honest component tabs + Standard GAD + Formal GFC for non-PSC-I superstructure types (NEVER silent PSC I-Girder 15-Sheet fallback!)
-    if (bt === "box") {
-      return {
-        isFormalGfcType: true,
-        showFormalGfcBar: true,
-        packTitle: "PSC Box Girder Bridge — Parametric Component GFC & Formal Suite",
-        zipEndpoint: "/api/stage3/export-gfc-pack",
-        zipFilename: "PSC_Box_Girder_Formal_GFC_Pack.zip",
-        tabs: [
-          ["psc_box_1cell", "📐 1. PSC Box Girder (3×2D)"],
-          ["solid_slab", "📐 2. Deck Slab & Barrier (2×2D)"],
-          abComp,
-          ...prComp,
-        ],
-      };
-    }
-    if (bt === "slab") {
-      return {
-        isFormalGfcType: true,
-        showFormalGfcBar: true,
-        packTitle: "Solid Slab Bridge — Parametric Component GFC & Formal Suite",
-        zipEndpoint: "/api/stage3/export-gfc-pack",
-        zipFilename: "Solid_Slab_Formal_GFC_Pack.zip",
-        tabs: [
-          ["solid_slab", "📐 1. Solid Slab Deck (3×2D)"],
-          ["elastomeric_bearing", "📐 2. Bearing & Pedestal (1×2D)"],
-          abComp,
-          ...prComp,
-        ],
-      };
-    }
-    if (bt === "boxb") {
-      return {
-        isFormalGfcType: true,
-        showFormalGfcBar: true,
-        packTitle: "RCC Box Culvert / Box Bridge — Parametric Rigid Frame GFC & Formal Suite",
-        zipEndpoint: "/api/stage3/export-gfc-pack",
-        zipFilename: "RCC_Box_Culvert_Formal_GFC_Pack.zip",
-        tabs: [
-          ["box_2cell", "📐 1. Box Culvert Rigid Frame (3×2D)"],
-        ],
-      };
-    }
-    if (bt === "truss" || bt === "arch") {
-      const famLbl = bt === "truss" ? "Steel Truss Bridge" : "Arch Bridge";
-      return {
-        isFormalGfcType: true,
-        showFormalGfcBar: true,
-        packTitle: `${famLbl} — Deck, Substructure, Standard GAD & Formal GFC Suite`,
-        zipEndpoint: "/api/stage3/export-gfc-pack",
-        zipFilename: `${bt === "truss" ? "Steel_Truss" : "Arch"}_Bridge_Formal_GFC_Pack.zip`,
-        tabs: [
-          ["solid_slab", `📐 1. ${bt === "truss" ? "Composite Deck Slab" : "Deck Slab"} (2×2D)`],
-          abComp,
-          ...prComp,
-        ],
-      };
-    }
-    if (bt === "cs" || bt === "extra") {
-      const famLbl = bt === "cs" ? "Cable-Stayed Bridge" : "Extradosed Bridge";
-      return {
-        isFormalGfcType: true,
-        showFormalGfcBar: true,
-        packTitle: `${famLbl} — Box Deck, Pylon, Standard GAD & Formal GFC Suite`,
-        zipEndpoint: "/api/stage3/export-gfc-pack",
-        zipFilename: `${bt === "cs" ? "Cable_Stayed" : "Extradosed"}_Bridge_Formal_GFC_Pack.zip`,
-        tabs: [
-          ["psc_box_1cell", `📐 1. ${famLbl} Deck (3×2D)`],
-          ["pier_rect", "📐 2. Pylon Tower (3×2D)"],
-          abComp,
-          ...prComp,
-        ],
-      };
-    }
-    if (bt === "susp") {
-      return {
-        isFormalGfcType: true,
-        showFormalGfcBar: true,
-        packTitle: "Suspension Bridge — Pylon, Anchorage, Standard GAD & Formal GFC Suite",
-        zipEndpoint: "/api/stage3/export-gfc-pack",
-        zipFilename: "Suspension_Bridge_Formal_GFC_Pack.zip",
-        tabs: [
-          ["pier_rect", "📐 1. Main Pylon Tower (3×2D)"],
-          abComp,
-          ...prComp,
-        ],
-      };
-    }
     return {
-      isFormalGfcType: true,
-      showFormalGfcBar: true,
-      packTitle: `${bt.toUpperCase()} Bridge — Parametric Component GFC & Formal Suite`,
-      zipEndpoint: "/api/stage3/export-gfc-pack",
-      zipFilename: `${bt.toUpperCase()}_Formal_GFC_Pack.zip`,
+      packTitle: "PSC I-Girder 15-Sheet Bridge GFC Suite (AutoCAD R2018)",
+      zipEndpoint: "/api/components/psc_complete_bridge/export-15sheet-pack-zip",
+      zipFilename: "PSC_Complete_Bridge_5x3D_and_15x2D_Master_Pack.zip",
       tabs: [
-        ["solid_slab", "📐 1. Deck Slab (2×2D)"],
+        ["psci_girder", "📐 1. L-Girder (4×2D)"],
+        ["cross_girder", "📐 2. Cross-Girder (3×2D)"],
+        ["solid_slab", "📐 3. Deck Slab (2×2D)"],
         abComp,
+        ["psc_gad_bearings", "🗺️ 5. Bearing & GAD (3×2D)"],
         ...prComp,
       ],
     };
@@ -4144,17 +3887,12 @@
             <span class="m-badge ok">Parametric BBS</span>
           </div>
           <div style="display:flex;gap:7px;flex-wrap:wrap">
-            ${compPack.showFormalGfcBar ? `
-              <button type="button" class="m-btn sm" id="m-btn-stage3-open-gad" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-body,13px);border-color:#0369a1;color:#0369a1;font-weight:700" title="Open Standard Parametric 2D GAD (SH-01 & SH-02)">
-                🗺️ Standard GAD
-              </button>` : ""}
-            <button type="button" class="m-btn primary sm" id="m-btn-stage3-15sheet-zip" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-body,13px);font-weight:700" ${state.native15ZipLoading || state.gfcPackLoading ? "disabled" : ""}>
-              ${state.native15ZipLoading || state.gfcPackLoading ? "⏳ Building Pack..." : (compPack.isFormalGfcType ? "📐 Formal GFC Pack (.ZIP)" : (compPack.isMixedSuperstructure ? "📦 Mixed Master Pack (.ZIP)" : "📦 Complete Pack (.ZIP)"))}
+            <button type="button" class="m-btn primary sm" id="m-btn-stage3-15sheet-zip" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-body,13px);font-weight:700" ${state.native15ZipLoading ? "disabled" : ""}>
+              ${state.native15ZipLoading ? "⏳ Building Pack..." : "📦 Complete Pack (.ZIP)"}
             </button>
-            ${!compPack.isFormalGfcType ? `
-              <button type="button" class="m-btn sm" id="m-btn-stage3-15sheet-pdfzip" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-body,13px);border-color:var(--red,#b91c1c);color:var(--red,#b91c1c);background:var(--redSoft,#fef2f2);font-weight:700" ${state.native15ZipLoading ? "disabled" : ""}>
-                📄 DXF + White PDFs (.ZIP)
-              </button>` : ""}
+            <button type="button" class="m-btn sm" id="m-btn-stage3-15sheet-pdfzip" style="height:var(--dl-ctl-h,34px);font-size:var(--dl-fs-body,13px);border-color:var(--red,#b91c1c);color:var(--red,#b91c1c);background:var(--redSoft,#fef2f2);font-weight:700" ${state.native15ZipLoading ? "disabled" : ""}>
+              📄 DXF + White PDFs (.ZIP)
+            </button>
           </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--border,var(--line,#e2e8f0))">
@@ -4494,7 +4232,7 @@
       try {
         if (window.DL_REBAR && typeof window.DL_REBAR.resolveForBridge === "function") {
           const rb = window.DL_REBAR.resolveForBridge(R_now, P_now);
-          const bkMap = { psci_girder: "rcc_girder", tbeam_3g: "rcc_girder", psc_box_1cell: "rcc_girder", composite_steel_girder: "steel_girder", box_2cell: "box_culvert", cross_girder: "cross_girder", solid_slab: "deck_slab", abutment: "abutment", pile_abutment: "abutment", pile_pier: "pier_stem", pier_rect: "pier_stem", pier_circ: "pier_stem", pier_cap: "pier_cap", pile_cap: "foundation", open_footing: "foundation", well_caisson: "foundation" };
+          const bkMap = { psci_girder: "rcc_girder", tbeam_3g: "rcc_girder", composite_steel_girder: "steel_girder", cross_girder: "cross_girder", solid_slab: "deck_slab", abutment: "abutment", pile_abutment: "abutment", pile_pier: "pier" };
           const bk0 = bkMap[compKey];
           const chosen = rb && rb.resolved && bk0 && rb.resolved[bk0];
           if (chosen && chosen.id) activeTemplateId = String(chosen.id);
@@ -4531,10 +4269,6 @@
         };
       });
       const _dlMasterPackZip = async (includePdfs) => {
-        if (compPack.isFormalGfcType) {
-          await downloadFullGfcZipPack();
-          return;
-        }
         if (state.native15ZipLoading) return;
         state.native15ZipLoading = true;
         renderDrawingsPanel();
@@ -4564,8 +4298,6 @@
           if (typeof tab !== "undefined" && tab === "drawings") renderDrawingsPanel();
         }
       };
-      const btnOpenGad = document.getElementById("m-btn-stage3-open-gad");
-      if (btnOpenGad) btnOpenGad.onclick = () => { state.exportTab = "gad"; state.gadMode = "standard"; renderDrawingsPanel(); };
       const btn15Zip = document.getElementById("m-btn-stage3-15sheet-zip");
       if (btn15Zip) btn15Zip.onclick = () => _dlMasterPackZip(false);
       const btn15PdfZip = document.getElementById("m-btn-stage3-15sheet-pdfzip");
