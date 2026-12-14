@@ -38,6 +38,8 @@ from typing import Any
 import ezdxf
 from ezdxf.enums import TextEntityAlignment
 
+from app.bridge_drawing_manifest import resolve_unique_span_groups
+from app.cad_style_ssot import enforce_cad_dxf_standards
 from app.parametric_gfc_context import choose_clean_scale, extract_unified_gfc_context
 from app.rebar_section_slicer_dxf import (
     _add_hatch_poly,
@@ -95,11 +97,12 @@ def build_concrete_mesh_scene(payload: dict[str, Any] | None = None) -> dict[str
         if "res" not in norm:
             norm["res"] = s1
 
-    from app.bridge_3d_pure_dxf_exporter import _SceneCollector, _build_3d_concrete_bridge
+    from app.bridge_3d_pure_dxf_exporter import _SceneCollector, _build_3d_concrete_bridge, _enrich_ctx_span_specs
     from app.component_shape_settings import normalize_component_shape_settings
     from app.user_settings import load_component_shape_settings
 
     ctx = extract_unified_gfc_context(norm, skip_live_rebar_eval=True)
+    _enrich_ctx_span_specs(ctx, norm)
     doc = ezdxf.new("R2018", setup=True)
     doc.header["$INSUNITS"] = 4
     doc.header["$MEASUREMENT"] = 1
@@ -210,6 +213,7 @@ def build_concrete_mesh_scene(payload: dict[str, Any] | None = None) -> dict[str
         "pier_found_kind": str(getattr(ctx, "pier_found_kind", "pile") or "pile"),
         "abut_found_kind": str(getattr(ctx, "abut_found_kind", "open") or "open"),
         "component_shapes": eff_shapes,
+        "span_specs_meta": list(getattr(ctx, "span_specs_meta", None) or []),
     }
 
 
@@ -664,13 +668,65 @@ def export_raw_3d_views_dxf(payload=None, out_dir=None, dpi=160):
         xmin = float(scene.get("bridge_x0_mm", scene["bbox"][0]))
         xmax = float(scene.get("bridge_x1_mm", scene["bbox"][1]))
         span_len = max(1000.0, xmax - xmin)
-        for r in ratios:
-            x_cut = xmin + float(r) * span_len
-            vw = _build_section_view(scene, "section_" + str(int(round(float(r) * 100))).zfill(2),
-                                     "CONCRETE CROSS-SECTION @ %.2f L (X = %.0f mm)" % (float(r), x_cut),
-                                     0, x_cut, 1, 2)
-            if vw:
-                views.append(vw)
+        supp_xs_raw = [float(x) for x in (scene.get("support_x_mm") or [xmin, xmax])]
+        if len(supp_xs_raw) < 2:
+            supp_xs_raw = [xmin, xmax]
+        span_mids = [
+            0.5 * (supp_xs_raw[i] + supp_xs_raw[i + 1])
+            for i in range(len(supp_xs_raw) - 1)
+        ]
+
+        _s1_raw = payload.get("stage1_result") if isinstance(payload.get("stage1_result"), dict) else {}
+        _p_raw = payload.get("P") if isinstance(payload.get("P"), dict) else (_s1_raw.get("P") if isinstance(_s1_raw.get("P"), dict) else {})
+        _r_raw = payload.get("res") if isinstance(payload.get("res"), dict) else (_s1_raw if _s1_raw else {})
+        _g3_raw = payload.get("geometry_3d") if isinstance(payload.get("geometry_3d"), dict) else None
+        raw_span_groups = resolve_unique_span_groups(app_P=_p_raw, app_res=_r_raw, geometry_3d=_g3_raw)
+
+        if isinstance(ratios_in, list) and ratios_in:
+            pier_xs = supp_xs_raw[1:-1] if len(supp_xs_raw) >= 3 else []
+            seen_x: list[float] = []
+            for r in ratios:
+                x_cut = xmin + float(r) * span_len
+                # Never slice straight through an intermediate pier axis (e.g. 0.50 L on a 2-span bridge!)
+                if pier_xs and any(abs(x_cut - px) < 1200.0 for px in pier_xs):
+                    x_cut = min(span_mids, key=lambda xm: abs(xm - x_cut))
+                if any(abs(x_cut - sx) < 250.0 for sx in seen_x):
+                    continue
+                seen_x.append(x_cut)
+                vw = _build_section_view(
+                    scene,
+                    "section_" + str(int(round(float(r) * 100))).zfill(2),
+                    "CONCRETE CROSS-SECTION @ %.2f L (X = %.0f mm)" % (float(r), x_cut),
+                    0,
+                    x_cut,
+                    1,
+                    2,
+                )
+                if vw:
+                    views.append(vw)
+        else:
+            # Default: slice true clear-span midpoints for EVERY unique span group + Span 1 near-support & quarter-span!
+            sp0_len = max(1000.0, supp_xs_raw[1] - supp_xs_raw[0])
+            cut_plan: list[tuple[str, str, float]] = [
+                ("section_08", f"CONCRETE CROSS-SECTION NEAR SUPPORT (X = {supp_xs_raw[0] + 0.08 * sp0_len:.0f} mm)", supp_xs_raw[0] + 0.08 * sp0_len),
+                ("section_25", f"CONCRETE CROSS-SECTION @ SPAN 1 QUARTER (X = {supp_xs_raw[0] + 0.25 * sp0_len:.0f} mm)", supp_xs_raw[0] + 0.25 * sp0_len),
+            ]
+            if raw_span_groups:
+                for g_i, grp in enumerate(raw_span_groups):
+                    si = max(0, min(len(span_mids) - 1, int(grp.get("sample_span_idx", 0))))
+                    xm_g = span_mids[si]
+                    fam_u = str(grp.get("family_label") or grp.get("type") or "SPAN").upper()
+                    cut_plan.append((
+                        f"section_span_{si + 1}" if len(raw_span_groups) > 1 else "section_50",
+                        f"SECTION AT SPAN {si + 1} ({fam_u}) (X = {xm_g:.0f} mm)",
+                        xm_g,
+                    ))
+            else:
+                cut_plan.append(("section_50", f"CONCRETE CROSS-SECTION @ MID-SPAN (X = {span_mids[0]:.0f} mm)", span_mids[0]))
+            for sid, slbl, x_cut in cut_plan:
+                vw = _build_section_view(scene, sid, slbl, 0, x_cut, 1, 2)
+                if vw:
+                    views.append(vw)
         try:
             vw = _build_section_view(scene, "long_section",
                                      "CONCRETE LONGITUDINAL SECTION THROUGH CENTRE (Y = 0 mm)",
@@ -818,6 +874,7 @@ def export_raw_3d_views_dxf(payload=None, out_dir=None, dpi=160):
         msp.add_text(_safe_cad_text(row), dxfattribs={"height": txt_h * 0.42, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"}).set_placement(
             (0.0, idx_top - row_h * (2.15 + i)), align=TextEntityAlignment.TOP_LEFT)
 
+    enforce_cad_dxf_standards(doc)
     aud = doc.audit()
     uid = "%d_%s" % (int(time.time()), uuid.uuid4().hex[:5])
     stem = "RAW_3D_VIEWS_" + str(scene.get("bridge_type") or "bridge") + "_" + uid
@@ -1032,9 +1089,16 @@ def export_3d_to_2d_formatted_gad(
 
     xmin = float(scene.get("bridge_x0_mm", scene["bbox"][0]))
     xmax = float(scene.get("bridge_x1_mm", scene["bbox"][1]))
-    # Pick mid-point of Span 1 (not an intermediate pier axis!) for the 3D concrete deck+girder slice
-    supp_xs = scene.get("support_x_mm") or [xmin, xmax]
-    x_mid = 0.5 * (float(supp_xs[0]) + float(supp_xs[1])) if len(supp_xs) >= 2 else 0.5 * (xmin + xmax)
+    # Resolve unique span groups and slice at the EXACT clear-span midpoint of EACH unique group!
+    supp_xs = [float(x) for x in (scene.get("support_x_mm") or [xmin, xmax])]
+    if len(supp_xs) < 2:
+        supp_xs = [xmin, xmax]
+    _s1_fmt = payload.get("stage1_result") if isinstance(payload.get("stage1_result"), dict) else {}
+    _p_fmt = payload.get("P") if isinstance(payload.get("P"), dict) else (_s1_fmt.get("P") if isinstance(_s1_fmt.get("P"), dict) else {})
+    _r_fmt = payload.get("res") if isinstance(payload.get("res"), dict) else (_s1_fmt if _s1_fmt else {})
+    _g3_fmt = payload.get("geometry_3d") if isinstance(payload.get("geometry_3d"), dict) else None
+    span_groups = resolve_unique_span_groups(app_P=_p_fmt, app_res=_r_fmt, geometry_3d=_g3_fmt)
+
     is_multi_span = int(scene.get("n_spans") or 1) >= 2 and str(scene.get("family") or "") != "box_culvert" and len(supp_xs) >= 3
     vw_end = None
     end_view_title = "END / TRANSVERSE ELEVATION"
@@ -1046,11 +1110,61 @@ def export_3d_to_2d_formatted_gad(
             end_view_title = f"PIER P1 TRANSVERSE ELEVATION ({str(scene.get('pier_type') or 'PIER').upper()})"
     if not vw_end:
         vw_end = _project_view(scene, "end_elevation", include_hidden=include_hidden, res_mm=55.0, clip_z_mm=clip_z)
-    vw_sec = None
-    try:
-        vw_sec = _build_section_view(scene, "section_50", "MID-SPAN 3D CONCRETE SLICE (0.50 L)", 0, x_mid, 1, 2)
-    except Exception:
-        vw_sec = None
+
+    section_slices: list[dict[str, Any]] = []
+    if span_groups and len(span_groups) >= 2:
+        for grp in span_groups[:3]:
+            si = max(0, min(len(supp_xs) - 2, int(grp.get("sample_span_idx", 0))))
+            x_mid_g = 0.5 * (float(supp_xs[si]) + float(supp_xs[si + 1]))
+            fam_short_map = {
+                "tbeam": "RCC T-BEAM",
+                "psci": "PSC I-GIRDER",
+                "splate": "STEEL PLATE",
+                "sbox": "STEEL BOX",
+                "box": "PSC BOX",
+                "slab": "RCC SLAB",
+                "boxb": "BOX CULVERT",
+                "truss": "STEEL TRUSS",
+                "arch": "TIED ARCH",
+                "cs": "CABLE-STAYED",
+                "extra": "EXTRADOSED",
+                "susp": "SUSPENSION",
+            }
+            fam_lbl_g = fam_short_map.get(str(grp.get("type") or "").lower(), str(grp.get("family_label") or grp.get("type") or "SPAN").upper())
+            sec_id_g = f"section_span_{si + 1}"
+            sec_title_g = f"SECTION AT SPAN {si + 1} ({fam_lbl_g})"
+            try:
+                vw_s = _build_section_view(scene, sec_id_g, sec_title_g, 0, x_mid_g, 1, 2)
+                if vw_s and (vw_s.get("loops") or vw_s.get("polys") or vw_s.get("segments")):
+                    section_slices.append({
+                        "id": sec_id_g,
+                        "title": sec_title_g,
+                        "span_idx": si,
+                        "span_no": si + 1,
+                        "type": str(grp.get("type") or ""),
+                        "family_label": fam_lbl_g,
+                        "x_cut_mm": round(x_mid_g, 1),
+                        "view": vw_s,
+                    })
+            except Exception:
+                pass
+    if not section_slices:
+        x_mid = 0.5 * (float(supp_xs[0]) + float(supp_xs[1])) if len(supp_xs) >= 2 else 0.5 * (xmin + xmax)
+        try:
+            vw_sec = _build_section_view(scene, "section_50", "MID-SPAN 3D CONCRETE SLICE (0.50 L)", 0, x_mid, 1, 2)
+            if vw_sec and (vw_sec.get("loops") or vw_sec.get("polys") or vw_sec.get("segments")):
+                section_slices.append({
+                    "id": "section_50",
+                    "title": "MID-SPAN 3D CONCRETE SLICE (0.50 L)",
+                    "span_idx": 0,
+                    "span_no": 1,
+                    "type": str(scene.get("bridge_type") or ""),
+                    "family_label": str(scene.get("bridge_type") or "").upper(),
+                    "x_cut_mm": round(x_mid, 1),
+                    "view": vw_sec,
+                })
+        except Exception:
+            pass
 
     doc, msp = new_consultant_dxf()
     bt_lbl = str(scene.get("bridge_type") or "BRIDGE").upper()
@@ -1117,12 +1231,45 @@ def export_3d_to_2d_formatted_gad(
         cad_dim_v(msp, pd["oy"], pd["oy"] + pd["draw_h"], pd["ox"] - 11.0, pd["ox"], f"{int(round(pd['h_mm']))}", h=1.5)
         cad_title_underlined(msp, end_view_title, f"(SCALE 1:{pd['scale_inv']})", pd["ox"] + 0.5 * pd["draw_w"], pd["oy"] - 12.0, h=2.05)
 
-    # Zone D1 (Middle-Right): Mid-Span 3D Concrete Cross-Section Slice
-    if vw_sec and (vw_sec.get("loops") or vw_sec.get("polys") or vw_sec.get("segments")):
-        ps = _place_projected_view_in_box(msp, vw_sec, 592.0, 198.0, 210.0, 108.0)
+    # Zone D1 (Middle-Right): Per-Group Mid-Span 3D Concrete Cross-Section Slice(s)
+    if len(section_slices) == 1:
+        sl0 = section_slices[0]
+        ps = _place_projected_view_in_box(msp, sl0["view"], 592.0, 198.0, 210.0, 108.0)
+        placed[sl0["id"]] = ps
         placed["section_50"] = ps
+        placed["span_sections"] = [{**ps, "id": sl0["id"], "title": sl0["title"], "span_no": sl0["span_no"], "type": sl0["type"], "x_cut_mm": sl0["x_cut_mm"]}]
         cad_dim_h(msp, ps["ox"], ps["ox"] + ps["draw_w"], ps["oy"] + ps["draw_h"] + 10.0, ps["oy"] + ps["draw_h"], f"{int(round(ps['w_mm']))} DECK W", h=1.5)
-        cad_title_underlined(msp, "MID-SPAN 3D CONCRETE SLICE (0.50 L)", f"(SCALE 1:{ps['scale_inv']})", ps["ox"] + 0.5 * ps["draw_w"], ps["oy"] - 11.0, h=2.0)
+        cad_title_underlined(msp, sl0["title"], f"(SCALE 1:{ps['scale_inv']})", ps["ox"] + 0.5 * ps["draw_w"], ps["oy"] - 11.0, h=2.0)
+    elif len(section_slices) >= 2:
+        n_sl = len(section_slices)
+        zone_x0, zone_w = 582.0, 234.0
+        gap_sl = 12.0 if n_sl == 2 else 8.0
+        box_w_sl = (zone_w - (n_sl - 1) * gap_sl) / float(n_sl)
+        span_sec_placed: list[dict[str, Any]] = []
+        for idx_sl, sl in enumerate(section_slices):
+            bx_sl = zone_x0 + idx_sl * (box_w_sl + gap_sl)
+            ps = _place_projected_view_in_box(msp, sl["view"], bx_sl, 198.0, box_w_sl, 102.0)
+            placed[sl["id"]] = ps
+            if idx_sl == 0:
+                placed["section_50"] = ps
+            span_sec_placed.append({
+                **ps,
+                "id": sl["id"],
+                "title": sl["title"],
+                "span_no": sl["span_no"],
+                "type": sl["type"],
+                "x_cut_mm": sl["x_cut_mm"],
+            })
+            cad_dim_h(msp, ps["ox"], ps["ox"] + ps["draw_w"], ps["oy"] + ps["draw_h"] + 8.5, ps["oy"] + ps["draw_h"], f"{int(round(ps['w_mm']))} W", h=1.22)
+            cad_title_underlined(
+                msp,
+                sl["title"],
+                f"(SCALE 1:{ps['scale_inv']})",
+                bx_sl + 0.5 * box_w_sl,
+                ps["oy"] - 10.5,
+                h=1.42 if n_sl == 2 else 1.18,
+            )
+        placed["span_sections"] = span_sec_placed
 
     # Zone D2 (Bottom-Right above Titleblock): 3D Projection Salient Metadata Box
     bx0, by0, bw, bh = 588.0, 74.0, 224.0, 96.0
@@ -1133,8 +1280,13 @@ def export_3d_to_2d_formatted_gad(
     pt_lbl = str(scene.get("pier_type") or "wall").upper()
     ab_lbl = str(scene.get("abut_type") or "wall").upper()
     cm_lbl = str(scene.get("deck_camber_type") or "two_way").upper()
+    fam_row_val = (
+        ("MIXED (" + " + ".join(str(g.get("type") or "").upper() for g in span_groups[:3]) + ")")
+        if len(span_groups) >= 2
+        else f"{bt_lbl} ({scene.get('family') or ''})"
+    )
     rows_3d = [
-        ("BRIDGE FAMILY", f"{bt_lbl} ({scene.get('family') or ''})"),
+        ("BRIDGE FAMILY", fam_row_val[:38]),
         ("SPANS / LENGTH", f"{n_sp} SPAN(S) | L = {tot_l:.2f} m"),
         ("DECK / FOOTPATH", f"W={dk_w:.2f}m | FP:{scene.get('foot_count', 0)} | {cm_lbl}"),
         ("PIER / ABUTMENT", f"PIER:{pt_lbl} | ABUT:{ab_lbl}"),
@@ -1153,6 +1305,7 @@ def export_3d_to_2d_formatted_gad(
     dxf_path = out_dir / f"{stem}.dxf"
     png_path = out_dir / f"{stem}.png"
     pdf_path = out_dir / f"{stem}.pdf"
+    enforce_cad_dxf_standards(doc)
     doc.saveas(str(dxf_path))
     stats = _audit_sheet_stats(doc, dxf_path)
 

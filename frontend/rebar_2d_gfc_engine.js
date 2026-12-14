@@ -628,21 +628,59 @@
       const pedHR = Math.max(120, Number(p.pedHR || 250));
       const twinOff = Math.max(0, Number(p.pierTwinOff || 0));
       const useTwin = isStep || twinOff > 50;
+      const rawProf2 = String(p.pier_cap_profile || p.pierCapProfile || "").trim().toLowerCase();
+      const rawPt2 = String(p.pier_type || p.pierType || "").trim().toLowerCase();
+      const capProf2 = rawProf2 === "flat"
+        ? "flat"
+        : ((rawProf2 === "curved" || rawProf2 === "hammer")
+          ? (rawPt2 === "wall" ? "flat" : "curved")
+          : (rawProf2 === "chamfered"
+            ? (rawPt2 === "wall" ? "flat" : "chamfered")
+            : (rawPt2 === "wall" ? "flat" : "chamfered")));
       const hl = 0.5 * L, hw = 0.5 * W, dTip = Math.max(750, Math.round(0.52 * D)), rHalf = 0.22 * L;
+      const dTipDisp = capProf2 === "flat" ? D : dTip;
+      const soffitZAt = xMm => {
+        if (capProf2 === "flat") return 0;
+        const ax = Math.abs(xMm);
+        if (ax <= rHalf) return 0;
+        const frac = clamp((ax - rHalf) / Math.max(1, hl - rHalf), 0, 1);
+        if (capProf2 === "curved") return Math.round(Math.sqrt(Math.max(0, 1 - (1 - frac) * (1 - frac))) * (D - dTip));
+        return Math.round(frac * (D - dTip));
+      };
+      const buildCapElevPoly = topZ => {
+        const pts = [[-hl, topZ], [hl, topZ]];
+        if (capProf2 === "flat") {
+          pts.push([hl, 0], [-hl, 0]);
+        } else if (capProf2 === "curved") {
+          const nSeg = 10;
+          for (let k = 0; k <= nSeg; k++) {
+            const xR = rHalf + (1 - k / nSeg) * (hl - rHalf);
+            pts.push([Math.round(xR), soffitZAt(xR)]);
+          }
+          pts.push([-rHalf, 0]);
+          for (let k = 1; k <= nSeg; k++) {
+            const xL = -(rHalf + (k / nSeg) * (hl - rHalf));
+            pts.push([Math.round(xL), soffitZAt(xL)]);
+          }
+        } else {
+          pts.push([hl, D - dTip], [rHalf, 0], [-rHalf, 0], [-hl, D - dTip]);
+        }
+        return pts;
+      };
       const xTipSec = -0.38 * L;
-      const fracT = clamp((Math.abs(xTipSec) - rHalf) / Math.max(1, hl - rHalf), 0, 1);
-      const zSofTip = Math.round(fracT * (D - dTip));
+      const zSofTip = soffitZAt(xTipSec);
       const dAtTip = D - zSofTip;
       const nPed = L >= 7500 ? 4 : 3, pedW = 650;
       const spPed = (L - 1500) / Math.max(1, nPed - 1);
       const pedXs = Array.from({ length: nPed }, (_, i) => -0.5 * (nPed - 1) * spPed + i * spPed);
+      const profTitleTag = capProf2 === "flat" ? "FLAT RECTANGULAR" : (capProf2 === "curved" ? "CURVED HAMMERHEAD" : "TAPERED HAMMERHEAD");
       if (!useTwin) {
         const pedH = pedHL, pedL = Math.min(650, Math.round(W * 0.34));
-        const elevPoly = [[-hl, D], [hl, D], [hl, D - dTip], [rHalf, 0], [-rHalf, 0], [-hl, D - dTip]];
+        const elevPoly = buildCapElevPoly(D);
         const pedElevPolys = pedXs.map(px => rectPoly(px - 0.5 * pedW, D, px + 0.5 * pedW, D + pedH));
         const pedPlanPolys = pedXs.map(px => rectPoly(px - 0.5 * pedW, -0.5 * pedL, px + 0.5 * pedW, 0.5 * pedL));
         return {
-          title: "TAPERED HAMMERHEAD PIER CAP + BEARING PEDESTALS",
+          title: `${profTitleTag} PIER CAP + BEARING PEDESTALS`,
           plan: {
             title: "PLAN VIEW (PIER CAP TOP & BEARING PEDESTALS)",
             uAxis: 0, vAxis: 1,
@@ -657,14 +695,14 @@
             cutB: { u: xTipSec, lbl: "B" },
           },
           elevation: {
-            title: "ELEVATION VIEW (TAPERED HAMMERHEAD & PEDESTALS)",
+            title: `ELEVATION VIEW (${profTitleTag} & PEDESTALS)`,
             uAxis: 0, vAxis: 2,
             outlines: [elevPoly, ...pedElevPolys],
             dashed: [],
             dimsH: [{ a: -hl, b: hl, v: D + pedH, side: "top", tier: 1, lbl: `CAP L = ${fmtMm(L)}` }],
             dimsV: [
               { a: 0, b: D, u: -hl, side: "left", tier: 1, lbl: `D=${fmtMm(D)}` },
-              { a: D - dTip, b: D, u: hl, side: "right", tier: 1, lbl: `TIP=${fmtMm(dTip)}` },
+              { a: D - dTipDisp, b: D, u: hl, side: "right", tier: 1, lbl: `TIP=${fmtMm(dTipDisp)}` },
               { a: D, b: D + pedH, u: hl, side: "right", tier: 1, lbl: `PED=${pedH}` },
             ],
             cutA: { u: 0, lbl: "A" },
@@ -680,12 +718,14 @@
             dimsV: [{ a: 0, b: D, u: -hw, side: "left", tier: 1, lbl: `D = ${fmtMm(D)}` }],
           },
           secB: {
-            title: "SECTION B-B (AT CANTILEVER TAPER)",
+            title: capProf2 === "flat" ? "SECTION B-B (AT CANTILEVER END)" : "SECTION B-B (AT CANTILEVER TAPER)",
             normalAxis: 0, coordMm: xTipSec, bandMm: 220, uAxis: 1, vAxis: 2,
             outlines: [rectPoly(-hw, zSofTip, hw, D)], voids: [],
             dimsH: [{ a: -hw, b: hw, v: D, side: "top", tier: 1, lbl: `W = ${fmtMm(W)}` }],
             dimsV: [{ a: zSofTip, b: D, u: -hw, side: "left", tier: 1, lbl: `d = ${fmtMm(dAtTip)}` }],
-            forceChangeReason: `Tapered cantilever depth reduces from ${fmtMm(D)} mm (root) to ${fmtMm(dAtTip)} mm`,
+            forceChangeReason: capProf2 === "flat"
+              ? `Flat soffit pier cap constant depth ${fmtMm(D)} mm`
+              : `${profTitleTag} depth reduces from ${fmtMm(D)} mm (root) to ${fmtMm(dAtTip)} mm`,
           },
         };
       }
@@ -693,7 +733,7 @@
       let effTwin = twinOff > 50 ? twinOff : Math.min(0.28 * W, Math.max(350, 0.25 * W));
       effTwin = Math.min(effTwin, Math.max(0.5 * pedL + 40, 0.5 * W - 0.5 * pedL - 60));
       const maxTopZ = Math.max(DLeft + pedHL, DRight + pedHR);
-      const elevPoly = [[-hl, DHigh], [hl, DHigh], [hl, D - dTip], [rHalf, 0], [-rHalf, 0], [-hl, D - dTip]];
+      const elevPoly = buildCapElevPoly(DHigh);
       const pedElevL = pedXs.map(px => rectPoly(px - 0.5 * pedW, DLeft, px + 0.5 * pedW, DLeft + pedHL));
       const pedElevR = pedXs.map(px => rectPoly(px - 0.5 * pedW, DRight, px + 0.5 * pedW, DRight + pedHR));
       const pedPlanL = pedXs.map(px => rectPoly(px - 0.5 * pedW, -effTwin - 0.5 * pedL, px + 0.5 * pedW, -effTwin + 0.5 * pedL));
@@ -729,11 +769,11 @@
                 { a: 0, b: DHigh, u: -hl, side: "left", tier: 1, lbl: `D_HI=${fmtMm(DHigh)}` },
                 { a: 0, b: D, u: -hl, side: "left", tier: 2, lbl: `D_LO=${fmtMm(D)}` },
                 { a: D, b: DHigh, u: hl, side: "right", tier: 1, lbl: `STEP=${fmtMm(stepH)}` },
-                { a: D - dTip, b: D, u: hl, side: "right", tier: 2, lbl: `TIP=${fmtMm(dTip)}` },
+                { a: D - dTipDisp, b: D, u: hl, side: "right", tier: 2, lbl: `TIP=${fmtMm(dTipDisp)}` },
               ]
             : [
                 { a: 0, b: D, u: -hl, side: "left", tier: 1, lbl: `D=${fmtMm(D)}` },
-                { a: D - dTip, b: D, u: hl, side: "right", tier: 1, lbl: `TIP=${fmtMm(dTip)}` },
+                { a: D - dTipDisp, b: D, u: hl, side: "right", tier: 1, lbl: `TIP=${fmtMm(dTipDisp)}` },
                 { a: D, b: D + Math.max(pedHL, pedHR), u: hl, side: "right", tier: 1, lbl: `PED=${Math.round(Math.max(pedHL, pedHR))}` },
               ],
           cutA: { u: 0, lbl: "A" },
@@ -783,21 +823,64 @@
     if (cid === "pier_rect") {
       const bx = Number(p.bx || 1400), by = Number(p.by || 1000), hz = Number(p.hz || 6000);
       const hx = 0.5 * bx, hy = 0.5 * by;
+      const rawCw2 = String(p.pier_wall_cutwater || p.pierWallCutwater || p.cutwater || "none").trim().toLowerCase();
+      const cwStyle2 = (rawCw2.includes("semi") || rawCw2.includes("round") || rawCw2.includes("circ") || rawCw2.includes("cutwater"))
+        ? "semicircular"
+        : ((rawCw2.includes("point") || rawCw2.includes("tri") || rawCw2.includes("60") || rawCw2.includes("prow")) ? "pointed" : "none");
+      const longIsX = bx >= by;
+      const lConc = Math.max(bx, by), tConc = Math.min(bx, by), rConc = 0.5 * tConc;
+      const toXY = (u, v) => (longIsX ? [Math.round(u * 10) / 10, Math.round(v * 10) / 10] : [Math.round(v * 10) / 10, Math.round(u * 10) / 10]);
+      let secPoly = rectPoly(-hx, -hy, hx, hy);
+      let shoulderHalfX = 0;
+      if (cwStyle2 === "semicircular") {
+        const uBodyHalf = Math.max(0, 0.5 * lConc - rConc);
+        shoulderHalfX = longIsX ? uBodyHalf : 0;
+        const pts = [];
+        const nArc = 12;
+        for (let k = 0; k <= nArc; k++) {
+          const th = -0.5 * PI + (k * PI) / nArc;
+          pts.push(toXY(uBodyHalf + rConc * Math.cos(th), rConc * Math.sin(th)));
+        }
+        for (let k = 0; k <= nArc; k++) {
+          const th = 0.5 * PI + (k * PI) / nArc;
+          pts.push(toXY(-uBodyHalf + rConc * Math.cos(th), rConc * Math.sin(th)));
+        }
+        secPoly = pts;
+      } else if (cwStyle2 === "pointed") {
+        const noseConc = Math.min(0.45 * lConc, rConc * 1.7320508075688772);
+        const hwConc = Math.max(0, 0.5 * lConc - noseConc);
+        shoulderHalfX = longIsX ? hwConc : 0;
+        secPoly = [
+          toXY(hwConc, -rConc),
+          toXY(0.5 * lConc, 0),
+          toXY(hwConc, rConc),
+          toXY(-hwConc, rConc),
+          toXY(-0.5 * lConc, 0),
+          toXY(-hwConc, -rConc),
+        ];
+      }
+      const elevDashPr = [[[-hx, 0.22 * hz], [hx, 0.22 * hz]], [[-hx, 0.78 * hz], [hx, 0.78 * hz]]];
+      if (shoulderHalfX > 20 && shoulderHalfX < hx - 20) {
+        elevDashPr.push([[-shoulderHalfX, 0], [-shoulderHalfX, hz]], [[shoulderHalfX, 0], [shoulderHalfX, hz]]);
+      }
+      const pierRectTitle = cwStyle2 === "semicircular"
+        ? "CUTWATER WALL PIER SHAFT (SEMICIRCULAR)"
+        : (cwStyle2 === "pointed" ? "CUTWATER WALL PIER SHAFT (POINTED 60°)" : "RECTANGULAR / WALL PIER SHAFT");
       const dHS = [{ a: -hx, b: hx, v: hy, side: "top", tier: 1, lbl: `bx = ${fmtMm(bx)}` }];
       const dVS = [{ a: -hy, b: hy, u: -hx, side: "left", tier: 1, lbl: `by = ${fmtMm(by)}` }];
       return {
-        title: "RECTANGULAR / WALL PIER SHAFT",
+        title: pierRectTitle,
         plan: {
           title: "PLAN VIEW (PIER FOOTPRINT)",
           uAxis: 0, vAxis: 1,
-          outlines: [rectPoly(-hx, -hy, hx, hy)], dashed: [],
+          outlines: [secPoly], dashed: [],
           dimsH: dHS, dimsV: dVS,
         },
         elevation: {
           title: "FRONT ELEVATION (HEIGHT & HINGE ZONES)",
           uAxis: 0, vAxis: 2,
           outlines: [rectPoly(-hx, 0, hx, hz)],
-          dashed: [[[-hx, 0.22 * hz], [hx, 0.22 * hz]], [[-hx, 0.78 * hz], [hx, 0.78 * hz]]],
+          dashed: elevDashPr,
           dimsH: [{ a: -hx, b: hx, v: hz, side: "top", tier: 1, lbl: `bx = ${fmtMm(bx)}` }],
           dimsV: [
             { a: 0, b: hz, u: -hx, side: "left", tier: 1, lbl: `H = ${fmtMm(hz)}` },
@@ -809,12 +892,12 @@
         secA: {
           title: "SECTION A-A (MID-HEIGHT CROSS-SECTION)",
           normalAxis: 2, coordMm: 0.50 * hz, bandMm: 220, uAxis: 0, vAxis: 1,
-          outlines: [rectPoly(-hx, -hy, hx, hy)], voids: [], dimsH: dHS, dimsV: dVS,
+          outlines: [secPoly], voids: [], dimsH: dHS, dimsV: dVS,
         },
         secB: {
           title: "SECTION B-B (BASE PLASTIC-HINGE ZONE)",
           normalAxis: 2, coordMm: 0.10 * hz, bandMm: 220, uAxis: 0, vAxis: 1,
-          outlines: [rectPoly(-hx, -hy, hx, hy)], voids: [], dimsH: dHS, dimsV: dVS,
+          outlines: [secPoly], voids: [], dimsH: dHS, dimsV: dVS,
         },
       };
     }
@@ -859,21 +942,37 @@
     }
 
     if (cid === "pile_cap") {
-      const pcX = Number(p.pcX || 5400), pcY = Number(p.pcY || 5400), pcD = Number(p.pcD || 1800);
+      // K-258: 5100×5100 default, exact edge = 0.5*pd + 150 (3.0*pd = 3600 mm c/c for 1200 mm pile), full nLong×nTrans / pileCentersMm!
+      const pcX = Number(p.pcX || 5100), pcY = Number(p.pcY || 5100), pcD = Number(p.pcD || 1800);
       const pDia = Number(p.pileDia || 1200);
       const realPileLen = Number(p.pileLen || 3200);
       const visPileLen = Math.min(realPileLen, 3200);
       const isPileTrunc = realPileLen > visPileLen + 1;
       const hx = 0.5 * pcX, hy = 0.5 * pcY, pr = 0.5 * pDia;
-      const edgeP = Math.max(0.5 * pDia + 150, 0.625 * pDia);
-      let poX = Math.max(0, Math.min(1.5 * pDia, hx - edgeP));
-      let poY = Math.max(0, Math.min(1.5 * pDia, hy - edgeP));
-      if (poX < 0.65 * pDia) poX = 0;
-      if (poY < 0.65 * pDia) poY = 0;
-      const xsDef = poX <= 1e-6 ? [0] : [-poX, poX];
-      const ysDef = poY <= 1e-6 ? [0] : [-poY, poY];
+      const ovhMm = Math.max(150, Number(p.ovhMm || p.pileOvhMm || 150));
+      const edgeP = 0.5 * pDia + ovhMm;
       const defCenters = [];
-      for (const cy of ysDef) for (const cx of xsDef) defCenters.push([cx, cy]);
+      if (Number(p.nLong) >= 1 || Number(p.nTrans) >= 1) {
+        const nL = Math.max(1, Math.round(Number(p.nLong || 2)));
+        const nT = Math.max(1, Math.round(Number(p.nTrans || 2)));
+        const pLMm = nL > 1 ? Math.min(Number(p.pitchLongMm || (3.0 * pDia)), Math.max(pDia, (pcX - 2 * edgeP) / (nL - 1))) : 0;
+        const pTMm = nT > 1 ? Math.min(Number(p.pitchTransMm || (3.0 * pDia)), Math.max(pDia, (pcY - 2 * edgeP) / (nT - 1))) : 0;
+        for (let ix = 0; ix < nL; ix++) {
+          const cx = nL > 1 ? Math.round((ix - (nL - 1) / 2) * pLMm) : 0;
+          for (let iy = 0; iy < nT; iy++) {
+            const cy = nT > 1 ? Math.round((iy - (nT - 1) / 2) * pTMm) : 0;
+            defCenters.push([cx, cy]);
+          }
+        }
+      } else {
+        let poX = Math.max(0, Math.min(1.5 * pDia, hx - edgeP));
+        let poY = Math.max(0, Math.min(1.5 * pDia, hy - edgeP));
+        if (poX < 0.65 * pDia) poX = 0;
+        if (poY < 0.65 * pDia) poY = 0;
+        const xsDef = poX <= 1e-6 ? [0] : [-poX, poX];
+        const ysDef = poY <= 1e-6 ? [0] : [-poY, poY];
+        for (const cy of ysDef) for (const cx of xsDef) defCenters.push([cx, cy]);
+      }
       const centers = Array.isArray(p.pileCentersMm) && p.pileCentersMm.length
         ? p.pileCentersMm.map(c => [Number(c[0]), Number(c[1])])
         : defCenters;

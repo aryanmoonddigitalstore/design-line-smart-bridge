@@ -60,7 +60,7 @@ def component_envelope_mm(studio_comp: str, params: dict[str, Any] | None) -> tu
     if cid == "pier_cap":
         return float(p.get("capL", 8500)), float(p.get("capW", 2100)), float(p.get("capD", 1600))
     if cid == "pile_cap":
-        return float(p.get("pcX", 5400)), float(p.get("pcY", 5400)), float(p.get("pcD", 1600))
+        return float(p.get("pcX", 5100)), float(p.get("pcY", 5100)), float(p.get("pcD", 1800))
     if cid == "open_footing":
         return float(p.get("ftX", 4800)), float(p.get("ftY", 8200)), float(p.get("ftD", 1200))
     if cid == "well_caisson":

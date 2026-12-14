@@ -47,7 +47,7 @@ def _dxf_texts(dxf_path: str | Path) -> str:
         (
             "splate_3x36_pile",
             {"type": "splate", "spans": 3, "total": 108.0, "W": 12.0, "cw": 9.5, "nG": 4, "pier": "wall", "foundPier": "pile", "foundAbut": "pile", "FRL": 100.900, "GL": 94.820, "foot": 2},
-            ["108000 C/C OF EXP. JOINT", "STEEL PLATE GIRDER", "PILE CAP PLAN (AT ABUTMENT)", "PILES 1000 DIA"],
+            ["108000 C/C OF EXP. JOINT", "STEEL PLATE GIRDER", "PILE CAP PLAN (AT ABUTMENT)", "PILES 1200 DIA"],
         ),
         (
             "stress_psc_3x32_circ_pile",

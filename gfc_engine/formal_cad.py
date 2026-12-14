@@ -44,9 +44,9 @@ FORMAL_LAYERS: list[tuple[str, int, str, int]] = [
     ("PILE_OUTLINE", 7, "CONTINUOUS", 20),
     ("PCC_BED", 8, "CONTINUOUS", 13),
     ("EARTH_SLOPE", 8, "CONTINUOUS", 13),
-    ("WATER_LEVEL", 5, "DASHED", 15),
+    ("WATER_LEVEL", 4, "DASHED", 15),
     ("SCOUR_LINE", 1, "DASHED", 15),
-    ("CENTERLINE", 1, "CENTER", 13),
+    ("CENTERLINE", 4, "CENTER", 13),
     ("BEARING", 4, "CONTINUOUS", 20),
     ("PEDESTAL", 7, "CONTINUOUS", 20),
     ("EXP_JOINT", 6, "CONTINUOUS", 18),
@@ -57,23 +57,181 @@ FORMAL_LAYERS: list[tuple[str, int, str, int]] = [
     ("REBAR_MAIN", 1, "CONTINUOUS", 18),       # Main steel — constant crisp weight (K-94)
     ("REBAR_TOP_DASH", 4, "DASHED", 18),       # Top-face dashed rebar in plan
     ("REBAR_SEC", 3, "CONTINUOUS", 18),        # Green secondary / distribution rebar
-    ("REBAR_STIRRUP", 5, "CONTINUOUS", 18),    # Stirrups / spirals / links
+    ("REBAR_STIRRUP", 4, "CONTINUOUS", 18),    # Stirrups / spirals / links (Cyan ACI 4 — never dark ACI 5!)
     ("REBAR_SKIN", 6, "CONTINUOUS", 18),       # Skin / side-face / links
     ("REBAR_DOT", 1, "CONTINUOUS", 18),        # Cut bar cross-section dots
     ("PT_CABLE", 6, "CONTINUOUS", 25),         # Magenta post-tensioning parabolic cables / anchorages
-    ("STEEL_MAIN", 5, "CONTINUOUS", 25),       # Royal Blue structural steel main plates / chords
+    ("STEEL_MAIN", 4, "CONTINUOUS", 25),       # Cyan structural steel main plates / chords (dual-bg safe!)
     ("STEEL_SEC", 4, "CONTINUOUS", 18),        # Cyan structural steel stiffeners / webs / bracing
-    ("BAR_MARK", 7, "CONTINUOUS", 15),         # Sleek bar marks & narrow-arrow leaders
-    ("DIM_LINE", 4, "CONTINUOUS", 13),         # Crisp thin dimension lines
-    ("LEADER_LINE", 7, "CONTINUOUS", 13),
+    ("BAR_MARK", 7, "CONTINUOUS", 15),         # Sleek bar marks & narrow-arrow leaders (pure ACI 7!)
+    ("DIM_LINE", 3, "CONTINUOUS", 15),         # Crisp thin dimension lines (Green ACI 3)
+    ("RANGE_ARROW", 3, "CONTINUOUS", 15),      # IS:2502 / SP:34 bar distribution range extents (Green ACI 3)
+    ("LEADER_LINE", 7, "CONTINUOUS", 15),
     ("SECTION_MARK", 7, "CONTINUOUS", 25),
     ("LEVEL_FLAG", 3, "CONTINUOUS", 15),
+    ("LEVEL_TEXT", 7, "CONTINUOUS", 15),       # RL / level labels (pure auto-inverting ACI 7!)
     ("HATCH_FINE", 8, "CONTINUOUS", 9),
     ("BBS_FRAME", 7, "CONTINUOUS", 18),
     ("BBS_SHAPE", 4, "CONTINUOUS", 18),
     ("TEXT_MAIN", 7, "CONTINUOUS", 18),
     ("TEXT_NOTE", 7, "CONTINUOUS", 15),
 ]
+
+
+def bar_range(
+    msp: Any,
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    rep_pt: tuple[float, float] | None,
+    label: str,
+    mark: str | None = None,
+    is_crossing: bool = False,
+    text_h: float = 2.0,
+    offset_dir: Any = None,
+) -> dict[str, Any]:
+    """Canonical IS:2502 / SP:34 bar distribution extent helper for Formal GFC sheets (`SH03..SH15`).
+
+    Draws on `msp`:
+      - Distribution extent line `p0 -> p1` on layer `RANGE_ARROW` (`ACI 3`, `const_width = 0`)
+      - Perpendicular boundary ticks at `p0` and `p1`
+      - Crisp filled outward arrowheads `<--->` at `p0` and `p1` (`BYLAYER`)
+      - Representative-bar intersection marker at projected `rep_pt`:
+        solid dot `●` (`is_crossing=False`) or open ring `○` (`is_crossing=True`) on `BAR_MARK` (`ACI 7`)
+      - Readable `ACI 7` label on `TEXT_NOTE` + optional circular `mark` bubble on `BAR_MARK`,
+        cleanly offset perpendicular to the extent line without overlap!
+    """
+    x0, y0 = float(p0[0]), float(p0[1])
+    x1, y1 = float(p1[0]), float(p1[1])
+    dx, dy = x1 - x0, y1 - y0
+    L = math.hypot(dx, dy)
+    if L < 1e-4:
+        return {"proj_pt": (x0, y0), "p0": (x0, y0), "p1": (x1, y1), "mark": mark, "label": label}
+
+    doc = getattr(msp, "doc", None)
+    text_style = "Standard"
+    if doc is not None:
+        layer_defaults = {
+            "RANGE_ARROW": (3, "CONTINUOUS", 15),
+            "BAR_MARK": (7, "CONTINUOUS", 15),
+            "TEXT_NOTE": (7, "CONTINUOUS", 15),
+        }
+        for lname, (col, lt, lw) in layer_defaults.items():
+            if lname not in doc.layers:
+                doc.layers.add(lname, color=col, linetype=lt if lt in doc.linetypes else "CONTINUOUS", lineweight=lw)
+        if "ENG_ARIAL" in doc.styles:
+            text_style = "ENG_ARIAL"
+
+    ux, uy = dx / L, dy / L
+    nx, ny = -uy, ux
+
+    if offset_dir is None:
+        if ny < -0.1 or (abs(ny) <= 0.1 and nx < 0.0):
+            nx, ny = -nx, -ny
+    elif isinstance(offset_dir, str):
+        od = offset_dir.strip().lower()
+        want = {"up": (0.0, 1.0), "down": (0.0, -1.0), "right": (1.0, 0.0), "left": (-1.0, 0.0)}.get(od)
+        if want is not None and (nx * want[0] + ny * want[1]) < 0.0:
+            nx, ny = -nx, -ny
+    elif isinstance(offset_dir, (int, float)):
+        if float(offset_dir) < 0.0:
+            nx, ny = -nx, -ny
+    elif isinstance(offset_dir, (tuple, list)) and len(offset_dir) >= 2:
+        ox, oy = float(offset_dir[0]), float(offset_dir[1])
+        if (nx * ox + ny * oy) < 0.0:
+            nx, ny = -nx, -ny
+
+    th = max(0.5, float(text_h))
+    half_tk = 0.65 * th
+    al = min(1.05 * th, 0.35 * L)
+    aw = 0.20 * th
+
+    # 1. Distribution extent line
+    msp.add_line((x0, y0), (x1, y1), dxfattribs={"layer": "RANGE_ARROW"})
+
+    # 2. Perpendicular boundary ticks at both ends
+    msp.add_line((x0 - nx * half_tk, y0 - ny * half_tk), (x0 + nx * half_tk, y0 + ny * half_tk), dxfattribs={"layer": "RANGE_ARROW"})
+    msp.add_line((x1 - nx * half_tk, y1 - ny * half_tk), (x1 + nx * half_tk, y1 + ny * half_tk), dxfattribs={"layer": "RANGE_ARROW"})
+
+    # 3. Filled outward arrowheads (<--->)
+    tri0 = [(x0, y0), (x0 + ux * al + nx * aw, y0 + uy * al + ny * aw), (x0 + ux * al - nx * aw, y0 + uy * al - ny * aw)]
+    tri1 = [(x1, y1), (x1 - ux * al + nx * aw, y1 - uy * al + ny * aw), (x1 - ux * al - nx * aw, y1 - uy * al - ny * aw)]
+    msp.add_solid([tri0[0], tri0[1], tri0[2], tri0[2]], dxfattribs={"layer": "RANGE_ARROW", "color": 256})
+    msp.add_solid([tri1[0], tri1[1], tri1[2], tri1[2]], dxfattribs={"layer": "RANGE_ARROW", "color": 256})
+
+    # 4. Projected representative bar point: solid dot ● or open ring ○
+    if rep_pt is not None:
+        rx, ry = float(rep_pt[0]), float(rep_pt[1])
+        t_proj = max(0.0, min(L, (rx - x0) * ux + (ry - y0) * uy))
+    else:
+        t_proj = 0.5 * L
+    px_p = x0 + t_proj * ux
+    py_p = y0 + t_proj * uy
+
+    if is_crossing:
+        r_mark = 0.52 * th
+        msp.add_circle((px_p, py_p), r_mark, dxfattribs={"layer": "BAR_MARK"})
+    else:
+        r_mark = 0.38 * th
+        dot_pl = msp.add_lwpolyline(
+            [(px_p - 0.5 * r_mark, py_p, 1.0), (px_p + 0.5 * r_mark, py_p, 1.0)],
+            format="xyb",
+            close=True,
+            dxfattribs={"layer": "BAR_MARK"},
+        )
+        dot_pl.dxf.const_width = r_mark
+
+    # 5. Readable ACI 7 label + optional circular bar-mark bubble (clear of extent line)
+    mk_clean = str(mark).strip() if mark is not None else ""
+    lbl_clean = (
+        str(label or "")
+        .replace("\u00d8", "T")
+        .replace("\u00f8", "T")
+        .replace("\u03a6", "T")
+        .replace("\u00b0", " deg")
+        .strip()
+    )
+    is_mostly_horiz = abs(ux) >= abs(uy)
+
+    def _place_txt(txt: str, tx: float, ty: float, h: float, layer: str, align: TextEntityAlignment) -> Any:
+        t = msp.add_text(txt, dxfattribs={"height": float(h), "layer": layer, "style": text_style})
+        t.set_placement((float(tx), float(ty)), align=align)
+        return t
+
+    if mk_clean:
+        r_bub = 1.15 * th
+        off_d = max(2.4 * th, r_bub + half_tk + 0.65 * th)
+        bx = px_p + nx * off_d
+        by = py_p + ny * off_d
+        msp.add_line(
+            (px_p + nx * r_mark, py_p + ny * r_mark),
+            (bx - nx * r_bub, by - ny * r_bub),
+            dxfattribs={"layer": "BAR_MARK"},
+        )
+        msp.add_circle((bx, by), r_bub, dxfattribs={"layer": "BAR_MARK"})
+        h_mk = th * (0.72 if len(mk_clean) >= 3 else 0.88)
+        _place_txt(mk_clean, bx, by, h_mk, "BAR_MARK", TextEntityAlignment.MIDDLE_CENTER)
+        if lbl_clean:
+            if is_mostly_horiz or nx >= 0.0:
+                _place_txt(lbl_clean, bx + r_bub + 0.55 * th, by, th, "TEXT_NOTE", TextEntityAlignment.MIDDLE_LEFT)
+            else:
+                _place_txt(lbl_clean, bx - r_bub - 0.55 * th, by, th, "TEXT_NOTE", TextEntityAlignment.MIDDLE_RIGHT)
+    elif lbl_clean:
+        off_d = half_tk + 0.55 * th
+        tx = px_p + nx * off_d
+        ty = py_p + ny * off_d
+        if is_mostly_horiz:
+            al_txt = TextEntityAlignment.BOTTOM_CENTER if ny >= 0.0 else TextEntityAlignment.TOP_CENTER
+        else:
+            al_txt = TextEntityAlignment.MIDDLE_LEFT if nx >= 0.0 else TextEntityAlignment.MIDDLE_RIGHT
+        _place_txt(lbl_clean, tx, ty, th, "TEXT_NOTE", al_txt)
+
+    return {
+        "proj_pt": (px_p, py_p),
+        "p0": (x0, y0),
+        "p1": (x1, y1),
+        "mark": mk_clean or None,
+        "label": lbl_clean,
+    }
 
 
 class FormalCadSheet:
@@ -98,7 +256,7 @@ class FormalCadSheet:
         self.doc = ezdxf.new("R2018", setup=True)
         self.doc.header["$INSUNITS"] = 4        # Millimeters (1:1)
         self.doc.header["$MEASUREMENT"] = 1     # Metric
-        self.doc.header["$LWDISPLAY"] = 1 if self.cad_cfg.get("show_lineweights", True) else 0
+        self.doc.header["$LWDISPLAY"] = 1 if self.cad_cfg.get("show_lineweights", False) else 0
         self.msp = self.doc.modelspace()
         self.text_boxes: list[tuple[float, float, float, float, str]] = []
         self._registered_bar_callouts: list[dict[str, Any]] = []
@@ -150,20 +308,29 @@ class FormalCadSheet:
                 if is_mono:
                     lyr.dxf.color = 7
             elif name in ("BAR_MARK", "LEADER_LINE"):
-                apply_layer_color_and_lw(lyr, str(cfg.get("callout_color") or "#1E293B"), 0.15, monochrome=is_mono)
+                # Pure auto-inverting ACI 7 (NO dark TrueColor RGB — legible in both dark AutoCAD & white PDF!)
+                lyr.dxf.color = 7
+                lyr.dxf.discard("true_color")
+                lyr.dxf.lineweight = mm_to_dxf_lineweight(0.15)
             elif name == "DIM_LINE":
-                apply_layer_color_and_lw(lyr, str(cfg.get("dim_color") or "#0369A1"), 0.13, monochrome=is_mono)
+                # Pure crisp ACI 3 Green (or ACI 7 monochrome) — NEVER dark #0369A1 TrueColor!
+                lyr.dxf.color = 7 if is_mono else 3
+                lyr.dxf.discard("true_color")
+                lyr.dxf.lineweight = mm_to_dxf_lineweight(0.15)
             elif is_mono:
                 lyr.dxf.color = 7
+                lyr.dxf.discard("true_color")
 
         if "ENG_ARIAL" not in self.doc.styles:
             self.doc.styles.add("ENG_ARIAL", font="arial.ttf")
 
+        from app.cad_style_ssot import sanitize_hex_for_autocad_aci
+
         d_txt_sc = float(cfg.get("dim_text_scale") or 1.0)
         d_arr_sc = float(cfg.get("dim_arrow_scale") or 0.85)
         d_ext_sc = float(cfg.get("dim_ext_scale") or 1.0)
-        d_col_aci = 7 if is_mono else hex_to_aci(str(cfg.get("dim_color") or "#0369A1"), fallback=4)
-        d_txt_aci = 7 if is_mono else hex_to_aci(str(cfg.get("dim_text_color") or "#0F172A"), fallback=7)
+        d_col_aci = 7 if is_mono else sanitize_hex_for_autocad_aci(str(cfg.get("dim_color") or "#0369A1"), role="dim")
+        d_txt_aci = 7 if is_mono else sanitize_hex_for_autocad_aci(str(cfg.get("dim_text_color") or "#0F172A"), role="text")
         d_style = str(cfg.get("dim_arrow_style") or "narrow_arrow").lower()
 
         self.dimstyle_name = f"FORMAL_DIM_{int(round(self.S))}"
@@ -343,7 +510,8 @@ class FormalCadSheet:
     def dim_linear(self, p1: tuple[float, float], p2: tuple[float, float], base_pos: float,
                    angle: float = 0.0, zoom: float = 1.0, text_override: str | None = None,
                    height_paper: float = 1.70):
-        from app.cad_2d_settings import format_dim_value_text, hex_to_aci
+        from app.cad_2d_settings import format_dim_value_text
+        from app.cad_style_ssot import sanitize_hex_for_autocad_aci
 
         cfg = self.cad_cfg
         is_mono = str(cfg.get("plot_theme") or "color_white") == "monochrome_ctb"
@@ -351,8 +519,8 @@ class FormalCadSheet:
         a_sc = float(cfg.get("dim_arrow_scale") or 0.85)
         e_sc = float(cfg.get("dim_ext_scale") or 1.0)
         d_style = str(cfg.get("dim_arrow_style") or "narrow_arrow").lower()
-        d_col = 7 if is_mono else hex_to_aci(str(cfg.get("dim_color") or "#0369A1"), fallback=4)
-        t_col = 7 if is_mono else hex_to_aci(str(cfg.get("dim_text_color") or "#0F172A"), fallback=7)
+        d_col = 7 if is_mono else sanitize_hex_for_autocad_aci(str(cfg.get("dim_color") or "#0369A1"), role="dim")
+        t_col = 7 if is_mono else sanitize_hex_for_autocad_aci(str(cfg.get("dim_text_color") or "#0F172A"), role="text")
         base = (0.5 * (p1[0] + p2[0]), float(base_pos)) if abs(angle) < 1e-3 else (float(base_pos), 0.5 * (p1[1] + p2[1]))
         overrides: dict[str, Any] = {
             "dimlfac": round(1.0 / float(zoom), 6),
@@ -512,6 +680,40 @@ class FormalCadSheet:
             "t_note": t_note,
             "bub_shape": bub_shape,
         })
+
+    def bar_range(
+        self,
+        p0: tuple[float, float],
+        p1: tuple[float, float],
+        rep_pt: tuple[float, float] | None,
+        label: str,
+        mark: str | None = None,
+        is_crossing: bool = False,
+        text_h_paper: float = 1.65,
+        offset_dir: Any = None,
+    ) -> dict[str, Any]:
+        """Sheet-scaled convenience wrapper around canonical `bar_range(msp, ...)`."""
+        res = bar_range(
+            self.msp,
+            p0,
+            p1,
+            rep_pt,
+            label,
+            mark=mark,
+            is_crossing=is_crossing,
+            text_h=self.p(text_h_paper),
+            offset_dir=offset_dir,
+        )
+        if res.get("mark"):
+            self._registered_bar_callouts.append({
+                "orig_mark": res["mark"],
+                "mark": res["mark"],
+                "orig_note": res.get("label") or "",
+                "t_mk": None,
+                "t_note": None,
+                "bub_shape": "circle",
+            })
+        return res
 
     def grid_bubble(self, x: float, y_center: float, label: str, radius_paper: float = 2.6):
         r = self.p(radius_paper)

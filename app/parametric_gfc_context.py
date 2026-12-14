@@ -154,6 +154,28 @@ class ViewPort2D:
                     lines: list[str], side: str = "right", height_paper: float = 1.32):
         return self.sh.leader_note(self.pt(*tip_uv), self.pt(*elbow_uv), lines, side=side, height_paper=height_paper)
 
+    def bar_range(
+        self,
+        p0_uv: tuple[float, float],
+        p1_uv: tuple[float, float],
+        rep_uv: tuple[float, float] | None,
+        label: str,
+        mark: str | None = None,
+        is_crossing: bool = False,
+        text_h_paper: float = 1.35,
+        offset_dir: Any = None,
+    ) -> dict[str, Any]:
+        return self.sh.bar_range(
+            self.pt(*p0_uv),
+            self.pt(*p1_uv),
+            self.pt(*rep_uv) if rep_uv is not None else None,
+            label,
+            mark=mark,
+            is_crossing=is_crossing,
+            text_h_paper=text_h_paper,
+            offset_dir=offset_dir,
+        )
+
     def title_below_paper(self, y_paper: float, title: str, x_paper_override: float | None = None):
         cx_m = self.sh.p(x_paper_override) if x_paper_override is not None else self.cx
         self.sh.view_title(cx_m, y_paper, title, format_scale_ratio(self.S_view), in_paper=True)
@@ -472,7 +494,7 @@ class UnifiedBridgeGFCContext:
     pier_cap_fnd_h_mm: float = 1500.0
     pier_fnd_top_rl_m: float = 0.0
 
-    abut_pile_dia_mm: float = 1000.0
+    abut_pile_dia_mm: float = 1200.0
     abut_pile_n_long: int = 2
     abut_pile_n_trans: int = 3
     abut_pile_pitch_long_mm: float = 0.0
@@ -566,6 +588,8 @@ class UnifiedBridgeGFCContext:
     abut_site_meta: dict[str, dict[str, Any]] = field(default_factory=dict)
     pier_site_meta: dict[str, dict[str, Any]] = field(default_factory=dict)
     span_specs_meta: list[dict[str, Any]] = field(default_factory=list)
+    span_specs: list[dict[str, Any]] = field(default_factory=list)
+    span_groups: list[dict[str, Any]] = field(default_factory=list)
     has_stepped_pier_cap: bool = False
     pile_overhang_mm: float = 150.0
     midas_envelopes: dict[str, Any] = field(default_factory=dict)
@@ -575,6 +599,10 @@ class UnifiedBridgeGFCContext:
     # Stage-1 RCC solid-slab design (required -> selected -> provided) forwarded from the engine (`res.S`)
     slab_design: dict[str, Any] = field(default_factory=dict)
     slab_steel_trace: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def pier_col_count(self) -> int:
+        return max(1, int(self.pier_n_cols or 1))
 
 
 def _num(val: Any, default: float) -> float:
@@ -923,12 +951,32 @@ def extract_unified_gfc_context(
         spans_mm = [cell_w for _ in range(n_cells)]
     else:
         p_spans_raw = P.get("spans")
+        _r_det_sp = [s for s in (res.get("spanDetails") or []) if isinstance(s, dict)] if isinstance(res.get("spanDetails"), list) else []
+        _r_min_sp = [s for s in (res.get("spans") or []) if isinstance(s, dict)] if isinstance(res.get("spans"), list) else []
+        _p_indexed_lens = [
+            _num(P.get(f"spanLen{k}"), 0.0)
+            for k in range(24)
+            if P.get(f"spanLen{k}") is not None and _num(P.get(f"spanLen{k}"), 0.0) > 0.0
+        ]
         if isinstance(p_spans_raw, (list, tuple)) and len(p_spans_raw) >= 1 and all(_num(x, -1.0) > 1.0 for x in p_spans_raw):
             spans_mm = [round(_num(x, 18.0) * (1000.0 if _num(x, 18.0) < 250.0 else 1.0)) for x in p_spans_raw]
+        elif _r_det_sp and all(_num(s.get("len") or s.get("L") or s.get("span_m") or s.get("L_c2c_m"), 0.0) > 1.0 for s in _r_det_sp):
+            spans_mm = [
+                max(2000.0, round(_num(s.get("len") or s.get("L") or s.get("span_m") or s.get("L_c2c_m"), 18.0) * 1000.0))
+                for s in _r_det_sp
+            ]
+        elif _r_min_sp and all(_num(s.get("len") or s.get("L") or s.get("span_m"), 0.0) > 1.0 for s in _r_min_sp):
+            spans_mm = [
+                max(2000.0, round(_num(s.get("len") or s.get("L") or s.get("span_m"), 18.0) * 1000.0))
+                for s in _r_min_sp
+            ]
         else:
-            n_s = max(1, int(round(_num(res.get("nS") or P.get("nSpans") or P.get("n_spans") or (p_spans_raw if not isinstance(p_spans_raw, (list, tuple)) else len(p_spans_raw)) or payload.get("spans"), 2))))
+            n_s = max(1, int(round(_num(res.get("nS") or P.get("nSpans") or P.get("n_spans") or (p_spans_raw if not isinstance(p_spans_raw, (list, tuple)) else len(p_spans_raw)) or payload.get("spans") or (len(_p_indexed_lens) if _p_indexed_lens else 0), 2))))
             tot_m = max(5.0, _num(P.get("total") or P.get("L") or payload.get("total_length_m") or payload.get("L"), n_s * 18.0))
-            if isinstance(res.get("spanX"), list) and len(res["spanX"]) == n_s + 1:
+            if _p_indexed_lens and any(_num(P.get(f"spanLen{k}"), 0.0) > 1.0 for k in range(n_s)):
+                avg_sl = sum(_p_indexed_lens) / float(len(_p_indexed_lens))
+                spans_mm = [max(2000.0, round((_num(P.get(f"spanLen{k}"), 0.0) or avg_sl) * 1000.0)) for k in range(n_s)]
+            elif isinstance(res.get("spanX"), list) and len(res["spanX"]) == n_s + 1:
                 sx = [_num(v, 0.0) for v in res["spanX"]]
                 spans_mm = [max(2000.0, round((sx[i + 1] - sx[i]) * 1000.0)) for i in range(n_s)]
             else:
@@ -1267,6 +1315,11 @@ def extract_unified_gfc_context(
         pier_cap_h_mm = float(_auto_pw["pier_cap_h_mm"])
         pier_col_y_mm = list(_auto_pw["pier_col_y_mm"])
 
+    # Honor explicit user `P["capD"]` (0.6m .. 3.5m) across both 3D-synced and standalone modes
+    _cap_d_in = _num(P.get("capD"), 0.0)
+    if 0.6 <= _cap_d_in <= 3.5:
+        pier_cap_h_mm = round(_cap_d_in * 1000.0)
+
     # K-250 Code-Compliant Pile Parameters (Soil 3.0D / Rock 2.5D, >=150mm Overhang, ceil50 Edge)
     _soil_ctx_s = str(P.get("soil") or P.get("soilType") or P.get("foundSoil") or "").lower()
     _is_rock_ctx = bool("rock" in _soil_ctx_s)
@@ -1357,7 +1410,12 @@ def extract_unified_gfc_context(
         pier_founding_rl_m = round(_num(pf_src.get("toe_rl_m"), pier_fnd_top_rl_m - pier_cap_fnd_h_mm / 1000.0), 3)
         from app.component_shape_settings import parse_pile_dia_from_found_key
         _pf_dia_hint = parse_pile_dia_from_found_key(P.get("foundPier") or P.get("found")) or 1200.0
-        _af_dia_hint = parse_pile_dia_from_found_key(P.get("foundAbut") or P.get("found")) or 1000.0
+        _af_dia_hint = parse_pile_dia_from_found_key(P.get("foundAbut") or P.get("found")) or 1200.0
+        _af_d_raw_g = _num(P.get("afD"), 0.0)
+        if 0.4 <= _af_d_raw_g <= 2.5:
+            _af_dia_hint = round(_af_d_raw_g * 1000.0)
+        elif 400.0 <= _af_d_raw_g <= 2500.0:
+            _af_dia_hint = round(_af_d_raw_g)
         pier_pile_dia_mm = round(_num(pf_src.get("Dp"), _pf_dia_hint / 1000.0) * 1000.0)
         pier_pile_n_long = max(1, int(round(_num(pf_src.get("n_long"), 2))))
         pier_pile_n_trans = max(1, int(round(_num(pf_src.get("n_trans"), 4))))
@@ -1859,63 +1917,73 @@ def extract_unified_gfc_context(
             "is_manual_pier_h": is_man_h_fb,
             "pier_h_source": src_h_fb,
         }
-    # K-249: Populate per-span `span_specs_meta` & enrich `pier_site_meta` with stepped-seat transition geometry!
-    r_spans_ctx = res.get("spans") if isinstance(res.get("spans"), list) else []
-    p_spans_cfg_ctx = P.get("spanSpecs") if isinstance(P.get("spanSpecs"), list) else (
-        P.get("spans_cfg") if isinstance(P.get("spans_cfg"), list) else []
+    # K-249 / v6.93.0: Wire canonical `resolve_bridge_span_specs` & `resolve_unique_span_groups`
+    # so `P["spanType0..N"]` / `res.spanDetails` / `geometry_3d.spans` populate `ctx.span_specs`,
+    # `ctx.span_specs_meta` & `ctx.span_groups` reliably, and enrich `pier_site_meta` with stepped seats!
+    from app.bridge_drawing_manifest import resolve_bridge_span_specs, resolve_unique_span_groups
+
+    _P_manifest = dict(P)
+    if (
+        "spans" not in _P_manifest
+        and not g_spans
+        and not (isinstance(res.get("spanDetails"), list) and res.get("spanDetails"))
+        and not (isinstance(res.get("spans"), list) and res.get("spans"))
+        and not any(P.get(f"spanLen{k}") is not None for k in range(n_spans))
+    ):
+        _P_manifest["spans"] = [round(float(s) / 1000.0, 3) for s in spans_mm]
+    if "W" not in _P_manifest and "deckW" not in _P_manifest:
+        _P_manifest["W"] = round(deck_w_mm / 1000.0, 3)
+
+    _canon_span_specs = resolve_bridge_span_specs(
+        app_P=_P_manifest,
+        app_res=res,
+        geometry_3d=geo if has_geo else None,
     )
-    _unequal_sp_ctx = len({round(float(s)) for s in spans_mm}) > 1
+    span_groups_meta = resolve_unique_span_groups(
+        app_P=_P_manifest,
+        app_res=res,
+        geometry_3d=geo if has_geo else None,
+    )
 
-    def _est_d_ctx_mm(sp_bt: str, sp_lm: float, sp_ds: float) -> float:
-        if sp_bt == "psci":
-            return round(max(1300.0, min(3000.0, sp_lm * 62.22)) / 50.0) * 50.0 + sp_ds
-        if sp_bt in ("splate", "sbox"):
-            return round(max(1000.0, min(2800.0, sp_lm * 1000.0 / 17.15)) / 50.0) * 50.0 + sp_ds
-        if sp_bt == "tbeam":
-            return round(max(1000.0, min(2200.0, sp_lm * 75.3)) / 50.0) * 50.0 + sp_ds
-        if sp_bt == "slab":
-            return round(max(500.0, min(1150.0, sp_lm * 75.0)) / 50.0) * 50.0
-        if sp_bt == "box":
-            return round(max(1500.0, min(3600.0, sp_lm * 55.0)) / 50.0) * 50.0
-        return float(super_depth_mm)
-
+    r_spans_ctx = res.get("spans") if isinstance(res.get("spans"), list) else []
+    r_details_ctx = res.get("spanDetails") if isinstance(res.get("spanDetails"), list) else []
     span_specs_meta: list[dict[str, Any]] = []
     for _si in range(n_spans):
-        _lm = round(float(spans_mm[_si]) / 1000.0, 3)
+        _cs = dict(_canon_span_specs[_si]) if (_si < len(_canon_span_specs) and isinstance(_canon_span_specs[_si], dict)) else {}
         _gs = g_spans[_si] if (_si < len(g_spans) and isinstance(g_spans[_si], dict)) else {}
-        _rs = r_spans_ctx[_si] if (_si < len(r_spans_ctx) and isinstance(r_spans_ctx[_si], dict)) else {}
-        _ps = p_spans_cfg_ctx[_si] if (_si < len(p_spans_cfg_ctx) and isinstance(p_spans_cfg_ctx[_si], dict)) else {}
-        _bt_i = str(_gs.get("type") or _gs.get("bridge_type") or _rs.get("type") or _ps.get("type") or btype).strip().lower()
-        _ds_r = _num(_gs.get("ds_m") or _gs.get("slab_thk_m") or _gs.get("ds_mm") or _rs.get("ds") or _ps.get("ds"), 0.0)
-        _ds_i = round(_ds_r * 1000.0 if 0.0 < _ds_r < 10.0 else (_ds_r if _ds_r >= 100.0 else slab_thk_mm))
-        _d_r = _num(
-            _gs.get("D_total_m") or _gs.get("D_tot_m") or _gs.get("D_tot_mm") or _gs.get("D_m")
-            or _rs.get("D_total_m") or _rs.get("Dsup") or _rs.get("D")
-            or _ps.get("D_tot_mm") or _ps.get("D_total_m") or _ps.get("D"),
-            0.0,
+        _rs = (
+            r_details_ctx[_si]
+            if (_si < len(r_details_ctx) and isinstance(r_details_ctx[_si], dict))
+            else (r_spans_ctx[_si] if (_si < len(r_spans_ctx) and isinstance(r_spans_ctx[_si], dict)) else {})
         )
-        if _d_r > 0.0:
-            _d_i_mm = round(_d_r * 1000.0 if _d_r < 20.0 else _d_r)
-        elif _unequal_sp_ctx or _bt_i != btype:
-            _d_i_mm = round(_est_d_ctx_mm(_bt_i, _lm, _ds_i))
-        else:
-            _d_i_mm = round(super_depth_mm)
-        _ng_i = 0 if _bt_i in ("slab", "boxb") else max(2, int(round(_num(_gs.get("n_girders") or _gs.get("nG") or _rs.get("nG") or _ps.get("nG"), n_girders or 4))))
+        _lm = round(float(_cs.get("span_m") or (spans_mm[_si] / 1000.0)), 3)
+        _bt_i = str(_cs.get("type") or _gs.get("type") or _rs.get("type") or btype).strip().lower()
+        _ds_i = float(_cs.get("ds_mm") or slab_thk_mm)
+        _d_i_mm = float(_cs.get("D_tot_mm") or super_depth_mm)
+        _ng_i = int(_cs.get("n_girders") if _cs.get("n_girders") is not None else (0 if _bt_i in ("slab", "boxb") else (n_girders or 4)))
+        _gys_i = list(_cs.get("girder_y_mm") or (girder_y_mm if _bt_i == btype else []))
         _zs_i = _num(
             _gs.get("z_soffit_m") if _gs.get("z_soffit_m") is not None else (_gs.get("z_soffit") if _gs.get("z_soffit") is not None else _rs.get("z_soffit_m")),
             round(frl_m - (_d_i_mm + (0.0 if family == "box_culvert" else wc_thk_mm)) / 1000.0, 3),
         )
-        span_specs_meta.append({
+        _entry_sp = dict(_cs)
+        _entry_sp.update({
             "index": _si,
+            "span_idx": _si,
+            "span_no": _si + 1,
             "type": _bt_i,
             "L_m": _lm,
+            "span_m": _lm,
             "L_mm": round(float(spans_mm[_si])),
             "D_total_m": round(_d_i_mm / 1000.0, 3),
             "D_tot_mm": float(_d_i_mm),
             "ds_mm": float(_ds_i),
             "n_girders": _ng_i,
+            "girder_y_mm": _gys_i,
+            "bw_mm": float(_cs.get("bw_mm") or web_thk_mm),
             "z_soffit_m": round(_zs_i, 3),
         })
+        span_specs_meta.append(_entry_sp)
 
     for _pi in range(1, n_spans):
         _pnm = f"P{_pi}"
@@ -1925,7 +1993,10 @@ def extract_unified_gfc_context(
         _z_sr = _num(_gp.get("z_soffit_right_m"), span_specs_meta[_pi]["z_soffit_m"])
         _bm = brg_thk_mm / 1000.0
         _pm_base = ped_thk_mm / 1000.0
-        _c_step_raw = _num(_gp.get("cap_step_mm") or _gp.get("cap_step_m"), 0.0)
+        _c_step_raw = _num(
+            _gp.get("cap_step_mm") or _gp.get("cap_step_m") or P.get("cap_step_mm") or P.get("capStepMm"),
+            0.0,
+        )
         _c_step_in = _c_step_raw * 1000.0 if (0.0 < _c_step_raw < 10.0) else _c_step_raw
         if _gp.get("z_cap_top_left_m") is not None and _gp.get("z_cap_top_right_m") is not None:
             _z_cl = round(float(_gp["z_cap_top_left_m"]), 3)
@@ -2292,6 +2363,8 @@ def extract_unified_gfc_context(
         abut_site_meta=abut_site_meta,
         pier_site_meta=pier_site_meta,
         span_specs_meta=span_specs_meta,
+        span_specs=list(span_specs_meta),
+        span_groups=span_groups_meta,
         has_stepped_pier_cap=has_stepped_pier_cap,
         pile_overhang_mm=_ovh_min_ctx,
         midas_envelopes=midas_envelopes,
@@ -2321,6 +2394,34 @@ def extract_unified_gfc_context(
     if ctx.live_rebar_eval:
         _sync_live_bbs_from_active_templates(ctx)
     return ctx
+
+
+def _pier_stem_bbs_num_members(
+    ctx: UnifiedBridgeGFCContext,
+    ps_le: dict[str, Any] | None,
+    n_piers: int,
+) -> int:
+    """Compute exact `num_members` for live `pier_stem` BBS without undercounting or double-counting multi-column piers.
+
+    - `pier_circ` in `rebar_spray_engine.py` ALREADY sprays one 3D domain per entry in `params_mm["colYmm"]`,
+      so `groups_eval` already contains all `len(colYmm)` columns of a pier!
+    - `pier_rect` (used by `pylon` dual legs, `wall`, `hammer`) sprays ONLY 1 domain per call, so `pylon`
+      needs `n_piers * pier_col_count` (2 legs/pier), and any `multi` pier whose eval only sprayed 1 column
+      needs `n_piers * pier_col_count`.
+    """
+    n_p = max(0, int(n_piers))
+    if n_p <= 0:
+        return 0
+    if ctx.pier_type not in ("multi", "pylon"):
+        return n_p
+    n_cols_ctx = max(1, int(ctx.pier_col_count), len(ctx.pier_col_y_mm or []))
+    if isinstance(ps_le, dict) and str(ps_le.get("studio_comp") or "").strip().lower() == "pier_circ":
+        col_ys_eval = (ps_le.get("params_mm") or {}).get("colYmm")
+        n_eval_cols = len(col_ys_eval) if (isinstance(col_ys_eval, list) and len(col_ys_eval) >= 1) else 1
+        if n_eval_cols >= n_cols_ctx:
+            return n_p  # pier_circ already sprayed all columns per pier — NEVER double-count!
+        return n_p * max(1, int(round(float(n_cols_ctx) / float(n_eval_cols))))
+    return n_p * n_cols_ctx
 
 
 def _sync_live_bbs_from_active_templates(ctx: UnifiedBridgeGFCContext) -> None:
@@ -2384,10 +2485,11 @@ def _sync_live_bbs_from_active_templates(ctx: UnifiedBridgeGFCContext) -> None:
     if ctx.n_spans >= 2 and ctx.family != "box_culvert":
         n_piers = max(1, ctx.n_spans - 1)
         pd_rows = [r for r in ctx.bbs_sh04 if r.bar_mark.upper().startswith("PD")]
-        pc_rows = build_live_bbs_rows_from_eval(lre.get("pier_cap"), "SUBSTRUCTURE", num_members=n_piers, steel_grade=gr, max_rows=8)
-        ps_rows = build_live_bbs_rows_from_eval(lre.get("pier_stem"), "SUBSTRUCTURE", num_members=n_piers, steel_grade=gr, max_rows=8)
+        pc_rows = build_live_bbs_rows_from_eval(lre.get("pier_cap"), "SUBSTRUCTURE", num_members=n_piers, steel_grade=gr, max_rows=14)
+        n_ps_mem = _pier_stem_bbs_num_members(ctx, lre.get("pier_stem"), n_piers)
+        ps_rows = build_live_bbs_rows_from_eval(lre.get("pier_stem"), "SUBSTRUCTURE", num_members=n_ps_mem, steel_grade=gr, max_rows=10)
         n_pf_mem = n_piers * (max(1, int(ctx.pier_n_wells)) if ctx.pier_found_kind == "well" else 1)
-        pf_all_04 = build_live_bbs_rows_from_eval(lre.get("foundation"), "FOUNDATION", num_members=n_pf_mem, steel_grade=gr, max_rows=10)
+        pf_all_04 = build_live_bbs_rows_from_eval(lre.get("foundation"), "FOUNDATION", num_members=n_pf_mem, steel_grade=gr, max_rows=14)
         pf_mat_04 = [r for r in pf_all_04 if any(w in r.member_location.lower() for w in ("mat", "cap", "foot", "bottom", "top"))]
         pf_pick_04 = (pf_mat_04[:2] if pf_mat_04 else pf_all_04[:2])
         if pc_rows or ps_rows:
@@ -2418,7 +2520,7 @@ def _sync_live_bbs_from_active_templates(ctx: UnifiedBridgeGFCContext) -> None:
             "FOUNDATION",
             num_members=n_ab_fnd_mem,
             steel_grade=gr,
-            max_rows=10,
+            max_rows=14,
         )
         if ab_rows or fn_ab_rows:
             has_dw_live = any("dirt" in r.member_location.lower() or r.bar_mark.upper().startswith("D") for r in ab_rows)
@@ -2440,8 +2542,8 @@ def _sync_live_bbs_from_active_templates(ctx: UnifiedBridgeGFCContext) -> None:
     n_pf_mem_06 = n_piers_06 * (max(1, int(ctx.pier_n_wells)) if ctx.pier_found_kind == "well" else 1)
     n_af_mem_06 = 2 * (max(1, int(ctx.abut_n_wells)) if ctx.abut_found_kind == "well" else 1)
     if n_piers_06 >= 1 and ("foundation" in lre or "abut_foundation" in lre):
-        p_rows_06 = build_live_bbs_rows_from_eval(lre.get("foundation"), "FOUNDATION", num_members=n_pf_mem_06, steel_grade=gr, max_rows=10)
-        a_rows_06 = build_live_bbs_rows_from_eval(lre.get("abut_foundation"), "FOUNDATION", num_members=n_af_mem_06, steel_grade=gr, max_rows=10)
+        p_rows_06 = build_live_bbs_rows_from_eval(lre.get("foundation"), "FOUNDATION", num_members=n_pf_mem_06, steel_grade=gr, max_rows=14)
+        a_rows_06 = build_live_bbs_rows_from_eval(lre.get("abut_foundation"), "FOUNDATION", num_members=n_af_mem_06, steel_grade=gr, max_rows=14)
         if p_rows_06 or a_rows_06:
             comb_06: list[BBSRow] = []
             used_06: set[str] = set()
@@ -2463,7 +2565,7 @@ def _sync_live_bbs_from_active_templates(ctx: UnifiedBridgeGFCContext) -> None:
             "FOUNDATION",
             num_members=n_af_mem_06,
             steel_grade=gr,
-            max_rows=10,
+            max_rows=14,
         )
         if fn6:
             ctx.bbs_sh06 = fn6
@@ -3199,7 +3301,7 @@ def complete_bbs_rows(ctx: UnifiedBridgeGFCContext) -> list[BBSRow]:
         "deck_slab": (n_sp, "DECK_SLAB"),
         "cross_girder": (2 * n_sp, "SUPERSTRUCTURE"),
         "pier_cap": (n_piers, "SUBSTRUCTURE"),
-        "pier_stem": (n_piers, "SUBSTRUCTURE"),
+        "pier_stem": (_pier_stem_bbs_num_members(ctx, lre.get("pier_stem"), n_piers), "SUBSTRUCTURE"),
         "abutment": (2 if ctx.family != "box_culvert" else 0, "SUBSTRUCTURE"),
         "foundation": (n_pf_mem if n_piers > 0 else (0 if "abut_foundation" in lre else n_af_mem), "FOUNDATION"),
         "abut_foundation": (n_af_mem, "FOUNDATION"),

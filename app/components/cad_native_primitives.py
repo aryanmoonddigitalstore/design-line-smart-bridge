@@ -35,25 +35,28 @@ BULGE_180_CW = -1.0
 
 CAD_LAYERS: dict[str, tuple[int, str, int]] = {
     # name: (ACI color, linetype, ISO lineweight in 1/100 mm)
-    # NOTE: ACI=150 (Bright Sky Blue) for DIMENSIONS is crisp & legible on BOTH dark AutoCAD & white PDF plots (never dark ACI=5!)
-    # Slim crisp concrete/construction lines (0.18mm) so rebar (0.25/0.20mm) pops clearly without chunky lines!
-    "SHEET_BORDER":   (7,   "CONTINUOUS", 30),
+    # Dual-background-safe ISO/IRC consulting pen table (v6.93.0 SSOT):
+    # ACI 7 auto-inverts White on dark AutoCAD & Black on white PDF; NEVER dark ACI 5!
+    "SHEET_BORDER":   (7,   "CONTINUOUS", 25),
     "TITLE_BLOCK":    (7,   "CONTINUOUS", 20),
-    "CONC_OUTLINE":   (7,   "CONTINUOUS", 18),
+    "CONC_OUTLINE":   (7,   "CONTINUOUS", 25),
     "CONC_HIDDEN":    (8,   "DASHED",     13),
     "CONC_HATCH":     (9,   "CONTINUOUS", 9),
-    "CENTERLINE":     (8,   "CENTER",     9),
-    "DIMENSIONS":     (150, "CONTINUOUS", 15),
-    "REBAR_MAIN":     (1,   "CONTINUOUS", 35),
-    "REBAR_STIRRUP":  (4,   "CONTINUOUS", 25),
-    "REBAR_MESH":     (3,   "CONTINUOUS", 25),
-    "STEEL_MAIN":     (150, "CONTINUOUS", 30),
+    "CENTERLINE":     (4,   "CENTER",     13),
+    "DIMENSIONS":     (3,   "CONTINUOUS", 15),
+    "DIM":            (3,   "CONTINUOUS", 15),
+    "RANGE_ARROW":    (3,   "CONTINUOUS", 15),
+    "REBAR_MAIN":     (1,   "CONTINUOUS", 30),
+    "REBAR_STIRRUP":  (4,   "CONTINUOUS", 20),
+    "REBAR_MESH":     (3,   "CONTINUOUS", 20),
+    "STEEL_MAIN":     (140, "CONTINUOUS", 30),
+    "STEEL_DIST":     (4,   "CONTINUOUS", 20),
     "STEEL_STIFF":    (140, "CONTINUOUS", 20),
-    "PT_CABLE":       (6,   "CONTINUOUS", 40),
-    "PT_ANCHOR":      (140, "CONTINUOUS", 22),
-    "CALLOUT_BUBBLE": (7,   "CONTINUOUS", 13),
+    "PT_CABLE":       (6,   "CONTINUOUS", 30),
+    "PT_ANCHOR":      (140, "CONTINUOUS", 20),
+    "CALLOUT_BUBBLE": (7,   "CONTINUOUS", 15),
     "TEXT_TITLE":     (7,   "CONTINUOUS", 20),
-    "TEXT_NOTE":      (7,   "CONTINUOUS", 13),
+    "TEXT_NOTE":      (7,   "CONTINUOUS", 15),
     "TABLE_GRID":     (8,   "CONTINUOUS", 13),
 }
 
@@ -64,7 +67,7 @@ def new_consultant_dxf() -> tuple[Any, Any]:
     doc.header["$INSUNITS"] = 4
     doc.header["$MEASUREMENT"] = 1
     doc.header["$LTSCALE"] = 1.0
-    doc.header["$LWDISPLAY"] = 1
+    doc.header["$LWDISPLAY"] = 0
 
     for name, (color, lt, lw) in CAD_LAYERS.items():
         if name not in doc.layers:
@@ -255,16 +258,32 @@ def cad_circle(msp, cx: float, cy: float, r: float, layer: str = "CONC_OUTLINE")
     return msp.add_circle((float(cx), float(cy)), float(r), dxfattribs={"layer": layer})
 
 
-def cad_dot(msp, cx: float, cy: float, r: float = 0.55, layer: str = "REBAR_MAIN"):
-    """True solid rebar cross-section dot (closed filled circle via 2-vertex bulge=1 LWPOLYLINE with const_width=r)."""
+def cad_dot(
+    msp,
+    cx: float,
+    cy: float,
+    r: float = 0.45,
+    layer: str = "REBAR_MAIN",
+    allow_large: bool = False,
+):
+    """True solid rebar cross-section dot (closed filled circle via 2-vertex bulge=1 LWPOLYLINE with const_width=r).
+
+    Clamps cut-bar dot radius on `REBAR_` / `STEEL_` / `PT_` layers to `<= 0.48 mm` (`<= 0.96 mm` dia)
+    unless `allow_large=True` so cut-bar dots stay crisp and never render blobby.
+    """
+    r_eff = float(r)
+    ly_u = str(layer or "").upper()
+    if not allow_large and (ly_u.startswith("REBAR_") or ly_u.startswith("STEEL_") or ly_u.startswith("PT_")):
+        r_eff = min(r_eff, 0.48)
+    r_eff = max(0.05, r_eff)
     # Single clean closed filled LWPOLYLINE donut (1 entity instead of circle + hatch!)
     pl = msp.add_lwpolyline(
-        [(float(cx - r * 0.5), float(cy), 1.0), (float(cx + r * 0.5), float(cy), 1.0)],
+        [(float(cx - r_eff * 0.5), float(cy), 1.0), (float(cx + r_eff * 0.5), float(cy), 1.0)],
         format="xyb",
         close=True,
         dxfattribs={"layer": layer},
     )
-    pl.dxf.const_width = float(r)
+    pl.dxf.const_width = r_eff
     return pl
 
 
@@ -756,6 +775,153 @@ def cad_k185_dist_track_v(msp, x_dist: float, y_lo: float, y_hi: float, layer: s
     # Bottom perpendicular ending line + DOWN arrow
     cad_line(msp, x_dist - tk, y_lo, x_dist + tk, y_lo, layer=layer)
     cad_solid_tri(msp, [(x_dist, y_lo), (x_dist - aw, y_lo + al), (x_dist + aw, y_lo + al)], layer=layer)
+
+
+def cad_bar_range(
+    msp,
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    rep_pt: tuple[float, float] | None,
+    label: str,
+    mark: str | None = None,
+    is_crossing: bool = False,
+    text_h: float = 1.45,
+    offset_dir: Any = None,
+) -> dict[str, Any]:
+    """Canonical IS:2502 / SP:34 Bar Distribution Range Indicator.
+
+    Draws:
+      - Crisp distribution extent line `p0 -> p1` on layer `RANGE_ARROW` (`const_width=0`)
+      - Perpendicular boundary ticks (`2.2 mm` total) at both ends `p0` & `p1`
+      - Filled outward arrowheads (`2.0 x 0.7 mm` solid triangles) at `p0` & `p1`
+      - Representative-bar anchor at projected `rep_pt`: solid filled dot `●` (`r=0.75`)
+        or open circle `○` (`r=1.05`) when `is_crossing=True`
+      - Optional leader/text callout (`label` + circular `mark` bubble if given),
+        offset cleanly perpendicular to the extent line so it never overlaps the line!
+    """
+    x0, y0 = float(p0[0]), float(p0[1])
+    x1, y1 = float(p1[0]), float(p1[1])
+    dx, dy = x1 - x0, y1 - y0
+    L = math.hypot(dx, dy)
+    if L < 1e-4:
+        return {"proj_pt": (x0, y0), "p0": (x0, y0), "p1": (x1, y1), "mark": mark, "label": label}
+
+    # Ensure required layers exist on parent doc (zero undeclared layers)
+    doc = getattr(msp, "doc", None)
+    if doc is not None:
+        for lname in ("RANGE_ARROW", "CALLOUT_BUBBLE", "TEXT_NOTE"):
+            if lname not in doc.layers and lname in CAD_LAYERS:
+                c, lt, lw = CAD_LAYERS[lname]
+                lyr = doc.layers.add(lname)
+                lyr.color = c
+                lyr.dxf.linetype = lt if lt in doc.linetypes else "CONTINUOUS"
+                lyr.dxf.lineweight = lw
+
+    ux, uy = dx / L, dy / L
+    # Unit normal perpendicular to extent line
+    nx, ny = -uy, ux
+
+    # Resolve offset direction cleanly (supports None, (ox, oy), +/-1, or "up"/"down"/"left"/"right")
+    if offset_dir is None:
+        if ny < -0.1 or (abs(ny) <= 0.1 and nx < 0.0):
+            nx, ny = -nx, -ny
+    elif isinstance(offset_dir, str):
+        od = offset_dir.strip().lower()
+        want = {"up": (0.0, 1.0), "down": (0.0, -1.0), "right": (1.0, 0.0), "left": (-1.0, 0.0)}.get(od)
+        if want is not None and (nx * want[0] + ny * want[1]) < 0.0:
+            nx, ny = -nx, -ny
+    elif isinstance(offset_dir, (int, float)):
+        if float(offset_dir) < 0.0:
+            nx, ny = -nx, -ny
+    elif isinstance(offset_dir, Sequence) and len(offset_dir) >= 2:
+        ox, oy = float(offset_dir[0]), float(offset_dir[1])
+        if (nx * ox + ny * oy) < 0.0:
+            nx, ny = -nx, -ny
+
+    range_layer = "RANGE_ARROW"
+    # 1. Distribution extent line (const_width = 0)
+    cad_line(msp, x0, y0, x1, y1, layer=range_layer)
+
+    # 2. Perpendicular boundary ticks (2.2 mm total -> +/-1.1 mm)
+    half_tk = 1.1
+    cad_line(msp, x0 - nx * half_tk, y0 - ny * half_tk, x0 + nx * half_tk, y0 + ny * half_tk, layer=range_layer)
+    cad_line(msp, x1 - nx * half_tk, y1 - ny * half_tk, x1 + nx * half_tk, y1 + ny * half_tk, layer=range_layer)
+
+    # 3. Crisp filled outward arrowheads (2.0 x 0.7 mm solid triangles)
+    al = min(2.0, 0.35 * L)
+    aw = 0.35
+    cad_solid_tri(
+        msp,
+        [(x0, y0), (x0 + ux * al + nx * aw, y0 + uy * al + ny * aw), (x0 + ux * al - nx * aw, y0 + uy * al - ny * aw)],
+        layer=range_layer,
+    )
+    cad_solid_tri(
+        msp,
+        [(x1, y1), (x1 - ux * al + nx * aw, y1 - uy * al + ny * aw), (x1 - ux * al - nx * aw, y1 - uy * al - ny * aw)],
+        layer=range_layer,
+    )
+
+    # 4. Projected point on extent line from representative bar (`rep_pt`)
+    if rep_pt is not None:
+        rx, ry = float(rep_pt[0]), float(rep_pt[1])
+        t_proj = max(0.0, min(L, (rx - x0) * ux + (ry - y0) * uy))
+    else:
+        t_proj = 0.5 * L
+    px_p = x0 + t_proj * ux
+    py_p = y0 + t_proj * uy
+
+    if is_crossing:
+        r_mark = 1.05
+        cad_circle(msp, px_p, py_p, r_mark, layer="CALLOUT_BUBBLE")
+    else:
+        r_mark = 0.75
+        cad_dot(msp, px_p, py_p, r=r_mark, layer="CALLOUT_BUBBLE", allow_large=True)
+
+    # 5. Optional leader + bar-mark bubble + readable text callout (strictly clear of extent line)
+    th = max(0.9, float(text_h))
+    mk_clean = str(mark).strip() if mark is not None else ""
+    lbl_clean = str(label or "").strip()
+    is_mostly_horiz = abs(ux) >= abs(uy)
+
+    if mk_clean:
+        r_bub = max(1.85, th * 1.35)
+        off_d = max(4.2, r_bub + 2.2)
+        bx = px_p + nx * off_d
+        by = py_p + ny * off_d
+        # Short leader from dot/ring rim to bubble rim
+        cad_line(
+            msp,
+            px_p + nx * r_mark,
+            py_p + ny * r_mark,
+            bx - nx * r_bub,
+            by - ny * r_bub,
+            layer="CALLOUT_BUBBLE",
+        )
+        cad_circle(msp, bx, by, r_bub, layer="CALLOUT_BUBBLE")
+        h_mk = min(th * 0.95, r_bub * (0.68 if len(mk_clean) >= 3 else 0.85))
+        cad_text(msp, mk_clean, bx, by, h=h_mk, layer="CALLOUT_BUBBLE", align=TextEntityAlignment.MIDDLE_CENTER)
+        if lbl_clean:
+            if is_mostly_horiz or nx >= 0.0:
+                cad_text(msp, lbl_clean, bx + r_bub + 1.0, by, h=th, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_LEFT)
+            else:
+                cad_text(msp, lbl_clean, bx - r_bub - 1.0, by, h=th, layer="TEXT_NOTE", align=TextEntityAlignment.MIDDLE_RIGHT)
+    elif lbl_clean:
+        off_d = max(1.85, half_tk + 0.65 + 0.25 * th)
+        tx = px_p + nx * off_d
+        ty = py_p + ny * off_d
+        if is_mostly_horiz:
+            al_txt = TextEntityAlignment.BOTTOM_CENTER if ny >= 0.0 else TextEntityAlignment.TOP_CENTER
+        else:
+            al_txt = TextEntityAlignment.MIDDLE_LEFT if nx >= 0.0 else TextEntityAlignment.MIDDLE_RIGHT
+        cad_text(msp, lbl_clean, tx, ty, h=th, layer="TEXT_NOTE", align=al_txt)
+
+    return {
+        "proj_pt": (px_p, py_p),
+        "p0": (x0, y0),
+        "p1": (x1, y1),
+        "mark": mk_clean or None,
+        "label": lbl_clean,
+    }
 
 
 def cad_jagged_break_line(msp, x1: float, y1: float, x2: float, y2: float, layer: str = "CONC_OUTLINE"):

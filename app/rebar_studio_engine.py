@@ -208,18 +208,18 @@ class StudioGFCDrafter:
         if "DASHED" not in self.doc.linetypes:
             self.doc.linetypes.add("DASHED", pattern=[0.6, 0.4, -0.2])
         layer_defs = [
-            ("CONCRETE", 7, "CONTINUOUS", 30),
+            ("CONCRETE", 7, "CONTINUOUS", 25),
             ("HATCH_CONC", 8, "CONTINUOUS", 9),
-            ("CENTERLINE", 1, "CENTER", 13),
+            ("CENTERLINE", 4, "CENTER", 13),
             ("REBAR_MAIN", 1, "CONTINUOUS", 30),
-            ("REBAR_SEC", 6, "CONTINUOUS", 25),
-            ("REBAR_TIE", 5, "CONTINUOUS", 20),
+            ("REBAR_SEC", 6, "CONTINUOUS", 20),
+            ("REBAR_TIE", 4, "CONTINUOUS", 20),
             ("REBAR_LINK", 3, "CONTINUOUS", 20),
-            ("BBS_SHAPE", 4, "CONTINUOUS", 25),
-            ("DIM", 2, "CONTINUOUS", 13),
-            ("LEADER", 4, "CONTINUOUS", 15),
-            ("TEXT", 7, "CONTINUOUS", 18),
-            ("TITLEBLOCK", 7, "CONTINUOUS", 25),
+            ("BBS_SHAPE", 4, "CONTINUOUS", 20),
+            ("DIM", 3, "CONTINUOUS", 15),
+            ("LEADER", 7, "CONTINUOUS", 15),
+            ("TEXT", 7, "CONTINUOUS", 15),
+            ("TITLEBLOCK", 7, "CONTINUOUS", 20),
         ]
         for name, color, lt, lw in layer_defs:
             if name not in self.doc.layers:
@@ -232,13 +232,13 @@ class StudioGFCDrafter:
         ds.dxf.dimexo = 45.0
         ds.dxf.dimgap = 32.0
         ds.dxf.dimdec = 0
-        ds.dxf.dimclrd = 2
-        ds.dxf.dimclre = 2
-        ds.dxf.dimclrt = 2
+        ds.dxf.dimclrd = 3
+        ds.dxf.dimclre = 3
+        ds.dxf.dimclrt = 7
 
         ds_ldr = self.doc.dimstyles.new("BRIDGE_LEADER")
         ds_ldr.dxf.dimasz = 85.0
-        ds_ldr.dxf.dimclrd = 4
+        ds_ldr.dxf.dimclrd = 7
 
     def add_concrete_poly(self, pts_2d: list[tuple[float, float]], hatch: bool = False, hatch_scale: float = 4.0) -> None:
         closed = pts_2d if pts_2d[0] == pts_2d[-1] else pts_2d + [pts_2d[0]]
@@ -912,20 +912,44 @@ def build_component_gfc_and_3d(req: dict[str, Any]) -> dict[str, Any]:
     # 6. pile_cap: RCC Pile Cap & Bored Piles (Radially Inward 90° Pile Hooks!)
     # =========================================================================
     elif cid == "pile_cap":
-        lx = float(p.get("pcX", 5400))
-        ly_w = float(p.get("pcY", 5400))
-        d_pc = float(p.get("pcD", 1600))
+        lx = float(p.get("pcX", 5100))
+        ly_w = float(p.get("pcY", 5100))
+        d_pc = float(p.get("pcD", 1800))
         dp = float(p.get("pileDia", 1200))
         lp = float(p.get("pileLen", 12000))
+        pile_embed = float(p.get("pileEmbedMm", 75.0))
         lp_draw = min(lp, 4200.0)
-        conc_vol_m3 = round((lx * ly_w * d_pc + 4.0 * math.pi * (0.5 * dp) ** 2 * lp) / 1e9, 2)
-
-        dxf = StudioGFCDrafter("RCC PILE CAP & 4×BORED PILES — SECTION & VECTOR BBS (IRC:78/112)", f"PILECAP_{int(lx)}x{int(ly_w)}", c_grade, s_grade)
         hx, hy = 0.5 * lx, 0.5 * ly_w
+
+        raw_pc = p.get("pileCentersMm")
+        pile_centers: list[tuple[float, float]] = []
+        if isinstance(raw_pc, list) and raw_pc:
+            for c_pt in raw_pc:
+                if isinstance(c_pt, (list, tuple)) and len(c_pt) >= 2:
+                    pile_centers.append((float(c_pt[0]), float(c_pt[1])))
+        if not pile_centers:
+            pile_off = max(0.5 * dp, min(1.5 * dp, 0.5 * lx - 0.5 * dp - 150.0))
+            pile_off_y = max(0.5 * dp, min(1.5 * dp, 0.5 * ly_w - 0.5 * dp - 150.0))
+            pile_centers = [
+                (-pile_off, -pile_off_y),
+                (pile_off, -pile_off_y),
+                (-pile_off, pile_off_y),
+                (pile_off, pile_off_y),
+            ]
+        else:
+            pile_off = max((abs(c[0]) for c in pile_centers), default=1.5 * dp)
+
+        n_piles = len(pile_centers)
+        pile_xs = sorted({round(c[0], 1) for c in pile_centers})
+        conc_vol_m3 = round((lx * ly_w * d_pc + n_piles * math.pi * (0.5 * dp) ** 2 * lp) / 1e9, 2)
+
+        dxf = StudioGFCDrafter(f"RCC PILE CAP & {n_piles}xBORED PILES — SECTION & VECTOR BBS (IRC:78/112)", f"PILECAP_{int(lx)}x{int(ly_w)}", c_grade, s_grade)
         dxf.add_concrete_poly([(-hx, 0), (hx, 0), (hx, d_pc), (-hx, d_pc)], hatch=True, hatch_scale=4.5)
-        pile_off = min(1.25 * dp, 0.5 * lx - 0.85 * dp)
-        for px_c in (-pile_off, pile_off):
-            dxf.msp.add_lwpolyline([(px_c - 0.5 * dp, 150.0), (px_c - 0.5 * dp, -lp_draw), (px_c + 0.5 * dp, -lp_draw), (px_c + 0.5 * dp, 150.0)], dxfattribs={"layer": "CONCRETE"})
+        for px_c in pile_xs:
+            dxf.msp.add_lwpolyline(
+                [(px_c - 0.5 * dp, pile_embed), (px_c - 0.5 * dp, -lp_draw), (px_c + 0.5 * dp, -lp_draw), (px_c + 0.5 * dp, pile_embed)],
+                dxfattribs={"layer": "CONCRETE"},
+            )
 
         for ly in raw_layers:
             role = str(ly.get("role", "main"))
@@ -971,47 +995,47 @@ def build_component_gfc_and_3d(req: dict[str, Any]) -> dict[str, Any]:
                 cut_m = round_up_25mm((lx - 2 * cov) + 2.0 * hk)
                 cnt = 2 * n_b
             elif role == "skin":
-                # 4 Bored Piles longitudinal bars with RADIALLY INWARD 90° top cap hooks (K-34: 0 cap-face protrusion!)
+                # Bored Piles longitudinal bars with RADIALLY INWARD 90° top cap hooks (K-34: 0 cap-face protrusion!)
                 nb_p = max(8, int(qty)) if mode == "count" else 14
                 rp = 0.5 * dp - 75.0 - 16.0
                 hk_p = min(rp * 0.72, 320.0)
                 z_anch = d_pc - cov - 55.0
-                for px_c in (-pile_off, pile_off):
+                for px_c in pile_xs:
                     for frac in (-0.88, -0.35, 0.35, 0.88):
                         xb = px_c + frac * rp
                         bnd = -hk_p if frac > 0 else hk_p
                         dxf.msp.add_lwpolyline([(xb, -lp_draw + 120.0), (xb, z_anch), (xb + bnd, z_anch)], dxfattribs={"layer": "REBAR_MAIN"})
-                for px_c in (-pile_off, pile_off):
-                    for py_c in (-pile_off, pile_off):
-                        for k in range(nb_p):
-                            a = 2.0 * math.pi * k / nb_p
-                            xx, yy = px_c + rp * math.cos(a), py_c + rp * math.sin(a)
-                            hx_in, hy_in = px_c + (rp - hk_p) * math.cos(a), py_c + (rp - hk_p) * math.sin(a)
-                            polys.append([(xx, yy, -lp_draw + 120.0), (xx, yy, z_anch), (hx_in, hy_in, z_anch)])
+                for px_c, py_c in pile_centers:
+                    for k in range(nb_p):
+                        a = 2.0 * math.pi * k / nb_p
+                        xx, yy = px_c + rp * math.cos(a), py_c + rp * math.sin(a)
+                        hx_in, hy_in = px_c + (rp - hk_p) * math.cos(a), py_c + (rp - hk_p) * math.sin(a)
+                        polys.append([(xx, yy, -lp_draw + 120.0), (xx, yy, z_anch), (hx_in, hy_in, z_anch)])
                 cut_m = round_up_25mm(lp + z_anch + hk_p)
-                cnt = 4 * nb_p
+                cnt = n_piles * nb_p
                 sp_out = 0.0
             else:
                 sp_out = max(90.0, qty if mode == "spacing" else 150.0)
                 rp_s = 0.5 * dp - 75.0
-                for px_c in (-pile_off, pile_off):
-                    for zs in range(int(-lp_draw + 220), 100, 280):
+                for px_c in pile_xs:
+                    for zs in range(int(-lp_draw + 220), int(pile_embed) + 1, 280):
                         dxf.msp.add_line((px_c - rp_s, zs), (px_c + rp_s, zs), dxfattribs={"layer": "REBAR_TIE"})
-                    for py_c in (-pile_off, pile_off):
-                        polys.append(_helical_spiral_3d(px_c, py_c, rp_s, -lp_draw + 150.0, 100.0, sp_out * 1.5, dia))
+                for px_c, py_c in pile_centers:
+                    polys.append(_helical_spiral_3d(px_c, py_c, rp_s, -lp_draw + 150.0, pile_embed, sp_out * 1.5, dia))
                 turns = lp / sp_out + 3.0
                 cut_m = round_up_25mm(turns * 2.0 * math.pi * rp_s + 24.0 * dia)
-                cnt = 4
+                cnt = n_piles
 
             uwt = unit_wt(eff_d)
             groups.append(StudioBarGroup(mark, role, "Pile Cap & Bored Piles", desc, shape, dia, alt, cnt, sp_out, cut_m, uwt, round(cnt * cut_m * uwt, 2), polys))
 
         dxf.add_dim_h((-hx, d_pc), (hx, d_pc), y_base=d_pc + 420.0)
         dxf.add_dim_v((hx, 0.0), (hx, d_pc), x_base=hx + 360.0)
-        dxf.add_dim_h((-pile_off, -lp_draw), (pile_off, -lp_draw), y_base=-lp_draw - 360.0)
+        if len(pile_xs) >= 2:
+            dxf.add_dim_h((pile_xs[0], -lp_draw), (pile_xs[-1], -lp_draw), y_base=-lp_draw - 360.0)
         for idx, g in enumerate(groups[:5]):
             if g.role in ("skin", "tie"):
-                tip_pt = (pile_off + 0.5 * dp - 90.0, -700.0 if g.role == "skin" else -1350.0)
+                tip_pt = (pile_xs[-1] + 0.5 * dp - 90.0, -700.0 if g.role == "skin" else -1350.0)
             else:
                 tip_pt = (hx - cov, max(cov + 40.0, d_pc - 120.0 - idx * 450.0))
             dxf.add_leader_callout(tip_pt, (hx + 680.0, d_pc - idx * 430.0), g.mark, f"T{int(g.dia_mm)} — {g.description[:28]}", side="right")
@@ -1351,7 +1375,7 @@ def export_3d_wireframe_dxf(res: dict[str, Any]) -> str:
     doc.header["$INSUNITS"] = 4
     doc.header["$LWDISPLAY"] = 0
     msp = doc.modelspace()
-    colors = {"main": 1, "curtailed": 2, "tie": 5, "link": 3, "skin": 4, "deck_tr": 6, "haunch": 3}
+    colors = {"main": 1, "curtailed": 30, "tie": 4, "link": 3, "skin": 4, "deck_tr": 6, "haunch": 3}
     for role, col in colors.items():
         lname = f"REBAR_3D_{role.upper()}"
         if lname not in doc.layers:

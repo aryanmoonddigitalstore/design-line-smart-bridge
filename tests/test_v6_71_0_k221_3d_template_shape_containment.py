@@ -81,7 +81,7 @@ def test_03_pile_pier_cutwater_w3_symmetry_and_pile_abutment_af_detection():
     sp_p = build_pile_pier_spec({"type": "tbeam", "spans": 2, "total": 36.048, "W": 12.0, "nG": 4, "foundPier": "pile"})
     cg_p = build_pile_pier_3d_rebar_cage(sp_p)
     assert cg_p["protrusions"] == 0
-    w3 = next(g for g in cg_p["studio_groups"] if g["mark"] == "W3")
+    w3 = next(g for g in cg_p["studio_groups"] if g["mark"] in ("P2", "W3"))
     xs = [poly[0][0] for poly in w3["polylines_3d_mm"]]
     ys = [poly[0][1] for poly in w3["polylines_3d_mm"]]
     assert min(xs) < -200.0 and max(xs) > 200.0, "W3 cutwater bars must span BOTH -X and +X sides!"

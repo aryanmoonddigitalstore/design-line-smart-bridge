@@ -26,12 +26,14 @@ from typing import Any
 import ezdxf
 from ezdxf.enums import TextEntityAlignment
 
+from app.cad_style_ssot import enforce_cad_dxf_standards
 from app.components.cad_native_primitives import (
     BULGE_90_CCW,
     BULGE_135_CCW,
     BULGE_180_CCW,
     SHEET_H,
     SHEET_W,
+    cad_bar_range,
     cad_callout_bubble,
     cad_circle,
     cad_cut_marker,
@@ -1271,6 +1273,7 @@ def generate_sheet_01_gad_dimensions(spec: dict[str, Any], out_path: Path) -> di
         cad_text(msp, ln, tx0, 158.0 - i * 6.8, h=1.65 if i == 0 else 1.45, layer="TEXT_TITLE" if i == 0 else "TEXT_NOTE")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    enforce_cad_dxf_standards(doc)
     doc.saveas(str(out_path))
     return _audit_sheet_stats(doc, out_path)
 
@@ -1440,6 +1443,9 @@ def generate_sheet_02_longitudinal_rebar(spec: dict[str, Any], out_path: Path) -
     cad_dim_h(msp, x_wt, x_wx, wp_y - 10.0, wp_y, "1500", style="AIC_DIM_SM")
     cad_callout_bubble(msp, "09", wp_x + 25.0, wcy + hb_w + 11.0, wp_x + 25.0, wcy + hb_w - 1.6, r=2.6)
     cad_callout_bubble(msp, "08", x_wx + 12.0, wcy + hb_w + 11.0, x_wx + 12.0, wcy + hw_w - 1.5, r=2.6)
+    # IS:2502 Bar Distribution Range paths on Web Top Plan (09 end+taper+X-lap & 08 mid-web)
+    cad_bar_range(msp, (wp_x + 1.5, wcy + 1.5), (x_wx, wcy + 1.5), (wp_x + 25.0, wcy + 1.5), label="", is_crossing=True)
+    cad_bar_range(msp, (x_we + 2.0, wcy - 1.5), (wp_x + wp_l, wcy - 1.5), (x_wx + 12.0, wcy - 1.5), label="", is_crossing=True)
     cad_title_underlined(msp, "PLAN SHOWING WEB REINF. (TOP) AT END — X-LAP", "(SCALE 1:35)", wp_x + wp_l * 0.5, wp_y - 22.0, h=1.8)
 
     # --- VIEW 4 (BOTTOM-CENTER): 4 SECTIONS A-A, B-B, C-C, D-D (K-229 EXACT TANGENTIAL DOTS, DUAL C-C STIRRUPS, 07/7a HAUNCH DOTS & 135-DEG ENDS!) ---
@@ -1453,9 +1459,9 @@ def generate_sheet_02_longitudinal_rebar(spec: dict[str, Any], out_path: Path) -
     sy_sec = 228.0
     sgn_tf = _girder_top_slope_sign(spec)
     slp_tf_ratio = sgn_tf * (float(spec["cross_slope_pct"]) / 100.0)
-    r_m = 0.85   # Main bottom bar dot radius (paper mm)
-    r_sk = 0.55  # Web side-face skin bar dot radius
-    r_tp = 0.62  # Top flange bar dot radius
+    r_m = 0.45   # Main bottom bar dot radius (paper mm, crisp <=0.45)
+    r_sk = 0.40  # Web side-face skin bar dot radius
+    r_tp = 0.42  # Top flange bar dot radius
     for stitle, ssub, scx, zone_k, has_2a, has_2b, mk_b, mk_st, mk_t, mk_h, mk_w in sec_defs:
         is_e = (zone_k == "end")
         is_tap = (zone_k == "taper")
@@ -1649,6 +1655,7 @@ def generate_sheet_02_longitudinal_rebar(spec: dict[str, Any], out_path: Path) -
     _draw_schedule_table(msp, 616.0, 574.0, [18.0, 16.0, 62.0, 108.0], "SCHEDULE OF REINFORCEMENT (PER GIRDER)", s_rows[:19], row_h=24.2)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    enforce_cad_dxf_standards(doc)
     doc.saveas(str(out_path))
     return _audit_sheet_stats(doc, out_path)
 
@@ -1761,8 +1768,8 @@ def generate_sheet_03_cross_girder(spec: dict[str, Any], out_path: Path) -> dict
     sc_s = min(38.0 / float(spec["diaph_end_t"]), 145.0 / xg_h)
     sw_d = float(spec["diaph_end_t"]) * sc_s
     sh_d = xg_h * sc_s
-    r_main_cg = 0.92
-    r_sf_cg = 0.72
+    r_main_cg = 0.45
+    r_sf_cg = 0.42
     for idx_s, (stitle, cx_s, m_t2, m_b1, m_b2, m_st, m_sf) in enumerate((
         ("SECTION A-A (OUTER BAY)", 90.0, "2", "5", "7", "9", "11"),
         ("SECTION B-B (INNER BAY)", 206.0, "3", "6", "8", "10", "11a"),
@@ -1838,7 +1845,7 @@ def generate_sheet_03_cross_girder(spec: dict[str, Any], out_path: Path) -> dict
         # Precast girder vertical bars (green mesh dots) on girder faces
         for gy_d in (ty_b + 24.0, ty_b + 62.0):
             for gx_d in (bx_c - 12.0, bx_c - 4.0, bx_c + 4.0, bx_c + 12.0):
-                cad_dot(msp, gx_d, gy_d, r=0.70, layer="REBAR_MESH")
+                cad_dot(msp, gx_d, gy_d, r=0.44, layer="REBAR_MESH")
         # Threaded diaphragm bars (5/7 at outer beam with U-return; 6/8 straight through inner beam!)
         if b_idx == 0:
             cad_pl(msp, [(bx_c + 34.0, ty_b + 34.0), (bx_c - 12.0, ty_b + 34.0), (bx_c - 12.0, ty_b + 52.0), (bx_c + 34.0, ty_b + 52.0)], layer="REBAR_MAIN", fillet_r=0.8)
@@ -1875,6 +1882,7 @@ def generate_sheet_03_cross_girder(spec: dict[str, Any], out_path: Path) -> dict
     _draw_schedule_table(msp, 608.0, 574.0, [18.0, 16.0, 68.0, 110.0], "SCHEDULE OF END DIAPHRAGM REINF.", x_rows, row_h=30.0)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    enforce_cad_dxf_standards(doc)
     doc.saveas(str(out_path))
     return _audit_sheet_stats(doc, out_path)
 
@@ -1961,11 +1969,11 @@ def generate_sheet_04_deck_slab(spec: dict[str, Any], out_path: Path) -> dict[st
         cad_pl(msp, [(gcx - g_bf_s * 0.45, y_gs_l + 1.8), (gcx, y_v_bot), (gcx + g_bf_s * 0.45, y_gs_r + 1.8)], layer="REBAR_STIRRUP", fillet_r=0.4)
         for dx_3 in (-g_bf_s * 0.25, g_bf_s * 0.25):
             y_v_at = y_v_bot + (abs(dx_3) / (g_bf_s * 0.45)) * ((y_gs_c + 1.8) - y_v_bot)
-            cad_dot(msp, gcx + dx_3, y_v_at + 0.55, r=0.52, layer="REBAR_MAIN")
+            cad_dot(msp, gcx + dx_3, y_v_at + 0.55, r=0.42, layer="REBAR_MAIN")
 
     # Transverse Top (1) & Bottom (2) continuous LWPOLYLINEs following exact deck crossfall!
     cov_ds = 2.2
-    r_dist = 0.55
+    r_dist = 0.42
     if is_ow_ds:
         cad_pl(msp, [(sx0 + 2.0, _ds_y_sof(sx0 + 2.0) + 2.0), (sx0 + 2.0, _ds_y_top(sx0 + 2.0) - cov_ds), (sx0 + sw - 2.0, _ds_y_top(sx0 + sw - 2.0) - cov_ds), (sx0 + sw - 2.0, _ds_y_sof(sx0 + sw - 2.0) + 2.0)], layer="REBAR_MAIN")
         cad_pl(msp, [(sx0 + 3.5, _ds_y_top(sx0 + 3.5) - 2.6), (sx0 + 3.5, _ds_y_sof(sx0 + 3.5) + cov_ds), (sx0 + sw - 3.5, _ds_y_sof(sx0 + sw - 3.5) + cov_ds), (sx0 + sw - 3.5, _ds_y_top(sx0 + sw - 3.5) - 2.6)], layer="REBAR_MAIN")
@@ -1979,8 +1987,8 @@ def generate_sheet_04_deck_slab(spec: dict[str, Any], out_path: Path) -> dict[st
     x_1a_r = sx0 + sw - (x_1a_end - sx0)
     cad_pl(msp, [(sx0 + sw - 2.6, _ds_y_sof(sx0 + sw - 2.6) + 4.0), (sx0 + sw - 2.6, _ds_y_top(sx0 + sw - 2.6) - 1.3), (x_1a_r, _ds_y_top(x_1a_r) - 1.3)], layer="REBAR_MAIN")
     for xi_f in (sx0 + 4.5, sx0 + 7.5, sx0 + 10.5):
-        cad_dot(msp, xi_f, _ds_y_top(xi_f) - cov_ds - r_dist, r=0.58, layer="REBAR_MAIN")
-        cad_dot(msp, xi_f, _ds_y_sof(xi_f) + cov_ds + r_dist, r=0.58, layer="REBAR_MAIN")
+        cad_dot(msp, xi_f, _ds_y_top(xi_f) - cov_ds - r_dist, r=0.44, layer="REBAR_MAIN")
+        cad_dot(msp, xi_f, _ds_y_sof(xi_f) + cov_ds + r_dist, r=0.44, layer="REBAR_MAIN")
     x_7b_k = sx0 + 18.0
     cad_pl(msp, [(sx0 + 4.5, _ds_y_sof(sx0 + 4.5) + 5.2), (x_7b_k, _ds_y_sof(x_7b_k) + 5.2), (x_7b_k + 8.0, _ds_y_sof(x_7b_k + 8.0) + 1.6), (g_cxs_s[0], _ds_y_sof(g_cxs_s[0]) + 1.6)], layer="REBAR_MAIN")
     # K-229 EXACT TANGENTIAL Longitudinal Distribution Dots: (4) strictly tangent BELOW (1), (5) strictly tangent ABOVE (2)!
@@ -2008,6 +2016,9 @@ def generate_sheet_04_deck_slab(spec: dict[str, Any], out_path: Path) -> dict[st
     for gi_d in range(len(v_gdim)):
         cad_dim_h(msp, xs_gdim[gi_d], xs_gdim[gi_d + 1], y_ds_bot_min - 27.0, y_ds_bot_min - 20.0, f"{v_gdim[gi_d]}", style="AIC_DIM_SM")
     cad_dim_v(msp, _ds_y_sof(sx0), _ds_y_top(sx0), sx0 - 11.0, sx0, f"{int(t_sl)}", left=True, style="AIC_DIM_SM")
+    # IS:2502 Bar Distribution Range paths on Section B-B (Top Bar 4 & Bottom Bar 5 longitudinal distributions)
+    cad_bar_range(msp, (dx_dots[0], y_ds_top_max + 7.2), (dx_dots[-1], y_ds_top_max + 7.2), (dx_dots[8], y_ds_top_max + 7.2), label="", is_crossing=True)
+    cad_bar_range(msp, (dx_dots[0], y_ds_bot_min - 7.2), (dx_dots[-1], y_ds_bot_min - 7.2), (dx_dots[10], y_ds_bot_min - 7.2), label="", is_crossing=True)
     cad_title_underlined(msp, "SECTION B-B (TRANSVERSE DECK SLAB REINFORCEMENT)", "(SCALE 1:50)", sx0 + sw * 0.5, y_ds_bot_min - 38.0, h=1.95)
 
     # --- VIEW 2 (MID-LEFT): HALF TOP / HALF BOTTOM PLAN OF DECK SLAB (ALL 4 REP BARS + GIRDER CLs + DIMS + B-B/D-D CUTS!) ---
@@ -2067,7 +2078,7 @@ def generate_sheet_04_deck_slab(spec: dict[str, Any], out_path: Path) -> dict[st
     cad_pl(msp, [(dx0 + 15.5, dy0 + 6.2), (dx0 + 172.0, dy0 + 6.2)], layer="REBAR_MAIN")
     # Cranked thickened-slab haunch bar (12): vertical end hook -> flat bottom -> sloped ramp along soffit -> horizontal top anchorage!
     cad_pl(msp, [(dx0 + 3.0, dy0 + 7.5), (dx0 + 3.0, dy0 - 3.6), (dx0 + 55.0, dy0 - 3.6), (dx0 + 88.0, dy0 + 13.6), (dx0 + 122.0, dy0 + 13.6)], layer="REBAR_MAIN")
-    r_10 = 0.68
+    r_10 = 0.44
     # Red transverse expansion-joint edge bar dots: (10) tangent under bar (8), (11) tangent above bar (12) below recess!
     for x10 in (dx0 + 5.5, dx0 + 11.5):
         cad_dot(msp, x10, dy0 - 3.6 + r_10, r=r_10, layer="REBAR_MAIN")
@@ -2085,7 +2096,7 @@ def generate_sheet_04_deck_slab(spec: dict[str, Any], out_path: Path) -> dict[st
     x13_ramp = [dx0 + 58.0 + k * 4.5 for k in range(5)]
     x13_dots = x13_flat + x13_ramp
     for x13 in x13_dots:
-        cad_dot(msp, x13, _y_bar12(x13) + r_10, r=0.65, layer="REBAR_MAIN")
+        cad_dot(msp, x13, _y_bar12(x13) + r_10, r=0.42, layer="REBAR_MAIN")
     # Exact mathematical leader snaps!
     cad_callout_bubble(msp, "10", dx0 + 22.0, dy0 + 29.0, dx0 + 17.5, dy0 + 15.6 - r_10, r=2.6)
     cad_callout_bubble(msp, "8", dx0 + 58.0, dy0 + 29.0, dx0 + 58.0, dy0 + 15.6, r=2.6)
@@ -2122,8 +2133,8 @@ def generate_sheet_04_deck_slab(spec: dict[str, Any], out_path: Path) -> dict[st
     )
     # Deck slab longitudinal dots tangent inside bottom anchor leg of (15)!
     for xd_cb in (cbx + 8.0, cbx + 20.0, cbx + 34.0, cbx + 48.0, cbx + 58.0):
-        cad_dot(msp, xd_cb, cby - 14.0 + 0.72, r=0.65, layer="REBAR_MAIN")
-        cad_dot(msp, xd_cb, cby - 4.0, r=0.65, layer="REBAR_MAIN")
+        cad_dot(msp, xd_cb, cby - 14.0 + 0.72, r=0.42, layer="REBAR_MAIN")
+        cad_dot(msp, xd_cb, cby - 4.0, r=0.42, layer="REBAR_MAIN")
 
     def _x_link_left(y_val: float) -> float:
         t_y = max(0.0, min(1.0, (y_val - cby) / 88.0))
@@ -2137,14 +2148,15 @@ def generate_sheet_04_deck_slab(spec: dict[str, Any], out_path: Path) -> dict[st
             return cbx + 44.0 + ((dy_v - 15.0) / 20.0) * (29.0 - 44.0)
         return cbx + 29.0 + (min(53.0, dy_v - 35.0) / 53.0) * (19.5 - 29.0)
 
-    # K-229 EXACT TANGENTIAL 13 longitudinal dots (14): every dot radius `r_14 = 0.80` kisses inner leg of (15) with 0.0mm air gap!
-    r_14 = 0.80
+    # K-229 EXACT TANGENTIAL 13 longitudinal dots (14): crisp r_14 <= 0.45 kissing inner leg of (15)!
+    r_14 = 0.45
     left_ys = [cby + 8.0 + k * 15.8 for k in range(6)]
     right_ys = [cby + 8.0, cby + 20.0, cby + 34.5, cby + 48.0, cby + 61.0, cby + 74.0, cby + 87.2]
     for ly_d in left_ys:
         cad_dot(msp, _x_link_left(ly_d) + r_14, ly_d, r=r_14, layer="REBAR_MAIN")
     for ry_d in right_ys:
         cad_dot(msp, _x_link_right(ry_d) - r_14, ry_d, r=r_14, layer="REBAR_MAIN")
+    cad_bar_range(msp, (cbx + 12.0, left_ys[0]), (cbx + 12.0, left_ys[-1]), (cbx + 12.0, left_ys[3]), label="", is_crossing=True)
     y_14_tgt = right_ys[5]
     cad_callout_bubble(msp, "14", cbx + 58.0, y_14_tgt + 3.0, _x_link_right(y_14_tgt) - r_14, y_14_tgt, r=2.6)
     y_15_tgt = cby + 54.0
@@ -2170,6 +2182,7 @@ def generate_sheet_04_deck_slab(spec: dict[str, Any], out_path: Path) -> dict[st
     _draw_schedule_table(msp, 608.0, 574.0, [18.0, 16.0, 68.0, 110.0], "SCHEDULE OF DECK SLAB & CB REINF.", d_rows, row_h=24.0)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    enforce_cad_dxf_standards(doc)
     doc.saveas(str(out_path))
     return _audit_sheet_stats(doc, out_path)
 

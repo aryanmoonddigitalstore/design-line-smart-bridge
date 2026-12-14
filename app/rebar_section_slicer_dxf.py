@@ -53,9 +53,11 @@ from app.cad_2d_settings import (
     rebar_role_lineweight_mm,
     resolve_cad_2d_settings,
 )
+from app.cad_style_ssot import enforce_cad_dxf_standards
 from app.component_shape_settings import (
     resolve_bridge_3d_to_2d_state,
     resolve_live_foundation_dims,
+    resolve_pile_code_geometry,
 )
 from app.rebar_spray_engine import (
     compile_layers_to_spray_groups,
@@ -197,19 +199,19 @@ CAD_LAYERS: list[tuple[str, int, str, int]] = [
     ("BEARING_PED",    4, "CONTINUOUS", 20),  # POT-PTFE / Elastomeric bearings & pedestals
     ("PCC_BED",        8, "CONTINUOUS", 15),  # 150mm M15 PCC levelling course
     ("EARTH_GROUND",   8, "CONTINUOUS", 15),  # Ground / backfill / slopes
-    ("WATER_LEVEL",    5, "DASHED",     15),  # HFL dashed blue
+    ("WATER_LEVEL",    4, "DASHED",     15),  # HFL dashed cyan (bright on dark CAD)
     ("SCOUR_LINE",     1, "DASHED",     15),  # IRC:78 Max Scour Level dashed red
     ("CENTERLINE",     1, "CENTER",     13),  # C/L dash-dot axis
     ("BREAK_LINE",     8, "CONTINUOUS", 18),  # AutoCAD zig-zag break line
     ("REBAR_MAIN",     1, "CONTINUOUS", 18),  # Main steel — constant crisp weight, color distinguishes role (K-94)
     ("REBAR_SEC",      3, "CONTINUOUS", 18),  # Secondary / curtailed steel (green)
-    ("REBAR_STIRRUP",  5, "CONTINUOUS", 18),  # Stirrups / ties / spirals (blue)
+    ("REBAR_STIRRUP",  4, "CONTINUOUS", 18),  # Stirrups / ties / spirals (bright cyan on dark CAD)
     ("REBAR_SKIN",     6, "CONTINUOUS", 18),  # Skin / links / lacers (violet)
     ("REBAR_TOP_DASH", 4, "DASHED",     18),  # Top / far-face steel (cyan dashed)
     ("REBAR_DOT",      1, "CONTINUOUS", 18),  # Cut-bar piercing dots
     ("BAR_MARK",       7, "CONTINUOUS", 15),  # Bar mark callouts & narrow-arrow leaders
-    ("DIM_LINE",       4, "CONTINUOUS", 13),  # Multi-tier associative dimensions
-    ("RANGE_ARROW",    5, "CONTINUOUS", 15),  # Zone stirrup/distribution range lines
+    ("DIM_LINE",       3, "CONTINUOUS", 13),  # Multi-tier associative dimensions (ACI 3 Green)
+    ("RANGE_ARROW",    3, "CONTINUOUS", 15),  # Zone stirrup/distribution range lines (ACI 3 Green)
     ("LEVEL_FLAG",     3, "CONTINUOUS", 15),  # RL level triangles
     ("TEXT_TITLE",     7, "CONTINUOUS", 25),  # Drawing view titles & headers
     ("TEXT_NOTE",      7, "CONTINUOUS", 15),  # Notes & schedule text
@@ -259,7 +261,7 @@ def _setup_professional_dxf_doc(
     doc = ezdxf.new("R2018", setup=True)
     doc.header["$INSUNITS"] = 4        # Millimeters (pure 1:1 mm ModelSpace!)
     doc.header["$MEASUREMENT"] = 1     # Metric
-    doc.header["$LWDISPLAY"] = 1 if cfg.get("show_lineweights", True) else 0
+    doc.header["$LWDISPLAY"] = 1 if cfg.get("show_lineweights", False) else 0
 
     # Calibrated unit text height (in 1:1 mm) proportional to actual member size (~1:50 to 1:100 plot feel)
     u_txt = max(85.0, min(280.0, round(ref_scale_mm * 0.0175, 0)))
@@ -297,20 +299,28 @@ def _setup_professional_dxf_doc(
             if is_mono:
                 lyr.dxf.color = 7
         elif lname == "SECTION_CUT":
-            apply_layer_color_and_lw(lyr, "#B91C1C", 0.35, monochrome=is_mono)
+            lyr.dxf.color = 7 if is_mono else 1
+            lyr.dxf.discard("true_color")
+            lyr.dxf.lineweight = mm_to_dxf_lineweight(0.35)
         elif lname == "BAR_MARK":
             co_hex = str(cfg.get("callout_color") or "#1E293B")
             cr, cg, cb = hex_to_rgb(co_hex)
             # Prevent dark-on-dark unreadable mark bubbles in AutoCAD dark viewports:
             # dark/neutral callout colors use pure adaptive ACI 7 (auto White on dark bg, Black on white print)!
-            if is_mono or (0.299 * cr + 0.587 * cg + 0.114 * cb) < 85.0:
+            if is_mono or (0.2126 * cr + 0.7152 * cg + 0.0722 * cb) < 110.0:
                 lyr.dxf.color = 7
                 lyr.dxf.discard("true_color")
                 lyr.dxf.lineweight = mm_to_dxf_lineweight(0.18)
             else:
                 apply_layer_color_and_lw(lyr, co_hex, 0.16, monochrome=False)
         elif lname == "DIM_LINE":
-            apply_layer_color_and_lw(lyr, str(cfg.get("dim_color") or "#0369A1"), 0.13, monochrome=is_mono)
+            lyr.dxf.color = 7 if is_mono else 3
+            lyr.dxf.discard("true_color")
+            lyr.dxf.lineweight = mm_to_dxf_lineweight(0.13)
+        elif lname == "RANGE_ARROW":
+            lyr.dxf.color = 7 if is_mono else 3
+            lyr.dxf.discard("true_color")
+            lyr.dxf.lineweight = mm_to_dxf_lineweight(0.15)
         elif is_mono:
             lyr.dxf.color = 7
 
@@ -320,8 +330,8 @@ def _setup_professional_dxf_doc(
     d_txt_sc = float(cfg.get("dim_text_scale") or 1.0)
     d_arr_sc = float(cfg.get("dim_arrow_scale") or 0.85)
     d_ext_sc = float(cfg.get("dim_ext_scale") or 1.0)
-    d_col_aci = 7 if is_mono else hex_to_aci(str(cfg.get("dim_color") or "#0369A1"), fallback=4)
-    d_txt_aci = 7 if is_mono else hex_to_aci(str(cfg.get("dim_text_color") or "#0F172A"), fallback=7)
+    d_col_aci = 7 if is_mono else 3
+    d_txt_aci = 7
     d_style = str(cfg.get("dim_arrow_style") or "narrow_arrow").lower()
 
     if "PRO_DIM" not in doc.dimstyles:
@@ -545,10 +555,10 @@ def _draw_parent_cut_planes(
 
         for end_pt, out_sgn in ((q1, -1.0), (q2, +1.0)):
             ex, ey = end_pt
-            # Heavy orthogonal end tick along cut line
+            # Crisp ISO 0.35mm BYLAYER end tick along cut line (never 18-62mm wide ribbon!)
             bar_a = (ex, ey)
             bar_b = (ex - out_sgn * tx * end_bar, ey - out_sgn * ty * end_bar)
-            msp.add_lwpolyline([bar_a, bar_b], dxfattribs={"layer": "SECTION_CUT", "const_width": max(18.0, txt_h * 0.22)})
+            msp.add_lwpolyline([bar_a, bar_b], dxfattribs={"layer": "SECTION_CUT", "const_width": 0.0})
             # Arrow shaft pointing in viewing direction `look_dir`
             tip = (ex + nx * arr_shaft, ey + ny * arr_shaft)
             msp.add_line((ex, ey), tip, dxfattribs={"layer": "SECTION_CUT"})
@@ -649,8 +659,8 @@ def _dim_override_dict(txt_h: float, cad_settings: dict[str, Any] | None) -> dic
     t_sc = float(cfg.get("dim_text_scale") or 1.0)
     a_sc = float(cfg.get("dim_arrow_scale") or 0.85)
     e_sc = float(cfg.get("dim_ext_scale") or 1.0)
-    d_col = 7 if is_mono else hex_to_aci(str(cfg.get("dim_color") or "#0369A1"), fallback=4)
-    t_col = 7 if is_mono else hex_to_aci(str(cfg.get("dim_text_color") or "#0F172A"), fallback=7)
+    d_col = 7 if is_mono else 3
+    t_col = 7
     d_style = str(cfg.get("dim_arrow_style") or "narrow_arrow").lower()
     ov: dict[str, Any] = {
         "dimtxt": txt_h * 0.82 * t_sc,
@@ -734,35 +744,79 @@ def _add_dim_v(
         pass
 
 
-def _add_range_arrow_h(msp: Any, x0: float, x1: float, y: float, label: str, txt_h: float) -> None:
-    """Crisp SP:34 bar distribution range arrow (`|<--- T12 @ 100 c/c (END ZONE) --->|`)."""
-    if abs(x1 - x0) < 250.0:
+def _add_range_arrow_h(
+    msp: Any,
+    x0: float,
+    x1: float,
+    y: float,
+    label: str,
+    txt_h: float,
+    rep_x: float | None = None,
+) -> None:
+    """Crisp IS:2502 / SP:34 horizontal bar distribution range arrow (`|<---●--->|` + ACI 7 label)."""
+    if abs(x1 - x0) < 180.0:
         return
     xa, xb = min(x0, x1), max(x0, x1)
+    span = xb - xa
     tk = txt_h * 0.55
+    arr_l = min(txt_h * 0.95, span * 0.18)
+    arr_hw = arr_l * 0.30
     msp.add_line((xa, y), (xb, y), dxfattribs={"layer": "RANGE_ARROW"})
-    for xp in (xa, xb):
+    for xp, sgn in ((xa, 1.0), (xb, -1.0)):
         msp.add_line((xp, y - tk), (xp, y + tk), dxfattribs={"layer": "RANGE_ARROW"})
-        msp.add_line((xp - 0.55 * tk, y - 0.55 * tk), (xp + 0.55 * tk, y + 0.55 * tk), dxfattribs={"layer": "RANGE_ARROW"})
-    msp.add_text(_safe_cad_text(label), dxfattribs={"height": txt_h * 0.72, "style": "ENG_ARIAL", "layer": "RANGE_ARROW"}).set_placement(
-        (0.5 * (xa + xb), y + txt_h * 0.28), align=TextEntityAlignment.BOTTOM_CENTER
-    )
+        tri = [(xp, y), (xp + sgn * arr_l, y + arr_hw), (xp + sgn * arr_l, y - arr_hw)]
+        try:
+            msp.add_solid(tri, dxfattribs={"layer": "RANGE_ARROW", "color": 256})
+            hh = msp.add_hatch(dxfattribs={"layer": "RANGE_ARROW"})
+            hh.set_solid_fill(color=256)
+            hh.paths.add_polyline_path(tri, is_closed=True)
+        except Exception:
+            pass
+    rx = rep_x if (rep_x is not None and (xa + arr_l * 1.1) < rep_x < (xb - arr_l * 1.1)) else 0.5 * (xa + xb)
+    _add_solid_circle(msp, rx, y, radius=max(22.0, txt_h * 0.24), layer="RANGE_ARROW")
+    if label:
+        msp.add_text(_safe_cad_text(label), dxfattribs={"height": txt_h * 0.70, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"}).set_placement(
+            (0.5 * (xa + xb), y + txt_h * 0.32), align=TextEntityAlignment.BOTTOM_CENTER
+        )
 
 
-def _add_range_arrow_v(msp: Any, x: float, y0: float, y1: float, label: str, txt_h: float, side: str = "left") -> None:
-    if abs(y1 - y0) < 250.0:
+def _add_range_arrow_v(
+    msp: Any,
+    x: float,
+    y0: float,
+    y1: float,
+    label: str,
+    txt_h: float,
+    side: str = "right",
+    rep_y: float | None = None,
+) -> None:
+    """Crisp IS:2502 / SP:34 vertical bar distribution range arrow (filled arrowheads + ● dot + ACI 7 rotated label)."""
+    if abs(y1 - y0) < 180.0:
         return
     ya, yb = min(y0, y1), max(y0, y1)
+    span = yb - ya
     tk = txt_h * 0.55
+    arr_l = min(txt_h * 0.95, span * 0.18)
+    arr_hw = arr_l * 0.30
     msp.add_line((x, ya), (x, yb), dxfattribs={"layer": "RANGE_ARROW"})
-    for yp in (ya, yb):
+    for yp, sgn in ((ya, 1.0), (yb, -1.0)):
         msp.add_line((x - tk, yp), (x + tk, yp), dxfattribs={"layer": "RANGE_ARROW"})
-        msp.add_line((x - 0.55 * tk, yp - 0.55 * tk), (x + 0.55 * tk, yp + 0.55 * tk), dxfattribs={"layer": "RANGE_ARROW"})
-    sgn = -1.0 if side == "left" else 1.0
-    align = TextEntityAlignment.MIDDLE_RIGHT if side == "left" else TextEntityAlignment.MIDDLE_LEFT
-    msp.add_text(_safe_cad_text(label), dxfattribs={"height": txt_h * 0.72, "style": "ENG_ARIAL", "layer": "RANGE_ARROW"}).set_placement(
-        (x + sgn * txt_h * 0.65, 0.5 * (ya + yb)), align=align
-    )
+        tri = [(x, yp), (x + arr_hw, yp + sgn * arr_l), (x - arr_hw, yp + sgn * arr_l)]
+        try:
+            msp.add_solid(tri, dxfattribs={"layer": "RANGE_ARROW", "color": 256})
+            hh = msp.add_hatch(dxfattribs={"layer": "RANGE_ARROW"})
+            hh.set_solid_fill(color=256)
+            hh.paths.add_polyline_path(tri, is_closed=True)
+        except Exception:
+            pass
+    ry = rep_y if (rep_y is not None and (ya + arr_l * 1.1) < rep_y < (yb - arr_l * 1.1)) else 0.5 * (ya + yb)
+    _add_solid_circle(msp, x, ry, radius=max(22.0, txt_h * 0.24), layer="RANGE_ARROW")
+    if label:
+        sgn = -1.0 if side == "left" else 1.0
+        msp.add_text(
+            _safe_cad_text(label),
+            dxfattribs={"height": txt_h * 0.68, "style": "ENG_ARIAL", "layer": "TEXT_NOTE", "rotation": 90.0},
+        ).set_placement((x + sgn * txt_h * 0.55, 0.5 * (ya + yb)), align=TextEntityAlignment.MIDDLE_CENTER)
 
 
 def _add_leader_tip_marker(
@@ -1183,8 +1237,8 @@ def _component_concrete_prisms_mm(cid: str, p: dict[str, Any]) -> list[dict[str,
         for cx_col in col_ys:
             prisms.append({"kind": "cyl_z", "cx": cx_col, "cy": 0.0, "r": 0.5 * dia, "z0": 0.0, "z1": hz, "void": False, "tag": "pier"})
     elif cid == "pile_cap":
-        px = float(p.get("pcX", 5400))
-        py = float(p.get("pcY", 5400))
+        px = float(p.get("pcX", 5100))
+        py = float(p.get("pcY", 5100))
         pd = float(p.get("pcD", 1800))
         pdia = float(p.get("pileDia", 1200))
         p_len_full = max(3000.0, float(p.get("pileLen", 12000.0)))
@@ -1430,15 +1484,17 @@ def _compute_pile_centers_mm(fnd: dict[str, Any]) -> list[list[float]]:
     """Build exact 1:1 3D pile-center grid in Slicer (X=transverse, Y=longitudinal) mm from `geometry_3d` foundation."""
     nt = max(1, int(round(float(fnd.get("n_trans") or 2))))
     nl = max(1, int(round(float(fnd.get("n_long") or 2))))
-    dp = max(600.0, float(fnd.get("Dp") or 1.0) * 1000.0)
+    dp = max(600.0, float(fnd.get("Dp") or 1.2) * 1000.0)
+    pcg = resolve_pile_code_geometry(dp, n_long=nl, n_trans=nt)
+    edge_d = float(pcg["edge_mm"])
     pt = float(fnd.get("pitch_trans_m") or 0.0) * 1000.0
     pl = float(fnd.get("pitch_long_m") or 0.0) * 1000.0
-    cap_x = float(fnd.get("cap_l_trans_m") or 5.4) * 1000.0
-    cap_y = float(fnd.get("cap_w_long_m") or 5.4) * 1000.0
+    cap_x = float(fnd.get("cap_l_trans_m") or (pcg["cap_l_min_mm"] / 1000.0)) * 1000.0
+    cap_y = float(fnd.get("cap_w_long_m") or (pcg["cap_w_min_mm"] / 1000.0)) * 1000.0
     if nt > 1 and pt <= 10.0:
-        pt = (cap_x - dp - 800.0) / (nt - 1)
+        pt = (cap_x - 2.0 * edge_d) / (nt - 1)
     if nl > 1 and pl <= 10.0:
-        pl = (cap_y - dp - 800.0) / (nl - 1)
+        pl = (cap_y - 2.0 * edge_d) / (nl - 1)
     xs = [round(-0.5 * (nt - 1) * pt + ix * pt, 1) for ix in range(nt)] if nt > 1 else [0.0]
     ys = [round(-0.5 * (nl - 1) * pl + iy * pl, 1) for iy in range(nl)] if nl > 1 else [0.0]
     return [[x, y] for iy, y in enumerate(ys) for x in xs]
@@ -1597,21 +1653,22 @@ def _map_bridge_params_to_studio(
             fd_live = resolve_live_foundation_dims(app_P=bridge_p, geometry_3d=g, is_abut=use_abut_fnd)
             fnd = (abut0.get("foundation") if (use_abut_fnd or not pier0) else pier0.get("foundation")) or {}
             if fd_live.get("kind") == "pile" or fnd.get("kind") == "pile":
-                dp_mm = max(600.0, float(fd_live.get("pile_dia_mm") or (float(fnd.get("Dp") or 1.0) * 1000.0)))
+                dp_mm = max(600.0, float(fd_live.get("pile_dia_mm") or (float(fnd.get("Dp") or 1.2) * 1000.0)))
                 nt = int(fd_live.get("n_trans") or fnd.get("n_trans") or 2)
                 nl = int(fd_live.get("n_long") or fnd.get("n_long") or 2)
                 nt = max(1, nt); nl = max(1, nl)
-                pt_mm = float(fd_live.get("pitch_trans_mm") or 0.0) or (float(fnd.get("pitch_trans_m") or 0.0) * 1000.0) or (3.0 * dp_mm)
-                pl_mm = float(fd_live.get("pitch_long_mm") or 0.0) or (float(fnd.get("pitch_long_m") or 0.0) * 1000.0) or (3.0 * dp_mm)
-                edge_d = max(0.75 * dp_mm, 750.0)
+                pcg = resolve_pile_code_geometry(dp_mm, n_long=nl, n_trans=nt)
+                edge_d = float(pcg["edge_mm"])
+                pt_mm = float(fd_live.get("pitch_trans_mm") or 0.0) or (float(fnd.get("pitch_trans_m") or 0.0) * 1000.0) or float(pcg["s_code_mm"])
+                pl_mm = float(fd_live.get("pitch_long_mm") or 0.0) or (float(fnd.get("pitch_long_m") or 0.0) * 1000.0) or float(pcg["s_code_mm"])
                 cap_x = float(fd_live.get("cap_l_trans_mm") or 0.0) or (float(fnd.get("cap_l_trans_m") or 0.0) * 1000.0) or ((nt - 1) * pt_mm + 2.0 * edge_d)
                 cap_y = float(fd_live.get("cap_w_long_mm") or 0.0) or (float(fnd.get("cap_w_long_m") or 0.0) * 1000.0) or ((nl - 1) * pl_mm + 2.0 * edge_d)
-                cap_h = float(fd_live.get("cap_h_mm") or 0.0) or (float(fnd.get("cap_h_m") or 1.5) * 1000.0)
+                cap_h = float(fd_live.get("cap_h_mm") or 0.0) or (float(fnd.get("cap_h_m") or 0.0) * 1000.0) or float(pcg["tc_min_mm"])
                 p_len_m = float(fd_live.get("pile_len_mm") or 0.0) or (float(fnd.get("pile_len_m") or 12.0) * 1000.0)
-                if nt > 1 and ((nt - 1) * pt_mm + dp_mm + 200.0 > cap_x):
-                    pt_mm = max(2.0 * dp_mm, (cap_x - dp_mm - 600.0) / (nt - 1))
-                if nl > 1 and ((nl - 1) * pl_mm + dp_mm + 200.0 > cap_y):
-                    pl_mm = max(2.0 * dp_mm, (cap_y - dp_mm - 600.0) / (nl - 1))
+                if nt > 1 and ((nt - 1) * pt_mm + 2.0 * edge_d > cap_x + 1.0):
+                    pt_mm = max(2.0 * dp_mm, (cap_x - 2.0 * edge_d) / (nt - 1))
+                if nl > 1 and ((nl - 1) * pl_mm + 2.0 * edge_d > cap_y + 1.0):
+                    pl_mm = max(2.0 * dp_mm, (cap_y - 2.0 * edge_d) / (nl - 1))
                 xs_c = [round(-0.5 * (nt - 1) * pt_mm + ix * pt_mm, 1) for ix in range(nt)] if nt > 1 else [0.0]
                 ys_c = [round(-0.5 * (nl - 1) * pl_mm + iy * pl_mm, 1) for iy in range(nl)] if nl > 1 else [0.0]
                 centers = [[x, y] for y in ys_c for x in xs_c]
@@ -1737,17 +1794,18 @@ def _map_bridge_params_to_studio(
         if nt <= 0 or nl <= 0:
             nt = max(2, min(5, int(round((W - 1000.0) / max(2400.0, 3.0 * dp_mm))) + 1))
             nl = 2
-        pt_mm = float(fd_fb.get("pitch_trans_mm") or 0.0) or (3.0 * dp_mm)
-        pl_mm = float(fd_fb.get("pitch_long_mm") or 0.0) or (3.0 * dp_mm)
-        edge_d = max(0.75 * dp_mm, 750.0)
+        pcg_fb = resolve_pile_code_geometry(dp_mm, n_long=nl, n_trans=nt)
+        edge_d = float(pcg_fb["edge_mm"])
+        pt_mm = float(fd_fb.get("pitch_trans_mm") or 0.0) or float(pcg_fb["s_code_mm"])
+        pl_mm = float(fd_fb.get("pitch_long_mm") or 0.0) or float(pcg_fb["s_code_mm"])
         cap_x = float(fd_fb.get("cap_l_trans_mm") or 0.0) or ((nt - 1) * pt_mm + 2.0 * edge_d)
         cap_y = float(fd_fb.get("cap_w_long_mm") or 0.0) or ((nl - 1) * pl_mm + 2.0 * edge_d)
-        cap_h = float(fd_fb.get("cap_h_mm") or 0.0) or max(1500.0, round(1.5 * dp_mm / 50.0) * 50.0)
+        cap_h = float(fd_fb.get("cap_h_mm") or 0.0) or float(pcg_fb["tc_min_mm"])
         p_len_mm = float(fd_fb.get("pile_len_mm") or 0.0) or 12000.0
-        if nt > 1 and ((nt - 1) * pt_mm + dp_mm + 200.0 > cap_x):
-            pt_mm = max(2.0 * dp_mm, (cap_x - dp_mm - 600.0) / (nt - 1))
-        if nl > 1 and ((nl - 1) * pl_mm + dp_mm + 200.0 > cap_y):
-            pl_mm = max(2.0 * dp_mm, (cap_y - dp_mm - 600.0) / (nl - 1))
+        if nt > 1 and ((nt - 1) * pt_mm + 2.0 * edge_d > cap_x + 1.0):
+            pt_mm = max(2.0 * dp_mm, (cap_x - 2.0 * edge_d) / (nt - 1))
+        if nl > 1 and ((nl - 1) * pl_mm + 2.0 * edge_d > cap_y + 1.0):
+            pl_mm = max(2.0 * dp_mm, (cap_y - 2.0 * edge_d) / (nl - 1))
         xs_c = [round(-0.5 * (nt - 1) * pt_mm + ix * pt_mm, 1) for ix in range(nt)] if nt > 1 else [0.0]
         ys_c = [round(-0.5 * (nl - 1) * pl_mm + iy * pl_mm, 1) for iy in range(nl)] if nl > 1 else [0.0]
         centers = [[x, y] for y in ys_c for x in xs_c]
@@ -3127,6 +3185,30 @@ def _slice_or_project_view(
                 # Safety net (K-99): never lose a bar or its Bar Mark if template view axis differs from slice cut!
                 _scan_section_polys(ignore_d2d_filter=True)
 
+            # Also extract IS:2502 section-cut bar array paths from collinear piercing dots (slabs, mats, pier walls, abutments)!
+            if role != "pt_tendon":
+                mk_dots = [d for d in cut_dots if d.get("mark") == mark]
+                if len(mk_dots) >= 4:
+                    du_min, du_max = min(d["u"] for d in mk_dots), max(d["u"] for d in mk_dots)
+                    dv_min, dv_max = min(d["v"] for d in mk_dots), max(d["v"] for d in mk_dots)
+                    sp_du, sp_dv = du_max - du_min, dv_max - dv_min
+                    if sp_du >= 450.0 and sp_du >= 1.4 * max(1.0, sp_dv):
+                        u_sorted = sorted(d["u"] for d in mk_dots)
+                        zone_ranges.append({
+                            "horiz": True,
+                            "u0": du_min, "u1": du_max, "v0": dv_min, "v1": dv_max,
+                            "u_rep": u_sorted[len(u_sorted) // 2], "v_rep": 0.5 * (dv_min + dv_max),
+                            "label": f"[{mark}] T{int(dia)} {grp['gap_label']} (N={grp['count']})",
+                        })
+                    elif sp_dv >= 450.0 and sp_dv >= 1.4 * max(1.0, sp_du):
+                        v_sorted = sorted(d["v"] for d in mk_dots)
+                        zone_ranges.append({
+                            "horiz": False,
+                            "u0": du_min, "u1": du_max, "v0": dv_min, "v1": dv_max,
+                            "u_rep": 0.5 * (du_min + du_max), "v_rep": v_sorted[len(v_sorted) // 2],
+                            "label": f"[{mark}] T{int(dia)} {grp['gap_label']} (N={grp['count']})",
+                        })
+
             # Pick ONLY the single closest slice layer (within +45mm of closest distance) so multi-girder stirrups ALL show cleanly!
             if inplane_candidates:
                 min_d = min(x[0] for x in inplane_candidates)
@@ -3188,6 +3270,7 @@ def _slice_or_project_view(
                     inplane_bars.append({"pts": pts_b, "dia_mm": dia, "mark": mark, "role": role, "color_role": c_role})
 
                 p_first = paired[0][1]
+                p_mid = paired[n_tot // 2][1]
                 p_last = paired[-1][1]
                 u_min_a = min(min(p[0] for p in p_first), min(p[0] for p in p_last))
                 u_max_a = max(max(p[0] for p in p_first), max(p[0] for p in p_last))
@@ -3196,7 +3279,9 @@ def _slice_or_project_view(
                 zone_ranges.append({
                     "horiz": horiz_spread,
                     "u0": u_min_a, "u1": u_max_a, "v0": v_min_a, "v1": v_max_a,
-                    "label": f"[{mark}] T{int(dia)} @ {grp['gap_label']} (N={grp['count']})",
+                    "u_rep": 0.5 * (min(p[0] for p in p_mid) + max(p[0] for p in p_mid)),
+                    "v_rep": 0.5 * (min(p[1] for p in p_mid) + max(p[1] for p in p_mid)),
+                    "label": f"[{mark}] T{int(dia)} {grp['gap_label']} (N={grp['count']})",
                 })
                 anchor_bar = paired[-1][1]
                 rpt = max(anchor_bar, key=lambda q: q[0])
@@ -3217,6 +3302,22 @@ def _slice_or_project_view(
                         rpt = max(pts_b, key=lambda q: q[0])
                         if show_co and (mark not in callouts_anchor or rpt[0] > callouts_anchor[mark]["u"]):
                             callouts_anchor[mark] = {"u": rpt[0], "v": rpt[1], "grp": grp, "kind": "line", "shape_tag": shape_tag}
+                # Emit IS:2502 distribution range arrow for distributed non-dense arrays too (mats, slabs, piers, walls, footings)!
+                if role != "pt_tendon" and len(proj_bars) >= 4:
+                    u_cs = [0.5 * (min(p[0] for p in b) + max(p[0] for p in b)) for b in proj_bars]
+                    v_cs = [0.5 * (min(p[1] for p in b) + max(p[1] for p in b)) for b in proj_bars]
+                    sp_u_b = max(u_cs) - min(u_cs)
+                    sp_v_b = max(v_cs) - min(v_cs)
+                    if max(sp_u_b, sp_v_b) >= 450.0:
+                        is_hz_b = sp_u_b >= sp_v_b
+                        u_cs_s = sorted(u_cs)
+                        v_cs_s = sorted(v_cs)
+                        zone_ranges.append({
+                            "horiz": is_hz_b,
+                            "u0": min(u_cs), "u1": max(u_cs), "v0": min(v_cs), "v1": max(v_cs),
+                            "u_rep": u_cs_s[len(u_cs_s) // 2], "v_rep": v_cs_s[len(v_cs_s) // 2],
+                            "label": f"[{mark}] T{int(dia)} {grp['gap_label']} (N={grp['count']})",
+                        })
 
     all_u: list[float] = []
     all_v: list[float] = []
@@ -3395,35 +3496,81 @@ def _draw_professional_view_into_msp(
     for x, y0, y1 in view["break_lines_v"]:
         _add_zigzag_break_v(msp, x + du, y0 + dv, y1 + dv, amp=max(80.0, txt_h * 0.70))
 
-    # 7. SP:34 Zone Distribution Range Arrows (ONLY when `include_rebar` is True!)
+    # 7. SP:34 / IS:2502 Horizontal & Vertical Bar Distribution Range Arrows (ALL 13 Components!)
     top_range_y = origin_v + h_v + txt_h * 2.2
-    drawn_zone_ranges = False
+    v_range_x = origin_u + w_v + txt_h * 1.45
+    drawn_h_ranges = 0
+    drawn_v_ranges = 0
     if include_rebar:
-        for zr in view["zone_ranges"][:3]:
-            if zr["horiz"]:
-                _add_range_arrow_h(msp, zr["u0"] + du, zr["u1"] + du, top_range_y, zr["label"], txt_h)
+        seen_zr_lbl: set[str] = set()
+        for zr in view["zone_ranges"]:
+            lbl_z = str(zr.get("label") or "")
+            if lbl_z in seen_zr_lbl:
+                continue
+            if zr.get("horiz") and drawn_h_ranges < 3:
+                rep_u_z = (float(zr["u_rep"]) + du) if zr.get("u_rep") is not None else None
+                _add_range_arrow_h(msp, zr["u0"] + du, zr["u1"] + du, top_range_y, lbl_z, txt_h, rep_x=rep_u_z)
                 top_range_y += txt_h * 2.2
-                drawn_zone_ranges = True
-    # Explicit 3-Zone Stirrup Spacing Brackets on Longitudinal Superstructure Elevations when not already drawn
-    if (
-        include_rebar
-        and not drawn_zone_ranges
-        and view["u_i"] == 1
-        and view["v_i"] == 2
-        and len(scene["components"]) == 1
-        and scene["components"][0] in ("tbeam_3g", "psci_girder", "psc_box_1cell")
-        and w_v >= 6000.0
-    ):
-        tie_grp = next((g for g in (scene.get("groups_flat") or []) if str(g.get("role") or "") == "tie"), None)
-        if tie_grp:
+                drawn_h_ranges += 1
+                seen_zr_lbl.add(lbl_z)
+            elif (not zr.get("horiz")) and drawn_v_ranges < 2:
+                rep_v_z = (float(zr["v_rep"]) + dv) if zr.get("v_rep") is not None else None
+                _add_range_arrow_v(msp, v_range_x, zr["v0"] + dv, zr["v1"] + dv, lbl_z, txt_h, side="right", rep_y=rep_v_z)
+                v_range_x += txt_h * 2.15
+                drawn_v_ranges += 1
+                seen_zr_lbl.add(lbl_z)
+
+    # Explicit IS:2502 Fallback Range Arrows covering ALL Bridge Components (Girders, Piers, Abutments, Pile Caps, Footings, Wells, Slabs, Box Culverts!)
+    if include_rebar:
+        cid_rng = scene["components"][0]
+        grps_rng = scene.get("groups_flat") or []
+        tie_grp = next((g for g in grps_rng if str(g.get("role") or "") in ("tie", "diamond_tie", "stirrup", "link")), None)
+        main_grp = next((g for g in grps_rng if str(g.get("role") or "") in ("main", "top_bar", "deck_tr")), None) or (grps_rng[0] if grps_rng else None)
+        # 7A. Superstructure 3-Zone Stirrup Brackets on Longitudinal Elevation
+        if (
+            drawn_h_ranges == 0
+            and view["u_i"] == 1
+            and view["v_i"] == 2
+            and len(scene["components"]) == 1
+            and cid_rng in ("tbeam_3g", "psci_girder", "psc_box_1cell")
+            and w_v >= 6000.0
+            and tie_grp
+        ):
             gp_d = int(tie_grp.get("dia_mm") or 12)
             g_lbl = str(tie_grp.get("gap_label") or "@100/175 c/c")
             u_q1 = origin_u + 0.25 * w_v
             u_q3 = origin_u + 0.75 * w_v
             _add_range_arrow_h(msp, origin_u, u_q1, top_range_y, f"0.25L END T{gp_d} {g_lbl}", txt_h * 0.90)
-            _add_range_arrow_h(msp, u_q1, u_q3, top_range_y, f"0.50L MID ZONE", txt_h * 0.90)
+            _add_range_arrow_h(msp, u_q1, u_q3, top_range_y, "0.50L MID ZONE", txt_h * 0.90)
             _add_range_arrow_h(msp, u_q3, origin_u + w_v, top_range_y, f"0.25L END T{gp_d} {g_lbl}", txt_h * 0.90)
             top_range_y += txt_h * 2.4
+            drawn_h_ranges += 1
+        # 7B. Universal Horizontal Range Arrow for ALL other components (pile_cap, open_footing, pier_rect/circ, abutment, well, solid_slab, box_2cell, pier_cap, cross_girder)
+        if drawn_h_ranges == 0 and w_v >= 600.0 and (main_grp or tie_grp):
+            g_use = tie_grp if (cid_rng in ("pier_cap", "cross_girder") and tie_grp) else (main_grp or tie_grp)
+            g_mk = str(g_use.get("mark") or "B1")
+            g_d = int(g_use.get("dia_mm") or 16)
+            g_sp = str(g_use.get("gap_label") or "@150 c/c")
+            ins_u = min(150.0, 0.08 * w_v)
+            _add_range_arrow_h(msp, origin_u + ins_u, origin_u + w_v - ins_u, top_range_y, f"[{g_mk}] T{g_d} {g_sp}", txt_h * 0.92)
+            top_range_y += txt_h * 2.3
+            drawn_h_ranges += 1
+        # 7C. Universal Vertical Range Arrow (`_add_range_arrow_v`) for Piers, Abutments, Wells, Pile Caps, Footings, Culverts & Tall Views!
+        if (
+            drawn_v_ranges == 0
+            and view["v_i"] == 2
+            and h_v >= 600.0
+            and cid_rng in ("pier_rect", "pier_circ", "abutment", "well_caisson", "pile_cap", "open_footing", "box_2cell", "pier_cap", "cross_girder")
+        ):
+            gv_use = tie_grp or main_grp
+            if gv_use:
+                gv_mk = str(gv_use.get("mark") or "T1")
+                gv_d = int(gv_use.get("dia_mm") or 12)
+                gv_sp = str(gv_use.get("gap_label") or "@150 c/c")
+                ins_v = min(150.0, 0.08 * h_v)
+                _add_range_arrow_v(msp, v_range_x, origin_v + ins_v, origin_v + h_v - ins_v, f"[{gv_mk}] T{gv_d} {gv_sp}", txt_h * 0.92, side="right")
+                v_range_x += txt_h * 2.15
+                drawn_v_ranges += 1
 
     # 8. Multi-Tier Associative AutoCAD Dimensions (Tier 1 Inner Bays + Tier 2 Overall — ALL 13 Components!)
     dim_t1 = max(txt_h * 3.0, 380.0)
@@ -3723,7 +3870,10 @@ def _draw_professional_view_into_msp(
     else:
         callouts = sorted(raw_callouts, key=lambda c: -float(c["v"]))[:24]
 
-    ldr_knee_x = origin_u + w_v + max(txt_h * 4.0, 480.0)
+    ldr_knee_x = max(
+        origin_u + w_v + max(txt_h * 4.0, 480.0),
+        (v_range_x + txt_h * 2.2) if drawn_v_ranges > 0 else (origin_u + w_v),
+    )
     n_c = len(callouts)
     min_slot_gap = txt_h * (2.65 if n_c <= 14 else (2.25 if n_c <= 20 else 2.05))
     slot_ys: list[float] = []
@@ -3860,7 +4010,7 @@ def _draw_professional_bbs_and_notes(
         for idx, (cname, cw) in enumerate(cols):
             if idx > 0:
                 msp.add_line((cx, y_c), (cx, y_c - hdr_h), dxfattribs={"layer": "BBS_FRAME"})
-            msp.add_text(cname, dxfattribs={"height": txt_h * 0.72, "style": "ENG_ARIAL", "layer": "DIM_LINE"}).set_placement(
+            msp.add_text(cname, dxfattribs={"height": txt_h * 0.72, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"}).set_placement(
                 (cx + 0.5 * cw, y_c - 0.5 * hdr_h), align=TextEntityAlignment.MIDDLE_CENTER
             )
             cx += cw
@@ -3892,7 +4042,7 @@ def _draw_professional_bbs_and_notes(
                     msp.add_text(_clean_desc(str(r["desc"]), 26), dxfattribs={"height": txt_h * 0.65, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"}).set_placement(
                         (cx + txt_h * 0.5, y_c - 0.32 * row_h), align=TextEntityAlignment.MIDDLE_LEFT
                     )
-                    msp.add_text(_safe_cad_text(str(r["gap_label"])[:24]), dxfattribs={"height": txt_h * 0.62, "style": "ENG_ARIAL", "layer": "DIM_LINE"}).set_placement(
+                    msp.add_text(_safe_cad_text(str(r["gap_label"])[:24]), dxfattribs={"height": txt_h * 0.62, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"}).set_placement(
                         (cx + txt_h * 0.5, y_c - 0.72 * row_h), align=TextEntityAlignment.MIDDLE_LEFT
                     )
                 elif idx == 3:
@@ -3941,7 +4091,7 @@ def _draw_professional_bbs_and_notes(
     ).set_placement((origin_u + txt_h * 0.8, y - 0.5 * ftr_h), align=TextEntityAlignment.MIDDLE_LEFT)
     msp.add_text(
         f"TOTAL: {total_kg:,.1f} kg ({total_kg / 1000.0:.3f} MT)",
-        dxfattribs={"height": txt_h * 0.78, "style": "ENG_ARIAL", "layer": "DIM_LINE"},
+        dxfattribs={"height": txt_h * 0.78, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"},
     ).set_placement((origin_u + tot_bar_w - txt_h * 0.8, y - 0.5 * ftr_h), align=TextEntityAlignment.MIDDLE_RIGHT)
     y -= (ftr_h + txt_h * 2.2)
 
@@ -3959,7 +4109,7 @@ def _draw_professional_bbs_and_notes(
     ]
     if pt_kg_tot > 0.1:
         notes.insert(3, "3A. PRESTRESSING: 15.2mm 7-WIRE LOW-RELAXATION (LRPC) CLASS-II STRANDS (f_pk=1860 MPa) PER IS:14268 & IRC:112; HDPE DUCTS GROUTED.")
-    msp.add_text("GENERAL NOTES:-", dxfattribs={"height": txt_h * 0.85, "style": "ENG_ARIAL", "layer": "DIM_LINE"}).set_placement((origin_u, y), align=TextEntityAlignment.TOP_LEFT)
+    msp.add_text("GENERAL NOTES:-", dxfattribs={"height": txt_h * 0.85, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"}).set_placement((origin_u, y), align=TextEntityAlignment.TOP_LEFT)
     msp.add_line((origin_u, y - txt_h * 1.15), (origin_u + txt_h * 11.0, y - txt_h * 1.15), dxfattribs={"layer": "DIM_LINE"})
     y -= txt_h * 1.75
     for nt in notes:
@@ -4004,23 +4154,23 @@ def _draw_optional_formal_titleblock(
     proj = str(meta.get("project_title") or "CONSTRUCTION OF ROAD BRIDGE (IRC:6 / IRC:112 / IS:2502)").upper()
 
     # Cell 1: Revision
-    msp.add_text("REV | DATE | ISSUE", dxfattribs={"height": txt_h * 0.68, "style": "ENG_ARIAL", "layer": "DIM_LINE"}).set_placement((xs[0] + txt_h * 0.8, ty1 - txt_h * 1.4), align=TextEntityAlignment.TOP_LEFT)
+    msp.add_text("REV | DATE | ISSUE", dxfattribs={"height": txt_h * 0.68, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"}).set_placement((xs[0] + txt_h * 0.8, ty1 - txt_h * 1.4), align=TextEntityAlignment.TOP_LEFT)
     msp.add_line((xs[0], ty1 - txt_h * 3.0), (xs[1], ty1 - txt_h * 3.0), dxfattribs={"layer": "BBS_FRAME"})
     msp.add_text("R0  | NOV 2026 | FOR GFC", dxfattribs={"height": txt_h * 0.68, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"}).set_placement((xs[0] + txt_h * 0.8, ty1 - txt_h * 4.2), align=TextEntityAlignment.TOP_LEFT)
 
     # Cell 2: Client (clean 2-line wrap, zero mid-word cutoff!)
-    msp.add_text("CLIENT / AUTHORITY:", dxfattribs={"height": txt_h * 0.66, "style": "ENG_ARIAL", "layer": "DIM_LINE"}).set_placement((xs[1] + txt_h * 0.8, ty1 - txt_h * 1.4), align=TextEntityAlignment.TOP_LEFT)
+    msp.add_text("CLIENT / AUTHORITY:", dxfattribs={"height": txt_h * 0.66, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"}).set_placement((xs[1] + txt_h * 0.8, ty1 - txt_h * 1.4), align=TextEntityAlignment.TOP_LEFT)
     for li, ln in enumerate(_wrap_lines(client, max_chars=28, max_lines=2)):
         msp.add_text(ln, dxfattribs={"height": txt_h * 0.78, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"}).set_placement((xs[1] + txt_h * 0.8, ty1 - txt_h * (3.9 + li * 2.2)), align=TextEntityAlignment.TOP_LEFT)
 
     # Cell 3: Design Consultant
-    msp.add_text("DESIGN CONSULTANT:", dxfattribs={"height": txt_h * 0.66, "style": "ENG_ARIAL", "layer": "DIM_LINE"}).set_placement((xs[2] + txt_h * 0.8, ty1 - txt_h * 1.4), align=TextEntityAlignment.TOP_LEFT)
+    msp.add_text("DESIGN CONSULTANT:", dxfattribs={"height": txt_h * 0.66, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"}).set_placement((xs[2] + txt_h * 0.8, ty1 - txt_h * 1.4), align=TextEntityAlignment.TOP_LEFT)
     for li, ln in enumerate(_wrap_lines(cons, max_chars=28, max_lines=2)):
         msp.add_text(ln, dxfattribs={"height": txt_h * 0.78, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"}).set_placement((xs[2] + txt_h * 0.8, ty1 - txt_h * (3.9 + li * 1.6)), align=TextEntityAlignment.TOP_LEFT)
     msp.add_text(FIRM_ADDRESS_UPPER if is_firm(cons) else "CIVIL & BRIDGE CONSULTANTS", dxfattribs={"height": txt_h * 0.64, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"}).set_placement((xs[2] + txt_h * 0.8, ty1 - txt_h * 7.2), align=TextEntityAlignment.TOP_LEFT)
 
     # Cell 4: Project & Drawing Title (clean 2-line wrap, zero truncation!)
-    msp.add_text("PROJECT & DRAWING TITLE:", dxfattribs={"height": txt_h * 0.66, "style": "ENG_ARIAL", "layer": "DIM_LINE"}).set_placement((xs[3] + txt_h * 0.8, ty1 - txt_h * 1.4), align=TextEntityAlignment.TOP_LEFT)
+    msp.add_text("PROJECT & DRAWING TITLE:", dxfattribs={"height": txt_h * 0.66, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"}).set_placement((xs[3] + txt_h * 0.8, ty1 - txt_h * 1.4), align=TextEntityAlignment.TOP_LEFT)
     msp.add_text(_clean_desc(proj, 52), dxfattribs={"height": txt_h * 0.68, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"}).set_placement((xs[3] + txt_h * 0.8, ty1 - txt_h * 3.6), align=TextEntityAlignment.TOP_LEFT)
     for li, ln in enumerate(_wrap_lines(title_str, max_chars=48, max_lines=2)):
         msp.add_text(ln, dxfattribs={"height": txt_h * 0.76, "style": "ENG_ARIAL", "layer": "TEXT_TITLE"}).set_placement((xs[3] + txt_h * 0.8, ty1 - txt_h * (6.1 + li * 2.1)), align=TextEntityAlignment.TOP_LEFT)
@@ -4030,7 +4180,7 @@ def _draw_optional_formal_titleblock(
     msp.add_line((xs[4], ty1 - txt_h * 4.0), (xs[5], ty1 - txt_h * 4.0), dxfattribs={"layer": "BBS_FRAME"})
     msp.add_text("SCALE: 1:1 mm MODELSPACE  |  REV: R0", dxfattribs={"height": txt_h * 0.68, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"}).set_placement((xs[4] + txt_h * 0.8, ty1 - txt_h * 5.2), align=TextEntityAlignment.TOP_LEFT)
     msp.add_line((xs[4], ty1 - txt_h * 7.5), (xs[5], ty1 - txt_h * 7.5), dxfattribs={"layer": "BBS_FRAME"})
-    msp.add_text("DESIGNED: CIVIL NX  |  CHK: SR. ENGR  |  APP: AIC", dxfattribs={"height": txt_h * 0.64, "style": "ENG_ARIAL", "layer": "DIM_LINE"}).set_placement((xs[4] + txt_h * 0.8, ty1 - txt_h * 9.2), align=TextEntityAlignment.TOP_LEFT)
+    msp.add_text("DESIGNED: CIVIL NX  |  CHK: SR. ENGR  |  APP: AIC", dxfattribs={"height": txt_h * 0.64, "style": "ENG_ARIAL", "layer": "TEXT_NOTE"}).set_placement((xs[4] + txt_h * 0.8, ty1 - txt_h * 9.2), align=TextEntityAlignment.TOP_LEFT)
 
 
 # =============================================================================
@@ -4285,6 +4435,7 @@ def generate_on_demand_section_or_view_dxf(
             meta=title_meta,
         )
 
+    enforce_cad_dxf_standards(doc)
     aud = doc.audit()
     dxf_errors = len(aud.errors)
 

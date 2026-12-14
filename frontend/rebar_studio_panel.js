@@ -117,8 +117,8 @@
       id: "pier_rect", name: "Rectangular / Wall Pier Column", short: "Rect / Wall Pier", bridgeKey: "pier_stem",
       defaultCover: 50,
       params: [
-        { key: "bx", label: "Width B (mm)", min: 600, max: 4000, step: 50, val: 1400 },
-        { key: "by", label: "Depth D (mm)", min: 600, max: 3000, step: 50, val: 1000 },
+        { key: "bx", label: "Width B (mm)", min: 600, max: 18000, step: 50, val: 1400 },
+        { key: "by", label: "Depth D (mm)", min: 600, max: 3500, step: 50, val: 1000 },
         { key: "hz", label: "Clear Height H (mm)", min: 2500, max: 16000, step: 250, val: 6000 },
       ],
       defaultLayers: () => [
@@ -132,11 +132,11 @@
       id: "pile_cap", name: "RCC Pile Cap & Bored Piles", short: "Foundation & Piles", bridgeKey: "foundation",
       defaultCover: 75,
       params: [
-        { key: "pcX", label: "Cap Length Lx (mm)", min: 3000, max: 11000, step: 250, val: 5400 },
-        { key: "pcY", label: "Cap Width Ly (mm)", min: 3000, max: 11000, step: 250, val: 5400 },
-        { key: "pcD", label: "Cap Thickness D (mm)", min: 1000, max: 2600, step: 100, val: 1600 },
-        { key: "pileDia", label: "Pile Diameter Ø (mm)", min: 800, max: 2000, step: 100, val: 1200 },
-        { key: "pileLen", label: "Bored Pile Length (mm)", min: 3000, max: 24000, step: 500, val: 12000 },
+        { key: "pcX", label: "Cap Length Lx (mm)", min: 2200, max: 24000, step: 100, val: 5100 },
+        { key: "pcY", label: "Cap Width Ly (mm)", min: 2200, max: 24000, step: 100, val: 5100 },
+        { key: "pcD", label: "Cap Thickness D (mm)", min: 1000, max: 3600, step: 100, val: 1800 },
+        { key: "pileDia", label: "Pile Diameter Ø (mm)", min: 800, max: 2200, step: 100, val: 1200 },
+        { key: "pileLen", label: "Bored Pile Length (mm)", min: 3000, max: 45000, step: 500, val: 12000 },
       ],
       defaultLayers: () => [
         { id: "L1", mark: "F1", role: "main", desc: "Bottom X-Dir Heavy Main U-Mat (Strut-Tie)", shape: "21 (U-Bar)", dia: 28, altDia: 0, mode: "spacing", qty: 125, visible: true, color: "#ef4444" },
@@ -904,31 +904,124 @@
           state.params.wallT = clamp(Math.round((sk.tw || 0.45) * 1000), 300, 750);
         }
         state.params.barrel = clamp(W_mm, 7500, 20000);
-      } else if (cid === "pier_circ" && pier && pier.best) {
-        state.params.dia = clamp(Math.round((Number(pObj.pierD) || pier.best.d || 1.4) * 1000), 800, 3200);
-        state.params.hz = clamp(Math.round((pier.best.hcol || pier.H || 6.5) * 1000), 2500, 16000);
-      } else if (cid === "pier_rect" && pier && pier.best) {
-        state.params.bx = clamp(Math.round((pier.best.Lw || pier.best.b || 1.8) * 1000), 600, 4000);
-        state.params.by = clamp(Math.round((Number(pObj.pierD) || pier.best.d || 1.0) * 1000), 600, 3000);
-        state.params.hz = clamp(Math.round((pier.best.hcol || pier.H || 6.0) * 1000), 2500, 16000);
+      } else if (cid === "pier_circ") {
+        const liveShpP = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
+          ? (window.DLComponentShapes.get() || {})
+          : ((pObj && pObj.componentShapes) || {});
+        let liveGeoP = null;
+        try { if (window.DL_3D && typeof window.DL_3D.getLastGeo === "function") liveGeoP = window.DL_3D.getLastGeo(); } catch (_) {}
+        const livePier0 = (liveGeoP && Array.isArray(liveGeoP.piers) && liveGeoP.piers[0]) || null;
+        const dColM = (livePier0 && livePier0.col_dia_m) || Number(pObj.pierD) || (pier && pier.best && pier.best.d) || 1.4;
+        const hColM = (livePier0 && livePier0.shaft_h_m) || (pier && pier.best && pier.best.hcol) || (pier && pier.H) || 6.5;
+        state.params.dia = clamp(Math.round(dColM * 1000), 800, 3200);
+        state.params.hz = clamp(Math.round(hColM * 1000), 2500, 16000);
+        state.params.pier_type = String((livePier0 && livePier0.pier_type) || (pier && pier.ptype) || pObj.pier || "circ");
+        const capHCirc = Number((livePier0 && livePier0.cap_h_m) || (pier && pier.capD) || 1.4);
+        state.params.capEmbedMm = Math.round(Math.max(0, Math.min(capHCirc - 0.15, 0.90) * 1000));
+        if (liveShpP.pier_cap_profile) state.params.pier_cap_profile = String(liveShpP.pier_cap_profile);
+      } else if (cid === "pier_rect") {
+        const liveShpR = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
+          ? (window.DLComponentShapes.get() || {})
+          : ((pObj && pObj.componentShapes) || {});
+        let liveGeoR = null;
+        try { if (window.DL_3D && typeof window.DL_3D.getLastGeo === "function") liveGeoR = window.DL_3D.getLastGeo(); } catch (_) {}
+        const livePierR = (liveGeoR && Array.isArray(liveGeoR.piers) && liveGeoR.piers[0]) || null;
+        const rawBxM = (livePierR && (livePierR.wall_len_skew_m || livePierR.wall_len_trans_m))
+          || (pier && pier.best && (pier.best.Lw || pier.best.b))
+          || Math.max(1.8, (pObj.W || 8.5) * 0.85);
+        const rawByM = (livePierR && livePierR.col_dia_m) || Number(pObj.pierD) || (pier && pier.best && pier.best.d) || 1.0;
+        const rawHzM = (livePierR && livePierR.shaft_h_m) || (pier && pier.best && pier.best.hcol) || (pier && pier.H) || 6.0;
+        // K-258: No artificial 4000 mm clamp on wall piers — sync full live concrete width (e.g. 6000–12000+ mm)!
+        state.params.bx = clamp(Math.round(rawBxM * 1000), 600, 24000);
+        state.params.by = clamp(Math.round(rawByM * 1000), 600, 3500);
+        state.params.hz = clamp(Math.round(rawHzM * 1000), 2500, 16000);
+        state.params.pier_wall_cutwater = String(liveShpR.pier_wall_cutwater || pObj.pierWallCutwater || "semicircular");
+        state.params.pier_type = String((livePierR && livePierR.pier_type) || (pier && pier.ptype) || pObj.pier || "wall");
+        const capHR = Number((livePierR && livePierR.cap_h_m) || (pier && pier.capD) || 1.4);
+        state.params.capEmbedMm = Math.round(Math.max(0, Math.min(capHR - 0.15, 0.90) * 1000));
       } else if (cid === "pier_cap") {
-        state.params.capL = clamp(W_mm - 500, 5000, 14000);
-        state.params.capW = clamp(Math.round(((pier && pier.best && pier.best.bc) || 2.1) * 1000), 1400, 3200);
-        state.params.capD = clamp(Math.round(((pier && pier.capD) || 1.6) * 1000), 1000, 2600);
+        const liveShpC = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
+          ? (window.DLComponentShapes.get() || {})
+          : ((pObj && pObj.componentShapes) || {});
+        let liveGeoC = null;
+        try { if (window.DL_3D && typeof window.DL_3D.getLastGeo === "function") liveGeoC = window.DL_3D.getLastGeo(); } catch (_) {}
+        const piers3d = (liveGeoC && Array.isArray(liveGeoC.piers)) ? liveGeoC.piers : [];
+        const pierRef = piers3d.find(pr => pr && (pr.is_stepped_cap || Number(pr.cap_step_m || 0) > 0.01)) || piers3d[0] || null;
+        const capLMm = (pierRef && (pierRef.cap_l_skew_m || pierRef.cap_l_trans_m))
+          ? Math.round((pierRef.cap_l_skew_m || pierRef.cap_l_trans_m) * 1000)
+          : (W_mm - 500);
+        const capWMm = (pierRef && pierRef.cap_w_long_m)
+          ? Math.round(pierRef.cap_w_long_m * 1000)
+          : Math.round(((pier && pier.best && pier.best.bc) || 2.1) * 1000);
+        const capDMm = (pierRef && pierRef.cap_h_m)
+          ? Math.round(pierRef.cap_h_m * 1000)
+          : Math.round(((pier && pier.capD) || 1.6) * 1000);
+        state.params.capL = clamp(capLMm, 3000, 24000);
+        state.params.capW = clamp(capWMm, 1200, 4500);
+        state.params.capD = clamp(capDMm, 800, 3200);
+        state.params.pier_cap_profile = String(liveShpC.pier_cap_profile || pObj.pierCapProfile || "curved");
+        state.params.pier_type = String((pierRef && pierRef.pier_type) || (pier && pier.ptype) || pObj.pier || "circ");
+        state.params.capStepH = Math.round(Math.max(0, Number((pierRef && pierRef.cap_step_m) || 0) * 1000));
+        state.params.stepSide = String((pierRef && pierRef.step_side && pierRef.step_side !== "none") ? pierRef.step_side : "right");
+        state.params.pedHL = Math.round(Math.max(120, Number((pierRef && pierRef.ped_h_left_m) || 0.25) * 1000));
+        state.params.pedHR = Math.round(Math.max(120, Number((pierRef && pierRef.ped_h_right_m) || 0.25) * 1000));
+        state.params.pierTwinOff = Math.round(Math.max(0, Number((pierRef && pierRef.pier_twin_offset_m) || (liveGeoC && liveGeoC.bearings && liveGeoC.bearings.pier_twin_offset_m) || 0) * 1000));
       } else if (cid === "pile_cap") {
+        const liveShpF = (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function")
+          ? (window.DLComponentShapes.get() || {})
+          : ((pObj && pObj.componentShapes) || {});
+        let liveGeoF = null;
+        try { if (window.DL_3D && typeof window.DL_3D.getLastGeo === "function") liveGeoF = window.DL_3D.getLastGeo(); } catch (_) {}
+        const f3dPier = (liveGeoF && Array.isArray(liveGeoF.piers) && liveGeoF.piers[0] && liveGeoF.piers[0].foundation && liveGeoF.piers[0].foundation.kind === "pile")
+          ? liveGeoF.piers[0].foundation
+          : null;
+        const f3dAb = (liveGeoF && Array.isArray(liveGeoF.abutments) && liveGeoF.abutments[0] && liveGeoF.abutments[0].foundation && liveGeoF.abutments[0].foundation.kind === "pile")
+          ? liveGeoF.abutments[0].foundation
+          : null;
+        const f3d = f3dPier || f3dAb || null;
         const fPierP = (pier && pier.fnd && pier.fnd.kind === "pile") ? pier.fnd : null;
         const fAbP = (ab && ab.f && ab.f.kind === "pile") ? ab.f : null;
         const f = fPierP || fAbP || (pier && pier.fnd) || (ab && ab.f);
-        if (f && f.kind === "pile") {
-          const isPierSrc = Boolean(fPierP || !(fAbP));
+        const isPierSrc = Boolean(f3dPier || fPierP || !(f3dAb || fAbP));
+        const ovhMm = Math.max(150, Number(liveShpF.pile_edge_overhang_mm || 150));
+        const pDiaMm = clamp(Math.round((Number(isPierSrc ? pObj.pfD : pObj.afD) || (f3d && f3d.Dp) || (f && f.Dp) || 1.2) * 1000), 600, 2200);
+        const defPitchMm = Math.round(3.0 * pDiaMm);
+        const nLong = Math.max(1, Math.round(Number((f3d && f3d.n_long) || (f && (isPierSrc ? Math.min(f.nx || 2, f.ny || 2) : (f.ny || 2))) || 2)));
+        const nTrans = Math.max(1, Math.round(Number((f3d && f3d.n_trans) || (f && (isPierSrc ? Math.max(f.nx || 2, f.ny || 2) : (f.nx || 2))) || 2)));
+        const pitchLongMm = Math.round(Number((f3d && f3d.pitch_long_m) ? f3d.pitch_long_m * 1000 : defPitchMm));
+        const pitchTransMm = Math.round(Number((f3d && f3d.pitch_trans_m) ? f3d.pitch_trans_m * 1000 : defPitchMm));
+        const minPcX = (nLong > 1 ? (nLong - 1) * pitchLongMm : 0) + pDiaMm + 2 * ovhMm;
+        const minPcY = (nTrans > 1 ? (nTrans - 1) * pitchTransMm : 0) + pDiaMm + 2 * ovhMm;
+        let pcXmm = f3d && f3d.cap_w_long_m ? Math.round(f3d.cap_w_long_m * 1000) : minPcX;
+        let pcYmm = f3d && f3d.cap_l_trans_m ? Math.round(f3d.cap_l_trans_m * 1000) : minPcY;
+        if (!f3d && f && f.kind === "pile") {
           const longM = isPierSrc ? Math.min(Number(f.Lx || 5.1), Number(f.Ly || 5.1)) : Number(f.Ly || 5.1);
-          const transM = isPierSrc ? Math.max(Number(f.Lx || 12.0), Number(f.Ly || 12.0)) : Number(f.Lx || 12.0);
-          state.params.pcX = clamp(Math.round(longM * 1000), 2200, 18000);
-          state.params.pcY = clamp(Math.round(transM * 1000), 2800, 24000);
-          state.params.pcD = clamp(Math.round((f.tc || 1.6) * 1000), 1000, 3200);
-          state.params.pileDia = clamp(Math.round((Number(isPierSrc ? pObj.pfD : pObj.afD) || f.Dp || 1.2) * 1000), 600, 2200);
-          state.params.pileLen = clamp(Math.round((Number(isPierSrc ? pObj.pfLen : pObj.afLen) || f.Ltot || f.Le || 16.0) * 1000), 4000, 45000);
+          const transM = isPierSrc ? Math.max(Number(f.Lx || 5.1), Number(f.Ly || 5.1)) : Number(f.Lx || 5.1);
+          pcXmm = Math.max(minPcX, Math.round(longM * 1000));
+          pcYmm = Math.max(minPcY, Math.round(transM * 1000));
         }
+        const pcDmm = Math.round(((f3d && f3d.cap_h_m) || (f && f.tc) || Math.max(1.5, 1.5 * (pDiaMm / 1000))) * 1000);
+        const pLenMm = Math.round((Number(isPierSrc ? pObj.pfLen : pObj.afLen) || (f3d && f3d.pile_len_m) || (f && (f.Ltot || f.Le)) || 12.0) * 1000);
+        const pileCentersMm = [];
+        for (let ix = 0; ix < nLong; ix++) {
+          const ux = nLong > 1 ? (ix - (nLong - 1) / 2) * pitchLongMm : 0;
+          for (let iy = 0; iy < nTrans; iy++) {
+            const vy = nTrans > 1 ? (iy - (nTrans - 1) / 2) * pitchTransMm : 0;
+            pileCentersMm.push([Math.round(ux), Math.round(vy)]);
+          }
+        }
+        state.params.pcX = clamp(pcXmm, 2200, 24000);
+        state.params.pcY = clamp(pcYmm, 2200, 24000);
+        state.params.pcD = clamp(pcDmm, 1000, 3600);
+        state.params.pileDia = pDiaMm;
+        state.params.pileLen = clamp(pLenMm, 4000, 45000);
+        state.params.nLong = nLong;
+        state.params.nTrans = nTrans;
+        state.params.pitchLongMm = pitchLongMm;
+        state.params.pitchTransMm = pitchTransMm;
+        state.params.pileCentersMm = pileCentersMm;
+        state.params.nPiles = pileCentersMm.length;
+        state.params.ovhMm = ovhMm;
       } else if (cid === "abutment" && ab) {
         state.params.abL = clamp(W_mm, 6000, 14000);
         state.params.abH = clamp(Math.round((ab.H || 5.0) * 1000), 2800, 9500);
@@ -1149,7 +1242,16 @@
       concVol = (cgL * cgW * cgD) / 1e9;
       spanOrH = cgL; widthMm = cgW; depthMm = cgD;
     } else if (cid === "pier_rect") {
-      concVol = (p.bx * p.by * p.hz) / 1e9;
+      const lC = Math.max(p.bx || 1400, p.by || 1000), tC = Math.min(p.bx || 1400, p.by || 1000);
+      const rawCwV = String(p.pier_wall_cutwater || p.pierWallCutwater || "none").toLowerCase();
+      let areaRectMm2 = lC * tC;
+      if (rawCwV.includes("semi") || rawCwV.includes("round") || rawCwV.includes("circ") || rawCwV.includes("cutwater")) {
+        areaRectMm2 = Math.max(0, lC - tC) * tC + PI * Math.pow(0.5 * tC, 2);
+      } else if (rawCwV.includes("point") || rawCwV.includes("tri") || rawCwV.includes("prow")) {
+        const noseC = Math.min(0.45 * lC, 0.5 * tC * Math.sqrt(3));
+        areaRectMm2 = Math.max(0, lC - 2 * noseC) * tC + noseC * tC;
+      }
+      concVol = (areaRectMm2 * p.hz) / 1e9;
       spanOrH = p.hz; widthMm = p.bx; depthMm = p.by;
     } else if (cid === "pier_circ") {
       concVol = (PI * Math.pow(p.dia / 2, 2) * p.hz) / 1e9;
@@ -1159,11 +1261,18 @@
       concVol = ((tw * th - 2 * p.cellW * p.cellH) * p.barrel) / 1e9;
       spanOrH = p.barrel; widthMm = tw; depthMm = th;
     } else if (cid === "pier_cap") {
-      concVol = (p.capL * p.capW * p.capD * 0.82) / 1e9;
+      const profV = String(p.pier_cap_profile || "").toLowerCase();
+      const ptV = String(p.pier_type || "").toLowerCase();
+      const fillFac = (profV === "flat" || ptV === "wall") ? 1.0 : 0.82;
+      const stepHV = Math.max(0, Number(p.capStepH || 0));
+      concVol = (p.capL * p.capW * p.capD * fillFac + (stepHV > 10 ? 0.5 * p.capL * p.capW * stepHV : 0)) / 1e9;
       spanOrH = p.capL; widthMm = p.capW; depthMm = p.capD;
     } else if (cid === "pile_cap") {
       const pLen = p.pileLen || 12000;
-      concVol = (p.pcX * p.pcY * p.pcD + 4 * PI * Math.pow((p.pileDia || 1200) / 2, 2) * pLen) / 1e9;
+      const nPilesVol = (Array.isArray(p.pileCentersMm) && p.pileCentersMm.length)
+        ? p.pileCentersMm.length
+        : Math.max(1, Math.round(Number(p.nPiles || ((Number(p.nLong) || 2) * (Number(p.nTrans) || 2)))));
+      concVol = (p.pcX * p.pcY * p.pcD + nPilesVol * PI * Math.pow((p.pileDia || 1200) / 2, 2) * pLen) / 1e9;
       spanOrH = p.pcX; widthMm = p.pcY; depthMm = p.pcD;
     } else if (cid === "open_footing") {
       concVol = ((p.ftX || 4800) * (p.ftY || 8200) * (p.ftD || 1200)) / 1e9;
@@ -1222,10 +1331,13 @@
       const effDia = layer.altDia > 0 ? (layer.dia + layer.altDia) / 2 : layer.dia;
       let count = 1, cutMm = spanOrH - 2 * cov;
 
+      const nPilesFb = (Array.isArray(p.pileCentersMm) && p.pileCentersMm.length)
+        ? p.pileCentersMm.length
+        : Math.max(1, Math.round(Number(p.nPiles || ((Number(p.nLong) || 2) * (Number(p.nTrans) || 2)))));
       if (layer.mode === "count") {
         count = cid === "tbeam_3g" && (layer.role === "main" || layer.role === "curtailed" || layer.role === "top_bar" || layer.role === "skin")
           ? layer.qty * nG
-          : (cid === "pile_cap" && layer.role === "skin" ? layer.qty * 4 : layer.qty);
+          : (cid === "pile_cap" && layer.role === "skin" ? layer.qty * nPilesFb : layer.qty);
       } else {
         const effSp = (layer.role === "tie" || layer.role === "diamond_tie") && state.stirrupZone === "zoned_3" && layer.endPitchMm && layer.midPitchMm
           ? 0.44 * Number(layer.endPitchMm) + 0.56 * Number(layer.midPitchMm)
@@ -1234,7 +1346,7 @@
         const legLoopMult = (layer.role === "tie" && (cid === "tbeam_3g" || cid === "pier_cap")) ? Math.max(1, Math.floor((Number(layer.legs) || 2) / 2)) : 1;
         if (layer.role === "tie" || layer.role === "link" || layer.role === "diamond_tie") {
           if (cid === "pier_circ" && layer.role === "tie" && String(layer.shape || "").startsWith("77")) count = 1;
-          else if (cid === "pile_cap" && layer.role === "tie") count = 4;
+          else if (cid === "pile_cap" && layer.role === "tie") count = nPilesFb;
           else {
             const mult = cid === "tbeam_3g" ? nG * legLoopMult : (cid === "box_2cell" ? 6 : (layer.role === "link" || cid === "pier_cap" ? 2 * legLoopMult : 1));
             count = (Math.floor((spanOrH - 2 * cov) / sp) + 1) * mult;
@@ -2041,10 +2153,53 @@
     } else if (isNativePilePier && (cid === "pier_rect" || cid === "pier_cap" || cid === "pile_cap" || cid === "pile_pier")) {
       addNativePilePierConcrete3D(cDims);
     } else if (cid === "pier_rect") {
-      const bx = p.bx / 1000, by = p.by / 1000, hz = p.hz / 1000;
-      addConcBox(rg, bx, hz, by, 0, hz / 2, 0, concMat);
+      const bx = (p.bx || 1400) / 1000, by = (p.by || 1000) / 1000, hz = (p.hz || 6000) / 1000;
+      const rawCw3 = String(p.pier_wall_cutwater || p.pierWallCutwater || p.cutwater || "none").trim().toLowerCase();
+      const cw3 = (rawCw3.includes("semi") || rawCw3.includes("round") || rawCw3.includes("circ") || rawCw3.includes("cutwater"))
+        ? "semicircular"
+        : ((rawCw3.includes("point") || rawCw3.includes("tri") || rawCw3.includes("60") || rawCw3.includes("prow")) ? "pointed" : "none");
+      if (cw3 === "semicircular" || cw3 === "pointed") {
+        const longIsX = bx >= by;
+        const lConc = Math.max(bx, by), tConc = Math.min(bx, by), rConc = 0.5 * tConc;
+        const to2D = (u, v) => (longIsX ? [u, v] : [v, u]);
+        const pts2 = [];
+        if (cw3 === "semicircular") {
+          const uBodyHalf = Math.max(0, 0.5 * lConc - rConc);
+          const nArc = 16;
+          for (let k = 0; k <= nArc; k++) {
+            const th = -0.5 * Math.PI + (k * Math.PI) / nArc;
+            pts2.push(to2D(uBodyHalf + rConc * Math.cos(th), rConc * Math.sin(th)));
+          }
+          for (let k = 0; k <= nArc; k++) {
+            const th = 0.5 * Math.PI + (k * Math.PI) / nArc;
+            pts2.push(to2D(-uBodyHalf + rConc * Math.cos(th), rConc * Math.sin(th)));
+          }
+        } else {
+          const noseConc = Math.min(0.45 * lConc, rConc * 1.7320508075688772);
+          const hwConc = Math.max(0, 0.5 * lConc - noseConc);
+          [
+            [hwConc, -rConc],
+            [0.5 * lConc, 0],
+            [hwConc, rConc],
+            [-hwConc, rConc],
+            [-0.5 * lConc, 0],
+            [-hwConc, -rConc],
+          ].forEach(([u, v]) => pts2.push(to2D(u, v)));
+        }
+        const cwShape = new THREE.Shape();
+        pts2.forEach(([sx, sy], idx) => {
+          if (idx === 0) cwShape.moveTo(sx, sy);
+          else cwShape.lineTo(sx, sy);
+        });
+        cwShape.closePath();
+        const cwGeo = new THREE.ExtrudeGeometry(cwShape, { depth: hz, bevelEnabled: false });
+        cwGeo.rotateX(-Math.PI / 2);
+        addConcMesh(cwGeo, 0, 0, 0, true);
+      } else {
+        addConcBox(rg, bx, hz, by, 0, hz / 2, 0, concMat);
+      }
       threeCtx.target.set(0, hz / 2, 0);
-      idealRadius = Math.max(6.5, hz * 1.45);
+      idealRadius = Math.max(6.5, Math.max(bx, by, hz) * 1.35);
     } else if (cid === "pier_circ") {
       const r = p.dia / 2000, hz = p.hz / 1000;
       addConcMesh(new THREE.CylinderGeometry(r, r, hz, 32), 0, hz / 2, 0, false);
@@ -2172,33 +2327,125 @@
       threeCtx.target.set(0, H / 2, 0);
       idealRadius = Math.max(11.5, W * 1.25);
     } else if (cid === "pier_cap") {
-      // Tapered Hammerhead Pier Cap + Top Bearing Pedestals (12-16 ASTRA PIER DXF)
-      const L = p.capL / 1000, W = p.capW / 1000, D = p.capD / 1000;
+      // K-258: True flat / chamfered / curved / stepped pier cap concrete matching rebar_spray_engine.js 1:1!
+      const L = (p.capL || 8500) / 1000, W = (p.capW || 2100) / 1000, D = (p.capD || 1600) / 1000;
+      const stepH = Math.max(0, Number(p.capStepH || 0) / 1000);
+      const isStepped = stepH > 0.01;
+      const isLeftStep = String(p.stepSide || "right").trim().toLowerCase() === "left";
+      const rawProf3 = String(p.pier_cap_profile || p.pierCapProfile || "").trim().toLowerCase();
+      const rawPt3 = String(p.pier_type || p.pierType || "").trim().toLowerCase();
+      const capProf3 = rawProf3 === "flat"
+        ? "flat"
+        : ((rawProf3 === "curved" || rawProf3 === "hammer")
+          ? (rawPt3 === "wall" ? "flat" : "curved")
+          : (rawProf3 === "chamfered"
+            ? (rawPt3 === "wall" ? "flat" : "chamfered")
+            : (rawPt3 === "wall" ? "flat" : "chamfered")));
       const dTip = Math.max(0.75, 0.52 * D), rHalf = 0.22 * L;
-      const shape = new THREE.Shape();
-      shape.moveTo(-L / 2, D); shape.lineTo(L / 2, D); shape.lineTo(L / 2, D - dTip);
-      shape.lineTo(rHalf, 0); shape.lineTo(-rHalf, 0); shape.lineTo(-L / 2, D - dTip); shape.closePath();
-      const exGeo = new THREE.ExtrudeGeometry(shape, { depth: W, bevelEnabled: false });
-      exGeo.translate(0, 0, -W / 2);
-      addConcMesh(exGeo, 0, 0, 0, true);
-      // 4 Bearing Pedestals (h = 250 mm above cap top D) for girder seats
-      const nPed = L >= 7.5 ? 4 : 3;
-      const pedH = 0.25, pedW = 0.65, pedL = Math.min(0.65, W * 0.34);
-      const spPed = (L - 1.5) / Math.max(1, nPed - 1);
-      for (let pi = 0; pi < nPed; pi++) {
-        const px = -0.5 * (nPed - 1) * spPed + pi * spPed;
-        addConcBox(rg, pedW, pedH, pedL, px, D + pedH / 2, 0, concMat);
+      const makeCapShape = topY => {
+        const sh = new THREE.Shape();
+        sh.moveTo(-L / 2, topY);
+        sh.lineTo(L / 2, topY);
+        if (capProf3 === "flat") {
+          sh.lineTo(L / 2, 0);
+          sh.lineTo(-L / 2, 0);
+        } else if (capProf3 === "curved") {
+          const nCurve = 12;
+          for (let k = 0; k <= nCurve; k++) {
+            const frac = 1 - k / nCurve;
+            const x = rHalf + frac * (0.5 * L - rHalf);
+            const ySof = Math.sqrt(Math.max(0, 1 - (1 - frac) * (1 - frac))) * (D - dTip);
+            sh.lineTo(x, ySof);
+          }
+          sh.lineTo(-rHalf, 0);
+          for (let k = 1; k <= nCurve; k++) {
+            const frac = k / nCurve;
+            const x = -(rHalf + frac * (0.5 * L - rHalf));
+            const ySof = Math.sqrt(Math.max(0, 1 - (1 - frac) * (1 - frac))) * (D - dTip);
+            sh.lineTo(x, ySof);
+          }
+        } else {
+          sh.lineTo(L / 2, D - dTip);
+          sh.lineTo(rHalf, 0);
+          sh.lineTo(-rHalf, 0);
+          sh.lineTo(-L / 2, D - dTip);
+        }
+        sh.closePath();
+        return sh;
+      };
+      if (isStepped) {
+        const lowGeo = new THREE.ExtrudeGeometry(makeCapShape(D), { depth: W * 0.5, bevelEnabled: false });
+        lowGeo.translate(0, 0, isLeftStep ? 0 : -W * 0.5);
+        addConcMesh(lowGeo, 0, 0, 0, true);
+        const hiGeo = new THREE.ExtrudeGeometry(makeCapShape(D + stepH), { depth: W * 0.5, bevelEnabled: false });
+        hiGeo.translate(0, 0, isLeftStep ? -W * 0.5 : 0);
+        addConcMesh(hiGeo, 0, 0, 0, true);
+      } else {
+        const exGeo = new THREE.ExtrudeGeometry(makeCapShape(D), { depth: W, bevelEnabled: false });
+        exGeo.translate(0, 0, -W / 2);
+        addConcMesh(exGeo, 0, 0, 0, true);
       }
-      threeCtx.target.set(0, D / 2 + 0.1, 0);
+      // Bearing Pedestals (single row or twin stepped rows matching rebar_spray_engine.js 1:1!)
+      const nPed = L >= 7.5 ? 4 : 3;
+      const pedW = Math.max(0.25, Number(p.pedW || 650) / 1000);
+      const pedHL = Math.max(0.12, Number(p.pedHL != null ? p.pedHL : (p.pedH || 250)) / 1000);
+      const pedHR = Math.max(0.12, Number(p.pedHR != null ? p.pedHR : (p.pedH || 250)) / 1000);
+      const twinOffM = Math.max(0, Number(p.pierTwinOff || 0) / 1000);
+      const spPed = (L - 1.5) / Math.max(1, nPed - 1);
+      if (isStepped || twinOffM > 0.01) {
+        const pedL = Math.min(0.60, Math.max(0.28, 0.44 * W - 0.12));
+        let effTwin = twinOffM > 0.01 ? twinOffM : Math.min(0.28 * W, Math.max(0.35, 0.25 * W));
+        effTwin = Math.min(effTwin, Math.max(0.5 * pedL + 0.04, 0.5 * W - 0.5 * pedL - 0.06));
+        const dLeft = isLeftStep ? (D + stepH) : D;
+        const dRight = isLeftStep ? D : (D + stepH);
+        for (let pi = 0; pi < nPed; pi++) {
+          const px = -0.5 * (nPed - 1) * spPed + pi * spPed;
+          addConcBox(rg, pedW, pedHL, pedL, px, dLeft + pedHL / 2, -effTwin, concMat);
+          addConcBox(rg, pedW, pedHR, pedL, px, dRight + pedHR / 2, +effTwin, concMat);
+        }
+      } else {
+        const pedL = Math.min(0.65, W * 0.34);
+        for (let pi = 0; pi < nPed; pi++) {
+          const px = -0.5 * (nPed - 1) * spPed + pi * spPed;
+          addConcBox(rg, pedW, pedHL, pedL, px, D + pedHL / 2, 0, concMat);
+        }
+      }
+      threeCtx.target.set(0, (D + stepH * 0.5) / 2 + 0.1, 0);
       idealRadius = Math.max(8.5, L * 1.15);
     } else if (cid === "pile_cap") {
-      const lx = p.pcX / 1000, ly = p.pcY / 1000, d = p.pcD / 1000, dp = (p.pileDia || 1200) / 1000;
+      // K-258: Exact multi-pile grid at 3.0*Dp (3600 mm c/c for Dp=1200), 150 mm outer edge & 75 mm pile embedment!
+      const lx = (p.pcX || 5100) / 1000, ly = (p.pcY || 5100) / 1000, d = (p.pcD || 1800) / 1000, dp = (p.pileDia || 1200) / 1000;
       const pLen = pLenPileCap;
       addConcBox(rg, lx, d, ly, 0, pLen + d / 2, 0, concMat);
-      const pOffX = Math.min(1.25 * dp, lx / 2 - 0.85 * dp);
-      const pOffZ = Math.min(1.25 * dp, ly / 2 - 0.85 * dp);
-      [[-pOffX, -pOffZ], [pOffX, -pOffZ], [-pOffX, pOffZ], [pOffX, pOffZ]].forEach(([px, pz]) => {
-        addConcMesh(new THREE.CylinderGeometry(dp / 2, dp / 2, pLen + 0.15, 24), px, (pLen + 0.15) / 2, pz, false);
+      let pileCentersM = [];
+      if (Array.isArray(p.pileCentersMm) && p.pileCentersMm.length) {
+        pileCentersM = p.pileCentersMm.map(c => [Number(c[0]) / 1000, Number(c[1]) / 1000]);
+      } else if (Number(p.nLong) >= 1 || Number(p.nTrans) >= 1) {
+        const nL = Math.max(1, Math.round(Number(p.nLong || 2)));
+        const nT = Math.max(1, Math.round(Number(p.nTrans || 2)));
+        const ovhM = Math.max(0.15, Number(p.ovhMm || p.pileOvhMm || 150) / 1000);
+        const edgeM = 0.5 * dp + ovhM;
+        const pLm = nL > 1 ? Math.min(Number(p.pitchLongMm || (3.0 * dp * 1000)) / 1000, Math.max(dp, (lx - 2 * edgeM) / (nL - 1))) : 0;
+        const pTm = nT > 1 ? Math.min(Number(p.pitchTransMm || (3.0 * dp * 1000)) / 1000, Math.max(dp, (ly - 2 * edgeM) / (nT - 1))) : 0;
+        for (let ix = 0; ix < nL; ix++) {
+          const px = nL > 1 ? (ix - (nL - 1) / 2) * pLm : 0;
+          for (let iy = 0; iy < nT; iy++) {
+            const pz = nT > 1 ? (iy - (nT - 1) / 2) * pTm : 0;
+            pileCentersM.push([px, pz]);
+          }
+        }
+      } else {
+        const ovhM = Math.max(0.15, Number(p.ovhMm || p.pileOvhMm || 150) / 1000);
+        const edgeM = 0.5 * dp + ovhM;
+        const pOffX = Math.max(0, Math.min(1.5 * dp, lx / 2 - edgeM));
+        const pOffZ = Math.max(0, Math.min(1.5 * dp, ly / 2 - edgeM));
+        const xs = pOffX < 0.65 * dp ? [0] : [-pOffX, +pOffX];
+        const zs = pOffZ < 0.65 * dp ? [0] : [-pOffZ, +pOffZ];
+        zs.forEach(pz => xs.forEach(px => pileCentersM.push([px, pz])));
+      }
+      const embedM = 0.075; // IRC:78 75 mm concrete pile embedment into pile-cap soffit
+      pileCentersM.forEach(([px, pz]) => {
+        addConcMesh(new THREE.CylinderGeometry(dp / 2, dp / 2, pLen + embedM, 24), px, (pLen + embedM) / 2, pz, false);
       });
       threeCtx.target.set(0, pLen * 0.75, 0);
       idealRadius = Math.max(9.5, Math.max(lx, ly) * 1.6);
@@ -3956,81 +4203,121 @@
         </button>`).join("");
     }
 
-    // 2. Built-In Bar-Arrangement Catalog (53 Templates across 13 Components) + Custom/AI Templates
+    // 2. Single Canonical Active Default Template + User Saved Custom Templates (K-258)
     const compRep = getComponentReport(state.activeBridgeComp, rep, r, pObj, state.activeComp);
     const curDefId = (window.DL_REBAR && window.DL_REBAR.getDefaultTemplateForComp)
       ? window.DL_REBAR.getDefaultTemplateForComp(state.activeBridgeComp)
       : "";
-    let templatesHtml = "";
-    if (compRep && Array.isArray(compRep.ranked)) {
-      const isAuto = compRep.mode === "auto";
-      templatesHtml += `
-        <div class="dl-rs-tpl-card ${isAuto ? "on" : ""}" data-rs-set-auto="${state.activeBridgeComp}" style="padding:8px 10px">
+    const visibleRaw = (window.DL_REBAR && typeof window.DL_REBAR.getVisibleTemplatesForComponent === "function")
+      ? (window.DL_REBAR.getVisibleTemplatesForComponent(state.activeBridgeComp, state.activeComp, { P: pObj, res: r, params: state.params }) || [])
+      : ((compRep && Array.isArray(compRep.ranked)) ? compRep.ranked.slice(0, 1) : []);
+    const rankedById = new Map(((compRep && compRep.ranked) || []).map(x => [String(x.id), x]));
+    const visibleItems = visibleRaw.map(t => {
+      const rk = rankedById.get(String(t.id));
+      if (rk) {
+        return {
+          ...rk,
+          _isActiveDefault: Boolean(t._isActiveDefault),
+          isLegacyPinnedDefault: Boolean(t.isLegacyPinnedDefault),
+          legacyBadge: t.legacyBadge || "",
+        };
+      }
+      const liveSp = _liveSprayWeightForTemplate(t, state.activeComp, state.params);
+      return {
+        ...t,
+        liveSpray: liveSp,
+        ev: { weightKg: liveSp ? liveSp.weightKg : 0 },
+        _isActiveDefault: Boolean(t._isActiveDefault),
+        isLegacyPinnedDefault: Boolean(t.isLegacyPinnedDefault),
+        legacyBadge: t.legacyBadge || "",
+      };
+    });
+    const activeDefaultItem = visibleItems.find(x => x._isActiveDefault && !x.custom) || visibleItems.find(x => !x.custom && !x.isLegacyPinnedDefault) || null;
+    const legacyPinnedItems = visibleItems.filter(x => x.isLegacyPinnedDefault && !x.custom);
+    const customSavedItems = visibleItems.filter(x => Boolean(x.custom));
+    const visibleTplCount = visibleItems.length;
+
+    const cfgActiveNow = pObj && pObj.rebarTplCfg && pObj.rebarTplCfg[state.activeBridgeComp];
+    const hasLiveEditsNow = Boolean(cfgActiveNow && cfgActiveNow.liveStudioState && cfgActiveNow.liveStudioState.activeComp === state.activeComp);
+    const activeInVisible = Boolean(state.activeTemplateId && visibleItems.some(x => x.id === state.activeTemplateId));
+    const chosenInVisible = Boolean(compRep && compRep.chosenTpl && visibleItems.some(x => x.id === compRep.chosenTpl.id));
+    const effectiveActiveId = activeInVisible
+      ? state.activeTemplateId
+      : (chosenInVisible ? compRep.chosenTpl.id : (activeDefaultItem ? activeDefaultItem.id : (visibleItems[0] ? visibleItems[0].id : "")));
+    const isUsingCustomOrEdited = Boolean(
+      hasLiveEditsNow ||
+      (activeDefaultItem && effectiveActiveId && effectiveActiveId !== activeDefaultItem.id) ||
+      (curDefId && activeDefaultItem && curDefId !== activeDefaultItem.id) ||
+      (compRep && compRep.mode === "auto_optimized")
+    );
+
+    const renderTplCardHtml = (rk, kind) => {
+      const isChosen = Boolean(effectiveActiveId && effectiveActiveId === rk.id);
+      const isNew = state.lastCreatedTplId && state.lastCreatedTplId === rk.id;
+      const isDef = Boolean(
+        (kind === "primary" && (!curDefId || curDefId === rk.id)) ||
+        (curDefId && curDefId === rk.id)
+      );
+      const spInfo = rk.liveSpray || null;
+      const wtDisp = spInfo ? `${spInfo.weightKg.toLocaleString()} kg` : (rk.ev && rk.ev.weightKg ? `${(rk.ev.weightKg / 1000).toFixed(2)} MT` : "");
+      const fullNm = String(rk.name || "");
+      const headNm = fullNm.includes("—") ? fullNm.split("—")[0].trim() : fullNm;
+      const shortNm = headNm.replace(/\s*\[[^\]]+\]\s*/g, "").trim().slice(0, 42);
+      const badgeHtml = kind === "primary"
+        ? `<div style="margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+             <span style="display:inline-block;padding:2px 7px;border-radius:4px;font-size:var(--dl-fs-micro,11px);font-weight:800;background:var(--amberSoft,#fef3c7);color:var(--amber,#92400e);border:1px solid var(--amber,#f59e0b)">★ Active Default · Shape-Synced 3D + 2D</span>
+           </div>`
+        : (kind === "legacy"
+          ? `<div style="margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+               <span style="display:inline-block;padding:2px 7px;border-radius:4px;font-size:var(--dl-fs-micro,11px);font-weight:800;background:var(--bg,var(--paper,#f1f5f9));color:var(--muted,var(--ink2,#475569));border:1px solid var(--border,var(--line,#cbd5e1))">(Legacy Project Default)</span>
+             </div>`
+          : `<div style="margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+               <span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:var(--dl-fs-micro,11px);font-weight:800;background:var(--greenSoft,#ecfdf5);color:var(--green,#047857);border:1px solid var(--green,#6ee7b7)">💾 Custom Template</span>
+             </div>`);
+      return `
+        <div class="dl-rs-tpl-card ${isChosen ? "on" : ""} ${isNew ? "is-new" : ""}" data-rs-pick-tpl="${esc(rk.id)}" data-rs-pick-comp="${esc(state.activeBridgeComp)}" title="${esc(fullNm)}" style="padding:8px 10px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-            <b style="font-size:12px">⚡ Auto Economical</b>
-            ${isAuto ? `<span class="dl-rs-pill">Active</span>` : ""}
+            <div style="font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a));overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+              <span style="font-family:var(--mono,monospace);font-size:var(--dl-fs-label,12px);color:#0284c7;margin-right:4px">${esc(rk.id)}</span>${esc(shortNm)}
+            </div>
+            ${wtDisp ? `<b style="font-family:var(--mono,monospace);font-size:var(--dl-fs-label,12px);color:var(--green);flex-shrink:0">${esc(wtDisp)}</b>` : ""}
+          </div>
+          ${badgeHtml}
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:5px">
+            <span style="font-family:var(--mono,monospace);font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">${esc(rk.concreteGrade || state.concreteGrade || "M35")} · Cov ${rk.cover || state.cover}mm</span>
+            <div style="display:inline-flex;gap:4px;align-items:center">
+              ${isChosen ? `<span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:var(--dl-fs-micro,11px);font-weight:800;background:var(--green,#059669);color:var(--green-ink,#ffffff)">✓ Active</span>` : ""}
+              ${kind !== "primary" ? `
+                <button type="button" class="dl-rs-btn dl-rs-btn-star ${isDef ? "is-def" : ""}" style="height:var(--dl-ctl-h-sm,28px);padding:0 8px;font-size:var(--dl-fs-label,12px)" data-rs-star-def="${esc(rk.id)}" data-rs-star-comp="${esc(state.activeBridgeComp)}" title="${isDef ? "Currently pinned as Default Template" : "Pin as Default Template"}">
+                  ${isDef ? "★ DEFAULT" : "Set Default"}
+                </button>` : ""}
+              ${rk.custom ? `<button type="button" class="dl-rs-btn" style="height:var(--dl-ctl-h-sm,28px);padding:0 7px;font-size:var(--dl-fs-label,12px);color:var(--red,#dc2626)" data-rs-del-tpl="${esc(rk.id)}" title="Delete custom template">✕</button>` : ""}
+            </div>
           </div>
         </div>`;
+    };
 
-      const activeInList = Boolean(state.activeTemplateId && compRep.ranked.some(x => x.id === state.activeTemplateId));
-      const chosenInList = Boolean(compRep.chosenTpl && compRep.ranked.some(x => x.id === compRep.chosenTpl.id));
-      const effectiveActiveId = activeInList
-        ? state.activeTemplateId
-        : (chosenInList ? compRep.chosenTpl.id : (compRep.ranked[0] ? compRep.ranked[0].id : ""));
-      const curDefInList = Boolean(curDefId && compRep.ranked.some(x => x.id === curDefId));
-      const sortedRanked = compRep.ranked.slice().sort((a, b) => {
-        const aAct = effectiveActiveId && a.id === effectiveActiveId ? 1 : 0;
-        const bAct = effectiveActiveId && b.id === effectiveActiveId ? 1 : 0;
-        if (aAct !== bAct) return bAct - aAct;
-        const aDef = (a.isDefault || (curDefInList && curDefId === a.id)) ? 1 : 0;
-        const bDef = (b.isDefault || (curDefInList && curDefId === b.id)) ? 1 : 0;
-        if (aDef !== bDef) return bDef - aDef;
-        const a15 = Array.isArray(a.lspSheetIds) && a.lspSheetIds.length > 0 ? 1 : 0;
-        const b15 = Array.isArray(b.lspSheetIds) && b.lspSheetIds.length > 0 ? 1 : 0;
-        if (a15 !== b15) return b15 - a15;
-        return 0;
-      });
-      templatesHtml += sortedRanked.map(rk => {
-        const isChosen = Boolean(effectiveActiveId && effectiveActiveId === rk.id);
-        const isNew = state.lastCreatedTplId && state.lastCreatedTplId === rk.id;
-        const isDef = Boolean(rk.isDefault || (curDefInList && curDefId === rk.id));
-        const spInfo = rk.liveSpray || null;
-        const wtDisp = spInfo ? `${spInfo.weightKg.toLocaleString()} kg` : `${(rk.ev.weightKg / 1000).toFixed(2)} MT`;
-        const fullNm = String(rk.name || "");
-        const headNm = fullNm.includes("—") ? fullNm.split("—")[0].trim() : fullNm;
-        const shortNm = headNm.replace(/\s*\[[^\]]+\]\s*/g, "").trim().slice(0, 38);
-        const sheets = Array.isArray(rk.lspSheetIds) ? rk.lspSheetIds : [];
-        const lspFiles = Array.isArray(rk.linkedLspTemplates) ? rk.linkedLspTemplates : [];
-        const sampleBadgeHtml = sheets.length > 0
-          ? `<div style="margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap" title="Linked 15-Sheet Sample .LSP: ${esc(lspFiles.join(", "))}">
-               <span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:var(--dl-fs-micro,11px);font-weight:800;background:var(--bg,var(--paper,#eef2ff));color:var(--text,var(--ink,#3730a3));border:1px solid var(--border,var(--line,#a5b4fc))">📐 15-Sheet · ${esc(sheets.join("/"))}</span>
-             </div>`
-          : (rk.isBuiltinStd
-            ? `<div style="margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">
-                 <span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:var(--dl-fs-micro,11px);font-weight:800;background:var(--bg,var(--paper,#e0f2fe));color:#0369a1;border:1px solid var(--border,var(--line,#7dd3fc))">📘 IRC Standard</span>
-               </div>`
-            : "");
-        return `
-          <div class="dl-rs-tpl-card ${isChosen ? "on" : ""} ${isNew ? "is-new" : ""}" data-rs-pick-tpl="${esc(rk.id)}" data-rs-pick-comp="${esc(state.activeBridgeComp)}" title="${esc(fullNm)}" style="padding:8px 10px">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-              <div style="font-size:var(--dl-fs-label,12px);font-weight:700;color:var(--text,var(--ink,#0f172a));overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
-                <span style="font-family:var(--mono,monospace);font-size:var(--dl-fs-label,12px);color:#0284c7;margin-right:4px">${esc(rk.id)}</span>${esc(shortNm)}
-              </div>
-              <b style="font-family:var(--mono,monospace);font-size:var(--dl-fs-label,12px);color:var(--green);flex-shrink:0">${esc(wtDisp)}</b>
-            </div>
-            ${sampleBadgeHtml}
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:5px">
-              <span style="font-family:var(--mono,monospace);font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#475569))">${esc(rk.concreteGrade || "M40")} · Cov ${rk.cover || state.cover}mm</span>
-              <div style="display:inline-flex;gap:4px;align-items:center">
-                ${isChosen ? `<span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:var(--dl-fs-micro,11px);font-weight:800;background:var(--green,#059669);color:var(--green-ink,#ffffff)">✓ Active</span>` : ""}
-                <button type="button" class="dl-rs-btn dl-rs-btn-star ${isDef ? "is-def" : ""}" style="height:var(--dl-ctl-h-sm,28px);padding:0 8px;font-size:var(--dl-fs-label,12px)" data-rs-star-def="${esc(rk.id)}" data-rs-star-comp="${esc(state.activeBridgeComp)}" title="${isDef ? "Currently set as Default Template for this component" : "Click to set this template as Default"}">
-                  ${isDef ? "★ DEFAULT" : "Set Default"}
-                </button>
-                ${rk.custom ? `<button type="button" class="dl-rs-btn" style="height:var(--dl-ctl-h-sm,28px);padding:0 7px;font-size:var(--dl-fs-label,12px);color:var(--red,#dc2626)" data-rs-del-tpl="${esc(rk.id)}" title="Delete">✕</button>` : ""}
-              </div>
-            </div>
-          </div>`;
-      }).join("");
+    let templatesHtml = "";
+    if (activeDefaultItem) {
+      templatesHtml += renderTplCardHtml(activeDefaultItem, "primary");
+    }
+    legacyPinnedItems.forEach(leg => {
+      templatesHtml += renderTplCardHtml(leg, "legacy");
+    });
+    templatesHtml += `
+      <div style="display:flex;flex-direction:column;gap:5px;margin:6px 0">
+        <button type="button" class="dl-rs-btn dl-rs-btn-pri" id="rs-btn-save-custom-tpl" style="width:100%;justify-content:center;font-weight:700" title="Save current edited bar arrangement as a reusable Custom Template (never overwrites built-in defaults)">💾 Save as Custom Template</button>
+        ${isUsingCustomOrEdited ? `<button type="button" class="dl-rs-btn" id="rs-btn-reset-active-def" style="width:100%;justify-content:center;border-color:var(--amber,#d97706);color:var(--amber,#92400e);background:var(--amberSoft,#fffbeb);font-weight:700" title="Clear edits / custom selection and restore the canonical shape-synced Active Default">↺ Reset to Active Default</button>` : ""}
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;margin:8px 0 4px;font-size:var(--dl-fs-micro,11px);font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted,var(--ink2,#64748b))">
+        <span style="flex:1;height:1px;background:var(--border,var(--line,#e2e8f0))"></span>
+        <span>Saved Custom Templates (${customSavedItems.length})</span>
+        <span style="flex:1;height:1px;background:var(--border,var(--line,#e2e8f0))"></span>
+      </div>`;
+    if (customSavedItems.length) {
+      templatesHtml += customSavedItems.map(ct => renderTplCardHtml(ct, "custom")).join("");
+    } else {
+      templatesHtml += `<div style="padding:8px 10px;border:1px dashed var(--border,var(--line,#cbd5e1));border-radius:8px;font-size:var(--dl-fs-label,12px);color:var(--muted,var(--ink2,#64748b));text-align:center">No custom templates saved yet. Edit bars or use Mouse Bar Editor, then click <b>💾 Save as Custom Template</b>.</div>`;
     }
 
     // 3. Build / Edit (`Bar Line + Array Path + Gap`) Tab
@@ -4244,7 +4531,7 @@
           <div class="dl-rs-comp-list">${compCardsHtml}</div>
 
           <div class="dl-rs-sec-hdr" style="margin-top:8px">
-            <span>Templates (${compRep ? compRep.ranked.length : 1})</span>
+            <span>Active Template${customSavedItems.length ? ` (+${customSavedItems.length} Custom)` : ""}</span>
           </div>
 
           <div class="dl-rs-scroll" id="rs-scroll-templates">
@@ -5367,6 +5654,7 @@
             P: pObj,
             active_run: activeRun || {},
             studio_overrides: studioOverrides,
+            check_extra_fos: (window.DL_CHECK_EXTRA_FOS && typeof window.DL_CHECK_EXTRA_FOS.getMap === "function") ? window.DL_CHECK_EXTRA_FOS.getMap() : {},
           }),
         });
         const data = await r.json();
@@ -5399,7 +5687,7 @@
         notify("⏳ Re-checking " + row.mark + " against IRC / IS codes...");
         const pObj = (typeof P !== "undefined" && P) ? P : {};
         const activeRun = (window.DL_MIDAS && typeof window.DL_MIDAS.getActiveRun === "function") ? window.DL_MIDAS.getActiveRun() : null;
-        const pvRes = await fetch("/api/rebar-studio/preview-bar-change", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: pObj, active_run: activeRun || {}, change: { component: row.component, bridge_component: row.bridge_component, layer_id: row.layer_id, mark: row.mark }, manual }) });
+        const pvRes = await fetch("/api/rebar-studio/preview-bar-change", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ P: pObj, active_run: activeRun || {}, change: { component: row.component, bridge_component: row.bridge_component, layer_id: row.layer_id, mark: row.mark }, manual, check_extra_fos: (window.DL_CHECK_EXTRA_FOS && typeof window.DL_CHECK_EXTRA_FOS.getMap === "function") ? window.DL_CHECK_EXTRA_FOS.getMap() : {} }) });
         const pv = await pvRes.json();
         if (!pv.ok) throw new Error(pv.detail || "preview failed");
         const wl = (pv.warnings || []).map(w => (w.severity === "error" ? "⛔ " : "⚠ ") + w.code + ": " + w.message + " [" + (w.clause || "") + "]").join("\n");
@@ -5799,6 +6087,44 @@
         notify(nextId ? "★ Set as Default Template! Synced to Main 3D Bridge View & 3D Handover Pack." : "Cleared ★ Default Template (reverted to Auto Economical).");
       };
     });
+
+    const saveCustomTplBtn = tb.querySelector("#rs-btn-save-custom-tpl");
+    if (saveCustomTplBtn) {
+      saveCustomTplBtn.onclick = () => {
+        const compDefNow = COMPONENTS[state.activeComp] || { short: state.activeComp };
+        const suggested = state.manualSaveName || `${compDefNow.short} Custom (${state.activeTemplateId || "Edited"})`;
+        const entered = typeof window.prompt === "function"
+          ? window.prompt("Save current rebar arrangement as a Custom Template (built-in Active Default stays untouched):", suggested)
+          : suggested;
+        if (entered === null) return;
+        const cleanNm = String(entered || "").trim() || suggested;
+        state.manualSaveName = cleanNm;
+        saveCurrentManualArrangementAsTemplate(cleanNm, false);
+      };
+    }
+
+    const resetActiveDefBtn = tb.querySelector("#rs-btn-reset-active-def");
+    if (resetActiveDefBtn) {
+      resetActiveDefBtn.onclick = async () => {
+        const ck = state.activeBridgeComp;
+        const { P: pObj } = getBridgeCtx();
+        if (pObj && pObj.rebarTplCfg && ck) {
+          delete pObj.rebarTplCfg[ck];
+        }
+        if (window.DL_REBAR && typeof window.DL_REBAR.setDefaultTemplate === "function") {
+          window.DL_REBAR.setDefaultTemplate(ck, "", false);
+        }
+        if (window.DL_REBAR && typeof window.DL_REBAR.clearAutoOptimized === "function") {
+          try { await window.DL_REBAR.clearAutoOptimized(ck); } catch (_) {}
+        }
+        state.activeTemplateId = "";
+        state.segmentAstResult = null;
+        loadBridgeComponentAndTemplate(ck, state.activeComp);
+        syncBridgeStateQuietly(true);
+        rerenderTabbody();
+        notify("↺ Restored canonical Shape-Synced Active Default template.");
+      };
+    }
 
     tb.querySelectorAll("[data-rs-del-tpl]").forEach(btn => {
       btn.onclick = e => {

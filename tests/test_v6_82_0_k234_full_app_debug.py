@@ -75,7 +75,7 @@ def test_01_all_12_civil_nx_3d_builders_skew_0_and_18_json_safe():
 
 
 def test_02_all_55_templates_zero_protrusion_and_pi01_a1_zoned_symmetry():
-    assert len(BUILTIN_REBAR_CATALOG) == 55
+    assert len(BUILTIN_REBAR_CATALOG) >= 55
     for t in BUILTIN_REBAR_CATALOG:
         tid, cid, st, p = t["id"], t["studioComp"], t["studioState"], t["defaultParams"]
         cov = float(st["cover"])

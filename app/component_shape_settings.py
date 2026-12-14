@@ -324,9 +324,9 @@ def resolve_pile_code_geometry(
     Single source of truth shared across Civil NX, GAD, GFC, Component CAD, 3D DXF & Design Reports:
       - IRC:78 Cl. 709.3.3 / IS:2911 Cl. 6.6.2: Minimum pile c/c spacing `s_min = 3.0D` in soil (`3600 mm` for Ø1200),
         `2.5D` strictly limited to end-bearing piles socketed in rock.
-      - IRC:78 Cl. 709.5.1: Minimum `150 mm` clear overhang past outer face of outer pile (`edge_mm` rounded up to 50 mm:
-        `650 mm` for Ø1000, `750 mm` for Ø1200 @ 150 mm ovh, `900 mm` for Ø1200 @ 300 mm ovh, `950 mm` for Ø1500, `1250 mm` for Ø2000).
-      - IRC:78 Cl. 709.5.4: Minimum pile cap thickness `tc_min = max(1500 mm, 1.5D)`.
+      - IRC:78 Cl. 709.5.1: Minimum `150 mm` clear overhang past outer face of outer pile (`edge_mm = 0.5*D + ovh_mm`:
+        `650 mm` for Ø1000, `750 mm` for Ø1200 @ 150 mm ovh, `900 mm` for Ø1200 @ 300 mm ovh, `900 mm` for Ø1500, `1150 mm` for Ø2000).
+      - IRC:78 Cl. 709.5.4: Minimum pile cap thickness `tc_min = max(1200 mm, 1.5D)` (`1800 mm` for Ø1200).
       - IRC:78 Cl. 709.4 & 709.5.2 / IS:2911 Cl. 6.12.7 / IRC:112 Table 14.2: `75 mm` clear cover in piles & earth-contact cap,
         `75 mm` pile head concrete embedment into pile cap.
     """
@@ -343,13 +343,12 @@ def resolve_pile_code_geometry(
     s_trans_mm = round(max(s_min_mm, float(custom_sp_trans_mm)), 1) if float(custom_sp_trans_mm or 0.0) > 0.0 else s_code_mm
 
     ovh_min_mm = max(150.0, float(overhang_mm if (overhang_mm is not None and float(overhang_mm) > 0.0) else 150.0))
-    edge_raw_mm = max(0.5 * d_mm + ovh_min_mm, 0.625 * d_mm)
-    edge_mm = float(math.ceil(edge_raw_mm / 50.0 - 1e-9) * 50)
+    edge_mm = round(0.5 * d_mm + ovh_min_mm, 1)
     clear_ovh_mm = round(edge_mm - 0.5 * d_mm, 1)
 
     nl = max(1, int(n_long or 1))
     nt = max(1, int(n_trans or 1))
-    tc_min_mm = round(max(1500.0, 1.5 * d_mm), 1)
+    tc_min_mm = round(max(1200.0, 1.5 * d_mm), 1)
     cap_w_min_mm = round((nl - 1) * s_long_mm + 2.0 * edge_mm, 1)
     cap_l_min_mm = round((nt - 1) * s_trans_mm + 2.0 * edge_mm, 1)
 
@@ -1101,7 +1100,7 @@ def resolve_live_foundation_dims(
     elif dia_from_legacy >= 600.0:
         pile_dia_mm = dia_from_legacy
     else:
-        pile_dia_mm = 1000.0 if is_abut else 1200.0
+        pile_dia_mm = 1200.0
     pile_dia_mm = round(max(600.0, min(2500.0, pile_dia_mm)))
 
     # 2. Pile Grid (n_long, n_trans) & Pitch (mm) — explicit P.pfNl/Nt/N beats stale geometry_3d!

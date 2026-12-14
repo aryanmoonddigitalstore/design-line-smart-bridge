@@ -1692,22 +1692,33 @@ def _point_concrete_defect_mm(cid: str, params: dict[str, Any], cov: float, pt: 
 
     if cid == "pier_cap":
         L_c, W_c, D_c = float(params.get("capL", 8500)), float(params.get("capW", 2100)), float(params.get("capD", 1600))
+        step_h = max(0.0, float(params.get("capStepH", 0) or 0.0))
+        step_side = str(params.get("stepSide") or "left").strip().lower()
+        # Stepped pier cap (K-250 / PC-05): high side rises by +capStepH (plus minor step-riser tolerance near y=0)
+        on_high_side = (y <= 60.0) if step_side == "left" else (y >= -60.0)
+        z_top_local = D_c + (step_h if (step_h > 0.0 and on_high_side) else 0.0)
         D_tip = max(750.0, 0.52 * D_c)
         root_half = 0.22 * L_c
         ax = abs(x)
         z_sof = 0.0 if ax <= root_half else min(1.0, (ax - root_half) / max(1.0, 0.5 * L_c - root_half)) * (D_c - D_tip)
         if ax > 0.5 * L_c - min_c or abs(y) > 0.5 * W_c - min_c:
             return f"({x:.0f},{y:.0f}mm) exceeds pier cap plan [±{0.5*L_c - cov:.0f} × ±{0.5*W_c - cov:.0f}mm]"
-        # Allow top bearing pedestals (h = 250 mm above cap top D_c, nPed seats)
-        if z > D_c - min_c and z <= D_c + 250.0 - 20.0:
+        # Allow top bearing pedestals (h = 250..pedH mm above local cap top, single or twin bearing rows)
+        ped_h_max = max(250.0, float(params.get("pedHL", 0) or 0.0), float(params.get("pedHR", 0) or 0.0))
+        if z > z_top_local - min_c and z <= z_top_local + ped_h_max - 15.0:
             n_ped = 4 if L_c >= 7500.0 else 3
             sp_ped = (L_c - 1500.0) / max(1, n_ped - 1)
             ped_xs = [-0.5 * (n_ped - 1) * sp_ped + pi * sp_ped for pi in range(n_ped)]
             ped_ly = min(650.0, W_c * 0.34)
-            if abs(y) <= 0.5 * ped_ly - 15.0 and any(abs(x - px) <= 325.0 - 15.0 for px in ped_xs):
+            twin_off = abs(float(params.get("pierTwinOff", 0) or (0.27 * W_c if step_h > 0.0 else 0.0)))
+            in_y_band = (
+                abs(y) <= 0.5 * ped_ly - 15.0
+                or (twin_off > 0.0 and (abs(abs(y) - twin_off) <= 0.5 * ped_ly + 40.0))
+            )
+            if in_y_band and any(abs(x - px) <= 325.0 - 10.0 for px in ped_xs):
                 return None
-        if z < z_sof + min_c * 0.7 or z > D_c - min_c:
-            return f"(x={x:.0f}, z={z:.0f}mm) violates tapered pier-cap soffit ({z_sof + cov:.0f}mm) or top ({D_c - cov:.0f}mm)"
+        if z < z_sof + min_c * 0.7 or z > z_top_local - min_c:
+            return f"(x={x:.0f}, z={z:.0f}mm) violates tapered pier-cap soffit ({z_sof + cov:.0f}mm) or top ({z_top_local - cov:.0f}mm)"
         return None
 
     if cid == "pile_cap":

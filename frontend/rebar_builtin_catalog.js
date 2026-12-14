@@ -1,5 +1,5 @@
 /* AUTO-GENERATED 1:1 FROM app/rebar_builtin_catalog.py — DO NOT HAND-EDIT.
- * Design Line Smart Bridge v6.91 — 56 Verified Multi-Arrangement IRC:112 / IS:2502 Templates (13 Components).
+ * Design Line Smart Bridge v6.93 — 56 Verified Multi-Arrangement IRC:112 / IS:2502 Templates (13 Components).
  */
 (function (root) {
   "use strict";
@@ -12,6 +12,7 @@
       "rcc_girder"
     ],
     "isDefault": true,
+    "uiVisibility": "primary_default",
     "name": "Standard 2-Layer BMD Curtailed + 4-Leg Zoned Stirrups",
     "arrangementTag": "2-Layer BMD Curtailed",
     "codeRef": "IRC:112 Cl. 15.2.3 & MoRTH Std Plan (Default)",
@@ -177,6 +178,7 @@
       "rcc_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Full-Length Uniform Straight Cage + Uniform 4L Stirrups",
     "arrangementTag": "Uniform Straight",
     "codeRef": "IRC:112 Baseline Full-Length Fabrication",
@@ -318,6 +320,7 @@
       "rcc_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "PWD 45° Cranked / Bent-Up Shear Bars + 4-Leg Zoned",
     "arrangementTag": "45° Cranked Shear",
     "codeRef": "IS:2502 Shape 41 / PWD Bent-Up Shear Practice",
@@ -459,6 +462,7 @@
       "rcc_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Continuous Multi-Span Heavy Hogging Top + Curtailed Bottom",
     "arrangementTag": "Continuous Hogging",
     "codeRef": "IRC:112 Continuous Deck / Integral Bridge",
@@ -600,6 +604,7 @@
       "rcc_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Heavy Seismic Zone IV/V Long-Span (6-Leg Stirrups + Heavy Cage)",
     "arrangementTag": "6L Seismic Zone V",
     "codeRef": "IRC:SP:114-2018 Seismic Ductile Girder",
@@ -741,6 +746,7 @@
       "rcc_girder"
     ],
     "isDefault": true,
+    "uiVisibility": "primary_default",
     "name": "PSC L-Girder Consultant Std [S01/S04/S05/S06] — 6×19T15.2 Splayed PT + a1..a3, b1..k1a, m1",
     "arrangementTag": "6×19T15.2 3-Zone L-Girder [S06]",
     "codeRef": "IRC:112 Cl. 10.3/13.5 & Consultant 15-Sheet GFC Standard (Default)",
@@ -977,6 +983,7 @@
       "rcc_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Heavy Seismic Zone IV/V Precast PSC L-Girder (6×19T15.2 PT + Dense 4L Stirrups)",
     "arrangementTag": "6×19T15.2 Seismic Zone V",
     "codeRef": "IRC:112 Cl. 13.5 + IRC:SP:114 Seismic PSC",
@@ -1202,6 +1209,7 @@
       "rcc_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Medium-Span 28–36m Precast PSC L-Girder (4×12T15.2 Splayed PT + 3-Zone L-Cage)",
     "arrangementTag": "4×12T15.2 Medium Span",
     "codeRef": "IRC:112 Precast Viaduct / Flyover Girder (28–36m)",
@@ -1427,6 +1435,7 @@
       "rcc_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Economical Short/Medium 20–28m Precast PSC L-Girder (3×12T15.2 PT + Curtailed Bulb)",
     "arrangementTag": "3×12T15.2 Economical",
     "codeRef": "IRC:112 Economical Precast Span (20–28m)",
@@ -1652,6 +1661,7 @@
       "rcc_girder"
     ],
     "isDefault": true,
+    "uiVisibility": "primary_default",
     "name": "Standard Single-Cell PSC Box (8×19T15.2 Parabolic PT + 4L Web Stirrups + Haunches)",
     "arrangementTag": "8×19T15.2 Standard Box",
     "codeRef": "IRC:112 & NHAI Single-Cell Box Girder (Default)",
@@ -1831,6 +1841,7 @@
       "rcc_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Balanced-Cantilever / Continuous Hogging PSC Box (10×19T15.2 PT + Heavy Deck)",
     "arrangementTag": "10×19T15.2 Cantilever",
     "codeRef": "IRC:112 Balanced-Cantilever / Continuous Box",
@@ -1985,6 +1996,7 @@
       "rcc_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Heavy Seismic Zone IV/V PSC Box (10×19T15.2 PT + 6-Leg Web Stirrups)",
     "arrangementTag": "6L Seismic Box",
     "codeRef": "IRC:SP:114-2018 High-Torsion Seismic Box",
@@ -2139,6 +2151,7 @@
       "rcc_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Economical Span-by-Span PSC Box (6×19T15.2 PT + Curtailed Bottom)",
     "arrangementTag": "6×19T15.2 Economical",
     "codeRef": "IRC:112 Simply-Supported Precast Segmental Box",
@@ -2293,6 +2306,7 @@
       "cross_girder"
     ],
     "isDefault": true,
+    "uiVisibility": "primary_default",
     "name": "PSC End Cross Girder Consultant Std [S08] — c1/c1a, c2, c3/c3a, c4..c4c, c5/c5a, c6, m2",
     "arrangementTag": "End Jacking [S08]",
     "codeRef": "IRC:112 End Cross Girder & Bearing Jacking — Consultant S08 (Default)",
@@ -2436,6 +2450,7 @@
       "cross_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Heavy Skew / Prestressed End Diaphragm (6L Stirrups + Heavy Torsion)",
     "arrangementTag": "6L Skew / Heavy Jack",
     "codeRef": "IRC:112 Heavy Bearing Replacement & Skew Torsion",
@@ -2550,6 +2565,7 @@
       "cross_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "primary_default",
     "name": "PSC Intermediate Cross Girder Consultant Std [S09] — i1/i1a, i2..i2c, i3..i3c, i4/i4a, i5",
     "arrangementTag": "Intermediate [S09]",
     "codeRef": "IRC:112 Mid-Span Load-Distribution Diaphragm — Consultant S09",
@@ -2669,6 +2685,7 @@
       "cross_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Continuous Pier Diaphragm (45° Bent-Up Shear + Heavy Top Hogging)",
     "arrangementTag": "45° Cranked Diaphragm",
     "codeRef": "IS:2502 Shape 41 Continuous Pier Diaphragm",
@@ -2783,6 +2800,7 @@
       "rcc_girder"
     ],
     "isDefault": true,
+    "uiVisibility": "primary_default",
     "name": "PWD Alternate 45° Cranked / Bent-Up Main + Kerb + Crash Barrier",
     "arrangementTag": "45° Cranked PWD",
     "codeRef": "MORTH / PWD Std Slab Bridge + IS:2502 Shape 41 (Default)",
@@ -2907,6 +2925,7 @@
       "rcc_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Uniform Straight Double-Mat U-Bars + Distribution + Crash Barrier",
     "arrangementTag": "Uniform Double Mat",
     "codeRef": "IRC:112 Cl. 16.5 Standard Straight Double Mesh",
@@ -3031,6 +3050,7 @@
       "rcc_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Economical Alternate Curtailed Mid-Span (0.18L) + Top Hogging U-Mat",
     "arrangementTag": "BMD Curtailed 0.18L",
     "codeRef": "IRC:112 Cl. 15.2.3 BMD + Ld Shift Rule",
@@ -3155,6 +3175,7 @@
       "rcc_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Heavy Skew / Continuous Slab (Heavy Edge Band + Full Top Hogging)",
     "arrangementTag": "Skew / Continuous",
     "codeRef": "IRC:112 Skew (>20°) & Continuous Slab Deck",
@@ -3279,6 +3300,7 @@
       "rcc_girder"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Post-Tensioned PSC Solid / Voided Slab (Parabolic 7T15.2 PT + RCC Mats)",
     "arrangementTag": "PSC Post-Tensioned",
     "codeRef": "IRC:112 Cl. 13.5 Post-Tensioned PSC Slab (12–22m)",
@@ -3427,6 +3449,7 @@
       "psci_deck"
     ],
     "isDefault": false,
+    "uiVisibility": "primary_default",
     "name": "PSC Composite Deck Slab Consultant Std [S07] — d1..d8 + M40 Crash Barrier",
     "arrangementTag": "PSC Deck Slab [S07]",
     "codeRef": "IRC:112 Cast-in-Situ Composite Deck Slab — Consultant S07 (Default for PSC I-Girder)",
@@ -3602,6 +3625,7 @@
       "box_culvert"
     ],
     "isDefault": true,
+    "uiVisibility": "primary_default",
     "name": "SP:34 Standard Monolithic Rigid Frame + 45° Haunches + 4-Zone Shear Links",
     "arrangementTag": "SP:34 Rigid Frame",
     "codeRef": "SP:34 Fig. 12.6 & IRC:112 Box Culvert (Default)",
@@ -3738,6 +3762,7 @@
       "box_culvert"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "SP:34 Economical Curtailed Mid-Cell Tension & Corner Haunches",
     "arrangementTag": "Curtailed Mid-Cell",
     "codeRef": "SP:34 / IRC:112 Curtailed Box Frame",
@@ -3861,6 +3886,7 @@
       "box_culvert"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "High-Fill / Heavy Highway MNB (>6m Overburden + Dense Shear Links)",
     "arrangementTag": "Heavy High-Fill MNB",
     "codeRef": "IRC:6 Class 70R + >6m Earth Cushion Box MNB",
@@ -3984,6 +4010,7 @@
       "box_culvert"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "PWD 45° Cranked / Bent-Up Top & Bottom Slab Bars + Haunches",
     "arrangementTag": "45° Cranked Slabs",
     "codeRef": "IS:2502 Shape 41 / PWD Multi-Cell Box Culvert",
@@ -4108,6 +4135,7 @@
       "pier_cap"
     ],
     "isDefault": true,
+    "uiVisibility": "primary_default",
     "name": "Hammerhead Cantilever 2-Layer Hogging + Tapered Soffit + 4L Zoned",
     "arrangementTag": "Hammerhead 2-Layer",
     "codeRef": "IRC:112 Cantilever Deep Beam + Bearing Mesh (Default)",
@@ -4246,6 +4274,7 @@
       "pier_cap"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Economical Curtailed Cantilever Top Tier-2 (0.28L Cut-Off) + 4L Zoned",
     "arrangementTag": "Economical Curtailed",
     "codeRef": "IRC:112 Cl. 15.2.3 Cantilever BMD Curtailment",
@@ -4383,6 +4412,7 @@
       "pier_cap"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Heavy Seismic Zone IV/V Hammerhead Cap (6-Leg Stirrups + Heavy Mesh)",
     "arrangementTag": "6L Seismic Cap",
     "codeRef": "IRC:SP:114-2018 Capacity-Protected Pier Cap",
@@ -4521,6 +4551,7 @@
       "pier_cap"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Multi-Column Portal Frame Cap Beam (Continuous Top + Heavy Bottom)",
     "arrangementTag": "Portal Frame Cap",
     "codeRef": "IRC:112 Multi-Column Bent Frame Crosshead",
@@ -4659,6 +4690,7 @@
       "pier_cap"
     ],
     "isDefault": false,
+    "uiVisibility": "primary_default",
     "name": "Stepped-Seat Transition Pier Cap (Dual Span Depth · IRC:112 / IRC:78)",
     "arrangementTag": "Stepped Transition Cap",
     "codeRef": "IRC:112-2020 Cl. 10.6 Strut-and-Tie & IRC:78 Transition Pier Cap",
@@ -4845,6 +4877,7 @@
       "pier_stem"
     ],
     "isDefault": true,
+    "uiVisibility": "primary_default",
     "name": "IRC:SP:114 Ductile Wall/Rect Pier (Perimeter + 3-Zone Outer + Diamond + Links)",
     "arrangementTag": "Ductile 3-Zone + Diamond",
     "codeRef": "IRC:SP:114-2018 & IRC:112 Ductile Wall Pier (Default)",
@@ -4974,6 +5007,7 @@
       "pier_stem"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Economical Staggered Mid-Height Cut-Off (100% Base Hinge + 50% Upper Shaft)",
     "arrangementTag": "50% Height Cut-Off",
     "codeRef": "IRC:112 Cl. 16.2 Tall Pier Cantilever BMD Cut-Off",
@@ -5079,6 +5113,7 @@
       "pier_stem"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Heavy Seismic Zone IV/V Confined Wall Pier (75mm Hinge Ties + Heavy T28)",
     "arrangementTag": "75mm Seismic Zone V",
     "codeRef": "IRC:SP:114-2018 Zone IV/V Special Confinement",
@@ -5207,6 +5242,7 @@
       "pier_stem"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Standard Low-Seismic / Short Wall Pier (Uniform Closed Ties + Links, No Diamond)",
     "arrangementTag": "Simple Ties + Links",
     "codeRef": "IRC:112 Zone II/III Non-Ductile Wall Pier",
@@ -5297,6 +5333,7 @@
       "pier_stem"
     ],
     "isDefault": true,
+    "uiVisibility": "primary_default",
     "name": "IRC:SP:114 Ductile Circular Pier (Outer+Inner Rings + 3-Zone Spiral + Diamond)",
     "arrangementTag": "Double-Ring + Spiral",
     "codeRef": "IRC:SP:114-2018 Ductile Circular Column (Default)",
@@ -5411,6 +5448,7 @@
       "pier_stem"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Economical Staggered Mid-Height Cut-Off (100% Base Hinge + 50% Upper Shaft)",
     "arrangementTag": "50% Height Cut-Off",
     "codeRef": "IRC:112 Cl. 16.2 Tall Circular Pier Economy",
@@ -5513,6 +5551,7 @@
       "pier_stem"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Heavy Seismic Zone IV/V Circular Column (75mm Hinge Spiral + Heavy Rings)",
     "arrangementTag": "75mm Seismic Spiral",
     "codeRef": "IRC:SP:114-2018 High-Ductility Circular Column",
@@ -5627,6 +5666,7 @@
       "pier_stem"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Standard Single-Ring Circular Column (Single Ring + Uniform Circular Hoops)",
     "arrangementTag": "Single-Ring Hoops",
     "codeRef": "IRC:112 Standard Discrete Circular Hoops",
@@ -5703,6 +5743,7 @@
       "foundation"
     ],
     "isDefault": true,
+    "uiVisibility": "primary_default",
     "name": "IRC:78 Strut-and-Tie Heavy 2-Way U-Mats + Uplift Top + 3-Zone Bored Piles",
     "arrangementTag": "Strut-and-Tie Full",
     "codeRef": "IRC:78-2014 & IRC:112 Pile Cap + Piles (Default)",
@@ -5730,8 +5771,8 @@
     "cover": 75,
     "desc": "Complete IRC:78 Pile Cap + Piles: 2-way bottom/top U-mats, side bursting binders, vertical shear/mat chairs, and bored piles with 3-zone helical spirals.",
     "defaultParams": {
-      "pcX": 5400,
-      "pcY": 5400,
+      "pcX": 5100,
+      "pcY": 5100,
       "pcD": 1800,
       "pileDia": 1200,
       "pileLen": 12000
@@ -5854,6 +5895,7 @@
       "foundation"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Economical Pile-Line Banded Strips + 50% Lower Pile Cage Cut-Off",
     "arrangementTag": "Pile-Line Banded",
     "codeRef": "IRC:78 Banded Strut Strips + Soil Fixity Cut-Off",
@@ -5880,8 +5922,8 @@
     "cover": 75,
     "desc": "Concentrates bottom tie bars tightly over pile-head lines (relaxed mid-bay pitch) and curtails 50% bored-pile bars below soil fixity depth.",
     "defaultParams": {
-      "pcX": 5400,
-      "pcY": 5400,
+      "pcX": 5100,
+      "pcY": 5100,
       "pcD": 1800,
       "pileDia": 1200,
       "pileLen": 12000
@@ -6004,6 +6046,7 @@
       "foundation"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Heavy Seismic / Liquefiable Soil Pile Cap (Heavy Uplift + Tight Spiral)",
     "arrangementTag": "Seismic Liquefaction",
     "codeRef": "IRC:SP:114-2018 & IS:2911 Liquefiable Zone",
@@ -6030,8 +6073,8 @@
     "cover": 75,
     "desc": "Heavy T25 @ 125 mm top uplift mats + 24-T28 full-depth seismic piles + tight T12 @ 85 mm uniform full-depth helical confinement.",
     "defaultParams": {
-      "pcX": 5400,
-      "pcY": 5400,
+      "pcX": 5100,
+      "pcY": 5100,
       "pcD": 1800,
       "pileDia": 1200,
       "pileLen": 12000
@@ -6154,6 +6197,7 @@
       "foundation"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Deep Heavy Multi-Pile Cap (T32 Strut Bottom + Dense Bursting Binders)",
     "arrangementTag": "Deep T32 Strut Cap",
     "codeRef": "IRC:112 Deep Strut-and-Tie Major River Pier Cap",
@@ -6181,8 +6225,8 @@
     "cover": 75,
     "desc": "Heavy T32 @ 125 mm bottom tie mats + dense T16 @ 110 mm perimeter splitting/bursting binders for deep major-bridge pile caps.",
     "defaultParams": {
-      "pcX": 5400,
-      "pcY": 5400,
+      "pcX": 5100,
+      "pcY": 5100,
       "pcD": 1800,
       "pileDia": 1200,
       "pileLen": 12000
@@ -6305,6 +6349,7 @@
       "foundation"
     ],
     "isDefault": true,
+    "uiVisibility": "primary_default",
     "name": "PSC Open/Raft Footing Consultant Std [FDN01/SUB02] — f1..f7 + s1..s1b",
     "arrangementTag": "Raft / Open [FDN01]",
     "codeRef": "IRC:78 & IRC:112 Open/Raft Footing — Consultant FDN01/SUB02 (Default)",
@@ -6453,6 +6498,7 @@
       "foundation"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Economical Column-Strip Banded Bottom Mat + Relaxed Outer Strips",
     "arrangementTag": "Column-Strip Banded",
     "codeRef": "IRC:112 Cl. 16.7 Central Band Concentration",
@@ -6576,6 +6622,7 @@
       "foundation"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Heavy Seismic / Eccentric Raft Footing (Full-Strength Double Top & Bot)",
     "arrangementTag": "Heavy Seismic Raft",
     "codeRef": "IRC:78 Seismic Overturning & Uplift Raft",
@@ -6700,6 +6747,7 @@
       "foundation"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Shallow Spread Footing (Heavy Bottom 2-Way U-Mat + Dowels Only)",
     "arrangementTag": "Single Bottom Mat",
     "codeRef": "IRC:78 Rock / Hard-Strata Non-Uplift Footing",
@@ -6799,6 +6847,7 @@
       "foundation"
     ],
     "isDefault": true,
+    "uiVisibility": "primary_default",
     "name": "IRC:78 Standard Double-Face Steining + Full-Height Hoops + Full-Chord Well Cap",
     "arrangementTag": "IRC:78 Standard Well",
     "codeRef": "IRC:78-2014 Cl. 708 Hollow Well Foundation (Default)",
@@ -6948,6 +6997,7 @@
       "foundation"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Heavy Sinking & Deep-Scour Well Caisson (Heavy T28 Steining + Dense Hoops)",
     "arrangementTag": "Heavy Deep-Scour",
     "codeRef": "IRC:78 Major River Deep-Scour & Tilt-Correction",
@@ -7097,6 +7147,7 @@
       "foundation"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Economical Stepped Upper-Steining Well (50% Verticals Cut-Off Above Scour)",
     "arrangementTag": "Stepped Above Scour",
     "codeRef": "IRC:78 Optimized River Well Steining",
@@ -7246,6 +7297,7 @@
       "foundation"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Seismic Zone IV/V Ductile Well Foundation (Tight Top Hoops Under Cap)",
     "arrangementTag": "Seismic Ductile Well",
     "codeRef": "IRC:SP:114-2018 & IRC:78 Seismic Zone IV/V",
@@ -7396,6 +7448,7 @@
       "abutment"
     ],
     "isDefault": true,
+    "uiVisibility": "primary_default",
     "name": "PSC Abutment, Dirt Wall & Return Consultant Std [SUB01/SUB02/SUB03] — s1..s4, c1..c5, d1..d8, p1..p3, r1..r11",
     "arrangementTag": "Consultant Wall [SUB02/03]",
     "codeRef": "IRC:112 / IRC:78 Wall Abutment, Dirt Wall & Return — Consultant SUB02/SUB03 (Default)",
@@ -7674,6 +7727,7 @@
       "abutment"
     ],
     "isDefault": false,
+    "uiVisibility": "primary_default",
     "name": "Full-Height Uniform Earth & Stream Stem Verticals (Simple Site Fabrication)",
     "arrangementTag": "Uniform Full-Height",
     "codeRef": "IRC:112 Simple Full-Height Retaining Abutment",
@@ -7800,6 +7854,7 @@
       "abutment"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Heavy Seismic / High-Fill Abutment (T32 Earth Face + Dense Grid Links)",
     "arrangementTag": "Seismic High-Fill",
     "codeRef": "IRC:6 Mononobe-Okabe Seismic Earth Pressure",
@@ -7925,6 +7980,7 @@
       "abutment"
     ],
     "isDefault": false,
+    "uiVisibility": "internal_preset",
     "name": "Heavy Seat-Cap / Spill-Through Abutment (Balanced Stem + Heavy Cap U-Bars)",
     "arrangementTag": "Heavy Seat-Cap",
     "codeRef": "IRC:112 Heavy Bearing Seat & Balanced Stem",
@@ -8062,9 +8118,60 @@
   "AB-T1": "AB-02",
   "AB-T2": "AB-01"
 };
+  const PRIMARY_DEFAULT_IDS = new Set([
+  "AB-01",
+  "AB-02",
+  "BX-01",
+  "CG-01",
+  "CG-03",
+  "CR-01",
+  "OF-01",
+  "PB-01",
+  "PC-01",
+  "PC-05",
+  "PI-01",
+  "PL-01",
+  "PR-01",
+  "SL-01",
+  "SL-06",
+  "TB-01",
+  "WL-01"
+]);
+  function resolveActiveDefaultTemplate(bridgeComp, studioComp, ctx) {
+    const bc = String(bridgeComp || "").trim().toLowerCase();
+    let sc = String(studioComp || "").trim().toLowerCase();
+    const c = (ctx && typeof ctx === "object") ? ctx : {};
+    if (sc === "pile_abutment" || sc === "pile_pier") sc = "pile_cap";
+    let tid = null;
+    if (sc === "pier_cap") {
+      const stepH = Number(c.capStepH || 0);
+      tid = ((isFinite(stepH) && stepH > 10) || Boolean(c.is_stepped_cap) || String(c.pier_cap_profile || "").trim().toLowerCase() === "stepped") ? "PC-05" : "PC-01";
+    } else if (sc === "pier_rect") tid = "PR-01";
+    else if (sc === "pier_circ") tid = "CR-01";
+    else if (sc === "pile_cap") tid = "PL-01";
+    else if (sc === "open_footing") tid = "OF-01";
+    else if (sc === "well_caisson") tid = "WL-01";
+    else if (sc === "abutment") tid = c.is_piled_abut ? "AB-02" : "AB-01";
+    else if (sc === "solid_slab") tid = (bc === "deck_slab" || bc === "psci_deck") ? "SL-06" : "SL-01";
+    else if (sc === "cross_girder") tid = bc === "cross_girder_int" ? "CG-03" : "CG-01";
+    else if (sc === "tbeam_3g") tid = "TB-01";
+    else if (sc === "psci_girder") tid = "PI-01";
+    else if (sc === "psc_box_1cell") tid = "PB-01";
+    else if (sc === "box_2cell") tid = "BX-01";
+    if (tid) {
+      const hit = BUILTIN_CATALOG.find(t => t && t.id === tid);
+      if (hit) return JSON.parse(JSON.stringify(hit));
+    }
+    const defHit = BUILTIN_CATALOG.find(t => t && t.studioComp === (sc || "tbeam_3g") && t.isDefault)
+      || BUILTIN_CATALOG.find(t => t && t.studioComp === (sc || "tbeam_3g"))
+      || BUILTIN_CATALOG[0];
+    return JSON.parse(JSON.stringify(defHit));
+  }
   root.DL_REBAR_BUILTIN_CATALOG = BUILTIN_CATALOG;
   root.DL_REBAR_LEGACY_ALIASES = LEGACY_ALIASES;
+  root.DL_REBAR_PRIMARY_DEFAULT_IDS = PRIMARY_DEFAULT_IDS;
+  root.DL_REBAR_RESOLVE_ACTIVE_DEFAULT = resolveActiveDefaultTemplate;
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { BUILTIN_CATALOG, LEGACY_ALIASES };
+    module.exports = { BUILTIN_CATALOG, LEGACY_ALIASES, PRIMARY_DEFAULT_IDS, resolveActiveDefaultTemplate };
   }
 })(typeof window !== "undefined" ? window : globalThis);

@@ -32,6 +32,11 @@ from typing import Any
 
 from app.app_paths import KB_DATA_DIR
 from app.bar_steel_decision_engine import COMP_DISPLAY_NAMES
+from app.bridge_drawing_manifest import (
+    build_bridge_drawing_manifest,
+    resolve_abutment_drawing_engine,
+    resolve_unique_span_groups,
+)
 from app.cloud_user_context import scoped_store_path
 from app.components.composite_steel_girder_parametric import (
     COMPOSITE_STEEL_NAMED_SHEETS,
@@ -511,21 +516,20 @@ def check_component_shape_2d_compatibility(
             reasons.append("Active bridge type is Solid Slab Bridge (not Composite Deck Slab on Girders). Solid Slab Native 2D sheets are coming soon.")
         if tid_upper in ("SL-01", "SL-02", "SL-03", "SL-04", "SL-05"):
             reasons.append(f"Active 3D template '{tid}' is a Solid Slab Bridge shape, whereas Native 2D Sheet 01–02 is shape-locked to Composite Deck Slab (SL-06).")
-    elif cid == "abutment":
+    elif cid in ("abutment", "pile_abutment"):
         abut_type = str(p_d.get("abutType") or p_d.get("abut") or "").strip().lower()
         found_ab = _eff_fnd("foundAbut", "af", ab_r)
-        is_pile_abut = "pile" in found_ab
+        wing_ab = str(s_cfg.get("wing_wall_type") or p_d.get("wingWallType") or "return_parallel").strip().lower()
         if abut_type and abut_type not in ("wall", "cantilever", "solid", "rcc_wall", "cfort", "counterfort", "spill", "spill_through"):
-            reasons.append(f"Active abutment shape '{abut_type}' does not match Wall / Counterfort / Spill-Through Abutment + Dirt Wall + Return Walls (AB-01..AB-04).")
-        if not is_pile_abut and found_ab and not ("open" in found_ab or "raft" in found_ab):
-            reasons.append(f"Active foundation type '{found_ab.upper()}' does not match Open/Raft (OF-01) or Pile (PF-01) Abutment (Well Foundation Abutment 2D sheets coming soon).")
-    elif cid == "pile_abutment":
-        abut_type = str(p_d.get("abutType") or p_d.get("abut") or "").strip().lower()
-        found_ab = _eff_fnd("foundAbut", "af", ab_r)
-        if abut_type and abut_type not in ("wall", "cantilever", "solid", "rcc_wall", "cfort", "counterfort", "spill", "spill_through"):
-            reasons.append(f"Active abutment shape '{abut_type}' does not match Wall / Spill-Through Pile Abutment (AB-02 / AB-04).")
-        if found_ab and "pile" not in found_ab:
-            reasons.append(f"Active foundation '{found_ab.upper()}' is not Pile Foundation (use Open/Raft Abutment AB-01 instead).")
+            reasons.append(f"Active abutment shape '{abut_type}' does not match Wall / Counterfort / Spill-Through Abutment + Dirt Wall + Return/Wing Walls (AB-01..AB-04).")
+        # v6.93.0 SSOT: resolve_abutment_drawing_engine routes pile, well, counterfort, spill, and
+        # splayed_30 / splayed_45 / straight_90 / l_shaped cleanly to pile_abutment_parametric.py,
+        # and pure open/raft + wall + parallel/no return cleanly to psc_abutment_parametric.py!
+        _ab_eng = resolve_abutment_drawing_engine(found_ab or "open", abut_type or "wall", wing_ab)
+        if found_ab and not any(tok in found_ab for tok in ("open", "raft", "pile", "well")):
+            reasons.append(f"Active foundation type '{found_ab.upper()}' is not a supported abutment foundation (Open / Raft / Pile / Well).")
+        elif cid == "pile_abutment" and found_ab and _ab_eng != "pile_abutment":
+            reasons.append(f"Active foundation '{found_ab.upper()}' with plain wall + parallel return uses Open/Raft Abutment AB-01 (psc_abutment) instead.")
     elif cid in ("pile_pier", "pier_rect", "pier_circ", "pier_cap"):
         # K-228/K-231: Universal 3D-Synced Pier Engine natively supports wall (semicircular/pointed/square), circ/single, multi, hammer + pile/open/raft/well + curved/chamfered/flat cap!
         pass
@@ -1067,6 +1071,36 @@ def _is_pile_foundation_P(
     return "pile" in str(resolved_k or "").lower()
 
 
+def _resolve_abutment_engine_for_P(
+    app_P: dict[str, Any] | None,
+    app_res: dict[str, Any] | None = None,
+    geometry_3d: dict[str, Any] | None = None,
+    shape_cfg: dict[str, Any] | None = None,
+    default_found: str = "open",
+) -> str:
+    """Canonical SSOT abutment engine routing via `bridge_drawing_manifest.resolve_abutment_drawing_engine`.
+
+    Routes `pile`, `well`, `counterfort`/`cfort`, `spill`, and non-parallel wing walls
+    (`splayed_30`, `splayed_45`, `straight_90`, `l_shaped`) to `"pile_abutment"` (`pile_abutment_parametric.py`),
+    and pure open/raft solid wall + parallel/no return to `"psc_abutment"` (`psc_abutment_parametric.py`).
+    """
+    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
+
+    st = resolve_bridge_3d_to_2d_state(
+        app_P=app_P,
+        app_res=app_res,
+        geometry_3d=geometry_3d,
+        component_shapes=shape_cfg if isinstance(shape_cfg, dict) else None,
+        default_pier="wall",
+        default_found=default_found,
+    )
+    return resolve_abutment_drawing_engine(
+        st.get("found_abut"),
+        st.get("abut_type"),
+        st.get("wing_wall_type"),
+    )
+
+
 def _map_abutment_sheet_id_for_pile(sheet_id: str | None) -> str:
     """Canonical SSOT sheet-id mapper for Shared Pile Abutment across Preview, Single DXF, PDF & Bundle Export.
 
@@ -1485,14 +1519,14 @@ def export_complete_tbeam_bridge_zip(
     if isinstance(overrides, dict):
         ov_sub.update(overrides)
     geo3d_tb = ov_sub.get("geometry_3d") if isinstance(ov_sub.get("geometry_3d"), dict) else (app_res.get("geometry_3d") if isinstance(app_res, dict) and isinstance(app_res.get("geometry_3d"), dict) else None)
+    shp_tb = ov_sub.get("component_shapes") if isinstance(ov_sub.get("component_shapes"), dict) else None
+    if build_bridge_drawing_manifest(app_P=P, app_res=app_res, geometry_3d=geo3d_tb, component_shapes=shp_tb).get("is_mixed_superstructure"):
+        return export_complete_mixed_bridge_zip(
+            app_P=P, app_res=app_res, live_params=live_params, live_cover=None,
+            overrides=overrides, include_white_pdfs=include_white_pdfs,
+        )
     n_spans = _safe_n_spans(P, geo3d_tb)
-    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
-    _st_tb = resolve_bridge_3d_to_2d_state(
-        app_P=P, app_res=app_res, geometry_3d=geo3d_tb,
-        component_shapes=ov_sub.get("component_shapes") if isinstance(ov_sub.get("component_shapes"), dict) else None,
-        default_pier="wall", default_found="open",
-    )
-    use_open_abut = (not _is_pile_foundation_P(P, "foundAbut", app_res, geo3d_tb)) and (_st_tb["found_abut"] in ("open", "raft"))
+    use_open_abut = _resolve_abutment_engine_for_P(P, app_res, geo3d_tb, shp_tb, default_found="open") == "psc_abutment"
 
     with tempfile.TemporaryDirectory(prefix="tbeam_full_") as td:
         td_p = Path(td)
@@ -1700,14 +1734,14 @@ def export_complete_composite_steel_bridge_zip(
     if isinstance(overrides, dict):
         ov_sub.update(overrides)
     geo3d_csg = ov_sub.get("geometry_3d") if isinstance(ov_sub.get("geometry_3d"), dict) else (app_res.get("geometry_3d") if isinstance(app_res, dict) and isinstance(app_res.get("geometry_3d"), dict) else None)
+    shp_csg = ov_sub.get("component_shapes") if isinstance(ov_sub.get("component_shapes"), dict) else None
+    if build_bridge_drawing_manifest(app_P=P, app_res=app_res, geometry_3d=geo3d_csg, component_shapes=shp_csg).get("is_mixed_superstructure"):
+        return export_complete_mixed_bridge_zip(
+            app_P=P, app_res=app_res, live_params=live_params, live_cover=None,
+            overrides=overrides, include_white_pdfs=include_white_pdfs,
+        )
     n_spans = _safe_n_spans(P, geo3d_csg) if (P.get("spans") or P.get("num_spans") or geo3d_csg) else 3
-    from app.component_shape_settings import resolve_bridge_3d_to_2d_state
-    _st_csg = resolve_bridge_3d_to_2d_state(
-        app_P=P, app_res=app_res, geometry_3d=geo3d_csg,
-        component_shapes=ov_sub.get("component_shapes") if isinstance(ov_sub.get("component_shapes"), dict) else None,
-        default_pier="wall", default_found="pile",
-    )
-    use_open_abut = (not _is_pile_foundation_P(P, "foundAbut", app_res, geo3d_csg)) and (_st_csg["found_abut"] in ("open", "raft"))
+    use_open_abut = _resolve_abutment_engine_for_P(P, app_res, geo3d_csg, shp_csg, default_found="pile") == "psc_abutment"
 
     with tempfile.TemporaryDirectory(prefix="csg_full_") as td:
         td_p = Path(td)
@@ -1803,7 +1837,8 @@ def export_abutment_single_dxf(
     """Export one live Named 2D Native AutoCAD R2018 DXF (or 3D BIM DXF) for Abutment (Open/Raft AB-01 OR Shared Pile AB-02!)."""
     pile_ids = {s["sheet_id"] for s in PILE_ABUTMENT_NAMED_SHEETS}
     geo3d_ab = (overrides or {}).get("geometry_3d") if isinstance(overrides, dict) else (app_res.get("geometry_3d") if isinstance(app_res, dict) and isinstance(app_res.get("geometry_3d"), dict) else None)
-    if sheet_id in pile_ids or _is_pile_foundation_P(app_P, "foundAbut", app_res, geo3d_ab):
+    shp_ab = (overrides or {}).get("component_shapes") if isinstance(overrides, dict) else None
+    if sheet_id in pile_ids or _resolve_abutment_engine_for_P(app_P, app_res, geo3d_ab, shp_ab) == "pile_abutment":
         return export_pile_abutment_single_dxf(
             sheet_id=_map_abutment_sheet_id_for_pile(sheet_id),
             app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
@@ -1833,7 +1868,8 @@ def export_abutment_native_pack_zip(
 ) -> tuple[bytes, str, dict[str, Any]]:
     """Export live 100% variable-driven Abutment Pack (Open/Raft AB-01 OR Shared Pile AB-02!)."""
     geo3d_ab = (overrides or {}).get("geometry_3d") if isinstance(overrides, dict) else (app_res.get("geometry_3d") if isinstance(app_res, dict) and isinstance(app_res.get("geometry_3d"), dict) else None)
-    if _is_pile_foundation_P(app_P, "foundAbut", app_res, geo3d_ab):
+    shp_ab = (overrides or {}).get("component_shapes") if isinstance(overrides, dict) else None
+    if _resolve_abutment_engine_for_P(app_P, app_res, geo3d_ab, shp_ab) == "pile_abutment":
         return export_pile_abutment_native_pack_zip(
             app_P=app_P, app_res=app_res, live_params=live_params, overrides=overrides,
             include_white_pdfs=include_white_pdfs,
@@ -1970,6 +2006,13 @@ def export_complete_15sheet_psc_bridge_zip(
     ov_gd = dict(live_params or {})
     if isinstance(overrides, dict):
         ov_gd.update(overrides)
+    geo3d_psc = ov_gd.get("geometry_3d") if isinstance(ov_gd.get("geometry_3d"), dict) else (app_res.get("geometry_3d") if isinstance(app_res, dict) and isinstance(app_res.get("geometry_3d"), dict) else None)
+    shp_psc = ov_gd.get("component_shapes") if isinstance(ov_gd.get("component_shapes"), dict) else None
+    if build_bridge_drawing_manifest(app_P=app_P, app_res=app_res, geometry_3d=geo3d_psc, component_shapes=shp_psc).get("is_mixed_superstructure"):
+        return export_complete_mixed_bridge_zip(
+            app_P=app_P, app_res=app_res, live_params=live_params, live_cover=live_cover,
+            overrides=overrides, include_white_pdfs=include_white_pdfs,
+        )
 
     with tempfile.TemporaryDirectory(prefix="psc_full15_") as td:
         td_p = Path(td)
@@ -1977,8 +2020,7 @@ def export_complete_15sheet_psc_bridge_zip(
         sum_lg = build_complete_psc_lgirder_pack(td_p / "01_lg", app_P=app_P, app_res=app_res, overrides=ov_lg, render_previews=include_white_pdfs)
         sum_xg = build_complete_cross_girder_pack(td_p / "02_xg", app_P=app_P, app_res=app_res, overrides=ov_xg, render_previews=include_white_pdfs)
         sum_ds = build_complete_deck_slab_pack(td_p / "03_ds", app_P=app_P, app_res=app_res, overrides=ov_ds, render_previews=include_white_pdfs)
-        geo3d_psc = ov_gd.get("geometry_3d") if isinstance(ov_gd.get("geometry_3d"), dict) else (app_res.get("geometry_3d") if isinstance(app_res, dict) and isinstance(app_res.get("geometry_3d"), dict) else None)
-        use_pile_ab = _is_pile_foundation_P(app_P, "foundAbut", app_res, geo3d_psc)
+        use_pile_ab = _resolve_abutment_engine_for_P(app_P, app_res, geo3d_psc, shp_psc, default_found="open") == "pile_abutment"
         if use_pile_ab:
             sum_ab = build_complete_pile_abutment_pack(td_p / "04_ab", app_P=app_P, app_res=app_res, overrides=ov_gd, render_previews=include_white_pdfs)
         else:
@@ -2082,6 +2124,354 @@ def export_complete_15sheet_psc_bridge_zip(
 
         tag = f"{n_sp}x{int(round(float(sum_gd['span_m'])))}m_{n_g}G_W{int(round(float(sum_gd['deck_w_mm'])))}_D{int(round(float(sum_lg['D_mm'])))}"
         fname = f"PSC_Complete_Bridge_5x3D_and_15x2D_Master_Pack_{tag}.zip"
+        return buf.getvalue(), fname, master_summary
+
+
+def export_complete_mixed_bridge_zip(
+    app_P: dict[str, Any] | None = None,
+    app_res: dict[str, Any] | None = None,
+    live_params: dict[str, Any] | None = None,
+    live_cover: float | dict[str, float] | None = None,
+    overrides: dict[str, Any] | None = None,
+    include_white_pdfs: bool = False,
+) -> tuple[bytes, str, dict[str, Any]]:
+    """Export ONE Manifest-Driven Mixed-Superstructure Master Consultant Pack (.ZIP) (v6.93.0).
+
+    Folder layout driven 100% by `build_bridge_drawing_manifest(...)`:
+      - `00_Standard_GAD/` (SH-01 & SH-02 with multi-section 1-1 & 1A-1A for mixed spans!)
+      - `01_Superstructure_Group1_<type>/` (native T-Beam / PSC-I / Composite / Parametric GFC pack)
+      - `02_Superstructure_Group2_<type>/` (native pack for Group 2, ...)
+      - `{G+1:02d}_Substructure_Piers/` (every unique pier profile — standard + stepped transition!)
+      - `{G+2:02d}_Substructure_Abutments/` (every unique abutment profile — pile/well/cfort/spill/open!)
+      - `{G+3:02d}_Bearings_and_Manifest/` (`DRAWING_MANIFEST.json` + Elastomeric and/or POT/Spherical bearings!)
+    """
+    import csv as _csv
+    from app.components.universal_standard_gad_parametric import build_complete_standard_gad_pack
+
+    P_base = dict(app_P or {})
+    ov_base = dict(live_params or {})
+    if isinstance(overrides, dict):
+        ov_base.update(overrides)
+    cov_map = live_cover if isinstance(live_cover, dict) else {}
+    geo3d = (
+        ov_base.get("geometry_3d")
+        if isinstance(ov_base.get("geometry_3d"), dict)
+        else (app_res.get("geometry_3d") if isinstance(app_res, dict) and isinstance(app_res.get("geometry_3d"), dict) else None)
+    )
+    shape_cfg = (
+        ov_base.get("component_shapes")
+        if isinstance(ov_base.get("component_shapes"), dict)
+        else (P_base.get("componentShapes") if isinstance(P_base.get("componentShapes"), dict) else None)
+    )
+
+    manifest = build_bridge_drawing_manifest(
+        app_P=P_base, app_res=app_res, geometry_3d=geo3d, component_shapes=shape_cfg,
+    )
+    span_groups = list(manifest.get("span_groups") or resolve_unique_span_groups(app_P=P_base, app_res=app_res, geometry_3d=geo3d))
+    sup_profs = manifest.get("support_profiles") or {}
+    pier_profiles = list(sup_profs.get("pier_profiles") or [])
+    abut_profiles = list(sup_profs.get("abutment_profiles") or [])
+    n_groups = len(span_groups)
+
+    # Tuple of (zip_folder_path, summary_dict, bbs_multiplier, kind_tag)
+    pack_entries: list[tuple[str, dict[str, Any], int, str]] = []
+    super_folders: list[str] = []
+
+    with tempfile.TemporaryDirectory(prefix="mixed_bridge_master_") as td:
+        td_p = Path(td)
+
+        # 1. Standard Universal GAD (SH-01 & SH-02 with multi-section 1-1 & 1A-1A!)
+        sum_gad = build_complete_standard_gad_pack(
+            td_p / "00_Standard_GAD",
+            app_P=P_base,
+            app_res=app_res,
+            geometry_3d=geo3d,
+            component_shapes=shape_cfg,
+            render_previews=include_white_pdfs,
+        )
+        pack_entries.append(("00_Standard_GAD", sum_gad, 1, "gad"))
+
+        # 2. One Native Superstructure Pack Folder per Unique Span Group!
+        for g_idx, grp in enumerate(span_groups, start=1):
+            bt_g = str(grp.get("type") or "psci").strip().lower()
+            npk_g = str(grp.get("native_pack_key") or "parametric_gfc").strip().lower()
+            sp_m = float(grp.get("span_m") or 24.0)
+            sp_cnt = max(1, int(grp.get("span_count") or 1))
+            n_g_grp = max(2, int(grp.get("n_girders") or P_base.get("nG") or 4))
+            g_sp_m = round(float(grp.get("g_sp_mm") or 2800.0) / 1000.0, 3)
+            d_tot_m = round(float(grp.get("D_tot_mm") or 1800.0) / 1000.0, 3)
+            ds_m = round(float(grp.get("ds_mm") or 225.0) / 1000.0, 3)
+
+            folder_g = f"{g_idx:02d}_Superstructure_Group{g_idx}_{bt_g}"
+            super_folders.append(folder_g)
+
+            # Group-scoped parameter snapshot (isolated from sibling span-group overrides!)
+            P_grp = {
+                k: v for k, v in P_base.items()
+                if not (isinstance(k, str) and (k.startswith("spanType") or k.startswith("spanLen")))
+            }
+            for _rm_k in ("spanOverrides", "span_overrides", "spanTypes", "spanSpecs", "spans_cfg", "typeMode"):
+                P_grp.pop(_rm_k, None)
+            P_grp.update({
+                "type": bt_g,
+                "bridgeType": bt_g,
+                "span": sp_m,
+                "L": sp_m,
+                "spans": sp_cnt,
+                "num_spans": sp_cnt,
+                "spanLens": [sp_m] * sp_cnt,
+                "total": round(sp_m * sp_cnt, 3),
+                "nG": n_g_grp,
+                "gSpace": g_sp_m,
+                "D": d_tot_m,
+                "ds": ds_m,
+            })
+            ov_grp = {k: v for k, v in ov_base.items() if k != "geometry_3d"}
+            ov_grp.update({
+                "span_m": sp_m,
+                "n_spans": sp_cnt,
+                "n_girders": n_g_grp,
+            })
+
+            if npk_g == "tbeam_3g":
+                ov_tb_g = _merge_tbeam_live_overrides(ov_grp, None, cov_map.get("tbeam_3g"), None)
+                sm_tb = build_complete_tbeam_pack(
+                    td_p / folder_g, app_P=P_grp, app_res=None, overrides=ov_tb_g, render_previews=include_white_pdfs,
+                )
+                pack_entries.append((folder_g, sm_tb, sp_cnt, "tbeam"))
+            elif npk_g == "psci_girder":
+                ov_lg_g = _merge_psc_live_overrides(ov_grp, None, cov_map.get("psci_girder"), None)
+                ov_xg_g = _merge_cross_girder_live_overrides(ov_grp, None, cov_map.get("cross_girder"), None)
+                ov_ds_g = _merge_deck_slab_live_overrides(ov_grp, None, cov_map.get("solid_slab"), None)
+                sm_lg = build_complete_psc_lgirder_pack(
+                    td_p / folder_g / "01_PSC_L_Girder", app_P=P_grp, app_res=None, overrides=ov_lg_g, render_previews=include_white_pdfs,
+                )
+                sm_xg = build_complete_cross_girder_pack(
+                    td_p / folder_g / "02_Cross_Girder_Diaphragm", app_P=P_grp, app_res=None, overrides=ov_xg_g, render_previews=include_white_pdfs,
+                )
+                sm_ds = build_complete_deck_slab_pack(
+                    td_p / folder_g / "03_Deck_Slab_Crash_Barrier", app_P=P_grp, app_res=None, overrides=ov_ds_g, render_previews=include_white_pdfs,
+                )
+                pack_entries.append((f"{folder_g}/01_PSC_L_Girder", sm_lg, n_g_grp * sp_cnt, "psci_lg"))
+                pack_entries.append((f"{folder_g}/02_Cross_Girder_Diaphragm", sm_xg, sp_cnt, "psci_xg"))
+                pack_entries.append((f"{folder_g}/03_Deck_Slab_Crash_Barrier", sm_ds, sp_cnt, "psci_ds"))
+            elif npk_g == "composite_steel_girder":
+                ov_csg_g = _merge_composite_steel_live_overrides(ov_grp, None, cov_map.get("composite_steel_girder"), None)
+                sm_csg = build_complete_composite_steel_pack(
+                    td_p / folder_g, app_P=P_grp, app_res=None, overrides=ov_csg_g, render_previews=include_white_pdfs,
+                )
+                pack_entries.append((folder_g, sm_csg, sp_cnt, "csg"))
+            else:
+                from app.parametric_gfc_dxf_engine import generate_single_gfc_sheet
+
+                pgfc_dir = td_p / folder_g
+                pgfc_dir.mkdir(parents=True, exist_ok=True)
+                sh_res = generate_single_gfc_sheet({"P": P_grp, "res": {}}, sheet_id="SH03", out_dir=pgfc_dir)
+                sm_pgfc = {
+                    "ok": bool(sh_res.get("ok", True)),
+                    "bridge_type": bt_g,
+                    "sheets": [{
+                        "sheet_id": sh_res.get("sheet_id", "SH03"),
+                        "dxf": sh_res["dxf_path"],
+                        "pdf": sh_res.get("pdf_path") if include_white_pdfs else None,
+                    }],
+                }
+                pack_entries.append((folder_g, sm_pgfc, sp_cnt, "parametric_gfc"))
+
+        # 3. Substructure Piers — Every Unique Pier Profile (Standard + Stepped Transition!)
+        pier_root = f"{n_groups + 1:02d}_Substructure_Piers"
+        for pp in pier_profiles:
+            pt_p = str(pp.get("pier_type") or "wall").strip().lower()
+            fk_p = str(pp.get("found_kind") or "pile").strip().lower()
+            is_step = bool(pp.get("is_stepped_cap"))
+            step_mm = float(pp.get("cap_step_mm") or 0.0)
+            step_side = str(pp.get("step_side") or "none").strip().lower()
+            n_cols_p = int(pp.get("n_cols") or 1)
+            p_cnt = max(1, int(pp.get("pier_count") or 1))
+            sample_p_name = str(pp.get("sample_pier_name") or "")
+
+            P_pier = dict(P_base)
+            P_pier.pop("pierOverrides", None)
+            P_pier.pop("pier_overrides", None)
+            P_pier["pierType"] = pt_p
+            P_pier["foundPier"] = fk_p
+            if n_cols_p >= 2:
+                P_pier["nPierCols"] = n_cols_p
+            if fk_p == "pile" and float(pp.get("pile_dia_mm") or 0.0) >= 600.0:
+                P_pier["pfD"] = round(float(pp["pile_dia_mm"]) / 1000.0, 3)
+
+            ov_pier = {k: v for k, v in ov_base.items() if k != "geometry_3d"}
+            ov_pier["is_stepped_cap"] = is_step
+            ov_pier["cap_step_mm"] = step_mm if is_step else 0.0
+            ov_pier["step_side"] = step_side if is_step else "none"
+            if isinstance(geo3d, dict):
+                g3_pier = dict(geo3d)
+                g_piers = [p for p in (geo3d.get("piers") or []) if isinstance(p, dict)]
+                matched_gp = [p for p in g_piers if str(p.get("name") or "") == sample_p_name]
+                if matched_gp:
+                    g3_pier["piers"] = matched_gp
+                elif not is_step:
+                    g3_pier["piers"] = []
+                ov_pier["geometry_3d"] = g3_pier
+
+            sub_p_tag = f"{pp['profile_id']}_{pt_p}_{fk_p}_{'stepped' if is_step else 'std'}"
+            p_folder = pier_root if len(pier_profiles) == 1 else f"{pier_root}/{sub_p_tag}"
+            sm_pr = build_complete_pile_pier_pack(
+                td_p / p_folder, app_P=P_pier, app_res=app_res, overrides=ov_pier, render_previews=include_white_pdfs,
+            )
+            pack_entries.append((p_folder, sm_pr, p_cnt, "pier"))
+
+        # 4. Substructure Abutments — Every Unique Abutment Profile!
+        abut_root = f"{n_groups + 2:02d}_Substructure_Abutments"
+        for ap in abut_profiles:
+            at_a = str(ap.get("abut_type") or "wall").strip().lower()
+            fk_a = str(ap.get("found_kind") or "pile").strip().lower()
+            ww_a = str(ap.get("wing_wall_type") or "return_parallel").strip().lower()
+            eng_a = str(ap.get("engine") or resolve_abutment_drawing_engine(fk_a, at_a, ww_a))
+            a_cnt = max(1, int(ap.get("abut_count") or 2))
+
+            P_ab = dict(P_base)
+            P_ab.pop("abutOverrides", None)
+            P_ab.pop("abut_overrides", None)
+            P_ab["abutType"] = at_a
+            P_ab["foundAbut"] = fk_a
+            if fk_a == "pile" and float(ap.get("pile_dia_mm") or 0.0) >= 600.0:
+                P_ab["afD"] = round(float(ap["pile_dia_mm"]) / 1000.0, 3)
+
+            shp_ab_p = dict(shape_cfg or {})
+            shp_ab_p["wing_wall_type"] = ww_a
+            ov_ab_p = dict(ov_base)
+            ov_ab_p["component_shapes"] = shp_ab_p
+
+            sub_a_tag = f"{ap['profile_id']}_{at_a}_{fk_a}"
+            a_folder = abut_root if len(abut_profiles) == 1 else f"{abut_root}/{sub_a_tag}"
+            if eng_a == "psc_abutment":
+                ov_ab_psc = _merge_abutment_live_overrides(ov_ab_p, None, cov_map.get("abutment"), None)
+                sm_ab = build_complete_abutment_pack(
+                    td_p / a_folder, app_P=P_ab, app_res=app_res, overrides=ov_ab_psc, render_previews=include_white_pdfs,
+                )
+            else:
+                sm_ab = build_complete_pile_abutment_pack(
+                    td_p / a_folder, app_P=P_ab, app_res=app_res, overrides=ov_ab_p, render_previews=include_white_pdfs,
+                )
+            pack_entries.append((a_folder, sm_ab, a_cnt, "abutment"))
+
+        # 5. Bearings & Manifest (`{G+3:02d}_Bearings_and_Manifest/`)
+        brg_root = f"{n_groups + 3:02d}_Bearings_and_Manifest"
+        brg_pack_meta = next((pk for pk in (manifest.get("component_packs") or []) if pk.get("pack_id") == "BRG_EJ_PACK"), None)
+        brg_sub_packs = list((brg_pack_meta or {}).get("sub_packs") or [])
+        pot_brg_sched_json: str | None = None
+        if "elastomeric_bearing" in brg_sub_packs:
+            sm_eb = build_complete_elastomeric_bearing_pack(
+                td_p / brg_root / "Elastomeric_Bearing_IRC83_II",
+                app_P=P_base, app_res=app_res, overrides=ov_base, render_previews=include_white_pdfs,
+            )
+            pack_entries.append((f"{brg_root}/Elastomeric_Bearing_IRC83_II", sm_eb, int(sm_eb.get("total_bearings_bridge") or 1), "bearing"))
+        if "psc_gad_bearings" in brg_sub_packs:
+            brg_dir = td_p / brg_root / "POT_Spherical_Bearing_Schedule"
+            brg_dir.mkdir(parents=True, exist_ok=True)
+            gd_spec = build_psc_gad_bearing_spec(app_P=P_base, app_res=app_res, overrides=ov_base)
+            gd_reg = build_gad_bearing_registry(gd_spec)
+            pot_brg_sched_json = json.dumps(gd_reg, indent=2)
+            sid_brg = GAD_BEARING_NAMED_SHEETS[-1]["sheet_id"]
+            dxf_brg = brg_dir / f"{sid_brg}.dxf"
+            st_brg = generate_single_gad_bearing_sheet(gd_spec, sid_brg, dxf_brg)
+            sh_brg_row: dict[str, Any] = {"sheet_id": sid_brg, "dxf": str(dxf_brg), **st_brg}
+            if include_white_pdfs:
+                pdf_brg = brg_dir / f"{sid_brg}.pdf"
+                png_brg = brg_dir / f"{sid_brg}.png"
+                render_dxf_white_png_and_pdf(dxf_brg, png_brg, pdf_brg)
+                sh_brg_row["pdf"] = str(pdf_brg)
+            pack_entries.append((f"{brg_root}/POT_Spherical_Bearing_Schedule", {"ok": True, "sheets": [sh_brg_row]}, 1, "bearing"))
+
+        # 6. Build Unified Mixed-Bridge Master BBS CSV
+        csv_buf = io.StringIO()
+        w = _csv.writer(csv_buf)
+        w.writerow(["Folder", "Mark", "Dia (mm)", "Qty/Unit", "Units", "Total Qty", "Cut (mm)", "Unit Wt (kg)", "Total Bridge Wt (kg)", "Shape", "Function"])
+        total_bridge_kg = 0.0
+        total_marks = 0
+        total_sheets = 0
+        for folder, sm, mult, kind_tag in pack_entries:
+            total_sheets += len(sm.get("sheets") or [])
+            rp = sm.get("master_bar_registry")
+            if not rp or not Path(rp).is_file():
+                continue
+            reg = json.loads(Path(rp).read_text(encoding="utf-8"))
+            bars = reg.get("bars") or []
+            total_marks += len(bars)
+            for b in bars:
+                q_u = int(b.get("count_per_girder") or b.get("qty_per_abutment") or b.get("qty_per_span") or b.get("nos") or 0)
+                w_u = float(b.get("total_weight_kg") or b.get("steel_kg") or b.get("total_wt_kg") or 0.0)
+                if kind_tag == "tbeam" and str(b.get("mark", "")).startswith("TG-"):
+                    eff_m = int(sm.get("n_girders") or 3) * mult
+                elif kind_tag == "tbeam" and str(b.get("mark", "")).startswith("XG-"):
+                    eff_m = 2 * mult
+                elif kind_tag == "psci_xg":
+                    mk_xg = str(b.get("mark") or "").strip().lower()
+                    n_int_xg = 1 if float(sm.get("span_m") or 30.0) <= 30.0 else 3
+                    eff_m = (n_int_xg * mult) if mk_xg.startswith("i") else (2 * mult)
+                else:
+                    eff_m = mult
+                w_tot = round(w_u * eff_m, 2)
+                total_bridge_kg += w_tot
+                w.writerow([
+                    folder, b.get("mark", ""), b.get("dia_mm", b.get("dia", "")), q_u, eff_m, q_u * eff_m,
+                    b.get("cut_length_mm", b.get("cut_len_mm", 0)), round(w_u, 2), w_tot,
+                    b.get("shape_code_is2502", b.get("shape", "")), b.get("structural_function", b.get("function", b.get("desc", ""))),
+                ])
+
+        master_summary = {
+            "ok": all(bool(sm.get("ok", True)) for _, sm, _, _ in pack_entries),
+            "is_mixed_superstructure": bool(manifest.get("is_mixed_superstructure")),
+            "n_spans": int(manifest.get("n_spans") or len(manifest.get("span_specs") or [])),
+            "total_length_m": float(manifest.get("total_length_m") or 0.0),
+            "span_groups": [
+                {
+                    "group_id": g["group_id"],
+                    "section_tag": g["section_tag"],
+                    "type": g["type"],
+                    "native_pack_key": g["native_pack_key"],
+                    "span_m": g["span_m"],
+                    "span_count": g["span_count"],
+                    "span_label": g["span_label"],
+                }
+                for g in span_groups
+            ],
+            "superstructure_folders": super_folders,
+            "pier_profiles_count": len(pier_profiles),
+            "abutment_profiles_count": len(abut_profiles),
+            "total_2d_named_sheets": total_sheets,
+            "total_bar_marks": total_marks,
+            "total_bridge_steel_kg": round(total_bridge_kg, 2),
+            "total_bridge_steel_mt": round(total_bridge_kg / 1000.0, 3),
+        }
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("00_Master_Mixed_Bridge_Summary.json", json.dumps(master_summary, indent=2))
+            zf.writestr(f"00_Unified_{total_marks}Bar_Mixed_Bridge_Master_BBS.csv", csv_buf.getvalue())
+            zf.writestr(f"{brg_root}/DRAWING_MANIFEST.json", json.dumps(manifest, indent=2))
+            if pot_brg_sched_json is not None:
+                zf.writestr(f"{brg_root}/POT_Spherical_Bearing_Schedule/00_GAD_and_Bearing_Force_Schedule.json", pot_brg_sched_json)
+            for folder, sm, _, _ in pack_entries:
+                if sm.get("master_bar_registry") and Path(sm["master_bar_registry"]).is_file():
+                    rp = Path(sm["master_bar_registry"])
+                    zf.write(rp, f"{folder}/{rp.name}")
+                if sm.get("3d_dxf") and Path(sm["3d_dxf"]).is_file():
+                    p3d = Path(sm["3d_dxf"])
+                    zf.write(p3d, f"{folder}/{p3d.name}")
+                for sh in (sm.get("sheets") or []):
+                    dp_raw = sh.get("dxf") or sh.get("dxf_path")
+                    if dp_raw and Path(dp_raw).is_file():
+                        dp = Path(dp_raw)
+                        zf.write(dp, f"{folder}/{dp.name}")
+                    pp_raw = sh.get("pdf") or sh.get("pdf_path")
+                    if include_white_pdfs and pp_raw and Path(pp_raw).is_file():
+                        pp = Path(pp_raw)
+                        zf.write(pp, f"{folder}/White_PDF_Previews/{pp.name}")
+
+        type_tag = "_plus_".join(str(g["type"]) for g in span_groups)
+        fname = f"Mixed_Bridge_Complete_{total_sheets}x2D_Master_Pack_{type_tag}_{int(round(float(manifest.get('total_length_m') or 0.0)))}m.zip"
         return buf.getvalue(), fname, master_summary
 
 
@@ -2720,9 +3110,9 @@ def render_bundle_sheet_live_sync(
             ) if png_b64 else "",
         }
 
-    # Live Shared Pile + Pile Cap + Wall Abutment + Solid Return Wall + Dirt Wall (AB-02 + PF-01) — works for BOTH T-Girder & PSC!
+    # Live Shared Pile / Well / Counterfort / Spill / Splayed Abutment (AB-02 + PF-01) — SSOT via resolve_abutment_drawing_engine!
     geo3d_live = geometry_3d if isinstance(geometry_3d, dict) else (res.get("geometry_3d") if isinstance(res, dict) and isinstance(res.get("geometry_3d"), dict) else None)
-    if comp_id == "pile_abutment" or (comp_id == "abutment" and _is_pile_foundation_P(P, "foundAbut", res, geo3d_live)):
+    if comp_id == "pile_abutment" or (comp_id == "abutment" and _resolve_abutment_engine_for_P(P, res, geo3d_live, shape_cfg) == "pile_abutment"):
         pab_sid = _map_abutment_sheet_id_for_pile(str(sheet.get("sheet_id") or ""))
         ov_pab = dict(live_params or {})
         if isinstance(shape_cfg, dict):
@@ -3435,7 +3825,7 @@ def get_component_native_3d_rebar_cage(
         and _is_pile_foundation_P(app_P, "foundAbut", app_res, geometry_3d)
         and (_n_spans_cage <= 1 or not _is_pile_foundation_P(app_P, "foundPier", app_res, geometry_3d))
     )
-    if cid == "pile_abutment" or _use_abut_pile_cap or (cid == "abutment" and _is_pile_foundation_P(app_P, "foundAbut", app_res, geometry_3d)):
+    if cid == "pile_abutment" or _use_abut_pile_cap or (cid == "abutment" and _resolve_abutment_engine_for_P(app_P, app_res, geometry_3d, shape_cfg) == "pile_abutment"):
         ov = dict(live_params or {})
         if isinstance(overrides, dict):
             ov.update(overrides)
@@ -3721,7 +4111,7 @@ def get_psc_complete_bridge_3d_rebar_cages(
         app_P["spans"] = n_spans
         if "total" not in app_P and _sp_raw and all(isinstance(v, (int, float)) for v in _sp_raw):
             app_P["total"] = float(sum(_sp_raw))
-    use_pile_ab = _is_pile_foundation_P(app_P, "foundAbut", app_res, geometry_3d)
+    use_pile_ab = _resolve_abutment_engine_for_P(app_P, app_res, geometry_3d, shape_cfg) == "pile_abutment"
     use_pile_pier = _is_pile_foundation_P(app_P, "foundPier", app_res, geometry_3d)
 
     if bt in ("splate", "sbox", "composite"):

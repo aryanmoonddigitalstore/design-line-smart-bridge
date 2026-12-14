@@ -25,11 +25,13 @@ from typing import Any
 import ezdxf
 from ezdxf.enums import TextEntityAlignment
 
+from app.cad_style_ssot import enforce_cad_dxf_standards
 from app.components.cad_native_primitives import (
     BULGE_90_CCW,
     BULGE_135_CCW,
     SHEET_H,
     SHEET_W,
+    cad_bar_range,
     cad_callout_bubble,
     cad_circle,
     cad_cut_marker,
@@ -2278,6 +2280,7 @@ def generate_sheet_01_dimensions(spec: dict[str, Any], out_path: Path) -> dict[s
     for i, line in enumerate(notes_s1):
         cad_text(msp, line, nx, ny - 6.5 - i * 6.0, h=1.45, layer="TEXT_NOTE")
 
+    enforce_cad_dxf_standards(doc)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(str(out_path))
     return _audit_sheet_stats(doc, out_path)
@@ -2483,6 +2486,27 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
         # s4 horizontal wall cross-links at alternate tiers!
         if kh % 2 == 1:
             cad_line(msp, x_sh_f + 0.85, yh_s, x_sh_e - 0.85, yh_s, layer="REBAR_STIRRUP")
+    # IS:2502 Bar Distribution Range Paths on Section A-A (Stem horizontals s3/s3a + Dirt Wall verticals d1/d2)
+    cad_bar_range(
+        msp,
+        (x_cl, y_fm + 3.5),
+        (x_cl, y_cb - 3.5),
+        (x_sh_e - 0.85, y_s3_dots[4]),
+        f"s3/s3a@{spec['bars']['s3']['spacing']}",
+        mark=None,
+        is_crossing=True,
+        text_h=1.15,
+    )
+    cad_bar_range(
+        msp,
+        (x_cl + (ha + cap_bp) * sc_a + 6.5, y_ct + 1.5),
+        (x_cl + (ha + cap_bp) * sc_a + 6.5, y_frl - 1.5),
+        (x_cl + (ha + cap_bp - dw_t * 0.5) * sc_a, 0.5 * (y_ct + y_frl)),
+        f"d1/d2@{spec['bars']['d1']['spacing']}",
+        mark=None,
+        is_crossing=False,
+        text_h=1.15,
+    )
     # K-185 distribution tracks & outside callout bubbles — exact targets for f1, f3, f7, s3, s3a, s4 (#28)!
     cad_k185_dist_track(msp, ay0 - 6.5, [x_fl_out, x_fr_out], end_arrow=True)
     x_f1_b = ax0 + L_ftg * sc_a * 0.26
@@ -2738,6 +2762,27 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     t_d8 = max(0.0, min(1.0, (x_dwb - (x_dwf + cc_p)) / max(1e-3, (x_dwb + spec["brk_w"] * sc_d - cc_p) - (x_dwf + cc_p))))
     y_d8_incl = yb_s + t_d8 * (yb_b - yb_s)
     cad_callout_bubble(msp, "d8", x_dwb + spec["brk_w"] * sc_d + 11.0, y_d8_incl - 4.0, x_dwb, y_d8_incl, r=2.5)
+    # IS:2502 Bar Distribution Range Paths on Detail-'1' (Cap stirrups c5 + Dirt Wall horizontals d3/d4)
+    cad_bar_range(
+        msp,
+        (dx0 + cc_p, dy0 + dh_cap * 0.50),
+        (dx0 + dw_cap - cc_p, dy0 + dh_cap * 0.50),
+        (dx0 + cc_p + (dw_cap - 2.0 * cc_p) * 0.38, dy0 + dh_cap * 0.50),
+        f"c5:8L@{spec['bars']['c5']['spacing']}",
+        mark=None,
+        is_crossing=False,
+        text_h=1.15,
+    )
+    cad_bar_range(
+        msp,
+        (x_dwf + dw_w * 0.5, dy0 + dh_cap + 2.5),
+        (x_dwf + dw_w * 0.5, y_top_dw - cc_p - 2.5),
+        (x_dwf + dw_w * 0.5, dy0 + dh_cap + dh_dw * 0.45),
+        f"d3/d4@{spec['bars']['d3']['spacing']}",
+        mark=None,
+        is_crossing=True,
+        text_h=1.12,
+    )
     cad_title_underlined(msp, "DETAIL-'1' (CAP, DIRT WALL & BRACKET)", "(SCALE 1:25)", dx0 + dw_cap * 0.55, dy0 - 22.0, h=1.95)
 
     # =========================================================================
@@ -2777,6 +2822,27 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     cad_leader_arrow(msp, pi_x + pd_s * 0.65, pi_y + 40.5, pi_x + pd_s + 8.0, pi_y + 47.0, pi_x + pd_s + 14.0,
                      ["8 DIA MESH TYPE 'm1'", "IN 2 LAYERS (@20 & 100)"], h=1.35)
     b = spec["bars"]
+    # IS:2502 Bar Distribution Range Paths on Pedestal Section I-I (P1 verticals + P3 binders)
+    cad_bar_range(
+        msp,
+        (pi_x + 4.2, pi_y + 29.0),
+        (pi_x + pd_s - 4.2, pi_y + 29.0),
+        (pi_x + 4.2 + 2.0 * (pd_s - 8.4) / 4.0, pi_y + 29.0),
+        f"P1@{b['P1']['spacing']}",
+        mark=None,
+        is_crossing=False,
+        text_h=1.12,
+    )
+    cad_bar_range(
+        msp,
+        (pi_x + pd_s * 0.5, pi_y + 7.5),
+        (pi_x + pd_s * 0.5, pi_y + 32.0),
+        (pi_x + pd_s * 0.5, pi_y + 15.5),
+        f"P3@{b['P3']['spacing']}",
+        mark=None,
+        is_crossing=True,
+        text_h=1.12,
+    )
     cad_leader_arrow(msp, pi_x + 4.2, pi_y + 28.0, pi_x - 8.0, pi_y + 28.0, pi_x - 14.0, [f"{b['P1']['dia']} DIA @ {b['P1']['spacing']} C/C", "(L-L & T-T)"], h=1.35)
     cad_leader_arrow(msp, pi_x + 4.2, pi_y + 15.5, pi_x - 8.0, pi_y + 15.5, pi_x - 14.0, [f"{b['P3']['dia']} DIA @ {b['P3']['spacing']} C/C", "BINDERS"], h=1.35)
     cad_title_underlined(msp, "SECTION I-I (PEDESTAL)", "(SCALE 1:25)", pi_x + pd_s * 0.5, pi_y - 10.0, h=1.8)
@@ -2833,6 +2899,7 @@ def generate_sheet_02_main_rebar(spec: dict[str, Any], out_path: Path) -> dict[s
     )):
         cad_text(msp, ln, 650.0, 320.0 - i * 5.8, h=1.4, layer="TEXT_NOTE")
 
+    enforce_cad_dxf_standards(doc)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(str(out_path))
     return _audit_sheet_stats(doc, out_path)
@@ -3021,6 +3088,16 @@ def generate_sheet_03_return_stoppers(spec: dict[str, Any], out_path: Path) -> d
     cad_pl(msp, [(lx0 + 3.0, ly0 - 12.0), (lx0 + 3.0, ly0 + 39.0), (lx0 + 49.0, ly0 + 39.0), (lx0 + 49.0, ly0 + 28.0)], layer="REBAR_MAIN")
     for k in range(4):
         cad_line(msp, lx0 + 3.0, ly0 + 8.0 + k * 9.0, lx0 + 49.0, ly0 + 8.0 + k * 9.0, layer="REBAR_STIRRUP")
+    cad_bar_range(
+        msp,
+        (lx0 + 20.0, ly0 + 8.0),
+        (lx0 + 20.0, ly0 + 35.0),
+        (lx0 + 20.0, ly0 + 17.0),
+        f"Ls3/Ls4@{spec['bars']['Ls3']['spacing']}",
+        mark=None,
+        is_crossing=True,
+        text_h=1.10,
+    )
     cad_dim_v(msp, ly0 - 12.0, ly0, lx0 + 28.0, lx0 + 18.0, "600", h=1.45, left=False)
     cad_callout_bubble(msp, "Ls1", lx0 - 11.0, ly0 + 14.0, lx0 + 3.0, ly0 + 14.0, r=2.4)
     cad_callout_bubble(msp, "Ls3", lx0 - 11.0, ly0 + 26.0, lx0 + 14.0, ly0 + 26.0, r=2.6)
@@ -3045,6 +3122,16 @@ def generate_sheet_03_return_stoppers(spec: dict[str, Any], out_path: Path) -> d
     cad_callout_bubble(msp, "Ls2", lpx + 15.0, lpy + 70.0, lpx + 15.0, lpy + 58.3, r=2.4)
     # Point (Ls4) dead-on top horizontal leg (lpy + 50.0) of inner cyan Ls4 stirrup!
     cad_callout_bubble(msp, "Ls4", lpx - 11.0, lpy + 50.0, lpx + 14.0, lpy + 50.0, r=2.4)
+    cad_bar_range(
+        msp,
+        (lpx + 8.5, lpy + 5.0),
+        (lpx + 8.5, lpy + 57.0),
+        (lpx + 3.5, lpy + 31.0),
+        f"Ls1@{spec['bars']['Ls1']['spacing']}",
+        mark=None,
+        is_crossing=True,
+        text_h=1.08,
+    )
     cad_title_underlined(msp, "PLAN OF LONG. SEISMIC STOPPER", "(SCALE 1:25)", lpx + 24.0, lpy - 16.0, h=1.75)
 
     # Transverse Stopper Section H-H (with abutment-cap top concrete face + jagged break envelope around 400 embedment!)
@@ -3058,6 +3145,16 @@ def generate_sheet_03_return_stoppers(spec: dict[str, Any], out_path: Path) -> d
     cad_pl(msp, [(tx0 - 8.0, ty0 - 12.0), (tx0 + 3.0, ty0 - 12.0), (tx0 + 3.0, ty0 + 43.0), (tx0 + 29.0, ty0 + 43.0), (tx0 + 29.0, ty0 - 12.0)], layer="REBAR_MAIN")
     for k in range(4):
         cad_line(msp, tx0 + 3.0, ty0 + 8.0 + k * 10.0, tx0 + 29.0, ty0 + 8.0 + k * 10.0, layer="REBAR_STIRRUP")
+    cad_bar_range(
+        msp,
+        (tx0 + 16.0, ty0 + 8.0),
+        (tx0 + 16.0, ty0 + 38.0),
+        (tx0 + 16.0, ty0 + 18.0),
+        f"Ts2/Ts3@{spec['bars']['Ts2']['spacing']}",
+        mark=None,
+        is_crossing=True,
+        text_h=1.10,
+    )
     cad_dim_v(msp, ty0 - 12.0, ty0, tx0 - 20.0, tx0 - 8.0, "400", h=1.45, left=True)
     cad_callout_bubble(msp, "Ts1", tx0 - 11.0, ty0 + 36.0, tx0 + 3.0, ty0 + 36.0, r=2.4)
     # Point (Ts2) & (Ts3) dead-on cyan horizontal stirrups at ty0 + 28.0 & ty0 + 18.0!
@@ -3083,6 +3180,16 @@ def generate_sheet_03_return_stoppers(spec: dict[str, Any], out_path: Path) -> d
     cad_callout_bubble(msp, "Ts2", tpx - 11.0, tpy + 28.0, tpx + 3.0, tpy + 28.0, r=2.4)
     cad_callout_bubble(msp, "Ts3", tpx + 55.0, tpy + 38.0, tpx + 31.0, tpy + 38.0, r=2.4)
     cad_callout_bubble(msp, "Ts4", tpx + 22.0, tpy + 56.0, tpx + 22.0, tpy + 43.9, r=2.4)
+    cad_bar_range(
+        msp,
+        (tpx + 14.0, tpy + 24.0),
+        (tpx + 30.0, tpy + 24.0),
+        (tpx + 22.0, tpy + 43.9),
+        f"Ts4@{spec['bars']['Ts4']['spacing']}",
+        mark=None,
+        is_crossing=False,
+        text_h=1.08,
+    )
     cad_title_underlined(msp, "PLAN OF TRANS. SEISMIC STOPPER", "(SCALE 1:25)", tpx + 22.0, tpy - 16.0, h=1.75)
 
     # =========================================================================
@@ -3143,6 +3250,7 @@ def generate_sheet_03_return_stoppers(spec: dict[str, Any], out_path: Path) -> d
     )):
         cad_text(msp, ln, 650.0, ny - 6.5 - i * 5.8, h=1.35, layer="TEXT_NOTE")
 
+    enforce_cad_dxf_standards(doc)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(str(out_path))
     return _audit_sheet_stats(doc, out_path)

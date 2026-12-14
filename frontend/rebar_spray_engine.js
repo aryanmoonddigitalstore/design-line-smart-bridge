@@ -470,21 +470,24 @@
     if (cid === "pier_circ") {
       const dc = Number(p.dia || 1400), hzC = Number(p.hz || 6500), rc = Math.max(120, 0.5 * dc - cov);
       const embedC = Math.max(0, Number(p.starterEmbedMm || 0));
+      const capEmbedC = Math.max(0, Number(p.capEmbedMm || 0));
       const colYs = (Array.isArray(p.colYmm) && p.colYmm.length) ? p.colYmm.map(Number) : [0];
-      return colYs.map(cxCol => ({ cx: cxCol, cy: 0, z0: cov, wx: 2 * rc, ly: 2 * rc, hz: Math.max(400, hzC - 2 * cov), r_core: rc, dir_x: 1, starter_embed_mm: embedC }));
+      return colYs.map(cxCol => ({ cx: cxCol, cy: 0, z0: cov, wx: 2 * rc, ly: 2 * rc, hz: Math.max(400, hzC - 2 * cov), r_core: rc, dir_x: 1, starter_embed_mm: embedC, cap_embed_mm: capEmbedC }));
     }
 
     if (cid === "pier_rect") {
       const bx = Number(p.bx || 1400), by = Number(p.by || 1000), hzR = Number(p.hz || 6000);
       const embedR = Math.max(0, Number(p.starterEmbedMm || 0));
-      return [{ cx: 0, cy: 0, z0: cov, wx: Math.max(160, bx - 2 * cov), ly: Math.max(160, by - 2 * cov), hz: Math.max(400, hzR - 2 * cov), r_core: 0.5 * Math.min(bx, by) - cov, dir_x: 1, starter_embed_mm: embedR }];
+      const capEmbedR = Math.max(0, Number(p.capEmbedMm || 0));
+      return [{ cx: 0, cy: 0, z0: cov, wx: Math.max(160, bx - 2 * cov), ly: Math.max(160, by - 2 * cov), hz: Math.max(400, hzR - 2 * cov), r_core: 0.5 * Math.min(bx, by) - cov, dir_x: 1, starter_embed_mm: embedR, cap_embed_mm: capEmbedR }];
     }
 
     if (cid === "pile_cap") {
-      const pcx = Number(p.pcX || 5400), pcy = Number(p.pcY || 5400), pcd = Number(p.pcD || 1800), pd = Number(p.pileDia || 1200);
+      const pcx = Number(p.pcX || 5100), pcy = Number(p.pcY || 5100), pcd = Number(p.pcD || 1800), pd = Number(p.pileDia || 1200);
       const pLen = Number(p.pileLen || 12000);
       if (sd === "pile_shaft") {
-        const edgeP = Math.max(0.5 * pd + 150, 0.625 * pd);
+        const ovhP = Math.max(150, Number(p.ovhMm || p.pileOvhMm || 150));
+        const edgeP = 0.5 * pd + ovhP;
         const poX = Math.max(0, Math.min(1.5 * pd, 0.5 * pcx - edgeP));
         const poY = Math.max(0, Math.min(1.5 * pd, 0.5 * pcy - edgeP));
         const rcP = Math.max(120, 0.5 * pd - 75);
@@ -954,18 +957,26 @@
         }
       } else if (cid === "pier_circ") {
         const embedC = Math.max(0, Number((params || {}).starterEmbedMm || 0));
+        const capEmbedC = Math.max(0, Number((params || {}).capEmbedMm || 0));
+        const hasCapC = capEmbedC > 10;
         if (role === "main" || role === "inner_ring") {
           const rIn = role === "inner_ring" ? 85 : (18 + tOff);
           const hkR = isStr ? 0 : Math.min(240, hk90);
           const hkBotC = embedC > 0 ? Math.min(240, Math.max(200, hk90)) : hkR;
+          const hkTopC = hasCapC ? Math.min(240, Math.max(200, hk90)) : hkR;
           const dzBotC = -embedC;
-          if (isStr && embedC <= 0) {
-            sg.bar_line.points = [[0.5, 0, 0, -rIn, 0, 0], [0.5, 0, 1, -rIn, 0, 0]];
-          } else if (isStr) {
-            sg.bar_line.points = [[0.5, 0, 0, -rIn - hkBotC, 0, dzBotC], [0.5, 0, 0, -rIn, 0, dzBotC], [0.5, 0, 1, -rIn, 0, 0]];
+          const dzTopC = hasCapC ? (capEmbedC + cov) : 0;
+          const ptsPc = [];
+          if (!isStr || embedC > 0) {
+            ptsPc.push([0.5, 0, 0, -rIn - hkBotC, 0, dzBotC], [0.5, 0, 0, -rIn, 0, dzBotC]);
           } else {
-            sg.bar_line.points = [[0.5, 0, 0, -rIn - hkBotC, 0, dzBotC], [0.5, 0, 0, -rIn, 0, dzBotC], [0.5, 0, 1, -rIn, 0, 0], [0.5, 0, 1, -rIn - hkR, 0, 0]];
+            ptsPc.push([0.5, 0, 0, -rIn, 0, 0]);
           }
+          ptsPc.push([0.5, 0, 1, -rIn, 0, dzTopC]);
+          if (!isStr || hasCapC) {
+            ptsPc.push([0.5, 0, 1, -rIn - hkTopC, 0, dzTopC]);
+          }
+          sg.bar_line.points = ptsPc;
           if (role === "main" && pattern === "staggered_height_cutoff") {
             const zCut = +clamp(1 - cutR, 0.48, 0.82).toFixed(3);
             sg.alt_bar_line = (isStr && embedC <= 0)
@@ -990,17 +1001,25 @@
         }
       } else if (cid === "pier_rect") {
         const embedR = Math.max(0, Number((params || {}).starterEmbedMm || 0));
+        const capEmbedR = Math.max(0, Number((params || {}).capEmbedMm || 0));
+        const hasCapR = capEmbedR > 10;
         if (role === "main") {
           const hkR = isStr ? 0 : Math.min(220, hk90);
           const hkBotR = embedR > 0 ? Math.min(220, Math.max(180, hk90)) : hkR;
+          const hkTopR = hasCapR ? Math.min(220, Math.max(180, hk90)) : hkR;
           const dzBotR = -embedR;
-          if (isStr && embedR <= 0) {
-            sg.bar_line.points = [[0, 0, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0]];
-          } else if (isStr) {
-            sg.bar_line.points = [[0, 0, 0, -hkBotR, 0, dzBotR], [0, 0, 0, 0, 0, dzBotR], [0, 0, 1, 0, 0, 0]];
+          const dzTopR = hasCapR ? (capEmbedR + cov) : 0;
+          const ptsPr = [];
+          if (!isStr || embedR > 0) {
+            ptsPr.push([0, 0, 0, -hkBotR, 0, dzBotR], [0, 0, 0, 0, 0, dzBotR]);
           } else {
-            sg.bar_line.points = [[0, 0, 0, -hkBotR, 0, dzBotR], [0, 0, 0, 0, 0, dzBotR], [0, 0, 1, 0, 0, 0], [0, 0, 1, -hkR, 0, 0]];
+            ptsPr.push([0, 0, 0, 0, 0, 0]);
           }
+          ptsPr.push([0, 0, 1, 0, 0, dzTopR]);
+          if (!isStr || hasCapR) {
+            ptsPr.push([0, 0, 1, -hkTopR, 0, dzTopR]);
+          }
+          sg.bar_line.points = ptsPr;
           if (pattern === "staggered_height_cutoff") {
             const zCut = +clamp(1 - cutR, 0.48, 0.82).toFixed(3);
             sg.alt_bar_line = (isStr && embedR <= 0) ? [[0, 0, 0, 0, 0, 0], [0, 0, zCut, 0, 0, 0]] : [[0, 0, 0, -hkBotR, 0, dzBotR], [0, 0, 0, 0, 0, dzBotR], [0, 0, zCut, 0, 0, 0]];
@@ -1242,10 +1261,15 @@
           }
         } else if (role === "tie") {
           const pLenV = Number(pPc.pileLen || 12000), pcdV = Number(pPc.pcD || 1800);
+          const rawEmbP = pPc.embedMm;
+          const embedTopP = (rawEmbP !== undefined && rawEmbP !== null && rawEmbP !== "" && isFinite(Number(rawEmbP)))
+            ? Math.max(0, Math.min(75, Number(rawEmbP)))
+            : 75;
           const hzPile = Math.max(500, pLenV - 150 + pcdV - cov - 40);
           const nzSoffit = +Math.min(0.995, Math.max(0.05, (pLenV - 150) / Math.max(1, hzPile))).toFixed(4);
+          const dzHead = +((pLenV - 150 + embedTopP) - nzSoffit * hzPile).toFixed(1);
           sg.bar_line.sub_domain = "pile_shaft"; sg.array_path.sub_domain = "pile_shaft";
-          sg.array_path.kind = "helix"; sg.array_path.start = [0, 0, 0, 0, 0, +40]; sg.array_path.end = [0, 0, nzSoffit, 0, 0, 0];
+          sg.array_path.kind = "helix"; sg.array_path.start = [0, 0, 0, 0, 0, +40]; sg.array_path.end = [0, 0, nzSoffit, 0, 0, dzHead];
           sg.bar_line.points = [[0.5, 0, 0, 0, 0, 0]];
         } else if (role === "chair_link") {
           sg.bar_line.points = [[0, 0, 0, +65, 0, +30], [0, 0, 0, 0, 0, +30], [0, 0, 1, 0, 0, -30], [0, 0, 1, -65, 0, -30]];
@@ -2208,10 +2232,12 @@
     if (clampCore) {
       const padX = Math.abs(dx) >= 80 ? 340 : 16;
       const zEmbed = Number(dom.starter_embed_mm || 0);
+      const zCapEmbed = Number(dom.cap_embed_mm || 0);
       const zLo = dom.z0 - (dom.mirror_x ? (Number(dom.anch_depth || 0) + 20) : Math.max(16, zEmbed + 16));
+      const zHi = dom.z0 + dom.hz + (zCapEmbed > 10 ? (zCapEmbed + dom.z0 + 16) : 16);
       x = clamp(x, dom.cx - 0.5 * dom.wx - padX, dom.cx + 0.5 * dom.wx + padX);
       y = clamp(y, dom.cy - 0.5 * dom.ly - 16, dom.cy + 0.5 * dom.ly + 16);
-      z = clamp(z, zLo, dom.z0 + dom.hz + 16);
+      z = clamp(z, zLo, zHi);
     }
     return [+x.toFixed(1), +y.toFixed(1), +z.toFixed(1)];
   }
@@ -3337,7 +3363,7 @@
     if (cid === "pile_cap") {
       const nP = Array.isArray(p.pileCentersMm) && p.pileCentersMm.length ? p.pileCentersMm.length : Math.max(1, Math.round(Number(p.nPiles || 4)));
       const pd = Number(p.pileDia || 1200), pl = Number(p.pileLen || 12000);
-      return +((Number(p.pcX || 5400) * Number(p.pcY || 5400) * Number(p.pcD || 1800) + nP * PI * (pd * 0.5) * (pd * 0.5) * pl) / 1e9).toFixed(3);
+      return +((Number(p.pcX || 5100) * Number(p.pcY || 5100) * Number(p.pcD || 1800) + nP * PI * (pd * 0.5) * (pd * 0.5) * pl) / 1e9).toFixed(3);
     }
     if (cid === "open_footing") {
       const fx = Number(p.ftX || 4800), fyW = Number(p.ftY || 8200), fd = Number(p.ftD || 1200);

@@ -656,7 +656,7 @@
       return { minX: -r, maxX: r, minY: -r, maxY: r, minZ: 0, maxZ: hz };
     }
     if (cid === "pile_cap") {
-      const px = Number(p.pcX || 5400), py = Number(p.pcY || 5400), pd = Number(p.pcD || 1600);
+      const px = Number(p.pcX || 5100), py = Number(p.pcY || 5100), pd = Number(p.pcD || 1800);
       return { minX: -px / 2, maxX: px / 2, minY: -py / 2, maxY: py / 2, minZ: 0, maxZ: pd };
     }
     if (cid === "open_footing") {

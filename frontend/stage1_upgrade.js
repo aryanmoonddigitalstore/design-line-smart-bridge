@@ -1313,7 +1313,7 @@
   if (_origPileUnit) {
     window.pileUnit = function pileUnit(P0, Dp, Nunit, LsRaw, capTopBelow, ov) {
       const effCapBelow = (P0 && numOk(P0._activeCapTopBelow)) ? Math.max(0, +P0._activeCapTopBelow) : (capTopBelow || 0);
-      const tc = Math.max(1.5, 1.5 * Dp);
+      const tc = (ov && ov.T) ? Math.max(0.6, +ov.T) : Math.max(1.5, 1.5 * Dp);
       const capBotBelowGL = effCapBelow + tc;
       // True scoured pile shaft length below pile cap bottom (prevents double-counting pile cap thickness tc!)
       const LsShaft = +Math.max(0, (LsRaw || 0) - capBotBelowGL).toFixed(2);
@@ -1326,6 +1326,23 @@
         const _tmpL = u.Lx; u.Lx = u.Ly; u.Ly = _tmpL;
       }
       const s = soilOf(P0);
+      // v6.93.0: Exact IRC:78 pile-cap plan dims Lx = (nx-1)*sgap + Dp + 2*ovhMinM (+0.30 m at 150 mm overhang, not Base HTML's +1.0 m)
+      // so long-span tower pile caps and direct pileUnit callers match designPier/designAbut 1:1!
+      const shpU = _getShapesSafe();
+      const ovhMmU = (P0 && numOk(P0.pfOvh) && +P0.pfOvh > 0) ? +P0.pfOvh : (shpU.pile_edge_overhang_mm || 150);
+      const sFacU = shpU.pile_spacing_factor || 3.0;
+      const pgU = _resolvePileCodeGeom(Dp, s.key, ovhMmU, sFacU);
+      const manPitchU = (P0 && numOk(P0.pfPitch) && +P0.pfPitch > 0) ? +P0.pfPitch : 0;
+      const sgapU = manPitchU > 0 ? manPitchU : pgU.sCodeM;
+      const ovhMinU = pgU.ovhMinM;
+      const rawLxU = (u.nx > 1 ? (u.nx - 1) * sgapU : 0) + Dp + 2 * ovhMinU;
+      const rawLyU = (u.ny > 1 ? (u.ny - 1) * sgapU : 0) + Dp + 2 * ovhMinU;
+      u.Lx = +((ov && ov.L) ? +ov.L : rawLxU).toFixed(2);
+      u.Ly = +((ov && ov.B) ? +ov.B : rawLyU).toFixed(2);
+      u.tc = +tc.toFixed(2);
+      u.capVol = +(u.Lx * u.Ly * u.tc).toFixed(3);
+      u.capForm = +(2 * (u.Lx + u.Ly) * u.tc).toFixed(2);
+      u.exc = +((u.Lx + 1) * (u.Ly + 1) * (effCapBelow + u.tc + 0.3) * 1.15).toFixed(3);
       if (ov && ov.Len) {
         // UI label for pfLen/afLen is "Pile length below the cap (m)" -> total shaft below cap = ov.Len; scoured zone LsShaft has 0 skin friction (IRC:78 Cl. 709.1.4)!
         const shaftBelowCap = +ov.Len;
@@ -2262,7 +2279,7 @@
       : ((S_or_D && (S_or_D.Dsup || S_or_D.D)) || (sl && numOk(sl.frl_m) && numOk(sl.soffit_m) ? (sl.frl_m - sl.soffit_m - wcT) : 1.8));
     const soffit = (sl && numOk(sl.soffit_m)) ? +sl.soffit_m : (frl - wcT - dSup);
     const ptype = String((P0 && P0.pier) || "multi").toLowerCase();
-    const capH = numOk(pierCapD) ? +pierCapD : (ptype === "hammer" ? 1.85 : ptype === "wall" ? 0.85 : 1.40);
+    const capH = numOk(pierCapD) ? +pierCapD : ((P0 && numOk(P0.capD) && +P0.capD >= 0.60 && +P0.capD <= 3.50) ? +P0.capD : (ptype === "hammer" ? 1.85 : ptype === "wall" ? 0.85 : 1.40));
     const pedBrgH = numOk(P0 && P0.midasPedBrgH) ? +P0.midasPedBrgH : 0.55;
     const zCapTopLow = (sl && numOk(sl.z_cap_top_low_m))
       ? +sl.z_cap_top_low_m
@@ -2321,7 +2338,7 @@
     const defBelow = isRiver ? 0.0 : 0.50;
     const D = (S && (S.Dsup || S.D)) || 1.8;
     const ptype = String((P0 && P0.pier) || "multi").toLowerCase();
-    const capD = ptype === "multi" ? 1.5 : ptype === "single" ? 1.8 : ptype === "hammer" ? 2.2 : 0.85;
+    const capD = (P0 && numOk(P0.capD) && +P0.capD >= 0.60 && +P0.capD <= 3.50) ? +P0.capD : (ptype === "multi" ? 1.5 : ptype === "single" ? 1.8 : ptype === "hammer" ? 2.2 : 0.85);
     const brg = 0.6;
     const hBase = (geo && geo.H) || (P0 && P0.H) || 8.0;
     const zCapBotRel = hBase - D - brg - capD; // height of cap bottom above GL
@@ -2398,8 +2415,9 @@
       b.form = +(2 * (Lw + d) * hcol + 2 * (Lw + bc) * capD + stepBenchForm).toFixed(2);
     } else {
       b.Vcol = +(Lw * d * hcol).toFixed(3);
-      b.Vcap = +(Lcap * Math.min(1.6, capD) * bc + stepBenchVol).toFixed(3);
-      b.form = +(2 * (Lw + d) * hcol + 2 * (Lcap + bc) * Math.min(1.6, capD) + Lcap * bc + stepBenchForm).toFixed(2);
+      const capDBoq = pOut.capD_manual ? capD : Math.min(1.6, capD);
+      b.Vcap = +(Lcap * capDBoq * bc + stepBenchVol).toFixed(3);
+      b.form = +(2 * (Lw + d) * hcol + 2 * (Lcap + bc) * capDBoq + Lcap * bc + stepBenchForm).toFixed(2);
     }
     const Wp = (b.Vcol + b.Vcap) * GC;
     const RD = pOut.RD || 0, RLL = pOut.RLL || 0, Nu0 = pOut.Nu0 || (1.35 * RD + 1.5 * RLL);
@@ -2611,11 +2629,13 @@
         wellAgg.sandVol += (f.sandVol || 0);
         wellAgg.exc += (f.exc || 0);
       } else if (f.kind === "pile") {
-        const dpKey = (Number(f.Dp) || (isAbutGrp ? 1.0 : 1.2)).toFixed(2);
+        const dpKey = (Number(f.Dp) || 1.2).toFixed(2);
         if (!pileByDp[dpKey]) pileByDp[dpKey] = { Dp: +dpKey, vol: 0, rebarCapKg: 0, form: 0, pcc: 0, exc: 0, pileRM: 0, soilLen: 0, pileVol: 0 };
         const a = pileByDp[dpKey];
         a.vol += (f.vol || 0);
-        a.rebarCapKg += (f.rebarKg || (isAbutGrp ? 85 : 90) * (f.vol || 0));
+        const capKg = Number(f.rebarKg || f.rebarKgCap || 0);
+        const capKgTot = (!f.rebarKg && f.rebarKgCap && (f.nUnits || 1) > 1) ? capKg * (f.nUnits || 1) : capKg;
+        a.rebarCapKg += (capKgTot > 0 ? capKgTot : (isAbutGrp ? 85 : 90) * (f.vol || 0));
         a.form += (f.form || 0);
         a.pcc += (f.pcc || 0);
         a.exc += (f.exc || 0);
@@ -2986,6 +3006,19 @@
           pierGeomMutated = true;
         }
       }
+      // v6.93.0: Honor explicit manual Pier Cap Depth (`P0.capD`, 0.60 .. 3.50 m) across Stage-1, 2D, 3D, and GFC!
+      const manCapD = (P0 && numOk(P0.capD) && +P0.capD >= 0.60 && +P0.capD <= 3.50) ? +(+P0.capD).toFixed(3) : 0;
+      if (manCapD > 0) {
+        const oldCapD = Number(pOut.capD || 1.5);
+        pOut.capD = manCapD;
+        pOut.capD_manual = true;
+        if (Math.abs(manCapD - oldCapD) > 1e-3) {
+          if (pOut.best && numOk(pOut.best.hcol)) {
+            pOut.best.hcol = +Math.max(1.5, +pOut.best.hcol - (manCapD - oldCapD)).toFixed(3);
+          }
+          pierGeomMutated = true;
+        }
+      }
       // K-249: Widen pier cap bc when stepped pier cap requires dual bearing benches + step chamfer (>= 2*(twinOff+0.35+0.20)+0.15)
       if (pOut.seatGeom && pOut.seatGeom.is_stepped_cap) {
         const minBcStep = Math.round((2 * (twinOff + 0.35 + 0.20) + 0.15) * 20) / 20;
@@ -3254,7 +3287,7 @@
 
       if (ab.kind === "pile") {
         const f = ab.f;
-        const Dp = f.Dp || 1.0;
+        const Dp = f.Dp || 1.2;
         const shpA = _getShapesSafe();
         const ovhMmA = (P0 && numOk(P0.afOvh) && +P0.afOvh > 0) ? +P0.afOvh : (shpA.pile_edge_overhang_mm || 150);
         const sFacA = shpA.pile_spacing_factor || 3.0;
@@ -4127,6 +4160,323 @@
     return map[exposure || "moderate"] || 30;
   }
 
+  // ---------- 4D-BIS. Live 3D BBS Steel Sync into Stage-1 BOQ (v6.93.0 — K-258) ----------
+  // Pure IRC standard quantities ONLY — NEVER pulls or applies Check-Panel-only Extra FOS!
+  let _lastAppliedBbs3dHash = "";
+  let _bbs3dSyncTimer = null;
+
+  function _bbsSigMatchesBridge(bbsObj, Pwork, r) {
+    if (!bbsObj || typeof bbsObj !== "object" || !bbsObj.sig || !Pwork) return false;
+    const bt = String(Pwork.type || "psci").toLowerCase();
+    const nSp = Math.max(1, Math.round(Number((r && r.nS) || Pwork.spans || Pwork.nSp || 1)));
+    const totL = Number(Pwork.total || ((r && r.Ls) ? r.Ls * nSp : 0) || Pwork.L || 0);
+    const spL = Number((r && r.Ls) || Pwork.L || (totL / nSp) || 0);
+    const W = Number(Pwork.W || Pwork.width || 0);
+    const matchL = v => Number.isFinite(v) && v > 0 && ((totL > 0 && Math.abs(v - totL) <= 0.25) || (spL > 0 && Math.abs(v - spL) <= 0.25));
+    const matchW = v => Number.isFinite(v) && v > 0 && W > 0 && Math.abs(v - W) <= 0.25;
+
+    let sigObj = null;
+    if (typeof bbsObj.sig === "object" && !Array.isArray(bbsObj.sig)) {
+      sigObj = bbsObj.sig;
+    } else if (typeof bbsObj.sig === "string") {
+      const sTrim = bbsObj.sig.trim();
+      if (!sTrim) return false;
+      if (sTrim.startsWith("{")) {
+        try { sigObj = JSON.parse(sTrim); } catch (_) { sigObj = null; }
+      }
+      if (!sigObj) {
+        const toks = sTrim.split(/[|:,;/\s]+/).filter(Boolean).map(t => t.replace(/^[a-zA-Z_]+=/, ""));
+        if (toks.length < 4) return false;
+        const sType = String(toks[0] || "").toLowerCase();
+        const sLen = Number(toks[1]);
+        const sNsp = Number(toks[2]);
+        const sW = Number(toks[3]);
+        if (sType !== bt) return false;
+        if (!Number.isFinite(sNsp) || Math.round(sNsp) !== nSp) return false;
+        if (!matchL(sLen) || !matchW(sW)) return false;
+        if (toks.length >= 5 && Pwork.spanMode && toks[4] && String(toks[4]).toLowerCase() !== String(Pwork.spanMode).toLowerCase()) return false;
+        return true;
+      }
+    } else {
+      return false;
+    }
+    if (!sigObj || typeof sigObj !== "object") return false;
+    const oType = String(sigObj.type || sigObj.bridgeType || "").toLowerCase();
+    const oLen = Number(sigObj.L != null ? sigObj.L : (sigObj.total != null ? sigObj.total : sigObj.total_length_m));
+    const oNsp = Number(sigObj.nSp != null ? sigObj.nSp : (sigObj.spans != null ? sigObj.spans : sigObj.nS));
+    const oW = Number(sigObj.W != null ? sigObj.W : (sigObj.width != null ? sigObj.width : sigObj.deck_width_m));
+    return oType === bt && Number.isFinite(oNsp) && Math.round(oNsp) === nSp && matchL(oLen) && matchW(oW);
+  }
+
+  function _extractLive3dBbsBuckets(bbsObj) {
+    const out = {
+      superKg: 0,
+      piersKg: 0,
+      abutKg: 0,
+      pierCapKg: 0,
+      pierPileKg: 0,
+      pierFndTotalKg: 0,
+      abutCapKg: 0,
+      abutPileKg: 0,
+      abutFndTotalKg: 0,
+      foundationSlotKg: 0,
+      sharedCapKg: 0,
+      sharedPileKg: 0,
+      scalarTotalKg: 0,
+      hasBucket: false,
+    };
+    if (!bbsObj || typeof bbsObj !== "object") return out;
+
+    const srcList = [
+      bbsObj.byGroup, bbsObj.by_group, bbsObj.groups,
+      bbsObj.byComponent, bbsObj.by_component, bbsObj.components, bbsObj.buckets,
+      bbsObj,
+    ].filter(x => x && typeof x === "object" && !Array.isArray(x));
+
+    const pickFirst = keys => {
+      for (const src of srcList) {
+        for (const k of keys) {
+          const v = Number(src[k]);
+          if (Number.isFinite(v) && v > 0) return v;
+        }
+      }
+      return 0;
+    };
+    const sumKeys = keys => {
+      let s = 0;
+      const used = new Set();
+      for (const src of srcList) {
+        for (const k of keys) {
+          if (used.has(k)) continue;
+          const v = Number(src[k]);
+          if (Number.isFinite(v) && v > 0) {
+            s += v;
+            used.add(k);
+          }
+        }
+      }
+      return s;
+    };
+
+    out.superKg = pickFirst(["superstructure", "Superstructure", "super", "superstructure_kg", "superKg"])
+      || sumKeys(["deck_slab", "main_girder", "rcc_girder", "psci_girder", "psc_box", "psc_box_1cell", "solid_slab", "tbeam_3g", "cross_girder", "cross_girder_int", "box_culvert", "box_2cell"]);
+    out.piersKg = pickFirst(["piers", "Piers", "pier", "piers_kg", "pierKg"])
+      || sumKeys(["pier_cap", "pier_column", "pier_stem", "pier_circ", "pier_rect"]);
+    out.abutKg = pickFirst(["abutments", "Abutments", "abutment", "abutment_stem", "abutments_kg", "abutKg"]);
+
+    out.pierCapKg = pickFirst(["pier_pile_cap", "pier_cap_fnd", "pier_footing", "pier_raft", "pier_well", "pier_pile_cap_kg"]);
+    out.pierPileKg = pickFirst(["pier_piles", "pier_pile", "pier_pile_shaft", "pier_piles_kg"]);
+    out.pierFndTotalKg = pickFirst(["pier_foundations", "Pier foundations", "pier_foundation", "pier_foundations_kg", "pierFndKg"]);
+
+    out.abutCapKg = pickFirst(["abut_pile_cap", "abut_cap_fnd", "abut_footing", "abut_raft", "abut_well", "abut_pile_cap_kg"]);
+    out.abutPileKg = pickFirst(["abut_piles", "abut_pile", "abut_pile_shaft", "abut_piles_kg"]);
+    out.abutFndTotalKg = pickFirst(["abut_foundations", "Abutment foundations", "abut_foundation", "abut_foundations_kg", "abutFndKg"]);
+
+    out.foundationSlotKg = pickFirst(["foundation"]);
+    out.sharedCapKg = pickFirst(["pile_cap_footing", "pile_cap", "open_footing"]);
+    out.sharedPileKg = pickFirst(["pile_well", "piles", "pile_shaft", "well_caisson"]);
+
+    // Fallback: aggregate raw bar_groups[] from 3D viewer rebar_detail if explicit numeric buckets were not pre-summed
+    if (Array.isArray(bbsObj.bar_groups) && bbsObj.bar_groups.length &&
+        !(out.superKg || out.piersKg || out.abutKg || out.pierFndTotalKg || out.abutFndTotalKg || out.foundationSlotKg || out.pierCapKg || out.abutCapKg || out.sharedCapKg || out.sharedPileKg)) {
+      bbsObj.bar_groups.forEach(g => {
+        if (!g || typeof g !== "object") return;
+        const role = String(g.role || "").toLowerCase();
+        const ck = String(g.component || "").toLowerCase();
+        const wt = Number(g.total_weight_kg || g.weight_kg || 0);
+        if (!(wt > 0) || role === "tendon" || ck === "pt_tendon" || ck === "crash_barrier") return;
+        if (["deck_slab", "main_girder", "rcc_girder", "psci_girder", "psc_box", "cross_girder", "cross_girder_int", "box_culvert", "solid_slab"].includes(ck)) {
+          out.superKg += wt;
+        } else if (["pier_cap", "pier_column", "pier_stem", "pier_circ", "pier_rect", "pier"].includes(ck)) {
+          out.piersKg += wt;
+        } else if (["abutment", "abutment_stem"].includes(ck)) {
+          out.abutKg += wt;
+        } else if (ck === "pier_pile_cap" || ck === "pier_footing") {
+          out.pierCapKg += wt;
+        } else if (ck === "pier_piles" || ck === "pier_pile") {
+          out.pierPileKg += wt;
+        } else if (ck === "pier_foundation" || ck === "pier_foundations") {
+          out.pierFndTotalKg += wt;
+        } else if (ck === "abut_pile_cap" || ck === "abut_footing") {
+          out.abutCapKg += wt;
+        } else if (ck === "abut_piles" || ck === "abut_pile") {
+          out.abutPileKg += wt;
+        } else if (ck === "abut_foundation" || ck === "abut_foundations") {
+          out.abutFndTotalKg += wt;
+        } else if (ck === "foundation") {
+          out.foundationSlotKg += wt;
+        } else if (ck === "pile_cap_footing" || ck === "pile_cap" || ck === "open_footing") {
+          out.sharedCapKg += wt;
+        } else if (ck === "pile_well" || ck === "well_caisson") {
+          out.sharedPileKg += wt;
+        }
+      });
+    }
+
+    out.hasBucket = Boolean(
+      out.superKg > 0 || out.piersKg > 0 || out.abutKg > 0 ||
+      out.pierCapKg > 0 || out.pierPileKg > 0 || out.pierFndTotalKg > 0 ||
+      out.abutCapKg > 0 || out.abutPileKg > 0 || out.abutFndTotalKg > 0 ||
+      out.foundationSlotKg > 0 || out.sharedCapKg > 0 || out.sharedPileKg > 0
+    );
+    if (!out.hasBucket) {
+      out.scalarTotalKg = pickFirst(["hysd_kg", "hysdKg", "total_hysd_kg", "total_kg", "totalKg", "estimated_bbs_weight_kg"]);
+    }
+    return out;
+  }
+
+  function _bbs3dFingerprint(bbsObj) {
+    if (!bbsObj || typeof bbsObj !== "object" || !bbsObj.sig) return "";
+    const b = _extractLive3dBbsBuckets(bbsObj);
+    const sigStr = typeof bbsObj.sig === "string" ? bbsObj.sig : JSON.stringify(bbsObj.sig);
+    return JSON.stringify([
+      sigStr,
+      Math.round(b.superKg), Math.round(b.piersKg), Math.round(b.abutKg),
+      Math.round(b.pierCapKg), Math.round(b.pierPileKg), Math.round(b.pierFndTotalKg),
+      Math.round(b.abutCapKg), Math.round(b.abutPileKg), Math.round(b.abutFndTotalKg),
+      Math.round(b.foundationSlotKg), Math.round(b.sharedCapKg), Math.round(b.sharedPileKg), Math.round(b.scalarTotalKg),
+    ]);
+  }
+
+  function _applyLive3dBbsToQ(r, Pwork) {
+    if (!r || !Array.isArray(r.Q) || !Pwork || Pwork._isPreview) return false;
+    const bbs = typeof window !== "undefined" ? window.DL_LIVE_3D_BBS_KG : null;
+    if (!_bbsSigMatchesBridge(bbs, Pwork, r)) return false;
+
+    const bk = _extractLive3dBbsBuckets(bbs);
+    if (!bk.hasBucket && !(bk.scalarTotalKg > 0)) return false;
+
+    let syncedCount = 0;
+    const tagRow = (it, qtyMt) => {
+      if (!it || !(qtyMt > 0) || !Number.isFinite(qtyMt)) return;
+      it.qty = +Math.max(0.001, qtyMt).toFixed(3);
+      const cleanName = String(it.name || "Reinforcement").replace(/\s*\(3D BBS Synced\)\s*$/i, "");
+      it.name = `${cleanName} (3D BBS Synced)`;
+      it.remark = "(3D BBS Synced)";
+      it.basis = "3D BBS Synced";
+      it.bbsSynced = true;
+      syncedCount++;
+    };
+
+    const assignRowsTotalMt = (rows, targetKg) => {
+      if (!rows.length || !(targetKg > 0)) return;
+      const targetMt = targetKg / 1000;
+      if (rows.length === 1) {
+        tagRow(rows[0], targetMt);
+        return;
+      }
+      const curSum = rows.reduce((s, x) => s + Math.max(0, Number(x.qty) || 0), 0);
+      rows.forEach(x => {
+        const share = curSum > 1e-6 ? (Math.max(0, Number(x.qty) || 0) / curSum) : (1 / rows.length);
+        tagRow(x, targetMt * share);
+      });
+    };
+
+    const isPileShaftRebar = it => /pile(?!\s*cap)/i.test(String(it && it.name || ""));
+    const rebarRowsOf = grpName => r.Q.filter(it => it && it.key === "rebar" && it.grp === grpName);
+
+    if (bk.hasBucket) {
+      const superRows = Pwork.type === "boxb"
+        ? r.Q.filter(it => it && it.key === "rebar" && (it.grp === "Superstructure" || it.grp === "Box structure"))
+        : rebarRowsOf("Superstructure");
+      if (bk.superKg > 0) assignRowsTotalMt(superRows, bk.superKg);
+      if (bk.piersKg > 0) assignRowsTotalMt(rebarRowsOf("Piers"), bk.piersKg);
+      if (bk.abutKg > 0) assignRowsTotalMt(rebarRowsOf("Abutments"), bk.abutKg);
+
+      const pfRows = rebarRowsOf("Pier foundations");
+      const pfPileRows = pfRows.filter(isPileShaftRebar);
+      const pfCapRows = pfRows.filter(it => !isPileShaftRebar(it));
+
+      const afRows = rebarRowsOf("Abutment foundations");
+      const afPileRows = afRows.filter(isPileShaftRebar);
+      const afCapRows = afRows.filter(it => !isPileShaftRebar(it));
+
+      // Resolve `components.foundation` slot matching bridge_3d_viewer.js:2575:
+      // - Multi-span (pfRows.length > 0): `foundation` = Pier foundations total, `abut_foundation` = Abutment foundations total
+      // - Single-span (pfRows.length === 0): `foundation` = Abutment foundations total!
+      let pfTotalUse = bk.pierFndTotalKg;
+      let afTotalUse = bk.abutFndTotalKg;
+      if (bk.foundationSlotKg > 0) {
+        if (pfRows.length > 0 && !(pfTotalUse > 0)) {
+          if (afTotalUse > 0 || afRows.length === 0) {
+            pfTotalUse = bk.foundationSlotKg;
+          } else {
+            // Both Pier & Abutment foundations exist, and only combined `foundation` slot was published -> split proportionally
+            const pfSumAll = pfRows.reduce((s, x) => s + Math.max(0, Number(x.qty) || 0), 0);
+            const afSumAll = afRows.reduce((s, x) => s + Math.max(0, Number(x.qty) || 0), 0);
+            const totF = pfSumAll + afSumAll;
+            if (totF > 1e-6) {
+              pfTotalUse = bk.foundationSlotKg * (pfSumAll / totF);
+              afTotalUse = bk.foundationSlotKg * (afSumAll / totF);
+            } else {
+              pfTotalUse = bk.foundationSlotKg;
+            }
+          }
+        } else if (pfRows.length === 0 && afRows.length > 0 && !(afTotalUse > 0)) {
+          afTotalUse = bk.foundationSlotKg;
+        }
+      }
+
+      // Split shared 3D foundation buckets proportionally across Pier & Abutment foundations when separate keys aren't given
+      let pfCapUse = bk.pierCapKg;
+      let afCapUse = bk.abutCapKg;
+      if (bk.sharedCapKg > 0 && !(pfCapUse > 0) && !(afCapUse > 0) && !(pfTotalUse > 0) && !(afTotalUse > 0)) {
+        const pfSum = pfCapRows.reduce((s, x) => s + Math.max(0, Number(x.qty) || 0), 0);
+        const afSum = afCapRows.reduce((s, x) => s + Math.max(0, Number(x.qty) || 0), 0);
+        const totSum = pfSum + afSum;
+        if (totSum > 1e-6) {
+          if (pfCapRows.length) pfCapUse = bk.sharedCapKg * (pfSum / totSum);
+          if (afCapRows.length) afCapUse = bk.sharedCapKg * (afSum / totSum);
+        } else if (pfCapRows.length && !afCapRows.length) {
+          pfCapUse = bk.sharedCapKg;
+        } else if (afCapRows.length && !pfCapRows.length) {
+          afCapUse = bk.sharedCapKg;
+        }
+      }
+
+      let pfPileUse = bk.pierPileKg;
+      let afPileUse = bk.abutPileKg;
+      if (bk.sharedPileKg > 0 && !(pfPileUse > 0) && !(afPileUse > 0) && !(pfTotalUse > 0) && !(afTotalUse > 0)) {
+        const pfSum = pfPileRows.reduce((s, x) => s + Math.max(0, Number(x.qty) || 0), 0);
+        const afSum = afPileRows.reduce((s, x) => s + Math.max(0, Number(x.qty) || 0), 0);
+        const totSum = pfSum + afSum;
+        if (totSum > 1e-6) {
+          if (pfPileRows.length) pfPileUse = bk.sharedPileKg * (pfSum / totSum);
+          if (afPileRows.length) afPileUse = bk.sharedPileKg * (afSum / totSum);
+        } else if (pfPileRows.length && !afPileRows.length) {
+          pfPileUse = bk.sharedPileKg;
+        } else if (afPileRows.length && !pfPileRows.length) {
+          afPileUse = bk.sharedPileKg;
+        }
+      }
+
+      if (pfCapUse > 0 || pfPileUse > 0) {
+        if (pfCapUse > 0) assignRowsTotalMt(pfCapRows.length ? pfCapRows : pfRows, pfCapUse);
+        if (pfPileUse > 0) assignRowsTotalMt(pfPileRows, pfPileUse);
+      } else if (pfTotalUse > 0) {
+        assignRowsTotalMt(pfRows, pfTotalUse);
+      }
+
+      if (afCapUse > 0 || afPileUse > 0) {
+        if (afCapUse > 0) assignRowsTotalMt(afCapRows.length ? afCapRows : afRows, afCapUse);
+        if (afPileUse > 0) assignRowsTotalMt(afPileRows, afPileUse);
+      } else if (afTotalUse > 0) {
+        assignRowsTotalMt(afRows, afTotalUse);
+      }
+    } else if (bk.scalarTotalKg > 0) {
+      const bridgeRebarRows = r.Q.filter(it => it && it.key === "rebar" && it.grp !== "Finishing");
+      assignRowsTotalMt(bridgeRebarRows, bk.scalarTotalKg);
+    }
+
+    if (syncedCount > 0) {
+      r._bbs3dSynced = true;
+      r._bbs3dHash = _bbs3dFingerprint(bbs);
+      _lastAppliedBbs3dHash = r._bbs3dHash;
+      return true;
+    }
+    return false;
+  }
+
   function _recalcTotalsAndFounding(r, p0, R0, A0, siteCtx) {
     const Pwork = r.P || p0;
     const ohp = r.ohp != null ? r.ohp : ((1 + A0.oh / 100) * (1 + A0.profit / 100) - 1);
@@ -4699,6 +5049,9 @@
           : `Manual founding depth ${f1v(avgActDfA)} m`;
       }
     }
+
+    // Sync Stage-1 BOQ rebar quantities to live 3D BBS weights when 3D rebar has been evaluated for the active bridge (pure IRC, zero Extra FOS)
+    _applyLive3dBbsToQ(r, Pwork);
 
     // Recompute cost array & carbon accurately
     const cost = [];
@@ -9817,6 +10170,24 @@
       } else {
         document.body.classList.remove("dl-on-template-tab", "dl-fullwidth-studio");
       }
+      // If user switches to BOQ / Cost or Summary tab after 3D rebar was evaluated, sync live 3D BBS weights cleanly once without looping!
+      if (typeof tab !== "undefined" && (tab === "cost" || tab === "summary") && typeof P !== "undefined" && P && typeof res !== "undefined" && res) {
+        try {
+          const bbsLive = window.DL_LIVE_3D_BBS_KG;
+          const bbsHash = _bbs3dFingerprint(bbsLive);
+          if (bbsHash && bbsHash !== res._bbs3dHash && _bbsSigMatchesBridge(bbsLive, P, res) && typeof window.calc === "function" && !_inStage1CalcEvt) {
+            const prevKeep = typeof keepBody !== "undefined" ? keepBody : false;
+            _inStage1CalcEvt = true;
+            try {
+              if (typeof keepBody !== "undefined") keepBody = true;
+              window.calc();
+            } finally {
+              try { if (typeof keepBody !== "undefined") keepBody = prevKeep; } catch (_) {}
+              _inStage1CalcEvt = false;
+            }
+          }
+        } catch (_) {}
+      }
       _origRenderBodyStage1();
       if (typeof tab !== "undefined" && tab === "checks") bindChecksInteractiveEvents();
       if (typeof tab !== "undefined" && tab === "compare") bindCompareEvents();
@@ -10496,6 +10867,36 @@
     } catch (err) {
       console.error("[DL_STAGE1 boot]", err);
     }
+  }
+
+  // Live 3D BBS -> Stage-1 BOQ synchronization listener (debounced & strictly non-looping)
+  if (typeof window !== "undefined") {
+    window.addEventListener("dl-live-3d-bbs-updated", () => {
+      if (_bbs3dSyncTimer) clearTimeout(_bbs3dSyncTimer);
+      _bbs3dSyncTimer = setTimeout(() => {
+        _bbs3dSyncTimer = null;
+        try {
+          if (_inStage1CalcEvt) return;
+          const bbs = window.DL_LIVE_3D_BBS_KG;
+          const pCur = (typeof P !== "undefined" && P) ? P : window.P;
+          const rCur = (typeof res !== "undefined" && res) ? res : window.res;
+          if (!pCur || !_bbsSigMatchesBridge(bbs, pCur, rCur)) return;
+          const nextHash = _bbs3dFingerprint(bbs);
+          if (!nextHash || (nextHash === _lastAppliedBbs3dHash && rCur && rCur._bbs3dHash === nextHash)) return;
+          if (typeof window.calc === "function") {
+            const prevKeep = typeof keepBody !== "undefined" ? keepBody : false;
+            _inStage1CalcEvt = true;
+            try {
+              if (typeof keepBody !== "undefined") keepBody = true;
+              window.calc();
+            } finally {
+              try { if (typeof keepBody !== "undefined") keepBody = prevKeep; } catch (_) {}
+              _inStage1CalcEvt = false;
+            }
+          }
+        } catch (_) {}
+      }, 150);
+    });
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);

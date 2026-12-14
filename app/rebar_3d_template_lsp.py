@@ -470,11 +470,11 @@ def build_component_3d_concrete_solids(cid: str, params: dict[str, Any] | None =
         return solids
 
     if c == "pile_cap":
-        lx, ly, d_pc = float(p.get("pcX", 5400)), float(p.get("pcY", 5400)), float(p.get("pcD", 1800))
+        lx, ly, d_pc = float(p.get("pcX", 5100)), float(p.get("pcY", 5100)), float(p.get("pcD", 1800))
         dp = float(p.get("pileDia", 1200))
         p_len = float(p.get("pileLen", 6000))
         solids.append(_box("PILE_CAP", -0.5 * lx, -0.5 * ly, 0.0, 0.5 * lx, 0.5 * ly, d_pc, aci=3))
-        edge_p = max(0.5 * dp + 150.0, 0.625 * dp)
+        edge_p = 0.5 * dp + 150.0
         ox = max(0.0, min(1.5 * dp, 0.5 * lx - edge_p))
         oy = max(0.0, min(1.5 * dp, 0.5 * ly - edge_p))
         if isinstance(p.get("pileCentersMm"), list) and p["pileCentersMm"]:

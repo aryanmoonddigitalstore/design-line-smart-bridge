@@ -835,14 +835,14 @@
         if (P && P[pKey] != null && P[pKey] !== "" && Number.isFinite(Number(P[pKey]))) return Number(P[pKey]);
         return NaN;
       };
-      const f = fRaw || { kind: "pile", Dp: isAbut ? 1.0 : 1.2, nx: 3, ny: 2, n: 6, Lx: isAbut ? 7.8 : 6.8, Ly: isAbut ? 3.8 : 4.2, tc: isAbut ? 1.2 : 1.5, Ltot: isAbut ? 12.0 : 15.0 };
+      const f = fRaw || { kind: "pile", Dp: 1.2, nx: 3, ny: 2, n: 6, Lx: 8.7, Ly: 5.1, tc: 1.8, Ltot: isAbut ? 12.0 : 15.0 };
       const kind = f.kind || "pile";
       const slFoundRL = (slRef && slRef.founding_rl_m != null && Number.isFinite(Number(slRef.founding_rl_m))) ? Number(slRef.founding_rl_m) : null;
       // HYD-15: Honor resolved cap_top_rl_m for BOTH piers AND abutments (afCapRlL, afCapRlR, afCapRl, afCapBelow)!
       const slCapTopRL = (slRef && slRef.cap_top_rl_m != null && Number.isFinite(Number(slRef.cap_top_rl_m))) ? Number(slRef.cap_top_rl_m) : null;
       const slManPierH = Boolean(!isAbut && slRef && slRef.is_manual_pier_h);
       if (kind === "pile") {
-        const Dp = clamp(Number(f.Dp || (isAbut ? 1.0 : 1.2)), 0.8, 2.5);
+        const Dp = clamp(Number(f.Dp || 1.2), 0.8, 2.5);
         const nUnits = (!isAbut && Number(f.nUnits) > 1) ? Math.min(3, Math.round(Number(f.nUnits))) : 1;
         const manNl = isAbut ? _ovNum("afNl", "afNl") : _ovNum("pfNl", "pfNl");
         const manNt = isAbut ? _ovNum("afNt", "afNt") : _ovNum("pfNt", "pfNt");
@@ -2327,7 +2327,12 @@
           }
         }
 
-        // 5. PIER CAPS (all non-pylon piers — K-249 stepped seat params passed per pier!)
+        // 5. PIER CAPS (all non-pylon piers — K-249 stepped seat & K-258 cap profile params passed per pier!)
+        const shpPier = Object.assign(
+          { pier_cap_profile: "curved", pier_wall_cutwater: "semicircular" },
+          geo.component_shapes || {},
+          (window.DLComponentShapes && typeof window.DLComponentShapes.get === "function") ? window.DLComponentShapes.get() : {}
+        );
         const stdPiers = (geo.piers || []).filter(pr => pr && pr.pier_type !== "pylon");
         if (stdPiers.length && rbMap.pier_cap) {
           const mappedByGroup = [];
@@ -2348,6 +2353,8 @@
               pedHL: Math.round((pr.ped_h_left_m || 0) * 1000),
               pedHR: Math.round((pr.ped_h_right_m || 0) * 1000),
               pierTwinOff: Math.round((pr.pier_twin_offset_m || (geo.bearings && geo.bearings.pier_twin_offset_m) || 0.45) * 1000),
+              pier_cap_profile: shpPier.pier_cap_profile || "curved",
+              pier_type: pr.pier_type || "circ",
             });
             if (!pack) return;
             tplMeta = pack.spec.tpl;
@@ -2411,12 +2418,22 @@
             const starterEmbedMm = Math.round(Math.max(250, Math.min(fndCapH - 0.15, 0.90) * 1000));
             const maxDropMm = Math.max(200, Math.round((fndCapH - 0.10) * 1000));
             const hShMm = Math.round(Math.max(1.2, (pr.z_cap_bot_m || (zBase + pr.shaft_h_m)) - zBase) * 1000);
+            const capHPr = Math.max(0.6, Number(pr.cap_h_m || 1.2));
+            const capEmbedMm = Math.round(Math.max(250, Math.min(capHPr - 0.15, 0.90) * 1000));
             const isRectPier = pr.pier_type === "wall" || pr.pier_type === "hammer";
             if (isRectPier) {
               evalCompUsed = "pier_rect";
               const wUMm = Math.round(Math.max(0.6, pr.col_dia_m) * 1000);
               const wVMm = Math.round(Math.max(1.4, pr.wall_len_skew_m || pr.wall_len_trans_m * geo.sec_skew) * 1000);
-              const pack = buildCompiledSpray("pier_stem", "pier_rect", { bx: wVMm, by: wUMm, hz: hShMm, starterEmbedMm });
+              const pack = buildCompiledSpray("pier_stem", "pier_rect", {
+                bx: wVMm,
+                by: wUMm,
+                hz: hShMm,
+                starterEmbedMm,
+                capEmbedMm,
+                pier_wall_cutwater: shpPier.pier_wall_cutwater || "semicircular",
+                pier_type: pr.pier_type || "wall",
+              });
               if (!pack) return;
               tplMeta = pack.spec.tpl;
               covMeta = pack.covMm;
@@ -2435,7 +2452,13 @@
             } else {
               evalCompUsed = "pier_circ";
               const dColMm = Math.round(Math.max(0.8, pr.col_dia_m) * 1000);
-              const pack = buildCompiledSpray("pier_stem", "pier_circ", { dia: dColMm, hz: hShMm, starterEmbedMm });
+              const pack = buildCompiledSpray("pier_stem", "pier_circ", {
+                dia: dColMm,
+                hz: hShMm,
+                starterEmbedMm,
+                capEmbedMm,
+                pier_type: pr.pier_type || "circ",
+              });
               if (!pack) return;
               tplMeta = pack.spec.tpl;
               covMeta = pack.covMm;
@@ -2621,11 +2644,15 @@
               evF = S_SPRAY.evaluateSprayGroups3D("open_footing", pack.params, pack.covMm, pack.sprayList, maxVisFnd);
             } else {
               evalCompHere = "pile_cap";
+              const fDpM = Number(f.Dp || 1.2);
+              const defPitchM = +(3.0 * fDpM).toFixed(3);
               const pLenMm = Math.round(Math.max(3.0, f.pile_len_m || 10.0) * 1000);
               const nL = Math.max(1, Math.round(f.n_long || 2));
               const nT = Math.max(1, Math.round(f.n_trans || 2));
-              const pL = Number(f.pitch_long_m || 3.0) * 1000;
-              const pT = Number(f.pitch_trans_m || 3.0) * 1000;
+              const pL = Number(f.pitch_long_m || defPitchM) * 1000;
+              const pT = Number(f.pitch_trans_m || defPitchM) * 1000;
+              const wFPileMm = f.cap_w_long_m ? wFMm : Math.round(((nL > 1 ? (nL - 1) * (pL / 1000) : 0) + fDpM + 0.30) * 1000);
+              const lFPileMm = f.cap_l_trans_m ? lFMm : Math.round(((nT > 1 ? (nT - 1) * (pT / 1000) : 0) + fDpM + 0.30) * 1000);
               const pileCentersMm = [];
               for (let ix = 0; ix < nL; ix++) {
                 const ux = (ix - (nL - 1) / 2) * pL;
@@ -2635,10 +2662,10 @@
                 }
               }
               const pack = buildCompiledSpray(slotCk, "pile_cap", {
-                pcX: wFMm,
-                pcY: lFMm,
+                pcX: wFPileMm,
+                pcY: lFPileMm,
                 pcD: hFMm,
-                pileDia: Math.round((f.Dp || 1.2) * 1000),
+                pileDia: Math.round(fDpM * 1000),
                 pileLen: pLenMm,
                 nPiles: nL * nT,
                 pileCentersMm,
@@ -4814,6 +4841,35 @@
     }
 
     const totalWeightKg = Math.round(barGroups.reduce((s, g) => s + (g.total_weight_kg || 0), 0));
+    // K-258: Publish live evaluated 3D BBS weights per bridge component onto window.DL_LIVE_3D_BBS_KG (pure, non-throwing)
+    try {
+      if (typeof window !== "undefined") {
+        const compKg = {};
+        for (let bi = 0; bi < barGroups.length; bi++) {
+          const bg = barGroups[bi];
+          if (!bg) continue;
+          const ck = String(bg.component || bg.bucket || "other");
+          compKg[ck] = Math.round(((compKg[ck] || 0) + Number(bg.total_weight_kg || 0)) * 10) / 10;
+        }
+        const pLiveBbs = (typeof P !== "undefined" && P) ? P : (window.P || {});
+        const liveBbsSig = [
+          String(geo.bridge_type || pLiveBbs.type || ""),
+          Number(geo.total_length_m || pLiveBbs.total || pLiveBbs.L || 0),
+          Number(geo.num_spans || pLiveBbs.spans || pLiveBbs.nSp || 1),
+          Number((geo.deck && geo.deck.overall_width_m) || pLiveBbs.W || 0),
+          String(pLiveBbs.spanMode || ""),
+        ].join("|");
+        window.DL_LIVE_3D_BBS_KG = {
+          sig: liveBbsSig,
+          updatedAt: Date.now(),
+          components: compKg,
+          total_kg: totalWeightKg,
+        };
+        if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+          window.dispatchEvent(new CustomEvent("dl-live-3d-bbs-updated", { detail: window.DL_LIVE_3D_BBS_KG }));
+        }
+      }
+    } catch (_) {}
     return {
       standard: "IS:2502-1963 / SP:34 / IRC:112-2020",
       render_mode: "3D_VECTOR_POLYLINES_ZERO_SOLIDS",

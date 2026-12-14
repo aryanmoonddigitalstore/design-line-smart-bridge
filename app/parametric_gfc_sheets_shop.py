@@ -16,6 +16,7 @@ from typing import Any
 
 from gfc_engine.formal_cad import FormalCadSheet
 
+from app.cad_style_ssot import enforce_cad_dxf_standards
 from .parametric_gfc_context import (
     UnifiedBridgeGFCContext,
     ViewPort2D,
@@ -119,7 +120,7 @@ def build_parametric_sh10_shuttering_dims(ctx: UnifiedBridgeGFCContext) -> Forma
     vp2.rect(-off_x - hb, -0.5 * D_tot, -off_x + hb, -0.5 * D_tot + D_g, layer="CONC_SECTION")
     vp2.rect(-off_x - ht - 220.0, -0.5 * D_tot + D_g, -off_x + ht + 220.0, 0.5 * D_tot, layer="CONC_OUTLINE")
     vp2.dim_h(-off_x - hb, -0.5 * D_tot, -off_x + hb, -0.5 * D_tot, -0.5 * D_tot - 280.0, height_paper=1.12)
-    vp2.text(-off_x, -0.5 * D_tot - 560.0, "SEC A-A (END-BLOCK)", height_paper=1.05, layer="DIM_LINE", align="CENTER")
+    vp2.text(-off_x, -0.5 * D_tot - 560.0, "SEC A-A (END-BLOCK)", height_paper=1.05, layer="TITLE_TEXT", align="CENTER")
 
     # Right: Stepped I-Girder / Box / T-Beam Mid-Span Section B-B
     vp2.poly([
@@ -134,7 +135,7 @@ def build_parametric_sh10_shuttering_dims(ctx: UnifiedBridgeGFCContext) -> Forma
     vp2.dim_h(off_x - hb, -0.5 * D_tot, off_x + hb, -0.5 * D_tot, -0.5 * D_tot - 280.0, height_paper=1.12)
     vp2.dim_h(off_x - hw, 0.0, off_x + hw, 0.0, 0.0, height_paper=1.05)
     vp2.dim_v(off_x + ht + 220.0, -0.5 * D_tot, off_x + ht + 220.0, 0.5 * D_tot, off_x + ht + 520.0, height_paper=1.15)
-    vp2.text(off_x, -0.5 * D_tot - 560.0, "SEC B-B (MID-SPAN)", height_paper=1.05, layer="DIM_LINE", align="CENTER")
+    vp2.text(off_x, -0.5 * D_tot - 560.0, "SEC B-B (MID-SPAN)", height_paper=1.05, layer="TITLE_TEXT", align="CENTER")
     vp2.title_below_paper(36.0, "ENLARGED END-BLOCK vs MID-SPAN SHUTTERING PROFILES", x_paper_override=84.0)
 
     # ---- VIEW 3 (Bottom-Mid [156..290] x [34..176]): PARABOLIC SHUTTERING PRE-CAMBER DIAGRAM ----
@@ -183,6 +184,7 @@ def build_parametric_sh10_shuttering_dims(ctx: UnifiedBridgeGFCContext) -> Forma
         "DO NOT STRIKE SOFFIT CENTERING UNTIL CONCRETE ATTAINS >= 80% fck / STAGE-I PT.",
     ], include_rebar_legend=False)
     auto_deoverlap_sheet_texts(sh)
+    enforce_cad_dxf_standards(sh.doc)
     return sh
 
 
@@ -237,9 +239,13 @@ def build_parametric_sh11_endblock_bursting(ctx: UnifiedBridgeGFCContext) -> For
     # 3-Layer T12 Bursting Mesh 'M1'
     for ux_m in (u0 + 320.0, u0 + 440.0, u0 + 560.0):
         vp1.line((ux_m, v0 + 120.0), (ux_m, v1 - 120.0), layer="REBAR_SEC")
-    # Dense 4L-T16 End-Block Stirrups EB1 @ 90 c/c
+    # Dense 4L-T16 End-Block Stirrups EB1 @ 90 c/c + IS:2502 Bar Distribution Range Paths
     for ux_s in range(int(u0 + 680.0), int(u0 + eb_len), 180):
         vp1.line((float(ux_s), v0 + 55.0), (float(ux_s), v1 - 55.0), layer="REBAR_STIRRUP")
+    vp1.bar_range((u0 + 680.0, 0.0), (u0 + eb_len - 40.0, 0.0), (0.5 * (u0 + 680.0 + u0 + eb_len - 40.0), 0.0),
+                  "EB1 4L-T16@90", mark=None, offset_dir="up", text_h_paper=0.96)
+    vp1.bar_range((u0 + 300.0, v0 + 180.0), (u0 + 580.0, v0 + 180.0), (u0 + 440.0, v0 + 180.0),
+                  "3x M1 T12@100", mark=None, offset_dir="up", text_h_paper=0.92)
 
     vp1.bar_callout((u0 + 430.0, v0 + y_ancs[-1]), (u0 + 680.0, v1 + 240.0), "SP1", "T20 SPIRAL 9T", "right", radius_paper=1.48)
     vp1.bar_callout((u0 + 440.0, 0.0), (u0 - 380.0, 0.0), "M1", "3xT12@100 GRID", "left", radius_paper=1.48)
@@ -270,12 +276,14 @@ def build_parametric_sh11_endblock_bursting(ctx: UnifiedBridgeGFCContext) -> For
     for g in range(-250, 300, 100):
         vp3.line((-780.0, float(g)), (-80.0, float(g)), layer="REBAR_STIRRUP")
     vp3.dim_h(-780.0, 350.0, -80.0, 350.0, 440.0, text_override="700 (T12@100 'M1')", height_paper=1.08)
+    vp3.bar_range((-740.0, -200.0), (-120.0, -200.0), (-430.0, -200.0), "T12@100 'M1'", mark=None, offset_dir="down", text_h_paper=0.90)
 
     vp3.rect(100.0, -337.5, 775.0, 337.5, layer="REBAR_SEC")
     for g in range(175, 750, 75):
         vp3.line((float(g), -337.5), (float(g), 337.5), layer="REBAR_STIRRUP")
         vp3.line((100.0, float(g - 437.5)), (775.0, float(g - 437.5)), layer="REBAR_STIRRUP")
     vp3.dim_h(100.0, 337.5, 775.0, 337.5, 440.0, text_override="675 (T8@75 'm1')", height_paper=1.08)
+    vp3.bar_range((140.0, -200.0), (735.0, -200.0), (437.5, -200.0), "T8@75 'm1'", mark=None, offset_dir="down", text_h_paper=0.90)
     vp3.title_below_paper(36.0, "SHOP FABRICATION GRIDS: BURSTING MESH 'M1' (3x) & SEAT MESH 'm1' (2x)", x_paper_override=82.0)
 
     # ---- VIEW 4 (Bottom-Mid [152..290] x [34..152]): SEC C-C (TAPER) & SEC D-D (MID-SPAN CAGE) ----
@@ -297,7 +305,7 @@ def build_parametric_sh11_endblock_bursting(ctx: UnifiedBridgeGFCContext) -> For
             zm = float(c.get("z_mid_mm", 0.0)) * (0.65 if sgn < 0 else 1.0)
             ym = v0 + float(c.get("y_mid_mm", 150.0)) + (160.0 if sgn < 0 else 0.0)
             vp4.circle((cx_s + zm, ym), 38.0, layer="PT_CABLE")
-        vp4.text(cx_s, v0 - 340.0, lbl_s, height_paper=0.98, layer="DIM_LINE", align="CENTER")
+        vp4.text(cx_s, v0 - 340.0, lbl_s, height_paper=0.98, layer="TITLE_TEXT", align="CENTER")
     vp4.title_below_paper(36.0, "PROGRESSIVE WEB CAGE & DUCT SPLAY SECTIONS C-C & D-D", x_paper_override=222.0)
 
     # ---- RIGHT COLUMN [297..409]: SH11 VECTOR BBS + IRC:SP:105 NOTES ----
@@ -309,6 +317,7 @@ def build_parametric_sh11_endblock_bursting(ctx: UnifiedBridgeGFCContext) -> For
         "GROUT VENTS & BLEED TUBES SHALL BE TESTED CLEAR WITH OIL-FREE AIR PRIOR TO CONCRETING.",
     ], include_rebar_legend=True)
     auto_deoverlap_sheet_texts(sh)
+    enforce_cad_dxf_standards(sh.doc)
     return sh
 
 
@@ -349,6 +358,8 @@ def build_parametric_sh12_cross_girders_jacking(ctx: UnifiedBridgeGFCContext) ->
     vp1.poly([(u_min_xg + 65.0, -h_exg + 450.0), (u_min_xg + 65.0, -h_exg + 65.0), (u_max_xg - 65.0, -h_exg + 65.0), (u_max_xg - 65.0, -h_exg + 450.0)], layer="REBAR_MAIN")
     for ux_s in range(int(u_min_xg + 140.0), int(u_max_xg - 100.0), 180):
         vp1.line((float(ux_s), -h_exg + 65.0), (float(ux_s), -65.0), layer="REBAR_STIRRUP")
+    vp1.bar_range((u_min_xg + 160.0, -0.48 * h_exg), (u_max_xg - 160.0, -0.48 * h_exg), (0.0, -0.48 * h_exg),
+                  "XG3 4L-T12@100", mark=None, offset_dir="up", text_h_paper=0.96)
 
     # Hydraulic Jack-Up Locations (midways between girders — e.g. ±1500mm) + Splitting Mesh 'm2'
     jack_xs = [0.5 * (g_ys[i] + g_ys[i + 1]) for i in range(len(g_ys) - 1)]
@@ -375,6 +386,8 @@ def build_parametric_sh12_cross_girders_jacking(ctx: UnifiedBridgeGFCContext) ->
     vp2.poly([(u_min_xg + 65.0, -h_ixg + 380.0), (u_min_xg + 65.0, -h_ixg + 65.0), (u_max_xg - 65.0, -h_ixg + 65.0), (u_max_xg - 65.0, -h_ixg + 380.0)], layer="REBAR_MAIN")
     for ux_i in range(int(u_min_xg + 150.0), int(u_max_xg - 120.0), 240):
         vp2.line((float(ux_i), -h_ixg + 65.0), (float(ux_i), -65.0), layer="REBAR_STIRRUP")
+    vp2.bar_range((u_min_xg + 160.0, -0.48 * h_ixg), (u_max_xg - 160.0, -0.48 * h_ixg), (0.0, -0.48 * h_ixg),
+                  "IX2 2L-T12@125", mark=None, offset_dir="up", text_h_paper=0.94)
     vp2.bar_callout((0.0, -h_ixg + 65.0), (0.32 * hw, -h_ixg - 420.0), "IX1", "6-T25 TOP&BOT", "right", radius_paper=1.45)
     vp2.bar_callout((0.25 * hw, -0.5 * h_ixg), (0.65 * hw, 380.0), "IX2", "2L-T12@125", "right", radius_paper=1.45)
     vp2.title_below_paper(36.0, f"INTERMEDIATE CROSS-GIRDER ({int(w_ixg)}x{int(h_ixg)} — {getattr(ctx, 'int_xg_count', 2)} NOS/SPAN)", x_paper_override=94.0)
@@ -390,7 +403,7 @@ def build_parametric_sh12_cross_girders_jacking(ctx: UnifiedBridgeGFCContext) ->
             for bx in (cx_c - 0.5 * wx + 70.0, cx_c, cx_c + 0.5 * wx - 70.0):
                 vp3.circle((bx, by), 14.0, layer="REBAR_DOT", solid_fill=True)
         vp3.dim_h(cx_c - 0.5 * wx, -0.5 * hx, cx_c + 0.5 * wx, -0.5 * hx, -0.5 * hx - 220.0, height_paper=1.08)
-        vp3.text(cx_c, 0.5 * hx + 180.0, lbl_c, height_paper=0.98, layer="DIM_LINE", align="CENTER")
+        vp3.text(cx_c, 0.5 * hx + 180.0, lbl_c, height_paper=0.98, layer="TITLE_TEXT", align="CENTER")
     vp3.title_below_paper(36.0, "SECTIONS 1-1 (4L-T12@100) & 2-2 (2L-T12@125)", x_paper_override=234.0)
 
     # ---- RIGHT COLUMN [297..409]: SH12 VECTOR BBS + JACKING HOLD-POINTS ----
@@ -402,6 +415,7 @@ def build_parametric_sh12_cross_girders_jacking(ctx: UnifiedBridgeGFCContext) ->
         "PLACE 2 LAYERS OF 325x325 T8@65 SPLITTING MESH 'm2' DIRECTLY ABOVE EACH JACKING PAD.",
     ], include_rebar_legend=True)
     auto_deoverlap_sheet_texts(sh)
+    enforce_cad_dxf_standards(sh.doc)
     return sh
 
 
@@ -438,7 +452,7 @@ def build_parametric_sh13_bearing_articulation(ctx: UnifiedBridgeGFCContext) -> 
     r_sym = max(320.0, 0.045 * W)
     for end_i, ux_e in enumerate((-hl + 750.0, hl - 750.0)):
         vp1.line((ux_e, -hw - 450.0), (ux_e, hw + 450.0), layer="CENTERLINE")
-        vp1.text(ux_e, hw + 650.0, "FIXED LINE (A1)" if end_i == 0 else "EXPANSION LINE (A2)", height_paper=1.02, layer="DIM_LINE", align="CENTER")
+        vp1.text(ux_e, hw + 650.0, "FIXED LINE (A1)" if end_i == 0 else "EXPANSION LINE (A2)", height_paper=1.02, layer="TITLE_TEXT", align="CENTER")
         for bi, yb in enumerate(g_ys):
             vp1.rect(ux_e - r_sym, yb - r_sym, ux_e + r_sym, yb + r_sym, layer="BEARING")
             if end_i == 0 and bi == c_idx:
@@ -505,7 +519,7 @@ def build_parametric_sh13_bearing_articulation(ctx: UnifiedBridgeGFCContext) -> 
         ["LC-5 Seismic Trans.", f"{int(0.74*v_sls)}", f"{int(0.28*v_sls)}", f"{int(0.30*h_uls)}", f"{int(1.05*h_uls)}", f"{int(0.84*v_uls)}"],
     ]
     _draw_table_ext(sh, 142.0, 152.0, "GOVERNING BEARING LOAD COMBINATIONS (LC-1 TO LC-5):-", [36.0, 22.0, 22.0, 22.0, 22.0, 24.0], lc_rows, row_h_p=5.2, header_first=True)
-    sh.text((sh.p(216.0), sh.p(108.0)), f"BEARING SYSTEM: {bs.get('bearing_system', 'SPHERICAL / POT-PTFE (IRC:83 PART III/IV)')}", height_paper=1.18, layer="DIM_LINE", align="CENTER")
+    sh.text((sh.p(216.0), sh.p(108.0)), f"BEARING SYSTEM: {bs.get('bearing_system', 'SPHERICAL / POT-PTFE (IRC:83 PART III/IV)')}", height_paper=1.18, layer="TITLE_TEXT", align="CENTER")
     sh.text((sh.p(216.0), sh.p(102.0)), "ROTATION CAPACITY: +/-0.015 RAD | PTFE FRICTION COEFFICIENT mu <= 0.03 (SLS) / 0.05 (DESIGN)", height_paper=1.02, layer="TEXT_NOTE", align="CENTER")
 
     # ---- RIGHT COLUMN [297..409]: B1..B4 ARTICULATION & MOVEMENT PRESET SCHEDULE ----
@@ -534,6 +548,7 @@ def build_parametric_sh13_bearing_articulation(ctx: UnifiedBridgeGFCContext) -> 
         "MAINTAIN STRICTLY HORIZONTAL BEARING TOP & BOTTOM PLATES (+/- 1 in 500 TOLERANCE).",
     ], include_rebar_legend=False)
     auto_deoverlap_sheet_texts(sh)
+    enforce_cad_dxf_standards(sh.doc)
     return sh
 
 
@@ -686,6 +701,8 @@ def build_parametric_sh14_abutment_shuttering(ctx: UnifiedBridgeGFCContext) -> F
         vp2.hatch_rect(yb - 0.5 * ctx.brg_size_mm, ph, yb + 0.5 * ctx.brg_size_mm, ph + ctx.brg_thk_mm, pattern="SOLID", layer="BEARING")
     for sgn_s in (-1.0, +1.0):
         vp2.rect(sgn_s * (hl_f - 850.0), 0.0, sgn_s * (hl_f - 50.0), 700.0, layer="BEARING")
+    vp2.bar_range((-hl_f + 350.0, -H_cap - 0.50 * H_st), (hl_f - 350.0, -H_cap - 0.50 * H_st), (0.0, -H_cap - 0.50 * H_st),
+                  "WEEP HOLES DIA 100 @1000 c/c", mark=None, offset_dir="up", text_h_paper=0.92)
     vp2.dim_h(-hl_f, 850.0, hl_f, 850.0, 1250.0, height_paper=1.15)
     vp2.title_below_paper(164.0, "FRONT ELEVATION OF ABUTMENT, CAMBER PEDESTALS & TRANSVERSE STOPPERS", x_paper_override=210.0)
 
@@ -694,15 +711,30 @@ def build_parametric_sh14_abutment_shuttering(ctx: UnifiedBridgeGFCContext) -> F
     s_v3 = choose_clean_scale(max((L_ft + 2000.0) / 136.0, (cap_w_tot + ctx.return_wall_len_mm * 0.5 + 1800.0) / 86.0), min_scale=50.0, max_scale=150.0)
     vp3 = ViewPort2D(sh, cx_paper=210.0, oy_paper=96.0, view_scale=s_v3)
     vp3.rect(-hl_f, -0.5 * cap_w_tot, hl_f, 0.5 * cap_w_tot, layer="SUBSTRUCTURE")
-    # Return wall footprints on both sides
+    # Return / Splayed Wing Wall footprints on both sides
     rw_vis = min(2600.0, ctx.return_wall_len_mm)
+    ww_t14 = str(getattr(ctx, "wing_wall_type", "return_parallel") or "return_parallel").strip().lower()
     for sgn_r in (-1.0, +1.0):
         u_rw = sgn_r * (hl_f - 0.5 * ctx.return_wall_t_mm)
-        vp3.rect(u_rw - 0.5 * ctx.return_wall_t_mm, -0.5 * cap_w_tot - rw_vis, u_rw + 0.5 * ctx.return_wall_t_mm, -0.5 * cap_w_tot, layer="CONC_OUTLINE")
-    # Pedestals + Longitudinal & Transverse Stoppers + 14mm Elastomer Buffer Pad note
+        if ww_t14 in ("splayed_30", "splayed_45"):
+            sp14_rad = math.radians(30.0 if ww_t14 == "splayed_30" else 45.0)
+            du14 = sgn_r * rw_vis * math.sin(sp14_rad)
+            dv14 = -rw_vis * math.cos(sp14_rad)
+            nx14 = -sgn_r * ctx.return_wall_t_mm * math.cos(sp14_rad)
+            ny14 = -ctx.return_wall_t_mm * math.sin(sp14_rad)
+            u_a = sgn_r * hl_f
+            v_a = -0.5 * cap_w_tot
+            vp3.poly([(u_a, v_a), (u_a + du14, v_a + dv14), (u_a + du14 + nx14, v_a + dv14 + ny14), (u_a + nx14, v_a + ny14)],
+                     layer="CONC_OUTLINE", closed=True)
+        else:
+            vp3.rect(u_rw - 0.5 * ctx.return_wall_t_mm, -0.5 * cap_w_tot - rw_vis, u_rw + 0.5 * ctx.return_wall_t_mm, -0.5 * cap_w_tot, layer="CONC_OUTLINE")
+    # Pedestals + Longitudinal & Transverse Stoppers + Pedestal Distribution Range
     for bi, yb in enumerate(g_ys):
         vp3.rect(yb - 0.5 * ctx.ped_size_mm, -0.15 * cap_w_tot - 0.5 * ctx.ped_size_mm, yb + 0.5 * ctx.ped_size_mm, -0.15 * cap_w_tot + 0.5 * ctx.ped_size_mm, layer="PEDESTAL")
         vp3.text(yb, -0.15 * cap_w_tot, f"P{bi+1}", height_paper=0.95, layer="TEXT_MAIN", align="MIDDLE")
+    if len(g_ys) >= 2:
+        vp3.bar_range((min(g_ys), 0.25 * cap_w_tot), (max(g_ys), 0.25 * cap_w_tot), (0.0, 0.25 * cap_w_tot),
+                      f"{len(g_ys)} PEDESTALS", mark=None, offset_dir="up", text_h_paper=0.90)
     for sgn_t in (-1.0, +1.0):
         vp3.hatch_rect(sgn_t * (hl_f - 850.0), -450.0, sgn_t * (hl_f - 50.0), 450.0, pattern="ANSI31", layer="BEARING")
     vp3.hatch_rect(-450.0, 0.5 * cap_w_tot - 520.0, 450.0, 0.5 * cap_w_tot, pattern="ANSI31", layer="BEARING")
@@ -733,6 +765,7 @@ def build_parametric_sh14_abutment_shuttering(ctx: UnifiedBridgeGFCContext) -> F
         "BOND 14mm CHLOROPRENE ELASTOMER BUFFER PADS ON ALL SEISMIC STOPPER IMPACT FACES.",
     ], include_rebar_legend=False)
     auto_deoverlap_sheet_texts(sh)
+    enforce_cad_dxf_standards(sh.doc)
     return sh
 
 
@@ -768,6 +801,10 @@ def build_parametric_sh15_returnwall_stoppers_laps(ctx: UnifiedBridgeGFCContext)
         vp1.poly([(float(ux_v) + 280.0, v0 - 680.0), (float(ux_v), v0 - 680.0), (float(ux_v), top_y)], layer="REBAR_MAIN")
     for vy_h in range(int(v0 + 220.0), int(v1 - 650.0), max(280, int(H_rw / 11.0))):
         vp1.poly([(u0 - ctx.abut_stem_t_mm + 90.0, float(vy_h) + 180.0), (u0 - ctx.abut_stem_t_mm + 90.0, float(vy_h)), (u1 - 75.0, float(vy_h))], layer="REBAR_SEC")
+    vp1.bar_range((u0 + 180.0, v0 + 0.36 * H_rw), (u1 - 160.0, v0 + 0.36 * H_rw), (0.0, v0 + 0.36 * H_rw),
+                  "RW1 T20@125 VERT", mark=None, offset_dir="up", text_h_paper=0.94)
+    vp1.bar_range((u0 + 0.68 * L_rw, v0 + 220.0), (u0 + 0.68 * L_rw, v1 - 700.0), (u0 + 0.68 * L_rw, 0.0),
+                  "RW3 T20@125 HORZ", mark=None, offset_dir="right", text_h_paper=0.92)
 
     vp1.bar_callout((u0 + 0.35 * L_rw, 0.0), (u1 + 420.0, 420.0), "RW1", "T20@125 EF", "right", radius_paper=1.45)
     vp1.bar_callout((u0 + 0.20 * L_rw, v0 + 440.0), (u1 + 420.0, v0 - 280.0), "RW3", "T20@125 LOOP", "right", radius_paper=1.45)
@@ -783,7 +820,7 @@ def build_parametric_sh15_returnwall_stoppers_laps(ctx: UnifiedBridgeGFCContext)
     vp2.poly([(-280.0, -880.0), (-280.0, -280.0), (-800.0, -280.0)], layer="REBAR_MAIN")
     for k_d in range(-800, 520, 180):
         vp2.circle((float(k_d), 95.0), 12.0, layer="REBAR_DOT", solid_fill=True)
-    vp2.text(-150.0, 320.0, "SEC E-E: STEM-RETURN CORNER & SEC G-G: BASE LOOP", height_paper=0.98, layer="DIM_LINE", align="CENTER")
+    vp2.text(-150.0, 320.0, "SEC E-E: STEM-RETURN CORNER & SEC G-G: BASE LOOP", height_paper=0.98, layer="TEXT_NOTE", align="CENTER")
     vp2.title_below_paper(164.0, "CORNER TENSION-CLOSING LOOPS (SP:34 / IRC:112)", x_paper_override=234.0)
 
     # ---- VIEW 3 (Bottom-Left [14..136] x [34..154]): SEISMIC STOPPER SHEAR-FRICTION CAGE (16-T20 + T12@100) ----
@@ -795,6 +832,7 @@ def build_parametric_sh15_returnwall_stoppers_laps(ctx: UnifiedBridgeGFCContext)
         vp3.poly([(ux_d - 140.0, -480.0), (ux_d, -480.0), (ux_d, 630.0)], layer="REBAR_MAIN")
     for vy_s in range(100, 650, 100):
         vp3.line((-390.0, float(vy_s)), (390.0, float(vy_s)), layer="REBAR_STIRRUP")
+    vp3.bar_range((0.0, 100.0), (0.0, 600.0), (0.0, 350.0), "ST2 4L-T12@100", mark=None, offset_dir="right", text_h_paper=0.90)
     vp3.bar_callout((-360.0, 350.0), (-680.0, 460.0), "ST1", "16-T20 DOWELS", "left", radius_paper=1.42)
     vp3.bar_callout((390.0, 300.0), (660.0, 480.0), "ST2", "4L-T12@100", "right", radius_paper=1.42)
     vp3.dim_h(-450.0, 700.0, 450.0, 700.0, 820.0, height_paper=1.08)
@@ -822,4 +860,5 @@ def build_parametric_sh15_returnwall_stoppers_laps(ctx: UnifiedBridgeGFCContext)
         "ALL REINFORCEMENT LAPS SHALL STRICTLY FOLLOW THE M30-M55 IRC:112 TABLE ON THIS SHEET.",
     ], include_rebar_legend=True)
     auto_deoverlap_sheet_texts(sh)
+    enforce_cad_dxf_standards(sh.doc)
     return sh

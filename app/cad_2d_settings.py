@@ -23,19 +23,16 @@ from typing import Any
 # Valid ISO / AutoCAD DXF lineweight steps (in hundredths of mm)
 VALID_DXF_LINEWEIGHTS_100MM: tuple[int, ...] = (5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 60, 70)
 
-# Approximate AutoCAD ACI palette for clean HEX -> ACI fallback mapping
+# Approximate dual-background-safe AutoCAD ACI palette for clean HEX -> ACI fallback mapping
+# (Excludes ACI 5 dark blue & ACI 2 yellow so labels/bars remain legible on BOTH dark AutoCAD & white PDF!)
 _ACI_REF_RGB: dict[int, tuple[int, int, int]] = {
     1: (210, 30, 30),    # Red
-    2: (200, 155, 10),   # Yellow / Amber
     3: (15, 145, 65),    # Green
-    4: (14, 125, 150),   # Cyan / Teal
-    5: (28, 82, 215),    # Blue
+    4: (14, 155, 175),   # Cyan / Teal
     6: (155, 45, 185),   # Magenta / Purple
-    7: (20, 24, 34),     # Black / White (plot ink)
-    8: (100, 110, 125),  # Dark Gray
-    9: (155, 165, 178),  # Light Gray
+    7: (20, 24, 34),     # Black / White (auto-inverting ACI 7)
     30: (215, 95, 20),   # Orange
-    140: (15, 95, 165),  # Steel Blue
+    140: (15, 130, 210), # Bright Sky Blue
 }
 
 DEFAULT_CAD_2D_SETTINGS: dict[str, Any] = {
@@ -69,14 +66,14 @@ DEFAULT_CAD_2D_SETTINGS: dict[str, Any] = {
     "callout_bubble_shape": "circle",      # "circle" | "hexagon" | "none"
     "callout_bubble_scale": 0.88,          # Bubble radius scale (0.55 .. 1.50)
     "callout_text_scale": 0.95,            # Callout spec text height scale (0.65 .. 1.50)
-    "callout_color": "#1E293B",            # Callout leader + bubble + arrow color
+    "callout_color": "#1E293B",            # White-paper SVG color (auto-sanitized to pure ACI 7 in DXF; never dark TrueColor!)
     "callout_show_shape_tag": True,        # Append template drafting_2d shape tag (e.g. [U-Bar], [135° Tie])
     # 4. Dimension Styles (DIMSTYLE)
     "dim_arrow_style": "narrow_arrow",   # "narrow_arrow" | "arch_tick" | "closed_arrow" | "small_dot"
     "dim_text_scale": 1.0,               # Dimension text height multiplier (0.65 .. 1.60)
     "dim_arrow_scale": 0.85,             # Dimension tick / arrow size multiplier (0.45 .. 1.80)
-    "dim_color": "#0369A1",              # Dimension lines & ticks color
-    "dim_text_color": "#0F172A",         # Dimension numeral text color
+    "dim_color": "#0369A1",              # Dimension lines & ticks (auto-sanitized to crisp ACI 4/3/140 in DXF)
+    "dim_text_color": "#0F172A",         # Dimension numeral text (auto-sanitized to pure ACI 7 in DXF; never dark TrueColor!)
     "dim_text_pos": "above",             # "above" (dimtad=1) | "centered" (dimtad=0)
     "dim_units": "mm",                   # "mm" | "m"
     "dim_precision": 0,                  # Decimal places (0 .. 3)
@@ -269,18 +266,23 @@ def apply_layer_color_and_lw(
     hex_color: str,
     lw_mm: float,
     monochrome: bool = False,
+    role: str | None = None,
 ) -> None:
-    """Set AutoCAD layer ACI + TrueColor (`rgb`) + ISO DXF lineweight cleanly."""
+    """Set dual-background-safe AutoCAD layer ACI + ISO DXF lineweight (NEVER dark TrueColor RGB!)."""
+    from app.cad_style_ssot import infer_cad_role_from_layer_name, sanitize_hex_for_autocad_aci
+
     if monochrome:
         layer_obj.dxf.color = 7
         try:
-            layer_obj.rgb = (18, 22, 30)
+            layer_obj.dxf.discard("true_color")
         except Exception:
             pass
     else:
-        layer_obj.dxf.color = hex_to_aci(hex_color, fallback=7)
+        lyr_name = str(getattr(getattr(layer_obj, "dxf", None), "name", "") or "")
+        eff_role = role or infer_cad_role_from_layer_name(lyr_name)
+        layer_obj.dxf.color = sanitize_hex_for_autocad_aci(hex_color, role=eff_role)
         try:
-            layer_obj.rgb = hex_to_rgb(hex_color)
+            layer_obj.dxf.discard("true_color")
         except Exception:
             pass
     layer_obj.dxf.lineweight = mm_to_dxf_lineweight(lw_mm)
